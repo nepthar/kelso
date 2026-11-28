@@ -134,7 +134,6 @@ def ensure_ready(
   loader: Callable[[], dict[str, tuple[KelsoRunUnitStatus, ...]]] | None = None,
   logs_cmd: str | None = None,
 ) -> None:
-  """Wait until `app` is ready, or raise with its unit states and rollback hint."""
   read = loader or load_kelso_run_unit_status
   if not wait_ready([app], wait, loader=read):
     return

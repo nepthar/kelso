@@ -1,10 +1,5 @@
 """Dev mode: a bundle run apart from the apps kelso runs, under var/dev/<app>/.
-
-A dev app keeps its config in `config.logtab` and its managed volume data in
-`data/`; `run/` holds everything else and is rebuilt on every start. Dev mode
-never touches kelsodb, conf/apps or var/run, and its containers carry
-`kelso.dev` in place of `kelso.app_id`, so nothing outside this module sees
-them.
+dev app config in var/dev/<app>/config.logtab
 """
 
 import ipaddress
@@ -116,7 +111,6 @@ def dev_project_name(app: AppID | str) -> str:
 
 @contextmanager
 def dev_locked(ctx: KelsoCtx, by: str) -> Iterator[None]:
-  """Hold the one dev lock; raises at once if another dev command holds it."""
   path = ctx.config.lock_root / "dev.lock"
   lock = FileLock(path)
   try:
@@ -142,7 +136,6 @@ def dev_store(app: AppID | str, ctx: KelsoCtx) -> AppStore:
 
 
 def dev_owner(app: AppID | str, ctx: KelsoCtx) -> Path | None:
-  """The bundle `app`'s dev state was made for, or None if it has none."""
   if not (dev_dir(app, ctx) / CONFIG_FILE).is_file():
     return None
   saved = dev_store(app, ctx).get_meta("source")
@@ -150,7 +143,6 @@ def dev_owner(app: AppID | str, ctx: KelsoCtx) -> Path | None:
 
 
 def claim_dev(app: AppID, source: Path, ctx: KelsoCtx) -> AppStore:
-  """Open `app`'s dev store, recording `source` as the bundle it belongs to."""
   app_dir = dev_dir(app, ctx)
   app_dir.mkdir(parents=True, exist_ok=True)
   app_dir.chmod(0o700)
@@ -168,7 +160,6 @@ def dev_app_ids(ctx: KelsoCtx) -> list[str]:
 
 
 def resolve_dev_target(raw: str, ctx: KelsoCtx) -> tuple[AppID, Path | None]:
-  """Resolve a bundle path or dev app id to `(app_id, source_path)`."""
   if is_pathlike(raw):
     source = Path(raw).expanduser().resolve()
     return app_id_from_path(source), source
@@ -296,7 +287,6 @@ def _prod_ports(ctx: KelsoCtx) -> set[int]:
 def _allocate_ports(
   spec: AppSpec, store: AppStore, ctx: KelsoCtx
 ) -> tuple[dict[str, AssignedRoute], dict[str, AssignedPort]]:
-  """Host ports for each route and port, reusing last start's where still free."""
   if spec.network_mode == "host":
     return {}, {}
   saved = store.get_meta("dev_ports")
@@ -372,7 +362,6 @@ def _allocate_subnet(app: AppID, store: AppStore, ctx: KelsoCtx) -> str:
 def prepare_dev(
   bundle: KelsoApp, spec: AppSpec, store: AppStore, ctx: KelsoCtx
 ) -> DevPlan:
-  """Rebuild `run/` for `bundle` from scratch. The app must not be running."""
   source, app = bundle.path, bundle.app_id
   app_dir = dev_dir(app, ctx)
   run_dir = app_dir / "run"
@@ -447,7 +436,6 @@ def _compose(app: AppID, args: list[str], ctx: KelsoCtx, **kwargs: Any) -> Any:
 
 
 def dev_down(app: AppID, ctx: KelsoCtx) -> bool:
-  """Stop and remove `app`'s dev containers; False if it had none."""
   if not dev_units().get(app):
     return False
   if (_run_dir(app, ctx) / "compose.yml").is_file():
@@ -485,7 +473,6 @@ def dev_up(plan: DevPlan, ctx: KelsoCtx) -> None:
 
 
 def dev_run_foreground(plan: DevPlan, ctx: KelsoCtx) -> int:
-  """Run `plan` attached to this terminal, and take it down when it ends."""
   _check_kproxy(plan)
   try:
     result = _compose(
@@ -504,7 +491,6 @@ def dev_wait(app: AppID, wait: float = DEFAULT_WAIT) -> None:
 
 
 def dev_traffic(app: AppID, spec: AppSpec, ctx: KelsoCtx) -> DevTraffic | None:
-  """What a proxied dev app reached in its last run, if it is proxied."""
   store = dev_store(app, ctx)
   mode = store.get_network_mode() or spec.network_mode
   if mode not in PROXIED_MODES:

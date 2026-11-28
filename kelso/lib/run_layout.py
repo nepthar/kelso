@@ -312,7 +312,6 @@ def _host_volume_paths(
   config: Config,
   issues: list[ConfigIssue],
 ) -> dict[str, Path]:
-  """The path each host volume's bound tag names, where the tag is usable."""
   paths = {}
   for name, volume in spec.volumes.items():
     if volume.kind != "host":
@@ -380,12 +379,6 @@ def volume_links(
   *,
   app_root: Path | None = None,
 ) -> dict[str, VolumeLink]:
-  """Each volume's link under `run_path`, and what it points at.
-
-  App volumes come from `app_root`, or else the bundle copy in `run_path`. A
-  host volume missing from `host_paths`, or a managed one whose kind is missing
-  from `data_roots`, is left out: the caller has said why in `issues`.
-  """
   links = {}
   for name, volume in spec.volumes.items():
     destination = run_path / volume.run_rel_path
@@ -815,7 +808,6 @@ def build_run_data(
   port_bind: str | None = None,
   link_address: str | None = None,
 ) -> AppRunData:
-  """Resolve everything else about a run from `store` and what's given."""
   config_values = _load_config_values(spec, store, issues, config_cmd)
   mode = store.get_network_mode() or spec.network_mode
   addresses = _http_addresses(spec, issues, config_values, config_cmd)
