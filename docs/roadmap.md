@@ -229,15 +229,16 @@ live.
     prints the live URLs (or startup logs on failure).
   - `kelso dev stop <path|app>` stops and removes the dev containers (printing
     the kproxy `[connections]` summary if proxied).
-  - `kelso dev ps` lists all running dev apps straight from Docker labels
-    (`kelso.dev=true`, `kelso.dev_source`), never from kelso's folder tree.
+  - `kelso dev ps` lists dev apps from Docker's `kelso.dev=<app>` label, which
+    dev containers carry in place of `kelso.app_id`.
   - `kelso dev logs <path|app>` shows dev container logs.
   - `kelso dev clear <path|app>` removes the entire `$kelso/var/dev/<app>`
     directory (refusing while running), keeping the subcommand surface minimal.
 
   Dev runs use their own Docker project (`kelso_dev_<app>`), ephemeral host
-  ports unless pinned, and keep their compose file, volumes and encrypted
-  `config.logtab` under `var/dev/<app>/` so they never collide with real apps,
+  ports on 127.0.0.1 unless pinned, and keep a plain `config.logtab`, volume
+  data under `data/`, and a `run/` rebuilt on every start, all under
+  `var/dev/<app>/`, so they never collide with real apps,
   `kelso ps`, `kelso up/down`, `kelsodb` or backups.
 - **Unchanged means nothing to do.** Loading records a hash of the bundle (its
   manifest and files) and the image digests it resolved. Loading or updating to

@@ -40,15 +40,17 @@ sidecar on top without maintaining a custom image.
 2. **Check it without running it:** `kelso status <path>` prints what the
    manifest resolves to, or every parse error with the key that caused it.
 
-3. **Run it:** `kelso dev start <path>` starts (or restarts) the bundle in
-   isolated dev mode under `var/dev/<app>`, waits until it is healthy, and
-   prints its local URLs. If the app needs config or a host volume, it refuses
-   with exit 2 when there is no terminal and names what is missing; set each
-   with `kelso dev config <path> NAME=VALUE` (host volumes take any local path
-   or a configured tag) and run `kelso dev start <path>` again. Inspect output
-   with `kelso dev logs <app> --tail 50`, list running dev apps with
-   `kelso dev ps`, stop with `kelso dev stop <app>`, and wipe dev state with
-   `kelso dev clear <app>`. Fetch the printed URL to verify the app answers.
+3. **Run it:** `kelso dev start <path>` starts the bundle in isolated dev mode
+   under `var/dev/<app>`, replacing a copy that is already running, waits until
+   it is healthy, and prints its URLs on 127.0.0.1. If the app needs config or
+   a host volume, it refuses with exit 2 when there is no terminal and names
+   what is missing; set each with `kelso dev config <path> NAME=VALUE` (a host
+   volume takes a path such as `./photos`, or a configured tag) and run
+   `kelso dev start <path>` again. Inspect output with
+   `kelso dev logs <app> --tail 50`, list dev apps with `kelso dev ps`, stop
+   with `kelso dev stop <app>`, and wipe dev state with `kelso dev clear <app>`.
+   Only one `kelso dev` command runs at a time; another fails at once, so run
+   them one after another. Fetch the printed URL to verify the app answers.
 
 4. **Deploy it:** `kelso deploy <path> <host>` copies the bundle into
    the host's `repos/local`, then loads and starts it there, or updates it if

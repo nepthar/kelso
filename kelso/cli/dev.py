@@ -82,7 +82,10 @@ def register(subparsers) -> None:
     type=float,
     default=DEFAULT_WAIT,
     metavar="SECONDS",
-    help=f"How long to wait for the dev app to be healthy (default: {DEFAULT_WAIT})",
+    help=(
+      f"How long to wait for the dev app to be healthy (default: {DEFAULT_WAIT}); "
+      f"not with --fg"
+    ),
   )
   start.add_argument(
     "--allow-compose",
@@ -139,6 +142,8 @@ def run_start(args: argparse.Namespace, ctx: KelsoCtx) -> None:
       f"`kelso dev start` takes a path to a bundle, not an app id; "
       f"try `kelso dev start ./{args.bundle}{KLSO_SUFFIX}`"
     )
+  if args.fg and args.timeout != DEFAULT_WAIT:
+    raise ValueError("--timeout waits for a background start; drop it with --fg")
   source = Path(args.bundle).expanduser().resolve()
   app = app_id_from_path(source)
   with dev_locked(ctx, f"dev start {app}"):
@@ -147,12 +152,13 @@ def run_start(args: argparse.Namespace, ctx: KelsoCtx) -> None:
       print("Nothing started.")
       return
     store = claim_dev(app, source, ctx)
-    spec = load_bundle(source).app_spec()
+    bundle = load_bundle(source)
+    spec = bundle.app_spec()
     generate_missing_config(spec, store)
     _fill_missing_config(spec, source, store, ctx)
     if dev_down(app, ctx):
       logger.info(f"Stopped the dev {app} that was running")
-    plan = prepare_dev(source, store, ctx)
+    plan = prepare_dev(bundle, spec, store, ctx)
     if not args.fg:
       dev_up(plan, ctx)
 

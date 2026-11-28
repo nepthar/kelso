@@ -23,7 +23,7 @@ from filelock import FileLock, Timeout
 
 from kelso.lib import kproxy
 from kelso.lib.apps import AppID
-from kelso.lib.bundle import app_id_from_path, is_pathlike, load_bundle
+from kelso.lib.bundle import KelsoApp, app_id_from_path, is_pathlike, load_bundle
 from kelso.lib.config import VOLUME_KINDS, Config
 from kelso.lib.configflow import ConfigField, ConfigRequest, ConfigResponse
 from kelso.lib.configflow.app import (
@@ -344,24 +344,20 @@ def _allocate_subnet(app: AppID, store: AppStore, ctx: KelsoCtx) -> str:
   )
 
 
-def prepare_dev(source: Path, store: AppStore, ctx: KelsoCtx) -> DevPlan:
-  """Rebuild `run/` for `source` from scratch. The app must not be running."""
-  bundle = load_bundle(source)
-  app = bundle.app_id
+def prepare_dev(
+  bundle: KelsoApp, spec: AppSpec, store: AppStore, ctx: KelsoCtx
+) -> DevPlan:
+  """Rebuild `run/` for `bundle` from scratch. The app must not be running."""
+  source, app = bundle.path, bundle.app_id
   dev_dir = ctx.config.dev_app_path(app)
   run_dir = dev_dir / "run"
   if run_dir.exists():
     shutil.rmtree(run_dir)
   run_dir.mkdir()
 
-  if source.is_dir():
-    spec, app_root = bundle.app_spec(), source
-  else:
+  app_root = source if source.is_dir() else None
+  if app_root is None:
     bundle.extract_to(run_dir / "app_bundle")
-    spec, app_root = (
-      AppSpec.from_file(run_dir / "app_bundle" / "manifest.toml", app),
-      None,
-    )
 
   issues: list[ConfigIssue] = []
   routes, ports = _allocate_ports(spec, store, ctx)
