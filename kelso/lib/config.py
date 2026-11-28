@@ -242,6 +242,13 @@ class Config:
     return self.var_root / "run"
 
   @property
+  def dev_root(self) -> Path:
+    return self.var_root / "dev"
+
+  def dev_app_path(self, app_id: AppID | str) -> Path:
+    return self.dev_root / app_id
+
+  @property
   def conf_root(self) -> Path:
     return self.kelso_root / CONF_DIR
 

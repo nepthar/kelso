@@ -65,7 +65,7 @@ def _embedded_commands() -> Iterator[tuple[str, str]]:
   for root in roots:
     paths = [root] if root.is_file() else sorted(root.rglob("*"))
     for path in paths:
-      if not path.is_file() or path.name == "roadmap.md":
+      if not path.is_file() or path.name == "roadmap.md" or "adr" in path.parts:
         continue
       rel = path.relative_to(REPO_ROOT)
       if path.suffix == ".py":

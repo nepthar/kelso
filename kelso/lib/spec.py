@@ -21,6 +21,8 @@ KELSO_APP_ID_LABEL = "kelso.app_id"
 KELSO_RUN_UNIT_LABEL = "kelso.run_unit"
 KELSO_VERSION_LABEL = "kelso.version"
 KELSO_SUBDOMAIN_LABEL = "kelso.app_subdomain"
+KELSO_DEV_LABEL = "kelso.dev"
+KELSO_DEV_SOURCE_LABEL = "kelso.dev_source"
 
 KELSO_CONFIG_ENV_PREFIX = "__KELSO_CONFIG_"
 

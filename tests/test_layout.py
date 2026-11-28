@@ -1,4 +1,3 @@
-import json
 import shutil
 from pathlib import Path
 
@@ -7,7 +6,7 @@ import yaml
 
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import dev_plan, load, source_volume_links
+from kelso.lib.lifecycle import load
 
 BASIC = "net.klso.basic-features"
 
@@ -379,180 +378,11 @@ def test_reloading_does_not_regenerate_an_existing_auto_secret(kelso_env):
 # --- dev --------------------------------------------------------------------
 
 
-def _docker_calls(kelso_env) -> list[dict]:
-  return [json.loads(line) for line in kelso_env.docker_log.read_text().splitlines()]
-
-
-def _bundle(kelso_env, app_id: str = BASIC) -> str:
-  return str(kelso_env.local_repo / f"{app_id}.klso")
-
-
-def _configured_for_dev(kelso_env) -> Path:
-  assert kelso_env.run("load", BASIC).returncode == 0
-  assert kelso_env.run("config", BASIC, "admin_user=alice").returncode == 0
-  return kelso_env.local_repo / f"{BASIC}.klso"
-
-
-def _write_md_bundle(kelso_env, app_id: str) -> Path:
-  bundle = kelso_env.root / f"{app_id}.klso.md"
-  bundle.write_text(
-    '```toml klso_path="manifest.toml"\n'
-    '[app]\nversion = "1"\n\n'
-    '[volumes]\nhello = { kind = "app", src = "bin/hello.sh" }\n\n'
-    "[run.main]\n"
-    'image   = "alpine:latest"\n'
-    'volumes = { hello = "/app/hello.sh" }\n'
-    "```\n\n"
-    '```bash klso_path="bin/hello.sh:+x"\n'
-    'echo "hello"\n'
-    "```\n"
-  )
-  return bundle
-
-
-def test_dev_runs_in_the_foreground_against_the_source(kelso_env):
-  source = _configured_for_dev(kelso_env)
-
-  result = kelso_env.run("dev", str(source))
-  assert result.returncode == 0, result.stderr
-
-  calls = _docker_calls(kelso_env)
-  args = [call["args"] for call in calls]
-  assert ["compose", "up"] in args
-  assert ["compose", "up", "-d"] not in args
-  assert ["compose", "down"] in args
-
-  # What the link pointed at while docker was running -- not after.
-  up = next(call for call in calls if call["args"] == ["compose", "up"])
-  assert up["app_links"] == {"bin": str(source.resolve() / "bin")}
-
-
-def test_dev_loads_a_new_bundle_and_asks_for_missing_config(kelso_env):
-  # admin_pass keeps its generated secret, admin_user is asked for, the
-  # advanced config and app options are skipped, then the form is submitted.
-  result = kelso_env.run(
-    "dev", _bundle(kelso_env), input="\nalice\nn\nn\ns\n", tty=True
-  )
-  assert result.returncode == 0, result.stderr
-  assert (kelso_env.run_root / BASIC / "app_bundle" / "manifest.toml").is_file()
-  assert ["compose", "up"] in [c["args"] for c in _docker_calls(kelso_env)]
-
-  got = kelso_env.run("config", BASIC, "admin_user")
-  assert got.stdout.strip() == "alice"
-
-
-def test_dev_config_carries_over_to_the_next_run(kelso_env):
-  assert (
-    kelso_env.run(
-      "dev", _bundle(kelso_env), input="\nalice\nn\nn\ns\n", tty=True
-    ).returncode
-    == 0
-  )
-  secret = kelso_env.run("secret", "reveal", BASIC, "admin_pass").stdout.strip()
-
-  again = kelso_env.run("dev", _bundle(kelso_env))
-  # No input: a prompt here would read EOF and the run would be refused.
-  assert again.returncode == 0, again.stderr
-  assert kelso_env.run("secret", "reveal", BASIC, "admin_pass").stdout.strip() == secret
-
-
-def test_dev_refuses_when_config_is_still_missing(kelso_env):
-  refused = kelso_env.run("dev", _bundle(kelso_env))
-  assert refused.returncode == 2
-  assert "admin_user" in refused.stderr
-  assert f"kelso config {BASIC} NAME=VALUE" in refused.stderr
-  assert ["compose", "up"] not in [c["args"] for c in _docker_calls(kelso_env)]
-
-
-def test_dev_puts_the_app_links_back_when_it_is_over(kelso_env):
-  source = _configured_for_dev(kelso_env)
-  link = kelso_env.run_root / BASIC / "volumes" / "app" / "bin"
-
-  assert kelso_env.run("dev", str(source)).returncode == 0
-
-  assert link.readlink() == Path("../../app_bundle/bin")
-  assert link.resolve() == (kelso_env.run_root / BASIC / "app_bundle" / "bin").resolve()
-
-
-def test_dev_puts_the_app_links_back_after_a_failure(kelso_env):
-  source = _configured_for_dev(kelso_env).resolve()
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
-  plan = dev_plan(ctx.resolve_app_id(BASIC), source, ctx)
-  link = kelso_env.run_root / BASIC / "volumes" / "app" / "bin"
-
-  with pytest.raises(RuntimeError):
-    with source_volume_links(plan):
-      assert link.readlink() == plan.source / "bin"
-      raise RuntimeError("the spec blew up")
-
-  assert link.readlink() == Path("../../app_bundle/bin")
-
-
-def test_dev_leaves_the_loaded_bundle_copy_alone(kelso_env):
-  source = _configured_for_dev(kelso_env)
-  copied = (kelso_env.run_root / BASIC / "app_bundle" / "bin" / "hello.sh").read_text()
-
-  assert kelso_env.run("dev", str(source)).returncode == 0
-
-  (source / "bin" / "hello.sh").write_text("echo edited\n")
-  assert (
-    kelso_env.run_root / BASIC / "app_bundle" / "bin" / "hello.sh"
-  ).read_text() == copied
-
-
-def test_dev_picks_up_manifest_edits_on_the_next_run(kelso_env):
-  source = _configured_for_dev(kelso_env)
-  manifest = source / "manifest.toml"
-  manifest.write_text(
-    manifest.read_text().replace('ADMIN_USER = "${admin_user}"', 'EDITED = "yes"')
-  )
-
-  assert kelso_env.run("dev", str(source)).returncode == 0
-  env = _compose(kelso_env, BASIC)["services"]["main"]["environment"]
-  assert env["EDITED"] == "yes"
-
-
-def test_dev_refuses_an_app_id(kelso_env):
-  refused = kelso_env.run("dev", "hello")
-  assert refused.returncode == 1
-  assert "not an app id" in refused.stderr
-  assert "kelso dev ./hello.klso" in refused.stderr
-
-
-def test_dev_refuses_an_app_loaded_from_another_bundle(kelso_env):
-  _configured_for_dev(kelso_env)
-  elsewhere = kelso_env.root / "checkout" / f"{BASIC}.klso"
-  shutil.copytree(kelso_env.local_repo / f"{BASIC}.klso", elsewhere)
-
-  refused = kelso_env.run("dev", str(elsewhere))
-  assert refused.returncode == 1
-  assert "were made for" in refused.stderr
-  assert f"kelso rm --purge {BASIC}" in refused.stderr
-  assert ["compose", "up"] not in [c["args"] for c in _docker_calls(kelso_env)]
-
-
 def _respelled(path: Path) -> Path:
   other = path.parent.parent / path.parent.name.swapcase() / path.name
   if not other.exists():
     pytest.skip("filesystem is case-sensitive")
   return other
-
-
-def test_dev_accepts_its_own_bundle_spelled_in_another_case(kelso_env):
-  source = kelso_env.local_repo / f"{BASIC}.klso"
-  assert kelso_env.run("load", str(_respelled(source))).returncode == 0
-  assert kelso_env.run("config", BASIC, "admin_user=alice").returncode == 0
-
-  result = kelso_env.run("dev", str(source))
-  assert result.returncode == 0, result.stderr
-
-
-def test_dev_accepts_its_own_bundle_after_unload(kelso_env):
-  source = _configured_for_dev(kelso_env)
-  assert kelso_env.run("unload", BASIC, "-y").returncode == 0
-
-  result = kelso_env.run("dev", str(source))
-  assert result.returncode == 0, result.stderr
 
 
 def test_load_accepts_its_own_bundle_spelled_in_another_case(kelso_env):
@@ -561,104 +391,6 @@ def test_load_accepts_its_own_bundle_spelled_in_another_case(kelso_env):
 
   again = kelso_env.run("load", str(source))
   assert again.returncode == 0, again.stderr
-
-
-def test_dev_refuses_a_running_app(kelso_env):
-  source = _configured_for_dev(kelso_env)
-  assert kelso_env.run("start", BASIC).returncode == 0
-
-  refused = kelso_env.run("dev", str(source))
-  assert refused.returncode == 1
-  assert f"kelso stop {BASIC}" in refused.stderr
-
-
-def test_dev_runs_a_markdown_bundle_from_its_fresh_load(kelso_env):
-  bundle = _write_md_bundle(kelso_env, "md-demo")
-
-  result = kelso_env.run("dev", str(bundle))
-  assert result.returncode == 0, result.stderr
-  assert "edits take effect on the next run" in result.stdout
-
-  up = next(c for c in _docker_calls(kelso_env) if c["args"] == ["compose", "up"])
-  assert up["app_links"] == {"hello": "../../app_bundle/bin/hello.sh"}
-
-
-def test_dev_with_no_app_volumes_is_just_an_interactive_run(kelso_env):
-  app_id = "no-app-volumes"
-  bundle = _write_bundle(
-    kelso_env, app_id, _volumes_manifest('one = { kind = "data" }')
-  )
-
-  result = kelso_env.run("dev", str(bundle))
-  assert result.returncode == 0, result.stderr
-  assert "nothing is mounted from it" in result.stdout
-
-  args = [call["args"] for call in _docker_calls(kelso_env)]
-  assert ["compose", "up"] in args
-  assert ["compose", "up", "-d"] not in args
-
-
-def test_dev_lists_every_route_and_where_to_reach_it(kelso_env):
-  result = kelso_env.run("dev", _bundle(kelso_env, "ports-demo"))
-  assert result.returncode == 0, result.stderr
-
-  assert "Routes:" in result.stdout
-  assert "Host:" not in result.stdout
-  # web is auto-allocated from port_base; admin is pinned at 9000:80.
-  assert "main:8080 <- http://localhost:41000" in result.stdout
-  assert "main:80 <- http://localhost:9000" in result.stdout
-  # Unpublished: the local port is the whole story, and the receipt says why.
-  assert "kelso.localhost" not in result.stdout
-  assert "publish them with --routes" in result.stdout
-
-
-def test_dev_lists_an_https_route_with_its_scheme(kelso_env):
-  bundle = _write_bundle(
-    kelso_env,
-    "tls-demo",
-    '[app]\nversion = "1"\n\n'
-    "[run.main]\n"
-    'image  = "alpine:latest"\n'
-    'routes = { main = { port = "8443", scheme = "https" } }\n',
-  )
-
-  result = kelso_env.run("dev", str(bundle))
-  assert result.returncode == 0, result.stderr
-  assert "main:8443 <- https://localhost:" in result.stdout
-
-
-def test_dev_lists_a_port_apart_from_routes(kelso_env):
-  bundle = _write_bundle(
-    kelso_env,
-    "stun-demo",
-    '[app]\nversion = "1"\n\n'
-    "[run.main]\n"
-    'image = "alpine:latest"\n'
-    'routes = { main = { port = "8080" } }\n'
-    'ports  = { stun = { port = "3478:3478/udp" } }\n',
-  )
-
-  result = kelso_env.run("dev", str(bundle))
-  assert result.returncode == 0, result.stderr
-  assert "Ports:" in result.stdout
-  assert "stun: main:3478/udp <- localhost:3478" in result.stdout
-  assert "stun:" not in result.stdout.split("Ports:")[0]
-
-
-def test_dev_routes_publishes_for_the_length_of_the_run(kelso_env):
-  result = kelso_env.run("dev", _bundle(kelso_env, "ports-demo"), "--routes")
-  assert result.returncode == 0, result.stderr
-
-  # Neither route is named `main`, so both subdomains are prefixed.
-  assert (
-    "main:8080 <- http://localhost:41000 <- https://web-ports.kelso.localhost"
-    in result.stdout
-  )
-  assert (
-    "main:80 <- http://localhost:9000 <- https://admin-ports.kelso.localhost"
-    in result.stdout
-  )
-  assert "publish them with --routes" not in result.stdout
 
 
 # --- rm ---------------------------------------------------------------------
@@ -727,14 +459,3 @@ def test_rm_then_start_is_a_clean_reload(kelso_env):
   # Config and data went together, so a fresh secret is correct here.
   fresh = kelso_env.run("secret", "reveal", BASIC, "admin_pass").stdout.strip()
   assert fresh and fresh != minted
-
-
-def test_dev_without_a_terminal_names_the_config_to_set(kelso_env):
-  refused = kelso_env.run("dev", _bundle(kelso_env))
-  assert refused.returncode == 2
-  assert f"kelso config {BASIC} NAME=VALUE" in refused.stderr
-
-  assert kelso_env.run("config", BASIC, "admin_user=alice").returncode == 0
-  done = kelso_env.run("dev", _bundle(kelso_env))
-  assert done.returncode == 0, done.stderr
-  assert ["compose", "up"] in [c["args"] for c in _docker_calls(kelso_env)]

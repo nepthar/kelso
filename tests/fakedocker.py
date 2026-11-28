@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import yaml
+
 from kelso.lib.restic import RESTIC_IMAGE
 
 try:
@@ -56,34 +58,66 @@ class FakeDocker:
     out: list[str] = []
     if args[:3] == ["compose", "up", "-d"]:
       app_id = cwd.name
-      containers = [c for c in containers if c["app_id"] != app_id]
+      is_dev = False
+      dev_source = ""
+      project = ""
+      compose_file = cwd / "compose.yml"
+      if compose_file.is_file():
+        doc = yaml.safe_load(compose_file.read_text()) or {}
+        project = str(doc.get("name") or "")
+        for svc in (doc.get("services") or {}).values():
+          labels = svc.get("labels") or {}
+          if labels.get("kelso.dev") == "true":
+            is_dev = True
+            dev_source = str(labels.get("kelso.dev_source") or "")
+            break
+      containers = [
+        c
+        for c in containers
+        if not (c["app_id"] == app_id and bool(c.get("dev")) == is_dev)
+      ]
       containers.append(
         {
           "app_id": app_id,
           "run_unit": "main",
-          "id": "fake-container",
+          "id": "fake-dev-container" if is_dev else "fake-container",
           "state": "running",
+          "dev": is_dev,
+          "dev_source": dev_source,
+          "project": project,
         }
       )
       self.state.write_text(json.dumps(containers))
-    elif args[:2] == ["compose", "down"]:
-      app_id = cwd.name
-      # kproxy writes what it saw as it stops; canned under "stats-file".
-      canned = (
-        json.loads(self.kproxy_path.read_text()) if self.kproxy_path.exists() else {}
-      )
-      if "stats-file" in canned.get(app_id, {}) and (cwd / "kproxy").is_dir():
-        (cwd / "kproxy" / "stats.json").write_text(
-          json.dumps(canned[app_id]["stats-file"])
+    elif args[:2] == ["compose", "down"] or (
+      len(args) == 4 and args[0] == "compose" and args[1] == "-p" and args[3] == "down"
+    ):
+      if args[1] == "-p":
+        project = args[2]
+        containers = [c for c in containers if c.get("project") != project]
+      else:
+        app_id = cwd.name
+        is_dev = cwd.parent.name == "dev"
+        # kproxy writes what it saw as it stops; canned under "stats-file".
+        canned = (
+          json.loads(self.kproxy_path.read_text()) if self.kproxy_path.exists() else {}
         )
-      containers = [c for c in containers if c["app_id"] != app_id]
+        if "stats-file" in canned.get(app_id, {}) and (cwd / "kproxy").is_dir():
+          (cwd / "kproxy" / "stats.json").write_text(
+            json.dumps(canned[app_id]["stats-file"])
+          )
+        containers = [
+          c
+          for c in containers
+          if not (c["app_id"] == app_id and bool(c.get("dev")) == is_dev)
+        ]
       if containers:
         self.state.write_text(json.dumps(containers))
       else:
         self.state.unlink(missing_ok=True)
     elif args[:2] == ["compose", "logs"]:
+      is_dev = cwd.parent.name == "dev"
       for container in containers:
-        if container["app_id"] == cwd.name:
+        if container["app_id"] == cwd.name and bool(container.get("dev")) == is_dev:
           out.append(f"{container['run_unit']}-1  | hello from {container['run_unit']}")
     elif args[0] == "run" and RESTIC_IMAGE in args:
       return fakerestic.run(args, dict(env or os.environ))
@@ -98,7 +132,18 @@ class FakeDocker:
         return 1, "", "fake docker: unexpected `docker run` shape: " + " ".join(args)
       return subprocess.run(["sh", "-c", args[-1]], stdout=stdout, stderr=stderr)
     elif args[:2] == ["ps", "-a"]:
+      want_dev = "label=kelso.dev=true" in args
       for c in containers:
+        if want_dev and not c.get("dev"):
+          continue
+        label_parts = [
+          f"kelso.app_id={c['app_id']}",
+          f"kelso.run_unit={c['run_unit']}",
+        ]
+        if c.get("dev"):
+          label_parts.append("kelso.dev=true")
+          if c.get("dev_source"):
+            label_parts.append(f"kelso.dev_source={c['dev_source']}")
         out.append(
           json.dumps(
             {
@@ -107,7 +152,7 @@ class FakeDocker:
               "State": c["state"],
               "Status": c.get("status", ""),
               "Image": c.get("image", ""),
-              "Labels": f"kelso.app_id={c['app_id']},kelso.run_unit={c['run_unit']}",
+              "Labels": ",".join(label_parts),
             }
           )
         )

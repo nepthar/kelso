@@ -79,7 +79,8 @@ COMMANDS = [
 
 HELP = """\
 Develop
-  dev PATH          Run an app bundle in this terminal, as a host would run it
+  dev               Run a bundle in isolated dev mode:
+                    start | stop | ps | logs | config | clear
   deploy PATH HOST  Copy an app bundle to a host, and start or update it there
 
 Apps
