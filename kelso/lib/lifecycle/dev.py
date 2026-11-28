@@ -24,7 +24,7 @@ from filelock import FileLock, Timeout
 from kelso.lib import kproxy
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import KelsoApp, app_id_from_path, is_pathlike, load_bundle
-from kelso.lib.config import VOLUME_KINDS, Config
+from kelso.lib.config import VOLUME_KINDS
 from kelso.lib.configflow import ConfigField, ConfigRequest, ConfigResponse
 from kelso.lib.configflow.app import (
   NETWORK_FIELD,
@@ -46,7 +46,6 @@ from kelso.lib.kelso import KelsoCtx, lock_holder_hint, write_lock_holder
 from kelso.lib.lifecycle._common import logger
 from kelso.lib.lifecycle.load import (
   apply_config_sets,
-  bind,
   link_host_volumes,
   rebuild_volume_links,
   set_network,
@@ -185,15 +184,13 @@ def dev_spec_for(app: AppID, source: Path | None, ctx: KelsoCtx) -> AppSpec:
   )
 
 
-def dev_config_request(spec: AppSpec, store: AppStore, config: Config) -> ConfigRequest:
+def dev_config_request(spec: AppSpec, store: AppStore) -> ConfigRequest:
   binds = store.list_binds()
-  tags = sorted(config.host_volumes)
-  hint = f"a path, or host volume: {', '.join(tags)}" if tags else "a path"
   bind_fields = [
     ConfigField(
       name=f"{VOLUME_PREFIX}{name}",
       value=binds.get(name),
-      desc=f"{volume.desc or f'Host volume that holds {name}'} ({hint})",
+      desc=f"{volume.desc or f'Host volume that holds {name}'} (a path)",
     )
     for name, volume in spec.volumes.items()
     if volume.kind == "host"
@@ -211,28 +208,44 @@ def dev_config_request(spec: AppSpec, store: AppStore, config: Config) -> Config
 
 
 def apply_dev_config(
-  spec: AppSpec, response: ConfigResponse, store: AppStore, config: Config
+  spec: AppSpec, response: ConfigResponse, store: AppStore
 ) -> list[str]:
-  changed = changed_values(dev_config_request(spec, store, config), response)
+  changed = changed_values(dev_config_request(spec, store), response)
   apply_config_sets(spec, [(n, v) for n, v in changed if "." not in n], store)
   for name, value in changed:
     if name.startswith(VOLUME_PREFIX):
-      _bind(spec, name.removeprefix(VOLUME_PREFIX), value, store, config)
+      _bind(name.removeprefix(VOLUME_PREFIX), value, store)
     elif name == NETWORK_FIELD:
       set_network(spec, value, store)
   return [name for name, _ in changed]
 
 
-def _bind(
-  spec: AppSpec, volname: str, raw: str, store: AppStore, config: Config
-) -> None:
-  if not is_pathlike(raw):
-    bind(spec, volname, raw, store, config)
-    return
+def _bind(volname: str, raw: str, store: AppStore) -> None:
   path = Path(raw).expanduser().resolve()
   if not path.exists():
     raise ValueError(f"volume {volname}: {path} does not exist")
   store.set_bind(volname, str(path))
+
+
+def _host_paths(
+  spec: AppSpec, store: AppStore, issues: list[ConfigIssue]
+) -> dict[str, Path]:
+  binds = store.list_binds()
+  paths = {}
+  for name, volume in spec.volumes.items():
+    if volume.kind != "host":
+      continue
+    bound = binds.get(name)
+    fix = f"Bind with `{DEV_CONFIG_CMD} {spec.app} volume.{name}=<path>`"
+    if bound is None:
+      issues.append(ConfigIssue(f"volume {name}: not bound to a path", fix))
+    elif not Path(bound).exists():
+      issues.append(
+        ConfigIssue(f"volume {name}: {bound} does not exist", fix, load_blocking=True)
+      )
+    else:
+      paths[name] = Path(bound)
+  return paths
 
 
 def _port_is_free(port: int, proto: str) -> bool:
@@ -363,12 +376,10 @@ def prepare_dev(
   routes, ports = _allocate_ports(spec, store, ctx)
   links = volume_links(
     spec,
-    store.list_binds(),
+    _host_paths(spec, store, issues),
     run_dir,
     {kind: dev_dir / "data" / kind for kind in VOLUME_KINDS},
-    ctx.config,
     issues,
-    DEV_CONFIG_CMD,
     app_root=app_root,
   )
   mode = store.get_network_mode() or spec.network_mode

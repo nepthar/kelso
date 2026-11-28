@@ -147,7 +147,7 @@ def test_dev_start_prompts_for_missing_config_on_tty(kelso_env):
   assert kelso_env.run("dev", "config", BASIC, "admin_user").stdout.strip() == "alice"
 
 
-def test_dev_binds_host_volume_to_any_local_path_or_tag(kelso_env, tmp_path):
+def test_dev_binds_host_volume_to_a_local_path(kelso_env, tmp_path):
   source = _bundle(kelso_env, "host-volumes")
   local_dir = tmp_path / "my-local-photos"
   local_dir.mkdir()
@@ -161,11 +161,12 @@ def test_dev_binds_host_volume_to_any_local_path_or_tag(kelso_env, tmp_path):
   assert link.readlink() == local_dir.resolve()
 
 
-def test_dev_host_volume_names_that_are_not_paths_must_be_tags(kelso_env):
+def test_dev_host_volume_must_be_a_path_that_exists(kelso_env, tmp_path):
   source = _bundle(kelso_env, "host-volumes")
-  refused = kelso_env.run("dev", "config", str(source), "volume.hostvol1=nope")
+  missing = tmp_path / "nope"
+  refused = kelso_env.run("dev", "config", str(source), f"volume.hostvol1={missing}")
   assert refused.returncode == 1
-  assert "host volume 'nope' is not configured" in refused.stderr
+  assert f"{missing} does not exist" in refused.stderr
 
 
 def test_dev_start_recreates_a_running_app_and_keeps_its_port(kelso_env):

@@ -85,18 +85,11 @@ does well (refuse, and name the fix) into something an agent can parse.
   what to run, what success looks like, and what to do otherwise. A root
   `llms.txt` points at them. Human docs stay, but they are not where an agent is
   sent.
-- **`kelso docs agent`** prints those docs from the installed kelso, so an
-  agent always reads the playbook for the version it is driving, never a newer
-  one from the web.
 - **`--json` where scripting needs it.** Query and handoff commands (`version`,
   `status <app>`, `ps`, `config`, `doctor`/`problems`, `activity`) offer
   `--json` so scripts and kelso-to-kelso calls never scrape a table. Mutation
   verbs stay clean prose: an LLM reads concise stdout/stderr receipts without
   needing a JSON schema on every command.
-- **Exit codes that mean something.** 0 done; 1 failed while doing it; 2 refused
-  before doing anything, always paired with a plain-English reason and fix on
-  `stderr`. An agent knows from the code alone whether anything changed and from
-  `stderr` how to unblock it.
 - **Problems as data.** Every refusal, `doctor` finding and start blocker is
   `{subject, problem, fix}`—plain English with the minimal useful fix, rendered
   as text for humans and `--json` where scripted. No error-code taxonomy to
@@ -106,9 +99,6 @@ does well (refuse, and name the fix) into something an agent can parse.
   the `ConfigRequest` it needs as JSON. The answer is a `ConfigResponse`, given
   with `kelso config <app> NAME=VALUE`, the same one the TUI and the web form fill.
   Plan, answer, plan again converges to ready.
-- **Nothing waits on a terminal that isn't there.** A command that would ask
-  `[y/N]` checks for a terminal first. Without one it refuses with exit 2 and
-  names `--yes` on `stderr`, instead of waiting for an answer that never comes.
 - **Plan, then apply.** Anything that changes state can print what it will do
   without doing it (`--plan`), as text for a human and JSON for the agent. Most
   verbs already build a plan object first (`RemovalPlan`, `RestorePlan`,
@@ -143,9 +133,9 @@ live.
   the laptop as well as on the box, and the flow is:
   1. `kelso new <app> --template <name>` makes the project, an ordinary folder
      under version control.
-  2. `kelso dev <app>` runs it on the laptop exactly as the box will: the same
-     manifest, runtime image, start script and volumes. The person and their
-     agent edit, run and fix here.
+  2. `kelso dev start <path>` runs it on the laptop exactly as the box will:
+     the same manifest, runtime image, start script and volumes. The person and
+     their agent edit, run and fix here.
   3. `kelso deploy <app> <host>` copies the bundle to the box over `ssh`, loads
      and starts it there, and reports live or failed with the reason.
 
@@ -220,26 +210,6 @@ live.
   provisioned with generated credentials, and offers the URL as
   `${conn.<name>.url}`. The database is part of the app, so its backups and
   restores stay whole.
-- **The dev loop an agent can close.** Today `kelso dev` holds the foreground
-  and loads straight into the real `var/run/` and `conf/apps/`, forcing agents
-  to background it and `kill <pid>` and risking cross-contamination with real
-  apps. Replace it with a small, isolated subcommand tree:
-  - `kelso dev start <path>` re-materializes from `<path>` (no separate
-    `load`/`reload`), starts or restarts the dev copy, waits until healthy, and
-    prints the live URLs (or startup logs on failure).
-  - `kelso dev stop <path|app>` stops and removes the dev containers (printing
-    the kproxy `[connections]` summary if proxied).
-  - `kelso dev ps` lists dev apps from Docker's `kelso.dev=<app>` label, which
-    dev containers carry in place of `kelso.app_id`.
-  - `kelso dev logs <path|app>` shows dev container logs.
-  - `kelso dev clear <path|app>` removes the entire `$kelso/var/dev/<app>`
-    directory (refusing while running), keeping the subcommand surface minimal.
-
-  Dev runs use their own Docker project (`kelso_dev_<app>`), ephemeral host
-  ports on 127.0.0.1 unless pinned, and keep a plain `config.logtab`, volume
-  data under `data/`, and a `run/` rebuilt on every start, all under
-  `var/dev/<app>/`, so they never collide with real apps,
-  `kelso ps`, `kelso up/down`, `kelsodb` or backups.
 - **Unchanged means nothing to do.** Loading records a hash of the bundle (its
   manifest and files) and the image digests it resolved. Loading or updating to
   the same hash is a no-op that says `unchanged`, and the hash is how an

@@ -151,7 +151,7 @@ def apply_app_config(
   apply_config_sets(spec, [(n, v) for n, v in changed if "." not in n], store)
   for name, value in changed:
     if name.startswith(VOLUME_PREFIX):
-      bind(spec, name.removeprefix(VOLUME_PREFIX), value, store, ctx.config)
+      bind(spec, name.removeprefix(VOLUME_PREFIX), value, ctx)
     elif name.startswith(ROUTE_PREFIX):
       assign_route(spec, name.removeprefix(ROUTE_PREFIX), value, ctx)
     elif name.startswith(BACKUP_PREFIX):

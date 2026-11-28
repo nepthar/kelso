@@ -9,7 +9,7 @@ from kelso.lib import kproxy
 from kelso.lib.app_inventory import no_bundle_message
 from kelso.lib.apps import AppID, record_app_action
 from kelso.lib.bundle import app_id_from_path, is_pathlike, load_bundle
-from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG, Config, parse_route_providers
+from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG, parse_route_providers
 from kelso.lib.kelso import KelsoCtx, LoadedAppPaths
 from kelso.lib.lifecycle._common import logger, managed_volume_dirs
 from kelso.lib.lifecycle.routes import take_down_routes
@@ -413,9 +413,7 @@ def set_network(spec: AppSpec, mode: str | None, store: AppStore) -> None:
   store.set_network_mode(None if mode == spec.network_mode else mode)
 
 
-def bind(
-  spec: AppSpec, volname: str, host_volume_tag: str, store: AppStore, config: Config
-) -> None:
+def bind(spec: AppSpec, volname: str, host_volume_tag: str, ctx: KelsoCtx) -> None:
   app = spec.app
 
   if volname not in spec.volumes:
@@ -430,9 +428,9 @@ def bind(
       f"App {app} - volume {volname}, kind={vol.kind}, only host volumes can be bound"
     )
 
-  host_vol = config.host_volumes.get(host_volume_tag)
+  host_vol = ctx.config.host_volumes.get(host_volume_tag)
   if host_vol is None:
-    known = ", ".join(sorted(config.host_volumes)) or "(none)"
+    known = ", ".join(sorted(ctx.config.host_volumes)) or "(none)"
     raise ValueError(
       f"App {app} - host volume {host_volume_tag!r} is not configured; "
       f"known tags: {known}. Add [host_volume.{host_volume_tag}] to config.toml"
@@ -459,7 +457,7 @@ def bind(
       f"[host_volume.{host_volume_tag}]"
     )
 
-  store.set_bind(volname, host_volume_tag)
+  ctx.app_store(app).set_bind(volname, host_volume_tag)
 
 
 def _refuse_version_change(app: AppID, spec: AppSpec, ctx: KelsoCtx) -> None:

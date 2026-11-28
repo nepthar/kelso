@@ -9,7 +9,6 @@ from typing import Any, Literal
 
 from kelso.lib import kproxy
 from kelso.lib.apps import AppID
-from kelso.lib.bundle import is_pathlike
 from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG, Config
 from kelso.lib.connections import (
   CONN_KEY_PREFIX,
@@ -307,95 +306,91 @@ def _load_connections(
   return resolved
 
 
-def _host_volume_target(
+def _host_volume_paths(
   spec: AppSpec,
-  name: str,
-  bound: str | None,
+  binds: Mapping[str, str],
   config: Config,
   issues: list[ConfigIssue],
-  config_cmd: str,
-) -> Path | None:
-  """The path a host volume is bound to: a host volume tag, or a path itself."""
-  volume = spec.volumes[name]
-  bind_cmd = f"`{config_cmd} {spec.app} volume.{name}=<host_volume>`"
-  if bound is None:
-    issues.append(
-      ConfigIssue(
-        f"volume {name}: not bound to a host volume",
-        f"Bind with {bind_cmd}",
+) -> dict[str, Path]:
+  """The path each host volume's bound tag names, where the tag is usable."""
+  paths = {}
+  for name, volume in spec.volumes.items():
+    if volume.kind != "host":
+      continue
+    bind_cmd = f"`kelso config {spec.app} volume.{name}=<host_volume>`"
+    tag = binds.get(name)
+    if tag is None:
+      issues.append(
+        ConfigIssue(
+          f"volume {name}: not bound to a host volume", f"Bind with {bind_cmd}"
+        )
       )
-    )
-    return None
-
-  host_vol = None if is_pathlike(bound) else config.host_volumes.get(bound)
-  if host_vol is None and not is_pathlike(bound):
-    known = ", ".join(sorted(config.host_volumes)) or "(none)"
-    issues.append(
-      ConfigIssue(
-        f"volume {name}: bound to unknown host volume {bound!r}",
-        f"Add [host_volume.{bound}] to config.toml, or re-bind with {bind_cmd}. "
-        f"Known host volumes: {known}",
+      continue
+    host_vol = config.host_volumes.get(tag)
+    if host_vol is None:
+      known = ", ".join(sorted(config.host_volumes)) or "(none)"
+      issues.append(
+        ConfigIssue(
+          f"volume {name}: bound to unknown host volume {tag!r}",
+          f"Add [host_volume.{tag}] to config.toml, or re-bind with {bind_cmd}. "
+          f"Known host volumes: {known}",
+        )
       )
-    )
-    return None
-  if host_vol is not None and host_vol.readonly and not volume.readonly:
-    issues.append(
-      ConfigIssue(
-        f"volume {name}: host volume {bound!r} is readonly, but the "
-        f"app volume is writable",
-        f"Declare {name} with readonly = true, or use a writable host volume",
+      continue
+    if host_vol.readonly and not volume.readonly:
+      issues.append(
+        ConfigIssue(
+          f"volume {name}: host volume {tag!r} is readonly, but the "
+          f"app volume is writable",
+          f"Declare {name} with readonly = true, or use a writable host volume",
+        )
       )
-    )
-    return None
-
-  path = host_vol.path if host_vol is not None else Path(bound)
-  # Docker would create an empty directory at a missing bind source.
-  # Files are allowed — a host volume may be a single file.
-  if not path.exists():
-    issues.append(
-      ConfigIssue(
-        f"volume {name}: {bound!r} path does not exist: {path}",
-        f"Make {path} available again, or re-bind with {bind_cmd}",
-        load_blocking=True,
+      continue
+    path = host_vol.path
+    # Docker would create an empty directory at a missing bind source.
+    # Files are allowed — a host volume may be a single file.
+    if not path.exists():
+      issues.append(
+        ConfigIssue(
+          f"volume {name}: host volume {tag!r} path does not exist: {path}",
+          f"Make {path} available again, or re-bind with {bind_cmd}",
+          load_blocking=True,
+        )
       )
-    )
-    return None
-  if host_vol is not None and host_vol.require_mount and not path.is_mount():
-    issues.append(
-      ConfigIssue(
-        f"volume {name}: host volume {bound!r} is not mounted at {path}",
-        f"Mount the share at {path}, or clear require_mount on [host_volume.{bound}]",
-        load_blocking=True,
+      continue
+    if host_vol.require_mount and not path.is_mount():
+      issues.append(
+        ConfigIssue(
+          f"volume {name}: host volume {tag!r} is not mounted at {path}",
+          f"Mount the share at {path}, or clear require_mount on [host_volume.{tag}]",
+          load_blocking=True,
+        )
       )
-    )
-    return None
-  return path
+      continue
+    paths[name] = path
+  return paths
 
 
 def volume_links(
   spec: AppSpec,
-  binds: Mapping[str, str],
+  host_paths: Mapping[str, Path],
   run_path: Path,
   data_roots: Mapping[str, Path],
-  config: Config,
   issues: list[ConfigIssue],
-  config_cmd: str,
   *,
   app_root: Path | None = None,
 ) -> dict[str, VolumeLink]:
   """Each volume's link under `run_path`, and what it points at.
 
   App volumes come from `app_root`, or else the bundle copy in `run_path`. A
-  managed volume whose kind has no entry in `data_roots` is left out.
+  host volume missing from `host_paths`, or a managed one whose kind is missing
+  from `data_roots`, is left out: the caller has said why in `issues`.
   """
   links = {}
   for name, volume in spec.volumes.items():
     destination = run_path / volume.run_rel_path
     if volume.kind == "host":
-      target = _host_volume_target(
-        spec, name, binds.get(name), config, issues, config_cmd
-      )
-      if target is not None:
+      if (target := host_paths.get(name)) is not None:
         links[name] = VolumeLink(target, target, destination, mkdir=False)
     elif volume.kind == "app":
       src = volume.src or name
@@ -436,14 +431,13 @@ def _load_volume_links(
       for name, volume in spec.volumes.items()
       if volume.kind == kind
     )
+  binds = ctx.app_store(spec.app).list_binds()
   return volume_links(
     spec,
-    ctx.app_store(spec.app).list_binds(),
+    _host_volume_paths(spec, binds, config, issues),
     config.run_root / spec.app,
     data_roots,
-    config,
     issues,
-    PROD_CONFIG_CMD,
   )
 
 

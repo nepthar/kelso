@@ -234,14 +234,14 @@ def run_config(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     generate_missing_config(spec, store)
 
     if args.edit:
-      request = dev_config_request(spec, store, ctx.config)
+      request = dev_config_request(spec, store)
       response = collect(
         request, f"set values with `kelso dev config {args.target} NAME=VALUE`"
       )
       if response == EMPTY_CONFIG_RESPONSE:
         print("No changes")
         return
-      _report(apply_dev_config(spec, response, store, ctx.config), spec, store, ctx)
+      _report(apply_dev_config(spec, response, store), spec, store, ctx)
     elif not args.items:
       _list_config(spec, store, ctx)
     elif any("=" in item for item in args.items):
@@ -295,7 +295,7 @@ def _print_traffic(app: AppID, spec: AppSpec, ctx: KelsoCtx) -> None:
 def _fill_missing_config(
   spec: AppSpec, source: Path, store: AppStore, ctx: KelsoCtx
 ) -> None:
-  request = dev_config_request(spec, store, ctx.config)
+  request = dev_config_request(spec, store)
   if not request.missing():
     return
   response = collect(
@@ -303,7 +303,7 @@ def _fill_missing_config(
     f"set them with `kelso dev config {source} NAME=VALUE`, then run this again",
   )
   if response != EMPTY_CONFIG_RESPONSE:
-    apply_dev_config(spec, response, store, ctx.config)
+    apply_dev_config(spec, response, store)
 
 
 def _set_config(
@@ -322,7 +322,7 @@ def _set_config(
     )
   typed = {name: read_secret(name) for name in typed_names}
 
-  request = dev_config_request(spec, store, ctx.config)
+  request = dev_config_request(spec, store)
   values = {}
   for name, value in pairs:
     if request.field(name) is None:
@@ -335,12 +335,12 @@ def _set_config(
       value = spec.network_mode
     values[name] = value
 
-  written = apply_dev_config(spec, ConfigResponse(values=values), store, ctx.config)
+  written = apply_dev_config(spec, ConfigResponse(values=values), store)
   _report(written, spec, store, ctx)
 
 
 def _get_config(spec: AppSpec, name: str, store: AppStore, ctx: KelsoCtx) -> None:
-  field = dev_config_request(spec, store, ctx.config).field(name)
+  field = dev_config_request(spec, store).field(name)
   if field is None:
     raise ValueError(
       f"{spec.app} has no dev config named {name!r}; "
@@ -356,7 +356,7 @@ def _get_config(spec: AppSpec, name: str, store: AppStore, ctx: KelsoCtx) -> Non
 
 
 def _list_config(spec: AppSpec, store: AppStore, ctx: KelsoCtx) -> None:
-  request = dev_config_request(spec, store, ctx.config)
+  request = dev_config_request(spec, store)
   mode = store.get_network_mode()
   mode_note = (
     f"{mode} (set by you; the manifest says {spec.network_mode})"
@@ -393,7 +393,7 @@ def _list_config(spec: AppSpec, store: AppStore, ctx: KelsoCtx) -> None:
 
 def _report(written: list[str], spec: AppSpec, store: AppStore, ctx: KelsoCtx) -> None:
   print(f"Set {', '.join(written)}" if written else "No changes")
-  missing = dev_config_request(spec, store, ctx.config).missing()
+  missing = dev_config_request(spec, store).missing()
   print(
     f"Still needs: {', '.join(missing)}" if missing else "All required config is set"
   )

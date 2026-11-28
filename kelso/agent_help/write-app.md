@@ -45,7 +45,7 @@ sidecar on top without maintaining a custom image.
    it is healthy, and prints its URLs on 127.0.0.1. If the app needs config or
    a host volume, it refuses with exit 2 when there is no terminal and names
    what is missing; set each with `kelso dev config <path> NAME=VALUE` (a host
-   volume takes a path such as `./photos`, or a configured tag) and run
+   volume takes the path of a folder or file that exists) and run
    `kelso dev start <path>` again. Inspect output with
    `kelso dev logs <app> --tail 50`, list dev apps with `kelso dev ps`, stop
    with `kelso dev stop <app>`, and wipe dev state with `kelso dev clear <app>`.
