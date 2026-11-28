@@ -5,6 +5,51 @@ provides it. **Released as 1.0, but with one
 operator: no users to migrate, no backwards compatibility.** Delete old code paths rather than
 deprecating them. Don't write migration or compatibility code unless asked.
 
+## Philosophy
+
+When two competing designs are on the table, use these principles to choose:
+
+- **Compute like it's 1997 (sovereignty, zero lock-in).** Hardware you own,
+  data at home, your recovery phrase. Erase kelso and you still have an
+  organized, functional folder tree of Docker Compose projects and readable
+  text files. Never introduce opaque state or vendor lock-in.
+- **Small cloud, not hyperscale.** Designed for a single kelso host (homelab
+  or small business), not failover, multi-node scheduling, or hundreds of
+  concurrent users. A small operator can tolerate seconds — even fifteen
+  minutes — of downtime for a backup or update; what they cannot tolerate is
+  corrupt data or an irreversible change. Trade uptime for simplicity,
+  coherence, and reversibility every time.
+- **Total control without giving up ease of use.** Full ownership should not
+  require sysadmin toil, and ease of use should not require a walled garden.
+  Separate *what* an app needs (its manifest) from *how* the host provides it
+  (one-time host config) so you keep both.
+- **As simple as possible, and no simpler.** Folders, text files, append-only
+  `logtab`, strict TOML, plain git repos. Refuse loudly with the exact fixing
+  command instead of guessing, retrying, or auto-orchestrating (for example, a
+  failed `kelso update` reports the failure and names the `kelso restore`
+  command rather than auto-rolling back).
+- **No surprises.** Trust is inspectable before and after running: strict
+  manifests, capability cards, danger callouts, and `kproxy` egress visibility
+  (`watch` / `ask` / `restrict`). Safe defaults with honest escape hatches
+  (`[run.<unit>.compose]`) rather than hidden magic.
+- **Copy, modify, share.** A bundle is a visible management and modification
+  layer on top of a Docker image — as thin as wrapping an upstream app
+  (AdGuard, Jellyfin) or as involved as a full app on a pinned runtime image
+  (Python, Rails). Apps are copied, modified, and shared as files and plain git
+  repos, not shopped for in an app store.
+- **An agent drives; a human approves.** Every command, error, and `agent-help`
+  doc is written so a shell agent can act without guessing and a human can
+  review and approve. The CLI (with selective `--json` on query commands) is
+  the interface — no MCP server. Normal operation never requires an agent to
+  see, invent, or pass a secret: kelso generates `auto` secrets, and the
+  operator enters manual secrets in `kelso-ui` or `kelso config <app> --edit`.
+  Bundle development runs through `kelso dev`, not loose workstation runtimes.
+- **Non-goals & targets.** No app store or registry, no Docker-in-Docker
+  packaging, no custom OS/ISO, no Kubernetes/failover orchestration. Two
+  supported workflows: **dev** on a workstation (macOS with Docker Desktop or
+  Ubuntu, no `kelsod`) and **hosting** on a kelso host (Ubuntu / Raspberry Pi
+  OS with systemd and `kelsod`).
+
 ## How to work here
 
 **Smallest thing that works, first.** A function before a module, a module
@@ -69,8 +114,10 @@ change; skip tests entirely for cosmetic ones.
 - Errors are `ValueError` / `RuntimeError`, in plain English, for a person or
   an agent to act on. When the fix is obvious, the message names it, as the
   command to run where there is one. A message that is already clear on its
-  own (`"a b" is not a valid app id`) needs nothing added. No error codes or
-  structured fields.
+  own (`"a b" is not a valid app id`) needs nothing added. No error codes.
+  Diagnostic views (`doctor`, `problems`, `ConfigIssue`) use a flat
+  `{subject, problem, fix}` record rendered as text or `--json`, without error
+  codes.
 - **Output.** What a command produces -- a table, a value, a receipt -- is
   `print()`ed to stdout, so it can be piped. Everything else is narration and
   goes through `logging` (`getLogger("kelso.…")`), which the CLI shows on
