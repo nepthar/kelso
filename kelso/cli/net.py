@@ -89,7 +89,12 @@ def _show(spec: AppSpec, ctx: KelsoCtx) -> None:
 
 
 def summary(
-  spec: AppSpec, last: Mapping[str, Any], decided: Mapping[str, str], mode: str
+  spec: AppSpec,
+  last: Mapping[str, Any],
+  decided: Mapping[str, str],
+  mode: str,
+  *,
+  config_cmd: str = "kelso config",
 ) -> str:
   stats = last.get("stats") or {}
   lines = ["Traffic in its last run:", _table(spec, stats, decided)]
@@ -113,7 +118,7 @@ def summary(
   if mode == "restrict":
     lines.append(
       "In restrict, a name not listed fails at its DNS lookup and isn't counted. "
-      f"To see those: kelso config {spec.app} network.mode=watch"
+      f"To see those: {config_cmd} {spec.app} network.mode=watch"
     )
   return "\n".join(lines)
 

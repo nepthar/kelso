@@ -163,32 +163,32 @@ LAST_RUN = {
 def test_dev_says_what_it_reached_when_it_stops(kelso_env):
   nas = 'nas = { kind = "http", address = "10.0.0.5:80" }\n'
   _write(kelso_env, RESTRICTED.replace("[run.main]", nas + "\n[run.main]", 1))
-  assert kelso_env.run("load", APP).returncode == 0
-  assert kelso_env.run("config", APP, "network.mode=watch").returncode == 0
+  bundle = str(kelso_env.local_repo / f"{APP}.klso")
+  assert kelso_env.run("dev", "config", bundle, "network.mode=watch").returncode == 0
   _kproxy_answers(kelso_env, {"stats-file": LAST_RUN})
 
-  ran = kelso_env.run("dev", str(kelso_env.local_repo / f"{APP}.klso"))
-  assert ran.returncode == 0, ran.stderr
-  out = ran.stdout
-  assert "watch: the domains it reaches are listed when it stops" in out
+  started = kelso_env.run("dev", "start", bundle)
+  assert started.returncode == 0, started.stderr
+  assert "watch: the domains it reaches are listed when it stops" in started.stdout
+
+  stopped = kelso_env.run("dev", "stop", APP)
+  assert stopped.returncode == 0, stopped.stderr
+  out = stopped.stdout
   assert "Traffic in its last run:" in out
   assert "Still waiting when it stopped: held.net" in out
   assert 'example_site = { kind = "web", hosts = ["example-site.org"] }' in out
   assert 'hosts = ["weather.com"]' not in out  # already listed
   assert 'hosts = ["nas"]' not in out
 
-  shown = kelso_env.run("net", APP)
-  assert "Not running" in shown.stdout
-  assert "example-site.org" in shown.stdout
-
 
 def test_a_restrict_dev_run_says_unlisted_names_are_not_counted(kelso_env):
   _write(kelso_env, RESTRICTED)
-  assert kelso_env.run("load", APP).returncode == 0
+  bundle = str(kelso_env.local_repo / f"{APP}.klso")
   _kproxy_answers(kelso_env, {"stats-file": {"stats": {}, "pending": []}})
-  ran = kelso_env.run("dev", str(kelso_env.local_repo / f"{APP}.klso"))
-  assert "fails at its DNS lookup" in ran.stdout
-  assert f"kelso config {APP} network.mode=watch" in ran.stdout
+  assert kelso_env.run("dev", "start", bundle).returncode == 0
+  stopped = kelso_env.run("dev", "stop", APP)
+  assert "fails at its DNS lookup" in stopped.stdout
+  assert f"kelso dev config {APP} network.mode=watch" in stopped.stdout
 
 
 def _client():

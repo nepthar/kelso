@@ -79,36 +79,18 @@ probably work, but nothing is claimed for them until they are tested.
 What an agent can rely on, on every command. This extends what kelso already
 does well (refuse, and name the fix) into something an agent can parse.
 
-- **Docs written for agents first.** `docs/agent/` holds task-shaped
-  instructions an agent follows: install kelso, write a bundle, deploy and
-  publish an app, update it, recover from each known failure. Each step says
-  what to run, what success looks like, and what to do otherwise. A root
-  `llms.txt` points at them. Human docs stay, but they are not where an agent is
-  sent.
-- **`kelso docs agent`** prints those docs from the installed kelso, so an
-  agent always reads the playbook for the version it is driving, never a newer
-  one from the web.
-- **`--json` where scripting needs it.** Query and handoff commands (`version`,
-  `status <app>`, `ps`, `config`, `doctor`/`problems`, `activity`) offer
-  `--json` so scripts and kelso-to-kelso calls never scrape a table. Mutation
-  verbs stay clean prose: an LLM reads concise stdout/stderr receipts without
-  needing a JSON schema on every command.
-- **Exit codes that mean something.** 0 done; 1 failed while doing it; 2 refused
-  before doing anything, always paired with a plain-English reason and fix on
-  `stderr`. An agent knows from the code alone whether anything changed and from
-  `stderr` how to unblock it.
+- **`--json` on the rest of the query commands.** `ps`, `doctor`/`problems`,
+  `activity` and a new `kelso version` offer `--json`, as `status <app>` and
+  `config` already do, so scripts and kelso-to-kelso calls never scrape a
+  table. Mutation verbs stay prose.
 - **Problems as data.** Every refusal, `doctor` finding and start blocker is
   `{subject, problem, fix}`—plain English with the minimal useful fix, rendered
   as text for humans and `--json` where scripted. No error-code taxonomy to
   maintain.
-- **Questions as data.** When a plan cannot go ahead without an answer (a
-  required config value, a host volume to bind), the command exits 2 and prints
-  the `ConfigRequest` it needs as JSON. The answer is a `ConfigResponse`, given
-  with `kelso config <app> NAME=VALUE`, the same one the TUI and the web form fill.
-  Plan, answer, plan again converges to ready.
-- **Nothing waits on a terminal that isn't there.** A command that would ask
-  `[y/N]` checks for a terminal first. Without one it refuses with exit 2 and
-  names `--yes` on `stderr`, instead of waiting for an answer that never comes.
+- **Questions as data.** When a command refuses for want of an answer (a
+  required config value, a host volume to bind), it prints the `ConfigRequest`
+  it needs as JSON along with exit 2, instead of only naming the fields. Today
+  that takes a second call to `kelso config <app> --json`.
 - **Plan, then apply.** Anything that changes state can print what it will do
   without doing it (`--plan`), as text for a human and JSON for the agent. Most
   verbs already build a plan object first (`RemovalPlan`, `RestorePlan`,
@@ -139,29 +121,13 @@ does well (refuse, and name the fix) into something an agent can parse.
 The point of kelso for its first user: an agent writes a new app and it goes
 live.
 
-- **Work locally, deploy with one command. This comes first.** Kelso runs on
-  the laptop as well as on the box, and the flow is:
-  1. `kelso new <app> --template <name>` makes the project, an ordinary folder
-     under version control.
-  2. `kelso dev <app>` runs it on the laptop exactly as the box will: the same
-     manifest, runtime image, start script and volumes. The person and their
-     agent edit, run and fix here.
-  3. `kelso deploy <app> <host>` copies the bundle to the box over `ssh`, loads
-     and starts it there, and reports live or failed with the reason.
-
-  `deploy` refuses, with exit code 2 and the reason and fix on `stderr`, before
-  copying anything when preconditions fail (missing bundle files, a different
-  loaded origin, or a version mismatch between workstation and host). `new`,
-  `dev` and `deploy` are the dev workflow, so they run on the dev platforms,
-  without kelsod.
-- **`ssh` is the transport.** Whoever can `ssh` to the
-  box can deploy to it; there is no new login, port or certificate. `deploy`
-  connects with `BatchMode=yes`, so a password prompt fails fast instead of
-  hanging an agent. It runs `kelso version --json` on the box, copies the
-  bundle (skipped when the box already has that hash), and runs `kelso load`
-  and `kelso start` there with `--json`. The remote commands survive a dropped
-  connection: they keep running on the box, and running `deploy` again
-  reattaches to the activity instead of starting a second one.
+- **`deploy` checks kelso's version on both ends.** It runs `kelso version
+  --json` on the box and refuses with exit 2, before copying anything, when the
+  workstation and the host disagree in a way the bundle depends on.
+- **`deploy` survives a dropped connection.** It skips the copy when the box
+  already has the bundle's hash, and the remote load and start keep running on
+  the box: running `deploy` again reattaches to that activity instead of
+  starting a second one.
 - **`kelso host setup <host>`** turns a fresh Ubuntu machine reachable over
   `ssh` into a kelso box: it installs docker and kelso, runs `kelso init` and
   starts kelsod. When the terminal is interactive, `sudo` asks for the password
@@ -220,25 +186,6 @@ live.
   provisioned with generated credentials, and offers the URL as
   `${conn.<name>.url}`. The database is part of the app, so its backups and
   restores stay whole.
-- **The dev loop an agent can close.** Today `kelso dev` holds the foreground
-  and loads straight into the real `var/run/` and `conf/apps/`, forcing agents
-  to background it and `kill <pid>` and risking cross-contamination with real
-  apps. Replace it with a small, isolated subcommand tree:
-  - `kelso dev start <path>` re-materializes from `<path>` (no separate
-    `load`/`reload`), starts or restarts the dev copy, waits until healthy, and
-    prints the live URLs (or startup logs on failure).
-  - `kelso dev stop <path|app>` stops and removes the dev containers (printing
-    the kproxy `[connections]` summary if proxied).
-  - `kelso dev ps` lists all running dev apps straight from Docker labels
-    (`kelso.dev=true`, `kelso.dev_source`), never from kelso's folder tree.
-  - `kelso dev logs <path|app>` shows dev container logs.
-  - `kelso dev clear <path|app>` removes the entire `$kelso/var/dev/<app>`
-    directory (refusing while running), keeping the subcommand surface minimal.
-
-  Dev runs use their own Docker project (`kelso_dev_<app>`), ephemeral host
-  ports unless pinned, and keep their compose file, volumes and encrypted
-  `config.logtab` under `var/dev/<app>/` so they never collide with real apps,
-  `kelso ps`, `kelso up/down`, `kelsodb` or backups.
 - **Unchanged means nothing to do.** Loading records a hash of the bundle (its
   manifest and files) and the image digests it resolved. Loading or updating to
   the same hash is a no-op that says `unchanged`, and the hash is how an
@@ -289,10 +236,10 @@ it was before the update, from its update backup.** There is no separate
 update state or migration engine; backups are the mechanism, so they have to
 be bulletproof.
 
-- **A health gate decides "works".** After loading the new version, `update`
-  starts the app and waits for every unit to be healthy (or, with no
-  healthcheck, still running after the settle time). Anything else, including a
-  failed load, restores the update backup and starts the app again.
+- **A failed update puts itself back.** `update` already waits for every unit
+  to be healthy and, when one isn't, names the `kelso restore` that undoes it.
+  It should run that restore itself, for a failed load too, and start the app
+  again.
 - **Backups that can always be restored:**
   - Record the image digests the app ran, and have `cleanup` keep any image a
     kept backup names. Today `cleanup` removes images no *loaded* app uses,

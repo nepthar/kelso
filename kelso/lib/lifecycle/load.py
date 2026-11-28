@@ -26,6 +26,7 @@ from kelso.lib.run_layout import (
 )
 from kelso.lib.secrets import SecretGenerationError, generate_secret
 from kelso.lib.spec import AppSpec
+from kelso.lib.store import AppStore
 from kelso.lib.util import now_ts, same_path
 
 INCOMING = ".app_bundle.incoming"
@@ -95,8 +96,7 @@ def _discard_incoming(run_path: Path) -> None:
     run_path.rmdir()
 
 
-def _generate_missing_config(spec: AppSpec, ctx: KelsoCtx) -> None:
-  store = ctx.app_store(spec.app)
+def generate_missing_config(spec: AppSpec, store: AppStore) -> None:
   for config_name, config in spec.config.items():
     if config.default is None or store.has_config(config_name):
       continue
@@ -174,7 +174,7 @@ def _make_link(destination: Path, target: Path) -> None:
   destination.symlink_to(target)
 
 
-def _rebuild_volume_links(spec: AppSpec, run_data: AppRunData) -> tuple[str, ...]:
+def rebuild_volume_links(spec: AppSpec, run_data: AppRunData) -> tuple[str, ...]:
   volumes_root = run_data.run_path / "volumes"
   existing = _existing_volume_kinds(volumes_root)
 
@@ -272,7 +272,7 @@ def materialize(spec: AppSpec, ctx: KelsoCtx) -> tuple[AppRunData, tuple[str, ..
       )
     )
 
-  dropped = _rebuild_volume_links(spec, run_data)
+  dropped = rebuild_volume_links(spec, run_data)
   _rebuild_kproxy_dir(spec, run_data)
   with open(ctx.loaded_paths(spec.app).compose_path, "w") as f:
     yaml.safe_dump(make_compose_dict(spec, run_data), f, sort_keys=False)
@@ -360,9 +360,8 @@ def _check_binding(ctx: KelsoCtx, target: LoadTarget, *, force: bool) -> None:
 
 
 def apply_config_sets(
-  spec: AppSpec, sets: list[tuple[str, str]], ctx: KelsoCtx
+  spec: AppSpec, sets: list[tuple[str, str]], store: AppStore
 ) -> None:
-  store = ctx.app_store(spec.app)
   for name, value in sets:
     config = spec.config.get(name)
     if not config:
@@ -402,7 +401,7 @@ def assign_route(spec: AppSpec, route_name: str, raw: str, ctx: KelsoCtx) -> lis
   return tags
 
 
-def set_network(spec: AppSpec, mode: str | None, ctx: KelsoCtx) -> None:
+def set_network(spec: AppSpec, mode: str | None, store: AppStore) -> None:
   if mode is not None and mode not in NETWORK_MODES:
     choices = ", ".join(m for m in NETWORK_MODES if m != "host")
     raise ValueError(f"network mode {mode!r} is not one of {choices}, or default")
@@ -411,7 +410,7 @@ def set_network(spec: AppSpec, mode: str | None, ctx: KelsoCtx) -> None:
       f"{spec.app}: host networking can't be switched to or from; "
       f"it is the manifest's to choose"
     )
-  ctx.app_store(spec.app).set_network_mode(None if mode == spec.network_mode else mode)
+  store.set_network_mode(None if mode == spec.network_mode else mode)
 
 
 def bind(spec: AppSpec, volname: str, host_volume_tag: str, ctx: KelsoCtx) -> None:
@@ -534,7 +533,7 @@ def load(
     if was_loaded:
       take_down_routes(app, ctx)
 
-    _generate_missing_config(spec, ctx)
+    generate_missing_config(spec, ctx.app_store(spec.app))
     _apply_default_route_assignments(spec, ctx)
 
     try:

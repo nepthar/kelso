@@ -242,7 +242,7 @@ beats the manifest's own `web` host. `kelso ps` and `kelso status` say when an
 app in `ask` is waiting on you.
 
 To find out what an app needs, run it in `watch`, use it, and read
-`kelso net <app>`. `kelso dev` prints the same table when it stops, with a
+`kelso net <app>`. `kelso dev stop` prints the same table for a dev app, with a
 `[connections]` line for each domain it reached that the manifest doesn't list. A refused name in `restrict` fails at its DNS lookup, so it
 never shows up there.
 

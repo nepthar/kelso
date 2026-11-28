@@ -1,5 +1,5 @@
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from logging import getLogger
 
 from kelso.lib.apps import AppID, read_last_app_action
@@ -105,11 +105,17 @@ def _down(ctx: KelsoCtx, groups: Iterable[int]) -> list[str]:
   return problems
 
 
-def wait_ready(apps: list[AppID], wait: float = DEFAULT_WAIT) -> list[AppID]:
+def wait_ready(
+  apps: list[AppID],
+  wait: float = DEFAULT_WAIT,
+  *,
+  loader: Callable[[], dict[str, tuple[KelsoRunUnitStatus, ...]]] | None = None,
+) -> list[AppID]:
+  read = loader or load_kelso_run_unit_status
   began = time.monotonic()
   while True:
     settled = time.monotonic() - began >= SETTLE
-    units = load_kelso_run_unit_status()
+    units = read()
     pending = [app for app in apps if not _ready(units.get(app, ()), settled)]
     if (
       not pending
@@ -121,12 +127,17 @@ def wait_ready(apps: list[AppID], wait: float = DEFAULT_WAIT) -> list[AppID]:
 
 
 def ensure_ready(
-  app: AppID, *, wait: float = DEFAULT_WAIT, backup: str | None = None
+  app: AppID,
+  *,
+  wait: float = DEFAULT_WAIT,
+  backup: str | None = None,
+  loader: Callable[[], dict[str, tuple[KelsoRunUnitStatus, ...]]] | None = None,
+  logs_cmd: str | None = None,
 ) -> None:
-  """Wait until `app` is ready, or raise with its unit states and rollback hint."""
-  if not wait_ready([app], wait):
+  read = loader or load_kelso_run_unit_status
+  if not wait_ready([app], wait, loader=read):
     return
-  units = load_kelso_run_unit_status().get(app, ())
+  units = read().get(app, ())
   detail = (
     ", ".join(f"{u.run_unit}: {u.status or u.state}" for u in units)
     or "no containers running"
@@ -136,8 +147,9 @@ def ensure_ready(
     if backup
     else ""
   )
+  logs_hint = logs_cmd or f"kelso logs {app}"
   raise RuntimeError(
-    f"{app} did not become healthy ({detail}). Check `kelso logs {app}`.{back}"
+    f"{app} did not become healthy ({detail}). Check `{logs_hint}`.{back}"
   )
 
 
