@@ -395,8 +395,8 @@ def prepare_dev(
     subnet=_allocate_subnet(app, store, ctx) if mode in PROXIED_MODES else None,
     issues=issues,
     config_cmd=DEV_CONFIG_CMD,
-    route_bind=DEV_BIND,
-    port_bind=DEV_BIND,
+    route_binds=(DEV_BIND,),
+    port_binds=(DEV_BIND,),
     link_address=DEV_BIND,
   )
   if run_data.start_blockers:

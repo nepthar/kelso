@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from kelso.lib.apps import AppID
 from kelso.lib.config import RouteProviderEntry
 from kelso.lib.configflow import ConfigField
+from kelso.lib.route_address import RouteAddressError
 from kelso.lib.store import KelsoStore
 
 if TYPE_CHECKING:
@@ -57,6 +58,13 @@ class RouteProvider:
         f"route_provider.{tag}.args: missing {missing}; needs {cls.REQUIRED_ARGS}"
       )
     return dict(conf.args)
+
+  @staticmethod
+  def _route_ip(ctx: KelsoCtx) -> str:
+    try:
+      return ctx.config.route_address.first()
+    except RouteAddressError as e:
+      raise RouteProviderError(str(e)) from e
 
   @staticmethod
   def _secret(kelso_db: KelsoStore, ref: str) -> str:

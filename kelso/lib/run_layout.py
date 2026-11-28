@@ -1,4 +1,3 @@
-import ipaddress
 import re
 import socket
 from collections.abc import Mapping, Sequence
@@ -6,6 +5,8 @@ from dataclasses import dataclass, field
 from logging import getLogger
 from pathlib import Path
 from typing import Any, Literal
+
+import yaml
 
 from kelso.lib import kproxy
 from kelso.lib.apps import AppID
@@ -20,6 +21,7 @@ from kelso.lib.connections import (
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest import PROXIED_MODES
+from kelso.lib.route_address import RouteAddress, RouteAddressError
 from kelso.lib.spec import (
   KELSO_SUBDOMAIN_LABEL,
   PRIMARY_ROUTE_NAME,
@@ -82,11 +84,12 @@ def _port_string(
   return f"[{host_ip}]:{published}" if ":" in host_ip else f"{host_ip}:{published}"
 
 
-def route_bind_address(route_address: str) -> str | None:
-  try:
-    return str(ipaddress.ip_address(route_address))
-  except ValueError:
-    return None
+def _published(
+  host_port: int, container_port: int, proto: str, binds: tuple[str, ...]
+) -> list[str]:
+  if not binds:
+    return [_port_string(host_port, container_port, proto)]
+  return [_port_string(host_port, container_port, proto, host_ip=ip) for ip in binds]
 
 
 def address_on_host(address: str) -> bool:
@@ -220,9 +223,9 @@ class AppRunData:
   network_mode: str = "open"
   # None for an app that isn't behind kproxy, or one that can't be yet: see `issues`.
   restricted: "Restricted | None" = None
-  # Where route ports, and other ports, are published; None for every interface.
-  route_bind: str | None = None
-  port_bind: str | None = None
+  # Where route ports, and other ports, are published; empty for every interface.
+  route_binds: tuple[str, ...] = ()
+  port_binds: tuple[str, ...] = ()
 
   @property
   def load_blockers(self) -> tuple[ConfigIssue, ...]:
@@ -734,20 +737,23 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
       service["dns"] = [kproxy.proxy_address(restricted.subnet)]
     elif run_unit.routes or run_unit.ports:
       service["ports"] = [
-        _port_string(
+        published
+        for name in run_unit.routes
+        for published in _published(
           data.routes[name].host_port,
           data.routes[name].container_port,
-          host_ip=data.route_bind,
+          "tcp",
+          data.route_binds,
         )
-        for name in run_unit.routes
       ] + [
-        _port_string(
+        published
+        for name in run_unit.ports
+        for published in _published(
           data.ports[name].host_port,
           data.ports[name].container_port,
           data.ports[name].proto,
-          host_ip=data.port_bind,
+          data.port_binds,
         )
-        for name in run_unit.ports
       ]
 
     if spec.network_mode == "host":
@@ -776,14 +782,15 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
       source=restricted.source,
       subnet=restricted.subnet,
       ports=[
-        _port_string(
+        published
+        for i, (_, host_port, _, _, proto) in enumerate(
+          _ingress(data.routes, data.ports)
+        )
+        for published in _published(
           host_port,
           kproxy.ingress_port(i),
           proto,
-          host_ip=data.route_bind if host_port in route_ports else data.port_bind,
-        )
-        for i, (_, host_port, _, _, proto) in enumerate(
-          _ingress(data.routes, data.ports)
+          data.route_binds if host_port in route_ports else data.port_binds,
         )
       ],
     )
@@ -804,8 +811,8 @@ def build_run_data(
   subnet: str | None,
   issues: list[ConfigIssue],
   config_cmd: str,
-  route_bind: str | None,
-  port_bind: str | None = None,
+  route_binds: tuple[str, ...],
+  port_binds: tuple[str, ...] = (),
   link_address: str | None = None,
 ) -> AppRunData:
   config_values = _load_config_values(spec, store, issues, config_cmd)
@@ -832,8 +839,8 @@ def build_run_data(
     issues=tuple(issues),
     network_mode=mode,
     restricted=restricted,
-    route_bind=route_bind,
-    port_bind=port_bind,
+    route_binds=route_binds,
+    port_binds=port_binds,
   )
 
 
@@ -851,15 +858,7 @@ def load_run_data(spec: AppSpec, ctx: KelsoCtx) -> AppRunData:
         self_healing=True,
       )
     )
-  route_bind = route_bind_address(ctx.config.route_address)
-  if routes and route_bind and not address_on_host(route_bind):
-    issues.append(
-      ConfigIssue(
-        f"route_address {route_bind} is not an address on this host, so its "
-        f"routes cannot be published",
-        "Fix route_address in config.toml, or bring up the network it is on",
-      )
-    )
+  route_binds = _route_binds(ctx.config.route_address, issues) if routes else ()
   return build_run_data(
     spec,
     ctx.app_store(spec.app),
@@ -871,7 +870,55 @@ def load_run_data(spec: AppSpec, ctx: KelsoCtx) -> AppRunData:
     subnet=subnet,
     issues=issues,
     config_cmd=PROD_CONFIG_CMD,
-    route_bind=route_bind,
+    route_binds=route_binds,
+  )
+
+
+def _route_binds(address: RouteAddress, issues: list[ConfigIssue]) -> tuple[str, ...]:
+  fix = "Fix route_address in config.toml, or bring up the network it is on"
+  try:
+    binds = address.addresses()
+  except RouteAddressError as e:
+    issues.append(ConfigIssue(f"{e}, so routes cannot be published", fix))
+    return ()
+  if address.ip and not address_on_host(address.ip):
+    issues.append(
+      ConfigIssue(
+        f"route_address {address.ip} is not an address on this host, so its "
+        f"routes cannot be published",
+        fix,
+      )
+    )
+  return binds
+
+
+def moved_route_binds(spec: AppSpec, ctx: KelsoCtx) -> str | None:
+  """How a loaded app's route bindings no longer match route_address, if they don't."""
+  compose_path = ctx.loaded_paths(spec.app).compose_path
+  if not spec.routes or spec.network_mode == "host" or not compose_path.is_file():
+    return None
+  compose = yaml.safe_load(compose_path.read_text()) or {}
+  bound: set[str] = set()
+  for service in (compose.get("services") or {}).values():
+    for port in service.get("ports") or ():
+      parts = str(port).rsplit(":", 2)
+      if len(parts) == 3:
+        bound.add(parts[0].strip("[]"))
+  try:
+    current = set(ctx.config.route_address.addresses())
+  except RouteAddressError as e:
+    return f"{e}, so its routes cannot be republished; fix route_address in config.toml"
+  if bound == current:
+    return None
+  was = ", ".join(sorted(bound)) or "every interface"
+  now = (
+    f"now resolves to {', '.join(sorted(current))}"
+    if current
+    else "is now unset, which means every interface"
+  )
+  return (
+    f"its routes are published on {was}, but route_address {now}; "
+    f"`kelso restart {spec.app}` republishes them"
   )
 
 

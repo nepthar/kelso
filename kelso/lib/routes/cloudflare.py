@@ -64,7 +64,7 @@ class CloudflareTunnelRouteProvider(RouteProvider):
     return cls(
       api_token=api_token,
       kelso_domain=conf.domain,
-      route_address=ctx.config.route_address,
+      route_address=cls._route_ip(ctx),
       **args,
     )
 

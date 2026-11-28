@@ -987,7 +987,7 @@ kind = "noop"
 domain = "home.example"
 """
   )
-  assert load_config_file(config).route_address == ""
+  assert not load_config_file(config).route_address
 
 
 @pytest.mark.parametrize(

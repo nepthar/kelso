@@ -248,7 +248,7 @@ dns  = { port = "53/udp" }
   )
 
   data = replace(
-    run_data(spec, host_ports={"main": 41000, "dns": 41001}), route_bind=address
+    run_data(spec, host_ports={"main": 41000, "dns": 41001}), route_binds=(address,)
   )
   service = make_compose_dict(spec, data)["services"]["main"]
 

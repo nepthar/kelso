@@ -12,6 +12,7 @@ from kelso.lib.kelso import KelsoCtx
 from kelso.lib.kproxy import docker_too_old
 from kelso.lib.observations import AppObservation
 from kelso.lib.recovery import read_keyfile
+from kelso.lib.run_layout import moved_route_binds
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import ROUTES_UNPUBLISHED
 
@@ -301,6 +302,8 @@ def _app_problems(observation: AppObservation, ctx: KelsoCtx) -> list[str]:
         and not observation.running_count
       ):
         notes.append(f"should be running but is not; `kelso start {app}` says why")
+      if moved := moved_route_binds(spec, ctx):
+        notes.append(moved)
   # A route entry alone is the orphaned allocation warned about, not this.
   if observation.bundle_path is None and (
     observation.run_dir_exists or observation.containers

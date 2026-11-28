@@ -58,7 +58,7 @@ class PangolinRouteProvider(RouteProvider):
     return cls(
       api_key=api_key,
       kelso_domain=conf.domain,
-      route_address=ctx.config.route_address,
+      route_address=cls._route_ip(ctx),
       **args,
     )
 

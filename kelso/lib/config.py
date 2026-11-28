@@ -17,6 +17,11 @@ from kelso.lib.cronexpr import CronSchedule
 from kelso.lib.kproxy import DEFAULT_SUBNET_POOL, subnets
 from kelso.lib.recovery import read_keyfile
 from kelso.lib.repo import LOCAL_REPO, Repo, parse_github_url
+from kelso.lib.route_address import (
+  RouteAddress,
+  RouteAddressError,
+  parse_route_address,
+)
 from kelso.lib.util import validate_identifier
 
 VOLUME_KINDS = ("data", "temp", "bulk", "logs")
@@ -161,9 +166,7 @@ class Config:
   master_key: str
   port_base: int
   subnet_pool: str
-  route_address: str
-  # Where people reach a route's host port: link_address, route_address, or localhost.
-  link_address: str
+  route_address: RouteAddress
   default_route_provider: str
   route_providers: dict[str, RouteProviderEntry]
   host_volumes: dict[str, HostVolume]
@@ -193,12 +196,22 @@ class Config:
     self.master_key = master_key
     self.port_base = port_base
     self.subnet_pool = subnet_pool
-    self.route_address = route_address
-    self.link_address = link_address or route_address or "localhost"
+    self.route_address = parse_route_address(route_address)
+    self._link_address = link_address
     self.default_route_provider = default_route_provider
     self.route_providers = route_providers
     self.host_volumes = host_volumes or {}
     self.backup = backup or BackupEntry()
+
+  @property
+  def link_address(self) -> str:
+    """Where people reach a route's host port."""
+    if self._link_address:
+      return self._link_address
+    try:
+      return self.route_address.first() or "localhost"
+    except RouteAddressError:
+      return "localhost"
 
   @property
   def repos_root(self) -> Path:
@@ -433,14 +446,19 @@ def _validate_config(parsed: ConfigFile) -> list[str]:
     except ValueError as e:
       errors.append(f"route_provider tag {tag!r} is not a valid name: {e}")
 
+  try:
+    parse_route_address(parsed.route_address)
+  except RouteAddressError as e:
+    errors.append(str(e))
+
   if not parsed.route_address:
     proxying = sorted(
       tag for tag, entry in parsed.route_provider.items() if entry.kind != "noop"
     )
     if proxying:
       errors.append(
-        f"route_provider {proxying} need route_address to point at; "
-        f'set route_address = "<ip or hostname>" in config.toml'
+        f"route_provider {proxying} need route_address to point at; set "
+        f'route_address = "<an IP, or adapters such as eth0>" in config.toml'
       )
 
   for tag in parsed.host_volume:

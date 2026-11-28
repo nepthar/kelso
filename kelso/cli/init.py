@@ -19,6 +19,7 @@ from kelso.lib.doctor import tool_problems
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.receipt import volume_root_lines
 from kelso.lib.repo import LOCAL_REPO
+from kelso.lib.route_address import adapter_addresses
 
 logger = logging.getLogger("kelso.cli")
 
@@ -37,16 +38,17 @@ port_base = 41000
 # overlaps a network this machine is on.
 # subnet_pool = "10.250.0.0/16"
 
-# Where route providers send traffic: the address they reach this host at.
-# Required as soon as one is configured. On Docker Desktop, where they run in
-# containers, it is host.docker.internal. A top-level key, like link_address:
-# keep both above the first [table]. When it is an IP, route ports are
-# published on that address alone, not on every interface.
-# route_address = "10.0.0.5"
+# Where route ports are published and route providers send traffic: one IP
+# address of this host, or one or more of its network adapters, such as "eth0"
+# or "eth0,wlan0". An adapter follows whatever IPv4 address it has when an app
+# is loaded; providers point at the first one's. Unset, route ports are
+# published on every interface. Required as soon as a route provider is
+# configured. A top-level key, like link_address: keep both above the first
+# [table].
+# route_address = "eth0"
 
 # The host in links people click: the `<-` URLs `kelso status APP` prints and
-# the web UI. Defaults to route_address, then localhost. Set it when
-# route_address is a name only containers can use, as on Docker Desktop.
+# the web UI. Defaults to route_address's first address, then localhost.
 # link_address = "10.0.0.5"
 
 # Routes are auto-assigned to this provider tag on first load (like a config
@@ -185,6 +187,17 @@ def lan_address() -> str | None:
   return None if address.startswith(("127.", "0.")) else address
 
 
+def detected_route_address() -> tuple[str, str] | None:
+  """The adapter carrying this host's LAN address, or that address; and the address."""
+  address = lan_address()
+  if address is None:
+    return None
+  for name, addresses in adapter_addresses().items():
+    if address in addresses:
+      return name, address
+  return address, address
+
+
 def register(subparsers) -> None:
   parser = subparsers.add_parser("init", help="Initialize a kelso root directory")
   parser.add_argument(
@@ -292,11 +305,11 @@ def run(args: argparse.Namespace, _ctx) -> None:
     backups.mkdir(exist_ok=True)
     backups.chmod(0o700)
 
-  address = lan_address()
+  detected = detected_route_address()
   template = CONFIG_TEMPLATE
-  if address:
+  if detected:
     template = template.replace(
-      '# route_address = "10.0.0.5"', f'route_address = "{address}"'
+      '# route_address = "eth0"', f'route_address = "{detected[0]}"'
     )
   config_path.write_text(template)
 
@@ -310,8 +323,10 @@ def run(args: argparse.Namespace, _ctx) -> None:
 
   print(f"Initialized kelso {kelso_id} at {root}")
   print(f"  config:      {config_path}")
-  if address:
-    print(f"  address:     {address} (detected; edit route_address if it is wrong)")
+  if detected:
+    route_address, address = detected
+    shown = address if route_address == address else f"{route_address} ({address})"
+    print(f"  address:     {shown}, detected; edit route_address if it is wrong")
   else:
     print(
       "  address:     not detected; set route_address before adding a route provider"

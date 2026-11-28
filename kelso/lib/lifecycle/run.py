@@ -3,6 +3,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+import yaml
+
 from kelso.lib import kproxy
 from kelso.lib.activity import Detached
 from kelso.lib.app_inventory import no_bundle_message
@@ -33,7 +35,13 @@ from kelso.lib.lifecycle.routes import (
 )
 from kelso.lib.observations import changes_since_start
 from kelso.lib.routes import RouteProviderError, RouteProviderUnreachable
-from kelso.lib.run_layout import ConfigIssue, command_argv, load_run_data
+from kelso.lib.run_layout import (
+  ConfigIssue,
+  command_argv,
+  load_run_data,
+  make_compose_dict,
+  moved_route_binds,
+)
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import ROUTES_UNPUBLISHED
 from kelso.lib.util import now_ts
@@ -69,6 +77,10 @@ def start(app: AppID, ctx: KelsoCtx, bundle: Path | None = None) -> LoadResult:
     spec, run_data = result.spec, result.run_data
     if run_data.start_blockers:
       raise ValueError("\n".join(recovery_lines(app, run_data.start_blockers)))
+    if moved := moved_route_binds(spec, ctx):
+      logger.info("%s: %s", app, moved.partition(";")[0])
+      with open(paths.compose_path, "w") as f:
+        yaml.safe_dump(make_compose_dict(spec, run_data), f, sort_keys=False)
     if run_data.restricted is not None:
       major = server_major()
       if major is None:

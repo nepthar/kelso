@@ -143,14 +143,13 @@ def test_start_receipt_prefers_link_address_for_local_urls(kelso_env):
   kelso_env.config.write_text(
     kelso_env.config.read_text().replace(
       "port_base = 41000\n",
-      'port_base = 41000\nroute_address = "host.docker.internal"\n'
-      'link_address = "10.0.0.7"\n',
+      'port_base = 41000\nroute_address = "10.0.0.5"\nlink_address = "10.0.0.7"\n',
     )
   )
   started = kelso_env.run("start", "ports-demo")
   assert started.returncode == 0, started.stderr
   assert "http://10.0.0.7:41000" in started.stdout
-  assert "host.docker.internal" not in started.stdout
+  assert "10.0.0.5" not in started.stdout
 
 
 def test_rm_removes_run_state_configuration_and_managed_volumes(kelso_env):
@@ -1936,11 +1935,16 @@ def test_a_service_that_does_not_stay_up_is_reported(kelso_env, monkeypatch):
 
 def test_init_writes_the_address_it_detects(kelso_env, tmp_path, monkeypatch):
   monkeypatch.setattr(kelso.cli.init, "lan_address", lambda: "10.0.0.7")
+  monkeypatch.setattr(
+    kelso.cli.init,
+    "adapter_addresses",
+    lambda: {"lo": ["127.0.0.1"], "eth0": ["10.0.0.7"]},
+  )
   root = tmp_path / "fresh"
   result = run_at(kelso_env, root, "init", "--yes", "--no-mirror")
   assert result.returncode == 0, result.stderr
-  assert load_config_file(root / "config.toml").route_address == "10.0.0.7"
-  assert "10.0.0.7 (detected" in result.stdout
+  assert str(load_config_file(root / "config.toml").route_address) == "eth0"
+  assert "eth0 (10.0.0.7), detected" in result.stdout
 
 
 def test_init_leaves_the_address_unset_when_it_finds_none(
@@ -1950,7 +1954,7 @@ def test_init_leaves_the_address_unset_when_it_finds_none(
   root = tmp_path / "fresh"
   result = run_at(kelso_env, root, "init", "--yes", "--no-mirror")
   assert result.returncode == 0, result.stderr
-  assert load_config_file(root / "config.toml").route_address == ""
+  assert not load_config_file(root / "config.toml").route_address
   assert "set route_address before adding a route provider" in result.stdout
 
 
