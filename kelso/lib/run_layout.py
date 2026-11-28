@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from kelso.lib import kproxy
 from kelso.lib.apps import AppID
+from kelso.lib.bundle import is_pathlike
 from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG, Config
 from kelso.lib.connections import (
   CONN_KEY_PREFIX,
@@ -28,8 +29,8 @@ from kelso.lib.spec import (
   AppRoute,
   AppRunUnit,
   AppSpec,
-  AppVolume,
 )
+from kelso.lib.store import AppStore
 from kelso.lib.util import (
   KLSO_KEY_PREFIX,
   PUBLIC_ROUTE_SCHEME,
@@ -41,6 +42,8 @@ logger = getLogger("kelso.run_layout")
 
 # The host clock, bind-mounted into every container. See `_host_mounts`.
 LOCALTIME_PATH = "/etc/localtime"
+
+PROD_CONFIG_CMD = "kelso config"
 
 
 def _project_name(app_id: str) -> str:
@@ -218,8 +221,9 @@ class AppRunData:
   network_mode: str = "open"
   # None for an app that isn't behind kproxy, or one that can't be yet: see `issues`.
   restricted: "Restricted | None" = None
-  # Where route ports are published; None for every interface.
+  # Where route ports, and other ports, are published; None for every interface.
   route_bind: str | None = None
+  port_bind: str | None = None
 
   @property
   def load_blockers(self) -> tuple[ConfigIssue, ...]:
@@ -237,9 +241,8 @@ class AppRunData:
 
 
 def _load_config_values(
-  spec: AppSpec, issues: list[ConfigIssue], ctx: KelsoCtx
+  spec: AppSpec, store: AppStore, issues: list[ConfigIssue], config_cmd: str
 ) -> dict[str, ConfigValue]:
-  store = ctx.app_store(spec.app)
   result = dict()
   for config_name, config in spec.config.items():
     is_secret, value = store.get_config(config_name)
@@ -250,7 +253,7 @@ def _load_config_values(
         issues.append(
           ConfigIssue(
             f"config {config_name} expected secret={config.secret}, but found secret={is_secret}",
-            f"Overwrite existing value with `kelso config {spec.app} {config_name}=...`",
+            f"Overwrite existing value with `{config_cmd} {spec.app} {config_name}=...`",
           )
         )
     elif config.has_default():
@@ -261,7 +264,7 @@ def _load_config_values(
       issues.append(
         ConfigIssue(
           f"config {config_name} is unset and no default specified",
-          f"Set with `kelso config {spec.app} {config_name}="
+          f"Set with `{config_cmd} {spec.app} {config_name}="
           f"{'-' if config.secret else '<value>'}`",
         )
       )
@@ -274,7 +277,7 @@ def _load_connections(
   mode: str,
   addresses: Mapping[str, str],
   issues: list[ConfigIssue],
-  ctx: KelsoCtx,
+  config: Config,
 ) -> dict[str, ResolvedConnection]:
   resolved = {}
   for name, conn in spec.connections.items():
@@ -287,7 +290,7 @@ def _load_connections(
       resolved[name] = ResolvedConnection(None, "", properties)
       continue
     kind = conn.kind
-    host_path = kind.host_path(ctx.config)
+    host_path = kind.host_path(config)
     if not host_path.exists():
       issues.append(
         ConfigIssue(
@@ -299,110 +302,149 @@ def _load_connections(
       continue
     mounted = guest_path(name)
     resolved[name] = ResolvedConnection(
-      host_path, mounted, kind.properties(ctx.config, mounted)
+      host_path, mounted, kind.properties(config, mounted)
     )
   return resolved
+
+
+def _host_volume_target(
+  spec: AppSpec,
+  name: str,
+  bound: str | None,
+  config: Config,
+  issues: list[ConfigIssue],
+  config_cmd: str,
+) -> Path | None:
+  """The path a host volume is bound to: a host volume tag, or a path itself."""
+  volume = spec.volumes[name]
+  bind_cmd = f"`{config_cmd} {spec.app} volume.{name}=<host_volume>`"
+  if bound is None:
+    issues.append(
+      ConfigIssue(
+        f"volume {name}: not bound to a host volume",
+        f"Bind with {bind_cmd}",
+      )
+    )
+    return None
+
+  host_vol = None if is_pathlike(bound) else config.host_volumes.get(bound)
+  if host_vol is None and not is_pathlike(bound):
+    known = ", ".join(sorted(config.host_volumes)) or "(none)"
+    issues.append(
+      ConfigIssue(
+        f"volume {name}: bound to unknown host volume {bound!r}",
+        f"Add [host_volume.{bound}] to config.toml, or re-bind with {bind_cmd}. "
+        f"Known host volumes: {known}",
+      )
+    )
+    return None
+  if host_vol is not None and host_vol.readonly and not volume.readonly:
+    issues.append(
+      ConfigIssue(
+        f"volume {name}: host volume {bound!r} is readonly, but the "
+        f"app volume is writable",
+        f"Declare {name} with readonly = true, or use a writable host volume",
+      )
+    )
+    return None
+
+  path = host_vol.path if host_vol is not None else Path(bound)
+  # Docker would create an empty directory at a missing bind source.
+  # Files are allowed — a host volume may be a single file.
+  if not path.exists():
+    issues.append(
+      ConfigIssue(
+        f"volume {name}: {bound!r} path does not exist: {path}",
+        f"Make {path} available again, or re-bind with {bind_cmd}",
+        load_blocking=True,
+      )
+    )
+    return None
+  if host_vol is not None and host_vol.require_mount and not path.is_mount():
+    issues.append(
+      ConfigIssue(
+        f"volume {name}: host volume {bound!r} is not mounted at {path}",
+        f"Mount the share at {path}, or clear require_mount on [host_volume.{bound}]",
+        load_blocking=True,
+      )
+    )
+    return None
+  return path
+
+
+def volume_links(
+  spec: AppSpec,
+  binds: Mapping[str, str],
+  run_path: Path,
+  data_roots: Mapping[str, Path],
+  config: Config,
+  issues: list[ConfigIssue],
+  config_cmd: str,
+  *,
+  app_root: Path | None = None,
+) -> dict[str, VolumeLink]:
+  """Each volume's link under `run_path`, and what it points at.
+
+  App volumes come from `app_root`, or else the bundle copy in `run_path`. A
+  managed volume whose kind has no entry in `data_roots` is left out.
+  """
+  links = {}
+  for name, volume in spec.volumes.items():
+    destination = run_path / volume.run_rel_path
+    if volume.kind == "host":
+      target = _host_volume_target(
+        spec, name, binds.get(name), config, issues, config_cmd
+      )
+      if target is not None:
+        links[name] = VolumeLink(target, target, destination, mkdir=False)
+    elif volume.kind == "app":
+      src = volume.src or name
+      if app_root is None:
+        source, target = run_path / "app_bundle" / src, Path("../../app_bundle") / src
+      else:
+        source = target = app_root / src
+      if not source.exists():
+        issues.append(
+          ConfigIssue(
+            f"volume {name}: {source} does not exist",
+            "Add it to the bundle, or fix the volume's src",
+          )
+        )
+        continue
+      links[name] = VolumeLink(source, target, destination, mkdir=False)
+    elif (root := data_roots.get(volume.kind)) is not None:
+      links[name] = VolumeLink(root / name, root / name, destination, mkdir=True)
+  return links
 
 
 def _load_volume_links(
   spec: AppSpec, issues: list[ConfigIssue], ctx: KelsoCtx
 ) -> dict[str, VolumeLink]:
-  app_id = spec.app
-  run_path = ctx.config.run_root / app_id
-
-  found_binds = ctx.app_store(app_id).list_binds()
-
-  volume_links = {}
-  for volume_name, volume in spec.volumes.items():
-    mkdir = volume.kind not in ("app", "host")
-    bind_cmd = f"`kelso config {app_id} volume.{volume_name}=<host_volume>`"
-
-    if volume.kind == "host":
-      tag = found_binds.get(volume_name)
-      if tag is None:
-        issues.append(
-          ConfigIssue(
-            f"volume {volume_name}: not bound to a host volume",
-            f"Bind with {bind_cmd}",
-          )
-        )
-        continue
-      host_vol = ctx.config.host_volumes.get(tag)
-      if host_vol is None:
-        known = ", ".join(sorted(ctx.config.host_volumes)) or "(none)"
-        issues.append(
-          ConfigIssue(
-            f"volume {volume_name}: bound to unknown host volume {tag!r}",
-            f"Add [host_volume.{tag}] to config.toml, or re-bind with {bind_cmd}. "
-            f"Known host volumes: {known}",
-          )
-        )
-        continue
-      if host_vol.readonly and not volume.readonly:
-        issues.append(
-          ConfigIssue(
-            f"volume {volume_name}: host volume {tag!r} is readonly, but the "
-            f"app volume is writable",
-            f"Declare {volume_name} with readonly = true, or use a writable "
-            f"host volume",
-          )
-        )
-        continue
-      source = target = host_vol.path
-      # Docker would create an empty directory at a missing bind source.
-      # Files are allowed — a host volume may be a single file.
-      if not source.exists():
-        issues.append(
-          ConfigIssue(
-            f"volume {volume_name}: host volume {tag!r} path does not exist: {source}",
-            f"Make {source} available again, or re-bind with {bind_cmd}",
-            load_blocking=True,
-          )
-        )
-        continue
-      if host_vol.require_mount and not source.is_mount():
-        issues.append(
-          ConfigIssue(
-            f"volume {volume_name}: host volume {tag!r} is not mounted at {source}",
-            f"Mount the share at {source}, or clear require_mount on "
-            f"[host_volume.{tag}]",
-            load_blocking=True,
-          )
-        )
-        continue
-    else:
-      if volume.kind in ctx.config.volume_roots:
-        target = ctx.config.dangling_volume_root(volume.kind)
-        if target is not None:
-          root = ctx.config.volume_roots[volume.kind]
-          issues.append(
-            ConfigIssue(
-              f"volume {volume_name}: {root} links to {target}, which does not exist",
-              f"Mount what should be at {target}, or re-point {root}",
-              load_blocking=True,
-            )
-          )
-          continue
-      resolved = _volume_paths(run_path, app_id, volume, found_binds, ctx.config)
-      if not resolved:
-        continue
-      source, target = resolved
-
-      # Prevent a bound path that doesn't exist at runtime.
-      # Docker would create a folder there otherwise.
-      if not source.exists() and not mkdir:
-        issues.append(
-          ConfigIssue(
-            f"volume {volume_name}: host path does not exist: {source}",
-            f"reload with `kelso load {app_id}` or this might be a bug.",
-          )
-        )
-        continue
-
-    destination = run_path / volume.run_rel_path
-    volume_links[volume_name] = VolumeLink(source, target, destination, mkdir)
-
-  return volume_links
+  config = ctx.config
+  data_roots = {}
+  for kind, root in config.volume_roots.items():
+    dangling = config.dangling_volume_root(kind)
+    if dangling is None:
+      data_roots[kind] = root / spec.app
+      continue
+    issues.extend(
+      ConfigIssue(
+        f"volume {name}: {root} links to {dangling}, which does not exist",
+        f"Mount what should be at {dangling}, or re-point {root}",
+        load_blocking=True,
+      )
+      for name, volume in spec.volumes.items()
+      if volume.kind == kind
+    )
+  return volume_links(
+    spec,
+    ctx.app_store(spec.app).list_binds(),
+    config.run_root / spec.app,
+    data_roots,
+    config,
+    issues,
+    PROD_CONFIG_CMD,
+  )
 
 
 def _compare_route(
@@ -529,13 +571,17 @@ def _host_mounts() -> tuple[dict[str, Any], ...]:
 
 
 def _route_urls(
-  routes: Mapping[str, AssignedRoute], config: Config, *, host_network: bool = False
+  routes: Mapping[str, AssignedRoute],
+  config: Config,
+  *,
+  host_network: bool = False,
+  link_address: str | None = None,
 ) -> dict[str, str]:
   urls: dict[str, str] = {}
   for name, route in routes.items():
     port = route.container_port if host_network else route.host_port
     if not route.providers and port > 0:
-      urls[name] = f"{route.scheme}://{config.link_address}:{port}"
+      urls[name] = f"{route.scheme}://{link_address or config.link_address}:{port}"
       continue
     if not route.subdomain:
       continue
@@ -554,7 +600,11 @@ def provider_route_urls(route: AssignedRoute, config: Config) -> dict[str, str]:
 
 
 def resolved_subdomain(spec: AppSpec, ctx: KelsoCtx) -> str | None:
-  _, value = ctx.app_store(spec.app).get_config("subdomain")
+  return store_subdomain(spec, ctx.app_store(spec.app))
+
+
+def store_subdomain(spec: AppSpec, store: AppStore) -> str | None:
+  _, value = store.get_config("subdomain")
   return value or spec.config["subdomain"].default
 
 
@@ -708,6 +758,7 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
           data.ports[name].host_port,
           data.ports[name].container_port,
           data.ports[name].proto,
+          host_ip=data.port_bind,
         )
         for name in run_unit.ports
       ]
@@ -742,7 +793,7 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
           host_port,
           kproxy.ingress_port(i),
           proto,
-          host_ip=data.route_bind if host_port in route_ports else None,
+          host_ip=data.route_bind if host_port in route_ports else data.port_bind,
         )
         for i, (_, host_port, _, _, proto) in enumerate(
           _ingress(data.routes, data.ports)
@@ -754,16 +805,66 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
   return compose
 
 
+def build_run_data(
+  spec: AppSpec,
+  store: AppStore,
+  config: Config,
+  *,
+  run_path: Path,
+  routes: Mapping[str, AssignedRoute],
+  ports: Mapping[str, AssignedPort],
+  links: Mapping[str, VolumeLink],
+  subnet: str | None,
+  issues: list[ConfigIssue],
+  config_cmd: str,
+  route_bind: str | None,
+  port_bind: str | None = None,
+  link_address: str | None = None,
+) -> AppRunData:
+  """Resolve everything else about a run from `store` and what's given."""
+  config_values = _load_config_values(spec, store, issues, config_cmd)
+  mode = store.get_network_mode() or spec.network_mode
+  addresses = _http_addresses(spec, issues, config_values, config_cmd)
+  restricted = _restricted(spec, mode, subnet, store, issues, addresses, routes, ports)
+  connections = _load_connections(spec, mode, addresses, issues, config)
+  return AppRunData(
+    app=spec.app,
+    run_path=run_path,
+    app_domain=_app_domain(routes, config, store_subdomain(spec, store)),
+    volume_links=links,
+    config_values=config_values,
+    routes=routes,
+    route_urls=_route_urls(
+      routes,
+      config,
+      host_network=spec.network_mode == "host",
+      link_address=link_address,
+    ),
+    ports=ports,
+    host_mounts=_host_mounts(),
+    connections=connections,
+    issues=tuple(issues),
+    network_mode=mode,
+    restricted=restricted,
+    route_bind=route_bind,
+    port_bind=port_bind,
+  )
+
+
 def load_run_data(spec: AppSpec, ctx: KelsoCtx) -> AppRunData:
   issues: list[ConfigIssue] = []
-  run_path = ctx.loaded_paths(spec.app).run_path
-  config_values = _load_config_values(spec, issues, ctx)
   routes = _load_routes(spec, issues, ctx)
   ports = _load_ports(spec, issues, ctx)
-  vol_links = _load_volume_links(spec, issues, ctx)
-  mode = network_mode(spec, ctx)
-  addresses = _http_addresses(spec, issues, config_values)
-  restricted = _load_restricted(spec, mode, issues, ctx, addresses, routes, ports)
+  links = _load_volume_links(spec, issues, ctx)
+  subnet = ctx.kelso_db.get_subnet(spec.app)
+  if subnet is None and network_mode(spec, ctx) in PROXIED_MODES:
+    issues.append(
+      ConfigIssue(
+        "network: no subnet allocated",
+        f"Run `kelso load {spec.app}`",
+        self_healing=True,
+      )
+    )
   route_bind = route_bind_address(ctx.config.route_address)
   if routes and route_bind and not address_on_host(route_bind):
     issues.append(
@@ -773,22 +874,17 @@ def load_run_data(spec: AppSpec, ctx: KelsoCtx) -> AppRunData:
         "Fix route_address in config.toml, or bring up the network it is on",
       )
     )
-  return AppRunData(
-    app=spec.app,
-    run_path=run_path,
-    app_domain=_app_domain(routes, ctx.config, resolved_subdomain(spec, ctx)),
-    volume_links=vol_links,
-    config_values=config_values,
+  return build_run_data(
+    spec,
+    ctx.app_store(spec.app),
+    ctx.config,
+    run_path=ctx.loaded_paths(spec.app).run_path,
     routes=routes,
-    route_urls=_route_urls(
-      routes, ctx.config, host_network=spec.network_mode == "host"
-    ),
     ports=ports,
-    host_mounts=_host_mounts(),
-    connections=_load_connections(spec, mode, addresses, issues, ctx),
-    issues=tuple(issues),
-    network_mode=mode,
-    restricted=restricted,
+    links=links,
+    subnet=subnet,
+    issues=issues,
+    config_cmd=PROD_CONFIG_CMD,
     route_bind=route_bind,
   )
 
@@ -816,6 +912,7 @@ def _http_addresses(
   spec: AppSpec,
   issues: list[ConfigIssue],
   config_values: Mapping[str, ConfigValue],
+  config_cmd: str,
 ) -> dict[str, str]:
   config = {name: cv.value for name, cv in config_values.items() if cv.value}
   addresses: dict[str, str] = {}
@@ -836,32 +933,24 @@ def _http_addresses(
       issues.append(
         ConfigIssue(
           f"connection {name}: {e}",
-          f"Run `kelso config {spec.app} {fix}`",
+          f"Run `{config_cmd} {spec.app} {fix}`",
         )
       )
   return addresses
 
 
-def _load_restricted(
+def _restricted(
   spec: AppSpec,
   mode: str,
+  subnet: str | None,
+  store: AppStore,
   issues: list[ConfigIssue],
-  ctx: KelsoCtx,
   forwards: Mapping[str, str],
   routes: Mapping[str, AssignedRoute],
   ports: Mapping[str, AssignedPort],
 ) -> Restricted | None:
   if mode not in PROXIED_MODES:
     return None
-  subnet = ctx.kelso_db.get_subnet(spec.app)
-  if subnet is None:
-    issues.append(
-      ConfigIssue(
-        "network: no subnet allocated",
-        f"Run `kelso load {spec.app}`",
-        self_healing=True,
-      )
-    )
   source = kproxy.source_dir()
   if source is None:
     issues.append(
@@ -879,7 +968,7 @@ def _load_restricted(
     if isinstance(entry, WebConnection)
     for host in entry.hosts
   ]
-  decided = ctx.app_store(spec.app).list_hosts()
+  decided = store.list_hosts()
   hosts += [name for name, verdict in decided.items() if verdict == "allow"]
   rules = kproxy.rules_text(
     hosts,
@@ -889,27 +978,3 @@ def _load_restricted(
     denied=[name for name, verdict in decided.items() if verdict == "deny"],
   )
   return Restricted(subnet, source, rules, dict(forwards))
-
-
-def _volume_paths(
-  run_path: Path,
-  app_id: str,
-  volume: AppVolume,
-  binds: dict[str, str],
-  config: Config,
-) -> tuple[Path, Path] | None:
-  match volume.kind:
-    case "app":
-      src = volume.src if volume.src else volume.name
-      return run_path / "app_bundle" / src, Path("../../app_bundle") / src
-    case "host":
-      tag = binds.get(volume.name)
-      if tag is None:
-        return None
-      host_vol = config.host_volumes.get(tag)
-      if host_vol is None:
-        return None
-      return host_vol.path, host_vol.path
-    case other:
-      path = config.volume_roots[other] / app_id / volume.name
-      return path, path

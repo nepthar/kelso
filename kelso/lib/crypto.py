@@ -40,18 +40,6 @@ class NoopCryptoEngine:
     return ciphertext
 
 
-class DevCryptoEngine:
-  """Wraps dev secrets as `secret(<value>)` so dev logtabs stay human-editable."""
-
-  def encrypt(self, plaintext: str) -> str:
-    return f"secret({plaintext})"
-
-  def decrypt(self, ciphertext: str) -> str:
-    if ciphertext.startswith("secret(") and ciphertext.endswith(")"):
-      return ciphertext[7:-1]
-    return ciphertext
-
-
 def _fernet(master_key: str) -> Fernet:
   digest = hashlib.sha256(master_key.encode()).digest()
   return Fernet(base64.urlsafe_b64encode(digest))

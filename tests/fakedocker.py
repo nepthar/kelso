@@ -57,25 +57,8 @@ class FakeDocker:
     containers = self._containers()
     out: list[str] = []
     if args[:3] == ["compose", "up", "-d"]:
-      app_id = cwd.name
-      is_dev = False
-      dev_source = ""
-      project = ""
-      compose_file = cwd / "compose.yml"
-      if compose_file.is_file():
-        doc = yaml.safe_load(compose_file.read_text()) or {}
-        project = str(doc.get("name") or "")
-        for svc in (doc.get("services") or {}).values():
-          labels = svc.get("labels") or {}
-          if labels.get("kelso.dev") == "true":
-            is_dev = True
-            dev_source = str(labels.get("kelso.dev_source") or "")
-            break
-      containers = [
-        c
-        for c in containers
-        if not (c["app_id"] == app_id and bool(c.get("dev")) == is_dev)
-      ]
+      app_id, is_dev, project = _compose_app(cwd)
+      containers = [c for c in containers if _key(c) != (app_id, is_dev)]
       containers.append(
         {
           "app_id": app_id,
@@ -83,20 +66,17 @@ class FakeDocker:
           "id": "fake-dev-container" if is_dev else "fake-container",
           "state": "running",
           "dev": is_dev,
-          "dev_source": dev_source,
           "project": project,
         }
       )
       self.state.write_text(json.dumps(containers))
     elif args[:2] == ["compose", "down"] or (
-      len(args) == 4 and args[0] == "compose" and args[1] == "-p" and args[3] == "down"
+      args[:2] == ["compose", "-p"] and args[3:] == ["down"]
     ):
       if args[1] == "-p":
-        project = args[2]
-        containers = [c for c in containers if c.get("project") != project]
+        containers = [c for c in containers if c.get("project") != args[2]]
       else:
-        app_id = cwd.name
-        is_dev = cwd.parent.name == "dev"
+        app_id, is_dev, _ = _compose_app(cwd)
         # kproxy writes what it saw as it stops; canned under "stats-file".
         canned = (
           json.loads(self.kproxy_path.read_text()) if self.kproxy_path.exists() else {}
@@ -105,19 +85,15 @@ class FakeDocker:
           (cwd / "kproxy" / "stats.json").write_text(
             json.dumps(canned[app_id]["stats-file"])
           )
-        containers = [
-          c
-          for c in containers
-          if not (c["app_id"] == app_id and bool(c.get("dev")) == is_dev)
-        ]
+        containers = [c for c in containers if _key(c) != (app_id, is_dev)]
       if containers:
         self.state.write_text(json.dumps(containers))
       else:
         self.state.unlink(missing_ok=True)
     elif args[:2] == ["compose", "logs"]:
-      is_dev = cwd.parent.name == "dev"
+      key = _compose_app(cwd)[:2]
       for container in containers:
-        if container["app_id"] == cwd.name and bool(container.get("dev")) == is_dev:
+        if _key(container) == key:
           out.append(f"{container['run_unit']}-1  | hello from {container['run_unit']}")
     elif args[0] == "run" and RESTIC_IMAGE in args:
       return fakerestic.run(args, dict(env or os.environ))
@@ -132,18 +108,11 @@ class FakeDocker:
         return 1, "", "fake docker: unexpected `docker run` shape: " + " ".join(args)
       return subprocess.run(["sh", "-c", args[-1]], stdout=stdout, stderr=stderr)
     elif args[:2] == ["ps", "-a"]:
-      want_dev = "label=kelso.dev=true" in args
+      want_dev = "label=kelso.dev" in args
       for c in containers:
-        if want_dev and not c.get("dev"):
+        if bool(c.get("dev")) != want_dev:
           continue
-        label_parts = [
-          f"kelso.app_id={c['app_id']}",
-          f"kelso.run_unit={c['run_unit']}",
-        ]
-        if c.get("dev"):
-          label_parts.append("kelso.dev=true")
-          if c.get("dev_source"):
-            label_parts.append(f"kelso.dev_source={c['dev_source']}")
+        app_label = "kelso.dev" if c.get("dev") else "kelso.app_id"
         out.append(
           json.dumps(
             {
@@ -152,7 +121,7 @@ class FakeDocker:
               "State": c["state"],
               "Status": c.get("status", ""),
               "Image": c.get("image", ""),
-              "Labels": ",".join(label_parts),
+              "Labels": f"{app_label}={c['app_id']},kelso.run_unit={c['run_unit']}",
             }
           )
         )
@@ -195,6 +164,20 @@ class FakeDocker:
           )
         )
     return 0, "".join(line + "\n" for line in out), ""
+
+
+def _compose_app(cwd: Path) -> tuple[str, bool, str]:
+  """`(app_id, is_dev, project)` for the compose file in `cwd`."""
+  compose = cwd / "compose.yml"
+  doc = (yaml.safe_load(compose.read_text()) or {}) if compose.is_file() else {}
+  for service in (doc.get("services") or {}).values():
+    if dev_app := (service.get("labels") or {}).get("kelso.dev"):
+      return dev_app, True, str(doc.get("name") or "")
+  return cwd.name, False, str(doc.get("name") or "")
+
+
+def _key(container: dict) -> tuple[str, bool]:
+  return container["app_id"], bool(container.get("dev"))
 
 
 # Logs each call: with check=False a refusal looks just like "no containers".

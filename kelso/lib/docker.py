@@ -12,12 +12,7 @@ from logging import getLogger
 from pathlib import Path
 from typing import Any, TextIO
 
-from kelso.lib.spec import (
-  KELSO_APP_ID_LABEL,
-  KELSO_DEV_LABEL,
-  KELSO_DEV_SOURCE_LABEL,
-  KELSO_RUN_UNIT_LABEL,
-)
+from kelso.lib.spec import KELSO_APP_ID_LABEL, KELSO_RUN_UNIT_LABEL
 
 logger = getLogger("kelso.docker")
 
@@ -49,8 +44,6 @@ class KelsoRunUnitStatus:
   state: str
   # docker's own summary, e.g. "Up 2 minutes (healthy)" or "Exited (0) 3s ago".
   status: str = ""
-  # Bundle path recorded on dev containers; empty for normal apps.
-  dev_source: str = ""
 
   @property
   def finished(self) -> bool:
@@ -82,21 +75,17 @@ def _parse_docker_label_string(raw: str) -> dict[str, str]:
   return labels
 
 
-def _load_units(
-  label_filter: str, *, include_dev: bool
-) -> dict[str, tuple[KelsoRunUnitStatus, ...]]:
+def load_unit_status(app_label: str) -> dict[str, tuple[KelsoRunUnitStatus, ...]]:
+  """Every container with `app_label`, grouped by that label's value."""
   result = docker_run_command(
-    ["ps", "-a", "--filter", f"label={label_filter}"],
+    ["ps", "-a", "--filter", f"label={app_label}"],
     check=False,
   )
 
   statuses: dict[str, list[KelsoRunUnitStatus]] = {}
   for container in result.data:
     labels = _parse_docker_label_string(container.get("Labels") or "")
-    is_dev = labels.get(KELSO_DEV_LABEL) == "true"
-    if is_dev != include_dev:
-      continue
-    app_id = labels.get(KELSO_APP_ID_LABEL)
+    app_id = labels.get(app_label)
     if not app_id:
       continue
     run_unit = labels.get(KELSO_RUN_UNIT_LABEL, "")
@@ -110,18 +99,13 @@ def _load_units(
         name=container.get("Names", ""),
         state=container.get("State", ""),
         status=container.get("Status", ""),
-        dev_source=labels.get(KELSO_DEV_SOURCE_LABEL, ""),
       )
     )
   return {app_id: tuple(app_units) for app_id, app_units in statuses.items()}
 
 
 def load_kelso_run_unit_status() -> dict[str, tuple[KelsoRunUnitStatus, ...]]:
-  return _load_units(KELSO_APP_ID_LABEL, include_dev=False)
-
-
-def load_dev_run_unit_status() -> dict[str, tuple[KelsoRunUnitStatus, ...]]:
-  return _load_units(f"{KELSO_DEV_LABEL}=true", include_dev=True)
+  return load_unit_status(KELSO_APP_ID_LABEL)
 
 
 @dataclass(frozen=True)

@@ -12,6 +12,7 @@ from kelso.lib.util import PUBLIC_ROUTE_SCHEME
 
 if TYPE_CHECKING:
   from kelso.lib.kelso import KelsoCtx
+  from kelso.lib.store import AppStore
 
 VOLUME_PREFIX = "volume."
 ROUTE_PREFIX = "route."
@@ -20,8 +21,7 @@ BACKUP_CHOICES = ("on", "off")
 NETWORK_FIELD = "network.mode"
 
 
-def _config_fields(spec: AppSpec, ctx: KelsoCtx) -> list[ConfigField]:
-  store = ctx.app_store(spec.app)
+def config_fields(spec: AppSpec, store: AppStore) -> list[ConfigField]:
   fields = []
   for name, config in spec.config.items():
     secret, value = store.get_config(name)
@@ -112,11 +112,11 @@ def _backup_fields(spec: AppSpec, ctx: KelsoCtx) -> list[ConfigField]:
   ]
 
 
-def _network_field(spec: AppSpec, ctx: KelsoCtx) -> ConfigField:
+def network_field(spec: AppSpec, store: AppStore) -> ConfigField:
   host = spec.network_mode == "host"
   return ConfigField(
     name=NETWORK_FIELD,
-    value=ctx.app_store(spec.app).get_network_mode() or spec.network_mode,
+    value=store.get_network_mode() or spec.network_mode,
     default=spec.network_mode,
     desc=f"Override the manifest's network mode, {spec.network_mode}",
     section="option",
@@ -126,14 +126,15 @@ def _network_field(spec: AppSpec, ctx: KelsoCtx) -> ConfigField:
 
 
 def app_config_request(spec: AppSpec, ctx: KelsoCtx) -> ConfigRequest:
+  store = ctx.app_store(spec.app)
   return ConfigRequest(
     title=str(spec.app),
     fields=(
-      *_config_fields(spec, ctx),
+      *config_fields(spec, store),
       *_bind_fields(spec, ctx),
       *_route_fields(spec, ctx),
       *_backup_fields(spec, ctx),
-      _network_field(spec, ctx),
+      network_field(spec, store),
     ),
     note=spec.description,
     config_title="App config",
@@ -145,30 +146,34 @@ def apply_app_config(
 ) -> list[str]:
   from kelso.lib.lifecycle import apply_config_sets, assign_route, bind, set_network
 
-  request = app_config_request(spec, ctx)
+  store = ctx.app_store(spec.app)
+  changed = changed_values(app_config_request(spec, ctx), response)
+  apply_config_sets(spec, [(n, v) for n, v in changed if "." not in n], store)
+  for name, value in changed:
+    if name.startswith(VOLUME_PREFIX):
+      bind(spec, name.removeprefix(VOLUME_PREFIX), value, store, ctx.config)
+    elif name.startswith(ROUTE_PREFIX):
+      assign_route(spec, name.removeprefix(ROUTE_PREFIX), value, ctx)
+    elif name.startswith(BACKUP_PREFIX):
+      volume = name.removeprefix(BACKUP_PREFIX)
+      store.set_backup_bulk(volume, value == "on")
+    elif name == NETWORK_FIELD:
+      set_network(spec, value, store)
+  return [name for name, _ in changed]
+
+
+def changed_values(
+  request: ConfigRequest, response: ConfigResponse
+) -> list[tuple[str, str]]:
+  """The response's values that change what's stored; raises if any is invalid."""
   errors = request.validate(response.values)
   if errors:
     raise ValueError("; ".join(errors))
-
   # An unset field sent back as its default stays unset, so it keeps following
   # the manifest.
-  changed = [
+  return [
     (name, value)
     for name, value in response.values.items()
     if (field := request.field(name)).value != value
     and not (field.value is None and value == field.default)
   ]
-  sets = [(n, v) for n, v in changed if "." not in n]
-  if sets:
-    apply_config_sets(spec, sets, ctx)
-  for name, value in changed:
-    if name.startswith(VOLUME_PREFIX):
-      bind(spec, name.removeprefix(VOLUME_PREFIX), value, ctx)
-    elif name.startswith(ROUTE_PREFIX):
-      assign_route(spec, name.removeprefix(ROUTE_PREFIX), value, ctx)
-    elif name.startswith(BACKUP_PREFIX):
-      volume = name.removeprefix(BACKUP_PREFIX)
-      ctx.app_store(spec.app).set_backup_bulk(volume, value == "on")
-    elif name == NETWORK_FIELD:
-      set_network(spec, value, ctx)
-  return [name for name, _ in changed]
