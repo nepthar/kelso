@@ -15,6 +15,7 @@ import socket
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from logging import getLogger
 from pathlib import Path
 from typing import Any
 
@@ -43,7 +44,6 @@ from kelso.lib.docker import (
   server_major,
 )
 from kelso.lib.kelso import KelsoCtx, lock_holder_hint, write_lock_holder
-from kelso.lib.lifecycle._common import logger
 from kelso.lib.lifecycle.load import (
   apply_config_sets,
   link_host_volumes,
@@ -68,6 +68,8 @@ from kelso.lib.run_layout import (
 )
 from kelso.lib.spec import KELSO_APP_ID_LABEL, AppSpec
 from kelso.lib.store import AppStore
+
+logger = getLogger("kelso.dev")
 
 DEV_LABEL = "kelso.dev"
 DEV_CONFIG_CMD = "kelso dev config"
@@ -94,6 +96,18 @@ class DevTraffic:
   last_run: dict[str, Any]
   decided: dict[str, str]
   mode: str
+
+
+def dev_root(ctx: KelsoCtx) -> Path:
+  return ctx.config.var_root / "dev"
+
+
+def dev_dir(app: AppID | str, ctx: KelsoCtx) -> Path:
+  return dev_root(ctx) / app
+
+
+def _run_dir(app: AppID | str, ctx: KelsoCtx) -> Path:
+  return dev_dir(app, ctx) / "run"
 
 
 def dev_project_name(app: AppID | str) -> str:
@@ -124,14 +138,12 @@ def dev_units() -> dict[str, tuple[KelsoRunUnitStatus, ...]]:
 
 
 def dev_store(app: AppID | str, ctx: KelsoCtx) -> AppStore:
-  return AppStore.from_path(
-    ctx.config.dev_app_path(app) / CONFIG_FILE, NoopCryptoEngine()
-  )
+  return AppStore.from_path(dev_dir(app, ctx) / CONFIG_FILE, NoopCryptoEngine())
 
 
 def dev_owner(app: AppID | str, ctx: KelsoCtx) -> Path | None:
   """The bundle `app`'s dev state was made for, or None if it has none."""
-  if not (ctx.config.dev_app_path(app) / CONFIG_FILE).is_file():
+  if not (dev_dir(app, ctx) / CONFIG_FILE).is_file():
     return None
   saved = dev_store(app, ctx).get_meta("source")
   return Path(saved) if isinstance(saved, str) and saved else None
@@ -139,9 +151,9 @@ def dev_owner(app: AppID | str, ctx: KelsoCtx) -> Path | None:
 
 def claim_dev(app: AppID, source: Path, ctx: KelsoCtx) -> AppStore:
   """Open `app`'s dev store, recording `source` as the bundle it belongs to."""
-  dev_dir = ctx.config.dev_app_path(app)
-  dev_dir.mkdir(parents=True, exist_ok=True)
-  dev_dir.chmod(0o700)
+  app_dir = dev_dir(app, ctx)
+  app_dir.mkdir(parents=True, exist_ok=True)
+  app_dir.chmod(0o700)
   store = dev_store(app, ctx)
   if store.get_meta("source") != str(source):
     store.set_meta("source", str(source))
@@ -149,7 +161,7 @@ def claim_dev(app: AppID, source: Path, ctx: KelsoCtx) -> AppStore:
 
 
 def dev_app_ids(ctx: KelsoCtx) -> list[str]:
-  root = ctx.config.dev_root
+  root = dev_root(ctx)
   if not root.is_dir():
     return []
   return sorted(e.name for e in root.iterdir() if (e / CONFIG_FILE).is_file())
@@ -176,7 +188,7 @@ def resolve_dev_target(raw: str, ctx: KelsoCtx) -> tuple[AppID, Path | None]:
 def dev_spec_for(app: AppID, source: Path | None, ctx: KelsoCtx) -> AppSpec:
   if source is not None and source.exists():
     return load_bundle(source).app_spec()
-  manifest = ctx.config.dev_app_path(app) / "run" / "app_bundle" / "manifest.toml"
+  manifest = _run_dir(app, ctx) / "app_bundle" / "manifest.toml"
   if manifest.is_file():
     return AppSpec.from_file(manifest, app)
   raise ValueError(
@@ -362,8 +374,8 @@ def prepare_dev(
 ) -> DevPlan:
   """Rebuild `run/` for `bundle` from scratch. The app must not be running."""
   source, app = bundle.path, bundle.app_id
-  dev_dir = ctx.config.dev_app_path(app)
-  run_dir = dev_dir / "run"
+  app_dir = dev_dir(app, ctx)
+  run_dir = app_dir / "run"
   if run_dir.exists():
     shutil.rmtree(run_dir)
   run_dir.mkdir()
@@ -378,7 +390,7 @@ def prepare_dev(
     spec,
     _host_paths(spec, store, issues),
     run_dir,
-    {kind: dev_dir / "data" / kind for kind in VOLUME_KINDS},
+    {kind: app_dir / "data" / kind for kind in VOLUME_KINDS},
     issues,
     app_root=app_root,
   )
@@ -427,7 +439,7 @@ def _dev_compose(spec: AppSpec, run_data: AppRunData) -> dict[str, Any]:
 
 
 def _compose(app: AppID, args: list[str], ctx: KelsoCtx, **kwargs: Any) -> Any:
-  run_dir = ctx.config.dev_app_path(app) / "run"
+  run_dir = _run_dir(app, ctx)
   env = {**blank_env(run_dir), **kwargs.pop("env", {})}
   return docker_run_command(
     ["compose", *args], cwd=run_dir, json_output=False, env=env, **kwargs
@@ -438,7 +450,7 @@ def dev_down(app: AppID, ctx: KelsoCtx) -> bool:
   """Stop and remove `app`'s dev containers; False if it had none."""
   if not dev_units().get(app):
     return False
-  if (ctx.config.dev_app_path(app) / "run" / "compose.yml").is_file():
+  if (_run_dir(app, ctx) / "compose.yml").is_file():
     _compose(app, ["down"], ctx, check=True)
   else:
     docker_run_command(
@@ -497,7 +509,7 @@ def dev_traffic(app: AppID, spec: AppSpec, ctx: KelsoCtx) -> DevTraffic | None:
   mode = store.get_network_mode() or spec.network_mode
   if mode not in PROXIED_MODES:
     return None
-  path = ctx.config.dev_app_path(app) / "run" / kproxy.KPROXY_RUN_DIR
+  path = _run_dir(app, ctx) / kproxy.KPROXY_RUN_DIR
   try:
     last = json.loads((path / kproxy.STATS_FILE).read_text())
   except (OSError, ValueError):
@@ -506,18 +518,18 @@ def dev_traffic(app: AppID, spec: AppSpec, ctx: KelsoCtx) -> DevTraffic | None:
 
 
 def dev_logs(app: AppID, extra_args: list[str], ctx: KelsoCtx) -> None:
-  if not (ctx.config.dev_app_path(app) / "run" / "compose.yml").is_file():
+  if not (_run_dir(app, ctx) / "compose.yml").is_file():
     raise ValueError(f"Dev app {app} has never started; `kelso dev start` it first")
   _compose(app, ["logs", *extra_args], ctx, check=True)
 
 
 def dev_clear(app: AppID, ctx: KelsoCtx) -> bool:
-  dev_dir = ctx.config.dev_app_path(app)
-  if not dev_dir.exists():
+  app_dir = dev_dir(app, ctx)
+  if not app_dir.exists():
     return False
-  if (dev_dir / "data").exists():
+  if (app_dir / "data").exists():
     # Resolve the parent only: a link at `data` itself is removed, not followed.
-    data = shlex.quote(str(dev_dir.resolve() / "data"))
-    run_as_root(f"remove dev volumes of {app}", f"rm -rf -- {data}", [dev_dir])
-  shutil.rmtree(dev_dir)
+    data = shlex.quote(str(app_dir.resolve() / "data"))
+    run_as_root(f"remove dev volumes of {app}", f"rm -rf -- {data}", [app_dir])
+  shutil.rmtree(app_dir)
   return True

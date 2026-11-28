@@ -20,13 +20,15 @@ from kelso.lib.bundle import (
 )
 from kelso.lib.configflow import EMPTY_CONFIG_RESPONSE, ConfigResponse
 from kelso.lib.configflow.app import NETWORK_FIELD
-from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import (
+from kelso.lib.dev import (
+  DEV_BIND,
+  DEV_CONFIG_CMD,
   DevPlan,
   apply_dev_config,
   claim_dev,
   dev_clear,
   dev_config_request,
+  dev_dir,
   dev_down,
   dev_locked,
   dev_logs,
@@ -38,11 +40,11 @@ from kelso.lib.lifecycle import (
   dev_units,
   dev_up,
   dev_wait,
-  generate_missing_config,
   prepare_dev,
   resolve_dev_target,
 )
-from kelso.lib.lifecycle.dev import DEV_BIND, DEV_CONFIG_CMD
+from kelso.lib.kelso import KelsoCtx
+from kelso.lib.lifecycle import generate_missing_config
 from kelso.lib.lifecycle.updown import DEFAULT_WAIT
 from kelso.lib.manifest import PROXIED_MODES
 from kelso.lib.receipt import LABEL_WIDTH
@@ -260,7 +262,7 @@ def run_clear(args: argparse.Namespace, ctx: KelsoCtx) -> None:
         f"Dev app {app} still has containers; stop it first with `kelso dev stop {app}`"
       )
     if dev_clear(app, ctx):
-      print(f"Cleared dev state for {app} ({ctx.config.dev_app_path(app)})")
+      print(f"Cleared dev state for {app} ({dev_dir(app, ctx)})")
     else:
       print(f"No dev state for {app}")
 
@@ -364,7 +366,7 @@ def _list_config(spec: AppSpec, store: AppStore, ctx: KelsoCtx) -> None:
     else spec.network_mode
   )
   print(f"Dev configuration for: {spec.app}")
-  print(f"File: {ctx.config.dev_app_path(spec.app) / 'config.logtab'}")
+  print(f"File: {dev_dir(spec.app, ctx) / 'config.logtab'}")
   print(f"Network: {mode_note}")
   for title, fields in request.groups():
     rows = []

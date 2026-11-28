@@ -79,8 +79,6 @@ probably work, but nothing is claimed for them until they are tested.
 What an agent can rely on, on every command. This extends what kelso already
 does well (refuse, and name the fix) into something an agent can parse.
 
-- **An `llms.txt` at the root** that points an agent at `kelso agent-help`, so
-  one that finds the repo before the install reads the same playbook.
 - **`--json` on the rest of the query commands.** `ps`, `doctor`/`problems`,
   `activity` and a new `kelso version` offer `--json`, as `status <app>` and
   `config` already do, so scripts and kelso-to-kelso calls never scrape a

@@ -225,7 +225,7 @@ def test_dev_start_fails_when_container_is_unhealthy(kelso_env, monkeypatch):
       ),
     )
   }
-  monkeypatch.setattr("kelso.lib.lifecycle.dev.dev_units", lambda: unhealthy)
+  monkeypatch.setattr("kelso.lib.dev.dev_units", lambda: unhealthy)
   monkeypatch.setattr(updown, "SETTLE", 0)
 
   failed = kelso_env.run("dev", "start", str(source))
