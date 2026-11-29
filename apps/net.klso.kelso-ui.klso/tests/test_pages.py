@@ -481,7 +481,12 @@ def test_app_page_order_and_routes_in_the_info_box(client, fake):
     reachable.index('<a href="https://kelso.lan.test"'),
   )
   assert primary < second
-  assert reachable.count('<span class="key">main:</span>') == 2
+  # Then its mDNS name, also tagged.
+  assert reachable.count('<span class="key">main:</span>') == 3
+  assert reachable.index('<a href="https://kelso.lan.test"') < reachable.index(
+    '<a href="http://kelso.local:10001"'
+  )
+  assert 'title="announced to this network by name">mDNS</span>' in reachable
   assert 'title="main:8080 → 10001"' in reachable
   assert (
     '<span class="tag" title="primary: the URL the app is given for main">web</span>'

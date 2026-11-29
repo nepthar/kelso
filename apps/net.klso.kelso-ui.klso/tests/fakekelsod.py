@@ -140,6 +140,7 @@ APP_DETAIL = {
       "url": "https://kelso.example.test",
       "published_url": "https://kelso.example.test",
       "host_url": "http://10.0.0.5:10001",
+      "mdns_url": "http://kelso.local:10001",
       "providers": [
         {"tag": "web", "url": "https://kelso.example.test"},
         {"tag": "lan", "url": "https://kelso.lan.test"},

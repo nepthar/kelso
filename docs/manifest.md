@@ -344,11 +344,17 @@ A named HTTP or HTTPS service a route provider can publish. The route named
 `main` is published at the app's bare subdomain; every other name gets
 `<name>-<subdomain>`.
 
+While the app runs on a kelso host, kelsod also announces each non-admin route
+to the local network over mDNS, as `<subdomain>.local` or
+`<name>-<subdomain>.local` at its host port: `http://photos.local:41003`. mDNS
+stays on the host's own subnet, and a name another device already holds is not
+announced; `kelso doctor` says which.
+
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `port` | string | **required** | `"8080"` (kelso picks the host port) or `"8443:8443"` (pinned). Always TCP. |
 | `scheme` | `http` \| `https` | `http` | How a reverse proxy should *dial the container*, not what a browser sees. |
-| `admin` | bool | `false` | Not handed to the default route provider on first load; the operator can still publish it. |
+| `admin` | bool | `false` | Not handed to the default route provider on first load, and not announced over mDNS; the operator can still publish it. |
 | `desc` | string | `""` | Shown beside the URL. |
 
 ```toml

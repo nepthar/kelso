@@ -71,6 +71,9 @@
     {% else %}
     <div><span class="key">{{ r.name }}:</span> <a href="{{ r.host_url }}" target="_blank" rel="noopener" title="{{ where }}">{{ r.host_url }}</a>{{ admin_tag }}</div>
     {% endfor %}
+    {%- if r.get('mdns_url') %}
+    <div><span class="key">{{ r.name }}:</span> <a href="{{ r.mdns_url }}" target="_blank" rel="noopener" title="{{ where }}">{{ r.mdns_url }}</a> {{ tag('mDNS', title='announced to this network by name') }}</div>
+    {%- endif %}
   {%- endfor %}
   </div>
   {% endif %}

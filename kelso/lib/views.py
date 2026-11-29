@@ -514,6 +514,7 @@ def _routes(description: AppDescription) -> list[dict[str, Any]]:
       "url": route.url,
       "published_url": route.providers[0][1] if route.providers else None,
       "host_url": route.host_url,
+      "mdns_url": route.mdns_url,
       "providers": [{"tag": tag, "url": url} for tag, url in route.providers],
     }
     for route in description.routes

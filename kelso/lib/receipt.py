@@ -31,6 +31,10 @@ def route_lines(
     if route.admin:
       line += " (admin)"
     lines.append(line)
+    if route.mdns_url:
+      lines.append(
+        f"{route.name}: {route.unit}:{route.container_port} <- {route.mdns_url} (mDNS)"
+      )
   return lines
 
 
