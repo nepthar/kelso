@@ -115,6 +115,12 @@ Small items we run into and want to keep track of.
 - **Refuse volume names that match volume kinds.** Disallow `data`, `bulk`,
   `logs`, `temp`, `app`, and `host` as volume names so output and `kelso
   start`'s `Data:` line are never ambiguous.
+- **kelsod's shutdown cleanup never runs.** uvicorn re-raises SIGTERM after
+  shutting down, with the default handler restored, so `systemctl stop kelsod`
+  kills it before the `finally` in `serve`: start group 0 keeps running, the
+  admin socket is left behind, and mDNS names stay recorded, so `kelso status`
+  lists names no one announces. A SIGTERM handler that exits normally fixes it,
+  but then every kelsod restart, upgrades included, stops group 0 (kelso-ui).
 - **Full loaded-manifest viewer on the app page.** Let operators open the
   complete loaded manifest in `kelso-ui` rather than only the short summary.
 - **Routes guide.** Document Cloudflare Tunnel, Nginx Proxy Manager (with

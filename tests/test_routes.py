@@ -1696,3 +1696,24 @@ def test_cloudflare_validate_refuses_a_loopback_route_address():
 
   [error] = provider.validate()
   assert "means the container itself" in error
+
+
+def test_start_refuses_a_subdomain_a_running_app_holds(kelso_env):
+  assert kelso_env.run("start", "routes-demo").returncode == 0
+  assert kelso_env.run("config", "ports-demo", "subdomain=photos").returncode == 0
+
+  refused = kelso_env.run("start", "ports-demo")
+  assert refused.returncode == 1
+  assert (
+    "cannot start: subdomain admin-photos is taken by routes-demo, which is running."
+  ) in refused.stderr
+  assert "`kelso config ports-demo subdomain=<label>`" in refused.stderr
+
+
+def test_a_stopped_app_does_not_hold_its_subdomain(kelso_env):
+  assert kelso_env.run("start", "routes-demo").returncode == 0
+  assert kelso_env.run("stop", "routes-demo").returncode == 0
+  assert kelso_env.run("config", "ports-demo", "subdomain=photos").returncode == 0
+
+  started = kelso_env.run("start", "ports-demo")
+  assert started.returncode == 0, started.stderr

@@ -30,6 +30,17 @@ def refuse_foreign_route(domain_name: str, owner: str | None) -> RouteProviderEr
   )
 
 
+def route_ip(ctx: KelsoCtx) -> str:
+  """The address route providers send traffic to: route_address's first."""
+  try:
+    address = ctx.config.route_address.first()
+  except RouteAddressError as e:
+    raise RouteProviderError(str(e)) from e
+  if not address:
+    raise RouteProviderError("route_address is unset, so routes have nowhere to point")
+  return address
+
+
 class RouteProvider:
   # The config `kind` that selects this provider. `get_route_provider` builds
   # its dispatch table from these, so a new provider only has to set one.
@@ -58,13 +69,6 @@ class RouteProvider:
         f"route_provider.{tag}.args: missing {missing}; needs {cls.REQUIRED_ARGS}"
       )
     return dict(conf.args)
-
-  @staticmethod
-  def _route_ip(ctx: KelsoCtx) -> str:
-    try:
-      return ctx.config.route_address.first()
-    except RouteAddressError as e:
-      raise RouteProviderError(str(e)) from e
 
   @staticmethod
   def _secret(kelso_db: KelsoStore, ref: str) -> str:

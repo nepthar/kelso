@@ -20,11 +20,7 @@ def adapters(monkeypatch):
 
 @pytest.fixture
 def host(kelso_env, adapters):
-  kelso_env.config.write_text(
-    kelso_env.config.read_text().replace(
-      'route_address = "127.0.0.1"\n', 'route_address = "eth0"\n'
-    )
-  )
+  kelso_env.set_route_address("eth0")
   started = kelso_env.run("start", APP)
   assert started.returncode == 0, started.stderr
   return kelso_env
@@ -53,6 +49,15 @@ def test_a_running_app_wants_a_name_for_each_non_admin_route(host):
 
 def test_an_app_that_is_not_running_wants_none(host):
   assert wanted(ctx_of(host), set()) == []
+
+
+def test_an_app_with_broken_route_records_does_not_stop_the_others(host):
+  assert host.run("start", "ports-demo").returncode == 0
+  ctx = ctx_of(host)
+  ctx.kelso_db.set_route("ports-demo", "web", {"providers": "not-a-list"})
+
+  apps = {a.app for a in wanted(ctx_of(host), {APP, "ports-demo"})}
+  assert apps == {APP}
 
 
 # ── announcing ─────────────────────────────────────────────────────────────
@@ -129,9 +134,7 @@ def test_a_moved_address_is_announced_afresh(host, adapters):
 
 
 def test_nothing_is_announced_once_route_address_is_unset(host):
-  host.config.write_text(
-    host.config.read_text().replace('route_address = "eth0"\n', "")
-  )
+  host.set_route_address(None)
   zeroconfs = FakeZeroconfs()
   Announcer(zeroconfs).sync(ctx_of(host), {APP})
 

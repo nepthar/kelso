@@ -30,13 +30,14 @@ class RouteAddress:
     if not self.adapters:
       return ()
     found = adapter_addresses()
-    unknown = [name for name in self.adapters if name not in found]
-    if unknown:
-      raise RouteAddressError(f"route_address: no such adapter {', '.join(unknown)}")
-    addresses = tuple(ip for name in self.adapters for ip in found[name])
-    if not addresses:
-      raise RouteAddressError(f"route_address adapter {self} has no IPv4 address")
-    return addresses
+    addresses = tuple(ip for name in self.adapters for ip in found.get(name, ()))
+    if addresses:
+      return addresses
+    unknown = ", ".join(name for name in self.adapters if name not in found)
+    empty = ", ".join(name for name in self.adapters if name in found)
+    wrong = [f"no such adapter {unknown}"] if unknown else []
+    wrong += [f"{empty} has no IPv4 address"] if empty else []
+    raise RouteAddressError(f"route_address: {', and '.join(wrong)}")
 
   def first(self) -> str:
     addresses = self.addresses()

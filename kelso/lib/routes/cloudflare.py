@@ -14,6 +14,7 @@ from .base import (
   RouteProviderError,
   RouteProviderUnreachable,
   refuse_foreign_route,
+  route_ip,
 )
 
 if TYPE_CHECKING:
@@ -64,7 +65,7 @@ class CloudflareTunnelRouteProvider(RouteProvider):
     return cls(
       api_token=api_token,
       kelso_domain=conf.domain,
-      route_address=cls._route_ip(ctx),
+      route_address=route_ip(ctx),
       **args,
     )
 
@@ -246,13 +247,11 @@ class CloudflareTunnelRouteProvider(RouteProvider):
     except RouteProviderError as e:
       errors.append(f"Cloudflare tunnel {self.tunnel_id} is not usable: {e}")
 
-    if not self.route_address:
-      errors.append("route_address is unset, so routes have nowhere to point")
-    elif self.route_address in LOOPBACK_ADDRESSES:
+    if self.route_address in LOOPBACK_ADDRESSES:
       errors.append(
         f"route_address is {self.route_address!r}, which inside the cloudflared "
-        f"container means the container itself. Set it to the LAN address of the "
-        f"host running the apps (or host.docker.internal on Docker Desktop)"
+        f"container means the container itself. Set it to the adapter carrying "
+        f"this host's LAN address, such as eth0"
       )
     return errors
 

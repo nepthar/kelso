@@ -234,9 +234,10 @@ def app_sources(ctx: KelsoCtx, app: AppID) -> dict[Path, str]:
 
 
 def bulk_sources(ctx: KelsoCtx, app: AppID) -> dict[Path, str]:
-  if not ctx.config.app_config_path(app).is_file():
+  store = ctx.existing_app_store(app)
+  if store is None:
     return {}
-  wanted = ctx.app_store(app).backed_up_bulk()
+  wanted = store.backed_up_bulk()
   return {
     path: f"{APP_ROOT}/{app}/{BULK}/{name}"
     for name, path in _volume_dirs(ctx, app, BULK).items()
@@ -296,9 +297,8 @@ def _version(ctx: KelsoCtx, app: AppID) -> str:
     spec = None
   if spec is not None:
     return spec.version
-  if ctx.config.app_config_path(app).is_file():
-    return str(ctx.app_store(app).get_meta("loaded_version") or "")
-  return ""
+  store = ctx.existing_app_store(app)
+  return str(store.get_meta("loaded_version") or "") if store else ""
 
 
 def backup_app(

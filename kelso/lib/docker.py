@@ -108,6 +108,14 @@ def load_kelso_run_unit_status() -> dict[str, tuple[KelsoRunUnitStatus, ...]]:
   return load_unit_status(KELSO_APP_ID_LABEL)
 
 
+def running_apps() -> set[str]:
+  return {
+    app
+    for app, units in load_kelso_run_unit_status().items()
+    if any(unit.state.lower() == "running" for unit in units)
+  }
+
+
 @dataclass(frozen=True)
 class DockerImage:
   id: str

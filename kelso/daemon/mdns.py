@@ -122,8 +122,7 @@ class Announcer:
       # A kelsod that stopped without closing left its records behind.
       self._recorded = {}
       for app in ctx.inventory.loaded:
-        if ctx.config.app_config_path(app).is_file():
-          store = ctx.app_store(app)
+        if store := ctx.existing_app_store(app):
           left = (announced(store), sorted(conflicts(store)))
           if left != ({}, []):
             self._recorded[app] = left
@@ -134,8 +133,7 @@ class Announcer:
       if self._recorded.get(app, ({}, [])) == (names, taken):
         continue
       # Never write into a config an app no longer has: that would recreate it.
-      if ctx.config.app_config_path(app).is_file():
-        store = ctx.app_store(app)
+      if store := ctx.existing_app_store(app):
         store.set_meta(MDNS_NAMES, names or None)
         store.set_meta(MDNS_CONFLICTS, taken or None)
     self._recorded = {app: entry for app, entry in state.items()}

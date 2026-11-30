@@ -5,14 +5,16 @@ announced and what it could not; this module works out the names and reads those
 records back for `status`, `doctor` and the web UI.
 """
 
+import logging
 from collections.abc import Collection
 from dataclasses import dataclass
 
 from kelso.lib.apps import AppID
-from kelso.lib.docker import load_kelso_run_unit_status
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.run_layout import loaded_routes
+from kelso.lib.run_layout import loaded_routes, route_host_port
 from kelso.lib.store import AppStore
+
+logger = logging.getLogger("kelso.mdns")
 
 MDNS_SUFFIX = ".local"
 # App meta kelsod keeps: {route: name} it announces, and the names it could not.
@@ -29,14 +31,6 @@ class Announcement:
   port: int
 
 
-def running_apps() -> set[str]:
-  return {
-    app
-    for app, units in load_kelso_run_unit_status().items()
-    if any(unit.state.lower() == "running" for unit in units)
-  }
-
-
 def wanted(ctx: KelsoCtx, running: Collection[str]) -> list[Announcement]:
   found = []
   for app in sorted(ctx.inventory.loaded):
@@ -44,16 +38,17 @@ def wanted(ctx: KelsoCtx, running: Collection[str]) -> list[Announcement]:
       continue
     try:
       spec = ctx.loaded_spec(app)
-    except ValueError:
+      routes = loaded_routes(app, ctx)
+    except (ValueError, TypeError) as e:
+      logger.warning("%s: not announcing its routes: %s", app, e)
       continue
     if spec is None:
       continue
-    for name, route in sorted(loaded_routes(app, ctx).items()):
+    for name, route in sorted(routes.items()):
       declared = spec.routes.get(name)
       if declared is None or declared.admin or not route.subdomain:
         continue
-      port = route.container_port if spec.network_mode == "host" else route.host_port
-      if port > 0:
+      if port := route_host_port(spec, name, route):
         found.append(
           Announcement(app, name, route.subdomain + MDNS_SUFFIX, route.scheme, port)
         )

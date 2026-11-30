@@ -117,12 +117,7 @@ def test_start_ps_stop_tracks_docker_reality(kelso_env):
 
 
 def test_start_receipt_uses_route_address_for_local_urls(kelso_env):
-  kelso_env.config.write_text(
-    kelso_env.config.read_text().replace(
-      'route_address = "127.0.0.1"\n',
-      'route_address = "10.0.0.5"\n',
-    )
-  )
+  kelso_env.set_route_address("10.0.0.5")
   started = kelso_env.run("start", "ports-demo")
   assert started.returncode == 0, started.stderr
   assert "http://10.0.0.5:41000" in started.stdout
@@ -131,24 +126,14 @@ def test_start_receipt_uses_route_address_for_local_urls(kelso_env):
 
 def test_start_refuses_when_route_address_is_not_on_this_host(kelso_env, monkeypatch):
   monkeypatch.setattr("kelso.lib.run_layout.address_on_host", lambda address: False)
-  kelso_env.config.write_text(
-    kelso_env.config.read_text().replace(
-      'route_address = "127.0.0.1"\n',
-      'route_address = "100.64.1.2"\n',
-    )
-  )
+  kelso_env.set_route_address("100.64.1.2")
   refused = kelso_env.run("start", "ports-demo")
   assert refused.returncode == 1
   assert "route_address 100.64.1.2 is not an address on this host" in refused.stderr
 
 
 def test_start_receipt_prefers_link_address_for_local_urls(kelso_env):
-  kelso_env.config.write_text(
-    kelso_env.config.read_text().replace(
-      'route_address = "127.0.0.1"\n',
-      'route_address = "10.0.0.5"\nlink_address = "10.0.0.7"\n',
-    )
-  )
+  kelso_env.set_route_address("10.0.0.5", link_address="10.0.0.7")
   started = kelso_env.run("start", "ports-demo")
   assert started.returncode == 0, started.stderr
   assert "http://10.0.0.7:41000" in started.stdout
@@ -969,7 +954,8 @@ def _secret_rows(stdout: str) -> dict[str, str]:
 
 
 def _with_npm_provider(kelso_env) -> str:
-  text = kelso_env.config.read_text().replace("127.0.0.1", "10.0.0.5")
+  kelso_env.set_route_address("10.0.0.5")
+  text = kelso_env.config.read_text()
   kelso_env.config.write_text(
     text + "\n[route_provider.lan]\n"
     'kind = "nginx_proxy_manager"\n'
@@ -1754,9 +1740,7 @@ def test_a_route_removed_by_hand_is_warned_about_and_skipped(
 
 def test_registering_a_route_names_where_it_points(kelso_env, stub_provider):
   stub_provider()
-  kelso_env.config.write_text(
-    kelso_env.config.read_text().replace("127.0.0.1", "192.0.2.10")
-  )
+  kelso_env.set_route_address("192.0.2.10")
   started = kelso_env.run("start", "routes-demo")
   assert started.returncode == 0, started.stderr
   assert "kelso.localhost -> http://192.0.2.10:" in started.stderr

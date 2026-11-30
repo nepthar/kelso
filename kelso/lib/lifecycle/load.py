@@ -3,8 +3,6 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-import yaml
-
 from kelso.lib import kproxy
 from kelso.lib.app_inventory import no_bundle_message
 from kelso.lib.apps import AppID, record_app_action
@@ -20,9 +18,9 @@ from kelso.lib.run_layout import (
   AssignedPort,
   AssignedRoute,
   load_run_data,
-  make_compose_dict,
   network_mode,
   resolved_subdomain,
+  write_compose,
 )
 from kelso.lib.secrets import SecretGenerationError, generate_secret
 from kelso.lib.spec import AppSpec
@@ -274,8 +272,7 @@ def materialize(spec: AppSpec, ctx: KelsoCtx) -> tuple[AppRunData, tuple[str, ..
 
   dropped = rebuild_volume_links(spec, run_data)
   _rebuild_kproxy_dir(spec, run_data)
-  with open(ctx.loaded_paths(spec.app).compose_path, "w") as f:
-    yaml.safe_dump(make_compose_dict(spec, run_data), f, sort_keys=False)
+  write_compose(spec, run_data, ctx)
 
   return run_data, dropped
 
@@ -394,10 +391,7 @@ def assign_route(spec: AppSpec, route_name: str, raw: str, ctx: KelsoCtx) -> lis
   ctx.app_store(app).set_route_assignment(route_name, tags)
   # The compose file carries ${routes.*} URLs, so the next start needs it rewritten.
   if ctx.is_loaded(app):
-    with open(ctx.loaded_paths(app).compose_path, "w") as f:
-      yaml.safe_dump(
-        make_compose_dict(spec, load_run_data(spec, ctx)), f, sort_keys=False
-      )
+    write_compose(spec, load_run_data(spec, ctx), ctx)
   return tags
 
 

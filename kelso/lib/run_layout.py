@@ -223,7 +223,6 @@ class AppRunData:
   network_mode: str = "open"
   # None for an app that isn't behind kproxy, or one that can't be yet: see `issues`.
   restricted: "Restricted | None" = None
-  # Where route ports, and other ports, are published; empty for every interface.
   route_binds: tuple[str, ...] = ()
   port_binds: tuple[str, ...] = ()
 
@@ -475,6 +474,18 @@ def _compare_route(
     mismatch("container port", spec_route.container_port, conf_route.container_port)
   if spec_route.scheme != conf_route.scheme:
     mismatch("scheme", spec_route.scheme, conf_route.scheme)
+
+
+def route_host_port(
+  spec: AppSpec, name: str, assigned: AssignedRoute | None
+) -> int | None:
+  """The host port route `name` answers on, if it has one."""
+  if spec.network_mode == "host":
+    # Host networking maps nothing, so the container port is the host port.
+    return spec.routes[name].container_port
+  if assigned is not None and assigned.host_port > 0:
+    return assigned.host_port
+  return None
 
 
 def loaded_routes(app: AppID | str, ctx: KelsoCtx) -> dict[str, AssignedRoute]:
@@ -797,6 +808,11 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
     services[kproxy.KPROXY_SERVICE]["security_opt"] = list(SECURITY_OPT)
     compose["networks"] = kproxy.compose_networks(restricted.subnet)
   return compose
+
+
+def write_compose(spec: AppSpec, run_data: AppRunData, ctx: KelsoCtx) -> None:
+  with open(ctx.loaded_paths(spec.app).compose_path, "w") as f:
+    yaml.safe_dump(make_compose_dict(spec, run_data), f, sort_keys=False)
 
 
 def build_run_data(

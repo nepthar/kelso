@@ -15,10 +15,10 @@ from kelso.daemon.mdns import Announcer
 from kelso.jobs import JobRunner
 from kelso.lib.activity import BY_KELSOD
 from kelso.lib.config import Config, load_config
+from kelso.lib.docker import running_apps
 from kelso.lib.doctor import tool_problems
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import updown
-from kelso.lib.mdns import running_apps
 from kelso.lib.util import refuse_root
 
 logger = logging.getLogger("kelsod")

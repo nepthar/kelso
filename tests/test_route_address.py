@@ -102,10 +102,23 @@ def test_refuses_when_no_named_adapter_has_an_address(adapters):
     parse_route_address("wg0").addresses()
 
 
-def test_refuses_an_adapter_this_host_does_not_have(adapters):
+def test_a_missing_adapter_is_skipped_while_another_has_an_address(adapters):
+  # A WireGuard or USB adapter disappears entirely when it goes down.
+  assert parse_route_address("eth9,eth0").addresses() == ("10.0.0.5",)
+
+
+def test_refuses_when_no_named_adapter_is_on_this_host(adapters):
   with pytest.raises(RouteAddressError) as refused:
-    parse_route_address("eth0,eth9").addresses()
+    parse_route_address("eth9").addresses()
   assert str(refused.value) == "route_address: no such adapter eth9"
+
+
+def test_says_what_is_wrong_with_each_adapter_when_none_resolves(adapters):
+  with pytest.raises(RouteAddressError) as refused:
+    parse_route_address("eth9,wg0").addresses()
+  assert str(refused.value) == (
+    "route_address: no such adapter eth9, and wg0 has no IPv4 address"
+  )
 
 
 # ── config.toml ────────────────────────────────────────────────────────────
@@ -192,36 +205,22 @@ def test_route_ports_go_on_every_interface_without_a_route_address(tmp_path):
 # ── end to end ─────────────────────────────────────────────────────────────
 
 
-def _set_route_address(kelso_env, value: str) -> None:
-  kelso_env.config.write_text(
-    kelso_env.config.read_text().replace(
-      'route_address = "127.0.0.1"\n', f'route_address = "{value}"\n'
-    )
-  )
-
-
 def test_start_publishes_routes_on_the_adapters_address(kelso_env, adapters):
-  _set_route_address(kelso_env, "eth0")
+  kelso_env.set_route_address("eth0")
   started = kelso_env.run("start", "ports-demo")
   assert started.returncode == 0, started.stderr
   assert "http://10.0.0.5:41000" in started.stdout
 
 
-def _unset_route_address(kelso_env) -> None:
-  kelso_env.config.write_text(
-    kelso_env.config.read_text().replace('route_address = "127.0.0.1"\n', "")
-  )
-
-
 def test_start_refuses_routes_without_a_route_address(kelso_env):
-  _unset_route_address(kelso_env)
+  kelso_env.set_route_address(None)
   refused = kelso_env.run("start", "ports-demo")
   assert refused.returncode == 1
   assert "route_address is unset, so routes cannot be published" in refused.stderr
 
 
 def test_an_app_without_routes_needs_no_route_address(kelso_env):
-  _unset_route_address(kelso_env)
+  kelso_env.set_route_address(None)
   bundle = kelso_env.local_repo / "quiet.klso"
   bundle.mkdir()
   (bundle / "manifest.toml").write_text(
@@ -232,7 +231,7 @@ def test_an_app_without_routes_needs_no_route_address(kelso_env):
 
 
 def test_start_refuses_an_adapter_this_host_does_not_have(kelso_env, adapters):
-  _set_route_address(kelso_env, "eth9")
+  kelso_env.set_route_address("eth9")
   refused = kelso_env.run("start", "ports-demo")
   assert refused.returncode == 1
   assert "eth9" in refused.stderr
@@ -243,7 +242,7 @@ def test_providers_point_at_the_first_adapters_address(kelso_env, adapters):
   from kelso.lib.kelso import KelsoCtx
   from kelso.lib.routes import get_route_provider
 
-  _set_route_address(kelso_env, "wlan0,eth0")
+  kelso_env.set_route_address("wlan0,eth0")
   kelso_env.config.write_text(
     kelso_env.config.read_text()
     + """
@@ -283,7 +282,7 @@ def _move_eth0(monkeypatch, address: str) -> None:
 def test_a_moved_address_is_reported_with_the_restart_that_fixes_it(
   kelso_env, adapters, monkeypatch
 ):
-  _set_route_address(kelso_env, "eth0")
+  kelso_env.set_route_address("eth0")
   assert kelso_env.run("start", "ports-demo").returncode == 0
   _move_eth0(monkeypatch, "10.0.0.9")
 
@@ -297,7 +296,7 @@ def test_a_moved_address_is_reported_with_the_restart_that_fixes_it(
 
 
 def test_nothing_is_reported_while_the_address_holds(kelso_env, adapters):
-  _set_route_address(kelso_env, "eth0")
+  kelso_env.set_route_address("eth0")
   assert kelso_env.run("start", "ports-demo").returncode == 0
 
   assert "now resolves to" not in kelso_env.run("doctor").stdout
@@ -307,7 +306,7 @@ def test_nothing_is_reported_while_the_address_holds(kelso_env, adapters):
 def test_restart_rebinds_to_the_new_address_on_the_same_ports(
   kelso_env, adapters, monkeypatch
 ):
-  _set_route_address(kelso_env, "eth0")
+  kelso_env.set_route_address("eth0")
   assert kelso_env.run("start", "ports-demo").returncode == 0
   before = _bound(kelso_env, "ports-demo")
   _move_eth0(monkeypatch, "10.0.0.9")

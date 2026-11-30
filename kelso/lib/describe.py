@@ -8,7 +8,7 @@ from dataclasses import dataclass
 
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.mdns import announced
-from kelso.lib.run_layout import AppRunData, provider_route_urls
+from kelso.lib.run_layout import AppRunData, provider_route_urls, route_host_port
 from kelso.lib.spec import AppSpec
 
 
@@ -67,21 +67,12 @@ def describe(
 ) -> AppDescription:
   """`run_data` is None for a bundle that is not loaded."""
   host = ctx.config.link_address
-  mdns_names = (
-    announced(ctx.app_store(spec.app))
-    if run_data is not None and ctx.config.app_config_path(spec.app).is_file()
-    else {}
-  )
+  store = ctx.existing_app_store(spec.app) if run_data is not None else None
+  mdns_names = announced(store) if store else {}
   routes = []
   for name, route in spec.routes.items():
     assigned = run_data.routes.get(name) if run_data else None
-    if assigned is not None and assigned.host_port > 0:
-      port = assigned.host_port
-    elif spec.network_mode == "host":
-      # Host networking maps nothing, so the container port is the host port.
-      port = route.container_port
-    else:
-      port = None
+    port = route_host_port(spec, name, assigned)
     host_url = f"{route.scheme}://{host}:{port}" if port else None
     mdns_name = mdns_names.get(name)
     providers = provider_route_urls(assigned, ctx.config) if assigned else {}

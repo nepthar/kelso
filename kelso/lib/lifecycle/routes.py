@@ -1,11 +1,13 @@
 from kelso.lib.apps import AppID
 from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG
+from kelso.lib.docker import running_apps
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle._common import logger
 from kelso.lib.routes import (
   RouteProviderError,
   get_route_provider,
   refuse_foreign_route,
+  route_ip,
 )
 from kelso.lib.run_layout import AppRunData, AssignedRoute, loaded_routes
 
@@ -43,11 +45,28 @@ def preflight_app_routes(run_data: AppRunData, ctx: KelsoCtx) -> None:
     raise refuse_foreign_route(f"{subdomain}.{domain}", owner)
 
 
+def refuse_taken_subdomains(run_data: AppRunData, ctx: KelsoCtx) -> None:
+  holders = ctx.kelso_db.subdomain_holders()
+  running = running_apps()
+  app = run_data.app
+  taken = [
+    f"{route.subdomain} is taken by {', '.join(others)}, which is running"
+    for route in sorted(run_data.routes.values(), key=lambda r: r.subdomain)
+    if (others := sorted((holders.get(route.subdomain, set()) - {app}) & running))
+  ]
+  if taken:
+    raise ValueError(
+      f"{app} cannot start: subdomain {'; '.join(taken)}. Pick another with "
+      f"`kelso config {app} subdomain=<label>`"
+    )
+
+
 def register_app_routes(run_data: AppRunData, ctx: KelsoCtx) -> None:
   routes = assigned_routes(run_data, ctx)
   if not routes:
     return
 
+  target = route_ip(ctx)
   for route_name, route, tag in routes:
     host_port = run_data.routes[route_name].host_port
     if host_port < 0:
@@ -67,7 +86,7 @@ def register_app_routes(run_data: AppRunData, ctx: KelsoCtx) -> None:
       route.subdomain,
       domain,
       route.scheme,
-      ctx.config.route_address or "<route_address unset>",
+      target,
       host_port,
     )
 

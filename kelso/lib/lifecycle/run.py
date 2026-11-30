@@ -3,8 +3,6 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-import yaml
-
 from kelso.lib import kproxy
 from kelso.lib.activity import Detached
 from kelso.lib.app_inventory import no_bundle_message
@@ -30,6 +28,7 @@ from kelso.lib.lifecycle.load import (
 )
 from kelso.lib.lifecycle.routes import (
   preflight_app_routes,
+  refuse_taken_subdomains,
   register_app_routes,
   take_down_routes,
 )
@@ -39,8 +38,7 @@ from kelso.lib.run_layout import (
   ConfigIssue,
   command_argv,
   load_run_data,
-  make_compose_dict,
-  moved_route_binds,
+  write_compose,
 )
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import ROUTES_UNPUBLISHED
@@ -67,20 +65,18 @@ def start(app: AppID, ctx: KelsoCtx, bundle: Path | None = None) -> LoadResult:
       result = load(app, bundle, ctx)
     else:
       spec = ctx.require_loaded_spec(app)
-      if changes_since_start(ctx.config.app_config_path(app)).routes:
+      run_data = load_run_data(spec, ctx)
+      routes_changed = changes_since_start(ctx.config.app_config_path(app)).routes
+      if routes_changed:
         take_down_routes(app, ctx)
+      if routes_changed or any(issue.self_healing for issue in run_data.issues):
         run_data, _ = materialize(spec, ctx)
-        result = LoadResult(spec, run_data)
-      else:
-        result = LoadResult(spec, load_run_data(spec, ctx))
+      result = LoadResult(spec, run_data)
 
     spec, run_data = result.spec, result.run_data
     if run_data.start_blockers:
       raise ValueError("\n".join(recovery_lines(app, run_data.start_blockers)))
-    if moved := moved_route_binds(spec, ctx):
-      logger.info("%s: %s", app, moved.partition(";")[0])
-      with open(paths.compose_path, "w") as f:
-        yaml.safe_dump(make_compose_dict(spec, run_data), f, sort_keys=False)
+    refuse_taken_subdomains(run_data, ctx)
     if run_data.restricted is not None:
       major = server_major()
       if major is None:
@@ -94,6 +90,8 @@ def start(app: AppID, ctx: KelsoCtx, bundle: Path | None = None) -> LoadResult:
 
     if not paths.compose_path.is_file():
       raise ValueError(f"App {app} is not loaded; run `kelso load {app}` first")
+    # From what runs now, so a moved route_address is bound where it resolves.
+    write_compose(spec, run_data, ctx)
 
     unreachable: RouteProviderUnreachable | None = None
     try:
