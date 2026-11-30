@@ -55,6 +55,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "apps"
 
 CONFIG = """\
 port_base = 41000
+route_address = "127.0.0.1"
 default_route_provider = "web"
 
 [route_provider.web]

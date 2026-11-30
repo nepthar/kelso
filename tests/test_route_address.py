@@ -195,7 +195,7 @@ def test_route_ports_go_on_every_interface_without_a_route_address(tmp_path):
 def _set_route_address(kelso_env, value: str) -> None:
   kelso_env.config.write_text(
     kelso_env.config.read_text().replace(
-      "port_base = 41000\n", f'port_base = 41000\nroute_address = "{value}"\n'
+      'route_address = "127.0.0.1"\n', f'route_address = "{value}"\n'
     )
   )
 
@@ -205,6 +205,30 @@ def test_start_publishes_routes_on_the_adapters_address(kelso_env, adapters):
   started = kelso_env.run("start", "ports-demo")
   assert started.returncode == 0, started.stderr
   assert "http://10.0.0.5:41000" in started.stdout
+
+
+def _unset_route_address(kelso_env) -> None:
+  kelso_env.config.write_text(
+    kelso_env.config.read_text().replace('route_address = "127.0.0.1"\n', "")
+  )
+
+
+def test_start_refuses_routes_without_a_route_address(kelso_env):
+  _unset_route_address(kelso_env)
+  refused = kelso_env.run("start", "ports-demo")
+  assert refused.returncode == 1
+  assert "route_address is unset, so routes cannot be published" in refused.stderr
+
+
+def test_an_app_without_routes_needs_no_route_address(kelso_env):
+  _unset_route_address(kelso_env)
+  bundle = kelso_env.local_repo / "quiet.klso"
+  bundle.mkdir()
+  (bundle / "manifest.toml").write_text(
+    '[app]\nversion = "1"\n\n[run.main]\nimage = "alpine"\n'
+  )
+  started = kelso_env.run("start", "quiet")
+  assert started.returncode == 0, started.stderr
 
 
 def test_start_refuses_an_adapter_this_host_does_not_have(kelso_env, adapters):

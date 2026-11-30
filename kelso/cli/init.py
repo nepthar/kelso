@@ -41,10 +41,9 @@ port_base = 41000
 # Where route ports are published and route providers send traffic: one IP
 # address of this host, or one or more of its network adapters, such as "eth0"
 # or "eth0,wlan0". An adapter follows whatever IPv4 address it has when an app
-# is loaded; providers point at the first one's. Unset, route ports are
-# published on every interface. Required as soon as a route provider is
-# configured. A top-level key, like link_address: keep both above the first
-# [table].
+# is loaded; providers point at the first one's, and kelsod announces route
+# names over mDNS on them. Apps with routes do not start without it. A
+# top-level key, like link_address: keep both above the first [table].
 # route_address = "eth0"
 
 # The host in links people click: the `<-` URLs `kelso status APP` prints and
@@ -329,7 +328,8 @@ def run(args: argparse.Namespace, _ctx) -> None:
     print(f"  address:     {shown}, detected; edit route_address if it is wrong")
   else:
     print(
-      "  address:     not detected; set route_address before adding a route provider"
+      "  address:     not detected; apps with routes will not start until you set "
+      "route_address"
     )
   print(f"  conf:        {root / CONF_DIR} (master.key, kelsodb, apps)")
   print(f"  repos:       {root / 'repos'}")

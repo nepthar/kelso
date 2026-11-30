@@ -22,7 +22,7 @@ def adapters(monkeypatch):
 def host(kelso_env, adapters):
   kelso_env.config.write_text(
     kelso_env.config.read_text().replace(
-      "port_base = 41000\n", 'port_base = 41000\nroute_address = "eth0"\n'
+      'route_address = "127.0.0.1"\n', 'route_address = "eth0"\n'
     )
   )
   started = kelso_env.run("start", APP)
@@ -128,10 +128,12 @@ def test_a_moved_address_is_announced_afresh(host, adapters):
   assert {addrs[0] for _, addrs in zeroconfs.servers().values()} == {"10.0.0.9"}
 
 
-def test_nothing_is_announced_without_a_route_address(kelso_env):
-  assert kelso_env.run("start", APP).returncode == 0
+def test_nothing_is_announced_once_route_address_is_unset(host):
+  host.config.write_text(
+    host.config.read_text().replace('route_address = "eth0"\n', "")
+  )
   zeroconfs = FakeZeroconfs()
-  Announcer(zeroconfs).sync(ctx_of(kelso_env), {APP})
+  Announcer(zeroconfs).sync(ctx_of(host), {APP})
 
   assert zeroconfs.made == []
 
@@ -145,3 +147,20 @@ def test_closing_withdraws_everything(host):
   assert zeroconfs.current.services == {}
   assert zeroconfs.current.closed
   assert "(mDNS)" not in host.run("status", APP).stdout
+
+
+def test_tries_again_when_the_responder_could_not_start(host):
+  zeroconfs = FakeZeroconfs()
+
+  def flaky(interfaces):
+    if not zeroconfs.made:
+      zeroconfs.made.append(None)
+      raise OSError("[Errno 98] Address already in use")
+    return zeroconfs(interfaces)
+
+  announcer = Announcer(flaky)
+  with pytest.raises(OSError):
+    announcer.sync(ctx_of(host), {APP})
+  announcer.sync(ctx_of(host), {APP})
+
+  assert set(zeroconfs.servers()) == {"photos.local.", "api-photos.local."}

@@ -345,7 +345,7 @@ A named HTTP or HTTPS service a route provider can publish. The route named
 `<name>-<subdomain>`.
 
 While the app runs on a kelso host, kelsod also announces each non-admin route
-to the local network over mDNS, as `<subdomain>.local` or
+over mDNS on `route_address`, as `<subdomain>.local` or
 `<name>-<subdomain>.local` at its host port: `http://photos.local:41003`. mDNS
 stays on the host's own subnet, and a name another device already holds is not
 announced; `kelso doctor` says which.

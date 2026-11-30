@@ -59,9 +59,9 @@ class Announcer:
         addresses = ()
       if addresses != self._addresses:
         self._withdraw_all()
-        self._addresses = addresses
         if addresses:
           self._zeroconf = self._make_zeroconf(list(addresses))
+        self._addresses = addresses
       want = {a.name: a for a in wanted(ctx, running)} if addresses else {}
 
       for name, (announcement, info) in list(self._registered.items()):

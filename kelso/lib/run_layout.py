@@ -875,6 +875,14 @@ def load_run_data(spec: AppSpec, ctx: KelsoCtx) -> AppRunData:
 
 
 def _route_binds(address: RouteAddress, issues: list[ConfigIssue]) -> tuple[str, ...]:
+  if not address:
+    issues.append(
+      ConfigIssue(
+        "route_address is unset, so routes cannot be published",
+        'Set route_address = "<an IP, or adapters such as eth0>" in config.toml',
+      )
+    )
+    return ()
   fix = "Fix route_address in config.toml, or bring up the network it is on"
   try:
     binds = address.addresses()
@@ -911,14 +919,14 @@ def moved_route_binds(spec: AppSpec, ctx: KelsoCtx) -> str | None:
   if bound == current:
     return None
   was = ", ".join(sorted(bound)) or "every interface"
-  now = (
-    f"now resolves to {', '.join(sorted(current))}"
-    if current
-    else "is now unset, which means every interface"
-  )
+  if not current:
+    return (
+      f"its routes are published on {was}, but route_address is now unset; set "
+      f"it in config.toml, then `kelso restart {spec.app}`"
+    )
   return (
-    f"its routes are published on {was}, but route_address {now}; "
-    f"`kelso restart {spec.app}` republishes them"
+    f"its routes are published on {was}, but route_address now resolves to "
+    f"{', '.join(sorted(current))}; `kelso restart {spec.app}` republishes them"
   )
 
 

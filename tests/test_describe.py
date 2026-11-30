@@ -45,7 +45,7 @@ def test_a_loaded_app(kelso_env):
 
   (route,) = d.routes
   assert route.host_port is not None and route.host_port > 0
-  assert route.host_url == f"http://localhost:{route.host_port}"
+  assert route.host_url == f"http://127.0.0.1:{route.host_port}"
   assert route.providers == (("web", "https://probe.kelso.localhost"),)
   assert route.url == "https://probe.kelso.localhost"
 
@@ -89,5 +89,5 @@ def test_a_host_network_route_is_its_container_port(kelso_env, tmp_path, monkeyp
   spec = spec_of(tmp_path, MANIFEST, "probe")
   monkeypatch.setattr(AppSpec, "network_mode", property(lambda self: "host"))
   (route,) = describe(spec, None, ctx()).routes
-  assert route.host_url == "http://localhost:8080"
+  assert route.host_url == "http://127.0.0.1:8080"
   assert route.host_port is None
