@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -55,6 +56,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "apps"
 
 CONFIG = """\
 port_base = 41000
+route_address = "127.0.0.1"
 default_route_provider = "web"
 
 [route_provider.web]
@@ -112,6 +114,14 @@ class KelsoEnv:
   @property
   def master_keyfile(self) -> Path:
     return self.conf_root / "master.key"
+
+  def set_route_address(self, value: str | None, link_address: str = "") -> None:
+    """Replace the host's route_address, or remove it with None."""
+    line = f'route_address = "{value}"\n' if value is not None else ""
+    if link_address:
+      line += f'link_address = "{link_address}"\n'
+    text = re.sub(r'^route_address = ".*"\n', line, self.config.read_text(), flags=re.M)
+    self.config.write_text(text)
 
   def app_logtab(self, app_id: str) -> Path:
     return self.conf_root / "apps" / f"{app_id}.logtab"

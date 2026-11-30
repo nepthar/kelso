@@ -17,6 +17,7 @@ from .base import (
   RouteProviderError,
   RouteProviderUnreachable,
   refuse_foreign_route,
+  route_ip,
 )
 
 if TYPE_CHECKING:
@@ -57,7 +58,7 @@ class NginxProxyManagerRouteProvider(RouteProvider):
     return cls(
       password=password,
       kelso_domain=conf.domain,
-      route_address=ctx.config.route_address,
+      route_address=route_ip(ctx),
       kelso_db=kelso_db,
       token=token,
       token_expire=token_expire,

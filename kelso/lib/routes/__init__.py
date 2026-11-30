@@ -10,6 +10,7 @@ from .base import (
   RouteProviderError,
   RouteProviderUnreachable,
   refuse_foreign_route,
+  route_ip,
 )
 from .cloudflare import CloudflareTunnelRouteProvider
 from .npm import NginxProxyManagerRouteProvider
@@ -28,6 +29,7 @@ __all__ = [
   "RouteProviderUnreachable",
   "get_route_provider",
   "refuse_foreign_route",
+  "route_ip",
 ]
 
 # Every provider kelso can build, keyed by the config `kind` that selects it.

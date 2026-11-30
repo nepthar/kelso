@@ -31,7 +31,10 @@ admin API the web UI talks to.
 
 `init --yes` sets kelso up in `~/kelso`, fetches its repo of apps, and runs
 `kelsod` as a systemd user service. Plain `kelso init` asks where to put the
-root instead.
+root instead. It also sets `route_address` in `~/kelso/config.toml` to the
+network adapter carrying this machine's LAN address. Apps with routes are
+published there and do not start without it, so if `init` says it found none,
+set it yourself: one IP address, or adapter names such as `"eth0"`.
 
 The last thing `init` shows is a twelve-word recovery phrase. Every key kelso
 encrypts your apps' secrets with is derived from it, and it is the only way to

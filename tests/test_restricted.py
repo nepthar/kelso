@@ -95,7 +95,7 @@ def test_rules_file_allows_every_connection_and_relays_every_route(kelso_env):
   # The ports kproxy publishes are the listeners those rules open.
   spec = _spec("restricted-demo")
   ports = make_compose_dict(spec, data)["services"]["kproxy"]["ports"]
-  assert [p.split(":")[1] for p in ports] == ["20000/udp", "20001"]
+  assert [p.split(":")[-1] for p in ports] == ["20000/udp", "20001"]
 
 
 @pytest.mark.parametrize(

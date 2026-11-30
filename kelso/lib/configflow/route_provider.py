@@ -18,7 +18,7 @@ DOMAIN_FIELD = ConfigField(
 # Global rather than per-provider, but a provider cannot be written without it.
 ADDRESS_FIELD = ConfigField(
   name="route_address",
-  desc="Address route providers reach this host at, e.g. 10.0.0.5",
+  desc="This host's IP, or its adapters to follow, e.g. 10.0.0.5 or eth0,wlan0",
 )
 
 
@@ -63,7 +63,7 @@ def route_provider_config_request(
     if declared.name == "domain":
       value = existing.domain if existing else None
     elif declared.name == "route_address":
-      value = ctx.config.route_address or None
+      value = str(ctx.config.route_address) or None
     elif declared.secret:
       value = None
     else:
@@ -107,7 +107,7 @@ def apply_route_provider_config(
 
   written = []
   address = response.values.get("route_address")
-  if address and address != ctx.config.route_address:
+  if address and address != str(ctx.config.route_address):
     set_route_address(ctx, address)
     written.append("route_address")
 

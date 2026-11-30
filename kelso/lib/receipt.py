@@ -31,6 +31,10 @@ def route_lines(
     if route.admin:
       line += " (admin)"
     lines.append(line)
+    if route.mdns_url:
+      lines.append(
+        f"{route.name}: {route.unit}:{route.container_port} <- {route.mdns_url} (mDNS)"
+      )
   return lines
 
 
@@ -50,9 +54,7 @@ def port_lines(ports: Sequence[PortFact], host: str) -> list[str]:
 def config_lines(spec: AppSpec, ctx: KelsoCtx, *, loaded: bool) -> list[str]:
   if not spec.config:
     return []
-  store = None
-  if loaded and ctx.config.app_config_path(spec.app).is_file():
-    store = ctx.app_store(spec.app)
+  store = ctx.existing_app_store(spec.app) if loaded else None
   lines: list[str] = []
   for name, entry in spec.config.items():
     if store is None:

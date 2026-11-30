@@ -106,6 +106,13 @@ class KelsoStore:
   def list_routes(self, app_id: str) -> dict[str, dict[str, Any]]:
     return self._store.scan(f"routes/{app_id}/")
 
+  def subdomain_holders(self) -> dict[str, set[str]]:
+    holders: dict[str, set[str]] = {}
+    for key, entry in self._store.scan("routes/").items():
+      if isinstance(entry, dict) and entry.get("subdomain"):
+        holders.setdefault(entry["subdomain"], set()).add(key.split("/", 1)[0])
+    return holders
+
   def set_route(self, app_id: str, route_name: str, entry: Mapping[str, Any]) -> None:
     self._store.write(f"routes/{app_id}/{route_name}", dict(entry))
 

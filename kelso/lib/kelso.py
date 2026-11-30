@@ -232,10 +232,17 @@ class KelsoCtx:
       self.config.app_config_path(app), crypto_from_config(self.config)
     )
 
-  def loaded_origin(self, app: AppID | str) -> Path | None:
+  def existing_app_store(self, app: AppID | str) -> AppStore | None:
+    """The app's store if it has one; `app_store` creates it on contact."""
     if not self.config.app_config_path(app).is_file():
       return None
-    origin = self.app_store(app).get_meta("origin")
+    return self.app_store(app)
+
+  def loaded_origin(self, app: AppID | str) -> Path | None:
+    store = self.existing_app_store(app)
+    if store is None:
+      return None
+    origin = store.get_meta("origin")
     return Path(origin) if origin else None
 
   def manifest_stale(self, app: AppID | str) -> bool:

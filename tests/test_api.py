@@ -1200,7 +1200,7 @@ def test_app_routes_say_where_they_answer_on_the_host(kelso_env, client):
   routes = client.get("/apps/routes-demo").json()["routes"]
   assert routes
   for route in routes:
-    assert route["host_url"] == f"{route['scheme']}://localhost:{route['host_port']}"
+    assert route["host_url"] == f"{route['scheme']}://127.0.0.1:{route['host_port']}"
 
 
 def test_app_view_resolves_the_environment_but_never_a_secret(kelso_env, client):

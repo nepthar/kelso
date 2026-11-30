@@ -21,7 +21,7 @@ from kelso.lib.metric import KELSO_DIRS, cpu_used_ratio
 from kelso.lib.net import waiting_note
 from kelso.lib.observations import RunState, observe
 from kelso.lib.receipt import published_urls, status_receipt
-from kelso.lib.run_layout import load_run_data
+from kelso.lib.run_layout import load_run_data, moved_route_binds
 from kelso.lib.spec import AppSpec
 from kelso.lib.util import fmt_size
 
@@ -240,6 +240,8 @@ def _one_app(raw: str, ctx: KelsoCtx, *, as_json: bool, full: bool) -> None:
           f"config has changed since {app} started; restart to apply: "
           f"`kelso restart {app}`",
         )
+      if moved := moved_route_binds(loaded, ctx):
+        notes += (moved,)
 
     state = ctx.run_state(app)
     print(

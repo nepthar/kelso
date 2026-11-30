@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from kelso.lib.apps import AppID
 from kelso.lib.config import RouteProviderEntry
 from kelso.lib.configflow import ConfigField
+from kelso.lib.route_address import RouteAddressError
 from kelso.lib.store import KelsoStore
 
 if TYPE_CHECKING:
@@ -27,6 +28,17 @@ def refuse_foreign_route(domain_name: str, owner: str | None) -> RouteProviderEr
   return RouteProviderError(
     f"Refusing to replace {domain_name}; it is already owned by {owner_desc}"
   )
+
+
+def route_ip(ctx: KelsoCtx) -> str:
+  """The address route providers send traffic to: route_address's first."""
+  try:
+    address = ctx.config.route_address.first()
+  except RouteAddressError as e:
+    raise RouteProviderError(str(e)) from e
+  if not address:
+    raise RouteProviderError("route_address is unset, so routes have nowhere to point")
+  return address
 
 
 class RouteProvider:

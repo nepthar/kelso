@@ -14,6 +14,7 @@ from .base import (
   RouteProviderError,
   RouteProviderUnreachable,
   refuse_foreign_route,
+  route_ip,
 )
 
 if TYPE_CHECKING:
@@ -58,7 +59,7 @@ class PangolinRouteProvider(RouteProvider):
     return cls(
       api_key=api_key,
       kelso_domain=conf.domain,
-      route_address=ctx.config.route_address,
+      route_address=route_ip(ctx),
       **args,
     )
 

@@ -48,9 +48,7 @@ class AccessItem:
 
 def access_card(spec: AppSpec, ctx: KelsoCtx | None = None) -> tuple[AccessItem, ...]:
   """spec's access, most dangerous first, read with the app's saved settings."""
-  store = None
-  if ctx is not None and ctx.config.app_config_path(spec.app).is_file():
-    store = ctx.app_store(spec.app)
+  store = ctx.existing_app_store(spec.app) if ctx is not None else None
   saved_mode = store.get_network_mode() if store is not None else None
   mode = saved_mode or spec.network_mode
   assigned = ctx.kelso_db.list_ports(str(spec.app)) if ctx is not None else {}

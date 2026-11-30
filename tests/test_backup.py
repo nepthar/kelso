@@ -283,7 +283,10 @@ def test_restore_rebuilds_a_removed_app(kelso_env):
   # compose.yml is regenerated rather than copied back, so the host ports it
   # publishes are the ones kelsodb has just re-allocated.
   compose = yaml.safe_load((kelso_env.run_root / app_id / "compose.yml").read_text())
-  assert compose["services"]["main"]["ports"] == ["41000:8080", "9000:80"]
+  assert compose["services"]["main"]["ports"] == [
+    "127.0.0.1:41000:8080",
+    "127.0.0.1:9000:80",
+  ]
   assert read_last_app_action(app_id, _ctx(kelso_env)) == "restored"
   assert kelso_env.run("start", app_id).returncode == 0
 

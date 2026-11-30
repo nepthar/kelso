@@ -65,10 +65,7 @@ def catalog_view(ctx: KelsoCtx) -> list[dict[str, Any]]:
 
 def _catalog_app(entry: CatalogEntry, ctx: KelsoCtx) -> dict[str, Any]:
   spec, error = _catalog_spec(entry)
-  # The logtab is what makes an id more than a catalog listing, and AppStore
-  # creates it on contact -- so this is a file check, never a store lookup.
-  has_config = ctx.config.app_config_path(entry.app_id).is_file()
-  store = ctx.app_store(spec.app) if spec is not None and has_config else None
+  store = ctx.existing_app_store(entry.app_id) if spec is not None else None
   manifest = manifest_text(entry.path)
   return {
     "app_id": entry.app_id,
@@ -514,6 +511,7 @@ def _routes(description: AppDescription) -> list[dict[str, Any]]:
       "url": route.url,
       "published_url": route.providers[0][1] if route.providers else None,
       "host_url": route.host_url,
+      "mdns_url": route.mdns_url,
       "providers": [{"tag": tag, "url": url} for tag, url in route.providers],
     }
     for route in description.routes
