@@ -8,7 +8,7 @@ from tabulate import tabulate
 from kelso.cli.configform import collect
 from kelso.cli.confirm import Refused
 from kelso.cli.kv import parse_kv, read_secret
-from kelso.cli.load import confirm_compose_warnings
+from kelso.cli.load import review
 from kelso.cli.net import summary
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import (
@@ -90,11 +90,11 @@ def register(subparsers) -> None:
     ),
   )
   start.add_argument(
-    "--allow-compose",
+    "--accept-danger",
     action="store_true",
     help=(
-      "Go ahead although the manifest sets compose keys kelso does not model; "
-      "the operator should review them first"
+      "Load although its access card marks something DANGER; the operator "
+      "should review it first"
     ),
   )
   start.set_defaults(func=run_start)
@@ -150,12 +150,13 @@ def run_start(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   app = app_id_from_path(source)
   with dev_locked(ctx, f"dev start {app}"):
     _check_owner(app, source, ctx)
-    if not args.allow_compose and not confirm_compose_warnings(app, source):
+    bundle = load_bundle(source)
+    spec = bundle.app_spec()
+    saved = dev_store(app, ctx) if dev_owner(app, ctx) else None
+    if not review(spec, None, accept_danger=args.accept_danger, store=saved):
       print("Nothing started.")
       return
     store = claim_dev(app, source, ctx)
-    bundle = load_bundle(source)
-    spec = bundle.app_spec()
     generate_missing_config(spec, store)
     _fill_missing_config(spec, source, store, ctx)
     if dev_down(app, ctx):

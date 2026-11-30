@@ -69,7 +69,7 @@ def test_first_deploy_copies_then_loads_and_starts(kelso_env, remote):
   assert remote.cwds[2] == remote.bundle
   assert remote.calls[1][-1] == f"kelso status {APP} --json"
   assert remote.calls[3][-1] == f"kelso config {APP} --json"
-  assert remote.calls[4][-1] == f"kelso start {APP}@local --allow-compose --wait"
+  assert remote.calls[4][-1] == f"kelso start {APP}@local --accept-danger --wait"
   assert len(remote.calls) == 5
 
 
@@ -97,7 +97,7 @@ def test_deploy_on_a_terminal_opens_the_boxs_form(kelso_env, remote):
   assert done.returncode == 0, done.stderr
   assert remote.calls[-2][:4] == ["ssh", "-o", "BatchMode=yes", "-t"]
   assert remote.calls[-2][-1] == f"kelso config {APP} --edit"
-  assert remote.calls[-1][-1] == f"kelso start {APP}@local --allow-compose --wait"
+  assert remote.calls[-1][-1] == f"kelso start {APP}@local --accept-danger --wait"
 
 
 def test_config_host_runs_the_same_command_on_the_host(kelso_env, remote):
@@ -123,7 +123,7 @@ def test_deploy_to_a_loaded_app_updates_it(kelso_env, remote):
   done = kelso_env.run("deploy", str(remote.bundle), "box", "--no-backup")
   assert done.returncode == 0, done.stderr
   assert remote.calls[-1][-1] == (
-    f"kelso update {APP} --allow-compose --start --no-backup"
+    f"kelso update {APP} --accept-danger --start --no-backup"
   )
 
 
@@ -185,9 +185,12 @@ def test_status_says_what_an_app_name_resolves_to(kelso_env):
     by_repo.stdout
   )
   as_json = kelso_env.run("status", "upd-app@local", "--json")
-  assert json.loads(as_json.stdout) == {
+  resolved = json.loads(as_json.stdout)
+  access = resolved.pop("access")
+  assert resolved == {
     "app": "net.local.upd-app",
     "loaded": False,
     "bundle": str(local),
     "repo": "local",
   }
+  assert {p["category"] for p in access} == {"Host access", "Outbound", "Inbound"}

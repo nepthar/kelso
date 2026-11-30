@@ -174,7 +174,7 @@ def test_catalog_keeps_a_broken_bundle(kelso_env, client):
     "markdown": False,
     "manifest_stale": False,
     # A bundle that does not parse has no spec, so nothing to warn about.
-    "warnings": [],
+    "access": [],
   }
 
 
@@ -867,12 +867,20 @@ def test_app_view_carries_what_a_detail_page_needs(kelso_env, client):
   # AppRunData.config_env and carries secret values; it must never appear.
   assert unit["environment"]["ADMIN_PASS"] == "${admin_pass}"
 
-  assert body["security"] == [
-    {
-      "level": "caution",
-      "text": "It can reach anything on the internet, and nothing is counted.",
-    }
-  ]
+  assert "security" not in body
+  access = {p["category"]: p for p in body["access"]}
+  assert access["Outbound"] == {
+    "category": "Outbound",
+    "level": "caution",
+    "summary": "open — reaches any internet or LAN host, unlogged",
+    "details": [],
+  }
+  assert access["Host access"] == {
+    "category": "Host access",
+    "level": "info",
+    "summary": "none",
+    "details": [],
+  }
 
 
 def test_app_view_never_leaks_a_secret_through_the_environment(kelso_env, client):

@@ -85,10 +85,25 @@ APP_DETAIL = {
   "description": f"Web interface {EVIL}",
   "author": f"Jordan {EVIL}",
   "url": "https://example.com/help",
-  "security": [
-    {"level": "danger", "text": f"Its admin connection gives it {EVIL}."},
-    {"level": "caution", "text": "It can change files on this machine."},
-    {"level": "ok", "text": "It asks you before reaching a domain."},
+  "access": [
+    {
+      "category": "Host access",
+      "level": "danger",
+      "summary": f"admin: gives it {EVIL}",
+      "details": [f"socket: {EVIL}"],
+    },
+    {
+      "category": "Host access",
+      "level": "caution",
+      "summary": f"media: {EVIL} (read/write)",
+      "details": [],
+    },
+    {
+      "category": "Outbound",
+      "level": "info",
+      "summary": "ask — unlisted hosts wait for your approval",
+      "details": [],
+    },
   ],
   "manifest_stale": True,
   "manifest_text": f'[app]\nversion = "0.6.0"\ndescription = "{EVIL}"\n',
@@ -344,12 +359,19 @@ CATALOG = {
           "text": f'[app]\nversion = "0.6.0"\n# {EVIL}\n',
           "markdown": False,
           "manifest_stale": True,
-          "warnings": [
+          "access": [
             {
-              "run_unit": "main",
-              "message": f"Free-form options {EVIL}",
-              "options": ["privileged", EVIL],
-            }
+              "category": "Host access",
+              "level": "danger",
+              "summary": f"main: privileged = true {EVIL} (docker option kelso doesn't check)",
+              "details": [],
+            },
+            {
+              "category": "Outbound",
+              "level": "caution",
+              "summary": "open — reaches any internet or LAN host, unlogged",
+              "details": [],
+            },
           ],
         },
         {
@@ -362,7 +384,6 @@ CATALOG = {
           "configured": "missing",
           "manifest": "",
           "manifest_stale": False,
-          "warnings": [],
         },
         {
           "app_id": "broken",
@@ -377,7 +398,6 @@ CATALOG = {
           "text": f"\nnot toml {EVIL}",
           "markdown": True,
           "manifest_stale": False,
-          "warnings": [],
         },
       ],
     },
@@ -394,7 +414,6 @@ CATALOG = {
           "configured": "ready",
           "manifest": "[app]\n",
           "manifest_stale": False,
-          "warnings": [],
         },
       ],
     },

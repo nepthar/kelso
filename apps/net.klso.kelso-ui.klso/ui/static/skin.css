@@ -101,7 +101,7 @@ th {
 }
 tbody tr:hover td { background: var(--hair); }
 td.field input[type=checkbox] { vertical-align: middle; margin: 0; }
-.dot, ul.security li::before { border-radius: 50%; }
+.dot, ul.access-card > li.access-item::before { border-radius: 50%; }
 code, .tag { background: color-mix(in srgb, var(--fg) 6%, var(--panel)); border-radius: 3px; }
 pre { border-radius: 4px; }
 .notice, .error { background: var(--note); border: 1px solid var(--line); border-radius: 4px; }

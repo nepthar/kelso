@@ -4,10 +4,10 @@ import pytest
 import yaml
 
 from kelso.lib import kproxy
+from kelso.lib.access import access_card
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest import ConfigError
-from kelso.lib.receipt import danger_callouts, network_lines
 from kelso.lib.run_layout import Restricted, load_run_data, make_compose_dict
 from tests.conftest import spec_of
 from tests.test_compose import run_data
@@ -226,6 +226,22 @@ def _spec(app: str):
   return KelsoCtx(cfg).require_loaded_spec(app)
 
 
+def _outbound_of(spec, ctx=None):
+  return [p for p in access_card(spec, ctx) if p.category == "Outbound"]
+
+
+def _network_of(spec, ctx=None):
+  # The mode item comes after any app-chosen address, which is always danger.
+  return _outbound_of(spec, ctx)[-1]
+
+
+def _outbound(app: str):
+  cfg = load_config()
+  assert cfg is not None
+  ctx = KelsoCtx(cfg)
+  return _outbound_of(ctx.require_loaded_spec(app), ctx)
+
+
 def _run_data(app: str):
   cfg = load_config()
   assert cfg is not None
@@ -243,10 +259,10 @@ def test_a_forward_follows_its_config_and_a_bad_value_blocks_start(kelso_env):
   assert set_ok.returncode == 0
   data = _run_data("restricted-demo")
   assert "http nas 10.0.0.5:5000" in data.restricted.rules
-  assert network_lines(_spec("restricted-demo"), data) == [
-    "restrict: reaches only these",
-    "nas: http://nas -> 10.0.0.5:5000",
-  ]
+  (network,) = _outbound("restricted-demo")
+  assert network.level == "info"
+  assert network.summary == "restrict — listed destinations only"
+  assert network.details == ("nas: 10.0.0.5:5000",)
   main = make_compose_dict(_spec("restricted-demo"), data)["services"]["main"]
   assert main["environment"]["NAS_URL"] == "http://nas"
   assert "/run/kelso/conn" not in str(main.get("volumes"))
@@ -259,18 +275,18 @@ def test_a_forward_follows_its_config_and_a_bad_value_blocks_start(kelso_env):
   assert any(p.startswith("connection nas: address 'nope'") for p in blockers)
 
 
-def test_the_receipt_says_what_a_restricted_app_may_reach(kelso_env):
+def test_the_card_says_what_a_restricted_app_may_reach(kelso_env):
   _write(kelso_env, RESTRICTED)
   started = kelso_env.run("start", "restricted-demo")
   assert started.returncode == 0, started.stderr
-  assert "Network:     restrict: reaches only these" in started.stdout
+  assert "Outbound     restrict — listed destinations only" in started.stdout
   assert "weather: api.weather.com, Weather.COM." in started.stdout
 
   _write(kelso_env, RESTRICTED.replace('network_mode = "restrict"', ""))
   shown = kelso_env.run("load", "restricted-demo")
-  assert (
-    "open: reaches anything; web connections only apply behind kproxy" in shown.stdout
-  )
+  assert "open — reaches any internet or LAN host, unlogged" in shown.stdout
+  # Nothing holds an open app to its web hosts, so they are not listed.
+  assert "api.weather.com" not in shown.stdout
 
 
 def test_a_restricted_app_refuses_to_start_on_old_docker(kelso_env, monkeypatch):
@@ -298,8 +314,10 @@ def test_a_restricted_app_refuses_to_start_when_dockers_version_is_unknown(
   assert "Unable to communicate with the docker daemon" in refused.stderr
 
 
-def test_an_address_the_operator_sets_is_no_danger_callout(tmp_path):
-  assert danger_callouts(spec_of(tmp_path, FORWARD)) == []
+def test_an_address_the_operator_sets_is_not_a_danger(tmp_path):
+  network = _network_of(spec_of(tmp_path, FORWARD))
+  assert network.level == "info"
+  assert network.details == ("nas: ${nas_address}",)
 
 
 @pytest.mark.parametrize(
@@ -309,10 +327,37 @@ def test_an_address_the_operator_sets_is_no_danger_callout(tmp_path):
     ('desc = "host:port"', 'default = "172.17.0.1:22"'),
   ],
 )
-def test_an_address_the_bundle_supplies_is_a_danger_callout(tmp_path, change):
-  assert danger_callouts(spec_of(tmp_path, FORWARD.replace(*change))) == [
-    "connection 'nas' to 172.17.0.1:22, an address the app chose"
-  ]
+def test_an_address_the_bundle_supplies_is_a_danger(tmp_path, change):
+  chosen, network = _outbound_of(spec_of(tmp_path, FORWARD.replace(*change)))
+  assert (chosen.level, chosen.summary) == (
+    "danger",
+    "nas: 172.17.0.1:22 (chosen by app)",
+  )
+  assert (network.level, network.details) == ("info", ())
+
+
+def test_an_address_the_operator_changed_is_no_longer_the_apps(kelso_env):
+  _write(kelso_env, FORWARD.replace('desc = "host:port"', 'default = "172.17.0.1:22"'))
+  refused = kelso_env.run("load", "restricted-demo")
+  assert refused.returncode == 2
+  assert "pass --accept-danger to go ahead" in refused.stderr
+  assert kelso_env.run("load", "restricted-demo", "--accept-danger").returncode == 0
+  assert _outbound("restricted-demo")[0].level == "danger"
+
+  assert (
+    kelso_env.run("config", "restricted-demo", "nas_address=10.0.0.5:5000").returncode
+    == 0
+  )
+  (network,) = _outbound("restricted-demo")
+  assert network.level == "info"
+  assert network.details == ("nas: 10.0.0.5:5000",)
+
+
+def test_an_address_the_bundle_supplies_is_no_danger_when_open(tmp_path):
+  forward = FORWARD.replace('network_mode = "restrict"', "")
+  network = _network_of(spec_of(tmp_path, forward.replace("${nas_address}", "a:22")))
+  assert network.level == "caution"
+  assert network.details == ("nas: a:22 (chosen by app)",)
 
 
 def test_a_domain_name_may_not_end_a_label_with_a_newline():
@@ -368,10 +413,9 @@ def test_an_open_app_reaches_an_http_connection_at_its_address(kelso_env):
   assert data.restricted is None
   main = make_compose_dict(_spec("restricted-demo"), data)["services"]["main"]
   assert main["environment"]["NAS_URL"] == "http://10.0.0.5:5000"
-  assert network_lines(_spec("restricted-demo"), data) == [
-    "open: reaches anything; web connections only apply behind kproxy",
-    "nas: http://10.0.0.5:5000",
-  ]
+  (network,) = _outbound("restricted-demo")
+  assert network.summary == "open — reaches any internet or LAN host, unlogged"
+  assert network.details == ("nas: 10.0.0.5:5000",)
 
 
 @pytest.mark.parametrize(("mode", "policy"), [("ask", "ask"), ("watch", "allow")])
@@ -386,7 +430,8 @@ def test_the_operator_can_put_an_open_app_behind_kproxy(kelso_env, mode, policy)
 
   started = kelso_env.run("start", "restricted-demo")
   assert started.returncode == 0, started.stderr
-  assert "(set by you; the manifest says open)" in started.stdout
+  shown = kelso_env.run("status", "restricted-demo", "--all")
+  assert "(set by you; manifest: open)" in shown.stdout
   assert _subnet("restricted-demo") is not None
   rules = (kelso_env.run_root / "restricted-demo" / "kproxy" / "rules.txt").read_text()
   assert rules.startswith(f"default {policy}\n")

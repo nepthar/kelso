@@ -7,13 +7,14 @@ import sys
 from pathlib import Path
 
 from kelso.cli.confirm import Refused
-from kelso.cli.load import confirm_compose_warnings
+from kelso.cli.load import review
 from kelso.cli.remote import SSH, remote, remote_request, run_remote
 from kelso.lib.bundle import KLSO_MD_SUFFIX, KLSO_SUFFIX, app_id_from_path, load_bundle
 from kelso.lib.config import REPOS_DIR
 from kelso.lib.configflow import ConfigRequest
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.repo import LOCAL_REPO
+from kelso.lib.spec import AppSpec
 
 logger = logging.getLogger("kelso.cli")
 
@@ -35,11 +36,11 @@ def register(subparsers) -> None:
     help="Update without backing up first, when the host's backup disk is not there",
   )
   parser.add_argument(
-    "--allow-compose",
+    "--accept-danger",
     action="store_true",
     help=(
-      "Go ahead although the manifest sets compose keys kelso does not model; "
-      "the operator should review them first"
+      "Load although its access card marks something DANGER; the operator "
+      "should review it first"
     ),
   )
   parser.set_defaults(func=run)
@@ -49,8 +50,9 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   source = Path(args.bundle).expanduser().resolve()
   app = app_id_from_path(source)
   host = args.host
-  files = _files(source)
-  if not args.allow_compose and not confirm_compose_warnings(app, source):
+  spec = load_bundle(source).app_spec()
+  files = _files(source, spec)
+  if not review(spec, None, accept_danger=args.accept_danger):
     print("Nothing deployed.")
     return
 
@@ -71,9 +73,9 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   there = json.loads(asked.stdout) if asked.returncode == 0 else {}
   was = there.get("bundle") if there.get("loaded") else None
   if not was:
-    command = f"kelso start {app}@{LOCAL_REPO} --allow-compose --wait"
+    command = f"kelso start {app}@{LOCAL_REPO} --accept-danger --wait"
   elif was == dest:
-    command = f"kelso update {app} --allow-compose --start"
+    command = f"kelso update {app} --accept-danger --start"
     if args.no_backup:
       command += " --no-backup"
   else:
@@ -123,8 +125,7 @@ def _needs(host: str, app: str, request: ConfigRequest, missing: list[str]) -> s
   return "\n".join(lines)
 
 
-def _files(source: Path) -> list[str]:
-  spec = load_bundle(source).app_spec()
+def _files(source: Path, spec: AppSpec) -> list[str]:
   if not source.is_dir():
     return []
   files = ["manifest.toml"]

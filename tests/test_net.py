@@ -120,7 +120,7 @@ def test_net_shows_pending_and_traffic_by_domain(kelso_env):
   shown = kelso_env.run("net", APP)
   assert shown.returncode == 0, shown.stderr
   out = shown.stdout
-  assert "ask: reaches these" in out
+  assert "ask — unlisted hosts wait for your approval" in out
   assert "tmdb.org  image.tmdb.org" in out
   assert f"kelso net {APP} allow|deny tmdb.org" in out
   lines = {line.split()[0]: line for line in out.splitlines() if line.strip()}

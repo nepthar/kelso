@@ -6,19 +6,20 @@ everywhere the app can be reviewed.
 
 Kelso does not try to say what an arbitrary compose key *does* — that would
 mean maintaining a table of every key against every docker version. It says
-what it knows, and shows the request:
+what it knows, and shows the request on the app's access card:
 
 ```
-Warning: This application sets free-form docker options on main that are not
-guaranteed to be safe. Please review them before continuing:
-  cap_add = ["SYS_ADMIN"]
-  pid = "host"
-  privileged = true
+Access Card
+  [DANGER]   Host access  main: cap_add = ["SYS_ADMIN"] (docker option kelso doesn't check)
+  [DANGER]   Host access  main: pid = "host" (docker option kelso doesn't check)
+  [DANGER]   Host access  main: privileged = true (docker option kelso doesn't check)
+  [caution]  Outbound     open — reaches any internet or LAN host, unlogged
+  [info]     Inbound      none
 ```
 
-`kelso load` prints that and asks before loading (`--allow-compose` skips it; `--yes` does not),
-`kelso inspect` lists it under `Danger:`, and the Repos page in the web UI
-prints it on the app card beside the manifest asking for it.
+`kelso load` prints that and asks before loading (`--accept-danger` skips it;
+`--yes` does not), `kelso status <app> --all` shows it, and the Repos page in
+the web UI prints it on the app card beside the manifest asking for it.
 
 Three things worth noticing in the manifest below:
 

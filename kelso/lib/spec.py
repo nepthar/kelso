@@ -141,13 +141,6 @@ class ComposeWarning:
   run_unit: str
   options: Mapping[str, Any]
 
-  def message(self) -> str:
-    return (
-      f"This application sets free-form docker options on {self.run_unit} "
-      f"that are not guaranteed to be safe. Please review them before "
-      f"continuing"
-    )
-
   def option_lines(self) -> tuple[str, ...]:
     return tuple(
       f"{key} = {json.dumps(value, default=str)}" for key, value in self.options.items()

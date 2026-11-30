@@ -14,9 +14,9 @@ kelso that is installed here; prefer them to anything on the web.
 - **Kelso never waits for an answer you cannot give.** A command that would ask
   `[y/N]` refuses with exit 2 when there is no terminal. Pass `--yes` once you
   have read what it is about to do.
-- **Never pass `--allow-compose` on your own.** It loads a manifest that sets
-  compose keys kelso does not model, such as `privileged` or `devices`. Show
-  the operator the warning and pass it only once they say to.
+- **Never pass `--accept-danger` on your own.** It loads an app whose access
+  card marks something DANGER, such as the docker socket or `privileged`. Show
+  the operator those items and pass it only once they say to.
 - **An error names its fix.** Read the whole message before trying something
   else. Do not reach for `--force` or `rm --purge` unless the message offers it
   and you understand why: `--purge` deletes the app's data.
@@ -32,7 +32,8 @@ kelso --version           # version and the git commit this install is from
 kelso root                # the kelso root; everything lives under it
 kelso status              # host, apps, routes, storage, last backup
 kelso ps                  # loaded apps and their state
-kelso status <app>        # one app: where it resolves, containers, ports, routes, config
+kelso status <app>        # one app: state, bundle, containers, routes
+kelso status <app> --all  # ...plus its access card, volumes and config
 kelso logs <app> --tail 50
 kelso doctor       # what is wrong on this host, with the fix for each
 kelso activity     # what kelso did recently; --show N prints a run's log

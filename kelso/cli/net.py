@@ -4,6 +4,7 @@ from typing import Any
 
 from tabulate import tabulate
 
+from kelso.lib.access import access_card
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest import PROXIED_MODES
 from kelso.lib.net import (
@@ -14,7 +15,6 @@ from kelso.lib.net import (
   last_run,
   listed_as,
 )
-from kelso.lib.receipt import network_lines
 from kelso.lib.run_layout import load_run_data
 from kelso.lib.spec import AppSpec
 from kelso.lib.util import fmt_size
@@ -56,8 +56,12 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
 
 def _show(spec: AppSpec, ctx: KelsoCtx) -> None:
   data = load_run_data(spec, ctx)
-  for line in network_lines(spec, data) or [data.network_mode]:
-    print(line)
+  for item in access_card(spec, ctx):
+    if item.category != "Outbound":
+      continue
+    print(item.summary if item.level != "danger" else f"[DANGER] {item.summary}")
+    for detail in item.details:
+      print(f"  {detail}")
   decided = ctx.app_store(spec.app).list_hosts()
   if data.network_mode not in PROXIED_MODES:
     print(

@@ -1,11 +1,12 @@
 import argparse
 import logging
 
-from kelso.cli.load import confirm_compose_warnings
+from kelso.cli.load import review
+from kelso.lib.bundle import load_bundle
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import load_target, start
 from kelso.lib.lifecycle.updown import DEFAULT_WAIT, ensure_ready
-from kelso.lib.receipt import capability_receipt, location_receipt
+from kelso.lib.receipt import location_receipt
 
 logger = logging.getLogger("kelso.cli")
 
@@ -38,11 +39,11 @@ def register(subparsers) -> None:
     help=f"How long --wait waits for the app to be healthy (default: {DEFAULT_WAIT})",
   )
   parser.add_argument(
-    "--allow-compose",
+    "--accept-danger",
     action="store_true",
     help=(
-      "Go ahead although the manifest sets compose keys kelso does not model; "
-      "the operator should review them first"
+      "Load although its access card marks something DANGER; the operator "
+      "should review it first"
     ),
   )
   parser.set_defaults(func=run, activity="start")
@@ -52,15 +53,12 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   target = load_target(ctx, args.app, force=args.force)
   app = target.app_id
   if not ctx.is_loaded(app):
-    bundle = target.require_bundle()
-    if not args.allow_compose and not confirm_compose_warnings(app, bundle):
+    spec = load_bundle(target.require_bundle()).app_spec()
+    if not review(spec, ctx, accept_danger=args.accept_danger):
       print("Nothing started.")
       return
 
   result = start(app, ctx, target.bundle)
   if args.wait:
     ensure_ready(app, wait=args.timeout)
-  compact = capability_receipt(result.spec, result.run_data, ctx, compact=True)
-  if compact.strip():
-    print(compact)
   print(location_receipt(result.spec, result.run_data, ctx))

@@ -17,12 +17,7 @@ Highest-priority items for 1.1, in rough priority order.
   for `manifest.toml` and add `kelso check <bundle>` to validate a bundle
   without loading — catching both schema errors and common source mistakes (a
   missing or non-executable start script, an unserved route port, binding to
-  `127.0.0.1`) and reporting all problems at once. This will be used for the
-  Capability Card.
-- **Capability card.** Show one compact, enforced summary of what a bundle asks
-  for — network mode and allowed hosts, storage (`data`, `bulk`, `host` binds),
-  exposed routes, privileges/compose escape hatches, and resource limits —
-  before loading and on `kelso status` and `kelso-ui`.
+  `127.0.0.1`) and reporting all problems at once.
 - **Resource limits.** Add first-class `mem_limit` and `cpus` options (with
   sensible defaults) so one runaway or agent-written app cannot starve the
   kelso host.
@@ -47,8 +42,8 @@ Remaining 1.1 work, ordered roughly from higher to lower priority.
 - **Upstream provenance and URL bundles.** Support an optional `upstream` hint
   in `[app]` so an agent can diff upstream releases and merge updates into a
   customized bundle, record source and commit when loading from a repo or URL,
-  and support `kelso start https://…/app.klso.md` with capability card review
-  before loading.
+  and support `kelso start https://…/app.klso.md` with a review of its
+  access card before loading.
 - **`postgres` connection.** Let a manifest declare a `postgres` connection
   that kelso fills by adding a managed Postgres unit inside the app with
   generated credentials exposed as `${conn.<name>.url}`, keeping app and

@@ -1,9 +1,9 @@
 import argparse
 
-from kelso.cli.load import confirm_compose_warnings
+from kelso.cli.load import review
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import update
-from kelso.lib.lifecycle.update import update_source
+from kelso.lib.lifecycle.update import update_spec
 from kelso.lib.lifecycle.updown import DEFAULT_WAIT
 
 
@@ -31,11 +31,11 @@ def register(subparsers) -> None:
     help=f"How long to wait for the app to be healthy (default: {DEFAULT_WAIT})",
   )
   parser.add_argument(
-    "--allow-compose",
+    "--accept-danger",
     action="store_true",
     help=(
-      "Go ahead although the manifest sets compose keys kelso does not model; "
-      "the operator should review them first"
+      "Load although its access card marks something DANGER; the operator "
+      "should review it first"
     ),
   )
   parser.set_defaults(func=run, activity="update")
@@ -43,9 +43,7 @@ def register(subparsers) -> None:
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   app = ctx.resolve_app_id(args.app, prefer_loaded=True)
-  if not args.allow_compose and not confirm_compose_warnings(
-    app, update_source(app, ctx)
-  ):
+  if not review(update_spec(app, ctx), ctx, accept_danger=args.accept_danger):
     print("Nothing updated.")
     return
   print(
