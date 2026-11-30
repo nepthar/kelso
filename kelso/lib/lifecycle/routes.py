@@ -49,14 +49,18 @@ def refuse_taken_subdomains(run_data: AppRunData, ctx: KelsoCtx) -> None:
   holders = ctx.kelso_db.subdomain_holders()
   running = running_apps()
   app = run_data.app
-  taken = [
-    f"{route.subdomain} is taken by {', '.join(others)}, which is running"
-    for route in sorted(run_data.routes.values(), key=lambda r: r.subdomain)
-    if (others := sorted((holders.get(route.subdomain, set()) - {app}) & running))
-  ]
+  taken: dict[str, list[str]] = {}
+  for subdomain in sorted(route.subdomain for route in run_data.routes.values()):
+    for other in sorted((holders.get(subdomain, set()) - {app}) & running):
+      taken.setdefault(other, []).append(subdomain)
   if taken:
+    held = "; ".join(
+      f"{other} is running with subdomain{'s' if len(names) > 1 else ''} "
+      + ", ".join(names)
+      for other, names in taken.items()
+    )
     raise ValueError(
-      f"{app} cannot start: subdomain {'; '.join(taken)}. Pick another with "
+      f"{app} cannot start: {held}. Pick another with "
       f"`kelso config {app} subdomain=<label>`"
     )
 

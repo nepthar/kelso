@@ -1705,7 +1705,7 @@ def test_start_refuses_a_subdomain_a_running_app_holds(kelso_env):
   refused = kelso_env.run("start", "ports-demo")
   assert refused.returncode == 1
   assert (
-    "cannot start: subdomain admin-photos is taken by routes-demo, which is running."
+    "cannot start: routes-demo is running with subdomain admin-photos."
   ) in refused.stderr
   assert "`kelso config ports-demo subdomain=<label>`" in refused.stderr
 
