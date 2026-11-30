@@ -540,8 +540,9 @@ shown on load, in `kelso status <app> --all`, and in the web UI:
 [DANGER]   Host access  main: privileged = true (docker option kelso doesn't check)
 ```
 
-`kelso load` then asks before going on; `--accept-danger` answers for the
-operator.
+`kelso load` then asks before going on, unless the card is the same as the
+loaded copy's; `--accept-danger` answers for the operator. `kelso dev` never
+asks.
 
 Nothing is refused: the machine belongs to the operator, and `privileged =
 true` is a legitimate thing for a bundle to need. But kelso cannot know what an

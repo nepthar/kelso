@@ -8,7 +8,6 @@ from tabulate import tabulate
 from kelso.cli.configform import collect
 from kelso.cli.confirm import Refused
 from kelso.cli.kv import parse_kv, read_secret
-from kelso.cli.load import review
 from kelso.cli.net import summary
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import (
@@ -89,14 +88,6 @@ def register(subparsers) -> None:
       f"not with --fg"
     ),
   )
-  start.add_argument(
-    "--accept-danger",
-    action="store_true",
-    help=(
-      "Load although its access card marks something DANGER; the operator "
-      "should review it first"
-    ),
-  )
   start.set_defaults(func=run_start)
 
   stop = sub.add_parser("stop", help="Stop a dev app")
@@ -152,10 +143,6 @@ def run_start(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     _check_owner(app, source, ctx)
     bundle = load_bundle(source)
     spec = bundle.app_spec()
-    saved = dev_store(app, ctx) if dev_owner(app, ctx) else None
-    if not review(spec, None, accept_danger=args.accept_danger, store=saved):
-      print("Nothing started.")
-      return
     store = claim_dev(app, source, ctx)
     generate_missing_config(spec, store)
     _fill_missing_config(spec, source, store, ctx)

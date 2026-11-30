@@ -16,7 +16,8 @@ kelso that is installed here; prefer them to anything on the web.
   have read what it is about to do.
 - **Never pass `--accept-danger` on your own.** It loads an app whose access
   card marks something DANGER, such as the docker socket or `privileged`. Show
-  the operator those items and pass it only once they say to.
+  the operator those items and pass it only once they say to. A reload whose
+  access card is unchanged does not ask.
 - **An error names its fix.** Read the whole message before trying something
   else. Do not reach for `--force` or `rm --purge` unless the message offers it
   and you understand why: `--purge` deletes the app's data.

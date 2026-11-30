@@ -10,7 +10,6 @@ from kelso.lib.lifecycle import load_source, load_target, reload_app
 from kelso.lib.receipt import location_receipt
 from kelso.lib.run_layout import AppRunData
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import AppStore
 
 logger = logging.getLogger("kelso.cli")
 
@@ -78,19 +77,26 @@ def start_hint(app: AppID, run_data: AppRunData) -> str:
   return "\n".join([*lines, f"Then start it with: kelso start {app}"])
 
 
-def review(
-  spec: AppSpec,
-  ctx: KelsoCtx | None,
-  *,
-  accept_danger: bool,
-  store: AppStore | None = None,
-) -> bool:
-  """Print spec's access card; ask before loading anything on it marked DANGER."""
-  items = access_card(spec, ctx, store=store)
-  print(format_access_card(items))
+def review(spec: AppSpec, ctx: KelsoCtx | None, *, accept_danger: bool) -> bool:
+  """Print spec's access card; ask about DANGER unless it is what is loaded."""
+  items = access_card(spec, ctx)
+  loaded = _loaded_spec(spec.app, ctx) if ctx is not None else None
+  if loaded is not None and access_card(loaded, ctx) == items:
+    print(format_access_card(items))
+    return True
+  heading = "Access Card" if loaded is None else "Access has changed - Access Card"
+  print(format_access_card(items, heading=heading))
   if accept_danger or not any(item.level == "danger" for item in items):
     return True
   return confirm(
     f"{spec.app} has access marked DANGER (above). Load it anyway?",
     flag="--accept-danger",
   )
+
+
+def _loaded_spec(app: AppID, ctx: KelsoCtx) -> AppSpec | None:
+  try:
+    return ctx.loaded_spec(app)
+  except ValueError:
+    # A loaded copy that no longer parses is what loading fixes.
+    return None

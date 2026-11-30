@@ -310,3 +310,17 @@ def test_dev_commands_fail_at_once_while_another_holds_the_lock(kelso_env):
   assert held.returncode == 1
   assert "Another `kelso dev` command is running" in held.stderr
   assert kelso_env.run("dev", "start", source).returncode == 0
+
+
+def test_dev_start_never_asks_about_access(kelso_env):
+  source = kelso_env.root / "net.test.risky.klso.md"
+  source.write_text(
+    '```toml klso_path="manifest.toml"\n'
+    '[app]\nversion = "1"\n\n'
+    '[run.main]\nimage = "alpine:latest"\ncompose = { privileged = true }\n'
+    "```\n"
+  )
+
+  started = kelso_env.run("dev", "start", str(source))
+  assert started.returncode == 0, started.stderr
+  assert "Access Card" not in started.stdout

@@ -17,8 +17,8 @@ Access Card
   [info]     Inbound      none
 ```
 
-`kelso load` prints that and asks before loading (`--accept-danger` skips it;
-`--yes` does not), `kelso status <app> --all` shows it, and the Repos page in
+`kelso load` prints that and asks before loading it, unless what is loaded
+already had the same card (`--accept-danger` skips it; `--yes` does not), `kelso status <app> --all` shows it, and the Repos page in
 the web UI prints it on the app card beside the manifest asking for it.
 
 Three things worth noticing in the manifest below:

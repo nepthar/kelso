@@ -46,16 +46,11 @@ class AccessItem:
   details: tuple[str, ...] = ()
 
 
-def access_card(
-  spec: AppSpec, ctx: KelsoCtx | None = None, *, store: AppStore | None = None
-) -> tuple[AccessItem, ...]:
-  """spec's access, most dangerous first, read with its saved settings.
-
-  Those are `store`'s when given, as for a dev app, else the loaded app's in ctx.
-  """
-  if store is None and ctx is not None:
-    if ctx.config.app_config_path(spec.app).is_file():
-      store = ctx.app_store(spec.app)
+def access_card(spec: AppSpec, ctx: KelsoCtx | None = None) -> tuple[AccessItem, ...]:
+  """spec's access, most dangerous first, read with the app's saved settings."""
+  store = None
+  if ctx is not None and ctx.config.app_config_path(spec.app).is_file():
+    store = ctx.app_store(spec.app)
   saved_mode = store.get_network_mode() if store is not None else None
   mode = saved_mode or spec.network_mode
   assigned = ctx.kelso_db.list_ports(str(spec.app)) if ctx is not None else {}

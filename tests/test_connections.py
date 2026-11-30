@@ -127,3 +127,26 @@ def test_a_mounted_connection_is_a_danger_note(kelso_env):
     "details": [],
   }
   assert next(x for x in access if x["category"] == "Outbound")["level"] == "caution"
+
+
+def test_a_reload_asks_again_only_when_the_access_card_changed(kelso_env):
+  a_bundle(kelso_env)
+  first = kelso_env.run("load", APP)
+  assert first.returncode == 2
+  assert "conn-app has access marked DANGER (above)" in first.stderr
+  assert kelso_env.run("load", APP, "--accept-danger").returncode == 0
+
+  # The same card as what is loaded: it is shown, nothing is asked.
+  again = kelso_env.run("load", APP)
+  assert again.returncode == 0, again.stderr
+  assert again.stdout.startswith("Access Card\n")
+
+  a_bundle(
+    kelso_env,
+    connections='admin = { kind = "kelso.admin" }\ndocker = { kind = "docker.admin" }',
+  )
+  changed = kelso_env.run("load", APP)
+  assert changed.returncode == 2
+  assert changed.stdout.startswith("Access has changed - Access Card\n")
+  assert "docker → the docker daemon" in changed.stdout
+  assert "conn-app has access marked DANGER (above)" in changed.stderr
