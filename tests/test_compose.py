@@ -726,7 +726,6 @@ compose = { pid = "host" }
   assert main.run_unit == "main"
   # mem_limit is allowed, so it is not part of what the operator is shown.
   assert main.option_lines() == ('devcies = ["/dev/sda"]', "privileged = true")
-  assert "free-form docker options on main" in main.message()
   assert side.option_lines() == ('pid = "host"',)
 
   # Still copied through verbatim -- warning is not refusing.
@@ -735,8 +734,8 @@ compose = { pid = "host" }
   assert services["side"]["pid"] == "host"
 
 
-def test_compose_warnings_reach_the_capability_receipt(tmp_path):
-  from kelso.lib.receipt import danger_callouts
+def test_compose_warnings_reach_the_access_card(tmp_path):
+  from kelso.lib.access import access_card
 
   spec = spec_of(
     tmp_path,
@@ -750,9 +749,12 @@ compose = { privileged = true }
 """,
   )
 
-  assert danger_callouts(spec) == [
-    "free-form docker options on main: privileged = true"
-  ]
+  first = access_card(spec)[0]
+  assert (first.level, first.category, first.summary) == (
+    "danger",
+    "Host access",
+    "main: privileged = true (docker option kelso doesn't check)",
+  )
 
 
 def test_a_managed_key_is_still_refused_outright(tmp_path):

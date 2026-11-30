@@ -134,3 +134,21 @@
 {% macro log_button(label, log, title, cls="link") -%}
 <button type="button" class="job-open {{ cls }}" data-title="{{ title }}" data-log="{{ log }}">{{ label }}</button>
 {%- endmacro %}
+
+{#- An app's access card, most dangerous first: level marker, category, summary
+    and details. -#}
+{% macro access_card(items, empty_text="Not loaded.") -%}
+{% if items %}<ul class="access-card">
+{% for item in items %}
+  <li class="access-item {{ item.level }}">
+    <span class="access-cat">{{ item.category }}</span>
+    <div class="access-body">
+      <span class="access-sum">{{ item.summary }}</span>
+      {% if item.get('details') %}<ul class="access-details">
+      {% for detail in item.details %}<li class="mono muted">{{ detail }}</li>{% endfor %}
+      </ul>{% endif %}
+    </div>
+  </li>
+{% endfor %}
+</ul>{% else %}{{ empty(empty_text, short=true) }}{% endif %}
+{%- endmacro %}

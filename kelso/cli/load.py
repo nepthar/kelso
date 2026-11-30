@@ -1,16 +1,15 @@
 import argparse
 import logging
-from pathlib import Path
 
 from kelso.cli.confirm import confirm
+from kelso.lib.access import access_card, format_access_card
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import load_bundle
-from kelso.lib.describe import describe
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import load_source, load_target, reload_app
-from kelso.lib.receipt import capability_receipt, route_receipt_lines
+from kelso.lib.receipt import location_receipt
 from kelso.lib.run_layout import AppRunData
-from kelso.lib.spec import ComposeWarning
+from kelso.lib.spec import AppSpec
 
 logger = logging.getLogger("kelso.cli")
 
@@ -31,11 +30,11 @@ def register(subparsers) -> None:
     help="Load even though this id was last loaded from somewhere else",
   )
   parser.add_argument(
-    "--allow-compose",
+    "--accept-danger",
     action="store_true",
     help=(
-      "Go ahead although the manifest sets compose keys kelso does not model; "
-      "the operator should review them first"
+      "Load although its access card marks something DANGER; the operator "
+      "should review it first"
     ),
   )
   parser.set_defaults(func=run, activity="load")
@@ -45,7 +44,8 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   target = load_target(ctx, args.app, force=args.force)
   app = target.app_id
   bundle = target.require_bundle()
-  if not args.allow_compose and not confirm_compose_warnings(app, bundle):
+  spec = load_bundle(bundle).app_spec()
+  if not review(spec, ctx, accept_danger=args.accept_danger):
     print("Nothing loaded.")
     return
   result = reload_app(app, bundle, ctx)
@@ -58,11 +58,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   print(f"Loaded {app} at {ctx.run_path(app)}")
   print(f"  from {load_source(target, bundle, ctx)}")
   if result.was_running:
-    print(f"Restarted {app}")
-    print(capability_receipt(load.spec, load.run_data, ctx, compact=True))
-    # Routes were re-published just now; a stopped app has none to show.
-    for line in route_receipt_lines(describe(load.spec, load.run_data, ctx).routes):
-      print(line)
+    print(location_receipt(load.spec, load.run_data, ctx, heading=f"Restarted {app}"))
   else:
     print(start_hint(app, load.run_data))
 
@@ -81,21 +77,26 @@ def start_hint(app: AppID, run_data: AppRunData) -> str:
   return "\n".join([*lines, f"Then start it with: kelso start {app}"])
 
 
-def _compose_warnings(bundle: Path) -> tuple[ComposeWarning, ...]:
-  try:
-    return load_bundle(bundle).app_spec().compose_warnings
-  except (ValueError, RuntimeError, OSError):
-    return ()
-
-
-def confirm_compose_warnings(app: str, bundle: Path) -> bool:
-  warnings = _compose_warnings(bundle)
-  if not warnings:
+def review(spec: AppSpec, ctx: KelsoCtx | None, *, accept_danger: bool) -> bool:
+  """Print spec's access card; ask about DANGER unless it is what is loaded."""
+  items = access_card(spec, ctx)
+  loaded = _loaded_spec(spec.app, ctx) if ctx is not None else None
+  if loaded is not None and access_card(loaded, ctx) == items:
+    print(format_access_card(items))
     return True
+  heading = "Access Card" if loaded is None else "Access has changed - Access Card"
+  print(format_access_card(items, heading=heading))
+  if accept_danger or not any(item.level == "danger" for item in items):
+    return True
+  return confirm(
+    f"{spec.app} has access marked DANGER (above). Load it anyway?",
+    flag="--accept-danger",
+  )
 
-  for warning in warnings:
-    print(f"Warning: {warning.message()}:")
-    for line in warning.option_lines():
-      print(f"  {line}")
 
-  return confirm(f"Load {app} anyway?", flag="--allow-compose")
+def _loaded_spec(app: AppID, ctx: KelsoCtx) -> AppSpec | None:
+  try:
+    return ctx.loaded_spec(app)
+  except ValueError:
+    # A loaded copy that no longer parses is what loading fixes.
+    return None

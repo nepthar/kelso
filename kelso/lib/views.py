@@ -10,12 +10,12 @@ import psutil
 
 from kelso.lib import activity
 from kelso.lib import backup as backup_lib
+from kelso.lib.access import access_view
 from kelso.lib.app_inventory import CatalogEntry
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import KLSO_MD_SUFFIX, bundle_text, load_bundle, manifest_text
 from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG
 from kelso.lib.configflow import ConfigRequest
-from kelso.lib.connections import MountConnection
 from kelso.lib.describe import AppDescription, describe
 from kelso.lib.docker import KelsoRunUnitStatus
 from kelso.lib.kelso import KelsoCtx
@@ -86,19 +86,8 @@ def _catalog_app(entry: CatalogEntry, ctx: KelsoCtx) -> dict[str, Any]:
     "text": bundle_text(entry.path),
     "markdown": entry.path.name.endswith(KLSO_MD_SUFFIX),
     "manifest_stale": _catalog_manifest_stale(entry, manifest, ctx),
-    "warnings": compose_warnings_view(spec) if spec else [],
+    "access": access_view(spec, ctx) if spec else [],
   }
-
-
-def compose_warnings_view(spec: AppSpec) -> list[dict[str, Any]]:
-  return [
-    {
-      "run_unit": w.run_unit,
-      "message": w.message(),
-      "options": list(w.option_lines()),
-    }
-    for w in spec.compose_warnings
-  ]
 
 
 def _manifest_diff(current: str, remote: str) -> str:
@@ -404,7 +393,7 @@ def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
       "description": spec.description,
       "author": spec.author,
       "url": spec.url,
-      "security": security_notes(spec, run_data, ctx),
+      "access": access_view(spec, ctx),
       "subdomain": resolved_subdomain(spec, ctx),
       "network_mode": run_data.network_mode,
       "run_path": str(ctx.loaded_paths(app_id).run_path),
@@ -542,49 +531,6 @@ def _ports(description: AppDescription) -> list[dict[str, Any]]:
       "host_port": port.host_port,
     }
     for port in description.ports
-  ]
-
-
-def security_notes(
-  spec: AppSpec, run_data: AppRunData, ctx: KelsoCtx
-) -> list[dict[str, str]]:
-  danger, caution, ok = [], [], []
-  for name, conn in spec.connections.items():
-    if isinstance(conn, MountConnection):
-      danger.append(f"Its {name} connection gives it {conn.kind.desc}.")
-  for warning in spec.compose_warnings:
-    keys = ", ".join(warning.options)
-    danger.append(
-      f"{warning.run_unit} sets docker options kelso doesn't check: {keys}."
-    )
-  binds = ctx.app_store(spec.app).list_binds()
-  host_volumes = {n: v for n, v in spec.volumes.items() if v.kind == "host"}
-  for name, volume in host_volumes.items():
-    where = f"host volume {binds[name]}" if name in binds else "a host volume"
-    if volume.readonly:
-      ok.append(f"It can read, but not change, files in {where} ({name}).")
-    else:
-      caution.append(f"It can change files on this machine in {where} ({name}).")
-  mode = run_data.network_mode
-  if mode == "host":
-    danger.append(
-      "It shares the host's network: it reaches whatever the host can, and can "
-      "listen on any of its ports."
-    )
-  elif mode == "open":
-    caution.append("It can reach anything on the internet, and nothing is counted.")
-  elif mode == "watch":
-    caution.append("It can reach anything on the internet; kelso counts what it does.")
-  elif mode == "ask":
-    ok.append("It asks you before reaching a domain its manifest doesn't list.")
-  else:
-    ok.append("It reaches only the domains its manifest lists and those you allow.")
-  if not (danger or caution or host_volumes):
-    ok.append("It has no access to this machine beyond its own volumes.")
-  return [
-    {"level": level, "text": text}
-    for level, texts in (("danger", danger), ("caution", caution), ("ok", ok))
-    for text in texts
   ]
 
 

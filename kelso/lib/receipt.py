@@ -1,20 +1,12 @@
 from collections.abc import Mapping, Sequence
 
+from kelso.lib.access import access_card, format_access_card
 from kelso.lib.config import Config
-from kelso.lib.connections import (
-  HttpConnection,
-  MountConnection,
-  WebConnection,
-  network_connections,
-)
 from kelso.lib.describe import PortFact, RouteFact, VolumeFact, describe
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.run_layout import AppRunData, resolved_subdomain
 from kelso.lib.spec import AppSpec
-from kelso.lib.util import EnvTemplate
 
-# Every label in these receipts pads to at least this, so the capability block
-# and the location block under it line up in one `kelso start`.
 LABEL_WIDTH = len("Containers:")
 
 
@@ -52,47 +44,6 @@ def port_lines(ports: Sequence[PortFact], host: str) -> list[str]:
     lines.append(
       f"{port.name}: {port.unit}:{port.container_port}/{port.proto} <- {where}"
     )
-  return lines
-
-
-def route_receipt_lines(routes: Sequence[RouteFact]) -> list[str]:
-  return [
-    _labeled_line("Routes:" if i == 0 else "", line)
-    for i, line in enumerate(route_lines(routes))
-  ]
-
-
-_NETWORK_HEADS = {
-  "restrict": "restrict: reaches only these",
-  "ask": "ask: reaches these, and holds anything else for you to decide",
-  "watch": "watch: reaches anything, logging each host; these are listed",
-}
-
-
-def network_lines(spec: AppSpec, run_data: AppRunData | None) -> list[str]:
-  network = network_connections(spec.connections)
-  mode = spec.network_mode if run_data is None else run_data.network_mode
-  if mode in _NETWORK_HEADS:
-    head = _NETWORK_HEADS[mode]
-    if mode == "restrict" and not network:
-      head = "restrict: reaches nothing"
-  elif network:
-    head = "open: reaches anything; web connections only apply behind kproxy"
-  else:
-    return []
-  if mode != spec.network_mode:
-    head += f" (set by you; the manifest says {spec.network_mode})"
-  restricted = None if run_data is None else run_data.restricted
-  forwards = {} if restricted is None else restricted.forwards
-  lines = [head]
-  for name, entry in network.items():
-    if isinstance(entry, WebConnection):
-      lines.append(f"{name}: {', '.join(entry.hosts)}")
-    elif isinstance(entry, HttpConnection) and restricted is not None:
-      lines.append(f"{name}: http://{name} -> {forwards.get(name, entry.address)}")
-    elif isinstance(entry, HttpConnection):
-      conn = run_data.connections.get(name) if run_data else None
-      lines.append(f"{name}: {(conn and conn.properties.get('url')) or entry.address}")
   return lines
 
 
@@ -162,7 +113,10 @@ def location_receipt(
 ) -> str:
   app_id = spec.app
   title = heading if heading is not None else f"Running {app_id}"
-  rows: list[tuple[str, str]] = []
+  rows = [
+    ("Containers:" if i == 0 else "", line)
+    for i, line in enumerate(_container_lines(spec))
+  ]
 
   description = describe(spec, run_data, ctx)
   for i, line in enumerate(route_lines(description.routes)):
@@ -178,110 +132,75 @@ def location_receipt(
   return _format_labeled(title, rows)
 
 
-def capability_receipt(
+def status_receipt(
   spec: AppSpec,
   run_data: AppRunData | None,
   ctx: KelsoCtx,
   *,
-  compact: bool = True,
+  full: bool = False,
+  containers: Mapping[str, str] | None = None,
   notes: tuple[str, ...] = (),
   bundle_line: str | None = None,
   state_line: str | None = None,
   last_action: str | None = None,
-  show_logs: bool = False,
 ) -> str:
+  """`containers` maps a run unit to what docker says it is doing."""
   app_id = spec.app
   lines: list[str] = [f"{app_id}"]
-
-  if not compact:
-    about = [
-      ("About:", spec.description),
-      ("Version:", spec.version),
-      ("Author:", spec.author),
-      ("URL:", spec.url),
-    ]
-    lines += [_labeled_line(label, value) for label, value in about if value]
-
-  if bundle_line is not None:
-    lines.append(_labeled_line("Bundle:", bundle_line))
   if state_line is not None:
     lines.append(_labeled_line("State:", state_line))
+  if bundle_line is not None:
+    lines.append(_labeled_line("Bundle:", bundle_line))
+  about = [
+    ("Version:", spec.version),
+    ("About:", spec.description if full else None),
+    ("Author:", spec.author if full else None),
+    ("URL:", spec.url if full else None),
+  ]
+  lines += [_labeled_line(label, value) for label, value in about if value]
+  lines += _labeled_block(
+    "Containers:", _container_lines(spec, containers, images=full)
+  )
 
-  containers = [f"{name}, image={unit.image}" for name, unit in spec.run_units.items()]
-  if containers:
-    lines.append(_labeled_line("Containers:", containers[0]))
-    for extra in containers[1:]:
-      lines.append(_labeled_line("", extra))
+  description = describe(spec, run_data, ctx)
+  if run_data is not None:
+    lines += _labeled_block("Routes:", route_lines(description.routes))
+  elif spec.routes and (subdomain := resolved_subdomain(spec, ctx)):
+    lines.append(_labeled_line("Routes:", f"subdomain={subdomain}"))
 
-  for i, line in enumerate(network_lines(spec, run_data)):
-    lines.append(_labeled_line("Network:" if i == 0 else "", line))
-
-  if not compact:
-    description = describe(spec, run_data, ctx)
-    if run_data is not None:
-      lines += route_receipt_lines(description.routes)
-    elif spec.routes and (subdomain := resolved_subdomain(spec, ctx)):
-      lines.append(_labeled_line("Routes:", f"subdomain={subdomain}"))
-
-    ports = port_lines(description.ports, ctx.config.link_address)
-    for i, line in enumerate(ports):
-      lines.append(_labeled_line("Ports:" if i == 0 else "", line))
-
-    vols = volume_lines(description.volumes)
-    if vols:
-      lines.append(_labeled_line("Volumes:", vols[0]))
-      for extra in vols[1:]:
-        lines.append(_labeled_line("", extra))
-
-    configs = config_lines(spec, ctx, loaded=run_data is not None)
-    if configs:
-      lines.append(_labeled_line("Config:", configs[0]))
-      for extra in configs[1:]:
-        lines.append(_labeled_line("", extra))
-
+  if full:
+    card = format_access_card(
+      access_card(spec, ctx), heading="  Access Card", indent="    "
+    )
+    lines += ["", card, ""]
+    lines += _labeled_block("Volumes:", volume_lines(description.volumes))
+    lines += _labeled_block(
+      "Config:", config_lines(spec, ctx, loaded=run_data is not None)
+    )
     if last_action is not None:
       lines.append(_labeled_line("Last action:", last_action))
-    if show_logs:
+    if run_data is not None:
       lines.append(_labeled_line("Logs:", f"kelso logs -f {app_id}"))
-
-  dangers = danger_callouts(spec)
-  for danger in dangers:
-    lines.append(_labeled_line("Danger:", danger))
-
-  for note in notes:
-    lines.append(_labeled_line("Note:", note))
-
-  if compact:
-    # Drop the title line when embedding under Running …
-    return "\n".join(lines[1:] if lines[0] == app_id else lines)
-
+  lines += [_labeled_line("Note:", note) for note in notes]
   return "\n".join(lines)
 
 
-def danger_callouts(spec: AppSpec) -> list[str]:
-  callouts: list[str] = []
-  if spec.network_mode == "host":
-    callouts.append("host networking (no port isolation)")
-  for name, volume in spec.volumes.items():
-    if volume.kind == "host" and not volume.readonly:
-      callouts.append(f"writable host bind '{name}'")
-  for name, connection in spec.connections.items():
-    if isinstance(connection, MountConnection):
-      callouts.append(f"connection '{name}' to {connection.kind.desc}")
-    elif isinstance(connection, HttpConnection):
-      defaults = {n: c.default for n, c in spec.config.items() if c.has_default()}
-      address = EnvTemplate(connection.address)
-      if set(address.get_identifiers()) <= defaults.keys():
-        chosen = address.safe_substitute(defaults)
-        callouts.append(f"connection '{name}' to {chosen}, an address the app chose")
-  # Unmodelled compose passthrough is the same kind of claim as a writable host
-  # bind.
-  for warning in spec.compose_warnings:
-    callouts.append(
-      f"free-form docker options on {warning.run_unit}: "
-      + ", ".join(warning.option_lines())
-    )
-  return callouts
+def _container_lines(
+  spec: AppSpec, doing: Mapping[str, str] | None = None, *, images: bool = True
+) -> list[str]:
+  lines = []
+  for name, unit in spec.run_units.items():
+    line = name
+    if doing is not None:
+      line += f": {doing.get(name, 'not running')}"
+    if images:
+      line += f", image={unit.image}"
+    lines.append(line)
+  return lines
+
+
+def _labeled_block(label: str, values: Sequence[str]) -> list[str]:
+  return [_labeled_line(label if i == 0 else "", v) for i, v in enumerate(values)]
 
 
 def _labeled_line(label: str, value: str) -> str:
@@ -298,13 +217,12 @@ def _format_labeled(title: str, rows: list[tuple[str, str]]) -> str:
 
 
 __all__ = [
-  "capability_receipt",
   "config_lines",
-  "danger_callouts",
   "location_receipt",
   "port_lines",
   "published_urls",
   "route_lines",
+  "status_receipt",
   "volume_lines",
   "volume_root_lines",
 ]

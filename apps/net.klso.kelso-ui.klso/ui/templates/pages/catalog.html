@@ -1,5 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import byline, job_button, when %}
+{% from "macros.html" import byline, job_button, access_card, when %}
 
 {% block commands %}
 {{ job_button('Add repo', 'repo-add', icon='plus-box-outline', bar=true, title='Add a repo', done='/catalog',
@@ -30,9 +30,9 @@
 {%- else %}<span class="pill"><span class="dot running"></span>ready</span>{% endif %}
 {%- endmacro %}
 
-{#- Free-form docker options, as one line of prose for the confirmation. -#}
+{#- DANGER on the access card, as one line of prose for the confirmation. -#}
 {% macro warning_desc(app) -%}
-{% if app.get('warnings') %} Warning: this application sets free-form docker options on {{ app.warnings|map(attribute='run_unit')|join(', ') }} that are not guaranteed to be safe. Review them before continuing.{% endif %}
+{% if app.get('access', [])|selectattr('level', 'equalto', 'danger')|list %} Warning: its access card marks something DANGER. Review it before continuing.{% endif %}
 {%- endmacro %}
 
 {#- One bundle, full width: what it is on the left, its manifest on the right. -#}
@@ -57,9 +57,9 @@
   {% set others = app.contested|reject('equalto', app.get('repo'))|list %}
   {% if others %}<p class="stale">Also carried by {{ others|join(', ') }}. Loading from here binds it to {{ app.get('repo') }}.</p>{% endif %}
   {% if app.get('manifest_stale') %}<p class="stale">The manifest shown here has changed since this app was loaded. Reload to pick up the new one.</p>{% endif %}
-  {% for w in app.get('warnings') or [] %}
-  <div class="passthru"><b>Warning</b><p>{{ w.get('message') }}:</p><ul>{% for o in w.get('options') or [] %}<li><span class="mono">{{ o }}</span></li>{% endfor %}</ul></div>
-  {% endfor %}
+  {% if readable and app.get('access') %}
+  <div class="app-card-access">{{ access_card(app.get('access')) }}</div>
+  {% endif %}
 </div>
 {#- Opening this card chose the repo, so it is always named. -#}
 {% set repo = app.get('repo') or '' %}

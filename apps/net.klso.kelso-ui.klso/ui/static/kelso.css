@@ -134,13 +134,26 @@ code { padding: 0 3px; font-family: var(--mono); font-size: 12px; }
 .empty.short { padding: 4px 0; }
 
 /* --- notices ------------------------------------------------------------- */
-/* An app's security notes, worst first; the marker carries the level. */
-ul.security { margin: 0; padding: 0; list-style: none; }
-ul.security li { display: flex; gap: 8px; margin: 0 0 6px; }
-ul.security li::before { content: ""; flex: none; width: 8px; height: 8px; margin-top: 5px; background: var(--ok); }
-ul.security li.caution::before { background: var(--warn); }
-ul.security li.danger::before { background: var(--bad); }
-ul.security li.danger { font-weight: 600; }
+/* An app's access card: level marker, category, summary and details. */
+ul.access-card { margin: 0; padding: 0; list-style: none; }
+ul.access-card > li.access-item {
+  display: grid; grid-template-columns: 8px 6.5rem minmax(0, 1fr);
+  gap: 0 8px; align-items: baseline; margin: 0 0 6px;
+}
+ul.access-card > li.access-item:last-child { margin-bottom: 0; }
+ul.access-card > li.access-item::before {
+  content: ""; width: 8px; height: 8px; align-self: start; margin-top: 5px;
+  background: var(--ok);
+}
+ul.access-card > li.access-item.caution::before { background: var(--warn); }
+ul.access-card > li.access-item.danger::before { background: var(--bad); }
+.access-cat { font-weight: 600; color: var(--muted); white-space: nowrap; }
+ul.access-card > li.access-item.danger .access-cat { color: var(--bad); }
+ul.access-card > li.access-item.danger .access-sum { font-weight: 600; }
+.access-body { min-width: 0; overflow-wrap: anywhere; }
+ul.access-details { margin: 2px 0 0; padding: 0; list-style: none; }
+ul.access-details li { font-size: 12px; }
+.app-card-access { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
 .notice, .error { padding: 6px 8px; margin-bottom: 10px; }
 .notice.contested ul { margin: 6px 0 0; padding-left: 18px; }
 .notice.contested li { margin-bottom: 3px; color: var(--dim); }
@@ -227,19 +240,6 @@ main:has(.terminal) { display: flex; flex-direction: column; padding-bottom: 10p
   margin: 10px 0 0; padding: 8px 12px;
   color: var(--dim); background: var(--panel); border-left: 2px solid var(--warn);
 }
-/* Free-form docker options the manifest passes through. Louder than `.stale`:
-   a tinted ground as well as a rule, because this is the one thing on the card
-   the operator is being asked to agree to. */
-.app-card .passthru {
-  margin: 12px 0 0; padding: 10px 12px; color: var(--dim);
-  border-left: 2px solid var(--bad);
-  background: color-mix(in srgb, var(--bad) 10%, var(--panel));
-}
-.app-card .passthru b { display: block; margin-bottom: 6px; color: var(--bad); }
-.app-card .passthru p { margin: 0 0 8px; }
-.app-card .passthru ul { margin: 0; padding-left: 16px; }
-.app-card .passthru li { margin: 3px 0; }
-.app-card .passthru li .mono { color: var(--fg); }
 .app-card-manifest {
   flex: 1 1 auto; min-width: 0; min-height: 16rem; overflow: auto;
   margin: 0; font: 12px/1.5 var(--mono); white-space: pre;

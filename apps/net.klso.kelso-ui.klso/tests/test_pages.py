@@ -465,7 +465,7 @@ def test_app_page_order_and_routes_in_the_info_box(client, fake):
   ]
   assert headings[:8] == [
     "Info",
-    "Security",
+    "Access Card",
     "Configuration",
     "Network",
     "Commands",

@@ -11,6 +11,7 @@ from tabulate import tabulate
 
 from kelso import VERSION
 from kelso.lib import views
+from kelso.lib.access import access_view
 from kelso.lib.app_inventory import CatalogEntry
 from kelso.lib.apps import AppID, read_last_app_action
 from kelso.lib.bundle import is_pathlike, load_bundle
@@ -19,20 +20,21 @@ from kelso.lib.kelso import KelsoCtx
 from kelso.lib.metric import KELSO_DIRS, cpu_used_ratio
 from kelso.lib.net import waiting_note
 from kelso.lib.observations import RunState, observe
-from kelso.lib.receipt import capability_receipt, published_urls
+from kelso.lib.receipt import published_urls, status_receipt
 from kelso.lib.run_layout import load_run_data
+from kelso.lib.spec import AppSpec
 from kelso.lib.util import fmt_size
 
 
 def register(subparsers) -> None:
   parser = subparsers.add_parser(
     "status",
-    help="Show the host, apps, routes, and storage; or one app in full",
+    help="Show the host, apps, routes, and storage; or one app",
     description=(
       "With APP, shows what APP resolves to -- a loaded app, or the bundle "
-      "`kelso start` would load it from -- then its state, containers, ports, "
-      "routes, volumes and config. A name that matches several apps is an "
-      "error that lists them."
+      "`kelso start` would load it from -- then its state, version, containers "
+      "and routes. --all adds its access card, volumes and config. A name "
+      "that matches several apps is an error that lists them."
     ),
   )
   parser.add_argument(
@@ -42,19 +44,24 @@ def register(subparsers) -> None:
     help="App ID, its last part, <app>@<repo>, or a path to a bundle",
   )
   parser.add_argument(
+    "--all",
+    action="store_true",
+    help="With APP, also show its access card, volumes and config",
+  )
+  parser.add_argument(
     "--json",
     action="store_true",
-    help="With APP, print what it resolves to: app, loaded, bundle, repo",
+    help="With APP, print what it resolves to and its access card, as JSON",
   )
   parser.set_defaults(func=run)
 
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if args.app:
-    _one_app(args.app, ctx, as_json=args.json)
+    _one_app(args.app, ctx, as_json=args.json, full=args.all)
     return
-  if args.json:
-    raise ValueError("--json needs an APP")
+  if args.json or args.all:
+    raise ValueError(f"{'--json' if args.json else '--all'} needs an APP")
   with ctx.kelso_lock("status"):
     sections = [
       _host(),
@@ -198,23 +205,23 @@ def _doctor(ctx: KelsoCtx) -> str:
   return f"Doctor     {found}"
 
 
-def _one_app(raw: str, ctx: KelsoCtx, *, as_json: bool) -> None:
+def _one_app(raw: str, ctx: KelsoCtx, *, as_json: bool, full: bool) -> None:
   if is_pathlike(raw):
     source = Path(raw).expanduser().resolve()
     with ctx.kelso_lock(f"status {source}"):
       spec = load_bundle(source).app_spec()
       entry = CatalogEntry(spec.app, source, None)
       if as_json:
-        print(json.dumps(_resolution(spec.app, entry, ctx)))
+        print(json.dumps(_resolution(spec.app, entry, spec, ctx)))
         return
-      print(capability_receipt(spec, None, ctx, compact=False))
+      print(status_receipt(spec, None, ctx, full=full, bundle_line=str(source)))
     return
 
   name, _, repo = raw.partition("@")
   app = ctx.inventory.app_id(name, repo=repo)
   entry = ctx.inventory.bundle(app, repo)
   if as_json:
-    print(json.dumps(_resolution(app, entry, ctx)))
+    print(json.dumps(_resolution(app, entry, _json_spec(app, entry, ctx), ctx)))
     return
   with ctx.locked(f"status {app}", app):
     loaded = ctx.loaded_spec(app)
@@ -234,28 +241,42 @@ def _one_app(raw: str, ctx: KelsoCtx, *, as_json: bool) -> None:
           f"`kelso restart {app}`",
         )
 
+    state = ctx.run_state(app)
     print(
-      capability_receipt(
+      status_receipt(
         spec,
         load_run_data(spec, ctx) if loaded is not None else None,
         ctx,
-        compact=False,
+        full=full,
+        containers={c.run_unit: c.status or c.state for c in state.containers},
         notes=notes,
         bundle_line=_bundle_line(entry, loaded is not None),
-        state_line=_state_line(ctx.run_state(app)),
+        state_line=_state_line(state),
         last_action=read_last_app_action(app, ctx) or "-",
-        show_logs=True,
       )
     )
 
 
-def _resolution(app: AppID, entry: CatalogEntry | None, ctx: KelsoCtx) -> dict:
+def _resolution(
+  app: AppID, entry: CatalogEntry | None, spec: AppSpec | None, ctx: KelsoCtx
+) -> dict:
   return {
     "app": str(app),
     "loaded": app in ctx.inventory.loaded,
     "bundle": str(entry.path) if entry else None,
     "repo": entry.repo if entry else None,
+    "access": access_view(spec, ctx) if spec else [],
   }
+
+
+def _json_spec(app: AppID, entry: CatalogEntry | None, ctx: KelsoCtx) -> AppSpec | None:
+  """The spec status shows, or None; deploy resolves apps whose manifest is broken."""
+  try:
+    if spec := ctx.loaded_spec(app):
+      return spec
+    return load_bundle(entry.path).app_spec() if entry else None
+  except (ValueError, RuntimeError):
+    return None
 
 
 def _bundle_line(entry: CatalogEntry | None, loaded: bool) -> str:

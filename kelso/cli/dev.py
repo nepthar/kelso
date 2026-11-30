@@ -8,7 +8,6 @@ from tabulate import tabulate
 from kelso.cli.configform import collect
 from kelso.cli.confirm import Refused
 from kelso.cli.kv import parse_kv, read_secret
-from kelso.cli.load import confirm_compose_warnings
 from kelso.cli.net import summary
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import (
@@ -89,14 +88,6 @@ def register(subparsers) -> None:
       f"not with --fg"
     ),
   )
-  start.add_argument(
-    "--allow-compose",
-    action="store_true",
-    help=(
-      "Go ahead although the manifest sets compose keys kelso does not model; "
-      "the operator should review them first"
-    ),
-  )
   start.set_defaults(func=run_start)
 
   stop = sub.add_parser("stop", help="Stop a dev app")
@@ -150,12 +141,9 @@ def run_start(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   app = app_id_from_path(source)
   with dev_locked(ctx, f"dev start {app}"):
     _check_owner(app, source, ctx)
-    if not args.allow_compose and not confirm_compose_warnings(app, source):
-      print("Nothing started.")
-      return
-    store = claim_dev(app, source, ctx)
     bundle = load_bundle(source)
     spec = bundle.app_spec()
+    store = claim_dev(app, source, ctx)
     generate_missing_config(spec, store)
     _fill_missing_config(spec, source, store, ctx)
     if dev_down(app, ctx):

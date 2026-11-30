@@ -1,5 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import byline, pill, sub, tag, kv_table, job_button, command, command_gap, empty, app_status, app_units, error_card, icon_button %}
+{% from "macros.html" import byline, access_card, pill, sub, tag, kv_table, job_button, command, command_gap, empty, app_status, app_units, error_card, icon_button %}
 {% from "configform.html" import config_form %}
 {% set app_id = app.app_id %}
 {% set name = app.get('display_name') or app_id %}
@@ -77,11 +77,8 @@
 </div>
 </fieldset>
 <fieldset class="group">
-<legend>Security</legend>
-{% set notes = app.get('security') or [] %}
-{% if notes %}<ul class="security">
-{% for n in notes %}<li class="{{ n.level }}">{{ n.text }}</li>{% endfor %}
-</ul>{% else %}{{ empty('Not loaded.', short=true) }}{% endif %}
+<legend>Access Card</legend>
+{{ access_card(app.get('access')) }}
 </fieldset>
 </div>
 

@@ -37,8 +37,8 @@ sidecar on top without maintaining a custom image.
    anything else (UDP, discovery, a raw TCP protocol) goes under
    `[run.main.ports]`.
 
-2. **Check it without running it:** `kelso status <path>` prints what the
-   manifest resolves to, or every parse error with the key that caused it.
+2. **Check it without running it:** `kelso status <path> --all` prints what
+   the manifest resolves to, or every parse error with the key that caused it.
 
 3. **Run it:** `kelso dev start <path>` starts the bundle in isolated dev mode
    under `var/dev/<app>`, replacing a copy that is already running, waits until

@@ -18,6 +18,7 @@ from kelso.lib.lifecycle._common import logger
 from kelso.lib.lifecycle.load import load
 from kelso.lib.lifecycle.run import start, stop
 from kelso.lib.lifecycle.updown import DEFAULT_WAIT, ensure_ready
+from kelso.lib.spec import AppSpec
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,13 @@ def update_source(app: AppID, ctx: KelsoCtx) -> Path:
   return origin
 
 
+def update_spec(app: AppID, ctx: KelsoCtx) -> AppSpec:
+  try:
+    return load_bundle(update_source(app, ctx)).app_spec()
+  except ValueError as e:
+    raise ValueError(f"Nothing changed: {app}'s source does not parse. {e}") from e
+
+
 def update(
   app: AppID,
   ctx: KelsoCtx,
@@ -71,10 +79,7 @@ def update(
   wait: float = DEFAULT_WAIT,
 ) -> UpdateResult:
   source = update_source(app, ctx)
-  try:
-    spec = load_bundle(source).app_spec()
-  except ValueError as e:
-    raise ValueError(f"Nothing changed: {app}'s source does not parse. {e}") from e
+  spec = update_spec(app, ctx)
 
   for image in sorted({unit.image for unit in spec.run_units.values()}):
     logger.info("Pulling %s", image)

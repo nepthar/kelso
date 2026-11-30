@@ -187,13 +187,22 @@ def test_status_app_shows_live_state_for_an_loaded_app(kelso_env):
   assert kelso_env.run("start", "ports-demo").returncode == 0
   inspected = kelso_env.run("status", "ports-demo")
   assert inspected.returncode == 0, inspected.stderr
-  assert "running" in inspected.stdout
-  assert "Containers:  main, image=alpine:latest" in inspected.stdout
+  assert "State:       running" in inspected.stdout
+  assert "Containers:  main: running\n" in inspected.stdout
   assert "main:8080 <- http://localhost:41000" in inspected.stdout
-  assert "kelso logs -f ports-demo" in inspected.stdout
-  assert "Last action:" in inspected.stdout
-  assert "subdomain: ports" in inspected.stdout
   assert "Note:" not in inspected.stdout
+  # The rest waits for --all.
+  assert "Access Card" not in inspected.stdout
+  assert "Last action:" not in inspected.stdout
+
+  everything = kelso_env.run("status", "ports-demo", "--all")
+  assert everything.returncode == 0, everything.stderr
+  assert "Containers:  main: running, image=alpine:latest" in everything.stdout
+  assert "main:8080 <- http://localhost:41000" in everything.stdout
+  assert "Access Card" in everything.stdout
+  assert "kelso logs -f ports-demo" in everything.stdout
+  assert "Last action:" in everything.stdout
+  assert "subdomain: ports" in everything.stdout
 
 
 def test_catalog_shows_available_apps_ps_hides_until_loaded(kelso_env):
@@ -213,13 +222,13 @@ def test_catalog_shows_available_apps_ps_hides_until_loaded(kelso_env):
 def test_status_app_shows_config_status(kelso_env):
   assert kelso_env.run("load", BASIC).returncode == 0
 
-  before = kelso_env.run("status", BASIC)
+  before = kelso_env.run("status", BASIC, "--all")
   assert before.returncode == 0, before.stderr
   assert "admin_user: (required)" in before.stdout
   assert "admin_pass: (secret)" in before.stdout
 
   assert kelso_env.run("config", BASIC, "admin_user=alice").returncode == 0
-  after = kelso_env.run("status", BASIC)
+  after = kelso_env.run("status", BASIC, "--all")
   assert after.returncode == 0, after.stderr
   assert "admin_user: alice" in after.stdout
   assert "admin_pass: (secret)" in after.stdout
@@ -241,7 +250,7 @@ def test_status_app_notes_when_the_source_manifest_has_drifted(kelso_env):
 
 def test_status_app_by_path_shows_declared_config_without_loading(kelso_env):
   bundle = kelso_env.local_repo / f"{BASIC}.klso"
-  inspected = kelso_env.run("status", str(bundle))
+  inspected = kelso_env.run("status", str(bundle), "--all")
   assert inspected.returncode == 0, inspected.stderr
   assert "admin_user: (required)" in inspected.stdout
   assert "admin_pass: (secret)" in inspected.stdout
@@ -266,12 +275,12 @@ url         = "https://example.com/help"
 image = "alpine:latest"
 """
   )
-  inspected = kelso_env.run("status", str(bundle))
+  inspected = kelso_env.run("status", str(bundle), "--all")
   assert inspected.returncode == 0, inspected.stderr
-  lines = [line.split(None, 1) for line in inspected.stdout.splitlines()[1:5]]
+  lines = [line.split(None, 1) for line in inspected.stdout.splitlines()[2:6]]
   assert lines == [
-    ["About:", "Does a thing"],
     ["Version:", "2.0"],
+    ["About:", "Does a thing"],
     ["Author:", "Jordan Parker <jordan@parker.sh>"],
     ["URL:", "https://example.com/help"],
   ]
@@ -309,9 +318,9 @@ compose = { privileged = true }
 
   refused = kelso_env.run("start", "privileged-demo")
   assert refused.returncode == 2
-  assert "--allow-compose" in refused.stderr
+  assert "--accept-danger" in refused.stderr
 
-  started = kelso_env.run("start", "privileged-demo", "--allow-compose")
+  started = kelso_env.run("start", "privileged-demo", "--accept-danger")
   assert started.returncode == 0, started.stderr
 
 
@@ -733,7 +742,9 @@ def test_config_of_a_loaded_app_reads_the_run_copy(kelso_env):
     manifest.read_text().replace("[volumes]", "since_loading = {}\n\n[volumes]")
   )
   # The source now declares it; the loaded app does not.
-  assert "since_loading" in kelso_env.run("status", str(manifest.parent)).stdout
+  assert (
+    "since_loading" in kelso_env.run("status", str(manifest.parent), "--all").stdout
+  )
   assert "since_loading" not in kelso_env.run("config", BASIC).stdout
 
   refused = kelso_env.run("config", BASIC, "since_loading=x")
@@ -2495,7 +2506,7 @@ def test_system_volumes_says_which_volume_is_orphaned(kelso_env):
 def test_status_app_says_each_volumes_kind_and_when_nothing_runs(kelso_env):
   assert kelso_env.run("load", BASIC).returncode == 0
 
-  inspected = kelso_env.run("status", BASIC)
+  inspected = kelso_env.run("status", BASIC, "--all")
   assert inspected.returncode == 0, inspected.stderr
   assert "State:       not running" in inspected.stdout
   assert "bin (app, read-only): $app/bin" in inspected.stdout

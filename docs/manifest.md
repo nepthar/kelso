@@ -25,7 +25,7 @@ The only required section. Keys kelso does not know are refused.
 | `app_id` | string | from the filename | Refused if it disagrees with the filename. |
 | `display_name` | string | `""` | Shown in the UI and `kelso ps` instead of the id. |
 | `description` | string | `""` | One line. Shown in the catalog. |
-| `author` | string | `""` | Who made the bundle, e.g. `"Jordan Parker <jordan@parker.sh>"`. Shown in `kelso status APP` and the web UI. |
+| `author` | string | `""` | Who made the bundle, e.g. `"Jordan Parker <jordan@parker.sh>"`. Shown in `kelso status APP --all` and the web UI. |
 | `url` | string | `""` | Where to read more. Must start with `https://` or `http://`; the web UI links to it. |
 | `main` | identifier | `"main"` | Which `[run]` unit is the app itself. Must exist. |
 | `network_mode` | `open` \| `restrict` \| `ask` \| `watch` \| `host` | `open` | What the app can reach. See [Network modes](#network-modes). |
@@ -206,7 +206,8 @@ the fix.
 
 An address you set is yours. One the bundle supplies, written out in `address`
 or as the config's `default`, lets the app pick what it reaches on your
-network, so kelso calls it out as a danger before you start it. An address
+network, so in `restrict` and `ask` mode its access card lists it as a
+danger. An address
 can't reference a `secret` config value: it is shown in receipts and written
 to kproxy's rules file.
 
@@ -377,6 +378,8 @@ other providers.
 
 A named TCP or UDP port that isn't HTTP: discovery, STUN, a game server. It is
 reachable on the host's address and is never published by a route provider.
+Nothing in kelso stands in front of it, so the app's access card lists each
+host port as caution.
 Route and port names share one namespace in an app.
 
 | Key | Type | Default | Meaning |
@@ -530,11 +533,16 @@ manifest fields; setting them twice would mean one of them silently losing.
 **Keys kelso does not recognise are announced.** There is an allowlist of
 options that shape how a container runs without reaching outside it —
 `depends_on`, `mem_limit`, `user`, `ulimits`, `read_only` and
-friends — and anything outside it produces a warning on load, in `kelso status
-<app>`, and on the app's card in the web UI:
+friends — and anything outside it is a DANGER item on the app's access card,
+shown on load, in `kelso status <app> --all`, and in the web UI:
 
-> Warning: This application sets free-form docker options on main that are not
-> guaranteed to be safe. Please review them before continuing
+```
+[DANGER]   Host access  main: privileged = true (docker option kelso doesn't check)
+```
+
+`kelso load` then asks before going on, unless the card is the same as the
+loaded copy's; `--accept-danger` answers for the operator. `kelso dev` never
+asks.
 
 Nothing is refused: the machine belongs to the operator, and `privileged =
 true` is a legitimate thing for a bundle to need. But kelso cannot know what an
@@ -574,7 +582,7 @@ never run kelso. See [demo-markdown](../demo-apps/net.klso.demo-markdown.klso.md
 ## Checking your work
 
 ```bash
-kelso status <app>       # what the manifest declares, resolved
+kelso status <app> --all # what the manifest declares, resolved
 kelso load <app>         # parse errors, one list, with the key that caused each
 ```
 

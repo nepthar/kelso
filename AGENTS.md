@@ -29,9 +29,9 @@ When two competing designs are on the table, use these principles to choose:
   failed `kelso update` reports the failure and names the `kelso restore`
   command rather than auto-rolling back).
 - **No surprises.** Trust is inspectable before and after running: strict
-  manifests, capability cards, danger callouts, and `kproxy` egress visibility
-  (`watch` / `ask` / `restrict`). Safe defaults with honest escape hatches
-  (`[run.<unit>.compose]`) rather than hidden magic.
+  manifests, an app's access card shown before it loads, and `kproxy` egress
+  visibility (`watch` / `ask` / `restrict`). Safe defaults with honest escape
+  hatches (`[run.<unit>.compose]`) rather than hidden magic.
 - **Copy, modify, share.** A bundle is a visible management and modification
   layer on top of a Docker image — as thin as wrapping an upstream app
   (AdGuard, Jellyfin) or as involved as a full app on a pinned runtime image
