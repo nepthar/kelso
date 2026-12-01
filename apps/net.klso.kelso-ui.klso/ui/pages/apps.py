@@ -1,4 +1,3 @@
-from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import quote
 
 from api import ApiError, api
@@ -44,26 +43,15 @@ def _address(routes):
 
 
 def _tile(app):
-  """An /apps entry, with what its card shows from the app's own view."""
-  detail = {}
-  if app.get("state") == "loaded":
-    try:
-      detail = api(f"/apps/{quote(app['app_id'], safe='')}")
-    except ApiError:
-      pass
-  routes = detail.get("routes") or []
-  units = detail.get("units")
-  containers = app.get("containers") or {}
+  """An /apps entry, shaped for its card."""
+  routes = app.get("routes") or []
+  # A stopped app has no containers to count, but still has its run units.
+  counts = app.get("run_units") or app.get("containers") or {}
   return {
     **app,
-    # A stopped app has no containers to count, but still has its run units.
-    "units": (
-      (sum(1 for u in units if u.get("state") == "running"), len(units))
-      if units
-      else (containers.get("running") or 0, containers.get("total") or 0)
-    ),
-    "description": detail.get("description") or "",
-    "issues": len(detail.get("issues") or []),
+    "units": (counts.get("running") or 0, counts.get("total") or 0),
+    "description": app.get("description") or "",
+    "issues": len(app.get("issues") or []),
     "address": _address(routes),
     "routes": len(routes),
   }
@@ -78,8 +66,7 @@ def apps_list(page: PageDep, show: str = "all"):
     (a for a in apps if keep(a)),
     key=lambda a: (a.get("display_name") or a["app_id"]).lower(),
   )
-  with ThreadPoolExecutor(max_workers=8) as pool:
-    tiles = list(pool.map(_tile, shown))
+  tiles = [_tile(a) for a in shown]
   tabs = [
     (key, label, sum(1 for a in apps if test(a)))
     for key, (label, test) in SHOWS.items()

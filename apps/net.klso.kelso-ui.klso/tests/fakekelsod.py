@@ -739,6 +739,32 @@ HOST = {
 
 LOGS = {"app_id": "kelso-ui", "tail": 200, "text": f"main-1  | started\n{EVIL}\n"}
 
+
+def _listed(app, detail):
+  """An /apps entry as kelsod sends it: what the card shows, from its view."""
+  units = detail.get("units") or []
+  return {
+    **app,
+    "description": detail.get("description") or "",
+    "run_units": {
+      "running": sum(1 for u in units if u.get("state") == "running"),
+      "total": len(units),
+    },
+    "routes": detail.get("routes") or [],
+    "issues": detail.get("issues") or [],
+  }
+
+
+DETAILS = {
+  "kelso-ui": APP_DETAIL,
+  "mealie": APP_BARE,
+  "immich": APP_IMMICH,
+  "jellyfin": APP_JELLYFIN,
+}
+APPS = [
+  _listed(a, DETAILS[a["app_id"]]) if a["state"] == "loaded" else a for a in APPS
+]
+
 GET = {
   "/version": {
     "kelso": "0.1.0",

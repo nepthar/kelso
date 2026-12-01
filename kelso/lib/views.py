@@ -38,10 +38,40 @@ from kelso.lib.store import AppStore
 
 def apps_view(ctx: KelsoCtx) -> list[dict[str, Any]]:
   return [
-    _summary(observation, ctx)
+    _listed(observation, ctx)
     for observation in ctx.observations()
     if observation.loaded
   ]
+
+
+def _listed(observation: AppObservation, ctx: KelsoCtx) -> dict[str, Any]:
+  """An /apps entry: the summary, and what the app's card shows."""
+  try:
+    spec = ctx.loaded_spec(observation.app_id)
+  except ValueError:
+    return _summary(observation, ctx)
+  view = _summary(observation, ctx, spec=spec)
+  if spec is None:
+    return view
+  run_data = load_run_data(spec, ctx)
+  containers = {c.run_unit: c for c in observation.containers}
+  view.update(
+    {
+      "description": spec.description,
+      "run_units": {
+        "running": sum(
+          _unit_state(containers.get(name)) == "running" for name in spec.run_units
+        ),
+        "total": len(spec.run_units),
+      },
+      "routes": _routes(describe(spec, run_data, ctx)),
+      "issues": [
+        {"problem": issue.problem, "fix": issue.fix}
+        for issue in run_data.start_blockers
+      ],
+    }
+  )
+  return view
 
 
 def metrics_view(ctx: KelsoCtx, prefix: str, hours: int) -> dict[str, Any]:
