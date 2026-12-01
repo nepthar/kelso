@@ -170,6 +170,11 @@ def local_digests(image: str) -> set[str]:
   return {ref.split("@", 1)[1] for ref in refs if "@" in ref}
 
 
+def has_buildx() -> bool:
+  result = subprocess.run([DOCKER, "buildx", "version"], capture_output=True)
+  return result.returncode == 0
+
+
 def registry_digest(image: str, timeout: float = 60) -> str:
   """The digest `image` resolves to in its registry now, without pulling it."""
   cmd = ["buildx", "imagetools", "inspect", "--format", "{{json .Manifest.Digest}}"]
