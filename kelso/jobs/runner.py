@@ -3,13 +3,16 @@ import queue
 import threading
 import time
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import schedule
 
 from kelso.jobs.backup import BackupJob, DeleteBackupJob, ScheduledBackupJob
+from kelso.jobs.cleanup import CleanupJob
 from kelso.jobs.cmd import CmdJob
+from kelso.jobs.cron import CronJob, CronTickJob
+from kelso.jobs.image_check import ImageCheckJob
 from kelso.jobs.job import DONE, FAILED, QUEUED, RUNNING, Job
 from kelso.jobs.load import LoadJob
 from kelso.jobs.metrics import HostMetricsJob, VolumeMetricsJob
@@ -21,11 +24,9 @@ from kelso.jobs.start import StartJob
 from kelso.jobs.stop import StopJob
 from kelso.jobs.update import UpdateJob
 from kelso.jobs.updown import DownJob, UpJob
-from kelso.lib.activity import BY_CRON, BY_KELSOD
-from kelso.lib.backup import backup_due
-from kelso.lib.image_check import check_images
+from kelso.lib.activity import BY_KELSOD
+from kelso.lib.backup import backup_due, next_backup_at
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.cron import tick
 
 logger = logging.getLogger("kelso.jobs")
 
@@ -58,13 +59,38 @@ JOBS: dict[str, type[Job]] = {
   "repo-remove": RepoRemoveJob,
   "volume-metrics": VolumeMetricsJob,
   "host-metrics": HostMetricsJob,
+  "cron-tick": CronTickJob,
+  "cron": CronJob,
+  "image-check": ImageCheckJob,
+  "cleanup": CleanupJob,
 }
 
+# Kelso's own upkeep, by verb: minutes between runs. `scheduled-backup` is one
+# too, on the [backup] schedule instead.
+EVERY = {
+  "host-metrics": 5,
+  "cron-tick": 5,
+  "volume-metrics": 60,
+  "image-check": 24 * 60,
+}
+BUILTINS = (*EVERY, ScheduledBackupJob.name)
 
-def metric_schedule(submit: Callable[[str], None]) -> schedule.Scheduler:
+
+def set_builtin_enabled(ctx: KelsoCtx, verb: str, enabled: bool) -> None:
+  """Caller holds the kelso lock."""
+  if verb not in BUILTINS:
+    raise ValueError(
+      f"{verb!r} is not one of kelso's scheduled jobs: {', '.join(BUILTINS)}"
+    )
+  at = datetime.now(UTC).isoformat(timespec="seconds")
+  ctx.kelso_db.set_scheduled(verb, enabled=enabled, at=at)
+  logger.info("%s %s", "Enabled" if enabled else "Disabled", verb)
+
+
+def builtin_schedule(submit: Callable[[str], None]) -> schedule.Scheduler:
   sched = schedule.Scheduler()
-  sched.every(5).minutes.do(submit, "host-metrics")
-  sched.every().hour.do(submit, "volume-metrics")
+  for verb, minutes in EVERY.items():
+    sched.every(minutes).minutes.do(submit, verb).tag(verb)
   return sched
 
 
@@ -75,19 +101,21 @@ class JobRunner:
     self._queue: queue.Queue[str] = queue.Queue()
     self._lock = threading.Lock()
     self._thread: threading.Thread | None = None
-    self._sched: threading.Thread | None = None
-    self._cron: threading.Thread | None = None
+    self._last: dict[str, Job] = {}
     self._started = datetime.now()
+    self._sched = builtin_schedule(self._submit_scheduled)
+    self._sched.every().minute.do(self._backup_if_due)
+    self._sched_thread: threading.Thread | None = None
 
   def start(self) -> None:
     if self._thread is not None:
       raise RuntimeError("JobRunner is already running")
     self._thread = threading.Thread(target=self._work, name="kelso-jobs", daemon=True)
     self._thread.start()
-    self._sched = threading.Thread(
+    self._sched_thread = threading.Thread(
       target=self._schedule, name="kelso-jobs-sched", daemon=True
     )
-    self._sched.start()
+    self._sched_thread.start()
 
   def submit(
     self, verb: str, args: dict[str, str], ctx: KelsoCtx, *, started_by: str
@@ -96,13 +124,44 @@ class JobRunner:
     if spec is None:
       known = ", ".join(sorted(JOBS))
       raise ValueError(f"Unknown verb {verb!r}; known verbs are: {known}")
+    if spec.own_thread and self._busy_with(verb, args):
+      raise ValueError(f"{verb} is already running")
     job = spec.prepare(args, ctx, started_by=started_by)
     with self._lock:
       self._jobs[job.id] = job
+      self._last[verb] = job
       self._trim()
       payload = job.as_dict()
-    self._queue.put(job.id)
+    if spec.own_thread and self._thread is not None:
+      threading.Thread(
+        target=self._run, args=(job.id,), name=f"kelso-{verb}", daemon=True
+      ).start()
+    else:
+      self._queue.put(job.id)
     return payload
+
+  def builtins(self, ctx: KelsoCtx) -> list[dict[str, Any]]:
+    next_run = {tag: job.next_run for job in self._sched.get_jobs() for tag in job.tags}
+    next_run[ScheduledBackupJob.name] = next_backup_at(ctx, since=self._started)
+    with self._lock:
+      last = {verb: job.as_dict() for verb, job in self._last.items()}
+    rows = []
+    for verb in BUILTINS:
+      enabled = ctx.kelso_db.scheduled(verb)[0]
+      rows.append(
+        {
+          "verb": verb,
+          "description": JOBS[verb].description,
+          "minutes": EVERY.get(verb),
+          "schedule": ctx.config.backup.schedule
+          if verb == ScheduledBackupJob.name
+          else None,
+          "enabled": enabled,
+          "next_at": _utc(next_run.get(verb)) if enabled else None,
+          "last": last.get(verb),
+        }
+      )
+    return rows
 
   def get(self, job_id: str) -> dict[str, Any] | None:
     with self._lock:
@@ -130,15 +189,11 @@ class JobRunner:
       self._run(self._queue.get())
 
   def _schedule(self) -> None:
-    sched = metric_schedule(self._submit_scheduled)
-    sched.every(5).minutes.do(self._start_cron_tick)
-    sched.every().minute.do(self._backup_if_due)
-    sched.every().day.do(self._start_image_check)
     # Readers ignore readings over two hours old, so waiting a full interval
     # after a restart leaves sizes blank for up to an hour.
-    sched.run_all()
+    self._sched.run_all()
     while True:
-      sched.run_pending()
+      self._sched.run_pending()
       time.sleep(1)
 
   def _backup_if_due(self) -> None:
@@ -149,44 +204,21 @@ class JobRunner:
     except Exception:  # noqa: BLE001 - a bad check must not kill the scheduler
       logger.exception("could not check the backup schedule")
 
-  def _start_cron_tick(self) -> None:
-    if self._cron is not None and self._cron.is_alive():
-      return
-    self._cron = threading.Thread(
-      target=self._cron_tick, name="kelso-cron", daemon=True
-    )
-    self._cron.start()
-
-  def _cron_tick(self) -> None:
-    try:
-      tick(self._ctx_factory(), by="cron tick (kelsod)", started_by=BY_CRON)
-    except Exception as e:  # noqa: BLE001 - a failed tick must not kill the thread
-      logger.exception("cron tick failed: %s", e)
-
-  def _start_image_check(self) -> None:
-    # Off the job queue: a registry that hangs must not hold up the boot `up`.
-    threading.Thread(
-      target=self._image_check, name="kelso-image-check", daemon=True
-    ).start()
-
-  def _image_check(self) -> None:
-    try:
-      check_images(self._ctx_factory())
-    except Exception:  # noqa: BLE001 - a failed check must not kill the thread
-      logger.exception("image check failed")
-
   def _submit_scheduled(self, verb: str) -> None:
-    if self._busy_with(verb):
+    if self._busy_with(verb, {}):
       return
     try:
-      self.submit(verb, {}, self._ctx_factory(), started_by=BY_KELSOD)
+      ctx = self._ctx_factory()
+      if not ctx.kelso_db.scheduled(verb)[0]:
+        return
+      self.submit(verb, {}, ctx, started_by=BY_KELSOD)
     except Exception:  # noqa: BLE001 - a missed tick must not kill the scheduler
       logger.exception("could not submit scheduled %s", verb)
 
-  def _busy_with(self, verb: str) -> bool:
+  def _busy_with(self, verb: str, args: dict[str, str]) -> bool:
     with self._lock:
       return any(
-        job.name == verb and job.state in (QUEUED, RUNNING)
+        job.name == verb and job.args == args and job.state in (QUEUED, RUNNING)
         for job in self._jobs.values()
       )
 
@@ -215,3 +247,9 @@ class JobRunner:
         return
       if self._jobs[job_id].state in (DONE, FAILED):
         del self._jobs[job_id]
+
+
+def _utc(local: datetime | None) -> str | None:
+  if local is None:
+    return None
+  return local.astimezone(UTC).isoformat(timespec="seconds")

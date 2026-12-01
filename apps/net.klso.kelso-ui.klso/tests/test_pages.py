@@ -31,6 +31,9 @@ PAGES = [
   "/volumes/new",
   "/settings",
   "/cron",
+  "/cron/kelso",
+  "/host/cleanup",
+  "/host/cleanup?temp=1",
   "/activity",
   "/login",
 ]
@@ -550,7 +553,7 @@ def test_cron_page_puts_upcoming_runs_above_now_and_finished_ones_below(client, 
   # Furthest first above the line, so time runs down the page.
   assert above.index("jellyfin") < above.index("mealie")
   assert 'class="status ok"><span class="mark"></span>scheduled' in above
-  assert 'class="status"><span class="mark"></span>skip' in above
+  assert 'class="status"><span class="mark"></span>disabled' in above
   assert "nightly" in below
   assert 'class="status ok"><span class="mark"></span>ok' in below
   assert "2.1s" in below
@@ -978,3 +981,30 @@ def test_the_volumes_card_says_where_each_unit_mounts_a_volume(client, fake):
   assert "not bound" in rows["conn"]
   units = text.split('id="units">')[1].split("</details>")[0]
   assert "<h3>Volumes</h3>" not in units
+
+
+def test_cleanup_offers_one_job_with_the_plan_it_showed(client, fake):
+  [button] = _job_buttons(client.get("/host/cleanup?temp=1").text)
+  assert button["verb"] == "cleanup"
+  assert button["args"] == {"temp": "yes"}
+
+
+def test_kelso_cron_offers_to_run_each_builtin(client, fake):
+  verbs = [
+    b["verb"] for b in _job_buttons(client.get("/cron/kelso").text) if "verb" in b
+  ]
+  assert verbs == ["host-metrics", "image-check", "scheduled-backup"]
+
+
+def test_cron_offers_run_and_a_toggle_for_each_app_job(client, fake):
+  text = client.get("/cron").text
+  runs = [b for b in _job_buttons(text) if b.get("verb") == "cron"]
+  assert [b["args"]["app"] for b in runs] == ["jellyfin", "mealie"]
+  assert text.count(">Disable</button>") == 1
+  assert text.count(">Enable</button>") == 1
+
+
+def test_kelso_cron_marks_a_disabled_builtin(client, fake):
+  text = client.get("/cron/kelso").text
+  assert text.count(">Enable</button>") == 1
+  assert "disabled</span>" in text

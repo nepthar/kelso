@@ -9,7 +9,8 @@ its verbs, and the content is cards. How it looks is in
 |---|---|
 | Loaded apps | **Apps**: every app with its status; an app's own page has its configuration, network, ports, commands, volumes and run units |
 | An unloaded app | In **Repos**, with its data kept |
-| Repos, Routes, Volumes, Backups, Cron | A section each, under **Manage** |
+| Repos, Routes, Volumes, Backups, Cron | A section each, under **Manage**; Cron's Kelso tab is kelsod's own schedule. Any scheduled job can be run now, disabled or enabled |
+| `kelso cleanup` | **Cleanup**, under **Host** |
 | The host's CPU, memory and disks | **Overview**, under **Host**, and three bars at the sidebar's foot |
 | What kelso did | **Activity** |
 | What an app printed | **Logs**, and the Logs button on an app's page |

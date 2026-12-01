@@ -132,6 +132,15 @@
 <button type="{{ 'submit' if submit else 'button' }}" class="{{ 'icon danger' if danger else 'icon' }}" title="{{ label }}" aria-label="{{ label }}">{{ mdi(icon) }}</button>
 {%- endmacro %}
 
+{#- A scheduled job's Disable or Enable, posted to `action` with `fields`. -#}
+{% macro schedule_toggle(action, enabled, fields) -%}
+<form method="post" action="{{ action }}">
+  {%- for name, value in fields.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor -%}
+  <input type="hidden" name="enabled" value="{{ '' if enabled else 'yes' }}">
+  <button type="submit">{{ 'Disable' if enabled else 'Enable' }}</button>
+</form>
+{%- endmacro %}
+
 {#- The filled glyph Start and Stop carry: `tone` is go or stop. -#}
 {% macro _tone(tone) -%}
 {% if tone == 'go' %}{{ mdi('play') }}{% elif tone == 'stop' %}{{ mdi('stop') }}{% endif %}

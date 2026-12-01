@@ -6,7 +6,7 @@ from kelso.lib.metric import record_host_stats, record_volume_sizes
 class VolumeMetricsJob(Job):
   name = "volume-metrics"
   description = "Record volume and kelso directory sizes"
-  record_activity = False
+  quiet_on_schedule = True
 
   def run(self, ctx: KelsoCtx) -> None:
     n = record_volume_sizes(ctx)
@@ -16,7 +16,7 @@ class VolumeMetricsJob(Job):
 class HostMetricsJob(Job):
   name = "host-metrics"
   description = "Record host and running-app resource gauges"
-  record_activity = False
+  quiet_on_schedule = True
 
   def run(self, ctx: KelsoCtx) -> None:
     n = record_host_stats(ctx)

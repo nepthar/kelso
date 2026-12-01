@@ -1,0 +1,37 @@
+{% extends "frame.html" %}
+{% from "macros.html" import status, when, log_button, job_button, schedule_toggle %}
+
+{% block headnote %}Kelso's own upkeep, run by kelsod. Last runs are since kelsod started{% endblock %}
+
+{% block subnav %}{% include "pages/cron_tabs.html" %}{% endblock %}
+
+{% block content %}
+<section class="card">
+<div class="scroll"><table><thead><tr>
+  <th>Job</th><th>What it does</th><th>When</th><th>Next</th><th>Last run</th><th>Status</th><th class="act"></th>
+</tr></thead><tbody>
+{% for b in builtins %}
+{% set last = b.last %}
+<tr>
+  <td class="name">{{ b.verb }}</td>
+  <td class="muted">{{ b.description }}</td>
+  <td class="mono">{{ b.every }}</td>
+  <td class="muted">{% if b.next_at %}{{ when(b.next_at) }}{% endif %}</td>
+  <td class="muted">{% if last %}{{ when(last.finished_at or last.started_at or last.created_at) }}{% endif %}</td>
+  <td>
+    {%- if not b.enabled %}{{ status('disabled') }}
+    {%- elif last and last.state == 'done' %}{{ status('ok', 'ok') }}
+    {%- elif last and last.state == 'failed' %}{{ status('failed', 'danger', title=last.error or '') }}
+    {%- elif last %}{{ status(last.state) }}
+    {%- elif not b.next_at %}{{ status('not scheduled') }}{% endif -%}
+  </td>
+  <td class="act">
+    {%- if last and last.log %}{{ log_button('Output', last.log, title=b.verb, cls='') }}{% endif %}
+    {{ job_button('Run', b.verb, title='Run ' ~ b.verb, desc=b.description ~ '. Runs now, outside its schedule' ~ ('' if b.enabled else ', though it is disabled') ~ '.', done='/cron/kelso') }}
+    {{ schedule_toggle('/cron/kelso', b.enabled, {'verb': b.verb}) }}
+  </td>
+</tr>
+{% endfor %}
+</tbody></table></div>
+</section>
+{% endblock %}

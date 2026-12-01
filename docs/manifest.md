@@ -442,6 +442,11 @@ through several scheduled times, the job runs once, not once per miss; a job
 that has never run counts from when its app was loaded. Each run is recorded
 on the Activity and Cron pages, with its output and whether it exited 0.
 `kelso cron` lists what is next and `kelso cron tick` runs what is due now.
+`kelso cron run APP JOB` runs one job now; `kelso cron disable APP JOB` keeps
+it from running on its schedule until `kelso cron enable APP JOB`, after which
+it waits for its next time rather than catching up. The same works for
+kelso's own scheduled jobs by name alone (`kelso cron disable image-check`),
+and from the Cron page in kelso-ui.
 
 Jobs should generally be short (~1 minute). Like any command, a job that runs
 longer than 5 minutes is detached from. A long-running job belongs in a

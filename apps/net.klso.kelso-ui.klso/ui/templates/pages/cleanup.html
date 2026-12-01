@@ -1,0 +1,42 @@
+{% extends "frame.html" %}
+{% from "macros.html" import job_button, notice, empty %}
+
+{% block headnote %}{% if items %}Up to <span class="mono">{{ size|size }}</span> can be freed{% else %}What kelso no longer needs{% endif %}{% endblock %}
+
+{% block commands %}
+{{ job_button('Clean up', 'cleanup', bar=true, danger=true, enabled=items|length > 0,
+    title='Clean up', args={'temp': 'yes'} if temp else {},
+    done='/host/cleanup' ~ ('?temp=1' if temp else ''),
+    desc='Deletes everything listed, up to ' ~ size|size ~ '. Apps stay loaded and their data volumes are untouched. This cannot be undone.') }}
+{% endblock %}
+
+{% block subnav %}
+<nav class="linetabs" aria-label="Show">
+  <a href="/host/cleanup"{% if not temp %} aria-current="page"{% endif %}>Unused</a>
+  <a href="/host/cleanup?temp=1"{% if temp %} aria-current="page"{% endif %}>Unused, and temp and logs of stopped apps</a>
+</nav>
+{% endblock %}
+
+{% block content %}
+{% if skipped %}
+{{ notice('Running apps keep their temp and logs.', 'Stop ' ~ skipped|join(', ') ~ ' to empty them.') }}
+{% endif %}
+<section class="card">
+{% if not items %}
+{{ empty('Nothing to clean up.') }}
+{% else %}
+<div class="scroll"><table><thead><tr>
+  <th>What</th><th>App</th><th>Detail</th><th>Size</th>
+</tr></thead><tbody>
+{% for item in items %}
+<tr>
+  <td class="name">{{ item.kind }}</td>
+  <td class="mono">{{ item.app or '' }}</td>
+  <td class="muted path">{{ item.detail }}</td>
+  <td class="muted">{{ item.size|size }}</td>
+</tr>
+{% endfor %}
+</tbody></table></div>
+{% endif %}
+</section>
+{% endblock %}

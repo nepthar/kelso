@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from kelso import VERSION
 from kelso.daemon import shell
 from kelso.jobs import JobRunner
+from kelso.jobs.runner import set_builtin_enabled
 from kelso.lib import views
 from kelso.lib.apps import AppID
 from kelso.lib.config import load_config_file
@@ -29,6 +30,7 @@ from kelso.lib.configflow.route_provider import (
   route_provider_config_request,
 )
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.lifecycle.cron import set_cron_enabled
 from kelso.lib.lifecycle.routes import remove_published_route
 from kelso.lib.lifecycle.shell import shell_command
 from kelso.lib.lifecycle.volumes import remove_orphaned_volume
@@ -69,6 +71,12 @@ class NetDecisions(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
   decisions: dict[str, str | None]
+
+
+class Enabled(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
+  enabled: bool
 
 
 class JobSubmission(BaseModel):
@@ -367,6 +375,33 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
   @app.get("/cron", tags=["cron"])
   def list_cron(ctx: Ctx) -> dict:
     return {"cron": views.cron_view(ctx)}
+
+  @app.post("/cron/{app_id}/{job}", tags=["cron"])
+  def enable_cron(app_id: str, job: str, body: Enabled, ctx: Ctx) -> dict:
+    try:
+      app = ctx.resolve_app_id(app_id)
+      with ctx.kelso_lock(f"cron {app} {job}"):
+        set_cron_enabled(ctx, app, job, body.enabled)
+    except (ValueError, RuntimeError) as e:
+      raise HTTPException(400, str(e)) from e
+    return {"cron": views.cron_view(ctx)}
+
+  @app.get("/builtins", tags=["cron"])
+  def list_builtins(ctx: Ctx, jobs: Jobs) -> dict:
+    return {"builtins": jobs.builtins(ctx)}
+
+  @app.post("/builtins/{verb}", tags=["cron"])
+  def enable_builtin(verb: str, body: Enabled, ctx: Ctx, jobs: Jobs) -> dict:
+    try:
+      with ctx.kelso_lock(f"cron {verb}"):
+        set_builtin_enabled(ctx, verb, body.enabled)
+    except (ValueError, RuntimeError) as e:
+      raise HTTPException(400, str(e)) from e
+    return {"builtins": jobs.builtins(ctx)}
+
+  @app.get("/cleanup", tags=["host"])
+  def get_cleanup(ctx: Ctx, temp: bool = False) -> dict:
+    return views.cleanup_view(ctx, temp=temp)
 
   @app.get("/activity", tags=["activity"])
   def list_activity(

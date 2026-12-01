@@ -105,7 +105,7 @@ Top to bottom:
 - The kelso mark, the host's name in 15px bold, and under it a green square
   and `kelso <version>` in mono 11px.
 - Section **Manage**: Apps, Repos, Routes, Volumes, Backups, Cron.
-- Section **Host**: Overview, Activity, Logs, Shell, Settings.
+- Section **Host**: Overview, Activity, Logs, Shell, Cleanup, Settings.
 - Pinned to the bottom, above a line: how many apps are running and how many
   need attention; CPU, Mem and Disk as 4px bars with a mono percentage; then
   the theme and Sign out buttons.
@@ -265,8 +265,9 @@ The repo's name is the card's title, its location follows in the strip, and
 its Update and Remove buttons sit at the strip's right end. An app's name
 opens its own page, with its access card and manifest.
 
-**Every other list page** (Routes, Volumes, Backups, Cron, Activity) is the
-header bar and one card holding one table.
+**Every other list page** (Routes, Volumes, Backups, Cron, Activity, Cleanup)
+is the header bar and one card holding one table. Cron has two underline
+tabs: Apps, the manifests' `[cron]` jobs, and Kelso, kelsod's own schedule.
 
 A long section that is rarely read, such as a run unit's environment, is
 folded behind its heading and closed by default. A whole card that is rarely

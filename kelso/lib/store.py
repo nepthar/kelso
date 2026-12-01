@@ -252,6 +252,16 @@ class KelsoStore:
     self._store.delete(f"repo/{name}")
 
   # App Management
+  # A scheduled job is enabled until set otherwise. `key` is `<app>/<job>` for
+  # an app's cron job, or a kelsod verb for one of kelso's own.
+  def set_scheduled(self, key: str, *, enabled: bool, at: str) -> None:
+    self._store.write(f"schedule/{key}", {"enabled": enabled, "at": at})
+
+  def scheduled(self, key: str) -> tuple[bool, str | None]:
+    """Whether it is enabled, and when that was last changed."""
+    state = self._store.read(f"schedule/{key}")
+    return (True, None) if state is None else (state["enabled"], state["at"])
+
   def app_ids(self) -> list[str]:
     routes = {key.split("/")[0] for key in self._store.scan("routes/")}
     ports = {key.split("/")[0] for key in self._store.scan("ports/")}
@@ -266,6 +276,7 @@ class KelsoStore:
     self.clear_routes(app_id)
     self.clear_ports(app_id)
     self.clear_subnet(app_id)
+    self._store.clear(f"schedule/{app_id}/")
     return had
 
 

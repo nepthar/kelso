@@ -639,6 +639,7 @@ CRON = {
       "schedule": "0 3 * * *",
       "next_at": "2026-09-24T03:00:00+00:00",
       "status": "scheduled",
+      "enabled": True,
     },
     {
       "app_id": "jellyfin",
@@ -646,7 +647,8 @@ CRON = {
       "command": "scan",
       "schedule": "0 4 * * *",
       "next_at": "2026-09-24T04:00:00+00:00",
-      "status": "skip",
+      "status": "disabled",
+      "enabled": False,
     },
   ]
 }
@@ -664,6 +666,62 @@ CRON_RUNS = {
       "available": True,
     },
   ]
+}
+
+BUILTINS = {
+  "builtins": [
+    {
+      "verb": "host-metrics",
+      "description": EVIL,
+      "minutes": 5,
+      "schedule": None,
+      "enabled": True,
+      "next_at": "2026-09-24T03:05:00+00:00",
+      "last": {
+        "id": "j1",
+        "verb": "host-metrics",
+        "state": "failed",
+        "error": EVIL,
+        "created_at": "2026-09-24T03:00:00+00:00",
+        "started_at": "2026-09-24T03:00:00+00:00",
+        "finished_at": "2026-09-24T03:00:01+00:00",
+        "log": "x.log",
+        "started_by": "kelso_ui",
+      },
+    },
+    {
+      "verb": "image-check",
+      "description": "Check the loaded apps' images for newer builds",
+      "minutes": 1440,
+      "schedule": None,
+      "enabled": False,
+      "next_at": None,
+      "last": None,
+    },
+    {
+      "verb": "scheduled-backup",
+      "description": "Back up every app and kelso itself",
+      "minutes": None,
+      "schedule": None,
+      "enabled": True,
+      "next_at": None,
+      "last": None,
+    },
+  ]
+}
+
+CLEANUP = {
+  "items": [
+    {"kind": "image", "app": None, "detail": EVIL, "size": 30_000_000},
+    {
+      "kind": "routes",
+      "app": "io.example.gone",
+      "detail": "port and subdomain",
+      "size": None,
+    },
+  ],
+  "skipped": [],
+  "size": 30_000_000,
 }
 
 ACTIVITY = {
@@ -761,9 +819,7 @@ DETAILS = {
   "immich": APP_IMMICH,
   "jellyfin": APP_JELLYFIN,
 }
-APPS = [
-  _listed(a, DETAILS[a["app_id"]]) if a["state"] == "loaded" else a for a in APPS
-]
+APPS = [_listed(a, DETAILS[a["app_id"]]) if a["state"] == "loaded" else a for a in APPS]
 
 GET = {
   "/version": {
@@ -792,6 +848,9 @@ GET = {
   "/route-providers/fresh/config-request?kind=pangolin": NEW_PROVIDER_CONFIG,
   "/activity?limit=100": ACTIVITY,
   "/cron": CRON,
+  "/builtins": BUILTINS,
+  "/cleanup": CLEANUP,
+  "/cleanup?temp=true": {**CLEANUP, "skipped": [EVIL]},
   "/activity?verb=cron&limit=25": CRON_RUNS,
   "/activity/x.log": {"file": "x.log", "state": "ok", "text": "log text"},
   "/metrics?prefix=host_&hours=1": METRICS,

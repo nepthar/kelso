@@ -65,9 +65,9 @@ def cleanup_plan(
       if observation.running_count:
         skipped.append(observation.app_id)
         continue
-      if removal_plan(observation.app_id, ctx, mode=TEMP).volume_paths:
-        app = observation.app_id
-        items.append(Reclaim("temp and logs", app, None, recorded.get(app)))
+      stopped = observation.app_id
+      if removal_plan(stopped, ctx, mode=TEMP).volume_paths:
+        items.append(Reclaim("temp and logs", stopped, None, recorded.get(stopped)))
   items += [
     Reclaim("routes", o.app_id, None, None) for o in observations if o.orphaned_routes
   ]

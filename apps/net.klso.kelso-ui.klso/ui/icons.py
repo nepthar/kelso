@@ -165,6 +165,7 @@ LINE = {
   "activity": "M3 12h4l3-8 4 16 3-8h4",
   "logs": "M5 4h14v16H5z M9 8h6 M9 12h6 M9 16h4",
   "shell": "M5 7l5 5-5 5 M12 18h7",
+  "cleanup": "M16 3l-3 8 M7 11h9l1 3H6z M6 14l-1 7h13l-1-7 M10 17v4 M13 17v4",
   "settings": "M4 7h10 M18 7h2 M4 17h2 M10 17h10 M16 5v4 M8 15v4",
   "back": "M19 12H5 M11 6l-6 6 6 6",
   "external": "M14 4h6v6 M20 4l-9 9",

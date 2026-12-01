@@ -126,7 +126,7 @@ Advanced
                     service | host-volume | volumes | purge
   cleanup [APP]     What kelso no longer needs; --apply deletes it
                     (--temp: stopped apps' temp and logs too)
-  cron              List upcoming cron jobs; cron tick runs the due ones
+  cron              List scheduled jobs; run, disable or enable one
   root              Print the kelso root path
 
 `kelso help` lists the everyday commands; `kelso COMMAND --help` details one.

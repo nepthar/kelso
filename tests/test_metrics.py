@@ -3,7 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from kelso.jobs.metrics import HostMetricsJob, VolumeMetricsJob
-from kelso.jobs.runner import metric_schedule
+from kelso.jobs.runner import builtin_schedule
 from kelso.lib import activity
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
@@ -42,7 +42,7 @@ def test_volume_metrics_records_each_directory(kelso_env):
   (backups / "blob").write_bytes(b"s" * 50)
 
   ctx = _ctx(kelso_env)
-  job = VolumeMetricsJob.call({}, ctx, started_by="test")
+  job = VolumeMetricsJob.call({}, ctx, started_by=activity.BY_KELSOD)
   assert job.state == "done"
 
   gauges = {k: int(e.value) for k, e in ctx.read_gauges("").items()}
@@ -78,7 +78,7 @@ def test_host_metrics_records_disk_and_app_stats(kelso_env, monkeypatch):
   monkeypatch.setattr("kelso.lib.metric.drive_used_ratio", lambda _p: 0.25)
 
   ctx = _ctx(kelso_env)
-  HostMetricsJob.call({}, ctx, started_by="test")
+  HostMetricsJob.call({}, ctx, started_by=activity.BY_KELSOD)
 
   gauges = {k: float(e.value) for k, e in ctx.read_gauges("").items()}
   assert gauges["gauge/host_cpu_used_ratio"] == 0.4
@@ -92,10 +92,10 @@ def test_host_metrics_records_disk_and_app_stats(kelso_env, monkeypatch):
 
 def test_metric_jobs_are_on_the_kelsod_schedule():
   submitted: list[str] = []
-  sched = metric_schedule(submitted.append)
+  sched = builtin_schedule(submitted.append)
   jobs = {j.job_func.args[0]: (j.interval, j.unit) for j in sched.get_jobs()}
   assert jobs["host-metrics"] == (5, "minutes")
-  assert jobs["volume-metrics"] == (1, "hours")
+  assert jobs["volume-metrics"] == (60, "minutes")
 
 
 def test_cpu_used_ratio_from_psutil(monkeypatch):

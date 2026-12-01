@@ -90,3 +90,19 @@ def test_network_decisions_pass_through_as_json(client, fake):
   refused = client.post("/apps/kelso-ui/net.json", json={"decisions": {}})
   assert refused.status_code == 400
   assert "decide allow" in refused.json()["error"]
+
+
+def test_disabling_and_enabling_an_apps_cron_job(client, fake):
+  response = client.post("/cron", data={"app_id": "mealie", "job": "nightly"})
+  assert response.headers["location"] == "/cron?ok=Disabled+nightly+of+mealie"
+  client.post("/cron", data={"app_id": "mealie", "job": "nightly", "enabled": "yes"})
+  assert fake.posts == [
+    ("POST", "/cron/mealie/nightly", {"enabled": False}),
+    ("POST", "/cron/mealie/nightly", {"enabled": True}),
+  ]
+
+
+def test_enabling_a_builtin(client, fake):
+  response = client.post("/cron/kelso", data={"verb": "image-check", "enabled": "yes"})
+  assert response.headers["location"] == "/cron/kelso?ok=Enabled+image-check"
+  assert fake.posts == [("POST", "/builtins/image-check", {"enabled": True})]

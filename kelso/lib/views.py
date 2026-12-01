@@ -19,6 +19,7 @@ from kelso.lib.configflow import ConfigRequest
 from kelso.lib.describe import AppDescription, describe
 from kelso.lib.docker import KelsoRunUnitStatus
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.lifecycle.cleanup import cleanup_plan
 from kelso.lib.lifecycle.cron import cron_runs
 from kelso.lib.lifecycle.run import logs_text
 from kelso.lib.lifecycle.volumes import volumes_on_disk
@@ -367,9 +368,28 @@ def cron_view(ctx: KelsoCtx) -> list[dict[str, Any]]:
       "schedule": run.schedule,
       "next_at": run.next_at.astimezone(UTC).isoformat(timespec="seconds"),
       "status": run.status,
+      "enabled": run.enabled,
     }
     for run in cron_runs(ctx)
   ]
+
+
+def cleanup_view(ctx: KelsoCtx, *, temp: bool) -> dict[str, Any]:
+  with ctx.kelso_lock("cleanup"):
+    plan = cleanup_plan(ctx, temp=temp)
+  return {
+    "items": [
+      {
+        "kind": item.kind,
+        "app": str(item.app) if item.app else None,
+        "detail": item.detail,
+        "size": item.size,
+      }
+      for item in plan.items
+    ],
+    "skipped": [str(app) for app in plan.skipped],
+    "size": plan.size,
+  }
 
 
 def activity_view(

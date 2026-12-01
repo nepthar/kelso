@@ -83,6 +83,7 @@ NAV = (
       NavItem("/activity", "Activity", "activity"),
       NavItem("/logs", "Logs", "logs"),
       NavItem("/host/shell", "Shell", "shell"),
+      NavItem("/host/cleanup", "Cleanup", "cleanup"),
       NavItem("/settings", "Settings", "settings"),
     ),
   ),
