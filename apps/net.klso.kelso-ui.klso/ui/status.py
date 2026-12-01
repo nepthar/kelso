@@ -15,6 +15,7 @@ def needs_attention(app):
   return bool(
     app.get("configured") == "missing"
     or app.get("update_version")
+    or app.get("newer_images")
     or (app.get("changes_pending") and running)
   )
 

@@ -436,6 +436,7 @@ def _summary(
     "display_name": spec.display_name if spec else "",
     "version": spec.version if spec else None,
     "update_version": observation.update_version,
+    "newer_images": list(observation.newer_images),
     "status": observation.status(*((spec.run_units, spec.one_shots) if spec else ())),
     "state": observation.state,
     "containers": {

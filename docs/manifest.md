@@ -45,7 +45,7 @@ creates.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `image` | string | **required** | Pin a tag. `latest` makes a bundle unreproducible. |
+| `image` | string | **required** | Pin a tag. `latest` makes a bundle unreproducible; if you keep it, kelsod checks daily for a newer build, `kelso ps` shows `(newer image)`, and `kelso update` pulls it. |
 | `cmd` | list of strings | image default | Overrides the image's command. Passed as written: a `$VAR` in it is the container's to expand, not kelso's or compose's. |
 | `volumes` | `{ <volume> = "<path in container>" }` | `{}` | Every name must be declared in `[volumes]`. Nothing may go under `/kelso`, which kelso reserves for future use. |
 | `env` | `{ KEY = "value" }` | `{}` | `${…}` placeholders are substituted; see below. |

@@ -52,7 +52,7 @@ def _load_incoming(source: Path, run_path: Path) -> Path:
 def _commit_incoming(paths: LoadedAppPaths, incoming: Path) -> None:
   loaded = paths.bundle_path_in_run
   if loaded.is_dir():
-    _sync_into(incoming, loaded)
+    sync_into(incoming, loaded)
     shutil.rmtree(incoming)
   else:
     os.replace(incoming, loaded)
@@ -65,7 +65,7 @@ def _remove(path: Path) -> None:
     path.unlink()
 
 
-def _sync_into(src: Path, dst: Path) -> None:
+def sync_into(src: Path, dst: Path) -> None:
   # Docker Desktop's VM caches lookups of bind sources by name. Replacing a
   # folder or file under app_bundle/ leaves that cache pointing at the deleted
   # one, and the next bind fails with "bind source path does not exist".
@@ -78,7 +78,7 @@ def _sync_into(src: Path, dst: Path) -> None:
       if target.is_symlink() or (target.exists() and not target.is_dir()):
         _remove(target)
       target.mkdir(exist_ok=True)
-      _sync_into(new, target)
+      sync_into(new, target)
       continue
     if target.is_symlink() or new.is_symlink() or target.is_dir():
       if target.exists(follow_symlinks=False):
@@ -271,7 +271,7 @@ def materialize(spec: AppSpec, ctx: KelsoCtx) -> tuple[AppRunData, tuple[str, ..
     )
 
   dropped = rebuild_volume_links(spec, run_data)
-  _rebuild_kproxy_dir(spec, run_data)
+  rebuild_kproxy_dir(spec, run_data)
   write_compose(spec, run_data, ctx)
 
   return run_data, dropped
@@ -285,7 +285,7 @@ def _allocate_subnet(spec: AppSpec, ctx: KelsoCtx) -> None:
     db.set_subnet(spec.app, db.next_free_subnet())
 
 
-def _rebuild_kproxy_dir(spec: AppSpec, run_data: AppRunData) -> None:
+def rebuild_kproxy_dir(spec: AppSpec, run_data: AppRunData) -> None:
   if run_data.restricted is None:
     shutil.rmtree(run_data.run_path / kproxy.KPROXY_RUN_DIR, ignore_errors=True)
   write_kproxy_rules(run_data)

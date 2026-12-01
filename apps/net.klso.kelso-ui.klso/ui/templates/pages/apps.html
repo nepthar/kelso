@@ -25,6 +25,10 @@
         title='Update ' ~ name,
         desc='Updates ' ~ id ~ ' from ' ~ (app.get('version') or '') ~ ' to ' ~ app.update_version ~ '. It is backed up first.',
         args={'app': id}) }}</span>
+    {%- elif app.get('newer_images') %}<span><span class="tile-label">version</span> {{ job_button((app.get('version') or '') ~ ' → newer image', 'update', cls='tile-update',
+        title='Update ' ~ name,
+        desc='Pulls the newer build of ' ~ app.newer_images|join(', ') ~ ' and reloads ' ~ id ~ ' on it. It is backed up first.',
+        args={'app': id}) }}</span>
     {%- elif app.get('version') %}<span><span class="tile-label">version</span> <span class="mono">{{ app.version }}</span></span>{% endif %}
     <span><span class="tile-label">volumes</span> <span class="mono">{{ app.get('volume_count', 0) }}</span></span>
   </div>

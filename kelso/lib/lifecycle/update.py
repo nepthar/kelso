@@ -18,6 +18,7 @@ from kelso.lib.lifecycle._common import logger
 from kelso.lib.lifecycle.load import load
 from kelso.lib.lifecycle.run import start, stop
 from kelso.lib.lifecycle.updown import DEFAULT_WAIT, ensure_ready
+from kelso.lib.observations import NEWER_IMAGES
 from kelso.lib.spec import AppSpec
 
 
@@ -130,6 +131,9 @@ def update(
         previous=previous or "",
         backup=name or "",
       )
+      store = ctx.app_store(app)
+      if store.get_meta(NEWER_IMAGES):
+        store.set_meta(NEWER_IMAGES, None)
       if should_start:
         start(app, ctx)
     if should_start:

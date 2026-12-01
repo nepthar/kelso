@@ -245,6 +245,31 @@ def test_dev_markdown_bundle_extracts_into_the_run_dir(kelso_env):
   assert (run_dir / "app_bundle" / "bin" / "hello.sh").is_file()
 
 
+def test_dev_start_again_keeps_the_folders_docker_binds(kelso_env):
+  """Docker Desktop binds a recreated folder's deleted one; keep them all."""
+  bundle = _write_md_bundle(kelso_env, "md-demo")
+  bundle.write_text(
+    bundle.read_text().replace(
+      'version = "1"\n', 'version = "1"\nnetwork_mode = "restrict"\n'
+    )
+  )
+  assert kelso_env.run("dev", "start", str(bundle)).returncode == 0
+  run_dir = _dev_dir(kelso_env, "md-demo") / "run"
+  kept = [
+    run_dir,
+    run_dir / "kproxy",
+    run_dir / "app_bundle",
+    run_dir / "app_bundle" / "bin",
+  ]
+  before = [p.stat().st_ino for p in kept]
+
+  bundle.write_text(bundle.read_text().replace('echo "hello"', 'echo "hi"'))
+  again = kelso_env.run("dev", "start", str(bundle))
+  assert again.returncode == 0, again.stderr
+  assert [p.stat().st_ino for p in kept] == before
+  assert (run_dir / "app_bundle" / "bin" / "hello.sh").read_text() == 'echo "hi"\n'
+
+
 def test_dev_logs_and_clear_lifecycle(kelso_env, tmp_path, capfd):
   source = _bundle(kelso_env, "host-volumes")
   local_dir = tmp_path / "keep-me"

@@ -699,6 +699,18 @@ def test_an_app_card_offers_an_update_on_its_version(client, fake):
   assert '<span class="mono">0.6.0</span>' in cards["kelso-ui"]
 
 
+def test_an_app_card_offers_a_newer_image_and_needs_attention(
+  client, fake, monkeypatch
+):
+  (ui,) = [a for a in fakekelsod.APPS if a["app_id"] == "kelso-ui"]
+  newer = {**ui, "newer_images": [f"ghcr.io/example/ui:latest{EVIL}"]}
+  monkeypatch.setitem(fakekelsod.GET, "/apps", {"apps": [newer]})
+  text = client.get("/apps").text
+  update = _tiles(text)["kelso-ui"].split('<span class="tile-label">version</span>')[1]
+  assert 'data-verb="update"' in update and ">0.6.0 → newer image</button>" in update
+  assert "1 need" in text.split('<nav class="side"')[1].split("</nav>")[0]
+
+
 def test_an_app_card_states_its_facts(client, fake):
   cards = _tiles(client.get("/apps").text)
   # Counted from its run units, so a stopped app still says how many it has.

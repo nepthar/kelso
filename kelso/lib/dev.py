@@ -40,11 +40,13 @@ from kelso.lib.docker import (
 )
 from kelso.lib.kelso import KelsoCtx, lock_holder_hint, write_lock_holder
 from kelso.lib.lifecycle.load import (
+  INCOMING,
   apply_config_sets,
   link_host_volumes,
+  rebuild_kproxy_dir,
   rebuild_volume_links,
   set_network,
-  write_kproxy_rules,
+  sync_into,
 )
 from kelso.lib.lifecycle.rootfs import run_as_root
 from kelso.lib.lifecycle.run import blank_env, recovery_lines
@@ -365,13 +367,21 @@ def prepare_dev(
   source, app = bundle.path, bundle.app_id
   app_dir = dev_dir(app, ctx)
   run_dir = app_dir / "run"
-  if run_dir.exists():
-    shutil.rmtree(run_dir)
-  run_dir.mkdir()
+  # Updated in place, never recreated: Docker Desktop binds a recreated
+  # folder's deleted one ("bind source path does not exist").
+  run_dir.mkdir(parents=True, exist_ok=True)
 
   app_root = source if source.is_dir() else None
+  bundle_copy = run_dir / "app_bundle"
   if app_root is None:
-    bundle.extract_to(run_dir / "app_bundle")
+    incoming = run_dir / INCOMING
+    shutil.rmtree(incoming, ignore_errors=True)
+    bundle.extract_to(incoming)
+    bundle_copy.mkdir(exist_ok=True)
+    sync_into(incoming, bundle_copy)
+    shutil.rmtree(incoming)
+  elif bundle_copy.exists():
+    shutil.rmtree(bundle_copy)
 
   issues: list[ConfigIssue] = []
   routes, ports = _allocate_ports(spec, store, ctx)
@@ -404,7 +414,7 @@ def prepare_dev(
 
   rebuild_volume_links(spec, run_data)
   link_host_volumes(spec, run_data)
-  write_kproxy_rules(run_data)
+  rebuild_kproxy_dir(spec, run_data)
   with open(run_dir / "compose.yml", "w") as f:
     yaml.safe_dump(_dev_compose(spec, run_data), f, sort_keys=False)
 
