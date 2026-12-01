@@ -51,6 +51,8 @@ LOADED = "loaded"  # its run dir holds a frozen bundle kelso can start from
 UNLOADED = "unloaded"  # not loaded, but kelso still holds state for it
 AVAILABLE = "available"  # a catalog entry and nothing else
 
+NEWER_IMAGES = "newer_images"
+
 
 def app_state(*, loaded: bool, config_exists: bool, volumes_exist: bool) -> str:
   if loaded:
@@ -83,6 +85,8 @@ class AppObservation:
   loaded_version: str | None = None
   # The version in the bundle it was loaded from; None if that is gone or broken.
   source_version: str | None = None
+  # Images the last check found a newer registry build of; `update` pulls them.
+  newer_images: tuple[str, ...] = ()
 
   @property
   def running_count(self) -> int:
@@ -245,6 +249,7 @@ def collect_observations(
       source_version=(
         _source_version(inventory.origins[app_id]) if store is not None else None
       ),
+      newer_images=tuple(store.get_meta(NEWER_IMAGES) or ()) if store else (),
     )
   return observations
 

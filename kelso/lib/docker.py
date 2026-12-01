@@ -160,6 +160,28 @@ def pull_image(image: str) -> None:
   docker_run_command(["pull", image], json_output=False)
 
 
+def local_digests(image: str) -> set[str]:
+  """The registry digests the local copy of `image` was pulled as, if any."""
+  cmd = ["image", "inspect", "--format", "{{json .RepoDigests}}", image]
+  result = subprocess.run([DOCKER, *cmd], capture_output=True, text=True)
+  if result.returncode != 0:
+    return set()
+  refs = json.loads(result.stdout or "null") or []
+  return {ref.split("@", 1)[1] for ref in refs if "@" in ref}
+
+
+def registry_digest(image: str, timeout: float = 60) -> str:
+  """The digest `image` resolves to in its registry now, without pulling it."""
+  cmd = ["buildx", "imagetools", "inspect", "--format", "{{json .Manifest.Digest}}"]
+  cmd.append(image)
+  result = subprocess.run(
+    [DOCKER, *cmd], capture_output=True, text=True, timeout=timeout
+  )
+  if result.returncode != 0:
+    raise DockerError(cmd, result.returncode, result.stderr)
+  return json.loads(result.stdout)
+
+
 class DockerError(RuntimeError):
   def __init__(self, cmd: list[str], returncode: int, stderr: str = "") -> None:
     self.cmd = cmd

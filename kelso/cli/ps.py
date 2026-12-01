@@ -103,6 +103,8 @@ def _version(observation: AppObservation, spec: AppSpec | None) -> str:
   version = spec.version if spec else EMPTY
   if observation.update_version:
     return f"{version} ({observation.update_version} available)"
+  if observation.newer_images:
+    return f"{version} (newer image)"
   return version
 
 

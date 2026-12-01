@@ -23,6 +23,7 @@ from kelso.jobs.update import UpdateJob
 from kelso.jobs.updown import DownJob, UpJob
 from kelso.lib.activity import BY_CRON, BY_KELSOD
 from kelso.lib.backup import backup_due
+from kelso.lib.image_check import check_images
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.cron import tick
 
@@ -132,6 +133,7 @@ class JobRunner:
     sched = metric_schedule(self._submit_scheduled)
     sched.every(5).minutes.do(self._start_cron_tick)
     sched.every().minute.do(self._backup_if_due)
+    sched.every().day.do(self._start_image_check)
     # Readers ignore readings over two hours old, so waiting a full interval
     # after a restart leaves sizes blank for up to an hour.
     sched.run_all()
@@ -160,6 +162,18 @@ class JobRunner:
       tick(self._ctx_factory(), by="cron tick (kelsod)", started_by=BY_CRON)
     except Exception as e:  # noqa: BLE001 - a failed tick must not kill the thread
       logger.exception("cron tick failed: %s", e)
+
+  def _start_image_check(self) -> None:
+    # Off the job queue: a registry that hangs must not hold up the boot `up`.
+    threading.Thread(
+      target=self._image_check, name="kelso-image-check", daemon=True
+    ).start()
+
+  def _image_check(self) -> None:
+    try:
+      check_images(self._ctx_factory())
+    except Exception:  # noqa: BLE001 - a failed check must not kill the thread
+      logger.exception("image check failed")
 
   def _submit_scheduled(self, verb: str) -> None:
     if self._busy_with(verb):
