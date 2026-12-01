@@ -113,6 +113,7 @@ class KelsoCtx:
       auto_compact_size_bytes=METRICS_LOG_MAX_BYTES,
       auto_compact_history=METRICS_LOG_HISTORY,
     )
+    self._current_metrics: list[tuple[str, LogTab.Entry]] | None = None
 
   def _app_filelock(self, app: AppID | str) -> FileLock:
     key = str(app)
@@ -274,19 +275,24 @@ class KelsoCtx:
     key = "gauge/" + name
     self.metrics_log.write(key, str(reading))
 
+  def metrics(self) -> list[tuple[str, LogTab.Entry]]:
+    """Every gauge reading, read from the metrics log once per context."""
+    if self._current_metrics is None:
+      self._current_metrics = self.metrics_log.history("gauge/")
+    return self._current_metrics
+
   def read_gauges(self, prefix: str) -> dict[str, LogTab.Entry]:
     prefix = "gauge/" + prefix
     abs_cutoff = int(datetime.now(UTC).timestamp()) - LIVE_METRIC_CUTOFF_AGE_SECONDS
-    all_found = self.metrics_log.scan(prefix)
+    latest = {k: e for k, e in self.metrics() if k.startswith(prefix)}
     return {
-      key: entry for key, entry in all_found.items() if entry.unix_seconds >= abs_cutoff
+      key: entry for key, entry in latest.items() if entry.unix_seconds >= abs_cutoff
     }
 
   def history_gauges(self, prefix: str, since: int) -> dict[str, list[LogTab.Entry]]:
     prefix = "gauge/" + prefix
-    all_found = self.metrics_log.history(prefix)
     by_key: dict[str, list[LogTab.Entry]] = defaultdict(list)
-    for key, entry in all_found:
-      if entry.unix_seconds >= since:
+    for key, entry in self.metrics():
+      if key.startswith(prefix) and entry.unix_seconds >= since:
         by_key[key].append(entry)
     return dict(by_key)

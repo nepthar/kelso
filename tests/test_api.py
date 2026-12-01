@@ -207,6 +207,11 @@ def test_apps_lists_only_loaded(kelso_env, client):
   assert app["containers"] == {"running": 0, "total": 0}
   # admin_user has no default and was never set, so the app cannot start yet.
   assert app["configured"] == "missing"
+  # What its card shows, so a list needs no request per app.
+  assert app["description"] == "Config and volumes fixture"
+  assert app["run_units"] == {"running": 0, "total": 1}
+  assert [issue["problem"] for issue in app["issues"]]
+  assert "volumes" not in app
 
 
 def test_apps_reflects_running_containers(kelso_env, client):
@@ -215,7 +220,9 @@ def test_apps_reflects_running_containers(kelso_env, client):
   app = client.get("/apps").json()["apps"][0]
   assert app["status"] == "ok"
   assert app["containers"] == {"running": 1, "total": 1}
+  assert app["run_units"] == {"running": 1, "total": 1}
   assert app["configured"] == "ready"
+  assert app["issues"] == []
   assert app["last_action"] == "started"
 
 
