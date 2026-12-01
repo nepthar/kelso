@@ -93,7 +93,9 @@ root, so restic runs in its own container and restore puts volumes back with
 what kelso asks of restic, but the fake restic copies plain files as an
 ordinary user, so the part that actually needs root is untested.
 `test_restic.py`'s `docker`-marked round trip runs real restic, without root-
-owned files. Check: a backup of an app with genuinely root-owned files in a
+owned files. On macOS it is also the test that Docker Desktop's file sharing
+still reads with `restic-seccomp.json` in place: without it, every backed-up
+file fails with `input/output error`. Check: a backup of an app with genuinely root-owned files in a
 data volume, ownership and modes preserved on the way back, symlinks *inside* a
 volume not dereferenced, and a restore that brings the data back intact. Also
 that a restore interrupted part-way leaves `var/temp/restore/<app>` for

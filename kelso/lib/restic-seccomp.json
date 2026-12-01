@@ -1,0 +1,14 @@
+{
+  "defaultAction": "SCMP_ACT_ALLOW",
+  "syscalls": [
+    {
+      "names": ["fcntl"],
+      "action": "SCMP_ACT_ERRNO",
+      "errnoRet": 1,
+      "args": [
+        { "index": 1, "value": 4, "op": "SCMP_CMP_EQ" },
+        { "index": 2, "value": 262144, "valueTwo": 262144, "op": "SCMP_CMP_MASKED_EQ" }
+      ]
+    }
+  ]
+}
