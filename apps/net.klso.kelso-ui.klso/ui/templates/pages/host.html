@@ -1,0 +1,32 @@
+{% extends "frame.html" %}
+{% from "macros.html" import card %}
+
+{% block headnote %}Connected to kelso <span class="mono">{{ version }}</span> on <span class="mono">{{ hostname }}</span> over <span class="mono">{{ where }}</span>{% endblock %}
+
+{% block actions %}
+{#- Longer spans wait on rolled-up metrics; only the last hour is kept at full detail. -#}
+<select class="timeframe" aria-label="Time frame">
+  <option selected>1 hour</option>
+  <option disabled>1 day</option>
+  <option disabled>1 week</option>
+</select>
+{% endblock %}
+
+{% block content %}
+{% for r in resources %}
+{% call card(r.name, note=r.total, cls='resource') %}
+<div class="card-body">
+  <div class="resource-now"{% if r.title %} title="{{ r.title }}"{% endif %}>
+    <svg class="resource-bar" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect width="{{ r.current or 0 }}" height="4"/></svg>
+    <span class="mono">{{ r.current ~ '%' if r.current is not none }}</span>
+    {%- if r.mount %}<span class="mono muted">{{ r.mount }}</span>{% endif %}
+  </div>
+  <div class="history"><div class="history-plot">
+    {%- if r.line %}<svg viewBox="{{ graph_box }}" preserveAspectRatio="none" aria-hidden="true"><polyline points="{{ r.line }}"/></svg>
+    {%- else %}<span class="history-none">no samples yet</span>{% endif -%}
+  </div></div>
+  {% if r.notes %}<p class="resource-notes">Holds {{ r.notes }}</p>{% endif %}
+</div>
+{% endcall %}
+{% endfor %}
+{% endblock %}

@@ -1,281 +1,339 @@
 /* ---------------------------------------------------------------------------
-   How pages are laid out. colors come from the theme's tokens; nothing in
-   this file is a color literal. skin.css draws the controls and the desktop;
-   a property set there is not set here.
+   How pages are laid out: the frame, and where each component's parts sit.
+   Nothing in this file is a color; skin.css draws everything over the theme's
+   tokens, and a property set there is not set here too.
    --------------------------------------------------------------------------- */
 :root {
-  --bad: var(--rosewood);
-  --warn: var(--gold);
-
-  /* The terminal draws in the well, with the one accent as its cursor. Its
-     sixteen colors are the theme's. */
-  --term-bg: var(--void);
-  --term-fg: var(--void-fg);
-  --term-cursor: var(--coral);
-  --term-selection: color-mix(in srgb, var(--coral) 30%, transparent);
+  /* The terminal draws in the well. Its sixteen colors are the theme's. */
+  --term-bg: var(--well);
+  --term-fg: var(--well-fg);
+  --term-cursor: var(--well-fg);
+  --term-selection: color-mix(in srgb, var(--well-fg) 30%, var(--well));
 
   --sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
 }
-html { height: 100%; background: var(--bg); }
 * { box-sizing: border-box; }
-body {
-  margin: 0; display: flex; height: 100%; overflow: hidden;
-  background: var(--bg); color: var(--fg);
-  font: 450 13px/1.45 var(--sans);
-}
-.app {
-  position: relative; flex: 1; display: flex; flex-direction: column;
-  min-width: 0; min-height: 0;
-}
+html, body { margin: 0; }
+[hidden] { display: none !important; }
 
-/* --- page head ---------------------------------------------------------- */
-main { flex: 1; padding: 10px 14px 24px; min-width: 0; overflow: auto; }
-.head { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
-/* In a window the title bar names the page and the desktop is around it; a
-   head with nothing else goes. */
-html:not(.standalone) main > .head h1,
-html:not(.standalone) main > .head .to-desktop,
-html:not(.standalone) main > .head:not(:has(> :not(h1, .to-desktop))) { display: none; }
-h1 { margin: 0; font-size: 15px; font-weight: 600; }
-.head .head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-h3 { margin: 20px 0 8px; font-size: 13px; font-weight: 600; }
-.lede { margin: 0 0 8px; max-width: 68ch; }
-/* A repo's provenance line: long enough to want the full width. */
-.lede.repo-meta { max-width: none; color: var(--muted); }
-.warnish { color: var(--warn); }
+/* --- the frame: sidebar, header bar, content ------------------------------ */
+.frame { display: flex; height: 100vh; height: 100dvh; }
+.side {
+  position: relative; flex: none; width: 210px; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 14px; padding: 44px 6px 8px;
+}
+.stripes { position: absolute; top: 0; left: 0; width: 72px; height: 72px; pointer-events: none; }
+.side-brand { position: relative; display: flex; align-items: center; gap: 9px; padding: 0 6px; }
+.side-brand .mdi { flex: none; width: 26px; height: 26px; }
+.side-name { display: flex; flex-direction: column; min-width: 0; }
+.side-host { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-version { display: flex; align-items: center; gap: 5px; }
+.side-section { display: flex; flex-direction: column; }
+.side-label { padding: 0 6px 3px; }
+.side-row { display: flex; align-items: center; gap: 9px; height: 25px; padding: 0 6px; }
+.side-row .line-icon { flex: none; width: 15px; height: 15px; }
+.side-row > span:first-of-type { flex: 1; min-width: 0; }
+.badge {
+  display: flex; align-items: center; justify-content: center;
+  min-width: 16px; height: 16px; padding: 0 4px;
+}
+.side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 3px; padding: 7px 6px 2px; }
+.side-counts { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 8px; }
+.side-meter { display: flex; align-items: center; gap: 8px; }
+.side-meter > span { flex: none; width: 30px; }
+.side-meter > span:last-child { text-align: right; }
+.side-bar { flex: 1; min-width: 0; height: 4px; display: block; }
+.side-buttons { display: flex; gap: 6px; padding-top: 5px; }
+.side-buttons form { flex: 1 1 0; display: flex; }
+.side-buttons button { flex: 1; }
+
+.page { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.bar {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px;
+  min-height: 37px; padding: 6px 14px;
+}
+h1 { margin: 0; line-height: 24px; }
+.back { display: flex; align-items: center; justify-content: center; width: 26px; height: 24px; margin-left: -5px; }
+.back .line-icon { width: 17px; height: 17px; }
+/* An app's own icon, shown as it is. */
+.app-icon { flex: none; width: 24px; height: 24px; object-fit: contain; }
+td.name:has(> .app-icon) { position: relative; padding-left: 44px; }
+td > .app-icon { position: absolute; left: 12px; top: 50%; margin-top: -12px; }
+.headnote { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.bar-actions { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.toolbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 14px; }
+.toolbar-sep { width: 1px; height: 18px; margin: 0 4px; }
+.subnav { flex: none; display: flex; flex-wrap: wrap; align-items: flex-end; padding: 0 14px; }
+main {
+  flex: 1; min-height: 0; overflow: auto;
+  display: flex; flex-direction: column; gap: 10px; padding: 10px 14px 20px;
+}
+main > * { flex: none; margin-top: 0; margin-bottom: 0; }
+
+/* A page with no frame (solo.html), and the one card sign-in puts on it. */
+main.solo { min-height: 100vh; padding: 0; gap: 0; }
+main.solo:has(> .terminal) { height: 100vh; height: 100dvh; }
+.box { position: relative; display: flex; flex-direction: column; gap: 10px; width: 22rem; max-width: 100%; padding: 44px 14px 14px; }
+.box .side-brand { padding: 0; }
+.box form { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.box input[type=password] { width: 100%; }
+.box p { margin: 8px 0 0; }
+
+/* --- cards ---------------------------------------------------------------- */
+.card { min-width: 0; }
+.card-head { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0 12px; padding: 0 12px; }
+.card-head h2 { margin: 0; padding: 3px 0; line-height: 17px; }
+.card-note { padding: 3px 0; line-height: 17px; min-width: 0; }
+.card-body { padding: 7px 12px; }
+.card-body > :first-child { margin-top: 0; }
+.card-body > :last-child { margin-bottom: 0; }
+/* Tabs in the title strip: the selected one covers the strip's bottom line. */
+menu[role=tablist] { display: flex; flex-wrap: wrap; margin: 0; padding: 0; list-style: none; }
+.card-head menu[role=tablist] { margin-bottom: -1px; }
+.card-head [role=tab] > a { display: block; padding: 3px 10px 4px; line-height: 17px; }
+[role=tabpanel] h3 { margin: 0; padding: 3px 12px; line-height: 17px; }
+/* Underline tabs, for a page's filters: links, or a tablist. */
+.linetabs { display: flex; flex-wrap: wrap; align-items: flex-end; margin: 0; padding: 0; list-style: none; }
+.linetabs > a, .linetabs > li > a { display: block; padding: 4px 11px 3px; }
+/* The app page's first row: what the app is, beside its access card. */
+.app-top { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 10px; }
+.narrow { max-width: 34rem; }
+
+/* --- tables --------------------------------------------------------------- */
 .scroll { overflow-x: auto; }
-
-/* --- tables -------------------------------------------------------------- */
 table { width: 100%; border-collapse: collapse; }
-th, td { padding: 4px 8px; }
-th { text-align: left; white-space: nowrap; }
-td { border-bottom: 1px solid var(--hair); white-space: nowrap; vertical-align: middle; }
-tr:last-child td { border-bottom: none; }
-td.name { font-weight: 600; }
-th.act, td.act { width: 1%; text-align: right; padding: 2px 2px 2px 0; }
-td.act button.icon { padding: 2px 4px; }
-td.act button + button { margin-left: 8px; }
-/* A version's update offer: just the glyph, sitting in the line of text. */
-.update button.icon { display: inline-block; vertical-align: -2px; }
-.update button.icon svg { width: 14px; height: 14px; }
-.sub { display: block; color: var(--muted); }
-.req { margin-left: 3px; font-weight: 600; }
+th, td { padding: 3px 8px; text-align: left; vertical-align: middle; white-space: nowrap; }
+th { position: relative; }
+:is(th, td):first-child { padding-left: 12px; }
+:is(th, td):last-child { padding-right: 12px; }
+th.act, td.act { width: 1%; text-align: right; }
+td.act form { display: inline-flex; }
+td.act :is(button, form) + :is(button, form) { margin-left: 4px; }
+td :is(button, a.btn):not(.link) { height: 22px; }
+.update button.icon { display: inline-flex; vertical-align: -5px; }
+.sub { display: block; }
+.sub.warnish { display: inline-block; padding: 0 4px; }
+.req { margin-left: 6px; padding: 0 4px; }
 /* Paths are long and matter; let them wrap rather than push the row's
    controls off the edge. */
 td.path { white-space: normal; word-break: break-all; min-width: 16ch; }
 td.wrap { white-space: normal; min-width: 20ch; }
-td.path a { color: inherit; }
-/* Secondary columns are data, mono so that versions, sizes, ids and paths
-   line up down the column. `.wrap` is prose and stays in the text face. */
-td.muted { color: var(--dim); }
-td.muted:not(.wrap), td.path { font-family: var(--mono); font-size: 12px; }
-td.muted.wrap { color: var(--muted); }
+table.kv td.key { width: 1%; padding-right: 28px; }
+table.kv td.field { width: 1%; }
+td.grow { width: 50%; min-width: 120px; }
+/* A "now" line across a timeline table, between what is to come and what ran. */
+tr.now-cursor td { position: relative; height: 18px; padding-top: 0; padding-bottom: 0; }
+tr.now-cursor td::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; }
+tr.now-cursor span { position: relative; padding: 0 8px 0 0; }
+/* columns.js: drag a header's right edge. */
+.col-grip { position: absolute; top: 0; right: -3px; bottom: 0; width: 6px; z-index: 1; cursor: col-resize; touch-action: none; }
+th:last-child > .col-grip { right: 0; width: 4px; }
+table.sized { table-layout: fixed; }
+table.sized :is(td, th) { overflow: hidden; text-overflow: ellipsis; }
 
-/* --- status -------------------------------------------------------------- */
-.pill { display: inline-flex; align-items: center; gap: 8px; color: var(--dim); }
-.dot { width: 8px; height: 8px; background: var(--off); flex: none; }
-.dot.running { background: var(--ok); }
-.dot.exited { background: var(--warn); }
-.dot.bad { background: var(--bad); }
-/* A name labelling what it sits beside, never colored. */
-.tag {
-  display: inline-block; padding: 0 6px; border: 1px solid var(--line);
-  color: var(--dim); line-height: 18px; vertical-align: 1px;
-  font-family: var(--mono); font-size: 12px;
+/* --- status, tags --------------------------------------------------------- */
+.status { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.mark { display: inline-block; flex: none; width: 7px; height: 7px; }
+.tag { display: inline-block; padding: 0 5px; line-height: 16px; vertical-align: 1px; }
+
+/* --- controls and forms --------------------------------------------------- */
+button, a.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 24px; padding: 0 10px; white-space: nowrap;
 }
-.muted { color: var(--muted); }
-.mono { font-family: var(--mono); font-size: 12px; }
-
-/* --- forms --------------------------------------------------------------- */
-/* Out of the layout until something changes, so a form ends at its last field. */
-.cfg-form .cfg-actions { display: none; justify-content: flex-end; gap: 6px; padding: 8px 0 0; }
-.cfg-form.is-dirty .cfg-actions { display: flex; }
-.cfg-form td.field input, .cfg-form td.field select { width: 16em; max-width: 100%; }
+button .mdi { flex: none; width: 12px; height: 12px; }
+button.icon { width: 22px; height: 22px; padding: 0; }
+button.icon .mdi { width: 16px; height: 16px; }
+button.link { display: inline; height: auto; padding: 0; }
+:where(input:not([type=checkbox], [type=radio], [type=hidden]), select, textarea) { height: 24px; padding: 0 10px; }
+select { padding-right: 4px; }
+input[type=radio], input[type=checkbox] { margin: 0 4px 0 0; }
+label { display: inline-flex; align-items: center; gap: 4px; }
+.field-row { display: flex; align-items: center; gap: 6px; }
+.field-row-stacked { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; }
+:is(.field-row, .field-row-stacked) + :is(.field-row, .field-row-stacked) { margin-top: 6px; }
+.field-row-stacked :is(input:not([type=radio], [type=checkbox]), select) { width: 100%; }
+.field-row-stacked > label { align-self: flex-start; }
+.form-buttons { display: flex; gap: 6px; margin-top: 10px; }
+/* A config form's Save and Cancel are out of the layout until something
+   changes, so a form ends at its last field. */
+.cfg-form .cfg-actions { display: none; gap: 6px; margin: 0; padding: 7px 12px; }
+.cfg-form.is-dirty .cfg-actions, .cfg-form .cfg-actions.form-buttons { display: flex; }
+.cfg-form td.field :is(input, select) { width: 16em; max-width: 100%; }
+td.field input[type=checkbox] { width: auto; vertical-align: middle; margin: 0; }
 /* The routes tab: a dropdown of provider checkboxes, and a primary URL select. */
 .multi-pick { position: relative; width: 12em; max-width: 100%; }
+.multi-pick summary {
+  position: relative; display: flex; align-items: center; height: 24px; padding: 0 22px 0 10px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; list-style: none;
+}
+.multi-pick summary::-webkit-details-marker { display: none; }
+.multi-pick summary::after { content: ""; position: absolute; right: 8px; top: 50%; margin-top: -2px; }
 /* Fixed, placed by js/routepick.js: the table's scroll box would clip it. */
-.multi-pick-menu { position: fixed; z-index: 2; }
+.multi-pick-menu { position: fixed; z-index: 2; padding: 4px; }
 .multi-pick-menu label { display: flex; gap: 6px; padding: 3px 6px; }
 .cfg-form td.field .multi-pick-menu input { width: auto; }
 .routes-pick td.field select { width: 22em; }
-.head-actions .actions { gap: 8px; }
-/* The Network group: clicks held until Save are marked on their row. */
-.net-stamp { margin: 0 0 6px; }
-.net-actions:not([hidden]) { display: flex; justify-content: flex-end; gap: 6px; padding: 8px 0 0; }
-tr.net-held td { background: var(--hair); }
-fieldset.group:has(.net) .lede { max-width: none; }
-.net td.act button.icon { min-height: 0; padding: 1px; }
-.net td.act button.icon svg { width: 14px; height: 14px; }
+/* The Network card: clicks held until Save are marked on their row. */
+.net-stamp { margin: 0; }
+.net-actions { margin: 0; }
 .net td.act button + button { margin-left: 2px; }
 
-/* --- rows and wells ------------------------------------------------------ */
+/* --- text ----------------------------------------------------------------- */
 .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .row .grow { flex: 1; min-width: 200px; }
 .row.between { justify-content: space-between; width: 100%; }
-.apphead { margin-bottom: 10px; }
-.apphead .lede { margin: 8px 0 2px; }
-/* The app page's first row: what the app is, beside its manifest. */
-.app-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
-.reachable { margin-top: 10px; }
-.reachable .key { font-weight: 600; }
-/* A page's lede with one control pushed to the right edge. */
-.lede-line { gap: 8px; margin-bottom: 12px; }
-.lede-line .lede { margin: 0; }
-.lede-line > :not(.lede) { margin-left: auto; }
-table.kv td.key { white-space: nowrap; width: 1%; padding-right: 28px; }
-table.kv td.field { width: 1%; white-space: nowrap; }
-pre {
-  margin: 10px 0 0; padding: 12px 14px; overflow-x: auto; white-space: pre-wrap;
-  background: var(--void); color: var(--void-fg); font: 12px var(--mono);
-}
-code { padding: 0 3px; font-family: var(--mono); font-size: 12px; }
-.empty { padding: 20px 0; color: var(--muted); text-align: center; }
-.empty.short { padding: 4px 0; }
+.lede { margin: 0 0 6px; max-width: 80ch; }
+h3 { margin: 12px 0 6px; }
+ul.plain { margin: 0; padding-left: 18px; }
+.empty { margin: 0; padding: 14px 12px; }
+.empty.short { padding: 7px 12px; }
+.apphead .lede { margin: 6px 0 2px; }
+.byline { margin: 0; }
+.reachable { margin-top: 8px; }
+pre { margin: 0; padding: 10px 12px; overflow-x: auto; white-space: pre-wrap; }
+code { padding: 0 3px; }
+pre code { padding: 0; }
+pre.manifest { padding: 7px 12px; overflow: auto; white-space: pre; }
+.card > pre.manifest { max-height: 70vh; }
 
-/* --- notices ------------------------------------------------------------- */
-/* An app's access card: level marker, category, summary and details. */
+/* --- notices and the access card ------------------------------------------ */
+.notice { padding: 5px 12px; }
+.notice ul { margin: 4px 0 0; padding-left: 18px; }
+.notice p { margin: 4px 0 0; }
 ul.access-card { margin: 0; padding: 0; list-style: none; }
 ul.access-card > li.access-item {
-  display: grid; grid-template-columns: 8px 6.5rem minmax(0, 1fr);
+  display: grid; grid-template-columns: 7px 6.5rem minmax(0, 1fr);
   gap: 0 8px; align-items: baseline; margin: 0 0 6px;
 }
 ul.access-card > li.access-item:last-child { margin-bottom: 0; }
-ul.access-card > li.access-item::before {
-  content: ""; width: 8px; height: 8px; align-self: start; margin-top: 5px;
-  background: var(--ok);
-}
-ul.access-card > li.access-item.caution::before { background: var(--warn); }
-ul.access-card > li.access-item.danger::before { background: var(--bad); }
-.access-cat { font-weight: 600; color: var(--muted); white-space: nowrap; }
-ul.access-card > li.access-item.danger .access-cat { color: var(--bad); }
-ul.access-card > li.access-item.danger .access-sum { font-weight: 600; }
+ul.access-card > li.access-item::before { content: ""; width: 7px; height: 7px; align-self: start; margin-top: 6px; }
+.access-cat { white-space: nowrap; }
 .access-body { min-width: 0; overflow-wrap: anywhere; }
 ul.access-details { margin: 2px 0 0; padding: 0; list-style: none; }
-ul.access-details li { font-size: 12px; }
-.app-card-access { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
-.notice, .error { padding: 6px 8px; margin-bottom: 10px; }
-.notice.contested ul { margin: 6px 0 0; padding-left: 18px; }
-.notice.contested li { margin-bottom: 3px; color: var(--dim); }
-.error h2 { margin: 0 0 8px; font-size: 13px; color: var(--bad); }
-.error p { margin: 0 0 4px; }
-.error ul { margin: 6px 0 0; padding-left: 18px; }
-.error li { margin-bottom: 4px; }
 
-/* --- overlays ------------------------------------------------------------ */
-.catalog-row { cursor: pointer; }
-.shade {
-  position: fixed; inset: 0; z-index: 20;
-  /* A contested id opens one card per repo, side by side. */
-  display: flex; align-items: center; justify-content: center; gap: 20px;
-  padding: 32px;
-}
-.job-modal { width: min(30rem, 100%); max-height: 100%; display: flex; flex-direction: column; }
-.job-modal p { margin: 0; }
-.job-bar { width: 100%; justify-content: flex-end; gap: 6px; }
+/* --- dialogs -------------------------------------------------------------- */
+dialog.modal { width: min(34rem, calc(100vw - 28px)); max-height: calc(100vh - 28px); padding: 0; }
+dialog.modal[open] { display: flex; flex-direction: column; }
+dialog.job-modal { width: min(52rem, calc(100vw - 28px)); }
+.modal .card-head { flex: none; }
+.modal-body { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: auto; padding: 10px 12px; }
+.modal-body p { margin: 0; }
+.modal-foot { flex: none; display: flex; gap: 6px; padding: 7px 12px; }
+progress { flex: none; width: 100%; height: 4px; }
 .job-fields { width: 100%; gap: 10px; }
-.job-out {
-  margin: 0; min-height: 9rem; max-height: 40vh; overflow: auto; padding: 12px;
-  border-left: 2px solid var(--line); transition: border-color 400ms ease;
-}
-.job-out.ok { border-left-color: var(--ok); }
-.job-out.bad { border-left-color: var(--bad); }
-.field-row + .lede { margin-top: 12px; }
-/* A job's own window: the output takes whatever height the window has. */
-.job-page { flex: 1; min-width: 0; height: 100vh; display: flex; flex-direction: column; }
-.job-page .job-body { flex: 1; }
-.job-page .job-out { flex: 1; max-height: none; min-height: 0; }
-.job-page p { margin: 0; }
-/* In a window the title bar names the job. */
-html:not(.standalone) .job-page h1 { display: none; }
-/* A page of nothing but logs, so it takes the height a job's output cannot. */
-.logs-out { max-height: none; height: calc(100vh - 92px); white-space: pre; }
-/* The terminal takes the height the bar above it leaves. Padding sits on xterm's
-   own element, which the fit addon subtracts; on this box it would push the last
-   row out. */
-main:has(.terminal) { display: flex; flex-direction: column; padding-bottom: 10px; }
-.terminal-bar { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 8px; }
-.terminal-bar .lede { margin: 0; }
-.terminal-state { margin-left: auto; flex-wrap: nowrap; }
-.terminal {
-  flex: 1; min-height: 120px; overflow: hidden;
-  background: var(--term-bg); font: 12px var(--mono);
-}
-.terminal .xterm { height: 100%; padding: 8px 12px; }
-/* xterm.css paints this #000 (as `.xterm .xterm-viewport`, and loads later); the
-   theme only reaches the element inside it. */
-.terminal .xterm .xterm-viewport { background: var(--term-bg); }
-.unit-commands { flex: 1; min-width: 0; max-height: 40vh; overflow: auto; }
-.unit-commands summary { cursor: pointer; }
-.unit-commands p { margin: 10px 0 0; }
-/* One click selects the whole command, ready to copy. */
-.unit-commands pre { margin-top: 4px; user-select: all; }
-
-.job-choices { display: flex; flex-direction: column; gap: 8px; }
-.job-choice { display: flex; gap: 10px; align-items: flex-start; padding: 4px 6px; cursor: pointer; }
+.job-out { margin: 6px 0 0; max-height: 50vh; overflow: auto; }
+.job-state { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 6px 10px; }
+.job-state .status { font-size: 13px; }
+.job-time { margin-left: auto; }
+.job-fold > summary { display: inline-flex; align-items: center; gap: 6px; list-style: none; padding: 2px 0; }
+.job-fold > summary::-webkit-details-marker { display: none; }
+.job-fold > summary::before { content: ""; }
+.job-choices { display: flex; flex-direction: column; gap: 6px; }
+.job-choice { display: flex; gap: 10px; align-items: flex-start; padding: 5px 8px; }
 .job-choice .sub { margin-top: 2px; }
 
-/* --- app card ------------------------------------------------------------- */
-.app-card {
-  display: flex; flex-direction: row; align-items: stretch;
-  background: var(--bg); width: min(88rem, 100%);
-  max-height: min(92vh, 100%); overflow: hidden;
-  padding: 16px; gap: 16px;
-}
-.app-card-head {
-  flex: 0 0 21rem; width: 21rem;
-  display: flex; flex-direction: column;
-  border-right: 1px solid var(--line); padding-right: 16px;
-  overflow: auto;
-}
-.app-card h2 { margin: 0 0 2px; font-size: 16px; font-weight: 600; }
-.app-card .lede { margin: 8px 0 12px; }
-.app-card-intro > :last-child { margin-bottom: 0; }
-/* margin-top:auto rather than a fixed footer: the head scrolls, and buttons
-   that scrolled away with it would be unreachable on a long description. */
-.app-card-head > .actions {
-  margin-top: auto; padding-top: 14px; border-top: 1px solid var(--line);
-}
-.app-card .stale {
-  margin: 10px 0 0; padding: 8px 12px;
-  color: var(--dim); background: var(--panel); border-left: 2px solid var(--warn);
-}
-.app-card-manifest {
-  flex: 1 1 auto; min-width: 0; min-height: 16rem; overflow: auto;
-  margin: 0; font: 12px/1.5 var(--mono); white-space: pre;
-}
-/* The manifest dialog. Its window is sized to fit this page, so a cap in vh
-   would shrink with the window it sizes. */
-.app-manifest { max-height: 30rem; }
-main:has(.app-manifest) { padding-bottom: 10px; }
-.app-card-manifest code { padding: 0; background: none; font: inherit; color: inherit; }
-.hljs-comment { color: var(--muted); font-style: italic; }
-.hljs-section { color: var(--coral); font-weight: 600; }
-.hljs-attr { color: var(--fg); }
-.hljs-string { color: var(--gold); }
-.hljs-number, .hljs-literal { color: var(--ok); }
-.hljs-punctuation, .hljs-meta { color: var(--muted); }
+/* --- wells: logs and terminals -------------------------------------------- */
+/* A page of nothing but a log or a terminal: it fills everything under the
+   header, edge to edge. Padding sits on xterm's own element, which the fit
+   addon subtracts; on the terminal's box it would push the last row out. */
+main:has(> .logs-out), main:has(> .terminal) { padding: 0; gap: 0; overflow: hidden; }
+.logs-out { flex: 1 1 0; min-height: 0; max-height: none; white-space: pre; }
+.terminal { flex: 1 1 0; min-height: 120px; overflow: hidden; }
+.terminal .xterm { height: 100%; padding: 8px 12px; }
 
-/* A "now" line across a timeline table, between what is to come and what ran. */
-tr.now-cursor td { padding: 0; border: 0; height: 18px; position: relative; }
-tr.now-cursor td::before {
-  content: ""; position: absolute; left: 0; right: 0; top: 50%;
-  border-top: 1px solid var(--coral);
-}
-tr.now-cursor span {
-  position: relative; background: var(--bg); color: var(--coral); padding: 0 8px 0 0;
-}
+/* --- Repos: a card per repo, a row per bundle ----------------------------- */
+.card-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+.repo-where { overflow-wrap: anywhere; }
+.bundle-warn { display: block; width: fit-content; margin: 2px 0 0; padding: 0 6px; }
+pre.bundle-error { margin: 2px 0 0; padding: 4px 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bundle-id { margin: 4px 0 0; }
+.bundle-id + pre.bundle-error { margin-top: 6px; }
 
-/* --- charts --------------------------------------------------------------- */
-td.grow { width: 50%; min-width: 120px; }
-.usage { display: block; width: 100%; height: 14px; }
+/* --- A section folded until asked for -------------------------------------- */
+.fold > summary { display: flex; align-items: center; gap: 8px; list-style: none; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::before { content: ""; margin-left: 12px; }
+.fold > summary > h3 { flex: none; }
 
-@media (max-width: 52rem) {
+/* --- Host overview and disk usage ------------------------------------------ */
+.resource-now { display: flex; align-items: center; gap: 8px; margin-bottom: 7px; }
+.resource-bar { flex: 0 1 240px; min-width: 0; height: 4px; display: block; }
+.history { padding: 2px; }
+.history-plot { position: relative; height: 121px; }
+.history-plot svg { position: absolute; top: 0; left: 0; width: 100%; height: 120px; }
+.history-none { position: absolute; inset: 0; display: grid; place-items: center; }
+.resource-notes { margin: 6px 0 0; }
+.usage { display: block; width: 100%; height: 12px; }
+.usage-key { display: flex; align-items: center; gap: 6px; margin: 0; }
+.swatch { display: inline-block; width: 10px; height: 10px; margin-left: 8px; }
+.swatch:first-child { margin-left: 0; }
+
+/* --- Loaded apps: a grid of app cards (pages/apps.html) ---------------------- */
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 10px; }
+.tile { display: flex; flex-direction: column; }
+.tile-main { flex-grow: 1; display: flex; flex-direction: column; gap: 4px; padding: 7px 10px 6px; }
+.tile-head { display: flex; align-items: center; gap: 8px; }
+.tile-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.tile-name > a, .tile-id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tile-name > a { line-height: 1.2; }
+.tile-id { line-height: 1.25; }
+.tile-desc { margin: 0; line-height: 1.35; }
+.tile-facts { display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 3px 10px; }
+.tile-facts .mono { padding: 0 3px; }
+.tile-facts button.tile-update { display: inline; height: auto; padding: 0 3px; }
+.tile-foot { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px 0 10px; }
+.tile-address { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.tile-address .line-icon { flex: none; width: 11px; height: 11px; }
+.tile-note { white-space: nowrap; }
+.tile-buttons { margin-left: auto; display: flex; flex: none; }
+.tile-buttons > .icon { width: 26px; height: 24px; padding: 0; }
+.tile-buttons .icon :is(.line-icon, .mdi) { width: 14px; height: 14px; }
+
+/* --- phone width: the sidebar stacks above the page ------------------------ */
+@media (max-width: 720px) {
+  .frame { flex-direction: column; height: auto; min-height: 100vh; }
+  .side { width: auto; overflow: visible; gap: 8px; padding: 8px; }
+  .side-brand { min-height: 40px; padding-left: 52px; }
+  .side-section { flex-direction: row; flex-wrap: wrap; gap: 2px; }
+  .side-label, .side-meter { display: none; }
+  .side-row > span:first-of-type { flex: none; }
+  .side-foot { margin-top: 0; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 6px 0; }
+  .side-buttons { margin-left: auto; padding-top: 0; }
+  main { overflow: visible; }
+  .logs-out, .terminal { flex: none; height: 70vh; }
   .app-top { grid-template-columns: minmax(0, 1fr); }
-  .app-card { flex-direction: column; }
-  .app-card-head {
-    flex: 0 0 auto; width: auto;
-    border-right: 0; padding-right: 0;
-    border-bottom: 1px solid var(--line); padding-bottom: 14px;
-  }
 }
+
+/* --- the single app page, shells and logs ---------------------------------- */
+/* A button that drops a list (macros.menu): a native <details>. */
+.menu { position: relative; display: inline-block; }
+.menu > summary {
+  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px;
+  white-space: nowrap; list-style: none;
+}
+.menu > summary::-webkit-details-marker { display: none; }
+.menu-list {
+  position: absolute; z-index: 5; top: calc(100% + 2px); left: 0; min-width: 100%;
+  display: flex; flex-direction: column; padding: 3px 0;
+}
+.menu-list > a { display: block; padding: 3px 10px; white-space: nowrap; }
+.bar-actions .menu-list { left: auto; right: 0; }
+.shell-commands .menu-list { width: min(36rem, calc(100vw - 28px)); max-height: 60vh; overflow: auto; gap: 8px; padding: 7px 12px; }
+/* One click selects the whole command, ready to copy. */
+.shell-commands pre { margin-top: 4px; user-select: all; }
+button .line-icon { flex: none; width: 12px; height: 12px; }
+a.out .line-icon { width: 11px; height: 11px; margin-left: 3px; vertical-align: -1px; }
+.card-head > .tag { align-self: center; }
+.fold-card > summary { list-style: none; }
+.fold-card > summary::-webkit-details-marker { display: none; }
+.fold-card > summary::before { content: ""; align-self: center; margin-right: -4px; }
+.fold-card > summary > .card-note { align-self: center; }
+.fold-card:not([open]) > summary menu[role=tablist] { display: none; }
+.card-foot { margin: 0; padding: 3px 12px; }
+table.addresses td.key { width: 1%; }
+td.links > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+td.links .via { flex: none; width: 76px; }
+.shell-away { padding: 10px 14px; }
+.shell-away .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }

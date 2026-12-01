@@ -9,8 +9,7 @@ from pages import (
   backups,
   catalog,
   cron,
-  dashboard,
-  desktop,
+  host,
   jobs,
   routes,
   session,
@@ -28,9 +27,8 @@ app.add_exception_handler(ApiError, api_error)
 
 for feature in (
   session,
-  desktop,
-  dashboard,
   apps,
+  host,
   shell,
   catalog,
   volumes,

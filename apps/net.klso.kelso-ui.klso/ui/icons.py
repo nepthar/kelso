@@ -147,6 +147,38 @@ STROKED = {
 }
 
 
+# The sidebar's icons and the header's back arrow: 1.7px lines, one color.
+LINE = {
+  "apps": "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z",
+  "repos": "M21 8l-9-5-9 5v8l9 5 9-5z M3 8l9 5 9-5 M12 13v8",
+  "routes": (
+    "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M3 12h18 "
+    "M12 3c3 3 3 15 0 18 M12 3c-3 3-3 15 0 18"
+  ),
+  "volumes": (
+    "M4 6c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3z "
+    "M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6 M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"
+  ),
+  "backups": "M3 4h18v4H3z M5 8v12h14V8 M10 12h4",
+  "cron": "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M12 7v5l3 2",
+  "overview": "M3 4h18v7H3z M3 13h18v7H3z M7 7.5h.01 M7 16.5h.01",
+  "activity": "M3 12h4l3-8 4 16 3-8h4",
+  "logs": "M5 4h14v16H5z M9 8h6 M9 12h6 M9 16h4",
+  "shell": "M5 7l5 5-5 5 M12 18h7",
+  "settings": "M4 7h10 M18 7h2 M4 17h2 M10 17h10 M16 5v4 M8 15v4",
+  "back": "M19 12H5 M11 6l-6 6 6 6",
+  "external": "M14 4h6v6 M20 4l-9 9",
+}
+
+
+def line_icon(name):
+  return Markup(
+    '<svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="{}" '
+    'fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" '
+    'stroke-linejoin="round"/></svg>'
+  ).format(LINE[name])
+
+
 def favicon_svg(name, color):
   return (
     f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path '

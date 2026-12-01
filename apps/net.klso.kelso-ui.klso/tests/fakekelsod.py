@@ -234,6 +234,27 @@ APP_BARE = {
   "issues": [],
 }
 
+# Loaded apps cards: one with an address on the host port alone, one held back
+# by what it needs before it can start.
+APP_IMMICH = {
+  **APPS[3],
+  "description": f"Photos {EVIL}",
+  "units": [{"name": n, "state": "running"} for n in ("server", "ml", "db")]
+  + [{"name": "redis", "state": "exited"}],
+  "routes": [
+    {"name": "main", "host_url": "http://10.0.0.5:2283", "providers": []},
+    {"name": "api", "host_url": None, "providers": []},
+  ],
+  "issues": [],
+}
+APP_JELLYFIN = {
+  **APPS[1],
+  "description": "",
+  "units": [{"name": "main", "state": None}],
+  "routes": [],
+  "issues": [{"problem": "config x is not set"}, {"problem": "config y is not set"}],
+}
+
 APP_CONFIG = {
   "title": "kelso-ui",
   "note": "",
@@ -731,6 +752,8 @@ GET = {
   "/apps/kelso-ui/logs": LOGS,
   "/apps/kelso-ui/net": NET,
   "/apps/mealie": APP_BARE,
+  "/apps/immich": APP_IMMICH,
+  "/apps/jellyfin": APP_JELLYFIN,
   "/apps/mealie/config-request": {"title": "mealie", "fields": [], "missing": []},
   "/catalog": CATALOG,
   "/repos": REPOS,

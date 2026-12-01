@@ -1,7 +1,7 @@
 [app]
 version      = "1.0.3"
 display_name = "Kelso UI"
-description  = "Web interface for kelso: apps and routes are icons, and everything opens in a window"
+description  = "Web interface for kelso: apps, repos, routes, volumes, backups and the host, in a browser"
 
 [config]
 # Docker Desktop on macOS cannot carry the admin socket into a container: run
@@ -23,7 +23,7 @@ instance_id = { secret = true, default = "{hex:4}", desc = "Shown beside the hos
 ui   = { kind = "app", src = "ui", desc = "The application"}
 venv = { kind = "temp", desc = "virtual env, dependencies, etc." }
 tls  = { kind = "data", desc = "self-signed cert for the https listener" }
-settings = { kind = "data", desc = "the desktop's settings" }
+settings = { kind = "data", desc = "what is picked in Settings: the theme" }
 
 [connections]
 admin = { kind = "kelso.admin", desc = "kelsod's admin API, which this app is a face for" }

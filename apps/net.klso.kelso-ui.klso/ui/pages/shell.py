@@ -4,7 +4,7 @@ from urllib.parse import quote, urlencode
 from api import STARTED_BY, ApiError, api, open_socket
 from fastapi import APIRouter, WebSocket
 from frontdoor import TERMINAL_CSP, socket_refusal
-from web import PageDep
+from web import PageDep, brand
 from websockets.exceptions import ConnectionClosed, InvalidHandshake
 
 router = APIRouter()
@@ -20,19 +20,24 @@ def shell_page(page: PageDep, app_id: str, unit: str = ""):
   app = api(f"/apps/{quote(app_id)}")
   running = [u["name"] for u in app.get("units", []) if u.get("state") == "running"]
   if unit not in running:
-    unit = "main" if "main" in running else (running[0] if running else "")
-  title = f"{app.get('display_name') or app_id} shell"
+    unit = running[0] if running else ""
+  title = f"Shell on {app.get('display_name') or app_id}"
   if unit:
-    title += f" in {unit}"
-  commands = [c for c in app.get("commands", []) if c.get("unit") == unit]
-  response = page.render(
-    "pages/app_shell.html",
+    title += f" / {unit}"
+  here = f"/apps/{quote(app_id)}/shell"
+  return _render(
+    page,
     title,
+    back=f"/apps/{quote(app_id)}",
     app_id=app_id,
-    unit=unit,
-    running=running,
-    commands=commands,
+    src=f"{here}/ws?{urlencode({'unit': unit})}" if unit else "",
+    pop=f"{here}?{urlencode({'unit': unit, 'pop': 1})}",
+    commands=[c for c in app.get("commands", []) if c.get("unit") == unit],
   )
+
+
+def _render(page, title, **context):
+  response = page.render("pages/shell.html", title, poppable=True, **context)
   response.headers["Content-Security-Policy"] = TERMINAL_CSP
   return response
 
@@ -45,16 +50,16 @@ async def shell_socket(ws: WebSocket, app_id: str, unit: str = "main"):
 
 @router.get("/host/shell")
 def host_shell_page(page: PageDep):
-  page.title = "Host shell"
+  page.title = "Shell"
   version = api("/version")
-  response = page.render(
-    "pages/host_shell.html",
-    "Host shell",
-    host_name=version.get("hostname") or "",
-    kelso_root=version.get("kelso_root") or "",
+  return _render(
+    page,
+    f"Shell on {brand(version.get('hostname') or '')}",
+    app_id="",
+    src="/host/shell/ws",
+    pop="/host/shell?pop=1",
+    commands=[],
   )
-  response.headers["Content-Security-Policy"] = TERMINAL_CSP
-  return response
 
 
 @router.websocket("/host/shell/ws")

@@ -70,4 +70,5 @@ def valid(cookie):
 
 
 def is_open(path):
-  return path == "/login" or path.startswith("/static/")
+  # The stripes are on the sign-in page, to tell hosts apart before signing in.
+  return path in ("/login", "/stripes.css") or path.startswith("/static/")

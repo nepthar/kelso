@@ -29,7 +29,7 @@ def volumes(page: PageDep):
 
 @router.get("/volumes/new")
 def new_host_volume(page: PageDep):
-  return page.render("pages/volume_new.html", "New host volume")
+  return page.render("pages/volume_new.html", "New host volume", back="/volumes")
 
 
 @router.post("/volumes")
@@ -50,7 +50,7 @@ async def post_volumes(request: Request):
       )
     except ApiError as e:
       return see("/volumes/new", err=str(e))
-    return see("/done", ok=f"Added host volume {tag}", then="/volumes")
+    return see("/volumes", ok=f"Added host volume {tag}")
   try:
     if action == "delete":
       api(f"/host-volumes/{quote(tag)}", "DELETE")

@@ -1,15 +1,12 @@
 {% extends "frame.html" %}
-{% from "macros.html" import pill, sub, icon_button, command %}
+{% from "macros.html" import status, sub, icon_button, command, card, empty %}
 
-{% block commands %}{{ command('New host volume', 'plus-box-outline', '/volumes/new', dialog=true) }}{% endblock %}
+{% block commands %}{{ command('New host volume', '/volumes/new', default=true) }}{% endblock %}
 
 {% block content %}
-<fieldset class="group">
-<legend>Host volumes</legend>
-<p class="lede">Named volumes on this machine that apps may bind to</p>
-<div class="card">
+{% call card('Host volumes', note='Named volumes on this machine that apps may bind to') %}
 {% if not host_volumes %}
-<p class="empty">No host volumes declared yet.</p>
+{{ empty('No host volumes yet. Add one to let apps bind to a folder on this machine.') }}
 {% else %}
 <div class="scroll"><table><thead><tr>
   <th>Name</th><th>Path</th><th>Flags</th><th>Size</th><th class="act"></th>
@@ -21,26 +18,22 @@
 <tr>
   <td class="name">{{ v.tag }}</td>
   <td class="muted path">{{ v.path }}{% if not v.exists %}{{ sub('path is missing') }}{% endif %}</td>
-  <td class="muted">{{ flags|join(', ') or '—' }}</td>
+  <td class="muted">{{ flags|join(', ') }}</td>
   <td class="muted">{{ v.get('bytes')|size }}</td>
   <td class="act"><form method="post" action="/volumes" data-confirm="Are you sure you want to delete the host volume {{ v.tag }}? Apps bound to it will fail to start until they are bound somewhere else. Nothing under {{ v.path }} is touched.">
     <input type="hidden" name="action" value="delete">
     <input type="hidden" name="tag" value="{{ v.tag }}">
-    {{- icon_button('delete', 'delete-outline', submit=true, danger=true) -}}
+    {{- icon_button('Delete', 'delete-outline', submit=true, danger=true) -}}
   </form></td>
 </tr>
 {% endfor %}
 </tbody></table></div>
 {% endif %}
-</div>
-</fieldset>
+{% endcall %}
 
-<fieldset class="group">
-<legend>App volumes</legend>
-<p class="lede">Kelso-managed application storage. Sizes are refreshed hourly.</p>
-<div class="card">
+{% call card('App volumes', note='Kelso-managed application storage. Sizes are refreshed hourly.') %}
 {% if not volumes %}
-<p class="empty">No app volumes on disk yet.</p>
+{{ empty('No app volumes on disk yet.') }}
 {% else %}
 <div class="scroll"><table><thead><tr>
   <th>Volume</th><th>App</th><th>Kind</th><th>Use</th><th>Size</th><th class="act"></th>
@@ -51,27 +44,23 @@
   <td class="name">{{ v.name }}{% if orphaned %}{{ sub('not in the manifest') }}{% endif %}</td>
   <td class="muted">{{ v.app_id }}</td>
   <td class="muted">{{ v.kind }}</td>
-  <td>{{ pill(v.use, {'in use': 'running', 'orphaned': 'bad'}.get(v.use, '')) }}</td>
+  <td>{{ status(v.use, {'in use': 'ok', 'orphaned': 'attention'}.get(v.use, '')) }}</td>
   <td class="muted">{{ v.get('bytes')|size }}</td>
   <td class="act">{% if orphaned %}<form method="post" action="/volumes" data-confirm="Are you sure you want to delete the orphaned volume {{ v.name }} of {{ v.app_id }}? Everything in it is deleted, and this cannot be undone.">
     <input type="hidden" name="action" value="delete-volume">
     <input type="hidden" name="app_id" value="{{ v.app_id }}">
     <input type="hidden" name="name" value="{{ v.name }}">
-    {{- icon_button('delete', 'delete-outline', submit=true, danger=true) -}}
+    {{- icon_button('Delete', 'delete-outline', submit=true, danger=true) -}}
   </form>{% endif %}</td>
 </tr>
 {% endfor %}
 </tbody></table></div>
 {% endif %}
-</div>
-</fieldset>
+{% endcall %}
 
-<fieldset class="group">
-<legend>Volume disks</legend>
-<p class="lede">Each kind of app volume, against the disk it is on</p>
-<div class="card">
+{% call card('Volume disks', note='Each kind of app volume, against the disk it is on') %}
 {% if not volume_roots %}
-<p class="empty">Kelso reported no volume roots.</p>
+{{ empty('Kelso reported no volume roots.') }}
 {% else %}
 <div class="scroll"><table><thead><tr>
   <th>Volume</th><th></th><th>Used</th><th>Available</th><th>Disk</th>
@@ -93,21 +82,17 @@
   {% else %}<span class="muted">path is missing</span>{% endif %}</td>
   <td class="muted">{{ r.get('bytes')|size }}</td>
   <td class="muted">{{ r.available|size }}</td>
-  <td class="muted path grow"{% if r.device %} title="{{ r.device }}"{% endif %}>{{ r.mountpoint or '—' }}</td>
+  <td class="muted path grow"{% if r.device %} title="{{ r.device }}"{% endif %}>{{ r.mountpoint or '' }}</td>
 </tr>
 {% endfor %}
 </tbody></table></div>
-<p class="usage-key"><span class="swatch mine"></span>kelso volumes <span class="swatch other"></span>Everything else <span class="swatch free"></span>Free</p>
+<p class="usage-key card-body"><span class="swatch mine"></span>kelso volumes <span class="swatch other"></span>Everything else <span class="swatch free"></span>Free</p>
 {% endif %}
-</div>
-</fieldset>
+{% endcall %}
 
-<fieldset class="group">
-<legend>Kelso</legend>
-<p class="lede">Kelso internal storage</p>
-<div class="card">
+{% call card('Kelso', note='Kelso internal storage') %}
 {% if not kelso_dirs %}
-<p class="empty">Kelso reported no directories.</p>
+{{ empty('Kelso reported no directories.') }}
 {% else %}
 <div class="scroll"><table><thead><tr>
   <th>Directory</th><th>Description</th><th>Size</th>
@@ -117,6 +102,5 @@
 {% endfor %}
 </tbody></table></div>
 {% endif %}
-</div>
-</fieldset>
+{% endcall %}
 {% endblock %}

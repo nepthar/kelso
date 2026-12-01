@@ -306,13 +306,6 @@ def test_a_page_of_icons_does_not_spend_the_rate_limit(client, fake, monkeypatch
   assert client.get("/host").status_code == 200
 
 
-def test_the_start_menu_asks_for_each_icon_by_app_and_route(client, fake):
-  text = client.get("/").text
-  assert 'src="/icons/kelso-ui"' in text
-  assert 'data-icon="/icons/kelso-ui"' in text
-  assert "/icons/kelso-ui/main" in text
-
-
 def test_a_page_that_answers_everything_is_read_for_its_icon_link(
   client, fake, monkeypatch, site
 ):

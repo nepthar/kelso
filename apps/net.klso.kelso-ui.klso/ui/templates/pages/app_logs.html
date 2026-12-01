@@ -1,12 +1,11 @@
 {% extends "frame.html" %}
 {% set here = '/apps/' ~ app_id|urlencode %}
 
+{% block headnote %}The last <span class="mono">{{ logs.tail }}</span> lines each container printed{% endblock %}
+
+{% block actions %}<span class="muted" id="logs-stamp">live</span><button type="button" id="logs-auto" class="toggle" aria-pressed="true">Auto-refresh</button>{% endblock %}
 
 {% block content %}
-<div class="row between">
-  <p class="lede">The last {{ logs.tail }} lines each container printed.</p>
-  <span class="row"><span class="muted" id="logs-stamp">live</span><button type="button" id="logs-auto" class="toggle" aria-pressed="true">Auto-refresh</button></span>
-</div>
 {#- logs.js polls data-src and follows the tail while the reader is at it. -#}
 <pre id="logs-out" class="job-out logs-out" data-src="{{ here }}/logs.json">{{ logs.text }}</pre>
 {% endblock %}

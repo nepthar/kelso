@@ -102,7 +102,8 @@ def test_general_rate_limit(client, fake):
 def test_security_headers(anon, path):
   headers = anon.get(path).headers
   assert "script-src 'self'" in headers["content-security-policy"]
-  assert "frame-ancestors 'self'" in headers["content-security-policy"]
+  assert "frame-ancestors 'none'" in headers["content-security-policy"]
+  assert headers["x-frame-options"] == "DENY"
   assert headers["x-content-type-options"] == "nosniff"
 
 
@@ -134,7 +135,7 @@ def test_only_the_whole_phrase_turns_the_password_off(monkeypatch, value, off):
 def test_every_page_says_when_the_password_is_off(client, fake, monkeypatch):
   import web
 
-  assert "No password" not in client.get("/").text
+  assert "No password" not in client.get("/backups").text
   monkeypatch.setitem(web.templates.globals, "NO_PASSWORD", True)
   text = client.get("/backups").text
   assert "No password" in text

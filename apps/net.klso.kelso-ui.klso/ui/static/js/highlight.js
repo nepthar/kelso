@@ -1,7 +1,7 @@
-// Manifests in `pre.app-card-manifest`, highlighted if highlight.js loaded.
+// Manifests in `pre.manifest`, highlighted if highlight.js loaded.
 (function () {
   if (window.hljs) {
-    document.querySelectorAll("pre.app-card-manifest code").forEach(function (el) {
+    document.querySelectorAll("pre.manifest code").forEach(function (el) {
       if (el.classList.contains("language-markdown")) highlightBundle(el);
       else hljs.highlightElement(el);
     });

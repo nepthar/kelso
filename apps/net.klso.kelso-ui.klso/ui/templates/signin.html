@@ -1,12 +1,13 @@
 {#- The password prompt. One field, and the one control you came for. -#}
-{% extends "solo.html" %}
-{% block content %}
-{% if error %}<div class="error"><p>{{ error }}</p></div>{% endif %}
+{% extends "box.html" %}
+{% from "macros.html" import notice %}
+{% block box %}
+{% if error %}{{ notice(error, kind='error') }}{% endif %}
 <form method="post" action="/login">
   <input type="hidden" name="next" value="{{ next_to }}">
   <label for="pw">Admin password</label>
   <input id="pw" type="password" name="password" placeholder="password or token" autocomplete="current-password" autofocus required>
-  <button type="submit" class="signin-go default">Sign in</button>
+  <button type="submit" class="default">Sign in</button>
 </form>
-<p class="solo-hint">Set or reset it with <code>kelso config kelso-ui admin_pass=-</code></p>
+<p class="muted">Set or reset it with <code>kelso config kelso-ui admin_pass=-</code></p>
 {% endblock %}

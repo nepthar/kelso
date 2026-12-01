@@ -16,7 +16,7 @@
       "input:not([type=hidden]):not([data-ui]), input[data-route-value], select:not([data-ui])"
     );
     var save = form.querySelector(".cfg-save");
-    if (!controls.length || !save || save.closest(".dialog-buttons")) return;
+    if (!controls.length || !save || save.closest(".form-buttons")) return;
     // A checkbox's value never changes; whether it is checked does.
     function state(c) { return c.type === "checkbox" ? String(c.checked) : c.value; }
     var initial = Array.prototype.map.call(controls, state);
