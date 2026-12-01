@@ -72,8 +72,9 @@ Rows are short. When in doubt, make it shorter.
 | Thing | Size |
 |---|---|
 | Corner radius | 3px. Small tags 2px. Nothing larger |
-| Button, input | 24px high, 10px side padding |
-| Small button inside a table row | 22px high |
+| Button | 23px high, 9px side padding |
+| Input | 24px high, 10px side padding |
+| Small button inside a table row | 21px high |
 | Sidebar row | 25px high |
 | Table row, list row | 3px top and bottom padding |
 | Card title strip | 3px top and bottom padding, 12px sides |
@@ -162,7 +163,7 @@ in the strip, in 12px ink-2.
 - Rows are separated by a strip-colored hairline. No zebra striping.
 - The first column is the row's name, in mono, weight 500.
 - A cell with nothing to show is left empty. Do not write "none" or a dash.
-- Row actions are 22px buttons at the right end.
+- Row actions are 21px buttons at the right end.
 
 ## Status
 
@@ -181,7 +182,7 @@ Never a rounded pill, never a tinted background behind the words.
 
 ## Buttons and links
 
-- A button is 24px high, panel-colored, with a line border and ink text.
+- A button is 23px high, panel-colored, with a line border and ink text.
 - Start and Stop carry a small filled icon: a green triangle, a red square.
 - A destructive button has danger-colored text. It always opens a
   confirmation; it never acts on the first click.
@@ -289,7 +290,7 @@ summary after it, until it is opened. Its tabs appear only while it is open.
 ## Before you finish a page
 
 1. Is every box a bordered card with a 10px gap, on the ground color?
-2. Is every button and input 24px high, and every row as short as the table
+2. Is every button 23px high and every input 24px high, and every row as short as the table
    above says?
 3. Is every id, address, version, path, size and count in mono?
 4. Is every color on the page one of the tokens, used for its stated purpose?

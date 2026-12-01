@@ -110,7 +110,7 @@ th { position: relative; }
 th.act, td.act { width: 1%; text-align: right; }
 td.act form { display: inline-flex; }
 td.act :is(button, form) + :is(button, form) { margin-left: 4px; }
-td :is(button, a.btn):not(.link) { height: 22px; }
+td :is(button, a.btn):not(.link) { height: 21px; }
 .update button.icon { display: inline-flex; vertical-align: -5px; }
 .sub { display: block; }
 .sub.warnish { display: inline-block; padding: 0 4px; }
@@ -140,7 +140,7 @@ table.sized :is(td, th) { overflow: hidden; text-overflow: ellipsis; }
 /* --- controls and forms --------------------------------------------------- */
 button, a.btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  height: 24px; padding: 0 10px; white-space: nowrap;
+  height: 23px; padding: 0 9px; white-space: nowrap;
 }
 button .mdi { flex: none; width: 12px; height: 12px; }
 button.icon { width: 22px; height: 22px; padding: 0; }
@@ -245,7 +245,11 @@ main:has(> .logs-out), main:has(> .terminal) { padding: 0; gap: 0; overflow: hid
 
 /* --- Repos: a card per repo, a row per bundle ----------------------------- */
 .card-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; padding: 2px 0; }
+/* A strip with buttons is taller than its text: center the title and note on them. */
+.card-head:has(> .card-actions) > :is(h2, .card-note, .status) { align-self: center; }
 .repo-where { overflow-wrap: anywhere; }
+/* A cell holding a status and, under it, what else to know (Repos: changes). */
+.statuses { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; }
 .bundle-warn { display: block; width: fit-content; margin: 2px 0 0; padding: 0 6px; }
 pre.bundle-error { margin: 2px 0 0; padding: 4px 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bundle-id { margin: 4px 0 0; }
@@ -310,7 +314,7 @@ pre.bundle-error { margin: 2px 0 0; padding: 4px 8px; white-space: pre-wrap; ove
 /* A button that drops a list (macros.menu): a native <details>. */
 .menu { position: relative; display: inline-block; }
 .menu > summary {
-  display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px;
+  display: inline-flex; align-items: center; gap: 6px; height: 23px; padding: 0 9px;
   white-space: nowrap; list-style: none;
 }
 .menu > summary::-webkit-details-marker { display: none; }

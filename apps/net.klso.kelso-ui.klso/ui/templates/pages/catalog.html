@@ -34,13 +34,13 @@
 <tr>
   <td class="name"><a href="/catalog/{{ app.repo|urlencode }}/{{ app_id|urlencode }}">{{ app.get('display_name') or app_id }}</a>{{ sub(app_id) }}</td>
   <td class="mono">{{ app.get('version') or '' }}</td>
-  <td>{{ bundle_status(app) }}</td>
+  <td><div class="statuses">{{ bundle_status(app) }}
+    {%- if app.get('manifest_stale') %}{{ status('changes', 'attention', title='The manifest has changed since this app was loaded. Reload to pick up the changes.') }}{% endif %}
+    {%- if app.others %}{{ status('also in ' ~ app.others|join(', '), 'attention', title='Also carried by ' ~ app.others|join(', ') ~ '. Loading from here binds it to ' ~ app.repo ~ '.') }}{% endif %}</div></td>
   <td class="wrap">
     {%- if app.get('configured') is none %}<span class="bundle-warn">This app's manifest could not be read.</span>
     {%- if app.get('error') %}<pre class="bundle-error">{{ app.error }}</pre>{% endif %}
     {%- else %}{{ app.get('description') or '' }}{% endif %}
-    {%- if app.others %}<span class="bundle-warn">Also carried by {{ app.others|join(', ') }}. Loading from here binds it to {{ app.repo }}.</span>{% endif %}
-    {%- if app.get('manifest_stale') %}<span class="bundle-warn">The manifest has changed since this app was loaded. Reload to pick up the new one.</span>{% endif -%}
   </td>
   <td class="act">{{ bundle_load_button(app) }}</td>
 </tr>

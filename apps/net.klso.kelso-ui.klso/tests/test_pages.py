@@ -246,7 +246,20 @@ def test_catalog_row_offers_load_or_reload(client, fake):
   )
   kelso_ui, mealie, broken = examples.split("<tr>")[2:]
   assert "Reload</button>" in kelso_ui and "marks something DANGER" in kelso_ui
-  assert "Also carried by github." in mealie and "Load</button>" in mealie
+  # A manifest that moved on is a status under the load status, explained on
+  # hover, not a sentence in the description.
+  assert (
+    '<span class="status attention" title="The manifest has changed since this '
+    'app was loaded. Reload to pick up the changes."><span class="mark"></span>'
+    "changes</span>" in kelso_ui
+  )
+  assert "changes</span>" not in mealie and "has changed since" not in mealie
+  assert (
+    '<span class="status attention" title="Also carried by github. Loading from '
+    'here binds it to examples."><span class="mark"></span>also in github</span>'
+    in mealie
+  )
+  assert "Load</button>" in mealie
   assert 'data-verb="load"' not in broken and 'class="bundle-error"' in broken
 
 
