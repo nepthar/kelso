@@ -7,11 +7,13 @@ from urllib.parse import urlencode
 
 import auth
 import settings
+import stripes
 from api import ApiError, api
 from fastapi import Depends, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from icons import favicon, mdi
+from icons import favicon, line_icon, mdi
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from status import sidebar
 
 HERE = Path(__file__).parent
 STATIC = HERE / "static"
@@ -56,24 +58,40 @@ class NavItem(NamedTuple):
   icon: str
 
 
-# The system icons on the desktop and in the start menu. `icon` names a file in
-# static/icons/.
+class NavSection(NamedTuple):
+  label: str
+  items: tuple[NavItem, ...]
+
+
+# The sidebar. `icon` names a line icon in icons.LINE.
 NAV = (
-  NavItem("/host", "Host", "host"),
-  NavItem("/catalog", "App Repos", "repos"),
-  NavItem("/volumes", "Volumes", "volumes"),
-  NavItem("/backups", "Backups", "backups"),
-  NavItem("/routes", "Routes", "routes"),
-  NavItem("/cron", "Cron", "cron"),
-  NavItem("/activity", "Activity", "activity"),
-  NavItem("/logs", "Logs", "logs"),
-  NavItem("/host/shell", "Shell", "shell"),
-  NavItem("/settings", "Settings", "settings"),
+  NavSection(
+    "Manage",
+    (
+      NavItem("/apps", "Apps", "apps"),
+      NavItem("/catalog", "Repos", "repos"),
+      NavItem("/routes", "Routes", "routes"),
+      NavItem("/volumes", "Volumes", "volumes"),
+      NavItem("/backups", "Backups", "backups"),
+      NavItem("/cron", "Cron", "cron"),
+    ),
+  ),
+  NavSection(
+    "Host",
+    (
+      NavItem("/host", "Overview", "overview"),
+      NavItem("/activity", "Activity", "activity"),
+      NavItem("/logs", "Logs", "logs"),
+      NavItem("/host/shell", "Shell", "shell"),
+      NavItem("/settings", "Settings", "settings"),
+    ),
+  ),
 )
 
 
 def nav_active(path):
-  matches = [i for i in NAV if path == i.href or path.startswith(i.href + "/")]
+  rows = [i for section in NAV for i in section.items]
+  matches = [i for i in rows if path == i.href or path.startswith(i.href + "/")]
   return max(matches, key=lambda i: len(i.href), default=None)
 
 
@@ -86,17 +104,9 @@ def asset(name):
   return f"/static/{name}?v={version}"
 
 
-def icon_url(name):
-  return asset(f"icons/{name}.svg")
-
-
-def percent(used, total):
-  return round(100 * used / total) if total else 0
-
-
 def fmt_size(n):
   if n is None:
-    return "—"
+    return ""
   size = float(n)
   for unit in ("B", "KB", "MB", "GB", "TB"):
     if size < 1024:
@@ -119,8 +129,10 @@ templates = Environment(
 templates.globals.update(
   asset=asset,
   mdi=mdi,
-  icon_url=icon_url,
-  desktop_colors=lambda: settings.background(INSTANCE_ID),
+  line_icon=line_icon,
+  sidebar=sidebar,
+  stripes_url=lambda: f"/stripes.css?v={stripes.version(INSTANCE_ID)}",
+  theme_name=settings.theme,
   theme_url=lambda name=None: asset(f"themes/{name or settings.theme()}.css"),
   nav=NAV,
   NEEDS_API=NEEDS_API,
@@ -136,7 +148,13 @@ def render(request, template, title, *, status_code=200, headers=None, **context
   frame = {
     "title": title,
     "version": "",
+    "hostname": known_hostname(),
     "daemon_api": None,
+    "here": request.url.path,
+    "active": nav_active(request.url.path),
+    # Where a page reached from another page goes back to.
+    "back": None,
+    "layout": "frame.html",
     "ok": request.query_params.get("ok"),
     "err": request.query_params.get("err"),
   }
@@ -157,6 +175,9 @@ class Page:
     context.setdefault("daemon_api", info.get("api"))
     remember_hostname(info.get("hostname", ""))
     context.setdefault("hostname", info.get("hostname", ""))
+    # `?pop=1` draws a page that offers it without the sidebar and header.
+    if self.request.query_params.get("pop") and context.get("poppable"):
+      context["layout"] = "solo.html"
     return render(self.request, template, title, **context)
 
 

@@ -1,26 +1,23 @@
-/* The same greys, inverted: dark panels, a lighter blue accent. */
+/* Not designed yet (visual-direction.md): the light theme's tokens with dark
+   values, so the theme switch works. */
 :root {
   color-scheme: dark;
 
-  /* wells (logs, terminals, meters) and text in them; a page's ground; panels and fields; faint rows */
-  --void: #171b21;  --void-fg: #c3c9d1;  --bg: #20242b;  --panel: #292e36;  --hair: #323841;
-  /* borders */
-  --line: #434a54;
-  /* text: content, secondary, metadata, disabled */
-  --fg: #c9cfd7;  --dim: #b3bac4;  --muted: #969fab;  --off: #646d79;
-  /* the one accent, and type on it */
-  --coral: #4c9aff;  --ink: #0d1014;
-  /* destroys, wants attention, healthy */
-  --rosewood: #f0645a;  --gold: #e0b341;  --ok: #4fc26b;
-  /* links; notices and balloons */
-  --link: #6cb0ff;  --note: #3a3320;
+  --ground: #111214;  --panel: #181A1D;  --strip: #202328;  --foot: #1C1E22;
+  --line: #2A2E35;  --line-strong: #404752;
+  --ink: #ECEEF0;  --ink-2: #C0C4C8;  --ink-3: #9BA1A6;
+  --link: #6CB6FF;  --primary-wash: #15263A;
+  --ok: #3FB950;  --warning: #F97316;  --danger: #F4655A;  --off: #6F757C;
+  --attention: #FACC15;  --attention-ink: #1F2328;  --attention-wash: #5A4A0C;
+  --notice: #2A2511;  --notice-line: #5C4F1E;
+  --well: #0B0C0D;  --well-fg: #E6E4DF;  --well-dim: #A3A19B;
 
-  --ansi-0: #0d1014;  --ansi-8: #7d8590;
-  --ansi-1: #ff7b72;  --ansi-9: #ffa198;
-  --ansi-2: #3fb950;  --ansi-10: #56d364;
-  --ansi-3: #d29922;  --ansi-11: #e3b341;
-  --ansi-4: #58a6ff;  --ansi-12: #79c0ff;
-  --ansi-5: #bc8cff;  --ansi-13: #d2a8ff;
-  --ansi-6: #39c5cf;  --ansi-14: #56d4dd;
-  --ansi-7: #b1bac4;  --ansi-15: #f0f6fc;
+  --ansi-0: #0B0C0D;  --ansi-8: #8A8780;
+  --ansi-1: #FF7B72;  --ansi-9: #FFA198;
+  --ansi-2: #3FB950;  --ansi-10: #56D364;
+  --ansi-3: #D29922;  --ansi-11: #E3B341;
+  --ansi-4: #58A6FF;  --ansi-12: #79C0FF;
+  --ansi-5: #BC8CFF;  --ansi-13: #D2A8FF;
+  --ansi-6: #39C5CF;  --ansi-14: #56D4DD;
+  --ansi-7: #B8B5AE;  --ansi-15: #F2F0EB;
 }

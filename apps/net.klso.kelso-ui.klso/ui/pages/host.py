@@ -1,6 +1,7 @@
 from api import api, where
 from fastapi import APIRouter
-from web import PageDep, fmt_size, percent
+from status import percent
+from web import PageDep, fmt_size
 
 router = APIRouter()
 
@@ -10,15 +11,16 @@ GRAPH_W, GRAPH_H = 600, 100
 
 
 @router.get("/host")
-def dashboard(page: PageDep):
+def overview(page: PageDep):
   host = api("/host")
   body = api("/metrics?prefix=host_&hours=1")
   metrics = body.get("metrics") or {}
 
-  def resource(name, gauge, total, current, notes="", title=""):
+  def resource(name, gauge, total, current, notes="", title="", mount=""):
     return {
       "name": name,
       "title": title,
+      "mount": mount,
       "line": _line(metrics.get(gauge) or [], body["since"], body["until"]),
       "current": current,
       "total": total,
@@ -29,37 +31,35 @@ def dashboard(page: PageDep):
   cpu = metrics.get("host_cpu_used_ratio") or []
   resources = [
     resource(
-      "Host CPU",
+      "CPU",
       "host_cpu_used_ratio",
       f"{host['cpus']} CPUs",
       round(cpu[-1]["v"] * 100) if cpu else None,
     ),
     resource(
-      "Host memory",
+      "Memory",
       "host_mem_used_ratio",
       fmt_size(host["memory_bytes"]),
       percent(host["memory_used_bytes"], host["memory_bytes"]),
     ),
     *(
       resource(
-        f"Disk {disk['mountpoint']}",
+        "Disk",
         disk["gauge"],
         fmt_size(disk["total_bytes"]),
         percent(disk["used_bytes"], disk["total_bytes"]),
         ", ".join(disk["holds"]),
         title=disk["device"],
+        mount=disk["mountpoint"],
       )
       for disk in host["disks"]
     ),
   ]
   return page.render(
-    "pages/dashboard.html",
-    "Host",
+    "pages/host.html",
+    "Overview",
     where=where(),
-    apps=api("/apps").get("apps", []),
     resources=resources,
-    cpu=resources[0]["current"],
-    ram=resources[1]["current"],
     graph_box=f"0 0 {GRAPH_W} {GRAPH_H}",
   )
 

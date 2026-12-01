@@ -1,6 +1,8 @@
 import settings
+import stripes
 from fastapi import APIRouter, Request
-from web import INSTANCE_ID, PageDep, field, see
+from fastapi.responses import Response
+from web import INSTANCE_ID, PageDep, field, local_path, see
 
 router = APIRouter()
 
@@ -9,20 +11,14 @@ router = APIRouter()
 def settings_page(page: PageDep):
   problem = None
   try:
-    chosen = settings.load().get("background") or {}
+    settings.load()
   except RuntimeError as e:
-    chosen, problem = {}, str(e)
-  generated = settings.id_colors(INSTANCE_ID)
-  top, bottom = settings.background(INSTANCE_ID)
+    problem = str(e)
   return page.render(
     "pages/settings.html",
     "Settings",
     themes=settings.THEMES,
     theme=settings.theme(),
-    custom=chosen.get("mode") == "custom",
-    generated=generated,
-    top=top,
-    bottom=bottom,
     **({"err": problem} if problem else {}),
   )
 
@@ -30,17 +26,26 @@ def settings_page(page: PageDep):
 @router.post("/settings")
 async def post_settings(request: Request):
   form = await request.form()
-  mode = "custom" if field(form, "mode") == "custom" else "id"
-  top, bottom = field(form, "top").lower(), field(form, "bottom").lower()
+  # The sidebar's theme button posts from any page, and goes back to it.
+  back = local_path(field(form, "next")) or "/settings"
   theme = field(form, "theme") or settings.theme()
   if theme not in settings.THEMES:
     return see("/settings", err="Pick a theme from the list.")
-  if mode == "custom" and not (settings.HEX.match(top) and settings.HEX.match(bottom)):
-    return see("/settings", err="Pick both colors, as #rrggbb.")
   try:
-    settings.save(
-      {"theme": theme, "background": {"mode": mode, "top": top, "bottom": bottom}}
-    )
+    settings.save({"theme": theme})
   except OSError as e:
     return see("/settings", err=str(e))
-  return see("/settings", ok="Saved")
+  return see(back) if back != "/settings" else see("/settings", ok="Saved")
+
+
+# The racing stripes' colors. A stylesheet of its own because the
+# Content-Security-Policy allows no inline style; its address carries the colors,
+# so it can be kept.
+@router.get("/stripes.css")
+def stripes_css():
+  one, two, three = stripes.colors(INSTANCE_ID)
+  return Response(
+    f":root {{ --stripe-1: {one}; --stripe-2: {two}; --stripe-3: {three}; }}\n",
+    media_type="text/css",
+    headers={"Cache-Control": "private, max-age=604800, immutable"},
+  )

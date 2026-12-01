@@ -1,27 +1,23 @@
 # Kelso UI
 
-The kelso web interface, as a desktop. `/` is the desktop,
-a taskbar and a start menu. Every loaded app and every reachable route is an
-icon, and so is each section. Double click opens a window, which is an iframe
-of an ordinary server-rendered page, so nothing about a page changes to live in
-one. Right-click an app for its logs and shell.
+The kelso web interface: an ordinary admin console of server-rendered pages.
+A sidebar lists the sections, each page has a header bar with its title and
+its verbs, and the content is cards. How it looks is in
+[`visual-direction.md`](visual-direction.md).
 
-| Kelso | On the desktop |
+| Kelso | In the interface |
 |---|---|
-| A loaded app | An icon; its badge is green, amber or grey for healthy, troubled or stopped |
-| An unloaded app | No icon. It is in Repos, with its data kept |
-| A route | A shortcut opening the app in a sandboxed window, or a new tab where it cannot |
-| Host, Repos, Volumes, Backups, Routes, Cron, Activity | Icons and start menu entries |
-| Logs | An icon listing apps; also an app's toolbar and right-click |
-| The host shell | The Shell icon; a container's shell is in its app's toolbar and right-click |
-| A job | A dialog inside the window that started it |
-| Sign out | The start menu's foot |
-| kelsod reachable | The tray's dot |
-| Which machine this is | The desktop's colors: drawn from the install's id, or picked in Settings |
-
-Some apps refuse to be framed (`X-Frame-Options`), which a page cannot detect,
-so a route window always offers Open in new tab. A browser will not show http
-inside https, so an http route under this https page goes straight to a tab.
+| Loaded apps | **Apps**: every app with its status; an app's own page has its configuration, network, ports, commands, volumes and run units |
+| An unloaded app | In **Repos**, with its data kept |
+| Repos, Routes, Volumes, Backups, Cron | A section each, under **Manage** |
+| The host's CPU, memory and disks | **Overview**, under **Host**, and three bars at the sidebar's foot |
+| What kelso did | **Activity** |
+| What an app printed | **Logs**, and the Logs button on an app's page |
+| The host shell | **Shell**; a container's shell is the Shell button on its app's page |
+| A job | A dialog over the page that started it |
+| kelsod reachable | The square beside the kelso version in the sidebar |
+| Which machine this is | The host's name, and the racing stripes in the sidebar's corner, colored from the install's id |
+| Apps needing attention | A yellow count on the Apps row |
 
 The interface reads kelso state over the admin socket that
 `kelsod` publishes and renders it server-side — no polling, no client
@@ -38,16 +34,16 @@ matches.
 | `frontdoor.py` | Rate limits, the origin check, the session gate, security headers |
 | `web.py` | Rendering: the Jinja environment, `Page`, redirects, form fields |
 | `pages/` | One router per feature: its pages, form posts and JSON |
-| `templates/` | All markup. `desktop.html` is the desktop, `frame.html` what a window shows, `macros.html` the components |
-| `static/js/desktop.js` | Windows, icons, the taskbar and start menu |
+| `status.py` | What the sidebar's foot says: apps running, apps needing attention, host usage |
+| `templates/` | All markup. `frame.html` is the sidebar and header every page shares, `solo.html` a page without them, `macros.html` the components |
 | `static/kelso.css` | How pages are laid out; no colors of its own |
-| `static/skin.css` | The type, the controls, the windows and the desktop |
-| `static/icons/` | Original artwork, drawn for this app |
+| `static/skin.css` | The look: type, borders and color, from the theme's tokens |
+| `static/icons/` | Original artwork: what an app with no icon of its own is shown as |
 | `static/themes/` | The color tokens, light and dark, and nothing else |
-| `settings.py` | The desktop's own settings (its background), kept in the `settings` volume |
+| `settings.py` | The theme, kept in the `settings` volume, and the racing stripes' colors |
 | `static/js/` | One script per behaviour, loaded by the pages that need it |
 | `static/vendor/` | Third-party browser code, pinned and served from here |
-| `icons.py` | The Material Design icon paths the templates draw |
+| `icons.py` | The icon paths the templates draw: the sidebar's line icons, and Material Design's for buttons |
 | `api.py` | Client for kelsod (unix socket or TCP) |
 | `auth.py` | The password, the signed session cookie |
 | `tls.py` | The self-signed certificate, written once |
@@ -110,8 +106,9 @@ attempts a day, which is not a dictionary attack. A sign-in spends from both,
 so a flood exhausts itself against the per-second budget before it can eat far
 into the hour's guesses.
 
-`/static` is outside both: a refused stylesheet renders a page that looks
-broken rather than one that says it is limited.
+`/static` and `/stripes.css` are outside both: a refused stylesheet renders a
+page that looks broken rather than one that says it is limited. So are app
+icons (`/icons/`), which a page asks for one per app at once.
 
 One budget for the whole app, not one per client: behind a reverse proxy every
 request arrives from the proxy's address, so per-client counting would be
@@ -122,7 +119,7 @@ unaffected, and `kelso load kelso-ui` clears both counts. A refusal does
 not move the window, so service resumes when the flooding stops rather than
 staying shut.
 
-Over the limit, a browser gets a page saying so and the job window's `fetch`
+Over the limit, a browser gets a page saying so and the job dialog's `fetch`
 gets the same sentence as JSON, both with an honest `Retry-After`. Which one
 you get is decided by the `Accept` header, not the method — the sign-in form
 is a POST too.
@@ -137,11 +134,9 @@ even between a reverse proxy and this container.
 
 Everything a page needs comes from this server, since kelso may run on a
 network with no internet at all. The Content-Security-Policy says as much:
-scripts only from `/static`, never inline, and only this server's own pages may
-frame it. A script that got into a page some other way would not run. It does
-allow this page to frame any http(s) URL, since a route window opens an app
-wherever its route points. That iframe is sandboxed, so the app inside cannot
-navigate the desktop around it.
+scripts and styles only from this server, never inline. A script that got into
+a page some other way would not run. Nothing may frame a page, and a page
+frames nothing: a link to an app opens it in a tab of its own.
 
 The session cookie is `SameSite=Lax`, which stops other *sites* from sending
 it, but kelso publishes every app on a subdomain beside this one and sibling

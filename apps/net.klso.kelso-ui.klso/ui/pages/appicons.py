@@ -1,3 +1,4 @@
+import re
 import ssl
 import time
 from functools import cache
@@ -65,11 +66,38 @@ def _get(url):
   return kind, body, final
 
 
+# What an image file starts with, and the type it is served as.
+MAGIC = (
+  (b"\x89PNG\r\n\x1a\n", "image/png"),
+  (b"\xff\xd8\xff", "image/jpeg"),
+  (b"GIF87a", "image/gif"),
+  (b"GIF89a", "image/gif"),
+  (b"\x00\x00\x01\x00", "image/x-icon"),
+)
+_SVG = re.compile(rb"<svg[\s>]", re.IGNORECASE)
+
+
+def _image_kind(body):
+  """The type `body` really is, or None if it is not an image. A server's
+  Content-Type is only a claim: one that answers every path with the same page
+  still labels /favicon.ico an icon by its extension."""
+  for magic, kind in MAGIC:
+    if body.startswith(magic):
+      return kind
+  if body[:4] == b"RIFF" and body[8:12] == b"WEBP":
+    return "image/webp"
+  head = body[:2048].lstrip(b"\xef\xbb\xbf \t\r\n")
+  if head.startswith(b"<") and _SVG.search(head) and b"<html" not in head.lower():
+    return "image/svg+xml"
+  return None
+
+
 def _fetch(url):
   got = _get(url)
   if got is None or not got[0].startswith("image/"):
     return None
-  return got[0], got[1]
+  kind = _image_kind(got[1])
+  return (kind, got[1]) if kind else None
 
 
 class _Links(HTMLParser):
@@ -163,6 +191,10 @@ def icon(app_id: str, route: str = ""):
     else:
       found = _search(chosen)
       ttl = FOUND_FOR if found else MISSING_FOR
+      # An icon is only ever replaced by another one: a look that finds
+      # nothing (the app is stopped, or briefly answering with an error) keeps
+      # the last one found, and looks again sooner.
+      found = found or (hit[1] if hit else None)
       _kept[(app_id, route)] = (time.monotonic() + ttl, found)
   kind, body = found or ("image/svg+xml", _drawn(drawn))
   return Response(body, media_type=kind, headers=HEADERS)

@@ -1,25 +1,13 @@
-// What every window's page shares: dialogs, the color helper for what is
-// drawn outside CSS, and timestamps in the viewer's own zone.
+// What every page shares: the theme switch, the color helper for what is drawn
+// outside CSS, and timestamps in the viewer's own zone.
 (function () {
   var root = document.documentElement;
-
-  // A link marked data-dialog opens as a dialog window over this one, and a
-  // data-close control closes the dialog it is in. A page opened on its own
-  // has no desktop: the link just navigates, and closing is going back.
-  var desktop = window.parent !== window && window.parent.kelsoDesktop;
-  document.addEventListener("click", function (event) {
-    if (!desktop) {
-      if (event.target.closest("[data-close]")) history.back();
-      return;
+  window.kelso = {
+    setTheme: function (href) {
+      var link = document.getElementById("kelso-theme");
+      if (link.getAttribute("href") !== href) link.setAttribute("href", href);
     }
-    var link = event.target.closest("a[data-dialog]");
-    if (link) {
-      event.preventDefault();
-      desktop.dialog(link.getAttribute("href"), link.getAttribute("data-dialog"), window);
-    } else if (event.target.closest("[data-close]")) {
-      desktop.close(window);
-    }
-  });
+  };
 
   // A token's color as rgba(), for what is drawn outside CSS (the terminal).
   // Drawn to a pixel because computed style reports color-mix() as
@@ -39,6 +27,15 @@
     return "rgba(" + d[0] + "," + d[1] + "," + d[2] + "," + +(d[3] / 255).toFixed(3) + ")";
   }
   window.kelso.color = color;
+
+  // A link to a folded card (#ports) opens it, so the link always lands on
+  // something to read.
+  function openFolded() {
+    var target = location.hash && document.getElementById(location.hash.slice(1));
+    if (target && target.tagName === "DETAILS") target.open = true;
+  }
+  openFolded();
+  window.addEventListener("hashchange", openFolded);
 
   // Timestamps ship as UTC in `datetime`; only the browser knows the viewer's
   // zone, so the friendly text is filled in here. Absolute local time stays on

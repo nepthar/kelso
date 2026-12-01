@@ -1,17 +1,80 @@
 // Jobs. Any `.job-open` button -- see `job_button` in macros.html -- describes
-// a job in its data attributes, and opens it at /job (pages/job.html): a
-// window of its own on the desktop, the whole tab outside it. There, Run posts
-// the job and tails its activity log until it ends.
+// a job in its data attributes, and opens it in the #job-dialog dialog
+// (modals.html), modal over the page it is on. There, OK posts the job and
+// tails its activity log until it ends. Closing the dialog after a run takes
+// the page where the button's `data-done` says: by default, itself again,
+// since its status and last action have moved.
 //
-// The job is handed over in sessionStorage, never in the URL: a link to /job
-// from anywhere else must not be able to name a job, least of all an autorun
-// one. It is read once, so a reload or Back runs nothing.
+// A button with `data-log` names a finished run instead, and the dialog shows
+// that run's output, followed for as long as it is still running.
 //
-// A run is named by its log. Once a job has one the window's address becomes
-// /job/<log>, which is also what a button with `data-log` opens: that run's
-// output, followed for as long as it is still running.
+// A run's state sits on one line above its output -- running, finished,
+// failed -- and the output is folded under "Output": closed while a job runs,
+// opened when it fails or when the button only asked to see a log.
 (function () {
-  var desktop = window.parent !== window && window.parent.kelsoDesktop;
+  var dialog = document.getElementById("job-dialog");
+  if (!dialog) return;
+  var titleEl = document.getElementById("job-title");
+  var descEl = document.getElementById("job-desc");
+  var fieldsEl = document.getElementById("job-fields");
+  var choicesEl = document.getElementById("job-choices");
+  var outEl = document.getElementById("job-out");
+  var go = document.getElementById("job-go");
+  var close = document.getElementById("job-close");
+  var progress = document.getElementById("job-progress");
+  var stateEl = document.getElementById("job-state");
+  var statusEl = document.getElementById("job-status");
+  var wordEl = document.getElementById("job-word");
+  var noteEl = document.getElementById("job-note");
+  var timeEl = document.getElementById("job-time");
+  var fold = document.getElementById("job-fold");
+  var timer = null, waiting = null, clock = null, started = 0;
+  var spec = null, ran = false;
+
+  // How a run ended: its word, its color, and what it means for the operator.
+  var ENDS = {
+    ok: ["finished", "ok", ""],
+    done: ["finished", "ok", ""],
+    failed: ["failed", "danger", "See the output for why."],
+    killed: ["killed", "danger", "It was stopped before it finished."],
+    detached: ["detached", "", "kelso stopped watching it; it may still be running."]
+  };
+
+  function elapsed() {
+    var s = Math.round((Date.now() - started) / 1000);
+    return s < 60 ? s + "s" : Math.floor(s / 60) + "m " + (s % 60) + "s";
+  }
+
+  function setState(word, kind, note) {
+    stateEl.hidden = false;
+    stateEl.className = "job-state" + (kind ? " " + kind : "");
+    statusEl.className = "status" + (kind ? " " + kind : "");
+    wordEl.textContent = word;
+    noteEl.textContent = note || "";
+  }
+
+  function running(word) {
+    setState(word, "", "");
+    progress.hidden = false;
+    if (!clock) {
+      started = Date.now();
+      timeEl.textContent = "";
+      clock = setInterval(function () { timeEl.textContent = elapsed(); }, 1000);
+    }
+  }
+
+  // The run is over: say how, stop the clock, and make Close the way on.
+  function finish(state, out) {
+    stopPoll();
+    var end = ENDS[state] || ENDS.failed;
+    setState(end[0], end[1], end[2]);
+    if (started) timeEl.textContent = Date.now() - started < 1000 ? "in under 1s" : "in " + elapsed();
+    if (end[1]) outEl.classList.add(end[1] === "ok" ? "ok" : "bad");
+    if (end[1] === "danger") fold.open = true;
+    if (out !== undefined) showText(out);
+    close.classList.add("default");
+    close.focus();
+  }
 
   function specOf(btn) {
     return {
@@ -21,78 +84,21 @@
       args: JSON.parse(btn.getAttribute("data-args") || "{}"),
       fields: JSON.parse(btn.getAttribute("data-fields") || "[]"),
       choices: JSON.parse(btn.getAttribute("data-choices") || "[]"),
-      // Where the page that asked goes once the job has run: by default, itself again.
       done: btn.getAttribute("data-done") || location.pathname + location.search,
       autorun: !!btn.getAttribute("data-autorun"),
-      // Running it removes the page that asked, so that window goes at once.
-      closes: !!btn.getAttribute("data-closes")
+      log: btn.getAttribute("data-log")
     };
   }
 
-  // A run's page, under the title its button gave it.
-  function viewOf(log, title) {
-    return "/job/" + encodeURIComponent(log) + "?title=" + encodeURIComponent(title);
-  }
-
-  document.querySelectorAll(".job-open").forEach(function (btn) {
-    btn.addEventListener("click", function () {
-      var s = specOf(btn);
-      var src = viewOf(btn.getAttribute("data-log") || "", s.title);
-      if (!btn.hasAttribute("data-log")) {
-        var id = Math.random().toString(36).slice(2);
-        sessionStorage.setItem("job:" + id, JSON.stringify(s));
-        src = "/job?id=" + id;
-      }
-      if (desktop) desktop.job(src, s.title, window);
-      else location.href = src;
-    });
-  });
-
-  // The start menu opens a page at #run=<verb>, or #run=<verb>:<arg>, to press
-  // one of its job buttons: the one with that verb and an argument of that value.
-  // The hash goes first, so a reload runs nothing.
-  function runFromHash() {
-    var want = /^#run=(.+)$/.exec(location.hash);
-    if (!want) return;
-    history.replaceState(null, "", location.pathname + location.search);
-    var parts = decodeURIComponent(want[1]).split(":");
-    var btn = Array.prototype.filter.call(document.querySelectorAll(".job-open[data-verb]"), function (b) {
-      if (b.getAttribute("data-verb") !== parts[0]) return false;
-      var args = JSON.parse(b.getAttribute("data-args"));
-      return parts.length < 2 || Object.keys(args).some(function (k) { return args[k] === parts[1]; });
-    })[0];
-    if (btn && !btn.disabled) btn.click();
-  }
-  runFromHash();
-  window.addEventListener("hashchange", runFromHash);
-
-  var page = document.querySelector(".job-page");
-  if (!page) return;
-  var titleEl = document.getElementById("job-title");
-  var descEl = document.getElementById("job-desc");
-  var fieldsEl = document.getElementById("job-fields");
-  var choicesEl = document.getElementById("job-choices");
-  var outEl = document.getElementById("job-out");
-  var go = document.getElementById("job-go");
-  var close = document.getElementById("job-close");
-  var progress = document.getElementById("job-progress");
-  var timer = null, spec = null, ran = false;
-
   function stopPoll() {
     if (timer) { clearInterval(timer); timer = null; }
+    if (waiting) { clearTimeout(waiting); waiting = null; }
+    if (clock) { clearInterval(clock); clock = null; }
     progress.hidden = true;
   }
 
-  function hide() {
-    stopPoll();
-    if (desktop) desktop.close(window);
-    else if (ran) location.replace(spec.done);
-    else if (history.length > 1) history.back();
-    else location.href = "/activity";
-  }
-
   function showText(text) {
-    outEl.hidden = false;
+    fold.hidden = false;
     outEl.textContent = text || "";
     outEl.scrollTop = outEl.scrollHeight;
   }
@@ -100,20 +106,17 @@
   function tail(log) {
     fetch("/activity/" + encodeURIComponent(log)).then(function (r) {
       return r.json().then(function (run) {
-        if (!r.ok) { stopPoll(); showText(run.error); return; }
-        showText(run.text + (run.state === "killed" ? "\n[kelso] this run was killed before it finished\n" : ""));
+        if (!dialog.open) return;
+        if (!r.ok) { finish("failed", run.error); return; }
+        showText(run.text);
         if (run.state === "running") return;
-        stopPoll();
-        // A detached run neither passed nor failed; kelso stopped watching it.
-        if (run.state !== "detached") outEl.classList.add(run.state === "ok" ? "ok" : "bad");
-        // The page that asked is stale now: its status and last action moved.
-        if (ran && desktop) desktop.refresh(window, spec.done);
+        finish(run.state);
       });
     }).catch(function () {});
   }
 
   function follow(log) {
-    progress.hidden = false;
+    running("running");
     timer = setInterval(function () { tail(log); }, 1000);
     tail(log);
   }
@@ -124,16 +127,13 @@
       return r.json();
     }).then(function (job) {
       if (job.log) {
-        history.replaceState(null, "", viewOf(job.log, spec.title));
         follow(job.log);
       } else if (job.state === "failed" || job.state === "done") {
-        progress.hidden = true;
-        showText(job.error || job.state);
-        outEl.classList.add(job.state === "done" ? "ok" : "bad");
+        finish(job.state, job.error || "");
       } else {
-        setTimeout(function () { awaitLog(id); }, 500);
+        waiting = setTimeout(function () { awaitLog(id); }, 500);
       }
-    }).catch(function () { setTimeout(function () { awaitLog(id); }, 2000); });
+    }).catch(function () { waiting = setTimeout(function () { awaitLog(id); }, 2000); });
   }
 
   function chosen() {
@@ -156,12 +156,11 @@
       if (input.value.trim()) args[input.name] = input.value;
     });
     ran = true;
-    if (spec.closes && desktop) desktop.closeOpener(window);
     fieldsEl.querySelectorAll("input").forEach(function (i) { i.disabled = true; });
     choicesEl.querySelectorAll("input").forEach(function (i) { i.disabled = true; });
     settle();
-    showText("queued…");
-    progress.hidden = false;
+    showText("");
+    running("queued");
     fetch("/jobs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -169,17 +168,30 @@
     }).then(function (r) {
       return r.json().then(function (body) { return { ok: r.ok, body: body }; });
     }).then(function (res) {
-      if (!res.ok) { progress.hidden = true; showText(res.body.error || "failed"); return; }
+      if (!res.ok) { finish("failed", res.body.error || "failed"); return; }
       awaitLog(res.body.id);
-    }).catch(function (err) { progress.hidden = true; showText(String(err)); });
+    }).catch(function (err) { finish("failed", String(err)); });
   }
 
   function show(s) {
     spec = s;
+    ran = false;
     titleEl.textContent = s.title;
-    document.title = s.title + " · kelso";
     descEl.textContent = s.desc;
     descEl.hidden = !s.desc;
+    fieldsEl.textContent = "";
+    choicesEl.textContent = "";
+    stopPoll();
+    started = 0;
+    stateEl.hidden = true;
+    timeEl.textContent = "";
+    fold.hidden = true;
+    fold.open = !!s.log;
+    outEl.textContent = "";
+    outEl.classList.remove("ok", "bad");
+    go.hidden = false;
+    close.textContent = "Cancel";
+    close.classList.remove("default");
     s.fields.forEach(function (f) {
       var input = document.createElement("input");
       input.name = f.name;
@@ -213,7 +225,11 @@
     if (first) first.checked = true;
     choicesEl.hidden = !s.choices.length;
     go.disabled = s.choices.length > 0 && !first;
-    if (s.autorun) {
+    dialog.showModal();
+    if (s.log) {
+      settle();
+      follow(s.log);
+    } else if (s.autorun) {
       submit();
     } else if (s.fields.length) {
       fieldsEl.querySelector("input").focus();
@@ -222,20 +238,14 @@
     }
   }
 
+  document.querySelectorAll(".job-open").forEach(function (btn) {
+    btn.addEventListener("click", function () { show(specOf(btn)); });
+  });
   go.addEventListener("click", submit);
-  close.addEventListener("click", hide);
-  if (page.hasAttribute("data-log")) {
-    settle();
-    follow(page.getAttribute("data-log"));
-    return;
-  }
-  var key = "job:" + new URLSearchParams(location.search).get("id");
-  try {
-    var handed = sessionStorage.getItem(key);
-    sessionStorage.removeItem(key);
-    show(JSON.parse(handed));
-  } catch (e) {
-    showText("There is no job here to run. Open it again from its button.");
-    settle();
-  }
+  close.addEventListener("click", function () { dialog.close(); });
+  // Also what Escape does.
+  dialog.addEventListener("close", function () {
+    stopPoll();
+    if (ran) location.assign(spec.done);
+  });
 })();

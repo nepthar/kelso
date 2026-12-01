@@ -1,3 +1,4 @@
+{% from "macros.html" import card_head %}
 {#- A kelsod ConfigRequest as one form. Submitting posts `set.<name>` for each
   field to `action`; `web.submitted_values` reads them back. js/configform.js
   keeps Save and Cancel hidden until something has changed. -#}
@@ -32,7 +33,7 @@
 <div class="scroll"><table class="kv"><tbody>
 {% for f in fields %}
 <tr><td class="key">{{ f.name }}
-  {%- if f.name in missing %}<span class="req warnish" title="Required, not set">*</span>{% endif %}</td>
+  {%- if f.name in missing %}<span class="req" title="Required, not set">required</span>{% endif %}</td>
   <td class="field">{{ _control(f) }}</td>
   <td class="muted wrap">{{ f.get('desc') or '' }}</td></tr>
 {% endfor %}
@@ -46,7 +47,7 @@
   unnamed, `data-ui`, and post nothing of their own. -#}
 {% macro _routes_table(fields) -%}
 {% if not fields[0].choices %}
-<p class="empty">No route providers are set up. Add one in the Routes window.</p>
+<p class="empty">No route providers are set up. Add one under Routes.</p>
 {% else %}
 <div class="scroll"><table class="kv routes-pick"><thead><tr><th>Route</th><th>Providers</th><th>Primary URL</th><th>Description</th></tr></thead><tbody>
 {% for f in fields %}
@@ -72,13 +73,12 @@
 {% endif %}
 {%- endmacro %}
 
-{#- `dialog`: the form is a dialog window's, so Save and Cancel are always
-  there and Save is live from the start. -#}
-{% macro config_form(request, action, hidden={}, dialog=false) -%}
+{#- The form as a card, titled `title`; its groups of fields are tabs in the
+  title strip. `cancel`: where Cancel goes on a page that is nothing but this
+  form, and then Save and Cancel are always there and Save is live from the
+  start. `note` is a short remark in the strip. -#}
+{% macro config_form(request, action, hidden={}, title="Configuration", cancel="", note="") -%}
 {% set fields = request.get('fields') or [] %}
-{% if not fields and not dialog %}
-<p class="empty">Nothing to configure.</p>
-{% else %}
 {% set missing = request.get('missing') or [] %}
 {#- Params, options, routes and advanced config are tabs; a missing field is
   always on the first. -#}
@@ -87,31 +87,30 @@
   {%- set section = f.get('section') or 'config' -%}
   {% do (basic if section == 'config' or f.name in missing else advanced if section == 'advanced' else routes if section == 'route' else options).append(f) %}
 {%- endfor %}
-<form method="post" action="{{ action }}" class="cfg-form">
+{% set panels = [] %}
+{% for id, label, group in [('params', 'Params', basic), ('options', 'Options', options), ('routes', 'Routes', routes), ('advanced', 'Advanced', advanced)] if group %}
+{% do panels.append((id, label, group)) %}
+{% endfor %}
+{% set tabs = [] %}
+{% if panels|length > 1 %}{% for id, label, group in panels %}{% do tabs.append(('cfg-' ~ id, label)) %}{% endfor %}{% endif %}
+<form method="post" action="{{ action }}" class="card cfg-form">
+  {{ card_head(title, note, tabs) }}
   {% for k, v in hidden.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
-  {% set panels = [] %}
-  {% for id, label, group in [('params', 'Params', basic), ('options', 'Options', options), ('routes', 'Routes', routes), ('advanced', 'Advanced', advanced)] if group %}
-  {% do panels.append((id, label, group)) %}
-  {% endfor %}
   {% if not panels %}
   <p class="empty">Nothing to configure.</p>
-  {% elif panels|length > 1 %}
-  <menu role="tablist">
-    {%- for id, label, group in panels %}<li role="tab" aria-selected="{{ 'true' if loop.first else 'false' }}"><a href="#cfg-{{ id }}">{{ label }}</a></li>{% endfor -%}
-  </menu>
+  {% elif tabs %}
   {% for id, label, group in panels %}
-  <div class="pane tabpanel" role="tabpanel" id="cfg-{{ id }}"{% if not loop.first %} hidden{% endif %}>{{ _routes_table(group) if id == 'routes' else _table(group, missing) }}</div>
+  <div role="tabpanel" id="cfg-{{ id }}"{% if not loop.first %} hidden{% endif %}>{{ _routes_table(group) if id == 'routes' else _table(group, missing) }}</div>
   {% endfor %}
   {% elif panels[0][0] == 'routes' %}
   {{ _routes_table(panels[0][2]) }}
   {% else %}
   {{ _table(panels[0][2], missing) }}
   {% endif %}
-  {% if dialog %}
-  <div class="cfg-actions dialog-buttons"><button type="submit" class="cfg-save default">Save</button><button type="button" data-close>Cancel</button></div>
-  {% else %}
-  <div class="cfg-actions"><button type="submit" class="cfg-save default" disabled>Save</button><button type="button" class="cfg-cancel">Cancel</button></div>
+  {% if cancel %}
+  <div class="cfg-actions form-buttons"><a class="btn" href="{{ cancel }}">Cancel</a><button type="submit" class="cfg-save default">Save</button></div>
+  {% elif panels %}
+  <div class="cfg-actions"><button type="button" class="cfg-cancel">Cancel</button><button type="submit" class="cfg-save default" disabled>Save</button></div>
   {% endif %}
 </form>
-{% endif %}
 {%- endmacro %}

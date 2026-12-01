@@ -306,13 +306,6 @@ def test_a_page_of_icons_does_not_spend_the_rate_limit(client, fake, monkeypatch
   assert client.get("/host").status_code == 200
 
 
-def test_the_start_menu_asks_for_each_icon_by_app_and_route(client, fake):
-  text = client.get("/").text
-  assert 'src="/icons/kelso-ui"' in text
-  assert 'data-icon="/icons/kelso-ui"' in text
-  assert "/icons/kelso-ui/main" in text
-
-
 def test_a_page_that_answers_everything_is_read_for_its_icon_link(
   client, fake, monkeypatch, site
 ):
@@ -375,3 +368,66 @@ def test_this_app_draws_its_own_icon_without_asking_itself(
   assert response.headers["content-type"] == "image/svg+xml"
   assert b"<path" in response.content and response.content != SVG
   assert one.hits == []
+
+
+def test_a_server_that_labels_any_page_an_image_is_not_believed(
+  client, fake, monkeypatch, site
+):
+  # As nginx does when it answers every path with one page: the type comes
+  # from the extension asked for, not from what is sent.
+  text = b'Hello from the server listening on the "main" route!'
+  one = site(
+    {
+      "/icon.svg": ("image/svg+xml", text),
+      "/favicon.ico": ("image/x-icon", text),
+      "/": ("text/plain", text),
+    }
+  )
+  _routes(monkeypatch, ("main", one.url))
+  response = client.get("/icons/kelso-ui")
+  assert response.content == _drawn("app")
+  assert response.headers["content-type"] == "image/svg+xml"
+
+
+@pytest.mark.parametrize(
+  "body, kind",
+  [
+    (b"\x89PNG\r\n\x1a\nrest", "image/png"),
+    (b"\xff\xd8\xff\xe0rest", "image/jpeg"),
+    (b"GIF89arest", "image/gif"),
+    (ICO, "image/x-icon"),
+    (b"RIFF\x00\x00\x00\x00WEBPVP8 ", "image/webp"),
+    (SVG, "image/svg+xml"),
+    (b'\xef\xbb\xbf<?xml version="1.0"?>\n<!-- x -->\n<svg>', "image/svg+xml"),
+    (b"<html><body><svg></svg></body></html>", None),
+    (b"Hello", None),
+    (b"", None),
+  ],
+)
+def test_an_icon_is_known_by_its_bytes(body, kind):
+  assert appicons._image_kind(body) == kind
+
+
+def test_an_icon_is_served_as_what_it_is_not_what_it_was_labelled(
+  client, fake, monkeypatch, site
+):
+  png = b"\x89PNG\r\n\x1a\nrest"
+  one = site({"/icon.svg": ("image/svg+xml", png)})
+  _routes(monkeypatch, ("main", one.url))
+  response = client.get("/icons/kelso-ui")
+  assert response.content == png and response.headers["content-type"] == "image/png"
+
+
+def test_an_icon_found_once_is_kept_when_a_later_look_finds_nothing(
+  client, fake, monkeypatch, site
+):
+  one = site({"/icon.svg": ("image/svg+xml", SVG)})
+  _routes(monkeypatch, ("main", one.url))
+  assert client.get("/icons/kelso-ui").content == SVG
+  # The app stops answering, and the kept icon is due to be looked for again.
+  one.files.clear()
+  appicons._kept[("kelso-ui", "")] = (0, appicons._kept[("kelso-ui", "")][1])
+  assert client.get("/icons/kelso-ui").content == SVG
+  expires, found = appicons._kept[("kelso-ui", "")]
+  assert found == ("image/svg+xml", SVG)
+  assert expires - time.monotonic() <= appicons.MISSING_FOR

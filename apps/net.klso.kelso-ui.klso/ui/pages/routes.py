@@ -48,7 +48,9 @@ def new(page: PageDep, tag: str = "", kind: str = ""):
     return see(f"/routes/{quote(tag.strip())}", kind=kind)
   page.title = "New route provider"
   kinds = api("/route-providers")["kinds"]
-  return page.render("pages/route_new.html", "New route provider", kinds=kinds)
+  return page.render(
+    "pages/route_new.html", "New route provider", back="/routes", kinds=kinds
+  )
 
 
 @router.get("/routes/{tag}")
@@ -57,7 +59,7 @@ def provider(page: PageDep, tag: str, kind: str = ""):
   query = f"?kind={quote(kind)}" if kind else ""
   config = api(f"/route-providers/{quote(tag)}/config-request{query}")
   return page.render(
-    "pages/route_provider.html", tag, config=config, tag=tag, kind=kind
+    "pages/route_provider.html", tag, back="/routes", config=config, tag=tag, kind=kind
   )
 
 
@@ -74,4 +76,4 @@ async def post_provider(tag: str, request: Request):
     )
   except ApiError as e:
     return see(f"/routes/{quote(tag)}", kind=kind or None, err=str(e))
-  return see("/done", ok=f"Saved {tag}", then="/routes")
+  return see("/routes", ok=f"Saved {tag}")

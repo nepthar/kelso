@@ -1,10 +1,10 @@
-{#- A page with no desktop behind it: one dialog on the desktop. -#}
+{#- A page with no sidebar and no header bar: `content` is all there is, edge
+  to edge. Sign-in and refusals put one card in it (box.html); a page that can
+  be popped out into a bare browser window extends `layout`, which is this
+  file when it is asked for with `?pop=1` and frame.html otherwise. -#}
 {% extends "base.html" %}
 {% block body %}
-<div class="solo">
-<div class="pane solo-box">
-  <div class="titlebar"><div class="titlebar-text">{{ hostname|default('', true)|brand }}: {{ title|lower }}</div></div>
-  <div class="solo-body">{% block content %}{% endblock %}</div>
-</div>
-</div>
+<main class="solo">{% block content %}{% endblock %}</main>
+<script src="{{ asset('js/page.js') }}"></script>
+{% block scripts %}{% endblock %}
 {% endblock %}

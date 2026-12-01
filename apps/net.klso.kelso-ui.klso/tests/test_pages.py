@@ -7,7 +7,7 @@ import web
 from fakekelsod import EVIL
 
 PAGES = [
-  "/",
+  "/apps",
   "/host",
   "/logs",
   "/apps/kelso-ui",
@@ -17,8 +17,11 @@ PAGES = [
   "/apps/kelso-ui/shell",
   "/apps/mealie/shell",
   "/host/shell",
+  "/host/shell?pop=1",
+  "/apps/kelso-ui/shell?pop=1",
   "/catalog",
-  "/catalog?app=kelso-ui",
+  "/catalog/examples/kelso-ui",
+  "/catalog/examples/broken",
   "/volumes",
   "/backups",
   "/routes",
@@ -26,9 +29,6 @@ PAGES = [
   "/routes/fresh?kind=pangolin",
   "/routes/new",
   "/volumes/new",
-  "/done?then=/routes&ok=Saved",
-  "/job",
-  "/job/x.log",
   "/settings",
   "/cron",
   "/activity",
@@ -64,11 +64,11 @@ def test_every_asset_is_served(client, fake, path):
 def test_nothing_loads_from_off_the_box(client, fake, path):
   text = client.get(path).text
   for url in re.findall(r'<(?:script|link)\b[^>]*(?:src|href)="([^"]+)"', text):
-    assert url.startswith(("/static/", "data:")), url
+    assert url.startswith(("/static/", "/stripes.css?", "data:")), url
 
 
 def test_a_klso_md_card_shows_as_markdown(client, fake):
-  assert 'class="language-markdown"' in client.get("/catalog").text
+  assert 'class="language-markdown"' in client.get("/catalog/examples/broken").text
 
 
 def test_routes_page_lists_published_routes(client, fake):
@@ -81,7 +81,7 @@ def test_routes_page_lists_published_routes(client, fake):
 @pytest.mark.parametrize(
   "path, location",
   [
-    ("/apps", "/host"),
+    ("/", "/apps"),
     ("/routes/new?tag=fresh&kind=pangolin", "/routes/fresh?kind=pangolin"),
   ],
 )
@@ -95,13 +95,13 @@ def test_unknown_path_is_a_framed_404(client):
   response = client.get("/nope/x")
   assert response.status_code == 404
   assert "No such page." in response.text
-  assert 'class="head"' in response.text
+  assert '<nav class="side"' in response.text
 
 
-def test_missing_version_is_a_dash_not_an_entity(client, fake):
-  row = client.get("/host").text.split("/apps/jellyfin")[1].split("</tr>")[0]
-  assert "—" in row
-  assert "&amp;mdash;" not in row
+def test_a_fact_with_nothing_to_show_is_left_out(client, fake):
+  card = _tiles(client.get("/apps").text)["jellyfin"]
+  assert "version</span>" not in card and 'class="tile-desc"' not in card
+  assert "—" not in card and "None" not in card
 
 
 def test_kelsod_down_renders_inside_the_frame(client, fake):
@@ -112,6 +112,9 @@ def test_kelsod_down_renders_inside_the_frame(client, fake):
   assert "kelsod said &lt;b&gt;no&lt;/b&gt;" in response.text
   # The handler named the page before kelsod failed it.
   assert "<h1>kelso-ui</h1>" in response.text
+  # The sidebar still draws, and says so.
+  assert '<span class="mark danger"></span>kelsod unreachable' in response.text
+  assert 'href="/host/shell"' in response.text
 
 
 def test_kelsod_down_is_json_for_fetch(client, fake):
@@ -129,81 +132,76 @@ def test_version_skew_is_announced(client, fake):
 
 def test_notice_banner_escapes(client, fake):
   text = client.get("/routes?err=bad+%3Cb%3E").text
-  assert '<div class="error"><p>bad &lt;b&gt;</p></div>' in text
+  assert '<div class="notice error"><b>bad &lt;b&gt;</b></div>' in text
   assert '<div class="notice">Added x</div>' in client.get("/volumes?ok=Added+x").text
 
 
-def test_the_start_menu_has_a_folder_per_loaded_app(client, fake):
-  text = client.get("/").text
-  assert "is-app" not in text, "apps are no longer desktop icons"
-  assert 'data-src="/apps/kelso-ui"' in text
-  assert 'data-src="/apps/kelso-ui/logs"' in text
-  assert 'data-src="/apps/kelso-ui/shell?unit=main"' in text
-  assert ">Shell - main<" in text
-  assert 'data-run="cmd:test"' in text
-  assert 'data-run="stop"' in text, "kelso-ui is running"
-  assert 'data-run="start"' in text, "jellyfin is stopped"
-  assert 'data-src="/apps/immich"' in text
-  assert 'data-src="/apps/mealie"' not in text, "unloaded"
-  assert 'data-src="/apps/jellyfin/shell' not in text, "nothing running"
-  assert 'data-run="up"' in text and 'data-run="down"' in text
-  assert 'data-title="main"' in text and 'kelso.example.test"' in text, "a link"
-  for item in web.NAV:
-    assert f'data-src="{item.href}"' in text
+def _row(text, href):
+  return text.split(f'<a class="side-row" href="{href}"')[1].split("</a>")[0]
 
 
-def test_the_desktop_groups_its_icons_under_a_status_group(client, fake):
-  text = client.get("/").text
-  status, kelso, sites = (
-    text.index("<legend>Status</legend>"),
-    text.index("<legend>Kelso</legend>"),
-    text.index("<legend>Published Sites</legend>"),
+def test_the_sidebar_lists_every_section_and_marks_where_you_are(client, fake):
+  text = client.get("/apps/kelso-ui/logs").text
+  manage, host = (
+    text.index('<div class="side-label">Manage</div>'),
+    text.index('<div class="side-label">Host</div>'),
   )
-  assert status < kelso < sites
-  assert text.index('data-src="/catalog"') in range(kelso, sites)
-  assert text.index('data-url="https://kelso.example.test"') > sites
-  assert 'data-src="/host#host-system"' in text
-  assert '<span class="status-host">tycho ' in text
-  assert "up 12d 4h" in text and "load 0.42 0.38 0.30" in text
-  assert ">38%<" in text and ">50%<" in text, "memory, then the disk"
+  assert manage < host
+  rows = re.findall(r'<a class="side-row" href="([^"]+)"', text)
+  assert rows == [item.href for section in web.NAV for item in section.items]
+  assert text.index('href="/cron"') < host < text.index('href="/host"')
+  assert _row(text, "/apps").startswith(' aria-current="page">')
+  assert text.count('aria-current="page"') == 1
+  # The longest match wins: the host's shell is Shell, not Overview.
+  shell = client.get("/host/shell").text
+  assert _row(shell, "/host/shell").startswith(' aria-current="page">')
+  assert "aria-current" not in _row(shell, "/host")
 
 
-def test_an_app_without_commands_still_lists_the_folder_greyed(client, fake):
-  text = client.get("/").text
-  assert 'class="menu-item is-empty"' in text
-  assert "(Empty)" in text
+def test_the_sidebar_names_the_host_the_version_and_the_instance(
+  client, fake, monkeypatch
+):
+  monkeypatch.setitem(web.templates.globals, "INSTANCE_ID", "1a2b")
+  text = client.get("/volumes").text
+  assert '<span class="side-host">tycho &lt;i' in text
+  assert 'title="1a2b"><span class="mark ok"></span>kelso 0.1.0</span>' in text
 
 
-def test_host_offers_start_and_stop_for_every_app(client, fake):
-  verbs = {b["verb"] for b in _job_buttons(client.get("/host").text)}
+def test_the_sidebar_foot_counts_apps_and_meters_the_host(client, fake):
+  text = client.get("/volumes").text
+  foot = text.split('<div class="side-foot">')[1].split("</nav>")[0]
+  # kelso-ui and immich run; jellyfin needs config and immich has an update.
+  assert '<span class="mono">2</span> running' in foot
+  assert '<span class="mark"></span>2 need attention' in foot
+  assert '<span class="badge" title="2 need attention">2</span>' in _row(text, "/apps")
+  meters = re.findall(
+    r"<span>(\w+)</span>\s*<svg[^>]*><rect width=\"(\d+)\"[^>]*/></svg>\s*"
+    r'<span class="mono">(\d+)%</span>',
+    foot,
+  )
+  assert meters == [("CPU", "50", "50"), ("Mem", "38", "38"), ("Disk", "50", "50")]
+  assert 'action="/logout"' in foot
+
+
+def test_no_badge_when_nothing_needs_attention(client, fake, monkeypatch):
+  calm = [a for a in fakekelsod.APPS if a["app_id"] == "kelso-ui"]
+  monkeypatch.setitem(fakekelsod.GET, "/apps", {"apps": calm})
+  side = client.get("/volumes").text.split('<nav class="side"')[1].split("</nav>")[0]
+  assert 'class="badge"' not in side and "attention" not in side
+  assert '<span class="mono">1</span> running' in side
+
+
+def test_apps_offers_start_and_stop_for_every_app(client, fake):
+  verbs = {b["verb"] for b in _job_buttons(client.get("/apps").text)}
   assert {"up", "down"} <= verbs
+  assert not _job_buttons(client.get("/host").text)
 
 
-def test_a_route_icon_is_its_primary_url(client, fake):
-  text = client.get("/").text
-  assert 'data-url="https://kelso.example.test"' in text
-  assert "kelso.lan.test" not in text
-  assert 'data-title="Kelso UI admin"' not in text, "not reachable"
-
-
-def test_a_route_that_is_not_http_gets_no_icon(client, fake, monkeypatch):
-  bad = {**fakekelsod.APP_DETAIL["routes"][0], "published_url": "javascript:x"}
-  monkeypatch.setitem(
-    fakekelsod.GET, "/apps/kelso-ui", {**fakekelsod.APP_DETAIL, "routes": [bad]}
-  )
-  assert 'data-url="http://10.0.0.5:10001"' not in client.get("/").text
-
-
-def test_an_app_kelsod_cannot_describe_keeps_its_folder(client, fake):
-  text = client.get("/desktop/icons").text
-  assert 'data-src="/apps/immich"' in text
-  assert "<html" not in text
-
-
-def test_pages_may_be_framed_only_by_each_other(client, fake):
+def test_nothing_may_frame_a_page(client, fake):
   headers = client.get("/volumes").headers
-  assert "frame-ancestors 'self'" in headers["content-security-policy"]
-  assert headers["x-frame-options"] == "SAMEORIGIN"
+  assert "frame-ancestors 'none'" in headers["content-security-policy"]
+  assert "frame-src 'none'" in headers["content-security-policy"]
+  assert headers["x-frame-options"] == "DENY"
 
 
 def _job_buttons(text):
@@ -229,19 +227,49 @@ def test_job_buttons_carry_parseable_json(client, fake):
   assert not any(b["verb"] == "start" for b in buttons)
 
 
-def test_catalog_link_opens_its_card(client, fake):
-  text = client.get("/catalog?app=kelso-ui").text
-  assert 'id="catalog-shade" class="shade" data-close="/catalog">' in text
-  assert '<article class="app-card" id="card-examples--kelso-ui">' in text
-  assert '<article class="app-card" id="card-examples--mealie" hidden>' in text
-  closed = client.get("/catalog").text
-  assert 'id="catalog-shade" class="shade" hidden>' in closed
+def test_catalog_is_a_table_per_repo(client, fake):
+  text = client.get("/catalog").text
+  repos = text.split('<section class="card repo">')[1:]
+  names = [r.split("<h2>")[1].split("</h2>")[0] for r in repos]
+  assert "examples" in names and "local" in names
+  examples = repos[names.index("examples")]
+  assert examples.count('<td class="name">') == 3
+  assert 'href="/catalog/examples/kelso-ui">' in examples
+  assert 'data-verb="repo-remove"' in text
+  assert "No apps in local." in repos[names.index("local")]
 
 
-def test_the_desktop_is_titled_with_the_daemons_hostname(client, fake):
-  text = client.get("/").text
-  assert '<span class="tray-host">tycho &lt;i' in text
-  assert '<div class="start-band"><span>kelso <b>tycho &lt;i' in text
+def test_catalog_row_offers_load_or_reload(client, fake):
+  text = client.get("/catalog").text
+  examples = next(
+    r for r in text.split('<section class="card repo">')[1:] if "<h2>examples</h2>" in r
+  )
+  kelso_ui, mealie, broken = examples.split("<tr>")[2:]
+  assert "Reload</button>" in kelso_ui and "marks something DANGER" in kelso_ui
+  # A manifest that moved on is a status under the load status, explained on
+  # hover, not a sentence in the description.
+  assert (
+    '<span class="status attention" title="The manifest has changed since this '
+    'app was loaded. Reload to pick up the changes."><span class="mark"></span>'
+    "changes</span>" in kelso_ui
+  )
+  assert "changes</span>" not in mealie and "has changed since" not in mealie
+  assert (
+    '<span class="status attention" title="Also carried by github. Loading from '
+    'here binds it to examples."><span class="mark"></span>also in github</span>'
+    in mealie
+  )
+  assert "Load</button>" in mealie
+  assert 'data-verb="load"' not in broken and 'class="bundle-error"' in broken
+
+
+def test_catalog_details_page(client, fake):
+  text = client.get("/catalog/examples/kelso-ui").text
+  assert '<a class="back" href="/catalog"' in text
+  bar = text.split('<div class="bar-actions">')[1].split("</div>")[0]
+  assert 'class="job-open default"' in bar and "Reload" in bar
+  assert 'class="language-toml"' in text and 'class="access-card"' in text
+  assert client.get("/catalog/examples/nope").status_code == 404
 
 
 @pytest.mark.parametrize(
@@ -260,31 +288,25 @@ def test_brand_drops_the_last_dot_and_falls_back_to_the_instance_id(
   assert web.brand(hostname) == expected
 
 
-def test_the_tray_names_the_version_and_instance_id(client, fake, monkeypatch):
-  monkeypatch.setitem(web.templates.globals, "INSTANCE_ID", "1a2b")
-  tray = client.get("/").text.split('<div class="tray"')[1].split(">")[0]
-  assert "kelso 0.1.0 over" in tray and "1a2b" in tray
-
-
 def test_sign_in_is_titled_with_the_daemons_hostname(client, fake):
-  assert '<div class="titlebar-text">tycho &lt;i' in client.get("/login").text
+  assert '<span class="side-host">tycho &lt;i' in client.get("/login").text
 
 
 def test_sign_in_uses_the_hostname_kelsod_already_gave(client, fake):
-  client.get("/")
+  client.get("/volumes")
   fake.fail = "down"
-  assert '<div class="titlebar-text">tycho &lt;i' in client.get("/login").text
+  assert '<span class="side-host">tycho &lt;i' in client.get("/login").text
 
 
 def test_sign_in_still_works_when_kelsod_does_not_answer(client, fake):
   fake.fail = "down"
   response = client.get("/login")
   assert response.status_code == 200
-  assert '<div class="titlebar-text">Kelso' in response.text
+  assert '<span class="side-host">Kelso' in response.text
 
 
 def test_every_page_has_the_dune_favicon(client, fake):
-  for path in ("/", "/login"):
+  for path in ("/apps", "/login"):
     icon = re.search(
       r'<link rel="icon" type="image/svg\+xml" href="([^"]+)">', client.get(path).text
     )
@@ -304,7 +326,8 @@ def test_byline_links_only_an_http_url(client, fake, monkeypatch):
 
 def test_config_form(client, fake):
   text = client.get("/apps/kelso-ui").text
-  form = text.split('class="cfg-form"')[1].split("</form>")[0]
+  form = text.split('class="card cfg-form"')[1].split("</form>")[0]
+  assert "<h2>Configuration</h2>" in form, "the tabs sit in the card's title strip"
   assert '<a href="#cfg-params">Params</a>' in form
   basic = form.split('id="cfg-params"')[1].split('role="tabpanel"')[0]
   options = form.split('id="cfg-options"')[1].split('role="tabpanel"')[0]
@@ -365,33 +388,110 @@ def test_routes_tab_with_no_providers_says_so(client, fake, monkeypatch):
   assert "set.route." not in routes
 
 
-def test_app_ports(client, fake):
+def test_ports_lists_every_published_port_with_every_address(client, fake):
   text = client.get("/apps/kelso-ui").text
-  ports = text.split("<legend>Ports</legend>")[1].split("</fieldset>")[0]
-  assert '<td class="mono">3478/udp</td>' in ports
-  assert "&lt;i" in ports
-  info = text.split("<legend>Info</legend>")[1].split("</fieldset>")[0]
+  ports = text.split("<h2>Ports</h2>")[1].split("</details>")[0]
+  rows = ports.split("<tr>")[2:]
+  assert [r.split("</td>")[0] for r in rows] == [
+    '<td class="key">main:8080',
+    '<td class="key">main:9443',
+    '<td class="key">main:3478',
+  ]
+  main, console, stun = rows
+  # Each provider, primary first, then mDNS, then the host port.
+  vias = re.findall(
+    r'<span class="via">([^<]*)</span><a class="out" href="([^"]+)"', main
+  )
+  assert vias == [
+    ("web", "https://kelso.example.test"),
+    ("lan", "https://kelso.lan.test"),
+    ("mDNS", "http://kelso.local:10001"),
+    ("host port", "http://10.0.0.5:10001"),
+  ]
+  assert '<td class="mono">https</td>' in console and ">admin</span>" in console
+  # A plain udp port has no web address: its links cell is empty.
+  assert '<td class="mono">udp</td>' in stun and "&lt;i" in stun
+  assert '<td class="links"></td>' in stun
+  info = text.split("<h2>Info</h2>")[1].split("</section>")[0]
   assert "stun" not in info
+
+
+def test_route_address_picks_one_address_per_route():
+  from pages.apps import route_address
+
+  host = {"host_url": "http://h:1"}
+  mdns = {**host, "mdns_url": "http://x.local:1"}
+  both = [{"tag": "web", "url": "https://a"}, {"tag": "lan", "url": "https://b"}]
+  assert route_address({**mdns, "providers": both}) == "https://a"
+  assert route_address({**mdns, "providers": [{"tag": "web"}, both[1]]}) == "https://b"
+  assert route_address({**mdns, "providers": []}) == "http://x.local:1"
+  assert route_address(host) == "http://h:1"
+  assert route_address({"providers": [], "host_url": None}) is None
+
+
+def test_port_rows_merge_routes_and_ports_and_skip_what_is_not_published():
+  from pages.apps import port_rows
+
+  rows = port_rows(
+    {
+      "routes": [
+        {
+          "name": "web",
+          "unit": "u",
+          "container_port": 80,
+          "scheme": "http",
+          "providers": [
+            {"tag": "a", "url": "https://a"},
+            {"tag": "b", "url": "https://b"},
+          ],
+          "host_url": "http://h:1",
+        },
+        {"name": "off", "unit": "u", "container_port": 81, "providers": []},
+      ],
+      "ports": [
+        {
+          "name": "dns",
+          "unit": "u",
+          "container_port": 53,
+          "proto": "udp",
+          "host_port": 53,
+        },
+        {
+          "name": "idle",
+          "unit": "u",
+          "container_port": 54,
+          "proto": "tcp",
+          "host_port": None,
+        },
+      ],
+    }
+  )
+  assert [(r["where"], r["proto"], r["name"]) for r in rows] == [
+    ("u:80", "http", "web"),
+    ("u:53", "udp", "dns"),
+  ]
+  assert rows[0]["links"] == [
+    ("a", "https://a"),
+    ("b", "https://b"),
+    ("host port", "http://h:1"),
+  ]
+  assert rows[1]["links"] == []
 
 
 def test_app_volumes_biggest_first(client, fake):
   text = client.get("/volumes").text
-  table = text.split("<legend>App volumes</legend>")[1].split("<legend>")[0]
+  table = text.split("<h2>App volumes</h2>")[1].split("<h2>")[0]
   sizes = re.findall(r'<td class="muted">([^<]*)</td>\s*<td class="act">', table)
   # 601653 B, 864 B, 0 B, then the one not measured yet.
-  assert sizes == ["587.6 KB", "864.0 B", "0.0 B", "—"]
+  assert sizes == ["587.6 KB", "864.0 B", "0.0 B", ""]
 
 
 def test_only_an_orphaned_volume_is_flagged_and_deletable(client, fake):
-  table = (
-    client.get("/volumes")
-    .text.split("<legend>App volumes</legend>")[1]
-    .split("<legend>")[0]
-  )
+  table = client.get("/volumes").text.split("<h2>App volumes</h2>")[1].split("<h2>")[0]
   rows = table.split("<tr>")[2:]
   orphaned = [row for row in rows if "orphaned" in row]
   assert len(orphaned) == 1
-  assert 'class="dot bad"' in orphaned[0]
+  assert 'class="status attention"' in orphaned[0]
   assert 'value="delete-volume"' in orphaned[0]
   assert 'name="app_id" value="mealie"' in orphaned[0]
   assert not [row for row in rows if row not in orphaned and "delete-volume" in row]
@@ -399,7 +499,7 @@ def test_only_an_orphaned_volume_is_flagged_and_deletable(client, fake):
 
 def test_volume_disks_split_the_disk_into_volume_other_and_free(client, fake):
   text = client.get("/volumes").text
-  section = text.split("<legend>Volume disks</legend>")[1].split("<legend>")[0]
+  section = text.split("<h2>Volume disks</h2>")[1].split("<h2>")[0]
   data, bulk = section.split("<tr>")[2:4]
   assert '<rect class="mine" x="0" width="25.0"' in data
   assert '<rect class="other" x="25.0" width="50.0"' in data
@@ -410,8 +510,8 @@ def test_volume_disks_split_the_disk_into_volume_other_and_free(client, fake):
 def test_backups_page_shows_the_last_run_and_each_backup(client, fake):
   text = client.get("/backups").text
   assert "/mnt/nas/kelso" in text
-  assert "3 daily, 2 weekly, 1 monthly, 5 manual" in text
-  assert "1 failed" in text
+  assert "3 daily, 2 weekly, 1 monthly, 5 manual" in re.sub(r"<[^>]+>", "", text)
+  assert '<span class="status danger"><span class="mark"></span>1 failed</span>' in text
   rows = text.split("<tbody>")[-1].split("<tr>")[1:]
   assert len(rows) == 2
   assert '"backup": "20260923-030000"' in rows[0] or "20260923-030000" in rows[0]
@@ -441,7 +541,7 @@ def test_activity_says_who_started_each_run(client, fake):
   assert ">kelso_ui<" in backup
   # Recorded before `started_by` existed.
   older = next(row for row in rows if ">repo-update<" in row)
-  assert ">—<" in older
+  assert '<td class="muted"></td>' in older
 
 
 def test_cron_page_puts_upcoming_runs_above_now_and_finished_ones_below(client, fake):
@@ -449,59 +549,74 @@ def test_cron_page_puts_upcoming_runs_above_now_and_finished_ones_below(client, 
   above, below = table.split('<tr class="now-cursor">')
   # Furthest first above the line, so time runs down the page.
   assert above.index("jellyfin") < above.index("mealie")
-  assert 'class="dot running"></span>scheduled' in above
-  assert 'class="dot exited"></span>skip' in above
-  assert "nightly" in below and 'class="dot running"></span>ok' in below
+  assert 'class="status ok"><span class="mark"></span>scheduled' in above
+  assert 'class="status"><span class="mark"></span>skip' in above
+  assert "nightly" in below
+  assert 'class="status ok"><span class="mark"></span>ok' in below
   assert "2.1s" in below
 
 
-def test_app_page_order_and_routes_in_the_info_box(client, fake):
+def test_app_page_order_and_one_address_per_route_in_the_info_box(client, fake):
   text = client.get("/apps/kelso-ui").text
-  # The notices sit between the first row and the sections; not part of the order.
-  headings = [
-    h
-    for h in re.findall(r"<legend>([^<]+)</legend>", text)
-    if h != "Not ready to start"
-  ]
-  assert headings[:8] == [
+  # Each card's title strip, in visual-direction.md's order.
+  headings = re.findall(r"<h2>([^<]+)</h2>", text)
+  assert headings == [
     "Info",
-    "Access Card",
+    "Access card",
     "Configuration",
-    "Network",
-    "Commands",
+    "Connections",
     "Ports",
+    "Commands",
     "Volumes",
     "Run units",
   ]
-  assert "Routes" not in headings
-  reachable = text.split('<div class="reachable">')[1].split("</div>\n  </div>")[0]
-  # One line per provider, primary first, each tagged with its provider.
-  primary, second = (
-    reachable.index('<a href="https://kelso.example.test"'),
-    reachable.index('<a href="https://kelso.lan.test"'),
+  # Ports, Volumes and Run units are rarely read, so they start folded.
+  assert '<details class="card fold-card" id="ports">' in text
+  assert '<details class="card fold-card" id="volumes">' in text
+  assert '<details class="card fold-card units" id="units">' in text
+  info = text.split("<h2>Info</h2>")[1].split("</section>")[0]
+  assert "One address per route" not in info
+  rows = re.findall(
+    r'<td class="key">([^<]+)</td><td><a class="out" href="([^"]+)"', info
   )
-  assert primary < second
-  # Then its mDNS name, also tagged.
-  assert reachable.count('<span class="key">main:</span>') == 3
-  assert reachable.index('<a href="https://kelso.lan.test"') < reachable.index(
-    '<a href="http://kelso.local:10001"'
-  )
-  assert 'title="announced to this network by name">mDNS</span>' in reachable
-  assert 'title="main:8080 → 10001"' in reachable
-  assert (
-    '<span class="tag" title="primary: the URL the app is given for main">web</span>'
-    in reachable
-  )
-  assert '<span class="tag" title="via lan">lan</span>' in reachable
-  # No published address and no host port: nowhere to reach it, so not listed.
-  assert '<span class="key">admin:</span>' not in reachable
-  # An unpublished admin route answers on its host port, and says it is one.
-  console = reachable.split('<span class="key">console:</span>')[1].split("</div>")[0]
-  assert '<a href="https://10.0.0.5:10002"' in console
-  assert (
-    '<span class="tag" title="An admin route: not published by default">' in console
-  )
-  assert reachable.count("An admin route") == 1
+  # The default provider's address; an admin route on its host port; a route
+  # with no address at all is left out.
+  assert rows == [
+    ("main", "https://kelso.example.test"),
+    ("console", "https://10.0.0.5:10002"),
+  ]
+  assert info.count("An admin route") == 1
+  assert 'target="_blank"' in info
+
+
+def test_app_header_names_its_status_units_version_and_id(client, fake):
+  text = client.get("/apps/kelso-ui").text
+  bar = text.split('<header class="bar">')[1].split("</header>")[0]
+  assert '<img class="app-icon" src="/icons/kelso-ui"' in bar
+  assert '<span class="mono">1/1 units · v0.6.0</span>' in bar
+  assert '<div class="bar-actions"><span class="mono muted">kelso-ui</span>' in bar
+
+
+def test_the_shell_button_is_a_link_for_one_unit_and_a_menu_for_several(
+  client, fake, monkeypatch
+):
+  text = client.get("/apps/kelso-ui").text
+  assert '<a class="btn" href="/apps/kelso-ui/shell?unit=main">Shell</a>' in text
+  assert 'class="menu"' not in text
+
+  units = [dict(u, state="running") for u in fakekelsod.APP_DETAIL["units"]]
+  monkeypatch.setitem(fakekelsod.APP_DETAIL, "units", units)
+  text = client.get("/apps/kelso-ui").text
+  menu = text.split('<details class="menu">')[1].split("</details>")[0]
+  assert "Shell ▾</summary>" in menu
+  assert re.findall(r'href="([^"]+)"', menu) == [
+    "/apps/kelso-ui/shell?unit=main",
+    "/apps/kelso-ui/shell?unit=worker",
+  ]
+
+  stopped = [dict(u, state=None) for u in units]
+  monkeypatch.setitem(fakekelsod.APP_DETAIL, "units", stopped)
+  assert "/apps/kelso-ui/shell" not in client.get("/apps/kelso-ui").text
 
 
 def test_app_environment_shows_the_manifest_and_what_it_resolves_to(client, fake):
@@ -515,32 +630,40 @@ def test_app_environment_shows_the_manifest_and_what_it_resolves_to(client, fake
 
 def test_dashboard_lists_host_resources_with_a_usage_line_each(client, fake):
   text = client.get("/host").text
-  system = text.split('id="host-system"')[1]
-  cpu, memory, disk = system.split('<fieldset class="group resource">')[1:]
-  assert "<legend>Host CPU · 6 CPUs</legend>" in cpu
+  cpu, memory, disk = text.split('<section class="card resource">')[1:]
+  assert '<h2>CPU</h2><span class="card-note">6 CPUs</span>' in cpu
   # 1.6% at 214s into the hour, then 50% at 514s, on a 600x100 box.
   assert '<polyline points="35.7,98.4 85.7,50.0"/>' in cpu
-  assert "<span>50 %</span>" in cpu
-  assert cpu.count('class="lit"') == 10, "five rows of two lit at 50%"
-  assert "<legend>Host memory · 8.0 GB</legend>" in memory
-  # The meter reads /host, so it has a number before the graph has a sample.
-  assert "no samples yet" in memory and "<span>38 %</span>" in memory
+  assert '<rect width="50" height="4"/>' in cpu
+  assert '<span class="mono">50%</span>' in cpu
+  assert '<h2>Memory</h2><span class="card-note">8.0 GB</span>' in memory
+  # The bar reads /host, so it has a number before the graph has a sample.
+  assert "no samples yet" in memory and '<span class="mono">38%</span>' in memory
   # Named by where it is mounted; the device, often unreadable, on hover.
-  assert "<legend>Disk / · 2.0 TB</legend>" in disk and 'title="/dev/sda2"' in disk
-  assert "<span>50 %</span>" in disk
+  assert '<h2>Disk</h2><span class="card-note">2.0 TB</span>' in disk
+  assert '<span class="mono muted">/</span>' in disk
+  assert 'title="/dev/sda2"' in disk
+  assert '<span class="mono">50%</span>' in disk
   assert "Holds bulk, backups, &lt;i" in disk
+  assert "meter-bars" not in text
   assert "<option disabled>1 day</option>" in text
 
 
-def test_host_opens_on_apps_with_the_status_bar_below(client, fake):
-  text = client.get("/host").text
+def test_apps_and_the_host_overview_are_pages_of_their_own(client, fake):
+  apps, host = client.get("/apps").text, client.get("/host").text
+  assert "<h1>Loaded apps</h1>" in apps and 'href="/apps/immich"' in apps
+  assert 'class="resource-bar"' not in apps
+  assert "<h1>Overview</h1>" in host and 'href="/apps/immich"' not in host
+  assert 'role="tablist"' not in host
+
+
+def test_an_app_row_shows_the_apps_own_icon(client, fake):
   assert (
-    '<li role="tab" aria-selected="true"><a href="#host-apps">Apps</a></li>' in text
+    '<img class="app-icon" src="/icons/kelso-ui" alt="">' in client.get("/apps").text
   )
-  assert 'id="host-system" hidden' in text
-  bar = text.split('<div class="statusbar">')[1].split("</div>")[0]
-  fields = [f.strip() for f in bar.split("</p>") if f.strip()]
-  assert [f.split(">")[-1] for f in fields] == ["Apps: 4", "CPU: 50%", "RAM: 38%"]
+  assert '<img class="app-icon" src="/icons/kelso-ui" alt=""><h1>' in (
+    client.get("/apps/kelso-ui").text
+  )
 
 
 def test_volume_roots_name_their_disk_by_mount_point(client, fake):
@@ -549,26 +672,103 @@ def test_volume_roots_name_their_disk_by_mount_point(client, fake):
   assert ">/</td>" in text
 
 
-def test_dashboard_status_pills_by_health(client, fake):
-  rows = {
-    row.split('href="/apps/')[1].split('"')[0]: row
-    for row in client.get("/host").text.split("<tr>")
-    if 'href="/apps/' in row
+def _tiles(text):
+  return {
+    card.split('href="/apps/')[1].split('"')[0]: card
+    for card in text.split('<article class="card tile">')[1:]
   }
-  assert 'class="dot running"></span>healthy' in rows["kelso-ui"]
-  assert 'class="dot exited"></span>degraded' in rows["immich"]
-  assert 'class="dot"></span>stopped' in rows["jellyfin"]
 
 
-def test_dashboard_offers_an_update_when_the_source_moved_on(client, fake):
-  rows = {
-    row.split('href="/apps/')[1].split('"')[0]: row
-    for row in client.get("/host").text.split("<tr>")
-    if 'href="/apps/' in row
-  }
-  assert 'data-verb="update"' in rows["immich"]
-  assert 'title="Update 3.1.0 → 3.2.0"' in rows["immich"]
-  assert 'data-verb="update"' not in rows["kelso-ui"]
+def test_an_app_card_status_folds_in_needs_config(client, fake):
+  cards = _tiles(client.get("/apps").text)
+  assert 'class="status ok"><span class="mark"></span>healthy' in cards["kelso-ui"]
+  assert 'class="status warning"><span class="mark"></span>degraded' in cards["immich"]
+  assert (
+    'class="status attention"><span class="mark"></span>needs config'
+    in cards["jellyfin"]
+  )
+  assert 'class="status"><span class="mark"></span>unloaded' in cards["mealie"]
+
+
+def test_an_app_card_offers_an_update_on_its_version(client, fake):
+  cards = _tiles(client.get("/apps").text)
+  update = cards["immich"].split('<span class="tile-label">version</span>')[1]
+  assert update.startswith(' <button type="button" class="job-open tile-update"')
+  assert 'data-verb="update"' in update and ">3.1.0 → 3.2.0</button>" in update
+  assert 'data-verb="update"' not in cards["kelso-ui"]
+  assert '<span class="mono">0.6.0</span>' in cards["kelso-ui"]
+
+
+def test_an_app_card_states_its_facts(client, fake):
+  cards = _tiles(client.get("/apps").text)
+  # Counted from its run units, so a stopped app still says how many it has.
+  assert 'units</span> <span class="mono">3/4</span>' in cards["immich"]
+  assert 'units</span> <span class="mono">0/1</span>' in cards["jellyfin"]
+  assert 'volumes</span> <span class="mono">3</span>' in cards["immich"]
+  assert '<p class="tile-desc">Photos &lt;i' in cards["immich"]
+
+
+def test_an_app_card_foot_links_its_main_address(client, fake):
+  cards = _tiles(client.get("/apps").text)
+  # The default provider's address, and the routes it leaves out.
+  assert 'href="https://kelso.example.test" target="_blank"' in cards["kelso-ui"]
+  assert ">kelso.example.test<svg" in cards["kelso-ui"]
+  assert '<span class="tile-note">+2 routes</span>' in cards["kelso-ui"]
+  # No provider: the host port.
+  assert 'href="http://10.0.0.5:2283"' in cards["immich"]
+  assert "+1 route<" in cards["immich"]
+  # Not running: what stands in its way, or that it is not.
+  assert '<span class="tile-note">Fix 2 issues to start</span>' in cards["jellyfin"]
+  assert '<span class="tile-note">Not loaded</span>' in cards["mealie"]
+
+
+def test_an_app_card_offers_logs_shell_and_start_or_stop(client, fake):
+  cards = _tiles(client.get("/apps").text)
+  running, stopped = cards["kelso-ui"], cards["jellyfin"]
+  assert 'href="/apps/kelso-ui/logs" title="Logs"' in running
+  assert 'href="/apps/kelso-ui/shell" title="Shell"' in running
+  assert 'data-verb="stop"' in running and 'data-verb="start"' not in running
+  assert 'href="/apps/jellyfin/shell"' not in stopped
+  assert 'data-verb="start"' in stopped and 'data-verb="stop"' not in stopped
+
+
+@pytest.mark.parametrize(
+  "show, apps",
+  [
+    ("", ["immich", "jellyfin", "kelso-ui", "mealie"]),
+    ("running", ["immich", "kelso-ui"]),
+    ("stopped", ["jellyfin", "mealie"]),
+    # The sidebar's rule: jellyfin needs config, immich has an update.
+    ("attention", ["immich", "jellyfin"]),
+    ("nonsense", ["immich", "jellyfin", "kelso-ui", "mealie"]),
+  ],
+)
+def test_the_apps_filters(client, fake, show, apps):
+  text = client.get(f"/apps?show={show}").text
+  assert list(_tiles(text)) == apps
+  tabs = text.split('<nav class="linetabs"')[1].split("</nav>")[0]
+  assert re.findall(r'>([\w ]+) <span class="mono">(\d+)</span>', tabs) == [
+    ("All", "4"),
+    ("Running", "2"),
+    ("Stopped", "2"),
+    ("Needs attention", "2"),
+  ]
+  selected = re.findall(r'<a href="([^"]+)" aria-current="page">', tabs)
+  key = show if show in ("running", "stopped", "attention") else ""
+  assert selected == [f"/apps?show={key}" if key else "/apps"]
+
+
+def test_an_empty_filter_says_so(client, fake, monkeypatch):
+  calm = [a for a in fakekelsod.APPS if a["app_id"] == "kelso-ui"]
+  monkeypatch.setitem(fakekelsod.GET, "/apps", {"apps": calm})
+  assert "Nothing needs attention." in client.get("/apps?show=attention").text
+
+
+def test_no_apps_is_one_card_pointing_at_repos(client, fake, monkeypatch):
+  monkeypatch.setitem(fakekelsod.GET, "/apps", {"apps": []})
+  text = client.get("/apps").text
+  assert 'No apps loaded yet. Pick one from <a href="/catalog">Repos</a>' in text
+  assert "linetabs" not in text and "card tile" not in text
 
 
 def test_catalog_marks_a_bundle_that_does_not_parse(client, fake):
@@ -605,26 +805,6 @@ def test_a_bulk_volume_backup_is_a_checkbox(client, fake):
   )
 
 
-@pytest.mark.parametrize(
-  "then",
-  [
-    "//evil.test",
-    "/\\evil.test",
-    "/\t/evil.test",
-    "/\n/evil.test",
-    "https://evil.test",
-  ],
-)
-def test_done_never_continues_off_this_server(client, fake, then):
-  text = client.get("/done", params={"then": then, "ok": "Saved"}).text
-  assert '<a class="done-next" href="/host?ok=Saved">' in text
-
-
-def test_done_continues_to_a_local_path_with_its_notice(client, fake):
-  text = client.get("/done", params={"then": "/routes", "ok": "Saved web"}).text
-  assert '<a class="done-next" href="/routes?ok=Saved+web">' in text
-
-
 @pytest.mark.parametrize("value", ["//evil.test", "/\\evil.test", "/\t/evil.test", "x"])
 def test_sign_in_next_stays_on_this_server(value):
   from pages import session
@@ -635,20 +815,29 @@ def test_sign_in_next_stays_on_this_server(value):
 def test_app_volumes_say_their_access_in_a_column(client, fake):
   text = client.get("/apps/kelso-ui").text
   assert "read-only" not in text
-  volumes = text.split("<legend>Volumes</legend>")[1].split("</table>")[0]
+  volumes = text.split("<h2>Volumes</h2>")[1].split("</table>")[0]
   assert "<th>Access</th>" in volumes
   rows = volumes.split("<tr>")[2:]
   assert '<td class="muted">read</td>' in rows[0]
   assert '<td class="muted">read/write</td>' in rows[1]
 
 
-def test_a_page_links_back_to_the_desktop(client):
-  assert '<a class="to-desktop" href="/">' in client.get("/apps/kelso-ui").text
+def test_a_page_reached_from_another_has_a_back_arrow(client, fake):
+  assert '<a class="back" href="/apps"' in client.get("/apps/kelso-ui").text
+  for path in ("/logs", "/shell", "/manifest"):
+    assert '<a class="back" href="/apps/kelso-ui"' in (
+      client.get(f"/apps/kelso-ui{path}").text
+    )
+  assert '<a class="back" href="/routes"' in client.get("/routes/new").text
+  assert '<a class="back" href="/volumes"' in client.get("/volumes/new").text
+  assert 'class="back"' not in client.get("/volumes").text
 
 
-def test_network_group_says_the_mode_and_carries_its_rows(client, fake):
+def test_a_proxied_app_lists_its_connections(client, fake):
   text = client.get("/apps/kelso-ui").text
-  assert "overridden." in text
+  # The mode is on the Access card, with the manifest's own ask if overridden.
+  access = text.split("<h2>Access card</h2>")[1].split("</section>")[0]
+  assert "The manifest asks for network" in access and "overridden to" in access
   assert 'data-net-src="/apps/kelso-ui/net.json"' in text
   assert 'id="net-data"' in text and "js/net.js" in text
   assert client.get("/apps/kelso-ui/net.json").json()["rows"][1]["waiting"] is True
@@ -665,7 +854,8 @@ def test_an_open_app_has_no_table(client, fake, monkeypatch):
     {**fakekelsod.APP_CONFIG, "fields": fields},
   )
   text = client.get("/apps/kelso-ui").text
-  assert "Silently allowing access to the internet" in text
+  # Nothing to decide, so no card: the Access card already says it is open.
+  assert "<h2>Connections</h2>" not in text and "<h2>Network</h2>" not in text
   assert "data-net-src" not in text and "js/net.js" not in text
 
 
@@ -685,25 +875,61 @@ def test_remove_offers_nothing_while_the_app_runs(client, fake):
   assert all(c["disabled"] for c in choices.values())
 
 
-def test_the_manifest_dialog_shows_the_loaded_text(client, fake):
+def test_the_manifest_page_shows_the_loaded_text(client, fake):
   text = client.get("/apps/kelso-ui/manifest").text
   assert 'class="language-toml"' in text and "version = &#34;0.6.0&#34;" in text
   assert "$kelso/var/run/kelso-ui/app_bundle/manifest.toml" in text
-  assert (
-    'href="/apps/kelso-ui/manifest" data-dialog="Manifest"'
-    in client.get("/apps/kelso-ui").text
+  assert '<a class="btn" href="/apps/kelso-ui/manifest">Manifest</a>' in (
+    client.get("/apps/kelso-ui").text
   )
 
 
-def test_a_run_is_a_page_named_by_its_log(client, fake):
-  page = client.get("/job/2026-09-23T155500Z.mealie.cmd.log")
-  assert page.status_code == 404, "the fake has no such log"
-  page = client.get("/job/x.log")
-  assert page.status_code == 200
-  assert '<div class="job-page" data-log="x.log">' in page.text
-  assert '<h1 id="job-title">x</h1>' in page.text
-  titled = client.get("/job/x.log?title=Back+up+Mealie").text
-  assert '<h1 id="job-title">Back up Mealie</h1>' in titled
+def test_a_job_runs_in_a_dialog_over_the_page_that_started_it(client, fake):
+  text = client.get("/activity").text
+  assert '<dialog id="job-dialog"' in text and '<dialog id="ask-dialog"' in text
+  assert '<button type="button" class="job-open" data-title="' in text
+  assert 'data-log="' in text
+  # The run's state is one line; its output is folded under it, closed.
+  dialog = text.split('<dialog id="job-dialog"')[1].split("</dialog>")[0]
+  assert 'id="job-state" role="status" hidden' in dialog
+  assert (
+    '<details class="job-fold" id="job-fold" hidden><summary>Output</summary>' in dialog
+  )
+  # A form that used to open as a window is an ordinary page, with a way back.
+  new = client.get("/volumes/new").text
+  assert '<a class="btn" href="/volumes">Cancel</a>' in new
+  assert "data-close" not in new and "data-dialog" not in client.get("/routes").text
+  for gone in ("/job", "/job/x.log", "/done", "/desktop/icons"):
+    assert client.get(gone).status_code == 404, gone
+
+
+def test_the_app_page_keeps_its_many_verbs_in_a_toolbar(client, fake):
+  text = client.get("/apps/kelso-ui").text
+  toolbar = text.split('<div class="toolbar" role="toolbar">')[1].split("</div>")[0]
+  labels = re.findall(r">([^<>]+)</(?:a|button)>", toolbar)
+  assert [label.strip() for label in labels] == [
+    "Logs",
+    "Shell",
+    "Manifest",
+    "Stop",
+    "Restart",
+    "Reload",
+    "Back up",
+    "Remove…",
+  ]
+  assert 'class="job-open tone-stop"' in toolbar
+  assert 'class="job-open danger"' in toolbar
+
+
+def test_a_list_pages_verb_is_its_one_primary_header_button(client, fake):
+  for path, label in (
+    ("/routes", "New route provider"),
+    ("/volumes", "New host volume"),
+  ):
+    bar = client.get(path).text.split('<div class="bar-actions">')[1].split("</div>")[0]
+    assert f'<a class="btn default" href="{path}/new">{label}</a>' in bar
+  bar = client.get("/catalog").text.split('<div class="bar-actions">')[1]
+  assert 'class="job-open default"' in bar.split("</div>")[0]
 
 
 def test_an_unpicked_select_has_a_placeholder_it_cannot_go_back_to(
@@ -718,3 +944,25 @@ def test_an_unpicked_select_has_a_placeholder_it_cannot_go_back_to(
   flavor = text.split('name="set.flavor"')[1].split("</select>")[0]
   assert '<option value="" disabled selected hidden>choose one</option>' in flavor
   assert " selected>" not in flavor.split("</option>", 1)[1]
+
+
+def test_an_app_with_no_commands_has_no_commands_card(client, fake, monkeypatch):
+  monkeypatch.setitem(fakekelsod.APP_DETAIL, "commands", [])
+  assert "<h2>Commands</h2>" not in client.get("/apps/kelso-ui").text
+
+
+def test_the_volumes_card_says_where_each_unit_mounts_a_volume(client, fake):
+  text = client.get("/apps/kelso-ui").text
+  card = text.split("<h2>Volumes</h2>")[1].split("</details>")[0]
+  assert "<th>Mounted at</th>" in card and "<th>Description</th>" in card
+  rows = {
+    r.split("</td>")[0].removeprefix('<td class="key">'): r
+    for r in card.split("<tr>")[2:]
+  }
+  # Two run units, so a mount names its unit; a volume only a unit names
+  # still has a row; a description is escaped.
+  assert "<div>main:/app</div>" in rows["ui"] and "&lt;i" in rows["ui"]
+  assert "<div>main:/tls</div>" in rows["tls"]
+  assert "not bound" in rows["conn"]
+  units = text.split('id="units">')[1].split("</details>")[0]
+  assert "<h3>Volumes</h3>" not in units

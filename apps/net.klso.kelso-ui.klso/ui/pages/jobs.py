@@ -3,24 +3,8 @@ from urllib.parse import quote
 from api import STARTED_BY, ApiError, api
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from web import PageDep, render
 
 router = APIRouter()
-
-
-@router.get("/job")
-def window(page: PageDep):
-  return page.render("pages/job.html", "Job", log="")
-
-
-@router.get("/job/{log}")
-def view(page: PageDep, log: str, title: str = ""):
-  try:
-    api(f"/activity/{quote(log)}")
-  except ApiError:
-    return render(page.request, "not_found.html", "Not found", status_code=404)
-  name = log.removesuffix(".log").split(".", 1)[-1]
-  return page.render("pages/job.html", title or name, log=log)
 
 
 @router.post("/jobs")

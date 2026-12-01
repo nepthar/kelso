@@ -1,39 +1,76 @@
 {#- The components pages draw with. Pages hand these data; the markup and the
   class names the stylesheet expects live here and nowhere else.
 
-  Macros that sit inline (buttons, pills) strip their own whitespace, because
-  a stray space between two inline buttons is a visible gap.
+  Macros that sit inline (buttons, statuses) strip their own whitespace,
+  because a stray space between two inline buttons is a visible gap.
 -#}
 
+{#- A card's title strip. `note` is a short remark after the title. `tabs` puts
+  the card's views in the strip, as (panel id, label) pairs: js/tabs.js shows
+  the panel a tab names and hides its siblings, so each panel is an element
+  with that id, `role="tabpanel"`, and `hidden` on all but the first. `tag`
+  is a tag before the note, e.g. a mode. -#}
+{% macro card_head(title, note="", tabs=[], tag="") -%}
+<header class="card-head"><h2>{{ title }}</h2>
+  {%- if tabs %}<menu role="tablist">
+    {%- for id, label in tabs %}<li role="tab" aria-selected="{{ 'true' if loop.first else 'false' }}"><a href="#{{ id }}">{{ label }}</a></li>{% endfor -%}
+  </menu>{% endif %}
+  {%- if tag %}<span class="tag">{{ tag }}</span>{% endif %}
+  {%- if note %}<span class="card-note">{{ note }}</span>{% endif -%}
+</header>
+{%- endmacro %}
+
+{#- A card: `{% call card('Title') %}...{% endcall %}`. With no title it has no
+  strip. Inside, a table (in `div.scroll`) runs to the card's edges, and
+  anything else goes in `div.card-body`, which pads it. -#}
+{% macro card(title="", note="", tabs=[], id="", cls="", tag="") -%}
+<section class="card{{ ' ' ~ cls if cls }}"{% if id %} id="{{ id }}"{% endif %}>
+{% if title %}{{ card_head(title, note, tabs, tag) }}{% endif %}
+{{ caller() }}
+</section>
+{%- endmacro %}
+
+{#- A card folded to its title strip, closed until the operator opens it:
+  for a section that is rarely read. `note` summarises what is inside, so the
+  closed strip still says something. Tabs in the strip show only while open.
+  A link to #<id> opens it (page.js). -#}
+{% macro fold_card(title, note="", tabs=[], id="", cls="") -%}
+<details class="card fold-card{{ ' ' ~ cls if cls }}"{% if id %} id="{{ id }}"{% endif %}>
+<summary class="card-head"><h2>{{ title }}</h2>
+  {%- if tabs %}<menu role="tablist">
+    {%- for tid, label in tabs %}<li role="tab" aria-selected="{{ 'true' if loop.first else 'false' }}"><a href="#{{ tid }}">{{ label }}</a></li>{% endfor -%}
+  </menu>{% endif %}
+  {%- if note %}<span class="card-note">{{ note }}</span>{% endif -%}
+</summary>
+{{ caller() }}
+</details>
+{%- endmacro %}
+
+{#- A notice box above the cards it concerns: a bold sentence saying what to
+  do, then a plain one saying why. `kind`: error for something that failed. -#}
+{% macro notice(lead, why="", kind="") -%}
+<div class="notice{{ ' ' ~ kind if kind }}"><b>{{ lead }}</b>{% if why %} {{ why }}{% endif %}</div>
+{%- endmacro %}
+
 {% macro notice_banner(ok=none, err=none) -%}
-{% if err %}<div class="error"><p>{{ err }}</p></div>
+{% if err %}<div class="notice error"><b>{{ err }}</b></div>
 {% elif ok %}<div class="notice">{{ ok }}</div>
 {% endif %}
 {%- endmacro %}
 
 {% macro error_card(message) -%}
-<div class="error"><h2>Trouble talking to kelsod</h2><p>{{ message }}</p>
+<div class="notice error"><b>Trouble talking to kelsod.</b> {{ message }}
   <p class="muted">This app reaches kelsod through its admin socket, or over TCP when <code>api_address</code> is set (Docker Desktop on macOS). If kelsod answered with an error, <code>journalctl --user-unit kelsod</code> on the host says why.</p></div>
-{%- endmacro %}
-
-{#- A terminal on the websocket at `src`; terminal.js draws it. The caller sits
-  beside its status. The page links xterm.css in `head` and the three scripts
-  in `scripts`. -#}
-{% macro terminal(src) -%}
-<div class="terminal-bar">
-  {{ caller() }}
-  <span class="row terminal-state"><span class="muted" id="terminal-status">connecting</span><button type="button" id="terminal-reconnect" hidden>Reconnect</button></span>
-</div>
-<div id="terminal" class="terminal" data-src="{{ src }}"></div>
 {%- endmacro %}
 
 {% macro empty(text, short=false) -%}
 <p class="empty{{ ' short' if short }}">{{ text }}</p>
 {%- endmacro %}
 
-{#- A square status marker and its word. `dot`: running, exited, bad or none. -#}
-{% macro pill(text, dot="", title="") -%}
-<span class="pill"{% if title %} title="{{ title }}"{% endif %}><span class="{{ 'dot ' ~ dot if dot else 'dot' }}"></span>{{ text }}</span>
+{#- A status: a square and one or two lowercase words. `kind`: ok, attention,
+  warning, danger, or nothing for stopped. -#}
+{% macro status(text, kind="", title="") -%}
+<span class="status{{ ' ' ~ kind if kind }}"{% if title %} title="{{ title }}"{% endif %}><span class="mark"></span>{{ text }}</span>
 {%- endmacro %}
 
 {#- A name that labels the thing beside it, e.g. the route provider a URL
@@ -43,32 +80,31 @@
 {%- endmacro %}
 
 {#- How a recorded run ended. -#}
-{% macro run_status(status) -%}
-{%- if status == 'ok' %}{{ pill(status, 'running') }}
-{%- elif status == 'detached' %}{{ pill(status, 'exited', title='This command ran for longer than 5 minutes and kelso stopped monitoring its progress') }}
-{%- else %}{{ pill(status, 'bad') }}{% endif -%}
+{% macro run_status(state) -%}
+{%- if state == 'ok' %}{{ status(state, 'ok') }}
+{%- elif state == 'detached' %}{{ status(state, 'attention', title='This command ran for longer than 5 minutes and kelso stopped monitoring its progress') }}
+{%- else %}{{ status(state, 'danger') }}{% endif -%}
 {%- endmacro %}
 
-{#- An app's state as a square marker and its word. Expects an /apps entry. -#}
+{#- An app's state as a status. Expects an /apps entry. -#}
 {% macro app_status(app) -%}
-{% if app.get('state') == 'unloaded' %}{{ pill('unloaded', 'exited') }}
-{%- else %}{% set status = app.get('status') or 'unknown' %}
-{{- pill(status, {'healthy': 'running', 'ok': 'running', 'finished': 'running', 'degraded': 'exited'}.get(status, '')) }}{% endif %}
+{% if app.get('state') == 'unloaded' %}{{ status('unloaded') }}
+{%- else %}{% set health = app.get('status') or 'unknown' %}
+{{- status(health, {'healthy': 'ok', 'ok': 'ok', 'finished': 'ok', 'running': 'ok', 'stopped': '', 'unknown': '', 'failed': 'danger'}.get(health, 'warning')) }}{% endif %}
 {%- endmacro %}
 
 {#- An app's containers, running/total, unless nothing is loaded for them to belong to. -#}
 {% macro app_units(app) -%}
 {% set containers = app.get('containers') or {} %}
 {% if app.get('state') == 'unloaded' %}data and config kept
-{%- elif containers.get('total') %}{{ containers.get('running', 0) }}/{{ containers.total }}
-{%- else %}none{% endif %}
+{%- elif containers.get('total') %}{{ containers.get('running', 0) }}/{{ containers.total }}{% endif %}
 {%- endmacro %}
 
 {% macro sub(text, cls="") -%}
 <span class="{{ 'sub ' ~ cls if cls else 'sub' }}">{{ text }}</span>
 {%- endmacro %}
 
-{#- A timestamp shipped as UTC; shell.js rewrites it in the viewer's zone. -#}
+{#- A timestamp shipped as UTC; page.js rewrites it in the viewer's zone. -#}
 {% macro when(ts) -%}
 <time datetime="{{ ts }}">{{ ts }}</time>
 {%- endmacro %}
@@ -96,43 +132,60 @@
 <button type="{{ 'submit' if submit else 'button' }}" class="{{ 'icon danger' if danger else 'icon' }}" title="{{ label }}" aria-label="{{ label }}">{{ mdi(icon) }}</button>
 {%- endmacro %}
 
-{#- A button that opens the job window (see pages/job.html and js/jobs.js).
+{#- The filled glyph Start and Stop carry: `tone` is go or stop. -#}
+{% macro _tone(tone) -%}
+{% if tone == 'go' %}{{ mdi('play') }}{% elif tone == 'stop' %}{{ mdi('stop') }}{% endif %}
+{%- endmacro %}
+
+{#- A button that runs a job in the job dialog (modals.html, js/jobs.js).
 
   `verb` and `args` are the job; `fields` are inputs the operator fills in,
   merged into args. `choices` offers several verbs behind one button, each with
   its own label, desc, verb and args; the operator picks before Run is live.
-  `icon` is an MDI name, and then `label` is the tooltip rather than the text.
-  `done` is where to land once the job has run; the default is a reload.
-  `default` draws it as the surface's one default button.
+  `icon` is an MDI name, and then the button is that icon alone with `label`
+  as its tooltip: a row action. `bar` is a header or toolbar button, which is
+  always its label; `tone` (go, stop) gives it Start's or Stop's glyph.
+  `done` is where the page goes once the job has run and the dialog is closed;
+  the default is a reload.
+  `default` draws it as the page's one primary button, `danger` as destructive.
   The JSON attributes are single-quoted: `tojson` escapes ' but not ".
 -#}
-{% macro job_button(label, verb="", title="", desc="", args=none, fields=[], choices=[], enabled=true, autorun=false, done="", closes=false, icon="", danger=false, bar=false, tone="", default=false) -%}
-<button type="button" class="job-open{{ ' cmd' if bar else (' icon' if icon) }}{{ ' cmd-' ~ tone if tone }}{{ ' danger' if danger }}{{ ' default' if default }}"
+{% macro job_button(label, verb="", title="", desc="", args=none, fields=[], choices=[], enabled=true, autorun=false, done="", icon="", danger=false, bar=false, tone="", default=false, cls="") -%}
+<button type="button" class="job-open{{ ' icon' if icon and not bar }}{{ ' tone-' ~ tone if tone }}{{ ' danger' if danger }}{{ ' default' if default }}{{ ' ' ~ cls if cls }}"
   {%- if not enabled %} disabled{% endif %}
   {%- if icon and not bar %} title="{{ label }}" aria-label="{{ label }}"{% endif %}
   data-verb="{{ verb }}" data-title="{{ title }}" data-desc="{{ desc }}"
   data-args='{{ (args or {})|tojson }}' data-fields='{{ fields|tojson }}' data-choices='{{ choices|tojson }}'
   {%- if done %} data-done="{{ done }}"{% endif %}
-  {%- if autorun %} data-autorun="1"{% endif %}
-  {%- if closes %} data-closes="1"{% endif %}>
-  {%- if bar %}{{ mdi(icon) }}<span>{{ label }}</span>{% else %}{{ mdi(icon) if icon else label }}{% endif -%}
+  {%- if autorun %} data-autorun="1"{% endif %}>
+  {%- if bar or not icon %}{{ _tone(tone) }}{{ label }}{% else %}{{ mdi(icon) }}{% endif -%}
 </button>
 {%- endmacro %}
 
-{#- An entry on a window's command bar (frame.html's `commands`): an icon over
-  its label. `dialog` opens `href` as a dialog window over this one, via
-  shell.js. `tone`: go or stop, for a verb whose color means something.
-  `job_button(..., bar=true)` is the same entry for a verb that runs a job. -#}
-{% macro command(label, icon, href, dialog=false, tone="") -%}
-<a class="cmd{{ ' cmd-' ~ tone if tone }}" href="{{ href }}"{% if dialog %} data-dialog="{{ label }}"{% endif %}>{{ mdi(icon) }}<span>{{ label }}</span></a>
+{#- A header or toolbar button that goes somewhere: a link drawn as a button.
+  `default` draws it as the page's one primary button. -#}
+{#- A row action that goes somewhere: a line icon (icons.LINE) as a link, with
+  `label` as its tooltip. Sits beside `job_button(icon=...)`. -#}
+{% macro icon_link(label, href, icon) -%}
+<a class="btn icon" href="{{ href }}" title="{{ label }}" aria-label="{{ label }}">{{ line_icon(icon) }}</a>
 {%- endmacro %}
 
-{#- The separator between groups of commands. -#}
-{% macro command_gap() -%}<span class="cmd-sep" aria-hidden="true"></span>{%- endmacro %}
+{% macro command(label, href, default=false) -%}
+<a class="btn{{ ' default' if default }}" href="{{ href }}">{{ label }}</a>
+{%- endmacro %}
 
-{#- Opens a finished run's log in the job window, read-only. -#}
+{#- The separator between groups of buttons in a toolbar. -#}
+{% macro command_gap() -%}<span class="toolbar-sep" aria-hidden="true"></span>{%- endmacro %}
+
+{#- A header or toolbar button that drops a list: `{% call menu('Shell') %}`
+  with links (or anything) inside. A native <details>: no script. -#}
+{% macro menu(label, cls="") -%}
+<details class="menu{{ ' ' ~ cls if cls }}"><summary class="btn">{{ label }} ▾</summary><div class="menu-list">{{ caller() }}</div></details>
+{%- endmacro %}
+
+{#- Opens a finished run's log in the job dialog, read-only. -#}
 {% macro log_button(label, log, title, cls="link") -%}
-<button type="button" class="job-open {{ cls }}" data-title="{{ title }}" data-log="{{ log }}">{{ label }}</button>
+<button type="button" class="job-open{{ ' ' ~ cls if cls }}" data-title="{{ title }}" data-log="{{ log }}">{{ label }}</button>
 {%- endmacro %}
 
 {#- An app's access card, most dangerous first: level marker, category, summary
@@ -151,4 +204,31 @@
   </li>
 {% endfor %}
 </ul>{% else %}{{ empty(empty_text, short=true) }}{% endif %}
+{%- endmacro %}
+
+{#- A bundle in a repo (an /catalog entry), as a status. -#}
+{% macro bundle_status(app) -%}
+{% if app.get('configured') is none %}{{ status('invalid', 'danger', title=app.get('error') or '') }}
+{%- elif app.get('state') == 'available' %}{{ status('not loaded') }}
+{%- elif app.get('state') == 'unloaded' %}{{ status('unloaded') }}
+{%- elif app.configured == 'missing' %}{{ status('needs config', 'attention') }}
+{%- else %}{{ status('loaded', 'ok') }}{% endif %}
+{%- endmacro %}
+
+{#- Load or Reload a bundle from its repo, or nothing when its manifest could
+  not be read. The confirmation names a DANGER on its access card. -#}
+{% macro bundle_load_button(app, bar=false, default=false) -%}
+{% if app.get('configured') is not none %}
+{% set app_id = app.get('app_id') or '' %}
+{% set repo = app.get('repo') or '' %}
+{% set target = app_id ~ '@' ~ repo if repo else app_id %}
+{% set danger_note = ' Warning: its access card marks something DANGER. Review it before continuing.' if app.get('access', [])|selectattr('level', 'equalto', 'danger')|list else '' %}
+{% if app.get('state') == 'loaded' %}
+{{- job_button('Reload', 'load', title='Reload ' ~ (app.get('display_name') or app_id), args={'app': target}, bar=bar, default=default,
+    desc='Rebuilds ' ~ app_id ~ ' from ' ~ repo ~ ', restarting it if it is running. Any data and configuration it already has are kept.' ~ danger_note) -}}
+{% else %}
+{{- job_button('Load', 'load', title='Load ' ~ (app.get('display_name') or app_id), args={'app': target}, bar=bar, default=default,
+    desc='Loads ' ~ app_id ~ ' from ' ~ repo ~ ' so it can be started. Any data and configuration it already has are kept.' ~ danger_note) -}}
+{% endif %}
+{% endif %}
 {%- endmacro %}

@@ -1,14 +1,8 @@
-import colorsys
 import json
 import os
-import re
-from hashlib import blake2s
 from pathlib import Path
 
 PATH = Path(os.environ.get("KELSO_UI_SETTINGS", "/settings/settings.json"))
-HEX = re.compile(r"^#[0-9a-f]{6}$")
-# What an install with no id gets.
-PLAIN = ("#3a6ea5", "#3a6ea5")
 # Each is static/themes/<id>.css; the first is what an install starts with.
 THEMES = {"light": "Light", "dark": "Dark"}
 
@@ -44,29 +38,3 @@ def theme():
   except RuntimeError:
     chosen = None
   return chosen if chosen in THEMES else next(iter(THEMES))
-
-
-def _hex(r, g, b):
-  return "#" + "".join(f"{round(c * 255):02x}" for c in (r, g, b))
-
-
-def id_colors(instance_id):
-  if not instance_id:
-    return PLAIN
-  digest = blake2s(instance_id.encode(), digest_size=2).digest()
-  hue = digest[0] / 256
-  shift = (20 + digest[1] % 40) / 360
-  top = colorsys.hls_to_rgb(hue, 0.40, 0.45)
-  bottom = colorsys.hls_to_rgb((hue + shift) % 1, 0.24, 0.50)
-  return _hex(*top), _hex(*bottom)
-
-
-def background(instance_id):
-  try:
-    chosen = load().get("background") or {}
-  except RuntimeError:
-    chosen = {}
-  pair = (chosen.get("top"), chosen.get("bottom"))
-  if chosen.get("mode") == "custom" and all(HEX.match(c or "") for c in pair):
-    return pair
-  return id_colors(instance_id)

@@ -1,40 +1,36 @@
 {% extends "frame.html" %}
-{% from "macros.html" import job_button, when %}
+{% from "macros.html" import job_button, when, card, notice, empty, status %}
 
 {% block commands %}
-{{ job_button('Back up kelso', 'backup', icon='database-export', bar=true, title='Back up everything',
+{{ job_button('Back up kelso', 'backup', bar=true, default=true, title='Back up everything',
     desc='Backs up every app and kelso itself. Each app is stopped for the moment its data is read, then started again.',
     enabled=not view.get('problem')) }}
 {% endblock %}
 
+{% block headnote %}Backups of apps and kelso <span class="mono">{{ view.kelso_id }}</span>{% endblock %}
+
 {% block content %}
 {% set keep = view.get('keep') or {} %}
 {% set last = view.get('last_run') %}
-<p class="lede">Backups of apps and kelso {{ view.kelso_id }}</p>
-
 {% if view.get('problem') %}
-<div class="error"><h2>Backups cannot run</h2><p>{{ view.problem }}</p></div>
+{{ notice('Backups cannot run.', view.problem, 'error') }}
 {% endif %}
 
-<fieldset class="group">
-<legend>Settings</legend>
+{% call card('Settings') %}
 <div class="scroll"><table class="kv"><tbody>
-  <tr><td class="key">Backups to</td><td class="mono">{{ view.get('destination') or '—' }}</td></tr>
-  <tr><td class="key">Schedule</td><td class="mono">{{ view.schedule or 'none' }}</td></tr>
-  <tr><td class="key">Keep</td><td>{{ keep.daily }} daily, {{ keep.weekly }} weekly, {{ keep.monthly }} monthly, {{ keep.manual }} manual</td></tr>
+  <tr><td class="key">Backups to</td><td class="mono">{{ view.get('destination') or '' }}</td></tr>
+  <tr><td class="key">Schedule</td><td class="mono">{{ view.schedule or '' }}</td></tr>
+  <tr><td class="key">Keep</td><td><span class="mono">{{ keep.daily }}</span> daily, <span class="mono">{{ keep.weekly }}</span> weekly, <span class="mono">{{ keep.monthly }}</span> monthly, <span class="mono">{{ keep.manual }}</span> manual</td></tr>
   <tr><td class="key">Last run</td><td>
-    {%- if not last %}<span class="muted">never</span>
-    {%- else %}{{ when(last.time) }} · {{ last.reason }} · {{ last.failed|length ~ ' failed' if last.failed else 'ok' }}{% endif -%}
+    {%- if last %}<span class="row"><span class="mono">{{ when(last.time) }}</span><span>{{ last.reason }}</span>{{ status(last.failed|length ~ ' failed', 'danger') if last.failed else status('ok', 'ok') }}</span>{% endif -%}
   </td></tr>
 </tbody></table></div>
-{% if last and last.failed %}<ul>{% for f in last.failed %}<li>{{ f }}</li>{% endfor %}</ul>{% endif %}
-</fieldset>
+{% if last and last.failed %}<div class="card-body"><ul class="plain">{% for f in last.failed %}<li>{{ f }}</li>{% endfor %}</ul></div>{% endif %}
+{% endcall %}
 
-<fieldset class="group">
-<legend>Backups</legend>
-<div class="card">
+{% call card('Backups') %}
 {% if not view.backups %}
-<p class="empty">No backups yet.</p>
+{{ empty('No backups yet.') }}
 {% else %}
 <div class="scroll"><table><thead><tr>
   <th>App</th><th>Version</th><th>Reason</th><th>Taken</th><th>Size</th><th class="act"></th>
@@ -42,16 +38,16 @@
 {% for b in view.backups %}
 <tr>
   <td class="name">{{ b.app_id }}</td>
-  <td class="muted">{{ b.get('app_version') or '—' }}</td>
+  <td class="muted">{{ b.get('app_version') or '' }}</td>
   <td class="muted">{{ b.reason }}</td>
   <td class="muted">{{ when(b.taken_at) }}</td>
   <td class="muted">{{ b.size|size }}</td>
   <td class="act">
-    {{- job_button('restore', 'restore', icon='refresh',
+    {{- job_button('Restore', 'restore', icon='refresh',
         title='Restore ' ~ b.app_id,
         desc='Puts ' ~ b.app_id ~ "'s data, configuration and loaded copy back as backup " ~ b.id ~ ' holds them. What is there now is backed up first. The app must be stopped.',
         args={'app': b.app_id, 'backup': b.id}) -}}
-    {{- job_button('delete', 'delete-backup', icon='delete-outline', danger=true,
+    {{- job_button('Delete', 'delete-backup', icon='delete-outline', danger=true,
         title='Delete backup ' ~ b.id ~ ' of ' ~ b.app_id,
         desc='Deletes this backup of ' ~ b.app_id ~ ' and frees the space only it held. This cannot be undone.',
         args={'app': b.app_id, 'backup': b.id}) -}}
@@ -60,6 +56,5 @@
 {% endfor %}
 </tbody></table></div>
 {% endif %}
-</div>
-</fieldset>
+{% endcall %}
 {% endblock %}

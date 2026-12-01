@@ -1,14 +1,11 @@
-// The gate on any form carrying `data-confirm`: its text in the #ask-shade
+// The gate on any form carrying `data-confirm`: its text in the #ask-dialog
 // dialog (modals.html), and the form submits only on "Yes, continue".
 (function () {
-  var shade = document.getElementById("ask-shade");
-  if (!shade) return;
+  var dialog = document.getElementById("ask-dialog");
+  if (!dialog) return;
   var textEl = document.getElementById("ask-text");
   var go = document.getElementById("ask-go");
-  var close = document.getElementById("ask-close");
   var pending = null;
-
-  function hide() { shade.hidden = true; pending = null; }
 
   document.querySelectorAll("form[data-confirm]").forEach(function (form) {
     form.addEventListener("submit", function (event) {
@@ -16,7 +13,7 @@
       event.preventDefault();
       pending = form;
       textEl.textContent = form.getAttribute("data-confirm");
-      shade.hidden = false;
+      dialog.showModal();
       go.focus();
     });
   });
@@ -25,8 +22,8 @@
     if (!pending) return;
     pending.dataset.confirmed = "1";
     pending.submit();
-    hide();
+    dialog.close();
   });
-  close.addEventListener("click", hide);
-  shade.addEventListener("click", function (e) { if (e.target === shade) hide(); });
+  document.getElementById("ask-close").addEventListener("click", function () { dialog.close(); });
+  dialog.addEventListener("close", function () { pending = null; });
 })();

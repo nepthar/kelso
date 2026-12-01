@@ -1,7 +1,10 @@
+import json
 import os
+import subprocess
 
 import pytest
 
+import kelso.lib.restic as restic_lib
 from kelso.lib import recovery
 from kelso.lib.restic import Restic, ResticError, _first_error
 from tests.conftest import TEST_SEED
@@ -58,6 +61,33 @@ def test_a_backup_round_trips(tmp_path):
   assert len(Restic(tmp_path / "repo", "pw2", tmp_path / "cache").snapshots()) == 1
   with pytest.raises(ResticError, match="list backups"):
     Restic(tmp_path / "repo", "pw", tmp_path / "cache").snapshots()
+
+
+@pytest.mark.parametrize("macos", [True, False])
+def test_restic_is_kept_from_o_noatime_only_on_macos(tmp_path, monkeypatch, macos):
+  calls = []
+
+  class Recorder:
+    @staticmethod
+    def run(cmd, **_kwargs):
+      calls.append(cmd)
+      return subprocess.CompletedProcess(cmd, 0, "[]", "")
+
+  monkeypatch.setattr(restic_lib, "subprocess", Recorder)
+  monkeypatch.setattr(restic_lib, "SKIP_NOATIME", macos)
+  Restic(tmp_path / "repo", "pw", tmp_path / "cache").snapshots()
+
+  [cmd] = calls
+  wanted = f"seccomp={restic_lib.NOATIME_SECCOMP}"
+  assert (wanted in cmd) is macos
+  assert ("--security-opt" in cmd) is macos
+
+  # The one rule: fcntl(fd, F_SETFL, flags with O_NOATIME) fails with EPERM.
+  profile = json.loads(restic_lib.NOATIME_SECCOMP.read_text())
+  assert profile["defaultAction"] == "SCMP_ACT_ALLOW"
+  [rule] = profile["syscalls"]
+  assert rule["names"] == ["fcntl"] and rule["errnoRet"] == 1
+  assert [(a["index"], a["value"]) for a in rule["args"]] == [(1, 4), (2, 0o1000000)]
 
 
 @pytest.mark.parametrize(

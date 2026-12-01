@@ -2,6 +2,7 @@ import json
 import os
 import socket
 import subprocess
+import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -19,6 +20,15 @@ RESTIC_IMAGE = (
   "restic/restic:0.19.1"
   "@sha256:136600b6ff6843d61d355f7f71f460a166429f35de6fd11b568fece3c9a4d510"
 )
+
+# Docker Desktop's file sharing on macOS (VirtioFS) fails every read() of a
+# file once O_NOATIME is added to it with fcntl(F_SETFL), and restic does that
+# to each file it backs up. This profile makes only that call fail, with EPERM
+# (fcntl, F_SETFL = 4, O_NOATIME = 0o1000000), which restic ignores, so it
+# reads without O_NOATIME. A profile replaces Docker's default filter rather
+# than adding to it, so it is used only where the bug is.
+SKIP_NOATIME = sys.platform == "darwin"
+NOATIME_SECCOMP = Path(__file__).with_name("restic-seccomp.json")
 
 REPO = "/repo"
 CACHE = "/cache"
@@ -143,10 +153,10 @@ class Restic:
       if ":" in str(host):
         raise ValueError(f"Kelso cannot use a path containing a colon: {host}")
 
-    cmd = [
-      DOCKER,
-      "run",
-      "--rm",
+    cmd = [DOCKER, "run", "--rm"]
+    if SKIP_NOATIME:
+      cmd += ["--security-opt", f"seccomp={NOATIME_SECCOMP}"]
+    cmd += [
       "-e",
       "RESTIC_PASSWORD",
       "-e",

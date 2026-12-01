@@ -1,23 +1,16 @@
 {% extends "frame.html" %}
+{% from "macros.html" import card %}
 
 {% block content %}
-<form method="post" action="/settings" class="settings-form" data-fit>
-<fieldset class="group">
-  <legend>Appearance</legend>
-  <p class="lede">The theme colors windows and controls. Picking one previews it in this window; Save applies it everywhere.</p>
+<form method="post" action="/settings" class="narrow">
+{% call card('Appearance') %}
+<div class="card-body">
+  <p class="lede">Picking a theme previews it on this page; Save applies it everywhere.</p>
   <div class="field-row"><label for="theme">Theme</label>
     <select id="theme" name="theme">{% for id, label in themes.items() %}<option value="{{ id }}" data-href="{{ theme_url(id) }}"{% if id == theme %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
-  <p class="lede">The background paints the desktop and sign-in, so you can tell machines running kelso apart.</p>
-  <div class="settings-bg">
-    <div class="bg-preview" id="bg-preview" data-generated="{{ generated|join(',') }}"></div>
-    <div class="field-row-stacked">
-      <label><input type="radio" name="mode" value="id"{% if not custom %} checked{% endif %}> <span>From this install's id{% if INSTANCE_ID %} <span class="mono">{{ INSTANCE_ID }}</span>{% endif %}</span></label>
-      <label><input type="radio" name="mode" value="custom"{% if custom %} checked{% endif %}> Custom</label>
-      <div class="field-row bg-custom"><label>Top <input type="color" name="top" value="{{ top }}"></label><label>Bottom <input type="color" name="bottom" value="{{ bottom }}"></label></div>
-    </div>
-  </div>
-</fieldset>
-<div class="dialog-buttons"><button type="submit" class="default">Save</button></div>
+  <div class="form-buttons"><button type="submit" class="default">Save</button></div>
+</div>
+{% endcall %}
 </form>
 {% endblock %}
 

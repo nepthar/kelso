@@ -8,32 +8,41 @@ STATIC = Path(__file__).parent.parent / "ui" / "static"
 HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 each_theme = pytest.mark.parametrize("name", settings.THEMES)
 
-# What a theme must set, each with one job. kelso.css derives the rest
-# (--bad, --warn, the terminal's foreground and cursor).
+# What a theme must set, each with one job (visual-direction.md, "Colors").
+# kelso.css derives the terminal's own from the well's.
 TOKENS = (
-  # surfaces, back to front, and text in the well
-  "--void",
-  "--void-fg",
-  "--bg",
+  # surfaces: the page, cards and bars, title strips and hairlines, a card's foot
+  "--ground",
   "--panel",
-  "--hair",
-  # borders
+  "--strip",
+  "--foot",
+  # borders: cards and buttons, then inputs
   "--line",
-  # text: content, secondary, metadata, disabled
-  "--fg",
-  "--dim",
-  "--muted",
-  "--off",
-  # the accent and type on it; then destructive, attention, healthy
-  "--coral",
+  "--line-strong",
+  # text: content, descriptions, labels
   "--ink",
-  "--rosewood",
-  "--gold",
-  "--ok",
+  "--ink-2",
+  "--ink-3",
+  # links and the primary button, and its face
   "--link",
-  "--note",
+  "--primary-wash",
+  # healthy, unhealthy, failed or destructive, the mark for stopped
+  "--ok",
+  "--warning",
+  "--danger",
+  "--off",
+  # needs the operator: a fill, the type on it, the highlight behind a value
+  "--attention",
+  "--attention-ink",
+  "--attention-wash",
+  "--notice",
+  "--notice-line",
+  # terminals and logs: ground, text, dim text
+  "--well",
+  "--well-fg",
+  "--well-dim",
   # the terminal's sixteen colors: black red green yellow blue magenta cyan
-  # white, then the bright eight. Drawn on --void.
+  # white, then the bright eight. Drawn on --well.
   *(f"--ansi-{i}" for i in range(16)),
 )
 
@@ -84,19 +93,31 @@ def test_a_theme_sets_every_token_and_nothing_else(name):
 def test_a_theme_is_legible(name):
   t = _theme(name)
   floors = {
-    ("--fg", "--bg"): 7.0,
-    ("--fg", "--panel"): 7.0,
-    ("--fg", "--note"): 7.0,
-    ("--void-fg", "--void"): 7.0,
-    ("--dim", "--bg"): 4.5,
-    ("--muted", "--bg"): 4.5,
-    ("--muted", "--panel"): 4.5,
-    ("--link", "--bg"): 4.5,
+    ("--ink", "--ground"): 7.0,
+    ("--ink", "--panel"): 7.0,
+    ("--ink", "--strip"): 7.0,
+    ("--ink", "--foot"): 7.0,
+    ("--ink", "--notice"): 7.0,
+    ("--well-fg", "--well"): 7.0,
+    ("--well-dim", "--well"): 4.5,
+    ("--ink-2", "--panel"): 4.5,
+    ("--ink-2", "--strip"): 4.5,
+    ("--ink-3", "--ground"): 4.5,
+    ("--ink-3", "--panel"): 4.5,
+    ("--ink-3", "--strip"): 4.5,
+    ("--link", "--ground"): 4.5,
     ("--link", "--panel"): 4.5,
-    ("--ink", "--coral"): 4.5,
+    ("--link", "--primary-wash"): 4.5,
+    # Attention is a fill, never text: what must read is the type on it.
+    ("--attention-ink", "--attention"): 4.5,
+    ("--ink", "--attention-wash"): 7.0,
+    # A status word's color, and the mark for stopped.
+    ("--ok", "--panel"): 4.5,
+    ("--warning", "--panel"): 4.0,
+    ("--danger", "--panel"): 4.5,
+    ("--danger", "--notice"): 4.5,
+    ("--off", "--panel"): 2.5,
   }
-  for accent in ("--coral", "--rosewood", "--gold", "--ok"):
-    floors[accent, "--bg"] = 3.0
   low = {
     f"{a} on {b}": round(contrast(t[a], t[b]), 2)
     for (a, b), floor in floors.items()
@@ -108,19 +129,37 @@ def test_a_theme_is_legible(name):
 @each_theme
 def test_a_themes_terminal_is_legible(name):
   t = _theme(name)
-  own = {7, 15} if _luminance(t["--void"]) > 0.5 else {0}
+  own = {7, 15} if _luminance(t["--well"]) > 0.5 else {0}
   low = {}
   for i in set(range(16)) - own:
     floor = 3.0 if i >= 8 else 4.5
-    ratio = contrast(t[f"--ansi-{i}"], t["--void"])
+    ratio = contrast(t[f"--ansi-{i}"], t["--well"])
     if ratio < floor:
       low[f"--ansi-{i}"] = round(ratio, 2)
-  assert not low, f"on --void: {low}"
+  assert not low, f"on --well: {low}"
 
 
 def test_the_layout_stylesheet_has_no_colors_of_its_own():
   css = re.sub(r"/\*.*?\*/", "", (STATIC / "kelso.css").read_text(), flags=re.S)
   assert not re.findall(r"#[0-9a-fA-F]{3,8}\b", css)
+
+
+def test_the_light_theme_is_the_documented_one():
+  doc = (STATIC.parent.parent / "visual-direction.md").read_text()
+  table = doc.split("## Colors")[1].split("Rules:")[0]
+  documented = {
+    row.split("|")[1].strip(): re.findall(r"#[0-9A-Fa-f]{6}", row)
+    for row in table.splitlines()
+    if row.startswith("| ") and "#" in row
+  }
+  t = _theme("light")
+  for name, values in documented.items():
+    names = {
+      "notice": ("notice", "notice-line"),
+      "well": ("well", "well-fg", "well-dim"),
+    }
+    for token, value in zip(names.get(name, (name,)), values, strict=True):
+      assert t[f"--{token}"].lower() == value.lower(), token
 
 
 def test_every_page_links_the_theme(client, anon, fake):
