@@ -7,6 +7,7 @@ from kelso.jobs.runner import metric_schedule
 from kelso.lib import activity
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.logtab import LogTab
 from kelso.lib.metric import (
   KelsoDisk,
   _pct,
@@ -189,3 +190,21 @@ def test_history_gauges_keeps_points_from_since(kelso_env):
     "gauge/host_cpu_used_ratio",
     "gauge/host_mem_used_ratio",
   }
+
+
+def test_readings_are_parsed_once_per_change_of_the_log(kelso_env, monkeypatch):
+  _ctx(kelso_env).record_gauge("host_cpu_used_ratio", 0.2)
+  parses = []
+  history = LogTab.history
+  monkeypatch.setattr(
+    LogTab, "history", lambda self, *a: parses.append(1) or history(self, *a)
+  )
+  # A fresh ctx per read, as kelsod builds one per request.
+  assert _ctx(kelso_env).read_gauges("host_cpu")
+  assert _ctx(kelso_env).history_gauges("host_", 0)
+  assert len(parses) == 1
+
+  _ctx(kelso_env).record_gauge("host_cpu_used_ratio", 0.7)
+  latest = _ctx(kelso_env).read_gauges("host_cpu")
+  assert latest["gauge/host_cpu_used_ratio"].value == "0.7"
+  assert len(parses) == 2

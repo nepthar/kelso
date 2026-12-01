@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import threading
 from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -40,6 +41,11 @@ METRICS_LOG_HISTORY = 50_000  # records: days of readings
 # Lives in the app's config store, so `--purge` clears it and nothing else does.
 
 LIVE_METRIC_CUTOFF_AGE_SECONDS = 60 * 60 * 2
+
+# kelsod builds a KelsoCtx per request, and one page reads the metrics log many
+# times between writes, so its readings are held until the file changes.
+_held_metrics: dict[Path, tuple[tuple[int, int, int], list]] = {}
+_held_metrics_lock = threading.Lock()
 
 
 def lock_timeout() -> float:
@@ -274,19 +280,30 @@ class KelsoCtx:
     key = "gauge/" + name
     self.metrics_log.write(key, str(reading))
 
+  def _gauge_readings(self) -> list[tuple[str, LogTab.Entry]]:
+    path = self.config.metrics_log
+    # Held while parsing, so requests that arrive together share one parse.
+    with _held_metrics_lock:
+      st = path.stat()
+      stamp = (st.st_ino, st.st_size, st.st_mtime_ns)
+      held = _held_metrics.get(path)
+      if held is None or held[0] != stamp:
+        held = (stamp, self.metrics_log.history("gauge/"))
+        _held_metrics[path] = held
+      return held[1]
+
   def read_gauges(self, prefix: str) -> dict[str, LogTab.Entry]:
     prefix = "gauge/" + prefix
     abs_cutoff = int(datetime.now(UTC).timestamp()) - LIVE_METRIC_CUTOFF_AGE_SECONDS
-    all_found = self.metrics_log.scan(prefix)
+    latest = {k: e for k, e in self._gauge_readings() if k.startswith(prefix)}
     return {
-      key: entry for key, entry in all_found.items() if entry.unix_seconds >= abs_cutoff
+      key: entry for key, entry in latest.items() if entry.unix_seconds >= abs_cutoff
     }
 
   def history_gauges(self, prefix: str, since: int) -> dict[str, list[LogTab.Entry]]:
     prefix = "gauge/" + prefix
-    all_found = self.metrics_log.history(prefix)
     by_key: dict[str, list[LogTab.Entry]] = defaultdict(list)
-    for key, entry in all_found:
-      if entry.unix_seconds >= since:
+    for key, entry in self._gauge_readings():
+      if key.startswith(prefix) and entry.unix_seconds >= since:
         by_key[key].append(entry)
     return dict(by_key)
