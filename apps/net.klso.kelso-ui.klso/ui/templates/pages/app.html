@@ -146,11 +146,14 @@
 {#- An app with no commands has no Commands card. -#}
 {% if app.get('commands') %}
 {% call card('Commands') %}
-<div class="scroll"><table><thead><tr><th>Command</th><th>Description</th><th>Unit</th><th class="act"></th></tr></thead><tbody>
+<div class="scroll"><table><thead><tr><th>Command</th><th>Description</th><th>Unit</th><th>Cron</th><th class="act"></th></tr></thead><tbody>
 {% for c in app.commands %}
 <tr><td class="key">{{ c.name }}</td>
   <td class="muted wrap">{{ c.get('desc') or '' }}</td>
   <td class="muted">{{ c.unit }}</td>
+  <td class="muted">
+    {%- for job in c.get('cron', []) %}<div><a href="/cron" title="{{ job.job }}: {{ job.schedule }}">{{ job.every }}</a>{% if not job.enabled %}{{ sub('disabled') }}{% endif %}</div>{% endfor -%}
+  </td>
   <td class="act">{{ job_button('Run', 'cmd', title=app_id ~ ': ' ~ c.name,
       desc=c.get('desc') or "Runs the '" ~ c.name ~ "' command declared in this app's manifest.",
       args={'app': app_id, 'command': c.name},

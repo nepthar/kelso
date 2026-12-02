@@ -1284,6 +1284,21 @@ def test_cleanup_shows_its_plan_and_runs_as_a_job(kelso_env, client, jobs):
   assert client.get("/cleanup").json()["items"] == []
 
 
+def test_cleanup_temp_lists_each_apps_temp_and_whether_it_runs(kelso_env, client, jobs):
+  assert submit(client, jobs, "load", {"app": APP})["state"] == "done"
+  cache = kelso_env.volumes_root / "temp" / APP / "cache"
+  (cache / "junk").write_text("x")
+  assert client.get("/cleanup/temp").json()["apps"] == [
+    {"app": APP, "size": None, "running": False}
+  ]
+  assert client.get("/cleanup").json()["items"] == []
+
+  assert submit(client, jobs, "cleanup", {"temp": "yes"})["state"] == "done"
+  assert not (cache / "junk").exists()
+  # Measured again as it is emptied, so it drops off the list at once.
+  assert client.get("/cleanup/temp").json()["apps"] == []
+
+
 def test_builtins_list_kelsos_own_schedule(kelso_env, client, jobs):
   builtins = {b["verb"]: b for b in client.get("/builtins").json()["builtins"]}
   assert set(builtins) == {

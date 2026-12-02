@@ -33,7 +33,7 @@ PAGES = [
   "/cron",
   "/cron/kelso",
   "/host/cleanup",
-  "/host/cleanup?temp=1",
+  "/host/cleanup/temp",
   "/activity",
   "/login",
 ]
@@ -983,10 +983,20 @@ def test_the_volumes_card_says_where_each_unit_mounts_a_volume(client, fake):
   assert "<h3>Volumes</h3>" not in units
 
 
-def test_cleanup_offers_one_job_with_the_plan_it_showed(client, fake):
-  [button] = _job_buttons(client.get("/host/cleanup?temp=1").text)
-  assert button["verb"] == "cleanup"
-  assert button["args"] == {"temp": "yes"}
+def test_cleanup_tabs_clean_their_own_half(client, fake):
+  [unused] = _job_buttons(client.get("/host/cleanup").text)
+  assert (unused["verb"], unused["args"]) == ("cleanup", {})
+  temp = client.get("/host/cleanup/temp").text
+  [button] = _job_buttons(temp)
+  assert (button["verb"], button["args"]) == ("cleanup", {"temp": "yes"})
+  assert "Running apps cannot have their temp and log folders cleaned" in temp
+  assert "3.8 MB" in temp and "running</span>" in temp
+
+
+def test_commands_say_when_cron_runs_them(client, fake):
+  text = client.get("/apps/kelso-ui").text
+  assert "daily at 03:00</a>" in text
+  assert "disabled</span>" in text
 
 
 def test_kelso_cron_offers_to_run_each_builtin(client, fake):
@@ -996,10 +1006,9 @@ def test_kelso_cron_offers_to_run_each_builtin(client, fake):
   assert verbs == ["host-metrics", "image-check", "scheduled-backup"]
 
 
-def test_cron_offers_run_and_a_toggle_for_each_app_job(client, fake):
+def test_cron_offers_a_toggle_but_no_run_for_each_app_job(client, fake):
   text = client.get("/cron").text
-  runs = [b for b in _job_buttons(text) if b.get("verb") == "cron"]
-  assert [b["args"]["app"] for b in runs] == ["jellyfin", "mealie"]
+  assert not [b for b in _job_buttons(text) if "verb" in b]
   assert text.count(">Disable</button>") == 1
   assert text.count(">Enable</button>") == 1
 

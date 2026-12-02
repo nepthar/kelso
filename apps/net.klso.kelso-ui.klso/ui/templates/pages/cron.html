@@ -1,5 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import status, run_status, when, log_button, job_button, schedule_toggle %}
+{% from "macros.html" import status, run_status, when, log_button, schedule_toggle %}
 
 {% block headnote %}Scheduled commands from each app's manifest, checked every five minutes{% endblock %}
 
@@ -23,11 +23,7 @@
     {%- else %}{{ status(job.status) }}{% endif -%}
   </td>
   <td></td>
-  <td class="act">
-    {{- job_button('Run', 'cron', title='Run ' ~ job.job ~ ' of ' ~ job.app_id, args={'app': job.app_id, 'job': job.job},
-        desc='Runs ' ~ job.command ~ ' now, outside its schedule' ~ ('' if job.enabled else ', though it is disabled') ~ '.') }}
-    {{ schedule_toggle('/cron', job.enabled, {'app_id': job.app_id, 'job': job.job}) -}}
-  </td>
+  <td class="act">{{ schedule_toggle('/cron', job.enabled, {'app_id': job.app_id, 'job': job.job}) }}</td>
 </tr>
 {% endfor %}
 <tr class="now-cursor"><td colspan="6"><span>now</span></td></tr>

@@ -34,8 +34,8 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   app = ctx.resolve_app_id(args.app, prefer_loaded=True) if args.app else None
   with ctx.kelso_lock("cleanup"):
     plan = cleanup_plan(ctx, temp=args.temp, app=app)
-  for app in plan.skipped:
-    logger.info("Leaving the temp and logs of %s: it is running", app)
+  for item in plan.skipped:
+    logger.info("Leaving the temp and logs of %s: it is running", item.app)
 
   if not plan.items:
     print("Nothing to clean up.")

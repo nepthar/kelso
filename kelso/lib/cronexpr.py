@@ -102,3 +102,32 @@ def _number(text: str, name: str) -> int:
   if not text.isdigit():
     raise ValueError(f"cron {name}: {text!r} is not a number")
   return int(text)
+
+
+_WEEKDAYS = ("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+
+
+def describe(text: str) -> str:
+  """How often a schedule runs, in words; the schedule itself if nothing shorter."""
+  minute, hour, day, month, weekday = text.split()
+  every = {f: f[2:] for f in (minute, hour) if f.startswith("*/") and f[2:].isdigit()}
+  if (day, month) != ("*", "*"):
+    return text
+  if weekday == "*" and hour == "*":
+    if minute == "*":
+      return "every minute"
+    if minute in every:
+      return f"every {every[minute]} min"
+    if minute.isdigit():
+      return "hourly" if minute == "0" else f"hourly at :{int(minute):02d}"
+  if not minute.isdigit():
+    return text
+  if weekday == "*" and hour in every:
+    return f"every {every[hour]} hours"
+  if hour.isdigit():
+    at = f"{int(hour):02d}:{int(minute):02d}"
+    if weekday == "*":
+      return f"daily at {at}"
+    if weekday.isdigit() and int(weekday) <= 7:
+      return f"{_WEEKDAYS[int(weekday)]}s at {at}"
+  return text

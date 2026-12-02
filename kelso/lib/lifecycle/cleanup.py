@@ -14,8 +14,9 @@ from kelso.lib.docker import (
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle._common import logger
-from kelso.lib.lifecycle.rm import TEMP, removal_plan, rm
+from kelso.lib.lifecycle.rm import TEMP, TEMP_KINDS, removal_plan, rm
 from kelso.lib.lifecycle.rootfs import ROOTFS_IMAGE, run_as_root
+from kelso.lib.metric import record_app_volume_sizes
 from kelso.lib.observations import observe
 from kelso.lib.restic import RESTIC_IMAGE
 
@@ -43,8 +44,8 @@ class Reclaim:
 @dataclass(frozen=True)
 class CleanupPlan:
   items: tuple[Reclaim, ...]
-  # Running apps whose temp and logs `--temp` leaves alone.
-  skipped: tuple[AppID, ...] = ()
+  # The temp and logs of running apps, which are left alone.
+  skipped: tuple[Reclaim, ...] = ()
 
   @property
   def size(self) -> int:
@@ -52,29 +53,39 @@ class CleanupPlan:
 
 
 def cleanup_plan(
-  ctx: KelsoCtx, *, temp: bool = False, app: AppID | None = None
+  ctx: KelsoCtx,
+  *,
+  unused: bool = True,
+  temp: bool = False,
+  app: AppID | None = None,
 ) -> CleanupPlan:
-  items = _incomplete_restores(ctx)
-  skipped: list[AppID] = []
+  """`unused`: what nothing needs any more. `temp`: apps' temp and logs volumes."""
+  items = _incomplete_restores(ctx) if unused else []
+  skipped: list[Reclaim] = []
   observations = ctx.observations()
   if temp:
     recorded = _recorded_temp_sizes(ctx)
     for observation in observations:
-      if not observation.loaded:
+      held = observation.app_id
+      size = recorded.get(held)
+      if not observation.loaded or size == 0:
         continue
-      if observation.running_count:
-        skipped.append(observation.app_id)
-        continue
-      stopped = observation.app_id
-      if removal_plan(stopped, ctx, mode=TEMP).volume_paths:
-        items.append(Reclaim("temp and logs", stopped, None, recorded.get(stopped)))
-  items += [
-    Reclaim("routes", o.app_id, None, None) for o in observations if o.orphaned_routes
-  ]
+      roots = ctx.config.volume_roots
+      if any((roots[kind] / held).is_dir() for kind in TEMP_KINDS):
+        item = Reclaim("temp and logs", held, None, size)
+        (skipped if observation.running_count else items).append(item)
+  if unused:
+    items += [
+      Reclaim("routes", o.app_id, None, None) for o in observations if o.orphaned_routes
+    ]
   if app is not None:
-    items = [item for item in items if item.app == app]
-    return CleanupPlan(tuple(items), tuple(a for a in skipped if a == app))
-  items += [Reclaim("image", None, image, image.size) for image in _unused_images(ctx)]
+    return CleanupPlan(
+      tuple(i for i in items if i.app == app), tuple(i for i in skipped if i.app == app)
+    )
+  if unused:
+    items += [
+      Reclaim("image", None, image, image.size) for image in _unused_images(ctx)
+    ]
   return CleanupPlan(tuple(items), tuple(skipped))
 
 
@@ -97,6 +108,7 @@ def _reclaim(item: Reclaim, ctx: KelsoCtx) -> None:
     case Reclaim(kind="temp and logs", app=AppID() as app):
       with ctx.locked(by, app):
         rm(removal_plan(app, ctx, mode=TEMP), ctx)
+        record_app_volume_sizes(ctx, app, TEMP_KINDS)
     case Reclaim(kind="routes", app=AppID() as app):
       with ctx.locked(by, app):
         if not observe(app, ctx).orphaned_routes:

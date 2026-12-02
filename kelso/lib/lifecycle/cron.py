@@ -127,25 +127,20 @@ def set_cron_enabled(ctx: KelsoCtx, app: AppID, name: str, enabled: bool) -> Non
   logger.info("%s cron job %s of %s", "Enabled" if enabled else "Disabled", name, app)
 
 
-def run_cron(run: CronRun, ctx: KelsoCtx) -> None:
-  """Run it now, recorded as its last run; raises if the command fails."""
+def _run(run: CronRun, ctx: KelsoCtx, echo: TextIO | None, started_by: str) -> None:
   by = f"cron {run.app_id} {run.name}"
   with ctx.app_lock(run.app_id, by):
     # Recorded before it runs, so a job that crashes waits for its next time
     # rather than running again every tick.
     with ctx.kelso_lock(by):
       ctx.activity_log.write(f"apps/{run.app_id}/cron/{run.name}", _stamp())
-    code = run_command(run.app_id, run.command, shlex.split(run.args), ctx)
-    if code != 0:
-      raise RuntimeError(f"{run.command!r} exited with status {code}")
-
-
-def _run(run: CronRun, ctx: KelsoCtx, echo: TextIO | None, started_by: str) -> None:
-  args = {"job": run.name, "command": run.command}
-  with Activity(
-    ctx, "cron", app=run.app_id, args=args, echo=echo, started_by=started_by
-  ):
-    run_cron(run, ctx)
+    args = {"job": run.name, "command": run.command}
+    with Activity(
+      ctx, "cron", app=run.app_id, args=args, echo=echo, started_by=started_by
+    ):
+      code = run_command(run.app_id, run.command, shlex.split(run.args), ctx)
+      if code != 0:
+        raise RuntimeError(f"{run.command!r} exited with status {code}")
 
 
 def _stamp() -> str:

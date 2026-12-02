@@ -11,7 +11,7 @@ import schedule
 from kelso.jobs.backup import BackupJob, DeleteBackupJob, ScheduledBackupJob
 from kelso.jobs.cleanup import CleanupJob
 from kelso.jobs.cmd import CmdJob
-from kelso.jobs.cron import CronJob, CronTickJob
+from kelso.jobs.cron import CronTickJob
 from kelso.jobs.image_check import ImageCheckJob
 from kelso.jobs.job import DONE, FAILED, QUEUED, RUNNING, Job
 from kelso.jobs.load import LoadJob
@@ -60,7 +60,6 @@ JOBS: dict[str, type[Job]] = {
   "volume-metrics": VolumeMetricsJob,
   "host-metrics": HostMetricsJob,
   "cron-tick": CronTickJob,
-  "cron": CronJob,
   "image-check": ImageCheckJob,
   "cleanup": CleanupJob,
 }

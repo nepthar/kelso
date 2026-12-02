@@ -400,8 +400,12 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
     return {"builtins": jobs.builtins(ctx)}
 
   @app.get("/cleanup", tags=["host"])
-  def get_cleanup(ctx: Ctx, temp: bool = False) -> dict:
-    return views.cleanup_view(ctx, temp=temp)
+  def get_cleanup(ctx: Ctx) -> dict:
+    return views.cleanup_view(ctx)
+
+  @app.get("/cleanup/temp", tags=["host"])
+  def get_cleanup_temp(ctx: Ctx) -> dict:
+    return views.cleanup_temp_view(ctx)
 
   @app.get("/activity", tags=["activity"])
   def list_activity(

@@ -125,7 +125,7 @@ td.grow { width: 50%; min-width: 120px; }
 /* A "now" line across a timeline table, between what is to come and what ran. */
 tr.now-cursor td { position: relative; height: 18px; padding-top: 0; padding-bottom: 0; }
 tr.now-cursor td::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; }
-tr.now-cursor span { position: relative; padding: 0 8px 0 0; }
+tr.now-cursor span { position: relative; padding: 0 6px; }
 /* columns.js: drag a header's right edge. */
 .col-grip { position: absolute; top: 0; right: -3px; bottom: 0; width: 6px; z-index: 1; cursor: col-resize; touch-action: none; }
 th:last-child > .col-grip { right: 0; width: 4px; }

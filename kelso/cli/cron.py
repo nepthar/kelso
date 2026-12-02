@@ -4,8 +4,7 @@ from datetime import UTC, datetime
 
 from tabulate import tabulate
 
-from kelso.jobs.cron import CronJob
-from kelso.jobs.runner import BUILTINS, EVERY, JOBS, set_builtin_enabled
+from kelso.jobs.runner import BUILTINS, EVERY, set_builtin_enabled
 from kelso.lib.activity import BY_CLI
 from kelso.lib.kelso import KelsoCtx, lock_holder_hint
 from kelso.lib.lifecycle.cron import (
@@ -35,7 +34,6 @@ def register(subparsers) -> None:
   tick_parser = sub.add_parser("tick", help="Run every cron job that is due now")
   tick_parser.set_defaults(func=run_tick)
   for name, func, help_text in (
-    ("run", run_now, "Run one job now, enabled or not"),
     ("disable", run_disable, "Stop a job running on its schedule until enabled"),
     ("enable", run_enable, "Put a disabled job back on its schedule"),
   ):
@@ -75,16 +73,6 @@ def run_list(_args: argparse.Namespace, ctx: KelsoCtx) -> None:
   )
 
 
-def run_now(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  if args.job is None:
-    _builtin(args.name)
-    job, job_args = JOBS[args.name], {}
-  else:
-    job, job_args = CronJob, {"app": args.name, "job": args.job}
-  # The CLI's own handler already shows kelso's log lines.
-  job.call(job_args, ctx, started_by=BY_CLI, echo=sys.stderr, echo_logs=False)
-
-
 def run_disable(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   _set_enabled(args, ctx, False)
 
@@ -108,7 +96,7 @@ def _builtin(name: str) -> None:
   if name not in BUILTINS:
     raise ValueError(
       f"{name!r} is not one of kelso's own jobs ({', '.join(BUILTINS)}); "
-      f"for an app's cron job give the app and the job: `kelso cron run APP JOB`"
+      f"for an app's cron job give the app and the job: `kelso cron disable APP JOB`"
     )
 
 

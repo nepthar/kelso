@@ -210,6 +210,14 @@ APP_DETAIL = {
       "desc": f"Run a test {EVIL}",
       "unit": "main",
       "cmd": f"run-tests {EVIL}",
+      "cron": [
+        {
+          "job": EVIL,
+          "schedule": "0 3 * * *",
+          "every": "daily at 03:00",
+          "enabled": False,
+        }
+      ],
     },
     {"name": "bare", "desc": "", "unit": "main", "cmd": "true"},
   ],
@@ -720,8 +728,15 @@ CLEANUP = {
       "size": None,
     },
   ],
-  "skipped": [],
   "size": 30_000_000,
+}
+
+CLEANUP_TEMP = {
+  "apps": [
+    {"app": EVIL, "size": 4_000_000, "running": False},
+    {"app": "mealie", "size": 1_000_000, "running": True},
+  ],
+  "size": 4_000_000,
 }
 
 ACTIVITY = {
@@ -850,7 +865,7 @@ GET = {
   "/cron": CRON,
   "/builtins": BUILTINS,
   "/cleanup": CLEANUP,
-  "/cleanup?temp=true": {**CLEANUP, "skipped": [EVIL]},
+  "/cleanup/temp": CLEANUP_TEMP,
   "/activity?verb=cron&limit=25": CRON_RUNS,
   "/activity/x.log": {"file": "x.log", "state": "ok", "text": "log text"},
   "/metrics?prefix=host_&hours=1": METRICS,

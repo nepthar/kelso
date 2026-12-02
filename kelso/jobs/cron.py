@@ -1,7 +1,7 @@
 from kelso.jobs.job import Job, logger
 from kelso.lib.activity import BY_CRON
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.cron import find_cron, run_cron, tick
+from kelso.lib.lifecycle.cron import tick
 
 
 class CronTickJob(Job):
@@ -18,20 +18,3 @@ class CronTickJob(Job):
       logger.info("No cron jobs were due.")
     for run in ran or ():
       logger.info("Ran %s of %s", run.name, run.app_id)
-
-
-class CronJob(Job):
-  name = "cron"
-  description = "Run one of an app's cron jobs now, enabled or not"
-  required_args = ("app", "job")
-  own_thread = True
-
-  def init(self, ctx: KelsoCtx, kwargs: dict[str, str]) -> None:
-    app = ctx.resolve_app_id(kwargs["app"])
-    self.cron = find_cron(ctx, app, kwargs["job"])
-    self.app = str(app)
-    self.args["app"] = self.app
-
-  def run(self, ctx: KelsoCtx) -> None:
-    run_cron(self.cron, ctx)
-    logger.info("Ran cron job %s of %s", self.cron.name, self.app)

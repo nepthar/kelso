@@ -16,6 +16,7 @@ from kelso.lib.apps import AppID
 from kelso.lib.bundle import KLSO_MD_SUFFIX, bundle_text, load_bundle, manifest_text
 from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG
 from kelso.lib.configflow import ConfigRequest
+from kelso.lib.cronexpr import describe as describe_schedule
 from kelso.lib.describe import AppDescription, describe
 from kelso.lib.docker import KelsoRunUnitStatus
 from kelso.lib.kelso import KelsoCtx
@@ -374,9 +375,9 @@ def cron_view(ctx: KelsoCtx) -> list[dict[str, Any]]:
   ]
 
 
-def cleanup_view(ctx: KelsoCtx, *, temp: bool) -> dict[str, Any]:
+def cleanup_view(ctx: KelsoCtx) -> dict[str, Any]:
   with ctx.kelso_lock("cleanup"):
-    plan = cleanup_plan(ctx, temp=temp)
+    plan = cleanup_plan(ctx)
   return {
     "items": [
       {
@@ -387,7 +388,19 @@ def cleanup_view(ctx: KelsoCtx, *, temp: bool) -> dict[str, Any]:
       }
       for item in plan.items
     ],
-    "skipped": [str(app) for app in plan.skipped],
+    "size": plan.size,
+  }
+
+
+def cleanup_temp_view(ctx: KelsoCtx) -> dict[str, Any]:
+  with ctx.kelso_lock("cleanup"):
+    plan = cleanup_plan(ctx, unused=False, temp=True)
+  apps = [(item, False) for item in plan.items] + [(i, True) for i in plan.skipped]
+  return {
+    "apps": [
+      {"app": str(item.app), "size": item.size, "running": running}
+      for item, running in sorted(apps, key=lambda pair: str(pair[0].app))
+    ],
     "size": plan.size,
   }
 
@@ -457,6 +470,16 @@ def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
           "desc": command.desc,
           "unit": command.run_unit,
           "cmd": command.cmd,
+          "cron": [
+            {
+              "job": job,
+              "schedule": entry.schedule,
+              "every": describe_schedule(entry.schedule),
+              "enabled": ctx.kelso_db.scheduled(f"{app_id}/{job}")[0],
+            }
+            for job, entry in spec.manifest.cron.items()
+            if entry.command == name
+          ],
         }
         for name, command in spec.commands.items()
       ],

@@ -41,22 +41,31 @@ KELSO_DIRS = (
 )
 
 
+def record_app_volume_sizes(ctx: KelsoCtx, app: str, kinds: tuple[str, ...]) -> int:
+  """Measure one app's volumes of these kinds now, rather than at the next hour."""
+  n = 0
+  for kind in kinds:
+    app_dir = ctx.config.volume_roots[kind] / app
+    if not app_dir.is_dir():
+      continue
+    for volume_dir in app_dir.iterdir():
+      if not volume_dir.is_dir():
+        continue
+      ctx.record_gauge(
+        f"volume_size_bytes/{app}/{kind}/{volume_dir.name}", path_size(volume_dir)
+      )
+      n += 1
+  return n
+
+
 def record_volume_sizes(ctx: KelsoCtx) -> int:
   n = 0
   for kind, root in ctx.config.volume_roots.items():
     if not root.is_dir():
       continue
     for app_dir in root.iterdir():
-      if not app_dir.is_dir():
-        continue
-      for volume_dir in app_dir.iterdir():
-        if not volume_dir.is_dir():
-          continue
-        ctx.record_gauge(
-          f"volume_size_bytes/{app_dir.name}/{kind}/{volume_dir.name}",
-          path_size(volume_dir),
-        )
-        n += 1
+      if app_dir.is_dir():
+        n += record_app_volume_sizes(ctx, app_dir.name, (kind,))
   # `app` volumes are not under a volume root: they are the loaded bundle's own
   # files, symlinked into `var/run/<app>/volumes/app/`.
   if ctx.config.run_root.is_dir():

@@ -11,7 +11,7 @@ from kelso.daemon.api import create_app
 from kelso.jobs import JobRunner
 from kelso.lib import activity
 from kelso.lib.config import load_config
-from kelso.lib.cronexpr import CronSchedule
+from kelso.lib.cronexpr import CronSchedule, describe
 from kelso.lib.docker import DockerTimeout
 from kelso.lib.kelso import KelsoCtx, write_lock_holder
 from kelso.lib.lifecycle.cron import cron_lock_path
@@ -216,16 +216,48 @@ def test_a_disabled_job_is_skipped_until_enabled_and_does_not_catch_up(kelso_env
   assert "second" in listed(kelso_env)[0]
 
 
-def test_run_now_runs_a_disabled_job_and_records_it(kelso_env):
-  a_cron_app(kelso_env, 'nightly = { schedule = "0 3 * * *", command = "hello" }')
-  assert kelso_env.run("start", APP).returncode == 0
-  assert kelso_env.run("cron", "disable", APP, "nightly").returncode == 0
-
-  ran = kelso_env.run("cron", "run", APP, "nightly")
+def test_system_cmd_runs_one_of_kelsos_own_even_when_disabled(kelso_env):
+  assert kelso_env.run("cron", "disable", "host-metrics").returncode == 0
+  ran = kelso_env.run("system", "cmd", "host-metrics")
   assert ran.returncode == 0, ran.stderr
-  [run] = activity.list_runs(ctx(), verb="cron")
-  assert run["args"] == {"app": APP, "job": "nightly"}
-  assert run["status"] == "ok"
+  assert "Recorded" in ran.stderr
+  [run] = activity.list_runs(ctx(), verb="host-metrics")
+  assert run["started_by"] == "cli"
+  assert kelso_env.run("system", "cmd", "nope").returncode != 0
+
+
+def test_an_apps_commands_say_when_cron_runs_them(kelso_env):
+  a_cron_app(kelso_env, 'nightly = { schedule = "0 3 * * *", command = "hello" }')
+  assert kelso_env.run("load", APP).returncode == 0
+  assert kelso_env.run("cron", "disable", APP, "nightly").returncode == 0
+  client = TestClient(create_app(ctx, JobRunner(ctx)))
+  [command] = client.get(f"/apps/{APP}").json()["commands"]
+  assert command["cron"] == [
+    {
+      "job": "nightly",
+      "schedule": "0 3 * * *",
+      "every": "daily at 03:00",
+      "enabled": False,
+    }
+  ]
+
+
+@pytest.mark.parametrize(
+  "schedule, words",
+  [
+    ("* * * * *", "every minute"),
+    ("*/5 * * * *", "every 5 min"),
+    ("0 * * * *", "hourly"),
+    ("15 * * * *", "hourly at :15"),
+    ("0 */2 * * *", "every 2 hours"),
+    ("30 3 * * *", "daily at 03:30"),
+    ("0 9 * * 1", "Mons at 09:00"),
+    ("0 0 1 * *", "0 0 1 * *"),
+    ("0 9 * * 1-5", "0 9 * * 1-5"),
+  ],
+)
+def test_schedules_in_words(schedule, words):
+  assert describe(schedule) == words
 
 
 def test_cron_names_what_it_does_not_know(kelso_env):
@@ -233,7 +265,7 @@ def test_cron_names_what_it_does_not_know(kelso_env):
   assert kelso_env.run("load", APP).returncode == 0
   missing = kelso_env.run("cron", "disable", APP, "nope")
   assert "has no cron job 'nope'; it has: every-minute" in missing.stderr
-  builtin = kelso_env.run("cron", "run", "nope")
+  builtin = kelso_env.run("cron", "disable", "nope")
   assert "is not one of kelso's own jobs" in builtin.stderr
 
 
@@ -252,7 +284,7 @@ def test_a_disabled_builtin_is_not_submitted_on_schedule(kelso_env):
   assert [j["verb"] for j in jobs.list()] == ["host-metrics"]
 
 
-def test_enabling_and_running_over_the_api(kelso_env):
+def test_enabling_and_disabling_over_the_api(kelso_env):
   a_cron_app(kelso_env)
   assert kelso_env.run("start", APP).returncode == 0
   jobs = JobRunner(ctx)
@@ -262,12 +294,6 @@ def test_enabling_and_running_over_the_api(kelso_env):
   assert off.json()["cron"][0]["status"] == "disabled"
   refused = client.post(f"/cron/{APP}/nope", json={"enabled": False})
   assert refused.status_code == 400
-
-  body = {"verb": "cron", "args": {"app": APP, "job": "every-minute"}}
-  submitted = client.post("/jobs", json=body | {"started_by": "test"})
-  assert submitted.status_code == 202, submitted.text
-  jobs.run_pending()
-  assert jobs.get(submitted.json()["id"])["state"] == "done"
 
   off = client.post("/builtins/image-check", json={"enabled": False})
   [row] = [b for b in off.json()["builtins"] if b["verb"] == "image-check"]
