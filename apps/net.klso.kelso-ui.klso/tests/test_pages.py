@@ -603,14 +603,14 @@ def test_the_shell_button_is_a_link_for_one_unit_and_a_menu_for_several(
   client, fake, monkeypatch
 ):
   text = client.get("/apps/kelso-ui").text
-  assert '<a class="btn" href="/apps/kelso-ui/shell?unit=main">Shell</a>' in text
+  assert '<a class="btn ribbon" href="/apps/kelso-ui/shell?unit=main">' in text
   assert 'class="menu"' not in text
 
   units = [dict(u, state="running") for u in fakekelsod.APP_DETAIL["units"]]
   monkeypatch.setitem(fakekelsod.APP_DETAIL, "units", units)
   text = client.get("/apps/kelso-ui").text
   menu = text.split('<details class="menu">')[1].split("</details>")[0]
-  assert "Shell ▾</summary>" in menu
+  assert "Shell ▾</span></summary>" in menu
   assert re.findall(r'href="([^"]+)"', menu) == [
     "/apps/kelso-ui/shell?unit=main",
     "/apps/kelso-ui/shell?unit=worker",
@@ -897,7 +897,7 @@ def test_the_manifest_page_shows_the_loaded_text(client, fake):
   text = client.get("/apps/kelso-ui/manifest").text
   assert 'class="language-toml"' in text and "version = &#34;0.6.0&#34;" in text
   assert "$kelso/var/run/kelso-ui/app_bundle/manifest.toml" in text
-  assert '<a class="btn" href="/apps/kelso-ui/manifest">Manifest</a>' in (
+  assert '<a class="btn ribbon" href="/apps/kelso-ui/manifest">' in (
     client.get("/apps/kelso-ui").text
   )
 
@@ -905,7 +905,7 @@ def test_the_manifest_page_shows_the_loaded_text(client, fake):
 def test_a_job_runs_in_a_dialog_over_the_page_that_started_it(client, fake):
   text = client.get("/activity").text
   assert '<dialog id="job-dialog"' in text and '<dialog id="ask-dialog"' in text
-  assert '<button type="button" class="job-open" data-title="' in text
+  assert '<button type="button" class="job-open icon" title="Output"' in text
   assert 'data-log="' in text
   # The run's state is one line; its output is folded under it, closed.
   dialog = text.split('<dialog id="job-dialog"')[1].split("</dialog>")[0]
@@ -924,7 +924,8 @@ def test_a_job_runs_in_a_dialog_over_the_page_that_started_it(client, fake):
 def test_the_app_page_keeps_its_many_verbs_in_a_toolbar(client, fake):
   text = client.get("/apps/kelso-ui").text
   toolbar = text.split('<div class="toolbar" role="toolbar">')[1].split("</div>")[0]
-  labels = re.findall(r">([^<>]+)</(?:a|button)>", toolbar)
+  # Each verb is a large icon over its label.
+  labels = re.findall(r"</svg><span>([^<>]+)</span>", toolbar)
   assert [label.strip() for label in labels] == [
     "Logs",
     "Shell",
@@ -935,8 +936,8 @@ def test_the_app_page_keeps_its_many_verbs_in_a_toolbar(client, fake):
     "Back up",
     "Remove…",
   ]
-  assert 'class="job-open tone-stop"' in toolbar
-  assert 'class="job-open danger"' in toolbar
+  assert 'class="job-open ribbon tone-stop"' in toolbar
+  assert 'class="job-open ribbon danger"' in toolbar
 
 
 def test_a_list_pages_verb_is_its_one_primary_header_button(client, fake):

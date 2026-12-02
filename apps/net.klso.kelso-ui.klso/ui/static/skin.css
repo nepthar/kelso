@@ -276,3 +276,5 @@ table.addresses a.out { font: 12px var(--mono); }
 button[role="switch"], button[role="switch"]:hover { border: 0; border-radius: 8px; background: var(--off); }
 button[role="switch"][aria-checked="true"], button[role="switch"][aria-checked="true"]:hover { background: var(--ok); }
 button[role="switch"]::after { border-radius: 50%; background: var(--panel); }
+.toolbar .ribbon { border-color: transparent; background: none; }
+.toolbar .ribbon:not(:disabled):hover { background: var(--strip); }

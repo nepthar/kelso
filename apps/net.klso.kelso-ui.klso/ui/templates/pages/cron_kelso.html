@@ -27,7 +27,7 @@
   </td>
   <td class="act">
     {%- if last and last.log %}{{ log_button('Output', last.log, title=b.verb, icon=true) }}{% endif %}
-    {{ job_button('Run', b.verb, icon='play', tone='go', title='Run ' ~ b.verb, desc=b.description ~ '. Runs now, outside its schedule' ~ ('' if b.enabled else ', though it is disabled') ~ '.', done='/cron/kelso') }}
+    {{ job_button('Run now', b.verb, icon='play', tone='go', title='Run ' ~ b.verb ~ ' now', desc=b.description ~ '. Runs now, outside its schedule' ~ ('' if b.enabled else ', though it is disabled') ~ '.', done='/cron/kelso') }}
     {% if b.can_disable %}{{ schedule_toggle('/cron/kelso', b.enabled, {'verb': b.verb}) }}{% endif %}
   </td>
 </tr>

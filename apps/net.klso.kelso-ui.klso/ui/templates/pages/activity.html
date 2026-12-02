@@ -20,7 +20,7 @@
   <td class="muted">{{ run.get('started_by') or '' }}</td>
   <td>{{ run_status(run.status) }}</td>
   <td class="muted">{{ '%.1fs'|format(run.duration_ms / 1000) if run.duration_ms is not none }}</td>
-  <td class="act">{% if run.available %}{{ log_button('Output', run.log, title=run.verb ~ ' ' ~ app, cls='') }}{% endif %}</td>
+  <td class="act">{% if run.available %}{{ log_button('Output', run.log, title=run.verb ~ ' ' ~ app, icon=true) }}{% endif %}</td>
 </tr>
 {% endfor %}
 </tbody></table></div>

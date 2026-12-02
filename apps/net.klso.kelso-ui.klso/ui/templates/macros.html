@@ -138,7 +138,7 @@
 <form method="post" action="{{ action }}">
   {%- for name, value in fields.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor -%}
   <input type="hidden" name="enabled" value="{{ '' if enabled else 'yes' }}">
-  <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if enabled else 'false' }}" aria-label="Scheduled" title="{{ 'On; click to disable' if enabled else 'Off; click to enable' }}"></button>
+  <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if enabled else 'false' }}" aria-label="Scheduled" title="{{ 'Disable' if enabled else 'Enable' }}"></button>
 </form>
 {%- endmacro %}
 
@@ -161,7 +161,7 @@
   The JSON attributes are single-quoted: `tojson` escapes ' but not ".
 -#}
 {% macro job_button(label, verb="", title="", desc="", args=none, fields=[], choices=[], enabled=true, why="", autorun=false, done="", icon="", danger=false, bar=false, tone="", default=false, cls="") -%}
-<button type="button" class="job-open{{ ' icon' if icon and not bar }}{{ ' tone-' ~ tone if tone }}{{ ' danger' if danger }}{{ ' default' if default }}{{ ' ' ~ cls if cls }}"
+<button type="button" class="job-open{{ ' icon' if icon and not bar }}{{ ' ribbon' if icon and bar }}{{ ' tone-' ~ tone if tone }}{{ ' danger' if danger }}{{ ' default' if default }}{{ ' ' ~ cls if cls }}"
   {%- if not enabled %} disabled{% endif %}
   {%- if not enabled and why %} title="{{ why }}"{% elif icon and not bar %} title="{{ label }}"{% endif %}
   {%- if icon and not bar %} aria-label="{{ label }}"{% endif %}
@@ -169,7 +169,8 @@
   data-args='{{ (args or {})|tojson }}' data-fields='{{ fields|tojson }}' data-choices='{{ choices|tojson }}'
   {%- if done %} data-done="{{ done }}"{% endif %}
   {%- if autorun %} data-autorun="1"{% endif %}>
-  {%- if bar or not icon %}{{ _tone(tone) }}{{ label }}{% else %}{{ mdi(icon) }}{% endif -%}
+  {%- if bar and icon %}{{ mdi(icon) }}<span>{{ label }}</span>
+  {%- elif bar or not icon %}{{ _tone(tone) }}{{ label }}{% else %}{{ mdi(icon) }}{% endif -%}
 </button>
 {%- endmacro %}
 
@@ -181,8 +182,8 @@
 <a class="btn icon" href="{{ href }}" title="{{ label }}" aria-label="{{ label }}">{{ line_icon(icon) }}</a>
 {%- endmacro %}
 
-{% macro command(label, href, default=false) -%}
-<a class="btn{{ ' default' if default }}" href="{{ href }}">{{ label }}</a>
+{% macro command(label, href, default=false, icon="") -%}
+<a class="btn{{ ' default' if default }}{{ ' ribbon' if icon }}" href="{{ href }}">{% if icon %}{{ mdi(icon) }}<span>{{ label }}</span>{% else %}{{ label }}{% endif %}</a>
 {%- endmacro %}
 
 {#- The separator between groups of buttons in a toolbar. -#}
@@ -190,8 +191,8 @@
 
 {#- A header or toolbar button that drops a list: `{% call menu('Shell') %}`
   with links (or anything) inside. A native <details>: no script. -#}
-{% macro menu(label, cls="") -%}
-<details class="menu{{ ' ' ~ cls if cls }}"><summary class="btn">{{ label }} ▾</summary><div class="menu-list">{{ caller() }}</div></details>
+{% macro menu(label, cls="", icon="") -%}
+<details class="menu{{ ' ' ~ cls if cls }}"><summary class="btn{{ ' ribbon' if icon }}">{% if icon %}{{ mdi(icon) }}<span>{{ label }} ▾</span>{% else %}{{ label }} ▾{% endif %}</summary><div class="menu-list">{{ caller() }}</div></details>
 {%- endmacro %}
 
 {#- Opens a finished run's log in the job dialog, read-only. -#}
