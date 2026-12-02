@@ -1,4 +1,3 @@
-import difflib
 import os
 import time
 from dataclasses import asdict
@@ -8,23 +7,32 @@ from typing import Any
 
 import psutil
 
-from kelso.lib import activity, rollup
+from kelso.lib import activity
 from kelso.lib import backup as backup_lib
-from kelso.lib.access import access_view
-from kelso.lib.app_inventory import CatalogEntry
 from kelso.lib.apps import AppID
-from kelso.lib.bundle import KLSO_MD_SUFFIX, bundle_text, load_bundle, manifest_text
+from kelso.lib.bundle import (
+  KLSO_MD_SUFFIX,
+  CatalogEntry,
+  bundle_text,
+  load_bundle,
+  manifest_text,
+)
 from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG
 from kelso.lib.configflow import ConfigRequest
 from kelso.lib.cronexpr import describe as describe_schedule
-from kelso.lib.describe import AppDescription, describe
+from kelso.lib.describe import AppDescription, access_view, describe
 from kelso.lib.docker import KelsoRunUnitStatus
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.cleanup import TEMP_AND_LOGS, UNUSED, cleanup_plans
-from kelso.lib.lifecycle.cron import cron_runs
-from kelso.lib.lifecycle.run import logs_text
-from kelso.lib.lifecycle.volumes import volumes_on_disk
-from kelso.lib.metric import KELSO_DIRS, filesystem_of, kelso_disks
+from kelso.lib.lifecycle.loading import volumes_on_disk
+from kelso.lib.lifecycle.remove import TEMP_AND_LOGS, UNUSED, cleanup_plans
+from kelso.lib.lifecycle.run import cron_runs, logs_text
+from kelso.lib.metric import (
+  KELSO_DIRS,
+  filesystem_of,
+  kelso_disks,
+  read_rollups,
+  tier_for,
+)
 from kelso.lib.observations import AppObservation, observe
 from kelso.lib.repo import LOCAL_REPO, bound_apps
 from kelso.lib.routes import get_route_provider
@@ -39,11 +47,11 @@ from kelso.lib.store import AppStore
 
 
 def apps_view(ctx: KelsoCtx) -> list[dict[str, Any]]:
-  return [
-    _listed(observation, ctx)
-    for observation in ctx.observations()
-    if observation.loaded
-  ]
+  return [_listed(seen, ctx) for seen in ctx.observations() if seen.loaded]
+
+
+def _issues(run_data: AppRunData) -> list[dict[str, Any]]:
+  return [{"problem": i.problem, "fix": i.fix} for i in run_data.start_blockers]
 
 
 def _listed(observation: AppObservation, ctx: KelsoCtx) -> dict[str, Any]:
@@ -57,31 +65,21 @@ def _listed(observation: AppObservation, ctx: KelsoCtx) -> dict[str, Any]:
     return view
   run_data = load_run_data(spec, ctx)
   containers = {c.run_unit: c for c in observation.containers}
-  view.update(
-    {
-      "description": spec.description,
-      "run_units": {
-        "running": sum(
-          _unit_state(containers.get(name)) == "running" for name in spec.run_units
-        ),
-        "total": len(spec.run_units),
-      },
-      "routes": _routes(describe(spec, run_data, ctx)),
-      "issues": [
-        {"problem": issue.problem, "fix": issue.fix}
-        for issue in run_data.start_blockers
-      ],
-    }
-  )
-  return view
+  states = [_unit_state(containers.get(name)) for name in spec.run_units]
+  return view | {
+    "description": spec.description,
+    "run_units": {"running": states.count("running"), "total": len(states)},
+    "routes": _routes(describe(spec, run_data, ctx)),
+    "issues": _issues(run_data),
+  }
 
 
 def metrics_view(ctx: KelsoCtx, prefix: str, hours: int) -> dict[str, Any]:
   """Gauges over the last `hours`, in buckets `step` seconds long, and each one's newest reading."""
   until = int(datetime.now(UTC).timestamp())
   since = until - hours * 60 * 60
-  tier = rollup.tier_for(until - since)
-  rollups = rollup.read_rollups(ctx, tier, prefix, since, until)
+  tier = tier_for(until - since)
+  rollups = read_rollups(ctx, tier, prefix, since, until)
   return {
     "since": since,
     "until": until,
@@ -131,17 +129,6 @@ def _catalog_app(entry: CatalogEntry, ctx: KelsoCtx) -> dict[str, Any]:
   }
 
 
-def _manifest_diff(current: str, remote: str) -> str:
-  return "".join(
-    difflib.unified_diff(
-      current.splitlines(keepends=True),
-      remote.splitlines(keepends=True),
-      fromfile="loaded",
-      tofile="remote",
-    )
-  )
-
-
 def _catalog_manifest_stale(entry: CatalogEntry, manifest: str, ctx: KelsoCtx) -> bool:
   loaded = ctx.loaded_paths(entry.app_id).manifest_path
   if not manifest or not loaded.is_file():
@@ -153,13 +140,12 @@ def _catalog_manifest_stale(entry: CatalogEntry, manifest: str, ctx: KelsoCtx) -
 
 
 def config_status(spec: AppSpec, store: AppStore | None) -> str:
-  for name, cfg in spec.config.items():
-    if cfg.default is not None:
-      continue
-    if store is not None and store.has_config(name):
-      continue
-    return "missing"
-  return "ready"
+  unset = (
+    name
+    for name, cfg in spec.config.items()
+    if cfg.default is None and not (store is not None and store.has_config(name))
+  )
+  return "missing" if any(unset) else "ready"
 
 
 def repos_view(ctx: KelsoCtx) -> list[dict[str, Any]]:
@@ -197,12 +183,9 @@ def _catalog_spec(entry: CatalogEntry) -> tuple[AppSpec | None, str | None]:
 
 
 def _gauge_bytes(gauges: dict[str, Any], name: str) -> int | None:
-  entry = gauges.get("gauge/" + name)
-  if entry is None:
-    return None
   try:
-    return int(float(entry.value))
-  except ValueError:
+    return int(float(gauges["gauge/" + name].value))
+  except (KeyError, ValueError):
     return None
 
 
@@ -310,25 +293,19 @@ def volume_roots_view(ctx: KelsoCtx) -> list[dict[str, Any]]:
       totals[kind] = totals.get(kind, 0) + int(float(entry.value))
   roots = []
   for kind, root in sorted(ctx.config.volume_roots.items()):
-    row: dict[str, Any] = {
-      "kind": kind,
-      "path": str(root),
-      "bytes": totals.get(kind, None if _holds_volumes(root) else 0),
-      "device": None,
-      "mountpoint": None,
-      "used": None,
-      "available": None,
-    }
-    filesystem = filesystem_of(root)
-    if filesystem is not None:
-      usage = psutil.disk_usage(str(root))
-      row |= {
-        "device": filesystem[0],
-        "mountpoint": str(filesystem[1]),
-        "used": usage.used,
-        "available": usage.free,
+    device, mountpoint = filesystem_of(root) or (None, None)
+    usage = psutil.disk_usage(str(root)) if device is not None else None
+    roots.append(
+      {
+        "kind": kind,
+        "path": str(root),
+        "bytes": totals.get(kind, None if _holds_volumes(root) else 0),
+        "device": device,
+        "mountpoint": str(mountpoint) if usage else None,
+        "used": usage.used if usage else None,
+        "available": usage.free if usage else None,
       }
-    roots.append(row)
+    )
   return roots
 
 
@@ -415,16 +392,6 @@ def cleanup_view(ctx: KelsoCtx) -> dict[str, Any]:
   }
 
 
-def activity_view(
-  ctx: KelsoCtx,
-  *,
-  app: str | None = None,
-  verb: str | None = None,
-  limit: int = 20,
-) -> list[dict[str, Any]]:
-  return activity.list_runs(ctx, app=app, verb=verb, limit=limit)
-
-
 def activity_log_view(ctx: KelsoCtx, filename: str) -> dict[str, Any]:
   text = activity.read_run_log(ctx, filename)
   middle = filename.removesuffix(".log").split(".")[1:-1]
@@ -451,56 +418,47 @@ def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
   except ValueError as e:
     return {**_summary(observation, ctx), "issues": [{"problem": str(e)}]}
   view = _summary(observation, ctx, spec=spec)
-
   if spec is None:
     return view
-
   run_data = load_run_data(spec, ctx)
   description = describe(spec, run_data, ctx)
   volumes = _volumes(spec, description, ctx)
   disabled_cron = ctx.app_store(app_id).disabled_cron()
-  view.update(
-    {
-      "description": spec.description,
-      "author": spec.author,
-      "url": spec.url,
-      "access": access_view(spec, ctx),
-      "subdomain": resolved_subdomain(spec, ctx),
-      "network_mode": run_data.network_mode,
-      "run_path": str(ctx.loaded_paths(app_id).run_path),
-      "manifest_stale": ctx.manifest_stale(app_id),
-      "manifest_text": ctx.loaded_paths(app_id).manifest_path.read_text(),
-      "units": _units(spec, observation, run_data),
-      "routes": _routes(description),
-      "ports": _ports(description),
-      "volumes": volumes,
-      "volume_bytes": sum(v["bytes"] for v in volumes if v["bytes"] is not None),
-      "commands": [
-        {
-          "name": name,
-          "desc": command.desc,
-          "unit": command.run_unit,
-          "cmd": command.cmd,
-          "cron": [
-            {
-              "job": job,
-              "schedule": entry.schedule,
-              "every": describe_schedule(entry.schedule),
-              "enabled": job not in disabled_cron,
-            }
-            for job, entry in spec.manifest.cron.items()
-            if entry.command == name
-          ],
-        }
-        for name, command in spec.commands.items()
-      ],
-      "issues": [
-        {"problem": issue.problem, "fix": issue.fix}
-        for issue in run_data.start_blockers
-      ],
-    }
-  )
-  return view
+  paths = ctx.loaded_paths(app_id)
+
+  def cron(command: str) -> list[dict[str, Any]]:
+    return [
+      {
+        "job": job,
+        "schedule": entry.schedule,
+        "every": describe_schedule(entry.schedule),
+        "enabled": job not in disabled_cron,
+      }
+      for job, entry in spec.manifest.cron.items()
+      if entry.command == command
+    ]
+
+  return view | {
+    "description": spec.description,
+    "author": spec.author,
+    "url": spec.url,
+    "access": access_view(spec, ctx),
+    "subdomain": resolved_subdomain(spec, ctx),
+    "network_mode": run_data.network_mode,
+    "run_path": str(paths.run_path),
+    "manifest_stale": ctx.manifest_stale(app_id),
+    "manifest_text": paths.manifest_path.read_text(),
+    "units": _units(spec, observation, run_data),
+    "routes": _routes(description),
+    "ports": _ports(description),
+    "volumes": volumes,
+    "volume_bytes": sum(v["bytes"] for v in volumes if v["bytes"] is not None),
+    "commands": [
+      {"name": n, "desc": c.desc, "unit": c.run_unit, "cmd": c.cmd, "cron": cron(n)}
+      for n, c in spec.commands.items()
+    ],
+    "issues": _issues(run_data),
+  }
 
 
 def _summary(
@@ -585,18 +543,9 @@ def _unit_state(container: KelsoRunUnitStatus | None) -> str | None:
 
 def _routes(description: AppDescription) -> list[dict[str, Any]]:
   return [
-    {
-      "name": route.name,
-      "unit": route.unit,
-      "desc": route.desc,
-      "admin": route.admin,
-      "scheme": route.scheme,
-      "container_port": route.container_port,
-      "host_port": route.host_port,
-      "url": route.url,
+    asdict(route)
+    | {
       "published_url": route.providers[0][1] if route.providers else None,
-      "host_url": route.host_url,
-      "mdns_url": route.mdns_url,
       "providers": [{"tag": tag, "url": url} for tag, url in route.providers],
     }
     for route in description.routes
@@ -604,17 +553,8 @@ def _routes(description: AppDescription) -> list[dict[str, Any]]:
 
 
 def _ports(description: AppDescription) -> list[dict[str, Any]]:
-  return [
-    {
-      "name": port.name,
-      "unit": port.unit,
-      "desc": port.desc,
-      "proto": port.proto,
-      "container_port": port.container_port,
-      "host_port": port.host_port,
-    }
-    for port in description.ports
-  ]
+  keys = ("name", "unit", "desc", "proto", "container_port", "host_port")
+  return [{key: getattr(port, key) for key in keys} for port in description.ports]
 
 
 def _volumes(

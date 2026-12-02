@@ -6,6 +6,7 @@ from collections.abc import Callable, Collection
 
 from zeroconf import NonUniqueNameException, ServiceInfo, Zeroconf
 
+from kelso.lib.config import RouteAddressError
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.mdns import (
   MDNS_CONFLICTS,
@@ -16,7 +17,6 @@ from kelso.lib.mdns import (
   conflicts,
   wanted,
 )
-from kelso.lib.route_address import RouteAddressError
 
 logger = logging.getLogger("kelso.mdns")
 

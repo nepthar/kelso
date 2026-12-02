@@ -1,11 +1,10 @@
-import argparse
 import logging
 import os
 import socket
 from pathlib import Path
 
-from kelso.cli import phrase
-from kelso.cli.service import NO_SYSTEMD, install_service
+from kelso.cli.base import command, flag, show_phrase
+from kelso.cli.host import NO_SYSTEMD, install_service
 from kelso.lib import git, recovery, service
 from kelso.lib.config import (
   CONF_DIR,
@@ -13,13 +12,13 @@ from kelso.lib.config import (
   ROOT_LOCATIONS,
   VAR_DIRS,
   VOLUME_KINDS,
+  adapter_addresses,
   load_config_file,
 )
+from kelso.lib.describe import volume_root_lines
 from kelso.lib.doctor import tool_problems
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.receipt import volume_root_lines
 from kelso.lib.repo import LOCAL_REPO
-from kelso.lib.route_address import adapter_addresses
 
 logger = logging.getLogger("kelso.cli")
 
@@ -117,21 +116,6 @@ schedule = "0 3 * * *"
 # email           = "admin@example.com"
 # password_secret = "route_provider.web.password"
 
-# Pangolin publishes each route as a public HTTP resource on `domain`, with a
-# target on `site` pointing at route_address. `endpoint` must be https -- the
-# API key is a bearer token on every call. `org_id` and `site` are the names in
-# the Pangolin dashboard URL: .../<org_id>/settings/sites/<site>/general. Store
-# the key with `kelso secret set route_provider.tunnel.api_key`.
-#
-# [route_provider.tunnel]
-# kind   = "pangolin"
-# domain = "example.com"
-# [route_provider.tunnel.args]
-# endpoint       = "https://pangolin-host:3003"
-# org_id         = "my-org"
-# site           = "substantial-atractaspis-branchi"
-# api_key_secret = "route_provider.tunnel.api_key"
-
 # Cloudflare Tunnel publishes each route as an ingress rule on a remotely-managed
 # tunnel plus a proxied CNAME in the zone, so nothing is exposed on your router.
 # Run the connector itself with `kelso load cloudflared`. `account_id` and
@@ -211,28 +195,6 @@ def detected_route_address() -> tuple[str, str] | None:
   return address, address
 
 
-def register(subparsers) -> None:
-  parser = subparsers.add_parser("init", help="Initialize a kelso root directory")
-  parser.add_argument(
-    "-y",
-    "--yes",
-    action="store_true",
-    help="Use the default root directory instead of asking for one",
-  )
-  parser.add_argument(
-    "--no-mirror",
-    action="store_true",
-    help="Skip fetching the default repos; `kelso repo update` gets them later",
-  )
-  parser.add_argument(
-    "--with-phrase",
-    action="store_true",
-    help="Read an existing recovery phrase from stdin instead of making one: "
-    "the first step of restoring a kelso from its backups",
-  )
-  parser.set_defaults(func=run)
-
-
 RECOVERING = """\
 This kelso uses the recovery phrase you entered, so it can read backups made
 under it. Before restoring, point any volume roots that should live on another
@@ -272,7 +234,21 @@ def _mirror_default_repos(config) -> None:
     print(f"Mirrored {repo.name}: {len(result.bundles)} apps at {result.sha[:8]}")
 
 
-def run(args: argparse.Namespace, _ctx) -> None:
+@command(
+  "init",
+  "Initialize a kelso root directory",
+  flag("-y", "--yes", help="Use the default root directory instead of asking for one"),
+  flag(
+    "--no-mirror",
+    help="Skip fetching the default repos; `kelso repo update` gets them later",
+  ),
+  flag(
+    "--with-phrase",
+    help="Read an existing recovery phrase from stdin instead of making one: "
+    "the first step of restoring a kelso from its backups",
+  ),
+)
+def init(args, _ctx) -> None:
   missing = tool_problems()
   if missing:
     raise RuntimeError(
@@ -298,26 +274,16 @@ def run(args: argparse.Namespace, _ctx) -> None:
 
   (root / "repos" / LOCAL_REPO).mkdir(parents=True, exist_ok=True)
   git.adopt(root / "repos" / LOCAL_REPO)
-  (root / CONF_DIR).mkdir(parents=True, exist_ok=True)
-  (root / CONF_DIR).chmod(0o700)
-  (root / CONF_DIR / "apps").mkdir(parents=True, exist_ok=True)
-  (root / CONF_DIR / "apps").chmod(0o700)
-  (root / "volumes").mkdir(exist_ok=True)
-  (root / "volumes").chmod(0o700)
-  for kind in VOLUME_KINDS:
-    # A link made before init is where the operator wants this kind to live.
-    kind_root = root / "volumes" / kind
-    if not kind_root.is_symlink():
-      kind_root.mkdir(parents=True, exist_ok=True)
-  for name in VAR_DIRS:
-    (root / "var" / name).mkdir(parents=True, exist_ok=True)
-  (root / "var" / "run").chmod(0o700)
-  # Like a volume root: a link made before init is where backups should go.
-  backups = root / "backups"
-  if not backups.is_symlink():
-    backups.mkdir(exist_ok=True)
-    backups.chmod(0o700)
-
+  # A volume root or backups/ linked before init is where the operator wants it.
+  private = [root / CONF_DIR, root / CONF_DIR / "apps", root / "volumes"]
+  private += [root / "var" / "run", root / "backups"]
+  made = [root / "volumes" / kind for kind in VOLUME_KINDS]
+  made += [root / "var" / name for name in VAR_DIRS]
+  for path in private + made:
+    if not path.is_symlink():
+      path.mkdir(parents=True, exist_ok=True)
+      if path in private:
+        path.chmod(0o700)
   detected = detected_route_address()
   template = CONFIG_TEMPLATE
   if detected:
@@ -390,7 +356,7 @@ def run(args: argparse.Namespace, _ctx) -> None:
   if given is not None:
     print(RECOVERING.format(root=root))
   else:
-    phrase.show(recovery.phrase(entropy))
+    show_phrase(recovery.phrase(entropy))
     print("`kelso secret recovery-phrase` shows it again.")
 
   if service.has_systemd():

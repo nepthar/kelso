@@ -5,11 +5,15 @@ from typing import Any
 
 from kelso.lib import kproxy
 from kelso.lib.apps import AppID
-from kelso.lib.connections import HttpConnection, WebConnection, network_connections
 from kelso.lib.docker import DockerError, docker_output
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.run import compose_env
-from kelso.lib.manifest import PROXIED_MODES
+from kelso.lib.manifest import (
+  PROXIED_MODES,
+  HttpConnection,
+  WebConnection,
+  network_connections,
+)
 from kelso.lib.run_layout import load_run_data, network_mode
 from kelso.lib.spec import AppSpec
 

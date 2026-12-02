@@ -33,7 +33,7 @@ turn a refusal into an empty result that looks like "nothing is running".
 **Docker is a function call, not a process.** Both the fake and the guard live
 in `tests/fakedocker.py`, and `use_fake_docker` swaps them in for the
 `subprocess` module in the only two places kelso starts docker
-(`kelso/lib/docker.py` and `kelso/lib/lifecycle/rootfs.py`). Everything kelso
+(`kelso/lib/docker.py` and `kelso/lib/lifecycle/loading.py`). Everything kelso
 does around the process — arguments, streaming into a sink, error tails, JSON
 parsing — still runs; only the process start is skipped. A Python interpreter
 per docker call used to be ~45s of the suite. The fake appends every call to
@@ -89,7 +89,7 @@ relevant area.
 
 **Backup and restore of real volume data.** Containers write their files as
 root, so restic runs in its own container and restore puts volumes back with
-`cp -a` in a throwaway one (`lifecycle/rootfs.py`). `test_backup.py` pins down
+`cp -a` in a throwaway one (`lifecycle/loading.py`). `test_backup.py` pins down
 what kelso asks of restic, but the fake restic copies plain files as an
 ordinary user, so the part that actually needs root is untested.
 `test_restic.py`'s `docker`-marked round trip runs real restic, without root-

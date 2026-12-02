@@ -4,8 +4,8 @@ import pytest
 import yaml
 
 from kelso.lib import kproxy
-from kelso.lib.access import access_card
 from kelso.lib.config import load_config
+from kelso.lib.describe import access_card
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest import ConfigError
 from kelso.lib.run_layout import Restricted, load_run_data, make_compose_dict

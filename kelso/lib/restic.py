@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from logging import getLogger
 from pathlib import Path
+from typing import Any
 
 from kelso.lib.docker import DOCKER
 from kelso.lib.util import fmt_size
@@ -64,10 +65,8 @@ def _first_error(stderr: str) -> str:
       message = (message.get("error") or {}).get("message") or message.get("message")
     if message:
       errors.append(str(message))
-  if not errors:
-    return ""
   more = f" (and {len(errors) - 1} more errors)" if len(errors) > 1 else ""
-  return errors[0][:300] + more
+  return errors[0][:300] + more if errors else ""
 
 
 class ResticError(RuntimeError):
@@ -87,50 +86,21 @@ class Snapshot:
   size: int = 0
 
 
-def _moment(raw: str) -> datetime:
-  head, _, rest = raw.partition(".")
-  if not rest:
-    return datetime.fromisoformat(head.replace("Z", "+00:00")).astimezone(UTC)
-  digits = rest[: len(rest) - len(rest.lstrip("0123456789"))]
-  offset = rest[len(digits) :]
-  offset = "+00:00" if offset in ("", "Z") else offset
-  return datetime.fromisoformat(
-    f"{head}.{digits[:6].ljust(6, '0')}{offset}"
-  ).astimezone(UTC)
-
-
 def _timestamp(raw: str) -> str:
-  moment = _moment(raw).replace(microsecond=0)
-  return moment.isoformat().replace("+00:00", "Z")
-
-
-def _summary(message: dict) -> str:
-  files = sum(
-    int(message.get(key, 0))
-    for key in ("files_new", "files_changed", "files_unmodified")
-  )
-  added = fmt_size(float(message.get("data_added", 0)))
-  total = fmt_size(float(message.get("total_bytes_processed", 0)))
-  seconds = float(message.get("total_duration", 0))
-  noun = "file" if files == 1 else "files"
-  return f"{files} {noun}, {added} new of {total}, {seconds:.1f}s"
-
-
-def _tags(raw: Iterable[str]) -> dict[str, str]:
-  return dict(tag.partition("=")[::2] for tag in raw)
+  # Restic writes nanoseconds, which fromisoformat does not read.
+  head, _, rest = raw.partition(".")
+  digits = rest[: len(rest) - len(rest.lstrip("0123456789"))]
+  offset = (rest[len(digits) :] if rest else "") or "Z"
+  stamp = f"{head}.{digits[:6].ljust(6, '0')}{offset}" if rest else head
+  moment = datetime.fromisoformat(stamp.replace("Z", "+00:00")).astimezone(UTC)
+  return moment.replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 class Restic:
   def __init__(
-    self,
-    repo: Path,
-    password: str,
-    cache: Path,
-    owner: tuple[int, int] | None = None,
+    self, repo: Path, password: str, cache: Path, owner: tuple[int, int] | None = None
   ) -> None:
-    self.repo = repo
-    self._password = password
-    self._cache = cache
+    self.repo, self._password, self._cache = repo, password, cache
     self.owner = owner or (os.getuid(), os.getgid())
 
   def run(
@@ -146,46 +116,30 @@ class Restic:
     if say:
       logger.info("restic: %s", what)
     self._cache.mkdir(parents=True, exist_ok=True)
+    mode = "rw" if writable else "ro"
     mounts = [(self.repo.resolve(), REPO, "rw"), (self._cache.resolve(), CACHE, "rw")]
-    for host, guest in (binds or {}).items():
-      mounts.append((host.resolve(), guest, "rw" if writable else "ro"))
+    mounts += [(host.resolve(), guest, mode) for host, guest in (binds or {}).items()]
     for host, _, _ in mounts:
       if ":" in str(host):
         raise ValueError(f"Kelso cannot use a path containing a colon: {host}")
-
+    uid, gid = self.owner
+    env = ["RESTIC_PASSWORD", f"RESTIC_REPOSITORY={REPO}", f"RESTIC_CACHE_DIR={CACHE}"]
+    if as_root:
+      env += [f"KELSO_UID={uid}", f"KELSO_GID={gid}"]
+      tail = ["--entrypoint", "sh", RESTIC_IMAGE, "-c", OWNED_BY_KELSO, "restic", *args]
+    else:
+      tail = ["-u", f"{uid}:{gid}", RESTIC_IMAGE, *args]
     cmd = [DOCKER, "run", "--rm"]
     if SKIP_NOATIME:
       cmd += ["--security-opt", f"seccomp={NOATIME_SECCOMP}"]
+    cmd += [arg for value in env for arg in ("-e", value)]
     cmd += [
-      "-e",
-      "RESTIC_PASSWORD",
-      "-e",
-      f"RESTIC_REPOSITORY={REPO}",
-      "-e",
-      f"RESTIC_CACHE_DIR={CACHE}",
-      *(
-        arg for host, guest, mode in mounts for arg in ("-v", f"{host}:{guest}:{mode}")
-      ),
+      arg for host, guest, mode in mounts for arg in ("-v", f"{host}:{guest}:{mode}")
     ]
-    if as_root:
-      cmd += [
-        "-e",
-        f"KELSO_UID={self.owner[0]}",
-        "-e",
-        f"KELSO_GID={self.owner[1]}",
-        "--entrypoint",
-        "sh",
-        RESTIC_IMAGE,
-        "-c",
-        OWNED_BY_KELSO,
-        "restic",
-        *args,
-      ]
-    else:
-      cmd += ["-u", f"{self.owner[0]}:{self.owner[1]}", RESTIC_IMAGE, *args]
+    cmd += tail
     logger.debug("restic: %s", " ".join(args))
-    env = {**os.environ, "RESTIC_PASSWORD": self._password}
-    result = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    environ = {**os.environ, "RESTIC_PASSWORD": self._password}
+    result = subprocess.run(cmd, env=environ, capture_output=True, text=True)
     if result.returncode == LOCKED and args[:1] != ["unlock"]:
       # A restic killed mid-run (a reboot, the OOM killer) leaves its lock
       # behind, and its container is gone, so nothing will ever release it.
@@ -193,7 +147,7 @@ class Restic:
       # an hour, which a live restic does every five minutes. Then try once
       # more; a lock that is still held fails the same way again.
       self.run(["unlock"], what="clear stale backup repository locks")
-      result = subprocess.run(cmd, env=env, capture_output=True, text=True)
+      result = subprocess.run(cmd, env=environ, capture_output=True, text=True)
     if result.returncode != 0:
       detail = _first_error(result.stderr)
       raise ResticError(
@@ -213,32 +167,34 @@ class Restic:
     self.run(["init"], what=f"create a backup repository at {self.repo}", say=True)
     return True
 
+  def _backup(self, sources: Mapping[Path, str], args: list[str], **kw: Any) -> dict:
+    args = ["backup", "--json", "--host", socket.gethostname(), *args]
+    out = self.run([*args, *sources.values()], sources, as_root=True, **kw)
+    for line in out.splitlines():
+      message = json.loads(line)
+      if message.get("message_type") == "summary":
+        return message
+    raise ResticError(f"Unable to {kw['what']}: restic reported no summary")
+
   def backup(
     self, sources: Mapping[Path, str], tags: Mapping[str, str], *, what: str
   ) -> str:
-    args = ["backup", "--json", "--host", socket.gethostname()]
-    for key, value in tags.items():
-      args += ["--tag", f"{key}={value}"]
-    out = self.run(
-      [*args, *sources.values()], sources, what=what, say=True, as_root=True
+    args = [arg for key, value in tags.items() for arg in ("--tag", f"{key}={value}")]
+    done = self._backup(sources, args, what=what, say=True)
+    files = sum(
+      int(done.get(key, 0))
+      for key in ("files_new", "files_changed", "files_unmodified")
     )
-    for line in out.splitlines():
-      message = json.loads(line)
-      if message.get("message_type") == "summary":
-        logger.info("restic: %s", _summary(message))
-        return str(message["snapshot_id"])
-    raise ResticError(f"Unable to {what}: restic reported no snapshot")
+    added = fmt_size(float(done.get("data_added", 0)))
+    total = fmt_size(float(done.get("total_bytes_processed", 0)))
+    seconds = float(done.get("total_duration", 0))
+    noun = "file" if files == 1 else "files"
+    logger.info(f"restic: {files} {noun}, {added} new of {total}, {seconds:.1f}s")
+    return str(done["snapshot_id"])
 
   def added_by(self, sources: Mapping[Path, str]) -> int:
-    args = ["backup", "--dry-run", "--json", "--host", socket.gethostname()]
-    out = self.run(
-      [*args, *sources.values()], sources, what="measure a backup", as_root=True
-    )
-    for line in out.splitlines():
-      message = json.loads(line)
-      if message.get("message_type") == "summary":
-        return int(message.get("data_added", 0))
-    raise ResticError("Unable to measure a backup: restic reported no summary")
+    done = self._backup(sources, ["--dry-run"], what="measure a backup")
+    return int(done.get("data_added", 0))
 
   def check(self) -> None:
     self.run(["check"], what="check the backup repository", say=True)
@@ -251,7 +207,7 @@ class Restic:
       Snapshot(
         id=raw["id"],
         time=_timestamp(raw["time"]),
-        tags=_tags(raw.get("tags") or ()),
+        tags=dict(tag.partition("=")[::2] for tag in raw.get("tags") or ()),
         paths=tuple(raw.get("paths") or ()),
         size=int((raw.get("summary") or {}).get("total_bytes_processed", 0)),
       )
@@ -261,14 +217,8 @@ class Restic:
 
   def restore(self, snapshot_id: str, target: Path, *, what: str) -> None:
     target.mkdir(parents=True, exist_ok=True)
-    self.run(
-      ["restore", snapshot_id, "--target", TARGET],
-      {target: TARGET},
-      what=what,
-      writable=True,
-      say=True,
-      as_root=True,
-    )
+    args = ["restore", snapshot_id, "--target", TARGET]
+    self.run(args, {target: TARGET}, what=what, writable=True, say=True, as_root=True)
 
   def dump(self, snapshot_id: str, path: str, *, what: str) -> str:
     return self.run(["dump", snapshot_id, path], what=what)
@@ -284,18 +234,13 @@ class Restic:
   def change_password(self, new_password: str, scratch: Path) -> None:
     scratch.mkdir(parents=True, exist_ok=True)
     secret = scratch / "new-password"
-    fd = os.open(secret, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
-      os.write(fd, new_password.encode())
-    finally:
-      os.close(fd)
-    try:
-      self.run(
-        ["key", "passwd", "--new-password-file", f"{TARGET}/new-password"],
-        {scratch: TARGET},
-        what="change the backup repository's password",
-        say=True,
-      )
+      with os.fdopen(os.open(secret, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
+        f.truncate()
+        f.write(new_password)
+      args = ["key", "passwd", "--new-password-file", f"{TARGET}/new-password"]
+      what = "change the backup repository's password"
+      self.run(args, {scratch: TARGET}, what=what, say=True)
     finally:
       secret.unlink(missing_ok=True)
     self._password = new_password

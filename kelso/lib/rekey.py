@@ -3,9 +3,8 @@ from dataclasses import dataclass, field
 
 from kelso.lib.backup import repository
 from kelso.lib.config import load_config_file
-from kelso.lib.crypto import crypto_from_config
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.recovery import backup_password_from, write_seed
+from kelso.lib.recovery import backup_password_from, crypto_from_config, write_seed
 
 logger = logging.getLogger("kelso.rekey")
 

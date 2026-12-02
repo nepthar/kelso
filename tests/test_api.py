@@ -458,28 +458,22 @@ def test_a_failed_job_still_files_activity_with_its_error(kelso_env, client, job
 def test_a_running_job_tees_output_to_its_log(kelso_env, jobs, monkeypatch):
   import logging
 
-  from kelso.jobs import JOBS, Job
+  from kelso.jobs import JOBS, Verb
   from kelso.lib.activity import run_state
 
-  class LiveJob(Job):
-    name = "load"
-    required_args = ("app",)
+  def live(ctx, app):
+    ctx = yield str(ctx.resolve_app_id(app))
+    logging.getLogger("kelso").info("live line")
+    running = [job for job in jobs.list() if job["state"] == "running"]
+    assert len(running) == 1
+    assert running[0]["log"]
+    text = (ctx.config.activity_root / running[0]["log"]).read_text()
+    assert "# kelso load" in text
+    assert "live line" in text
+    assert run_state(text) == "running"
+    logging.getLogger("kelso").info("done")
 
-    def init(self, ctx, kwargs):
-      self.app = str(ctx.resolve_app_id(kwargs["app"]))
-
-    def run(self, ctx) -> None:
-      logging.getLogger("kelso").info("live line")
-      running = [job for job in jobs.list() if job["state"] == "running"]
-      assert len(running) == 1
-      assert running[0]["log"]
-      text = (ctx.config.activity_root / running[0]["log"]).read_text()
-      assert "# kelso load" in text
-      assert "live line" in text
-      assert run_state(text) == "running"
-      logging.getLogger("kelso").info("done")
-
-  monkeypatch.setitem(JOBS, "load", LiveJob)
+  monkeypatch.setitem(JOBS, "load", Verb("load", "", live))
   job = jobs.submit("load", {"app": "basic-features"}, ctx(), started_by="api")
   jobs.run_pending()
   finished = jobs.get(job["id"])

@@ -1,8 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from kelso.lib.manifest import ConfigError, VolumeEntry
-from kelso.lib.options import APP_OPTIONS
+from kelso.lib.manifest import APP_OPTIONS, ConfigError, VolumeEntry
 from kelso.lib.spec import (
   KELSO_APP_ID_LABEL,
   KELSO_RUN_UNIT_LABEL,

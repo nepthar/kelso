@@ -23,7 +23,6 @@ SCHEDULED = "scheduled"
 MANUAL = "manual"
 UPDATE = "update"
 PRE_RESTORE = "pre-restore"
-REASONS = (SCHEDULED, MANUAL, UPDATE, PRE_RESTORE)
 
 DATA = "data"
 BULK = "bulk"
@@ -87,12 +86,10 @@ def shares_kelso_disk(ctx: KelsoCtx) -> bool:
 
 def destination(ctx: KelsoCtx) -> Path:
   # A dangling backups/ link means its disk is gone; writing would fill the root.
-  problem = destination_problem(ctx)
-  if problem:
+  if problem := destination_problem(ctx):
     raise ValueError(problem)
-  root = ctx.config.backups_root
-  root.mkdir(exist_ok=True)
-  return root.resolve()
+  ctx.config.backups_root.mkdir(exist_ok=True)
+  return ctx.config.backups_root.resolve()
 
 
 def repository(ctx: KelsoCtx) -> Restic:
@@ -102,11 +99,8 @@ def repository(ctx: KelsoCtx) -> Restic:
       "There is no recovery phrase, so there is no key to encrypt backups with. "
       "Make one with `kelso secret rekey`."
     )
-  return Restic(
-    destination(ctx),
-    backup_password_from(seed),
-    ctx.config.temp_root / "restic-cache",
-  )
+  cache = ctx.config.temp_root / "restic-cache"
+  return Restic(destination(ctx), backup_password_from(seed), cache)
 
 
 def create_repository(ctx: KelsoCtx, restic: Restic) -> bool:
@@ -124,29 +118,6 @@ def free_bytes(path: Path) -> int:
   return shutil.disk_usage(path).free
 
 
-def _recorded_app_bytes(
-  ctx: KelsoCtx, app: AppID, bulk_names: Iterable[str]
-) -> int | None:
-  expected = [
-    *((DATA, name) for name in _volume_dirs(ctx, app, DATA)),
-    *((BULK, name) for name in bulk_names),
-  ]
-  gauges = ctx.read_gauges(f"volume_size_bytes/{app}/")
-  total = 0
-  for kind, name in expected:
-    entry = gauges.get(f"gauge/volume_size_bytes/{app}/{kind}/{name}")
-    if entry is None:
-      return None
-    total += int(float(entry.value))
-  bundle = ctx.loaded_paths(app).bundle_path_in_run
-  if bundle.is_dir():
-    total += path_size(bundle)
-  config = ctx.config.app_config_path(app)
-  if config.is_file():
-    total += config.stat().st_size
-  return total
-
-
 def refuse_without_space(
   restic: Restic,
   sources: dict[Path, str],
@@ -155,9 +126,8 @@ def refuse_without_space(
   estimated_bytes: int | None = None,
 ) -> None:
   free = free_bytes(restic.repo)
-  if estimated_bytes is not None and free >= max(
-    estimated_bytes * SPACE_HEADROOM_FACTOR, MIN_FREE_BYTES
-  ):
+  enough = max((estimated_bytes or 0) * SPACE_HEADROOM_FACTOR, MIN_FREE_BYTES)
+  if estimated_bytes is not None and free >= enough:
     return
   needed = restic.added_by(sources)
   if needed > free:
@@ -168,26 +138,22 @@ def refuse_without_space(
     )
 
 
-def backup_due(ctx: KelsoCtx, *, since: datetime, now: datetime) -> bool:
-  due = next_backup_at(ctx, since=since)
-  return due is not None and due <= now
-
-
 def next_backup_at(ctx: KelsoCtx, *, since: datetime) -> datetime | None:
   """When the next scheduled backup is due, in naive local time; None if never."""
   if ctx.config.backup.schedule is None:
     return None
   last = ctx.kelso_db.last_backup_run(SCHEDULED)
-  anchor = _local(last["time"]) if last is not None else since
-  return CronSchedule.parse(ctx.config.backup.schedule).next_after(anchor)
-
-
-def _local(stamp: str) -> datetime:
-  return datetime.fromisoformat(stamp).astimezone().replace(tzinfo=None)
+  if last is not None:
+    since = datetime.fromisoformat(last["time"]).astimezone().replace(tzinfo=None)
+  return CronSchedule.parse(ctx.config.backup.schedule).next_after(since)
 
 
 def now() -> datetime:
   return datetime.now(UTC)
+
+
+def _stamp() -> str:
+  return now().isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def run_id() -> str:
@@ -231,13 +197,9 @@ def app_sources(ctx: KelsoCtx, app: AppID) -> dict[Path, str]:
   sources = {
     path: f"{base}/{DATA}/{name}" for name, path in _volume_dirs(ctx, app, DATA).items()
   }
-  bundle = ctx.loaded_paths(app).bundle_path_in_run
-  if bundle.is_dir():
-    sources[bundle] = f"{base}/app_bundle"
-  config = ctx.config.app_config_path(app)
-  if config.is_file():
-    sources[config] = f"{base}/config.logtab"
-  return sources
+  sources[ctx.loaded_paths(app).bundle_path_in_run] = f"{base}/app_bundle"
+  sources[ctx.config.app_config_path(app)] = f"{base}/config.logtab"
+  return {host: guest for host, guest in sources.items() if host.exists()}
 
 
 def bulk_sources(ctx: KelsoCtx, app: AppID) -> dict[Path, str]:
@@ -271,41 +233,7 @@ def root_links(ctx: KelsoCtx) -> dict[str, str]:
   }
 
 
-def links_toml(ctx: KelsoCtx) -> str:
-  lines = [
-    "# Where the kelso root's links pointed when this backup was taken.",
-    '# "" is a plain directory in the root.',
-    f'kelso_root = "{ctx.config.kelso_root}"',
-    "",
-    "[links]",
-  ]
-  lines += [f'"{name}" = "{target}"' for name, target in root_links(ctx).items()]
-  return "\n".join(lines) + "\n"
-
-
-def state_sources(ctx: KelsoCtx) -> dict[Path, str]:
-  config = ctx.config
-  sources = {
-    config.config_path: f"{STATE_ROOT}/config.toml",
-    config.kelsodb_path: f"{STATE_ROOT}/kelsodb.logtab",
-    config.app_config_root: f"{STATE_ROOT}/apps",
-    config.repos[LOCAL_REPO].path: f"{STATE_ROOT}/repos/{LOCAL_REPO}",
-  }
-  return {host: guest for host, guest in sources.items() if host.exists()}
-
-
 # --- taking backups --------------------------------------------------------------
-
-
-def _version(ctx: KelsoCtx, app: AppID) -> str:
-  try:
-    spec = ctx.loaded_spec(app)
-  except ValueError:
-    spec = None
-  if spec is not None:
-    return spec.version
-  store = ctx.existing_app_store(app)
-  return str(store.get_meta("loaded_version") or "") if store else ""
 
 
 def backup_app(
@@ -314,24 +242,32 @@ def backup_app(
   # Imported here: lifecycle imports this module for update and restore.
   from kelso.lib.lifecycle.run import start, stop
 
-  tags = {
-    "kelso_id": ctx.kelso_db.kelso_id(),
-    "app": str(app),
-    "version": _version(ctx, app),
-    "reason": reason,
-    "run": run,
-  }
+  try:
+    spec = ctx.loaded_spec(app)
+  except ValueError:
+    spec = None
+  store = ctx.existing_app_store(app)
+  recorded = str(store.get_meta("loaded_version") or "") if store else ""
+  version = spec.version if spec is not None else recorded
+  kelso_id = ctx.kelso_db.kelso_id()
+  tags = {"kelso_id": kelso_id, "app": str(app), "version": version}
+  tags |= {"reason": reason, "run": run}
   by = f"back up {app}"
   snapshots: dict[str, str] = {}
   with ctx.app_lock(app, by):
-    bulk = bulk_sources(ctx, app)
-    bulk_names = [guest.rsplit("/", 1)[-1] for guest in bulk.values()]
-    refuse_without_space(
-      restic,
-      {**app_sources(ctx, app), **bulk},
-      by,
-      estimated_bytes=_recorded_app_bytes(ctx, app, bulk_names),
-    )
+    sources, bulk = app_sources(ctx, app), bulk_sources(ctx, app)
+    # The last sizes recorded, when every volume has one; without, restic measures.
+    gauges = ctx.read_gauges(f"volume_size_bytes/{app}/")
+    kinds = (f"{APP_ROOT}/{app}/{DATA}/", f"{APP_ROOT}/{app}/{BULK}/")
+    volumes = {g for g in (*sources.values(), *bulk.values()) if g.startswith(kinds)}
+    sizes = [
+      gauges.get("gauge/volume_size_bytes" + g.removeprefix(APP_ROOT)) for g in volumes
+    ]
+    estimate = None
+    if all(sizes):
+      rest = [path for path, guest in sources.items() if guest not in volumes]
+      estimate = sum(int(float(e.value)) for e in sizes) + sum(map(path_size, rest))
+    refuse_without_space(restic, {**sources, **bulk}, by, estimated_bytes=estimate)
     running = False
     if ctx.is_loaded(app):
       with ctx.kelso_lock(by):
@@ -340,43 +276,46 @@ def backup_app(
           stop(app, ctx)
     try:
       snapshots[DATA] = restic.backup(
-        app_sources(ctx, app), {**tags, "part": DATA}, what=f"back up {app}"
+        app_sources(ctx, app), {**tags, "part": DATA}, what=by
       )
     finally:
       if running:
         with ctx.kelso_lock(by):
           start(app, ctx)
-
     # Written once and read while the app runs: nothing is gained by stopping.
     if bulk:
       snapshots[BULK] = restic.backup(
         bulk, {**tags, "part": BULK}, what=f"back up {app}'s bulk volumes"
       )
-  return Backup(
-    app=app,
-    run=run,
-    time=now().isoformat(timespec="seconds").replace("+00:00", "Z"),
-    reason=reason,
-    version=tags["version"],
-    kelso_id=tags["kelso_id"],
-    snapshots=snapshots,
-  )
+  return Backup(app, run, _stamp(), reason, version, kelso_id, snapshots)
 
 
 def backup_state(ctx: KelsoCtx, restic: Restic, *, reason: str, run: str) -> str:
-  tags = {
-    "kelso_id": ctx.kelso_db.kelso_id(),
-    STATE: "kelso",
-    "reason": reason,
-    "run": run,
-  }
-  scratch = ctx.config.temp_root / "backup-state"
+  config = ctx.config
+  tags = {"kelso_id": ctx.kelso_db.kelso_id(), STATE: "kelso"}
+  tags |= {"reason": reason, "run": run}
+  scratch = config.temp_root / "backup-state"
   scratch.mkdir(parents=True, exist_ok=True)
   links = scratch / "links.toml"
   with ctx.kelso_lock("back up kelso's state"):
-    links.write_text(links_toml(ctx))
+    lines = [
+      "# Where the kelso root's links pointed when this backup was taken.",
+      '# "" is a plain directory in the root.',
+      f'kelso_root = "{config.kelso_root}"',
+      "",
+      "[links]",
+      *(f'"{name}" = "{target}"' for name, target in root_links(ctx).items()),
+    ]
+    links.write_text("\n".join(lines) + "\n")
+    sources = {
+      config.config_path: f"{STATE_ROOT}/config.toml",
+      config.kelsodb_path: f"{STATE_ROOT}/kelsodb.logtab",
+      config.app_config_root: f"{STATE_ROOT}/apps",
+      config.repos[LOCAL_REPO].path: f"{STATE_ROOT}/repos/{LOCAL_REPO}",
+      links: LINKS_FILE,
+    }
+    sources = {host: guest for host, guest in sources.items() if host.exists()}
     try:
-      sources = {**state_sources(ctx), links: LINKS_FILE}
       return restic.backup(sources, tags, what="back up kelso's own state")
     finally:
       links.unlink(missing_ok=True)
@@ -392,22 +331,17 @@ def run_backups(
   everything = apps is None
   for app in backed_up_apps(ctx) if apps is None else list(apps):
     try:
-      backup_app(app, ctx, restic, reason=reason, run=result.run)
+      backup_app(app, ctx, restic, reason=reason, run=run)
       result.backed_up.append(str(app))
     except Exception as e:
       logger.error("could not back up %s: %s", app, e)
       result.failed.append(f"{app}: {e}")
 
   def record() -> None:
+    failed = [failure[:120] for failure in result.failed]
+    record = {"run": run, "time": _stamp(), "reason": reason, "everything": everything}
     ctx.kelso_db.record_backup_run(
-      {
-        "run": result.run,
-        "time": now().isoformat(timespec="seconds").replace("+00:00", "Z"),
-        "reason": reason,
-        "everything": everything,
-        "backed_up": result.backed_up,
-        "failed": [failure[:120] for failure in result.failed],
-      }
+      record | {"backed_up": result.backed_up, "failed": failed}
     )
 
   if everything:
@@ -415,7 +349,7 @@ def run_backups(
     # restored from this run says this run was its last.
     record()
     try:
-      backup_state(ctx, restic, reason=reason, run=result.run)
+      backup_state(ctx, restic, reason=reason, run=run)
     except Exception as e:
       logger.error("could not back up kelso's state: %s", e)
       result.failed.append(f"kelso's state: {e}")
@@ -434,22 +368,11 @@ def run_backups(
 
 def backups(restic: Restic, app: AppID | None = None) -> list[Backup]:
   found: dict[tuple[str, str], Backup] = {}
-  tags = {"app": str(app)} if app is not None else None
-  for snap in restic.snapshots(tags):
+  for snap in restic.snapshots({"app": str(app)} if app is not None else None):
     if "app" not in snap.tags:
       continue
     key = (snap.tags["app"], snap.tags.get("run", snap.id))
-    backup = found.get(key)
-    if backup is None:
-      backup = found[key] = Backup(
-        app=AppID(snap.tags["app"]),
-        run=snap.tags.get("run", snap.id[:8]),
-        time=snap.time,
-        reason=snap.tags.get("reason", ""),
-        version=snap.tags.get("version", ""),
-        kelso_id=snap.tags.get("kelso_id", ""),
-        snapshots={},
-      )
+    backup = found.get(key) or _backup_of(snap, AppID(snap.tags["app"]))
     backup.snapshots[snap.tags.get("part", DATA)] = snap.id
     found[key] = replace(backup, size=backup.size + snap.size)
   return sorted(found.values(), key=lambda b: b.run)
@@ -461,7 +384,7 @@ def delete(restic: Restic, backup: Backup) -> None:
 
 
 def state_backups(restic: Restic) -> list[Snapshot]:
-  return [s for s in restic.snapshots({STATE: "kelso"})]
+  return restic.snapshots({STATE: "kelso"})
 
 
 def expired(backups_: list[Backup], keep: BackupKeep) -> list[Backup]:
@@ -492,27 +415,16 @@ def expired(backups_: list[Backup], keep: BackupKeep) -> list[Backup]:
 
 
 def forget_expired(ctx: KelsoCtx, restic: Restic, *, prune: bool = True) -> int:
-  keep = ctx.config.backup.keep
   by_owner: dict[str, list[Backup]] = {}
   for backup in backups(restic):
     by_owner.setdefault(str(backup.app), []).append(backup)
   for snap in state_backups(restic):
-    by_owner.setdefault("", []).append(
-      Backup(
-        app=None,
-        run=snap.tags.get("run", snap.id),
-        time=snap.time,
-        reason=snap.tags.get("reason", ""),
-        version="",
-        kelso_id=snap.tags.get("kelso_id", ""),
-        snapshots={STATE: snap.id},
-      )
-    )
-
+    state = replace(_backup_of(snap, None), snapshots={STATE: snap.id})
+    by_owner.setdefault("", []).append(state)
   doomed = [
     snap_id
     for owned in by_owner.values()
-    for backup in expired(owned, keep)
+    for backup in expired(owned, ctx.config.backup.keep)
     for snap_id in backup.snapshots.values()
   ]
   if doomed:
@@ -520,3 +432,16 @@ def forget_expired(ctx: KelsoCtx, restic: Restic, *, prune: bool = True) -> int:
     if prune:
       restic.prune()
   return len(doomed)
+
+
+def _backup_of(snap: Snapshot, app: AppID | None) -> Backup:
+  tags = snap.tags
+  return Backup(
+    app=app,
+    run=tags.get("run", snap.id[:8] if app else snap.id),
+    time=snap.time,
+    reason=tags.get("reason", ""),
+    version=tags.get("version", ""),
+    kelso_id=tags.get("kelso_id", ""),
+    snapshots={},
+  )

@@ -369,11 +369,11 @@ that expects `:8096`, or an app that advertises its own port. Otherwise let
 kelso allocate, and collisions stop being your problem.
 
 Which route providers publish a route is the operator's call, not the
-manifest's. A route can go through several at once — say, Pangolin for the
+manifest's. A route can go through several at once — say, Cloudflare Tunnel for the
 internet and Nginx Proxy Manager for the LAN:
 
 ```sh
-kelso config immich route.main=pangolin,npm
+kelso config immich route.main=cf,npm
 ```
 
 The first one listed is the primary: its domain is the one `${routes.<name>}`

@@ -14,8 +14,8 @@ import pytest
 
 import kelso.lib.docker
 import kelso.lib.doctor
-import kelso.lib.lifecycle.rootfs
-import kelso.lib.lifecycle.updown
+import kelso.lib.lifecycle.loading
+import kelso.lib.lifecycle.run
 import kelso.lib.restic
 from kelso.cli.main import run as cli_run
 from kelso.lib.apps import AppID
@@ -228,7 +228,7 @@ sys.exit(
 def use_fake_docker(monkeypatch: pytest.MonkeyPatch, docker) -> None:
   fake = FakeSubprocess(docker)
   monkeypatch.setattr(kelso.lib.docker, "subprocess", fake)
-  monkeypatch.setattr(kelso.lib.lifecycle.rootfs, "subprocess", fake)
+  monkeypatch.setattr(kelso.lib.lifecycle.loading, "subprocess", fake)
   monkeypatch.setattr(kelso.lib.restic, "subprocess", fake)
 
 
@@ -267,8 +267,8 @@ def getpass_reads_stdin(monkeypatch: pytest.MonkeyPatch) -> None:
   # getpass opens /dev/tty, not sys.stdin, so a faked terminal would prompt the
   # real one.
   read = lambda prompt="": input(prompt)  # noqa: E731
-  monkeypatch.setattr("kelso.cli.configform.getpass", read)
-  monkeypatch.setattr("kelso.cli.kv.getpass", read)
+  monkeypatch.setattr("kelso.cli.config.getpass", read)
+  monkeypatch.setattr("kelso.cli.base.getpass", read)
 
 
 @pytest.fixture(autouse=True)
@@ -339,7 +339,7 @@ def kelso_env(
   monkeypatch.chdir(root)
   # No kelsod runs under test; its own tests call `kelsod_problems` directly.
   monkeypatch.setattr(kelso.lib.doctor, "kelsod_problems", lambda ctx: [])
-  monkeypatch.setattr(kelso.lib.lifecycle.updown, "SETTLE", 0)
+  monkeypatch.setattr(kelso.lib.lifecycle.run, "SETTLE", 0)
   return env
 
 
@@ -369,3 +369,27 @@ def backup_clock(monkeypatch: pytest.MonkeyPatch) -> TickingClock:
   monkeypatch.setattr(kelso.lib.backup, "now", clock)
   monkeypatch.setattr(fakerestic, "now", clock)
   return clock
+
+
+def record_run(
+  ctx, verb, args, *, app_id, status, started, finished, output, started_by
+) -> str:
+  """File a finished run as the activity log would hold it."""
+  from kelso.lib import activity
+
+  relpath = activity.begin_run(ctx, verb, args, app_id=app_id, started=started)
+  if output:
+    with open(ctx.config.activity_root / relpath, "a", encoding="utf-8") as f:
+      f.write(output if output.endswith("\n") else output + "\n")
+  activity.finish_run(
+    ctx,
+    relpath,
+    verb,
+    app_id=app_id,
+    status=status,
+    started=started,
+    finished=finished,
+    args=args,
+    started_by=started_by,
+  )
+  return relpath

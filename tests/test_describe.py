@@ -88,7 +88,9 @@ def test_an_unbound_host_volume_has_no_path(kelso_env):
 
 def test_a_host_network_route_is_its_container_port(kelso_env, tmp_path, monkeypatch):
   spec = spec_of(tmp_path, MANIFEST, "probe")
-  monkeypatch.setattr(AppSpec, "network_mode", property(lambda self: "host"))
+  monkeypatch.setattr(
+    AppSpec, "network_mode", property(lambda self: "host"), raising=False
+  )
   (route,) = describe(spec, None, ctx()).routes
   assert route.host_url == "http://127.0.0.1:8080"
   assert route.host_port is None

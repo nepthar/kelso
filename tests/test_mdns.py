@@ -1,6 +1,6 @@
 import pytest
 
-import kelso.lib.route_address
+import kelso.lib.config
 from kelso.daemon.mdns import Announcer
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
@@ -14,7 +14,7 @@ APP = "routes-demo"
 @pytest.fixture
 def adapters(monkeypatch):
   found = {"eth0": ["10.0.0.5"]}
-  monkeypatch.setattr(kelso.lib.route_address, "adapter_addresses", lambda: found)
+  monkeypatch.setattr(kelso.lib.config, "adapter_addresses", lambda: found)
   return found
 
 

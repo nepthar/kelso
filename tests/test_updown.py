@@ -7,7 +7,7 @@ from kelso.lib.apps import read_last_app_action
 from kelso.lib.config import load_config_file
 from kelso.lib.docker import KelsoRunUnitStatus
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import updown
+from kelso.lib.lifecycle import run as updown
 
 
 @pytest.fixture(autouse=True)

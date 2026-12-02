@@ -80,7 +80,7 @@ def test_the_master_key_comes_from_the_seed_not_a_stored_key(tmp_path):
 def test_the_key_file_answers_for_any_moment_in_its_history(tmp_path):
   path = tmp_path / "master.key"
   table = LogTab(path)
-  table.write_entry(path, "seed", "set", TEST_SEED.hex())
+  table.write("seed", TEST_SEED.hex())
   # Hand-written timestamps, so the test does not depend on the clock.
   lines = path.read_text().splitlines()
   lines[-1] = "2026-01-01T00:00:00Z" + lines[-1][lines[-1].index("\t") :]
@@ -232,7 +232,7 @@ def test_rekey_keeps_a_change_that_was_already_pending(kelso_env, monkeypatch):
 
 
 def _store(tmp_path):
-  from kelso.lib.crypto import FernetCryptoEngine
+  from kelso.lib.recovery import FernetCryptoEngine
   from kelso.lib.store import AppStore
 
   path = tmp_path / "app.logtab"

@@ -2,11 +2,11 @@ from dataclasses import replace
 
 import pytest
 
-import kelso.lib.route_address
-from kelso.lib.config import load_config_file
-from kelso.lib.route_address import (
+import kelso.lib.config
+from kelso.lib.config import (
   RouteAddress,
   RouteAddressError,
+  load_config_file,
   parse_route_address,
 )
 from kelso.lib.run_layout import make_compose_dict
@@ -23,7 +23,7 @@ ADAPTERS = {
 
 @pytest.fixture
 def adapters(monkeypatch):
-  monkeypatch.setattr(kelso.lib.route_address, "adapter_addresses", lambda: ADAPTERS)
+  monkeypatch.setattr(kelso.lib.config, "adapter_addresses", lambda: ADAPTERS)
   return ADAPTERS
 
 
@@ -77,7 +77,7 @@ def test_an_ip_resolves_to_itself_without_looking_at_adapters(monkeypatch):
   def boom():
     raise AssertionError("looked at adapters")
 
-  monkeypatch.setattr(kelso.lib.route_address, "adapter_addresses", boom)
+  monkeypatch.setattr(kelso.lib.config, "adapter_addresses", boom)
   assert parse_route_address("10.0.0.5").addresses() == ("10.0.0.5",)
 
 
@@ -274,7 +274,7 @@ def _bound(kelso_env, app: str) -> list[str]:
 
 def _move_eth0(monkeypatch, address: str) -> None:
   monkeypatch.setattr(
-    kelso.lib.route_address,
+    kelso.lib.config,
     "adapter_addresses",
     lambda: {**ADAPTERS, "eth0": [address]},
   )

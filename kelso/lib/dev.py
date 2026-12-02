@@ -21,15 +21,15 @@ from kelso.lib import kproxy
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import KelsoApp, app_id_from_path, is_pathlike, load_bundle
 from kelso.lib.config import VOLUME_KINDS
-from kelso.lib.configflow import ConfigField, ConfigRequest, ConfigResponse
-from kelso.lib.configflow.app import (
+from kelso.lib.configflow import (
   NETWORK_FIELD,
   VOLUME_PREFIX,
+  ConfigField,
+  ConfigRequest,
   changed_values,
   config_fields,
   network_field,
 )
-from kelso.lib.crypto import NoopCryptoEngine
 from kelso.lib.docker import (
   DockerError,
   KelsoRunUnitStatus,
@@ -39,19 +39,24 @@ from kelso.lib.docker import (
   server_major,
 )
 from kelso.lib.kelso import KelsoCtx, lock_holder_hint, write_lock_holder
-from kelso.lib.lifecycle.load import (
+from kelso.lib.lifecycle.loading import (
   INCOMING,
   apply_config_sets,
   link_host_volumes,
   rebuild_kproxy_dir,
   rebuild_volume_links,
+  run_as_root,
   set_network,
   sync_into,
 )
-from kelso.lib.lifecycle.rootfs import run_as_root
-from kelso.lib.lifecycle.run import blank_env, recovery_lines
-from kelso.lib.lifecycle.updown import DEFAULT_WAIT, ensure_ready
+from kelso.lib.lifecycle.run import (
+  DEFAULT_WAIT,
+  blank_env,
+  ensure_ready,
+  recovery_lines,
+)
 from kelso.lib.manifest import PROXIED_MODES
+from kelso.lib.recovery import NoopCryptoEngine
 from kelso.lib.run_layout import (
   AppRunData,
   AssignedPort,
@@ -213,7 +218,7 @@ def dev_config_request(spec: AppSpec, store: AppStore) -> ConfigRequest:
 
 
 def apply_dev_config(
-  spec: AppSpec, response: ConfigResponse, store: AppStore
+  spec: AppSpec, response: dict[str, str], store: AppStore
 ) -> list[str]:
   changed = changed_values(dev_config_request(spec, store), response)
   apply_config_sets(spec, [(n, v) for n, v in changed if "." not in n], store)

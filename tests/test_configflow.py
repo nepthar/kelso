@@ -1,21 +1,20 @@
 import pytest
 
-from kelso.cli.configform import run_form
+from kelso.cli.config import run_form
 from kelso.lib.config import load_config_file
 from kelso.lib.configflow import (
-  EMPTY_CONFIG_RESPONSE,
   ConfigField,
   ConfigRequest,
-  ConfigResponse,
 )
-from kelso.lib.configflow.route_provider import (
+from kelso.lib.kelso import KelsoCtx
+from kelso.lib.routes import (
+  PROVIDERS,
+  CloudflareTunnelRouteProvider,
   apply_route_provider_config,
   resolve_route_provider,
   route_provider_config_request,
   secret_ref,
 )
-from kelso.lib.kelso import KelsoCtx
-from kelso.lib.routes import PROVIDERS, CloudflareTunnelRouteProvider
 
 
 def _answers(monkeypatch, *script: str) -> None:
@@ -77,11 +76,11 @@ def test_a_partial_answer_is_valid():
 
 def test_response_refuses_values_it_cannot_apply():
   request = _request()
-  response = request.response({"admin_email": "a@b.c", "api_key": "k"})
+  response = request.checked({"admin_email": "a@b.c", "api_key": "k"})
 
-  assert response == ConfigResponse(values={"admin_email": "a@b.c", "api_key": "k"})
+  assert response == {"admin_email": "a@b.c", "api_key": "k"}
   with pytest.raises(ValueError, match="no config named 'nope'"):
-    request.response({"nope": "x"})
+    request.checked({"nope": "x"})
 
 
 # ── the terminal form ──────────────────────────────────────────────────────
@@ -92,24 +91,24 @@ def test_wizard_walks_the_fields_then_submits(monkeypatch):
 
   response = run_form(_request())
 
-  assert response.values == {"admin_email": "a@b.c", "api_key": "secret-value"}
+  assert response == {"admin_email": "a@b.c", "api_key": "secret-value"}
 
 
 def test_enter_keeps_what_is_already_there(monkeypatch):
   _answers(monkeypatch, "", "", "", "n", "s")
 
-  assert run_form(_request()) == EMPTY_CONFIG_RESPONSE
+  assert run_form(_request()) == {}
 
 
 def test_advanced_fields_are_offered_but_skipped_by_default(monkeypatch):
   # Declining the offer means the extra "20" is never consumed as an answer.
   _answers(monkeypatch, "a@b.c", "", "k", "n", "20", "s")
   response = run_form(_request())
-  assert "pool_size" not in response.values
+  assert "pool_size" not in response
 
   _answers(monkeypatch, "a@b.c", "", "k", "y", "20", "s")
   response = run_form(_request())
-  assert response.values["pool_size"] == "20"
+  assert response["pool_size"] == "20"
 
 
 def test_a_missing_required_field_is_asked_even_when_advanced(monkeypatch):
@@ -120,7 +119,7 @@ def test_a_missing_required_field_is_asked_even_when_advanced(monkeypatch):
 
   response = run_form(request)
 
-  assert response.values == {"token": "t"}
+  assert response == {"token": "t"}
 
 
 def test_review_can_send_you_back_to_one_field(monkeypatch):
@@ -128,8 +127,8 @@ def test_review_can_send_you_back_to_one_field(monkeypatch):
 
   response = run_form(_request())
 
-  assert response.values["timezone"] == "America/Denver"
-  assert response.values["admin_email"] == "a@b.c"
+  assert response["timezone"] == "America/Denver"
+  assert response["admin_email"] == "a@b.c"
 
 
 def test_a_partial_answer_can_be_submitted(monkeypatch):
@@ -137,7 +136,7 @@ def test_a_partial_answer_can_be_submitted(monkeypatch):
 
   response = run_form(_request())
 
-  assert response.values == {"admin_email": "a@b.c"}
+  assert response == {"admin_email": "a@b.c"}
 
 
 def test_the_form_never_echoes_a_secret(monkeypatch, capsys):
@@ -150,8 +149,8 @@ def test_the_form_never_echoes_a_secret(monkeypatch, capsys):
 
 def test_form_cancels_on_quit_and_on_eof(monkeypatch):
   _answers(monkeypatch, "a@b.c", "", "k", "n", "q")
-  assert run_form(_request()) == EMPTY_CONFIG_RESPONSE
-  assert run_form(_request()) == EMPTY_CONFIG_RESPONSE
+  assert run_form(_request()) == {}
+  assert run_form(_request()) == {}
 
 
 def test_an_unknown_choice_at_review_says_so_and_keeps_going(monkeypatch, capsys):
@@ -160,7 +159,7 @@ def test_an_unknown_choice_at_review_says_so_and_keeps_going(monkeypatch, capsys
   response = run_form(_request())
 
   assert "No field 'nope'" in capsys.readouterr().out
-  assert response.values == {"admin_email": "a@b.c", "api_key": "k"}
+  assert response == {"admin_email": "a@b.c", "api_key": "k"}
 
 
 # ── route providers ────────────────────────────────────────────────────────
@@ -182,7 +181,7 @@ def ctx_for(kelso_env) -> KelsoCtx:
 def _configure_cf(kelso_env, values: dict[str, str]) -> list[str]:
   ctx = ctx_for(kelso_env)
   request = route_provider_config_request("cf", CF, ctx)
-  return apply_route_provider_config("cf", CF, request.response(values), ctx)
+  return apply_route_provider_config("cf", CF, request.checked(values), ctx)
 
 
 def test_provider_fields_cover_required_args():
@@ -213,7 +212,7 @@ def test_resolving_an_existing_tag_reads_its_kind_and_refuses_a_different_one(
 
   assert resolve_route_provider("cf", ctx) is CF
   with pytest.raises(ValueError, match="already 'cloudflare_tunnel'"):
-    resolve_route_provider("cf", ctx, "pangolin")
+    resolve_route_provider("cf", ctx, "nginx_proxy_manager")
 
 
 def test_provider_request_asks_for_the_secret_not_its_reference(kelso_env):
@@ -259,7 +258,7 @@ def test_a_second_pass_keeps_answers_it_was_not_given_again(kelso_env):
 
 # ── apps: binds and routes ─────────────────────────────────────────────────
 def _app_request(kelso_env, app: str) -> tuple:
-  from kelso.lib.configflow.app import app_config_request
+  from kelso.lib.configflow import app_config_request
 
   ctx = ctx_for(kelso_env)
   spec = ctx.bundle_spec(ctx.resolve_app_id(app))
@@ -318,36 +317,34 @@ def test_every_route_is_a_choice_of_providers_admin_ones_included(kelso_env):
 
 
 def test_picking_no_provider_in_the_form_publishes_a_route_nowhere(kelso_env):
-  from kelso.lib.configflow.app import apply_app_config
+  from kelso.lib.configflow import apply_app_config
 
   spec, ctx, _ = _app_request(kelso_env, "routes-demo")
-  apply_app_config(spec, ConfigResponse(values={"route.main": "web"}), ctx)
-  apply_app_config(spec, ConfigResponse(values={"route.main": "none"}), ctx)
+  apply_app_config(spec, {"route.main": "web"}, ctx)
+  apply_app_config(spec, {"route.main": "none"}, ctx)
   assert ctx.app_store(spec.app).get_route_assignment("main") == []
 
 
 def test_applying_binds_and_routes_goes_through_bind_and_assign_route(kelso_env):
-  from kelso.lib.configflow.app import apply_app_config
+  from kelso.lib.configflow import apply_app_config
 
   (kelso_env.root / "external-data").mkdir()
   spec, ctx, _ = _app_request(kelso_env, "host-volumes")
-  written = apply_app_config(
-    spec, ConfigResponse(values={"volume.hostvol1": "media"}), ctx
-  )
+  written = apply_app_config(spec, {"volume.hostvol1": "media"}, ctx)
   assert written == ["volume.hostvol1"]
   assert ctx.app_store(spec.app).list_binds() == {"hostvol1": "media"}
 
   spec, ctx, _ = _app_request(kelso_env, "routes-demo")
-  apply_app_config(spec, ConfigResponse(values={"route.admin": "web"}), ctx)
+  apply_app_config(spec, {"route.admin": "web"}, ctx)
   assert ctx.app_store(spec.app).get_route_assignment("admin") == ["web"]
 
 
 def test_a_bind_to_an_undeclared_host_volume_is_refused(kelso_env):
-  from kelso.lib.configflow.app import apply_app_config
+  from kelso.lib.configflow import apply_app_config
 
   spec, ctx, _ = _app_request(kelso_env, "host-volumes")
   with pytest.raises(ValueError, match="must be one of: media, other"):
-    apply_app_config(spec, ConfigResponse(values={"volume.hostvol1": "nope"}), ctx)
+    apply_app_config(spec, {"volume.hostvol1": "nope"}, ctx)
 
 
 def test_the_line_form_lists_a_fields_choices(monkeypatch, capsys):
@@ -360,11 +357,11 @@ def test_the_line_form_lists_a_fields_choices(monkeypatch, capsys):
   response = run_form(request)
 
   assert "  one of: media, other\n" in capsys.readouterr().out
-  assert response.values == {"volume.files": "media"}
+  assert response == {"volume.files": "media"}
 
 
 def test_start_group_is_a_labelled_choice_and_its_default_stays_unset(kelso_env):
-  from kelso.lib.configflow.app import app_config_request, apply_app_config
+  from kelso.lib.configflow import app_config_request, apply_app_config
   from tests.test_api import ctx
 
   assert kelso_env.run("load", "ports-demo").returncode == 0
@@ -373,6 +370,6 @@ def test_start_group_is_a_labelled_choice_and_its_default_stays_unset(kelso_env)
   field = app_config_request(spec, c).field("start_group")
   assert field.choices == tuple(str(n) for n in range(10))
   assert field.labels[0] == "0: init"
-  assert apply_app_config(spec, ConfigResponse(values={"start_group": "6"}), c) == []
-  written = apply_app_config(spec, ConfigResponse(values={"start_group": "4"}), c)
+  assert apply_app_config(spec, {"start_group": "6"}, c) == []
+  written = apply_app_config(spec, {"start_group": "4"}, c)
   assert written == ["start_group"]

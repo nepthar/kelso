@@ -1,9 +1,9 @@
 import tomllib
 from pathlib import Path
 
-from kelso.lib.access import access_card, format_access_card
 from kelso.lib.apps import AppID
 from kelso.lib.config import load_config_file
+from kelso.lib.describe import access_card, format_access_card
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.spec import AppSpec
 

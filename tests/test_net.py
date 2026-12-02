@@ -265,8 +265,7 @@ def test_a_stopped_app_shows_its_last_run(kelso_env):
 
 
 def test_the_network_mode_is_an_app_option(kelso_env):
-  from kelso.lib.configflow import ConfigResponse
-  from kelso.lib.configflow.app import app_config_request, apply_app_config
+  from kelso.lib.configflow import app_config_request, apply_app_config
   from kelso.lib.kelso import KelsoCtx
   from tests.test_api import ctx
 
@@ -281,9 +280,9 @@ def test_the_network_mode_is_an_app_option(kelso_env):
     ("open", "restrict", "ask", "watch"),
   )
 
-  apply_app_config(spec, ConfigResponse(values={"network.mode": "watch"}), c)
+  apply_app_config(spec, {"network.mode": "watch"}, c)
   assert c.app_store(spec.app).get_network_mode() == "watch"
-  apply_app_config(spec, ConfigResponse(values={"network.mode": "restrict"}), c)
+  apply_app_config(spec, {"network.mode": "restrict"}, c)
   assert c.app_store(spec.app).get_network_mode() is None
 
 

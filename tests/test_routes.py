@@ -1,4 +1,3 @@
-import json
 import tomllib
 from pathlib import Path
 from types import SimpleNamespace
@@ -6,7 +5,6 @@ from typing import get_args
 from unittest.mock import Mock, patch
 
 import pytest
-import requests
 
 from kelso.lib.apps import AppID
 from kelso.lib.config import (
@@ -20,7 +18,7 @@ from kelso.lib.config import (
   parse_route_providers,
 )
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.routes import assigned_routes, preflight_app_routes
+from kelso.lib.lifecycle.loading import assigned_routes, preflight_app_routes
 from kelso.lib.manifest import ConfigError, Manifest, _validate_routes
 from kelso.lib.recovery import master_key_from
 from kelso.lib.routes import (
@@ -28,7 +26,6 @@ from kelso.lib.routes import (
   CloudflareTunnelRouteProvider,
   NginxProxyManagerRouteProvider,
   NoopRouteProvider,
-  PangolinRouteProvider,
   RouteProvider,
   RouteProviderError,
   get_route_provider,
@@ -226,18 +223,6 @@ def test_the_first_provider_gives_a_route_its_url():
     "pangolin": "https://photos.example.com",
     "npm": "https://photos.home.lan",
   }
-
-
-def test_a_route_record_from_before_multiple_providers_still_loads():
-  spec = _spec(ROUTES)
-  record = _assigned(spec, "main").record()
-  del record["providers"]
-  assert AssignedRoute.from_record({**record, "provider": "web"}).providers == ("web",)
-  none = AssignedRoute.from_record({**record, "provider": NONE_ROUTE_PROVIDER_TAG})
-  assert none.providers == ()
-  assert none.primary_provider == NONE_ROUTE_PROVIDER_TAG
-  both = _assigned(spec, "main", providers=("a", "b"))
-  assert AssignedRoute.from_record(json.loads(json.dumps(both.record()))) == both
 
 
 @pytest.mark.parametrize(
@@ -608,18 +593,6 @@ def test_every_config_kind_has_a_provider():
   assert set(get_args(RouteProviderKind)) == set(PROVIDERS)
 
 
-def test_provider_must_implement_from_config(tmp_path):
-  class Halfway(RouteProvider):
-    KIND = "halfway"
-
-  with pytest.raises(NotImplementedError):
-    Halfway.from_config(
-      "web",
-      RouteProviderEntry(kind="noop", domain="home.example"),
-      KelsoCtx(_config(tmp_path, {})),
-    )
-
-
 def test_required_args_are_checked_against_the_tagged_block():
   class Demanding(RouteProvider):
     KIND = "demanding"
@@ -630,13 +603,7 @@ def test_required_args_are_checked_against_the_tagged_block():
   )
   # An empty value is as missing as an absent key, and the error names the block.
   with pytest.raises(RouteProviderError, match=r"route_provider.web.args: missing"):
-    Demanding._args("web", conf)
-
-  conf.args["token"] = "t"
-  args = Demanding._args("web", conf)
-  assert args == {"endpoint": "http://x", "token": "t"}
-  # A copy, so from_config can pop resolved args without touching the config.
-  assert args is not conf.args
+    Demanding.from_config("web", conf, None)
 
 
 def _npm_provider():
@@ -791,193 +758,6 @@ def test_npm_route_owners_maps_kelso_meta():
   ]
 
 
-# ── pangolin ───────────────────────────────────────────────────────────────
-SITE = "substantial-atractaspis-branchi"
-
-
-POLICY = "closed-spea-hammondii"
-
-
-def _pangolin_provider(
-  site: str = SITE, resolved: int | None = 3, shared_policy: str | None = None
-):
-  provider = PangolinRouteProvider(
-    endpoint="https://pangolin.example:3003",
-    api_key="test-key",
-    org_id="acme",
-    site=site,
-    kelso_domain="home.example",
-    route_address="192.168.1.10",
-    shared_policy=shared_policy,
-  )
-  provider._resolved_site_id = resolved
-  return provider
-
-
-def _pangolin_ctx(tmp_path: Path, args: dict[str, str]):
-  secrets = {}
-  if secret := args.get("api_key_secret"):
-    secrets[secret] = "test-key"
-  return _ctx(
-    tmp_path,
-    {"web": RouteProviderEntry(kind="pangolin", domain="home.example", args=args)},
-    secrets=secrets,
-  )
-
-
-PANGOLIN_ARGS = {
-  "endpoint": "https://pangolin.example:3003",
-  "org_id": "acme",
-  "site": SITE,
-  "api_key_secret": "pangolin.api_key",
-}
-
-
-def test_pangolin_config_constructs(tmp_path):
-  provider = get_route_provider(_pangolin_ctx(tmp_path, PANGOLIN_ARGS), "web")
-
-  assert isinstance(provider, PangolinRouteProvider)
-  assert provider.org_id == "acme"
-  assert provider.site == SITE
-  assert provider.route_address == "192.168.1.10"
-  assert provider.kelso_domain == "home.example"
-  assert provider.shared_policy is None
-
-
-def test_pangolin_config_passes_shared_policy(tmp_path):
-  args = {**PANGOLIN_ARGS, "shared_policy": POLICY}
-  provider = get_route_provider(_pangolin_ctx(tmp_path, args), "web")
-  assert provider.shared_policy == POLICY
-
-
-def test_pangolin_empty_shared_policy_is_unset():
-  provider = _pangolin_provider(shared_policy="")
-  assert provider.shared_policy is None
-
-
-def test_pangolin_config_tags_can_carry_different_shared_policies(tmp_path):
-  ctx = _pangolin_ctx(tmp_path, PANGOLIN_ARGS)
-  ctx.config.route_providers["closed"] = RouteProviderEntry(
-    kind="pangolin",
-    domain="home.example",
-    args={**PANGOLIN_ARGS, "shared_policy": POLICY},
-  )
-  ctx.config.route_providers["open"] = RouteProviderEntry(
-    kind="pangolin",
-    domain="open.example",
-    args={**PANGOLIN_ARGS, "shared_policy": "open-policy-slug"},
-  )
-
-  closed = get_route_provider(ctx, "closed")
-  opened = get_route_provider(ctx, "open")
-
-  assert closed.shared_policy == POLICY
-  assert opened.shared_policy == "open-policy-slug"
-
-
-def _response(status: int, *, json_body=None, text: str = "", content_type: str = ""):
-  resp = requests.Response()
-  resp.status_code = status
-  resp.headers["Content-Type"] = content_type
-  resp._content = (json.dumps(json_body) if json_body is not None else text).encode()
-  return resp
-
-
-def test_pangolin_names_the_wrong_endpoint_on_an_html_error():
-  provider = _pangolin_provider()
-  resp = _response(
-    404,
-    text="<!DOCTYPE html><html lang='en-US'><head><title>404</title></head></html>",
-    content_type="text/html; charset=utf-8",
-  )
-
-  message = provider._failure("GET", "/org/acme/domains", resp, "listOrgDomains")
-
-  assert "not serving the integration API" in message
-  assert "enable_integration_api" in message
-  # The markup itself is not echoed back at the operator.
-  assert "DOCTYPE" not in message
-
-
-def test_pangolin_surfaces_the_api_message_on_a_json_error():
-  provider = _pangolin_provider()
-  resp = _response(
-    404,
-    json_body={"message": "Organization not found", "success": False},
-    content_type="application/json",
-  )
-
-  message = provider._failure("GET", "/org/acme/domains", resp, "listOrgDomains")
-
-  assert "Organization not found" in message
-  assert "not serving the integration API" not in message
-
-
-def test_pangolin_reports_a_rejected_key_with_its_reason():
-  provider = _pangolin_provider()
-  resp = _response(
-    401, json_body={"message": "Unauthorized"}, content_type="application/json"
-  )
-
-  message = provider._failure("GET", "/org/acme/domains", resp, "listOrgDomains")
-
-  assert "rejected the API key (401: Unauthorized)" in message
-  assert "'acme'" in message
-
-
-def test_pangolin_403_names_the_permission_the_key_is_missing():
-  provider = _pangolin_provider()
-  resp = _response(
-    403,
-    json_body={"message": "Key does not have permission perform this action"},
-    content_type="application/json",
-  )
-
-  message = provider._failure(
-    "PUT", "/org/acme/public-resource", resp, "createResource"
-  )
-
-  assert "'createResource' permission" in message
-  assert "PUT /org/acme/public-resource" in message
-  # Pangolin checks org access before the per-action permission, so reaching
-  # this 403 already proves the key is scoped to the org -- don't send the
-  # operator off to re-check that.
-  assert "'acme'" not in message
-
-
-def test_pangolin_resolves_the_site_name_once():
-  provider = _pangolin_provider(resolved=None)
-  provider._request = Mock(return_value={"siteId": 7, "name": "kelso host"})
-
-  assert provider._site_id() == 7
-  provider._request.assert_called_once_with("GET", f"/org/acme/site/{SITE}", "getSite")
-
-  # Cached: a second route registration must not re-resolve it.
-  assert provider._site_id() == 7
-  assert provider._request.call_count == 1
-
-
-def test_pangolin_refuses_an_unknown_site():
-  provider = _pangolin_provider(site="no-such-site", resolved=None)
-  provider._request = Mock(return_value={})
-
-  with pytest.raises(RouteProviderError, match="has no site 'no-such-site'"):
-    provider._site_id()
-
-
-def test_pangolin_target_carries_the_resolved_site_id():
-  provider = _pangolin_provider(resolved=None)
-  provider._find_resource = Mock(return_value=None)
-  provider._domain_id = Mock(return_value="dom_1")
-  provider._site_id = Mock(return_value=7)
-  provider._request = Mock(return_value={"resourceId": 12})
-
-  provider.register_route(AppID("io.test.photos"), 41000, "photos", "home.example")
-
-  target = provider._request.call_args_list[-1]
-  assert target.kwargs["json"]["siteId"] == 7
-
-
 def test_config_requires_route_address_for_proxying_providers(tmp_path):
   config = tmp_path / "config.toml"
   config.write_text(
@@ -985,7 +765,7 @@ def test_config_requires_route_address_for_proxying_providers(tmp_path):
 default_route_provider = "web"
 
 [route_provider.web]
-kind = "pangolin"
+kind = "nginx_proxy_manager"
 domain = "home.example"
 """
   )
@@ -1005,326 +785,6 @@ domain = "home.example"
 """
   )
   assert not load_config_file(config).route_address
-
-
-@pytest.mark.parametrize(
-  "endpoint",
-  [
-    "http://pangolin.example:3003",
-    "pangolin.example:3003",  # no scheme is not an implicit https
-    "ftp://pangolin.example",
-  ],
-)
-def test_pangolin_refuses_a_non_https_endpoint(endpoint):
-  with pytest.raises(RouteProviderError, match="is not https"):
-    PangolinRouteProvider(
-      endpoint=endpoint,
-      api_key="test-key",
-      org_id="acme",
-      site=SITE,
-      kelso_domain="home.example",
-      route_address="192.168.1.10",
-    )
-
-
-def test_pangolin_https_endpoint_keeps_case_and_drops_trailing_slash():
-  provider = PangolinRouteProvider(
-    endpoint="HTTPS://Pangolin.Example:3003/",
-    api_key="test-key",
-    org_id="acme",
-    site=SITE,
-    kelso_domain="home.example",
-    route_address="192.168.1.10",
-  )
-  assert provider.endpoint == "HTTPS://Pangolin.Example:3003"
-
-
-def test_pangolin_config_refuses_plaintext_endpoint(tmp_path):
-  # The refusal has to survive the config path, not just direct construction.
-  ctx = _pangolin_ctx(
-    tmp_path, {**PANGOLIN_ARGS, "endpoint": "http://pangolin.example"}
-  )
-  with pytest.raises(RouteProviderError, match="is not https"):
-    get_route_provider(ctx, "web")
-
-
-def test_pangolin_config_does_not_touch_the_network(tmp_path):
-  provider = get_route_provider(_pangolin_ctx(tmp_path, PANGOLIN_ARGS), "web")
-  assert provider._resolved_site_id is None
-
-
-def test_pangolin_config_reports_missing_args(tmp_path):
-  args = {k: v for k, v in PANGOLIN_ARGS.items() if k != "org_id"}
-  with pytest.raises(RouteProviderError, match="org_id"):
-    get_route_provider(_pangolin_ctx(tmp_path, args), "web")
-
-
-def test_pangolin_register_creates_resource_and_target():
-  provider = _pangolin_provider()
-  provider._find_resource = Mock(return_value=None)
-  provider._domain_id = Mock(return_value="dom_1")
-  provider._request = Mock(return_value={"resourceId": 12})
-  app = AppID("io.test.photos")
-
-  provider.register_route(app, 41000, "photos", "home.example")
-
-  create, target = provider._request.call_args_list
-  assert create.args == ("PUT", "/org/acme/public-resource", "createResource")
-  assert create.kwargs["json"] == {
-    "name": "kelso:io.test.photos",
-    "subdomain": "photos",
-    "domainId": "dom_1",
-    "mode": "http",
-  }
-  assert target.args == ("PUT", "/public-resource/12/target", "createTarget")
-  assert target.kwargs["json"] == {
-    "siteId": 3,
-    "ip": "192.168.1.10",
-    "port": 41000,
-    "method": "http",
-    "mode": "http",
-    "enabled": True,
-  }
-
-
-def test_pangolin_register_reuses_resource_and_replaces_targets():
-  provider = _pangolin_provider()
-  app = AppID("io.test.photos")
-  provider._find_resource = Mock(
-    return_value={
-      "resourceId": 12,
-      "name": f"kelso:{app}",
-      "fullDomain": "photos.home.example",
-      "targets": [{"targetId": 99}],
-    }
-  )
-  provider._request = Mock()
-
-  provider.register_route(app, 41001, "photos", "home.example")
-
-  # No resource is created; the stale target is dropped before the new one.
-  delete, create = provider._request.call_args_list
-  assert delete.args == ("DELETE", "/target/99", "deleteTarget")
-  assert create.args == ("PUT", "/public-resource/12/target", "createTarget")
-  assert create.kwargs["json"]["port"] == 41001
-
-
-def test_pangolin_register_refuses_foreign_owner():
-  provider = _pangolin_provider()
-  provider._request = Mock()
-  provider._find_resource = Mock(
-    return_value={
-      "resourceId": 12,
-      "name": "my hand-made resource",
-      "fullDomain": "photos.home.example",
-    }
-  )
-
-  with pytest.raises(RouteProviderError, match="already owned"):
-    provider.register_route(AppID("io.test.photos"), 41000, "photos", "home.example")
-  provider._request.assert_not_called()
-
-
-def test_pangolin_register_forwards_https_scheme():
-  provider = _pangolin_provider()
-  provider._find_resource = Mock(return_value=None)
-  provider._domain_id = Mock(return_value="dom_1")
-  provider._request = Mock(return_value={"resourceId": 12})
-
-  provider.register_route(
-    AppID("io.test.photos"), 8443, "admin", "home.example", scheme="https"
-  )
-
-  target = provider._request.call_args_list[-1]
-  assert target.kwargs["json"]["method"] == "https"
-  assert target.kwargs["json"]["port"] == 8443
-
-
-def test_pangolin_unregister_deletes_resource():
-  provider = _pangolin_provider()
-  provider._request = Mock()
-  provider._find_resource = Mock(return_value={"resourceId": 12})
-
-  provider.unregister_route("photos", "home.example")
-
-  provider._request.assert_called_once_with(
-    "DELETE", "/public-resource/12", "deleteResource"
-  )
-
-
-def test_pangolin_route_owners_maps_name_prefix():
-  provider = _pangolin_provider()
-  provider._resources = Mock(
-    return_value=[
-      {
-        "resourceId": 1,
-        "name": "kelso:io.test.photos",
-        "fullDomain": "photos.home.example",
-        "targets": [{"ip": "10.0.0.5", "port": 41000}],
-      },
-      {
-        "resourceId": 2,
-        "name": "manual",
-        "fullDomain": "manual.home.example",
-        "targets": [{"ip": "10.0.0.5", "port": 80}],
-      },
-      {
-        "resourceId": 3,
-        "name": "nested",
-        "fullDomain": "qbt.arr.home.example",
-        "targets": [],
-      },
-      {
-        "resourceId": 4,
-        "name": "kelso:ignored",
-        "fullDomain": "other.example.com",
-        "targets": [],
-      },
-      {"resourceId": 5, "name": "bare", "fullDomain": "home.example", "targets": []},
-      {"resourceId": 6, "name": "tcp", "fullDomain": None, "targets": []},
-    ]
-  )
-
-  assert provider.route_owners() == {
-    "photos": "io.test.photos",
-    "manual": None,
-  }
-  assert provider.list_routes() == [
-    ("photos", "10.0.0.5:41000"),
-    ("manual", "10.0.0.5:80"),
-  ]
-
-
-def test_pangolin_validate_reports_missing_domain_and_site():
-  provider = _pangolin_provider()
-  provider._domain = Mock(return_value=None)
-  provider._request = Mock(side_effect=RouteProviderError("404"))
-
-  errors = provider.validate()
-
-  assert any("has no domain 'home.example'" in e for e in errors)
-  assert any(f"site {SITE!r} is not usable" in e for e in errors)
-
-
-def test_pangolin_validate_passes_on_verified_domain():
-  provider = _pangolin_provider()
-  provider._domain = Mock(return_value={"domainId": "dom_1", "verified": True})
-  provider._request = Mock(return_value={"siteId": 3})
-
-  assert provider.validate() == []
-
-
-def _policies(*nice_ids: str):
-  return {
-    "policies": [
-      {"niceId": name, "resourcePolicyId": 40 + i} for i, name in enumerate(nice_ids)
-    ]
-  }
-
-
-def test_pangolin_register_attaches_shared_policy_on_create():
-  provider = _pangolin_provider(shared_policy=POLICY)
-  provider._find_resource = Mock(return_value=None)
-  provider._domain_id = Mock(return_value="dom_1")
-
-  def _request(method, path, action, **kwargs):
-    if action == "listResourcePolicies":
-      return _policies(POLICY)
-    return {"resourceId": 12}
-
-  provider._request = Mock(side_effect=_request)
-
-  provider.register_route(AppID("io.test.photos"), 41000, "photos", "home.example")
-
-  attach = next(
-    c for c in provider._request.call_args_list if c.args[2] == "updateResource"
-  )
-  assert attach.args == ("POST", "/public-resource/12", "updateResource")
-  assert attach.kwargs["json"] == {"resourcePolicyId": 40}
-
-
-def test_pangolin_register_attaches_shared_policy_on_reuse():
-  provider = _pangolin_provider(shared_policy=POLICY)
-  app = AppID("io.test.photos")
-  provider._find_resource = Mock(
-    return_value={
-      "resourceId": 12,
-      "name": f"kelso:{app}",
-      "fullDomain": "photos.home.example",
-      "targets": [{"targetId": 99}],
-    }
-  )
-
-  def _request(method, path, action, **kwargs):
-    if action == "listResourcePolicies":
-      return _policies(POLICY)
-
-  provider._request = Mock(side_effect=_request)
-
-  provider.register_route(app, 41001, "photos", "home.example")
-
-  attach = next(
-    c for c in provider._request.call_args_list if c.args[2] == "updateResource"
-  )
-  assert attach.kwargs["json"] == {"resourcePolicyId": 40}
-
-
-def test_pangolin_register_reattaches_policy_the_list_endpoint_omits():
-  # Pangolin's list-resources endpoint does not return resourcePolicyId, so a
-  # resource that already carries the policy is indistinguishable from one
-  # that does not. Re-attaching is the idempotent way out; don't skip on a
-  # field the real API never sends.
-  provider = _pangolin_provider(shared_policy=POLICY)
-  app = AppID("io.test.photos")
-  provider._find_resource = Mock(
-    return_value={
-      "resourceId": 12,
-      "name": f"kelso:{app}",
-      "fullDomain": "photos.home.example",
-      "targets": [{"targetId": 99}],
-    }
-  )
-
-  def _request(method, path, action, **kwargs):
-    if action == "listResourcePolicies":
-      return _policies(POLICY)
-
-  provider._request = Mock(side_effect=_request)
-
-  provider.register_route(app, 41001, "photos", "home.example")
-
-  attach = next(
-    c for c in provider._request.call_args_list if c.args[2] == "updateResource"
-  )
-  assert attach.kwargs["json"] == {"resourcePolicyId": 40}
-
-
-def test_pangolin_register_refuses_unknown_shared_policy():
-  provider = _pangolin_provider(shared_policy=POLICY)
-  provider._find_resource = Mock()
-  provider._request = Mock(return_value={"policies": []})
-
-  with pytest.raises(
-    RouteProviderError, match="has no shared policy 'closed-spea-hammondii'"
-  ):
-    provider.register_route(AppID("io.test.photos"), 41000, "photos", "home.example")
-  provider._find_resource.assert_not_called()
-
-
-def test_pangolin_validate_reports_missing_shared_policy():
-  provider = _pangolin_provider(shared_policy=POLICY)
-  provider._domain = Mock(return_value={"domainId": "dom_1", "verified": True})
-
-  def _request(method, path, action, **kwargs):
-    if action == "listResourcePolicies":
-      return {"policies": []}
-    return {"siteId": 3}
-
-  provider._request = Mock(side_effect=_request)
-
-  errors = provider.validate()
-
-  assert any("has no shared policy 'closed-spea-hammondii'" in e for e in errors)
 
 
 # ── preflight against the route provider ───────────────────────────────────
@@ -1408,7 +868,7 @@ def _preflight_with(provider, spec):
     kelso_db=lambda: None,
     app_store=lambda _app: store,
   )
-  with patch("kelso.lib.lifecycle.routes.get_route_provider", return_value=provider):
+  with patch("kelso.lib.lifecycle.loading.get_route_provider", return_value=provider):
     preflight_app_routes(_run_data(spec), ctx)
 
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import subprocess
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,7 +10,14 @@ from typing import TYPE_CHECKING
 
 from kelso.lib.apps import AppID, read_app_actions
 from kelso.lib.bundle import load_bundle
-from kelso.lib.docker import KelsoRunUnitStatus, load_kelso_run_unit_status
+from kelso.lib.docker import (
+  DockerError,
+  KelsoRunUnitStatus,
+  has_buildx,
+  load_kelso_run_unit_status,
+  local_digests,
+  registry_digest,
+)
 from kelso.lib.logtab import LogTab
 from kelso.lib.store import REKEY_FIELD
 
@@ -259,3 +267,52 @@ def observe(app_id: AppID, ctx: KelsoCtx) -> AppObservation:
   if observation is None:
     raise ValueError(f'No app state found for "{app_id}"')
   return observation
+
+
+def check_images(ctx: KelsoCtx) -> dict[AppID, list[str]]:
+  """Record, per loaded app, the images with a newer build in their registry; return them.
+
+  It only asks the registry: nothing is pulled, so what an app runs stays as it
+  was until `kelso update` pulls it.
+  """
+  if not has_buildx():
+    logger.warning(
+      "Skipped checking images for newer builds: docker buildx is not "
+      "installed. Install docker's buildx plugin (`docker-buildx-plugin`, or "
+      "`docker-buildx` alongside Ubuntu's `docker.io`)."
+    )
+    return {}
+  by_app: dict[AppID, set[str]] = {}
+  for app in sorted(ctx.inventory.loaded):
+    try:
+      spec = ctx.loaded_spec(app)
+    except ValueError as e:
+      logger.warning("Skipped %s: %s", app, e)
+      continue
+    if spec is not None:
+      by_app[app] = {unit.image for unit in spec.run_units.values()}
+  newer = {image: _is_newer(image) for image in sorted(set().union(*by_app.values()))}
+  found = {}
+  for app, images in by_app.items():
+    store = ctx.existing_app_store(app)
+    if store is None:
+      continue
+    before = set(store.get_meta(NEWER_IMAGES) or [])
+    # A registry that could not be asked leaves what the last check found.
+    now = sorted(i for i in images if newer[i] or (newer[i] is None and i in before))
+    if now != sorted(before):
+      store.set_meta(NEWER_IMAGES, now or None)
+    if now:
+      found[app] = now
+  return found
+
+
+def _is_newer(image: str) -> bool | None:
+  local = set() if "@" in image else local_digests(image)
+  if not local:
+    return False
+  try:
+    return registry_digest(image) not in local
+  except (DockerError, subprocess.TimeoutExpired, OSError, ValueError) as e:
+    logger.warning("Could not check %s for a newer build: %s", image, e)
+    return None

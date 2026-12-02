@@ -4,9 +4,8 @@ import pytest
 from pydantic import ValidationError
 
 from kelso.lib.apps import AppID
-from kelso.lib.crypto import FernetCryptoEngine, NoopCryptoEngine
 from kelso.lib.manifest import ConfigEntry, parse_manifest
-from kelso.lib.secrets import generate_secret
+from kelso.lib.recovery import FernetCryptoEngine, NoopCryptoEngine, generate_secret
 from kelso.lib.spec import KELSO_CONFIG_ENV_PREFIX, AppConfig, AppSpec
 from kelso.lib.store import AppStore
 

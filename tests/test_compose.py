@@ -758,7 +758,7 @@ compose = { pid = "host" }
 
 
 def test_compose_warnings_reach_the_access_card(tmp_path):
-  from kelso.lib.access import access_card
+  from kelso.lib.describe import access_card
 
   spec = spec_of(
     tmp_path,

@@ -6,7 +6,7 @@ import yaml
 from filelock import FileLock
 
 from kelso.lib.docker import KelsoRunUnitStatus
-from kelso.lib.lifecycle import updown
+from kelso.lib.lifecycle import run as updown
 
 BASIC = "net.klso.basic-features"
 

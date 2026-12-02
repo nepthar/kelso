@@ -10,20 +10,19 @@ from pathlib import Path
 
 from filelock import FileLock, Timeout
 
-from kelso.lib.app_inventory import Inventory, build_inventory, no_bundle_message
 from kelso.lib.apps import AppID
-from kelso.lib.bundle import load_bundle
+from kelso.lib.bundle import Inventory, build_inventory, load_bundle, no_bundle_message
 from kelso.lib.config import Config
-from kelso.lib.crypto import crypto_from_config
 from kelso.lib.docker import load_kelso_run_unit_status
 from kelso.lib.logtab import LogTab
+from kelso.lib.manifest import APP_OPTIONS
 from kelso.lib.observations import (
   AppObservation,
   RunState,
   app_state,
   collect_observations,
 )
-from kelso.lib.options import APP_OPTIONS
+from kelso.lib.recovery import crypto_from_config
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import AppStore, KelsoStore
 

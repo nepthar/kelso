@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 
-from kelso.jobs.runner import EVERY, JOBS
-from kelso.lib import rollup
+from kelso.jobs import EVERY, JOBS
+from kelso.lib import metric as rollup
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.logtab import LogTab

@@ -4,13 +4,17 @@ import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from kelso.lib.apps import AppID
 from kelso.lib.spec import AppSpec
+from kelso.lib.util import same_path
+
+if TYPE_CHECKING:
+  from kelso.lib.kelso import KelsoCtx
 
 KLSO_SUFFIX = ".klso"
 KLSO_MD_SUFFIX = ".klso.md"
-KLSO_TAR_SUFFIX = ".klso.tar.gz"
 
 KLSO_MD_CUTOFF_KB = 128
 
@@ -89,23 +93,6 @@ class BundleMdFile(KelsoApp):
         dest.chmod(dest.stat().st_mode | 0o111)
 
 
-class BundleTarFile(KelsoApp):
-  SUFFIX = KLSO_TAR_SUFFIX
-
-  def __init__(self, path: Path, app_id: AppID):
-    self.path = path
-    self.app_id = app_id
-
-  def files(self) -> Iterator[Path]:
-    raise NotImplementedError("tar.gz kelso apps are not supported yet")
-
-  def app_spec(self) -> AppSpec:
-    raise NotImplementedError("tar.gz kelso apps are not supported yet")
-
-  def extract_to(self, target: Path):
-    raise NotImplementedError("tar.gz kelso apps are not supported yet")
-
-
 def app_id_from_path(path: Path) -> AppID:
   if path.name.endswith(KLSO_MD_SUFFIX):
     if not path.is_file():
@@ -134,9 +121,7 @@ def could_be_bundle(path: Path) -> bool:
       path.name.endswith(BundleFolder.SUFFIX) and (path / "manifest.toml").is_file()
     )
   if path.is_file():
-    return path.name.endswith(BundleMdFile.SUFFIX) or path.name.endswith(
-      BundleTarFile.SUFFIX
-    )
+    return path.name.endswith(BundleMdFile.SUFFIX)
   return False
 
 
@@ -148,7 +133,7 @@ def scan_bundles(path: Path) -> Iterator[tuple[str, Path]]:
       continue
     name = entry.name
     # Longest suffix first
-    for suffix in (KLSO_TAR_SUFFIX, KLSO_MD_SUFFIX, KLSO_SUFFIX):
+    for suffix in (KLSO_MD_SUFFIX, KLSO_SUFFIX):
       if name.endswith(suffix):
         yield name.removesuffix(suffix), entry.relative_to(path)
         break
@@ -195,9 +180,6 @@ def load_bundle(path: Path) -> KelsoApp:
 
   if name.endswith(BundleMdFile.SUFFIX):
     return load_bundle_md(path, AppID(name.removesuffix(BundleMdFile.SUFFIX)))
-
-  if name.endswith(BundleTarFile.SUFFIX):
-    return load_bundle_tar_gz(path, AppID(name.removesuffix(BundleTarFile.SUFFIX)))
 
   raise ValueError(f"{path.name} is not a valid kelso app.")
 
@@ -286,5 +268,110 @@ def md_bundle_files(name: str, content: str) -> list[MdFile]:
   return files.files
 
 
-def load_bundle_tar_gz(path: Path, app_id: AppID) -> BundleTarFile:
-  raise ValueError("tar.gz kelso apps are not supported yet")
+@dataclass(frozen=True)
+class CatalogEntry:
+  app_id: AppID
+  path: Path
+  # None for a bundle outside every repo.
+  repo: str | None
+
+
+@dataclass(frozen=True)
+class Inventory:
+  loaded: frozenset[AppID]
+  # Every app with kept config -> the bundle it was last loaded from, if known.
+  origins: dict[AppID, Path | None]
+  # Every repo's bundles: repos in config.toml order, then by app id.
+  catalog: tuple[CatalogEntry, ...]
+
+  def app_id(self, name: str, *, prefer_loaded: bool = False, repo: str = "") -> AppID:
+    known = self.loaded | set(self.origins) | {e.app_id for e in self.catalog}
+    if repo:
+      known = {e.app_id for e in self.catalog if e.repo == repo}
+    found: list[AppID] = []
+    for ids in (self.loaded, known) if prefer_loaded else (known,):
+      found = [i for i in ids if i == name] or sorted(i for i in ids if i.stem == name)
+      if found:
+        break
+    if len(found) == 1:
+      return found[0]
+    where = f" in repo {repo}" if repo else ""
+    if not found:
+      raise ValueError(
+        f'No app matching "{name}" found{where}. `kelso ps` lists loaded apps, '
+        f"and `kelso repo list` the apps in each repo."
+      )
+    listed = ", ".join(f"{i} ({self._where(i)})" for i in found)
+    raise ValueError(
+      f'Multiple apps matching "{name}" found{where}: {listed}. '
+      f"Name the one you mean in full, or as <app>@<repo>."
+    )
+
+  def _where(self, app_id: AppID) -> str:
+    if app_id in self.loaded:
+      return "loaded"
+    repos = [e.repo for e in self.catalog if e.app_id == app_id and e.repo]
+    return f"repo {', '.join(repos)}" if repos else "not loaded"
+
+  def bundle(self, app_id: AppID, repo: str = "") -> CatalogEntry | None:
+    entries = [e for e in self.catalog if e.app_id == app_id]
+    if repo:
+      entries = [e for e in entries if e.repo == repo]
+      if not entries:
+        raise ValueError(
+          f"Repo {repo} does not carry {app_id}; "
+          f"`kelso repo list` shows what each repo carries"
+        )
+    else:
+      origin = self.origins.get(app_id)
+      if origin is not None and origin.exists():
+        return next(
+          (e for e in entries if same_path(e.path, origin)),
+          CatalogEntry(app_id, origin, None),
+        )
+    if len(entries) > 1:
+      lines = "\n".join(f"  {e.repo}: {e.path}" for e in entries)
+      raise ValueError(
+        f'Multiple bundles found for "{app_id}":\n{lines}\n'
+        f"Name the one you mean as {app_id}@<repo>, or by its path."
+      )
+    return entries[0] if entries else None
+
+  def contested(self) -> dict[AppID, list[str]]:
+    repos: dict[AppID, list[str]] = {}
+    for e in self.catalog:
+      repos.setdefault(e.app_id, []).append(e.repo)
+    return {app_id: names for app_id, names in repos.items() if len(names) > 1}
+
+
+def no_bundle_message(app_id: AppID) -> str:
+  return f"No bundle found for {app_id}; run `kelso load <path>` on its bundle"
+
+
+def _ids(names) -> list[AppID]:
+  ids = []
+  for name in names:
+    try:
+      ids.append(AppID(name))
+    except ValueError:
+      continue
+  return ids
+
+
+def build_inventory(ctx: "KelsoCtx") -> Inventory:
+  run_root = ctx.config.run_root
+  names = [p.name for p in run_root.iterdir()] if run_root.is_dir() else []
+  loaded = frozenset(i for i in _ids(names) if ctx.loaded_paths(i).exists())
+
+  origins = {i: ctx.loaded_origin(i) for i in _ids(ctx.config.app_config_ids())}
+
+  catalog = []
+  for name, repo in ctx.config.repos.items():
+    entries = []
+    for raw_id, rel_path in scan_bundles(repo.path):
+      try:
+        entries.append(CatalogEntry(AppID(raw_id), repo.path / rel_path, name))
+      except ValueError:
+        continue
+    catalog += sorted(entries, key=lambda e: e.app_id)
+  return Inventory(loaded, origins, tuple(catalog))

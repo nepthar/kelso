@@ -1,28 +1,115 @@
+from __future__ import annotations
+
+import ipaddress
 import logging
 import os
+import re
+import socket
 import tomllib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
+import psutil
+import tomlkit
 from pydantic import (
   BaseModel,
   ConfigDict,
   Field,
   ValidationError,
 )
+from tomlkit import TOMLDocument
 
 from kelso.lib.apps import AppID
 from kelso.lib.cronexpr import CronSchedule
 from kelso.lib.kproxy import DEFAULT_SUBNET_POOL, subnets
 from kelso.lib.recovery import read_keyfile
 from kelso.lib.repo import LOCAL_REPO, Repo, parse_github_url
-from kelso.lib.route_address import (
-  RouteAddress,
-  RouteAddressError,
-  parse_route_address,
-)
 from kelso.lib.util import validate_identifier
+
+# Linux caps an interface name at 15 bytes (IFNAMSIZ less its NUL).
+_ADAPTER_NAME = re.compile(r"[A-Za-z0-9_.@-]{1,15}")
+
+
+class RouteAddressError(ValueError):
+  pass
+
+
+@dataclass(frozen=True)
+class RouteAddress:
+  ip: str = ""
+  adapters: tuple[str, ...] = ()
+
+  def __str__(self) -> str:
+    return self.ip or ",".join(self.adapters)
+
+  def __bool__(self) -> bool:
+    return bool(self.ip or self.adapters)
+
+  def addresses(self) -> tuple[str, ...]:
+    if self.ip:
+      return (self.ip,)
+    if not self.adapters:
+      return ()
+    found = adapter_addresses()
+    addresses = tuple(ip for name in self.adapters for ip in found.get(name, ()))
+    if addresses:
+      return addresses
+    unknown = ", ".join(name for name in self.adapters if name not in found)
+    empty = ", ".join(name for name in self.adapters if name in found)
+    wrong = [f"no such adapter {unknown}"] if unknown else []
+    wrong += [f"{empty} has no IPv4 address"] if empty else []
+    raise RouteAddressError(f"route_address: {', and '.join(wrong)}")
+
+  def first(self) -> str:
+    addresses = self.addresses()
+    return addresses[0] if addresses else ""
+
+
+def parse_route_address(raw: str) -> RouteAddress:
+  raw = raw.strip()
+  if not raw:
+    return RouteAddress()
+  if _is_ip(raw):
+    return RouteAddress(ip=str(ipaddress.ip_address(raw)))
+
+  names = [name.strip() for name in raw.split(",")]
+  if any(_is_ip(name) for name in names):
+    raise RouteAddressError(
+      f"route_address: {raw!r} mixes addresses; give a single IP address, or "
+      f"only adapter names"
+    )
+  if "" in names:
+    raise RouteAddressError(f"route_address: empty adapter name in {raw!r}")
+  for name in names:
+    if not _ADAPTER_NAME.fullmatch(name) or name in (".", ".."):
+      raise RouteAddressError(
+        f"route_address: {name!r} is neither an IP address nor an adapter name "
+        f"such as eth0"
+      )
+  if repeated := sorted({name for name in names if names.count(name) > 1}):
+    raise RouteAddressError(
+      f"route_address: {', '.join(repeated)} listed more than once"
+    )
+  return RouteAddress(adapters=tuple(names))
+
+
+def adapter_addresses() -> dict[str, list[str]]:
+  return {
+    name: [a.address for a in addrs if a.family == socket.AF_INET]
+    for name, addrs in psutil.net_if_addrs().items()
+  }
+
+
+def _is_ip(text: str) -> bool:
+  try:
+    ipaddress.ip_address(text)
+  except ValueError:
+    return False
+  return True
+
 
 VOLUME_KINDS = ("data", "temp", "bulk", "logs")
 
@@ -64,9 +151,7 @@ def format_route_providers(tags: list[str]) -> str:
   return ",".join(tags) or NONE_ROUTE_PROVIDER_TAG
 
 
-RouteProviderKind = Literal[
-  "nginx_proxy_manager", "pangolin", "cloudflare_tunnel", "noop"
-]
+RouteProviderKind = Literal["nginx_proxy_manager", "cloudflare_tunnel", "noop"]
 
 
 logger = logging.getLogger("kelso.config")
@@ -77,15 +162,7 @@ def _expand_path(
 ) -> Path:
   if kelso_root is not None:
     path = path.replace("${kelso_root}", str(kelso_root))
-
-  if path.startswith("~"):
-    return Path(path).expanduser().resolve()
-
-  p = Path(path)
-  if p.is_absolute():
-    return p.resolve()
-
-  return (relative_base / p).resolve()
+  return (relative_base / Path(path).expanduser()).resolve()
 
 
 class RepoEntry(BaseModel):
@@ -178,18 +255,7 @@ class HostVolume:
 
 
 class Config:
-  config_path: Path
-  kelso_root: Path
-  repos: dict[str, Repo]
-  master_key: str
-  port_base: int
-  subnet_pool: str
-  route_address: RouteAddress
-  default_route_provider: str
-  route_providers: dict[str, RouteProviderEntry]
-  host_volumes: dict[str, HostVolume]
-  backup: BackupEntry
-  kelsod: KelsodEntry
+  """config.toml as loaded, and where everything under the kelso root lives."""
 
   def __init__(
     self,
@@ -207,22 +273,41 @@ class Config:
     subnet_pool: str = DEFAULT_SUBNET_POOL,
     kelsod: KelsodEntry | None = None,
   ) -> None:
-    self.config_path = config_path
-    self.kelso_root = kelso_root
-    self.repos = {
-      LOCAL_REPO: Repo(LOCAL_REPO, self.repos_root / LOCAL_REPO, "local"),
-      **(extra_repos or {}),
-    }
-    self.master_key = master_key
-    self.port_base = port_base
-    self.subnet_pool = subnet_pool
-    self.route_address = parse_route_address(route_address)
+    self.config_path, self.kelso_root, self.master_key = (
+      config_path,
+      kelso_root,
+      master_key,
+    )
+    self.port_base, self.subnet_pool = port_base, subnet_pool
+    self.route_address: RouteAddress = parse_route_address(route_address)
     self._link_address = link_address
     self.default_route_provider = default_route_provider
     self.route_providers = route_providers
-    self.host_volumes = host_volumes or {}
-    self.backup = backup or BackupEntry()
-    self.kelsod = kelsod or KelsodEntry()
+    self.host_volumes: dict[str, HostVolume] = host_volumes or {}
+    self.backup, self.kelsod = backup or BackupEntry(), kelsod or KelsodEntry()
+    root = kelso_root
+    self.repos_root = root / REPOS_DIR
+    local = Repo(LOCAL_REPO, self.repos_root / LOCAL_REPO, "local")
+    self.repos: dict[str, Repo] = {LOCAL_REPO: local, **(extra_repos or {})}
+    self.backups_root = root / "backups"
+    self.volume_roots = {kind: root / "volumes" / kind for kind in VOLUME_KINDS}
+    self.conf_root = conf = root / CONF_DIR
+    self.master_keyfile = conf / MASTER_KEYFILE
+    self.kelsodb_path = conf / "kelsodb.logtab"
+    self.app_config_root = conf / "apps"
+    self.var_root = var = root / "var"
+    self.lock_root, self.temp_root, self.run_root = (
+      var / "lock",
+      var / "temp",
+      var / "run",
+    )
+    self.conn_root, self.activity_root = var / "conn", var / "logs"
+    self.kelso_lockfile_path = self.lock_root / "kelso.lock"
+    self.admin_socket_path = self.conn_root / "admin.sock"
+    self.activity_log, self.metrics_log = (
+      var / "activity.logtab",
+      var / "metrics.logtab",
+    )
 
   @property
   def link_address(self) -> str:
@@ -234,110 +319,33 @@ class Config:
     except RouteAddressError:
       return "localhost"
 
-  @property
-  def repos_root(self) -> Path:
-    return self.kelso_root / REPOS_DIR
-
-  @property
-  def var_root(self) -> Path:
-    return self.kelso_root / "var"
-
-  @property
-  def lock_root(self) -> Path:
-    return self.var_root / "lock"
-
-  @property
-  def kelso_lockfile_path(self) -> Path:
-    return self.lock_root / "kelso.lock"
-
   def app_lockfile_path(self, app_id: AppID | str) -> Path:
     return self.lock_root / f"{app_id}.lock"
 
-  @property
-  def temp_root(self) -> Path:
-    return self.var_root / "temp"
-
-  @property
-  def volume_roots(self) -> dict[str, Path]:
-    return {kind: self.kelso_root / "volumes" / kind for kind in VOLUME_KINDS}
-
   def dangling_volume_root(self, kind: str) -> Path | None:
     root = self.volume_roots[kind]
-    if root.is_symlink() and not root.exists():
-      return root.readlink()
-    return None
-
-  @property
-  def backups_root(self) -> Path:
-    return self.kelso_root / "backups"
-
-  @property
-  def run_root(self) -> Path:
-    return self.var_root / "run"
-
-  @property
-  def conf_root(self) -> Path:
-    return self.kelso_root / CONF_DIR
-
-  @property
-  def master_keyfile(self) -> Path:
-    return self.conf_root / MASTER_KEYFILE
-
-  @property
-  def kelsodb_path(self) -> Path:
-    return self.conf_root / "kelsodb.logtab"
-
-  @property
-  def activity_log(self) -> Path:
-    return self.var_root / "activity.logtab"
-
-  @property
-  def metrics_log(self) -> Path:
-    return self.var_root / "metrics.logtab"
-
-  @property
-  def activity_root(self) -> Path:
-    return self.var_root / "logs"
+    return root.readlink() if root.is_symlink() and not root.exists() else None
 
   def app_run_path(self, app_id: AppID) -> Path:
     return self.run_root / app_id
-
-  @property
-  def conn_root(self) -> Path:
-    return self.var_root / "conn"
-
-  @property
-  def admin_socket_path(self) -> Path:
-    return self.conn_root / "admin.sock"
-
-  @property
-  def app_config_root(self) -> Path:
-    return self.conf_root / "apps"
 
   def app_config_path(self, app_id: AppID | str) -> Path:
     return self.app_config_root / f"{app_id}.logtab"
 
   def app_config_ids(self) -> set[str]:
-    root = self.app_config_root
-    if not root.is_dir():
-      return set()
     found: set[str] = set()
-    for path in root.iterdir():
-      if path.suffix != ".logtab" or not path.is_file():
-        continue
-      app_id = path.name.removesuffix(".logtab")
-      try:
-        AppID(app_id)
-      except ValueError:
-        continue
-      found.add(app_id)
+    root = self.app_config_root
+    for path in root.iterdir() if root.is_dir() else ():
+      if path.suffix == ".logtab" and path.is_file():
+        try:
+          found.add(AppID(path.stem))
+        except ValueError:
+          continue
     return found
 
   def provider_domain(self, tag: str) -> str:
-    if not tag or tag == NONE_ROUTE_PROVIDER_TAG:
-      return PLACEHOLDER_DOMAIN
     conf = self.route_providers.get(tag)
-    if conf is None:
+    if conf is None or tag == NONE_ROUTE_PROVIDER_TAG:
       return PLACEHOLDER_DOMAIN
     return conf.domain
 
@@ -352,57 +360,30 @@ class Config:
 
 def load_config_file(config_file: str | Path) -> Config:
   config_path = Path(config_file).resolve()
-  config_dir = config_path.parent
-  kelso_root = config_dir
-
+  kelso_root = config_path.parent
   try:
-    with open(config_path, "rb") as f:
-      data = tomllib.load(f)
+    data = tomllib.loads(config_path.read_text())
   except tomllib.TOMLDecodeError as e:
     raise ValueError(f"config {config_path}: not valid TOML\n  {e}") from e
-
   # Soft-fail section: validated after the hard schema so a typo here cannot
   # take down every kelso command (see `_resolve_repos`).
-  repo_raw = data.get("repo", {})
-  parse_data = {k: v for k, v in data.items() if k != "repo"}
-
+  repo_raw = data.pop("repo", {})
   try:
-    parsed = ConfigFile.model_validate(parse_data)
+    parsed = ConfigFile.model_validate(data)
   except ValidationError as e:
     raise ValueError(_fmt_validation_error(e, config_path)) from e
-
   errors = _validate_config(parsed)
   if errors:
     raise ValueError(f"config {config_path}: not valid\n  " + "\n  ".join(errors))
 
   def ep(p: str) -> Path:
-    return _expand_path(p, config_dir, kelso_root)
+    return _expand_path(p, kelso_root, kelso_root)
 
   master_keyfile = kelso_root / CONF_DIR / MASTER_KEYFILE
-
-  keyfile = read_keyfile(master_keyfile)
-  master_key = keyfile.master_key
-
+  master_key = read_keyfile(master_keyfile).master_key
   if not master_key:
     logger.debug("No recovery phrase in %s", master_keyfile)
-
-  extra_repos = _resolve_repos(repo_raw, kelso_root / REPOS_DIR, ep)
-
-  route_providers: dict[str, RouteProviderEntry] = {
-    NONE_ROUTE_PROVIDER_TAG: RouteProviderEntry(kind="noop", domain=PLACEHOLDER_DOMAIN),
-    **parsed.route_provider,
-  }
-
-  host_volumes = {
-    tag: HostVolume(
-      tag=tag,
-      path=ep(entry.path),
-      readonly=entry.readonly,
-      require_mount=entry.require_mount,
-    )
-    for tag, entry in parsed.host_volume.items()
-  }
-
+  none = RouteProviderEntry(kind="noop", domain=PLACEHOLDER_DOMAIN)
   return Config(
     config_path=config_path,
     kelso_root=kelso_root,
@@ -412,97 +393,70 @@ def load_config_file(config_file: str | Path) -> Config:
     route_address=parsed.route_address,
     link_address=parsed.link_address,
     default_route_provider=parsed.default_route_provider,
-    route_providers=route_providers,
-    extra_repos=extra_repos,
-    host_volumes=host_volumes,
+    route_providers={NONE_ROUTE_PROVIDER_TAG: none, **parsed.route_provider},
+    extra_repos=_resolve_repos(repo_raw, kelso_root / REPOS_DIR, ep),
+    host_volumes={
+      tag: HostVolume(tag, ep(entry.path), entry.readonly, entry.require_mount)
+      for tag, entry in parsed.host_volume.items()
+    },
     backup=parsed.backup,
     kelsod=parsed.kelsod,
   )
-
-
-# Settings config.toml no longer has, and what to do with one.
-_DROPPED_KEYS = {
-  "kelso_address": "renamed; change it to route_address",
-  "repos_root": "no longer a setting; delete the line",
-}
 
 
 def _fmt_validation_error(e: ValidationError, source: Path) -> str:
   lines = [f"config {source}: {e.error_count()} validation error(s)"]
   for err in e.errors():
     loc = ".".join(str(p) for p in err["loc"]) or "<root>"
+    got = "" if err.get("input") is None else f" (got: {err['input']!r})"
+    problem = f"{err['msg']}{got}"
     if err["type"] == "extra_forbidden":
-      fix = _DROPPED_KEYS.get(loc, "not a setting; check its spelling or delete it")
-      lines.append(f"  {loc}: {fix}")
-      continue
-    msg = err["msg"]
-    got = err.get("input")
-    got_str = f" (got: {got!r})" if got is not None else ""
-    lines.append(f"  {loc}: {msg}{got_str}")
+      problem = "not a setting; check its spelling or delete it"
+    lines.append(f"  {loc}: {problem}")
   return "\n".join(lines)
 
 
 def _validate_config(parsed: ConfigFile) -> list[str]:
   errors: list[str] = []
-
-  if NONE_ROUTE_PROVIDER_TAG in parsed.route_provider:
+  none, providers = NONE_ROUTE_PROVIDER_TAG, parsed.route_provider
+  if none in providers:
     errors.append(
-      f"route_provider tag {NONE_ROUTE_PROVIDER_TAG!r} is reserved; "
-      f"remove [route_provider.{NONE_ROUTE_PROVIDER_TAG}] from config.toml"
+      f"route_provider tag {none!r} is reserved; "
+      f"remove [route_provider.{none}] from config.toml"
     )
-
-  try:
-    subnets(parsed.subnet_pool)
-  except ValueError as e:
-    errors.append(f"subnet_pool: {e}")
-
+  checks = [(subnets, parsed.subnet_pool, "subnet_pool: ")]
   if parsed.backup.schedule is not None:
+    checks.append((CronSchedule.parse, parsed.backup.schedule, "[backup] schedule: "))
+  for section, tags in (
+    ("route_provider", providers),
+    ("host_volume", parsed.host_volume),
+  ):
+    checks += [
+      (validate_identifier, tag, f"{section} tag {tag!r} is not a valid name: ")
+      for tag in tags
+    ]
+  checks.append((parse_route_address, parsed.route_address, ""))
+  for check, value, prefix in checks:
     try:
-      CronSchedule.parse(parsed.backup.schedule)
+      check(value)
     except ValueError as e:
-      errors.append(f"[backup] schedule: {e}")
-
-  for tag in parsed.route_provider:
-    try:
-      validate_identifier(tag)
-    except ValueError as e:
-      errors.append(f"route_provider tag {tag!r} is not a valid name: {e}")
-
-  try:
-    parse_route_address(parsed.route_address)
-  except RouteAddressError as e:
-    errors.append(str(e))
-
-  if not parsed.route_address:
-    proxying = sorted(
-      tag for tag, entry in parsed.route_provider.items() if entry.kind != "noop"
-    )
-    if proxying:
-      errors.append(
-        f"route_provider {proxying} need route_address to point at; set "
-        f'route_address = "<an IP, or adapters such as eth0>" in config.toml'
-      )
-
-  for tag in parsed.host_volume:
-    try:
-      validate_identifier(tag)
-    except ValueError as e:
-      errors.append(f"host_volume tag {tag!r} is not a valid name: {e}")
-
-  default = parsed.default_route_provider
-  if not (isinstance(default, str) and default):
+      errors.append(f"{prefix}{e}")
+  proxying = sorted(tag for tag, entry in providers.items() if entry.kind != "noop")
+  if proxying and not parsed.route_address:
     errors.append(
-      "default_route_provider must be a non-empty string tag "
-      f"(or omit it for {NONE_ROUTE_PROVIDER_TAG!r})"
+      f"route_provider {proxying} need route_address to point at; set "
+      f'route_address = "<an IP, or adapters such as eth0>" in config.toml'
     )
-  else:
-    known = {NONE_ROUTE_PROVIDER_TAG, *parsed.route_provider}
-    if default not in known:
-      errors.append(
-        f"default_route_provider {default!r} is not a configured route_provider; "
-        f"add [route_provider.{default}] or set default_route_provider to a known tag"
-      )
-
+  default = parsed.default_route_provider
+  if not default:
+    errors.append(
+      f"default_route_provider must be a non-empty string tag (or omit it for {none!r})"
+    )
+  elif default not in {none, *providers}:
+    errors.append(
+      f"default_route_provider {default!r} is not a configured route_provider; "
+      f"add [route_provider.{default}] or set default_route_provider to a known tag"
+    )
   return errors
 
 
@@ -575,22 +529,158 @@ ROOT_LOCATIONS = [Path("~/kelso"), Path("~/.local/kelso"), Path("/kelso")]
 
 
 def load_config() -> Config | None:
-  if os.environ.get("KELSO_ROOT"):
-    path = (Path(os.environ["KELSO_ROOT"]).expanduser() / "config.toml").resolve()
-    if not path.is_file():
-      raise RuntimeError(
-        f"KELSO_ROOT is set, but no config file exists at {path}. Run "
-        f"`kelso init` to set it up there, or unset KELSO_ROOT."
-      )
-    logger.debug(f"Loading from {path}")
-    return load_config_file(path)
-
-  for root in ROOT_LOCATIONS:
+  named = os.environ.get("KELSO_ROOT")
+  roots = [Path(named)] if named else ROOT_LOCATIONS
+  for root in roots:
     path = (root.expanduser() / "config.toml").resolve()
     if path.is_file():
       logger.debug(f"Loading from {path}")
       return load_config_file(path)
-
-  searched = ", ".join(str(root.expanduser()) for root in ROOT_LOCATIONS)
+    if named:
+      raise RuntimeError(
+        f"KELSO_ROOT is set, but no config file exists at {path}. Run "
+        f"`kelso init` to set it up there, or unset KELSO_ROOT."
+      )
+  searched = ", ".join(str(root.expanduser()) for root in roots)
   logger.warning(f"No kelso config found. Searched: {searched}")
   return None
+
+
+if TYPE_CHECKING:
+  from kelso.lib.kelso import KelsoCtx
+
+
+@contextmanager
+def edit_config(ctx: KelsoCtx) -> Iterator[TOMLDocument]:
+  """The config.toml document to change; written back only if the result loads."""
+  path = ctx.config.config_path
+  document = tomlkit.parse(path.read_text())
+  yield document
+  incoming = path.with_name(f".{path.name}.incoming")
+  incoming.write_text(tomlkit.dumps(document).rstrip("\n") + "\n")
+  try:
+    load_config_file(incoming)
+  except (ValueError, RuntimeError) as e:
+    incoming.unlink(missing_ok=True)
+    raise ValueError(f"Refusing to write {path}: the result is not valid.\n{e}") from e
+  os.replace(incoming, path)
+
+
+def _table(**items):
+  table = tomlkit.table()
+  table.update(items)
+  table.add(tomlkit.nl())
+  return table
+
+
+def _section(document: TOMLDocument, name: str):
+  if name not in document:
+    document[name] = tomlkit.table(is_super_table=True)
+  return document[name]
+
+
+def _put_host_volume(
+  ctx: KelsoCtx, tag: str, path: str, readonly: bool, require_mount: bool
+) -> None:
+  config = ctx.config
+  resolved = _expand_path(path, config.config_path.parent, config.kelso_root)
+  if not resolved.exists():
+    raise ValueError(
+      f"No such directory: {resolved}\n"
+      f"Create it first, or point the host volume somewhere that exists."
+    )
+  if not resolved.is_dir():
+    raise ValueError(f"Host volume path is not a directory: {resolved}")
+  if require_mount and not resolved.is_mount():
+    # Not an error: a share being down is what require_mount catches at start
+    # time, and kelso has to stay configurable while it is down.
+    logger.warning(
+      "%s is not a mount point right now; require_mount will refuse to start "
+      "an app bound to it until the share is mounted",
+      resolved,
+    )
+  flags = {"readonly": readonly, "require_mount": require_mount}
+  flags = {name: True for name, on in flags.items() if on}
+  with edit_config(ctx) as document:
+    _section(document, "host_volume")[tag] = _table(path=path, **flags)
+
+
+def add_host_volume(
+  ctx: KelsoCtx, tag: str, path: str, *, readonly=False, require_mount=False
+) -> None:
+  validate_identifier(tag)
+  if tag in ctx.config.host_volumes:
+    raise ValueError(
+      f"Host volume {tag!r} already exists ({ctx.config.host_volumes[tag].path}). "
+      f"Change it with `kelso system host-volume --set {tag}=<path>`."
+    )
+  _put_host_volume(ctx, tag, path, readonly, require_mount)
+
+
+def set_host_volume(
+  ctx: KelsoCtx, tag: str, path: str, *, readonly=False, require_mount=False
+) -> None:
+  if tag not in ctx.config.host_volumes:
+    known = ", ".join(sorted(ctx.config.host_volumes)) or "(none)"
+    raise ValueError(
+      f"No host volume {tag!r}; known tags: {known}. "
+      f"Add it with `kelso system host-volume --add {tag}=<path>`."
+    )
+  _put_host_volume(ctx, tag, path, readonly, require_mount)
+
+
+def remove_host_volume(ctx: KelsoCtx, tag: str) -> None:
+  if tag not in ctx.config.host_volumes:
+    known = ", ".join(sorted(ctx.config.host_volumes)) or "(none)"
+    raise ValueError(f"No host volume {tag!r}; known tags: {known}")
+  with edit_config(ctx) as document:
+    del document["host_volume"][tag]
+
+
+def add_repo(ctx: KelsoCtx, name: str, *, path: str = "", url: str = "") -> None:
+  validate_identifier(name)
+  if bool(path) == bool(url):
+    raise ValueError("A repo needs exactly one of a local path or a github:// url")
+  if name == LOCAL_REPO:
+    raise ValueError(
+      f"{LOCAL_REPO!r} is the built-in repo at {ctx.config.repos_root / LOCAL_REPO}; "
+      f"give this one another name."
+    )
+  with edit_config(ctx) as document:
+    repos = _section(document, "repo")
+    if name in repos:
+      raise ValueError(
+        f"Repo {name!r} already exists in {ctx.config.config_path}. Add this one "
+        f"under a different name, or remove that one with "
+        f"`kelso repo remove {name}`."
+      )
+    repos[name] = _table(path=path) if path else _table(url=url)
+
+
+def remove_repo(ctx: KelsoCtx, name: str) -> None:
+  with edit_config(ctx) as document:
+    repos = document.get("repo") or {}
+    if name not in repos:
+      raise ValueError(f"Repo {name!r} is not in {ctx.config.config_path}")
+    del repos[name]
+
+
+def set_route_provider(
+  ctx: KelsoCtx, tag: str, *, kind: str, domain: str, args: dict[str, str]
+) -> None:
+  validate_identifier(tag)
+  with edit_config(ctx) as document:
+    if args:
+      # The args table is written last, so it carries the blank line.
+      table = tomlkit.table()
+      table.update(kind=kind, domain=domain, args=_table(**args))
+    else:
+      table = _table(kind=kind, domain=domain)
+    _section(document, "route_provider")[tag] = table
+
+
+def set_route_address(ctx: KelsoCtx, address: str) -> None:
+  if not address:
+    raise ValueError("route_address cannot be empty")
+  with edit_config(ctx) as document:
+    document["route_address"] = address

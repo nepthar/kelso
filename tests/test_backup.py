@@ -7,13 +7,18 @@ import yaml
 
 from kelso.lib import backup as backup_lib
 from kelso.lib.apps import read_last_app_action
-from kelso.lib.backup import Backup, BackupKeep, backup_due, expired
+from kelso.lib.backup import Backup, BackupKeep, expired, next_backup_at
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.rootfs import ROOTFS_IMAGE, run_as_root
+from kelso.lib.lifecycle.loading import ROOTFS_IMAGE, run_as_root
 from kelso.lib.restic import RESTIC_IMAGE
 
 BASIC = "net.klso.basic-features"
+
+
+def backup_due(ctx, *, since, now) -> bool:
+  due = next_backup_at(ctx, since=since)
+  return due is not None and due <= now
 
 
 def _ctx(kelso_env) -> KelsoCtx:
@@ -572,8 +577,7 @@ def test_doctor_notes_backups_on_kelsos_own_disk(kelso_env):
 
 
 def test_the_config_form_turns_a_bulk_volume_on(kelso_env):
-  from kelso.lib.configflow import ConfigResponse
-  from kelso.lib.configflow.app import app_config_request, apply_app_config
+  from kelso.lib.configflow import app_config_request, apply_app_config
 
   bundle = kelso_env.local_repo / "bulk-demo.klso"
   bundle.mkdir()
@@ -583,7 +587,7 @@ def test_the_config_form_turns_a_bulk_volume_on(kelso_env):
   spec = ctx.loaded_spec("bulk-demo")
   assert app_config_request(spec, ctx).field("backup.movies").value == "off"
 
-  written = apply_app_config(spec, ConfigResponse({"backup.movies": "on"}), ctx)
+  written = apply_app_config(spec, {"backup.movies": "on"}, ctx)
   assert written == ["backup.movies"]
   assert ctx.app_store("bulk-demo").backed_up_bulk() == {"movies"}
 

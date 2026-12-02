@@ -190,8 +190,7 @@ class RemoveResult:
 
 
 def add(ctx, location: str, *, name: str = "") -> AddResult:
-  from kelso.lib.config import load_config_file
-  from kelso.lib.config_edit import add_repo
+  from kelso.lib.config import add_repo, load_config_file
   from kelso.lib.kelso import KelsoCtx
 
   remote = location.startswith(GITHUB_SCHEME)
@@ -221,7 +220,7 @@ def update(ctx, name: str = "") -> tuple[MirrorResult, ...]:
 
 
 def remove(ctx, name: str) -> RemoveResult:
-  from kelso.lib.config_edit import remove_repo
+  from kelso.lib.config import remove_repo
 
   repo = get(ctx, name)
   if repo.name == LOCAL_REPO:
@@ -258,6 +257,11 @@ def bound_apps(ctx, name: str) -> tuple[str, ...]:
 
 
 def contested_lines(ctx) -> list[str]:
+  from kelso.lib.config import load_config_file
+  from kelso.lib.kelso import KelsoCtx
+
+  # `ctx.config` may predate the repo change that brought the caller here.
+  ctx = KelsoCtx(load_config_file(ctx.config.config_path))
   return [
     f"{app_id} is in {len(repos)} repos ({', '.join(sorted(repos))}); "
     f"load it as {app_id}@<repo>."

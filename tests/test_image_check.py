@@ -1,6 +1,6 @@
 import pytest
 
-import kelso.lib.image_check as image_check
+import kelso.lib.observations as image_check
 from kelso.lib.config import load_config_file
 from kelso.lib.docker import DockerError
 from kelso.lib.kelso import KelsoCtx

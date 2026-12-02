@@ -16,6 +16,7 @@ import kelso.lib.config
 import kelso.lib.doctor
 import kelso.lib.git
 import kelso.lib.lifecycle.run
+import kelso.lib.repo
 import kelso.lib.service
 from kelso.lib import activity, lifecycle, recovery
 from kelso.lib.apps import AppID, read_app_actions, read_last_app_action
@@ -24,11 +25,12 @@ from kelso.lib.config import VAR_DIRS, VOLUME_KINDS, load_config, load_config_fi
 from kelso.lib.docker import DockerError, DockerReturn
 from kelso.lib.doctor import STALE_METRICS_SECONDS, Finding, diagnose, kelsod_problems
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.load import LoadTarget, load_source
+from kelso.lib.lifecycle.loading import LoadTarget, load_source
 from kelso.lib.repo import Repo, parse_github_url
 from kelso.lib.routes import RouteProviderUnreachable
 from kelso.lib.store import ROUTES_UNPUBLISHED
 from kelso.lib.util import refuse_root
+from tests.conftest import record_run
 
 BASIC = "net.klso.basic-features"
 
@@ -1572,7 +1574,7 @@ def stub_provider(monkeypatch):
   def load(owners: dict[str, str] | None = None) -> _RecordingRouteProvider:
     provider = _RecordingRouteProvider(owners)
     monkeypatch.setattr(
-      "kelso.lib.lifecycle.routes.get_route_provider",
+      "kelso.lib.lifecycle.loading.get_route_provider",
       lambda ctx, tag: provider,
     )
     monkeypatch.setattr("kelso.lib.kelso.load_kelso_run_unit_status", lambda: {})
@@ -1707,7 +1709,7 @@ def test_reload_unpublishes_from_the_provider_a_route_was_loaded_with(
   )
   providers = {"web": _RecordingRouteProvider(), "other": _RecordingRouteProvider()}
   monkeypatch.setattr(
-    "kelso.lib.lifecycle.routes.get_route_provider", lambda ctx, tag: providers[tag]
+    "kelso.lib.lifecycle.loading.get_route_provider", lambda ctx, tag: providers[tag]
   )
   monkeypatch.setattr("kelso.lib.kelso.load_kelso_run_unit_status", lambda: {})
   monkeypatch.setattr(
@@ -2224,7 +2226,7 @@ def _seed_activity(kelso_env, **kwargs):
   ctx = KelsoCtx(load_config_file(kelso_env.config))
   started = kwargs.get("started", datetime(2026, 8, 25, 3, 30, tzinfo=UTC))
   app = kwargs.get("app", "ports-demo")
-  return activity.record_run(
+  return record_run(
     ctx,
     kwargs.get("verb", "start"),
     {"app": app or ""},
@@ -2429,14 +2431,13 @@ def test_unload_confirmation_says_what_it_keeps(kelso_env):
   assert (kelso_env.run_root / BASIC).is_dir()
 
 
-def test_a_dropped_config_key_says_what_to_do_with_it(kelso_env):
+def test_an_unknown_config_key_says_what_to_do_with_it(kelso_env):
   text = kelso_env.config.read_text()
-  kelso_env.config.write_text('kelso_address = "10.0.0.5"\nbogus = 1\n' + text)
+  kelso_env.config.write_text("bogus = 1\n" + text)
 
   refused = kelso_env.run("ps")
 
   assert refused.returncode == 1
-  assert "kelso_address: renamed; change it to route_address" in refused.stderr
   assert "bogus: not a setting; check its spelling or delete it" in refused.stderr
 
 

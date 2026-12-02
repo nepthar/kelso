@@ -4,15 +4,14 @@ import secrets
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 from cryptography.fernet import InvalidToken
 
-from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG, Config
-
-from . import kproxy
-from .crypto import CryptoEngine, crypto_from_config
-from .logtab import LogTab
+from kelso.lib import kproxy
+from kelso.lib.config import Config
+from kelso.lib.logtab import LogTab
+from kelso.lib.recovery import CryptoEngine, crypto_from_config
 
 logger = logging.getLogger("kelso.store")
 
@@ -31,19 +30,7 @@ REKEY_FIELD = "rekey"
 ROUTES_UNPUBLISHED = "routes_unpublished"
 
 
-class ConfigStore(Protocol):
-  def write(self, key: str, value: Any) -> None: ...
-
-  def read(self, key: str) -> Any: ...
-
-  def scan(self, prefix: str = "", suffix: str = "") -> dict[str, Any]: ...
-
-  def clear(self, prefix_or_key: str) -> None: ...
-
-  def delete(self, key: str) -> None: ...
-
-
-class JsonLogtabStore(ConfigStore):
+class JsonLogtabStore:
   def __init__(self, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     self._table = LogTab(path, auto_compact_size_bytes=STORE_MAX_BYTES)
@@ -68,31 +55,32 @@ class JsonLogtabStore(ConfigStore):
     self._table.delete(key)
 
 
-def _decrypt_or_none(crypto: CryptoEngine, blob: str) -> str | None:
-  try:
-    return crypto.decrypt(blob)
-  except (InvalidToken, ValueError):
-    return None
-
-
-def _route_tags(value: Any) -> list[str] | None:
-  if isinstance(value, str):
-    return [] if value == NONE_ROUTE_PROVIDER_TAG else [value]
-  if isinstance(value, list) and all(isinstance(tag, str) for tag in value):
-    return value
-  return None
+def _rekey(store: JsonLogtabStore, prefix: str, field: str | None, old, new, **mark):
+  """Re-encrypt what is under `prefix`: each value, or its `field`. Count, and name the unreadable."""
+  written, unreadable = 0, []
+  for name, entry in store.scan(prefix).items():
+    if field == "value" and not entry.get("secret"):
+      continue
+    try:
+      plain = old.decrypt(entry[field] if field else entry)
+    except (InvalidToken, ValueError):
+      unreadable.append(f"{prefix}{name}")
+      continue
+    blob = new.encrypt(plain)
+    store.write(f"{prefix}{name}", {**entry, field: blob, **mark} if field else blob)
+    written += 1
+  return written, unreadable
 
 
 class KelsoStore:
   @classmethod
   def from_config(cls, config: Config) -> "KelsoStore":
-    json_store = JsonLogtabStore(config.kelsodb_path)
-    crypto = crypto_from_config(config)
-    return cls(json_store, crypto, config.port_base, config.subnet_pool)
+    store, crypto = JsonLogtabStore(config.kelsodb_path), crypto_from_config(config)
+    return cls(store, crypto, config.port_base, config.subnet_pool)
 
   def __init__(
     self,
-    store: ConfigStore,
+    store: JsonLogtabStore,
     crypto: CryptoEngine,
     port_base: int,
     subnet_pool: str = kproxy.DEFAULT_SUBNET_POOL,
@@ -130,15 +118,14 @@ class KelsoStore:
 
   def next_free_port(self) -> int:
     entries = [
-      *self._store.scan(prefix="routes/").values(),
-      *self._store.scan(prefix="ports/").values(),
+      *self._store.scan("routes/").values(),
+      *self._store.scan("ports/").values(),
     ]
-    occupied = set(int(entry["host_port"]) for entry in entries)
+    occupied = {int(entry["host_port"]) for entry in entries}
     port = self._port_base
-    max_port = self._port_base + PORT_RANGE_SIZE
     while port in occupied:
       port += 1
-    if port > max_port:
+    if port > self._port_base + PORT_RANGE_SIZE:
       raise ValueError(f"No free host ports remaining. Limit is {PORT_RANGE_SIZE}")
     return port
 
@@ -189,17 +176,10 @@ class KelsoStore:
     )
 
   def get_token(self, key: str) -> tuple[str, int] | tuple[None, None]:
-    k = f"system/tokens/{key}"
-    found = self._store.read(k)
-
-    if not found:
+    found = self._store.read(f"system/tokens/{key}")
+    if not found or 0 < found["exp"] < int(time.time()):
       return None, None
-
-    exp = found["exp"]
-    if exp > 0 and int(time.time()) > exp:
-      return None, None
-
-    return self._crypto.decrypt(found["tok"]), exp
+    return self._crypto.decrypt(found["tok"]), found["exp"]
 
   # Secrets - Long-lived secrets like API keys or passwords
   def set_secret(self, name: str, value: str) -> None:
@@ -210,27 +190,12 @@ class KelsoStore:
     return self._crypto.decrypt(raw) if raw is not None else None
 
   def rekey_secrets(self, old: CryptoEngine) -> tuple[int, list[str]]:
-    written, unreadable = 0, []
-    for name, blob in self._store.scan("system/secrets/").items():
-      plain = _decrypt_or_none(old, blob)
-      if plain is None:
-        unreadable.append(f"system/secrets/{name}")
-        continue
-      self._store.write(f"system/secrets/{name}", self._crypto.encrypt(plain))
-      written += 1
-    for name, token in self._store.scan("system/tokens/").items():
-      plain = _decrypt_or_none(old, token["tok"])
-      if plain is None:
-        unreadable.append(f"system/tokens/{name}")
-        continue
-      rekeyed = {**token, "tok": self._crypto.encrypt(plain)}
-      self._store.write(f"system/tokens/{name}", rekeyed)
-      written += 1
-    return written, unreadable
+    secrets = _rekey(self._store, "system/secrets/", None, old, self._crypto)
+    tokens = _rekey(self._store, "system/tokens/", "tok", old, self._crypto)
+    return secrets[0] + tokens[0], secrets[1] + tokens[1]
 
   def list_secrets(self) -> list[str]:
-    secrets = self._store.scan("system/secrets/")
-    return sorted(secrets.keys())
+    return sorted(self._store.scan("system/secrets/"))
 
   def del_secret(self, name: str) -> None:
     self._store.delete(f"system/secrets/{name}")
@@ -239,14 +204,7 @@ class KelsoStore:
     self._store.write(f"repo/{name}", {"sha": sha, "at": at})
 
   def get_repo_state(self, name: str) -> dict[str, str] | None:
-    found = self._store.read(f"repo/{name}")
-    if not isinstance(found, dict):
-      return None
-    sha = found.get("sha")
-    at = found.get("at")
-    if not isinstance(sha, str) or not isinstance(at, str):
-      return None
-    return {"sha": sha, "at": at}
+    return self._store.read(f"repo/{name}")
 
   def del_repo_state(self, name: str) -> None:
     self._store.delete(f"repo/{name}")
@@ -267,11 +225,7 @@ class KelsoStore:
     return sorted(routes | ports | set(self._store.scan("subnets/")))
 
   def purge_app(self, app_id: str) -> bool:
-    had = (
-      bool(self._store.scan(f"routes/{app_id}/"))
-      or bool(self._store.scan(f"ports/{app_id}/"))
-      or self.get_subnet(app_id) is not None
-    )
+    had = app_id in self.app_ids()
     self.clear_routes(app_id)
     self.clear_ports(app_id)
     self.clear_subnet(app_id)
@@ -281,10 +235,9 @@ class KelsoStore:
 class AppStore:
   @classmethod
   def from_path(cls, path: Path, crypto: CryptoEngine) -> "AppStore":
-    json_store = JsonLogtabStore(path)
-    return cls(json_store, crypto)
+    return cls(JsonLogtabStore(path), crypto)
 
-  def __init__(self, store: ConfigStore, crypto: CryptoEngine) -> None:
+  def __init__(self, store: JsonLogtabStore, crypto: CryptoEngine) -> None:
     self._store = store
     self._crypto = crypto
 
@@ -304,25 +257,12 @@ class AppStore:
     entry = self._store.read(f"config/{name}")
     if entry is None:
       return (None, None)
-    secret = entry["secret"]
-    raw = entry["value"]
+    secret, raw = entry["secret"], entry["value"]
     return secret, self._crypto.decrypt(raw) if secret else raw
 
   def rekey_secrets(self, old: CryptoEngine) -> tuple[int, list[str]]:
-    written, unreadable = 0, []
-    for name, entry in self._store.scan("config/").items():
-      if not entry.get("secret"):
-        continue
-      plain = _decrypt_or_none(old, entry["value"])
-      if plain is None:
-        unreadable.append(f"config/{name}")
-        continue
-      self._store.write(
-        f"config/{name}",
-        {"secret": True, "value": self._crypto.encrypt(plain), REKEY_FIELD: True},
-      )
-      written += 1
-    return written, unreadable
+    mark = {REKEY_FIELD: True}
+    return _rekey(self._store, "config/", "value", old, self._crypto, **mark)
 
   def has_config(self, name: str) -> bool:
     return self._store.read(f"config/{name}") is not None
@@ -367,18 +307,13 @@ class AppStore:
     self._store.write(f"routes/{route_name}", tags)
 
   def get_route_assignment(self, route_name: str) -> list[str] | None:
-    return _route_tags(self._store.read(f"routes/{route_name}"))
+    return self._store.read(f"routes/{route_name}")
 
   def has_route_assignment(self, route_name: str) -> bool:
     return self._store.read(f"routes/{route_name}") is not None
 
   def list_route_assignments(self) -> dict[str, list[str]]:
-    raw = self._store.scan("routes/")
-    return {
-      name: tags
-      for name, value in raw.items()
-      if (tags := _route_tags(value)) is not None
-    }
+    return self._store.scan("routes/")
 
   def set_backup_bulk(self, volume_name: str, on: bool) -> None:
     self._store.write(f"backup/{volume_name}", on)

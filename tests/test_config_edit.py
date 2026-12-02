@@ -3,11 +3,11 @@ from itertools import pairwise
 
 import pytest
 
-from kelso.lib.config import load_config
-from kelso.lib.config_edit import (
+from kelso.lib.config import (
   add_host_volume,
   add_repo,
   edit_config,
+  load_config,
   remove_host_volume,
   remove_repo,
   set_host_volume,

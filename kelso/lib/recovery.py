@@ -1,8 +1,16 @@
+"""The recovery phrase, the keys derived from it, and secrets made or encrypted with them."""
+
+import base64
+import hashlib
+import re
 import secrets
+import string
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
+from cryptography.fernet import Fernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from mnemonic import Mnemonic
@@ -10,7 +18,6 @@ from mnemonic import Mnemonic
 from kelso.lib.logtab import LogTab
 
 WORDS = 12
-ENTROPY_BYTES = 16
 
 SEED_KEY = "seed"
 
@@ -24,7 +31,7 @@ _WORDLIST = Mnemonic("english")
 
 
 def new_entropy() -> bytes:
-  return secrets.token_bytes(ENTROPY_BYTES)
+  return secrets.token_bytes(16)
 
 
 def phrase(entropy: bytes) -> list[str]:
@@ -35,8 +42,7 @@ def entropy_from_phrase(words: Iterable[str]) -> bytes:
   cleaned = [w.strip().lower() for w in words if w.strip()]
   if len(cleaned) != WORDS:
     raise ValueError(f"A recovery phrase is {WORDS} words; got {len(cleaned)}")
-  unknown = [w for w in cleaned if w not in _WORDLIST.wordlist]
-  if unknown:
+  if unknown := [w for w in cleaned if w not in _WORDLIST.wordlist]:
     raise ValueError(f"Not a recovery phrase word: {', '.join(unknown)}")
   joined = " ".join(cleaned)
   if not _WORDLIST.check(joined):
@@ -47,9 +53,8 @@ def entropy_from_phrase(words: Iterable[str]) -> bytes:
 
 
 def derive(entropy: bytes, label: str) -> bytes:
-  return HKDF(
-    algorithm=hashes.SHA256(), length=32, salt=None, info=label.encode()
-  ).derive(entropy)
+  kdf = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=label.encode())
+  return kdf.derive(entropy)
 
 
 def backup_password_from(entropy: bytes) -> str:
@@ -69,11 +74,11 @@ class KeyFile:
 def read_keyfile(path: Path, at: str | None = None) -> KeyFile:
   if not path.is_file():
     return KeyFile("", None)
-  table = LogTab(path).load(at=at)
-  seed_entry = table.get(SEED_KEY)
-  seed = bytes.fromhex(seed_entry.value) if seed_entry else None
-  master_key = master_key_from(seed) if seed is not None else ""
-  return KeyFile(master_key, seed)
+  entry = LogTab(path).load(at=at).get(SEED_KEY)
+  if entry is None:
+    return KeyFile("", None)
+  seed = bytes.fromhex(entry.value)
+  return KeyFile(master_key_from(seed), seed)
 
 
 def master_key_at(path: Path, at: str) -> str:
@@ -87,8 +92,78 @@ def write_seed(path: Path, entropy: bytes, *, title: str = "Kelso Master Key") -
 
 def format_phrase(words: list[str]) -> str:
   rows = WORDS // 3
-  lines = []
-  for r in range(rows):
-    cells = [f"{c * rows + r + 1:>2}. {words[c * rows + r]:<10}" for c in range(3)]
-    lines.append("    " + "  ".join(cells).rstrip())
-  return "\n".join(lines)
+  cells = [f"{i + 1:>2}. {word:<10}" for i, word in enumerate(words)]
+  return "\n".join("    " + "  ".join(cells[r::rows]).rstrip() for r in range(rows))
+
+
+class CryptoEngine(Protocol):
+  def encrypt(self, plaintext: str) -> str: ...
+
+  def decrypt(self, ciphertext: str) -> str: ...
+
+
+def crypto_from_config(config) -> CryptoEngine:
+  if config.master_key:
+    return FernetCryptoEngine(config.master_key)
+  return MissingKeyEngine(str(config.master_keyfile))
+
+
+class MissingKeyEngine:
+  def __init__(self, keyfile: str):
+    self._keyfile = keyfile
+
+  def _refuse(self, _: str) -> str:
+    raise ValueError(
+      f"No recovery phrase in {self._keyfile}, so kelso has no key to encrypt "
+      f"or decrypt secrets with. Make one with `kelso secret rekey`."
+    )
+
+  encrypt = decrypt = _refuse
+
+
+class NoopCryptoEngine:
+  def encrypt(self, plaintext: str) -> str:
+    return plaintext
+
+  decrypt = encrypt
+
+
+class FernetCryptoEngine:
+  def __init__(self, master_key: str):
+    digest = hashlib.sha256(master_key.encode()).digest()
+    self._fernet = Fernet(base64.urlsafe_b64encode(digest))
+
+  def encrypt(self, plaintext: str) -> str:
+    return self._fernet.encrypt(plaintext.encode()).decode()
+
+  def decrypt(self, ciphertext: str) -> str:
+    return self._fernet.decrypt(ciphertext.encode()).decode()
+
+
+class SecretGenerationError(ValueError):
+  pass
+
+
+_ALNUM = string.ascii_letters + string.digits
+# A `{directive}` or `{directive:length}` in a secret pattern: its alphabet.
+_DIRECTIVES = {
+  "alnum": _ALNUM,
+  "password": _ALNUM + string.punctuation,
+  "hex": string.digits + "abcdef",
+}
+
+
+def generate_secret(pattern: str) -> str:
+  def expand(match: re.Match) -> str:
+    keyword, _, length = match[1].strip().partition(":")
+    if keyword not in _DIRECTIVES:
+      raise SecretGenerationError(f"Unknown directive: {keyword}")
+    alphabet = _DIRECTIVES[keyword]
+    return "".join(secrets.choice(alphabet) for _ in range(int(length or 16)))
+
+  made = re.sub(r"\{([^}]*)\}", expand, "{alnum:32}" if pattern == "auto" else pattern)
+  if made == pattern:
+    raise SecretGenerationError(
+      "Pattern did not result in a unique secret - Did you put a literal secret in?"
+    )
+  return made

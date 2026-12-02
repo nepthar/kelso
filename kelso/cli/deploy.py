@@ -1,4 +1,5 @@
-import argparse
+"""`kelso deploy`, and running kelso on another host over ssh."""
+
 import json
 import logging
 import shlex
@@ -6,68 +7,79 @@ import subprocess
 import sys
 from pathlib import Path
 
-from kelso.cli.confirm import Refused
-from kelso.cli.load import review
-from kelso.cli.remote import SSH, remote, remote_request, run_remote
+from kelso.cli.apps import review
+from kelso.cli.base import DANGER, Refused, arg, command, flag
 from kelso.lib.bundle import KLSO_MD_SUFFIX, KLSO_SUFFIX, app_id_from_path, load_bundle
 from kelso.lib.config import REPOS_DIR
-from kelso.lib.configflow import ConfigRequest
+from kelso.lib.configflow import ConfigRequest, request_from_view
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.repo import LOCAL_REPO
 from kelso.lib.spec import AppSpec
 
 logger = logging.getLogger("kelso.cli")
 
+SSH = ["ssh", "-o", "BatchMode=yes"]
 
-def register(subparsers) -> None:
-  parser = subparsers.add_parser(
-    "deploy",
-    help="Copy an app bundle to another host and load or update it there",
-  )
-  parser.add_argument(
+
+def remote(host: str, command: str, *, tty: bool = False) -> list[str]:
+  # sshd's shell runs no profile, so the PATH lacks ~/.local/bin, where kelso's
+  # own install (`uv tool install`) puts it.
+  return [*SSH, *(["-t"] if tty else []), host, f"PATH=~/.local/bin:$PATH; {command}"]
+
+
+def _ask(host: str, command: str) -> subprocess.CompletedProcess:
+  return subprocess.run(remote(host, command), capture_output=True, text=True)
+
+
+def remote_request(host: str, app: str) -> ConfigRequest:
+  asked = _ask(host, f"kelso config {app} --json")
+  if asked.returncode:
+    raise ValueError(f"Could not ask {host} what {app} needs: {asked.stderr.strip()}")
+  return request_from_view(json.loads(asked.stdout))
+
+
+def run_remote(host: str, command: str) -> None:
+  _check(subprocess.run(remote(host, command, tty=sys.stdin.isatty())))
+
+
+def _check(done: subprocess.CompletedProcess) -> None:
+  if done.returncode:
+    raise SystemExit(done.returncode)
+
+
+@command(
+  "deploy",
+  "Copy an app bundle to another host and load or update it there",
+  arg(
     "bundle",
     metavar="PATH",
     help=f"Path to a {KLSO_SUFFIX} folder or {KLSO_MD_SUFFIX} file",
-  )
-  parser.add_argument("host", metavar="HOST", help="A host you can `ssh` to")
-  parser.add_argument(
+  ),
+  arg("host", metavar="HOST", help="A host you can `ssh` to"),
+  flag(
     "--no-backup",
-    action="store_true",
     help="Update without backing up first, when the host's backup disk is not there",
-  )
-  parser.add_argument(
-    "--accept-danger",
-    action="store_true",
-    help=(
-      "Load although its access card marks something DANGER; the operator "
-      "should review it first"
-    ),
-  )
-  parser.set_defaults(func=run)
-
-
-def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
+  ),
+  DANGER,
+)
+def deploy(args, ctx: KelsoCtx) -> None:
   source = Path(args.bundle).expanduser().resolve()
-  app = app_id_from_path(source)
-  host = args.host
+  app, host = app_id_from_path(source), args.host
   spec = load_bundle(source).app_spec()
   files = _files(source, spec)
   if not review(spec, None, accept_danger=args.accept_danger):
     print("Nothing deployed.")
     return
 
-  found = subprocess.run(remote(host, "kelso root"), capture_output=True, text=True)
+  found = _ask(host, "kelso root")
   if found.returncode:
     raise Refused(
       f"Could not run kelso on {host}: {found.stderr.strip()}\n"
       f"Nothing was copied. Check that `ssh {host} '~/.local/bin/kelso root'` works."
     )
-  root = found.stdout.strip()
-  dest = f"{root}/{REPOS_DIR}/{LOCAL_REPO}/{source.name}"
+  dest = f"{found.stdout.strip()}/{REPOS_DIR}/{LOCAL_REPO}/{source.name}"
 
-  asked = subprocess.run(
-    remote(host, f"kelso status {app} --json"), capture_output=True, text=True
-  )
+  asked = _ask(host, f"kelso status {app} --json")
   if asked.returncode not in (0, 1):
     raise Refused(f"Could not ask {host} about {app}: {asked.stderr.strip()}")
   there = json.loads(asked.stdout) if asked.returncode == 0 else {}
@@ -76,8 +88,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     command = f"kelso start {app}@{LOCAL_REPO} --accept-danger --wait"
   elif was == dest:
     command = f"kelso update {app} --accept-danger --start"
-    if args.no_backup:
-      command += " --no-backup"
+    command += " --no-backup" if args.no_backup else ""
   else:
     raise Refused(
       f"{host} already has {app} loaded from {was}. Nothing was copied.\n"
@@ -95,18 +106,12 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     copy = subprocess.run([*rsync, str(source), f"{host}:{dest}"])
   _check(copy)
 
-  _ask_for_missing(host, app)
-  _check(subprocess.run(remote(host, command)))
-
-
-def _ask_for_missing(host: str, app: str) -> None:
   request = remote_request(host, app)
-  missing = request.missing()
-  if not missing:
-    return
-  if not sys.stdin.isatty():
-    raise ValueError(_needs(host, app, request, missing))
-  run_remote(host, f"kelso config {app} --edit")
+  if missing := request.missing():
+    if not sys.stdin.isatty():
+      raise ValueError(_needs(host, app, request, missing))
+    run_remote(host, f"kelso config {app} --edit")
+  _check(subprocess.run(remote(host, command)))
 
 
 def _needs(host: str, app: str, request: ConfigRequest, missing: list[str]) -> str:
@@ -140,8 +145,3 @@ def _files(source: Path, spec: AppSpec) -> list[str]:
       )
     files.append(src)
   return files
-
-
-def _check(done: subprocess.CompletedProcess) -> None:
-  if done.returncode:
-    raise SystemExit(done.returncode)

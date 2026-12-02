@@ -5,7 +5,6 @@ from types import SimpleNamespace
 import pytest
 
 import kelso.cli.deploy
-import kelso.cli.remote
 from kelso.lib.configflow import (
   ConfigField,
   ConfigRequest,
@@ -38,7 +37,7 @@ def remote(kelso_env, monkeypatch):
       out = json.dumps(config_request_view(request))
     return subprocess.CompletedProcess(argv, code, out, "")
 
-  for module in (kelso.cli.deploy, kelso.cli.remote):
+  for module in (kelso.cli.deploy,):
     monkeypatch.setattr(module, "subprocess", SimpleNamespace(run=run))
   bundle = kelso_env.root / f"{APP}.klso"
   bundle.mkdir()

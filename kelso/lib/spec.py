@@ -4,17 +4,17 @@ from pathlib import Path
 from typing import Any, Literal
 
 from kelso.lib.apps import AppID
-from kelso.lib.connections import Connection
 from kelso.lib.manifest import (
+  APP_OPTIONS,
+  AppSection,
   ConfigError,
+  Connection,
   Manifest,
-  RunEntry,
   connection_of,
   parse_manifest,
   unit_connections,
   unlisted_compose_options,
 )
-from kelso.lib.options import APP_OPTIONS
 
 KELSO_APP_ID_LABEL = "kelso.app_id"
 KELSO_RUN_UNIT_LABEL = "kelso.run_unit"
@@ -44,15 +44,6 @@ class AppConfig:
 
   def env_name(self) -> str:
     return f"{KELSO_CONFIG_ENV_PREFIX}_{self.name}"
-
-  def __str__(self) -> str:
-    return f"{self.name} ({'secret' if self.secret else 'config'})"
-
-  def __repr__(self) -> str:
-    return (
-      f"AppConfig(name={self.name}, secret={self.secret}, "
-      f"default={self.default}, section={self.section})"
-    )
 
 
 @dataclass(frozen=True)
@@ -173,48 +164,28 @@ class AppSpec:
       raise ConfigError(f"cannot read manifest {manifest_path}: {e}") from e
     return cls.from_bytes(data, app_id, manifest_path)
 
+  def __getattr__(self, name: str) -> str:
+    if name not in AppSection.model_fields:
+      raise AttributeError(name)
+    return getattr(self.manifest.app, name)
+
   @property
   def one_shots(self) -> frozenset[str]:
     return frozenset(n for n, unit in self.run_units.items() if unit.restart == "no")
 
   @property
   def compose_warnings(self) -> tuple[ComposeWarning, ...]:
-    warnings = []
-    for unit_name, unit in self.run_units.items():
-      options = unlisted_compose_options(unit.compose_extra)
-      if options:
-        warnings.append(ComposeWarning(run_unit=unit_name, options=options))
-    return tuple(warnings)
-
-  @property
-  def version(self) -> str:
-    return self.manifest.app.version
-
-  @property
-  def display_name(self) -> str:
-    return self.manifest.app.display_name
-
-  @property
-  def description(self) -> str:
-    return self.manifest.app.description
-
-  @property
-  def author(self) -> str:
-    return self.manifest.app.author
-
-  @property
-  def url(self) -> str:
-    return self.manifest.app.url
-
-  @property
-  def network_mode(self) -> str:
-    return self.manifest.app.network_mode
+    extras = {
+      n: unlisted_compose_options(u.compose_extra) for n, u in self.run_units.items()
+    }
+    return tuple(ComposeWarning(n, options) for n, options in extras.items() if options)
 
 
 def _build(manifest: Manifest, app: AppID) -> AppSpec:
   # One flat namespace: `_validate_config` has already refused a name in both
   # sections. A manifest entry shadows the app option of the same name, keeping
   # the option's description if it gives none.
+  sections = (("config", manifest.config), ("advanced", manifest.adv_config))
   config = {
     name: AppConfig(
       name,
@@ -223,124 +194,92 @@ def _build(manifest: Manifest, app: AppID) -> AppSpec:
       entry.desc or (APP_OPTIONS[name].desc if name in APP_OPTIONS else ""),
       section,
     )
-    for section, entries in (
-      ("config", manifest.config),
-      ("advanced", manifest.adv_config),
-    )
+    for section, entries in sections
     for name, entry in entries.items()
   }
   for name, option in APP_OPTIONS.items():
-    config.setdefault(
-      name, AppConfig(name, False, option.default(app), option.desc, "option")
-    )
+    fallback = AppConfig(name, False, option.default(app), option.desc, "option")
+    config.setdefault(name, fallback)
   # `app` volumes are always read-only: a write would be silently discarded by
   # the next `load`.
   volumes = {
-    name: AppVolume(
-      name, v.kind, True if v.kind == "app" else v.readonly, v.src, v.desc
-    )
+    name: AppVolume(name, v.kind, v.kind == "app" or v.readonly, v.src, v.desc)
     for name, v in manifest.volumes.items()
   }
   run_units = _resolve_run_units(manifest, app, volumes)
-  commands = {
-    name: AppCommand(
-      name=name,
-      cmd=entry.cmd,
-      run_unit=entry.run_unit,
-      desc=entry.desc,
-    )
-    for name, entry in manifest.commands.items()
-  }
-
+  units = run_units.values()
   return AppSpec(
     app=app,
     manifest=manifest,
     run_units=run_units,
     # Route and port names are unique across units -- `_validate_routes`
     # rejected anything else before we got here.
-    routes={
-      name: route for unit in run_units.values() for name, route in unit.routes.items()
-    },
-    ports={
-      name: port for unit in run_units.values() for name, port in unit.ports.items()
-    },
+    routes={name: route for unit in units for name, route in unit.routes.items()},
+    ports={name: port for unit in units for name, port in unit.ports.items()},
     config=config,
     volumes=volumes,
-    commands=commands,
+    commands={
+      name: AppCommand(name, entry.cmd, entry.run_unit, entry.desc)
+      for name, entry in manifest.commands.items()
+    },
     connections={
       name: connection_of(entry) for name, entry in manifest.connections.items()
     },
   )
 
 
-def _healthcheck_argv(run_entry: RunEntry) -> tuple[str, ...] | None:
-  check = run_entry.healthcheck
-  if check is None:
-    return None
-  if isinstance(check, str):
-    return (*run_entry.shell, check)
-  return tuple(check)
-
-
 def _resolve_run_units(
-  manifest: Manifest,
-  app: AppID,
-  volumes: Mapping[str, AppVolume],
+  manifest: Manifest, app: AppID, volumes: Mapping[str, AppVolume]
 ) -> Mapping[str, AppRunUnit]:
+  version = manifest.app.version
   run_units = {}
-
-  for run_unit_name, run_entry in manifest.run.items():
-    # Placeholders in env stay as written; `make_compose_dict` substitutes
-    # against the flat keyspace (config, routes.*, klso.*).
-    run_env = {
-      "KLSO_ID": app,
-      "KLSO_VERSION": manifest.app.version,
-      "KLSO_RUN_UNIT": run_unit_name,
-      **{str(k): str(v) for k, v in run_entry.env.items()},
+  for unit, entry in manifest.run.items():
+    check = entry.healthcheck
+    if isinstance(check, str):
+      check = [*entry.shell, check]
+    routes = {
+      name: AppRoute(
+        name,
+        unit,
+        route.port_spec.host_port,
+        route.port_spec.container_port,
+        route.admin,
+        route.scheme,
+        route.desc,
+      )
+      for name, route in entry.routes.items()
     }
-
-    run_units[run_unit_name] = AppRunUnit(
-      hostname=run_unit_name,
-      image=run_entry.image,
-      command=tuple(run_entry.cmd) if run_entry.cmd else None,
-      environment=run_env,
+    ports = {
+      name: AppPort(name, unit, *vars(port.port_spec).values(), port.desc)
+      for name, port in entry.ports.items()
+    }
+    run_units[unit] = AppRunUnit(
+      hostname=unit,
+      image=entry.image,
+      command=tuple(entry.cmd) if entry.cmd else None,
+      # Placeholders in env stay as written; `make_compose_dict` substitutes
+      # against the flat keyspace (config, routes.*, klso.*).
+      environment={
+        "KLSO_ID": app,
+        "KLSO_VERSION": version,
+        "KLSO_RUN_UNIT": unit,
+        **{str(k): str(v) for k, v in entry.env.items()},
+      },
       volumes={
         name: BoundVolume(volumes[name], guest_path)
-        for name, guest_path in run_entry.volumes.items()
+        for name, guest_path in entry.volumes.items()
       },
-      routes={
-        name: AppRoute(
-          route_name=name,
-          run_unit_name=run_unit_name,
-          host_port=route.port_spec.host_port,
-          container_port=route.port_spec.container_port,
-          admin=route.admin,
-          scheme=route.scheme,
-          desc=route.desc,
-        )
-        for name, route in run_entry.routes.items()
-      },
-      ports={
-        name: AppPort(
-          name=name,
-          run_unit_name=run_unit_name,
-          host_port=port.port_spec.host_port,
-          container_port=port.port_spec.container_port,
-          proto=port.port_spec.proto,
-          desc=port.desc,
-        )
-        for name, port in run_entry.ports.items()
-      },
+      routes=routes,
+      ports=ports,
       labels={
         KELSO_APP_ID_LABEL: app,
-        KELSO_VERSION_LABEL: manifest.app.version,
-        KELSO_RUN_UNIT_LABEL: run_unit_name,
+        KELSO_VERSION_LABEL: version,
+        KELSO_RUN_UNIT_LABEL: unit,
       },
-      restart=run_entry.restart,
-      shell=tuple(run_entry.shell),
-      healthcheck=_healthcheck_argv(run_entry),
-      connections=unit_connections(manifest, run_entry),
-      compose_extra=run_entry.compose,
+      restart=entry.restart,
+      shell=tuple(entry.shell),
+      healthcheck=tuple(check) if check is not None else None,
+      connections=unit_connections(manifest, entry),
+      compose_extra=entry.compose,
     )
-
   return run_units

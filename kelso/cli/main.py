@@ -1,3 +1,5 @@
+"""The `kelso` command: builds the parser from the command table and runs one."""
+
 import argparse
 import gc
 import logging
@@ -5,38 +7,8 @@ import sys
 from pathlib import Path
 
 from kelso import VERSION
-from kelso.cli import (
-  activity,
-  agent_help,
-  backup,
-  cleanup,
-  cmd,
-  config,
-  cron,
-  deploy,
-  dev,
-  doctor,
-  init,
-  load,
-  logs,
-  net,
-  ps,
-  remove,
-  repo,
-  restart,
-  restore,
-  root,
-  routes,
-  secret,
-  shell,
-  start,
-  status,
-  stop,
-  system,
-  update,
-  updown,
-)
-from kelso.cli.confirm import Refused
+from kelso.cli import apps, config, data, deploy, dev, host, init, status  # noqa: F401
+from kelso.cli.base import COMMANDS, Refused
 from kelso.lib.activity import BY_CLI, Activity
 from kelso.lib.bundle import app_id_from_path, is_pathlike
 from kelso.lib.config import load_config
@@ -45,37 +17,8 @@ from kelso.lib.util import refuse_root
 
 logger = logging.getLogger("kelso.cli")
 
-COMMANDS = [
-  updown,
-  status,
-  doctor,
-  activity,
-  cleanup,
-  ps,
-  start,
-  stop,
-  restart,
-  config,
-  cmd,
-  load,
-  update,
-  restore,
-  remove,
-  logs,
-  shell,
-  dev,
-  deploy,
-  net,
-  root,
-  backup,
-  cron,
-  repo,
-  routes,
-  secret,
-  system,
-  init,
-  agent_help,
-]
+# Run without a kelso root; `help` and a bare `kelso` are added below.
+ROOTLESS = {None, "help", "init", "agent-help"}
 
 HELP = """\
 Develop
@@ -146,9 +89,7 @@ class _Narration(logging.Formatter):
 def _configure_logging() -> None:
   # Everything that is not kelso's own: warnings only, and labelled.
   logging.basicConfig(
-    level=logging.WARNING,
-    format="%(levelname)s %(name)s: %(message)s",
-    force=True,
+    level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s", force=True
   )
   handler = logging.StreamHandler(sys.stderr)
   handler.setFormatter(_Narration())
@@ -171,27 +112,33 @@ def build_parser() -> argparse.ArgumentParser:
   parser.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
   parser.set_defaults(func=lambda args, ctx: parser.print_help())
   # SUPPRESS keeps argparse's flat command list out of --help; HELP replaces it.
-  subparsers = parser.add_subparsers(
-    dest="command", prog="kelso", help=argparse.SUPPRESS
-  )
-
-  for command in COMMANDS:
-    command.register(subparsers)
-
-  help_parser = subparsers.add_parser("help", help="Show the commands")
+  groups = {
+    "": parser.add_subparsers(dest="command", prog="kelso", help=argparse.SUPPRESS)
+  }
+  made: dict[str, tuple[argparse.ArgumentParser, dict]] = {}
+  for name, handler, arguments, parser_kw, group_kw, defaults in COMMANDS:
+    parent, _, leaf = name.rpartition(" ")
+    if parent not in groups:
+      holder, options = made[parent]
+      groups[parent] = holder.add_subparsers(dest=f"{parent}_command", **options)
+    sub = groups[parent].add_parser(leaf, **parser_kw)
+    exclusive = None
+    for names, kw in arguments:
+      target = sub
+      if kw.get("exclusive"):
+        target = exclusive = exclusive or sub.add_mutually_exclusive_group()
+      target.add_argument(*names, **{k: v for k, v in kw.items() if k != "exclusive"})
+    made[name] = sub, group_kw
+    handler = handler or (lambda args, ctx, sub=sub: sub.print_help())
+    sub.set_defaults(**{"func": handler, "activity": None, **defaults})
+  help_parser = groups[""].add_parser("help", help="Show the commands")
   help_parser.add_argument("topic", nargs="?", choices=["advanced"])
   help_parser.set_defaults(
     func=lambda args, ctx: (
       print(HELP_ADVANCED, end="") if args.topic else parser.print_help()
     )
   )
-
   return parser
-
-
-def _activity(args: argparse.Namespace) -> str | None:
-  activity = getattr(args, "activity", None)
-  return activity(args) if callable(activity) else activity
 
 
 def _app_named(args: argparse.Namespace, ctx: KelsoCtx) -> str | None:
@@ -215,30 +162,31 @@ def _dispatch(args: argparse.Namespace) -> None:
     # Before anything else, and before `init` in particular: the first command
     # is the one that would create the kelso root with the wrong owner.
     refuse_root("kelso")
-    if args.command in (None, "help", "init", "agent-help"):
+    if args.command in ROOTLESS:
       args.func(args, None)
-    else:
-      cfg = load_config()
-      if not cfg:
-        raise ValueError("Kelso is not initialized; run `kelso init` first")
-      ctx = KelsoCtx(cfg)
-      verb = _activity(args)
-      if verb is None:
-        args.func(args, ctx)
-      else:
-        # The CLI's own handler already shows kelso's log lines. On a terminal,
-        # docker writes straight to it, keeping its live progress display;
-        # anywhere else its output is captured and echoed line by line.
-        with Activity(
-          ctx,
-          verb,
-          app=_app_named(args, ctx),
-          echo=sys.stderr,
-          echo_logs=False,
-          capture_docker=not sys.stderr.isatty(),
-          started_by=BY_CLI,
-        ):
-          args.func(args, ctx)
+      return
+    cfg = load_config()
+    if not cfg:
+      raise ValueError("Kelso is not initialized; run `kelso init` first")
+    ctx = KelsoCtx(cfg)
+    verb = getattr(args, "activity", None)
+    verb = verb(args) if callable(verb) else verb
+    if verb is None:
+      args.func(args, ctx)
+      return
+    # The CLI's own handler already shows kelso's log lines. On a terminal,
+    # docker writes straight to it, keeping its live progress display;
+    # anywhere else its output is captured and echoed line by line.
+    with Activity(
+      ctx,
+      verb,
+      app=_app_named(args, ctx),
+      echo=sys.stderr,
+      echo_logs=False,
+      capture_docker=not sys.stderr.isatty(),
+      started_by=BY_CLI,
+    ):
+      args.func(args, ctx)
   except KeyboardInterrupt:
     raise SystemExit(130) from None
   except Refused as error:
@@ -251,9 +199,8 @@ def _dispatch(args: argparse.Namespace) -> None:
 
 def run(argv: list[str] | None = None) -> int:
   _configure_logging()
-  parser = build_parser()
   try:
-    _dispatch(parser.parse_args(argv))
+    _dispatch(build_parser().parse_args(argv))
   except SystemExit as exit_:
     if exit_.code is None:
       return 0
