@@ -169,7 +169,7 @@
   data-args='{{ (args or {})|tojson }}' data-fields='{{ fields|tojson }}' data-choices='{{ choices|tojson }}'
   {%- if done %} data-done="{{ done }}"{% endif %}
   {%- if autorun %} data-autorun="1"{% endif %}>
-  {%- if bar and icon %}{{ mdi(icon) }}<span>{{ label }}</span>
+  {%- if bar and icon %}{{ glyph(icon) }}<span>{{ label }}</span>
   {%- elif bar or not icon %}{{ _tone(tone) }}{{ label }}{% else %}{{ mdi(icon) }}{% endif -%}
 </button>
 {%- endmacro %}
@@ -183,7 +183,7 @@
 {%- endmacro %}
 
 {% macro command(label, href, default=false, icon="") -%}
-<a class="btn{{ ' default' if default }}{{ ' ribbon' if icon }}" href="{{ href }}">{% if icon %}{{ mdi(icon) }}<span>{{ label }}</span>{% else %}{{ label }}{% endif %}</a>
+<a class="btn{{ ' default' if default }}{{ ' ribbon' if icon }}" href="{{ href }}">{% if icon %}{{ glyph(icon) }}<span>{{ label }}</span>{% else %}{{ label }}{% endif %}</a>
 {%- endmacro %}
 
 {#- The separator between groups of buttons in a toolbar. -#}
@@ -192,7 +192,7 @@
 {#- A header or toolbar button that drops a list: `{% call menu('Shell') %}`
   with links (or anything) inside. A native <details>: no script. -#}
 {% macro menu(label, cls="", icon="") -%}
-<details class="menu{{ ' ' ~ cls if cls }}"><summary class="btn{{ ' ribbon' if icon }}">{% if icon %}{{ mdi(icon) }}<span>{{ label }} ▾</span>{% else %}{{ label }} ▾{% endif %}</summary><div class="menu-list">{{ caller() }}</div></details>
+<details class="menu{{ ' ' ~ cls if cls }}"><summary class="btn{{ ' ribbon' if icon }}">{% if icon %}{{ glyph(icon) }}<span>{{ label }} ▾</span>{% else %}{{ label }} ▾{% endif %}</summary><div class="menu-list">{{ caller() }}</div></details>
 {%- endmacro %}
 
 {#- Opens a finished run's log in the job dialog, read-only. -#}

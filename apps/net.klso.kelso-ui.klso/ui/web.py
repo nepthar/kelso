@@ -11,7 +11,7 @@ import stripes
 from api import ApiError, api
 from fastapi import Depends, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from icons import favicon, line_icon, mdi
+from icons import favicon, glyph, line_icon, mdi
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from status import sidebar
 
@@ -130,6 +130,7 @@ templates = Environment(
 templates.globals.update(
   asset=asset,
   mdi=mdi,
+  glyph=glyph,
   line_icon=line_icon,
   sidebar=sidebar,
   stripes_url=lambda: f"/stripes.css?v={stripes.version(INSTANCE_ID)}",

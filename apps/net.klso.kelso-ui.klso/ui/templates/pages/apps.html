@@ -1,5 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import job_button, command, icon_link, status, app_status %}
+{% from "macros.html" import job_button, command, command_gap, icon_link, status, app_status %}
 
 {#- One loaded app as a card (visual-direction.md, "Loaded apps"). Expects an
   /apps entry with the page's units, description, issues, address and routes. -#}
@@ -62,12 +62,13 @@
 
 {% block headnote %}{% if total %}<span class="mono">{{ total }}</span> on this kelso host{% endif %}{% endblock %}
 
-{% block commands %}
-{{ job_button('Start all', 'up', bar=true, tone='go', title='Start all apps', args={},
+{% block toolbar %}
+{{ job_button('Start all', 'up', icon='play', bar=true, tone='go', title='Start all apps', args={},
     desc='Starts every loaded app by start_group, 1 to 9, waiting for each group to be ready before the next.') }}
-{{ job_button('Stop all', 'down', bar=true, tone='stop', title='Stop all apps', args={},
+{{ job_button('Stop all', 'down', icon='stop', bar=true, tone='stop', title='Stop all apps', args={},
     desc='Stops every running app by start_group, 9 down to 1. This web interface, and anything else in group 0, keeps running. Data, configuration and published routes are untouched.') }}
-{{ command('Load app…', '/catalog', default=true) }}
+{{ command_gap() }}
+{{ command('Load app…', '/catalog', icon='plus-box-outline') }}
 {% endblock %}
 
 {% block subnav %}{% if total %}

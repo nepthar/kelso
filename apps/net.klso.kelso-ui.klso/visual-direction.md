@@ -231,7 +231,8 @@ version, and the app id at the far right. Under it a toolbar, always in this
 order: Logs, Shell, Manifest | Stop or Start, Restart, Reload | Back up,
 Remove. It is a ribbon, as in a Windows 9x Explorer window: each verb a
 borderless 22px icon over an 11px label, with a strip-colored hover, Start's
-icon green and Stop's and Remove's red. Then, in this order: Info beside Access card; any notices;
+icon green and Stop's and Remove's red. Apps, Repos, Routes, Volumes and
+Cleanup put their verbs in the same ribbon. Then, in this order: Info beside Access card; any notices;
 Configuration; Connections; Ports; Commands; Volumes; Run units.
 
 - Ports, Volumes and Run units are folded cards, closed by default: only

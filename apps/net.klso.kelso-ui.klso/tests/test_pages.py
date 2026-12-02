@@ -940,15 +940,17 @@ def test_the_app_page_keeps_its_many_verbs_in_a_toolbar(client, fake):
   assert 'class="job-open ribbon danger"' in toolbar
 
 
-def test_a_list_pages_verb_is_its_one_primary_header_button(client, fake):
-  for path, label in (
-    ("/routes", "New route provider"),
-    ("/volumes", "New host volume"),
+def test_list_pages_put_their_verbs_in_a_ribbon(client, fake):
+  for path, labels in (
+    ("/apps", ["Start all", "Stop all", "Load app…"]),
+    ("/catalog", ["Add repo"]),
+    ("/routes", ["New route provider"]),
+    ("/host/cleanup", ["Clean unused", "Clean temp &amp; logs"]),
+    ("/volumes", ["New host volume"]),
   ):
-    bar = client.get(path).text.split('<div class="bar-actions">')[1].split("</div>")[0]
-    assert f'<a class="btn default" href="{path}/new">{label}</a>' in bar
-  bar = client.get("/catalog").text.split('<div class="bar-actions">')[1]
-  assert 'class="job-open default"' in bar.split("</div>")[0]
+    text = client.get(path).text
+    toolbar = text.split('<div class="toolbar" role="toolbar">')[1].split("</div>")[0]
+    assert re.findall(r"</svg><span>([^<>]+)</span>", toolbar) == labels, path
 
 
 def test_an_unpicked_select_has_a_placeholder_it_cannot_go_back_to(

@@ -4,10 +4,10 @@
 {% block headnote %}What no app needs, and apps' temp and logs{% endblock %}
 
 {% block toolbar %}
-{{ job_button('Clean unused', 'cleanup', bar=true, danger=true, enabled=unused['items']|length > 0,
+{{ job_button('Clean unused', 'cleanup', icon='delete-outline', bar=true, danger=true, enabled=unused['items']|length > 0,
     title='Clean unused', done='/host/cleanup',
     desc='Deletes what no app uses any more, up to ' ~ unused.size|size ~ '. This cannot be undone.') }}
-{{ job_button('Clean temp & logs', 'cleanup', bar=true, danger=true, enabled=stopped > 0,
+{{ job_button('Clean temp & logs', 'cleanup', icon='cleanup', bar=true, danger=true, enabled=stopped > 0,
     title='Clean temp & logs', args={'temp': 'yes'}, done='/host/cleanup',
     desc='Empties the temp and logs volumes of every stopped app listed. They stay loaded, and their data is untouched. This cannot be undone.') }}
 {% endblock %}

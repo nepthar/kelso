@@ -347,7 +347,7 @@ button.switch[role="switch"]::after { content: ""; position: absolute; top: 2px;
 button.switch[aria-checked="true"]::after { left: 16px; }
 /* A toolbar button given an icon (the app page): a large icon over its label. */
 .toolbar .ribbon { flex-direction: column; gap: 3px; height: auto; min-width: 54px; padding: 4px 6px 3px; }
-.toolbar .ribbon .mdi { width: 22px; height: 22px; }
+.toolbar .ribbon :is(.mdi, .line-icon) { width: 22px; height: 22px; }
 .toolbar .ribbon span { font-size: 11px; line-height: 1; }
 .toolbar:has(.ribbon) { gap: 2px; padding: 3px 10px; }
 .toolbar:has(.ribbon) .toolbar-sep { height: 36px; }

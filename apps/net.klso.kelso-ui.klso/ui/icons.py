@@ -172,6 +172,11 @@ LINE = {
 }
 
 
+def glyph(name):
+  """A ribbon entry's icon: a line icon by that name, otherwise a filled one."""
+  return line_icon(name) if name in LINE else mdi(name)
+
+
 def line_icon(name):
   return Markup(
     '<svg class="line-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="{}" '
