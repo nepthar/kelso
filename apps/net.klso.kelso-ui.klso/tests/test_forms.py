@@ -94,7 +94,7 @@ def test_network_decisions_pass_through_as_json(client, fake):
 
 def test_disabling_and_enabling_an_apps_cron_job(client, fake):
   response = client.post("/cron", data={"app_id": "mealie", "job": "nightly"})
-  assert response.headers["location"] == "/cron?ok=Disabled+nightly+of+mealie"
+  assert response.headers["location"] == "/cron"
   client.post("/cron", data={"app_id": "mealie", "job": "nightly", "enabled": "yes"})
   assert fake.posts == [
     ("POST", "/cron/mealie/nightly", {"enabled": False}),
@@ -104,5 +104,5 @@ def test_disabling_and_enabling_an_apps_cron_job(client, fake):
 
 def test_enabling_a_builtin(client, fake):
   response = client.post("/cron/kelso", data={"verb": "image-check", "enabled": "yes"})
-  assert response.headers["location"] == "/cron/kelso?ok=Enabled+image-check"
+  assert response.headers["location"] == "/cron/kelso"
   assert fake.posts == [("POST", "/builtins/image-check", {"enabled": True})]

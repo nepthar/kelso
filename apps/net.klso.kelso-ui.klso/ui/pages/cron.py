@@ -31,7 +31,7 @@ async def toggle_cron(request: Request):
     )
   except ApiError as e:
     return see("/cron", err=str(e))
-  return see("/cron", ok=f"{_word(enabled)} {job} of {app_id}")
+  return see("/cron")
 
 
 @router.get("/cron/kelso")
@@ -48,8 +48,4 @@ async def toggle_builtin(request: Request):
     api(f"/builtins/{quote(verb, safe='')}", "POST", {"enabled": enabled})
   except ApiError as e:
     return see("/cron/kelso", err=str(e))
-  return see("/cron/kelso", ok=f"{_word(enabled)} {verb}")
-
-
-def _word(enabled):
-  return "Enabled" if enabled else "Disabled"
+  return see("/cron/kelso")

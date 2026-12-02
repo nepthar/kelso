@@ -144,7 +144,7 @@ button, a.btn {
 }
 button .mdi { flex: none; width: 12px; height: 12px; }
 button.icon { width: 22px; height: 22px; padding: 0; }
-button.icon .mdi { width: 16px; height: 16px; }
+button.icon :is(.mdi, .line-icon) { width: 16px; height: 16px; }
 button.link { display: inline; height: auto; padding: 0; }
 :where(input:not([type=checkbox], [type=radio], [type=hidden]), select, textarea) { height: 24px; padding: 0 10px; }
 select { padding-right: 4px; }
@@ -341,3 +341,7 @@ td.links > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8
 td.links .via { flex: none; width: 76px; }
 .shell-away { padding: 10px 14px; }
 .shell-away .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+/* A scheduled job's switch (schedule_toggle): a track with a knob. */
+button.switch[role="switch"]:not(.link) { position: relative; width: 30px; height: 16px; padding: 0; vertical-align: middle; }
+button.switch[role="switch"]::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; }
+button.switch[aria-checked="true"]::after { left: 16px; }

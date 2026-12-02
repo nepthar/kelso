@@ -34,7 +34,7 @@
   <td class="muted">{{ when(run.ts) }}</td>
   <td>{{ run_status(run.status) }}</td>
   <td class="muted">{{ '%.1fs'|format(run.duration_ms / 1000) if run.duration_ms is not none }}</td>
-  <td class="act">{% if run.available %}{{ log_button('Output', run.log, title='cron ' ~ run.app_id ~ ' ' ~ run.args.get('job', ''), cls='') }}{% endif %}</td>
+  <td class="act">{% if run.available %}{{ log_button('Output', run.log, title='cron ' ~ run.app_id ~ ' ' ~ run.args.get('job', ''), icon=true) }}{% endif %}</td>
 </tr>
 {% endfor %}
 </tbody></table></div>

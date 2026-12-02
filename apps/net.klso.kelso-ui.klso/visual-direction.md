@@ -280,7 +280,9 @@ summary after it, until it is opened. Its tabs appear only while it is open.
 ## Do not
 
 - Remove card borders or the gaps between cards.
-- Use rounded pills, corners above 3px, shadows, gradients, glows or blur.
+- Use rounded pills, corners above 3px, shadows, gradients, glows or blur. The
+  one exception is a scheduled job's on/off switch on the Cron page: a rounded
+  track, grey when off and green when on, with a round knob.
 - Use color as decoration, or blue for anything but links and the primary
   button.
 - Use pure white, pure black, or blue-tinted greys.

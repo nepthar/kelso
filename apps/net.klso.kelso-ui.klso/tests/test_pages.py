@@ -1011,13 +1011,13 @@ def test_kelso_cron_offers_to_run_each_builtin(client, fake):
 def test_cron_offers_a_toggle_but_no_run_for_each_app_job(client, fake):
   text = client.get("/cron").text
   assert not [b for b in _job_buttons(text) if "verb" in b]
-  assert text.count(">Disable</button>") == 1
-  assert text.count(">Enable</button>") == 1
+  assert text.count('aria-checked="true"') == 1
+  assert text.count('aria-checked="false"') == 1
 
 
 def test_kelso_cron_marks_a_disabled_builtin(client, fake):
   text = client.get("/cron/kelso").text
-  assert text.count(">Enable</button>") == 1
+  assert text.count('aria-checked="false"') == 1
   # Scheduled backups are switched in config.toml, not here.
-  assert text.count(">Disable</button>") == 1
+  assert text.count('aria-checked="true"') == 1
   assert "disabled</span>" in text and "not scheduled</span>" in text
