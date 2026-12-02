@@ -1,6 +1,7 @@
 [app]
 version      = "10.6.109"
 display_name = "Unifi Network Application"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "unifi" }

@@ -17,6 +17,7 @@ kelso logs demo-volumes
 version      = "0.1.0"
 display_name = "Volume Showcase"
 description  = "Demonstrates volumes and binding of a host directory"
+network_mode = "open"
 
 [volumes]
 app   = { kind = "app", desc = "The contents of the ./app folder" }

@@ -4,6 +4,7 @@
 version      = "1.0.1"
 display_name = "Adguard Pause Button"
 description  = "A service that pauses adguard DNS blocking for a while via giant button"
+network_mode = "open"
 
 [config]
 ag_user = { desc = "Adguard login username"}

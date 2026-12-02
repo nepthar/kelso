@@ -14,6 +14,7 @@ place metadata.
 version      = "12.1"
 display_name = "Jellyfin Media Server"
 description  = "Stream your own movies, shows and music to any device"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "jelly" }

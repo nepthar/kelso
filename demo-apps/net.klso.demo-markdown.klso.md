@@ -19,6 +19,7 @@ Below is the complete manifest, which will be extracted to `manifest.toml` when 
 version      = "0.1.0"
 display_name = "Markdown showcase"
 description  = "Demonstrates using markdown to distribute a kelso app"
+network_mode = "open"
 
 [volumes]
 hello_script = { kind = "app", src = "hello.sh", desc = "The hello script from the markdown document" }

@@ -80,6 +80,7 @@ def run_data(
     route_urls=_route_urls(routes, config),
     host_mounts=host_mounts,
     issues=issues,
+    network_mode=spec.network_mode,
     ports={
       name: AssignedPort(
         name=name,
@@ -102,6 +103,7 @@ def test_a_minimal_spec_becomes_a_minimal_compose_file(tmp_path):
     """\
 [app]
 version = "1.2.3"
+network_mode = "open"
 
 [run.main]
 image = "alpine:latest"
@@ -143,6 +145,7 @@ def test_the_project_name_is_the_app_id_made_compose_safe(tmp_path):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image = "alpine"
@@ -161,6 +164,7 @@ def test_volumes_become_relative_bind_mounts(tmp_path):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [volumes]
 bin        = { kind = "app" }
@@ -200,6 +204,7 @@ def test_routes_become_published_ports(tmp_path):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "photos" }
@@ -235,6 +240,7 @@ def test_route_ports_are_published_only_on_the_route_address(
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image = "alpine"
@@ -261,6 +267,7 @@ def test_kelso_mounts_land_after_the_bundles_own_and_outside_bundle_volumes(tmp_
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [volumes]
 app_config = { kind = "data" }
@@ -293,6 +300,7 @@ def test_a_unit_with_no_volumes_of_its_own_still_gets_the_kelso_mounts(tmp_path)
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image = "alpine"
@@ -320,6 +328,7 @@ def test_a_command_is_published_to_the_container_too(tmp_path):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image = "alpine"
@@ -339,6 +348,7 @@ def test_compose_passthrough_lands_verbatim_in_the_service(tmp_path):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image = "redis:7"
@@ -365,6 +375,7 @@ def test_a_dollar_in_cmd_reaches_the_container(tmp_path):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image = "alpine"
@@ -384,6 +395,7 @@ def test_a_healthcheck_is_the_command_with_kelsos_timing(tmp_path):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image       = "nginx:alpine"
@@ -423,6 +435,7 @@ def test_container_log_rotation_defaults_on_and_is_overridable(tmp_path):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image = "alpine"
@@ -447,6 +460,7 @@ def test_compose_passthrough_may_not_shadow_kelso_managed_keys():
   manifest = b"""
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image = "alpine"
@@ -463,6 +477,7 @@ def test_the_app_domain_reaches_labels_not_env(tmp_path):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "photos" }
@@ -485,6 +500,7 @@ def test_a_route_reference_in_env_becomes_the_published_url(tmp_path):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "mealie" }
@@ -515,6 +531,7 @@ def test_a_route_reference_survives_alongside_a_config_reference(tmp_path):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "mealie" }
@@ -548,6 +565,7 @@ def test_klso_references_in_env_become_runtime_context(tmp_path):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "jrnl" }
@@ -609,6 +627,7 @@ def test_every_run_unit_gets_its_own_service(tmp_path):
 [app]
 version = "2"
 main = "web"
+network_mode = "open"
 
 [run.web]
 image = "nginx:1.27"
@@ -645,6 +664,7 @@ def test_start_blockers_leave_out_what_loading_repairs_itself():
     route_urls={},
     host_mounts=(),
     issues=(operator, allocation, fatal),
+    network_mode="open",
   )
 
   assert data.start_blockers == (operator, fatal)
@@ -665,6 +685,7 @@ def test_config_env_names_every_value_including_the_unset_ones():
     route_urls={},
     host_mounts=(),
     issues=(),
+    network_mode="open",
   )
 
   assert data.config_env() == {
@@ -687,6 +708,7 @@ def test_allowed_compose_keys_warn_about_nothing(tmp_path):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image = "alpine"
@@ -710,6 +732,7 @@ def test_unmodelled_compose_keys_warn_once_per_run_unit(tmp_path):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image = "alpine"
@@ -725,8 +748,8 @@ compose = { pid = "host" }
 
   assert main.run_unit == "main"
   # mem_limit is allowed, so it is not part of what the operator is shown.
-  assert main.option_lines() == ('devcies = ["/dev/sda"]', "privileged = true")
-  assert side.option_lines() == ('pid = "host"',)
+  assert main.options == {"devcies": ["/dev/sda"], "privileged": True}
+  assert side.options == {"pid": "host"}
 
   # Still copied through verbatim -- warning is not refusing.
   services = make_compose_dict(spec, run_data(spec))["services"]
@@ -742,6 +765,7 @@ def test_compose_warnings_reach_the_access_card(tmp_path):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image = "alpine"
@@ -764,6 +788,7 @@ def test_a_managed_key_is_still_refused_outright(tmp_path):
       """\
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image = "alpine"
@@ -775,6 +800,7 @@ compose = { image = "nginx" }
 COMMANDS_MANIFEST = """\
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image = "alpine"
@@ -821,6 +847,7 @@ def test_nothing_may_be_mounted_under_kelso(tmp_path, target):
       f"""\
 [app]
 version = "1"
+network_mode = "open"
 
 [volumes]
 data = {{ kind = "data" }}

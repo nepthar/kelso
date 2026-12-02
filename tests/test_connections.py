@@ -8,6 +8,7 @@ APP = "conn-app"
 MANIFEST = """\
 [app]
 version = "1"
+network_mode = "open"
 
 [connections]
 {connections}
@@ -125,6 +126,7 @@ def test_a_mounted_connection_is_a_danger_note(kelso_env):
     "level": "danger",
     "summary": "admin → kelsod's admin API: full control of kelso",
     "details": [],
+    "source": ["connections", "admin"],
   }
   assert next(x for x in access if x["category"] == "Outbound")["level"] == "caution"
 

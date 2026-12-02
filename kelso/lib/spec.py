@@ -1,4 +1,3 @@
-import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -140,11 +139,6 @@ class AppRunUnit:
 class ComposeWarning:
   run_unit: str
   options: Mapping[str, Any]
-
-  def option_lines(self) -> tuple[str, ...]:
-    return tuple(
-      f"{key} = {json.dumps(value, default=str)}" for key, value in self.options.items()
-    )
 
 
 @dataclass(frozen=True)

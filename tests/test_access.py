@@ -1,3 +1,4 @@
+import tomllib
 from pathlib import Path
 
 from kelso.lib.access import access_card, format_access_card
@@ -66,6 +67,7 @@ def test_items_sort_by_level_and_keep_category_order_within_one(tmp_path):
     """\
 [app]
 version = "1.0"
+network_mode = "open"
 
 [volumes]
 media = { kind = "host", readonly = true }
@@ -167,7 +169,12 @@ routes = { main = { port = "8080" } }
   assert "[info]  Host access  none" in shown.stdout
 
   card = format_access_card(
-    access_card(_spec(tmp_path, '[app]\nversion = "1"\n[run.main]\nimage = "a"\n'))
+    access_card(
+      _spec(
+        tmp_path,
+        '[app]\nversion = "1"\nnetwork_mode = "open"\n[run.main]\nimage = "a"\n',
+      )
+    )
   )
   assert card.splitlines() == [
     "Access Card",
@@ -186,6 +193,7 @@ def test_the_card_reads_the_operators_saved_settings(kelso_env, tmp_path):
 ```toml klso_path="manifest.toml"
 [app]
 version = "0.1"
+network_mode = "open"
 
 [volumes]
 media = { kind = "host", readonly = true }
@@ -216,6 +224,7 @@ def test_status_lists_ports_once_with_the_host_port_kelso_picked(kelso_env, tmp_
 ```toml klso_path="manifest.toml"
 [app]
 version = "0.1"
+network_mode = "open"
 
 [run.main]
 image = "alpine:3.20"
@@ -238,3 +247,44 @@ def test_status_all_needs_an_app(kelso_env):
   shown = kelso_env.run("status", "--all")
   assert shown.returncode != 0
   assert "--all needs an APP" in shown.stderr
+
+
+def test_every_source_names_a_key_the_manifest_has(tmp_path):
+  restrict = """\
+[app]
+version = "1.0"
+network_mode = "restrict"
+
+[volumes]
+media = { kind = "host" }
+
+[connections]
+admin = { kind = "kelso.admin" }
+lan = { kind = "http", address = "192.168.1.1:80" }
+
+[run.main]
+image = "alpine"
+volumes = { media = "/media" }
+connections = ["admin"]
+compose = { privileged = true }
+ports = { dns = { port = "53/udp" } }
+"""
+  host = '[app]\nversion = "1.0"\nnetwork_mode = "host"\n[run.main]\nimage = "alpine"\n'
+  found = set()
+  for text in (restrict, host):
+    manifest = tomllib.loads(text)
+    for item in access_card(_spec(tmp_path, text)):
+      at = manifest
+      for key in item.source:
+        at = at[key]
+      found.add(item.source)
+  # kelso-ui marks these lines of the manifest; a path it can't find marks nothing.
+  assert found == {
+    (),
+    ("app", "network_mode"),
+    ("volumes", "media"),
+    ("connections", "admin"),
+    ("connections", "lan"),
+    ("run", "main", "compose", "privileged"),
+    ("run", "main", "ports", "dns"),
+  }

@@ -9,6 +9,7 @@ the tick log visibly jumps back to what the backup held.
 version      = "0.2.0"
 display_name = "Backup Demo"
 description  = "Appends a timestamp to a data volume every 30s and serves it back"
+network_mode = "open"
 
 [config]
 label = { desc = "Anything you like. Echoed back by the endpoint, and captured in backups along with the rest of the config." }

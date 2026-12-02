@@ -43,7 +43,7 @@ def remote(kelso_env, monkeypatch):
   bundle = kelso_env.root / f"{APP}.klso"
   bundle.mkdir()
   (bundle / "manifest.toml").write_text(
-    '[app]\nversion = "1.0"\n\n[run.main]\nimage = "alpine"\n\n'
+    '[app]\nversion = "1.0"\nnetwork_mode = "open"\n\n[run.main]\nimage = "alpine"\n\n'
     '[volumes.src]\nkind = "app"\n\n[volumes.conf]\nkind = "app"\nsrc = "etc/app.toml"\n'
   )
   (bundle / "src").mkdir()
@@ -169,7 +169,7 @@ def test_status_says_what_an_app_name_resolves_to(kelso_env):
   for bundle in (local, other):
     bundle.mkdir(parents=True)
     (bundle / "manifest.toml").write_text(
-      '[app]\nversion = "1.0"\n\n[run.main]\nimage = "alpine"\n'
+      '[app]\nversion = "1.0"\nnetwork_mode = "open"\n\n[run.main]\nimage = "alpine"\n'
     )
   assert kelso_env.run("load", str(other)).returncode == 0
 

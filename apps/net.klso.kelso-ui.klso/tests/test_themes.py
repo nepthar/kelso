@@ -31,6 +31,9 @@ TOKENS = (
   "--warning",
   "--danger",
   "--off",
+  # the highlight behind a manifest's line that is a danger, or a caution
+  "--danger-wash",
+  "--caution-wash",
   # needs the operator: a fill, the type on it, the highlight behind a value
   "--attention",
   "--attention-ink",
@@ -41,6 +44,11 @@ TOKENS = (
   "--well",
   "--well-fg",
   "--well-dim",
+  # a manifest's text: keys, comments, numbers and booleans, ${references}
+  "--code-key",
+  "--code-comment",
+  "--code-number",
+  "--code-ref",
   # the terminal's sixteen colors: black red green yellow blue magenta cyan
   # white, then the bright eight. Drawn on --well.
   *(f"--ansi-{i}" for i in range(16)),
@@ -117,6 +125,18 @@ def test_a_theme_is_legible(name):
     ("--danger", "--panel"): 4.5,
     ("--danger", "--notice"): 4.5,
     ("--off", "--panel"): 2.5,
+    # A manifest's text, on the card and on a marked line.
+    **{
+      (text, under): 4.5
+      for text in (
+        "--ink-3",
+        "--code-key",
+        "--code-comment",
+        "--code-number",
+        "--code-ref",
+      )
+      for under in ("--panel", "--danger-wash", "--caution-wash")
+    },
   }
   low = {
     f"{a} on {b}": round(contrast(t[a], t[b]), 2)

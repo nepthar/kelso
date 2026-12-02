@@ -10,6 +10,7 @@ through `${...}` substitution in env vars.
 version      = "0.1.0"
 display_name = "Hello, configuration!"
 description  = "Says whatever you configure it to say!"
+network_mode = "open"
 
 [config]
 message = { desc = "The message to announce. This must be configured before the app can start." }

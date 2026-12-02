@@ -5,6 +5,7 @@ app has saved settings (network mode, host binds, config), the items read them,
 so the card for a bundle shows what loading it would give it.
 """
 
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -44,6 +45,8 @@ class AccessItem:
   level: Level
   summary: str
   details: tuple[str, ...] = ()
+  # The manifest key this comes from, as a path; empty when no one key does.
+  source: tuple[str, ...] = ()
 
 
 def access_card(spec: AppSpec, ctx: KelsoCtx | None = None) -> tuple[AccessItem, ...]:
@@ -68,6 +71,7 @@ def access_view(spec: AppSpec, ctx: KelsoCtx | None = None) -> list[dict[str, An
       "level": p.level,
       "summary": p.summary,
       "details": list(p.details),
+      "source": list(p.source),
     }
     for p in access_card(spec, ctx)
   ]
@@ -91,7 +95,12 @@ def format_access_card(
 
 def _host_access(spec: AppSpec, store: AppStore | None) -> list[AccessItem]:
   items = [
-    AccessItem("Host access", "danger", f"{name} → {conn.kind.desc}")
+    AccessItem(
+      "Host access",
+      "danger",
+      f"{name} → {conn.kind.desc}",
+      source=("connections", name),
+    )
     for name, conn in spec.connections.items()
     if isinstance(conn, MountConnection)
   ]
@@ -99,22 +108,26 @@ def _host_access(spec: AppSpec, store: AppStore | None) -> list[AccessItem]:
     AccessItem(
       "Host access",
       "danger",
-      f"{w.run_unit}: {line} (docker option kelso doesn't check)",
+      f"{w.run_unit}: {option} = {json.dumps(value, default=str)}"
+      " (docker option kelso doesn't check)",
+      source=("run", w.run_unit, "compose", option),
     )
     for w in spec.compose_warnings
-    for line in w.option_lines()
+    for option, value in w.options.items()
   ]
   binds = store.list_binds() if store is not None else {}
   for name, volume in spec.volumes.items():
     if volume.kind != "host":
       continue
     where = binds.get(name, "not bound yet")
-    if volume.readonly:
-      items.append(AccessItem("Host access", "info", f"{name}: {where} (read-only)"))
-    else:
-      items.append(
-        AccessItem("Host access", "caution", f"{name}: {where} (read/write)")
+    level, access = (
+      ("info", "read-only") if volume.readonly else ("caution", "read/write")
+    )
+    items.append(
+      AccessItem(
+        "Host access", level, f"{name}: {where} ({access})", source=("volumes", name)
       )
+    )
   return items or [AccessItem("Host access", "info", "none")]
 
 
@@ -146,7 +159,12 @@ def _outbound(spec: AppSpec, mode: str, store: AppStore | None) -> list[AccessIt
       # Open and watch already reach anything, so a chosen address adds nothing.
       elif mode in ("restrict", "ask"):
         chosen.append(
-          AccessItem("Outbound", "danger", f"{name}: {target} (chosen by app)")
+          AccessItem(
+            "Outbound",
+            "danger",
+            f"{name}: {target} (chosen by app)",
+            source=("connections", name),
+          )
         )
       else:
         details.append(f"{name}: {target} (chosen by app)")
@@ -156,14 +174,29 @@ def _outbound(spec: AppSpec, mode: str, store: AppStore | None) -> list[AccessIt
     summary = "restrict — no outbound network access"
   if mode != spec.network_mode:
     summary += f" (set by you; manifest: {spec.network_mode})"
-  return [*chosen, AccessItem("Outbound", level, summary, tuple(details))]
+  return [
+    *chosen,
+    AccessItem("Outbound", level, summary, tuple(details), _mode_source(spec, mode)),
+  ]
+
+
+def _mode_source(spec: AppSpec, mode: str) -> tuple[str, ...]:
+  """Where the mode comes from, unless the operator's own setting replaced it."""
+  return ("app", "network_mode") if mode == spec.network_mode else ()
 
 
 def _inbound(
   spec: AppSpec, mode: str, assigned: Mapping[str, Mapping[str, Any]]
 ) -> list[AccessItem]:
   if mode == "host":
-    return [AccessItem("Inbound", "danger", "any port on the host (host network)")]
+    return [
+      AccessItem(
+        "Inbound",
+        "danger",
+        "any port on the host (host network)",
+        source=_mode_source(spec, mode),
+      )
+    ]
   items = []
   # Host ports bypass kelso's proxy, login and TLS: anything that reaches the host
   # reaches them.
@@ -175,7 +208,8 @@ def _inbound(
       host_port = saved["host_port"]
     if host_port is not None:
       line += f" on host port {host_port}"
-    items.append(AccessItem("Inbound", "caution", line))
+    source = ("run", port.run_unit_name, "ports", name)
+    items.append(AccessItem("Inbound", "caution", line, source=source))
   for name, route in spec.routes.items():
     admin = ", admin" if route.admin else ""
     items.append(AccessItem("Inbound", "info", f"{name}: route through kelso{admin}"))

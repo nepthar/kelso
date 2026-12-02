@@ -49,6 +49,7 @@ def test_legacy_kind_key_rejected():
 MANIFEST = b"""
 [app]
 version = "0.1.0"
+network_mode = "open"
 
 [config]
 admin_pass = { secret = true, default = "auto" }
@@ -149,3 +150,12 @@ def test_store_keeps_binds_and_meta(tmp_path):
 )
 def test_generated_secrets_count_characters(pattern, length):
   assert len(generate_secret(pattern)) == length
+
+
+def test_a_manifest_must_say_its_network_mode(tmp_path):
+  source = tmp_path / "manifest.toml"
+  text = b'[app]\nversion = "1"\n[run.main]\nimage = "alpine"\n'
+  with pytest.raises(ValueError) as refused:
+    parse_manifest(text, AppID("demo"), source)
+  assert 'app.network_mode: required. One of "open", "restrict"' in str(refused.value)
+  assert "got:" not in str(refused.value)

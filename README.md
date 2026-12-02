@@ -18,6 +18,7 @@ net.klso.unifi-network-application.klso/manifest.toml:
 ```toml
 [app]
 description = "Unifi Network Application from linuxserver.io"
+network_mode = "open"
 
 [config]
 # A secret that the user never has to set, generated on load and stored encrypted.

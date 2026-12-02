@@ -97,6 +97,7 @@ APP_DETAIL = {
       "level": "caution",
       "summary": f"media: {EVIL} (read/write)",
       "details": [],
+      "source": ["volumes", "media"],
     },
     {
       "category": "Outbound",
@@ -106,7 +107,10 @@ APP_DETAIL = {
     },
   ],
   "manifest_stale": True,
-  "manifest_text": f'[app]\nversion = "0.6.0"\ndescription = "{EVIL}"\n',
+  "manifest_text": (
+    f'[app]\nversion = "0.6.0"\nnetwork_mode = "ask"\n# {EVIL}\n'
+    '[volumes]\nmedia = { kind = "host" }\n'
+  ),
   "run_path": "/home/kelso/var/run/kelso-ui",
   "changes_pending": True,
   "units": [
@@ -385,8 +389,8 @@ CATALOG = {
           "repo": "examples",
           "state": "loaded",
           "configured": "ready",
-          "manifest": f'[app]\nversion = "0.6.0"\n# {EVIL}\n',
-          "text": f'[app]\nversion = "0.6.0"\n# {EVIL}\n',
+          "manifest": f'[app]\nversion = "0.6.0"\nnetwork_mode = "open"\n# {EVIL}\n',
+          "text": f'[app]\nversion = "0.6.0"\nnetwork_mode = "open"\n# {EVIL}\n',
           "markdown": False,
           "manifest_stale": True,
           "access": [
@@ -401,6 +405,7 @@ CATALOG = {
               "level": "caution",
               "summary": "open — reaches any internet or LAN host, unlogged",
               "details": [],
+              "source": ["app", "network_mode"],
             },
           ],
         },

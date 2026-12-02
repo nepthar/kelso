@@ -9,6 +9,7 @@ assigns a provider).
 version      = "0.1.0"
 display_name = "Routes Demo"
 description  = "Publishes primary, secondary, and admin routes"
+network_mode = "open"
 
 [volumes]
 # Ship the nginx config alongside the manifest and mount it read-only.

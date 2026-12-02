@@ -121,6 +121,7 @@ def _load_cmd_demo(kelso_env):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image = "alpine:latest"

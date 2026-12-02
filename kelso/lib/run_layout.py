@@ -217,10 +217,10 @@ class AppRunData:
   route_urls: Mapping[str, str]
   host_mounts: tuple[dict[str, Any], ...]
   issues: tuple[ConfigIssue, ...]
+  # The manifest's network_mode, or the operator's `--network` over it.
+  network_mode: str
   ports: Mapping[str, AssignedPort] = field(default_factory=dict)
   connections: Mapping[str, ResolvedConnection] = field(default_factory=dict)
-  # The manifest's network_mode, or the operator's `--network` over it.
-  network_mode: str = "open"
   # None for an app that isn't behind kproxy, or one that can't be yet: see `issues`.
   restricted: "Restricted | None" = None
   route_binds: tuple[str, ...] = ()

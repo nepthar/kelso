@@ -26,6 +26,7 @@ kelso start immich
 version      = "3.1.0"
 display_name = "Immich"
 description  = "Self-hosted photo and video backup"
+network_mode = "open"
 
 [config]
 db_password = { desc = "Postgres password", secret = true, default = "{alnum:16}" }

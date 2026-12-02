@@ -33,7 +33,7 @@ def _write_md_bundle(kelso_env, app_id: str) -> Path:
   bundle = kelso_env.root / f"{app_id}.klso.md"
   bundle.write_text(
     '```toml klso_path="manifest.toml"\n'
-    '[app]\nversion = "1"\n\n'
+    '[app]\nversion = "1"\nnetwork_mode = "open"\n\n'
     '[volumes]\nhello = { kind = "app", src = "bin/hello.sh" }\n\n'
     "[run.main]\n"
     'image   = "alpine:latest"\n'
@@ -249,9 +249,7 @@ def test_dev_start_again_keeps_the_folders_docker_binds(kelso_env):
   """Docker Desktop binds a recreated folder's deleted one; keep them all."""
   bundle = _write_md_bundle(kelso_env, "md-demo")
   bundle.write_text(
-    bundle.read_text().replace(
-      'version = "1"\n', 'version = "1"\nnetwork_mode = "restrict"\n'
-    )
+    bundle.read_text().replace('network_mode = "open"', 'network_mode = "restrict"')
   )
   assert kelso_env.run("dev", "start", str(bundle)).returncode == 0
   run_dir = _dev_dir(kelso_env, "md-demo") / "run"
@@ -341,7 +339,7 @@ def test_dev_start_never_asks_about_access(kelso_env):
   source = kelso_env.root / "net.test.risky.klso.md"
   source.write_text(
     '```toml klso_path="manifest.toml"\n'
-    '[app]\nversion = "1"\n\n'
+    '[app]\nversion = "1"\nnetwork_mode = "open"\n\n'
     '[run.main]\nimage = "alpine:latest"\ncompose = { privileged = true }\n'
     "```\n"
   )

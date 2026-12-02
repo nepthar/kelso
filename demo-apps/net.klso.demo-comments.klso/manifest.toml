@@ -2,6 +2,7 @@
 version      = "0.1.0"
 display_name = "Comments Demo"
 description  = "A page of comments kept in sqlite, to back up and restore"
+network_mode = "open"
 
 [volumes]
 app  = { kind = "app", desc = "The server, from the ./app folder" }

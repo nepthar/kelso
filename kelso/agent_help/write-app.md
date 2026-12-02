@@ -19,6 +19,7 @@ sidecar on top without maintaining a custom image.
    version      = "0.1.0"
    display_name = "Notes"
    description  = "A place for notes"
+   network_mode = "open"
 
    [volumes]
    data = { kind = "data" }

@@ -1,5 +1,6 @@
 from urllib.parse import quote
 
+import tomlview
 from api import ApiError, api
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -200,11 +201,14 @@ def manifest(page: PageDep, app_id: str):
   app = api(f"/apps/{quote(app_id)}")
   title = f"{app.get('display_name') or app_id} manifest"
   path = f"$kelso/var/run/{app_id}/app_bundle/manifest.toml"
+  doc, error = tomlview.parse(app.get("manifest_text"), app.get("access") or ())
   return page.render(
     "pages/app_manifest.html",
     title,
     back=f"/apps/{quote(app_id)}",
     text=app.get("manifest_text") or "",
+    doc=doc,
+    error=error,
     path=path,
   )
 

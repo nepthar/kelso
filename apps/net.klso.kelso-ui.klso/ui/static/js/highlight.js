@@ -1,10 +1,7 @@
-// Manifests in `pre.manifest`, highlighted if highlight.js loaded.
+// A .klso.md whole in `pre.manifest`, highlighted if highlight.js loaded.
 (function () {
   if (window.hljs) {
-    document.querySelectorAll("pre.manifest code").forEach(function (el) {
-      if (el.classList.contains("language-markdown")) highlightBundle(el);
-      else hljs.highlightElement(el);
-    });
+    document.querySelectorAll("pre.manifest code.language-markdown").forEach(highlightBundle);
   }
 
   function escape(text) {

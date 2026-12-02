@@ -12,12 +12,16 @@
   --link: #0B5CC0;  --primary-wash: #EEF3FA;
   /* healthy; unhealthy; failed and destructive; the mark for stopped */
   --ok: #1A7F37;  --warning: #C2570C;  --danger: #C7332B;  --off: #9A9C9F;
+  /* the highlight behind a manifest's line that is a danger, or a caution */
+  --danger-wash: #F9DFDB;  --caution-wash: #F5E4AB;
   /* needs the operator: a fill, never text; type on it; the highlight behind a value */
   --attention: #E2B33C;  --attention-ink: #1F2328;  --attention-wash: #F3DE9A;
   /* notice banners */
   --notice: #FFF6D6;  --notice-line: #E3CF8A;
   /* terminals and log views: ground, text, dim text */
   --well: #1E1F22;  --well-fg: #E6E4DF;  --well-dim: #A3A19B;
+  /* a manifest's text: keys; comments; numbers and booleans; ${references} */
+  --code-key: #6F42A6;  --code-comment: #486F35;  --code-number: #0F7175;  --code-ref: #A6397A;
 
   --ansi-0: #1E1F22;  --ansi-8: #8A8780;
   --ansi-1: #FF7B72;  --ansi-9: #FFA198;

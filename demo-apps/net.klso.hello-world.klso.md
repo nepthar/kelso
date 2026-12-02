@@ -9,6 +9,7 @@ display_name = "Hello world"
 description  = "Says hello!"
 author       = "Kelso Server"
 url          = "https://github.com/nepthar/kelso"
+network_mode = "open"
 
 [run.main]
 image  = "alpine:latest"

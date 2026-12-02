@@ -4,6 +4,7 @@
 version      = "0.1.0"
 display_name = "Host Volumes"
 description  = "Host volume bind fixture"
+network_mode = "open"
 
 [volumes]
 hostvol1 = { kind = "host", desc = "Where your extra stuff lives" }

@@ -1,0 +1,10 @@
+{#- A TOML document set out again for reading, from `tomlview.parse`: one
+  span per token, so the stylesheet can draw punctuation fainter than values,
+  and a line an access item comes from marked with that item's level. -#}
+{% macro _tokens(tokens) -%}
+{% for kind, text in tokens %}{% if kind %}<span class="toml-{{ kind }}">{{ text }}</span>{% else %}{{ text }}{% endif %}{% endfor %}
+{%- endmacro %}
+
+{% macro toml_view(doc) -%}
+<pre class="manifest toml">{% for line in doc %}{% if line.level %}<span class="toml-mark {{ line.level }}" title="{{ line.title }}">{{ _tokens(line.tokens) }}</span>{% else %}{{ _tokens(line.tokens) }}{% endif %}{{ "\n" }}{% endfor %}</pre>
+{%- endmacro %}

@@ -1,10 +1,6 @@
 {% extends "frame.html" %}
-{% from "macros.html" import card %}
+{% from "macros.html" import manifest_card %}
 
 {% block content %}
-{% call card('Manifest', note=path) %}
-<pre class="manifest"><code class="language-toml">{{ text }}</code></pre>
-{% endcall %}
+{{ manifest_card(doc, text, error, note=path) }}
 {% endblock %}
-
-{% block scripts %}<script src="{{ asset('vendor/highlight-11.11.1/highlight.min.js') }}"></script><script src="{{ asset('js/highlight.js') }}"></script>{% endblock %}

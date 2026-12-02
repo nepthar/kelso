@@ -134,7 +134,9 @@ def test_net_shows_pending_and_traffic_by_domain(kelso_env):
 
 
 def test_an_open_app_has_nothing_to_show(kelso_env):
-  _write(kelso_env, RESTRICTED.replace('network_mode = "restrict"', ""))
+  _write(
+    kelso_env, RESTRICTED.replace('network_mode = "restrict"', 'network_mode = "open"')
+  )
   assert kelso_env.run("start", APP).returncode == 0
   shown = kelso_env.run("net", APP)
   assert shown.returncode == 0

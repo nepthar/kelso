@@ -3,6 +3,7 @@
 [app]
 version      = "0.1.0"
 display_name = "Routes Demo"
+network_mode = "open"
 
 [config]
 subdomain = { default = "photos" }

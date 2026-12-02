@@ -70,7 +70,20 @@ def test_nothing_loads_from_off_the_box(client, fake, path):
 
 
 def test_a_klso_md_card_shows_as_markdown(client, fake):
-  assert 'class="language-markdown"' in client.get("/catalog/examples/broken").text
+  text = client.get("/catalog/examples/broken").text
+  assert 'class="language-markdown"' in text
+  assert '<a href="#manifest-bundle">Bundle</a>' not in text
+  # No manifest could be taken from it, so there is none to call bad TOML.
+  assert "Not valid TOML" not in text and "manifest could not be read" in text
+
+
+def test_a_manifest_card_sets_the_manifest_out_for_reading(client, fake):
+  text = client.get("/catalog/examples/kelso-ui").text
+  assert '<span class="toml-k">version</span>' in text
+  assert '<span class="toml-c"># &lt;i data-evil' in text
+  assert "manifest-bundle" not in text
+  # The line an access item names as its source carries that item's level.
+  assert '<span class="toml-mark caution" title="open — reaches any' in text
 
 
 def test_routes_page_lists_published_routes(client, fake):
@@ -271,7 +284,7 @@ def test_catalog_details_page(client, fake):
   assert '<a class="back" href="/catalog"' in text
   bar = text.split('<div class="bar-actions">')[1].split("</div>")[0]
   assert 'class="job-open default"' in bar and "Reload" in bar
-  assert 'class="language-toml"' in text and 'class="access-card"' in text
+  assert '<pre class="manifest toml">' in text and 'class="access-card"' in text
   assert client.get("/catalog/examples/nope").status_code == 404
 
 
@@ -1075,9 +1088,19 @@ def test_remove_is_disabled_while_the_app_runs(client, fake):
   assert " disabled" not in backup
 
 
+def test_a_manifest_that_is_not_toml_is_shown_as_written(client, fake, monkeypatch):
+  monkeypatch.setitem(fakekelsod.APP_DETAIL, "manifest_text", f"[app\n{EVIL}")
+  text = client.get("/apps/kelso-ui/manifest").text
+  notice = text.index("Not valid TOML, so shown as written.")
+  # The notice is above the card, and the text is escaped.
+  assert notice < text.index('<pre class="manifest">[app\n&lt;i data-evil')
+
+
 def test_the_manifest_page_shows_the_loaded_text(client, fake):
   text = client.get("/apps/kelso-ui/manifest").text
-  assert 'class="language-toml"' in text and "version = &#34;0.6.0&#34;" in text
+  assert '<pre class="manifest toml">' in text
+  assert '<span class="toml-c"># &lt;i data-evil' in text
+  assert '<span class="toml-mark caution" title="media: ' in text
   assert "$kelso/var/run/kelso-ui/app_bundle/manifest.toml" in text
   assert '<a class="btn ribbon" href="/apps/kelso-ui/manifest">' in (
     client.get("/apps/kelso-ui").text

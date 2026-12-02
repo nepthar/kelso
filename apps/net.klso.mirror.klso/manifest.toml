@@ -4,6 +4,7 @@ display_name = "Mirror"
 description  = "Keeps mirrors of git repositories, updated every so many minutes"
 author       = "Kelso Server"
 url          = "https://github.com/nepthar/kelso"
+network_mode = "open"
 
 [config]
 interval_minutes = { default = "60", desc = "Minutes between the end of one update of a mirror and the start of its next" }

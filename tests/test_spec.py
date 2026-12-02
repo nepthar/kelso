@@ -17,6 +17,7 @@ def test_a_minimal_manifest_fills_in_every_default(tmp_path):
     """\
 [app]
 version = "1.2.3"
+network_mode = "open"
 
 [run.main]
 image = "alpine:latest"
@@ -62,6 +63,7 @@ def test_config_stays_as_placeholders_on_the_spec(tmp_path):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [config]
 admin_user = { desc = "who administers this" }
@@ -105,6 +107,7 @@ def test_undeclared_env_reference_is_refused(tmp_path):
       """\
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image = "alpine"
@@ -119,6 +122,7 @@ def test_adv_config_declares_the_same_values_but_marked_advanced(tmp_path):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [config]
 admin_user = {}
@@ -151,6 +155,7 @@ def test_a_manifest_can_shadow_an_app_option_and_make_it_required(tmp_path):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [config]
 subdomain = { desc = "Pick one" }
@@ -177,6 +182,7 @@ def test_a_shadowed_app_option_keeps_its_description_unless_given_one(tmp_path):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [adv_config]
 subdomain   = { default = "x" }
@@ -206,6 +212,7 @@ def test_a_shadowed_app_option_is_still_checked(tmp_path, entry, error):
       f"""\
 [app]
 version = "1"
+network_mode = "open"
 
 [adv_config]
 {entry}
@@ -224,6 +231,7 @@ def test_app_url_must_be_http(tmp_path):
 [app]
 version = "1"
 url = "javascript:alert(1)"
+network_mode = "open"
 
 [run.main]
 image = "alpine"
@@ -238,6 +246,7 @@ def test_a_name_in_both_config_sections_is_refused(tmp_path):
       """\
 [app]
 version = "1"
+network_mode = "open"
 
 [config]
 log_level = { default = "info" }
@@ -257,6 +266,7 @@ def test_volumes_resolve_by_kind_and_app_volumes_are_forced_readonly(tmp_path):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [volumes]
 bin        = { kind = "app", src = "scripts", desc = "shipped scripts" }
@@ -302,6 +312,7 @@ def test_port_strings_become_routes(tmp_path):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "photos" }
@@ -351,6 +362,7 @@ def test_multiple_run_units_share_one_route_namespace(tmp_path):
 [app]
 version = "2"
 main = "web"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "demo" }
@@ -407,6 +419,7 @@ def test_commands_resolve_onto_the_spec(tmp_path):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image = "alpine"
@@ -442,6 +455,7 @@ def test_a_command_is_a_string(tmp_path):
       """\
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image = "alpine"
@@ -459,6 +473,7 @@ def test_command_targeting_unknown_run_unit_is_rejected(tmp_path):
       """\
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image = "alpine"

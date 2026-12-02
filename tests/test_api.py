@@ -128,7 +128,7 @@ def test_catalog_groups_a_second_repo(kelso_env, client):
   bundle = extra / "dev-app.klso"
   bundle.mkdir()
   (bundle / "manifest.toml").write_text(
-    '[app]\nversion = "2.0"\ndisplay_name = "Dev App"\n'
+    '[app]\nversion = "2.0"\nnetwork_mode = "open"\ndisplay_name = "Dev App"\n'
     'description = "From a second catalog"\n'
     '[run.main]\nimage = "alpine:latest"\n'
   )
@@ -495,7 +495,7 @@ def _load_cmd_demo(kelso_env):
   app_dir = kelso_env.local_repo / "cmd-demo.klso"
   app_dir.mkdir()
   (app_dir / "manifest.toml").write_text(
-    '[app]\nversion = "1"\n\n'
+    '[app]\nversion = "1"\nnetwork_mode = "open"\n\n'
     '[run.main]\nimage = "alpine:latest"\n'
     'cmd = ["/bin/sh", "-c", "sleep infinity"]\n\n'
     '[commands.ping]\ncmd = "echo pong"\ndesc = "Print pong"\n'
@@ -881,12 +881,14 @@ def test_app_view_carries_what_a_detail_page_needs(kelso_env, client):
     "level": "caution",
     "summary": "open — reaches any internet or LAN host, unlogged",
     "details": [],
+    "source": ["app", "network_mode"],
   }
   assert access["Host access"] == {
     "category": "Host access",
     "level": "info",
     "summary": "none",
     "details": [],
+    "source": [],
   }
 
 

@@ -80,7 +80,7 @@ def test_shell_prints_the_units_commands_before_opening(kelso_env):
   app = kelso_env.local_repo / "cmd-demo.klso"
   app.mkdir()
   (app / "manifest.toml").write_text(
-    '[app]\nversion = "1"\n\n[run.main]\nimage = "alpine"\n\n'
+    '[app]\nversion = "1"\nnetwork_mode = "open"\n\n[run.main]\nimage = "alpine"\n\n'
     '[commands.ping]\ncmd = "echo pong"\n'
   )
   assert kelso_env.run("start", "cmd-demo").returncode == 0

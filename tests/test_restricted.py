@@ -164,7 +164,9 @@ def test_forward_mistakes_are_refused(tmp_path, change, message):
 
 
 def test_web_connections_are_allowed_but_unused_in_open_mode(tmp_path):
-  spec = spec_of(tmp_path, RESTRICTED.replace('network_mode = "restrict"', ""))
+  spec = spec_of(
+    tmp_path, RESTRICTED.replace('network_mode = "restrict"', 'network_mode = "open"')
+  )
   compose = make_compose_dict(spec, run_data(spec))
   assert "kproxy" not in compose["services"]
   assert "networks" not in compose
@@ -213,7 +215,9 @@ def test_subnets_come_from_the_configured_pool(kelso_env):
 def test_an_app_that_stops_being_restricted_gives_its_subnet_back(kelso_env):
   _write(kelso_env, RESTRICTED)
   assert kelso_env.run("load", "restricted-demo").returncode == 0
-  _write(kelso_env, RESTRICTED.replace('network_mode = "restrict"', ""))
+  _write(
+    kelso_env, RESTRICTED.replace('network_mode = "restrict"', 'network_mode = "open"')
+  )
   assert kelso_env.run("load", "restricted-demo").returncode == 0
 
   assert _subnet("restricted-demo") is None
@@ -282,7 +286,9 @@ def test_the_card_says_what_a_restricted_app_may_reach(kelso_env):
   assert "Outbound     restrict — listed destinations only" in started.stdout
   assert "weather: api.weather.com, Weather.COM." in started.stdout
 
-  _write(kelso_env, RESTRICTED.replace('network_mode = "restrict"', ""))
+  _write(
+    kelso_env, RESTRICTED.replace('network_mode = "restrict"', 'network_mode = "open"')
+  )
   shown = kelso_env.run("load", "restricted-demo")
   assert "open — reaches any internet or LAN host, unlogged" in shown.stdout
   # Nothing holds an open app to its web hosts, so they are not listed.
@@ -299,7 +305,9 @@ def test_a_restricted_app_refuses_to_start_on_old_docker(kelso_env, monkeypatch)
     in refused.stderr
   )
 
-  _write(kelso_env, RESTRICTED.replace('network_mode = "restrict"', ""))
+  _write(
+    kelso_env, RESTRICTED.replace('network_mode = "restrict"', 'network_mode = "open"')
+  )
   assert kelso_env.run("load", "restricted-demo").returncode == 0
   assert kelso_env.run("start", "restricted-demo").returncode == 0
 
@@ -354,7 +362,7 @@ def test_an_address_the_operator_changed_is_no_longer_the_apps(kelso_env):
 
 
 def test_an_address_the_bundle_supplies_is_no_danger_when_open(tmp_path):
-  forward = FORWARD.replace('network_mode = "restrict"', "")
+  forward = FORWARD.replace('network_mode = "restrict"', 'network_mode = "open"')
   network = _network_of(spec_of(tmp_path, forward.replace("${nas_address}", "a:22")))
   assert network.level == "caution"
   assert network.details == ("nas: a:22 (chosen by app)",)
@@ -403,7 +411,9 @@ def test_an_installed_kelso_finds_kproxy_inside_itself(tmp_path, monkeypatch):
 
 
 def test_an_open_app_reaches_an_http_connection_at_its_address(kelso_env):
-  _write(kelso_env, FORWARD.replace('network_mode = "restrict"', ""))
+  _write(
+    kelso_env, FORWARD.replace('network_mode = "restrict"', 'network_mode = "open"')
+  )
   assert kelso_env.run("load", "restricted-demo").returncode == 0
   assert (
     kelso_env.run("config", "restricted-demo", "nas_address=10.0.0.5:5000").returncode
@@ -420,7 +430,9 @@ def test_an_open_app_reaches_an_http_connection_at_its_address(kelso_env):
 
 @pytest.mark.parametrize(("mode", "policy"), [("ask", "ask"), ("watch", "allow")])
 def test_the_operator_can_put_an_open_app_behind_kproxy(kelso_env, mode, policy):
-  _write(kelso_env, RESTRICTED.replace('network_mode = "restrict"', ""))
+  _write(
+    kelso_env, RESTRICTED.replace('network_mode = "restrict"', 'network_mode = "open"')
+  )
   assert kelso_env.run("load", "restricted-demo").returncode == 0
   assert _subnet("restricted-demo") is None
 

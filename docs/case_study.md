@@ -23,6 +23,7 @@ Let's start with a barebones app containing what we already know. Bundles you wr
 [app]
 version = "0.1.0"
 description = "The unifi network application"
+network_mode = "open"
 
 [adv_config]
 # I want this on my network as "https://unifi.<my domain>"
@@ -223,6 +224,7 @@ Using that information, we can complete our `manifest`:
 [app]
 version      = "1.0.0"
 display_name = "Unifi Network Application"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "unifi" }

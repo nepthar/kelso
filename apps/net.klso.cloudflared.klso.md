@@ -21,6 +21,7 @@ API token, a tunnel id and an account id; see `[route_provider.<tag>]` in
 version      = "2026.9.1"
 display_name = "Cloudflared"
 description  = "Cloudflare Tunnel connector for the cloudflare_tunnel route provider"
+network_mode = "open"
 
 [config]
 tunnel_token = { desc = "Tunnel token from Zero Trust > Networks > Tunnels", secret = true }

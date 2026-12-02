@@ -7,6 +7,7 @@ from tests.test_api import ctx
 MANIFEST = """\
 [app]
 version = "0.1.0"
+network_mode = "open"
 
 [config]
 subdomain = { default = "probe" }
