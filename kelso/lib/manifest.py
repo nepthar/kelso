@@ -53,7 +53,7 @@ class AppSection(BaseModel):
 
   app_id: str | None = None
   version: str
-  network_mode: NetworkMode = "open"
+  network_mode: NetworkMode
   display_name: str = ""
   description: str = ""
   author: str = ""
@@ -356,6 +356,12 @@ def _fmt_validation_error(e: ValidationError, source: Path) -> str:
   lines = [f"manifest {source}: {e.error_count()} validation error(s)"]
   for err in e.errors():
     loc = ".".join(str(p) for p in err["loc"]) or "<root>"
+    if err["type"] == "missing" and loc == "app.network_mode":
+      lines.append(
+        f'  {loc}: required. Add network_mode = "open" under [app] to reach any'
+        ' host, or "restrict", "ask", "watch" or "host"'
+      )
+      continue
     msg = err["msg"]
     got = err.get("input")
     got_str = f" (got: {got!r})" if got is not None else ""

@@ -39,6 +39,7 @@ The container itself does nothing but sleep.
 version      = "0.1.0"
 display_name = "Free-form Docker Options Demo"
 description  = "Sets [run.<unit>.compose] keys kelso does not model, and gets warned about"
+network_mode = "open"
 
 [run.main]
 image = "alpine:3"

@@ -41,7 +41,7 @@ matches.
 | `static/skin.css` | The look: type, borders and color, from the theme's tokens |
 | `static/icons/` | Original artwork: what an app with no icon of its own is shown as |
 | `static/themes/` | The color tokens, light and dark, and nothing else |
-| `tomlview.py` | A manifest's TOML set out again for reading, as tokens the Manifest card draws; `tomlpreview.py` tries it on any file |
+| `tomlview.py` | A manifest's TOML set out again for reading, as lines of tokens the Manifest card draws |
 | `settings.py` | The theme, kept in the `settings` volume, and the racing stripes' colors |
 | `static/js/` | One script per behaviour, loaded by the pages that need it |
 | `static/vendor/` | Third-party browser code, pinned and served from here |

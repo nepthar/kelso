@@ -66,6 +66,7 @@ def test_items_sort_by_level_and_keep_category_order_within_one(tmp_path):
     """\
 [app]
 version = "1.0"
+network_mode = "open"
 
 [volumes]
 media = { kind = "host", readonly = true }
@@ -167,7 +168,12 @@ routes = { main = { port = "8080" } }
   assert "[info]  Host access  none" in shown.stdout
 
   card = format_access_card(
-    access_card(_spec(tmp_path, '[app]\nversion = "1"\n[run.main]\nimage = "a"\n'))
+    access_card(
+      _spec(
+        tmp_path,
+        '[app]\nversion = "1"\nnetwork_mode = "open"\n[run.main]\nimage = "a"\n',
+      )
+    )
   )
   assert card.splitlines() == [
     "Access Card",
@@ -186,6 +192,7 @@ def test_the_card_reads_the_operators_saved_settings(kelso_env, tmp_path):
 ```toml klso_path="manifest.toml"
 [app]
 version = "0.1"
+network_mode = "open"
 
 [volumes]
 media = { kind = "host", readonly = true }
@@ -216,6 +223,7 @@ def test_status_lists_ports_once_with_the_host_port_kelso_picked(kelso_env, tmp_
 ```toml klso_path="manifest.toml"
 [app]
 version = "0.1"
+network_mode = "open"
 
 [run.main]
 image = "alpine:3.20"

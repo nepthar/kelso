@@ -253,10 +253,11 @@ def test_status_app_shows_who_made_the_app_and_where_to_read_more(kelso_env):
   (bundle / "manifest.toml").write_text(
     """\
 [app]
-version     = "2.0"
-description = "Does a thing"
-author      = "Jordan Parker <jordan@parker.sh>"
-url         = "https://example.com/help"
+version      = "2.0"
+description  = "Does a thing"
+author       = "Jordan Parker <jordan@parker.sh>"
+url          = "https://example.com/help"
+network_mode = "open"
 
 [run.main]
 image = "alpine:latest"
@@ -291,6 +292,7 @@ def test_start_asks_before_loading_unmodelled_compose_keys(kelso_env):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image = "alpine:latest"
@@ -324,6 +326,7 @@ def test_cmd_lists_and_runs_manifest_commands(kelso_env):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image = "alpine:latest"
@@ -369,6 +372,7 @@ def test_cmd_uses_run_when_container_is_stopped(kelso_env):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image = "alpine:latest"
@@ -417,6 +421,7 @@ def test_invalid_manifest_is_rejected_before_start(kelso_env):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image = "alpine"
@@ -1219,6 +1224,7 @@ def test_missing_secret_blocks_start_with_recovery_command(kelso_env):
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [config]
 api_key = { secret = true }
@@ -1253,6 +1259,7 @@ def test_a_required_non_secret_value_blocks_start_and_shows_as_missing_config(
     """\
 [app]
 version = "1"
+network_mode = "open"
 
 [config]
 hostname = {}

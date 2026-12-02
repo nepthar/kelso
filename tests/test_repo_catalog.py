@@ -12,6 +12,7 @@ MANIFEST = """\
 [app]
 version      = "0.1.0"
 display_name = "{display}"
+network_mode = "open"
 
 [run.main]
 image   = "alpine:latest"

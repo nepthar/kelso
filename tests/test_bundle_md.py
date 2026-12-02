@@ -15,6 +15,7 @@ MD_APP = """\
 version      = "0.1.0"
 display_name = "Markdown demo"
 description  = "A bundle distributed as a single markdown file"
+network_mode = "open"
 
 [volumes]
 hello = { kind = "app", src = "bin/hello.sh" }

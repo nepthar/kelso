@@ -29,6 +29,7 @@ display_name = "Cron Demo"
 description  = "Commands and cron jobs that stamp, read, fail, and run long"
 author       = "Kelso Server"
 url          = "https://github.com/nepthar/kelso"
+network_mode = "open"
 
 [volumes]
 script = { kind = "app", src = "demo.sh" }

@@ -8,6 +8,7 @@ APP = "conn-app"
 MANIFEST = """\
 [app]
 version = "1"
+network_mode = "open"
 
 [connections]
 {connections}

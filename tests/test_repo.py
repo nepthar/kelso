@@ -26,6 +26,7 @@ MANIFEST = b"""\
 version      = "0.1.0"
 display_name = "Hello world"
 description  = "Says hello!"
+network_mode = "open"
 
 [run.main]
 image   = "alpine:latest"
@@ -37,6 +38,7 @@ MANIFEST_WITH_APP_DIR = b"""\
 [app]
 version      = "0.1.0"
 display_name = "Scripted"
+network_mode = "open"
 
 [volumes]
 app = { kind = "app", desc = "shipped alongside the manifest" }
@@ -56,6 +58,7 @@ MD_BUNDLE = b"""\
 [app]
 version = "0.1.0"
 display_name = "Solo"
+network_mode = "open"
 
 [run.main]
 image   = "alpine:latest"

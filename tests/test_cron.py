@@ -22,6 +22,7 @@ MANIFEST = """\
 [app]
 version      = "0.1.0"
 display_name = "Cron demo"
+network_mode = "open"
 
 [run.main]
 image = "alpine:latest"

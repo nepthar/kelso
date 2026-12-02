@@ -140,6 +140,7 @@ def test_a_backup_knows_its_size_and_can_be_deleted(kelso_env):
 BULK_APP = """\
 [app]
 version = "1.0.0"
+network_mode = "open"
 
 [volumes]
 db     = { kind = "data" }

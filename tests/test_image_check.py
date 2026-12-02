@@ -13,7 +13,7 @@ def app(kelso_env, monkeypatch):
   bundle = kelso_env.local_repo / f"{APP}.klso"
   bundle.mkdir()
   (bundle / "manifest.toml").write_text(
-    '[app]\nversion = "1.0"\n\n[run.main]\nimage = "alpine:latest"\n'
+    '[app]\nversion = "1.0"\nnetwork_mode = "open"\n\n[run.main]\nimage = "alpine:latest"\n'
   )
   assert kelso_env.run("load", APP).returncode == 0
   monkeypatch.setattr(image_check, "has_buildx", lambda: True)

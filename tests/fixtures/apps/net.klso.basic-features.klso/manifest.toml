@@ -5,6 +5,7 @@
 version      = "0.1.0"
 display_name = "Basic Features"
 description  = "Config and volumes fixture"
+network_mode = "open"
 
 [config]
 # Generated automatically on first stage (secret, default = auto).

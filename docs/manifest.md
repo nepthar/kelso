@@ -28,13 +28,14 @@ The only required section. Keys kelso does not know are refused.
 | `author` | string | `""` | Who made the bundle, e.g. `"Jordan Parker <jordan@parker.sh>"`. Shown in `kelso status APP --all` and the web UI. |
 | `url` | string | `""` | Where to read more. Must start with `https://` or `http://`; the web UI links to it. |
 | `main` | identifier | `"main"` | Which `[run]` unit is the app itself. Must exist. |
-| `network_mode` | `open` \| `restrict` \| `ask` \| `watch` \| `host` | `open` | What the app can reach. See [Network modes](#network-modes). |
+| `network_mode` | `open` \| `restrict` \| `ask` \| `watch` \| `host` | **required** | What the app can reach. See [Network modes](#network-modes). |
 
 ```toml
 [app]
 version      = "1.4.0"
 display_name = "Mealie"
 description  = "Manage, save, share recipes and make shopping lists"
+network_mode = "open"
 ```
 
 ## `[run.<unit>]`
@@ -577,6 +578,7 @@ Whatever prose you like, including why the manifest looks the way it does.
 ```toml klso_path="manifest.toml"
 [app]
 version = "1.0.0"
+network_mode = "open"
 ```
 
 ```sh klso_path="start.sh:+x"

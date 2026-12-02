@@ -167,6 +167,7 @@ def test_an_explicit_link_address_wins(tmp_path, adapters):
 MANIFEST = """\
 [app]
 version = "1"
+network_mode = "open"
 
 [run.main]
 image = "alpine"
@@ -224,7 +225,7 @@ def test_an_app_without_routes_needs_no_route_address(kelso_env):
   bundle = kelso_env.local_repo / "quiet.klso"
   bundle.mkdir()
   (bundle / "manifest.toml").write_text(
-    '[app]\nversion = "1"\n\n[run.main]\nimage = "alpine"\n'
+    '[app]\nversion = "1"\nnetwork_mode = "open"\n\n[run.main]\nimage = "alpine"\n'
   )
   started = kelso_env.run("start", "quiet")
   assert started.returncode == 0, started.stderr

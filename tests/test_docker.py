@@ -106,6 +106,7 @@ def test_real_docker_up_and_down(tmp_path):
     f"""\
 [app]
 version = "0.1.0"
+network_mode = "open"
 
 [run.main]
 image = "nginx:alpine"

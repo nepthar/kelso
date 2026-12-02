@@ -54,6 +54,7 @@ def _spec(body: str, app_id: str = "io.test.example"):
 ROUTES = """
 [app]
 version = "0.1.0"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "photos" }
@@ -96,6 +97,7 @@ def test_scheme_https_resolved():
     """
 [app]
 version = "0.1.0"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "photos" }
@@ -155,6 +157,7 @@ def test_routes_across_multiple_run_units():
 [app]
 version = "0.1.0"
 main = "web"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "photos" }
@@ -273,6 +276,7 @@ def test_routes_need_no_subdomain_in_the_manifest():
       """
 [app]
 version = "0.1.0"
+network_mode = "open"
 
 [run.main]
 image = "alpine:latest"
@@ -290,6 +294,7 @@ def test_duplicate_route_name_across_units_is_rejected():
       """
 [app]
 version = "0.1.0"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "photos" }
@@ -316,6 +321,7 @@ def test_duplicate_route_name_never_reaches_a_spec():
 [app]
 version = "0.1.0"
 main = "web"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "photos" }
@@ -360,6 +366,7 @@ def test_route_and_port_may_not_share_a_name():
       """
 [app]
 version = "0.1.0"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "photos" }
@@ -381,6 +388,7 @@ def test_route_refuses_a_proto():
       """
 [app]
 version = "0.1.0"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "photos" }
@@ -399,6 +407,7 @@ def test_invalid_port_spec_rejected():
       """
 [app]
 version = "0.1.0"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "photos" }
@@ -417,6 +426,7 @@ def test_unknown_scheme_value_rejected():
       """
 [app]
 version = "0.1.0"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "photos" }
@@ -436,6 +446,7 @@ def test_removed_top_level_routes_section_rejected():
       """
 [app]
 version = "0.1.0"
+network_mode = "open"
 
 [routes]
 site = { audience = "web" }
@@ -450,6 +461,7 @@ def test_env_may_reference_any_declared_route():
     """
 [app]
 version = "0.1.0"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "photos" }
@@ -471,6 +483,7 @@ def test_env_may_reference_a_route_on_another_run_unit():
     """
 [app]
 version = "0.1.0"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "photos" }
@@ -494,6 +507,7 @@ def test_env_reference_to_an_undeclared_route_is_rejected():
       """
 [app]
 version = "0.1.0"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "photos" }
@@ -511,6 +525,7 @@ def test_env_reference_to_an_unknown_dotted_key_is_rejected():
       """
 [app]
 version = "0.1.0"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "photos" }
@@ -527,6 +542,7 @@ def test_env_may_reference_klso_keys():
     """
 [app]
 version = "0.1.0"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "photos" }
@@ -546,6 +562,7 @@ def test_env_reference_to_an_unknown_klso_key_is_rejected():
       """
 [app]
 version = "0.1.0"
+network_mode = "open"
 
 [adv_config]
 subdomain = { default = "photos" }
@@ -1364,6 +1381,7 @@ def _web_spec(app_id: str, subdomain: str):
     f"""
 [app]
 version = "0.1.0"
+network_mode = "open"
 
 [adv_config]
 subdomain = {{ default = "{subdomain}" }}

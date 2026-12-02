@@ -5,6 +5,7 @@ APP = "upd-app"
 MANIFEST = """\
 [app]
 version = "{version}"
+network_mode = "open"
 
 [run.main]
 image = "alpine:{tag}"

@@ -26,6 +26,7 @@ def _volumes_manifest(volumes: str) -> str:
   return f"""\
 [app]
 version = "1"
+network_mode = "open"
 
 [volumes]
 {volumes}
@@ -136,7 +137,9 @@ def test_load_by_path_refuses_to_take_over_another_bundles_id(kelso_env):
   other = kelso_env.root / "checkout" / f"{app_id}.klso"
   other.parent.mkdir()
   _write_bundle(
-    kelso_env, "scratch", '[app]\nversion = "1"\n\n[run.main]\nimage = "alpine"\n'
+    kelso_env,
+    "scratch",
+    '[app]\nversion = "1"\nnetwork_mode = "open"\n\n[run.main]\nimage = "alpine"\n',
   )
   (kelso_env.local_repo / "scratch.klso").rename(other)
 

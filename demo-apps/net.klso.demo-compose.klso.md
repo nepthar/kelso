@@ -28,6 +28,7 @@ kelso writes it into compose with its own timing.
 version      = "0.1.0"
 display_name = "Compose Passthrough Demo"
 description  = "Uses [run.<unit>.compose] to set compose options kelso doesn't model"
+network_mode = "open"
 
 [run.main]
 image       = "redis:7-alpine"
