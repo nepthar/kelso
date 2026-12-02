@@ -1901,6 +1901,38 @@ def test_init_ends_by_asking_for_a_restart(kelso_env, tmp_path, monkeypatch):
   assert "`sudo reboot`" in last
 
 
+def test_the_kelsod_table_says_how_this_machines_kelsod_runs(kelso_env):
+  written = kelso_env.config.read_text()
+  usual = load_config_file(kelso_env.config).kelsod
+  assert (usual.port, usual.startup_jobs, usual.startup_run_level) == (
+    None,
+    "on_startup",
+    9,
+  )
+
+  kelso_env.config.write_text(
+    written + '\n[kelsod]\nport = 9800\nstartup_jobs = "skip"\nstartup_run_level = 0\n'
+  )
+  dev = load_config_file(kelso_env.config).kelsod
+  assert (dev.port, dev.host, dev.startup_jobs, dev.startup_run_level) == (
+    9800,
+    "127.0.0.1",
+    "skip",
+    0,
+  )
+
+  kelso_env.config.write_text(written + '\n[kelsod]\nstartup_jobs = "never"\n')
+  with pytest.raises(ValueError, match="kelsod.startup_jobs"):
+    load_config_file(kelso_env.config)
+
+
+def test_kelsod_takes_how_it_runs_from_config_not_flags(monkeypatch, capsys):
+  monkeypatch.setattr("sys.argv", ["kelsod", "--port", "9800"])
+  with pytest.raises(SystemExit):
+    kelso.daemon.server.main()
+  assert "unrecognized arguments: --port" in capsys.readouterr().err
+
+
 def test_kelsod_refuses_to_start_without_docker(kelso_env, monkeypatch, capsys):
   monkeypatch.setattr(
     kelso.daemon.server,

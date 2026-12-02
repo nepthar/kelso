@@ -51,6 +51,20 @@ Without systemd, `kelso init` skips the service: run `kelsod` in a terminal
 when you want apps resumed, cron run, or the web UI. `kelso system service`
 installs the service for a root that already exists.
 
+How a machine's kelsod runs is the `[kelsod]` table in `config.toml`; a
+change takes a restart of kelsod:
+
+```toml
+[kelsod]
+port              = 9800          # also serve the admin API over TCP
+host              = "127.0.0.1"   # where; off loopback it has no authentication
+startup_jobs      = "skip"        # leave kelso's scheduled jobs to their schedules
+startup_run_level = 4             # bring back start groups 1 to 4 only; 0 for none
+```
+
+Left out, kelsod listens on its admin socket alone, runs each scheduled job as
+it starts, and brings back every app that was running.
+
 ## Try it
 `kelso init` sets up one repo, `staples`: the apps kelso maintains. Kelso's demo
 apps are small ones that each show off a feature; add them, then start one and

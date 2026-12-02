@@ -77,7 +77,8 @@ def api(path, method="GET", payload=None, timeout=10):
     if not API and e.errno == errno.EOPNOTSUPP:
       hint = (
         " This host's bind mounts cannot carry a unix socket (Docker Desktop "
-        "does not support it). Run `kelsod --port N` and set "
+        "does not support it). Set `port = N` under [kelsod] in config.toml, "
+        "restart kelsod, and run "
         "`kelso config kelso-ui api_address=host.docker.internal:N`."
       )
     raise ApiError(f"Cannot reach kelsod at {where()}: {e}.{hint}") from e

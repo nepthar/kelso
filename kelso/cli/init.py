@@ -88,6 +88,20 @@ schedule = "0 3 * * *"
 # require_mount = false
 # keep          = { daily = 3, weekly = 2, monthly = 1, manual = 5 }
 
+# How this machine's kelsod runs; a change takes a restart of it. `port` also
+# serves the admin API over TCP, for a container the admin socket cannot reach
+# into (Docker Desktop) or an ssh tunnel: it has no authentication, so `host`
+# stays on loopback unless the network is trusted. `startup_jobs = "skip"`
+# leaves kelso's scheduled jobs to their schedules instead of running each as
+# kelsod starts. `startup_run_level` is the highest start group whose apps
+# kelsod brings back when it starts; 0 brings back none.
+#
+# [kelsod]
+# port              = 9800
+# host              = "127.0.0.1"
+# startup_jobs      = "on_startup"
+# startup_run_level = 9
+
 # Optional: reverse-proxy (or other) providers that publish app routes.
 # Each block is tagged by you ("web", "lan", "homelab", …); `kind` selects
 # the implementation. Kind-specific settings go under `args`. Store the

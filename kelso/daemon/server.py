@@ -103,15 +103,10 @@ def _bind_tcp(host: str, port: int) -> socket.socket:
   return sock
 
 
-def serve(
-  config: Config,
-  *,
-  socket_path: Path | None = None,
-  host: str = "127.0.0.1",
-  port: int | None = None,
-  startup_jobs: bool = True,
-) -> None:
+def serve(config: Config, *, socket_path: Path | None = None) -> None:
   socket_path = socket_path or config.admin_socket_path
+  # Read once: a change to [kelsod] takes a restart.
+  kelsod = config.kelsod
 
   def ctx_factory() -> KelsoCtx:
     loaded = load_config()
@@ -123,14 +118,16 @@ def serve(
   # at boot, so bringing back whatever else was running is kelsod's job too.
   updown.logger.setLevel(logging.INFO)
   ctx = ctx_factory()
-  jobs = JobRunner(ctx_factory, startup_jobs=startup_jobs)
+  jobs = JobRunner(ctx_factory, startup_jobs=kelsod.startup_jobs == "on_startup")
   jobs.start()
 
   def start_apps() -> None:
     logger.warning("kelsod starting apps in %ds", BOOT_DELAY)
     time.sleep(BOOT_DELAY)
     updown.start_kelsod_group(ctx)
-    jobs.submit("up", {"resume": "yes"}, ctx, started_by=BY_KELSOD)
+    if kelsod.startup_run_level:
+      args = {"group": str(kelsod.startup_run_level), "resume": "yes"}
+      jobs.submit("up", args, ctx, started_by=BY_KELSOD)
 
   threading.Thread(target=start_apps, name="kelsod-boot", daemon=True).start()
 
@@ -148,9 +145,9 @@ def serve(
 
   sockets = [_bind_unix(socket_path)]
   logger.warning("kelsod %s listening on %s", VERSION, socket_path)
-  if port is not None:
-    sockets.append(_bind_tcp(host, port))
-    logger.warning("kelsod also listening on http://%s:%d", host, port)
+  if kelsod.port is not None:
+    sockets.append(_bind_tcp(kelsod.host, kelsod.port))
+    logger.warning("kelsod also listening on http://%s:%d", kelsod.host, kelsod.port)
 
   server = uvicorn.Server(
     uvicorn.Config(
@@ -174,31 +171,10 @@ def build_parser() -> argparse.ArgumentParser:
   parser.add_argument(
     "--socket",
     metavar="PATH",
-    help="Admin socket path (default: <kelso_root>/var/conn/admin.sock)",
-  )
-  parser.add_argument(
-    "--port",
-    type=int,
-    metavar="N",
-    help="Also listen on TCP port N, for an ssh tunnel or a container",
-  )
-  parser.add_argument(
-    "--host",
-    default="127.0.0.1",
-    metavar="ADDR",
     help=(
-      "Address for --port (default: 127.0.0.1). Docker Desktop reaches the "
-      "host's loopback through host.docker.internal. Anything else is the "
-      "network, and the admin API has no authentication: only on a trusted "
-      "one, and shells stay refused there"
-    ),
-  )
-  parser.add_argument(
-    "--no-startup-jobs",
-    action="store_true",
-    help=(
-      "For testing: count kelso's scheduled jobs as just run, so none runs "
-      "until its schedule next comes round"
+      "Admin socket path (default: <kelso_root>/var/conn/admin.sock), to run a "
+      "second kelsod on one root. What a machine's kelsod always does is "
+      "[kelsod] in config.toml"
     ),
   )
   return parser
@@ -222,13 +198,7 @@ def main() -> None:
         "kelsod cannot run without these:\n"
         + "\n".join(f"  {f.subject}: {f.message}" for f in missing)
       )
-    serve(
-      config,
-      socket_path=Path(args.socket).expanduser() if args.socket else None,
-      host=args.host,
-      port=args.port,
-      startup_jobs=not args.no_startup_jobs,
-    )
+    serve(config, socket_path=Path(args.socket).expanduser() if args.socket else None)
   except KeyboardInterrupt:
     pass
   except (ValueError, RuntimeError, OSError) as error:
