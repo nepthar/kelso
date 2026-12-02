@@ -100,7 +100,7 @@ schedule = "0 3 * * *"
 # port              = 9800
 # host              = "127.0.0.1"
 # startup_jobs      = "on_startup"
-# startup_run_level = 9
+# startup_run_level = 7
 
 # Optional: reverse-proxy (or other) providers that publish app routes.
 # Each block is tagged by you ("web", "lan", "homelab", …); `kind` selects
