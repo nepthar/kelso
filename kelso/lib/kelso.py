@@ -1,7 +1,6 @@
 import json
 import logging
 import os
-from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -35,8 +34,8 @@ LOCK_TIMEOUT = 5.0
 ACTIVITY_LOG_MAX_BYTES = 10 * 1024 * 1024
 ACTIVITY_LOG_HISTORY = 2000  # records
 # A backstop only: the metrics-rollup job keeps the log far below this.
-METRICS_LOG_MAX_BYTES = 100 * 1024 * 1024
-METRICS_LOG_HISTORY = 1_000_000  # records
+METRICS_LOG_MAX_BYTES = 25 * 1024 * 1024
+METRICS_LOG_HISTORY = 250_000  # records
 
 # Lives in the app's config store, so `--purge` clears it and nothing else does.
 
@@ -289,11 +288,3 @@ class KelsoCtx:
     return {
       key: entry for key, entry in latest.items() if entry.unix_seconds >= abs_cutoff
     }
-
-  def history_gauges(self, prefix: str, since: int) -> dict[str, list[LogTab.Entry]]:
-    prefix = "gauge/" + prefix
-    by_key: dict[str, list[LogTab.Entry]] = defaultdict(list)
-    for key, entry in self.metrics():
-      if key.startswith(prefix) and entry.unix_seconds >= since:
-        by_key[key].append(entry)
-    return dict(by_key)

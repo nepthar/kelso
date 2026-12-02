@@ -264,7 +264,7 @@ pre.bundle-error { margin: 2px 0 0; padding: 4px 8px; white-space: pre-wrap; ove
 /* --- Host overview and disk usage ------------------------------------------ */
 /* Tracks stacked on one time axis: what a track is on the left, its plot on
    the right. Every plot is the same width, so a moment lines up down the page. */
-.tracks { position: relative; padding: 7px 12px; --at: 0; }
+.tracks { position: relative; padding: 7px 12px; --at: 0; --gutter: 34px; }
 .track { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 0 14px; padding: 5px 0; }
 .track.axis { padding: 0; }
 .track-head { display: flex; flex-wrap: wrap; align-items: baseline; align-content: flex-start; gap: 0 8px; min-width: 0; }
@@ -275,17 +275,17 @@ pre.bundle-error { margin: 2px 0 0; padding: 4px 8px; white-space: pre-wrap; ove
 .gauge-holds { flex: 1 0 100%; margin: 0; }
 .track-plot { position: relative; }
 /* The scale has a gutter of its own, so it never sits on the newest reading. */
-.track-plot svg { position: absolute; top: 0; left: 0; width: calc(100% - 34px); height: 100%; }
+.track-plot svg { position: absolute; top: 0; left: 0; width: calc(100% - var(--gutter)); height: 100%; }
 .graph-plot { height: 62px; }
 .lane { height: 18px; }
-.cursor { position: absolute; top: 0; bottom: 0; left: calc(var(--at) * (100% - 34px)); width: 1px; display: none; pointer-events: none; }
+.cursor { position: absolute; top: 0; bottom: 0; left: calc(var(--at) * (100% - var(--gutter))); width: 1px; display: none; pointer-events: none; }
 .tracks.pointing .cursor { display: block; }
 .graph-none { position: absolute; inset: 0; display: grid; place-items: center; }
 .graph-scale { position: absolute; right: 0; line-height: 12px; }
 .graph-scale.top { top: 1px; }
 .graph-scale.mid { top: calc(50% - 6px); }
 .graph-foot { box-sizing: border-box; height: 18px; line-height: 16px; padding-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.graph-axis { display: flex; justify-content: space-between; margin-right: 34px; }
+.graph-axis { display: flex; justify-content: space-between; margin-right: var(--gutter); }
 .graph-share, .tracks.sharing .graph-total { display: none; }
 .graph-share.shown { display: inline; }
 .lane-tip { position: absolute; z-index: 5; max-width: min(34rem, calc(100% - 8px)); padding: 4px 9px; white-space: nowrap; overflow: hidden; pointer-events: none; }

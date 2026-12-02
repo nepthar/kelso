@@ -28,7 +28,7 @@
   <td class="num mono">{{ u.memory|size }}</td>
   <td class="grow">{% if u.disk is not none %}{{ meter(u.disk_share) }}{% endif %}</td>
   <td class="num mono">{{ u.disk|size }}</td>
-  <td class="num mono">{{ u.processes if u.processes is not none }}</td>
+  <td class="num mono">{{ u.threads if u.threads is not none }}</td>
 </tr>
 {%- endmacro %}
 
@@ -44,7 +44,7 @@
 {#- Every track shares one time axis, so a moment is the same place in each
   (js/timeline.js draws the line through them). -#}
 {% call card('Usage', note='Point at a moment to see what kelso did then' if lane else '', cls='timeline') %}
-<div class="tracks" data-since="{{ since }}" data-until="{{ until }}">
+<div class="tracks" data-since="{{ since }}" data-until="{{ until }}" data-columns="{{ columns }}">
   {% if lane %}
   <div class="track">
     <div class="track-head"><h3>Activity</h3><span class="fact"><span class="mono">{{ lane.runs|length }}</span> run{{ 's' if lane.runs|length != 1 }}</span></div>
@@ -64,14 +64,14 @@
     </div>
     <div class="track-graph">
       <div class="track-plot graph-plot">
-        {%- if g.history.line %}<svg viewBox="{{ graph_box }}" preserveAspectRatio="none" aria-hidden="true"><g class="total"><polygon points="{{ g.history.area }}"/>{% if g.history.band %}<polygon class="band" points="{{ g.history.band }}"/>{% endif %}<polyline points="{{ g.history.line }}"/></g>
+        {%- if g.history %}<svg viewBox="{{ graph_box }}" preserveAspectRatio="none" aria-hidden="true"><g class="total"><polygon points="{{ g.history.area }}"/>{% if g.history.band %}<polygon class="band" points="{{ g.history.band }}"/>{% endif %}<polyline points="{{ g.history.line }}"/></g>
           {%- for id, name, share in g.shares %}<g class="share" data-share="{{ id }}"><polygon points="{{ share.area }}"/><polyline points="{{ share.line }}"/></g>{% endfor -%}
         </svg>
         {%- else %}<span class="graph-none">no samples yet</span>{% endif -%}
         <span class="graph-scale top">100%</span><span class="graph-scale mid">50%</span><span class="cursor"></span>
       </div>
       <div class="graph-foot">
-        {%- if g.history.peak is not none %}<span class="graph-total">low <span class="mono">{{ g.history.low }}%</span> mean <span class="mono">{{ g.history.mean }}%</span> peak <span class="mono">{{ g.history.peak }}%</span></span>{% endif -%}
+        {%- if g.history %}<span class="graph-total">low <span class="mono">{{ g.history.low }}</span> mean <span class="mono">{{ g.history.mean }}</span> peak <span class="mono">{{ g.history.peak }}</span></span>{% endif -%}
         {%- for id, name, share in g.shares %}<span class="graph-share" data-share="{{ id }}">{{ name }} <span class="mono">{{ share.last }}</span> peak <span class="mono">{{ share.peak }}</span></span>{% endfor -%}
       </div>
     </div>
@@ -84,7 +84,7 @@
 
 {% call card('Apps', note='Point at a row to see its share in the graphs', id='usage') %}
 <div class="scroll"><table class="usage-rows"><thead><tr>
-  <th>App</th><th colspan="2">CPU</th><th colspan="2">Memory</th><th colspan="2">Disk</th><th class="num">Processes</th>
+  <th>App</th><th colspan="2">CPU</th><th colspan="2">Memory</th><th colspan="2">Disk</th><th class="num">Threads</th>
 </tr></thead><tbody>
 {% for u in usage %}
 {{ usage_row(u) }}
@@ -92,7 +92,7 @@
 </tbody>
 {% if idle %}
 <tbody><tr class="usage-fold">
-  <td class="name"><button type="button" class="link" data-fold aria-expanded="false" aria-controls="usage-idle">{{ idle|length }} apps not running</button></td>
+  <td class="name"><button type="button" class="link" data-fold aria-expanded="false" aria-controls="usage-idle">{{ idle|length }} idle apps</button></td>
   <td colspan="4"></td>
   <td class="grow">{% if idle_disk_share is not none %}{{ meter(idle_disk_share) }}{% endif %}</td>
   <td class="num mono">{{ idle_disk|size }}</td>
@@ -111,7 +111,7 @@
   <td></td><td class="num mono">{{ total.cpu ~ '%' if total.cpu is not none }}</td>
   <td></td><td class="num mono">{{ total.memory|size }}</td>
   <td></td><td class="num mono">{{ total.disk|size }}</td>
-  <td class="num mono">{{ total.processes if total.processes is not none }}</td>
+  <td></td>
 </tr></tfoot></table></div>
 {% endcall %}
 {% endblock %}

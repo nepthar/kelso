@@ -1,6 +1,7 @@
-"""Keeps the metrics log small. Readings are kept as recorded for a week, as
-hourly rollups for a month and as daily rollups for a year, each tier in a
-logtab of its own beside the metrics log. A rollup record is a gauge's key
+"""Keeps the metrics log small, and buckets gauges for whoever graphs them.
+Readings are kept as recorded for a week, as hourly rollups for a day longer
+and as daily rollups for a year, each tier in a logtab of its own beside the metrics
+log. A rollup record is a gauge's key
 with `<bucket start> <min> <max> <avg>` as its value: a logtab stamps a record
 with the time it was written, which is not the time it is about."""
 
@@ -27,7 +28,9 @@ class Tier:
     return ctx.config.var_root / f"metrics-{self.name}.logtab"
 
 
-HOURLY = Tier("hourly", 60 * 60, 31 * DAY)
+# The readings themselves, bucketed by how often they are taken; never stored.
+READINGS = Tier("readings", 5 * 60, RAW_KEEP_S)
+HOURLY = Tier("hourly", 60 * 60, 8 * DAY)
 DAILY = Tier("daily", DAY, 366 * DAY)
 TIERS = (HOURLY, DAILY)
 
@@ -53,11 +56,11 @@ class Rollup:
       return None
 
 
-def tier_for(span_s: int) -> Tier | None:
-  """The tier that reaches back `span_s`; None when the readings themselves do."""
-  if span_s <= RAW_KEEP_S:
-    return None
-  return HOURLY if span_s <= HOURLY.keep_s else DAILY
+def tier_for(span_s: int) -> Tier:
+  """The tier a span that long is drawn from: a week by the hour, more by the day."""
+  if span_s <= 2 * DAY:
+    return READINGS
+  return HOURLY if span_s <= 7 * DAY else DAILY
 
 
 def rollup_metrics(ctx: KelsoCtx, now: int | None = None) -> dict[str, int]:
@@ -87,7 +90,8 @@ def read_rollups(
 ) -> dict[str, list[Rollup]]:
   """A tier's rollups from `since`, ending with the buckets not rolled up yet."""
   stored = _stored(tier.path(ctx))
-  recent = _bucketed(ctx.metrics(), tier, _after(stored, tier), now + 1)
+  start = max(_after(stored, tier), since - since % tier.bucket_s)
+  recent = _bucketed(ctx.metrics(), tier, start, now + 1)
   prefix = "gauge/" + prefix
   by_key: dict[str, list[Rollup]] = defaultdict(list)
   for key, rollup in [*stored, *recent]:

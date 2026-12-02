@@ -857,9 +857,17 @@ LANE = {
 }
 
 # Past a week: one bucket a point, with its low and high.
+# Each gauge's newest reading, as /metrics sends beside its buckets.
+METRICS["step"] = 300
+METRICS["latest"] = {
+  name: points[-1] for name, points in METRICS["metrics"].items() if points
+}
+
 ROLLED = {
   "since": 1790181950,
   "until": 1790185550,
+  "step": 86400,
+  "latest": METRICS["latest"],
   "metrics": {
     "host_cpu_used_ratio": [
       {"t": 1790182164, "v": 0.2, "min": 0.1, "max": 0.9},
@@ -946,7 +954,6 @@ GET = {
   "/activity?verb=cron&limit=25": CRON_RUNS,
   "/activity/x.log": {"file": "x.log", "state": "ok", "text": "log text"},
   "/metrics?prefix=host_&hours=1": METRICS,
-  "/metrics?prefix=&hours=1": METRICS,
   "/metrics?prefix=&hours=24": METRICS,
   "/metrics?prefix=&hours=168": METRICS,
   "/metrics?prefix=&hours=720": ROLLED,

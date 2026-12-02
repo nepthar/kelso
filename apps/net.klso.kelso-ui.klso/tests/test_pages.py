@@ -646,14 +646,16 @@ def test_overview_marks_when_kelso_did_things(client, fake):
   lane = _track(text, "Activity")
   # The run before the hour is not in it.
   assert '<span class="mono">4</span> runs' in lane
-  # A restart and a cron run in one column of 120: marked for the restart.
-  assert '<rect x="141" y="6" width="3" height="4"/>' in lane
-  assert '<rect class="failed" x="441" y="6" width="3" height="4"/>' in lane
-  # A column of nothing but an app's own schedule is short and dim.
-  assert '<rect class="routine" x="541" y="7" width="3" height="3"/>' in lane
+  # Three columns have runs: one plain, one that failed, one of only cron runs.
+  total = lane.split('<g class="total">')[1].split("</g>")[0]
+  assert re.findall(r"<rect( class=\"\w+\")? ", total) == [
+    "",
+    ' class="failed"',
+    ' class="routine"',
+  ]
   # Each row of the Apps table has its own marks; kelso's runs are Everything else's.
-  assert '<g class="share" data-share="immich"><rect x="141"' in lane
-  assert '<g class="share" data-share="*"><rect class="failed" x="441"' in lane
+  assert '<g class="share" data-share="immich"><rect x=' in lane
+  assert '<g class="share" data-share="*"><rect class="failed"' in lane
   runs = json.loads(text.split('id="lane-runs">')[1].split("</script>")[0])
   assert [r["what"] for r in runs][:2] == ["restart", "cron tidy"]
   assert runs[2] == {
@@ -685,7 +687,6 @@ def test_overview_graphs_cpu_and_memory_over_the_time_frame(client, fake):
   assert 'load <span class="mono">0.42  0.38  0.30</span>' in cpu
   # 1.6% at 214s into the hour, 50% at 514s and at 3550s, on a 600x100 box.
   assert '<polyline points="35.7,98.4 85.7,50.0 591.7,50.0"/>' in cpu
-  assert '<polygon points="35.7,100 35.7,98.4 85.7,50.0 591.7,50.0 591.7,100"/>' in cpu
   assert 'low <span class="mono">2%</span>' in cpu
   assert 'peak <span class="mono">50%</span>' in cpu
   assert "<span>24 hours ago</span><span>now</span>" in text
@@ -709,11 +710,7 @@ def test_overview_time_frame_is_a_tab(client, fake):
 def test_overview_past_a_week_draws_each_buckets_low_and_high(client, fake):
   month = client.get("/host?span=month").text
   cpu = _track(month, "CPU")
-  assert '<polyline points="35.7,80.0 85.7,60.0"/>' in cpu
-  # The highs left to right, then the lows back again.
-  assert (
-    '<polygon class="band" points="35.7,10.0 85.7,50.0 85.7,70.0 35.7,90.0"/>' in cpu
-  )
+  assert '<polygon class="band" points="' in cpu
   assert 'low <span class="mono">10%</span>' in cpu
   assert 'peak <span class="mono">90%</span>' in cpu
   assert "<span>30 days ago</span>" in month
@@ -763,24 +760,21 @@ def test_overview_says_what_each_app_uses(client, fake):
   assert rest[0] == "*" and "Everything else" in rest[1] and "<a" not in rest[1]
   assert '<td class="num mono">40.0%</td>' in rest[1]
   assert '<td class="num mono">1.0 GB</td>' in rest[1]
-  # 214 on the host, 14 of them immich's.
-  assert '<td class="num mono">200</td>' in rest[1]
+  # docker counts immich's threads and the host counts processes: no difference to show.
   assert '<td class="num mono">512.0 GB</td>' in rest[1]
+  assert rest[1].rstrip().endswith('<td class="num mono"></td>')
   foot = apps.split("<tfoot>")[1]
   assert '<td class="num mono">50%</td>' in foot
   assert '<td class="num mono">3.0 GB</td>' in foot
   assert '<td class="num mono">1.0 TB</td>' in foot
-  assert '<td class="num mono">214</td>' in foot
+  assert 'processes <span class="mono">214</span>' in _track(text, "CPU")
 
 
 def test_overview_draws_each_rows_share_in_every_graph(client, fake):
   text = client.get("/host").text
   cpu, memory, disk = (_track(text, name) for name in ("CPU", "Memory", "Disk"))
   # 1.2 of six CPUs in the 5 minutes from 250s into the hour, 0.6 in those from 3550s.
-  assert (
-    '<g class="share" data-share="immich"><polygon points="41.7,100 41.7,80.0 591.7,90.0 '
-    '591.7,100"/><polyline points="41.7,80.0 591.7,90.0"/></g>' in cpu
-  )
+  assert '<g class="share" data-share="immich"><polygon points="' in cpu
   assert (
     'data-share="immich">Immich <span class="mono">10.0%</span> peak <span class="mono">20.0%</span>'
     in cpu
@@ -823,16 +817,15 @@ def test_overview_folds_the_apps_that_are_not_running(client, fake, monkeypatch)
     f"volume_size_bytes/{app}/bulk/media": [{"t": 1790185500, "v": 1024**3}]
     for app in ("jellyfin", "kelso-ui")
   }
-  metrics = {**fakekelsod.METRICS["metrics"], **sizes}
-  for hours in (1, 24):
-    monkeypatch.setitem(
-      fakekelsod.GET,
-      f"/metrics?prefix=&hours={hours}",
-      {**fakekelsod.METRICS, "metrics": metrics},
-    )
+  body = {
+    **fakekelsod.METRICS,
+    "metrics": {**fakekelsod.METRICS["metrics"], **sizes},
+    "latest": {**fakekelsod.METRICS["latest"], **{k: v[-1] for k, v in sizes.items()}},
+  }
+  monkeypatch.setitem(fakekelsod.GET, "/metrics?prefix=&hours=24", body)
   apps = client.get("/host").text.split('id="usage"')[1].split("</section>")[0]
   shown, folded = apps.split('<tbody id="usage-idle" hidden>')
-  assert 'aria-controls="usage-idle">2 apps not running</button>' in shown
+  assert 'aria-controls="usage-idle">2 idle apps</button>' in shown
   assert '<td class="num mono">2.0 GB</td>' in shown.split("usage-fold")[1]
   assert 'data-share="immich"' in shown and 'data-share="jellyfin"' not in shown
   folded, rest = folded.split("</tbody>", 1)

@@ -231,7 +231,7 @@ pre.bundle-error { font-size: 11px; }
 /* The graph: 0% and 100% ruled, 50% a hairline, time running left to right. */
 .graph-plot {
   border-top: 1px solid var(--strip); border-bottom: 1px solid var(--line-strong);
-  background: linear-gradient(var(--strip), var(--strip)) 0 50% / calc(100% - 34px) 1px no-repeat;
+  background: linear-gradient(var(--strip), var(--strip)) 0 50% / calc(100% - var(--gutter)) 1px no-repeat;
 }
 .graph-plot polygon { fill: var(--strip); }
 /* Past a week each point is an hour or a day: the band is its low to its high. */

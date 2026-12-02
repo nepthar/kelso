@@ -1174,6 +1174,8 @@ def test_metrics_returns_recent_gauge_history(kelso_env, client):
   assert "t" in series[0]
   assert "host_mem_used_ratio" not in body["metrics"]
   assert "cpu_used_ratio/demo.app" not in body["metrics"]
+  assert body["step"] == 300
+  assert body["latest"]["host_cpu_used_ratio"]["v"] == 0.4
 
 
 def test_metrics_drops_points_older_than_hours(kelso_env, client):

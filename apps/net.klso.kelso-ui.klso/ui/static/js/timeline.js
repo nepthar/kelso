@@ -1,23 +1,30 @@
 // The Overview's tracks share one time axis. Pointing at a moment in any of
-// them draws a line through all of them and, while the activity lane is
-// there, lists the runs that ended in that column of it.
+// them draws a line through all of them and says when it was; while the
+// activity lane is there, it also lists the runs that ended in that column.
 (function () {
   var tracks = document.querySelector(".tracks");
   if (!tracks) return;
   var tip = tracks.querySelector(".lane-tip");
   var lane = tracks.querySelector(".lane");
+  // What the tip hangs from: the lane, or the first graph when there is none.
+  var anchor = lane || tracks.querySelector(".track-plot");
   var data = document.getElementById("lane-runs");
   var runs = data ? JSON.parse(data.textContent) : [];
   var since = Number(tracks.dataset.since);
   var until = Number(tracks.dataset.until);
-  var COLUMNS = 120;
+  var COLUMNS = Number(tracks.dataset.columns);
   var MOST = 8;
   // The scale's gutter, at each plot's right edge (kelso.css).
-  var GUTTER = 34;
+  var GUTTER = parseFloat(getComputedStyle(tracks).getPropertyValue("--gutter"));
 
+  // As fine as the time frame's points are: a day at a time past a week.
   function clock(t) {
-    var options = { hour: "2-digit", minute: "2-digit" };
-    if (until - since > 6 * 3600) { options.weekday = "short"; }
+    var span = until - since;
+    var options = span > 8 * 86400
+      ? { month: "short", day: "numeric" }
+      : { hour: "2-digit", minute: "2-digit" };
+    if (span > 60 * 86400) options.year = "numeric";
+    else if (span > 6 * 3600) options.weekday = "short";
     return new Date(t * 1000).toLocaleString([], options);
   }
 
@@ -40,7 +47,6 @@
     var at = Math.min(Math.max((event.clientX - box.left) / across, 0), 1);
     tracks.style.setProperty("--at", at);
     tracks.classList.add("pointing");
-    if (!lane) return;
 
     var column = Math.min(Math.floor(at * COLUMNS), COLUMNS - 1);
     var only = tracks.dataset.share;
@@ -58,12 +64,12 @@
     tip.hidden = false;
 
     var frame = tracks.getBoundingClientRect();
-    var laneBox = lane.getBoundingClientRect();
+    var box = anchor.getBoundingClientRect();
     // Beside the line, on whichever side has the room, so it covers neither
     // the moment pointed at nor what comes just after it.
-    var x = laneBox.left - frame.left + at * (laneBox.width - GUTTER);
+    var x = box.left - frame.left + at * (box.width - GUTTER);
     var left = at > 0.5 ? x - tip.offsetWidth - 8 : x + 8;
-    tip.style.top = laneBox.bottom - frame.top + 4 + "px";
+    tip.style.top = (lane ? box.bottom : box.top) - frame.top + 4 + "px";
     tip.style.left = Math.max(left, 4) + "px";
   }
 

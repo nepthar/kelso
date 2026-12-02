@@ -45,26 +45,24 @@ def overview(page: PageDep, span: str = "day"):
   host = api("/host")
   apps = [a for a in api("/apps").get("apps", []) if a.get("state") == "loaded"]
   body = api(f"/metrics?prefix=&hours={hours}")
-  metrics = body.get("metrics") or {}
-  since, until = body["since"], body["until"]
-  cpus, memory_bytes = host["cpus"], host["memory_bytes"]
-  # How far apart kelsod's points are: readings for a week, then hours, then days.
-  step = 300 if hours <= 168 else 3600 if hours <= 744 else 86400
+  metrics, latest = body["metrics"], body["latest"]
+  since, until, step = body["since"], body["until"], body["step"]
+  # Volumes are sized hourly, so nothing about a disk is finer than that.
   disk_step = max(step, 3600)
-  # What a thing uses now is its newest reading, which a span of hourly or
-  # daily averages does not hold.
-  newest = body if hours <= 168 else api("/metrics?prefix=&hours=1")
-  readings = newest.get("metrics") or {}
+  cpus, memory_bytes = host["cpus"], host["memory_bytes"]
 
-  def history(gauge):
-    return _history(metrics.get(gauge) or [], since, until)
+  def buckets(gauge, every=step):
+    return _buckets(metrics.get(gauge) or [], every)
 
-  def buckets(gauge, every=step, source=metrics):
-    return _buckets(source.get(gauge) or [], every)
+  def now(gauge, every=300):
+    """A gauge's newest reading, or None when it is too old to call now."""
+    reading = latest.get(gauge)
+    fresh = reading and until - reading["t"] <= max(2 * every, 900)
+    return reading["v"] if fresh else None
 
-  cpu_now = _history(readings.get(CPU) or [], newest["since"], newest["until"])["last"]
+  cpu_now = _percent(now(CPU))
   memory_now = percent(host["memory_used_bytes"], memory_bytes)
-  swap = history("host_swap_used_ratio")
+  swap_now = _percent(now("host_swap_used_ratio"))
   load = host.get("load") or []
   disks = [
     {
@@ -83,111 +81,91 @@ def overview(page: PageDep, span: str = "day"):
     if d["total_bytes"]
   ]
   disk_bytes = sum(d["total"] for d in disks)
-  disk_gauges = {d["gauge"] for d in disks}
 
-  # Each graph: what it totals, as shares of the host by time bucket, how a
-  # share reads as a figure, and how far apart its points are.
-  graphs = [
-    (CPU, buckets(CPU), lambda v: f"{v * 100:.1f}%", step),
-    (MEMORY, buckets(MEMORY), _sized(memory_bytes), step),
-    *(
-      (d["gauge"], buckets(d["gauge"], disk_step), _sized(d["total"]), disk_step)
-      for d in disks
-    ),
-  ]
+  # Each graph: what it totals, as shares of the host by time bucket, and how
+  # a share reads as a figure.
+  graphs = {
+    CPU: (buckets(CPU), lambda v: f"{v * 100:.1f}%"),
+    MEMORY: (buckets(MEMORY), _sized(memory_bytes)),
+    **{d["gauge"]: (buckets(d["gauge"], disk_step), _sized(d["total"])) for d in disks},
+  }
 
-  def app_shares(app_id, source=metrics, every=step, disk_every=disk_step):
-    """One app's share of each graph's total, by time bucket."""
-    shares = {
-      # docker counts one busy CPU as 1.0; the host's graph counts all of them.
-      CPU: _scaled(buckets(f"cpu_used_ratio/{app_id}", every, source), cpus),
-      MEMORY: _scaled(buckets(f"mem_used_bytes/{app_id}", every, source), memory_bytes),
-    }
-    for d in disks:
-      volumes = [
-        buckets(key, disk_every, source)
-        for key in source
-        if key.startswith(f"volume_size_bytes/{app_id}/") and _on(key, d["holds"])
-      ]
-      shares[d["gauge"]] = _scaled(_summed(volumes), d["total"])
-    return shares
+  def volumes(app_id, names, on):
+    """An app's volume gauges among `names` that sit on one of the disks `on`."""
+    mine = f"volume_size_bytes/{app_id}/"
+    return [k for k in names if k.startswith(mine) and any(_on(k, d) for d in on)]
 
-  def row(row_id, name, shares, href=""):
-    latest = app_shares(row_id, readings, 300, 3600)
-    now = {
-      key: _latest(latest[key], newest["until"], 3600 if key in disk_gauges else 300)
-      for key in latest
-    }
-    on_disk = [
-      now[d["gauge"]] * d["total"] for d in disks if now[d["gauge"]] is not None
-    ]
+  def row(app):
+    app_id = app["app_id"]
+    cpu, memory = now(f"cpu_used_ratio/{app_id}"), now(f"mem_used_bytes/{app_id}")
+    sizes = [now(k, 3600) for k in volumes(app_id, latest, disks)]
+    sizes = [v for v in sizes if v is not None]
+    threads = now(f"process_count/{app_id}")
     return {
-      "id": row_id,
-      "name": name,
-      "href": href,
-      "shares": shares,
-      "cpu": None if now[CPU] is None else round(now[CPU] * 100, 1),
-      "memory": None if now[MEMORY] is None else now[MEMORY] * memory_bytes,
-      "memory_share": None if now[MEMORY] is None else round(now[MEMORY] * 100, 1),
-      "disk": sum(on_disk) if on_disk else None,
-      "processes": _count(
-        _latest(buckets(f"process_count/{row_id}", 300, readings), newest["until"], 300)
-      ),
-      "disk_share": _share(sum(on_disk), disk_bytes)
-      if on_disk and disk_bytes
-      else None,
+      "id": app_id,
+      "name": app.get("display_name") or app_id,
+      "href": f"/apps/{quote(app_id)}",
+      # Its share of each graph's total, by time bucket.
+      "shares": {
+        # docker counts one busy CPU as 1.0; the host's graph counts all of them.
+        CPU: _scaled(buckets(f"cpu_used_ratio/{app_id}"), cpus),
+        MEMORY: _scaled(buckets(f"mem_used_bytes/{app_id}"), memory_bytes),
+        **{
+          d["gauge"]: _scaled(
+            _summed([buckets(k, disk_step) for k in volumes(app_id, metrics, [d])]),
+            d["total"],
+          )
+          for d in disks
+        },
+      },
+      "cpu": None if cpu is None else round(cpu / cpus * 100, 1),
+      "memory": memory,
+      "memory_share": _share(memory, memory_bytes),
+      "disk": sum(sizes) if sizes else None,
+      "disk_share": _share(sum(sizes), disk_bytes) if sizes else None,
+      "threads": None if threads is None else round(threads),
     }
 
-  rows = [
-    row(
-      a["app_id"],
-      a.get("display_name") or a["app_id"],
-      app_shares(a["app_id"]),
-      f"/apps/{quote(a['app_id'])}",
-    )
-    for a in apps
-  ]
   # An app with nothing recorded, now or in this time frame, has no row.
   usage = [
     u
-    for u in rows
+    for u in map(row, apps)
     if any(u["shares"].values())
-    or any(u[k] is not None for k in ("cpu", "memory", "disk", "processes"))
+    or any(u[k] is not None for k in ("cpu", "memory", "disk", "threads"))
   ]
   usage.sort(key=lambda u: (-(u["cpu"] or 0), -(u["memory"] or 0), -(u["disk"] or 0)))
-  # What the host uses that no app accounts for: the system, kelso itself, and
-  # anything kelso does not run.
-  rest = row(
-    REST,
-    "Everything else",
-    {
-      key: _minus(total, _summed([u["shares"].get(key) or {} for u in usage]))
-      for key, total, _, _ in graphs
-    },
-  )
-  # Its figures are the host's as it is now, less the apps'.
   total = {
     "cpu": cpu_now,
     "memory": host["memory_used_bytes"],
     "disk": sum(d["used"] for d in disks),
-    # None from a kelsod that does not count them yet.
-    "processes": host.get("processes"),
   }
-  for key, whole in (
-    ("cpu", 100),
-    ("memory", memory_bytes),
-    ("disk", disk_bytes),
-    ("processes", None),
-  ):
-    left = None
-    if total[key] is not None:
-      left = max(total[key] - sum(u[key] or 0 for u in usage), 0)
-    rest[key] = round(left, 1) if key == "cpu" and left is not None else left
-    if key in ("memory", "disk"):
-      rest[f"{key}_share"] = _share(left, whole) if left is not None and whole else None
+
+  def left(key):
+    if total[key] is None:
+      return None
+    return max(total[key] - sum(u[key] or 0 for u in usage), 0)
+
+  # What the host uses that no app accounts for: the system, kelso itself, and
+  # anything kelso does not run.
+  rest = {
+    "id": REST,
+    "name": "Everything else",
+    "href": "",
+    "shares": {
+      key: _minus(whole, _summed([u["shares"][key] for u in usage]))
+      for key, (whole, _) in graphs.items()
+    },
+    "cpu": None if cpu_now is None else round(left("cpu"), 1),
+    "memory": left("memory"),
+    "memory_share": _share(left("memory"), memory_bytes),
+    "disk": left("disk"),
+    "disk_share": _share(left("disk"), disk_bytes),
+    # docker counts an app's threads and the host counts processes: no sum.
+    "threads": None,
+  }
 
   def gauge(name, note, key, now, level, facts, holds=""):
-    _, _, figure, _ = next(g for g in graphs if g[0] == key)
+    _, figure = graphs[key]
     return {
       "name": name,
       "note": note,
@@ -195,14 +173,17 @@ def overview(page: PageDep, span: str = "day"):
       "level": level,
       "facts": facts,
       "holds": holds,
-      "history": history(key),
+      "history": _plot(
+        metrics.get(key) or [], since, until, lambda v: f"{_percent(v)}%"
+      ),
       "shares": [
         (u["id"], u["name"], plotted)
         for u in [*usage, rest]
-        if (plotted := _plot(u["shares"].get(key) or {}, since, until, figure))
+        if (plotted := _plot(_points(u["shares"][key]), since, until, figure))
       ],
     }
 
+  memory_level = _level(memory_now, MEMORY_LEVELS)
   gauges = [
     gauge(
       "CPU",
@@ -210,18 +191,21 @@ def overview(page: PageDep, span: str = "day"):
       CPU,
       cpu_now,
       "",
-      [("load", "  ".join(f"{n:.2f}" for n in load))] if load else [],
+      [
+        *([("load", "  ".join(f"{n:.2f}" for n in load))] if load else []),
+        ("processes", host["processes"]),
+      ],
     ),
     gauge(
       "Memory",
       fmt_size(memory_bytes),
       MEMORY,
       memory_now,
-      _level(memory_now, MEMORY_LEVELS),
+      memory_level,
       [
         ("used", fmt_size(host["memory_used_bytes"])),
         ("free", fmt_size(memory_bytes - host["memory_used_bytes"])),
-        *([("swap", f"{swap['last']}%")] if swap["last"] is not None else []),
+        *([("swap", f"{swap_now}%")] if swap_now is not None else []),
       ],
     ),
     *(
@@ -251,7 +235,7 @@ def overview(page: PageDep, span: str = "day"):
       ],
     }
 
-  # Apps with nothing running fold into one row, once there are a few of them.
+  # Apps using no CPU or memory fold into one row, once there are a few.
   idle = [u for u in usage if u["cpu"] is None and u["memory"] is None]
   if len(idle) < 2:
     idle = []
@@ -262,15 +246,18 @@ def overview(page: PageDep, span: str = "day"):
     lane=lane,
     since=since,
     until=until,
+    columns=LANE_COLUMNS,
     lane_box=f"0 0 {GRAPH_W} {LANE_H}",
     where=where(),
     uptime=_uptime(host.get("uptime_seconds")),
-    issues=_issues(host, apps, gauges, disks),
+    issues=_issues(host, apps, memory_now, memory_level, disks),
     gauges=gauges,
-    usage=[u for u in usage if u not in idle],
+    usage=[u for u in usage if u["cpu"] is not None or u["memory"] is not None]
+    if idle
+    else usage,
     idle=idle,
     idle_disk=idle_disk,
-    idle_disk_share=_share(idle_disk, disk_bytes) if disk_bytes else None,
+    idle_disk_share=_share(idle_disk, disk_bytes),
     rest=rest,
     total=total,
     spans=[(key, label) for key, (label, _, _) in SPANS.items()],
@@ -331,9 +318,13 @@ def _ticks(runs, since, until):
   return ticks
 
 
-def _buckets(points, step):
-  """A gauge's points by the time bucket each falls in; the last in a bucket wins."""
-  return {p["t"] - p["t"] % step: p["v"] for p in points}
+def _buckets(points, every):
+  """A gauge's points by the `every`-second bucket each falls in; the last in one wins."""
+  return {p["t"] - p["t"] % every: p["v"] for p in points}
+
+
+def _points(buckets):
+  return [{"t": t, "v": v} for t, v in sorted(buckets.items())]
 
 
 def _scaled(buckets, whole):
@@ -352,86 +343,58 @@ def _minus(total, part):
   return {t: max(v - part.get(t, 0), 0) for t, v in total.items()}
 
 
-def _latest(buckets, until, step):
-  """The newest bucket's value, or None when it is too old to call now."""
-  if not buckets:
-    return None
-  newest = max(buckets)
-  return buckets[newest] if until - newest <= max(2 * step, 900) else None
-
-
-def _count(value):
-  return None if value is None else round(value)
-
-
 def _sized(total):
   return lambda share: fmt_size(share * total)
 
 
-def _on(volume_gauge, holds):
-  """Whether a `volume_size_bytes/<app>/<kind>/<name>` gauge is on the disk that holds these."""
+def _on(volume_gauge, disk):
+  """Whether a `volume_size_bytes/<app>/<kind>/<name>` gauge is on this disk."""
   kind = volume_gauge.split("/")[2]
   # An `app` volume is the loaded bundle's own files, under var.
-  return ("var" if kind == "app" else kind) in holds
+  return ("var" if kind == "app" else kind) in disk["holds"]
 
 
-def _plot(buckets, since, until, figure):
-  """A share's line and area on the graph, with its newest and highest figures."""
-  if not buckets:
-    return None
-  wide = max(until - since, 1)
-  xy = [
-    (f"{max(t - since, 0) / wide * GRAPH_W:.1f}", f"{(1 - min(v, 1)) * GRAPH_H:.1f}")
-    for t, v in sorted(buckets.items())
-  ]
-  line = " ".join(f"{x},{y}" for x, y in xy)
-  return {
-    "line": line,
-    "area": f"{xy[0][0]},{GRAPH_H} {line} {xy[-1][0]},{GRAPH_H}",
-    "last": figure(buckets[max(buckets)]),
-    "peak": figure(max(buckets.values())),
-  }
+def _plot(points, since, until, figure):
+  """A series of shares of a whole on its graph, its figures worded by `figure`.
 
-
-def _history(points, since, until):
-  """One gauge over the span: its line, area and band for the graph, and its range in percent.
-
-  Past a week kelsod sends hourly or daily buckets, each with its `min` and
-  `max`: the band is the room between them, and the line their average.
+  A point's `min` and `max`, where it has them, are the range its bucket
+  covered: the band is the room between them, and the line their average.
   """
+  if not points:
+    return None
+  if len(points) == 1:
+    # One point is no line: carry it across to now.
+    points = [*points, {**points[0], "t": until}]
   wide = max(until - since, 1)
-
-  def clamp(v):
-    return min(max(v, 0), 1)
 
   def plot(field):
     return [
-      f"{(p['t'] - since) / wide * GRAPH_W:.1f},{(1 - clamp(p[field])) * GRAPH_H:.1f}"
+      f"{min(max(p['t'] - since, 0) / wide, 1) * GRAPH_W:.1f},"
+      f"{(1 - min(max(p.get(field, p['v']), 0), 1)) * GRAPH_H:.1f}"
       for p in points
     ]
 
   line = plot("v")
-  rolled = bool(points) and "max" in points[0]
-  lows = [p["min"] if rolled else p["v"] for p in points]
-  highs = [p["max"] if rolled else p["v"] for p in points]
-  edges = [line[0].split(",")[0], line[-1].split(",")[0]] if line else []
+  lows = [p.get("min", p["v"]) for p in points]
+  highs = [p.get("max", p["v"]) for p in points]
+  left, right = line[0].split(",")[0], line[-1].split(",")[0]
   return {
     "line": " ".join(line),
-    "area": f"{edges[0]},{GRAPH_H} {' '.join(line)} {edges[1]},{GRAPH_H}"
-    if line
-    else "",
-    "band": " ".join([*plot("max"), *reversed(plot("min"))]) if rolled else "",
-    "last": round(clamp(points[-1]["v"]) * 100) if points else None,
-    "low": round(clamp(min(lows)) * 100) if points else None,
-    "mean": round(sum(clamp(p["v"]) for p in points) / len(points) * 100)
-    if points
-    else None,
-    "peak": round(clamp(max(highs)) * 100) if points else None,
+    "area": f"{left},{GRAPH_H} {' '.join(line)} {right},{GRAPH_H}",
+    "band": " ".join([*plot("max"), *reversed(plot("min"))]) if highs != lows else "",
+    "last": figure(points[-1]["v"]),
+    "low": figure(min(lows)),
+    "mean": figure(sum(p["v"] for p in points) / len(points)),
+    "peak": figure(max(highs)),
   }
 
 
-def _share(ratio, of):
-  return None if ratio is None else round(ratio / of * 100, 1)
+def _percent(ratio):
+  return None if ratio is None else round(min(max(ratio, 0), 1) * 100)
+
+
+def _share(part, of):
+  return round(part / of * 100, 1) if of and part is not None else None
 
 
 def _level(full, levels):
@@ -451,7 +414,7 @@ def _uptime(seconds):
   return f"{hours}h\u00a0{rest // 60}m"
 
 
-def _issues(host, apps, gauges, disks):
+def _issues(host, apps, memory_now, memory_level, disks):
   """What the operator should look at, worst first: `{kind, lead, why, href, link}`."""
   issues = []
   for disk in disks:
@@ -465,12 +428,11 @@ def _issues(host, apps, gauges, disks):
           "link": "Cleanup",
         }
       )
-  memory = gauges[1]
-  if memory["level"]:
+  if memory_level:
     issues.append(
       {
-        "kind": memory["level"],
-        "lead": f"Memory is {memory['now']}% used.",
+        "kind": memory_level,
+        "lead": f"Memory is {memory_now}% used.",
         "why": "The apps using the most are listed under Apps.",
         "href": "#usage",
         "link": "Apps",

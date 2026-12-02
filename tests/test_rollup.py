@@ -90,26 +90,30 @@ def test_rollup_drops_what_each_log_is_past_keeping(kelso_env):
     (CPU, 0.5),
   ]
   hourly = [r.mean for k, r in _rollups(ctx, rollup.HOURLY) if k == CPU]
-  assert hourly == [0.3, 0.4]
+  assert hourly == [0.4]
   daily = [r.mean for k, r in _rollups(ctx, rollup.DAILY) if k == CPU]
   assert daily == [0.2, 0.3, 0.4]
 
 
-def test_metrics_view_past_a_week_reads_rollups_and_the_hours_since(
-  kelso_env, monkeypatch
-):
+def test_metrics_view_buckets_a_span_by_its_length(kelso_env, monkeypatch):
   ctx = _ctx()
   _record(ctx, [(NOW - 10 * rollup.DAY, CPU, 0.2), (NOW - 26 * HOUR, CPU, 0.4)])
   rollup.rollup_metrics(ctx, NOW)
   # Read after the job ran but before its next run: not rolled up yet.
   _record(ctx, [(NOW - 120, CPU, 0.6), (NOW - 60, CPU, 0.8)])
-
   monkeypatch.setattr("kelso.lib.views.datetime", _At(NOW))
-  month = metrics_view(_ctx(), "host_", 30 * 24)["metrics"]["host_cpu_used_ratio"]
-  assert [p["v"] for p in month[:2]] == [0.2, 0.4]
-  assert month[-1] == {"t": NOW - HOUR // 2, "v": 0.7, "min": 0.6, "max": 0.8}
-  week = metrics_view(_ctx(), "host_", 7 * 24)["metrics"]["host_cpu_used_ratio"]
-  assert [p["v"] for p in week] == [0.4, 0.6, 0.8] and "max" not in week[0]
+
+  def view(hours):
+    body = metrics_view(_ctx(), "host_", hours)
+    return body["step"], body["metrics"]["host_cpu_used_ratio"]
+
+  step, month = view(30 * 24)
+  assert step == rollup.DAY and [p["v"] for p in month[:2]] == [0.2, 0.4]
+  step, week = view(7 * 24)
+  assert step == HOUR and [p["v"] for p in week] == [0.4, 0.7]
+  assert week[-1] == {"t": NOW - HOUR // 2, "v": 0.7, "min": 0.6, "max": 0.8}
+  step, day = view(24)
+  assert step == 300 and [(p["v"], p["max"]) for p in day] == [(0.7, 0.8)]
 
 
 def test_metrics_rollup_runs_daily():

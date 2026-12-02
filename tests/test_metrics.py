@@ -1,5 +1,4 @@
 from collections import namedtuple
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -215,28 +214,6 @@ def test_record_volume_sizes_skips_missing_host_paths(kelso_env):
   assert ctx.read_gauges("backups_size_bytes") == {}
 
 
-def test_history_gauges_keeps_points_from_since(kelso_env):
-  ctx = _ctx(kelso_env)
-  now = int(datetime.now(UTC).timestamp())
-  old = (
-    (datetime.now(UTC) - timedelta(hours=3))
-    .isoformat(timespec="seconds")
-    .replace("+00:00", "Z")
-  )
-  with ctx.config.metrics_log.open("a") as f:
-    f.write(f"{old}\tset\tgauge/host_cpu_used_ratio\t0.9\n")
-  ctx.record_gauge("host_cpu_used_ratio", 0.2)
-  ctx.record_gauge("host_mem_used_ratio", 0.5)
-
-  cpu = ctx.history_gauges("host_cpu_used_ratio", now - 3600)
-  assert [float(e.value) for e in cpu["gauge/host_cpu_used_ratio"]] == [0.2]
-  host = ctx.history_gauges("host_", now - 3600)
-  assert set(host) == {
-    "gauge/host_cpu_used_ratio",
-    "gauge/host_mem_used_ratio",
-  }
-
-
 def test_a_context_reads_the_metrics_log_once(kelso_env, monkeypatch):
   _ctx(kelso_env).record_gauge("host_cpu_used_ratio", 0.2)
   parses = []
@@ -246,7 +223,7 @@ def test_a_context_reads_the_metrics_log_once(kelso_env, monkeypatch):
   )
   ctx = _ctx(kelso_env)
   assert ctx.read_gauges("host_cpu")
-  assert ctx.history_gauges("host_", 0)
+  assert ctx.read_gauges("host_")
   assert len(parses) == 1
   assert _ctx(kelso_env).read_gauges("host_cpu")
   assert len(parses) == 2
