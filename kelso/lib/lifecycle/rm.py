@@ -29,7 +29,7 @@ RESET: RemovalMode = "reset"
 # volume, its config and secrets, and its routes and host ports.
 PURGE: RemovalMode = "purge"
 
-_TEMP_KINDS = ("temp", "logs")
+TEMP_KINDS = ("temp", "logs")
 _ALL_KINDS = ("data", "bulk", "temp", "logs")
 
 _ACTIONS: dict[str, str] = {
@@ -82,7 +82,7 @@ def removal_plan(app_id: AppID, ctx: KelsoCtx, *, mode: RemovalMode) -> RemovalP
       if tag in ctx.config.host_volumes
     )
 
-  kinds = {UNLOAD: (), RM: _TEMP_KINDS, TEMP: _TEMP_KINDS}.get(mode, _ALL_KINDS)
+  kinds = {UNLOAD: (), RM: TEMP_KINDS, TEMP: TEMP_KINDS}.get(mode, _ALL_KINDS)
   roots = ctx.config.volume_roots
   volumes = tuple(roots[k] / app_id for k in kinds if (roots[k] / app_id).is_dir())
   unloads = mode in (UNLOAD, RM, RESET, PURGE)

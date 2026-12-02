@@ -252,6 +252,15 @@ class KelsoStore:
     self._store.delete(f"repo/{name}")
 
   # App Management
+  def set_builtin_disabled(self, verb: str, disabled: bool) -> None:
+    if disabled:
+      self._store.write(f"disabled/{verb}", True)
+    else:
+      self._store.delete(f"disabled/{verb}")
+
+  def disabled_builtins(self) -> set[str]:
+    return set(self._store.scan("disabled/"))
+
   def app_ids(self) -> list[str]:
     routes = {key.split("/")[0] for key in self._store.scan("routes/")}
     ports = {key.split("/")[0] for key in self._store.scan("ports/")}
@@ -376,6 +385,15 @@ class AppStore:
 
   def backed_up_bulk(self) -> set[str]:
     return {name for name, on in self._store.scan("backup/").items() if on is True}
+
+  def set_cron_disabled(self, job: str, disabled: bool) -> None:
+    if disabled:
+      self._store.write(f"cron/{job}/disabled", True)
+    else:
+      self._store.delete(f"cron/{job}/disabled")
+
+  def disabled_cron(self) -> set[str]:
+    return {key.split("/")[0] for key in self._store.scan("cron/", "/disabled")}
 
   def set_meta(self, name: str, value: Any) -> None:
     self._store.write(f"meta/{name}", value)

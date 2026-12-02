@@ -24,42 +24,40 @@
 {#- Logs, Shell, Manifest | Stop or Start, Restart, Reload | Back up, Remove.
   Each verb opens the job dialog. Only one of start/stop can apply. -#}
 {% block toolbar %}
-{{ command('Logs', here ~ '/logs') }}
-{% if running|length == 1 %}{{ command('Shell', here ~ '/shell?unit=' ~ running[0]|urlencode) }}
-{% elif running %}{% call menu('Shell') %}{% for u in running %}<a class="mono" href="{{ here }}/shell?unit={{ u|urlencode }}">{{ u }}</a>{% endfor %}{% endcall %}
+{{ command('Logs', here ~ '/logs', icon='text-box-outline') }}
+{% if running|length == 1 %}{{ command('Shell', here ~ '/shell?unit=' ~ running[0]|urlencode, icon='console') }}
+{% elif running %}{% call menu('Shell', icon='console') %}{% for u in running %}<a class="mono" href="{{ here }}/shell?unit={{ u|urlencode }}">{{ u }}</a>{% endfor %}{% endcall %}
 {% endif %}
-{% if loaded %}{{ command('Manifest', here ~ '/manifest') }}{% endif %}
+{% if loaded %}{{ command('Manifest', here ~ '/manifest', icon='file-code-outline') }}{% endif %}
 {{ command_gap() }}
 {% if app.status not in ('stopped', 'finished', None) %}
-{{ job_button('Stop', 'stop', bar=true, tone='stop', title='Stop ' ~ name, args={'app': app_id},
+{{ job_button('Stop', 'stop', icon='stop', bar=true, tone='stop', title='Stop ' ~ name, args={'app': app_id},
     desc='Stops ' ~ app_id ~ "'s containers. Its data, configuration and published routes are untouched.") }}
 {% else %}
-{{ job_button('Start', 'start', bar=true, tone='go', title='Start ' ~ name, args={'app': app_id},
+{{ job_button('Start', 'start', icon='play', bar=true, tone='go', title='Start ' ~ name, args={'app': app_id},
     desc='Starts ' ~ app_id ~ ', loading it first if it is not loaded yet.', autorun=true) }}
 {% endif %}
-{{ job_button('Restart', 'restart', bar=true, title='Restart ' ~ name, args={'app': app_id},
+{{ job_button('Restart', 'restart', icon='restart', bar=true, title='Restart ' ~ name, args={'app': app_id},
     enabled=app.status not in ('stopped', 'finished', None),
     desc='Stops ' ~ app_id ~ ' and starts it again from its loaded copy, so configuration changed since it started takes effect.') }}
-{{ job_button('Reload', 'load', bar=true, title='Reload ' ~ name, args={'app': app_id},
+{{ job_button('Reload', 'load', icon='reload', bar=true, title='Reload ' ~ name, args={'app': app_id},
     desc='Stops ' ~ app_id ~ ' if it is running, rebuilds its loaded copy from the catalog copy (pending configuration and a changed manifest included), then starts it again if it was running. Data and its address are kept.') }}
 {{ command_gap() }}
-{{ job_button('Back up', 'backup', bar=true, title='Back up ' ~ name, args={'app': app_id},
+{{ job_button('Back up', 'backup', icon='database-export', bar=true, title='Back up ' ~ name, args={'app': app_id},
     desc='Backs up ' ~ app_id ~ "'s data volumes, configuration and loaded copy, and the bulk volumes turned on in its configuration. The app is stopped for the moment its data is read and started again after.",
     enabled=loaded) }}
-{#- A chooser, least lost first. Each needs the app stopped, so while it runs
-  they are shown but can't be picked. -#}
-{% set is_running = app.status not in ('stopped', 'finished', None) %}
-{% set stop_first = 'Stop it first.' if is_running else '' %}
-{{ job_button('Remove…', bar=true, title='Remove ' ~ name, danger=true,
+{#- A chooser, least lost first. Each needs the app stopped. -#}
+{{ job_button('Remove…', icon='delete-outline', bar=true, title='Remove ' ~ name, danger=true,
+    enabled=app.status in ('stopped', 'finished', None), why='Stop it first',
     done='/apps',
     desc='Pick how much of ' ~ name ~ ' to remove. None of these can be undone. To keep a copy of its data first, close this and Back up.',
     choices=[
-      {'label': 'Clear temp and logs', 'verb': 'rm', 'args': {'app': app_id}, 'disabled': is_running,
-       'desc': 'Takes it down and empties its temp and logs volumes. Its data and settings are kept, and Start brings it back. ' ~ stop_first},
-      {'label': 'Reset data', 'verb': 'rm', 'args': {'app': app_id, 'tier': 'reset'}, 'disabled': is_running,
-       'desc': 'Takes it down and deletes every volume, so it starts as when first loaded. Its settings and secrets are kept, folders on this machine it was given are never touched, and Start brings it back. ' ~ stop_first},
-      {'label': 'Delete everything', 'verb': 'rm', 'args': {'app': app_id, 'tier': 'purge'}, 'disabled': is_running,
-       'desc': 'Deletes every volume, its settings and secrets, and its address. The catalog copy stays, so it can be installed again. ' ~ stop_first},
+      {'label': 'Clear temp and logs', 'verb': 'rm', 'args': {'app': app_id},
+       'desc': 'Takes it down and empties its temp and logs volumes. Its data and settings are kept, and Start brings it back. '},
+      {'label': 'Reset data', 'verb': 'rm', 'args': {'app': app_id, 'tier': 'reset'},
+       'desc': 'Takes it down and deletes every volume, so it starts as when first loaded. Its settings and secrets are kept, folders on this machine it was given are never touched, and Start brings it back. '},
+      {'label': 'Delete everything', 'verb': 'rm', 'args': {'app': app_id, 'tier': 'purge'},
+       'desc': 'Deletes every volume, its settings and secrets, and its address. The catalog copy stays, so it can be installed again. '},
     ]) }}
 {% endblock %}
 
@@ -146,12 +144,15 @@
 {#- An app with no commands has no Commands card. -#}
 {% if app.get('commands') %}
 {% call card('Commands') %}
-<div class="scroll"><table><thead><tr><th>Command</th><th>Description</th><th>Unit</th><th class="act"></th></tr></thead><tbody>
+<div class="scroll"><table><thead><tr><th>Command</th><th>Description</th><th>Unit</th><th>Cron</th><th class="act"></th></tr></thead><tbody>
 {% for c in app.commands %}
 <tr><td class="key">{{ c.name }}</td>
   <td class="muted wrap">{{ c.get('desc') or '' }}</td>
   <td class="muted">{{ c.unit }}</td>
-  <td class="act">{{ job_button('Run', 'cmd', title=app_id ~ ': ' ~ c.name,
+  <td class="muted">
+    {%- for job in c.get('cron', []) %}<div><a href="/cron" title="{{ job.job }}: {{ job.schedule }}">{{ job.every }}</a>{% if not job.enabled %}{{ sub('disabled') }}{% endif %}</div>{% endfor -%}
+  </td>
+  <td class="act">{{ job_button('Run now', 'cmd', icon='play', tone='go', title=app_id ~ ': ' ~ c.name,
       desc=c.get('desc') or "Runs the '" ~ c.name ~ "' command declared in this app's manifest.",
       args={'app': app_id, 'command': c.name},
       fields=[{'name': 'args', 'placeholder': 'extra arguments (optional)'}], enabled=loaded) }}</td></tr>

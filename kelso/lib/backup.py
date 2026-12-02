@@ -169,14 +169,21 @@ def refuse_without_space(
 
 
 def backup_due(ctx: KelsoCtx, *, since: datetime, now: datetime) -> bool:
+  due = next_backup_at(ctx, since=since)
+  return due is not None and due <= now
+
+
+def next_backup_at(ctx: KelsoCtx, *, since: datetime) -> datetime | None:
+  """When the next scheduled backup is due, in naive local time; None if never."""
   if ctx.config.backup.schedule is None:
-    return False
+    return None
   last = ctx.kelso_db.last_backup_run(SCHEDULED)
-  anchor = since
-  if last is not None:
-    anchor = datetime.fromisoformat(last["time"]).astimezone().replace(tzinfo=None)
-  schedule = CronSchedule.parse(ctx.config.backup.schedule)
-  return schedule.next_after(anchor) <= now
+  anchor = _local(last["time"]) if last is not None else since
+  return CronSchedule.parse(ctx.config.backup.schedule).next_after(anchor)
+
+
+def _local(stamp: str) -> datetime:
+  return datetime.fromisoformat(stamp).astimezone().replace(tzinfo=None)
 
 
 def now() -> datetime:

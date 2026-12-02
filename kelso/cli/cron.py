@@ -4,9 +4,16 @@ from datetime import UTC, datetime
 
 from tabulate import tabulate
 
+from kelso.jobs.runner import BUILTINS, builtin_schedules, set_builtin_enabled
 from kelso.lib.activity import BY_CLI
+from kelso.lib.cronexpr import describe
 from kelso.lib.kelso import KelsoCtx, lock_holder_hint
-from kelso.lib.lifecycle.cron import cron_lock_path, cron_runs, tick
+from kelso.lib.lifecycle.cron import (
+  cron_lock_path,
+  cron_runs,
+  set_cron_enabled,
+  tick,
+)
 
 # Each unit takes over once a time is more than two of it.
 _UNITS = (
@@ -27,22 +34,75 @@ def register(subparsers) -> None:
   sub = parser.add_subparsers(dest="cron_command")
   tick_parser = sub.add_parser("tick", help="Run every cron job that is due now")
   tick_parser.set_defaults(func=run_tick)
+  for name, func, help_text in (
+    ("disable", run_disable, "Stop a job running on its schedule until enabled"),
+    ("enable", run_enable, "Put a disabled job back on its schedule"),
+  ):
+    target = sub.add_parser(
+      name,
+      help=help_text,
+      description=f"{help_text}. APP JOB names an app's cron job; one NAME "
+      f"alone names one of kelso's own: {', '.join(BUILTINS)}.",
+    )
+    target.add_argument("name", metavar="APP|NAME")
+    target.add_argument("job", nargs="?", metavar="JOB")
+    target.set_defaults(func=func)
 
 
 def run_list(_args: argparse.Namespace, ctx: KelsoCtx) -> None:
   with ctx.kelso_lock("cron"):
     runs = cron_runs(ctx)
-  if not runs:
-    print("No cron jobs.")
-    return
   now = datetime.now(UTC)
   rows = []
   for run in runs:
     when = in_words((run.next_at - now).total_seconds())
-    rows.append(
-      (run.app_id, run.name, when if run.runnable else f"{when} (app stopped)")
+    if not run.enabled:
+      when = "disabled"
+    elif not run.runnable:
+      when = f"{when} (app stopped)"
+    rows.append((run.app_id, run.name, when))
+  print(tabulate(rows, tablefmt="plain") if rows else "No cron jobs.")
+  disabled = ctx.kelso_db.disabled_builtins()
+  builtins = [
+    (
+      verb,
+      "disabled"
+      if verb in disabled
+      else describe(schedule)
+      if schedule
+      else "not scheduled",
     )
-  print(tabulate(rows, tablefmt="plain"))
+    for verb, schedule in builtin_schedules(ctx).items()
+  ]
+  print("\nKelso's own, run by kelsod:")
+  print(tabulate(builtins, tablefmt="plain"))
+
+
+def run_disable(args: argparse.Namespace, ctx: KelsoCtx) -> None:
+  _set_enabled(args, ctx, False)
+
+
+def run_enable(args: argparse.Namespace, ctx: KelsoCtx) -> None:
+  _set_enabled(args, ctx, True)
+
+
+def _set_enabled(args: argparse.Namespace, ctx: KelsoCtx, enabled: bool) -> None:
+  if args.job is None:
+    _builtin(args.name)
+    with ctx.kelso_lock(f"cron {args.name}"):
+      set_builtin_enabled(ctx, args.name, enabled)
+    return
+  app = ctx.resolve_app_id(args.name, prefer_loaded=True)
+  with ctx.app_lock(app, f"cron {app} {args.job}"):
+    set_cron_enabled(ctx, app, args.job, enabled)
+
+
+def _builtin(name: str) -> None:
+  if name not in BUILTINS:
+    raise ValueError(
+      f"{name!r} is not one of kelso's own jobs ({', '.join(BUILTINS)}); "
+      f"for an app's cron job give the app and the job: `kelso cron disable APP JOB`"
+    )
 
 
 def run_tick(_args: argparse.Namespace, ctx: KelsoCtx) -> None:

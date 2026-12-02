@@ -11,7 +11,7 @@ import stripes
 from api import ApiError, api
 from fastapi import Depends, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from icons import favicon, line_icon, mdi
+from icons import favicon, glyph, line_icon, mdi
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from status import sidebar
 
@@ -22,7 +22,7 @@ NO_STORE = {"Cache-Control": "no-store"}
 
 # The kelsod API version this UI is written against; a mismatch means one of
 # the two was loaded without the other.
-NEEDS_API = 2
+NEEDS_API = 3
 
 # Random per load (kelso-ui's `instance_id`), so two kelso-ui tabs can be
 # told apart even when neither can reach its kelsod.
@@ -83,6 +83,7 @@ NAV = (
       NavItem("/activity", "Activity", "activity"),
       NavItem("/logs", "Logs", "logs"),
       NavItem("/host/shell", "Shell", "shell"),
+      NavItem("/host/cleanup", "Cleanup", "cleanup"),
       NavItem("/settings", "Settings", "settings"),
     ),
   ),
@@ -129,6 +130,7 @@ templates = Environment(
 templates.globals.update(
   asset=asset,
   mdi=mdi,
+  glyph=glyph,
   line_icon=line_icon,
   sidebar=sidebar,
   stripes_url=lambda: f"/stripes.css?v={stripes.version(INSTANCE_ID)}",

@@ -132,6 +132,16 @@
 <button type="{{ 'submit' if submit else 'button' }}" class="{{ 'icon danger' if danger else 'icon' }}" title="{{ label }}" aria-label="{{ label }}">{{ mdi(icon) }}</button>
 {%- endmacro %}
 
+{#- A scheduled job's on/off switch, posted to `action` with `fields`: green
+  with the knob right when on, grey with it left when off. -#}
+{% macro schedule_toggle(action, enabled, fields) -%}
+<form method="post" action="{{ action }}">
+  {%- for name, value in fields.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor -%}
+  <input type="hidden" name="enabled" value="{{ '' if enabled else 'yes' }}">
+  <button type="submit" class="switch" role="switch" aria-checked="{{ 'true' if enabled else 'false' }}" aria-label="Scheduled" title="{{ 'Disable' if enabled else 'Enable' }}"></button>
+</form>
+{%- endmacro %}
+
 {#- The filled glyph Start and Stop carry: `tone` is go or stop. -#}
 {% macro _tone(tone) -%}
 {% if tone == 'go' %}{{ mdi('play') }}{% elif tone == 'stop' %}{{ mdi('stop') }}{% endif %}
@@ -150,15 +160,17 @@
   `default` draws it as the page's one primary button, `danger` as destructive.
   The JSON attributes are single-quoted: `tojson` escapes ' but not ".
 -#}
-{% macro job_button(label, verb="", title="", desc="", args=none, fields=[], choices=[], enabled=true, autorun=false, done="", icon="", danger=false, bar=false, tone="", default=false, cls="") -%}
-<button type="button" class="job-open{{ ' icon' if icon and not bar }}{{ ' tone-' ~ tone if tone }}{{ ' danger' if danger }}{{ ' default' if default }}{{ ' ' ~ cls if cls }}"
+{% macro job_button(label, verb="", title="", desc="", args=none, fields=[], choices=[], enabled=true, why="", autorun=false, done="", icon="", danger=false, bar=false, tone="", default=false, cls="") -%}
+<button type="button" class="job-open{{ ' icon' if icon and not bar }}{{ ' ribbon' if icon and bar }}{{ ' tone-' ~ tone if tone }}{{ ' danger' if danger }}{{ ' default' if default }}{{ ' ' ~ cls if cls }}"
   {%- if not enabled %} disabled{% endif %}
-  {%- if icon and not bar %} title="{{ label }}" aria-label="{{ label }}"{% endif %}
+  {%- if not enabled and why %} title="{{ why }}"{% elif icon and not bar %} title="{{ label }}"{% endif %}
+  {%- if icon and not bar %} aria-label="{{ label }}"{% endif %}
   data-verb="{{ verb }}" data-title="{{ title }}" data-desc="{{ desc }}"
   data-args='{{ (args or {})|tojson }}' data-fields='{{ fields|tojson }}' data-choices='{{ choices|tojson }}'
   {%- if done %} data-done="{{ done }}"{% endif %}
   {%- if autorun %} data-autorun="1"{% endif %}>
-  {%- if bar or not icon %}{{ _tone(tone) }}{{ label }}{% else %}{{ mdi(icon) }}{% endif -%}
+  {%- if bar and icon %}{{ glyph(icon) }}<span>{{ label }}</span>
+  {%- elif bar or not icon %}{{ _tone(tone) }}{{ label }}{% else %}{{ mdi(icon) }}{% endif -%}
 </button>
 {%- endmacro %}
 
@@ -170,8 +182,8 @@
 <a class="btn icon" href="{{ href }}" title="{{ label }}" aria-label="{{ label }}">{{ line_icon(icon) }}</a>
 {%- endmacro %}
 
-{% macro command(label, href, default=false) -%}
-<a class="btn{{ ' default' if default }}" href="{{ href }}">{{ label }}</a>
+{% macro command(label, href, default=false, icon="") -%}
+<a class="btn{{ ' default' if default }}{{ ' ribbon' if icon }}" href="{{ href }}">{% if icon %}{{ glyph(icon) }}<span>{{ label }}</span>{% else %}{{ label }}{% endif %}</a>
 {%- endmacro %}
 
 {#- The separator between groups of buttons in a toolbar. -#}
@@ -179,13 +191,17 @@
 
 {#- A header or toolbar button that drops a list: `{% call menu('Shell') %}`
   with links (or anything) inside. A native <details>: no script. -#}
-{% macro menu(label, cls="") -%}
-<details class="menu{{ ' ' ~ cls if cls }}"><summary class="btn">{{ label }} ▾</summary><div class="menu-list">{{ caller() }}</div></details>
+{% macro menu(label, cls="", icon="") -%}
+<details class="menu{{ ' ' ~ cls if cls }}"><summary class="btn{{ ' ribbon' if icon }}">{% if icon %}{{ glyph(icon) }}<span>{{ label }} ▾</span>{% else %}{{ label }} ▾{% endif %}</summary><div class="menu-list">{{ caller() }}</div></details>
 {%- endmacro %}
 
 {#- Opens a finished run's log in the job dialog, read-only. -#}
-{% macro log_button(label, log, title, cls="link") -%}
+{% macro log_button(label, log, title, cls="link", icon=false) -%}
+{% if icon -%}
+<button type="button" class="job-open icon" title="{{ label }}" aria-label="{{ label }}" data-title="{{ title }}" data-log="{{ log }}">{{ line_icon('logs') }}</button>
+{%- else -%}
 <button type="button" class="job-open{{ ' ' ~ cls if cls }}" data-title="{{ title }}" data-log="{{ log }}">{{ label }}</button>
+{%- endif %}
 {%- endmacro %}
 
 {#- An app's access card, most dangerous first: level marker, category, summary
@@ -217,17 +233,17 @@
 
 {#- Load or Reload a bundle from its repo, or nothing when its manifest could
   not be read. The confirmation names a DANGER on its access card. -#}
-{% macro bundle_load_button(app, bar=false, default=false) -%}
+{% macro bundle_load_button(app, bar=false, default=false, icon=false) -%}
 {% if app.get('configured') is not none %}
 {% set app_id = app.get('app_id') or '' %}
 {% set repo = app.get('repo') or '' %}
 {% set target = app_id ~ '@' ~ repo if repo else app_id %}
 {% set danger_note = ' Warning: its access card marks something DANGER. Review it before continuing.' if app.get('access', [])|selectattr('level', 'equalto', 'danger')|list else '' %}
 {% if app.get('state') == 'loaded' %}
-{{- job_button('Reload', 'load', title='Reload ' ~ (app.get('display_name') or app_id), args={'app': target}, bar=bar, default=default,
+{{- job_button('Reload', 'load', icon='reload' if icon else '', title='Reload ' ~ (app.get('display_name') or app_id), args={'app': target}, bar=bar, default=default,
     desc='Rebuilds ' ~ app_id ~ ' from ' ~ repo ~ ', restarting it if it is running. Any data and configuration it already has are kept.' ~ danger_note) -}}
 {% else %}
-{{- job_button('Load', 'load', title='Load ' ~ (app.get('display_name') or app_id), args={'app': target}, bar=bar, default=default,
+{{- job_button('Load', 'load', icon='plus-box-outline' if icon else '', title='Load ' ~ (app.get('display_name') or app_id), args={'app': target}, bar=bar, default=default,
     desc='Loads ' ~ app_id ~ ' from ' ~ repo ~ ' so it can be started. Any data and configuration it already has are kept.' ~ danger_note) -}}
 {% endif %}
 {% endif %}

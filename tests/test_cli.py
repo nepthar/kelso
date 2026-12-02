@@ -2370,6 +2370,7 @@ def test_each_removal_records_what_it_did(kelso_env):
   ):
     assert kelso_env.start(BASIC, "admin_user=alice").returncode == 0
     assert kelso_env.run("stop", BASIC).returncode == 0
+    (kelso_env.volumes_root / "temp" / BASIC / "cache" / "junk").write_text("x")
     assert kelso_env.run(*argv).returncode == 0, argv
     assert read_last_app_action(BASIC, ctx) == action
 

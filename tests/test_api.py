@@ -1258,3 +1258,59 @@ def test_the_scheduled_backup_backs_up_everything(kelso_env, client, jobs):
   assert last["reason"] == "scheduled"
   assert last["everything"] is True
   assert last["backed_up"] == ["ports-demo"]
+
+
+def test_cleanup_shows_its_plan_and_runs_as_a_job(kelso_env, client, jobs):
+  kelso_env.seed_db(
+    {
+      "routes/io.example.abandoned/web": {
+        "name": "web",
+        "subdomain": "",
+        "run_unit_name": "main",
+        "host_port": 41000,
+        "container_port": 8080,
+        "proto": "tcp",
+        "scheme": "http",
+      }
+    }
+  )
+  plan = client.get("/cleanup").json()["unused"]
+  assert [(i["kind"], i["app"]) for i in plan["items"]] == [
+    ("routes", "io.example.abandoned")
+  ]
+
+  job = submit(client, jobs, "cleanup", {})
+  assert job["state"] == "done", job
+  assert client.get("/cleanup").json()["unused"]["items"] == []
+
+
+def test_cleanup_temp_lists_each_apps_temp_and_whether_it_runs(kelso_env, client, jobs):
+  assert submit(client, jobs, "load", {"app": APP})["state"] == "done"
+  cache = kelso_env.volumes_root / "temp" / APP / "cache"
+  (cache / "junk").write_text("x")
+  view = client.get("/cleanup").json()
+  assert view["temp"]["apps"] == [{"app": APP, "size": None, "running": False}]
+  assert view["unused"]["items"] == []
+
+  assert submit(client, jobs, "cleanup", {"temp": "yes"})["state"] == "done"
+  assert not (cache / "junk").exists()
+  assert client.get("/cleanup").json()["temp"]["apps"] == []
+
+
+def test_builtins_list_kelsos_own_schedule(kelso_env, client, jobs):
+  builtins = {b["verb"]: b for b in client.get("/builtins").json()["builtins"]}
+  assert set(builtins) == {
+    "host-metrics",
+    "cron-tick",
+    "volume-metrics",
+    "image-check",
+    "scheduled-backup",
+  }
+  assert builtins["host-metrics"]["every"] == "every 5 min"
+  assert builtins["host-metrics"]["next_at"]
+  assert builtins["host-metrics"]["last"] is None
+
+  job = submit(client, jobs, "host-metrics", {})
+  assert job["log"], "a run started by hand is recorded"
+  builtins = {b["verb"]: b for b in client.get("/builtins").json()["builtins"]}
+  assert builtins["host-metrics"]["last"]["id"] == job["id"]

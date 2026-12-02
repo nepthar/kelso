@@ -123,12 +123,13 @@ def test_the_shell_header_has_status_size_reconnect_and_pop_out(client, fake):
   assert '<img class="app-icon" src="/icons/kelso-ui"' in bar
   assert '<span id="terminal-status"><span class="status">' in bar
   assert 'id="terminal-size"' in bar
-  assert '<button type="button" id="terminal-reconnect">Reconnect</button>' in bar
+  toolbar = text.split('<div class="toolbar" role="toolbar">')[1].split("</div>")[0]
+  assert 'class="ribbon" id="terminal-reconnect">' in toolbar
+  assert "<span>Reconnect</span>" in toolbar
   assert (
-    'class="default" id="terminal-pop" data-pop="/apps/kelso-ui/shell?unit=main&amp;pop=1"'
-    in bar
+    'class="ribbon" id="terminal-pop" data-pop="/apps/kelso-ui/shell?unit=main&amp;pop=1"'
+    in toolbar
   )
-  assert bar.count('class="default"') == 1
   assert 'id="terminal-away" hidden' in text and "Bring it back" in text
 
 

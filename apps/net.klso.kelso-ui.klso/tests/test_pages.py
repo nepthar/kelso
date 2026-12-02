@@ -31,6 +31,8 @@ PAGES = [
   "/volumes/new",
   "/settings",
   "/cron",
+  "/cron/kelso",
+  "/host/cleanup",
   "/activity",
   "/login",
 ]
@@ -245,7 +247,8 @@ def test_catalog_row_offers_load_or_reload(client, fake):
     r for r in text.split('<section class="card repo">')[1:] if "<h2>examples</h2>" in r
   )
   kelso_ui, mealie, broken = examples.split("<tr>")[2:]
-  assert "Reload</button>" in kelso_ui and "marks something DANGER" in kelso_ui
+  assert 'title="Reload" aria-label="Reload"' in kelso_ui
+  assert "marks something DANGER" in kelso_ui
   # A manifest that moved on is a status under the load status, explained on
   # hover, not a sentence in the description.
   assert (
@@ -259,7 +262,7 @@ def test_catalog_row_offers_load_or_reload(client, fake):
     'here binds it to examples."><span class="mark"></span>also in github</span>'
     in mealie
   )
-  assert "Load</button>" in mealie
+  assert 'title="Load" aria-label="Load"' in mealie
   assert 'data-verb="load"' not in broken and 'class="bundle-error"' in broken
 
 
@@ -550,7 +553,7 @@ def test_cron_page_puts_upcoming_runs_above_now_and_finished_ones_below(client, 
   # Furthest first above the line, so time runs down the page.
   assert above.index("jellyfin") < above.index("mealie")
   assert 'class="status ok"><span class="mark"></span>scheduled' in above
-  assert 'class="status"><span class="mark"></span>skip' in above
+  assert 'class="status"><span class="mark"></span>disabled' in above
   assert "nightly" in below
   assert 'class="status ok"><span class="mark"></span>ok' in below
   assert "2.1s" in below
@@ -601,14 +604,14 @@ def test_the_shell_button_is_a_link_for_one_unit_and_a_menu_for_several(
   client, fake, monkeypatch
 ):
   text = client.get("/apps/kelso-ui").text
-  assert '<a class="btn" href="/apps/kelso-ui/shell?unit=main">Shell</a>' in text
+  assert '<a class="btn ribbon" href="/apps/kelso-ui/shell?unit=main">' in text
   assert 'class="menu"' not in text
 
   units = [dict(u, state="running") for u in fakekelsod.APP_DETAIL["units"]]
   monkeypatch.setitem(fakekelsod.APP_DETAIL, "units", units)
   text = client.get("/apps/kelso-ui").text
   menu = text.split('<details class="menu">')[1].split("</details>")[0]
-  assert "Shell ▾</summary>" in menu
+  assert "Shell ▾</span></summary>" in menu
   assert re.findall(r'href="([^"]+)"', menu) == [
     "/apps/kelso-ui/shell?unit=main",
     "/apps/kelso-ui/shell?unit=worker",
@@ -879,19 +882,23 @@ def test_a_labelled_choice_shows_its_label_and_picks_the_default_when_unset(
   assert '<option value="6" selected>6: apps</option>' in text
 
 
-def test_remove_offers_nothing_while_the_app_runs(client, fake):
-  buttons = _job_buttons(client.get("/apps/kelso-ui").text)
-  remove = next(b for b in buttons if b["title"].startswith("Remove"))
-  choices = {c["label"]: c for c in remove["choices"]}
-  assert list(choices) == ["Clear temp and logs", "Reset data", "Delete everything"]
-  assert all(c["disabled"] for c in choices.values())
+def test_remove_is_disabled_while_the_app_runs(client, fake):
+  text = client.get("/apps/kelso-ui").text
+  remove = next(b for b in _job_buttons(text) if b["title"].startswith("Remove"))
+  choices = [c["label"] for c in remove["choices"]]
+  assert choices == ["Clear temp and logs", "Reset data", "Delete everything"]
+  assert not any(c.get("disabled") for c in remove["choices"])
+  button = re.search(r'<button[^>]*data-title="Remove[^>]*>', text).group(0)
+  assert " disabled" in button and 'title="Stop it first"' in button
+  backup = re.search(r'<button[^>]*data-title="Back up[^>]*>', text).group(0)
+  assert " disabled" not in backup
 
 
 def test_the_manifest_page_shows_the_loaded_text(client, fake):
   text = client.get("/apps/kelso-ui/manifest").text
   assert 'class="language-toml"' in text and "version = &#34;0.6.0&#34;" in text
   assert "$kelso/var/run/kelso-ui/app_bundle/manifest.toml" in text
-  assert '<a class="btn" href="/apps/kelso-ui/manifest">Manifest</a>' in (
+  assert '<a class="btn ribbon" href="/apps/kelso-ui/manifest">' in (
     client.get("/apps/kelso-ui").text
   )
 
@@ -899,7 +906,7 @@ def test_the_manifest_page_shows_the_loaded_text(client, fake):
 def test_a_job_runs_in_a_dialog_over_the_page_that_started_it(client, fake):
   text = client.get("/activity").text
   assert '<dialog id="job-dialog"' in text and '<dialog id="ask-dialog"' in text
-  assert '<button type="button" class="job-open" data-title="' in text
+  assert '<button type="button" class="job-open icon" title="Output"' in text
   assert 'data-log="' in text
   # The run's state is one line; its output is folded under it, closed.
   dialog = text.split('<dialog id="job-dialog"')[1].split("</dialog>")[0]
@@ -918,7 +925,8 @@ def test_a_job_runs_in_a_dialog_over_the_page_that_started_it(client, fake):
 def test_the_app_page_keeps_its_many_verbs_in_a_toolbar(client, fake):
   text = client.get("/apps/kelso-ui").text
   toolbar = text.split('<div class="toolbar" role="toolbar">')[1].split("</div>")[0]
-  labels = re.findall(r">([^<>]+)</(?:a|button)>", toolbar)
+  # Each verb is a large icon over its label.
+  labels = re.findall(r"</svg><span>([^<>]+)</span>", toolbar)
   assert [label.strip() for label in labels] == [
     "Logs",
     "Shell",
@@ -929,19 +937,21 @@ def test_the_app_page_keeps_its_many_verbs_in_a_toolbar(client, fake):
     "Back up",
     "Remove…",
   ]
-  assert 'class="job-open tone-stop"' in toolbar
-  assert 'class="job-open danger"' in toolbar
+  assert 'class="job-open ribbon tone-stop"' in toolbar
+  assert 'class="job-open ribbon danger"' in toolbar
 
 
-def test_a_list_pages_verb_is_its_one_primary_header_button(client, fake):
-  for path, label in (
-    ("/routes", "New route provider"),
-    ("/volumes", "New host volume"),
+def test_list_pages_put_their_verbs_in_a_ribbon(client, fake):
+  for path, labels in (
+    ("/apps", ["Start all", "Stop all", "Load app…"]),
+    ("/catalog", ["Add repo"]),
+    ("/routes", ["New route provider"]),
+    ("/host/cleanup", ["Clean unused", "Clean temp &amp; logs"]),
+    ("/volumes", ["New host volume"]),
   ):
-    bar = client.get(path).text.split('<div class="bar-actions">')[1].split("</div>")[0]
-    assert f'<a class="btn default" href="{path}/new">{label}</a>' in bar
-  bar = client.get("/catalog").text.split('<div class="bar-actions">')[1]
-  assert 'class="job-open default"' in bar.split("</div>")[0]
+    text = client.get(path).text
+    toolbar = text.split('<div class="toolbar" role="toolbar">')[1].split("</div>")[0]
+    assert re.findall(r"</svg><span>([^<>]+)</span>", toolbar) == labels, path
 
 
 def test_an_unpicked_select_has_a_placeholder_it_cannot_go_back_to(
@@ -978,3 +988,40 @@ def test_the_volumes_card_says_where_each_unit_mounts_a_volume(client, fake):
   assert "not bound" in rows["conn"]
   units = text.split('id="units">')[1].split("</details>")[0]
   assert "<h3>Volumes</h3>" not in units
+
+
+def test_cleanup_has_one_button_for_each_half(client, fake):
+  text = client.get("/host/cleanup").text
+  unused, temp = _job_buttons(text)
+  assert (unused["verb"], unused["args"]) == ("cleanup", {})
+  assert (temp["verb"], temp["args"]) == ("cleanup", {"temp": "yes"})
+  assert "Running apps cannot have their temp and log folders cleaned" in text
+  assert "3.8 MB" in text and "running</span>" in text
+
+
+def test_commands_say_when_cron_runs_them(client, fake):
+  text = client.get("/apps/kelso-ui").text
+  assert "daily at 03:00</a>" in text
+  assert "disabled</span>" in text
+
+
+def test_kelso_cron_offers_to_run_each_builtin(client, fake):
+  verbs = [
+    b["verb"] for b in _job_buttons(client.get("/cron/kelso").text) if "verb" in b
+  ]
+  assert verbs == ["host-metrics", "image-check", "scheduled-backup"]
+
+
+def test_cron_offers_a_toggle_but_no_run_for_each_app_job(client, fake):
+  text = client.get("/cron").text
+  assert not [b for b in _job_buttons(text) if "verb" in b]
+  assert text.count('aria-checked="true"') == 1
+  assert text.count('aria-checked="false"') == 1
+
+
+def test_kelso_cron_marks_a_disabled_builtin(client, fake):
+  text = client.get("/cron/kelso").text
+  assert text.count('aria-checked="false"') == 1
+  # Scheduled backups are switched in config.toml, not here.
+  assert text.count('aria-checked="true"') == 1
+  assert "disabled</span>" in text and "not scheduled</span>" in text

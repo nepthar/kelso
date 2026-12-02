@@ -58,8 +58,8 @@ markup again, and add one when a second page needs the same thing.
 | `card_head(title, note, tabs)` | A title strip alone, for a card written by hand. `tabs` are `(panel id, label)` pairs, drawn in the strip; each panel is `role="tabpanel"` with that id (`js/tabs.js`) |
 | `status(text, kind)` | A square and its words. `kind`: `ok`, `attention`, `warning`, `danger`, or nothing for stopped |
 | `notice(lead, why, kind)` | A notice box; `kind="error"` for something that failed |
-| `job_button(label, verb, ...)` | A button that runs a job. `bar=true` in a header or toolbar, `icon=` for a row action, `tone` for Start's and Stop's glyph, `default` for the page's one primary button, `danger` for a destructive one |
-| `command(label, href, default)` | A header or toolbar button that goes somewhere |
+| `job_button(label, verb, ...)` | A button that runs a job. `bar=true` in a header or toolbar (with `icon=` too, a ribbon entry: the icon over its label), `icon=` alone for a row action, `tone` for Start's and Stop's glyph, `default` for the page's one primary button, `danger` for a destructive one |
+| `command(label, href, default, icon)` | A header or toolbar button that goes somewhere; `icon=` makes it a ribbon entry |
 | `log_button(label, log, title)` | Opens a finished run's output |
 | `icon_button`, `tag`, `sub`, `when`, `empty` | Row actions and small text |
 | `config_form(request, action, hidden, title, cancel)` | A kelsod ConfigRequest as a card with its groups as tabs |

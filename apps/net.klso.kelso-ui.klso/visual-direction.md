@@ -105,7 +105,7 @@ Top to bottom:
 - The kelso mark, the host's name in 15px bold, and under it a green square
   and `kelso <version>` in mono 11px.
 - Section **Manage**: Apps, Repos, Routes, Volumes, Backups, Cron.
-- Section **Host**: Overview, Activity, Logs, Shell, Settings.
+- Section **Host**: Overview, Activity, Logs, Shell, Cleanup, Settings.
 - Pinned to the bottom, above a line: how many apps are running and how many
   need attention; CPU, Mem and Disk as 4px bars with a mono percentage; then
   the theme and Sign out buttons.
@@ -160,7 +160,8 @@ in the strip, in 12px ink-2.
 
 - A table lives inside a card and runs to the card's edges.
 - Header cells: 12px, weight 500, ink-3, a line under them.
-- Rows are separated by a strip-colored hairline. No zebra striping.
+- Rows are separated by a strip-colored hairline, and every other row has
+  the ground color behind it.
 - The first column is the row's name, in mono, weight 500.
 - A cell with nothing to show is left empty. Do not write "none" or a dash.
 - Row actions are 21px buttons at the right end.
@@ -229,7 +230,10 @@ least 320px wide. An app card has, top to bottom:
 **Single app.** Header bar: back arrow, icon, name, status, units and
 version, and the app id at the far right. Under it a toolbar, always in this
 order: Logs, Shell, Manifest | Stop or Start, Restart, Reload | Back up,
-Remove. Then, in this order: Info beside Access card; any notices;
+Remove. It is a ribbon, as in a Windows 9x Explorer window: each verb a
+borderless 22px icon over an 11px label, with a strip-colored hover, Start's
+icon green and Stop's and Remove's red. Apps, Repos, Routes, Volumes,
+Backups and Cleanup put their verbs in the same ribbon. Then, in this order: Info beside Access card; any notices;
 Configuration; Connections; Ports; Commands; Volumes; Run units.
 
 - Ports, Volumes and Run units are folded cards, closed by default: only
@@ -253,10 +257,11 @@ Configuration; Connections; Ports; Commands; Volumes; Run units.
   and one link per route provider plus the host port. A port with no web
   address has an empty links cell.
 
-**Shell.** The terminal fills everything under the header bar, edge to edge,
+**Shell.** The terminal fills everything under the header bar and its ribbon,
+edge to edge,
 in the well colors. The title is "Shell on <host>" from the sidebar, or
 "Shell on <app> / <run unit>" from an app, which also has a back arrow. The
-header's buttons are Reconnect and Pop out. Pop out moves the terminal to a
+ribbon holds Reconnect and Pop out. Pop out moves the terminal to a
 bare browser window. There is no control for switching to another run unit;
 an app with several running units offers them in its Shell button's menu.
 
@@ -265,8 +270,11 @@ The repo's name is the card's title, its location follows in the strip, and
 its Update and Remove buttons sit at the strip's right end. An app's name
 opens its own page, with its access card and manifest.
 
-**Every other list page** (Routes, Volumes, Backups, Cron, Activity) is the
-header bar and one card holding one table.
+**Every other list page** (Routes, Volumes, Backups, Cron, Activity, Cleanup)
+is the header bar and one card holding one table. Cron has two underline
+tabs: Apps, the manifests' `[cron]` jobs, and Kelso, kelsod's own schedule.
+Cleanup is two cards, Unused and Temp & logs (one row per app with its size
+and whether it is running), under a toolbar with a Clean button for each.
 
 A long section that is rarely read, such as a run unit's environment, is
 folded behind its heading and closed by default. A whole card that is rarely
@@ -277,7 +285,9 @@ summary after it, until it is opened. Its tabs appear only while it is open.
 ## Do not
 
 - Remove card borders or the gaps between cards.
-- Use rounded pills, corners above 3px, shadows, gradients, glows or blur.
+- Use rounded pills, corners above 3px, shadows, gradients, glows or blur. The
+  one exception is a scheduled job's on/off switch on the Cron page: a rounded
+  track, grey when off and green when on, with a round knob.
 - Use color as decoration, or blue for anything but links and the primary
   button.
 - Use pure white, pure black, or blue-tinted greys.

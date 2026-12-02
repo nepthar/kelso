@@ -1,7 +1,10 @@
 from kelso.lib.lifecycle.cleanup import (
+  TEMP_AND_LOGS,
+  UNUSED,
   CleanupPlan,
   cleanup,
   cleanup_plan,
+  cleanup_plans,
 )
 from kelso.lib.lifecycle.load import (
   LoadResult,
@@ -58,6 +61,9 @@ __all__ = [
   "CleanupPlan",
   "cleanup",
   "cleanup_plan",
+  "cleanup_plans",
+  "TEMP_AND_LOGS",
+  "UNUSED",
   "ReloadResult",
   "RemovalPlan",
   "RestorePlan",

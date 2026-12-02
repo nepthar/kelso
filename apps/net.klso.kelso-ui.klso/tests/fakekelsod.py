@@ -210,6 +210,14 @@ APP_DETAIL = {
       "desc": f"Run a test {EVIL}",
       "unit": "main",
       "cmd": f"run-tests {EVIL}",
+      "cron": [
+        {
+          "job": EVIL,
+          "schedule": "0 3 * * *",
+          "every": "daily at 03:00",
+          "enabled": False,
+        }
+      ],
     },
     {"name": "bare", "desc": "", "unit": "main", "cmd": "true"},
   ],
@@ -639,6 +647,7 @@ CRON = {
       "schedule": "0 3 * * *",
       "next_at": "2026-09-24T03:00:00+00:00",
       "status": "scheduled",
+      "enabled": True,
     },
     {
       "app_id": "jellyfin",
@@ -646,7 +655,8 @@ CRON = {
       "command": "scan",
       "schedule": "0 4 * * *",
       "next_at": "2026-09-24T04:00:00+00:00",
-      "status": "skip",
+      "status": "disabled",
+      "enabled": False,
     },
   ]
 }
@@ -664,6 +674,75 @@ CRON_RUNS = {
       "available": True,
     },
   ]
+}
+
+BUILTINS = {
+  "builtins": [
+    {
+      "verb": "host-metrics",
+      "description": EVIL,
+      "schedule": "*/5 * * * *",
+      "every": "every 5 min",
+      "enabled": True,
+      "can_disable": True,
+      "next_at": "2026-09-24T03:05:00+00:00",
+      "last": {
+        "id": "j1",
+        "verb": "host-metrics",
+        "state": "failed",
+        "error": EVIL,
+        "created_at": "2026-09-24T03:00:00+00:00",
+        "started_at": "2026-09-24T03:00:00+00:00",
+        "finished_at": "2026-09-24T03:00:01+00:00",
+        "log": "x.log",
+        "started_by": "kelso_ui",
+      },
+    },
+    {
+      "verb": "image-check",
+      "description": "Check the loaded apps' images for newer builds",
+      "schedule": "0 4 * * *",
+      "every": "daily at 04:00",
+      "enabled": False,
+      "can_disable": True,
+      "next_at": None,
+      "last": None,
+    },
+    {
+      "verb": "scheduled-backup",
+      "description": "Back up every app and kelso itself",
+      "schedule": None,
+      "every": None,
+      "enabled": True,
+      "can_disable": False,
+      "next_at": None,
+      "last": None,
+    },
+  ]
+}
+
+CLEANUP_UNUSED = {
+  "items": [
+    {"kind": "image", "app": None, "detail": EVIL, "size": 30_000_000},
+    {
+      "kind": "routes",
+      "app": "io.example.gone",
+      "detail": "port and subdomain",
+      "size": None,
+    },
+  ],
+  "size": 30_000_000,
+}
+
+CLEANUP = {
+  "unused": CLEANUP_UNUSED,
+  "temp": {
+    "apps": [
+      {"app": EVIL, "size": 4_000_000, "running": False},
+      {"app": "mealie", "size": 1_000_000, "running": True},
+    ],
+    "size": 4_000_000,
+  },
 }
 
 ACTIVITY = {
@@ -761,14 +840,12 @@ DETAILS = {
   "immich": APP_IMMICH,
   "jellyfin": APP_JELLYFIN,
 }
-APPS = [
-  _listed(a, DETAILS[a["app_id"]]) if a["state"] == "loaded" else a for a in APPS
-]
+APPS = [_listed(a, DETAILS[a["app_id"]]) if a["state"] == "loaded" else a for a in APPS]
 
 GET = {
   "/version": {
     "kelso": "0.1.0",
-    "api": 2,
+    "api": 3,
     "hostname": f"tycho {EVIL}",
     "kelso_root": f"/home/kelso {EVIL}",
   },
@@ -792,6 +869,8 @@ GET = {
   "/route-providers/fresh/config-request?kind=pangolin": NEW_PROVIDER_CONFIG,
   "/activity?limit=100": ACTIVITY,
   "/cron": CRON,
+  "/builtins": BUILTINS,
+  "/cleanup": CLEANUP,
   "/activity?verb=cron&limit=25": CRON_RUNS,
   "/activity/x.log": {"file": "x.log", "state": "ok", "text": "log text"},
   "/metrics?prefix=host_&hours=1": METRICS,
@@ -804,7 +883,7 @@ class FakeKelsod:
   def __init__(self):
     self.posts = []
     self.fail = None
-    self.api = 2
+    self.api = 3
     fake = self
 
     class Handler(BaseHTTPRequestHandler):

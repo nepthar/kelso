@@ -15,6 +15,7 @@ from kelso.lib.lifecycle.run import run_command
 
 SCHEDULED = "scheduled"
 SKIP = "skip"
+DISABLED = "disabled"
 
 
 @dataclass(frozen=True)
@@ -28,9 +29,12 @@ class CronRun:
   next_at: datetime
   # Whether the unit its command runs in is up; a tick skips it otherwise.
   runnable: bool
+  enabled: bool = True
 
   @property
   def status(self) -> str:
+    if not self.enabled:
+      return DISABLED
     return SCHEDULED if self.runnable else SKIP
 
 
@@ -52,7 +56,9 @@ def cron_runs(ctx: KelsoCtx) -> list[CronRun]:
       continue
     app = observation.app_id
     up = {c.run_unit for c in observation.containers if c.state.lower() == "running"}
-    loaded_at = ctx.app_store(app).get_meta("loaded_at")
+    store = ctx.app_store(app)
+    loaded_at = store.get_meta("loaded_at")
+    disabled = store.disabled_cron()
     for name, entry in spec.manifest.cron.items():
       since = last_ran.get(f"{app}/cron/{name}") or loaded_at
       runs.append(
@@ -64,6 +70,7 @@ def cron_runs(ctx: KelsoCtx) -> list[CronRun]:
           schedule=entry.schedule,
           next_at=_next(entry.schedule, _instant(since) if since else now),
           runnable=spec.commands[entry.command].run_unit in up,
+          enabled=name not in disabled,
         )
       )
   return sorted(runs, key=lambda run: (run.next_at, run.app_id, run.name))
@@ -83,7 +90,7 @@ def tick(
     now = datetime.now(UTC)
     ran = []
     for run in cron_runs(ctx):
-      if run.next_at > now or not run.runnable:
+      if run.next_at > now or not run.runnable or not run.enabled:
         continue
       try:
         _run(run, ctx, echo, started_by)
@@ -99,16 +106,23 @@ def cron_lock_path(ctx: KelsoCtx) -> Path:
   return ctx.config.lock_root / "cron.lock"
 
 
+def set_cron_enabled(ctx: KelsoCtx, app: AppID, name: str, enabled: bool) -> None:
+  """A disabled job is skipped until enabled; then it is due as if never off."""
+  jobs = ctx.require_loaded_spec(app).manifest.cron
+  if name not in jobs:
+    have = ", ".join(jobs) or "none"
+    raise ValueError(f"{app} has no cron job {name!r}; its cron jobs: {have}")
+  ctx.app_store(app).set_cron_disabled(name, not enabled)
+  logger.info("%s cron job %s of %s", "Enabled" if enabled else "Disabled", name, app)
+
+
 def _run(run: CronRun, ctx: KelsoCtx, echo: TextIO | None, started_by: str) -> None:
   by = f"cron {run.app_id} {run.name}"
   with ctx.app_lock(run.app_id, by):
     # Recorded before it runs, so a job that crashes waits for its next time
     # rather than running again every tick.
     with ctx.kelso_lock(by):
-      ctx.activity_log.write(
-        f"apps/{run.app_id}/cron/{run.name}",
-        datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z"),
-      )
+      ctx.activity_log.write(f"apps/{run.app_id}/cron/{run.name}", _stamp())
     args = {"job": run.name, "command": run.command}
     with Activity(
       ctx, "cron", app=run.app_id, args=args, echo=echo, started_by=started_by
@@ -116,6 +130,10 @@ def _run(run: CronRun, ctx: KelsoCtx, echo: TextIO | None, started_by: str) -> N
       code = run_command(run.app_id, run.command, shlex.split(run.args), ctx)
       if code != 0:
         raise RuntimeError(f"{run.command!r} exited with status {code}")
+
+
+def _stamp() -> str:
+  return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def _instant(text: str) -> datetime:

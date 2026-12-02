@@ -125,7 +125,7 @@ td.grow { width: 50%; min-width: 120px; }
 /* A "now" line across a timeline table, between what is to come and what ran. */
 tr.now-cursor td { position: relative; height: 18px; padding-top: 0; padding-bottom: 0; }
 tr.now-cursor td::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; }
-tr.now-cursor span { position: relative; padding: 0 8px 0 0; }
+tr.now-cursor span { position: relative; padding: 0 6px; }
 /* columns.js: drag a header's right edge. */
 .col-grip { position: absolute; top: 0; right: -3px; bottom: 0; width: 6px; z-index: 1; cursor: col-resize; touch-action: none; }
 th:last-child > .col-grip { right: 0; width: 4px; }
@@ -143,8 +143,8 @@ button, a.btn {
   height: 23px; padding: 0 9px; white-space: nowrap;
 }
 button .mdi { flex: none; width: 12px; height: 12px; }
-button.icon { width: 22px; height: 22px; padding: 0; }
-button.icon .mdi { width: 16px; height: 16px; }
+:is(button, a.btn).icon { width: 22px; height: 22px; padding: 0; }
+:is(button, a.btn).icon :is(.mdi, .line-icon) { width: 16px; height: 16px; }
 button.link { display: inline; height: auto; padding: 0; }
 :where(input:not([type=checkbox], [type=radio], [type=hidden]), select, textarea) { height: 24px; padding: 0 10px; }
 select { padding-right: 4px; }
@@ -341,3 +341,13 @@ td.links > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8
 td.links .via { flex: none; width: 76px; }
 .shell-away { padding: 10px 14px; }
 .shell-away .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+/* A scheduled job's switch (schedule_toggle): a track with a knob. */
+button.switch[role="switch"]:not(.link) { position: relative; width: 30px; height: 16px; padding: 0; vertical-align: middle; }
+button.switch[role="switch"]::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; }
+button.switch[aria-checked="true"]::after { left: 16px; }
+/* A toolbar button given an icon (the app page): a large icon over its label. */
+.toolbar .ribbon { flex-direction: column; gap: 3px; height: auto; min-width: 54px; padding: 4px 6px 3px; }
+.toolbar .ribbon :is(.mdi, .line-icon) { width: 22px; height: 22px; }
+.toolbar .ribbon span { font-size: 11px; line-height: 1; }
+.toolbar:has(.ribbon) { gap: 2px; padding: 3px 10px; }
+.toolbar:has(.ribbon) .toolbar-sep { height: 36px; }

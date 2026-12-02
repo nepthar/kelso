@@ -3,13 +3,14 @@ import queue
 import threading
 import time
 from collections.abc import Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
-import schedule
-
 from kelso.jobs.backup import BackupJob, DeleteBackupJob, ScheduledBackupJob
+from kelso.jobs.cleanup import CleanupJob
 from kelso.jobs.cmd import CmdJob
+from kelso.jobs.cron import CronTickJob
+from kelso.jobs.image_check import ImageCheckJob
 from kelso.jobs.job import DONE, FAILED, QUEUED, RUNNING, Job
 from kelso.jobs.load import LoadJob
 from kelso.jobs.metrics import HostMetricsJob, VolumeMetricsJob
@@ -21,11 +22,10 @@ from kelso.jobs.start import StartJob
 from kelso.jobs.stop import StopJob
 from kelso.jobs.update import UpdateJob
 from kelso.jobs.updown import DownJob, UpJob
-from kelso.lib.activity import BY_CRON, BY_KELSOD
-from kelso.lib.backup import backup_due
-from kelso.lib.image_check import check_images
+from kelso.lib.activity import BY_KELSOD
+from kelso.lib.backup import next_backup_at
+from kelso.lib.cronexpr import CronSchedule, describe
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.cron import tick
 
 logger = logging.getLogger("kelso.jobs")
 
@@ -58,14 +58,40 @@ JOBS: dict[str, type[Job]] = {
   "repo-remove": RepoRemoveJob,
   "volume-metrics": VolumeMetricsJob,
   "host-metrics": HostMetricsJob,
+  "cron-tick": CronTickJob,
+  "image-check": ImageCheckJob,
+  "cleanup": CleanupJob,
 }
 
+# Kelso's own upkeep: verb -> its cron schedule. `scheduled-backup` is one
+# too, on the [backup] schedule in config.toml, which is its only switch.
+EVERY = {
+  "host-metrics": "*/5 * * * *",
+  "cron-tick": "*/5 * * * *",
+  "volume-metrics": "0 * * * *",
+  "image-check": "0 4 * * *",
+}
+BUILTINS = (*EVERY, ScheduledBackupJob.name)
 
-def metric_schedule(submit: Callable[[str], None]) -> schedule.Scheduler:
-  sched = schedule.Scheduler()
-  sched.every(5).minutes.do(submit, "host-metrics")
-  sched.every().hour.do(submit, "volume-metrics")
-  return sched
+
+def builtin_schedules(ctx: KelsoCtx) -> dict[str, str | None]:
+  """Each of kelso's own jobs and its schedule; None for one never scheduled."""
+  return {**EVERY, ScheduledBackupJob.name: ctx.config.backup.schedule}
+
+
+def set_builtin_enabled(ctx: KelsoCtx, verb: str, enabled: bool) -> None:
+  """Caller holds the kelso lock."""
+  if verb == ScheduledBackupJob.name:
+    raise ValueError(
+      "Scheduled backups follow `schedule` under [backup] in config.toml; "
+      "set or remove it there to turn them on or off"
+    )
+  if verb not in EVERY:
+    raise ValueError(
+      f"{verb!r} is not one of kelso's scheduled jobs: {', '.join(EVERY)}"
+    )
+  ctx.kelso_db.set_builtin_disabled(verb, not enabled)
+  logger.info("%s %s", "Enabled" if enabled else "Disabled", verb)
 
 
 class JobRunner:
@@ -75,19 +101,21 @@ class JobRunner:
     self._queue: queue.Queue[str] = queue.Queue()
     self._lock = threading.Lock()
     self._thread: threading.Thread | None = None
-    self._sched: threading.Thread | None = None
-    self._cron: threading.Thread | None = None
+    self._last: dict[str, Job] = {}
     self._started = datetime.now()
+    # When kelsod last submitted each of EVERY; none yet means due at once.
+    self._ran: dict[str, datetime] = {}
+    self._sched_thread: threading.Thread | None = None
 
   def start(self) -> None:
     if self._thread is not None:
       raise RuntimeError("JobRunner is already running")
     self._thread = threading.Thread(target=self._work, name="kelso-jobs", daemon=True)
     self._thread.start()
-    self._sched = threading.Thread(
+    self._sched_thread = threading.Thread(
       target=self._schedule, name="kelso-jobs-sched", daemon=True
     )
-    self._sched.start()
+    self._sched_thread.start()
 
   def submit(
     self, verb: str, args: dict[str, str], ctx: KelsoCtx, *, started_by: str
@@ -98,11 +126,42 @@ class JobRunner:
       raise ValueError(f"Unknown verb {verb!r}; known verbs are: {known}")
     job = spec.prepare(args, ctx, started_by=started_by)
     with self._lock:
+      if spec.own_thread and self._busy_with(verb, args):
+        raise ValueError(f"{verb} is already running")
       self._jobs[job.id] = job
+      if verb in BUILTINS:
+        self._last[verb] = job
       self._trim()
       payload = job.as_dict()
-    self._queue.put(job.id)
+    if spec.own_thread and self._thread is not None:
+      threading.Thread(
+        target=self._run, args=(job.id,), name=f"kelso-{verb}", daemon=True
+      ).start()
+    else:
+      self._queue.put(job.id)
     return payload
+
+  def builtins(self, ctx: KelsoCtx) -> list[dict[str, Any]]:
+    disabled = ctx.kelso_db.disabled_builtins()
+    due = self._due(ctx, datetime.now())
+    with self._lock:
+      last = {verb: job.as_dict() for verb, job in self._last.items()}
+    rows = []
+    for verb, schedule in builtin_schedules(ctx).items():
+      enabled = verb not in disabled
+      rows.append(
+        {
+          "verb": verb,
+          "description": JOBS[verb].description,
+          "schedule": schedule,
+          "every": describe(schedule) if schedule else None,
+          "enabled": enabled,
+          "can_disable": verb in EVERY,
+          "next_at": _utc(due[verb]) if schedule and enabled else None,
+          "last": last.get(verb),
+        }
+      )
+    return rows
 
   def get(self, job_id: str) -> dict[str, Any] | None:
     with self._lock:
@@ -130,65 +189,47 @@ class JobRunner:
       self._run(self._queue.get())
 
   def _schedule(self) -> None:
-    sched = metric_schedule(self._submit_scheduled)
-    sched.every(5).minutes.do(self._start_cron_tick)
-    sched.every().minute.do(self._backup_if_due)
-    sched.every().day.do(self._start_image_check)
-    # Readers ignore readings over two hours old, so waiting a full interval
-    # after a restart leaves sizes blank for up to an hour.
-    sched.run_all()
     while True:
-      sched.run_pending()
-      time.sleep(1)
+      try:
+        self._submit_due(self._ctx_factory())
+      except Exception:  # noqa: BLE001 - a bad check must not kill the scheduler
+        logger.exception("could not check kelso's schedule")
+      # Schedules are to the minute: look again as the next one starts.
+      time.sleep(60 - datetime.now().second)
 
-  def _backup_if_due(self) -> None:
-    try:
-      ctx = self._ctx_factory()
-      if backup_due(ctx, since=self._started, now=datetime.now()):
-        self._submit_scheduled(ScheduledBackupJob.name)
-    except Exception:  # noqa: BLE001 - a bad check must not kill the scheduler
-      logger.exception("could not check the backup schedule")
+  def _due(self, ctx: KelsoCtx, now: datetime) -> dict[str, datetime]:
+    due = {
+      verb: CronSchedule.parse(text).next_after(self._ran[verb])
+      if verb in self._ran
+      else now
+      for verb, text in EVERY.items()
+    }
+    backup = next_backup_at(ctx, since=self._started)
+    if backup is not None:
+      due[ScheduledBackupJob.name] = backup
+    return due
 
-  def _start_cron_tick(self) -> None:
-    if self._cron is not None and self._cron.is_alive():
-      return
-    self._cron = threading.Thread(
-      target=self._cron_tick, name="kelso-cron", daemon=True
+  def _submit_due(self, ctx: KelsoCtx) -> None:
+    disabled = ctx.kelso_db.disabled_builtins()
+    now = datetime.now()
+    for verb, at in self._due(ctx, now).items():
+      if at > now or verb in disabled:
+        continue
+      self._ran[verb] = now
+      with self._lock:
+        if self._busy_with(verb, {}):
+          continue
+      try:
+        self.submit(verb, {}, ctx, started_by=BY_KELSOD)
+      except Exception:  # noqa: BLE001 - a missed run must not kill the scheduler
+        logger.exception("could not submit scheduled %s", verb)
+
+  def _busy_with(self, verb: str, args: dict[str, str]) -> bool:
+    """Caller holds self._lock."""
+    return any(
+      job.name == verb and job.args == args and job.state in (QUEUED, RUNNING)
+      for job in self._jobs.values()
     )
-    self._cron.start()
-
-  def _cron_tick(self) -> None:
-    try:
-      tick(self._ctx_factory(), by="cron tick (kelsod)", started_by=BY_CRON)
-    except Exception as e:  # noqa: BLE001 - a failed tick must not kill the thread
-      logger.exception("cron tick failed: %s", e)
-
-  def _start_image_check(self) -> None:
-    # Off the job queue: a registry that hangs must not hold up the boot `up`.
-    threading.Thread(
-      target=self._image_check, name="kelso-image-check", daemon=True
-    ).start()
-
-  def _image_check(self) -> None:
-    try:
-      check_images(self._ctx_factory())
-    except Exception:  # noqa: BLE001 - a failed check must not kill the thread
-      logger.exception("image check failed")
-
-  def _submit_scheduled(self, verb: str) -> None:
-    if self._busy_with(verb):
-      return
-    try:
-      self.submit(verb, {}, self._ctx_factory(), started_by=BY_KELSOD)
-    except Exception:  # noqa: BLE001 - a missed tick must not kill the scheduler
-      logger.exception("could not submit scheduled %s", verb)
-
-  def _busy_with(self, verb: str) -> bool:
-    with self._lock:
-      return any(
-        job.name == verb and job.state in (QUEUED, RUNNING)
-        for job in self._jobs.values()
-      )
 
   def _run(self, job_id: str) -> None:
     with self._lock:
@@ -215,3 +256,9 @@ class JobRunner:
         return
       if self._jobs[job_id].state in (DONE, FAILED):
         del self._jobs[job_id]
+
+
+def _utc(local: datetime | None) -> str | None:
+  if local is None:
+    return None
+  return local.astimezone(UTC).isoformat(timespec="seconds")

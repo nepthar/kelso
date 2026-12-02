@@ -16,9 +16,11 @@ from kelso.lib.apps import AppID
 from kelso.lib.bundle import KLSO_MD_SUFFIX, bundle_text, load_bundle, manifest_text
 from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG
 from kelso.lib.configflow import ConfigRequest
+from kelso.lib.cronexpr import describe as describe_schedule
 from kelso.lib.describe import AppDescription, describe
 from kelso.lib.docker import KelsoRunUnitStatus
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.lifecycle.cleanup import TEMP_AND_LOGS, UNUSED, cleanup_plans
 from kelso.lib.lifecycle.cron import cron_runs
 from kelso.lib.lifecycle.run import logs_text
 from kelso.lib.lifecycle.volumes import volumes_on_disk
@@ -367,9 +369,37 @@ def cron_view(ctx: KelsoCtx) -> list[dict[str, Any]]:
       "schedule": run.schedule,
       "next_at": run.next_at.astimezone(UTC).isoformat(timespec="seconds"),
       "status": run.status,
+      "enabled": run.enabled,
     }
     for run in cron_runs(ctx)
   ]
+
+
+def cleanup_view(ctx: KelsoCtx) -> dict[str, Any]:
+  plans = cleanup_plans(ctx)
+  unused, temp = plans[UNUSED], plans[TEMP_AND_LOGS]
+  apps = [(item, False) for item in temp.items] + [(i, True) for i in temp.skipped]
+  return {
+    "unused": {
+      "items": [
+        {
+          "kind": item.kind,
+          "app": str(item.app) if item.app else None,
+          "detail": item.detail,
+          "size": item.size,
+        }
+        for item in unused.items
+      ],
+      "size": unused.size,
+    },
+    "temp": {
+      "apps": [
+        {"app": str(item.app), "size": item.size, "running": running}
+        for item, running in sorted(apps, key=lambda pair: str(pair[0].app))
+      ],
+      "size": temp.size,
+    },
+  }
 
 
 def activity_view(
@@ -415,6 +445,7 @@ def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
   run_data = load_run_data(spec, ctx)
   description = describe(spec, run_data, ctx)
   volumes = _volumes(spec, description, ctx)
+  disabled_cron = ctx.app_store(app_id).disabled_cron()
   view.update(
     {
       "description": spec.description,
@@ -437,6 +468,16 @@ def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
           "desc": command.desc,
           "unit": command.run_unit,
           "cmd": command.cmd,
+          "cron": [
+            {
+              "job": job,
+              "schedule": entry.schedule,
+              "every": describe_schedule(entry.schedule),
+              "enabled": job not in disabled_cron,
+            }
+            for job, entry in spec.manifest.cron.items()
+            if entry.command == name
+          ],
         }
         for name, command in spec.commands.items()
       ],

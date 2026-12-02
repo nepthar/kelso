@@ -1,8 +1,8 @@
 {% extends "frame.html" %}
 {% from "macros.html" import job_button, when, status, empty, sub, bundle_status, bundle_load_button %}
 
-{% block commands %}
-{{ job_button('Add repo', 'repo-add', bar=true, default=true, title='Add a repo', done='/catalog',
+{% block toolbar %}
+{{ job_button('Add repo', 'repo-add', icon='plus-box-outline', bar=true, title='Add a repo', done='/catalog',
     desc='Kelso mirrors the folder and every app in it becomes part of your catalog. Nothing is loaded or started.',
     fields=[{'name': 'url', 'placeholder': 'github://user/repo/branch/folder'},
             {'name': 'name', 'placeholder': 'name (optional)'}]) }}
@@ -18,9 +18,9 @@
     {%- if repo.get('updated_at') %} · {{ when(repo.updated_at) }}{% endif %}</span>
   {%- if repo and not repo.get('exists') %}{{ status('not mirrored yet', 'attention') }}{% endif %}
   {%- if repo.get('removable') %}<span class="card-actions">
-  {%- if repo.get('url') %}{{ job_button('Update', 'repo-update', title='Update ' ~ name, args={'name': name}, autorun=true,
+  {%- if repo.get('url') %}{{ job_button('Update', 'repo-update', icon='refresh', title='Update ' ~ name, args={'name': name}, autorun=true,
       desc='Re-reads ' ~ repo.url ~ ' and replaces the local copy with what it holds now. Loaded apps keep running until you re-load them.') }}{% endif -%}
-  {{- job_button('Remove', 'repo-remove', title='Remove ' ~ name, args={'name': name}, danger=true, done='/catalog',
+  {{- job_button('Remove', 'repo-remove', icon='delete-outline', title='Remove ' ~ name, args={'name': name}, danger=true, done='/catalog',
       desc='Drops ' ~ name ~ ' from the catalog and deletes its mirrored copy.'
         ~ (' ' ~ bound|length ~ ' loaded app(s) came from it (' ~ bound|join(', ') ~ '); they keep running, but kelso will stop seeing updates for them.' if bound else '')) -}}
   </span>{% endif %}
@@ -42,7 +42,7 @@
     {%- if app.get('error') %}<pre class="bundle-error">{{ app.error }}</pre>{% endif %}
     {%- else %}{{ app.get('description') or '' }}{% endif %}
   </td>
-  <td class="act">{{ bundle_load_button(app) }}</td>
+  <td class="act">{{ bundle_load_button(app, icon=true) }}</td>
 </tr>
 {%- endmacro %}
 

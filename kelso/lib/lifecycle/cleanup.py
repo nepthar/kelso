@@ -1,3 +1,4 @@
+import os
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,9 +15,10 @@ from kelso.lib.docker import (
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle._common import logger
-from kelso.lib.lifecycle.rm import TEMP, removal_plan, rm
+from kelso.lib.lifecycle.rm import TEMP, TEMP_KINDS, removal_plan, rm
 from kelso.lib.lifecycle.rootfs import ROOTFS_IMAGE, run_as_root
-from kelso.lib.observations import observe
+from kelso.lib.metric import record_app_volume_sizes
+from kelso.lib.observations import AppObservation, observe
 from kelso.lib.restic import RESTIC_IMAGE
 
 Kind = Literal["incomplete restore", "image", "temp and logs", "routes"]
@@ -43,39 +45,80 @@ class Reclaim:
 @dataclass(frozen=True)
 class CleanupPlan:
   items: tuple[Reclaim, ...]
-  # Running apps whose temp and logs `--temp` leaves alone.
-  skipped: tuple[AppID, ...] = ()
+  # The temp and logs of running apps, which are left alone.
+  skipped: tuple[Reclaim, ...] = ()
 
   @property
   def size(self) -> int:
     return sum(item.size or 0 for item in self.items)
 
 
-def cleanup_plan(
-  ctx: KelsoCtx, *, temp: bool = False, app: AppID | None = None
-) -> CleanupPlan:
-  items = _incomplete_restores(ctx)
-  skipped: list[AppID] = []
+# What a cleanup takes: what nothing needs any more, or the temp and logs
+# volumes of stopped apps.
+UNUSED = "unused"
+TEMP_AND_LOGS = "temp"
+What = Literal["unused", "temp"]
+
+
+def cleanup_plan(ctx: KelsoCtx, what: What, *, app: AppID | None = None) -> CleanupPlan:
+  return _plan(ctx, what, ctx.observations(), app)
+
+
+def cleanup_plans(ctx: KelsoCtx) -> dict[What, CleanupPlan]:
+  """Both plans, from one look at the apps."""
   observations = ctx.observations()
-  if temp:
-    recorded = _recorded_temp_sizes(ctx)
-    for observation in observations:
-      if not observation.loaded:
-        continue
-      if observation.running_count:
-        skipped.append(observation.app_id)
-        continue
-      if removal_plan(observation.app_id, ctx, mode=TEMP).volume_paths:
-        app = observation.app_id
-        items.append(Reclaim("temp and logs", app, None, recorded.get(app)))
-  items += [
-    Reclaim("routes", o.app_id, None, None) for o in observations if o.orphaned_routes
-  ]
+  return {
+    what: _plan(ctx, what, observations, None) for what in (UNUSED, TEMP_AND_LOGS)
+  }
+
+
+def _plan(
+  ctx: KelsoCtx, what: What, observations: tuple[AppObservation, ...], app: AppID | None
+) -> CleanupPlan:
+  if what == TEMP_AND_LOGS:
+    items, skipped = _temp_and_logs(ctx, observations)
+  else:
+    items, skipped = _incomplete_restores(ctx), []
+    items += [
+      Reclaim("routes", o.app_id, None, None) for o in observations if o.orphaned_routes
+    ]
+    if app is None:
+      items += [
+        Reclaim("image", None, image, image.size) for image in _unused_images(ctx)
+      ]
   if app is not None:
-    items = [item for item in items if item.app == app]
-    return CleanupPlan(tuple(items), tuple(a for a in skipped if a == app))
-  items += [Reclaim("image", None, image, image.size) for image in _unused_images(ctx)]
+    items = [i for i in items if i.app == app]
+    skipped = [i for i in skipped if i.app == app]
   return CleanupPlan(tuple(items), tuple(skipped))
+
+
+def _temp_and_logs(
+  ctx: KelsoCtx, observations: tuple[AppObservation, ...]
+) -> tuple[list[Reclaim], list[Reclaim]]:
+  # Listed by what is on disk; the size is the last hourly reading, if any.
+  recorded = _recorded_temp_sizes(ctx)
+  roots = ctx.config.volume_roots
+  items: list[Reclaim] = []
+  skipped: list[Reclaim] = []
+  for observation in observations:
+    held = observation.app_id
+    if observation.loaded and any(
+      _has_files(roots[kind] / held) for kind in TEMP_KINDS
+    ):
+      item = Reclaim("temp and logs", held, None, recorded.get(held))
+      (skipped if observation.running_count else items).append(item)
+  return items, skipped
+
+
+def _has_files(folder: Path) -> bool:
+  if not folder.is_dir():
+    return False
+  unreadable: list[OSError] = []
+  for _, _, files in os.walk(folder, onerror=unreadable.append):
+    if files:
+      return True
+  # A folder kelso cannot read, such as one a container made as root, may hold files.
+  return bool(unreadable)
 
 
 def cleanup(plan: CleanupPlan, ctx: KelsoCtx) -> None:
@@ -97,6 +140,7 @@ def _reclaim(item: Reclaim, ctx: KelsoCtx) -> None:
     case Reclaim(kind="temp and logs", app=AppID() as app):
       with ctx.locked(by, app):
         rm(removal_plan(app, ctx, mode=TEMP), ctx)
+        record_app_volume_sizes(ctx, app, TEMP_KINDS)
     case Reclaim(kind="routes", app=AppID() as app):
       with ctx.locked(by, app):
         if not observe(app, ctx).orphaned_routes:

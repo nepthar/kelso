@@ -123,10 +123,10 @@ Advanced
   secret            Host secrets and the recovery phrase:
                     set | unset | reveal | rekey | recovery-phrase
   system            Set up and tear down this host:
-                    service | host-volume | volumes | purge
+                    service | host-volume | volumes | purge | cmd
   cleanup [APP]     What kelso no longer needs; --apply deletes it
-                    (--temp: stopped apps' temp and logs too)
-  cron              List upcoming cron jobs; cron tick runs the due ones
+                    (--temp: stopped apps' temp and logs instead)
+  cron              List scheduled jobs; disable or enable one
   root              Print the kelso root path
 
 `kelso help` lists the everyday commands; `kelso COMMAND --help` details one.

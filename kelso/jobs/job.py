@@ -5,7 +5,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any, TextIO
 
-from kelso.lib.activity import Activity
+from kelso.lib.activity import BY_KELSOD, Activity
 from kelso.lib.bundle import is_pathlike
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.load import LoadTarget, load_target
@@ -34,7 +34,11 @@ class Job:
   description: str
   required_args: tuple[str, ...] = ()
   optional_args: tuple[str, ...] = ()
-  record_activity: bool = True
+  # Kelso's own schedule runs it without an activity log; a run anyone else
+  # starts is recorded as usual.
+  quiet_on_schedule: bool = False
+  # Runs on a thread of its own rather than the queue, which it could hold up.
+  own_thread: bool = False
   app: str | None = None
 
   def __init__(self, started_by: str) -> None:
@@ -79,15 +83,18 @@ class Job:
     *,
     started_by: str,
     echo: TextIO | None = None,
+    echo_logs: bool = True,
   ) -> Job:
     job = cls.prepare(args, ctx, started_by=started_by)
-    job.execute(ctx, echo=echo)
+    job.execute(ctx, echo=echo, echo_logs=echo_logs)
     return job
 
-  def execute(self, ctx: KelsoCtx, *, echo: TextIO | None = None) -> None:
+  def execute(
+    self, ctx: KelsoCtx, *, echo: TextIO | None = None, echo_logs: bool = True
+  ) -> None:
     self.state = RUNNING
     self.started_at = _now()
-    if not self.record_activity:
+    if self.quiet_on_schedule and self.started_by == BY_KELSOD:
       self._execute_quiet(ctx)
       return
     activity = Activity(
@@ -96,6 +103,7 @@ class Job:
       app=self.app,
       args=self.args,
       echo=echo,
+      echo_logs=echo_logs,
       started_by=self.started_by,
     )
     ok = False
@@ -119,6 +127,7 @@ class Job:
       ok = True
     except Exception as e:
       self.error = str(e)
+      logger.warning("%s failed: %s", self.name, e)
       raise
     finally:
       self.state = DONE if ok else FAILED

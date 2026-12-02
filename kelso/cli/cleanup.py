@@ -4,7 +4,7 @@ import logging
 from tabulate import tabulate
 
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import cleanup, cleanup_plan
+from kelso.lib.lifecycle import TEMP_AND_LOGS, UNUSED, cleanup, cleanup_plan
 from kelso.lib.util import fmt_size
 
 logger = logging.getLogger("kelso.cli")
@@ -19,12 +19,12 @@ def register(subparsers) -> None:
     "app",
     nargs="?",
     metavar="APP",
-    help="Only what this app left: its orphaned routes, and with --temp its temp",
+    help="Only what this app left: its orphaned routes, or with --temp its temp",
   )
   parser.add_argument(
     "--temp",
     action="store_true",
-    help="Also empty the temp and logs volumes of stopped apps; they stay loaded",
+    help="Empty the temp and logs volumes of stopped apps instead; they stay loaded",
   )
   parser.add_argument("--apply", action="store_true", help="Delete what is shown")
   parser.set_defaults(func=run, activity=lambda a: "cleanup" if a.apply else None)
@@ -33,9 +33,9 @@ def register(subparsers) -> None:
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   app = ctx.resolve_app_id(args.app, prefer_loaded=True) if args.app else None
   with ctx.kelso_lock("cleanup"):
-    plan = cleanup_plan(ctx, temp=args.temp, app=app)
-  for app in plan.skipped:
-    logger.info("Leaving the temp and logs of %s: it is running", app)
+    plan = cleanup_plan(ctx, TEMP_AND_LOGS if args.temp else UNUSED, app=app)
+  for item in plan.skipped:
+    logger.info("Leaving the temp and logs of %s: it is running", item.app)
 
   if not plan.items:
     print("Nothing to clean up.")

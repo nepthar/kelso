@@ -115,3 +115,15 @@ def test_cleanup_temp_empties_stopped_apps_and_skips_running_ones(kelso_env):
   assert kelso_env.run("cleanup", "--temp", "--apply").returncode == 0
   assert cache.is_dir()
   assert not (cache / "junk").exists()
+
+
+def test_cleanup_and_cleanup_temp_each_list_their_own_half(kelso_env):
+  kelso_env.seed_db(ORPHAN_ROUTE)
+  assert kelso_env.run("load", BASIC).returncode == 0
+  assert "temp and logs" not in kelso_env.run("cleanup", "--temp").stdout
+  (kelso_env.volumes_root / "temp" / BASIC / "cache" / "junk").write_text("x")
+
+  temp = kelso_env.run("cleanup", "--temp").stdout
+  assert "temp and logs" in temp and "io.example.abandoned" not in temp
+  unused = kelso_env.run("cleanup").stdout
+  assert "io.example.abandoned" in unused and "temp and logs" not in unused
