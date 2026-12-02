@@ -270,6 +270,29 @@ The repo's name is the card's title, its location follows in the strip, and
 its Update and Remove buttons sit at the strip's right end. An app's name
 opens its own page, with its access card and manifest.
 
+**Overview.** Underline tabs pick the time frame: Hour, Day, Week, Month,
+Year. Then two cards.
+
+- Usage is a stack of **tracks** on one time axis: Activity (Hour and Day
+  only), CPU, Memory, and one per disk. A track has its name, its figure now
+  and a line of facts on the left, and its plot on the right, full width.
+  The figure now is the one place data is set at 16px mono.
+- A graph is a 1.25px ink line over a strip-colored area, ruled at 0% and
+  100% with a hairline at 50%, and a scale in mono 11px in a gutter at the
+  right. Where a point covers a range (a rolled-up hour or day), a darker
+  band shows its lowest to its highest. Under the graph, one fixed-height
+  line gives low, mean and peak.
+- The Activity lane is one mark a column of time: taller the more kelso did,
+  red if anything failed, dim when it was only an app's own schedule.
+- Pointing at a moment in any track draws a 1px line through all of them
+  and, while the lane is there, a small bordered tip beside it listing what
+  ran. The tip is the panel color with a line-strong border: no shadow.
+- Apps is one table: a 4px meter and a figure for each of CPU, memory and
+  disk, then threads. Pointing at a row dims every graph's total and draws
+  that row's share in ink-3; clicking keeps it. Rows using no CPU or memory
+  fold into one row once there are two. "Everything else" is the host less
+  the apps, and the foot row is the host.
+
 **Every other list page** (Routes, Volumes, Backups, Cron, Activity, Cleanup)
 is the header bar and one card holding one table. Cron has two underline
 tabs: Apps, the manifests' `[cron]` jobs, and Kelso, kelsod's own schedule.

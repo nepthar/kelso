@@ -73,6 +73,12 @@
 <span class="status{{ ' ' ~ kind if kind }}"{% if title %} title="{{ title }}"{% endif %}><span class="mark"></span>{{ text }}</span>
 {%- endmacro %}
 
+{#- A 4px bar filled to `percent`. `level`: attention or danger when what it
+  measures is running out; otherwise ink. -#}
+{% macro meter(percent, level="") -%}
+<svg class="meter{{ ' ' ~ level if level }}" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect width="{{ [percent, 100]|min }}" height="4"/></svg>
+{%- endmacro %}
+
 {#- A name that labels the thing beside it, e.g. the route provider a URL
   goes through. A label, not a control: hairline and dim, never colored. -#}
 {% macro tag(text, title="") -%}

@@ -13,7 +13,7 @@ from kelso.jobs.cron import CronTickJob
 from kelso.jobs.image_check import ImageCheckJob
 from kelso.jobs.job import DONE, FAILED, QUEUED, RUNNING, Job
 from kelso.jobs.load import LoadJob
-from kelso.jobs.metrics import HostMetricsJob, VolumeMetricsJob
+from kelso.jobs.metrics import HostMetricsJob, MetricsRollupJob, VolumeMetricsJob
 from kelso.jobs.remove import RmJob, UnloadJob
 from kelso.jobs.repo import RepoAddJob, RepoRemoveJob, RepoUpdateJob
 from kelso.jobs.restart import RestartJob
@@ -58,6 +58,7 @@ JOBS: dict[str, type[Job]] = {
   "repo-remove": RepoRemoveJob,
   "volume-metrics": VolumeMetricsJob,
   "host-metrics": HostMetricsJob,
+  "metrics-rollup": MetricsRollupJob,
   "cron-tick": CronTickJob,
   "image-check": ImageCheckJob,
   "cleanup": CleanupJob,
@@ -69,6 +70,7 @@ EVERY = {
   "host-metrics": "*/5 * * * *",
   "cron-tick": "*/5 * * * *",
   "volume-metrics": "0 * * * *",
+  "metrics-rollup": "20 0 * * *",
   "image-check": "0 4 * * *",
 }
 BUILTINS = (*EVERY, ScheduledBackupJob.name)
@@ -95,7 +97,9 @@ def set_builtin_enabled(ctx: KelsoCtx, verb: str, enabled: bool) -> None:
 
 
 class JobRunner:
-  def __init__(self, ctx_factory: Callable[[], KelsoCtx]) -> None:
+  def __init__(
+    self, ctx_factory: Callable[[], KelsoCtx], *, startup_jobs: bool = True
+  ) -> None:
     self._ctx_factory = ctx_factory
     self._jobs: dict[str, Job] = {}
     self._queue: queue.Queue[str] = queue.Queue()
@@ -104,7 +108,9 @@ class JobRunner:
     self._last: dict[str, Job] = {}
     self._started = datetime.now()
     # When kelsod last submitted each of EVERY; none yet means due at once.
-    self._ran: dict[str, datetime] = {}
+    self._ran: dict[str, datetime] = (
+      {} if startup_jobs else dict.fromkeys(EVERY, self._started)
+    )
     self._sched_thread: threading.Thread | None = None
 
   def start(self) -> None:

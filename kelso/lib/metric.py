@@ -1,3 +1,4 @@
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -9,6 +10,10 @@ from kelso.lib.kelso import KelsoCtx
 from kelso.lib.util import path_size
 
 CPU_SAMPLE_S = 0.2
+# Busy and total CPU seconds when this process last recorded a reading.
+_cpu_before: tuple[float, float] | None = None
+# docker prints memory in binary units, and anything under 1 KiB in bytes.
+_MEM_UNITS = {"B": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3, "TiB": 1024**4}
 
 
 @dataclass(frozen=True)
@@ -99,7 +104,10 @@ def record_volume_sizes(ctx: KelsoCtx) -> int:
 
 def record_host_stats(ctx: KelsoCtx) -> int:
   n = 0
-  cpu = cpu_used_ratio()
+  cpu = cpu_used_since_last()
+  if cpu is None:
+    # Nothing to measure from yet: kelsod just started, or this is a one-off run.
+    cpu = cpu_used_ratio()
   if cpu is not None:
     ctx.record_gauge("host_cpu_used_ratio", cpu)
     n += 1
@@ -111,6 +119,8 @@ def record_host_stats(ctx: KelsoCtx) -> int:
   if swap is not None:
     ctx.record_gauge("host_swap_used_ratio", swap)
     n += 1
+  ctx.record_gauge("host_process_count", len(psutil.pids()))
+  n += 1
   for disk in kelso_disks(ctx):
     ratio = drive_used_ratio(disk.mountpoint)
     if ratio is None:
@@ -122,6 +132,19 @@ def record_host_stats(ctx: KelsoCtx) -> int:
 
 def cpu_used_ratio(*, sample_s: float = CPU_SAMPLE_S) -> float:
   return psutil.cpu_percent(interval=sample_s) / 100.0
+
+
+def cpu_used_since_last() -> float | None:
+  """Average CPU use since this process last asked; None the first time."""
+  global _cpu_before
+  times = psutil.cpu_times()
+  # Linux counts guest time inside user time as well.
+  total = sum(times) - getattr(times, "guest", 0) - getattr(times, "guest_nice", 0)
+  busy = total - times.idle - getattr(times, "iowait", 0)
+  before, _cpu_before = _cpu_before, (busy, total)
+  if before is None or total <= before[1]:
+    return None
+  return max(0.0, min(1.0, (busy - before[0]) / (total - before[1])))
 
 
 def mem_used_ratio() -> float | None:
@@ -204,45 +227,56 @@ def record_app_stats(ctx: KelsoCtx) -> int:
     return 0
   n = 0
   for app_id, units in load_kelso_run_unit_status().items():
-    cpus: list[float] = []
-    mems: list[float] = []
-    for unit in units:
-      if unit.state.lower() != "running":
-        continue
-      pair = _stats_for(unit.container_id, by_id)
-      if pair is None:
-        continue
-      cpus.append(pair[0])
-      mems.append(pair[1])
-    if not cpus:
+    stats = [
+      found
+      for unit in units
+      if unit.state.lower() == "running"
+      and (found := _stats_for(unit.container_id, by_id)) is not None
+    ]
+    if not stats:
       continue
-    ctx.record_gauge(f"cpu_used_ratio/{app_id}", sum(cpus))
-    ctx.record_gauge(f"mem_used_ratio/{app_id}", sum(mems) / len(mems))
-    n += 2
+    # An app is the sum of its run units.
+    ctx.record_gauge(f"cpu_used_ratio/{app_id}", sum(s.cpu for s in stats))
+    ctx.record_gauge(f"mem_used_bytes/{app_id}", sum(s.mem_bytes for s in stats))
+    ctx.record_gauge(f"process_count/{app_id}", sum(s.processes for s in stats))
+    n += 3
   return n
 
 
-def _container_stats() -> dict[str, tuple[float, float]]:
+@dataclass(frozen=True)
+class ContainerStats:
+  # One busy CPU is 1.0.
+  cpu: float
+  mem_bytes: int
+  processes: int
+
+
+def _container_stats() -> dict[str, ContainerStats]:
   result = docker_run_command(["stats", "--no-stream"], check=False)
   if result.returncode != 0:
     return {}
-  out: dict[str, tuple[float, float]] = {}
+  out: dict[str, ContainerStats] = {}
   for row in result.data:
     cid = row.get("ID") or row.get("Container") or ""
     if not cid:
       continue
-    out[cid] = (_pct(row.get("CPUPerc")), _pct(row.get("MemPerc")))
+    pids = str(row.get("PIDs") or "")
+    out[cid] = ContainerStats(
+      _pct(row.get("CPUPerc")),
+      _mem_bytes(row.get("MemUsage")),
+      int(pids) if pids.isdigit() else 0,
+    )
   return out
 
 
 def _stats_for(
-  container_id: str, by_id: dict[str, tuple[float, float]]
-) -> tuple[float, float] | None:
+  container_id: str, by_id: dict[str, ContainerStats]
+) -> ContainerStats | None:
   if container_id in by_id:
     return by_id[container_id]
-  for cid, pair in by_id.items():
+  for cid, stats in by_id.items():
     if container_id.startswith(cid) or cid.startswith(container_id):
-      return pair
+      return stats
   return None
 
 
@@ -253,3 +287,14 @@ def _pct(raw: str | None) -> float:
     return float(raw.strip().rstrip("%")) / 100.0
   except ValueError:
     return 0.0
+
+
+def _mem_bytes(raw: str | None) -> int:
+  """The used half of docker's `454.4MiB / 1000MiB`, in bytes."""
+  used = re.fullmatch(r"([0-9.]+)([A-Za-z]+)", (raw or "").split("/")[0].strip())
+  if used is None or used[2] not in _MEM_UNITS:
+    return 0
+  try:
+    return int(float(used[1]) * _MEM_UNITS[used[2]])
+  except ValueError:
+    return 0

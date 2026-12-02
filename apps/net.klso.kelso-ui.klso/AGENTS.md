@@ -62,6 +62,7 @@ markup again, and add one when a second page needs the same thing.
 | `command(label, href, default, icon)` | A header or toolbar button that goes somewhere; `icon=` makes it a ribbon entry |
 | `log_button(label, log, title)` | Opens a finished run's output |
 | `icon_button`, `tag`, `sub`, `when`, `empty` | Row actions and small text |
+| `meter(percent, level)` | A 4px bar; `level`: `attention` or `danger` when what it measures is running out |
 | `config_form(request, action, hidden, title, cancel)` | A kelsod ConfigRequest as a card with its groups as tabs |
 
 **No inline script, no inline style.** The Content-Security-Policy refuses

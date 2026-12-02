@@ -1174,6 +1174,8 @@ def test_metrics_returns_recent_gauge_history(kelso_env, client):
   assert "t" in series[0]
   assert "host_mem_used_ratio" not in body["metrics"]
   assert "cpu_used_ratio/demo.app" not in body["metrics"]
+  assert body["step"] == 300
+  assert body["latest"]["host_cpu_used_ratio"]["v"] == 0.4
 
 
 def test_metrics_drops_points_older_than_hours(kelso_env, client):
@@ -1235,6 +1237,7 @@ def test_host_reports_its_size_and_the_disks_kelso_uses(kelso_env, client):
   assert body["cpus"] > 0
   assert 0 < body["memory_used_bytes"] <= body["memory_bytes"]
   assert body["uptime_seconds"] > 0
+  assert body["processes"] > 0
   assert len(body["load"]) == 3
   [disk] = body["disks"]
   assert 0 < disk["used_bytes"] <= disk["total_bytes"]
@@ -1303,6 +1306,7 @@ def test_builtins_list_kelsos_own_schedule(kelso_env, client, jobs):
     "host-metrics",
     "cron-tick",
     "volume-metrics",
+    "metrics-rollup",
     "image-check",
     "scheduled-backup",
   }

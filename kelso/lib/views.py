@@ -8,7 +8,7 @@ from typing import Any
 
 import psutil
 
-from kelso.lib import activity
+from kelso.lib import activity, rollup
 from kelso.lib import backup as backup_lib
 from kelso.lib.access import access_view
 from kelso.lib.app_inventory import CatalogEntry
@@ -77,14 +77,26 @@ def _listed(observation: AppObservation, ctx: KelsoCtx) -> dict[str, Any]:
 
 
 def metrics_view(ctx: KelsoCtx, prefix: str, hours: int) -> dict[str, Any]:
+  """Gauges over the last `hours`, in buckets `step` seconds long, and each one's newest reading."""
   until = int(datetime.now(UTC).timestamp())
   since = until - hours * 60 * 60
-  metrics: dict[str, list[dict[str, int | float]]] = {}
-  for key, entries in ctx.history_gauges(prefix, since).items():
-    metrics[key.removeprefix("gauge/")] = [
-      {"t": e.unix_seconds, "v": float(e.value)} for e in entries
-    ]
-  return {"since": since, "until": until, "metrics": metrics}
+  tier = rollup.tier_for(until - since)
+  rollups = rollup.read_rollups(ctx, tier, prefix, since, until)
+  return {
+    "since": since,
+    "until": until,
+    "step": tier.bucket_s,
+    "metrics": {
+      key.removeprefix("gauge/"): [
+        {"t": r.t, "v": r.mean, "min": r.low, "max": r.high} for r in buckets
+      ]
+      for key, buckets in rollups.items()
+    },
+    "latest": {
+      key.removeprefix("gauge/"): {"t": e.unix_seconds, "v": float(e.value)}
+      for key, e in ctx.read_gauges(prefix).items()
+    },
+  }
 
 
 def catalog_view(ctx: KelsoCtx) -> list[dict[str, Any]]:
@@ -282,6 +294,7 @@ def host_view(ctx: KelsoCtx) -> dict[str, Any]:
     "memory_bytes": memory.total,
     "memory_used_bytes": memory.total - memory.available,
     "uptime_seconds": int(time.time() - psutil.boot_time()),
+    "processes": len(psutil.pids()),
     "load": list(os.getloadavg()),
     "disks": disks,
   }

@@ -221,18 +221,54 @@ pre.bundle-error { font-size: 11px; }
 .fold > summary:hover { background: var(--foot); }
 
 /* --- Host overview and disk usage ------------------------------------------ */
-.resource-bar { background: var(--strip); }
-.resource-bar rect { fill: var(--ink); }
-.history { --lit: var(--well-fg); background: var(--well); border-radius: 3px; }
-/* The graph's grid: a line every 20% up and the same distance across. Each
-   tile draws its top line; the extra pixel is the bottom one, at 0%. */
-.history-plot {
-  background-image: linear-gradient(color-mix(in srgb, var(--lit) 22%, var(--well)) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--lit) 22%, var(--well)) 1px, transparent 1px);
-  background-size: 24px 24px;
+.track + .track:not(.axis) { border-top: 1px solid var(--strip); }
+.track-head h3 { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-2); }
+.gauge-value { font: 600 16px var(--mono); border-radius: 2px; }
+.gauge-value.attention { background: var(--attention-wash); }
+.gauge-value.danger { color: var(--danger); }
+.fact { font-size: 12px; color: var(--ink-3); }
+.fact .mono { color: var(--ink); }
+/* The graph: 0% and 100% ruled, 50% a hairline, time running left to right. */
+.graph-plot {
+  border-top: 1px solid var(--strip); border-bottom: 1px solid var(--line-strong);
+  background: linear-gradient(var(--strip), var(--strip)) 0 50% / calc(100% - var(--gutter)) 1px no-repeat;
 }
-.history-plot polyline { fill: none; stroke: var(--lit); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
-.history-none { color: var(--well-dim); }
-.resource-notes { color: var(--ink-3); }
+.graph-plot polygon { fill: var(--strip); }
+/* Past a week each point is an hour or a day: the band is its low to its high. */
+.graph-plot polygon.band { fill: var(--line-strong); }
+.graph-plot polyline { fill: none; stroke: var(--ink); stroke-width: 1.25; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+/* The activity lane: a mark a column, taller the more kelso did in it. */
+.lane { border-bottom: 1px solid var(--line-strong); }
+.lane rect { fill: var(--ink); }
+.lane rect.routine { fill: var(--off); }
+.lane rect.failed { fill: var(--danger); }
+/* A row of the Apps table is pointed at: the total steps back, and the row's
+   share is drawn over it. */
+.track-plot .share { display: none; }
+.track-plot .share.shown { display: inline; }
+.graph-plot .share polygon { fill: var(--ink-3); }
+.tracks.sharing .total polyline { stroke: var(--off); }
+.tracks.sharing .total polygon.band { fill: var(--line); }
+.tracks.sharing .lane .total rect { fill: var(--line); }
+.cursor { background: var(--ink-3); }
+.graph-scale, .graph-foot, .graph-axis { font-size: 11px; color: var(--ink-3); }
+.graph-scale { font-family: var(--mono); }
+.graph-none { color: var(--ink-3); }
+.graph-share { color: var(--ink); }
+.gauge-holds { font-size: 12px; color: var(--ink-3); }
+.lane-tip { background: var(--panel); border: 1px solid var(--line-strong); border-radius: 3px; font: 12px var(--mono); }
+.lane-tip-when { font-family: var(--sans); font-weight: 600; }
+.lane-tip .routine { color: var(--ink-3); }
+.lane-tip .failed { color: var(--danger); }
+.usage-rows tbody tr { cursor: default; }
+.usage-rows tbody tr:is(:hover, :focus, .kept) { background: var(--strip); outline: 0; }
+.usage-rows tbody tr.kept td.name { font-weight: 600; }
+.usage-rows tbody:not(:last-of-type) tr:last-child td { border-bottom: 1px solid var(--strip); }
+.usage-rows tfoot td { border-top: 1px solid var(--line); font-weight: 600; }
+.meter { background: var(--strip); }
+.meter rect { fill: var(--ink); }
+.meter.attention rect { fill: var(--attention); }
+.meter.danger rect { fill: var(--danger); }
 .usage { background: var(--panel); border: 1px solid var(--line); border-radius: 2px; }
 .usage .mine { fill: var(--ink); } .usage .other { fill: var(--off); }
 .swatch { border: 1px solid var(--line); border-radius: 2px; }

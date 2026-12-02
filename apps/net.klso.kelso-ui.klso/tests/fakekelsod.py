@@ -792,9 +792,87 @@ METRICS = {
   "since": 1790181950,
   "until": 1790185550,
   "metrics": {
-    "host_cpu_used_ratio": [{"t": 1790182164, "v": 0.016}, {"t": 1790182464, "v": 0.5}],
+    "host_cpu_used_ratio": [
+      {"t": 1790182164, "v": 0.016},
+      {"t": 1790182464, "v": 0.5},
+      {"t": 1790185500, "v": 0.5},
+    ],
     "host_mem_used_ratio": [],
     "host_drive_used_ratio/sda2": [{"t": 1790185550, "v": 0.42}],
+    "cpu_used_ratio/immich": [{"t": 1790182250, "v": 1.2}, {"t": 1790185500, "v": 0.6}],
+    "mem_used_bytes/immich": [{"t": 1790185500, "v": 2 * 1024**3}],
+    "process_count/immich": [{"t": 1790185500, "v": 14}],
+    # On sda2, which holds bulk; no disk here holds data.
+    "volume_size_bytes/immich/bulk/photos": [{"t": 1790185500, "v": 512 * 1024**3}],
+    "volume_size_bytes/immich/data/db": [{"t": 1790185500, "v": 1024**3}],
+  },
+}
+
+# What kelso did during METRICS' hour, newest first, and one run before it.
+LANE = {
+  "activity": [
+    {
+      "ts": "2026-09-23T17:40:00Z",
+      "app_id": "jellyfin",
+      "verb": "cron",
+      "args": {"job": EVIL},
+      "status": "ok",
+      "duration_ms": 100,
+      "started_by": "cron",
+    },
+    {
+      "ts": "2026-09-23T17:30:00Z",
+      "app_id": None,
+      "verb": "scheduled-backup",
+      "status": "error",
+      "duration_ms": 60000,
+      "started_by": "kelsod",
+    },
+    {
+      "ts": "2026-09-23T17:00:10Z",
+      "app_id": "immich",
+      "verb": "cron",
+      "args": {"job": "tidy"},
+      "status": "ok",
+      "duration_ms": 200,
+      "started_by": "cron",
+    },
+    {
+      "ts": "2026-09-23T17:00:05Z",
+      "app_id": "immich",
+      "verb": "restart",
+      "status": "ok",
+      "duration_ms": 4000,
+      "started_by": "kelso_ui",
+    },
+    {
+      "ts": "2026-09-23T15:00:00Z",
+      "app_id": "immich",
+      "verb": "start",
+      "status": "ok",
+      "duration_ms": 900,
+      "started_by": "cli",
+    },
+  ]
+}
+
+# Past a week: one bucket a point, with its low and high.
+# Each gauge's newest reading, as /metrics sends beside its buckets.
+METRICS["step"] = 300
+METRICS["latest"] = {
+  name: points[-1] for name, points in METRICS["metrics"].items() if points
+}
+
+ROLLED = {
+  "since": 1790181950,
+  "until": 1790185550,
+  "step": 86400,
+  "latest": METRICS["latest"],
+  "metrics": {
+    "host_cpu_used_ratio": [
+      {"t": 1790182164, "v": 0.2, "min": 0.1, "max": 0.9},
+      {"t": 1790182464, "v": 0.4, "min": 0.3, "max": 0.5},
+    ],
   },
 }
 
@@ -803,6 +881,7 @@ HOST = {
   "memory_bytes": 8 * 1024**3,
   "memory_used_bytes": 3 * 1024**3,
   "uptime_seconds": 12 * 86400 + 4 * 3600,
+  "processes": 214,
   "load": [0.42, 0.38, 0.3],
   "disks": [
     {
@@ -868,12 +947,17 @@ GET = {
   "/route-providers/web/routes": PUBLISHED_ROUTES,
   "/route-providers/fresh/config-request?kind=pangolin": NEW_PROVIDER_CONFIG,
   "/activity?limit=100": ACTIVITY,
+  "/activity?limit=2000": LANE,
   "/cron": CRON,
   "/builtins": BUILTINS,
   "/cleanup": CLEANUP,
   "/activity?verb=cron&limit=25": CRON_RUNS,
   "/activity/x.log": {"file": "x.log", "state": "ok", "text": "log text"},
   "/metrics?prefix=host_&hours=1": METRICS,
+  "/metrics?prefix=&hours=24": METRICS,
+  "/metrics?prefix=&hours=168": METRICS,
+  "/metrics?prefix=&hours=720": ROLLED,
+  "/metrics?prefix=&hours=8760": ROLLED,
   "/host": HOST,
   "/jobs/j1": {"id": "j1", "state": "done", "log": "x.log"},
 }
