@@ -881,12 +881,14 @@ def test_app_view_carries_what_a_detail_page_needs(kelso_env, client):
     "level": "caution",
     "summary": "open — reaches any internet or LAN host, unlogged",
     "details": [],
+    "source": ["app", "network_mode"],
   }
   assert access["Host access"] == {
     "category": "Host access",
     "level": "info",
     "summary": "none",
     "details": [],
+    "source": [],
   }
 
 

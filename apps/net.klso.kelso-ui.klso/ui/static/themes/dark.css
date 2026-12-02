@@ -8,9 +8,11 @@
   --ink: #ECEEF0;  --ink-2: #C0C4C8;  --ink-3: #9BA1A6;
   --link: #6CB6FF;  --primary-wash: #15263A;
   --ok: #3FB950;  --warning: #F97316;  --danger: #F4655A;  --off: #6F757C;
+  --danger-wash: #4A1F1C;
   --attention: #FACC15;  --attention-ink: #1F2328;  --attention-wash: #5A4A0C;
   --notice: #2A2511;  --notice-line: #5C4F1E;
   --well: #0B0C0D;  --well-fg: #E6E4DF;  --well-dim: #A3A19B;
+  --code-key: #C4A5F5;  --code-comment: #8FB573;  --code-number: #5CC8C8;  --code-ref: #F08FC0;
 
   --ansi-0: #0B0C0D;  --ansi-8: #8A8780;
   --ansi-1: #FF7B72;  --ansi-9: #FFA198;

@@ -206,6 +206,16 @@ pre { background: var(--well); color: var(--well-fg); border-radius: 3px; }
 pre.manifest { background: var(--panel); color: var(--ink); border-radius: 0 0 2px 2px; line-height: 1.5; }
 .hljs-comment { color: var(--ink-3); font-style: italic; }
 .hljs-section { font-weight: 600; }
+/* A TOML document set out again: what frames a value is fainter than the value. */
+.toml-p { color: var(--off); }
+.toml-k { color: var(--code-key); }
+.toml-h { font-weight: 500; }
+.toml-c { color: var(--code-comment); font-style: italic; }
+.toml-v { color: var(--code-number); }
+.toml-r { color: var(--code-ref); }
+.toml-mark { border-left: 3px solid; }
+.toml-mark.danger { background: var(--danger-wash); border-color: var(--danger); }
+.toml-mark.caution { background: var(--attention-wash); border-color: var(--attention); }
 .hljs-string, .hljs-number, .hljs-literal { color: var(--ink-2); }
 .hljs-punctuation, .hljs-meta { color: var(--ink-3); }
 

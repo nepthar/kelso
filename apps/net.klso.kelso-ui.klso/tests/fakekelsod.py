@@ -401,6 +401,7 @@ CATALOG = {
               "level": "caution",
               "summary": "open — reaches any internet or LAN host, unlogged",
               "details": [],
+              "source": ["app", "version"],
             },
           ],
         },

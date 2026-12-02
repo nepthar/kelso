@@ -198,6 +198,8 @@ code { padding: 0 3px; }
 pre code { padding: 0; }
 pre.manifest { padding: 7px 12px; overflow: auto; white-space: pre; }
 .card > pre.manifest { max-height: 70vh; }
+/* A marked line runs to the card's edges, through the pre's padding. */
+.toml-mark { display: inline-block; box-sizing: content-box; min-width: 100%; margin: 0 -12px; padding: 0 12px 0 9px; }
 
 /* --- notices and the access card ------------------------------------------ */
 .notice { padding: 5px 12px; }

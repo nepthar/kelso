@@ -31,6 +31,8 @@ TOKENS = (
   "--warning",
   "--danger",
   "--off",
+  # the highlight behind a line that is a danger
+  "--danger-wash",
   # needs the operator: a fill, the type on it, the highlight behind a value
   "--attention",
   "--attention-ink",
@@ -41,6 +43,11 @@ TOKENS = (
   "--well",
   "--well-fg",
   "--well-dim",
+  # a manifest's text: keys, comments, numbers and booleans, ${references}
+  "--code-key",
+  "--code-comment",
+  "--code-number",
+  "--code-ref",
   # the terminal's sixteen colors: black red green yellow blue magenta cyan
   # white, then the bright eight. Drawn on --well.
   *(f"--ansi-{i}" for i in range(16)),

@@ -1,5 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import byline, access_card, card, empty, bundle_status, bundle_load_button %}
+{% from "macros.html" import byline, access_card, card, manifest_card, empty, bundle_status, bundle_load_button %}
 
 {% block headnote %}{{ bundle_status(app) }}{% if app.get('version') %}<span class="mono">{{ app.version }}</span>{% endif %}{% endblock %}
 
@@ -26,11 +26,7 @@
 {% endcall %}
 </div>
 
-{% call card('Manifest') %}
-{% if app.get('text') %}
-<pre class="manifest"><code class="language-{{ 'markdown' if app.get('markdown') else 'toml' }}">{{ app.text }}</code></pre>
-{% else %}{{ empty('No manifest text.') }}{% endif %}
-{% endcall %}
+{{ manifest_card(doc, app.get('manifest') or app.get('text'), error, bundle=app.get('text') if app.get('markdown') else '') }}
 {% endblock %}
 
 {% block scripts %}

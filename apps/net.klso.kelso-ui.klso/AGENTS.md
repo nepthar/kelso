@@ -63,6 +63,7 @@ markup again, and add one when a second page needs the same thing.
 | `log_button(label, log, title)` | Opens a finished run's output |
 | `icon_button`, `tag`, `sub`, `when`, `empty` | Row actions and small text |
 | `meter(percent, level)` | A 4px bar; `level`: `attention` or `danger` when what it measures is running out |
+| `manifest_card(doc, text, error, bundle, note)` | The Manifest card, wherever a manifest is shown. `doc, error = tomlview.parse(text, access)`: the text set out for reading, with the lines the app's access items come from marked, or shown as written under why it could not be |
 | `config_form(request, action, hidden, title, cancel)` | A kelsod ConfigRequest as a card with its groups as tabs |
 
 **No inline script, no inline style.** The Content-Security-Policy refuses
