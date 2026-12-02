@@ -681,9 +681,10 @@ BUILTINS = {
     {
       "verb": "host-metrics",
       "description": EVIL,
-      "minutes": 5,
-      "schedule": None,
+      "schedule": "*/5 * * * *",
+      "every": "every 5 min",
       "enabled": True,
+      "can_disable": True,
       "next_at": "2026-09-24T03:05:00+00:00",
       "last": {
         "id": "j1",
@@ -700,25 +701,27 @@ BUILTINS = {
     {
       "verb": "image-check",
       "description": "Check the loaded apps' images for newer builds",
-      "minutes": 1440,
-      "schedule": None,
+      "schedule": "0 4 * * *",
+      "every": "daily at 04:00",
       "enabled": False,
+      "can_disable": True,
       "next_at": None,
       "last": None,
     },
     {
       "verb": "scheduled-backup",
       "description": "Back up every app and kelso itself",
-      "minutes": None,
       "schedule": None,
+      "every": None,
       "enabled": True,
+      "can_disable": False,
       "next_at": None,
       "last": None,
     },
   ]
 }
 
-CLEANUP = {
+CLEANUP_UNUSED = {
   "items": [
     {"kind": "image", "app": None, "detail": EVIL, "size": 30_000_000},
     {
@@ -731,12 +734,15 @@ CLEANUP = {
   "size": 30_000_000,
 }
 
-CLEANUP_TEMP = {
-  "apps": [
-    {"app": EVIL, "size": 4_000_000, "running": False},
-    {"app": "mealie", "size": 1_000_000, "running": True},
-  ],
-  "size": 4_000_000,
+CLEANUP = {
+  "unused": CLEANUP_UNUSED,
+  "temp": {
+    "apps": [
+      {"app": EVIL, "size": 4_000_000, "running": False},
+      {"app": "mealie", "size": 1_000_000, "running": True},
+    ],
+    "size": 4_000_000,
+  },
 }
 
 ACTIVITY = {
@@ -865,7 +871,6 @@ GET = {
   "/cron": CRON,
   "/builtins": BUILTINS,
   "/cleanup": CLEANUP,
-  "/cleanup/temp": CLEANUP_TEMP,
   "/activity?verb=cron&limit=25": CRON_RUNS,
   "/activity/x.log": {"file": "x.log", "state": "ok", "text": "log text"},
   "/metrics?prefix=host_&hours=1": METRICS,

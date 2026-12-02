@@ -200,7 +200,7 @@ def test_cron_over_the_api(kelso_env):
   assert run["args"]["job"] == "every-minute"
 
 
-def test_a_disabled_job_is_skipped_until_enabled_and_does_not_catch_up(kelso_env):
+def test_a_disabled_job_is_skipped_and_enabling_does_not_push_it_back(kelso_env):
   a_cron_app(kelso_env)
   assert kelso_env.run("start", APP).returncode == 0
   last_ran_long_ago()
@@ -210,10 +210,21 @@ def test_a_disabled_job_is_skipped_until_enabled_and_does_not_catch_up(kelso_env
   assert listed(kelso_env)[0].split() == [APP, "every-minute", "disabled"]
   assert kelso_env.run("cron", "tick").stdout == "No cron jobs ran.\n"
 
-  assert kelso_env.run("cron", "enable", APP, "every-minute").returncode == 0
-  # It waits for its next time after being enabled, not the one it missed.
-  assert kelso_env.run("cron", "tick").stdout == "No cron jobs ran.\n"
-  assert "second" in listed(kelso_env)[0]
+  # Enabling twice changes nothing more; it is due as if it was never off.
+  for _ in range(2):
+    assert kelso_env.run("cron", "enable", APP, "every-minute").returncode == 0
+  assert listed(kelso_env)[0].split() == [APP, "every-minute", "due"]
+  assert kelso_env.run("cron", "tick").stdout == f"Ran {APP} every-minute\n"
+
+
+def test_a_disabled_flag_lives_and_dies_with_the_apps_settings(kelso_env):
+  a_cron_app(kelso_env)
+  assert kelso_env.run("load", APP).returncode == 0
+  assert kelso_env.run("cron", "disable", APP, "every-minute").returncode == 0
+  assert ctx().app_store(APP).disabled_cron() == {"every-minute"}
+  assert kelso_env.run("rm", "--purge", "-y", APP).returncode == 0
+  assert kelso_env.run("load", APP).returncode == 0
+  assert ctx().app_store(APP).disabled_cron() == set()
 
 
 def test_system_cmd_runs_one_of_kelsos_own_even_when_disabled(kelso_env):
@@ -264,24 +275,35 @@ def test_cron_names_what_it_does_not_know(kelso_env):
   a_cron_app(kelso_env)
   assert kelso_env.run("load", APP).returncode == 0
   missing = kelso_env.run("cron", "disable", APP, "nope")
-  assert "has no cron job 'nope'; it has: every-minute" in missing.stderr
+  assert "has no cron job 'nope'; its cron jobs: every-minute" in missing.stderr
   builtin = kelso_env.run("cron", "disable", "nope")
   assert "is not one of kelso's own jobs" in builtin.stderr
 
 
-def test_a_disabled_builtin_is_not_submitted_on_schedule(kelso_env):
+def test_kelsod_submits_its_own_jobs_when_due_and_enabled(kelso_env):
   assert kelso_env.run("cron", "disable", "host-metrics").returncode == 0
   shown = kelso_env.run("cron").stdout.splitlines()
   assert ["host-metrics", "disabled"] in [line.split() for line in shown]
+  assert ["cron-tick", "every", "5", "min"] in [line.split() for line in shown]
+
   jobs = JobRunner(ctx)
-  jobs._submit_scheduled("host-metrics")
-  assert jobs.list() == []
+  jobs._submit_due(ctx())
+  submitted = {j["verb"] for j in jobs.list()}
+  assert submitted == {"cron-tick", "volume-metrics", "image-check"}
   [row] = [b for b in jobs.builtins(ctx()) if b["verb"] == "host-metrics"]
   assert row["enabled"] is False and row["next_at"] is None
 
+  # Not due again within the minute, and host-metrics runs once enabled.
   assert kelso_env.run("cron", "enable", "host-metrics").returncode == 0
-  jobs._submit_scheduled("host-metrics")
-  assert [j["verb"] for j in jobs.list()] == ["host-metrics"]
+  jobs._submit_due(ctx())
+  assert [j["verb"] for j in jobs.list()].count("host-metrics") == 1
+  assert len(jobs.list()) == 4
+
+
+def test_scheduled_backups_have_one_switch(kelso_env):
+  refused = kelso_env.run("cron", "disable", "scheduled-backup")
+  assert refused.returncode == 1
+  assert "[backup] in config.toml" in refused.stderr
 
 
 def test_enabling_and_disabling_over_the_api(kelso_env):
@@ -291,14 +313,19 @@ def test_enabling_and_disabling_over_the_api(kelso_env):
   client = TestClient(create_app(ctx, jobs))
 
   off = client.post(f"/cron/{APP}/every-minute", json={"enabled": False})
-  assert off.json()["cron"][0]["status"] == "disabled"
+  assert off.status_code == 200, off.text
+  assert client.get("/cron").json()["cron"][0]["status"] == "disabled"
   refused = client.post(f"/cron/{APP}/nope", json={"enabled": False})
-  assert refused.status_code == 400
+  assert "its cron jobs: every-minute" in refused.json()["error"]
 
-  off = client.post("/builtins/image-check", json={"enabled": False})
-  [row] = [b for b in off.json()["builtins"] if b["verb"] == "image-check"]
+  assert client.post("/builtins/image-check", json={"enabled": False}).is_success
+  [row] = [
+    b for b in client.get("/builtins").json()["builtins"] if b["verb"] == "image-check"
+  ]
   assert row["enabled"] is False
   assert client.post("/builtins/nope", json={"enabled": False}).status_code == 400
+  backup = client.post("/builtins/scheduled-backup", json={"enabled": False})
+  assert backup.status_code == 400
 
 
 # --- detaching from long commands --------------------------------------------

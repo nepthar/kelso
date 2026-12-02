@@ -127,6 +127,7 @@ class Job:
       ok = True
     except Exception as e:
       self.error = str(e)
+      logger.warning("%s failed: %s", self.name, e)
       raise
     finally:
       self.state = DONE if ok else FAILED

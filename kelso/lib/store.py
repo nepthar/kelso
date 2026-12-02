@@ -252,15 +252,14 @@ class KelsoStore:
     self._store.delete(f"repo/{name}")
 
   # App Management
-  # A scheduled job is enabled until set otherwise. `key` is `<app>/<job>` for
-  # an app's cron job, or a kelsod verb for one of kelso's own.
-  def set_scheduled(self, key: str, *, enabled: bool, at: str) -> None:
-    self._store.write(f"schedule/{key}", {"enabled": enabled, "at": at})
+  def set_builtin_disabled(self, verb: str, disabled: bool) -> None:
+    if disabled:
+      self._store.write(f"disabled/{verb}", True)
+    else:
+      self._store.delete(f"disabled/{verb}")
 
-  def scheduled(self, key: str) -> tuple[bool, str | None]:
-    """Whether it is enabled, and when that was last changed."""
-    state = self._store.read(f"schedule/{key}")
-    return (True, None) if state is None else (state["enabled"], state["at"])
+  def disabled_builtins(self) -> set[str]:
+    return set(self._store.scan("disabled/"))
 
   def app_ids(self) -> list[str]:
     routes = {key.split("/")[0] for key in self._store.scan("routes/")}
@@ -276,7 +275,6 @@ class KelsoStore:
     self.clear_routes(app_id)
     self.clear_ports(app_id)
     self.clear_subnet(app_id)
-    self._store.clear(f"schedule/{app_id}/")
     return had
 
 
@@ -387,6 +385,15 @@ class AppStore:
 
   def backed_up_bulk(self) -> set[str]:
     return {name for name, on in self._store.scan("backup/").items() if on is True}
+
+  def set_cron_disabled(self, job: str, disabled: bool) -> None:
+    if disabled:
+      self._store.write(f"cron/{job}/disabled", True)
+    else:
+      self._store.delete(f"cron/{job}/disabled")
+
+  def disabled_cron(self) -> set[str]:
+    return {key.split("/")[0] for key in self._store.scan("cron/", "/disabled")}
 
   def set_meta(self, name: str, value: Any) -> None:
     self._store.write(f"meta/{name}", value)

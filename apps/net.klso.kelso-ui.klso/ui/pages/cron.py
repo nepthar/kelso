@@ -36,8 +36,8 @@ async def toggle_cron(request: Request):
 
 @router.get("/cron/kelso")
 def builtins(page: PageDep):
-  rows = [b | {"every": _every(b)} for b in api("/builtins")["builtins"]]
-  return page.render("pages/cron_kelso.html", "Cron", builtins=rows)
+  builtins = api("/builtins")["builtins"]
+  return page.render("pages/cron_kelso.html", "Cron", builtins=builtins)
 
 
 @router.post("/cron/kelso")
@@ -53,14 +53,3 @@ async def toggle_builtin(request: Request):
 
 def _word(enabled):
   return "Enabled" if enabled else "Disabled"
-
-
-def _every(builtin):
-  minutes = builtin.get("minutes")
-  if minutes is None:
-    return builtin.get("schedule") or ""
-  if minutes % 1440 == 0:
-    return "daily" if minutes == 1440 else f"every {minutes // 1440} days"
-  if minutes % 60 == 0:
-    return "hourly" if minutes == 60 else f"every {minutes // 60} hours"
-  return f"every {minutes} min"

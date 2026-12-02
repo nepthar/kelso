@@ -56,14 +56,11 @@ def cron_runs(ctx: KelsoCtx) -> list[CronRun]:
       continue
     app = observation.app_id
     up = {c.run_unit for c in observation.containers if c.state.lower() == "running"}
-    loaded_at = ctx.app_store(app).get_meta("loaded_at")
+    store = ctx.app_store(app)
+    loaded_at = store.get_meta("loaded_at")
+    disabled = store.disabled_cron()
     for name, entry in spec.manifest.cron.items():
       since = last_ran.get(f"{app}/cron/{name}") or loaded_at
-      start = _instant(since) if since else now
-      enabled, toggled = ctx.kelso_db.scheduled(f"{app}/{name}")
-      # Re-enabled, it waits for its next time rather than catching up.
-      if toggled is not None:
-        start = max(start, _instant(toggled))
       runs.append(
         CronRun(
           app_id=app,
@@ -71,9 +68,9 @@ def cron_runs(ctx: KelsoCtx) -> list[CronRun]:
           command=entry.command,
           args=entry.args,
           schedule=entry.schedule,
-          next_at=_next(entry.schedule, start),
+          next_at=_next(entry.schedule, _instant(since) if since else now),
           runnable=spec.commands[entry.command].run_unit in up,
-          enabled=enabled,
+          enabled=name not in disabled,
         )
       )
   return sorted(runs, key=lambda run: (run.next_at, run.app_id, run.name))
@@ -109,21 +106,13 @@ def cron_lock_path(ctx: KelsoCtx) -> Path:
   return ctx.config.lock_root / "cron.lock"
 
 
-def find_cron(ctx: KelsoCtx, app: AppID, name: str) -> CronRun:
-  runs = [run for run in cron_runs(ctx) if run.app_id == app]
-  for run in runs:
-    if run.name == name:
-      return run
-  if not runs:
-    raise ValueError(f"{app} has no cron jobs, or is not loaded")
-  names = ", ".join(run.name for run in runs)
-  raise ValueError(f"{app} has no cron job {name!r}; it has: {names}")
-
-
 def set_cron_enabled(ctx: KelsoCtx, app: AppID, name: str, enabled: bool) -> None:
-  """Caller holds the kelso lock."""
-  find_cron(ctx, app, name)
-  ctx.kelso_db.set_scheduled(f"{app}/{name}", enabled=enabled, at=_stamp())
+  """A disabled job is skipped until enabled; then it is due as if never off."""
+  jobs = ctx.require_loaded_spec(app).manifest.cron
+  if name not in jobs:
+    have = ", ".join(jobs) or "none"
+    raise ValueError(f"{app} has no cron job {name!r}; its cron jobs: {have}")
+  ctx.app_store(app).set_cron_disabled(name, not enabled)
   logger.info("%s cron job %s of %s", "Enabled" if enabled else "Disabled", name, app)
 
 

@@ -1274,29 +1274,27 @@ def test_cleanup_shows_its_plan_and_runs_as_a_job(kelso_env, client, jobs):
       }
     }
   )
-  plan = client.get("/cleanup").json()
+  plan = client.get("/cleanup").json()["unused"]
   assert [(i["kind"], i["app"]) for i in plan["items"]] == [
     ("routes", "io.example.abandoned")
   ]
 
   job = submit(client, jobs, "cleanup", {})
   assert job["state"] == "done", job
-  assert client.get("/cleanup").json()["items"] == []
+  assert client.get("/cleanup").json()["unused"]["items"] == []
 
 
 def test_cleanup_temp_lists_each_apps_temp_and_whether_it_runs(kelso_env, client, jobs):
   assert submit(client, jobs, "load", {"app": APP})["state"] == "done"
   cache = kelso_env.volumes_root / "temp" / APP / "cache"
   (cache / "junk").write_text("x")
-  assert client.get("/cleanup/temp").json()["apps"] == [
-    {"app": APP, "size": None, "running": False}
-  ]
-  assert client.get("/cleanup").json()["items"] == []
+  view = client.get("/cleanup").json()
+  assert view["temp"]["apps"] == [{"app": APP, "size": None, "running": False}]
+  assert view["unused"]["items"] == []
 
   assert submit(client, jobs, "cleanup", {"temp": "yes"})["state"] == "done"
   assert not (cache / "junk").exists()
-  # Measured again as it is emptied, so it drops off the list at once.
-  assert client.get("/cleanup/temp").json()["apps"] == []
+  assert client.get("/cleanup").json()["temp"]["apps"] == []
 
 
 def test_builtins_list_kelsos_own_schedule(kelso_env, client, jobs):
@@ -1308,7 +1306,7 @@ def test_builtins_list_kelsos_own_schedule(kelso_env, client, jobs):
     "image-check",
     "scheduled-backup",
   }
-  assert builtins["host-metrics"]["minutes"] == 5
+  assert builtins["host-metrics"]["every"] == "every 5 min"
   assert builtins["host-metrics"]["next_at"]
   assert builtins["host-metrics"]["last"] is None
 

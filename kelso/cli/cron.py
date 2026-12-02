@@ -4,8 +4,9 @@ from datetime import UTC, datetime
 
 from tabulate import tabulate
 
-from kelso.jobs.runner import BUILTINS, EVERY, set_builtin_enabled
+from kelso.jobs.runner import BUILTINS, builtin_schedules, set_builtin_enabled
 from kelso.lib.activity import BY_CLI
+from kelso.lib.cronexpr import describe
 from kelso.lib.kelso import KelsoCtx, lock_holder_hint
 from kelso.lib.lifecycle.cron import (
   cron_lock_path,
@@ -61,16 +62,20 @@ def run_list(_args: argparse.Namespace, ctx: KelsoCtx) -> None:
       when = f"{when} (app stopped)"
     rows.append((run.app_id, run.name, when))
   print(tabulate(rows, tablefmt="plain") if rows else "No cron jobs.")
-  print("\nKelso's own, run by kelsod:")
-  print(
-    tabulate(
-      [
-        (verb, _every(verb, ctx) if ctx.kelso_db.scheduled(verb)[0] else "disabled")
-        for verb in BUILTINS
-      ],
-      tablefmt="plain",
+  disabled = ctx.kelso_db.disabled_builtins()
+  builtins = [
+    (
+      verb,
+      "disabled"
+      if verb in disabled
+      else describe(schedule)
+      if schedule
+      else "not scheduled",
     )
-  )
+    for verb, schedule in builtin_schedules(ctx).items()
+  ]
+  print("\nKelso's own, run by kelsod:")
+  print(tabulate(builtins, tablefmt="plain"))
 
 
 def run_disable(args: argparse.Namespace, ctx: KelsoCtx) -> None:
@@ -88,7 +93,7 @@ def _set_enabled(args: argparse.Namespace, ctx: KelsoCtx, enabled: bool) -> None
       set_builtin_enabled(ctx, args.name, enabled)
     return
   app = ctx.resolve_app_id(args.name, prefer_loaded=True)
-  with ctx.kelso_lock(f"cron {app} {args.job}"):
+  with ctx.app_lock(app, f"cron {app} {args.job}"):
     set_cron_enabled(ctx, app, args.job, enabled)
 
 
@@ -98,17 +103,6 @@ def _builtin(name: str) -> None:
       f"{name!r} is not one of kelso's own jobs ({', '.join(BUILTINS)}); "
       f"for an app's cron job give the app and the job: `kelso cron disable APP JOB`"
     )
-
-
-def _every(verb: str, ctx: KelsoCtx) -> str:
-  minutes = EVERY.get(verb)
-  if minutes is None:
-    return ctx.config.backup.schedule or "not scheduled"
-  if minutes % 1440 == 0:
-    return "daily" if minutes == 1440 else f"every {minutes // 1440} days"
-  if minutes % 60 == 0:
-    return "hourly" if minutes == 60 else f"every {minutes // 60} hours"
-  return f"every {minutes} minutes"
 
 
 def run_tick(_args: argparse.Namespace, ctx: KelsoCtx) -> None:

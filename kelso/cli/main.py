@@ -125,7 +125,7 @@ Advanced
   system            Set up and tear down this host:
                     service | host-volume | volumes | purge | cmd
   cleanup [APP]     What kelso no longer needs; --apply deletes it
-                    (--temp: stopped apps' temp and logs too)
+                    (--temp: stopped apps' temp and logs instead)
   cron              List scheduled jobs; disable or enable one
   root              Print the kelso root path
 

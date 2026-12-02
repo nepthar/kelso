@@ -46,20 +46,18 @@
 {{ job_button('Back up', 'backup', bar=true, title='Back up ' ~ name, args={'app': app_id},
     desc='Backs up ' ~ app_id ~ "'s data volumes, configuration and loaded copy, and the bulk volumes turned on in its configuration. The app is stopped for the moment its data is read and started again after.",
     enabled=loaded) }}
-{#- A chooser, least lost first. Each needs the app stopped, so while it runs
-  they are shown but can't be picked. -#}
-{% set is_running = app.status not in ('stopped', 'finished', None) %}
-{% set stop_first = 'Stop it first.' if is_running else '' %}
+{#- A chooser, least lost first. Each needs the app stopped. -#}
 {{ job_button('Remove…', bar=true, title='Remove ' ~ name, danger=true,
+    enabled=app.status in ('stopped', 'finished', None), why='Stop it first',
     done='/apps',
     desc='Pick how much of ' ~ name ~ ' to remove. None of these can be undone. To keep a copy of its data first, close this and Back up.',
     choices=[
-      {'label': 'Clear temp and logs', 'verb': 'rm', 'args': {'app': app_id}, 'disabled': is_running,
-       'desc': 'Takes it down and empties its temp and logs volumes. Its data and settings are kept, and Start brings it back. ' ~ stop_first},
-      {'label': 'Reset data', 'verb': 'rm', 'args': {'app': app_id, 'tier': 'reset'}, 'disabled': is_running,
-       'desc': 'Takes it down and deletes every volume, so it starts as when first loaded. Its settings and secrets are kept, folders on this machine it was given are never touched, and Start brings it back. ' ~ stop_first},
-      {'label': 'Delete everything', 'verb': 'rm', 'args': {'app': app_id, 'tier': 'purge'}, 'disabled': is_running,
-       'desc': 'Deletes every volume, its settings and secrets, and its address. The catalog copy stays, so it can be installed again. ' ~ stop_first},
+      {'label': 'Clear temp and logs', 'verb': 'rm', 'args': {'app': app_id},
+       'desc': 'Takes it down and empties its temp and logs volumes. Its data and settings are kept, and Start brings it back. '},
+      {'label': 'Reset data', 'verb': 'rm', 'args': {'app': app_id, 'tier': 'reset'},
+       'desc': 'Takes it down and deletes every volume, so it starts as when first loaded. Its settings and secrets are kept, folders on this machine it was given are never touched, and Start brings it back. '},
+      {'label': 'Delete everything', 'verb': 'rm', 'args': {'app': app_id, 'tier': 'purge'},
+       'desc': 'Deletes every volume, its settings and secrets, and its address. The catalog copy stays, so it can be installed again. '},
     ]) }}
 {% endblock %}
 

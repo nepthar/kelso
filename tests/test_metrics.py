@@ -3,7 +3,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from kelso.jobs.metrics import HostMetricsJob, VolumeMetricsJob
-from kelso.jobs.runner import builtin_schedule
+from kelso.jobs.runner import EVERY
 from kelso.lib import activity
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
@@ -91,11 +91,8 @@ def test_host_metrics_records_disk_and_app_stats(kelso_env, monkeypatch):
 
 
 def test_metric_jobs_are_on_the_kelsod_schedule():
-  submitted: list[str] = []
-  sched = builtin_schedule(submitted.append)
-  jobs = {j.job_func.args[0]: (j.interval, j.unit) for j in sched.get_jobs()}
-  assert jobs["host-metrics"] == (5, "minutes")
-  assert jobs["volume-metrics"] == (60, "minutes")
+  assert EVERY["host-metrics"] == "*/5 * * * *"
+  assert EVERY["volume-metrics"] == "0 * * * *"
 
 
 def test_cpu_used_ratio_from_psutil(monkeypatch):

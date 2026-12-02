@@ -268,8 +268,8 @@ opens its own page, with its access card and manifest.
 **Every other list page** (Routes, Volumes, Backups, Cron, Activity, Cleanup)
 is the header bar and one card holding one table. Cron has two underline
 tabs: Apps, the manifests' `[cron]` jobs, and Kelso, kelsod's own schedule.
-Cleanup has two: Unused, and Temp & Logs, one row per app with its size and
-whether it is running.
+Cleanup is two cards, Unused and Temp & logs (one row per app with its size
+and whether it is running), under a toolbar with a Clean button for each.
 
 A long section that is rarely read, such as a run unit's environment, is
 folded behind its heading and closed by default. A whole card that is rarely

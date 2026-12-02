@@ -159,10 +159,11 @@
   `default` draws it as the page's one primary button, `danger` as destructive.
   The JSON attributes are single-quoted: `tojson` escapes ' but not ".
 -#}
-{% macro job_button(label, verb="", title="", desc="", args=none, fields=[], choices=[], enabled=true, autorun=false, done="", icon="", danger=false, bar=false, tone="", default=false, cls="") -%}
+{% macro job_button(label, verb="", title="", desc="", args=none, fields=[], choices=[], enabled=true, why="", autorun=false, done="", icon="", danger=false, bar=false, tone="", default=false, cls="") -%}
 <button type="button" class="job-open{{ ' icon' if icon and not bar }}{{ ' tone-' ~ tone if tone }}{{ ' danger' if danger }}{{ ' default' if default }}{{ ' ' ~ cls if cls }}"
   {%- if not enabled %} disabled{% endif %}
-  {%- if icon and not bar %} title="{{ label }}" aria-label="{{ label }}"{% endif %}
+  {%- if not enabled and why %} title="{{ why }}"{% elif icon and not bar %} title="{{ label }}"{% endif %}
+  {%- if icon and not bar %} aria-label="{{ label }}"{% endif %}
   data-verb="{{ verb }}" data-title="{{ title }}" data-desc="{{ desc }}"
   data-args='{{ (args or {})|tojson }}' data-fields='{{ fields|tojson }}' data-choices='{{ choices|tojson }}'
   {%- if done %} data-done="{{ done }}"{% endif %}

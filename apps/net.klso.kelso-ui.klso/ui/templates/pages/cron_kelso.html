@@ -15,7 +15,7 @@
 <tr>
   <td class="name">{{ b.verb }}</td>
   <td class="muted">{{ b.description }}</td>
-  <td class="mono">{{ b.every }}</td>
+  <td class="mono"{% if b.schedule %} title="{{ b.schedule }}"{% endif %}>{{ b.every or '' }}</td>
   <td class="muted">{% if b.next_at %}{{ when(b.next_at) }}{% endif %}</td>
   <td class="muted">{% if last %}{{ when(last.finished_at or last.started_at or last.created_at) }}{% endif %}</td>
   <td>
@@ -23,12 +23,12 @@
     {%- elif last and last.state == 'done' %}{{ status('ok', 'ok') }}
     {%- elif last and last.state == 'failed' %}{{ status('failed', 'danger', title=last.error or '') }}
     {%- elif last %}{{ status(last.state) }}
-    {%- elif not b.next_at %}{{ status('not scheduled') }}{% endif -%}
+    {%- elif not b.schedule %}{{ status('not scheduled') }}{% endif -%}
   </td>
   <td class="act">
     {%- if last and last.log %}{{ log_button('Output', last.log, title=b.verb, cls='') }}{% endif %}
     {{ job_button('Run', b.verb, title='Run ' ~ b.verb, desc=b.description ~ '. Runs now, outside its schedule' ~ ('' if b.enabled else ', though it is disabled') ~ '.', done='/cron/kelso') }}
-    {{ schedule_toggle('/cron/kelso', b.enabled, {'verb': b.verb}) }}
+    {% if b.can_disable %}{{ schedule_toggle('/cron/kelso', b.enabled, {'verb': b.verb}) }}{% endif %}
   </td>
 </tr>
 {% endfor %}

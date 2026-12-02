@@ -1,13 +1,7 @@
 from kelso.jobs.job import Job, logger
 from kelso.lib import backup as backup_lib
 from kelso.lib.apps import AppID
-from kelso.lib.backup import (
-  MANUAL,
-  SCHEDULE_KEY,
-  SCHEDULED,
-  repository,
-  run_backups,
-)
+from kelso.lib.backup import MANUAL, SCHEDULED, repository, run_backups
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import find_backup
 
@@ -41,7 +35,7 @@ class BackupJob(Job):
 
 
 class ScheduledBackupJob(BackupJob):
-  name = SCHEDULE_KEY
+  name = "scheduled-backup"
   description = "Back up every app and kelso itself, on the [backup] schedule"
   optional_args = ()
   reason = SCHEDULED

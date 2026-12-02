@@ -380,32 +380,28 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
   def enable_cron(app_id: str, job: str, body: Enabled, ctx: Ctx) -> dict:
     try:
       app = ctx.resolve_app_id(app_id)
-      with ctx.kelso_lock(f"cron {app} {job}"):
+      with ctx.app_lock(app, f"cron {app} {job}"):
         set_cron_enabled(ctx, app, job, body.enabled)
     except (ValueError, RuntimeError) as e:
       raise HTTPException(400, str(e)) from e
-    return {"cron": views.cron_view(ctx)}
+    return {}
 
   @app.get("/builtins", tags=["cron"])
   def list_builtins(ctx: Ctx, jobs: Jobs) -> dict:
     return {"builtins": jobs.builtins(ctx)}
 
   @app.post("/builtins/{verb}", tags=["cron"])
-  def enable_builtin(verb: str, body: Enabled, ctx: Ctx, jobs: Jobs) -> dict:
+  def enable_builtin(verb: str, body: Enabled, ctx: Ctx) -> dict:
     try:
       with ctx.kelso_lock(f"cron {verb}"):
         set_builtin_enabled(ctx, verb, body.enabled)
     except (ValueError, RuntimeError) as e:
       raise HTTPException(400, str(e)) from e
-    return {"builtins": jobs.builtins(ctx)}
+    return {}
 
   @app.get("/cleanup", tags=["host"])
   def get_cleanup(ctx: Ctx) -> dict:
     return views.cleanup_view(ctx)
-
-  @app.get("/cleanup/temp", tags=["host"])
-  def get_cleanup_temp(ctx: Ctx) -> dict:
-    return views.cleanup_temp_view(ctx)
 
   @app.get("/activity", tags=["activity"])
   def list_activity(

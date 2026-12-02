@@ -20,7 +20,7 @@ from kelso.lib.cronexpr import describe as describe_schedule
 from kelso.lib.describe import AppDescription, describe
 from kelso.lib.docker import KelsoRunUnitStatus
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.cleanup import cleanup_plan
+from kelso.lib.lifecycle.cleanup import TEMP_AND_LOGS, UNUSED, cleanup_plans
 from kelso.lib.lifecycle.cron import cron_runs
 from kelso.lib.lifecycle.run import logs_text
 from kelso.lib.lifecycle.volumes import volumes_on_disk
@@ -376,32 +376,29 @@ def cron_view(ctx: KelsoCtx) -> list[dict[str, Any]]:
 
 
 def cleanup_view(ctx: KelsoCtx) -> dict[str, Any]:
-  with ctx.kelso_lock("cleanup"):
-    plan = cleanup_plan(ctx)
+  plans = cleanup_plans(ctx)
+  unused, temp = plans[UNUSED], plans[TEMP_AND_LOGS]
+  apps = [(item, False) for item in temp.items] + [(i, True) for i in temp.skipped]
   return {
-    "items": [
-      {
-        "kind": item.kind,
-        "app": str(item.app) if item.app else None,
-        "detail": item.detail,
-        "size": item.size,
-      }
-      for item in plan.items
-    ],
-    "size": plan.size,
-  }
-
-
-def cleanup_temp_view(ctx: KelsoCtx) -> dict[str, Any]:
-  with ctx.kelso_lock("cleanup"):
-    plan = cleanup_plan(ctx, unused=False, temp=True)
-  apps = [(item, False) for item in plan.items] + [(i, True) for i in plan.skipped]
-  return {
-    "apps": [
-      {"app": str(item.app), "size": item.size, "running": running}
-      for item, running in sorted(apps, key=lambda pair: str(pair[0].app))
-    ],
-    "size": plan.size,
+    "unused": {
+      "items": [
+        {
+          "kind": item.kind,
+          "app": str(item.app) if item.app else None,
+          "detail": item.detail,
+          "size": item.size,
+        }
+        for item in unused.items
+      ],
+      "size": unused.size,
+    },
+    "temp": {
+      "apps": [
+        {"app": str(item.app), "size": item.size, "running": running}
+        for item, running in sorted(apps, key=lambda pair: str(pair[0].app))
+      ],
+      "size": temp.size,
+    },
   }
 
 
@@ -448,6 +445,7 @@ def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
   run_data = load_run_data(spec, ctx)
   description = describe(spec, run_data, ctx)
   volumes = _volumes(spec, description, ctx)
+  disabled_cron = ctx.app_store(app_id).disabled_cron()
   view.update(
     {
       "description": spec.description,
@@ -475,7 +473,7 @@ def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
               "job": job,
               "schedule": entry.schedule,
               "every": describe_schedule(entry.schedule),
-              "enabled": ctx.kelso_db.scheduled(f"{app_id}/{job}")[0],
+              "enabled": job not in disabled_cron,
             }
             for job, entry in spec.manifest.cron.items()
             if entry.command == name

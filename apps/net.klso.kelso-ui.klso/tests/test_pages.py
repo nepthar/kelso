@@ -33,7 +33,6 @@ PAGES = [
   "/cron",
   "/cron/kelso",
   "/host/cleanup",
-  "/host/cleanup/temp",
   "/activity",
   "/login",
 ]
@@ -882,12 +881,16 @@ def test_a_labelled_choice_shows_its_label_and_picks_the_default_when_unset(
   assert '<option value="6" selected>6: apps</option>' in text
 
 
-def test_remove_offers_nothing_while_the_app_runs(client, fake):
-  buttons = _job_buttons(client.get("/apps/kelso-ui").text)
-  remove = next(b for b in buttons if b["title"].startswith("Remove"))
-  choices = {c["label"]: c for c in remove["choices"]}
-  assert list(choices) == ["Clear temp and logs", "Reset data", "Delete everything"]
-  assert all(c["disabled"] for c in choices.values())
+def test_remove_is_disabled_while_the_app_runs(client, fake):
+  text = client.get("/apps/kelso-ui").text
+  remove = next(b for b in _job_buttons(text) if b["title"].startswith("Remove"))
+  choices = [c["label"] for c in remove["choices"]]
+  assert choices == ["Clear temp and logs", "Reset data", "Delete everything"]
+  assert not any(c.get("disabled") for c in remove["choices"])
+  button = re.search(r'<button[^>]*data-title="Remove[^>]*>', text).group(0)
+  assert " disabled" in button and 'title="Stop it first"' in button
+  backup = re.search(r'<button[^>]*data-title="Back up[^>]*>', text).group(0)
+  assert " disabled" not in backup
 
 
 def test_the_manifest_page_shows_the_loaded_text(client, fake):
@@ -983,14 +986,13 @@ def test_the_volumes_card_says_where_each_unit_mounts_a_volume(client, fake):
   assert "<h3>Volumes</h3>" not in units
 
 
-def test_cleanup_tabs_clean_their_own_half(client, fake):
-  [unused] = _job_buttons(client.get("/host/cleanup").text)
+def test_cleanup_has_one_button_for_each_half(client, fake):
+  text = client.get("/host/cleanup").text
+  unused, temp = _job_buttons(text)
   assert (unused["verb"], unused["args"]) == ("cleanup", {})
-  temp = client.get("/host/cleanup/temp").text
-  [button] = _job_buttons(temp)
-  assert (button["verb"], button["args"]) == ("cleanup", {"temp": "yes"})
-  assert "Running apps cannot have their temp and log folders cleaned" in temp
-  assert "3.8 MB" in temp and "running</span>" in temp
+  assert (temp["verb"], temp["args"]) == ("cleanup", {"temp": "yes"})
+  assert "Running apps cannot have their temp and log folders cleaned" in text
+  assert "3.8 MB" in text and "running</span>" in text
 
 
 def test_commands_say_when_cron_runs_them(client, fake):
@@ -1016,4 +1018,6 @@ def test_cron_offers_a_toggle_but_no_run_for_each_app_job(client, fake):
 def test_kelso_cron_marks_a_disabled_builtin(client, fake):
   text = client.get("/cron/kelso").text
   assert text.count(">Enable</button>") == 1
-  assert "disabled</span>" in text
+  # Scheduled backups are switched in config.toml, not here.
+  assert text.count(">Disable</button>") == 1
+  assert "disabled</span>" in text and "not scheduled</span>" in text

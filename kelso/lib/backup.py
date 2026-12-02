@@ -21,8 +21,6 @@ logger = getLogger("kelso.backup")
 # own -- before an update, before a restore -- never push yours out.
 SCHEDULED = "scheduled"
 MANUAL = "manual"
-# The kelsod job that takes scheduled backups, and its key in `KelsoStore.scheduled`.
-SCHEDULE_KEY = "scheduled-backup"
 UPDATE = "update"
 PRE_RESTORE = "pre-restore"
 REASONS = (SCHEDULED, MANUAL, UPDATE, PRE_RESTORE)
@@ -177,13 +175,10 @@ def backup_due(ctx: KelsoCtx, *, since: datetime, now: datetime) -> bool:
 
 def next_backup_at(ctx: KelsoCtx, *, since: datetime) -> datetime | None:
   """When the next scheduled backup is due, in naive local time; None if never."""
-  enabled, toggled = ctx.kelso_db.scheduled(SCHEDULE_KEY)
-  if ctx.config.backup.schedule is None or not enabled:
+  if ctx.config.backup.schedule is None:
     return None
   last = ctx.kelso_db.last_backup_run(SCHEDULED)
   anchor = _local(last["time"]) if last is not None else since
-  if toggled is not None:
-    anchor = max(anchor, _local(toggled))
   return CronSchedule.parse(ctx.config.backup.schedule).next_after(anchor)
 
 
