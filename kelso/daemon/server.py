@@ -109,6 +109,7 @@ def serve(
   socket_path: Path | None = None,
   host: str = "127.0.0.1",
   port: int | None = None,
+  startup_jobs: bool = True,
 ) -> None:
   socket_path = socket_path or config.admin_socket_path
 
@@ -122,7 +123,7 @@ def serve(
   # at boot, so bringing back whatever else was running is kelsod's job too.
   updown.logger.setLevel(logging.INFO)
   ctx = ctx_factory()
-  jobs = JobRunner(ctx_factory)
+  jobs = JobRunner(ctx_factory, startup_jobs=startup_jobs)
   jobs.start()
 
   def start_apps() -> None:
@@ -192,6 +193,14 @@ def build_parser() -> argparse.ArgumentParser:
       "one, and shells stay refused there"
     ),
   )
+  parser.add_argument(
+    "--no-startup-jobs",
+    action="store_true",
+    help=(
+      "For testing: count kelso's scheduled jobs as just run, so none runs "
+      "until its schedule next comes round"
+    ),
+  )
   return parser
 
 
@@ -218,6 +227,7 @@ def main() -> None:
       socket_path=Path(args.socket).expanduser() if args.socket else None,
       host=args.host,
       port=args.port,
+      startup_jobs=not args.no_startup_jobs,
     )
   except KeyboardInterrupt:
     pass

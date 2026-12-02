@@ -34,8 +34,9 @@ LOCK_TIMEOUT = 5.0
 
 ACTIVITY_LOG_MAX_BYTES = 10 * 1024 * 1024
 ACTIVITY_LOG_HISTORY = 2000  # records
-METRICS_LOG_MAX_BYTES = 10 * 1024 * 1024
-METRICS_LOG_HISTORY = 50_000  # records: days of readings
+# A backstop only: the metrics-rollup job keeps the log far below this.
+METRICS_LOG_MAX_BYTES = 100 * 1024 * 1024
+METRICS_LOG_HISTORY = 1_000_000  # records
 
 # Lives in the app's config store, so `--purge` clears it and nothing else does.
 

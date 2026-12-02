@@ -8,7 +8,7 @@ from typing import Any
 
 import psutil
 
-from kelso.lib import activity
+from kelso.lib import activity, rollup
 from kelso.lib import backup as backup_lib
 from kelso.lib.access import access_view
 from kelso.lib.app_inventory import CatalogEntry
@@ -80,6 +80,15 @@ def metrics_view(ctx: KelsoCtx, prefix: str, hours: int) -> dict[str, Any]:
   until = int(datetime.now(UTC).timestamp())
   since = until - hours * 60 * 60
   metrics: dict[str, list[dict[str, int | float]]] = {}
+  tier = rollup.tier_for(until - since)
+  if tier is not None:
+    # Past what the readings reach: each point is a bucket, `v` its average.
+    rollups = rollup.read_rollups(ctx, tier, prefix, since, until)
+    for key, buckets in rollups.items():
+      metrics[key.removeprefix("gauge/")] = [
+        {"t": r.t, "v": r.mean, "min": r.low, "max": r.high} for r in buckets
+      ]
+    return {"since": since, "until": until, "metrics": metrics}
   for key, entries in ctx.history_gauges(prefix, since).items():
     metrics[key.removeprefix("gauge/")] = [
       {"t": e.unix_seconds, "v": float(e.value)} for e in entries
@@ -282,6 +291,7 @@ def host_view(ctx: KelsoCtx) -> dict[str, Any]:
     "memory_bytes": memory.total,
     "memory_used_bytes": memory.total - memory.available,
     "uptime_seconds": int(time.time() - psutil.boot_time()),
+    "processes": len(psutil.pids()),
     "load": list(os.getloadavg()),
     "disks": disks,
   }

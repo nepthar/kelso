@@ -1235,6 +1235,7 @@ def test_host_reports_its_size_and_the_disks_kelso_uses(kelso_env, client):
   assert body["cpus"] > 0
   assert 0 < body["memory_used_bytes"] <= body["memory_bytes"]
   assert body["uptime_seconds"] > 0
+  assert body["processes"] > 0
   assert len(body["load"]) == 3
   [disk] = body["disks"]
   assert 0 < disk["used_bytes"] <= disk["total_bytes"]
@@ -1303,6 +1304,7 @@ def test_builtins_list_kelsos_own_schedule(kelso_env, client, jobs):
     "host-metrics",
     "cron-tick",
     "volume-metrics",
+    "metrics-rollup",
     "image-check",
     "scheduled-backup",
   }

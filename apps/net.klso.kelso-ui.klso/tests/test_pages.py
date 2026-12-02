@@ -631,32 +631,220 @@ def test_app_environment_shows_the_manifest_and_what_it_resolves_to(client, fake
   assert "&lt;secret&gt;" in row
 
 
-def test_dashboard_lists_host_resources_with_a_usage_line_each(client, fake):
+def _track(text, name):
+  """One track of the Overview's timeline, found by its heading."""
+  [track] = [
+    t
+    for t in text.split('<div class="track">')[1:]
+    if t.lstrip().startswith(f'<div class="track-head"><h3>{name}</h3>')
+  ]
+  return track
+
+
+def test_overview_marks_when_kelso_did_things(client, fake):
   text = client.get("/host").text
-  cpu, memory, disk = text.split('<section class="card resource">')[1:]
-  assert '<h2>CPU</h2><span class="card-note">6 CPUs</span>' in cpu
-  # 1.6% at 214s into the hour, then 50% at 514s, on a 600x100 box.
-  assert '<polyline points="35.7,98.4 85.7,50.0"/>' in cpu
-  assert '<rect width="50" height="4"/>' in cpu
-  assert '<span class="mono">50%</span>' in cpu
-  assert '<h2>Memory</h2><span class="card-note">8.0 GB</span>' in memory
-  # The bar reads /host, so it has a number before the graph has a sample.
-  assert "no samples yet" in memory and '<span class="mono">38%</span>' in memory
-  # Named by where it is mounted; the device, often unreadable, on hover.
-  assert '<h2>Disk</h2><span class="card-note">2.0 TB</span>' in disk
-  assert '<span class="mono muted">/</span>' in disk
-  assert 'title="/dev/sda2"' in disk
-  assert '<span class="mono">50%</span>' in disk
+  lane = _track(text, "Activity")
+  # The run before the hour is not in it.
+  assert '<span class="mono">4</span> runs' in lane
+  # A restart and a cron run in one column of 120: marked for the restart.
+  assert '<rect x="141" y="6" width="3" height="4"/>' in lane
+  assert '<rect class="failed" x="441" y="6" width="3" height="4"/>' in lane
+  # A column of nothing but an app's own schedule is short and dim.
+  assert '<rect class="routine" x="541" y="7" width="3" height="3"/>' in lane
+  # Each row of the Apps table has its own marks; kelso's runs are Everything else's.
+  assert '<g class="share" data-share="immich"><rect x="141"' in lane
+  assert '<g class="share" data-share="*"><rect class="failed" x="441"' in lane
+  runs = json.loads(text.split('id="lane-runs">')[1].split("</script>")[0])
+  assert [r["what"] for r in runs][:2] == ["restart", "cron tidy"]
+  assert runs[2] == {
+    "t": 1790184600,
+    "ms": 60000,
+    "share": "*",
+    "name": "kelso",
+    "what": "scheduled-backup",
+    "status": "error",
+    "by": "kelsod",
+    "routine": False,
+    "failed": True,
+  }
+  assert "<i" not in text.split('id="lane-runs">')[1].split("</script>")[0]
+  assert 'src="/static/js/timeline.js' in text
+
+
+def test_overview_marks_activity_only_up_to_a_day(client, fake):
+  week = client.get("/host?span=week").text
+  assert "<h3>Activity</h3>" not in week and 'id="lane-runs"' not in week
+  assert "<h3>CPU</h3>" in week
+
+
+def test_overview_graphs_cpu_and_memory_over_the_time_frame(client, fake):
+  text = client.get("/host").text
+  cpu, memory = _track(text, "CPU"), _track(text, "Memory")
+  assert '<h3>CPU</h3><span class="card-note">6 CPUs</span>' in cpu
+  assert '<span class="gauge-value">50%</span>' in cpu
+  assert 'load <span class="mono">0.42  0.38  0.30</span>' in cpu
+  # 1.6% at 214s into the hour, 50% at 514s and at 3550s, on a 600x100 box.
+  assert '<polyline points="35.7,98.4 85.7,50.0 591.7,50.0"/>' in cpu
+  assert '<polygon points="35.7,100 35.7,98.4 85.7,50.0 591.7,50.0 591.7,100"/>' in cpu
+  assert 'low <span class="mono">2%</span>' in cpu
+  assert 'peak <span class="mono">50%</span>' in cpu
+  assert "<span>24 hours ago</span><span>now</span>" in text
+  assert '<h3>Memory</h3><span class="card-note">8.0 GB</span>' in memory
+  # The number reads /host, so it is there before the graph has a sample.
+  assert "no samples yet" in memory
+  assert '<span class="gauge-value">38%</span>' in memory
+  assert 'free <span class="mono">5.0 GB</span>' in memory
+
+
+def test_overview_time_frame_is_a_tab(client, fake):
+  day, week = client.get("/host").text, client.get("/host?span=week").text
+  assert '<a href="/host" aria-current="page">Day</a>' in day
+  assert '<a href="/host?span=week" aria-current="page">Week</a>' in week
+  assert "<span>7 days ago</span>" in week
+  assert '<a href="/host" aria-current="page">Day</a>' in (
+    client.get("/host?span=forever").text
+  )
+
+
+def test_overview_past_a_week_draws_each_buckets_low_and_high(client, fake):
+  month = client.get("/host?span=month").text
+  cpu = _track(month, "CPU")
+  assert '<polyline points="35.7,80.0 85.7,60.0"/>' in cpu
+  # The highs left to right, then the lows back again.
+  assert (
+    '<polygon class="band" points="35.7,10.0 85.7,50.0 85.7,70.0 35.7,90.0"/>' in cpu
+  )
+  assert 'low <span class="mono">10%</span>' in cpu
+  assert 'peak <span class="mono">90%</span>' in cpu
+  assert "<span>30 days ago</span>" in month
+  assert 'class="band"' not in client.get("/host").text
+
+
+def test_overview_past_a_week_still_says_what_is_used_now(client, fake):
+  text = client.get("/host?span=year").text
+  # The newest readings, not the last day's average of 40%.
+  assert '<span class="gauge-value">50%</span>' in _track(text, "CPU")
+  apps = text.split('id="usage"')[1]
+  assert (
+    '<td class="num mono">10.0%</td>' in apps and '<td class="num mono">14</td>' in apps
+  )
+
+
+def test_overview_graphs_each_disk(client, fake):
+  disk = _track(client.get("/host").text, "Disk")
+  # Named by where it is mounted.
+  assert '<h3>Disk</h3><span class="card-note">/, 2.0 TB</span>' in disk
+  assert '<span class="gauge-value">50%</span>' in disk
+  assert 'free <span class="mono">1.0 TB</span>' in disk
+  assert '<g class="total"><polygon' in disk
   assert "Holds bulk, backups, &lt;i" in disk
-  assert "meter-bars" not in text
-  assert "<option disabled>1 day</option>" in text
+
+
+def test_overview_leaves_out_a_disk_with_no_size(client, fake, monkeypatch):
+  automount = {**fakekelsod.HOST["disks"][0], "total_bytes": 0, "used_bytes": 0}
+  host = {**fakekelsod.HOST, "disks": [*fakekelsod.HOST["disks"], automount]}
+  monkeypatch.setitem(fakekelsod.GET, "/host", host)
+  assert client.get("/host").text.count("<h3>Disk</h3>") == 1
+
+
+def test_overview_says_what_each_app_uses(client, fake):
+  text = client.get("/host").text
+  apps = text.split('id="usage"')[1].split("</section>")[0]
+  immich, rest = re.findall(
+    r'<tr data-share="([^"]*)" tabindex="0">(.*?)</tr>', apps, re.S
+  )
+  assert immich[0] == "immich" and 'href="/apps/immich"' in immich[1]
+  # docker's 60% of one CPU is a tenth of six; 2 GB of memory; 512 GB on a disk.
+  assert '<td class="num mono">10.0%</td>' in immich[1]
+  assert '<td class="num mono">2.0 GB</td>' in immich[1]
+  assert '<td class="num mono">512.0 GB</td>' in immich[1]
+  assert '<td class="num mono">14</td>' in immich[1]
+  # What the host uses that immich does not: 50% less 10%, 3 GB less 2, 1 TB less 512 GB.
+  assert rest[0] == "*" and "Everything else" in rest[1] and "<a" not in rest[1]
+  assert '<td class="num mono">40.0%</td>' in rest[1]
+  assert '<td class="num mono">1.0 GB</td>' in rest[1]
+  # 214 on the host, 14 of them immich's.
+  assert '<td class="num mono">200</td>' in rest[1]
+  assert '<td class="num mono">512.0 GB</td>' in rest[1]
+  foot = apps.split("<tfoot>")[1]
+  assert '<td class="num mono">50%</td>' in foot
+  assert '<td class="num mono">3.0 GB</td>' in foot
+  assert '<td class="num mono">1.0 TB</td>' in foot
+  assert '<td class="num mono">214</td>' in foot
+
+
+def test_overview_draws_each_rows_share_in_every_graph(client, fake):
+  text = client.get("/host").text
+  cpu, memory, disk = (_track(text, name) for name in ("CPU", "Memory", "Disk"))
+  # 1.2 of six CPUs in the 5 minutes from 250s into the hour, 0.6 in those from 3550s.
+  assert (
+    '<g class="share" data-share="immich"><polygon points="41.7,100 41.7,80.0 591.7,90.0 '
+    '591.7,100"/><polyline points="41.7,80.0 591.7,90.0"/></g>' in cpu
+  )
+  assert (
+    'data-share="immich">Immich <span class="mono">10.0%</span> peak <span class="mono">20.0%</span>'
+    in cpu
+  )
+  assert 'data-share="*">Everything else' in cpu
+  assert 'data-share="immich">Immich <span class="mono">2.0 GB</span>' in memory
+  # Only the volume on this disk: the bulk one.
+  assert 'data-share="immich">Immich <span class="mono">512.0 GB</span>' in disk
+  assert 'src="/static/js/usage.js' in text
+
+
+def test_overview_leads_with_what_needs_the_operator(client, fake, monkeypatch):
+  text = client.get("/host").text
+  assert (
+    '<span class="status attention"><span class="mark"></span>2 need attention' in text
+  )
+  assert "<b>2 apps need attention.</b>" in text
+  assert 'href="/apps?show=attention"' in text
+
+  calm = [a for a in fakekelsod.APPS if a["app_id"] == "kelso-ui"]
+  monkeypatch.setitem(fakekelsod.GET, "/apps", {"apps": calm})
+  full = {**fakekelsod.HOST["disks"][0], "used_bytes": int(1.92 * 1024**4)}
+  monkeypatch.setitem(fakekelsod.GET, "/host", {**fakekelsod.HOST, "disks": [full]})
+  text = client.get("/host").text
+  assert (
+    '<span class="status danger"><span class="mark"></span>1 needs attention' in text
+  )
+  assert '<div class="notice error"><b>Disk / is 96% full.</b>' in text
+  assert '<span class="gauge-value danger">96%</span>' in text
+
+  monkeypatch.setitem(fakekelsod.GET, "/host", fakekelsod.HOST)
+  text = client.get("/host").text
+  assert '<span class="status ok"><span class="mark"></span>healthy' in text
+  assert 'class="notice' not in text.split("<main>")[1]
+
+
+def test_overview_folds_the_apps_that_are_not_running(client, fake, monkeypatch):
+  assert "data-fold" not in client.get("/host").text
+  sizes = {
+    f"volume_size_bytes/{app}/bulk/media": [{"t": 1790185500, "v": 1024**3}]
+    for app in ("jellyfin", "kelso-ui")
+  }
+  metrics = {**fakekelsod.METRICS["metrics"], **sizes}
+  for hours in (1, 24):
+    monkeypatch.setitem(
+      fakekelsod.GET,
+      f"/metrics?prefix=&hours={hours}",
+      {**fakekelsod.METRICS, "metrics": metrics},
+    )
+  apps = client.get("/host").text.split('id="usage"')[1].split("</section>")[0]
+  shown, folded = apps.split('<tbody id="usage-idle" hidden>')
+  assert 'aria-controls="usage-idle">2 apps not running</button>' in shown
+  assert '<td class="num mono">2.0 GB</td>' in shown.split("usage-fold")[1]
+  assert 'data-share="immich"' in shown and 'data-share="jellyfin"' not in shown
+  folded, rest = folded.split("</tbody>", 1)
+  assert 'data-share="jellyfin"' in folded and 'data-share="kelso-ui"' in folded
+  assert 'data-share="*"' in rest
 
 
 def test_apps_and_the_host_overview_are_pages_of_their_own(client, fake):
   apps, host = client.get("/apps").text, client.get("/host").text
-  assert "<h1>Loaded apps</h1>" in apps and 'href="/apps/immich"' in apps
-  assert 'class="resource-bar"' not in apps
-  assert "<h1>Overview</h1>" in host and 'href="/apps/immich"' not in host
+  assert "<h1>Loaded apps</h1>" in apps and 'class="tile' in apps
+  assert 'class="gauge-value' not in apps
+  assert "<h1>Overview</h1>" in host and 'class="tile' not in host
   assert 'role="tablist"' not in host
 
 

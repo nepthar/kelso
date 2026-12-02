@@ -159,7 +159,8 @@ class FakeDocker:
               "ID": c["id"],
               "Name": f"{c['app_id']}-{c['run_unit']}-1",
               "CPUPerc": c.get("cpu_perc", "0.00%"),
-              "MemPerc": c.get("mem_perc", "0.00%"),
+              "MemUsage": c.get("mem_usage", "0B / 0B"),
+              "PIDs": c.get("pids", "0"),
             }
           )
         )
