@@ -14,7 +14,7 @@
 {% for c in commands %}<div><span class="mono">{{ c.name }}</span>{% if c.get('desc') %} <span class="muted">{{ c.desc }}</span>{% endif %}<pre>{{ c.cmd }}</pre></div>{% endfor %}
 {% endcall %}{% endif %}{% endblock %}
 
-{% block commands %}{% if src %}<button type="button" id="terminal-reconnect">Reconnect</button><button type="button" class="default" id="terminal-pop" data-pop="{{ pop }}">Pop out{{ line_icon('external') }}</button>{% endif %}{% endblock %}
+{% block toolbar %}{% if src %}<button type="button" class="ribbon" id="terminal-reconnect">{{ glyph('refresh') }}<span>Reconnect</span></button><button type="button" class="ribbon" id="terminal-pop" data-pop="{{ pop }}">{{ glyph('external') }}<span>Pop out</span></button>{% endif %}{% endblock %}
 
 {% block content %}
 {% if src %}

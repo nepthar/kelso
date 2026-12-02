@@ -1,5 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import icon_button, sub, command, card, notice, empty %}
+{% from "macros.html" import icon_button, icon_link, sub, command, card, notice, empty %}
 
 {% block toolbar %}{{ command('New route provider', '/routes/new', icon='plus-box-outline') }}{% endblock %}
 
@@ -11,7 +11,7 @@
 <div class="scroll"><table><thead><tr><th>Name</th><th>Kind</th><th>Domain</th><th class="act"></th></tr></thead><tbody>
 {% for p in providers %}
 <tr><td class="name"><a href="/routes/{{ p.tag|urlencode }}">{{ p.tag }}</a></td><td class="muted">{{ p.kind }}</td><td class="muted">{{ p.domain }}</td>
-  <td class="act"><a class="btn" href="/routes/{{ p.tag|urlencode }}">Settings</a></td></tr>
+  <td class="act">{{ icon_link('Settings', '/routes/' ~ p.tag|urlencode, 'settings') }}</td></tr>
 {% endfor %}
 </tbody></table></div>
 {% endif %}

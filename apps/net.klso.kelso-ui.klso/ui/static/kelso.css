@@ -143,8 +143,8 @@ button, a.btn {
   height: 23px; padding: 0 9px; white-space: nowrap;
 }
 button .mdi { flex: none; width: 12px; height: 12px; }
-button.icon { width: 22px; height: 22px; padding: 0; }
-button.icon :is(.mdi, .line-icon) { width: 16px; height: 16px; }
+:is(button, a.btn).icon { width: 22px; height: 22px; padding: 0; }
+:is(button, a.btn).icon :is(.mdi, .line-icon) { width: 16px; height: 16px; }
 button.link { display: inline; height: auto; padding: 0; }
 :where(input:not([type=checkbox], [type=radio], [type=hidden]), select, textarea) { height: 24px; padding: 0 10px; }
 select { padding-right: 4px; }

@@ -247,7 +247,8 @@ def test_catalog_row_offers_load_or_reload(client, fake):
     r for r in text.split('<section class="card repo">')[1:] if "<h2>examples</h2>" in r
   )
   kelso_ui, mealie, broken = examples.split("<tr>")[2:]
-  assert "Reload</button>" in kelso_ui and "marks something DANGER" in kelso_ui
+  assert 'title="Reload" aria-label="Reload"' in kelso_ui
+  assert "marks something DANGER" in kelso_ui
   # A manifest that moved on is a status under the load status, explained on
   # hover, not a sentence in the description.
   assert (
@@ -261,7 +262,7 @@ def test_catalog_row_offers_load_or_reload(client, fake):
     'here binds it to examples."><span class="mark"></span>also in github</span>'
     in mealie
   )
-  assert "Load</button>" in mealie
+  assert 'title="Load" aria-label="Load"' in mealie
   assert 'data-verb="load"' not in broken and 'class="bundle-error"' in broken
 
 

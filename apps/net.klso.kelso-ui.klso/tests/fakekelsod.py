@@ -845,7 +845,7 @@ APPS = [_listed(a, DETAILS[a["app_id"]]) if a["state"] == "loaded" else a for a 
 GET = {
   "/version": {
     "kelso": "0.1.0",
-    "api": 2,
+    "api": 3,
     "hostname": f"tycho {EVIL}",
     "kelso_root": f"/home/kelso {EVIL}",
   },
@@ -883,7 +883,7 @@ class FakeKelsod:
   def __init__(self):
     self.posts = []
     self.fail = None
-    self.api = 2
+    self.api = 3
     fake = self
 
     class Handler(BaseHTTPRequestHandler):

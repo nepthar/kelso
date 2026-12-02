@@ -160,7 +160,8 @@ in the strip, in 12px ink-2.
 
 - A table lives inside a card and runs to the card's edges.
 - Header cells: 12px, weight 500, ink-3, a line under them.
-- Rows are separated by a strip-colored hairline. No zebra striping.
+- Rows are separated by a strip-colored hairline, and every other row has
+  the ground color behind it.
 - The first column is the row's name, in mono, weight 500.
 - A cell with nothing to show is left empty. Do not write "none" or a dash.
 - Row actions are 21px buttons at the right end.
@@ -231,8 +232,8 @@ version, and the app id at the far right. Under it a toolbar, always in this
 order: Logs, Shell, Manifest | Stop or Start, Restart, Reload | Back up,
 Remove. It is a ribbon, as in a Windows 9x Explorer window: each verb a
 borderless 22px icon over an 11px label, with a strip-colored hover, Start's
-icon green and Stop's and Remove's red. Apps, Repos, Routes, Volumes and
-Cleanup put their verbs in the same ribbon. Then, in this order: Info beside Access card; any notices;
+icon green and Stop's and Remove's red. Apps, Repos, Routes, Volumes,
+Backups and Cleanup put their verbs in the same ribbon. Then, in this order: Info beside Access card; any notices;
 Configuration; Connections; Ports; Commands; Volumes; Run units.
 
 - Ports, Volumes and Run units are folded cards, closed by default: only
@@ -256,10 +257,11 @@ Configuration; Connections; Ports; Commands; Volumes; Run units.
   and one link per route provider plus the host port. A port with no web
   address has an empty links cell.
 
-**Shell.** The terminal fills everything under the header bar, edge to edge,
+**Shell.** The terminal fills everything under the header bar and its ribbon,
+edge to edge,
 in the well colors. The title is "Shell on <host>" from the sidebar, or
 "Shell on <app> / <run unit>" from an app, which also has a back arrow. The
-header's buttons are Reconnect and Pop out. Pop out moves the terminal to a
+ribbon holds Reconnect and Pop out. Pop out moves the terminal to a
 bare browser window. There is no control for switching to another run unit;
 an app with several running units offers them in its Shell button's menu.
 
