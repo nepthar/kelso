@@ -136,6 +136,23 @@ class BackupEntry(BaseModel):
   keep: BackupKeep = Field(default_factory=BackupKeep)
 
 
+class KelsodEntry(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
+  # Also listen on this TCP port, for an ssh tunnel or a container the admin
+  # socket cannot reach into. None, the default, is the socket alone.
+  port: int | None = Field(default=None, ge=1, le=65535)
+  # The address for `port`. Anything but loopback is the network, and the admin
+  # API has no authentication.
+  host: str = "127.0.0.1"
+  # kelso's scheduled jobs when kelsod starts: "on_startup" runs each at once,
+  # "skip" counts each as just run, so it waits for its schedule.
+  startup_jobs: Literal["on_startup", "skip"] = "on_startup"
+  # kelsod brings back the apps that were running in start groups 1 to this
+  # when it starts. 0 brings back none; group 0 starts with kelsod regardless.
+  startup_run_level: int = Field(default=9, ge=0, le=9)
+
+
 class ConfigFile(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
@@ -147,6 +164,7 @@ class ConfigFile(BaseModel):
   route_provider: dict[str, RouteProviderEntry] = Field(default_factory=dict)
   host_volume: dict[str, HostVolumeEntry] = Field(default_factory=dict)
   backup: BackupEntry = Field(default_factory=BackupEntry)
+  kelsod: KelsodEntry = Field(default_factory=KelsodEntry)
 
 
 @dataclass(frozen=True)
@@ -171,6 +189,7 @@ class Config:
   route_providers: dict[str, RouteProviderEntry]
   host_volumes: dict[str, HostVolume]
   backup: BackupEntry
+  kelsod: KelsodEntry
 
   def __init__(
     self,
@@ -186,6 +205,7 @@ class Config:
     host_volumes: dict[str, HostVolume] | None = None,
     backup: BackupEntry | None = None,
     subnet_pool: str = DEFAULT_SUBNET_POOL,
+    kelsod: KelsodEntry | None = None,
   ) -> None:
     self.config_path = config_path
     self.kelso_root = kelso_root
@@ -202,6 +222,7 @@ class Config:
     self.route_providers = route_providers
     self.host_volumes = host_volumes or {}
     self.backup = backup or BackupEntry()
+    self.kelsod = kelsod or KelsodEntry()
 
   @property
   def link_address(self) -> str:
@@ -395,6 +416,7 @@ def load_config_file(config_file: str | Path) -> Config:
     extra_repos=extra_repos,
     host_volumes=host_volumes,
     backup=parsed.backup,
+    kelsod=parsed.kelsod,
   )
 
 

@@ -115,10 +115,11 @@ kelsod endpoint gets a fixture in `fakekelsod.py`.
 ## Working on it
 
 Run it against your real kelso rather than guessing — it takes two commands
-and it is the only way to see whether a change landed:
+and it is the only way to see whether a change landed. kelsod serves TCP when
+that root's `config.toml` has `port = 9797` under `[kelsod]`:
 
 ```
-KELSO_ROOT=$HOME/kelso uv run kelsod --port 9797 --host 127.0.0.1
+KELSO_ROOT=$HOME/kelso uv run kelsod
 cd apps/net.klso.kelso-ui.klso/ui && KELSO_API=127.0.0.1:9797 KELSO_UI_NO_AUTH=1 \
   uv run uvicorn server:app --port 9798 --reload
 ```

@@ -1,5 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import card %}
+{% from "macros.html" import card, manifest_card %}
 
 {% block content %}
 <form method="post" action="/settings" class="narrow">
@@ -12,6 +12,7 @@
 </div>
 {% endcall %}
 </form>
+{{ manifest_card(doc, text, error, note='$kelso/config.toml · read-only here, edit it on the host', title='Kelso config') }}
 {% endblock %}
 
 {% block scripts %}<script src="{{ asset('js/settings.js') }}"></script>{% endblock %}

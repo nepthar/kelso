@@ -64,8 +64,9 @@ kelso start kelso-ui
 ```
 
 On a host whose bind mounts cannot carry a unix socket — Docker Desktop on
-macOS, where the socket is visible in the container and unusable — run
-`kelsod --port N` and point the app at it over TCP instead. Docker Desktop
+macOS, where the socket is visible in the container and unusable — set
+`port = N` under `[kelsod]` in `config.toml`, restart kelsod, and point the
+app at it over TCP instead. Docker Desktop
 reaches the host's loopback, so kelsod stays off the network:
 
 ```

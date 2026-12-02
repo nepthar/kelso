@@ -929,7 +929,7 @@ APPS = [_listed(a, DETAILS[a["app_id"]]) if a["state"] == "loaded" else a for a 
 GET = {
   "/version": {
     "kelso": "0.1.0",
-    "api": 3,
+    "api": 4,
     "hostname": f"tycho {EVIL}",
     "kelso_root": f"/home/kelso {EVIL}",
   },
@@ -946,6 +946,7 @@ GET = {
   "/repos": REPOS,
   "/volumes": VOLUMES,
   "/host-volumes": HOST_VOLUMES,
+  "/config": {"text": f'# {EVIL}\n[repo.staples]\npath = "~/apps"\n'},
   "/backups": BACKUPS,
   "/route-providers": ROUTE_PROVIDERS,
   "/route-providers/web/config-request": PROVIDER_CONFIG,

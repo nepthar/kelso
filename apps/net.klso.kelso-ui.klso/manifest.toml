@@ -5,8 +5,8 @@ description  = "Web interface for kelso: apps, repos, routes, volumes, backups a
 network_mode = "open"
 
 [config]
-# Docker Desktop on macOS cannot carry the admin socket into a container: run
-# `kelsod --port N` and set this to host.docker.internal:N. Empty, the app uses
+# Docker Desktop on macOS cannot carry the admin socket into a container: set
+# `port = N` under [kelsod] in config.toml and this to host.docker.internal:N. Empty, the app uses
 # the socket, which is all a Linux host needs.
 api_address = { default = "", desc = "host:port of kelsod, instead of the admin socket" }
 admin_pass  = { secret = true, desc = "password for the web ui" }

@@ -118,14 +118,15 @@
 
 {#- The Manifest card. `doc` and `error` are `tomlview.parse` of the manifest:
   the text set out for reading, or the text as written under why it could not
-  be. `bundle` adds a tab for a .klso.md whole, whose page loads highlight.js. -#}
-{% macro manifest_card(doc, text, error="", bundle="", note="") -%}
+  be. `bundle` adds a tab for a .klso.md whole, whose page loads highlight.js.
+  `title` is for TOML that is not a manifest. -#}
+{% macro manifest_card(doc, text, error="", bundle="", note="", title="Manifest") -%}
 {% set tabs = [] %}
 {% if doc or not bundle %}{% do tabs.append(('manifest-text', 'Text')) %}{% endif %}
 {% if bundle %}{% do tabs.append(('manifest-bundle', 'Bundle')) %}{% endif %}
 {% set first = tabs[0][0] %}
 {% if error %}<div class="notice error"><b>Not valid TOML, so shown as written.</b> {{ error }}</div>{% endif %}
-{% call card('Manifest', note=note, tabs=tabs if tabs|length > 1 else []) %}
+{% call card(title, note=note, tabs=tabs if tabs|length > 1 else []) %}
 {% if doc or not bundle %}<div id="manifest-text" role="tabpanel">
 {%- if doc %}{{ toml_view(doc) }}{% elif text %}<pre class="manifest">{{ text }}</pre>{% else %}{{ empty('No manifest text.') }}{% endif -%}
 </div>{% endif %}

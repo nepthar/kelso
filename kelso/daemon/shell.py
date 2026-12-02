@@ -61,7 +61,7 @@ def hang_up(cmd: ShellCommand, pid: int) -> None:
 
 
 def network_refusal(ws: WebSocket) -> str | None:
-  # The API has no auth: refuse network shells whatever `kelsod --host` says.
+  # The API has no auth: refuse network shells whatever [kelsod] host says.
   server = ws.scope.get("server")
   if server and server[1] is None:
     return None  # The admin socket: uvicorn gives its path and no port.
