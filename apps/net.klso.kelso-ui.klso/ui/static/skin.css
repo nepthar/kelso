@@ -291,8 +291,10 @@ pre.bundle-error { font-size: 11px; }
 
 @media (max-width: 720px) {
   .side { border-right: 0; border-bottom: 1px solid var(--line); }
-  .side-row { border-left: 0; border-bottom: 2px solid transparent; }
-  .side-row[aria-current] { border-bottom-color: var(--ink); }
+  .side-toggle { cursor: pointer; }
+  .side-burger { color: var(--ink); border-radius: 3px; }
+  .side-toggle:hover + .side-burger, .side-toggle:checked + .side-burger { background: var(--strip); }
+  .side-toggle:focus-visible + .side-burger { outline: 2px solid var(--ink); outline-offset: 1px; }
 }
 
 /* --- the single app page, shells and logs ---------------------------------- */

@@ -20,10 +20,15 @@
 <div class="frame">
 <nav class="side" aria-label="Sections">
   <div class="stripes" aria-hidden="true"></div>
+  <input type="checkbox" class="side-toggle" aria-label="Sections" autocomplete="off">
+  <span class="side-burger" aria-hidden="true">{{ line_icon('menu') }}</span>
+  {% set reach %}<span class="mark {{ 'ok' if side.reachable else 'danger' }}"></span>{% endset %}
+  {% set version_line %}{{ ('kelso ' ~ version) if version else 'kelsod unreachable' }}{% endset %}
   <a class="side-brand" href="/apps">{{ mdi('dune') }}
-    <span class="side-name"><span class="side-host">{{ hostname|brand }}</span>
-      <span class="side-version"{% if INSTANCE_ID %} title="{{ INSTANCE_ID }}"{% endif %}><span class="mark {{ 'ok' if side.reachable else 'danger' }}"></span>{{ ('kelso ' ~ version) if version else 'kelsod unreachable' }}</span></span>
+    <span class="side-name"><span class="side-host">{{ hostname|brand }}</span>{{ reach }}
+      <span class="side-version"{% if INSTANCE_ID %} title="{{ INSTANCE_ID }}"{% endif %}>{{ reach }}{{ version_line }}</span></span>
   </a>
+  <div class="side-version side-status"{% if INSTANCE_ID %} title="{{ INSTANCE_ID }}"{% endif %}>{{ version_line }}</div>
   {% for section in nav %}
   <div class="side-section">
     <div class="side-label">{{ section.label }}</div>
