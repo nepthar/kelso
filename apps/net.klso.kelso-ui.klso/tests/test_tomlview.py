@@ -10,10 +10,30 @@ def text(source):
 
 
 def test_keys_align_and_comments_stay_where_they_were_written():
-  out = text('# top\n\n[app] # about\nversion="1"\n# why\ndisplay_name = "a # b"\n')
-  assert out == (
-    '# top\n\n# about\n[app]\nversion      = "1"\n# why\ndisplay_name = "a # b"'
+  out = text(
+    '# top\n\n[app] # about\nversion="1" # v\n# why\ndisplay_name = "a # b"\n'
+    'hosts = [\n "a", # the api\n # soon\n "b",\n]\n'
   )
+  assert out == (
+    '# top\n\n[app]  # about\nversion      = "1"  # v\n# why\n'
+    'display_name = "a # b"\n'
+    'hosts        = [\n    "a",  # the api\n    # soon\n    "b",\n]'
+  )
+
+
+def test_values_are_drawn_as_written():
+  source = (
+    "mode = 0o755\nbig  = 1_000_000\nwhen = 1979-05-27T07:32:00Z\n"
+    "cmd  = '''\nsed 's/\\n//'\n\nls\n'''\n"
+    'esc  = """\na\\\\b\n"""\n'
+    '[""]\n"a b".c = 1'
+  )
+  assert text(source) == source.replace('\n[""]', '\n\n[""]')
+
+
+def test_blank_lines_stay_and_tables_keep_their_order():
+  source = "k = 1\n\n# net\nlonger = 2\n\n[b]\nx = 1\n# about a.c\n[a.c]\ny = 1"
+  assert text(source + "\n\n\n") == source
 
 
 def test_inline_tables_sharing_keys_line_up_as_columns():

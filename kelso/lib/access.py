@@ -5,6 +5,7 @@ app has saved settings (network mode, host binds, config), the items read them,
 so the card for a bundle shows what loading it would give it.
 """
 
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -107,11 +108,12 @@ def _host_access(spec: AppSpec, store: AppStore | None) -> list[AccessItem]:
     AccessItem(
       "Host access",
       "danger",
-      f"{w.run_unit}: {line} (docker option kelso doesn't check)",
+      f"{w.run_unit}: {option} = {json.dumps(value, default=str)}"
+      " (docker option kelso doesn't check)",
       source=("run", w.run_unit, "compose", option),
     )
     for w in spec.compose_warnings
-    for option, line in zip(w.options, w.option_lines(), strict=True)
+    for option, value in w.options.items()
   ]
   binds = store.list_binds() if store is not None else {}
   for name, volume in spec.volumes.items():

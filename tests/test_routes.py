@@ -1373,6 +1373,7 @@ def _run_data(
     route_urls=_route_urls(assigned, config),
     host_mounts=(),
     issues=(),
+    network_mode=spec.network_mode,
   )
 
 

@@ -35,12 +35,13 @@ Use these values and no others. They live in `static/themes/light.css`.
 | notice | `#FFF6D6` with border `#E3CF8A` | Notice banners |
 | warning | `#C2570C` | A unit is unhealthy or restarting |
 | danger | `#C7332B` | Failed, and destructive actions |
-| danger-wash | `#F8DCD8` | Highlight behind a line of a manifest that is a danger |
+| danger-wash | `#F9DFDB` | Highlight behind a line of a manifest that is a danger |
+| caution-wash | `#F5E4AB` | Highlight behind a line of a manifest that is a caution |
 | off | `#9A9C9F` | The mark for stopped. Its text is ink-3 |
 | well | `#1E1F22`, text `#E6E4DF`, dim `#A3A19B` | Terminals and log views |
 | code-key | `#6F42A6` | A key in a manifest's text |
-| code-comment | `#4F7A3A` | A comment in a manifest's text |
-| code-number | `#0F7377` | A number or boolean in a manifest's text |
+| code-comment | `#486F35` | A comment in a manifest's text |
+| code-number | `#0F7175` | A number or boolean in a manifest's text |
 | code-ref | `#A6397A` | A `${reference}` inside a string in a manifest's text |
 
 Rules:
@@ -309,7 +310,7 @@ reading: keys aligned, inline tables that share keys lined up as columns, and
 a line past 100 columns broken over several. It is the one place color marks
 kinds of text: keys, comments, numbers and `${references}` each take their
 code token, strings are ink, and the punctuation around them (`=`, brackets,
-commas, quotes) is the off grey. A manifest that is not valid TOML is shown
+commas, quotes) is ink-3. A manifest that is not valid TOML is shown
 as written, under a notice saying why. A line an access card item comes from
 is marked: a 3px left edge and a wash across the card, danger red for a
 danger and attention yellow for a caution, with the item's sentence as its

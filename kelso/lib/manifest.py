@@ -358,8 +358,8 @@ def _fmt_validation_error(e: ValidationError, source: Path) -> str:
     loc = ".".join(str(p) for p in err["loc"]) or "<root>"
     if err["type"] == "missing" and loc == "app.network_mode":
       lines.append(
-        f'  {loc}: required. Add network_mode = "open" under [app] to reach any'
-        ' host, or "restrict", "ask", "watch" or "host"'
+        f'  {loc}: required. One of "open", "restrict", "ask", "watch" or "host";'
+        ' docs/manifest.md, "Network modes", says what each lets the app reach'
       )
       continue
     msg = err["msg"]

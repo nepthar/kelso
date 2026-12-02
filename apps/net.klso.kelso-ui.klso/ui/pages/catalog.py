@@ -42,9 +42,7 @@ def bundle(page: PageDep, repo: str, app_id: str):
   )
   if found is None:
     return render(page.request, "not_found.html", "Not found", status_code=404)
-  doc, error = tomlview.parse(
-    found.get("manifest") or found.get("text"), found.get("access") or ()
-  )
+  doc, error = tomlview.parse(found.get("manifest"), found.get("access") or ())
   return page.render(
     "pages/catalog_app.html",
     found.get("display_name") or app_id,

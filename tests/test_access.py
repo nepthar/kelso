@@ -1,3 +1,4 @@
+import tomllib
 from pathlib import Path
 
 from kelso.lib.access import access_card, format_access_card
@@ -246,3 +247,44 @@ def test_status_all_needs_an_app(kelso_env):
   shown = kelso_env.run("status", "--all")
   assert shown.returncode != 0
   assert "--all needs an APP" in shown.stderr
+
+
+def test_every_source_names_a_key_the_manifest_has(tmp_path):
+  restrict = """\
+[app]
+version = "1.0"
+network_mode = "restrict"
+
+[volumes]
+media = { kind = "host" }
+
+[connections]
+admin = { kind = "kelso.admin" }
+lan = { kind = "http", address = "192.168.1.1:80" }
+
+[run.main]
+image = "alpine"
+volumes = { media = "/media" }
+connections = ["admin"]
+compose = { privileged = true }
+ports = { dns = { port = "53/udp" } }
+"""
+  host = '[app]\nversion = "1.0"\nnetwork_mode = "host"\n[run.main]\nimage = "alpine"\n'
+  found = set()
+  for text in (restrict, host):
+    manifest = tomllib.loads(text)
+    for item in access_card(_spec(tmp_path, text)):
+      at = manifest
+      for key in item.source:
+        at = at[key]
+      found.add(item.source)
+  # kelso-ui marks these lines of the manifest; a path it can't find marks nothing.
+  assert found == {
+    (),
+    ("app", "network_mode"),
+    ("volumes", "media"),
+    ("connections", "admin"),
+    ("connections", "lan"),
+    ("run", "main", "compose", "privileged"),
+    ("run", "main", "ports", "dns"),
+  }

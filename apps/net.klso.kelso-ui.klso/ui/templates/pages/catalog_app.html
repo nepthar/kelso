@@ -26,10 +26,12 @@
 {% endcall %}
 </div>
 
-{{ manifest_card(doc, app.get('manifest') or app.get('text'), error, bundle=app.get('text') if app.get('markdown') else '') }}
+{{ manifest_card(doc, app.get('manifest'), error, bundle=app.get('text') if app.get('markdown') else '') }}
 {% endblock %}
 
 {% block scripts %}
+{% if app.get('markdown') %}
 <script src="{{ asset('vendor/highlight-11.11.1/highlight.min.js') }}"></script>
 <script src="{{ asset('js/highlight.js') }}"></script>
+{% endif %}
 {% endblock %}

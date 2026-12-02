@@ -80,6 +80,7 @@ def run_data(
     route_urls=_route_urls(routes, config),
     host_mounts=host_mounts,
     issues=issues,
+    network_mode=spec.network_mode,
     ports={
       name: AssignedPort(
         name=name,
@@ -663,6 +664,7 @@ def test_start_blockers_leave_out_what_loading_repairs_itself():
     route_urls={},
     host_mounts=(),
     issues=(operator, allocation, fatal),
+    network_mode="open",
   )
 
   assert data.start_blockers == (operator, fatal)
@@ -683,6 +685,7 @@ def test_config_env_names_every_value_including_the_unset_ones():
     route_urls={},
     host_mounts=(),
     issues=(),
+    network_mode="open",
   )
 
   assert data.config_env() == {
@@ -745,8 +748,8 @@ compose = { pid = "host" }
 
   assert main.run_unit == "main"
   # mem_limit is allowed, so it is not part of what the operator is shown.
-  assert main.option_lines() == ('devcies = ["/dev/sda"]', "privileged = true")
-  assert side.option_lines() == ('pid = "host"',)
+  assert main.options == {"devcies": ["/dev/sda"], "privileged": True}
+  assert side.options == {"pid": "host"}
 
   # Still copied through verbatim -- warning is not refusing.
   services = make_compose_dict(spec, run_data(spec))["services"]

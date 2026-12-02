@@ -157,7 +157,5 @@ def test_a_manifest_must_say_its_network_mode(tmp_path):
   text = b'[app]\nversion = "1"\n[run.main]\nimage = "alpine"\n'
   with pytest.raises(ValueError) as refused:
     parse_manifest(text, AppID("demo"), source)
-  assert 'app.network_mode: required. Add network_mode = "open" under [app]' in str(
-    refused.value
-  )
+  assert 'app.network_mode: required. One of "open", "restrict"' in str(refused.value)
   assert "got:" not in str(refused.value)
