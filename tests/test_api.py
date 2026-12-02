@@ -66,6 +66,11 @@ def test_a_job_records_who_started_it(kelso_env, client, jobs):
   assert [run["started_by"] for run in runs] == ["kelso_ui", "a-script"]
 
 
+def test_config_is_the_file_as_written(kelso_env, client):
+  written = (kelso_env.root / "config.toml").read_text()
+  assert written and client.get("/config").json() == {"text": written}
+
+
 def test_version(kelso_env, client):
   body = client.get("/version").json()
   assert body["api"] == API_VERSION

@@ -1,5 +1,7 @@
 import settings
 import stripes
+import tomlview
+from api import api
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
 from web import INSTANCE_ID, PageDep, field, local_path, see
@@ -14,11 +16,16 @@ def settings_page(page: PageDep):
     settings.load()
   except RuntimeError as e:
     problem = str(e)
+  text = api("/config").get("text") or ""
+  doc, error = tomlview.parse(text)
   return page.render(
     "pages/settings.html",
     "Settings",
     themes=settings.THEMES,
     theme=settings.theme(),
+    text=text,
+    doc=doc,
+    error=error,
     **({"err": problem} if problem else {}),
   )
 

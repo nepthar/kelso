@@ -39,7 +39,7 @@ from kelso.lib.util import Identifier, validate_identifier
 
 # Bumped when a response shape changes in a way a client would notice: the web
 # UI ships separately from the daemon, and checks it.
-API_VERSION = 3
+API_VERSION = 4
 
 CtxFactory = Callable[[], KelsoCtx]
 
@@ -302,6 +302,11 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
   @app.get("/host", tags=["host"])
   def get_host(ctx: Ctx) -> dict:
     return views.host_view(ctx)
+
+  @app.get("/config", tags=["host"])
+  def get_config(ctx: Ctx) -> dict:
+    """config.toml as written. It names host secrets and holds none."""
+    return {"text": ctx.config.config_path.read_text()}
 
   @app.get("/volumes", tags=["volumes"])
   def list_volumes(ctx: Ctx) -> dict:

@@ -1096,6 +1096,14 @@ def test_a_manifest_that_is_not_toml_is_shown_as_written(client, fake, monkeypat
   assert notice < text.index('<pre class="manifest">[app\n&lt;i data-evil')
 
 
+def test_settings_shows_kelsos_config_to_read(client, fake):
+  text = client.get("/settings").text
+  card = text.split("<h2>Kelso config</h2>")[1]
+  assert "$kelso/config.toml" in card and "<form" not in card
+  assert '<span class="toml-h">repo.staples</span>' in card
+  assert '<span class="toml-c"># &lt;i data-evil' in card
+
+
 def test_the_manifest_page_shows_the_loaded_text(client, fake):
   text = client.get("/apps/kelso-ui/manifest").text
   assert '<pre class="manifest toml">' in text
