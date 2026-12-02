@@ -114,6 +114,12 @@ Each row is a 15px one-color line icon and a label. The selected row has the
 strip color behind it, a 2px ink edge on its left, and a bold label. A count
 that needs attention is a yellow badge with ink text at the row's right end.
 
+At phone width (720px and under) the sidebar is one line across the top of
+the page: a menu button, the kelso mark, the host's name and the status
+square. The button opens `kelso <version>` (or "kelsod unreachable"), the
+sections and the foot under it, pushing the page down.
+The racing stripes move to the top-right corner, mirrored.
+
 ### Racing stripes
 
 Three diagonal bands across the sidebar's top-left corner. They are the only

@@ -130,6 +130,6 @@ request that minted it arrived over TLS, which in the container it does.
 
 Run the tests, then look at every page you touched against the checklist that
 ends `visual-direction.md`: one job dialog, one confirmation, the theme
-switch, and phone width, where the sidebar stacks above the page and a wide
+switch, and phone width, where the sidebar is one line that opens into a menu and a wide
 table scrolls inside its card. Layout regressions here are invisible in a diff
 and obvious on screen.

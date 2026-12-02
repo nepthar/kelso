@@ -27,8 +27,9 @@ html, body { margin: 0; }
 .side-brand { position: relative; display: flex; align-items: center; gap: 9px; padding: 0 6px; }
 .side-brand .mdi { flex: none; width: 26px; height: 26px; }
 .side-name { display: flex; flex-direction: column; min-width: 0; }
-.side-host { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-host { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-version { display: flex; align-items: center; gap: 5px; }
+.side-toggle, .side-burger, .side-status, .side-name > .mark { display: none; }
 .side-section { display: flex; flex-direction: column; }
 .side-label { padding: 0 6px 3px; }
 .side-row { display: flex; align-items: center; gap: 9px; height: 25px; padding: 0 6px; }
@@ -319,16 +320,22 @@ th.num, td.num { text-align: right; }
 .tile-buttons > .icon { width: 26px; height: 24px; padding: 0; }
 .tile-buttons .icon :is(.line-icon, .mdi) { width: 14px; height: 14px; }
 
-/* --- phone width: the sidebar stacks above the page ------------------------ */
+/* --- phone width: the sidebar is one line that opens into a menu ----------- */
 @media (max-width: 720px) {
   .frame { flex-direction: column; height: auto; min-height: 100vh; }
-  .side { width: auto; overflow: visible; gap: 8px; padding: 8px; }
-  .side-brand { min-height: 40px; padding-left: 52px; }
-  .side-section { flex-direction: row; flex-wrap: wrap; gap: 2px; }
-  .side-label, .side-meter { display: none; }
-  .side-row > span:first-of-type { flex: none; }
-  .side-foot { margin-top: 0; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 6px 0; }
-  .side-buttons { margin-left: auto; padding-top: 0; }
+  .side { width: auto; overflow: visible; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px; }
+  .stripes { left: auto; right: 0; transform: scaleX(-1); }
+  .side-burger { display: flex; align-items: center; justify-content: center; width: 30px; height: 28px; }
+  .side-burger .line-icon { width: 18px; height: 18px; }
+  .side-toggle { display: block; position: absolute; top: 6px; left: 8px; width: 30px; height: 28px; margin: 0; opacity: 0; }
+  .side-brand { flex: 1; min-width: 0; padding: 0 40px 0 0; }
+  .side-brand .side-version { display: none; }
+  .side-name { flex-direction: row; align-items: center; gap: 7px; }
+  .side-name > .mark { display: block; }
+  .side-status { flex: 0 0 100%; padding: 0 6px; }
+  .side-section, .side-foot { display: none; flex: 0 0 100%; }
+  .side-toggle:checked ~ :is(.side-status, .side-section, .side-foot) { display: flex; }
+  .side-row { height: 32px; }
   main { overflow: visible; }
   .logs-out, .terminal { flex: none; height: 70vh; }
   .app-top { grid-template-columns: minmax(0, 1fr); }
