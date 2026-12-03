@@ -19,7 +19,7 @@ from kelso.lib.backup import (
 from kelso.lib.crypto import FernetCryptoEngine
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.load import materialize
-from kelso.lib.lifecycle.rootfs import run_as_root
+from kelso.lib.lifecycle.rootfs import remove_bound_folder, run_as_root
 from kelso.lib.recovery import master_key_at
 from kelso.lib.restic import Restic
 from kelso.lib.run_layout import AppRunData
@@ -165,7 +165,7 @@ def _restore_from(
       ctx.app_store(app).rekey_secrets(FernetCryptoEngine(then))
 
     if plan.run_path.exists():
-      shutil.rmtree(plan.run_path)
+      remove_bound_folder(f"remove the run directory of {app}", plan.run_path)
     if spec is None:
       record_app_action("restored", app, ctx, backup=plan.backup.id)
       logger.info(

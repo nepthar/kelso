@@ -1,3 +1,4 @@
+import json
 import shutil
 from pathlib import Path
 
@@ -415,6 +416,23 @@ def test_rm_removes_the_run_dir_volumes_and_routes(kelso_env):
   assert app_id not in kelso_env.read_db().get("routes", {})
   # The catalog entry is the reload path, so it survives on purpose.
   assert (kelso_env.local_repo / f"{app_id}.klso").is_dir()
+
+
+def test_rm_deletes_the_run_dir_from_inside_a_container(kelso_env):
+  """Docker Desktop only notices a delete it makes itself."""
+  app_id = "ports-demo"
+  assert kelso_env.run("start", app_id).returncode == 0
+  kelso_env.run("stop", app_id)
+  run_dir = (kelso_env.run_root / app_id).resolve()
+
+  assert kelso_env.run("unload", app_id, "-y").returncode == 0
+
+  calls = [json.loads(line) for line in kelso_env.docker_log.read_text().splitlines()]
+  removals = [c["args"] for c in calls if c["args"][-1] == f"rm -rf -- {run_dir}"]
+  assert [args[:5] for args in removals] == [
+    ["run", "--rm", "-v", f"{run_dir.parent}:{run_dir.parent}", "alpine:3.22"]
+  ]
+  assert not run_dir.exists()
 
 
 def test_rm_needs_confirmation_and_says_it_cannot_be_undone(kelso_env):

@@ -132,10 +132,11 @@ change; skip tests entirely for cosmetic ones.
 - **Docker Desktop loses recreated folders.** On a macOS workstation, a folder
   docker has bound that is deleted and made again, or renamed over, can fail
   the next start with `bind source path does not exist: /host_mnt/...` while
-  the folder is there. Update bound folders in place (`sync_into`). A change
-  that deletes a run folder, or changes what a loaded app's folders link to,
-  gets a live check on Docker Desktop: delete, then start, several times,
-  because it fails only sometimes.
+  the folder is there. Its VM only notices a delete it makes itself, so delete
+  such a folder from inside a container (`remove_bound_folder`) and update it
+  in place otherwise (`sync_into`). A change that deletes a run folder, or
+  changes what a loaded app's folders link to, gets a live check on Docker
+  Desktop: delete, then start, several times, because it fails only sometimes.
 - Run `uv run ruff check kelso tests` and `uv run ruff format --check kelso tests`
   before reporting done. Don't report unrun tests as passing -- say which tests
   you ran, or that you ran none.
