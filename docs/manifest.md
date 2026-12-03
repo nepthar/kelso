@@ -244,8 +244,8 @@ beats the manifest's own `web` host. `kelso ps` and `kelso status` say when an
 app in `ask` is waiting on you.
 
 To find out what an app needs, run it in `watch`, use it, and read
-`kelso net <app>`. `kelso dev stop` prints the same table for a dev app, with a
-`[connections]` line for each domain it reached that the manifest doesn't list. A refused name in `restrict` fails at its DNS lookup, so it
+`kelso net <app>`, which adds a `[connections]` line for each domain it reached
+that the manifest doesn't list. A refused name in `restrict` fails at its DNS lookup, so it
 never shows up there.
 
 In `restrict`, `ask` and `watch`, the app's units sit on an internal network
@@ -554,8 +554,7 @@ shown on load, in `kelso status <app> --all`, and in the web UI:
 ```
 
 `kelso load` then asks before going on, unless the card is the same as the
-loaded copy's; `--accept-danger` answers for the operator. `kelso dev` never
-asks.
+loaded copy's; `--accept-danger` answers for the operator.
 
 Nothing is refused: the machine belongs to the operator, and `privileged =
 true` is a legitimate thing for a bundle to need. But kelso cannot know what an

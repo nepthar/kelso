@@ -192,5 +192,6 @@ def test_status_says_what_an_app_name_resolves_to(kelso_env):
     "loaded": False,
     "bundle": str(local),
     "repo": "local",
+    "dev": None,
   }
   assert {p["category"] for p in access} == {"Host access", "Outbound", "Inbound"}

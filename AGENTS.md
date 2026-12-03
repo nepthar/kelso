@@ -43,7 +43,8 @@ When two competing designs are on the table, use these principles to choose:
   the interface — no MCP server. Normal operation never requires an agent to
   see, invent, or pass a secret: kelso generates `auto` secrets, and the
   operator enters manual secrets in `kelso-ui` or `kelso config <app> --edit`.
-  Bundle development runs through `kelso dev`, not loose workstation runtimes.
+  Bundle development runs through `kelso start --dev`, not loose workstation
+  runtimes.
 - **Non-goals & targets.** No app store or registry, no Docker-in-Docker
   packaging, no custom OS/ISO, no Kubernetes/failover orchestration. Two
   supported workflows: **dev** on a workstation (macOS with Docker Desktop or
@@ -94,7 +95,7 @@ change; skip tests entirely for cosmetic ones.
   name is *Kelso Server*.
 - **User-facing text says "app".** Help text, CLI output, and the web UI say
   "app". "Bundle" and "manifest" are for app authors and for places where the
-  file itself matters (`dev`, `backup`). Don't call anything a "stack", and
+  file itself matters (`load`, `backup`). Don't call anything a "stack", and
   don't position kelso around "home", "cloud", or "data center".
 - ruff: 88 cols, **2-space indent**, double quotes, py312.
 - **Comments: only what the code can't say.** Default to none. Write one only
@@ -128,6 +129,13 @@ change; skip tests entirely for cosmetic ones.
 - The suite runs in ~25s and commands run in-process; see `docs/testing.md`
   before adding a test that spawns a subprocess or waits on a timeout. What
   cannot be tested without a real daemon is a live test, listed in that doc.
+- **Docker Desktop loses recreated folders.** On a macOS workstation, a folder
+  docker has bound that is deleted and made again, or renamed over, can fail
+  the next start with `bind source path does not exist: /host_mnt/...` while
+  the folder is there. Update bound folders in place (`sync_into`). A change
+  that deletes a run folder, or changes what a loaded app's folders link to,
+  gets a live check on Docker Desktop: delete, then start, several times,
+  because it fails only sometimes.
 - Run `uv run ruff check kelso tests` and `uv run ruff format --check kelso tests`
   before reporting done. Don't report unrun tests as passing -- say which tests
   you ran, or that you ran none.

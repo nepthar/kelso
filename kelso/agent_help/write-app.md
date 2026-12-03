@@ -41,17 +41,20 @@ sidecar on top without maintaining a custom image.
 2. **Check it without running it:** `kelso status <path> --all` prints what
    the manifest resolves to, or every parse error with the key that caused it.
 
-3. **Run it:** `kelso dev start <path>` starts the bundle in isolated dev mode
-   under `var/dev/<app>`, replacing a copy that is already running, waits until
-   it is healthy, and prints its URLs on 127.0.0.1. If the app needs config or
-   a host volume, it refuses with exit 2 when there is no terminal and names
-   what is missing; set each with `kelso dev config <path> NAME=VALUE` (a host
-   volume takes the path of a folder or file that exists) and run
-   `kelso dev start <path>` again. Inspect output with
-   `kelso dev logs <app> --tail 50`, list dev apps with `kelso dev ps`, stop
-   with `kelso dev stop <app>`, and wipe dev state with `kelso dev clear <app>`.
-   Only one `kelso dev` command runs at a time; another fails at once, so run
-   them one after another. Fetch the printed URL to verify the app answers.
+3. **Run it:** `kelso start --dev <path> --wait` loads the bundle folder as a
+   dev app and starts it. A dev app's folders are linked to the bundle folder,
+   not copied, so an edit there shows in the running app without loading again.
+   The kelso root has to allow dev apps: if it does not, the command refuses
+   and names the line to add to `config.toml`, which is the operator's to add.
+   If the app needs config or a host volume, the start refuses and names the
+   `kelso config <app> NAME=VALUE` command for each; set them and start again.
+   From there it is a loaded app like any other: `kelso status <app>` prints
+   its URLs, `kelso logs <app> --tail 50` its output, `kelso stop <app>` stops
+   it, and `kelso rm --purge <app>` removes it with its data. After editing
+   `manifest.toml`, run `kelso load --dev <path>`, which restarts it. A
+   `.klso.md` bundle has no folder to link: run it with `kelso start <path>`
+   and `kelso load <path>` after each edit. Fetch the printed URL to verify the
+   app answers.
 
 4. **Deploy it:** `kelso deploy <path> <host>` copies the bundle into
    the host's `repos/local`, then loads and starts it there, or updates it if

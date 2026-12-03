@@ -378,7 +378,7 @@ def test_reloading_does_not_regenerate_an_existing_auto_secret(kelso_env):
   assert again == first
 
 
-# --- dev --------------------------------------------------------------------
+# --- bundle paths -----------------------------------------------------------
 
 
 def _respelled(path: Path) -> Path:

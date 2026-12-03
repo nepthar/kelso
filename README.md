@@ -100,7 +100,7 @@ kelso start kelso-ui
 The [install guide](docs/install.md) has the prerequisites for a fresh Ubuntu Server, why the reboot matters, a tour of the demo apps, and how to upgrade, uninstall, and move volumes onto other disks.
 
 ## Making your own app
-Write a bundle, run it on your own machine with `kelso dev start <path>`, which keeps it apart from the apps that machine runs, then put it on a box with `kelso deploy <path> <host>`. [Write an app, run it here, deploy it to a host](kelso/agent_help/write-app.md) walks through each step. It is written for agents, and is what `kelso agent-help write-app` prints, but it is the reference for people too.
+Write a bundle, run it on your own machine with `kelso start --dev <path>`, which links the running app to your bundle folder so edits show as you make them, then put it on a box with `kelso deploy <path> <host>`. [Write an app, run it here, deploy it to a host](kelso/agent_help/write-app.md) walks through each step. It is written for agents, and is what `kelso agent-help write-app` prints, but it is the reference for people too.
 
 ## Why kelso?
 
@@ -134,7 +134,7 @@ You may not want to use kelso if:
 - The anatomy of a kelso app [manifest](docs/manifest.md)
 - [Volumes](docs/volumes.md): the kinds, and which are backed up
 - A [case study](docs/case_study.md): building one from scratch
-- [Writing an app](kelso/agent_help/write-app.md): the dev workflow, from bundle to `kelso dev` to `kelso deploy`
+- [Writing an app](kelso/agent_help/write-app.md): the dev workflow, from bundle to `kelso start --dev` to `kelso deploy`
 - Our current [roadmap](docs/roadmap.md), with known issues and the todo list
 - How the [test suite](docs/testing.md) is put together
 

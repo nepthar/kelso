@@ -162,37 +162,6 @@ LAST_RUN = {
 }
 
 
-def test_dev_says_what_it_reached_when_it_stops(kelso_env):
-  nas = 'nas = { kind = "http", address = "10.0.0.5:80" }\n'
-  _write(kelso_env, RESTRICTED.replace("[run.main]", nas + "\n[run.main]", 1))
-  bundle = str(kelso_env.local_repo / f"{APP}.klso")
-  assert kelso_env.run("dev", "config", bundle, "network.mode=watch").returncode == 0
-  _kproxy_answers(kelso_env, {"stats-file": LAST_RUN})
-
-  started = kelso_env.run("dev", "start", bundle)
-  assert started.returncode == 0, started.stderr
-  assert "watch: the domains it reaches are listed when it stops" in started.stdout
-
-  stopped = kelso_env.run("dev", "stop", APP)
-  assert stopped.returncode == 0, stopped.stderr
-  out = stopped.stdout
-  assert "Traffic in its last run:" in out
-  assert "Still waiting when it stopped: held.net" in out
-  assert 'example_site = { kind = "web", hosts = ["example-site.org"] }' in out
-  assert 'hosts = ["weather.com"]' not in out  # already listed
-  assert 'hosts = ["nas"]' not in out
-
-
-def test_a_restrict_dev_run_says_unlisted_names_are_not_counted(kelso_env):
-  _write(kelso_env, RESTRICTED)
-  bundle = str(kelso_env.local_repo / f"{APP}.klso")
-  _kproxy_answers(kelso_env, {"stats-file": {"stats": {}, "pending": []}})
-  assert kelso_env.run("dev", "start", bundle).returncode == 0
-  stopped = kelso_env.run("dev", "stop", APP)
-  assert "fails at its DNS lookup" in stopped.stdout
-  assert f"kelso dev config {APP} network.mode=watch" in stopped.stdout
-
-
 def _client():
   from fastapi.testclient import TestClient
 
