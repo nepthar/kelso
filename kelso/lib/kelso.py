@@ -246,6 +246,13 @@ class KelsoCtx:
     origin = store.get_meta("origin")
     return Path(origin) if origin else None
 
+  def dev_source(self, app: AppID | str) -> Path | None:
+    """The bundle folder a dev app's app volumes link to; None for any other app."""
+    store = self.existing_app_store(app)
+    if store is None or not store.get_meta("dev"):
+      return None
+    return self.loaded_origin(app)
+
   def manifest_stale(self, app: AppID | str) -> bool:
     paths = self.loaded_paths(app)
     origin = self.loaded_origin(app)

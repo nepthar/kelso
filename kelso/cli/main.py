@@ -14,7 +14,6 @@ from kelso.cli import (
   config,
   cron,
   deploy,
-  dev,
   doctor,
   init,
   load,
@@ -63,7 +62,6 @@ COMMANDS = [
   remove,
   logs,
   shell,
-  dev,
   deploy,
   net,
   root,
@@ -79,8 +77,6 @@ COMMANDS = [
 
 HELP = """\
 Develop
-  dev               Run a bundle in isolated dev mode:
-                    start | stop | ps | logs | config | clear
   deploy PATH HOST  Copy an app bundle to a host, and start or update it there
 
 Apps

@@ -19,7 +19,7 @@ app = { kind = "app", src = "app", readonly = true }
 [run.main]
 image  = "nginx:1.31.9-alpine"
 volumes = { app = "/etc/nginx/templates" }
-healthcheck = "wget -q -O /dev/null http://localhost:8081/ || exit 1"
+healthcheck = "wget -q -O /dev/null http://127.0.0.1:8081/ || exit 1"
 # The address the main route answers at, e.g. demo-routes.example.com.
 env    = { KLSO_DOMAIN = "${klso.domain}" }
 

@@ -226,13 +226,15 @@ def _one_app(raw: str, ctx: KelsoCtx, *, as_json: bool, full: bool) -> None:
   with ctx.locked(f"status {app}", app):
     loaded = ctx.loaded_spec(app)
     spec = loaded or ctx.bundle_spec(app)
+    dev = ctx.dev_source(app) if loaded is not None else None
 
     notes: tuple[str, ...] = ()
     if loaded is not None:
       if ctx.manifest_stale(app):
+        again = f"--dev {dev}" if dev else str(app)
         notes += (
-          f"manifest has changed, `kelso load {app}` may be required to reflect "
-          f"changes",
+          f"manifest has changed, `kelso load {again}` may be required to "
+          f"reflect changes",
         )
       observation = observe(app, ctx)
       if observation.changes_pending and observation.running_count:
@@ -252,7 +254,7 @@ def _one_app(raw: str, ctx: KelsoCtx, *, as_json: bool, full: bool) -> None:
         full=full,
         containers={c.run_unit: c.status or c.state for c in state.containers},
         notes=notes,
-        bundle_line=_bundle_line(entry, loaded is not None),
+        bundle_line=_bundle_line(entry, loaded is not None, dev),
         state_line=_state_line(state),
         last_action=read_last_app_action(app, ctx) or "-",
       )
@@ -267,6 +269,7 @@ def _resolution(
     "loaded": app in ctx.inventory.loaded,
     "bundle": str(entry.path) if entry else None,
     "repo": entry.repo if entry else None,
+    "dev": str(dev) if (dev := ctx.dev_source(app)) else None,
     "access": access_view(spec, ctx) if spec else [],
   }
 
@@ -281,7 +284,9 @@ def _json_spec(app: AppID, entry: CatalogEntry | None, ctx: KelsoCtx) -> AppSpec
     return None
 
 
-def _bundle_line(entry: CatalogEntry | None, loaded: bool) -> str:
+def _bundle_line(entry: CatalogEntry | None, loaded: bool, dev: Path | None) -> str:
+  if dev is not None:
+    return f"dev app; its app folders are linked to {dev}, not copied"
   where = "-" if entry is None else str(entry.path)
   if entry is not None and entry.repo:
     where += f" (repo {entry.repo})"

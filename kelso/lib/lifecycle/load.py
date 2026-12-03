@@ -10,6 +10,7 @@ from kelso.lib.bundle import app_id_from_path, is_pathlike, load_bundle
 from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG, parse_route_providers
 from kelso.lib.kelso import KelsoCtx, LoadedAppPaths
 from kelso.lib.lifecycle._common import logger, managed_volume_dirs
+from kelso.lib.lifecycle.rootfs import show_to_docker
 from kelso.lib.lifecycle.routes import take_down_routes
 from kelso.lib.manifest import NETWORK_MODES, PROXIED_MODES
 from kelso.lib.options import validate_option
@@ -39,51 +40,39 @@ def _has_volume_data(app_id: AppID, ctx: KelsoCtx) -> bool:
   return False
 
 
-def _load_incoming(source: Path, run_path: Path) -> Path:
+def _load_incoming(source: Path, run_path: Path, *, dev: bool) -> Path:
   bundle = load_bundle(source)
   incoming = run_path / INCOMING
   if incoming.exists():
     shutil.rmtree(incoming)
 
-  bundle.extract_to(incoming)
+  if dev:
+    # A dev app's folders are the source's own: see `KelsoCtx.dev_source`.
+    incoming.mkdir()
+    shutil.copy2(source / "manifest.toml", incoming)
+  else:
+    bundle.extract_to(incoming)
   return incoming
+
+
+def refuse_dev_load(bundle: Path, ctx: KelsoCtx) -> None:
+  if not bundle.is_dir():
+    raise ValueError(
+      f"--dev links an app's folders to its bundle folder, and {bundle} is not "
+      f"a folder. Load it without --dev."
+    )
+  if not ctx.config.dev_mode:
+    raise ValueError(
+      f"This kelso root does not allow dev apps. If it is for writing apps, "
+      f"add `dev_mode = true` to {ctx.config.config_path}"
+    )
 
 
 def _commit_incoming(paths: LoadedAppPaths, incoming: Path) -> None:
   loaded = paths.bundle_path_in_run
-  if loaded.is_dir():
-    sync_into(incoming, loaded)
-    shutil.rmtree(incoming)
-  else:
-    os.replace(incoming, loaded)
-
-
-def _remove(path: Path) -> None:
-  if path.is_dir() and not path.is_symlink():
-    shutil.rmtree(path)
-  else:
-    path.unlink()
-
-
-def sync_into(src: Path, dst: Path) -> None:
-  # Docker Desktop's VM caches lookups of bind sources by name. Replacing a
-  # folder or file under app_bundle/ leaves that cache pointing at the deleted
-  # one, and the next bind fails with "bind source path does not exist".
-  for old in dst.iterdir():
-    if not (src / old.name).exists(follow_symlinks=False):
-      _remove(old)
-  for new in src.iterdir():
-    target = dst / new.name
-    if new.is_dir() and not new.is_symlink():
-      if target.is_symlink() or (target.exists() and not target.is_dir()):
-        _remove(target)
-      target.mkdir(exist_ok=True)
-      sync_into(new, target)
-      continue
-    if target.is_symlink() or new.is_symlink() or target.is_dir():
-      if target.exists(follow_symlinks=False):
-        _remove(target)
-    shutil.copy2(new, target, follow_symlinks=False)
+  if loaded.exists():
+    shutil.rmtree(loaded)
+  os.replace(incoming, loaded)
 
 
 def _discard_incoming(run_path: Path) -> None:
@@ -273,8 +262,22 @@ def materialize(spec: AppSpec, ctx: KelsoCtx) -> tuple[AppRunData, tuple[str, ..
   dropped = rebuild_volume_links(spec, run_data)
   rebuild_kproxy_dir(spec, run_data)
   write_compose(spec, run_data, ctx)
+  if ctx.config.docker_in_vm:
+    show_to_docker(ctx.config.run_root, _binds_in_run_dir(spec, run_data))
 
   return run_data, dropped
+
+
+def _binds_in_run_dir(spec: AppSpec, run_data: AppRunData) -> list[Path]:
+  run_path = run_data.run_path
+  binds = [
+    link.source
+    for name, link in run_data.volume_links.items()
+    if spec.volumes[name].kind == "app" and link.source.is_relative_to(run_path)
+  ]
+  if run_data.restricted is not None:
+    binds.append(run_path / kproxy.KPROXY_RUN_DIR)
+  return binds
 
 
 def _allocate_subnet(spec: AppSpec, ctx: KelsoCtx) -> None:
@@ -480,8 +483,12 @@ def load(
   ctx: KelsoCtx,
   *,
   version_change: bool = False,
+  dev: bool = False,
 ) -> LoadResult:
+  """Load `bundle`; `dev` links its app folders to the bundle instead of copying."""
   with ctx.locked(f"load {app}", app):
+    if dev:
+      refuse_dev_load(bundle, ctx)
     paths = ctx.loaded_paths(app)
     was_loaded = paths.exists()
 
@@ -510,7 +517,7 @@ def load(
     run_path.mkdir(parents=True, exist_ok=True)
     run_path.chmod(0o700)
     try:
-      incoming = _load_incoming(bundle, run_path)
+      incoming = _load_incoming(bundle, run_path, dev=dev)
       spec = AppSpec.from_file(incoming / "manifest.toml", app)
       if not version_change:
         _refuse_version_change(app, spec, ctx)
@@ -521,6 +528,7 @@ def load(
 
     store = ctx.app_store(app)
     store.set_meta("origin", str(bundle))
+    store.set_meta("dev", dev or None)
 
     # On the way down: routes are re-derived below, and may come back under a
     # different name, so what was published goes first.
@@ -528,7 +536,9 @@ def load(
       take_down_routes(app, ctx)
 
     generate_missing_config(spec, ctx.app_store(spec.app))
-    _apply_default_route_assignments(spec, ctx)
+    # A dev app's routes stay on host ports until the operator assigns one.
+    if not dev:
+      _apply_default_route_assignments(spec, ctx)
 
     try:
       run_data, dropped = materialize(spec, ctx)

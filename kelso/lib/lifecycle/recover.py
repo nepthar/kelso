@@ -89,7 +89,10 @@ def open_backups(ctx: KelsoCtx, path: Path) -> Restic:
   if not (path / "config").is_file():
     raise ValueError(f"There is no backup repository at {path}")
   restic = Restic(
-    path.resolve(), backup_password_from(seed), ctx.config.temp_root / "restic-cache"
+    path.resolve(),
+    backup_password_from(seed),
+    ctx.config.temp_root / "restic-cache",
+    skip_noatime=ctx.config.docker_in_vm,
   )
   try:
     restic.snapshots()

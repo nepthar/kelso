@@ -51,3 +51,17 @@ def run_as_root(
       f"Check the daemon with `docker info`."
     )
     raise RuntimeError(f"{message}\n{detail}" if detail else message)
+
+
+def show_to_docker(root: Path, paths: Iterable[Path]) -> None:
+  """Stat `paths`, all under `root`, from inside a container."""
+  # For `docker_in_vm`: Docker Desktop's VM trusts a name it has looked up for
+  # an hour. A folder deleted and made again on the host cannot be bound until
+  # the VM looks at it again: "bind source path does not exist".
+  targets = [str(path.resolve()) for path in paths]
+  if not targets:
+    return
+  mount = str(root.resolve())
+  cmd = [DOCKER, "run", "--rm", "-v", f"{mount}:{mount}:ro", ROOTFS_IMAGE]
+  logger.debug("showing docker %s", ", ".join(targets))
+  subprocess.run([*cmd, "stat", "--", *targets], capture_output=True)

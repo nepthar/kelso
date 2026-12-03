@@ -4,9 +4,10 @@ import logging
 from kelso.cli.confirm import confirm
 from kelso.lib.access import access_card, format_access_card
 from kelso.lib.apps import AppID
-from kelso.lib.bundle import load_bundle
+from kelso.lib.bundle import is_pathlike, load_bundle
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import load_source, load_target, reload_app
+from kelso.lib.lifecycle.load import refuse_dev_load
 from kelso.lib.receipt import location_receipt
 from kelso.lib.run_layout import AppRunData
 from kelso.lib.spec import AppSpec
@@ -37,18 +38,37 @@ def register(subparsers) -> None:
       "should review it first"
     ),
   )
+  parser.add_argument(
+    "--dev",
+    action="store_true",
+    help=(
+      "Load a bundle folder as a dev app: its app folders are linked to the "
+      "folder, so edits show without loading again. Needs dev_mode = true in "
+      "config.toml"
+    ),
+  )
   parser.set_defaults(func=run, activity="load")
 
 
+def refuse_dev_by_id(raw: str) -> None:
+  if not is_pathlike(raw):
+    raise ValueError(f"--dev takes the path to a bundle folder, not an app id ({raw})")
+
+
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
+  if args.dev:
+    refuse_dev_by_id(args.app)
   target = load_target(ctx, args.app, force=args.force)
   app = target.app_id
   bundle = target.require_bundle()
+  if args.dev:
+    refuse_dev_load(bundle, ctx)
+  was_dev = ctx.dev_source(app) is not None
   spec = load_bundle(bundle).app_spec()
   if not review(spec, ctx, accept_danger=args.accept_danger):
     print("Nothing loaded.")
     return
-  result = reload_app(app, bundle, ctx)
+  result = reload_app(app, bundle, ctx, dev=args.dev)
   load = result.load
   for name in load.dropped_volumes:
     logger.warning(
@@ -57,6 +77,10 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     )
   print(f"Loaded {app} at {ctx.run_path(app)}")
   print(f"  from {load_source(target, bundle, ctx)}")
+  if args.dev:
+    print(f"  as a dev app: its app folders are linked to {bundle}, not copied")
+  elif was_dev:
+    print("  no longer a dev app: its app folders are now a copy")
   if result.was_running:
     print(location_receipt(load.spec, load.run_data, ctx, heading=f"Restarted {app}"))
   else:

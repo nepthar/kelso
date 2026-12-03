@@ -106,6 +106,7 @@ def repository(ctx: KelsoCtx) -> Restic:
     destination(ctx),
     backup_password_from(seed),
     ctx.config.temp_root / "restic-cache",
+    skip_noatime=ctx.config.docker_in_vm,
   )
 
 

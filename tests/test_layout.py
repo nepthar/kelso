@@ -1,3 +1,4 @@
+import json
 import shutil
 from pathlib import Path
 
@@ -84,7 +85,7 @@ def test_editing_the_run_copy_is_lost_on_the_next_load(kelso_env):
   assert not (kelso_env.run_root / app_id / "app_bundle" / "stowaway.txt").exists()
 
 
-def test_reloading_updates_the_run_copy_in_place(kelso_env):
+def test_reloading_replaces_the_run_copy(kelso_env):
   app_id = "ports-demo"
   catalog = kelso_env.local_repo / f"{app_id}.klso"
   (catalog / "ui").mkdir()
@@ -93,16 +94,13 @@ def test_reloading_updates_the_run_copy_in_place(kelso_env):
   assert kelso_env.run("load", app_id).returncode == 0
 
   run_copy = kelso_env.run_root / app_id / "app_bundle"
-  before = {p: (run_copy / p).stat().st_ino for p in ("", "ui", "ui/page.html")}
   (catalog / "ui" / "page.html").write_text("two")
   (catalog / "shape").rmdir()
   (catalog / "shape").write_text("now a file")
 
   assert kelso_env.run("load", app_id).returncode == 0
-  assert {p: (run_copy / p).stat().st_ino for p in before} == before
   assert (run_copy / "ui" / "page.html").read_text() == "two"
   assert (run_copy / "shape").read_text() == "now a file"
-  assert not (run_copy.parent / ".app_bundle.incoming").exists()
 
 
 def test_load_preserves_config_and_volume_contents(kelso_env):
@@ -378,7 +376,7 @@ def test_reloading_does_not_regenerate_an_existing_auto_secret(kelso_env):
   assert again == first
 
 
-# --- dev --------------------------------------------------------------------
+# --- bundle paths -----------------------------------------------------------
 
 
 def _respelled(path: Path) -> Path:
@@ -415,6 +413,42 @@ def test_rm_removes_the_run_dir_volumes_and_routes(kelso_env):
   assert app_id not in kelso_env.read_db().get("routes", {})
   # The catalog entry is the reload path, so it survives on purpose.
   assert (kelso_env.local_repo / f"{app_id}.klso").is_dir()
+
+
+def test_load_shows_docker_the_folders_it_will_bind(kelso_env):
+  """Docker Desktop cannot bind a folder remade on the host until it looks."""
+  kelso_env.config.write_text(
+    kelso_env.config.read_text().replace("docker_in_vm = false", "docker_in_vm = true")
+  )
+
+  assert kelso_env.run("load", BASIC).returncode == 0
+
+  run_root = kelso_env.run_root.resolve()
+  calls = [json.loads(line) for line in kelso_env.docker_log.read_text().splitlines()]
+  assert [c["args"] for c in calls if "stat" in c["args"]] == [
+    [
+      "run",
+      "--rm",
+      "-v",
+      f"{run_root}:{run_root}:ro",
+      "alpine:3.22",
+      "stat",
+      "--",
+      str(run_root / BASIC / "app_bundle" / "bin"),
+    ]
+  ]
+
+
+@pytest.mark.parametrize(("platform", "in_vm"), [("darwin", True), ("linux", False)])
+def test_docker_in_vm_defaults_from_the_platform(
+  kelso_env, monkeypatch, platform, in_vm
+):
+  kelso_env.config.write_text(
+    kelso_env.config.read_text().replace("docker_in_vm = false\n", "")
+  )
+  monkeypatch.setattr("kelso.lib.config.sys.platform", platform)
+
+  assert load_config_file(kelso_env.config).docker_in_vm is in_vm
 
 
 def test_rm_needs_confirmation_and_says_it_cannot_be_undone(kelso_env):

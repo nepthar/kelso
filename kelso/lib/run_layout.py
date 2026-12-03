@@ -382,12 +382,22 @@ def volume_links(
   app_root: Path | None = None,
 ) -> dict[str, VolumeLink]:
   links = {}
+  source_gone = app_root is not None and not app_root.is_dir()
+  if source_gone:
+    issues.append(
+      ConfigIssue(
+        f"its bundle folder {app_root} is gone, and its app folders link there",
+        "Put it back, or load it from where it is now with `kelso load --dev <path>`",
+      )
+    )
   for name, volume in spec.volumes.items():
     destination = run_path / volume.run_rel_path
     if volume.kind == "host":
       if (target := host_paths.get(name)) is not None:
         links[name] = VolumeLink(target, target, destination, mkdir=False)
     elif volume.kind == "app":
+      if source_gone:
+        continue
       src = volume.src or name
       if app_root is None:
         source, target = run_path / "app_bundle" / src, Path("../../app_bundle") / src
@@ -433,6 +443,7 @@ def _load_volume_links(
     config.run_root / spec.app,
     data_roots,
     issues,
+    app_root=ctx.dev_source(spec.app),
   )
 
 

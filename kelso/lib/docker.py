@@ -283,7 +283,7 @@ def docker_run_command(
 
   if not json_output:
     # The child is about to write to the same stdout kelso has been buffering
-    # into. Without this, a piped `kelso dev` prints its receipt *after* the
+    # into. Without this, a piped command prints its receipt *after* the
     # compose output it was meant to introduce.
     sys.stdout.flush()
   try:

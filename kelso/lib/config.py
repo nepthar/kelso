@@ -1,5 +1,6 @@
 import logging
 import os
+import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -160,6 +161,11 @@ class ConfigFile(BaseModel):
   subnet_pool: str = DEFAULT_SUBNET_POOL
   route_address: str = ""
   link_address: str = ""
+  # Whether `--dev` may load an app here: see `refuse_dev_load`.
+  dev_mode: bool = False
+  # Whether docker runs in a VM, as Docker Desktop does: see `show_to_docker`.
+  # Unset, it is true on macOS.
+  docker_in_vm: bool | None = None
   default_route_provider: str = NONE_ROUTE_PROVIDER_TAG
   route_provider: dict[str, RouteProviderEntry] = Field(default_factory=dict)
   host_volume: dict[str, HostVolumeEntry] = Field(default_factory=dict)
@@ -190,6 +196,8 @@ class Config:
   host_volumes: dict[str, HostVolume]
   backup: BackupEntry
   kelsod: KelsodEntry
+  dev_mode: bool
+  docker_in_vm: bool
 
   def __init__(
     self,
@@ -206,6 +214,8 @@ class Config:
     backup: BackupEntry | None = None,
     subnet_pool: str = DEFAULT_SUBNET_POOL,
     kelsod: KelsodEntry | None = None,
+    dev_mode: bool = False,
+    docker_in_vm: bool = False,
   ) -> None:
     self.config_path = config_path
     self.kelso_root = kelso_root
@@ -223,6 +233,8 @@ class Config:
     self.host_volumes = host_volumes or {}
     self.backup = backup or BackupEntry()
     self.kelsod = kelsod or KelsodEntry()
+    self.dev_mode = dev_mode
+    self.docker_in_vm = docker_in_vm
 
   @property
   def link_address(self) -> str:
@@ -417,6 +429,10 @@ def load_config_file(config_file: str | Path) -> Config:
     host_volumes=host_volumes,
     backup=parsed.backup,
     kelsod=parsed.kelsod,
+    dev_mode=parsed.dev_mode,
+    docker_in_vm=(
+      sys.platform == "darwin" if parsed.docker_in_vm is None else parsed.docker_in_vm
+    ),
   )
 
 

@@ -2,7 +2,6 @@ import json
 import os
 import socket
 import subprocess
-import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -26,8 +25,7 @@ RESTIC_IMAGE = (
 # to each file it backs up. This profile makes only that call fail, with EPERM
 # (fcntl, F_SETFL = 4, O_NOATIME = 0o1000000), which restic ignores, so it
 # reads without O_NOATIME. A profile replaces Docker's default filter rather
-# than adding to it, so it is used only where the bug is.
-SKIP_NOATIME = sys.platform == "darwin"
+# than adding to it, so it is used only where the bug is: `docker_in_vm`.
 NOATIME_SECCOMP = Path(__file__).with_name("restic-seccomp.json")
 
 REPO = "/repo"
@@ -127,11 +125,14 @@ class Restic:
     password: str,
     cache: Path,
     owner: tuple[int, int] | None = None,
+    *,
+    skip_noatime: bool = False,
   ) -> None:
     self.repo = repo
     self._password = password
     self._cache = cache
     self.owner = owner or (os.getuid(), os.getgid())
+    self._skip_noatime = skip_noatime
 
   def run(
     self,
@@ -154,7 +155,7 @@ class Restic:
         raise ValueError(f"Kelso cannot use a path containing a colon: {host}")
 
     cmd = [DOCKER, "run", "--rm"]
-    if SKIP_NOATIME:
+    if self._skip_noatime:
       cmd += ["--security-opt", f"seccomp={NOATIME_SECCOMP}"]
     cmd += [
       "-e",

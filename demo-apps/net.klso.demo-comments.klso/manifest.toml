@@ -12,7 +12,7 @@ data = { kind = "data", desc = "comments.db, the sqlite database" }
 image       = "python:3.13-alpine"
 cmd         = ["python", "/app/server.py"]
 volumes     = { app = "/app", data = "/data" }
-healthcheck = "wget -q -O /dev/null http://localhost:8080/ || exit 1"
+healthcheck = "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"
 
 [run.main.routes]
 main = { port = "8080" }

@@ -14,7 +14,7 @@ _Avoid_: box, server, node
 
 **Workstation**:
 The machine where you write kelso app bundles and deploy them from. It has its
-own kelso root, so `kelso dev` runs an app the way a kelso host would.
+own kelso root, so an app runs there the way it would on a kelso host.
 _Avoid_: laptop, dev machine, client
 
 ### Apps
@@ -38,6 +38,12 @@ An app on a kelso host's working set: running, or meant to be ready to run.
 What `kelso ps` and the web UI list, as opposed to every app the host's repos
 offer.
 _Avoid_: installed app
+
+**Dev app**:
+A loaded app whose app folders are linked to its bundle folder instead of
+copied from it, so an edit to the bundle shows in the running app. Only on a
+kelso root that allows dev apps, which a workstation's does.
+_Avoid_: dev mode, live app, dev instance
 
 **Load**:
 Freeze a bundle into the kelso host's run directory so the app can start;

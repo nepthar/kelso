@@ -63,8 +63,8 @@ def test_a_backup_round_trips(tmp_path):
     Restic(tmp_path / "repo", "pw", tmp_path / "cache").snapshots()
 
 
-@pytest.mark.parametrize("macos", [True, False])
-def test_restic_is_kept_from_o_noatime_only_on_macos(tmp_path, monkeypatch, macos):
+@pytest.mark.parametrize("in_vm", [True, False])
+def test_restic_is_kept_from_o_noatime_only_when_asked(tmp_path, monkeypatch, in_vm):
   calls = []
 
   class Recorder:
@@ -74,13 +74,12 @@ def test_restic_is_kept_from_o_noatime_only_on_macos(tmp_path, monkeypatch, maco
       return subprocess.CompletedProcess(cmd, 0, "[]", "")
 
   monkeypatch.setattr(restic_lib, "subprocess", Recorder)
-  monkeypatch.setattr(restic_lib, "SKIP_NOATIME", macos)
-  Restic(tmp_path / "repo", "pw", tmp_path / "cache").snapshots()
+  Restic(tmp_path / "repo", "pw", tmp_path / "cache", skip_noatime=in_vm).snapshots()
 
   [cmd] = calls
   wanted = f"seccomp={restic_lib.NOATIME_SECCOMP}"
-  assert (wanted in cmd) is macos
-  assert ("--security-opt" in cmd) is macos
+  assert (wanted in cmd) is in_vm
+  assert ("--security-opt" in cmd) is in_vm
 
   # The one rule: fcntl(fd, F_SETFL, flags with O_NOATIME) fails with EPERM.
   profile = json.loads(restic_lib.NOATIME_SECCOMP.read_text())
