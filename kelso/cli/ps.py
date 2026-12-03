@@ -45,7 +45,8 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
         spec, config = None, "broken manifest"
       status = _status(observation, spec)
       if spec is not None and observation.loaded:
-        status = ", ".join(filter(None, (status, waiting_note(spec, ctx))))
+        dev = "dev" if ctx.dev_source(observation.app_id) else None
+        status = ", ".join(filter(None, (status, dev, waiting_note(spec, ctx))))
       rows.append(
         (
           observation.app_id,

@@ -38,6 +38,10 @@ port_base = 41000
 # overlaps a network this machine is on.
 # subnet_pool = "10.250.0.0/16"
 
+# Set on a workstation, where apps are written: lets `kelso load --dev` run a
+# bundle folder with its app folders linked to the source, not copied.
+# dev_mode = true
+
 # Where route ports are published and route providers send traffic: one IP
 # address of this host, or one or more of its network adapters, such as "eth0"
 # or "eth0,wlan0". An adapter follows whatever IPv4 address it has when an app

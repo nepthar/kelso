@@ -23,6 +23,7 @@ from kelso.lib.lifecycle.load import (
   link_host_volumes,
   load,
   materialize,
+  refuse_dev_load,
   unlink_host_volumes,
   write_kproxy_rules,
 )
@@ -54,15 +55,17 @@ def recovery_lines(app_id: AppID, issues: tuple[ConfigIssue, ...]) -> list[str]:
   return lines
 
 
-def start(app: AppID, ctx: KelsoCtx, bundle: Path | None = None) -> LoadResult:
-  """Start the app, loading it from `bundle` first if it is not loaded."""
+def start(
+  app: AppID, ctx: KelsoCtx, bundle: Path | None = None, *, dev: bool = False
+) -> LoadResult:
+  """Start the app, loading it from `bundle` (as a dev app, if `dev`) when needed."""
   with ctx.locked(f"start {app}", app):
     paths = ctx.loaded_paths(app)
 
     if not ctx.is_loaded(app):
       if bundle is None:
         raise ValueError(no_bundle_message(app))
-      result = load(app, bundle, ctx)
+      result = load(app, bundle, ctx, dev=dev)
     else:
       spec = ctx.require_loaded_spec(app)
       run_data = load_run_data(spec, ctx)
@@ -292,8 +295,13 @@ def reload_app(
   app: AppID,
   bundle: Path,
   ctx: KelsoCtx,
+  *,
+  dev: bool = False,
 ) -> ReloadResult:
   with ctx.locked(f"load {app}", app):
+    # Before the stop below, so a refusal leaves a running app running.
+    if dev:
+      refuse_dev_load(bundle, ctx)
     try:
       running = bool(ctx.run_state(app).running_count)
     except ValueError:
@@ -303,7 +311,7 @@ def reload_app(
     check_same_version(app, bundle, ctx)
     if running:
       stop(app, ctx)
-    result = load(app, bundle, ctx)
+    result = load(app, bundle, ctx, dev=dev)
     if running:
       start(app, ctx)
     return ReloadResult(load=result, was_running=running)

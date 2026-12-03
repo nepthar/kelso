@@ -1,10 +1,11 @@
 import argparse
 import logging
 
-from kelso.cli.load import review
+from kelso.cli.load import refuse_dev_by_id, review
 from kelso.lib.bundle import load_bundle
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import load_target, start
+from kelso.lib.lifecycle.load import refuse_dev_load
 from kelso.lib.lifecycle.updown import DEFAULT_WAIT, ensure_ready
 from kelso.lib.receipt import location_receipt
 
@@ -46,19 +47,33 @@ def register(subparsers) -> None:
       "should review it first"
     ),
   )
+  parser.add_argument(
+    "--dev",
+    action="store_true",
+    help=("When this loads the app, load it as a dev app, as `kelso load --dev` does"),
+  )
   parser.set_defaults(func=run, activity="start")
 
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
+  if args.dev:
+    refuse_dev_by_id(args.app)
   target = load_target(ctx, args.app, force=args.force)
   app = target.app_id
+  if args.dev:
+    refuse_dev_load(target.require_bundle(), ctx)
+    if ctx.is_loaded(app) and ctx.dev_source(app) is None:
+      raise ValueError(
+        f"{app} is already loaded as a copy of its bundle. Load it as a dev app "
+        f"with `kelso load --dev {args.app}`"
+      )
   if not ctx.is_loaded(app):
     spec = load_bundle(target.require_bundle()).app_spec()
     if not review(spec, ctx, accept_danger=args.accept_danger):
       print("Nothing started.")
       return
 
-  result = start(app, ctx, target.bundle)
+  result = start(app, ctx, target.bundle, dev=args.dev)
   if args.wait:
     ensure_ready(app, wait=args.timeout)
   print(location_receipt(result.spec, result.run_data, ctx))

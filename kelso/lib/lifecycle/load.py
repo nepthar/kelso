@@ -39,14 +39,32 @@ def _has_volume_data(app_id: AppID, ctx: KelsoCtx) -> bool:
   return False
 
 
-def _load_incoming(source: Path, run_path: Path) -> Path:
+def _load_incoming(source: Path, run_path: Path, *, dev: bool) -> Path:
   bundle = load_bundle(source)
   incoming = run_path / INCOMING
   if incoming.exists():
     shutil.rmtree(incoming)
 
-  bundle.extract_to(incoming)
+  if dev:
+    # A dev app's folders are the source's own: see `KelsoCtx.dev_source`.
+    incoming.mkdir()
+    shutil.copy2(source / "manifest.toml", incoming)
+  else:
+    bundle.extract_to(incoming)
   return incoming
+
+
+def refuse_dev_load(bundle: Path, ctx: KelsoCtx) -> None:
+  if not bundle.is_dir():
+    raise ValueError(
+      f"--dev links an app's folders to its bundle folder, and {bundle} is not "
+      f"a folder. Load it without --dev."
+    )
+  if not ctx.config.dev_mode:
+    raise ValueError(
+      f"This kelso root does not allow dev apps. If it is for writing apps, "
+      f"add `dev_mode = true` to {ctx.config.config_path}"
+    )
 
 
 def _commit_incoming(paths: LoadedAppPaths, incoming: Path) -> None:
@@ -480,8 +498,12 @@ def load(
   ctx: KelsoCtx,
   *,
   version_change: bool = False,
+  dev: bool = False,
 ) -> LoadResult:
+  """Load `bundle`; `dev` links its app folders to the bundle instead of copying."""
   with ctx.locked(f"load {app}", app):
+    if dev:
+      refuse_dev_load(bundle, ctx)
     paths = ctx.loaded_paths(app)
     was_loaded = paths.exists()
 
@@ -510,7 +532,7 @@ def load(
     run_path.mkdir(parents=True, exist_ok=True)
     run_path.chmod(0o700)
     try:
-      incoming = _load_incoming(bundle, run_path)
+      incoming = _load_incoming(bundle, run_path, dev=dev)
       spec = AppSpec.from_file(incoming / "manifest.toml", app)
       if not version_change:
         _refuse_version_change(app, spec, ctx)
@@ -521,6 +543,7 @@ def load(
 
     store = ctx.app_store(app)
     store.set_meta("origin", str(bundle))
+    store.set_meta("dev", dev or None)
 
     # On the way down: routes are re-derived below, and may come back under a
     # different name, so what was published goes first.
@@ -528,7 +551,9 @@ def load(
       take_down_routes(app, ctx)
 
     generate_missing_config(spec, ctx.app_store(spec.app))
-    _apply_default_route_assignments(spec, ctx)
+    # A dev app's routes stay on host ports until the operator assigns one.
+    if not dev:
+      _apply_default_route_assignments(spec, ctx)
 
     try:
       run_data, dropped = materialize(spec, ctx)
