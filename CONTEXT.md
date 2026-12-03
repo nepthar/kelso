@@ -17,6 +17,11 @@ The machine where you write kelso app bundles and deploy them from. It has its
 own kelso root, so `kelso dev` runs an app the way a kelso host would.
 _Avoid_: laptop, dev machine, client
 
+**Dev root**:
+The kelso root under `var/dev` where `kelso dev` runs apps, apart from the
+loaded apps. It has no kelsod, route providers or backups of its own.
+_Avoid_: dev environment, sandbox
+
 ### Apps
 
 **Kelso app bundle** ("bundle"):
@@ -38,6 +43,12 @@ An app on a kelso host's working set: running, or meant to be ready to run.
 What `kelso ps` and the web UI list, as opposed to every app the host's repos
 offer.
 _Avoid_: installed app
+
+**Dev app**:
+A bundle running in the dev root, started with `kelso dev start` from the
+bundle's path. Never a loaded app: `kelso ps`, kelsod and backups do not see
+it, and the same app id can be a loaded app at the same time.
+_Avoid_: test app, dev instance
 
 **Load**:
 Freeze a bundle into the kelso host's run directory so the app can start;

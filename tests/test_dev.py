@@ -1,11 +1,12 @@
 import json
 import shutil
+from dataclasses import replace
 from pathlib import Path
 
 import yaml
 from filelock import FileLock
 
-from kelso.lib.docker import KelsoRunUnitStatus
+from kelso.lib.dev import DevKelsoCtx
 from kelso.lib.lifecycle import updown
 
 BASIC = "net.klso.basic-features"
@@ -19,14 +20,24 @@ def _bundle(kelso_env, app_id: str = BASIC) -> Path:
   return kelso_env.local_repo / f"{app_id}.klso"
 
 
-def _dev_dir(kelso_env, app_id: str) -> Path:
-  return kelso_env.root / "var" / "dev" / app_id
+def _dev_root(kelso_env) -> Path:
+  return kelso_env.root / "var" / "dev"
+
+
+def _run_dir(kelso_env, app_id: str) -> Path:
+  return _dev_root(kelso_env) / "var" / "run" / app_id
+
+
+def _logtab(kelso_env, app_id: str) -> Path:
+  return _dev_root(kelso_env) / "conf" / "apps" / f"{app_id}.logtab"
+
+
+def _data(kelso_env, app_id: str) -> Path:
+  return _dev_root(kelso_env) / "volumes" / "data" / app_id
 
 
 def _dev_compose(kelso_env, app_id: str) -> dict:
-  return yaml.safe_load(
-    (_dev_dir(kelso_env, app_id) / "run" / "compose.yml").read_text()
-  )
+  return yaml.safe_load((_run_dir(kelso_env, app_id) / "compose.yml").read_text())
 
 
 def _write_md_bundle(kelso_env, app_id: str) -> Path:
@@ -93,14 +104,15 @@ def test_dev_coexists_with_a_running_prod_app_of_the_same_id(kelso_env):
   assert BASIC in kelso_env.run("ps").stdout
   assert BASIC in kelso_env.run("dev", "ps").stdout
 
-  # App volumes link straight to the source; managed data sits under data/.
-  dev_dir = _dev_dir(kelso_env, BASIC)
-  volumes = dev_dir / "run" / "volumes"
+  # App volumes link straight to the source, and only the manifest is frozen;
+  # managed data sits under the dev root's volumes.
+  run_dir = _run_dir(kelso_env, BASIC)
+  volumes = run_dir / "volumes"
   assert (volumes / "app" / "bin").readlink() == source.resolve() / "bin"
-  assert (
-    volumes / "data" / "config"
-  ).readlink() == dev_dir / "data" / "data" / "config"
-  assert (dev_dir / "data" / "data" / "config").is_dir()
+  assert [p.name for p in (run_dir / "app_bundle").iterdir()] == ["manifest.toml"]
+  data = _data(kelso_env, BASIC) / "config"
+  assert (volumes / "data" / "config").readlink() == data
+  assert data.is_dir()
 
   # Stopping dev leaves prod running.
   assert kelso_env.run("dev", "stop", BASIC).returncode == 0
@@ -117,7 +129,7 @@ def test_dev_secrets_are_plain_in_the_logtab_and_printed_as_is(kelso_env):
     == 0
   )
 
-  logtab = _dev_dir(kelso_env, BASIC) / "config.logtab"
+  logtab = _logtab(kelso_env, BASIC)
   assert '"my-dev-pw"' in logtab.read_text()
   assert kelso_env.run("dev", "config", BASIC, "admin_pass").stdout.strip() == (
     "my-dev-pw"
@@ -157,7 +169,7 @@ def test_dev_binds_host_volume_to_a_local_path(kelso_env, tmp_path):
 
   started = kelso_env.run("dev", "start", str(source))
   assert started.returncode == 0, started.stderr
-  link = _dev_dir(kelso_env, "host-volumes") / "run" / "volumes" / "host" / "hostvol1"
+  link = _run_dir(kelso_env, "host-volumes") / "volumes" / "host" / "hostvol1"
   assert link.readlink() == local_dir.resolve()
 
 
@@ -193,14 +205,14 @@ def test_dev_start_keeps_data_of_a_volume_the_manifest_dropped(kelso_env, tmp_pa
   original = manifest.read_text()
   manifest.write_text(original + '\n[volumes]\nscratch = { kind = "data" }\n')
   assert kelso_env.run("dev", "start", str(source)).returncode == 0
-  data = _dev_dir(kelso_env, "ports-demo") / "data" / "data" / "scratch"
+  data = _data(kelso_env, "ports-demo") / "scratch"
   (data / "keep.txt").write_text("kept")
 
   manifest.write_text(original)
   restarted = kelso_env.run("dev", "start", str(source))
   assert restarted.returncode == 0, restarted.stderr
   assert (data / "keep.txt").read_text() == "kept"
-  assert not (_dev_dir(kelso_env, "ports-demo") / "run" / "volumes" / "data").exists()
+  assert not (_run_dir(kelso_env, "ports-demo") / "volumes" / "data").exists()
 
 
 def test_dev_start_fg_runs_foreground_and_tears_down(kelso_env):
@@ -213,19 +225,15 @@ def test_dev_start_fg_runs_foreground_and_tears_down(kelso_env):
 
 def test_dev_start_fails_when_container_is_unhealthy(kelso_env, monkeypatch):
   source = _bundle(kelso_env, "ports-demo")
-  unhealthy = {
-    "ports-demo": (
-      KelsoRunUnitStatus(
-        "ports-demo",
-        "main",
-        "cid",
-        "ports-demo-main-1",
-        "running",
-        "Up 3 seconds (unhealthy)",
-      ),
-    )
-  }
-  monkeypatch.setattr("kelso.lib.dev.dev_units", lambda: unhealthy)
+  real = DevKelsoCtx.unit_status
+
+  def unhealthy(self):
+    return {
+      app: tuple(replace(u, status="Up 3 seconds (unhealthy)") for u in units)
+      for app, units in real(self).items()
+    }
+
+  monkeypatch.setattr(DevKelsoCtx, "unit_status", unhealthy)
   monkeypatch.setattr(updown, "SETTLE", 0)
 
   failed = kelso_env.run("dev", "start", str(source))
@@ -239,7 +247,7 @@ def test_dev_markdown_bundle_extracts_into_the_run_dir(kelso_env):
   started = kelso_env.run("dev", "start", str(bundle))
   assert started.returncode == 0, started.stderr
   assert "markdown bundle" in started.stdout
-  run_dir = _dev_dir(kelso_env, "md-demo") / "run"
+  run_dir = _run_dir(kelso_env, "md-demo")
   link = run_dir / "volumes" / "app" / "hello"
   assert link.readlink() == Path("../../app_bundle/bin/hello.sh")
   assert (run_dir / "app_bundle" / "bin" / "hello.sh").is_file()
@@ -252,7 +260,7 @@ def test_dev_start_again_keeps_the_folders_docker_binds(kelso_env):
     bundle.read_text().replace('network_mode = "open"', 'network_mode = "restrict"')
   )
   assert kelso_env.run("dev", "start", str(bundle)).returncode == 0
-  run_dir = _dev_dir(kelso_env, "md-demo") / "run"
+  run_dir = _run_dir(kelso_env, "md-demo")
   kept = [
     run_dir,
     run_dir / "kproxy",
@@ -294,7 +302,9 @@ def test_dev_logs_and_clear_lifecycle(kelso_env, tmp_path, capfd):
   assert kelso_env.run("dev", "stop", "host-volumes").returncode == 0
   cleared = kelso_env.run("dev", "clear", "host-volumes")
   assert cleared.returncode == 0, cleared.stderr
-  assert not _dev_dir(kelso_env, "host-volumes").exists()
+  assert not _run_dir(kelso_env, "host-volumes").exists()
+  assert not _logtab(kelso_env, "host-volumes").exists()
+  assert not _data(kelso_env, "host-volumes").exists()
   assert (local_dir / "precious.txt").read_text() == "safe"
 
 
@@ -326,13 +336,36 @@ def test_dev_refuses_another_bundle_with_the_same_name(kelso_env, tmp_path):
   assert kelso_env.run("dev", "start", str(second)).returncode == 0
 
 
-def test_dev_commands_fail_at_once_while_another_holds_the_lock(kelso_env):
+def test_dev_commands_wait_on_the_dev_roots_own_locks(kelso_env):
   source = str(_bundle(kelso_env, "ports-demo"))
-  with FileLock(kelso_env.root / "var" / "lock" / "dev.lock"):
+  locks = _dev_root(kelso_env) / "var" / "lock"
+  locks.mkdir(parents=True)
+  with FileLock(locks / "kelso.lock"):
     held = kelso_env.run("dev", "start", source)
   assert held.returncode == 1
-  assert "Another `kelso dev` command is running" in held.stderr
-  assert kelso_env.run("dev", "start", source).returncode == 0
+  assert "Another process has locked kelso" in held.stderr
+  # The real root's lock is not the dev root's.
+  with FileLock(kelso_env.kelso_lockfile_path):
+    assert kelso_env.run("dev", "start", source).returncode == 0
+
+
+def test_dev_ports_come_from_a_pool_above_the_real_roots(kelso_env):
+  assert kelso_env.start("ports-demo").returncode == 0
+  source = _bundle(kelso_env, "ports-demo")
+  assert kelso_env.run("dev", "start", str(source)).returncode == 0
+
+  ports = _dev_compose(kelso_env, "ports-demo")["services"]["main"]["ports"]
+  assert "127.0.0.1:42001:8080" in ports
+
+
+def test_dev_binds_tell_docker_to_create_the_source(kelso_env):
+  """Docker Desktop loses a folder `dev clear` deleted; creating it finds it."""
+  source = _bundle(kelso_env, "ports-demo")
+  assert kelso_env.run("dev", "start", str(source)).returncode == 0
+
+  mounts = _dev_compose(kelso_env, "ports-demo")["services"]["main"]["volumes"]
+  assert mounts
+  assert all(m["bind"] == {"create_host_path": True} for m in mounts)
 
 
 def test_dev_start_never_asks_about_access(kelso_env):

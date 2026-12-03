@@ -1,6 +1,5 @@
 from kelso.lib.apps import AppID
 from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG
-from kelso.lib.docker import running_apps
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle._common import logger
 from kelso.lib.routes import (
@@ -47,7 +46,11 @@ def preflight_app_routes(run_data: AppRunData, ctx: KelsoCtx) -> None:
 
 def refuse_taken_subdomains(run_data: AppRunData, ctx: KelsoCtx) -> None:
   holders = ctx.kelso_db.subdomain_holders()
-  running = running_apps()
+  running = {
+    other
+    for other, units in ctx.unit_status().items()
+    if any(unit.state.lower() == "running" for unit in units)
+  }
   app = run_data.app
   taken: dict[str, list[str]] = {}
   for subdomain in sorted(route.subdomain for route in run_data.routes.values()):
@@ -61,7 +64,7 @@ def refuse_taken_subdomains(run_data: AppRunData, ctx: KelsoCtx) -> None:
     )
     raise ValueError(
       f"{app} cannot start: {held}. Pick another with "
-      f"`kelso config {app} subdomain=<label>`"
+      f"`{ctx.config_cmd} {app} subdomain=<label>`"
     )
 
 

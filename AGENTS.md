@@ -128,6 +128,12 @@ change; skip tests entirely for cosmetic ones.
 - The suite runs in ~25s and commands run in-process; see `docs/testing.md`
   before adding a test that spawns a subprocess or waits on a timeout. What
   cannot be tested without a real daemon is a live test, listed in that doc.
+- **Docker Desktop loses recreated folders.** On a macOS workstation, a folder
+  docker has bound that is deleted and made again, or renamed over, can fail
+  the next start with `bind source path does not exist: /host_mnt/...` while
+  the folder is there. Update bound folders in place (`sync_into`). A change
+  that deletes a run folder or touches `kelso dev` gets a live check on Docker
+  Desktop: delete, then start, several times, because it fails only sometimes.
 - Run `uv run ruff check kelso tests` and `uv run ruff format --check kelso tests`
   before reporting done. Don't report unrun tests as passing -- say which tests
   you ran, or that you ran none.

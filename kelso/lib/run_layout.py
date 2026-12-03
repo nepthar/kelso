@@ -1,10 +1,12 @@
+from __future__ import annotations
+
 import re
 import socket
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from logging import getLogger
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 
@@ -19,7 +21,6 @@ from kelso.lib.connections import (
   guest_path,
   network_connections,
 )
-from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest import PROXIED_MODES
 from kelso.lib.route_address import RouteAddress, RouteAddressError
 from kelso.lib.spec import (
@@ -39,12 +40,13 @@ from kelso.lib.util import (
   EnvTemplate,
 )
 
+if TYPE_CHECKING:
+  from kelso.lib.kelso import KelsoCtx
+
 logger = getLogger("kelso.run_layout")
 
 # The host clock, bind-mounted into every container. See `_host_mounts`.
 LOCALTIME_PATH = "/etc/localtime"
-
-PROD_CONFIG_CMD = "kelso config"
 
 
 def _project_name(app_id: str) -> str:
@@ -166,7 +168,7 @@ class AssignedRoute:
     return {**self.__dict__, "providers": list(self.providers)}
 
   @classmethod
-  def from_record(cls, entry: Mapping[str, Any]) -> "AssignedRoute":
+  def from_record(cls, entry: Mapping[str, Any]) -> AssignedRoute:
     fields = dict(entry)
     # Loads before multiple providers recorded the one tag as `provider`.
     if "provider" in fields:
@@ -222,7 +224,7 @@ class AppRunData:
   ports: Mapping[str, AssignedPort] = field(default_factory=dict)
   connections: Mapping[str, ResolvedConnection] = field(default_factory=dict)
   # None for an app that isn't behind kproxy, or one that can't be yet: see `issues`.
-  restricted: "Restricted | None" = None
+  restricted: Restricted | None = None
   route_binds: tuple[str, ...] = ()
   port_binds: tuple[str, ...] = ()
 
@@ -308,17 +310,18 @@ def _load_connections(
   return resolved
 
 
-def _host_volume_paths(
+def host_volume_paths(
   spec: AppSpec,
   binds: Mapping[str, str],
   config: Config,
   issues: list[ConfigIssue],
+  config_cmd: str,
 ) -> dict[str, Path]:
   paths = {}
   for name, volume in spec.volumes.items():
     if volume.kind != "host":
       continue
-    bind_cmd = f"`kelso config {spec.app} volume.{name}=<host_volume>`"
+    bind_cmd = f"`{config_cmd} {spec.app} volume.{name}=<host_volume>`"
     tag = binds.get(name)
     if tag is None:
       issues.append(
@@ -426,13 +429,13 @@ def _load_volume_links(
       for name, volume in spec.volumes.items()
       if volume.kind == kind
     )
-  binds = ctx.app_store(spec.app).list_binds()
   return volume_links(
     spec,
-    _host_volume_paths(spec, binds, config, issues),
+    ctx.host_volume_paths(spec, issues),
     config.run_root / spec.app,
     data_roots,
     issues,
+    app_root=ctx.live_source(spec.app),
   )
 
 
@@ -576,13 +579,12 @@ def _route_urls(
   config: Config,
   *,
   host_network: bool = False,
-  link_address: str | None = None,
 ) -> dict[str, str]:
   urls: dict[str, str] = {}
   for name, route in routes.items():
     port = route.container_port if host_network else route.host_port
     if not route.providers and port > 0:
-      urls[name] = f"{route.scheme}://{link_address or config.link_address}:{port}"
+      urls[name] = f"{route.scheme}://{config.link_address}:{port}"
       continue
     if not route.subdomain:
       continue
@@ -812,7 +814,7 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
 
 def write_compose(spec: AppSpec, run_data: AppRunData, ctx: KelsoCtx) -> None:
   with open(ctx.loaded_paths(spec.app).compose_path, "w") as f:
-    yaml.safe_dump(make_compose_dict(spec, run_data), f, sort_keys=False)
+    yaml.safe_dump(ctx.compose_dict(spec, run_data), f, sort_keys=False)
 
 
 def build_run_data(
@@ -829,7 +831,6 @@ def build_run_data(
   config_cmd: str,
   route_binds: tuple[str, ...],
   port_binds: tuple[str, ...] = (),
-  link_address: str | None = None,
 ) -> AppRunData:
   config_values = _load_config_values(spec, store, issues, config_cmd)
   mode = store.get_network_mode() or spec.network_mode
@@ -847,7 +848,6 @@ def build_run_data(
       routes,
       config,
       host_network=spec.network_mode == "host",
-      link_address=link_address,
     ),
     ports=ports,
     host_mounts=_host_mounts(),
@@ -885,8 +885,9 @@ def load_run_data(spec: AppSpec, ctx: KelsoCtx) -> AppRunData:
     links=links,
     subnet=subnet,
     issues=issues,
-    config_cmd=PROD_CONFIG_CMD,
+    config_cmd=ctx.config_cmd,
     route_binds=route_binds,
+    port_binds=ctx.port_binds,
   )
 
 

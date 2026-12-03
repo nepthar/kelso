@@ -515,7 +515,7 @@ healthcheck = ["mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
 
 [run.main]
 image       = "nginx:alpine"
-healthcheck = "wget -q -O /dev/null http://localhost:8080/ || exit 1"
+healthcheck = "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"
 ```
 
 Leave it out when the image already has a healthcheck (`docker image inspect

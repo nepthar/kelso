@@ -39,13 +39,13 @@ def _has_volume_data(app_id: AppID, ctx: KelsoCtx) -> bool:
   return False
 
 
-def _load_incoming(source: Path, run_path: Path) -> Path:
+def _load_incoming(source: Path, run_path: Path, ctx: KelsoCtx) -> Path:
   bundle = load_bundle(source)
   incoming = run_path / INCOMING
   if incoming.exists():
     shutil.rmtree(incoming)
 
-  bundle.extract_to(incoming)
+  ctx.freeze(bundle, incoming)
   return incoming
 
 
@@ -510,7 +510,7 @@ def load(
     run_path.mkdir(parents=True, exist_ok=True)
     run_path.chmod(0o700)
     try:
-      incoming = _load_incoming(bundle, run_path)
+      incoming = _load_incoming(bundle, run_path, ctx)
       spec = AppSpec.from_file(incoming / "manifest.toml", app)
       if not version_change:
         _refuse_version_change(app, spec, ctx)

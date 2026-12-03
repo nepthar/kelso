@@ -206,6 +206,7 @@ class Config:
     backup: BackupEntry | None = None,
     subnet_pool: str = DEFAULT_SUBNET_POOL,
     kelsod: KelsodEntry | None = None,
+    conn_root: Path | None = None,
   ) -> None:
     self.config_path = config_path
     self.kelso_root = kelso_root
@@ -223,6 +224,7 @@ class Config:
     self.host_volumes = host_volumes or {}
     self.backup = backup or BackupEntry()
     self.kelsod = kelsod or KelsodEntry()
+    self._conn_root = conn_root
 
   @property
   def link_address(self) -> str:
@@ -304,7 +306,7 @@ class Config:
 
   @property
   def conn_root(self) -> Path:
-    return self.var_root / "conn"
+    return self._conn_root or self.var_root / "conn"
 
   @property
   def admin_socket_path(self) -> Path:

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import psutil
 
-from kelso.lib.docker import docker_run_command, load_kelso_run_unit_status
+from kelso.lib.docker import docker_run_command
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.util import path_size
 
@@ -226,7 +226,7 @@ def record_app_stats(ctx: KelsoCtx) -> int:
   if not by_id:
     return 0
   n = 0
-  for app_id, units in load_kelso_run_unit_status().items():
+  for app_id, units in ctx.unit_status().items():
     stats = [
       found
       for unit in units
