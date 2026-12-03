@@ -514,9 +514,11 @@ class AppSpec(BaseModel):
       **unit.env,
     }
 
-  def unit_labels(self, unit: RunEntry) -> dict[str, str]:
+  def unit_labels(
+    self, unit: RunEntry, app_label: str = KELSO_APP_ID_LABEL
+  ) -> dict[str, str]:
     return {
-      KELSO_APP_ID_LABEL: self.app,
+      app_label: self.app,
       KELSO_VERSION_LABEL: self.version,
       KELSO_RUN_UNIT_LABEL: unit.name,
     }

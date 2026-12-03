@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from kelso.lib.apps import AppID, read_app_actions
 from kelso.lib.bundle import load_bundle
-from kelso.lib.docker import KelsoRunUnitStatus, load_kelso_run_unit_status
+from kelso.lib.docker import KelsoRunUnitStatus
 from kelso.lib.logtab import LogTab
 from kelso.lib.store import REKEY_FIELD
 
@@ -205,7 +205,7 @@ def collect_observations(
   ctx: KelsoCtx, only: AppID | None = None
 ) -> dict[str, AppObservation]:
   inventory = ctx.inventory
-  docker = load_kelso_run_unit_status()
+  docker = ctx.unit_status()
   db_ids = set(ctx.kelso_db.app_ids())
   app_ids = (
     {e.app_id for e in inventory.catalog}

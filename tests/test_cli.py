@@ -1576,7 +1576,7 @@ def stub_provider(monkeypatch):
       "kelso.lib.lifecycle.loading.get_route_provider",
       lambda ctx, tag: provider,
     )
-    monkeypatch.setattr("kelso.lib.kelso.load_kelso_run_unit_status", lambda: {})
+    monkeypatch.setattr("kelso.lib.kelso.load_kelso_run_unit_status", lambda label: {})
     return provider
 
   return load
@@ -1710,7 +1710,7 @@ def test_reload_unpublishes_from_the_provider_a_route_was_loaded_with(
   monkeypatch.setattr(
     "kelso.lib.lifecycle.loading.get_route_provider", lambda ctx, tag: providers[tag]
   )
-  monkeypatch.setattr("kelso.lib.kelso.load_kelso_run_unit_status", lambda: {})
+  monkeypatch.setattr("kelso.lib.kelso.load_kelso_run_unit_status", lambda label: {})
   monkeypatch.setattr(
     "kelso.lib.lifecycle.run.docker_run_command", lambda args, **kwargs: ""
   )

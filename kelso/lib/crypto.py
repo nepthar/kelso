@@ -14,6 +14,8 @@ class CryptoEngine(Protocol):
 
 
 def crypto_from_config(config: Config) -> CryptoEngine:
+  if not config.workflow.encrypts:
+    return NoopCryptoEngine()
   if config.master_key:
     return FernetCryptoEngine(config.master_key)
   return MissingKeyEngine(str(config.master_keyfile))

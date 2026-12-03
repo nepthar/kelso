@@ -22,6 +22,7 @@ from kelso.lib.route_address import (
   RouteAddressError,
   parse_route_address,
 )
+from kelso.lib.spec import KELSO_APP_ID_LABEL
 from kelso.lib.util import validate_identifier
 
 VOLUME_KINDS = ("data", "temp", "bulk", "logs")
@@ -177,6 +178,31 @@ class HostVolume:
   require_mount: bool = False
 
 
+@dataclass(frozen=True)
+class Workflow:
+  """How a root runs its apps: as a kelso host does, unless `kelso dev` says."""
+
+  # What docker knows a root's apps by: a container label, a project prefix.
+  app_label: str = KELSO_APP_ID_LABEL
+  project_prefix: str = ""
+  # Whether docker restarts a unit whose manifest asks for it.
+  restarts: bool = True
+  # Where ports are bound; empty is every interface.
+  port_address: str = ""
+  # Off, secrets are kept, shown and set as plain text.
+  encrypts: bool = True
+  # A folder bundle's app volumes mount from the folder, not the loaded copy.
+  live_bundles: bool = False
+  # A host volume is bound to a path, not a [host_volume] tag.
+  path_binds: bool = False
+  # Route providers and backups, which app config assigns routes and volumes to.
+  host_services: bool = True
+  config_cmd: str = "kelso config"
+
+
+HOSTING = Workflow()
+
+
 class Config:
   config_path: Path
   kelso_root: Path
@@ -190,6 +216,7 @@ class Config:
   host_volumes: dict[str, HostVolume]
   backup: BackupEntry
   kelsod: KelsodEntry
+  workflow: Workflow
 
   def __init__(
     self,
@@ -206,6 +233,8 @@ class Config:
     backup: BackupEntry | None = None,
     subnet_pool: str = DEFAULT_SUBNET_POOL,
     kelsod: KelsodEntry | None = None,
+    conn_root: Path | None = None,
+    workflow: Workflow = HOSTING,
   ) -> None:
     self.config_path = config_path
     self.kelso_root = kelso_root
@@ -223,6 +252,8 @@ class Config:
     self.host_volumes = host_volumes or {}
     self.backup = backup or BackupEntry()
     self.kelsod = kelsod or KelsodEntry()
+    self._conn_root = conn_root
+    self.workflow = workflow
 
   @property
   def link_address(self) -> str:
@@ -304,7 +335,7 @@ class Config:
 
   @property
   def conn_root(self) -> Path:
-    return self.var_root / "conn"
+    return self._conn_root or self.var_root / "conn"
 
   @property
   def admin_socket_path(self) -> Path:
@@ -332,6 +363,12 @@ class Config:
         continue
       found.add(app_id)
     return found
+
+  def host_volume(self, bound: str) -> HostVolume | None:
+    """What a volume bound to `bound` mounts, if that names anything."""
+    if self.workflow.path_binds:
+      return HostVolume(bound, Path(bound))
+    return self.host_volumes.get(bound)
 
   def provider_domain(self, tag: str) -> str:
     if not tag or tag == NONE_ROUTE_PROVIDER_TAG:

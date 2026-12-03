@@ -81,8 +81,10 @@ def recovery_lines(app_id: AppID, issues: tuple[ConfigIssue, ...]) -> list[str]:
   return lines
 
 
-def start(app: AppID, ctx: KelsoCtx, bundle: Path | None = None) -> LoadResult:
-  """Start the app, loading it from `bundle` first if it is not loaded."""
+def prepare_start(
+  app: AppID, ctx: KelsoCtx, bundle: Path | None = None
+) -> tuple[LoadResult, RouteProviderUnreachable | None]:
+  """All of `start` up to `compose up`, and why its routes can't be published."""
   with ctx.locked(f"start {app}", app):
     paths = ctx.loaded_paths(app)
 
@@ -140,10 +142,19 @@ def start(app: AppID, ctx: KelsoCtx, bundle: Path | None = None) -> LoadResult:
         "Building kproxy, the proxy apps behind kproxy reach the network through. "
         "This happens once per kelso version and takes about a minute."
       )
+    return result, unreachable
+
+
+def start(app: AppID, ctx: KelsoCtx, bundle: Path | None = None) -> LoadResult:
+  """Start the app, loading it from `bundle` first if it is not loaded."""
+  with ctx.locked(f"start {app}", app):
+    result, unreachable = prepare_start(app, ctx, bundle)
+    run_data = result.run_data
+    run_path = ctx.loaded_paths(app).run_path
 
     try:
-      env = {**blank_env(paths.run_path), **run_data.config_env()}
-      _compose(paths.run_path, "up", "-d", env=env)
+      env = {**blank_env(run_path), **run_data.config_env()}
+      _compose(run_path, "up", "-d", env=env)
     except DockerError as e:
       record_app_action("start-failed", app, ctx)
       raise ValueError(str(e)) from e

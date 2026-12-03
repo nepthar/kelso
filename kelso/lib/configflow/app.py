@@ -46,12 +46,14 @@ def config_fields(spec: AppSpec, store: AppStore) -> list[ConfigField]:
 
 def _bind_fields(spec: AppSpec, ctx: KelsoCtx) -> list[ConfigField]:
   binds = ctx.app_store(spec.app).list_binds()
+  paths = ctx.config.workflow.path_binds
   return [
     ConfigField(
       name=f"{VOLUME_PREFIX}{name}",
       value=binds.get(name),
-      desc=volume.desc or f"Host volume that holds {name}",
-      choices=tuple(sorted(ctx.config.host_volumes)),
+      desc=(volume.desc or f"Host volume that holds {name}")
+      + (" (a path)" if paths else ""),
+      choices=None if paths else tuple(sorted(ctx.config.host_volumes)),
     )
     for name, volume in spec.volumes.items()
     if volume.kind == "host"
@@ -126,13 +128,14 @@ def network_field(spec: AppSpec, store: AppStore) -> ConfigField:
 
 def app_config_request(spec: AppSpec, ctx: KelsoCtx) -> ConfigRequest:
   store = ctx.app_store(spec.app)
+  hosted = ctx.config.workflow.host_services
   return ConfigRequest(
     title=str(spec.app),
     fields=(
       *config_fields(spec, store),
       *_bind_fields(spec, ctx),
-      *_route_fields(spec, ctx),
-      *_backup_fields(spec, ctx),
+      *(_route_fields(spec, ctx) if hosted else ()),
+      *(_backup_fields(spec, ctx) if hosted else ()),
       network_field(spec, store),
     ),
     note=spec.description,

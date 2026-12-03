@@ -5,10 +5,11 @@ from pathlib import Path
 
 from tabulate import tabulate
 
+from kelso.cli.config import configure, read_typed
 from kelso.cli.configform import collect
 from kelso.cli.confirm import Refused
-from kelso.cli.kv import parse_kv, read_secret
 from kelso.cli.net import summary
+from kelso.cli.ps import status_text
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import (
   KLSO_MD_SUFFIX,
@@ -17,42 +18,28 @@ from kelso.lib.bundle import (
   is_pathlike,
   load_bundle,
 )
-from kelso.lib.configflow import EMPTY_CONFIG_RESPONSE, ConfigResponse
-from kelso.lib.configflow.app import NETWORK_FIELD
+from kelso.lib.configflow import EMPTY_CONFIG_RESPONSE
+from kelso.lib.configflow.app import app_config_request, apply_app_config
+from kelso.lib.describe import describe
 from kelso.lib.dev import (
-  DEV_BIND,
-  DEV_CONFIG_CMD,
-  DevPlan,
-  apply_dev_config,
-  claim_dev,
+  dev_app_id,
   dev_clear,
-  dev_config_request,
-  dev_dir,
-  dev_down,
-  dev_locked,
-  dev_logs,
-  dev_owner,
-  dev_run_foreground,
-  dev_spec_for,
-  dev_store,
-  dev_traffic,
-  dev_units,
-  dev_up,
-  dev_wait,
-  prepare_dev,
-  resolve_dev_target,
+  dev_ctx,
+  dev_foreground,
+  dev_spec,
+  dev_start,
+  dev_stop,
 )
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import generate_missing_config
-from kelso.lib.lifecycle.run import DEFAULT_WAIT
-from kelso.lib.receipt import LABEL_WIDTH
+from kelso.lib.lifecycle import LoadResult, generate_missing_config, logs
+from kelso.lib.lifecycle.run import DEFAULT_WAIT, ensure_ready
+from kelso.lib.net import last_run
+from kelso.lib.receipt import format_labeled, port_lines, route_lines
+from kelso.lib.run_layout import network_mode
 from kelso.lib.spec import PROXIED_MODES, AppSpec
-from kelso.lib.store import AppStore
 from kelso.lib.util import same_path
 
 logger = logging.getLogger("kelso.cli")
-
-FROM_STDIN = "-"
 
 
 def register(subparsers) -> None:
@@ -65,7 +52,7 @@ def register(subparsers) -> None:
 
   start = sub.add_parser(
     "start",
-    help="Start a bundle in dev mode under var/dev/<app>, replacing a running one",
+    help="Start a bundle in dev mode under var/dev, replacing a running one",
   )
   start.add_argument(
     "bundle",
@@ -123,7 +110,7 @@ def register(subparsers) -> None:
   )
   cfg.set_defaults(func=run_config)
 
-  clear = sub.add_parser("clear", help="Delete var/dev/<app> (config and dev volumes)")
+  clear = sub.add_parser("clear", help="Delete a dev app's config and dev volumes")
   clear.add_argument("target", metavar="PATH|APP", help="Bundle path or dev app id")
   clear.set_defaults(func=run_clear)
 
@@ -138,124 +125,98 @@ def run_start(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     raise ValueError("--timeout waits for a background start; drop it with --fg")
   source = Path(args.bundle).expanduser().resolve()
   app = app_id_from_path(source)
-  with dev_locked(ctx, f"dev start {app}"):
-    _check_owner(app, source, ctx)
-    bundle = load_bundle(source)
-    spec = bundle.app_spec()
-    store = claim_dev(app, source, ctx)
-    generate_missing_config(spec, store)
-    _fill_missing_config(spec, source, store, ctx)
-    if dev_down(app, ctx):
-      logger.info(f"Stopped the dev {app} that was running")
-    plan = prepare_dev(bundle, spec, store, ctx)
-    if not args.fg:
-      dev_up(plan, ctx)
+  dev = dev_ctx(ctx)
+  with dev.locked(f"dev start {app}", app):
+    _check_owner(app, source, dev)
+    spec = load_bundle(source).app_spec()
+    _claim(app, source, dev)
+    generate_missing_config(spec, dev.app_store(app))
+    _fill_missing_config(spec, source, dev)
+    result = dev_start(app, source, dev, foreground=args.fg)
 
   if not args.fg:
-    dev_wait(app, args.timeout)
-    print(_receipt(plan, foreground=False))
+    logs_cmd = f"kelso dev logs {app}"
+    ensure_ready(app, wait=args.timeout, loader=dev.unit_status, logs_cmd=logs_cmd)
+    print(_receipt(result, source, dev, foreground=False))
     return
 
-  print(_receipt(plan, foreground=True))
+  print(_receipt(result, source, dev, foreground=True))
   signal.signal(signal.SIGTERM, _interrupt)
   try:
-    code = dev_run_foreground(plan, ctx)
+    code = dev_foreground(app, dev)
   finally:
-    _print_traffic(app, plan.spec, ctx)
+    _print_traffic(app, dev)
   if code:
     raise SystemExit(code)
 
 
 def run_stop(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  app, source = resolve_dev_target(args.target, ctx)
-  with dev_locked(ctx, f"dev stop {app}"):
-    stopped = dev_down(app, ctx)
-  if not stopped:
+  dev = dev_ctx(ctx)
+  app = dev_app_id(args.target, dev)
+  if not dev_stop(app, dev):
     print(f"Dev {app} is not running")
     return
   print(f"Stopped dev {app}")
-  try:
-    spec = dev_spec_for(app, source, ctx)
-  except ValueError:
-    return
-  _print_traffic(app, spec, ctx)
+  _print_traffic(app, dev)
 
 
 def run_ps(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  apps = dev_units()
-  if not apps:
+  dev = dev_ctx(ctx)
+  rows = []
+  for observation in dev.observations():
+    if not observation.containers:
+      continue
+    app = observation.app_id
+    state = f"{status_text(observation, _loaded_spec(app, dev))} "
+    state += f"{observation.running_count}/{len(observation.containers)}"
+    rows.append((app, state, dev.loaded_origin(app) or "-"))
+  if not rows:
     print("No dev apps running.")
     return
-  rows = []
-  for app_id, units in sorted(apps.items()):
-    running = sum(1 for u in units if u.state.lower() == "running")
-    if running == len(units):
-      unhealthy = any(u.health == "unhealthy" for u in units)
-      state = "running (unhealthy)" if unhealthy else "running"
-    elif running:
-      state = "running (degraded)"
-    elif all(u.finished for u in units):
-      state = "finished"
-    else:
-      state = "stopped"
-    source = dev_owner(app_id, ctx)
-    rows.append((app_id, f"{state} {running}/{len(units)}", source or "-"))
   print(tabulate(rows, headers=["APP", "STATUS", "SOURCE"], tablefmt="simple"))
 
 
 def run_logs(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  app, _ = resolve_dev_target(args.target, ctx)
-  dev_logs(app, args.docker_args, ctx)
+  dev = dev_ctx(ctx)
+  app = dev_app_id(args.target, dev)
+  if not dev.loaded_paths(app).compose_path.is_file():
+    raise ValueError(f"Dev app {app} has never started; `kelso dev start` it first")
+  logs(app, args.docker_args, dev)
 
 
 def run_config(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if args.edit and args.items:
     raise ValueError("Give NAME, NAME=VALUE, or --edit, not both")
-  app, source = resolve_dev_target(args.target, ctx)
-  with dev_locked(ctx, f"dev config {app}"):
+  dev = dev_ctx(ctx)
+  app = dev_app_id(args.target, dev)
+  typed = read_typed(app, args.items, dev)
+  with dev.locked(f"dev config {app}", app):
     if is_pathlike(args.target):
-      assert source is not None
-      _check_owner(app, source, ctx)
-      store = claim_dev(app, source, ctx)
-    else:
-      store = dev_store(app, ctx)
-    spec = dev_spec_for(app, source, ctx)
-    generate_missing_config(spec, store)
-
-    if args.edit:
-      request = dev_config_request(spec, store)
-      response = collect(
-        request, f"set values with `kelso dev config {args.target} NAME=VALUE`"
-      )
-      if response == EMPTY_CONFIG_RESPONSE:
-        print("No changes")
-        return
-      _report(apply_dev_config(spec, response, store), spec, store, ctx)
-    elif not args.items:
-      _list_config(spec, store, ctx)
-    elif any("=" in item for item in args.items):
-      _set_config(spec, args.items, store, ctx)
-    elif len(args.items) == 1:
-      _get_config(spec, args.items[0], store, ctx)
-    else:
-      raise ValueError("Give one NAME to print, or NAME=VALUE pairs to set")
+      source = Path(args.target).expanduser().resolve()
+      _check_owner(app, source, dev)
+      _claim(app, source, dev)
+    spec = dev_spec(app, dev)
+    generate_missing_config(spec, dev.app_store(app))
+    if not args.edit and not args.items:
+      print(f"Dev config file: {dev.config.app_config_path(app)}")
+    configure(spec, dev, items=args.items, typed=typed, edit=args.edit)
 
 
 def run_clear(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  app, _ = resolve_dev_target(args.target, ctx)
-  with dev_locked(ctx, f"dev clear {app}"):
-    if dev_units().get(app):
-      raise Refused(
-        f"Dev app {app} still has containers; stop it first with `kelso dev stop {app}`"
-      )
-    if dev_clear(app, ctx):
-      print(f"Cleared dev state for {app} ({dev_dir(app, ctx)})")
-    else:
-      print(f"No dev state for {app}")
+  dev = dev_ctx(ctx)
+  app = dev_app_id(args.target, dev)
+  if dev.run_state(app).containers:
+    raise Refused(
+      f"Dev app {app} still has containers; stop it first with `kelso dev stop {app}`"
+    )
+  if dev_clear(app, dev):
+    print(f"Cleared dev state for {app}")
+  else:
+    print(f"No dev state for {app}")
 
 
-def _check_owner(app: AppID, source: Path, ctx: KelsoCtx) -> None:
-  owner = dev_owner(app, ctx)
+def _check_owner(app: AppID, source: Path, dev: KelsoCtx) -> None:
+  owner = dev.loaded_origin(app)
   if owner is not None and not same_path(owner, source):
     raise Refused(
       f"Dev state for {app} belongs to {owner}, not {source}; "
@@ -263,28 +224,37 @@ def _check_owner(app: AppID, source: Path, ctx: KelsoCtx) -> None:
     )
 
 
+def _claim(app: AppID, source: Path, dev: KelsoCtx) -> None:
+  store = dev.app_store(app)
+  if store.get_meta("origin") != str(source):
+    store.set_meta("origin", str(source))
+
+
+def _loaded_spec(app: AppID, dev: KelsoCtx) -> AppSpec | None:
+  try:
+    return dev.loaded_spec(app)
+  except ValueError:
+    return None
+
+
 def _interrupt(signum, frame) -> None:
   raise KeyboardInterrupt
 
 
-def _print_traffic(app: AppID, spec: AppSpec, ctx: KelsoCtx) -> None:
-  traffic = dev_traffic(app, spec, ctx)
-  if traffic is not None:
-    print(
-      summary(
-        spec,
-        traffic.last_run,
-        traffic.decided,
-        traffic.mode,
-        config_cmd=DEV_CONFIG_CMD,
-      )
-    )
+def _print_traffic(app: AppID, dev: KelsoCtx) -> None:
+  spec = _loaded_spec(app, dev)
+  if spec is None:
+    return
+  mode = network_mode(spec, dev)
+  last = last_run(app, dev) if mode in PROXIED_MODES else None
+  if last is not None:
+    decided = dev.app_store(app).list_hosts()
+    config_cmd = dev.config.workflow.config_cmd
+    print(summary(spec, last, decided, mode, config_cmd=config_cmd))
 
 
-def _fill_missing_config(
-  spec: AppSpec, source: Path, store: AppStore, ctx: KelsoCtx
-) -> None:
-  request = dev_config_request(spec, store)
+def _fill_missing_config(spec: AppSpec, source: Path, dev: KelsoCtx) -> None:
+  request = app_config_request(spec, dev)
   if not request.missing():
     return
   response = collect(
@@ -292,144 +262,43 @@ def _fill_missing_config(
     f"set them with `kelso dev config {source} NAME=VALUE`, then run this again",
   )
   if response != EMPTY_CONFIG_RESPONSE:
-    apply_dev_config(spec, response, store)
+    apply_app_config(spec, response, dev)
 
 
-def _set_config(
-  spec: AppSpec, items: list[str], store: AppStore, ctx: KelsoCtx
-) -> None:
-  pairs = [parse_kv(item, "NAME=VALUE") for item in items]
-  names = [name for name, _ in pairs]
-  if repeated := sorted({n for n in names if names.count(n) > 1}):
-    raise ValueError(f"{', '.join(repeated)} given more than once")
-
-  typed_names = [name for name, value in pairs if value == FROM_STDIN]
-  if len(typed_names) > 1:
-    raise ValueError(
-      "Only one NAME=- per call, since there is one stdin; "
-      f"`kelso dev config {spec.app} --edit` sets several"
-    )
-  typed = {name: read_secret(name) for name in typed_names}
-
-  request = dev_config_request(spec, store)
-  values = {}
-  for name, value in pairs:
-    if request.field(name) is None:
-      raise ValueError(
-        f"{spec.app} has no dev config named {name!r}; "
-        f"`kelso dev config {spec.app}` lists them"
-      )
-    value = typed.get(name, value)
-    if name == NETWORK_FIELD and value == "default":
-      value = spec.network_mode
-    values[name] = value
-
-  written = apply_dev_config(spec, ConfigResponse(values=values), store)
-  _report(written, spec, store, ctx)
-
-
-def _get_config(spec: AppSpec, name: str, store: AppStore, ctx: KelsoCtx) -> None:
-  field = dev_config_request(spec, store).field(name)
-  if field is None:
-    raise ValueError(
-      f"{spec.app} has no dev config named {name!r}; "
-      f"`kelso dev config {spec.app}` lists them"
-    )
-  if field.secret:
-    _, value = store.get_config(name)
-  else:
-    value = field.value if field.value is not None else field.default
-  if value is None:
-    raise SystemExit(1)
-  print(value)
-
-
-def _list_config(spec: AppSpec, store: AppStore, ctx: KelsoCtx) -> None:
-  request = dev_config_request(spec, store)
-  mode = store.get_network_mode()
-  mode_note = (
-    f"{mode} (set by you; the manifest says {spec.network_mode})"
-    if mode
-    else spec.network_mode
-  )
-  print(f"Dev configuration for: {spec.app}")
-  print(f"File: {dev_dir(spec.app, ctx) / 'config.logtab'}")
-  print(f"Network: {mode_note}")
-  for title, fields in request.groups():
-    rows = []
-    for f in fields:
-      if "." in f.name:
-        continue
-      if f.secret:
-        _, raw = store.get_config(f.name)
-        shown = raw if raw is not None else "(unset)"
-      else:
-        shown = f.display()
-      rows.append([f.name, shown, f.desc])
-    if rows:
-      print("")
-      print(f"{title}:")
-      print(tabulate(rows, headers=["name", "value", "description"], tablefmt="simple"))
-
-  host = [n for n, v in spec.volumes.items() if v.kind == "host"]
-  if host:
-    binds = store.list_binds()
-    rows = [[n, binds.get(n) or "(not bound)"] for n in host]
-    print("")
-    print("Host volume binds:")
-    print(tabulate(rows, headers=["volume_name", "target"], tablefmt="simple"))
-
-
-def _report(written: list[str], spec: AppSpec, store: AppStore, ctx: KelsoCtx) -> None:
-  print(f"Set {', '.join(written)}" if written else "No changes")
-  missing = dev_config_request(spec, store).missing()
-  print(
-    f"Still needs: {', '.join(missing)}" if missing else "All required config is set"
-  )
-
-
-def _receipt(plan: DevPlan, *, foreground: bool) -> str:
-  rows: list[tuple[str, str]] = [
-    ("Source:", str(plan.source)),
-    ("Dev dir:", str(plan.run_data.run_path.parent)),
+def _receipt(
+  result: LoadResult, source: Path, dev: KelsoCtx, *, foreground: bool
+) -> str:
+  spec, run_data = result.spec, result.run_data
+  app = spec.app
+  rows = [("Source:", str(source)), ("Run dir:", str(run_data.run_path))]
+  mounts = [
+    (f"  {name}:", str(link.source))
+    for name, link in run_data.volume_links.items()
+    if source.is_dir() and spec.volumes[name].kind == "app"
   ]
-  for name, path in plan.mounts.items():
-    rows.append((f"  {name}:", str(path)))
-  if not plan.source.is_dir():
+  rows += mounts
+  if not source.is_dir():
     rows.append(("", "(markdown bundle: edits take effect on the next `dev start`)"))
-  elif not plan.mounts:
+  elif not mounts:
     rows.append(("", "(no app volumes: nothing is mounted from it)"))
 
-  for i, (name, route) in enumerate(sorted(plan.run_data.routes.items())):
-    url = plan.run_data.route_urls.get(
-      name, f"{route.scheme}://{DEV_BIND}:{route.host_port}"
-    )
-    line = f"{name}: {route.run_unit_name}:{route.container_port} <- {url}"
+  description = describe(spec, run_data, dev)
+  for i, line in enumerate(route_lines(description.routes)):
     rows.append(("Routes:" if i == 0 else "", line))
-
-  for i, (name, port) in enumerate(sorted(plan.run_data.ports.items())):
-    proto = f"/{port.proto}" if port.proto == "udp" else ""
-    line = (
-      f"{name}: {port.run_unit_name}:{port.container_port}{proto} "
-      f"<- {DEV_BIND}:{port.host_port}"
-    )
+  for i, line in enumerate(port_lines(description.ports, dev.config.link_address)):
     rows.append(("Ports:" if i == 0 else "", line))
 
-  if plan.run_data.network_mode in PROXIED_MODES:
+  if run_data.network_mode in PROXIED_MODES:
     rows.append(
       (
         "Network:",
-        f"{plan.run_data.network_mode}: the domains it reaches are listed when "
-        f"it stops",
+        f"{run_data.network_mode}: the domains it reaches are listed when it stops",
       )
     )
 
-  width = max(LABEL_WIDTH, max(len(label) for label, _ in rows))
   heading = (
-    f"Dev {plan.app_id} (ctrl-c to stop)"
+    f"Dev {app} (ctrl-c to stop)"
     if foreground
-    else f"Dev {plan.app_id} (running; `kelso dev stop {plan.app_id}` to stop)"
+    else f"Dev {app} (running; `kelso dev stop {app}` to stop)"
   )
-  lines = [heading]
-  lines.extend(f"  {label:<{width}}  {value}" for label, value in rows)
-  return "\n".join(lines)
+  return format_labeled(heading, rows)

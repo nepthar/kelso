@@ -15,7 +15,7 @@ from kelso.lib.apps import AppID
 from kelso.lib.bundle import load_bundle
 from kelso.lib.config import Config
 from kelso.lib.crypto import crypto_from_config
-from kelso.lib.docker import load_kelso_run_unit_status
+from kelso.lib.docker import KelsoRunUnitStatus, load_kelso_run_unit_status
 from kelso.lib.logtab import LogTab
 from kelso.lib.observations import (
   AppObservation,
@@ -264,8 +264,12 @@ class KelsoCtx:
       run_path=paths.run_path,
       run_dir_exists=paths.run_path.is_dir(),
       compose_exists=paths.compose_path.is_file(),
-      containers=load_kelso_run_unit_status().get(resolved, ()),
+      containers=self.unit_status().get(resolved, ()),
     )
+
+  def unit_status(self) -> dict[str, tuple[KelsoRunUnitStatus, ...]]:
+    """The containers of this root's apps, by app id."""
+    return load_kelso_run_unit_status(self.config.workflow.app_label)
 
   def observations(self) -> tuple[AppObservation, ...]:
     collected = collect_observations(self)

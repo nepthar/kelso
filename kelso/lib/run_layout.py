@@ -10,7 +10,7 @@ import yaml
 
 from kelso.lib import kproxy
 from kelso.lib.apps import AppID
-from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG, Config
+from kelso.lib.config import HOSTING, NONE_ROUTE_PROVIDER_TAG, Config, Workflow
 from kelso.lib.connections import CONN_KEY_PREFIX, guest_path
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.route_address import RouteAddress, RouteAddressError
@@ -39,8 +39,6 @@ logger = getLogger("kelso.run_layout")
 
 # The host clock, bind-mounted into every container. See `_host_mounts`.
 LOCALTIME_PATH = "/etc/localtime"
-
-PROD_CONFIG_CMD = "kelso config"
 
 
 def _project_name(app_id: str) -> str:
@@ -301,7 +299,8 @@ def _host_volume_paths(
   for name, volume in spec.volumes.items():
     if volume.kind != "host":
       continue
-    bind_cmd = f"`kelso config {spec.app} volume.{name}=<host_volume>`"
+    what = "<path>" if config.workflow.path_binds else "<host_volume>"
+    bind_cmd = f"`{config.workflow.config_cmd} {spec.app} volume.{name}={what}`"
     tag = binds.get(name)
     if tag is None:
       issues.append(
@@ -310,7 +309,7 @@ def _host_volume_paths(
         )
       )
       continue
-    host_vol = config.host_volumes.get(tag)
+    host_vol = config.host_volume(tag)
     if host_vol is None:
       known = ", ".join(sorted(config.host_volumes)) or "(none)"
       issues.append(
@@ -410,12 +409,14 @@ def _load_volume_links(
       if volume.kind == kind
     )
   binds = ctx.app_store(spec.app).list_binds()
+  origin = ctx.loaded_origin(spec.app) if config.workflow.live_bundles else None
   return volume_links(
     spec,
     _host_volume_paths(spec, binds, config, issues),
     config.run_root / spec.app,
     data_roots,
     issues,
+    app_root=origin if origin is not None and origin.is_dir() else None,
   )
 
 
@@ -559,13 +560,12 @@ def _route_urls(
   config: Config,
   *,
   host_network: bool = False,
-  link_address: str | None = None,
 ) -> dict[str, str]:
   urls: dict[str, str] = {}
   for name, route in routes.items():
     port = route.container_port if host_network else route.host_port
     if not route.providers and port > 0:
-      urls[name] = f"{route.scheme}://{link_address or config.link_address}:{port}"
+      urls[name] = f"{route.scheme}://{config.link_address}:{port}"
       continue
     if not route.subdomain:
       continue
@@ -664,7 +664,9 @@ def _depends_on_kproxy(depends_on: Any) -> dict[str, Any]:
   }
 
 
-def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
+def make_compose_dict(
+  spec: AppSpec, data: AppRunData, workflow: Workflow = HOSTING
+) -> dict[str, Any]:
   restricted = data.restricted
   if data.network_mode in PROXIED_MODES and restricted is None:
     raise ValueError(
@@ -680,7 +682,8 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
       )
       for k, v in spec.unit_env(run_unit).items()
     }
-    labels = {str(k): str(v) for k, v in spec.unit_labels(run_unit).items()}
+    unit_labels = spec.unit_labels(run_unit, workflow.app_label)
+    labels = {str(k): str(v) for k, v in unit_labels.items()}
     if data.app_domain:
       labels[KELSO_SUBDOMAIN_LABEL] = data.app_domain
 
@@ -698,7 +701,8 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
       }
 
     # Only on failure: at boot, kelsod starts apps by start_group, not docker.
-    service["restart"] = "on-failure" if run_unit.restart == "yes" else "no"
+    restarts = workflow.restarts and run_unit.restart == "yes"
+    service["restart"] = "on-failure" if restarts else "no"
 
     # Rotate container logs; dockerd otherwise keeps every byte. Deliberately not a
     # managed key, so a manifest's own `logging` overrides it below.
@@ -768,7 +772,7 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
     services[str(run_name)] = service
 
   compose: dict[str, Any] = {
-    "name": _project_name(str(spec.app)),
+    "name": workflow.project_prefix + _project_name(str(spec.app)),
     "services": services,
   }
   if restricted:
@@ -790,67 +794,28 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
       ],
     )
     services[kproxy.KPROXY_SERVICE]["security_opt"] = list(SECURITY_OPT)
+    if not workflow.restarts:
+      services[kproxy.KPROXY_SERVICE]["restart"] = "no"
     compose["networks"] = kproxy.compose_networks(restricted.subnet)
   return compose
 
 
 def write_compose(spec: AppSpec, run_data: AppRunData, ctx: KelsoCtx) -> None:
   with open(ctx.loaded_paths(spec.app).compose_path, "w") as f:
-    yaml.safe_dump(make_compose_dict(spec, run_data), f, sort_keys=False)
-
-
-def build_run_data(
-  spec: AppSpec,
-  store: AppStore,
-  config: Config,
-  *,
-  run_path: Path,
-  routes: Mapping[str, AssignedRoute],
-  ports: Mapping[str, AssignedPort],
-  links: Mapping[str, VolumeLink],
-  subnet: str | None,
-  issues: list[ConfigIssue],
-  config_cmd: str,
-  route_binds: tuple[str, ...],
-  port_binds: tuple[str, ...] = (),
-  link_address: str | None = None,
-) -> AppRunData:
-  config_values = _load_config_values(spec, store, issues, config_cmd)
-  mode = store.get_network_mode() or spec.network_mode
-  addresses = _http_addresses(spec, issues, config_values, config_cmd)
-  restricted = _restricted(spec, mode, subnet, store, issues, addresses, routes, ports)
-  connections = _load_connections(spec, mode, addresses, issues, config)
-  return AppRunData(
-    app=spec.app,
-    run_path=run_path,
-    app_domain=_app_domain(routes, config, store_subdomain(spec, store)),
-    volume_links=links,
-    config_values=config_values,
-    routes=routes,
-    route_urls=_route_urls(
-      routes,
-      config,
-      host_network=spec.network_mode == "host",
-      link_address=link_address,
-    ),
-    ports=ports,
-    host_mounts=_host_mounts(),
-    connections=connections,
-    issues=tuple(issues),
-    network_mode=mode,
-    restricted=restricted,
-    route_binds=route_binds,
-    port_binds=port_binds,
-  )
+    compose = make_compose_dict(spec, run_data, ctx.config.workflow)
+    yaml.safe_dump(compose, f, sort_keys=False)
 
 
 def load_run_data(spec: AppSpec, ctx: KelsoCtx) -> AppRunData:
+  config, workflow = ctx.config, ctx.config.workflow
+  store = ctx.app_store(spec.app)
   issues: list[ConfigIssue] = []
   routes = _load_routes(spec, issues, ctx)
   ports = _load_ports(spec, issues, ctx)
   links = _load_volume_links(spec, issues, ctx)
+  mode = store.get_network_mode() or spec.network_mode
   subnet = ctx.kelso_db.get_subnet(spec.app)
-  if subnet is None and network_mode(spec, ctx) in PROXIED_MODES:
+  if subnet is None and mode in PROXIED_MODES:
     issues.append(
       ConfigIssue(
         "network: no subnet allocated",
@@ -858,19 +823,27 @@ def load_run_data(spec: AppSpec, ctx: KelsoCtx) -> AppRunData:
         self_healing=True,
       )
     )
-  route_binds = _route_binds(ctx.config.route_address, issues) if routes else ()
-  return build_run_data(
-    spec,
-    ctx.app_store(spec.app),
-    ctx.config,
+  route_binds = _route_binds(config.route_address, issues) if routes else ()
+  config_values = _load_config_values(spec, store, issues, workflow.config_cmd)
+  addresses = _http_addresses(spec, issues, config_values, workflow.config_cmd)
+  restricted = _restricted(spec, mode, subnet, store, issues, addresses, routes, ports)
+  connections = _load_connections(spec, mode, addresses, issues, config)
+  return AppRunData(
+    app=spec.app,
     run_path=ctx.loaded_paths(spec.app).run_path,
+    app_domain=_app_domain(routes, config, store_subdomain(spec, store)),
+    volume_links=links,
+    config_values=config_values,
     routes=routes,
+    route_urls=_route_urls(routes, config, host_network=spec.network_mode == "host"),
     ports=ports,
-    links=links,
-    subnet=subnet,
-    issues=issues,
-    config_cmd=PROD_CONFIG_CMD,
+    host_mounts=_host_mounts(),
+    connections=connections,
+    issues=tuple(issues),
+    network_mode=mode,
+    restricted=restricted,
     route_binds=route_binds,
+    port_binds=(workflow.port_address,) if workflow.port_address else (),
   )
 
 

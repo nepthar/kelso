@@ -11,7 +11,7 @@ from kelso.cli.kv import parse_kv, read_secret
 from kelso.cli.remote import run_remote
 from kelso.lib.apps import AppID
 from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG
-from kelso.lib.configflow import EMPTY_CONFIG_RESPONSE, ConfigRequest, ConfigResponse
+from kelso.lib.configflow import EMPTY_CONFIG_RESPONSE, ConfigField, ConfigResponse
 from kelso.lib.configflow.app import (
   BACKUP_PREFIX,
   NETWORK_FIELD,
@@ -106,43 +106,67 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     return
   app = ctx.resolve_app_id(args.app)
   # Asked for before the lock, which nothing else should wait on while you type.
-  typed = _read_typed(app, args.items)
+  typed = read_typed(app, args.items, ctx)
   with ctx.locked(f"config {app}", app):
-    spec = _config_spec(app, ctx)
-    modes = [args.edit, args.json, args.json_response, bool(args.items)]
-    if sum(modes) > 1:
-      raise ValueError(
-        "Give one of NAME, NAME=VALUE, --edit, --json or --json-response"
-      )
-
-    if args.json:
-      print(json.dumps(config_request_view(app_config_request(spec, ctx))))
-    elif args.json_response:
-      response = ConfigResponse(values=json.load(sys.stdin)["values"])
-      _report(apply_app_config(spec, response, ctx), spec, ctx)
-    elif args.edit:
-      _edit(app, spec, ctx)
-    elif not args.items:
-      _list(app, spec, ctx)
-    elif any("=" in item for item in args.items):
-      _set(app, spec, args.items, typed, ctx)
-    elif len(args.items) == 1:
-      _get(app_config_request(spec, ctx), args.items[0])
-    else:
-      raise ValueError("Give one NAME to print, or NAME=VALUE pairs to set")
+    written = configure(
+      _config_spec(app, ctx),
+      ctx,
+      items=args.items,
+      typed=typed,
+      edit=args.edit,
+      json_request=args.json,
+      json_response=args.json_response,
+    )
+    if written and ctx.is_loaded(app) and observe(app, ctx).running_count:
+      logger.info(f"Takes effect on restart: kelso restart {app}")
 
 
-def _get(request: ConfigRequest, name: str) -> None:
-  field = request.field(name)
+def configure(
+  spec: AppSpec,
+  ctx: KelsoCtx,
+  *,
+  items: list[str],
+  typed: dict[str, str],
+  edit: bool = False,
+  json_request: bool = False,
+  json_response: bool = False,
+) -> list[str]:
+  """List, print or set `spec`'s app config in `ctx`; the names it wrote."""
+  if sum([edit, json_request, json_response, bool(items)]) > 1:
+    raise ValueError("Give one of NAME, NAME=VALUE, --edit, --json or --json-response")
+
+  if json_request:
+    print(json.dumps(config_request_view(app_config_request(spec, ctx))))
+  elif json_response:
+    response = ConfigResponse(values=json.load(sys.stdin)["values"])
+    return _apply(spec, response, ctx)
+  elif edit:
+    return _edit(spec, ctx)
+  elif not items:
+    _list(spec, ctx)
+  elif any("=" in item for item in items):
+    return _set(spec, items, typed, ctx)
+  elif len(items) == 1:
+    _get(spec, items[0], ctx)
+  else:
+    raise ValueError("Give one NAME to print, or NAME=VALUE pairs to set")
+  return []
+
+
+def _cmd(spec: AppSpec, ctx: KelsoCtx) -> str:
+  return f"{ctx.config.workflow.config_cmd} {spec.app}"
+
+
+def _get(spec: AppSpec, name: str, ctx: KelsoCtx) -> None:
+  field = app_config_request(spec, ctx).field(name)
   if field is None:
     raise ValueError(
-      f"{request.title} has no config named {name!r}; "
-      f"`kelso config {request.title}` lists them"
+      f"{spec.app} has no config named {name!r}; `{_cmd(spec, ctx)}` lists them"
     )
   if field.secret:
     if not field.secret_set:
       raise SystemExit(1)
-    print("set")
+    print(_secret(spec, name, ctx) or "set")
   elif field.value is not None:
     print(field.value)
   elif field.default is not None:
@@ -152,31 +176,44 @@ def _get(request: ConfigRequest, name: str) -> None:
     raise SystemExit(1)
 
 
-def _read_typed(app: AppID, items: list[str]) -> dict[str, str]:
+def _secret(spec: AppSpec, name: str, ctx: KelsoCtx) -> str | None:
+  """A secret's value where secrets are plain text; None where they are not."""
+  if ctx.config.workflow.encrypts:
+    return None
+  return ctx.app_store(spec.app).get_config(name)[1]
+
+
+def _shown(field: ConfigField, spec: AppSpec, ctx: KelsoCtx) -> str:
+  secret = _secret(spec, field.name, ctx) if field.secret_set else None
+  return secret or field.display()
+
+
+def read_typed(app: AppID, items: list[str], ctx: KelsoCtx) -> dict[str, str]:
   typed = [item.partition("=")[0] for item in items if item.endswith(f"={FROM_STDIN}")]
   if len(typed) > 1:
     raise ValueError(
       "Only one NAME=- per call, since there is one stdin; "
-      f"`kelso config {app} --edit` sets several"
+      f"`{ctx.config.workflow.config_cmd} {app} --edit` sets several"
     )
   return {name: read_secret(name) for name in typed}
 
 
 def _set(
-  app: AppID, spec: AppSpec, items: list[str], typed: dict[str, str], ctx: KelsoCtx
-) -> None:
+  spec: AppSpec, items: list[str], typed: dict[str, str], ctx: KelsoCtx
+) -> list[str]:
   pairs = [parse_kv(item, "NAME=VALUE") for item in items]
   names = [name for name, _ in pairs]
   if repeated := sorted({n for n in names if names.count(n) > 1}):
     raise ValueError(f"{', '.join(repeated)} given more than once")
 
   request = app_config_request(spec, ctx)
+  hidden = ctx.config.workflow.encrypts
   values = {}
   for name, value in pairs:
     field = request.field(name)
     if field is None:
-      _refuse_unknown(spec, name)
-    if field is not None and field.secret and name not in typed:
+      _refuse_unknown(spec, name, ctx)
+    if field is not None and field.secret and hidden and name not in typed:
       raise ValueError(
         f"{name} is a secret, and would land in your shell history; "
         f"give it as {name}=- to type it, or pipe it on stdin"
@@ -186,10 +223,10 @@ def _set(
       value = spec.network_mode
     values[name] = value
 
-  _report(apply_app_config(spec, ConfigResponse(values=values), ctx), spec, ctx)
+  return _apply(spec, ConfigResponse(values=values), ctx)
 
 
-def _refuse_unknown(spec: AppSpec, name: str) -> None:
+def _refuse_unknown(spec: AppSpec, name: str, ctx: KelsoCtx) -> None:
   volume_name = name.removeprefix(BACKUP_PREFIX)
   volume = spec.volumes.get(volume_name)
   if name.startswith(BACKUP_PREFIX) and volume is not None:
@@ -199,23 +236,23 @@ def _refuse_unknown(spec: AppSpec, name: str) -> None:
       f"only bulk volumes can be turned on or off"
     )
   raise ValueError(
-    f"{spec.app} has no config named {name!r}; `kelso config {spec.app}` lists them"
+    f"{spec.app} has no config named {name!r}; `{_cmd(spec, ctx)}` lists them"
   )
 
 
-def _edit(app: AppID, spec: AppSpec, ctx: KelsoCtx) -> None:
+def _edit(spec: AppSpec, ctx: KelsoCtx) -> list[str]:
   request = app_config_request(spec, ctx)
   if not request.fields:
-    print(f"App {app} declares no config")
-    return
+    print(f"App {spec.app} declares no config")
+    return []
 
   response = collect(
-    request, f"set values with `kelso config {app} NAME=VALUE` (see --help)"
+    request, f"set values with `{_cmd(spec, ctx)} NAME=VALUE` (see --help)"
   )
   if response == EMPTY_CONFIG_RESPONSE:
     print("No changes")
-    return
-  _report(apply_app_config(spec, response, ctx), spec, ctx)
+    return []
+  return _apply(spec, response, ctx)
 
 
 def _remote_args(args: argparse.Namespace) -> list[str]:
@@ -224,7 +261,8 @@ def _remote_args(args: argparse.Namespace) -> list[str]:
   return [args.app, *args.items, *(flag for flag, on in flags if on)]
 
 
-def _report(written: list[str], spec: AppSpec, ctx: KelsoCtx) -> None:
+def _apply(spec: AppSpec, response: ConfigResponse, ctx: KelsoCtx) -> list[str]:
+  written = apply_app_config(spec, response, ctx)
   print(f"Set {', '.join(written)}" if written else "No changes")
   request = app_config_request(spec, ctx)
   missing = [
@@ -234,8 +272,7 @@ def _report(written: list[str], spec: AppSpec, ctx: KelsoCtx) -> None:
   print(
     f"Still needs: {', '.join(missing)}" if missing else "All required config is set"
   )
-  if written:
-    _what_applies_it(spec.app, ctx)
+  return written
 
 
 def _config_spec(app: AppID, ctx: KelsoCtx) -> AppSpec:
@@ -246,11 +283,6 @@ def _config_spec(app: AppID, ctx: KelsoCtx) -> AppSpec:
   return ctx.bundle_spec(app)
 
 
-def _what_applies_it(app: AppID, ctx: KelsoCtx) -> None:
-  if ctx.is_loaded(app) and observe(app, ctx).running_count:
-    logger.info(f"Takes effect on restart: kelso restart {app}")
-
-
 def _network_display(spec: AppSpec, store: AppStore) -> str:
   mode = store.get_network_mode()
   if mode is None:
@@ -258,19 +290,21 @@ def _network_display(spec: AppSpec, store: AppStore) -> str:
   return f"{mode} (set by you; the manifest says {spec.network_mode})"
 
 
-def _list(app: AppID, spec: AppSpec, ctx: KelsoCtx) -> None:
+def _list(spec: AppSpec, ctx: KelsoCtx) -> None:
+  app = spec.app
   store = ctx.app_store(app)
+  hosted = ctx.config.workflow.host_services
   print(f"Configuration parameters for: {app}")
   print(f"Network: {_network_display(spec, store)}")
   for title, fields in app_config_request(spec, ctx).groups():
     # Binds and route assignments have their own tables below.
-    rows = [[f.name, f.display(), f.desc] for f in fields if "." not in f.name]
+    rows = [[f.name, _shown(f, spec, ctx), f.desc] for f in fields if "." not in f.name]
     if rows:
       print("")
       print(f"{title}:")
       print(tabulate(rows, headers=["name", "value", "description"], tablefmt="simple"))
 
-  if spec.routes:
+  if spec.routes and hosted:
     assignments = store.list_route_assignments()
     route_rows = []
     for name, route in spec.routes.items():
@@ -292,7 +326,7 @@ def _list(app: AppID, spec: AppSpec, ctx: KelsoCtx) -> None:
     )
 
   bulk = [name for name, v in spec.volumes.items() if v.kind == "bulk"]
-  if bulk:
+  if bulk and hosted:
     on = store.backed_up_bulk()
     rows = [[name, "on" if name in on else "off"] for name in bulk]
     print("")

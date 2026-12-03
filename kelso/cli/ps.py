@@ -43,7 +43,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
       except ValueError as e:
         logger.warning("%s", e)
         spec, config = None, "broken manifest"
-      status = _status(observation, spec)
+      status = status_text(observation, spec)
       if spec is not None and observation.loaded:
         status = ", ".join(filter(None, (status, waiting_note(spec, ctx))))
       rows.append(
@@ -73,7 +73,7 @@ def _bundle_spec(app: AppID, ctx: KelsoCtx) -> AppSpec | None:
     return None
 
 
-def _status(observation: AppObservation, spec: AppSpec | None) -> str:
+def status_text(observation: AppObservation, spec: AppSpec | None) -> str:
   if not observation.loaded:
     return observation.state
   status = observation.status(*((spec.run_units, spec.one_shots) if spec else ()))

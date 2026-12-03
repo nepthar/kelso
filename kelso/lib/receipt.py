@@ -131,7 +131,7 @@ def location_receipt(
 
   rows.append(("Logs:", f"kelso logs -f {app_id}"))
 
-  return _format_labeled(title, rows)
+  return format_labeled(title, rows)
 
 
 def status_receipt(
@@ -209,7 +209,7 @@ def _labeled_line(label: str, value: str) -> str:
   return f"  {label:<{LABEL_WIDTH}}  {value}"
 
 
-def _format_labeled(title: str, rows: list[tuple[str, str]]) -> str:
+def format_labeled(title: str, rows: list[tuple[str, str]]) -> str:
   width = max((len(label) for label, _ in rows if label), default=0)
   width = max(width, LABEL_WIDTH)
   lines = [title]
@@ -220,6 +220,7 @@ def _format_labeled(title: str, rows: list[tuple[str, str]]) -> str:
 
 __all__ = [
   "config_lines",
+  "format_labeled",
   "location_receipt",
   "port_lines",
   "published_urls",

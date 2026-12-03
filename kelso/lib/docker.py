@@ -75,7 +75,9 @@ def _parse_docker_label_string(raw: str) -> dict[str, str]:
   return labels
 
 
-def load_unit_status(app_label: str) -> dict[str, tuple[KelsoRunUnitStatus, ...]]:
+def load_kelso_run_unit_status(
+  app_label: str = KELSO_APP_ID_LABEL,
+) -> dict[str, tuple[KelsoRunUnitStatus, ...]]:
   """Every container with `app_label`, grouped by that label's value."""
   result = docker_run_command(
     ["ps", "-a", "--filter", f"label={app_label}"],
@@ -104,14 +106,10 @@ def load_unit_status(app_label: str) -> dict[str, tuple[KelsoRunUnitStatus, ...]
   return {app_id: tuple(app_units) for app_id, app_units in statuses.items()}
 
 
-def load_kelso_run_unit_status() -> dict[str, tuple[KelsoRunUnitStatus, ...]]:
-  return load_unit_status(KELSO_APP_ID_LABEL)
-
-
-def running_apps() -> set[str]:
+def running_apps(app_label: str = KELSO_APP_ID_LABEL) -> set[str]:
   return {
     app
-    for app, units in load_kelso_run_unit_status().items()
+    for app, units in load_kelso_run_unit_status(app_label).items()
     if any(unit.state.lower() == "running" for unit in units)
   }
 

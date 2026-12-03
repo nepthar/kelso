@@ -135,7 +135,7 @@ def preflight_app_routes(run_data: AppRunData, ctx: KelsoCtx) -> None:
 
 def refuse_taken_subdomains(run_data: AppRunData, ctx: KelsoCtx) -> None:
   holders = ctx.kelso_db.subdomain_holders()
-  running = running_apps()
+  running = running_apps(ctx.config.workflow.app_label)
   app = run_data.app
   taken: dict[str, list[str]] = {}
   for subdomain in sorted(route.subdomain for route in run_data.routes.values()):
@@ -149,7 +149,7 @@ def refuse_taken_subdomains(run_data: AppRunData, ctx: KelsoCtx) -> None:
     )
     raise ValueError(
       f"{app} cannot start: {held}. Pick another with "
-      f"`kelso config {app} subdomain=<label>`"
+      f"`{ctx.config.workflow.config_cmd} {app} subdomain=<label>`"
     )
 
 
@@ -271,13 +271,18 @@ def _has_volume_data(app_id: AppID, ctx: KelsoCtx) -> bool:
   return False
 
 
-def _load_incoming(source: Path, run_path: Path) -> Path:
+def _load_incoming(source: Path, run_path: Path, live: bool) -> Path:
   bundle = load_bundle(source)
   incoming = run_path / INCOMING
   if incoming.exists():
     shutil.rmtree(incoming)
 
-  bundle.extract_to(incoming)
+  if live and source.is_dir():
+    # Its app volumes mount from `source` itself; see `_load_volume_links`.
+    incoming.mkdir()
+    shutil.copy2(source / "manifest.toml", incoming)
+  else:
+    bundle.extract_to(incoming)
   return incoming
 
 
@@ -348,7 +353,7 @@ def _clear_and_reallocate_ports(spec: AppSpec, ctx: KelsoCtx) -> None:
   if spec.routes and not app_subdomain:
     raise ValueError(
       f"App {spec.app} needs a subdomain for its routes; "
-      f"run `kelso config {spec.app} subdomain=<label>`"
+      f"run `{ctx.config.workflow.config_cmd} {spec.app} subdomain=<label>`"
     )
 
   store = ctx.app_store(spec.app)
@@ -654,6 +659,13 @@ def bind(spec: AppSpec, volname: str, host_volume_tag: str, ctx: KelsoCtx) -> No
       f"App {app} - volume {volname}, kind={vol.kind}, only host volumes can be bound"
     )
 
+  if ctx.config.workflow.path_binds:
+    path = Path(host_volume_tag).expanduser().resolve()
+    if not path.exists():
+      raise ValueError(f"volume {volname}: {path} does not exist")
+    ctx.app_store(app).set_bind(volname, str(path))
+    return
+
   host_vol = ctx.config.host_volumes.get(host_volume_tag)
   if host_vol is None:
     known = ", ".join(sorted(ctx.config.host_volumes)) or "(none)"
@@ -739,10 +751,12 @@ def load(
     # Extract the bundle under var/run/ first, validate *that* copy, then promote it
     # to app_bundle/. AppSpec always comes from the run tree, never the source bundle.
     run_path = paths.run_path
+    # Updated in place, never recreated: Docker Desktop binds a recreated
+    # folder's deleted one ("bind source path does not exist").
     run_path.mkdir(parents=True, exist_ok=True)
     run_path.chmod(0o700)
     try:
-      incoming = _load_incoming(bundle, run_path)
+      incoming = _load_incoming(bundle, run_path, ctx.config.workflow.live_bundles)
       spec = AppSpec.from_file(incoming / "manifest.toml", app)
       if not version_change:
         _refuse_version_change(app, spec, ctx)
