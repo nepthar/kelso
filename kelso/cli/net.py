@@ -6,7 +6,6 @@ from tabulate import tabulate
 
 from kelso.lib.access import access_card
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.manifest import PROXIED_MODES
 from kelso.lib.net import (
   decide,
   domain_rows,
@@ -16,7 +15,7 @@ from kelso.lib.net import (
   listed_as,
 )
 from kelso.lib.run_layout import load_run_data
-from kelso.lib.spec import AppSpec
+from kelso.lib.spec import PROXIED_MODES, AppSpec
 from kelso.lib.util import fmt_size
 
 VERDICTS = {"allow": "allow", "deny": "deny", "forget": None}

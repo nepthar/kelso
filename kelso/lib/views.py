@@ -487,7 +487,7 @@ def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
               "every": describe_schedule(entry.schedule),
               "enabled": job not in disabled_cron,
             }
-            for job, entry in spec.manifest.cron.items()
+            for job, entry in spec.cron.items()
             if entry.command == name
           ],
         }
@@ -558,18 +558,18 @@ def _units(
         "container_id": container.container_id if container else None,
         # As the manifest wrote it, and as the container gets it. Never
         # `AppRunData.config_env`, which carries secret values.
-        "environment": dict(unit.environment),
+        "environment": spec.unit_env(unit),
         "resolved_environment": shown_environment(spec, unit, run_data),
-        "command": list(unit.command) if unit.command else None,
+        "command": list(unit.cmd) if unit.cmd else None,
         "volumes": [
           {
             "name": vol_name,
-            "path": bound.guest_path,
-            "kind": bound.volume.kind,
-            "readonly": bound.readonly,
-            "desc": bound.volume.desc,
+            "path": path,
+            "kind": spec.volumes[vol_name].kind,
+            "readonly": spec.volumes[vol_name].readonly,
+            "desc": spec.volumes[vol_name].desc,
           }
-          for vol_name, bound in unit.volumes.items()
+          for vol_name, path in unit.volumes.items()
         ],
       }
     )

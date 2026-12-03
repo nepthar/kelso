@@ -1,12 +1,13 @@
 import pytest
 from pydantic import ValidationError
 
-from kelso.lib.manifest import ConfigError, VolumeEntry
 from kelso.lib.options import APP_OPTIONS
 from kelso.lib.spec import (
   KELSO_APP_ID_LABEL,
   KELSO_RUN_UNIT_LABEL,
   KELSO_VERSION_LABEL,
+  ConfigError,
+  VolumeEntry,
 )
 from tests.conftest import spec_of
 
@@ -37,20 +38,20 @@ image = "alpine:latest"
   main = spec.run_units["main"]
   assert list(spec.run_units) == ["main"]
   assert main.image == "alpine:latest"
-  assert main.hostname == "main"
-  assert main.command is None
+  assert main.name == "main"
+  assert main.cmd is None
   assert main.restart == "yes"
   assert main.volumes == {}
   assert main.routes == {}
 
   # Every unit gets its identity in both env and labels, with no manifest
   # having asked for it.
-  assert main.environment == {
+  assert spec.unit_env(main) == {
     "KLSO_ID": "demo",
     "KLSO_VERSION": "1.2.3",
     "KLSO_RUN_UNIT": "main",
   }
-  assert main.labels == {
+  assert spec.unit_labels(main) == {
     KELSO_APP_ID_LABEL: "demo",
     KELSO_VERSION_LABEL: "1.2.3",
     KELSO_RUN_UNIT_LABEL: "main",
@@ -91,7 +92,7 @@ env = { USER = "${admin_user}", PASS = "${admin_pass}", PORT = "${port}", PLAIN 
   assert spec.config["mongo_pass"].default == "auto"
   assert spec.config["mongo_pass"].has_default() is False
 
-  env = spec.run_units["main"].environment
+  env = spec.run_units["main"].env
   assert env["USER"] == "${admin_user}"
   assert env["PASS"] == "${admin_pass}"
   assert env["PORT"] == "${port}"
@@ -146,7 +147,7 @@ env = { USER = "${admin_user}", LEVEL = "${log_level}" }
 
   # Advanced is a display hint, nothing more: an advanced name substitutes into
   # env exactly like a plain one.
-  assert spec.run_units["main"].environment["LEVEL"] == "${log_level}"
+  assert spec.run_units["main"].env["LEVEL"] == "${log_level}"
 
 
 def test_a_manifest_can_shadow_an_app_option_and_make_it_required(tmp_path):
@@ -173,7 +174,7 @@ env = { ORDER = "${start_group}" }
     "Pick one",
   )
   assert spec.config["start_group"].section == "option"
-  assert spec.run_units["main"].environment["ORDER"] == "${start_group}"
+  assert spec.run_units["main"].env["ORDER"] == "${start_group}"
 
 
 def test_a_shadowed_app_option_keeps_its_description_unless_given_one(tmp_path):
@@ -298,12 +299,11 @@ volumes = { bin = "/opt/bin", app_config = "/config", media = "/media" }
   # them regardless of whether a run unit asked for one.
   assert set(spec.volumes) == {"bin", "app_config", "cache", "media", "hostvol"}
 
-  mounts = spec.run_units["main"].volumes
-  assert set(mounts) == {"bin", "app_config", "media"}
-  assert mounts["app_config"].guest_path == "/config"
-  assert mounts["app_config"].readonly is False
-  assert mounts["bin"].guest_path == "/opt/bin"
-  assert mounts["bin"].readonly is True
+  assert spec.run_units["main"].volumes == {
+    "bin": "/opt/bin",
+    "app_config": "/config",
+    "media": "/media",
+  }
 
 
 def test_port_strings_become_routes(tmp_path):
@@ -389,12 +389,12 @@ env = { POSTGRES_DB = "app" }
   assert spec.routes["main"].run_unit_name == "web"
 
   db = spec.run_units["db"]
-  assert db.command == ("postgres", "-c", "max_connections=50")
+  assert db.cmd == ["postgres", "-c", "max_connections=50"]
   assert db.restart == "no"
   assert db.routes == {}
-  assert db.environment["KLSO_RUN_UNIT"] == "db"
-  assert db.environment["POSTGRES_DB"] == "app"
-  assert db.labels[KELSO_RUN_UNIT_LABEL] == "db"
+  assert spec.unit_env(db)["KLSO_RUN_UNIT"] == "db"
+  assert spec.unit_env(db)["POSTGRES_DB"] == "app"
+  assert spec.unit_labels(db)[KELSO_RUN_UNIT_LABEL] == "db"
 
 
 def test_host_network_mode_carries_to_the_spec(tmp_path):

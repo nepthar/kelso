@@ -45,9 +45,8 @@ from kelso.lib.dev import (
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import generate_missing_config
 from kelso.lib.lifecycle.run import DEFAULT_WAIT
-from kelso.lib.manifest import PROXIED_MODES
 from kelso.lib.receipt import LABEL_WIDTH
-from kelso.lib.spec import AppSpec
+from kelso.lib.spec import PROXIED_MODES, AppSpec
 from kelso.lib.store import AppStore
 from kelso.lib.util import same_path
 

@@ -5,13 +5,11 @@ from typing import Any
 
 from kelso.lib import kproxy
 from kelso.lib.apps import AppID
-from kelso.lib.connections import HttpConnection, WebConnection, network_connections
 from kelso.lib.docker import DockerError, docker_output
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.run import compose_env
-from kelso.lib.manifest import PROXIED_MODES
 from kelso.lib.run_layout import load_run_data, network_mode
-from kelso.lib.spec import AppSpec
+from kelso.lib.spec import PROXIED_MODES, AppSpec, HttpEntry, WebEntry
 
 logger = logging.getLogger("kelso.net")
 
@@ -75,8 +73,8 @@ def domain_rows(
   waiting = {p["domain"]: sorted(p.get("hosts") or ()) for p in pending}
   listed = {
     host.lower().rstrip(".")
-    for entry in network_connections(spec.connections).values()
-    if isinstance(entry, WebConnection)
+    for entry in spec.network_connections.values()
+    if isinstance(entry, WebEntry)
     for host in entry.hosts
   }
   counted = {
@@ -117,10 +115,10 @@ def domain_rows(
 
 
 def listed_as(spec: AppSpec, domain: str) -> str | None:
-  for name, entry in network_connections(spec.connections).items():
-    if isinstance(entry, HttpConnection) and domain == name:
+  for name, entry in spec.network_connections.items():
+    if isinstance(entry, HttpEntry) and domain == name:
       return name
-    if isinstance(entry, WebConnection) and any(
+    if isinstance(entry, WebEntry) and any(
       covers(host.lower().rstrip("."), domain) or covers(domain, host.lower())
       for host in entry.hosts
     ):

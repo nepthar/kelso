@@ -11,25 +11,21 @@ import yaml
 from kelso.lib import kproxy
 from kelso.lib.apps import AppID
 from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG, Config
-from kelso.lib.connections import (
-  CONN_KEY_PREFIX,
-  HttpConnection,
-  MountConnection,
-  WebConnection,
-  guest_path,
-  network_connections,
-)
+from kelso.lib.connections import CONN_KEY_PREFIX, guest_path
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.manifest import PROXIED_MODES
 from kelso.lib.route_address import RouteAddress, RouteAddressError
 from kelso.lib.spec import (
   KELSO_SUBDOMAIN_LABEL,
   PRIMARY_ROUTE_NAME,
-  AppCommand,
-  AppConfig,
-  AppRoute,
-  AppRunUnit,
+  PROXIED_MODES,
   AppSpec,
+  CommandEntry,
+  ConfigEntry,
+  HttpEntry,
+  MountEntry,
+  RouteEntry,
+  RunEntry,
+  WebEntry,
 )
 from kelso.lib.store import AppStore
 from kelso.lib.util import (
@@ -59,12 +55,12 @@ def _mount(source: str, guest_path: str, *, readonly: bool) -> dict[str, Any]:
   return mount
 
 
-def unit_commands(spec: AppSpec, unit_name: str) -> list[AppCommand]:
+def unit_commands(spec: AppSpec, unit_name: str) -> list[CommandEntry]:
   return [c for _, c in sorted(spec.commands.items()) if c.run_unit == unit_name]
 
 
 def command_argv(
-  unit: AppRunUnit, command: AppCommand, args: Sequence[str]
+  unit: RunEntry, command: CommandEntry, args: Sequence[str]
 ) -> list[str]:
   return [*unit.shell, f'{command.cmd} "$@"', command.name, *args]
 
@@ -135,7 +131,7 @@ class VolumeLink:
 
 @dataclass(frozen=True)
 class ConfigValue:
-  config: AppConfig
+  config: ConfigEntry
   value: str | None
 
   def env_name(self) -> str:
@@ -269,15 +265,15 @@ def _load_connections(
 ) -> dict[str, ResolvedConnection]:
   resolved = {}
   for name, conn in spec.connections.items():
-    if not isinstance(conn, MountConnection):
+    if not isinstance(conn, MountEntry):
       properties = {}
-      if isinstance(conn, HttpConnection):
+      if isinstance(conn, HttpEntry):
         # Without kproxy nothing answers the name, so the app gets the address.
         reached = name if mode in PROXIED_MODES else addresses.get(name, "")
         properties = conn.properties(reached)
       resolved[name] = ResolvedConnection(None, "", properties)
       continue
-    kind = conn.kind
+    kind = conn.mount_kind
     host_path = kind.host_path(config)
     if not host_path.exists():
       issues.append(
@@ -426,7 +422,7 @@ def _load_volume_links(
 def _compare_route(
   app: AppID,
   issues: list[ConfigIssue],
-  spec_route: AppRoute,
+  spec_route: RouteEntry,
   conf_route: AssignedRoute,
 ) -> None:
   reload_fix = f"Reload it with `kelso load {app}`"
@@ -434,14 +430,14 @@ def _compare_route(
   def mismatch(field: str, from_spec: Any, from_config: Any):
     issues.append(
       ConfigIssue(
-        f"route {spec_route.route_name}: {field} mismatch: manifest={from_spec} config={from_config}",
+        f"route {spec_route.name}: {field} mismatch: manifest={from_spec} config={from_config}",
         reload_fix,
         self_healing=True,
       )
     )
 
-  if spec_route.route_name != conf_route.name:
-    mismatch("name", spec_route.route_name, conf_route.name)
+  if spec_route.name != conf_route.name:
+    mismatch("name", spec_route.name, conf_route.name)
   if spec_route.run_unit_name != conf_route.run_unit_name:
     mismatch("run unit", spec_route.run_unit_name, conf_route.run_unit_name)
 
@@ -449,7 +445,7 @@ def _compare_route(
     if conf_route.host_port == -1:
       issues.append(
         ConfigIssue(
-          f"route {spec_route.route_name}: host port not allocated",
+          f"route {spec_route.name}: host port not allocated",
           reload_fix,
           self_healing=True,
         )
@@ -606,12 +602,10 @@ def _app_domain(
 
 
 def _env_substitutions(
-  spec: AppSpec, run_unit: AppRunUnit, data: AppRunData
+  spec: AppSpec, run_unit: RunEntry, data: AppRunData
 ) -> dict[str, str]:
-  volumes = ",".join(
-    _env_kvpair(name, bound.guest_path) for name, bound in run_unit.volumes.items()
-  )
-  cmd = " ".join(run_unit.command) if run_unit.command else ""
+  volumes = ",".join(_env_kvpair(name, path) for name, path in run_unit.volumes.items())
+  cmd = " ".join(run_unit.cmd) if run_unit.cmd else ""
   routes = ",".join(
     _env_kvpair(name, str(data.routes[name].container_port)) for name in run_unit.routes
   )
@@ -620,7 +614,7 @@ def _env_substitutions(
   )
   connections = {
     f"{CONN_KEY_PREFIX}{name}.{prop}": value
-    for name in run_unit.connections
+    for name in spec.unit_connections(run_unit)
     if name in data.connections
     for prop, value in data.connections[name].properties.items()
   }
@@ -647,7 +641,7 @@ SECURITY_OPT = ["no-new-privileges:true"]
 
 
 def shown_environment(
-  spec: AppSpec, run_unit: AppRunUnit, data: AppRunData
+  spec: AppSpec, run_unit: RunEntry, data: AppRunData
 ) -> dict[str, str]:
   substitutions = _env_substitutions(spec, run_unit, data)
   for name, config in spec.config.items():
@@ -657,7 +651,7 @@ def shown_environment(
     )
   return {
     str(k): EnvTemplate(str(v)).safe_substitute(substitutions)
-    for k, v in run_unit.environment.items()
+    for k, v in spec.unit_env(run_unit).items()
   }
 
 
@@ -684,21 +678,22 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
       str(k): EnvTemplate(str(v)).safe_substitute(
         _env_substitutions(spec, run_unit, data)
       )
-      for k, v in run_unit.environment.items()
+      for k, v in spec.unit_env(run_unit).items()
     }
-    labels = {str(k): str(v) for k, v in run_unit.labels.items()}
+    labels = {str(k): str(v) for k, v in spec.unit_labels(run_unit).items()}
     if data.app_domain:
       labels[KELSO_SUBDOMAIN_LABEL] = data.app_domain
 
     service: dict[str, Any] = {
       "image": run_unit.image,
-      "hostname": run_unit.hostname,
+      "hostname": run_unit.name,
     }
 
-    if run_unit.healthcheck is not None:
+    healthcheck = run_unit.healthcheck_argv
+    if healthcheck is not None:
       service["healthcheck"] = {
         # `$$` is compose's literal dollar; a lone one is a compose variable.
-        "test": ["CMD", *(arg.replace("$", "$$") for arg in run_unit.healthcheck)],
+        "test": ["CMD", *(arg.replace("$", "$$") for arg in healthcheck)],
         **HEALTHCHECK_TIMING,
       }
 
@@ -714,10 +709,12 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
     service["security_opt"] = list(SECURITY_OPT)
 
     mounts = [
-      _mount(bound.volume.run_rel_path, bound.guest_path, readonly=bound.readonly)
-      for bound in run_unit.volumes.values()
+      _mount(
+        spec.volumes[name].run_rel_path, path, readonly=spec.volumes[name].readonly
+      )
+      for name, path in run_unit.volumes.items()
     ]
-    for name in run_unit.connections:
+    for name in spec.unit_connections(run_unit):
       conn = data.connections.get(name)
       if conn is not None and conn.host_path is not None:
         mounts.append(_mount(str(conn.host_path), conn.guest_path, readonly=False))
@@ -725,9 +722,9 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
     if mounts:
       service["volumes"] = mounts
 
-    if run_unit.command:
+    if run_unit.cmd:
       # `$` is the container's, as in a healthcheck; compose would interpolate it.
-      service["command"] = [arg.replace("$", "$$") for arg in run_unit.command]
+      service["command"] = [arg.replace("$", "$$") for arg in run_unit.cmd]
 
     if restricted:
       # Routes and ports are published on kproxy, which relays them in.
@@ -764,7 +761,7 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
 
     # Manifest [run.<unit>.compose] passthrough; the manifest validator
     # guarantees it never shadows a kelso-managed key.
-    service.update(run_unit.compose_extra)
+    service.update(run_unit.compose)
     if restricted:
       service["depends_on"] = _depends_on_kproxy(service.get("depends_on"))
 
@@ -960,8 +957,8 @@ def _http_addresses(
 ) -> dict[str, str]:
   config = {name: cv.value for name, cv in config_values.items() if cv.value}
   addresses: dict[str, str] = {}
-  for name, entry in network_connections(spec.connections).items():
-    if not isinstance(entry, HttpConnection):
+  for name, entry in spec.network_connections.items():
+    if not isinstance(entry, HttpEntry):
       continue
     needs = EnvTemplate(entry.address).get_identifiers()
     # A connection whose config isn't set yet is left out: that config is already
@@ -1008,8 +1005,8 @@ def _restricted(
     return None
   hosts = [
     host
-    for entry in network_connections(spec.connections).values()
-    if isinstance(entry, WebConnection)
+    for entry in spec.network_connections.values()
+    if isinstance(entry, WebEntry)
     for host in entry.hosts
   ]
   decided = store.list_hosts()

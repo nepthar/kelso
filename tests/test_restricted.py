@@ -7,8 +7,8 @@ from kelso.lib import kproxy
 from kelso.lib.access import access_card
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.manifest import ConfigError
 from kelso.lib.run_layout import Restricted, load_run_data, make_compose_dict
+from kelso.lib.spec import ConfigError
 from tests.conftest import spec_of
 from tests.test_compose import run_data
 

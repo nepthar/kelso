@@ -6,7 +6,6 @@ import pytest
 
 from kelso.lib.apps import AppID
 from kelso.lib.config import PLACEHOLDER_DOMAIN
-from kelso.lib.manifest import ConfigError, parse_manifest
 from kelso.lib.run_layout import (
   LOCALTIME_PATH,
   AppRunData,
@@ -19,7 +18,7 @@ from kelso.lib.run_layout import (
   command_argv,
   make_compose_dict,
 )
-from kelso.lib.spec import KELSO_SUBDOMAIN_LABEL, AppConfig, AppSpec
+from kelso.lib.spec import KELSO_SUBDOMAIN_LABEL, AppSpec, ConfigError
 from tests.conftest import spec_of
 
 
@@ -468,7 +467,7 @@ compose = { image = "other", healthcheck = { disable = true } }
 """
 
   with pytest.raises(ConfigError, match="kelso manages these service keys"):
-    parse_manifest(manifest, AppID("demo"), Path("manifest.toml"))
+    AppSpec.from_bytes(manifest, AppID("demo"), Path("manifest.toml"))
 
 
 def test_the_app_domain_reaches_labels_not_env(tmp_path):
@@ -548,9 +547,7 @@ main = { port = "9000" }
 """,
   )
 
-  assert spec.run_units["main"].environment["GREETING"] == (
-    "${timezone} at ${routes.main}"
-  )
+  assert spec.run_units["main"].env["GREETING"] == ("${timezone} at ${routes.main}")
 
   env = make_compose_dict(spec, run_data(spec))["services"]["main"]["environment"]
 
@@ -672,14 +669,20 @@ def test_start_blockers_leave_out_what_loading_repairs_itself():
 
 
 def test_config_env_names_every_value_including_the_unset_ones():
+  config = AppSpec.from_bytes(
+    b'[app]\nversion = "1"\nnetwork_mode = "open"\n[run.main]\nimage = "alpine"\n'
+    b"[config]\nadmin_user = {}\napi_key = { secret = true }\n",
+    AppID("demo"),
+    Path("manifest.toml"),
+  ).config
   data = AppRunData(
     app="demo",
     run_path=Path("/kelso/run/demo"),
     app_domain=None,
     volume_links={},
     config_values={
-      "admin_user": ConfigValue(AppConfig("admin_user", False, None, None), "alice"),
-      "api_key": ConfigValue(AppConfig("api_key", True, None, None), None),
+      "admin_user": ConfigValue(config["admin_user"], "alice"),
+      "api_key": ConfigValue(config["api_key"], None),
     },
     routes={},
     route_urls={},

@@ -4,10 +4,9 @@ from typing import TYPE_CHECKING
 
 from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG, format_route_providers
 from kelso.lib.configflow import ConfigField, ConfigRequest, ConfigResponse
-from kelso.lib.manifest import NETWORK_MODES
 from kelso.lib.options import APP_OPTIONS
 from kelso.lib.run_layout import resolved_subdomain
-from kelso.lib.spec import PRIMARY_ROUTE_NAME, AppSpec
+from kelso.lib.spec import NETWORK_MODES, PRIMARY_ROUTE_NAME, AppSpec
 from kelso.lib.util import PUBLIC_ROUTE_SCHEME
 
 if TYPE_CHECKING:

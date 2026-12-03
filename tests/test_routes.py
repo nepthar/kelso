@@ -21,7 +21,6 @@ from kelso.lib.config import (
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.loading import assigned_routes, preflight_app_routes
-from kelso.lib.manifest import ConfigError, Manifest, _validate_routes
 from kelso.lib.recovery import master_key_from
 from kelso.lib.routes import (
   PROVIDERS,
@@ -39,12 +38,12 @@ from kelso.lib.run_layout import (
   _route_urls,
   provider_route_urls,
 )
-from kelso.lib.spec import AppSpec
+from kelso.lib.spec import AppSpec, ConfigError, _validate_routes
 from tests.conftest import TEST_SEED
 
 
-def _model(body: str) -> Manifest:
-  return Manifest.model_validate(tomllib.loads(body))
+def _model(body: str) -> AppSpec:
+  return AppSpec.model_validate(tomllib.loads(body))
 
 
 def _spec(body: str, app_id: str = "io.test.example"):
@@ -462,8 +461,8 @@ main = { port = "8080" }
 admin = { port = "8082" }
 """
   )
-  assert spec.run_units["main"].environment["BASE_URL"] == "${routes.main}"
-  assert spec.run_units["main"].environment["ADMIN"] == "${routes.admin}"
+  assert spec.run_units["main"].env["BASE_URL"] == "${routes.main}"
+  assert spec.run_units["main"].env["ADMIN"] == "${routes.admin}"
 
 
 def test_env_may_reference_a_route_on_another_run_unit():
@@ -486,7 +485,7 @@ image = "alpine:latest"
 api = { port = "8080" }
 """
   )
-  assert spec.run_units["main"].environment["PEER"] == "${routes.api}"
+  assert spec.run_units["main"].env["PEER"] == "${routes.api}"
 
 
 def test_env_reference_to_an_undeclared_route_is_rejected():
@@ -540,8 +539,8 @@ image = "alpine:latest"
 env = { DOMAIN = "${klso.domain}", VOLS = "${klso.volumes}" }
 """
   )
-  assert spec.run_units["main"].environment["DOMAIN"] == "${klso.domain}"
-  assert spec.run_units["main"].environment["VOLS"] == "${klso.volumes}"
+  assert spec.run_units["main"].env["DOMAIN"] == "${klso.domain}"
+  assert spec.run_units["main"].env["VOLS"] == "${klso.volumes}"
 
 
 def test_env_reference_to_an_unknown_klso_key_is_rejected():

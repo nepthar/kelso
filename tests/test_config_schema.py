@@ -5,9 +5,8 @@ from pydantic import ValidationError
 
 from kelso.lib.apps import AppID
 from kelso.lib.crypto import FernetCryptoEngine, NoopCryptoEngine
-from kelso.lib.manifest import ConfigEntry, parse_manifest
 from kelso.lib.secrets import generate_secret
-from kelso.lib.spec import KELSO_CONFIG_ENV_PREFIX, AppConfig, AppSpec
+from kelso.lib.spec import KELSO_CONFIG_ENV_PREFIX, AppSpec, ConfigEntry
 from kelso.lib.store import AppStore
 
 FIXTURES = Path(__file__).parent / "fixtures" / "apps"
@@ -75,7 +74,7 @@ def test_app_spec_resolves_config():
   required = spec.config["admin_user"]
   plain = spec.config["subdomain"]
 
-  assert isinstance(secret, AppConfig)
+  assert isinstance(secret, ConfigEntry)
   assert secret.secret is True and secret.default == "auto"
   # secret-with-default has no usable default (generated at load time)
   assert secret.has_default() is False
@@ -92,7 +91,7 @@ def test_app_spec_resolves_config():
 
 def test_config_env_var_is_not_rewritten_on_the_spec():
   spec = _spec_from(MANIFEST)
-  env = spec.run_units["main"].environment
+  env = spec.run_units["main"].env
   assert env["ADMIN_USER"] == "${admin_user}"
   assert spec.config["admin_user"].env_name() == (
     f"{KELSO_CONFIG_ENV_PREFIX}_admin_user"
@@ -102,8 +101,8 @@ def test_config_env_var_is_not_rewritten_on_the_spec():
 def test_fixtures_parse_with_config_section():
   for bundle in ("net.klso.basic-features.klso", "routes-demo.klso"):
     path = FIXTURES / bundle / "manifest.toml"
-    manifest = parse_manifest(path.read_bytes(), AppID(bundle.split(".klso")[0]), path)
-    assert manifest.config  # non-empty [config] section
+    spec = AppSpec.from_file(path, AppID(bundle.split(".klso")[0]))
+    assert spec.basic_config  # non-empty [config] section
 
 
 # ── config.logtab round-trip (secret bool persistence) ────────────────────
@@ -156,6 +155,6 @@ def test_a_manifest_must_say_its_network_mode(tmp_path):
   source = tmp_path / "manifest.toml"
   text = b'[app]\nversion = "1"\n[run.main]\nimage = "alpine"\n'
   with pytest.raises(ValueError) as refused:
-    parse_manifest(text, AppID("demo"), source)
+    AppSpec.from_bytes(text, AppID("demo"), source)
   assert 'app.network_mode: required. One of "open", "restrict"' in str(refused.value)
   assert "got:" not in str(refused.value)

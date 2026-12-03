@@ -1,7 +1,7 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
   from kelso.lib.config import Config
@@ -39,46 +39,6 @@ MOUNT_KINDS = {
     ),
   )
 }
-
-
-@dataclass(frozen=True)
-class MountConnection:
-  kind: MountKind
-
-  @property
-  def property_names(self) -> tuple[str, ...]:
-    return self.kind.property_names
-
-
-@dataclass(frozen=True)
-class WebConnection:
-  hosts: tuple[str, ...]
-  property_names: ClassVar[tuple[str, ...]] = ()
-
-
-@dataclass(frozen=True)
-class HttpConnection:
-  # host:port, which may hold `${config}` references.
-  address: str
-  property_names: ClassVar[tuple[str, ...]] = ("host", "url")
-
-  @staticmethod
-  def properties(host: str) -> dict[str, str]:
-    return {"host": host, "url": f"http://{host}"}
-
-
-NetworkConnection = WebConnection | HttpConnection
-Connection = MountConnection | NetworkConnection
-
-
-def network_connections(
-  connections: Mapping[str, Connection],
-) -> dict[str, NetworkConnection]:
-  return {
-    name: conn
-    for name, conn in connections.items()
-    if not isinstance(conn, MountConnection)
-  }
 
 
 def guest_path(name: str) -> str:

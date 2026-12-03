@@ -15,7 +15,6 @@ from kelso.lib.bundle import app_id_from_path, is_pathlike, load_bundle
 from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG, parse_route_providers
 from kelso.lib.docker import DOCKER, running_apps
 from kelso.lib.kelso import KelsoCtx, LoadedAppPaths
-from kelso.lib.manifest import NETWORK_MODES, PROXIED_MODES
 from kelso.lib.options import validate_option
 from kelso.lib.routes import (
   RouteProviderError,
@@ -34,7 +33,7 @@ from kelso.lib.run_layout import (
   write_compose,
 )
 from kelso.lib.secrets import SecretGenerationError, generate_secret
-from kelso.lib.spec import AppSpec
+from kelso.lib.spec import NETWORK_MODES, PROXIED_MODES, AppSpec
 from kelso.lib.store import AppStore
 from kelso.lib.util import now_ts, same_path
 
@@ -454,7 +453,7 @@ def _make_nested_mountpoints(spec: AppSpec, run_data: AppRunData) -> None:
   # Docker creates a missing mount target as root, and the app can't write there.
   for unit in spec.run_units.values():
     mounts = sorted(
-      ((PurePosixPath(b.guest_path), name) for name, b in unit.volumes.items()),
+      ((PurePosixPath(path), name) for name, path in unit.volumes.items()),
       key=lambda m: len(m[0].parts),
     )
     for i, (inner, _) in enumerate(mounts):

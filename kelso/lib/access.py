@@ -10,15 +10,15 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from kelso.lib.connections import (
-  HttpConnection,
-  MountConnection,
-  WebConnection,
-  network_connections,
-)
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.manifest import PROXIED_MODES
-from kelso.lib.spec import AppPort, AppSpec
+from kelso.lib.spec import (
+  PROXIED_MODES,
+  AppSpec,
+  HttpEntry,
+  MountEntry,
+  PortEntry,
+  WebEntry,
+)
 from kelso.lib.store import AppStore
 from kelso.lib.util import EnvTemplate
 
@@ -98,11 +98,11 @@ def _host_access(spec: AppSpec, store: AppStore | None) -> list[AccessItem]:
     AccessItem(
       "Host access",
       "danger",
-      f"{name} → {conn.kind.desc}",
+      f"{name} → {conn.mount_kind.desc}",
       source=("connections", name),
     )
     for name, conn in spec.connections.items()
-    if isinstance(conn, MountConnection)
+    if isinstance(conn, MountEntry)
   ]
   items += [
     AccessItem(
@@ -132,7 +132,7 @@ def _host_access(spec: AppSpec, store: AppStore | None) -> list[AccessItem]:
 
 
 def _outbound(spec: AppSpec, mode: str, store: AppStore | None) -> list[AccessItem]:
-  network = network_connections(spec.connections)
+  network = spec.network_connections
   defaults = {n: c.default for n, c in spec.config.items() if c.has_default()}
   values = dict(defaults)
   if store is not None:
@@ -146,11 +146,11 @@ def _outbound(spec: AppSpec, mode: str, store: AppStore | None) -> list[AccessIt
   details: list[str] = []
   chosen: list[AccessItem] = []
   for name, entry in network.items():
-    if isinstance(entry, WebConnection):
+    if isinstance(entry, WebEntry):
       # Outside kproxy nothing enforces or logs these hosts.
       if mode in PROXIED_MODES:
         details.append(f"{name}: {', '.join(entry.hosts)}")
-    elif isinstance(entry, HttpConnection):
+    elif isinstance(entry, HttpEntry):
       address = EnvTemplate(entry.address)
       target = address.safe_substitute(values)
       needs = address.get_identifiers()
@@ -216,6 +216,6 @@ def _inbound(
   return items or [AccessItem("Inbound", "info", "none")]
 
 
-def _same_port(port: AppPort, saved: Mapping[str, Any]) -> bool:
+def _same_port(port: PortEntry, saved: Mapping[str, Any]) -> bool:
   declared = (port.run_unit_name, port.container_port, port.proto)
   return declared == (saved["run_unit_name"], saved["container_port"], saved["proto"])

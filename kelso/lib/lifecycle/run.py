@@ -65,7 +65,7 @@ from kelso.lib.run_layout import (
   unit_commands,
   write_compose,
 )
-from kelso.lib.spec import AppCommand, AppSpec
+from kelso.lib.spec import AppSpec, CommandEntry
 from kelso.lib.store import ROUTES_UNPUBLISHED
 from kelso.lib.util import now_ts
 
@@ -621,7 +621,7 @@ class ShellCommand:
   docker_args: list[str]
   cwd: Path
   env: dict[str, str]
-  commands: tuple[AppCommand, ...]
+  commands: tuple[CommandEntry, ...]
 
 
 def shell_command(
@@ -641,7 +641,7 @@ def shell_command(
       )
     raise ValueError(f"{app_id} is not running; run `kelso start {app_id}` first")
   spec = ctx.require_loaded_spec(app_id)
-  unit_shell = spec.run_units[unit].shell
+  unit_shell = tuple(spec.run_units[unit].shell)
   prompt = f"{app_id.stem}:{unit}"
   script = "command -v bash >/dev/null 2>&1 && exec bash || exec sh"
   if announce_pid:
@@ -740,14 +740,14 @@ def cron_runs(ctx: KelsoCtx) -> list[CronRun]:
     except ValueError as e:
       logger.error("cron jobs for %s skipped: %s", observation.app_id, e)
       continue
-    if spec is None or not spec.manifest.cron:
+    if spec is None or not spec.cron:
       continue
     app = observation.app_id
     up = {c.run_unit for c in observation.containers if c.state.lower() == "running"}
     store = ctx.app_store(app)
     loaded_at = store.get_meta("loaded_at")
     disabled = store.disabled_cron()
-    for name, entry in spec.manifest.cron.items():
+    for name, entry in spec.cron.items():
       since = last_ran.get(f"{app}/cron/{name}") or loaded_at
       runs.append(
         CronRun(
@@ -796,7 +796,7 @@ def cron_lock_path(ctx: KelsoCtx) -> Path:
 
 def set_cron_enabled(ctx: KelsoCtx, app: AppID, name: str, enabled: bool) -> None:
   """A disabled job is skipped until enabled; then it is due as if never off."""
-  jobs = ctx.require_loaded_spec(app).manifest.cron
+  jobs = ctx.require_loaded_spec(app).cron
   if name not in jobs:
     have = ", ".join(jobs) or "none"
     raise ValueError(f"{app} has no cron job {name!r}; its cron jobs: {have}")

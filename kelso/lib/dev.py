@@ -55,7 +55,6 @@ from kelso.lib.lifecycle.run import (
   ensure_ready,
   recovery_lines,
 )
-from kelso.lib.manifest import PROXIED_MODES
 from kelso.lib.run_layout import (
   AppRunData,
   AssignedPort,
@@ -67,7 +66,7 @@ from kelso.lib.run_layout import (
   store_subdomain,
   volume_links,
 )
-from kelso.lib.spec import KELSO_APP_ID_LABEL, AppSpec
+from kelso.lib.spec import KELSO_APP_ID_LABEL, PROXIED_MODES, AppSpec
 from kelso.lib.store import AppStore
 
 logger = getLogger("kelso.dev")
