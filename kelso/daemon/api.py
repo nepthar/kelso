@@ -11,8 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from kelso import VERSION
 from kelso.daemon import shell
-from kelso.jobs import JobRunner
-from kelso.jobs.runner import set_builtin_enabled
+from kelso.jobs import JobRunner, set_builtin_enabled
 from kelso.lib import views
 from kelso.lib.apps import AppID
 from kelso.lib.config import load_config_file

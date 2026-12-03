@@ -1,7 +1,6 @@
 import io
 import logging
 import re
-import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -11,6 +10,7 @@ from kelso.lib import activity
 from kelso.lib.apps import AppID
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
+from tests.conftest import record_run
 
 
 @pytest.fixture
@@ -22,7 +22,7 @@ def ctx(kelso_env):
 
 def _record(ctx, verb="start", app="demo.app", status=activity.OK, output="hello"):
   started = datetime(2026, 8, 25, 3, 30, 0, tzinfo=UTC)
-  return activity.record_run(
+  return record_run(
     ctx,
     verb,
     {"app": app or ""},
@@ -100,7 +100,7 @@ def test_pruning_keeps_the_newest_files_but_the_index_remembers(ctx, monkeypatch
   monkeypatch.setattr(activity, "KEEP_RUNS", 3)
   started = datetime(2026, 8, 25, 3, 0, 0, tzinfo=UTC)
   for i in range(5):
-    activity.record_run(
+    record_run(
       ctx,
       "start",
       {"app": "demo.app"},
@@ -171,7 +171,7 @@ def test_begin_run_is_readable_before_finish(ctx):
 def test_activity_records_a_free_form_block(ctx):
   with activity.Activity(ctx, "refresh", started_by="test", app="demo.app") as act:
     logging.getLogger("kelso.lifecycle").info("stopped")
-    act.write("copied 3 volumes\n")
+    logging.getLogger("kelso.lifecycle").info("copied 3 volumes")
     logging.getLogger("kelso.lifecycle").info("started")
 
   assert act.error is None
@@ -216,27 +216,6 @@ def test_activity_echo_copies_the_log_to_a_stream(ctx):
   assert act.log.endswith(".refresh.log")
 
 
-def test_activity_subprocess_streams_into_the_log(ctx):
-  with activity.Activity(ctx, "probe", started_by="test") as act:
-    act.subprocess(["echo", "from the child"])
-    data = act.subprocess(["echo", '{"a": 1}'], parse_json=True)
-  assert data == {"a": 1}
-
-  body = (ctx.config.activity_root / act.log).read_text()
-  assert "from the child" in body
-  # Parsed JSON is a return value, not output.
-  assert '{"a": 1}' not in body
-
-
-def test_activity_outside_its_block_is_refused(ctx):
-  act = activity.Activity(ctx, "probe", started_by="test")
-  with pytest.raises(RuntimeError, match="not running"):
-    act.write("nope")
-  with pytest.raises(RuntimeError, match="not running"):
-    act.subprocess(["true"])
-  assert activity.list_runs(ctx) == []
-
-
 def test_activities_do_not_nest(ctx):
   with activity.Activity(ctx, "outer", started_by="test"):
     with pytest.raises(RuntimeError, match="inside outer's"):
@@ -259,21 +238,6 @@ def test_a_command_exiting_zero_is_a_success(ctx):
   assert ok["status"] == "ok"
   assert failed["status"] == "error"
   assert "exited with status 3" in activity.read_run_log(ctx, failed["log"])
-
-
-def test_a_subprocess_streams_each_line_as_it_comes(ctx):
-  seen = []
-
-  class Clock(io.StringIO):
-    def write(self, text):
-      seen.append((time.monotonic(), text))
-      return len(text)
-
-  start = time.monotonic()
-  with activity.Activity(ctx, "slow", echo=Clock(), started_by="test") as act:
-    act.subprocess(["sh", "-c", "echo first; sleep 0.5; echo second"])
-  first = next(when for when, text in seen if "first" in text)
-  assert first - start < 0.4
 
 
 def test_docker_can_be_left_uncaptured(ctx):

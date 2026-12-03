@@ -5,7 +5,6 @@ import json
 import logging
 import os
 import re
-import subprocess
 import time
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
@@ -150,37 +149,6 @@ def finish_run(
   _prune(path.parent)
 
 
-def record_run(
-  ctx: KelsoCtx,
-  verb: str,
-  args: dict[str, str],
-  *,
-  app_id: AppID | None,
-  status: str,
-  started: datetime,
-  finished: datetime,
-  output: str,
-  started_by: str,
-) -> str:
-  relpath = begin_run(ctx, verb, args, app_id=app_id, started=started)
-  if output:
-    text = output if output.endswith("\n") else output + "\n"
-    with open(ctx.config.activity_root / relpath, "a", encoding="utf-8") as f:
-      f.write(text)
-  finish_run(
-    ctx,
-    relpath,
-    verb,
-    app_id=app_id,
-    status=status,
-    started=started,
-    finished=finished,
-    args=args,
-    started_by=started_by,
-  )
-  return relpath
-
-
 @contextmanager
 def _capture_kelso_logging(stream: io.TextIOBase) -> Iterator[None]:
   handler = logging.StreamHandler(stream)
@@ -320,55 +288,6 @@ class Activity:
       except Exception:  # noqa: BLE001 - a log failure must not hide the block's own error
         logger.exception("could not record activity for `%s`", self.verb)
     return detached
-
-  def write(self, text: str) -> None:
-    if self._sink is None:
-      raise RuntimeError(f"{self.verb} activity is not running")
-    self._sink.write(text)
-
-  def subprocess(
-    self,
-    cmd: list[str],
-    *,
-    parse_json: bool = False,
-    env: dict[str, str] | None = None,
-    cwd: str | os.PathLike[str] | None = None,
-  ) -> Any:
-    if self._sink is None:
-      raise RuntimeError(f"{self.verb} activity is not running")
-    run_env = {**os.environ, **env} if env else None
-    if parse_json:
-      result = subprocess.run(cmd, capture_output=True, text=True, env=run_env, cwd=cwd)
-      if result.returncode != 0:
-        detail = (result.stderr or result.stdout).strip()
-        raise RuntimeError(
-          f"Command {cmd[0]!r} exited with status {result.returncode}"
-          + (f": {detail}" if detail else "")
-        )
-      try:
-        return json.loads(result.stdout)
-      except ValueError as e:
-        raise RuntimeError(f"Command {cmd[0]!r} did not return JSON: {e}") from e
-
-    proc = subprocess.Popen(
-      cmd,
-      cwd=cwd,
-      stdout=subprocess.PIPE,
-      stderr=subprocess.STDOUT,
-      text=True,
-      env=run_env,
-    )
-    stdout = proc.stdout
-    assert stdout is not None
-    try:
-      for line in iter(stdout.readline, ""):
-        self._sink.write(line)
-    finally:
-      stdout.close()
-      code = proc.wait()
-    if code != 0:
-      raise RuntimeError(f"Command {cmd[0]!r} exited with status {code}")
-    return None
 
 
 def _as_app_id(app: AppID | str | None) -> AppID | None:

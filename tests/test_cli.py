@@ -29,6 +29,7 @@ from kelso.lib.repo import Repo, parse_github_url
 from kelso.lib.routes import RouteProviderUnreachable
 from kelso.lib.store import ROUTES_UNPUBLISHED
 from kelso.lib.util import refuse_root
+from tests.conftest import record_run
 
 BASIC = "net.klso.basic-features"
 
@@ -2224,7 +2225,7 @@ def _seed_activity(kelso_env, **kwargs):
   ctx = KelsoCtx(load_config_file(kelso_env.config))
   started = kwargs.get("started", datetime(2026, 8, 25, 3, 30, tzinfo=UTC))
   app = kwargs.get("app", "ports-demo")
-  return activity.record_run(
+  return record_run(
     ctx,
     kwargs.get("verb", "start"),
     {"app": app or ""},

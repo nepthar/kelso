@@ -2,8 +2,7 @@ from collections import namedtuple
 from pathlib import Path
 from types import SimpleNamespace
 
-from kelso.jobs.metrics import HostMetricsJob, VolumeMetricsJob
-from kelso.jobs.runner import EVERY
+from kelso.jobs import EVERY, JOBS
 from kelso.lib import activity
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
@@ -44,7 +43,7 @@ def test_volume_metrics_records_each_directory(kelso_env):
   (backups / "blob").write_bytes(b"s" * 50)
 
   ctx = _ctx(kelso_env)
-  job = VolumeMetricsJob.call({}, ctx, started_by=activity.BY_KELSOD)
+  job = JOBS["volume-metrics"].call({}, ctx, started_by=activity.BY_KELSOD)
   assert job.state == "done"
 
   gauges = {k: int(e.value) for k, e in ctx.read_gauges("").items()}
@@ -90,7 +89,7 @@ def test_host_metrics_records_disk_and_app_stats(kelso_env, monkeypatch):
   monkeypatch.setattr("kelso.lib.metric.drive_used_ratio", lambda _p: 0.25)
 
   ctx = _ctx(kelso_env)
-  HostMetricsJob.call({}, ctx, started_by=activity.BY_KELSOD)
+  JOBS["host-metrics"].call({}, ctx, started_by=activity.BY_KELSOD)
 
   gauges = {k: float(e.value) for k, e in ctx.read_gauges("").items()}
   assert gauges["gauge/host_cpu_used_ratio"] == 0.4

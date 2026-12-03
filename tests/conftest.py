@@ -369,3 +369,27 @@ def backup_clock(monkeypatch: pytest.MonkeyPatch) -> TickingClock:
   monkeypatch.setattr(kelso.lib.backup, "now", clock)
   monkeypatch.setattr(fakerestic, "now", clock)
   return clock
+
+
+def record_run(
+  ctx, verb, args, *, app_id, status, started, finished, output, started_by
+) -> str:
+  """File a finished run as the activity log would hold it."""
+  from kelso.lib import activity
+
+  relpath = activity.begin_run(ctx, verb, args, app_id=app_id, started=started)
+  if output:
+    with open(ctx.config.activity_root / relpath, "a", encoding="utf-8") as f:
+      f.write(output if output.endswith("\n") else output + "\n")
+  activity.finish_run(
+    ctx,
+    relpath,
+    verb,
+    app_id=app_id,
+    status=status,
+    started=started,
+    finished=finished,
+    args=args,
+    started_by=started_by,
+  )
+  return relpath

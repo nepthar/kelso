@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 from tabulate import tabulate
 
-from kelso.jobs.runner import BUILTINS, builtin_schedules, set_builtin_enabled
+from kelso.jobs import BUILTINS, builtin_schedules, set_builtin_enabled
 from kelso.lib.activity import BY_CLI
 from kelso.lib.cronexpr import describe
 from kelso.lib.kelso import KelsoCtx, lock_holder_hint
