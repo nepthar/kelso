@@ -29,10 +29,8 @@ from kelso.lib.configflow.route_provider import (
   route_provider_config_request,
 )
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.cron import set_cron_enabled
-from kelso.lib.lifecycle.routes import remove_published_route
-from kelso.lib.lifecycle.shell import shell_command
-from kelso.lib.lifecycle.volumes import remove_orphaned_volume
+from kelso.lib.lifecycle.loading import remove_orphaned_volume, remove_published_route
+from kelso.lib.lifecycle.run import set_cron_enabled, shell_command
 from kelso.lib.net import decide_many, net_view
 from kelso.lib.util import Identifier, validate_identifier
 

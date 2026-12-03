@@ -13,12 +13,12 @@ from kelso import VERSION
 from kelso.daemon.api import create_app
 from kelso.daemon.mdns import Announcer
 from kelso.jobs import JobRunner
+from kelso.lib import lifecycle
 from kelso.lib.activity import BY_KELSOD
 from kelso.lib.config import Config, load_config
 from kelso.lib.docker import running_apps
 from kelso.lib.doctor import tool_problems
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import updown
 from kelso.lib.util import refuse_root
 
 logger = logging.getLogger("kelsod")
@@ -116,7 +116,7 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
 
   # Group 0 lives and dies with kelsod. Containers restart on failure but not
   # at boot, so bringing back whatever else was running is kelsod's job too.
-  updown.logger.setLevel(logging.INFO)
+  lifecycle.group_logger.setLevel(logging.INFO)
   ctx = ctx_factory()
   jobs = JobRunner(ctx_factory, startup_jobs=kelsod.startup_jobs == "on_startup")
   jobs.start()
@@ -124,7 +124,7 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
   def start_apps() -> None:
     logger.warning("kelsod starting apps in %ds", BOOT_DELAY)
     time.sleep(BOOT_DELAY)
-    updown.start_kelsod_group(ctx)
+    lifecycle.start_kelsod_group(ctx)
     if kelsod.startup_run_level:
       args = {"group": str(kelsod.startup_run_level), "resume": "yes"}
       jobs.submit("up", args, ctx, started_by=BY_KELSOD)
@@ -162,7 +162,7 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
   finally:
     socket_path.unlink(missing_ok=True)
     announcer.close(ctx_factory())
-    updown.stop_kelsod_group(ctx_factory())
+    lifecycle.stop_kelsod_group(ctx_factory())
 
 
 def build_parser() -> argparse.ArgumentParser:

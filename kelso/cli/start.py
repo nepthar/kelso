@@ -5,7 +5,7 @@ from kelso.cli.load import review
 from kelso.lib.bundle import load_bundle
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import load_target, start
-from kelso.lib.lifecycle.updown import DEFAULT_WAIT, ensure_ready
+from kelso.lib.lifecycle.run import DEFAULT_WAIT, ensure_ready
 from kelso.lib.receipt import location_receipt
 
 logger = logging.getLogger("kelso.cli")

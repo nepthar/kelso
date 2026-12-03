@@ -3,8 +3,7 @@ import argparse
 from kelso.cli.load import review
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import update
-from kelso.lib.lifecycle.update import update_spec
-from kelso.lib.lifecycle.updown import DEFAULT_WAIT
+from kelso.lib.lifecycle.run import DEFAULT_WAIT, update_spec
 
 
 def register(subparsers) -> None:

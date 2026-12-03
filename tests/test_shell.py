@@ -14,7 +14,7 @@ from kelso.daemon.api import create_app
 from kelso.jobs import JobRunner
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.shell import host_shell
+from kelso.lib.lifecycle.run import host_shell
 
 APP = "net.klso.basic-features"
 # Absolute: TestClient opens a relative websocket URL on `testserver`, which is

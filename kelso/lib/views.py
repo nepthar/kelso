@@ -20,10 +20,9 @@ from kelso.lib.cronexpr import describe as describe_schedule
 from kelso.lib.describe import AppDescription, describe
 from kelso.lib.docker import KelsoRunUnitStatus
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.cleanup import TEMP_AND_LOGS, UNUSED, cleanup_plans
-from kelso.lib.lifecycle.cron import cron_runs
-from kelso.lib.lifecycle.run import logs_text
-from kelso.lib.lifecycle.volumes import volumes_on_disk
+from kelso.lib.lifecycle.loading import volumes_on_disk
+from kelso.lib.lifecycle.remove import TEMP_AND_LOGS, UNUSED, cleanup_plans
+from kelso.lib.lifecycle.run import cron_runs, logs_text
 from kelso.lib.metric import KELSO_DIRS, filesystem_of, kelso_disks
 from kelso.lib.observations import AppObservation, observe
 from kelso.lib.repo import LOCAL_REPO, bound_apps

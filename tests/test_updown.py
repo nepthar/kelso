@@ -7,12 +7,12 @@ from kelso.lib.apps import read_last_app_action
 from kelso.lib.config import load_config_file
 from kelso.lib.docker import KelsoRunUnitStatus
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import updown
+from kelso.lib.lifecycle import run
 
 
 @pytest.fixture(autouse=True)
 def no_settle(monkeypatch):
-  monkeypatch.setattr(updown, "SETTLE", 0)
+  monkeypatch.setattr(run, "SETTLE", 0)
 
 
 def _compose(kelso_env, verb: str) -> list[str]:
@@ -113,8 +113,8 @@ def test_kelsods_groups_come_up_and_go_down_with_it(kelso_env):
   kelso_env.run("config", "routes-demo", "start_group=0")
   ctx = KelsoCtx(load_config_file(kelso_env.config))
 
-  assert updown.start_kelsod_group(ctx) == []
-  assert updown.stop_kelsod_group(ctx) == []
+  assert run.start_kelsod_group(ctx) == []
+  assert run.stop_kelsod_group(ctx) == []
 
   assert _compose(kelso_env, "up") == ["routes-demo"]
   assert _compose(kelso_env, "down") == ["routes-demo"]
@@ -128,7 +128,7 @@ def test_up_without_waiting_does_not_ask_docker_whether_anything_is_ready(
   ctx = KelsoCtx(load_config_file(kelso_env.config))
   before = len(kelso_env.docker_log.read_text().splitlines())
 
-  assert updown.start_kelsod_group(ctx) == []
+  assert run.start_kelsod_group(ctx) == []
 
   calls = kelso_env.docker_log.read_text().splitlines()[before:]
   assert json.loads(calls[-1])["args"][:2] == ["compose", "up"]
@@ -146,9 +146,7 @@ def test_down_records_its_own_action_so_up_does_not_skip(kelso_env):
   assert kelso_env.run("down").returncode == 0
 
   ctx = KelsoCtx(load_config_file(kelso_env.config))
-  assert (
-    read_last_app_action(ctx.resolve_app_id("ports-demo"), ctx) == updown.DOWN_ACTION
-  )
+  assert read_last_app_action(ctx.resolve_app_id("ports-demo"), ctx) == run.DOWN_ACTION
 
 
 @pytest.mark.parametrize(
@@ -165,7 +163,7 @@ def test_down_records_its_own_action_so_up_does_not_skip(kelso_env):
 )
 def test_what_counts_as_ready(state, status, settled, ready):
   unit = KelsoRunUnitStatus("a", "main", "id", "a-main-1", state, status)
-  assert updown._unit_ready(unit, settled) is ready
+  assert run._unit_ready(unit, settled) is ready
 
 
 def test_resume_brings_back_only_what_was_running(kelso_env):
@@ -178,7 +176,7 @@ def test_resume_brings_back_only_what_was_running(kelso_env):
   ctx = KelsoCtx(load_config_file(kelso_env.config))
   before = len(_compose(kelso_env, "up"))
 
-  assert updown.up(ctx, resume=True) == []
+  assert run.up(ctx, resume=True) == []
 
   assert _compose(kelso_env, "up")[before:] == ["ports-demo"]
 
@@ -192,6 +190,6 @@ def test_up_starts_an_app_with_a_unit_down(kelso_env):
   ctx = KelsoCtx(load_config_file(kelso_env.config))
   before = len(_compose(kelso_env, "up"))
 
-  assert updown.up(ctx, resume=True) == []
+  assert run.up(ctx, resume=True) == []
 
   assert _compose(kelso_env, "up")[before:] == ["ports-demo"]

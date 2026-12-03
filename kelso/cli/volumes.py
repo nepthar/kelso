@@ -3,7 +3,7 @@ import argparse
 from tabulate import tabulate
 
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.volumes import volumes_on_disk
+from kelso.lib.lifecycle.loading import volumes_on_disk
 from kelso.lib.util import fmt_size, path_size
 
 

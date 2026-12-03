@@ -14,7 +14,7 @@ from kelso.lib.config import load_config
 from kelso.lib.cronexpr import CronSchedule, describe
 from kelso.lib.docker import DockerTimeout
 from kelso.lib.kelso import KelsoCtx, write_lock_holder
-from kelso.lib.lifecycle.cron import cron_lock_path
+from kelso.lib.lifecycle.run import cron_lock_path
 
 APP = "cron-demo"
 

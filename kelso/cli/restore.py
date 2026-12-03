@@ -10,7 +10,7 @@ from kelso.lib.apps import AppID
 from kelso.lib.backup import PRE_RESTORE
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import RestorePlan, restore, restore_plan
-from kelso.lib.lifecycle.recover import held_apps, recorded_layout, recover
+from kelso.lib.lifecycle.remove import held_apps, recorded_layout, recover
 
 
 def register(subparsers) -> None:
@@ -95,13 +95,11 @@ def _show_layout(layout, ctx: KelsoCtx) -> None:
   print(f"When the backup was taken ({layout.taken}), at {layout.kelso_root}:")
   rows = [
     (
-      change.name,
-      change.then or "(a directory in the root)",
-      "same here"
-      if change.then == change.now
-      else (change.now or "(a directory here)"),
+      name,
+      then or "(a directory in the root)",
+      "same here" if then == now else (now or "(a directory here)"),
     )
-    for change in layout.compared(ctx)
+    for name, then, now in layout.compared(ctx)
   ]
   print(tabulate(rows, headers=["PATH", "POINTED AT", "HERE"], tablefmt="simple"))
   print("")

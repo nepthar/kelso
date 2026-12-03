@@ -39,18 +39,22 @@ from kelso.lib.docker import (
   server_major,
 )
 from kelso.lib.kelso import KelsoCtx, lock_holder_hint, write_lock_holder
-from kelso.lib.lifecycle.load import (
+from kelso.lib.lifecycle.loading import (
   INCOMING,
   apply_config_sets,
   link_host_volumes,
   rebuild_kproxy_dir,
   rebuild_volume_links,
+  run_as_root,
   set_network,
   sync_into,
 )
-from kelso.lib.lifecycle.rootfs import run_as_root
-from kelso.lib.lifecycle.run import blank_env, recovery_lines
-from kelso.lib.lifecycle.updown import DEFAULT_WAIT, ensure_ready
+from kelso.lib.lifecycle.run import (
+  DEFAULT_WAIT,
+  blank_env,
+  ensure_ready,
+  recovery_lines,
+)
 from kelso.lib.manifest import PROXIED_MODES
 from kelso.lib.run_layout import (
   AppRunData,

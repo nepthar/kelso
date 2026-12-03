@@ -38,10 +38,8 @@ from kelso.lib.config import load_config_file
 from kelso.lib.cronexpr import CronSchedule, describe
 from kelso.lib.image_check import check_images
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import updown
-from kelso.lib.lifecycle.cron import tick
-from kelso.lib.lifecycle.load import LoadTarget, load_target
-from kelso.lib.lifecycle.run import require_command
+from kelso.lib.lifecycle.loading import LoadTarget, load_target
+from kelso.lib.lifecycle.run import require_command, tick
 from kelso.lib.metric import record_host_stats, record_volume_sizes
 from kelso.lib.options import validate_option
 from kelso.lib.receipt import published_urls
@@ -304,18 +302,18 @@ def _raise_problems(problems: list[str]) -> None:
 def up(ctx: KelsoCtx, group="", timeout="", resume=""):
   group = _group(group, 9)
   try:
-    wait = float(timeout) if timeout else updown.DEFAULT_WAIT
+    wait = float(timeout) if timeout else lifecycle.DEFAULT_WAIT
   except ValueError:
     raise ValueError(f"timeout {timeout!r} is not a number of seconds") from None
   ctx = yield
-  _raise_problems(updown.up(ctx, group, wait=wait, resume=_yes(resume)))
+  _raise_problems(lifecycle.up(ctx, group, wait=wait, resume=_yes(resume)))
 
 
 @verb("down", "Stop apps by start_group, 9 down to N+1 (default 0); starts nothing")
 def down(ctx: KelsoCtx, group=""):
   group = _group(group, 0)
   ctx = yield
-  _raise_problems(updown.down(ctx, group))
+  _raise_problems(lifecycle.down(ctx, group))
 
 
 def _back_up(ctx: KelsoCtx, reason: str, apps: list[AppID] | None) -> None:

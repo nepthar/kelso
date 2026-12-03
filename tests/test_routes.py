@@ -20,7 +20,7 @@ from kelso.lib.config import (
   parse_route_providers,
 )
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.routes import assigned_routes, preflight_app_routes
+from kelso.lib.lifecycle.loading import assigned_routes, preflight_app_routes
 from kelso.lib.manifest import ConfigError, Manifest, _validate_routes
 from kelso.lib.recovery import master_key_from
 from kelso.lib.routes import (
@@ -1396,7 +1396,7 @@ def _preflight_with(provider, spec):
     kelso_db=lambda: None,
     app_store=lambda _app: store,
   )
-  with patch("kelso.lib.lifecycle.routes.get_route_provider", return_value=provider):
+  with patch("kelso.lib.lifecycle.loading.get_route_provider", return_value=provider):
     preflight_app_routes(_run_data(spec), ctx)
 
 

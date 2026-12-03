@@ -24,7 +24,7 @@ from kelso.lib.config import VAR_DIRS, VOLUME_KINDS, load_config, load_config_fi
 from kelso.lib.docker import DockerError, DockerReturn
 from kelso.lib.doctor import STALE_METRICS_SECONDS, Finding, diagnose, kelsod_problems
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.load import LoadTarget, load_source
+from kelso.lib.lifecycle.loading import LoadTarget, load_source
 from kelso.lib.repo import Repo, parse_github_url
 from kelso.lib.routes import RouteProviderUnreachable
 from kelso.lib.store import ROUTES_UNPUBLISHED
@@ -1573,7 +1573,7 @@ def stub_provider(monkeypatch):
   def load(owners: dict[str, str] | None = None) -> _RecordingRouteProvider:
     provider = _RecordingRouteProvider(owners)
     monkeypatch.setattr(
-      "kelso.lib.lifecycle.routes.get_route_provider",
+      "kelso.lib.lifecycle.loading.get_route_provider",
       lambda ctx, tag: provider,
     )
     monkeypatch.setattr("kelso.lib.kelso.load_kelso_run_unit_status", lambda: {})
@@ -1708,7 +1708,7 @@ def test_reload_unpublishes_from_the_provider_a_route_was_loaded_with(
   )
   providers = {"web": _RecordingRouteProvider(), "other": _RecordingRouteProvider()}
   monkeypatch.setattr(
-    "kelso.lib.lifecycle.routes.get_route_provider", lambda ctx, tag: providers[tag]
+    "kelso.lib.lifecycle.loading.get_route_provider", lambda ctx, tag: providers[tag]
   )
   monkeypatch.setattr("kelso.lib.kelso.load_kelso_run_unit_status", lambda: {})
   monkeypatch.setattr(

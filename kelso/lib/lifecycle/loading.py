@@ -1,23 +1,34 @@
 import os
+import shlex
 import shutil
+import subprocess
+from collections.abc import Iterable
 from dataclasses import dataclass
+from logging import getLogger
 from pathlib import Path, PurePosixPath
+from typing import IO
 
 from kelso.lib import kproxy
 from kelso.lib.app_inventory import no_bundle_message
 from kelso.lib.apps import AppID, record_app_action
 from kelso.lib.bundle import app_id_from_path, is_pathlike, load_bundle
 from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG, parse_route_providers
+from kelso.lib.docker import DOCKER, running_apps
 from kelso.lib.kelso import KelsoCtx, LoadedAppPaths
-from kelso.lib.lifecycle._common import logger, managed_volume_dirs
-from kelso.lib.lifecycle.routes import take_down_routes
 from kelso.lib.manifest import NETWORK_MODES, PROXIED_MODES
 from kelso.lib.options import validate_option
+from kelso.lib.routes import (
+  RouteProviderError,
+  get_route_provider,
+  refuse_foreign_route,
+  route_ip,
+)
 from kelso.lib.run_layout import (
   AppRunData,
   AssignedPort,
   AssignedRoute,
   load_run_data,
+  loaded_routes,
   network_mode,
   resolved_subdomain,
   write_compose,
@@ -27,14 +38,236 @@ from kelso.lib.spec import AppSpec
 from kelso.lib.store import AppStore
 from kelso.lib.util import now_ts, same_path
 
+logger = getLogger("kelso.lifecycle")
+
+
+def container_recovery_message(app_id: AppID, ctx: KelsoCtx) -> str:
+  containers = ctx.run_state(app_id).containers
+  ids = ", ".join(container.container_id or container.name for container in containers)
+  return (
+    f"App {app_id} has Kelso-labeled containers but no usable compose.yml: {ids}. "
+    "Refusing to remove state; recover or remove these containers manually."
+  )
+
+
+# busybox's sh, tar, cp and rm are the whole toolbox this needs.
+ROOTFS_IMAGE = "alpine:3.22"
+
+
+def run_as_root(
+  what: str,
+  script: str,
+  mounts: Iterable[Path],
+  *,
+  stdout: IO[bytes] | None = None,
+) -> None:
+  # dict, not set: docker rejects the same path bound twice, and the argument
+  # order has to be stable for a test to assert on the command.
+  resolved = dict.fromkeys(str(mount.resolve()) for mount in mounts)
+
+  # `-v host:guest` is colon-delimited, so a colon in a path silently becomes
+  # a different bind rather than an error. Kelso does not allow one anywhere
+  # it puts files, so refuse here rather than mount something unintended.
+  for path in resolved:
+    if ":" in path:
+      raise ValueError(
+        f"Kelso cannot use a path containing a colon: {path}\n"
+        f"Rename it, or point the matching root in config.toml somewhere else."
+      )
+  binds = [arg for path in resolved for arg in ("-v", f"{path}:{path}")]
+
+  cmd = [DOCKER, "run", "--rm", *binds, ROOTFS_IMAGE, "sh", "-c", script]
+
+  # Debug only: the step that calls this says what it is doing itself.
+  logger.debug("using a throwaway %s container to %s", ROOTFS_IMAGE, what)
+  logger.debug("running as root in a container: %s", " ".join(cmd))
+  # stderr is captured for the error below, so a first-run image pull is silent.
+  result = subprocess.run(cmd, stdout=stdout, stderr=subprocess.PIPE)
+
+  if result.returncode != 0:
+    detail = (result.stderr or b"").decode(errors="replace").strip()
+    message = (
+      f"Unable to {what}. Kelso does this in a throwaway {ROOTFS_IMAGE} "
+      f"container because containers write volume files as root; that "
+      f"container exited {result.returncode}. "
+      f"Check the daemon with `docker info`."
+    )
+    raise RuntimeError(f"{message}\n{detail}" if detail else message)
+
+
+def remove_as_root(path: Path, what: str | None = None) -> None:
+  if path.exists():
+    script = f"rm -rf -- {shlex.quote(str(path.resolve()))}"
+    run_as_root(what or f"remove {path}", script, [path.parent])
+
+
+def assigned_routes(
+  run_data: AppRunData, ctx: KelsoCtx
+) -> list[tuple[str, AssignedRoute, str]]:
+  out: list[tuple[str, AssignedRoute, str]] = []
+  for route_name, route in run_data.routes.items():
+    if not route.providers:
+      logger.debug("route %s has no provider assignment; skipping", route_name)
+    out.extend((route_name, route, tag) for tag in _published_tags(route))
+  return out
+
+
+def _published_tags(route: AssignedRoute) -> list[str]:
+  return [tag for tag in route.providers if tag and tag != NONE_ROUTE_PROVIDER_TAG]
+
+
+def preflight_app_routes(run_data: AppRunData, ctx: KelsoCtx) -> None:
+  routes = assigned_routes(run_data, ctx)
+  if not routes:
+    return
+
+  for _, route, tag in routes:
+    provider = get_route_provider(ctx, tag)
+    owners = provider.route_owners()
+    subdomain = route.subdomain
+    if subdomain not in owners:
+      continue
+    owner = owners[subdomain]
+    if owner == run_data.app:
+      continue
+    domain = ctx.config.provider_domain(tag)
+    raise refuse_foreign_route(f"{subdomain}.{domain}", owner)
+
+
+def refuse_taken_subdomains(run_data: AppRunData, ctx: KelsoCtx) -> None:
+  holders = ctx.kelso_db.subdomain_holders()
+  running = running_apps()
+  app = run_data.app
+  taken: dict[str, list[str]] = {}
+  for subdomain in sorted(route.subdomain for route in run_data.routes.values()):
+    for other in sorted((holders.get(subdomain, set()) - {app}) & running):
+      taken.setdefault(other, []).append(subdomain)
+  if taken:
+    held = "; ".join(
+      f"{other} is running with subdomain{'s' if len(names) > 1 else ''} "
+      + ", ".join(names)
+      for other, names in taken.items()
+    )
+    raise ValueError(
+      f"{app} cannot start: {held}. Pick another with "
+      f"`kelso config {app} subdomain=<label>`"
+    )
+
+
+def register_app_routes(run_data: AppRunData, ctx: KelsoCtx) -> None:
+  routes = assigned_routes(run_data, ctx)
+  if not routes:
+    return
+
+  target = route_ip(ctx)
+  for route_name, route, tag in routes:
+    host_port = run_data.routes[route_name].host_port
+    if host_port < 0:
+      raise RouteProviderError(
+        f"route {route_name!r} has no allocated host port; run `kelso load` first"
+      )
+
+    provider = get_route_provider(ctx, tag)
+    domain = ctx.config.provider_domain(tag)
+    provider.register_route(
+      run_data.app, host_port, route.subdomain, domain, scheme=route.scheme
+    )
+    logger.info(
+      "registered route %s via %s: %s.%s -> %s://%s:%d",
+      route_name,
+      tag,
+      route.subdomain,
+      domain,
+      route.scheme,
+      target,
+      host_port,
+    )
+
+
+def take_down_routes(app: AppID, ctx: KelsoCtx) -> None:
+  try:
+    unregister_app_routes(app, ctx)
+  except Exception as e:
+    logger.error("failed to unregister routes for %s: %s", app, e)
+
+
+def unregister_app_routes(app: AppID, ctx: KelsoCtx) -> None:
+  owners: dict[str, dict[str, str | None]] = {}
+  try:
+    routes = loaded_routes(app, ctx)
+  except TypeError as e:
+    logger.error("skipping malformed route records for %s: %s", app, e)
+    return
+  published = [
+    (route, tag) for route in routes.values() for tag in _published_tags(route)
+  ]
+  for route, tag in published:
+    provider = get_route_provider(ctx, tag)
+    domain = ctx.config.provider_domain(tag)
+    if tag not in owners:
+      owners[tag] = provider.route_owners()
+    if route.subdomain not in owners[tag]:
+      logger.warning(
+        "route %s of %s: no route found for %s.%s at %s; nothing to remove",
+        route.name,
+        app,
+        route.subdomain,
+        domain,
+        tag,
+      )
+      continue
+    if owners[tag][route.subdomain] != app:
+      logger.warning(
+        "route %s of %s: %s.%s at %s belongs to %s now; leaving it alone",
+        route.name,
+        app,
+        route.subdomain,
+        domain,
+        tag,
+        owners[tag][route.subdomain] or "something outside kelso",
+      )
+      continue
+    try:
+      provider.unregister_route(route.subdomain, domain)
+      logger.info(
+        "unregistered route %s via %s: %s.%s",
+        route.name,
+        tag,
+        route.subdomain,
+        domain,
+      )
+    except RouteProviderError as e:
+      logger.error(
+        "failed to unregister route %s for %s: %s",
+        route.name,
+        app,
+        e,
+      )
+
+
+def remove_published_route(tag: str, subdomain: str, ctx: KelsoCtx) -> None:
+  provider = get_route_provider(ctx, tag)
+  domain = ctx.config.provider_domain(tag)
+  owners = provider.route_owners()
+  if subdomain not in owners:
+    raise ValueError(f"No route {subdomain}.{domain} at {tag}")
+  owner = owners[subdomain]
+  if owner is None:
+    raise ValueError(
+      f"{subdomain}.{domain} at {tag} was not published by kelso; "
+      f"remove it in the provider itself"
+    )
+  provider.unregister_route(subdomain, domain)
+  logger.info("removed route %s.%s of %s via %s", subdomain, domain, owner, tag)
+
+
 INCOMING = ".app_bundle.incoming"
 
 
 def _has_volume_data(app_id: AppID, ctx: KelsoCtx) -> bool:
-  for app_dir in managed_volume_dirs(app_id, ctx):
-    if not app_dir.is_dir():
-      continue
-    if any(not entry.is_dir() for entry in app_dir.rglob("*")):
+  for root in ctx.config.volume_roots.values():
+    app_dir = root / app_id
+    if app_dir.is_dir() and any(not e.is_dir() for e in app_dir.rglob("*")):
       return True
   return False
 
@@ -540,3 +773,74 @@ def load(
     store.set_meta("loaded_version", spec.version)
     record_app_action("loaded", app, ctx, version=spec.version)
     return LoadResult(spec, run_data, dropped)
+
+
+IN_USE = "in use"
+IDLE = "idle"
+# The app is not loaded, so no manifest speaks for the volume; kept on purpose.
+UNLOADED = "unloaded"
+# The app is loaded and its manifest does not name the volume as this kind.
+ORPHANED = "orphaned"
+# The app is loaded but its manifest no longer parses, so nothing can say.
+UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True)
+class VolumeOnDisk:
+  app_id: AppID
+  name: str
+  kind: str
+  path: Path
+  use: str
+
+
+def volumes_on_disk(ctx: KelsoCtx) -> list[VolumeOnDisk]:
+  running = {o.app_id for o in ctx.observations() if o.running_count}
+  specs: dict[str, AppSpec | None] = {}
+  found = []
+  for kind, root in sorted(ctx.config.volume_roots.items()):
+    if not root.is_dir():
+      continue
+    for app_dir in sorted(p for p in root.iterdir() if p.is_dir()):
+      app_id = AppID(app_dir.name)
+      if app_id not in specs:
+        try:
+          specs[app_id] = ctx.loaded_spec(app_id)
+        except ValueError:
+          specs[app_id] = None
+      for volume_dir in sorted(p for p in app_dir.iterdir() if p.is_dir()):
+        use = _use(ctx, app_id, specs[app_id], volume_dir.name, kind, running)
+        found.append(VolumeOnDisk(app_id, volume_dir.name, kind, volume_dir, use))
+  return found
+
+
+def _use(
+  ctx: KelsoCtx,
+  app_id: AppID,
+  spec: AppSpec | None,
+  name: str,
+  kind: str,
+  running: set[AppID],
+) -> str:
+  if spec is None:
+    return UNKNOWN if ctx.is_loaded(app_id) else UNLOADED
+  declared = spec.volumes.get(name)
+  if declared is None or declared.kind != kind:
+    return ORPHANED
+  return IN_USE if app_id in running else IDLE
+
+
+def remove_orphaned_volume(app_id: AppID, name: str, ctx: KelsoCtx) -> None:
+  orphans = [
+    v
+    for v in volumes_on_disk(ctx)
+    if v.app_id == app_id and v.name == name and v.use == ORPHANED
+  ]
+  if not orphans:
+    raise ValueError(
+      f"{app_id} has no orphaned volume {name!r}; only a volume its manifest "
+      f"no longer names can be removed this way"
+    )
+  for volume in orphans:
+    remove_as_root(volume.path, f"remove the orphaned volume {volume.path}")
+    logger.info("Removed orphaned %s volume %s of %s", volume.kind, name, app_id)

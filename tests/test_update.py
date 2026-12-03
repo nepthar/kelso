@@ -92,7 +92,7 @@ def test_an_update_to_the_same_version_says_it_reloaded(kelso_env):
 
 def test_update_fails_when_the_restarted_app_is_not_healthy(kelso_env, monkeypatch):
   from kelso.lib.docker import KelsoRunUnitStatus
-  from kelso.lib.lifecycle import updown
+  from kelso.lib.lifecycle import run
 
   write_bundle(kelso_env, "1.0")
   assert kelso_env.run("start", APP).returncode == 0
@@ -105,7 +105,7 @@ def test_update_fails_when_the_restarted_app_is_not_healthy(kelso_env, monkeypat
       ),
     )
   }
-  monkeypatch.setattr(updown, "load_kelso_run_unit_status", lambda: unhealthy)
+  monkeypatch.setattr(run, "load_kelso_run_unit_status", lambda: unhealthy)
 
   failed = kelso_env.run("update", APP)
   assert failed.returncode == 1

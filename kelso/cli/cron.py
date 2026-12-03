@@ -8,7 +8,7 @@ from kelso.jobs import BUILTINS, builtin_schedules, set_builtin_enabled
 from kelso.lib.activity import BY_CLI
 from kelso.lib.cronexpr import describe
 from kelso.lib.kelso import KelsoCtx, lock_holder_hint
-from kelso.lib.lifecycle.cron import (
+from kelso.lib.lifecycle.run import (
   cron_lock_path,
   cron_runs,
   set_cron_enabled,

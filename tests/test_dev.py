@@ -6,7 +6,7 @@ import yaml
 from filelock import FileLock
 
 from kelso.lib.docker import KelsoRunUnitStatus
-from kelso.lib.lifecycle import updown
+from kelso.lib.lifecycle import run
 
 BASIC = "net.klso.basic-features"
 
@@ -226,7 +226,7 @@ def test_dev_start_fails_when_container_is_unhealthy(kelso_env, monkeypatch):
     )
   }
   monkeypatch.setattr("kelso.lib.dev.dev_units", lambda: unhealthy)
-  monkeypatch.setattr(updown, "SETTLE", 0)
+  monkeypatch.setattr(run, "SETTLE", 0)
 
   failed = kelso_env.run("dev", "start", str(source))
   assert failed.returncode == 1

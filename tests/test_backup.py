@@ -10,7 +10,7 @@ from kelso.lib.apps import read_last_app_action
 from kelso.lib.backup import Backup, BackupKeep, backup_due, expired
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.rootfs import ROOTFS_IMAGE, run_as_root
+from kelso.lib.lifecycle.loading import ROOTFS_IMAGE, run_as_root
 from kelso.lib.restic import RESTIC_IMAGE
 
 BASIC = "net.klso.basic-features"

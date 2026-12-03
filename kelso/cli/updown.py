@@ -1,7 +1,7 @@
 import argparse
 
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import updown
+from kelso.lib.lifecycle import run
 
 
 def register(subparsers) -> None:
@@ -12,9 +12,9 @@ def register(subparsers) -> None:
   up.add_argument(
     "--timeout",
     type=float,
-    default=updown.DEFAULT_WAIT,
+    default=run.DEFAULT_WAIT,
     metavar="SECONDS",
-    help=f"How long to wait for a group to be ready (default: {updown.DEFAULT_WAIT})",
+    help=f"How long to wait for a group to be ready (default: {run.DEFAULT_WAIT})",
   )
   up.set_defaults(func=run_up, activity="up")
 
@@ -38,10 +38,10 @@ def _group(parser: argparse.ArgumentParser, default: int) -> None:
 
 
 def run_up(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  if updown.up(ctx, args.group, wait=args.timeout):
+  if run.up(ctx, args.group, wait=args.timeout):
     raise SystemExit(1)
 
 
 def run_down(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  if updown.down(ctx, args.group):
+  if run.down(ctx, args.group):
     raise SystemExit(1)
