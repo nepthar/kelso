@@ -94,6 +94,9 @@ class FakeDocker:
           out.append(f"{container['run_unit']}-1  | hello from {container['run_unit']}")
     elif args[0] == "run" and RESTIC_IMAGE in args:
       return fakerestic.run(args, dict(env or os.environ))
+    elif args[0] == "run" and "stat" in args:
+      # `show_to_docker`: only Docker Desktop's VM has anything to learn from it.
+      return 0, "", ""
     elif args[0] == "run":
       # `docker run --rm -v HOST:HOST ... IMAGE sh -c SCRIPT`, kelso's stand-in
       # for sudo (kelso/lib/lifecycle/rootfs.py). Every bind maps a host path

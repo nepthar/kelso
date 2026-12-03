@@ -56,6 +56,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "apps"
 
 CONFIG = """\
 port_base = 41000
+docker_in_vm = false
 route_address = "127.0.0.1"
 default_route_provider = "web"
 

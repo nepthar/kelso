@@ -1,4 +1,3 @@
-import shlex
 import subprocess
 from collections.abc import Iterable
 from logging import getLogger
@@ -54,10 +53,15 @@ def run_as_root(
     raise RuntimeError(f"{message}\n{detail}" if detail else message)
 
 
-def remove_bound_folder(what: str, path: Path) -> None:
-  """Delete a folder docker has bound, where docker will see it go."""
-  # Docker Desktop's VM only notices a delete it makes itself. Deleted from the
-  # host, a folder made again at the same path cannot be bound: "bind source
-  # path does not exist".
-  resolved = path.resolve()
-  run_as_root(what, f"rm -rf -- {shlex.quote(str(resolved))}", [resolved.parent])
+def show_to_docker(root: Path, paths: Iterable[Path]) -> None:
+  """Stat `paths`, all under `root`, from inside a container."""
+  # For `docker_in_vm`: Docker Desktop's VM trusts a name it has looked up for
+  # an hour. A folder deleted and made again on the host cannot be bound until
+  # the VM looks at it again: "bind source path does not exist".
+  targets = [str(path.resolve()) for path in paths]
+  if not targets:
+    return
+  mount = str(root.resolve())
+  cmd = [DOCKER, "run", "--rm", "-v", f"{mount}:{mount}:ro", ROOTFS_IMAGE]
+  logger.debug("showing docker %s", ", ".join(targets))
+  subprocess.run([*cmd, "stat", "--", *targets], capture_output=True)

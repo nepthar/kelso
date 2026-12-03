@@ -1,4 +1,5 @@
 import shlex
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -6,7 +7,7 @@ from typing import Literal
 from kelso.lib.apps import AppID, record_app_action
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle._common import container_recovery_message, logger
-from kelso.lib.lifecycle.rootfs import remove_bound_folder, run_as_root
+from kelso.lib.lifecycle.rootfs import run_as_root
 from kelso.lib.lifecycle.routes import take_down_routes
 from kelso.lib.lifecycle.run import stop
 
@@ -108,7 +109,7 @@ def rm(plan: RemovalPlan, ctx: KelsoCtx) -> None:
       take_down_routes(app_id, ctx)
 
     if plan.run_path is not None and plan.run_path.exists():
-      remove_bound_folder(f"remove the run directory of {app_id}", plan.run_path)
+      shutil.rmtree(plan.run_path)
       logger.info("Removed run directory %s", plan.run_path)
 
     if plan.config_path is not None and plan.config_path.is_file():

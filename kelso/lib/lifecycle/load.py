@@ -10,6 +10,7 @@ from kelso.lib.bundle import app_id_from_path, is_pathlike, load_bundle
 from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG, parse_route_providers
 from kelso.lib.kelso import KelsoCtx, LoadedAppPaths
 from kelso.lib.lifecycle._common import logger, managed_volume_dirs
+from kelso.lib.lifecycle.rootfs import show_to_docker
 from kelso.lib.lifecycle.routes import take_down_routes
 from kelso.lib.manifest import NETWORK_MODES, PROXIED_MODES
 from kelso.lib.options import validate_option
@@ -69,39 +70,9 @@ def refuse_dev_load(bundle: Path, ctx: KelsoCtx) -> None:
 
 def _commit_incoming(paths: LoadedAppPaths, incoming: Path) -> None:
   loaded = paths.bundle_path_in_run
-  if loaded.is_dir():
-    sync_into(incoming, loaded)
-    shutil.rmtree(incoming)
-  else:
-    os.replace(incoming, loaded)
-
-
-def _remove(path: Path) -> None:
-  if path.is_dir() and not path.is_symlink():
-    shutil.rmtree(path)
-  else:
-    path.unlink()
-
-
-def sync_into(src: Path, dst: Path) -> None:
-  # Docker Desktop's VM caches lookups of bind sources by name. Replacing a
-  # folder or file under app_bundle/ leaves that cache pointing at the deleted
-  # one, and the next bind fails with "bind source path does not exist".
-  for old in dst.iterdir():
-    if not (src / old.name).exists(follow_symlinks=False):
-      _remove(old)
-  for new in src.iterdir():
-    target = dst / new.name
-    if new.is_dir() and not new.is_symlink():
-      if target.is_symlink() or (target.exists() and not target.is_dir()):
-        _remove(target)
-      target.mkdir(exist_ok=True)
-      sync_into(new, target)
-      continue
-    if target.is_symlink() or new.is_symlink() or target.is_dir():
-      if target.exists(follow_symlinks=False):
-        _remove(target)
-    shutil.copy2(new, target, follow_symlinks=False)
+  if loaded.exists():
+    shutil.rmtree(loaded)
+  os.replace(incoming, loaded)
 
 
 def _discard_incoming(run_path: Path) -> None:
@@ -291,8 +262,22 @@ def materialize(spec: AppSpec, ctx: KelsoCtx) -> tuple[AppRunData, tuple[str, ..
   dropped = rebuild_volume_links(spec, run_data)
   rebuild_kproxy_dir(spec, run_data)
   write_compose(spec, run_data, ctx)
+  if ctx.config.docker_in_vm:
+    show_to_docker(ctx.config.run_root, _binds_in_run_dir(spec, run_data))
 
   return run_data, dropped
+
+
+def _binds_in_run_dir(spec: AppSpec, run_data: AppRunData) -> list[Path]:
+  run_path = run_data.run_path
+  binds = [
+    link.source
+    for name, link in run_data.volume_links.items()
+    if spec.volumes[name].kind == "app" and link.source.is_relative_to(run_path)
+  ]
+  if run_data.restricted is not None:
+    binds.append(run_path / kproxy.KPROXY_RUN_DIR)
+  return binds
 
 
 def _allocate_subnet(spec: AppSpec, ctx: KelsoCtx) -> None:
