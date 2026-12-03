@@ -1279,8 +1279,8 @@ def test_cleanup_shows_its_plan_and_runs_as_a_job(kelso_env, client, jobs):
         "run_unit_name": "main",
         "host_port": 41000,
         "container_port": 8080,
-        "proto": "tcp",
         "scheme": "http",
+        "providers": [],
       }
     }
   )

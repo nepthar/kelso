@@ -8,7 +8,7 @@ from typing import Any, Protocol
 
 from cryptography.fernet import InvalidToken
 
-from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG, Config
+from kelso.lib.config import Config
 
 from . import kproxy
 from .crypto import CryptoEngine, crypto_from_config
@@ -73,14 +73,6 @@ def _decrypt_or_none(crypto: CryptoEngine, blob: str) -> str | None:
     return crypto.decrypt(blob)
   except (InvalidToken, ValueError):
     return None
-
-
-def _route_tags(value: Any) -> list[str] | None:
-  if isinstance(value, str):
-    return [] if value == NONE_ROUTE_PROVIDER_TAG else [value]
-  if isinstance(value, list) and all(isinstance(tag, str) for tag in value):
-    return value
-  return None
 
 
 class KelsoStore:
@@ -367,18 +359,13 @@ class AppStore:
     self._store.write(f"routes/{route_name}", tags)
 
   def get_route_assignment(self, route_name: str) -> list[str] | None:
-    return _route_tags(self._store.read(f"routes/{route_name}"))
+    return self._store.read(f"routes/{route_name}")
 
   def has_route_assignment(self, route_name: str) -> bool:
     return self._store.read(f"routes/{route_name}") is not None
 
   def list_route_assignments(self) -> dict[str, list[str]]:
-    raw = self._store.scan("routes/")
-    return {
-      name: tags
-      for name, value in raw.items()
-      if (tags := _route_tags(value)) is not None
-    }
+    return self._store.scan("routes/")
 
   def set_backup_bulk(self, volume_name: str, on: bool) -> None:
     self._store.write(f"backup/{volume_name}", on)

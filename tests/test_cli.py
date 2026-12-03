@@ -1389,8 +1389,8 @@ def test_doctor_reports_orphaned_routes(kelso_env):
         "run_unit_name": "main",
         "host_port": 41000,
         "container_port": 8080,
-        "proto": "tcp",
         "scheme": "http",
+        "providers": [],
       }
     }
   )
@@ -1470,8 +1470,8 @@ def test_doctor_lists_problems_then_warnings(kelso_env):
         "run_unit_name": "main",
         "host_port": 41000,
         "container_port": 8080,
-        "proto": "tcp",
         "scheme": "http",
+        "providers": [],
       }
     }
   )
@@ -2429,14 +2429,13 @@ def test_unload_confirmation_says_what_it_keeps(kelso_env):
   assert (kelso_env.run_root / BASIC).is_dir()
 
 
-def test_a_dropped_config_key_says_what_to_do_with_it(kelso_env):
+def test_an_unknown_config_key_is_refused(kelso_env):
   text = kelso_env.config.read_text()
-  kelso_env.config.write_text('kelso_address = "10.0.0.5"\nbogus = 1\n' + text)
+  kelso_env.config.write_text("bogus = 1\n" + text)
 
   refused = kelso_env.run("ps")
 
   assert refused.returncode == 1
-  assert "kelso_address: renamed; change it to route_address" in refused.stderr
   assert "bogus: not a setting; check its spelling or delete it" in refused.stderr
 
 

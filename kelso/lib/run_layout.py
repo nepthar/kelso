@@ -167,20 +167,7 @@ class AssignedRoute:
 
   @classmethod
   def from_record(cls, entry: Mapping[str, Any]) -> "AssignedRoute":
-    fields = dict(entry)
-    # Loads before multiple providers recorded the one tag as `provider`.
-    if "provider" in fields:
-      legacy = fields.pop("provider")
-      fields.setdefault(
-        "providers", [] if legacy == NONE_ROUTE_PROVIDER_TAG else [legacy]
-      )
-    providers = fields.get("providers", ())
-    if not isinstance(providers, (list, tuple)):
-      raise TypeError(f"route providers must be a list, not {providers!r}")
-    fields["providers"] = tuple(providers)
-    # A route loaded before ports were split out still records `proto`; read
-    # past it so its reload can unpublish it.
-    return cls(**{k: v for k, v in fields.items() if k in cls.__dataclass_fields__})
+    return cls(**{**entry, "providers": tuple(entry.get("providers", ()))})
 
 
 @dataclass(frozen=True)

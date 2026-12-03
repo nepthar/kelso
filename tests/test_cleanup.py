@@ -7,8 +7,8 @@ ORPHAN_ROUTE = {
     "run_unit_name": "main",
     "host_port": 41000,
     "container_port": 8080,
-    "proto": "tcp",
     "scheme": "http",
+    "providers": [],
   }
 }
 
