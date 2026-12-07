@@ -320,6 +320,58 @@ class CronEntry(BaseModel):
   args: str = ""
 
 
+SignInLevel = Literal["header", "session", "handoff"]
+SignInCommand = Literal["start_session", "end_session", "list_accounts"]
+# Per level: the keys it needs, and the keys that belong to another level.
+_SIGN_IN_KEYS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+  "header": (("user_header",), ("session_headers", "handoff_page")),
+  "session": ((), ("user_header", "handoff_page")),
+  "handoff": (("handoff_page",), ("user_header",)),
+}
+_SIGN_IN_COMMANDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+  "header": ((), ("start_session", "end_session")),
+  "session": (("start_session",), ()),
+  "handoff": (("start_session", "end_session"), ()),
+}
+_HEADER_NAME = r"^[A-Za-z0-9][A-Za-z0-9-]*$"
+HeaderName = Annotated[str, Field(pattern=_HEADER_NAME)]
+
+
+class SignInCommandEntry(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
+  cmd: str
+  run_unit: Identifier = "main"
+
+
+class SignInEntry(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
+  level: SignInLevel
+  # The header that names the app account.
+  user_header: HeaderName | None = None
+  # Sent on every request; values may reference config, secrets included.
+  headers: dict[HeaderName, str] = Field(default_factory=dict)
+  # Header names `start_session` may print.
+  session_headers: list[HeaderName] = Field(default_factory=list)
+  accounts: list[str] = Field(default_factory=list)
+  handoff_page: str | None = None
+  commands: dict[SignInCommand, SignInCommandEntry] = Field(default_factory=dict)
+
+  @property
+  def config_refs(self) -> tuple[str, ...]:
+    """The config names `headers` references, sorted."""
+    return tuple(
+      sorted(
+        {
+          ref
+          for value in self.headers.values()
+          for ref in EnvTemplate(value).get_identifiers()
+        }
+      )
+    )
+
+
 class Manifest(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
@@ -332,6 +384,7 @@ class Manifest(BaseModel):
   commands: dict[Identifier, CommandEntry] = Field(default_factory=dict)
   cron: dict[Identifier, CronEntry] = Field(default_factory=dict)
   connections: dict[Identifier, ConnectionEntry] = Field(default_factory=dict)
+  sign_in: SignInEntry | None = None
 
 
 def parse_manifest(data: bytes, app: AppID, source: Path) -> Manifest:
@@ -389,6 +442,7 @@ def _validate_manifest(app: AppID, manifest: Manifest) -> list[str]:
   errors.extend(_validate_commands(manifest))
   errors.extend(_validate_cron(manifest))
   errors.extend(_validate_network(manifest))
+  errors.extend(_validate_sign_in(manifest))
   errors.extend(
     f"[run.{unit_name}]: connection {name!r} is not declared in [connections]"
     for unit_name, run_entry in manifest.run.items()
@@ -496,6 +550,54 @@ def _validate_config(manifest: Manifest) -> list[str]:
           option.validate(entry.default)
         except ValueError as error:
           errors.append(f"[{section}]: default for {error}")
+  return errors
+
+
+def _validate_sign_in(manifest: Manifest) -> list[str]:
+  sign_in = manifest.sign_in
+  if sign_in is None:
+    return []
+  errors: list[str] = []
+  level = sign_in.level
+  needed, foreign = _SIGN_IN_KEYS[level]
+  errors.extend(
+    f"[sign_in]: level {level!r} needs {key}"
+    for key in needed
+    if not getattr(sign_in, key)
+  )
+  errors.extend(
+    f"[sign_in]: {key} does not belong to level {level!r}"
+    for key in foreign
+    if getattr(sign_in, key)
+  )
+  needed, foreign = _SIGN_IN_COMMANDS[level]
+  errors.extend(
+    f"[sign_in.commands]: level {level!r} needs {name}"
+    for name in needed
+    if name not in sign_in.commands
+  )
+  errors.extend(
+    f"[sign_in.commands]: {name} does not belong to level {level!r}"
+    for name in foreign
+    if name in sign_in.commands
+  )
+  if sign_in.accounts and "list_accounts" in sign_in.commands:
+    errors.append(
+      "[sign_in]: accounts and a list_accounts command both name the app's "
+      "accounts; keep one"
+    )
+  errors.extend(
+    f"[sign_in.commands.{name}]: run_unit {entry.run_unit!r} is not declared in [run]"
+    for name, entry in sign_in.commands.items()
+    if entry.run_unit not in manifest.run
+  )
+  config = manifest.config.keys() | manifest.adv_config.keys()
+  errors.extend(
+    f"[sign_in]: headers references ${{{ref}}}, which is not declared in "
+    "[config] or [adv_config]"
+    for ref in sign_in.config_refs
+    if ref not in config
+  )
   return errors
 
 

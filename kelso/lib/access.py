@@ -59,6 +59,7 @@ def access_card(spec: AppSpec, ctx: KelsoCtx | None = None) -> tuple[AccessItem,
     *_host_access(spec, store),
     *_outbound(spec, mode, store),
     *_inbound(spec, mode, assigned),
+    *_sign_in(spec),
   ]
   # A stable sort keeps the category order within each level.
   return tuple(sorted(items, key=lambda item: _LEVELS.index(item.level)))
@@ -214,6 +215,19 @@ def _inbound(
     admin = ", admin" if route.admin else ""
     items.append(AccessItem("Inbound", "info", f"{name}: route through kelso{admin}"))
   return items or [AccessItem("Inbound", "info", "none")]
+
+
+def _sign_in(spec: AppSpec) -> list[AccessItem]:
+  sign_in = spec.sign_in
+  if sign_in is None:
+    return []
+  how = {
+    "header": f"a gateway names the app account in {sign_in.user_header}",
+    "session": "a gateway starts app sessions with start_session",
+    "handoff": "a gateway starts app sessions and hands them to the browser",
+  }[sign_in.level]
+  summary = f"{sign_in.level} level — {how}"
+  return [AccessItem("Sign-in", "info", summary, source=("sign_in",))]
 
 
 def _same_port(port: AppPort, saved: Mapping[str, Any]) -> bool:
