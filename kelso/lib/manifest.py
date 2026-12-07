@@ -283,7 +283,7 @@ class _Connection(BaseModel):
 
 class MountEntry(_Connection):
   # The names in MOUNT_KINDS.
-  kind: Literal["kelso.admin", "docker.admin"]
+  kind: Literal["kelso.admin", "kelso.gateway", "docker.admin"]
 
 
 class WebEntry(_Connection):

@@ -151,6 +151,9 @@ class KelsodEntry(BaseModel):
   # The address for `port`. Anything but loopback is the network, and the admin
   # API has no authentication.
   host: str = "127.0.0.1"
+  # Also serve the gateway API on this TCP port of `host`, for a gateway app
+  # in a container its socket cannot reach into (Docker Desktop).
+  gateway_port: int | None = Field(default=None, ge=1, le=65535)
   # kelso's scheduled jobs when kelsod starts: "on_startup" runs each at once,
   # "skip" counts each as just run, so it waits for its schedule.
   startup_jobs: Literal["on_startup", "skip"] = "on_startup"
@@ -326,6 +329,15 @@ class Config:
   @property
   def admin_socket_path(self) -> Path:
     return self.conn_root / "admin.sock"
+
+  @property
+  def gateway_conn_root(self) -> Path:
+    # Its own folder: an app given this one must not see admin.sock.
+    return self.conn_root / "gateway"
+
+  @property
+  def gateway_socket_path(self) -> Path:
+    return self.gateway_conn_root / "gateway.sock"
 
   @property
   def app_config_root(self) -> Path:
