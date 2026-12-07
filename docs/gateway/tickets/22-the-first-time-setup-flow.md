@@ -68,3 +68,23 @@ Settled with the operator, 2026-12-07.
   "Anyone on the internet can reach these", as information only. Marked to
   rethink: it could be a footgun later (see the map's Out of scope).
 
+## Revised (2026-12-07)
+
+- **DNS-01 provider env var wrapper:** Traefik/lego requires provider-specific
+  environment variable names (`CF_DNS_API_TOKEN`, `DO_AUTH_TOKEN`, etc.), not a
+  generic `DNS_API_TOKEN`. A small Python startup script validates
+  `dns_provider` and `dns_api_token`, maps them to the right provider env vars
+  (failing loudly for unsupported/missing variables), and execs Traefik.
+  Cloudflare is the one tested in Slice 1.
+- **`auth.<domain>` and `auth.local` are built in** (no `route.auth` step and
+  no "missing sign-in host" fallback page; see
+  [ticket 11](11-where-a-visitor-signs-in.md)).
+- **Simplified four-step setup checklist** (no `kelso config <app> access=`):
+  1. `kelso route add-provider lan --kind gateway` (domain `local`), and the
+     same for `domain` if set. Names any missing certificate key.
+  2. Optional: make `kelso-gw` the default provider and move routes of loaded
+     apps.
+  3. `kelso config mealie route.main=lan` (or `home,lan`), and restart it.
+  4. On `kelso-gw`'s admin page (`kelso cmd kelso-gw admin-link`), enable
+     gateway sign-in on Mealie and add a passcode.
+

@@ -76,3 +76,18 @@ global bucket" is a limit on failed sign-in attempts, and Traefik's
 - To the fog: the operator is told when a sign-in lockout happens.
 - Out of scope: operator-defined throttle buckets and a UI for request
   limits, which is where `own` apps and load protection go.
+
+## Revised (2026-12-07)
+
+- **Two-tier buckets (per IP + global fallback),** still in-memory and reset on
+  restart:
+  - **Primary:** per client IP + app (default **5 failed attempts a minute**)
+    so a single internet scanner locks itself out rather than locking out the
+    entire household.
+  - **Fallback:** global per app (default **20 failed attempts a minute**) to
+    stop distributed guessing and emit a `lockout` log line so the operator can
+    intervene. (Accepted that an attacker can still trigger the global fallback
+    and DoS sign-in until the operator steps in.)
+  - Same pair applies per sign-in host for domain sign-ins in Slice 2.
+  - Both limits live in `kelso-gw`'s `[adv_config]`, and Traefik only trusts
+    `X-Forwarded-For` from explicitly configured upstream proxies.

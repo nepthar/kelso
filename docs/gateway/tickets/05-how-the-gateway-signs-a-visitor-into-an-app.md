@@ -129,3 +129,17 @@ plain list per app; planned, not first slice.
 - To the fog: native and TV clients now point at unauthenticated paths;
   sign-out can clear a handoff page's storage with `Clear-Site-Data`
   (inferred, untested).
+
+## Revised (2026-12-07)
+
+- **Three sign-in levels only:** `header` (**Slice 1**), plus `session` and
+  `handoff` (**Slice 2**). `no_login` and `credential` are dropped: an app with
+  no login of its own needs no `[sign_in]` block to sit behind a passcode door,
+  and HTTP Basic auth can wait until a real bundle needs it.
+- **No "only through the gateway" refusal in kelso core.** `kelso-gw` is a
+  route provider (`GatewayProvider`), and apps keep their normal
+  `<route_address>:<host_port>` LAN binding. Hiding an app's host ports from
+  the LAN is a separate, general kelso roadmap item. Until then, `header`-level
+  bundles must require a shared proxy secret (like Mealie's
+  `X-Mealie-Reverse-Proxy-Secret`) or a trusted-IP check so LAN clients cannot
+  spoof headers directly at `ip:port`.

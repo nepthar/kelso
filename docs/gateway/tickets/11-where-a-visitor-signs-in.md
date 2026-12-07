@@ -83,3 +83,26 @@ Every cookie on an app's host also reaches the app and its own scripts.
   (a PIN over plain HTTP); where visitor sessions live across a gateway
   restart (the gateway's state files); the first-time setup flow now assigns
   the `auth` route.
+
+## Revised (2026-12-07)
+
+- **`kelso-gw` owns `auth.<domain>` and `auth.local` directly** — not as a
+  kelso `[run.main.routes]` route (which would have produced
+  `auth-kelso-gw.<domain>` under kelso's naming rule). Configurable via
+  `[adv_config] auth_subdomain = { default = "auth" }`. `GatewayProvider`'s
+  `route_owners()` reports `auth` as owned by `kelso-gw` so no other app can
+  claim it.
+- **Same-site subdomain & redirect hardening:**
+  - Use the **`__Host-` cookie prefix** on HTTPS (`__Host-kelso_gw`,
+    `__Host-kelso_gw_host`) to prevent cookie tossing from sibling subdomains;
+    keep plain names without `Secure` on `.local` HTTP.
+  - Check the **`Origin` header** matches `auth`'s / `admin`'s own origin on
+    every state-changing `POST` (blocks same-site CSRF from a compromised app
+    on another subdomain).
+  - Strictly validate `return` URLs: scheme must match the route (`http` on
+    `local`, `https` on the real domain) and exact `netloc` must match a
+    registered gateway-access route.
+- **Non-browser / API requests:** ForwardAuth redirects (`302`) to
+  `auth.<domain>` only on browser navigations (`Accept` contains `text/html` or
+  `Sec-Fetch-Mode: navigate`); XHR/fetch/API/non-browser calls receive `401
+  Unauthorized`.

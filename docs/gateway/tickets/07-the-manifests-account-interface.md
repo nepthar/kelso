@@ -168,3 +168,25 @@ already refused.
 - To the fog: reporting a mapping whose account the list no longer has;
   provision, remove and reset password stay with the optional account
   commands.
+
+## Revised (2026-12-07)
+
+- **No `[app] access` and no `kelso config <app> access=`.** `[app]` is
+  unchanged. A bundle only describes how a gateway *can* hook into its sign-in
+  system via optional `[sign_in]`; it never requires a gateway, and bare kelso
+  ignores `[sign_in]`.
+- **Three levels only:** `header` (Slice 1), `session` (Slice 2), and `handoff`
+  (Slice 2). `no_login` and `credential` are dropped, which also removes the
+  polymorphic `accounts` table/list conflict (`accounts`, when present, is
+  always a list of strings).
+- **`session_headers = [...]` (optional, `session`/`handoff`):** declares any
+  header names `start_session` may emit so Traefik statically includes them in
+  `authResponseHeaders` (forwarding them on `sign_in_as` and stripping
+  visitor-spoofed copies on `pass_through`).
+- **Optional secrets:** `[config]` / `[adv_config]` allow `default = ""` on
+  `secret = true` (still refusing non-empty hardcoded strings), so app-minted
+  keys like Jellyfin's `gateway_key` stay honestly unset instead of using a
+  fake `unset-{hex:8}` placeholder.
+- **LAN-port safety note:** while apps remain reachable at
+  `<route_address>:<host_port>`, `header`-level bundles must require a shared
+  proxy secret (`headers`) or a trusted-IP check.

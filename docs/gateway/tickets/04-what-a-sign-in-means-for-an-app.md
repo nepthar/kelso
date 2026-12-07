@@ -93,3 +93,12 @@ special case in the account interface. Passed to
   where dom-id manages the domain's users.
 - To the fog: warning about open apps on a public domain (first-time setup);
   sign-out itself (sign-out and expiry).
+
+## Revised (2026-12-07)
+
+- **`access` (`open`, `own`, `gateway`) is owned solely by `kelso-gw`**, not
+  declared in `manifest.toml` and not a `kelso config` key. Bundles stay
+  runnable on bare kelso with no gateway awareness; `own` is a gateway UI tag
+  indicating the app handles its own login (suppressing public-exposure
+  warnings).
+- **Domain accounts** stay designed to the same depth, moved to **Slice 2**.

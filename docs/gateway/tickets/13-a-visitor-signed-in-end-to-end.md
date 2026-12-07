@@ -114,3 +114,13 @@ loads on injected Basic auth.
 - To [Jellyfin fitted to the account interface](14-jellyfin-fitted-to-the-account-interface.md):
   the cookie clearing at `/.kelso/callback` leaves browser storage alone, so
   a handoff page must overwrite whatever an earlier mapping left there.
+
+## Revised (2026-12-07)
+
+- **Cookie and storage clearing on HTTPS:** iterating `request.cookies` at
+  `/.kelso/callback` misses app cookies scoped to non-root paths (`/api`,
+  `/admin`). Keep per-cookie deletion for `.local` HTTP, and on HTTPS add
+  `Clear-Site-Data` (sequenced cleanly so it does not wipe the newly set
+  `__Host-kelso_gw_host` cookie in the same response).
+- **AdGuard Home and its no-login copy** are dropped from Slice 1 (see
+  [ticket 06](06-which-apps-prove-the-first-slice.md)).

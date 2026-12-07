@@ -51,3 +51,16 @@ password, of its own or on a domain account) was dropped.
   warning, which is accepted. Its cookie is always `Secure`. Publishing the
   admin route on the real domain stays the operator's choice through kelso.
 
+## Revised (2026-12-07)
+
+- **`kelso-gw` now uses `gateway.sock` (`kelso.gateway`) rather than
+  `kelso.admin`** (see [ticket 10](10-how-the-gateway-runs-an-apps-account-commands.md)).
+  `admin-link` remains unchanged — it is still clean, passwordless, and tied to
+  whoever can run kelso commands.
+- **Two listeners on `main`:** HTTP `:8000` (internal only, for ForwardAuth and
+  `auth.<domain>`) and HTTPS `:8443` (self-signed cert, declared as
+  `[run.main.routes] main = { port = "8443", scheme = "https", admin = true }`,
+  so `${routes.main}` supplies the URL `admin-link` prints). When published
+  through Traefik, that upstream uses `insecureSkipVerify`.
+- Admin state-changing POSTs enforce the same `Origin` check as `auth`.
+

@@ -43,3 +43,29 @@ Decided with the operator, 2026-12-07.
   the sign-in page sits on a visitor's URL is left to "Where a visitor signs
   in".
 
+## Revised (2026-12-07)
+
+- **Standard `[app] network_mode = "open"` (bridge networking)** — `kelso-gw`
+  is a normal kelso app, with zero `network_mode = "host"` exceptions, zero
+  `docker network join`, and identical Compose operation on Linux and macOS
+  Docker Desktop.
+  - `[run.proxy]` publishes `ports` (`80:80`, `443:443`) and includes
+    `extra_hosts = ["host.docker.internal:host-gateway"]` in `[run.proxy.compose]`
+    so it can reach loopback-bound dev apps on Docker Desktop. On a kelso host
+    it dials apps at `<route_address>:<host_port>` directly, just like NPM and
+    Pangolin.
+  - `[run.proxy]` reaches `[run.main]` natively over `kelso-gw`'s private
+    Compose bridge (`http://main:8000` for ForwardAuth and the sign-in host,
+    and `https://main:8443` with `insecureSkipVerify` if the admin route is
+    published). ForwardAuth is genuinely internal and never published.
+  - `[run.main]` listens on two ports: HTTP `:8000` (internal only:
+    ForwardAuth + sign-in host) and HTTPS `:8443` (self-signed cert in `data`,
+    declared as `[run.main.routes] main = { port = "8443", scheme = "https",
+    admin = true }`).
+- **Start group:** `start_group = 4` (routing & connections). `kelso-ui`
+  (`start_group = 0`) stays off gateway access so `kelso down 0` or gateway
+  issues cannot lock the operator out of `kelso-ui`.
+- **ForwardAuth applies only to apps whose access in `kelso-gw` is `gateway`.**
+  `open` and `own` apps bypass ForwardAuth and go straight from Traefik to the
+  upstream.
+

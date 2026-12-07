@@ -102,10 +102,14 @@ Parked post-1.1 ideas kept here as brief reminders, not committed specs.
   a stable host ID and moving `kelso-ui` fully onto kelsod's API).
 - **Scoped credentials.** Issue API tokens restricted to specific verbs (such
   as deploy and logs without restore, purge, or secrets).
-- **A socket per role.** Serve kelsod's API on several sockets with
-  different access, such as `admin.sock` and a `gateway.sock` that serves
-  only the gateway's `/sign-in` endpoints, so the gateway no longer needs
-  `kelso.admin`.
+- **A socket per role.** Expand kelsod's socket split beyond `admin.sock` and
+  `gateway.sock` to an `app.sock` where apps can read/write their own config
+  or tokens and emit events to kelso's activity journal.
+- **Hide app ports from the LAN.** Give operators a way to keep an app's host
+  ports off `route_address` so the app is reachable only through a reverse
+  proxy or gateway (needed for apps that trust `Remote-User` without a shared
+  secret, like Paperless-ngx, or apps with login turned off, like Sonarr
+  `External`). Mechanism left open for now.
 - **Sleeping apps.** Keep apps stopped by default and start them on demand from
   a cron job or incoming request.
 - **Rootless Docker and Podman.** Support rootless container runtimes once

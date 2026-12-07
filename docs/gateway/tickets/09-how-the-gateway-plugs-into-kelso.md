@@ -95,3 +95,29 @@ Decided with the operator, 2026-12-07.
     (`kelso load <gateway>`).
   A gateway that is loaded but stopped is not refused: the app's file is
   written and served once it starts.
+
+## Revised (2026-12-07)
+
+- **`RouteProvider` renamed/extended to `GatewayProvider`.** Providers gain
+  optional sign-in hooks (`register_route` may receive the app's `[sign_in]`
+  metadata and bundle path); Cloudflare, NPM, Pangolin and `noop` simply ignore
+  them. Bare kelso stays fully decoupled.
+- **No `access` in kelso core, no loopback bind override, no provider-mixing
+  refusals.** `kelso-gw` is just another route provider: apps keep their normal
+  `<route_address>:<host_port>` binding (reachable by Traefik at
+  `<route_address>:<host_port>`, or `host.docker.internal:<port>` when
+  `route_address` is loopback on Docker Desktop), and an app can be assigned to
+  `kelso-gw` alongside other providers. Locking an app's ports off the LAN is a
+  separate future kelso feature (see `docs/roadmap.md`).
+- **`apps/` lives in a `temp` volume, not `data`.** Kelso writes
+  `apps/<app-id>.toml` (plus `apps/<app-id>.handoff.html` in Slice 2) into a
+  `temp` volume of `kelso-gw` on route registration / start and deletes it on
+  unregister / purge, so `kelso restore kelso-gw` never overwrites live routes
+  with stale backup data. Kelso re-syncs `apps/` for running gateway-routed
+  apps when `kelso-gw` starts. Config changes still apply on next start
+  (kelso's existing invariant), not mid-run.
+- **Only refusal kept:** assigning a route to a `gateway` provider whose
+  `kelso-gw` app is not loaded (`kelso load kelso-gw`).
+- **mDNS:** kelsod keeps announcing as today, plus announces **`auth.local`**
+  while `kelso-gw` is running with a `local` provider entry (single-label
+  `.local`, since mDNS does not support wildcard subdomains).

@@ -8,11 +8,15 @@ tickets are not listed here; they are the files in [tickets/](tickets/) whose
 ## Destination
 
 Nothing is left to decide before building this first slice: a kelso host with
-the gateway app loaded, where the operator puts a passcode on an app and a
-visitor who types it lands in the app as a mapped app account, or at the app's own
-login. Gateway-managed domain accounts are designed to the same depth, even if
-built second. Failed sign-in attempts are limited. The same app is the LAN
-proxy.
+`kelso-gw` loaded as a `GatewayProvider`, where the operator puts passcodes on
+an app (Mealie at the `header` level, or any app via `pass_through`) and a
+visitor who types one lands in the app as a mapped app account, or at the app's
+own login. Failed sign-in attempts are limited. The same app is the LAN proxy
+and optional DNS-01 TLS terminator. Bare kelso and bundles remain completely
+decoupled and runnable without `kelso-gw`.
+
+Domain accounts and the `session` / `handoff` command hooks (Jellyfin) are
+designed to the same depth and built in Slice 2.
 
 ## Notes
 
@@ -70,8 +74,13 @@ ticket; don't reopen them.
 - Some apps keep their own sign-in (Vaultwarden). That is a named choice,
   not a missing mapping.
 - The gateway owns its state (a SQLite database since [The gateway's state
-  files](tickets/18-the-gateways-state-files.md)) and has its own admin route. Kelso pushes routes to it, as with any provider.
-- The gateway probably needs kelsod socket access, to run commands on apps.
+  files](tickets/18-the-gateways-state-files.md)) and has its own admin route.
+  Kelso pushes routes and optional `[sign_in]` metadata to it through the
+  `GatewayProvider` interface (extended from `RouteProvider`), which other
+  providers ignore.
+- The gateway uses a dedicated `gateway.sock` (`kelso.gateway` connection) to
+  fetch `[sign_in]` secrets and (in Slice 2) run `[sign_in.commands]` — never
+  `kelso.admin`.
 - First run: replaced by `admin-link` in [Who can use the admin
   page](tickets/21-who-can-use-the-admin-page.md); there is no admin password.
 - The first-slice example is an app self-hosters really use, not only a demo
@@ -95,110 +104,140 @@ ticket; don't reopen them.
   storage, which makes Jellyfin the hardest. Nothing was run against a live
   app.
 - [What a sign-in means for an app](tickets/04-what-a-sign-in-means-for-an-app.md):
-  each app's access is open, own or gateway; a passcode (per app, named) or a
-  domain account (one per app) maps to "sign in as" an app account or "pass
-  through"; no mapping is unauthorized; a domain sign-in replaces
+  in `kelso-gw`, each app's access is open, own or gateway (owned by `kelso-gw`,
+  not `manifest.toml` or `kelso config`); a passcode (per app, named) or a
+  domain account (Slice 2, one per app) maps to "sign in as" an app account or
+  "pass through"; no mapping is unauthorized; a domain sign-in replaces
   passcode sign-ins.
 - [How the gateway signs a visitor into an app](tickets/05-how-the-gateway-signs-a-visitor-into-an-app.md):
-  one sign-in level per app: no login, header and credential from manifest
-  lines (the first slice), session and handoff from bundle commands
-  (planned); one app session per visitor; an app that isn't open is
-  reachable only through the gateway; unauthenticated paths planned.
+  three sign-in levels: `header` (Slice 1), and `session` and `handoff` from
+  bundle commands (Slice 2); `no_login` and `credential` dropped; apps keep
+  their normal LAN host ports (hiding ports from the LAN is a separate roadmap
+  feature).
 - [Which apps prove the first slice](tickets/06-which-apps-prove-the-first-slice.md):
-  Mealie at the header level (bumped to 3.29+, secret header, signup off,
-  plus a pass-through test passcode), AdGuard Home at the credential level, and a
-  copied AdGuard Home at no login; several passcodes per app are in the
-  slice.
+  Mealie at the `header` level (bumped to 3.29+, secret header, signup off,
+  plus a pass-through test passcode) with several passcodes per app. AdGuard
+  Home and its no-login copy dropped with `credential` and `no_login`.
 - [The manifest's account interface](tickets/07-the-manifests-account-interface.md):
-  `[app] access` beside `network_mode`, and a `[sign_in]` table whose
-  `level` decides its keys; fixed `headers` at any level; account names from
-  a fixed list, a `list_accounts` command or typed; commands in
-  `[sign_in.commands]`, never logged, with exact JSON contracts.
+  `[app]` unchanged (no `access` key); optional `[sign_in]` with 3 levels
+  (`header`, `session`, `handoff`), fixed `headers`, optional `session_headers`
+  for Traefik forwarding/stripping, `default = ""` allowed on secrets, and
+  commands in `[sign_in.commands]` with exact JSON contracts.
 - [The gateway's proxy and shape](tickets/08-the-gateways-proxy-and-shape.md):
   stock Traefik plus a Python gateway service (kelso-ui's layout) in two run
-  units; the service alone writes Traefik's config from its own state and is
-  a route provider to kelso; only non-`open` routes get the ForwardAuth hop.
+  units under normal `network_mode = "open"` (`start_group = 4`); `proxy`
+  publishes 80/443 and reaches `main` over Compose's private bridge and apps at
+  `<route_address>:<host_port>`; `main` serves ForwardAuth/sign-in on HTTP and
+  `admin = true` on HTTPS; only gateway-access apps get ForwardAuth.
 - [How the gateway plugs into kelso](tickets/09-how-the-gateway-plugs-into-kelso.md):
-  provider kind `gateway` writes one file per app into the gateway's volume,
-  with secret refs whose values come from kelsod; gateway routes bind on
-  loopback behind a host-networked Traefik; one provider entry per domain
-  (`local` over http); never the default by itself; mDNS untouched.
+  `RouteProvider` renamed/extended to `GatewayProvider`; provider kind
+  `gateway` writes `apps/<app-id>.toml` into a `temp` volume (re-synced on
+  gateway start), keeping apps on normal `<route_address>:<host_port>` with no
+  `access` config or provider-mixing refusals in kelso core; mDNS untouched
+  except announcing `auth.local`.
 - [How the gateway runs an app's account commands](tickets/10-how-the-gateway-runs-an-apps-account-commands.md):
-  the gateway pulls over `kelso.admin` (`api_address` on Docker Desktop);
-  kelsod gains `GET /sign-in/{app}/secrets` and a synchronous, unrecorded
-  `POST /sign-in/{app}/cmd/{name}`, both refused unless the app's access is
-  `gateway`; secrets in memory only; push rejected.
+  `kelso-gw` connects over a dedicated `gateway.sock` (`kelso.gateway`, not
+  `kelso.admin`); kelsod serves `GET /sign-in/{app}/secrets` (Slice 1) and
+  synchronous, unrecorded `POST /sign-in/{app}/cmd/{name}` (Slice 2, with
+  `shlex.quote`/`argv` arg safety), refused unless the app declares `[sign_in]`
+  and is routed through a gateway provider.
 - [Where a visitor signs in](tickets/11-where-a-visitor-signs-in.md):
-  one sign-in host per domain (the gateway's `auth` route) where all secrets
-  are typed; one visitor session per browser per domain, linked to a
-  host-only cookie on each app host through a one-time code at
-  `/.kelso/callback`; `/.kelso/` reserved on gateway-access hosts.
+  `kelso-gw` owns `auth.<domain>` and `auth.local` directly (not a kelso
+  route); one visitor session per browser per domain, `__Host-` cookies on
+  HTTPS (plain on `.local`), `Origin` CSRF check on POSTs, strict `return`
+  validation, `401` for non-browser/API calls (`302` for browser navigations),
+  one-time code at `/.kelso/callback`.
 - [The first slice's throttle](tickets/12-the-first-slices-throttle.md):
-  against guessing, not load: in-memory buckets of failed attempts, per app
-  for passcodes and per sign-in host for domain sign-ins, 3 a minute by
-  default (`adv_config`); operator-typed passcodes with a live guess-time
-  estimate; every attempt logged; PIN renamed passcode.
+  in-memory buckets of failed attempts: per IP + app (default 5/min) with a
+  global per-app fallback (default 20/min) so a bot locks itself out while
+  distributed guessing still triggers a lockout alert; operator-typed passcodes
+  with a live guess-time estimate; every attempt logged.
 - [A visitor signed in end to end](tickets/13-a-visitor-signed-in-end-to-end.md):
-  the prototype works at all three first-slice levels (Mealie, AdGuard Home
-  and its no-login copy) with a ~1 ms hop and no header spoofing; Mealie's
-  header sign-in starts its own long-lived session, so `/.kelso/callback`
-  now expires every app cookie on the host when it links a browser.
+  the prototype works with a ~1 ms hop and no header spoofing; `/.kelso/callback`
+  expires every app cookie on `.local` HTTP and uses `Clear-Site-Data` on HTTPS
+  (sequenced before setting the new host cookie) to clear non-root `Path`
+  cookies and storage too.
 - [Sign-out and expiry](tickets/15-sign-out-and-expiry.md): a visitor
   session slides, ending after 14 days unused; the visitor signs out on
   `auth.<domain>/`, which ends only the visitor session; the operator ends
-  sessions from the admin page; a changed mapping unlinks that app.
+  sessions from the admin page; rotating a passcode ends its active sessions; a
+  changed mapping unlinks that app.
 - [Jellyfin fitted to the account interface](tickets/14-jellyfin-fitted-to-the-account-interface.md):
-  Jellyfin fits the handoff level through Quick Connect approved by an API
-  key, with no stored password; `storage` becomes a free-form `handoff`
-  object for the page; `end_session` gets `start_session`'s bytes and is
-  required at handoff, since browser storage outlives the cookie reset; an
-  app-minted key is an optional config that fails at sign-in.
+  (Slice 2) Jellyfin fits `handoff` through Quick Connect approved by an API
+  key (`default = ""` secret, no `unset-{hex:8}`); script mounted outside
+  `/kelso`, `handoff.html` copied beside `apps/<app-id>.toml`, per-`(sid, app)`
+  lock on `start_session`, `end_session` required at handoff.
 - [The guide for fitting an app](tickets/16-the-guide-for-fitting-an-app.md):
-  reference in `manifest.md`, walkthrough as `kelso agent-help sign-in`
-  (curl the dev app, take the first level that fits, `own` is a valid end,
-  the operator proves it in a browser); `kelso sign-in test` prints shapes,
-  never values, and always runs `end_session`; examples are the real
-  bundles; the Unifi case study gains a sign-in step.
+  reference in `manifest.md`, walkthrough as `kelso agent-help sign-in` (3-level
+  ladder: `header`, `session`, `handoff`; header apps must require a proxy
+  secret or trusted-IP check while LAN ports remain open); `kelso sign-in test`
+  prints shapes, never values, and runs `end_session`; examples are Mealie
+  (Slice 1) and Jellyfin (Slice 2).
 - [The gateway's name](tickets/17-the-gateways-name.md): `kelso-gw`, app id
   `net.klso.kelso-gw`.
 - [A credential the app refuses](tickets/23-a-credential-the-app-refuses.md):
-  no retry or lockout handling; the visitor sees a page and the gateway
-  logs an error naming the app's config, and the operator fixes it.
+  **obsoleted** when `level = "credential"` was dropped during the 2026-12-07
+  simplification pass.
 - [The gateway's state files](tickets/18-the-gateways-state-files.md):
-  an ordinary SQLite database in a `data` volume, migrated with
-  yoyo-migrations; passcodes scrypt-hashed, cookies SHA-256-hashed, app
-  sessions kept as printed; sessions survive a restart; an unloaded app
-  keeps its passcodes.
-- [Domain accounts](tickets/20-domain-accounts.md): one list per gateway,
-  which serves one domain plus `local`; `kelso-gw` commands create, reset
-  (printing a 24-hour setup link), delete and map accounts; username and
-  password only; no self-service change, disable or rename.
+  SQLite (`gateway.db`, WAL + `busy_timeout`, `yoyo-migrations`) in `data`;
+  Traefik config and kelso's `apps/` files in `temp` (re-synced on start);
+  passcodes scrypt-hashed (rotating ends sessions), cookies SHA-256-hashed;
+  sessions survive restarts; an unloaded app keeps its passcodes.
+- [Domain accounts](tickets/20-domain-accounts.md): (Slice 2) one list per
+  gateway (`<domain>` plus `local`); `kelso-gw` commands create, reset
+  (24-hour setup link), delete and map accounts; username and password only.
 - [A passcode over plain HTTP](tickets/19-a-passcode-over-plain-http.md):
   passcodes allowed on `local` with a one-line warning; domain sign-in on
-  `local` only when the gateway has no real domain; `Secure` cookies off on
-  `local` only.
+  `local` only when the gateway has no real domain; `Secure` and `__Host-`
+  cookies on the real domain, plain non-`Secure` on `local`.
 - [Who can use the admin page](tickets/21-who-can-use-the-admin-page.md):
   no admin password; `kelso cmd kelso-gw admin-link` prints a 10-minute
   one-time link to an admin session (12 hours unused); the admin page is
-  always HTTPS, self-signed when not published.
+  always HTTPS (`main` route, self-signed when not published).
 - [The first-time setup flow](tickets/22-the-first-time-setup-flow.md): no
-  domain needed; `domain` is regular config; DNS-01 wildcard certificates by
-  Traefik; a read-only five-step setup checklist; a missing sign-in host
-  gets a plain page, not a refusal.
+  domain needed; `domain` is regular config; DNS-01 wildcard cert via a small
+  Python wrapper mapping `dns_provider` + `dns_api_token` to Traefik's provider
+  env vars (Cloudflare tested); `auth.<domain>` / `auth.local` built in (no
+  `route.auth` step); read-only setup checklist.
+- [The slice's build order](tickets/25-the-slices-build-order.md): seven
+  incremental Slice 1 steps — (1) manifest `[sign_in]` + `default = ""` secrets
+  + `kelso sign-in test`, (2) `GatewayProvider` + `gateway` kind + mDNS
+  `auth.local`, (3) `gateway.sock` + `GET /sign-in/{app}/secrets`, (4)
+  `kelso-gw` plain LAN proxy, (5) HTTPS admin + `admin-link` + passcode UI, (6)
+  passcode sign-in/ForwardAuth/throttling + Mealie bundle, (7) DNS-01 TLS
+  wrapper + real-domain HTTPS + ticket 24 docs. Slice 2 adds `session`/`handoff`
+  on Jellyfin and domain accounts.
 
 ## Not yet specified
 
 Nothing. The last decisions are open tickets.
 
+## Slice 2 (designed, built after Slice 1)
+
+- **Domain accounts** ([ticket 20](tickets/20-domain-accounts.md)): `create-user`,
+  `reset-password`, `delete-user`, `map-user`, `list-users`, setup links, and
+  domain sign-in on `auth.<domain>`.
+- **`session` and `handoff` sign-in levels** ([ticket 05](tickets/05-how-the-gateway-signs-a-visitor-into-an-app.md),
+  [ticket 10](tickets/10-how-the-gateway-runs-an-apps-account-commands.md),
+  [ticket 14](tickets/14-jellyfin-fitted-to-the-account-interface.md)):
+  `POST /sign-in/{app}/cmd/{name}`, Jellyfin Quick Connect bundle, `handoff.html`,
+  and `kelso sign-in test` exercising `start_session` + `end_session`.
+
 ## Out of scope
 
+- **Hiding app ports from the LAN.** Kept as a separate, general kelso feature
+  on [docs/roadmap.md](../roadmap.md). Until then, `header`-level bundles must
+  require a shared proxy secret or trusted-IP check.
+- **`no_login` and `credential` sign-in levels.** Dropped during simplification:
+  apps with no login need no `[sign_in]` section to sit behind a passcode door,
+  and HTTP Basic auth can be revisited only if a real bundle needs it.
 - **dom-id (P2 identity).** Not built yet. This work will inform it. A sign-in
   method stays a pluggable thing so it can be added later.
 - **How a non-technical person gets a domain.** A known problem for the
   project, not this map's.
-- **Layered throttling.** Login attempts per address and endpoint, per-visitor
-  buckets, and the operator's view of them. The first slice limits failed
-  sign-ins only; the rest will come later.
+- **Layered throttling.** Per-visitor buckets, endpoint limits, and the
+  operator's view of them. The first slice has per-IP+app plus global fallback
+  buckets on failed sign-ins only.
 - **Operator-defined throttle buckets and a UI for request limits.** Where
   `own` apps (Vaultwarden) and load protection get a gateway throttle. See
   [The first slice's throttle](tickets/12-the-first-slices-throttle.md).
@@ -206,14 +245,8 @@ Nothing. The last decisions are open tickets.
   on the admin page; that could be a footgun later. See [The first-time
   setup flow](tickets/22-the-first-time-setup-flow.md).
 - **Merging the gateway with kproxy.**
-- **The gateway takes over `.local` names from kelsod's mDNS.** Likely by
-  announcing its own routes from the host-networked proxy, so kelsod's
-  responder can go. Beyond the first slice, where mDNS is left alone; see
-  [How the gateway plugs into kelso](tickets/09-how-the-gateway-plugs-into-kelso.md).
-- **A socket of its own for the gateway.** Serving the `/sign-in` endpoints
-  on a `gateway.sock` instead of the admin socket, as part of socket-based
-  auth for kelsod. The first slice uses `kelso.admin`; see [How the gateway
-  runs an app's account commands](tickets/10-how-the-gateway-runs-an-apps-account-commands.md).
+- **The gateway takes over `.local` names from kelsod's mDNS.** Beyond the
+  first slice, where kelsod's mDNS stays as-is plus announcing `auth.local`.
 - **The gateway as an OpenID Connect provider.** Too large for a small
   cloud, and close to dom-id.
 - **Moving an app's gateway fit out of the manifest** (to an

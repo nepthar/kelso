@@ -61,3 +61,13 @@ one" from charting.
   The operator is sure it can be built.
 - To [A visitor signed in end to end](13-a-visitor-signed-in-end-to-end.md):
   the apps above.
+
+## Revised (2026-12-07)
+
+- **Slice 1 is proved on Mealie alone** (`header` level, bumped to 3.29+,
+  `X-Mealie-Reverse-Proxy-Secret`, signup off, several passcodes including a
+  `pass_through` passcode). Because Mealie requires its proxy secret header,
+  it remains safe when reachable directly at `<route_address>:<host_port>` on
+  bare kelso or the LAN (hitting `ip:port` shows Mealie's normal login page).
+- **AdGuard Home and its no-login copy are dropped from Slice 1** along with
+  the `credential` and `no_login` levels. Jellyfin (`handoff`) is Slice 2.

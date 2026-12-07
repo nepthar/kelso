@@ -100,3 +100,9 @@ clear it at the next `/.kelso/callback`.
   file; links to a visitor's apps on the sign-in host.
 - To the guide for fitting an app: an app's own sign-out button under
   header or credential sign-in.
+
+## Revised (2026-12-07)
+
+- **Rotating a passcode ends all active sessions made with it** (matching
+  domain-account password resets), rather than leaving existing visitors signed
+  in for 14 sliding days.

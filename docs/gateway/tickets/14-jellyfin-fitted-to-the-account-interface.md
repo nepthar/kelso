@@ -166,3 +166,26 @@ cmd = "/kelso/sign-in.sh end"
   expire.
 - To the fog, the operator is told: a failed `end_session` is an app
   session that may still be valid.
+
+## Revised (2026-12-07 — Slice 2 notes)
+
+- **Optional secret replaces `unset-{hex:8}`:** `gateway_key` uses
+  `default = ""` on `secret = true` (now allowed by
+  [ticket 07](07-the-manifests-account-interface.md)), and `sign-in.sh` checks
+  `[ -n "$KEY" ]` instead of `unset*`.
+- **Mount outside `/kelso`:** `/kelso` is reserved by `manifest.py`, so mount
+  `sign-in.sh` at e.g. `/app/sign-in.sh`.
+- **Delivery of `handoff.html`:** kelso copies `handoff_page` into `kelso-gw`'s
+  `temp` volume beside `apps/<app-id>.toml` (e.g., `apps/<app-id>.handoff.html`).
+- **Build hardening for Slice 2:**
+  - Hold a per-`(sid, app)` lock around `start_session` in `main` so parallel
+    requests (`/` + `/favicon.ico`) cannot mint and orphan duplicate Jellyfin
+    devices.
+  - In `handoff.html`, guard the redirect with
+    `back.startsWith("/") && !back.startsWith("//")` (preventing protocol-relative
+    open redirects).
+  - In `sign-in.sh`, avoid unescaped regex interpolation of `$account` in
+    `grep` so metacharacters in usernames cannot match the wrong user.
+- **LAN TVs & native clients:** because apps keep their normal
+  `<route_address>:8096` LAN binding, local TVs and native Jellyfin clients
+  continue to work on the LAN directly without needing `unauthenticated_paths`.

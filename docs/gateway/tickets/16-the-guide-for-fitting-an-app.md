@@ -129,3 +129,19 @@ no `demo-sign-in` bundle (Mealie covers the header level).
 - To the fog, glossary and docs changes that ship with the slice: the
   `[sign_in]` manifest section, the `sign-in` topic, the two links and the
   case study's sign-in step.
+
+## Revised (2026-12-07)
+
+- **Three-level ladder only:** `header` (Slice 1), `session` (Slice 2), and
+  `handoff` (Slice 2). `no_login` and `credential` are dropped; there is no
+  `[app] access` key in `manifest.toml` (leaving `[sign_in]` out is the valid
+  stopping point when an app keeps its own login or only needs a passcode door).
+- **LAN-port safety rule for `header` apps:** call out clearly that while apps
+  keep their `<route_address>:<host_port>` LAN binding, a `header`-level bundle
+  must require a shared proxy secret (`headers`) or a trusted-IP check so LAN
+  clients cannot spoof headers at `ip:port`.
+- **Updated tips:** use `default = ""` on optional secrets (not `unset-{hex:8}`),
+  mount command scripts outside `/kelso`, and avoid raw regex interpolation in
+  shell scripts.
+- **Worked examples:** Mealie (`header`, Slice 1) and Jellyfin (`handoff`,
+  Slice 2); no AdGuard Home bundles.

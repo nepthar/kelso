@@ -69,3 +69,12 @@ Stored hashed with salted `hashlib.scrypt` in `gateway.db`.
 
 **Cut from the first version** (see the map's Out of scope): a visitor
 changing their own password, disabling an account, renaming, second factors.
+
+## Revised (2026-12-07)
+
+- **Moved to Slice 2.** Slice 1 ships passcodes only; domain accounts keep this
+  design and build second.
+- **CLI/server coordination:** `delete-user`, `reset-password` and `map-user`
+  must coordinate cleanly with the running `main` process (no stale in-memory
+  session cache, and calling `end_session` where applicable when ending
+  `session`/`handoff` app sessions).

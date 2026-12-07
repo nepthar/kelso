@@ -88,3 +88,19 @@ Decided with the operator, 2026-12-07.
 - To [Jellyfin fitted to the account interface](14-jellyfin-fitted-to-the-account-interface.md):
   `start_session` runs through `POST /sign-in/{app}/cmd/start_session`,
   with a 30-second limit the visitor waits through.
+
+## Revised (2026-12-07)
+
+- **Dedicated `gateway.sock` (`kelso.gateway` connection) instead of
+  `kelso.admin` — built in Slice 1.** `kelso-gw` is the most internet-exposed
+  container on the host, so it does not receive `kelso.admin`. `kelsod` serves
+  only `/sign-in/*` on a separate `gateway.sock` (first step toward splitting
+  `admin.sock`, `gateway.sock`, and a future `app.sock`). On Docker Desktop,
+  `gateway_api_address` (or `api_address`) points to that listener over TCP.
+- **Target-app check without core `access`:** both endpoints return 403 unless
+  the app declares `[sign_in]` and has a route registered on a gateway
+  provider, and 404 for unknown command names.
+- **Slice 1 vs. Slice 2:** Slice 1 needs only `GET /sign-in/{app}/secrets`.
+  `POST /sign-in/{app}/cmd/{name}` moves to **Slice 2** and must pass
+  arguments safely via `shlex.quote` or `argv` (never raw shell string
+  concatenation).

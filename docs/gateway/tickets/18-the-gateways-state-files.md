@@ -73,3 +73,18 @@ state files) apply.
   gateway uses `sqlite3` directly and Alembic brings SQLAlchemy. Forward
   only: going back a version is `kelso restore`, which restores the database
   with the bundle it was backed up with.
+
+## Revised (2026-12-07)
+
+- **Kelso's `apps/` folder lives in a `temp` volume** beside Traefik's derived
+  config (not in `data`), so `kelso restore kelso-gw` never overwrites live
+  routes with stale backup data. Kelso re-syncs `apps/` for running
+  gateway-routed apps when `kelso-gw` starts.
+- **SQLite concurrency:** enable WAL mode and `busy_timeout` so `kelso cmd
+  kelso-gw ...` commands (`admin-link`, and Slice 2 domain-account commands) do
+  not contend with ForwardAuth `last_seen` writes.
+- **Rotating a passcode ends its active sessions** (revised from "ends
+  nothing"; see [ticket 15](15-sign-out-and-expiry.md)).
+- **App-session storage (Slice 2):** keep raw `start_session` bytes for now;
+  revisit whether to split out a non-secret `end_data` field when building
+  Slice 2.

@@ -105,9 +105,10 @@ A person arriving at an app's route through the gateway.
 _Avoid_: user, guest
 
 **Access**:
-An app's choice of who signs a visitor in: **open** (nobody), **own** (the app
-itself) or **gateway** (the gateway, through account mappings). Covers every
-route of the app.
+An app's setting inside `kelso-gw` for who signs a visitor in: **open**
+(nobody), **own** (the app itself; suppresses public-exposure warnings in the
+gateway UI) or **gateway** (the gateway, through account mappings). Owned by
+the gateway, not the manifest or `kelso config`.
 _Avoid_: auth mode, protection
 
 **Sign-in method**:
@@ -138,11 +139,11 @@ _Avoid_: refused, denied
 
 **Sign-in level**:
 How the gateway makes an app treat a visitor as their mapped app account. One
-per app: **no login** (the app's own login is off and it has one app
-account), **header** (the app trusts a header naming the app account),
-**credential** (a fixed credential for the app account on every request),
+per app: **header** (the app trusts a header naming the app account),
 **session** (a bundle command starts an app session) or **handoff** (a bundle
 command starts an app session and a handoff page gives it to the browser).
+Apps without a `[sign_in]` section can still use gateway passcodes with **pass
+through** (or act as a plain passcode door for apps with no login).
 _Avoid_: auth mode, sign-in method
 
 **App session**:
@@ -162,9 +163,10 @@ the app's own login. Not the same as unauthorized.
 _Avoid_: skip path, open path, bypass
 
 **Sign-in host**:
-The gateway's own visitor-facing host on a domain, such as `auth.local`, where
-a visitor enters a passcode or signs in to the domain, signs out, and is told
-when they are unauthorized. The only place a visitor types a secret.
+The gateway's own visitor-facing host on a domain, `auth.local` and
+`auth.<domain>`, owned directly by `kelso-gw`. Where a visitor enters a
+passcode or signs in to the domain, signs out, and is told when they are
+unauthorized. The only place a visitor types a secret.
 _Avoid_: login page, portal
 
 **Visitor session**:

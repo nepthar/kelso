@@ -52,3 +52,11 @@ flow's question.
   real domain, off on `local`. Each domain keeps its own cookies and visitor
   sessions, so a cookie captured on `local` is worth only that browser's
   `local` sign-ins.
+
+## Revised (2026-12-07)
+
+- **Cookies on the real domain** use the `__Host-` prefix alongside `Secure`,
+  `HttpOnly`, and `SameSite=Lax` (`__Host-kelso_gw`, `__Host-kelso_gw_host`),
+  while `local` keeps plain cookie names without `Secure` (see
+  [ticket 11](11-where-a-visitor-signs-in.md)). Domain accounts move to
+  **Slice 2**, keeping this rule unchanged when they ship.
