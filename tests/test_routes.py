@@ -26,10 +26,10 @@ from kelso.lib.recovery import master_key_from
 from kelso.lib.routes import (
   PROVIDERS,
   CloudflareTunnelRouteProvider,
+  GatewayProvider,
   NginxProxyManagerRouteProvider,
   NoopRouteProvider,
   PangolinRouteProvider,
-  RouteProvider,
   RouteProviderError,
   get_route_provider,
 )
@@ -211,7 +211,8 @@ def test_the_first_provider_gives_a_route_its_url():
   spec = _spec(ROUTES)
   domains = {"pangolin": "example.com", "npm": "home.lan"}
   config = SimpleNamespace(
-    provider_domain=lambda tag: domains.get(tag, PLACEHOLDER_DOMAIN)
+    provider_domain=lambda tag: domains.get(tag, PLACEHOLDER_DOMAIN),
+    provider_scheme=lambda tag: "https",
   )
   for order, url in [
     (("pangolin", "npm"), "https://photos.example.com"),
@@ -609,7 +610,7 @@ def test_every_config_kind_has_a_provider():
 
 
 def test_provider_must_implement_from_config(tmp_path):
-  class Halfway(RouteProvider):
+  class Halfway(GatewayProvider):
     KIND = "halfway"
 
   with pytest.raises(NotImplementedError):
@@ -621,7 +622,7 @@ def test_provider_must_implement_from_config(tmp_path):
 
 
 def test_required_args_are_checked_against_the_tagged_block():
-  class Demanding(RouteProvider):
+  class Demanding(GatewayProvider):
     KIND = "demanding"
     REQUIRED_ARGS = ("endpoint", "token")
 
@@ -1361,6 +1362,7 @@ def _run_data(
     provider_domain=lambda tag: (
       "home.example" if tag and tag != "none" else PLACEHOLDER_DOMAIN
     ),
+    provider_scheme=lambda tag: "https",
     link_address="localhost",
   )
   return AppRunData(
@@ -1403,6 +1405,7 @@ def _preflight_with(provider, spec):
   ctx = SimpleNamespace(
     config=SimpleNamespace(
       provider_domain=lambda tag: "home.example",
+      provider_scheme=lambda tag: "https",
       route_providers={"web": {"kind": "noop", "domain": "home.example"}},
     ),
     kelso_db=lambda: None,

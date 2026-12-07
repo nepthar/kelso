@@ -1555,7 +1555,7 @@ class _RecordingRouteProvider:
     self.unregistered = []
     self._owners = owners or {}
 
-  def register_route(self, app, port, subdomain, domain, scheme="http"):
+  def register_route(self, app, port, subdomain, domain, scheme="http", sign_in=None):
     self.registered.append((app, port, subdomain, domain, scheme))
     self._owners[subdomain] = app
 

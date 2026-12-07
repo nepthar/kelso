@@ -10,10 +10,11 @@ import requests
 from kelso.lib.apps import AppID
 from kelso.lib.config import RouteProviderEntry
 from kelso.lib.configflow import ConfigField
+from kelso.lib.manifest import SignInEntry
 from kelso.lib.store import KelsoStore
 
 from .base import (
-  RouteProvider,
+  GatewayProvider,
   RouteProviderError,
   RouteProviderUnreachable,
   refuse_foreign_route,
@@ -26,7 +27,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("kelso.routes")
 
 
-class NginxProxyManagerRouteProvider(RouteProvider):
+class NginxProxyManagerRouteProvider(GatewayProvider):
   KIND = "nginx_proxy_manager"
   REQUIRED_ARGS = ("endpoint", "email", "password_secret")
 
@@ -173,7 +174,7 @@ class NginxProxyManagerRouteProvider(RouteProvider):
   def _domain_name(self, subdomain: str | None, domain: str) -> str:
     return f"{subdomain}.{domain}" if subdomain else domain
 
-  # ── RouteProvider interface ───────────────────────────────────────────
+  # ── GatewayProvider interface ───────────────────────────────────────────
 
   def validate(self) -> list[str]:
     try:
@@ -196,6 +197,7 @@ class NginxProxyManagerRouteProvider(RouteProvider):
     subdomain: str,
     domain: str,
     scheme: str = "http",
+    sign_in: SignInEntry | None = None,
   ):
     domain_name = self._domain_name(subdomain, domain)
     cert_id = self._wildcard_certificate_id()

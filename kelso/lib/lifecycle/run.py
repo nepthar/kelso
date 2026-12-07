@@ -31,6 +31,7 @@ from kelso.lib.lifecycle.routes import (
   preflight_app_routes,
   refuse_taken_subdomains,
   register_app_routes,
+  resync_gateway_routes,
   take_down_routes,
 )
 from kelso.lib.observations import changes_since_start
@@ -131,7 +132,8 @@ def start(
 
     try:
       if unreachable is None:
-        register_app_routes(run_data, ctx)
+        register_app_routes(run_data, ctx, spec.sign_in)
+        resync_gateway_routes(app, ctx)
     except RouteProviderUnreachable as e:
       unreachable = e
     except RouteProviderError as e:

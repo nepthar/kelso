@@ -8,9 +8,10 @@ import requests
 from kelso.lib.apps import AppID
 from kelso.lib.config import RouteProviderEntry
 from kelso.lib.configflow import ConfigField
+from kelso.lib.manifest import SignInEntry
 
 from .base import (
-  RouteProvider,
+  GatewayProvider,
   RouteProviderError,
   RouteProviderUnreachable,
   refuse_foreign_route,
@@ -26,7 +27,7 @@ logger = logging.getLogger("kelso.routes")
 LOOPBACK_ADDRESSES = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
 
 
-class CloudflareTunnelRouteProvider(RouteProvider):
+class CloudflareTunnelRouteProvider(GatewayProvider):
   KIND = "cloudflare_tunnel"
   REQUIRED_ARGS = ("account_id", "tunnel_id", "api_token_secret")
 
@@ -209,7 +210,7 @@ class CloudflareTunnelRouteProvider(RouteProvider):
   def _hostname(self, subdomain: str | None, domain: str) -> str:
     return f"{subdomain}.{domain}" if subdomain else domain
 
-  # ── RouteProvider interface ───────────────────────────────────────────
+  # ── GatewayProvider interface ───────────────────────────────────────────
 
   def validate(self) -> list[str]:
     try:
@@ -262,6 +263,7 @@ class CloudflareTunnelRouteProvider(RouteProvider):
     subdomain: str,
     domain: str,
     scheme: str = "http",
+    sign_in: SignInEntry | None = None,
   ):
     hostname = self._hostname(subdomain, domain)
 

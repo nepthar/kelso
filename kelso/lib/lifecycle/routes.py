@@ -3,12 +3,14 @@ from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG
 from kelso.lib.docker import running_apps
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle._common import logger
+from kelso.lib.manifest import SignInEntry
 from kelso.lib.routes import (
   RouteProviderError,
   get_route_provider,
   refuse_foreign_route,
   route_ip,
 )
+from kelso.lib.routes.gateway import gateway_app
 from kelso.lib.run_layout import AppRunData, AssignedRoute, loaded_routes
 
 
@@ -65,7 +67,9 @@ def refuse_taken_subdomains(run_data: AppRunData, ctx: KelsoCtx) -> None:
     )
 
 
-def register_app_routes(run_data: AppRunData, ctx: KelsoCtx) -> None:
+def register_app_routes(
+  run_data: AppRunData, ctx: KelsoCtx, sign_in: SignInEntry | None = None
+) -> None:
   routes = assigned_routes(run_data, ctx)
   if not routes:
     return
@@ -81,7 +85,12 @@ def register_app_routes(run_data: AppRunData, ctx: KelsoCtx) -> None:
     provider = get_route_provider(ctx, tag)
     domain = ctx.config.provider_domain(tag)
     provider.register_route(
-      run_data.app, host_port, route.subdomain, domain, scheme=route.scheme
+      run_data.app,
+      host_port,
+      route.subdomain,
+      domain,
+      scheme=route.scheme,
+      sign_in=sign_in,
     )
     logger.info(
       "registered route %s via %s: %s.%s -> %s://%s:%d",
@@ -93,6 +102,36 @@ def register_app_routes(run_data: AppRunData, ctx: KelsoCtx) -> None:
       target,
       host_port,
     )
+
+
+def resync_gateway_routes(gateway: AppID, ctx: KelsoCtx) -> None:
+  """Write again what running apps have on the gateway app that just started."""
+  tags = {
+    tag
+    for tag, conf in ctx.config.route_providers.items()
+    if conf.kind == "gateway" and gateway_app(conf) == gateway
+  }
+  if not tags:
+    return
+  for app in sorted(running_apps() - {gateway}):
+    try:
+      spec = ctx.loaded_spec(app)
+      routes = loaded_routes(app, ctx)
+    except (ValueError, TypeError) as e:
+      logger.warning("%s: not sending its routes to %s: %s", app, gateway, e)
+      continue
+    if spec is None:
+      continue
+    for route in routes.values():
+      for tag in tags.intersection(route.providers):
+        get_route_provider(ctx, tag).register_route(
+          AppID(app),
+          route.host_port,
+          route.subdomain,
+          ctx.config.provider_domain(tag),
+          scheme=route.scheme,
+          sign_in=spec.sign_in,
+        )
 
 
 def take_down_routes(app: AppID, ctx: KelsoCtx) -> None:

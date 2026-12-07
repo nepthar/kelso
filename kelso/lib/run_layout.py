@@ -34,7 +34,6 @@ from kelso.lib.spec import (
 from kelso.lib.store import AppStore
 from kelso.lib.util import (
   KLSO_KEY_PREFIX,
-  PUBLIC_ROUTE_SCHEME,
   ROUTE_KEY_PREFIX,
   EnvTemplate,
 )
@@ -598,7 +597,8 @@ def _route_urls(
     if not route.subdomain:
       continue
     domain = config.provider_domain(route.primary_provider)
-    urls[name] = f"{PUBLIC_ROUTE_SCHEME}://{route.subdomain}.{domain}"
+    scheme = config.provider_scheme(route.primary_provider)
+    urls[name] = f"{scheme}://{route.subdomain}.{domain}"
   return urls
 
 
@@ -606,7 +606,8 @@ def provider_route_urls(route: AssignedRoute, config: Config) -> dict[str, str]:
   if not route.subdomain:
     return {}
   return {
-    tag: f"{PUBLIC_ROUTE_SCHEME}://{route.subdomain}.{config.provider_domain(tag)}"
+    tag: f"{config.provider_scheme(tag)}://{route.subdomain}."
+    f"{config.provider_domain(tag)}"
     for tag in route.providers
   }
 

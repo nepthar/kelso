@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG
 from kelso.lib.config_edit import set_route_address, set_route_provider
 from kelso.lib.configflow import ConfigField, ConfigRequest, ConfigResponse
-from kelso.lib.routes import PROVIDERS, RouteProvider
+from kelso.lib.routes import PROVIDERS, GatewayProvider
 
 if TYPE_CHECKING:
   from kelso.lib.kelso import KelsoCtx
@@ -32,7 +32,7 @@ def configurable_kinds() -> list[str]:
 
 def resolve_route_provider(
   tag: str, ctx: KelsoCtx, kind: str = ""
-) -> type[RouteProvider]:
+) -> type[GatewayProvider]:
   if tag == NONE_ROUTE_PROVIDER_TAG:
     raise ValueError(f"{tag!r} is the built-in no-op provider; pick another tag")
   existing = ctx.config.route_providers.get(tag)
@@ -55,7 +55,7 @@ def resolve_route_provider(
 
 
 def route_provider_config_request(
-  tag: str, provider: type[RouteProvider], ctx: KelsoCtx
+  tag: str, provider: type[GatewayProvider], ctx: KelsoCtx
 ) -> ConfigRequest:
   existing = ctx.config.route_providers.get(tag)
   fields = []
@@ -93,7 +93,7 @@ def route_provider_config_request(
 
 
 def apply_route_provider_config(
-  tag: str, provider: type[RouteProvider], response: ConfigResponse, ctx: KelsoCtx
+  tag: str, provider: type[GatewayProvider], response: ConfigResponse, ctx: KelsoCtx
 ) -> list[str]:
   request = route_provider_config_request(tag, provider, ctx)
   errors = request.validate(response.values)

@@ -8,9 +8,10 @@ import requests
 from kelso.lib.apps import AppID
 from kelso.lib.config import RouteProviderEntry
 from kelso.lib.configflow import ConfigField
+from kelso.lib.manifest import SignInEntry
 
 from .base import (
-  RouteProvider,
+  GatewayProvider,
   RouteProviderError,
   RouteProviderUnreachable,
   refuse_foreign_route,
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("kelso.routes")
 
 
-class PangolinRouteProvider(RouteProvider):
+class PangolinRouteProvider(GatewayProvider):
   KIND = "pangolin"
   REQUIRED_ARGS = ("endpoint", "org_id", "site", "api_key_secret")
 
@@ -283,7 +284,7 @@ class PangolinRouteProvider(RouteProvider):
   def _domain_name(self, subdomain: str | None, domain: str) -> str:
     return f"{subdomain}.{domain}" if subdomain else domain
 
-  # ── RouteProvider interface ───────────────────────────────────────────
+  # ── GatewayProvider interface ───────────────────────────────────────────
 
   def validate(self) -> list[str]:
     try:
@@ -317,6 +318,7 @@ class PangolinRouteProvider(RouteProvider):
     subdomain: str,
     domain: str,
     scheme: str = "http",
+    sign_in: SignInEntry | None = None,
   ):
     # Resolve first so a missing policy refuses before we create a resource.
     self._policy_id()

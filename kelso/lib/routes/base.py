@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from kelso.lib.apps import AppID
 from kelso.lib.config import RouteProviderEntry
 from kelso.lib.configflow import ConfigField
+from kelso.lib.manifest import SignInEntry
 from kelso.lib.route_address import RouteAddressError
 from kelso.lib.store import KelsoStore
 
@@ -41,7 +42,7 @@ def route_ip(ctx: KelsoCtx) -> str:
   return address
 
 
-class RouteProvider:
+class GatewayProvider:
   # The config `kind` that selects this provider. `get_route_provider` builds
   # its dispatch table from these, so a new provider only has to set one.
   KIND: str = ""
@@ -58,7 +59,7 @@ class RouteProvider:
     tag: str,
     conf: RouteProviderEntry,
     ctx: KelsoCtx,
-  ) -> RouteProvider:
+  ) -> GatewayProvider:
     raise NotImplementedError
 
   @classmethod
@@ -87,6 +88,7 @@ class RouteProvider:
     subdomain: str,
     domain: str,
     scheme: str = "http",
+    sign_in: SignInEntry | None = None,
   ):
     raise NotImplementedError
 
@@ -103,7 +105,7 @@ class RouteProvider:
     raise NotImplementedError
 
 
-class NoopRouteProvider(RouteProvider):
+class NoopRouteProvider(GatewayProvider):
   KIND = "noop"
 
   @classmethod
@@ -127,6 +129,7 @@ class NoopRouteProvider(RouteProvider):
     subdomain: str,
     domain: str,
     scheme: str = "http",
+    sign_in: SignInEntry | None = None,
   ):
     route = f"{subdomain}.{domain}"
     owner = self.owners.get(subdomain)
