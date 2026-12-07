@@ -97,3 +97,78 @@ is typed at a prompt or read from stdin, and shown only by revealing it. A
 *host secret* is one `config.toml`
 refers to, such as a route provider's password.
 _Avoid_: password, credential
+
+### Gateway
+
+**Visitor**:
+A person arriving at an app's route through the gateway.
+_Avoid_: user, guest
+
+**Access**:
+An app's choice of who signs a visitor in: **open** (nobody), **own** (the app
+itself) or **gateway** (the gateway, through account mappings). Covers every
+route of the app.
+_Avoid_: auth mode, protection
+
+**Sign-in method**:
+A way a visitor proves something to the gateway: a passcode or a domain
+account.
+
+**Passcode**:
+A named secret that belongs to one app and has exactly one account mapping.
+_Avoid_: PIN, share code
+
+**Domain account**:
+A username and password valid on the gateway's domain and on `local`, with at
+most one account mapping per app.
+_Avoid_: gateway user, login
+
+**App account**:
+An account inside an app, such as Jellyfin's `family`.
+_Avoid_: user, connection
+
+**Account mapping**:
+What a sign-in means for one app: **sign in as** a named app account, or
+**pass through** to the app's own login.
+_Avoid_: rule, binding
+
+**Unauthorized**:
+A sign-in with no account mapping for the app. Not an outcome anyone sets.
+_Avoid_: refused, denied
+
+**Sign-in level**:
+How the gateway makes an app treat a visitor as their mapped app account. One
+per app: **no login** (the app's own login is off and it has one app
+account), **header** (the app trusts a header naming the app account),
+**credential** (a fixed credential for the app account on every request),
+**session** (a bundle command starts an app session) or **handoff** (a bundle
+command starts an app session and a handoff page gives it to the browser).
+_Avoid_: auth mode, sign-in method
+
+**App session**:
+An app's own record that one visitor is signed in as an app account, started
+by the gateway for that visitor alone. Some header-level apps start one
+themselves from the header (Mealie). Linking a browser to an app host again
+expires its cookies, but not its browser storage: the bundle's `end_session`
+ends an app session there (Jellyfin).
+
+**Handoff page**:
+A page the bundle supplies that puts an app session into the browser's
+storage, then opens the app.
+
+**Unauthenticated path**:
+A path of an app with gateway access that skips gateway sign-in and reaches
+the app's own login. Not the same as unauthorized.
+_Avoid_: skip path, open path, bypass
+
+**Sign-in host**:
+The gateway's own visitor-facing host on a domain, such as `auth.local`, where
+a visitor enters a passcode or signs in to the domain, signs out, and is told
+when they are unauthorized. The only place a visitor types a secret.
+_Avoid_: login page, portal
+
+**Visitor session**:
+The gateway's record of one browser on one domain: either one domain sign-in
+or a set of passcode sign-ins, one per app. Ending it signs the browser out of
+every app on that domain.
+_Avoid_: gateway session, login session

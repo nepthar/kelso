@@ -1,0 +1,22 @@
+# PROTOTYPE. Mealie at the header level, as decided in "The manifest's
+# account interface". [proto] and [passcodes] are not manifest: [proto] says
+# where the throwaway runs it; passcodes are operator state.
+
+[proto]
+app      = "mealie"
+title    = "Mealie"
+host     = "mealie.localhost"
+upstream = "http://mealie:9000"
+
+[sign_in]
+level       = "header"
+user_header = "X-Forwarded-User"
+headers     = { X-Mealie-Reverse-Proxy-Secret = "${proxy_secret}" }
+
+[passcodes.kitchen]
+secret     = "kitchen1"
+sign_in_as = "admin"     # Mealie's first-run admin username
+
+[passcodes.tester]
+secret       = "passthru"
+pass_through = true

@@ -102,6 +102,10 @@ Parked post-1.1 ideas kept here as brief reminders, not committed specs.
   a stable host ID and moving `kelso-ui` fully onto kelsod's API).
 - **Scoped credentials.** Issue API tokens restricted to specific verbs (such
   as deploy and logs without restore, purge, or secrets).
+- **A socket per role.** Serve kelsod's API on several sockets with
+  different access, such as `admin.sock` and a `gateway.sock` that serves
+  only the gateway's `/sign-in` endpoints, so the gateway no longer needs
+  `kelso.admin`.
 - **Sleeping apps.** Keep apps stopped by default and start them on demand from
   a cron job or incoming request.
 - **Rootless Docker and Podman.** Support rootless container runtimes once
@@ -121,6 +125,9 @@ Small items we run into and want to keep track of.
   admin socket is left behind, and mDNS names stay recorded, so `kelso status`
   lists names no one announces. A SIGTERM handler that exits normally fixes it,
   but then every kelsod restart, upgrades included, stops group 0 (kelso-ui).
+- **Pin the Unifi case study's image.** `docs/case_study.md` runs
+  `unifi-network-application:latest`, against `write-app`'s rule to pin
+  image tags. Fix it when the case study gains its gateway sign-in step.
 - **Full loaded-manifest viewer on the app page.** Let operators open the
   complete loaded manifest in `kelso-ui` rather than only the short summary.
 - **Routes guide.** Document Cloudflare Tunnel, Nginx Proxy Manager (with

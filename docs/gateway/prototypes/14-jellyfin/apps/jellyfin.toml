@@ -1,0 +1,36 @@
+# PROTOTYPE. Jellyfin at the handoff level. [sign_in] is what the bundle's
+# manifest would say; [proto] says where the throwaway runs it; [passcodes]
+# is operator state in the real gateway.
+
+[proto]
+app       = "jellyfin"
+title     = "Jellyfin"
+host      = "jellyfin.localhost"
+upstream  = "http://jellyfin:8096"
+container = "gw14-jellyfin"     # where kelsod would exec `main`
+bundle    = "/app/bundle"       # the bundle's files, for handoff_page
+
+[sign_in]
+level        = "handoff"
+handoff_page = "handoff.html"
+
+[sign_in.commands.list_accounts]
+cmd = "/kelso/sign-in.sh list"
+
+[sign_in.commands.start_session]
+cmd = "/kelso/sign-in.sh start"
+
+[sign_in.commands.end_session]
+cmd = "/kelso/sign-in.sh end"
+
+[passcodes.family]
+secret     = "family1"
+sign_in_as = "family"
+
+[passcodes.admin]
+secret     = "admin1"
+sign_in_as = "admin"
+
+[passcodes.tester]
+secret       = "passthru"
+pass_through = true

@@ -4,6 +4,8 @@ Kelso Server runs apps on hardware you own: an app says what it needs, and kelso
 provides it. **Released as 1.0, but with one
 operator: no users to migrate, no backwards compatibility.** Delete old code paths rather than
 deprecating them. Don't write migration or compatibility code unless asked.
+This covers the manifest format and the bundles in `apps/` too: change the
+manifest's layout, or bump a bundle's image, whenever a design wants it.
 
 ## Philosophy
 

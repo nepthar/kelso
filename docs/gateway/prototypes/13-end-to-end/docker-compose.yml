@@ -1,0 +1,86 @@
+# PROTOTYPE, throwaway. "A visitor signed in end to end" (ticket 13).
+# Stock Traefik + a stub gateway service + Mealie (header level), AdGuard Home
+# (credential level) and a copied AdGuard Home (no login level).
+# Run: docker compose up -d   then open http://mealie.localhost:8080,
+# http://adguard.localhost:8080 or http://adguard-open.localhost:8080
+name: gw-proto-13
+
+services:
+  proxy:
+    image: traefik:v3.8
+    command:
+      - --entrypoints.web.address=:80
+      - --providers.file.directory=/dyn
+      - --providers.file.watch=true
+      - --log.level=INFO
+      - --accesslog=true
+    ports:
+      - "127.0.0.1:8080:80"
+    volumes:
+      - dyn:/dyn:ro
+
+  gateway:
+    image: ghcr.io/astral-sh/uv:python3.13-bookworm-slim
+    command: ["uv", "run", "--script", "/app/gateway.py"]
+    working_dir: /app
+    environment:
+      UV_CACHE_DIR: /cache
+      # Config secrets, as kelsod's GET /sign-in/{app}/secrets gives them.
+      SECRET_PROXY_SECRET: "proto-secret-not-for-real-use"
+      SECRET_ADMIN_PASSWORD: "proto-adguard-password"
+    volumes:
+      - .:/app:ro
+      - dyn:/dyn
+      - uvcache:/cache
+
+  mealie:
+    image: ghcr.io/mealie-recipes/mealie:v3.32.0
+    # No ports: reachable only through the proxy.
+    environment:
+      ALLOW_SIGNUP: "false"
+      BASE_URL: "http://mealie.localhost:8080"
+      REVERSE_PROXY_AUTH_ENABLED: "true"
+      REVERSE_PROXY_AUTH_SIGNUP_ENABLED: "false"
+      REVERSE_PROXY_AUTH_SECRET: "proto-secret-not-for-real-use"
+    volumes:
+      - mealie:/app/data
+
+  adguard-init:  # the bundle's start step: password secret -> bcrypt in config
+    image: alpine:3.22
+    command: ["/start.sh"]
+    environment:
+      ADMIN_PASSWORD: "proto-adguard-password"
+    volumes:
+      - ./adguard/start.sh:/start.sh:ro
+      - adguard:/conf
+
+  adguard:
+    image: adguard/adguardhome:latest
+    depends_on:
+      adguard-init: { condition: service_completed_successfully }
+    volumes:
+      - adguard:/opt/adguardhome/conf
+
+  adguard-open-init:  # the copy: same start step, no password, empty user list
+    image: alpine:3.22
+    command: ["/start.sh"]
+    volumes:
+      - ./adguard/start.sh:/start.sh:ro
+      - adguard-open:/conf
+
+  adguard-open:
+    image: adguard/adguardhome:latest
+    depends_on:
+      adguard-open-init: { condition: service_completed_successfully }
+    volumes:
+      - adguard-open:/opt/adguardhome/conf
+
+  whoami:  # PROTOTYPE ONLY: echoes the request the app would get
+    image: traefik/whoami
+
+volumes:
+  dyn:
+  uvcache:
+  mealie:
+  adguard:
+  adguard-open:

@@ -1,0 +1,16 @@
+# PROTOTYPE. A copied AdGuard Home at the no login level: its user list is
+# empty, so it has no login of its own.
+
+[proto]
+app      = "adguard-open"
+title    = "AdGuard Home (no login)"
+host     = "adguard-open.localhost"
+upstream = "http://adguard-open:3000"
+
+[sign_in]
+level    = "no_login"
+accounts = ["admin"]
+
+[passcodes.home]
+secret     = "adguard2"
+sign_in_as = "admin"

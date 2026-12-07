@@ -1,0 +1,53 @@
+# PROTOTYPE, throwaway. "Jellyfin fitted to the account interface" (ticket 14).
+# Stock Traefik + ticket 13's stub gateway with the handoff level + Jellyfin.
+# Run: ./setup.sh once (Jellyfin's first-run wizard and an API key), then
+# open http://jellyfin.localhost:8080. Passcodes: family1, admin1, passthru.
+name: gw-proto-14
+
+services:
+  proxy:
+    image: traefik:v3.8
+    command:
+      - --entrypoints.web.address=:80
+      - --providers.file.directory=/dyn
+      - --providers.file.watch=true
+      - --log.level=INFO
+    ports:
+      - "127.0.0.1:8080:80"
+    volumes:
+      - dyn:/dyn:ro
+
+  gateway:
+    image: ghcr.io/astral-sh/uv:python3.13-bookworm-slim
+    command: ["uv", "run", "--script", "/app/gateway.py"]
+    working_dir: /app
+    environment:
+      UV_CACHE_DIR: /cache
+    volumes:
+      - .:/app:ro
+      - dyn:/dyn
+      - uvcache:/cache
+      # PROTOTYPE ONLY: stands in for kelsod's /sign-in/{app}/cmd/{name}.
+      - /var/run/docker.sock:/var/run/docker.sock
+
+  jellyfin:
+    image: jellyfin/jellyfin:12.1
+    container_name: gw14-jellyfin
+    environment:
+      # The bundle's `gateway_key` config secret, passed to `main` in env.
+      JELLYFIN_GATEWAY_KEY: "${JF_KEY:-unset}"
+    ports:
+      - "127.0.0.1:18096:8096"   # PROTOTYPE ONLY: probing the API around the gateway
+    volumes:
+      - config:/config
+      - cache:/cache
+      - ./bundle/sign-in.sh:/kelso/sign-in.sh:ro   # the bundle's `app` volume
+
+  whoami:  # PROTOTYPE ONLY: echoes the request the app would get
+    image: traefik/whoami
+
+volumes:
+  dyn:
+  uvcache:
+  config:
+  cache:
