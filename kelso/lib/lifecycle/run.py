@@ -25,6 +25,7 @@ from kelso.lib.lifecycle.load import (
   load,
   materialize,
   refuse_dev_load,
+  routes_behind_assignment,
   unlink_host_volumes,
   write_kproxy_rules,
 )
@@ -69,7 +70,9 @@ def start(
     else:
       spec = ctx.require_loaded_spec(app)
       run_data = load_run_data(spec, ctx)
-      routes_changed = changes_since_start(ctx.config.app_config_path(app)).routes
+      routes_changed = changes_since_start(
+        ctx.config.app_config_path(app)
+      ).routes or routes_behind_assignment(run_data, ctx)
       if routes_changed:
         take_down_routes(app, ctx)
       if routes_changed or any(issue.self_healing for issue in run_data.issues):

@@ -209,3 +209,24 @@ def test_validate_reports_domain_mismatch(host, monkeypatch):
   assert len(errors) == 1
   assert "other.example" in errors[0]
   assert "home.example" in errors[0]
+
+
+def test_start_publishes_an_assigned_route_whose_record_names_no_provider(
+  host, monkeypatch
+):
+  fake = _fake_gw(monkeypatch)
+  _ok(host, "load", GATEWAY_APP)
+  _ok(host, "load", RECIPES)
+  _ok(host, "config", RECIPES, "route.main=home")
+  _ok(host, "start", RECIPES)
+  ctx = _ctx(host)
+  record = dict(ctx.kelso_db.list_routes(RECIPES)["main"])
+  del record["providers"]
+  ctx.kelso_db.set_route(RECIPES, "main", record)
+  fake.calls.clear()
+
+  _ok(host, "restart", RECIPES)
+
+  assert [path for method, path, *_ in fake.calls if method == "PUT"] == [
+    "/api/routes/recipes"
+  ]
