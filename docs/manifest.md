@@ -137,6 +137,7 @@ one out as a danger on load and on the app's page:
 | Kind | Gives the app | Properties |
 | --- | --- | --- |
 | `kelso.admin` | kelsod's admin API: full control of kelso. | `socket`: the admin socket's path in the container. |
+| `kelso.sign_in` | kelsod's sign-in API: starts app sign-ins for apps with `[sign_in]`. For a gateway app. | `socket`: the sign-in socket's path in the container. |
 | `docker.admin` | The docker daemon: full control of the host. | `socket`: the docker socket's path in the container. `host`: the same as a `DOCKER_HOST` value. |
 
 ```toml
@@ -302,6 +303,10 @@ Text outside the braces is kept as written, so `"kelso-{hex:8}"` gives
 `kelso-3f9a01c2`. A secret default with no `{…}` in it is refused at load:
 it would be the same secret on every install.
 
+The one exception is `default = ""`: a secret the app can run without. Kelso
+generates nothing, the app starts with it empty, and the operator sets it
+when they have it, as with a token that only another service can issue.
+
 ```toml
 [config]
 admin_email = { desc = "Login for the web interface" }
@@ -432,6 +437,46 @@ cmd      = "psql -U postgres"
 run_unit = "database"
 desc     = "Open a database shell"
 ```
+
+## `[sign_in]`
+
+How a gateway app can sign a visitor in to this app as one of its accounts.
+Optional, and kelso itself does nothing with it: a gateway such as kelso-gw
+reads it when one of the app's routes is on a `kelso_gw` gateway provider. An app
+without it can still sit behind a gateway's passcodes; a visitor then reaches
+the app's own login. Whether a gateway asks visitors anything is the
+operator's choice in the gateway, never the bundle's.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `level` | string | **required** | `header` (the only level implemented so far). |
+| `user_header` | string | **required** | The request header the app reads the account's name from. |
+| `headers` | table | `{}` | Headers sent on every signed-in request. Values may reference config, secrets included: `"${proxy_secret}"`. |
+| `entry_path` | string | none | Where a browser is sent right after its host cookie is linked, for an app that reads its sign-in on one page only. `${return_path}` is the path the visitor asked for. |
+| `accounts` | list | `[]` | The app's account names, when they are fixed. A gateway then offers only these. |
+
+```toml
+[adv_config]
+proxy_secret = { secret = true, default = "auto" }
+
+[run.main.env]
+REVERSE_PROXY_AUTH_SECRET = "${proxy_secret}"
+
+[sign_in]
+level       = "header"
+user_header = "X-Forwarded-User"
+headers     = { X-Mealie-Reverse-Proxy-Secret = "${proxy_secret}" }
+entry_path  = "/login?redirect=${return_path}"
+```
+
+At the `header` level the app must not believe `user_header` from just
+anyone. The app's own host port stays reachable on the network, so the app has
+to require something only the gateway sends: a secret header, as above, or a
+check on the sender's address.
+
+`kelso sign-in test <app> <account>` prints the headers a gateway would send
+for that account, with secret values hidden, and refuses if a config they
+reference is unset. It sends no request.
 
 ## `[cron.<name>]`
 

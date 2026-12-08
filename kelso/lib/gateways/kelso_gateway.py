@@ -1,25 +1,197 @@
+"""The gateway provider for a kelso-gw app: plain HTTP calls to its admin API.
+
+Kelso pushes routes (`PUT/DELETE /api/routes/{subdomain}`) with only the
+`[sign_in]` metadata Traefik and the admin UI need (level, header names,
+accounts) — never secrets or templates. `kelso-gw` stores routes in its own
+SQLite database and asks `kelsod` over its sign-in socket when a visitor signs in.
+"""
+
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import logging
+import warnings
+from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
-from kelso.lib.config import GatewayProviderEntry
+import requests
+from urllib3.exceptions import InsecureRequestWarning
 
-from .base import GatewayProvider, GatewayProviderError
+from kelso.lib.apps import AppID
+from kelso.lib.config import GATEWAY_APP, GatewayProviderEntry
+
+from .base import (
+  GatewayProvider,
+  GatewayProviderError,
+  GatewayProviderUnreachable,
+  RouteSpec,
+  refuse_foreign_route,
+  route_ip,
+)
 
 if TYPE_CHECKING:
   from kelso.lib.kelso import KelsoCtx
 
+logger = logging.getLogger("kelso.gateways")
+
+API_TOKEN_CONFIG = "api_token"
+
+
+def gateway_app(conf: GatewayProviderEntry) -> AppID:
+  return AppID(conf.args.get("app") or GATEWAY_APP)
+
+
+def _main_port(app: AppID, ctx: KelsoCtx) -> int | None:
+  entry = ctx.kelso_db.list_routes(str(app)).get("main")
+  port = entry.get("host_port") if entry else None
+  return port if isinstance(port, int) and port > 0 else None
+
 
 class KelsoGatewayProvider(GatewayProvider):
-  """Publishes routes through a kelso-gw app. A stub: the kind exists, and
-  using it refuses."""
-
   KIND = "kelso_gw"
+  SUPPORTS_SIGN_IN = True
 
   @classmethod
   def from_config(
     cls, tag: str, conf: GatewayProviderEntry, ctx: KelsoCtx
   ) -> KelsoGatewayProvider:
-    raise GatewayProviderError(
-      f"gateway_provider.{tag}: kind {cls.KIND!r} is not built yet"
+    app = gateway_app(conf)
+    address = route_ip(ctx)
+    host = f"[{address}]" if ":" in address else address
+    port = _main_port(app, ctx)
+    store = ctx.existing_app_store(app)
+    token = store.get_config(API_TOKEN_CONFIG)[1] if store else None
+    return cls(
+      tag=tag,
+      domain=conf.domain,
+      app=app,
+      loaded=ctx.is_loaded(app),
+      endpoint=f"https://{host}:{port}" if port else "",
+      token=token or "",
+      route_address=address,
     )
+
+  def __init__(
+    self,
+    *,
+    tag: str,
+    domain: str,
+    app: AppID,
+    loaded: bool,
+    endpoint: str,
+    token: str,
+    route_address: str,
+    timeout: float = 5.0,
+  ):
+    self.tag = tag
+    self.domain = domain
+    self.app = app
+    self.loaded = loaded
+    self.endpoint = endpoint.rstrip("/")
+    self.token = token
+    self.route_address = route_address
+    self.timeout = timeout
+
+  def _require_ready(self) -> None:
+    if not self.loaded:
+      raise GatewayProviderError(
+        f"gateway provider {self.tag} sends routes to {self.app}, which is not "
+        f"loaded; run `kelso load {self.app}`"
+      )
+    if not self.endpoint or not self.token:
+      raise GatewayProviderError(
+        f"{self.app} has no allocated route port or api_token; "
+        f"run `kelso load {self.app}`"
+      )
+
+  def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+    self._require_ready()
+    headers = {"Authorization": f"Bearer {self.token}"}
+    try:
+      with warnings.catch_warnings():
+        # The app's certificate is self-signed and unchecked: the call goes to
+        # this host's own address, and the token is what the app trusts.
+        warnings.simplefilter("ignore", InsecureRequestWarning)
+        resp = requests.request(
+          method,
+          f"{self.endpoint}{path}",
+          headers=headers,
+          timeout=self.timeout,
+          verify=False,
+          **kwargs,
+        )
+    except (requests.ConnectionError, requests.Timeout) as e:
+      raise GatewayProviderUnreachable(
+        f"{self.app} at {self.endpoint} is not reachable; is it running? ({e})"
+      ) from e
+    except requests.RequestException as e:
+      raise GatewayProviderError(f"{self.app}: request failed: {e}") from e
+    try:
+      body = resp.json()
+    except ValueError:
+      body = {}
+    if resp.status_code == 409:
+      raise refuse_foreign_route(
+        body.get("host") or path,
+        body.get("owner"),
+      )
+    if resp.status_code >= 400:
+      detail = body.get("error") or resp.text or f"HTTP {resp.status_code}"
+      raise GatewayProviderError(f"{self.app}: {detail}")
+    return body
+
+  def register_route(self, route: RouteSpec):
+    sign_in = None
+    if route.sign_in is not None:
+      names = list(dict.fromkeys([route.sign_in.user_header, *route.sign_in.headers]))
+      sign_in = {
+        "level": route.sign_in.level,
+        "header_names": names,
+        "accounts": list(route.sign_in.accounts),
+      }
+    payload = {
+      "app": str(route.app),
+      "domain": route.domain,
+      "address": self.route_address,
+      "port": route.port,
+      "scheme": route.scheme,
+      "sign_in": sign_in,
+    }
+    self._request("PUT", f"/api/routes/{quote(route.subdomain, safe='')}", json=payload)
+
+  def unregister_route(self, subdomain: str, domain: str):
+    self._request("DELETE", f"/api/routes/{quote(subdomain, safe='')}")
+
+  def _state(self) -> dict[str, Any]:
+    return self._request("GET", "/api/routes")
+
+  def list_routes(self) -> list[tuple[str, str]]:
+    data = self._state()
+    return sorted(
+      (route["subdomain"], f"{route['address']}:{route['port']}")
+      for route in data.get("routes", [])
+      if route["domain"] == self.domain
+    )
+
+  def route_owners(self) -> dict[str, str | None]:
+    data = self._state()
+    owners: dict[str, str | None] = {
+      route["subdomain"]: route["app"]
+      for route in data.get("routes", [])
+      if route["domain"] == self.domain
+    }
+    if auth := data.get("auth_subdomain"):
+      owners[auth] = self.app
+    return owners
+
+  def validate(self) -> list[str]:
+    try:
+      data = self._state()
+    except GatewayProviderError as e:
+      return [str(e)]
+    gw_domain = data.get("domain", "")
+    if gw_domain != self.domain:
+      return [
+        f"{self.app} is configured for domain {gw_domain!r}, not {self.domain!r}; "
+        f"set it with `kelso config {self.app} domain={self.domain}`"
+      ]
+    return []

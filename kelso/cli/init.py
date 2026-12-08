@@ -109,6 +109,7 @@ schedule = "0 3 * * *"
 # [kelsod]
 # port              = 9800
 # host              = "127.0.0.1"
+# sign_in_port      = 9801
 # startup_jobs      = "on_startup"
 # startup_run_level = 7
 

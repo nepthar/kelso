@@ -289,7 +289,7 @@ class _Connection(BaseModel):
 
 class MountEntry(_Connection):
   # The names in MOUNT_KINDS.
-  kind: Literal["kelso.admin", "docker.admin"]
+  kind: Literal["kelso.admin", "kelso.sign_in", "docker.admin"]
 
 
 class WebEntry(_Connection):
@@ -326,6 +326,39 @@ class CronEntry(BaseModel):
   args: str = ""
 
 
+SignInLevel = Literal["header"]
+_HEADER_NAME = r"^[A-Za-z0-9][A-Za-z0-9-]*$"
+HeaderName = Annotated[str, Field(pattern=_HEADER_NAME)]
+
+
+class SignInEntry(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
+  level: SignInLevel
+  # The header that names the app account.
+  user_header: HeaderName
+  # Sent on every request; values may reference config, secrets included.
+  headers: dict[HeaderName, str] = Field(default_factory=dict)
+  accounts: list[str] = Field(default_factory=list)
+  # Where a browser goes right after it is signed in as an app account, for an
+  # app that reads its sign-in on one page only. `${return_path}` is the path
+  # the visitor asked for.
+  entry_path: str | None = None
+
+  @property
+  def config_refs(self) -> tuple[str, ...]:
+    """The config names `headers` references, sorted."""
+    return tuple(
+      sorted(
+        {
+          ref
+          for value in self.headers.values()
+          for ref in EnvTemplate(value).get_identifiers()
+        }
+      )
+    )
+
+
 class Manifest(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
@@ -338,6 +371,7 @@ class Manifest(BaseModel):
   commands: dict[Identifier, CommandEntry] = Field(default_factory=dict)
   cron: dict[Identifier, CronEntry] = Field(default_factory=dict)
   connections: dict[Identifier, ConnectionEntry] = Field(default_factory=dict)
+  sign_in: SignInEntry | None = None
 
 
 def parse_manifest(data: bytes, app: AppID, source: Path) -> Manifest:
@@ -395,6 +429,7 @@ def _validate_manifest(app: AppID, manifest: Manifest) -> list[str]:
   errors.extend(_validate_commands(manifest))
   errors.extend(_validate_cron(manifest))
   errors.extend(_validate_network(manifest))
+  errors.extend(_validate_sign_in(manifest))
   errors.extend(
     f"[run.{unit_name}]: connection {name!r} is not declared in [connections]"
     for unit_name, run_entry in manifest.run.items()
@@ -502,6 +537,34 @@ def _validate_config(manifest: Manifest) -> list[str]:
           option.validate(entry.default)
         except ValueError as error:
           errors.append(f"[{section}]: default for {error}")
+  return errors
+
+
+def _validate_sign_in(manifest: Manifest) -> list[str]:
+  sign_in = manifest.sign_in
+  if sign_in is None:
+    return []
+  errors: list[str] = []
+  if sign_in.entry_path is not None:
+    if (
+      not sign_in.entry_path.startswith("/")
+      or sign_in.entry_path.startswith("//")
+      or "\r" in sign_in.entry_path
+      or "\n" in sign_in.entry_path
+    ):
+      errors.append("[sign_in]: entry_path must be a path starting with a single /")
+    errors.extend(
+      f"[sign_in]: entry_path references ${{{ref}}}; it can only use ${{return_path}}"
+      for ref in sorted(EnvTemplate(sign_in.entry_path).get_identifiers())
+      if ref != "return_path"
+    )
+  config = manifest.config.keys() | manifest.adv_config.keys()
+  errors.extend(
+    f"[sign_in]: headers references ${{{ref}}}, which is not declared in "
+    "[config] or [adv_config]"
+    for ref in sign_in.config_refs
+    if ref not in config
+  )
   return errors
 
 

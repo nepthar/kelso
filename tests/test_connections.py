@@ -52,7 +52,7 @@ def test_kelso_admin_mounts_the_socket_folder_and_says_where(kelso_env):
   main = service(kelso_env)
   by_target = {m["target"]: m for m in main["volumes"]}
   mount = by_target["/run/kelso/conn/admin"]
-  assert mount["source"] == str(kelso_env.root / "var" / "conn")
+  assert mount["source"] == str(kelso_env.root / "var" / "conn" / "kelso" / "admin")
   assert mount["bind"] == {"create_host_path": False}
   assert main["environment"]["SOCK"] == "/run/kelso/conn/admin/admin.sock"
   # Only a unit that references a connection is given it.

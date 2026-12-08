@@ -12,6 +12,7 @@ import uvicorn
 from kelso import VERSION
 from kelso.daemon.api import create_app
 from kelso.daemon.mdns import Announcer
+from kelso.daemon.sign_in_api import create_sign_in_app
 from kelso.jobs import JobRunner
 from kelso.lib.activity import BY_KELSOD
 from kelso.lib.config import Config, load_config
@@ -77,6 +78,7 @@ def _claim_socket_path(path: Path) -> None:
 
 def _bind_unix(path: Path) -> socket.socket:
   # uvicorn's own uds handling chmods the socket to 0666.
+  path.parent.mkdir(parents=True, exist_ok=True)
   _claim_socket_path(path)
   sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
   sock.bind(str(path))
@@ -85,22 +87,26 @@ def _bind_unix(path: Path) -> socket.socket:
   return sock
 
 
-def _bind_tcp(host: str, port: int) -> socket.socket:
+def _bind_tcp(host: str, port: int, label: str = "admin API") -> socket.socket:
   if host not in LOOPBACK:
-    # The admin API has no authentication: off loopback, that is the network.
+    # Neither API has authentication: off loopback, that is the network.
     logger.warning(
-      "kelsod is listening on %s:%d, which is NOT loopback. The admin API "
-      "has no authentication -- anything that can reach this port can run "
-      "kelso verbs, though not open shells. Use this only on a trusted "
-      "network.",
+      "kelsod is listening on %s:%d (%s), which is NOT loopback. It has no "
+      "authentication. Use this only on a trusted network.",
       host,
       port,
+      label,
     )
   sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
   sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
   sock.bind((host, port))
   sock.listen(BACKLOG)
   return sock
+
+
+def _server(app) -> uvicorn.Server:
+  # kelso configures its own logging; uvicorn's would replace it.
+  return uvicorn.Server(uvicorn.Config(app, log_config=None, access_log=False))
 
 
 def serve(config: Config, *, socket_path: Path | None = None) -> None:
@@ -149,18 +155,31 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
     sockets.append(_bind_tcp(kelsod.host, kelsod.port))
     logger.warning("kelsod also listening on http://%s:%d", kelsod.host, kelsod.port)
 
-  server = uvicorn.Server(
-    uvicorn.Config(
-      create_app(ctx_factory, jobs),
-      # kelso configures its own logging; uvicorn's would replace it.
-      log_config=None,
-      access_log=False,
+  sign_in_path = config.sign_in_socket_path
+  sign_in_sockets = [_bind_unix(sign_in_path)]
+  if kelsod.sign_in_port is not None:
+    sign_in_sockets.append(_bind_tcp(kelsod.host, kelsod.sign_in_port, "sign-in API"))
+    logger.warning(
+      "kelsod serving the sign-in API on http://%s:%d",
+      kelsod.host,
+      kelsod.sign_in_port,
     )
+  sign_in = _server(create_sign_in_app(ctx_factory))
+  sign_in_thread = threading.Thread(
+    target=sign_in.run,
+    kwargs={"sockets": sign_in_sockets},
+    name="kelsod-sign-in",
+    daemon=True,
   )
+  sign_in_thread.start()
+
   try:
-    server.run(sockets=sockets)
+    _server(create_app(ctx_factory, jobs)).run(sockets=sockets)
   finally:
+    sign_in.should_exit = True
+    sign_in_thread.join(timeout=2)
     socket_path.unlink(missing_ok=True)
+    sign_in_path.unlink(missing_ok=True)
     announcer.close(ctx_factory())
     updown.stop_kelsod_group(ctx_factory())
 
@@ -172,7 +191,7 @@ def build_parser() -> argparse.ArgumentParser:
     "--socket",
     metavar="PATH",
     help=(
-      "Admin socket path (default: <kelso_root>/var/conn/admin.sock), to run a "
+      "Admin socket path (default: <kelso_root>/var/conn/kelso/admin/admin.sock), to run a "
       "second kelsod on one root. What a machine's kelsod always does is "
       "[kelsod] in config.toml"
     ),

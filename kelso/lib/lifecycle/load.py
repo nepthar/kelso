@@ -87,6 +87,8 @@ def generate_missing_config(spec: AppSpec, store: AppStore) -> None:
   for config_name, config in spec.config.items():
     if config.default is None or store.has_config(config_name):
       continue
+    if config.optional_secret:
+      continue
     try:
       value = generate_secret(config.default) if config.secret else config.default
       store.set_config(config_name, config.secret, value)

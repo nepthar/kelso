@@ -27,7 +27,15 @@ from kelso.lib.util import validate_identifier
 
 VOLUME_KINDS = ("data", "temp", "bulk", "logs")
 
-VAR_DIRS = ("run", "conn", "logs", "temp", "lock")
+VAR_DIRS = (
+  "run",
+  "conn",
+  "conn/kelso/admin",
+  "conn/kelso/sign_in",
+  "logs",
+  "temp",
+  "lock",
+)
 
 # Under `$kelso/conf/`: the master key, kelsodb, and one logtab per app in apps/.
 CONF_DIR = "conf"
@@ -68,6 +76,9 @@ def format_gateway_providers(tags: list[str]) -> str:
 GatewayProviderKind = Literal[
   "nginx_proxy_manager", "pangolin", "cloudflare_tunnel", "kelso_gw", "noop"
 ]
+# The app a `kelso_gw` gateway provider sends routes to, unless its `app` arg
+# names another.
+GATEWAY_APP = "net.klso.kelso-gw"
 
 
 logger = logging.getLogger("kelso.config")
@@ -146,6 +157,9 @@ class KelsodEntry(BaseModel):
   # The address for `port`. Anything but loopback is the network, and the admin
   # API has no authentication.
   host: str = "127.0.0.1"
+  # Also serve the sign-in API on this TCP port of `host`, for a gateway app
+  # in a container its socket cannot reach into (Docker Desktop).
+  sign_in_port: int | None = Field(default=None, ge=1, le=65535)
   # kelso's scheduled jobs when kelsod starts: "on_startup" runs each at once,
   # "skip" counts each as just run, so it waits for its schedule.
   startup_jobs: Literal["on_startup", "skip"] = "on_startup"
@@ -320,7 +334,16 @@ class Config:
 
   @property
   def admin_socket_path(self) -> Path:
-    return self.conn_root / "admin.sock"
+    return self.kelsod_socket_path("admin")
+
+  @property
+  def sign_in_socket_path(self) -> Path:
+    return self.kelsod_socket_path("sign_in")
+
+  def kelsod_socket_path(self, name: str) -> Path:
+    # A folder each: a container is given the folder, so it sees one socket,
+    # and still finds it after kelsod restarts and makes the socket again.
+    return self.conn_root / "kelso" / name / f"{name}.sock"
 
   @property
   def app_config_root(self) -> Path:

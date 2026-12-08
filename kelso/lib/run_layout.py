@@ -20,7 +20,7 @@ from kelso.lib.connections import (
   network_connections,
 )
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.manifest import PROXIED_MODES, Scheme
+from kelso.lib.manifest import PROXIED_MODES, Scheme, SignInEntry
 from kelso.lib.route_address import RouteAddress, RouteAddressError
 from kelso.lib.spec import (
   KELSO_SUBDOMAIN_LABEL,
@@ -227,6 +227,7 @@ class AppRunData:
   restricted: "Restricted | None" = None
   route_binds: tuple[str, ...] = ()
   port_binds: tuple[str, ...] = ()
+  sign_in: SignInEntry | None = None
 
   @property
   def load_blockers(self) -> tuple[ConfigIssue, ...]:
@@ -259,7 +260,7 @@ def _load_config_values(
             f"Overwrite existing value with `{config_cmd} {spec.app} {config_name}=...`",
           )
         )
-    elif config.has_default():
+    elif config.has_default() or config.optional_secret:
       resolved = config.default
     else:
       # No value and nothing to fall back on. Kelso cannot invent one, secret
@@ -868,6 +869,7 @@ def build_run_data(
     issues=tuple(issues),
     network_mode=mode,
     restricted=restricted,
+    sign_in=spec.sign_in,
     route_binds=route_binds,
     port_binds=port_binds,
   )

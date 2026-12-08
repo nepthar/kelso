@@ -8,11 +8,9 @@ LAN by default or on the internet — without the agent guessing at any step.
 
 Highest-priority items for 1.1, in rough priority order.
 
-- **Local LAN publishing by default.** Loaded apps should get clean local
-  hostnames and HTTPS on the LAN out of the box, without manual router, DNS, or
-  reverse-proxy setup and without exposing them to the public internet. Done
-  when an app is reachable at a predictable local address by default (including
-  whatever local DNS publishing or discovery mechanism makes that seamless).
+- **Local LAN publishing by default.** Loaded apps get `.local` names over
+  mDNS, and the kelso-gw app serves a real domain over HTTPS with one wildcard
+  certificate. Left: local LAN HTTPS/publishing without a domain.
 - **`kelso check <bundle>` and manifest JSON Schema.** Publish a JSON Schema
   for `manifest.toml` and add `kelso check <bundle>` to validate a bundle
   without loading — catching both schema errors and common source mistakes (a
@@ -82,10 +80,11 @@ Remaining 1.1 work, ordered roughly from higher to lower priority.
 
 Parked post-1.1 ideas kept here as brief reminders, not committed specs.
 
-- **Kelso auth.** An authentication gateway (front-door login for apps with no
-  built-in auth) plus simple centralized user management and bundle
-  provisioning hooks so apps can share logins without reinventing user
-  management.
+- **Kelso auth, the rest.** kelso-gw signs visitors in with per-app passcodes,
+  mapped to an app account at the `header` level or passed through to the
+  app's own login. Left: the `session` and `handoff` levels (bundle commands
+  that start an app session; Jellyfin is the test), domain accounts, and
+  bundle hooks that create and remove app accounts.
 - **Host Commands and Cron** - Have kelsod just run arbitrary commands on the host
   secheduleable by cron.
 - **Version rules for updates.** Optional `upgrade_from` constraints and
@@ -102,6 +101,14 @@ Parked post-1.1 ideas kept here as brief reminders, not committed specs.
   a stable host ID and moving `kelso-ui` fully onto kelsod's API).
 - **Scoped credentials.** Issue API tokens restricted to specific verbs (such
   as deploy and logs without restore, purge, or secrets).
+- **A socket per role.** Expand kelsod's socket split beyond `admin` and
+  `sign_in` to an `app.sock` where apps can read/write their own config
+  or tokens and emit events to kelso's activity journal.
+- **Hide app ports from the LAN.** Give operators a way to keep an app's host
+  ports off `route_address` so the app is reachable only through a reverse
+  proxy or gateway (needed for apps that trust `Remote-User` without a shared
+  secret, like Paperless-ngx, or apps with login turned off, like Sonarr
+  `External`). Mechanism left open for now.
 - **Sleeping apps.** Keep apps stopped by default and start them on demand from
   a cron job or incoming request.
 - **Rootless Docker and Podman.** Support rootless container runtimes once
@@ -121,6 +128,9 @@ Small items we run into and want to keep track of.
   admin socket is left behind, and mDNS names stay recorded, so `kelso status`
   lists names no one announces. A SIGTERM handler that exits normally fixes it,
   but then every kelsod restart, upgrades included, stops group 0 (kelso-ui).
+- **Pin the Unifi case study's image.** `docs/case_study.md` runs
+  `unifi-network-application:latest`, against `write-app`'s rule to pin
+  image tags. Fix it when the case study gains its gateway sign-in step.
 - **Full loaded-manifest viewer on the app page.** Let operators open the
   complete loaded manifest in `kelso-ui` rather than only the short summary.
 - **Routes guide.** Document Cloudflare Tunnel, Nginx Proxy Manager (with
