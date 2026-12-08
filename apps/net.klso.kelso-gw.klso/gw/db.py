@@ -23,15 +23,15 @@ ADMIN_LINK_SECONDS = 600
 
 # Set on every connection. cache_size is in KiB when negative (64 MB);
 # mmap_size is in bytes (256 MB). Both are ceilings, not allocations.
-PRAGMAS = (
-  "journal_mode = WAL",
-  "synchronous = NORMAL",
-  "busy_timeout = 5000",
-  "foreign_keys = ON",
-  "cache_size = -64000",
-  "mmap_size = 268435456",
-  "temp_store = MEMORY",
-)
+PRAGMAS = """
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+PRAGMA busy_timeout = 5000;
+PRAGMA foreign_keys = ON;
+PRAGMA cache_size = -64000;
+PRAGMA mmap_size = 268435456;
+PRAGMA temp_store = MEMORY;
+"""
 
 _conn: sqlite3.Connection | None = None
 # Goes up whenever routes or apps change, for whoever caches them.
@@ -50,8 +50,7 @@ def connect(path=PATH):
   routes_version += 1
   _conn = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
   _conn.row_factory = sqlite3.Row
-  for pragma in PRAGMAS:
-    _conn.execute(f"PRAGMA {pragma}")
+  _conn.executescript(PRAGMAS)
 
 
 def q(sql, *args):

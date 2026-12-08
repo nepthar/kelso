@@ -36,6 +36,7 @@ ADMIN_COOKIE = "__Host-kelso_gw_admin"
 OUR_COOKIES = {VISITOR_COOKIE, HOST_COOKIE}
 COOKIE_MAX_AGE = 400 * 86400
 CODE_SECONDS = 60
+SIGN_IN_SECONDS = 0.05
 NEEDS_LINK = "To open the admin page, run `kelso cmd kelso-gw admin-link` and open the link it prints."
 
 templates = Jinja2Templates(HERE / "templates")
@@ -212,6 +213,15 @@ async def sign_in(
   passcode: str = Form(""),
   ret: str = Form("", alias="return"),
 ):
+  # Every answer takes at least this long, so how long one took says little
+  # about why.
+  started = time.monotonic()
+  response = await _check_sign_in(request, app, passcode, ret)
+  await asyncio.sleep(max(0, SIGN_IN_SECONDS - (time.monotonic() - started)))
+  return response
+
+
+async def _check_sign_in(request, app, passcode, ret):
   if not _is_auth_host(request):
     return Response(status_code=404)
   if not _same_origin(request, apps.origin(apps.auth_host())):
