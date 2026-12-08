@@ -21,6 +21,7 @@ api_token      = { secret = true, default = "auto", desc = "Used by kelso to man
 sign_in_api_address = { default = "", desc = "host:port of kelsod's sign-in API, instead of its socket" }
 sign_in_attempts_per_minute        = { default = "5", desc = "Wrong passcodes one address may try on one app each minute" }
 sign_in_attempts_per_minute_global = { default = "20", desc = "Wrong passcodes all addresses together may try on one app each minute" }
+extra_wildcards = { default = "", desc = "Subdomains whose own subdomains the certificate also covers: \"den arr\" adds *.den.<domain> and *.arr.<domain>" }
 acme_ca       = { default = "", desc = "Another ACME directory URL, such as Let's Encrypt's staging one, for testing" }
 session_days  = { default = "14", desc = "A visitor is signed out after this many days without a visit" }
 
@@ -73,6 +74,7 @@ GW_ACME_EMAIL    = "${acme_email}"
 GW_DNS_PROVIDER  = "${dns_provider}"
 GW_DNS_API_TOKEN = "${dns_api_token}"
 GW_ACME_CA       = "${acme_ca}"
+GW_EXTRA_WILDCARDS = "${extra_wildcards}"
 
 [run.proxy.ports]
 http  = { port = "80:80", desc = "Redirects HTTP to HTTPS" }

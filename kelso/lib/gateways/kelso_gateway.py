@@ -49,6 +49,7 @@ def _main_port(app: AppID, ctx: KelsoCtx) -> int | None:
 class KelsoGatewayProvider(GatewayProvider):
   KIND = "kelso_gw"
   SUPPORTS_SIGN_IN = True
+  ROUTES_TO_OTHER_HOSTS = True
 
   @classmethod
   def from_config(
@@ -151,7 +152,7 @@ class KelsoGatewayProvider(GatewayProvider):
     payload = {
       "app": str(route.app),
       "domain": route.domain,
-      "address": self.route_address,
+      "address": route.address or self.route_address,
       "port": route.port,
       "scheme": route.scheme,
       "sign_in": sign_in,

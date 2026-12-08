@@ -13,6 +13,7 @@ from kelso.lib.configflow.gateway_provider import (
 )
 from kelso.lib.gateways import NoopGatewayProvider, RouteSpec, get_gateway_provider
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.manifest import Scheme
 
 
 def register(subparsers) -> None:
@@ -30,7 +31,17 @@ def register(subparsers) -> None:
 
   add = sub.add_parser("add", help="Register a manual route")
   add.add_argument("subdomain", help="Subdomain under the provider domain")
-  add.add_argument("port", type=int, help="Host port to forward to")
+  add.add_argument(
+    "target",
+    metavar="[ADDRESS:]PORT",
+    help="Where to forward to: a port on this host, or ADDRESS:PORT elsewhere",
+  )
+  add.add_argument(
+    "--scheme",
+    choices=[s.value for s in Scheme],
+    default=Scheme.HTTP.value,
+    help="How the destination is reached (default: http)",
+  )
   add.add_argument(
     "--provider",
     "-p",
@@ -120,14 +131,38 @@ def run_check(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     print(f"Gateway provider {tag!r} OK")
 
 
+def _parse_target(target: str) -> tuple[str, int]:
+  address, _, port = target.rpartition(":")
+  if not port.isdigit() or not 0 < int(port) < 65536:
+    raise ValueError(
+      f"{target!r} is not a destination; give PORT or ADDRESS:PORT, "
+      f"such as 8080 or 10.0.0.5:8080"
+    )
+  return address.strip("[]"), int(port)
+
+
 def run_add(args: argparse.Namespace, ctx: KelsoCtx) -> None:
+  address, port = _parse_target(args.target)
   with ctx.kelso_lock("routes add"):
     tag, provider = _provider(ctx, args.provider)
+    if address and not provider.ROUTES_TO_OTHER_HOSTS:
+      raise ValueError(
+        f"Gateway provider {tag!r} ({provider.KIND}) only routes to this host; "
+        f"give a port alone"
+      )
     domain = ctx.config.provider_domain(tag)
     provider.register_route(
-      RouteSpec(AppID("manual"), args.port, args.subdomain, domain)
+      RouteSpec(
+        AppID("manual"),
+        port,
+        args.subdomain,
+        domain,
+        scheme=Scheme(args.scheme),
+        address=address,
+      )
     )
-    print(f"Added {args.subdomain}.{domain} -> :{args.port} via {tag}")
+    where = f"{args.scheme}://{address}:{port}" if address else f":{port}"
+    print(f"Added {args.subdomain}.{domain} -> {where} via {tag}")
 
 
 def run_remove(args: argparse.Namespace, ctx: KelsoCtx) -> None:

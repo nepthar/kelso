@@ -209,3 +209,39 @@ def test_validate_reports_domain_mismatch(host, monkeypatch):
   assert len(errors) == 1
   assert "other.example" in errors[0]
   assert "home.example" in errors[0]
+
+
+def test_a_manual_route_can_point_at_another_machine(host, monkeypatch):
+  fake = _fake_gw(monkeypatch)
+  _ok(host, "load", GATEWAY_APP)
+
+  _ok(
+    host,
+    "route",
+    "add",
+    "tv.media",
+    "10.0.0.20:5001",
+    "--scheme",
+    "https",
+    "-p",
+    "home",
+  )
+  _ok(host, "route", "add", "here", "8080", "-p", "home")
+
+  puts = {path: body for method, path, body, _ in fake.calls if method == "PUT"}
+  elsewhere = puts["/api/routes/tv.media"]
+  assert (elsewhere["address"], elsewhere["port"]) == ("10.0.0.20", 5001)
+  assert elsewhere["scheme"] == "https"
+  here = puts["/api/routes/here"]
+  assert here["address"] != "10.0.0.20"
+  assert (here["port"], here["scheme"]) == (8080, "http")
+
+
+def test_a_manual_route_refuses_a_destination_that_is_not_a_port(host, monkeypatch):
+  _fake_gw(monkeypatch)
+  _ok(host, "load", GATEWAY_APP)
+
+  result = host.run("route", "add", "nas", "10.0.0.20", "-p", "home")
+
+  assert result.returncode != 0
+  assert "ADDRESS:PORT" in result.stderr

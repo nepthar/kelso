@@ -40,6 +40,21 @@ On Docker Desktop a socket cannot be mounted into a container. Set
 `sign_in_port = 9801` under `[kelsod]` in `config.toml`, restart kelsod, and
 `kelso config kelso-gw sign_in_api_address=host.docker.internal:9801`.
 
+A route can also send to another machine, or to something on this host that
+is not a kelso app:
+
+```bash
+kelso route add nas 10.0.0.20:5001 --scheme https
+kelso route remove nas
+```
+
+With `--scheme https` the destination's certificate is not checked. Every
+manual route belongs to one app on the admin page, `manual`.
+
+The certificate covers one level of names. For `tv.media.<domain>`, set
+`kelso config kelso-gw extra_wildcards=media` (several, separated by spaces),
+restart kelso-gw, and add the route as `tv.media`.
+
 To use the domain on your own network, point `<domain>` and `*.<domain>` at
 the kelso host's LAN address, in public DNS or in your network's own DNS. Some
 routers refuse public names that resolve to private addresses ("DNS rebinding

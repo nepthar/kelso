@@ -27,6 +27,8 @@ class RouteSpec:
   domain: str
   scheme: Scheme = Scheme.HTTP
   sign_in: SignInEntry | None = None
+  # Empty means this host's route_address.
+  address: str = ""
 
 
 class GatewayProviderError(RuntimeError):
@@ -65,6 +67,8 @@ class GatewayProvider:
   REQUIRED_ARGS: tuple[str, ...] = ()
   # Whether this provider uses `[sign_in]` (and may read its secrets via kelsod).
   SUPPORTS_SIGN_IN: bool = False
+  # Whether a manual route may point at another machine (`RouteSpec.address`).
+  ROUTES_TO_OTHER_HOSTS: bool = False
 
   @classmethod
   def config_fields(cls) -> tuple[ConfigField, ...]:
