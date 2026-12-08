@@ -86,27 +86,35 @@ change; skip tests entirely for cosmetic ones.
 
 ## Reviewing a branch
 
-Review the current branch against the branch it was cut from (`devel` unless
-told otherwise). Read the changed code, not just the diff. Run the full suite
-(`uv run pytest -q`) every time and report its result; this is the exception
-to "Tests cost my token budget". Look for:
+Review the branch against the one it was cut from (`devel` unless told
+otherwise). Read the changed code, not just the diff. Run the full suite
+(`uv run pytest -q`) and report its result; this is the exception to "Tests
+cost my token budget".
 
-- **Bugs.**
-- **Fit with the Philosophy and "How to work here" above.** Name the principle
-  a change goes against.
-- **Simplicity.** As simple as possible, and no simpler: code that could be
-  deleted, a layer that earns nothing, hardening against events that haven't
-  happened.
-- **Future-proofing.** Whatever makes the next change harder: a shape that
-  locks in a guess, or leaves no room for work the roadmap already names. Not
-  a reason to add options nobody has asked for.
-- **Footguns and security holes.** The obvious ones. Kelso is in development
-  with one operator, so weigh them for that, and say which would matter on a
-  real host.
+Look for these, in this order:
 
-Report findings most serious first, each with its file and line, what goes
-wrong, and the smallest fix. Leave out style that ruff settles. Don't change
-code unless asked.
+1. **Bugs.**
+2. **Trust.** What can each part reach, and is that the least it needs? For
+   every guard, say what it stops. Kelso never reaches into an app's volumes
+   or files.
+3. **Things with no stated purpose.** A file, flag, check or helper you can't
+   justify in a sentence, or that repeats what another part already does.
+4. **Bad modelling.** Flags whose combinations no caller uses; a feature with
+   no single function to call; a value threaded through calls that belongs on
+   the object already passed; a `str` or dict where an enum or a named result
+   type fits.
+5. **Not as simple as possible.** Code to delete, the long way round,
+   hardening against what hasn't happened, or a shape that makes the
+   roadmap's next step harder.
+6. **Fit with the Philosophy and Conventions above**, names included.
+7. **In a service that must be fast**: what blocks the event loop, measured.
+
+Say what was run and where (tests, a live host, a browser), and what was only
+read. A small wart is fine on `devel` when its fix is the next change; not on
+`main`.
+
+Report findings most serious first: file and line, what goes wrong, the
+smallest fix. Skip what ruff settles. Don't change code unless asked.
 
 ## Conventions
 
