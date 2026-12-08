@@ -1,7 +1,7 @@
-"""App files, the values their sign-in headers reference, and Traefik's config.
+"""Routed apps, Traefik config generation, and kelsod sign-in calls.
 
-Kelso writes one file per app into $GW_APPS; this module only reads them. It is
-the only writer of $GW_TRAEFIK. Values from kelsod stay in memory, never logged.
+Routes and app sign-in metadata live in SQLite (`db`). Rendered sign-in headers
+from kelsod stay in memory only, never written to disk or logged.
 """
 
 import http.client
@@ -10,53 +10,34 @@ import logging
 import os
 import re
 import socket
-import string
-import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import db
 import yaml
 
 log = logging.getLogger("kelso.gw")
-APPS_DIR = Path(os.environ.get("GW_APPS", "/gateway/apps"))
 TRAEFIK = Path(os.environ.get("GW_TRAEFIK", "/traefik"))
 DOMAIN = os.environ.get("GW_DOMAIN", "").strip().lower()
 AUTH_LABEL = os.environ.get("GW_AUTH_SUBDOMAIN") or "auth"
-LOCAL = "local"
 SOCKET = os.environ.get("KELSO_GATEWAY_SOCKET", "")
 API = os.environ.get("KELSO_GATEWAY_API", "").strip()
 MAIN = "http://main:8000"
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 
-
-class EnvTemplate(string.Template):
-  idpattern = r"(?a:[_a-z][_a-z0-9-]*(?:\.[_a-z0-9-]+){0,2})"
+sign_in_cache: dict[tuple[str, str], dict] = {}
 
 
 def norm_host(host):
   return (host or "").split(":")[0].lower()
 
 
-def domains():
-  return [LOCAL, DOMAIN] if DOMAIN else [LOCAL]
-
-
-def host_domain(host):
-  """Which of the gateway's domains a host is under, or None."""
-  host = norm_host(host)
-  return next((d for d in reversed(domains()) if host.endswith(f".{d}")), None)
-
-
-def scheme(domain):
-  return "http" if domain == LOCAL else "https"
+def auth_host():
+  return f"{AUTH_LABEL}.{DOMAIN}"
 
 
 def origin(host):
-  return f"{scheme(host_domain(host))}://{host}"
-
-
-def auth_host(domain):
-  return f"{AUTH_LABEL}.{domain}"
+  return f"https://{host}"
 
 
 @dataclass
@@ -64,9 +45,7 @@ class App:
   id: str
   routes: list[tuple[str, str]] = field(default_factory=list)
   level: str | None = None
-  user_header: str = ""
-  headers: dict[str, str] = field(default_factory=dict)
-  entry_path: str = ""
+  header_names: list[str] = field(default_factory=list)
   accounts: list[str] = field(default_factory=list)
 
   @property
@@ -78,76 +57,37 @@ class App:
     return [host for host, _ in self.routes]
 
 
-loaded: dict[str, App] = {}
-values: dict[str, dict[str, str]] = {}
-_seen: dict[Path, float] | None = None
-_by_file: dict[Path, str] = {}
+def _upstream(row):
+  address = row["address"]
+  address = "host.docker.internal" if address in LOOPBACK else address
+  address = f"[{address}]" if ":" in address else address
+  return f"{row['scheme']}://{address}:{row['port']}"
 
 
-def scan():
-  """Reread changed app files. The ids of apps whose file went, or None if no change."""
-  global _seen
-  files = {}
-  if APPS_DIR.is_dir():
-    files = {path: path.stat().st_mtime for path in APPS_DIR.glob("*.toml")}
-  if _seen is not None and files == _seen:
-    return None
-  prev = _seen or {}
-  gone = []
-  for path in prev.keys() - files.keys():
-    if app_id := _by_file.pop(path, None):
-      loaded.pop(app_id, None)
-      values.pop(app_id, None)
-      gone.append(app_id)
-  for path, mtime in files.items():
-    if prev.get(path) == mtime:
+def loaded() -> dict[str, App]:
+  meta = db.apps_meta()
+  found: dict[str, App] = {}
+  for row in db.routes():
+    if row["domain"] != DOMAIN:
       continue
-    if old := _by_file.pop(path, None):
-      loaded.pop(old, None)
-    try:
-      app = _read(path)
-    except (OSError, ValueError, KeyError, TypeError) as e:
-      log.error("Skipped %s: %s", path.name, e)
-      continue
-    loaded[app.id] = app
-    _by_file[path] = app.id
-    if any(EnvTemplate(v).get_identifiers() for v in app.headers.values()):
-      fetch_values(app)
-  _seen = dict(files)
-  return gone
+    app_id = row["app"]
+    app = found.get(app_id)
+    if app is None:
+      info = meta.get(app_id, {})
+      app = App(
+        id=app_id,
+        level=info.get("level"),
+        header_names=list(info.get("header_names", [])),
+        accounts=list(info.get("accounts", [])),
+      )
+      found[app_id] = app
+    app.routes.append((f"{row['subdomain']}.{row['domain']}", _upstream(row)))
+  return found
 
 
-def _read(path):
-  data = tomllib.loads(path.read_text())
-  app = App(id=data["app"])
-  skipped = []
-  for route in data.get("routes", []):
-    host = f"{route['subdomain']}.{route['domain']}"
-    if route["domain"] not in domains():
-      skipped.append(host)
-      continue
-    address = route["address"]
-    address = "host.docker.internal" if address in LOOPBACK else address
-    address = f"[{address}]" if ":" in address else address
-    upstream = f"{route.get('scheme', 'http')}://{address}:{route['port']}"
-    app.routes.append((host, upstream))
-  if skipped:
-    message = "%s: %s not served: this gateway serves %s. Set its domain with %s"
-    fix = "`kelso config kelso-gw domain=<domain>`"
-    log.error(message, path.name, ", ".join(skipped), " and ".join(domains()), fix)
-  sign_in = data.get("sign_in", {})
-  if sign_in.get("level") == "header":
-    app.level = "header"
-    app.user_header = sign_in["user_header"]
-    app.headers = dict(sign_in.get("headers", {}))
-    app.entry_path = sign_in.get("entry_path", "")
-  app.accounts = list(sign_in.get("accounts", []))
-  return app
-
-
-def by_host(host):
+def by_host(host) -> App | None:
   host = norm_host(host)
-  return next((app for app in loaded.values() if host in app.hosts), None)
+  return next((app for app in loaded().values() if host in app.hosts), None)
 
 
 class _UnixConnection(http.client.HTTPConnection):
@@ -161,14 +101,16 @@ class _UnixConnection(http.client.HTTPConnection):
     self.sock.connect(self._unix_path)
 
 
-def _kelsod(path):
+def _kelsod(method, path, payload=None):
   if API:
     host, _, port = API.split("://", 1)[-1].rstrip("/").rpartition(":")
     conn = http.client.HTTPConnection(host, int(port), timeout=5)
   else:
     conn = _UnixConnection(SOCKET, timeout=5)
+  body_bytes = json.dumps(payload).encode() if payload is not None else None
+  headers = {"Content-Type": "application/json"} if body_bytes is not None else {}
   try:
-    conn.request("GET", path)
+    conn.request(method, path, body=body_bytes, headers=headers)
     response = conn.getresponse()
     body = json.loads(response.read())
   finally:
@@ -178,66 +120,48 @@ def _kelsod(path):
   return body
 
 
-def fetch_values(app):
+def cached_sign_in(app_id: str, account: str) -> dict | None:
+  return sign_in_cache.get((app_id, account))
+
+
+def clear_sign_in_cache(app_id: str) -> None:
+  for key in [k for k in sign_in_cache if k[0] == app_id]:
+    del sign_in_cache[key]
+
+
+def start_sign_in(app_id: str, account: str) -> dict:
+  """Ask kelsod for the headers and entry_path to sign a visitor in as `account`."""
   where = API or SOCKET
   try:
-    values[app.id] = _kelsod(f"/sign-in/{app.id}/secrets")["values"]
+    result = _kelsod("POST", f"/sign-in/{app_id}/start", {"account": account})
   except (OSError, ValueError, KeyError, RuntimeError) as e:
-    values.pop(app.id, None)
-    log.error(
-      "Could not get %s's sign-in values from kelsod at %s: %s", app.id, where, e
-    )
-
-
-def _missing(app):
-  have = values.get(app.id, {})
-  names = {n for v in app.headers.values() for n in EnvTemplate(v).get_identifiers()}
-  return sorted(n for n in names if not have.get(n))
-
-
-def needs_values(app):
-  return bool(_missing(app))
-
-
-def sign_in_headers(app, account):
-  """Headers that sign a visitor in as an app account. RuntimeError names a gap."""
-  if _missing(app):
-    fetch_values(app)
-  if missing := _missing(app):
-    raise RuntimeError(
-      f"{app.id}'s [sign_in] headers reference {', '.join(missing)}, "
-      "which kelsod gave no value for"
-    )
-  have = values.get(app.id, {})
-  out = {k: EnvTemplate(v).substitute(have) for k, v in app.headers.items()}
-  out[app.user_header] = account
-  return out
+    raise RuntimeError(f"kelsod at {where}: {e}") from e
+  sign_in_cache[(app_id, account)] = result
+  return result
 
 
 def traefik_config(access):
   routers = {
-    f"gw-auth-{i}": {
-      "entryPoints": [_entry(auth_host(domain))],
-      "rule": f"Host(`{auth_host(domain)}`)",
+    "gw-auth": {
+      "entryPoints": ["websecure"],
+      "rule": f"Host(`{auth_host()}`)",
       "service": "gw-main",
-    }
-    for i, domain in enumerate(domains())
-  }
-  services = {"gw-main": {"loadBalancer": {"servers": [{"url": MAIN}]}}}
-  middlewares = {}
-  if DOMAIN:
-    middlewares["gw-https"] = {"redirectScheme": {"scheme": "https"}}
-    routers["gw-https"] = {
+    },
+    "gw-https": {
       "entryPoints": ["web"],
       "rule": f"HostRegexp(`^(.+\\.)?{re.escape(DOMAIN)}$`)",
       "middlewares": ["gw-https"],
       "service": "noop@internal",
-    }
-  for app in sorted(loaded.values(), key=lambda a: a.id):
+    },
+  }
+  services = {"gw-main": {"loadBalancer": {"servers": [{"url": MAIN}]}}}
+  middlewares = {"gw-https": {"redirectScheme": {"scheme": "https"}}}
+  apps_now = loaded()
+  for app in sorted(apps_now.values(), key=lambda a: a.id):
     key = app.id.replace(".", "-")
     gateway = access.get(app.id) == "gateway"
     if gateway:
-      names = ["Cookie", *([app.user_header] if app.level else []), *app.headers]
+      names = ["Cookie", *app.header_names]
       middlewares[f"{key}-auth"] = {
         "forwardAuth": {
           "address": f"{MAIN}/forward-auth",
@@ -252,28 +176,27 @@ def traefik_config(access):
       if upstream.startswith("https:"):
         services[name]["loadBalancer"]["serversTransport"] = "gw-any-cert"
       routers[name] = {
-        "entryPoints": [_entry(host)],
+        "entryPoints": ["websecure"],
         "rule": f"Host(`{host}`)",
         "service": name,
       }
       if gateway:
         routers[name]["middlewares"] = [f"{key}-auth"]
         routers[f"{name}-kelso"] = {
-          "entryPoints": [_entry(host)],
+          "entryPoints": ["websecure"],
           "rule": f"Host(`{host}`) && PathPrefix(`/.kelso/`)",
           "priority": 1000,
           "service": "gw-main",
         }
   # Apps on https serve kelso's self-signed certificates.
   transports = {"gw-any-cert": {"insecureSkipVerify": True}}
-  http = {"routers": routers, "services": services, "serversTransports": transports}
-  if middlewares:
-    http["middlewares"] = middlewares
+  http = {
+    "routers": routers,
+    "services": services,
+    "middlewares": middlewares,
+    "serversTransports": transports,
+  }
   return {"http": http}
-
-
-def _entry(host):
-  return "web" if host_domain(host) == LOCAL else "websecure"
 
 
 def write_traefik(access):
@@ -285,4 +208,4 @@ def write_traefik(access):
   temp = TRAEFIK / ".dynamic.yml.tmp"
   temp.write_text(text)
   os.replace(temp, path)
-  log.info("Wrote %s for %d apps", path, len(loaded))
+  log.info("Wrote %s", path)

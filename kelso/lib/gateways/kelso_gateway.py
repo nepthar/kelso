@@ -1,29 +1,27 @@
-"""The gateway provider for a gateway app (kelso-gw): one file per app.
+"""The gateway provider for a kelso-gw app: plain HTTP calls to its admin API.
 
-Kelso writes `apps/<app-id>.toml` into the gateway app's `temp` volume and is
-the only writer of that folder. The file holds the app's routes on this
-gateway and its `[sign_in]` table as the manifest wrote it: config references,
-never values. The gateway app reads the folder; kelso never talks to it.
+Kelso pushes routes (`PUT/DELETE /api/routes/{subdomain}`) with only the
+`[sign_in]` metadata Traefik and the admin UI need (level, header names,
+accounts) — never secrets or templates. `kelso-gw` stores routes in its own
+SQLite database and asks `kelsod` over `gateway.sock` when a visitor signs in.
 """
 
 from __future__ import annotations
 
 import logging
-import os
-import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import quote
 
-import tomlkit
+import requests
 
 from kelso.lib.apps import AppID
 from kelso.lib.config import GATEWAY_APP, GatewayProviderEntry
-from kelso.lib.docker import running_apps
-from kelso.lib.run_layout import loaded_routes
 
 from .base import (
   GatewayProvider,
   GatewayProviderError,
+  GatewayProviderUnreachable,
   RouteSpec,
   refuse_foreign_route,
   route_ip,
@@ -34,19 +32,17 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("kelso.routes")
 
-GATEWAY_VOLUME = "temp"
-AUTH_SUBDOMAIN_CONFIG = "auth_subdomain"
-DEFAULT_AUTH_SUBDOMAIN = "auth"
+API_TOKEN_CONFIG = "api_token"
 
 
 def gateway_app(conf: GatewayProviderEntry) -> AppID:
   return AppID(conf.args.get("app") or GATEWAY_APP)
 
 
-def auth_subdomain(ctx: KelsoCtx, app: AppID) -> str:
-  store = ctx.existing_app_store(app)
-  value = store.get_config(AUTH_SUBDOMAIN_CONFIG)[1] if store else None
-  return value or DEFAULT_AUTH_SUBDOMAIN
+def _main_port(app: AppID, ctx: KelsoCtx) -> int | None:
+  entry = ctx.kelso_db.list_routes(str(app)).get("main")
+  port = entry.get("host_port") if entry else None
+  return port if isinstance(port, int) and port > 0 else None
 
 
 class KelsoGatewayProvider(GatewayProvider):
@@ -58,14 +54,21 @@ class KelsoGatewayProvider(GatewayProvider):
     cls, tag: str, conf: GatewayProviderEntry, ctx: KelsoCtx
   ) -> KelsoGatewayProvider:
     app = gateway_app(conf)
+    address = route_ip(ctx)
+    host = f"[{address}]" if ":" in address else address
+    port = _main_port(app, ctx)
+    store = ctx.existing_app_store(app)
+    token = store.get_config(API_TOKEN_CONFIG)[1] if store else None
+    cert_path = ctx.config.volume_roots["data"] / app / "data" / "tls" / "cert.pem"
     return cls(
       tag=tag,
       domain=conf.domain,
       app=app,
       loaded=ctx.is_loaded(app),
-      apps_dir=ctx.config.volume_roots[GATEWAY_VOLUME] / app / GATEWAY_VOLUME / "apps",
-      address=lambda: route_ip(ctx),
-      auth_subdomain=auth_subdomain(ctx, app),
+      endpoint=f"https://{host}:{port}" if port else "",
+      token=token or "",
+      route_address=address,
+      cert_path=cert_path,
     )
 
   def __init__(
@@ -75,126 +78,122 @@ class KelsoGatewayProvider(GatewayProvider):
     domain: str,
     app: AppID,
     loaded: bool,
-    apps_dir: Path,
-    address,
-    auth_subdomain: str = DEFAULT_AUTH_SUBDOMAIN,
+    endpoint: str,
+    token: str,
+    route_address: str,
+    cert_path: Path | None = None,
+    timeout: float = 15.0,
   ):
     self.tag = tag
     self.domain = domain
     self.app = app
     self.loaded = loaded
-    self.apps_dir = apps_dir
-    self._address = address
-    self.auth_subdomain = auth_subdomain
+    self.endpoint = endpoint.rstrip("/")
+    self.token = token
+    self.route_address = route_address
+    self.cert_path = cert_path
+    self.timeout = timeout
 
-  def _path(self, app: AppID | str) -> Path:
-    return self.apps_dir / f"{app}.toml"
-
-  def _files(self) -> dict[str, dict[str, Any]]:
-    found = {}
-    for path in sorted(self.apps_dir.glob("*.toml")):
-      try:
-        found[path.stem] = tomllib.loads(path.read_text())
-      except (OSError, tomllib.TOMLDecodeError) as e:
-        logger.warning("ignoring %s: %s", path, e)
-    return found
-
-  def _write(self, app: str, routes: list[dict[str, Any]], sign_in: Any) -> None:
-    path = self._path(app)
-    if not routes:
-      path.unlink(missing_ok=True)
-      return
-    doc: dict[str, Any] = {"app": app, "routes": routes}
-    if sign_in:
-      doc["sign_in"] = sign_in
-    self.apps_dir.mkdir(parents=True, exist_ok=True)
-    # The gateway watches *.toml, so it never sees a half-written file.
-    partial = path.with_suffix(".partial")
-    partial.write_text(tomlkit.dumps(doc))
-    os.replace(partial, path)
-
-  def register_route(self, route: RouteSpec):
+  def _require_ready(self) -> None:
     if not self.loaded:
       raise GatewayProviderError(
         f"gateway provider {self.tag} sends routes to {self.app}, which is not "
         f"loaded; run `kelso load {self.app}`"
       )
-    owner = self.route_owners().get(route.subdomain)
-    if owner is not None and owner != route.app:
-      raise refuse_foreign_route(f"{route.subdomain}.{route.domain}", owner)
-    routes = [
-      existing
-      for existing in self._files().get(route.app, {}).get("routes", [])
-      if (existing["subdomain"], existing["domain"]) != (route.subdomain, route.domain)
-    ]
-    routes.append(
-      {
-        "subdomain": route.subdomain,
-        "domain": route.domain,
-        "address": self._address(),
-        "port": route.port,
-        "scheme": route.scheme,
-      }
-    )
-    table = route.sign_in.model_dump(exclude_defaults=True) if route.sign_in else None
-    self._write(route.app, routes, table)
+    if not self.endpoint or not self.token:
+      raise GatewayProviderError(
+        f"{self.app} has no allocated route port or api_token; "
+        f"run `kelso load {self.app}`"
+      )
 
-  def on_app_started(self, app: AppID, ctx: KelsoCtx) -> None:
-    """Write again what running apps have on this gateway when it starts."""
-    if app != self.app:
-      return
-    for other in sorted(running_apps() - {self.app}):
-      try:
-        spec = ctx.loaded_spec(other)
-        routes = loaded_routes(other, ctx)
-      except (ValueError, TypeError) as e:
-        logger.warning("%s: not sending its routes to %s: %s", other, self.app, e)
-        continue
-      if spec is None:
-        continue
-      for assigned in routes.values():
-        if self.tag in assigned.providers:
-          self.register_route(
-            RouteSpec(
-              app=AppID(other),
-              port=assigned.host_port,
-              subdomain=assigned.subdomain,
-              domain=self.domain,
-              scheme=assigned.scheme,
-              sign_in=spec.sign_in,
-            )
-          )
+  def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+    self._require_ready()
+    headers = {"Authorization": f"Bearer {self.token}"}
+    verify: str | bool = (
+      str(self.cert_path) if self.cert_path and self.cert_path.is_file() else False
+    )
+    try:
+      resp = requests.request(
+        method,
+        f"{self.endpoint}{path}",
+        headers=headers,
+        timeout=self.timeout,
+        verify=verify,
+        **kwargs,
+      )
+    except (requests.ConnectionError, requests.Timeout) as e:
+      raise GatewayProviderUnreachable(
+        f"{self.app} at {self.endpoint} is not reachable; is it running? ({e})"
+      ) from e
+    except requests.RequestException as e:
+      raise GatewayProviderError(f"{self.app}: request failed: {e}") from e
+    try:
+      body = resp.json()
+    except ValueError:
+      body = {}
+    if resp.status_code == 409:
+      raise refuse_foreign_route(
+        body.get("host") or path,
+        body.get("owner"),
+      )
+    if resp.status_code >= 400:
+      detail = body.get("error") or resp.text or f"HTTP {resp.status_code}"
+      raise GatewayProviderError(f"{self.app}: {detail}")
+    return body
+
+  def register_route(self, route: RouteSpec):
+    sign_in = None
+    if route.sign_in is not None:
+      names = list(dict.fromkeys([route.sign_in.user_header, *route.sign_in.headers]))
+      sign_in = {
+        "level": route.sign_in.level,
+        "header_names": names,
+        "accounts": list(route.sign_in.accounts),
+      }
+    payload = {
+      "app": str(route.app),
+      "domain": route.domain,
+      "address": self.route_address,
+      "port": route.port,
+      "scheme": route.scheme,
+      "sign_in": sign_in,
+    }
+    self._request("PUT", f"/api/routes/{quote(route.subdomain, safe='')}", json=payload)
 
   def unregister_route(self, subdomain: str, domain: str):
-    for app, doc in self._files().items():
-      routes = doc.get("routes", [])
-      kept = [r for r in routes if (r["subdomain"], r["domain"]) != (subdomain, domain)]
-      if len(kept) != len(routes):
-        self._write(app, kept, doc.get("sign_in"))
+    self._request("DELETE", f"/api/routes/{quote(subdomain, safe='')}")
 
-  def _routes(self) -> list[tuple[str, dict[str, Any]]]:
-    return [
-      (app, route)
-      for app, doc in self._files().items()
-      for route in doc.get("routes", [])
-      if route["domain"] == self.domain
-    ]
+  def _state(self) -> dict[str, Any]:
+    return self._request("GET", "/api/routes")
 
   def list_routes(self) -> list[tuple[str, str]]:
+    data = self._state()
     return sorted(
       (route["subdomain"], f"{route['address']}:{route['port']}")
-      for _, route in self._routes()
+      for route in data.get("routes", [])
+      if route["domain"] == self.domain
     )
 
   def route_owners(self) -> dict[str, str | None]:
+    data = self._state()
     owners: dict[str, str | None] = {
-      route["subdomain"]: app for app, route in self._routes()
+      route["subdomain"]: route["app"]
+      for route in data.get("routes", [])
+      if route["domain"] == self.domain
     }
-    # The gateway's own sign-in host.
-    owners[self.auth_subdomain] = self.app
+    if auth := data.get("auth_subdomain"):
+      owners[auth] = self.app
     return owners
 
   def validate(self) -> list[str]:
-    if self.loaded:
-      return []
-    return [f"{self.app} is not loaded; run `kelso load {self.app}`"]
+    try:
+      data = self._state()
+    except GatewayProviderError as e:
+      return [str(e)]
+    gw_domain = data.get("domain", "")
+    if gw_domain != self.domain:
+      return [
+        f"{self.app} is configured for domain {gw_domain!r}, not {self.domain!r}; "
+        f"set it with `kelso config {self.app} domain={self.domain}`"
+      ]
+    return []

@@ -1,4 +1,4 @@
-"""What kelsod serves a gateway app, on its own socket: sign-in values, nothing else.
+"""What kelsod serves a gateway app, on its own socket: starting app sign-ins.
 
 Kept apart from the admin API so the app most exposed to the internet never
 holds the admin socket.
@@ -8,6 +8,7 @@ from collections.abc import Callable
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from kelso import VERSION
@@ -15,9 +16,14 @@ from kelso.lib.apps import AppID
 from kelso.lib.gateways import PROVIDERS
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.run_layout import loaded_routes
+from kelso.lib.sign_in import sign_in_headers
 
 
-def _on_a_gateway(app: AppID, ctx: KelsoCtx) -> bool:
+class StartSignInRequest(BaseModel):
+  account: str
+
+
+def _on_sign_in_provider(app: AppID, ctx: KelsoCtx) -> bool:
   providers = ctx.config.gateway_providers
   return any(
     tag in providers
@@ -35,9 +41,9 @@ def create_gateway_app(ctx_factory: Callable[[], KelsoCtx]) -> FastAPI:
   def _http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
     return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
 
-  @app.get("/sign-in/{app_id}/secrets")
-  def sign_in_secrets(app_id: str) -> dict:
-    """The value of each config the app's `[sign_in]` references."""
+  @app.post("/sign-in/{app_id}/start")
+  def start_sign_in(app_id: str, body: StartSignInRequest) -> dict:
+    """Resolve what the gateway needs to sign one visitor in as `body.account`."""
     ctx = ctx_factory()
     try:
       resolved = AppID(app_id)
@@ -47,25 +53,24 @@ def create_gateway_app(ctx_factory: Callable[[], KelsoCtx]) -> FastAPI:
     if spec is None:
       raise HTTPException(404, f"No loaded app {app_id!r}")
     try:
-      routed = _on_a_gateway(resolved, ctx)
+      routed = _on_sign_in_provider(resolved, ctx)
     except TypeError:
       routed = False
     if spec.sign_in is None or not routed:
       raise HTTPException(
         403,
         f"{resolved} must declare [sign_in] and have a route on a gateway "
-        "gateway provider",
+        "provider that supports sign-in",
       )
-    store = ctx.app_store(resolved)
-    values = {}
-    for name in spec.sign_in.config_refs:
-      entry = spec.config[name]
-      is_secret, value = store.get_config(name)
-      if value is None:
-        value = entry.default if (entry.has_default() or entry.optional_secret) else ""
-      elif is_secret != entry.secret:
-        value = ""
-      values[name] = value or ""
-    return {"values": values}
+    try:
+      headers = sign_in_headers(
+        spec, ctx.app_store(resolved), body.account, hide_secrets=False
+      )
+    except ValueError as e:
+      raise HTTPException(400, str(e)) from None
+    return {
+      "headers": headers,
+      "entry_path": spec.sign_in.entry_path or "",
+    }
 
   return app

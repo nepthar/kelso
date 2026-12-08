@@ -29,7 +29,6 @@ from kelso.lib.lifecycle.load import (
   write_kproxy_rules,
 )
 from kelso.lib.lifecycle.routes import (
-  notify_app_started,
   preflight_app_routes,
   refuse_taken_subdomains,
   register_app_routes,
@@ -133,7 +132,6 @@ def start(
     try:
       if unreachable is None:
         register_app_routes(run_data, ctx, spec.sign_in)
-        notify_app_started(app, ctx)
     except GatewayProviderUnreachable as e:
       unreachable = e
     except GatewayProviderError as e:

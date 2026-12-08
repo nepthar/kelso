@@ -3,18 +3,13 @@
 {% block body_class %} class="wide"{% endblock %}
 {% block main %}
 <h1>Kelso Gateway</h1>
-<p class="muted">Sign-in host: {{ auth_hosts | join(', ') }}</p>
+<p class="muted">Sign-in host: {{ auth_host }}</p>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
 <h2>Setup</h2>
 <ol class="steps">
-  <li class="{{ 'done' if has_apps }}">Run <code>kelso route add-provider lan --kind gateway</code> and give it the domain <code>local</code>.</li>
-  {% if domain %}
-  <li class="{{ 'done' if has_domain_route and not acme_missing }}">For <code>{{ domain }}</code>: <code>kelso route add-provider home --kind gateway</code> with that domain, and assign routes to it (<code>route.main=home,lan</code>).
-    {% if acme_missing %}Its certificate needs <code>kelso config kelso-gw --edit</code> to set {{ acme_missing | join(", ") }} (and make sure <code>dns_api_token</code> is set).{% endif %}</li>
-  {% endif %}
-  <li>Optional: make <code>lan</code> the default gateway provider, so every app's routes come here.</li>
-  <li class="{{ 'done' if has_apps }}">For each app: <code>kelso config &lt;app&gt; route.main=lan</code>, then <code>kelso restart &lt;app&gt;</code>.</li>
+  <li class="{{ 'done' if has_apps }}">Run <code>kelso route add-provider home --kind kelso-gw</code> with domain <code>{{ domain }}</code>.</li>
+  <li class="{{ 'done' if has_apps }}">For each app: <code>kelso config &lt;app&gt; route.main=home</code>, then <code>kelso restart &lt;app&gt;</code>.</li>
   <li class="{{ 'done' if has_gateway_passcode }}">Switch an app to gateway sign-in below and add a passcode.</li>
 </ol>
 

@@ -9,9 +9,8 @@ LAN by default or on the internet — without the agent guessing at any step.
 Highest-priority items for 1.1, in rough priority order.
 
 - **Local LAN publishing by default.** Loaded apps get `.local` names over
-  mDNS, and the kelso-gw app serves them on port 80 and a real domain over
-  HTTPS with one wildcard certificate. Left: making kelso-gw the default on a
-  new host, so none of that needs setting up.
+  mDNS, and the kelso-gw app serves a real domain over HTTPS with one wildcard
+  certificate. Left: local LAN HTTPS/publishing without a domain.
 - **`kelso check <bundle>` and manifest JSON Schema.** Publish a JSON Schema
   for `manifest.toml` and add `kelso check <bundle>` to validate a bundle
   without loading — catching both schema errors and common source mistakes (a

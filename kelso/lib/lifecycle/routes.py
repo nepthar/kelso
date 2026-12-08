@@ -2,8 +2,6 @@ from kelso.lib.apps import AppID
 from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG
 from kelso.lib.docker import running_apps
 from kelso.lib.gateways import (
-  PROVIDERS,
-  GatewayProvider,
   GatewayProviderError,
   RouteSpec,
   get_gateway_provider,
@@ -106,15 +104,6 @@ def register_app_routes(
       target,
       host_port,
     )
-
-
-def notify_app_started(app: AppID, ctx: KelsoCtx) -> None:
-  """Let any gateway provider that cares react to an app starting."""
-  for tag, conf in ctx.config.gateway_providers.items():
-    cls = PROVIDERS.get(conf.kind)
-    if cls is None or cls.on_app_started is GatewayProvider.on_app_started:
-      continue
-    get_gateway_provider(ctx, tag).on_app_started(app, ctx)
 
 
 def take_down_routes(app: AppID, ctx: KelsoCtx) -> None:

@@ -1,3 +1,19 @@
+CREATE TABLE apps (
+  app TEXT PRIMARY KEY,
+  sign_in_level TEXT,
+  header_names TEXT NOT NULL DEFAULT '[]',
+  accounts TEXT NOT NULL DEFAULT '[]'
+);
+
+CREATE TABLE routes (
+  subdomain TEXT PRIMARY KEY,
+  app TEXT NOT NULL,
+  domain TEXT NOT NULL,
+  address TEXT NOT NULL,
+  port INTEGER NOT NULL,
+  scheme TEXT NOT NULL
+);
+
 CREATE TABLE access (
   app TEXT PRIMARY KEY,
   access TEXT NOT NULL CHECK (access IN ('open', 'own', 'gateway'))
@@ -17,7 +33,6 @@ CREATE TABLE passcodes (
 CREATE TABLE visitor_sessions (
   id INTEGER PRIMARY KEY,
   cookie_hash TEXT NOT NULL UNIQUE,
-  domain TEXT NOT NULL,
   created REAL NOT NULL,
   last_seen REAL NOT NULL,
   address TEXT NOT NULL,

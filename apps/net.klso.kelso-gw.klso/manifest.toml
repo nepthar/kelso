@@ -1,40 +1,38 @@
 [app]
 version      = "0.1.0"
 display_name = "Kelso Gateway"
-description  = "A proxy for every app's routes on ports 80 and 443, with passcode sign-in for the apps you choose"
+description  = "An HTTPS proxy for your apps on ports 80 and 443, with passcode sign-in for the apps you choose"
 network_mode = "open"
 
 [config]
-domain = { default = "", desc = "Your domain, such as home.example.com. Empty serves .local names only" }
+domain        = { desc = "Your domain, such as home.example.com" }
+acme_email    = { desc = "Let's Encrypt writes here before a certificate expires" }
+dns_provider  = { default = "cloudflare", desc = "Who hosts the domain's DNS. Known: cloudflare" }
+dns_api_token = { secret = true, desc = "A token from the DNS provider that may edit the domain's records" }
 
 [adv_config]
 subdomain      = { default = "kelso-gw" }
 start_group    = { default = "4" }
-auth_subdomain = { default = "auth", desc = "The sign-in host's name: auth.local, auth.<domain>" }
+auth_subdomain = { default = "auth", desc = "The sign-in host's name: auth.<domain>" }
+api_token      = { secret = true, default = "auto", desc = "Used by kelso to manage routes on this gateway" }
 # Docker Desktop on macOS cannot carry a socket into a container: set
 # `gateway_port = N` under [kelsod] in config.toml and this to
 # host.docker.internal:N. Empty, the app uses the socket.
 gateway_api_address = { default = "", desc = "host:port of kelsod's gateway API, instead of its socket" }
 sign_in_attempts_per_minute        = { default = "5", desc = "Wrong passcodes one address may try on one app each minute" }
 sign_in_attempts_per_minute_global = { default = "20", desc = "Wrong passcodes all addresses together may try on one app each minute" }
-# A certificate for the domain, by DNS-01: no port needs to be open, and it
-# works for a domain used only on your network.
-acme_email    = { default = "", desc = "Let's Encrypt writes here before a certificate expires" }
-dns_provider  = { default = "", desc = "Who hosts the domain's DNS. Known: cloudflare" }
-dns_api_token = { secret = true, default = "", desc = "A token from the DNS provider that may edit the domain's records" }
 acme_ca       = { default = "", desc = "Another ACME directory URL, such as Let's Encrypt's staging one, for testing" }
-session_days = { default = "14", desc = "A visitor is signed out after this many days without a visit" }
+session_days  = { default = "14", desc = "A visitor is signed out after this many days without a visit" }
 
 [volumes]
 gw      = { kind = "app", src = "gw", desc = "The gateway service" }
 venv    = { kind = "temp", desc = "virtual env, dependencies" }
-data    = { kind = "data", desc = "gateway.db: passcodes and sessions; the admin page's certificate" }
-temp    = { kind = "temp", desc = "apps/, which kelso writes: each app's routes on this gateway" }
+data    = { kind = "data", desc = "gateway.db: routes, passcodes and sessions; the admin page's certificate" }
 traefik = { kind = "temp", desc = "Traefik's config, written by the gateway service" }
 acme    = { kind = "data", desc = "The domain's certificate and its Let's Encrypt account" }
 
 [connections]
-gateway = { kind = "kelso.gateway", desc = "The secrets other apps' [sign_in] sections reference, such as a proxy secret" }
+gateway = { kind = "kelso.gateway", desc = "Starts app sign-ins for apps whose bundle declares [sign_in]" }
 
 [commands]
 admin-link = { cmd = "/venv/bin/python /app/admin_link.py", desc = "Print a one-time link to the admin page, good for 10 minutes" }
@@ -42,7 +40,7 @@ admin-link = { cmd = "/venv/bin/python /app/admin_link.py", desc = "Print a one-
 [run.main]
 image   = "ghcr.io/astral-sh/uv:0.9.30-python3.12-bookworm-slim"
 cmd     = ["/app/start.sh"]
-volumes = { gw = "/app", venv = "/venv", data = "/data", temp = "/gateway", traefik = "/traefik" }
+volumes = { gw = "/app", venv = "/venv", data = "/data", traefik = "/traefik" }
 routes  = { main = { port = "8443", scheme = "https", admin = true, desc = "The admin page" } }
 healthcheck = ["python", "-c", "import socket; socket.create_connection(('localhost', 8000), 3)"]
 
@@ -52,13 +50,11 @@ KELSO_GATEWAY_API      = "${gateway_api_address}"
 GW_DOMAIN              = "${domain}"
 GW_AUTH_SUBDOMAIN      = "${auth_subdomain}"
 GW_ADMIN_URL           = "${routes.main}"
-GW_ACME_EMAIL          = "${acme_email}"
-GW_DNS_PROVIDER        = "${dns_provider}"
+GW_API_TOKEN           = "${api_token}"
 GW_ATTEMPTS_PER_MINUTE = "${sign_in_attempts_per_minute}"
 GW_ATTEMPTS_PER_MINUTE_GLOBAL = "${sign_in_attempts_per_minute_global}"
 GW_SESSION_DAYS        = "${session_days}"
 GW_DATA                = "/data"
-GW_APPS                = "/gateway/apps"
 GW_TRAEFIK             = "/traefik"
 PYTHONUNBUFFERED       = "1"
 UV_PROJECT_ENVIRONMENT = "/venv"
@@ -78,7 +74,7 @@ GW_DNS_API_TOKEN = "${dns_api_token}"
 GW_ACME_CA       = "${acme_ca}"
 
 [run.proxy.ports]
-http  = { port = "80:80", desc = "Every route on this gateway, over HTTP" }
+http  = { port = "80:80", desc = "Redirects HTTP to HTTPS" }
 https = { port = "443:443", desc = "Every route on this gateway, over HTTPS" }
 
 [run.proxy.compose]

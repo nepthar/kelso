@@ -113,10 +113,6 @@ class GatewayProvider:
   def validate(self) -> list[str]:
     raise NotImplementedError
 
-  def on_app_started(self, app: AppID, ctx: KelsoCtx) -> None:
-    """Called after any app starts. Override when a provider cares."""
-    pass
-
 
 class NoopGatewayProvider(GatewayProvider):
   KIND = "noop"

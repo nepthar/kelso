@@ -8,8 +8,9 @@ import pytest
 _tmp = Path(tempfile.mkdtemp())
 os.environ.update(
   GW_DATA=str(_tmp),
-  GW_APPS=str(_tmp / "apps"),
   GW_TRAEFIK=str(_tmp / "traefik"),
+  GW_DOMAIN="example.com",
+  GW_API_TOKEN="test-api-token",
   GW_ATTEMPTS_PER_MINUTE="3",
   GW_ATTEMPTS_PER_MINUTE_GLOBAL="10",
   GW_ADMIN_URL="https://gw.test",
@@ -23,48 +24,31 @@ from starlette.testclient import TestClient  # noqa: E402
 
 import apps  # noqa: E402
 
-MEALIE = """
-app = "net.klso.mealie"
-[[routes]]
-subdomain = "mealie"
-domain = "local"
-address = "127.0.0.1"
-port = 41003
-scheme = "http"
-[[routes]]
-subdomain = "mealie"
-domain = "example.com"
-address = "127.0.0.1"
-port = 41003
-scheme = "http"
-[sign_in]
-level = "header"
-user_header = "X-Forwarded-User"
-headers = { X-Mealie-Reverse-Proxy-Secret = "${proxy_secret}" }
-accounts = ["admin", "family"]
-"""
-
-WIKI = """
-app = "net.klso.wiki"
-[[routes]]
-subdomain = "wiki"
-domain = "local"
-address = "10.0.0.5"
-port = 41004
-scheme = "http"
-"""
+MEALIE_SIGN_IN = {
+  "level": "header",
+  "header_names": ["X-Forwarded-User", "X-Mealie-Reverse-Proxy-Secret"],
+  "accounts": ["admin", "family"],
+}
 
 
 @pytest.fixture(autouse=True)
 def gateway(tmp_path, monkeypatch):
-  (tmp_path / "apps").mkdir()
   (tmp_path / "traefik").mkdir()
-  monkeypatch.setattr(apps, "APPS_DIR", tmp_path / "apps")
   monkeypatch.setattr(apps, "TRAEFIK", tmp_path / "traefik")
-  monkeypatch.setattr(apps, "_kelsod", lambda path: {"values": {"proxy_secret": "s3"}})
-  for state in (apps.loaded, apps.values, apps._by_file):
-    state.clear()
-  apps._seen = None
+  monkeypatch.setattr(apps, "DOMAIN", "example.com")
+  monkeypatch.setattr(server, "API_TOKEN", "test-api-token")
+  monkeypatch.setattr(
+    apps,
+    "_kelsod",
+    lambda method, path, payload=None: {
+      "headers": {
+        "X-Forwarded-User": payload["account"],
+        "X-Mealie-Reverse-Proxy-Secret": "s3",
+      },
+      "entry_path": "",
+    },
+  )
+  apps.sign_in_cache.clear()
   throttle.failures.clear()
   server.codes.clear()
   server.written.clear()
@@ -73,9 +57,22 @@ def gateway(tmp_path, monkeypatch):
   return tmp_path
 
 
-def add_app(tmp_path, name, text):
-  (tmp_path / "apps" / f"{name}.toml").write_text(text)
-  server.reload()
+def add_mealie():
+  db.put_route(
+    "mealie",
+    "net.klso.mealie",
+    "example.com",
+    "127.0.0.1",
+    41003,
+    "http",
+    MEALIE_SIGN_IN,
+  )
+  apps.write_traefik(db.all_access())
+
+
+def add_wiki():
+  db.put_route("wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", None)
+  apps.write_traefik(db.all_access())
 
 
 @pytest.fixture
@@ -94,3 +91,13 @@ def admin():
   token = db.new_admin_link()
   assert client.get(f"/admin/enter?token={token}").status_code == 303
   return client
+
+
+@pytest.fixture
+def api():
+  return TestClient(
+    server.admin,
+    base_url="https://gw.test",
+    follow_redirects=False,
+    headers={"authorization": "Bearer test-api-token"},
+  )

@@ -1,8 +1,7 @@
 import argparse
 
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.run_layout import load_run_data
-from kelso.lib.sign_in import check_account, fixed_headers, require_sign_in
+from kelso.lib.sign_in import sign_in_headers
 
 
 def register(subparsers) -> None:
@@ -24,9 +23,6 @@ def register(subparsers) -> None:
 def run_test(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   app = ctx.resolve_app_id(args.app_id, prefer_loaded=True)
   spec = ctx.require_loaded_spec(app)
-  sign_in = require_sign_in(spec)
-  check_account(spec, args.account)
-  headers = fixed_headers(spec, load_run_data(spec, ctx))
-  print(f"{sign_in.user_header}: {args.account}")
+  headers = sign_in_headers(spec, ctx.app_store(app), args.account, hide_secrets=True)
   for name, value in headers.items():
     print(f"{name}: {value}")

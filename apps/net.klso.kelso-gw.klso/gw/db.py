@@ -1,10 +1,11 @@
-"""The gateway's state in SQLite: access, passcodes, visitor and admin sessions.
+"""The gateway's state in SQLite: routes, access, passcodes, visitor and admin sessions.
 
 Every cookie and token is stored as its SHA-256 hash; passcodes as scrypt hashes.
 """
 
 import hashlib
 import hmac
+import json
 import os
 import secrets
 import sqlite3
@@ -68,6 +69,65 @@ def digest(token):
 
 def _scrypt(value, salt):
   return hashlib.scrypt(value.encode(), salt=salt, n=2**14, r=8, p=1)
+
+
+def routes():
+  return q("SELECT * FROM routes ORDER BY subdomain")
+
+
+def route(subdomain):
+  return one("SELECT * FROM routes WHERE subdomain = ?", subdomain)
+
+
+def apps_meta():
+  return {
+    row["app"]: {
+      "level": row["sign_in_level"],
+      "header_names": json.loads(row["header_names"]),
+      "accounts": json.loads(row["accounts"]),
+    }
+    for row in q("SELECT * FROM apps")
+  }
+
+
+def put_route(subdomain, app, domain, address, port, scheme, sign_in=None):
+  level = sign_in.get("level") if sign_in else None
+  header_names = json.dumps(sign_in.get("header_names", [])) if sign_in else "[]"
+  accounts = json.dumps(sign_in.get("accounts", [])) if sign_in else "[]"
+  with _tx():
+    q(
+      "INSERT OR REPLACE INTO routes (subdomain, app, domain, address, port, scheme)"
+      " VALUES (?, ?, ?, ?, ?, ?)",
+      subdomain,
+      app,
+      domain,
+      address,
+      port,
+      scheme,
+    )
+    q(
+      "INSERT OR REPLACE INTO apps (app, sign_in_level, header_names, accounts)"
+      " VALUES (?, ?, ?, ?)",
+      app,
+      level,
+      header_names,
+      accounts,
+    )
+
+
+def delete_route(subdomain):
+  """Delete a route. Returns the app id if it was removed (no routes left), else None."""
+  with _tx():
+    row = route(subdomain)
+    if not row:
+      return None
+    app = row["app"]
+    q("DELETE FROM routes WHERE subdomain = ?", subdomain)
+    if not one("SELECT 1 FROM routes WHERE app = ?", app):
+      q("DELETE FROM apps WHERE app = ?", app)
+      end_app_sign_ins(app)
+      return app
+    return None
 
 
 def all_access():
@@ -178,13 +238,13 @@ def forget_app(app):
     q("DELETE FROM access WHERE app = ?", app)
 
 
-def new_visitor_session(domain, address, user_agent):
+def new_visitor_session(address, user_agent):
   token, now = secrets.token_urlsafe(32), time.time()
   cur = _conn.execute(
     "INSERT INTO visitor_sessions"
-    " (cookie_hash, domain, created, last_seen, address, user_agent)"
-    " VALUES (?, ?, ?, ?, ?, ?)",
-    (digest(token), domain, now, now, address, user_agent),
+    " (cookie_hash, created, last_seen, address, user_agent)"
+    " VALUES (?, ?, ?, ?, ?)",
+    (digest(token), now, now, address, user_agent),
   )
   return token, cur.lastrowid
 
