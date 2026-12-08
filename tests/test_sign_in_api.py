@@ -1,7 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from kelso.daemon.gateway_api import create_gateway_app
+from kelso.daemon.sign_in_api import create_sign_in_app
 from kelso.lib.config import GATEWAY_APP, load_config_file
 from kelso.lib.connections import MOUNT_KINDS
 from kelso.lib.kelso import KelsoCtx
@@ -29,7 +29,7 @@ def host(kelso_env, monkeypatch):
 
 def _client(kelso_env) -> TestClient:
   return TestClient(
-    create_gateway_app(lambda: KelsoCtx(load_config_file(kelso_env.config)))
+    create_sign_in_app(lambda: KelsoCtx(load_config_file(kelso_env.config)))
   )
 
 
@@ -71,7 +71,7 @@ def test_an_unknown_app_is_not_found(host):
   assert response.status_code == 404
 
 
-def test_the_gateway_api_serves_nothing_of_the_admin_api(host):
+def test_the_sign_in_api_serves_nothing_of_the_admin_api(host):
   client = _client(host)
 
   assert client.get("/apps").status_code == 404
@@ -79,10 +79,10 @@ def test_the_gateway_api_serves_nothing_of_the_admin_api(host):
   assert client.post("/jobs", json={}).status_code == 404
 
 
-def test_the_gateway_connection_cannot_see_the_admin_socket(host):
+def test_the_sign_in_connection_cannot_see_the_admin_socket(host):
   config = load_config_file(host.config)
-  mounted = MOUNT_KINDS["kelso.gateway"].host_path(config)
+  mounted = MOUNT_KINDS["kelso.sign_in"].host_path(config)
 
-  assert config.gateway_socket_path.parent == mounted
+  assert config.sign_in_socket_path.parent == mounted
   assert config.admin_socket_path.parent != mounted
   assert mounted not in config.admin_socket_path.parents

@@ -131,7 +131,7 @@ def start(
 
     try:
       if unreachable is None:
-        register_app_routes(run_data, ctx, spec.sign_in)
+        register_app_routes(run_data, ctx)
     except GatewayProviderUnreachable as e:
       unreachable = e
     except GatewayProviderError as e:

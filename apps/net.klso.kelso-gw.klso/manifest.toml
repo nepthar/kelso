@@ -16,9 +16,9 @@ start_group    = { default = "4" }
 auth_subdomain = { default = "auth", desc = "The sign-in host's name: auth.<domain>" }
 api_token      = { secret = true, default = "auto", desc = "Used by kelso to manage routes on this gateway" }
 # Docker Desktop on macOS cannot carry a socket into a container: set
-# `gateway_port = N` under [kelsod] in config.toml and this to
+# `sign_in_port = N` under [kelsod] in config.toml and this to
 # host.docker.internal:N. Empty, the app uses the socket.
-gateway_api_address = { default = "", desc = "host:port of kelsod's gateway API, instead of its socket" }
+sign_in_api_address = { default = "", desc = "host:port of kelsod's sign-in API, instead of its socket" }
 sign_in_attempts_per_minute        = { default = "5", desc = "Wrong passcodes one address may try on one app each minute" }
 sign_in_attempts_per_minute_global = { default = "20", desc = "Wrong passcodes all addresses together may try on one app each minute" }
 acme_ca       = { default = "", desc = "Another ACME directory URL, such as Let's Encrypt's staging one, for testing" }
@@ -32,7 +32,7 @@ traefik = { kind = "temp", desc = "Traefik's config, written by the gateway serv
 acme    = { kind = "data", desc = "The domain's certificate and its Let's Encrypt account" }
 
 [connections]
-gateway = { kind = "kelso.gateway", desc = "Starts app sign-ins for apps whose bundle declares [sign_in]" }
+sign_in = { kind = "kelso.sign_in", desc = "Starts app sign-ins for apps whose bundle declares [sign_in]" }
 
 [commands]
 admin-link = { cmd = "/venv/bin/python /app/admin_link.py", desc = "Print a one-time link to the admin page, good for 10 minutes" }
@@ -45,8 +45,8 @@ routes  = { main = { port = "8443", scheme = "https", admin = true, desc = "The 
 healthcheck = ["python", "-c", "import socket; socket.create_connection(('localhost', 8000), 3)"]
 
 [run.main.env]
-KELSO_GATEWAY_SOCKET   = "${conn.gateway.socket}"
-KELSO_GATEWAY_API      = "${gateway_api_address}"
+KELSO_GATEWAY_SOCKET   = "${conn.sign_in.socket}"
+KELSO_GATEWAY_API      = "${sign_in_api_address}"
 GW_DOMAIN              = "${domain}"
 GW_AUTH_SUBDOMAIN      = "${auth_subdomain}"
 GW_ADMIN_URL           = "${routes.main}"

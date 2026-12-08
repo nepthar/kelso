@@ -10,7 +10,6 @@ from kelso.lib.gateways import (
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle._common import logger
-from kelso.lib.manifest import SignInEntry
 from kelso.lib.run_layout import AppRunData, AssignedRoute, loaded_routes
 
 
@@ -67,9 +66,7 @@ def refuse_taken_subdomains(run_data: AppRunData, ctx: KelsoCtx) -> None:
     )
 
 
-def register_app_routes(
-  run_data: AppRunData, ctx: KelsoCtx, sign_in: SignInEntry | None = None
-) -> None:
+def register_app_routes(run_data: AppRunData, ctx: KelsoCtx) -> None:
   routes = assigned_routes(run_data, ctx)
   if not routes:
     return
@@ -91,7 +88,7 @@ def register_app_routes(
         subdomain=route.subdomain,
         domain=domain,
         scheme=route.scheme,
-        sign_in=sign_in,
+        sign_in=run_data.sign_in,
       )
     )
     logger.info(

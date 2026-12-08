@@ -3,17 +3,18 @@
 Kelso pushes routes (`PUT/DELETE /api/routes/{subdomain}`) with only the
 `[sign_in]` metadata Traefik and the admin UI need (level, header names,
 accounts) — never secrets or templates. `kelso-gw` stores routes in its own
-SQLite database and asks `kelsod` over `gateway.sock` when a visitor signs in.
+SQLite database and asks `kelsod` over its sign-in socket when a visitor signs in.
 """
 
 from __future__ import annotations
 
 import logging
-from pathlib import Path
+import warnings
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
 
 import requests
+from urllib3.exceptions import InsecureRequestWarning
 
 from kelso.lib.apps import AppID
 from kelso.lib.config import GATEWAY_APP, GatewayProviderEntry
@@ -59,7 +60,6 @@ class KelsoGatewayProvider(GatewayProvider):
     port = _main_port(app, ctx)
     store = ctx.existing_app_store(app)
     token = store.get_config(API_TOKEN_CONFIG)[1] if store else None
-    cert_path = ctx.config.volume_roots["data"] / app / "data" / "tls" / "cert.pem"
     return cls(
       tag=tag,
       domain=conf.domain,
@@ -68,7 +68,6 @@ class KelsoGatewayProvider(GatewayProvider):
       endpoint=f"https://{host}:{port}" if port else "",
       token=token or "",
       route_address=address,
-      cert_path=cert_path,
     )
 
   def __init__(
@@ -81,8 +80,7 @@ class KelsoGatewayProvider(GatewayProvider):
     endpoint: str,
     token: str,
     route_address: str,
-    cert_path: Path | None = None,
-    timeout: float = 15.0,
+    timeout: float = 5.0,
   ):
     self.tag = tag
     self.domain = domain
@@ -91,7 +89,6 @@ class KelsoGatewayProvider(GatewayProvider):
     self.endpoint = endpoint.rstrip("/")
     self.token = token
     self.route_address = route_address
-    self.cert_path = cert_path
     self.timeout = timeout
 
   def _require_ready(self) -> None:
@@ -109,18 +106,19 @@ class KelsoGatewayProvider(GatewayProvider):
   def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:
     self._require_ready()
     headers = {"Authorization": f"Bearer {self.token}"}
-    verify: str | bool = (
-      str(self.cert_path) if self.cert_path and self.cert_path.is_file() else False
-    )
     try:
-      resp = requests.request(
-        method,
-        f"{self.endpoint}{path}",
-        headers=headers,
-        timeout=self.timeout,
-        verify=verify,
-        **kwargs,
-      )
+      with warnings.catch_warnings():
+        # The app's certificate is self-signed and unchecked: the call goes to
+        # this host's own address, and the token is what the app trusts.
+        warnings.simplefilter("ignore", InsecureRequestWarning)
+        resp = requests.request(
+          method,
+          f"{self.endpoint}{path}",
+          headers=headers,
+          timeout=self.timeout,
+          verify=False,
+          **kwargs,
+        )
     except (requests.ConnectionError, requests.Timeout) as e:
       raise GatewayProviderUnreachable(
         f"{self.app} at {self.endpoint} is not reachable; is it running? ({e})"

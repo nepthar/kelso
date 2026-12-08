@@ -172,7 +172,10 @@ def test_shells_open_on_the_admin_socket_and_loopback():
   def arriving_at(server):
     return SimpleNamespace(scope={"server": server})
 
-  assert shell.network_refusal(arriving_at(("/k/var/conn/admin.sock", None))) is None
+  assert (
+    shell.network_refusal(arriving_at(("/k/var/conn/kelso/admin/admin.sock", None)))
+    is None
+  )
   assert shell.network_refusal(arriving_at(("127.0.0.1", 9000))) is None
   assert shell.network_refusal(arriving_at(("192.0.2.7", 9000)))
   assert shell.network_refusal(arriving_at(None))

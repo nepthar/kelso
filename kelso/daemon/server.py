@@ -11,8 +11,8 @@ import uvicorn
 
 from kelso import VERSION
 from kelso.daemon.api import create_app
-from kelso.daemon.gateway_api import create_gateway_app
 from kelso.daemon.mdns import Announcer
+from kelso.daemon.sign_in_api import create_sign_in_app
 from kelso.jobs import JobRunner
 from kelso.lib.activity import BY_KELSOD
 from kelso.lib.config import Config, load_config
@@ -78,6 +78,7 @@ def _claim_socket_path(path: Path) -> None:
 
 def _bind_unix(path: Path) -> socket.socket:
   # uvicorn's own uds handling chmods the socket to 0666.
+  path.parent.mkdir(parents=True, exist_ok=True)
   _claim_socket_path(path)
   sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
   sock.bind(str(path))
@@ -154,31 +155,31 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
     sockets.append(_bind_tcp(kelsod.host, kelsod.port))
     logger.warning("kelsod also listening on http://%s:%d", kelsod.host, kelsod.port)
 
-  gateway_path = config.gateway_socket_path
-  gateway_sockets = [_bind_unix(gateway_path)]
-  if kelsod.gateway_port is not None:
-    gateway_sockets.append(_bind_tcp(kelsod.host, kelsod.gateway_port, "gateway API"))
+  sign_in_path = config.sign_in_socket_path
+  sign_in_sockets = [_bind_unix(sign_in_path)]
+  if kelsod.sign_in_port is not None:
+    sign_in_sockets.append(_bind_tcp(kelsod.host, kelsod.sign_in_port, "sign-in API"))
     logger.warning(
-      "kelsod serving the gateway API on http://%s:%d",
+      "kelsod serving the sign-in API on http://%s:%d",
       kelsod.host,
-      kelsod.gateway_port,
+      kelsod.sign_in_port,
     )
-  gateway = _server(create_gateway_app(ctx_factory))
-  gateway_thread = threading.Thread(
-    target=gateway.run,
-    kwargs={"sockets": gateway_sockets},
-    name="kelsod-gateway",
+  sign_in = _server(create_sign_in_app(ctx_factory))
+  sign_in_thread = threading.Thread(
+    target=sign_in.run,
+    kwargs={"sockets": sign_in_sockets},
+    name="kelsod-sign-in",
     daemon=True,
   )
-  gateway_thread.start()
+  sign_in_thread.start()
 
   try:
     _server(create_app(ctx_factory, jobs)).run(sockets=sockets)
   finally:
-    gateway.should_exit = True
-    gateway_thread.join(timeout=2)
+    sign_in.should_exit = True
+    sign_in_thread.join(timeout=2)
     socket_path.unlink(missing_ok=True)
-    gateway_path.unlink(missing_ok=True)
+    sign_in_path.unlink(missing_ok=True)
     announcer.close(ctx_factory())
     updown.stop_kelsod_group(ctx_factory())
 
@@ -190,7 +191,7 @@ def build_parser() -> argparse.ArgumentParser:
     "--socket",
     metavar="PATH",
     help=(
-      "Admin socket path (default: <kelso_root>/var/conn/admin.sock), to run a "
+      "Admin socket path (default: <kelso_root>/var/conn/kelso/admin/admin.sock), to run a "
       "second kelsod on one root. What a machine's kelsod always does is "
       "[kelsod] in config.toml"
     ),

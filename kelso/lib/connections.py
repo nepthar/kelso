@@ -26,15 +26,15 @@ MOUNT_KINDS = {
     MountKind(
       "kelso.admin",
       "kelsod's admin API: full control of kelso",
-      lambda config: config.conn_root,
+      lambda config: config.admin_socket_path.parent,
       lambda config, mounted: {"socket": f"{mounted}/admin.sock"},
       ("socket",),
     ),
     MountKind(
-      "kelso.gateway",
-      "kelsod's gateway API: starts sign-ins for apps with [sign_in]",
-      lambda config: config.gateway_conn_root,
-      lambda config, mounted: {"socket": f"{mounted}/gateway.sock"},
+      "kelso.sign_in",
+      "kelsod's sign-in API: starts sign-ins for apps with [sign_in]",
+      lambda config: config.sign_in_socket_path.parent,
+      lambda config, mounted: {"socket": f"{mounted}/sign_in.sock"},
       ("socket",),
     ),
     MountKind(

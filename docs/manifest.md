@@ -137,7 +137,7 @@ one out as a danger on load and on the app's page:
 | Kind | Gives the app | Properties |
 | --- | --- | --- |
 | `kelso.admin` | kelsod's admin API: full control of kelso. | `socket`: the admin socket's path in the container. |
-| `kelso.gateway` | kelsod's gateway API: starts app sign-ins for apps with `[sign_in]`. For a gateway app. | `socket`: the gateway socket's path in the container. |
+| `kelso.sign_in` | kelsod's sign-in API: starts app sign-ins for apps with `[sign_in]`. For a gateway app. | `socket`: the sign-in socket's path in the container. |
 | `docker.admin` | The docker daemon: full control of the host. | `socket`: the docker socket's path in the container. `host`: the same as a `DOCKER_HOST` value. |
 
 ```toml

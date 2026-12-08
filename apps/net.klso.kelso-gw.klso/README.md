@@ -32,13 +32,13 @@ kelso restart <app>
 The app is now at `https://<its subdomain>.<domain>`. Nothing is asked of
 visitors yet: every app starts with **open** access.
 
-Loading kelso-gw shows one DANGER item on its access card: it holds `kelso.gateway`,
+Loading kelso-gw shows one DANGER item on its access card: it holds `kelso.sign_in`,
 which lets it ask kelsod to start app sign-ins for apps whose bundle declares
 `[sign_in]`. It never holds the admin socket.
 
 On Docker Desktop a socket cannot be mounted into a container. Set
-`gateway_port = 9801` under `[kelsod]` in `config.toml`, restart kelsod, and
-`kelso config kelso-gw gateway_api_address=host.docker.internal:9801`.
+`sign_in_port = 9801` under `[kelsod]` in `config.toml`, restart kelsod, and
+`kelso config kelso-gw sign_in_api_address=host.docker.internal:9801`.
 
 To use the domain on your own network, point `<domain>` and `*.<domain>` at
 the kelso host's LAN address, in public DNS or in your network's own DNS. Some
