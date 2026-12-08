@@ -51,6 +51,12 @@ class App:
   level: str | None = None
   header_names: list[str] = field(default_factory=list)
   accounts: list[str] = field(default_factory=list)
+  # host -> who made its route: "kelso", "admin", or a token's name.
+  made_by: dict[str, str] = field(default_factory=dict)
+
+  @property
+  def makers(self):
+    return ", ".join(sorted(set(self.made_by.values())))
 
   @property
   def name(self):
@@ -64,6 +70,11 @@ class App:
   @property
   def hosts(self):
     return [host for host, _ in self.routes]
+
+
+def app_name(app_id):
+  """What the admin and sign-in pages call an app, routed or not."""
+  return App(app_id).name
 
 
 def _upstream(row):
@@ -101,7 +112,9 @@ def _read_loaded() -> dict[str, App]:
         accounts=list(info.get("accounts", [])),
       )
       found[app_id] = app
-    app.routes.append((f"{row['subdomain']}.{row['domain']}", _upstream(row)))
+    host = f"{row['subdomain']}.{row['domain']}"
+    app.routes.append((host, _upstream(row)))
+    app.made_by[host] = row["made_by"]
   return found
 
 
@@ -188,7 +201,7 @@ def traefik_config(access):
   apps_now = loaded()
   for app in sorted(apps_now.values(), key=lambda a: a.id):
     key = re.sub(r"[^a-z0-9]", "-", app.id.lower())
-    gateway = access.get(app.id) == "gateway"
+    gateway = access.get(app.id) == "passcode"
     if gateway:
       names = ["Cookie", *app.header_names]
       middlewares[f"{key}-auth"] = {

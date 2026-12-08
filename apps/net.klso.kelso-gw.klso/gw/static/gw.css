@@ -1,20 +1,229 @@
-body { font-family: system-ui, sans-serif; color: #222; background: #fafafa; margin: 0; }
-main { max-width: 28rem; margin: 3rem auto; padding: 0 1rem; }
-body.wide main { max-width: 60rem; }
-h1 { font-size: 1.5rem; }
-h2 { margin-top: 2.5rem; border-bottom: 1px solid #ddd; }
-h3 { margin-bottom: 0.25rem; }
-label { display: inline-flex; flex-direction: column; gap: 0.2rem; margin: 0.25rem 0.5rem 0.25rem 0; }
-input, select, button { font: inherit; padding: 0.3rem 0.5rem; }
-button { cursor: pointer; }
-button.danger { color: #a00; }
-form.row { display: flex; flex-wrap: wrap; align-items: end; gap: 0.25rem; }
-table { border-collapse: collapse; margin: 0.5rem 0; }
-td, th { padding: 0.3rem 0.6rem 0.3rem 0; text-align: left; vertical-align: middle; }
-.muted { color: #666; }
-.error { color: #a00; }
-.warning { color: #8a5a00; font-size: 0.9rem; }
-.app { margin: 1.5rem 0; }
-.guess { flex-basis: 100%; margin: 0.25rem 0; }
-.steps li { margin: 0.4rem 0; }
-.steps li.done::marker { content: "\2713  "; color: #080; }
+/* kelso-ui's look (its visual-direction.md), cut down to what the gateway's
+   pages use, in its light theme. */
+:root {
+  color-scheme: light;
+  --ground: #F3F2EE;  --panel: #FCFBF8;  --strip: #EAE8E2;
+  --line: #DAD7D0;  --line-strong: #C4C0B8;
+  --ink: #1F2328;  --ink-2: #4A4E54;  --ink-3: #62666C;
+  --link: #0B5CC0;  --primary-wash: #EEF3FA;
+  --ok: #1A7F37;  --warning: #C2570C;  --danger: #C7332B;  --off: #9A9C9F;
+  --attention: #E2B33C;  --attention-wash: #F3DE9A;
+  --notice: #FFF6D6;  --notice-line: #E3CF8A;
+  --sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+@font-face {
+  font-family: "IBM Plex Sans"; font-weight: 400 500; font-display: swap;
+  src: url("vendor/ibm-plex-sans-1.1.0/IBMPlexSans-Text.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Sans"; font-weight: 600; font-display: swap;
+  src: url("vendor/ibm-plex-sans-1.1.0/IBMPlexSans-SemiBold.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono"; font-weight: 400 500; font-display: swap;
+  src: url("vendor/ibm-plex-mono-2.5.0/IBMPlexMono-Text.woff2") format("woff2");
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+html { background: var(--ground); accent-color: var(--ink); font-variant-numeric: tabular-nums; }
+body { background: var(--ground); color: var(--ink); font: 400 13px/1.45 var(--sans); }
+b, strong { font-weight: 600; }
+a, a:visited { color: var(--link); }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+h1 { margin: 0; font-size: 16px; font-weight: 600; line-height: 24px; }
+p { margin: 0; }
+.mono, code, td.name { font-family: var(--mono); font-size: 12px; }
+code { padding: 0 3px; background: var(--strip); border-radius: 2px; }
+.muted { color: var(--ink-3); }
+
+/* --- the frame: sidebar, header bar, ribbon, content --------------------- */
+.frame { display: flex; min-height: 100vh; }
+.side {
+  position: relative; flex: none; width: 210px; display: flex; flex-direction: column; gap: 14px;
+  padding: 44px 6px 8px; background: var(--panel); border-right: 1px solid var(--line);
+}
+/* The one decoration: three bands that tell hosts apart (stripes.py). */
+.stripes {
+  position: absolute; top: 0; left: 0; width: 72px; height: 72px; pointer-events: none;
+  background: linear-gradient(135deg, transparent 0 9px, var(--stripe-1) 9px 17px, transparent 17px 20px,
+    var(--stripe-2) 20px 28px, transparent 28px 31px, var(--stripe-3) 31px 39px, transparent 39px);
+}
+.side-brand, .side-brand:visited {
+  position: relative; display: flex; align-items: center; gap: 9px; padding: 0 6px;
+  color: var(--ink); text-decoration: none;
+}
+.side-brand .mdi { flex: none; width: 26px; height: 26px; }
+.side-name { display: flex; flex-direction: column; min-width: 0; }
+.side-host { font-size: 15px; font-weight: 600; line-height: 1.2; }
+.side-version { display: flex; align-items: center; gap: 5px; font: 11px var(--mono); color: var(--ink-3); overflow-wrap: anywhere; }
+.side-toggle, .side-burger { display: none; }
+.side-section { display: flex; flex-direction: column; }
+.side-label, .card-head h2 {
+  font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase;
+}
+.side-label { padding: 0 6px 3px; color: var(--ink-3); }
+.side-row, .side-row:visited {
+  display: flex; align-items: center; gap: 9px; height: 25px; padding: 0 6px;
+  color: var(--ink); text-decoration: none; border-left: 2px solid transparent; border-radius: 3px;
+}
+.side-row .line-icon { flex: none; width: 15px; height: 15px; }
+.side-row:hover { background: var(--strip); }
+.side-row[aria-current] { background: var(--strip); border-left-color: var(--ink); font-weight: 600; }
+.side-foot { margin-top: auto; padding: 7px 6px 2px; border-top: 1px solid var(--line); display: flex; }
+.side-foot form, .side-foot button { flex: 1; }
+
+.page { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.bar, .toolbar { background: var(--panel); border-bottom: 1px solid var(--line); }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 37px; padding: 6px 14px; }
+.back, .back:visited {
+  display: flex; align-items: center; justify-content: center; width: 26px; height: 24px; margin-left: -5px;
+  color: var(--ink); border-radius: 3px;
+}
+.back:hover { background: var(--strip); }
+.back .line-icon { width: 17px; height: 17px; }
+.headnote { color: var(--ink-3); }
+/* A ribbon: each verb a borderless icon over its label. */
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 3px 10px; }
+.toolbar .ribbon {
+  flex-direction: column; gap: 3px; height: auto; min-width: 54px; padding: 4px 6px 3px;
+  border-color: transparent; background: none;
+}
+.toolbar .ribbon:hover { background: var(--strip); }
+.toolbar .ribbon :is(.mdi, .line-icon) { width: 22px; height: 22px; }
+.toolbar .ribbon span { font-size: 11px; line-height: 1; }
+main { flex: 1; display: flex; flex-direction: column; gap: 10px; padding: 10px 14px 20px; }
+.mdi { fill: currentColor; }
+
+/* --- cards ---------------------------------------------------------------- */
+.card { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 3px; }
+.card-head {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; padding: 0 12px;
+  background: var(--strip); border-bottom: 1px solid var(--line); border-radius: 2px 2px 0 0;
+}
+.card-head h2 { margin: 0; padding: 3px 0; line-height: 17px; color: var(--ink-2); }
+.card-note { padding: 3px 0; line-height: 17px; font-size: 12px; color: var(--ink-2); }
+.card-body { padding: 7px 12px; display: flex; flex-direction: column; gap: 6px; }
+.card-foot { margin: 0; padding: 3px 12px; font-size: 12px; color: var(--ink-3); border-top: 1px solid var(--strip); }
+.empty { padding: 14px 12px; color: var(--ink-3); }
+.narrow { max-width: 34rem; }
+
+/* --- tables --------------------------------------------------------------- */
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 3px 8px; text-align: left; vertical-align: middle; white-space: nowrap; }
+:is(th, td):first-child { padding-left: 12px; }
+:is(th, td):last-child { padding-right: 12px; }
+th { font-size: 12px; font-weight: 500; color: var(--ink-3); border-bottom: 1px solid var(--line); }
+td { border-bottom: 1px solid var(--strip); }
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr:nth-child(even) { background: var(--ground); }
+td.name { font-weight: 500; }
+table.kv td.name { width: 1%; padding-right: 28px; }
+td.muted { color: var(--ink-3); }
+th.act, td.act { width: 1%; text-align: right; }
+td.act form { display: inline-flex; }
+td.act form + form { margin-left: 4px; }
+td :is(button, a.btn) { height: 21px; }
+td :is(input, select) { height: 22px; }
+.sub { display: block; color: var(--ink-3); font: 400 11px var(--mono); }
+.sub.sans { font: 400 12px var(--sans); }
+a.sub, a.sub:visited { color: var(--ink-3); }
+a.out { font: 12px var(--mono); }
+a.out .line-icon { width: 11px; height: 11px; margin-left: 3px; vertical-align: -1px; }
+
+/* --- status --------------------------------------------------------------- */
+.mark { display: inline-block; flex: none; width: 7px; height: 7px; background: var(--off); }
+.mark.ok { background: var(--ok); }
+/* A square and its words: never a pill, never a tinted background. */
+.status { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; font-size: 12px; font-weight: 500; color: var(--ink-3); text-decoration: none; }
+.status.ok { color: var(--ok); } .status.ok > .mark { background: var(--ok); }
+.status.attention { color: var(--ink); } .status.attention > .mark { background: var(--attention); }
+.status.danger { color: var(--danger); } .status.danger > .mark { background: var(--danger); }
+.flag { margin-top: 2px; font-size: 12px; }
+/* Attention is a fill, never a text color. */
+.warnish, .warnish:visited { padding: 0 4px; background: var(--attention-wash); color: var(--ink); border-radius: 2px; }
+
+/* --- controls ------------------------------------------------------------- */
+button, a.btn, a.btn:visited {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 23px; padding: 0 9px;
+  white-space: nowrap; font: inherit; color: var(--ink); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 3px; cursor: default; text-decoration: none;
+}
+button:not(:disabled):hover, a.btn:hover { background: var(--strip); }
+button:disabled { color: var(--off); }
+/* The primary button: one to a page. An outline, never a fill. */
+button.default { background: var(--primary-wash); border-color: var(--link); color: var(--link); font-weight: 600; }
+button.default:not(:disabled):hover { background: var(--primary-wash); text-decoration: underline; }
+button.default:disabled { background: var(--panel); border-color: var(--line); color: var(--off); }
+button.danger:not(:disabled) { color: var(--danger); }
+:where(input:not([type=checkbox], [type=radio], [type=hidden]), select) {
+  height: 24px; padding: 0 10px; font: inherit; color: var(--ink); background-color: var(--panel);
+  border: 1px solid var(--line-strong); border-radius: 3px;
+}
+select { padding-right: 4px; }
+:where(input, select):focus { outline: 1px solid var(--ink); outline-offset: 0; border-color: var(--ink); }
+input::placeholder { color: var(--ink-3); }
+input:disabled { background-color: var(--ground); color: var(--off); }
+label { display: inline-flex; align-items: center; gap: 4px; }
+form.inline { display: inline-flex; align-items: center; gap: 4px; }
+.fields { display: flex; flex-direction: column; gap: 6px; }
+.field-row-stacked { display: flex; flex-direction: column; gap: 3px; }
+.field-row-stacked > label { align-self: flex-start; }
+.field-row-stacked > :is(input, select) { width: 100%; }
+.suffix { display: flex; align-items: center; gap: 4px; font: 12px var(--mono); color: var(--ink-3); }
+.suffix input { flex: 1; }
+.form-buttons { display: flex; gap: 6px; margin-top: 4px; }
+
+/* An icon-only button: borderless until pointed at. */
+button.icon { width: 22px; padding: 0; border-color: transparent; background: none; }
+button.icon:not(:disabled):hover { background: var(--strip); }
+button.icon .mdi { width: 16px; height: 16px; }
+td button.icon { height: 21px; }
+td.act > button { vertical-align: middle; }
+td.act > button + form { margin-left: 4px; }
+
+/* --- dialogs: no shadow and no scrim; told from the page by an ink edge ---- */
+dialog.modal {
+  width: min(30rem, calc(100vw - 28px)); max-height: calc(100vh - 28px); padding: 0;
+  background: var(--panel); color: var(--ink); border: 1px solid var(--ink); border-radius: 3px;
+}
+dialog.modal::backdrop { background: transparent; }
+dialog.modal[open] { display: flex; flex-direction: column; }
+dialog.modal > form { display: flex; flex-direction: column; min-height: 0; }
+.modal-body { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: auto; padding: 10px 12px; }
+.modal-foot { display: flex; justify-content: flex-end; gap: 6px; padding: 7px 12px; border-top: 1px solid var(--line); }
+.strength table { border: 1px solid var(--line); border-radius: 3px; }
+.strength .sub { margin-top: 3px; }
+
+/* --- notices -------------------------------------------------------------- */
+.notice { padding: 5px 12px; background: var(--notice); border: 1px solid var(--notice-line); border-radius: 3px; }
+.notice.error > b:first-child { color: var(--danger); }
+/* One click selects the whole key, ready to copy. */
+code.select-all { user-select: all; }
+
+/* --- one card on an empty page: sign-in, and messages ---------------------- */
+body.solo { min-height: 100vh; display: flex; align-items: center; justify-content: center; }
+body.solo > .stripes { position: fixed; }
+.box { display: flex; flex-direction: column; gap: 10px; width: 22rem; max-width: 100%; padding: 14px; }
+.box .side-brand { padding: 0; }
+.box form { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.box label { flex-direction: column; align-items: flex-start; width: 100%; }
+.box input[type=password] { width: 100%; }
+.box code { white-space: nowrap; }
+
+/* --- phone width: the sidebar is one line that opens into a menu ----------- */
+@media (max-width: 720px) {
+  .frame { flex-direction: column; }
+  .side { width: auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .side .stripes { left: auto; right: 0; transform: scaleX(-1); }
+  .side-burger { display: flex; align-items: center; justify-content: center; width: 30px; height: 28px; color: var(--ink); border-radius: 3px; }
+  .side-burger .line-icon { width: 18px; height: 18px; }
+  .side-toggle { display: block; position: absolute; top: 6px; left: 8px; width: 30px; height: 28px; margin: 0; opacity: 0; cursor: pointer; }
+  .side-toggle:hover + .side-burger, .side-toggle:checked + .side-burger { background: var(--strip); }
+  .side-brand { flex: 1; min-width: 0; padding: 0 40px 0 0; }
+  .side-section, .side-foot { display: none; flex: 0 0 100%; }
+  .side-toggle:checked ~ :is(.side-section, .side-foot) { display: flex; }
+  .side-row { height: 32px; }
+}

@@ -105,9 +105,10 @@ A person arriving at an app's route through the gateway.
 _Avoid_: user, guest
 
 **Access**:
-An app's setting inside `kelso-gw` for who signs a visitor in: **open**
-(nobody), **own** (the app itself; suppresses public-exposure warnings in the
-gateway UI) or **gateway** (the gateway, through account mappings). Owned by
+An app's setting inside `kelso-gw` for who signs a visitor in: **pass** (the
+gateway asks nothing and passes the visitor on to the app's own sign-in, if it
+has one) or **gateway** (the gateway, through account mappings; "passcode" in
+the admin page). Owned by
 the gateway, not the manifest or `kelso config`.
 _Avoid_: auth mode, protection
 

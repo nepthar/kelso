@@ -6,6 +6,7 @@ host, and as /.kelso/ on app hosts with gateway access.
 """
 
 import asyncio
+import hashlib
 import hmac
 import logging
 import os
@@ -13,10 +14,14 @@ import re
 import secrets
 import string
 import time
+from functools import cache
 from pathlib import Path
+from typing import NamedTuple
 from urllib.parse import quote, urlencode, urlsplit
 
 import db
+import icons
+import stripes
 import throttle
 import uvicorn
 import uvloop
@@ -31,6 +36,7 @@ import apps
 log = logging.getLogger("kelso.gw")
 HERE = Path(__file__).parent
 API_TOKEN = os.environ.get("GW_API_TOKEN", "")
+ADMIN_PASSWORD = os.environ.get("GW_ADMIN_PASSWORD", "")
 VISITOR_COOKIE = "__Host-kelso_gw"
 HOST_COOKIE = "__Host-kelso_gw_host"
 ADMIN_COOKIE = "__Host-kelso_gw_admin"
@@ -38,12 +44,67 @@ OUR_COOKIES = {VISITOR_COOKIE, HOST_COOKIE}
 COOKIE_MAX_AGE = 400 * 86400
 CODE_SECONDS = 60
 SIGN_IN_SECONDS = 0.05
-NEEDS_LINK = "To open the admin page, run `kelso cmd kelso-gw admin-link` and open the link it prints."
 
 templates = Jinja2Templates(HERE / "templates")
 templates.env.filters["when"] = lambda t: time.strftime(
   "%Y-%m-%d %H:%M %Z", time.localtime(t)
 )
+BROWSERS = [
+  ("Edg/", "Edge"),
+  ("OPR/", "Opera"),
+  ("Firefox/", "Firefox"),
+  ("Chrome/", "Chrome"),
+  ("Safari/", "Safari"),
+  ("curl/", "curl"),
+]
+SYSTEMS = [
+  ("iPhone", "iPhone"),
+  ("iPad", "iPad"),
+  ("Android", "Android"),
+  ("Mac OS X", "macOS"),
+  ("Windows", "Windows"),
+  ("CrOS", "ChromeOS"),
+  ("Linux", "Linux"),
+]
+
+
+def browser(agent):
+  """A short name for a user agent, such as "Firefox on macOS"."""
+  name = next((n for key, n in BROWSERS if key in agent), "Unknown browser")
+  system = next((n for key, n in SYSTEMS if key in agent), "")
+  return f"{name} on {system}" if system else name
+
+
+def ago(t):
+  seconds = max(0, time.time() - t)
+  for size, unit in ((86400, "day"), (3600, "hour"), (60, "minute")):
+    if seconds >= size:
+      n = int(seconds // size)
+      return f"{n} {unit}{'s' if n > 1 else ''} ago"
+  return "just now"
+
+
+@cache
+def asset(name):
+  """A static file's URL, named by its contents so a browser never keeps an old one."""
+  version = hashlib.blake2s((HERE / "static" / name).read_bytes(), digest_size=6)
+  return f"/static/{name}?v={version.hexdigest()}"
+
+
+INSTANCE_ID = os.environ.get("GW_ID", "").strip()
+STRIPES_CSS = ":root {{ --stripe-1: {}; --stripe-2: {}; --stripe-3: {}; }}\n".format(
+  *stripes.colors(INSTANCE_ID)
+)
+templates.env.globals.update(
+  asset=asset,
+  stripes_url=f"/stripes.css?v={stripes.version(INSTANCE_ID)}",
+  app_name=apps.app_name,
+  line_icon=icons.line_icon,
+  mdi=icons.mdi,
+  glyph=icons.glyph,
+)
+templates.env.filters["browser"] = browser
+templates.env.filters["ago"] = ago
 codes: dict[str, dict] = {}
 written: dict[int, float] = {}
 
@@ -56,8 +117,13 @@ def message(request, text, status):
   return page(request, "message.html", status, text=text)
 
 
+def stripes_css():
+  return Response(STRIPES_CSS, media_type="text/css")
+
+
 visitor = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 visitor.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+visitor.get("/stripes.css")(stripes_css)
 
 
 def _address(request):
@@ -84,7 +150,7 @@ def _return_host(app, ret):
   parts = urlsplit(ret)
   host = parts.netloc.lower()
   ok = host in app.hosts and parts.scheme == "https" and parts.path.startswith("/")
-  return host if ok and db.access(app.id) == "gateway" else None
+  return host if ok and db.access(app.id) == "passcode" else None
 
 
 def _sign_in_url(app, ret):
@@ -127,7 +193,7 @@ async def forward_auth(request: Request):
   h = request.headers
   host = apps.norm_host(h.get("x-forwarded-host", ""))
   app = apps.by_host(host)
-  if not app or db.access(app.id) != "gateway":
+  if not app or db.access(app.id) != "passcode":
     return Response("This host has no gateway access.", status_code=401)
   passcode = _signed_in(request, app, host)
   if not passcode:
@@ -311,9 +377,7 @@ async def sign_in_home(request: Request):
     return Response(status_code=404)
   session = _visitor_session(request)
   signed_in = (
-    [row["app"].rsplit(".", 1)[-1] for row in db.sign_ins(session["id"])]
-    if session
-    else []
+    [apps.app_name(row["app"]) for row in db.sign_ins(session["id"])] if session else []
   )
   return page(request, "home.html", signed_in=signed_in, domain=apps.DOMAIN)
 
@@ -334,30 +398,57 @@ async def sign_out(request: Request):
 
 admin = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 admin.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+admin.get("/stripes.css")(stripes_css)
 
 
 @admin.middleware("http")
 async def admin_guard(request: Request, call_next):
   path = request.url.path
   if path.startswith("/api/"):
-    auth = request.headers.get("authorization", "")
-    ok = (
-      bool(API_TOKEN)
-      and auth.startswith("Bearer ")
-      and hmac.compare_digest(auth[7:], API_TOKEN)
-    )
-    if not ok:
+    request.state.made_by = _api_caller(request.headers.get("authorization", ""))
+    if not request.state.made_by:
       return JSONResponse({"error": "Unauthorized"}, status_code=401)
     return await call_next(request)
-  if path.startswith("/static/") or path == "/admin/enter":
+  if path.startswith("/static/") or path == "/stripes.css":
     return await call_next(request)
   if request.method == "POST":
     # Always https to the browser: Traefik ends TLS in front of this listener.
     if not _same_origin(request, f"https://{request.headers.get('host')}"):
       return message(request, "This form was sent from another site.", 403)
-  if not db.admin_session(request.cookies.get(ADMIN_COOKIE)):
-    return message(request, NEEDS_LINK, 401)
-  return await call_next(request)
+  if path == "/admin/sign-in" or db.admin_session(request.cookies.get(ADMIN_COOKIE)):
+    return await call_next(request)
+  return RedirectResponse("/admin/sign-in", status_code=303)
+
+
+def _api_caller(auth):
+  """Who a route API request comes from: "kelso" for its api_token, else a token's name."""
+  if not auth.startswith("Bearer "):
+    return None
+  key = auth[7:]
+  if API_TOKEN and hmac.compare_digest(key.encode(), API_TOKEN.encode()):
+    return "kelso"
+  return db.token_name(key)
+
+
+def _token_refusal(who, existing, body):
+  """Why a token may not put this route, or None. kelso's own token may put any.
+
+  A token changes only routes it made, for app ids no one else routes, and never
+  sets `sign_in`: that would have kelsod hand an app's sign-in to the token's
+  address.
+  """
+  if who == "kelso":
+    return None
+  if body.sign_in:
+    return "Only kelso may set sign_in."
+  if body.app.startswith(apps.OWN):
+    return f"{apps.OWN}… app ids are for routes added on the admin page."
+  if existing and existing["made_by"] != who:
+    return f"{existing['subdomain']} was made by {existing['made_by']}, not {who}."
+  others = {r["made_by"] for r in db.app_routes(body.app)} - {who}
+  if others:
+    return f"{body.app} has routes made by {', '.join(sorted(others))}."
+  return None
 
 
 class RoutePayload(BaseModel):
@@ -379,7 +470,7 @@ async def api_list_routes():
 
 
 @admin.put("/api/routes/{subdomain}")
-async def api_put_route(subdomain: str, body: RoutePayload):
+async def api_put_route(request: Request, subdomain: str, body: RoutePayload):
   sub = subdomain.strip().lower()
   dom = body.domain.strip().lower()
   if dom != apps.DOMAIN:
@@ -397,6 +488,8 @@ async def api_put_route(subdomain: str, body: RoutePayload):
       status_code=409,
     )
   existing = db.route(sub)
+  if refusal := _token_refusal(request.state.made_by, existing, body):
+    return JSONResponse({"error": refusal}, status_code=403)
   if existing and existing["app"] != body.app:
     return JSONResponse(
       {
@@ -406,16 +499,31 @@ async def api_put_route(subdomain: str, body: RoutePayload):
       },
       status_code=409,
     )
-  db.put_route(sub, body.app, dom, body.address, body.port, body.scheme, body.sign_in)
+  db.put_route(
+    sub,
+    body.app,
+    dom,
+    body.address,
+    body.port,
+    body.scheme,
+    body.sign_in,
+    made_by=request.state.made_by,
+  )
   apps.clear_sign_in_cache(body.app)
   apps.write_traefik(db.all_access())
   return {"ok": True}
 
 
 @admin.delete("/api/routes/{subdomain}")
-async def api_delete_route(subdomain: str):
+async def api_delete_route(request: Request, subdomain: str):
   sub = subdomain.strip().lower()
   existing = db.route(sub)
+  who = request.state.made_by
+  if existing and who != "kelso" and existing["made_by"] != who:
+    return JSONResponse(
+      {"error": f"{sub} was made by {existing['made_by']}, not {who}."},
+      status_code=403,
+    )
   db.delete_route(sub)
   if existing:
     apps.clear_sign_in_cache(existing["app"])
@@ -423,66 +531,209 @@ async def api_delete_route(subdomain: str):
   return {"ok": True}
 
 
-@admin.get("/admin/enter")
-async def admin_enter(request: Request, token: str = ""):
-  session = db.enter_admin(token)
-  if not session:
-    return message(request, f"This link was used or is too old. {NEEDS_LINK}", 401)
+def _sign_in_page(request, error="", status=200):
+  return page(
+    request,
+    "admin_sign_in.html",
+    status,
+    error=error,
+  )
+
+
+@admin.get("/admin/sign-in")
+async def admin_sign_in_page(request: Request):
+  return _sign_in_page(request)
+
+
+@admin.post("/admin/sign-in")
+async def admin_sign_in(request: Request, password: str = Form("")):
+  started = time.monotonic()
+  response = _check_admin_password(request, password)
+  await asyncio.sleep(max(0, SIGN_IN_SECONDS - (time.monotonic() - started)))
+  return response
+
+
+def _check_admin_password(request, password):
+  address = _address(request)
+  # kelso will not start the app with admin_password unset; empty never matches.
+  right = bool(ADMIN_PASSWORD) and hmac.compare_digest(
+    password.encode(), ADMIN_PASSWORD.encode()
+  )
+  if not right:
+    log.info("admin sign-in wrong address=%s", address)
+    return _sign_in_page(request, "Wrong password.", 401)
+  log.info("admin sign-in ok address=%s", address)
   response = RedirectResponse("/admin", status_code=303)
-  response.set_cookie(ADMIN_COOKIE, session, secure=True, httponly=True, samesite="lax")
+  response.set_cookie(
+    ADMIN_COOKIE, db.new_admin_session(), secure=True, httponly=True, samesite="lax"
+  )
+  return response
+
+
+@admin.post("/admin/sign-out")
+async def admin_sign_out(request: Request):
+  db.end_admin_session(request.cookies.get(ADMIN_COOKIE))
+  response = RedirectResponse("/admin/sign-in", status_code=303)
+  response.delete_cookie(ADMIN_COOKIE, path="/", secure=True)
   return response
 
 
 @admin.get("/")
+@admin.get("/admin")
 async def admin_root():
-  return RedirectResponse("/admin", status_code=303)
+  return RedirectResponse("/admin/status", status_code=303)
 
 
-def _admin_page(request, error="", status=200):
-  loaded_apps = apps.loaded()
-  access = db.all_access()
-  passcodes = db.passcodes()
-  ids = sorted(set(loaded_apps) | set(access) | {row["app"] for row in passcodes})
-  rows = [
-    {
-      "id": app_id,
-      "file": loaded_apps.get(app_id),
-      "access": access.get(app_id, "open"),
-      "passcodes": [row for row in passcodes if row["app"] == app_id],
-    }
-    for app_id in ids
-  ]
-  has_apps = bool(loaded_apps)
-  has_gateway_passcode = any(access.get(row["app"]) == "gateway" for row in passcodes)
-  sessions = db.visitor_sessions()
+def _admin(request, name, status=200, **context):
   return page(
     request,
-    "admin.html",
+    name,
     status,
-    apps=rows,
-    has_apps=has_apps,
-    has_gateway_passcode=has_gateway_passcode,
-    sessions=sessions,
-    error=error,
-    rate=db.settings["attempts_per_minute_global"],
     domain=apps.DOMAIN,
-    auth_host=apps.auth_host(),
-    public=[
-      host
-      for app in loaded_apps.values()
-      if access.get(app.id, "open") == "open"
-      for host in app.hosts
-    ],
+    here=context.pop("here", request.url.path),
+    **context,
   )
 
 
-@admin.get("/admin")
-async def admin_home(request: Request):
-  return _admin_page(request)
+ISSUER = "{}, by DNS-01 at {}".format(
+  os.environ.get("GW_ACME_CA", "").strip() or "Let's Encrypt",
+  os.environ.get("GW_DNS_PROVIDER", "").strip(),
+)
 
 
-def _done():
-  return RedirectResponse("/admin", status_code=303)
+def _certificates(loaded_apps):
+  """Each certificate the gateway serves: its names and who issues it."""
+  nested = sorted(
+    {
+      f"*.{parent}"
+      for app in loaded_apps.values()
+      for host in app.hosts
+      if (parent := host.split(".", 1)[1]) != apps.DOMAIN
+    }
+  )
+  return [
+    ([apps.DOMAIN, f"*.{apps.DOMAIN}"], ISSUER),
+    *(([name], ISSUER) for name in nested),
+    (["this admin page"], "Traefik, self-signed"),
+  ]
+
+
+class RouteRow(NamedTuple):
+  host: str
+  app: apps.App
+  access: str
+  upstream: str
+
+
+def _route_rows(loaded_apps, access):
+  rows = [
+    RouteRow(host, app, access.get(app.id, "pass"), upstream)
+    for app in loaded_apps.values()
+    for host, upstream in app.routes
+  ]
+  return sorted(rows, key=lambda r: r.host)
+
+
+def _status_page(request, error="", status=200):
+  loaded_apps = apps.loaded()
+  return _admin(
+    request,
+    "status.html",
+    status,
+    title="Status",
+    here="/admin/status",
+    error=error,
+    routes=_route_rows(loaded_apps, db.all_access()),
+    auth_host=apps.auth_host(),
+    certificates=_certificates(loaded_apps),
+    sessions=db.visitor_sessions(),
+  )
+
+
+@admin.get("/admin/status")
+async def admin_status(request: Request):
+  return _status_page(request)
+
+
+def _routes_page(request, error="", status=200):
+  loaded_apps = apps.loaded()
+  access = db.all_access()
+  counts = db.passcode_counts()
+  rows = sorted(
+    loaded_apps.values(), key=lambda a: (a.own_subdomain is not None, a.name)
+  )
+  return _admin(
+    request,
+    "routes.html",
+    status,
+    title="Routes",
+    here="/admin/routes",
+    error=error,
+    apps=[(app, access.get(app.id, "pass"), counts.get(app.id, 0)) for app in rows],
+    left=sorted((set(access) | set(counts)) - set(loaded_apps)),
+    auth_host=apps.auth_host(),
+  )
+
+
+@admin.get("/admin/routes")
+async def admin_routes(request: Request):
+  return _routes_page(request)
+
+
+def _new_route_page(request, error="", status=200, form=None):
+  return _admin(
+    request,
+    "route_new.html",
+    status,
+    title="Add a route",
+    back="/admin/routes",
+    error=error,
+    form=form or {},
+  )
+
+
+@admin.get("/admin/routes/new")
+async def admin_new_route(request: Request):
+  return _new_route_page(request)
+
+
+@admin.get("/admin/users")
+async def admin_users(request: Request):
+  return _admin(request, "users.html", title="Users")
+
+
+def _passcodes_page(request, error="", status=200, add=None):
+  loaded_apps = apps.loaded()
+  access = db.all_access()
+  counts = db.passcode_sign_in_counts()
+  passcodes = db.passcodes()
+  rows = [
+    (row, loaded_apps.get(row["app"]), access.get(row["app"]), counts.get(row["id"], 0))
+    for row in passcodes
+  ]
+  rows.sort(key=lambda r: (r[1].name if r[1] else r[0]["app"], r[0]["name"]))
+  return _admin(
+    request,
+    "passcodes.html",
+    status,
+    title="Passcodes",
+    here="/admin/passcodes",
+    error=error,
+    rows=rows,
+    apps=sorted(loaded_apps.values(), key=lambda a: a.name),
+    per_app=db.passcode_counts(),
+    rate=db.settings["attempts_per_minute_global"],
+    add=add,
+  )
+
+
+@admin.get("/admin/passcodes")
+async def admin_passcodes(request: Request, add: str | None = None):
+  return _passcodes_page(request, add=None if add is None else {"app": add})
+
+
+def _done(to):
+  return RedirectResponse(to, status_code=303)
 
 
 def _check_passcode(value):
@@ -491,13 +742,28 @@ def _check_passcode(value):
 
 
 @admin.post("/admin/access")
-async def set_access(request: Request, app: str = Form(), access: str = Form()):
-  if app not in apps.loaded():
-    return _admin_page(request, f"{app} is not loaded on this gateway.", 400)
-  if access in ("open", "own", "gateway"):
-    db.set_access(app, access)
-    apps.write_traefik(db.all_access())
-  return _done()
+async def set_access(request: Request):
+  """Applies each `access.<app id>` field that changed; set_access signs visitors out."""
+  form = await request.form()
+  loaded_apps = apps.loaded()
+  wanted = {
+    key.removeprefix("access."): value
+    for key, value in form.items()
+    if key.startswith("access.")
+  }
+  for app, value in wanted.items():
+    if app not in loaded_apps:
+      return _routes_page(request, f"{app} is not routed through this gateway.", 400)
+    if value not in ("pass", "passcode"):
+      return _routes_page(
+        request, f"{value} is not an access; it is pass or passcode.", 400
+      )
+  now = db.all_access()
+  for app, value in wanted.items():
+    if now.get(app, "pass") != value:
+      db.set_access(app, value)
+  apps.write_traefik(db.all_access())
+  return _done("/admin/routes")
 
 
 @admin.post("/admin/passcodes")
@@ -512,18 +778,21 @@ async def add_passcode(
   account = account.strip() or None
   try:
     if not found:
-      raise ValueError(f"{app} is not loaded on this gateway.")
+      raise ValueError(f"{app} is not routed through this gateway.")
     if not name.strip():
       raise ValueError("A passcode needs a name.")
     _check_passcode(passcode)
     if account and found.level != "header":
-      raise ValueError(f"{app} cannot sign anyone in as an account, only pass through.")
+      raise ValueError(
+        f"{found.name} cannot sign anyone in as an account, only pass through."
+      )
     if account and found.accounts and account not in found.accounts:
-      raise ValueError(f"{app} has no account named {account}.")
+      raise ValueError(f"{found.name} has no account named {account}.")
     db.add_passcode(app, name.strip(), passcode, account)
   except ValueError as e:
-    return _admin_page(request, str(e), 400)
-  return _done()
+    form = {"app": app, "name": name, "account": account or ""}
+    return _passcodes_page(request, str(e), 400, add=form)
+  return _done("/admin/passcodes")
 
 
 @admin.post("/admin/passcodes/{pid}/change")
@@ -532,26 +801,27 @@ async def change_passcode(request: Request, pid: int, passcode: str = Form("")):
     _check_passcode(passcode)
     db.change_passcode(pid, passcode)
   except ValueError as e:
-    return _admin_page(request, str(e), 400)
-  return _done()
+    return _passcodes_page(request, str(e), 400)
+  return _done("/admin/passcodes")
 
 
 @admin.post("/admin/passcodes/{pid}/delete")
 async def delete_passcode(pid: int):
   db.delete_passcode(pid)
-  return _done()
+  return _done("/admin/passcodes")
 
 
 @admin.post("/admin/passcodes/{pid}/end")
 async def end_passcode_sign_ins(pid: int):
   db.end_passcode_sign_ins(pid)
-  return _done()
+  return _done("/admin/passcodes")
 
 
 @admin.post("/admin/sessions/{sid}/end")
 async def end_session(sid: int):
   db.end_visitor_session(sid)
-  return _done()
+  written.pop(sid, None)
+  return _done("/admin/status")
 
 
 @admin.post("/admin/apps/delete")
@@ -559,7 +829,7 @@ async def forget_app(app: str = Form()):
   if app not in apps.loaded():
     db.forget_app(app)
     apps.write_traefik(db.all_access())
-  return _done()
+  return _done("/admin/routes")
 
 
 SUBDOMAIN = re.compile(
@@ -591,50 +861,89 @@ async def add_route(
     if scheme not in ("http", "https"):
       raise ValueError("A scheme is http or https.")
   except ValueError as e:
-    return _admin_page(request, str(e), 400)
-  db.put_route(sub, apps.OWN + sub, apps.DOMAIN, address, port, scheme)
+    form = {"subdomain": subdomain, "address": address, "port": port, "scheme": scheme}
+    return _new_route_page(request, str(e), 400, form)
+  db.put_route(sub, apps.OWN + sub, apps.DOMAIN, address, port, scheme, None, "admin")
   apps.write_traefik(db.all_access())
-  return _done()
+  return _done("/admin/routes")
 
 
 @admin.post("/admin/routes/delete")
-async def delete_own_route(app: str = Form()):
-  found = apps.loaded().get(app)
-  if found and found.own_subdomain:
-    db.delete_route(found.own_subdomain)
+async def delete_routes(app: str = Form()):
+  """Removes every route an app has here. One added on this page goes entirely."""
+  for row in db.app_routes(app):
+    db.delete_route(row["subdomain"])
+  if app.startswith(apps.OWN):
     db.forget_app(app)
-    apps.write_traefik(db.all_access())
-  return _done()
+  apps.clear_sign_in_cache(app)
+  apps.write_traefik(db.all_access())
+  return _done("/admin/routes")
 
 
-@admin.get("/admin/options")
-async def options(request: Request):
-  return page(request, "options.html", settings=db.settings, error="")
+def _settings_page(request, error="", status=200, new_key=""):
+  return _admin(
+    request,
+    "settings.html",
+    status,
+    title="Settings",
+    here="/admin/settings",
+    error=error,
+    settings=db.settings,
+    auth_host=apps.auth_host(),
+    tokens=db.tokens(),
+    new_key=new_key,
+  )
 
 
-@admin.post("/admin/options")
-async def set_options(request: Request):
+@admin.get("/admin/settings")
+async def admin_settings(request: Request):
+  key = new_keys.pop(request.cookies.get(ADMIN_COOKIE, ""), "")
+  return _settings_page(request, new_key=key)
+
+
+TOKEN_NAME = re.compile(r"[A-Za-z0-9._-]{1,40}")
+# A just-made token's key, by admin session, until the Settings page shows it once.
+new_keys: dict[str, str] = {}
+
+
+@admin.post("/admin/tokens")
+async def add_token(request: Request, name: str = Form("")):
+  name = name.strip()
+  try:
+    if not TOKEN_NAME.fullmatch(name):
+      raise ValueError("A token's name is up to 40 letters, digits, dots, dashes or _.")
+    key = db.add_token(name)
+  except ValueError as e:
+    return _settings_page(request, str(e), 400)
+  log.info("token added name=%s", name)
+  new_keys[request.cookies.get(ADMIN_COOKIE, "")] = key
+  return _done("/admin/settings")
+
+
+@admin.post("/admin/tokens/{tid}/delete")
+async def delete_token(tid: str):
+  db.delete_token(tid)
+  return _done("/admin/settings")
+
+
+@admin.post("/admin/settings")
+async def set_settings(request: Request):
   form = await request.form()
   try:
     values = {name: int(form.get(name) or 0) for name in db.DEFAULTS}
     if min(values.values()) < 1:
       raise ValueError
   except ValueError:
-    return page(
-      request,
-      "options.html",
-      400,
-      settings=db.settings,
-      error="Each is a number, 1 or more.",
-    )
+    return _settings_page(request, "Each is a number, 1 or more.", 400)
   for name, value in values.items():
     db.set_setting(name, value)
-  return RedirectResponse("/admin/options", status_code=303)
+  return _done("/admin/settings")
 
 
 async def main():
   logging.basicConfig(level=logging.INFO, format="%(message)s")
   db.connect()
+  db.end_admin_sessions()
   apps.write_traefik(db.all_access())
   plain = uvicorn.Config(visitor, host="0.0.0.0", port=8000, log_level="warning")
   behind = uvicorn.Config(admin, host="0.0.0.0", port=8001, log_level="warning")

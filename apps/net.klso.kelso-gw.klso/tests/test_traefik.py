@@ -42,7 +42,7 @@ def test_open_app_has_no_auth_middleware(gateway):
 
 def test_gateway_app_gets_forward_auth(gateway):
   add_mealie()
-  db.set_access("net.klso.mealie", "gateway")
+  db.set_access("net.klso.mealie", "passcode")
   apps.write_traefik(db.all_access())
   http = config(gateway)
   routers = http["routers"]

@@ -13,7 +13,7 @@ WIKI_HOST = "wiki.example.com"
 
 def setup_mealie(account="family"):
   add_mealie()
-  db.set_access("net.klso.mealie", "gateway")
+  db.set_access("net.klso.mealie", "passcode")
   db.add_passcode("net.klso.mealie", "kitchen", "123456", account)
 
 
@@ -91,7 +91,7 @@ def test_pass_through_sends_only_cookies(gateway, visitor):
 def test_second_app_reuses_visitor_session_only_with_its_own_sign_in(gateway, visitor):
   setup_mealie()
   add_wiki()
-  db.set_access("net.klso.wiki", "gateway")
+  db.set_access("net.klso.wiki", "passcode")
   token, _ = sign_in(visitor)
   start = forward_auth(visitor, WIKI_HOST, f"__Host-kelso_gw_host={token}")
   assert start.status_code == 302

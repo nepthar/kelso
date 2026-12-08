@@ -1,0 +1,78 @@
+{% extends "frame.html" %}
+{% from "macros.html" import card, empty, command_dialog, count, icon_button, strength %}
+{% block headnote %}{{ count(rows | length, "passcode") }}{% endblock %}
+{% block toolbar %}{{ command_dialog("Add passcode", "add-dialog", "plus-box-outline") }}{% endblock %}
+{% block content %}
+{% call card("Passcodes", note="A passcode lets a browser into one app, as one of its accounts or just through the door") %}
+{% if rows %}
+<div class="scroll"><table>
+  <thead><tr><th>Name</th><th>Status</th><th>App</th><th>Account</th><th>Signed in</th><th class="act"></th></tr></thead>
+  <tbody>
+  {% for p, app, access, n in rows %}
+  <tr>
+    <td class="name">{{ p.name }}</td>
+    <td>{% if app and access == "passcode" %}<span class="status ok"><span class="mark"></span>ok</span>
+      {% elif not app %}<span class="status danger"><span class="mark"></span>unused</span>
+      <a class="sub sans" href="/admin/routes">app no longer routed</a>
+      {% else %}<span class="status attention"><span class="mark"></span>unused</span>
+      <a class="sub sans" href="/admin/routes">access is pass</a>{% endif %}</td>
+    <td>{{ app.name if app else p.app }}</td>
+    <td class="mono">{{ p.account or "" }}</td>
+    <td>{{ count(n, "browser") }}</td>
+    <td class="act">
+      <button type="button" data-change="{{ p.id }}" data-name="{{ p.name }}" data-count="{{ per_app.get(p.app, 1) }}">Change</button>
+      <form method="post" action="/admin/passcodes/{{ p.id }}/end" data-confirm="Sign out the browsers signed in with {{ p.name }}?"><button class="danger"{{ " disabled" if not n }}>Sign everyone out</button></form>
+      <form method="post" action="/admin/passcodes/{{ p.id }}/delete" data-confirm="Delete {{ p.name }}? The browsers signed in with it are signed out.">{{ icon_button("Delete passcode", "delete-outline", danger=true) }}</form>
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+{{ empty("No passcodes yet. Add one, and set its app's access to passcode on Routes.") }}
+{% endif %}
+{% endcall %}
+{% endblock %}
+
+{% block dialogs %}
+<dialog id="add-dialog" class="modal" aria-labelledby="add-title"{% if add is not none %} data-open-now{% endif %}>
+  <header class="card-head"><h2 id="add-title">Add a passcode</h2></header>
+  {% if apps %}
+  <form method="post" action="/admin/passcodes" data-rate="{{ rate }}">
+  <div class="modal-body fields">
+    <div class="field-row-stacked"><label for="add-name">Name</label>
+      <input id="add-name" name="name" value="{{ add.name if add else '' }}" placeholder="family" required autofocus></div>
+    <div class="field-row-stacked"><label for="add-app">App</label>
+      <select id="add-app" name="app" required>
+      {% for app in apps %}
+      <option value="{{ app.id }}" data-count="{{ per_app.get(app.id, 0) + 1 }}" data-accounts="{{ app.accounts | join(',') if app.level == 'header' else '-' }}"{{ " selected" if add and add.app == app.id }}>{{ app.name }}</option>
+      {% endfor %}
+      </select></div>
+    <div class="field-row-stacked"><label for="add-account">Account</label>
+      <input id="add-account" name="account" value="{{ add.account if add else '' }}" list="accounts" autocomplete="off"><datalist id="accounts"></datalist>
+      <span class="sub sans account-note"></span></div>
+    <div class="field-row-stacked"><label for="add-passcode">Passcode</label>
+      <input id="add-passcode" type="password" name="passcode" minlength="6" autocomplete="new-password" required></div>
+    {{ strength() }}
+  </div>
+  <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default">Add passcode</button></div>
+  </form>
+  {% else %}
+  <div class="modal-body"><p>No app is routed through this gateway yet.</p></div>
+  <div class="modal-foot"><button type="button" data-close>Close</button></div>
+  {% endif %}
+</dialog>
+
+<dialog id="change-dialog" class="modal" aria-labelledby="change-title">
+  <header class="card-head"><h2 id="change-title">Change passcode</h2></header>
+  <form method="post" data-rate="{{ rate }}">
+  <div class="modal-body fields">
+    <p>The browsers signed in with <b class="change-name"></b> are signed out.</p>
+    <div class="field-row-stacked"><label for="change-passcode">New passcode</label>
+      <input id="change-passcode" type="password" name="passcode" minlength="6" autocomplete="new-password" required></div>
+    {{ strength() }}
+  </div>
+  <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default">Change passcode</button></div>
+  </form>
+</dialog>
+{% endblock %}

@@ -1,0 +1,14 @@
+{#- One card in the middle of an empty page, the stripes in the screen's
+  top-left corner: sign-in, and messages. Fill `box`. -#}
+{% extends "base.html" %}
+{% block body_class %} class="solo"{% endblock %}
+{% block body %}
+<div class="stripes" aria-hidden="true"></div>
+<div class="box">
+  <div class="side-brand">{{ mdi("dune") }}<span class="side-host">Kelso Gateway</span></div>
+  <section class="card">
+    <header class="card-head"><h2>{% block heading %}Kelso Gateway{% endblock %}</h2></header>
+    <div class="card-body">{% block box %}{% endblock %}</div>
+  </section>
+</div>
+{% endblock %}

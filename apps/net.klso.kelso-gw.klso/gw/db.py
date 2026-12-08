@@ -1,4 +1,4 @@
-"""The gateway's state in SQLite: routes, access, passcodes, visitor and admin sessions.
+"""The gateway's state in SQLite: routes, access, passcodes, tokens, visitor and admin sessions.
 
 Every cookie and token is stored as its SHA-256 hash; passcodes as scrypt hashes.
 """
@@ -10,6 +10,7 @@ import os
 import secrets
 import sqlite3
 import time
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -17,7 +18,7 @@ from yoyo import get_backend, read_migrations
 
 PATH = Path(os.environ.get("GW_DATA", "/data")) / "gateway.db"
 MIGRATIONS = Path(__file__).parent / "migrations"
-# What the options page sets, with the value each has until it is set.
+# What the Settings page sets, with the value each has until it is set.
 DEFAULTS = {
   "session_days": 14,
   "attempts_per_minute": 5,
@@ -25,7 +26,6 @@ DEFAULTS = {
 }
 settings = dict(DEFAULTS)
 ADMIN_SECONDS = 12 * 3600
-ADMIN_LINK_SECONDS = 600
 
 # Set on every connection. cache_size is in KiB when negative (64 MB);
 # mmap_size is in bytes (256 MB). Both are ceilings, not allocations.
@@ -105,6 +105,10 @@ def route(subdomain):
   return one("SELECT * FROM routes WHERE subdomain = ?", subdomain)
 
 
+def app_routes(app):
+  return q("SELECT * FROM routes WHERE app = ? ORDER BY subdomain", app)
+
+
 def apps_meta():
   return {
     row["app"]: {
@@ -116,7 +120,7 @@ def apps_meta():
   }
 
 
-def put_route(subdomain, app, domain, address, port, scheme, sign_in=None):
+def put_route(subdomain, app, domain, address, port, scheme, sign_in, made_by):
   level = sign_in.get("level") if sign_in else None
   header_names = json.dumps(sign_in.get("header_names", [])) if sign_in else "[]"
   accounts = json.dumps(sign_in.get("accounts", [])) if sign_in else "[]"
@@ -124,14 +128,16 @@ def put_route(subdomain, app, domain, address, port, scheme, sign_in=None):
   routes_version += 1
   with _tx():
     q(
-      "INSERT OR REPLACE INTO routes (subdomain, app, domain, address, port, scheme)"
-      " VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT OR REPLACE INTO routes"
+      " (subdomain, app, domain, address, port, scheme, made_by)"
+      " VALUES (?, ?, ?, ?, ?, ?, ?)",
       subdomain,
       app,
       domain,
       address,
       port,
       scheme,
+      made_by,
     )
     q(
       "INSERT OR REPLACE INTO apps (app, sign_in_level, header_names, accounts)"
@@ -166,13 +172,13 @@ def all_access():
 
 def access(app):
   row = one("SELECT access FROM access WHERE app = ?", app)
-  return row["access"] if row else "open"
+  return row["access"] if row else "pass"
 
 
 def set_access(app, value):
   with _tx():
     q("INSERT OR REPLACE INTO access (app, access) VALUES (?, ?)", app, value)
-    if value != "gateway":
+    if value != "passcode":
       end_app_sign_ins(app)
 
 
@@ -308,8 +314,29 @@ def end_visitor_session(sid):
 
 
 def visitor_sessions():
+  """Each live visitor session, with the apps and passcode names it signed in with."""
   rows = q("SELECT * FROM visitor_sessions ORDER BY last_seen DESC")
-  return [(row, [s["app"] for s in sign_ins(row["id"])]) for row in rows]
+  return [(row, session_sign_ins(row["id"])) for row in rows if _live(row)]
+
+
+def session_sign_ins(sid):
+  return q(
+    "SELECT s.app, p.name AS passcode, p.account FROM sign_ins s"
+    " JOIN passcodes p ON p.id = s.passcode_id"
+    " WHERE s.session_id = ? ORDER BY s.app",
+    sid,
+  )
+
+
+def passcode_counts():
+  """How many passcodes each app has."""
+  rows = q("SELECT app, count(*) AS n FROM passcodes GROUP BY app")
+  return {row["app"]: row["n"] for row in rows}
+
+
+def passcode_sign_in_counts():
+  rows = q("SELECT passcode_id, count(*) AS n FROM sign_ins GROUP BY passcode_id")
+  return {row["passcode_id"]: row["n"] for row in rows}
 
 
 def sign_in(sid, app, pid):
@@ -363,29 +390,54 @@ def host_link(token):
   return one("SELECT * FROM host_links WHERE cookie_hash = ?", digest(token))
 
 
-def new_admin_link():
-  token = secrets.token_urlsafe(32)
-  q("DELETE FROM admin_links WHERE expires < ?", time.time())
-  q(
-    "INSERT INTO admin_links VALUES (?, ?)",
-    digest(token),
-    time.time() + ADMIN_LINK_SECONDS,
-  )
-  return token
+# What the route API records for kelso's own token and for the admin page; no
+# token may take either name.
+RESERVED_TOKEN_NAMES = {"kelso", "admin"}
 
 
-def enter_admin(token):
-  """A new admin session's cookie for a live one-time admin link, or None."""
-  with _tx():
-    cur = _conn.execute(
-      "DELETE FROM admin_links WHERE token_hash = ? AND expires > ?",
-      (digest(token), time.time()),
-    )
-    if cur.rowcount != 1:
-      return None
-    session = secrets.token_urlsafe(32)
-    q("INSERT INTO admin_sessions VALUES (?, ?)", digest(session), time.time())
-    return session
+def tokens():
+  return q("SELECT id, name, created FROM tokens ORDER BY name")
+
+
+def add_token(name):
+  """A new token's key, "<id>.<uuid>". Only its hash is kept."""
+  if name.lower() in RESERVED_TOKEN_NAMES:
+    raise ValueError(f"{name} is reserved: routes made by kelso or here are marked so.")
+  if one("SELECT 1 FROM tokens WHERE name = ?", name):
+    raise ValueError(f"There is already a token named {name}.")
+  tid = secrets.token_hex(4)
+  key = f"{tid}.{uuid.uuid4()}"
+  q("INSERT INTO tokens VALUES (?, ?, ?, ?)", tid, name, digest(key), time.time())
+  return key
+
+
+def delete_token(tid):
+  q("DELETE FROM tokens WHERE id = ?", tid)
+
+
+def token_name(key):
+  """The name of the token whose key this is, or None."""
+  tid = key.split(".", 1)[0]
+  row = one("SELECT name, key_hash FROM tokens WHERE id = ?", tid)
+  if row and hmac.compare_digest(row["key_hash"], digest(key)):
+    return row["name"]
+  return None
+
+
+def new_admin_session():
+  """A new admin session's cookie."""
+  session = secrets.token_urlsafe(32)
+  q("INSERT INTO admin_sessions VALUES (?, ?)", digest(session), time.time())
+  return session
+
+
+def end_admin_sessions():
+  """Signs every admin out; run at start, so a changed admin_password takes effect."""
+  q("DELETE FROM admin_sessions")
+
+
+def end_admin_session(token):
+  q("DELETE FROM admin_sessions WHERE cookie_hash = ?", digest(token or ""))
 
 
 def admin_session(token):
