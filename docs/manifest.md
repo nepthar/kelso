@@ -449,13 +449,11 @@ operator's choice in the gateway, never the bundle's.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `level` | string | **required** | `header`, `session` or `handoff`. Decides which other keys belong. |
-| `user_header` | string | none | `header` only, required: the request header the app reads the account's name from. |
+| `level` | string | **required** | `header` (the only level implemented so far). |
+| `user_header` | string | **required** | The request header the app reads the account's name from. |
 | `headers` | table | `{}` | Headers sent on every signed-in request. Values may reference config, secrets included: `"${proxy_secret}"`. |
-| `entry_path` | string | none | Where a browser is sent right after it is signed in as an account, for an app that reads its sign-in on one page only. `${return_path}` is the path the visitor asked for. |
+| `entry_path` | string | none | Where a browser is sent right after its host cookie is linked, for an app that reads its sign-in on one page only. `${return_path}` is the path the visitor asked for. |
 | `accounts` | list | `[]` | The app's account names, when they are fixed. A gateway then offers only these. |
-| `session_headers` | list | `[]` | `session` and `handoff`: header names `start_session` may print. |
-| `handoff_page` | string | none | `handoff` only, required: a page in the bundle that puts a session into the browser. |
 
 ```toml
 [adv_config]
@@ -475,12 +473,6 @@ At the `header` level the app must not believe `user_header` from just
 anyone. The app's own host port stays reachable on the network, so the app has
 to require something only the gateway sends: a secret header, as above, or a
 check on the sender's address.
-
-`[sign_in.commands.<name>]` holds `start_session`, `end_session` and
-`list_accounts`, each with `cmd` and `run_unit` as in `[commands]`. `session`
-needs `start_session`; `handoff` needs both session commands. The manifest
-accepts and checks them, but no gateway runs them yet, and `kelso sign-in
-test` refuses those two levels.
 
 `kelso sign-in test <app> <account>` prints the headers a gateway would send
 for that account, with secret values hidden, and refuses if a config they

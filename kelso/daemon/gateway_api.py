@@ -13,7 +13,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from kelso import VERSION
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.run_layout import load_run_data, loaded_routes
+from kelso.lib.run_layout import loaded_routes
 
 
 def _on_a_gateway(app: AppID, ctx: KelsoCtx) -> bool:
@@ -53,9 +53,16 @@ def create_gateway_app(ctx_factory: Callable[[], KelsoCtx]) -> FastAPI:
         f"{resolved} must declare [sign_in] and have a route on a gateway "
         "route provider",
       )
-    values = load_run_data(spec, ctx).config_values
-    return {
-      "values": {name: values[name].value or "" for name in spec.sign_in.config_refs}
-    }
+    store = ctx.app_store(resolved)
+    values = {}
+    for name in spec.sign_in.config_refs:
+      entry = spec.config[name]
+      is_secret, value = store.get_config(name)
+      if value is None:
+        value = entry.default if (entry.has_default() or entry.optional_secret) else ""
+      elif is_secret != entry.secret:
+        value = ""
+      values[name] = value or ""
+    return {"values": values}
 
   return app

@@ -6,6 +6,7 @@ set -eu
 set -- \
   --entrypoints.web.address=:80 \
   --entrypoints.websecure.address=:443 \
+  --ping=true \
   --providers.file.directory=/traefik \
   --providers.file.watch=true \
   --log.level=INFO \
@@ -19,7 +20,8 @@ refuse() {
   exit 1
 }
 
-if [ -n "${GW_DOMAIN:-}" ]; then
+GW_DOMAIN=$(printf '%s' "${GW_DOMAIN:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
+if [ -n "$GW_DOMAIN" ]; then
   [ -n "${GW_ACME_EMAIL:-}" ] || refuse "acme_email is not set"
   [ -n "${GW_DNS_API_TOKEN:-}" ] || refuse "dns_api_token is not set"
   case "${GW_DNS_PROVIDER:-}" in

@@ -4,11 +4,9 @@ Kelso only resolves it; a gateway app decides who is signed in.
 """
 
 from kelso.lib.manifest import SignInEntry
-from kelso.lib.run_layout import AppRunData
+from kelso.lib.run_layout import SECRET_SHOWN, AppRunData
 from kelso.lib.spec import AppSpec
 from kelso.lib.util import EnvTemplate
-
-SECRET_SHOWN = "<secret>"
 
 
 def require_sign_in(spec: AppSpec) -> SignInEntry:
@@ -17,10 +15,8 @@ def require_sign_in(spec: AppSpec) -> SignInEntry:
   return spec.sign_in
 
 
-def fixed_headers(
-  spec: AppSpec, run_data: AppRunData, *, show_secrets: bool
-) -> dict[str, str]:
-  """`[sign_in] headers` with config filled in. Raises on a config with no value."""
+def fixed_headers(spec: AppSpec, run_data: AppRunData) -> dict[str, str]:
+  """`[sign_in] headers` with config filled in and secrets hidden."""
   sign_in = require_sign_in(spec)
   values = {}
   for name in sign_in.config_refs:
@@ -32,7 +28,7 @@ def fixed_headers(
         f"Set it with `kelso config {spec.app} {name}="
         f"{'-' if config.secret else '<value>'}`"
       )
-    values[name] = value if show_secrets or not config.secret else SECRET_SHOWN
+    values[name] = SECRET_SHOWN if config.secret else value
   return {
     header: EnvTemplate(value).substitute(values)
     for header, value in sign_in.headers.items()

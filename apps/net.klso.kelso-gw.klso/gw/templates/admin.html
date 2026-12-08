@@ -8,14 +8,14 @@
 
 <h2>Setup</h2>
 <ol class="steps">
-  <li class="{{ 'done' if steps[0] }}">Run <code>kelso route add-provider lan --kind gateway</code> and give it the domain <code>local</code>.</li>
+  <li class="{{ 'done' if has_apps }}">Run <code>kelso route add-provider lan --kind gateway</code> and give it the domain <code>local</code>.</li>
   {% if domain %}
-  <li class="{{ 'done' if not acme_missing }}">For <code>{{ domain }}</code>: <code>kelso route add-provider home --kind gateway</code> with that domain, and assign routes to it (<code>route.main=home,lan</code>).
-    {% if acme_missing %}Its certificate needs <code>kelso config kelso-gw --edit</code> to set {{ acme_missing | join(", ") }} and dns_api_token.{% endif %}</li>
+  <li class="{{ 'done' if has_domain_route and not acme_missing }}">For <code>{{ domain }}</code>: <code>kelso route add-provider home --kind gateway</code> with that domain, and assign routes to it (<code>route.main=home,lan</code>).
+    {% if acme_missing %}Its certificate needs <code>kelso config kelso-gw --edit</code> to set {{ acme_missing | join(", ") }} (and make sure <code>dns_api_token</code> is set).{% endif %}</li>
   {% endif %}
   <li>Optional: make <code>lan</code> the default route provider, so every app's routes come here.</li>
-  <li class="{{ 'done' if steps[2] }}">For each app: <code>kelso config &lt;app&gt; route.main=lan</code>, then <code>kelso restart &lt;app&gt;</code>.</li>
-  <li class="{{ 'done' if steps[3] }}">Switch an app to gateway sign-in below and add a passcode.</li>
+  <li class="{{ 'done' if has_apps }}">For each app: <code>kelso config &lt;app&gt; route.main=lan</code>, then <code>kelso restart &lt;app&gt;</code>.</li>
+  <li class="{{ 'done' if has_gateway_passcode }}">Switch an app to gateway sign-in below and add a passcode.</li>
 </ol>
 
 {% if public %}
@@ -29,6 +29,17 @@
   <h3>{{ app.id }}</h3>
   {% if app.file %}
     <p class="muted">{{ app.file.hosts | join(", ") or "No routes served here" }} · Sign-in level: {{ app.file.level or "none (pass through only)" }}</p>
+    <form method="post" action="/admin/access" class="row">
+      <input type="hidden" name="app" value="{{ app.id }}">
+      <label>Access
+        <select name="access">
+          {% for value in ["open", "own", "gateway"] %}
+          <option value="{{ value }}" {{ "selected" if value == app.access }}>{{ value }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button>Save</button>
+    </form>
   {% else %}
     <p class="muted">Not loaded: kelso has no routes for this app here.</p>
     <form method="post" action="/admin/apps/delete">
@@ -36,17 +47,6 @@
       <button class="danger">Delete its access, passcodes and sign-ins</button>
     </form>
   {% endif %}
-  <form method="post" action="/admin/access" class="row">
-    <input type="hidden" name="app" value="{{ app.id }}">
-    <label>Access
-      <select name="access">
-        {% for value in ["open", "own", "gateway"] %}
-        <option value="{{ value }}" {{ "selected" if value == app.access }}>{{ value }}</option>
-        {% endfor %}
-      </select>
-    </label>
-    <button>Save</button>
-  </form>
   {% if app.passcodes %}
   <table>
     {% for p in app.passcodes %}
@@ -54,9 +54,10 @@
       <td>{{ p.name }}</td>
       <td>{{ "signs in as " ~ p.account if p.account else "passes through" }}</td>
       <td>
-        <form method="post" action="/admin/passcodes/{{ p.id }}/change" class="row">
+        <form method="post" action="/admin/passcodes/{{ p.id }}/change" class="row check" data-count="{{ app.passcodes | length }}">
           <input type="password" name="passcode" placeholder="New passcode" minlength="6" required>
           <button>Change passcode</button>
+          <p class="guess muted"></p>
         </form>
       </td>
       <td><form method="post" action="/admin/passcodes/{{ p.id }}/end"><button>End all sign-ins</button></form></td>
@@ -65,11 +66,12 @@
     {% endfor %}
   </table>
   {% endif %}
-  <form method="post" action="/admin/passcodes" class="row add" data-count="{{ app.passcodes | length }}">
+  {% if app.file %}
+  <form method="post" action="/admin/passcodes" class="row check" data-count="{{ (app.passcodes | length) + 1 }}">
     <input type="hidden" name="app" value="{{ app.id }}">
     <label>Name <input name="name" required></label>
     <label>Passcode <input type="password" name="passcode" minlength="6" required></label>
-    {% if app.file and app.file.level == "header" %}
+    {% if app.file.level == "header" %}
       {% if app.file.accounts %}
       <label>Mapping
         <select name="account">
@@ -86,6 +88,7 @@
     <button>Add passcode</button>
     <p class="guess muted"></p>
   </form>
+  {% endif %}
 </section>
 {% else %}
 <p>No apps yet.</p>
@@ -112,19 +115,22 @@
 <script>
 const RATE = {{ rate }};
 function span(minutes) {
+  const years = minutes / 525600;
+  if (!Number.isFinite(years) || years >= 1e9) return "billions of years";
+  if (years >= 1e6) return "millions of years";
   const units = [["years", 525600], ["days", 1440], ["hours", 60], ["minutes", 1]];
   for (const [name, size] of units) if (minutes >= size) return Math.round(minutes / size) + " " + name;
   return "less than a minute";
 }
-for (const form of document.querySelectorAll("form.add")) {
+for (const form of document.querySelectorAll("form.check")) {
   const input = form.querySelector("input[name=passcode]"), out = form.querySelector(".guess");
-  const others = Number(form.dataset.count);
+  const total = Number(form.dataset.count);
   input.addEventListener("input", () => {
     const value = input.value, digits = /^[0-9]+$/.test(value);
     if (!value) { out.textContent = ""; return; }
-    const minutes = Math.pow(digits ? 10 : 95, value.length) / (others + 1) / RATE;
+    const minutes = Math.pow(digits ? 10 : 95, value.length) / total / RATE;
     const what = value.length + (digits ? " digits" : " characters");
-    out.textContent = `With ${what} and ${others + 1} passcodes on this app, someone can guess one in about ${span(minutes)}, or less if a passcode is weak, like abc123 or letmein.`;
+    out.textContent = `With ${what} and ${total} passcodes on this app, someone can guess one in about ${span(minutes)}, or less if a passcode is weak, like abc123 or letmein.`;
   });
 }
 </script>

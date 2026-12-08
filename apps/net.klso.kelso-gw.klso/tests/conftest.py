@@ -62,8 +62,9 @@ def gateway(tmp_path, monkeypatch):
   monkeypatch.setattr(apps, "APPS_DIR", tmp_path / "apps")
   monkeypatch.setattr(apps, "TRAEFIK", tmp_path / "traefik")
   monkeypatch.setattr(apps, "_kelsod", lambda path: {"values": {"proxy_secret": "s3"}})
-  for state in (apps.loaded, apps.values, apps._seen, apps._by_file):
+  for state in (apps.loaded, apps.values, apps._by_file):
     state.clear()
+  apps._seen = None
   throttle.failures.clear()
   server.codes.clear()
   server.written.clear()

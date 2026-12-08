@@ -10,8 +10,7 @@ manifest` has every key.
 2. Find out whether the app can trust a header from a reverse proxy
    (`Remote-User`, `X-Forwarded-User` and the like). Read its docs for
    "reverse proxy authentication" or "header authentication". If it can, its
-   level is `header`. That is the only level a gateway signs in at today;
-   `session` and `handoff` parse but are not run.
+   level is `header`, the only level implemented today.
 3. If nothing fits, stop. Leaving `[sign_in]` out is a valid result: the app
    keeps its own login and can still sit behind a gateway passcode.
 4. Turn the app's header sign-in on in `[run.<unit>.env]`, and make the app

@@ -82,6 +82,7 @@ def test_the_domain_signs_in_on_its_own_host_with_secure_cookies(domain, visitor
   cookies = callback.headers.get_list("set-cookie")
   [host_cookie] = [c for c in cookies if c.startswith("__Host-kelso_gw_host=")]
   assert "Secure" in host_cookie and "Path=/" in host_cookie
+  assert "Max-Age=" in host_cookie
   assert "Domain" not in host_cookie
 
   token = host_cookie.split("=", 1)[1].split(";")[0]
@@ -106,3 +107,22 @@ def test_a_return_url_must_use_its_domains_scheme(domain, visitor):
   query = f"app=net.klso.mealie&return=http://{HOST}/"
 
   assert visitor.get(f"{AUTH}/sign-in?{query}").status_code == 400
+
+
+def test_a_local_session_cannot_sign_in_to_the_https_domain(domain, visitor):
+  local_ret = "http://mealie.local/"
+  sent = visitor.post(
+    "http://auth.local/sign-in",
+    data={"app": "net.klso.mealie", "return": local_ret, "passcode": "123456"},
+    headers={"origin": "http://auth.local"},
+  )
+  assert sent.status_code == 303
+
+  query = f"app=net.klso.mealie&return=https://{HOST}/"
+  assert visitor.get(f"http://auth.local/sign-in?{query}").status_code == 400
+  post = visitor.post(
+    "http://auth.local/sign-in",
+    data={"app": "net.klso.mealie", "return": f"https://{HOST}/", "passcode": "123456"},
+    headers={"origin": "http://auth.local"},
+  )
+  assert post.status_code == 400

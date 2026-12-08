@@ -35,12 +35,13 @@ OUR_COOKIES = {
   SECURE + VISITOR_COOKIE,
   SECURE + HOST_COOKIE,
 }
+COOKIE_MAX_AGE = 400 * 86400
 CODE_SECONDS = 60
 NEEDS_LINK = "To open the admin page, run `kelso cmd kelso-gw admin-link` and open the link it prints."
 
 templates = Jinja2Templates(HERE / "templates")
 templates.env.filters["when"] = lambda t: time.strftime(
-  "%Y-%m-%d %H:%M UTC", time.gmtime(t)
+  "%Y-%m-%d %H:%M %Z", time.localtime(t)
 )
 codes: dict[str, dict] = {}
 written: dict[int, float] = {}
@@ -69,7 +70,7 @@ visitor.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
 def _address(request):
   forwarded = request.headers.get("x-forwarded-for", "")
-  return forwarded.split(",")[0].strip() or request.client.host
+  return forwarded.split(",")[-1].strip() or request.client.host
 
 
 def _cookie(name, host):
@@ -80,15 +81,29 @@ def _cookie(name, host):
 def _set_cookie(response, name, host, token, **kwargs):
   secure = apps.host_domain(host) != apps.LOCAL
   response.set_cookie(
-    _cookie(name, host), token, secure=secure, httponly=True, samesite="lax", **kwargs
+    _cookie(name, host),
+    token,
+    max_age=COOKIE_MAX_AGE,
+    secure=secure,
+    httponly=True,
+    samesite="lax",
+    **kwargs,
   )
 
 
-def _return_host(app, ret):
-  """The host of a return URL that is one of this gateway app's routes, or None."""
+def _return_host(app, ret, domain):
+  """The host of a return URL under `domain` that is one of this app's routes, or None."""
+  if not domain or "\r" in ret or "\n" in ret:
+    return None
   parts = urlsplit(ret)
-  ok = parts.netloc in app.hosts and ret.startswith(apps.origin(parts.netloc) + "/")
-  return parts.netloc if ok and db.access(app.id) == "gateway" else None
+  host = parts.netloc.lower()
+  ok = (
+    host in app.hosts
+    and apps.host_domain(host) == domain
+    and parts.scheme == apps.scheme(domain)
+    and parts.path.startswith("/")
+  )
+  return host if ok and db.access(app.id) == "gateway" else None
 
 
 def _sign_in_url(app, ret):
@@ -111,26 +126,31 @@ def _signed_in(request, app, host):
   session = db.visitor_session_by_id(link["session_id"])
   if not session:
     return None
-  if time.time() - written.get(session["id"], 0) >= 60:
+  now = time.time()
+  if now - written.get(session["id"], 0) >= 60:
     db.touch_visitor_session(session["id"])
-    written[session["id"]] = time.time()
+    for sid in [k for k, t in written.items() if now - t >= 60]:
+      del written[sid]
+    written[session["id"]] = now
   return db.sign_in_for(session["id"], app.id)
 
 
 @visitor.get("/forward-auth")
 async def forward_auth(request: Request):
-  if request.url.hostname != "main":
+  if apps.norm_host(request.url.hostname) != "main":
     return Response(status_code=404)
   h = request.headers
-  host = h.get("x-forwarded-host", "").split(":")[0]
+  host = apps.norm_host(h.get("x-forwarded-host", ""))
   app = apps.by_host(host)
   if not app or db.access(app.id) != "gateway":
     return Response("This host has no gateway access.", status_code=401)
   passcode = _signed_in(request, app, host)
   if not passcode:
     if "text/html" in h.get("accept", "") or h.get("sec-fetch-mode") == "navigate":
-      proto = h.get("x-forwarded-proto", "http")
-      ret = f"{proto}://{h.get('x-forwarded-host')}{h.get('x-forwarded-uri', '/')}"
+      uri = h.get("x-forwarded-uri") or "/"
+      if not uri.startswith("/"):
+        uri = "/" + uri
+      ret = f"{apps.origin(host)}{uri}"
       return RedirectResponse(_sign_in_url(app, ret), status_code=302)
     return Response(status_code=401)
   out = {}
@@ -138,6 +158,8 @@ async def forward_auth(request: Request):
     out["Cookie"] = cookie
   if passcode["account"] and app.level == "header":
     try:
+      if apps.needs_values(app):
+        await asyncio.to_thread(apps.fetch_values, app)
       out |= apps.sign_in_headers(app, passcode["account"])
     except RuntimeError as e:
       log.error("Could not sign a visitor in to %s: %s", app.id, e)
@@ -145,11 +167,11 @@ async def forward_auth(request: Request):
   return Response(status_code=200, headers=out)
 
 
-def _send_to_app(sid, app, ret):
+def _send_to_app(sid, app, ret, domain):
   now = time.time()
   for code in [c for c, entry in codes.items() if entry["expires"] < now]:
     del codes[code]
-  host = _return_host(app, ret)
+  host = _return_host(app, ret, domain)
   code = secrets.token_urlsafe(24)
   codes[code] = {
     "session": sid,
@@ -164,7 +186,7 @@ def _send_to_app(sid, app, ret):
 
 def _passcode_page(request, app, ret, error="", status=200):
   plain = _domain(request) == apps.LOCAL
-  host = urlsplit(ret).netloc
+  host = urlsplit(ret).netloc.lower()
   return page(
     request,
     "sign_in.html",
@@ -179,7 +201,7 @@ def _passcode_page(request, app, ret, error="", status=200):
 
 def _domain(request):
   """The domain whose sign-in host this request is for, or None."""
-  host = request.url.hostname
+  host = apps.norm_host(request.url.hostname)
   domain = apps.host_domain(host)
   return domain if domain and host == apps.auth_host(domain) else None
 
@@ -189,7 +211,7 @@ def _same_origin(request, origin):
 
 
 def _visitor_session(request):
-  host = request.url.hostname
+  host = apps.norm_host(request.url.hostname)
   session = db.visitor_session(request.cookies.get(_cookie(VISITOR_COOKIE, host)))
   return session if session and session["domain"] == _domain(request) else None
 
@@ -198,14 +220,15 @@ def _visitor_session(request):
 async def sign_in_page(
   request: Request, app: str = "", ret: str = Query("", alias="return")
 ):
-  if not _domain(request):
+  domain = _domain(request)
+  if not domain:
     return Response(status_code=404)
   found = apps.loaded.get(app)
-  if not found or not _return_host(found, ret):
+  if not found or not _return_host(found, ret, domain):
     return message(request, "This sign-in link is not valid.", 400)
   session = _visitor_session(request)
   if session and db.sign_in_for(session["id"], found.id):
-    return _send_to_app(session["id"], found, ret)
+    return _send_to_app(session["id"], found, ret, domain)
   return _passcode_page(request, found, ret)
 
 
@@ -216,12 +239,14 @@ async def sign_in(
   passcode: str = Form(""),
   ret: str = Form("", alias="return"),
 ):
-  if not _domain(request):
+  domain = _domain(request)
+  if not domain:
     return Response(status_code=404)
-  if not _same_origin(request, apps.origin(request.url.hostname)):
+  host = apps.norm_host(request.url.hostname)
+  if not _same_origin(request, apps.origin(host)):
     return message(request, "This form was sent from another site.", 403)
   found = apps.loaded.get(app)
-  if not found or not _return_host(found, ret):
+  if not found or not _return_host(found, ret, domain):
     return message(request, "This sign-in link is not valid.", 400)
   address = _address(request)
   attempt = "sign-in %s app=%s address=%s passcode=%s"
@@ -229,13 +254,15 @@ async def sign_in(
     log.info(attempt, "refused", app, address, "-")
     error = f"Too many wrong attempts for {found.name}. Try again in {wait} seconds."
     return _passcode_page(request, found, ret, error, 429)
-  row = db.match_passcode(app, passcode)
+  row = await asyncio.to_thread(db.match_passcode_rows, db.app_passcodes(app), passcode)
   if not row:
     log.info(attempt, "wrong", app, address, "-")
     throttle.fail(address, app)
     return _passcode_page(request, found, ret, "Wrong passcode.", 401)
   if row["account"] and found.level == "header":
     try:
+      if apps.needs_values(found):
+        await asyncio.to_thread(apps.fetch_values, found)
       apps.sign_in_headers(found, row["account"])
     except RuntimeError as e:
       log.error("Could not sign a visitor in to %s: %s", app, e)
@@ -247,12 +274,11 @@ async def sign_in(
     sid = session["id"]
   else:
     agent = request.headers.get("user-agent", "")
-    token, sid = db.new_visitor_session(_domain(request), address, agent)
+    token, sid = db.new_visitor_session(domain, address, agent)
   db.sign_in(sid, app, row["id"])
-  response = _send_to_app(sid, found, ret)
+  response = _send_to_app(sid, found, ret, domain)
   if token:
-    host = request.url.hostname
-    _set_cookie(response, VISITOR_COOKIE, host, token, max_age=400 * 86400)
+    _set_cookie(response, VISITOR_COOKIE, host, token)
   return response
 
 
@@ -263,28 +289,31 @@ def _landing(app, sid, ret):
     return ret
   parts = urlsplit(ret)
   path = parts.path or "/"
+  if path == urlsplit(app.entry_path).path:
+    return ret
   asked = quote(f"{path}?{parts.query}" if parts.query else path, safe="")
-  entry = app.entry_path.replace("${return_path}", asked)
-  return f"{parts.scheme}://{parts.netloc}{entry}"
+  entry = apps.EnvTemplate(app.entry_path).substitute(return_path=asked)
+  return f"{parts.scheme}://{parts.netloc.lower()}{entry}"
 
 
 @visitor.get("/.kelso/callback")
 async def callback(
   request: Request, code: str = "", ret: str = Query("", alias="return")
 ):
-  host = request.url.hostname
+  host = apps.norm_host(request.url.hostname)
   app = apps.by_host(host)
   if not app:
     return Response(status_code=404)
+  domain = apps.host_domain(host)
   entry = codes.pop(code, None)
   if not entry or entry["expires"] < time.time() or entry["host"] != host:
-    back = ret if _return_host(app, ret) == host else f"{apps.origin(host)}/"
+    back = ret if _return_host(app, ret, domain) == host else f"{apps.origin(host)}/"
     return RedirectResponse(_sign_in_url(app, back), status_code=302)
-  if _return_host(app, ret) != host:
+  if _return_host(app, ret, domain) != host:
     return message(request, "This sign-in link is not valid.", 400)
   token = db.link_host(entry["session"], app.id, host)
   response = RedirectResponse(_landing(app, entry["session"], ret), status_code=302)
-  secure = apps.host_domain(host) != apps.LOCAL
+  secure = domain != apps.LOCAL
   for name in request.cookies:
     if name != _cookie(HOST_COOKIE, host):
       response.delete_cookie(name, path="/", secure=secure)
@@ -297,7 +326,8 @@ async def callback(
 
 @visitor.get("/")
 async def sign_in_home(request: Request):
-  if not _domain(request):
+  domain = _domain(request)
+  if not domain:
     return Response(status_code=404)
   session = _visitor_session(request)
   signed_in = (
@@ -305,22 +335,22 @@ async def sign_in_home(request: Request):
     if session
     else []
   )
-  return page(
-    request, "home.html", signed_in=signed_in, session=session, domain=_domain(request)
-  )
+  return page(request, "home.html", signed_in=signed_in, domain=domain)
 
 
 @visitor.post("/sign-out")
 async def sign_out(request: Request):
-  if not _domain(request):
+  domain = _domain(request)
+  if not domain:
     return Response(status_code=404)
-  if not _same_origin(request, apps.origin(request.url.hostname)):
+  host = apps.norm_host(request.url.hostname)
+  if not _same_origin(request, apps.origin(host)):
     return message(request, "This form was sent from another site.", 403)
   if session := _visitor_session(request):
     db.end_visitor_session(session["id"])
+    written.pop(session["id"], None)
   response = RedirectResponse("/", status_code=303)
-  host = request.url.hostname
-  secure = apps.host_domain(host) != apps.LOCAL
+  secure = domain != apps.LOCAL
   response.delete_cookie(_cookie(VISITOR_COOKIE, host), path="/", secure=secure)
   return response
 
@@ -372,19 +402,25 @@ def _admin_page(request, error="", status=200):
     }
     for app_id in ids
   ]
-  steps = [
-    bool(apps.loaded),
-    False,
-    bool(apps.loaded),
-    any(access.get(row["app"]) == "gateway" for row in passcodes),
-  ]
+  has_apps = bool(apps.loaded)
+  has_domain_route = bool(
+    apps.DOMAIN
+    and any(
+      apps.host_domain(host) == apps.DOMAIN
+      for app in apps.loaded.values()
+      for host in app.hosts
+    )
+  )
+  has_gateway_passcode = any(access.get(row["app"]) == "gateway" for row in passcodes)
   sessions = db.visitor_sessions()
   return page(
     request,
     "admin.html",
     status,
     apps=rows,
-    steps=steps,
+    has_apps=has_apps,
+    has_domain_route=has_domain_route,
+    has_gateway_passcode=has_gateway_passcode,
     sessions=sessions,
     error=error,
     rate=throttle.PER_APP,
@@ -423,7 +459,9 @@ def _check_passcode(value):
 
 
 @admin.post("/admin/access")
-async def set_access(app: str = Form(), access: str = Form()):
+async def set_access(request: Request, app: str = Form(), access: str = Form()):
+  if app not in apps.loaded:
+    return _admin_page(request, f"{app} is not loaded on this gateway.", 400)
   if access in ("open", "own", "gateway"):
     db.set_access(app, access)
     apps.write_traefik(db.all_access())
@@ -441,10 +479,12 @@ async def add_passcode(
   found = apps.loaded.get(app)
   account = account.strip() or None
   try:
+    if not found:
+      raise ValueError(f"{app} is not loaded on this gateway.")
     if not name.strip():
       raise ValueError("A passcode needs a name.")
     _check_passcode(passcode)
-    if account and not (found and found.level == "header"):
+    if account and found.level != "header":
       raise ValueError(f"{app} cannot sign anyone in as an account, only pass through.")
     if account and found.accounts and account not in found.accounts:
       raise ValueError(f"{app} has no account named {account}.")

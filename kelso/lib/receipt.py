@@ -69,6 +69,8 @@ def config_lines(spec: AppSpec, ctx: KelsoCtx, *, loaded: bool) -> list[str]:
       if value is None:
         if entry.has_default():
           display = f"{entry.default} (default)"
+        elif entry.optional_secret:
+          display = "(not set)"
         else:
           display = "(required)"
       elif secret:

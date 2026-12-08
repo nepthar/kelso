@@ -27,7 +27,6 @@ __all__ = [
   "NginxProxyManagerRouteProvider",
   "NoopRouteProvider",
   "PangolinRouteProvider",
-  "GatewayProvider",
   "RouteProviderError",
   "RouteProviderUnreachable",
   "get_route_provider",

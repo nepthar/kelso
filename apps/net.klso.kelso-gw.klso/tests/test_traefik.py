@@ -1,4 +1,5 @@
 import db
+import server
 import yaml
 from conftest import MEALIE, WIKI, add_app
 
@@ -7,6 +8,12 @@ import apps
 
 def config(tmp_path):
   return yaml.safe_load((tmp_path / "traefik" / "dynamic.yml").read_text())["http"]
+
+
+def test_first_reload_with_no_apps_writes_sign_in_host(gateway):
+  server.reload()
+  http = config(gateway)
+  assert http["routers"]["gw-auth-0"]["rule"] == "Host(`auth.local`)"
 
 
 def test_open_app_has_no_middleware(gateway):

@@ -221,12 +221,9 @@ def _sign_in(spec: AppSpec) -> list[AccessItem]:
   sign_in = spec.sign_in
   if sign_in is None:
     return []
-  how = {
-    "header": f"a gateway names the app account in {sign_in.user_header}",
-    "session": "a gateway starts app sessions with start_session",
-    "handoff": "a gateway starts app sessions and hands them to the browser",
-  }[sign_in.level]
-  summary = f"{sign_in.level} level — {how}"
+  summary = (
+    f"{sign_in.level} level — a gateway names the app account in {sign_in.user_header}"
+  )
   return [AccessItem("Sign-in", "info", summary, source=("sign_in",))]
 
 

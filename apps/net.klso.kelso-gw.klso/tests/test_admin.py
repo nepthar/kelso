@@ -1,5 +1,8 @@
+import stat
+
 import db
 import server
+import tls
 from conftest import MEALIE, add_app
 from starlette.testclient import TestClient
 from test_visitor import forward_auth, sign_in
@@ -51,3 +54,58 @@ def test_admin_adds_and_deletes_passcode(gateway, admin, visitor):
   assert (
     forward_auth(visitor, "mealie.local", f"kelso_gw_host={token}").status_code == 302
   )
+
+
+def test_admin_change_passcode_and_unloaded_app_refusal(gateway, admin, visitor):
+  add_app(gateway, "mealie", MEALIE)
+  admin.post("/admin/access", data={"app": "net.klso.mealie", "access": "gateway"})
+  admin.post(
+    "/admin/passcodes",
+    data={
+      "app": "net.klso.mealie",
+      "name": "k1",
+      "passcode": "123456",
+      "account": "family",
+    },
+  )
+  admin.post(
+    "/admin/passcodes",
+    data={
+      "app": "net.klso.mealie",
+      "name": "k2",
+      "passcode": "654321",
+      "account": "admin",
+    },
+  )
+  p1, _ = db.passcodes()
+
+  assert (
+    admin.post("/admin/passcodes/9999/change", data={"passcode": "abcdef"}).status_code
+    == 400
+  )
+  assert (
+    admin.post(
+      f"/admin/passcodes/{p1['id']}/change", data={"passcode": "654321"}
+    ).status_code
+    == 400
+  )
+  assert (
+    admin.post(
+      f"/admin/passcodes/{p1['id']}/change", data={"passcode": "123456"}
+    ).status_code
+    == 303
+  )
+  assert (
+    admin.post(
+      "/admin/access", data={"app": "net.klso.unknown", "access": "gateway"}
+    ).status_code
+    == 400
+  )
+
+
+def test_tls_key_permissions_and_reuse(tmp_path):
+  cert, key = tls.ensure(tmp_path / "tls")
+  assert stat.S_IMODE(key.stat().st_mode) == 0o600
+  before = cert.read_bytes()
+  tls.ensure(tmp_path / "tls")
+  assert cert.read_bytes() == before

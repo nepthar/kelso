@@ -9,6 +9,7 @@ import os
 import secrets
 import sqlite3
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from yoyo import get_backend, read_migrations
@@ -46,6 +47,21 @@ def one(sql, *args):
   return _conn.execute(sql, args).fetchone()
 
 
+@contextmanager
+def _tx():
+  if _conn.in_transaction:
+    yield
+    return
+  _conn.execute("BEGIN IMMEDIATE")
+  try:
+    yield
+  except BaseException:
+    _conn.execute("ROLLBACK")
+    raise
+  else:
+    _conn.execute("COMMIT")
+
+
 def digest(token):
   return hashlib.sha256(token.encode()).hexdigest()
 
@@ -64,9 +80,10 @@ def access(app):
 
 
 def set_access(app, value):
-  q("INSERT OR REPLACE INTO access (app, access) VALUES (?, ?)", app, value)
-  if value != "gateway":
-    end_app_sign_ins(app)
+  with _tx():
+    q("INSERT OR REPLACE INTO access (app, access) VALUES (?, ?)", app, value)
+    if value != "gateway":
+      end_app_sign_ins(app)
 
 
 def passcodes():
@@ -77,13 +94,22 @@ def passcode(pid):
   return one("SELECT id, app, name, account FROM passcodes WHERE id = ?", pid)
 
 
-def match_passcode(app, value):
-  """The app's passcode whose value this is, or None. Checks every one."""
+def app_passcodes(app):
+  return q("SELECT * FROM passcodes WHERE app = ? ORDER BY id", app)
+
+
+def match_passcode_rows(rows, value):
+  """The passcode row whose value this is, or None. Checks every one."""
   found = None
-  for row in q("SELECT * FROM passcodes WHERE app = ? ORDER BY id", app):
+  for row in rows:
     if hmac.compare_digest(_scrypt(value, row["salt"]), row["hash"]):
       found = found or row
   return found
+
+
+def match_passcode(app, value):
+  """The app's passcode whose value this is, or None. Checks every one."""
+  return match_passcode_rows(app_passcodes(app), value)
 
 
 def add_passcode(app, name, value, account):
@@ -106,41 +132,50 @@ def add_passcode(app, name, value, account):
 
 def change_passcode(pid, value):
   row = passcode(pid)
-  if match_passcode(row["app"], value):
+  if not row:
+    raise ValueError("That passcode no longer exists.")
+  match = match_passcode(row["app"], value)
+  if match and match["id"] != pid:
     raise ValueError(f"Another passcode on {row['app']} already has that value")
-  end_passcode_sign_ins(pid)
   salt = secrets.token_bytes(16)
-  q(
-    "UPDATE passcodes SET salt = ?, hash = ? WHERE id = ?",
-    salt,
-    _scrypt(value, salt),
-    pid,
-  )
+  hashed = _scrypt(value, salt)
+  with _tx():
+    end_passcode_sign_ins(pid)
+    q(
+      "UPDATE passcodes SET salt = ?, hash = ? WHERE id = ?",
+      salt,
+      hashed,
+      pid,
+    )
 
 
 def delete_passcode(pid):
-  end_passcode_sign_ins(pid)
-  q("DELETE FROM passcodes WHERE id = ?", pid)
+  with _tx():
+    end_passcode_sign_ins(pid)
+    q("DELETE FROM passcodes WHERE id = ?", pid)
 
 
 def end_passcode_sign_ins(pid):
-  q(
-    "DELETE FROM host_links WHERE (session_id, app) IN"
-    " (SELECT session_id, app FROM sign_ins WHERE passcode_id = ?)",
-    pid,
-  )
-  q("DELETE FROM sign_ins WHERE passcode_id = ?", pid)
+  with _tx():
+    q(
+      "DELETE FROM host_links WHERE (session_id, app) IN"
+      " (SELECT session_id, app FROM sign_ins WHERE passcode_id = ?)",
+      pid,
+    )
+    q("DELETE FROM sign_ins WHERE passcode_id = ?", pid)
 
 
 def end_app_sign_ins(app):
-  q("DELETE FROM host_links WHERE app = ?", app)
-  q("DELETE FROM sign_ins WHERE app = ?", app)
+  with _tx():
+    q("DELETE FROM host_links WHERE app = ?", app)
+    q("DELETE FROM sign_ins WHERE app = ?", app)
 
 
 def forget_app(app):
-  end_app_sign_ins(app)
-  q("DELETE FROM passcodes WHERE app = ?", app)
-  q("DELETE FROM access WHERE app = ?", app)
+  with _tx():
+    end_app_sign_ins(app)
+    q("DELETE FROM passcodes WHERE app = ?", app)
+    q("DELETE FROM access WHERE app = ?", app)
 
 
 def new_visitor_session(domain, address, user_agent):
@@ -215,19 +250,20 @@ def sign_in_for(sid, app):
 
 def link_host(sid, app, host):
   token = secrets.token_urlsafe(32)
-  q(
-    "DELETE FROM host_links WHERE session_id = ? AND app = ? AND host = ?",
-    sid,
-    app,
-    host,
-  )
-  q(
-    "INSERT INTO host_links (cookie_hash, session_id, app, host) VALUES (?, ?, ?, ?)",
-    digest(token),
-    sid,
-    app,
-    host,
-  )
+  with _tx():
+    q(
+      "DELETE FROM host_links WHERE session_id = ? AND app = ? AND host = ?",
+      sid,
+      app,
+      host,
+    )
+    q(
+      "INSERT INTO host_links (cookie_hash, session_id, app, host) VALUES (?, ?, ?, ?)",
+      digest(token),
+      sid,
+      app,
+      host,
+    )
   return token
 
 
@@ -250,15 +286,16 @@ def new_admin_link():
 
 def enter_admin(token):
   """A new admin session's cookie for a live one-time admin link, or None."""
-  cur = _conn.execute(
-    "DELETE FROM admin_links WHERE token_hash = ? AND expires > ?",
-    (digest(token), time.time()),
-  )
-  if cur.rowcount != 1:
-    return None
-  session = secrets.token_urlsafe(32)
-  q("INSERT INTO admin_sessions VALUES (?, ?)", digest(session), time.time())
-  return session
+  with _tx():
+    cur = _conn.execute(
+      "DELETE FROM admin_links WHERE token_hash = ? AND expires > ?",
+      (digest(token), time.time()),
+    )
+    if cur.rowcount != 1:
+      return None
+    session = secrets.token_urlsafe(32)
+    q("INSERT INTO admin_sessions VALUES (?, ?)", digest(session), time.time())
+    return session
 
 
 def admin_session(token):

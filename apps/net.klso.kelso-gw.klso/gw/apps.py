@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import socket
+import string
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,7 +27,14 @@ SOCKET = os.environ.get("KELSO_GATEWAY_SOCKET", "")
 API = os.environ.get("KELSO_GATEWAY_API", "").strip()
 MAIN = "http://main:8000"
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
-REFERENCE = re.compile(r"\$\{(\w+)\}")
+
+
+class EnvTemplate(string.Template):
+  idpattern = r"(?a:[_a-z][_a-z0-9-]*(?:\.[_a-z0-9-]+){0,2})"
+
+
+def norm_host(host):
+  return (host or "").split(":")[0].lower()
 
 
 def domains():
@@ -35,7 +43,8 @@ def domains():
 
 def host_domain(host):
   """Which of the gateway's domains a host is under, or None."""
-  return next((d for d in domains() if host.endswith(f".{d}")), None)
+  host = norm_host(host)
+  return next((d for d in reversed(domains()) if host.endswith(f".{d}")), None)
 
 
 def scheme(domain):
@@ -71,25 +80,27 @@ class App:
 
 loaded: dict[str, App] = {}
 values: dict[str, dict[str, str]] = {}
-_seen: dict[Path, float] = {}
+_seen: dict[Path, float] | None = None
 _by_file: dict[Path, str] = {}
 
 
 def scan():
   """Reread changed app files. The ids of apps whose file went, or None if no change."""
+  global _seen
   files = {}
   if APPS_DIR.is_dir():
     files = {path: path.stat().st_mtime for path in APPS_DIR.glob("*.toml")}
-  if files == _seen:
+  if _seen is not None and files == _seen:
     return None
+  prev = _seen or {}
   gone = []
-  for path in _seen.keys() - files.keys():
+  for path in prev.keys() - files.keys():
     if app_id := _by_file.pop(path, None):
       loaded.pop(app_id, None)
       values.pop(app_id, None)
       gone.append(app_id)
   for path, mtime in files.items():
-    if _seen.get(path) == mtime:
+    if prev.get(path) == mtime:
       continue
     if old := _by_file.pop(path, None):
       loaded.pop(old, None)
@@ -100,10 +111,9 @@ def scan():
       continue
     loaded[app.id] = app
     _by_file[path] = app.id
-    if any(REFERENCE.search(v) for v in app.headers.values()):
+    if any(EnvTemplate(v).get_identifiers() for v in app.headers.values()):
       fetch_values(app)
-  _seen.clear()
-  _seen.update(files)
+  _seen = dict(files)
   return gone
 
 
@@ -136,7 +146,7 @@ def _read(path):
 
 
 def by_host(host):
-  host = host.split(":")[0]
+  host = norm_host(host)
   return next((app for app in loaded.values() if host in app.hosts), None)
 
 
@@ -181,8 +191,12 @@ def fetch_values(app):
 
 def _missing(app):
   have = values.get(app.id, {})
-  names = {n for v in app.headers.values() for n in REFERENCE.findall(v)}
+  names = {n for v in app.headers.values() for n in EnvTemplate(v).get_identifiers()}
   return sorted(n for n in names if not have.get(n))
+
+
+def needs_values(app):
+  return bool(_missing(app))
 
 
 def sign_in_headers(app, account):
@@ -195,7 +209,7 @@ def sign_in_headers(app, account):
       "which kelsod gave no value for"
     )
   have = values.get(app.id, {})
-  out = {k: REFERENCE.sub(lambda m: have[m[1]], v) for k, v in app.headers.items()}
+  out = {k: EnvTemplate(v).substitute(have) for k, v in app.headers.items()}
   out[app.user_header] = account
   return out
 

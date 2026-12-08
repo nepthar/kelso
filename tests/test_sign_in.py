@@ -47,40 +47,25 @@ def test_a_manifest_without_sign_in_has_none(tmp_path):
 @pytest.mark.parametrize(
   "sign_in, error",
   [
-    ('level = "header"', "level 'header' needs user_header"),
+    ('level = "header"', "sign_in.user_header"),
     (
       'level = "header"\nuser_header = "X-User"\nhandoff_page = "h.html"',
-      "handoff_page does not belong to level 'header'",
+      "sign_in.handoff_page",
     ),
-    ('level = "session"', "level 'session' needs start_session"),
-    (
-      'level = "session"\nuser_header = "X-User"\n'
-      '[sign_in.commands.start_session]\ncmd = "true"',
-      "user_header does not belong to level 'session'",
-    ),
-    (
-      'level = "handoff"\nhandoff_page = "h.html"\n'
-      '[sign_in.commands.start_session]\ncmd = "true"',
-      "level 'handoff' needs end_session",
-    ),
+    ('level = "session"', "sign_in.level"),
+    ('level = "handoff"', "sign_in.level"),
     (
       'level = "header"\nuser_header = "X-User"\nheaders = { X-S = "${nope}" }',
       "references ${nope}",
     ),
-    (
-      'level = "header"\nuser_header = "X-User"\naccounts = ["admin"]\n'
-      '[sign_in.commands.list_accounts]\ncmd = "true"',
-      "keep one",
-    ),
-    (
-      'level = "header"\nuser_header = "X-User"\n'
-      '[sign_in.commands.list_accounts]\ncmd = "true"\nrun_unit = "other"',
-      "run_unit 'other' is not declared",
-    ),
     ('level = "credential"', "sign_in.level"),
     (
       'level = "header"\nuser_header = "X-User"\nentry_path = "login"',
-      "entry_path must start with /",
+      "entry_path must be a path starting with a single /",
+    ),
+    (
+      'level = "header"\nuser_header = "X-User"\nentry_path = "//evil.com"',
+      "entry_path must be a path starting with a single /",
     ),
     (
       'level = "header"\nuser_header = "X-User"\n'
@@ -132,6 +117,10 @@ def test_an_empty_default_secret_stays_unset_and_does_not_block(kelso_env):
     kelso_env,
     HEADER.replace("${proxy_secret}", "${gateway_key}"),
   )
+
+  status = kelso_env.run("status", APP, "--all")
+  assert status.returncode == 0
+  assert "gateway_key: (not set)" in status.stdout
 
   assert kelso_env.run("start", APP).returncode == 0
   result = kelso_env.run("sign-in", "test", APP, "family")

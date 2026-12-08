@@ -2,6 +2,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import db
 import server
+import throttle
 from conftest import MEALIE, WIKI, add_app
 
 AUTH = "http://auth.local"
@@ -186,3 +187,42 @@ def test_a_pass_through_ignores_the_entry_path(gateway, visitor):
   _, callback = sign_in(visitor)
 
   assert callback.headers["location"] == "http://mealie.local/recipes?x=1"
+
+
+def test_uppercase_host_with_port_and_bare_template_vars(gateway, visitor):
+  bare = MEALIE.replace("${proxy_secret}", "$proxy_secret") + (
+    'entry_path = "/login?redirect=$return_path"\n'
+  )
+  add_app(gateway, "mealie", bare)
+  db.set_access("net.klso.mealie", "gateway")
+  db.add_passcode("net.klso.mealie", "kitchen", "123456", "family")
+
+  start = forward_auth(visitor, "MEALIE.LOCAL:80")
+  assert start.status_code == 302
+  sent = post_passcode(visitor, start.headers["location"], "123456")
+  assert sent.status_code == 303
+  callback = visitor.get(sent.headers["location"])
+  assert (
+    callback.headers["location"]
+    == "http://mealie.local/login?redirect=%2Frecipes%3Fx%3D1"
+  )
+  token = callback.cookies["kelso_gw_host"]
+  allowed = forward_auth(visitor, "MEALIE.LOCAL:80", f"kelso_gw_host={token}")
+  assert allowed.status_code == 200
+  assert allowed.headers["x-mealie-reverse-proxy-secret"] == "s3"
+  assert throttle.failures == {}
+
+
+def test_entry_path_does_not_loop_when_already_on_entry_path(gateway, visitor):
+  add_app(gateway, "mealie", MEALIE + ENTRY)
+  db.set_access("net.klso.mealie", "gateway")
+  db.add_passcode("net.klso.mealie", "kitchen", "123456", "family")
+
+  ret = "http://mealie.local/login?redirect=%2Frecipes"
+  sent = visitor.post(
+    f"{AUTH}/sign-in",
+    data={"app": "net.klso.mealie", "return": ret, "passcode": "123456"},
+    headers={"origin": AUTH},
+  )
+  callback = visitor.get(sent.headers["location"])
+  assert callback.headers["location"] == ret

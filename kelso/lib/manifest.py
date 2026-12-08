@@ -320,28 +320,9 @@ class CronEntry(BaseModel):
   args: str = ""
 
 
-SignInLevel = Literal["header", "session", "handoff"]
-SignInCommand = Literal["start_session", "end_session", "list_accounts"]
-# Per level: the keys it needs, and the keys that belong to another level.
-_SIGN_IN_KEYS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
-  "header": (("user_header",), ("session_headers", "handoff_page")),
-  "session": ((), ("user_header", "handoff_page")),
-  "handoff": (("handoff_page",), ("user_header",)),
-}
-_SIGN_IN_COMMANDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
-  "header": ((), ("start_session", "end_session")),
-  "session": (("start_session",), ()),
-  "handoff": (("start_session", "end_session"), ()),
-}
+SignInLevel = Literal["header"]
 _HEADER_NAME = r"^[A-Za-z0-9][A-Za-z0-9-]*$"
 HeaderName = Annotated[str, Field(pattern=_HEADER_NAME)]
-
-
-class SignInCommandEntry(BaseModel):
-  model_config = ConfigDict(extra="forbid")
-
-  cmd: str
-  run_unit: Identifier = "main"
 
 
 class SignInEntry(BaseModel):
@@ -349,18 +330,14 @@ class SignInEntry(BaseModel):
 
   level: SignInLevel
   # The header that names the app account.
-  user_header: HeaderName | None = None
+  user_header: HeaderName
   # Sent on every request; values may reference config, secrets included.
   headers: dict[HeaderName, str] = Field(default_factory=dict)
-  # Header names `start_session` may print.
-  session_headers: list[HeaderName] = Field(default_factory=list)
   accounts: list[str] = Field(default_factory=list)
   # Where a browser goes right after it is signed in as an app account, for an
   # app that reads its sign-in on one page only. `${return_path}` is the path
   # the visitor asked for.
   entry_path: str | None = None
-  handoff_page: str | None = None
-  commands: dict[SignInCommand, SignInCommandEntry] = Field(default_factory=dict)
 
   @property
   def config_refs(self) -> tuple[str, ...]:
@@ -562,42 +539,14 @@ def _validate_sign_in(manifest: Manifest) -> list[str]:
   if sign_in is None:
     return []
   errors: list[str] = []
-  level = sign_in.level
-  needed, foreign = _SIGN_IN_KEYS[level]
-  errors.extend(
-    f"[sign_in]: level {level!r} needs {key}"
-    for key in needed
-    if not getattr(sign_in, key)
-  )
-  errors.extend(
-    f"[sign_in]: {key} does not belong to level {level!r}"
-    for key in foreign
-    if getattr(sign_in, key)
-  )
-  needed, foreign = _SIGN_IN_COMMANDS[level]
-  errors.extend(
-    f"[sign_in.commands]: level {level!r} needs {name}"
-    for name in needed
-    if name not in sign_in.commands
-  )
-  errors.extend(
-    f"[sign_in.commands]: {name} does not belong to level {level!r}"
-    for name in foreign
-    if name in sign_in.commands
-  )
-  if sign_in.accounts and "list_accounts" in sign_in.commands:
-    errors.append(
-      "[sign_in]: accounts and a list_accounts command both name the app's "
-      "accounts; keep one"
-    )
-  errors.extend(
-    f"[sign_in.commands.{name}]: run_unit {entry.run_unit!r} is not declared in [run]"
-    for name, entry in sign_in.commands.items()
-    if entry.run_unit not in manifest.run
-  )
   if sign_in.entry_path is not None:
-    if not sign_in.entry_path.startswith("/"):
-      errors.append("[sign_in]: entry_path must start with /")
+    if (
+      not sign_in.entry_path.startswith("/")
+      or sign_in.entry_path.startswith("//")
+      or "\r" in sign_in.entry_path
+      or "\n" in sign_in.entry_path
+    ):
+      errors.append("[sign_in]: entry_path must be a path starting with a single /")
     errors.extend(
       f"[sign_in]: entry_path references ${{{ref}}}; it can only use ${{return_path}}"
       for ref in sorted(EnvTemplate(sign_in.entry_path).get_identifiers())

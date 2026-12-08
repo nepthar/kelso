@@ -8,14 +8,14 @@ import logging
 import math
 import os
 import time
-from collections import defaultdict, deque
+from collections import deque
 
 log = logging.getLogger("kelso.gw")
 WINDOW = 60
 PER_ADDRESS = int(os.environ.get("GW_ATTEMPTS_PER_MINUTE") or 5)
 PER_APP = int(os.environ.get("GW_ATTEMPTS_PER_MINUTE_GLOBAL") or 20)
 
-failures: dict[object, deque] = defaultdict(deque)
+failures: dict[object, deque] = {}
 
 
 def _buckets(address, app):
@@ -23,9 +23,14 @@ def _buckets(address, app):
 
 
 def _recent(key, now):
-  times = failures[key]
+  times = failures.get(key)
+  if not times:
+    return ()
   while times and now - times[0] >= WINDOW:
     times.popleft()
+  if not times:
+    failures.pop(key, None)
+    return ()
   return times
 
 
@@ -45,7 +50,9 @@ def fail(address, app):
   for key in [k for k, t in failures.items() if not t or now - t[-1] >= WINDOW]:
     del failures[key]
   for key, limit in _buckets(address, app):
-    times = _recent(key, now)
+    times = failures.setdefault(key, deque())
+    while times and now - times[0] >= WINDOW:
+      times.popleft()
     times.append(now)
     if len(times) == limit:
       who = f"address={address}" if isinstance(key, tuple) else "address=any"

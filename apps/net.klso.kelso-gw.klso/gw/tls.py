@@ -11,7 +11,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-VALID_DAYS = 3650
+VALID_DAYS = 365
+RENEW_BEFORE_DAYS = 30
 
 
 def names():
@@ -44,6 +45,11 @@ def _covers(cert, wanted):
     san = loaded.extensions.get_extension_for_class(x509.SubjectAlternativeName)
   except Exception:
     return False
+  cutoff = datetime.datetime.now(datetime.UTC) + datetime.timedelta(
+    days=RENEW_BEFORE_DAYS
+  )
+  if loaded.not_valid_after_utc <= cutoff:
+    return False
   return {_entry(name) for name in wanted} <= set(san.value)
 
 
@@ -65,15 +71,20 @@ def _generate(cert, key, wanted):
   )
   signed = builder.sign(private, hashes.SHA256())
 
-  key.write_bytes(
-    private.private_bytes(
-      serialization.Encoding.PEM,
-      serialization.PrivateFormat.PKCS8,
-      serialization.NoEncryption(),
-    )
+  key_bytes = private.private_bytes(
+    serialization.Encoding.PEM,
+    serialization.PrivateFormat.PKCS8,
+    serialization.NoEncryption(),
   )
-  key.chmod(0o600)
-  cert.write_bytes(signed.public_bytes(serialization.Encoding.PEM))
+  tmp_key = key.with_suffix(".pem.tmp")
+  fd = os.open(tmp_key, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+  with os.fdopen(fd, "wb") as f:
+    f.write(key_bytes)
+  os.replace(tmp_key, key)
+
+  tmp_cert = cert.with_suffix(".pem.tmp")
+  tmp_cert.write_bytes(signed.public_bytes(serialization.Encoding.PEM))
+  os.replace(tmp_cert, cert)
 
 
 if __name__ == "__main__":
