@@ -339,7 +339,7 @@ def _app_warnings(observation: AppObservation, ctx: KelsoCtx) -> list[str]:
   ):
     notes.append(
       f"running, but its routes are not published: {why}. Run `kelso start "
-      f"{observation.app_id}` again once the route provider answers."
+      f"{observation.app_id}` again once the gateway provider answers."
     )
   if observation.running_count and observation.config_exists:
     for name in conflicts(ctx.app_store(observation.app_id)):

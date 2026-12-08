@@ -5,14 +5,14 @@ from typing import TYPE_CHECKING
 
 import requests
 
-from kelso.lib.apps import AppID
-from kelso.lib.config import RouteProviderEntry
+from kelso.lib.config import GatewayProviderEntry
 from kelso.lib.configflow import ConfigField
 
 from .base import (
-  RouteProvider,
-  RouteProviderError,
-  RouteProviderUnreachable,
+  GatewayProvider,
+  GatewayProviderError,
+  GatewayProviderUnreachable,
+  RouteSpec,
   refuse_foreign_route,
   route_ip,
 )
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("kelso.routes")
 
 
-class PangolinRouteProvider(RouteProvider):
+class PangolinGatewayProvider(GatewayProvider):
   KIND = "pangolin"
   REQUIRED_ARGS = ("endpoint", "org_id", "site", "api_key_secret")
 
@@ -51,9 +51,9 @@ class PangolinRouteProvider(RouteProvider):
   def from_config(
     cls,
     tag: str,
-    conf: RouteProviderEntry,
+    conf: GatewayProviderEntry,
     ctx: KelsoCtx,
-  ) -> PangolinRouteProvider:
+  ) -> PangolinGatewayProvider:
     args = cls._args(tag, conf)
     api_key = cls._secret(ctx.kelso_db, args.pop("api_key_secret"))
     return cls(
@@ -95,7 +95,7 @@ class PangolinRouteProvider(RouteProvider):
   def _https_endpoint(endpoint: str) -> str:
     endpoint = endpoint.rstrip("/")
     if not endpoint.lower().startswith("https://"):
-      raise RouteProviderError(
+      raise GatewayProviderError(
         f"Pangolin endpoint {endpoint!r} is not https. Kelso sends the API key "
         f"as a bearer token on every request and will not do that in the clear; "
         f"set args.endpoint to https://<host> and serve the API over TLS"
@@ -137,7 +137,7 @@ class PangolinRouteProvider(RouteProvider):
 
   def _request(self, method: str, path: str, action: str, **kwargs):
     if not self._api_key:
-      raise RouteProviderError("A Pangolin API key is required to authenticate")
+      raise GatewayProviderError("A Pangolin API key is required to authenticate")
 
     url = f"{self.endpoint}{self.API_PREFIX}{path}"
     headers = kwargs.pop("headers", {})
@@ -147,10 +147,10 @@ class PangolinRouteProvider(RouteProvider):
         method, url, headers=headers, timeout=self._timeout, **kwargs
       )
     except requests.RequestException as e:
-      raise RouteProviderUnreachable(f"Pangolin {method} {path} failed: {e}") from e
+      raise GatewayProviderUnreachable(f"Pangolin {method} {path} failed: {e}") from e
 
     if not resp.ok:
-      raise RouteProviderError(self._failure(method, path, resp, action))
+      raise GatewayProviderError(self._failure(method, path, resp, action))
 
     body = resp.json() if resp.content else {}
     return body.get("data") if isinstance(body, dict) else body
@@ -164,7 +164,7 @@ class PangolinRouteProvider(RouteProvider):
       )
       site_id = data.get("siteId")
       if site_id is None:
-        raise RouteProviderError(
+        raise GatewayProviderError(
           f"Pangolin org {self.org_id!r} has no site {self.site!r}; use the name "
           f"from the site's URL in the Pangolin dashboard"
         )
@@ -191,7 +191,7 @@ class PangolinRouteProvider(RouteProvider):
           self._resolved_policy_id = int(policy["resourcePolicyId"])
           break
       else:
-        raise RouteProviderError(
+        raise GatewayProviderError(
           f"Pangolin org {self.org_id!r} has no shared policy "
           f"{self.shared_policy!r}; use the name from the policy's URL in "
           f"the Pangolin dashboard"
@@ -222,7 +222,7 @@ class PangolinRouteProvider(RouteProvider):
   def _domain_id(self) -> str:
     domain = self._domain()
     if domain is None:
-      raise RouteProviderError(
+      raise GatewayProviderError(
         f"Pangolin org {self.org_id!r} has no domain {self.kelso_domain!r}; "
         f"add it in Pangolin before publishing routes there"
       )
@@ -283,12 +283,12 @@ class PangolinRouteProvider(RouteProvider):
   def _domain_name(self, subdomain: str | None, domain: str) -> str:
     return f"{subdomain}.{domain}" if subdomain else domain
 
-  # ── RouteProvider interface ───────────────────────────────────────────
+  # ── GatewayProvider interface ───────────────────────────────────────────
 
   def validate(self) -> list[str]:
     try:
       domain = self._domain()
-    except RouteProviderError as e:
+    except GatewayProviderError as e:
       return [str(e)]
 
     errors: list[str] = []
@@ -299,39 +299,32 @@ class PangolinRouteProvider(RouteProvider):
 
     try:
       self._request("GET", f"/site/{self._site_id()}", "getSite")
-    except RouteProviderError as e:
+    except GatewayProviderError as e:
       errors.append(f"Pangolin site {self.site!r} is not usable: {e}")
 
     if self.shared_policy:
       try:
         self._policy_id()
-      except RouteProviderError as e:
+      except GatewayProviderError as e:
         errors.append(str(e))
 
     return errors
 
-  def register_route(
-    self,
-    app: AppID,
-    port: int,
-    subdomain: str,
-    domain: str,
-    scheme: str = "http",
-  ):
+  def register_route(self, route: RouteSpec):
     # Resolve first so a missing policy refuses before we create a resource.
     self._policy_id()
-    domain_name = self._domain_name(subdomain, domain)
+    domain_name = self._domain_name(route.subdomain, route.domain)
     existing = self._find_resource(domain_name)
 
     if existing:
       owner = self._owner(existing)
-      if owner != app:
+      if owner != route.app:
         raise refuse_foreign_route(domain_name, owner)
       logger.info(
         "updating Pangolin resource for %s -> %s:%d",
         domain_name,
         self.route_address,
-        port,
+        route.port,
       )
       resource = existing
     else:
@@ -339,27 +332,27 @@ class PangolinRouteProvider(RouteProvider):
         "creating Pangolin resource for %s -> %s:%d",
         domain_name,
         self.route_address,
-        port,
+        route.port,
       )
       resource = self._request(
         "PUT",
         f"/org/{self.org_id}/public-resource",
         "createResource",
         json={
-          "name": f"{self.NAME_PREFIX}{app}",
-          "subdomain": subdomain,
+          "name": f"{self.NAME_PREFIX}{route.app}",
+          "subdomain": route.subdomain,
           "domainId": self._domain_id(),
           "mode": "http",
         },
       )
       if not resource or "resourceId" not in resource:
-        raise RouteProviderError(
+        raise GatewayProviderError(
           f"Pangolin did not return a resource id when creating {domain_name}"
         )
       # Nothing to clear on a resource that did not exist a moment ago.
       resource = {**resource, "targets": []}
 
-    self._set_target(resource, port, scheme)
+    self._set_target(resource, route.port, route.scheme)
     self._apply_shared_policy(resource)
 
   def unregister_route(self, subdomain: str, domain: str):

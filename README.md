@@ -78,7 +78,7 @@ The full list of what a manifest can say is in the [manifest](docs/manifest.md) 
 | [jellyfin](apps/net.klso.jellyfin.klso.md) | Stream your own movies, shows and music to any device |
 | [mealie](apps/net.klso.mealie.klso.md) | Manage, save, share recipes and make shopping lists |
 | [nginx-proxy-manager](apps/net.klso.nginx-proxy-manager.klso.md) | Reverse proxy, w/ ssl certs managed by letsencrypt |
-| [cloudflared](apps/net.klso.cloudflared.klso.md) | Cloudflare Tunnel connector for the cloudflare_tunnel route provider |
+| [cloudflared](apps/net.klso.cloudflared.klso.md) | Cloudflare Tunnel connector for the cloudflare_tunnel gateway provider |
 | [unifi-network-application](apps/net.klso.unifi-network-application.klso) | Unifi Network Application from linuxserver.io |
 | [adguard-pause](apps/net.klso.adguard-pause.klso) | A service that pauses adguard DNS blocking for a while via giant button |
 

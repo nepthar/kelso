@@ -95,5 +95,5 @@ _Avoid_: settings, options, env
 A config value kelso keeps encrypted and never accepts on a command line; it
 is typed at a prompt or read from stdin, and shown only by revealing it. A
 *host secret* is one `config.toml`
-refers to, such as a route provider's password.
+refers to, such as a gateway provider's password.
 _Avoid_: password, credential

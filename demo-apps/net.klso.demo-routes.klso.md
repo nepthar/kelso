@@ -24,7 +24,7 @@ healthcheck = "wget -q -O /dev/null http://127.0.0.1:8081/ || exit 1"
 env    = { KLSO_DOMAIN = "${klso.domain}" }
 
 [run.main.routes]
-# "main" is the bare subdomain; non-admin routes auto-assign to default_route_provider
+# "main" is the bare subdomain; non-admin routes auto-assign to default_gateway_provider
 main     = { port = "8081" }
 # "sub1" will be "sub1-<subdomain>.<provider_domain>" when assigned
 sub1     = { port = "8082" }
@@ -34,7 +34,7 @@ host_only = { port = "8083", admin = true }
 
 One nginx server per route. The nginx image runs envsubst over `*.template`
 files before nginx starts, filling in `${KLSO_DOMAIN}`, which the manifest maps
-from `${klso.domain}`. Until a route provider is assigned, that domain is the
+from `${klso.domain}`. Until a gateway provider is assigned, that domain is the
 `kelso.localhost` placeholder.
 
 ```nginx klso_path="app/site.conf.template"

@@ -1,14 +1,15 @@
 from kelso.lib.apps import AppID
-from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG
+from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG
 from kelso.lib.docker import running_apps
-from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle._common import logger
-from kelso.lib.routes import (
-  RouteProviderError,
-  get_route_provider,
+from kelso.lib.gateways import (
+  GatewayProviderError,
+  RouteSpec,
+  get_gateway_provider,
   refuse_foreign_route,
   route_ip,
 )
+from kelso.lib.kelso import KelsoCtx
+from kelso.lib.lifecycle._common import logger
 from kelso.lib.run_layout import AppRunData, AssignedRoute, loaded_routes
 
 
@@ -24,7 +25,7 @@ def assigned_routes(
 
 
 def _published_tags(route: AssignedRoute) -> list[str]:
-  return [tag for tag in route.providers if tag and tag != NONE_ROUTE_PROVIDER_TAG]
+  return [tag for tag in route.providers if tag and tag != NONE_GATEWAY_PROVIDER_TAG]
 
 
 def preflight_app_routes(run_data: AppRunData, ctx: KelsoCtx) -> None:
@@ -33,7 +34,7 @@ def preflight_app_routes(run_data: AppRunData, ctx: KelsoCtx) -> None:
     return
 
   for _, route, tag in routes:
-    provider = get_route_provider(ctx, tag)
+    provider = get_gateway_provider(ctx, tag)
     owners = provider.route_owners()
     subdomain = route.subdomain
     if subdomain not in owners:
@@ -74,14 +75,20 @@ def register_app_routes(run_data: AppRunData, ctx: KelsoCtx) -> None:
   for route_name, route, tag in routes:
     host_port = run_data.routes[route_name].host_port
     if host_port < 0:
-      raise RouteProviderError(
+      raise GatewayProviderError(
         f"route {route_name!r} has no allocated host port; run `kelso load` first"
       )
 
-    provider = get_route_provider(ctx, tag)
+    provider = get_gateway_provider(ctx, tag)
     domain = ctx.config.provider_domain(tag)
     provider.register_route(
-      run_data.app, host_port, route.subdomain, domain, scheme=route.scheme
+      RouteSpec(
+        app=run_data.app,
+        port=host_port,
+        subdomain=route.subdomain,
+        domain=domain,
+        scheme=route.scheme,
+      )
     )
     logger.info(
       "registered route %s via %s: %s.%s -> %s://%s:%d",
@@ -113,7 +120,7 @@ def unregister_app_routes(app: AppID, ctx: KelsoCtx) -> None:
     (route, tag) for route in routes.values() for tag in _published_tags(route)
   ]
   for route, tag in published:
-    provider = get_route_provider(ctx, tag)
+    provider = get_gateway_provider(ctx, tag)
     domain = ctx.config.provider_domain(tag)
     if tag not in owners:
       owners[tag] = provider.route_owners()
@@ -147,7 +154,7 @@ def unregister_app_routes(app: AppID, ctx: KelsoCtx) -> None:
         route.subdomain,
         domain,
       )
-    except RouteProviderError as e:
+    except GatewayProviderError as e:
       logger.error(
         "failed to unregister route %s for %s: %s",
         route.name,
@@ -157,7 +164,7 @@ def unregister_app_routes(app: AppID, ctx: KelsoCtx) -> None:
 
 
 def remove_published_route(tag: str, subdomain: str, ctx: KelsoCtx) -> None:
-  provider = get_route_provider(ctx, tag)
+  provider = get_gateway_provider(ctx, tag)
   domain = ctx.config.provider_domain(tag)
   owners = provider.route_owners()
   if subdomain not in owners:

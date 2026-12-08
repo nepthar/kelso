@@ -10,7 +10,7 @@ from kelso.cli.configform import collect
 from kelso.cli.kv import parse_kv, read_secret
 from kelso.cli.remote import run_remote
 from kelso.lib.apps import AppID
-from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG
+from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG
 from kelso.lib.configflow import EMPTY_CONFIG_RESPONSE, ConfigRequest, ConfigResponse
 from kelso.lib.configflow.app import (
   BACKUP_PREFIX,
@@ -278,7 +278,7 @@ def _list(app: AppID, spec: AppSpec, ctx: KelsoCtx) -> None:
       if tags is None:
         display = "(unassigned)"
       else:
-        display = ", ".join(tags) or NONE_ROUTE_PROVIDER_TAG
+        display = ", ".join(tags) or NONE_GATEWAY_PROVIDER_TAG
       admin = "yes" if route.admin else ""
       route_rows.append([name, display, admin, route.desc or ""])
     print("")

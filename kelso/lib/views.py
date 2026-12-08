@@ -14,11 +14,12 @@ from kelso.lib.access import access_view
 from kelso.lib.app_inventory import CatalogEntry
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import KLSO_MD_SUFFIX, bundle_text, load_bundle, manifest_text
-from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG
+from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG
 from kelso.lib.configflow import ConfigRequest
 from kelso.lib.cronexpr import describe as describe_schedule
 from kelso.lib.describe import AppDescription, describe
 from kelso.lib.docker import KelsoRunUnitStatus
+from kelso.lib.gateways import get_gateway_provider
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.cleanup import TEMP_AND_LOGS, UNUSED, cleanup_plans
 from kelso.lib.lifecycle.cron import cron_runs
@@ -27,7 +28,6 @@ from kelso.lib.lifecycle.volumes import volumes_on_disk
 from kelso.lib.metric import KELSO_DIRS, filesystem_of, kelso_disks
 from kelso.lib.observations import AppObservation, observe
 from kelso.lib.repo import LOCAL_REPO, bound_apps
-from kelso.lib.routes import get_route_provider
 from kelso.lib.run_layout import (
   AppRunData,
   load_run_data,
@@ -240,16 +240,16 @@ def config_request_view(request: ConfigRequest) -> dict[str, Any]:
   return {**asdict(request), "missing": request.missing()}
 
 
-def route_providers_view(ctx: KelsoCtx) -> list[dict[str, Any]]:
+def gateway_providers_view(ctx: KelsoCtx) -> list[dict[str, Any]]:
   return [
     {"tag": tag, "kind": entry.kind, "domain": entry.domain}
-    for tag, entry in sorted(ctx.config.route_providers.items())
-    if tag != NONE_ROUTE_PROVIDER_TAG
+    for tag, entry in sorted(ctx.config.gateway_providers.items())
+    if tag != NONE_GATEWAY_PROVIDER_TAG
   ]
 
 
 def published_routes_view(ctx: KelsoCtx, tag: str) -> list[dict[str, Any]]:
-  provider = get_route_provider(ctx, tag)
+  provider = get_gateway_provider(ctx, tag)
   domain = ctx.config.provider_domain(tag)
   owners = provider.route_owners()
   return [

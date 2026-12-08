@@ -10,8 +10,8 @@ from kelso.lib.config_edit import (
   edit_config,
   remove_host_volume,
   remove_repo,
+  set_gateway_provider,
   set_host_volume,
-  set_route_provider,
 )
 from kelso.lib.kelso import KelsoCtx
 
@@ -43,9 +43,9 @@ def test_an_edit_keeps_the_comments_around_it(kelso_env, host_dir):
 
 
 def test_every_table_kelso_writes_is_set_off_by_a_blank_line(kelso_env, host_dir):
-  # route_provider sits ahead of host_volume, so a new provider lands between.
-  set_route_provider(ctx_of(kelso_env), "lan", kind="noop", domain="a.test", args={})
-  set_route_provider(
+  # gateway_provider sits ahead of host_volume, so a new provider lands between.
+  set_gateway_provider(ctx_of(kelso_env), "lan", kind="noop", domain="a.test", args={})
+  set_gateway_provider(
     ctx_of(kelso_env), "cf", kind="noop", domain="b.test", args={"zone": "z"}
   )
   add_repo(ctx_of(kelso_env), "dev", path=str(host_dir))

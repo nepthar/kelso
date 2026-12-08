@@ -43,22 +43,22 @@ def test_orphaned_volume_delete_names_app_and_volume(client, fake):
   assert fake.posts == [("DELETE", "/volumes/mealie/old db", None)]
 
 
-def test_route_provider_new_keeps_kind_on_error(client, fake):
+def test_gateway_provider_new_keeps_kind_on_error(client, fake):
   fake.fail = "bad domain"
   response = client.post("/routes/fresh", data={"kind": "pangolin", "set.domain": "x"})
   assert response.headers["location"] == "/routes/fresh?kind=pangolin&err=bad+domain"
 
 
-def test_route_provider_saved(client, fake):
+def test_gateway_provider_saved(client, fake):
   response = client.post("/routes/web", data={"set.domain": "example.test"})
   assert response.headers["location"] == "/routes?ok=Saved+web"
-  assert fake.posts[0][1] == "/route-providers/web/config-response"
+  assert fake.posts[0][1] == "/gateway-providers/web/config-response"
 
 
 def test_published_route_removed(client, fake):
   response = client.post("/routes", data={"provider": "odd name", "subdomain": "a"})
   assert response.headers["location"] == "/routes?ok=Removed+route+a+at+odd+name"
-  assert fake.posts == [("DELETE", "/route-providers/odd name/routes/a", None)]
+  assert fake.posts == [("DELETE", "/gateway-providers/odd name/routes/a", None)]
 
 
 def test_job_submit_and_poll(client, fake):

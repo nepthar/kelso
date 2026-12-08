@@ -161,18 +161,18 @@ def remove_repo(ctx: KelsoCtx, name: str) -> None:
     del repos[name]
 
 
-def _route_providers(document: TOMLDocument):
-  if "route_provider" not in document:
-    document["route_provider"] = tomlkit.table(is_super_table=True)
-  return document["route_provider"]
+def _gateway_providers(document: TOMLDocument):
+  if "gateway_provider" not in document:
+    document["gateway_provider"] = tomlkit.table(is_super_table=True)
+  return document["gateway_provider"]
 
 
-def set_route_provider(
+def set_gateway_provider(
   ctx: KelsoCtx, tag: str, *, kind: str, domain: str, args: dict[str, str]
 ) -> None:
   validate_identifier(tag)
   with edit_config(ctx) as document:
-    providers = _route_providers(document)
+    providers = _gateway_providers(document)
     if args:
       table = tomlkit.table()
       table["kind"] = kind
@@ -184,11 +184,11 @@ def set_route_provider(
     providers[tag] = table
 
 
-def remove_route_provider(ctx: KelsoCtx, tag: str) -> None:
+def remove_gateway_provider(ctx: KelsoCtx, tag: str) -> None:
   with edit_config(ctx) as document:
-    providers = document.get("route_provider") or {}
+    providers = document.get("gateway_provider") or {}
     if tag not in providers:
-      raise ValueError(f"Route provider {tag!r} is not in {ctx.config.config_path}")
+      raise ValueError(f"Gateway provider {tag!r} is not in {ctx.config.config_path}")
     del providers[tag]
 
 

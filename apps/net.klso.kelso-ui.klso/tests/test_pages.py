@@ -400,7 +400,7 @@ def test_routes_tab_with_no_providers_says_so(client, fake, monkeypatch):
   monkeypatch.setitem(fakekelsod.APP_CONFIG, "fields", fields)
   text = client.get("/apps/kelso-ui").text
   routes = text.split('id="cfg-routes"')[1].split('role="tabpanel"')[0]
-  assert "No route providers are set up" in routes
+  assert "No gateway providers are set up" in routes
   assert "set.route." not in routes
 
 
@@ -1157,7 +1157,7 @@ def test_list_pages_put_their_verbs_in_a_ribbon(client, fake):
   for path, labels in (
     ("/apps", ["Start all", "Stop all", "Load app…"]),
     ("/catalog", ["Add repo"]),
-    ("/routes", ["New route provider"]),
+    ("/routes", ["New gateway provider"]),
     ("/host/cleanup", ["Clean unused", "Clean temp &amp; logs"]),
     ("/volumes", ["New host volume"]),
   ):

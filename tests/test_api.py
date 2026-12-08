@@ -11,9 +11,9 @@ from kelso.daemon.api import API_VERSION, create_app
 from kelso.jobs import JobRunner
 from kelso.lib.apps import AppID
 from kelso.lib.config import load_config
+from kelso.lib.gateways import NoopGatewayProvider, RouteSpec
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.metric import record_volume_sizes
-from kelso.lib.routes import NoopRouteProvider
 
 APP = "net.klso.basic-features"
 # Who these tests' jobs say started them; POST /jobs requires one.
@@ -930,17 +930,17 @@ def test_resubmitting_unchanged_values_writes_nothing(kelso_env, client):
   assert again.json()["fields"] == before
 
 
-def test_configuring_a_route_provider_through_the_api(kelso_env, client):
-  refused = client.get("/route-providers/cf/config-request")
+def test_configuring_a_gateway_provider_through_the_api(kelso_env, client):
+  refused = client.get("/gateway-providers/cf/config-request")
   assert refused.status_code == 400
   assert "needs a kind" in refused.json()["error"]
 
-  request = client.get("/route-providers/cf/config-request?kind=cloudflare_tunnel")
+  request = client.get("/gateway-providers/cf/config-request?kind=cloudflare_tunnel")
   assert request.status_code == 200, request.text
   assert "api_token" in {f["name"] for f in request.json()["fields"]}
 
   written = client.post(
-    "/route-providers/cf/config-response?kind=cloudflare_tunnel",
+    "/gateway-providers/cf/config-response?kind=cloudflare_tunnel",
     json={
       "values": {
         "domain": "example.com",
@@ -953,32 +953,32 @@ def test_configuring_a_route_provider_through_the_api(kelso_env, client):
   )
   assert written.status_code == 200, written.text
   assert {"tag": "cf", "kind": "cloudflare_tunnel", "domain": "example.com"} in (
-    written.json()["route_providers"]
+    written.json()["gateway_providers"]
   )
   assert "cf-token" not in json.dumps(
-    client.get("/route-providers/cf/config-request").json()
+    client.get("/gateway-providers/cf/config-request").json()
   )
 
 
-def test_route_providers_lists_what_can_be_added_but_not_noop(kelso_env, client):
-  body = client.get("/route-providers").json()
+def test_gateway_providers_lists_what_can_be_added_but_not_noop(kelso_env, client):
+  body = client.get("/gateway-providers").json()
   assert "cloudflare_tunnel" in body["kinds"]
   assert "noop" not in body["kinds"]
-  assert all(p["tag"] != "none" for p in body["route_providers"])
+  assert all(p["tag"] != "none" for p in body["gateway_providers"])
 
 
 @pytest.fixture
-def noop_routes(monkeypatch) -> NoopRouteProvider:
-  provider = NoopRouteProvider(domain="kelso.localhost")
-  monkeypatch.setattr(NoopRouteProvider, "from_config", lambda *a: provider)
+def noop_routes(monkeypatch) -> NoopGatewayProvider:
+  provider = NoopGatewayProvider(domain="kelso.localhost")
+  monkeypatch.setattr(NoopGatewayProvider, "from_config", lambda *a: provider)
   return provider
 
 
 def test_published_routes_name_their_app(kelso_env, client, noop_routes):
-  noop_routes.register_route(AppID("demo"), 41001, "demo", "kelso.localhost")
+  noop_routes.register_route(RouteSpec(AppID("demo"), 41001, "demo", "kelso.localhost"))
   noop_routes.routes["stray"] = ":80"
 
-  body = client.get("/route-providers/web/routes").json()
+  body = client.get("/gateway-providers/web/routes").json()
 
   assert body["routes"] == [
     {
@@ -994,20 +994,20 @@ def test_published_routes_name_their_app(kelso_env, client, noop_routes):
       "app": None,
     },
   ]
-  assert client.get("/route-providers/nope/routes").status_code == 404
+  assert client.get("/gateway-providers/nope/routes").status_code == 404
 
 
 def test_removing_a_published_route(kelso_env, client, noop_routes):
-  noop_routes.register_route(AppID("demo"), 41001, "demo", "kelso.localhost")
+  noop_routes.register_route(RouteSpec(AppID("demo"), 41001, "demo", "kelso.localhost"))
   noop_routes.routes["stray"] = ":80"
 
-  assert client.delete("/route-providers/web/routes/demo").status_code == 200
+  assert client.delete("/gateway-providers/web/routes/demo").status_code == 200
   assert "demo" not in noop_routes.routes
 
-  missing = client.delete("/route-providers/web/routes/demo")
+  missing = client.delete("/gateway-providers/web/routes/demo")
   assert missing.status_code == 400
   assert "No route demo.kelso.localhost" in missing.json()["error"]
-  foreign = client.delete("/route-providers/web/routes/stray")
+  foreign = client.delete("/gateway-providers/web/routes/stray")
   assert foreign.status_code == 400
   assert "not published by kelso" in foreign.json()["error"]
   assert "stray" in noop_routes.routes

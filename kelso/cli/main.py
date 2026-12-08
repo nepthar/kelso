@@ -114,7 +114,7 @@ Advanced
   load APP|PATH     Load or re-load an app, restarting it if running
   unload APP        Stop an app and remove its loaded copy; data and config stay
   net APP           What an app behind kproxy reaches; allow or deny domains
-  route             Route providers and manual routes:
+  route             Gateway providers and manual routes:
                     list | add | remove | check | add-provider
   secret            Host secrets and the recovery phrase:
                     set | unset | reveal | rekey | recovery-phrase

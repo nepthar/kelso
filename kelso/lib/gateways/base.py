@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from kelso.lib.apps import AppID
-from kelso.lib.config import RouteProviderEntry
+from kelso.lib.config import GatewayProviderEntry
 from kelso.lib.configflow import ConfigField
 from kelso.lib.route_address import RouteAddressError
 from kelso.lib.store import KelsoStore
@@ -15,34 +16,47 @@ if TYPE_CHECKING:
 logger = logging.getLogger("kelso.routes")
 
 
-class RouteProviderError(RuntimeError):
+@dataclass(frozen=True)
+class RouteSpec:
+  """Everything a gateway provider needs to publish one route."""
+
+  app: AppID
+  port: int
+  subdomain: str
+  domain: str
+  scheme: str = "http"
+
+
+class GatewayProviderError(RuntimeError):
   pass
 
 
-class RouteProviderUnreachable(RouteProviderError):
+class GatewayProviderUnreachable(GatewayProviderError):
   pass
 
 
-def refuse_foreign_route(domain_name: str, owner: str | None) -> RouteProviderError:
+def refuse_foreign_route(domain_name: str, owner: str | None) -> GatewayProviderError:
   owner_desc = f"app {owner!r}" if owner else "a non-Kelso proxy host"
-  return RouteProviderError(
+  return GatewayProviderError(
     f"Refusing to replace {domain_name}; it is already owned by {owner_desc}"
   )
 
 
 def route_ip(ctx: KelsoCtx) -> str:
-  """The address route providers send traffic to: route_address's first."""
+  """The address gateway providers send traffic to: route_address's first."""
   try:
     address = ctx.config.route_address.first()
   except RouteAddressError as e:
-    raise RouteProviderError(str(e)) from e
+    raise GatewayProviderError(str(e)) from e
   if not address:
-    raise RouteProviderError("route_address is unset, so routes have nowhere to point")
+    raise GatewayProviderError(
+      "route_address is unset, so routes have nowhere to point"
+    )
   return address
 
 
-class RouteProvider:
-  # The config `kind` that selects this provider. `get_route_provider` builds
+class GatewayProvider:
+  # The config `kind` that selects this provider. `get_gateway_provider` builds
   # its dispatch table from these, so a new provider only has to set one.
   KIND: str = ""
   # `args` keys that must be present and non-empty in the provider's block.
@@ -56,17 +70,17 @@ class RouteProvider:
   def from_config(
     cls,
     tag: str,
-    conf: RouteProviderEntry,
+    conf: GatewayProviderEntry,
     ctx: KelsoCtx,
-  ) -> RouteProvider:
+  ) -> GatewayProvider:
     raise NotImplementedError
 
   @classmethod
-  def _args(cls, tag: str, conf: RouteProviderEntry) -> dict[str, str]:
+  def _args(cls, tag: str, conf: GatewayProviderEntry) -> dict[str, str]:
     missing = [name for name in cls.REQUIRED_ARGS if not conf.args.get(name)]
     if missing:
-      raise RouteProviderError(
-        f"route_provider.{tag}.args: missing {missing}; needs {cls.REQUIRED_ARGS}"
+      raise GatewayProviderError(
+        f"gateway_provider.{tag}.args: missing {missing}; needs {cls.REQUIRED_ARGS}"
       )
     return dict(conf.args)
 
@@ -74,20 +88,13 @@ class RouteProvider:
   def _secret(kelso_db: KelsoStore, ref: str) -> str:
     value = kelso_db.get_secret(ref)
     if not value:
-      raise RouteProviderError(
+      raise GatewayProviderError(
         f"Missing host secret {ref!r}. Set it with `kelso secret set {ref}`, "
         f"which asks for the value"
       )
     return value
 
-  def register_route(
-    self,
-    app: AppID,
-    port: int,
-    subdomain: str,
-    domain: str,
-    scheme: str = "http",
-  ):
+  def register_route(self, route: RouteSpec):
     raise NotImplementedError
 
   def unregister_route(self, subdomain: str, domain: str):
@@ -103,16 +110,16 @@ class RouteProvider:
     raise NotImplementedError
 
 
-class NoopRouteProvider(RouteProvider):
+class NoopGatewayProvider(GatewayProvider):
   KIND = "noop"
 
   @classmethod
   def from_config(
     cls,
     tag: str,
-    conf: RouteProviderEntry,
+    conf: GatewayProviderEntry,
     ctx: KelsoCtx,
-  ) -> NoopRouteProvider:
+  ) -> NoopGatewayProvider:
     return cls(domain=conf.domain)
 
   def __init__(self, domain: str = ""):
@@ -120,25 +127,18 @@ class NoopRouteProvider(RouteProvider):
     self.routes: dict[str, str] = {}
     self.owners: dict[str, str] = {}
 
-  def register_route(
-    self,
-    app: AppID,
-    port: int,
-    subdomain: str,
-    domain: str,
-    scheme: str = "http",
-  ):
-    route = f"{subdomain}.{domain}"
-    owner = self.owners.get(subdomain)
-    if owner is not None and owner != app:
-      raise refuse_foreign_route(route, owner)
-    self.routes[subdomain] = f":{port}"
-    self.owners[subdomain] = app
-    logger.warning(f"Noop route provider - {app} registered {route}")
+  def register_route(self, route: RouteSpec):
+    name = f"{route.subdomain}.{route.domain}"
+    owner = self.owners.get(route.subdomain)
+    if owner is not None and owner != route.app:
+      raise refuse_foreign_route(name, owner)
+    self.routes[route.subdomain] = f":{route.port}"
+    self.owners[route.subdomain] = route.app
+    logger.warning(f"Noop gateway provider - {route.app} registered {name}")
 
   def unregister_route(self, subdomain: str, domain: str):
     route = f"{subdomain}.{domain}"
-    logger.debug(f"Noop route provider - Unregister {route}")
+    logger.debug(f"Noop gateway provider - Unregister {route}")
     self.routes.pop(subdomain, None)
     self.owners.pop(subdomain, None)
 
