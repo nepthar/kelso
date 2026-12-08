@@ -27,7 +27,7 @@ from kelso.lib.util import PUBLIC_ROUTE_SCHEME, validate_identifier
 
 VOLUME_KINDS = ("data", "temp", "bulk", "logs")
 
-VAR_DIRS = ("run", "conn", "logs", "temp", "lock")
+VAR_DIRS = ("run", "conn", "conn/gateway", "logs", "temp", "lock")
 
 # Under `$kelso/conf/`: the master key, kelsodb, and one logtab per app in apps/.
 CONF_DIR = "conf"
