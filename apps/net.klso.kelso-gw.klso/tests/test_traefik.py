@@ -21,7 +21,7 @@ def test_open_app_has_no_middleware(gateway):
     {"url": "http://10.0.0.5:41004"}
   ]
   assert "middlewares" not in http
-  assert http["routers"]["gw-auth"]["rule"] == "Host(`auth.local`)"
+  assert http["routers"]["gw-auth-0"]["rule"] == "Host(`auth.local`)"
 
 
 def test_gateway_app_gets_forward_auth(gateway):

@@ -19,12 +19,35 @@ import yaml
 log = logging.getLogger("kelso.gw")
 APPS_DIR = Path(os.environ.get("GW_APPS", "/gateway/apps"))
 TRAEFIK = Path(os.environ.get("GW_TRAEFIK", "/traefik"))
-AUTH_HOST = f"{os.environ.get('GW_AUTH_SUBDOMAIN') or 'auth'}.local"
+DOMAIN = os.environ.get("GW_DOMAIN", "").strip().lower()
+AUTH_LABEL = os.environ.get("GW_AUTH_SUBDOMAIN") or "auth"
+LOCAL = "local"
 SOCKET = os.environ.get("KELSO_GATEWAY_SOCKET", "")
 API = os.environ.get("KELSO_GATEWAY_API", "").strip()
 MAIN = "http://main:8000"
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 REFERENCE = re.compile(r"\$\{(\w+)\}")
+
+
+def domains():
+  return [LOCAL, DOMAIN] if DOMAIN else [LOCAL]
+
+
+def host_domain(host):
+  """Which of the gateway's domains a host is under, or None."""
+  return next((d for d in domains() if host.endswith(f".{d}")), None)
+
+
+def scheme(domain):
+  return "http" if domain == LOCAL else "https"
+
+
+def origin(host):
+  return f"{scheme(host_domain(host))}://{host}"
+
+
+def auth_host(domain):
+  return f"{AUTH_LABEL}.{domain}"
 
 
 @dataclass
@@ -90,7 +113,7 @@ def _read(path):
   skipped = []
   for route in data.get("routes", []):
     host = f"{route['subdomain']}.{route['domain']}"
-    if route["domain"] != "local":
+    if route["domain"] not in domains():
       skipped.append(host)
       continue
     address = route["address"]
@@ -99,8 +122,9 @@ def _read(path):
     upstream = f"{route.get('scheme', 'http')}://{address}:{route['port']}"
     app.routes.append((host, upstream))
   if skipped:
-    message = "%s: %s not served: TLS for a real domain is not built yet"
-    log.error(message, path.name, ", ".join(skipped))
+    message = "%s: %s not served: this gateway serves %s. Set its domain with %s"
+    fix = "`kelso config kelso-gw domain=<domain>`"
+    log.error(message, path.name, ", ".join(skipped), " and ".join(domains()), fix)
   sign_in = data.get("sign_in", {})
   if sign_in.get("level") == "header":
     app.level = "header"
@@ -178,14 +202,23 @@ def sign_in_headers(app, account):
 
 def traefik_config(access):
   routers = {
-    "gw-auth": {
-      "entryPoints": ["web"],
-      "rule": f"Host(`{AUTH_HOST}`)",
+    f"gw-auth-{i}": {
+      "entryPoints": [_entry(auth_host(domain))],
+      "rule": f"Host(`{auth_host(domain)}`)",
       "service": "gw-main",
     }
+    for i, domain in enumerate(domains())
   }
   services = {"gw-main": {"loadBalancer": {"servers": [{"url": MAIN}]}}}
   middlewares = {}
+  if DOMAIN:
+    middlewares["gw-https"] = {"redirectScheme": {"scheme": "https"}}
+    routers["gw-https"] = {
+      "entryPoints": ["web"],
+      "rule": f"HostRegexp(`^(.+\\.)?{re.escape(DOMAIN)}$`)",
+      "middlewares": ["gw-https"],
+      "service": "noop@internal",
+    }
   for app in sorted(loaded.values(), key=lambda a: a.id):
     key = app.id.replace(".", "-")
     gateway = access.get(app.id) == "gateway"
@@ -195,6 +228,8 @@ def traefik_config(access):
         "forwardAuth": {
           "address": f"{MAIN}/forward-auth",
           "authResponseHeaders": names,
+          "trustForwardHeader": False,
+          "maxResponseBodySize": 65536,
         }
       }
     for i, (host, upstream) in enumerate(app.routes):
@@ -203,14 +238,14 @@ def traefik_config(access):
       if upstream.startswith("https:"):
         services[name]["loadBalancer"]["serversTransport"] = "gw-any-cert"
       routers[name] = {
-        "entryPoints": ["web"],
+        "entryPoints": [_entry(host)],
         "rule": f"Host(`{host}`)",
         "service": name,
       }
       if gateway:
         routers[name]["middlewares"] = [f"{key}-auth"]
         routers[f"{name}-kelso"] = {
-          "entryPoints": ["web"],
+          "entryPoints": [_entry(host)],
           "rule": f"Host(`{host}`) && PathPrefix(`/.kelso/`)",
           "priority": 1000,
           "service": "gw-main",
@@ -221,6 +256,10 @@ def traefik_config(access):
   if middlewares:
     http["middlewares"] = middlewares
   return {"http": http}
+
+
+def _entry(host):
+  return "web" if host_domain(host) == LOCAL else "websecure"
 
 
 def write_traefik(access):

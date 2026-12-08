@@ -2,7 +2,7 @@
 {% block title %}Sign in to {{ app.name }}{% endblock %}
 {% block main %}
 <h1>Sign in to {{ app.name }}</h1>
-<p class="muted">{{ app.hosts | join(", ") }}</p>
+<p class="muted">{{ host }}</p>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 <form method="post" action="/sign-in">
   <input type="hidden" name="app" value="{{ app.id }}">
@@ -10,5 +10,5 @@
   <label>Passcode <input type="password" name="passcode" autofocus autocomplete="current-password"></label>
   <button>Sign in</button>
 </form>
-<p class="warning">This connection isn't encrypted. Someone on this network could see what you type.</p>
+{% if plain %}<p class="warning">This connection isn't encrypted. Someone on this network could see what you type.</p>{% endif %}
 {% endblock %}

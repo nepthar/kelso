@@ -17,6 +17,12 @@ auth_subdomain = { default = "auth", desc = "The sign-in host's name: auth.local
 gateway_api_address = { default = "", desc = "host:port of kelsod's gateway API, instead of its socket" }
 sign_in_attempts_per_minute        = { default = "5", desc = "Wrong passcodes one address may try on one app each minute" }
 sign_in_attempts_per_minute_global = { default = "20", desc = "Wrong passcodes all addresses together may try on one app each minute" }
+# A certificate for the domain, by DNS-01: no port needs to be open, and it
+# works for a domain used only on your network.
+acme_email    = { default = "", desc = "Let's Encrypt writes here before a certificate expires" }
+dns_provider  = { default = "", desc = "Who hosts the domain's DNS. Known: cloudflare" }
+dns_api_token = { secret = true, default = "", desc = "A token from the DNS provider that may edit the domain's records" }
+acme_ca       = { default = "", desc = "Another ACME directory URL, such as Let's Encrypt's staging one, for testing" }
 session_days = { default = "14", desc = "A visitor is signed out after this many days without a visit" }
 
 [volumes]
@@ -25,6 +31,7 @@ venv    = { kind = "temp", desc = "virtual env, dependencies" }
 data    = { kind = "data", desc = "gateway.db: passcodes and sessions; the admin page's certificate" }
 temp    = { kind = "temp", desc = "apps/, which kelso writes: each app's routes on this gateway" }
 traefik = { kind = "temp", desc = "Traefik's config, written by the gateway service" }
+acme    = { kind = "data", desc = "The domain's certificate and its Let's Encrypt account" }
 
 [connections]
 gateway = { kind = "kelso.gateway", desc = "The secrets other apps' [sign_in] sections reference, such as a proxy secret" }
@@ -45,6 +52,8 @@ KELSO_GATEWAY_API      = "${gateway_api_address}"
 GW_DOMAIN              = "${domain}"
 GW_AUTH_SUBDOMAIN      = "${auth_subdomain}"
 GW_ADMIN_URL           = "${routes.main}"
+GW_ACME_EMAIL          = "${acme_email}"
+GW_DNS_PROVIDER        = "${dns_provider}"
 GW_ATTEMPTS_PER_MINUTE = "${sign_in_attempts_per_minute}"
 GW_ATTEMPTS_PER_MINUTE_GLOBAL = "${sign_in_attempts_per_minute_global}"
 GW_SESSION_DAYS        = "${session_days}"
@@ -57,18 +66,15 @@ UV_NO_MANAGED_PYTHON   = "1"
 
 [run.proxy]
 image = "traefik:v3.8@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17"
-cmd = [
-  "--entrypoints.web.address=:80",
-  "--entrypoints.websecure.address=:443",
-  "--providers.file.directory=/traefik",
-  "--providers.file.watch=true",
-  "--log.level=INFO",
-  # X_Forwarded_User must not reach an app as X-Forwarded-User.
-  "--global.aliasheadersstrategy=delete",
-  "--global.checknewversion=false",
-  "--global.sendanonymoususage=false",
-]
-volumes = { traefik = "/traefik" }
+cmd = ["/app/proxy.sh"]
+volumes = { gw = "/app", traefik = "/traefik", acme = "/acme" }
+
+[run.proxy.env]
+GW_DOMAIN        = "${domain}"
+GW_ACME_EMAIL    = "${acme_email}"
+GW_DNS_PROVIDER  = "${dns_provider}"
+GW_DNS_API_TOKEN = "${dns_api_token}"
+GW_ACME_CA       = "${acme_ca}"
 
 [run.proxy.ports]
 http  = { port = "80:80", desc = "Every route on this gateway, over HTTP" }

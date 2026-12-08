@@ -25,12 +25,16 @@ import apps
 log = logging.getLogger("kelso.gw")
 HERE = Path(__file__).parent
 TLS = Path(os.environ.get("GW_DATA", "/data")) / "tls"
-AUTH_HOST = apps.AUTH_HOST
-AUTH_ORIGIN = f"http://{AUTH_HOST}"
 VISITOR_COOKIE = "kelso_gw"
 HOST_COOKIE = "kelso_gw_host"
 ADMIN_COOKIE = "__Host-kelso_gw_admin"
-OUR_COOKIES = {VISITOR_COOKIE, HOST_COOKIE}
+SECURE = "__Host-"
+OUR_COOKIES = {
+  VISITOR_COOKIE,
+  HOST_COOKIE,
+  SECURE + VISITOR_COOKIE,
+  SECURE + HOST_COOKIE,
+}
 CODE_SECONDS = 60
 NEEDS_LINK = "To open the admin page, run `kelso cmd kelso-gw admin-link` and open the link it prints."
 
@@ -68,15 +72,30 @@ def _address(request):
   return forwarded.split(",")[0].strip() or request.client.host
 
 
+def _cookie(name, host):
+  """The cookie's name on this host: `__Host-` wherever the connection is HTTPS."""
+  return name if apps.host_domain(host) == apps.LOCAL else SECURE + name
+
+
+def _set_cookie(response, name, host, token, **kwargs):
+  secure = apps.host_domain(host) != apps.LOCAL
+  response.set_cookie(
+    _cookie(name, host), token, secure=secure, httponly=True, samesite="lax", **kwargs
+  )
+
+
 def _return_host(app, ret):
   """The host of a return URL that is one of this gateway app's routes, or None."""
   parts = urlsplit(ret)
-  ok = parts.scheme == "http" and parts.netloc in app.hosts
+  ok = parts.netloc in app.hosts and ret.startswith(apps.origin(parts.netloc) + "/")
   return parts.netloc if ok and db.access(app.id) == "gateway" else None
 
 
 def _sign_in_url(app, ret):
-  return f"{AUTH_ORIGIN}/sign-in?" + urlencode({"app": app.id, "return": ret})
+  """The sign-in page for the app, on the sign-in host of the return URL's domain."""
+  auth = apps.auth_host(apps.host_domain(urlsplit(ret).netloc))
+  query = urlencode({"app": app.id, "return": ret})
+  return f"{apps.origin(auth)}/sign-in?{query}"
 
 
 def _strip_cookies(raw):
@@ -86,7 +105,7 @@ def _strip_cookies(raw):
 
 def _signed_in(request, app, host):
   """The passcode the browser's host link signed in to this app with, or None."""
-  link = db.host_link(request.cookies.get(HOST_COOKIE))
+  link = db.host_link(request.cookies.get(_cookie(HOST_COOKIE, host)))
   if not link or link["host"] != host or link["app"] != app.id:
     return None
   session = db.visitor_session_by_id(link["session_id"])
@@ -139,31 +158,52 @@ def _send_to_app(sid, app, ret):
     "expires": now + CODE_SECONDS,
   }
   query = urlencode({"code": code, "return": ret})
-  return RedirectResponse(f"http://{host}/.kelso/callback?{query}", status_code=303)
+  url = f"{apps.origin(host)}/.kelso/callback?{query}"
+  return RedirectResponse(url, status_code=303)
 
 
 def _passcode_page(request, app, ret, error="", status=200):
-  return page(request, "sign_in.html", status, app=app, ret=ret, error=error)
+  plain = _domain(request) == apps.LOCAL
+  host = urlsplit(ret).netloc
+  return page(
+    request,
+    "sign_in.html",
+    status,
+    app=app,
+    host=host,
+    ret=ret,
+    error=error,
+    plain=plain,
+  )
 
 
-def _on_sign_in_host(request):
-  return request.url.hostname == AUTH_HOST
+def _domain(request):
+  """The domain whose sign-in host this request is for, or None."""
+  host = request.url.hostname
+  domain = apps.host_domain(host)
+  return domain if domain and host == apps.auth_host(domain) else None
 
 
 def _same_origin(request, origin):
   return request.headers.get("origin") == origin
 
 
+def _visitor_session(request):
+  host = request.url.hostname
+  session = db.visitor_session(request.cookies.get(_cookie(VISITOR_COOKIE, host)))
+  return session if session and session["domain"] == _domain(request) else None
+
+
 @visitor.get("/sign-in")
 async def sign_in_page(
   request: Request, app: str = "", ret: str = Query("", alias="return")
 ):
-  if not _on_sign_in_host(request):
+  if not _domain(request):
     return Response(status_code=404)
   found = apps.loaded.get(app)
   if not found or not _return_host(found, ret):
     return message(request, "This sign-in link is not valid.", 400)
-  session = db.visitor_session(request.cookies.get(VISITOR_COOKIE))
+  session = _visitor_session(request)
   if session and db.sign_in_for(session["id"], found.id):
     return _send_to_app(session["id"], found, ret)
   return _passcode_page(request, found, ret)
@@ -176,9 +216,9 @@ async def sign_in(
   passcode: str = Form(""),
   ret: str = Form("", alias="return"),
 ):
-  if not _on_sign_in_host(request):
+  if not _domain(request):
     return Response(status_code=404)
-  if not _same_origin(request, AUTH_ORIGIN):
+  if not _same_origin(request, apps.origin(request.url.hostname)):
     return message(request, "This form was sent from another site.", 403)
   found = apps.loaded.get(app)
   if not found or not _return_host(found, ret):
@@ -202,18 +242,17 @@ async def sign_in(
       return _passcode_page(request, found, ret, "Could not sign you in.", 502)
   log.info(attempt, "ok", app, address, row["name"])
   token = None
-  session = db.visitor_session(request.cookies.get(VISITOR_COOKIE))
+  session = _visitor_session(request)
   if session:
     sid = session["id"]
   else:
     agent = request.headers.get("user-agent", "")
-    token, sid = db.new_visitor_session("local", address, agent)
+    token, sid = db.new_visitor_session(_domain(request), address, agent)
   db.sign_in(sid, app, row["id"])
   response = _send_to_app(sid, found, ret)
   if token:
-    response.set_cookie(
-      VISITOR_COOKIE, token, max_age=400 * 86400, httponly=True, samesite="lax"
-    )
+    host = request.url.hostname
+    _set_cookie(response, VISITOR_COOKIE, host, token, max_age=400 * 86400)
   return response
 
 
@@ -239,42 +278,50 @@ async def callback(
     return Response(status_code=404)
   entry = codes.pop(code, None)
   if not entry or entry["expires"] < time.time() or entry["host"] != host:
-    back = ret if _return_host(app, ret) == host else f"http://{host}/"
+    back = ret if _return_host(app, ret) == host else f"{apps.origin(host)}/"
     return RedirectResponse(_sign_in_url(app, back), status_code=302)
   if _return_host(app, ret) != host:
     return message(request, "This sign-in link is not valid.", 400)
   token = db.link_host(entry["session"], app.id, host)
   response = RedirectResponse(_landing(app, entry["session"], ret), status_code=302)
+  secure = apps.host_domain(host) != apps.LOCAL
   for name in request.cookies:
-    if name != HOST_COOKIE:
-      response.delete_cookie(name, path="/")
-  response.set_cookie(HOST_COOKIE, token, httponly=True, samesite="lax")
+    if name != _cookie(HOST_COOKIE, host):
+      response.delete_cookie(name, path="/", secure=secure)
+  if secure:
+    # Not "cookies": that clears the whole domain's, the sign-in host's included.
+    response.headers["Clear-Site-Data"] = '"storage"'
+  _set_cookie(response, HOST_COOKIE, host, token)
   return response
 
 
 @visitor.get("/")
 async def sign_in_home(request: Request):
-  if not _on_sign_in_host(request):
+  if not _domain(request):
     return Response(status_code=404)
-  session = db.visitor_session(request.cookies.get(VISITOR_COOKIE))
+  session = _visitor_session(request)
   signed_in = (
     [row["app"].rsplit(".", 1)[-1] for row in db.sign_ins(session["id"])]
     if session
     else []
   )
-  return page(request, "home.html", signed_in=signed_in, session=session)
+  return page(
+    request, "home.html", signed_in=signed_in, session=session, domain=_domain(request)
+  )
 
 
 @visitor.post("/sign-out")
 async def sign_out(request: Request):
-  if not _on_sign_in_host(request):
+  if not _domain(request):
     return Response(status_code=404)
-  if not _same_origin(request, AUTH_ORIGIN):
+  if not _same_origin(request, apps.origin(request.url.hostname)):
     return message(request, "This form was sent from another site.", 403)
-  if session := db.visitor_session(request.cookies.get(VISITOR_COOKIE)):
+  if session := _visitor_session(request):
     db.end_visitor_session(session["id"])
   response = RedirectResponse("/", status_code=303)
-  response.delete_cookie(VISITOR_COOKIE)
+  host = request.url.hostname
+  secure = apps.host_domain(host) != apps.LOCAL
+  response.delete_cookie(_cookie(VISITOR_COOKIE, host), path="/", secure=secure)
   return response
 
 
@@ -341,8 +388,23 @@ def _admin_page(request, error="", status=200):
     sessions=sessions,
     error=error,
     rate=throttle.PER_APP,
-    domain=os.environ.get("GW_DOMAIN", ""),
-    auth_host=AUTH_HOST,
+    domain=apps.DOMAIN,
+    acme_missing=[
+      name
+      for name, env in (
+        ("acme_email", "GW_ACME_EMAIL"),
+        ("dns_provider", "GW_DNS_PROVIDER"),
+      )
+      if apps.DOMAIN and not os.environ.get(env)
+    ],
+    auth_hosts=[apps.auth_host(d) for d in apps.domains()],
+    public=[
+      host
+      for app in apps.loaded.values()
+      if access.get(app.id, "open") == "open"
+      for host in app.hosts
+      if apps.host_domain(host) != apps.LOCAL
+    ],
   )
 
 

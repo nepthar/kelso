@@ -3,7 +3,7 @@
 <h1>Kelso Gateway</h1>
 {% if signed_in %}
   {% for name in signed_in %}
-  <p>Signed in to {{ name }} at local with a passcode</p>
+  <p>Signed in to {{ name }} at {{ domain }} with a passcode</p>
   {% endfor %}
   <form method="post" action="/sign-out"><button>Sign out</button></form>
 {% else %}

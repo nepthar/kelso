@@ -3,16 +3,25 @@
 {% block body_class %} class="wide"{% endblock %}
 {% block main %}
 <h1>Kelso Gateway</h1>
-<p class="muted">Sign-in host: {{ auth_host }}{% if domain %} · Domain: {{ domain }}{% endif %}</p>
+<p class="muted">Sign-in host: {{ auth_hosts | join(', ') }}</p>
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
 <h2>Setup</h2>
 <ol class="steps">
   <li class="{{ 'done' if steps[0] }}">Run <code>kelso route add-provider lan --kind gateway</code> and give it the domain <code>local</code>.</li>
+  {% if domain %}
+  <li class="{{ 'done' if not acme_missing }}">For <code>{{ domain }}</code>: <code>kelso route add-provider home --kind gateway</code> with that domain, and assign routes to it (<code>route.main=home,lan</code>).
+    {% if acme_missing %}Its certificate needs <code>kelso config kelso-gw --edit</code> to set {{ acme_missing | join(", ") }} and dns_api_token.{% endif %}</li>
+  {% endif %}
   <li>Optional: make <code>lan</code> the default route provider, so every app's routes come here.</li>
   <li class="{{ 'done' if steps[2] }}">For each app: <code>kelso config &lt;app&gt; route.main=lan</code>, then <code>kelso restart &lt;app&gt;</code>.</li>
   <li class="{{ 'done' if steps[3] }}">Switch an app to gateway sign-in below and add a passcode.</li>
 </ol>
+
+{% if public %}
+<h2>Anyone on the internet can reach these</h2>
+<p class="muted">If {{ domain }} is reachable from the internet. Their access is open, so the gateway asks nothing: {{ public | join(", ") }}</p>
+{% endif %}
 
 <h2>Apps</h2>
 {% for app in apps %}
