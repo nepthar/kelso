@@ -82,6 +82,30 @@ Run a specific test or file only when you judge that one is needed to trust a
 change; skip tests entirely for cosmetic ones.
 
 
+## Reviewing a branch
+
+Review the current branch against the branch it was cut from (`devel` unless
+told otherwise). Read the changed code, not just the diff. Run the full suite
+(`uv run pytest -q`) every time and report its result; this is the exception
+to "Tests cost my token budget". Look for:
+
+- **Bugs.**
+- **Fit with the Philosophy and "How to work here" above.** Name the principle
+  a change goes against.
+- **Simplicity.** As simple as possible, and no simpler: code that could be
+  deleted, a layer that earns nothing, hardening against events that haven't
+  happened.
+- **Future-proofing.** Whatever makes the next change harder: a shape that
+  locks in a guess, or leaves no room for work the roadmap already names. Not
+  a reason to add options nobody has asked for.
+- **Footguns and security holes.** The obvious ones. Kelso is in development
+  with one operator, so weigh them for that, and say which would matter on a
+  real host.
+
+Report findings most serious first, each with its file and line, what goes
+wrong, and the smallest fix. Leave out style that ruff settles. Don't change
+code unless asked.
+
 ## Conventions
 
 - **Vocabulary.** A *kelso app bundle* ("bundle") is a `.klso` folder or

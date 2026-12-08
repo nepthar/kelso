@@ -7,6 +7,7 @@ import requests
 
 from kelso.lib.config import GatewayProviderEntry
 from kelso.lib.configflow import ConfigField
+from kelso.lib.manifest import Scheme
 
 from .base import (
   GatewayProvider,
@@ -20,7 +21,7 @@ from .base import (
 if TYPE_CHECKING:
   from kelso.lib.kelso import KelsoCtx
 
-logger = logging.getLogger("kelso.routes")
+logger = logging.getLogger("kelso.gateways")
 
 
 class PangolinGatewayProvider(GatewayProvider):
@@ -261,7 +262,7 @@ class PangolinGatewayProvider(GatewayProvider):
     data = self._request("GET", f"/public-resource/{rid}/targets", "listTargets") or {}
     return data.get("targets", [])
 
-  def _set_target(self, resource: dict, port: int, scheme: str) -> None:
+  def _set_target(self, resource: dict, port: int, scheme: Scheme) -> None:
     rid = resource["resourceId"]
     for target in self._targets(resource):
       self._request("DELETE", f"/target/{target['targetId']}", "deleteTarget")

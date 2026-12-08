@@ -9,6 +9,7 @@ from kelso.lib.manifest import (
   ConfigError,
   Manifest,
   RunEntry,
+  Scheme,
   connection_of,
   parse_manifest,
   unit_connections,
@@ -89,7 +90,7 @@ class AppRoute:
   host_port: int
   container_port: int
   admin: bool
-  scheme: Literal["http", "https"]
+  scheme: Scheme
   desc: str = ""
 
   def subdomain(self, app_subdomain: str) -> str:

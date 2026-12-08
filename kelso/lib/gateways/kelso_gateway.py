@@ -14,7 +14,7 @@ class KelsoGatewayProvider(GatewayProvider):
   """Publishes routes through a kelso-gw app. A stub: the kind exists, and
   using it refuses."""
 
-  KIND = "kelso-gw"
+  KIND = "kelso_gw"
 
   @classmethod
   def from_config(

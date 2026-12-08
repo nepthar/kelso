@@ -20,7 +20,7 @@ from kelso.lib.connections import (
   network_connections,
 )
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.manifest import PROXIED_MODES
+from kelso.lib.manifest import PROXIED_MODES, Scheme
 from kelso.lib.route_address import RouteAddress, RouteAddressError
 from kelso.lib.spec import (
   KELSO_SUBDOMAIN_LABEL,
@@ -152,7 +152,7 @@ class AssignedRoute:
   run_unit_name: str
   host_port: int
   container_port: int
-  scheme: Literal["http", "https"]
+  scheme: Scheme
   # The gateway provider tags it was loaded with, primary first: what start
   # publishes to and what a reload or removal unpublishes from, whatever the
   # assignment says now. Empty when it is published nowhere.
@@ -178,6 +178,8 @@ class AssignedRoute:
     if not isinstance(providers, (list, tuple)):
       raise TypeError(f"gateway providers must be a list, not {providers!r}")
     fields["providers"] = tuple(providers)
+    if "scheme" in fields:
+      fields["scheme"] = Scheme(fields["scheme"])
     # A route loaded before ports were split out still records `proto`; read
     # past it so its reload can unpublish it.
     return cls(**{k: v for k, v in fields.items() if k in cls.__dataclass_fields__})

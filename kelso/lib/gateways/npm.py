@@ -23,7 +23,7 @@ from .base import (
 if TYPE_CHECKING:
   from kelso.lib.kelso import KelsoCtx
 
-logger = logging.getLogger("kelso.routes")
+logger = logging.getLogger("kelso.gateways")
 
 
 class NginxProxyManagerGatewayProvider(GatewayProvider):

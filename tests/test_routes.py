@@ -32,7 +32,7 @@ from kelso.lib.gateways import (
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.routes import assigned_routes, preflight_app_routes
-from kelso.lib.manifest import ConfigError, Manifest, _validate_routes
+from kelso.lib.manifest import ConfigError, Manifest, Scheme, _validate_routes
 from kelso.lib.recovery import master_key_from
 from kelso.lib.run_layout import (
   AppRunData,
@@ -729,7 +729,9 @@ def test_register_route_forwards_https_scheme():
   provider._find_proxy_host = Mock(return_value=None)
 
   provider.register_route(
-    RouteSpec(AppID("io.test.photos"), 8443, "admin", "home.example", scheme="https")
+    RouteSpec(
+      AppID("io.test.photos"), 8443, "admin", "home.example", scheme=Scheme.HTTPS
+    )
   )
 
   payload = provider._request.call_args.kwargs["json"]
@@ -1139,7 +1141,9 @@ def test_pangolin_register_forwards_https_scheme():
   provider._request = Mock(return_value={"resourceId": 12})
 
   provider.register_route(
-    RouteSpec(AppID("io.test.photos"), 8443, "admin", "home.example", scheme="https")
+    RouteSpec(
+      AppID("io.test.photos"), 8443, "admin", "home.example", scheme=Scheme.HTTPS
+    )
   )
 
   target = provider._request.call_args_list[-1]
@@ -1563,7 +1567,9 @@ def test_cloudflare_register_replaces_its_own_rule_and_record():
   provider = _cf_provider(api)
 
   provider.register_route(
-    RouteSpec(AppID("io.test.photos"), 8443, "photos", "home.example", scheme="https")
+    RouteSpec(
+      AppID("io.test.photos"), 8443, "photos", "home.example", scheme=Scheme.HTTPS
+    )
   )
 
   assert api.ingress == [

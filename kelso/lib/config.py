@@ -66,7 +66,7 @@ def format_gateway_providers(tags: list[str]) -> str:
 
 
 GatewayProviderKind = Literal[
-  "nginx_proxy_manager", "pangolin", "cloudflare_tunnel", "kelso-gw", "noop"
+  "nginx_proxy_manager", "pangolin", "cloudflare_tunnel", "kelso_gw", "noop"
 ]
 
 

@@ -21,7 +21,7 @@ from .base import (
 if TYPE_CHECKING:
   from kelso.lib.kelso import KelsoCtx
 
-logger = logging.getLogger("kelso.routes")
+logger = logging.getLogger("kelso.gateways")
 
 # Addresses that resolve to the cloudflared container rather than the host.
 LOOPBACK_ADDRESSES = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})

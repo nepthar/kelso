@@ -4,6 +4,7 @@ import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self, get_args
 
@@ -131,11 +132,16 @@ def _port_number(value: str, text: str) -> int:
   return int(text)
 
 
+class Scheme(StrEnum):
+  HTTP = "http"
+  HTTPS = "https"
+
+
 class RouteEntry(BaseModel):
   model_config = ConfigDict(extra="forbid")
   port: str
   admin: bool = False
-  scheme: Literal["http", "https"] = "http"
+  scheme: Scheme = Scheme.HTTP
   desc: str = ""
 
   @model_validator(mode="after")

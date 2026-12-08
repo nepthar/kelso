@@ -7,13 +7,14 @@ from typing import TYPE_CHECKING
 from kelso.lib.apps import AppID
 from kelso.lib.config import GatewayProviderEntry
 from kelso.lib.configflow import ConfigField
+from kelso.lib.manifest import Scheme
 from kelso.lib.route_address import RouteAddressError
 from kelso.lib.store import KelsoStore
 
 if TYPE_CHECKING:
   from kelso.lib.kelso import KelsoCtx
 
-logger = logging.getLogger("kelso.routes")
+logger = logging.getLogger("kelso.gateways")
 
 
 @dataclass(frozen=True)
@@ -24,7 +25,7 @@ class RouteSpec:
   port: int
   subdomain: str
   domain: str
-  scheme: str = "http"
+  scheme: Scheme = Scheme.HTTP
 
 
 class GatewayProviderError(RuntimeError):
