@@ -25,6 +25,9 @@ API = os.environ.get("KELSO_GATEWAY_API", "").strip()
 MAIN = "http://main:8000"
 ADMIN = "http://main:8001"
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+# A route added on the admin page is its own app, "route:<subdomain>". A kelso
+# app id cannot hold a colon.
+OWN = "route:"
 
 sign_in_cache: dict[tuple[str, str], dict] = {}
 
@@ -51,7 +54,12 @@ class App:
 
   @property
   def name(self):
-    return self.id.rsplit(".", 1)[-1]
+    return self.own_subdomain or self.id.rsplit(".", 1)[-1]
+
+  @property
+  def own_subdomain(self):
+    """The subdomain of a route added on the admin page, or None for a kelso app."""
+    return self.id[len(OWN) :] if self.id.startswith(OWN) else None
 
   @property
   def hosts(self):
@@ -179,7 +187,7 @@ def traefik_config(access):
   middlewares = {"gw-https": {"redirectScheme": {"scheme": "https"}}}
   apps_now = loaded()
   for app in sorted(apps_now.values(), key=lambda a: a.id):
-    key = app.id.replace(".", "-")
+    key = re.sub(r"[^a-z0-9]", "-", app.id.lower())
     gateway = access.get(app.id) == "gateway"
     if gateway:
       names = ["Cookie", *app.header_names]
@@ -209,6 +217,10 @@ def traefik_config(access):
           "priority": 1000,
           "service": "gw-main",
         }
+      if tls := _nested_tls(host):
+        routers[name]["tls"] = tls
+        if gateway:
+          routers[f"{name}-kelso"]["tls"] = tls
   # Apps on https serve kelso's self-signed certificates.
   transports = {"gw-any-cert": {"insecureSkipVerify": True}}
   http = {
@@ -218,6 +230,17 @@ def traefik_config(access):
     "serversTransports": transports,
   }
   return {"http": http}
+
+
+def _nested_tls(host):
+  """A certificate for a name two or more labels under the domain, or None.
+
+  The entrypoint's own certificate covers the domain and one label under it.
+  """
+  parent = host.split(".", 1)[1]
+  if parent == DOMAIN:
+    return None
+  return {"certResolver": "dns", "domains": [{"main": f"*.{parent}"}]}
 
 
 def write_traefik(access):

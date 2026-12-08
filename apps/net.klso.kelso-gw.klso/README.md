@@ -40,20 +40,10 @@ On Docker Desktop a socket cannot be mounted into a container. Set
 `sign_in_port = 9801` under `[kelsod]` in `config.toml`, restart kelsod, and
 `kelso config kelso-gw sign_in_api_address=host.docker.internal:9801`.
 
-A route can also send to another machine, or to something on this host that
-is not a kelso app:
-
-```bash
-kelso route add nas 10.0.0.20:5001 --scheme https
-kelso route remove nas
-```
-
-With `--scheme https` the destination's certificate is not checked. Every
-manual route belongs to one app on the admin page, `manual`.
-
-The certificate covers one level of names. For `tv.media.<domain>`, set
-`kelso config kelso-gw extra_wildcards=media` (several, separated by spaces),
-restart kelso-gw, and add the route as `tv.media`.
+The admin page (below) can also add a route to something kelso does not run,
+such as another machine: a name, an address, a port and http or https. Over
+https the destination's certificate is not checked. A name may be nested, such
+as `tv.media`; kelso-gw gets a `*.media.<domain>` certificate for it.
 
 To use the domain on your own network, point `<domain>` and `*.<domain>` at
 the kelso host's LAN address, in public DNS or in your network's own DNS. Some
@@ -88,12 +78,13 @@ value signs out everyone who used it.
 A visitor to an app with gateway access is sent to `https://auth.<domain>`,
 types a passcode, and lands in the app. They sign out at the sign-in host's
 front page, which signs that browser out of every app on the domain. A sign-in
-ends after 14 days without a visit (`session_days`).
+ends after 14 days without a visit.
 
 Wrong passcodes are limited: 5 a minute from one address on one app, and 20 a
-minute on one app from everywhere (`sign_in_attempts_per_minute`,
-`sign_in_attempts_per_minute_global`). While a limit is reached even the right
+minute on one app from everywhere. While a limit is reached even the right
 passcode is refused. Every attempt is one line in `kelso logs kelso-gw`.
+
+The 14 days and both limits are changed on the admin page, under Options.
 
 ## Working on it
 

@@ -20,11 +20,6 @@ case "${GW_DNS_PROVIDER:-}" in
 esac
 unset GW_DNS_API_TOKEN
 
-sans="*.$GW_DOMAIN"
-for sub in $(printf '%s' "${GW_EXTRA_WILDCARDS:-}" | tr '[:upper:],' '[:lower:] '); do
-  sans="$sans,*.$sub.$GW_DOMAIN"
-done
-
 set -- \
   --entrypoints.web.address=:80 \
   --entrypoints.websecure.address=:443 \
@@ -41,7 +36,7 @@ set -- \
   "--certificatesresolvers.dns.acme.dnschallenge.provider=$GW_DNS_PROVIDER" \
   --entrypoints.websecure.http.tls.certresolver=dns \
   "--entrypoints.websecure.http.tls.domains[0].main=$GW_DOMAIN" \
-  "--entrypoints.websecure.http.tls.domains[0].sans=$sans"
+  "--entrypoints.websecure.http.tls.domains[0].sans=*.$GW_DOMAIN"
 
 if [ -n "${GW_ACME_CA:-}" ]; then
   set -- "$@" "--certificatesresolvers.dns.acme.caserver=$GW_ACME_CA"

@@ -17,7 +17,13 @@ from yoyo import get_backend, read_migrations
 
 PATH = Path(os.environ.get("GW_DATA", "/data")) / "gateway.db"
 MIGRATIONS = Path(__file__).parent / "migrations"
-SESSION_SECONDS = float(os.environ.get("GW_SESSION_DAYS") or 14) * 86400
+# What the options page sets, with the value each has until it is set.
+DEFAULTS = {
+  "session_days": 14,
+  "attempts_per_minute": 5,
+  "attempts_per_minute_global": 20,
+}
+settings = dict(DEFAULTS)
 ADMIN_SECONDS = 12 * 3600
 ADMIN_LINK_SECONDS = 600
 
@@ -51,6 +57,8 @@ def connect(path=PATH):
   _conn = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
   _conn.row_factory = sqlite3.Row
   _conn.executescript(PRAGMAS)
+  settings.update(DEFAULTS)
+  settings.update({row["name"]: row["value"] for row in q("SELECT * FROM settings")})
 
 
 def q(sql, *args):
@@ -82,6 +90,11 @@ def digest(token):
 
 def _scrypt(value, salt):
   return hashlib.scrypt(value.encode(), salt=salt, n=2**14, r=8, p=1)
+
+
+def set_setting(name, value):
+  q("INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)", name, value)
+  settings[name] = value
 
 
 def routes():
@@ -280,7 +293,7 @@ def visitor_session_by_id(sid):
 
 
 def _live(row):
-  if row and row["last_seen"] < time.time() - SESSION_SECONDS:
+  if row and row["last_seen"] < time.time() - settings["session_days"] * 86400:
     end_visitor_session(row["id"])
     return None
   return row

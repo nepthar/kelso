@@ -9,6 +9,7 @@ import asyncio
 import hmac
 import logging
 import os
+import re
 import secrets
 import string
 import time
@@ -463,7 +464,7 @@ def _admin_page(request, error="", status=200):
     has_gateway_passcode=has_gateway_passcode,
     sessions=sessions,
     error=error,
-    rate=throttle.PER_APP,
+    rate=db.settings["attempts_per_minute_global"],
     domain=apps.DOMAIN,
     auth_host=apps.auth_host(),
     public=[
@@ -559,6 +560,76 @@ async def forget_app(app: str = Form()):
     db.forget_app(app)
     apps.write_traefik(db.all_access())
   return _done()
+
+
+SUBDOMAIN = re.compile(
+  r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*"
+)
+ADDRESS = re.compile(r"[A-Za-z0-9.:-]+")
+
+
+@admin.post("/admin/routes")
+async def add_route(
+  request: Request,
+  subdomain: str = Form(""),
+  address: str = Form(""),
+  port: int = Form(0),
+  scheme: str = Form("http"),
+):
+  sub, address = subdomain.strip().lower(), address.strip().strip("[]")
+  try:
+    if not SUBDOMAIN.fullmatch(sub):
+      raise ValueError("A name is letters, digits and dashes, such as nas or tv.media.")
+    if sub == apps.AUTH_LABEL:
+      raise ValueError(f"{sub}.{apps.DOMAIN} is the sign-in host.")
+    if existing := db.route(sub):
+      raise ValueError(f"{sub}.{apps.DOMAIN} already goes to {existing['app']}.")
+    if not ADDRESS.fullmatch(address):
+      raise ValueError("An address is a host name or an IP address, such as 10.0.0.20.")
+    if not 0 < port < 65536:
+      raise ValueError("A port is a number from 1 to 65535.")
+    if scheme not in ("http", "https"):
+      raise ValueError("A scheme is http or https.")
+  except ValueError as e:
+    return _admin_page(request, str(e), 400)
+  db.put_route(sub, apps.OWN + sub, apps.DOMAIN, address, port, scheme)
+  apps.write_traefik(db.all_access())
+  return _done()
+
+
+@admin.post("/admin/routes/delete")
+async def delete_own_route(app: str = Form()):
+  found = apps.loaded().get(app)
+  if found and found.own_subdomain:
+    db.delete_route(found.own_subdomain)
+    db.forget_app(app)
+    apps.write_traefik(db.all_access())
+  return _done()
+
+
+@admin.get("/admin/options")
+async def options(request: Request):
+  return page(request, "options.html", settings=db.settings, error="")
+
+
+@admin.post("/admin/options")
+async def set_options(request: Request):
+  form = await request.form()
+  try:
+    values = {name: int(form.get(name) or 0) for name in db.DEFAULTS}
+    if min(values.values()) < 1:
+      raise ValueError
+  except ValueError:
+    return page(
+      request,
+      "options.html",
+      400,
+      settings=db.settings,
+      error="Each is a number, 1 or more.",
+    )
+  for name, value in values.items():
+    db.set_setting(name, value)
+  return RedirectResponse("/admin/options", status_code=303)
 
 
 async def main():
