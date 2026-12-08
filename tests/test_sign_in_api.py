@@ -1,3 +1,6 @@
+import json
+import subprocess
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -33,12 +36,17 @@ def _client(kelso_env) -> TestClient:
   )
 
 
-def test_start_sign_in_returns_resolved_headers_and_entry_path(host):
+def _start(host, app, **more):
+  request = {"do": "start", "app": str(app), "accepts": ["headers"], **more}
+  return _client(host).post("/sign-in", json=request)
+
+
+def test_start_gives_an_accounts_headers_and_entry_path(host):
   _ok(host, "config", RECIPES, "route.main=home")
   _ok(host, "start", RECIPES)
   secret = _ok(host, "secret", "reveal", RECIPES, "proxy_secret").strip()
 
-  response = _client(host).post(f"/sign-in/{RECIPES}/start", json={"account": "family"})
+  response = _start(host, RECIPES, account="family", session_id="k3Jx0pQ9vTz1")
 
   assert response.status_code == 200
   assert response.json() == {
@@ -48,27 +56,137 @@ def test_start_sign_in_returns_resolved_headers_and_entry_path(host):
     },
     "entry_path": "/login?redirect=${return_path}",
   }
+  assert _start(host, RECIPES).json() == {}
+  ended = {"do": "end", "app": str(RECIPES), "session_id": "k3Jx0pQ9vTz1"}
+  assert _client(host).post("/sign-in", json=ended).json() == {}
+
+
+def test_start_fails_when_the_gateway_cannot_apply_headers(host):
+  _ok(host, "config", RECIPES, "route.main=home")
+  _ok(host, "start", RECIPES)
+  request = {"do": "start", "app": str(RECIPES), "account": "family", "accepts": []}
+
+  response = _client(host).post("/sign-in", json=request)
+
+  assert response.status_code == 400
+  assert "headers" in response.json()["error"]
 
 
 def test_an_app_off_the_gateway_is_refused(host):
-  response = _client(host).post(f"/sign-in/{RECIPES}/start", json={"account": "family"})
-  assert response.status_code == 403
+  response = _start(host, RECIPES, account="family")
+
+  assert response.status_code == 200
+  assert "refused" in response.json()
 
 
-def test_an_app_without_sign_in_is_refused(host):
+def test_an_account_on_an_app_without_sign_in_is_refused(host):
   _ok(host, "config", GATEWAY_APP, "subdomain=gw")
 
-  response = _client(host).post(
-    f"/sign-in/{GATEWAY_APP}/start", json={"account": "admin"}
-  )
-  assert response.status_code == 403
+  assert "refused" in _start(host, GATEWAY_APP, account="admin").json()
 
 
-def test_an_unknown_app_is_not_found(host):
+def test_an_unknown_app_is_an_error(host):
+  assert _start(host, "net.test.nope", account="family").status_code == 400
+
+
+def test_a_bad_session_id_is_an_error(host):
+  response = _start(host, RECIPES, account="family", session_id="a b; c")
+  assert response.status_code == 400
+
+
+def test_apps_lists_the_apps_on_a_sign_in_gateway(host):
+  assert _client(host).post("/sign-in", json={"do": "apps"}).json() == {"apps": []}
+
+  _ok(host, "config", RECIPES, "route.main=home")
+  _ok(host, "start", RECIPES)
+
+  response = _client(host).post("/sign-in", json={"do": "apps"})
+  assert response.json() == {"apps": [str(RECIPES)]}
+
+
+def test_an_unknown_request_is_an_error_that_names_it(host):
+  response = _client(host).post("/sign-in", json={"do": "frobnicate"})
+
+  assert response.status_code == 400
+  assert "frobnicate" in response.json()["error"]
+
+
+def _fake_ssh(monkeypatch, returncode=0, stdout="", stderr=""):
+  calls = []
+
+  def run(command, **kwargs):
+    calls.append((command, kwargs.get("input")))
+    return subprocess.CompletedProcess(command, returncode, stdout, stderr)
+
+  monkeypatch.setattr("kelso.lib.sign_in.subprocess.run", run)
+  return calls
+
+
+def test_a_request_naming_a_host_is_sent_on_over_ssh(host, monkeypatch):
+  calls = _fake_ssh(monkeypatch, stdout='{"apps": ["net.test.far"]}')
+
   response = _client(host).post(
-    "/sign-in/net.test.nope/start", json={"account": "family"}
+    "/sign-in", json={"do": "apps", "host": "harbor.local", "user": "kelso"}
   )
-  assert response.status_code == 404
+
+  assert response.json() == {"apps": ["net.test.far"]}
+  [(command, sent)] = calls
+  assert command[0] == "ssh"
+  assert command[-3:-1] == ["--", "kelso@harbor.local"]
+  assert command[-1].endswith("kelso sign-in answer")
+  assert json.loads(sent) == {"do": "apps"}
+
+
+@pytest.mark.parametrize(
+  "address",
+  [
+    {"host": "-oProxyCommand=touch /tmp/x"},
+    {"host": "harbor.local; reboot"},
+    {"host": "harbor.local", "user": "-l root"},
+    {"host": "harbor.local", "user": "a@b"},
+  ],
+)
+def test_a_bad_address_never_reaches_ssh(host, monkeypatch, address):
+  calls = _fake_ssh(monkeypatch)
+
+  response = _client(host).post("/sign-in", json={"do": "apps", **address})
+
+  assert response.status_code == 400
+  assert calls == []
+
+
+@pytest.mark.parametrize(
+  "returncode, stdout, stderr, said",
+  [
+    (255, "", "kelso@harbor.local: Permission denied (publickey).", "ssh key"),
+    (255, "", "ssh: Could not resolve hostname harbor.local", "Could not find"),
+    (127, "", "bash: kelso: command not found", "not installed"),
+    (2, "", "kelso: error: argument command: invalid choice", "too old"),
+    (1, '{"error": "no"}', "", "harbor.local: no"),
+    (0, "Welcome to harbor", "", "did not answer as kelso does"),
+  ],
+)
+def test_a_host_that_does_not_answer_says_why(
+  host, monkeypatch, returncode, stdout, stderr, said
+):
+  _fake_ssh(monkeypatch, returncode, stdout, stderr)
+
+  response = _client(host).post(
+    "/sign-in", json={"do": "apps", "host": "harbor.local", "user": "kelso"}
+  )
+
+  assert response.status_code == 502
+  assert said in response.json()["error"]
+
+
+def test_the_answer_command_answers_a_request_on_stdin(host):
+  result = host.run("sign-in", "answer", input='{"do": "apps"}')
+  assert result.returncode == 0
+  assert json.loads(result.stdout) == {"apps": []}
+
+  refused = host.run("sign-in", "answer", input='{"do": "apps", "host": "x"}')
+  assert refused.returncode == 1
+  assert "error" in json.loads(refused.stdout)
 
 
 def test_the_sign_in_api_serves_nothing_of_the_admin_api(host):

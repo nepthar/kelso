@@ -18,6 +18,7 @@ from urllib3.exceptions import InsecureRequestWarning
 
 from kelso.lib.apps import AppID
 from kelso.lib.config import GATEWAY_APP, GatewayProviderEntry
+from kelso.lib.configflow import ConfigField
 
 from .base import (
   GatewayProvider,
@@ -195,3 +196,39 @@ class KelsoGatewayProvider(GatewayProvider):
         f"set it with `kelso config {self.app} domain={self.domain}`"
       ]
     return []
+
+
+class KelsoGatewayRemoteProvider(KelsoGatewayProvider):
+  """A kelso-gw app on another kelso host, reached with one of its tokens."""
+
+  KIND = "kelso_gw_remote"
+  REQUIRED_ARGS = ("endpoint", "token_secret")
+
+  @classmethod
+  def config_fields(cls) -> tuple[ConfigField, ...]:
+    return (
+      ConfigField(
+        name="endpoint",
+        desc="The gateway's admin URL on its own host, e.g. https://10.0.0.5:41008",
+      ),
+      ConfigField(
+        name="token",
+        secret=True,
+        desc="A token made on the gateway's Settings page, with this host's address",
+      ),
+    )
+
+  @classmethod
+  def from_config(
+    cls, tag: str, conf: GatewayProviderEntry, ctx: KelsoCtx
+  ) -> KelsoGatewayRemoteProvider:
+    args = cls._args(tag, conf)
+    return cls(
+      tag=tag,
+      domain=conf.domain,
+      app=AppID(GATEWAY_APP),
+      loaded=True,
+      endpoint=args["endpoint"],
+      token=cls._secret(ctx.kelso_db, args["token_secret"]),
+      route_address=route_ip(ctx),
+    )

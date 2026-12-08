@@ -50,14 +50,16 @@ function guessTime(minutes) {
 
 function showStrength(form, count) {
   const value = form.querySelector("input[name=passcode]").value, box = form.querySelector(".strength");
-  box.hidden = !value;
-  if (!value) return;
+  const cell = (k) => box.querySelector(`[data-k=${k}]`);
+  cell("count").textContent = count;
+  if (!value) {
+    for (const k of ["chars", "size", "unit"]) cell(k).textContent = "-";
+    return;
+  }
   const digits = /^[0-9]+$/.test(value);
   const minutes = Math.pow(digits ? 10 : 95, value.length) / count / Number(form.dataset.rate);
   const [size, unit] = guessTime(minutes);
-  const cell = (k) => box.querySelector(`[data-k=${k}]`);
   cell("chars").textContent = value.length + (digits ? " digits" : "");
-  cell("count").textContent = count;
   cell("size").textContent = size;
   cell("unit").textContent = unit;
 }
@@ -81,6 +83,7 @@ if (addForm) {
   app.addEventListener("change", () => { showAccounts(); strength(); });
   addForm.querySelector("input[name=passcode]").addEventListener("input", strength);
   showAccounts();
+  strength();
   if (add.hasAttribute("data-open-now")) add.showModal();
 }
 

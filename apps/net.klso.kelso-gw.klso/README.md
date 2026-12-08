@@ -63,7 +63,7 @@ It has five pages:
 - **Status**: every route, the certificates and who issues them, and every
   visitor session, with a button to end it.
 - **Routes**: every app routed here, its access, and who made its route:
-  `kelso`, `admin` for one added on this page, or a token's name. Any route can
+  `kelso`, `you` for one added on this page, or a token's name. Any route can
   be removed here; kelso puts its own back the next time the app is loaded or
   restarted. Access changes wait for one button, which also signs out the
   visitors they affect.
@@ -72,11 +72,32 @@ It has five pages:
 - **Settings**: how long a visitor stays signed in, the wrong-passcode limits,
   and tokens.
 
-A token lets another program add or remove routes through the gateway's route
-API, as kelso does with `api_token`: it sends `Authorization: Bearer <key>`.
-A key is `<id>.<uuid>` and is shown once, when the token is made. A token
-changes only routes it made, for apps no one else routes, and cannot set
-`sign_in`. Deleting a token stops it working; the routes it made stay.
+A token lets a program add or remove routes through the gateway's route API:
+it sends `Authorization: Bearer <key>`. A key is shown once, when the token is
+made. A token changes only routes it made. Deleting a token stops it working;
+the routes it made stay.
+
+Every token has an address, which says where its apps are:
+
+- **this host**: the token named `kelso`, which is kelso-gw's `api_token`
+  config and what this host's kelso uses. Its apps go by their app ids.
+- **another kelso host**, as `host` or `user@host`. The gateway asks kelsod to
+  reach it over ssh before the token is made, and says why when it cannot.
+- **none**: a program that is not kelso.
+
+An app routed by any token but `kelso` is named `<app id>@<token name>`, so two
+hosts can route the same app id. Only a token with an address may set
+`sign_in`, and its apps' sign-ins are asked for at that address.
+
+On the other host, this gateway is a provider of kind `kelso_gw_remote`, with
+this gateway's admin URL and the token:
+
+```bash
+kelso route add-provider den --kind kelso_gw_remote
+```
+
+kelsod here reaches the other host as the user it runs as, with that user's
+ssh key, which the other host must accept.
 
 Each app's access is one of:
 
