@@ -22,7 +22,7 @@ manifest` has every key.
 6. Check it: `kelso sign-in test <app> <account>` prints the headers a gateway
    would send, secrets hidden. Then prove the app believes them, on its own
    host port, with the secret's value read by the operator, not by you.
-7. Load the gateway, assign the app's route to a `kelso-gw` route provider, and
+7. Load the gateway, assign the app's route to a `kelso-gw` gateway provider, and
    ask the operator to add a passcode on the gateway's admin page and type it
    in a browser. Only a browser proves the app's pages sign in.
 

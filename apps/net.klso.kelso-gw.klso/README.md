@@ -1,7 +1,7 @@
 # Kelso Gateway (kelso-gw)
 
 One proxy for every app's routes, on ports 80 and 443, that can ask visitors
-for a passcode before they reach an app. It is a kelso route provider: assign
+for a passcode before they reach an app. It is a kelso gateway provider: assign
 an app's route to it and the app answers at `http://<name>.local`, and at
 `https://<name>.<domain>` if you give it a domain.
 

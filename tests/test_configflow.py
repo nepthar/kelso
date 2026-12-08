@@ -8,13 +8,13 @@ from kelso.lib.configflow import (
   ConfigRequest,
   ConfigResponse,
 )
-from kelso.lib.configflow.route_provider import (
-  apply_route_provider_config,
-  resolve_route_provider,
-  route_provider_config_request,
+from kelso.lib.configflow.gateway_provider import (
+  apply_gateway_provider_config,
+  gateway_provider_config_request,
+  resolve_gateway_provider,
   secret_ref,
 )
-from kelso.lib.gateways import PROVIDERS, CloudflareTunnelRouteProvider
+from kelso.lib.gateways import PROVIDERS, CloudflareTunnelGatewayProvider
 from kelso.lib.kelso import KelsoCtx
 
 
@@ -163,8 +163,8 @@ def test_an_unknown_choice_at_review_says_so_and_keeps_going(monkeypatch, capsys
   assert response.values == {"admin_email": "a@b.c", "api_key": "k"}
 
 
-# ── route providers ────────────────────────────────────────────────────────
-CF = CloudflareTunnelRouteProvider
+# ── gateway providers ────────────────────────────────────────────────────────
+CF = CloudflareTunnelGatewayProvider
 
 CF_ANSWERS = {
   "domain": "example.com",
@@ -181,8 +181,8 @@ def ctx_for(kelso_env) -> KelsoCtx:
 
 def _configure_cf(kelso_env, values: dict[str, str]) -> list[str]:
   ctx = ctx_for(kelso_env)
-  request = route_provider_config_request("cf", CF, ctx)
-  return apply_route_provider_config("cf", CF, request.response(values), ctx)
+  request = gateway_provider_config_request("cf", CF, ctx)
+  return apply_gateway_provider_config("cf", CF, request.response(values), ctx)
 
 
 def test_provider_fields_cover_required_args():
@@ -198,11 +198,11 @@ def test_provider_fields_cover_required_args():
 def test_resolving_a_new_tag_needs_a_kind_and_refuses_an_unknown_one(kelso_env):
   ctx = ctx_for(kelso_env)
 
-  assert resolve_route_provider("cf", ctx, "cloudflare_tunnel") is CF
+  assert resolve_gateway_provider("cf", ctx, "cloudflare_tunnel") is CF
   with pytest.raises(ValueError, match="needs a kind"):
-    resolve_route_provider("cf", ctx)
-  with pytest.raises(ValueError, match="Unknown route provider kind 'nope'"):
-    resolve_route_provider("cf", ctx, "nope")
+    resolve_gateway_provider("cf", ctx)
+  with pytest.raises(ValueError, match="Unknown gateway provider kind 'nope'"):
+    resolve_gateway_provider("cf", ctx, "nope")
 
 
 def test_resolving_an_existing_tag_reads_its_kind_and_refuses_a_different_one(
@@ -211,13 +211,13 @@ def test_resolving_an_existing_tag_reads_its_kind_and_refuses_a_different_one(
   _configure_cf(kelso_env, CF_ANSWERS)
   ctx = ctx_for(kelso_env)
 
-  assert resolve_route_provider("cf", ctx) is CF
+  assert resolve_gateway_provider("cf", ctx) is CF
   with pytest.raises(ValueError, match="already 'cloudflare_tunnel'"):
-    resolve_route_provider("cf", ctx, "pangolin")
+    resolve_gateway_provider("cf", ctx, "pangolin")
 
 
 def test_provider_request_asks_for_the_secret_not_its_reference(kelso_env):
-  request = route_provider_config_request("cf", CF, ctx_for(kelso_env))
+  request = gateway_provider_config_request("cf", CF, ctx_for(kelso_env))
 
   names = [f.name for f in request.fields]
   assert names[:2] == ["domain", "route_address"]
@@ -231,7 +231,7 @@ def test_applying_a_provider_response_writes_the_block_and_stores_the_secret(
   assert "api_token" in _configure_cf(kelso_env, CF_ANSWERS)
 
   ctx = ctx_for(kelso_env)
-  written = ctx.config.route_providers["cf"]
+  written = ctx.config.gateway_providers["cf"]
   assert written.kind == "cloudflare_tunnel"
   assert written.domain == "example.com"
   assert written.args["account_id"] == "acct-1"
@@ -244,14 +244,14 @@ def test_applying_a_provider_response_writes_the_block_and_stores_the_secret(
 def test_a_second_pass_keeps_answers_it_was_not_given_again(kelso_env):
   _configure_cf(kelso_env, CF_ANSWERS)
 
-  request = route_provider_config_request("cf", CF, ctx_for(kelso_env))
+  request = gateway_provider_config_request("cf", CF, ctx_for(kelso_env))
   assert request.field("account_id").value == "acct-1"
   assert request.field("api_token").secret_set is True
   assert request.missing() == []
 
   _configure_cf(kelso_env, {"tunnel_id": "tun-2"})
 
-  written = ctx_for(kelso_env).config.route_providers["cf"]
+  written = ctx_for(kelso_env).config.gateway_providers["cf"]
   assert written.args["tunnel_id"] == "tun-2"
   assert written.args["account_id"] == "acct-1"
   assert written.domain == "example.com"

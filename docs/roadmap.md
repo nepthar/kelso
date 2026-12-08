@@ -47,10 +47,10 @@ Remaining 1.1 work, ordered roughly from higher to lower priority.
   that kelso fills by adding a managed Postgres unit inside the app with
   generated credentials exposed as `${conn.<name>.url}`, keeping app and
   database backups whole.
-- **One-step publishing and route providers.** Add `kelso publish <app>` to
+- **One-step publishing and gateway providers.** Add `kelso publish <app>` to
   assign the main route to the default provider and start it, one-token
   `kelso route setup cloudflare`, Cloudflare Access on routes, and a
-  private-network route provider (such as Tailscale) alongside Nginx Proxy
+  private-network gateway provider (such as Tailscale) alongside Nginx Proxy
   Manager and Pangolin.
 - **Cron testing.** Add `kelso cron run <app> <job> --wait` and `kelso cron
   runs <app>` so an agent or operator can run a scheduled job immediately and

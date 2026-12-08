@@ -50,7 +50,7 @@ creates.
 | `cmd` | list of strings | image default | Overrides the image's command. Passed as written: a `$VAR` in it is the container's to expand, not kelso's or compose's. |
 | `volumes` | `{ <volume> = "<path in container>" }` | `{}` | Every name must be declared in `[volumes]`. Nothing may go under `/kelso`, which kelso reserves for future use. |
 | `env` | `{ KEY = "value" }` | `{}` | `${…}` placeholders are substituted; see below. |
-| `routes` | table of `[run.<unit>.routes.<name>]` | `{}` | HTTP or HTTPS services a route provider can publish. |
+| `routes` | table of `[run.<unit>.routes.<name>]` | `{}` | HTTP or HTTPS services a gateway provider can publish. |
 | `ports` | table of `[run.<unit>.ports.<name>]` | `{}` | Raw TCP or UDP ports, reachable on the host's address only. |
 | `restart` | `"yes"` \| `"no"` | `"yes"` | `"yes"` restarts a container that crashes; `"no"` leaves it stopped, for one-shot commands. Neither brings it back at boot: kelsod starts apps then, by `start_group`. |
 | `shell` | list of strings | `["/bin/sh", "-c"]` | How kelso runs anything in this unit: its commands and its shell. It must exist in the image; without it they fail with docker's "not found". |
@@ -346,7 +346,7 @@ subdomain = { default = "recipes" }
 
 ## `[run.<unit>.routes.<name>]`
 
-A named HTTP or HTTPS service a route provider can publish. The route named
+A named HTTP or HTTPS service a gateway provider can publish. The route named
 `main` is published at the app's bare subdomain; every other name gets
 `<name>-<subdomain>`.
 
@@ -360,7 +360,7 @@ announced; `kelso doctor` says which.
 | --- | --- | --- | --- |
 | `port` | string | **required** | `"8080"` (kelso picks the host port) or `"8443:8443"` (pinned). Always TCP. |
 | `scheme` | `http` \| `https` | `http` | How a reverse proxy should *dial the container*, not what a browser sees. |
-| `admin` | bool | `false` | Not handed to the default route provider on first load, and not announced over mDNS; the operator can still publish it. |
+| `admin` | bool | `false` | Not handed to the default gateway provider on first load, and not announced over mDNS; the operator can still publish it. |
 | `desc` | string | `""` | Shown beside the URL. |
 
 ```toml
@@ -373,7 +373,7 @@ Pin a host port only when something outside kelso already points at it — a TV
 that expects `:8096`, or an app that advertises its own port. Otherwise let
 kelso allocate, and collisions stop being your problem.
 
-Which route providers publish a route is the operator's call, not the
+Which gateway providers publish a route is the operator's call, not the
 manifest's. A route can go through several at once — say, Pangolin for the
 internet and Nginx Proxy Manager for the LAN:
 
@@ -389,7 +389,7 @@ other providers.
 ## `[run.<unit>.ports.<name>]`
 
 A named TCP or UDP port that isn't HTTP: discovery, STUN, a game server. It is
-reachable on the host's address and is never published by a route provider.
+reachable on the host's address and is never published by a gateway provider.
 Nothing in kelso stands in front of it, so the app's access card lists each
 host port as caution.
 Route and port names share one namespace in an app.
@@ -442,7 +442,7 @@ desc     = "Open a database shell"
 
 How a gateway app can sign a visitor in to this app as one of its accounts.
 Optional, and kelso itself does nothing with it: a gateway such as kelso-gw
-reads it when one of the app's routes is on a `kelso-gw` route provider. An app
+reads it when one of the app's routes is on a `kelso-gw` gateway provider. An app
 without it can still sit behind a gateway's passcodes; a visitor then reaches
 the app's own login. Whether a gateway asks visitors anything is the
 operator's choice in the gateway, never the bundle's.

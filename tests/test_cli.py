@@ -23,7 +23,7 @@ from kelso.lib.bundle import scan_bundles
 from kelso.lib.config import VAR_DIRS, VOLUME_KINDS, load_config, load_config_file
 from kelso.lib.docker import DockerError, DockerReturn
 from kelso.lib.doctor import STALE_METRICS_SECONDS, Finding, diagnose, kelsod_problems
-from kelso.lib.gateways import RouteProviderUnreachable
+from kelso.lib.gateways import GatewayProviderUnreachable
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.load import LoadTarget, load_source
 from kelso.lib.repo import Repo, parse_github_url
@@ -761,7 +761,7 @@ def test_assigning_a_route_before_load_is_recorded(kelso_env):
 
 def test_a_route_published_through_two_providers_is_reachable_at_both(kelso_env):
   with open(kelso_env.config, "a") as f:
-    f.write('\n[route_provider.lan]\nkind = "noop"\ndomain = "lan.test"\n')
+    f.write('\n[gateway_provider.lan]\nkind = "noop"\ndomain = "lan.test"\n')
 
   assigned = kelso_env.run("config", "routes-demo", "route.main=lan,web")
   assert assigned.returncode == 0, assigned.stderr
@@ -781,7 +781,7 @@ def test_a_route_published_through_two_providers_is_reachable_at_both(kelso_env)
     (["main=web", "main=web"], "route.main given more than once"),
   ],
 )
-def test_a_bad_set_of_route_providers_is_refused(kelso_env, routes, error):
+def test_a_bad_set_of_gateway_providers_is_refused(kelso_env, routes, error):
   args = [f"route.{route}" for route in routes]
   refused = kelso_env.run("config", "routes-demo", *args)
   assert refused.returncode == 1
@@ -922,7 +922,7 @@ def test_config_lists_app_options_in_their_own_section(kelso_env):
 
 
 def test_a_host_secret_is_encrypted_listed_revealed_and_unset(kelso_env):
-  route_key = "route_provider.nginx_proxy_manager.password"
+  route_key = "gateway_provider.nginx_proxy_manager.password"
   other_key = "backup.api_key"
   route_password = "correct horse battery staple"
 
@@ -962,15 +962,15 @@ def _with_npm_provider(kelso_env) -> str:
   kelso_env.set_route_address("10.0.0.5")
   text = kelso_env.config.read_text()
   kelso_env.config.write_text(
-    text + "\n[route_provider.lan]\n"
+    text + "\n[gateway_provider.lan]\n"
     'kind = "nginx_proxy_manager"\n'
     'domain = "home.lan"\n'
-    "[route_provider.lan.args]\n"
+    "[gateway_provider.lan.args]\n"
     'endpoint = "http://npm:81"\n'
     'email = "admin@home.lan"\n'
-    'password_secret = "route_provider.lan.password"\n'
+    'password_secret = "gateway_provider.lan.password"\n'
   )
-  return "route_provider.lan.password"
+  return "gateway_provider.lan.password"
 
 
 def test_a_secret_config_names_is_listed_as_missing_until_set(kelso_env):
@@ -979,7 +979,7 @@ def test_a_secret_config_names_is_listed_as_missing_until_set(kelso_env):
   listed = kelso_env.run("secret")
   assert listed.returncode == 0, listed.stderr
   assert _secret_rows(listed.stdout) == {name: "missing"}
-  assert "route_provider.lan.args.password_secret" in listed.stdout
+  assert "gateway_provider.lan.args.password_secret" in listed.stdout
   assert "`kelso secret set <name>`" in listed.stdout
 
   # The name alone reads the value from stdin when it is not a terminal.
@@ -1000,14 +1000,14 @@ def test_doctor_names_a_secret_config_needs_but_kelso_lacks(kelso_env):
   name = _with_npm_provider(kelso_env)
   ctx = KelsoCtx(load_config_file(kelso_env.config))
   found = [
-    p for p in _diagnose(kelso_env).problems if p.subject == "route_provider.lan"
+    p for p in _diagnose(kelso_env).problems if p.subject == "gateway_provider.lan"
   ]
   assert len(found) == 1
   assert f"`kelso secret set {name}`" in found[0].message
 
   ctx.kelso_db.set_secret(name, "hunter2")
   assert not [
-    p for p in _diagnose(kelso_env).problems if p.subject == "route_provider.lan"
+    p for p in _diagnose(kelso_env).problems if p.subject == "gateway_provider.lan"
   ]
 
 
@@ -1543,13 +1543,13 @@ def _diagnose(kelso_env):
   return diagnose(KelsoCtx(load_config_file(kelso_env.config)))
 
 
-# --- route provider --------------------------------------------------------
+# --- gateway provider --------------------------------------------------------
 #
 # The provider is stubbed here. Registering against a real Nginx Proxy Manager
 # is a live test; what these pin down is *when* kelso calls it.
 
 
-class _RecordingRouteProvider:
+class _RecordingGatewayProvider:
   def __init__(self, owners: dict[str, str] | None = None):
     self.registered = []
     self.unregistered = []
@@ -1571,10 +1571,10 @@ class _RecordingRouteProvider:
 
 @pytest.fixture
 def stub_provider(monkeypatch):
-  def load(owners: dict[str, str] | None = None) -> _RecordingRouteProvider:
-    provider = _RecordingRouteProvider(owners)
+  def load(owners: dict[str, str] | None = None) -> _RecordingGatewayProvider:
+    provider = _RecordingGatewayProvider(owners)
     monkeypatch.setattr(
-      "kelso.lib.lifecycle.routes.get_route_provider",
+      "kelso.lib.lifecycle.routes.get_gateway_provider",
       lambda ctx, tag: provider,
     )
     monkeypatch.setattr("kelso.lib.kelso.load_kelso_run_unit_status", lambda: {})
@@ -1606,11 +1606,11 @@ def test_duplicate_fqdn_is_rejected_before_compose_up(
   assert ["compose", "up", "-d"] not in docker_calls
 
 
-def test_an_unreachable_route_provider_does_not_stop_a_start(
+def test_an_unreachable_gateway_provider_does_not_stop_a_start(
   kelso_env, monkeypatch, stub_provider, caplog
 ):
   provider = stub_provider()
-  provider.route_owners = Mock(side_effect=RouteProviderUnreachable("no answer"))
+  provider.route_owners = Mock(side_effect=GatewayProviderUnreachable("no answer"))
   docker_calls = []
   monkeypatch.setattr(
     "kelso.lib.lifecycle.run.docker_run_command",
@@ -1705,11 +1705,11 @@ def test_reload_unpublishes_from_the_provider_a_route_was_loaded_with(
 ):
   kelso_env.config.write_text(
     kelso_env.config.read_text()
-    + '\n[route_provider.other]\nkind = "noop"\ndomain = "other.example"\n'
+    + '\n[gateway_provider.other]\nkind = "noop"\ndomain = "other.example"\n'
   )
-  providers = {"web": _RecordingRouteProvider(), "other": _RecordingRouteProvider()}
+  providers = {"web": _RecordingGatewayProvider(), "other": _RecordingGatewayProvider()}
   monkeypatch.setattr(
-    "kelso.lib.lifecycle.routes.get_route_provider", lambda ctx, tag: providers[tag]
+    "kelso.lib.lifecycle.routes.get_gateway_provider", lambda ctx, tag: providers[tag]
   )
   monkeypatch.setattr("kelso.lib.kelso.load_kelso_run_unit_status", lambda: {})
   monkeypatch.setattr(

@@ -10,25 +10,25 @@ import requests
 
 from kelso.lib.apps import AppID
 from kelso.lib.config import (
-  NONE_ROUTE_PROVIDER_TAG,
+  NONE_GATEWAY_PROVIDER_TAG,
   PLACEHOLDER_DOMAIN,
   Config,
-  RouteProviderEntry,
-  RouteProviderKind,
-  format_route_providers,
+  GatewayProviderEntry,
+  GatewayProviderKind,
+  format_gateway_providers,
   load_config_file,
-  parse_route_providers,
+  parse_gateway_providers,
 )
 from kelso.lib.gateways import (
   PROVIDERS,
-  CloudflareTunnelRouteProvider,
+  CloudflareTunnelGatewayProvider,
   GatewayProvider,
-  NginxProxyManagerRouteProvider,
-  NoopRouteProvider,
-  PangolinRouteProvider,
-  RouteProviderError,
+  GatewayProviderError,
+  NginxProxyManagerGatewayProvider,
+  NoopGatewayProvider,
+  PangolinGatewayProvider,
   RouteSpec,
-  get_route_provider,
+  get_gateway_provider,
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.routes import assigned_routes, preflight_app_routes
@@ -234,9 +234,9 @@ def test_a_route_record_from_before_multiple_providers_still_loads():
   record = _assigned(spec, "main").record()
   del record["providers"]
   assert AssignedRoute.from_record({**record, "provider": "web"}).providers == ("web",)
-  none = AssignedRoute.from_record({**record, "provider": NONE_ROUTE_PROVIDER_TAG})
+  none = AssignedRoute.from_record({**record, "provider": NONE_GATEWAY_PROVIDER_TAG})
   assert none.providers == ()
-  assert none.primary_provider == NONE_ROUTE_PROVIDER_TAG
+  assert none.primary_provider == NONE_GATEWAY_PROVIDER_TAG
   both = _assigned(spec, "main", providers=("a", "b"))
   assert AssignedRoute.from_record(json.loads(json.dumps(both.record()))) == both
 
@@ -250,10 +250,10 @@ def test_a_route_record_from_before_multiple_providers_still_loads():
     ("none", []),
   ],
 )
-def test_route_providers_parse_in_order(raw, tags):
-  assert parse_route_providers("main", raw) == tags
+def test_gateway_providers_parse_in_order(raw, tags):
+  assert parse_gateway_providers("main", raw) == tags
   if tags:
-    assert parse_route_providers("main", format_route_providers(tags)) == tags
+    assert parse_gateway_providers("main", format_gateway_providers(tags)) == tags
 
 
 @pytest.mark.parametrize(
@@ -265,9 +265,9 @@ def test_route_providers_parse_in_order(raw, tags):
     ("npm,npm", "npm listed more than once"),
   ],
 )
-def test_route_providers_refuse_a_bad_set(raw, match):
+def test_gateway_providers_refuse_a_bad_set(raw, match):
   with pytest.raises(ValueError, match=match):
-    parse_route_providers("main", raw)
+    parse_gateway_providers("main", raw)
 
 
 # ── validation ────────────────────────────────────────────────────────────
@@ -575,30 +575,30 @@ env = { HOST = "${klso.host}" }
     )
 
 
-def _config(tmp_path: Path, route_providers: dict) -> Config:
+def _config(tmp_path: Path, gateway_providers: dict) -> Config:
   return Config(
     config_path=tmp_path / "config.toml",
     kelso_root=tmp_path,
     master_key=master_key_from(TEST_SEED),
     port_base=41000,
     route_address="192.168.1.10",
-    default_route_provider="web",
-    route_providers={
-      NONE_ROUTE_PROVIDER_TAG: RouteProviderEntry(
+    default_gateway_provider="web",
+    gateway_providers={
+      NONE_GATEWAY_PROVIDER_TAG: GatewayProviderEntry(
         kind="noop", domain=PLACEHOLDER_DOMAIN
       ),
-      **route_providers,
+      **gateway_providers,
     },
   )
 
 
 def _ctx(
   tmp_path: Path,
-  route_providers: dict,
+  gateway_providers: dict,
   *,
   secrets: dict[str, str] | None = None,
 ) -> KelsoCtx:
-  ctx = KelsoCtx(_config(tmp_path, route_providers))
+  ctx = KelsoCtx(_config(tmp_path, gateway_providers))
   for name, value in (secrets or {}).items():
     ctx.kelso_db.set_secret(name, value)
   return ctx
@@ -606,7 +606,7 @@ def _ctx(
 
 # ── provider dispatch ──────────────────────────────────────────────────────
 def test_every_config_kind_has_a_provider():
-  assert set(get_args(RouteProviderKind)) == set(PROVIDERS)
+  assert set(get_args(GatewayProviderKind)) == set(PROVIDERS)
 
 
 def test_provider_must_implement_from_config(tmp_path):
@@ -616,7 +616,7 @@ def test_provider_must_implement_from_config(tmp_path):
   with pytest.raises(NotImplementedError):
     Halfway.from_config(
       "web",
-      RouteProviderEntry(kind="noop", domain="home.example"),
+      GatewayProviderEntry(kind="noop", domain="home.example"),
       KelsoCtx(_config(tmp_path, {})),
     )
 
@@ -626,11 +626,11 @@ def test_required_args_are_checked_against_the_tagged_block():
     KIND = "demanding"
     REQUIRED_ARGS = ("endpoint", "token")
 
-  conf = RouteProviderEntry(
+  conf = GatewayProviderEntry(
     kind="noop", domain="home.example", args={"endpoint": "http://x", "token": ""}
   )
   # An empty value is as missing as an absent key, and the error names the block.
-  with pytest.raises(RouteProviderError, match=r"route_provider.web.args: missing"):
+  with pytest.raises(GatewayProviderError, match=r"gateway_provider.web.args: missing"):
     Demanding._args("web", conf)
 
   conf.args["token"] = "t"
@@ -641,7 +641,7 @@ def test_required_args_are_checked_against_the_tagged_block():
 
 
 def _npm_provider():
-  return NginxProxyManagerRouteProvider(
+  return NginxProxyManagerGatewayProvider(
     endpoint="http://npm.example",
     email="admin@example.com",
     password="test-password",
@@ -650,11 +650,11 @@ def _npm_provider():
   )
 
 
-def test_documented_route_provider_config_constructs(tmp_path):
+def test_documented_gateway_provider_config_constructs(tmp_path):
   ctx = _ctx(
     tmp_path,
     {
-      "web": RouteProviderEntry(
+      "web": GatewayProviderEntry(
         kind="nginx_proxy_manager",
         domain="home.example",
         args={
@@ -667,9 +667,9 @@ def test_documented_route_provider_config_constructs(tmp_path):
     secrets={"npm.password": "test-password"},
   )
 
-  provider = get_route_provider(ctx, "web")
+  provider = get_gateway_provider(ctx, "web")
 
-  assert isinstance(provider, NginxProxyManagerRouteProvider)
+  assert isinstance(provider, NginxProxyManagerGatewayProvider)
   assert provider.email == "admin@example.com"
   assert provider.route_address == "192.168.1.10"
   assert provider.kelso_domain == "home.example"
@@ -679,7 +679,7 @@ def test_register_route_requires_wildcard_certificate():
   provider = _npm_provider()
   provider._wildcard_certificate_id = Mock(return_value=None)
 
-  with pytest.raises(RouteProviderError, match="wildcard certificate"):
+  with pytest.raises(GatewayProviderError, match="wildcard certificate"):
     provider.register_route(
       RouteSpec(AppID("io.test.photos"), 41000, "photos", "home.example")
     )
@@ -718,7 +718,7 @@ def test_register_route_creates_updates_and_refuses_foreign_owner():
     "id": 43,
     "meta": {"kelso_app": "io.test.other"},
   }
-  with pytest.raises(RouteProviderError, match="already owned"):
+  with pytest.raises(GatewayProviderError, match="already owned"):
     provider.register_route(RouteSpec(app, 41002, "photos", "home.example"))
 
 
@@ -804,7 +804,7 @@ POLICY = "closed-spea-hammondii"
 def _pangolin_provider(
   site: str = SITE, resolved: int | None = 3, shared_policy: str | None = None
 ):
-  provider = PangolinRouteProvider(
+  provider = PangolinGatewayProvider(
     endpoint="https://pangolin.example:3003",
     api_key="test-key",
     org_id="acme",
@@ -823,7 +823,7 @@ def _pangolin_ctx(tmp_path: Path, args: dict[str, str]):
     secrets[secret] = "test-key"
   return _ctx(
     tmp_path,
-    {"web": RouteProviderEntry(kind="pangolin", domain="home.example", args=args)},
+    {"web": GatewayProviderEntry(kind="pangolin", domain="home.example", args=args)},
     secrets=secrets,
   )
 
@@ -837,9 +837,9 @@ PANGOLIN_ARGS = {
 
 
 def test_pangolin_config_constructs(tmp_path):
-  provider = get_route_provider(_pangolin_ctx(tmp_path, PANGOLIN_ARGS), "web")
+  provider = get_gateway_provider(_pangolin_ctx(tmp_path, PANGOLIN_ARGS), "web")
 
-  assert isinstance(provider, PangolinRouteProvider)
+  assert isinstance(provider, PangolinGatewayProvider)
   assert provider.org_id == "acme"
   assert provider.site == SITE
   assert provider.route_address == "192.168.1.10"
@@ -849,7 +849,7 @@ def test_pangolin_config_constructs(tmp_path):
 
 def test_pangolin_config_passes_shared_policy(tmp_path):
   args = {**PANGOLIN_ARGS, "shared_policy": POLICY}
-  provider = get_route_provider(_pangolin_ctx(tmp_path, args), "web")
+  provider = get_gateway_provider(_pangolin_ctx(tmp_path, args), "web")
   assert provider.shared_policy == POLICY
 
 
@@ -860,19 +860,19 @@ def test_pangolin_empty_shared_policy_is_unset():
 
 def test_pangolin_config_tags_can_carry_different_shared_policies(tmp_path):
   ctx = _pangolin_ctx(tmp_path, PANGOLIN_ARGS)
-  ctx.config.route_providers["closed"] = RouteProviderEntry(
+  ctx.config.gateway_providers["closed"] = GatewayProviderEntry(
     kind="pangolin",
     domain="home.example",
     args={**PANGOLIN_ARGS, "shared_policy": POLICY},
   )
-  ctx.config.route_providers["open"] = RouteProviderEntry(
+  ctx.config.gateway_providers["open"] = GatewayProviderEntry(
     kind="pangolin",
     domain="open.example",
     args={**PANGOLIN_ARGS, "shared_policy": "open-policy-slug"},
   )
 
-  closed = get_route_provider(ctx, "closed")
-  opened = get_route_provider(ctx, "open")
+  closed = get_gateway_provider(ctx, "closed")
+  opened = get_gateway_provider(ctx, "open")
 
   assert closed.shared_policy == POLICY
   assert opened.shared_policy == "open-policy-slug"
@@ -964,7 +964,7 @@ def test_pangolin_refuses_an_unknown_site():
   provider = _pangolin_provider(site="no-such-site", resolved=None)
   provider._request = Mock(return_value={})
 
-  with pytest.raises(RouteProviderError, match="has no site 'no-such-site'"):
+  with pytest.raises(GatewayProviderError, match="has no site 'no-such-site'"):
     provider._site_id()
 
 
@@ -987,9 +987,9 @@ def test_config_requires_route_address_for_proxying_providers(tmp_path):
   config = tmp_path / "config.toml"
   config.write_text(
     """
-default_route_provider = "web"
+default_gateway_provider = "web"
 
-[route_provider.web]
+[gateway_provider.web]
 kind = "pangolin"
 domain = "home.example"
 """
@@ -1002,9 +1002,9 @@ def test_config_allows_missing_route_address_when_only_noop(tmp_path):
   config = tmp_path / "config.toml"
   config.write_text(
     """
-default_route_provider = "web"
+default_gateway_provider = "web"
 
-[route_provider.web]
+[gateway_provider.web]
 kind = "noop"
 domain = "home.example"
 """
@@ -1021,8 +1021,8 @@ domain = "home.example"
   ],
 )
 def test_pangolin_refuses_a_non_https_endpoint(endpoint):
-  with pytest.raises(RouteProviderError, match="is not https"):
-    PangolinRouteProvider(
+  with pytest.raises(GatewayProviderError, match="is not https"):
+    PangolinGatewayProvider(
       endpoint=endpoint,
       api_key="test-key",
       org_id="acme",
@@ -1033,7 +1033,7 @@ def test_pangolin_refuses_a_non_https_endpoint(endpoint):
 
 
 def test_pangolin_https_endpoint_keeps_case_and_drops_trailing_slash():
-  provider = PangolinRouteProvider(
+  provider = PangolinGatewayProvider(
     endpoint="HTTPS://Pangolin.Example:3003/",
     api_key="test-key",
     org_id="acme",
@@ -1049,19 +1049,19 @@ def test_pangolin_config_refuses_plaintext_endpoint(tmp_path):
   ctx = _pangolin_ctx(
     tmp_path, {**PANGOLIN_ARGS, "endpoint": "http://pangolin.example"}
   )
-  with pytest.raises(RouteProviderError, match="is not https"):
-    get_route_provider(ctx, "web")
+  with pytest.raises(GatewayProviderError, match="is not https"):
+    get_gateway_provider(ctx, "web")
 
 
 def test_pangolin_config_does_not_touch_the_network(tmp_path):
-  provider = get_route_provider(_pangolin_ctx(tmp_path, PANGOLIN_ARGS), "web")
+  provider = get_gateway_provider(_pangolin_ctx(tmp_path, PANGOLIN_ARGS), "web")
   assert provider._resolved_site_id is None
 
 
 def test_pangolin_config_reports_missing_args(tmp_path):
   args = {k: v for k, v in PANGOLIN_ARGS.items() if k != "org_id"}
-  with pytest.raises(RouteProviderError, match="org_id"):
-    get_route_provider(_pangolin_ctx(tmp_path, args), "web")
+  with pytest.raises(GatewayProviderError, match="org_id"):
+    get_gateway_provider(_pangolin_ctx(tmp_path, args), "web")
 
 
 def test_pangolin_register_creates_resource_and_target():
@@ -1125,7 +1125,7 @@ def test_pangolin_register_refuses_foreign_owner():
     }
   )
 
-  with pytest.raises(RouteProviderError, match="already owned"):
+  with pytest.raises(GatewayProviderError, match="already owned"):
     provider.register_route(
       RouteSpec(AppID("io.test.photos"), 41000, "photos", "home.example")
     )
@@ -1205,7 +1205,7 @@ def test_pangolin_route_owners_maps_name_prefix():
 def test_pangolin_validate_reports_missing_domain_and_site():
   provider = _pangolin_provider()
   provider._domain = Mock(return_value=None)
-  provider._request = Mock(side_effect=RouteProviderError("404"))
+  provider._request = Mock(side_effect=GatewayProviderError("404"))
 
   errors = provider.validate()
 
@@ -1314,7 +1314,7 @@ def test_pangolin_register_refuses_unknown_shared_policy():
   provider._request = Mock(return_value={"policies": []})
 
   with pytest.raises(
-    RouteProviderError, match="has no shared policy 'closed-spea-hammondii'"
+    GatewayProviderError, match="has no shared policy 'closed-spea-hammondii'"
   ):
     provider.register_route(
       RouteSpec(AppID("io.test.photos"), 41000, "photos", "home.example")
@@ -1338,7 +1338,7 @@ def test_pangolin_validate_reports_missing_shared_policy():
   assert any("has no shared policy 'closed-spea-hammondii'" in e for e in errors)
 
 
-# ── preflight against the route provider ───────────────────────────────────
+# ── preflight against the gateway provider ───────────────────────────────────
 def _assigned(
   spec, route_name: str, host_port: int = 41000, providers: tuple[str, ...] = ()
 ) -> AssignedRoute:
@@ -1414,33 +1414,33 @@ def _preflight_with(provider, spec):
   ctx = SimpleNamespace(
     config=SimpleNamespace(
       provider_domain=lambda tag: "home.example",
-      route_providers={"web": {"kind": "noop", "domain": "home.example"}},
+      gateway_providers={"web": {"kind": "noop", "domain": "home.example"}},
     ),
     kelso_db=lambda: None,
     app_store=lambda _app: store,
   )
-  with patch("kelso.lib.lifecycle.routes.get_route_provider", return_value=provider):
+  with patch("kelso.lib.lifecycle.routes.get_gateway_provider", return_value=provider):
     preflight_app_routes(_run_data(spec), ctx)
 
 
 def test_preflight_allows_free_and_own_routes():
-  provider = NoopRouteProvider()
+  provider = NoopGatewayProvider()
   provider.register_route(RouteSpec(AppID("flame"), 41000, "flame", "home.example"))
   _preflight_with(provider, _web_spec("flame", "flame"))
-  _preflight_with(NoopRouteProvider(), _web_spec("fresh", "fresh"))
+  _preflight_with(NoopGatewayProvider(), _web_spec("fresh", "fresh"))
 
 
 def test_preflight_refuses_foreign_owner():
-  provider = NoopRouteProvider()
+  provider = NoopGatewayProvider()
   provider.register_route(RouteSpec(AppID("first"), 41000, "shared", "home.example"))
-  with pytest.raises(RouteProviderError, match="already owned by app 'first'"):
+  with pytest.raises(GatewayProviderError, match="already owned by app 'first'"):
     _preflight_with(provider, _web_spec("second", "shared"))
 
 
 def test_noop_first_publisher_wins():
-  provider = NoopRouteProvider()
+  provider = NoopGatewayProvider()
   provider.register_route(RouteSpec(AppID("first"), 41000, "photos", "home.example"))
-  with pytest.raises(RouteProviderError, match="already owned"):
+  with pytest.raises(GatewayProviderError, match="already owned"):
     provider.register_route(RouteSpec(AppID("second"), 41001, "photos", "home.example"))
   provider.register_route(RouteSpec(AppID("first"), 41002, "photos", "home.example"))
   assert provider.routes["photos"] == ":41002"
@@ -1489,7 +1489,7 @@ class _FakeCloudflare:
 
 
 def _cf_provider(api=None):
-  provider = CloudflareTunnelRouteProvider(
+  provider = CloudflareTunnelGatewayProvider(
     account_id="acct-1",
     tunnel_id=TUNNEL,
     api_token="cf-token",
@@ -1504,7 +1504,7 @@ def test_documented_cloudflare_config_constructs(tmp_path):
   ctx = _ctx(
     tmp_path,
     {
-      "cf": RouteProviderEntry(
+      "cf": GatewayProviderEntry(
         kind="cloudflare_tunnel",
         domain="home.example",
         args={
@@ -1517,9 +1517,9 @@ def test_documented_cloudflare_config_constructs(tmp_path):
     secrets={"cf.api_token": "cf-token"},
   )
 
-  provider = get_route_provider(ctx, "cf")
+  provider = get_gateway_provider(ctx, "cf")
 
-  assert isinstance(provider, CloudflareTunnelRouteProvider)
+  assert isinstance(provider, CloudflareTunnelGatewayProvider)
   assert provider.tunnel_id == TUNNEL
   assert provider.route_address == "192.168.1.10"
   assert provider.kelso_domain == "home.example"
@@ -1582,7 +1582,9 @@ def test_cloudflare_register_refuses_a_hostname_it_does_not_own():
   )
   provider = _cf_provider(api)
 
-  with pytest.raises(RouteProviderError, match="already owned by app 'io.test.other'"):
+  with pytest.raises(
+    GatewayProviderError, match="already owned by app 'io.test.other'"
+  ):
     provider.register_route(
       RouteSpec(AppID("io.test.photos"), 41000, "photos", "home.example")
     )
@@ -1597,7 +1599,7 @@ def test_cloudflare_register_refuses_a_record_with_no_kelso_comment():
   )
   provider = _cf_provider(api)
 
-  with pytest.raises(RouteProviderError, match="non-Kelso proxy host"):
+  with pytest.raises(GatewayProviderError, match="non-Kelso proxy host"):
     provider.register_route(
       RouteSpec(AppID("io.test.photos"), 41000, "photos", "home.example")
     )
@@ -1682,7 +1684,7 @@ def test_cloudflare_missing_zone_names_the_domain():
   provider = _cf_provider()
   provider._request = Mock(return_value=[])
 
-  with pytest.raises(RouteProviderError, match="no zone 'home.example'"):
+  with pytest.raises(GatewayProviderError, match="no zone 'home.example'"):
     provider.zone_id()
 
 
@@ -1715,7 +1717,7 @@ def test_cloudflare_validate_reports_a_locally_managed_tunnel():
 
 
 def test_cloudflare_validate_refuses_a_loopback_route_address():
-  provider = CloudflareTunnelRouteProvider(
+  provider = CloudflareTunnelGatewayProvider(
     account_id="acct-1",
     tunnel_id=TUNNEL,
     api_token="cf-token",

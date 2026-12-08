@@ -18,7 +18,7 @@ from kelso.lib.run_layout import loaded_routes
 
 
 def _on_a_gateway(app: AppID, ctx: KelsoCtx) -> bool:
-  providers = ctx.config.route_providers
+  providers = ctx.config.gateway_providers
   return any(
     tag in providers
     and (cls := PROVIDERS.get(providers[tag].kind)) is not None
@@ -54,7 +54,7 @@ def create_gateway_app(ctx_factory: Callable[[], KelsoCtx]) -> FastAPI:
       raise HTTPException(
         403,
         f"{resolved} must declare [sign_in] and have a route on a gateway "
-        "route provider",
+        "gateway provider",
       )
     store = ctx.app_store(resolved)
     values = {}

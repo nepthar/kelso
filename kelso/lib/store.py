@@ -8,7 +8,7 @@ from typing import Any, Protocol
 
 from cryptography.fernet import InvalidToken
 
-from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG, Config
+from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG, Config
 
 from . import kproxy
 from .crypto import CryptoEngine, crypto_from_config
@@ -77,7 +77,7 @@ def _decrypt_or_none(crypto: CryptoEngine, blob: str) -> str | None:
 
 def _route_tags(value: Any) -> list[str] | None:
   if isinstance(value, str):
-    return [] if value == NONE_ROUTE_PROVIDER_TAG else [value]
+    return [] if value == NONE_GATEWAY_PROVIDER_TAG else [value]
   if isinstance(value, list) and all(isinstance(tag, str) for tag in value):
     return value
   return None

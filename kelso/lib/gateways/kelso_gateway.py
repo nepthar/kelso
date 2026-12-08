@@ -1,4 +1,4 @@
-"""The route provider for a gateway app (kelso-gw): one file per app.
+"""The gateway provider for a gateway app (kelso-gw): one file per app.
 
 Kelso writes `apps/<app-id>.toml` into the gateway app's `temp` volume and is
 the only writer of that folder. The file holds the app's routes on this
@@ -17,13 +17,13 @@ from typing import TYPE_CHECKING, Any
 import tomlkit
 
 from kelso.lib.apps import AppID
-from kelso.lib.config import GATEWAY_APP, RouteProviderEntry
+from kelso.lib.config import GATEWAY_APP, GatewayProviderEntry
 from kelso.lib.docker import running_apps
 from kelso.lib.run_layout import loaded_routes
 
 from .base import (
   GatewayProvider,
-  RouteProviderError,
+  GatewayProviderError,
   RouteSpec,
   refuse_foreign_route,
   route_ip,
@@ -39,7 +39,7 @@ AUTH_SUBDOMAIN_CONFIG = "auth_subdomain"
 DEFAULT_AUTH_SUBDOMAIN = "auth"
 
 
-def gateway_app(conf: RouteProviderEntry) -> AppID:
+def gateway_app(conf: GatewayProviderEntry) -> AppID:
   return AppID(conf.args.get("app") or GATEWAY_APP)
 
 
@@ -55,7 +55,7 @@ class KelsoGatewayProvider(GatewayProvider):
 
   @classmethod
   def from_config(
-    cls, tag: str, conf: RouteProviderEntry, ctx: KelsoCtx
+    cls, tag: str, conf: GatewayProviderEntry, ctx: KelsoCtx
   ) -> KelsoGatewayProvider:
     app = gateway_app(conf)
     return cls(
@@ -115,8 +115,8 @@ class KelsoGatewayProvider(GatewayProvider):
 
   def register_route(self, route: RouteSpec):
     if not self.loaded:
-      raise RouteProviderError(
-        f"route provider {self.tag} sends routes to {self.app}, which is not "
+      raise GatewayProviderError(
+        f"gateway provider {self.tag} sends routes to {self.app}, which is not "
         f"loaded; run `kelso load {self.app}`"
       )
     owner = self.route_owners().get(route.subdomain)

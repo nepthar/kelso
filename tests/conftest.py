@@ -58,9 +58,9 @@ CONFIG = """\
 port_base = 41000
 docker_in_vm = false
 route_address = "127.0.0.1"
-default_route_provider = "web"
+default_gateway_provider = "web"
 
-[route_provider.web]
+[gateway_provider.web]
 kind = "noop"
 domain = "kelso.localhost"
 

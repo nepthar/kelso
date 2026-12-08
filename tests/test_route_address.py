@@ -240,26 +240,26 @@ def test_start_refuses_an_adapter_this_host_does_not_have(kelso_env, adapters):
 
 
 def test_providers_point_at_the_first_adapters_address(kelso_env, adapters):
-  from kelso.lib.gateways import get_route_provider
+  from kelso.lib.gateways import get_gateway_provider
   from kelso.lib.kelso import KelsoCtx
 
   kelso_env.set_route_address("wlan0,eth0")
   kelso_env.config.write_text(
     kelso_env.config.read_text()
     + """
-[route_provider.npm]
+[gateway_provider.npm]
 kind = "nginx_proxy_manager"
 domain = "home.example"
-[route_provider.npm.args]
+[gateway_provider.npm.args]
 endpoint = "http://npm:81"
 email = "a@b.c"
-password_secret = "route_provider.npm.password"
+password_secret = "gateway_provider.npm.password"
 """
   )
   ctx = KelsoCtx(load_config_file(kelso_env.config))
-  ctx.kelso_db.set_secret("route_provider.npm.password", "pw")
+  ctx.kelso_db.set_secret("gateway_provider.npm.password", "pw")
 
-  assert get_route_provider(ctx, "npm").route_address == "192.168.1.20"
+  assert get_gateway_provider(ctx, "npm").route_address == "192.168.1.20"
 
 
 # ── when an adapter's address moves ────────────────────────────────────────

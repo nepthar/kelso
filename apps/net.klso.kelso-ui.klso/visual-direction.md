@@ -262,11 +262,11 @@ Configuration; Connections; Ports; Commands; Volumes; Run units.
   size and description. Run units show only the image, the command and the
   folded environment.
 
-- Info lists one address per route: the default route provider's if the route
+- Info lists one address per route: the default gateway provider's if the route
   is published there, otherwise the next provider's, otherwise the host port.
   An admin route carries an `admin` tag.
 - Ports lists every published port: `unit:port`, protocol, name, description,
-  and one link per route provider plus the host port. A port with no web
+  and one link per gateway provider plus the host port. A port with no web
   address has an empty links cell.
 
 **Shell.** The terminal fills everything under the header bar and its ribbon,

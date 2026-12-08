@@ -6,13 +6,13 @@ from typing import TYPE_CHECKING, Any
 import requests
 
 from kelso.lib.apps import AppID
-from kelso.lib.config import RouteProviderEntry
+from kelso.lib.config import GatewayProviderEntry
 from kelso.lib.configflow import ConfigField
 
 from .base import (
   GatewayProvider,
-  RouteProviderError,
-  RouteProviderUnreachable,
+  GatewayProviderError,
+  GatewayProviderUnreachable,
   RouteSpec,
   refuse_foreign_route,
   route_ip,
@@ -27,7 +27,7 @@ logger = logging.getLogger("kelso.routes")
 LOOPBACK_ADDRESSES = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
 
 
-class CloudflareTunnelRouteProvider(GatewayProvider):
+class CloudflareTunnelGatewayProvider(GatewayProvider):
   KIND = "cloudflare_tunnel"
   REQUIRED_ARGS = ("account_id", "tunnel_id", "api_token_secret")
 
@@ -58,9 +58,9 @@ class CloudflareTunnelRouteProvider(GatewayProvider):
   def from_config(
     cls,
     tag: str,
-    conf: RouteProviderEntry,
+    conf: GatewayProviderEntry,
     ctx: KelsoCtx,
-  ) -> CloudflareTunnelRouteProvider:
+  ) -> CloudflareTunnelGatewayProvider:
     args = cls._args(tag, conf)
     api_token = cls._secret(ctx.kelso_db, args.pop("api_token_secret"))
     return cls(
@@ -112,7 +112,7 @@ class CloudflareTunnelRouteProvider(GatewayProvider):
 
   def _request(self, method: str, path: str, **kwargs) -> Any:
     if not self._api_token:
-      raise RouteProviderError("A Cloudflare API token is required to authenticate")
+      raise GatewayProviderError("A Cloudflare API token is required to authenticate")
 
     headers = kwargs.pop("headers", {})
     headers["Authorization"] = f"Bearer {self._api_token}"
@@ -125,14 +125,14 @@ class CloudflareTunnelRouteProvider(GatewayProvider):
         **kwargs,
       )
     except requests.RequestException as e:
-      raise RouteProviderUnreachable(f"Cloudflare {method} {path} failed: {e}") from e
+      raise GatewayProviderUnreachable(f"Cloudflare {method} {path} failed: {e}") from e
 
     if not resp.ok:
-      raise RouteProviderError(self._failure(method, path, resp))
+      raise GatewayProviderError(self._failure(method, path, resp))
 
     body = resp.json() if resp.content else {}
     if isinstance(body, dict) and not body.get("success", True):
-      raise RouteProviderError(self._failure(method, path, resp))
+      raise GatewayProviderError(self._failure(method, path, resp))
     return body.get("result") if isinstance(body, dict) else body
 
   # ── zone ──────────────────────────────────────────────────────────────
@@ -141,7 +141,7 @@ class CloudflareTunnelRouteProvider(GatewayProvider):
     if self._zone_id is None:
       zones = self._request("GET", "/zones", params={"name": self.kelso_domain}) or []
       if not zones:
-        raise RouteProviderError(
+        raise GatewayProviderError(
           f"Cloudflare has no zone {self.kelso_domain!r} on this account; add the "
           f"domain to Cloudflare, or set args.zone_id if the token cannot list zones"
         )
@@ -215,13 +215,13 @@ class CloudflareTunnelRouteProvider(GatewayProvider):
   def validate(self) -> list[str]:
     try:
       self._request("GET", "/user/tokens/verify")
-    except RouteProviderError as e:
+    except GatewayProviderError as e:
       return [str(e)]
 
     errors: list[str] = []
     try:
       self.zone_id()
-    except RouteProviderError as e:
+    except GatewayProviderError as e:
       errors.append(str(e))
 
     try:
@@ -245,7 +245,7 @@ class CloudflareTunnelRouteProvider(GatewayProvider):
           f"config.yml and ignores the ingress rules kelso writes. Recreate it "
           f"in the dashboard (Zero Trust > Networks > Tunnels)"
         )
-    except RouteProviderError as e:
+    except GatewayProviderError as e:
       errors.append(f"Cloudflare tunnel {self.tunnel_id} is not usable: {e}")
 
     if self.route_address in LOOPBACK_ADDRESSES:

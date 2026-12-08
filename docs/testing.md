@@ -124,7 +124,7 @@ stop kelsod`) takes group 0 down with it.
 smoke test — two units, a generated secret shared between them, and a real
 health dependency.
 
-**Nginx Proxy Manager route provider.** `test_cli.py` stubs the provider and
+**Nginx Proxy Manager gateway provider.** `test_cli.py` stubs the provider and
 only pins down *when* kelso calls it. Against a real NPM: token fetch, cache
 and expiry, the wildcard certificate lookup, refusing a route another app
 already owns, that `kelso stop` leaves the route up, and teardown on reload

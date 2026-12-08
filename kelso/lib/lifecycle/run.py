@@ -15,7 +15,7 @@ from kelso.lib.docker import (
   server_major,
   sink_output,
 )
-from kelso.lib.gateways import RouteProviderError, RouteProviderUnreachable
+from kelso.lib.gateways import GatewayProviderError, GatewayProviderUnreachable
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle._common import container_recovery_message, logger
 from kelso.lib.lifecycle.load import (
@@ -97,12 +97,12 @@ def start(
     # From what runs now, so a moved route_address is bound where it resolves.
     write_compose(spec, run_data, ctx)
 
-    unreachable: RouteProviderUnreachable | None = None
+    unreachable: GatewayProviderUnreachable | None = None
     try:
       preflight_app_routes(run_data, ctx)
-    except RouteProviderUnreachable as e:
+    except GatewayProviderUnreachable as e:
       unreachable = e
-    except RouteProviderError as e:
+    except GatewayProviderError as e:
       record_app_action("start-failed", app, ctx)
       raise ValueError(str(e)) from e
 
@@ -134,9 +134,9 @@ def start(
       if unreachable is None:
         register_app_routes(run_data, ctx, spec.sign_in)
         notify_app_started(app, ctx)
-    except RouteProviderUnreachable as e:
+    except GatewayProviderUnreachable as e:
       unreachable = e
-    except RouteProviderError as e:
+    except GatewayProviderError as e:
       record_app_action("start-failed", app, ctx)
       raise ValueError(
         f"{e}. Containers may still be running; run `kelso stop {app}` to stop them."
@@ -144,7 +144,7 @@ def start(
     if unreachable:
       logger.warning(
         "%s is running, but its routes are not published: %s. "
-        "Run `kelso start %s` again once the route provider answers.",
+        "Run `kelso start %s` again once the gateway provider answers.",
         app,
         unreachable,
         app,

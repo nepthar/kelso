@@ -5,13 +5,13 @@ from typing import TYPE_CHECKING
 
 import requests
 
-from kelso.lib.config import RouteProviderEntry
+from kelso.lib.config import GatewayProviderEntry
 from kelso.lib.configflow import ConfigField
 
 from .base import (
   GatewayProvider,
-  RouteProviderError,
-  RouteProviderUnreachable,
+  GatewayProviderError,
+  GatewayProviderUnreachable,
   RouteSpec,
   refuse_foreign_route,
   route_ip,
@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("kelso.routes")
 
 
-class PangolinRouteProvider(GatewayProvider):
+class PangolinGatewayProvider(GatewayProvider):
   KIND = "pangolin"
   REQUIRED_ARGS = ("endpoint", "org_id", "site", "api_key_secret")
 
@@ -51,9 +51,9 @@ class PangolinRouteProvider(GatewayProvider):
   def from_config(
     cls,
     tag: str,
-    conf: RouteProviderEntry,
+    conf: GatewayProviderEntry,
     ctx: KelsoCtx,
-  ) -> PangolinRouteProvider:
+  ) -> PangolinGatewayProvider:
     args = cls._args(tag, conf)
     api_key = cls._secret(ctx.kelso_db, args.pop("api_key_secret"))
     return cls(
@@ -95,7 +95,7 @@ class PangolinRouteProvider(GatewayProvider):
   def _https_endpoint(endpoint: str) -> str:
     endpoint = endpoint.rstrip("/")
     if not endpoint.lower().startswith("https://"):
-      raise RouteProviderError(
+      raise GatewayProviderError(
         f"Pangolin endpoint {endpoint!r} is not https. Kelso sends the API key "
         f"as a bearer token on every request and will not do that in the clear; "
         f"set args.endpoint to https://<host> and serve the API over TLS"
@@ -137,7 +137,7 @@ class PangolinRouteProvider(GatewayProvider):
 
   def _request(self, method: str, path: str, action: str, **kwargs):
     if not self._api_key:
-      raise RouteProviderError("A Pangolin API key is required to authenticate")
+      raise GatewayProviderError("A Pangolin API key is required to authenticate")
 
     url = f"{self.endpoint}{self.API_PREFIX}{path}"
     headers = kwargs.pop("headers", {})
@@ -147,10 +147,10 @@ class PangolinRouteProvider(GatewayProvider):
         method, url, headers=headers, timeout=self._timeout, **kwargs
       )
     except requests.RequestException as e:
-      raise RouteProviderUnreachable(f"Pangolin {method} {path} failed: {e}") from e
+      raise GatewayProviderUnreachable(f"Pangolin {method} {path} failed: {e}") from e
 
     if not resp.ok:
-      raise RouteProviderError(self._failure(method, path, resp, action))
+      raise GatewayProviderError(self._failure(method, path, resp, action))
 
     body = resp.json() if resp.content else {}
     return body.get("data") if isinstance(body, dict) else body
@@ -164,7 +164,7 @@ class PangolinRouteProvider(GatewayProvider):
       )
       site_id = data.get("siteId")
       if site_id is None:
-        raise RouteProviderError(
+        raise GatewayProviderError(
           f"Pangolin org {self.org_id!r} has no site {self.site!r}; use the name "
           f"from the site's URL in the Pangolin dashboard"
         )
@@ -191,7 +191,7 @@ class PangolinRouteProvider(GatewayProvider):
           self._resolved_policy_id = int(policy["resourcePolicyId"])
           break
       else:
-        raise RouteProviderError(
+        raise GatewayProviderError(
           f"Pangolin org {self.org_id!r} has no shared policy "
           f"{self.shared_policy!r}; use the name from the policy's URL in "
           f"the Pangolin dashboard"
@@ -222,7 +222,7 @@ class PangolinRouteProvider(GatewayProvider):
   def _domain_id(self) -> str:
     domain = self._domain()
     if domain is None:
-      raise RouteProviderError(
+      raise GatewayProviderError(
         f"Pangolin org {self.org_id!r} has no domain {self.kelso_domain!r}; "
         f"add it in Pangolin before publishing routes there"
       )
@@ -288,7 +288,7 @@ class PangolinRouteProvider(GatewayProvider):
   def validate(self) -> list[str]:
     try:
       domain = self._domain()
-    except RouteProviderError as e:
+    except GatewayProviderError as e:
       return [str(e)]
 
     errors: list[str] = []
@@ -299,13 +299,13 @@ class PangolinRouteProvider(GatewayProvider):
 
     try:
       self._request("GET", f"/site/{self._site_id()}", "getSite")
-    except RouteProviderError as e:
+    except GatewayProviderError as e:
       errors.append(f"Pangolin site {self.site!r} is not usable: {e}")
 
     if self.shared_policy:
       try:
         self._policy_id()
-      except RouteProviderError as e:
+      except GatewayProviderError as e:
         errors.append(str(e))
 
     return errors
@@ -346,7 +346,7 @@ class PangolinRouteProvider(GatewayProvider):
         },
       )
       if not resource or "resourceId" not in resource:
-        raise RouteProviderError(
+        raise GatewayProviderError(
           f"Pangolin did not return a resource id when creating {domain_name}"
         )
       # Nothing to clear on a resource that did not exist a moment ago.

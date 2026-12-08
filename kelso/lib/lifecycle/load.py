@@ -7,7 +7,7 @@ from kelso.lib import kproxy
 from kelso.lib.app_inventory import no_bundle_message
 from kelso.lib.apps import AppID, record_app_action
 from kelso.lib.bundle import app_id_from_path, is_pathlike, load_bundle
-from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG, parse_route_providers
+from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG, parse_gateway_providers
 from kelso.lib.kelso import KelsoCtx, LoadedAppPaths
 from kelso.lib.lifecycle._common import logger, managed_volume_dirs
 from kelso.lib.lifecycle.rootfs import show_to_docker
@@ -136,13 +136,13 @@ def _clear_and_reallocate_ports(spec: AppSpec, ctx: KelsoCtx) -> None:
 
 def _apply_default_route_assignments(spec: AppSpec, ctx: KelsoCtx) -> None:
   store = ctx.app_store(spec.app)
-  default = ctx.config.default_route_provider
+  default = ctx.config.default_gateway_provider
   for route_name, route in spec.routes.items():
     if store.has_route_assignment(route_name):
       continue
     if not route.admin:
       store.set_route_assignment(
-        route_name, [] if default == NONE_ROUTE_PROVIDER_TAG else [default]
+        route_name, [] if default == NONE_GATEWAY_PROVIDER_TAG else [default]
       )
 
 
@@ -384,13 +384,13 @@ def assign_route(spec: AppSpec, route_name: str, raw: str, ctx: KelsoCtx) -> lis
     raise ValueError(
       f"route {route_name!r} is not declared in {app}'s manifest; known routes: {known}"
     )
-  tags = parse_route_providers(route_name, raw)
+  tags = parse_gateway_providers(route_name, raw)
   for tag in tags:
-    if tag not in ctx.config.route_providers:
-      known = ", ".join(sorted(ctx.config.route_providers))
+    if tag not in ctx.config.gateway_providers:
+      known = ", ".join(sorted(ctx.config.gateway_providers))
       raise ValueError(
-        f"route provider {tag!r} is not configured; known tags: {known}. "
-        f"Add [route_provider.{tag}] to config.toml"
+        f"gateway provider {tag!r} is not configured; known tags: {known}. "
+        f"Add [gateway_provider.{tag}] to config.toml"
       )
 
   ctx.app_store(app).set_route_assignment(route_name, tags)

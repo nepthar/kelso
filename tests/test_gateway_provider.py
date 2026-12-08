@@ -64,7 +64,7 @@ def _ctx(kelso_env) -> KelsoCtx:
 @pytest.fixture
 def host(kelso_env):
   with kelso_env.config.open("a") as f:
-    f.write('\n[route_provider.home]\nkind = "kelso-gw"\ndomain = "home.example"\n')
+    f.write('\n[gateway_provider.home]\nkind = "kelso-gw"\ndomain = "home.example"\n')
   _bundle(kelso_env, GATEWAY_APP, GATEWAY)
   _bundle(kelso_env, RECIPES, RECIPES_MANIFEST)
   return kelso_env

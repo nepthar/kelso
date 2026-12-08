@@ -7,14 +7,14 @@ from typing import TYPE_CHECKING
 
 import requests
 
-from kelso.lib.config import RouteProviderEntry
+from kelso.lib.config import GatewayProviderEntry
 from kelso.lib.configflow import ConfigField
 from kelso.lib.store import KelsoStore
 
 from .base import (
   GatewayProvider,
-  RouteProviderError,
-  RouteProviderUnreachable,
+  GatewayProviderError,
+  GatewayProviderUnreachable,
   RouteSpec,
   refuse_foreign_route,
   route_ip,
@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("kelso.routes")
 
 
-class NginxProxyManagerRouteProvider(GatewayProvider):
+class NginxProxyManagerGatewayProvider(GatewayProvider):
   KIND = "nginx_proxy_manager"
   REQUIRED_ARGS = ("endpoint", "email", "password_secret")
 
@@ -48,9 +48,9 @@ class NginxProxyManagerRouteProvider(GatewayProvider):
   def from_config(
     cls,
     tag: str,
-    conf: RouteProviderEntry,
+    conf: GatewayProviderEntry,
     ctx: KelsoCtx,
-  ) -> NginxProxyManagerRouteProvider:
+  ) -> NginxProxyManagerGatewayProvider:
     args = cls._args(tag, conf)
     kelso_db = ctx.kelso_db
     password = cls._secret(kelso_db, args.pop("password_secret"))
@@ -97,7 +97,7 @@ class NginxProxyManagerRouteProvider(GatewayProvider):
       return self._token
 
     if not self.email or not self._password:
-      raise RouteProviderError("NPM email and password are required to authenticate")
+      raise GatewayProviderError("NPM email and password are required to authenticate")
 
     try:
       resp = self._session.post(
@@ -106,17 +106,17 @@ class NginxProxyManagerRouteProvider(GatewayProvider):
         timeout=self._timeout,
       )
     except requests.RequestException as e:
-      raise RouteProviderUnreachable(
+      raise GatewayProviderUnreachable(
         f"Could not reach NPM at {self.endpoint}: {e}"
       ) from e
 
     if resp.status_code == 401:
-      raise RouteProviderError("NPM rejected the credentials (401)")
+      raise GatewayProviderError("NPM rejected the credentials (401)")
     resp.raise_for_status()
     data = resp.json()
 
     if data.get("requires_2fa"):
-      raise RouteProviderError(
+      raise GatewayProviderError(
         "This NPM account has 2FA enabled, which kelso does not support"
       )
 
@@ -145,10 +145,10 @@ class NginxProxyManagerRouteProvider(GatewayProvider):
         method, url, headers=headers, timeout=self._timeout, **kwargs
       )
     except requests.RequestException as e:
-      raise RouteProviderUnreachable(f"NPM {method} {path} failed: {e}") from e
+      raise GatewayProviderUnreachable(f"NPM {method} {path} failed: {e}") from e
 
     if not resp.ok:
-      raise RouteProviderError(
+      raise GatewayProviderError(
         f"NPM {method} {path} returned {resp.status_code}: {resp.text}"
       )
     return resp.json() if resp.content else None
@@ -178,14 +178,14 @@ class NginxProxyManagerRouteProvider(GatewayProvider):
   def validate(self) -> list[str]:
     try:
       self._fetch_token()
-    except RouteProviderError as e:
+    except GatewayProviderError as e:
       return [str(e)]
 
     errors: list[str] = []
     try:
       if self._wildcard_certificate_id() is None:
         errors.append(f"NPM has no wildcard certificate for *.{self.kelso_domain}")
-    except RouteProviderError as e:
+    except GatewayProviderError as e:
       errors.append(f"Could not list NPM certificates: {e}")
     return errors
 
@@ -193,7 +193,7 @@ class NginxProxyManagerRouteProvider(GatewayProvider):
     domain_name = self._domain_name(route.subdomain, route.domain)
     cert_id = self._wildcard_certificate_id()
     if cert_id is None:
-      raise RouteProviderError(
+      raise GatewayProviderError(
         f"NPM has no wildcard certificate for *.{self.kelso_domain}; "
         f"refusing to publish {domain_name}"
       )

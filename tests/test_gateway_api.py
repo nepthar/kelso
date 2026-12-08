@@ -11,7 +11,7 @@ from tests.test_gateway_provider import GATEWAY, RECIPES, RECIPES_MANIFEST, _bun
 @pytest.fixture
 def host(kelso_env):
   with kelso_env.config.open("a") as f:
-    f.write('\n[route_provider.home]\nkind = "kelso-gw"\ndomain = "home.example"\n')
+    f.write('\n[gateway_provider.home]\nkind = "kelso-gw"\ndomain = "home.example"\n')
   _bundle(kelso_env, GATEWAY_APP, GATEWAY)
   _bundle(kelso_env, RECIPES, RECIPES_MANIFEST)
   _ok(kelso_env, "load", GATEWAY_APP)

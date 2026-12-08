@@ -2,36 +2,36 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG
+from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG
 
 from .base import (
   GatewayProvider,
-  NoopRouteProvider,
-  RouteProviderError,
-  RouteProviderUnreachable,
+  GatewayProviderError,
+  GatewayProviderUnreachable,
+  NoopGatewayProvider,
   RouteSpec,
   refuse_foreign_route,
   route_ip,
 )
-from .cloudflare import CloudflareTunnelRouteProvider
+from .cloudflare import CloudflareTunnelGatewayProvider
 from .kelso_gateway import KelsoGatewayProvider
-from .npm import NginxProxyManagerRouteProvider
-from .pangolin import PangolinRouteProvider
+from .npm import NginxProxyManagerGatewayProvider
+from .pangolin import PangolinGatewayProvider
 
 if TYPE_CHECKING:
   from kelso.lib.kelso import KelsoCtx
 
 __all__ = [
-  "CloudflareTunnelRouteProvider",
+  "CloudflareTunnelGatewayProvider",
   "GatewayProvider",
   "KelsoGatewayProvider",
-  "NginxProxyManagerRouteProvider",
-  "NoopRouteProvider",
-  "PangolinRouteProvider",
-  "RouteProviderError",
-  "RouteProviderUnreachable",
+  "NginxProxyManagerGatewayProvider",
+  "NoopGatewayProvider",
+  "PangolinGatewayProvider",
+  "GatewayProviderError",
+  "GatewayProviderUnreachable",
   "RouteSpec",
-  "get_route_provider",
+  "get_gateway_provider",
   "refuse_foreign_route",
   "route_ip",
 ]
@@ -41,32 +41,32 @@ __all__ = [
 PROVIDERS: dict[str, type[GatewayProvider]] = {
   cls.KIND: cls
   for cls in (
-    NginxProxyManagerRouteProvider,
-    CloudflareTunnelRouteProvider,
-    PangolinRouteProvider,
+    NginxProxyManagerGatewayProvider,
+    CloudflareTunnelGatewayProvider,
+    PangolinGatewayProvider,
     KelsoGatewayProvider,
-    NoopRouteProvider,
+    NoopGatewayProvider,
   )
 }
 
 
-def get_route_provider(ctx: KelsoCtx, tag: str) -> GatewayProvider:
-  if tag == NONE_ROUTE_PROVIDER_TAG:
-    return NoopRouteProvider(domain=ctx.config.provider_domain(tag))
+def get_gateway_provider(ctx: KelsoCtx, tag: str) -> GatewayProvider:
+  if tag == NONE_GATEWAY_PROVIDER_TAG:
+    return NoopGatewayProvider(domain=ctx.config.provider_domain(tag))
 
-  conf = ctx.config.route_providers.get(tag)
+  conf = ctx.config.gateway_providers.get(tag)
   if conf is None:
-    known = ", ".join(sorted(ctx.config.route_providers))
-    raise RouteProviderError(
-      f"No route provider tagged {tag!r}; known tags: {known}. "
-      f"Add [route_provider.{tag}] to config.toml or pick an existing tag"
+    known = ", ".join(sorted(ctx.config.gateway_providers))
+    raise GatewayProviderError(
+      f"No gateway provider tagged {tag!r}; known tags: {known}. "
+      f"Add [gateway_provider.{tag}] to config.toml or pick an existing tag"
     )
 
   provider = PROVIDERS.get(conf.kind)
   if provider is None:
     expected = ", ".join(repr(kind) for kind in sorted(PROVIDERS))
-    raise RouteProviderError(
-      f"route_provider.{tag}: unknown kind {conf.kind!r}; expected one of {expected}"
+    raise GatewayProviderError(
+      f"gateway_provider.{tag}: unknown kind {conf.kind!r}; expected one of {expected}"
     )
 
   return provider.from_config(tag, conf, ctx)
