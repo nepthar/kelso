@@ -187,7 +187,7 @@ def test_entry_path_landing_and_loop_guard(gateway, visitor, monkeypatch):
   monkeypatch.setattr(
     apps,
     "_kelsod",
-    lambda method, path, payload=None: {
+    lambda method, path, payload=None, timeout=5: {
       "headers": {
         "X-Forwarded-User": payload["account"],
         "X-Mealie-Reverse-Proxy-Secret": "s3",

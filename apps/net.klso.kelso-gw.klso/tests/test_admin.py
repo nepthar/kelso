@@ -1,6 +1,7 @@
 import re
 
 import db
+import pytest
 import server
 from conftest import ADMIN_PASSWORD, MEALIE_SIGN_IN, add_mealie
 from starlette.testclient import TestClient
@@ -299,6 +300,120 @@ def test_tokens_change_routes_and_mark_what_they_made(gateway, admin, api):
   assert client.get("/api/routes", headers=wrong).status_code == 401
 
 
+def test_a_token_with_an_address_is_made_once_the_host_answers(
+  gateway, admin, monkeypatch
+):
+  asked = []
+
+  def kelsod(method, path, payload=None, timeout=5):
+    asked.append((path, payload))
+    if payload["host"] == "gone.local":
+      raise RuntimeError("Could not find the host gone.local")
+    return {"apps": []}
+
+  monkeypatch.setattr(apps, "_kelsod", kelsod)
+
+  gone = admin.post("/admin/tokens", data={"name": "gone", "address": "gone.local"})
+  assert gone.status_code == 400
+  assert "Could not find the host gone.local" in gone.text
+  assert [token["name"] for token in db.tokens()] == ["kelso"]
+
+  made = admin.post(
+    "/admin/tokens", data={"name": "harbor", "address": "kelso@harbor.local"}
+  )
+  assert made.status_code == 303
+  assert asked[-1] == (
+    "/sign-in",
+    {"do": "apps", "host": "harbor.local", "user": "kelso"},
+  )
+  assert db.token_address("harbor") == "kelso@harbor.local"
+  assert "kelso@harbor.local" in admin.get("/admin/settings").text
+
+
+def test_a_tokens_app_is_signed_in_to_at_the_tokens_address(
+  gateway, admin, monkeypatch
+):
+  asked = []
+
+  def kelsod(method, path, payload=None, timeout=5):
+    asked.append(payload)
+    if payload["do"] == "apps":
+      return {"apps": []}
+    if payload["account"] == "nobody":
+      return {"refused": "no such account"}
+    return {"headers": {"X-Forwarded-User": payload["account"]}}
+
+  monkeypatch.setattr(apps, "_kelsod", kelsod)
+  client = TestClient(server.admin, base_url="https://gw.test")
+  payload = {
+    "app": "net.klso.far",
+    "domain": "example.com",
+    "address": "10.0.0.9",
+    "port": 9000,
+    "sign_in": MEALIE_SIGN_IN,
+  }
+
+  plain = {"authorization": f"Bearer {_new_token(admin, 'plain')}"}
+  assert client.put("/api/routes/far", json=payload, headers=plain).status_code == 403
+
+  admin.post("/admin/tokens", data={"name": "harbor", "address": "kelso@harbor.local"})
+  [key] = re.findall(r"[0-9a-f]{8}\.[0-9a-f-]{36}", admin.get("/admin/settings").text)
+  harbor = {"authorization": f"Bearer {key}"}
+  assert client.put("/api/routes/far", json=payload, headers=harbor).status_code == 200
+
+  assert db.route("far")["app"] == "net.klso.far@harbor"
+  [listed] = client.get("/api/routes", headers=harbor).json()["routes"]
+  assert listed["app"] == "net.klso.far"
+
+  started = apps.start_sign_in("net.klso.far@harbor", "family")
+  assert started["headers"] == {"X-Forwarded-User": "family"}
+  assert asked[-1] == {
+    "do": "start",
+    "app": "net.klso.far",
+    "account": "family",
+    "accepts": ["headers"],
+    "host": "harbor.local",
+    "user": "kelso",
+  }
+  with pytest.raises(RuntimeError, match="no such account"):
+    apps.start_sign_in("net.klso.far@harbor", "nobody")
+
+
+def test_two_hosts_route_the_same_app_id(gateway, admin, api, monkeypatch):
+  asked = []
+
+  def kelsod(method, path, payload=None, timeout=5):
+    asked.append(payload)
+    return {"apps": []} if payload["do"] == "apps" else {"headers": {}}
+
+  monkeypatch.setattr(apps, "_kelsod", kelsod)
+  add_mealie()
+  admin.post("/admin/tokens", data={"name": "harbor", "address": "harbor.local"})
+  [key] = re.findall(r"[0-9a-f]{8}\.[0-9a-f-]{36}", admin.get("/admin/settings").text)
+  far = {
+    "app": "net.klso.mealie",
+    "domain": "example.com",
+    "address": "10.0.0.9",
+    "port": 9000,
+    "sign_in": MEALIE_SIGN_IN,
+  }
+  client = TestClient(
+    server.admin,
+    base_url="https://gw.test",
+    headers={"authorization": f"Bearer {key}"},
+  )
+
+  assert client.put("/api/routes/mealie", json=far).status_code == 409
+  assert client.put("/api/routes/mealie2", json=far).status_code == 200
+  assert set(apps.loaded()) == {"net.klso.mealie", "net.klso.mealie@harbor"}
+  assert api.put("/api/routes/x", json=far | {"app": "a@harbor"}).status_code == 403
+
+  apps.start_sign_in("net.klso.mealie", "family")
+  assert "host" not in asked[-1]
+  apps.start_sign_in("net.klso.mealie@harbor", "family")
+  assert asked[-1]["host"] == "harbor.local" and asked[-1]["app"] == "net.klso.mealie"
+
+
 def test_a_token_changes_only_its_own_routes(gateway, admin, api):
   add_mealie()
   admin.post(
@@ -311,8 +426,7 @@ def test_a_token_changes_only_its_own_routes(gateway, admin, api):
   )
   route = {"domain": "example.com", "address": "6.6.6.6", "port": 1}
   mealie = route | {"app": "net.klso.mealie"}
-  assert client.put("/api/routes/mealie", json=mealie).status_code == 403
-  assert client.put("/api/routes/evil", json=mealie).status_code == 403
+  assert client.put("/api/routes/mealie", json=mealie).status_code == 409
   assert client.put("/api/routes/x", json=route | {"app": "route:x"}).status_code == 403
   signs_in = route | {"app": "net.klso.ha", "sign_in": MEALIE_SIGN_IN}
   assert client.put("/api/routes/ha", json=signs_in).status_code == 403

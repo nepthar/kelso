@@ -72,6 +72,11 @@ class App:
     return [host for host, _ in self.routes]
 
 
+def app_key(app_id: str, token: str) -> str:
+  """What this gateway calls a token's app: its id, with "@<token>" on another host."""
+  return app_id if db.token_address(token) == db.THIS_HOST else f"{app_id}@{token}"
+
+
 def app_name(app_id):
   """What the admin and sign-in pages call an app, routed or not."""
   return App(app_id).name
@@ -134,12 +139,12 @@ class _UnixConnection(http.client.HTTPConnection):
     self.sock.connect(self._unix_path)
 
 
-def _kelsod(method, path, payload=None):
+def _kelsod(method, path, payload=None, timeout=5):
   if API:
     host, _, port = API.split("://", 1)[-1].rstrip("/").rpartition(":")
-    conn = http.client.HTTPConnection(host, int(port), timeout=5)
+    conn = http.client.HTTPConnection(host, int(port), timeout=timeout)
   else:
-    conn = _UnixConnection(SOCKET, timeout=5)
+    conn = _UnixConnection(SOCKET, timeout=timeout)
   body_bytes = json.dumps(payload).encode() if payload is not None else None
   headers = {"Content-Type": "application/json"} if body_bytes is not None else {}
   try:
@@ -153,6 +158,23 @@ def _kelsod(method, path, payload=None):
   return body
 
 
+def _ask(request: dict, address: str = "") -> dict:
+  """kelsod's answer to a sign-in request, for this host or "host" / "user@host"."""
+  if address:
+    user, _, host = address.rpartition("@")
+    request = request | {"host": host} | ({"user": user} if user else {})
+  try:
+    # Longer than kelsod waits on ssh, so its reason arrives and not our timeout.
+    return _kelsod("POST", "/sign-in", request, timeout=30 if address else 5)
+  except (OSError, ValueError, KeyError) as e:
+    raise RuntimeError(f"kelsod at {API or SOCKET}: {e}") from e
+
+
+def host_apps(address: str) -> list[str]:
+  """The apps a far kelso host can be asked about. Raises RuntimeError."""
+  return _ask({"do": "apps"}, address)["apps"]
+
+
 def cached_sign_in(app_id: str, account: str) -> dict | None:
   return sign_in_cache.get((app_id, account))
 
@@ -163,12 +185,14 @@ def clear_sign_in_cache(app_id: str) -> None:
 
 
 def start_sign_in(app_id: str, account: str) -> dict:
-  """Ask kelsod for the headers and entry_path to sign a visitor in as `account`."""
-  where = API or SOCKET
-  try:
-    result = _kelsod("POST", f"/sign-in/{app_id}/start", {"account": account})
-  except (OSError, ValueError, KeyError, RuntimeError) as e:
-    raise RuntimeError(f"kelsod at {where}: {e}") from e
+  """Ask the app's host for the headers and entry_path to sign a visitor in."""
+  name, _, token = app_id.partition("@")
+  address = db.token_address(token) if token else ""
+  request = {"do": "start", "app": name, "account": account, "accepts": ["headers"]}
+  result = _ask(request, address)
+  if "refused" in result:
+    raise RuntimeError(result["refused"])
+  result.setdefault("headers", {})
   sign_in_cache[(app_id, account)] = result
   return result
 

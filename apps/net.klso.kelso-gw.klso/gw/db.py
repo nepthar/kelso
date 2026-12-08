@@ -391,15 +391,17 @@ def host_link(token):
 
 
 # What the route API records for kelso's own token and for the admin page; no
-# token may take either name.
+# token made on the Settings page may take either name.
 RESERVED_TOKEN_NAMES = {"kelso", "admin"}
+# A token's address when its apps are on the gateway's own host. Not a host name.
+THIS_HOST = "this host"
 
 
 def tokens():
-  return q("SELECT id, name, created FROM tokens ORDER BY name")
+  return q("SELECT id, name, address, created FROM tokens ORDER BY name")
 
 
-def add_token(name):
+def add_token(name, address=""):
   """A new token's key, "<id>.<uuid>". Only its hash is kept."""
   if name.lower() in RESERVED_TOKEN_NAMES:
     raise ValueError(f"{name} is reserved: routes made by kelso or here are marked so.")
@@ -407,21 +409,42 @@ def add_token(name):
     raise ValueError(f"There is already a token named {name}.")
   tid = secrets.token_hex(4)
   key = f"{tid}.{uuid.uuid4()}"
-  q("INSERT INTO tokens VALUES (?, ?, ?, ?)", tid, name, digest(key), time.time())
+  _put_token(tid, name, key, address)
   return key
 
 
+def set_host_token(key):
+  """Make `key` the token of this host's kelso, or with no key, leave it none."""
+  q("DELETE FROM tokens WHERE name = 'kelso'")
+  if key:
+    _put_token("kelso", "kelso", key, THIS_HOST)
+
+
+def _put_token(tid, name, key, address):
+  q(
+    "INSERT INTO tokens (id, name, key_hash, created, address) VALUES (?, ?, ?, ?, ?)",
+    tid,
+    name,
+    digest(key),
+    time.time(),
+    address,
+  )
+
+
+def token_address(name):
+  """Where a token's apps are: THIS_HOST, another host's address, or "" for neither."""
+  row = one("SELECT address FROM tokens WHERE name = ?", name)
+  return row["address"] if row else ""
+
+
 def delete_token(tid):
-  q("DELETE FROM tokens WHERE id = ?", tid)
+  q("DELETE FROM tokens WHERE id = ? AND name != 'kelso'", tid)
 
 
 def token_name(key):
   """The name of the token whose key this is, or None."""
-  tid = key.split(".", 1)[0]
-  row = one("SELECT name, key_hash FROM tokens WHERE id = ?", tid)
-  if row and hmac.compare_digest(row["key_hash"], digest(key)):
-    return row["name"]
-  return None
+  row = one("SELECT name FROM tokens WHERE key_hash = ?", digest(key))
+  return row["name"] if row else None
 
 
 def new_admin_session():

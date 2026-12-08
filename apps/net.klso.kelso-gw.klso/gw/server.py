@@ -421,33 +421,23 @@ async def admin_guard(request: Request, call_next):
 
 
 def _api_caller(auth):
-  """Who a route API request comes from: "kelso" for its api_token, else a token's name."""
-  if not auth.startswith("Bearer "):
-    return None
-  key = auth[7:]
-  if API_TOKEN and hmac.compare_digest(key.encode(), API_TOKEN.encode()):
-    return "kelso"
-  return db.token_name(key)
+  """The name of the token a route API request carries, or None."""
+  return db.token_name(auth[7:]) if auth.startswith("Bearer ") else None
 
 
-def _token_refusal(who, existing, body):
-  """Why a token may not put this route, or None. kelso's own token may put any.
+def _token_refusal(who, body):
+  """Why a token may not put this route, or None.
 
-  A token changes only routes it made, for app ids no one else routes, and never
-  sets `sign_in`: that would have kelsod hand an app's sign-in to the token's
-  address.
+  A token sets `sign_in` only with an address, where its sign-ins are then
+  asked for: otherwise this host's kelsod would hand its own app's sign-in to
+  the token's route.
   """
-  if who == "kelso":
-    return None
-  if body.sign_in:
-    return "Only kelso may set sign_in."
+  if "@" in body.app:
+    return "An app id cannot hold @."
+  if body.sign_in and not db.token_address(who):
+    return "A token sets sign_in only when it has a kelso host's address."
   if body.app.startswith(apps.OWN):
     return f"{apps.OWN}… app ids are for routes added on the admin page."
-  if existing and existing["made_by"] != who:
-    return f"{existing['subdomain']} was made by {existing['made_by']}, not {who}."
-  others = {r["made_by"] for r in db.app_routes(body.app)} - {who}
-  if others:
-    return f"{body.app} has routes made by {', '.join(sorted(others))}."
   return None
 
 
@@ -461,11 +451,16 @@ class RoutePayload(BaseModel):
 
 
 @admin.get("/api/routes")
-async def api_list_routes():
+async def api_list_routes(request: Request):
+  # A caller sees its own apps by the ids it sent, and others' as this gateway
+  # names them.
+  mine = "@" + request.state.made_by
   return {
     "domain": apps.DOMAIN,
     "auth_subdomain": apps.AUTH_LABEL,
-    "routes": [dict(row) for row in db.routes()],
+    "routes": [
+      dict(row) | {"app": row["app"].removesuffix(mine)} for row in db.routes()
+    ],
   }
 
 
@@ -487,10 +482,13 @@ async def api_put_route(request: Request, subdomain: str, body: RoutePayload):
       },
       status_code=409,
     )
-  existing = db.route(sub)
-  if refusal := _token_refusal(request.state.made_by, existing, body):
+  who = request.state.made_by
+  if refusal := _token_refusal(who, body):
     return JSONResponse({"error": refusal}, status_code=403)
-  if existing and existing["app"] != body.app:
+  # The token's name is in the app's key, so a token replaces only its own routes.
+  app = apps.app_key(body.app, who)
+  existing = db.route(sub)
+  if existing and existing["app"] != app:
     return JSONResponse(
       {
         "error": f"{sub}.{dom} is owned by {existing['app']}",
@@ -501,15 +499,15 @@ async def api_put_route(request: Request, subdomain: str, body: RoutePayload):
     )
   db.put_route(
     sub,
-    body.app,
+    app,
     dom,
     body.address,
     body.port,
     body.scheme,
     body.sign_in,
-    made_by=request.state.made_by,
+    made_by=who,
   )
-  apps.clear_sign_in_cache(body.app)
+  apps.clear_sign_in_cache(app)
   apps.write_traefik(db.all_access())
   return {"ok": True}
 
@@ -519,7 +517,7 @@ async def api_delete_route(request: Request, subdomain: str):
   sub = subdomain.strip().lower()
   existing = db.route(sub)
   who = request.state.made_by
-  if existing and who != "kelso" and existing["made_by"] != who:
+  if existing and existing["made_by"] != who:
     return JSONResponse(
       {"error": f"{sub} was made by {existing['made_by']}, not {who}."},
       status_code=403,
@@ -655,13 +653,51 @@ async def admin_status(request: Request):
   return _status_page(request)
 
 
+class RouteGroup(NamedTuple):
+  title: str
+  note: str
+  empty: str
+  # (app, its access, how many passcodes it has)
+  apps: list[tuple[apps.App, str, int]]
+
+
+def _route_groups(loaded_apps, access, counts) -> list[RouteGroup]:
+  """The routed apps by who made their routes: kelso, each token, then this page."""
+  by_maker: dict[str, list] = {}
+  for app in sorted(loaded_apps.values(), key=lambda a: a.name):
+    row = (app, access.get(app.id, "pass"), counts.get(app.id, 0))
+    by_maker.setdefault(app.makers, []).append(row)
+  groups = []
+  addresses = {token["name"]: token["address"] for token in db.tokens()}
+  for name in sorted(
+    set(addresses) | set(by_maker) - {"admin"}, key=lambda n: (n != "kelso", n)
+  ):
+    if name not in addresses:
+      note = "This token was deleted. Its routes stay until you remove them."
+    elif addresses[name] == db.THIS_HOST:
+      note = "Apps on this host, routed by its kelso"
+    elif addresses[name]:
+      note = f"Apps on {addresses[name]}, routed by its kelso"
+    else:
+      note = "Routes a program made with this token"
+    groups.append(
+      RouteGroup(name, note, "No routes made with this token.", by_maker.get(name, []))
+    )
+  groups.append(
+    RouteGroup(
+      "Added here",
+      "Routes to other hosts, added on this page",
+      "None yet. Add route makes one.",
+      by_maker.get("admin", []),
+    )
+  )
+  return groups
+
+
 def _routes_page(request, error="", status=200):
   loaded_apps = apps.loaded()
   access = db.all_access()
   counts = db.passcode_counts()
-  rows = sorted(
-    loaded_apps.values(), key=lambda a: (a.own_subdomain is not None, a.name)
-  )
   return _admin(
     request,
     "routes.html",
@@ -669,7 +705,8 @@ def _routes_page(request, error="", status=200):
     title="Routes",
     here="/admin/routes",
     error=error,
-    apps=[(app, access.get(app.id, "pass"), counts.get(app.id, 0)) for app in rows],
+    groups=_route_groups(loaded_apps, access, counts),
+    routed=len(loaded_apps),
     left=sorted((set(access) | set(counts)) - set(loaded_apps)),
     auth_host=apps.auth_host(),
   )
@@ -907,15 +944,17 @@ new_keys: dict[str, str] = {}
 
 
 @admin.post("/admin/tokens")
-async def add_token(request: Request, name: str = Form("")):
-  name = name.strip()
+async def add_token(request: Request, name: str = Form(""), address: str = Form("")):
+  name, address = name.strip(), address.strip()
   try:
     if not TOKEN_NAME.fullmatch(name):
       raise ValueError("A token's name is up to 40 letters, digits, dots, dashes or _.")
-    key = db.add_token(name)
-  except ValueError as e:
+    if address:
+      await asyncio.to_thread(apps.host_apps, address)
+    key = db.add_token(name, address)
+  except (ValueError, RuntimeError) as e:
     return _settings_page(request, str(e), 400)
-  log.info("token added name=%s", name)
+  log.info("token added name=%s address=%s", name, address)
   new_keys[request.cookies.get(ADMIN_COOKIE, "")] = key
   return _done("/admin/settings")
 
@@ -943,6 +982,7 @@ async def set_settings(request: Request):
 async def main():
   logging.basicConfig(level=logging.INFO, format="%(message)s")
   db.connect()
+  db.set_host_token(API_TOKEN)
   db.end_admin_sessions()
   apps.write_traefik(db.all_access())
   plain = uvicorn.Config(visitor, host="0.0.0.0", port=8000, log_level="warning")

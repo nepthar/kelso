@@ -14,7 +14,7 @@ from .base import (
   route_ip,
 )
 from .cloudflare import CloudflareTunnelGatewayProvider
-from .kelso_gateway import KelsoGatewayProvider
+from .kelso_gateway import KelsoGatewayProvider, KelsoGatewayRemoteProvider
 from .npm import NginxProxyManagerGatewayProvider
 from .pangolin import PangolinGatewayProvider
 
@@ -45,6 +45,7 @@ PROVIDERS: dict[str, type[GatewayProvider]] = {
     CloudflareTunnelGatewayProvider,
     PangolinGatewayProvider,
     KelsoGatewayProvider,
+    KelsoGatewayRemoteProvider,
     NoopGatewayProvider,
   )
 }

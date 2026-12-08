@@ -9,6 +9,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import Any
 
+from kelso.lib.apps import AppID
 from kelso.lib.gateways import PROVIDERS
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest import SignInEntry
@@ -72,7 +73,7 @@ def on_sign_in_gateway(spec: AppSpec, ctx: KelsoCtx) -> bool:
 
 
 def _check_account(spec: AppSpec, entry: SignInEntry, account: str) -> None:
-  if not account or "\r" in account or "\n" in account:
+  if not isinstance(account, str) or not account or "\r" in account or "\n" in account:
     raise ValueError(f"{spec.app}: app account cannot be empty or contain newlines")
   if entry.accounts and account not in entry.accounts:
     raise ValueError(
@@ -103,7 +104,9 @@ def _config_values(spec: AppSpec, entry: SignInEntry, ctx: KelsoCtx) -> dict[str
 
 _HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}")
 _USER = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,31}")
-_ANSWER_COMMAND = "kelso sign-in answer"
+_SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+# sshd's shell runs no profile, so the PATH lacks ~/.local/bin; see cli/remote.py.
+_ANSWER_COMMAND = "PATH=~/.local/bin:$PATH; kelso sign-in answer"
 
 
 @dataclass(frozen=True)
@@ -134,7 +137,52 @@ def answer(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
   do = request.get("do")
   if do == "apps":
     return {"apps": _sign_in_apps(ctx)}
+  if do == "start":
+    return _start(request, ctx)
+  if do == "end":
+    _asked_app(request, ctx)
+    return {}
   raise ValueError(f"kelso does not know the request {do!r}")
+
+
+def _asked_app(request: dict[str, Any], ctx: KelsoCtx) -> AppSpec:
+  session_id = request.get("session_id")
+  if session_id is not None and not (
+    isinstance(session_id, str) and _SESSION_ID.fullmatch(session_id)
+  ):
+    raise ValueError("session_id is up to 64 letters, digits, - or _")
+  app = request.get("app")
+  spec = ctx.loaded_spec(AppID(app)) if isinstance(app, str) else None
+  if spec is None:
+    raise ValueError(f"No loaded app {app!r}")
+  return spec
+
+
+def _start(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
+  spec = _asked_app(request, ctx)
+  if not on_sign_in_gateway(spec, ctx):
+    return {
+      "refused": f"{spec.app} has no route on a gateway provider that signs visitors in"
+    }
+  account = request.get("account")
+  if account is None:
+    return {}
+  if spec.sign_in is None:
+    return {"refused": f"{spec.app}'s manifest has no [sign_in] section"}
+  try:
+    _check_account(spec, spec.sign_in, account)
+  except ValueError as e:
+    return {"refused": str(e)}
+  found = sign_in(spec, account, ctx)
+  assert isinstance(found, HeaderSignIn)
+  if "headers" not in request.get("accepts", ()):
+    raise ValueError(
+      f"{spec.app} is signed in to with headers, which this request does not accept"
+    )
+  result: dict[str, Any] = {"headers": found.headers}
+  if found.entry_path:
+    result["entry_path"] = found.entry_path
+  return result
 
 
 def ask_host(
@@ -176,6 +224,12 @@ def ask_host(
     if result.returncode == 127:
       raise RuntimeError(
         f"kelso is not installed on {address.host}, or ssh cannot find it"
+      )
+    # argparse's status for a command it does not have.
+    if result.returncode == 2:
+      raise RuntimeError(
+        f"The kelso on {address.host} is too old to answer sign-in requests; "
+        f"update it there"
       )
     said = (result.stderr or result.stdout).strip().splitlines()
     raise RuntimeError(

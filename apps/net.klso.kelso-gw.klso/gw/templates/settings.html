@@ -7,13 +7,13 @@
 {% endif %}
 {% call card("Tokens", note="What a program sends to add or remove routes on this gateway: Authorization: Bearer <key>") %}
 <div class="scroll"><table>
-  <thead><tr><th>Name</th><th>ID</th><th>Created</th><th class="act"></th></tr></thead>
+  <thead><tr><th>Name</th><th>ID</th><th>Address</th><th>Created</th><th class="act"></th></tr></thead>
   <tbody>
-  <tr><td class="name">kelso</td><td></td><td class="muted">kelso-gw's <code>api_token</code> config, which kelso uses</td><td class="act"></td></tr>
   {% for token in tokens %}
   <tr><td class="name">{{ token.name }}</td><td class="mono">{{ token.id }}</td>
+    <td class="mono">{{ token.address }}</td>
     <td class="mono muted" title="{{ token.created | when }}">{{ token.created | ago }}</td>
-    <td class="act"><form method="post" action="/admin/tokens/{{ token.id }}/delete" data-confirm="Delete the token {{ token.name }}? Whatever uses it can no longer change routes. Routes it made stay.">{{ icon_button("Delete token", "delete-outline", danger=true) }}</form></td></tr>
+    <td class="act">{% if token.name == "kelso" %}<span class="muted">kelso-gw's <code>api_token</code> config</span>{% else %}<form method="post" action="/admin/tokens/{{ token.id }}/delete" data-confirm="Delete the token {{ token.name }}? Whatever uses it can no longer change routes. Routes it made stay.">{{ icon_button("Delete token", "delete-outline", danger=true) }}</form>{% endif %}</td></tr>
   {% endfor %}
   </tbody>
 </table></div>
@@ -49,6 +49,9 @@
     <div class="field-row-stacked"><label for="token-name">Name</label>
       <input id="token-name" name="name" placeholder="home-assistant" required autofocus>
       <span class="sub sans">Routes it makes show this name.</span></div>
+    <div class="field-row-stacked"><label for="token-address">Address of another kelso host</label>
+      <input id="token-address" name="address" placeholder="kelso@harbor.local">
+      <span class="sub sans">Leave empty for a program that is not kelso. The host is asked over ssh before the token is made.</span></div>
   </div>
   <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default">Make token</button></div>
   </form>

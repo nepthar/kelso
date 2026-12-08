@@ -39,7 +39,7 @@ def gateway(tmp_path, monkeypatch):
   monkeypatch.setattr(
     apps,
     "_kelsod",
-    lambda method, path, payload=None: {
+    lambda method, path, payload=None, timeout=5: {
       "headers": {
         "X-Forwarded-User": payload["account"],
         "X-Mealie-Reverse-Proxy-Secret": "s3",
@@ -53,6 +53,7 @@ def gateway(tmp_path, monkeypatch):
   server.written.clear()
   db.migrate(tmp_path / "gateway.db")
   db.connect(tmp_path / "gateway.db")
+  db.set_host_token("test-api-token")
   db.settings.update(attempts_per_minute=3, attempts_per_minute_global=10)
   return tmp_path
 
