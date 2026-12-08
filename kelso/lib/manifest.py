@@ -355,6 +355,10 @@ class SignInEntry(BaseModel):
   # Header names `start_session` may print.
   session_headers: list[HeaderName] = Field(default_factory=list)
   accounts: list[str] = Field(default_factory=list)
+  # Where a browser goes right after it is signed in as an app account, for an
+  # app that reads its sign-in on one page only. `${return_path}` is the path
+  # the visitor asked for.
+  entry_path: str | None = None
   handoff_page: str | None = None
   commands: dict[SignInCommand, SignInCommandEntry] = Field(default_factory=dict)
 
@@ -591,6 +595,14 @@ def _validate_sign_in(manifest: Manifest) -> list[str]:
     for name, entry in sign_in.commands.items()
     if entry.run_unit not in manifest.run
   )
+  if sign_in.entry_path is not None:
+    if not sign_in.entry_path.startswith("/"):
+      errors.append("[sign_in]: entry_path must start with /")
+    errors.extend(
+      f"[sign_in]: entry_path references ${{{ref}}}; it can only use ${{return_path}}"
+      for ref in sorted(EnvTemplate(sign_in.entry_path).get_identifiers())
+      if ref != "return_path"
+    )
   config = manifest.config.keys() | manifest.adv_config.keys()
   errors.extend(
     f"[sign_in]: headers references ${{{ref}}}, which is not declared in "

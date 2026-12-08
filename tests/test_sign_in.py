@@ -27,6 +27,7 @@ HEADER = (
 level = "header"
 user_header = "X-Forwarded-User"
 headers = { X-Proxy-Secret = "${proxy_secret}" }
+entry_path = "/login?redirect=${return_path}"
 """
 )
 
@@ -77,6 +78,15 @@ def test_a_manifest_without_sign_in_has_none(tmp_path):
       "run_unit 'other' is not declared",
     ),
     ('level = "credential"', "sign_in.level"),
+    (
+      'level = "header"\nuser_header = "X-User"\nentry_path = "login"',
+      "entry_path must start with /",
+    ),
+    (
+      'level = "header"\nuser_header = "X-User"\n'
+      'entry_path = "/login?next=${proxy_secret}"',
+      "it can only use ${return_path}",
+    ),
     ('level = "header"\nuser_header = "X User"', "sign_in.user_header"),
   ],
 )

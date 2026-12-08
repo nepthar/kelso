@@ -57,4 +57,7 @@ REVERSE_PROXY_AUTH_SECRET         = "${proxy_secret}"
 level       = "header"
 user_header = "X-Forwarded-User"
 headers     = { X-Mealie-Reverse-Proxy-Secret = "${proxy_secret}" }
+# Mealie reads the header on its login page only; anywhere else a signed-out
+# browser gets the public group page.
+entry_path  = "/login?redirect=${return_path}"
 ```

@@ -34,6 +34,7 @@ class App:
   level: str | None = None
   user_header: str = ""
   headers: dict[str, str] = field(default_factory=dict)
+  entry_path: str = ""
   accounts: list[str] = field(default_factory=list)
 
   @property
@@ -105,6 +106,7 @@ def _read(path):
     app.level = "header"
     app.user_header = sign_in["user_header"]
     app.headers = dict(sign_in.get("headers", {}))
+    app.entry_path = sign_in.get("entry_path", "")
   app.accounts = list(sign_in.get("accounts", []))
   return app
 

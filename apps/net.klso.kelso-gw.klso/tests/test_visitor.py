@@ -160,3 +160,29 @@ def test_sign_out(gateway, visitor):
   assert (
     forward_auth(visitor, "mealie.local", f"kelso_gw_host={token}").status_code == 302
   )
+
+
+ENTRY = 'entry_path = "/login?redirect=${return_path}"\n'
+
+
+def test_a_sign_in_as_lands_on_the_apps_entry_path(gateway, visitor):
+  add_app(gateway, "mealie", MEALIE + ENTRY)
+  db.set_access("net.klso.mealie", "gateway")
+  db.add_passcode("net.klso.mealie", "kitchen", "123456", "family")
+
+  _, callback = sign_in(visitor)
+
+  assert (
+    callback.headers["location"]
+    == "http://mealie.local/login?redirect=%2Frecipes%3Fx%3D1"
+  )
+
+
+def test_a_pass_through_ignores_the_entry_path(gateway, visitor):
+  add_app(gateway, "mealie", MEALIE + ENTRY)
+  db.set_access("net.klso.mealie", "gateway")
+  db.add_passcode("net.klso.mealie", "door", "123456", None)
+
+  _, callback = sign_in(visitor)
+
+  assert callback.headers["location"] == "http://mealie.local/recipes?x=1"

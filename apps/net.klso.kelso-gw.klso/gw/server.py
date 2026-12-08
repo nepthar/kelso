@@ -10,7 +10,7 @@ import os
 import secrets
 import time
 from pathlib import Path
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 import db
 import throttle
@@ -217,6 +217,18 @@ async def sign_in(
   return response
 
 
+def _landing(app, sid, ret):
+  """Where a just-linked browser goes: the app's entry path when signed in as an account."""
+  passcode = db.sign_in_for(sid, app.id)
+  if not (app.entry_path and passcode and passcode["account"]):
+    return ret
+  parts = urlsplit(ret)
+  path = parts.path or "/"
+  asked = quote(f"{path}?{parts.query}" if parts.query else path, safe="")
+  entry = app.entry_path.replace("${return_path}", asked)
+  return f"{parts.scheme}://{parts.netloc}{entry}"
+
+
 @visitor.get("/.kelso/callback")
 async def callback(
   request: Request, code: str = "", ret: str = Query("", alias="return")
@@ -232,7 +244,7 @@ async def callback(
   if _return_host(app, ret) != host:
     return message(request, "This sign-in link is not valid.", 400)
   token = db.link_host(entry["session"], app.id, host)
-  response = RedirectResponse(ret, status_code=302)
+  response = RedirectResponse(_landing(app, entry["session"], ret), status_code=302)
   for name in request.cookies:
     if name != HOST_COOKIE:
       response.delete_cookie(name, path="/")
