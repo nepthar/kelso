@@ -1,8 +1,10 @@
 import argparse
+import json
+import sys
 
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.run_layout import SECRET_SHOWN
-from kelso.lib.sign_in import NoSignIn, sign_in
+from kelso.lib.sign_in import NoSignIn, answer, sign_in
 
 
 def register(subparsers) -> None:
@@ -19,6 +21,23 @@ def register(subparsers) -> None:
   test.add_argument("app_id", help="App ID")
   test.add_argument("account", help="App account to sign in as")
   test.set_defaults(func=run_test)
+
+  answer_ = sub.add_parser(
+    "answer",
+    help="Answer one sign-in request, JSON on stdin; what another host's kelsod runs",
+  )
+  answer_.set_defaults(func=run_answer)
+
+
+def run_answer(args: argparse.Namespace, ctx: KelsoCtx) -> None:
+  try:
+    request = json.loads(sys.stdin.read())
+    if not isinstance(request, dict):
+      raise ValueError("A sign-in request is one JSON object")
+    print(json.dumps(answer(request, ctx)))
+  except ValueError as e:
+    print(json.dumps({"error": str(e)}))
+    raise SystemExit(1) from None
 
 
 def run_test(args: argparse.Namespace, ctx: KelsoCtx) -> None:
