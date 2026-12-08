@@ -248,6 +248,15 @@ class LoadResult:
   dropped_volumes: tuple[str, ...] = ()
 
 
+def routes_behind_assignment(run_data: AppRunData, ctx: KelsoCtx) -> bool:
+  """Whether a loaded route's providers differ from what it is assigned now."""
+  store = ctx.app_store(run_data.app)
+  return any(
+    route.providers != tuple(store.get_route_assignment(name) or ())
+    for name, route in run_data.routes.items()
+  )
+
+
 def materialize(spec: AppSpec, ctx: KelsoCtx) -> tuple[AppRunData, tuple[str, ...]]:
   _clear_and_reallocate_ports(spec, ctx)
   _allocate_subnet(spec, ctx)
