@@ -135,6 +135,7 @@ You may not want to use kelso if:
 - [Volumes](docs/volumes.md): the kinds, and which are backed up
 - A [case study](docs/case_study.md): building one from scratch
 - [Writing an app](kelso/agent_help/write-app.md): the dev workflow, from bundle to `kelso start --dev` to `kelso deploy`
+- [Fitting an app to a gateway's sign-in](kelso/agent_help/sign-in.md): `[sign_in]`, for apps that can trust a header
 - Our current [roadmap](docs/roadmap.md), with known issues and the todo list
 - How the [test suite](docs/testing.md) is put together
 

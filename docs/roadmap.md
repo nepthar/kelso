@@ -8,11 +8,10 @@ LAN by default or on the internet — without the agent guessing at any step.
 
 Highest-priority items for 1.1, in rough priority order.
 
-- **Local LAN publishing by default.** Loaded apps should get clean local
-  hostnames and HTTPS on the LAN out of the box, without manual router, DNS, or
-  reverse-proxy setup and without exposing them to the public internet. Done
-  when an app is reachable at a predictable local address by default (including
-  whatever local DNS publishing or discovery mechanism makes that seamless).
+- **Local LAN publishing by default.** Loaded apps get `.local` names over
+  mDNS, and the kelso-gw app serves them on port 80 and a real domain over
+  HTTPS with one wildcard certificate. Left: making kelso-gw the default on a
+  new host, so none of that needs setting up.
 - **`kelso check <bundle>` and manifest JSON Schema.** Publish a JSON Schema
   for `manifest.toml` and add `kelso check <bundle>` to validate a bundle
   without loading — catching both schema errors and common source mistakes (a
@@ -82,10 +81,11 @@ Remaining 1.1 work, ordered roughly from higher to lower priority.
 
 Parked post-1.1 ideas kept here as brief reminders, not committed specs.
 
-- **Kelso auth.** An authentication gateway (front-door login for apps with no
-  built-in auth) plus simple centralized user management and bundle
-  provisioning hooks so apps can share logins without reinventing user
-  management.
+- **Kelso auth, the rest.** kelso-gw signs visitors in with per-app passcodes,
+  mapped to an app account at the `header` level or passed through to the
+  app's own login. Left: the `session` and `handoff` levels (bundle commands
+  that start an app session; Jellyfin is the test), domain accounts, and
+  bundle hooks that create and remove app accounts.
 - **Host Commands and Cron** - Have kelsod just run arbitrary commands on the host
   secheduleable by cron.
 - **Version rules for updates.** Optional `upgrade_from` constraints and

@@ -36,7 +36,8 @@ sidecar on top without maintaining a custom image.
    `kelso agent-help manifest` is the full reference. Pin image tags to a
    version; `latest` is whatever the host pulled last. A route is HTTP or HTTPS;
    anything else (UDP, discovery, a raw TCP protocol) goes under
-   `[run.main.ports]`.
+   `[run.main.ports]`. To let a gateway sign visitors in as the app's
+   accounts, see `kelso agent-help sign-in`.
 
 2. **Check it without running it:** `kelso status <path> --all` prints what
    the manifest resolves to, or every parse error with the key that caused it.
