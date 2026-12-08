@@ -6,20 +6,22 @@ sign-in refuses every attempt without checking it.
 
 import logging
 import math
-import os
 import time
 from collections import deque
 
+import db
+
 log = logging.getLogger("kelso.gw")
 WINDOW = 60
-PER_ADDRESS = int(os.environ.get("GW_ATTEMPTS_PER_MINUTE") or 5)
-PER_APP = int(os.environ.get("GW_ATTEMPTS_PER_MINUTE_GLOBAL") or 20)
 
 failures: dict[object, deque] = {}
 
 
 def _buckets(address, app):
-  return [((address, app), PER_ADDRESS), (app, PER_APP)]
+  return [
+    ((address, app), db.settings["attempts_per_minute"]),
+    (app, db.settings["attempts_per_minute_global"]),
+  ]
 
 
 def _recent(key, now):

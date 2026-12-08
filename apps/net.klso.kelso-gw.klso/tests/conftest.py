@@ -11,8 +11,6 @@ os.environ.update(
   GW_TRAEFIK=str(_tmp / "traefik"),
   GW_DOMAIN="example.com",
   GW_API_TOKEN="test-api-token",
-  GW_ATTEMPTS_PER_MINUTE="3",
-  GW_ATTEMPTS_PER_MINUTE_GLOBAL="10",
   GW_ADMIN_URL="https://gw.test",
 )
 sys.path.insert(0, str(Path(__file__).parent.parent / "gw"))
@@ -54,6 +52,7 @@ def gateway(tmp_path, monkeypatch):
   server.written.clear()
   db.migrate(tmp_path / "gateway.db")
   db.connect(tmp_path / "gateway.db")
+  db.settings.update(attempts_per_minute=3, attempts_per_minute_global=10)
   return tmp_path
 
 

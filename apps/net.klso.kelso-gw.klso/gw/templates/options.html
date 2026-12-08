@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Kelso Gateway options{% endblock %}
+{% block main %}
+<h1>Options</h1>
+<p class="muted"><a href="/admin">Back to the admin page</a></p>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="post" action="/admin/options">
+  <p><label>A visitor is signed out after this many days without a visit
+    <input name="session_days" type="number" min="1" value="{{ settings.session_days }}" required></label></p>
+  <p><label>Wrong passcodes one address may try on one app each minute
+    <input name="attempts_per_minute" type="number" min="1" value="{{ settings.attempts_per_minute }}" required></label></p>
+  <p><label>Wrong passcodes all addresses together may try on one app each minute
+    <input name="attempts_per_minute_global" type="number" min="1" value="{{ settings.attempts_per_minute_global }}" required></label></p>
+  <button>Save</button>
+</form>
+<p class="muted">They take effect at once. The domain and its certificate are set with <code>kelso config kelso-gw --edit</code>.</p>
+{% endblock %}
