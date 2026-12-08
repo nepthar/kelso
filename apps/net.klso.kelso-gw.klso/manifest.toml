@@ -63,6 +63,10 @@ cmd = [
   "--providers.file.directory=/traefik",
   "--providers.file.watch=true",
   "--log.level=INFO",
+  # X_Forwarded_User must not reach an app as X-Forwarded-User.
+  "--global.aliasheadersstrategy=delete",
+  "--global.checknewversion=false",
+  "--global.sendanonymoususage=false",
 ]
 volumes = { traefik = "/traefik" }
 

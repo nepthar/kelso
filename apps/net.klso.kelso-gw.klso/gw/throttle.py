@@ -42,6 +42,8 @@ def wait(address, app):
 
 def fail(address, app):
   now = time.monotonic()
+  for key in [k for k, t in failures.items() if not t or now - t[-1] >= WINDOW]:
+    del failures[key]
   for key, limit in _buckets(address, app):
     times = _recent(key, now)
     times.append(now)

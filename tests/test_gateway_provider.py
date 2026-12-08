@@ -4,7 +4,7 @@ import pytest
 
 from kelso.lib.config import GATEWAY_APP, load_config_file
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.mdns import SIGN_IN_HOST, wanted
+from kelso.lib.mdns import MDNS_NAMES, SIGN_IN_HOST, wanted
 from kelso.lib.run_layout import load_run_data
 
 APP = "routes-demo"
@@ -108,6 +108,19 @@ def test_start_writes_the_apps_file_with_sign_in_refs_not_values(host):
   }
   assert run_data.config_values["proxy_secret"].value not in text
   assert run_data.route_urls["main"] == "http://recipes.local"
+
+
+def test_status_drops_the_mdns_port_line_for_a_name_the_gateway_answers(host):
+  _ok(host, "load", GATEWAY_APP)
+  _ok(host, "load", RECIPES)
+  _ok(host, "config", RECIPES, "route.main=lan")
+  _ok(host, "start", RECIPES)
+  _ctx(host).app_store(RECIPES).set_meta(MDNS_NAMES, {"main": "recipes.local"})
+
+  status = _ok(host, "status", RECIPES)
+
+  assert "http://recipes.local" in status
+  assert "(mDNS)" not in status
 
 
 def test_unloading_the_app_deletes_its_file(host):

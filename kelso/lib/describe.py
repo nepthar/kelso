@@ -5,6 +5,7 @@ belongs to `receipt` and `views`.
 """
 
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.mdns import announced
@@ -76,6 +77,9 @@ def describe(
     host_url = f"{route.scheme}://{host}:{port}" if port else None
     mdns_name = mdns_names.get(name)
     providers = provider_route_urls(assigned, ctx.config) if assigned else {}
+    if any(urlsplit(url).hostname == mdns_name for url in providers.values()):
+      # A gateway answers the name on port 80; the provider's line shows it.
+      mdns_name = None
     routes.append(
       RouteFact(
         name=name,

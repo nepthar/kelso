@@ -216,6 +216,12 @@ def sign_in_for(sid, app):
 def link_host(sid, app, host):
   token = secrets.token_urlsafe(32)
   q(
+    "DELETE FROM host_links WHERE session_id = ? AND app = ? AND host = ?",
+    sid,
+    app,
+    host,
+  )
+  q(
     "INSERT INTO host_links (cookie_hash, session_id, app, host) VALUES (?, ?, ?, ?)",
     digest(token),
     sid,
