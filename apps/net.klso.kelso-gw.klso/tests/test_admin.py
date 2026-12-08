@@ -1,8 +1,5 @@
-import stat
-
 import db
 import server
-import tls
 from conftest import MEALIE_SIGN_IN, add_mealie
 from starlette.testclient import TestClient
 from test_visitor import MEALIE_HOST, forward_auth, sign_in
@@ -142,11 +139,3 @@ def test_route_api_auth_crud_and_conflicts(gateway, api):
 
   assert api.delete("/api/routes/mealie").status_code == 200
   assert api.get("/api/routes").json()["routes"] == []
-
-
-def test_tls_key_permissions_and_reuse(tmp_path):
-  cert, key = tls.ensure(tmp_path / "tls")
-  assert stat.S_IMODE(key.stat().st_mode) == 0o600
-  before = cert.read_bytes()
-  tls.ensure(tmp_path / "tls")
-  assert cert.read_bytes() == before

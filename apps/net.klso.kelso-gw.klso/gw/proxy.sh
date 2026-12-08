@@ -23,6 +23,7 @@ unset GW_DNS_API_TOKEN
 set -- \
   --entrypoints.web.address=:80 \
   --entrypoints.websecure.address=:443 \
+  --entrypoints.admin.address=:8443 \
   --ping=true \
   --providers.file.directory=/traefik \
   --providers.file.watch=true \

@@ -21,7 +21,21 @@ SESSION_SECONDS = float(os.environ.get("GW_SESSION_DAYS") or 14) * 86400
 ADMIN_SECONDS = 12 * 3600
 ADMIN_LINK_SECONDS = 600
 
+# Set on every connection. cache_size is in KiB when negative (64 MB);
+# mmap_size is in bytes (256 MB). Both are ceilings, not allocations.
+PRAGMAS = (
+  "journal_mode = WAL",
+  "synchronous = NORMAL",
+  "busy_timeout = 5000",
+  "foreign_keys = ON",
+  "cache_size = -64000",
+  "mmap_size = 268435456",
+  "temp_store = MEMORY",
+)
+
 _conn: sqlite3.Connection | None = None
+# Goes up whenever routes or apps change, for whoever caches them.
+routes_version = 0
 
 
 def migrate(path=PATH):
@@ -32,12 +46,12 @@ def migrate(path=PATH):
 
 
 def connect(path=PATH):
-  global _conn
+  global _conn, routes_version
+  routes_version += 1
   _conn = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
   _conn.row_factory = sqlite3.Row
-  _conn.execute("PRAGMA journal_mode = WAL")
-  _conn.execute("PRAGMA busy_timeout = 5000")
-  _conn.execute("PRAGMA foreign_keys = ON")
+  for pragma in PRAGMAS:
+    _conn.execute(f"PRAGMA {pragma}")
 
 
 def q(sql, *args):
@@ -94,6 +108,8 @@ def put_route(subdomain, app, domain, address, port, scheme, sign_in=None):
   level = sign_in.get("level") if sign_in else None
   header_names = json.dumps(sign_in.get("header_names", [])) if sign_in else "[]"
   accounts = json.dumps(sign_in.get("accounts", [])) if sign_in else "[]"
+  global routes_version
+  routes_version += 1
   with _tx():
     q(
       "INSERT OR REPLACE INTO routes (subdomain, app, domain, address, port, scheme)"
@@ -117,6 +133,8 @@ def put_route(subdomain, app, domain, address, port, scheme, sign_in=None):
 
 def delete_route(subdomain):
   """Delete a route. Returns the app id if it was removed (no routes left), else None."""
+  global routes_version
+  routes_version += 1
   with _tx():
     row = route(subdomain)
     if not row:

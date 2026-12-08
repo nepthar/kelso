@@ -27,7 +27,7 @@ session_days  = { default = "14", desc = "A visitor is signed out after this man
 [volumes]
 gw      = { kind = "app", src = "gw", desc = "The gateway service" }
 venv    = { kind = "temp", desc = "virtual env, dependencies" }
-data    = { kind = "data", desc = "gateway.db: routes, passcodes and sessions; the admin page's certificate" }
+data    = { kind = "data", desc = "gateway.db: routes, passcodes and sessions" }
 traefik = { kind = "temp", desc = "Traefik's config, written by the gateway service" }
 acme    = { kind = "data", desc = "The domain's certificate and its Let's Encrypt account" }
 
@@ -41,7 +41,6 @@ admin-link = { cmd = "/venv/bin/python /app/admin_link.py", desc = "Print a one-
 image   = "ghcr.io/astral-sh/uv:0.9.30-python3.12-bookworm-slim"
 cmd     = ["/app/start.sh"]
 volumes = { gw = "/app", venv = "/venv", data = "/data", traefik = "/traefik" }
-routes  = { main = { port = "8443", scheme = "https", admin = true, desc = "The admin page" } }
 healthcheck = ["python", "-c", "import socket; socket.create_connection(('localhost', 8000), 3)"]
 
 [run.main.env]
@@ -64,6 +63,8 @@ UV_NO_MANAGED_PYTHON   = "1"
 image = "traefik:v3.8@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17"
 cmd = ["/app/proxy.sh"]
 volumes = { gw = "/app", traefik = "/traefik", acme = "/acme" }
+# Traefik serves it with a certificate it makes itself.
+routes  = { main = { port = "8443", scheme = "https", admin = true, desc = "The admin page" } }
 healthcheck = ["traefik", "healthcheck", "--ping"]
 
 [run.proxy.env]

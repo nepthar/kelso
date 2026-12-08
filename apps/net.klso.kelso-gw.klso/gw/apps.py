@@ -23,6 +23,7 @@ AUTH_LABEL = os.environ.get("GW_AUTH_SUBDOMAIN") or "auth"
 SOCKET = os.environ.get("KELSO_GATEWAY_SOCKET", "")
 API = os.environ.get("KELSO_GATEWAY_API", "").strip()
 MAIN = "http://main:8000"
+ADMIN = "http://main:8001"
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 
 sign_in_cache: dict[tuple[str, str], dict] = {}
@@ -64,7 +65,18 @@ def _upstream(row):
   return f"{row['scheme']}://{address}:{row['port']}"
 
 
+_loaded: tuple[int, dict[str, App]] | None = None
+
+
 def loaded() -> dict[str, App]:
+  """Every app with a route on this gateway's domain. Do not change the result."""
+  global _loaded
+  if _loaded is None or _loaded[0] != db.routes_version:
+    _loaded = (db.routes_version, _read_loaded())
+  return _loaded[1]
+
+
+def _read_loaded() -> dict[str, App]:
   meta = db.apps_meta()
   found: dict[str, App] = {}
   for row in db.routes():
@@ -147,6 +159,12 @@ def traefik_config(access):
       "rule": f"Host(`{auth_host()}`)",
       "service": "gw-main",
     },
+    "gw-admin": {
+      "entryPoints": ["admin"],
+      "rule": "PathPrefix(`/`)",
+      "service": "gw-admin",
+      "tls": {},
+    },
     "gw-https": {
       "entryPoints": ["web"],
       "rule": f"HostRegexp(`^(.+\\.)?{re.escape(DOMAIN)}$`)",
@@ -154,7 +172,10 @@ def traefik_config(access):
       "service": "noop@internal",
     },
   }
-  services = {"gw-main": {"loadBalancer": {"servers": [{"url": MAIN}]}}}
+  services = {
+    "gw-main": {"loadBalancer": {"servers": [{"url": MAIN}]}},
+    "gw-admin": {"loadBalancer": {"servers": [{"url": ADMIN}]}},
+  }
   middlewares = {"gw-https": {"redirectScheme": {"scheme": "https"}}}
   apps_now = loaded()
   for app in sorted(apps_now.values(), key=lambda a: a.id):

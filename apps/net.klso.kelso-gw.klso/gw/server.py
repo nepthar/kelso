@@ -1,6 +1,7 @@
-"""The gateway service: the visitor flow on :8000, the admin & route API on :8443.
+"""The gateway service: the visitor flow on :8000, the admin & route API on :8001.
 
-Only Traefik reaches :8000: as ForwardAuth (Host main:8000), as the sign-in
+Only Traefik reaches either. It serves :8001 on its own admin entrypoint, and
+reaches :8000 as ForwardAuth (Host main:8000), as the sign-in
 host, and as /.kelso/ on app hosts with gateway access.
 """
 
@@ -17,6 +18,7 @@ from urllib.parse import quote, urlencode, urlsplit
 import db
 import throttle
 import uvicorn
+import uvloop
 from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -27,7 +29,6 @@ import apps
 
 log = logging.getLogger("kelso.gw")
 HERE = Path(__file__).parent
-TLS = Path(os.environ.get("GW_DATA", "/data")) / "tls"
 API_TOKEN = os.environ.get("GW_API_TOKEN", "")
 VISITOR_COOKIE = "__Host-kelso_gw"
 HOST_COOKIE = "__Host-kelso_gw_host"
@@ -340,9 +341,8 @@ async def admin_guard(request: Request, call_next):
   if path.startswith("/static/") or path == "/admin/enter":
     return await call_next(request)
   if request.method == "POST":
-    if not _same_origin(
-      request, f"{request.url.scheme}://{request.headers.get('host')}"
-    ):
+    # Always https to the browser: Traefik ends TLS in front of this listener.
+    if not _same_origin(request, f"https://{request.headers.get('host')}"):
       return message(request, "This form was sent from another site.", 403)
   if not db.admin_session(request.cookies.get(ADMIN_COOKIE)):
     return message(request, NEEDS_LINK, 401)
@@ -556,16 +556,11 @@ async def main():
   db.connect()
   apps.write_traefik(db.all_access())
   plain = uvicorn.Config(visitor, host="0.0.0.0", port=8000, log_level="warning")
-  tls = uvicorn.Config(
-    admin,
-    host="0.0.0.0",
-    port=8443,
-    log_level="warning",
-    ssl_certfile=TLS / "cert.pem",
-    ssl_keyfile=TLS / "key.pem",
-  )
-  await asyncio.gather(uvicorn.Server(plain).serve(), uvicorn.Server(tls).serve())
+  behind = uvicorn.Config(admin, host="0.0.0.0", port=8001, log_level="warning")
+  await asyncio.gather(uvicorn.Server(plain).serve(), uvicorn.Server(behind).serve())
 
 
 if __name__ == "__main__":
-  asyncio.run(main())
+  # asyncio.run would use the stock loop; uvicorn only picks uvloop when it
+  # starts the loop itself.
+  uvloop.run(main())
