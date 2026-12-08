@@ -259,7 +259,7 @@ def _load_config_values(
             f"Overwrite existing value with `{config_cmd} {spec.app} {config_name}=...`",
           )
         )
-    elif config.has_default():
+    elif config.has_default() or config.optional_secret:
       resolved = config.default
     else:
       # No value and nothing to fall back on. Kelso cannot invent one, secret

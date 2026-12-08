@@ -11,6 +11,7 @@ import uvicorn
 
 from kelso import VERSION
 from kelso.daemon.api import create_app
+from kelso.daemon.gateway_api import create_gateway_app
 from kelso.daemon.mdns import Announcer
 from kelso.jobs import JobRunner
 from kelso.lib.activity import BY_KELSOD
@@ -85,22 +86,26 @@ def _bind_unix(path: Path) -> socket.socket:
   return sock
 
 
-def _bind_tcp(host: str, port: int) -> socket.socket:
+def _bind_tcp(host: str, port: int, label: str = "admin API") -> socket.socket:
   if host not in LOOPBACK:
-    # The admin API has no authentication: off loopback, that is the network.
+    # Neither API has authentication: off loopback, that is the network.
     logger.warning(
-      "kelsod is listening on %s:%d, which is NOT loopback. The admin API "
-      "has no authentication -- anything that can reach this port can run "
-      "kelso verbs, though not open shells. Use this only on a trusted "
-      "network.",
+      "kelsod is listening on %s:%d (%s), which is NOT loopback. It has no "
+      "authentication. Use this only on a trusted network.",
       host,
       port,
+      label,
     )
   sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
   sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
   sock.bind((host, port))
   sock.listen(BACKLOG)
   return sock
+
+
+def _server(app) -> uvicorn.Server:
+  # kelso configures its own logging; uvicorn's would replace it.
+  return uvicorn.Server(uvicorn.Config(app, log_config=None, access_log=False))
 
 
 def serve(config: Config, *, socket_path: Path | None = None) -> None:
@@ -149,18 +154,31 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
     sockets.append(_bind_tcp(kelsod.host, kelsod.port))
     logger.warning("kelsod also listening on http://%s:%d", kelsod.host, kelsod.port)
 
-  server = uvicorn.Server(
-    uvicorn.Config(
-      create_app(ctx_factory, jobs),
-      # kelso configures its own logging; uvicorn's would replace it.
-      log_config=None,
-      access_log=False,
+  gateway_path = config.gateway_socket_path
+  gateway_sockets = [_bind_unix(gateway_path)]
+  if kelsod.gateway_port is not None:
+    gateway_sockets.append(_bind_tcp(kelsod.host, kelsod.gateway_port, "gateway API"))
+    logger.warning(
+      "kelsod serving the gateway API on http://%s:%d",
+      kelsod.host,
+      kelsod.gateway_port,
     )
+  gateway = _server(create_gateway_app(ctx_factory))
+  gateway_thread = threading.Thread(
+    target=gateway.run,
+    kwargs={"sockets": gateway_sockets},
+    name="kelsod-gateway",
+    daemon=True,
   )
+  gateway_thread.start()
+
   try:
-    server.run(sockets=sockets)
+    _server(create_app(ctx_factory, jobs)).run(sockets=sockets)
   finally:
+    gateway.should_exit = True
+    gateway_thread.join(timeout=2)
     socket_path.unlink(missing_ok=True)
+    gateway_path.unlink(missing_ok=True)
     announcer.close(ctx_factory())
     updown.stop_kelsod_group(ctx_factory())
 

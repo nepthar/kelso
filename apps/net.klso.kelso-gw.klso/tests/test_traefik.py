@@ -1,0 +1,63 @@
+import db
+import yaml
+from conftest import add_mealie, add_wiki
+
+import apps
+
+
+def config(tmp_path):
+  return yaml.safe_load((tmp_path / "traefik" / "dynamic.yml").read_text())["http"]
+
+
+def test_startup_with_no_apps_writes_sign_in_host_and_https_redirect(gateway):
+  apps.write_traefik(db.all_access())
+  http = config(gateway)
+  assert http["routers"]["gw-auth"] == {
+    "entryPoints": ["websecure"],
+    "rule": "Host(`auth.example.com`)",
+    "service": "gw-main",
+  }
+  assert http["routers"]["gw-https"] == {
+    "entryPoints": ["web"],
+    "rule": "HostRegexp(`^(.+\\.)?example\\.com$`)",
+    "middlewares": ["gw-https"],
+    "service": "noop@internal",
+  }
+  assert http["middlewares"]["gw-https"] == {"redirectScheme": {"scheme": "https"}}
+
+
+def test_open_app_has_no_auth_middleware(gateway):
+  add_wiki()
+  http = config(gateway)
+  assert http["routers"]["net-klso-wiki-0"] == {
+    "entryPoints": ["websecure"],
+    "rule": "Host(`wiki.example.com`)",
+    "service": "net-klso-wiki-0",
+  }
+  assert http["services"]["net-klso-wiki-0"]["loadBalancer"]["servers"] == [
+    {"url": "http://10.0.0.5:41004"}
+  ]
+  assert "net-klso-wiki-auth" not in http["middlewares"]
+
+
+def test_gateway_app_gets_forward_auth(gateway):
+  add_mealie()
+  db.set_access("net.klso.mealie", "gateway")
+  apps.write_traefik(db.all_access())
+  http = config(gateway)
+  routers = http["routers"]
+  assert routers["net-klso-mealie-0"]["middlewares"] == ["net-klso-mealie-auth"]
+  kelso = routers["net-klso-mealie-0-kelso"]
+  assert kelso["entryPoints"] == ["websecure"]
+  assert kelso["rule"] == "Host(`mealie.example.com`) && PathPrefix(`/.kelso/`)"
+  assert kelso["service"] == "gw-main"
+  assert "middlewares" not in kelso
+  auth = http["middlewares"]["net-klso-mealie-auth"]["forwardAuth"]
+  assert auth["address"] == "http://main:8000/forward-auth"
+  assert auth["authResponseHeaders"] == [
+    "Cookie",
+    "X-Forwarded-User",
+    "X-Mealie-Reverse-Proxy-Secret",
+  ]
+  upstream = http["services"]["net-klso-mealie-0"]["loadBalancer"]["servers"]
+  assert upstream == [{"url": "http://host.docker.internal:41003"}]

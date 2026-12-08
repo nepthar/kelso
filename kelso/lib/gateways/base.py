@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from kelso.lib.apps import AppID
 from kelso.lib.config import GatewayProviderEntry
 from kelso.lib.configflow import ConfigField
-from kelso.lib.manifest import Scheme
+from kelso.lib.manifest import Scheme, SignInEntry
 from kelso.lib.route_address import RouteAddressError
 from kelso.lib.store import KelsoStore
 
@@ -26,6 +26,7 @@ class RouteSpec:
   subdomain: str
   domain: str
   scheme: Scheme = Scheme.HTTP
+  sign_in: SignInEntry | None = None
 
 
 class GatewayProviderError(RuntimeError):
@@ -62,6 +63,8 @@ class GatewayProvider:
   KIND: str = ""
   # `args` keys that must be present and non-empty in the provider's block.
   REQUIRED_ARGS: tuple[str, ...] = ()
+  # Whether this provider uses `[sign_in]` (and may read its secrets via kelsod).
+  SUPPORTS_SIGN_IN: bool = False
 
   @classmethod
   def config_fields(cls) -> tuple[ConfigField, ...]:

@@ -10,6 +10,7 @@ from kelso.lib.manifest import (
   Manifest,
   RunEntry,
   Scheme,
+  SignInEntry,
   connection_of,
   parse_manifest,
   unit_connections,
@@ -42,6 +43,11 @@ class AppConfig:
 
   def has_default(self) -> bool:
     return not self.secret and self.default is not None
+
+  @property
+  def optional_secret(self) -> bool:
+    """A secret that may stay unset: `default = ""`."""
+    return self.secret and self.default == ""
 
   def env_name(self) -> str:
     return f"{KELSO_CONFIG_ENV_PREFIX}_{self.name}"
@@ -210,6 +216,10 @@ class AppSpec:
   @property
   def network_mode(self) -> str:
     return self.manifest.app.network_mode
+
+  @property
+  def sign_in(self) -> SignInEntry | None:
+    return self.manifest.sign_in
 
 
 def _build(manifest: Manifest, app: AppID) -> AppSpec:

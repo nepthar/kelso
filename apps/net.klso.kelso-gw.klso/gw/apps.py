@@ -1,0 +1,211 @@
+"""Routed apps, Traefik config generation, and kelsod sign-in calls.
+
+Routes and app sign-in metadata live in SQLite (`db`). Rendered sign-in headers
+from kelsod stay in memory only, never written to disk or logged.
+"""
+
+import http.client
+import json
+import logging
+import os
+import re
+import socket
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import db
+import yaml
+
+log = logging.getLogger("kelso.gw")
+TRAEFIK = Path(os.environ.get("GW_TRAEFIK", "/traefik"))
+DOMAIN = os.environ.get("GW_DOMAIN", "").strip().lower()
+AUTH_LABEL = os.environ.get("GW_AUTH_SUBDOMAIN") or "auth"
+SOCKET = os.environ.get("KELSO_GATEWAY_SOCKET", "")
+API = os.environ.get("KELSO_GATEWAY_API", "").strip()
+MAIN = "http://main:8000"
+LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+
+sign_in_cache: dict[tuple[str, str], dict] = {}
+
+
+def norm_host(host):
+  return (host or "").split(":")[0].lower()
+
+
+def auth_host():
+  return f"{AUTH_LABEL}.{DOMAIN}"
+
+
+def origin(host):
+  return f"https://{host}"
+
+
+@dataclass
+class App:
+  id: str
+  routes: list[tuple[str, str]] = field(default_factory=list)
+  level: str | None = None
+  header_names: list[str] = field(default_factory=list)
+  accounts: list[str] = field(default_factory=list)
+
+  @property
+  def name(self):
+    return self.id.rsplit(".", 1)[-1]
+
+  @property
+  def hosts(self):
+    return [host for host, _ in self.routes]
+
+
+def _upstream(row):
+  address = row["address"]
+  address = "host.docker.internal" if address in LOOPBACK else address
+  address = f"[{address}]" if ":" in address else address
+  return f"{row['scheme']}://{address}:{row['port']}"
+
+
+def loaded() -> dict[str, App]:
+  meta = db.apps_meta()
+  found: dict[str, App] = {}
+  for row in db.routes():
+    if row["domain"] != DOMAIN:
+      continue
+    app_id = row["app"]
+    app = found.get(app_id)
+    if app is None:
+      info = meta.get(app_id, {})
+      app = App(
+        id=app_id,
+        level=info.get("level"),
+        header_names=list(info.get("header_names", [])),
+        accounts=list(info.get("accounts", [])),
+      )
+      found[app_id] = app
+    app.routes.append((f"{row['subdomain']}.{row['domain']}", _upstream(row)))
+  return found
+
+
+def by_host(host) -> App | None:
+  host = norm_host(host)
+  return next((app for app in loaded().values() if host in app.hosts), None)
+
+
+class _UnixConnection(http.client.HTTPConnection):
+  def __init__(self, path, timeout):
+    super().__init__("localhost", timeout=timeout)
+    self._unix_path = path
+
+  def connect(self):
+    self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    self.sock.settimeout(self.timeout)
+    self.sock.connect(self._unix_path)
+
+
+def _kelsod(method, path, payload=None):
+  if API:
+    host, _, port = API.split("://", 1)[-1].rstrip("/").rpartition(":")
+    conn = http.client.HTTPConnection(host, int(port), timeout=5)
+  else:
+    conn = _UnixConnection(SOCKET, timeout=5)
+  body_bytes = json.dumps(payload).encode() if payload is not None else None
+  headers = {"Content-Type": "application/json"} if body_bytes is not None else {}
+  try:
+    conn.request(method, path, body=body_bytes, headers=headers)
+    response = conn.getresponse()
+    body = json.loads(response.read())
+  finally:
+    conn.close()
+  if response.status >= 400:
+    raise RuntimeError(body.get("error", f"kelsod answered {response.status}"))
+  return body
+
+
+def cached_sign_in(app_id: str, account: str) -> dict | None:
+  return sign_in_cache.get((app_id, account))
+
+
+def clear_sign_in_cache(app_id: str) -> None:
+  for key in [k for k in sign_in_cache if k[0] == app_id]:
+    del sign_in_cache[key]
+
+
+def start_sign_in(app_id: str, account: str) -> dict:
+  """Ask kelsod for the headers and entry_path to sign a visitor in as `account`."""
+  where = API or SOCKET
+  try:
+    result = _kelsod("POST", f"/sign-in/{app_id}/start", {"account": account})
+  except (OSError, ValueError, KeyError, RuntimeError) as e:
+    raise RuntimeError(f"kelsod at {where}: {e}") from e
+  sign_in_cache[(app_id, account)] = result
+  return result
+
+
+def traefik_config(access):
+  routers = {
+    "gw-auth": {
+      "entryPoints": ["websecure"],
+      "rule": f"Host(`{auth_host()}`)",
+      "service": "gw-main",
+    },
+    "gw-https": {
+      "entryPoints": ["web"],
+      "rule": f"HostRegexp(`^(.+\\.)?{re.escape(DOMAIN)}$`)",
+      "middlewares": ["gw-https"],
+      "service": "noop@internal",
+    },
+  }
+  services = {"gw-main": {"loadBalancer": {"servers": [{"url": MAIN}]}}}
+  middlewares = {"gw-https": {"redirectScheme": {"scheme": "https"}}}
+  apps_now = loaded()
+  for app in sorted(apps_now.values(), key=lambda a: a.id):
+    key = app.id.replace(".", "-")
+    gateway = access.get(app.id) == "gateway"
+    if gateway:
+      names = ["Cookie", *app.header_names]
+      middlewares[f"{key}-auth"] = {
+        "forwardAuth": {
+          "address": f"{MAIN}/forward-auth",
+          "authResponseHeaders": names,
+          "trustForwardHeader": False,
+          "maxResponseBodySize": 65536,
+        }
+      }
+    for i, (host, upstream) in enumerate(app.routes):
+      name = f"{key}-{i}"
+      services[name] = {"loadBalancer": {"servers": [{"url": upstream}]}}
+      if upstream.startswith("https:"):
+        services[name]["loadBalancer"]["serversTransport"] = "gw-any-cert"
+      routers[name] = {
+        "entryPoints": ["websecure"],
+        "rule": f"Host(`{host}`)",
+        "service": name,
+      }
+      if gateway:
+        routers[name]["middlewares"] = [f"{key}-auth"]
+        routers[f"{name}-kelso"] = {
+          "entryPoints": ["websecure"],
+          "rule": f"Host(`{host}`) && PathPrefix(`/.kelso/`)",
+          "priority": 1000,
+          "service": "gw-main",
+        }
+  # Apps on https serve kelso's self-signed certificates.
+  transports = {"gw-any-cert": {"insecureSkipVerify": True}}
+  http = {
+    "routers": routers,
+    "services": services,
+    "middlewares": middlewares,
+    "serversTransports": transports,
+  }
+  return {"http": http}
+
+
+def write_traefik(access):
+  path = TRAEFIK / "dynamic.yml"
+  text = yaml.safe_dump(traefik_config(access), sort_keys=False)
+  if path.exists() and path.read_text() == text:
+    return
+  # Traefik's file provider skips names that don't end in .yml, .yaml or .toml.
+  temp = TRAEFIK / ".dynamic.yml.tmp"
+  temp.write_text(text)
+  os.replace(temp, path)
+  log.info("Wrote %s", path)

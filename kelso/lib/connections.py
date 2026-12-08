@@ -31,6 +31,13 @@ MOUNT_KINDS = {
       ("socket",),
     ),
     MountKind(
+      "kelso.gateway",
+      "kelsod's gateway API: starts sign-ins for apps with [sign_in]",
+      lambda config: config.gateway_conn_root,
+      lambda config, mounted: {"socket": f"{mounted}/gateway.sock"},
+      ("socket",),
+    ),
+    MountKind(
       "docker.admin",
       "the docker daemon: full control of the host",
       lambda config: Path("/var/run/docker.sock"),
