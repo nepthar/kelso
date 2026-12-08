@@ -36,22 +36,22 @@ MASTER_KEYFILE = "master.key"
 REPOS_DIR = "repos"
 
 # Built-in noop provider tag. Always present; operators may not redefine it.
-NONE_ROUTE_PROVIDER_TAG = "none"
+NONE_GATEWAY_PROVIDER_TAG = "none"
 # Domain used for route URLs when a route is unassigned or assigned to none.
 PLACEHOLDER_DOMAIN = "kelso.localhost"
-# A route provider arg ending in this names a host secret instead of holding
-# the value: `password_secret = "route_provider.web.password"`.
+# A gateway provider arg ending in this names a host secret instead of holding
+# the value: `password_secret = "gateway_provider.web.password"`.
 SECRET_ARG_SUFFIX = "_secret"
 
 
-def parse_route_providers(route_name: str, raw: str) -> list[str]:
+def parse_gateway_providers(route_name: str, raw: str) -> list[str]:
   tags = [tag.strip() for tag in raw.split(",")]
-  if tags == [NONE_ROUTE_PROVIDER_TAG]:
+  if tags == [NONE_GATEWAY_PROVIDER_TAG]:
     return []
-  if NONE_ROUTE_PROVIDER_TAG in tags:
+  if NONE_GATEWAY_PROVIDER_TAG in tags:
     raise ValueError(
-      f"route {route_name}: {NONE_ROUTE_PROVIDER_TAG!r} cannot be combined with "
-      f"other providers ({raw!r}); use {route_name}={NONE_ROUTE_PROVIDER_TAG} "
+      f"route {route_name}: {NONE_GATEWAY_PROVIDER_TAG!r} cannot be combined with "
+      f"other providers ({raw!r}); use {route_name}={NONE_GATEWAY_PROVIDER_TAG} "
       f"alone to publish it nowhere"
     )
   if "" in tags:
@@ -61,12 +61,12 @@ def parse_route_providers(route_name: str, raw: str) -> list[str]:
   return tags
 
 
-def format_route_providers(tags: list[str]) -> str:
-  return ",".join(tags) or NONE_ROUTE_PROVIDER_TAG
+def format_gateway_providers(tags: list[str]) -> str:
+  return ",".join(tags) or NONE_GATEWAY_PROVIDER_TAG
 
 
-RouteProviderKind = Literal[
-  "nginx_proxy_manager", "pangolin", "cloudflare_tunnel", "noop"
+GatewayProviderKind = Literal[
+  "nginx_proxy_manager", "pangolin", "cloudflare_tunnel", "kelso_gw", "noop"
 ]
 
 
@@ -96,10 +96,10 @@ class RepoEntry(BaseModel):
   url: str | None = None
 
 
-class RouteProviderEntry(BaseModel):
+class GatewayProviderEntry(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
-  kind: RouteProviderKind
+  kind: GatewayProviderKind
   domain: str
   args: dict[str, str] = Field(default_factory=dict)
 
@@ -166,8 +166,8 @@ class ConfigFile(BaseModel):
   # Whether docker runs in a VM, as Docker Desktop does: see `show_to_docker`.
   # Unset, it is true on macOS.
   docker_in_vm: bool | None = None
-  default_route_provider: str = NONE_ROUTE_PROVIDER_TAG
-  route_provider: dict[str, RouteProviderEntry] = Field(default_factory=dict)
+  default_gateway_provider: str = NONE_GATEWAY_PROVIDER_TAG
+  gateway_provider: dict[str, GatewayProviderEntry] = Field(default_factory=dict)
   host_volume: dict[str, HostVolumeEntry] = Field(default_factory=dict)
   backup: BackupEntry = Field(default_factory=BackupEntry)
   kelsod: KelsodEntry = Field(default_factory=KelsodEntry)
@@ -191,8 +191,8 @@ class Config:
   port_base: int
   subnet_pool: str
   route_address: RouteAddress
-  default_route_provider: str
-  route_providers: dict[str, RouteProviderEntry]
+  default_gateway_provider: str
+  gateway_providers: dict[str, GatewayProviderEntry]
   host_volumes: dict[str, HostVolume]
   backup: BackupEntry
   kelsod: KelsodEntry
@@ -205,8 +205,8 @@ class Config:
     kelso_root: Path,
     master_key: str,
     port_base: int,
-    default_route_provider: str,
-    route_providers: dict[str, RouteProviderEntry],
+    default_gateway_provider: str,
+    gateway_providers: dict[str, GatewayProviderEntry],
     route_address: str = "",
     link_address: str = "",
     extra_repos: dict[str, Repo] | None = None,
@@ -228,8 +228,8 @@ class Config:
     self.subnet_pool = subnet_pool
     self.route_address = parse_route_address(route_address)
     self._link_address = link_address
-    self.default_route_provider = default_route_provider
-    self.route_providers = route_providers
+    self.default_gateway_provider = default_gateway_provider
+    self.gateway_providers = gateway_providers
     self.host_volumes = host_volumes or {}
     self.backup = backup or BackupEntry()
     self.kelsod = kelsod or KelsodEntry()
@@ -346,19 +346,19 @@ class Config:
     return found
 
   def provider_domain(self, tag: str) -> str:
-    if not tag or tag == NONE_ROUTE_PROVIDER_TAG:
+    if not tag or tag == NONE_GATEWAY_PROVIDER_TAG:
       return PLACEHOLDER_DOMAIN
-    conf = self.route_providers.get(tag)
+    conf = self.gateway_providers.get(tag)
     if conf is None:
       return PLACEHOLDER_DOMAIN
     return conf.domain
 
   def secret_references(self) -> dict[str, list[str]]:
     refs: dict[str, list[str]] = {}
-    for tag, entry in sorted(self.route_providers.items()):
+    for tag, entry in sorted(self.gateway_providers.items()):
       for arg, name in sorted(entry.args.items()):
         if arg.endswith(SECRET_ARG_SUFFIX):
-          refs.setdefault(name, []).append(f"route_provider.{tag}.args.{arg}")
+          refs.setdefault(name, []).append(f"gateway_provider.{tag}.args.{arg}")
     return refs
 
 
@@ -400,9 +400,11 @@ def load_config_file(config_file: str | Path) -> Config:
 
   extra_repos = _resolve_repos(repo_raw, kelso_root / REPOS_DIR, ep)
 
-  route_providers: dict[str, RouteProviderEntry] = {
-    NONE_ROUTE_PROVIDER_TAG: RouteProviderEntry(kind="noop", domain=PLACEHOLDER_DOMAIN),
-    **parsed.route_provider,
+  gateway_providers: dict[str, GatewayProviderEntry] = {
+    NONE_GATEWAY_PROVIDER_TAG: GatewayProviderEntry(
+      kind="noop", domain=PLACEHOLDER_DOMAIN
+    ),
+    **parsed.gateway_provider,
   }
 
   host_volumes = {
@@ -423,8 +425,8 @@ def load_config_file(config_file: str | Path) -> Config:
     subnet_pool=parsed.subnet_pool,
     route_address=parsed.route_address,
     link_address=parsed.link_address,
-    default_route_provider=parsed.default_route_provider,
-    route_providers=route_providers,
+    default_gateway_provider=parsed.default_gateway_provider,
+    gateway_providers=gateway_providers,
     extra_repos=extra_repos,
     host_volumes=host_volumes,
     backup=parsed.backup,
@@ -461,10 +463,10 @@ def _fmt_validation_error(e: ValidationError, source: Path) -> str:
 def _validate_config(parsed: ConfigFile) -> list[str]:
   errors: list[str] = []
 
-  if NONE_ROUTE_PROVIDER_TAG in parsed.route_provider:
+  if NONE_GATEWAY_PROVIDER_TAG in parsed.gateway_provider:
     errors.append(
-      f"route_provider tag {NONE_ROUTE_PROVIDER_TAG!r} is reserved; "
-      f"remove [route_provider.{NONE_ROUTE_PROVIDER_TAG}] from config.toml"
+      f"gateway_provider tag {NONE_GATEWAY_PROVIDER_TAG!r} is reserved; "
+      f"remove [gateway_provider.{NONE_GATEWAY_PROVIDER_TAG}] from config.toml"
     )
 
   try:
@@ -478,11 +480,11 @@ def _validate_config(parsed: ConfigFile) -> list[str]:
     except ValueError as e:
       errors.append(f"[backup] schedule: {e}")
 
-  for tag in parsed.route_provider:
+  for tag in parsed.gateway_provider:
     try:
       validate_identifier(tag)
     except ValueError as e:
-      errors.append(f"route_provider tag {tag!r} is not a valid name: {e}")
+      errors.append(f"gateway_provider tag {tag!r} is not a valid name: {e}")
 
   try:
     parse_route_address(parsed.route_address)
@@ -491,11 +493,11 @@ def _validate_config(parsed: ConfigFile) -> list[str]:
 
   if not parsed.route_address:
     proxying = sorted(
-      tag for tag, entry in parsed.route_provider.items() if entry.kind != "noop"
+      tag for tag, entry in parsed.gateway_provider.items() if entry.kind != "noop"
     )
     if proxying:
       errors.append(
-        f"route_provider {proxying} need route_address to point at; set "
+        f"gateway_provider {proxying} need route_address to point at; set "
         f'route_address = "<an IP, or adapters such as eth0>" in config.toml'
       )
 
@@ -505,18 +507,18 @@ def _validate_config(parsed: ConfigFile) -> list[str]:
     except ValueError as e:
       errors.append(f"host_volume tag {tag!r} is not a valid name: {e}")
 
-  default = parsed.default_route_provider
+  default = parsed.default_gateway_provider
   if not (isinstance(default, str) and default):
     errors.append(
-      "default_route_provider must be a non-empty string tag "
-      f"(or omit it for {NONE_ROUTE_PROVIDER_TAG!r})"
+      "default_gateway_provider must be a non-empty string tag "
+      f"(or omit it for {NONE_GATEWAY_PROVIDER_TAG!r})"
     )
   else:
-    known = {NONE_ROUTE_PROVIDER_TAG, *parsed.route_provider}
+    known = {NONE_GATEWAY_PROVIDER_TAG, *parsed.gateway_provider}
     if default not in known:
       errors.append(
-        f"default_route_provider {default!r} is not a configured route_provider; "
-        f"add [route_provider.{default}] or set default_route_provider to a known tag"
+        f"default_gateway_provider {default!r} is not a configured gateway_provider; "
+        f"add [gateway_provider.{default}] or set default_gateway_provider to a known tag"
       )
 
   return errors

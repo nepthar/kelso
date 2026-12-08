@@ -16,11 +16,11 @@ def register(subparsers) -> None:
     formatter_class=argparse.RawDescriptionHelpFormatter,
     description=(
       "Host secrets are values kelso keeps encrypted in its database rather\n"
-      "than in config.toml, such as a route provider's password or API key.\n"
+      "than in config.toml, such as a gateway provider's password or API key.\n"
       "config.toml refers to one by name from an arg ending in _secret:\n"
       "\n"
-      "  [route_provider.web.args]\n"
-      '  password_secret = "route_provider.web.password"\n'
+      "  [gateway_provider.web.args]\n"
+      '  password_secret = "gateway_provider.web.password"\n'
       "\n"
       "With no command, lists every secret config.toml refers to and every\n"
       "one stored, and whether each is set."
@@ -79,8 +79,8 @@ def run_list(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   names = sorted({*stored, *refs})
   if not names:
     print(
-      "No host secrets yet. A route provider in config.toml names the one "
-      'it needs with an arg like password_secret = "route_provider.web.password"; '
+      "No host secrets yet. A gateway provider in config.toml names the one "
+      'it needs with an arg like password_secret = "gateway_provider.web.password"; '
       "set it with `kelso secret set <name>`."
     )
     return

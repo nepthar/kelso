@@ -47,7 +47,7 @@
   unnamed, `data-ui`, and post nothing of their own. -#}
 {% macro _routes_table(fields) -%}
 {% if not fields[0].choices %}
-<p class="empty">No route providers are set up. Add one under Routes.</p>
+<p class="empty">No gateway providers are set up. Add one under Routes.</p>
 {% else %}
 <div class="scroll"><table class="kv routes-pick"><thead><tr><th>Route</th><th>Providers</th><th>Primary URL</th><th>Description</th></tr></thead><tbody>
 {% for f in fields %}

@@ -21,13 +21,13 @@ action was `start-failed` is left alone and needs `kelso start <app>`.
 ## A route does not answer
 
 If `kelso doctor` says an app is "running, but its routes are not
-published", its route provider did not answer when the app started. The app is
+published", its gateway provider did not answer when the app started. The app is
 up; run `kelso start <app>` again once the provider is reachable.
 
 1. `kelso status <app>` shows the route as `container port <- host address
    <- public URL`. Fetch the host address from the host itself. If that fails, the app
    is the problem: read its logs.
-2. If the host address answers and the public URL does not, the route provider
+2. If the host address answers and the public URL does not, the gateway provider
    is the problem: `kelso route check <provider tag>`.
 
 ## Docker Desktop only

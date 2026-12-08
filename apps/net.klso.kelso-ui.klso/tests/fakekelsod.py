@@ -601,8 +601,8 @@ BACKUPS = {
   ],
 }
 
-ROUTE_PROVIDERS = {
-  "route_providers": [
+GATEWAY_PROVIDERS = {
+  "gateway_providers": [
     {"tag": "web", "kind": "nginx_proxy_manager", "domain": "example.test"},
     {"tag": "odd name", "kind": "pangolin", "domain": EVIL},
   ],
@@ -627,7 +627,7 @@ PUBLISHED_ROUTES = {
 }
 
 PROVIDER_CONFIG = {
-  "title": "route provider web (nginx_proxy_manager)",
+  "title": "gateway provider web (nginx_proxy_manager)",
   "note": f"Check it with `kelso route check web` {EVIL}",
   "missing": ["password"],
   "fields": [
@@ -637,7 +637,7 @@ PROVIDER_CONFIG = {
 }
 
 NEW_PROVIDER_CONFIG = {
-  "title": "route provider fresh (pangolin)",
+  "title": "gateway provider fresh (pangolin)",
   "note": None,
   "missing": [],
   "fields": [],
@@ -948,10 +948,10 @@ GET = {
   "/host-volumes": HOST_VOLUMES,
   "/config": {"text": f'# {EVIL}\n[repo.staples]\npath = "~/apps"\n'},
   "/backups": BACKUPS,
-  "/route-providers": ROUTE_PROVIDERS,
-  "/route-providers/web/config-request": PROVIDER_CONFIG,
-  "/route-providers/web/routes": PUBLISHED_ROUTES,
-  "/route-providers/fresh/config-request?kind=pangolin": NEW_PROVIDER_CONFIG,
+  "/gateway-providers": GATEWAY_PROVIDERS,
+  "/gateway-providers/web/config-request": PROVIDER_CONFIG,
+  "/gateway-providers/web/routes": PUBLISHED_ROUTES,
+  "/gateway-providers/fresh/config-request?kind=pangolin": NEW_PROVIDER_CONFIG,
   "/activity?limit=100": ACTIVITY,
   "/activity?limit=2000": LANE,
   "/cron": CRON,

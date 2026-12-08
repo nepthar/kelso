@@ -80,7 +80,7 @@
 <svg class="meter{{ ' ' ~ level if level }}" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect width="{{ [percent, 100]|min }}" height="4"/></svg>
 {%- endmacro %}
 
-{#- A name that labels the thing beside it, e.g. the route provider a URL
+{#- A name that labels the thing beside it, e.g. the gateway provider a URL
   goes through. A label, not a control: hairline and dim, never colored. -#}
 {% macro tag(text, title="") -%}
 <span class="tag"{% if title %} title="{{ title }}"{% endif %}>{{ text }}</span>

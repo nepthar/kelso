@@ -48,7 +48,7 @@ port_base = 41000
 # Unset, this is true on macOS and false elsewhere.
 # docker_in_vm = true
 
-# Where route ports are published and route providers send traffic: one IP
+# Where route ports are published and gateway providers send traffic: one IP
 # address of this host, or one or more of its network adapters, such as "eth0"
 # or "eth0,wlan0". An adapter follows whatever IPv4 address it has when an app
 # is loaded; providers point at the first one's, and kelsod announces route
@@ -63,7 +63,7 @@ port_base = 41000
 # Routes are auto-assigned to this provider tag on first load (like a config
 # default), unless marked admin = true in the manifest. The reserved tag
 # "none" is a built-in noop and is the default when this key is omitted.
-# default_route_provider = "web"
+# default_gateway_provider = "web"
 
 # Repos are where the catalog comes from. `repos/local` is always there and is
 # where you drop bundles by hand. Add more with `kelso repo add`, which writes
@@ -115,47 +115,47 @@ schedule = "0 3 * * *"
 # Optional: reverse-proxy (or other) providers that publish app routes.
 # Each block is tagged by you ("web", "lan", "homelab", …); `kind` selects
 # the implementation. Kind-specific settings go under `args`. Store the
-# password with `kelso secret set route_provider.web.password`,
+# password with `kelso secret set gateway_provider.web.password`,
 # then verify with `kelso route check web`. Assign routes with
 # `kelso config <app> route.main=web`.
 #
-# [route_provider.web]
+# [gateway_provider.web]
 # kind   = "nginx_proxy_manager"
 # domain = "example.com"
-# [route_provider.web.args]
+# [gateway_provider.web.args]
 # endpoint        = "http://npm-host:81"
 # email           = "admin@example.com"
-# password_secret = "route_provider.web.password"
+# password_secret = "gateway_provider.web.password"
 
 # Pangolin publishes each route as a public HTTP resource on `domain`, with a
 # target on `site` pointing at route_address. `endpoint` must be https -- the
 # API key is a bearer token on every call. `org_id` and `site` are the names in
 # the Pangolin dashboard URL: .../<org_id>/settings/sites/<site>/general. Store
-# the key with `kelso secret set route_provider.tunnel.api_key`.
+# the key with `kelso secret set gateway_provider.tunnel.api_key`.
 #
-# [route_provider.tunnel]
+# [gateway_provider.tunnel]
 # kind   = "pangolin"
 # domain = "example.com"
-# [route_provider.tunnel.args]
+# [gateway_provider.tunnel.args]
 # endpoint       = "https://pangolin-host:3003"
 # org_id         = "my-org"
 # site           = "substantial-atractaspis-branchi"
-# api_key_secret = "route_provider.tunnel.api_key"
+# api_key_secret = "gateway_provider.tunnel.api_key"
 
 # Cloudflare Tunnel publishes each route as an ingress rule on a remotely-managed
 # tunnel plus a proxied CNAME in the zone, so nothing is exposed on your router.
 # Run the connector itself with `kelso load cloudflared`. `account_id` and
 # `tunnel_id` are in the Zero Trust dashboard; the API token needs Account >
 # Cloudflare Tunnel: Edit and Zone > DNS: Edit. Store the token with
-# `kelso secret set route_provider.cf.api_token`.
+# `kelso secret set gateway_provider.cf.api_token`.
 #
-# [route_provider.cf]
+# [gateway_provider.cf]
 # kind   = "cloudflare_tunnel"
 # domain = "example.com"
-# [route_provider.cf.args]
+# [gateway_provider.cf.args]
 # account_id       = "0123456789abcdef0123456789abcdef"
 # tunnel_id        = "8a7b6c5d-4e3f-2a1b-0c9d-8e7f6a5b4c3d"
-# api_token_secret = "route_provider.cf.api_token"
+# api_token_secret = "gateway_provider.cf.api_token"
 # # zone_id is optional; kelso looks the zone up by domain when it is omitted.
 
 # Optional: tagged host paths that apps with kind = "host" volumes can bind to.

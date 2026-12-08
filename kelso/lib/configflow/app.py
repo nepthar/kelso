@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG, format_route_providers
+from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG, format_gateway_providers
 from kelso.lib.configflow import ConfigField, ConfigRequest, ConfigResponse
 from kelso.lib.manifest import NETWORK_MODES
 from kelso.lib.options import APP_OPTIONS
@@ -62,20 +62,22 @@ def _bind_fields(spec: AppSpec, ctx: KelsoCtx) -> list[ConfigField]:
 def _route_fields(spec: AppSpec, ctx: KelsoCtx) -> list[ConfigField]:
   assignments = ctx.app_store(spec.app).list_route_assignments()
   tags = tuple(
-    tag for tag in sorted(ctx.config.route_providers) if tag != NONE_ROUTE_PROVIDER_TAG
+    tag
+    for tag in sorted(ctx.config.gateway_providers)
+    if tag != NONE_GATEWAY_PROVIDER_TAG
   )
   app_subdomain = resolved_subdomain(spec, ctx)
   return [
     ConfigField(
       name=f"{ROUTE_PREFIX}{name}",
-      value=None if picked is None else format_route_providers(picked),
+      value=None if picked is None else format_gateway_providers(picked),
       desc=route.desc + (" (admin: not published by default)" if route.admin else ""),
       # Unassigned is a valid state: the route stays on its host port.
       required=False,
       section="route",
       choices=tags,
       multi=True,
-      empty_value=NONE_ROUTE_PROVIDER_TAG,
+      empty_value=NONE_GATEWAY_PROVIDER_TAG,
       primary_desc=_primary_route_desc(name),
       choice_urls=tuple(
         f"{PUBLIC_ROUTE_SCHEME}://{route.subdomain(app_subdomain)}."

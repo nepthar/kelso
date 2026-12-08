@@ -9,11 +9,11 @@ router = APIRouter()
 
 @router.get("/routes")
 def routes(page: PageDep):
-  body = api("/route-providers")
+  body = api("/gateway-providers")
   published, unreachable = [], []
-  for p in body["route_providers"]:
+  for p in body["gateway_providers"]:
     try:
-      listed = api(f"/route-providers/{quote(p['tag'], safe='')}/routes")["routes"]
+      listed = api(f"/gateway-providers/{quote(p['tag'], safe='')}/routes")["routes"]
     except ApiError as e:
       unreachable.append((p["tag"], str(e)))
       continue
@@ -21,7 +21,7 @@ def routes(page: PageDep):
   return page.render(
     "pages/routes.html",
     "Routes",
-    providers=body["route_providers"],
+    providers=body["gateway_providers"],
     kinds=body["kinds"],
     published=published,
     unreachable=unreachable,
@@ -34,7 +34,7 @@ async def post_routes(request: Request):
   tag, subdomain = field(form, "provider"), field(form, "subdomain")
   try:
     api(
-      f"/route-providers/{quote(tag, safe='')}/routes/{quote(subdomain, safe='')}",
+      f"/gateway-providers/{quote(tag, safe='')}/routes/{quote(subdomain, safe='')}",
       "DELETE",
     )
   except ApiError as e:
@@ -46,10 +46,10 @@ async def post_routes(request: Request):
 def new(page: PageDep, tag: str = "", kind: str = ""):
   if tag.strip():
     return see(f"/routes/{quote(tag.strip())}", kind=kind)
-  page.title = "New route provider"
-  kinds = api("/route-providers")["kinds"]
+  page.title = "New gateway provider"
+  kinds = api("/gateway-providers")["kinds"]
   return page.render(
-    "pages/route_new.html", "New route provider", back="/routes", kinds=kinds
+    "pages/route_new.html", "New gateway provider", back="/routes", kinds=kinds
   )
 
 
@@ -57,9 +57,14 @@ def new(page: PageDep, tag: str = "", kind: str = ""):
 def provider(page: PageDep, tag: str, kind: str = ""):
   page.title = tag
   query = f"?kind={quote(kind)}" if kind else ""
-  config = api(f"/route-providers/{quote(tag)}/config-request{query}")
+  config = api(f"/gateway-providers/{quote(tag)}/config-request{query}")
   return page.render(
-    "pages/route_provider.html", tag, back="/routes", config=config, tag=tag, kind=kind
+    "pages/gateway_provider.html",
+    tag,
+    back="/routes",
+    config=config,
+    tag=tag,
+    kind=kind,
   )
 
 
@@ -70,7 +75,7 @@ async def post_provider(tag: str, request: Request):
   query = f"?kind={quote(kind)}" if kind else ""
   try:
     api(
-      f"/route-providers/{quote(tag)}/config-response{query}",
+      f"/gateway-providers/{quote(tag)}/config-response{query}",
       "POST",
       {"values": submitted_values(form)},
     )

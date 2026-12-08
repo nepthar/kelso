@@ -10,7 +10,7 @@ import yaml
 
 from kelso.lib import kproxy
 from kelso.lib.apps import AppID
-from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG, Config
+from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG, Config
 from kelso.lib.connections import (
   CONN_KEY_PREFIX,
   HttpConnection,
@@ -20,7 +20,7 @@ from kelso.lib.connections import (
   network_connections,
 )
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.manifest import PROXIED_MODES
+from kelso.lib.manifest import PROXIED_MODES, Scheme
 from kelso.lib.route_address import RouteAddress, RouteAddressError
 from kelso.lib.spec import (
   KELSO_SUBDOMAIN_LABEL,
@@ -152,15 +152,15 @@ class AssignedRoute:
   run_unit_name: str
   host_port: int
   container_port: int
-  scheme: Literal["http", "https"]
-  # The route provider tags it was loaded with, primary first: what start
+  scheme: Scheme
+  # The gateway provider tags it was loaded with, primary first: what start
   # publishes to and what a reload or removal unpublishes from, whatever the
   # assignment says now. Empty when it is published nowhere.
   providers: tuple[str, ...] = ()
 
   @property
   def primary_provider(self) -> str:
-    return self.providers[0] if self.providers else NONE_ROUTE_PROVIDER_TAG
+    return self.providers[0] if self.providers else NONE_GATEWAY_PROVIDER_TAG
 
   def record(self) -> dict[str, Any]:
     return {**self.__dict__, "providers": list(self.providers)}
@@ -172,12 +172,14 @@ class AssignedRoute:
     if "provider" in fields:
       legacy = fields.pop("provider")
       fields.setdefault(
-        "providers", [] if legacy == NONE_ROUTE_PROVIDER_TAG else [legacy]
+        "providers", [] if legacy == NONE_GATEWAY_PROVIDER_TAG else [legacy]
       )
     providers = fields.get("providers", ())
     if not isinstance(providers, (list, tuple)):
-      raise TypeError(f"route providers must be a list, not {providers!r}")
+      raise TypeError(f"gateway providers must be a list, not {providers!r}")
     fields["providers"] = tuple(providers)
+    if "scheme" in fields:
+      fields["scheme"] = Scheme(fields["scheme"])
     # A route loaded before ports were split out still records `proto`; read
     # past it so its reload can unpublish it.
     return cls(**{k: v for k, v in fields.items() if k in cls.__dataclass_fields__})

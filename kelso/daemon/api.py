@@ -23,11 +23,11 @@ from kelso.lib.config_edit import (
 )
 from kelso.lib.configflow import ConfigResponse
 from kelso.lib.configflow.app import app_config_request, apply_app_config
-from kelso.lib.configflow.route_provider import (
-  apply_route_provider_config,
+from kelso.lib.configflow.gateway_provider import (
+  apply_gateway_provider_config,
   configurable_kinds,
-  resolve_route_provider,
-  route_provider_config_request,
+  gateway_provider_config_request,
+  resolve_gateway_provider,
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.cron import set_cron_enabled
@@ -250,48 +250,50 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
       raise HTTPException(400, str(e)) from e
     return views.config_request_view(app_config_request(spec, _ctx_again(ctx)))
 
-  @app.get("/route-providers", tags=["config"])
-  def list_route_providers(ctx: Ctx) -> dict:
+  @app.get("/gateway-providers", tags=["config"])
+  def list_gateway_providers(ctx: Ctx) -> dict:
     return {
-      "route_providers": views.route_providers_view(ctx),
+      "gateway_providers": views.gateway_providers_view(ctx),
       "kinds": configurable_kinds(),
     }
 
-  @app.get("/route-providers/{tag}/config-request", tags=["config"])
-  def get_route_provider_config_request(tag: str, ctx: Ctx, kind: str = "") -> dict:
+  @app.get("/gateway-providers/{tag}/config-request", tags=["config"])
+  def get_gateway_provider_config_request(tag: str, ctx: Ctx, kind: str = "") -> dict:
     try:
-      provider = resolve_route_provider(tag, ctx, kind)
+      provider = resolve_gateway_provider(tag, ctx, kind)
     except ValueError as e:
       raise HTTPException(400, str(e)) from e
-    return views.config_request_view(route_provider_config_request(tag, provider, ctx))
+    return views.config_request_view(
+      gateway_provider_config_request(tag, provider, ctx)
+    )
 
-  @app.post("/route-providers/{tag}/config-response", tags=["config"])
-  def apply_route_provider_config_response(
+  @app.post("/gateway-providers/{tag}/config-response", tags=["config"])
+  def apply_gateway_provider_config_response(
     tag: str, body: ConfigValues, ctx: Ctx, kind: str = ""
   ) -> dict:
     try:
-      with ctx.kelso_lock(f"route-provider {tag}"):
-        provider = resolve_route_provider(tag, ctx, kind)
-        apply_route_provider_config(
+      with ctx.kelso_lock(f"gateway-provider {tag}"):
+        provider = resolve_gateway_provider(tag, ctx, kind)
+        apply_gateway_provider_config(
           tag, provider, ConfigResponse(values=body.values), ctx
         )
     except (ValueError, RuntimeError) as e:
       raise HTTPException(400, str(e)) from e
-    return {"route_providers": views.route_providers_view(_ctx_again(ctx))}
+    return {"gateway_providers": views.gateway_providers_view(_ctx_again(ctx))}
 
-  @app.get("/route-providers/{tag}/routes", tags=["routes"])
+  @app.get("/gateway-providers/{tag}/routes", tags=["routes"])
   def list_published_routes(tag: str, ctx: Ctx) -> dict:
-    if tag not in ctx.config.route_providers:
-      raise HTTPException(404, f"No route provider {tag!r}")
+    if tag not in ctx.config.gateway_providers:
+      raise HTTPException(404, f"No gateway provider {tag!r}")
     try:
       return {"routes": views.published_routes_view(ctx, tag)}
     except (ValueError, RuntimeError) as e:
       raise HTTPException(502, str(e)) from e
 
-  @app.delete("/route-providers/{tag}/routes/{subdomain}", tags=["routes"])
+  @app.delete("/gateway-providers/{tag}/routes/{subdomain}", tags=["routes"])
   def delete_published_route(tag: str, subdomain: str, ctx: Ctx) -> dict:
-    if tag not in ctx.config.route_providers:
-      raise HTTPException(404, f"No route provider {tag!r}")
+    if tag not in ctx.config.gateway_providers:
+      raise HTTPException(404, f"No gateway provider {tag!r}")
     try:
       with ctx.kelso_lock(f"route remove {subdomain} {tag}"):
         remove_published_route(tag, subdomain, ctx)
