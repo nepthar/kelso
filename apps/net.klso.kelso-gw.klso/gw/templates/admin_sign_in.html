@@ -1,0 +1,12 @@
+{% extends "box.html" %}
+{% block title %}Sign in · Kelso Gateway{% endblock %}
+{% block heading %}Admin sign-in{% endblock %}
+{% block box %}
+{% if error %}<div class="notice error"><b>{{ error }}</b></div>{% endif %}
+<form method="post" action="/admin/sign-in">
+  <label>Admin password
+    <input type="password" name="password" autocomplete="current-password" autofocus required></label>
+  <button class="default">Sign in</button>
+</form>
+<p class="muted">Change it with <code>kelso config kelso-gw --edit</code>.</p>
+{% endblock %}

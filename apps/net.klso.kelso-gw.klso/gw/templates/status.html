@@ -1,0 +1,54 @@
+{% extends "frame.html" %}
+{% from "macros.html" import card, empty, out, count, icon_button %}
+{% block headnote %}{{ count(routes | length, "route") }} · {{ count(sessions | length, "visitor session") }}{% endblock %}
+{% block content %}
+{% call card("Routes", note="Every host this gateway answers") %}
+{% if routes %}
+<div class="scroll"><table>
+  <thead><tr><th>Host</th><th>App</th><th>Access</th><th>Destination</th><th>Made by</th></tr></thead>
+  <tbody>
+  <tr><td class="name">{{ out("https://" ~ auth_host ~ "/", auth_host) }}</td><td>sign-in host</td><td></td><td class="mono muted">this gateway</td><td></td></tr>
+  {% for r in routes %}
+  <tr><td class="name">{{ out("https://" ~ r.host ~ "/", r.host) }}</td><td>{{ r.app.name }}</td>
+    <td>{{ r.access }}</td><td class="mono muted">{{ r.upstream }}</td><td>{{ r.app.made_by[r.host] }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+{{ empty("No routes yet.") }}
+{% endif %}
+{% endcall %}
+
+{% call card("Certificates") %}
+<div class="scroll"><table>
+  <thead><tr><th>Certificate</th><th>Provider</th></tr></thead>
+  <tbody>
+  {% for names, issuer in certificates %}
+  <tr><td class="name">{{ names | join(", ") }}</td><td>{{ issuer }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endcall %}
+
+{% call card("Visitor sessions", note="Browsers signed in with a passcode. Ending one signs that browser out of every app.") %}
+{% if sessions %}
+<div class="scroll"><table>
+  <thead><tr><th>Browser</th><th>Address</th><th>Signed in to</th><th>Last seen</th><th>Started</th><th class="act"></th></tr></thead>
+  <tbody>
+  {% for session, sign_ins in sessions %}
+  <tr>
+    <td class="name" title="{{ session.user_agent }}">{{ session.user_agent | browser }}</td>
+    <td class="mono">{{ session.address }}</td>
+    <td>{% for s in sign_ins %}<div>{{ app_name(s.app) }} <span class="muted">with {{ s.passcode }}</span></div>{% endfor %}</td>
+    <td class="mono muted" title="{{ session.last_seen | when }}">{{ session.last_seen | ago }}</td>
+    <td class="mono muted" title="{{ session.created | when }}">{{ session.created | ago }}</td>
+    <td class="act"><form method="post" action="/admin/sessions/{{ session.id }}/end" data-confirm="End this session? {{ session.user_agent | browser }} at {{ session.address }} is signed out of every app.">{{ icon_button("End session", "delete-outline", danger=true) }}</form></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+{{ empty("No one is signed in.") }}
+{% endif %}
+{% endcall %}
+{% endblock %}

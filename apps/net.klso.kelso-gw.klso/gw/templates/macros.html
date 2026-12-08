@@ -1,0 +1,36 @@
+{#- A table goes in `div.scroll` to run to the card's edges; anything else in
+  `div.card-body`. -#}
+{% macro card(title="", note="") -%}
+<section class="card">
+{% if title %}<header class="card-head"><h2>{{ title }}</h2>{% if note %}<span class="card-note">{{ note }}</span>{% endif %}</header>{% endif %}
+{{ caller() }}
+</section>
+{%- endmacro %}
+
+{% macro empty(text) -%}<p class="empty">{{ text }}</p>{%- endmacro %}
+
+{% macro command(label, href, icon) -%}
+<a class="btn ribbon" href="{{ href }}">{{ glyph(icon) }}<span>{{ label }}</span></a>
+{%- endmacro %}
+
+{% macro out(href, text) -%}
+<a class="out" href="{{ href }}" target="_blank" rel="noopener noreferrer">{{ text }}{{ line_icon("external") }}</a>
+{%- endmacro %}
+
+{% macro count(n, word) -%}<span class="mono">{{ n }}</span> {{ word }}{{ "" if n == 1 else "s" }}{%- endmacro %}
+
+{% macro command_dialog(label, dialog, icon) -%}
+<button type="button" class="ribbon" data-open="{{ dialog }}">{{ glyph(icon) }}<span>{{ label }}</span></button>
+{%- endmacro %}
+
+{% macro icon_button(label, icon, danger=false) -%}
+<button class="icon{{ ' danger' if danger }}" title="{{ label }}" aria-label="{{ label }}">{{ mdi(icon) }}</button>
+{%- endmacro %}
+
+{% macro strength() -%}
+<div class="strength" hidden>
+<table><thead><tr><th>Characters</th><th>Passcodes on app</th><th>Time to guess</th><th>Unit</th></tr></thead>
+<tbody><tr><td class="mono" data-k="chars"></td><td class="mono" data-k="count"></td><td data-k="size"></td><td data-k="unit"></td></tr></tbody></table>
+<p class="sub sans">Less if it is weak, like abc123.</p>
+</div>
+{%- endmacro %}

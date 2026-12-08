@@ -9,6 +9,7 @@ domain        = { desc = "Your domain, such as home.example.com" }
 acme_email    = { desc = "Let's Encrypt writes here before a certificate expires" }
 dns_provider  = { default = "cloudflare", desc = "Who hosts the domain's DNS. Known: cloudflare" }
 dns_api_token = { secret = true, desc = "A token from the DNS provider that may edit the domain's records" }
+admin_password = { secret = true, desc = "The password for the admin page" }
 
 [adv_config]
 subdomain      = { default = "kelso-gw" }
@@ -20,6 +21,7 @@ api_token      = { secret = true, default = "auto", desc = "Used by kelso to man
 # host.docker.internal:N. Empty, the app uses the socket.
 sign_in_api_address = { default = "", desc = "host:port of kelsod's sign-in API, instead of its socket" }
 acme_ca       = { default = "", desc = "Another ACME directory URL, such as Let's Encrypt's staging one, for testing" }
+instance_id   = { secret = true, default = "{hex:4}", desc = "Picks the colors of the admin page's stripes, as kelso-ui's instance_id does" }
 
 [volumes]
 gw      = { kind = "app", src = "gw", desc = "The gateway service" }
@@ -30,9 +32,6 @@ acme    = { kind = "data", desc = "The domain's certificate and its Let's Encryp
 
 [connections]
 sign_in = { kind = "kelso.sign_in", desc = "Starts app sign-ins for apps whose bundle declares [sign_in]" }
-
-[commands]
-admin-link = { cmd = "/venv/bin/python /app/admin_link.py", desc = "Print a one-time link to the admin page, good for 10 minutes" }
 
 [run.main]
 image   = "ghcr.io/astral-sh/uv:0.9.30-python3.12-bookworm-slim"
@@ -45,7 +44,10 @@ KELSO_GATEWAY_SOCKET   = "${conn.sign_in.socket}"
 KELSO_GATEWAY_API      = "${sign_in_api_address}"
 GW_DOMAIN              = "${domain}"
 GW_AUTH_SUBDOMAIN      = "${auth_subdomain}"
-GW_ADMIN_URL           = "${routes.main}"
+GW_ADMIN_PASSWORD      = "${admin_password}"
+GW_ID                  = "${instance_id}"
+GW_DNS_PROVIDER        = "${dns_provider}"
+GW_ACME_CA             = "${acme_ca}"
 GW_API_TOKEN           = "${api_token}"
 GW_DATA                = "/data"
 GW_TRAEFIK             = "/traefik"

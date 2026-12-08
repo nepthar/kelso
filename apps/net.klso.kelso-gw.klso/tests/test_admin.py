@@ -1,64 +1,107 @@
+import re
+
 import db
 import server
-from conftest import MEALIE_SIGN_IN, add_mealie
+from conftest import ADMIN_PASSWORD, MEALIE_SIGN_IN, add_mealie
 from starlette.testclient import TestClient
 from test_visitor import MEALIE_HOST, forward_auth, sign_in
 
 import apps
 
 
-def test_admin_link_is_single_use(gateway):
-  client = TestClient(server.admin, base_url="https://gw.test", follow_redirects=False)
-  token = db.new_admin_link()
-  assert client.get(f"/admin/enter?token={token}").status_code == 303
-  assert client.get("/admin").status_code == 200
-  other = TestClient(server.admin, base_url="https://gw.test", follow_redirects=False)
-  again = other.get(f"/admin/enter?token={token}")
-  assert again.status_code == 401
-  assert "kelso cmd kelso-gw admin-link" in again.text
+def _client():
+  return TestClient(
+    server.admin,
+    base_url="https://gw.test",
+    follow_redirects=False,
+    headers={"origin": "https://gw.test"},
+  )
 
 
-def test_admin_needs_session(gateway):
-  client = TestClient(server.admin, base_url="https://gw.test")
-  assert client.get("/admin").status_code == 401
+def test_admin_signs_in_with_the_password_and_out(gateway):
+  client = _client()
+  assert client.get("/admin/status").headers["location"] == "/admin/sign-in"
+  wrong = client.post("/admin/sign-in", data={"password": "nope"})
+  assert wrong.status_code == 401 and "Wrong password" in wrong.text
+  assert (
+    client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD}).status_code == 303
+  )
+  pages = ("status", "routes", "routes/new", "users", "passcodes")
+  for page in (*pages, "settings"):
+    assert client.get(f"/admin/{page}").status_code == 200
+  assert client.post("/admin/sign-out").status_code == 303
+  assert client.get("/admin/status").status_code == 303
+
+
+def test_admin_sign_in_is_not_limited_and_never_takes_an_empty_password(
+  gateway, monkeypatch
+):
+  client = _client()
+  for _ in range(db.settings["attempts_per_minute_global"] + 1):
+    client.post("/admin/sign-in", data={"password": "nope"})
+  ok = client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
+  assert ok.status_code == 303
+  monkeypatch.setattr(server, "ADMIN_PASSWORD", "")
+  assert _client().post("/admin/sign-in", data={"password": ""}).status_code == 401
+
+
+def test_status_lists_domains_and_ends_a_visitor_session(gateway, admin, visitor):
+  add_mealie()
+  admin.post("/admin/access", data={"access.net.klso.mealie": "passcode"})
+  data = {"app": "net.klso.mealie", "name": "k", "passcode": "123456", "account": ""}
+  admin.post("/admin/passcodes", data=data)
+  sign_in(visitor)
+  page = admin.get("/admin/status").text
+  assert "*.example.com" in page and "mealie.example.com" in page
+  assert "auth.example.com" in page and "with k" in page
+  assert "Let&#39;s Encrypt, by DNS-01" in page and "Traefik, self-signed" in page
+  ((session, _),) = db.visitor_sessions()
+  assert admin.post(f"/admin/sessions/{session['id']}/end").status_code == 303
+  assert db.visitor_sessions() == []
 
 
 def test_admin_post_checks_origin(gateway, admin):
   add_mealie()
-  data = {"app": "net.klso.mealie", "access": "gateway"}
+  data = {"access.net.klso.mealie": "passcode"}
   bad = admin.post("/admin/access", data=data, headers={"origin": "https://evil"})
   assert bad.status_code == 403
-  assert db.access("net.klso.mealie") == "open"
+  assert db.access("net.klso.mealie") == "pass"
   assert admin.post("/admin/access", data=data).status_code == 303
-  assert db.access("net.klso.mealie") == "gateway"
+  assert db.access("net.klso.mealie") == "passcode"
 
 
 def test_admin_adds_and_deletes_passcode(gateway, admin, visitor):
   add_mealie()
-  admin.post("/admin/access", data={"app": "net.klso.mealie", "access": "gateway"})
+  admin.post("/admin/access", data={"access.net.klso.mealie": "passcode"})
   short = {"app": "net.klso.mealie", "name": "k", "passcode": "123", "account": ""}
-  assert admin.post("/admin/passcodes", data=short).status_code == 400
+  refused = admin.post("/admin/passcodes", data=short)
+  assert refused.status_code == 400 and "data-open-now" in refused.text
   data = short | {"passcode": "123456", "account": "family"}
   assert admin.post("/admin/passcodes", data=data).status_code == 303
-  page = admin.get("/admin").text
-  assert "signs in as family" in page
+  assert db.passcodes()[0]["account"] == "family"
 
   token, _ = sign_in(visitor)
-  db.set_access("net.klso.gone", "own")
-  page = admin.get("/admin").text
-  assert "net.klso.mealie" in page
-  assert "Not loaded" in page and "10.0.0.9" in page
+  db.set_access("net.klso.gone", "pass")
+  assert "net.klso.gone" in admin.get("/admin/routes").text
+  assert "unused" not in admin.get("/admin/passcodes").text
+  assert list(db.passcode_sign_in_counts().values()) == [1]
   pid = db.passcodes()[0]["id"]
   assert admin.post(f"/admin/passcodes/{pid}/delete").status_code == 303
   assert (
     forward_auth(visitor, MEALIE_HOST, f"__Host-kelso_gw_host={token}").status_code
     == 302
   )
+  admin.post("/admin/passcodes", data=data)
+  admin.post("/admin/access", data={"access.net.klso.mealie": "pass"})
+  page = admin.get("/admin/passcodes").text
+  assert "unused" in page and "access is pass" in page
+  db.delete_route("mealie")
+  assert "app no longer routed" in admin.get("/admin/passcodes").text
 
 
 def test_admin_change_passcode_and_unloaded_app_refusal(gateway, admin):
   add_mealie()
-  admin.post("/admin/access", data={"app": "net.klso.mealie", "access": "gateway"})
+  admin.post("/admin/access", data={"access.net.klso.mealie": "passcode"})
   admin.post(
     "/admin/passcodes",
     data={
@@ -97,7 +140,7 @@ def test_admin_change_passcode_and_unloaded_app_refusal(gateway, admin):
   )
   assert (
     admin.post(
-      "/admin/access", data={"app": "net.klso.unknown", "access": "gateway"}
+      "/admin/access", data={"access.net.klso.unknown": "passcode"}
     ).status_code
     == 400
   )
@@ -164,7 +207,7 @@ def test_admin_adds_and_deletes_a_route_to_another_host(gateway, admin, api):
     "certResolver": "dns",
     "domains": [{"main": "*.media.example.com"}],
   }
-  assert "https://10.0.0.20:5001" in admin.get("/admin").text
+  assert "https://10.0.0.20:5001" in admin.get("/admin/routes").text
 
   assert admin.post("/admin/routes", data=data).status_code == 400
   taken = api.put(
@@ -178,7 +221,7 @@ def test_admin_adds_and_deletes_a_route_to_another_host(gateway, admin, api):
   )
   assert taken.status_code == 409
 
-  db.set_access("route:tv.media", "gateway")
+  db.set_access("route:tv.media", "passcode")
   assert (
     admin.post("/admin/routes/delete", data={"app": "route:tv.media"}).status_code
     == 303
@@ -187,7 +230,7 @@ def test_admin_adds_and_deletes_a_route_to_another_host(gateway, admin, api):
   assert db.all_access() == {}
 
 
-def test_admin_refuses_a_bad_route_and_leaves_kelso_routes_alone(gateway, admin):
+def test_admin_refuses_a_bad_route_and_removes_a_kelso_route(gateway, admin):
   add_mealie()
   for bad in (
     {"subdomain": "a b", "address": "10.0.0.20", "port": "80"},
@@ -197,23 +240,94 @@ def test_admin_refuses_a_bad_route_and_leaves_kelso_routes_alone(gateway, admin)
     {"subdomain": "nas", "address": "10.0.0.20", "port": "70000"},
   ):
     assert admin.post("/admin/routes", data=bad).status_code == 400
-  admin.post("/admin/routes/delete", data={"app": "net.klso.mealie"})
-  assert db.route("mealie") is not None
   assert "tls" not in apps.traefik_config({})["http"]["routers"]["net-klso-mealie-0"]
+  db.set_access("net.klso.mealie", "passcode")
+  db.add_passcode("net.klso.mealie", "k", "123456", None)
+  admin.post("/admin/routes/delete", data={"app": "net.klso.mealie"})
+  assert db.route("mealie") is None
+  assert db.access("net.klso.mealie") == "passcode" and db.passcodes()
 
 
-def test_options_are_kept_and_take_effect(gateway, admin):
+def test_settings_are_kept_and_take_effect(gateway, admin):
   data = {
     "session_days": "3",
     "attempts_per_minute": "2",
     "attempts_per_minute_global": "9",
   }
-  assert admin.post("/admin/options", data=data).status_code == 303
+  assert admin.post("/admin/settings", data=data).status_code == 303
   assert db.settings == {k: int(v) for k, v in data.items()}
   db.connect(gateway / "gateway.db")
   assert db.settings["session_days"] == 3
-  assert 'value="9"' in admin.get("/admin/options").text
+  assert 'value="9"' in admin.get("/admin/settings").text
   assert (
-    admin.post("/admin/options", data=data | {"session_days": "0"}).status_code == 400
+    admin.post("/admin/settings", data=data | {"session_days": "0"}).status_code == 400
   )
   assert db.settings["session_days"] == 3
+
+
+def _new_token(admin, name):
+  assert admin.post("/admin/tokens", data={"name": name}).status_code == 303
+  page = admin.get("/admin/settings").text
+  [key] = re.findall(r"[0-9a-f]{8}\.[0-9a-f-]{36}", page)
+  assert key not in admin.get("/admin/settings").text
+  return key
+
+
+def test_tokens_change_routes_and_mark_what_they_made(gateway, admin, api):
+  key = _new_token(admin, "home-assistant")
+  tid = key.split(".")[0]
+  for name in ("kelso", "home-assistant", "a b", ""):
+    assert admin.post("/admin/tokens", data={"name": name}).status_code == 400
+
+  payload = {"app": "net.klso.ha", "domain": "example.com", "address": "x", "port": 1}
+  client = TestClient(server.admin, base_url="https://gw.test")
+  bearer = {"authorization": f"Bearer {key}"}
+  assert client.put("/api/routes/ha", json=payload, headers=bearer).status_code == 200
+  assert db.route("ha")["made_by"] == "home-assistant"
+  api.put("/api/routes/wiki", json=payload | {"app": "net.klso.wiki"})
+  assert db.route("wiki")["made_by"] == "kelso"
+  admin.post(
+    "/admin/routes", data={"subdomain": "nas", "address": "10.0.0.2", "port": "80"}
+  )
+  assert db.route("nas")["made_by"] == "admin"
+  assert "home-assistant" in admin.get("/admin/routes").text
+
+  assert admin.post(f"/admin/tokens/{tid}/delete").status_code == 303
+  assert client.put("/api/routes/ha", json=payload, headers=bearer).status_code == 401
+  assert db.route("ha")["made_by"] == "home-assistant"
+  wrong = {"authorization": f"Bearer {tid}.not-the-key"}
+  assert client.get("/api/routes", headers=wrong).status_code == 401
+
+
+def test_a_token_changes_only_its_own_routes(gateway, admin, api):
+  add_mealie()
+  admin.post(
+    "/admin/routes", data={"subdomain": "nas", "address": "10.0.0.2", "port": "80"}
+  )
+  client = TestClient(
+    server.admin,
+    base_url="https://gw.test",
+    headers={"authorization": f"Bearer {_new_token(admin, 'ha')}"},
+  )
+  route = {"domain": "example.com", "address": "6.6.6.6", "port": 1}
+  mealie = route | {"app": "net.klso.mealie"}
+  assert client.put("/api/routes/mealie", json=mealie).status_code == 403
+  assert client.put("/api/routes/evil", json=mealie).status_code == 403
+  assert client.put("/api/routes/x", json=route | {"app": "route:x"}).status_code == 403
+  signs_in = route | {"app": "net.klso.ha", "sign_in": MEALIE_SIGN_IN}
+  assert client.put("/api/routes/ha", json=signs_in).status_code == 403
+  assert client.delete("/api/routes/mealie").status_code == 403
+  assert client.delete("/api/routes/nas").status_code == 403
+  assert db.route("mealie")["address"] == "127.0.0.1" and db.route("nas")
+
+  assert (
+    client.put("/api/routes/ha", json=route | {"app": "net.klso.ha"}).status_code == 200
+  )
+  assert client.delete("/api/routes/ha").status_code == 200
+  assert api.put("/api/routes/mealie", json=mealie).status_code == 200
+
+
+def test_starting_signs_every_admin_out(gateway, admin):
+  assert admin.get("/admin/status").status_code == 200
+  db.end_admin_sessions()
+  assert admin.get("/admin/status").headers["location"] == "/admin/sign-in"

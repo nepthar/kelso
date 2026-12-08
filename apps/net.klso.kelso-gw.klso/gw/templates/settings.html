@@ -1,0 +1,56 @@
+{% extends "frame.html" %}
+{% from "macros.html" import card, empty, command_dialog, icon_button %}
+{% block toolbar %}{{ command_dialog("New token", "token-dialog", "plus-box-outline") }}{% endblock %}
+{% block content %}
+{% if new_key %}
+<div class="notice"><b>Copy this key now: it is not shown again.</b> <code class="select-all">{{ new_key }}</code></div>
+{% endif %}
+{% call card("Tokens", note="What a program sends to add or remove routes on this gateway: Authorization: Bearer <key>") %}
+<div class="scroll"><table>
+  <thead><tr><th>Name</th><th>ID</th><th>Created</th><th class="act"></th></tr></thead>
+  <tbody>
+  <tr><td class="name">kelso</td><td></td><td class="muted">kelso-gw's <code>api_token</code> config, which kelso uses</td><td class="act"></td></tr>
+  {% for token in tokens %}
+  <tr><td class="name">{{ token.name }}</td><td class="mono">{{ token.id }}</td>
+    <td class="mono muted" title="{{ token.created | when }}">{{ token.created | ago }}</td>
+    <td class="act"><form method="post" action="/admin/tokens/{{ token.id }}/delete" data-confirm="Delete the token {{ token.name }}? Whatever uses it can no longer change routes. Routes it made stay.">{{ icon_button("Delete token", "delete-outline", danger=true) }}</form></td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endcall %}
+
+{% call card("Visitor sign-in", note="These take effect at once") %}
+<div class="card-body narrow">
+<form method="post" action="/admin/settings" class="fields">
+  <div class="field-row-stacked"><label for="session_days">Days without a visit before a browser is signed out</label>
+    <input id="session_days" name="session_days" type="number" min="1" value="{{ settings.session_days }}" required></div>
+  <div class="field-row-stacked"><label for="apm">Wrong passcodes one address may try on one app each minute</label>
+    <input id="apm" name="attempts_per_minute" type="number" min="1" value="{{ settings.attempts_per_minute }}" required></div>
+  <div class="field-row-stacked"><label for="apmg">Wrong passcodes all addresses together may try on one app each minute</label>
+    <input id="apmg" name="attempts_per_minute_global" type="number" min="1" value="{{ settings.attempts_per_minute_global }}" required></div>
+  <div class="form-buttons"><button class="default">Save</button></div>
+</form>
+</div>
+{% endcall %}
+
+{% call card("Set with kelso config", note="Change these with kelso config kelso-gw --edit, then kelso restart kelso-gw") %}
+<div class="scroll"><table class="kv"><tbody>
+  <tr><td class="name">domain</td><td class="mono">{{ domain }}</td></tr>
+  <tr><td class="name">auth_subdomain</td><td class="mono">{{ auth_host }}</td></tr>
+</tbody></table></div>
+{% endcall %}
+{% endblock %}
+
+{% block dialogs %}
+<dialog id="token-dialog" class="modal" aria-labelledby="token-title">
+  <header class="card-head"><h2 id="token-title">New token</h2></header>
+  <form method="post" action="/admin/tokens">
+  <div class="modal-body fields">
+    <div class="field-row-stacked"><label for="token-name">Name</label>
+      <input id="token-name" name="name" placeholder="home-assistant" required autofocus>
+      <span class="sub sans">Routes it makes show this name.</span></div>
+  </div>
+  <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default">Make token</button></div>
+  </form>
+</dialog>
+{% endblock %}

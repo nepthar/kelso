@@ -22,7 +22,7 @@ kelso-gw knows.
 
 ```bash
 kelso load kelso-gw
-kelso config kelso-gw --edit     # domain, acme_email, dns_provider, dns_api_token
+kelso config kelso-gw --edit     # domain, acme_email, dns_provider, dns_api_token, admin_password
 kelso start kelso-gw
 kelso route add-provider home --kind kelso_gw   # domain: yours
 kelso config <app> route.main=home
@@ -30,7 +30,7 @@ kelso restart <app>
 ```
 
 The app is now at `https://<its subdomain>.<domain>`. Nothing is asked of
-visitors yet: every app starts with **open** access.
+visitors yet: every app starts with **pass** access.
 
 Loading kelso-gw shows one DANGER item on its access card: it holds `kelso.sign_in`,
 which lets it ask kelsod to start app sign-ins for apps whose bundle declares
@@ -52,21 +52,37 @@ protection"); the router's DNS settings have an exception list for that.
 
 ## The admin page
 
-```bash
-kelso cmd kelso-gw admin-link
-```
+The admin page is the gateway's `main` route, on HTTPS with a self-signed
+certificate, so the browser warns the first time. It asks for
+`admin_password`, set with `kelso config kelso-gw --edit`. A sign-in lasts 12
+hours of use; restarting kelso-gw signs everyone out, so a changed password
+takes effect.
 
-prints a link that works once, within 10 minutes, and signs that browser in
-for 12 hours of use. There is no admin password: whoever can run kelso
-commands is the admin. The page is HTTPS with a self-signed certificate, so
-the browser warns the first time.
+It has five pages:
 
-On it, each app has an access setting:
+- **Status**: every route, the certificates and who issues them, and every
+  visitor session, with a button to end it.
+- **Routes**: every app routed here, its access, and who made its route:
+  `kelso`, `admin` for one added on this page, or a token's name. Any route can
+  be removed here; kelso puts its own back the next time the app is loaded or
+  restarted. Access changes wait for one button, which also signs out the
+  visitors they affect.
+- **Users**: not built yet.
+- **Passcodes**: every passcode, its app and the account it signs in as.
+- **Settings**: how long a visitor stays signed in, the wrong-passcode limits,
+  and tokens.
 
-- **open**: the gateway asks nothing.
-- **own**: the app signs visitors in itself. Treated as open; it marks the
-  app as one you have thought about.
-- **gateway**: a visitor must type one of the app's passcodes.
+A token lets another program add or remove routes through the gateway's route
+API, as kelso does with `api_token`: it sends `Authorization: Bearer <key>`.
+A key is `<id>.<uuid>` and is shown once, when the token is made. A token
+changes only routes it made, for apps no one else routes, and cannot set
+`sign_in`. Deleting a token stops it working; the routes it made stay.
+
+Each app's access is one of:
+
+- **pass**: the gateway asks nothing and passes visitors on to the app's own
+  sign-in, if it has one.
+- **passcode**: a visitor must type one of the app's passcodes.
 
 A passcode has a name and one meaning: **sign in as** an account in the app
 (for apps whose bundle has a `[sign_in]` section at the `header` level), or
@@ -84,7 +100,7 @@ Wrong passcodes are limited: 5 a minute from one address on one app, and 20 a
 minute on one app from everywhere. While a limit is reached even the right
 passcode is refused. Every attempt is one line in `kelso logs kelso-gw`.
 
-The 14 days and both limits are changed on the admin page, under Options.
+The 14 days and both limits are changed on the admin page, under Settings.
 
 ## Working on it
 

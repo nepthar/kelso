@@ -1,0 +1,20 @@
+{% extends "frame.html" %}
+{% from "macros.html" import card %}
+{% block content %}
+{% call card("Route", note="To something kelso does not run: another machine, or a service on this one") %}
+<div class="card-body narrow">
+<form method="post" action="/admin/routes" class="fields">
+  <div class="field-row-stacked"><label for="subdomain">Name</label>
+    <span class="suffix"><input id="subdomain" name="subdomain" value="{{ form.subdomain }}" placeholder="nas" required autofocus>.{{ domain }}</span></div>
+  <div class="field-row-stacked"><label for="address">Address</label>
+    <input id="address" name="address" value="{{ form.address }}" placeholder="10.0.0.20" required></div>
+  <div class="field-row-stacked"><label for="port">Port</label>
+    <input id="port" name="port" type="number" min="1" max="65535" value="{{ form.port or '' }}" required></div>
+  <div class="field-row-stacked"><label for="scheme">Scheme</label>
+    <select id="scheme" name="scheme">{% for s in ["http", "https"] %}<option{{ " selected" if form.scheme == s }}>{{ s }}</option>{% endfor %}</select></div>
+  <p class="muted">Over https the destination's certificate is not checked. A nested name such as <code>tv.media</code> gets a certificate of its own.</p>
+  <div class="form-buttons"><button class="default">Add route</button><a class="btn" href="/admin/routes">Cancel</a></div>
+</form>
+</div>
+{% endcall %}
+{% endblock %}

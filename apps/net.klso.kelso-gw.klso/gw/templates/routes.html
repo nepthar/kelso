@@ -1,0 +1,49 @@
+{% extends "frame.html" %}
+{% from "macros.html" import card, empty, command, out, count, icon_button %}
+{% block headnote %}{{ count(apps | length, "app") }} · sign-in host <span class="mono">{{ auth_host }}</span>{% endblock %}
+{% block toolbar %}{{ command("Add route", "/admin/routes/new", "plus-box-outline") }}{% endblock %}
+{% block content %}
+{% call card("Routes", note="Pass: the gateway passes visitors on to the app's own sign-in, if it has one. Passcode: a visitor types one of the app's passcodes first.") %}
+{% if apps %}
+<div class="scroll"><table>
+  <thead><tr><th>App</th><th>Access</th><th>Hosts</th><th>Destination</th><th>Made by</th><th class="act"></th></tr></thead>
+  <tbody>
+  {% for app, access, n in apps %}
+  <tr>
+    <td class="name">{{ app.name }}{% if not app.own_subdomain %}<span class="sub">{{ app.id }}</span>{% endif %}</td>
+    <td>
+      <select form="access-form" name="access.{{ app.id }}" data-saved="{{ access }}" aria-label="Access for {{ app.name }}">
+        {% for value in ["pass", "passcode"] %}<option{{ " selected" if value == access }}>{{ value }}</option>{% endfor %}
+      </select>
+      {% if access == "passcode" and not n %}<div class="flag"><a class="warnish" href="/admin/passcodes?add={{ app.id | urlencode }}">no passcodes: no one can get in</a></div>{% endif %}
+    </td>
+    <td class="hosts">{% for host in app.hosts %}<div>{{ out("https://" ~ host ~ "/", host) }}</div>{% endfor %}</td>
+    <td class="mono muted">{{ app.routes | map("last") | join(", ") }}</td>
+    <td>{{ app.makers }}</td>
+    <td class="act">
+      <form method="post" action="/admin/routes/delete" data-confirm="{% if app.own_subdomain %}Remove {{ app.hosts[0] }}? Its passcodes and sign-ins go with it.{% elif app.makers == 'kelso' %}Remove {{ app.hosts | join(', ') }}? kelso puts it back the next time {{ app.name }} is loaded or restarted.{% else %}Remove {{ app.hosts | join(', ') }}? {{ app.makers }} made it and may put it back.{% endif %}">
+        <input type="hidden" name="app" value="{{ app.id }}">{{ icon_button("Remove route", "delete-outline", danger=true) }}</form>
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+<form method="post" action="/admin/access" id="access-form" class="card-foot form-buttons">
+  <button class="default" disabled>Log out affected users and change access</button>
+</form>
+{% else %}
+{{ empty("No routes yet. Assign an app's route to this gateway, or add one to another host.") }}
+{% endif %}
+{% endcall %}
+
+{% if left %}
+{% call card("No longer routed", note="kelso removed these apps' routes. Their access and passcodes are kept until you remove them.") %}
+<div class="scroll"><table><tbody>
+  {% for app_id in left %}
+  <tr><td class="name">{{ app_id }}</td>
+    <td class="act"><form method="post" action="/admin/apps/delete" data-confirm="Remove {{ app_id }}'s access and passcodes?"><input type="hidden" name="app" value="{{ app_id }}">{{ icon_button("Remove access and passcodes", "delete-outline", danger=true) }}</form></td></tr>
+  {% endfor %}
+</tbody></table></div>
+{% endcall %}
+{% endif %}
+{% endblock %}

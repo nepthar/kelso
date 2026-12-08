@@ -11,7 +11,6 @@ os.environ.update(
   GW_TRAEFIK=str(_tmp / "traefik"),
   GW_DOMAIN="example.com",
   GW_API_TOKEN="test-api-token",
-  GW_ADMIN_URL="https://gw.test",
 )
 sys.path.insert(0, str(Path(__file__).parent.parent / "gw"))
 
@@ -22,6 +21,7 @@ from starlette.testclient import TestClient  # noqa: E402
 
 import apps  # noqa: E402
 
+ADMIN_PASSWORD = "correct horse battery"
 MEALIE_SIGN_IN = {
   "level": "header",
   "header_names": ["X-Forwarded-User", "X-Mealie-Reverse-Proxy-Secret"],
@@ -35,6 +35,7 @@ def gateway(tmp_path, monkeypatch):
   monkeypatch.setattr(apps, "TRAEFIK", tmp_path / "traefik")
   monkeypatch.setattr(apps, "DOMAIN", "example.com")
   monkeypatch.setattr(server, "API_TOKEN", "test-api-token")
+  monkeypatch.setattr(server, "ADMIN_PASSWORD", ADMIN_PASSWORD)
   monkeypatch.setattr(
     apps,
     "_kelsod",
@@ -65,12 +66,15 @@ def add_mealie():
     41003,
     "http",
     MEALIE_SIGN_IN,
+    "kelso",
   )
   apps.write_traefik(db.all_access())
 
 
 def add_wiki():
-  db.put_route("wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", None)
+  db.put_route(
+    "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", None, "kelso"
+  )
   apps.write_traefik(db.all_access())
 
 
@@ -87,8 +91,8 @@ def admin():
     follow_redirects=False,
     headers={"origin": "https://gw.test"},
   )
-  token = db.new_admin_link()
-  assert client.get(f"/admin/enter?token={token}").status_code == 303
+  signed = client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
+  assert signed.status_code == 303
   return client
 
 
