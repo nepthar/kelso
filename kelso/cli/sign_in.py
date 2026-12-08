@@ -1,6 +1,7 @@
 import argparse
 
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.run_layout import SECRET_SHOWN
 from kelso.lib.sign_in import NoSignIn, sign_in
 
 
@@ -23,8 +24,8 @@ def register(subparsers) -> None:
 def run_test(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   app = ctx.resolve_app_id(args.app_id, prefer_loaded=True)
   spec = ctx.require_loaded_spec(app)
-  result = sign_in(spec, args.account, ctx, via_gateway=False, hide_secrets=True)
+  result = sign_in(spec, args.account, ctx)
   if isinstance(result, NoSignIn):
     raise ValueError(result.reason)
   for name, value in result.headers.items():
-    print(f"{name}: {value}")
+    print(f"{name}: {SECRET_SHOWN if name in result.secret_headers else value}")

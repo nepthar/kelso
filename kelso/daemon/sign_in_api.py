@@ -14,7 +14,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from kelso import VERSION
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.sign_in import NoSignIn, sign_in
+from kelso.lib.sign_in import NoSignIn, on_sign_in_gateway, sign_in
 
 
 class StartSignInRequest(BaseModel):
@@ -39,6 +39,10 @@ def create_sign_in_app(ctx_factory: Callable[[], KelsoCtx]) -> FastAPI:
       raise HTTPException(404, str(e)) from None
     if spec is None:
       raise HTTPException(404, f"No loaded app {app_id!r}")
+    if not on_sign_in_gateway(spec, ctx):
+      raise HTTPException(
+        403, f"{resolved} has no route on a gateway provider that signs visitors in"
+      )
     try:
       result = sign_in(spec, body.account, ctx)
     except ValueError as e:
