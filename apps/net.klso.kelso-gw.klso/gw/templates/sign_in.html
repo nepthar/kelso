@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Sign in to {{ app.name }}{% endblock %}
+{% block main %}
+<h1>Sign in to {{ app.name }}</h1>
+<p class="muted">{{ app.hosts | join(", ") }}</p>
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+<form method="post" action="/sign-in">
+  <input type="hidden" name="app" value="{{ app.id }}">
+  <input type="hidden" name="return" value="{{ ret }}">
+  <label>Passcode <input type="password" name="passcode" autofocus autocomplete="current-password"></label>
+  <button>Sign in</button>
+</form>
+<p class="warning">This connection isn't encrypted. Someone on this network could see what you type.</p>
+{% endblock %}
