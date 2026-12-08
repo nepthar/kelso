@@ -10,17 +10,13 @@ from collections.abc import Collection
 from dataclasses import dataclass
 
 from kelso.lib.apps import AppID
-from kelso.lib.config import LOCAL_DOMAIN
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.routes.gateway import auth_subdomain, gateway_app
 from kelso.lib.run_layout import loaded_routes, route_host_port
 from kelso.lib.store import AppStore
 
 logger = logging.getLogger("kelso.mdns")
 
 MDNS_SUFFIX = ".local"
-# Filed under this name in a gateway app's announced names; not a route of it.
-SIGN_IN_HOST = "sign-in host"
 # App meta kelsod keeps: {route: name} it announces, and the names it could not.
 MDNS_NAMES = "mdns_names"
 MDNS_CONFLICTS = "mdns_conflicts"
@@ -56,19 +52,7 @@ def wanted(ctx: KelsoCtx, running: Collection[str]) -> list[Announcement]:
         found.append(
           Announcement(app, name, route.subdomain + MDNS_SUFFIX, route.scheme, port)
         )
-  found.extend(_sign_in_hosts(ctx, running))
   return found
-
-
-def _sign_in_hosts(ctx: KelsoCtx, running: Collection[str]) -> list[Announcement]:
-  """`auth.local` for each running gateway app that serves `local`."""
-  found = {}
-  for conf in ctx.config.route_providers.values():
-    app = gateway_app(conf)
-    if conf.kind == "gateway" and conf.domain == LOCAL_DOMAIN and app in running:
-      name = auth_subdomain(ctx, app) + MDNS_SUFFIX
-      found[name] = Announcement(app, SIGN_IN_HOST, name, "http", 80)
-  return list(found.values())
 
 
 def announced(store: AppStore) -> dict[str, str]:

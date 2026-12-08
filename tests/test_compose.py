@@ -67,8 +67,7 @@ def run_data(
     {
       "provider_domain": lambda self, tag: (
         domain if tag and tag != "none" else PLACEHOLDER_DOMAIN
-      ),
-      "provider_scheme": lambda self, tag: "https",
+      )
     },
   )()
   return AppRunData(

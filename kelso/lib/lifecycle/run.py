@@ -15,6 +15,7 @@ from kelso.lib.docker import (
   server_major,
   sink_output,
 )
+from kelso.lib.gateways import RouteProviderError, RouteProviderUnreachable
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle._common import container_recovery_message, logger
 from kelso.lib.lifecycle.load import (
@@ -28,14 +29,13 @@ from kelso.lib.lifecycle.load import (
   write_kproxy_rules,
 )
 from kelso.lib.lifecycle.routes import (
+  notify_app_started,
   preflight_app_routes,
   refuse_taken_subdomains,
   register_app_routes,
-  resync_gateway_routes,
   take_down_routes,
 )
 from kelso.lib.observations import changes_since_start
-from kelso.lib.routes import RouteProviderError, RouteProviderUnreachable
 from kelso.lib.run_layout import (
   ConfigIssue,
   command_argv,
@@ -133,7 +133,7 @@ def start(
     try:
       if unreachable is None:
         register_app_routes(run_data, ctx, spec.sign_in)
-        resync_gateway_routes(app, ctx)
+        notify_app_started(app, ctx)
     except RouteProviderUnreachable as e:
       unreachable = e
     except RouteProviderError as e:

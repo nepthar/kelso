@@ -23,7 +23,7 @@ from kelso.lib.route_address import (
   RouteAddressError,
   parse_route_address,
 )
-from kelso.lib.util import PUBLIC_ROUTE_SCHEME, validate_identifier
+from kelso.lib.util import validate_identifier
 
 VOLUME_KINDS = ("data", "temp", "bulk", "logs")
 
@@ -66,13 +66,11 @@ def format_route_providers(tags: list[str]) -> str:
 
 
 RouteProviderKind = Literal[
-  "nginx_proxy_manager", "pangolin", "cloudflare_tunnel", "gateway", "noop"
+  "nginx_proxy_manager", "pangolin", "cloudflare_tunnel", "kelso-gw", "noop"
 ]
-# The app a `gateway` route provider sends routes to, unless its `app` arg
+# The app a `kelso-gw` route provider sends routes to, unless its `app` arg
 # names another.
 GATEWAY_APP = "net.klso.kelso-gw"
-# The domain whose names mDNS answers: plain HTTP, with no certificate.
-LOCAL_DOMAIN = "local"
 
 
 logger = logging.getLogger("kelso.config")
@@ -361,12 +359,6 @@ class Config:
         continue
       found.add(app_id)
     return found
-
-  def provider_scheme(self, tag: str) -> str:
-    conf = self.route_providers.get(tag)
-    if conf is not None and conf.kind == "gateway" and conf.domain == LOCAL_DOMAIN:
-      return "http"
-    return PUBLIC_ROUTE_SCHEME
 
   def provider_domain(self, tag: str) -> str:
     if not tag or tag == NONE_ROUTE_PROVIDER_TAG:

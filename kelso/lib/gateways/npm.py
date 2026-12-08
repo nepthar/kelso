@@ -7,16 +7,15 @@ from typing import TYPE_CHECKING
 
 import requests
 
-from kelso.lib.apps import AppID
 from kelso.lib.config import RouteProviderEntry
 from kelso.lib.configflow import ConfigField
-from kelso.lib.manifest import SignInEntry
 from kelso.lib.store import KelsoStore
 
 from .base import (
   GatewayProvider,
   RouteProviderError,
   RouteProviderUnreachable,
+  RouteSpec,
   refuse_foreign_route,
   route_ip,
 )
@@ -190,16 +189,8 @@ class NginxProxyManagerRouteProvider(GatewayProvider):
       errors.append(f"Could not list NPM certificates: {e}")
     return errors
 
-  def register_route(
-    self,
-    app: AppID,
-    port: int,
-    subdomain: str,
-    domain: str,
-    scheme: str = "http",
-    sign_in: SignInEntry | None = None,
-  ):
-    domain_name = self._domain_name(subdomain, domain)
+  def register_route(self, route: RouteSpec):
+    domain_name = self._domain_name(route.subdomain, route.domain)
     cert_id = self._wildcard_certificate_id()
     if cert_id is None:
       raise RouteProviderError(
@@ -209,9 +200,9 @@ class NginxProxyManagerRouteProvider(GatewayProvider):
 
     payload = {
       "domain_names": [domain_name],
-      "forward_scheme": scheme,
+      "forward_scheme": route.scheme,
       "forward_host": self.route_address,
-      "forward_port": port,
+      "forward_port": route.port,
       "access_list_id": 0,
       "certificate_id": cert_id,
       "ssl_forced": True,
@@ -223,19 +214,19 @@ class NginxProxyManagerRouteProvider(GatewayProvider):
       "allow_websocket_upgrade": True,
       "advanced_config": "",
       "locations": [],
-      "meta": {"kelso_app": app},
+      "meta": {"kelso_app": route.app},
     }
 
     existing = self._find_proxy_host(domain_name)
     if existing:
       owner = (existing.get("meta") or {}).get("kelso_app")
-      if owner != app:
+      if owner != route.app:
         raise refuse_foreign_route(domain_name, owner)
       logger.info(
         "updating NPM proxy host for %s -> %s:%d",
         domain_name,
         self.route_address,
-        port,
+        route.port,
       )
       self._request("PUT", f"/api/nginx/proxy-hosts/{existing['id']}", json=payload)
     else:
@@ -243,7 +234,7 @@ class NginxProxyManagerRouteProvider(GatewayProvider):
         "creating NPM proxy host for %s -> %s:%d",
         domain_name,
         self.route_address,
-        port,
+        route.port,
       )
       self._request("POST", "/api/nginx/proxy-hosts", json=payload)
 

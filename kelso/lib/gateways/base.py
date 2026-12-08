@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from kelso.lib.apps import AppID
@@ -14,6 +15,18 @@ if TYPE_CHECKING:
   from kelso.lib.kelso import KelsoCtx
 
 logger = logging.getLogger("kelso.routes")
+
+
+@dataclass(frozen=True)
+class RouteSpec:
+  """Everything a gateway provider needs to publish one route."""
+
+  app: AppID
+  port: int
+  subdomain: str
+  domain: str
+  scheme: str = "http"
+  sign_in: SignInEntry | None = None
 
 
 class RouteProviderError(RuntimeError):
@@ -48,6 +61,8 @@ class GatewayProvider:
   KIND: str = ""
   # `args` keys that must be present and non-empty in the provider's block.
   REQUIRED_ARGS: tuple[str, ...] = ()
+  # Whether this provider uses `[sign_in]` (and may read its secrets via kelsod).
+  SUPPORTS_SIGN_IN: bool = False
 
   @classmethod
   def config_fields(cls) -> tuple[ConfigField, ...]:
@@ -81,15 +96,7 @@ class GatewayProvider:
       )
     return value
 
-  def register_route(
-    self,
-    app: AppID,
-    port: int,
-    subdomain: str,
-    domain: str,
-    scheme: str = "http",
-    sign_in: SignInEntry | None = None,
-  ):
+  def register_route(self, route: RouteSpec):
     raise NotImplementedError
 
   def unregister_route(self, subdomain: str, domain: str):
@@ -103,6 +110,10 @@ class GatewayProvider:
 
   def validate(self) -> list[str]:
     raise NotImplementedError
+
+  def on_app_started(self, app: AppID, ctx: KelsoCtx) -> None:
+    """Called after any app starts. Override when a provider cares."""
+    pass
 
 
 class NoopRouteProvider(GatewayProvider):
@@ -122,22 +133,14 @@ class NoopRouteProvider(GatewayProvider):
     self.routes: dict[str, str] = {}
     self.owners: dict[str, str] = {}
 
-  def register_route(
-    self,
-    app: AppID,
-    port: int,
-    subdomain: str,
-    domain: str,
-    scheme: str = "http",
-    sign_in: SignInEntry | None = None,
-  ):
-    route = f"{subdomain}.{domain}"
-    owner = self.owners.get(subdomain)
-    if owner is not None and owner != app:
-      raise refuse_foreign_route(route, owner)
-    self.routes[subdomain] = f":{port}"
-    self.owners[subdomain] = app
-    logger.warning(f"Noop route provider - {app} registered {route}")
+  def register_route(self, route: RouteSpec):
+    name = f"{route.subdomain}.{route.domain}"
+    owner = self.owners.get(route.subdomain)
+    if owner is not None and owner != route.app:
+      raise refuse_foreign_route(name, owner)
+    self.routes[route.subdomain] = f":{route.port}"
+    self.owners[route.subdomain] = route.app
+    logger.warning(f"Noop route provider - {route.app} registered {name}")
 
   def unregister_route(self, subdomain: str, domain: str):
     route = f"{subdomain}.{domain}"

@@ -14,8 +14,8 @@ from kelso.lib.configflow.route_provider import (
   route_provider_config_request,
   secret_ref,
 )
+from kelso.lib.gateways import PROVIDERS, CloudflareTunnelRouteProvider
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.routes import PROVIDERS, CloudflareTunnelRouteProvider
 
 
 def _answers(monkeypatch, *script: str) -> None:

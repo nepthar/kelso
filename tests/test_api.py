@@ -11,9 +11,9 @@ from kelso.daemon.api import API_VERSION, create_app
 from kelso.jobs import JobRunner
 from kelso.lib.apps import AppID
 from kelso.lib.config import load_config
+from kelso.lib.gateways import NoopRouteProvider, RouteSpec
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.metric import record_volume_sizes
-from kelso.lib.routes import NoopRouteProvider
 
 APP = "net.klso.basic-features"
 # Who these tests' jobs say started them; POST /jobs requires one.
@@ -975,7 +975,7 @@ def noop_routes(monkeypatch) -> NoopRouteProvider:
 
 
 def test_published_routes_name_their_app(kelso_env, client, noop_routes):
-  noop_routes.register_route(AppID("demo"), 41001, "demo", "kelso.localhost")
+  noop_routes.register_route(RouteSpec(AppID("demo"), 41001, "demo", "kelso.localhost"))
   noop_routes.routes["stray"] = ":80"
 
   body = client.get("/route-providers/web/routes").json()
@@ -998,7 +998,7 @@ def test_published_routes_name_their_app(kelso_env, client, noop_routes):
 
 
 def test_removing_a_published_route(kelso_env, client, noop_routes):
-  noop_routes.register_route(AppID("demo"), 41001, "demo", "kelso.localhost")
+  noop_routes.register_route(RouteSpec(AppID("demo"), 41001, "demo", "kelso.localhost"))
   noop_routes.routes["stray"] = ":80"
 
   assert client.delete("/route-providers/web/routes/demo").status_code == 200

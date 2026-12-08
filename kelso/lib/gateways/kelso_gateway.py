@@ -18,9 +18,16 @@ import tomlkit
 
 from kelso.lib.apps import AppID
 from kelso.lib.config import GATEWAY_APP, RouteProviderEntry
-from kelso.lib.manifest import SignInEntry
+from kelso.lib.docker import running_apps
+from kelso.lib.run_layout import loaded_routes
 
-from .base import GatewayProvider, RouteProviderError, refuse_foreign_route, route_ip
+from .base import (
+  GatewayProvider,
+  RouteProviderError,
+  RouteSpec,
+  refuse_foreign_route,
+  route_ip,
+)
 
 if TYPE_CHECKING:
   from kelso.lib.kelso import KelsoCtx
@@ -43,7 +50,8 @@ def auth_subdomain(ctx: KelsoCtx, app: AppID) -> str:
 
 
 class KelsoGatewayProvider(GatewayProvider):
-  KIND = "gateway"
+  KIND = "kelso-gw"
+  SUPPORTS_SIGN_IN = True
 
   @classmethod
   def from_config(
@@ -105,39 +113,57 @@ class KelsoGatewayProvider(GatewayProvider):
     partial.write_text(tomlkit.dumps(doc))
     os.replace(partial, path)
 
-  def register_route(
-    self,
-    app: AppID,
-    port: int,
-    subdomain: str,
-    domain: str,
-    scheme: str = "http",
-    sign_in: SignInEntry | None = None,
-  ):
+  def register_route(self, route: RouteSpec):
     if not self.loaded:
       raise RouteProviderError(
         f"route provider {self.tag} sends routes to {self.app}, which is not "
         f"loaded; run `kelso load {self.app}`"
       )
-    owner = self.route_owners().get(subdomain)
-    if owner is not None and owner != app:
-      raise refuse_foreign_route(f"{subdomain}.{domain}", owner)
+    owner = self.route_owners().get(route.subdomain)
+    if owner is not None and owner != route.app:
+      raise refuse_foreign_route(f"{route.subdomain}.{route.domain}", owner)
     routes = [
-      route
-      for route in self._files().get(app, {}).get("routes", [])
-      if (route["subdomain"], route["domain"]) != (subdomain, domain)
+      existing
+      for existing in self._files().get(route.app, {}).get("routes", [])
+      if (existing["subdomain"], existing["domain"]) != (route.subdomain, route.domain)
     ]
     routes.append(
       {
-        "subdomain": subdomain,
-        "domain": domain,
+        "subdomain": route.subdomain,
+        "domain": route.domain,
         "address": self._address(),
-        "port": port,
-        "scheme": scheme,
+        "port": route.port,
+        "scheme": route.scheme,
       }
     )
-    table = sign_in.model_dump(exclude_defaults=True) if sign_in else None
-    self._write(app, routes, table)
+    table = route.sign_in.model_dump(exclude_defaults=True) if route.sign_in else None
+    self._write(route.app, routes, table)
+
+  def on_app_started(self, app: AppID, ctx: KelsoCtx) -> None:
+    """Write again what running apps have on this gateway when it starts."""
+    if app != self.app:
+      return
+    for other in sorted(running_apps() - {self.app}):
+      try:
+        spec = ctx.loaded_spec(other)
+        routes = loaded_routes(other, ctx)
+      except (ValueError, TypeError) as e:
+        logger.warning("%s: not sending its routes to %s: %s", other, self.app, e)
+        continue
+      if spec is None:
+        continue
+      for assigned in routes.values():
+        if self.tag in assigned.providers:
+          self.register_route(
+            RouteSpec(
+              app=AppID(other),
+              port=assigned.host_port,
+              subdomain=assigned.subdomain,
+              domain=self.domain,
+              scheme=assigned.scheme,
+              sign_in=spec.sign_in,
+            )
+          )
 
   def unregister_route(self, subdomain: str, domain: str):
     for app, doc in self._files().items():

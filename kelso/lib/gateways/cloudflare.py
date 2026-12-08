@@ -8,12 +8,12 @@ import requests
 from kelso.lib.apps import AppID
 from kelso.lib.config import RouteProviderEntry
 from kelso.lib.configflow import ConfigField
-from kelso.lib.manifest import SignInEntry
 
 from .base import (
   GatewayProvider,
   RouteProviderError,
   RouteProviderUnreachable,
+  RouteSpec,
   refuse_foreign_route,
   route_ip,
 )
@@ -256,27 +256,19 @@ class CloudflareTunnelRouteProvider(GatewayProvider):
       )
     return errors
 
-  def register_route(
-    self,
-    app: AppID,
-    port: int,
-    subdomain: str,
-    domain: str,
-    scheme: str = "http",
-    sign_in: SignInEntry | None = None,
-  ):
-    hostname = self._hostname(subdomain, domain)
+  def register_route(self, route: RouteSpec):
+    hostname = self._hostname(route.subdomain, route.domain)
 
     record = self._dns_record(hostname)
-    if record is not None and self._dns_owner(record) != app:
+    if record is not None and self._dns_owner(record) != route.app:
       raise refuse_foreign_route(hostname, self._dns_owner(record))
 
-    service = f"{scheme}://{self.route_address}:{port}"
+    service = f"{route.scheme}://{self.route_address}:{route.port}"
     config = self._config()
     rules = [rule for rule in self._rules(config) if rule.get("hostname") != hostname]
     logger.info("routing %s -> %s over tunnel %s", hostname, service, self.tunnel_id)
     self._write_rules(config, [*rules, {"hostname": hostname, "service": service}])
-    self._upsert_dns(app, hostname, record)
+    self._upsert_dns(route.app, hostname, record)
 
   def unregister_route(self, subdomain: str, domain: str):
     hostname = self._hostname(subdomain, domain)

@@ -19,6 +19,7 @@ from kelso.lib.configflow import ConfigRequest
 from kelso.lib.cronexpr import describe as describe_schedule
 from kelso.lib.describe import AppDescription, describe
 from kelso.lib.docker import KelsoRunUnitStatus
+from kelso.lib.gateways import get_route_provider
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.cleanup import TEMP_AND_LOGS, UNUSED, cleanup_plans
 from kelso.lib.lifecycle.cron import cron_runs
@@ -27,7 +28,6 @@ from kelso.lib.lifecycle.volumes import volumes_on_disk
 from kelso.lib.metric import KELSO_DIRS, filesystem_of, kelso_disks
 from kelso.lib.observations import AppObservation, observe
 from kelso.lib.repo import LOCAL_REPO, bound_apps
-from kelso.lib.routes import get_route_provider
 from kelso.lib.run_layout import (
   AppRunData,
   load_run_data,

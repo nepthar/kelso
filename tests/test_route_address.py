@@ -240,8 +240,8 @@ def test_start_refuses_an_adapter_this_host_does_not_have(kelso_env, adapters):
 
 
 def test_providers_point_at_the_first_adapters_address(kelso_env, adapters):
+  from kelso.lib.gateways import get_route_provider
   from kelso.lib.kelso import KelsoCtx
-  from kelso.lib.routes import get_route_provider
 
   kelso_env.set_route_address("wlan0,eth0")
   kelso_env.config.write_text(

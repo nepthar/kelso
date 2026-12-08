@@ -1,16 +1,18 @@
 from kelso.lib.apps import AppID
 from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG
 from kelso.lib.docker import running_apps
-from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle._common import logger
-from kelso.lib.manifest import SignInEntry
-from kelso.lib.routes import (
+from kelso.lib.gateways import (
+  PROVIDERS,
+  GatewayProvider,
   RouteProviderError,
+  RouteSpec,
   get_route_provider,
   refuse_foreign_route,
   route_ip,
 )
-from kelso.lib.routes.gateway import gateway_app
+from kelso.lib.kelso import KelsoCtx
+from kelso.lib.lifecycle._common import logger
+from kelso.lib.manifest import SignInEntry
 from kelso.lib.run_layout import AppRunData, AssignedRoute, loaded_routes
 
 
@@ -85,12 +87,14 @@ def register_app_routes(
     provider = get_route_provider(ctx, tag)
     domain = ctx.config.provider_domain(tag)
     provider.register_route(
-      run_data.app,
-      host_port,
-      route.subdomain,
-      domain,
-      scheme=route.scheme,
-      sign_in=sign_in,
+      RouteSpec(
+        app=run_data.app,
+        port=host_port,
+        subdomain=route.subdomain,
+        domain=domain,
+        scheme=route.scheme,
+        sign_in=sign_in,
+      )
     )
     logger.info(
       "registered route %s via %s: %s.%s -> %s://%s:%d",
@@ -104,34 +108,13 @@ def register_app_routes(
     )
 
 
-def resync_gateway_routes(gateway: AppID, ctx: KelsoCtx) -> None:
-  """Write again what running apps have on the gateway app that just started."""
-  tags = {
-    tag
-    for tag, conf in ctx.config.route_providers.items()
-    if conf.kind == "gateway" and gateway_app(conf) == gateway
-  }
-  if not tags:
-    return
-  for app in sorted(running_apps() - {gateway}):
-    try:
-      spec = ctx.loaded_spec(app)
-      routes = loaded_routes(app, ctx)
-    except (ValueError, TypeError) as e:
-      logger.warning("%s: not sending its routes to %s: %s", app, gateway, e)
+def notify_app_started(app: AppID, ctx: KelsoCtx) -> None:
+  """Let any gateway provider that cares react to an app starting."""
+  for tag, conf in ctx.config.route_providers.items():
+    cls = PROVIDERS.get(conf.kind)
+    if cls is None or cls.on_app_started is GatewayProvider.on_app_started:
       continue
-    if spec is None:
-      continue
-    for route in routes.values():
-      for tag in tags.intersection(route.providers):
-        get_route_provider(ctx, tag).register_route(
-          AppID(app),
-          route.host_port,
-          route.subdomain,
-          ctx.config.provider_domain(tag),
-          scheme=route.scheme,
-          sign_in=spec.sign_in,
-        )
+    get_route_provider(ctx, tag).on_app_started(app, ctx)
 
 
 def take_down_routes(app: AppID, ctx: KelsoCtx) -> None:

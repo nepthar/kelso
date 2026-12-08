@@ -11,8 +11,8 @@ from kelso.lib.configflow.route_provider import (
   resolve_route_provider,
   route_provider_config_request,
 )
+from kelso.lib.gateways import NoopRouteProvider, RouteSpec, get_route_provider
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.routes import NoopRouteProvider, get_route_provider
 
 
 def register(subparsers) -> None:
@@ -124,7 +124,9 @@ def run_add(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   with ctx.kelso_lock("routes add"):
     tag, provider = _provider(ctx, args.provider)
     domain = ctx.config.provider_domain(tag)
-    provider.register_route(AppID("manual"), args.port, args.subdomain, domain)
+    provider.register_route(
+      RouteSpec(AppID("manual"), args.port, args.subdomain, domain)
+    )
     print(f"Added {args.subdomain}.{domain} -> :{args.port} via {tag}")
 
 

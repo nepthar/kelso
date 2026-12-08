@@ -11,7 +11,7 @@ from tests.test_gateway_provider import GATEWAY, RECIPES, RECIPES_MANIFEST, _bun
 @pytest.fixture
 def host(kelso_env):
   with kelso_env.config.open("a") as f:
-    f.write('\n[route_provider.lan]\nkind = "gateway"\ndomain = "local"\n')
+    f.write('\n[route_provider.home]\nkind = "kelso-gw"\ndomain = "home.example"\n')
   _bundle(kelso_env, GATEWAY_APP, GATEWAY)
   _bundle(kelso_env, RECIPES, RECIPES_MANIFEST)
   _ok(kelso_env, "load", GATEWAY_APP)
@@ -26,7 +26,7 @@ def _client(kelso_env) -> TestClient:
 
 
 def test_a_gateway_routed_app_gives_the_values_its_sign_in_references(host):
-  _ok(host, "config", RECIPES, "route.main=lan")
+  _ok(host, "config", RECIPES, "route.main=home")
   _ok(host, "start", RECIPES)
   secret = _ok(host, "secret", "reveal", RECIPES, "proxy_secret").strip()
 

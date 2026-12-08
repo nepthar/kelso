@@ -8,6 +8,7 @@ from kelso.lib.manifest import NETWORK_MODES
 from kelso.lib.options import APP_OPTIONS
 from kelso.lib.run_layout import resolved_subdomain
 from kelso.lib.spec import PRIMARY_ROUTE_NAME, AppSpec
+from kelso.lib.util import PUBLIC_ROUTE_SCHEME
 
 if TYPE_CHECKING:
   from kelso.lib.kelso import KelsoCtx
@@ -77,7 +78,7 @@ def _route_fields(spec: AppSpec, ctx: KelsoCtx) -> list[ConfigField]:
       empty_value=NONE_ROUTE_PROVIDER_TAG,
       primary_desc=_primary_route_desc(name),
       choice_urls=tuple(
-        f"{ctx.config.provider_scheme(tag)}://{route.subdomain(app_subdomain)}."
+        f"{PUBLIC_ROUTE_SCHEME}://{route.subdomain(app_subdomain)}."
         f"{ctx.config.provider_domain(tag)}"
         for tag in tags
       )

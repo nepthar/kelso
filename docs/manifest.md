@@ -442,7 +442,7 @@ desc     = "Open a database shell"
 
 How a gateway app can sign a visitor in to this app as one of its accounts.
 Optional, and kelso itself does nothing with it: a gateway such as kelso-gw
-reads it when one of the app's routes is on a `gateway` route provider. An app
+reads it when one of the app's routes is on a `kelso-gw` route provider. An app
 without it can still sit behind a gateway's passcodes; a visitor then reaches
 the app's own login. Whether a gateway asks visitors anything is the
 operator's choice in the gateway, never the bundle's.

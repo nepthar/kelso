@@ -5,15 +5,14 @@ from typing import TYPE_CHECKING
 
 import requests
 
-from kelso.lib.apps import AppID
 from kelso.lib.config import RouteProviderEntry
 from kelso.lib.configflow import ConfigField
-from kelso.lib.manifest import SignInEntry
 
 from .base import (
   GatewayProvider,
   RouteProviderError,
   RouteProviderUnreachable,
+  RouteSpec,
   refuse_foreign_route,
   route_ip,
 )
@@ -311,29 +310,21 @@ class PangolinRouteProvider(GatewayProvider):
 
     return errors
 
-  def register_route(
-    self,
-    app: AppID,
-    port: int,
-    subdomain: str,
-    domain: str,
-    scheme: str = "http",
-    sign_in: SignInEntry | None = None,
-  ):
+  def register_route(self, route: RouteSpec):
     # Resolve first so a missing policy refuses before we create a resource.
     self._policy_id()
-    domain_name = self._domain_name(subdomain, domain)
+    domain_name = self._domain_name(route.subdomain, route.domain)
     existing = self._find_resource(domain_name)
 
     if existing:
       owner = self._owner(existing)
-      if owner != app:
+      if owner != route.app:
         raise refuse_foreign_route(domain_name, owner)
       logger.info(
         "updating Pangolin resource for %s -> %s:%d",
         domain_name,
         self.route_address,
-        port,
+        route.port,
       )
       resource = existing
     else:
@@ -341,15 +332,15 @@ class PangolinRouteProvider(GatewayProvider):
         "creating Pangolin resource for %s -> %s:%d",
         domain_name,
         self.route_address,
-        port,
+        route.port,
       )
       resource = self._request(
         "PUT",
         f"/org/{self.org_id}/public-resource",
         "createResource",
         json={
-          "name": f"{self.NAME_PREFIX}{app}",
-          "subdomain": subdomain,
+          "name": f"{self.NAME_PREFIX}{route.app}",
+          "subdomain": route.subdomain,
           "domainId": self._domain_id(),
           "mode": "http",
         },
@@ -361,7 +352,7 @@ class PangolinRouteProvider(GatewayProvider):
       # Nothing to clear on a resource that did not exist a moment ago.
       resource = {**resource, "targets": []}
 
-    self._set_target(resource, port, scheme)
+    self._set_target(resource, route.port, route.scheme)
     self._apply_shared_policy(resource)
 
   def unregister_route(self, subdomain: str, domain: str):

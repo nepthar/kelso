@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from kelso import VERSION
 from kelso.lib.apps import AppID
+from kelso.lib.gateways import PROVIDERS
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.run_layout import loaded_routes
 
@@ -19,7 +20,9 @@ from kelso.lib.run_layout import loaded_routes
 def _on_a_gateway(app: AppID, ctx: KelsoCtx) -> bool:
   providers = ctx.config.route_providers
   return any(
-    tag in providers and providers[tag].kind == "gateway"
+    tag in providers
+    and (cls := PROVIDERS.get(providers[tag].kind)) is not None
+    and cls.SUPPORTS_SIGN_IN
     for route in loaded_routes(app, ctx).values()
     for tag in route.providers
   )

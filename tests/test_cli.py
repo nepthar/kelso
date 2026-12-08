@@ -23,10 +23,10 @@ from kelso.lib.bundle import scan_bundles
 from kelso.lib.config import VAR_DIRS, VOLUME_KINDS, load_config, load_config_file
 from kelso.lib.docker import DockerError, DockerReturn
 from kelso.lib.doctor import STALE_METRICS_SECONDS, Finding, diagnose, kelsod_problems
+from kelso.lib.gateways import RouteProviderUnreachable
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.load import LoadTarget, load_source
 from kelso.lib.repo import Repo, parse_github_url
-from kelso.lib.routes import RouteProviderUnreachable
 from kelso.lib.store import ROUTES_UNPUBLISHED
 from kelso.lib.util import refuse_root
 
@@ -1555,9 +1555,11 @@ class _RecordingRouteProvider:
     self.unregistered = []
     self._owners = owners or {}
 
-  def register_route(self, app, port, subdomain, domain, scheme="http", sign_in=None):
-    self.registered.append((app, port, subdomain, domain, scheme))
-    self._owners[subdomain] = app
+  def register_route(self, route):
+    self.registered.append(
+      (route.app, route.port, route.subdomain, route.domain, route.scheme)
+    )
+    self._owners[route.subdomain] = route.app
 
   def unregister_route(self, subdomain, domain):
     self.unregistered.append((subdomain, domain))

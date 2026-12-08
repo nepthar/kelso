@@ -19,11 +19,7 @@ from kelso.lib.config import (
   load_config_file,
   parse_route_providers,
 )
-from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.routes import assigned_routes, preflight_app_routes
-from kelso.lib.manifest import ConfigError, Manifest, _validate_routes
-from kelso.lib.recovery import master_key_from
-from kelso.lib.routes import (
+from kelso.lib.gateways import (
   PROVIDERS,
   CloudflareTunnelRouteProvider,
   GatewayProvider,
@@ -31,8 +27,13 @@ from kelso.lib.routes import (
   NoopRouteProvider,
   PangolinRouteProvider,
   RouteProviderError,
+  RouteSpec,
   get_route_provider,
 )
+from kelso.lib.kelso import KelsoCtx
+from kelso.lib.lifecycle.routes import assigned_routes, preflight_app_routes
+from kelso.lib.manifest import ConfigError, Manifest, _validate_routes
+from kelso.lib.recovery import master_key_from
 from kelso.lib.run_layout import (
   AppRunData,
   AssignedRoute,
@@ -212,7 +213,6 @@ def test_the_first_provider_gives_a_route_its_url():
   domains = {"pangolin": "example.com", "npm": "home.lan"}
   config = SimpleNamespace(
     provider_domain=lambda tag: domains.get(tag, PLACEHOLDER_DOMAIN),
-    provider_scheme=lambda tag: "https",
   )
   for order, url in [
     (("pangolin", "npm"), "https://photos.example.com"),
@@ -680,7 +680,9 @@ def test_register_route_requires_wildcard_certificate():
   provider._wildcard_certificate_id = Mock(return_value=None)
 
   with pytest.raises(RouteProviderError, match="wildcard certificate"):
-    provider.register_route(AppID("io.test.photos"), 41000, "photos", "home.example")
+    provider.register_route(
+      RouteSpec(AppID("io.test.photos"), 41000, "photos", "home.example")
+    )
 
 
 def test_register_route_creates_updates_and_refuses_foreign_owner():
@@ -690,7 +692,7 @@ def test_register_route_creates_updates_and_refuses_foreign_owner():
   provider._find_proxy_host = Mock(return_value=None)
   app = AppID("io.test.photos")
 
-  provider.register_route(app, 41000, "photos", "home.example")
+  provider.register_route(RouteSpec(app, 41000, "photos", "home.example"))
 
   method, path = provider._request.call_args.args
   payload = provider._request.call_args.kwargs["json"]
@@ -706,7 +708,7 @@ def test_register_route_creates_updates_and_refuses_foreign_owner():
     "id": 42,
     "meta": {"kelso_app": app},
   }
-  provider.register_route(app, 41001, "photos", "home.example")
+  provider.register_route(RouteSpec(app, 41001, "photos", "home.example"))
   assert provider._request.call_args.args == (
     "PUT",
     "/api/nginx/proxy-hosts/42",
@@ -717,7 +719,7 @@ def test_register_route_creates_updates_and_refuses_foreign_owner():
     "meta": {"kelso_app": "io.test.other"},
   }
   with pytest.raises(RouteProviderError, match="already owned"):
-    provider.register_route(app, 41002, "photos", "home.example")
+    provider.register_route(RouteSpec(app, 41002, "photos", "home.example"))
 
 
 def test_register_route_forwards_https_scheme():
@@ -727,7 +729,7 @@ def test_register_route_forwards_https_scheme():
   provider._find_proxy_host = Mock(return_value=None)
 
   provider.register_route(
-    AppID("io.test.photos"), 8443, "admin", "home.example", scheme="https"
+    RouteSpec(AppID("io.test.photos"), 8443, "admin", "home.example", scheme="https")
   )
 
   payload = provider._request.call_args.kwargs["json"]
@@ -973,7 +975,9 @@ def test_pangolin_target_carries_the_resolved_site_id():
   provider._site_id = Mock(return_value=7)
   provider._request = Mock(return_value={"resourceId": 12})
 
-  provider.register_route(AppID("io.test.photos"), 41000, "photos", "home.example")
+  provider.register_route(
+    RouteSpec(AppID("io.test.photos"), 41000, "photos", "home.example")
+  )
 
   target = provider._request.call_args_list[-1]
   assert target.kwargs["json"]["siteId"] == 7
@@ -1067,7 +1071,7 @@ def test_pangolin_register_creates_resource_and_target():
   provider._request = Mock(return_value={"resourceId": 12})
   app = AppID("io.test.photos")
 
-  provider.register_route(app, 41000, "photos", "home.example")
+  provider.register_route(RouteSpec(app, 41000, "photos", "home.example"))
 
   create, target = provider._request.call_args_list
   assert create.args == ("PUT", "/org/acme/public-resource", "createResource")
@@ -1101,7 +1105,7 @@ def test_pangolin_register_reuses_resource_and_replaces_targets():
   )
   provider._request = Mock()
 
-  provider.register_route(app, 41001, "photos", "home.example")
+  provider.register_route(RouteSpec(app, 41001, "photos", "home.example"))
 
   # No resource is created; the stale target is dropped before the new one.
   delete, create = provider._request.call_args_list
@@ -1122,7 +1126,9 @@ def test_pangolin_register_refuses_foreign_owner():
   )
 
   with pytest.raises(RouteProviderError, match="already owned"):
-    provider.register_route(AppID("io.test.photos"), 41000, "photos", "home.example")
+    provider.register_route(
+      RouteSpec(AppID("io.test.photos"), 41000, "photos", "home.example")
+    )
   provider._request.assert_not_called()
 
 
@@ -1133,7 +1139,7 @@ def test_pangolin_register_forwards_https_scheme():
   provider._request = Mock(return_value={"resourceId": 12})
 
   provider.register_route(
-    AppID("io.test.photos"), 8443, "admin", "home.example", scheme="https"
+    RouteSpec(AppID("io.test.photos"), 8443, "admin", "home.example", scheme="https")
   )
 
   target = provider._request.call_args_list[-1]
@@ -1235,7 +1241,9 @@ def test_pangolin_register_attaches_shared_policy_on_create():
 
   provider._request = Mock(side_effect=_request)
 
-  provider.register_route(AppID("io.test.photos"), 41000, "photos", "home.example")
+  provider.register_route(
+    RouteSpec(AppID("io.test.photos"), 41000, "photos", "home.example")
+  )
 
   attach = next(
     c for c in provider._request.call_args_list if c.args[2] == "updateResource"
@@ -1262,7 +1270,7 @@ def test_pangolin_register_attaches_shared_policy_on_reuse():
 
   provider._request = Mock(side_effect=_request)
 
-  provider.register_route(app, 41001, "photos", "home.example")
+  provider.register_route(RouteSpec(app, 41001, "photos", "home.example"))
 
   attach = next(
     c for c in provider._request.call_args_list if c.args[2] == "updateResource"
@@ -1292,7 +1300,7 @@ def test_pangolin_register_reattaches_policy_the_list_endpoint_omits():
 
   provider._request = Mock(side_effect=_request)
 
-  provider.register_route(app, 41001, "photos", "home.example")
+  provider.register_route(RouteSpec(app, 41001, "photos", "home.example"))
 
   attach = next(
     c for c in provider._request.call_args_list if c.args[2] == "updateResource"
@@ -1308,7 +1316,9 @@ def test_pangolin_register_refuses_unknown_shared_policy():
   with pytest.raises(
     RouteProviderError, match="has no shared policy 'closed-spea-hammondii'"
   ):
-    provider.register_route(AppID("io.test.photos"), 41000, "photos", "home.example")
+    provider.register_route(
+      RouteSpec(AppID("io.test.photos"), 41000, "photos", "home.example")
+    )
   provider._find_resource.assert_not_called()
 
 
@@ -1362,7 +1372,6 @@ def _run_data(
     provider_domain=lambda tag: (
       "home.example" if tag and tag != "none" else PLACEHOLDER_DOMAIN
     ),
-    provider_scheme=lambda tag: "https",
     link_address="localhost",
   )
   return AppRunData(
@@ -1405,7 +1414,6 @@ def _preflight_with(provider, spec):
   ctx = SimpleNamespace(
     config=SimpleNamespace(
       provider_domain=lambda tag: "home.example",
-      provider_scheme=lambda tag: "https",
       route_providers={"web": {"kind": "noop", "domain": "home.example"}},
     ),
     kelso_db=lambda: None,
@@ -1417,24 +1425,24 @@ def _preflight_with(provider, spec):
 
 def test_preflight_allows_free_and_own_routes():
   provider = NoopRouteProvider()
-  provider.register_route(AppID("flame"), 41000, "flame", "home.example")
+  provider.register_route(RouteSpec(AppID("flame"), 41000, "flame", "home.example"))
   _preflight_with(provider, _web_spec("flame", "flame"))
   _preflight_with(NoopRouteProvider(), _web_spec("fresh", "fresh"))
 
 
 def test_preflight_refuses_foreign_owner():
   provider = NoopRouteProvider()
-  provider.register_route(AppID("first"), 41000, "shared", "home.example")
+  provider.register_route(RouteSpec(AppID("first"), 41000, "shared", "home.example"))
   with pytest.raises(RouteProviderError, match="already owned by app 'first'"):
     _preflight_with(provider, _web_spec("second", "shared"))
 
 
 def test_noop_first_publisher_wins():
   provider = NoopRouteProvider()
-  provider.register_route(AppID("first"), 41000, "photos", "home.example")
+  provider.register_route(RouteSpec(AppID("first"), 41000, "photos", "home.example"))
   with pytest.raises(RouteProviderError, match="already owned"):
-    provider.register_route(AppID("second"), 41001, "photos", "home.example")
-  provider.register_route(AppID("first"), 41002, "photos", "home.example")
+    provider.register_route(RouteSpec(AppID("second"), 41001, "photos", "home.example"))
+  provider.register_route(RouteSpec(AppID("first"), 41002, "photos", "home.example"))
   assert provider.routes["photos"] == ":41002"
 
 
@@ -1521,7 +1529,9 @@ def test_cloudflare_register_adds_ingress_rule_and_proxied_cname():
   api = _FakeCloudflare(ingress=[{"hostname": "other.home.example", "service": "x"}])
   provider = _cf_provider(api)
 
-  provider.register_route(AppID("io.test.photos"), 41000, "photos", "home.example")
+  provider.register_route(
+    RouteSpec(AppID("io.test.photos"), 41000, "photos", "home.example")
+  )
 
   # The new rule lands before the catch-all, and the unrelated one is kept.
   assert api.ingress == [
@@ -1553,7 +1563,7 @@ def test_cloudflare_register_replaces_its_own_rule_and_record():
   provider = _cf_provider(api)
 
   provider.register_route(
-    AppID("io.test.photos"), 8443, "photos", "home.example", scheme="https"
+    RouteSpec(AppID("io.test.photos"), 8443, "photos", "home.example", scheme="https")
   )
 
   assert api.ingress == [
@@ -1573,7 +1583,9 @@ def test_cloudflare_register_refuses_a_hostname_it_does_not_own():
   provider = _cf_provider(api)
 
   with pytest.raises(RouteProviderError, match="already owned by app 'io.test.other'"):
-    provider.register_route(AppID("io.test.photos"), 41000, "photos", "home.example")
+    provider.register_route(
+      RouteSpec(AppID("io.test.photos"), 41000, "photos", "home.example")
+    )
 
   # Refused before the tunnel config was touched.
   assert api.ingress == [{"service": "http_status:404"}]
@@ -1586,7 +1598,9 @@ def test_cloudflare_register_refuses_a_record_with_no_kelso_comment():
   provider = _cf_provider(api)
 
   with pytest.raises(RouteProviderError, match="non-Kelso proxy host"):
-    provider.register_route(AppID("io.test.photos"), 41000, "photos", "home.example")
+    provider.register_route(
+      RouteSpec(AppID("io.test.photos"), 41000, "photos", "home.example")
+    )
 
 
 def test_cloudflare_unregister_drops_the_rule_and_its_own_record():

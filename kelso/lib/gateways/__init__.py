@@ -9,11 +9,12 @@ from .base import (
   NoopRouteProvider,
   RouteProviderError,
   RouteProviderUnreachable,
+  RouteSpec,
   refuse_foreign_route,
   route_ip,
 )
 from .cloudflare import CloudflareTunnelRouteProvider
-from .gateway import KelsoGatewayProvider
+from .kelso_gateway import KelsoGatewayProvider
 from .npm import NginxProxyManagerRouteProvider
 from .pangolin import PangolinRouteProvider
 
@@ -29,6 +30,7 @@ __all__ = [
   "PangolinRouteProvider",
   "RouteProviderError",
   "RouteProviderUnreachable",
+  "RouteSpec",
   "get_route_provider",
   "refuse_foreign_route",
   "route_ip",

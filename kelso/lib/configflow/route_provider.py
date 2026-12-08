@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 from kelso.lib.config import NONE_ROUTE_PROVIDER_TAG
 from kelso.lib.config_edit import set_route_address, set_route_provider
 from kelso.lib.configflow import ConfigField, ConfigRequest, ConfigResponse
-from kelso.lib.routes import PROVIDERS, GatewayProvider
+from kelso.lib.gateways import PROVIDERS, GatewayProvider
 
 if TYPE_CHECKING:
   from kelso.lib.kelso import KelsoCtx
