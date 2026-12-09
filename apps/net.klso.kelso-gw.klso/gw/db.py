@@ -174,6 +174,11 @@ def delete_route(subdomain):
       return None
     app = row["app"]
     q("DELETE FROM routes WHERE subdomain = ?", subdomain)
+    q(
+      "DELETE FROM host_links WHERE app = ? AND host = ?",
+      app,
+      f"{subdomain}.{row['domain']}",
+    )
     if not one("SELECT 1 FROM routes WHERE app = ?", app):
       q("DELETE FROM apps WHERE app = ?", app)
       end_app_sign_ins(app)
@@ -454,6 +459,10 @@ def end_visitor_session(sid):
   _end_visitor_sessions("id = ?", sid)
 
 
+def end_dead_visitor_sessions():
+  _end_visitor_sessions("last_seen < ?", _oldest_live())
+
+
 def end_domain_account_sessions(aid, keep=None):
   _end_visitor_sessions("domain_account_id = ? AND id IS NOT ?", aid, keep)
 
@@ -545,6 +554,48 @@ def host_link(token):
   if not token:
     return None
   return one("SELECT * FROM host_links WHERE cookie_hash = ?", digest(token))
+
+
+def app_session(sid, app, host):
+  """The id of this browser's app session on the app's host, or None."""
+  row = one(
+    "SELECT id FROM app_sessions WHERE session_id = ? AND app = ? AND host = ?",
+    sid,
+    app,
+    host,
+  )
+  return row["id"] if row else None
+
+
+def make_app_session(sid, app, host):
+  """The id of this browser's app session on the app's host, made if it has none."""
+  q(
+    "INSERT OR IGNORE INTO app_sessions (id, session_id, app, host) VALUES (?, ?, ?, ?)",
+    secrets.token_urlsafe(12),
+    sid,
+    app,
+    host,
+  )
+  return app_session(sid, app, host)
+
+
+# An app session whose browser is no longer linked to its host: one to end.
+UNLINKED = (
+  "SELECT * FROM app_sessions a WHERE NOT EXISTS (SELECT 1 FROM host_links h"
+  " WHERE h.session_id = a.session_id AND h.app = a.app AND h.host = a.host)"
+)
+
+
+def unlinked_app_sessions():
+  return q(UNLINKED)
+
+
+def unlinked_app_session(asid):
+  return one(UNLINKED + " AND a.id = ?", asid)
+
+
+def delete_app_session(asid):
+  q("DELETE FROM app_sessions WHERE id = ?", asid)
 
 
 # What the route API records for kelso's own token and for the admin page; no

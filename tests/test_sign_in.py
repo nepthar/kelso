@@ -31,6 +31,22 @@ entry_path = "/login?redirect=${return_path}"
 """
 )
 
+COMMAND = """
+[commands.sign-in]
+cmd = "python /app/sign_in.py"
+"""
+
+SESSION = (
+  BASE
+  + COMMAND
+  + """
+[sign_in]
+level = "session"
+command = "sign-in"
+accounts = ["alice"]
+"""
+)
+
 
 def test_a_header_level_manifest_parses(tmp_path):
   spec = spec_of(tmp_path, HEADER)
@@ -47,12 +63,22 @@ def test_a_manifest_without_sign_in_has_none(tmp_path):
 @pytest.mark.parametrize(
   "sign_in, error",
   [
-    ('level = "header"', "sign_in.user_header"),
+    ('level = "header"', 'level "header" needs user_header'),
     (
       'level = "header"\nuser_header = "X-User"\nhandoff_page = "h.html"',
       "sign_in.handoff_page",
     ),
-    ('level = "session"', "sign_in.level"),
+    ('level = "header"\nuser_header = "X-User"\ncommand = "s"', "command is only"),
+    ('level = "session"', 'level "session" needs command'),
+    ('level = "session"\ncommand = "nope"', "'nope' is not declared in [commands]"),
+    (
+      'level = "session"\ncommand = "sign-in"\nuser_header = "X-User"',
+      'user_header is only for level "header"',
+    ),
+    (
+      'level = "session"\ncommand = "sign-in"\nentry_path = "/web/"',
+      'entry_path is only for level "header"',
+    ),
     ('level = "handoff"', "sign_in.level"),
     (
       'level = "header"\nuser_header = "X-User"\nheaders = { X-S = "${nope}" }',
@@ -79,7 +105,7 @@ def test_a_sign_in_section_that_does_not_fit_its_level_is_refused(
   tmp_path, sign_in, error
 ):
   with pytest.raises(ConfigError) as raised:
-    spec_of(tmp_path, f"{BASE}\n[sign_in]\n{sign_in}\n")
+    spec_of(tmp_path, f"{BASE}{COMMAND}\n[sign_in]\n{sign_in}\n")
   assert error in str(raised.value)
 
 
@@ -135,3 +161,21 @@ def test_sign_in_test_refuses_an_app_without_sign_in(kelso_env):
 
   assert result.returncode != 0
   assert "no [sign_in] section" in result.stderr
+
+
+def test_a_session_level_manifest_parses(tmp_path):
+  spec = spec_of(tmp_path, SESSION)
+
+  assert spec.sign_in.command == "sign-in"
+  assert spec.sign_in.config_refs == ()
+  card = [i.summary for i in access_card(spec) if i.category == "Sign-in"]
+  assert "sign-in" in card[0]
+
+
+def test_sign_in_test_does_not_run_a_session_command(kelso_env):
+  _load(kelso_env, SESSION)
+
+  result = kelso_env.run("sign-in", "test", APP, "alice")
+
+  assert result.returncode == 0, result.stderr
+  assert "does not run it" in result.stdout

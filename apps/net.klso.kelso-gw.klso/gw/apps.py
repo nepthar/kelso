@@ -58,6 +58,11 @@ class App:
   @property
   def signs_in_as_account(self):
     """Whether the gateway can sign a visitor in to this app as one of its app accounts."""
+    return self.level in ("header", "session")
+
+  @property
+  def sends_headers(self):
+    """Whether the gateway signs a visitor in with headers on every request."""
     return self.level == "header"
 
   @property
@@ -186,22 +191,55 @@ def clear_sign_in_cache(app_id: str) -> None:
     del sign_in_cache[key]
 
 
-async def start_sign_in(app_id: str, account: str, *, refresh: bool = False) -> dict:
-  """The headers and entry_path that sign a visitor in, asked of the app's host.
+class Refused(RuntimeError):
+  """The app's host will not sign this visitor in; asking again will not change it."""
 
-  Kept once asked, until `refresh` or the app's routes change. Raises RuntimeError.
-  """
-  if not refresh and (kept := sign_in_cache.get((app_id, account))) is not None:
-    return kept
+
+def _where(app_id: str) -> tuple[str, str]:
+  """The app id its host knows, and the host's address ("" for this host)."""
   name, _, token = app_id.partition("@")
-  address = db.token_address(token) if token else ""
+  return name, db.token_address(token) if token else ""
+
+
+async def start_sign_in(
+  app_id: str,
+  account: str,
+  *,
+  refresh: bool = False,
+  session_id: str = "",
+  origin: str = "",
+) -> dict:
+  """The result that signs a visitor in, asked of the app's host.
+
+  A header result is kept once asked, until `refresh` or the app's routes
+  change; one for an app session (`session_id`) never is. Raises Refused, or
+  RuntimeError when the host cannot answer.
+  """
+  key = (app_id, account)
+  if not session_id and not refresh and (kept := sign_in_cache.get(key)):
+    return kept
+  name, address = _where(app_id)
   request = {"do": "start", "app": name, "account": account, "accepts": ["headers"]}
+  if session_id:
+    request |= {
+      "session_id": session_id,
+      "origin": origin,
+      "accepts": ["headers", "cookies", "local_storage"],
+    }
   result = await asyncio.to_thread(_ask, request, address)
   if "refused" in result:
-    raise RuntimeError(result["refused"])
-  result.setdefault("headers", {})
-  sign_in_cache[(app_id, account)] = result
+    raise Refused(result["refused"])
+  if not session_id:
+    result.setdefault("headers", {})
+    sign_in_cache[key] = result
   return result
+
+
+async def end_sign_in(app_id: str, session_id: str) -> None:
+  """Ends an app session the gateway started. Raises RuntimeError."""
+  name, address = _where(app_id)
+  request = {"do": "end", "app": name, "session_id": session_id}
+  await asyncio.to_thread(_ask, request, address)
 
 
 def traefik_config(access):
@@ -234,7 +272,7 @@ def traefik_config(access):
     key = re.sub(r"[^a-z0-9]", "-", app.id.lower())
     gateway = access.get(app.id) == "passcode"
     if gateway:
-      names = ["Cookie", *app.header_names]
+      names = ["Cookie", *(app.header_names if app.sends_headers else [])]
       middlewares[f"{key}-auth"] = {
         "forwardAuth": {
           "address": f"{MAIN}/forward-auth",

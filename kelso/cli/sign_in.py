@@ -4,7 +4,7 @@ import sys
 
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.run_layout import SECRET_SHOWN
-from kelso.lib.sign_in import NoSignIn, answer, sign_in
+from kelso.lib.sign_in import NoSignIn, SessionSignIn, answer, sign_in
 
 
 def register(subparsers) -> None:
@@ -35,7 +35,7 @@ def run_answer(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     if not isinstance(request, dict):
       raise ValueError("A sign-in request is one JSON object")
     print(json.dumps(answer(request, ctx)))
-  except ValueError as e:
+  except (ValueError, RuntimeError) as e:
     print(json.dumps({"error": str(e)}))
     raise SystemExit(1) from None
 
@@ -46,5 +46,11 @@ def run_test(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   result = sign_in(spec, args.account, ctx)
   if isinstance(result, NoSignIn):
     raise ValueError(result.reason)
+  if isinstance(result, SessionSignIn):
+    print(
+      f"A gateway would run `kelso cmd {app} {result.command}`, which starts a "
+      f"real app session as {args.account}, so this test does not run it"
+    )
+    return
   for name, value in result.headers.items():
     print(f"{name}: {SECRET_SHOWN if name in result.secret_headers else value}")

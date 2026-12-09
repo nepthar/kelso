@@ -80,11 +80,11 @@ Remaining 1.1 work, ordered roughly from higher to lower priority.
 
 Parked post-1.1 ideas kept here as brief reminders, not committed specs.
 
-- **Kelso auth, the rest.** kelso-gw signs visitors in with per-app passcodes,
-  mapped to an app account at the `header` level or passed through to the
-  app's own login. Left: the `session` and `handoff` levels (bundle commands
-  that start an app session; Jellyfin is the test), domain accounts, and
-  bundle hooks that create and remove app accounts.
+- **Kelso auth, the rest.** kelso-gw signs visitors in with passcodes and
+  domain accounts, mapped to an app account at the `header` or `session`
+  level, or passed through to the app's own login. Left: `headers` and
+  `expires_in` in a session-level result (ADR 0004), and bundle commands that
+  create and remove app accounts.
 - **Host Commands and Cron** - Have kelsod just run arbitrary commands on the host
   secheduleable by cron.
 - **Version rules for updates.** Optional `upgrade_from` constraints and

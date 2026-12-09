@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signing you in to {{ app.name }}</title>
+</head>
+<body>
+<p>Signing you in to {{ app.name }}…</p>
+<noscript><p>Turn on JavaScript to sign in to {{ app.name }}.</p></noscript>
+<script type="application/json" id="handoff">{{ data | tojson }}</script>
+<script src="/.kelso/handoff.js"></script>
+</body>
+</html>
