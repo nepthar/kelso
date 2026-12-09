@@ -192,14 +192,18 @@ def test_deleting_a_grant_ends_the_app_session_and_a_failed_end_is_kept(
   assert db.q("SELECT * FROM app_sessions") == []
 
 
-def test_an_app_session_of_an_unrouted_app_is_forgotten(gateway, visitor, kelsod):
+def test_an_app_session_of_an_unrouted_app_waits_for_its_route(
+  gateway, visitor, kelsod
+):
   add_johnny()
   link(visitor)
   db.delete_route("storage")
 
   asyncio.run(server.sweep())
-
   assert ends(kelsod) == []
+  assert len(db.q("SELECT * FROM app_sessions")) == 1
+
+  db.forget_app(STORAGE)
   assert db.q("SELECT * FROM app_sessions") == []
 
 

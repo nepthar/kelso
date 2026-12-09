@@ -1069,12 +1069,15 @@ async def sweep():
     async with _app_session_lock(row["session_id"], row["app"], row["host"]):
       if not db.unlinked_app_session(asid):
         continue
-      if row["app"] in apps.loaded():
-        try:
-          await apps.end_sign_in(row["app"], asid)
-        except RuntimeError as e:
-          log.warning("Could not end an app session of %s: %s", row["app"], e)
-          continue
+      # An app without a route may only be restarting: its row waits for it,
+      # or for the admin to remove the app here.
+      if row["app"] not in apps.loaded():
+        continue
+      try:
+        await apps.end_sign_in(row["app"], asid)
+      except RuntimeError as e:
+        log.warning("Could not end an app session of %s: %s", row["app"], e)
+        continue
       db.delete_app_session(asid)
       handoffs.pop(asid, None)
 

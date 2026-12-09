@@ -292,6 +292,7 @@ def forget_app(app):
     q("DELETE FROM passcodes WHERE app = ?", app)
     q("DELETE FROM grants WHERE app = ?", app)
     q("DELETE FROM access WHERE app = ?", app)
+    q("DELETE FROM app_sessions WHERE app = ?", app)
 
 
 def domain_accounts():
