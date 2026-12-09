@@ -241,6 +241,15 @@ def test_a_sign_in_is_finished_only_by_the_browser_that_started_it(gateway, visi
     assert refused.headers["location"].startswith(f"{AUTH}/sign-in?")
     assert "__Host-kelso_gw_host" not in refused.cookies
     sent = post_passcode(visitor, start, "123456")
+  # A forged empty-state digest cannot match a browser with no state cookie.
+  forged = visitor.post(
+    f"{AUTH}/sign-in",
+    data=asked(start) | {"state": db.digest(""), "passcode": "123456"},
+    headers={"origin": AUTH},
+  )
+  refused = visitor.get(forged.headers["location"])
+  assert refused.headers["location"].startswith(f"{AUTH}/sign-in?")
+  assert "__Host-kelso_gw_host" not in refused.cookies
   # A browser sent to sign in again keeps the state it has.
   again = forward_auth(visitor, MEALIE_HOST, state_cookie(start))
   assert asked(again)["state"] == asked(start)["state"]

@@ -412,8 +412,8 @@ async def callback(
   entry = codes.pop(code, None)
   good = entry and entry["expires"] >= time.time() and entry["host"] == host
   # Only the browser the gateway sent to sign in holds the state its code was made for.
-  ours = db.digest(request.cookies.get(STATE_COOKIE, ""))
-  good = good and hmac.compare_digest(entry["state"], ours)
+  state = request.cookies.get(STATE_COOKIE)
+  good = good and bool(state) and hmac.compare_digest(entry["state"], db.digest(state))
   # A session can end between the sign-in and this request.
   session = good and db.visitor_session_by_id(entry["session"])
   mapping = session and db.sign_in_for(session, app.id)
@@ -993,9 +993,9 @@ def _route_groups(loaded_apps, access, counts) -> list[RouteGroup]:
 def _routes_page(request, error="", status=200):
   loaded_apps = apps.loaded()
   access = db.all_access()
-  grants = db.grant_counts()
+  passcodes, grants = db.passcode_counts(), db.grant_counts()
   counts = {
-    app: n + grants.get(app, 0) for app, n in (grants | db.passcode_counts()).items()
+    app: passcodes.get(app, 0) + grants.get(app, 0) for app in passcodes | grants
   }
   return _admin(
     request,
