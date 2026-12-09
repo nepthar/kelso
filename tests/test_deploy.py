@@ -1,5 +1,4 @@
 import json
-import shutil
 import subprocess
 from types import SimpleNamespace
 
@@ -20,24 +19,15 @@ ROOT = "/srv/kelso"
 
 @pytest.fixture
 def remote(kelso_env, monkeypatch):
-  box = SimpleNamespace(
-    calls=[], cwds=[], inputs=[], source="", fields=[], host_root=None
-  )
-  real_run = subprocess.run
+  box = SimpleNamespace(calls=[], cwds=[], inputs=[], source="", fields=[])
 
   def run(argv, **kwargs):
-    if argv[0] == "git":
-      return real_run(argv, **kwargs)
     if argv[0] == "ssh":
       argv = [*argv[:-1], argv[-1].removeprefix("PATH=~/.local/bin:$PATH; ")]
     box.calls.append(argv)
     box.cwds.append(kwargs.get("cwd"))
     box.inputs.append(kwargs.get("input"))
     code, out = 0, ""
-    if argv[0] == "rsync" and box.host_root:
-      dest = box.host_root / argv[-1].removeprefix(f"box:{ROOT}/")
-      dest.mkdir(parents=True, exist_ok=True)
-      return real_run([*argv[:-1], f"{dest}/"], **kwargs)
     if argv[-1] == "kelso root":
       out = f"{ROOT}\n"
     elif argv[-1] == f"kelso status {APP} --json":
@@ -67,52 +57,22 @@ def remote(kelso_env, monkeypatch):
 def test_first_deploy_copies_then_loads_and_starts(kelso_env, remote):
   done = kelso_env.run("deploy", str(remote.bundle), "box")
   assert done.returncode == 0, done.stderr
-  rsync = remote.calls[2]
-  assert rsync[0] == "rsync"
+  dest = f"{ROOT}/repos/local/{APP}.klso"
+  assert remote.calls[2][-1] == f"rm -rf {dest}"
+  rsync = remote.calls[3]
+  assert rsync[0] == "rsync" and "--delete" not in rsync
   assert rsync[-5:] == [
     "--relative",
     "manifest.toml",
     "src",
     "etc/app.toml",
-    f"box:{ROOT}/repos/local/{APP}.klso/",
+    f"box:{dest}/",
   ]
-  assert remote.cwds[2] == remote.bundle
+  assert remote.cwds[3] == remote.bundle
   assert remote.calls[1][-1] == f"kelso status {APP} --json"
-  assert remote.calls[3][-1] == f"kelso config {APP} --json"
-  assert remote.calls[4][-1] == f"kelso start {APP}@local --accept-danger --wait"
-  assert len(remote.calls) == 5
-
-
-@pytest.mark.skipif(
-  not (shutil.which("rsync") and shutil.which("git")), reason="needs rsync and git"
-)
-def test_deploy_leaves_out_git_ignored_files_and_the_copy_loads(
-  kelso_env, remote, tmp_path
-):
-  subprocess.run(["git", "init", "-q", str(remote.bundle)], check=True)
-  (remote.bundle / ".gitignore").write_text("__pycache__/\n")
-  venv = remote.bundle / "src" / ".venv"
-  (venv / "bin").mkdir(parents=True)
-  (venv / ".gitignore").write_text("*\n")
-  (venv / "bin" / "python3").symlink_to("/nowhere/python3")
-  (remote.bundle / "src" / "__pycache__").mkdir()
-  (remote.bundle / "src" / "__pycache__" / "app.pyc").touch()
-  (remote.bundle / "src" / "app.py").touch()
-  (remote.bundle / "src" / "link").symlink_to("/nowhere/else")
-  remote.host_root = tmp_path / "host"
-  stale = remote.host_root / f"repos/local/{APP}.klso/src/.venv"
-  stale.mkdir(parents=True)
-
-  done = kelso_env.run("deploy", str(remote.bundle), "box")
-  assert done.returncode == 0, done.stderr
-  copied = remote.host_root / f"repos/local/{APP}.klso"
-  assert sorted(p.name for p in copied.iterdir()) == ["etc", "manifest.toml", "src"]
-  assert sorted(p.name for p in (copied / "src").iterdir()) == ["app.py", "link"]
-
-  loaded = kelso_env.run("load", str(copied))
-  assert loaded.returncode == 0, loaded.stderr
-  frozen = kelso_env.root / "var" / "run" / APP / "app_bundle" / "src" / "link"
-  assert frozen.is_symlink()
+  assert remote.calls[4][-1] == f"kelso config {APP} --json"
+  assert remote.calls[5][-1] == f"kelso start {APP}@local --accept-danger --wait"
+  assert len(remote.calls) == 6
 
 
 NEEDS = [
@@ -237,3 +197,12 @@ def test_status_says_what_an_app_name_resolves_to(kelso_env):
     "dev": None,
   }
   assert {p["category"] for p in access} == {"Host access", "Outbound", "Inbound"}
+
+
+def test_loading_a_bundle_with_a_link_to_nothing_says_which(kelso_env, remote):
+  link = remote.bundle / "src" / "python3"
+  link.symlink_to("/nowhere/python3")
+  loaded = kelso_env.run("load", str(remote.bundle))
+  assert loaded.returncode != 0
+  assert f"{link} is a link to /nowhere/python3" in loaded.stderr
+  assert "Traceback" not in loaded.stderr

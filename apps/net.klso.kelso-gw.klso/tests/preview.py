@@ -3,9 +3,10 @@
   ./dev.sh preview visitor 9795
   ./dev.sh preview admin 9797
 
-The users are johnny and maria, password "preview-password", which is also the
-admin password; grandpa is deactivated. `?as=passcode` on the visitor's front page signs the browser in
-with a passcode instead; `?as=nobody` signs it out.
+The domain accounts are johnny and maria, password "preview-password", which
+is also the admin password; grandpa is deactivated. `?as=passcode` on the
+visitor's front page signs the browser in with a passcode instead;
+`?as=nobody` signs it out.
 """
 
 import json
@@ -65,14 +66,14 @@ db.add_passcode("net.klso.mealie", "guests", "guest-pass", None)
 db.add_passcode("net.klso.jellyfin", "living-room", "tv-pass-1", "family")
 db.set_host_token("preview-token")
 
-db.add_user("johnny", "Johnny Parker", "preview-password")
-db.add_user("maria", "", "preview-password")
-db.add_user("grandpa", "Grandpa Joe", "preview-password")
+db.add_domain_account("johnny", "Johnny Parker", "preview-password")
+db.add_domain_account("maria", "", "preview-password")
+db.add_domain_account("grandpa", "Grandpa Joe", "preview-password")
 johnny, maria = (
-  db.check_user(n, "preview-password")["id"] for n in ("johnny", "maria")
+  db.check_domain_account(n, "preview-password")["id"] for n in ("johnny", "maria")
 )
 db.set_profile(johnny, "Johnny Parker", "johnny@example.com")
-db.set_active(db.check_user("grandpa", "preview-password")["id"], False)
+db.set_active(db.check_domain_account("grandpa", "preview-password")["id"], False)
 db.put_grant(johnny, "net.klso.mealie", "steve")
 db.put_grant(johnny, "net.klso.jellyfin", "family")
 db.put_grant(johnny, "net.klso.immich", None)

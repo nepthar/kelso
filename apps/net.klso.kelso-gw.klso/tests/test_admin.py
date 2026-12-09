@@ -27,7 +27,7 @@ def test_admin_signs_in_with_the_password_and_out(gateway):
   assert (
     client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD}).status_code == 303
   )
-  pages = ("status", "routes", "routes/new", "users", "passcodes")
+  pages = ("status", "routes", "routes/new", "domain-accounts", "passcodes")
   for page in (*pages, "settings"):
     assert client.get(f"/admin/{page}").status_code == 200
   assert client.post("/admin/sign-out").status_code == 303
@@ -255,10 +255,14 @@ def test_settings_are_kept_and_take_effect(gateway, admin):
     "attempts_per_minute": "2",
     "attempts_per_minute_global": "9",
   }
-  assert admin.post("/admin/settings", data=data).status_code == 303
-  assert db.settings == {k: int(v) for k, v in data.items()}
+  welcome = {"welcome": " The Parkers' apps "}
+  assert admin.post("/admin/settings", data=data | welcome).status_code == 303
+  assert db.settings == {k: int(v) for k, v in data.items()} | {
+    "welcome": "The Parkers' apps"
+  }
   db.connect(gateway / "gateway.db")
   assert db.settings["session_days"] == 3
+  assert db.settings["welcome"] == "The Parkers' apps"
   assert 'value="9"' in admin.get("/admin/settings").text
   assert (
     admin.post("/admin/settings", data=data | {"session_days": "0"}).status_code == 400

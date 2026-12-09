@@ -45,8 +45,14 @@ class BundleFolder(KelsoApp):
     return AppSpec.from_file(self.path / "manifest.toml", self.app_id)
 
   def extract_to(self, target: Path):
+    for path in self.files():
+      if path.is_symlink() and not path.exists():
+        raise ValueError(
+          f"{path} is a link to {path.readlink()}, which is not there. "
+          f"Remove it from the bundle, or point it at a file that is."
+        )
     target.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(self.path, target, symlinks=True, dirs_exist_ok=True)
+    shutil.copytree(self.path, target, dirs_exist_ok=True)
 
 
 @dataclass(frozen=True)

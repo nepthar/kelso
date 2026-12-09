@@ -68,14 +68,14 @@ It has five pages:
   be removed here; kelso puts its own back the next time the app is loaded or
   restarted. Access changes wait for one button, which also signs out the
   visitors they affect.
-- **Users**: every user in one table, with buttons to deactivate or delete
-  each. A deactivated user is signed out everywhere and cannot sign in; their
-  grants are kept. Clicking a user opens their own page: who they are, a
-  button that makes them a new password and shows it once, and their grants.
-  Adding a user makes their first password the same way.
+- **Domain accounts**: every domain account in one table, with buttons to
+  deactivate or delete each. A deactivated one is signed out everywhere and
+  cannot sign in; its grants are kept. Clicking one opens its own page: whose
+  it is, a button that makes a new password and shows it once, and its
+  grants. Adding a domain account makes its first password the same way.
 - **Passcodes**: every passcode, its app and the account it signs in as.
-- **Settings**: how long a visitor stays signed in, the wrong-passcode limits,
-  and tokens.
+- **Settings**: the welcome message, how long a visitor stays signed in, the
+  wrong-passcode limits, and tokens.
 
 A token lets a program add or remove routes through the gateway's route API:
 it sends `Authorization: Bearer <key>`. A key is shown once, when the token is
@@ -110,12 +110,13 @@ Each app's access is one of:
   sign-in, if it has one.
 - **passcode**: a visitor must type one of the app's passcodes.
 
-A user has a username and password for the whole domain, and a **grant** for
-each app they may open: "grant johnny access to jellyfin as family". The same
-user can be `steve` in one app and `family` in another. A grant with no
-account lets the user through to the app's own sign-in. Grants only matter for
-apps whose access is **passcode**; a user with no grant for such an app is
-told they are unauthorized.
+A domain account is a username and password for the whole domain, with a
+**grant** for each app it may open: "grant johnny access to jellyfin as
+family". The same domain account can be `steve` in one app and `family` in
+another. A grant with no account lets the visitor through to the app's own
+sign-in. Grants only matter for apps whose access is **passcode**; a visitor
+whose domain account has no grant for such an app is told they are
+unauthorized.
 
 A passcode has a name and one meaning: **sign in as** an account in the app
 (for apps whose bundle has a `[sign_in]` section at the `header` level), or
@@ -125,22 +126,24 @@ value signs out everyone who used it.
 ## What a visitor sees
 
 A visitor to an app with gateway access is sent to `https://auth.<domain>`,
-types a passcode or signs in as a user, and lands in the app. A sign-in ends
-after 14 days without a visit.
+types a passcode or signs in with a domain account, and lands in the app. A
+sign-in ends after 14 days without a visit.
 
 The sign-in host's front page shows one of three things:
 
 - **Signed out**: "Welcome to `<domain>`" and the username and password form.
-  `kelso config kelso-gw welcome="The Parkers' apps"` says something else.
+  The welcome message is changed on the admin page, under Settings.
 - **Signed in with a passcode**: which app that opens and its address, and a
   button to sign out.
-- **Signed in as a user**: a card for each app they are granted, their name,
-  email and password, every browser they are signed in from, and how long a
-  browser stays signed in without a visit (never longer than the gateway's
-  own limit).
+- **Signed in with a domain account**: a card for each app it is granted, its
+  name, email and password, and every browser it is signed in from.
 
-Signing out there signs that browser out of every app on the domain. A user
-with no grant for an app cannot use a passcode for it without signing out.
+The sign-in host says "username" and "user" to visitors, who expect those
+words; everywhere else it is a domain account.
+
+Signing out there signs that browser out of every app on the domain. A
+visitor signed in with a domain account that has no grant for an app cannot
+use a passcode for it without signing out.
 
 Wrong passcodes are limited: 5 a minute from one address on one app, and 20 a
 minute on one app from everywhere. While a limit is reached even the right

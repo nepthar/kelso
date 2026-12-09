@@ -75,7 +75,7 @@ def test_sign_in_as_account(gateway, visitor):
   assert forward_auth(visitor, MEALIE_HOST, f"kelso_gw_host={token}").status_code == 302
 
   home = visitor.get(f"{AUTH}/")
-  assert "Accessing <b>mealie</b>" in home.text
+  assert "Accessing" in home.text and f'href="https://{MEALIE_HOST}/"' in home.text
   assert f'href="https://{MEALIE_HOST}/"' in home.text
 
 

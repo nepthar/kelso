@@ -30,7 +30,7 @@
 </table></div>
 {% endcall %}
 
-{% call card("Visitor sessions", note="Browsers signed in with a passcode or as a user. Ending one signs that browser out of every app.") %}
+{% call card("Visitor sessions", note="Browsers signed in with a passcode or a domain account. Ending one signs that browser out of every app.") %}
 {% if sessions %}
 <div class="scroll"><table>
   <thead><tr><th>Browser</th><th>Address</th><th>Signed in to</th><th>Last seen</th><th>Started</th><th class="act"></th></tr></thead>
@@ -39,7 +39,7 @@
   <tr>
     <td class="name" title="{{ session.user_agent }}">{{ session.user_agent | browser }}</td>
     <td class="mono">{{ session.address }}</td>
-    <td>{% if session.username %}<div>as user <b>{{ session.username }}</b></div>{% endif %}{% for s in sign_ins %}<div>{{ app_name(s.app) }} <span class="muted">with {{ s.passcode }}</span></div>{% endfor %}</td>
+    <td>{% if session.username %}<div>domain account <b>{{ session.username }}</b></div>{% endif %}{% for s in sign_ins %}<div>{{ app_name(s.app) }} <span class="muted">with {{ s.passcode }}</span></div>{% endfor %}</td>
     <td class="mono muted" title="{{ session.last_seen | when }}">{{ session.last_seen | ago }}</td>
     <td class="mono muted" title="{{ session.created | when }}">{{ session.created | ago }}</td>
     <td class="act"><form method="post" action="/admin/sessions/{{ session.id }}/end" data-confirm="End this session? {{ session.user_agent | browser }} at {{ session.address }} is signed out of every app.">{{ icon_button("End session", "delete-outline", danger=true) }}</form></td>

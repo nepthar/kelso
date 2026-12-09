@@ -1,5 +1,7 @@
 import json
+import time
 
+import db
 import server
 
 
@@ -30,3 +32,15 @@ def test_status_shows_new_requests_from_traefiks_access_log(
   log.write_text(line("/emptied") + "\n")
   again = admin.get(f"/admin/status/requests?after={after['next']}").json()
   assert [r["path"] for r in again["rows"]] == ["/emptied"]
+
+
+def test_asking_for_requests_is_not_the_admin_using_the_page(gateway, admin):
+  before = time.time() - 100
+  db.q("UPDATE admin_sessions SET last_seen = ?", before)
+  assert admin.get("/admin/status/requests").status_code == 200
+  assert db.one("SELECT last_seen FROM admin_sessions")["last_seen"] == before
+  assert admin.get("/admin/status/requests?after=-5").status_code == 422
+
+  admin.post("/admin/sign-out")
+  signed_out = admin.get("/admin/status/requests", follow_redirects=False)
+  assert signed_out.status_code == 401 and signed_out.json() == {"error": "Signed out"}

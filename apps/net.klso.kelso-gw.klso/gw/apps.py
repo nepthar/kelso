@@ -55,6 +55,11 @@ class App:
   made_by: dict[str, str] = field(default_factory=dict)
 
   @property
+  def signs_in_as_account(self):
+    """Whether the gateway can sign a visitor in to this app as one of its app accounts."""
+    return self.level == "header"
+
+  @property
   def makers(self):
     return ", ".join(sorted(set(self.made_by.values())))
 

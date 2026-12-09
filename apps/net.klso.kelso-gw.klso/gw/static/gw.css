@@ -167,7 +167,6 @@ select { padding-right: 4px; }
 input::placeholder { color: var(--ink-3); }
 input:disabled { background-color: var(--ground); color: var(--off); }
 label { display: inline-flex; align-items: center; gap: 4px; }
-form.inline { display: inline-flex; align-items: center; gap: 4px; }
 .fields { display: flex; flex-direction: column; gap: 6px; }
 .field-row-stacked { display: flex; flex-direction: column; gap: 3px; }
 .field-row-stacked > label { align-self: flex-start; }
@@ -220,13 +219,11 @@ body.solo > .stripes { position: fixed; }
 .other summary { color: var(--ink-2); cursor: default; }
 .other[open] summary { margin-bottom: 6px; }
 
-/* --- a user's own page: the same box, wider, from the top ------------------ */
+/* --- a domain account's own page: the same box, wider, from the top ------------------ */
 body.solo.top { align-items: flex-start; }
 .box.wide { width: 40rem; padding-top: 44px; }
 .who { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .box.wide form.fields { align-items: stretch; max-width: 22rem; }
-.box.wide form.inline label { width: auto; }
-.box.wide form.inline { flex-direction: row; align-items: center; flex-wrap: wrap; color: var(--ink); padding: 6px 12px; }
 .app-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 8px; padding: 10px 12px; }
 .app-card, .app-card:visited {
   display: flex; flex-direction: column; gap: 1px; padding: 8px 10px; color: var(--ink); text-decoration: none;
@@ -251,12 +248,12 @@ body.solo.top { align-items: flex-start; }
   .side-row { height: 32px; }
 }
 
-/* --- users, and the live request log ------------------------------------- */
+/* --- domain accounts, and the live request log ------------------------------------- */
 .toolbar form { display: contents; }
 table.rows tr[data-href] { cursor: pointer; }
 table.rows tr[data-href]:hover td { background: var(--ground); }
-.user-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 12px; }
-.user-actions form { display: inline-flex; }
+.card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 12px; }
+.card-actions form { display: inline-flex; }
 .new-password { font-size: 18px; }
 #requests td { white-space: nowrap; }
 #requests td.path { white-space: normal; word-break: break-all; }

@@ -1,5 +1,5 @@
 {% extends "box.html" %}
-{% from "macros.html" import user_form %}
+{% from "macros.html" import domain_sign_in_form %}
 {% block title %}Sign in to {{ app.name }}{% endblock %}
 {% block heading %}Sign in to {{ app.name }}{% endblock %}
 {% block box %}
@@ -9,14 +9,14 @@
 <form method="post" action="/sign-in">
   <input type="hidden" name="app" value="{{ app.id }}">
   <input type="hidden" name="return" value="{{ ret }}">
-  <label>Passcode <input type="password" name="passcode"{{ " autofocus" if not user_error }} autocomplete="off"></label>
+  <label>Passcode <input type="password" name="passcode"{{ " autofocus" if not domain_error }} autocomplete="off"></label>
   <button class="default">Sign in</button>
 </form>
-<details class="other"{{ " open" if user_error }}>
+<details class="other"{{ " open" if domain_error }}>
   <summary>Sign in as a user of {{ domain }}</summary>
-  {{ user_form(user_error, app, ret) }}
+  {{ domain_sign_in_form(domain_error, app, ret) }}
 </details>
 {% else %}
-{{ user_form(user_error, app, ret, only=true) }}
+{{ domain_sign_in_form(domain_error, app, ret, only=true) }}
 {% endif %}
 {% endblock %}

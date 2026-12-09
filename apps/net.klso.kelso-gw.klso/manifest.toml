@@ -1,5 +1,5 @@
 [app]
-version      = "0.1.0"
+version      = "0.1-dev"
 display_name = "Kelso Gateway"
 description  = "An HTTPS proxy for your apps on ports 80 and 443, with passcode sign-in for the apps you choose"
 network_mode = "open"
@@ -12,10 +12,8 @@ dns_api_token = { secret = true, desc = "A token from the DNS provider that may 
 admin_password = { secret = true, desc = "The password for the admin page" }
 
 [adv_config]
-subdomain      = { default = "kelso-gw" }
 start_group    = { default = "4" }
 auth_subdomain = { default = "auth", desc = "The sign-in host's name: auth.<domain>" }
-welcome        = { default = "", desc = "Shown above the sign-in form, instead of \"Welcome to <domain>\"" }
 api_token      = { secret = true, default = "auto", desc = "Used by kelso to manage routes on this gateway" }
 # Docker Desktop on macOS cannot carry a socket into a container: set
 # `sign_in_port = N` under [kelsod] in config.toml and this to
@@ -47,7 +45,6 @@ KELSO_GATEWAY_API      = "${sign_in_api_address}"
 GW_DOMAIN              = "${domain}"
 GW_AUTH_SUBDOMAIN      = "${auth_subdomain}"
 GW_ADMIN_PASSWORD      = "${admin_password}"
-GW_WELCOME             = "${welcome}"
 GW_ID                  = "${instance_id}"
 GW_DNS_PROVIDER        = "${dns_provider}"
 GW_ACME_CA             = "${acme_ca}"

@@ -1,7 +1,7 @@
-"""The gateway's state in SQLite: routes, access, passcodes, users, grants, tokens, sessions.
+"""The gateway's state in SQLite: routes, access, passcodes, domain accounts, grants, tokens, sessions.
 
-Every cookie and token is stored as its SHA-256 hash; passcodes and users'
-passwords as scrypt hashes.
+Every cookie and token is stored as its SHA-256 hash; passcodes and domain
+accounts' passwords as scrypt hashes.
 """
 
 import hashlib
@@ -24,6 +24,8 @@ DEFAULTS = {
   "session_days": 14,
   "attempts_per_minute": 5,
   "attempts_per_minute_global": 20,
+  # Shown above the sign-in form; empty says "Welcome to <domain>".
+  "welcome": "",
 }
 settings = dict(DEFAULTS)
 ADMIN_SECONDS = 12 * 3600
@@ -276,116 +278,129 @@ def forget_app(app):
     q("DELETE FROM access WHERE app = ?", app)
 
 
-def users():
+def domain_accounts():
+  """Every domain account, with how many grants and live visitor sessions it has."""
   return q(
-    "SELECT id, username, name, email, active, created FROM users ORDER BY username"
+    "SELECT d.id, d.username, d.name, d.email, d.active, d.created,"
+    " (SELECT count(*) FROM grants g WHERE g.domain_account_id = d.id) AS grants,"
+    " (SELECT count(*) FROM visitor_sessions v"
+    "  WHERE v.domain_account_id = d.id AND v.last_seen >= ?) AS browsers"
+    " FROM domain_accounts d ORDER BY d.username",
+    _oldest_live(),
   )
 
 
-def user(uid):
-  return one("SELECT * FROM users WHERE id = ?", uid)
+def domain_account(aid):
+  return one(
+    "SELECT id, username, name, email, active, created FROM domain_accounts"
+    " WHERE id = ?",
+    aid,
+  )
 
 
-def add_user(username, name, password):
-  """Adds a user and returns their id."""
-  if one("SELECT 1 FROM users WHERE username = ?", username):
-    raise ValueError(f"There is already a user named {username}.")
+def add_domain_account(username, name, password):
+  """Adds a domain account and returns its id."""
+  if one("SELECT 1 FROM domain_accounts WHERE username = ?", username):
+    raise ValueError(f"There is already a domain account named {username}.")
   salt = secrets.token_bytes(16)
   cur = _conn.execute(
-    "INSERT INTO users (username, name, salt, hash, created) VALUES (?, ?, ?, ?, ?)",
+    "INSERT INTO domain_accounts (username, name, salt, hash, created)"
+    " VALUES (?, ?, ?, ?, ?)",
     (username, name, salt, _scrypt(password, salt), time.time()),
   )
   return cur.lastrowid
 
 
-def check_user(username, password):
-  """The active user with this name and password, or None. As slow for any name."""
-  row = one("SELECT * FROM users WHERE username = ?", username)
-  hashed = _scrypt(password, row["salt"] if row else b"no such user 16b")
+def check_domain_account(username, password):
+  """The active domain account with this name and password, or None. As slow for any name."""
+  row = one("SELECT * FROM domain_accounts WHERE username = ?", username)
+  hashed = _scrypt(password, row["salt"] if row else b"no such name 16b")
   right = row and hmac.compare_digest(hashed, row["hash"])
   return row if right and row["active"] else None
 
 
-def set_profile(uid, name, email):
-  q("UPDATE users SET name = ?, email = ? WHERE id = ?", name, email, uid)
+def set_profile(aid, name, email):
+  q("UPDATE domain_accounts SET name = ?, email = ? WHERE id = ?", name, email, aid)
 
 
-def set_password(uid, password, keep=None):
-  """Changes a user's password and signs out their browsers, all but session `keep`."""
+def set_password(aid, password, keep=None):
+  """Changes a domain account's password and ends its sessions, all but session `keep`."""
   salt = secrets.token_bytes(16)
   hashed = _scrypt(password, salt)
   with _tx():
-    q("UPDATE users SET salt = ?, hash = ? WHERE id = ?", salt, hashed, uid)
-    end_user_sessions(uid, keep)
+    q("UPDATE domain_accounts SET salt = ?, hash = ? WHERE id = ?", salt, hashed, aid)
+    end_domain_account_sessions(aid, keep)
 
 
-def set_active(uid, active):
-  """Deactivating a user signs out their browsers; they cannot sign in until active."""
+def set_active(aid, active):
+  """Deactivating ends the domain account's sessions; it cannot sign in until active."""
   with _tx():
-    q("UPDATE users SET active = ? WHERE id = ?", int(active), uid)
+    q("UPDATE domain_accounts SET active = ? WHERE id = ?", int(active), aid)
     if not active:
-      end_user_sessions(uid)
+      end_domain_account_sessions(aid)
 
 
-def set_session_hours(uid, hours):
-  q("UPDATE users SET session_hours = ? WHERE id = ?", hours, uid)
+def delete_domain_account(aid):
+  with _tx():
+    end_domain_account_sessions(aid)
+    q("DELETE FROM domain_accounts WHERE id = ?", aid)
 
 
-def delete_user(uid):
-  q("DELETE FROM users WHERE id = ?", uid)
-
-
-def end_user_sessions(uid, keep=None):
-  q("DELETE FROM visitor_sessions WHERE user_id = ? AND id IS NOT ?", uid, keep)
-
-
-def user_sessions(uid):
-  rows = q(SESSIONS + " WHERE v.user_id = ? ORDER BY v.last_seen DESC", uid)
+def domain_account_sessions(aid):
+  rows = q(SESSIONS + " WHERE v.domain_account_id = ? ORDER BY v.last_seen DESC", aid)
   return [row for row in rows if _live(row)]
 
 
-def grants():
-  return q("SELECT * FROM grants ORDER BY app")
+def grants_of(aid):
+  return q("SELECT * FROM grants WHERE domain_account_id = ? ORDER BY app", aid)
 
 
-def user_grants(uid):
-  return q("SELECT * FROM grants WHERE user_id = ? ORDER BY app", uid)
+def grant_for(aid, app):
+  return one("SELECT * FROM grants WHERE domain_account_id = ? AND app = ?", aid, app)
 
 
-def put_grant(uid, app, account):
+def _unlink(aid, app):
   q(
-    "INSERT OR REPLACE INTO grants (user_id, app, account) VALUES (?, ?, ?)",
-    uid,
+    "DELETE FROM host_links WHERE app = ? AND session_id IN"
+    " (SELECT id FROM visitor_sessions WHERE domain_account_id = ?)",
     app,
-    account,
+    aid,
   )
 
 
-def delete_grant(uid, app):
+def put_grant(aid, app, account):
+  """Grants a domain account an app; its browsers link to the app again."""
   with _tx():
+    _unlink(aid, app)
     q(
-      "DELETE FROM host_links WHERE app = ? AND session_id IN"
-      " (SELECT id FROM visitor_sessions WHERE user_id = ?)",
+      "INSERT OR REPLACE INTO grants (domain_account_id, app, account)"
+      " VALUES (?, ?, ?)",
+      aid,
       app,
-      uid,
+      account,
     )
-    q("DELETE FROM grants WHERE user_id = ? AND app = ?", uid, app)
 
 
-# A visitor session with its user's name and chosen timeout, when it has a user.
+def delete_grant(aid, app):
+  with _tx():
+    _unlink(aid, app)
+    q("DELETE FROM grants WHERE domain_account_id = ? AND app = ?", aid, app)
+
+
+# A visitor session with its domain account's username, when it has one.
 SESSIONS = (
-  "SELECT v.*, u.username, u.session_hours FROM visitor_sessions v"
-  " LEFT JOIN users u ON u.id = v.user_id"
+  "SELECT v.*, d.username FROM visitor_sessions v"
+  " LEFT JOIN domain_accounts d ON d.id = v.domain_account_id"
 )
 
 
-def new_visitor_session(address, user_agent, user_id=None):
+def new_visitor_session(address, user_agent, domain_account_id=None):
   token, now = secrets.token_urlsafe(32), time.time()
   cur = _conn.execute(
     "INSERT INTO visitor_sessions"
-    " (cookie_hash, created, last_seen, address, user_agent, user_id)"
+    " (cookie_hash, created, last_seen, address, user_agent, domain_account_id)"
     " VALUES (?, ?, ?, ?, ?, ?)",
-    (digest(token), now, now, address, user_agent, user_id),
+    (digest(token), now, now, address, user_agent, domain_account_id),
   )
   return token, cur.lastrowid
 
@@ -401,13 +416,15 @@ def visitor_session_by_id(sid):
   return _live(one(SESSIONS + " WHERE v.id = ?", sid))
 
 
+def _oldest_live():
+  """The `last_seen` before which a visitor session has run out."""
+  return time.time() - settings["session_days"] * 86400
+
+
 def _live(row):
   if not row:
     return None
-  seconds = settings["session_days"] * 86400
-  if row["session_hours"]:
-    seconds = min(seconds, row["session_hours"] * 3600)
-  if row["last_seen"] < time.time() - seconds:
+  if row["last_seen"] < _oldest_live():
     end_visitor_session(row["id"])
     return None
   return row
@@ -417,8 +434,21 @@ def touch_visitor_session(sid):
   q("UPDATE visitor_sessions SET last_seen = ? WHERE id = ?", time.time(), sid)
 
 
+def end_visitor_sessions(where, *args):
+  """Ends the visitor sessions `where` matches and returns their ids.
+
+  Every way a session ends comes through here, so an app session can be ended with it.
+  """
+  rows = q(f"DELETE FROM visitor_sessions WHERE {where} RETURNING id", *args)
+  return [row["id"] for row in rows]
+
+
 def end_visitor_session(sid):
-  q("DELETE FROM visitor_sessions WHERE id = ?", sid)
+  return end_visitor_sessions("id = ?", sid)
+
+
+def end_domain_account_sessions(aid, keep=None):
+  return end_visitor_sessions("domain_account_id = ? AND id IS NOT ?", aid, keep)
 
 
 def visitor_sessions():
@@ -463,20 +493,20 @@ def sign_ins(sid):
 
 
 def sign_in_for(sid, app):
-  """The name and account of the passcode or grant that lets this session into the app."""
-  return one(
+  """The name and app account of the passcode or grant that lets this session into the app."""
+  passcode = one(
     "SELECT p.name, p.account FROM sign_ins s"
     " JOIN passcodes p ON p.id = s.passcode_id"
     " WHERE s.session_id = ? AND s.app = ?",
     sid,
     app,
-  ) or one(
-    "SELECT u.username AS name, g.account FROM visitor_sessions v"
-    " JOIN users u ON u.id = v.user_id JOIN grants g ON g.user_id = v.user_id"
-    " WHERE v.id = ? AND g.app = ?",
-    sid,
-    app,
   )
+  if passcode:
+    return passcode
+  session = one(SESSIONS + " WHERE v.id = ?", sid)
+  aid = session and session["domain_account_id"]
+  grant = aid and grant_for(aid, app)
+  return {"name": session["username"], "account": grant["account"]} if grant else None
 
 
 def link_host(sid, app, host):

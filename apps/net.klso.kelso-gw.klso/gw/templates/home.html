@@ -1,5 +1,5 @@
 {% extends "box.html" %}
-{% from "macros.html" import user_form %}
+{% from "macros.html" import domain_sign_in_form %}
 {% block title %}{{ domain }} · Kelso Gateway{% endblock %}
 {% block brand %}{% if signed_in %}{{ super() }}{% else %}<div class="welcome">{{ mdi("dune") }}<span>{{ welcome or "Welcome to " ~ domain }}</span></div>{% endif %}{% endblock %}
 {% block heading %}{{ "Signed in with a passcode" if signed_in else "Sign in" }}{% endblock %}
@@ -10,7 +10,7 @@
   {% endfor %}
   <form method="post" action="/sign-out"><button>Sign out</button></form>
 {% else %}
-  {{ user_form(error) }}
+  {{ domain_sign_in_form(error) }}
   <p class="muted">Have a passcode instead? Open the app's own address and it will ask for it.</p>
 {% endif %}
 {% endblock %}

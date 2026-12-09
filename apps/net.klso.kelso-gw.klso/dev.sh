@@ -8,7 +8,7 @@
 #
 # gw/ is the app's `app` volume: deploy copies it to the host and the app
 # mounts it read-only. Anything a tool writes there travels with it, so the
-# virtualenv lives outside the bundle. Deploy leaves out what git ignores.
+# virtualenv lives outside the bundle.
 set -eu
 
 bundle=$(cd "$(dirname "$0")" && pwd)

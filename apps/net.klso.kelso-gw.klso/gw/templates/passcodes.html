@@ -1,5 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import card, empty, command_dialog, count, icon_button, strength %}
+{% from "macros.html" import card, empty, command_dialog, count, icon_button, strength, mapping_status, mapping_fields %}
 {% block headnote %}{{ count(rows | length, "passcode") }}{% endblock %}
 {% block toolbar %}{{ command_dialog("Add passcode", "add-dialog", "plus-box-outline") }}{% endblock %}
 {% block content %}
@@ -11,11 +11,7 @@
   {% for p, app, access, n in rows %}
   <tr>
     <td class="name">{{ p.name }}</td>
-    <td>{% if app and access == "passcode" %}<span class="status ok"><span class="mark"></span>ok</span>
-      {% elif not app %}<span class="status danger"><span class="mark"></span>unused</span>
-      <a class="sub sans" href="/admin/routes">app no longer routed</a>
-      {% else %}<span class="status attention"><span class="mark"></span>unused</span>
-      <a class="sub sans" href="/admin/routes">access is pass</a>{% endif %}</td>
+    <td>{{ mapping_status(app, access) }}</td>
     <td>{{ app.name if app else p.app }}</td>
     <td class="mono">{{ p.account or "" }}</td>
     <td>{{ count(n, "browser") }}</td>
@@ -38,19 +34,11 @@
 <dialog id="add-dialog" class="modal" aria-labelledby="add-title"{% if add is not none %} data-open-now{% endif %}>
   <header class="card-head"><h2 id="add-title">Add a passcode</h2></header>
   {% if apps %}
-  <form method="post" action="/admin/passcodes" data-rate="{{ rate }}">
+  <form method="post" action="/admin/passcodes" data-rate="{{ rate }}" data-mapping="passcode">
   <div class="modal-body fields">
     <div class="field-row-stacked"><label for="add-name">Name</label>
       <input id="add-name" name="name" value="{{ add.name if add else '' }}" placeholder="family" required autofocus></div>
-    <div class="field-row-stacked"><label for="add-app">App</label>
-      <select id="add-app" name="app" required>
-      {% for app in apps %}
-      <option value="{{ app.id }}" data-count="{{ per_app.get(app.id, 0) + 1 }}" data-accounts="{{ app.accounts | join(',') if app.level == 'header' else '-' }}"{{ " selected" if add and add.app == app.id }}>{{ app.name }}</option>
-      {% endfor %}
-      </select></div>
-    <div class="field-row-stacked"><label for="add-account">Account</label>
-      <input id="add-account" name="account" value="{{ add.account if add else '' }}" list="accounts" autocomplete="off"><datalist id="accounts"></datalist>
-      <span class="sub sans account-note"></span></div>
+    {{ mapping_fields(apps, "add", add, per_app) }}
     <div class="field-row-stacked"><label for="add-passcode">Passcode</label>
       <input id="add-passcode" type="password" name="passcode" minlength="6" autocomplete="new-password" required></div>
     {{ strength() }}

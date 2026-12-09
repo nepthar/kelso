@@ -64,27 +64,31 @@ function showStrength(form, count) {
   cell("unit").textContent = unit;
 }
 
-const add = document.getElementById("add-dialog");
-const addForm = add?.querySelector("form");
-if (addForm) {
-  const app = addForm.querySelector("select[name=app]"), account = addForm.querySelector("input[name=account]");
-  const accounts = addForm.querySelector("datalist"), note = addForm.querySelector(".account-note");
-  const chosen = () => app.selectedOptions[0];
-  const strength = () => showStrength(addForm, Number(chosen().dataset.count));
+// A form that makes an account mapping, a passcode's or a grant's, offers the
+// accounts of the app it has chosen.
+for (const form of document.querySelectorAll("form[data-mapping]")) {
+  const app = form.querySelector("select[name=app]"), account = form.querySelector("input[name=account]");
+  const accounts = form.querySelector("datalist"), note = form.querySelector(".account-note");
   function showAccounts() {
-    const names = chosen().dataset.accounts;
+    const chosen = app.selectedOptions[0], names = chosen.dataset.accounts;
     account.disabled = names === "-";
     if (account.disabled) account.value = "";
     note.textContent = account.disabled
-      ? `${chosen().text} cannot sign anyone in as an account. The passcode just lets them in.`
-      : "Empty, the passcode just lets them in, on to the app's own sign-in.";
+      ? `${chosen.text} cannot sign anyone in as an account. The ${form.dataset.mapping} just lets them in.`
+      : `Empty, the ${form.dataset.mapping} just lets them in, on to the app's own sign-in.`;
     accounts.replaceChildren(...(account.disabled ? [] : names.split(",").filter(Boolean)).map((n) => new Option(n)));
   }
-  app.addEventListener("change", () => { showAccounts(); strength(); });
-  addForm.querySelector("input[name=passcode]").addEventListener("input", strength);
+  app.addEventListener("change", showAccounts);
   showAccounts();
+}
+
+const addForm = document.querySelector("#add-dialog form");
+if (addForm) {
+  const app = addForm.querySelector("select[name=app]");
+  const strength = () => showStrength(addForm, Number(app.selectedOptions[0].dataset.count));
+  app.addEventListener("change", strength);
+  addForm.querySelector("input[name=passcode]").addEventListener("input", strength);
   strength();
-  if (add.hasAttribute("data-open-now")) add.showModal();
 }
 
 const change = document.getElementById("change-dialog");
@@ -111,24 +115,7 @@ for (const row of document.querySelectorAll("tr[data-href]")) {
   });
 }
 
-// A user's grant form offers the accounts of the app it has chosen.
-for (const form of document.querySelectorAll("form.grant")) {
-  const app = form.querySelector("select[name=app]"), account = form.querySelector("input[name=account]");
-  const accounts = form.querySelector("datalist"), note = form.querySelector(".account-note");
-  function showAccounts() {
-    const chosen = app.selectedOptions[0], names = chosen.dataset.accounts;
-    account.disabled = names === "-";
-    if (account.disabled) account.value = "";
-    note.textContent = account.disabled
-      ? `${chosen.text} cannot sign anyone in as an account. The grant just lets them in.`
-      : "Empty, the grant just lets them in, on to the app's own sign-in.";
-    accounts.replaceChildren(...(account.disabled ? [] : names.split(",").filter(Boolean)).map((n) => new Option(n)));
-  }
-  app.addEventListener("change", showAccounts);
-  showAccounts();
-}
-
-for (const dialog of document.querySelectorAll("#user-dialog[data-open-now], #password-dialog")) dialog.showModal();
+for (const dialog of document.querySelectorAll("dialog[data-open-now]")) dialog.showModal();
 
 // Status: the request log asks for what is new every two seconds while the page shows.
 const requests = document.getElementById("requests");

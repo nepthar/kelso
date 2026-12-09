@@ -88,13 +88,12 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     )
 
   logger.info(f"Copying {source.name} to {host}:{dest}")
-  rsync = ["rsync", "-a", "--delete", "-e", shlex.join(SSH)]
+  rsync = ["rsync", "-a", "-e", shlex.join(SSH)]
   if source.is_dir():
-    skip = [f"--exclude=/{path}" for path in _git_ignored(source, files)]
-    copy = subprocess.run(
-      [*rsync, "--delete-excluded", *skip, "--relative", *files, f"{host}:{dest}/"],
-      cwd=source,
-    )
+    # Nothing on the host reads this folder until the load below, so it is
+    # removed first and what the bundle no longer has goes with it.
+    _check(subprocess.run(remote(host, f"rm -rf {shlex.quote(dest)}")))
+    copy = subprocess.run([*rsync, "--relative", *files, f"{host}:{dest}/"], cwd=source)
   else:
     copy = subprocess.run([*rsync, str(source), f"{host}:{dest}"])
   _check(copy)
@@ -144,22 +143,6 @@ def _files(source: Path, spec: AppSpec) -> list[str]:
       )
     files.append(src)
   return files
-
-
-def _git_ignored(source: Path, files: list[str]) -> list[str]:
-  """Paths under `files` that git ignores; none when `source` is not in git."""
-  found = subprocess.run(
-    [
-      *("git", "ls-files", "-z", "--others", "--ignored", "--exclude-standard"),
-      *("--directory", "--", *files),
-    ],
-    cwd=source,
-    capture_output=True,
-    text=True,
-  )
-  if found.returncode:
-    return []
-  return [path.rstrip("/") for path in found.stdout.split("\0") if path]
 
 
 def _check(done: subprocess.CompletedProcess) -> None:
