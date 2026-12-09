@@ -532,7 +532,8 @@ def sign_in_for(session, app):
   )
 
 
-def link_host(sid, app, host):
+def link_host(sid, app, host, expires=None):
+  """A new host cookie for this browser. `expires` is when to start its app session again."""
   token = secrets.token_urlsafe(32)
   with _tx():
     q(
@@ -542,11 +543,13 @@ def link_host(sid, app, host):
       host,
     )
     q(
-      "INSERT INTO host_links (cookie_hash, session_id, app, host) VALUES (?, ?, ?, ?)",
+      "INSERT INTO host_links (cookie_hash, session_id, app, host, expires)"
+      " VALUES (?, ?, ?, ?, ?)",
       digest(token),
       sid,
       app,
       host,
+      expires,
     )
   return token
 

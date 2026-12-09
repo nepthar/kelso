@@ -202,10 +202,19 @@ def _seen(session):
   return session
 
 
+def _navigating(request):
+  h = request.headers
+  return "text/html" in h.get("accept", "") or h.get("sec-fetch-mode") == "navigate"
+
+
 def _signed_in(request, app, host):
   """The account mapping the browser's host link is in this app by, or None."""
   link = db.host_link(request.cookies.get(HOST_COOKIE))
   if not link or link["host"] != host or link["app"] != app.id:
+    return None
+  # An app session past its time is started again the next time the browser
+  # opens a page, which can take a new one; its other requests go on as they are.
+  if link["expires"] and link["expires"] < time.time() and _navigating(request):
     return None
   session = _seen(db.visitor_session_by_id(link["session_id"]))
   return db.sign_in_for(session, app.id) if session else None
@@ -222,7 +231,7 @@ async def forward_auth(request: Request):
     return Response("This host has no gateway access.", status_code=401)
   mapping = _signed_in(request, app, host)
   if not mapping:
-    if "text/html" in h.get("accept", "") or h.get("sec-fetch-mode") == "navigate":
+    if _navigating(request):
       uri = h.get("x-forwarded-uri") or "/"
       if not uri.startswith("/"):
         uri = "/" + uri
@@ -501,7 +510,8 @@ async def _link_app_session(request, app, host, sid, account, ret):
     return message(request, f"Could not sign you in to {app.name}.", 502)
   if not db.visitor_session_by_id(sid):
     return _to_sign_in(request, app, ret)
-  token = db.link_host(sid, app.id, host)
+  expires_in = started.get("expires_in")
+  token = db.link_host(sid, app.id, host, expires_in and time.time() + expires_in)
   storage = started.get("local_storage")
   if not storage:
     return _linked(request, landing, token, cookies)
@@ -1062,6 +1072,9 @@ async def _end_app_sessions():
       pass
 
 
+_end_failed: set[str] = set()
+
+
 async def sweep():
   db.end_dead_visitor_sessions()
   for row in db.unlinked_app_sessions():
@@ -1069,15 +1082,17 @@ async def sweep():
     async with _app_session_lock(row["session_id"], row["app"], row["host"]):
       if not db.unlinked_app_session(asid):
         continue
-      # An app without a route may only be restarting: its row waits for it,
-      # or for the admin to remove the app here.
-      if row["app"] not in apps.loaded():
-        continue
+      # Asked of the app's host even with its routes gone: the app session is
+      # still there. One nobody can end goes when the admin removes the app here.
       try:
         await apps.end_sign_in(row["app"], asid)
       except RuntimeError as e:
-        log.warning("Could not end an app session of %s: %s", row["app"], e)
+        # Tried again every pass, said once.
+        if asid not in _end_failed:
+          log.warning("Could not end an app session of %s yet: %s", row["app"], e)
+        _end_failed.add(asid)
         continue
+      _end_failed.discard(asid)
       db.delete_app_session(asid)
       handoffs.pop(asid, None)
 

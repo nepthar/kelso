@@ -186,6 +186,10 @@ answers with what its bundle command prints, checked against this document;
 `demo-login-storage` and Jellyfin use it. kelso-gw sends `start` with
 `session_id` each time it links a browser to a session-level app, sets the
 result's cookies and writes its `local_storage` from a page of its own, and
-sends `end` within a minute of the browser's sign-in ending. Two parts of a
-result are not applied yet: `headers` from a session-level app is an error,
-since the gateway keeps no headers per visitor, and `expires_in` is ignored.
+sends `end` within a minute of the browser's sign-in ending. After
+`expires_in` it sends `start` again the next time the browser opens a page,
+which is when a browser can be given a new result; requests a page already
+loaded makes go on as they are. One part of a result is not applied yet:
+`headers` from a session-level app is an error. The gateway keeps no headers
+per visitor, and Traefik must be told a header's name before any result
+arrives, so the manifest would have to name them.

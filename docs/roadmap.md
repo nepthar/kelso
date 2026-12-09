@@ -82,9 +82,9 @@ Parked post-1.1 ideas kept here as brief reminders, not committed specs.
 
 - **Kelso auth, the rest.** kelso-gw signs visitors in with passcodes and
   domain accounts, mapped to an app account at the `header` or `session`
-  level, or passed through to the app's own login. Left: `headers` and
-  `expires_in` in a session-level result (ADR 0004), and bundle commands that
-  create and remove app accounts.
+  level, or passed through to the app's own login. Left: `headers` in a
+  session-level result (ADR 0004), and bundle commands that create and remove
+  app accounts.
 - **Host Commands and Cron** - Have kelsod just run arbitrary commands on the host
   secheduleable by cron.
 - **Version rules for updates.** Optional `upgrade_from` constraints and

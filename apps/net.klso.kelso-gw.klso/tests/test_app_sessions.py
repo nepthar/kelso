@@ -192,15 +192,16 @@ def test_deleting_a_grant_ends_the_app_session_and_a_failed_end_is_kept(
   assert db.q("SELECT * FROM app_sessions") == []
 
 
-def test_an_app_session_of_an_unrouted_app_waits_for_its_route(
+def test_an_unrouted_apps_session_is_ended_or_goes_with_the_app(
   gateway, visitor, kelsod
 ):
   add_johnny()
   link(visitor)
   db.delete_route("storage")
+  kelsod["end_fails"] = True
 
   asyncio.run(server.sweep())
-  assert ends(kelsod) == []
+  assert len(ends(kelsod)) == 1
   assert len(db.q("SELECT * FROM app_sessions")) == 1
 
   db.forget_app(STORAGE)
@@ -213,3 +214,36 @@ def test_a_session_level_app_gets_no_auth_response_headers_but_cookie(gateway):
 
   auth = http["middlewares"]["net-klso-demo-login-storage-auth"]["forwardAuth"]
   assert auth["authResponseHeaders"] == ["Cookie"]
+
+
+def test_a_result_past_its_time_is_started_again_when_a_page_opens(
+  gateway, visitor, kelsod
+):
+  add_johnny()
+  kelsod["start"] = {"local_storage": {"k": "v"}, "session": True, "expires_in": 60}
+  cookie = f"{HOST_COOKIE}={link(visitor).cookies[HOST_COOKIE]}"
+  assert forward_auth(visitor, HOST, cookie).status_code == 200
+
+  db.q("UPDATE host_links SET expires = 1")
+  # What the page already loaded asks for goes on; the next page starts again.
+  assert forward_auth(visitor, HOST, cookie, accept="*/*").status_code == 200
+  again = forward_auth(visitor, HOST, cookie)
+  assert again.status_code == 302
+  sent = visitor.get(again.headers["location"])
+  linked = visitor.get(
+    sent.headers["location"], headers={"cookie": state_cookie(again)}
+  )
+  assert linked.headers["location"] == f"https://{HOST}/.kelso/handoff"
+  first, second = starts(kelsod)
+  assert first["session_id"] == second["session_id"]
+
+
+def test_an_end_that_keeps_failing_is_said_once(gateway, visitor, kelsod, caplog):
+  add_johnny()
+  link(visitor)
+  db.q("DELETE FROM host_links")
+  kelsod["end_fails"] = True
+  with caplog.at_level("WARNING"):
+    asyncio.run(server.sweep())
+    asyncio.run(server.sweep())
+  assert len([r for r in caplog.records if "app session" in r.message]) == 1
