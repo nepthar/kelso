@@ -215,13 +215,32 @@ def logs_text(app_id: AppID, ctx: KelsoCtx, *, tail: int) -> str:
   captured = io.StringIO()
   with sink_output(captured):
     docker_run_command(
-      ["compose", "logs", "--no-color", "--tail", str(tail)],
+      ["compose", "logs", "--no-color", "--timestamps", "--tail", str(tail)],
       cwd=state.run_path,
       json_output=False,
       check=False,
       env=compose_env(app_id, ctx),
     )
-  return captured.getvalue()
+  return in_time_order(_ANSI_COLOR.sub("", captured.getvalue()))
+
+
+# `--no-color` covers compose's own prefixes, not what a container printed.
+_ANSI_COLOR = re.compile(r"\x1b\[[0-9;]*m")
+_LOG_LINE = re.compile(r"(?P<unit>\S+\s+\| )(?P<at>\d{4}-\d\d-\d\dT\S+Z) ?")
+
+
+def in_time_order(text: str) -> str:
+  """Timestamped `compose logs` lines, oldest first, without the timestamps.
+
+  Compose prints one container's lines after another's, in an order that
+  changes from call to call.
+  """
+  lines = []
+  for line in text.splitlines(keepends=True):
+    found = _LOG_LINE.match(line)
+    at = found["at"] if found else ""
+    lines.append((at, found["unit"] + line[found.end() :] if found else line))
+  return "".join(line for _, line in sorted(lines, key=lambda pair: pair[0]))
 
 
 def require_command(app_id: AppID, cmd_name: str, ctx: KelsoCtx) -> AppSpec:

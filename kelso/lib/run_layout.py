@@ -229,6 +229,7 @@ class AppRunData:
   port_binds: tuple[str, ...] = ()
   sign_in: SignInEntry | None = None
   kelso_id: str = ""
+  start_group: int = 6
 
   @property
   def load_blockers(self) -> tuple[ConfigIssue, ...]:
@@ -624,6 +625,11 @@ def store_subdomain(spec: AppSpec, store: AppStore) -> str | None:
   return value or spec.config["subdomain"].default
 
 
+def _store_start_group(spec: AppSpec, store: AppStore) -> int:
+  _, value = store.get_config("start_group")
+  return int(value or spec.config["start_group"].default or 6)
+
+
 def _app_domain(
   routes: Mapping[str, AssignedRoute], config: Config, subdomain: str | None
 ) -> str | None:
@@ -731,8 +737,10 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
         **HEALTHCHECK_TIMING,
       }
 
-    # Only on failure: at boot, kelsod starts apps by start_group, not docker.
-    service["restart"] = "on-failure" if run_unit.restart == "yes" else "no"
+    # At boot kelsod starts apps by start_group, so docker brings back only
+    # group 0, which has to be up before kelsod is.
+    always = "unless-stopped" if data.start_group == 0 else "on-failure"
+    service["restart"] = always if run_unit.restart == "yes" else "no"
 
     # Rotate container logs; dockerd otherwise keeps every byte. Deliberately not a
     # managed key, so a manifest's own `logging` overrides it below.
@@ -876,6 +884,7 @@ def build_run_data(
     route_binds=route_binds,
     port_binds=port_binds,
     kelso_id=kelso_id,
+    start_group=_store_start_group(spec, store),
   )
 
 

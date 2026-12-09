@@ -92,3 +92,20 @@ def test_paused_app_is_routed_to_the_gateway_itself(gateway):
   }
   assert "net-klso-mealie-0" not in http["services"]
   assert "net-klso-mealie-auth" not in http["middlewares"]
+
+
+def test_the_admin_certificate_is_made_once_and_named_to_traefik(gateway, tmp_path):
+  import tls
+
+  tls.ensure(tmp_path / "tls", "example.com")
+  made = (tmp_path / "tls" / "cert.pem").read_bytes()
+  tls.ensure(tmp_path / "tls", "example.com")
+  assert (tmp_path / "tls" / "cert.pem").read_bytes() == made
+  assert (tmp_path / "tls" / "key.pem").stat().st_mode & 0o777 == 0o600
+
+  gateway.write_traefik()
+  text = (gateway.config.traefik_dir / "dynamic.yml").read_text()
+  assert yaml.safe_load(text)["tls"]["stores"]["default"]["defaultCertificate"] == {
+    "certFile": "/tls/cert.pem",
+    "keyFile": "/tls/key.pem",
+  }

@@ -270,7 +270,7 @@ def test_app_logs_returns_a_tail(kelso_env, client):
   assert body["app_id"] == APP
   assert body["tail"] == 200
   assert "hello from main" in body["text"]
-  tail = ["compose", "logs", "--no-color", "--tail", "200"]
+  tail = ["compose", "logs", "--no-color", "--timestamps", "--tail", "200"]
   assert tail in _compose_calls(kelso_env)
 
 
@@ -1325,3 +1325,21 @@ def test_builtins_list_kelsos_own_schedule(kelso_env, client, jobs):
   assert job["log"], "a run started by hand is recorded"
   builtins = {b["verb"]: b for b in client.get("/builtins").json()["builtins"]}
   assert builtins["host-metrics"]["last"]["id"] == job["id"]
+
+
+def test_log_lines_from_every_unit_come_out_in_time_order():
+  from kelso.lib.lifecycle.run import in_time_order
+
+  text = (
+    "main-1   | 2026-12-09T23:18:23.212391525Z Audited 29 packages\n"
+    "main-1   | 2026-12-09T23:18:34.750087580Z signed in | ok\n"
+    "proxy-1  | 2026-12-09T23:18:22.914706615Z Starting provider\n"
+    "proxy-1  | 2026-12-09T23:18:22.914758355Z \n"
+  )
+
+  assert in_time_order(text) == (
+    "proxy-1  | Starting provider\n"
+    "proxy-1  | \n"
+    "main-1   | Audited 29 packages\n"
+    "main-1   | signed in | ok\n"
+  )

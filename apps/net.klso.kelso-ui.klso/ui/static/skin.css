@@ -139,8 +139,8 @@ button:disabled { color: var(--off); }
 :is(button, a.btn).default:not(:disabled):hover { background: var(--primary-wash); text-decoration: underline; }
 button.default:disabled { background: var(--panel); border-color: var(--line); color: var(--off); }
 button.danger:not(:disabled) { color: var(--danger); }
-/* Start and Stop carry a filled glyph. */
-button .mdi { fill: currentColor; }
+/* A filled glyph takes the text color; Start and Stop take their own. */
+.mdi { fill: currentColor; }
 button.tone-go:not(:disabled) .mdi { fill: var(--ok); }
 button.tone-stop:not(:disabled) .mdi { fill: var(--danger); }
 :is(button, a.btn).icon { border-color: transparent; background: none; }

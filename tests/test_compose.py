@@ -646,6 +646,31 @@ restart = "no"
   assert services["db"]["hostname"] == "db"
 
 
+def test_start_group_0_is_brought_back_by_docker(tmp_path):
+  spec = spec_of(
+    tmp_path,
+    """\
+[app]
+version = "2"
+main = "web"
+network_mode = "open"
+
+[run.web]
+image = "nginx:1.27"
+
+[run.once]
+image = "alpine"
+restart = "no"
+""",
+  )
+
+  data = replace(run_data(spec), start_group=0)
+  services = make_compose_dict(spec, data)["services"]
+
+  assert services["web"]["restart"] == "unless-stopped"
+  assert services["once"]["restart"] == "no"
+
+
 # --- readiness -------------------------------------------------------------
 
 

@@ -12,8 +12,10 @@ MAIN = "http://main:8000"
 ADMIN = "http://main:8001"
 
 
-def traefik_config(loaded_apps, access, domain: str, auth_host: str) -> dict:
-  """Traefik's dynamic HTTP config for all currently routed apps."""
+def traefik_config(
+  loaded_apps, access, domain: str, auth_host: str, tls_dir: Path
+) -> dict:
+  """Traefik's dynamic config for all currently routed apps."""
   routers = {
     "gw-auth": {
       "entryPoints": ["websecure"],
@@ -98,7 +100,9 @@ def traefik_config(loaded_apps, access, domain: str, auth_host: str) -> dict:
     "middlewares": middlewares,
     "serversTransports": transports,
   }
-  return {"http": http}
+  # What Traefik serves when no route's certificate fits: the admin page.
+  ours = {"certFile": f"{tls_dir}/cert.pem", "keyFile": f"{tls_dir}/key.pem"}
+  return {"http": http, "tls": {"stores": {"default": {"defaultCertificate": ours}}}}
 
 
 def _nested_tls(host: str, domain: str):
@@ -113,11 +117,12 @@ def _nested_tls(host: str, domain: str):
 
 
 def write_traefik(
-  traefik_dir: Path, loaded_apps, access, domain: str, auth_host: str
+  traefik_dir: Path, loaded_apps, access, domain: str, auth_host: str, tls_dir: Path
 ) -> None:
   path = traefik_dir / "dynamic.yml"
   text = yaml.safe_dump(
-    traefik_config(loaded_apps, access, domain, auth_host), sort_keys=False
+    traefik_config(loaded_apps, access, domain, auth_host, tls_dir),
+    sort_keys=False,
   )
   if path.exists() and path.read_text() == text:
     return
