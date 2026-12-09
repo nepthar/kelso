@@ -131,6 +131,8 @@ and writes its browser storage from `/.kelso/handoff` on the app's own host.
 When that browser's sign-in ends (signing out, an ended session, a changed
 grant, passcode or access, a removed route), the gateway asks for the app
 session to be ended, within a minute, and keeps asking until it is.
+A visitor who signs out inside such an app sees the app's own login; opening
+the app from the sign-in host signs them in again.
 
 ## What a visitor sees
 

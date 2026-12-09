@@ -157,8 +157,34 @@ def answer(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
     spec = _asked_app(request, ctx)
     if spec.sign_in is None or spec.sign_in.level != "session":
       return {}
-    return _run_command(spec, request, ctx)
+    # Skips on_sign_in_gateway so a gateway can still end sessions after unrouting an app.
+    payload = {
+      "do": "end",
+      "app": str(spec.app),
+      "session_id": request.get("session_id"),
+    }
+    return _run_command(spec, payload, ctx)
   raise ValueError(f"kelso does not know the request {do!r}")
+
+
+def _accepts(request: dict[str, Any]) -> list[str]:
+  raw = request.get("accepts", [])
+  if not isinstance(raw, list) or not all(isinstance(part, str) for part in raw):
+    raise ValueError("accepts must be a list of part names")
+  return raw
+
+
+def _origin(request: dict[str, Any]) -> str | None:
+  origin = request.get("origin")
+  if origin is None:
+    return None
+  if (
+    not isinstance(origin, str)
+    or not origin.startswith(("https://", "http://"))
+    or any(c in origin for c in ("\r", "\n", " "))
+  ):
+    raise ValueError("origin must be an http:// or https:// origin")
+  return origin
 
 
 def _asked_app(request: dict[str, Any], ctx: KelsoCtx) -> AppSpec:
@@ -189,11 +215,22 @@ def _start(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
     _check_account(spec, spec.sign_in, account)
   except ValueError as e:
     return {"refused": str(e)}
+  accepts = _accepts(request)
+  origin = _origin(request)
   found = sign_in(spec, account, ctx)
   if isinstance(found, SessionSignIn):
-    return _run_command(spec, request, ctx)
+    payload: dict[str, Any] = {
+      "do": "start",
+      "app": str(spec.app),
+      "account": account,
+      "session_id": request.get("session_id"),
+      "accepts": accepts,
+    }
+    if origin is not None:
+      payload["origin"] = origin
+    return _run_command(spec, payload, ctx)
   assert isinstance(found, HeaderSignIn)
-  if "headers" not in request.get("accepts", ()):
+  if "headers" not in accepts:
     raise ValueError(
       f"{spec.app} is signed in to with headers, which this request does not accept"
     )
@@ -208,6 +245,7 @@ _RESULT_KEYS = {"headers", "cookies", "local_storage", "entry_path", "session"}
 _RESULT_KEYS |= {"expires_in", "refused"}
 _PARTS = ("headers", "cookies", "local_storage")
 COMMAND_SECONDS = 15
+_LONGEST_SECONDS = 10 * 365 * 86400
 
 
 def _run_command(spec: AppSpec, request: dict[str, Any], ctx: KelsoCtx) -> dict:
@@ -227,13 +265,12 @@ def _run_command(spec: AppSpec, request: dict[str, Any], ctx: KelsoCtx) -> dict:
       f"{spec.app} is not running; start it with `kelso start {spec.app}`"
     )
   argv = command_argv(spec.run_units[command.run_unit], command, [])
-  sent = {k: v for k, v in request.items() if k not in ("host", "user")}
   try:
     done = subprocess.run(
       [DOCKER, "compose", "exec", "-T", command.run_unit, *argv],
       cwd=state.run_path,
       env={**os.environ, **compose_env(spec.app, ctx)},
-      input=json.dumps(sent),
+      input=json.dumps(request),
       capture_output=True,
       text=True,
       timeout=COMMAND_SECONDS,
@@ -282,15 +319,25 @@ def _check_result(spec: AppSpec, request: dict[str, Any], result: dict) -> None:
   if "session" in result and not isinstance(result["session"], bool):
     raise bad("session that is not true or false")
   expires = result.get("expires_in", 1)
-  if not isinstance(expires, int) or isinstance(expires, bool) or expires < 1:
-    raise bad("expires_in that is not a whole number of seconds")
+  if (
+    not isinstance(expires, int)
+    or isinstance(expires, bool)
+    or not 1 <= expires <= _LONGEST_SECONDS
+  ):
+    raise bad("expires_in that is not a whole number of seconds, ten years at most")
   path = result.get("entry_path", "/")
-  if not isinstance(path, str) or not path.startswith("/") or path.startswith("//"):
+  if (
+    not isinstance(path, str)
+    or not path.startswith("/")
+    or path.startswith("//")
+    or "\r" in path
+    or "\n" in path
+  ):
     raise bad("entry_path that is not a path starting with a single /")
 
 
 def ask_host(
-  address: HostAddress, request: dict[str, Any], timeout: float = 15.0
+  address: HostAddress, request: dict[str, Any], timeout: float = COMMAND_SECONDS + 10
 ) -> dict[str, Any]:
   """Another host's answer to one sign-in request. Raises RuntimeError without one."""
   command = [

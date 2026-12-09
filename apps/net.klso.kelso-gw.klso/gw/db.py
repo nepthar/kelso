@@ -452,8 +452,18 @@ def touch_visitor_session(sid):
 
 
 def _end_visitor_sessions(where, *args):
-  """Ends the visitor sessions the SQL `where` matches. Every way one ends comes here."""
-  q(f"DELETE FROM visitor_sessions WHERE {where}", *args)
+  """Ends the visitor sessions the SQL `where` matches. Every way one ends comes here.
+
+  Their app sessions are left without a visitor session, for the sweep to end:
+  SQLite can give the next visitor session the same id.
+  """
+  with _tx():
+    q(
+      "UPDATE app_sessions SET session_id = NULL WHERE session_id IN"
+      f" (SELECT id FROM visitor_sessions WHERE {where})",
+      *args,
+    )
+    q(f"DELETE FROM visitor_sessions WHERE {where}", *args)
 
 
 def end_visitor_session(sid):
@@ -511,10 +521,6 @@ def sign_in(sid, app, pid):
   )
 
 
-def sign_ins(sid):
-  return q("SELECT app FROM sign_ins WHERE session_id = ? ORDER BY app", sid)
-
-
 def sign_in_for(session, app):
   """The account mapping that lets this visitor session into the app, or None.
 
@@ -554,6 +560,15 @@ def link_host(sid, app, host, expires=None):
   return token
 
 
+def unlink_host_for(sid, app, host):
+  q(
+    "DELETE FROM host_links WHERE session_id = ? AND app = ? AND host = ?",
+    sid,
+    app,
+    host,
+  )
+
+
 def host_link(token):
   if not token:
     return None
@@ -583,10 +598,21 @@ def make_app_session(sid, app, host):
   return app_session(sid, app, host)
 
 
+def detach_app_session(sid, app, host):
+  """Leaves this browser's app session on the host, if any, for the sweep to end."""
+  cur = _conn.execute(
+    "UPDATE app_sessions SET session_id = NULL"
+    " WHERE session_id = ? AND app = ? AND host = ?",
+    (sid, app, host),
+  )
+  return cur.rowcount > 0
+
+
 # An app session whose browser is no longer linked to its host: one to end.
 UNLINKED = (
-  "SELECT * FROM app_sessions a WHERE NOT EXISTS (SELECT 1 FROM host_links h"
-  " WHERE h.session_id = a.session_id AND h.app = a.app AND h.host = a.host)"
+  "SELECT * FROM app_sessions a WHERE (a.session_id IS NULL OR NOT EXISTS"
+  " (SELECT 1 FROM host_links h WHERE h.session_id = a.session_id"
+  " AND h.app = a.app AND h.host = a.host))"
 )
 
 

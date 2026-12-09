@@ -97,7 +97,7 @@ def call(method, path, device=None, body=None):
 
 def end(device):
   devices = call("GET", "/Devices")["Items"]
-  if any(d["Id"] == device for d in devices):
+  if any(d["Id"] == device and d.get("Name") == "kelso-gw" for d in devices):
     call("DELETE", "/Devices?" + urllib.parse.urlencode({"id": device}))
 
 

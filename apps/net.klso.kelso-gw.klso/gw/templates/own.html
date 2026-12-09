@@ -18,11 +18,12 @@
   {% call card("Your apps") %}
   {% if grants %}
   <div class="card-body app-cards">
-    {% for app, account in grants %}
-    <a class="app-card" href="https://{{ app.hosts[0] }}/">
+    {#- /.kelso/open signs them in afresh, so it also works after signing out inside the app. -#}
+    {% for app, gated, account in grants %}
+    <a class="app-card" href="https://{{ app.hosts[0] }}/{{ '.kelso/open' if gated and account and app.signs_in_as_account }}">
       <b>{{ app.name }}</b>
       <span class="mono">{{ app.hosts[0] }}</span>
-      <span class="muted">{{ "as " ~ account if account else "its own sign-in" }}</span>
+      <span class="muted">{{ "as " ~ account if gated and account else "its own sign-in" }}</span>
     </a>
     {% endfor %}
   </div>

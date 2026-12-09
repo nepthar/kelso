@@ -61,6 +61,11 @@ class App:
     return self.level in ("header", "session")
 
   @property
+  def starts_app_sessions(self):
+    """Whether signing a visitor in starts an app session for that visitor alone."""
+    return self.level == "session"
+
+  @property
   def sends_headers(self):
     """Whether the gateway signs a visitor in with headers on every request."""
     return self.level == "header"
@@ -175,8 +180,9 @@ def _ask(request: dict, address: str = "") -> dict:
     user, _, host = address.rpartition("@")
     request = request | {"host": host} | ({"user": user} if user else {})
   try:
-    # Longer than kelsod waits on ssh, so its reason arrives and not our timeout.
-    return _kelsod("POST", "/sign-in", request, timeout=30 if address else 5)
+    # Longer than kelsod waits on a sign-in command, and on ssh before that, so
+    # its reason arrives and not our timeout.
+    return _kelsod("POST", "/sign-in", request, timeout=35 if address else 20)
   except (OSError, ValueError, KeyError) as e:
     raise RuntimeError(f"kelsod at {API or SOCKET}: {e}") from e
 
@@ -198,39 +204,89 @@ class Refused(RuntimeError):
 def _where(app_id: str) -> tuple[str, str]:
   """The app id its host knows, and the host's address ("" for this host)."""
   name, _, token = app_id.partition("@")
-  return name, db.token_address(token) if token else ""
+  address = db.token_address(token) if token else ""
+  if token and not address:
+    raise RuntimeError(f"The token {token} was deleted, so {name}'s host is not known")
+  return name, address
+
+
+# What a result may give a browser. A cookie's name is an RFC 6265 token and
+# its value that RFC's cookie-octets, so neither needs quoting or escaping.
+COOKIE_NAME = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
+COOKIE_VALUE = re.compile(r"[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]*")
+OUR_COOKIE_PREFIX = "__Host-kelso_gw"
+# A result is started again no sooner than this, or a browser would loop, and
+# no later than its cookies last.
+EXPIRES_IN = (60, 400 * 86400)
+
+
+def _checked(result: dict, accepts: list[str]) -> dict:
+  """A result the gateway can give a browser as it is. Raises RuntimeError."""
+  for part in ("headers", "cookies", "local_storage"):
+    held = result.get(part, {})
+    if not isinstance(held, dict) or not all(
+      isinstance(k, str) and isinstance(v, str) for k, v in held.items()
+    ):
+      raise RuntimeError(f"its {part} is not names and text values")
+    if held and part not in accepts:
+      raise RuntimeError(f"it gave {part}, which this sign-in does not accept")
+  for name, value in result.get("cookies", {}).items():
+    if not COOKIE_NAME.fullmatch(name) or name.lower().startswith(
+      OUR_COOKIE_PREFIX.lower()
+    ):
+      raise RuntimeError(f"it cannot set a cookie named {name!r}")
+    if not COOKIE_VALUE.fullmatch(value):
+      raise RuntimeError(f"the cookie {name} has a value no browser would keep")
+  if result.get("session") and result.get("headers"):
+    raise RuntimeError("headers for an app session are not supported yet")
+  if "entry_path" in result and result["entry_path"] is not None:
+    path = result["entry_path"]
+    if not isinstance(path, str):
+      raise RuntimeError("its entry_path is not a path")
+    if path and (
+      not path.startswith("/") or path.startswith("//") or "\r" in path or "\n" in path
+    ):
+      raise RuntimeError("its entry_path is not a path")
+  if "expires_in" in result:
+    seconds = result["expires_in"]
+    if not isinstance(seconds, int) or isinstance(seconds, bool):
+      raise RuntimeError("its expires_in is not a number of seconds")
+    low, high = EXPIRES_IN
+    result["expires_in"] = max(low, min(seconds, high))
+  return result
 
 
 async def start_sign_in(
-  app_id: str,
-  account: str,
-  *,
-  refresh: bool = False,
-  session_id: str = "",
-  origin: str = "",
+  app_id: str, account: str, *, origin: str = "", session_id: str = ""
 ) -> dict:
   """The result that signs a visitor in, asked of the app's host.
 
-  A header result is kept once asked, until `refresh` or the app's routes
-  change; one for an app session (`session_id`) never is. Raises Refused, or
-  RuntimeError when the host cannot answer.
+  With `origin` a browser is being linked to that host: the host is asked
+  afresh, and may answer with cookies and storage for the browser, for the app
+  session `session_id` if the app starts those. Without it, a result kept from
+  before will do. One for a visitor alone is never kept. Raises Refused, or
+  RuntimeError when the host cannot answer or its result cannot be used.
   """
   key = (app_id, account)
-  if not session_id and not refresh and (kept := sign_in_cache.get(key)):
+  if not origin and (kept := sign_in_cache.get(key)):
     return kept
   name, address = _where(app_id)
-  request = {"do": "start", "app": name, "account": account, "accepts": ["headers"]}
   if session_id:
-    request |= {
-      "session_id": session_id,
-      "origin": origin,
-      "accepts": ["headers", "cookies", "local_storage"],
-    }
+    accepts = ["cookies", "local_storage"]
+  elif origin:
+    accepts = ["headers", "cookies", "local_storage"]
+  else:
+    accepts = ["headers"]
+  request = {"do": "start", "app": name, "account": account, "accepts": accepts}
+  if origin:
+    request["origin"] = origin
+  if session_id:
+    request["session_id"] = session_id
   result = await asyncio.to_thread(_ask, request, address)
   if "refused" in result:
     raise Refused(result["refused"])
-  if not session_id:
-    result.setdefault("headers", {})
+  _checked(result, accepts).setdefault("headers", {})
+  if not result.get("session"):
     sign_in_cache[key] = result
   return result
 
@@ -272,7 +328,7 @@ def traefik_config(access):
     key = re.sub(r"[^a-z0-9]", "-", app.id.lower())
     gateway = access.get(app.id) == "passcode"
     if gateway:
-      names = ["Cookie", *(app.header_names if app.sends_headers else [])]
+      names = ["Cookie", *app.header_names]
       middlewares[f"{key}-auth"] = {
         "forwardAuth": {
           "address": f"{MAIN}/forward-auth",

@@ -123,8 +123,8 @@ templates.env.globals.update(
 templates.env.filters["browser"] = browser
 templates.env.filters["ago"] = ago
 codes: dict[str, dict] = {}
-# Browser storage a just-linked browser is to be given, by app session id.
-handoffs: dict[str, dict] = {}
+# Browser storage a just-linked browser is to be given, by (visitor session, app, host).
+handoffs: dict[tuple, dict] = {}
 written: dict[int, float] = {}
 # No page is framed, kept by the browser, or runs anything this gateway did not serve.
 PAGE_HEADERS = {
@@ -204,6 +204,8 @@ def _seen(session):
 
 def _navigating(request):
   h = request.headers
+  if h.get("x-forwarded-method", "GET").upper() not in ("GET", "HEAD"):
+    return False
   return "text/html" in h.get("accept", "") or h.get("sec-fetch-mode") == "navigate"
 
 
@@ -412,15 +414,13 @@ def _landing(entry_path, ret):
   return f"{parts.scheme}://{parts.netloc.lower()}{entry}"
 
 
-# A cookie name a result may set: an RFC 6265 token that is none of the gateway's.
-COOKIE_NAME = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
-# Held while a browser's app session on one host is started or ended, so the
-# sweep never ends one a browser is being linked to. Never removed: each is small.
-_app_session_locks: dict[tuple, asyncio.Lock] = {}
+# Held per app while a browser is linked or an app session is ended, so the
+# sweep never ends one a browser is being given, even after its visitor session ends.
+_app_session_locks: dict[str, asyncio.Lock] = {}
 
 
-def _app_session_lock(sid, app_id, host):
-  return _app_session_locks.setdefault((sid, app_id, host), asyncio.Lock())
+def _app_session_lock(app_id):
+  return _app_session_locks.setdefault(app_id, asyncio.Lock())
 
 
 @visitor.get("/.kelso/callback")
@@ -432,7 +432,12 @@ async def callback(
   if not app:
     return Response(status_code=404)
   entry = codes.pop(code, None)
-  good = entry and entry["expires"] >= time.time() and entry["host"] == host
+  good = (
+    entry
+    and entry["expires"] >= time.time()
+    and entry["host"] == host
+    and entry["app"] == app.id
+  )
   # Only the browser the gateway sent to sign in holds the state its code was made for.
   state = request.cookies.get(STATE_COOKIE)
   good = good and bool(state) and hmac.compare_digest(entry["state"], db.digest(state))
@@ -444,26 +449,70 @@ async def callback(
     return _to_sign_in(request, app, back)
   if _return_host(app, ret) != host:
     return message(request, "This sign-in link is not valid.", 400)
-  if app.signs_in_as_account and not app.sends_headers:
-    sid = session["id"]
-    async with _app_session_lock(sid, app.id, host):
-      return await _link_app_session(request, app, host, sid, mapping["account"], ret)
-  landing = ret
-  if mapping["account"] and app.signs_in_as_account:
-    # Asked afresh each time a browser is linked, so a changed sign-in is picked up.
-    try:
-      started = await apps.start_sign_in(app.id, mapping["account"], refresh=True)
-    except RuntimeError as e:
-      log.error("Could not sign a visitor in to %s: %s", app.id, e)
-      return message(request, f"Could not sign you in to {app.name}.", 502)
+  sid = session["id"]
+  async with _app_session_lock(app.id):
+    return await _link(request, app, host, sid, _account(app, mapping), ret)
+
+
+def _account(app, mapping):
+  """The app account a mapping signs a visitor in as, when the gateway can do that."""
+  return mapping["account"] if app.signs_in_as_account else None
+
+
+async def _link(request, app, host, sid, account, ret):
+  """Links a browser to an app's host, signing it in as `account` first.
+
+  The caller holds the lock for this app.
+  """
+  started = {}
+  asid = ""
+  existed = bool(db.app_session(sid, app.id, host))
+  try:
+    if account:
+      # The app's host is asked each time a browser is linked, so a changed
+      # sign-in is picked up; the same id each time, so an app session is replaced.
+      asid = db.make_app_session(sid, app.id, host) if app.starts_app_sessions else ""
+      started = await apps.start_sign_in(
+        app.id, account, origin=apps.origin(host), session_id=asid
+      )
     landing = _landing(started.get("entry_path"), ret)
-  return _linked(request, landing, db.link_host(session["id"], app.id, host))
-
-
-def _linked(request, to, token, cookies=None):
-  """Sends a just-linked browser on, with its host cookie and the app's `cookies`."""
-  cookies = cookies or {}
-  response = RedirectResponse(to, status_code=302)
+  except apps.Refused as e:
+    log.info("%s refused a visitor: %s", app.id, e)
+    if not existed and asid:
+      db.delete_app_session(asid)
+    db.unlink_host_for(sid, app.id, host)
+    if existed:
+      sign_ins_ended.set()
+    return message(request, f"{app.name} will not let you in: {e}", 403)
+  except (RuntimeError, KeyError, ValueError) as e:
+    log.error("Could not sign a visitor in to %s: %s", app.id, e)
+    return message(request, f"Could not sign you in to {app.name}.", 502)
+  # The visitor's sign-in can end or change while the app's host answers. What
+  # was started is then not given to the browser, and the sweep ends it.
+  session = db.visitor_session_by_id(sid)
+  mapping = session and db.sign_in_for(session, app.id)
+  if not mapping or _account(app, mapping) != account:
+    return _to_sign_in(request, app, ret)
+  # An app session this link does not carry on is the sweep's to end.
+  if not started.get("session"):
+    if not existed and asid:
+      db.delete_app_session(asid)
+    elif db.detach_app_session(sid, app.id, host):
+      sign_ins_ended.set()
+  expires_in = started.get("expires_in")
+  token = db.link_host(sid, app.id, host, expires_in and time.time() + expires_in)
+  if storage := started.get("local_storage"):
+    now = time.time()
+    for key in [k for k, e in handoffs.items() if e["expires"] < now]:
+      del handoffs[key]
+    handoffs[(sid, app.id, host)] = {
+      "storage": storage,
+      "landing": landing,
+      "expires": now + CODE_SECONDS,
+    }
+    landing = f"{apps.origin(host)}/.kelso/handoff"
+  response = RedirectResponse(landing, status_code=302)
+  cookies = started.get("cookies", {})
   for name in request.cookies:
     if name != HOST_COOKIE and name not in cookies:
       response.delete_cookie(name, path="/", secure=True)
@@ -471,72 +520,42 @@ def _linked(request, to, token, cookies=None):
   response.headers["Clear-Site-Data"] = '"storage"'
   _set_cookie(response, HOST_COOKIE, token)
   for name, value in cookies.items():
+    # Written out, not through set_cookie, which would quote a value holding / or =.
     # Not HttpOnly: the app's own script may read it.
-    response.set_cookie(
-      name, value, max_age=COOKIE_MAX_AGE, secure=True, samesite="lax"
+    response.headers.append(
+      "set-cookie",
+      f"{name}={value}; Max-Age={COOKIE_MAX_AGE}; Path=/; SameSite=lax; Secure",
     )
   return response
 
 
-async def _link_app_session(request, app, host, sid, account, ret):
-  """Links a browser to a session-level app, starting its app session first.
+def _own_link(request):
+  """This browser's link to the app whose host it asked, and that app; either may be None."""
+  host = apps.norm_host(request.url.hostname)
+  app = apps.by_host(host)
+  link = app and db.host_link(request.cookies.get(HOST_COOKIE))
+  ok = link and link["host"] == host and link["app"] == app.id
+  return (link if ok else None), app
 
-  The caller holds the lock for this browser's app session on `host`.
-  """
-  try:
-    if account:
-      asid = db.make_app_session(sid, app.id, host)
-      origin = apps.origin(host)
-      started = await apps.start_sign_in(
-        app.id, account, session_id=asid, origin=origin
-      )
-    else:
-      started = {}
-      # Passed through now, so an app session it had must not stay.
-      if asid := db.app_session(sid, app.id, host):
-        await apps.end_sign_in(app.id, asid)
-        db.delete_app_session(asid)
-    if "headers" in started:
-      raise RuntimeError("headers for an app session are not supported yet")
-    landing = _landing(started.get("entry_path"), ret)
-    cookies = started.get("cookies", {})
-    if bad := [n for n in cookies if n in OUR_COOKIES or not COOKIE_NAME.fullmatch(n)]:
-      raise RuntimeError(f"it cannot set the cookie {bad[0]!r}")
-  except apps.Refused as e:
-    log.info("%s refused a visitor: %s", app.id, e)
-    return message(request, f"{app.name} will not let you in: {e}", 403)
-  except (RuntimeError, KeyError, ValueError) as e:
-    log.error("Could not sign a visitor in to %s: %s", app.id, e)
-    return message(request, f"Could not sign you in to {app.name}.", 502)
-  if not db.visitor_session_by_id(sid):
-    return _to_sign_in(request, app, ret)
-  expires_in = started.get("expires_in")
-  token = db.link_host(sid, app.id, host, expires_in and time.time() + expires_in)
-  storage = started.get("local_storage")
-  if not storage:
-    return _linked(request, landing, token, cookies)
-  now = time.time()
-  for key in [k for k, e in handoffs.items() if e["expires"] < now]:
-    del handoffs[key]
-  handoffs[asid] = {
-    "storage": storage,
-    "landing": landing,
-    "expires": now + CODE_SECONDS,
-  }
-  return _linked(request, f"{apps.origin(host)}/.kelso/handoff", token, cookies)
+
+@visitor.get("/.kelso/open")
+async def open_app(request: Request):
+  """Links this browser to the app again: the way back after signing out inside the app."""
+  host = apps.norm_host(request.url.hostname)
+  app = apps.by_host(host)
+  if not app or db.access(app.id) != "passcode":
+    return Response(status_code=404)
+  return _to_sign_in(request, app, f"{apps.origin(host)}/")
 
 
 @visitor.get("/.kelso/handoff")
 async def handoff(request: Request):
   """Gives a just-linked browser the app session's storage, then opens the app."""
-  host = apps.norm_host(request.url.hostname)
-  app = apps.by_host(host)
+  link, app = _own_link(request)
   if not app:
     return Response(status_code=404)
-  link = db.host_link(request.cookies.get(HOST_COOKIE))
-  ok = link and link["host"] == host and link["app"] == app.id
-  asid = ok and db.app_session(link["session_id"], app.id, host)
-  entry = handoffs.pop(asid, None) if asid else None
+  key = link and (link["session_id"], link["app"], link["host"])
+  entry = handoffs.pop(key, None)
   if not entry or entry["expires"] < time.time():
     return RedirectResponse("/", status_code=302)
   data = {"storage": entry["storage"], "landing": entry["landing"]}
@@ -554,8 +573,11 @@ def _home(request, error="", status=200):
     return _own_page(request, session, error, status)
   loaded_apps = apps.loaded()
   signed_in = [
-    loaded_apps[row["app"]]
-    for row in (db.sign_ins(session["id"]) if session else [])
+    (
+      loaded_apps[row["app"]],
+      bool(row["account"]) and loaded_apps[row["app"]].signs_in_as_account,
+    )
+    for row in (db.session_sign_ins(session["id"]) if session else [])
     if row["app"] in loaded_apps
   ]
   return page(
@@ -580,9 +602,9 @@ def _own_page(request, session, error="", status=200):
     status,
     domain_account=db.domain_account(aid),
     domain=apps.DOMAIN,
-    # (the app, the app account the gateway signs them in as, if it does)
+    # (the app, whether it has gateway access, the app account of the grant)
     grants=[
-      (loaded_apps[g["app"]], access.get(g["app"]) == "passcode" and g["account"])
+      (loaded_apps[g["app"]], access.get(g["app"]) == "passcode", g["account"])
       for g in db.grants_of(aid)
       if g["app"] in loaded_apps
     ],
@@ -699,6 +721,7 @@ async def set_password(
     return _own_page(request, session, error, 400)
   aid = session["domain_account_id"]
   await db.set_password(aid, password, session["id"])
+  sign_ins_ended.set()
   log.info(
     "domain account password changed domain_account=%s address=%s", name, address
   )
@@ -1075,26 +1098,33 @@ async def _end_app_sessions():
 _end_failed: set[str] = set()
 
 
-async def sweep():
-  db.end_dead_visitor_sessions()
-  for row in db.unlinked_app_sessions():
+async def _sweep_app(app_id, rows):
+  for row in rows:
     asid = row["id"]
-    async with _app_session_lock(row["session_id"], row["app"], row["host"]):
+    async with _app_session_lock(app_id):
       if not db.unlinked_app_session(asid):
         continue
       # Asked of the app's host even with its routes gone: the app session is
       # still there. One nobody can end goes when the admin removes the app here.
       try:
-        await apps.end_sign_in(row["app"], asid)
+        await apps.end_sign_in(app_id, asid)
       except RuntimeError as e:
         # Tried again every pass, said once.
         if asid not in _end_failed:
-          log.warning("Could not end an app session of %s yet: %s", row["app"], e)
+          log.warning("Could not end an app session of %s yet: %s", app_id, e)
         _end_failed.add(asid)
-        continue
+        break
       _end_failed.discard(asid)
       db.delete_app_session(asid)
-      handoffs.pop(asid, None)
+
+
+async def sweep():
+  db.end_dead_visitor_sessions()
+  by_app: dict[str, list] = {}
+  for row in db.unlinked_app_sessions():
+    by_app.setdefault(row["app"], []).append(row)
+  if by_app:
+    await asyncio.gather(*(_sweep_app(app_id, rows) for app_id, rows in by_app.items()))
 
 
 async def _trim_access_log():

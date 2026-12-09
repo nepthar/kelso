@@ -40,7 +40,9 @@ def test_a_domain_account_signs_in_and_sees_its_apps(gateway, visitor):
   assert sign_in(visitor, password="wrong").status_code == 401
   assert sign_in(visitor, "Johnny@example.com").status_code == 303
   home = visitor.get(f"{AUTH}/")
-  assert f'href="https://{MEALIE_HOST}/"' in home.text and "as steve" in home.text
+  assert (
+    f'href="https://{MEALIE_HOST}/.kelso/open"' in home.text and "as steve" in home.text
+  )
 
   assert post(visitor, "/sign-out").status_code == 303
   assert 'name="username"' in visitor.get(f"{AUTH}/").text

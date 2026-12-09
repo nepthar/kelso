@@ -346,3 +346,72 @@ def test_a_session_level_route_names_no_headers(host, monkeypatch):
     "header_names": [],
     "accounts": ["alice"],
   }
+
+
+@pytest.mark.parametrize(
+  "printed",
+  [
+    {"expires_in": 0},
+    {"expires_in": 10**400},
+    {"expires_in": "60"},
+    {"entry_path": "//elsewhere.example/"},
+    {"entry_path": "/ok\r\nX-Injected: 1"},
+    {"session": "yes"},
+    {"refused": 1},
+    {"cookies": {"name": 1}},
+    {"tokens": {}},
+  ],
+)
+def test_a_result_the_adr_does_not_allow_is_an_error(storage, monkeypatch, printed):
+  _fake_command(monkeypatch, stdout=json.dumps(printed))
+
+  response = _session(storage, account="alice")
+
+  assert response.status_code == 502
+
+
+def test_a_session_start_for_another_host_is_sent_on_whole(host, monkeypatch):
+  printed = {"local_storage": {"k": "v"}, "session": True}
+  calls = _fake_ssh(monkeypatch, stdout=json.dumps(printed))
+  request = {
+    "do": "start",
+    "app": "net.test.far",
+    "account": "alice",
+    "session_id": "s1",
+    "origin": "https://far.home.example",
+    "accepts": ACCEPTS,
+  }
+
+  response = _client(host).post("/sign-in", json=request | {"host": "harbor.local"})
+
+  assert response.json() == printed
+  [(_, sent)] = calls
+  assert json.loads(sent) == request
+
+
+@pytest.mark.parametrize(
+  "bad",
+  [
+    {"accepts": "headers"},
+    {"accepts": 123},
+    {"origin": "javascript:alert(1)"},
+    {"origin": "https://s.home.example\r\nX: 1"},
+  ],
+)
+def test_bad_accepts_or_origin_is_refused(storage, monkeypatch, bad):
+  calls = _fake_command(monkeypatch)
+
+  response = _session(storage, account="alice", **bad)
+
+  assert response.status_code == 400
+  assert calls == []
+
+
+def test_extra_keys_are_not_forwarded_to_sign_in_command(storage, monkeypatch):
+  calls = _fake_command(monkeypatch, stdout='{"session": true}')
+
+  response = _session(storage, account="alice", extra="smuggled", user="root")
+
+  assert response.status_code == 200
+  [(_, sent)] = calls
+  assert "extra" not in sent and "user" not in sent

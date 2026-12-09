@@ -34,6 +34,9 @@ manifest` has every key.
   `${return_path}` carries the path the visitor asked for, if the page takes one.
 - The app's own sign-out button does not sign the visitor out: the next request
   carries the header again. A visitor signs out on the gateway's sign-in host.
+- At the session level the app's own sign-out button ends the app session, and
+  the visitor then sees the app's own login. Opening the app from the gateway's
+  sign-in host, or `https://<app host>/.kelso/open`, signs them in again.
 - The gateway never creates accounts. A passcode mapped to an account the app
   does not have gets whatever the app does with an unknown name.
 - A secret only the app can issue is `default = ""`, so the app starts without

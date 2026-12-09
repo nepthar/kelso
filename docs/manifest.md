@@ -485,7 +485,8 @@ runs in its `run_unit`, which must be running, and gets one JSON request on
 stdin: `do` is `start` or `end`, with `app`, `session_id`, and for `start`
 `account`, `origin` (`https://<host>`) and `accepts`. It prints one JSON
 result on stdout and exits 0, within 15 seconds; a failure exits non-zero, and
-the last line of its stderr says why. `docs/adr/0004-a-sign-in-is-one-json-request-and-one-result.md`
+the last line of its stderr says why. That line reaches the gateway's log, so
+keep tokens and passwords out of it. `docs/adr/0004-a-sign-in-is-one-json-request-and-one-result.md`
 defines the request and the result. A `start` prints what the browser needs,
 such as `{"local_storage": {"key": "value"}, "session": true}`, and starts a
 new app session or replaces the one with that `session_id`; an `end` ends it
