@@ -35,7 +35,7 @@
 {% endfor %}
 
 {% if routed %}
-{% call card("Access", note="Pass: the gateway passes visitors on to the app's own sign-in, if it has one. Passcode: a visitor types one of the app's passcodes first.") %}
+{% call card("Access", note="Pass: the gateway passes visitors on to the app's own sign-in, if it has one. Passcode: a visitor types one of the app's passcodes first, or signs in as a user granted the app.") %}
 <form method="post" action="/admin/access" id="access-form" class="card-foot form-buttons">
   <button class="default" disabled>Log out affected users and change access</button>
 </form>

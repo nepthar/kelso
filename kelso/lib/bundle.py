@@ -46,7 +46,7 @@ class BundleFolder(KelsoApp):
 
   def extract_to(self, target: Path):
     target.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(self.path, target, dirs_exist_ok=True)
+    shutil.copytree(self.path, target, symlinks=True, dirs_exist_ok=True)
 
 
 @dataclass(frozen=True)

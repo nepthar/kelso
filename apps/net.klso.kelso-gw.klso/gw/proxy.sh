@@ -28,6 +28,9 @@ set -- \
   --providers.file.directory=/traefik \
   --providers.file.watch=true \
   --log.level=INFO \
+  --accesslog=true \
+  --accesslog.format=json \
+  --accesslog.filepath=/log/access.log \
   --global.aliasheadersstrategy=delete \
   --global.checknewversion=false \
   --global.sendanonymoususage=false \

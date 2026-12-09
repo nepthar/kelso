@@ -75,7 +75,8 @@ def test_sign_in_as_account(gateway, visitor):
   assert forward_auth(visitor, MEALIE_HOST, f"kelso_gw_host={token}").status_code == 302
 
   home = visitor.get(f"{AUTH}/")
-  assert "Signed in to mealie at example.com with a passcode" in home.text
+  assert "Accessing <b>mealie</b>" in home.text
+  assert f'href="https://{MEALIE_HOST}/"' in home.text
 
 
 def test_pass_through_sends_only_cookies(gateway, visitor):

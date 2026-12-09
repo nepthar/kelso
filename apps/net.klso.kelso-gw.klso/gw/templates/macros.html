@@ -23,6 +23,10 @@
 <button type="button" class="ribbon" data-open="{{ dialog }}">{{ glyph(icon) }}<span>{{ label }}</span></button>
 {%- endmacro %}
 
+{% macro glyph_button(label, icon) -%}
+<button class="ribbon">{{ glyph(icon) }}<span>{{ label }}</span></button>
+{%- endmacro %}
+
 {% macro icon_button(label, icon, danger=false) -%}
 <button class="icon{{ ' danger' if danger }}" title="{{ label }}" aria-label="{{ label }}">{{ mdi(icon) }}</button>
 {%- endmacro %}
@@ -33,4 +37,16 @@
 <tbody><tr><td class="mono" data-k="chars">-</td><td class="mono" data-k="count">-</td><td data-k="size">-</td><td data-k="unit">-</td></tr></tbody></table>
 <p class="sub sans">Less if it is weak, like abc123.</p>
 </div>
+{%- endmacro %}
+
+{#- The username and password form of the sign-in host. `app` and `ret` send
+  the browser on to an app afterwards; `only` says no other form shares the page. -#}
+{% macro user_form(error="", app=none, ret="", only=false) -%}
+{% if error %}<div class="notice error"><b>{{ error }}</b></div>{% endif %}
+<form method="post" action="/account/sign-in">
+  {% if app %}<input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="return" value="{{ ret }}">{% endif %}
+  <label>Username <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required{{ " autofocus" if not app or error }}></label>
+  <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+  <button{{ ' class="default"' | safe if not app or only }}>Sign in</button>
+</form>
 {%- endmacro %}

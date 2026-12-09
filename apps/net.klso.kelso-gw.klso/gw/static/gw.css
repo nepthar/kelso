@@ -211,8 +211,30 @@ body.solo > .stripes { position: fixed; }
 .box .side-brand { padding: 0; }
 .box form { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .box label { flex-direction: column; align-items: flex-start; width: 100%; }
-.box input[type=password] { width: 100%; }
+.box label > input { width: 100%; }
 .box code { white-space: nowrap; }
+.box td form { display: inline-flex; }
+.box .form-buttons { align-items: center; }
+/* The second way in, folded away under the first. */
+.other { padding-top: 6px; border-top: 1px solid var(--strip); }
+.other summary { color: var(--ink-2); cursor: default; }
+.other[open] summary { margin-bottom: 6px; }
+
+/* --- a user's own page: the same box, wider, from the top ------------------ */
+body.solo.top { align-items: flex-start; }
+.box.wide { width: 40rem; padding-top: 44px; }
+.who { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.box.wide form.fields { align-items: stretch; max-width: 22rem; }
+.box.wide form.inline label { width: auto; }
+.box.wide form.inline { flex-direction: row; align-items: center; flex-wrap: wrap; color: var(--ink); padding: 6px 12px; }
+.app-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 8px; padding: 10px 12px; }
+.app-card, .app-card:visited {
+  display: flex; flex-direction: column; gap: 1px; padding: 8px 10px; color: var(--ink); text-decoration: none;
+  border: 1px solid var(--line-strong); border-radius: 3px; overflow-wrap: anywhere;
+}
+.app-card:hover { background: var(--strip); border-color: var(--ink); }
+.app-card b { font-size: 14px; }
+.app-card .mono { color: var(--link); }
 
 /* --- phone width: the sidebar is one line that opens into a menu ----------- */
 @media (max-width: 720px) {
@@ -228,3 +250,16 @@ body.solo > .stripes { position: fixed; }
   .side-toggle:checked ~ :is(.side-section, .side-foot) { display: flex; }
   .side-row { height: 32px; }
 }
+
+/* --- users, and the live request log ------------------------------------- */
+.toolbar form { display: contents; }
+table.rows tr[data-href] { cursor: pointer; }
+table.rows tr[data-href]:hover td { background: var(--ground); }
+.user-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 12px; }
+.user-actions form { display: inline-flex; }
+.new-password { font-size: 18px; }
+#requests td { white-space: nowrap; }
+#requests td.path { white-space: normal; word-break: break-all; }
+#requests td.bad { color: var(--danger); }
+.welcome { display: flex; flex-direction: column; align-items: center; gap: 8px; padding-bottom: 6px; text-align: center; font-size: 17px; font-weight: 600; }
+.welcome .mdi { width: 44px; height: 44px; }

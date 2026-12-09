@@ -18,6 +18,8 @@ from kelso.lib.spec import AppSpec
 
 logger = logging.getLogger("kelso.cli")
 
+LEFTOVERS = (".venv", "__pycache__", ".pytest_cache", ".ruff_cache")
+
 
 def register(subparsers) -> None:
   parser = subparsers.add_parser(
@@ -90,7 +92,11 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   logger.info(f"Copying {source.name} to {host}:{dest}")
   rsync = ["rsync", "-a", "--delete", "-e", shlex.join(SSH)]
   if source.is_dir():
-    copy = subprocess.run([*rsync, "--relative", *files, f"{host}:{dest}/"], cwd=source)
+    skip = [f"--exclude={name}" for name in LEFTOVERS]
+    copy = subprocess.run(
+      [*rsync, "--delete-excluded", *skip, "--relative", *files, f"{host}:{dest}/"],
+      cwd=source,
+    )
   else:
     copy = subprocess.run([*rsync, str(source), f"{host}:{dest}"])
   _check(copy)

@@ -1,6 +1,7 @@
-"""The gateway's state in SQLite: routes, access, passcodes, tokens, visitor and admin sessions.
+"""The gateway's state in SQLite: routes, access, passcodes, users, grants, tokens, sessions.
 
-Every cookie and token is stored as its SHA-256 hash; passcodes as scrypt hashes.
+Every cookie and token is stored as its SHA-256 hash; passcodes and users'
+passwords as scrypt hashes.
 """
 
 import hashlib
@@ -271,16 +272,120 @@ def forget_app(app):
   with _tx():
     end_app_sign_ins(app)
     q("DELETE FROM passcodes WHERE app = ?", app)
+    q("DELETE FROM grants WHERE app = ?", app)
     q("DELETE FROM access WHERE app = ?", app)
 
 
-def new_visitor_session(address, user_agent):
+def users():
+  return q(
+    "SELECT id, username, name, email, active, created FROM users ORDER BY username"
+  )
+
+
+def user(uid):
+  return one("SELECT * FROM users WHERE id = ?", uid)
+
+
+def add_user(username, name, password):
+  """Adds a user and returns their id."""
+  if one("SELECT 1 FROM users WHERE username = ?", username):
+    raise ValueError(f"There is already a user named {username}.")
+  salt = secrets.token_bytes(16)
+  cur = _conn.execute(
+    "INSERT INTO users (username, name, salt, hash, created) VALUES (?, ?, ?, ?, ?)",
+    (username, name, salt, _scrypt(password, salt), time.time()),
+  )
+  return cur.lastrowid
+
+
+def check_user(username, password):
+  """The active user with this name and password, or None. As slow for any name."""
+  row = one("SELECT * FROM users WHERE username = ?", username)
+  hashed = _scrypt(password, row["salt"] if row else b"no such user 16b")
+  right = row and hmac.compare_digest(hashed, row["hash"])
+  return row if right and row["active"] else None
+
+
+def set_profile(uid, name, email):
+  q("UPDATE users SET name = ?, email = ? WHERE id = ?", name, email, uid)
+
+
+def set_password(uid, password, keep=None):
+  """Changes a user's password and signs out their browsers, all but session `keep`."""
+  salt = secrets.token_bytes(16)
+  hashed = _scrypt(password, salt)
+  with _tx():
+    q("UPDATE users SET salt = ?, hash = ? WHERE id = ?", salt, hashed, uid)
+    end_user_sessions(uid, keep)
+
+
+def set_active(uid, active):
+  """Deactivating a user signs out their browsers; they cannot sign in until active."""
+  with _tx():
+    q("UPDATE users SET active = ? WHERE id = ?", int(active), uid)
+    if not active:
+      end_user_sessions(uid)
+
+
+def set_session_hours(uid, hours):
+  q("UPDATE users SET session_hours = ? WHERE id = ?", hours, uid)
+
+
+def delete_user(uid):
+  q("DELETE FROM users WHERE id = ?", uid)
+
+
+def end_user_sessions(uid, keep=None):
+  q("DELETE FROM visitor_sessions WHERE user_id = ? AND id IS NOT ?", uid, keep)
+
+
+def user_sessions(uid):
+  rows = q(SESSIONS + " WHERE v.user_id = ? ORDER BY v.last_seen DESC", uid)
+  return [row for row in rows if _live(row)]
+
+
+def grants():
+  return q("SELECT * FROM grants ORDER BY app")
+
+
+def user_grants(uid):
+  return q("SELECT * FROM grants WHERE user_id = ? ORDER BY app", uid)
+
+
+def put_grant(uid, app, account):
+  q(
+    "INSERT OR REPLACE INTO grants (user_id, app, account) VALUES (?, ?, ?)",
+    uid,
+    app,
+    account,
+  )
+
+
+def delete_grant(uid, app):
+  with _tx():
+    q(
+      "DELETE FROM host_links WHERE app = ? AND session_id IN"
+      " (SELECT id FROM visitor_sessions WHERE user_id = ?)",
+      app,
+      uid,
+    )
+    q("DELETE FROM grants WHERE user_id = ? AND app = ?", uid, app)
+
+
+# A visitor session with its user's name and chosen timeout, when it has a user.
+SESSIONS = (
+  "SELECT v.*, u.username, u.session_hours FROM visitor_sessions v"
+  " LEFT JOIN users u ON u.id = v.user_id"
+)
+
+
+def new_visitor_session(address, user_agent, user_id=None):
   token, now = secrets.token_urlsafe(32), time.time()
   cur = _conn.execute(
     "INSERT INTO visitor_sessions"
-    " (cookie_hash, created, last_seen, address, user_agent)"
-    " VALUES (?, ?, ?, ?, ?)",
-    (digest(token), now, now, address, user_agent),
+    " (cookie_hash, created, last_seen, address, user_agent, user_id)"
+    " VALUES (?, ?, ?, ?, ?, ?)",
+    (digest(token), now, now, address, user_agent, user_id),
   )
   return token, cur.lastrowid
 
@@ -289,17 +394,20 @@ def visitor_session(token):
   """The live visitor session for this cookie, or None. Deletes a dead one."""
   if not token:
     return None
-  return _live(
-    one("SELECT * FROM visitor_sessions WHERE cookie_hash = ?", digest(token))
-  )
+  return _live(one(SESSIONS + " WHERE v.cookie_hash = ?", digest(token)))
 
 
 def visitor_session_by_id(sid):
-  return _live(one("SELECT * FROM visitor_sessions WHERE id = ?", sid))
+  return _live(one(SESSIONS + " WHERE v.id = ?", sid))
 
 
 def _live(row):
-  if row and row["last_seen"] < time.time() - settings["session_days"] * 86400:
+  if not row:
+    return None
+  seconds = settings["session_days"] * 86400
+  if row["session_hours"]:
+    seconds = min(seconds, row["session_hours"] * 3600)
+  if row["last_seen"] < time.time() - seconds:
     end_visitor_session(row["id"])
     return None
   return row
@@ -315,7 +423,7 @@ def end_visitor_session(sid):
 
 def visitor_sessions():
   """Each live visitor session, with the apps and passcode names it signed in with."""
-  rows = q("SELECT * FROM visitor_sessions ORDER BY last_seen DESC")
+  rows = q(SESSIONS + " ORDER BY v.last_seen DESC")
   return [(row, session_sign_ins(row["id"])) for row in rows if _live(row)]
 
 
@@ -355,11 +463,17 @@ def sign_ins(sid):
 
 
 def sign_in_for(sid, app):
-  """The passcode this session signed in to the app with, or None."""
+  """The name and account of the passcode or grant that lets this session into the app."""
   return one(
-    "SELECT p.id, p.name, p.account FROM sign_ins s"
+    "SELECT p.name, p.account FROM sign_ins s"
     " JOIN passcodes p ON p.id = s.passcode_id"
     " WHERE s.session_id = ? AND s.app = ?",
+    sid,
+    app,
+  ) or one(
+    "SELECT u.username AS name, g.account FROM visitor_sessions v"
+    " JOIN users u ON u.id = v.user_id JOIN grants g ON g.user_id = v.user_id"
+    " WHERE v.id = ? AND g.app = ?",
     sid,
     app,
   )
@@ -463,12 +577,16 @@ def end_admin_session(token):
   q("DELETE FROM admin_sessions WHERE cookie_hash = ?", digest(token or ""))
 
 
-def admin_session(token):
-  """Whether this cookie is a live admin session; slides it if so."""
+def admin_session(token, slide=True):
+  """Whether this cookie is a live admin session; slides it if so, unless told not to."""
   if not token:
     return False
   now = time.time()
   q("DELETE FROM admin_sessions WHERE last_seen < ?", now - ADMIN_SECONDS)
+  if not slide:
+    return bool(
+      one("SELECT 1 FROM admin_sessions WHERE cookie_hash = ?", digest(token))
+    )
   cur = _conn.execute(
     "UPDATE admin_sessions SET last_seen = ? WHERE cookie_hash = ?",
     (now, digest(token)),

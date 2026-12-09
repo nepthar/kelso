@@ -125,6 +125,11 @@ A username and password valid on the gateway's domain and on `local`, with at
 most one account mapping per app.
 _Avoid_: gateway user, login
 
+**Grant**:
+A domain account's account mapping for one app, as the admin page words it:
+"grant johnny access to jellyfin as family".
+_Avoid_: permission, role
+
 **App account**:
 An account inside an app, such as Jellyfin's `family`.
 _Avoid_: user, connection

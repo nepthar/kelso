@@ -1,4 +1,5 @@
 import json
+import shutil
 import subprocess
 from types import SimpleNamespace
 
@@ -19,7 +20,10 @@ ROOT = "/srv/kelso"
 
 @pytest.fixture
 def remote(kelso_env, monkeypatch):
-  box = SimpleNamespace(calls=[], cwds=[], inputs=[], source="", fields=[])
+  box = SimpleNamespace(
+    calls=[], cwds=[], inputs=[], source="", fields=[], host_root=None
+  )
+  real_run = subprocess.run
 
   def run(argv, **kwargs):
     if argv[0] == "ssh":
@@ -28,6 +32,10 @@ def remote(kelso_env, monkeypatch):
     box.cwds.append(kwargs.get("cwd"))
     box.inputs.append(kwargs.get("input"))
     code, out = 0, ""
+    if argv[0] == "rsync" and box.host_root:
+      dest = box.host_root / argv[-1].removeprefix(f"box:{ROOT}/")
+      dest.mkdir(parents=True, exist_ok=True)
+      return real_run([*argv[:-1], f"{dest}/"], **kwargs)
     if argv[-1] == "kelso root":
       out = f"{ROOT}\n"
     elif argv[-1] == f"kelso status {APP} --json":
@@ -71,6 +79,32 @@ def test_first_deploy_copies_then_loads_and_starts(kelso_env, remote):
   assert remote.calls[3][-1] == f"kelso config {APP} --json"
   assert remote.calls[4][-1] == f"kelso start {APP}@local --accept-danger --wait"
   assert len(remote.calls) == 5
+
+
+@pytest.mark.skipif(not shutil.which("rsync"), reason="needs rsync")
+def test_deploy_leaves_out_dev_leftovers_and_the_copy_loads(
+  kelso_env, remote, tmp_path
+):
+  venv = remote.bundle / "src" / ".venv" / "bin"
+  venv.mkdir(parents=True)
+  (venv / "python3").symlink_to("/nowhere/python3")
+  (remote.bundle / "src" / "__pycache__").mkdir()
+  (remote.bundle / "src" / "app.py").touch()
+  (remote.bundle / "src" / "link").symlink_to("/nowhere/else")
+  remote.host_root = tmp_path / "host"
+  stale = remote.host_root / f"repos/local/{APP}.klso/src/.venv"
+  stale.mkdir(parents=True)
+
+  done = kelso_env.run("deploy", str(remote.bundle), "box")
+  assert done.returncode == 0, done.stderr
+  copied = remote.host_root / f"repos/local/{APP}.klso"
+  assert sorted(p.name for p in copied.iterdir()) == ["etc", "manifest.toml", "src"]
+  assert sorted(p.name for p in (copied / "src").iterdir()) == ["app.py", "link"]
+
+  loaded = kelso_env.run("load", str(copied))
+  assert loaded.returncode == 0, loaded.stderr
+  frozen = kelso_env.root / "var" / "run" / APP / "app_bundle" / "src" / "link"
+  assert frozen.is_symlink()
 
 
 NEEDS = [

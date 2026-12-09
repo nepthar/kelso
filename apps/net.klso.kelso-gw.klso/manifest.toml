@@ -15,6 +15,7 @@ admin_password = { secret = true, desc = "The password for the admin page" }
 subdomain      = { default = "kelso-gw" }
 start_group    = { default = "4" }
 auth_subdomain = { default = "auth", desc = "The sign-in host's name: auth.<domain>" }
+welcome        = { default = "", desc = "Shown above the sign-in form, instead of \"Welcome to <domain>\"" }
 api_token      = { secret = true, default = "auto", desc = "Used by kelso to manage routes on this gateway" }
 # Docker Desktop on macOS cannot carry a socket into a container: set
 # `sign_in_port = N` under [kelsod] in config.toml and this to
@@ -28,6 +29,7 @@ gw      = { kind = "app", src = "gw", desc = "The gateway service" }
 venv    = { kind = "temp", desc = "virtual env, dependencies" }
 data    = { kind = "data", desc = "gateway.db: routes, passcodes and sessions" }
 traefik = { kind = "temp", desc = "Traefik's config, written by the gateway service" }
+log     = { kind = "temp", desc = "Traefik's access log, shown on the Status page" }
 acme    = { kind = "data", desc = "The domain's certificate and its Let's Encrypt account" }
 
 [connections]
@@ -36,7 +38,7 @@ sign_in = { kind = "kelso.sign_in", desc = "Starts app sign-ins for apps whose b
 [run.main]
 image   = "ghcr.io/astral-sh/uv:0.9.30-python3.12-bookworm-slim"
 cmd     = ["/app/start.sh"]
-volumes = { gw = "/app", venv = "/venv", data = "/data", traefik = "/traefik" }
+volumes = { gw = "/app", venv = "/venv", data = "/data", traefik = "/traefik", log = "/log" }
 healthcheck = ["python", "-c", "import socket; socket.create_connection(('localhost', 8000), 3)"]
 
 [run.main.env]
@@ -45,6 +47,7 @@ KELSO_GATEWAY_API      = "${sign_in_api_address}"
 GW_DOMAIN              = "${domain}"
 GW_AUTH_SUBDOMAIN      = "${auth_subdomain}"
 GW_ADMIN_PASSWORD      = "${admin_password}"
+GW_WELCOME             = "${welcome}"
 GW_ID                  = "${instance_id}"
 GW_DNS_PROVIDER        = "${dns_provider}"
 GW_ACME_CA             = "${acme_ca}"
@@ -58,7 +61,7 @@ UV_NO_MANAGED_PYTHON   = "1"
 [run.proxy]
 image = "traefik:v3.8@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17"
 cmd = ["/app/proxy.sh"]
-volumes = { gw = "/app", traefik = "/traefik", acme = "/acme" }
+volumes = { gw = "/app", traefik = "/traefik", acme = "/acme", log = "/log" }
 # Traefik serves it with a certificate it makes itself.
 routes  = { main = { port = "8443", scheme = "https", admin = true, desc = "The admin page" } }
 healthcheck = ["traefik", "healthcheck", "--ping"]

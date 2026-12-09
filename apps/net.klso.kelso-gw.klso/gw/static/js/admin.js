@@ -103,3 +103,66 @@ if (change) {
     });
   }
 }
+
+// A table row with data-href opens that page, unless the click was on a control.
+for (const row of document.querySelectorAll("tr[data-href]")) {
+  row.addEventListener("click", (e) => {
+    if (!e.target.closest("a, button, form")) location.href = row.dataset.href;
+  });
+}
+
+// A user's grant form offers the accounts of the app it has chosen.
+for (const form of document.querySelectorAll("form.grant")) {
+  const app = form.querySelector("select[name=app]"), account = form.querySelector("input[name=account]");
+  const accounts = form.querySelector("datalist"), note = form.querySelector(".account-note");
+  function showAccounts() {
+    const chosen = app.selectedOptions[0], names = chosen.dataset.accounts;
+    account.disabled = names === "-";
+    if (account.disabled) account.value = "";
+    note.textContent = account.disabled
+      ? `${chosen.text} cannot sign anyone in as an account. The grant just lets them in.`
+      : "Empty, the grant just lets them in, on to the app's own sign-in.";
+    accounts.replaceChildren(...(account.disabled ? [] : names.split(",").filter(Boolean)).map((n) => new Option(n)));
+  }
+  app.addEventListener("change", showAccounts);
+  showAccounts();
+}
+
+for (const dialog of document.querySelectorAll("#user-dialog[data-open-now], #password-dialog")) dialog.showModal();
+
+// Status: the request log asks for what is new every two seconds while the page shows.
+const requests = document.getElementById("requests");
+if (requests) {
+  const body = requests.tBodies[0], empty = document.getElementById("requests-empty");
+  const KEEP = 300;
+  let after = null;
+  function cell(text, cls) {
+    const td = document.createElement("td");
+    td.textContent = text;
+    if (cls) td.className = cls;
+    return td;
+  }
+  async function more() {
+    if (document.hidden) return;
+    const response = await fetch(requests.dataset.from + (after === null ? "" : `?after=${after}`));
+    if (response.status === 401) { location.reload(); return; }
+    if (!response.ok) return;
+    const { rows, next } = await response.json();
+    after = next;
+    for (const r of rows) {
+      const tr = document.createElement("tr");
+      const status = cell(r.status, "mono");
+      if (r.status >= 400) status.classList.add(r.status >= 500 ? "bad" : "muted");
+      tr.append(
+        cell(r.time ? new Date(r.time).toLocaleTimeString() : "", "mono muted"), cell(r.address, "mono"),
+        cell(r.host, "name"), cell(`${r.method} ${r.path}`, "mono path"), status, cell(`${r.ms} ms`, "mono muted"),
+      );
+      body.prepend(tr);
+    }
+    while (body.rows.length > KEEP) body.deleteRow(-1);
+    requests.hidden = !body.rows.length;
+    empty.hidden = !requests.hidden;
+  }
+  more().catch(() => {});
+  setInterval(() => more().catch(() => {}), 2000);
+}

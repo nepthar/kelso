@@ -60,14 +60,19 @@ takes effect.
 
 It has five pages:
 
-- **Status**: every route, the certificates and who issues them, and every
-  visitor session, with a button to end it.
+- **Status**: every route, the certificates and who issues them, every
+  visitor session, with a button to end it, and the requests Traefik is
+  serving, as they arrive.
 - **Routes**: every app routed here, its access, and who made its route:
   `kelso`, `you` for one added on this page, or a token's name. Any route can
   be removed here; kelso puts its own back the next time the app is loaded or
   restarted. Access changes wait for one button, which also signs out the
   visitors they affect.
-- **Users**: not built yet.
+- **Users**: every user in one table, with buttons to deactivate or delete
+  each. A deactivated user is signed out everywhere and cannot sign in; their
+  grants are kept. Clicking a user opens their own page: who they are, a
+  button that makes them a new password and shows it once, and their grants.
+  Adding a user makes their first password the same way.
 - **Passcodes**: every passcode, its app and the account it signs in as.
 - **Settings**: how long a visitor stays signed in, the wrong-passcode limits,
   and tokens.
@@ -105,6 +110,13 @@ Each app's access is one of:
   sign-in, if it has one.
 - **passcode**: a visitor must type one of the app's passcodes.
 
+A user has a username and password for the whole domain, and a **grant** for
+each app they may open: "grant johnny access to jellyfin as family". The same
+user can be `steve` in one app and `family` in another. A grant with no
+account lets the user through to the app's own sign-in. Grants only matter for
+apps whose access is **passcode**; a user with no grant for such an app is
+told they are unauthorized.
+
 A passcode has a name and one meaning: **sign in as** an account in the app
 (for apps whose bundle has a `[sign_in]` section at the `header` level), or
 **pass through** to the app's own login. Deleting a passcode or changing its
@@ -113,9 +125,22 @@ value signs out everyone who used it.
 ## What a visitor sees
 
 A visitor to an app with gateway access is sent to `https://auth.<domain>`,
-types a passcode, and lands in the app. They sign out at the sign-in host's
-front page, which signs that browser out of every app on the domain. A sign-in
-ends after 14 days without a visit.
+types a passcode or signs in as a user, and lands in the app. A sign-in ends
+after 14 days without a visit.
+
+The sign-in host's front page shows one of three things:
+
+- **Signed out**: "Welcome to `<domain>`" and the username and password form.
+  `kelso config kelso-gw welcome="The Parkers' apps"` says something else.
+- **Signed in with a passcode**: which app that opens and its address, and a
+  button to sign out.
+- **Signed in as a user**: a card for each app they are granted, their name,
+  email and password, every browser they are signed in from, and how long a
+  browser stays signed in without a visit (never longer than the gateway's
+  own limit).
+
+Signing out there signs that browser out of every app on the domain. A user
+with no grant for an app cannot use a passcode for it without signing out.
 
 Wrong passcodes are limited: 5 a minute from one address on one app, and 20 a
 minute on one app from everywhere. While a limit is reached even the right
@@ -128,4 +153,14 @@ The 14 days and both limits are changed on the admin page, under Settings.
 ```bash
 cd apps/net.klso.kelso-gw.klso/gw
 uv run pytest
+```
+
+To look at the pages with made-up data, over plain http:
+
+```bash
+uv run python ../tests/preview.py visitor 9795
+```
+
+```bash
+uv run python ../tests/preview.py admin 9797
 ```
