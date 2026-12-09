@@ -146,8 +146,9 @@ The sign-in host's front page shows one of three things:
   The welcome message is changed on the admin page, under Settings.
 - **Signed in with a passcode**: which app that opens and its address, and a
   button to sign out.
-- **Signed in with a domain account**: a card for each app it is granted, its
-  name, email and password, and every browser it is signed in from.
+- **Signed in with a domain account**: a card for each app it is granted.
+  Settings, beside Sign out, has its name, email and password, and every
+  browser it is signed in from.
 
 The sign-in host says "username" and "user" to visitors, who expect those
 words; everywhere else it is a domain account.

@@ -9,10 +9,6 @@ so it has to be told the address it answers on. `${routes.main}` is that
 address: the URL kelso publishes the `main` route at, which is only knowable
 once the app is loaded and the route is allocated.
 
-Upstream's compose sets `TZ`; this one does not. Kelso mounts the host's
-`/etc/localtime` into every container, so mealie keeps the host's time without
-being told what it is.
-
 A gateway can sign visitors in as a Mealie account (`[sign_in]`, header level):
 it names the account in `X-Forwarded-User`, which Mealie matches against a
 user's username or email. Mealie believes that header only when it comes with

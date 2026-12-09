@@ -44,7 +44,7 @@ KELSO_GATEWAY_API      = "${sign_in_api_address}"
 GW_DOMAIN              = "${domain}"
 GW_AUTH_SUBDOMAIN      = "${auth_subdomain}"
 GW_ADMIN_PASSWORD      = "${admin_password}"
-GW_ID                  = "${klso.host_id}"
+GW_ID                  = "${klso.kelso_id}"
 GW_DNS_PROVIDER        = "${dns_provider}"
 GW_ACME_CA             = "${acme_ca}"
 GW_API_TOKEN           = "${api_token}"
@@ -53,6 +53,11 @@ GW_TRAEFIK             = "/traefik"
 PYTHONUNBUFFERED       = "1"
 UV_PROJECT_ENVIRONMENT = "/venv"
 UV_NO_MANAGED_PYTHON   = "1"
+
+[run.main.compose]
+# Small enough for a Raspberry Pi. It idles near 80 MB; each password check
+# takes 16 MB while it runs.
+mem_limit = "256m"
 
 [run.proxy]
 image = "traefik:v3.8@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17"
@@ -68,6 +73,8 @@ GW_ACME_EMAIL    = "${acme_email}"
 GW_DNS_PROVIDER  = "${dns_provider}"
 GW_DNS_API_TOKEN = "${dns_api_token}"
 GW_ACME_CA       = "${acme_ca}"
+# Go collects garbage harder as it nears this, so Traefik stays under mem_limit.
+GOMEMLIMIT       = "160MiB"
 
 [run.proxy.ports]
 http  = { port = "80:80", desc = "Redirects HTTP to HTTPS" }
@@ -76,3 +83,4 @@ https = { port = "443:443", desc = "Every route on this gateway, over HTTPS" }
 [run.proxy.compose]
 # Reaches an app whose route_address is loopback, as on Docker Desktop.
 extra_hosts = ["host.docker.internal:host-gateway"]
+mem_limit   = "192m"

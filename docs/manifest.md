@@ -552,7 +552,7 @@ an empty string:
   | Key | Resolves to |
   | --- | --- |
   | `${klso.domain}` | `<subdomain>.<domain>` of the `main` route's primary provider, e.g. `recipes.example.com`; `<subdomain>.kelso.localhost` while unassigned |
-  | `${klso.host_id}` | This kelso host's stable id: 16 hex digits, the same for every app and across reloads. It changes only when the recovery phrase or kelsodb's `system/id_nonce` does |
+  | `${klso.kelso_id}` | This kelso's id: 16 hex digits, the same for every app and across reloads. Made once and kept in kelsodb, so it comes back with `kelso restore` from that host's backups |
   | `${klso.volumes}` | This unit's volumes as `name:/path/in/container`, comma-separated |
   | `${klso.routes}` | This unit's routes as `name:container_port`, comma-separated |
   | `${klso.ports}` | This unit's ports as `name:container_port`, comma-separated |

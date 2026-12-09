@@ -576,7 +576,7 @@ def test_backups_before_any_are_taken(kelso_env, client):
   assert body["last_run"] is None
   assert body["schedule"] is None
   assert body["keep"] == {"daily": 3, "weekly": 2, "monthly": 1, "manual": 5}
-  assert len(body["kelso_id"]) == 8
+  assert len(body["kelso_id"]) == 16
 
 
 def test_backups_lists_each_app_backup_newest_first(kelso_env, client, jobs):

@@ -63,7 +63,7 @@ def run_status(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   print(
     tabulate(
       [
-        ("Kelso id", ctx.kelso_db.kelso_id()),
+        ("Kelso id", ctx.kelso_id()),
         ("Backups to", where),
         ("Schedule", config.backup.schedule or "none"),
         (

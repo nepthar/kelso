@@ -1,5 +1,3 @@
-import hashlib
-import hmac
 import json
 import logging
 import os
@@ -167,20 +165,9 @@ class KelsoCtx:
   def kelso_db(self) -> KelsoStore:
     return KelsoStore.from_config(self.config)
 
-  def _stable_id(self, scope: str) -> str:
-    """64 bits in hex, from the master key, kelsodb's id nonce and `scope`."""
-    if not self.config.master_key:
-      raise ValueError(
-        f"No recovery phrase in {self.config.master_keyfile}, so kelso has no "
-        f"key to make ids from. Make one with `kelso secret rekey`."
-      )
-    message = f"kelso id\0{self.kelso_db.id_nonce()}\0{scope}".encode()
-    key = self.config.master_key.encode()
-    return hmac.new(key, message, hashlib.sha256).digest()[:8].hex()
-
-  def host_id(self) -> str:
-    """This kelso host's stable id: the same until the master key or id nonce changes."""
-    return self._stable_id("host")
+  def kelso_id(self) -> str:
+    """This kelso's id: 64 random bits in hex, made once and kept in kelsodb."""
+    return self.kelso_db.kelso_id()
 
   def run_path(self, app: AppID | str) -> Path:
     app_id = str(app)

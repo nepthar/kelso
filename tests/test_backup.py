@@ -69,8 +69,8 @@ def test_a_backup_holds_data_config_and_bundle_at_fixed_paths(kelso_env):
 
   [taken] = _backups(kelso_env, BASIC)
   assert taken.reason == "manual"
-  assert taken.kelso_id == _ctx(kelso_env).kelso_db.kelso_id()
-  assert len(taken.kelso_id) == 8
+  assert taken.kelso_id == _ctx(kelso_env).kelso_id()
+  assert len(taken.kelso_id) == 16
 
 
 def test_the_first_backup_says_the_phrase_is_the_only_way_in(kelso_env):

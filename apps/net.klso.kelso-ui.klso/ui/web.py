@@ -24,7 +24,7 @@ NO_STORE = {"Cache-Control": "no-store"}
 # the two was loaded without the other.
 NEEDS_API = 4
 
-# The kelso host's id (`${klso.host_id}`), so two hosts' kelso-ui tabs can be
+# The kelso id (`${klso.kelso_id}`), so two kelsos' kelso-ui tabs can be
 # told apart even when neither can reach its kelsod.
 INSTANCE_ID = os.environ.get("KELSO_UI_ID", "").strip()
 SELF_ID = os.environ.get("KLSO_ID", "").strip()

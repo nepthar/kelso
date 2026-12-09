@@ -31,15 +31,16 @@ DEFAULTS = {
 }
 ADMIN_SECONDS = 12 * 3600
 
-# Set on every connection. cache_size is in KiB when negative (64 MB);
-# mmap_size is in bytes (256 MB). Both are ceilings, not allocations.
+# Set on every connection. cache_size is in KiB when negative (16 MB);
+# mmap_size is in bytes (64 MB). Both are ceilings, not allocations, and fit
+# under the manifest's mem_limit.
 PRAGMAS = """
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
 PRAGMA busy_timeout = 5000;
 PRAGMA foreign_keys = ON;
-PRAGMA cache_size = -64000;
-PRAGMA mmap_size = 268435456;
+PRAGMA cache_size = -16000;
+PRAGMA mmap_size = 67108864;
 PRAGMA temp_store = MEMORY;
 """
 

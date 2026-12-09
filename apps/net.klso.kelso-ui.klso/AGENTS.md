@@ -88,7 +88,7 @@ not set there too. No per-page `<style>`. The dark theme is not designed: it
 is the same tokens with dark values, so the switch works.
 
 **The racing stripes' colors come from `/stripes.css`,** three custom
-properties worked out from the kelso host's id in `stripes.colors`. A
+properties worked out from the kelso id in `stripes.colors`. A
 stylesheet of its own because nothing inline is allowed. They are used nowhere
 else.
 

@@ -208,7 +208,7 @@ def recover(ctx: KelsoCtx, path: Path) -> RecoverResult:
   finally:
     _remove_as_root(scratch)
 
-  result = RecoverResult(kelso_id=states[-1].tags.get("kelso_id", ""))
+  result = RecoverResult(kelso_id=ctx.kelso_id())
   result.linked = _link_backups(ctx, path)
   _mirror_repos(ctx, result)
 
