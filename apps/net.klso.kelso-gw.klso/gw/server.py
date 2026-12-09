@@ -358,13 +358,16 @@ async def _check_sign_in(request, app, passcode, ret):
   return response
 
 
-def _landing(app, sid, ret):
+async def _landing(app, sid, ret):
   """Where a just-linked browser goes: the app's entry path when signed in as an account."""
   passcode = db.sign_in_for(sid, app.id)
-  if not (passcode and passcode["account"]):
+  if not (passcode and passcode["account"]) or app.level != "header":
     return ret
-  started = apps.cached_sign_in(app.id, passcode["account"])
-  entry_path = (started or {}).get("entry_path") or ""
+  try:
+    started = await _start_sign_in(app.id, passcode["account"])
+  except RuntimeError:
+    return ret
+  entry_path = started.get("entry_path") or ""
   if not entry_path:
     return ret
   parts = urlsplit(ret)
@@ -391,7 +394,8 @@ async def callback(
   if _return_host(app, ret) != host:
     return message(request, "This sign-in link is not valid.", 400)
   token = db.link_host(entry["session"], app.id, host)
-  response = RedirectResponse(_landing(app, entry["session"], ret), status_code=302)
+  landing = await _landing(app, entry["session"], ret)
+  response = RedirectResponse(landing, status_code=302)
   for name in request.cookies:
     if name != HOST_COOKIE:
       response.delete_cookie(name, path="/", secure=True)

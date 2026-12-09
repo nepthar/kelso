@@ -18,8 +18,6 @@ from kelso.lib.spec import AppSpec
 
 logger = logging.getLogger("kelso.cli")
 
-LEFTOVERS = (".venv", "__pycache__", ".pytest_cache", ".ruff_cache")
-
 
 def register(subparsers) -> None:
   parser = subparsers.add_parser(
@@ -92,7 +90,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   logger.info(f"Copying {source.name} to {host}:{dest}")
   rsync = ["rsync", "-a", "--delete", "-e", shlex.join(SSH)]
   if source.is_dir():
-    skip = [f"--exclude={name}" for name in LEFTOVERS]
+    skip = [f"--exclude=/{path}" for path in _git_ignored(source, files)]
     copy = subprocess.run(
       [*rsync, "--delete-excluded", *skip, "--relative", *files, f"{host}:{dest}/"],
       cwd=source,
@@ -146,6 +144,22 @@ def _files(source: Path, spec: AppSpec) -> list[str]:
       )
     files.append(src)
   return files
+
+
+def _git_ignored(source: Path, files: list[str]) -> list[str]:
+  """Paths under `files` that git ignores; none when `source` is not in git."""
+  found = subprocess.run(
+    [
+      *("git", "ls-files", "-z", "--others", "--ignored", "--exclude-standard"),
+      *("--directory", "--", *files),
+    ],
+    cwd=source,
+    capture_output=True,
+    text=True,
+  )
+  if found.returncode:
+    return []
+  return [path.rstrip("/") for path in found.stdout.split("\0") if path]
 
 
 def _check(done: subprocess.CompletedProcess) -> None:

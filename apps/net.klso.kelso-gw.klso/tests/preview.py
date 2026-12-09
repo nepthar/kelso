@@ -1,7 +1,7 @@
 """Serves the sign-in host or the admin page over plain http with made-up data, for a look.
 
-  uv run python ../tests/preview.py visitor 9795
-  uv run python ../tests/preview.py admin 9797
+  ./dev.sh preview visitor 9795
+  ./dev.sh preview admin 9797
 
 The users are johnny and maria, password "preview-password", which is also the
 admin password; grandpa is deactivated. `?as=passcode` on the visitor's front page signs the browser in

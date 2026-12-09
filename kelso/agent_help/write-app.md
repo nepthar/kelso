@@ -59,7 +59,14 @@ sidecar on top without maintaining a custom image.
 
 4. **Deploy it:** `kelso deploy <path> <host>` copies the bundle into
    the host's `repos/local`, then loads and starts it there, or updates it if
-   that host already runs it from the same place.
+   that host already runs it from the same place. It copies `manifest.toml` and
+   the `app` volumes, leaving out what git ignores.
+
+   Put the commands you use while working on the app (tests, a local server)
+   in a small `dev.sh` beside `manifest.toml`. Running tools by hand inside an
+   `app` volume leaves their output there (a virtualenv, `node_modules`), and
+   it ships to the host and can break the load. The script can send that
+   output somewhere else.
 
 ## When deploy stops partway
 

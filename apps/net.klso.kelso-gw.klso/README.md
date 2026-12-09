@@ -150,17 +150,18 @@ The 14 days and both limits are changed on the admin page, under Settings.
 
 ## Working on it
 
+Use `dev.sh`, which keeps the virtualenv out of `gw/`:
+
 ```bash
-cd apps/net.klso.kelso-gw.klso/gw
-uv run pytest
+apps/net.klso.kelso-gw.klso/dev.sh test
 ```
 
 To look at the pages with made-up data, over plain http:
 
 ```bash
-uv run python ../tests/preview.py visitor 9795
+apps/net.klso.kelso-gw.klso/dev.sh preview visitor
 ```
 
 ```bash
-uv run python ../tests/preview.py admin 9797
+apps/net.klso.kelso-gw.klso/dev.sh preview admin
 ```

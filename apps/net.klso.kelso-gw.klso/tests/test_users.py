@@ -5,6 +5,8 @@ import db
 from conftest import add_mealie, add_wiki
 from test_visitor import AUTH, MEALIE_HOST, forward_auth
 
+import apps
+
 MEALIE = "net.klso.mealie"
 PASSWORD = "long enough"
 HEADERS = {"origin": AUTH, "x-forwarded-for": "10.0.0.9"}
@@ -44,14 +46,29 @@ def test_a_user_signs_in_and_sees_their_apps(gateway, visitor):
   assert 'name="username"' in visitor.get(f"{AUTH}/").text
 
 
-def test_a_grant_signs_the_user_in_to_the_app_as_its_account(gateway, visitor):
+def test_a_grant_signs_the_user_in_to_the_app_as_its_account(
+  gateway, visitor, monkeypatch
+):
+  monkeypatch.setattr(
+    apps,
+    "_kelsod",
+    lambda method, path, payload=None, timeout=5: {
+      "headers": {"X-Forwarded-User": payload["account"]},
+      "entry_path": "/login?redirect=${return_path}",
+    },
+  )
   uid = add_johnny()
   location = forward_auth(visitor, MEALIE_HOST).headers["location"]
   assert 'name="username"' in visitor.get(location).text
   ret = f"https://{MEALIE_HOST}/recipes?x=1"
   sent = sign_in(visitor, app=MEALIE, **{"return": ret})
   assert sent.status_code == 303
-  token = visitor.get(sent.headers["location"]).cookies["__Host-kelso_gw_host"]
+  linked = visitor.get(sent.headers["location"])
+  assert (
+    linked.headers["location"]
+    == f"https://{MEALIE_HOST}/login?redirect=%2Frecipes%3Fx%3D1"
+  )
+  token = linked.cookies["__Host-kelso_gw_host"]
   cookie = f"__Host-kelso_gw_host={token}"
   allowed = forward_auth(visitor, MEALIE_HOST, cookie)
   assert allowed.status_code == 200

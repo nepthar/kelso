@@ -26,6 +26,8 @@ def remote(kelso_env, monkeypatch):
   real_run = subprocess.run
 
   def run(argv, **kwargs):
+    if argv[0] == "git":
+      return real_run(argv, **kwargs)
     if argv[0] == "ssh":
       argv = [*argv[:-1], argv[-1].removeprefix("PATH=~/.local/bin:$PATH; ")]
     box.calls.append(argv)
@@ -81,14 +83,20 @@ def test_first_deploy_copies_then_loads_and_starts(kelso_env, remote):
   assert len(remote.calls) == 5
 
 
-@pytest.mark.skipif(not shutil.which("rsync"), reason="needs rsync")
-def test_deploy_leaves_out_dev_leftovers_and_the_copy_loads(
+@pytest.mark.skipif(
+  not (shutil.which("rsync") and shutil.which("git")), reason="needs rsync and git"
+)
+def test_deploy_leaves_out_git_ignored_files_and_the_copy_loads(
   kelso_env, remote, tmp_path
 ):
-  venv = remote.bundle / "src" / ".venv" / "bin"
-  venv.mkdir(parents=True)
-  (venv / "python3").symlink_to("/nowhere/python3")
+  subprocess.run(["git", "init", "-q", str(remote.bundle)], check=True)
+  (remote.bundle / ".gitignore").write_text("__pycache__/\n")
+  venv = remote.bundle / "src" / ".venv"
+  (venv / "bin").mkdir(parents=True)
+  (venv / ".gitignore").write_text("*\n")
+  (venv / "bin" / "python3").symlink_to("/nowhere/python3")
   (remote.bundle / "src" / "__pycache__").mkdir()
+  (remote.bundle / "src" / "__pycache__" / "app.pyc").touch()
   (remote.bundle / "src" / "app.py").touch()
   (remote.bundle / "src" / "link").symlink_to("/nowhere/else")
   remote.host_root = tmp_path / "host"
