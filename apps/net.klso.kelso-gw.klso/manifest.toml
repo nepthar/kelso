@@ -27,7 +27,7 @@ gw      = { kind = "app", src = "gw", desc = "The gateway service" }
 venv    = { kind = "temp", desc = "virtual env, dependencies" }
 data    = { kind = "data", desc = "gateway.db: routes, passcodes and sessions" }
 traefik = { kind = "temp", desc = "Traefik's config, written by the gateway service" }
-log     = { kind = "temp", desc = "Traefik's access log, shown on the Status page" }
+log     = { kind = "logs", desc = "Traefik's access log, shown on the Status page" }
 acme    = { kind = "data", desc = "The domain's certificate and its Let's Encrypt account" }
 
 [connections]
