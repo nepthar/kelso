@@ -12,7 +12,7 @@ STATE = "__Host-kelso_gw_state"
 
 def setup_mealie(gw, account="family"):
   add_mealie(gw)
-  gw.store.set_access("net.klso.mealie", "passcode")
+  gw.store.set_auth("net.klso.mealie", True)
   asyncio.run(gw.store.add_passcode("net.klso.mealie", "kitchen", "123456", account))
 
 
@@ -105,7 +105,7 @@ def test_pass_through_sends_only_cookies(gateway, visitor):
 def test_second_app_reuses_visitor_session_only_with_its_own_sign_in(gateway, visitor):
   setup_mealie(gateway)
   add_wiki(gateway)
-  gateway.store.set_access("net.klso.wiki", "passcode")
+  gateway.store.set_auth("net.klso.wiki", True)
   token, _ = sign_in(visitor)
   start = forward_auth(visitor, WIKI_HOST, f"__Host-kelso_gw_host={token}")
   assert start.status_code == 302
@@ -179,6 +179,19 @@ def test_throttle_refuses_right_passcode(gateway, visitor):
   refused = post_passcode(visitor, start, "123456")
   assert refused.status_code == 429
   assert "Too many wrong attempts for mealie" in refused.text
+
+
+def test_wrong_passcodes_on_one_app_do_not_limit_another(gateway, visitor):
+  setup_mealie(gateway)
+  add_wiki(gateway)
+  gateway.store.set_auth("net.klso.wiki", True)
+  asyncio.run(gateway.store.add_passcode("net.klso.wiki", "w", "654321", None))
+  start = forward_auth(visitor, MEALIE_HOST)
+  for _ in range(3):
+    assert post_passcode(visitor, start, "000000").status_code == 401
+  assert post_passcode(visitor, start, "123456").status_code == 429
+  wiki = forward_auth(visitor, WIKI_HOST)
+  assert post_passcode(visitor, wiki, "654321").status_code == 303
 
 
 def test_origin_check(gateway, visitor):
@@ -309,3 +322,17 @@ def test_uppercase_host_with_port_and_clean_throttle(gateway, visitor):
   )
   assert allowed.status_code == 200
   assert gateway.throttle.failures == {}
+
+
+def test_a_paused_app_answers_that_it_is_paused_and_keeps_its_auth(gateway, visitor):
+  setup_mealie(gateway)
+  gateway.store.set_paused("net.klso.mealie", True)
+  for path in ("/", "/recipes", "/.kelso/open"):
+    paused = visitor.get(f"https://{MEALIE_HOST}{path}")
+    assert paused.status_code == 503 and "mealie is paused" in paused.text
+  assert visitor.get(f"https://{MEALIE_HOST}/static/gw.css").status_code == 200
+  assert visitor.get(f"{AUTH}/").status_code == 200
+
+  gateway.store.set_paused("net.klso.mealie", False)
+  assert gateway.store.access("net.klso.mealie") == db.Access(auth=True)
+  assert visitor.get(f"https://{MEALIE_HOST}/.kelso/open").status_code == 302

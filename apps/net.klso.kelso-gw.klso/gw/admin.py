@@ -36,7 +36,7 @@ ACCESS_LOG_TAIL = 64 * 1024
 class RouteRow(NamedTuple):
   host: str
   app: apps.App
-  access: str
+  access: db.Access
   upstream: str
 
 
@@ -45,7 +45,7 @@ class RouteGroup(NamedTuple):
   note: str
   empty: str
   # (app, its access, how many passcodes and grants let visitors in)
-  apps: list[tuple[apps.App, str, int]]
+  apps: list[tuple[apps.App, db.Access, int]]
 
 
 def _done(to: str) -> RedirectResponse:
@@ -265,7 +265,7 @@ def build_admin(gw) -> FastAPI:
 
   def _route_rows(loaded_apps, access):
     rows = [
-      RouteRow(host, app, access.get(app.id, "pass"), upstream)
+      RouteRow(host, app, access.get(app.id, db.Access()), upstream)
       for app in loaded_apps.values()
       for host, upstream in app.routes
     ]
@@ -306,7 +306,7 @@ def build_admin(gw) -> FastAPI:
     """The routed apps by who made their routes: kelso, each token, then this page."""
     by_maker: dict[str, list] = {}
     for app in sorted(loaded_apps.values(), key=lambda a: a.name):
-      row = (app, access.get(app.id, "pass"), counts.get(app.id, 0))
+      row = (app, access.get(app.id, db.Access()), counts.get(app.id, 0))
       by_maker.setdefault(app.makers, []).append(row)
     groups = []
     addresses = {token["name"]: token["address"] for token in store.tokens()}
@@ -375,27 +375,19 @@ def build_admin(gw) -> FastAPI:
   async def admin_new_route(request: Request):
     return _new_route_page(request)
 
-  @admin.post("/admin/access")
-  async def set_access(request: Request):
-    """Applies each `access.<app id>` field that changed; set_access signs visitors out."""
-    form = await request.form()
-    loaded_apps = routes.loaded()
-    wanted = {
-      key.removeprefix("access."): value
-      for key, value in form.items()
-      if key.startswith("access.")
-    }
-    for app, value in wanted.items():
-      if app not in loaded_apps:
-        return _routes_page(request, f"{app} is not routed through this gateway.", 400)
-      if value not in ("pass", "passcode"):
-        return _routes_page(
-          request, f"{value} is not an access; it is pass or passcode.", 400
-        )
-    now = store.all_access()
-    for app, value in wanted.items():
-      if now.get(app, "pass") != value:
-        store.set_access(app, value)
+  @admin.post("/admin/routes/auth")
+  async def set_auth(request: Request, app: str = Form(), on: int = Form()):
+    if app not in routes.loaded():
+      return _routes_page(request, f"{app} is not routed through this gateway.", 400)
+    store.set_auth(app, bool(on))
+    gw.write_traefik()
+    return _done("/admin/routes")
+
+  @admin.post("/admin/routes/paused")
+  async def set_paused(request: Request, app: str = Form(), paused: int = Form()):
+    if app not in routes.loaded():
+      return _routes_page(request, f"{app} is not routed through this gateway.", 400)
+    store.set_paused(app, bool(paused))
     gw.write_traefik()
     return _done("/admin/routes")
 
@@ -464,7 +456,7 @@ def build_admin(gw) -> FastAPI:
       request,
       "domain_accounts.html",
       status,
-      title="Domain accounts",
+      title="Accounts",
       here=ACCOUNTS,
       error=error,
       rows=store.domain_accounts(),
@@ -495,9 +487,7 @@ def build_admin(gw) -> FastAPI:
       error=error,
       domain_account=domain_account,
       # (the grant, its app if still routed, that app's access)
-      grants=[
-        (g, loaded_apps.get(g["app"]), access.get(g["app"], "pass")) for g in grants
-      ],
+      grants=[(g, loaded_apps.get(g["app"]), access.get(g["app"])) for g in grants],
       ungranted=sorted(
         (a for a in loaded_apps.values() if a.id not in have), key=lambda a: a.name
       ),
@@ -615,7 +605,7 @@ def build_admin(gw) -> FastAPI:
       rows=rows,
       apps=sorted(loaded_apps.values(), key=lambda a: a.name),
       per_app=store.passcode_counts(),
-      rate=store.settings["attempts_per_minute_global"],
+      rate=store.settings["passcode_attempts_per_minute"],
       add=add,
     )
 

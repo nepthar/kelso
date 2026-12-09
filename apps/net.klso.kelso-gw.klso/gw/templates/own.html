@@ -1,4 +1,4 @@
-{#- A signed-in domain account's own page on the sign-in host: its apps, then its details. -#}
+{#- A signed-in domain account on the sign-in host: its apps, or with `settings` its details. -#}
 {% set d = domain_account %}
 {% extends "base.html" %}
 {% from "macros.html" import card, empty %}
@@ -10,11 +10,15 @@
   <div class="who">
     <div class="side-brand">{{ mdi("dune") }}<span class="side-name"><span class="side-host">{{ d.name or d.username }}</span>
       <span class="side-version">{{ d.username }}@{{ domain }}</span></span></div>
-    <form method="post" action="/sign-out"><button>Sign out</button></form>
+    <div class="who-actions">
+      <a class="btn" href="{{ '/' if settings else '/settings' }}">{{ 'Your apps' if settings else 'Settings' }}</a>
+      <form method="post" action="/sign-out"><button>Sign out</button></form>
+    </div>
   </div>
   {% if error %}<div class="notice error"><b>{{ error }}</b></div>{% endif %}
   {% if saved %}<div class="notice">{{ saved }}</div>{% endif %}
 
+  {% if not settings %}
   {% call card("Your apps") %}
   {% if grants %}
   <div class="card-body app-cards">
@@ -31,6 +35,7 @@
   {{ empty("You have not been granted access to any app yet.") }}
   {% endif %}
   {% endcall %}
+  {% else %}
 
   {% call card("You") %}
   <form method="post" action="/own/profile" class="card-body fields">
@@ -68,5 +73,6 @@
     </tbody>
   </table></div>
   {% endcall %}
+  {% endif %}
 </div>
 {% endblock %}

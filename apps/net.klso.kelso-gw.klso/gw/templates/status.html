@@ -5,12 +5,12 @@
 {% call card("Routes", note="Every host this gateway answers") %}
 {% if routes %}
 <div class="scroll"><table>
-  <thead><tr><th>Host</th><th>App</th><th>Access</th><th>Destination</th><th>Made by</th></tr></thead>
+  <thead><tr><th>Host</th><th>App</th><th>Auth gateway</th><th>Destination</th><th>Made by</th></tr></thead>
   <tbody>
   <tr><td class="name">{{ out("https://" ~ auth_host ~ "/", auth_host) }}</td><td>sign-in host</td><td></td><td class="mono muted">this gateway</td><td></td></tr>
   {% for r in routes %}
   <tr><td class="name">{{ out("https://" ~ r.host ~ "/", r.host) }}</td><td>{{ r.app.name }}</td>
-    <td>{{ r.access }}</td><td class="mono muted">{{ r.upstream }}</td><td>{{ "you" if r.app.made_by[r.host] == "admin" else r.app.made_by[r.host] }}</td></tr>
+    <td>{% if r.access.paused %}<span class="status attention"><span class="mark"></span>paused</span>{% else %}{{ "on" if r.access.auth else "off" }}{% endif %}</td><td class="mono muted">{{ r.upstream }}</td><td>{{ "you" if r.app.made_by[r.host] == "admin" else r.app.made_by[r.host] }}</td></tr>
   {% endfor %}
   </tbody>
 </table></div>
@@ -52,7 +52,7 @@
 {% endif %}
 {% endcall %}
 
-{% call card("Requests", note="Live from Traefik's access log, newest first. The admin page's own requests are left out.") %}
+{% call card("Requests", note="The last 100, live from Traefik's access log, newest first. The admin page's own requests are left out.") %}
 <div class="scroll"><table id="requests" data-from="/admin/status/requests" hidden>
   <thead><tr><th>Time</th><th>Address</th><th>Host</th><th>Request</th><th>Status</th><th>Took</th></tr></thead>
   <tbody></tbody>

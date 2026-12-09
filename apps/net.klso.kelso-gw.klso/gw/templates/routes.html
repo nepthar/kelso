@@ -7,20 +7,24 @@
 {% call card(group.title, note=group.note) %}
 {% if group.apps %}
 <div class="scroll"><table>
-  <thead><tr><th>App</th><th>Access</th><th>Hosts</th><th>Destination</th><th class="act"></th></tr></thead>
+  <thead><tr><th>App</th><th>Auth gateway</th><th>Hosts</th><th>Destination</th><th class="act"></th></tr></thead>
   <tbody>
   {% for app, access, n in group.apps %}
   <tr>
     <td class="name">{{ app.name }}{% if not app.own_subdomain %}<span class="sub">{{ app.id }}</span>{% endif %}</td>
     <td>
-      <select form="access-form" name="access.{{ app.id }}" data-saved="{{ access }}" aria-label="Access for {{ app.name }}">
-        {% for value in ["pass", "passcode"] %}<option{{ " selected" if value == access }}>{{ value }}</option>{% endfor %}
-      </select>
-      {% if access == "passcode" and not n %}<div class="flag"><a class="warnish" href="/admin/passcodes?add={{ app.id | urlencode }}">no passcodes or grants: no one can get in</a></div>{% endif %}
+      <form method="post" action="/admin/routes/auth"{% if access.auth %} data-confirm="Turn the auth gateway off for {{ app.name }}? Anyone can then reach it, and the browsers signed in to it here are signed out."{% endif %}>
+        <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="on" value="{{ 0 if access.auth else 1 }}">
+        <button class="switch" role="switch" aria-checked="{{ 'true' if access.auth else 'false' }}" aria-label="Auth gateway for {{ app.name }}" title="{{ 'Turn off' if access.auth else 'Turn on' }}"></button>
+      </form>
+      {% if access.paused %}<span class="status attention"><span class="mark"></span>paused</span>{% endif %}
+      {% if access.auth and not n %}<div class="flag"><a class="warnish" href="/admin/passcodes?add={{ app.id | urlencode }}">no passcodes or grants: no one can get in</a></div>{% endif %}
     </td>
     <td class="hosts">{% for host in app.hosts %}<div>{{ out("https://" ~ host ~ "/", host) }}</div>{% endfor %}</td>
     <td class="mono muted">{{ app.routes | map("last") | join(", ") }}</td>
     <td class="act">
+      <form method="post" action="/admin/routes/paused"{% if not access.paused %} data-confirm="Pause {{ app.name }}? No one reaches it until you resume it. Sign-ins are kept."{% endif %}>
+        <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="paused" value="{{ 0 if access.paused else 1 }}">{{ icon_button("Resume" if access.paused else "Pause", "play" if access.paused else "pause") }}</form>
       <form method="post" action="/admin/routes/delete" data-confirm="{% if app.own_subdomain %}Remove {{ app.hosts[0] }}? Its passcodes and sign-ins go with it.{% elif app.makers == 'kelso' %}Remove {{ app.hosts | join(', ') }}? kelso puts it back the next time {{ app.name }} is loaded or restarted.{% else %}Remove {{ app.hosts | join(', ') }}? {{ app.makers }} made it and may put it back.{% endif %}">
         <input type="hidden" name="app" value="{{ app.id }}">{{ icon_button("Remove route", "delete-outline", danger=true) }}</form>
     </td>
@@ -34,20 +38,12 @@
 {% endcall %}
 {% endfor %}
 
-{% if routed %}
-{% call card("Access", note="Pass: the gateway passes visitors on to the app's own sign-in, if it has one. Passcode: a visitor types one of the app's passcodes first, or signs in with a domain account granted the app.") %}
-<form method="post" action="/admin/access" id="access-form" class="card-foot form-buttons">
-  <button class="default" disabled>Sign out affected visitors and change access</button>
-</form>
-{% endcall %}
-{% endif %}
-
 {% if left %}
-{% call card("No longer routed", note="kelso removed these apps' routes. Their access, passcodes and grants are kept until you remove them.") %}
+{% call card("No longer routed", note="kelso removed these apps' routes. Their settings here, passcodes and grants are kept until you remove them.") %}
 <div class="scroll"><table><tbody>
   {% for app_id in left %}
   <tr><td class="name">{{ app_id }}</td>
-    <td class="act"><form method="post" action="/admin/apps/delete" data-confirm="Remove {{ app_id }}'s access, passcodes and grants?"><input type="hidden" name="app" value="{{ app_id }}">{{ icon_button("Remove access and passcodes", "delete-outline", danger=true) }}</form></td></tr>
+    <td class="act"><form method="post" action="/admin/apps/delete" data-confirm="Remove {{ app_id }}'s settings here, passcodes and grants?"><input type="hidden" name="app" value="{{ app_id }}">{{ icon_button("Remove settings and passcodes", "delete-outline", danger=true) }}</form></td></tr>
   {% endfor %}
 </tbody></table></div>
 {% endcall %}

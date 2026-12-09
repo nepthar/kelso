@@ -168,7 +168,7 @@ class KelsoStore:
     found = self._store.read(KELSO_ID_KEY)
     if isinstance(found, str) and found:
       return found
-    made = secrets.token_hex(4)
+    made = secrets.token_hex(8)
     self._store.write(KELSO_ID_KEY, made)
     return made
 

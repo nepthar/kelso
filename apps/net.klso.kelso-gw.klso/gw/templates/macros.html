@@ -27,8 +27,8 @@
 <button class="ribbon">{{ glyph(icon) }}<span>{{ label }}</span></button>
 {%- endmacro %}
 
-{% macro icon_button(label, icon, danger=false) -%}
-<button class="icon{{ ' danger' if danger }}" title="{{ label }}" aria-label="{{ label }}">{{ mdi(icon) }}</button>
+{% macro icon_button(label, icon, danger=false, disabled=false) -%}
+<button class="icon{{ ' danger' if danger }}" title="{{ label }}" aria-label="{{ label }}"{{ " disabled" if disabled }}>{{ mdi(icon) }}</button>
 {%- endmacro %}
 
 {% macro strength() -%}
@@ -41,11 +41,11 @@
 
 {#- How an account mapping stands: in use, or why it is not. -#}
 {% macro mapping_status(app, access) -%}
-{% if app and access == "passcode" %}<span class="status ok"><span class="mark"></span>ok</span>
+{% if app and access and access.auth %}<span class="status ok"><span class="mark"></span>ok</span>
 {% elif not app %}<span class="status danger"><span class="mark"></span>unused</span>
 <a class="sub sans" href="/admin/routes">app no longer routed</a>
 {% else %}<span class="status attention"><span class="mark"></span>unused</span>
-<a class="sub sans" href="/admin/routes">access is pass: anyone gets in</a>{% endif %}
+<a class="sub sans" href="/admin/routes">auth gateway is off: anyone gets in</a>{% endif %}
 {%- endmacro %}
 
 {#- The app and app account fields of an account mapping, for a passcode or a
@@ -69,7 +69,7 @@
 <form method="post" action="/admin/domain-accounts/{{ d.id }}/active"{% if d.active %} data-confirm="Deactivate {{ d.username }}? Their browsers are signed out and they cannot sign in until you activate them again. Their grants are kept."{% endif %}>
   <input type="hidden" name="active" value="{{ 0 if d.active else 1 }}"><input type="hidden" name="back" value="{{ back }}">
   {% set label = "Deactivate" if d.active else "Activate" %}
-  {% if ribbon %}{{ glyph_button(label, "user-off" if d.active else "user-on") }}{% else %}<button>{{ label }}</button>{% endif %}
+  {% if ribbon %}{{ glyph_button(label, "user-off" if d.active else "user-on") }}{% else %}{{ icon_button(label, "pause" if d.active else "play") }}{% endif %}
 </form>
 {%- endmacro %}
 

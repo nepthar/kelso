@@ -344,7 +344,7 @@ def _holds_volumes(root: Path) -> bool:
 def backups_view(ctx: KelsoCtx) -> dict[str, Any]:
   config = ctx.config
   view: dict[str, Any] = {
-    "kelso_id": ctx.kelso_db.kelso_id(),
+    "kelso_id": ctx.kelso_id(),
     "schedule": config.backup.schedule,
     "keep": config.backup.keep.model_dump(),
     "last_run": ctx.kelso_db.last_backup_run(),

@@ -35,7 +35,7 @@ def test_admin_signs_in_with_the_password_and_out(gateway):
 
 def test_admin_sign_in_is_not_limited_and_never_takes_an_empty_password(gateway):
   client = _client(gateway)
-  for _ in range(gateway.store.settings["attempts_per_minute_global"] + 1):
+  for _ in range(gateway.store.settings["passcode_attempts_per_minute"] + 1):
     client.post("/admin/sign-in", data={"password": "nope"})
   ok = client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
   assert ok.status_code == 303
@@ -47,7 +47,7 @@ def test_admin_sign_in_is_not_limited_and_never_takes_an_empty_password(gateway)
 
 def test_status_lists_domains_and_ends_a_visitor_session(gateway, admin, visitor):
   add_mealie(gateway)
-  admin.post("/admin/access", data={"access.net.klso.mealie": "passcode"})
+  admin.post("/admin/routes/auth", data={"app": "net.klso.mealie", "on": 1})
   data = {"app": "net.klso.mealie", "name": "k", "passcode": "123456", "account": ""}
   admin.post("/admin/passcodes", data=data)
   sign_in(visitor)
@@ -62,17 +62,17 @@ def test_status_lists_domains_and_ends_a_visitor_session(gateway, admin, visitor
 
 def test_admin_post_checks_origin(gateway, admin):
   add_mealie(gateway)
-  data = {"access.net.klso.mealie": "passcode"}
-  bad = admin.post("/admin/access", data=data, headers={"origin": "https://evil"})
+  data = {"app": "net.klso.mealie", "on": 1}
+  bad = admin.post("/admin/routes/auth", data=data, headers={"origin": "https://evil"})
   assert bad.status_code == 403
-  assert gateway.store.access("net.klso.mealie") == "pass"
-  assert admin.post("/admin/access", data=data).status_code == 303
-  assert gateway.store.access("net.klso.mealie") == "passcode"
+  assert not gateway.store.access("net.klso.mealie").auth
+  assert admin.post("/admin/routes/auth", data=data).status_code == 303
+  assert gateway.store.access("net.klso.mealie").auth
 
 
 def test_admin_adds_and_deletes_passcode(gateway, admin, visitor):
   add_mealie(gateway)
-  admin.post("/admin/access", data={"access.net.klso.mealie": "passcode"})
+  admin.post("/admin/routes/auth", data={"app": "net.klso.mealie", "on": 1})
   short = {"app": "net.klso.mealie", "name": "k", "passcode": "123", "account": ""}
   refused = admin.post("/admin/passcodes", data=short)
   assert refused.status_code == 400 and "data-open-now" in refused.text
@@ -81,7 +81,7 @@ def test_admin_adds_and_deletes_passcode(gateway, admin, visitor):
   assert gateway.store.passcodes()[0]["account"] == "family"
 
   token, _ = sign_in(visitor)
-  gateway.store.set_access("net.klso.gone", "pass")
+  gateway.store.set_auth("net.klso.gone", False)
   assert "net.klso.gone" in admin.get("/admin/routes").text
   assert "unused" not in admin.get("/admin/passcodes").text
   assert list(gateway.store.passcode_sign_in_counts().values()) == [1]
@@ -92,16 +92,16 @@ def test_admin_adds_and_deletes_passcode(gateway, admin, visitor):
     == 302
   )
   admin.post("/admin/passcodes", data=data)
-  admin.post("/admin/access", data={"access.net.klso.mealie": "pass"})
+  admin.post("/admin/routes/auth", data={"app": "net.klso.mealie", "on": 0})
   page = admin.get("/admin/passcodes").text
-  assert "unused" in page and "access is pass" in page
+  assert "unused" in page and "auth gateway is off" in page
   gateway.store.delete_route("mealie")
   assert "app no longer routed" in admin.get("/admin/passcodes").text
 
 
 def test_admin_change_passcode_and_unloaded_app_refusal(gateway, admin):
   add_mealie(gateway)
-  admin.post("/admin/access", data={"access.net.klso.mealie": "passcode"})
+  admin.post("/admin/routes/auth", data={"app": "net.klso.mealie", "on": 1})
   admin.post(
     "/admin/passcodes",
     data={
@@ -140,7 +140,7 @@ def test_admin_change_passcode_and_unloaded_app_refusal(gateway, admin):
   )
   assert (
     admin.post(
-      "/admin/access", data={"access.net.klso.unknown": "passcode"}
+      "/admin/routes/auth", data={"app": "net.klso.unknown", "on": 1}
     ).status_code
     == 400
   )
@@ -226,7 +226,7 @@ def test_admin_adds_and_deletes_a_route_to_another_host(gateway, admin, api):
   )
   assert taken.status_code == 409
 
-  gateway.store.set_access("route:tv.media", "passcode")
+  gateway.store.set_auth("route:tv.media", True)
   assert (
     admin.post("/admin/routes/delete", data={"app": "route:tv.media"}).status_code
     == 303
@@ -246,20 +246,18 @@ def test_admin_refuses_a_bad_route_and_removes_a_kelso_route(gateway, admin):
   ):
     assert admin.post("/admin/routes", data=bad).status_code == 400
   assert "tls" not in written_http(gateway)["routers"]["net-klso-mealie-0"]
-  gateway.store.set_access("net.klso.mealie", "passcode")
+  gateway.store.set_auth("net.klso.mealie", True)
   asyncio.run(gateway.store.add_passcode("net.klso.mealie", "k", "123456", None))
   admin.post("/admin/routes/delete", data={"app": "net.klso.mealie"})
   assert gateway.store.route("mealie") is None
-  assert (
-    gateway.store.access("net.klso.mealie") == "passcode" and gateway.store.passcodes()
-  )
+  assert gateway.store.access("net.klso.mealie").auth and gateway.store.passcodes()
 
 
 def test_settings_are_kept_and_take_effect(gateway, admin):
   data = {
     "session_days": "3",
-    "attempts_per_minute": "2",
-    "attempts_per_minute_global": "9",
+    "passcode_attempts_per_minute": "9",
+    "password_attempts_per_minute": "2",
   }
   welcome = {"welcome": " The Parkers' apps "}
   assert admin.post("/admin/settings", data=data | welcome).status_code == 303
@@ -457,7 +455,7 @@ def test_starting_signs_every_admin_out(gateway, admin):
 
 def test_routes_page_counts_grants_as_a_way_in(gateway, admin):
   add_mealie(gateway)
-  gateway.store.set_access("net.klso.mealie", "passcode")
+  gateway.store.set_auth("net.klso.mealie", True)
   assert "no one can get in" in admin.get("/admin/routes").text
   aid = asyncio.run(gateway.store.add_domain_account("johnny", "", "long enough"))
   gateway.store.put_grant(aid, "net.klso.mealie", None)

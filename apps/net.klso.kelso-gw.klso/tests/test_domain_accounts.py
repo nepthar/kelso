@@ -11,7 +11,7 @@ HEADERS = {"origin": AUTH, "x-forwarded-for": "10.0.0.9"}
 
 def add_johnny(gw, account="steve"):
   add_mealie(gw)
-  gw.store.set_access(MEALIE, "passcode")
+  gw.store.set_auth(MEALIE, True)
   asyncio.run(gw.store.add_domain_account("johnny", "Johnny", PASSWORD))
   uid = asyncio.run(gw.store.check_domain_account("johnny", PASSWORD))["id"]
   if account is not False:
@@ -101,11 +101,25 @@ def test_wrong_passwords_are_limited(gateway, visitor):
   assert sign_in(visitor).status_code == 429
 
 
+def test_wrong_passwords_on_one_account_do_not_limit_another(gateway, visitor):
+  add_johnny(gateway)
+  asyncio.run(gateway.store.add_domain_account("maria", "Maria", PASSWORD))
+  for _ in range(3):
+    assert sign_in(visitor, password="wrong").status_code == 401
+  for name in ("nobody", "someone-else", "a-third", "a-fourth"):
+    assert sign_in(visitor, username=name).status_code == 401
+  assert sign_in(visitor).status_code == 429
+  assert sign_in(visitor, username="maria").status_code == 303
+
+
 def test_a_domain_account_changes_its_own_profile_and_password(gateway, visitor):
   uid = add_johnny(gateway)
   _, phone = gateway.store.new_visitor_session("10.0.0.7", "Firefox/1", uid)
   sign_in(visitor)
-  assert "10.0.0.7" in visitor.get(f"{AUTH}/").text
+  home = visitor.get(f"{AUTH}/").text
+  assert "Your apps" in home and "10.0.0.7" not in home
+  settings = visitor.get(f"{AUTH}/settings").text
+  assert "10.0.0.7" in settings and "Your apps</h2>" not in settings
 
   post(visitor, "/own/profile", name="John", email="j@example.com")
   assert gateway.store.domain_account(uid)["email"] == "j@example.com"
@@ -215,7 +229,7 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
     {"domain_account_id": uid, "app": MEALIE, "account": "family"}
   ]
   page = admin.get(f"/admin/domain-accounts/{uid}").text
-  assert "access is pass" in page and "new-password" not in page
+  assert "auth gateway is off" in page and "new-password" not in page
 
   sign_in(visitor, password=first)
   assert len(gateway.store.domain_account_sessions(uid)) == 1

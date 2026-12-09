@@ -62,8 +62,14 @@ def _restore_everything(path: Path, ctx: KelsoCtx, *, yes: bool) -> None:
   # Restore's progress goes to stderr; the layout belongs before it.
   sys.stdout.flush()
   own = path.resolve() == ctx.config.backups_root.resolve()
+  was = ctx.kelso_id()
   result = recover(ctx, path)
   print(f"Restored kelso {result.kelso_id}'s configuration and state")
+  if result.kelso_id != was:
+    print(
+      f"Warning: this was kelso {was}; it is now {result.kelso_id}, the kelso "
+      f"the backups came from. Its apps see the new ${{klso.kelso_id}}."
+    )
   for name in result.mirrored:
     print(f"Fetched repo {name}")
   for app in result.restored:

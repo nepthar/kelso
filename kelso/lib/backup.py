@@ -316,7 +316,7 @@ def backup_app(
   from kelso.lib.lifecycle.run import start, stop
 
   tags = {
-    "kelso_id": ctx.kelso_db.kelso_id(),
+    "kelso_id": ctx.kelso_id(),
     "app": str(app),
     "version": _version(ctx, app),
     "reason": reason,
@@ -366,7 +366,7 @@ def backup_app(
 
 def backup_state(ctx: KelsoCtx, restic: Restic, *, reason: str, run: str) -> str:
   tags = {
-    "kelso_id": ctx.kelso_db.kelso_id(),
+    "kelso_id": ctx.kelso_id(),
     STATE: "kelso",
     "reason": reason,
     "run": run,

@@ -270,3 +270,10 @@ def test_each_real_change_records_its_kind(tmp_path, change, kind):
   change(store)
   pending = changes_since_start(path)
   assert getattr(pending, kind)
+
+
+def test_kelso_id_is_made_once_and_outlives_a_rekey(kelso_env):
+  kelso_id = _ctx(kelso_env).kelso_id()
+  assert len(kelso_id) == 16 and int(kelso_id, 16) >= 0
+  assert kelso_env.run("secret", "rekey").returncode == 0
+  assert _ctx(kelso_env).kelso_id() == kelso_id

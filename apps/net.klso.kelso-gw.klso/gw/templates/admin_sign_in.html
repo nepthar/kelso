@@ -1,5 +1,6 @@
 {% extends "box.html" %}
-{% block title %}Sign in · Kelso Gateway{% endblock %}
+{% block title %}Sign in · Gateway Admin{% endblock %}
+{% block brand %}<div class="side-brand">{{ mdi("dune") }}<span class="side-host">Gateway Admin</span></div>{% endblock %}
 {% block heading %}Admin sign-in{% endblock %}
 {% block box %}
 {% if error %}<div class="notice error"><b>{{ error }}</b></div>{% endif %}

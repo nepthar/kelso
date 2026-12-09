@@ -24,22 +24,24 @@ MIGRATIONS = Path(__file__).parent / "migrations"
 # What the Settings page sets, with the value each has until it is set.
 DEFAULTS = {
   "session_days": 14,
-  "attempts_per_minute": 5,
-  "attempts_per_minute_global": 20,
+  # Wrong guesses a minute: at one app's passcodes, and at one domain account's password.
+  "passcode_attempts_per_minute": 20,
+  "password_attempts_per_minute": 5,
   # Shown above the sign-in form; empty says "Welcome to <domain>".
   "welcome": "",
 }
 ADMIN_SECONDS = 12 * 3600
 
-# Set on every connection. cache_size is in KiB when negative (64 MB);
-# mmap_size is in bytes (256 MB). Both are ceilings, not allocations.
+# Set on every connection. cache_size is in KiB when negative (16 MB);
+# mmap_size is in bytes (64 MB). Both are ceilings, not allocations, and fit
+# under the manifest's mem_limit.
 PRAGMAS = """
 PRAGMA journal_mode = WAL;
 PRAGMA synchronous = NORMAL;
 PRAGMA busy_timeout = 5000;
 PRAGMA foreign_keys = ON;
-PRAGMA cache_size = -64000;
-PRAGMA mmap_size = 268435456;
+PRAGMA cache_size = -16000;
+PRAGMA mmap_size = 67108864;
 PRAGMA temp_store = MEMORY;
 """
 
@@ -61,6 +63,13 @@ UNLINKED = (
 RESERVED_TOKEN_NAMES = {"kelso", "admin"}
 # A token's address when its apps are on the gateway's own host. Not a host name.
 THIS_HOST = "this host"
+
+
+class Access(NamedTuple):
+  """An app's row on the Routes page: its auth gateway switch and its pause button."""
+
+  auth: bool = False
+  paused: bool = False
 
 
 class AuthResult(NamedTuple):
@@ -113,7 +122,7 @@ class Store:
     # Goes up whenever routes or apps change, for RouteCache.
     self.routes_version = 0
     self.settings: dict = dict(DEFAULTS)
-    self._access: dict[str, str] = {}
+    self._access: dict[str, Access] = {}
     self._written: dict[int, float] = {}
     self.connect()
 
@@ -138,7 +147,10 @@ class Store:
     self.settings.update(
       {row["name"]: row["value"] for row in self.q("SELECT * FROM settings")}
     )
-    self._access = {row["app"]: row["access"] for row in self.q("SELECT * FROM access")}
+    self._access = {
+      row["app"]: Access(bool(row["auth"]), bool(row["paused"]))
+      for row in self.q("SELECT * FROM access")
+    }
     self._written.clear()
 
   def close(self):
@@ -241,15 +253,28 @@ class Store:
   def all_access(self):
     return dict(self._access)
 
-  def access(self, app):
-    return self._access.get(app, "pass")
+  def access(self, app) -> Access:
+    return self._access.get(app, Access())
 
-  def set_access(self, app, value):
+  def _set_access(self, app, access: Access):
+    self.q(
+      "INSERT OR REPLACE INTO access (app, auth, paused) VALUES (?, ?, ?)",
+      app,
+      int(access.auth),
+      int(access.paused),
+    )
+    self._access[app] = access
+
+  def set_auth(self, app, on: bool):
+    """Turns an app's auth gateway on or off; off signs its visitors out."""
     with self._tx():
-      self.q("INSERT OR REPLACE INTO access (app, access) VALUES (?, ?)", app, value)
-      self._access[app] = value
-      if value != "passcode":
+      self._set_access(app, self.access(app)._replace(auth=on))
+      if not on:
         self.end_app_sign_ins(app)
+
+  def set_paused(self, app, paused: bool):
+    with self._tx():
+      self._set_access(app, self.access(app)._replace(paused=paused))
 
   def passcodes(self):
     return self.q("SELECT id, app, name, account FROM passcodes ORDER BY app, name")

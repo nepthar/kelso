@@ -165,6 +165,10 @@ class KelsoCtx:
   def kelso_db(self) -> KelsoStore:
     return KelsoStore.from_config(self.config)
 
+  def kelso_id(self) -> str:
+    """This kelso's id: 64 random bits in hex, made once and kept in kelsodb."""
+    return self.kelso_db.kelso_id()
+
   def run_path(self, app: AppID | str) -> Path:
     app_id = str(app)
     return self.config.run_root / app_id

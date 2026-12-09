@@ -568,7 +568,7 @@ HOST_VOLUMES = {
 }
 
 BACKUPS = {
-  "kelso_id": "3fa9c2d1",
+  "kelso_id": "3fa9c2d18b04e6a7",
   "schedule": "0 3 * * *",
   "keep": {"daily": 3, "weekly": 2, "monthly": 1, "manual": 5},
   "last_run": {

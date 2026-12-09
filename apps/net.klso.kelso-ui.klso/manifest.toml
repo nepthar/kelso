@@ -18,7 +18,6 @@ no_password = { default = "off", desc = "Testing only: i-swear-im-just-testing-t
 subdomain   = { default = "kelso" }
 # Group 0: up with kelsod, and left running by "Stop all apps".
 start_group = { default = "0" }
-instance_id = { secret = true, default = "{hex:4}", desc = "Shown beside the hostname, to tell kelso-ui installs apart" }
 
 [volumes]
 ui   = { kind = "app", src = "ui", desc = "The application"}
@@ -43,7 +42,7 @@ KELSO_SOCKET            = "${conn.admin.socket}"
 KELSO_API               = "${api_address}"
 ADMIN_PASSWORD           = "${admin_pass}"
 KELSO_UI_NO_PASSWORD     = "${no_password}"
-KELSO_UI_ID              = "${instance_id}"
+KELSO_UI_ID              = "${klso.kelso_id}"
 TLS_DOMAIN               = "${klso.domain}"
 KELSO_UI_SETTINGS        = "/settings/settings.json"
 PORT                     = "8080"

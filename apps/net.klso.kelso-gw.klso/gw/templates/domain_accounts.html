@@ -3,7 +3,7 @@
 {% block headnote %}{{ count(rows | length, "domain account") }}{% endblock %}
 {% block toolbar %}{{ command_dialog("Add", "add-account-dialog", "plus-box-outline") }}{% endblock %}
 {% block content %}
-{% call card("Domain accounts", note="Each signs in once at " ~ domain ~ " and reaches every app you grant it") %}
+{% call card("Accounts", note="Each signs in once at " ~ domain ~ " and reaches every app you grant it") %}
 {% if rows %}
 <div class="scroll"><table class="rows">
   <thead><tr><th>Username</th><th>Name</th><th>Email</th><th>Grants</th><th>Signed in</th><th>Status</th><th class="act"></th></tr></thead>

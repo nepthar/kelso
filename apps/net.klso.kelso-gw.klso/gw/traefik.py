@@ -40,7 +40,18 @@ def traefik_config(loaded_apps, access, domain: str, auth_host: str) -> dict:
   middlewares = {"gw-https": {"redirectScheme": {"scheme": "https"}}}
   for app in sorted(loaded_apps.values(), key=lambda a: a.id):
     key = re.sub(r"[^a-z0-9]", "-", app.id.lower())
-    gateway = access.get(app.id) == "passcode"
+    paused = app.id in access and access[app.id].paused
+    if paused:
+      for i, (host, _) in enumerate(app.routes):
+        routers[f"{key}-{i}"] = {
+          "entryPoints": ["websecure"],
+          "rule": f"Host(`{host}`)",
+          "service": "gw-main",
+        }
+        if tls := _nested_tls(host, domain):
+          routers[f"{key}-{i}"]["tls"] = tls
+      continue
+    gateway = app.id in access and access[app.id].auth
     if gateway:
       names = ["Cookie", *app.header_names]
       middlewares[f"{key}-auth"] = {

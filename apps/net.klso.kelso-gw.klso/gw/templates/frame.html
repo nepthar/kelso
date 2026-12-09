@@ -1,6 +1,6 @@
 {#- The handler passes `back=` for a page reached from another page. -#}
 {% extends "base.html" %}
-{% block title %}{{ title }} · Kelso Gateway{% endblock %}
+{% block title %}{{ title }} · Gateway Admin{% endblock %}
 {% block body %}
 <div class="frame">
 <nav class="side" aria-label="Sections">
@@ -8,11 +8,11 @@
   <input type="checkbox" class="side-toggle" aria-label="Sections" autocomplete="off">
   <span class="side-burger" aria-hidden="true">{{ line_icon("menu") }}</span>
   <a class="side-brand" href="/admin/status">{{ mdi("dune") }}
-    <span class="side-name"><span class="side-host">Kelso Gateway</span>
+    <span class="side-name"><span class="side-host">Gateway Admin</span>
       <span class="side-version"><span class="mark ok"></span>{{ domain }}</span></span></a>
   <div class="side-section">
     <div class="side-label">Gateway</div>
-    {% for href, label, icon in [("/admin/status", "Status", "overview"), ("/admin/routes", "Routes", "routes"), ("/admin/domain-accounts", "Domain accounts", "users"), ("/admin/passcodes", "Passcodes", "passcodes"), ("/admin/settings", "Settings", "settings")] %}
+    {% for href, label, icon in [("/admin/status", "Status", "overview"), ("/admin/routes", "Routes", "routes"), ("/admin/domain-accounts", "Accounts", "users"), ("/admin/passcodes", "Passcodes", "passcodes"), ("/admin/settings", "Settings", "settings")] %}
     <a class="side-row" href="{{ href }}"{% if here == href or here.startswith(href ~ "/") %} aria-current="page"{% endif %}>{{ line_icon(icon) }}<span>{{ label }}</span></a>
     {% endfor %}
   </div>

@@ -60,7 +60,8 @@ route("photos", "net.klso.immich")
 route("notes", "sh.parker.notes")
 route("tv.media", "route:tv.media", made_by="admin", address="10.0.0.20")
 for app in ("net.klso.mealie", "net.klso.jellyfin", "net.klso.immich"):
-  store.set_access(app, "passcode")
+  store.set_auth(app, True)
+store.set_paused("sh.parker.notes", True)
 asyncio.run(store.add_passcode("net.klso.mealie", "guests", "guest-pass", None))
 asyncio.run(
   store.add_passcode("net.klso.jellyfin", "living-room", "tv-pass-1", "family")

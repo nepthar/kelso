@@ -7,6 +7,7 @@ import time
 from urllib.parse import urlencode, urlsplit
 
 import db
+import throttle as limits
 import web
 from app_sessions import Link
 from fastapi import FastAPI, Form, Query, Request
@@ -16,8 +17,6 @@ from fastapi.staticfiles import StaticFiles
 import apps
 
 log = logging.getLogger("kelso.gw")
-# The throttle's bucket for a domain account's password, which belongs to no app.
-DOMAIN_SIGN_IN = "domain"
 SAVED = {
   "profile": "Saved.",
   "password": "Password changed. Your other browsers were signed out.",
@@ -46,6 +45,17 @@ def build_visitor(gw) -> FastAPI:
   visitor.mount("/static", StaticFiles(directory=web.HERE / "static"), name="static")
   visitor.get("/stripes.css")(app_web.stripes_response)
 
+  @visitor.middleware("http")
+  async def paused(request: Request, call_next):
+    """Traefik sends a paused app's hosts here: every path answers that it is paused."""
+    app = routes.by_host(apps.norm_host(request.url.hostname))
+    page = request.url.path != "/stripes.css" and not request.url.path.startswith(
+      "/static/"
+    )
+    if app and page and store.access(app.id).paused:
+      return app_web.message(request, f"{app.name} is paused.", 503)
+    return await call_next(request)
+
   def _is_auth_host(request: Request) -> bool:
     return app_web.dev_mode or apps.norm_host(request.url.hostname) == cfg.auth_host
 
@@ -64,7 +74,7 @@ def build_visitor(gw) -> FastAPI:
     parts = urlsplit(ret)
     host = parts.netloc.lower()
     ok = host in app.hosts and parts.scheme == "https" and parts.path.startswith("/")
-    return host if ok and store.access(app.id) == "passcode" else None
+    return host if ok and store.access(app.id).auth else None
 
   def _to_sign_in(request: Request, app: apps.App, ret: str) -> RedirectResponse:
     """Sends a browser on an app's host to sign in, and marks it as the one that asked."""
@@ -112,7 +122,7 @@ def build_visitor(gw) -> FastAPI:
     h = request.headers
     host = apps.norm_host(h.get("x-forwarded-host", ""))
     app = routes.by_host(host)
-    if not app or store.access(app.id) != "passcode":
+    if not app or not store.access(app.id).auth:
       return Response("This host has no gateway access.", status_code=401)
     token, stripped = web.parse_cookies(
       h.get("cookie", ""), app_web.host_cookie, app_web.our_cookies
@@ -204,9 +214,7 @@ def build_visitor(gw) -> FastAPI:
       return _unauthorized(request, found, session)
     address = web.client_address(request)
     attempt = "sign-in %s app=%s address=%s passcode=%s"
-    wait, row = await throttle.check(
-      address, app, lambda: store.match_passcode(app, passcode)
-    )
+    wait, row = await throttle.check(app, lambda: store.match_passcode(app, passcode))
     if wait:
       log.info(attempt, "refused", app, address, "-")
       error = f"Too many wrong attempts for {found.name}. Try again in {wait} seconds."
@@ -286,7 +294,7 @@ def build_visitor(gw) -> FastAPI:
     """Links this browser to the app again: the way back after signing out inside the app."""
     host = apps.norm_host(request.url.hostname)
     app = routes.by_host(host)
-    if not app or store.access(app.id) != "passcode":
+    if not app or not store.access(app.id).auth:
       return Response(status_code=404)
     return _to_sign_in(request, app, f"{apps.origin(host)}/")
 
@@ -336,20 +344,20 @@ def build_visitor(gw) -> FastAPI:
       error=error,
     )
 
-  def _own_page(request, session, error="", status=200):
-    """A signed-in domain account's own page: its apps, profile, password and browsers."""
+  def _own_page(request, session, error="", status=200, settings=False):
+    """A signed-in domain account's apps, or with `settings` its profile, password and browsers."""
     loaded_apps = routes.loaded()
-    access = store.all_access()
     aid = session["domain_account_id"]
     return app_web.page(
       request,
       "own.html",
       status,
+      settings=settings,
       domain_account=store.domain_account(aid),
       domain=cfg.domain,
       # (the app, whether it has gateway access, the app account of the grant)
       grants=[
-        (loaded_apps[g["app"]], access.get(g["app"]) == "passcode", g["account"])
+        (loaded_apps[g["app"]], store.access(g["app"]).auth, g["account"])
         for g in store.grants_of(aid)
         if g["app"] in loaded_apps
       ],
@@ -364,6 +372,13 @@ def build_visitor(gw) -> FastAPI:
     if not _is_auth_host(request):
       return Response(status_code=404)
     return _home(request)
+
+  @visitor.get("/settings")
+  async def own_settings(request: Request):
+    session = _visitor_session(request) if _is_auth_host(request) else None
+    if not (session and session["domain_account_id"]):
+      return RedirectResponse("/", status_code=303)
+    return _own_page(request, session, settings=True)
 
   @visitor.post("/domain-sign-in")
   async def domain_sign_in(
@@ -397,7 +412,7 @@ def build_visitor(gw) -> FastAPI:
     name = username.strip().lower().removesuffix("@" + cfg.domain)
     attempt = "domain sign-in %s address=%s domain_account=%s"
     wait, domain_account = await throttle.check(
-      address, DOMAIN_SIGN_IN, lambda: store.check_domain_account(name, password)
+      limits.account(name), lambda: store.check_domain_account(name, password)
     )
     if wait:
       log.info(attempt, "refused", address, "-")
@@ -420,6 +435,9 @@ def build_visitor(gw) -> FastAPI:
     web.set_cookie(response, app_web.visitor_cookie, token)
     return response
 
+  def _own_settings(request, session, error, status):
+    return _own_page(request, session, error, status, settings=True)
+
   def _own_session(request: Request):
     """A domain sign-in's session for a form of its own page, or the response refusing it."""
     if refusal := _not_our_form(request):
@@ -436,11 +454,11 @@ def build_visitor(gw) -> FastAPI:
       return refusal
     name, email = name.strip(), email.strip()
     if len(name) > 100:
-      return _own_page(request, session, "A name is at most 100 characters.", 400)
+      return _own_settings(request, session, "A name is at most 100 characters.", 400)
     if len(email) > 200 or (email and "@" not in email):
-      return _own_page(request, session, "That is not an email address.", 400)
+      return _own_settings(request, session, "That is not an email address.", 400)
     store.set_profile(session["domain_account_id"], name, email)
-    return RedirectResponse("/?saved=profile", status_code=303)
+    return RedirectResponse("/settings?saved=profile", status_code=303)
 
   @visitor.post("/own/password")
   async def set_password(
@@ -451,22 +469,22 @@ def build_visitor(gw) -> FastAPI:
       return refusal
     address, name = web.client_address(request), session["username"]
     wait, right = await throttle.check(
-      address, DOMAIN_SIGN_IN, lambda: store.check_domain_account(name, current)
+      limits.account(name), lambda: store.check_domain_account(name, current)
     )
     if wait:
       error = f"Too many wrong attempts. Try again in {wait} seconds."
-      return _own_page(request, session, error, 429)
+      return _own_settings(request, session, error, 429)
     if not right:
-      return _own_page(request, session, "Wrong current password.", 401)
+      return _own_settings(request, session, "Wrong current password.", 401)
     if len(password) < web.PASSWORD_LENGTH:
       error = f"A password needs at least {web.PASSWORD_LENGTH} characters."
-      return _own_page(request, session, error, 400)
+      return _own_settings(request, session, error, 400)
     aid = session["domain_account_id"]
     await store.set_password(aid, password, session["id"])
     log.info(
       "domain account password changed domain_account=%s address=%s", name, address
     )
-    return RedirectResponse("/?saved=password", status_code=303)
+    return RedirectResponse("/settings?saved=password", status_code=303)
 
   def _sign_out(session):
     if session:
@@ -485,7 +503,7 @@ def build_visitor(gw) -> FastAPI:
     mine = store.domain_account_sessions(session["domain_account_id"])
     if any(row["id"] == sid for row in mine):
       store.end_visitor_session(sid)
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse("/settings", status_code=303)
 
   @visitor.post("/sign-out")
   async def sign_out(request: Request):
