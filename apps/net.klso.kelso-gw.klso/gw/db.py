@@ -4,6 +4,7 @@ Every cookie and token is stored as its SHA-256 hash; passcodes and domain
 accounts' passwords as scrypt hashes.
 """
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -57,6 +58,7 @@ def migrate(path=PATH):
 def connect(path=PATH):
   global _conn, routes_version
   routes_version += 1
+  # One thread at a time uses it: the server's event loop, or a test's own thread.
   _conn = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
   _conn.row_factory = sqlite3.Row
   _conn.executescript(PRAGMAS)
@@ -93,6 +95,16 @@ def digest(token):
 
 def _scrypt(value, salt):
   return hashlib.scrypt(value.encode(), salt=salt, n=2**14, r=8, p=1)
+
+
+async def _hash(value):
+  """A new salt and the value's hash under it, worked out off the event loop.
+
+  Only this and match_passcode leave the loop's thread, and neither touches the
+  connection there: a transaction belongs to the connection, not to a thread.
+  """
+  salt = secrets.token_bytes(16)
+  return salt, await asyncio.to_thread(_scrypt, value, salt)
 
 
 def set_setting(name, value):
@@ -206,38 +218,37 @@ def match_passcode_rows(rows, value):
   return found
 
 
-def match_passcode(app, value):
+async def match_passcode(app, value):
   """The app's passcode whose value this is, or None. Checks every one."""
-  return match_passcode_rows(app_passcodes(app), value)
+  return await asyncio.to_thread(match_passcode_rows, app_passcodes(app), value)
 
 
-def add_passcode(app, name, value, account):
+async def add_passcode(app, name, value, account):
+  if await match_passcode(app, value):
+    raise ValueError(f"Another passcode on {app} already has that value")
+  salt, hashed = await _hash(value)
   if one("SELECT 1 FROM passcodes WHERE app = ? AND name = ?", app, name):
     raise ValueError(f"{app} already has a passcode named {name}")
-  if match_passcode(app, value):
-    raise ValueError(f"Another passcode on {app} already has that value")
-  salt = secrets.token_bytes(16)
   q(
     "INSERT INTO passcodes (app, name, salt, hash, account, created)"
     " VALUES (?, ?, ?, ?, ?, ?)",
     app,
     name,
     salt,
-    _scrypt(value, salt),
+    hashed,
     account,
     time.time(),
   )
 
 
-def change_passcode(pid, value):
+async def change_passcode(pid, value):
   row = passcode(pid)
   if not row:
     raise ValueError("That passcode no longer exists.")
-  match = match_passcode(row["app"], value)
+  match = await match_passcode(row["app"], value)
   if match and match["id"] != pid:
     raise ValueError(f"Another passcode on {row['app']} already has that value")
-  salt = secrets.token_bytes(16)
-  hashed = _scrypt(value, salt)
+  salt, hashed = await _hash(value)
   with _tx():
     end_passcode_sign_ins(pid)
     q(
@@ -298,23 +309,24 @@ def domain_account(aid):
   )
 
 
-def add_domain_account(username, name, password):
+async def add_domain_account(username, name, password):
   """Adds a domain account and returns its id."""
+  salt, hashed = await _hash(password)
   if one("SELECT 1 FROM domain_accounts WHERE username = ?", username):
     raise ValueError(f"There is already a domain account named {username}.")
-  salt = secrets.token_bytes(16)
   cur = _conn.execute(
     "INSERT INTO domain_accounts (username, name, salt, hash, created)"
     " VALUES (?, ?, ?, ?, ?)",
-    (username, name, salt, _scrypt(password, salt), time.time()),
+    (username, name, salt, hashed, time.time()),
   )
   return cur.lastrowid
 
 
-def check_domain_account(username, password):
+async def check_domain_account(username, password):
   """The active domain account with this name and password, or None. As slow for any name."""
   row = one("SELECT * FROM domain_accounts WHERE username = ?", username)
-  hashed = _scrypt(password, row["salt"] if row else b"no such name 16b")
+  salt = row["salt"] if row else b"no such name 16b"
+  hashed = await asyncio.to_thread(_scrypt, password, salt)
   right = row and hmac.compare_digest(hashed, row["hash"])
   return row if right and row["active"] else None
 
@@ -323,10 +335,9 @@ def set_profile(aid, name, email):
   q("UPDATE domain_accounts SET name = ?, email = ? WHERE id = ?", name, email, aid)
 
 
-def set_password(aid, password, keep=None):
+async def set_password(aid, password, keep=None):
   """Changes a domain account's password and ends its sessions, all but session `keep`."""
-  salt = secrets.token_bytes(16)
-  hashed = _scrypt(password, salt)
+  salt, hashed = await _hash(password)
   with _tx():
     q("UPDATE domain_accounts SET salt = ?, hash = ? WHERE id = ?", salt, hashed, aid)
     end_domain_account_sessions(aid, keep)
@@ -434,21 +445,17 @@ def touch_visitor_session(sid):
   q("UPDATE visitor_sessions SET last_seen = ? WHERE id = ?", time.time(), sid)
 
 
-def end_visitor_sessions(where, *args):
-  """Ends the visitor sessions `where` matches and returns their ids.
-
-  Every way a session ends comes through here, so an app session can be ended with it.
-  """
-  rows = q(f"DELETE FROM visitor_sessions WHERE {where} RETURNING id", *args)
-  return [row["id"] for row in rows]
+def _end_visitor_sessions(where, *args):
+  """Ends the visitor sessions the SQL `where` matches. Every way one ends comes here."""
+  q(f"DELETE FROM visitor_sessions WHERE {where}", *args)
 
 
 def end_visitor_session(sid):
-  return end_visitor_sessions("id = ?", sid)
+  _end_visitor_sessions("id = ?", sid)
 
 
 def end_domain_account_sessions(aid, keep=None):
-  return end_visitor_sessions("domain_account_id = ? AND id IS NOT ?", aid, keep)
+  _end_visitor_sessions("domain_account_id = ? AND id IS NOT ?", aid, keep)
 
 
 def visitor_sessions():
@@ -472,6 +479,12 @@ def passcode_counts():
   return {row["app"]: row["n"] for row in rows}
 
 
+def grant_counts():
+  """How many domain accounts each app is granted to."""
+  rows = q("SELECT app, count(*) AS n FROM grants GROUP BY app")
+  return {row["app"]: row["n"] for row in rows}
+
+
 def passcode_sign_in_counts():
   rows = q("SELECT passcode_id, count(*) AS n FROM sign_ins GROUP BY passcode_id")
   return {row["passcode_id"]: row["n"] for row in rows}
@@ -492,21 +505,21 @@ def sign_ins(sid):
   return q("SELECT app FROM sign_ins WHERE session_id = ? ORDER BY app", sid)
 
 
-def sign_in_for(sid, app):
-  """The name and app account of the passcode or grant that lets this session into the app."""
-  passcode = one(
-    "SELECT p.name, p.account FROM sign_ins s"
-    " JOIN passcodes p ON p.id = s.passcode_id"
+def sign_in_for(session, app):
+  """The account mapping that lets this visitor session into the app, or None.
+
+  A session is a domain account's, let in by a grant, or else one that typed passcodes.
+  """
+  if aid := session["domain_account_id"]:
+    return one(
+      "SELECT account FROM grants WHERE domain_account_id = ? AND app = ?", aid, app
+    )
+  return one(
+    "SELECT p.account FROM sign_ins s JOIN passcodes p ON p.id = s.passcode_id"
     " WHERE s.session_id = ? AND s.app = ?",
-    sid,
+    session["id"],
     app,
   )
-  if passcode:
-    return passcode
-  session = one(SESSIONS + " WHERE v.id = ?", sid)
-  aid = session and session["domain_account_id"]
-  grant = aid and grant_for(aid, app)
-  return {"name": session["username"], "account": grant["account"]} if grant else None
 
 
 def link_host(sid, app, host):

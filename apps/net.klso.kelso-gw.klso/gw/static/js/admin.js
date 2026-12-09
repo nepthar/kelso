@@ -150,6 +150,10 @@ if (requests) {
     requests.hidden = !body.rows.length;
     empty.hidden = !requests.hidden;
   }
-  more().catch(() => {});
-  setInterval(() => more().catch(() => {}), 2000);
+  // The next asks only once this one has answered, so none overlap.
+  async function poll() {
+    await more().catch(() => {});
+    setTimeout(poll, 2000);
+  }
+  poll();
 }

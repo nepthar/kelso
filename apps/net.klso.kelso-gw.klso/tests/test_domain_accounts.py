@@ -1,8 +1,9 @@
+import asyncio
 import re
 
 import db
 from conftest import add_mealie, add_wiki
-from test_visitor import AUTH, MEALIE_HOST, forward_auth
+from test_visitor import AUTH, MEALIE_HOST, asked, forward_auth, state_cookie
 
 import apps
 
@@ -14,8 +15,8 @@ HEADERS = {"origin": AUTH, "x-forwarded-for": "10.0.0.9"}
 def add_johnny(account="steve"):
   add_mealie()
   db.set_access(MEALIE, "passcode")
-  db.add_domain_account("johnny", "Johnny", PASSWORD)
-  uid = db.check_domain_account("johnny", PASSWORD)["id"]
+  asyncio.run(db.add_domain_account("johnny", "Johnny", PASSWORD))
+  uid = asyncio.run(db.check_domain_account("johnny", PASSWORD))["id"]
   if account is not False:
     db.put_grant(uid, MEALIE, account)
   return uid
@@ -57,12 +58,14 @@ def test_a_grant_signs_the_visitor_in_to_the_app_as_its_account(
     },
   )
   uid = add_johnny()
-  location = forward_auth(visitor, MEALIE_HOST).headers["location"]
+  start = forward_auth(visitor, MEALIE_HOST)
+  location = start.headers["location"]
   assert 'name="username"' in visitor.get(location).text
-  ret = f"https://{MEALIE_HOST}/recipes?x=1"
-  sent = sign_in(visitor, app=MEALIE, **{"return": ret})
+  sent = sign_in(visitor, **asked(start))
   assert sent.status_code == 303
-  linked = visitor.get(sent.headers["location"])
+  linked = visitor.get(
+    sent.headers["location"], headers={"cookie": state_cookie(start)}
+  )
   assert (
     linked.headers["location"]
     == f"https://{MEALIE_HOST}/login?redirect=%2Frecipes%3Fx%3D1"
@@ -86,7 +89,7 @@ def test_without_a_grant_a_domain_sign_in_is_unauthorized_and_no_passcode_is_tri
   gateway, visitor, caplog
 ):
   add_johnny(account=False)
-  db.add_passcode(MEALIE, "kitchen", "123456", "family")
+  asyncio.run(db.add_passcode(MEALIE, "kitchen", "123456", "family"))
   ret = f"https://{MEALIE_HOST}/"
   refused = sign_in(visitor, app=MEALIE, **{"return": ret})
   assert refused.status_code == 403
@@ -119,10 +122,10 @@ def test_a_domain_account_changes_its_own_profile_and_password(gateway, visitor)
 
   wrong = post(visitor, "/own/password", current="x", password="a" * 9)
   assert wrong.status_code == 401
-  assert db.check_domain_account("johnny", PASSWORD)
+  assert asyncio.run(db.check_domain_account("johnny", PASSWORD))
   changed = post(visitor, "/own/password", current=PASSWORD, password="a" * 9)
   assert changed.status_code == 303
-  assert db.check_domain_account("johnny", "a" * 9)
+  assert asyncio.run(db.check_domain_account("johnny", "a" * 9))
   assert [s["id"] for s in db.domain_account_sessions(uid)] != [phone]
   assert len(db.domain_account_sessions(uid)) == 1
   assert "johnny" in visitor.get(f"{AUTH}/").text
@@ -132,10 +135,12 @@ def test_a_domain_account_ends_its_other_browser_but_not_someone_elses(
   gateway, visitor
 ):
   uid = add_johnny()
-  db.add_domain_account("maria", "", PASSWORD)
+  asyncio.run(db.add_domain_account("maria", "", PASSWORD))
   _, phone = db.new_visitor_session("10.0.0.7", "Firefox/1", uid)
   _, hers = db.new_visitor_session(
-    "10.0.0.8", "Firefox/1", db.check_domain_account("maria", PASSWORD)["id"]
+    "10.0.0.8",
+    "Firefox/1",
+    asyncio.run(db.check_domain_account("maria", PASSWORD))["id"],
   )
   sign_in(visitor)
   post(visitor, f"/own/sessions/{hers}/end")
@@ -160,21 +165,30 @@ def test_forms_from_another_site_are_refused(gateway, visitor):
       refused = visitor.post(f"{AUTH}{path}", data=data, headers=headers)
       assert refused.status_code == 403, path
   assert db.domain_account(uid)["name"] == "Johnny"
-  assert db.check_domain_account("johnny", PASSWORD)
+  assert asyncio.run(db.check_domain_account("johnny", PASSWORD))
   assert len(db.domain_account_sessions(uid)) == 1
 
 
 def test_a_sign_in_whose_session_ended_starts_again(gateway, visitor):
   uid = add_johnny()
-  ret = f"https://{MEALIE_HOST}/recipes"
-  sent = sign_in(visitor, app=MEALIE, **{"return": ret})
+  start = forward_auth(visitor, MEALIE_HOST)
+  sent = sign_in(visitor, **asked(start))
   db.set_active(uid, False)
-  again = visitor.get(sent.headers["location"])
+  again = visitor.get(sent.headers["location"], headers={"cookie": state_cookie(start)})
   assert again.status_code == 302
   assert again.headers["location"].startswith(f"{AUTH}/sign-in?")
 
 
-def new_password(page):
+def check(username, password):
+  return asyncio.run(db.check_domain_account(username, password))
+
+
+def new_password(admin, sent):
+  """The password a form's answer leads to: shown on the next page, and only once."""
+  assert sent.status_code == 303
+  page = admin.get(sent.headers["location"])
+  assert "new-password" not in admin.get(sent.headers["location"]).text
+  assert page.headers["cache-control"] == "no-store"
   return re.search(r'new-password">([^<]+)<', page.text).group(1)
 
 
@@ -190,7 +204,8 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
   made = admin.post("/admin/domain-accounts", data={"username": "johnny", "name": "J"})
   [user] = db.domain_accounts()
   uid = user["id"]
-  assert db.check_domain_account("johnny", new_password(made))
+  first = new_password(admin, made)
+  assert check("johnny", first)
   assert (
     f'href="/admin/domain-accounts/{uid}"' in admin.get("/admin/domain-accounts").text
   )
@@ -207,12 +222,12 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
   page = admin.get(f"/admin/domain-accounts/{uid}").text
   assert "access is pass" in page and "new-password" not in page
 
-  sign_in(visitor, password=new_password(made))
+  sign_in(visitor, password=first)
   assert len(db.domain_account_sessions(uid)) == 1
   reset = admin.post(f"/admin/domain-accounts/{uid}/password")
   assert db.domain_account_sessions(uid) == []
-  assert not db.check_domain_account("johnny", new_password(made))
-  assert db.check_domain_account("johnny", new_password(reset))
+  assert not check("johnny", first)
+  assert check("johnny", new_password(admin, reset))
 
   admin.post("/admin/grants/delete", data={"domain_account": uid, "app": MEALIE})
   assert db.grants_of(uid) == []

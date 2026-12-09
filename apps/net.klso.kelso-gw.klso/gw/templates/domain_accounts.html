@@ -33,6 +33,7 @@
   <header class="card-head"><h2 id="add-account-title">Add a domain account</h2></header>
   <form method="post" action="/admin/domain-accounts">
   <div class="modal-body fields">
+    {% if error %}<div class="notice error"><b>{{ error }}</b></div>{% endif %}
     <div class="field-row-stacked"><label for="add-username">Username</label>
       <span class="suffix"><input id="add-username" name="username" value="{{ add.username if add else '' }}" placeholder="johnny" autocapitalize="none" autocomplete="off" required autofocus>@{{ domain }}</span></div>
     <div class="field-row-stacked"><label for="add-name">Name</label>

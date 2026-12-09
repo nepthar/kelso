@@ -46,7 +46,10 @@ def test_gateway_app_gets_forward_auth(gateway):
   apps.write_traefik(db.all_access())
   http = config(gateway)
   routers = http["routers"]
-  assert routers["net-klso-mealie-0"]["middlewares"] == ["net-klso-mealie-auth"]
+  assert routers["net-klso-mealie-0"]["middlewares"] == [
+    "net-klso-mealie-strip",
+    "net-klso-mealie-auth",
+  ]
   kelso = routers["net-klso-mealie-0-kelso"]
   assert kelso["entryPoints"] == ["websecure"]
   assert kelso["rule"] == "Host(`mealie.example.com`) && PathPrefix(`/.kelso/`)"
@@ -61,3 +64,19 @@ def test_gateway_app_gets_forward_auth(gateway):
   ]
   upstream = http["services"]["net-klso-mealie-0"]["loadBalancer"]["servers"]
   assert upstream == [{"url": "http://host.docker.internal:41003"}]
+
+
+def test_an_app_never_gets_a_sign_in_header_the_visitor_sent(gateway):
+  add_mealie()
+  http = config(gateway)
+  assert http["routers"]["net-klso-mealie-0"]["middlewares"] == [
+    "net-klso-mealie-strip"
+  ]
+  assert http["middlewares"]["net-klso-mealie-strip"] == {
+    "headers": {
+      "customRequestHeaders": {
+        "X-Forwarded-User": "",
+        "X-Mealie-Reverse-Proxy-Secret": "",
+      }
+    }
+  }

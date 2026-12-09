@@ -108,7 +108,8 @@ Each app's access is one of:
 
 - **pass**: the gateway asks nothing and passes visitors on to the app's own
   sign-in, if it has one.
-- **passcode**: a visitor must type one of the app's passcodes.
+- **passcode**: a visitor must type one of the app's passcodes, or sign in
+  with a domain account granted the app.
 
 A domain account is a username and password for the whole domain, with a
 **grant** for each app it may open: "grant johnny access to jellyfin as

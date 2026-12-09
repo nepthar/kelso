@@ -1,7 +1,7 @@
 [app]
 version      = "0.1-dev"
 display_name = "Kelso Gateway"
-description  = "An HTTPS proxy for your apps on ports 80 and 443, with passcode sign-in for the apps you choose"
+description  = "An HTTPS proxy for your apps on ports 80 and 443, with sign-in for the apps you choose"
 network_mode = "open"
 
 [config]

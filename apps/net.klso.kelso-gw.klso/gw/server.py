@@ -41,7 +41,11 @@ ADMIN_PASSWORD = os.environ.get("GW_ADMIN_PASSWORD", "")
 VISITOR_COOKIE = "__Host-kelso_gw"
 HOST_COOKIE = "__Host-kelso_gw_host"
 ADMIN_COOKIE = "__Host-kelso_gw_admin"
-OUR_COOKIES = {VISITOR_COOKIE, HOST_COOKIE}
+# On an app's host from the moment the gateway sends a browser to sign in: the
+# sign-in's answer is taken only from the browser that holds it.
+STATE_COOKIE = "__Host-kelso_gw_state"
+STATE_SECONDS = 3600
+OUR_COOKIES = {VISITOR_COOKIE, HOST_COOKIE, STATE_COOKIE}
 COOKIE_MAX_AGE = 400 * 86400
 CODE_SECONDS = 60
 SIGN_IN_SECONDS = 0.05
@@ -120,10 +124,20 @@ templates.env.filters["browser"] = browser
 templates.env.filters["ago"] = ago
 codes: dict[str, dict] = {}
 written: dict[int, float] = {}
+# No page is framed, kept by the browser, or runs anything this gateway did not serve.
+PAGE_HEADERS = {
+  "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+  "X-Frame-Options": "DENY",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "same-origin",
+  "Cache-Control": "no-store",
+}
 
 
 def page(request, name, status=200, **context):
-  return templates.TemplateResponse(request, name, context, status_code=status)
+  return templates.TemplateResponse(
+    request, name, context, status_code=status, headers=PAGE_HEADERS
+  )
 
 
 def message(request, text, status):
@@ -144,15 +158,9 @@ def _address(request):
   return forwarded.split(",")[-1].strip() or request.client.host
 
 
-def _set_cookie(response, name, token, **kwargs):
+def _set_cookie(response, name, token, max_age=COOKIE_MAX_AGE):
   response.set_cookie(
-    name,
-    token,
-    max_age=COOKIE_MAX_AGE,
-    secure=True,
-    httponly=True,
-    samesite="lax",
-    **kwargs,
+    name, token, max_age=max_age, secure=True, httponly=True, samesite="lax"
   )
 
 
@@ -166,9 +174,14 @@ def _return_host(app, ret):
   return host if ok and db.access(app.id) == "passcode" else None
 
 
-def _sign_in_url(app, ret):
-  query = urlencode({"app": app.id, "return": ret})
-  return f"{apps.origin(apps.auth_host())}/sign-in?{query}"
+def _to_sign_in(request, app, ret):
+  """Sends a browser on an app's host to sign in, and marks it as the one that asked."""
+  state = request.cookies.get(STATE_COOKIE) or secrets.token_urlsafe(24)
+  query = urlencode({"app": app.id, "return": ret, "state": db.digest(state)})
+  url = f"{apps.origin(apps.auth_host())}/sign-in?{query}"
+  response = RedirectResponse(url, status_code=302)
+  _set_cookie(response, STATE_COOKIE, state, STATE_SECONDS)
+  return response
 
 
 def _strip_cookies(raw):
@@ -193,13 +206,7 @@ def _signed_in(request, app, host):
   if not link or link["host"] != host or link["app"] != app.id:
     return None
   session = _seen(db.visitor_session_by_id(link["session_id"]))
-  return db.sign_in_for(session["id"], app.id) if session else None
-
-
-async def _start_sign_in(app_id: str, account: str, *, refresh: bool = False) -> dict:
-  if not refresh and (cached := apps.cached_sign_in(app_id, account)) is not None:
-    return cached
-  return await asyncio.to_thread(apps.start_sign_in, app_id, account)
+  return db.sign_in_for(session, app.id) if session else None
 
 
 @visitor.get("/forward-auth")
@@ -218,14 +225,14 @@ async def forward_auth(request: Request):
       if not uri.startswith("/"):
         uri = "/" + uri
       ret = f"{apps.origin(host)}{uri}"
-      return RedirectResponse(_sign_in_url(app, ret), status_code=302)
+      return _to_sign_in(request, app, ret)
     return Response(status_code=401)
   out = {}
   if cookie := _strip_cookies(h.get("cookie", "")):
     out["Cookie"] = cookie
   if mapping["account"] and app.signs_in_as_account:
     try:
-      started = await _start_sign_in(app.id, mapping["account"])
+      started = await apps.start_sign_in(app.id, mapping["account"])
       out |= started["headers"]
     except RuntimeError as e:
       log.error("Could not sign a visitor in to %s: %s", app.id, e)
@@ -233,7 +240,7 @@ async def forward_auth(request: Request):
   return Response(status_code=200, headers=out)
 
 
-def _send_to_app(sid, app, ret):
+def _send_to_app(sid, app, ret, state):
   now = time.time()
   for code in [c for c, entry in codes.items() if entry["expires"] < now]:
     del codes[code]
@@ -243,6 +250,7 @@ def _send_to_app(sid, app, ret):
     "session": sid,
     "app": app.id,
     "host": host,
+    "state": state,
     "expires": now + CODE_SECONDS,
   }
   query = urlencode({"code": code, "return": ret})
@@ -250,7 +258,7 @@ def _send_to_app(sid, app, ret):
   return RedirectResponse(url, status_code=303)
 
 
-def _app_sign_in_page(request, app, ret, error="", status=200, domain_error=""):
+def _app_sign_in_page(request, app, ret, state, error="", status=200, domain_error=""):
   return page(
     request,
     "sign_in.html",
@@ -258,6 +266,7 @@ def _app_sign_in_page(request, app, ret, error="", status=200, domain_error=""):
     app=app,
     host=urlsplit(ret).netloc.lower(),
     ret=ret,
+    state=state,
     error=error,
     domain_error=domain_error,
     passcodes=bool(db.app_passcodes(app.id)),
@@ -286,6 +295,23 @@ def _not_our_form(request):
   return None
 
 
+# Sign-ins checked at once. Few, so a burst of them cannot all get past the
+# throttle before the first is found wrong, and scrypt's 16 MB each stays small.
+_checking = asyncio.Semaphore(2)
+
+
+async def _attempt(address, bucket, check):
+  """(seconds the throttle makes this attempt wait, what `check` found if it ran)."""
+  async with _checking:
+    if wait := throttle.wait(address, bucket):
+      check.close()
+      return wait, None
+    found = await check
+    if not found:
+      throttle.fail(address, bucket)
+    return 0, found
+
+
 async def _steadily(checking):
   """Every sign-in answer takes at least this long, so how long one took says little."""
   started = time.monotonic()
@@ -300,7 +326,10 @@ def _visitor_session(request):
 
 @visitor.get("/sign-in")
 async def sign_in_page(
-  request: Request, app: str = "", ret: str = Query("", alias="return")
+  request: Request,
+  app: str = "",
+  ret: str = Query("", alias="return"),
+  state: str = "",
 ):
   if not _is_auth_host(request):
     return Response(status_code=404)
@@ -308,11 +337,11 @@ async def sign_in_page(
   if not found or not _return_host(found, ret):
     return message(request, "This sign-in link is not valid.", 400)
   session = _visitor_session(request)
-  if session and db.sign_in_for(session["id"], found.id):
-    return _send_to_app(session["id"], found, ret)
+  if session and db.sign_in_for(session, found.id):
+    return _send_to_app(session["id"], found, ret, state)
   if session and session["domain_account_id"]:
     return _unauthorized(request, found, session)
-  return _app_sign_in_page(request, found, ret)
+  return _app_sign_in_page(request, found, ret, state)
 
 
 @visitor.post("/sign-in")
@@ -321,11 +350,12 @@ async def sign_in(
   app: str = Form(""),
   passcode: str = Form(""),
   ret: str = Form("", alias="return"),
+  state: str = Form(""),
 ):
-  return await _steadily(_check_sign_in(request, app, passcode, ret))
+  return await _steadily(_check_sign_in(request, app, passcode, ret, state))
 
 
-async def _check_sign_in(request, app, passcode, ret):
+async def _check_sign_in(request, app, passcode, ret, state):
   if refusal := _not_our_form(request):
     return refusal
   found = apps.loaded().get(app)
@@ -336,21 +366,14 @@ async def _check_sign_in(request, app, passcode, ret):
     return _unauthorized(request, found, session)
   address = _address(request)
   attempt = "sign-in %s app=%s address=%s passcode=%s"
-  if wait := throttle.wait(address, app):
+  wait, row = await _attempt(address, app, db.match_passcode(app, passcode))
+  if wait:
     log.info(attempt, "refused", app, address, "-")
     error = f"Too many wrong attempts for {found.name}. Try again in {wait} seconds."
-    return _app_sign_in_page(request, found, ret, error, 429)
-  row = await asyncio.to_thread(db.match_passcode_rows, db.app_passcodes(app), passcode)
+    return _app_sign_in_page(request, found, ret, state, error, 429)
   if not row:
     log.info(attempt, "wrong", app, address, "-")
-    throttle.fail(address, app)
-    return _app_sign_in_page(request, found, ret, "Wrong passcode.", 401)
-  if row["account"] and found.signs_in_as_account:
-    try:
-      await _start_sign_in(found.id, row["account"], refresh=True)
-    except RuntimeError as e:
-      log.error("Could not sign a visitor in to %s: %s", app, e)
-      return _app_sign_in_page(request, found, ret, "Could not sign you in.", 502)
+    return _app_sign_in_page(request, found, ret, state, "Wrong passcode.", 401)
   log.info(attempt, "ok", app, address, row["name"])
   token = None
   if session:
@@ -359,22 +382,14 @@ async def _check_sign_in(request, app, passcode, ret):
     agent = request.headers.get("user-agent", "")
     token, sid = db.new_visitor_session(address, agent)
   db.sign_in(sid, app, row["id"])
-  response = _send_to_app(sid, found, ret)
+  response = _send_to_app(sid, found, ret, state)
   if token:
     _set_cookie(response, VISITOR_COOKIE, token)
   return response
 
 
-async def _landing(app, sid, ret):
-  """Where a just-linked browser goes: the app's entry path when signed in as an account."""
-  mapping = db.sign_in_for(sid, app.id)
-  if not (mapping and mapping["account"] and app.signs_in_as_account):
-    return ret
-  try:
-    started = await _start_sign_in(app.id, mapping["account"])
-  except RuntimeError:
-    return ret
-  entry_path = started.get("entry_path") or ""
+def _landing(entry_path, ret):
+  """Where a just-linked browser goes: the app's entry path, if it has one, then `ret`."""
   if not entry_path:
     return ret
   parts = urlsplit(ret)
@@ -396,14 +411,27 @@ async def callback(
     return Response(status_code=404)
   entry = codes.pop(code, None)
   good = entry and entry["expires"] >= time.time() and entry["host"] == host
-  # A session can end between the sign-in and this request; sign in again.
-  if not (good and db.visitor_session_by_id(entry["session"])):
+  # Only the browser the gateway sent to sign in holds the state its code was made for.
+  ours = db.digest(request.cookies.get(STATE_COOKIE, ""))
+  good = good and hmac.compare_digest(entry["state"], ours)
+  # A session can end between the sign-in and this request.
+  session = good and db.visitor_session_by_id(entry["session"])
+  mapping = session and db.sign_in_for(session, app.id)
+  if not mapping:
     back = ret if _return_host(app, ret) == host else f"{apps.origin(host)}/"
-    return RedirectResponse(_sign_in_url(app, back), status_code=302)
+    return _to_sign_in(request, app, back)
   if _return_host(app, ret) != host:
     return message(request, "This sign-in link is not valid.", 400)
-  token = db.link_host(entry["session"], app.id, host)
-  landing = await _landing(app, entry["session"], ret)
+  landing = ret
+  if mapping["account"] and app.signs_in_as_account:
+    # Asked afresh each time a browser is linked, so a changed sign-in is picked up.
+    try:
+      started = await apps.start_sign_in(app.id, mapping["account"], refresh=True)
+    except RuntimeError as e:
+      log.error("Could not sign a visitor in to %s: %s", app.id, e)
+      return message(request, f"Could not sign you in to {app.name}.", 502)
+    landing = _landing(started.get("entry_path"), ret)
+  token = db.link_host(session["id"], app.id, host)
   response = RedirectResponse(landing, status_code=302)
   for name in request.cookies:
     if name != HOST_COOKIE:
@@ -438,6 +466,7 @@ def _home(request, error="", status=200):
 def _own_page(request, session, error="", status=200):
   """A signed-in domain account's own page: its apps, profile, password and browsers."""
   loaded_apps = apps.loaded()
+  access = db.all_access()
   aid = session["domain_account_id"]
   return page(
     request,
@@ -445,8 +474,9 @@ def _own_page(request, session, error="", status=200):
     status,
     domain_account=db.domain_account(aid),
     domain=apps.DOMAIN,
+    # (the app, the app account the gateway signs them in as, if it does)
     grants=[
-      (loaded_apps[g["app"]], g["account"])
+      (loaded_apps[g["app"]], access.get(g["app"]) == "passcode" and g["account"])
       for g in db.grants_of(aid)
       if g["app"] in loaded_apps
     ],
@@ -471,11 +501,13 @@ async def domain_sign_in(
   password: str = Form(""),
   app: str = Form(""),
   ret: str = Form("", alias="return"),
+  state: str = Form(""),
 ):
-  return await _steadily(_check_domain_sign_in(request, username, password, app, ret))
+  checking = _check_domain_sign_in(request, username, password, app, ret, state)
+  return await _steadily(checking)
 
 
-async def _check_domain_sign_in(request, username, password, app, ret):
+async def _check_domain_sign_in(request, username, password, app, ret, state):
   """Signs a browser in to the domain: on to the app it came for, or to the front page."""
   if refusal := _not_our_form(request):
     return refusal
@@ -485,31 +517,34 @@ async def _check_domain_sign_in(request, username, password, app, ret):
 
   def again(error, status):
     if found:
-      return _app_sign_in_page(request, found, ret, status=status, domain_error=error)
+      return _app_sign_in_page(
+        request, found, ret, state, status=status, domain_error=error
+      )
     return _home(request, error, status)
 
   address = _address(request)
   name = username.strip().lower().removesuffix("@" + apps.DOMAIN)
   attempt = "domain sign-in %s address=%s domain_account=%s"
-  if wait := throttle.wait(address, DOMAIN_SIGN_IN):
+  checking = db.check_domain_account(name, password)
+  wait, domain_account = await _attempt(address, DOMAIN_SIGN_IN, checking)
+  if wait:
     log.info(attempt, "refused", address, "-")
     return again(f"Too many wrong attempts. Try again in {wait} seconds.", 429)
-  domain_account = await asyncio.to_thread(db.check_domain_account, name, password)
   if not domain_account:
     log.info(attempt, "wrong", address, "-")
-    throttle.fail(address, DOMAIN_SIGN_IN)
     return again("Wrong username or password.", 401)
   log.info(attempt, "ok", address, name)
   if old := _visitor_session(request):
     _end_session(old["id"])
   agent = request.headers.get("user-agent", "")
   token, sid = db.new_visitor_session(address, agent, domain_account["id"])
+  session = db.visitor_session_by_id(sid)
   if not found:
     response = RedirectResponse("/", status_code=303)
-  elif db.sign_in_for(sid, found.id):
-    response = _send_to_app(sid, found, ret)
+  elif db.sign_in_for(session, found.id):
+    response = _send_to_app(sid, found, ret, state)
   else:
-    response = _unauthorized(request, found, db.visitor_session_by_id(sid))
+    response = _unauthorized(request, found, session)
   _set_cookie(response, VISITOR_COOKIE, token)
   return response
 
@@ -546,17 +581,18 @@ async def set_password(
   if refusal:
     return refusal
   address, name = _address(request), session["username"]
-  if wait := throttle.wait(address, DOMAIN_SIGN_IN):
+  checking = db.check_domain_account(name, current)
+  wait, right = await _attempt(address, DOMAIN_SIGN_IN, checking)
+  if wait:
     error = f"Too many wrong attempts. Try again in {wait} seconds."
     return _own_page(request, session, error, 429)
-  if not await asyncio.to_thread(db.check_domain_account, name, current):
-    throttle.fail(address, DOMAIN_SIGN_IN)
+  if not right:
     return _own_page(request, session, "Wrong current password.", 401)
   if len(password) < PASSWORD_LENGTH:
     error = f"A password needs at least {PASSWORD_LENGTH} characters."
     return _own_page(request, session, error, 400)
   aid = session["domain_account_id"]
-  await asyncio.to_thread(db.set_password, aid, password, session["id"])
+  await db.set_password(aid, password, session["id"])
   log.info(
     "domain account password changed domain_account=%s address=%s", name, address
   )
@@ -858,15 +894,15 @@ async def admin_status(request: Request):
 def _requests(after):
   """Requests Traefik logged past byte `after` of its access log, and where to read next."""
   try:
-    size = ACCESS_LOG.stat().st_size
+    with ACCESS_LOG.open("rb") as f:
+      size = os.fstat(f.fileno()).st_size
+      # No place yet, or the log was emptied since: start near its end.
+      fresh = after is None or after > size
+      start = max(0, size - ACCESS_LOG_TAIL) if fresh else after
+      f.seek(start)
+      data = f.read(ACCESS_LOG_TAIL)
   except OSError:
     return [], 0
-  # No place yet, or the log was emptied since: start near its end.
-  fresh = after is None or after > size
-  start = max(0, size - ACCESS_LOG_TAIL) if fresh else after
-  with ACCESS_LOG.open("rb") as f:
-    f.seek(start)
-    data = f.read(ACCESS_LOG_TAIL)
   if fresh and start:
     cut = data.find(b"\n") + 1
     data, start = data[cut:], start + cut
@@ -910,14 +946,14 @@ async def _trim_access_log():
         os.truncate(ACCESS_LOG, 0)
     except OSError:
       pass
-    await asyncio.sleep(600)
+    await asyncio.sleep(60)
 
 
 class RouteGroup(NamedTuple):
   title: str
   note: str
   empty: str
-  # (app, its access, how many passcodes it has)
+  # (app, its access, how many passcodes and grants let visitors in)
   apps: list[tuple[apps.App, str, int]]
 
 
@@ -957,7 +993,10 @@ def _route_groups(loaded_apps, access, counts) -> list[RouteGroup]:
 def _routes_page(request, error="", status=200):
   loaded_apps = apps.loaded()
   access = db.all_access()
-  counts = db.passcode_counts()
+  grants = db.grant_counts()
+  counts = {
+    app: n + grants.get(app, 0) for app, n in (grants | db.passcode_counts()).items()
+  }
   return _admin(
     request,
     "routes.html",
@@ -1041,9 +1080,24 @@ def _domain_account_page(request, aid, error="", status=200, new_password=""):
   )
 
 
+# A just-made secret, by admin session and the page that shows it, once.
+shown_once: dict[tuple[str, str], str] = {}
+
+
+def _show_once(request, where, secret):
+  """Sends the admin to the page `where`, which shows this secret the one time."""
+  shown_once[(request.cookies.get(ADMIN_COOKIE, ""), where)] = secret
+  return _done(where)
+
+
+def _shown_once(request):
+  key = (request.cookies.get(ADMIN_COOKIE, ""), request.url.path)
+  return shown_once.pop(key, "")
+
+
 @admin.get(ACCOUNTS + "/{aid}")
 async def admin_domain_account(request: Request, aid: int):
-  return _domain_account_page(request, aid)
+  return _domain_account_page(request, aid, new_password=_shown_once(request))
 
 
 def _did(what, aid, *more):
@@ -1064,13 +1118,12 @@ async def add_domain_account(
       raise ValueError(
         "A username is up to 32 lowercase letters, digits, dots, dashes or _."
       )
-    add = db.add_domain_account
-    aid = await asyncio.to_thread(add, username, name[:100], password)
+    aid = await db.add_domain_account(username, name[:100], password)
   except ValueError as e:
     form = {"username": username, "name": name}
     return _domain_accounts_page(request, str(e), 400, add=form)
   _did("added", aid)
-  return _domain_account_page(request, aid, new_password=password)
+  return _show_once(request, f"{ACCOUNTS}/{aid}", password)
 
 
 @admin.post(ACCOUNTS + "/{aid}/password")
@@ -1079,9 +1132,9 @@ async def reset_password(request: Request, aid: int):
   if not db.domain_account(aid):
     return _domain_account_page(request, aid)
   password = secrets.token_urlsafe(9)
-  await asyncio.to_thread(db.set_password, aid, password)
+  await db.set_password(aid, password)
   _did("reset the password of", aid)
-  return _domain_account_page(request, aid, new_password=password)
+  return _show_once(request, f"{ACCOUNTS}/{aid}", password)
 
 
 @admin.post(ACCOUNTS + "/{aid}/active")
@@ -1225,7 +1278,7 @@ async def add_passcode(
       raise ValueError("A passcode needs a name.")
     _check_passcode(passcode)
     _check_app_account(found, account)
-    db.add_passcode(app, name.strip(), passcode, account)
+    await db.add_passcode(app, name.strip(), passcode, account)
   except ValueError as e:
     form = {"app": app, "name": name, "account": account or ""}
     return _passcodes_page(request, str(e), 400, add=form)
@@ -1236,7 +1289,7 @@ async def add_passcode(
 async def change_passcode(request: Request, pid: int, passcode: str = Form("")):
   try:
     _check_passcode(passcode)
-    db.change_passcode(pid, passcode)
+    await db.change_passcode(pid, passcode)
   except ValueError as e:
     return _passcodes_page(request, str(e), 400)
   return _done("/admin/passcodes")
@@ -1333,13 +1386,10 @@ def _settings_page(request, error="", status=200, new_key=""):
 
 @admin.get("/admin/settings")
 async def admin_settings(request: Request):
-  key = new_keys.pop(request.cookies.get(ADMIN_COOKIE, ""), "")
-  return _settings_page(request, new_key=key)
+  return _settings_page(request, new_key=_shown_once(request))
 
 
 TOKEN_NAME = re.compile(r"[A-Za-z0-9._-]{1,40}")
-# A just-made token's key, by admin session, until the Settings page shows it once.
-new_keys: dict[str, str] = {}
 
 
 @admin.post("/admin/tokens")
@@ -1354,8 +1404,7 @@ async def add_token(request: Request, name: str = Form(""), address: str = Form(
   except (ValueError, RuntimeError) as e:
     return _settings_page(request, str(e), 400)
   log.info("token added name=%s address=%s", name, address)
-  new_keys[request.cookies.get(ADMIN_COOKIE, "")] = key
-  return _done("/admin/settings")
+  return _show_once(request, "/admin/settings", key)
 
 
 @admin.post("/admin/tokens/{tid}/delete")
