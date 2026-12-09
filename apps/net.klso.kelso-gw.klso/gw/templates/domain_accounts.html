@@ -1,0 +1,46 @@
+{% extends "frame.html" %}
+{% from "macros.html" import card, empty, command_dialog, count, active_form, delete_form %}
+{% block headnote %}{{ count(rows | length, "domain account") }}{% endblock %}
+{% block toolbar %}{{ command_dialog("Add", "add-account-dialog", "plus-box-outline") }}{% endblock %}
+{% block content %}
+{% call card("Domain accounts", note="Each signs in once at " ~ domain ~ " and reaches every app you grant it") %}
+{% if rows %}
+<div class="scroll"><table class="rows">
+  <thead><tr><th>Username</th><th>Name</th><th>Email</th><th>Grants</th><th>Signed in</th><th>Status</th><th class="act"></th></tr></thead>
+  <tbody>
+  {% for d in rows %}
+  <tr data-href="/admin/domain-accounts/{{ d.id }}">
+    <td class="name"><a href="/admin/domain-accounts/{{ d.id }}">{{ d.username }}</a></td>
+    <td>{{ d.name }}</td>
+    <td>{{ d.email }}</td>
+    <td>{{ count(d.grants, "app") }}</td>
+    <td>{{ count(d.browsers, "browser") }}</td>
+    <td>{% if d.active %}<span class="status ok"><span class="mark"></span>active</span>
+      {% else %}<span class="status danger"><span class="mark"></span>deactivated</span>{% endif %}</td>
+    <td class="act">{{ active_form(d) }}{{ delete_form(d) }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+{{ empty("No domain accounts yet.") }}
+{% endif %}
+{% endcall %}
+{% endblock %}
+
+{% block dialogs %}
+<dialog id="add-account-dialog" class="modal" aria-labelledby="add-account-title"{% if add is not none %} data-open-now{% endif %}>
+  <header class="card-head"><h2 id="add-account-title">Add a domain account</h2></header>
+  <form method="post" action="/admin/domain-accounts">
+  <div class="modal-body fields">
+    {% if error and add is not none %}<div class="notice error"><b>{{ error }}</b></div>{% endif %}
+    <div class="field-row-stacked"><label for="add-username">Username</label>
+      <span class="suffix"><input id="add-username" name="username" value="{{ add.username if add else '' }}" placeholder="johnny" autocapitalize="none" autocomplete="off" required autofocus>@{{ domain }}</span></div>
+    <div class="field-row-stacked"><label for="add-name">Name</label>
+      <input id="add-name" name="name" value="{{ add.name if add else '' }}" placeholder="Johnny Parker" autocomplete="off">
+      <span class="sub sans">Its password is made for you and shown once, on the next page.</span></div>
+  </div>
+  <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default">Add</button></div>
+  </form>
+</dialog>
+{% endblock %}

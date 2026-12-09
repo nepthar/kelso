@@ -1,3 +1,4 @@
+import asyncio
 from urllib.parse import parse_qs, urlsplit
 
 import db
@@ -9,12 +10,13 @@ import apps
 AUTH = "https://auth.example.com"
 MEALIE_HOST = "mealie.example.com"
 WIKI_HOST = "wiki.example.com"
+STATE = "__Host-kelso_gw_state"
 
 
 def setup_mealie(account="family"):
   add_mealie()
   db.set_access("net.klso.mealie", "passcode")
-  db.add_passcode("net.klso.mealie", "kitchen", "123456", account)
+  asyncio.run(db.add_passcode("net.klso.mealie", "kitchen", "123456", account))
 
 
 def forward_auth(client, host, cookie="", accept="text/html"):
@@ -30,9 +32,19 @@ def forward_auth(client, host, cookie="", accept="text/html"):
   return client.get("http://main:8000/forward-auth", headers=headers)
 
 
-def post_passcode(client, location, passcode, origin=AUTH):
-  query = parse_qs(urlsplit(location).query)
-  data = {"app": query["app"][0], "return": query["return"][0], "passcode": passcode}
+def state_cookie(start):
+  """The Cookie header's part for the state a redirect to sign-in gave the browser."""
+  return f"{STATE}={start.cookies[STATE]}"
+
+
+def asked(start):
+  """The fields a redirect to sign-in asks the sign-in form to send back."""
+  query = parse_qs(urlsplit(start.headers["location"]).query)
+  return {name: query[name][0] for name in ("app", "return", "state")}
+
+
+def post_passcode(client, start, passcode, origin=AUTH):
+  data = asked(start) | {"passcode": passcode}
   headers = {"origin": origin, "x-forwarded-for": "10.0.0.9"}
   return client.post(f"{AUTH}/sign-in", data=data, headers=headers)
 
@@ -41,9 +53,11 @@ def sign_in(client, host=MEALIE_HOST, passcode="123456", cookie="app_session=old
   """Signs in through the gateway; the host cookie value and the callback response."""
   start = forward_auth(client, host)
   assert start.status_code == 302
-  sent = post_passcode(client, start.headers["location"], passcode)
+  sent = post_passcode(client, start, passcode)
   assert sent.status_code == 303
-  callback = client.get(sent.headers["location"], headers={"cookie": cookie})
+  callback = client.get(
+    sent.headers["location"], headers={"cookie": f"{cookie}; {state_cookie(start)}"}
+  )
   assert callback.status_code == 302
   return callback.cookies["__Host-kelso_gw_host"], callback
 
@@ -75,7 +89,8 @@ def test_sign_in_as_account(gateway, visitor):
   assert forward_auth(visitor, MEALIE_HOST, f"kelso_gw_host={token}").status_code == 302
 
   home = visitor.get(f"{AUTH}/")
-  assert "Signed in to mealie at example.com with a passcode" in home.text
+  assert "Accessing" in home.text and f'href="https://{MEALIE_HOST}/"' in home.text
+  assert f'href="https://{MEALIE_HOST}/"' in home.text
 
 
 def test_pass_through_sends_only_cookies(gateway, visitor):
@@ -102,7 +117,7 @@ def test_second_app_reuses_visitor_session_only_with_its_own_sign_in(gateway, vi
 def test_replayed_code_is_refused(gateway, visitor):
   setup_mealie()
   start = forward_auth(visitor, MEALIE_HOST)
-  sent = post_passcode(visitor, start.headers["location"], "123456")
+  sent = post_passcode(visitor, start, "123456")
   assert visitor.get(sent.headers["location"]).status_code == 302
   again = visitor.get(sent.headers["location"])
   assert again.headers["location"].startswith(f"{AUTH}/sign-in?")
@@ -138,18 +153,18 @@ def test_forward_auth_only_on_main(gateway, visitor):
 
 def test_throttle_refuses_right_passcode(gateway, visitor):
   setup_mealie()
-  location = forward_auth(visitor, MEALIE_HOST).headers["location"]
+  start = forward_auth(visitor, MEALIE_HOST)
   for _ in range(3):
-    assert post_passcode(visitor, location, "000000").status_code == 401
-  refused = post_passcode(visitor, location, "123456")
+    assert post_passcode(visitor, start, "000000").status_code == 401
+  refused = post_passcode(visitor, start, "123456")
   assert refused.status_code == 429
   assert "Too many wrong attempts for mealie" in refused.text
 
 
 def test_origin_check(gateway, visitor):
   setup_mealie()
-  location = forward_auth(visitor, MEALIE_HOST).headers["location"]
-  sent = post_passcode(visitor, location, "123456", origin="https://evil.example.com")
+  start = forward_auth(visitor, MEALIE_HOST)
+  sent = post_passcode(visitor, start, "123456", origin="https://evil.example.com")
   assert sent.status_code == 403
 
 
@@ -205,22 +220,73 @@ def test_entry_path_landing_and_loop_guard(gateway, visitor, monkeypatch):
 
   # Already on /login does not loop.
   ret = f"https://{MEALIE_HOST}/login?redirect=%2Frecipes"
+  start = forward_auth(visitor, MEALIE_HOST)
   sent = visitor.post(
     f"{AUTH}/sign-in",
-    data={"app": "net.klso.mealie", "return": ret, "passcode": "123456"},
+    data=asked(start) | {"return": ret, "passcode": "123456"},
     headers={"origin": AUTH},
   )
-  cb2 = visitor.get(sent.headers["location"])
+  cb2 = visitor.get(sent.headers["location"], headers={"cookie": state_cookie(start)})
   assert cb2.headers["location"] == ret
+
+
+def test_a_sign_in_is_finished_only_by_the_browser_that_started_it(gateway, visitor):
+  setup_mealie()
+  start = forward_auth(visitor, MEALIE_HOST)
+  sent = post_passcode(visitor, start, "123456")
+  # Another browser, sent the link: it holds no state, or its own.
+  other = forward_auth(visitor, MEALIE_HOST)
+  for cookie in ("", state_cookie(other)):
+    refused = visitor.get(sent.headers["location"], headers={"cookie": cookie})
+    assert refused.headers["location"].startswith(f"{AUTH}/sign-in?")
+    assert "__Host-kelso_gw_host" not in refused.cookies
+    sent = post_passcode(visitor, start, "123456")
+  # A forged empty-state digest cannot match a browser with no state cookie.
+  forged = visitor.post(
+    f"{AUTH}/sign-in",
+    data=asked(start) | {"state": db.digest(""), "passcode": "123456"},
+    headers={"origin": AUTH},
+  )
+  refused = visitor.get(forged.headers["location"])
+  assert refused.headers["location"].startswith(f"{AUTH}/sign-in?")
+  assert "__Host-kelso_gw_host" not in refused.cookies
+  # A browser sent to sign in again keeps the state it has.
+  again = forward_auth(visitor, MEALIE_HOST, state_cookie(start))
+  assert asked(again)["state"] == asked(start)["state"]
+
+
+def test_an_app_that_cannot_be_asked_is_not_linked(gateway, visitor, monkeypatch):
+  setup_mealie()
+  start = forward_auth(visitor, MEALIE_HOST)
+  sent = post_passcode(visitor, start, "123456")
+
+  def down(method, path, payload=None, timeout=5):
+    raise OSError("no kelsod")
+
+  monkeypatch.setattr(apps, "_kelsod", down)
+  failed = visitor.get(
+    sent.headers["location"], headers={"cookie": state_cookie(start)}
+  )
+  assert failed.status_code == 502 and "Could not sign you in to mealie" in failed.text
+  assert db.q("SELECT * FROM host_links") == []
+
+
+def test_pages_are_not_framed_or_kept(gateway, visitor):
+  page = visitor.get(f"{AUTH}/")
+  assert page.headers["x-frame-options"] == "DENY"
+  assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
+  assert page.headers["cache-control"] == "no-store"
 
 
 def test_uppercase_host_with_port_and_clean_throttle(gateway, visitor):
   setup_mealie()
   start = forward_auth(visitor, "MEALIE.EXAMPLE.COM:443")
   assert start.status_code == 302
-  sent = post_passcode(visitor, start.headers["location"], "123456")
+  sent = post_passcode(visitor, start, "123456")
   assert sent.status_code == 303
-  callback = visitor.get(sent.headers["location"])
+  callback = visitor.get(
+    sent.headers["location"], headers={"cookie": state_cookie(start)}
+  )
   token = callback.cookies["__Host-kelso_gw_host"]
   allowed = forward_auth(
     visitor, "MEALIE.EXAMPLE.COM:443", f"__Host-kelso_gw_host={token}"

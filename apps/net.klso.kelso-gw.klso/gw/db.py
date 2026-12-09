@@ -1,8 +1,10 @@
-"""The gateway's state in SQLite: routes, access, passcodes, tokens, visitor and admin sessions.
+"""The gateway's state in SQLite: routes, access, passcodes, domain accounts, grants, tokens, sessions.
 
-Every cookie and token is stored as its SHA-256 hash; passcodes as scrypt hashes.
+Every cookie and token is stored as its SHA-256 hash; passcodes and domain
+accounts' passwords as scrypt hashes.
 """
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -23,6 +25,8 @@ DEFAULTS = {
   "session_days": 14,
   "attempts_per_minute": 5,
   "attempts_per_minute_global": 20,
+  # Shown above the sign-in form; empty says "Welcome to <domain>".
+  "welcome": "",
 }
 settings = dict(DEFAULTS)
 ADMIN_SECONDS = 12 * 3600
@@ -54,6 +58,7 @@ def migrate(path=PATH):
 def connect(path=PATH):
   global _conn, routes_version
   routes_version += 1
+  # One thread at a time uses it: the server's event loop, or a test's own thread.
   _conn = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
   _conn.row_factory = sqlite3.Row
   _conn.executescript(PRAGMAS)
@@ -90,6 +95,16 @@ def digest(token):
 
 def _scrypt(value, salt):
   return hashlib.scrypt(value.encode(), salt=salt, n=2**14, r=8, p=1)
+
+
+async def _hash(value):
+  """A new salt and the value's hash under it, worked out off the event loop.
+
+  Only this and match_passcode leave the loop's thread, and neither touches the
+  connection there: a transaction belongs to the connection, not to a thread.
+  """
+  salt = secrets.token_bytes(16)
+  return salt, await asyncio.to_thread(_scrypt, value, salt)
 
 
 def set_setting(name, value):
@@ -203,38 +218,37 @@ def match_passcode_rows(rows, value):
   return found
 
 
-def match_passcode(app, value):
+async def match_passcode(app, value):
   """The app's passcode whose value this is, or None. Checks every one."""
-  return match_passcode_rows(app_passcodes(app), value)
+  return await asyncio.to_thread(match_passcode_rows, app_passcodes(app), value)
 
 
-def add_passcode(app, name, value, account):
+async def add_passcode(app, name, value, account):
+  if await match_passcode(app, value):
+    raise ValueError(f"Another passcode on {app} already has that value")
+  salt, hashed = await _hash(value)
   if one("SELECT 1 FROM passcodes WHERE app = ? AND name = ?", app, name):
     raise ValueError(f"{app} already has a passcode named {name}")
-  if match_passcode(app, value):
-    raise ValueError(f"Another passcode on {app} already has that value")
-  salt = secrets.token_bytes(16)
   q(
     "INSERT INTO passcodes (app, name, salt, hash, account, created)"
     " VALUES (?, ?, ?, ?, ?, ?)",
     app,
     name,
     salt,
-    _scrypt(value, salt),
+    hashed,
     account,
     time.time(),
   )
 
 
-def change_passcode(pid, value):
+async def change_passcode(pid, value):
   row = passcode(pid)
   if not row:
     raise ValueError("That passcode no longer exists.")
-  match = match_passcode(row["app"], value)
+  match = await match_passcode(row["app"], value)
   if match and match["id"] != pid:
     raise ValueError(f"Another passcode on {row['app']} already has that value")
-  salt = secrets.token_bytes(16)
-  hashed = _scrypt(value, salt)
+  salt, hashed = await _hash(value)
   with _tx():
     end_passcode_sign_ins(pid)
     q(
@@ -271,16 +285,133 @@ def forget_app(app):
   with _tx():
     end_app_sign_ins(app)
     q("DELETE FROM passcodes WHERE app = ?", app)
+    q("DELETE FROM grants WHERE app = ?", app)
     q("DELETE FROM access WHERE app = ?", app)
 
 
-def new_visitor_session(address, user_agent):
+def domain_accounts():
+  """Every domain account, with how many grants and live visitor sessions it has."""
+  return q(
+    "SELECT d.id, d.username, d.name, d.email, d.active, d.created,"
+    " (SELECT count(*) FROM grants g WHERE g.domain_account_id = d.id) AS grants,"
+    " (SELECT count(*) FROM visitor_sessions v"
+    "  WHERE v.domain_account_id = d.id AND v.last_seen >= ?) AS browsers"
+    " FROM domain_accounts d ORDER BY d.username",
+    _oldest_live(),
+  )
+
+
+def domain_account(aid):
+  return one(
+    "SELECT id, username, name, email, active, created FROM domain_accounts"
+    " WHERE id = ?",
+    aid,
+  )
+
+
+async def add_domain_account(username, name, password):
+  """Adds a domain account and returns its id."""
+  salt, hashed = await _hash(password)
+  if one("SELECT 1 FROM domain_accounts WHERE username = ?", username):
+    raise ValueError(f"There is already a domain account named {username}.")
+  cur = _conn.execute(
+    "INSERT INTO domain_accounts (username, name, salt, hash, created)"
+    " VALUES (?, ?, ?, ?, ?)",
+    (username, name, salt, hashed, time.time()),
+  )
+  return cur.lastrowid
+
+
+async def check_domain_account(username, password):
+  """The active domain account with this name and password, or None. As slow for any name."""
+  row = one("SELECT * FROM domain_accounts WHERE username = ?", username)
+  salt = row["salt"] if row else b"no such name 16b"
+  hashed = await asyncio.to_thread(_scrypt, password, salt)
+  right = row and hmac.compare_digest(hashed, row["hash"])
+  return row if right and row["active"] else None
+
+
+def set_profile(aid, name, email):
+  q("UPDATE domain_accounts SET name = ?, email = ? WHERE id = ?", name, email, aid)
+
+
+async def set_password(aid, password, keep=None):
+  """Changes a domain account's password and ends its sessions, all but session `keep`."""
+  salt, hashed = await _hash(password)
+  with _tx():
+    q("UPDATE domain_accounts SET salt = ?, hash = ? WHERE id = ?", salt, hashed, aid)
+    end_domain_account_sessions(aid, keep)
+
+
+def set_active(aid, active):
+  """Deactivating ends the domain account's sessions; it cannot sign in until active."""
+  with _tx():
+    q("UPDATE domain_accounts SET active = ? WHERE id = ?", int(active), aid)
+    if not active:
+      end_domain_account_sessions(aid)
+
+
+def delete_domain_account(aid):
+  with _tx():
+    end_domain_account_sessions(aid)
+    q("DELETE FROM domain_accounts WHERE id = ?", aid)
+
+
+def domain_account_sessions(aid):
+  rows = q(SESSIONS + " WHERE v.domain_account_id = ? ORDER BY v.last_seen DESC", aid)
+  return [row for row in rows if _live(row)]
+
+
+def grants_of(aid):
+  return q("SELECT * FROM grants WHERE domain_account_id = ? ORDER BY app", aid)
+
+
+def grant_for(aid, app):
+  return one("SELECT * FROM grants WHERE domain_account_id = ? AND app = ?", aid, app)
+
+
+def _unlink(aid, app):
+  q(
+    "DELETE FROM host_links WHERE app = ? AND session_id IN"
+    " (SELECT id FROM visitor_sessions WHERE domain_account_id = ?)",
+    app,
+    aid,
+  )
+
+
+def put_grant(aid, app, account):
+  """Grants a domain account an app; its browsers link to the app again."""
+  with _tx():
+    _unlink(aid, app)
+    q(
+      "INSERT OR REPLACE INTO grants (domain_account_id, app, account)"
+      " VALUES (?, ?, ?)",
+      aid,
+      app,
+      account,
+    )
+
+
+def delete_grant(aid, app):
+  with _tx():
+    _unlink(aid, app)
+    q("DELETE FROM grants WHERE domain_account_id = ? AND app = ?", aid, app)
+
+
+# A visitor session with its domain account's username, when it has one.
+SESSIONS = (
+  "SELECT v.*, d.username FROM visitor_sessions v"
+  " LEFT JOIN domain_accounts d ON d.id = v.domain_account_id"
+)
+
+
+def new_visitor_session(address, user_agent, domain_account_id=None):
   token, now = secrets.token_urlsafe(32), time.time()
   cur = _conn.execute(
     "INSERT INTO visitor_sessions"
-    " (cookie_hash, created, last_seen, address, user_agent)"
-    " VALUES (?, ?, ?, ?, ?)",
-    (digest(token), now, now, address, user_agent),
+    " (cookie_hash, created, last_seen, address, user_agent, domain_account_id)"
+    " VALUES (?, ?, ?, ?, ?, ?)",
+    (digest(token), now, now, address, user_agent, domain_account_id),
   )
   return token, cur.lastrowid
 
@@ -289,17 +420,22 @@ def visitor_session(token):
   """The live visitor session for this cookie, or None. Deletes a dead one."""
   if not token:
     return None
-  return _live(
-    one("SELECT * FROM visitor_sessions WHERE cookie_hash = ?", digest(token))
-  )
+  return _live(one(SESSIONS + " WHERE v.cookie_hash = ?", digest(token)))
 
 
 def visitor_session_by_id(sid):
-  return _live(one("SELECT * FROM visitor_sessions WHERE id = ?", sid))
+  return _live(one(SESSIONS + " WHERE v.id = ?", sid))
+
+
+def _oldest_live():
+  """The `last_seen` before which a visitor session has run out."""
+  return time.time() - settings["session_days"] * 86400
 
 
 def _live(row):
-  if row and row["last_seen"] < time.time() - settings["session_days"] * 86400:
+  if not row:
+    return None
+  if row["last_seen"] < _oldest_live():
     end_visitor_session(row["id"])
     return None
   return row
@@ -309,13 +445,22 @@ def touch_visitor_session(sid):
   q("UPDATE visitor_sessions SET last_seen = ? WHERE id = ?", time.time(), sid)
 
 
+def _end_visitor_sessions(where, *args):
+  """Ends the visitor sessions the SQL `where` matches. Every way one ends comes here."""
+  q(f"DELETE FROM visitor_sessions WHERE {where}", *args)
+
+
 def end_visitor_session(sid):
-  q("DELETE FROM visitor_sessions WHERE id = ?", sid)
+  _end_visitor_sessions("id = ?", sid)
+
+
+def end_domain_account_sessions(aid, keep=None):
+  _end_visitor_sessions("domain_account_id = ? AND id IS NOT ?", aid, keep)
 
 
 def visitor_sessions():
   """Each live visitor session, with the apps and passcode names it signed in with."""
-  rows = q("SELECT * FROM visitor_sessions ORDER BY last_seen DESC")
+  rows = q(SESSIONS + " ORDER BY v.last_seen DESC")
   return [(row, session_sign_ins(row["id"])) for row in rows if _live(row)]
 
 
@@ -331,6 +476,12 @@ def session_sign_ins(sid):
 def passcode_counts():
   """How many passcodes each app has."""
   rows = q("SELECT app, count(*) AS n FROM passcodes GROUP BY app")
+  return {row["app"]: row["n"] for row in rows}
+
+
+def grant_counts():
+  """How many domain accounts each app is granted to."""
+  rows = q("SELECT app, count(*) AS n FROM grants GROUP BY app")
   return {row["app"]: row["n"] for row in rows}
 
 
@@ -354,13 +505,19 @@ def sign_ins(sid):
   return q("SELECT app FROM sign_ins WHERE session_id = ? ORDER BY app", sid)
 
 
-def sign_in_for(sid, app):
-  """The passcode this session signed in to the app with, or None."""
+def sign_in_for(session, app):
+  """The account mapping that lets this visitor session into the app, or None.
+
+  A session is a domain account's, let in by a grant, or else one that typed passcodes.
+  """
+  if aid := session["domain_account_id"]:
+    return one(
+      "SELECT account FROM grants WHERE domain_account_id = ? AND app = ?", aid, app
+    )
   return one(
-    "SELECT p.id, p.name, p.account FROM sign_ins s"
-    " JOIN passcodes p ON p.id = s.passcode_id"
+    "SELECT p.account FROM sign_ins s JOIN passcodes p ON p.id = s.passcode_id"
     " WHERE s.session_id = ? AND s.app = ?",
-    sid,
+    session["id"],
     app,
   )
 
@@ -463,12 +620,16 @@ def end_admin_session(token):
   q("DELETE FROM admin_sessions WHERE cookie_hash = ?", digest(token or ""))
 
 
-def admin_session(token):
-  """Whether this cookie is a live admin session; slides it if so."""
+def admin_session(token, slide=True):
+  """Whether this cookie is a live admin session; slides it if so, unless told not to."""
   if not token:
     return False
   now = time.time()
   q("DELETE FROM admin_sessions WHERE last_seen < ?", now - ADMIN_SECONDS)
+  if not slide:
+    return bool(
+      one("SELECT 1 FROM admin_sessions WHERE cookie_hash = ?", digest(token))
+    )
   cur = _conn.execute(
     "UPDATE admin_sessions SET last_seen = ? WHERE cookie_hash = ?",
     (now, digest(token)),

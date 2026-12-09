@@ -59,7 +59,8 @@ sidecar on top without maintaining a custom image.
 
 4. **Deploy it:** `kelso deploy <path> <host>` copies the bundle into
    the host's `repos/local`, then loads and starts it there, or updates it if
-   that host already runs it from the same place.
+   that host already runs it from the same place. It copies everything in the
+   `app` volumes, so keep virtualenvs, caches and other tool output out of them.
 
 ## When deploy stops partway
 

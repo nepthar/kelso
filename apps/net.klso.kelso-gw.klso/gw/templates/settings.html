@@ -22,6 +22,8 @@
 {% call card("Visitor sign-in", note="These take effect at once") %}
 <div class="card-body narrow">
 <form method="post" action="/admin/settings" class="fields">
+  <div class="field-row-stacked"><label for="welcome">Welcome message above the sign-in form</label>
+    <input id="welcome" name="welcome" value="{{ settings.welcome }}" maxlength="100" placeholder="Welcome to {{ domain }}"></div>
   <div class="field-row-stacked"><label for="session_days">Days without a visit before a browser is signed out</label>
     <input id="session_days" name="session_days" type="number" min="1" value="{{ settings.session_days }}" required></div>
   <div class="field-row-stacked"><label for="apm">Wrong passcodes one address may try on one app each minute</label>

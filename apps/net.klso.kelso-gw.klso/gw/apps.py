@@ -4,6 +4,7 @@ Routes and app sign-in metadata live in SQLite (`db`). Rendered sign-in headers
 from kelsod stay in memory only, never written to disk or logged.
 """
 
+import asyncio
 import http.client
 import json
 import logging
@@ -53,6 +54,11 @@ class App:
   accounts: list[str] = field(default_factory=list)
   # host -> who made its route: "kelso", "admin", or a token's name.
   made_by: dict[str, str] = field(default_factory=dict)
+
+  @property
+  def signs_in_as_account(self):
+    """Whether the gateway can sign a visitor in to this app as one of its app accounts."""
+    return self.level == "header"
 
   @property
   def makers(self):
@@ -175,21 +181,22 @@ def host_apps(address: str) -> list[str]:
   return _ask({"do": "apps"}, address)["apps"]
 
 
-def cached_sign_in(app_id: str, account: str) -> dict | None:
-  return sign_in_cache.get((app_id, account))
-
-
 def clear_sign_in_cache(app_id: str) -> None:
   for key in [k for k in sign_in_cache if k[0] == app_id]:
     del sign_in_cache[key]
 
 
-def start_sign_in(app_id: str, account: str) -> dict:
-  """Ask the app's host for the headers and entry_path to sign a visitor in."""
+async def start_sign_in(app_id: str, account: str, *, refresh: bool = False) -> dict:
+  """The headers and entry_path that sign a visitor in, asked of the app's host.
+
+  Kept once asked, until `refresh` or the app's routes change. Raises RuntimeError.
+  """
+  if not refresh and (kept := sign_in_cache.get((app_id, account))) is not None:
+    return kept
   name, _, token = app_id.partition("@")
   address = db.token_address(token) if token else ""
   request = {"do": "start", "app": name, "account": account, "accepts": ["headers"]}
-  result = _ask(request, address)
+  result = await asyncio.to_thread(_ask, request, address)
   if "refused" in result:
     raise RuntimeError(result["refused"])
   result.setdefault("headers", {})
@@ -236,6 +243,10 @@ def traefik_config(access):
           "maxResponseBodySize": 65536,
         }
       }
+    if app.header_names:
+      # An empty value removes the header: only the gateway may say who is signed in.
+      strip = {"customRequestHeaders": dict.fromkeys(app.header_names, "")}
+      middlewares[f"{key}-strip"] = {"headers": strip}
     for i, (host, upstream) in enumerate(app.routes):
       name = f"{key}-{i}"
       services[name] = {"loadBalancer": {"servers": [{"url": upstream}]}}
@@ -246,8 +257,10 @@ def traefik_config(access):
         "rule": f"Host(`{host}`)",
         "service": name,
       }
+      wares = [f"{key}-strip"] * bool(app.header_names) + [f"{key}-auth"] * gateway
+      if wares:
+        routers[name]["middlewares"] = wares
       if gateway:
-        routers[name]["middlewares"] = [f"{key}-auth"]
         routers[f"{name}-kelso"] = {
           "entryPoints": ["websecure"],
           "rule": f"Host(`{host}`) && PathPrefix(`/.kelso/`)",

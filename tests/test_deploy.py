@@ -57,20 +57,22 @@ def remote(kelso_env, monkeypatch):
 def test_first_deploy_copies_then_loads_and_starts(kelso_env, remote):
   done = kelso_env.run("deploy", str(remote.bundle), "box")
   assert done.returncode == 0, done.stderr
-  rsync = remote.calls[2]
-  assert rsync[0] == "rsync"
+  dest = f"{ROOT}/repos/local/{APP}.klso"
+  assert remote.calls[2][-1] == f"rm -rf {dest}"
+  rsync = remote.calls[3]
+  assert rsync[0] == "rsync" and "--delete" not in rsync
   assert rsync[-5:] == [
     "--relative",
     "manifest.toml",
     "src",
     "etc/app.toml",
-    f"box:{ROOT}/repos/local/{APP}.klso/",
+    f"box:{dest}/",
   ]
-  assert remote.cwds[2] == remote.bundle
+  assert remote.cwds[3] == remote.bundle
   assert remote.calls[1][-1] == f"kelso status {APP} --json"
-  assert remote.calls[3][-1] == f"kelso config {APP} --json"
-  assert remote.calls[4][-1] == f"kelso start {APP}@local --accept-danger --wait"
-  assert len(remote.calls) == 5
+  assert remote.calls[4][-1] == f"kelso config {APP} --json"
+  assert remote.calls[5][-1] == f"kelso start {APP}@local --accept-danger --wait"
+  assert len(remote.calls) == 6
 
 
 NEEDS = [
@@ -195,3 +197,12 @@ def test_status_says_what_an_app_name_resolves_to(kelso_env):
     "dev": None,
   }
   assert {p["category"] for p in access} == {"Host access", "Outbound", "Inbound"}
+
+
+def test_loading_a_bundle_with_a_link_to_nothing_says_which(kelso_env, remote):
+  link = remote.bundle / "src" / "python3"
+  link.symlink_to("/nowhere/python3")
+  loaded = kelso_env.run("load", str(remote.bundle))
+  assert loaded.returncode != 0
+  assert f"{link} is a link to /nowhere/python3" in loaded.stderr
+  assert "Traceback" not in loaded.stderr

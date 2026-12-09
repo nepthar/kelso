@@ -35,3 +35,29 @@ work on it. When you are done, `kelso unload <app>` removes a demo and
 | [demo-comments](net.klso.demo-comments.klso) | A web page of comments in sqlite: post some, back up, restore |
 | [demo-compose](net.klso.demo-compose.klso.md) | `[run.<unit>.compose]` for compose options kelso doesn't model |
 | [demo-danger](net.klso.demo-danger.klso.md) | Compose keys kelso warns about before loading |
+| [demo-login-password](net.klso.demo-login-password.klso.md) | Sign-in with one password and no username |
+| [demo-login-session](net.klso.demo-login-session.klso.md) | Sign-in posted as JSON, then a session cookie, as AdGuard Home does |
+| [demo-login-token](net.klso.demo-login-token.klso.md) | A token cookie, or `[sign_in]` by header on the login page, as Mealie does |
+| [demo-login-header](net.klso.demo-login-header.klso.md) | `[sign_in]` by a header on every request, with accounts made on sight |
+| [demo-login-storage](net.klso.demo-login-storage.klso.md) | A token kept in `localStorage` and no cookie, as Jellyfin does |
+
+## Sign-in demos
+
+The `demo-login-*` apps are for trying a gateway against each way an app
+signs people in. They keep everything in memory, so a restart signs everyone
+out and forgets accounts made on sight. Every password is `<name>-pa55word`.
+Signed in, each shows "Welcome, `<name>`" and a Sign out button.
+
+| App | Accounts | Passwords |
+| --- | --- | --- |
+| demo-login-password | `alice` | `alice-pa55word` |
+| demo-login-session | `alice` | `alice-pa55word` |
+| demo-login-token | `alice`, `bob`, `family` | `alice-pa55word`, `bob-pa55word`, `family-pa55word` |
+| demo-login-header | `alice`, `bob`, `family`, and any name the header brings | none |
+| demo-login-storage | `alice`, `bob`, `family` | `alice-pa55word`, `bob-pa55word`, `family-pa55word` |
+
+- **password**: a form posts the password alone; the answer sets a `session` cookie.
+- **session**: the page's script posts a name and password as JSON; the answer sets a `session` cookie.
+- **token**: a form posts to `/api/token`, which answers with a token and sets it as a cookie; or `/login` signs in an existing account named by `X-Forwarded-User` with the proxy secret.
+- **header**: no sign-in of its own; every request with `Remote-User` and the proxy secret is that account.
+- **storage**: the page's script keeps the token in `localStorage` and sends it in `Authorization`; there is no cookie.

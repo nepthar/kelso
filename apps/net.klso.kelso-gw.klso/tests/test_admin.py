@@ -1,3 +1,4 @@
+import asyncio
 import re
 
 import db
@@ -27,7 +28,7 @@ def test_admin_signs_in_with_the_password_and_out(gateway):
   assert (
     client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD}).status_code == 303
   )
-  pages = ("status", "routes", "routes/new", "users", "passcodes")
+  pages = ("status", "routes", "routes/new", "domain-accounts", "passcodes")
   for page in (*pages, "settings"):
     assert client.get(f"/admin/{page}").status_code == 200
   assert client.post("/admin/sign-out").status_code == 303
@@ -243,7 +244,7 @@ def test_admin_refuses_a_bad_route_and_removes_a_kelso_route(gateway, admin):
     assert admin.post("/admin/routes", data=bad).status_code == 400
   assert "tls" not in apps.traefik_config({})["http"]["routers"]["net-klso-mealie-0"]
   db.set_access("net.klso.mealie", "passcode")
-  db.add_passcode("net.klso.mealie", "k", "123456", None)
+  asyncio.run(db.add_passcode("net.klso.mealie", "k", "123456", None))
   admin.post("/admin/routes/delete", data={"app": "net.klso.mealie"})
   assert db.route("mealie") is None
   assert db.access("net.klso.mealie") == "passcode" and db.passcodes()
@@ -255,10 +256,14 @@ def test_settings_are_kept_and_take_effect(gateway, admin):
     "attempts_per_minute": "2",
     "attempts_per_minute_global": "9",
   }
-  assert admin.post("/admin/settings", data=data).status_code == 303
-  assert db.settings == {k: int(v) for k, v in data.items()}
+  welcome = {"welcome": " The Parkers' apps "}
+  assert admin.post("/admin/settings", data=data | welcome).status_code == 303
+  assert db.settings == {k: int(v) for k, v in data.items()} | {
+    "welcome": "The Parkers' apps"
+  }
   db.connect(gateway / "gateway.db")
   assert db.settings["session_days"] == 3
+  assert db.settings["welcome"] == "The Parkers' apps"
   assert 'value="9"' in admin.get("/admin/settings").text
   assert (
     admin.post("/admin/settings", data=data | {"session_days": "0"}).status_code == 400
@@ -365,7 +370,7 @@ def test_a_tokens_app_is_signed_in_to_at_the_tokens_address(
   [listed] = client.get("/api/routes", headers=harbor).json()["routes"]
   assert listed["app"] == "net.klso.far"
 
-  started = apps.start_sign_in("net.klso.far@harbor", "family")
+  started = asyncio.run(apps.start_sign_in("net.klso.far@harbor", "family"))
   assert started["headers"] == {"X-Forwarded-User": "family"}
   assert asked[-1] == {
     "do": "start",
@@ -376,7 +381,7 @@ def test_a_tokens_app_is_signed_in_to_at_the_tokens_address(
     "user": "kelso",
   }
   with pytest.raises(RuntimeError, match="no such account"):
-    apps.start_sign_in("net.klso.far@harbor", "nobody")
+    asyncio.run(apps.start_sign_in("net.klso.far@harbor", "nobody"))
 
 
 def test_two_hosts_route_the_same_app_id(gateway, admin, api, monkeypatch):
@@ -408,9 +413,9 @@ def test_two_hosts_route_the_same_app_id(gateway, admin, api, monkeypatch):
   assert set(apps.loaded()) == {"net.klso.mealie", "net.klso.mealie@harbor"}
   assert api.put("/api/routes/x", json=far | {"app": "a@harbor"}).status_code == 403
 
-  apps.start_sign_in("net.klso.mealie", "family")
+  asyncio.run(apps.start_sign_in("net.klso.mealie", "family"))
   assert "host" not in asked[-1]
-  apps.start_sign_in("net.klso.mealie@harbor", "family")
+  asyncio.run(apps.start_sign_in("net.klso.mealie@harbor", "family"))
   assert asked[-1]["host"] == "harbor.local" and asked[-1]["app"] == "net.klso.mealie"
 
 
@@ -445,3 +450,14 @@ def test_starting_signs_every_admin_out(gateway, admin):
   assert admin.get("/admin/status").status_code == 200
   db.end_admin_sessions()
   assert admin.get("/admin/status").headers["location"] == "/admin/sign-in"
+
+
+def test_routes_page_counts_grants_as_a_way_in(gateway, admin):
+  add_mealie()
+  db.set_access("net.klso.mealie", "passcode")
+  assert "no one can get in" in admin.get("/admin/routes").text
+  aid = asyncio.run(db.add_domain_account("johnny", "", "long enough"))
+  db.put_grant(aid, "net.klso.mealie", None)
+  assert "no one can get in" not in admin.get("/admin/routes").text
+  db.delete_route("mealie")
+  assert "No longer routed" in admin.get("/admin/routes").text

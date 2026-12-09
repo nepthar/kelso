@@ -64,27 +64,31 @@ function showStrength(form, count) {
   cell("unit").textContent = unit;
 }
 
-const add = document.getElementById("add-dialog");
-const addForm = add?.querySelector("form");
-if (addForm) {
-  const app = addForm.querySelector("select[name=app]"), account = addForm.querySelector("input[name=account]");
-  const accounts = addForm.querySelector("datalist"), note = addForm.querySelector(".account-note");
-  const chosen = () => app.selectedOptions[0];
-  const strength = () => showStrength(addForm, Number(chosen().dataset.count));
+// A form that makes an account mapping, a passcode's or a grant's, offers the
+// accounts of the app it has chosen.
+for (const form of document.querySelectorAll("form[data-mapping]")) {
+  const app = form.querySelector("select[name=app]"), account = form.querySelector("input[name=account]");
+  const accounts = form.querySelector("datalist"), note = form.querySelector(".account-note");
   function showAccounts() {
-    const names = chosen().dataset.accounts;
+    const chosen = app.selectedOptions[0], names = chosen.dataset.accounts;
     account.disabled = names === "-";
     if (account.disabled) account.value = "";
     note.textContent = account.disabled
-      ? `${chosen().text} cannot sign anyone in as an account. The passcode just lets them in.`
-      : "Empty, the passcode just lets them in, on to the app's own sign-in.";
+      ? `${chosen.text} cannot sign anyone in as an account. The ${form.dataset.mapping} just lets them in.`
+      : `Empty, the ${form.dataset.mapping} just lets them in, on to the app's own sign-in.`;
     accounts.replaceChildren(...(account.disabled ? [] : names.split(",").filter(Boolean)).map((n) => new Option(n)));
   }
-  app.addEventListener("change", () => { showAccounts(); strength(); });
-  addForm.querySelector("input[name=passcode]").addEventListener("input", strength);
+  app.addEventListener("change", showAccounts);
   showAccounts();
+}
+
+const addForm = document.querySelector("#add-dialog form");
+if (addForm) {
+  const app = addForm.querySelector("select[name=app]");
+  const strength = () => showStrength(addForm, Number(app.selectedOptions[0].dataset.count));
+  app.addEventListener("change", strength);
+  addForm.querySelector("input[name=passcode]").addEventListener("input", strength);
   strength();
-  if (add.hasAttribute("data-open-now")) add.showModal();
 }
 
 const change = document.getElementById("change-dialog");
@@ -102,4 +106,54 @@ if (change) {
       change.showModal();
     });
   }
+}
+
+// A table row with data-href opens that page, unless the click was on a control.
+for (const row of document.querySelectorAll("tr[data-href]")) {
+  row.addEventListener("click", (e) => {
+    if (!e.target.closest("a, button, form")) location.href = row.dataset.href;
+  });
+}
+
+for (const dialog of document.querySelectorAll("dialog[data-open-now]")) dialog.showModal();
+
+// Status: the request log asks for what is new every two seconds while the page shows.
+const requests = document.getElementById("requests");
+if (requests) {
+  const body = requests.tBodies[0], empty = document.getElementById("requests-empty");
+  const KEEP = 300;
+  let after = null;
+  function cell(text, cls) {
+    const td = document.createElement("td");
+    td.textContent = text;
+    if (cls) td.className = cls;
+    return td;
+  }
+  async function more() {
+    if (document.hidden) return;
+    const response = await fetch(requests.dataset.from + (after === null ? "" : `?after=${after}`));
+    if (response.status === 401) { location.reload(); return; }
+    if (!response.ok) return;
+    const { rows, next } = await response.json();
+    after = next;
+    for (const r of rows) {
+      const tr = document.createElement("tr");
+      const status = cell(r.status, "mono");
+      if (r.status >= 400) status.classList.add(r.status >= 500 ? "bad" : "muted");
+      tr.append(
+        cell(r.time ? new Date(r.time).toLocaleTimeString() : "", "mono muted"), cell(r.address, "mono"),
+        cell(r.host, "name"), cell(`${r.method} ${r.path}`, "mono path"), status, cell(`${r.ms} ms`, "mono muted"),
+      );
+      body.prepend(tr);
+    }
+    while (body.rows.length > KEEP) body.deleteRow(-1);
+    requests.hidden = !body.rows.length;
+    empty.hidden = !requests.hidden;
+  }
+  // The next asks only once this one has answered, so none overlap.
+  async function poll() {
+    await more().catch(() => {});
+    setTimeout(poll, 2000);
+  }
+  poll();
 }

@@ -128,6 +128,8 @@ Small items we run into and want to keep track of.
   admin socket is left behind, and mDNS names stay recorded, so `kelso status`
   lists names no one announces. A SIGTERM handler that exits normally fixes it,
   but then every kelsod restart, upgrades included, stops group 0 (kelso-ui).
+- **`kelso config <app> --edit` breaks on a long form.** In a terminal, an app
+  with more to configure than the terminal has rows runs off the bottom.
 - **Pin the Unifi case study's image.** `docs/case_study.md` runs
   `unifi-network-application:latest`, against `write-app`'s rule to pin
   image tags. Fix it when the case study gains its gateway sign-in step.

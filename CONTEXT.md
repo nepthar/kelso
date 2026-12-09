@@ -122,8 +122,14 @@ _Avoid_: PIN, share code
 
 **Domain account**:
 A username and password valid on the gateway's domain and on `local`, with at
-most one account mapping per app.
-_Avoid_: gateway user, login
+most one account mapping per app. The sign-in host's pages say "user" to the
+visitor, who expects the word; code, logs, the admin page and docs do not.
+_Avoid_: user, gateway user, login
+
+**Grant**:
+A domain account's account mapping for one app, as the admin page words it:
+"grant johnny access to jellyfin as family".
+_Avoid_: permission, role
 
 **App account**:
 An account inside an app, such as Jellyfin's `family`.
