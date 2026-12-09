@@ -8,6 +8,7 @@ from urllib.parse import urlencode, urlsplit
 
 import db
 import web
+from app_sessions import Link
 from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -62,11 +63,7 @@ def build_visitor(gw) -> FastAPI:
       return None
     parts = urlsplit(ret)
     host = parts.netloc.lower()
-    ok = (
-      routes.by_host(host) is app
-      and parts.scheme == "https"
-      and parts.path.startswith("/")
-    )
+    ok = host in app.hosts and parts.scheme == "https" and parts.path.startswith("/")
     return host if ok and store.access(app.id) == "passcode" else None
 
   def _to_sign_in(request: Request, app: apps.App, ret: str) -> RedirectResponse:
@@ -259,13 +256,13 @@ def build_visitor(gw) -> FastAPI:
     if _return_host(app, ret) != host:
       return app_web.message(request, "This sign-in link is not valid.", 400)
     outcome = await sessions.link(app, host, session["id"], mapping, ret)
-    if outcome.kind == "refused":
+    if outcome.kind is Link.REFUSED:
       return app_web.message(
         request, f"{app.name} will not let you in: {outcome.detail}", 403
       )
-    if outcome.kind == "error":
+    if outcome.kind is Link.ERROR:
       return app_web.message(request, f"Could not sign you in to {app.name}.", 502)
-    if outcome.kind == "reauth":
+    if outcome.kind is Link.SIGN_IN_AGAIN:
       return _to_sign_in(request, app, ret)
     response = RedirectResponse(outcome.landing, status_code=302)
     cookies = outcome.cookies or {}

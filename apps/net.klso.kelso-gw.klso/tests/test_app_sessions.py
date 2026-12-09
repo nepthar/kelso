@@ -56,6 +56,13 @@ def link(client, cookie="app=old"):
   )
 
 
+def wakes(gw):
+  """A list that grows each time the store tells the sweep that sign-ins ended."""
+  woken = []
+  gw.store.set_on_sign_ins_ended(lambda: woken.append(True))
+  return woken
+
+
 def starts(kelsod):
   return [r for r in kelsod["asked"] if r["do"] == "start"]
 
@@ -326,7 +333,7 @@ def test_changing_own_password_wakes_sweep(gateway, visitor, kelsod):
   other = TestClient(gateway.visitor, follow_redirects=False)
   link(other)
   link(visitor)
-  gateway.sessions.clear_wake()
+  woken = wakes(gateway)
 
   res = visitor.post(
     f"{AUTH}/own/password",
@@ -335,7 +342,7 @@ def test_changing_own_password_wakes_sweep(gateway, visitor, kelsod):
   )
 
   assert res.status_code == 303
-  assert gateway.sessions.is_awake()
+  assert woken
   asyncio.run(gateway.sessions.sweep())
   assert len(ends(kelsod)) == 1
 
@@ -344,10 +351,10 @@ def test_expired_visitor_session_on_read_wakes_sweep(gateway, visitor, kelsod):
   add_johnny(gateway)
   cookie = f"{HOST_COOKIE}={link(visitor).cookies[HOST_COOKIE]}"
   gateway.store.q("UPDATE visitor_sessions SET last_seen = 1")
-  gateway.sessions.clear_wake()
+  woken = wakes(gateway)
 
   assert forward_auth(visitor, HOST, cookie).status_code == 302
-  assert gateway.sessions.is_awake()
+  assert woken
   asyncio.run(gateway.sessions.sweep())
   assert len(ends(kelsod)) == 1
 

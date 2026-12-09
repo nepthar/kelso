@@ -137,6 +137,27 @@ def test_bad_or_http_return_is_refused(gateway, visitor):
     ).status_code
     == 400
   )
+  assert (
+    visitor.get(
+      f"{AUTH}/sign-in?app=net.klso.mealie&return=https://{MEALIE_HOST}:8443/"
+    ).status_code
+    == 400
+  )
+
+
+def test_route_put_again_during_the_passcode_check(gateway, visitor):
+  setup_mealie(gateway)
+  check = gateway.store.match_passcode
+
+  async def check_while_kelso_puts_the_route(app, value):
+    add_mealie(gateway)
+    return await check(app, value)
+
+  gateway.store.match_passcode = check_while_kelso_puts_the_route
+  sent = post_passcode(visitor, forward_auth(visitor, MEALIE_HOST), "123456")
+
+  assert sent.status_code == 303
+  assert sent.headers["location"].startswith(f"https://{MEALIE_HOST}/.kelso/callback?")
 
 
 def test_api_request_gets_401(gateway, visitor):

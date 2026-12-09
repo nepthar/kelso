@@ -135,7 +135,14 @@ def build_admin(gw) -> FastAPI:
   @admin.middleware("http")
   async def admin_guard(request: Request, call_next):
     path = request.url.path
-    if path.startswith(("/api/", "/static/")) or path == "/stripes.css":
+    if path.startswith("/api/"):
+      auth = request.headers.get("authorization", "")
+      who = store.token_name(auth[7:]) if auth.startswith("Bearer ") else None
+      if not who:
+        return JSONResponse({"error": "Unauthorized"}, status_code=401)
+      request.state.made_by = who
+      return await call_next(request)
+    if path.startswith("/static/") or path == "/stripes.css":
       return await call_next(request)
     if request.method == "POST":
       # Always https to the browser: Traefik ends TLS in front of this listener.

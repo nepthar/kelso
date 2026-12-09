@@ -31,6 +31,15 @@ set -- \
   --accesslog=true \
   --accesslog.format=json \
   --accesslog.filepath=/log/access.log \
+  --accesslog.fields.defaultmode=drop \
+  --accesslog.fields.names.StartUTC=keep \
+  --accesslog.fields.names.ClientHost=keep \
+  --accesslog.fields.names.RequestHost=keep \
+  --accesslog.fields.names.RequestMethod=keep \
+  --accesslog.fields.names.RequestPath=keep \
+  --accesslog.fields.names.DownstreamStatus=keep \
+  --accesslog.fields.names.Duration=keep \
+  --accesslog.fields.names.entryPointName=keep \
   --global.aliasheadersstrategy=delete \
   --global.checknewversion=false \
   --global.sendanonymoususage=false \

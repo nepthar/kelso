@@ -8,6 +8,7 @@ import asyncio
 import logging
 import string
 import time
+from enum import Enum
 from typing import NamedTuple
 from urllib.parse import quote, urlsplit
 
@@ -20,11 +21,18 @@ HANDOFF_SECONDS = 60
 SWEEP_SECONDS = 60
 
 
+class Link(Enum):
+  OK = "ok"
+  REFUSED = "refused"
+  ERROR = "error"
+  # The visitor's sign-in ended or changed while the app's host answered.
+  SIGN_IN_AGAIN = "sign in again"
+
+
 class LinkResult(NamedTuple):
   """Outcome of linking a browser to an app host."""
 
-  # "ok", "refused", "error", or "reauth"
-  kind: str
+  kind: Link
   landing: str = ""
   token: str = ""
   cookies: dict[str, str] | None = None
@@ -68,12 +76,6 @@ class AppSessions:
     """Signals the sweeper to run before its periodic interval is up."""
     self._ended.set()
 
-  def is_awake(self) -> bool:
-    return self._ended.is_set()
-
-  def clear_wake(self) -> None:
-    self._ended.clear()
-
   async def link(
     self, app: apps.App, host: str, sid: int, mapping, ret: str
   ) -> LinkResult:
@@ -108,16 +110,16 @@ class AppSessions:
       self._store.unlink_host_for(sid, app.id, host)
       if existed:
         self.wake()
-      return LinkResult("refused", detail=str(e))
+      return LinkResult(Link.REFUSED, detail=str(e))
     except (RuntimeError, KeyError, ValueError) as e:
       log.error("Could not sign a visitor in to %s: %s", app.id, e)
-      return LinkResult("error", detail=str(e))
+      return LinkResult(Link.ERROR, detail=str(e))
     # The visitor's sign-in can end or change while the app's host answers. What
     # was started is then not given to the browser, and the sweep ends it.
     session = self._store.visitor_session_by_id(sid)
     current = session and self._store.sign_in_for(session, app.id)
     if not current or _account(app, current) != account:
-      return LinkResult("reauth")
+      return LinkResult(Link.SIGN_IN_AGAIN)
     # An app session this link does not carry on is the sweep's to end.
     if not started.get("session"):
       if not existed and asid:
@@ -139,7 +141,7 @@ class AppSessions:
       }
       landing = f"{apps.origin(host)}/.kelso/handoff"
     return LinkResult(
-      "ok", landing=landing, token=token, cookies=started.get("cookies", {})
+      Link.OK, landing=landing, token=token, cookies=started.get("cookies", {})
     )
 
   def take_handoff(self, sid: int, app_id: str, host: str) -> dict | None:

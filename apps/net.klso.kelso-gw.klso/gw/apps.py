@@ -215,7 +215,8 @@ class Kelsod:
     self._api = api_url.strip()
     self._transport = transport
     self.sign_in_cache: dict[tuple[str, str], dict] = {}
-    self._fill_locks: dict[tuple[str, str], asyncio.Lock] = {}
+    # The one ask under way for a result to cache, which every waiter shares.
+    self._fills: dict[tuple[str, str], asyncio.Task] = {}
 
   def _call(self, method: str, path: str, payload=None, timeout: int = 5) -> dict:
     if self._transport is not None:
@@ -266,8 +267,8 @@ class Kelsod:
   def clear_cache(self, app_id: str) -> None:
     for key in [k for k in self.sign_in_cache if k[0] == app_id]:
       del self.sign_in_cache[key]
-    for key in [k for k in self._fill_locks if k[0] == app_id]:
-      del self._fill_locks[key]
+    for key in [k for k in self._fills if k[0] == app_id]:
+      del self._fills[key]
 
   async def host_apps(self, address: str) -> list[str]:
     """The apps a far kelso host can be asked about. Raises RuntimeError."""
@@ -288,16 +289,25 @@ class Kelsod:
     if not origin:
       if kept := self.sign_in_cache.get(key):
         return kept
-      # One fill at a time per (app, account) so concurrent asset hits don't stampede.
-      async with self._fill_locks.setdefault(key, asyncio.Lock()):
-        if kept := self.sign_in_cache.get(key):
-          return kept
-        return await self._start_uncached(
-          key, app_id, account, origin="", session_id=""
+      fill = self._fills.get(key)
+      if fill is None:
+        fill = asyncio.ensure_future(
+          self._start_uncached(key, app_id, account, origin="", session_id="")
         )
+        self._fills[key] = fill
+        fill.add_done_callback(lambda done: self._filled(key, done))
+      # Shielded: one waiter's browser going away does not fail the others.
+      return await asyncio.shield(fill)
     return await self._start_uncached(
       key, app_id, account, origin=origin, session_id=session_id
     )
+
+  def _filled(self, key, fill: asyncio.Task) -> None:
+    if self._fills.get(key) is fill:
+      del self._fills[key]
+    # Read, so a failure every waiter gave up on is not reported as unhandled.
+    if not fill.cancelled():
+      fill.exception()
 
   async def _start_uncached(
     self, key, app_id: str, account: str, *, origin: str, session_id: str

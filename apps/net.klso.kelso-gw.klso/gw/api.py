@@ -1,4 +1,8 @@
-"""The route management JSON API (/api/routes), authenticated with Bearer tokens."""
+"""The route management JSON API (/api/routes).
+
+The admin app's guard authenticates every /api/ request before it is routed
+and leaves the token's name in `request.state.made_by`.
+"""
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -17,19 +21,12 @@ class RoutePayload(BaseModel):
 
 
 def build_api_router(gw) -> APIRouter:
-  """Builds the `/api` router bound to `gw`."""
+  """The `/api` router bound to `gw`, for an app whose guard sets `made_by`."""
   store = gw.store
   routes = gw.routes
   kelsod = gw.kelsod
   cfg = gw.config
   router = APIRouter(prefix="/api")
-
-  def _caller(request: Request):
-    auth = request.headers.get("authorization", "")
-    who = store.token_name(auth[7:]) if auth.startswith("Bearer ") else None
-    if not who:
-      return None, JSONResponse({"error": "Unauthorized"}, status_code=401)
-    return who, None
 
   def _token_refusal(who: str, body: RoutePayload) -> str | None:
     """Why a token may not put this route, or None.
@@ -48,9 +45,7 @@ def build_api_router(gw) -> APIRouter:
 
   @router.get("/routes")
   async def api_list_routes(request: Request):
-    who, refusal = _caller(request)
-    if refusal:
-      return refusal
+    who = request.state.made_by
     # A caller sees its own apps by the ids it sent, and others' as this gateway
     # names them.
     mine = "@" + who
@@ -64,9 +59,7 @@ def build_api_router(gw) -> APIRouter:
 
   @router.put("/routes/{subdomain}")
   async def api_put_route(request: Request, subdomain: str, body: RoutePayload):
-    who, refusal = _caller(request)
-    if refusal:
-      return refusal
+    who = request.state.made_by
     sub = subdomain.strip().lower()
     dom = body.domain.strip().lower()
     if dom != cfg.domain:
@@ -113,9 +106,7 @@ def build_api_router(gw) -> APIRouter:
 
   @router.delete("/routes/{subdomain}")
   async def api_delete_route(request: Request, subdomain: str):
-    who, refusal = _caller(request)
-    if refusal:
-      return refusal
+    who = request.state.made_by
     sub = subdomain.strip().lower()
     existing = store.route(sub)
     if existing and existing["made_by"] != who:

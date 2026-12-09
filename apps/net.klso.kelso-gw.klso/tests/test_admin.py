@@ -1,9 +1,11 @@
 import asyncio
 import re
+import time
 
 import pytest
 from conftest import ADMIN_PASSWORD, MEALIE_SIGN_IN, add_mealie
 from starlette.testclient import TestClient
+from test_traefik import config as written_http
 from test_visitor import MEALIE_HOST, forward_auth, sign_in
 
 
@@ -147,6 +149,8 @@ def test_admin_change_passcode_and_unloaded_app_refusal(gateway, admin):
 def test_route_api_auth_crud_and_conflicts(gateway, api):
   unauth = TestClient(gateway.admin, base_url="https://gw.test")
   assert unauth.get("/api/routes").status_code == 401
+  assert unauth.put("/api/routes/mealie", json={"app": 1}).status_code == 401
+  assert unauth.get("/api/nothing").status_code == 401
 
   payload = {
     "app": "net.klso.mealie",
@@ -199,7 +203,7 @@ def test_admin_adds_and_deletes_a_route_to_another_host(gateway, admin, api):
     "10.0.0.20",
     5001,
   )
-  http = gateway.traefik_config()["http"]
+  http = written_http(gateway)
   assert http["services"]["route-tv-media-0"]["loadBalancer"] == {
     "servers": [{"url": "https://10.0.0.20:5001"}],
     "serversTransport": "gw-any-cert",
@@ -241,7 +245,7 @@ def test_admin_refuses_a_bad_route_and_removes_a_kelso_route(gateway, admin):
     {"subdomain": "nas", "address": "10.0.0.20", "port": "70000"},
   ):
     assert admin.post("/admin/routes", data=bad).status_code == 400
-  assert "tls" not in gateway.traefik_config()["http"]["routers"]["net-klso-mealie-0"]
+  assert "tls" not in written_http(gateway)["routers"]["net-klso-mealie-0"]
   gateway.store.set_access("net.klso.mealie", "passcode")
   asyncio.run(gateway.store.add_passcode("net.klso.mealie", "k", "123456", None))
   admin.post("/admin/routes/delete", data={"app": "net.klso.mealie"})
@@ -460,3 +464,31 @@ def test_routes_page_counts_grants_as_a_way_in(gateway, admin):
   assert "no one can get in" not in admin.get("/admin/routes").text
   gateway.store.delete_route("mealie")
   assert "No longer routed" in admin.get("/admin/routes").text
+
+
+def test_requests_at_once_share_one_ask_for_headers(gateway):
+  asks = []
+
+  def slow(method, path, payload=None, timeout=5):
+    asks.append(payload)
+    time.sleep(0.05)
+    if payload["account"] == "nobody":
+      raise RuntimeError("no such account")
+    return {"headers": {"X-Forwarded-User": payload["account"]}}
+
+  gateway.kelsod._transport = slow
+
+  async def three(account):
+    ask = gateway.kelsod.start_sign_in
+    return await asyncio.gather(
+      *(ask("net.klso.mealie", account) for _ in range(3)), return_exceptions=True
+    )
+
+  assert [s["headers"] for s in asyncio.run(three("family"))] == [
+    {"X-Forwarded-User": "family"}
+  ] * 3
+  assert len(asks) == 1
+  failed = asyncio.run(three("nobody"))
+  assert all(isinstance(e, RuntimeError) for e in failed) and len(asks) == 2
+  asyncio.run(three("nobody"))
+  assert len(asks) == 3

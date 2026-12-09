@@ -106,9 +106,9 @@ def match_passcode_rows(rows, value):
 class Store:
   """One SQLite connection and its in-memory caches (settings, access, touch debounce)."""
 
-  def __init__(self, path: Path, *, on_sign_ins_ended=None):
+  def __init__(self, path: Path):
     self.path = path
-    self._on_sign_ins_ended = on_sign_ins_ended
+    self._on_sign_ins_ended = None
     self._conn: sqlite3.Connection | None = None
     # Goes up whenever routes or apps change, for RouteCache.
     self.routes_version = 0

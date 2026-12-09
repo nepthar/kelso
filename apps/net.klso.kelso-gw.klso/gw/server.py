@@ -9,14 +9,14 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-import admin as admin_app
+import admin
+import app_sessions
 import db
-import sessions as app_sessions
-import throttle as throttle_mod
+import throttle
 import traefik
 import uvicorn
 import uvloop
-import visitor as visitor_app
+import visitor
 import web
 
 import apps
@@ -84,7 +84,7 @@ class Gateway:
       api_url=config.sign_in_api,
       transport=kelsod_transport,
     )
-    self.throttle = throttle_mod.Throttle(
+    self.throttle = throttle.Throttle(
       lambda: (
         self.store.settings["attempts_per_minute"],
         self.store.settings["attempts_per_minute_global"],
@@ -93,20 +93,12 @@ class Gateway:
     self.sessions = app_sessions.AppSessions(self.store, self.kelsod)
     self.store.set_on_sign_ins_ended(self.sessions.wake)
     self.web = web.Web(config.instance_id, dev_mode=config.dev_mode)
-    self.visitor = visitor_app.build_visitor(self)
-    self.admin = admin_app.build_admin(self)
+    self.visitor = visitor.build_visitor(self)
+    self.admin = admin.build_admin(self)
 
   def write_traefik(self) -> None:
     traefik.write_traefik(
       self.config.traefik_dir,
-      self.routes.loaded(),
-      self.store.all_access(),
-      self.config.domain,
-      self.config.auth_host,
-    )
-
-  def traefik_config(self) -> dict:
-    return traefik.traefik_config(
       self.routes.loaded(),
       self.store.all_access(),
       self.config.domain,
@@ -130,7 +122,7 @@ async def main() -> None:
     await asyncio.gather(
       uvicorn.Server(plain).serve(),
       uvicorn.Server(behind).serve(),
-      admin_app.trim_access_log(cfg.access_log),
+      admin.trim_access_log(cfg.access_log),
       gw.sessions.run(),
     )
   finally:
