@@ -35,7 +35,7 @@ def add_johnny(gw):
   gw.store.put_route(
     "storage", STORAGE, "example.com", "127.0.0.1", 41006, "http", sign_in, "kelso"
   )
-  gw.store.set_access(STORAGE, "passcode")
+  gw.store.set_auth(STORAGE, True)
   aid = asyncio.run(gw.store.add_domain_account("johnny", "Johnny", PASSWORD))
   gw.store.put_grant(aid, STORAGE, "alice")
   gw.write_traefik()
@@ -366,7 +366,7 @@ def test_sweep_skips_failing_app_and_still_ends_others(gateway, visitor, kelsod)
   gateway.store.put_route(
     "other", other_app, "example.com", "127.0.0.1", 41007, "http", sign_in, "kelso"
   )
-  gateway.store.set_access(other_app, "passcode")
+  gateway.store.set_auth(other_app, True)
   gateway.store.put_grant(aid, other_app, "alice")
   gateway.store.q(
     "INSERT INTO app_sessions (id, session_id, app, host) VALUES (?, NULL, ?, ?)",

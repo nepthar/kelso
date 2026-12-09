@@ -1,7 +1,8 @@
-"""Wrong-passcode limits: sliding 60-second windows of failed attempts, in memory.
+"""Wrong-guess limits: sliding 60-second windows of failed attempts, in memory.
 
-One bucket per (client address, bucket) and one global bucket per bucket name.
-While either is full, sign-in refuses every attempt without checking it.
+One bucket per app for its passcodes, and one per domain account username for
+its password. While a bucket is full, sign-in refuses every attempt on it
+without checking it. A visitor's address plays no part.
 """
 
 import asyncio
@@ -14,60 +15,50 @@ log = logging.getLogger("kelso.gw")
 WINDOW = 60
 
 
-class Throttle:
-  """Per-address and global sliding-window throttle with bounded concurrent checks."""
+def account(username: str):
+  """The bucket for a domain account's password."""
+  return ("account", username[:64])
 
-  def __init__(self, limits, *, max_concurrent: int = 2):
-    self._limits = limits
+
+class Throttle:
+  """Sliding-window limits by bucket, with bounded concurrent checks."""
+
+  def __init__(self, limit_of, *, max_concurrent: int = 2):
+    self._limit_of = limit_of
     self.failures: dict[object, deque] = {}
     # Few concurrent checks so a burst cannot get past the throttle before the
     # first fails, and scrypt's 16 MB each stays bounded.
     self._checking = asyncio.Semaphore(max_concurrent)
 
-  def _buckets(self, address, bucket):
-    per_address, per_bucket = self._limits()
-    return [((address, bucket), per_address), (bucket, per_bucket)]
-
-  def _recent(self, key, now):
-    times = self.failures.get(key)
-    if not times:
-      return ()
+  def wait(self, bucket) -> int:
+    """Seconds until an attempt on this bucket is checked again."""
+    now = time.monotonic()
+    times = self.failures.get(bucket)
     while times and now - times[0] >= WINDOW:
       times.popleft()
-    if not times:
-      self.failures.pop(key, None)
-      return ()
-    return times
+    limit = self._limit_of(bucket)
+    if not times or len(times) < limit:
+      return 0
+    return math.ceil(WINDOW - (now - times[-limit]))
 
-  def wait(self, address, bucket) -> int:
-    """Seconds until an attempt from this address on this bucket is checked again."""
-    now = time.monotonic()
-    waits = [
-      WINDOW - (now - times[-limit])
-      for key, limit in self._buckets(address, bucket)
-      if len(times := self._recent(key, now)) >= limit
-    ]
-    return math.ceil(max(waits)) if waits else 0
-
-  def fail(self, address, bucket) -> None:
+  def fail(self, bucket) -> None:
     now = time.monotonic()
     for key in [k for k, t in self.failures.items() if not t or now - t[-1] >= WINDOW]:
       del self.failures[key]
-    for key, limit in self._buckets(address, bucket):
-      times = self.failures.setdefault(key, deque())
-      while times and now - times[0] >= WINDOW:
-        times.popleft()
-      times.append(now)
-      if len(times) == limit:
-        who = f"address={address}" if isinstance(key, tuple) else "address=any"
-        log.warning("lockout app=%s %s count=%d window=%ds", bucket, who, limit, WINDOW)
+    times = self.failures.setdefault(bucket, deque())
+    while times and now - times[0] >= WINDOW:
+      times.popleft()
+    times.append(now)
+    limit = self._limit_of(bucket)
+    if len(times) == limit:
+      log.warning("lockout bucket=%s count=%d window=%ds", bucket, limit, WINDOW)
 
-  async def check(self, address, bucket, verify):
+  async def check(self, bucket, verify):
     """(seconds the throttle makes this attempt wait, what `verify()` found if it ran)."""
     async with self._checking:
-      if wait := self.wait(address, bucket):
+      if wait := self.wait(bucket):
         return wait, None
       found = await verify()
       if not found:
-        self.fail(address, bucket)
+        self.fail(bucket)
       return 0, found

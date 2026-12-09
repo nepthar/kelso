@@ -15,9 +15,12 @@ CREATE TABLE routes (
   made_by TEXT NOT NULL DEFAULT 'kelso'
 ) STRICT;
 
+-- auth: visitors sign in at the gateway before they reach the app.
+-- paused: no one reaches the app.
 CREATE TABLE access (
   app TEXT PRIMARY KEY,
-  access TEXT NOT NULL CHECK (access IN ('pass', 'passcode'))
+  auth INTEGER NOT NULL DEFAULT 0,
+  paused INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 
 CREATE TABLE tokens (

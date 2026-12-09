@@ -16,8 +16,8 @@
     <td class="mono">{{ p.account or "" }}</td>
     <td>{{ count(n, "browser") }}</td>
     <td class="act">
-      <button type="button" data-change="{{ p.id }}" data-name="{{ p.name }}" data-count="{{ per_app.get(p.app, 1) }}">Change</button>
-      <form method="post" action="/admin/passcodes/{{ p.id }}/end" data-confirm="Sign out the browsers signed in with {{ p.name }}?"><button class="danger"{{ " disabled" if not n }}>Sign everyone out</button></form>
+      <button type="button" class="icon" title="Change passcode" aria-label="Change passcode" data-change="{{ p.id }}" data-name="{{ p.name }}" data-count="{{ per_app.get(p.app, 1) }}">{{ mdi("pencil-outline") }}</button>
+      <form method="post" action="/admin/passcodes/{{ p.id }}/end" data-confirm="Sign out the browsers signed in with {{ p.name }}?">{{ icon_button("Sign everyone out", "logout", disabled=not n) }}</form>
       <form method="post" action="/admin/passcodes/{{ p.id }}/delete" data-confirm="Delete {{ p.name }}? The browsers signed in with it are signed out.">{{ icon_button("Delete passcode", "delete-outline", danger=true) }}</form>
     </td>
   </tr>
@@ -25,7 +25,7 @@
   </tbody>
 </table></div>
 {% else %}
-{{ empty("No passcodes yet. Add one, and set its app's access to passcode on Routes.") }}
+{{ empty("No passcodes yet. Add one, and turn its app's auth gateway on, on Routes.") }}
 {% endif %}
 {% endcall %}
 {% endblock %}

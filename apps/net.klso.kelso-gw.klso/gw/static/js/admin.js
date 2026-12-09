@@ -1,12 +1,3 @@
-// Routes: access changes wait for the one button that applies them.
-const accessForm = document.getElementById("access-form");
-if (accessForm) {
-  const selects = document.querySelectorAll("select[form=access-form]");
-  const apply = accessForm.querySelector("button");
-  const changed = () => [...selects].some((s) => s.value !== s.dataset.saved);
-  for (const select of selects) select.addEventListener("change", () => { apply.disabled = !changed(); });
-}
-
 for (const button of document.querySelectorAll("[data-open]")) {
   button.addEventListener("click", () => document.getElementById(button.dataset.open).showModal());
 }
@@ -121,7 +112,7 @@ for (const dialog of document.querySelectorAll("dialog[data-open-now]")) dialog.
 const requests = document.getElementById("requests");
 if (requests) {
   const body = requests.tBodies[0], empty = document.getElementById("requests-empty");
-  const KEEP = 300;
+  const KEEP = 100;
   let after = null;
   function cell(text, cls) {
     const td = document.createElement("td");

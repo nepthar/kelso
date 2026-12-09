@@ -30,7 +30,7 @@ kelso restart <app>
 ```
 
 The app is now at `https://<its subdomain>.<domain>`. Nothing is asked of
-visitors yet: every app starts with **pass** access.
+visitors yet: every app starts with its auth gateway off.
 
 Loading kelso-gw shows one DANGER item on its access card: it holds `kelso.sign_in`,
 which lets it ask kelsod to start app sign-ins for apps whose bundle declares
@@ -63,12 +63,12 @@ It has five pages:
 - **Status**: every route, the certificates and who issues them, every
   visitor session, with a button to end it, and the requests Traefik is
   serving, as they arrive.
-- **Routes**: every app routed here, its access, and who made its route:
+- **Routes**: every app routed here, its auth gateway switch, and who made its route:
   `kelso`, `you` for one added on this page, or a token's name. Any route can
   be removed here; kelso puts its own back the next time the app is loaded or
-  restarted. Access changes wait for one button, which also signs out the
-  visitors they affect.
-- **Domain accounts**: every domain account in one table, with buttons to
+  restarted. Turning an app's auth gateway off signs out its visitors. Pause
+  stops anyone reaching an app until you resume it; they see that it is paused.
+- **Accounts**: every domain account in one table, with buttons to
   deactivate or delete each. A deactivated one is signed out everywhere and
   cannot sign in; its grants are kept. Clicking one opens its own page: whose
   it is, a button that makes a new password and shows it once, and its
@@ -104,18 +104,18 @@ kelso route add-provider den --kind kelso_gw_remote
 kelsod here reaches the other host as the user it runs as, with that user's
 ssh key, which the other host must accept.
 
-Each app's access is one of:
+Each app has an **auth gateway** switch:
 
-- **pass**: the gateway asks nothing and passes visitors on to the app's own
-  sign-in, if it has one.
-- **passcode**: a visitor must type one of the app's passcodes, or sign in
-  with a domain account granted the app.
+- **off**: the gateway asks nothing and passes visitors on to the app, and to
+  its own sign-in if it has one.
+- **on**: a visitor must type one of the app's passcodes, or sign in with a
+  domain account granted the app.
 
 A domain account is a username and password for the whole domain, with a
 **grant** for each app it may open: "grant johnny access to jellyfin as
 family". The same domain account can be `steve` in one app and `family` in
 another. A grant with no account lets the visitor through to the app's own
-sign-in. Grants only matter for apps whose access is **passcode**; a visitor
+sign-in. Grants only matter for apps whose auth gateway is on; a visitor
 whose domain account has no grant for such an app is told they are
 unauthorized.
 
@@ -129,14 +129,14 @@ At the `session` level it asks the app's host to start an app session for
 each browser it links to the app, gives the browser the result's cookies,
 and writes its browser storage from `/.kelso/handoff` on the app's own host.
 When that browser's sign-in ends (signing out, an ended session, a changed
-grant, passcode or access, a removed route), the gateway asks for the app
+grant or passcode, the auth gateway turned off, a removed route), the gateway asks for the app
 session to be ended, within a minute, and keeps asking until it is.
 A visitor who signs out inside such an app sees the app's own login; opening
 the app from the sign-in host signs them in again.
 
 ## What a visitor sees
 
-A visitor to an app with gateway access is sent to `https://auth.<domain>`,
+A visitor to an app whose auth gateway is on is sent to `https://auth.<domain>`,
 types a passcode or signs in with a domain account, and lands in the app. A
 sign-in ends after 14 days without a visit.
 
@@ -157,11 +157,59 @@ Signing out there signs that browser out of every app on the domain. A
 visitor signed in with a domain account that has no grant for an app cannot
 use a passcode for it without signing out.
 
-Wrong passcodes are limited: 5 a minute from one address on one app, and 20 a
-minute on one app from everywhere. While a limit is reached even the right
-passcode is refused. Every attempt is one line in `kelso logs kelso-gw`.
+Wrong guesses are limited: 20 wrong passcodes a minute on one app, and 5
+wrong passwords a minute on one domain account, wherever they come from.
+While a limit is reached even the right one is refused, for that app's
+passcodes or that domain account alone. Every attempt is one line in
+`kelso logs kelso-gw`.
 
 The 14 days and both limits are changed on the admin page, under Settings.
+
+## Before you put it on the internet
+
+kelso-gw has not had a security review. Until the two lists below are done,
+forward ports 80 and 443 to it from the internet at your own risk. The claim
+they work toward: a stranger can reach only the gateway's sign-in pages, and
+the apps whose auth gateway you turned off.
+
+That claim is about who gets in, not about staying up. The gateway is meant to
+shrug off the scans every public address gets, and to come back unharmed after
+a flood. It will not stay up through a flood aimed at it, least of all on a
+small machine. If you need that, put a service such as Cloudflare in front of
+it, or keep the ports closed and reach it over a VPN.
+
+### Design changes still to make
+
+- **Auth gateway on by default.** A new route starts with it off, so routing
+  an app publishes it.
+- **A second factor for domain accounts.** A password alone is the weakest
+  part of signing in from the internet.
+- **Limits on guessing that cannot be turned against you.** Wrong guesses
+  are counted per domain account and per app's passcodes, so anyone who knows
+  a username, or an app's address, can keep its limit reached and lock real
+  visitors out. Remember a browser that has signed in to a domain account,
+  and count its wrong guesses separately: strangers guessing at that account
+  then stop only sign-ins from new browsers.
+- **Passcodes that expire.** Six characters is the minimum, which is the one
+  secret here short enough to guess. Make a passcode expire after a time set
+  by its length: the shorter it is, the sooner.
+- **A smaller blast radius.** The gateway service can start a sign-in to any
+  app as any of its accounts, and Traefik holds a DNS token. Run both
+  containers read-only, without root and without capabilities, and document a
+  token limited to the one zone.
+- **A way to get security updates.** Traefik's image is pinned by digest;
+  nothing says when it needs a newer one.
+
+### Still to verify
+
+- **The admin page** cannot be reached through port 443, under any host name
+  or path.
+- **Header stripping** holds against other spellings of a header's name, such
+  as another case or underscores for dashes.
+- **The sign-in flow:** cookie flags, the check on the return address,
+  one-time codes, and the origin check on every form.
+- **A visitor's address** cannot be forged with a forwarded header.
+- **Browser hardening:** HSTS and the usual response headers.
 
 ## Working on it
 

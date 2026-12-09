@@ -85,10 +85,11 @@ class Gateway:
       transport=kelsod_transport,
     )
     self.throttle = throttle.Throttle(
-      lambda: (
-        self.store.settings["attempts_per_minute"],
-        self.store.settings["attempts_per_minute_global"],
-      )
+      lambda bucket: self.store.settings[
+        "password_attempts_per_minute"
+        if isinstance(bucket, tuple)
+        else "passcode_attempts_per_minute"
+      ]
     )
     self.sessions = app_sessions.AppSessions(self.store, self.kelsod)
     self.store.set_on_sign_ins_ended(self.sessions.wake)

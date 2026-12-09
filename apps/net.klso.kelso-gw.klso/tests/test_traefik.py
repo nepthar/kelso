@@ -39,7 +39,7 @@ def test_open_app_has_no_auth_middleware(gateway):
 
 def test_gateway_app_gets_forward_auth(gateway):
   add_mealie(gateway)
-  gateway.store.set_access("net.klso.mealie", "passcode")
+  gateway.store.set_auth("net.klso.mealie", True)
   gateway.write_traefik()
   http = config(gateway)
   routers = http["routers"]
@@ -77,3 +77,18 @@ def test_an_app_never_gets_a_sign_in_header_the_visitor_sent(gateway):
       }
     }
   }
+
+
+def test_paused_app_is_routed_to_the_gateway_itself(gateway):
+  add_mealie(gateway)
+  gateway.store.set_auth("net.klso.mealie", True)
+  gateway.store.set_paused("net.klso.mealie", True)
+  gateway.write_traefik()
+  http = config(gateway)
+  assert http["routers"]["net-klso-mealie-0"] == {
+    "entryPoints": ["websecure"],
+    "rule": "Host(`mealie.example.com`)",
+    "service": "gw-main",
+  }
+  assert "net-klso-mealie-0" not in http["services"]
+  assert "net-klso-mealie-auth" not in http["middlewares"]

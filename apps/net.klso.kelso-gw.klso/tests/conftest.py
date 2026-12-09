@@ -41,7 +41,9 @@ def gateway(tmp_path):
   db.migrate(cfg.db_path)
   gw = Gateway(cfg, kelsod_transport=default_kelsod)
   gw.store.set_host_token(cfg.api_token)
-  gw.store.settings.update(attempts_per_minute=3, attempts_per_minute_global=10)
+  gw.store.settings.update(
+    passcode_attempts_per_minute=3, password_attempts_per_minute=3
+  )
   yield gw
   gw.close()
 
