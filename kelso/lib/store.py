@@ -18,6 +18,7 @@ logger = logging.getLogger("kelso.store")
 
 PORT_RANGE_SIZE = 1000
 KELSO_ID_KEY = "system/kelso_id"
+ID_NONCE_KEY = "system/id_nonce"
 BACKUP_RUN_KEY = "system/backup/last_run"
 
 STORE_MAX_BYTES = 1 * 1024 * 1024
@@ -170,6 +171,15 @@ class KelsoStore:
       return found
     made = secrets.token_hex(4)
     self._store.write(KELSO_ID_KEY, made)
+    return made
+
+  def id_nonce(self) -> str:
+    """Mixed into every stable id; writing a new one changes them all."""
+    found = self._store.read(ID_NONCE_KEY)
+    if isinstance(found, str) and found:
+      return found
+    made = secrets.token_hex(16)
+    self._store.write(ID_NONCE_KEY, made)
     return made
 
   def record_backup_run(self, run: dict[str, Any]) -> None:

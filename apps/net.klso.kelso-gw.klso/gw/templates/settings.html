@@ -20,19 +20,19 @@
 {% endcall %}
 
 {% call card("Visitor sign-in", note="These take effect at once") %}
-<div class="card-body narrow">
-<form method="post" action="/admin/settings" class="fields">
-  <div class="field-row-stacked"><label for="welcome">Welcome message above the sign-in form</label>
-    <input id="welcome" name="welcome" value="{{ settings.welcome }}" maxlength="100" placeholder="Welcome to {{ domain }}"></div>
-  <div class="field-row-stacked"><label for="session_days">Days without a visit before a browser is signed out</label>
-    <input id="session_days" name="session_days" type="number" min="1" value="{{ settings.session_days }}" required></div>
-  <div class="field-row-stacked"><label for="apm">Wrong passcodes one address may try on one app each minute</label>
-    <input id="apm" name="attempts_per_minute" type="number" min="1" value="{{ settings.attempts_per_minute }}" required></div>
-  <div class="field-row-stacked"><label for="apmg">Wrong passcodes all addresses together may try on one app each minute</label>
-    <input id="apmg" name="attempts_per_minute_global" type="number" min="1" value="{{ settings.attempts_per_minute_global }}" required></div>
-  <div class="form-buttons"><button class="default">Save</button></div>
+<form method="post" action="/admin/settings">
+<div class="scroll"><table class="kv"><tbody>
+  <tr><td class="field"><input name="welcome" aria-label="Welcome message" value="{{ settings.welcome }}" maxlength="100" placeholder="Welcome to {{ domain }}"></td>
+    <td class="muted wrap">Welcome message above the sign-in form</td></tr>
+  <tr><td class="field"><input name="session_days" aria-label="Session days" type="number" min="1" value="{{ settings.session_days }}" required></td>
+    <td class="muted wrap">Days without a visit before a browser is signed out</td></tr>
+  <tr><td class="field"><input name="attempts_per_minute" aria-label="Attempts per minute" type="number" min="1" value="{{ settings.attempts_per_minute }}" required></td>
+    <td class="muted wrap">Wrong passcodes one address may try on one app each minute</td></tr>
+  <tr><td class="field"><input name="attempts_per_minute_global" aria-label="Attempts per minute, all addresses" type="number" min="1" value="{{ settings.attempts_per_minute_global }}" required></td>
+    <td class="muted wrap">Wrong passcodes all addresses together may try on one app each minute</td></tr>
+</tbody></table></div>
+<div class="card-foot form-buttons"><button class="default">Save</button></div>
 </form>
-</div>
 {% endcall %}
 
 {% call card("Set with kelso config", note="Change these with kelso config kelso-gw --edit, then kelso restart kelso-gw") %}

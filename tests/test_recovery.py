@@ -270,3 +270,19 @@ def test_each_real_change_records_its_kind(tmp_path, change, kind):
   change(store)
   pending = changes_since_start(path)
   assert getattr(pending, kind)
+
+
+def test_host_id_is_stable_until_the_id_nonce_or_master_key_changes(kelso_env):
+  host_id = _ctx(kelso_env).host_id()
+  assert len(host_id) == 16 and int(host_id, 16) >= 0
+  assert _ctx(kelso_env).host_id() == host_id
+
+  ctx = _ctx(kelso_env)
+  nonce = ctx.kelso_db.id_nonce()
+  ctx.kelso_db._store.write("system/id_nonce", "another")
+  assert _ctx(kelso_env).host_id() != host_id
+  ctx.kelso_db._store.write("system/id_nonce", nonce)
+  assert _ctx(kelso_env).host_id() == host_id
+
+  assert kelso_env.run("secret", "rekey").returncode == 0
+  assert _ctx(kelso_env).host_id() != host_id

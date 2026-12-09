@@ -105,7 +105,10 @@ def test_a_domain_account_changes_its_own_profile_and_password(gateway, visitor)
   uid = add_johnny(gateway)
   _, phone = gateway.store.new_visitor_session("10.0.0.7", "Firefox/1", uid)
   sign_in(visitor)
-  assert "10.0.0.7" in visitor.get(f"{AUTH}/").text
+  home = visitor.get(f"{AUTH}/").text
+  assert "Your apps" in home and "10.0.0.7" not in home
+  settings = visitor.get(f"{AUTH}/settings").text
+  assert "10.0.0.7" in settings and "Your apps</h2>" not in settings
 
   post(visitor, "/own/profile", name="John", email="j@example.com")
   assert gateway.store.domain_account(uid)["email"] == "j@example.com"

@@ -17,7 +17,7 @@ its verbs, and the content is cards. How it looks is in
 | The host shell | **Shell**; a container's shell is the Shell button on its app's page |
 | A job | A dialog over the page that started it |
 | kelsod reachable | The square beside the kelso version in the sidebar |
-| Which machine this is | The host's name, and the racing stripes in the sidebar's corner, colored from the install's id |
+| Which machine this is | The host's name, and the racing stripes in the sidebar's corner, colored from the kelso host's id |
 | Apps needing attention | A yellow count on the Apps row |
 
 The interface reads kelso state over the admin socket that

@@ -336,8 +336,8 @@ def build_visitor(gw) -> FastAPI:
       error=error,
     )
 
-  def _own_page(request, session, error="", status=200):
-    """A signed-in domain account's own page: its apps, profile, password and browsers."""
+  def _own_page(request, session, error="", status=200, settings=False):
+    """A signed-in domain account's apps, or with `settings` its profile, password and browsers."""
     loaded_apps = routes.loaded()
     access = store.all_access()
     aid = session["domain_account_id"]
@@ -345,6 +345,7 @@ def build_visitor(gw) -> FastAPI:
       request,
       "own.html",
       status,
+      settings=settings,
       domain_account=store.domain_account(aid),
       domain=cfg.domain,
       # (the app, whether it has gateway access, the app account of the grant)
@@ -364,6 +365,13 @@ def build_visitor(gw) -> FastAPI:
     if not _is_auth_host(request):
       return Response(status_code=404)
     return _home(request)
+
+  @visitor.get("/settings")
+  async def own_settings(request: Request):
+    session = _visitor_session(request) if _is_auth_host(request) else None
+    if not (session and session["domain_account_id"]):
+      return RedirectResponse("/", status_code=303)
+    return _own_page(request, session, settings=True)
 
   @visitor.post("/domain-sign-in")
   async def domain_sign_in(
@@ -420,6 +428,9 @@ def build_visitor(gw) -> FastAPI:
     web.set_cookie(response, app_web.visitor_cookie, token)
     return response
 
+  def _own_settings(request, session, error, status):
+    return _own_page(request, session, error, status, settings=True)
+
   def _own_session(request: Request):
     """A domain sign-in's session for a form of its own page, or the response refusing it."""
     if refusal := _not_our_form(request):
@@ -436,11 +447,11 @@ def build_visitor(gw) -> FastAPI:
       return refusal
     name, email = name.strip(), email.strip()
     if len(name) > 100:
-      return _own_page(request, session, "A name is at most 100 characters.", 400)
+      return _own_settings(request, session, "A name is at most 100 characters.", 400)
     if len(email) > 200 or (email and "@" not in email):
-      return _own_page(request, session, "That is not an email address.", 400)
+      return _own_settings(request, session, "That is not an email address.", 400)
     store.set_profile(session["domain_account_id"], name, email)
-    return RedirectResponse("/?saved=profile", status_code=303)
+    return RedirectResponse("/settings?saved=profile", status_code=303)
 
   @visitor.post("/own/password")
   async def set_password(
@@ -455,18 +466,18 @@ def build_visitor(gw) -> FastAPI:
     )
     if wait:
       error = f"Too many wrong attempts. Try again in {wait} seconds."
-      return _own_page(request, session, error, 429)
+      return _own_settings(request, session, error, 429)
     if not right:
-      return _own_page(request, session, "Wrong current password.", 401)
+      return _own_settings(request, session, "Wrong current password.", 401)
     if len(password) < web.PASSWORD_LENGTH:
       error = f"A password needs at least {web.PASSWORD_LENGTH} characters."
-      return _own_page(request, session, error, 400)
+      return _own_settings(request, session, error, 400)
     aid = session["domain_account_id"]
     await store.set_password(aid, password, session["id"])
     log.info(
       "domain account password changed domain_account=%s address=%s", name, address
     )
-    return RedirectResponse("/?saved=password", status_code=303)
+    return RedirectResponse("/settings?saved=password", status_code=303)
 
   def _sign_out(session):
     if session:
@@ -485,7 +496,7 @@ def build_visitor(gw) -> FastAPI:
     mine = store.domain_account_sessions(session["domain_account_id"])
     if any(row["id"] == sid for row in mine):
       store.end_visitor_session(sid)
-    return RedirectResponse("/", status_code=303)
+    return RedirectResponse("/settings", status_code=303)
 
   @visitor.post("/sign-out")
   async def sign_out(request: Request):

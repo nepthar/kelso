@@ -228,6 +228,7 @@ class AppRunData:
   route_binds: tuple[str, ...] = ()
   port_binds: tuple[str, ...] = ()
   sign_in: SignInEntry | None = None
+  host_id: str = ""
 
   @property
   def load_blockers(self) -> tuple[ConfigIssue, ...]:
@@ -656,6 +657,7 @@ def _env_substitutions(
     **{name: f"${{{cfg.env_name()}}}" for name, cfg in spec.config.items()},
     **{f"{ROUTE_KEY_PREFIX}{name}": url for name, url in data.route_urls.items()},
     f"{KLSO_KEY_PREFIX}domain": data.app_domain or "",
+    f"{KLSO_KEY_PREFIX}host_id": data.host_id,
     f"{KLSO_KEY_PREFIX}volumes": volumes,
     f"{KLSO_KEY_PREFIX}cmd": cmd,
     f"{KLSO_KEY_PREFIX}routes": routes,
@@ -844,6 +846,7 @@ def build_run_data(
   route_binds: tuple[str, ...],
   port_binds: tuple[str, ...] = (),
   link_address: str | None = None,
+  host_id: str = "",
 ) -> AppRunData:
   config_values = _load_config_values(spec, store, issues, config_cmd)
   mode = store.get_network_mode() or spec.network_mode
@@ -872,6 +875,7 @@ def build_run_data(
     sign_in=spec.sign_in,
     route_binds=route_binds,
     port_binds=port_binds,
+    host_id=host_id,
   )
 
 
@@ -902,7 +906,23 @@ def load_run_data(spec: AppSpec, ctx: KelsoCtx) -> AppRunData:
     issues=issues,
     config_cmd=PROD_CONFIG_CMD,
     route_binds=route_binds,
+    host_id=_host_id(spec, issues, ctx),
   )
+
+
+def _host_id(spec: AppSpec, issues: list[ConfigIssue], ctx: KelsoCtx) -> str:
+  ref = f"${{{KLSO_KEY_PREFIX}host_id}}"
+  if not any(
+    ref in value
+    for unit in spec.run_units.values()
+    for value in unit.environment.values()
+  ):
+    return ""
+  try:
+    return ctx.host_id()
+  except ValueError as e:
+    issues.append(ConfigIssue(str(e), "Run `kelso secret rekey`"))
+    return ""
 
 
 def _route_binds(address: RouteAddress, issues: list[ConfigIssue]) -> tuple[str, ...]:
