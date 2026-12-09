@@ -1,20 +1,14 @@
 import json
 import time
 
-import db
-import server
-
 
 def line(path, entry="websecure", **more):
   entry = {"entryPointName": entry, "RequestPath": path, "RequestHost": "a.example.com"}
   return json.dumps(entry | {"DownstreamStatus": 200, "Duration": 2_000_000} | more)
 
 
-def test_status_shows_new_requests_from_traefiks_access_log(
-  gateway, admin, tmp_path, monkeypatch
-):
-  log = tmp_path / "access.log"
-  monkeypatch.setattr(server, "ACCESS_LOG", log)
+def test_status_shows_new_requests_from_traefiks_access_log(gateway, admin):
+  log = gateway.config.access_log
   assert admin.get("/admin/status/requests").json() == {"rows": [], "next": 0}
 
   late = line("/late")
@@ -36,9 +30,11 @@ def test_status_shows_new_requests_from_traefiks_access_log(
 
 def test_asking_for_requests_is_not_the_admin_using_the_page(gateway, admin):
   before = time.time() - 100
-  db.q("UPDATE admin_sessions SET last_seen = ?", before)
+  gateway.store.q("UPDATE admin_sessions SET last_seen = ?", before)
   assert admin.get("/admin/status/requests").status_code == 200
-  assert db.one("SELECT last_seen FROM admin_sessions")["last_seen"] == before
+  assert (
+    gateway.store.one("SELECT last_seen FROM admin_sessions")["last_seen"] == before
+  )
   assert admin.get("/admin/status/requests?after=-5").status_code == 422
 
   admin.post("/admin/sign-out")

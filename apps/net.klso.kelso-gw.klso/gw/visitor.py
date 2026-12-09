@@ -1,0 +1,499 @@
+"""The visitor-facing FastAPI app (:8000): ForwardAuth, sign-in host, and /.kelso/*."""
+
+import hmac
+import logging
+import secrets
+import time
+from urllib.parse import urlencode, urlsplit
+
+import db
+import web
+from fastapi import FastAPI, Form, Query, Request
+from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+import apps
+
+log = logging.getLogger("kelso.gw")
+# The throttle's bucket for a domain account's password, which belongs to no app.
+DOMAIN_SIGN_IN = "domain"
+SAVED = {
+  "profile": "Saved.",
+  "password": "Password changed. Your other browsers were signed out.",
+}
+
+
+def _navigating(request: Request) -> bool:
+  h = request.headers
+  if h.get("x-forwarded-method", "GET").upper() not in ("GET", "HEAD"):
+    return False
+  return "text/html" in h.get("accept", "") or h.get("sec-fetch-mode") == "navigate"
+
+
+def build_visitor(gw) -> FastAPI:
+  """Builds the visitor FastAPI app bound to `gw`."""
+  app_web = gw.web
+  store = gw.store
+  routes = gw.routes
+  kelsod = gw.kelsod
+  sessions = gw.sessions
+  throttle = gw.throttle
+  cfg = gw.config
+  codes: dict[str, dict] = {}
+
+  visitor = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+  visitor.mount("/static", StaticFiles(directory=web.HERE / "static"), name="static")
+  visitor.get("/stripes.css")(app_web.stripes_response)
+
+  def _is_auth_host(request: Request) -> bool:
+    return app_web.dev_mode or apps.norm_host(request.url.hostname) == cfg.auth_host
+
+  def _not_our_form(request: Request):
+    """The response refusing a form the sign-in host did not serve, or None."""
+    if not _is_auth_host(request):
+      return Response(status_code=404)
+    if not app_web.same_origin(request, apps.origin(cfg.auth_host)):
+      return app_web.message(request, "This form was sent from another site.", 403)
+    return None
+
+  def _return_host(app: apps.App, ret: str) -> str | None:
+    """The host of a return URL that is one of this gateway app's routes, or None."""
+    if "\r" in ret or "\n" in ret:
+      return None
+    parts = urlsplit(ret)
+    host = parts.netloc.lower()
+    ok = (
+      routes.by_host(host) is app
+      and parts.scheme == "https"
+      and parts.path.startswith("/")
+    )
+    return host if ok and store.access(app.id) == "passcode" else None
+
+  def _to_sign_in(request: Request, app: apps.App, ret: str) -> RedirectResponse:
+    """Sends a browser on an app's host to sign in, and marks it as the one that asked."""
+    state = request.cookies.get(app_web.state_cookie) or secrets.token_urlsafe(24)
+    query = urlencode({"app": app.id, "return": ret, "state": db.digest(state)})
+    url = f"{apps.origin(cfg.auth_host)}/sign-in?{query}"
+    response = RedirectResponse(url, status_code=302)
+    web.set_cookie(response, app_web.state_cookie, state, web.STATE_SECONDS)
+    return response
+
+  def _send_to_app(sid: int, app: apps.App, ret: str, state: str) -> RedirectResponse:
+    now = time.time()
+    for code in [c for c, entry in codes.items() if entry["expires"] < now]:
+      del codes[code]
+    host = _return_host(app, ret)
+    code = secrets.token_urlsafe(24)
+    codes[code] = {
+      "session": sid,
+      "app": app.id,
+      "host": host,
+      "state": state,
+      "expires": now + web.CODE_SECONDS,
+    }
+    query = urlencode({"code": code, "return": ret})
+    url = f"{apps.origin(host)}/.kelso/callback?{query}"
+    return RedirectResponse(url, status_code=303)
+
+  def _visitor_session(request: Request):
+    return store.visitor_session(request.cookies.get(app_web.visitor_cookie))
+
+  def _own_link(request: Request):
+    """This browser's link to the app whose host it asked, and that app; either may be None."""
+    host = apps.norm_host(request.url.hostname)
+    app = routes.by_host(host)
+    link = app and store.host_link(request.cookies.get(app_web.host_cookie))
+    ok = link and link["host"] == host and link["app"] == app.id
+    return (link if ok else None), app
+
+  # -- Hot path: runs on every HTTP request to every gated app ----------------
+
+  @visitor.get("/forward-auth")
+  async def forward_auth(request: Request):
+    if apps.norm_host(request.url.hostname) != "main":
+      return Response(status_code=404)
+    h = request.headers
+    host = apps.norm_host(h.get("x-forwarded-host", ""))
+    app = routes.by_host(host)
+    if not app or store.access(app.id) != "passcode":
+      return Response("This host has no gateway access.", status_code=401)
+    token, stripped = web.parse_cookies(
+      h.get("cookie", ""), app_web.host_cookie, app_web.our_cookies
+    )
+    navigating = _navigating(request)
+    auth = store.auth_lookup(token, app.id, host, navigating=navigating)
+    if not auth:
+      if navigating:
+        uri = h.get("x-forwarded-uri") or "/"
+        if not uri.startswith("/"):
+          uri = "/" + uri
+        return _to_sign_in(request, app, f"{apps.origin(host)}{uri}")
+      return Response(status_code=401)
+    out = {}
+    if stripped:
+      out["Cookie"] = stripped
+    if auth.account and app.sends_headers:
+      started = kelsod.cached_sign_in(app.id, auth.account)
+      if started is None:
+        try:
+          started = await kelsod.start_sign_in(app.id, auth.account)
+        except RuntimeError as e:
+          log.error("Could not sign a visitor in to %s: %s", app.id, e)
+          return Response("Could not sign you in.", status_code=502)
+      out |= started["headers"]
+    return Response(status_code=200, headers=out)
+
+  # -- Sign-in flow & /.kelso/* -----------------------------------------------
+
+  def _app_sign_in_page(
+    request, app, ret, state, error="", status=200, domain_error=""
+  ):
+    return app_web.page(
+      request,
+      "sign_in.html",
+      status,
+      app=app,
+      host=urlsplit(ret).netloc.lower(),
+      ret=ret,
+      state=state,
+      error=error,
+      domain_error=domain_error,
+      passcodes=bool(store.app_passcodes(app.id)),
+      domain=cfg.domain,
+    )
+
+  def _unauthorized(request, app, session):
+    return app_web.page(
+      request, "unauthorized.html", 403, app=app, username=session["username"]
+    )
+
+  @visitor.get("/sign-in")
+  async def sign_in_page(
+    request: Request,
+    app: str = "",
+    ret: str = Query("", alias="return"),
+    state: str = "",
+  ):
+    if not _is_auth_host(request):
+      return Response(status_code=404)
+    found = routes.loaded().get(app)
+    if not found or not _return_host(found, ret):
+      return app_web.message(request, "This sign-in link is not valid.", 400)
+    session = _visitor_session(request)
+    if session and store.sign_in_for(session, found.id):
+      return _send_to_app(session["id"], found, ret, state)
+    if session and session["domain_account_id"]:
+      return _unauthorized(request, found, session)
+    return _app_sign_in_page(request, found, ret, state)
+
+  @visitor.post("/sign-in")
+  async def sign_in(
+    request: Request,
+    app: str = Form(""),
+    passcode: str = Form(""),
+    ret: str = Form("", alias="return"),
+    state: str = Form(""),
+  ):
+    return await web.steadily(_check_sign_in(request, app, passcode, ret, state))
+
+  async def _check_sign_in(request, app, passcode, ret, state):
+    if refusal := _not_our_form(request):
+      return refusal
+    found = routes.loaded().get(app)
+    if not found or not _return_host(found, ret):
+      return app_web.message(request, "This sign-in link is not valid.", 400)
+    session = _visitor_session(request)
+    if session and session["domain_account_id"]:
+      return _unauthorized(request, found, session)
+    address = web.client_address(request)
+    attempt = "sign-in %s app=%s address=%s passcode=%s"
+    wait, row = await throttle.check(
+      address, app, lambda: store.match_passcode(app, passcode)
+    )
+    if wait:
+      log.info(attempt, "refused", app, address, "-")
+      error = f"Too many wrong attempts for {found.name}. Try again in {wait} seconds."
+      return _app_sign_in_page(request, found, ret, state, error, 429)
+    if not row:
+      log.info(attempt, "wrong", app, address, "-")
+      return _app_sign_in_page(request, found, ret, state, "Wrong passcode.", 401)
+    log.info(attempt, "ok", app, address, row["name"])
+    token = None
+    if session:
+      sid = session["id"]
+    else:
+      agent = request.headers.get("user-agent", "")
+      token, sid = store.new_visitor_session(address, agent)
+    store.sign_in(sid, app, row["id"])
+    response = _send_to_app(sid, found, ret, state)
+    if token:
+      web.set_cookie(response, app_web.visitor_cookie, token)
+    return response
+
+  @visitor.get("/.kelso/callback")
+  async def callback(
+    request: Request, code: str = "", ret: str = Query("", alias="return")
+  ):
+    host = apps.norm_host(request.url.hostname)
+    app = routes.by_host(host)
+    if not app:
+      return Response(status_code=404)
+    entry = codes.pop(code, None)
+    good = (
+      entry
+      and entry["expires"] >= time.time()
+      and entry["host"] == host
+      and entry["app"] == app.id
+    )
+    # Only the browser the gateway sent to sign in holds the state its code was made for.
+    state = request.cookies.get(app_web.state_cookie)
+    good = (
+      good and bool(state) and hmac.compare_digest(entry["state"], db.digest(state))
+    )
+    # A session can end between the sign-in and this request.
+    session = good and store.visitor_session_by_id(entry["session"])
+    mapping = session and store.sign_in_for(session, app.id)
+    if not mapping:
+      back = ret if _return_host(app, ret) == host else f"{apps.origin(host)}/"
+      return _to_sign_in(request, app, back)
+    if _return_host(app, ret) != host:
+      return app_web.message(request, "This sign-in link is not valid.", 400)
+    outcome = await sessions.link(app, host, session["id"], mapping, ret)
+    if outcome.kind == "refused":
+      return app_web.message(
+        request, f"{app.name} will not let you in: {outcome.detail}", 403
+      )
+    if outcome.kind == "error":
+      return app_web.message(request, f"Could not sign you in to {app.name}.", 502)
+    if outcome.kind == "reauth":
+      return _to_sign_in(request, app, ret)
+    response = RedirectResponse(outcome.landing, status_code=302)
+    cookies = outcome.cookies or {}
+    for name in request.cookies:
+      if name != app_web.host_cookie and name not in cookies:
+        response.delete_cookie(name, path="/", secure=True)
+    # Not "cookies": that clears the whole domain's, the sign-in host's included.
+    response.headers["Clear-Site-Data"] = '"storage"'
+    web.set_cookie(response, app_web.host_cookie, outcome.token)
+    for name, value in cookies.items():
+      # Written out, not through set_cookie, which would quote a value holding / or =.
+      # Not HttpOnly: the app's own script may read it.
+      response.headers.append(
+        "set-cookie",
+        f"{name}={value}; Max-Age={web.COOKIE_MAX_AGE}; Path=/; SameSite=lax; Secure",
+      )
+    return response
+
+  @visitor.get("/.kelso/open")
+  async def open_app(request: Request):
+    """Links this browser to the app again: the way back after signing out inside the app."""
+    host = apps.norm_host(request.url.hostname)
+    app = routes.by_host(host)
+    if not app or store.access(app.id) != "passcode":
+      return Response(status_code=404)
+    return _to_sign_in(request, app, f"{apps.origin(host)}/")
+
+  @visitor.get("/.kelso/handoff")
+  async def handoff(request: Request):
+    """Gives a just-linked browser the app session's storage, then opens the app."""
+    link, app = _own_link(request)
+    if not app:
+      return Response(status_code=404)
+    data = (
+      sessions.take_handoff(link["session_id"], link["app"], link["host"])
+      if link
+      else None
+    )
+    if not data:
+      return RedirectResponse("/", status_code=302)
+    return app_web.page(request, "handoff.html", app=app, data=data)
+
+  @visitor.get("/.kelso/handoff.js")
+  async def handoff_js():
+    return FileResponse(
+      web.HERE / "static" / "js" / "handoff.js", headers=web.PAGE_HEADERS
+    )
+
+  # -- Sign-in host front page & domain account self-service ------------------
+
+  def _home(request, error="", status=200):
+    session = _visitor_session(request)
+    if session and session["domain_account_id"]:
+      return _own_page(request, session, error, status)
+    loaded_apps = routes.loaded()
+    signed_in = [
+      (
+        loaded_apps[row["app"]],
+        bool(row["account"]) and loaded_apps[row["app"]].signs_in_as_account,
+      )
+      for row in (store.session_sign_ins(session["id"]) if session else [])
+      if row["app"] in loaded_apps
+    ]
+    return app_web.page(
+      request,
+      "home.html",
+      status,
+      signed_in=signed_in,
+      domain=cfg.domain,
+      welcome=store.settings["welcome"],
+      error=error,
+    )
+
+  def _own_page(request, session, error="", status=200):
+    """A signed-in domain account's own page: its apps, profile, password and browsers."""
+    loaded_apps = routes.loaded()
+    access = store.all_access()
+    aid = session["domain_account_id"]
+    return app_web.page(
+      request,
+      "own.html",
+      status,
+      domain_account=store.domain_account(aid),
+      domain=cfg.domain,
+      # (the app, whether it has gateway access, the app account of the grant)
+      grants=[
+        (loaded_apps[g["app"]], access.get(g["app"]) == "passcode", g["account"])
+        for g in store.grants_of(aid)
+        if g["app"] in loaded_apps
+      ],
+      sessions=store.domain_account_sessions(aid),
+      this_session=session["id"],
+      error=error,
+      saved=SAVED.get(request.query_params.get("saved", ""), ""),
+    )
+
+  @visitor.get("/")
+  async def sign_in_home(request: Request):
+    if not _is_auth_host(request):
+      return Response(status_code=404)
+    return _home(request)
+
+  @visitor.post("/domain-sign-in")
+  async def domain_sign_in(
+    request: Request,
+    username: str = Form(""),
+    password: str = Form(""),
+    app: str = Form(""),
+    ret: str = Form("", alias="return"),
+    state: str = Form(""),
+  ):
+    return await web.steadily(
+      _check_domain_sign_in(request, username, password, app, ret, state)
+    )
+
+  async def _check_domain_sign_in(request, username, password, app, ret, state):
+    """Signs a browser in to the domain: on to the app it came for, or to the front page."""
+    if refusal := _not_our_form(request):
+      return refusal
+    found = routes.loaded().get(app) if app else None
+    if app and not (found and _return_host(found, ret)):
+      return app_web.message(request, "This sign-in link is not valid.", 400)
+
+    def again(error, status):
+      if found:
+        return _app_sign_in_page(
+          request, found, ret, state, status=status, domain_error=error
+        )
+      return _home(request, error, status)
+
+    address = web.client_address(request)
+    name = username.strip().lower().removesuffix("@" + cfg.domain)
+    attempt = "domain sign-in %s address=%s domain_account=%s"
+    wait, domain_account = await throttle.check(
+      address, DOMAIN_SIGN_IN, lambda: store.check_domain_account(name, password)
+    )
+    if wait:
+      log.info(attempt, "refused", address, "-")
+      return again(f"Too many wrong attempts. Try again in {wait} seconds.", 429)
+    if not domain_account:
+      log.info(attempt, "wrong", address, "-")
+      return again("Wrong username or password.", 401)
+    log.info(attempt, "ok", address, name)
+    if old := _visitor_session(request):
+      store.end_visitor_session(old["id"])
+    agent = request.headers.get("user-agent", "")
+    token, sid = store.new_visitor_session(address, agent, domain_account["id"])
+    session = store.visitor_session_by_id(sid)
+    if not found:
+      response = RedirectResponse("/", status_code=303)
+    elif store.sign_in_for(session, found.id):
+      response = _send_to_app(sid, found, ret, state)
+    else:
+      response = _unauthorized(request, found, session)
+    web.set_cookie(response, app_web.visitor_cookie, token)
+    return response
+
+  def _own_session(request: Request):
+    """A domain sign-in's session for a form of its own page, or the response refusing it."""
+    if refusal := _not_our_form(request):
+      return None, refusal
+    session = _visitor_session(request)
+    if not (session and session["domain_account_id"]):
+      return None, RedirectResponse("/", status_code=303)
+    return session, None
+
+  @visitor.post("/own/profile")
+  async def set_profile(request: Request, name: str = Form(""), email: str = Form("")):
+    session, refusal = _own_session(request)
+    if refusal:
+      return refusal
+    name, email = name.strip(), email.strip()
+    if len(name) > 100:
+      return _own_page(request, session, "A name is at most 100 characters.", 400)
+    if len(email) > 200 or (email and "@" not in email):
+      return _own_page(request, session, "That is not an email address.", 400)
+    store.set_profile(session["domain_account_id"], name, email)
+    return RedirectResponse("/?saved=profile", status_code=303)
+
+  @visitor.post("/own/password")
+  async def set_password(
+    request: Request, current: str = Form(""), password: str = Form("")
+  ):
+    session, refusal = _own_session(request)
+    if refusal:
+      return refusal
+    address, name = web.client_address(request), session["username"]
+    wait, right = await throttle.check(
+      address, DOMAIN_SIGN_IN, lambda: store.check_domain_account(name, current)
+    )
+    if wait:
+      error = f"Too many wrong attempts. Try again in {wait} seconds."
+      return _own_page(request, session, error, 429)
+    if not right:
+      return _own_page(request, session, "Wrong current password.", 401)
+    if len(password) < web.PASSWORD_LENGTH:
+      error = f"A password needs at least {web.PASSWORD_LENGTH} characters."
+      return _own_page(request, session, error, 400)
+    aid = session["domain_account_id"]
+    await store.set_password(aid, password, session["id"])
+    log.info(
+      "domain account password changed domain_account=%s address=%s", name, address
+    )
+    return RedirectResponse("/?saved=password", status_code=303)
+
+  def _sign_out(session):
+    if session:
+      store.end_visitor_session(session["id"])
+    response = RedirectResponse("/", status_code=303)
+    response.delete_cookie(app_web.visitor_cookie, path="/", secure=True)
+    return response
+
+  @visitor.post("/own/sessions/{sid}/end")
+  async def end_own_session(request: Request, sid: int):
+    session, refusal = _own_session(request)
+    if refusal:
+      return refusal
+    if sid == session["id"]:
+      return _sign_out(session)
+    mine = store.domain_account_sessions(session["domain_account_id"])
+    if any(row["id"] == sid for row in mine):
+      store.end_visitor_session(sid)
+    return RedirectResponse("/", status_code=303)
+
+  @visitor.post("/sign-out")
+  async def sign_out(request: Request):
+    if refusal := _not_our_form(request):
+      return refusal
+    return _sign_out(_visitor_session(request))
+
+  return visitor

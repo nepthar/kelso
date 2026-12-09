@@ -146,3 +146,8 @@ Small items we run into and want to keep track of.
   statement in `README.md` (Linux with systemd, amd64 and arm64, tested on
   Ubuntu Server 26.04 and Raspberry Pi OS), and matching GitHub description and
   topics.
+- **Provide stable (host) x (app) identifier** Something like ${klso.app_uuid}
+  which depends on both the host's master key and the app identifier.
+- **Support User UUIDs in sign_in protocol** For services that identifiy users
+  by a uuid (sensible choice!) allow for that in the protocol rather than just
+  a free string field.

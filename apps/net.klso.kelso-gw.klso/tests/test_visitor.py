@@ -2,10 +2,7 @@ import asyncio
 from urllib.parse import parse_qs, urlsplit
 
 import db
-import throttle
 from conftest import add_mealie, add_wiki
-
-import apps
 
 AUTH = "https://auth.example.com"
 MEALIE_HOST = "mealie.example.com"
@@ -13,10 +10,10 @@ WIKI_HOST = "wiki.example.com"
 STATE = "__Host-kelso_gw_state"
 
 
-def setup_mealie(account="family"):
-  add_mealie()
-  db.set_access("net.klso.mealie", "passcode")
-  asyncio.run(db.add_passcode("net.klso.mealie", "kitchen", "123456", account))
+def setup_mealie(gw, account="family"):
+  add_mealie(gw)
+  gw.store.set_access("net.klso.mealie", "passcode")
+  asyncio.run(gw.store.add_passcode("net.klso.mealie", "kitchen", "123456", account))
 
 
 def forward_auth(client, host, cookie="", accept="text/html"):
@@ -63,7 +60,7 @@ def sign_in(client, host=MEALIE_HOST, passcode="123456", cookie="app_session=old
 
 
 def test_sign_in_as_account(gateway, visitor):
-  setup_mealie()
+  setup_mealie(gateway)
   start = forward_auth(visitor, MEALIE_HOST)
   location = start.headers["location"]
   assert location.startswith(f"{AUTH}/sign-in?")
@@ -93,11 +90,10 @@ def test_sign_in_as_account(gateway, visitor):
     "Accessing" in home.text
     and f'href="https://{MEALIE_HOST}/.kelso/open"' in home.text
   )
-  assert f'href="https://{MEALIE_HOST}/.kelso/open"' in home.text
 
 
 def test_pass_through_sends_only_cookies(gateway, visitor):
-  setup_mealie(account=None)
+  setup_mealie(gateway, account=None)
   token, _ = sign_in(visitor)
   allowed = forward_auth(visitor, MEALIE_HOST, f"__Host-kelso_gw_host={token}")
   assert allowed.status_code == 200
@@ -107,9 +103,9 @@ def test_pass_through_sends_only_cookies(gateway, visitor):
 
 
 def test_second_app_reuses_visitor_session_only_with_its_own_sign_in(gateway, visitor):
-  setup_mealie()
-  add_wiki()
-  db.set_access("net.klso.wiki", "passcode")
+  setup_mealie(gateway)
+  add_wiki(gateway)
+  gateway.store.set_access("net.klso.wiki", "passcode")
   token, _ = sign_in(visitor)
   start = forward_auth(visitor, WIKI_HOST, f"__Host-kelso_gw_host={token}")
   assert start.status_code == 302
@@ -118,7 +114,7 @@ def test_second_app_reuses_visitor_session_only_with_its_own_sign_in(gateway, vi
 
 
 def test_replayed_code_is_refused(gateway, visitor):
-  setup_mealie()
+  setup_mealie(gateway)
   start = forward_auth(visitor, MEALIE_HOST)
   sent = post_passcode(visitor, start, "123456")
   assert visitor.get(sent.headers["location"]).status_code == 302
@@ -128,7 +124,7 @@ def test_replayed_code_is_refused(gateway, visitor):
 
 
 def test_bad_or_http_return_is_refused(gateway, visitor):
-  setup_mealie()
+  setup_mealie(gateway)
   assert (
     visitor.get(
       f"{AUTH}/sign-in?app=net.klso.mealie&return=https://evil.example.com/"
@@ -144,18 +140,18 @@ def test_bad_or_http_return_is_refused(gateway, visitor):
 
 
 def test_api_request_gets_401(gateway, visitor):
-  setup_mealie()
+  setup_mealie(gateway)
   response = forward_auth(visitor, MEALIE_HOST, accept="application/json")
   assert response.status_code == 401
 
 
 def test_forward_auth_only_on_main(gateway, visitor):
-  setup_mealie()
+  setup_mealie(gateway)
   assert visitor.get(f"{AUTH}/forward-auth").status_code == 404
 
 
 def test_throttle_refuses_right_passcode(gateway, visitor):
-  setup_mealie()
+  setup_mealie(gateway)
   start = forward_auth(visitor, MEALIE_HOST)
   for _ in range(3):
     assert post_passcode(visitor, start, "000000").status_code == 401
@@ -165,17 +161,17 @@ def test_throttle_refuses_right_passcode(gateway, visitor):
 
 
 def test_origin_check(gateway, visitor):
-  setup_mealie()
+  setup_mealie(gateway)
   start = forward_auth(visitor, MEALIE_HOST)
   sent = post_passcode(visitor, start, "123456", origin="https://evil.example.com")
   assert sent.status_code == 403
 
 
 def test_deleting_passcode_ends_its_sign_ins(gateway, visitor):
-  setup_mealie()
+  setup_mealie(gateway)
   token, _ = sign_in(visitor)
-  pid = db.passcodes()[0]["id"]
-  db.delete_passcode(pid)
+  pid = gateway.store.passcodes()[0]["id"]
+  gateway.store.delete_passcode(pid)
   assert (
     forward_auth(visitor, MEALIE_HOST, f"__Host-kelso_gw_host={token}").status_code
     == 302
@@ -183,15 +179,15 @@ def test_deleting_passcode_ends_its_sign_ins(gateway, visitor):
 
 
 def test_deleting_route_ends_sign_ins(gateway, visitor, api):
-  setup_mealie()
+  setup_mealie(gateway)
   token, _ = sign_in(visitor)
   assert api.delete("/api/routes/mealie").status_code == 200
-  assert db.q("SELECT * FROM sign_ins") == []
-  assert db.passcodes()
+  assert gateway.store.q("SELECT * FROM sign_ins") == []
+  assert gateway.store.passcodes()
 
 
 def test_sign_out(gateway, visitor):
-  setup_mealie()
+  setup_mealie(gateway)
   token, _ = sign_in(visitor)
   out = visitor.post(f"{AUTH}/sign-out", headers={"origin": AUTH})
   assert out.status_code == 303
@@ -201,19 +197,15 @@ def test_sign_out(gateway, visitor):
   )
 
 
-def test_entry_path_landing_and_loop_guard(gateway, visitor, monkeypatch):
-  monkeypatch.setattr(
-    apps,
-    "_kelsod",
-    lambda method, path, payload=None, timeout=5: {
-      "headers": {
-        "X-Forwarded-User": payload["account"],
-        "X-Mealie-Reverse-Proxy-Secret": "s3",
-      },
-      "entry_path": "/login?redirect=${return_path}",
+def test_entry_path_landing_and_loop_guard(gateway, visitor):
+  gateway.kelsod._transport = lambda method, path, payload=None, timeout=5: {
+    "headers": {
+      "X-Forwarded-User": payload["account"],
+      "X-Mealie-Reverse-Proxy-Secret": "s3",
     },
-  )
-  setup_mealie()
+    "entry_path": "/login?redirect=${return_path}",
+  }
+  setup_mealie(gateway)
 
   _, callback = sign_in(visitor)
   assert (
@@ -234,7 +226,7 @@ def test_entry_path_landing_and_loop_guard(gateway, visitor, monkeypatch):
 
 
 def test_a_sign_in_is_finished_only_by_the_browser_that_started_it(gateway, visitor):
-  setup_mealie()
+  setup_mealie(gateway)
   start = forward_auth(visitor, MEALIE_HOST)
   sent = post_passcode(visitor, start, "123456")
   # Another browser, sent the link: it holds no state, or its own.
@@ -258,20 +250,20 @@ def test_a_sign_in_is_finished_only_by_the_browser_that_started_it(gateway, visi
   assert asked(again)["state"] == asked(start)["state"]
 
 
-def test_an_app_that_cannot_be_asked_is_not_linked(gateway, visitor, monkeypatch):
-  setup_mealie()
+def test_an_app_that_cannot_be_asked_is_not_linked(gateway, visitor):
+  setup_mealie(gateway)
   start = forward_auth(visitor, MEALIE_HOST)
   sent = post_passcode(visitor, start, "123456")
 
   def down(method, path, payload=None, timeout=5):
     raise OSError("no kelsod")
 
-  monkeypatch.setattr(apps, "_kelsod", down)
+  gateway.kelsod._transport = down
   failed = visitor.get(
     sent.headers["location"], headers={"cookie": state_cookie(start)}
   )
   assert failed.status_code == 502 and "Could not sign you in to mealie" in failed.text
-  assert db.q("SELECT * FROM host_links") == []
+  assert gateway.store.q("SELECT * FROM host_links") == []
 
 
 def test_pages_are_not_framed_or_kept(gateway, visitor):
@@ -282,7 +274,7 @@ def test_pages_are_not_framed_or_kept(gateway, visitor):
 
 
 def test_uppercase_host_with_port_and_clean_throttle(gateway, visitor):
-  setup_mealie()
+  setup_mealie(gateway)
   start = forward_auth(visitor, "MEALIE.EXAMPLE.COM:443")
   assert start.status_code == 302
   sent = post_passcode(visitor, start, "123456")
@@ -295,4 +287,4 @@ def test_uppercase_host_with_port_and_clean_throttle(gateway, visitor):
     visitor, "MEALIE.EXAMPLE.COM:443", f"__Host-kelso_gw_host={token}"
   )
   assert allowed.status_code == 200
-  assert throttle.failures == {}
+  assert gateway.throttle.failures == {}
