@@ -4,16 +4,19 @@ Kelso works out what a sign-in takes; a gateway app decides who gets one.
 """
 
 import json
+import os
 import re
 import subprocess
 from dataclasses import dataclass
 from typing import Any
 
 from kelso.lib.apps import AppID
+from kelso.lib.docker import DOCKER
 from kelso.lib.gateways import PROVIDERS
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.lifecycle.run import compose_env
 from kelso.lib.manifest import SignInEntry
-from kelso.lib.run_layout import loaded_routes
+from kelso.lib.run_layout import command_argv, loaded_routes
 from kelso.lib.spec import AppSpec
 from kelso.lib.util import EnvTemplate
 
@@ -30,6 +33,13 @@ class HeaderSignIn:
 
 
 @dataclass(frozen=True)
+class SessionSignIn:
+  """The `session` level: a bundle command starts and ends app sessions."""
+
+  command: str
+
+
+@dataclass(frozen=True)
 class NoSignIn:
   """The app cannot be signed in to, whatever the account."""
 
@@ -37,7 +47,7 @@ class NoSignIn:
 
 
 # One variant per `[sign_in]` level, plus the refusal.
-SignIn = HeaderSignIn | NoSignIn
+SignIn = HeaderSignIn | SessionSignIn | NoSignIn
 
 
 def sign_in(spec: AppSpec, account: str, ctx: KelsoCtx) -> SignIn:
@@ -49,6 +59,10 @@ def sign_in(spec: AppSpec, account: str, ctx: KelsoCtx) -> SignIn:
   if entry is None:
     return NoSignIn(f"{spec.app}'s manifest has no [sign_in] section")
   _check_account(spec, entry, account)
+  if entry.level == "session":
+    assert entry.command is not None
+    return SessionSignIn(entry.command)
+  assert entry.user_header is not None
   values = _config_values(spec, entry, ctx)
   headers = {entry.user_header: account}
   secret: set[str] = set()
@@ -140,9 +154,37 @@ def answer(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
   if do == "start":
     return _start(request, ctx)
   if do == "end":
-    _asked_app(request, ctx)
-    return {}
+    spec = _asked_app(request, ctx)
+    if spec.sign_in is None or spec.sign_in.level != "session":
+      return {}
+    # Skips on_sign_in_gateway so a gateway can still end sessions after unrouting an app.
+    payload = {
+      "do": "end",
+      "app": str(spec.app),
+      "session_id": request.get("session_id"),
+    }
+    return _run_command(spec, payload, ctx)
   raise ValueError(f"kelso does not know the request {do!r}")
+
+
+def _accepts(request: dict[str, Any]) -> list[str]:
+  raw = request.get("accepts", [])
+  if not isinstance(raw, list) or not all(isinstance(part, str) for part in raw):
+    raise ValueError("accepts must be a list of part names")
+  return raw
+
+
+def _origin(request: dict[str, Any]) -> str | None:
+  origin = request.get("origin")
+  if origin is None:
+    return None
+  if (
+    not isinstance(origin, str)
+    or not origin.startswith(("https://", "http://"))
+    or any(c in origin for c in ("\r", "\n", " "))
+  ):
+    raise ValueError("origin must be an http:// or https:// origin")
+  return origin
 
 
 def _asked_app(request: dict[str, Any], ctx: KelsoCtx) -> AppSpec:
@@ -173,9 +215,22 @@ def _start(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
     _check_account(spec, spec.sign_in, account)
   except ValueError as e:
     return {"refused": str(e)}
+  accepts = _accepts(request)
+  origin = _origin(request)
   found = sign_in(spec, account, ctx)
+  if isinstance(found, SessionSignIn):
+    payload: dict[str, Any] = {
+      "do": "start",
+      "app": str(spec.app),
+      "account": account,
+      "session_id": request.get("session_id"),
+      "accepts": accepts,
+    }
+    if origin is not None:
+      payload["origin"] = origin
+    return _run_command(spec, payload, ctx)
   assert isinstance(found, HeaderSignIn)
-  if "headers" not in request.get("accepts", ()):
+  if "headers" not in accepts:
     raise ValueError(
       f"{spec.app} is signed in to with headers, which this request does not accept"
     )
@@ -185,8 +240,104 @@ def _start(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
   return result
 
 
+# Every key a result may hold, and the parts of it a request must accept.
+_RESULT_KEYS = {"headers", "cookies", "local_storage", "entry_path", "session"}
+_RESULT_KEYS |= {"expires_in", "refused"}
+_PARTS = ("headers", "cookies", "local_storage")
+COMMAND_SECONDS = 15
+_LONGEST_SECONDS = 10 * 365 * 86400
+
+
+def _run_command(spec: AppSpec, request: dict[str, Any], ctx: KelsoCtx) -> dict:
+  """What the app's sign-in command prints for this request, checked.
+
+  Its output holds secrets, so nothing here logs it. Raises RuntimeError when the
+  command fails and ValueError when the app is not running.
+  """
+  if not request.get("session_id"):
+    raise ValueError(f"{spec.app} starts an app session, which needs a session_id")
+  assert spec.sign_in is not None and spec.sign_in.command is not None
+  command = spec.commands[spec.sign_in.command]
+  state = ctx.run_state(spec.app)
+  running = {c.run_unit for c in state.containers if c.state.lower() == "running"}
+  if command.run_unit not in running:
+    raise ValueError(
+      f"{spec.app} is not running; start it with `kelso start {spec.app}`"
+    )
+  argv = command_argv(spec.run_units[command.run_unit], command, [])
+  try:
+    done = subprocess.run(
+      [DOCKER, "compose", "exec", "-T", command.run_unit, *argv],
+      cwd=state.run_path,
+      env={**os.environ, **compose_env(spec.app, ctx)},
+      input=json.dumps(request),
+      capture_output=True,
+      text=True,
+      timeout=COMMAND_SECONDS,
+    )
+  except subprocess.TimeoutExpired:
+    raise RuntimeError(
+      f"{spec.app}'s sign-in command did not finish in {COMMAND_SECONDS} seconds"
+    ) from None
+  said = done.stderr.strip().splitlines()
+  why = f": {said[-1]}" if said else ""
+  if done.returncode != 0:
+    raise RuntimeError(
+      f"{spec.app}'s sign-in command failed (exit {done.returncode}){why}"
+    )
+  try:
+    result = json.loads(done.stdout)
+  except ValueError:
+    result = None
+  if not isinstance(result, dict):
+    raise RuntimeError(f"{spec.app}'s sign-in command did not print a JSON object{why}")
+  _check_result(spec, request, result)
+  return result
+
+
+def _check_result(spec: AppSpec, request: dict[str, Any], result: dict) -> None:
+  def bad(what: str) -> RuntimeError:
+    return RuntimeError(f"{spec.app}'s sign-in command printed {what}")
+
+  if unknown := sorted(set(result) - _RESULT_KEYS):
+    raise bad("keys a result cannot hold: " + ", ".join(unknown))
+  accepts = request.get("accepts", ())
+  for part in _PARTS:
+    if part not in result:
+      continue
+    value = result[part]
+    if not isinstance(value, dict) or not all(
+      isinstance(k, str) and isinstance(v, str) for k, v in value.items()
+    ):
+      raise bad(f"{part} that is not an object of strings")
+    if part not in accepts:
+      raise RuntimeError(
+        f"{spec.app} gives {part} at sign-in, which this request does not accept"
+      )
+  if "refused" in result and not isinstance(result["refused"], str):
+    raise bad("refused that is not a string")
+  if "session" in result and not isinstance(result["session"], bool):
+    raise bad("session that is not true or false")
+  expires = result.get("expires_in", 1)
+  if (
+    not isinstance(expires, int)
+    or isinstance(expires, bool)
+    or not 1 <= expires <= _LONGEST_SECONDS
+  ):
+    raise bad("expires_in that is not a whole number of seconds, ten years at most")
+  path = result.get("entry_path", "/")
+  if (
+    not isinstance(path, str)
+    or not path.startswith("/")
+    or path.startswith("//")
+    or "\r" in path
+    or "\n" in path
+  ):
+    raise bad("entry_path that is not a path starting with a single /")
+
+
 def ask_host(
-  address: HostAddress, request: dict[str, Any], timeout: float = 15.0
+  address: HostAddress, request: dict[str, Any], timeout: float = COMMAND_SECONDS + 10
 ) -> dict[str, Any]:
   """Another host's answer to one sign-in request. Raises RuntimeError without one."""
   command = [

@@ -143,7 +143,8 @@ class KelsoGatewayProvider(GatewayProvider):
   def register_route(self, route: RouteSpec):
     sign_in = None
     if route.sign_in is not None:
-      names = list(dict.fromkeys([route.sign_in.user_header, *route.sign_in.headers]))
+      user = route.sign_in.user_header
+      names = list(dict.fromkeys([user, *route.sign_in.headers])) if user else []
       sign_in = {
         "level": route.sign_in.level,
         "header_names": names,

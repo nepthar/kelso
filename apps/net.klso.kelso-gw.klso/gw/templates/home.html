@@ -5,8 +5,8 @@
 {% block heading %}{{ "Signed in with a passcode" if signed_in else "Sign in" }}{% endblock %}
 {% block box %}
 {% if signed_in %}
-  {% for app in signed_in %}
-  <p>Accessing <b>{{ app.name }}</b> at <a href="https://{{ app.hosts[0] }}/">{{ app.hosts[0] }}</a></p>
+  {% for app, as_account in signed_in %}
+  <p>Accessing <b>{{ app.name }}</b> at <a href="https://{{ app.hosts[0] }}/{{ '.kelso/open' if as_account }}">{{ app.hosts[0] }}</a></p>
   {% endfor %}
   <form method="post" action="/sign-out"><button>Sign out</button></form>
 {% else %}

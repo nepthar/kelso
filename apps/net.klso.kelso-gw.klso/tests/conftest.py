@@ -1,25 +1,13 @@
-import os
 import sys
-import tempfile
 from pathlib import Path
 
 import pytest
 
-_tmp = Path(tempfile.mkdtemp())
-os.environ.update(
-  GW_DATA=str(_tmp),
-  GW_TRAEFIK=str(_tmp / "traefik"),
-  GW_DOMAIN="example.com",
-  GW_API_TOKEN="test-api-token",
-)
 sys.path.insert(0, str(Path(__file__).parent.parent / "gw"))
 
 import db  # noqa: E402
-import server  # noqa: E402
-import throttle  # noqa: E402
+from server import Config, Gateway  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
-
-import apps  # noqa: E402
 
 ADMIN_PASSWORD = "correct horse battery"
 MEALIE_SIGN_IN = {
@@ -29,37 +17,37 @@ MEALIE_SIGN_IN = {
 }
 
 
-@pytest.fixture(autouse=True)
-def gateway(tmp_path, monkeypatch):
-  (tmp_path / "traefik").mkdir()
-  monkeypatch.setattr(apps, "TRAEFIK", tmp_path / "traefik")
-  monkeypatch.setattr(apps, "DOMAIN", "example.com")
-  monkeypatch.setattr(server, "API_TOKEN", "test-api-token")
-  monkeypatch.setattr(server, "ADMIN_PASSWORD", ADMIN_PASSWORD)
-  monkeypatch.setattr(
-    apps,
-    "_kelsod",
-    lambda method, path, payload=None, timeout=5: {
-      "headers": {
-        "X-Forwarded-User": payload["account"],
-        "X-Mealie-Reverse-Proxy-Secret": "s3",
-      },
-      "entry_path": "",
+def default_kelsod(method, path, payload=None, timeout=5):
+  return {
+    "headers": {
+      "X-Forwarded-User": payload["account"],
+      "X-Mealie-Reverse-Proxy-Secret": "s3",
     },
+    "entry_path": "",
+  }
+
+
+@pytest.fixture
+def gateway(tmp_path):
+  (tmp_path / "traefik").mkdir()
+  cfg = Config(
+    data_dir=tmp_path,
+    traefik_dir=tmp_path / "traefik",
+    domain="example.com",
+    api_token="test-api-token",
+    admin_password=ADMIN_PASSWORD,
+    access_log=tmp_path / "access.log",
   )
-  apps.sign_in_cache.clear()
-  throttle.failures.clear()
-  server.codes.clear()
-  server.written.clear()
-  db.migrate(tmp_path / "gateway.db")
-  db.connect(tmp_path / "gateway.db")
-  db.set_host_token("test-api-token")
-  db.settings.update(attempts_per_minute=3, attempts_per_minute_global=10)
-  return tmp_path
+  db.migrate(cfg.db_path)
+  gw = Gateway(cfg, kelsod_transport=default_kelsod)
+  gw.store.set_host_token(cfg.api_token)
+  gw.store.settings.update(attempts_per_minute=3, attempts_per_minute_global=10)
+  yield gw
+  gw.close()
 
 
-def add_mealie():
-  db.put_route(
+def add_mealie(gw: Gateway):
+  gw.store.put_route(
     "mealie",
     "net.klso.mealie",
     "example.com",
@@ -69,25 +57,25 @@ def add_mealie():
     MEALIE_SIGN_IN,
     "kelso",
   )
-  apps.write_traefik(db.all_access())
+  gw.write_traefik()
 
 
-def add_wiki():
-  db.put_route(
+def add_wiki(gw: Gateway):
+  gw.store.put_route(
     "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", None, "kelso"
   )
-  apps.write_traefik(db.all_access())
+  gw.write_traefik()
 
 
 @pytest.fixture
-def visitor():
-  return TestClient(server.visitor, follow_redirects=False)
+def visitor(gateway):
+  return TestClient(gateway.visitor, follow_redirects=False)
 
 
 @pytest.fixture
-def admin():
+def admin(gateway):
   client = TestClient(
-    server.admin,
+    gateway.admin,
     base_url="https://gw.test",
     follow_redirects=False,
     headers={"origin": "https://gw.test"},
@@ -98,9 +86,9 @@ def admin():
 
 
 @pytest.fixture
-def api():
+def api(gateway):
   return TestClient(
-    server.admin,
+    gateway.admin,
     base_url="https://gw.test",
     follow_redirects=False,
     headers={"authorization": "Bearer test-api-token"},

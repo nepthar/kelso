@@ -120,9 +120,19 @@ whose domain account has no grant for such an app is told they are
 unauthorized.
 
 A passcode has a name and one meaning: **sign in as** an account in the app
-(for apps whose bundle has a `[sign_in]` section at the `header` level), or
-**pass through** to the app's own login. Deleting a passcode or changing its
-value signs out everyone who used it.
+(for apps whose bundle has a `[sign_in]` section), or **pass through** to the
+app's own login. Deleting a passcode or changing its value signs out everyone
+who used it.
+
+At the `header` level the gateway sends the app's headers on every request.
+At the `session` level it asks the app's host to start an app session for
+each browser it links to the app, gives the browser the result's cookies,
+and writes its browser storage from `/.kelso/handoff` on the app's own host.
+When that browser's sign-in ends (signing out, an ended session, a changed
+grant, passcode or access, a removed route), the gateway asks for the app
+session to be ended, within a minute, and keeps asking until it is.
+A visitor who signs out inside such an app sees the app's own login; opening
+the app from the sign-in host signs them in again.
 
 ## What a visitor sees
 

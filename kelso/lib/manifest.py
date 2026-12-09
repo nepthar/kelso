@@ -326,7 +326,7 @@ class CronEntry(BaseModel):
   args: str = ""
 
 
-SignInLevel = Literal["header"]
+SignInLevel = Literal["header", "session"]
 _HEADER_NAME = r"^[A-Za-z0-9][A-Za-z0-9-]*$"
 HeaderName = Annotated[str, Field(pattern=_HEADER_NAME)]
 
@@ -335,8 +335,10 @@ class SignInEntry(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
   level: SignInLevel
-  # The header that names the app account.
-  user_header: HeaderName
+  # The header that names the app account, at the header level.
+  user_header: HeaderName | None = None
+  # The [commands] entry that starts and ends an app session, at the session level.
+  command: Identifier | None = None
   # Sent on every request; values may reference config, secrets included.
   headers: dict[HeaderName, str] = Field(default_factory=dict)
   accounts: list[str] = Field(default_factory=list)
@@ -545,6 +547,23 @@ def _validate_sign_in(manifest: Manifest) -> list[str]:
   if sign_in is None:
     return []
   errors: list[str] = []
+  if sign_in.level == "header":
+    if sign_in.user_header is None:
+      errors.append('[sign_in]: level "header" needs user_header')
+    if sign_in.command is not None:
+      errors.append('[sign_in]: command is only for level "session"')
+  else:
+    if sign_in.command is None:
+      errors.append('[sign_in]: level "session" needs command, a [commands] entry')
+    elif sign_in.command not in manifest.commands:
+      errors.append(
+        f"[sign_in]: command {sign_in.command!r} is not declared in [commands]"
+      )
+    errors.extend(
+      f'[sign_in]: {name} is only for level "header"'
+      for name in ("user_header", "headers", "entry_path")
+      if getattr(sign_in, name)
+    )
   if sign_in.entry_path is not None:
     if (
       not sign_in.entry_path.startswith("/")

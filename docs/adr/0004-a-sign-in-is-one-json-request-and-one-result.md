@@ -1,5 +1,5 @@
 ---
-status: proposed
+status: accepted
 ---
 
 # A sign-in is one JSON request and one result, whatever carries it
@@ -177,3 +177,20 @@ something on its side to remember which token goes with which id.
 
 A cookie that needs an attribute the gateway does not set (a path, a
 lifetime) cannot be given this way.
+
+## What is built
+
+kelso answers `apps`, `start` and `end`, for itself and for another host over
+ssh. A `header` level app answers from its manifest. A `session` level app
+answers with what its bundle command prints, checked against this document;
+`demo-login-storage` and Jellyfin use it. kelso-gw sends `start` with
+`session_id` each time it links a browser to a session-level app, sets the
+result's cookies and writes its `local_storage` from a page of its own, and
+sends `end` within a minute of the browser's sign-in ending. After
+`expires_in` it sends `start` again the next time the browser opens a page,
+which is when a browser can be given a new result; requests a page already
+loaded makes go on as they are. An `expires_in` under a minute counts as a
+minute, or a browser could be sent round without end. One part of a result is not applied yet:
+`headers` from a session-level app is an error. The gateway keeps no headers
+per visitor, and Traefik must be told a header's name before any result
+arrives, so the manifest would have to name them.

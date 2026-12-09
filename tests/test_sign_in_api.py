@@ -204,3 +204,214 @@ def test_the_sign_in_connection_cannot_see_the_admin_socket(host):
   assert config.sign_in_socket_path.parent == mounted
   assert config.admin_socket_path.parent != mounted
   assert mounted not in config.admin_socket_path.parents
+
+
+STORAGE = "net.test.storage"
+STORAGE_MANIFEST = """\
+[app]
+version = "1.0"
+network_mode = "open"
+
+[run.main]
+image = "alpine:latest"
+routes = { main = { port = "9001" } }
+
+[commands.sign-in]
+cmd = "python /app/sign_in.py"
+
+[sign_in]
+level = "session"
+command = "sign-in"
+accounts = ["alice"]
+"""
+ACCEPTS = ["headers", "cookies", "local_storage"]
+
+
+@pytest.fixture
+def storage(host):
+  _bundle(host, STORAGE, STORAGE_MANIFEST)
+  _ok(host, "load", STORAGE)
+  _ok(host, "config", STORAGE, "route.main=home")
+  _ok(host, "start", STORAGE)
+  return host
+
+
+def _fake_command(monkeypatch, returncode=0, stdout="{}", stderr=""):
+  calls = []
+
+  def run(command, **kwargs):
+    calls.append((command, json.loads(kwargs["input"])))
+    return subprocess.CompletedProcess(command, returncode, stdout, stderr)
+
+  monkeypatch.setattr("kelso.lib.sign_in.subprocess.run", run)
+  return calls
+
+
+def _session(host, **more):
+  request = {"do": "start", "app": STORAGE, "session_id": "s1", "accepts": ACCEPTS}
+  return _client(host).post("/sign-in", json=request | more)
+
+
+def test_a_session_level_start_runs_the_command_with_the_request(storage, monkeypatch):
+  printed = {"local_storage": {"k": "v"}, "session": True}
+  calls = _fake_command(monkeypatch, stdout=json.dumps(printed))
+
+  response = _session(storage, account="alice", origin="https://s.home.example")
+
+  assert response.json() == printed
+  [(command, sent)] = calls
+  assert command[1:5] == ["compose", "exec", "-T", "main"]
+  assert sent == {
+    "do": "start",
+    "app": STORAGE,
+    "account": "alice",
+    "session_id": "s1",
+    "origin": "https://s.home.example",
+    "accepts": ACCEPTS,
+  }
+
+
+def test_a_session_level_end_runs_the_command(storage, monkeypatch):
+  calls = _fake_command(monkeypatch)
+
+  ended = {"do": "end", "app": STORAGE, "session_id": "s1"}
+  assert _client(storage).post("/sign-in", json=ended).json() == {}
+  assert calls[0][1] == ended
+
+
+def test_a_session_level_start_without_an_account_runs_nothing(storage, monkeypatch):
+  calls = _fake_command(monkeypatch)
+
+  assert _session(storage).json() == {}
+  assert calls == []
+
+
+def test_a_session_level_start_checks_the_account(storage, monkeypatch):
+  calls = _fake_command(monkeypatch)
+
+  assert "refused" in _session(storage, account="mallory").json()
+  assert calls == []
+
+
+@pytest.mark.parametrize(
+  "returncode, stdout, stderr, said",
+  [
+    (1, "", "Traceback\nKeyError: 'x'", "KeyError: 'x'"),
+    (0, "signed in", "", "did not print a JSON object"),
+    (0, '{"local_storage": {"k": 1}}', "", "not an object of strings"),
+    (0, '{"token": "x"}', "", "cannot hold: token"),
+  ],
+)
+def test_a_failing_sign_in_command_is_an_error(
+  storage, monkeypatch, returncode, stdout, stderr, said
+):
+  _fake_command(monkeypatch, returncode, stdout, stderr)
+
+  response = _session(storage, account="alice")
+
+  assert response.status_code == 502
+  assert said in response.json()["error"]
+
+
+def test_a_result_with_a_part_not_accepted_is_an_error(storage, monkeypatch):
+  _fake_command(monkeypatch, stdout='{"local_storage": {"k": "v"}}')
+
+  response = _session(storage, account="alice", accepts=["headers"])
+
+  assert response.status_code == 502
+  assert "local_storage" in response.json()["error"]
+
+
+def test_a_session_level_app_that_is_not_running_is_an_error(storage, monkeypatch):
+  calls = _fake_command(monkeypatch)
+  _ok(storage, "stop", STORAGE)
+
+  response = _session(storage, account="alice")
+
+  assert response.status_code == 400
+  assert "not running" in response.json()["error"]
+  assert calls == []
+
+
+def test_a_session_level_route_names_no_headers(host, monkeypatch):
+  fake = _fake_gw(monkeypatch)
+  _bundle(host, STORAGE, STORAGE_MANIFEST)
+  _ok(host, "load", STORAGE)
+  _ok(host, "config", STORAGE, "route.main=home")
+  _ok(host, "start", STORAGE)
+
+  put = next(c for c in fake.calls if c[0] == "PUT")
+  assert put[2]["sign_in"] == {
+    "level": "session",
+    "header_names": [],
+    "accounts": ["alice"],
+  }
+
+
+@pytest.mark.parametrize(
+  "printed",
+  [
+    {"expires_in": 0},
+    {"expires_in": 10**400},
+    {"expires_in": "60"},
+    {"entry_path": "//elsewhere.example/"},
+    {"entry_path": "/ok\r\nX-Injected: 1"},
+    {"session": "yes"},
+    {"refused": 1},
+    {"cookies": {"name": 1}},
+    {"tokens": {}},
+  ],
+)
+def test_a_result_the_adr_does_not_allow_is_an_error(storage, monkeypatch, printed):
+  _fake_command(monkeypatch, stdout=json.dumps(printed))
+
+  response = _session(storage, account="alice")
+
+  assert response.status_code == 502
+
+
+def test_a_session_start_for_another_host_is_sent_on_whole(host, monkeypatch):
+  printed = {"local_storage": {"k": "v"}, "session": True}
+  calls = _fake_ssh(monkeypatch, stdout=json.dumps(printed))
+  request = {
+    "do": "start",
+    "app": "net.test.far",
+    "account": "alice",
+    "session_id": "s1",
+    "origin": "https://far.home.example",
+    "accepts": ACCEPTS,
+  }
+
+  response = _client(host).post("/sign-in", json=request | {"host": "harbor.local"})
+
+  assert response.json() == printed
+  [(_, sent)] = calls
+  assert json.loads(sent) == request
+
+
+@pytest.mark.parametrize(
+  "bad",
+  [
+    {"accepts": "headers"},
+    {"accepts": 123},
+    {"origin": "javascript:alert(1)"},
+    {"origin": "https://s.home.example\r\nX: 1"},
+  ],
+)
+def test_bad_accepts_or_origin_is_refused(storage, monkeypatch, bad):
+  calls = _fake_command(monkeypatch)
+
+  response = _session(storage, account="alice", **bad)
+
+  assert response.status_code == 400
+  assert calls == []
+
+
+def test_extra_keys_are_not_forwarded_to_sign_in_command(storage, monkeypatch):
+  calls = _fake_command(monkeypatch, stdout='{"session": true}')
+
+  response = _session(storage, account="alice", extra="smuggled", user="root")
+
+  assert response.status_code == 200
+  [(_, sent)] = calls
+  assert "extra" not in sent and "user" not in sent

@@ -1,16 +1,13 @@
-import db
 import yaml
 from conftest import add_mealie, add_wiki
 
-import apps
 
-
-def config(tmp_path):
-  return yaml.safe_load((tmp_path / "traefik" / "dynamic.yml").read_text())["http"]
+def config(gw):
+  return yaml.safe_load((gw.config.traefik_dir / "dynamic.yml").read_text())["http"]
 
 
 def test_startup_with_no_apps_writes_sign_in_host_and_https_redirect(gateway):
-  apps.write_traefik(db.all_access())
+  gateway.write_traefik()
   http = config(gateway)
   assert http["routers"]["gw-auth"] == {
     "entryPoints": ["websecure"],
@@ -27,7 +24,7 @@ def test_startup_with_no_apps_writes_sign_in_host_and_https_redirect(gateway):
 
 
 def test_open_app_has_no_auth_middleware(gateway):
-  add_wiki()
+  add_wiki(gateway)
   http = config(gateway)
   assert http["routers"]["net-klso-wiki-0"] == {
     "entryPoints": ["websecure"],
@@ -41,9 +38,9 @@ def test_open_app_has_no_auth_middleware(gateway):
 
 
 def test_gateway_app_gets_forward_auth(gateway):
-  add_mealie()
-  db.set_access("net.klso.mealie", "passcode")
-  apps.write_traefik(db.all_access())
+  add_mealie(gateway)
+  gateway.store.set_access("net.klso.mealie", "passcode")
+  gateway.write_traefik()
   http = config(gateway)
   routers = http["routers"]
   assert routers["net-klso-mealie-0"]["middlewares"] == [
@@ -67,7 +64,7 @@ def test_gateway_app_gets_forward_auth(gateway):
 
 
 def test_an_app_never_gets_a_sign_in_header_the_visitor_sent(gateway):
-  add_mealie()
+  add_mealie(gateway)
   http = config(gateway)
   assert http["routers"]["net-klso-mealie-0"]["middlewares"] == [
     "net-klso-mealie-strip"

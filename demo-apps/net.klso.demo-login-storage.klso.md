@@ -8,10 +8,13 @@ later requests as `Authorization: Bearer <token>`. `/api/me` names the account
 for a good token and answers 401 otherwise. A reload stays signed in only
 because of `localStorage`. Jellyfin's web client signs in this way.
 
-To sign a visitor in, a gateway would post the account's name and password to
-`/api/login` and write the answer into the browser's `localStorage` as
-`demo_login_credentials`. Posting to `/api/logout` with the token ends the
-session.
+A gateway signs a visitor in at the `session` level: its `sign-in` command,
+`sign_in.py`, posts the account's name and password to `/api/login` and
+prints the answer as the `local_storage` key `demo_login_credentials`, which
+the gateway writes into the visitor's browser. It remembers each token by the
+gateway's `session_id` in the container's `/tmp`, so a second `start` logs the
+old token out first and an `end` logs it out. A restart forgets every token,
+as it does for the page's own sign-ins.
 
 ```toml klso_path="manifest.toml"
 [app]
@@ -21,16 +24,65 @@ description  = "Signs in with a token kept in localStorage, no cookie"
 network_mode = "open"
 
 [volumes]
-server = { kind = "app", src = "server.py" }
+server  = { kind = "app", src = "server.py" }
+sign_in = { kind = "app", src = "sign_in.py" }
 
 [run.main]
 image       = "python:3.13-alpine"
 cmd         = ["python", "/demo/server.py"]
-volumes     = { server = "/demo/server.py" }
+volumes     = { server = "/demo/server.py", sign_in = "/demo/sign_in.py" }
 healthcheck = "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"
 
 [run.main.routes]
 main = { port = "8080" }
+
+[commands.sign-in]
+cmd  = "python /demo/sign_in.py"
+desc = "Answers a gateway's sign-in request, JSON on stdin"
+
+[sign_in]
+level    = "session"
+command  = "sign-in"
+accounts = ["alice", "bob", "family"]
+```
+
+```python klso_path="sign_in.py"
+import json
+import sys
+import urllib.request
+from pathlib import Path
+
+APP = "http://127.0.0.1:8080"
+TOKENS = Path("/tmp/sign-in")
+
+
+def post(path, body=None, token=None):
+  request = urllib.request.Request(APP + path, json.dumps(body or {}).encode())
+  request.add_header("Content-Type", "application/json")
+  if token:
+    request.add_header("Authorization", f"Bearer {token}")
+  with urllib.request.urlopen(request) as response:
+    return response.read()
+
+
+def log_out(saved):
+  if saved.exists():
+    post("/api/logout", token=saved.read_text())
+    saved.unlink()
+
+
+asked = json.load(sys.stdin)
+TOKENS.mkdir(exist_ok=True)
+saved = TOKENS / asked["session_id"]
+log_out(saved)
+result = {}
+if asked["do"] == "start":
+  name = asked["account"]
+  answer = post("/api/login", {"Username": name, "Pw": f"{name}-pa55word"})
+  saved.write_text(json.loads(answer)["AccessToken"])
+  storage = {"demo_login_credentials": answer.decode()}
+  result = {"local_storage": storage, "session": True}
+print(json.dumps(result))
 ```
 
 ```python klso_path="server.py"

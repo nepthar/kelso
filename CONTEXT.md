@@ -146,23 +146,18 @@ _Avoid_: refused, denied
 
 **Sign-in level**:
 How the gateway makes an app treat a visitor as their mapped app account. One
-per app: **header** (the app trusts a header naming the app account),
-**session** (a bundle command starts an app session) or **handoff** (a bundle
-command starts an app session and a handoff page gives it to the browser).
-Apps without a `[sign_in]` section can still use gateway passcodes with **pass
+per app: **header** (the app trusts a header naming the app account) or
+**session** (a bundle command starts an app session, and the gateway gives it
+to the browser as cookies or browser storage). Apps without a `[sign_in]` section can still use gateway passcodes with **pass
 through** (or act as a plain passcode door for apps with no login).
 _Avoid_: auth mode, sign-in method
 
 **App session**:
 An app's own record that one visitor is signed in as an app account, started
 by the gateway for that visitor alone. Some header-level apps start one
-themselves from the header (Mealie). Linking a browser to an app host again
-expires its cookies, but not its browser storage: the bundle's `end_session`
-ends an app session there (Jellyfin).
-
-**Handoff page**:
-A page the bundle supplies that puts an app session into the browser's
-storage, then opens the app.
+themselves from the header (Mealie). At the session level the gateway names
+each one and asks the bundle's command to end it when the visitor signs out
+(Jellyfin).
 
 **Unauthenticated path**:
 A path of an app with gateway access that skips gateway sign-in and reaches

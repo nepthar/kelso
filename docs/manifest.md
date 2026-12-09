@@ -449,10 +449,11 @@ operator's choice in the gateway, never the bundle's.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `level` | string | **required** | `header` (the only level implemented so far). |
-| `user_header` | string | **required** | The request header the app reads the account's name from. |
-| `headers` | table | `{}` | Headers sent on every signed-in request. Values may reference config, secrets included: `"${proxy_secret}"`. |
-| `entry_path` | string | none | Where a browser is sent right after its host cookie is linked, for an app that reads its sign-in on one page only. `${return_path}` is the path the visitor asked for. |
+| `level` | string | **required** | `header`: the app trusts a header naming the account. `session`: a command starts an app session. |
+| `user_header` | string | **required** at `header` | The request header the app reads the account's name from. |
+| `headers` | table | `{}` | `header` level. Headers sent on every signed-in request. Values may reference config, secrets included: `"${proxy_secret}"`. |
+| `entry_path` | string | none | `header` level. Where a browser is sent right after its host cookie is linked, for an app that reads its sign-in on one page only. `${return_path}` is the path the visitor asked for. |
+| `command` | string | **required** at `session` | The `[commands]` entry that starts and ends app sessions. |
 | `accounts` | list | `[]` | The app's account names, when they are fixed. A gateway then offers only these. |
 
 ```toml
@@ -477,6 +478,29 @@ check on the sender's address.
 `kelso sign-in test <app> <account>` prints the headers a gateway would send
 for that account, with secret values hidden, and refuses if a config they
 reference is unset. It sends no request.
+
+At the `session` level a gateway asks kelso to run `command` each time it
+links a browser to the app, and again when the visitor signs out. The command
+runs in its `run_unit`, which must be running, and gets one JSON request on
+stdin: `do` is `start` or `end`, with `app`, `session_id`, and for `start`
+`account`, `origin` (`https://<host>`) and `accepts`. It prints one JSON
+result on stdout and exits 0, within 15 seconds; a failure exits non-zero, and
+the last line of its stderr says why. That line reaches the gateway's log, so
+keep tokens and passwords out of it. `docs/adr/0004-a-sign-in-is-one-json-request-and-one-result.md`
+defines the request and the result. A `start` prints what the browser needs,
+such as `{"local_storage": {"key": "value"}, "session": true}`, and starts a
+new app session or replaces the one with that `session_id`; an `end` ends it
+and prints `{}`. kelso never logs what the command prints, and `kelso sign-in
+test` does not run it.
+
+```toml
+[commands.sign-in]
+cmd = "python3 /app/sign_in.py"
+
+[sign_in]
+level   = "session"
+command = "sign-in"
+```
 
 ## `[cron.<name>]`
 
