@@ -145,3 +145,37 @@ def test_the_app_socket_serves_only_metrics(ctx):
   assert client.get("/metrics", params={"hours": 0}).status_code == 400
   assert client.get("/apps").status_code == 404
   assert client.get("/openapi.json").status_code == 404
+
+
+def test_typed_ports_follow_what_is_loaded(ctx):
+  from kelso.lib.typed_ports import TypedPort, ports_of
+
+  assert ports_of("prometheus", ctx) == (TypedPort(APP, "metrics", 41001),)
+  assert ports_of("postgres", ctx) == ()
+  # Another process, such as the CLI, unloads the app.
+  KelsoCtx(load_config()).kelso_db.clear_ports(APP)
+  assert ports_of("prometheus", ctx) == ()
+
+
+def test_a_redirect_is_refused_not_followed():
+  import http.server
+  import threading
+  import urllib.error
+
+  class Redirects(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+      self.send_response(302)
+      self.send_header("Location", "http://127.0.0.1:1/elsewhere")
+      self.end_headers()
+
+    def log_message(self, *args):
+      pass
+
+  server = http.server.HTTPServer(("127.0.0.1", 0), Redirects)
+  threading.Thread(target=server.handle_request, daemon=True).start()
+  try:
+    with pytest.raises(urllib.error.HTTPError) as refused:
+      scrape.fetch_metrics(f"http://127.0.0.1:{server.server_port}/metrics")
+    assert refused.value.code == 302
+  finally:
+    server.server_close()

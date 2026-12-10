@@ -6,7 +6,7 @@ CREATE TABLE sign_in_attempts (
   app TEXT,
   -- The passcode's or domain account's name, on a right one alone.
   account TEXT,
-  -- ok, wrong or refused
+  -- ok or wrong; a refused attempt is only counted
   outcome TEXT NOT NULL,
   country TEXT
 ) STRICT;

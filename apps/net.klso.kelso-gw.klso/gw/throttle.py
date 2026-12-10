@@ -1,7 +1,7 @@
 """Wrong-guess limits: sliding 60-second windows of failed attempts, in memory.
 
-One bucket per app for its passcodes, and one per domain account username for
-its password. While a bucket is full, sign-in refuses every attempt on it
+One bucket per app for its passcodes, one per domain account username for
+its password, and one for the admin password. While a bucket is full, sign-in refuses every attempt on it
 without checking it. A visitor's address plays no part.
 """
 
@@ -13,6 +13,10 @@ from collections import deque
 
 log = logging.getLogger("kelso.gw")
 WINDOW = 60
+
+
+# The bucket for the admin password. A tuple, so it takes the password limit.
+ADMIN = ("admin",)
 
 
 def account(username: str):

@@ -12,6 +12,7 @@ import urllib.request
 from kelso.lib.docker import running_apps
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest import PortType
+from kelso.lib.typed_ports import ports_of
 
 logger = logging.getLogger("kelso.scrape")
 
@@ -58,33 +59,42 @@ def _label_set(labels: str) -> str:
   return "{" + ",".join(f'{k}="{v}"' for k, v in pairs) + "}" if pairs else ""
 
 
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+  def redirect_request(self, *args, **kwargs):
+    return None
+
+
+# An app could otherwise send kelsod to another app's port, or anywhere.
+_opener = urllib.request.build_opener(_NoRedirects)
+
+
 def fetch_metrics(url: str) -> str:
-  with urllib.request.urlopen(url, timeout=FETCH_TIMEOUT_S) as response:
+  with _opener.open(url, timeout=FETCH_TIMEOUT_S) as response:
     return response.read(MAX_BYTES).decode("utf-8", errors="replace")
 
 
 def record_app_metrics(ctx: KelsoCtx) -> int:
   """Record what each running app serves on its prometheus ports; the count recorded."""
   n = 0
-  for app_id in sorted(running_apps()):
-    for port in ctx.kelso_db.list_ports(app_id).values():
-      if port.get("type") != PortType.PROMETHEUS:
-        continue
-      # Ports are published on every address, so the host reaches its own.
-      url = f"http://127.0.0.1:{port['host_port']}/metrics"
-      try:
-        samples = parse_exposition(fetch_metrics(url))
-      except Exception as e:  # noqa: BLE001 - one app must not fail the job
-        logger.warning("could not read metrics from %s at %s: %s", app_id, url, e)
-        continue
-      if len(samples) > MAX_SERIES:
-        logger.warning(
-          "%s sent %d metric series; kept the first %d",
-          app_id,
-          len(samples),
-          MAX_SERIES,
-        )
-      n += _record(ctx, app_id, samples[:MAX_SERIES], time.monotonic())
+  running = running_apps()
+  for port in ports_of(PortType.PROMETHEUS, ctx):
+    if port.app not in running:
+      continue
+    # A prometheus port is published on the host's loopback alone.
+    url = f"http://127.0.0.1:{port.host_port}/metrics"
+    try:
+      samples = parse_exposition(fetch_metrics(url))
+    except Exception as e:  # noqa: BLE001 - one app must not fail the job
+      logger.warning("could not read metrics from %s at %s: %s", port.app, url, e)
+      continue
+    if len(samples) > MAX_SERIES:
+      logger.warning(
+        "%s sent %d metric series; kept the first %d",
+        port.app,
+        len(samples),
+        MAX_SERIES,
+      )
+    n += _record(ctx, port.app, samples[:MAX_SERIES], time.monotonic())
   return n
 
 

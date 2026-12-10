@@ -61,22 +61,21 @@ def test_metrics_text_counts_requests_and_sign_ins(gateway, admin, visitor):
 
   got = TestClient(gateway.metrics_app).get("/metrics")
   assert got.headers["content-type"].startswith("text/plain")
-  assert got.text == (
-    "# TYPE gw_requests_total counter\n"
-    'gw_requests_total{app="-",class="4xx"} 1\n'
-    'gw_requests_total{app="mealie",class="2xx"} 1\n'
-    'gw_requests_total{app="mealie",class="3xx"} 1\n'
-    'gw_requests_total{app="mealie",class="5xx"} 1\n'
-    "# TYPE gw_sign_in_attempts_total counter\n"
-    'gw_sign_in_attempts_total{kind="admin",outcome="ok"} 1\n'
-    'gw_sign_in_attempts_total{kind="admin",outcome="wrong"} 1\n'
-    'gw_sign_in_attempts_total{kind="passcode",outcome="refused"} 1\n'
-    'gw_sign_in_attempts_total{kind="passcode",outcome="wrong"} 3\n'
-    "# TYPE gw_lockouts_total counter\n"
-    "gw_lockouts_total 1\n"
-    "# TYPE gw_visitor_sessions gauge\n"
-    "gw_visitor_sessions 0\n"
-  )
+  lines = got.text.splitlines()
+  assert got.text.endswith("\n") and len(lines) == 4 + 2 * 4 + 3 * 3 + 2
+  assert 'gw_requests_total{app="-",class="4xx"} 1' in lines
+  assert 'gw_requests_total{app="-",class="2xx"} 0' in lines
+  assert 'gw_requests_total{app="mealie",class="2xx"} 1' in lines
+  assert 'gw_requests_total{app="mealie",class="3xx"} 1' in lines
+  assert 'gw_requests_total{app="mealie",class="4xx"} 0' in lines
+  assert 'gw_requests_total{app="mealie",class="5xx"} 1' in lines
+  assert 'gw_sign_in_attempts_total{kind="admin",outcome="ok"} 1' in lines
+  assert 'gw_sign_in_attempts_total{kind="admin",outcome="wrong"} 1' in lines
+  assert 'gw_sign_in_attempts_total{kind="passcode",outcome="refused"} 1' in lines
+  assert 'gw_sign_in_attempts_total{kind="passcode",outcome="wrong"} 3' in lines
+  assert 'gw_sign_in_attempts_total{kind="domain_account",outcome="ok"} 0' in lines
+  assert "gw_lockouts_total 1" in lines
+  assert "gw_visitor_sessions 0" in lines
   assert TestClient(gateway.metrics_app).get("/admin/status").status_code == 404
 
 
@@ -161,3 +160,18 @@ def test_a_graph_with_one_reading_shows_its_number():
   )
   assert _graph("Requests a second", [], 0, 100).only is None
   assert _graph("Requests a second", [(0, 1.0), (100, 2.0)], 0, 100).line
+
+
+def test_a_failed_traffic_write_keeps_the_counts(gateway, monkeypatch):
+  import asyncio
+
+  m = gateway.metrics
+  m.take(line().encode(), time.time())
+  pending = dict(m.traffic)
+
+  def full_disk(counts, now):
+    raise OSError("disk full")
+
+  monkeypatch.setattr(gateway.store, "record_traffic", full_disk)
+  asyncio.run(m.flush(time.time()))
+  assert m.traffic == pending

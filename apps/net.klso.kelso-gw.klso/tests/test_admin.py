@@ -33,10 +33,13 @@ def test_admin_signs_in_with_the_password_and_out(gateway):
   assert client.get("/admin/status").status_code == 303
 
 
-def test_admin_sign_in_is_not_limited_and_never_takes_an_empty_password(gateway):
+def test_admin_sign_in_is_limited_and_never_takes_an_empty_password(gateway):
   client = _client(gateway)
-  for _ in range(gateway.store.settings["passcode_attempts_per_minute"] + 1):
-    client.post("/admin/sign-in", data={"password": "nope"})
+  for _ in range(gateway.store.settings["password_attempts_per_minute"]):
+    assert client.post("/admin/sign-in", data={"password": "nope"}).status_code == 401
+  refused = client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
+  assert refused.status_code == 429 and "Too many wrong attempts" in refused.text
+  gateway.throttle.failures.clear()
   ok = client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
   assert ok.status_code == 303
   gateway.config.admin_password = ""

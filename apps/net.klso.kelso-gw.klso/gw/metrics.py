@@ -4,6 +4,11 @@ Follows Traefik's access log once, counting requests by app and adding each
 address's requests to the hourly `traffic` table. Sign-in attempts are counted
 and recorded by whoever checks them. A label never holds an address, a user or a
 path. History comes back from kelsod, which collects the counters.
+
+Traefik has Prometheus metrics of its own, and they are not used: they carry no
+client address, so the access log has to be read anyway, and they count by
+router, status code and method, which is hundreds of series where this is a few
+per app.
 """
 
 import asyncio
@@ -26,6 +31,9 @@ DAY = 86400
 READ_BYTES = 1024 * 1024
 FLUSH_SECONDS = 60
 GRAPH_WIDTH, GRAPH_HEIGHT = 1000, 100
+CLASSES = ("2xx", "3xx", "4xx", "5xx")
+KINDS = ("admin", "domain_account", "passcode")
+OUTCOMES = ("ok", "refused", "wrong")
 
 
 class AccessLog:
@@ -158,7 +166,15 @@ class Metrics:
   async def flush(self, now: float) -> None:
     """Adds the pending traffic to gateway.db and deletes old rows, off the event loop."""
     counts, self.traffic = self.traffic, {}
-    await asyncio.to_thread(self._store.record_traffic, counts, now)
+    try:
+      await asyncio.to_thread(self._store.record_traffic, counts, now)
+    except Exception:
+      # Kept for the next flush: a full disk or a locked database passes.
+      log.exception("could not record traffic")
+      for key, (requests, errors) in counts.items():
+        pending = self.traffic.setdefault(key, [0, 0])
+        pending[0] += requests
+        pending[1] += errors
 
   async def run(self, access_log: Path) -> None:
     """Follows the access log, and flushes traffic once a minute."""
@@ -175,13 +191,25 @@ class Metrics:
       await asyncio.sleep(1)
 
   def text(self) -> str:
-    """The counters in Prometheus' text format."""
+    """The counters in Prometheus' text format.
+
+    Every series is there from the start, at 0: kelso reads a counter's rate
+    from two readings, so one that first appears at 5 would lose the 5.
+    """
+    routed = {app.name for app in self._routes.loaded().values()}
+    names = sorted(routed | {app for app, _ in self.requests} | {"-"})
     out = ["# TYPE gw_requests_total counter"]
-    for (app, cls), n in sorted(self.requests.items()):
-      out.append(f'gw_requests_total{{app="{_label(app)}",class="{cls}"}} {n}')
+    for app in names:
+      for cls in CLASSES:
+        n = self.requests[(app, cls)]
+        out.append(f'gw_requests_total{{app="{_label(app)}",class="{cls}"}} {n}')
     out.append("# TYPE gw_sign_in_attempts_total counter")
-    for (kind, outcome), n in sorted(self.attempts.items()):
-      out.append(f'gw_sign_in_attempts_total{{kind="{kind}",outcome="{outcome}"}} {n}')
+    for kind in KINDS:
+      for outcome in OUTCOMES:
+        n = self.attempts[(kind, outcome)]
+        out.append(
+          f'gw_sign_in_attempts_total{{kind="{kind}",outcome="{outcome}"}} {n}'
+        )
     out += [
       "# TYPE gw_lockouts_total counter",
       f"gw_lockouts_total {self.lockouts}",

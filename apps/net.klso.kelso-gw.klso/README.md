@@ -166,9 +166,9 @@ visitor signed in with a domain account that has no grant for an app cannot
 use a passcode for it without signing out.
 
 Wrong guesses are limited: 20 wrong passcodes a minute on one app, and 5
-wrong passwords a minute on one domain account, wherever they come from.
-While a limit is reached even the right one is refused, for that app's
-passcodes or that domain account alone. Every attempt is one line in
+wrong passwords a minute on one domain account or on the admin page, wherever
+they come from. While a limit is reached even the right one is refused, for
+that app's passcodes, that domain account or the admin page alone. Every attempt is one line in
 `kelso logs kelso-gw`.
 
 The 14 days and both limits are changed on the admin page, under Settings.

@@ -14,6 +14,7 @@ from typing import NamedTuple
 
 import api
 import db
+import throttle
 import web
 from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -216,10 +217,19 @@ def build_admin(gw) -> FastAPI:
 
   async def _check_admin_password(request, password):
     address = web.client_address(request)
-    # kelso will not start the app with admin_password unset; empty never matches.
-    right = bool(cfg.admin_password) and hmac.compare_digest(
-      password.encode(), cfg.admin_password.encode()
-    )
+
+    async def matches():
+      # kelso will not start the app with admin_password unset; empty never matches.
+      return bool(cfg.admin_password) and hmac.compare_digest(
+        password.encode(), cfg.admin_password.encode()
+      )
+
+    wait, right = await gw.throttle.check(throttle.ADMIN, matches)
+    if wait:
+      log.info("admin sign-in refused address=%s", address)
+      gw.metrics.attempt("admin", "refused", address)
+      error = f"Too many wrong attempts. Try again in {wait} seconds."
+      return _sign_in_page(request, error, 429)
     if not right:
       log.info("admin sign-in wrong address=%s", address)
       gw.metrics.attempt("admin", "wrong", address)

@@ -430,6 +430,16 @@ def _validate_manifest(app: AppID, manifest: Manifest) -> list[str]:
   if main_run_unit not in manifest.run:
     errors.append(f"[app]: main container ({main_run_unit}) not found in [run]")
 
+  # A series is named for its app, so two of these ports would share names.
+  metrics_ports = [
+    f"[run.{unit}.ports.{name}]"
+    for unit, entry in manifest.run.items()
+    for name, port in entry.ports.items()
+    if port.type == PortType.PROMETHEUS
+  ]
+  if len(metrics_ports) > 1:
+    errors.append(f"{', '.join(metrics_ports)}: an app has one prometheus port at most")
+
   errors.extend(_validate_config(manifest))
   errors.extend(_validate_volumes(manifest))
   errors.extend(_validate_run_volumes(manifest))

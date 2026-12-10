@@ -407,10 +407,12 @@ stun    = { port = "3478:3478/udp" }
 metrics = { port = "9090", type = "prometheus" }
 ```
 
-A `prometheus` port is published like any other. While the app runs, kelsod
-reads `/metrics` from it every five minutes and records each counter and gauge
-as `app/<app_id>/<name>{<labels>}`: a gauge as read, a counter as its rate per
-second. It keeps at most 500 series per app.
+An app has one `prometheus` port at most, and it is published on the host's
+loopback address alone: only kelsod reads it. While the app runs, kelsod reads
+`/metrics` from it every five minutes and records each counter and gauge as
+`app/<app_id>/<name>{<labels>}`: a gauge as read, a counter as its rate per
+second. It records at most 500 series from one read, and does not follow a
+redirect.
 
 ## `[commands.<name>]`
 

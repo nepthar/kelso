@@ -92,6 +92,11 @@ def _published(
   return [_port_string(host_port, container_port, proto, host_ip=ip) for ip in binds]
 
 
+def _port_binds(port: "AssignedPort", data: "AppRunData") -> tuple[str, ...]:
+  # Only kelsod reads an app's metrics, and it is on the host.
+  return ("127.0.0.1",) if port.type == "prometheus" else data.port_binds
+
+
 def address_on_host(address: str) -> bool:
   family = socket.AF_INET6 if ":" in address else socket.AF_INET
   with socket.socket(family, socket.SOCK_STREAM) as probe:
@@ -793,7 +798,7 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
           data.ports[name].host_port,
           data.ports[name].container_port,
           data.ports[name].proto,
-          data.port_binds,
+          _port_binds(data.ports[name], data),
         )
       ]
 
@@ -819,6 +824,7 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
   }
   if restricted:
     route_ports = {route.host_port for route in data.routes.values()}
+    port_binds = {p.host_port: _port_binds(p, data) for p in data.ports.values()}
     services[kproxy.KPROXY_SERVICE] = kproxy.compose_service(
       source=restricted.source,
       subnet=restricted.subnet,
@@ -831,7 +837,7 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
           host_port,
           kproxy.ingress_port(i),
           proto,
-          data.route_binds if host_port in route_ports else data.port_binds,
+          data.route_binds if host_port in route_ports else port_binds[host_port],
         )
       ],
     )
