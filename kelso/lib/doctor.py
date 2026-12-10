@@ -163,7 +163,7 @@ def kelsod_problems(ctx: KelsoCtx) -> list[Finding]:
         "why it stopped.",
       )
     ]
-  readings = ctx.metrics_log.scan("gauge/host_cpu_used_ratio").values()
+  readings = ctx.metrics_db.latest("gauge/host_cpu_used_ratio").values()
   newest = max((entry.unix_seconds for entry in readings), default=0)
   if time.time() - newest > STALE_METRICS_SECONDS:
     return [

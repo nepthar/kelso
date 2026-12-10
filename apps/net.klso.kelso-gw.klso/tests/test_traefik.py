@@ -92,3 +92,12 @@ def test_paused_app_is_routed_to_the_gateway_itself(gateway):
   }
   assert "net-klso-mealie-0" not in http["services"]
   assert "net-klso-mealie-auth" not in http["middlewares"]
+
+
+def test_traefik_is_given_the_admin_certificate(gateway):
+  gateway.write_traefik()
+  text = (gateway.config.traefik_dir / "dynamic.yml").read_text()
+  assert yaml.safe_load(text)["tls"]["stores"]["default"]["defaultCertificate"] == {
+    "certFile": "/traefik/admin.crt",
+    "keyFile": "/traefik/admin.key",
+  }

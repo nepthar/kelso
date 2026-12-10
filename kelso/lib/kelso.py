@@ -17,6 +17,7 @@ from kelso.lib.config import Config
 from kelso.lib.crypto import crypto_from_config
 from kelso.lib.docker import load_kelso_run_unit_status
 from kelso.lib.logtab import LogTab
+from kelso.lib.metricdb import MetricDB, Reading
 from kelso.lib.observations import (
   AppObservation,
   RunState,
@@ -33,9 +34,6 @@ LOCK_TIMEOUT = 5.0
 
 ACTIVITY_LOG_MAX_BYTES = 10 * 1024 * 1024
 ACTIVITY_LOG_HISTORY = 2000  # records
-# A backstop only: the metrics-rollup job keeps the log far below this.
-METRICS_LOG_MAX_BYTES = 25 * 1024 * 1024
-METRICS_LOG_HISTORY = 250_000  # records
 
 # Lives in the app's config store, so `--purge` clears it and nothing else does.
 
@@ -107,13 +105,7 @@ class KelsoCtx:
       auto_compact_history=ACTIVITY_LOG_HISTORY,
     )
 
-    # Only kelsod's job thread writes this, so compacting in place is safe.
-    self.metrics_log = LogTab(
-      config.metrics_log,
-      auto_compact_size_bytes=METRICS_LOG_MAX_BYTES,
-      auto_compact_history=METRICS_LOG_HISTORY,
-    )
-    self._current_metrics: list[tuple[str, LogTab.Entry]] | None = None
+    self.metrics_db = MetricDB(config.metrics_db)
 
   def _app_filelock(self, app: AppID | str) -> FileLock:
     key = str(app)
@@ -283,19 +275,9 @@ class KelsoCtx:
     return tuple(collected[key] for key in sorted(collected))
 
   def record_gauge(self, name: str, reading: int | float) -> None:
-    key = "gauge/" + name
-    self.metrics_log.write(key, str(reading))
+    self.metrics_db.record("gauge/" + name, reading)
 
-  def metrics(self) -> list[tuple[str, LogTab.Entry]]:
-    """Every gauge reading, read from the metrics log once per context."""
-    if self._current_metrics is None:
-      self._current_metrics = self.metrics_log.history("gauge/")
-    return self._current_metrics
-
-  def read_gauges(self, prefix: str) -> dict[str, LogTab.Entry]:
-    prefix = "gauge/" + prefix
-    abs_cutoff = int(datetime.now(UTC).timestamp()) - LIVE_METRIC_CUTOFF_AGE_SECONDS
-    latest = {k: e for k, e in self.metrics() if k.startswith(prefix)}
-    return {
-      key: entry for key, entry in latest.items() if entry.unix_seconds >= abs_cutoff
-    }
+  def read_gauges(self, prefix: str) -> dict[str, Reading]:
+    """Each gauge's newest reading, unless it is too old to call current."""
+    cutoff = int(datetime.now(UTC).timestamp()) - LIVE_METRIC_CUTOFF_AGE_SECONDS
+    return self.metrics_db.latest("gauge/" + prefix, cutoff)

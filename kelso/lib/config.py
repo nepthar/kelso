@@ -323,8 +323,8 @@ class Config:
     return self.var_root / "activity.logtab"
 
   @property
-  def metrics_log(self) -> Path:
-    return self.var_root / "metrics.logtab"
+  def metrics_db(self) -> Path:
+    return self.var_root / "metrics.db"
 
   @property
   def activity_root(self) -> Path:

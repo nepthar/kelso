@@ -177,7 +177,7 @@ def _incomplete_restores(ctx: KelsoCtx) -> list[Reclaim]:
 
 def _recorded_temp_sizes(ctx: KelsoCtx) -> dict[str, int]:
   sizes: dict[str, int] = {}
-  for key, entry in ctx.metrics_log.scan("gauge/volume_size_bytes/").items():
+  for key, entry in ctx.metrics_db.latest("gauge/volume_size_bytes/").items():
     _, _, app, kind, _ = key.split("/", 4)
     if kind in ("temp", "logs"):
       sizes[app] = sizes.get(app, 0) + int(float(entry.value))

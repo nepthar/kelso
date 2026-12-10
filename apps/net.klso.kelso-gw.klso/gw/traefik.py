@@ -10,10 +10,12 @@ import yaml
 log = logging.getLogger("kelso.gw")
 MAIN = "http://main:8000"
 ADMIN = "http://main:8001"
+# Where Traefik finds the certificate start.sh makes.
+ADMIN_CERT, ADMIN_KEY = "/traefik/admin.crt", "/traefik/admin.key"
 
 
 def traefik_config(loaded_apps, access, domain: str, auth_host: str) -> dict:
-  """Traefik's dynamic HTTP config for all currently routed apps."""
+  """Traefik's dynamic config for all currently routed apps."""
   routers = {
     "gw-auth": {
       "entryPoints": ["websecure"],
@@ -98,7 +100,9 @@ def traefik_config(loaded_apps, access, domain: str, auth_host: str) -> dict:
     "middlewares": middlewares,
     "serversTransports": transports,
   }
-  return {"http": http}
+  # What Traefik serves when no route's certificate fits: the admin page.
+  ours = {"certFile": ADMIN_CERT, "keyFile": ADMIN_KEY}
+  return {"http": http, "tls": {"stores": {"default": {"defaultCertificate": ours}}}}
 
 
 def _nested_tls(host: str, domain: str):

@@ -75,7 +75,9 @@ main > * { flex: none; margin-top: 0; margin-bottom: 0; }
 /* A page with no frame (solo.html), and the one card sign-in puts on it. */
 main.solo { min-height: 100vh; padding: 0; gap: 0; }
 main.solo:has(> .terminal) { height: 100vh; height: 100dvh; }
-.box { position: relative; display: flex; flex-direction: column; gap: 10px; width: 22rem; max-width: 100%; padding: 44px 14px 14px; }
+main.solo:has(> .box) { align-items: center; justify-content: center; }
+main.solo > .stripes { position: fixed; }
+.box { display: flex; flex-direction: column; gap: 10px; width: 22rem; max-width: 100%; padding: 14px; }
 .box .side-brand { padding: 0; }
 .box form { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .box input[type=password] { width: 100%; }
