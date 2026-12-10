@@ -23,8 +23,9 @@ def account(username: str):
 class Throttle:
   """Sliding-window limits by bucket, with bounded concurrent checks."""
 
-  def __init__(self, limit_of, *, max_concurrent: int = 2):
+  def __init__(self, limit_of, *, max_concurrent: int = 2, on_lockout=None):
     self._limit_of = limit_of
+    self._on_lockout = on_lockout
     self.failures: dict[object, deque] = {}
     # Few concurrent checks so a burst cannot get past the throttle before the
     # first fails, and scrypt's 16 MB each stays bounded.
@@ -52,6 +53,8 @@ class Throttle:
     limit = self._limit_of(bucket)
     if len(times) == limit:
       log.warning("lockout bucket=%s count=%d window=%ds", bucket, limit, WINDOW)
+      if self._on_lockout:
+        self._on_lockout()
 
   async def check(self, bucket, verify):
     """(seconds the throttle makes this attempt wait, what `verify()` found if it ran)."""

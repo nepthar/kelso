@@ -130,6 +130,7 @@ def _clear_and_reallocate_ports(spec: AppSpec, ctx: KelsoCtx) -> None:
       host_port=hdb.next_free_port() if port.needs_allocation else port.host_port,
       container_port=port.container_port,
       proto=port.proto,
+      type=port.type,
     )
     hdb.set_port(spec.app, port_name, assigned_port.record())
 

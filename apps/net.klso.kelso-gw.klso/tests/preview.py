@@ -11,6 +11,7 @@ visitor's front page signs the browser in with a passcode instead;
 
 import asyncio
 import json
+import math
 import sys
 import tempfile
 import threading
@@ -42,6 +43,7 @@ cfg = Config(
   admin_password="preview-password",
   instance_id="beef",
   dns_provider="cloudflare",
+  app_id="net.klso.kelso-gw",
   access_log=data / "access.log",
   dev_mode=True,
 )
@@ -91,6 +93,60 @@ store.q(
 store.new_visitor_session("192.168.1.40", SAFARI, maria)
 _, guest = store.new_visitor_session("192.168.1.77", SAFARI)
 store.sign_in(guest, "net.klso.mealie", store.passcodes()[1]["id"])
+
+now = time.time()
+hour = int(now) // 3600 * 3600
+store.record_traffic(
+  {
+    (hour, "192.168.1.40", "mealie.example.com"): (412, 0),
+    (hour - 3600, "192.168.1.40", "jellyfin.example.com"): (1288, 3),
+    (hour - 7200, "203.0.113.9", "photos.example.com"): (96, 12),
+    (hour - 5 * 3600, "198.51.100.23", "mealie.example.com"): (37, 0),
+    (hour, "192.168.1.77", "auth.example.com"): (18, 0),
+  },
+  now,
+)
+for ago, kind, address, app, outcome in [
+  (40, "passcode", "198.51.100.23", "net.klso.mealie", "wrong"),
+  (55, "passcode", "198.51.100.23", "net.klso.mealie", "refused"),
+  (900, "domain_account", "203.0.113.9", "net.klso.jellyfin", "wrong"),
+  (5400, "admin", "192.168.1.40", None, "wrong"),
+  (30000, "domain_account", "198.51.100.23", None, "wrong"),
+]:
+  store.add_sign_in_attempt(kind, address, app, None, outcome)
+  store.q(
+    "UPDATE sign_in_attempts SET t = ? WHERE rowid = last_insert_rowid()",
+    int(now - ago),
+  )
+gw.metrics.lockout()
+
+
+def history():
+  """Made-up 24 hours from kelsod, five minutes a point."""
+  since = hour - 23 * 3600
+  ts = range(since, hour + 3600, 300)
+  wave = [(t, 1 + math.sin((t - since) / 86400 * 2 * math.pi)) for t in ts]
+  key = "app/net.klso.kelso-gw/"
+  return {
+    "since": since,
+    "until": hour + 3600,
+    "step": 300,
+    "metrics": {
+      key + 'gw_requests_total{app="mealie",class="2xx"}': [
+        {"t": t, "v": 0.4 * w} for t, w in wave
+      ],
+      key + 'gw_requests_total{app="jellyfin",class="2xx"}': [
+        {"t": t, "v": 0.2 + 0.1 * w} for t, w in wave
+      ],
+      key + 'gw_sign_in_attempts_total{kind="passcode",outcome="wrong"}': [
+        {"t": t, "v": 0.01 * (t // 300 % 7 == 0)} for t, _ in wave
+      ],
+    },
+    "latest": {},
+  }
+
+
+gw.metrics.fetch = history
 
 
 @gw.visitor.middleware("http")

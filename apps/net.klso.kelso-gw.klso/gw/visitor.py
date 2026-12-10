@@ -217,12 +217,15 @@ def build_visitor(gw) -> FastAPI:
     wait, row = await throttle.check(app, lambda: store.match_passcode(app, passcode))
     if wait:
       log.info(attempt, "refused", app, address, "-")
+      gw.metrics.attempt("passcode", "refused", address, app)
       error = f"Too many wrong attempts for {found.name}. Try again in {wait} seconds."
       return _app_sign_in_page(request, found, ret, state, error, 429)
     if not row:
       log.info(attempt, "wrong", app, address, "-")
+      gw.metrics.attempt("passcode", "wrong", address, app)
       return _app_sign_in_page(request, found, ret, state, "Wrong passcode.", 401)
     log.info(attempt, "ok", app, address, row["name"])
+    gw.metrics.attempt("passcode", "ok", address, app, row["name"])
     token = None
     if session:
       sid = session["id"]
@@ -416,11 +419,14 @@ def build_visitor(gw) -> FastAPI:
     )
     if wait:
       log.info(attempt, "refused", address, "-")
+      gw.metrics.attempt("domain_account", "refused", address, app or None)
       return again(f"Too many wrong attempts. Try again in {wait} seconds.", 429)
     if not domain_account:
       log.info(attempt, "wrong", address, "-")
+      gw.metrics.attempt("domain_account", "wrong", address, app or None)
       return again("Wrong username or password.", 401)
     log.info(attempt, "ok", address, name)
+    gw.metrics.attempt("domain_account", "ok", address, app or None, name)
     if old := _visitor_session(request):
       store.end_visitor_session(old["id"])
     agent = request.headers.get("user-agent", "")

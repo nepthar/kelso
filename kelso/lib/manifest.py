@@ -159,14 +159,21 @@ class RouteEntry(BaseModel):
     return PortSpec.parse(self.port)
 
 
+class PortType(StrEnum):
+  PROMETHEUS = "prometheus"
+
+
 class PortEntry(BaseModel):
   model_config = ConfigDict(extra="forbid")
   port: str
+  type: PortType | None = None
   desc: str = ""
 
   @model_validator(mode="after")
   def check_port(self) -> Self:
-    PortSpec.parse(self.port)
+    spec = PortSpec.parse(self.port)
+    if self.type is not None and spec.proto != "tcp":
+      raise ValueError(f"port {self.port!r}: a {self.type} port is TCP")
     return self
 
   @property
@@ -289,7 +296,7 @@ class _Connection(BaseModel):
 
 class MountEntry(_Connection):
   # The names in MOUNT_KINDS.
-  kind: Literal["kelso.admin", "kelso.sign_in", "docker.admin"]
+  kind: Literal["kelso.admin", "kelso.sign_in", "kelso.app", "docker.admin"]
 
 
 class WebEntry(_Connection):

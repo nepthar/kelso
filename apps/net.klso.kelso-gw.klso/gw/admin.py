@@ -8,6 +8,7 @@ import os
 import re
 import secrets
 import shutil
+import time
 from pathlib import Path
 from typing import NamedTuple
 
@@ -221,8 +222,10 @@ def build_admin(gw) -> FastAPI:
     )
     if not right:
       log.info("admin sign-in wrong address=%s", address)
+      gw.metrics.attempt("admin", "wrong", address)
       return _sign_in_page(request, "Wrong password.", 401)
     log.info("admin sign-in ok address=%s", address)
+    gw.metrics.attempt("admin", "ok", address)
     response = RedirectResponse("/admin", status_code=303)
     response.set_cookie(
       app_web.admin_cookie,
@@ -271,8 +274,9 @@ def build_admin(gw) -> FastAPI:
     ]
     return sorted(rows, key=lambda r: r.host)
 
-  def _status_page(request, error="", status=200):
+  def _status_page(request, history, error="", status=200):
     loaded_apps = routes.loaded()
+    now = time.time()
     return _admin_page(
       request,
       "status.html",
@@ -284,11 +288,16 @@ def build_admin(gw) -> FastAPI:
       auth_host=cfg.auth_host,
       certificates=_certificates(loaded_apps),
       sessions=store.visitor_sessions(),
+      windows=gw.metrics.windows(now),
+      live_sessions=store.live_visitor_session_count(),
+      top_addresses=store.top_addresses(int(now - 86400) // 3600 * 3600),
+      failed_sign_ins=store.failed_sign_ins(now - 86400),
+      history=history,
     )
 
   @admin.get("/admin/status")
   async def admin_status(request: Request):
-    return _status_page(request)
+    return _status_page(request, await asyncio.to_thread(gw.metrics.history))
 
   @admin.get("/admin/status/requests")
   async def admin_requests(after: int | None = Query(None, ge=0)):

@@ -11,6 +11,7 @@ import uvicorn
 
 from kelso import VERSION
 from kelso.daemon.api import create_app
+from kelso.daemon.app_api import create_app_api
 from kelso.daemon.mdns import Announcer
 from kelso.daemon.sign_in_api import create_sign_in_app
 from kelso.jobs import JobRunner
@@ -173,13 +174,26 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
   )
   sign_in_thread.start()
 
+  app_path = config.app_socket_path
+  app_api = _server(create_app_api(ctx_factory))
+  app_thread = threading.Thread(
+    target=app_api.run,
+    kwargs={"sockets": [_bind_unix(app_path)]},
+    name="kelsod-app",
+    daemon=True,
+  )
+  app_thread.start()
+
   try:
     _server(create_app(ctx_factory, jobs)).run(sockets=sockets)
   finally:
     sign_in.should_exit = True
+    app_api.should_exit = True
     sign_in_thread.join(timeout=2)
+    app_thread.join(timeout=2)
     socket_path.unlink(missing_ok=True)
     sign_in_path.unlink(missing_ok=True)
+    app_path.unlink(missing_ok=True)
     announcer.close(ctx_factory())
     updown.stop_kelsod_group(ctx_factory())
 

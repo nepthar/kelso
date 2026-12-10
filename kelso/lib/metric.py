@@ -7,6 +7,7 @@ import psutil
 
 from kelso.lib.docker import docker_run_command, load_kelso_run_unit_status
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.scrape import record_app_metrics
 from kelso.lib.util import path_size
 
 CPU_SAMPLE_S = 0.2
@@ -127,7 +128,7 @@ def record_host_stats(ctx: KelsoCtx) -> int:
       continue
     ctx.record_gauge(disk.gauge, ratio)
     n += 1
-  return n + record_app_stats(ctx)
+  return n + record_app_stats(ctx) + record_app_metrics(ctx)
 
 
 def cpu_used_ratio(*, sample_s: float = CPU_SAMPLE_S) -> float:

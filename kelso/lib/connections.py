@@ -38,6 +38,13 @@ MOUNT_KINDS = {
       ("socket",),
     ),
     MountKind(
+      "kelso.app",
+      "kelsod's app API: reads every recorded metric",
+      lambda config: config.app_socket_path.parent,
+      lambda config, mounted: {"socket": f"{mounted}/app.sock"},
+      ("socket",),
+    ),
+    MountKind(
       "docker.admin",
       "the docker daemon: full control of the host",
       lambda config: Path("/var/run/docker.sock"),

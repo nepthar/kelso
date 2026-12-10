@@ -62,9 +62,15 @@ takes effect.
 
 It has five pages:
 
-- **Status**: every route, the certificates and who issues them, every
-  visitor session, with a button to end it, and the requests Traefik is
-  serving, as they arrive.
+- **Status**: requests, errors, failed sign-ins and lockouts in the last hour
+  and day; the addresses that made the most requests and the latest failed
+  sign-ins; 24 hours of history from kelso; every route, the certificates and
+  who issues them, every visitor session, with a button to end it, and the
+  requests Traefik is serving, as they arrive.
+
+kelso collects the gateway's counts from `http://<main>:8002/metrics`. Each
+address's requests by hour, and every sign-in attempt, stay in `gateway.db`
+for 30 days.
 - **Routes**: every app routed here, its auth gateway switch, and who made its route:
   `kelso`, `you` for one added on this page, or a token's name. Any route can
   be removed here; kelso puts its own back the next time the app is loaded or

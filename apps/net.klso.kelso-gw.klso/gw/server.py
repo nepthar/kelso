@@ -1,6 +1,7 @@
 """The gateway service entrypoint: wires Config, Store, RouteCache, Kelsod, Throttle, AppSessions.
 
-Only Traefik reaches :8000 (visitor/ForwardAuth) and :8001 (admin/route API).
+Only Traefik reaches :8000 (visitor/ForwardAuth) and :8001 (admin/route API);
+kelso collects :8002/metrics.
 """
 
 import asyncio
@@ -12,6 +13,7 @@ from pathlib import Path
 import admin
 import app_sessions
 import db
+import metrics
 import throttle
 import traefik
 import uvicorn
@@ -38,6 +40,8 @@ class Config:
   instance_id: str = ""
   acme_ca: str = ""
   dns_provider: str = ""
+  metrics_socket: str = ""
+  app_id: str = ""
   dev_mode: bool = False
 
   @classmethod
@@ -55,6 +59,8 @@ class Config:
       instance_id=os.environ.get("GW_ID", "").strip(),
       acme_ca=os.environ.get("GW_ACME_CA", "").strip(),
       dns_provider=os.environ.get("GW_DNS_PROVIDER", "").strip(),
+      metrics_socket=os.environ.get("KELSO_METRICS_SOCKET", ""),
+      app_id=os.environ.get("KLSO_ID", ""),
     )
 
   @property
@@ -84,18 +90,26 @@ class Gateway:
       api_url=config.sign_in_api,
       transport=kelsod_transport,
     )
+    self.metrics = metrics.Metrics(
+      self.store,
+      self.routes,
+      socket_path=config.metrics_socket,
+      app_id=config.app_id,
+    )
     self.throttle = throttle.Throttle(
       lambda bucket: self.store.settings[
         "password_attempts_per_minute"
         if isinstance(bucket, tuple)
         else "passcode_attempts_per_minute"
-      ]
+      ],
+      on_lockout=self.metrics.lockout,
     )
     self.sessions = app_sessions.AppSessions(self.store, self.kelsod)
     self.store.set_on_sign_ins_ended(self.sessions.wake)
     self.web = web.Web(config.instance_id, dev_mode=config.dev_mode)
     self.visitor = visitor.build_visitor(self)
     self.admin = admin.build_admin(self)
+    self.metrics_app = metrics.build_metrics(self)
 
   def write_traefik(self) -> None:
     traefik.write_traefik(
@@ -119,11 +133,16 @@ async def main() -> None:
   gw.write_traefik()
   plain = uvicorn.Config(gw.visitor, host="0.0.0.0", port=8000, log_level="warning")
   behind = uvicorn.Config(gw.admin, host="0.0.0.0", port=8001, log_level="warning")
+  counts = uvicorn.Config(
+    gw.metrics_app, host="0.0.0.0", port=8002, log_level="warning"
+  )
   try:
     await asyncio.gather(
       uvicorn.Server(plain).serve(),
       uvicorn.Server(behind).serve(),
+      uvicorn.Server(counts).serve(),
       admin.trim_access_log(cfg.access_log),
+      gw.metrics.run(cfg.access_log),
       gw.sessions.run(),
     )
   finally:

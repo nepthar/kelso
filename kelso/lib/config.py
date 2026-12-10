@@ -32,6 +32,7 @@ VAR_DIRS = (
   "conn",
   "conn/kelso/admin",
   "conn/kelso/sign_in",
+  "conn/kelso/app",
   "logs",
   "temp",
   "lock",
@@ -344,6 +345,10 @@ class Config:
   @property
   def sign_in_socket_path(self) -> Path:
     return self.kelsod_socket_path("sign_in")
+
+  @property
+  def app_socket_path(self) -> Path:
+    return self.kelsod_socket_path("app")
 
   def kelsod_socket_path(self, name: str) -> Path:
     # A folder each: a container is given the folder, so it sees one socket,

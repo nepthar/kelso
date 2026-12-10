@@ -192,6 +192,7 @@ class AssignedPort:
   host_port: int
   container_port: int
   proto: Literal["tcp", "udp"]
+  type: str | None = None
 
   def record(self) -> dict[str, Any]:
     return dict(self.__dict__)
@@ -564,8 +565,13 @@ def _load_ports(
       declared is None
       or assigned is None
       or (
-        (declared.run_unit_name, declared.container_port, declared.proto)
-        != (assigned.run_unit_name, assigned.container_port, assigned.proto)
+        (declared.run_unit_name, declared.container_port, declared.proto, declared.type)
+        != (
+          assigned.run_unit_name,
+          assigned.container_port,
+          assigned.proto,
+          assigned.type,
+        )
         or (not declared.needs_allocation and declared.host_port != assigned.host_port)
       )
     ):
