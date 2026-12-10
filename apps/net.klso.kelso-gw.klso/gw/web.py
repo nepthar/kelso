@@ -8,8 +8,10 @@ from pathlib import Path
 
 import icons
 import stripes
+import themes
 from fastapi.responses import Response
 from fastapi.templating import Jinja2Templates
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 import apps
 
@@ -120,7 +122,8 @@ async def steadily(checking):
 class Web:
   """Template rendering, stripe CSS, and cookie/origin settings for one Gateway."""
 
-  def __init__(self, instance_id: str = "", *, dev_mode: bool = False):
+  def __init__(self, instance_id: str = "", *, dev_mode: bool = False, theme=None):
+    """`theme` returns the chosen theme's id, or anything else for none chosen."""
     self.dev_mode = dev_mode
     # A browser keeps a Secure cookie from http://localhost, but not a __Host- one.
     self.visitor_cookie = "kelso_gw" if dev_mode else VISITOR_COOKIE
@@ -129,12 +132,18 @@ class Web:
     self.state_cookie = STATE_COOKIE
     self.our_cookies = {self.visitor_cookie, self.host_cookie, self.state_cookie}
 
-    self.stripes_css = (
-      ":root {{ --stripe-1: {}; --stripe-2: {}; --stripe-3: {}; }}\n".format(
-        *stripes.colors(instance_id)
+    self.stripes_css = stripes.css(instance_id)
+    self.theme = lambda: themes.pick(theme() if theme else None)
+    # As kelso-ui sets its own up, so a template they share reads the same in both.
+    self.templates = Jinja2Templates(
+      env=Environment(
+        loader=FileSystemLoader(HERE / "templates"),
+        autoescape=True,
+        undefined=StrictUndefined,
+        trim_blocks=True,
+        lstrip_blocks=True,
       )
     )
-    self.templates = Jinja2Templates(HERE / "templates")
     self.templates.env.filters["when"] = lambda t: time.strftime(
       "%Y-%m-%d %H:%M %Z", time.localtime(t)
     )
@@ -142,6 +151,8 @@ class Web:
     self.templates.env.filters["ago"] = ago
     self.templates.env.globals.update(
       asset=asset,
+      theme_name=self.theme,
+      theme_url=lambda: asset(f"themes/{self.theme()}.css"),
       stripes_url=f"/stripes.css?v={stripes.version(instance_id)}",
       app_name=apps.app_name,
       line_icon=icons.line_icon,
@@ -158,7 +169,12 @@ class Web:
     return self.page(request, "message.html", status, text=text)
 
   def stripes_response(self) -> Response:
-    return Response(self.stripes_css, media_type="text/css")
+    # Its address carries the colors, so a browser can keep it.
+    return Response(
+      self.stripes_css,
+      media_type="text/css",
+      headers={"Cache-Control": "private, max-age=604800, immutable"},
+    )
 
   def same_origin(self, request, origin: str) -> bool:
     return self.dev_mode or request.headers.get("origin") == origin

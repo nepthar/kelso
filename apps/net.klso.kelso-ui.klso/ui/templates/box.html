@@ -1,7 +1,7 @@
 {#- One card in the middle of an otherwise empty page, the racing stripes in
   the screen's corner: sign-in, and what a refused request gets. Fill `box`. -#}
 {% extends "solo.html" %}
-{% from "macros.html" import card_head %}
+{% from "shared.html" import card_head %}
 {% block chrome %}<link rel="stylesheet" href="{{ stripes_url() }}">{% endblock %}
 {% block content %}
 <div class="stripes" aria-hidden="true"></div>

@@ -1,5 +1,6 @@
 {% extends "frame.html" %}
-{% from "macros.html" import job_button, when, card, notice, empty, status %}
+{% from "macros.html" import job_button, when %}
+{% from "shared.html" import card, empty, notice, status %}
 
 {% block toolbar %}
 {{ job_button('Back up kelso', 'backup', icon='database-export', bar=true, title='Back up everything',

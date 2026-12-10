@@ -79,7 +79,7 @@ elements, so that page alone sends `TERMINAL_CSP`, which allows inline styles
 and never inline script.
 
 **Three stylesheets, one job each.** `static/themes/<id>.css` is one `:root`
-rule of color tokens and nothing else, listed in `settings.THEMES`;
+rule of color tokens and nothing else, listed in `themes.THEMES`;
 `tests/test_themes.py` holds every theme to the token list and a contrast
 floor, and the light theme to the values in `visual-direction.md`.
 `static/skin.css` is the look: type, borders and color, from the tokens only.
@@ -106,6 +106,14 @@ rate limit, origin and session checks itself.
 
 **Nothing frames a page and a page frames nothing.** `frontdoor.py` says so in
 every response.
+
+**Some files here are copies shared with kelso-gw.** `shared-ui/files/` at the
+top of the repo holds them, at the same path they have under `ui/`: the
+stylesheets and themes, `static/js/confirm.js` and `graphs.js`, the fonts,
+`templates/shared.html`, and `icons.py`, `stripes.py`, `themes.py` and
+`paths.py`. Edit them there, run `shared-ui/sync.py`, and look at both apps:
+a change to one of them changes kelso-gw too. An edit made to a copy fails
+`tests/test_shared_ui.py`. Share a file only when it means the same in both.
 
 **Tests** are in `../tests`, against a fake kelsod: `cd ui && uv run pytest`.
 They plant hostile strings in every fixture field, so a missing escape

@@ -81,7 +81,9 @@ main.solo > .stripes { position: fixed; }
 .box .side-brand { padding: 0; }
 .box form { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .box input[type=password] { width: 100%; }
-.box p { margin: 8px 0 0; }
+/* :where, so a body with a layout of its own (a grid, a form) keeps it. */
+:where(.box) .card-body { display: flex; flex-direction: column; gap: 8px; }
+.box p { margin: 0; }
 
 /* --- cards ---------------------------------------------------------------- */
 .card { min-width: 0; }
@@ -112,12 +114,14 @@ th { position: relative; }
 :is(th, td):last-child { padding-right: 12px; }
 th.act, td.act { width: 1%; text-align: right; }
 td.act form { display: inline-flex; }
+td.act :is(button, form) { vertical-align: middle; }
 td.act :is(button, form) + :is(button, form) { margin-left: 4px; }
 td :is(button, a.btn):not(.link) { height: 21px; }
 .update button.icon { display: inline-flex; vertical-align: -5px; }
 .sub { display: block; }
-.sub.warnish { display: inline-block; padding: 0 4px; }
-.req { margin-left: 6px; padding: 0 4px; }
+.warnish, .req { padding: 0 4px; }
+.sub.warnish { display: inline-block; }
+.req { margin-left: 6px; }
 /* Paths are long and matter; let them wrap rather than push the row's
    controls off the edge. */
 td.path { white-space: normal; word-break: break-all; min-width: 16ch; }
@@ -284,7 +288,11 @@ pre.bundle-error { margin: 2px 0 0; padding: 4px 8px; white-space: pre-wrap; ove
 .graph-plot { height: 62px; }
 .lane { height: 18px; }
 .cursor { position: absolute; top: 0; bottom: 0; left: calc(var(--at) * (100% - var(--gutter))); width: 1px; display: none; pointer-events: none; }
-.tracks.pointing .cursor { display: block; }
+.pointing .cursor { display: block; }
+/* js/graphs.js: the graph's value at the cursor, beside it, halfway up. */
+.graph-at { position: absolute; top: 50%; left: calc(var(--at) * (100% - var(--gutter)) + 5px); margin-top: -9px; padding: 0 4px; line-height: 16px; white-space: nowrap; display: none; pointer-events: none; }
+.graph-at.before { left: auto; right: calc((1 - var(--at)) * (100% - var(--gutter)) + var(--gutter) + 5px); }
+.pointing .graph-at:not(:empty) { display: block; }
 .graph-none { position: absolute; inset: 0; display: grid; place-items: center; }
 .graph-scale { position: absolute; right: 0; line-height: 12px; }
 .graph-scale.top { top: 1px; }

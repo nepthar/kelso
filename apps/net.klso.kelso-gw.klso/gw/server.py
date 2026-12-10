@@ -106,7 +106,11 @@ class Gateway:
     )
     self.sessions = app_sessions.AppSessions(self.store, self.kelsod)
     self.store.set_on_sign_ins_ended(self.sessions.wake)
-    self.web = web.Web(config.instance_id, dev_mode=config.dev_mode)
+    self.web = web.Web(
+      config.instance_id,
+      dev_mode=config.dev_mode,
+      theme=lambda: self.store.settings.get("theme"),
+    )
     self.visitor = visitor.build_visitor(self)
     self.admin = admin.build_admin(self)
     self.metrics_app = metrics.build_metrics(self)

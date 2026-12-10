@@ -33,6 +33,28 @@ def test_admin_signs_in_with_the_password_and_out(gateway):
   assert client.get("/admin/status").status_code == 303
 
 
+def test_the_sidebar_switches_the_theme_for_every_page(gateway):
+  client = _client(gateway)
+  client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
+  page = client.get("/admin/routes").text
+  assert "/static/themes/light.css?v=" in page
+  assert '<button type="submit" name="theme" value="dark">Dark</button>' in page
+  switch = client.post("/admin/theme", data={"theme": "dark", "next": "/admin/routes"})
+  assert switch.headers["location"] == "/admin/routes"
+  assert 'name="theme" value="light">Light</button>' in client.get("/admin/routes").text
+  refused = client.post("/admin/routes/auth", data={"app": "nope", "on": 1})
+  assert refused.status_code == 400
+  assert 'name="next" value="/admin/routes"' in refused.text
+  away = client.post("/admin/theme", data={"theme": "nope", "next": "//evil.test"})
+  assert away.headers["location"] == "/admin/status"
+  assert gateway.store.settings["theme"] == "dark"
+  client.post("/admin/sign-out")
+  assert "/static/themes/dark.css?v=" in client.get("/admin/sign-in").text
+  shut = client.post("/admin/theme", data={"theme": "light", "next": "/admin/routes"})
+  assert shut.headers["location"] == "/admin/sign-in"
+  assert gateway.store.settings["theme"] == "dark"
+
+
 def test_admin_sign_in_is_limited_and_never_takes_an_empty_password(gateway):
   client = _client(gateway)
   for _ in range(gateway.store.settings["password_attempts_per_minute"]):

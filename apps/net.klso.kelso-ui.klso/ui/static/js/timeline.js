@@ -1,5 +1,6 @@
 // The Overview's tracks share one time axis. Pointing at a moment in any of
-// them draws a line through all of them and says when it was; while the
+// them draws a line through all of them, says when it was and what each
+// graph read then (graphs.js); while the
 // activity lane is there, it also lists the runs that ended in that column.
 (function () {
   var tracks = document.querySelector(".tracks");
@@ -39,15 +40,7 @@
     return ms < 60000 ? (ms / 1000).toFixed(1) + "s" : Math.round(ms / 60000) + "m";
   }
 
-  function point(event) {
-    var plot = event.target.closest(".track-plot");
-    if (!plot) return leave();
-    var box = plot.getBoundingClientRect();
-    var across = Math.max(box.width - GUTTER, 1);
-    var at = Math.min(Math.max((event.clientX - box.left) / across, 0), 1);
-    tracks.style.setProperty("--at", at);
-    tracks.classList.add("pointing");
-
+  function point(at) {
     var column = Math.min(Math.floor(at * COLUMNS), COLUMNS - 1);
     var only = tracks.dataset.share;
     var here = runs.filter(function (run) {
@@ -73,12 +66,7 @@
     tip.style.left = Math.max(left, 4) + "px";
   }
 
-  function leave() {
-    tracks.classList.remove("pointing");
+  scrubGraphs(tracks, point, function () {
     if (tip) tip.hidden = true;
-  }
-
-  tracks.addEventListener("pointermove", point);
-  tracks.addEventListener("pointerdown", point);
-  tracks.addEventListener("pointerleave", leave);
+  });
 })();

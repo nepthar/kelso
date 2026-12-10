@@ -156,6 +156,7 @@ def test_status_page_with_and_without_kelsod_history(gateway, admin, visitor):
   page = admin.get("/admin/status").text
   assert "History needs kelsod." not in page
   assert 'points="0.0,75.0 3.5,0.0"' in page
+  assert 'data-since="1000" data-until="87400"' in page
   assert "peak 4" in page
 
 

@@ -1,29 +1,14 @@
 {#- A table goes in `div.scroll` to run to the card's edges; anything else in
   `div.card-body`. -#}
-{% macro card(title="", note="") -%}
-<section class="card">
-{% if title %}<header class="card-head"><h2>{{ title }}</h2>{% if note %}<span class="card-note">{{ note }}</span>{% endif %}</header>{% endif %}
-{{ caller() }}
-</section>
-{%- endmacro %}
-
-{% macro empty(text) -%}<p class="empty">{{ text }}</p>{%- endmacro %}
-
-{% macro command(label, href, icon) -%}
-<a class="btn ribbon" href="{{ href }}">{{ glyph(icon) }}<span>{{ label }}</span></a>
-{%- endmacro %}
-
-{% macro out(href, text) -%}
-<a class="out" href="{{ href }}" target="_blank" rel="noopener noreferrer">{{ text }}{{ line_icon("external") }}</a>
-{%- endmacro %}
+{% from "shared.html" import icon_button, status, notice %}
 
 {#- A History graph from metrics.Graph: time runs left to right, peak at the top. -#}
 {% macro graph(g) -%}
 <figure class="graph">
 {% if g.line -%}
 <figcaption><span>{{ g.title }}</span><span class="mono muted">peak {{ "%.3g" | format(g.peak) }}</span></figcaption>
-<svg class="graph-plot" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="{{ g.line }}"/></svg>
-<div class="graph-axis"><span>24 hours ago</span><span>now</span></div>
+<div class="track-plot graph-plot"><svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true" data-top="{{ g.peak }}"><polyline points="{{ g.line }}"/></svg><span class="cursor"></span><span class="graph-at"></span></div>
+<div class="graph-axis"><span>24 hours ago</span><span class="graph-when"></span><span>now</span></div>
 {%- else -%}
 <figcaption><span>{{ g.title }}</span></figcaption>
 <div class="graph-plot graph-lone">{% if g.only is none %}<span class="muted">No readings yet</span>{% else %}<b class="mono">{{ "%.3g" | format(g.only) }}</b><span class="muted">one reading so far</span>{% endif %}</div>
@@ -37,29 +22,25 @@
 <button type="button" class="ribbon" data-open="{{ dialog }}">{{ glyph(icon) }}<span>{{ label }}</span></button>
 {%- endmacro %}
 
-{% macro glyph_button(label, icon) -%}
-<button class="ribbon">{{ glyph(icon) }}<span>{{ label }}</span></button>
-{%- endmacro %}
-
-{% macro icon_button(label, icon, danger=false, disabled=false) -%}
-<button class="icon{{ ' danger' if danger }}" title="{{ label }}" aria-label="{{ label }}"{{ " disabled" if disabled }}>{{ mdi(icon) }}</button>
+{% macro glyph_button(label, icon, danger=false) -%}
+<button class="ribbon{{ ' danger' if danger }}">{{ glyph(icon) }}<span>{{ label }}</span></button>
 {%- endmacro %}
 
 {% macro strength() -%}
 <div class="strength">
 <table><caption>Passcode Strength</caption><thead><tr><th>Characters</th><th>Passcodes on app</th><th>Time to guess</th><th>Unit</th></tr></thead>
 <tbody><tr><td class="mono" data-k="chars">-</td><td class="mono" data-k="count">-</td><td data-k="size">-</td><td data-k="unit">-</td></tr></tbody></table>
-<p class="sub sans">Less if it is weak, like abc123.</p>
+<p class="sub">Less if it is weak, like abc123.</p>
 </div>
 {%- endmacro %}
 
 {#- How an account mapping stands: in use, or why it is not. -#}
 {% macro mapping_status(app, access) -%}
-{% if app and access and access.auth %}<span class="status ok"><span class="mark"></span>ok</span>
-{% elif not app %}<span class="status danger"><span class="mark"></span>unused</span>
-<a class="sub sans" href="/admin/routes">app no longer routed</a>
-{% else %}<span class="status attention"><span class="mark"></span>unused</span>
-<a class="sub sans" href="/admin/routes">auth gateway is off: anyone gets in</a>{% endif %}
+{% if app and access and access.auth %}{{ status("ok", "ok") }}
+{% elif not app %}{{ status("unused", "danger") }}
+<a class="sub" href="/admin/routes">app no longer routed</a>
+{% else %}{{ status("unused", "attention") }}
+<a class="sub" href="/admin/routes">auth gateway is off: anyone gets in</a>{% endif %}
 {%- endmacro %}
 
 {#- The app and app account fields of an account mapping, for a passcode or a
@@ -74,7 +55,7 @@
   </select></div>
 <div class="field-row-stacked"><label for="{{ prefix }}-account">Account</label>
   <input id="{{ prefix }}-account" name="account" value="{{ chosen.account if chosen else '' }}" list="{{ prefix }}-accounts" autocomplete="off"><datalist id="{{ prefix }}-accounts"></datalist>
-  <span class="sub sans account-note"></span></div>
+  <span class="sub account-note"></span></div>
 {%- endmacro %}
 
 {#- Deactivates or activates a domain account. `back` is the page to return to;
@@ -83,20 +64,20 @@
 <form method="post" action="/admin/domain-accounts/{{ d.id }}/active"{% if d.active %} data-confirm="Deactivate {{ d.username }}? Their browsers are signed out and they cannot sign in until you activate them again. Their grants are kept."{% endif %}>
   <input type="hidden" name="active" value="{{ 0 if d.active else 1 }}"><input type="hidden" name="back" value="{{ back }}">
   {% set label = "Deactivate" if d.active else "Activate" %}
-  {% if ribbon %}{{ glyph_button(label, "user-off" if d.active else "user-on") }}{% else %}{{ icon_button(label, "pause" if d.active else "play") }}{% endif %}
+  {% if ribbon %}{{ glyph_button(label, "user-off" if d.active else "user-on") }}{% else %}{{ icon_button(label, "pause" if d.active else "play", submit=true) }}{% endif %}
 </form>
 {%- endmacro %}
 
 {% macro delete_form(d, ribbon=false) -%}
 <form method="post" action="/admin/domain-accounts/{{ d.id }}/delete" data-confirm="Delete {{ d.username }}? Their grants go too, and their browsers are signed out.">
-  {% if ribbon %}{{ glyph_button("Delete", "delete-outline") }}{% else %}{{ icon_button("Delete domain account", "delete-outline", danger=true) }}{% endif %}
+  {% if ribbon %}{{ glyph_button("Delete", "delete-outline", danger=true) }}{% else %}{{ icon_button("Delete domain account", "delete-outline", danger=true, submit=true) }}{% endif %}
 </form>
 {%- endmacro %}
 
 {#- The username and password form of the sign-in host. `app`, `ret` and `state`
   send the browser on to an app afterwards; `only` says no other form shares the page. -#}
 {% macro domain_sign_in_form(error="", app=none, ret="", state="", only=false) -%}
-{% if error %}<div class="notice error"><b>{{ error }}</b></div>{% endif %}
+{% if error %}{{ notice(error, kind="error") }}{% endif %}
 <form method="post" action="/domain-sign-in">
   {% if app %}<input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="return" value="{{ ret }}"><input type="hidden" name="state" value="{{ state }}">{% endif %}
   <label>Username <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required{{ " autofocus" if not app or error }}></label>

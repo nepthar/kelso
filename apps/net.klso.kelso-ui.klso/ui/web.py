@@ -206,15 +206,6 @@ def api_error(request, exc: ApiError):
   )
 
 
-def local_path(value):
-  # Browsers drop tabs and newlines and read \ as /: /<tab>/x and /\x are off-site.
-  if not value.startswith("/") or "\\" in value or value[1:2] == "/":
-    return None
-  if any(ord(c) < 32 or ord(c) == 127 for c in value):
-    return None
-  return value
-
-
 def see(location, **params):
   query = urlencode({k: v for k, v in params.items() if v is not None})
   return RedirectResponse(f"{location}?{query}" if query else location, 303)

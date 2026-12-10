@@ -3,18 +3,18 @@
 :root {
   color-scheme: dark;
 
-  --ground: #111214;  --panel: #181A1D;  --strip: #202328;  --foot: #1C1E22;
-  --line: #2A2E35;  --line-strong: #404752;
-  --ink: #D5D8DC;  --ink-2: #B2B7BC;  --ink-3: #9BA1A6;
-  --link: #6CB6FF;  --primary-wash: #15263A;
-  --ok: #3FB950;  --warning: #F97316;  --danger: #DB6860;  --off: #6F757C;
-  --danger-wash: #4A1F1C;  --caution-wash: #423609;
-  --attention: #FACC15;  --attention-ink: #1F2328;  --attention-wash: #5A4A0C;
-  --notice: #2A2511;  --notice-line: #5C4F1E;
-  --well: #0B0C0D;  --well-fg: #E6E4DF;  --well-dim: #A3A19B;
+  --ground: #07080B;  --panel: #202327;  --strip: #31353B;  --foot: #171A1E;
+  --line: #484E54;  --line-strong: #696F78;
+  --ink: #E6E8EB;  --ink-2: #BDC1C7;  --ink-3: #999FA7;
+  --link: #76BDFF;  --primary-wash: #142F4B;
+  --ok: #3BCA60;  --warning: #FA8927;  --danger: #F2716A;  --off: #767B81;
+  --danger-wash: #531B19;  --caution-wash: #3E3601;
+  --attention: #F4CE23;  --attention-ink: #1F2328;  --attention-wash: #514901;
+  --notice: #322D04;  --notice-line: #918112;
+  --well: #040506;  --well-fg: #E6E4DF;  --well-dim: #A3A19B;
   --code-key: #C4A5F5;  --code-comment: #8FB573;  --code-number: #5CC8C8;  --code-ref: #F08FC0;
 
-  --ansi-0: #0B0C0D;  --ansi-8: #8A8780;
+  --ansi-0: #040506;  --ansi-8: #8A8780;
   --ansi-1: #FF7B72;  --ansi-9: #FFA198;
   --ansi-2: #3FB950;  --ansi-10: #56D364;
   --ansi-3: #D29922;  --ansi-11: #E3B341;

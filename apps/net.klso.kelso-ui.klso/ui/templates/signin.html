@@ -1,6 +1,6 @@
 {#- The password prompt. One field, and the one control you came for. -#}
 {% extends "box.html" %}
-{% from "macros.html" import notice %}
+{% from "shared.html" import notice %}
 {% block box %}
 {% if error %}{{ notice(error, kind='error') }}{% endif %}
 <form method="post" action="/login">

@@ -1,10 +1,11 @@
 {% extends "box.html" %}
 {% from "macros.html" import domain_sign_in_form %}
+{% from "shared.html" import notice %}
 {% block title %}Sign in to {{ app.name }}{% endblock %}
 {% block heading %}Sign in to {{ app.name }}{% endblock %}
 {% block box %}
 <p class="muted mono">{{ host }}</p>
-{% if error %}<div class="notice error"><b>{{ error }}</b></div>{% endif %}
+{% if error %}{{ notice(error, kind="error") }}{% endif %}
 {% if passcodes %}
 <form method="post" action="/sign-in">
   <input type="hidden" name="app" value="{{ app.id }}">

@@ -60,6 +60,9 @@ give it lasts until that volume is cleared. It asks for
 hours of use; restarting kelso-gw signs everyone out, so a changed password
 takes effect.
 
+The sidebar's Light or Dark button changes the theme for every page the
+gateway draws, the sign-in host's too.
+
 It has five pages:
 
 - **Status**: requests, errors, failed sign-ins and lockouts in the last hour
@@ -220,6 +223,14 @@ it, or keep the ports closed and reach it over a VPN.
 - **Browser hardening:** HSTS and the usual response headers.
 
 ## Working on it
+
+The gateway looks like kelso-ui because it uses kelso-ui's files. Those in
+`shared-ui/files/` at the top of the repo are copied to the same path under
+`gw/` and under kelso-ui's `ui/`: the stylesheets and themes,
+`static/js/confirm.js` and `graphs.js`, the fonts, `templates/shared.html`,
+and `icons.py`, `stripes.py`, `themes.py` and `paths.py`. Edit them there,
+run `shared-ui/sync.py`, and look at both apps. `gw.css` holds only what the
+gateway adds.
 
 Use `dev.sh`, which keeps the virtualenv out of `gw/`:
 

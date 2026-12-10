@@ -1,5 +1,6 @@
 {% extends "frame.html" %}
-{% from "macros.html" import status, run_status, when, log_button, schedule_toggle %}
+{% from "macros.html" import run_status, when, log_button, schedule_toggle %}
+{% from "shared.html" import status %}
 
 {% block headnote %}Scheduled commands from each app's manifest, checked every five minutes{% endblock %}
 

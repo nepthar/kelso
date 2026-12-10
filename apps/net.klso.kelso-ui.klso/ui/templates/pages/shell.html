@@ -2,7 +2,8 @@
   under the header. `layout` is solo.html for the popped-out window (`?pop=1`),
   where the terminal is all there is. `src` is empty when nothing runs. -#}
 {% extends layout %}
-{% from "macros.html" import card, empty, status, menu %}
+{% from "macros.html" import menu %}
+{% from "shared.html" import card, empty, status %}
 
 {% block head %}{% if src %}<link rel="stylesheet" href="{{ asset('vendor/xterm-6.0.0/xterm.css') }}">{% endif %}{% endblock %}
 

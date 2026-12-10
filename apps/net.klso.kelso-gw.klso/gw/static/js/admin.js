@@ -5,27 +5,6 @@ for (const button of document.querySelectorAll("dialog [data-close]")) {
   button.addEventListener("click", () => button.closest("dialog").close());
 }
 
-// A destructive form asks first, in the page's own dialog.
-// Only the submit that "Yes, continue" makes gets through; closing the dialog
-// any other way, Esc included, leaves the next click asking again.
-const ask = document.getElementById("ask-dialog");
-let asked = null, confirmed = null;
-for (const form of document.querySelectorAll("form[data-confirm]")) {
-  form.addEventListener("submit", (e) => {
-    if (confirmed === form) { confirmed = null; return; }
-    e.preventDefault();
-    asked = form;
-    document.getElementById("ask-text").textContent = form.dataset.confirm;
-    ask.showModal();
-  });
-}
-document.getElementById("ask-close")?.addEventListener("click", () => ask.close());
-document.getElementById("ask-go")?.addEventListener("click", () => {
-  confirmed = asked;
-  ask.close();
-  confirmed.requestSubmit();
-});
-
 // How long someone guessing at the rate limit takes to hit one of the app's passcodes.
 const UNITS = [["years", 525600], ["days", 1440], ["hours", 60], ["minutes", 1]];
 const SIZES = [[1e12, "trillions"], [1e9, "billions"], [1e6, "millions"], [1e3, "thousands"], [100, "hundreds"], [10, "tens"]];
@@ -108,11 +87,26 @@ for (const row of document.querySelectorAll("tr[data-href]")) {
 
 for (const dialog of document.querySelectorAll("dialog[data-open-now]")) dialog.showModal();
 
+// Status: pointing at a History graph draws a line through all of them, and
+// says when that was and what each read then (graphs.js).
+const graphs = document.querySelector(".graphs");
+if (graphs) {
+  const since = Number(graphs.dataset.since), until = Number(graphs.dataset.until);
+  function whens(text) {
+    for (const el of graphs.querySelectorAll(".graph-when")) el.textContent = text;
+  }
+  scrubGraphs(
+    graphs,
+    (at) => whens(new Date((since + at * (until - since)) * 1000).toLocaleTimeString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })),
+    () => whens(""),
+  );
+}
+
 // Status: the request log asks for what is new every two seconds while the page shows.
 const requests = document.getElementById("requests");
 if (requests) {
   const body = requests.tBodies[0], empty = document.getElementById("requests-empty");
-  const KEEP = 100;
+  const KEEP = 50;
   let after = null;
   function cell(text, cls) {
     const td = document.createElement("td");

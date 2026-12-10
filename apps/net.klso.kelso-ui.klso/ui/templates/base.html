@@ -1,12 +1,11 @@
 {#- The document around every page. `frame.html` and `solo.html` fill `body`. -#}
+{% from "shared.html" import stylesheets %}
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ title }} · kelso</title>
 <link rel="icon" type="image/svg+xml" href="{{ FAVICON }}">
-<link rel="stylesheet" id="kelso-theme" href="{{ theme_url() }}">
-<link rel="stylesheet" href="{{ asset('kelso.css') }}">
-<link rel="stylesheet" href="{{ asset('skin.css') }}">
+{{ stylesheets() }}
 {% block chrome %}{% endblock %}
 {% block head %}{% endblock %}
 </head>

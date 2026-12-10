@@ -1,5 +1,6 @@
 {% extends "frame.html" %}
-{% from "macros.html" import card, empty, command_dialog, count, icon_button, active_form, delete_form, mapping_status, mapping_fields %}
+{% from "macros.html" import command_dialog, count, active_form, delete_form, mapping_status, mapping_fields %}
+{% from "shared.html" import card, empty, icon_button, status %}
 {% set d = domain_account %}
 {% block headnote %}{{ d.name }}{% endblock %}
 {% block toolbar %}
@@ -10,15 +11,15 @@
 {% block content %}
 {% call card("Domain account") %}
 <div class="scroll"><table class="kv"><tbody>
-  <tr><td class="name">Username</td><td class="mono">{{ d.username }}<span class="muted">@{{ domain }}</span></td></tr>
-  <tr><td class="name">Name</td><td>{{ d.name }}</td></tr>
-  <tr><td class="name">Email</td><td>{{ d.email }}</td></tr>
-  <tr><td class="name">Status</td><td>{% if d.active %}<span class="status ok"><span class="mark"></span>active</span>
-    {% else %}<span class="status danger"><span class="mark"></span>deactivated</span> <span class="sub sans">cannot sign in</span>{% endif %}</td></tr>
-  <tr><td class="name">Added</td><td class="mono muted" title="{{ d.created | when }}">{{ d.created | ago }}</td></tr>
-  <tr><td class="name">Signed in on</td><td>{{ count(browsers | length, "browser") }}{% for b in browsers %}<div class="sub sans" title="{{ b.user_agent }}">{{ b.user_agent | browser }} at <span class="mono">{{ b.address }}</span>, seen {{ b.last_seen | ago }}</div>{% endfor %}</td></tr>
+  <tr><td class="key">Username</td><td class="mono">{{ d.username }}<span class="muted">@{{ domain }}</span></td></tr>
+  <tr><td class="key">Name</td><td>{{ d.name }}</td></tr>
+  <tr><td class="key">Email</td><td>{{ d.email }}</td></tr>
+  <tr><td class="key">Status</td><td>{% if d.active %}{{ status("active", "ok") }}
+    {% else %}{{ status("deactivated", "danger") }} <span class="sub">cannot sign in</span>{% endif %}</td></tr>
+  <tr><td class="key">Added</td><td class="mono muted" title="{{ d.created | when }}">{{ d.created | ago }}</td></tr>
+  <tr><td class="key">Signed in on</td><td>{{ count(browsers | length, "browser") }}{% for b in browsers %}<div class="sub" title="{{ b.user_agent }}">{{ b.user_agent | browser }} at <span class="mono">{{ b.address }}</span>, seen {{ b.last_seen | ago }}</div>{% endfor %}</td></tr>
 </tbody></table></div>
-<div class="card-foot card-actions">
+<div class="card-buttons">
   <form method="post" action="/admin/domain-accounts/{{ d.id }}/password" data-confirm="Make a new password for {{ d.username }}? The old one stops working and their browsers are signed out."><button>Reset password</button></form>
   <form method="post" action="/admin/domain-accounts/{{ d.id }}/end" data-confirm="Sign {{ d.username }} out of every browser?"><button{{ " disabled" if not browsers }}>Sign out everywhere</button></form>
 </div>
@@ -35,7 +36,7 @@
     <td>{% if g.account %}<span class="mono">{{ g.account }}</span>{% else %}<span class="muted">no one: the app's own sign-in</span>{% endif %}</td>
     <td>{{ mapping_status(app, access) }}</td>
     <td class="act"><form method="post" action="/admin/grants/delete" data-confirm="Take {{ app.name if app else g.app }} away from {{ d.username }}?">
-      <input type="hidden" name="domain_account" value="{{ d.id }}"><input type="hidden" name="app" value="{{ g.app }}">{{ icon_button("Remove grant", "delete-outline", danger=true) }}</form></td>
+      <input type="hidden" name="domain_account" value="{{ d.id }}"><input type="hidden" name="app" value="{{ g.app }}">{{ icon_button("Remove grant", "delete-outline", danger=true, submit=true) }}</form></td>
   </tr>
   {% endfor %}
   </tbody>
