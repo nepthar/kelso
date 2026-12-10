@@ -13,7 +13,6 @@ import admin
 import app_sessions
 import db
 import throttle
-import tls
 import traefik
 import uvicorn
 import uvloop
@@ -30,8 +29,6 @@ class Config:
   data_dir: Path
   traefik_dir: Path
   domain: str
-  # Where the admin page's certificate is, for this service and for Traefik.
-  tls_dir: Path = Path("/tls")
   auth_label: str = "auth"
   api_token: str = ""
   admin_password: str = ""
@@ -107,7 +104,6 @@ class Gateway:
       self.store.all_access(),
       self.config.domain,
       self.config.auth_host,
-      self.config.tls_dir,
     )
 
   def close(self) -> None:
@@ -120,7 +116,6 @@ async def main() -> None:
   gw = Gateway(cfg)
   gw.store.set_host_token(cfg.api_token)
   gw.store.end_admin_sessions()
-  tls.ensure(cfg.tls_dir, cfg.domain)
   gw.write_traefik()
   plain = uvicorn.Config(gw.visitor, host="0.0.0.0", port=8000, log_level="warning")
   behind = uvicorn.Config(gw.admin, host="0.0.0.0", port=8001, log_level="warning")

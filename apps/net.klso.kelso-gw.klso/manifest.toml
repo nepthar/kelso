@@ -25,10 +25,9 @@ acme_ca       = { default = "", desc = "Another ACME directory URL, such as Let'
 gw      = { kind = "app", src = "gw", desc = "The gateway service" }
 venv    = { kind = "temp", desc = "virtual env, dependencies" }
 data    = { kind = "data", desc = "gateway.db: routes, passcodes and sessions" }
-traefik = { kind = "temp", desc = "Traefik's config, written by the gateway service" }
+traefik = { kind = "temp", desc = "Traefik's config and the admin page's certificate, written by the gateway service" }
 log     = { kind = "logs", desc = "Traefik's access log, shown on the Status page" }
 acme    = { kind = "data", desc = "The domain's certificate and its Let's Encrypt account" }
-tls     = { kind = "data", desc = "The admin page's self-signed certificate, made once" }
 
 [connections]
 sign_in = { kind = "kelso.sign_in", desc = "Starts app sign-ins for apps whose bundle declares [sign_in]" }
@@ -36,7 +35,7 @@ sign_in = { kind = "kelso.sign_in", desc = "Starts app sign-ins for apps whose b
 [run.main]
 image   = "ghcr.io/astral-sh/uv:0.9.30-python3.12-bookworm-slim"
 cmd     = ["/app/start.sh"]
-volumes = { gw = "/app", venv = "/venv", data = "/data", traefik = "/traefik", log = "/log", tls = "/tls" }
+volumes = { gw = "/app", venv = "/venv", data = "/data", traefik = "/traefik", log = "/log" }
 healthcheck = ["python", "-c", "import socket; socket.create_connection(('localhost', 8000), 3)"]
 
 [run.main.env]
@@ -63,8 +62,8 @@ mem_limit = "256m"
 [run.proxy]
 image = "traefik:v3.8@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17"
 cmd = ["/app/proxy.sh"]
-volumes = { gw = "/app", traefik = "/traefik", acme = "/acme", log = "/log", tls = "/tls" }
-# Traefik serves it with the self-signed certificate in the tls volume.
+volumes = { gw = "/app", traefik = "/traefik", acme = "/acme", log = "/log" }
+# Traefik serves it with the self-signed certificate start.sh makes.
 routes  = { main = { port = "8443", scheme = "https", admin = true, desc = "The admin page" } }
 healthcheck = ["traefik", "healthcheck", "--ping"]
 

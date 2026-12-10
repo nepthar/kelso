@@ -54,7 +54,8 @@ protection"); the router's DNS settings have an exception list for that.
 
 The admin page is the gateway's `main` route, on HTTPS with a self-signed
 certificate, so the browser warns the first time. The certificate is made
-once and kept in the `tls` data volume, so the exception you give it lasts. It asks for
+at first start and kept in the `traefik` temp volume, so the exception you
+give it lasts until that volume is cleared. It asks for
 `admin_password`, set with `kelso config kelso-gw --edit`. A sign-in lasts 12
 hours of use; restarting kelso-gw signs everyone out, so a changed password
 takes effect.
