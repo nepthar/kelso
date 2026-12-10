@@ -3,8 +3,8 @@
 :root {
   color-scheme: dark;
 
-  --ground: #090A0D;  --panel: #1B1E21;  --strip: #2B2F35;  --foot: #222529;
-  --line: #3C4248;  --line-strong: #5A616A;
+  --ground: #07080B;  --panel: #202327;  --strip: #31353B;  --foot: #282C30;
+  --line: #484E54;  --line-strong: #696F78;
   --ink: #E6E8EB;  --ink-2: #BDC1C7;  --ink-3: #999FA7;
   --link: #76BDFF;  --primary-wash: #142F4B;
   --ok: #3BCA60;  --warning: #FA8927;  --danger: #F2716A;  --off: #767B81;
