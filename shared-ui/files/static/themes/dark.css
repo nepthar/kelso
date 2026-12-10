@@ -1,0 +1,25 @@
+/* Not designed yet (visual-direction.md): the light theme's tokens with dark
+   values, so the theme switch works. */
+:root {
+  color-scheme: dark;
+
+  --ground: #111214;  --panel: #181A1D;  --strip: #202328;  --foot: #1C1E22;
+  --line: #2A2E35;  --line-strong: #404752;
+  --ink: #D5D8DC;  --ink-2: #B2B7BC;  --ink-3: #9BA1A6;
+  --link: #6CB6FF;  --primary-wash: #15263A;
+  --ok: #3FB950;  --warning: #F97316;  --danger: #DB6860;  --off: #6F757C;
+  --danger-wash: #4A1F1C;  --caution-wash: #423609;
+  --attention: #FACC15;  --attention-ink: #1F2328;  --attention-wash: #5A4A0C;
+  --notice: #2A2511;  --notice-line: #5C4F1E;
+  --well: #0B0C0D;  --well-fg: #E6E4DF;  --well-dim: #A3A19B;
+  --code-key: #C4A5F5;  --code-comment: #8FB573;  --code-number: #5CC8C8;  --code-ref: #F08FC0;
+
+  --ansi-0: #0B0C0D;  --ansi-8: #8A8780;
+  --ansi-1: #FF7B72;  --ansi-9: #FFA198;
+  --ansi-2: #3FB950;  --ansi-10: #56D364;
+  --ansi-3: #D29922;  --ansi-11: #E3B341;
+  --ansi-4: #58A6FF;  --ansi-12: #79C0FF;
+  --ansi-5: #BC8CFF;  --ansi-13: #D2A8FF;
+  --ansi-6: #39C5CF;  --ansi-14: #56D4DD;
+  --ansi-7: #B8B5AE;  --ansi-15: #F2F0EB;
+}

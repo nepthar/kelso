@@ -5,27 +5,6 @@ for (const button of document.querySelectorAll("dialog [data-close]")) {
   button.addEventListener("click", () => button.closest("dialog").close());
 }
 
-// A destructive form asks first, in the page's own dialog.
-// Only the submit that "Yes, continue" makes gets through; closing the dialog
-// any other way, Esc included, leaves the next click asking again.
-const ask = document.getElementById("ask-dialog");
-let asked = null, confirmed = null;
-for (const form of document.querySelectorAll("form[data-confirm]")) {
-  form.addEventListener("submit", (e) => {
-    if (confirmed === form) { confirmed = null; return; }
-    e.preventDefault();
-    asked = form;
-    document.getElementById("ask-text").textContent = form.dataset.confirm;
-    ask.showModal();
-  });
-}
-document.getElementById("ask-close")?.addEventListener("click", () => ask.close());
-document.getElementById("ask-go")?.addEventListener("click", () => {
-  confirmed = asked;
-  ask.close();
-  confirmed.requestSubmit();
-});
-
 // How long someone guessing at the rate limit takes to hit one of the app's passcodes.
 const UNITS = [["years", 525600], ["days", 1440], ["hours", 60], ["minutes", 1]];
 const SIZES = [[1e12, "trillions"], [1e9, "billions"], [1e6, "millions"], [1e3, "thousands"], [100, "hundreds"], [10, "tens"]];

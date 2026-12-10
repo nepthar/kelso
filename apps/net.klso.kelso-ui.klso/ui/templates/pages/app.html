@@ -1,5 +1,6 @@
 {% extends "frame.html" %}
-{% from "macros.html" import byline, access_card, status, sub, tag, job_button, command, command_gap, menu, empty, app_status, error_card, icon_button, card, card_head, fold_card, notice %}
+{% from "macros.html" import byline, access_card, status, sub, tag, job_button, menu, app_status, error_card, fold_card, notice %}
+{% from "shared.html" import command, command_gap, empty, icon_button, card, card_head %}
 {% from "configform.html" import config_form %}
 {% set app_id = app.app_id %}
 {% set name = app.get('display_name') or app_id %}

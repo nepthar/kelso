@@ -1,12 +1,11 @@
+{% from "shared.html" import stylesheets %}
 <!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}Kelso Gateway{% endblock %}</title>
-<link rel="stylesheet" href="{{ theme_url() }}">
-<link rel="stylesheet" href="{{ asset('kelso.css') }}">
-<link rel="stylesheet" href="{{ asset('skin.css') }}">
+{{ stylesheets() }}
 <link rel="stylesheet" href="{{ asset('gw.css') }}">
 <link rel="stylesheet" href="{{ stripes_url }}">
 </head>

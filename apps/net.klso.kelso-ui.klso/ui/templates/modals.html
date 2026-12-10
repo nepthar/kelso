@@ -6,11 +6,8 @@
   log_button) describes a job or names a finished run, which runs or is shown
   here, with its state on one line and its output folded under it; closing it
   after a run takes the page where the button's `done` says. -#}
-<dialog id="ask-dialog" class="modal" aria-labelledby="ask-title">
-  <header class="card-head"><h2 id="ask-title">Are you sure?</h2></header>
-  <div class="modal-body"><p id="ask-text"></p></div>
-  <div class="modal-foot"><button type="button" id="ask-close">Cancel</button><button type="button" id="ask-go" class="default">Yes, continue</button></div>
-</dialog>
+{% from "shared.html" import ask_dialog %}
+{{ ask_dialog() }}
 
 <dialog id="job-dialog" class="modal job-modal" aria-labelledby="job-title">
   <header class="card-head"><h2 id="job-title"></h2></header>

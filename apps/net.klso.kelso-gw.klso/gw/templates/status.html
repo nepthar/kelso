@@ -1,5 +1,6 @@
 {% extends "frame.html" %}
-{% from "macros.html" import card, empty, out, count, icon_button, graph %}
+{% from "macros.html" import out, count, graph %}
+{% from "shared.html" import card, empty, icon_button %}
 {% block headnote %}{{ count(routes | length, "route") }} · {{ count(sessions | length, "visitor session") }}{% endblock %}
 {% block content %}
 {% call card("Activity", note=count(live_sessions, "live visitor session")) %}
@@ -91,7 +92,7 @@
     <td>{% if session.username %}<div>domain account <b>{{ session.username }}</b></div>{% endif %}{% for s in sign_ins %}<div>{{ app_name(s.app) }} <span class="muted">with {{ s.passcode }}</span></div>{% endfor %}</td>
     <td class="mono muted" title="{{ session.last_seen | when }}">{{ session.last_seen | ago }}</td>
     <td class="mono muted" title="{{ session.created | when }}">{{ session.created | ago }}</td>
-    <td class="act"><form method="post" action="/admin/sessions/{{ session.id }}/end" data-confirm="End this session? {{ session.user_agent | browser }} at {{ session.address }} is signed out of every app.">{{ icon_button("End session", "delete-outline", danger=true) }}</form></td>
+    <td class="act"><form method="post" action="/admin/sessions/{{ session.id }}/end" data-confirm="End this session? {{ session.user_agent | browser }} at {{ session.address }} is signed out of every app.">{{ icon_button("End session", "delete-outline", danger=true, submit=true) }}</form></td>
   </tr>
   {% endfor %}
   </tbody>

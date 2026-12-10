@@ -1,17 +1,6 @@
 {#- A table goes in `div.scroll` to run to the card's edges; anything else in
   `div.card-body`. -#}
-{% macro card(title="", note="") -%}
-<section class="card">
-{% if title %}<header class="card-head"><h2>{{ title }}</h2>{% if note %}<span class="card-note">{{ note }}</span>{% endif %}</header>{% endif %}
-{{ caller() }}
-</section>
-{%- endmacro %}
-
-{% macro empty(text) -%}<p class="empty">{{ text }}</p>{%- endmacro %}
-
-{% macro command(label, href, icon) -%}
-<a class="btn ribbon" href="{{ href }}">{{ glyph(icon) }}<span>{{ label }}</span></a>
-{%- endmacro %}
+{% from "shared.html" import card, empty, command, icon_button %}
 
 {% macro out(href, text) -%}
 <a class="out" href="{{ href }}" target="_blank" rel="noopener noreferrer">{{ text }}{{ line_icon("external") }}</a>
@@ -39,10 +28,6 @@
 
 {% macro glyph_button(label, icon) -%}
 <button class="ribbon">{{ glyph(icon) }}<span>{{ label }}</span></button>
-{%- endmacro %}
-
-{% macro icon_button(label, icon, danger=false, disabled=false) -%}
-<button class="icon{{ ' danger' if danger }}" title="{{ label }}" aria-label="{{ label }}"{{ " disabled" if disabled }}>{{ mdi(icon) }}</button>
 {%- endmacro %}
 
 {% macro strength() -%}
@@ -83,13 +68,13 @@
 <form method="post" action="/admin/domain-accounts/{{ d.id }}/active"{% if d.active %} data-confirm="Deactivate {{ d.username }}? Their browsers are signed out and they cannot sign in until you activate them again. Their grants are kept."{% endif %}>
   <input type="hidden" name="active" value="{{ 0 if d.active else 1 }}"><input type="hidden" name="back" value="{{ back }}">
   {% set label = "Deactivate" if d.active else "Activate" %}
-  {% if ribbon %}{{ glyph_button(label, "user-off" if d.active else "user-on") }}{% else %}{{ icon_button(label, "pause" if d.active else "play") }}{% endif %}
+  {% if ribbon %}{{ glyph_button(label, "user-off" if d.active else "user-on") }}{% else %}{{ icon_button(label, "pause" if d.active else "play", submit=true) }}{% endif %}
 </form>
 {%- endmacro %}
 
 {% macro delete_form(d, ribbon=false) -%}
 <form method="post" action="/admin/domain-accounts/{{ d.id }}/delete" data-confirm="Delete {{ d.username }}? Their grants go too, and their browsers are signed out.">
-  {% if ribbon %}{{ glyph_button("Delete", "delete-outline") }}{% else %}{{ icon_button("Delete domain account", "delete-outline", danger=true) }}{% endif %}
+  {% if ribbon %}{{ glyph_button("Delete", "delete-outline") }}{% else %}{{ icon_button("Delete domain account", "delete-outline", danger=true, submit=true) }}{% endif %}
 </form>
 {%- endmacro %}
 

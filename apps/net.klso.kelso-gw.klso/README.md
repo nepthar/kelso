@@ -224,6 +224,14 @@ it, or keep the ports closed and reach it over a VPN.
 
 ## Working on it
 
+The gateway looks like kelso-ui because it uses kelso-ui's files. Those in
+`shared-ui/files/` at the top of the repo are copied to the same path under
+`gw/` and under kelso-ui's `ui/`: the stylesheets and themes,
+`static/js/confirm.js` and `graphs.js`, the fonts, `templates/shared.html`,
+and `icons.py`, `stripes.py`, `themes.py` and `paths.py`. Edit them there,
+run `shared-ui/sync.py`, and look at both apps. `gw.css` holds only what the
+gateway adds.
+
 Use `dev.sh`, which keeps the virtualenv out of `gw/`:
 
 ```bash

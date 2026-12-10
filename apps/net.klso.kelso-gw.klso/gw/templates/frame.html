@@ -1,6 +1,6 @@
 {#- The handler passes `back=` for a page reached from another page. -#}
 {% extends "base.html" %}
-{% from "shared.html" import theme_switch %}
+{% from "shared.html" import theme_switch, ask_dialog %}
 {% block title %}{{ title }} · Gateway Admin{% endblock %}
 {% block body %}
 <div class="frame">
@@ -21,23 +21,20 @@
 </nav>
 <div class="page">
 <header class="bar">
-  {% if back %}<a class="back" href="{{ back }}" aria-label="Back" title="Back">{{ line_icon("back") }}</a>{% endif %}
+  {% if back is defined and back %}<a class="back" href="{{ back }}" aria-label="Back" title="Back">{{ line_icon("back") }}</a>{% endif %}
   <h1>{{ title }}</h1>
   {% if self.headnote()|trim %}<span class="headnote">{% block headnote %}{% endblock %}</span>{% endif %}
 </header>
 {% if self.toolbar()|trim %}<div class="toolbar" role="toolbar">{% block toolbar %}{% endblock %}</div>{% endif %}
 <main>
-  {% if error %}<div class="notice error"><b>{{ error }}</b></div>{% endif %}
+  {% if error is defined and error %}<div class="notice error"><b>{{ error }}</b></div>{% endif %}
   {% block content %}{% endblock %}
 </main>
 </div>
 </div>
-<dialog id="ask-dialog" class="modal" aria-labelledby="ask-title">
-  <header class="card-head"><h2 id="ask-title">Are you sure?</h2></header>
-  <div class="modal-body"><p id="ask-text"></p></div>
-  <div class="modal-foot"><button type="button" id="ask-close">Cancel</button><button type="button" id="ask-go" class="default">Yes, continue</button></div>
-</dialog>
+{{ ask_dialog() }}
 {% block dialogs %}{% endblock %}
+<script src="{{ asset('js/confirm.js') }}"></script>
 <script src="{{ asset('js/graphs.js') }}"></script>
 <script src="{{ asset('js/admin.js') }}"></script>
 {% endblock %}

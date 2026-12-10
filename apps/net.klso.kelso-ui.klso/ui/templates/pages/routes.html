@@ -1,5 +1,6 @@
 {% extends "frame.html" %}
-{% from "macros.html" import icon_button, icon_link, sub, command, card, notice, empty %}
+{% from "macros.html" import sub, notice %}
+{% from "shared.html" import icon_button, icon_link, command, card, empty %}
 
 {% block toolbar %}{{ command('New gateway provider', '/routes/new', icon='plus-box-outline') }}{% endblock %}
 

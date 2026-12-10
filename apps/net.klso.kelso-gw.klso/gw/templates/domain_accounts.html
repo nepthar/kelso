@@ -1,5 +1,6 @@
 {% extends "frame.html" %}
-{% from "macros.html" import card, empty, command_dialog, count, active_form, delete_form %}
+{% from "macros.html" import command_dialog, count, active_form, delete_form %}
+{% from "shared.html" import card, empty %}
 {% block headnote %}{{ count(rows | length, "domain account") }}{% endblock %}
 {% block toolbar %}{{ command_dialog("Add", "add-account-dialog", "plus-box-outline") }}{% endblock %}
 {% block content %}

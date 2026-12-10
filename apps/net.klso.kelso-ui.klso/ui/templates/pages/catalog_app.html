@@ -1,5 +1,6 @@
 {% extends "frame.html" %}
-{% from "macros.html" import byline, access_card, card, manifest_card, empty, bundle_status, bundle_load_button %}
+{% from "macros.html" import byline, access_card, manifest_card, bundle_status, bundle_load_button %}
+{% from "shared.html" import card, empty %}
 
 {% block headnote %}{{ bundle_status(app) }}{% if app.get('version') %}<span class="mono">{{ app.version }}</span>{% endif %}{% endblock %}
 

@@ -11,6 +11,7 @@ import stripes
 import themes
 from fastapi.responses import Response
 from fastapi.templating import Jinja2Templates
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 import apps
 
@@ -137,7 +138,16 @@ class Web:
       )
     )
     self.theme = lambda: themes.pick(theme() if theme else None)
-    self.templates = Jinja2Templates(HERE / "templates")
+    # As kelso-ui sets its own up, so a template they share reads the same in both.
+    self.templates = Jinja2Templates(
+      env=Environment(
+        loader=FileSystemLoader(HERE / "templates"),
+        autoescape=True,
+        undefined=StrictUndefined,
+        trim_blocks=True,
+        lstrip_blocks=True,
+      )
+    )
     self.templates.env.filters["when"] = lambda t: time.strftime(
       "%Y-%m-%d %H:%M %Z", time.localtime(t)
     )

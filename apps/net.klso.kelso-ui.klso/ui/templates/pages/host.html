@@ -1,5 +1,6 @@
 {% extends "frame.html" %}
-{% from "macros.html" import card, status, meter %}
+{% from "macros.html" import status, meter %}
+{% from "shared.html" import card %}
 
 {% block headnote %}
 {%- if issues %}{{ status(issues|length ~ (' needs' if issues|length == 1 else ' need') ~ ' attention', 'danger' if issues[0].kind == 'danger' else 'attention') }}
