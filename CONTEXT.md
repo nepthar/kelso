@@ -1,6 +1,6 @@
-# Kelso Server
+# Kelso
 
-Kelso Server runs apps on hardware you own: an app says what it needs, and kelso
+Kelso runs apps on hardware you own: an app says what it needs, and kelso
 provides it.
 
 ## Language

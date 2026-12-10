@@ -1,11 +1,16 @@
 # Roadmap
 
-1.1 is done when a person with an agent can write an app on their workstation
-and deploy it to the spare computer in the closet running kelso, and end up
-with it running, published and backed up, without the agent guessing at any
-step. Setting up a domain and a Cloudflare account stays the person's job: the
-docs say what to create and which permissions a token needs, and an agent can
-walk them through it.
+1.1 is done when two things are true:
+
+- Someone who could set up Home Assistant can set up a kelso host: paste one
+  command, finish in a browser, and start an app.
+- A person with an agent can write an app on their workstation and deploy it to
+  that host, and end up with it running, published and backed up, without the
+  agent guessing at any step.
+
+Setting up a domain and a Cloudflare account stays the person's job: the docs
+say what to create and which permissions a token needs, and an agent can walk
+them through it.
 
 ## Up Next
 
@@ -30,6 +35,24 @@ Highest-priority items for 1.1, in priority order.
     If this lands, the separate `cloudflare_tunnel` gateway provider goes
     away. To settle first: the wider token this needs, and whether
     `cloudflared` runs inside kelso-gw or stays its own app.
+- **First run.** One path for everyone, in two halves.
+  - *Install.* One pasted command installs docker, `uv` and kelso, runs
+    `kelso init`, and starts kelso-ui. It is a short script kept in this repo
+    at a release tag, and the install guide lists the same steps to run by
+    hand for anyone who won't pipe a script to a shell. It ends by printing
+    the address to open.
+  - *Finish in a browser.* kelso-ui's first page sets the admin password and
+    shows the recovery phrase to write down, then lands on the host page with
+    apps to start. Nothing has to be typed at a prompt.
+  - *The command line stays whole.* `kelso init`, `kelso config` and `kelso
+    secret recovery-phrase` do everything the page does, so an advanced user
+    never has to open it. The script only calls them.
+  - *Reboot or log in again only when needed* (design open). kelsod under
+    systemd's per-user manager cannot reach docker when that manager started
+    before the user joined the `docker` group. To try: running kelsod as a
+    system service for that user, which reads the user's groups when it
+    starts. If nothing avoids it, the script says so and asks for the reboot
+    itself.
 - **`kelso check <path>`.** For bundle development: validate a bundle without
   loading it, catching manifest errors and common source mistakes (a missing
   or non-executable start script, an unserved route port, binding to
@@ -53,10 +76,6 @@ Highest-priority items for 1.1, in priority order.
 
 Smaller 1.1 work, ordered roughly from higher to lower priority.
 
-- **Reboot only when needed.** `kelso init` asks for a reboot only when
-  systemd's per-user manager started before the user joined the `docker`
-  group, which is the one case where kelsod cannot reach docker until it
-  restarts. Otherwise install finishes with kelsod running.
 - **`deploy` version check.** Compare the workstation's and the kelso host's
   kelso versions before copying anything, and refuse with exit 2 when they
   disagree in a way the bundle depends on.
@@ -107,8 +126,10 @@ Parked post-1.1 ideas kept here as brief reminders, not committed specs.
 - **Private-network gateway provider.** Tailscale or similar, alongside the
   others.
 - **Host setup from the workstation.** `kelso host setup <host>` with a
-  workstation-side host list, a cloud-init `user-data` file, and a first-boot
-  page to set the admin password and confirm the recovery phrase.
+  workstation-side host list, and a cloud-init `user-data` file.
+- **An internal domain with a certificate kelso-gw makes itself.** A step
+  before buying a domain. Browsers warn on every app, and some phone apps
+  refuse such a certificate outright, so it is offered with that said.
 - **Idempotent retries and questions as data.** Repeated `start`, `load`,
   `update` and `deploy` converge (`unchanged` on a matching bundle hash,
   deduplicated jobs, `kelso activity wait <id>`), and a refusal for missing
@@ -157,6 +178,8 @@ Small items we run into and want to keep track of.
   but then every kelsod restart, upgrades included, stops group 0 (kelso-ui).
 - **`kelso config <app> --edit` breaks on a long form.** In a terminal, an app
   with more to configure than the terminal has rows runs off the bottom.
+- **Rename `--accept-danger` to `--human-approved`.** The flag an agent must
+  not pass on its own should say who decided.
 - **Full loaded-manifest viewer on the app page.** Let operators open the
   complete loaded manifest in `kelso-ui` rather than only the short summary.
 - **"What kelso does to your containers" reference.** Document everything kelso

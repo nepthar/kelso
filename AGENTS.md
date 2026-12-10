@@ -1,7 +1,7 @@
 # Kelso
 
-Kelso Server runs apps on hardware you own: an app says what it needs, and kelso
-provides it. **Released as 1.0, but with one
+Kelso is a small cloud you own: it runs apps on your hardware, where an app
+says what it needs and kelso provides it. **Released as 1.0, but with one
 operator: no users to migrate, no backwards compatibility.** Delete old code paths rather than
 deprecating them. Don't write migration or compatibility code unless asked.
 This covers the manifest format and the bundles in `apps/` too: change the
@@ -52,6 +52,50 @@ When two competing designs are on the table, use these principles to choose:
   supported workflows: **dev** on a workstation (macOS with Docker Desktop or
   Ubuntu, no `kelsod`) and **hosting** on a kelso host (Ubuntu / Raspberry Pi
   OS with systemd and `kelsod`).
+
+## Positioning
+
+How kelso describes itself in the README, docs and UI.
+
+- **Name and line.** "Kelso: a small cloud you own." The first sentence under
+  it may call kelso a platform: it is the hosting tool, the bundle format, the
+  development workflow, the gateway and the metrics. Subtitle: "No sign-ups.
+  No terms. No privacy policy. Run software like it's 1997."
+- **Who it's for.** Someone who would set up Home Assistant: fine pasting a
+  few commands as long as they work, and knows roughly what Docker is. Not a
+  sysadmin. Setup should be as easy as Home Assistant's, as near as we can get
+  without shipping an OS image.
+- **Who it's not for.** People who want a one-click app store, need failover
+  or many concurrent users, are self-hosting to learn Kubernetes, or are happy
+  tending compose files by hand.
+- **What we lead with, in this order.**
+  1. *Set up your machine once; every app after that just fits.* An app says
+     what it needs, and kelso says how.
+  2. *Best practices built in.* Coherent encrypted backups, restore, updates
+     that back up first, health and metrics in the UI, a gateway with sign-in.
+  3. *It grows with you.* Start on a Raspberry Pi. Point backups at a NAS when
+     you get one. Add the gateway, a domain and accounts when family wants in.
+     Move `data` onto a faster disk by stopping kelso, copying the folder and
+     repointing a link. None of it changes an app.
+  4. *Copy, modify, share.* An app is a bundle of a few files layered onto an
+     existing container image. A repo is a folder pushed to git. Remixing
+     someone's app is editing a text file.
+- **Agents are not the headline.** Being easy for an agent to drive is expected,
+  not a selling point, so it gets a section, not the top. What to claim there,
+  and only while true:
+  - Kelso doesn't leave you stranded: an error states the problem and the next
+    step to fix or undo it.
+  - No surprise hangs waiting on input; failures are fast and say why; a
+    dangerous load needs a flag a person approved.
+  - Everything is inspectable and unix-like: folders, text files, an activity
+    log.
+  - Secrets are cared for: an agent never sees one, kelso never writes one to
+    disk unencrypted, and none is accepted as a command-line argument.
+  - A manifest is small and strict.
+  - Exit codes mean something: 0 done, 1 failed, 2 refused before changing
+    anything.
+- **Be plain about what kelso does not promise.** `docs/security.md` is the
+  model: a technical fact, then what it means for the reader.
 
 ## How to work here
 
@@ -126,11 +170,11 @@ smallest fix. Skip what ruff settles. Don't change code unless asked.
   must be loaded before it runs. *Unloading* removes `var/run/<app_id>/`.
   `kelso` is the tool; `klso` is the bundle format (`KLSO_*`, `${klso.*}`).
   *AppSpec* is a parsed manifest resolved for one app id. The project's display
-  name is *Kelso Server*.
+  name is *Kelso*; see Positioning.
 - **User-facing text says "app".** Help text, CLI output, and the web UI say
   "app". "Bundle" and "manifest" are for app authors and for places where the
   file itself matters (`load`, `backup`). Don't call anything a "stack", and
-  don't position kelso around "home", "cloud", or "data center".
+  describe kelso the way Positioning does.
 - ruff: 88 cols, **2-space indent**, double quotes, py312.
 - **Comments: only what the code can't say.** Default to none. Write one only
   when its absence would let a competent reader introduce a bug — a non-local
