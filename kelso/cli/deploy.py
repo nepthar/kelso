@@ -1,11 +1,13 @@
 import argparse
 import json
 import logging
+import re
 import shlex
 import subprocess
 import sys
 from pathlib import Path
 
+from kelso import VERSION
 from kelso.cli.confirm import Refused
 from kelso.cli.load import review
 from kelso.cli.remote import SSH, remote, remote_request, run_remote
@@ -56,13 +58,16 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     print("Nothing deployed.")
     return
 
-  found = subprocess.run(remote(host, "kelso root"), capture_output=True, text=True)
+  found = subprocess.run(
+    remote(host, "kelso --version && kelso root"), capture_output=True, text=True
+  )
   if found.returncode:
     raise Refused(
       f"Could not run kelso on {host}: {found.stderr.strip()}\n"
       f"Nothing was copied. Check that `ssh {host} '~/.local/bin/kelso root'` works."
     )
-  root = found.stdout.strip()
+  theirs, root = found.stdout.strip().splitlines()
+  _check_version(host, theirs.removeprefix("kelso "))
   dest = f"{root}/{REPOS_DIR}/{LOCAL_REPO}/{source.name}"
 
   asked = subprocess.run(
@@ -100,6 +105,29 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
 
   _ask_for_missing(host, app)
   _check(subprocess.run(remote(host, command)))
+
+
+def _release(version: str) -> tuple[int, int]:
+  found = re.match(r"(\d+)\.(\d+)", version)
+  if not found:
+    raise Refused(
+      f"Could not read a kelso version from {version!r}. Nothing was copied."
+    )
+  return int(found[1]), int(found[2])
+
+
+def _check_version(host: str, theirs: str) -> None:
+  # A newer host is left to refuse what it no longer accepts when it loads the
+  # bundle. An older one would refuse a field it has never heard of, without
+  # saying that an upgrade is the fix.
+  if _release(theirs) < _release(VERSION):
+    raise Refused(
+      f"{host} runs kelso {theirs}, older than the {VERSION} here that checked "
+      f"this bundle, so it may not know everything the manifest uses. Nothing "
+      f"was copied.\n"
+      f"Upgrade kelso on {host} to this release; `kelso agent-help upgrade` "
+      f"says how."
+    )
 
 
 def _ask_for_missing(host: str, app: str) -> None:

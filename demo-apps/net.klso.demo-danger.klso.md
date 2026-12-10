@@ -23,7 +23,7 @@ the web UI prints it on the app card beside the manifest asking for it.
 
 Three things worth noticing in the manifest below:
 
-- `mem_limit` is on the allowlist, so it is *not* in the warning. Only the
+- `shm_size` is on the allowlist, so it is *not* in the warning. Only the
   keys kelso does not model are.
 - `pid = "host"` puts the container in the host's process table: it can see,
   and as root signal, every process on the machine. One line, easy to miss in
@@ -46,7 +46,7 @@ image = "alpine:3"
 cmd   = ["sleep", "infinity"]
 
 [run.main.compose]
-mem_limit  = "64m"           # Allowlisted: shapes the container, warns about nothing.
+shm_size   = "64m"           # Allowlisted: shapes the container, warns about nothing.
 privileged = true            # Host root.
 cap_add    = ["SYS_ADMIN"]   # Capabilities beyond the container default.
 pid        = "host"          # Sees every process on the host.

@@ -14,6 +14,7 @@ from kelso.cli import (
   config,
   cron,
   deploy,
+  dev,
   doctor,
   init,
   load,
@@ -64,6 +65,7 @@ COMMANDS = [
   logs,
   shell,
   deploy,
+  dev,
   net,
   root,
   backup,
@@ -79,6 +81,7 @@ COMMANDS = [
 
 HELP = """\
 Develop
+  dev check PATH    Check an app bundle without loading it
   deploy PATH HOST  Copy an app bundle to a host, and start or update it there
 
 Apps

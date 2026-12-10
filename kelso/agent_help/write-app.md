@@ -34,13 +34,18 @@ sidecar on top without maintaining a custom image.
    ````
 
    `kelso agent-help manifest` is the full reference. Pin image tags to a
-   version; `latest` is whatever the host pulled last. A route is HTTP or HTTPS;
+   version; `latest` is whatever the host pulled last. Give each run unit a
+   `mem_limit` (`mem_limit = "256m"`): the host is often a small machine, and
+   kelso sets no limit of its own. A route is HTTP or HTTPS;
    anything else (UDP, discovery, a raw TCP protocol) goes under
    `[run.main.ports]`. To let a gateway sign visitors in as the app's
    accounts, see `kelso agent-help sign-in`.
 
-2. **Check it without running it:** `kelso status <path> --all` prints what
-   the manifest resolves to, or every parse error with the key that caused it.
+2. **Check it without running it:** `kelso dev check <path>` lists everything
+   wrong with the bundle at once, each with its fix: manifest errors, files
+   the manifest names that are missing, a start script that is not executable.
+   It exits 1 on problems; its warnings are guesses to look at, not failures.
+   `kelso status <path> --all` prints what the manifest resolves to.
 
 3. **Run it:** `kelso start --dev <path> --wait` loads the bundle folder as a
    dev app and starts it. A dev app's folders are linked to the bundle folder,
@@ -70,6 +75,9 @@ sidecar on top without maintaining a custom image.
   name, or `volume.<name>` for a host volume, whose tag must exist in that
   host's `config.toml` first. Then deploy again. A secret is for a person to
   set: `kelso config <app> --edit --host <host>`.
+- **The host runs an older kelso.** Deploy refuses and copies nothing when the
+  host's release is older than the one here, since it may not know everything
+  the manifest uses. Upgrade kelso on the host; `kelso agent-help upgrade`.
 - **The host has the app from somewhere else.** Deploy refuses and copies
   nothing. The message says where it was loaded from.
 

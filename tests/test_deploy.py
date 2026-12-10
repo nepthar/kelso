@@ -19,7 +19,9 @@ ROOT = "/srv/kelso"
 
 @pytest.fixture
 def remote(kelso_env, monkeypatch):
-  box = SimpleNamespace(calls=[], cwds=[], inputs=[], source="", fields=[])
+  box = SimpleNamespace(
+    calls=[], cwds=[], inputs=[], source="", fields=[], version=kelso.VERSION
+  )
 
   def run(argv, **kwargs):
     if argv[0] == "ssh":
@@ -28,8 +30,8 @@ def remote(kelso_env, monkeypatch):
     box.cwds.append(kwargs.get("cwd"))
     box.inputs.append(kwargs.get("input"))
     code, out = 0, ""
-    if argv[-1] == "kelso root":
-      out = f"{ROOT}\n"
+    if argv[-1] == "kelso --version && kelso root":
+      out = f"kelso {box.version}\n{ROOT}\n"
     elif argv[-1] == f"kelso status {APP} --json":
       loaded = {"app": APP, "loaded": True, "bundle": box.source, "repo": None}
       code, out = (0, json.dumps(loaded)) if box.source else (1, "")
@@ -135,6 +137,20 @@ def test_deploy_refuses_a_volume_whose_files_are_missing(kelso_env, remote):
   assert done.returncode == 2
   assert "[volumes.src] names src" in done.stderr
   assert remote.calls == []
+
+
+def test_deploy_refuses_a_host_on_an_older_release(kelso_env, remote):
+  remote.version = "0.9.4 (abc1234)"
+  done = kelso_env.run("deploy", str(remote.bundle), "box")
+  assert done.returncode == 2
+  assert "box runs kelso 0.9.4 (abc1234), older than" in done.stderr
+  assert "kelso agent-help upgrade" in done.stderr
+  assert not any(argv[0] == "rsync" for argv in remote.calls)
+
+
+def test_deploy_goes_ahead_to_a_host_on_a_newer_release(kelso_env, remote):
+  remote.version = "99.0.0"
+  assert kelso_env.run("deploy", str(remote.bundle), "box").returncode == 0
 
 
 def test_deploy_refuses_an_app_loaded_from_elsewhere(kelso_env, remote):

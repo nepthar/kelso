@@ -195,6 +195,8 @@ _COMPOSE_MANAGED_KEYS = frozenset(
     "restart",
     "network_mode",
     "healthcheck",
+    "mem_limit",
+    "cpus",
   }
 )
 
@@ -212,11 +214,9 @@ _COMPOSE_ALLOWED_KEYS = frozenset(
     "profiles",
     # Resources.
     "deploy",
-    "cpus",
     "cpu_shares",
     "cpu_period",
     "cpu_quota",
-    "mem_limit",
     "mem_reservation",
     "memswap_limit",
     "shm_size",
@@ -246,6 +246,9 @@ def unlisted_compose_options(compose: Mapping[str, Any]) -> dict[str, Any]:
   return {k: compose[k] for k in sorted(compose) if k not in _COMPOSE_ALLOWED_KEYS}
 
 
+_MEM_LIMIT = r"^[1-9][0-9]*(b|k|m|g|kb|mb|gb)$"
+
+
 class RunEntry(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
@@ -264,8 +267,12 @@ class RunEntry(BaseModel):
   healthcheck: str | list[str] | None = Field(default=None, min_length=1)
   # `[connections]` to give this unit beyond the ones its env references.
   connections: list[Identifier] = Field(default_factory=list)
+  # The most memory the unit may use, as docker writes it ("256m", "1g"), and
+  # the most CPUs (0.5 is half of one). Unset, there is no limit.
+  mem_limit: str | None = Field(default=None, pattern=_MEM_LIMIT)
+  cpus: float | None = Field(default=None, gt=0)
   # Escape hatch: copied verbatim into this unit's compose service for
-  # anything kelso doesn't model (ulimits, mem_limit, ...).
+  # anything kelso doesn't model (ulimits, shm_size, ...).
   compose: dict[str, Any] = Field(default_factory=dict)
 
   @model_validator(mode="after")

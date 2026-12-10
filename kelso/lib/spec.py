@@ -141,6 +141,8 @@ class AppRunUnit:
   # Names in `[connections]` this unit lists or its env references. A mounted kind is
   # mounted only into these units; a network kind is app-wide regardless.
   connections: tuple[str, ...]
+  mem_limit: str | None
+  cpus: float | None
   compose_extra: Mapping[str, Any]
 
 
@@ -354,6 +356,8 @@ def _resolve_run_units(
       shell=tuple(run_entry.shell),
       healthcheck=_healthcheck_argv(run_entry),
       connections=unit_connections(manifest, run_entry),
+      mem_limit=run_entry.mem_limit,
+      cpus=run_entry.cpus,
       compose_extra=run_entry.compose,
     )
 

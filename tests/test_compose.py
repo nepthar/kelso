@@ -372,6 +372,43 @@ compose = { stop_grace_period = "30s" }
   assert services["side"]["stop_grace_period"] == "30s"
 
 
+LIMITED = """\
+[app]
+version = "1"
+network_mode = "open"
+
+[run.main]
+image = "redis:7"
+%s
+
+[run.side]
+image = "alpine"
+"""
+
+
+def test_a_units_limits_reach_its_service_and_no_other(tmp_path):
+  spec = spec_of(tmp_path, LIMITED % 'mem_limit = "256m"\ncpus = 0.5')
+
+  services = make_compose_dict(spec, run_data(spec))["services"]
+
+  assert (services["main"]["mem_limit"], services["main"]["cpus"]) == ("256m", 0.5)
+  assert not {"mem_limit", "cpus"} & services["side"].keys()
+
+
+@pytest.mark.parametrize(
+  "line", ['mem_limit = "lots"', 'mem_limit = "0m"', "cpus = 0", 'cpus = "half"']
+)
+def test_a_limit_docker_would_not_take_is_refused(line):
+  with pytest.raises(ConfigError, match="mem_limit|cpus"):
+    parse_manifest((LIMITED % line).encode(), AppID("limited"), Path("m.toml"))
+
+
+def test_limits_set_as_compose_options_are_pointed_at_the_fields():
+  manifest = LIMITED % 'compose = { mem_limit = "256m", cpus = 1 }'
+  with pytest.raises(ConfigError, match="kelso manages these.*cpus, mem_limit"):
+    parse_manifest(manifest.encode(), AppID("limited"), Path("m.toml"))
+
+
 def test_a_dollar_in_cmd_reaches_the_container(tmp_path):
   spec = spec_of(
     tmp_path,
@@ -740,7 +777,7 @@ network_mode = "open"
 
 [run.main]
 image = "alpine"
-compose = { mem_limit = "256m", user = "1000:1000", depends_on = ["db"] }
+compose = { pids_limit = 256, user = "1000:1000", depends_on = ["db"] }
 
 [run.db]
 image = "postgres:16"
@@ -764,7 +801,7 @@ network_mode = "open"
 
 [run.main]
 image = "alpine"
-compose = { privileged = true, devcies = ["/dev/sda"], mem_limit = "256m" }
+compose = { privileged = true, devcies = ["/dev/sda"], pids_limit = 256 }
 
 [run.side]
 image = "alpine"
@@ -775,7 +812,7 @@ compose = { pid = "host" }
   main, side = spec.compose_warnings
 
   assert main.run_unit == "main"
-  # mem_limit is allowed, so it is not part of what the operator is shown.
+  # pids_limit is allowed, so it is not part of what the operator is shown.
   assert main.options == {"devcies": ["/dev/sda"], "privileged": True}
   assert side.options == {"pid": "host"}
 

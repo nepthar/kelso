@@ -1380,6 +1380,43 @@ def test_doctor_says_only_that_all_is_well(kelso_env):
   assert result.stdout == "No problems found\n"
 
 
+def test_doctor_json_carries_each_finding_and_still_exits_1(kelso_env):
+  (kelso_env.volumes_root / "logs").symlink_to(kelso_env.root.parent / "gone")
+
+  result = kelso_env.run("doctor", "--json")
+
+  assert result.returncode == 1
+  found = json.loads(result.stdout)
+  assert found["warnings"] == []
+  assert [f["subject"] for f in found["problems"]] == ["volumes logs"]
+  assert "which does not exist" in found["problems"][0]["message"]
+
+
+def test_doctor_json_on_a_healthy_host_is_two_empty_lists(kelso_env):
+  result = kelso_env.run("doctor", "--json")
+  assert result.returncode == 0
+  assert json.loads(result.stdout) == {"problems": [], "warnings": []}
+
+
+def test_doctor_warns_when_the_host_cannot_enforce_a_memory_limit(
+  kelso_env, monkeypatch
+):
+  real = kelso.lib.doctor.docker_run_command
+
+  def docker(cmd, **kwargs):
+    if cmd == ["info"]:
+      return DockerReturn(returncode=0, data=[{"MemoryLimit": False}])
+    return real(cmd, **kwargs)
+
+  monkeypatch.setattr(kelso.lib.doctor, "docker_run_command", docker)
+
+  prognosis = _diagnose(kelso_env)
+
+  assert prognosis.problems == ()
+  assert [f.subject for f in prognosis.warnings] == ["memory limits"]
+  assert "cgroup_enable=memory" in prognosis.warnings[0].message
+
+
 def test_doctor_reports_orphaned_routes(kelso_env):
   kelso_env.seed_db(
     {

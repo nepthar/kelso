@@ -53,12 +53,6 @@ Highest-priority items for 1.1, in priority order.
     system service for that user, which reads the user's groups when it
     starts. If nothing avoids it, the script says so and asks for the reboot
     itself.
-- **`kelso check <path>`.** For bundle development: validate a bundle without
-  loading it, catching manifest errors and common source mistakes (a missing
-  or non-executable start script, an unserved route port, binding to
-  `127.0.0.1`) and reporting all problems at once, each with its fix. No JSON
-  Schema. The name is not settled; `kelso dev check <path>` is the other
-  candidate.
 - **Demo apps to copy.** Three bundles an agent or a person starts from: a
   FastAPI app, a Ruby on Rails app, and a static site, each on a pinned
   runtime image with an `app` volume and a start script that installs
@@ -67,23 +61,14 @@ Highest-priority items for 1.1, in priority order.
   every demo app: split them into *demos to copy* and *demos that show or
   test a feature* (the `demo-login-*` set is the second kind), and drop the
   ones that earn nothing.
-- **Resource limits.** First-class `mem_limit` and `cpus` on a run unit, with
-  no defaults. `kelso doctor` reports when the host cannot enforce a memory
-  limit (the memory cgroup is off by default on Raspberry Pi OS) and names the
-  fix. `write-app` tells an author to set them.
 
 ## Rest of 1.1
 
 Smaller 1.1 work, ordered roughly from higher to lower priority.
 
-- **`deploy` version check.** Compare the workstation's and the kelso host's
-  kelso versions before copying anything, and refuse with exit 2 when they
-  disagree in a way the bundle depends on.
 - **`kelso cron run <app> <job> --wait` and `kelso cron runs <app>`.** Run a
   scheduled job now and read past runs and their output, without waiting for
   the schedule.
-- **`kelso doctor --json`.** The `{subject, problem, fix}` records as JSON,
-  matching `status <app>` and `config`. Mutation commands stay prose.
 - **Routes guide.** kelso-gw first, including the Cloudflare token and its
   permissions and the tunnel path; then Nginx Proxy Manager, Pangolin,
   `route_address`, and assigning and checking routes. One sentence on

@@ -210,7 +210,22 @@ def _backup_problems(ctx: KelsoCtx) -> list[Finding]:
 def _docker_warnings() -> list[Finding]:
   major = server_major()
   problem = docker_too_old(major) if major is not None else None
-  return [Finding("the docker daemon", problem)] if problem else []
+  findings = [Finding("the docker daemon", problem)] if problem else []
+  try:
+    info = docker_run_command(["info"]).data
+  except (DockerError, OSError):
+    return findings
+  if info and info[0].get("MemoryLimit") is False:
+    findings.append(
+      Finding(
+        "memory limits",
+        "this host cannot enforce them, so an app's `mem_limit` does nothing. "
+        "The kernel's memory cgroup is off, as it is by default on Raspberry "
+        "Pi OS: add `cgroup_enable=memory cgroup_memory=1` to the one line in "
+        "/boot/firmware/cmdline.txt and reboot.",
+      )
+    )
+  return findings
 
 
 def _backup_warnings(ctx: KelsoCtx) -> list[Finding]:

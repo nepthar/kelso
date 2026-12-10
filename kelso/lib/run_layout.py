@@ -810,6 +810,11 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
 
     service["environment"] = environment
 
+    if run_unit.mem_limit:
+      service["mem_limit"] = run_unit.mem_limit
+    if run_unit.cpus:
+      service["cpus"] = run_unit.cpus
+
     # Manifest [run.<unit>.compose] passthrough; the manifest validator
     # guarantees it never shadows a kelso-managed key.
     service.update(run_unit.compose_extra)
