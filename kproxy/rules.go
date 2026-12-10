@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"golang.org/x/net/publicsuffix"
 )
@@ -610,6 +611,10 @@ func writeRulesFile(path string, r *Rules) error {
 	perm := os.FileMode(0o644)
 	if fi, err := os.Stat(path); err == nil {
 		perm = fi.Mode().Perm()
+		// Keep the file its owner's: kproxy runs as root in its container.
+		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+			tmp.Chown(int(st.Uid), int(st.Gid))
+		}
 	}
 	if err := tmp.Chmod(perm); err != nil {
 		tmp.Close()

@@ -310,7 +310,11 @@ def write_kproxy_rules(run_data: AppRunData) -> None:
     return
   root = run_data.run_path / kproxy.KPROXY_RUN_DIR
   root.mkdir(exist_ok=True)
-  (root / "rules.txt").write_text(run_data.restricted.rules)
+  # Replaced, not rewritten: kproxy runs as root and saves this file by
+  # renaming over it, which leaves one the kelso user cannot write to.
+  incoming = root / ".rules.txt.kelso"
+  incoming.write_text(run_data.restricted.rules)
+  os.replace(incoming, root / "rules.txt")
 
 
 @dataclass(frozen=True)

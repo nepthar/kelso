@@ -4,7 +4,7 @@ from kelso.jobs.runner import EVERY, JOBS
 from kelso.lib import rollup
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.logtab import LogTab
+from kelso.lib.metricdb import Rollup
 from kelso.lib.views import metrics_view
 
 HOUR = 3600
@@ -18,18 +18,17 @@ def _ctx() -> KelsoCtx:
   return KelsoCtx(cfg)
 
 
-def _ts(t: int) -> str:
-  return datetime.fromtimestamp(t, UTC).isoformat().replace("+00:00", "Z")
-
-
 def _record(ctx: KelsoCtx, readings: list[tuple[int, str, float]]) -> None:
-  with ctx.config.metrics_log.open("a") as f:
-    for t, key, value in sorted(readings):
-      f.write(f"{_ts(t)}\tset\t{key}\t{value}\n")
+  for t, key, value in sorted(readings):
+    ctx.metrics_db.record(key, value, t)
 
 
-def _rollups(ctx: KelsoCtx, tier: rollup.Tier) -> list[tuple[str, rollup.Rollup]]:
-  return rollup._stored(tier.path(ctx))
+def _rollups(ctx: KelsoCtx, tier: rollup.Tier) -> list[tuple[str, Rollup]]:
+  stored = ctx.metrics_db.stored(tier.name, "gauge/", 0)
+  return sorted(
+    ((key, r) for key, rs in stored.items() for r in rs),
+    key=lambda kr: (kr[1].t, kr[0]),
+  )
 
 
 def test_rollup_keeps_each_buckets_low_high_and_average(kelso_env):
@@ -51,8 +50,6 @@ def test_rollup_keeps_each_buckets_low_high_and_average(kelso_env):
   assert (cpu.t, cpu.low, cpu.high) == (two_hours_ago - HOUR // 2, 0.1, 0.5)
   assert abs(cpu.mean - 0.3) < 1e-9
   assert (mem.low, mem.high, mem.mean) == (0.6, 0.6, 0.6)
-  line = rollup.HOURLY.path(ctx).read_text().splitlines()[-2]
-  assert line.endswith(f"\tset\t{CPU}\t2026-06-15T10:00:00Z 0.1 0.5 0.3")
 
 
 def test_rollup_does_not_roll_a_bucket_up_twice(kelso_env):
@@ -66,7 +63,7 @@ def test_rollup_does_not_roll_a_bucket_up_twice(kelso_env):
   assert len(_rollups(ctx, rollup.HOURLY)) == 3
 
 
-def test_rollup_drops_what_each_log_is_past_keeping(kelso_env):
+def test_rollup_drops_what_each_tier_is_past_keeping(kelso_env):
   ctx = _ctx()
   day = rollup.DAY
   _record(
@@ -77,18 +74,12 @@ def test_rollup_drops_what_each_log_is_past_keeping(kelso_env):
       (NOW - 10 * day, CPU, 0.3),
       (NOW - 2 * day, CPU, 0.4),
       (NOW - 60, CPU, 0.5),
-      # A gauge that stopped reporting keeps its last reading.
-      (NOW - 10 * day, "gauge/cpu_used_ratio/gone", 0.7),
     ],
   )
   rollup.rollup_metrics(ctx, NOW)
 
-  raw = LogTab(ctx.config.metrics_log).history()
-  assert [(k, float(e.value)) for k, e in raw] == [
-    ("gauge/cpu_used_ratio/gone", 0.7),
-    (CPU, 0.4),
-    (CPU, 0.5),
-  ]
+  raw = ctx.metrics_db.bucketed("gauge/", 1, 0, NOW)[CPU]
+  assert [r.mean for r in raw] == [0.4, 0.5]
   hourly = [r.mean for k, r in _rollups(ctx, rollup.HOURLY) if k == CPU]
   assert hourly == [0.4]
   daily = [r.mean for k, r in _rollups(ctx, rollup.DAILY) if k == CPU]

@@ -1,7 +1,7 @@
 import json
 import re
 import socket
-from datetime import UTC, datetime, timedelta
+import time
 from pathlib import Path
 
 import pytest
@@ -1153,13 +1153,8 @@ def test_route_assignment_is_recorded_without_calling_the_provider(
 # --- metrics ---------------------------------------------------------------
 
 
-def _gauge_line(ago_s: int, name: str, value: str) -> str:
-  ts = (
-    (datetime.now(UTC) - timedelta(seconds=ago_s))
-    .isoformat(timespec="seconds")
-    .replace("+00:00", "Z")
-  )
-  return f"{ts}\tset\tgauge/{name}\t{value}\n"
+def _record_ago(ago_s: int, name: str, value: float) -> None:
+  ctx().metrics_db.record(f"gauge/{name}", value, int(time.time()) - ago_s)
 
 
 def test_metrics_empty_when_nothing_recorded(kelso_env, client):
@@ -1187,8 +1182,7 @@ def test_metrics_returns_recent_gauge_history(kelso_env, client):
 
 def test_metrics_drops_points_older_than_hours(kelso_env, client):
   c = ctx()
-  with c.config.metrics_log.open("a") as f:
-    f.write(_gauge_line(7200, "host_cpu_used_ratio", "0.9"))
+  _record_ago(7200, "host_cpu_used_ratio", 0.9)
   c.record_gauge("host_cpu_used_ratio", 0.2)
 
   body = client.get("/metrics?prefix=host_cpu_used_ratio&hours=1").json()

@@ -7,7 +7,6 @@ from kelso.jobs.runner import EVERY
 from kelso.lib import activity
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.logtab import LogTab
 from kelso.lib.metric import (
   KelsoDisk,
   _mem_bytes,
@@ -134,7 +133,7 @@ def test_record_host_stats_samples_cpu_until_it_has_a_gap(kelso_env, monkeypatch
   monkeypatch.setattr("kelso.lib.metric.cpu_used_ratio", lambda: 0.3)
   ctx = _ctx(kelso_env)
   record_host_stats(ctx)
-  assert ctx.read_gauges("host_cpu")["gauge/host_cpu_used_ratio"].value == "0.3"
+  assert ctx.read_gauges("host_cpu")["gauge/host_cpu_used_ratio"].value == 0.3
 
 
 def test_mem_used_ratio_from_available(monkeypatch):
@@ -199,7 +198,7 @@ def test_record_host_stats_skips_unavailable_gauges(kelso_env, monkeypatch):
   assert n == 2
   assert (
     ctx.read_gauges("host_drive_used_ratio/")["gauge/host_drive_used_ratio/root"].value
-    == "0.3"
+    == 0.3
   )
 
 
@@ -212,18 +211,3 @@ def test_record_volume_sizes_skips_missing_host_paths(kelso_env):
   assert "gauge/var_size_bytes" in ctx.read_gauges("var_size_bytes")
   assert "gauge/repos_size_bytes" in ctx.read_gauges("repos_size_bytes")
   assert ctx.read_gauges("backups_size_bytes") == {}
-
-
-def test_a_context_reads_the_metrics_log_once(kelso_env, monkeypatch):
-  _ctx(kelso_env).record_gauge("host_cpu_used_ratio", 0.2)
-  parses = []
-  history = LogTab.history
-  monkeypatch.setattr(
-    LogTab, "history", lambda self, *a: parses.append(1) or history(self, *a)
-  )
-  ctx = _ctx(kelso_env)
-  assert ctx.read_gauges("host_cpu")
-  assert ctx.read_gauges("host_")
-  assert len(parses) == 1
-  assert _ctx(kelso_env).read_gauges("host_cpu")
-  assert len(parses) == 2
