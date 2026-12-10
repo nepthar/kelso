@@ -91,13 +91,13 @@ for (const dialog of document.querySelectorAll("dialog[data-open-now]")) dialog.
 // says when that was and what each read then (graphs.js).
 const graphs = document.querySelector(".graphs");
 if (graphs) {
-  const DAY = 86400e3, drawn = Date.now();
+  const since = Number(graphs.dataset.since), until = Number(graphs.dataset.until);
   function whens(text) {
     for (const el of graphs.querySelectorAll(".graph-when")) el.textContent = text;
   }
   scrubGraphs(
     graphs,
-    (at) => whens(new Date(drawn - (1 - at) * DAY).toLocaleTimeString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })),
+    (at) => whens(new Date((since + at * (until - since)) * 1000).toLocaleTimeString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })),
     () => whens(""),
   );
 }

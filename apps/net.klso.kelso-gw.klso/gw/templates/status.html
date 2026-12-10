@@ -46,7 +46,7 @@
 
 {% call card("History", note="The last 24 hours, as kelso collected them") %}
 {% if history %}
-<div class="graphs">{% for g in history %}{{ graph(g) }}{% endfor %}</div>
+<div class="graphs" data-since="{{ history.since }}" data-until="{{ history.until }}">{% for g in history.graphs %}{{ graph(g) }}{% endfor %}</div>
 {% else %}
 {{ empty("History needs kelsod.") }}
 {% endif %}

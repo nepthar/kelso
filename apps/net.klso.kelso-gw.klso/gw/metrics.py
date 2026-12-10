@@ -119,6 +119,14 @@ class Graph(NamedTuple):
   only: float | None = None
 
 
+class History(NamedTuple):
+  """The graphs, and the time they span left to right, in seconds since the epoch."""
+
+  since: int
+  until: int
+  graphs: list[Graph]
+
+
 class Metrics:
   """The gateway's counters, its pending traffic rows, and its reads of kelsod's history."""
 
@@ -253,19 +261,20 @@ class Metrics:
       raise RuntimeError(f"kelsod answered {response.status}")
     return body
 
-  def history(self) -> list[Graph] | None:
+  def history(self) -> History | None:
     """24 hours of requests and sign-in attempts a second, from kelsod; None without it."""
     try:
       reply = self.fetch()
       prefix = f"app/{self._app_id}/"
       since, until = reply["since"], reply["until"]
-      return [
+      graphs = [
         _graph(title, _sum(reply["metrics"], prefix, name), since, until)
         for title, name in (
           ("Requests a second", "gw_requests_total"),
           ("Sign-in attempts a second", "gw_sign_in_attempts_total"),
         )
       ]
+      return History(since, until, graphs)
     except Exception as e:
       log.info("no history from kelsod: %s", e)
       return None

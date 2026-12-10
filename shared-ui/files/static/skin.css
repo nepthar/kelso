@@ -90,7 +90,7 @@ pre code { background: none; }
 th { font-size: 12px; font-weight: 500; color: var(--ink-3); border-bottom: 1px solid var(--line); }
 td { border-bottom: 1px solid var(--strip); }
 tbody tr:last-child td { border-bottom: 0; }
-tbody tr:nth-child(even) { background: var(--ground); }
+tbody tr:nth-child(even) { background: var(--foot); }
 td.name, td.key { font-weight: 500; }
 .reachable .key { font: 500 12px var(--mono); }
 td.muted { color: var(--ink-3); }
