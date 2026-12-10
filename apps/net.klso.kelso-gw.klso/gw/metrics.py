@@ -14,6 +14,8 @@ per app.
 import asyncio
 import json
 import logging
+import os
+import shutil
 import time
 from collections import Counter, deque
 from pathlib import Path
@@ -28,7 +30,8 @@ import apps
 log = logging.getLogger("kelso.gw")
 HOUR = 3600
 DAY = 86400
-READ_BYTES = 1024 * 1024
+ACCESS_LOG_BYTES = 32 * 1024 * 1024
+ACCESS_LOG_KEEP = 3
 FLUSH_SECONDS = 60
 GRAPH_WIDTH, GRAPH_HEIGHT = 1000, 100
 CLASSES = ("2xx", "3xx", "4xx", "5xx")
@@ -37,51 +40,58 @@ OUTCOMES = ("ok", "refused", "wrong")
 
 
 class AccessLog:
-  """Traefik's access log, read as it grows: each whole line once, across rotation."""
+  """Traefik's access log, held open: each whole line once, and trimmed when long."""
 
-  def __init__(self, path: Path):
+  def __init__(self, path: Path, max_bytes: int = ACCESS_LOG_BYTES):
     self.path = path
-    self.at: int | None = None
+    self.max_bytes = max_bytes
+    self._file = None
+    self._part = b""
+    # What was logged before this start was counted by the last one.
+    self._skip = True
 
   def read(self) -> list[bytes]:
-    """The whole lines added since the last read. The first read starts at the end."""
-    try:
-      size = self.path.stat().st_size
-    except OSError:
-      self.at = 0
-      return []
-    if self.at is None:
-      self.at = size
-      return []
-    lines = []
-    if size < self.at:
-      # rotate_access_log copied the log to .1 before emptying it.
-      rotated = self.path.with_name(self.path.name + ".1")
-      lines, _ = _lines(rotated, self.at)
-      self.at = 0
-    more, self.at = _lines(self.path, self.at)
-    return lines + more
+    """The whole lines added since the last read."""
+    if self._file is None:
+      try:
+        self._file = self.path.open("rb")
+      except OSError:
+        # Traefik has not made it yet; when it does, all of it is new.
+        self._skip = False
+        return []
+      if self._skip:
+        self._file.seek(0, os.SEEK_END)
+    *lines, self._part = (self._part + self._file.read()).split(b"\n")
+    if rotate_access_log(self.path, max_bytes=self.max_bytes):
+      self._file.seek(0)
+      self._part = b""
+    return lines
 
 
-def _lines(path: Path, at: int) -> tuple[list[bytes], int]:
-  """The whole lines in `path` from byte `at` to its end, and the byte after them."""
-  lines = []
+def rotate_access_log(
+  access_log: Path, *, max_bytes: int = ACCESS_LOG_BYTES, keep: int = ACCESS_LOG_KEEP
+) -> bool:
+  """Copy-truncates `access_log` past `max_bytes`, keeping `keep` rotated copies.
+
+  Traefik holds an open fd in another container, so copy-then-truncate keeps
+  it appending to the live path without needing a signal across containers.
+  """
+  tmp = access_log.with_name(f".{access_log.name}.1.tmp")
   try:
-    with path.open("rb") as f:
-      f.seek(at)
-      while data := f.read(READ_BYTES):
-        whole = data.rfind(b"\n") + 1
-        # A line longer than one read is skipped, or the reader would never get past it.
-        if not whole and len(data) == READ_BYTES:
-          whole = len(data)
-        lines += data[:whole].splitlines()
-        at += whole
-        if len(data) < READ_BYTES:
-          break
-        f.seek(at)
+    if access_log.stat().st_size <= max_bytes:
+      return False
+    if keep > 0:
+      shutil.copyfile(access_log, tmp)
+      for i in range(keep, 1, -1):
+        older = access_log.with_name(f"{access_log.name}.{i - 1}")
+        if older.exists():
+          os.replace(older, access_log.with_name(f"{access_log.name}.{i}"))
+      os.replace(tmp, access_log.with_name(f"{access_log.name}.1"))
+    os.truncate(access_log, 0)
+    return True
   except OSError:
-    pass
-  return lines, at
+    tmp.unlink(missing_ok=True)
+    return False
 
 
 def status_class(status) -> str:
@@ -177,7 +187,7 @@ class Metrics:
         pending[1] += errors
 
   async def run(self, access_log: Path) -> None:
-    """Follows the access log, and flushes traffic once a minute."""
+    """Follows the access log, trimming it, and flushes traffic once a minute."""
     follower = AccessLog(access_log)
     flushed = time.time()
     while True:

@@ -2,7 +2,6 @@ import asyncio
 import json
 import time
 
-import admin as admin_mod
 import metrics
 from starlette.testclient import TestClient
 from test_visitor import MEALIE_HOST, forward_auth, post_passcode, setup_mealie
@@ -19,7 +18,7 @@ def line(host="mealie.example.com", status=200, address="10.0.0.9", entry="webse
   )
 
 
-def test_follower_reads_each_line_once_and_survives_rotation(tmp_path):
+def test_follower_reads_each_line_once_and_trims_a_long_log(tmp_path):
   log = tmp_path / "access.log"
   log.write_text("old\n")
   follower = metrics.AccessLog(log)
@@ -33,13 +32,24 @@ def test_follower_reads_each_line_once_and_survives_rotation(tmp_path):
   assert follower.read() == [b"bc", b"d"]
   assert follower.read() == []
 
+  follower.max_bytes = 1
   with log.open("a") as f:
     f.write("e\nf\n")
-  assert admin_mod.rotate_access_log(log, max_bytes=1, keep=2)
+  assert follower.read() == [b"e", b"f"]
+  assert log.read_text() == "" and (tmp_path / "access.log.1").read_text().endswith(
+    "f\n"
+  )
   with log.open("a") as f:
     f.write("g\n")
-  assert follower.read() == [b"e", b"f", b"g"]
+  assert follower.read() == [b"g"]
+
+
+def test_follower_reads_a_log_made_after_it_started_from_its_first_line(tmp_path):
+  log = tmp_path / "access.log"
+  follower = metrics.AccessLog(log)
   assert follower.read() == []
+  log.write_text("a\n")
+  assert follower.read() == [b"a"]
 
 
 def test_metrics_text_counts_requests_and_sign_ins(gateway, admin, visitor):

@@ -7,7 +7,6 @@ import logging
 import os
 import re
 import secrets
-import shutil
 import time
 from pathlib import Path
 from typing import NamedTuple
@@ -30,8 +29,6 @@ SUBDOMAIN = re.compile(
 ADDRESS = re.compile(r"[A-Za-z0-9.:-]+")
 TOKEN_NAME = re.compile(r"[A-Za-z0-9._-]{1,40}")
 ACCOUNTS = "/admin/domain-accounts"
-ACCESS_LOG_BYTES = 32 * 1024 * 1024
-ACCESS_LOG_KEEP = 3
 ACCESS_LOG_TAIL = 64 * 1024
 
 
@@ -108,39 +105,6 @@ def _requests(access_log: Path, after: int | None):
       }
     )
   return rows, start + whole
-
-
-def rotate_access_log(
-  access_log: Path, *, max_bytes: int = ACCESS_LOG_BYTES, keep: int = ACCESS_LOG_KEEP
-) -> bool:
-  """Copy-truncates `access_log` past `max_bytes`, keeping `keep` rotated copies.
-
-  Traefik holds an open fd in another container, so copy-then-truncate keeps
-  it appending to the live path without needing a signal across containers.
-  """
-  tmp = access_log.with_name(f".{access_log.name}.1.tmp")
-  try:
-    if access_log.stat().st_size <= max_bytes:
-      return False
-    if keep > 0:
-      shutil.copyfile(access_log, tmp)
-      for i in range(keep, 1, -1):
-        older = access_log.with_name(f"{access_log.name}.{i - 1}")
-        if older.exists():
-          os.replace(older, access_log.with_name(f"{access_log.name}.{i}"))
-      os.replace(tmp, access_log.with_name(f"{access_log.name}.1"))
-    os.truncate(access_log, 0)
-    return True
-  except OSError:
-    tmp.unlink(missing_ok=True)
-    return False
-
-
-async def trim_access_log(access_log: Path) -> None:
-  """Rotates Traefik's access log off the event loop whenever it exceeds its limit."""
-  while True:
-    await asyncio.to_thread(rotate_access_log, access_log)
-    await asyncio.sleep(60)
 
 
 def build_admin(gw) -> FastAPI:

@@ -43,18 +43,18 @@ def test_asking_for_requests_is_not_the_admin_using_the_page(gateway, admin):
 
 
 def test_access_log_rotates_with_copy_truncate(tmp_path):
-  import admin as admin_mod
+  import metrics
 
   log = tmp_path / "access.log"
-  assert not admin_mod.rotate_access_log(log, max_bytes=10, keep=2)
+  assert not metrics.rotate_access_log(log, max_bytes=10, keep=2)
 
   log.write_text("short")
-  assert not admin_mod.rotate_access_log(log, max_bytes=10, keep=2)
+  assert not metrics.rotate_access_log(log, max_bytes=10, keep=2)
   assert log.read_text() == "short"
 
   for batch in ("first-batch-1", "second-batch-2", "third-batch-3"):
     log.write_text(batch)
-    assert admin_mod.rotate_access_log(log, max_bytes=10, keep=2)
+    assert metrics.rotate_access_log(log, max_bytes=10, keep=2)
     assert log.read_text() == ""
 
   assert (tmp_path / "access.log.1").read_text() == "third-batch-3"

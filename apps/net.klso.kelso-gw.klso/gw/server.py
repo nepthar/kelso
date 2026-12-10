@@ -141,7 +141,6 @@ async def main() -> None:
       uvicorn.Server(plain).serve(),
       uvicorn.Server(behind).serve(),
       uvicorn.Server(counts).serve(),
-      admin.trim_access_log(cfg.access_log),
       gw.metrics.run(cfg.access_log),
       gw.sessions.run(),
     )
