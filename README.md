@@ -33,28 +33,31 @@ Would you rather not pipe a script into a shell? The [install guide](docs/instal
 
 ## What an app looks like
 
-An app is a *bundle*: a `manifest.toml` and any files it ships. The manifest says what the app needs and nothing about your machine.
+An app is a *bundle*: a `manifest.toml` and any files it ships. The manifest says what the app needs and nothing about your machine. This is the [weather board](demo-apps/net.klso.weatherboard.klso) demo, lightly trimmed:
 
 ```toml
 [app]
-version      = "2.4.1"
+version      = "0.1.0"
 description  = "A weather board for the hallway tablet"
 network_mode = "restrict"
 
 [connections]
-weather = { kind = "web", hosts = ["api.open-meteo.com"] }
+weather = { kind = "web", hosts = ["open-meteo.com"] }
 
 [config]
-session_key = { secret = true, default = "auto" }
+place = { default = "Kelso Mountains, California" }
+units = { default = "fahrenheit" }
 
 [volumes]
+board = { kind = "app", src = "board.py" }
 data  = { kind = "data" }
 cache = { kind = "temp" }
 
 [run.main]
-image   = "ghcr.io/example/weatherboard:2.4.1"
-volumes = { data = "/data", cache = "/cache" }
-env     = { SESSION_KEY = "${session_key}" }
+image   = "python:3.12-alpine"
+cmd     = ["python", "/app/board.py"]
+volumes = { board = "/app/board.py", data = "/data", cache = "/cache" }
+env     = { PLACE = "${place}", UNITS = "${units}" }
 
 [run.main.routes]
 main = { port = "8080" }
@@ -65,7 +68,8 @@ Read it as a list of needs, each of which Kelso fills in on your machine:
 | The app says | Kelso provides |
 | --- | --- |
 | It may reach one site on the internet | A network where nothing else is reachable |
-| It needs a secret nobody has to choose | One it generates and stores encrypted |
+| It has two settings | A form in the web UI, or `kelso config` |
+| It ships one file of its own | That file, layered read-only onto a stock Python image |
 | It keeps state it must not lose | A folder on the disk you chose for data, backed up nightly |
 | It keeps a cache | A folder on the disk you chose for scratch, never backed up |
 | It serves a web page | A port, and a name on your gateway if you have one |

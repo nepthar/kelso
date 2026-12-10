@@ -30,6 +30,7 @@ work on it. When you are done, `kelso unload <app>` removes a demo and
 | [demo-volumes](net.klso.demo-volumes.klso.md) | Volume kinds, and binding a host directory with `--bind` |
 | [demo-routes](net.klso.demo-routes.klso.md) | Primary, secondary and admin routes, and gateway providers |
 | [demo-network](net.klso.demo-network.klso.md) | A `restrict` app: `web` and `http` connections, and what it is refused |
+| [weatherboard](net.klso.weatherboard.klso) | A whole small app to copy: one Python file on a stock image, `restrict` networking, settings, a `data` and a `temp` volume |
 | [demo-cron](net.klso.demo-cron.klso.md) | `[commands]` and `[cron]`: run by hand, on a schedule, or detached |
 | [demo-backup](net.klso.demo-backup.klso.md) | A volume that changes constantly, to back up and restore |
 | [demo-comments](net.klso.demo-comments.klso) | A web page of comments in sqlite: post some, back up, restore |
