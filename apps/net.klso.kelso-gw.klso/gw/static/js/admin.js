@@ -112,7 +112,7 @@ for (const dialog of document.querySelectorAll("dialog[data-open-now]")) dialog.
 const requests = document.getElementById("requests");
 if (requests) {
   const body = requests.tBodies[0], empty = document.getElementById("requests-empty");
-  const KEEP = 100;
+  const KEEP = 50;
   let after = null;
   function cell(text, cls) {
     const td = document.createElement("td");

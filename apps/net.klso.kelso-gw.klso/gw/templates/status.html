@@ -101,7 +101,7 @@
 {% endif %}
 {% endcall %}
 
-{% call card("Requests", note="The last 100, live from Traefik's access log, newest first. The admin page's own requests are left out.") %}
+{% call card("Requests", note="The last 50, live from Traefik's access log, newest first. The admin page's own requests are left out.") %}
 <div class="scroll"><table id="requests" data-from="/admin/status/requests" hidden>
   <thead><tr><th>Time</th><th>Address</th><th>Host</th><th>Request</th><th>Status</th><th>Took</th></tr></thead>
   <tbody></tbody>
