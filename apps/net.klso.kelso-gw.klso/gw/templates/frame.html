@@ -1,6 +1,6 @@
 {#- The handler passes `back=` for a page reached from another page. -#}
 {% extends "base.html" %}
-{% from "shared.html" import theme_switch, ask_dialog %}
+{% from "shared.html" import theme_switch, ask_dialog, notice %}
 {% block title %}{{ title }} · Gateway Admin{% endblock %}
 {% block body %}
 <div class="frame">
@@ -9,15 +9,16 @@
   <input type="checkbox" class="side-toggle" aria-label="Sections" autocomplete="off">
   <span class="side-burger" aria-hidden="true">{{ line_icon("menu") }}</span>
   <a class="side-brand" href="/admin/status">{{ mdi("dune") }}
-    <span class="side-name"><span class="side-host">Gateway Admin</span>
+    <span class="side-name"><span class="side-host">Gateway Admin</span><span class="mark ok"></span>
       <span class="side-version"><span class="mark ok"></span>{{ domain }}</span></span></a>
+  <div class="side-version side-status">{{ domain }}</div>
   <div class="side-section">
     <div class="side-label">Gateway</div>
     {% for href, label, icon in [("/admin/status", "Status", "overview"), ("/admin/routes", "Routes", "routes"), ("/admin/domain-accounts", "Accounts", "users"), ("/admin/passcodes", "Passcodes", "passcodes"), ("/admin/settings", "Settings", "settings")] %}
     <a class="side-row" href="{{ href }}"{% if here == href or here.startswith(href ~ "/") %} aria-current="page"{% endif %}>{{ line_icon(icon) }}<span>{{ label }}</span></a>
     {% endfor %}
   </div>
-  <div class="side-foot"><div class="side-buttons">{{ theme_switch("/admin/theme", request.url.path) }}<form method="post" action="/admin/sign-out"><button>Sign out</button></form></div></div>
+  <div class="side-foot"><div class="side-buttons">{{ theme_switch("/admin/theme", request.url.path if request.method == "GET" else here) }}<form method="post" action="/admin/sign-out"><button>Sign out</button></form></div></div>
 </nav>
 <div class="page">
 <header class="bar">
@@ -27,7 +28,7 @@
 </header>
 {% if self.toolbar()|trim %}<div class="toolbar" role="toolbar">{% block toolbar %}{% endblock %}</div>{% endif %}
 <main>
-  {% if error is defined and error %}<div class="notice error"><b>{{ error }}</b></div>{% endif %}
+  {% if error is defined and error %}{{ notice(error, kind="error") }}{% endif %}
   {% block content %}{% endblock %}
 </main>
 </div>

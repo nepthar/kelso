@@ -79,7 +79,7 @@ elements, so that page alone sends `TERMINAL_CSP`, which allows inline styles
 and never inline script.
 
 **Three stylesheets, one job each.** `static/themes/<id>.css` is one `:root`
-rule of color tokens and nothing else, listed in `settings.THEMES`;
+rule of color tokens and nothing else, listed in `themes.THEMES`;
 `tests/test_themes.py` holds every theme to the token list and a contrast
 floor, and the light theme to the values in `visual-direction.md`.
 `static/skin.css` is the look: type, borders and color, from the tokens only.

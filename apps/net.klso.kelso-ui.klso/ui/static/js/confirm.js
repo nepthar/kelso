@@ -1,5 +1,5 @@
 // The gate on any form carrying `data-confirm`: its text in the #ask-dialog
-// dialog (modals.html), and the form submits only on "Yes, continue".
+// dialog (shared.html's ask_dialog), and the form submits only on "Yes, continue".
 (function () {
   var dialog = document.getElementById("ask-dialog");
   if (!dialog) return;

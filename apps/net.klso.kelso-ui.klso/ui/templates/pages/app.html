@@ -1,6 +1,6 @@
 {% extends "frame.html" %}
-{% from "macros.html" import byline, access_card, status, sub, tag, job_button, menu, app_status, error_card, fold_card, notice %}
-{% from "shared.html" import command, command_gap, empty, icon_button, card, card_head %}
+{% from "macros.html" import byline, access_card, sub, tag, job_button, menu, app_status, error_card, fold_card %}
+{% from "shared.html" import command, command_gap, empty, icon_button, card, card_head, status, notice, out %}
 {% from "configform.html" import config_form %}
 {% set app_id = app.app_id %}
 {% set name = app.get('display_name') or app_id %}
@@ -8,9 +8,6 @@
 {% set loaded = app.get('state') == 'loaded' %}
 {% set containers = app.get('containers') or {} %}
 
-{% macro out(url) -%}
-<a class="out" href="{{ url }}" target="_blank" rel="noopener noreferrer">{{ url }}{{ line_icon('external') }}</a>
-{%- endmacro %}
 
 {% block title %}<img class="app-icon" src="/icons/{{ app_id|urlencode }}" alt=""><h1>{{ title }}</h1>{% endblock %}
 

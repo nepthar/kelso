@@ -1,6 +1,6 @@
 {% extends "frame.html" %}
-{% from "macros.html" import job_button, when, status, sub, bundle_status, bundle_load_button %}
-{% from "shared.html" import empty %}
+{% from "macros.html" import job_button, when, sub, bundle_status, bundle_load_button %}
+{% from "shared.html" import empty, status %}
 
 {% block toolbar %}
 {{ job_button('Add repo', 'repo-add', icon='plus-box-outline', bar=true, title='Add a repo', done='/catalog',

@@ -132,11 +132,7 @@ class Web:
     self.state_cookie = STATE_COOKIE
     self.our_cookies = {self.visitor_cookie, self.host_cookie, self.state_cookie}
 
-    self.stripes_css = (
-      ":root {{ --stripe-1: {}; --stripe-2: {}; --stripe-3: {}; }}\n".format(
-        *stripes.colors(instance_id)
-      )
-    )
+    self.stripes_css = stripes.css(instance_id)
     self.theme = lambda: themes.pick(theme() if theme else None)
     # As kelso-ui sets its own up, so a template they share reads the same in both.
     self.templates = Jinja2Templates(
@@ -173,7 +169,12 @@ class Web:
     return self.page(request, "message.html", status, text=text)
 
   def stripes_response(self) -> Response:
-    return Response(self.stripes_css, media_type="text/css")
+    # Its address carries the colors, so a browser can keep it.
+    return Response(
+      self.stripes_css,
+      media_type="text/css",
+      headers={"Cache-Control": "private, max-age=604800, immutable"},
+    )
 
   def same_origin(self, request, origin: str) -> bool:
     return self.dev_mode or request.headers.get("origin") == origin

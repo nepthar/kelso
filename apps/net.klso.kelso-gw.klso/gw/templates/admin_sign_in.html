@@ -1,9 +1,10 @@
 {% extends "box.html" %}
+{% from "shared.html" import notice %}
 {% block title %}Sign in · Gateway Admin{% endblock %}
 {% block brand %}<div class="side-brand">{{ mdi("dune") }}<span class="side-host">Gateway Admin</span></div>{% endblock %}
 {% block heading %}Admin sign-in{% endblock %}
 {% block box %}
-{% if error %}<div class="notice error"><b>{{ error }}</b></div>{% endif %}
+{% if error %}{{ notice(error, kind="error") }}{% endif %}
 <form method="post" action="/admin/sign-in">
   <label>Admin password
     <input type="password" name="password" autocomplete="current-password" autofocus required></label>

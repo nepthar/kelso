@@ -1,6 +1,6 @@
 {% extends "frame.html" %}
 {% from "macros.html" import command_dialog, count, strength, mapping_status, mapping_fields %}
-{% from "shared.html" import card, empty, icon_button %}
+{% from "shared.html" import card, empty, icon_button, notice %}
 {% block headnote %}{{ count(rows | length, "passcode") }}{% endblock %}
 {% block toolbar %}{{ command_dialog("Add passcode", "add-dialog", "plus-box-outline") }}{% endblock %}
 {% block content %}
@@ -37,7 +37,7 @@
   {% if apps %}
   <form method="post" action="/admin/passcodes" data-rate="{{ rate }}" data-mapping="passcode">
   <div class="modal-body fields">
-    {% if error and add is not none %}<div class="notice error"><b>{{ error }}</b></div>{% endif %}
+    {% if error and add is not none %}{{ notice(error, kind="error") }}{% endif %}
     <div class="field-row-stacked"><label for="add-name">Name</label>
       <input id="add-name" name="name" value="{{ add.name if add else '' }}" placeholder="family" required autofocus></div>
     {{ mapping_fields(apps, "add", add, per_app) }}

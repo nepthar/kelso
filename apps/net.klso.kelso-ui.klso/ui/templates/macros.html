@@ -1,9 +1,9 @@
 {% from "tomlview.html" import toml_view %}
-{% from "shared.html" import card_head, card, empty, icon_button, icon_link, command, command_gap %}
+{% from "shared.html" import card, empty, status %}
 {#- The components pages draw with. Pages hand these data; the markup and the
   class names the stylesheet expects live here and nowhere else.
 
-  Macros that sit inline (buttons, statuses) strip their own whitespace,
+  Macros that sit inline (buttons) strip their own whitespace,
   because a stray space between two inline buttons is a visible gap.
 -#}
 
@@ -23,12 +23,6 @@
 </details>
 {%- endmacro %}
 
-{#- A notice box above the cards it concerns: a bold sentence saying what to
-  do, then a plain one saying why. `kind`: error for something that failed. -#}
-{% macro notice(lead, why="", kind="") -%}
-<div class="notice{{ ' ' ~ kind if kind }}"><b>{{ lead }}</b>{% if why %} {{ why }}{% endif %}</div>
-{%- endmacro %}
-
 {% macro notice_banner(ok=none, err=none) -%}
 {% if err %}<div class="notice error"><b>{{ err }}</b></div>
 {% elif ok %}<div class="notice">{{ ok }}</div>
@@ -38,12 +32,6 @@
 {% macro error_card(message) -%}
 <div class="notice error"><b>Trouble talking to kelsod.</b> {{ message }}
   <p class="muted">This app reaches kelsod through its admin socket, or over TCP when <code>api_address</code> is set (Docker Desktop on macOS). If kelsod answered with an error, <code>journalctl --user-unit kelsod</code> on the host says why.</p></div>
-{%- endmacro %}
-
-{#- A status: a square and one or two lowercase words. `kind`: ok, attention,
-  warning, danger, or nothing for stopped. -#}
-{% macro status(text, kind="", title="") -%}
-<span class="status{{ ' ' ~ kind if kind }}"{% if title %} title="{{ title }}"{% endif %}><span class="mark"></span>{{ text }}</span>
 {%- endmacro %}
 
 {#- A 4px bar filled to `percent`. `level`: attention or danger when what it
@@ -166,9 +154,6 @@
   {%- elif bar or not icon %}{{ _tone(tone) }}{{ label }}{% else %}{{ mdi(icon) }}{% endif -%}
 </button>
 {%- endmacro %}
-
-{#- A header or toolbar button that goes somewhere: a link drawn as a button.
-  `default` draws it as the page's one primary button. -#}
 
 {#- A header or toolbar button that drops a list: `{% call menu('Shell') %}`
   with links (or anything) inside. A native <details>: no script. -#}

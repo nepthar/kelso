@@ -1,7 +1,7 @@
 {#- A signed-in domain account on the sign-in host: its apps, or with `settings` its details. -#}
 {% set d = domain_account %}
 {% extends "base.html" %}
-{% from "shared.html" import card, empty %}
+{% from "shared.html" import card, empty, notice %}
 {% block title %}{{ d.username }} · {{ domain }}{% endblock %}
 {% block body %}
 <main class="solo top">
@@ -15,7 +15,7 @@
       <form method="post" action="/sign-out"><button>Sign out</button></form>
     </div>
   </div>
-  {% if error %}<div class="notice error"><b>{{ error }}</b></div>{% endif %}
+  {% if error %}{{ notice(error, kind="error") }}{% endif %}
   {% if saved %}<div class="notice">{{ saved }}</div>{% endif %}
 
   {% if not settings %}

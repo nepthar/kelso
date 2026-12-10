@@ -1,6 +1,6 @@
 {% extends "frame.html" %}
 {% from "macros.html" import command_dialog %}
-{% from "shared.html" import card, empty, icon_button %}
+{% from "shared.html" import card, icon_button %}
 {% block toolbar %}{{ command_dialog("New token", "token-dialog", "plus-box-outline") }}{% endblock %}
 {% block content %}
 {% if new_key %}

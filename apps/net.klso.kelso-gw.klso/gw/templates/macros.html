@@ -1,10 +1,6 @@
 {#- A table goes in `div.scroll` to run to the card's edges; anything else in
   `div.card-body`. -#}
-{% from "shared.html" import card, empty, command, icon_button %}
-
-{% macro out(href, text) -%}
-<a class="out" href="{{ href }}" target="_blank" rel="noopener noreferrer">{{ text }}{{ line_icon("external") }}</a>
-{%- endmacro %}
+{% from "shared.html" import icon_button, status, notice %}
 
 {#- A History graph from metrics.Graph: time runs left to right, peak at the top. -#}
 {% macro graph(g) -%}
@@ -26,8 +22,8 @@
 <button type="button" class="ribbon" data-open="{{ dialog }}">{{ glyph(icon) }}<span>{{ label }}</span></button>
 {%- endmacro %}
 
-{% macro glyph_button(label, icon) -%}
-<button class="ribbon">{{ glyph(icon) }}<span>{{ label }}</span></button>
+{% macro glyph_button(label, icon, danger=false) -%}
+<button class="ribbon{{ ' danger' if danger }}">{{ glyph(icon) }}<span>{{ label }}</span></button>
 {%- endmacro %}
 
 {% macro strength() -%}
@@ -40,10 +36,10 @@
 
 {#- How an account mapping stands: in use, or why it is not. -#}
 {% macro mapping_status(app, access) -%}
-{% if app and access and access.auth %}<span class="status ok"><span class="mark"></span>ok</span>
-{% elif not app %}<span class="status danger"><span class="mark"></span>unused</span>
+{% if app and access and access.auth %}{{ status("ok", "ok") }}
+{% elif not app %}{{ status("unused", "danger") }}
 <a class="sub" href="/admin/routes">app no longer routed</a>
-{% else %}<span class="status attention"><span class="mark"></span>unused</span>
+{% else %}{{ status("unused", "attention") }}
 <a class="sub" href="/admin/routes">auth gateway is off: anyone gets in</a>{% endif %}
 {%- endmacro %}
 
@@ -74,14 +70,14 @@
 
 {% macro delete_form(d, ribbon=false) -%}
 <form method="post" action="/admin/domain-accounts/{{ d.id }}/delete" data-confirm="Delete {{ d.username }}? Their grants go too, and their browsers are signed out.">
-  {% if ribbon %}{{ glyph_button("Delete", "delete-outline") }}{% else %}{{ icon_button("Delete domain account", "delete-outline", danger=true, submit=true) }}{% endif %}
+  {% if ribbon %}{{ glyph_button("Delete", "delete-outline", danger=true) }}{% else %}{{ icon_button("Delete domain account", "delete-outline", danger=true, submit=true) }}{% endif %}
 </form>
 {%- endmacro %}
 
 {#- The username and password form of the sign-in host. `app`, `ret` and `state`
   send the browser on to an app afterwards; `only` says no other form shares the page. -#}
 {% macro domain_sign_in_form(error="", app=none, ret="", state="", only=false) -%}
-{% if error %}<div class="notice error"><b>{{ error }}</b></div>{% endif %}
+{% if error %}{{ notice(error, kind="error") }}{% endif %}
 <form method="post" action="/domain-sign-in">
   {% if app %}<input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="return" value="{{ ret }}"><input type="hidden" name="state" value="{{ state }}">{% endif %}
   <label>Username <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required{{ " autofocus" if not app or error }}></label>

@@ -23,12 +23,18 @@ BUNDLES = (
 )
 
 
+def _stray(source: Path) -> bool:
+  """What macOS or Python left behind, such as .DS_Store."""
+  parts = source.relative_to(FILES).parts
+  return any(part.startswith(".") or part == "__pycache__" for part in parts)
+
+
 def stale() -> list[Path]:
   """The copies that are missing or differ from `files/`."""
   return [
     copy
     for source in sorted(FILES.rglob("*"))
-    if source.is_file()
+    if source.is_file() and not _stray(source)
     for copy in (bundle / source.relative_to(FILES) for bundle in BUNDLES)
     if not copy.is_file() or copy.read_bytes() != source.read_bytes()
   ]
@@ -49,7 +55,8 @@ if __name__ == "__main__":
   check = sys.argv[1:] == ["--check"]
   if sys.argv[1:] and not check:
     sys.exit(__doc__)
-  for path in stale() if check else sync():
+  changed = stale() if check else sync()
+  for path in changed:
     print(path.relative_to(HERE.parent))
-  if check and stale():
+  if check and changed:
     sys.exit("These differ from shared-ui/files. Run: shared-ui/sync.py")

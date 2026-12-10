@@ -1,6 +1,6 @@
 {% extends "frame.html" %}
-{% from "macros.html" import out, count %}
-{% from "shared.html" import card, empty, command, icon_button %}
+{% from "macros.html" import count %}
+{% from "shared.html" import card, empty, command, icon_button, out, status %}
 {% block headnote %}{{ count(routed, "app") }} · sign-in host <span class="mono">{{ auth_host }}</span>{% endblock %}
 {% block toolbar %}{{ command("Add route", "/admin/routes/new", icon="plus-box-outline") }}{% endblock %}
 {% block content %}
@@ -18,7 +18,7 @@
         <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="on" value="{{ 0 if access.auth else 1 }}">
         <button class="switch" role="switch" aria-checked="{{ 'true' if access.auth else 'false' }}" aria-label="Auth gateway for {{ app.name }}" title="{{ 'Turn off' if access.auth else 'Turn on' }}"></button>
       </form>
-      {% if access.paused %}<span class="status attention"><span class="mark"></span>paused</span>{% endif %}
+      {% if access.paused %}{{ status("paused", "attention") }}{% endif %}
       {% if access.auth and not n %}<div class="flag"><a class="warnish" href="/admin/passcodes?add={{ app.id | urlencode }}">no passcodes or grants: no one can get in</a></div>{% endif %}
     </td>
     <td class="hosts">{% for host in app.hosts %}<div>{{ out("https://" ~ host ~ "/", host) }}</div>{% endfor %}</td>

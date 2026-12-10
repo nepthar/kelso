@@ -113,3 +113,9 @@ def colors(instance_id):
 def version(instance_id):
   """Names one set of colors, for the stylesheet's address."""
   return "".join(c[1:] for c in colors(instance_id))
+
+
+def css(instance_id):
+  """The stylesheet that hands the stripes their colors."""
+  one, two, three = colors(instance_id)
+  return f":root {{ --stripe-1: {one}; --stripe-2: {two}; --stripe-3: {three}; }}\n"

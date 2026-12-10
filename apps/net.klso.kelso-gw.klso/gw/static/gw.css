@@ -3,10 +3,8 @@
    they already have is not repeated, and a color is a theme token. */
 .side-version { overflow-wrap: anywhere; }
 a.sub, a.sub:visited { color: var(--ink-3); }
-a.out { font: 12px var(--mono); }
 .status { text-decoration: none; }
 .flag { margin-top: 2px; font-size: 12px; }
-.warnish, .warnish:visited { padding: 0 4px; border-radius: 2px; }
 /* One click selects the whole key, ready to copy. */
 code.select-all { user-select: all; }
 .new-password { font-size: 18px; }
@@ -17,7 +15,6 @@ code.select-all { user-select: all; }
 .card-buttons form { display: inline-flex; }
 table.kv td.field input { width: 16em; max-width: 100%; }
 td :is(input, select) { height: 22px; }
-td.act > button { vertical-align: middle; }
 table.rows tr[data-href] { cursor: pointer; }
 table.rows tr[data-href]:hover td { background: var(--strip); }
 td > form:has(button.switch) { display: inline-flex; vertical-align: middle; margin-right: 8px; }
@@ -39,7 +36,6 @@ dialog.modal > form { display: flex; flex-direction: column; min-height: 0; }
 .box code { white-space: nowrap; }
 .box td form { display: inline-flex; }
 .box .form-buttons { align-items: center; }
-.box p + form { margin-top: 8px; }
 /* The second way in, folded away under the first. */
 .other { padding-top: 6px; border-top: 1px solid var(--strip); }
 .other summary { color: var(--ink-2); cursor: default; }
@@ -65,7 +61,6 @@ main.solo.top:has(> .box) { justify-content: flex-start; }
 /* --- Status: History and the live request log ------------------------------ */
 /* kelso-ui's graph leaves a gutter for its scale; these have none. */
 .graphs { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: 10px; padding: 7px 12px; --gutter: 0px; --at: 0; }
-.graphs.pointing .cursor { display: block; }
 .graph { margin: 0; }
 .graph figcaption { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink-2); }
 .graph-lone { display: flex; align-items: baseline; justify-content: center; gap: 8px; padding-top: 16px; font-size: 12px; }

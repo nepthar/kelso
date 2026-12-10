@@ -1,6 +1,6 @@
 {% extends "frame.html" %}
-{% from "macros.html" import out, count, graph %}
-{% from "shared.html" import card, empty, icon_button %}
+{% from "macros.html" import count, graph %}
+{% from "shared.html" import card, empty, icon_button, out, status %}
 {% block headnote %}{{ count(routes | length, "route") }} · {{ count(sessions | length, "visitor session") }}{% endblock %}
 {% block content %}
 {% call card("Activity", note=count(live_sessions, "live visitor session")) %}
@@ -60,7 +60,7 @@
   <tr><td class="name">{{ out("https://" ~ auth_host ~ "/", auth_host) }}</td><td>sign-in host</td><td></td><td class="mono muted">this gateway</td><td></td></tr>
   {% for r in routes %}
   <tr><td class="name">{{ out("https://" ~ r.host ~ "/", r.host) }}</td><td>{{ r.app.name }}</td>
-    <td>{% if r.access.paused %}<span class="status attention"><span class="mark"></span>paused</span>{% elif r.access.auth %}<span class="status ok"><span class="mark"></span>on</span>{% endif %}</td><td class="mono muted">{{ r.upstream }}</td><td>{{ "you" if r.app.made_by[r.host] == "admin" else r.app.made_by[r.host] }}</td></tr>
+    <td>{% if r.access.paused %}{{ status("paused", "attention") }}{% elif r.access.auth %}{{ status("on", "ok") }}{% endif %}</td><td class="mono muted">{{ r.upstream }}</td><td>{{ "you" if r.app.made_by[r.host] == "admin" else r.app.made_by[r.host] }}</td></tr>
   {% endfor %}
   </tbody>
 </table></div>

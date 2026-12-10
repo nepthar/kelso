@@ -52,9 +52,8 @@ async def post_settings(request: Request):
 # so it can be kept.
 @router.get("/stripes.css")
 def stripes_css():
-  one, two, three = stripes.colors(INSTANCE_ID)
   return Response(
-    f":root {{ --stripe-1: {one}; --stripe-2: {two}; --stripe-3: {three}; }}\n",
+    stripes.css(INSTANCE_ID),
     media_type="text/css",
     headers={"Cache-Control": "private, max-age=604800, immutable"},
   )

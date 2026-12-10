@@ -1,7 +1,7 @@
 {#- Markup kelso-ui and kelso-gw both draw. It uses the globals `asset`,
   `theme_name`, `theme_url`, `mdi`, `glyph` and `line_icon`.
 
-  Macros that sit inline (buttons) strip their own whitespace, because a stray
+  Macros that sit inline (buttons, statuses) strip their own whitespace, because a stray
   space between two inline buttons is a visible gap. -#}
 
 {#- The stylesheets every page links, in the order they must load. -#}
@@ -55,6 +55,23 @@
 
 {% macro empty(text, short=false) -%}
 <p class="empty{{ ' short' if short }}">{{ text }}</p>
+{%- endmacro %}
+
+{#- A notice box above the cards it concerns: a bold sentence saying what to
+  do, then a plain one saying why. `kind`: error for something that failed. -#}
+{% macro notice(lead, why="", kind="") -%}
+<div class="notice{{ ' ' ~ kind if kind }}"><b>{{ lead }}</b>{% if why %} {{ why }}{% endif %}</div>
+{%- endmacro %}
+
+{#- A status: a square and one or two lowercase words. `kind`: ok, attention,
+  warning, danger, or nothing for stopped. -#}
+{% macro status(text, kind="", title="") -%}
+<span class="status{{ ' ' ~ kind if kind }}"{% if title %} title="{{ title }}"{% endif %}><span class="mark"></span>{{ text }}</span>
+{%- endmacro %}
+
+{#- A link that leaves the site, in a new tab. `text` defaults to the address. -#}
+{% macro out(href, text=none) -%}
+<a class="out" href="{{ href }}" target="_blank" rel="noopener noreferrer">{{ href if text is none else text }}{{ line_icon("external") }}</a>
 {%- endmacro %}
 
 {% macro icon_button(label, icon, submit=false, danger=false, disabled=false) -%}

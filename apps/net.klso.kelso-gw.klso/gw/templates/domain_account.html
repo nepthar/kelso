@@ -1,6 +1,6 @@
 {% extends "frame.html" %}
 {% from "macros.html" import command_dialog, count, active_form, delete_form, mapping_status, mapping_fields %}
-{% from "shared.html" import card, empty, icon_button %}
+{% from "shared.html" import card, empty, icon_button, status %}
 {% set d = domain_account %}
 {% block headnote %}{{ d.name }}{% endblock %}
 {% block toolbar %}
@@ -14,8 +14,8 @@
   <tr><td class="key">Username</td><td class="mono">{{ d.username }}<span class="muted">@{{ domain }}</span></td></tr>
   <tr><td class="key">Name</td><td>{{ d.name }}</td></tr>
   <tr><td class="key">Email</td><td>{{ d.email }}</td></tr>
-  <tr><td class="key">Status</td><td>{% if d.active %}<span class="status ok"><span class="mark"></span>active</span>
-    {% else %}<span class="status danger"><span class="mark"></span>deactivated</span> <span class="sub">cannot sign in</span>{% endif %}</td></tr>
+  <tr><td class="key">Status</td><td>{% if d.active %}{{ status("active", "ok") }}
+    {% else %}{{ status("deactivated", "danger") }} <span class="sub">cannot sign in</span>{% endif %}</td></tr>
   <tr><td class="key">Added</td><td class="mono muted" title="{{ d.created | when }}">{{ d.created | ago }}</td></tr>
   <tr><td class="key">Signed in on</td><td>{{ count(browsers | length, "browser") }}{% for b in browsers %}<div class="sub" title="{{ b.user_agent }}">{{ b.user_agent | browser }} at <span class="mono">{{ b.address }}</span>, seen {{ b.last_seen | ago }}</div>{% endfor %}</td></tr>
 </tbody></table></div>
