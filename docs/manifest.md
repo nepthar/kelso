@@ -671,12 +671,12 @@ never run kelso. See [demo-markdown](../demo-apps/net.klso.demo-markdown.klso.md
 ## Checking your work
 
 ```bash
-kelso dev check <path>   # everything wrong with a bundle, without loading it
+kelso check <path>       # everything wrong with a bundle, without loading it
 kelso status <app> --all # what the manifest declares, resolved
 kelso load <app>         # parse errors, one list, with the key that caused each
 ```
 
-`kelso dev check` reads a bundle folder or `.klso.md` file and lists its
+`kelso check` reads a bundle folder or `.klso.md` file and lists its
 problems together: a manifest kelso would refuse, an `app` volume whose files
 are missing, a start script that is missing or not executable. It exits 1 when
 there are any. Its warnings are guesses and exit 0: an image with no version,

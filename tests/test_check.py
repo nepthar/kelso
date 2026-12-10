@@ -1,4 +1,4 @@
-"""`kelso dev check`: what is wrong with a bundle, without loading it."""
+"""`kelso check`: what is wrong with a bundle, without loading it."""
 
 import json
 from pathlib import Path
@@ -32,14 +32,14 @@ def _bundle(root: Path, manifest: str = MANIFEST, start: str | None = START) -> 
 
 
 def _check(kelso_env, bundle: Path) -> tuple[int, dict]:
-  done = kelso_env.run("dev", "check", str(bundle), "--json")
+  done = kelso_env.run("check", str(bundle), "--json")
   return done.returncode, json.loads(done.stdout)
 
 
 def test_a_sound_bundle_has_nothing_to_report(kelso_env):
   bundle = _bundle(kelso_env.root)
 
-  done = kelso_env.run("dev", "check", str(bundle))
+  done = kelso_env.run("check", str(bundle))
 
   assert (done.returncode, done.stdout) == (0, "No problems found in checked.klso\n")
   assert not (kelso_env.run_root / "checked").exists()

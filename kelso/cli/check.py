@@ -9,10 +9,7 @@ from kelso.lib.kelso import KelsoCtx
 
 
 def register(subparsers) -> None:
-  parser = subparsers.add_parser("dev", help="Tools for writing an app")
-  sub = parser.add_subparsers(dest="dev_command", required=True)
-
-  check = sub.add_parser(
+  check = subparsers.add_parser(
     "check",
     help="Check an app bundle without loading it",
     description=(
@@ -34,10 +31,10 @@ def register(subparsers) -> None:
     action="store_true",
     help="Print the findings as JSON: problems and warnings, each a subject and a message",
   )
-  check.set_defaults(func=_check)
+  check.set_defaults(func=run)
 
 
-def _check(args: argparse.Namespace, ctx: KelsoCtx) -> None:
+def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   path = Path(args.bundle).expanduser().resolve()
   report = check_bundle(path)
   if args.json:

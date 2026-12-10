@@ -18,7 +18,7 @@ login. Mealie never creates an account from the header: make them in Mealie.
 ## manifest.toml
 ```toml klso_path="manifest.toml"
 [app]
-version      = "3.32.0-1"
+version      = "3.33.0"
 display_name = "Mealie Recipe Manager (sqlite)"
 description  = "Manage, save, share recipes and make shopping lists"
 network_mode = "open"

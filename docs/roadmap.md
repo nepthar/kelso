@@ -74,6 +74,11 @@ Smaller 1.1 work, ordered roughly from higher to lower priority.
   `route_address`, and assigning and checking routes. One sentence on
   Tailscale: installed on the host, it already reaches apps by address and
   port, with nothing for kelso to do.
+- **Count out-of-memory kills.** kelsod listens to `docker events` for `oom`
+  and records `oom_kills/<app>`, shown beside the app's memory; `kelso doctor`
+  names an app that keeps being killed and says to raise its `mem_limit`.
+  Only the event stream counts them: the kernel's per-container count and
+  docker's `OOMKilled` are both reset when the container restarts.
 - **Notices in kelso-gw.** The gateway already counts requests per route. Its
   admin page shows a notice when a route with no gateway sign-in is getting
   a lot of traffic, so an app published by accident is noticed.

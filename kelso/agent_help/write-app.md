@@ -41,7 +41,7 @@ sidecar on top without maintaining a custom image.
    `[run.main.ports]`. To let a gateway sign visitors in as the app's
    accounts, see `kelso agent-help sign-in`.
 
-2. **Check it without running it:** `kelso dev check <path>` lists everything
+2. **Check it without running it:** `kelso check <path>` lists everything
    wrong with the bundle at once, each with its fix: manifest errors, files
    the manifest names that are missing, a start script that is not executable.
    It exits 1 on problems; its warnings are guesses to look at, not failures.
