@@ -85,18 +85,14 @@ def logs_index(page: PageDep):
 
 def route_address(route):
   """A route's one address (visual-direction.md, "Single app"): its default
-  provider's URL, then the next provider's, then mDNS, then the host port."""
+  provider's URL, then the next provider's, then the host port."""
   urls = [p.get("url") for p in route.get("providers") or []]
-  return next(
-    (u for u in [*urls, route.get("mdns_url"), route.get("host_url")] if u), None
-  )
+  return next((u for u in [*urls, route.get("host_url")] if u), None)
 
 
 def _route_links(route):
   providers = route.get("providers") or []
   links = [(p.get("tag") or "", p["url"]) for p in providers if p.get("url")]
-  if route.get("mdns_url"):
-    links.append(("mDNS", route["mdns_url"]))
   if route.get("host_url"):
     links.append(("host port", route["host_url"]))
   return links

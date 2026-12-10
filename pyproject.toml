@@ -28,7 +28,6 @@ dependencies = [
     "uvicorn>=0.34.0",
     "websockets>=15.0",
     "mnemonic>=0.21",
-    "zeroconf>=0.136",
 ]
 
 [project.urls]

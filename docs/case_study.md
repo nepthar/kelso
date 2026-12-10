@@ -57,7 +57,7 @@ The setup instructions mention that this image expects a mongodb instance, prope
 
 It looks like we're going to have two "run units" in this kelso app, and probably two separate volumes, one for each. The instructions suggest using the "official mongodb image".
 
-**Thought**: maybe we should pin versions since it seems like there's some limitations on which versions of the app work with which versions of mongodb. Let's use latest for the application for now, and pick the most recent mongodb 8 release.
+**Thought**: maybe we should pin versions since it seems like there's some limitations on which versions of the app work with which versions of mongodb. Let's pin both: the application's current release, and the most recent mongodb 8 release.
 
 ```toml
 # manifest.toml additions:
@@ -68,7 +68,7 @@ app_config = { kind = "data" }
 db_data    = { kind = "data" }
 
 [run.main]
-image = "lscr.io/linuxserver/unifi-network-application:latest"
+image = "lscr.io/linuxserver/unifi-network-application:10.6.109"
 volumes = { app_config = ... } # Not sure where it needs to mount yet.
 
 [run.unifi-db]
@@ -252,7 +252,7 @@ MONGO_DBNAME = "unifi"
 MONGO_AUTHSOURCE = "admin"
 
 [run.main]
-image = "lscr.io/linuxserver/unifi-network-application:latest"
+image = "lscr.io/linuxserver/unifi-network-application:10.6.109"
 volumes = { app_data = "/config/data", app_logs = "/config/logs" }
 
 [run.main.routes]
@@ -291,7 +291,7 @@ kelso rm --reset unifi-network-application
 kelso start unifi-network-application   # loads the edited manifest
 ```
 
-It turns out that version 8.0.11 is both >= 8 and can run on the raspberry pi, so we pin it there. Since we pinned the db, let's pin the unifi-network-application to a version we can confirm works for us as well. While we're here, healthchecks let `kelso up` (and the status shown everywhere) know when each container is actually ready, rather than merely running:
+It turns out that version 8.0.11 is both >= 8 and can run on the raspberry pi, so we pin it there. While we're here, healthchecks let `kelso up` (and the status shown everywhere) know when each container is actually ready, rather than merely running:
 
 ```toml
 [run.unifi-db]
@@ -303,12 +303,12 @@ healthcheck = ["mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
 ...
 
 [run.main]
-image = "lscr.io/linuxserver/unifi-network-application:10.0.162"
+image = "lscr.io/linuxserver/unifi-network-application:10.6.109"
 volumes = { app_data = "/config/data", app_logs = "/config/logs" }
 healthcheck = "curl -fsk https://localhost:8443/status || exit 1"
 ```
 
-Finally, the bundle's `version` should say what it runs. Kelso compares it when you `kelso update`, so we set it to the application's version, `10.0.162`.
+Finally, the bundle's `version` should say what it runs. Kelso compares it when you `kelso update`, so we set it to the application's version, `10.6.109`.
 
 ## Step 6. Publish!
 Now that we've got a working bundle we can share, we can push the folder it lives in to GitHub, and anyone can `kelso repo add github://<user>/<repo>/<branch>/<folder>` to run it.

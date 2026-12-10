@@ -414,14 +414,13 @@ def test_ports_lists_every_published_port_with_every_address(client, fake):
     '<td class="key">main:3478',
   ]
   main, console, stun = rows
-  # Each provider, primary first, then mDNS, then the host port.
+  # Each provider, primary first, then the host port.
   vias = re.findall(
     r'<span class="via">([^<]*)</span><a class="out" href="([^"]+)"', main
   )
   assert vias == [
     ("web", "https://kelso.example.test"),
     ("lan", "https://kelso.lan.test"),
-    ("mDNS", "http://kelso.local:10001"),
     ("host port", "http://10.0.0.5:10001"),
   ]
   assert '<td class="mono">https</td>' in console and ">admin</span>" in console
@@ -436,11 +435,10 @@ def test_route_address_picks_one_address_per_route():
   from pages.apps import route_address
 
   host = {"host_url": "http://h:1"}
-  mdns = {**host, "mdns_url": "http://x.local:1"}
   both = [{"tag": "web", "url": "https://a"}, {"tag": "lan", "url": "https://b"}]
-  assert route_address({**mdns, "providers": both}) == "https://a"
-  assert route_address({**mdns, "providers": [{"tag": "web"}, both[1]]}) == "https://b"
-  assert route_address({**mdns, "providers": []}) == "http://x.local:1"
+  assert route_address({**host, "providers": both}) == "https://a"
+  assert route_address({**host, "providers": [{"tag": "web"}, both[1]]}) == "https://b"
+  assert route_address({**host, "providers": []}) == "http://h:1"
   assert route_address(host) == "http://h:1"
   assert route_address({"providers": [], "host_url": None}) is None
 

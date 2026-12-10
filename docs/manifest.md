@@ -351,17 +351,11 @@ A named HTTP or HTTPS service a gateway provider can publish. The route named
 `main` is published at the app's bare subdomain; every other name gets
 `<name>-<subdomain>`.
 
-While the app runs on a kelso host, kelsod also announces each non-admin route
-over mDNS on `route_address`, as `<subdomain>.local` or
-`<name>-<subdomain>.local` at its host port: `http://photos.local:41003`. mDNS
-stays on the host's own subnet, and a name another device already holds is not
-announced; `kelso doctor` says which.
-
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `port` | string | **required** | `"8080"` (kelso picks the host port) or `"8443:8443"` (pinned). Always TCP. |
 | `scheme` | `http` \| `https` | `http` | How a reverse proxy should *dial the container*, not what a browser sees. |
-| `admin` | bool | `false` | Not handed to the default gateway provider on first load, and not announced over mDNS; the operator can still publish it. |
+| `admin` | bool | `false` | Not handed to the default gateway provider on first load; the operator can still publish it. |
 | `desc` | string | `""` | Shown beside the URL. |
 
 ```toml
@@ -495,8 +489,8 @@ stdin: `do` is `start` or `end`, with `app`, `session_id`, and for `start`
 `account`, `origin` (`https://<host>`) and `accepts`. It prints one JSON
 result on stdout and exits 0, within 15 seconds; a failure exits non-zero, and
 the last line of its stderr says why. That line reaches the gateway's log, so
-keep tokens and passwords out of it. `docs/adr/0004-a-sign-in-is-one-json-request-and-one-result.md`
-defines the request and the result. A `start` prints what the browser needs,
+keep tokens and passwords out of it. [The sign-in protocol](sign-in.md) defines the
+request and the result. A `start` prints what the browser needs,
 such as `{"local_storage": {"key": "value"}, "session": true}`, and starts a
 new app session or replaces the one with that `session_id`; an `end` ends it
 and prints `{}`. kelso never logs what the command prints, and `kelso sign-in

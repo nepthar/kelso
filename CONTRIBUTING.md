@@ -32,3 +32,6 @@ Use a real name and a reachable email. Forgot it on the last commit? Amend with
 - `uv run pytest` passes (the `docker`-marked tests need a real daemon and are
   deselected by default).
 - `uv run ruff check` and `uv run ruff format --check` are clean.
+
+A GitHub Action runs these on every PR, along with the kelso-ui and kelso-gw
+tests and `shared-ui/sync.py --check`.

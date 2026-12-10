@@ -1,71 +1,138 @@
-# Kelso Hosting Platform
+# Kelso: a small cloud you own
 
-**A declarative selfhosting platform for managing and distributing apps.**
+**No sign-ups. No terms. No privacy policy. Run software like it's 1997.**
 
-Kelso is a self-hosting management system where apps are packages that describe *what* they need rather than *how* they get it. This, combined with a small amount of one time configuration allows for easy distribution, secrets, management, and backups of self-hosted apps.
+Kelso is a "small cloud" platform for running apps on a computer you own. It consists of a hosting tool, an easy to skim yet discriptive app format, a gateway with sign-in, backups and metrics, and the ability to lock down outgoing connections for apps you might not fully trust. Kelso is for anyone who is comfortable pasting a few commands, and at least somewhat aware of what Docker is. Getting started with Kelso is about as hard as setting up Home Assistant, and then easier to add apps.
 
 ![The kelso web UI: host resources and loaded apps](docs/images/kelso-ui.jpg)
 
-- **Configure your system layout once, load any app.** Kelso uses the system layout you specify along with each app's manifest to talior each app to your hardware.
-- **No vendor lock-in by design.** Under the hood, each app is a docker compose project. If you erase `kelso` from your system, you'll still have an organized, functional folder tree of docker compose stacks that you can directly interact with. Try it!
-- **LLMs can build and deploy apps in minutes** Kelso is uncomplicated and well documented. LLMs have no trouble reading the docs and creating deployment-ready, custom applications for you.
-- **Backup and restore easily** `kelso backup run <app>` stops the app, backs up data + configuration and loaded copy together, and starts it again. If your app doesn't require 100% uptime, you can confidently back up/restore from a perfect frozen state.
+- **Set up your machine once; every app after that just fits.** An app says what it needs, and Kelso says how. You tell Kelso about your disks and your network one time, and it tailors each app to them.
+- **Best practices built in.** Encrypted backups taken at a coherent point in time, restore, updates that back up first, health and metrics in the web UI, and a gateway with sign-in.
+- **It grows with you.** Start on a Raspberry Pi. Add a NAS for backups, and a domain or a faster disk later, without changing a single app.
+- **Copy, modify, share.** An app is a few files layered onto an existing container image. Remix or customize an app you like by editing a few text file lines (or have AI do it!).
+- **Build your own.** Kelso gives you the tools to develop and deploy custom apps: run one live on your own computer while you work on it, then push it to your machine with one command.
 
-## How does it work?
-Kelso provides an "infrastructure as code" platform with just enough abstraction for self hosting. Each app is packaged as a kelso app bundle that 1) defines a `manifest.toml` which fully describes the app's containers and what they need and 2) optionally contains any helper scripts or files. A bundle is either a `<app_id>.klso` folder or, for small apps, a single `<app_id>.klso.md` markdown file with the same files embedded in code blocks (see [demo-markdown](demo-apps/net.klso.demo-markdown.klso.md)). Here's a simplified example:
+> **1.1 is in progress.** This page describes kelso as of 1.1. Until it is tagged, the one-line install below is not there yet: follow the [install guide](docs/install.md). The [roadmap](docs/roadmap.md) says what is left.
 
-net.klso.unifi-network-application.klso/manifest.toml:
-```toml
-[app]
-description = "Unifi Network Application from linuxserver.io"
-network_mode = "open"
+## Try it
 
-[config]
-# A secret that the user never has to set, generated on load and stored encrypted.
-mongo_pass = { secret = true, default = "auto" }
+Kelso runs on Linux with systemd, on amd64 and arm64, and is tested on Ubuntu Server 26.04 and Raspberry Pi OS.
 
-[volumes]
-db_data    = { kind = "data" }
-app_config = { kind = "data" }
-
-[run.unifi-db]
-image   = "docker.io/mongo:8.0.11"
-volumes = { db_data = "/data/db" }
-env     = { MONGO_PASS = "${mongo_pass}", ... }
-
-[run.main]
-image   = "lscr.io/linuxserver/unifi-network-application:10.4.57"
-volumes = { app_config = "/config" }
-env     = { MONGO_HOST = "unifi-db", MONGO_PASS = "${mongo_pass}", ... }
-
-[run.main.routes]
-main = { port = "8443", scheme = "https" }
+```bash
+curl -fsSL https://raw.githubusercontent.com/nepthar/kelso/v1.1.0/install.sh | bash
 ```
 
-This describes everything that the Unifi Network Application needs to run on Kelso. You then bring it up with:
-```
-$ kelso load unifi-network-application
-$ kelso start unifi-network-application
+It installs docker and kelso, then prints an address. Open it in a browser to choose your admin password and write down your recovery phrase. From there, starting an app is two clicks, or one command:
+
+```bash
+kelso start mealie
 ```
 
 ![kelso load, start and logs in a terminal](docs/images/kelso-demo.gif)
 
-Under the hood, Kelso is using the manifest + your configuration to create a docker compose project.
+Would you rather not pipe a script into a shell? The [install guide](docs/install.md) lists the same steps to run by hand.
 
-Manifests are small enough to be digested in a few seconds. For a full, functioning example, see my [case study](docs/case_study.md) on the Unifi Network Application where we build the manifest from scratch in a few minutes.
+## What an app looks like
 
-## What Kelso provides
+An app is a *bundle*: a `manifest.toml` and any files it ships. The manifest says what the app needs and nothing about your machine. This is the [weather board](demo-apps/net.klso.weatherboard.klso) demo, lightly trimmed:
 
-- **A web UI.** Host resources, loaded apps, volumes, backups, routes, cron and activity, served by the [kelso-ui](apps/net.klso.kelso-ui.klso) app over kelsod's admin socket.
-- **Secrets.** Declared in the manifest, generated on load, stored encrypted. No hidden `.env` files.
-- **Volumes.** Each app specifies what class of storage it needs: normal data, bulk data, logs, and temp.
-- **Backups.** Nightly, deduplicated and encrypted, into `backups/` or wherever you link it. Each app is backed up at a coherent point in time and restored the same way; only your recovery phrase can read them. See [volumes](docs/volumes.md) for what is included.
-- **Cron.** Scheduled commands inside an app, run by kelsod.
-- **Routes.** Expose an app's ports through Cloudflare Tunnel, Nginx Proxy Manager or Pangolin.
-- **Restricted networking.** An app in `restrict` mode reaches only the internet domains and addresses on your network that its manifest lists, through a proxy kelso runs beside it. `ask` holds anything else until you decide, and `watch` logs every host it reaches. You can put any app in one of these modes with `kelso config <app> network.mode=<mode>`. Needs docker 27 or newer.
-- **App repos.** A repo is a folder of bundles pushed to git. `kelso repo add` makes every app in it a `kelso start` away.
+```toml
+[app]
+version      = "0.1.0"
+description  = "A weather board for the hallway tablet"
+network_mode = "restrict" # No access except the connection below
 
-The full list of what a manifest can say is in the [manifest](docs/manifest.md) docs.
+[connections]
+weather = { kind = "web", hosts = ["open-meteo.com"] }
+
+[config]
+place = { default = "Kelso Mountains, California" }
+units = { default = "fahrenheit" }
+
+[volumes]
+board = { kind = "app", src = "board.py" }
+data  = { kind = "data" }
+cache = { kind = "temp" }
+
+[run.main]
+image   = "python:3.12-alpine"
+cmd     = ["python", "/app/board.py"]
+volumes = { board = "/app/board.py", data = "/data", cache = "/cache" }
+env     = { PLACE = "${place}", UNITS = "${units}" }
+
+[run.main.routes]
+main = { port = "8080" }
+```
+
+The manifest is a list of needs which Kelso fills in on your machine:
+
+| The app says | Kelso provides |
+| --- | --- |
+| It may reach one site on the internet | A network where nothing else is reachable |
+| It has two settings | A form in the web UI, or `kelso config` |
+| It ships one file of its own | That file, layered read-only onto a stock Python image |
+| It keeps state it must not lose | A folder on the disk you chose for data, backed up nightly |
+| It keeps a cache | A folder on the disk you chose for scratch, never backed up |
+| It serves a web page | A port, and a name on your gateway if you have one |
+
+Under the hood each app is a docker compose stack. Erase kelso and you still have an organized folder of stacks that run on their own with standard docker compose commands.
+
+The [case study](docs/case_study.md) builds a real two-container app from its upstream instructions, step by step. The [manifest reference](docs/manifest.md) lists everything a manifest can say.
+
+## It grows with you
+
+Kelso is the perfect choice for getting started hosting your own apps and services. It will get you up and running right away and then as your setup changes, you can use `kelso doctor` to find ways of making it more reliable or accessable.
+
+1. **Start small.** Test or run kelso on a raspberry pi, a small VM, or an old linux laptop in your closet.
+2. **Got a NAS?** Point `backups/` at it. Your backups now survive a hard drive failure.
+3. **Family wants in?** Add [kelso-gw](apps/net.klso.kelso-gw.klso) and a domain. Apps get HTTPS names, and people get accounts.
+4. **Got a faster disk?** Stop kelso, copy the `data` folder over, repoint one link, start kelso.
+
+[Volumes](docs/volumes.md) and the [install guide](docs/install.md) cover moving things.
+
+## Share and remix
+
+A repo of apps is a folder pushed to git. `kelso repo add` makes every app in it one `kelso start` away.
+
+To change someone's app, copy its bundle and edit it. To add your own script or config to an existing image, put the file in the bundle and mount it. There is no image to build and nothing to host.
+
+## Build your own apps
+
+Kelso gives you the tools to develop and deploy custom apps. Write a bundle on your own computer and run it there while you work on it:
+
+```bash
+kelso start --dev ./my-app.klso
+```
+
+The running app is linked to your bundle folder, so an edit shows up without loading it again. When it works, push it live to your kelso host:
+
+```bash
+kelso deploy ./my-app.klso closet
+```
+
+That copies the bundle over and starts it, or updates it if it is already running there. [Writing an app](kelso/agent_help/write-app.md) walks through each step, and the [weather board](demo-apps/net.klso.weatherboard.klso) demo is a whole small app to copy.
+
+### With an agent's help
+
+Kelso is built so an AI agent can do this with you:
+
+- **It doesn't leave you stranded.** An error states the problem and the next step to fix or undo it.
+- **No surprise hangs.** Nothing waits on input an agent can't give. Failures are fast and say why, and loading anything dangerous needs a flag a person approved.
+- **Everything is inspectable.** Folders, text files, and a log of what kelso ran and what it printed.
+- **Secrets are cared for.** As a kelso operator, you (or an agent) will never need to see a secret. Kelso never writes one to disk unencrypted, and secrets cannot be set as command line arguments.
+- **A manifest is small and strict.** It fits in context, typos or misconfigurations are loud errors, and a human can glance at it to understand its needs.
+- **The docs ship with the tool.** `kelso agent-help` describes the version that is installed.
+
+## What kelso does not do
+
+Kelso is clear about its limits. The [security page](docs/security.md) says what it protects and what it leaves to you. Two to know up front: Kelso has full control of the machine it runs on, and a gateway does not stop devices on your own network from reaching an app directly. This is totally OK if you're getting started running Mealie or Home Assistant on a machine on your home network.
+
+Kelso is probably not for you if:
+
+- You want a one-click app store.
+- You need failover, more than about 25 people using it at once, or serious compute.
+- You are self-hosting to learn a specific technology such as Kubernetes.
+- You are happy writing and managing docker compose files by hand.
 
 ## Apps today
 
@@ -74,6 +141,7 @@ The full list of what a manifest can say is in the [manifest](docs/manifest.md) 
 | App | |
 | --- | --- |
 | [kelso-ui](apps/net.klso.kelso-ui.klso) | Web interface for kelso, over the kelsod admin socket |
+| [kelso-gw](apps/net.klso.kelso-gw.klso) | An HTTPS proxy for your apps on ports 80 and 443, with sign-in for the apps you choose |
 | [immich](apps/net.klso.immich.klso.md) | Self-hosted photo and video backup |
 | [jellyfin](apps/net.klso.jellyfin.klso.md) | Stream your own movies, shows and music to any device |
 | [mealie](apps/net.klso.mealie.klso.md) | Manage, save, share recipes and make shopping lists |
@@ -81,62 +149,21 @@ The full list of what a manifest can say is in the [manifest](docs/manifest.md) 
 | [cloudflared](apps/net.klso.cloudflared.klso.md) | Cloudflare Tunnel connector for the cloudflare_tunnel gateway provider |
 | [unifi-network-application](apps/net.klso.unifi-network-application.klso) | Unifi Network Application from linuxserver.io |
 | [adguard-pause](apps/net.klso.adguard-pause.klso) | A service that pauses adguard DNS blocking for a while via giant button |
+| [mirror](apps/net.klso.mirror.klso) | Keeps mirrors of git repositories, updated every so many minutes |
 
-The [demo apps](demo-apps) are small ones that each show off a feature, one readable file apiece. Writing your own takes a few minutes: see the [case study](docs/case_study.md).
+The [demo apps](demo-apps) are small ones that each show off a feature, one readable file apiece.
 
-## Getting Started
-Kelso needs `git`, `docker` with the compose plugin, and `uv`, on Linux with your user in the `docker` group. Then:
-```bash
-uv tool install "git+https://github.com/nepthar/kelso@v1.0.1"
-kelso init --yes
-sudo reboot
-```
-`init --yes` sets kelso up in `~/kelso`, fetches its repo of apps, and runs `kelsod` as a systemd user service. For the web UI, choose its admin password and start it; it prints the address to open:
-```bash
-kelso config kelso-ui admin_pass=-   # asks for it, hidden
-kelso start kelso-ui
-```
-
-The [install guide](docs/install.md) has the prerequisites for a fresh Ubuntu Server, why the reboot matters, a tour of the demo apps, and how to upgrade, uninstall, and move volumes onto other disks.
-
-## Making your own app
-Write a bundle, run it on your own machine with `kelso start --dev <path>`, which links the running app to your bundle folder so edits show as you make them, then put it on a box with `kelso deploy <path> <host>`. [Write an app, run it here, deploy it to a host](kelso/agent_help/write-app.md) walks through each step. It is written for agents, and is what `kelso agent-help write-app` prints, but it is the reference for people too.
-
-## Why kelso?
-
-- **Configure your system layout once, load any app**
-Kelso places each app's data where you tell it. Apps describe "what" they need instead of "how" it's wired up.
-
-- **Distributing apps you run yourself is hard today.**
-Kelso makes it trivial to create and use app repositories. It's just a folder pushed to github, and the apps in it run on any properly configured install of kelso.
-
-- **Running apps with docker compose by hand is time consuming.**
-Once you start using docker compose to run your own apps, you end up managing each compose file individually. It's difficult to version control a folder of them properly. Each new app (except for super simple ones) has to be hand-configured and wired in to your system, with its secrets in `.env` files and its data in docker volumes you can't easily see into. I also personally hate .env files and never want to deal with them. **Kelso provides a simple mechanism to store/inspect secrets, application data, and logs. You configure it once, it wires every app automatically.**
-
-- **Other solutions exist, but require you to be a sysadmin.**
-Kelso is simple to reason about. It is mostly just a bunch of folders and text files.
-
-- **Backing up containers SHOULD be trivial in 2026, but is not.**
-Since kelso is designed for a single machine you own, it assumes that a few seconds of downtime is an acceptable price for a backup you can actually trust. `kelso backup run <app>` stops the app, backs up its volumes, configuration and loaded copy together, and starts it again if it was running — so what you get back is a coherent point in time rather than a copy of files that were being written to. Restoring is the same trade in reverse.
-
-There are GUI options like Portainer and Dockge that help manage containers and stacks, but they basically wrap the problems above in a shiny UI rather than solve them.
-
-## Why NOT kelso?
-You may not want to use kelso if:
-
-- You regularly run complicated, redundant container deployments that failover, have more than ~25 concurrent users, or have serious compute requirements.
-
-- You are self-hosting to learn how to use specific technologies like Kubernetes
-
-## See Also
+## Docs
 
 - [Installing kelso](docs/install.md): prerequisites, upgrading, uninstalling, volume locations
 - The anatomy of a kelso app [manifest](docs/manifest.md)
 - [Volumes](docs/volumes.md): the kinds, and which are backed up
-- A [case study](docs/case_study.md): building one from scratch
+- [Security](docs/security.md): what kelso promises, and what it does not
+- A [case study](docs/case_study.md): building an app from scratch
 - [Writing an app](kelso/agent_help/write-app.md): the dev workflow, from bundle to `kelso start --dev` to `kelso deploy`
 - [Fitting an app to a gateway's sign-in](kelso/agent_help/sign-in.md): `[sign_in]`, for apps that can trust a header
-- Our current [roadmap](docs/roadmap.md), with known issues and the todo list
+- [The sign-in protocol](docs/sign-in.md): the request and result a gateway and an app exchange
+- The [roadmap](docs/roadmap.md), with known issues and the todo list
 - How the [test suite](docs/testing.md) is put together
 
 ## Contributing
@@ -145,5 +172,5 @@ Contributions are welcome under the Apache License 2.0; see [CONTRIBUTING.md](CO
 ## Why "Kelso"?
 [Kelso](https://www.nps.gov/moja/learn/historyculture/kelso-depot.htm) was a small, unremarkable but important train stop in the Mojave desert. Like this app, it served a purpose with little to no fanfare.
 
-## Philosophy & Bigger Picture
+## Run software like it's 1997
 I want to enable more people to **run software like it's 1997**. Back in 1997, you bought a copy of Microsoft Word and MSFT had NO IDEA what crazy manifestos you were writing with it, because it was your copy running on hardware you controlled. You could pull the plug. You didn't lose access to your documents if you stopped paying a subscription. "I'm altering the deal, pray I don't alter it any further" was a fun line from Star Wars, not the *implication* of the latest "update" from Adobe Creative Cloud.

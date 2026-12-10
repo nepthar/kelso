@@ -1,6 +1,6 @@
-# Kelso Server
+# Kelso
 
-Kelso Server runs apps on hardware you own: an app says what it needs, and kelso
+Kelso runs apps on hardware you own: an app says what it needs, and kelso
 provides it.
 
 ## Language
@@ -121,7 +121,7 @@ A named secret that belongs to one app and has exactly one account mapping.
 _Avoid_: PIN, share code
 
 **Domain account**:
-A username and password valid on the gateway's domain and on `local`, with at
+A username and password valid on the gateway's domain, with at
 most one account mapping per app. The sign-in host's pages say "user" to the
 visitor, who expects the word; code, logs, the admin page and docs do not.
 _Avoid_: user, gateway user, login
@@ -165,8 +165,7 @@ the app's own login. Not the same as unauthorized.
 _Avoid_: skip path, open path, bypass
 
 **Sign-in host**:
-The gateway's own visitor-facing host on a domain, `auth.local` and
-`auth.<domain>`, owned directly by `kelso-gw`. Where a visitor enters a
+The gateway's own visitor-facing host on a domain, `auth.<domain>`, owned directly by `kelso-gw`. Where a visitor enters a
 passcode or signs in to the domain, signs out, and is told when they are
 unauthorized. The only place a visitor types a secret.
 _Avoid_: login page, portal
