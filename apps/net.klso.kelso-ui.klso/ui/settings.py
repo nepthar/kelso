@@ -2,9 +2,9 @@ import json
 import os
 from pathlib import Path
 
+from themes import pick
+
 PATH = Path(os.environ.get("KELSO_UI_SETTINGS", "/settings/settings.json"))
-# Each is static/themes/<id>.css; the first is what an install starts with.
-THEMES = {"light": "Light", "dark": "Dark"}
 
 
 def load():
@@ -37,4 +37,4 @@ def theme():
     chosen = load().get("theme")
   except RuntimeError:
     chosen = None
-  return chosen if chosen in THEMES else next(iter(THEMES))
+  return pick(chosen)

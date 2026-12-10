@@ -1,10 +1,12 @@
 import settings
 import stripes
+import themes
 import tomlview
 from api import api
 from fastapi import APIRouter, Request
 from fastapi.responses import Response
-from web import INSTANCE_ID, PageDep, field, local_path, see
+from paths import local_path
+from web import INSTANCE_ID, PageDep, field, see
 
 router = APIRouter()
 
@@ -21,7 +23,7 @@ def settings_page(page: PageDep):
   return page.render(
     "pages/settings.html",
     "Settings",
-    themes=settings.THEMES,
+    themes=themes.THEMES,
     theme=settings.theme(),
     text=text,
     doc=doc,
@@ -36,7 +38,7 @@ async def post_settings(request: Request):
   # The sidebar's theme button posts from any page, and goes back to it.
   back = local_path(field(form, "next")) or "/settings"
   theme = field(form, "theme") or settings.theme()
-  if theme not in settings.THEMES:
+  if theme not in themes.THEMES:
     return see("/settings", err="Pick a theme from the list.")
   try:
     settings.save({"theme": theme})

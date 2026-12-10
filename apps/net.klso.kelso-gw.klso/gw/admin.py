@@ -13,11 +13,13 @@ from typing import NamedTuple
 
 import api
 import db
+import themes
 import throttle
 import web
 from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
+from paths import local_path
 
 import apps
 
@@ -693,5 +695,11 @@ def build_admin(gw) -> FastAPI:
     for name, value in values.items():
       store.set_setting(name, value)
     return _done("/admin/settings")
+
+  @admin.post("/admin/theme")
+  async def set_theme(theme: str = Form(""), next: str = Form("")):
+    if theme in themes.THEMES:
+      store.set_setting("theme", theme)
+    return _done(local_path(next) or "/admin/status")
 
   return admin

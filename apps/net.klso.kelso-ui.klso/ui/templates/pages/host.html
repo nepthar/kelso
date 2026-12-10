@@ -64,11 +64,11 @@
     </div>
     <div class="track-graph">
       <div class="track-plot graph-plot">
-        {%- if g.history %}<svg viewBox="{{ graph_box }}" preserveAspectRatio="none" aria-hidden="true"><g class="total"><polygon points="{{ g.history.area }}"/>{% if g.history.band %}<polygon class="band" points="{{ g.history.band }}"/>{% endif %}<polyline points="{{ g.history.line }}"/></g>
+        {%- if g.history %}<svg viewBox="{{ graph_box }}" preserveAspectRatio="none" aria-hidden="true" data-top="100" data-unit="%"><g class="total"><polygon points="{{ g.history.area }}"/>{% if g.history.band %}<polygon class="band" points="{{ g.history.band }}"/>{% endif %}<polyline points="{{ g.history.line }}"/></g>
           {%- for id, name, share in g.shares %}<g class="share" data-share="{{ id }}"><polygon points="{{ share.area }}"/><polyline points="{{ share.line }}"/></g>{% endfor -%}
         </svg>
         {%- else %}<span class="graph-none">no samples yet</span>{% endif -%}
-        <span class="graph-scale top">100%</span><span class="graph-scale mid">50%</span><span class="cursor"></span>
+        <span class="graph-scale top">100%</span><span class="graph-scale mid">50%</span><span class="cursor"></span><span class="graph-at"></span>
       </div>
       <div class="graph-foot">
         {%- if g.history %}<span class="graph-total">low <span class="mono">{{ g.history.low }}</span> mean <span class="mono">{{ g.history.mean }}</span> peak <span class="mono">{{ g.history.peak }}</span></span>{% endif -%}
@@ -120,5 +120,6 @@
 {% if lane %}<script type="application/json" id="lane-runs">{{ lane.runs|tojson }}</script>{% endif %}
 <script src="{{ asset('js/usage.js') }}"></script>
 <script src="{{ asset('js/fold.js') }}"></script>
+<script src="{{ asset('js/graphs.js') }}"></script>
 <script src="{{ asset('js/timeline.js') }}"></script>
 {% endblock %}

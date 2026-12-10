@@ -261,6 +261,7 @@ pre.bundle-error { font-size: 11px; }
 .tracks.sharing .total polygon.band { fill: var(--line); }
 .tracks.sharing .lane .total rect { fill: var(--line); }
 .cursor { background: var(--ink-3); }
+.graph-at { background: var(--panel); border: 1px solid var(--line-strong); border-radius: 2px; font: 12px var(--mono); }
 .graph-scale, .graph-foot, .graph-axis { font-size: 11px; color: var(--ink-3); }
 .graph-scale { font-family: var(--mono); }
 .graph-none { color: var(--ink-3); }

@@ -2,11 +2,11 @@ import re
 from pathlib import Path
 
 import pytest
-import settings
+import themes
 
 STATIC = Path(__file__).parent.parent / "ui" / "static"
 HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
-each_theme = pytest.mark.parametrize("name", settings.THEMES)
+each_theme = pytest.mark.parametrize("name", themes.THEMES)
 
 # What a theme must set, each with one job (visual-direction.md, "Colors").
 # kelso.css derives the terminal's own from the well's.
@@ -84,7 +84,7 @@ def contrast(a, b):
 
 
 def test_every_theme_has_a_file_and_every_file_is_a_theme():
-  assert {p.stem for p in (STATIC / "themes").glob("*.css")} == set(settings.THEMES)
+  assert {p.stem for p in (STATIC / "themes").glob("*.css")} == set(themes.THEMES)
 
 
 @each_theme

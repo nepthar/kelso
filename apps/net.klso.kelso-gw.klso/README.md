@@ -60,6 +60,9 @@ give it lasts until that volume is cleared. It asks for
 hours of use; restarting kelso-gw signs everyone out, so a changed password
 takes effect.
 
+The sidebar's Light or Dark button changes the theme for every page the
+gateway draws, the sign-in host's too.
+
 It has five pages:
 
 - **Status**: requests, errors, failed sign-ins and lockouts in the last hour

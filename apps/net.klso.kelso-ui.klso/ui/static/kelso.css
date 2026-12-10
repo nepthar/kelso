@@ -285,6 +285,10 @@ pre.bundle-error { margin: 2px 0 0; padding: 4px 8px; white-space: pre-wrap; ove
 .lane { height: 18px; }
 .cursor { position: absolute; top: 0; bottom: 0; left: calc(var(--at) * (100% - var(--gutter))); width: 1px; display: none; pointer-events: none; }
 .tracks.pointing .cursor { display: block; }
+/* js/graphs.js: the graph's value at the cursor, beside it, halfway up. */
+.graph-at { position: absolute; top: 50%; left: calc(var(--at) * (100% - var(--gutter)) + 5px); margin-top: -9px; padding: 0 4px; line-height: 16px; white-space: nowrap; display: none; pointer-events: none; }
+.graph-at.before { left: auto; right: calc((1 - var(--at)) * (100% - var(--gutter)) + var(--gutter) + 5px); }
+.pointing .graph-at:not(:empty) { display: block; }
 .graph-none { position: absolute; inset: 0; display: grid; place-items: center; }
 .graph-scale { position: absolute; right: 0; line-height: 12px; }
 .graph-scale.top { top: 1px; }

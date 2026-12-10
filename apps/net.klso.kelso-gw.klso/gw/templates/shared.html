@@ -1,0 +1,9 @@
+{#- Markup kelso-ui and kelso-gw both draw. Each needs the global `theme_name()`. -#}
+
+{#- The sidebar's theme button: posts the other theme to `action`, with the
+  page to come back to as `next`. -#}
+{% macro theme_switch(action, here) -%}
+<form method="post" action="{{ action }}"><input type="hidden" name="next" value="{{ here }}">
+  {%- set other = 'light' if theme_name() == 'dark' else 'dark' %}
+  <button type="submit" name="theme" value="{{ other }}">{{ other|capitalize }}</button></form>
+{%- endmacro %}

@@ -1,11 +1,11 @@
 import auth
 from api import ApiError, api
 from fastapi import APIRouter, Request
+from paths import local_path
 from web import (
   NO_STORE,
   field,
   known_hostname,
-  local_path,
   remember_hostname,
   render,
   see,

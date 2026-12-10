@@ -22,8 +22,8 @@
 <figure class="graph">
 {% if g.line -%}
 <figcaption><span>{{ g.title }}</span><span class="mono muted">peak {{ "%.3g" | format(g.peak) }}</span></figcaption>
-<svg class="graph-plot" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="{{ g.line }}"/></svg>
-<div class="graph-axis"><span>24 hours ago</span><span>now</span></div>
+<div class="track-plot graph-plot"><svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true" data-top="{{ g.peak }}"><polyline points="{{ g.line }}"/></svg><span class="cursor"></span><span class="graph-at"></span></div>
+<div class="graph-axis"><span>24 hours ago</span><span class="graph-when"></span><span>now</span></div>
 {%- else -%}
 <figcaption><span>{{ g.title }}</span></figcaption>
 <div class="graph-plot graph-lone">{% if g.only is none %}<span class="muted">No readings yet</span>{% else %}<b class="mono">{{ "%.3g" | format(g.only) }}</b><span class="muted">one reading so far</span>{% endif %}</div>
@@ -49,7 +49,7 @@
 <div class="strength">
 <table><caption>Passcode Strength</caption><thead><tr><th>Characters</th><th>Passcodes on app</th><th>Time to guess</th><th>Unit</th></tr></thead>
 <tbody><tr><td class="mono" data-k="chars">-</td><td class="mono" data-k="count">-</td><td data-k="size">-</td><td data-k="unit">-</td></tr></tbody></table>
-<p class="sub sans">Less if it is weak, like abc123.</p>
+<p class="sub">Less if it is weak, like abc123.</p>
 </div>
 {%- endmacro %}
 
@@ -57,9 +57,9 @@
 {% macro mapping_status(app, access) -%}
 {% if app and access and access.auth %}<span class="status ok"><span class="mark"></span>ok</span>
 {% elif not app %}<span class="status danger"><span class="mark"></span>unused</span>
-<a class="sub sans" href="/admin/routes">app no longer routed</a>
+<a class="sub" href="/admin/routes">app no longer routed</a>
 {% else %}<span class="status attention"><span class="mark"></span>unused</span>
-<a class="sub sans" href="/admin/routes">auth gateway is off: anyone gets in</a>{% endif %}
+<a class="sub" href="/admin/routes">auth gateway is off: anyone gets in</a>{% endif %}
 {%- endmacro %}
 
 {#- The app and app account fields of an account mapping, for a passcode or a
@@ -74,7 +74,7 @@
   </select></div>
 <div class="field-row-stacked"><label for="{{ prefix }}-account">Account</label>
   <input id="{{ prefix }}-account" name="account" value="{{ chosen.account if chosen else '' }}" list="{{ prefix }}-accounts" autocomplete="off"><datalist id="{{ prefix }}-accounts"></datalist>
-  <span class="sub sans account-note"></span></div>
+  <span class="sub account-note"></span></div>
 {%- endmacro %}
 
 {#- Deactivates or activates a domain account. `back` is the page to return to;

@@ -31,14 +31,14 @@
   <tr><td class="field"><input name="password_attempts_per_minute" aria-label="Password attempts per minute" type="number" min="1" value="{{ settings.password_attempts_per_minute }}" required></td>
     <td class="muted wrap">Wrong passwords that may be tried on one domain account each minute</td></tr>
 </tbody></table></div>
-<div class="card-foot form-buttons"><button class="default">Save</button></div>
+<div class="card-buttons"><button class="default">Save</button></div>
 </form>
 {% endcall %}
 
 {% call card("Set with kelso config", note="Change these with kelso config kelso-gw --edit, then kelso restart kelso-gw") %}
 <div class="scroll"><table class="kv"><tbody>
-  <tr><td class="name">domain</td><td class="mono">{{ domain }}</td></tr>
-  <tr><td class="name">auth_subdomain</td><td class="mono">{{ auth_host }}</td></tr>
+  <tr><td class="key">domain</td><td class="mono">{{ domain }}</td></tr>
+  <tr><td class="key">auth_subdomain</td><td class="mono">{{ auth_host }}</td></tr>
 </tbody></table></div>
 {% endcall %}
 {% endblock %}
@@ -50,10 +50,10 @@
   <div class="modal-body fields">
     <div class="field-row-stacked"><label for="token-name">Name</label>
       <input id="token-name" name="name" placeholder="home-assistant" required autofocus>
-      <span class="sub sans">Routes it makes show this name.</span></div>
+      <span class="sub">Routes it makes show this name.</span></div>
     <div class="field-row-stacked"><label for="token-address">Address of another kelso host</label>
       <input id="token-address" name="address" placeholder="kelso@harbor.local">
-      <span class="sub sans">Leave empty for a program that is not kelso. The host is asked over ssh before the token is made.</span></div>
+      <span class="sub">Leave empty for a program that is not kelso. The host is asked over ssh before the token is made.</span></div>
   </div>
   <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default">Make token</button></div>
   </form>

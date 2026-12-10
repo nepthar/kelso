@@ -108,6 +108,33 @@ for (const row of document.querySelectorAll("tr[data-href]")) {
 
 for (const dialog of document.querySelectorAll("dialog[data-open-now]")) dialog.showModal();
 
+// Status: pointing at a History graph draws a line through all of them, and
+// says when that was and what each read then (graphs.js).
+const graphs = document.querySelector(".graphs");
+if (graphs) {
+  const DAY = 86400e3, drawn = Date.now();
+  function whens(text) {
+    for (const el of graphs.querySelectorAll(".graph-when")) el.textContent = text;
+  }
+  function leave() {
+    graphs.classList.remove("pointing");
+    whens("");
+  }
+  function point(e) {
+    const plot = e.target.closest(".track-plot");
+    if (!plot) return leave();
+    const box = plot.getBoundingClientRect();
+    const at = Math.min(Math.max((e.clientX - box.left) / box.width, 0), 1);
+    graphs.style.setProperty("--at", at);
+    graphs.classList.add("pointing");
+    graphValues(graphs, at);
+    whens(new Date(drawn - (1 - at) * DAY).toLocaleTimeString([], { weekday: "short", hour: "2-digit", minute: "2-digit" }));
+  }
+  graphs.addEventListener("pointermove", point);
+  graphs.addEventListener("pointerdown", point);
+  graphs.addEventListener("pointerleave", leave);
+}
+
 // Status: the request log asks for what is new every two seconds while the page shows.
 const requests = document.getElementById("requests");
 if (requests) {

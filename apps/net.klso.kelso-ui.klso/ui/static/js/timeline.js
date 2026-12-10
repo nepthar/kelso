@@ -1,5 +1,6 @@
 // The Overview's tracks share one time axis. Pointing at a moment in any of
-// them draws a line through all of them and says when it was; while the
+// them draws a line through all of them, says when it was and what each
+// graph read then (graphs.js); while the
 // activity lane is there, it also lists the runs that ended in that column.
 (function () {
   var tracks = document.querySelector(".tracks");
@@ -47,6 +48,7 @@
     var at = Math.min(Math.max((event.clientX - box.left) / across, 0), 1);
     tracks.style.setProperty("--at", at);
     tracks.classList.add("pointing");
+    graphValues(tracks, at, tracks.dataset.share);
 
     var column = Math.min(Math.floor(at * COLUMNS), COLUMNS - 1);
     var only = tracks.dataset.share;

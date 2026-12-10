@@ -8,6 +8,7 @@ from pathlib import Path
 
 import icons
 import stripes
+import themes
 from fastapi.responses import Response
 from fastapi.templating import Jinja2Templates
 
@@ -120,7 +121,8 @@ async def steadily(checking):
 class Web:
   """Template rendering, stripe CSS, and cookie/origin settings for one Gateway."""
 
-  def __init__(self, instance_id: str = "", *, dev_mode: bool = False):
+  def __init__(self, instance_id: str = "", *, dev_mode: bool = False, theme=None):
+    """`theme` returns the chosen theme's id, or anything else for none chosen."""
     self.dev_mode = dev_mode
     # A browser keeps a Secure cookie from http://localhost, but not a __Host- one.
     self.visitor_cookie = "kelso_gw" if dev_mode else VISITOR_COOKIE
@@ -134,6 +136,7 @@ class Web:
         *stripes.colors(instance_id)
       )
     )
+    self.theme = lambda: themes.pick(theme() if theme else None)
     self.templates = Jinja2Templates(HERE / "templates")
     self.templates.env.filters["when"] = lambda t: time.strftime(
       "%Y-%m-%d %H:%M %Z", time.localtime(t)
@@ -142,6 +145,8 @@ class Web:
     self.templates.env.filters["ago"] = ago
     self.templates.env.globals.update(
       asset=asset,
+      theme_name=self.theme,
+      theme_url=lambda: asset(f"themes/{self.theme()}.css"),
       stripes_url=f"/stripes.css?v={stripes.version(instance_id)}",
       app_name=apps.app_name,
       line_icon=icons.line_icon,

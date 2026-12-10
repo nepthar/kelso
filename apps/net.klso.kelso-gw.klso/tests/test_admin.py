@@ -33,6 +33,21 @@ def test_admin_signs_in_with_the_password_and_out(gateway):
   assert client.get("/admin/status").status_code == 303
 
 
+def test_the_sidebar_switches_the_theme_for_every_page(gateway):
+  client = _client(gateway)
+  client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
+  page = client.get("/admin/routes").text
+  assert "/static/themes/light.css?v=" in page
+  assert '<button type="submit" name="theme" value="dark">Dark</button>' in page
+  switch = client.post("/admin/theme", data={"theme": "dark", "next": "/admin/routes"})
+  assert switch.headers["location"] == "/admin/routes"
+  assert 'name="theme" value="light">Light</button>' in client.get("/admin/routes").text
+  client.post("/admin/sign-out")
+  assert "/static/themes/dark.css?v=" in client.get("/admin/sign-in").text
+  away = client.post("/admin/theme", data={"theme": "nope", "next": "//evil.test"})
+  assert away.headers["location"] == "/admin/sign-in"
+
+
 def test_admin_sign_in_is_limited_and_never_takes_an_empty_password(gateway):
   client = _client(gateway)
   for _ in range(gateway.store.settings["password_attempts_per_minute"]):

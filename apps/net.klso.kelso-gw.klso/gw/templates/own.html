@@ -3,8 +3,8 @@
 {% extends "base.html" %}
 {% from "macros.html" import card, empty %}
 {% block title %}{{ d.username }} · {{ domain }}{% endblock %}
-{% block body_class %} class="solo top"{% endblock %}
 {% block body %}
+<main class="solo top">
 <div class="stripes" aria-hidden="true"></div>
 <div class="box wide">
   <div class="who">
@@ -75,4 +75,5 @@
   {% endcall %}
   {% endif %}
 </div>
+</main>
 {% endblock %}
