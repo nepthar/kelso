@@ -195,3 +195,21 @@ def test_up_starts_an_app_with_a_unit_down(kelso_env):
   assert updown.up(ctx, resume=True) == []
 
   assert _compose(kelso_env, "up")[before:] == ["ports-demo"]
+
+
+def test_an_app_that_cannot_start_does_not_keep_the_rest_down(kelso_env, monkeypatch):
+  _load(kelso_env, "ports-demo", "routes-demo")
+  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  start = updown.start
+
+  def start_or_fail(app, ctx):
+    if app == "ports-demo":
+      raise PermissionError(13, "Permission denied", "rules.txt")
+    start(app, ctx)
+
+  monkeypatch.setattr(updown, "start", start_or_fail)
+
+  problems = updown.up(ctx, wait=None)
+
+  assert len(problems) == 1 and problems[0].startswith("ports-demo: ")
+  assert _compose(kelso_env, "up") == ["routes-demo"]
