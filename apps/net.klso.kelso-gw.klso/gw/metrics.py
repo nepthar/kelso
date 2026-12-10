@@ -1,16 +1,3 @@
-"""What happens at the gateway: counters for kelso at :8002/metrics, and the Status page's numbers.
-
-Follows Traefik's access log once, counting requests by app and adding each
-address's requests to the hourly `traffic` table. Sign-in attempts are counted
-and recorded by whoever checks them. A label never holds an address, a user or a
-path. History comes back from kelsod, which collects the counters.
-
-Traefik has Prometheus metrics of its own, and they are not used: they carry no
-client address, so the access log has to be read anyway, and they count by
-router, status code and method, which is hundreds of series where this is a few
-per app.
-"""
-
 import asyncio
 import json
 import logging
@@ -40,7 +27,14 @@ OUTCOMES = ("ok", "refused", "wrong")
 
 
 class AccessLog:
-  """Traefik's access log, held open: each whole line once, and trimmed when long."""
+  """ We open and read Traefik's access log for two reasons:
+      1) to truncate and rotate it logrotate style when it gets long
+      2) to parse and pull out metrics.
+
+      Traefik HAS a metrics endpoint, but we want to track client
+      address, which those don't provide. So we have to parse it
+      anyway.
+  """
 
   def __init__(self, path: Path, max_bytes: int = ACCESS_LOG_BYTES):
     self.path = path
@@ -68,7 +62,7 @@ class AccessLog:
     return lines
 
 
-def rotate_access_log(
+def rotate_access_log( 
   access_log: Path, *, max_bytes: int = ACCESS_LOG_BYTES, keep: int = ACCESS_LOG_KEEP
 ) -> bool:
   """Copy-truncates `access_log` past `max_bytes`, keeping `keep` rotated copies.
