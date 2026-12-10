@@ -1,7 +1,56 @@
 {% extends "frame.html" %}
-{% from "macros.html" import card, empty, out, count, icon_button %}
+{% from "macros.html" import card, empty, out, count, icon_button, graph %}
 {% block headnote %}{{ count(routes | length, "route") }} · {{ count(sessions | length, "visitor session") }}{% endblock %}
 {% block content %}
+{% call card("Activity", note=count(live_sessions, "live visitor session")) %}
+<div class="scroll"><table>
+  <thead><tr><th></th><th>Requests</th><th>Error rate</th><th>Failed sign-ins</th><th>Lockouts</th></tr></thead>
+  <tbody>
+  {% for w in windows %}
+  <tr><td>{{ w.label }}</td><td class="mono">{{ w.requests }}</td><td class="mono">{{ "%.1f%%" | format(100 * w.errors / w.requests) if w.requests else "-" }}</td><td class="mono">{{ w.failed_sign_ins }}</td><td class="mono">{{ w.lockouts }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endcall %}
+
+{% call card("Top addresses, last 24 hours", note="The 10 that made the most requests. Errors are responses of 500 or more.") %}
+{% if top_addresses %}
+<div class="scroll"><table>
+  <thead><tr><th>Address</th><th>Requests</th><th>Errors</th></tr></thead>
+  <tbody>
+  {% for a in top_addresses %}
+  <tr><td class="name">{{ a.address }}</td><td class="mono">{{ a.requests }}</td><td class="mono">{{ a.errors }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+{{ empty("No requests yet.") }}
+{% endif %}
+{% endcall %}
+
+{% call card("Sign-in attempts, last 24 hours", note="The 20 newest that failed") %}
+{% if failed_sign_ins %}
+<div class="scroll"><table>
+  <thead><tr><th>Time</th><th>Kind</th><th>Address</th><th>App</th></tr></thead>
+  <tbody>
+  {% for a in failed_sign_ins %}
+  <tr><td class="mono muted" title="{{ a.t | when }}">{{ a.t | ago }}</td><td>{{ a.kind | replace("_", " ") }}</td><td class="mono">{{ a.address }}</td><td>{{ app_name(a.app) if a.app }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+{{ empty("None failed.") }}
+{% endif %}
+{% endcall %}
+
+{% call card("History", note="The last 24 hours, as kelso collected them") %}
+{% if history %}
+<div class="graphs">{% for g in history %}{{ graph(g) }}{% endfor %}</div>
+{% else %}
+{{ empty("History needs kelsod.") }}
+{% endif %}
+{% endcall %}
+
 {% call card("Routes", note="Every host this gateway answers") %}
 {% if routes %}
 <div class="scroll"><table>

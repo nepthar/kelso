@@ -159,14 +159,21 @@ class RouteEntry(BaseModel):
     return PortSpec.parse(self.port)
 
 
+class PortType(StrEnum):
+  PROMETHEUS = "prometheus"
+
+
 class PortEntry(BaseModel):
   model_config = ConfigDict(extra="forbid")
   port: str
+  type: PortType | None = None
   desc: str = ""
 
   @model_validator(mode="after")
   def check_port(self) -> Self:
-    PortSpec.parse(self.port)
+    spec = PortSpec.parse(self.port)
+    if self.type is not None and spec.proto != "tcp":
+      raise ValueError(f"port {self.port!r}: a {self.type} port is TCP")
     return self
 
   @property
@@ -289,7 +296,7 @@ class _Connection(BaseModel):
 
 class MountEntry(_Connection):
   # The names in MOUNT_KINDS.
-  kind: Literal["kelso.admin", "kelso.sign_in", "docker.admin"]
+  kind: Literal["kelso.admin", "kelso.sign_in", "kelso.app", "docker.admin"]
 
 
 class WebEntry(_Connection):
@@ -422,6 +429,16 @@ def _validate_manifest(app: AppID, manifest: Manifest) -> list[str]:
   main_run_unit = manifest.app.main
   if main_run_unit not in manifest.run:
     errors.append(f"[app]: main container ({main_run_unit}) not found in [run]")
+
+  # A series is named for its app, so two of these ports would share names.
+  metrics_ports = [
+    f"[run.{unit}.ports.{name}]"
+    for unit, entry in manifest.run.items()
+    for name, port in entry.ports.items()
+    if port.type == PortType.PROMETHEUS
+  ]
+  if len(metrics_ports) > 1:
+    errors.append(f"{', '.join(metrics_ports)}: an app has one prometheus port at most")
 
   errors.extend(_validate_config(manifest))
   errors.extend(_validate_volumes(manifest))

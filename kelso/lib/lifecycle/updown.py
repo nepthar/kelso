@@ -81,6 +81,10 @@ def _up(
       except (ValueError, RuntimeError) as error:
         problems.append(f"{app}: {error}")
         logger.warning("  %s: failed: %s", app, error)
+      except Exception as error:
+        # Whatever went wrong with one app, the rest still start.
+        problems.append(f"{app}: {error}")
+        logger.exception("  %s: failed", app)
     for app in wait_ready(waiting, wait) if wait is not None else ():
       problems.append(f"{app}: not ready after {wait:g}s")
       logger.warning("  %s: not ready after %gs; going on", app, wait)
@@ -102,6 +106,9 @@ def _down(ctx: KelsoCtx, groups: Iterable[int]) -> list[str]:
       except (ValueError, RuntimeError) as error:
         problems.append(f"{app}: {error}")
         logger.warning("  %s: failed: %s", app, error)
+      except Exception as error:
+        problems.append(f"{app}: {error}")
+        logger.exception("  %s: failed", app)
   return problems
 
 

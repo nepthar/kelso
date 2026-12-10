@@ -31,6 +31,7 @@ acme    = { kind = "data", desc = "The domain's certificate and its Let's Encryp
 
 [connections]
 sign_in = { kind = "kelso.sign_in", desc = "Starts app sign-ins for apps whose bundle declares [sign_in]" }
+metrics = { kind = "kelso.app", desc = "Reads this gateway's recorded metrics for the Status page" }
 
 [run.main]
 image   = "ghcr.io/astral-sh/uv:0.9.30-python3.12-bookworm-slim"
@@ -41,6 +42,7 @@ healthcheck = ["python", "-c", "import socket; socket.create_connection(('localh
 [run.main.env]
 KELSO_GATEWAY_SOCKET   = "${conn.sign_in.socket}"
 KELSO_GATEWAY_API      = "${sign_in_api_address}"
+KELSO_METRICS_SOCKET   = "${conn.metrics.socket}"
 GW_DOMAIN              = "${domain}"
 GW_AUTH_SUBDOMAIN      = "${auth_subdomain}"
 GW_ADMIN_PASSWORD      = "${admin_password}"
@@ -53,6 +55,9 @@ GW_TRAEFIK             = "/traefik"
 PYTHONUNBUFFERED       = "1"
 UV_PROJECT_ENVIRONMENT = "/venv"
 UV_NO_MANAGED_PYTHON   = "1"
+
+[run.main.ports]
+metrics = { port = "8002", type = "prometheus", desc = "Request and sign-in counts, collected by kelso" }
 
 [run.main.compose]
 # Small enough for a Raspberry Pi. It idles near 80 MB; each password check

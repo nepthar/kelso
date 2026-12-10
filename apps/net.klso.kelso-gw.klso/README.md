@@ -62,9 +62,15 @@ takes effect.
 
 It has five pages:
 
-- **Status**: every route, the certificates and who issues them, every
-  visitor session, with a button to end it, and the requests Traefik is
-  serving, as they arrive.
+- **Status**: requests, errors, failed sign-ins and lockouts in the last hour
+  and day; the addresses that made the most requests and the latest failed
+  sign-ins; 24 hours of history from kelso; every route, the certificates and
+  who issues them, every visitor session, with a button to end it, and the
+  requests Traefik is serving, as they arrive.
+
+kelso collects the gateway's counts from `http://<main>:8002/metrics`. Each
+address's requests by hour, and every sign-in attempt, stay in `gateway.db`
+for 30 days.
 - **Routes**: every app routed here, its auth gateway switch, and who made its route:
   `kelso`, `you` for one added on this page, or a token's name. Any route can
   be removed here; kelso puts its own back the next time the app is loaded or
@@ -160,9 +166,9 @@ visitor signed in with a domain account that has no grant for an app cannot
 use a passcode for it without signing out.
 
 Wrong guesses are limited: 20 wrong passcodes a minute on one app, and 5
-wrong passwords a minute on one domain account, wherever they come from.
-While a limit is reached even the right one is refused, for that app's
-passcodes or that domain account alone. Every attempt is one line in
+wrong passwords a minute on one domain account or on the admin page, wherever
+they come from. While a limit is reached even the right one is refused, for
+that app's passcodes, that domain account or the admin page alone. Every attempt is one line in
 `kelso logs kelso-gw`.
 
 The 14 days and both limits are changed on the admin page, under Settings.

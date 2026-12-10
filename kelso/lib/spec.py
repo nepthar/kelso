@@ -8,6 +8,7 @@ from kelso.lib.connections import Connection
 from kelso.lib.manifest import (
   ConfigError,
   Manifest,
+  PortType,
   RunEntry,
   Scheme,
   SignInEntry,
@@ -116,6 +117,7 @@ class AppPort:
   container_port: int
   proto: Literal["tcp", "udp"]
   desc: str = ""
+  type: PortType | None = None
 
   @property
   def needs_allocation(self) -> bool:
@@ -339,6 +341,7 @@ def _resolve_run_units(
           container_port=port.port_spec.container_port,
           proto=port.port_spec.proto,
           desc=port.desc,
+          type=port.type,
         )
         for name, port in run_entry.ports.items()
       },

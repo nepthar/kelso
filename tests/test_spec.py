@@ -495,3 +495,40 @@ def test_app_volume_src_outside_the_bundle_is_refused(src):
 
 def test_app_volume_src_may_be_a_nested_path():
   assert VolumeEntry(kind="app", src="conf/app.toml").src == "conf/app.toml"
+
+
+PORT_TYPE_MANIFEST = """\
+[app]
+version = "1"
+network_mode = "open"
+
+[run.main]
+image = "alpine"
+
+[run.main.ports]
+metrics = {{ port = "{port}", type = "{type}" }}
+"""
+
+
+def test_a_port_may_say_it_speaks_prometheus(tmp_path):
+  spec = spec_of(tmp_path, PORT_TYPE_MANIFEST.format(port="9090", type="prometheus"))
+
+  assert spec.ports["metrics"].type == "prometheus"
+  assert spec.ports["metrics"].container_port == 9090
+
+
+@pytest.mark.parametrize(
+  ("port", "type", "error"),
+  [("9090", "statsd", "prometheus"), ("9090/udp", "prometheus", "is TCP")],
+)
+def test_a_port_type_is_refused_unless_prometheus_on_tcp(tmp_path, port, type, error):
+  with pytest.raises(ConfigError, match=error):
+    spec_of(tmp_path, PORT_TYPE_MANIFEST.format(port=port, type=type))
+
+
+def test_an_app_has_one_prometheus_port_at_most(tmp_path):
+  two = PORT_TYPE_MANIFEST.format(port="9090", type="prometheus") + (
+    'more = { port = "9091", type = "prometheus" }\n'
+  )
+  with pytest.raises(ConfigError, match="one prometheus port at most"):
+    spec_of(tmp_path, two)

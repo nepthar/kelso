@@ -17,6 +17,20 @@
 <a class="out" href="{{ href }}" target="_blank" rel="noopener noreferrer">{{ text }}{{ line_icon("external") }}</a>
 {%- endmacro %}
 
+{#- A History graph from metrics.Graph: time runs left to right, peak at the top. -#}
+{% macro graph(g) -%}
+<figure class="graph">
+{% if g.line -%}
+<figcaption><span>{{ g.title }}</span><span class="mono muted">peak {{ "%.3g" | format(g.peak) }}</span></figcaption>
+<svg class="graph-plot" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><polyline points="{{ g.line }}"/></svg>
+<div class="graph-axis"><span>24 hours ago</span><span>now</span></div>
+{%- else -%}
+<figcaption><span>{{ g.title }}</span></figcaption>
+<div class="graph-plot graph-lone">{% if g.only is none %}<span class="muted">No readings yet</span>{% else %}<b class="mono">{{ "%.3g" | format(g.only) }}</b><span class="muted">one reading so far</span>{% endif %}</div>
+{%- endif %}
+</figure>
+{%- endmacro %}
+
 {% macro count(n, word) -%}<span class="mono">{{ n }}</span> {{ word }}{{ "" if n == 1 else "s" }}{%- endmacro %}
 
 {% macro command_dialog(label, dialog, icon) -%}

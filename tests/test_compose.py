@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from kelso.lib import kproxy
 from kelso.lib.apps import AppID
 from kelso.lib.config import PLACEHOLDER_DOMAIN
 from kelso.lib.manifest import ConfigError, parse_manifest
@@ -14,6 +15,7 @@ from kelso.lib.run_layout import (
   AssignedRoute,
   ConfigIssue,
   ConfigValue,
+  Restricted,
   _host_mounts,
   _route_urls,
   command_argv,
@@ -88,6 +90,7 @@ def run_data(
         host_port=host_ports.get(name, port.host_port),
         container_port=port.container_port,
         proto=port.proto,
+        type=port.type,
       )
       for name, port in spec.ports.items()
     },
@@ -882,3 +885,34 @@ image = "alpine"
 volumes = {{ data = "{target}" }}
 """,
     )
+
+
+@pytest.mark.parametrize("mode", ["open", "watch"])
+def test_a_prometheus_port_is_published_on_loopback_alone(tmp_path, mode):
+  spec = spec_of(
+    tmp_path,
+    f"""\
+[app]
+version = "1"
+network_mode = "{mode}"
+
+[run.main]
+image = "alpine"
+
+[run.main.ports]
+metrics = {{ port = "41001:9090", type = "prometheus" }}
+game = {{ port = "41002:7777" }}
+""",
+  )
+
+  data = run_data(spec)
+  if mode == "watch":
+    behind = Restricted("10.250.3.0/24", kproxy.source_dir(), "", {})
+    data = replace(data, restricted=behind)
+  services = make_compose_dict(spec, data)["services"]
+
+  published = [p for service in services.values() for p in service.get("ports", [])]
+  assert sorted(p.rsplit(":", 1)[0] for p in published) == [
+    "127.0.0.1:41001",
+    "41002",
+  ]

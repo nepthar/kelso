@@ -138,6 +138,7 @@ one out as a danger on load and on the app's page:
 | --- | --- | --- |
 | `kelso.admin` | kelsod's admin API: full control of kelso. | `socket`: the admin socket's path in the container. |
 | `kelso.sign_in` | kelsod's sign-in API: starts app sign-ins for apps with `[sign_in]`. For a gateway app. | `socket`: the sign-in socket's path in the container. |
+| `kelso.app` | kelsod's app API: reads every recorded metric, with `GET /metrics?prefix=&hours=`. | `socket`: the app socket's path in the container. |
 | `docker.admin` | The docker daemon: full control of the host. | `socket`: the docker socket's path in the container. `host`: the same as a `DOCKER_HOST` value. |
 
 ```toml
@@ -397,13 +398,21 @@ Route and port names share one namespace in an app.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `port` | string | **required** | `"3478"` (kelso picks the host port) or `"3478:3478"` (pinned), TCP unless it ends in `/udp`. |
+| `type` | string | none | What speaks on the port. Only `"prometheus"`, on a TCP port. |
 | `desc` | string | `""` | Shown beside the port. |
 
 ```toml
 [run.main.ports]
 stun    = { port = "3478:3478/udp" }
-metrics = { port = "9090", desc = "Prometheus scrape target" }
+metrics = { port = "9090", type = "prometheus" }
 ```
+
+An app has one `prometheus` port at most, and it is published on the host's
+loopback address alone: only kelsod reads it. While the app runs, kelsod reads
+`/metrics` from it every five minutes and records each counter and gauge as
+`app/<app_id>/<name>{<labels>}`: a gauge as read, a counter as its rate per
+second. It records at most 500 series from one read, and does not follow a
+redirect.
 
 ## `[commands.<name>]`
 

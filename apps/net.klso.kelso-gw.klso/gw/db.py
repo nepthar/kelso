@@ -1,4 +1,4 @@
-"""The gateway's state in SQLite: routes, access, passcodes, domain accounts, grants, tokens, sessions.
+"""The gateway's state in SQLite: routes, access, passcodes, domain accounts, grants, tokens, sessions, sign-in attempts, traffic.
 
 Every cookie and token is stored as its SHA-256 hash; passcodes and domain
 accounts' passwords as scrypt hashes.
@@ -31,6 +31,8 @@ DEFAULTS = {
   "welcome": "",
 }
 ADMIN_SECONDS = 12 * 3600
+# How long sign-in attempts and traffic are kept.
+KEEP = 30 * 86400
 
 # Set on every connection. cache_size is in KiB when negative (16 MB);
 # mmap_size is in bytes (64 MB). Both are ceilings, not allocations, and fit
@@ -777,6 +779,76 @@ class Store:
       (now, digest(token)),
     )
     return cur.rowcount == 1
+
+  def live_visitor_session_count(self):
+    return self.one(
+      "SELECT count(*) AS n FROM visitor_sessions WHERE last_seen >= ?",
+      self._oldest_live(),
+    )["n"]
+
+  def add_sign_in_attempt(self, kind, address, app, account, outcome):
+    self.q(
+      "INSERT INTO sign_in_attempts (t, kind, address, app, account, outcome)"
+      " VALUES (?, ?, ?, ?, ?, ?)",
+      int(time.time()),
+      kind,
+      address,
+      app,
+      account,
+      outcome,
+    )
+
+  def record_traffic(self, counts, now):
+    """Adds {(hour, address, host): (requests, errors)} and deletes what is past KEEP.
+
+    Runs off the event loop, so on a connection of its own.
+    """
+    conn = sqlite3.connect(self.path)
+    try:
+      conn.execute("PRAGMA busy_timeout = 5000")
+      with conn:
+        conn.executemany(
+          "INSERT INTO traffic (hour, address, host, requests, errors)"
+          " VALUES (?, ?, ?, ?, ?) ON CONFLICT DO UPDATE SET"
+          " requests = requests + excluded.requests, errors = errors + excluded.errors",
+          [(*key, *n) for key, n in counts.items()],
+        )
+        conn.execute("DELETE FROM traffic WHERE hour < ?", (now - KEEP,))
+        conn.execute("DELETE FROM sign_in_attempts WHERE t < ?", (now - KEEP,))
+    finally:
+      conn.close()
+
+  def traffic_totals(self, since):
+    """(requests, errors) in the hours that start at or after `since`."""
+    row = self.one(
+      "SELECT coalesce(sum(requests), 0) AS r, coalesce(sum(errors), 0) AS e"
+      " FROM traffic WHERE hour >= ?",
+      since,
+    )
+    return row["r"], row["e"]
+
+  def failed_sign_in_count(self, since):
+    return self.one(
+      "SELECT count(*) AS n FROM sign_in_attempts WHERE t >= ? AND outcome != 'ok'",
+      since,
+    )["n"]
+
+  def top_addresses(self, since, limit=10):
+    return self.q(
+      "SELECT address, sum(requests) AS requests, sum(errors) AS errors"
+      " FROM traffic WHERE hour >= ? GROUP BY address"
+      " ORDER BY requests DESC, address LIMIT ?",
+      since,
+      limit,
+    )
+
+  def failed_sign_ins(self, since, limit=20):
+    return self.q(
+      "SELECT * FROM sign_in_attempts WHERE t >= ? AND outcome != 'ok'"
+      " ORDER BY t DESC, rowid DESC LIMIT ?",
+      since,
+      limit,
+    )
 
 
 if __name__ == "__main__":

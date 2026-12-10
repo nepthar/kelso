@@ -7,12 +7,13 @@ import logging
 import os
 import re
 import secrets
-import shutil
+import time
 from pathlib import Path
 from typing import NamedTuple
 
 import api
 import db
+import throttle
 import web
 from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -28,8 +29,6 @@ SUBDOMAIN = re.compile(
 ADDRESS = re.compile(r"[A-Za-z0-9.:-]+")
 TOKEN_NAME = re.compile(r"[A-Za-z0-9._-]{1,40}")
 ACCOUNTS = "/admin/domain-accounts"
-ACCESS_LOG_BYTES = 32 * 1024 * 1024
-ACCESS_LOG_KEEP = 3
 ACCESS_LOG_TAIL = 64 * 1024
 
 
@@ -108,39 +107,6 @@ def _requests(access_log: Path, after: int | None):
   return rows, start + whole
 
 
-def rotate_access_log(
-  access_log: Path, *, max_bytes: int = ACCESS_LOG_BYTES, keep: int = ACCESS_LOG_KEEP
-) -> bool:
-  """Copy-truncates `access_log` past `max_bytes`, keeping `keep` rotated copies.
-
-  Traefik holds an open fd in another container, so copy-then-truncate keeps
-  it appending to the live path without needing a signal across containers.
-  """
-  tmp = access_log.with_name(f".{access_log.name}.1.tmp")
-  try:
-    if access_log.stat().st_size <= max_bytes:
-      return False
-    if keep > 0:
-      shutil.copyfile(access_log, tmp)
-      for i in range(keep, 1, -1):
-        older = access_log.with_name(f"{access_log.name}.{i - 1}")
-        if older.exists():
-          os.replace(older, access_log.with_name(f"{access_log.name}.{i}"))
-      os.replace(tmp, access_log.with_name(f"{access_log.name}.1"))
-    os.truncate(access_log, 0)
-    return True
-  except OSError:
-    tmp.unlink(missing_ok=True)
-    return False
-
-
-async def trim_access_log(access_log: Path) -> None:
-  """Rotates Traefik's access log off the event loop whenever it exceeds its limit."""
-  while True:
-    await asyncio.to_thread(rotate_access_log, access_log)
-    await asyncio.sleep(60)
-
-
 def build_admin(gw) -> FastAPI:
   """Builds the admin FastAPI app bound to `gw`, including `/api/routes`."""
   app_web = gw.web
@@ -215,14 +181,25 @@ def build_admin(gw) -> FastAPI:
 
   async def _check_admin_password(request, password):
     address = web.client_address(request)
-    # kelso will not start the app with admin_password unset; empty never matches.
-    right = bool(cfg.admin_password) and hmac.compare_digest(
-      password.encode(), cfg.admin_password.encode()
-    )
+
+    async def matches():
+      # kelso will not start the app with admin_password unset; empty never matches.
+      return bool(cfg.admin_password) and hmac.compare_digest(
+        password.encode(), cfg.admin_password.encode()
+      )
+
+    wait, right = await gw.throttle.check(throttle.ADMIN, matches)
+    if wait:
+      log.info("admin sign-in refused address=%s", address)
+      gw.metrics.attempt("admin", "refused", address)
+      error = f"Too many wrong attempts. Try again in {wait} seconds."
+      return _sign_in_page(request, error, 429)
     if not right:
       log.info("admin sign-in wrong address=%s", address)
+      gw.metrics.attempt("admin", "wrong", address)
       return _sign_in_page(request, "Wrong password.", 401)
     log.info("admin sign-in ok address=%s", address)
+    gw.metrics.attempt("admin", "ok", address)
     response = RedirectResponse("/admin", status_code=303)
     response.set_cookie(
       app_web.admin_cookie,
@@ -271,8 +248,9 @@ def build_admin(gw) -> FastAPI:
     ]
     return sorted(rows, key=lambda r: r.host)
 
-  def _status_page(request, error="", status=200):
+  def _status_page(request, history, error="", status=200):
     loaded_apps = routes.loaded()
+    now = time.time()
     return _admin_page(
       request,
       "status.html",
@@ -284,11 +262,16 @@ def build_admin(gw) -> FastAPI:
       auth_host=cfg.auth_host,
       certificates=_certificates(loaded_apps),
       sessions=store.visitor_sessions(),
+      windows=gw.metrics.windows(now),
+      live_sessions=store.live_visitor_session_count(),
+      top_addresses=store.top_addresses(int(now - 86400) // 3600 * 3600),
+      failed_sign_ins=store.failed_sign_ins(now - 86400),
+      history=history,
     )
 
   @admin.get("/admin/status")
   async def admin_status(request: Request):
-    return _status_page(request)
+    return _status_page(request, await asyncio.to_thread(gw.metrics.history))
 
   @admin.get("/admin/status/requests")
   async def admin_requests(after: int | None = Query(None, ge=0)):
