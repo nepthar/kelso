@@ -18,7 +18,7 @@ login. Mealie never creates an account from the header: make them in Mealie.
 ## manifest.toml
 ```toml klso_path="manifest.toml"
 [app]
-version      = "3.32.0"
+version      = "3.33.0"
 display_name = "Mealie Recipe Manager (sqlite)"
 description  = "Manage, save, share recipes and make shopping lists"
 network_mode = "open"
@@ -32,13 +32,11 @@ data = { kind = "data", desc = "sqlite database, mealie state" }
 [run.main]
 image   = "ghcr.io/mealie-recipes/mealie:v3.32.0"
 volumes = { data = "/app/data" }
+# Upstream's compose asks for this; mealie's importer is memory hungry.
+mem_limit = "1000m"
 
 [run.main.routes]
 main = { port = "9000" }
-
-[run.main.compose]
-# Upstream's compose asks for this; mealie's importer is memory hungry.
-mem_limit = "1000m"
 
 [run.main.env]
 ALLOW_SIGNUP = "false"

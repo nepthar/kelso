@@ -56,6 +56,8 @@ creates.
 | `shell` | list of strings | `["/bin/sh", "-c"]` | How kelso runs anything in this unit: its commands and its shell. It must exist in the image; without it they fail with docker's "not found". |
 | `connections` | list of strings | `[]` | [Connections](#connectionsname) to give this unit even though its `env` references none of their properties. |
 | `healthcheck` | string or list of strings | the image's own | Run in the container to say it is healthy: exits 0 when it is. A list runs as it is; a string runs in `shell`. See [Healthchecks](#healthchecks). |
+| `mem_limit` | string | no limit | The most memory the unit may use, as docker writes it: `"256m"`, `"1g"`. Past it, the kernel kills the container and docker restarts it. `kelso doctor` says when a host cannot enforce one. |
+| `cpus` | number | no limit | The most CPUs the unit may use; `0.5` is half of one. |
 | `compose` | table | `{}` | The escape hatch. See [Free-form docker options](#free-form-docker-options). |
 
 ```toml
@@ -602,7 +604,7 @@ the things kelso does not model:
 
 ```toml
 [run.main.compose]
-mem_limit = "256m"
+shm_size = "64m"
 
 [run.main.compose.ulimits.nofile]
 soft = 10032
@@ -613,12 +615,13 @@ Two rules apply.
 
 **Keys kelso generates are refused** — `image`, `volumes`, `ports`, `labels`,
 `environment`, `command`, `hostname`, `restart`, `network_mode`,
-`healthcheck`, and `dns` and `networks` too, which kproxy needs. Those have
+`healthcheck`, `mem_limit`, `cpus`, and `dns` and `networks` too, which
+kproxy needs. Those have
 manifest fields; setting them twice would mean one of them silently losing.
 
 **Keys kelso does not recognise are announced.** There is an allowlist of
 options that shape how a container runs without reaching outside it —
-`depends_on`, `mem_limit`, `user`, `ulimits`, `read_only` and
+`depends_on`, `shm_size`, `user`, `ulimits`, `read_only` and
 friends — and anything outside it is a DANGER item on the app's access card,
 shown on load, in `kelso status <app> --all`, and in the web UI:
 
@@ -668,9 +671,17 @@ never run kelso. See [demo-markdown](../demo-apps/net.klso.demo-markdown.klso.md
 ## Checking your work
 
 ```bash
+kelso check <path>       # everything wrong with a bundle, without loading it
 kelso status <app> --all # what the manifest declares, resolved
 kelso load <app>         # parse errors, one list, with the key that caused each
 ```
+
+`kelso check` reads a bundle folder or `.klso.md` file and lists its
+problems together: a manifest kelso would refuse, an `app` volume whose files
+are missing, a start script that is missing or not executable. It exits 1 when
+there are any. Its warnings are guesses and exit 0: an image with no version,
+a server that seems to listen on loopback, a route on a port nothing in the
+bundle mentions. `--json` prints both lists as `{subject, message}` records.
 
 `kelso status APP` on an unloaded app reads the manifest it *would* load
 from, so it is the fastest way to see whether an edit did what you meant.

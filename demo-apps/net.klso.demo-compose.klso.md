@@ -12,7 +12,7 @@ services:
   main:
     image: redis:7-alpine
     # ...
-    mem_limit: 256m
+    shm_size: 64m
     stop_grace_period: 30s
     ulimits:
       nofile:
@@ -35,7 +35,7 @@ image       = "redis:7-alpine"
 healthcheck = "redis-cli ping || exit 1"
 
 [run.main.compose]
-mem_limit         = "256m"
+shm_size          = "64m"
 stop_grace_period = "30s"
 
 [run.main.compose.ulimits.nofile]

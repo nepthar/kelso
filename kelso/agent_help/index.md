@@ -36,7 +36,8 @@ kelso ps                  # loaded apps and their state
 kelso status <app>        # one app: state, bundle, containers, routes
 kelso status <app> --all  # ...plus its access card, volumes and config
 kelso logs <app> --tail 50
-kelso doctor       # what is wrong on this host, with the fix for each
+kelso doctor       # what is wrong on this host, with the fix for each;
+                   # --json for {subject, message} records
 kelso activity     # what kelso did recently; --show N prints a run's log
 kelso repo list           # every app that can be started here
 ```

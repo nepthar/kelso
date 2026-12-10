@@ -9,6 +9,7 @@ from kelso.cli import (
   activity,
   agent_help,
   backup,
+  check,
   cleanup,
   cmd,
   config,
@@ -63,6 +64,7 @@ COMMANDS = [
   remove,
   logs,
   shell,
+  check,
   deploy,
   net,
   root,
@@ -79,6 +81,7 @@ COMMANDS = [
 
 HELP = """\
 Develop
+  check PATH        Check an app bundle without loading it
   deploy PATH HOST  Copy an app bundle to a host, and start or update it there
 
 Apps
