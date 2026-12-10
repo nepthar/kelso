@@ -12,12 +12,10 @@ import uvicorn
 from kelso import VERSION
 from kelso.daemon.api import create_app
 from kelso.daemon.app_api import create_app_api
-from kelso.daemon.mdns import Announcer
 from kelso.daemon.sign_in_api import create_sign_in_app
 from kelso.jobs import JobRunner
 from kelso.lib.activity import BY_KELSOD
 from kelso.lib.config import Config, load_config
-from kelso.lib.docker import running_apps
 from kelso.lib.doctor import tool_problems
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import updown
@@ -39,9 +37,6 @@ BACKLOG = 128
 # How long kelsod waits before starting apps, so the network an app's routes
 # are published on can come up first at boot.
 BOOT_DELAY = 30
-
-# How often kelsod brings its mDNS names in line with the apps that are running.
-MDNS_SYNC_SECONDS = 10
 
 # Addresses that only a process on this machine can reach.
 LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
@@ -138,18 +133,6 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
 
   threading.Thread(target=start_apps, name="kelsod-boot", daemon=True).start()
 
-  announcer = Announcer()
-
-  def announce() -> None:
-    while True:
-      try:
-        announcer.sync(ctx_factory(), running_apps())
-      except Exception:  # noqa: BLE001 - a bad sync must not end announcing
-        logger.exception("could not update mDNS names")
-      time.sleep(MDNS_SYNC_SECONDS)
-
-  threading.Thread(target=announce, name="kelsod-mdns", daemon=True).start()
-
   sockets = [_bind_unix(socket_path)]
   logger.warning("kelsod %s listening on %s", VERSION, socket_path)
   if kelsod.port is not None:
@@ -194,7 +177,6 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
     socket_path.unlink(missing_ok=True)
     sign_in_path.unlink(missing_ok=True)
     app_path.unlink(missing_ok=True)
-    announcer.close(ctx_factory())
     updown.stop_kelsod_group(ctx_factory())
 
 

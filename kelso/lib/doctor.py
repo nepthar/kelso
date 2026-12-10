@@ -10,7 +10,6 @@ from kelso.lib.docker import DOCKER, DockerError, docker_run_command, server_maj
 from kelso.lib.git import git
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.kproxy import docker_too_old
-from kelso.lib.mdns import conflicts
 from kelso.lib.observations import AppObservation
 from kelso.lib.recovery import read_keyfile
 from kelso.lib.run_layout import moved_route_binds
@@ -341,13 +340,6 @@ def _app_warnings(observation: AppObservation, ctx: KelsoCtx) -> list[str]:
       f"running, but its routes are not published: {why}. Run `kelso start "
       f"{observation.app_id}` again once the gateway provider answers."
     )
-  if observation.running_count and observation.config_exists:
-    for name in conflicts(ctx.app_store(observation.app_id)):
-      notes.append(
-        f"{name} is already in use on the local network, so it is not announced; "
-        f"pick another subdomain with `kelso config {observation.app_id} "
-        f"subdomain=<label>`"
-      )
   if 0 < observation.running_count < len(observation.containers):
     notes.append("mixed container states")
   if observation.orphaned_routes:

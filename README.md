@@ -6,7 +6,7 @@ Kelso is a self-hosting management system where apps are packages that describe 
 
 ![The kelso web UI: host resources and loaded apps](docs/images/kelso-ui.jpg)
 
-- **Configure your system layout once, load any app.** Kelso uses the system layout you specify along with each app's manifest to talior each app to your hardware.
+- **Configure your system layout once, load any app.** Kelso uses the system layout you specify along with each app's manifest to tailor each app to your hardware.
 - **No vendor lock-in by design.** Under the hood, each app is a docker compose project. If you erase `kelso` from your system, you'll still have an organized, functional folder tree of docker compose stacks that you can directly interact with. Try it!
 - **LLMs can build and deploy apps in minutes** Kelso is uncomplicated and well documented. LLMs have no trouble reading the docs and creating deployment-ready, custom applications for you.
 - **Backup and restore easily** `kelso backup run <app>` stops the app, backs up data + configuration and loaded copy together, and starts it again. If your app doesn't require 100% uptime, you can confidently back up/restore from a perfect frozen state.
@@ -34,7 +34,7 @@ volumes = { db_data = "/data/db" }
 env     = { MONGO_PASS = "${mongo_pass}", ... }
 
 [run.main]
-image   = "lscr.io/linuxserver/unifi-network-application:10.4.57"
+image   = "lscr.io/linuxserver/unifi-network-application:10.6.109"
 volumes = { app_config = "/config" }
 env     = { MONGO_HOST = "unifi-db", MONGO_PASS = "${mongo_pass}", ... }
 
@@ -61,7 +61,7 @@ Manifests are small enough to be digested in a few seconds. For a full, function
 - **Volumes.** Each app specifies what class of storage it needs: normal data, bulk data, logs, and temp.
 - **Backups.** Nightly, deduplicated and encrypted, into `backups/` or wherever you link it. Each app is backed up at a coherent point in time and restored the same way; only your recovery phrase can read them. See [volumes](docs/volumes.md) for what is included.
 - **Cron.** Scheduled commands inside an app, run by kelsod.
-- **Routes.** Expose an app's ports through Cloudflare Tunnel, Nginx Proxy Manager or Pangolin.
+- **Routes.** Publish an app at a name of its own. [kelso-gw](apps/net.klso.kelso-gw.klso) is kelso's gateway: HTTPS on your domain with one wildcard certificate, and sign-in for the apps you choose. Cloudflare Tunnel, Nginx Proxy Manager and Pangolin work too.
 - **Restricted networking.** An app in `restrict` mode reaches only the internet domains and addresses on your network that its manifest lists, through a proxy kelso runs beside it. `ask` holds anything else until you decide, and `watch` logs every host it reaches. You can put any app in one of these modes with `kelso config <app> network.mode=<mode>`. Needs docker 27 or newer.
 - **App repos.** A repo is a folder of bundles pushed to git. `kelso repo add` makes every app in it a `kelso start` away.
 
@@ -74,6 +74,7 @@ The full list of what a manifest can say is in the [manifest](docs/manifest.md) 
 | App | |
 | --- | --- |
 | [kelso-ui](apps/net.klso.kelso-ui.klso) | Web interface for kelso, over the kelsod admin socket |
+| [kelso-gw](apps/net.klso.kelso-gw.klso) | An HTTPS proxy for your apps on ports 80 and 443, with sign-in for the apps you choose |
 | [immich](apps/net.klso.immich.klso.md) | Self-hosted photo and video backup |
 | [jellyfin](apps/net.klso.jellyfin.klso.md) | Stream your own movies, shows and music to any device |
 | [mealie](apps/net.klso.mealie.klso.md) | Manage, save, share recipes and make shopping lists |
@@ -81,11 +82,12 @@ The full list of what a manifest can say is in the [manifest](docs/manifest.md) 
 | [cloudflared](apps/net.klso.cloudflared.klso.md) | Cloudflare Tunnel connector for the cloudflare_tunnel gateway provider |
 | [unifi-network-application](apps/net.klso.unifi-network-application.klso) | Unifi Network Application from linuxserver.io |
 | [adguard-pause](apps/net.klso.adguard-pause.klso) | A service that pauses adguard DNS blocking for a while via giant button |
+| [mirror](apps/net.klso.mirror.klso) | Keeps mirrors of git repositories, updated every so many minutes |
 
 The [demo apps](demo-apps) are small ones that each show off a feature, one readable file apiece. Writing your own takes a few minutes: see the [case study](docs/case_study.md).
 
 ## Getting Started
-Kelso needs `git`, `docker` with the compose plugin, and `uv`, on Linux with your user in the `docker` group. Then:
+Kelso runs on Linux with systemd, on amd64 and arm64, and is tested on Ubuntu Server 26.04 and Raspberry Pi OS. It needs `git`, `docker` with the compose plugin, and `uv`, with your user in the `docker` group. Then:
 ```bash
 uv tool install "git+https://github.com/nepthar/kelso@v1.0.1"
 kelso init --yes
@@ -133,9 +135,11 @@ You may not want to use kelso if:
 - [Installing kelso](docs/install.md): prerequisites, upgrading, uninstalling, volume locations
 - The anatomy of a kelso app [manifest](docs/manifest.md)
 - [Volumes](docs/volumes.md): the kinds, and which are backed up
+- [Security](docs/security.md): what kelso promises, and what it does not
 - A [case study](docs/case_study.md): building one from scratch
 - [Writing an app](kelso/agent_help/write-app.md): the dev workflow, from bundle to `kelso start --dev` to `kelso deploy`
 - [Fitting an app to a gateway's sign-in](kelso/agent_help/sign-in.md): `[sign_in]`, for apps that can trust a header
+- [The sign-in protocol](docs/sign-in.md): the request and result a gateway and an app exchange
 - Our current [roadmap](docs/roadmap.md), with known issues and the todo list
 - How the [test suite](docs/testing.md) is put together
 

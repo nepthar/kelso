@@ -1,0 +1,42 @@
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [main, devel]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Shared UI files are in sync
+        run: python3 shared-ui/sync.py --check
+
+      - name: Lint
+        run: |
+          uv run ruff check kelso tests
+          uv run ruff format --check kelso tests
+
+      - name: kelso tests
+        run: uv run pytest -q
+
+      - name: kelso-ui tests
+        working-directory: apps/net.klso.kelso-ui.klso/ui
+        run: uv run pytest -q
+
+      - name: kelso-gw tests
+        working-directory: apps/net.klso.kelso-gw.klso/gw
+        run: uv run pytest -q
