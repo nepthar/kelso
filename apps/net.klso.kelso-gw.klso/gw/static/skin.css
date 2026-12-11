@@ -167,7 +167,7 @@ input::placeholder { color: var(--ink-3); }
 .cfg-form .cfg-actions, .net-actions { border-top: 1px solid var(--strip); }
 
 /* --- notices -------------------------------------------------------------- */
-.notice { background: var(--notice); border: 1px solid var(--notice-line); border-radius: 3px; }
+#job-warn, .notice { background: var(--notice); border: 1px solid var(--notice-line); border-radius: 3px; }
 .notice.error > b:first-child { color: var(--danger); }
 
 /* --- dialogs -------------------------------------------------------------- */
