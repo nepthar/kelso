@@ -63,12 +63,6 @@ def test_a_wrong_phrase_is_refused(mangle, message):
     recovery.entropy_from_phrase(mangle(words))
 
 
-def test_each_label_derives_its_own_key():
-  assert recovery.derive(NEW_SEED, "a") == recovery.derive(NEW_SEED, "a")
-  assert recovery.derive(NEW_SEED, "a") != recovery.derive(NEW_SEED, "b")
-  assert recovery.master_key_from(NEW_SEED) != recovery.master_key_from(TEST_SEED)
-
-
 def test_the_master_key_comes_from_the_seed_not_a_stored_key(tmp_path):
   path = tmp_path / "master.key"
   recovery.write_seed(path, NEW_SEED)

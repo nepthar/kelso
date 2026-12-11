@@ -4,12 +4,10 @@
 uv run pytest
 ```
 
-Around 1,200 tests in ~15s. It runs in parallel, one worker per core
-(`-n auto`, from `pyproject.toml`), so a test must not count on another
-having run, or on a fixed port or path outside its `tmp_path`. `-n 0` runs
-them in one process, which starts faster for a single test and is what a
-debugger wants. If the per-test cost starts climbing, something below has been
-violated.
+Around 1,200 tests in ~20s, in one process. `-n auto` runs them in parallel,
+one worker per core, so a test must not count on another having run, or on a
+fixed port or path outside its `tmp_path`. `--durations=20` lists the slowest.
+If the per-test cost starts climbing, something below has been violated.
 
 ## How it works
 
@@ -50,8 +48,23 @@ from an actual child. If kelso starts docker from a new module, patch it in
 call reaches `bin/docker` and works -- it is just an interpreter per call
 again, and the suite gets slow.
 
+**Git is never run.** `GitStub` in `conftest.py` stands in for `subprocess`
+in `kelso/lib/git.py`, for every test. It records each command in
+`git_stub.calls` and prints what `git_stub.replies` says for it, or nothing.
+A test asserts on the commands kelso issued and sets the output it needs:
+`git_stub.replies["status --porcelain=v1"] = "?? mine.txt\0"`. An exception
+as a reply makes the command fail.
+
+**What every test pays, keep small.** An autouse fixture runs 1,200 times.
+`tmp_path_factory.mktemp` lists every folder made so far, so the autouse
+fixtures take folders under the session's `session_dir` instead. The CLI's
+argparse tree is built once for the session (`one_parser`), and
+`psutil.cpu_percent` is stubbed to return a fixed value, because the real one
+sleeps for its sample. Textual's
+pilot sleeps ~60ms after each key it presses, so a TUI test types little.
+
 `KELSO_LOCK_TIMEOUT` overrides the 5s lock acquire timeout; the suite sets it
-to 0.25s.
+to 0, so a held lock is refused on the first try with no wait.
 
 ## Layout
 
@@ -63,7 +76,7 @@ to 0.25s.
 | `test_spec.py` | Manifest bytes in, `AppSpec` out |
 | `test_bundle_md.py` | Single-file `.klso.md` bundles |
 | `test_compose.py` | `AppSpec` + run data out to a compose file; readiness |
-| `test_repo.py` | Repos and mirroring, against a local git repository over file:// |
+| `test_repo.py` | Repos and mirroring: the git commands issued, and what kelso makes of a checkout |
 | `test_repo_catalog.py` | Several repos: the catalog, ambiguity, and bindings |
 | `test_layout.py` | Loading: the run dir, volume links, re-loading |
 | `test_observations.py` | Where an app stands, and whether what runs is current |
@@ -142,8 +155,12 @@ traceback.
 **`kelso system init` on a fresh host.** Ownership and permissions of the volume
 roots as a non-root user, and on a filesystem that is not the developer's.
 
-**`kelso repo add` against real GitHub.** Rate-limit headers, redirects, and a
-large bundle. The fake serves the two endpoints kelso uses and nothing else.
+**`kelso repo add` against real GitHub, with real git.** The suite never runs
+git, so untested: that `fetch --depth 1 --filter=blob:none` with
+`sparse-checkout` brings only the folder, `ls-remote` peeling an annotated
+tag, a second mirror replacing the first, the executable bit, and
+`kelso system init` and `system update --post` committing the local and
+staples repos.
 
 **Apps behind kproxy.** `test_restricted.py` and `test_net.py` check the compose
 file, rules and admin calls kelso makes, not what docker or kproxy do with them. On a Linux host with docker 27 or

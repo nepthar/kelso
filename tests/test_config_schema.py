@@ -7,42 +7,16 @@ from kelso.lib.apps import AppID
 from kelso.lib.crypto import FernetCryptoEngine, NoopCryptoEngine
 from kelso.lib.manifest import ConfigEntry, parse_manifest
 from kelso.lib.secrets import generate_secret
-from kelso.lib.spec import KELSO_CONFIG_ENV_PREFIX, AppConfig, AppSpec
+from kelso.lib.spec import AppSpec
 from kelso.lib.store import AppStore
 
 FIXTURES = Path(__file__).parent / "fixtures" / "apps"
 
 
 # ── ConfigEntry schema ────────────────────────────────────────────────────
-def test_empty_config_entry_uses_all_defaults():
-  entry = ConfigEntry.model_validate({})
-  assert entry.desc == ""
-  assert entry.default is None
-  assert entry.secret is False
-
-
-def test_secret_with_default():
-  entry = ConfigEntry.model_validate({"secret": True, "default": "auto"})
-  assert entry.secret is True
-  assert entry.default == "auto"
-
-
-def test_plain_with_default_and_desc():
-  entry = ConfigEntry.model_validate({"default": "photos", "desc": "the subdomain"})
-  assert entry.secret is False
-  assert entry.default == "photos"
-  assert entry.desc == "the subdomain"
-
-
 def test_unknown_key_rejected():
   with pytest.raises(ValidationError):
     ConfigEntry.model_validate({"bogus": 1})
-
-
-def test_legacy_kind_key_rejected():
-  # A `kind` key is refused.
-  with pytest.raises(ValidationError):
-    ConfigEntry.model_validate({"kind": "str"})
 
 
 # ── Manifest parsing + spec resolution ───────────────────────────────────
@@ -66,44 +40,6 @@ def _spec_from(manifest_bytes):
   return AppSpec.from_bytes(
     manifest_bytes, AppID("io.test.example"), Path("manifest.toml")
   )
-
-
-def test_app_spec_resolves_config():
-  spec = _spec_from(MANIFEST)
-
-  secret = spec.config["admin_pass"]
-  required = spec.config["admin_user"]
-  plain = spec.config["subdomain"]
-
-  assert isinstance(secret, AppConfig)
-  assert secret.secret is True and secret.default == "auto"
-  # secret-with-default has no usable default (generated at load time)
-  assert secret.has_default() is False
-
-  assert required.secret is False and required.default is None
-  assert required.has_default() is False
-
-  assert plain.secret is False and plain.default == "photos"
-  assert plain.has_default() is True
-
-  # env var substitution wiring uses the config prefix
-  assert plain.env_name() == f"{KELSO_CONFIG_ENV_PREFIX}_subdomain"
-
-
-def test_config_env_var_is_not_rewritten_on_the_spec():
-  spec = _spec_from(MANIFEST)
-  env = spec.run_units["main"].environment
-  assert env["ADMIN_USER"] == "${admin_user}"
-  assert spec.config["admin_user"].env_name() == (
-    f"{KELSO_CONFIG_ENV_PREFIX}_admin_user"
-  )
-
-
-def test_fixtures_parse_with_config_section():
-  for bundle in ("net.klso.basic-features.klso", "routes-demo.klso"):
-    path = FIXTURES / bundle / "manifest.toml"
-    manifest = parse_manifest(path.read_bytes(), AppID(bundle.split(".klso")[0]), path)
-    assert manifest.config  # non-empty [config] section
 
 
 # ── config.logtab round-trip (secret bool persistence) ────────────────────

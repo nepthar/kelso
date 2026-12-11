@@ -363,10 +363,12 @@ def test_backup_list_shows_newest_first(kelso_env):
   assert kelso_env.run("load", "ports-demo").returncode == 0
   assert kelso_env.run("load", BASIC).returncode == 0
   assert kelso_env.run("backup", "run").returncode == 0
+  assert kelso_env.run("backup", "run", "ports-demo").returncode == 0
   listed = kelso_env.run("backup", "list")
   assert listed.returncode == 0, listed.stderr
-  apps = [line.split()[1] for line in listed.stdout.splitlines()[2:]]
-  assert sorted(apps) == sorted([BASIC, "ports-demo"])
+  rows = [line.split() for line in listed.stdout.splitlines()[2:]]
+  assert [row[1] for row in rows] == ["ports-demo", "ports-demo", BASIC]
+  assert rows[0][0] > rows[1][0]
 
 
 # --- update -----------------------------------------------------------------------

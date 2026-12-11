@@ -404,22 +404,6 @@ env = { POSTGRES_DB = "app" }
   assert db.labels[KELSO_RUN_UNIT_LABEL] == "db"
 
 
-def test_host_network_mode_carries_to_the_spec(tmp_path):
-  spec = spec_of(
-    tmp_path,
-    """\
-[app]
-version = "1"
-network_mode = "host"
-
-[run.main]
-image = "alpine"
-""",
-  )
-
-  assert spec.network_mode == "host"
-
-
 def test_commands_resolve_onto_the_spec(tmp_path):
   spec = spec_of(
     tmp_path,

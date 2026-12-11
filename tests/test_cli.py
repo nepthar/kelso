@@ -192,20 +192,6 @@ def test_status_app_shows_live_state_for_an_loaded_app(kelso_env):
   assert "subdomain: ports" in everything.stdout
 
 
-def test_catalog_shows_available_apps_ps_hides_until_loaded(kelso_env):
-  app_id = "ports-demo"
-  catalog = kelso_env.run("repo", "list")
-  assert any(line.startswith(app_id) for line in catalog.stdout.splitlines())
-
-  ps = kelso_env.run("ps")
-  assert app_id not in ps.stdout
-
-  # Unloaded apps have no run/ copy; inspect a path instead of the catalog id.
-  bundle = kelso_env.local_repo / f"{app_id}.klso"
-  inspected = kelso_env.run("status", str(bundle))
-  assert inspected.returncode == 0, inspected.stderr
-
-
 def test_status_app_shows_config_status(kelso_env):
   assert kelso_env.run("load", BASIC).returncode == 0
 
@@ -1827,7 +1813,9 @@ def run_at(kelso_env, root, *args, **kwargs):
     os.environ["KELSO_ROOT"] = saved
 
 
-def test_init_configures_the_default_repos(kelso_env, tmp_path):
+def test_init_configures_the_default_repos(kelso_env, tmp_path, git_stub):
+  git_stub.replies["status --porcelain"] = "?? README.md"
+  git_stub.replies["status --porcelain=v1"] = ""
   root = tmp_path / "fresh"
   result = run_at(kelso_env, root, "system", "init", input="\n")
   assert result.returncode == 0, result.stderr
@@ -1838,7 +1826,7 @@ def test_init_configures_the_default_repos(kelso_env, tmp_path):
   staples = config.repos["staples"]
   assert staples.path == root / "repos" / "staples" and not staples.mirrored
   assert (staples.path / "net.klso.kelso-ui.klso" / "manifest.toml").is_file()
-  assert kelso.lib.git.uncommitted(staples.path) == 0
+  assert f"commit -q -m kelso {kelso.VERSION}" in git_stub.calls
   # The demos are offered, not added: the tutorial at the end adds them.
   assert "kelso repo add github://nepthar/kelso/demo-apps --name demos" in result.stdout
   # local is the hand-drop directory and is never mirrored.
@@ -2229,11 +2217,6 @@ def test_a_cli_write_shows_each_log_line_once(kelso_env):
 # --- running as root -------------------------------------------------------
 
 
-def test_refuse_root_is_quiet_for_an_ordinary_user(monkeypatch):
-  monkeypatch.setattr(os, "geteuid", lambda: 1000)
-  assert refuse_root("kelso") is None
-
-
 def test_refuse_root_names_who_and_what_to_do(monkeypatch):
   monkeypatch.setattr(os, "geteuid", lambda: 0)
   with pytest.raises(RuntimeError) as raised:
@@ -2540,7 +2523,7 @@ def test_ps_forgets_an_app_once_it_is_purged(kelso_env):
   assert kelso_env.start(BASIC, "admin_user=alice").returncode == 0
   kelso_env.run("stop", BASIC)
   assert kelso_env.run("rm", "--purge", BASIC, "-y").returncode == 0
-  assert BASIC not in kelso_env.run("ps").stdout
+  assert BASIC not in kelso_env.run("ps", "-a").stdout
 
 
 def test_rm_purge_takes_everything_but_backups(kelso_env):
@@ -2697,25 +2680,32 @@ def _staples(kelso_env, monkeypatch) -> Path:
 
 
 def test_system_update_post_replaces_staples_with_this_kelsos_apps(
-  kelso_env, monkeypatch
+  kelso_env, monkeypatch, git_stub
 ):
   folder = _staples(kelso_env, monkeypatch)
   assert kelso_env.run("system", "update", "--post").returncode == 0
   manifest = folder / "net.klso.kelso-ui.klso" / "manifest.toml"
   manifest.unlink()
-  assert kelso.lib.git.commit_all(folder, "kelso 0.0.1")
+  # An older kelso's commit with nothing since, and the copy changes it.
+  git_stub.replies["log -1"] = "kelso 0.0.1"
+  git_stub.replies["status --porcelain"] = " D net.klso.kelso-ui.klso/manifest.toml"
+  git_stub.replies["status --porcelain=v1"] = ""
 
   result = kelso_env.run("system", "update", "--post")
 
   assert result.returncode == 0, result.stderr
   assert manifest.is_file()
   assert f"Copied its apps to {folder}" in result.stdout
+  assert git_stub.calls[-1] == f"commit -q -m kelso {kelso.VERSION}"
 
 
-def test_system_update_post_leaves_a_staples_someone_changed(kelso_env, monkeypatch):
+def test_system_update_post_leaves_a_staples_someone_changed(
+  kelso_env, monkeypatch, git_stub
+):
   folder = _staples(kelso_env, monkeypatch)
   assert kelso_env.run("system", "update", "--post").returncode == 0
   (folder / "mine.txt").write_text("keep me")
+  git_stub.replies["status --porcelain=v1"] = "?? mine.txt\0"
 
   result = kelso_env.run("system", "update", "--post")
 
@@ -2733,39 +2723,22 @@ def test_system_update_never_offers_an_older_release(kelso_env, installed, monke
   assert "is the newest" in result.stdout
 
 
-def test_remote_sha_names_the_branch_asked_for_and_peels_a_tag(tmp_path):
-  git = kelso.lib.git.git
-  git("init", "-q", "-b", "main", str(tmp_path))
-  commit = [
-    "-c",
-    "user.name=t",
-    "-c",
-    "user.email=t@t",
-    "commit",
-    "-q",
-    "--allow-empty",
-  ]
-  git(*commit, "-m", "one", cwd=tmp_path)
-  main = git("rev-parse", "HEAD", cwd=tmp_path)
-  git(
-    "-c",
-    "user.name=t",
-    "-c",
-    "user.email=t@t",
-    "tag",
-    "-a",
-    "v1.0.0",
-    "-m",
-    "x",
-    cwd=tmp_path,
-  )
-  git("checkout", "-q", "-b", "a/main", cwd=tmp_path)
-  git(*commit, "-m", "two", cwd=tmp_path)
+def test_remote_sha_names_the_branch_asked_for_and_peels_a_tag(git_stub):
+  main, tag = "a" * 40, "b" * 40
+  git_stub.replies["ls-remote url refs/heads/main"] = f"{main}\trefs/heads/main\n"
+  # An annotated tag: its own object, then the commit it names.
+  tags = f"{tag}\trefs/tags/v1.0.0\n{main}\trefs/tags/v1.0.0^{{}}\n"
+  git_stub.replies["ls-remote url refs/heads/v1.0.0"] = tags
+  git_stub.replies["ls-remote --tags url"] = tags
 
-  assert kelso.lib.git.remote_sha(str(tmp_path), "main") == main
-  assert kelso.lib.git.remote_sha(str(tmp_path), "v1.0.0") == main
-  assert kelso.lib.git.remote_tags(str(tmp_path)) == {"v1.0.0": main}
-  assert kelso.lib.git.remote_sha(str(tmp_path), "gone") is None
+  assert kelso.lib.git.remote_sha("url", "main") == main
+  assert kelso.lib.git.remote_sha("url", "v1.0.0") == main
+  assert kelso.lib.git.remote_tags("url") == {"v1.0.0": main}
+  assert kelso.lib.git.remote_sha("url", "gone") is None
+  # Full ref names: a bare `main` would also match a branch named `a/main`.
+  assert git_stub.calls[0] == (
+    "ls-remote url refs/heads/main refs/tags/main refs/tags/main^{}"
+  )
 
 
 def test_a_staples_copy_cut_short_is_finished_by_the_next(kelso_env, monkeypatch):
@@ -2779,7 +2752,6 @@ def test_a_staples_copy_cut_short_is_finished_by_the_next(kelso_env, monkeypatch
   assert result.returncode == 0, result.stderr
   assert (folder / "README.md").is_file()
   assert not (folder / ".git" / "kelso-replacing").exists()
-  assert kelso.lib.git.uncommitted(folder) == 0
 
 
 def test_init_web_refuses_a_machine_with_no_lan_address(

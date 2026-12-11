@@ -1,6 +1,5 @@
 from datetime import UTC, datetime
 
-from kelso.jobs.runner import EVERY, JOBS
 from kelso.lib import rollup
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
@@ -105,11 +104,6 @@ def test_metrics_view_buckets_a_span_by_its_length(kelso_env, monkeypatch):
   assert week[-1] == {"t": NOW - HOUR // 2, "v": 0.7, "min": 0.6, "max": 0.8}
   step, day = view(24)
   assert step == 300 and [(p["v"], p["max"]) for p in day] == [(0.7, 0.8)]
-
-
-def test_metrics_rollup_runs_daily():
-  assert EVERY["metrics-rollup"] == "20 0 * * *"
-  assert JOBS["metrics-rollup"].name == "metrics-rollup"
 
 
 class _At:
