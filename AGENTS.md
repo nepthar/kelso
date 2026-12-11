@@ -212,7 +212,7 @@ smallest fix. Skip what ruff settles. Don't change code unless asked.
   the next start with `bind source path does not exist: /host_mnt/...` while
   the folder is there. Its VM trusts a name it has looked up for an hour, so
   after remaking one, stat it from inside a container (`show_to_docker`, on
-  when `docker_in_vm` is). A change that deletes a run folder, or changes what
+  when `docker_in_vm()` is: on macOS). A change that deletes a run folder, or changes what
   a loaded app's folders link to, gets a live check on Docker Desktop: delete,
   then start, several times, because it fails only sometimes.
 - Run `uv run ruff check kelso tests` and `uv run ruff format --check kelso tests`

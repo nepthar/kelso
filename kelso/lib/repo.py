@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-import kelso
 from kelso.lib import git
 from kelso.lib.bundle import scan_bundles
 from kelso.lib.util import (
@@ -30,9 +29,8 @@ USAGE = (
   f"{GITHUB_SCHEME}<user>/<repo>[/<path>][@<ref>]\n"
   f"  e.g. {GITHUB_SCHEME}nepthar/kelso/apps@main\n"
   f"  <path> is the folder of apps inside the repository, and defaults to its\n"
-  f"  root. <ref> is a branch, tag, or commit sha. Left off, it is the\n"
-  f"  repository's default branch; for the repository kelso was installed\n"
-  f"  from, it is the commit kelso was installed at."
+  f"  root. <ref> is a branch, tag, or commit sha, and defaults to the\n"
+  f"  repository's default branch."
 )
 
 # What git calls a repository's default branch.
@@ -45,20 +43,6 @@ class GithubFolder:
   repo: str
   path: tuple[str, ...]
   ref: str | None = None
-
-  @property
-  def ships_with_kelso(self) -> bool:
-    installed = (kelso.INSTALLED_URL or "").lower().rstrip("/").removesuffix(".git")
-    return installed == f"https://github.com/{self.user}/{self.repo}".lower()
-
-  @property
-  def fetch_ref(self) -> str:
-    """What to fetch: the ref given, or the apps that match this kelso."""
-    if self.ref is not None:
-      return self.ref
-    if self.ships_with_kelso and kelso.INSTALLED_COMMIT:
-      return kelso.INSTALLED_COMMIT
-    return DEFAULT_BRANCH
 
   @property
   def url(self) -> str:
@@ -170,7 +154,7 @@ def mirror(repo: Repo, ctx) -> MirrorResult:
     sha = git.checkout_folder(
       repo.checkout,
       repo.remote.clone_url,
-      repo.remote.fetch_ref,
+      repo.remote.ref or DEFAULT_BRANCH,
       repo.remote.repo_path,
     )
   except RuntimeError as e:

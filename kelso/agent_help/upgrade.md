@@ -7,7 +7,7 @@ uv tool install --force "git+https://github.com/nepthar/kelso@<tag or branch>"
 kelso --version           # shows the commit now installed
 kelso ps                  # must list the apps; see below if it refuses
 kelso system service      # rewrites kelsod's unit and restarts it
-kelso repo update         # kelso's own apps now match this kelso
+kelso repo update
 kelso ps && kelso doctor
 ```
 
@@ -19,7 +19,7 @@ with kelsod. Loaded apps stay at the version they were loaded at;
 
 `Extra inputs are not permitted` names a `config.toml` key this version no
 longer has. Known renames: `kelso_address` is now `route_address`;
-`repos_root` is gone, delete the line. Edit `config.toml` and run it again.
+`repos_root` and `docker_in_vm` are gone, delete the lines. Edit `config.toml` and run it again.
 
 ## If an app's id changed in its repo
 

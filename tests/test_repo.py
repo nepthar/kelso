@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 
-import kelso
 from kelso.jobs.repo import RepoAddJob, RepoRemoveJob, RepoUpdateJob
 from kelso.lib import repo as repo_lib
 from kelso.lib.config import load_config_file
@@ -229,24 +228,11 @@ def test_a_mirror_lands_every_bundle_in_the_folder(github, ctx):
   assert (mirrored / "solo.klso.md").read_bytes() == MD_BUNDLE
 
 
-def test_without_a_ref_kelsos_own_repo_is_at_the_installed_commit(
-  github, ctx, monkeypatch
-):
-  shipped = github.hello_world()
-  github.add("later.klso.md", MD_BUNDLE)
-  github.commit()
+def test_without_a_ref_the_default_branch_is_mirrored(github, ctx):
+  github.hello_world()
   repo = a_repo(ctx, ref=None)
   assert repo.remote.url == f"github://nepthar/kelso/{FOLDER}"
-
-  monkeypatch.setattr(kelso, "INSTALLED_URL", "https://github.com/nepthar/kelso.git")
-  monkeypatch.setattr(kelso, "INSTALLED_COMMIT", shipped)
-  result = mirror(repo, ctx)
-  assert (result.sha, result.bundles) == (shipped, ("hello-world",))
-
-  # Another repository, or a kelso that was not installed from git: the
-  # default branch.
-  monkeypatch.setattr(kelso, "INSTALLED_URL", "https://github.com/someone/else")
-  assert mirror(repo, ctx).bundles == ("hello-world", "later")
+  assert mirror(repo, ctx).bundles == ("hello-world",)
 
 
 def test_only_the_folder_is_checked_out(github, ctx):

@@ -106,6 +106,11 @@ def _expand_path(
   return (relative_base / p).resolve()
 
 
+def docker_in_vm() -> bool:
+  """Whether docker runs in a VM, as Docker Desktop does: see `show_to_docker`."""
+  return sys.platform == "darwin"
+
+
 class RepoEntry(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
@@ -183,9 +188,6 @@ class ConfigFile(BaseModel):
   link_address: str = ""
   # Whether `--dev` may load an app here: see `refuse_dev_load`.
   dev_mode: bool = False
-  # Whether docker runs in a VM, as Docker Desktop does: see `show_to_docker`.
-  # Unset, it is true on macOS.
-  docker_in_vm: bool | None = None
   default_gateway_provider: str = NONE_GATEWAY_PROVIDER_TAG
   gateway_provider: dict[str, GatewayProviderEntry] = Field(default_factory=dict)
   host_volume: dict[str, HostVolumeEntry] = Field(default_factory=dict)
@@ -465,9 +467,7 @@ def load_config_file(config_file: str | Path) -> Config:
     backup=parsed.backup,
     kelsod=parsed.kelsod,
     dev_mode=parsed.dev_mode,
-    docker_in_vm=(
-      sys.platform == "darwin" if parsed.docker_in_vm is None else parsed.docker_in_vm
-    ),
+    docker_in_vm=docker_in_vm(),
   )
 
 

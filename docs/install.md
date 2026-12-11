@@ -39,11 +39,12 @@ kelso init --yes --web
 that: `@main` is the newest kelso, and `kelso --version` shows the commit you
 got.
 
-Kelso's own apps always match the kelso you installed. A repo's url may end
-in `@<branch or tag>`; the `url` of `[repo.staples]` in `config.toml` does
-not, which for the repository kelso was installed from means the commit kelso
-was installed at. For another branch's apps as well, add the same repo again
-under another name, such as
+A repo's url may end in `@<branch or tag>`; without one it is the
+repository's default branch. `kelso init` writes `[repo.staples]`, kelso's
+own apps, at the tag or branch kelso was installed from, so the two start out
+matching. After installing another version of kelso, change that `url` in
+`config.toml` to match. For another branch's apps as well, add the same repo
+again under another name, such as
 `kelso repo add github://nepthar/kelso/apps@main --name staples-main`.
 
 The install carries two commands: `kelso`, the CLI, and `kelsod`, the daemon
@@ -141,8 +142,9 @@ kelso repo update
 The second command rewrites kelsod's systemd unit for the new install and
 restarts it, with `sudo`. Apps keep running throughout, except those in start group 0, which
 stop and start with kelsod. Loaded apps keep the version they were loaded at;
-the third command brings kelso's own apps to the ones that came with this
-kelso, and `kelso update <app>` moves a loaded app to what its repo holds now.
+the third command fetches what each repo holds now, and `kelso update <app>`
+moves a loaded app to it. If `[repo.staples]` in `config.toml` names a release
+tag, change it to the new one first.
 
 ## Uninstalling kelso
 ```bash

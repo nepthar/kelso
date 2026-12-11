@@ -1854,6 +1854,18 @@ def test_init_uninstall_says_how_and_removes_nothing(kelso_env):
   assert kelso_env.config.is_file()
 
 
+def test_init_takes_apps_from_where_kelso_was_installed(
+  kelso_env, tmp_path, monkeypatch
+):
+  monkeypatch.setattr(kelso, "INSTALLED_REF", "v9.9.9")
+  root = tmp_path / "fresh"
+  result = run_at(kelso_env, root, "init", "--no-mirror", input="\n")
+  assert result.returncode == 0, result.stderr
+  config = load_config_file(root / "config.toml")
+  assert config.repos["staples"].remote.url == "github://nepthar/kelso/apps@v9.9.9"
+  assert "github://nepthar/kelso/demo-apps@v9.9.9" in result.stdout
+
+
 def test_init_schedules_nightly_backups(kelso_env, tmp_path):
   root = tmp_path / "fresh"
   result = run_at(kelso_env, root, "init", "--no-mirror", input="\n")

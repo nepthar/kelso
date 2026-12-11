@@ -5,7 +5,8 @@ import shutil
 import socket
 from pathlib import Path
 
-from kelso.cli import firstrun, phrase, uninstall
+import kelso
+from kelso.cli import firstrun, phrase
 from kelso.cli.service import NO_SYSTEMD, install_service
 from kelso.lib import git, recovery, service
 from kelso.lib.config import (
@@ -14,6 +15,7 @@ from kelso.lib.config import (
   ROOT_LOCATIONS,
   VAR_DIRS,
   VOLUME_KINDS,
+  load_config,
   load_config_file,
 )
 from kelso.lib.doctor import tool_problems
@@ -27,91 +29,45 @@ logger = logging.getLogger("kelso.cli")
 DEFAULT_ROOT = Path("~/kelso")
 DEMO_REPO = "github://nepthar/kelso/demo-apps"
 
-CONFIG_TEMPLATE = """\
-# Kelso configuration — edit this file to change your setup.
-# Paths are relative to the directory containing this file unless absolute.
-# Loaded apps live in var/run/, repos in repos/, and the master key, kelsodb
-# and per-app config in conf/; those are fixed.
+STAPLES_REPO = "github://nepthar/kelso/apps"
+
+CONFIG_TEMPLATE = f"""\
+# Kelso configuration. Paths are relative to this file unless absolute.
 
 port_base = 41000
 
-# Each kproxy app's private network is a /24 from this pool. Move it if it
-# overlaps a network this machine is on.
+# The pool each restricted app's private /24 network comes from
 # subnet_pool = "10.250.0.0/16"
 
-# Set on a workstation, where apps are written: lets `kelso load --dev` run a
-# bundle folder with its app folders linked to the source, not copied.
+# Allow `kelso load --dev`, for a workstation where apps are written
 # dev_mode = true
 
-# Whether docker runs in a VM, as Docker Desktop does. Kelso then works around
-# two faults in such a VM's file sharing: it shows docker each folder it
-# remakes, and it keeps backups from a file flag the sharing cannot read with.
-# Unset, this is true on macOS and false elsewhere.
-# docker_in_vm = true
-
-# Where route ports are published and gateway providers send traffic: one IP
-# address of this host, or one or more of its network adapters, such as "eth0"
-# or "eth0,wlan0". An adapter follows whatever IPv4 address it has when an app
-# is loaded; providers point at the first one's. Apps with routes do not start
-# without it. A top-level key, like link_address: keep both above the first
-# [table].
+# Where apps are published: an IP address of this host, or adapters such as
+# "eth0" or "eth0,wlan0". Apps with routes do not start without it
 # route_address = "eth0"
 
-# The host in links people click: the `<-` URLs `kelso status APP` prints and
-# the web UI. Defaults to route_address's first address, then localhost.
+# Address used to generate links you click on, if different from route_address
 # link_address = "10.0.0.5"
 
-# Routes are auto-assigned to this provider tag on first load (like a config
-# default), unless marked admin = true in the manifest. The reserved tag
-# "none" is a built-in noop and is the default when this key is omitted.
+# The gateway provider new routes are assigned to. Defaults to "none"
 # default_gateway_provider = "web"
 
-# Repos are where the catalog comes from. `repos/local` is always there and is
-# where you drop bundles by hand. Add more with `kelso repo add`, which writes
-# tables like the ones below -- a directory on this machine, or a folder in a
-# GitHub repository that kelso mirrors into repos/<name> with git.
-#
-# An app id carried by two repos is ambiguous: `kelso doctor` reports those,
-# and you load one by naming its repo, `kelso load <app>@<repo>`.
-#
-# Adding a repo is a standing commitment to whatever appears in it later, not
-# just to what is in it today. This one ships enabled; remove the table to drop
-# it, or run `kelso repo remove <name>`.
-
-# The apps kelso maintains and expects you to actually run. A url may end in
-# @<branch or tag>. This one does not, and kelso was installed from this
-# repository, so its apps are the ones at the commit kelso was installed at:
-# they always match it, and after upgrading kelso, `kelso repo update` brings
-# them along. For another branch's apps as well, add the same repo again under
-# another name: `kelso repo add github://nepthar/kelso/apps@main --name staples-main`.
+# This is the default set of apps that ship with kelso
 [repo.staples]
-url = "github://nepthar/kelso/apps"
+url = "{STAPLES_REPO}"
 
-# A directory on this machine, for bundles you are writing yourself:
-#
+# A folder of apps you are writing
 # [repo.dev]
 # path = "~/code/bundles"
 
-# Backups: every app's data volumes, its configuration and the bundle it was
-# loaded from, plus kelso's own state, into backups/ next to this file. Point
-# backups/ at another disk by replacing it with a link, as with a volume root;
-# require_mount refuses to back up while that disk is not mounted. Keep is per
-# app, and small on purpose. Without a schedule, kelsod takes none on its own:
-# remove the line to turn nightly backups off.
-
+# Nightly backups into backups/. Remove `schedule` to turn them off
 [backup]
 schedule = "0 3 * * *"
 # require_mount = false
-# keep          = { daily = 3, weekly = 2, monthly = 1, manual = 5 }
+# keep          = {{ daily = 3, weekly = 2, monthly = 1, manual = 5 }}
 
-# How this machine's kelsod runs; a change takes a restart of it. `port` also
-# serves the admin API over TCP, for a container the admin socket cannot reach
-# into (Docker Desktop) or an ssh tunnel: it has no authentication, so `host`
-# stays on loopback unless the network is trusted. `startup_jobs = "skip"`
-# leaves kelso's scheduled jobs to their schedules instead of running each as
-# kelsod starts. `startup_run_level` is the highest start group whose apps
-# kelsod brings back when it starts; 0 brings back none.
-#
+# How kelsod runs; restart it after a change. `port` serves the admin API over
+# TCP, with no authentication
 # [kelsod]
 # port              = 9800
 # host              = "127.0.0.1"
@@ -119,12 +75,8 @@ schedule = "0 3 * * *"
 # startup_jobs      = "on_startup"
 # startup_run_level = 7
 
-# Optional: reverse-proxy (or other) providers that publish app routes.
-# Each block is tagged by you ("web", "lan", "homelab", …); `kind` selects
-# the implementation. Kind-specific settings go under `args`. Store the
-# password with `kelso secret set gateway_provider.web.password`,
-# then verify with `kelso route check web`. Assign routes with
-# `kelso config <app> route.main=web`.
+# Gateway providers publish app routes. Store a secret with
+# `kelso secret set <name>`, then check with `kelso route check <tag>`
 #
 # [gateway_provider.web]
 # kind   = "nginx_proxy_manager"
@@ -133,12 +85,6 @@ schedule = "0 3 * * *"
 # endpoint        = "http://npm-host:81"
 # email           = "admin@example.com"
 # password_secret = "gateway_provider.web.password"
-
-# Pangolin publishes each route as a public HTTP resource on `domain`, with a
-# target on `site` pointing at route_address. `endpoint` must be https -- the
-# API key is a bearer token on every call. `org_id` and `site` are the names in
-# the Pangolin dashboard URL: .../<org_id>/settings/sites/<site>/general. Store
-# the key with `kelso secret set gateway_provider.tunnel.api_key`.
 #
 # [gateway_provider.tunnel]
 # kind   = "pangolin"
@@ -148,13 +94,6 @@ schedule = "0 3 * * *"
 # org_id         = "my-org"
 # site           = "substantial-atractaspis-branchi"
 # api_key_secret = "gateway_provider.tunnel.api_key"
-
-# Cloudflare Tunnel publishes each route as an ingress rule on a remotely-managed
-# tunnel plus a proxied CNAME in the zone, so nothing is exposed on your router.
-# Run the connector itself with `kelso load cloudflared`. `account_id` and
-# `tunnel_id` are in the Zero Trust dashboard; the API token needs Account >
-# Cloudflare Tunnel: Edit and Zone > DNS: Edit. Store the token with
-# `kelso secret set gateway_provider.cf.api_token`.
 #
 # [gateway_provider.cf]
 # kind   = "cloudflare_tunnel"
@@ -163,14 +102,8 @@ schedule = "0 3 * * *"
 # account_id       = "0123456789abcdef0123456789abcdef"
 # tunnel_id        = "8a7b6c5d-4e3f-2a1b-0c9d-8e7f6a5b4c3d"
 # api_token_secret = "gateway_provider.cf.api_token"
-# # zone_id is optional; kelso looks the zone up by domain when it is omitted.
 
-# Optional: tagged host paths that apps with kind = "host" volumes can bind to.
-# Paths must exist before an app binds one. Assign with
-# `kelso config <app> volume.media=media`.
-# Set require_mount = true for network shares or external drives so an empty
-# mount-point directory is refused when the share is not mounted.
-#
+# Host folders apps can bind, by tag
 # [host_volume.media]
 # path          = "/mnt/media"
 # readonly      = true
@@ -192,6 +125,34 @@ feature. Add them as a repo, then start one and run its commands:
 `kelso unload demo-cron` and `kelso repo remove demos` tidy up.
 
 {firstrun.BY_HAND}"""
+
+
+UNINSTALL = """\
+To remove kelso from this machine completely, run these. Nothing has been
+removed yet.
+
+  kelso down
+  sudo systemctl disable --now {unit}
+  sudo rm {unit_path}
+  sudo rm -rf {root}
+  uv tool uninstall kelso
+
+`kelso down` stops every app. The fourth command deletes all of kelso's data:
+every app's volumes and config, the recovery phrase, and the backups in
+{root}/backups unless that is a link to another disk. `sudo`, because
+containers write volume files as root. A backup you keep can only be read with
+the recovery phrase: `kelso secret recovery-phrase` shows it, so save it first.
+
+Docker, uv and the images docker pulled stay; `docker image prune -a` removes
+the images."""
+
+
+def _uninstall() -> None:
+  config = load_config()
+  root = config.kelso_root if config else DEFAULT_ROOT.expanduser()
+  print(
+    UNINSTALL.format(unit=service.UNIT_NAME, unit_path=service.UNIT_PATH, root=root)
+  )
 
 
 def lan_address() -> str | None:
@@ -292,7 +253,7 @@ def _mirror_default_repos(config) -> None:
 
 def run(args: argparse.Namespace, _ctx) -> None:
   if args.uninstall:
-    return uninstall.run(DEFAULT_ROOT)
+    return _uninstall()
   missing = tool_problems()
   if missing:
     raise RuntimeError(
@@ -353,7 +314,9 @@ def run(args: argparse.Namespace, _ctx) -> None:
     backups.chmod(0o700)
 
   detected = detected_route_address()
-  template = CONFIG_TEMPLATE
+  # Kelso's apps, at the tag or branch kelso itself was installed from.
+  at = f"@{kelso.INSTALLED_REF}" if kelso.INSTALLED_REF else ""
+  template = CONFIG_TEMPLATE.replace(STAPLES_REPO, STAPLES_REPO + at)
   if detected:
     template = template.replace(
       '# route_address = "eth0"', f'route_address = "{detected[0]}"'
@@ -416,7 +379,7 @@ def run(args: argparse.Namespace, _ctx) -> None:
 
   print(f"\nTo change your configuration, edit {config_path}")
   if not args.web:
-    print(TUTORIAL)
+    print(TUTORIAL.replace(DEMO_REPO, DEMO_REPO + at))
 
   # Last, so it is what is on screen when init is done.
   print("")

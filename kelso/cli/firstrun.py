@@ -28,8 +28,6 @@ prompt) and start it; it prints the address to open:
   kelso config {WEB_UI} admin_pass=-
   kelso start {WEB_UI}"""
 
-# The colors are kelso-ui's light theme, written out: one page does not earn
-# a stylesheet of its own.
 SHELL = Template("""\
 <!doctype html>
 <html lang="en">
@@ -85,8 +83,6 @@ included.</p>
 
 
 class Setup:
-  """What the page knows, and the password once it has been given."""
-
   def __init__(self, words: list[str]):
     self.words = words
     self.code = secrets.token_urlsafe(16)
@@ -130,8 +126,6 @@ class Setup:
 
 def _handler(setup: Setup) -> type[BaseHTTPRequestHandler]:
   class Handler(BaseHTTPRequestHandler):
-    # One request at a time: a connection that says nothing must not hold the
-    # page from the person it is for.
     timeout = 10
 
     def log_message(self, format, *args):
@@ -183,7 +177,6 @@ class _Server(HTTPServer):
 
 
 def certificate(folder: Path, host: str) -> tuple[Path, Path]:
-  """Make a throwaway certificate for host in folder; its cert and key files."""
   try:
     ipaddress.ip_address(host)
     name = f"IP:{host}"
@@ -213,7 +206,6 @@ def serve(setup: Setup, host: str, folder: Path) -> HTTPServer:
 
 
 def ask_in_browser(words: list[str], host: str) -> str | None:
-  """Serve the page until it is finished; the password, or None on Ctrl-C."""
   setup = Setup(words)
   with tempfile.TemporaryDirectory() as folder:
     httpd = serve(setup, host, Path(folder))

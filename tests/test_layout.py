@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from kelso.lib.config import docker_in_vm as REAL_DOCKER_IN_VM
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import load
@@ -415,11 +416,9 @@ def test_rm_removes_the_run_dir_volumes_and_routes(kelso_env):
   assert (kelso_env.local_repo / f"{app_id}.klso").is_dir()
 
 
-def test_load_shows_docker_the_folders_it_will_bind(kelso_env):
+def test_load_shows_docker_the_folders_it_will_bind(kelso_env, monkeypatch):
   """Docker Desktop cannot bind a folder remade on the host until it looks."""
-  kelso_env.config.write_text(
-    kelso_env.config.read_text().replace("docker_in_vm = false", "docker_in_vm = true")
-  )
+  monkeypatch.setattr("kelso.lib.config.docker_in_vm", lambda: True)
 
   assert kelso_env.run("load", BASIC).returncode == 0
 
@@ -440,15 +439,9 @@ def test_load_shows_docker_the_folders_it_will_bind(kelso_env):
 
 
 @pytest.mark.parametrize(("platform", "in_vm"), [("darwin", True), ("linux", False)])
-def test_docker_in_vm_defaults_from_the_platform(
-  kelso_env, monkeypatch, platform, in_vm
-):
-  kelso_env.config.write_text(
-    kelso_env.config.read_text().replace("docker_in_vm = false\n", "")
-  )
+def test_docker_is_in_a_vm_on_macos(monkeypatch, platform, in_vm):
   monkeypatch.setattr("kelso.lib.config.sys.platform", platform)
-
-  assert load_config_file(kelso_env.config).docker_in_vm is in_vm
+  assert REAL_DOCKER_IN_VM() is in_vm
 
 
 def test_rm_needs_confirmation_and_says_it_cannot_be_undone(kelso_env):
