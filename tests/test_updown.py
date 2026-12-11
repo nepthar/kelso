@@ -51,12 +51,12 @@ def test_down_stops_in_reverse_and_up_brings_it_back(kelso_env):
   assert _compose(kelso_env, "up") == ["routes-demo", "ports-demo"] * 2
 
 
-def test_down_and_up_to_a_level_each_go_one_way(kelso_env):
+def test_up_services_and_down_apps_each_go_one_way(kelso_env):
   _load(kelso_env, "ports-demo", "routes-demo")
   kelso_env.run("config", "routes-demo", "run_group=network")
   assert kelso_env.run("up").returncode == 0
 
-  assert kelso_env.run("up", "network").returncode == 0
+  assert kelso_env.run("up", "services").returncode == 0
   assert _compose(kelso_env, "down") == [], "up never stops"
   lowered = kelso_env.run("down", "apps")
   assert lowered.returncode == 0, lowered.stderr
@@ -66,18 +66,19 @@ def test_down_and_up_to_a_level_each_go_one_way(kelso_env):
   assert _compose(kelso_env, "up") == ["routes-demo", "ports-demo", "ports-demo"]
 
 
-def test_down_to_network_takes_the_apps_with_it(kelso_env):
-  _load(kelso_env, "ports-demo", "routes-demo")
+def test_up_services_starts_service_before_network_and_no_apps(kelso_env):
+  _load(kelso_env, "ports-demo", "routes-demo", "net.klso.basic-features")
   kelso_env.run("config", "routes-demo", "run_group=network")
-  assert kelso_env.run("up").returncode == 0
+  kelso_env.run("config", "ports-demo", "run_group=service")
 
-  assert kelso_env.run("down", "network").returncode == 0
+  up = kelso_env.run("up", "services")
 
-  assert _compose(kelso_env, "down") == ["ports-demo", "routes-demo"]
+  assert up.returncode == 0, up.stderr
+  assert _compose(kelso_env, "up") == ["ports-demo", "routes-demo"]
 
 
 def test_up_and_down_refuse_a_level_that_does_not_exist(kelso_env):
-  assert kelso_env.run("up", "late_app").returncode == 2
+  assert kelso_env.run("up", "network").returncode == 2
 
 
 def test_up_leaves_an_app_stopped_with_kelso_stop_alone(kelso_env):

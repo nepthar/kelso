@@ -104,8 +104,8 @@ Apps
   repo              Where apps come from: list | add | update | remove
 
 Host
-  up [LEVEL]        Start apps up to services, network or apps (the default)
-  down [LEVEL]      Stop apps down to apps, network or services (the default)
+  up [services]     Start everything in run_group order, or only the services
+  down [apps]       Stop everything in reverse order, or only the apps
   doctor            What is wrong on this host, with the fix for each
   activity          What kelso ran, and what each run printed
   backup            Back up now, or list backups: run | list | delete

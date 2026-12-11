@@ -6,7 +6,7 @@ from kelso.lib.lifecycle import updown
 
 class UpJob(Job):
   name = "up"
-  description = "Start apps up to a level, in run_group order; stops nothing"
+  description = "Start everything, or only the services; stops nothing"
   optional_args = ("level", "timeout")
 
   def init(self, ctx: KelsoCtx, kwargs: dict[str, str]) -> None:
@@ -26,7 +26,7 @@ class UpJob(Job):
 
 class DownJob(Job):
   name = "down"
-  description = "Stop apps down to a level, in reverse run_group order; starts nothing"
+  description = "Stop everything, or only the apps; starts nothing"
   optional_args = ("level",)
 
   def init(self, ctx: KelsoCtx, kwargs: dict[str, str]) -> None:

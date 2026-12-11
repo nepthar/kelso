@@ -85,20 +85,14 @@ A loaded app in run group `always`, `service` or `network`: what other apps or
 the network lean on. Every other loaded app is, in this sense, an *app*.
 `kelso ps` leaves services out unless asked.
 
-**Level**:
-How far `kelso up` and `kelso down` go: `services`, `network` or `apps`, each
-resting on the one before. `up network` starts services, then network; `down
-network` stops apps, then network. `apps` is run groups `early_app`, `app`
-and `late_app`, in that order.
-_Avoid_: run level, group
-
 **Reload**:
 Load a loaded app again from where it was loaded, restarting it if it runs.
 
 **Up / down**:
 Start or stop many apps in run group order, one direction only: `up` starts
-and never stops anything, `down` stops and never starts anything. Either takes
-a level, and neither touches run group `always`. kelsod runs `up` at boot.
+and never stops anything, `down` stops and never starts anything. `up
+services` starts only the services and `down apps` stops only the apps.
+Neither touches run group `always`. kelsod runs `up` at boot.
 
 **Stopped**:
 An app the operator stopped with `kelso stop`. It stays stopped, through `up`

@@ -12,10 +12,9 @@ from kelso.lib.run_layout import load_run_data
 from kelso.lib.spec import AppSpec
 
 # What `kelso up` and `kelso down` take, lowest first, with the run_groups each
-# adds. `always` is in none: it is kelsod's.
+# adds: the services, then the apps. `always` is in neither: it is kelsod's.
 LEVELS: dict[str, tuple[str, ...]] = {
-  "services": ("service",),
-  "network": ("network",),
+  "services": ("service", "network"),
   "apps": ("early_app", "app", "late_app"),
 }
 
@@ -35,17 +34,17 @@ def by_run_group(ctx: KelsoCtx, apps: Iterable[AppID]) -> list[tuple[str, list[A
 
 def check_level(level: str) -> None:
   if level not in LEVELS:
-    raise ValueError(f"No level {level!r}; the levels are {', '.join(LEVELS)}")
+    raise ValueError(f"{level!r} is not one of {', '.join(LEVELS)}")
 
 
 def up_to(level: str) -> tuple[str, ...]:
-  """The run_groups `kelso up` starts for a level: every level's up to it."""
+  """The run_groups `kelso up` starts: the services, and for "apps" the apps too."""
   names = list(LEVELS)
   return tuple(g for name in names[: names.index(level) + 1] for g in LEVELS[name])
 
 
 def down_from(level: str) -> tuple[str, ...]:
-  """The run_groups `kelso down` stops for a level: its own and all above it."""
+  """The run_groups `kelso down` stops: the apps, and for "services" those too."""
   names = list(LEVELS)
   return tuple(g for name in names[names.index(level) :] for g in LEVELS[name])
 

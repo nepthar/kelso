@@ -13,7 +13,7 @@ _NOTE = (
 def register(subparsers) -> None:
   up = subparsers.add_parser(
     "up",
-    help="Start apps up to a level, in run_group order; stops nothing",
+    help="Start everything, or only the services, in run_group order; stops nothing",
     epilog=_NOTE,
   )
   up.add_argument(
@@ -21,7 +21,7 @@ def register(subparsers) -> None:
     nargs="?",
     choices=list(LEVELS),
     default="apps",
-    help="How far: services, then network as well, then apps (default: apps)",
+    help="services: only the services. apps: everything (the default)",
   )
   up.add_argument(
     "--timeout",
@@ -36,7 +36,7 @@ def register(subparsers) -> None:
 
   down = subparsers.add_parser(
     "down",
-    help="Stop apps down to a level, in reverse run_group order; starts nothing",
+    help="Stop everything, or only the apps, in reverse run_group order; starts nothing",
     epilog=_NOTE,
   )
   down.add_argument(
@@ -44,10 +44,7 @@ def register(subparsers) -> None:
     nargs="?",
     choices=list(LEVELS),
     default="services",
-    help=(
-      "How far: apps, then network as well, then services, which is "
-      "everything (default: services)"
-    ),
+    help="apps: only the apps. services: everything (the default)",
   )
   down.set_defaults(func=run_down, activity="down")
 

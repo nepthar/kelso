@@ -364,20 +364,24 @@ move one app with `kelso config <app> run_group=<group>`.
 
 `kelso up` starts them in this order, waiting for each group to be ready before
 the next; `kelso down` stops them in reverse. Commands that take several apps
-use the same order. `up` and `down` take a level, to go part of the way:
-
-| | `services` | `network` | `apps` |
-| --- | --- | --- | --- |
-| `kelso up` to it starts | `service` | `service`, `network` | all five (the default) |
-| `kelso down` to it stops | all five (the default) | `network`, `early_app`, `app`, `late_app` | `early_app`, `app`, `late_app` |
-
-kelsod runs `kelso up` when it starts, to the level `[kelsod] up_at_boot` names
-(`apps` unless set; `none` for nothing). An app stopped with `kelso stop` is
-left stopped by all of these until it is started with `kelso start`.
+use the same order.
 
 `always`, `service` and `network` are *services*; `early_app`, `app` and
-`late_app` are *apps*. `kelso ps` leaves services out unless asked (`kelso ps
--a`), and `kelso list services` and `kelso list apps` print each.
+`late_app` are *apps*. That one split is what every command means by the two
+words:
+
+- `kelso up services` starts only the services, and `kelso down apps` stops
+  only the apps. With no word, each does everything.
+- `kelso ps` leaves services out unless asked (`kelso ps -a`).
+- `kelso list services` and `kelso list apps` print each.
+
+`always` is the one exception: it is a service that `kelso up` and `kelso down`
+leave alone.
+
+kelsod runs `kelso up` when it starts; `[kelsod] up_at_boot` says how much:
+`apps` (everything, unless set), `services`, or `none`. An app stopped with
+`kelso stop` is left stopped by all of these until it is started with `kelso
+start`.
 
 ## `[run.<unit>.routes.<name>]`
 
