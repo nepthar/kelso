@@ -129,9 +129,13 @@ def build_visitor(gw) -> FastAPI:
     )
     navigating = _navigating(request)
     auth = store.auth_lookup(token, app.id, host, navigating=navigating)
+    uri = h.get("x-forwarded-uri") or "/"
     if not auth:
+      if app.leaves_open(uri):
+        return Response(
+          status_code=200, headers={"Cookie": stripped} if stripped else None
+        )
       if navigating:
-        uri = h.get("x-forwarded-uri") or "/"
         if not uri.startswith("/"):
           uri = "/" + uri
         return _to_sign_in(request, app, f"{apps.origin(host)}{uri}")

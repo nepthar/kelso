@@ -19,6 +19,7 @@
         <button class="switch" role="switch" aria-checked="{{ 'true' if access.auth else 'false' }}" aria-label="Auth gateway for {{ app.name }}" title="{{ 'Turn off' if access.auth else 'Turn on' }}"></button>
       </form>
       {% if access.paused %}{{ status("paused", "attention") }}{% endif %}
+      {% if access.auth and app.open_paths %}<div class="flag muted">open without sign-in: <span class="mono">{{ app.open_paths | join(", ") }}</span></div>{% endif %}
       {% if access.auth and not n %}<div class="flag"><a class="warnish" href="/admin/passcodes?add={{ app.id | urlencode }}">no passcodes or grants: no one can get in</a></div>{% endif %}
     </td>
     <td class="hosts">{% for host in app.hosts %}<div>{{ out("https://" ~ host ~ "/", host) }}</div>{% endfor %}</td>

@@ -199,6 +199,7 @@ class Store:
         "level": row["sign_in_level"],
         "header_names": json.loads(row["header_names"]),
         "accounts": json.loads(row["accounts"]),
+        "open_paths": json.loads(row["open_paths"]),
       }
       for row in self.q("SELECT * FROM apps")
     }
@@ -207,6 +208,7 @@ class Store:
     level = sign_in.get("level") if sign_in else None
     header_names = json.dumps(sign_in.get("header_names", [])) if sign_in else "[]"
     accounts = json.dumps(sign_in.get("accounts", [])) if sign_in else "[]"
+    open_paths = json.dumps(sign_in.get("open_paths", [])) if sign_in else "[]"
     self.routes_version += 1
     with self._tx():
       self.q(
@@ -222,12 +224,14 @@ class Store:
         made_by,
       )
       self.q(
-        "INSERT OR REPLACE INTO apps (app, sign_in_level, header_names, accounts)"
-        " VALUES (?, ?, ?, ?)",
+        "INSERT OR REPLACE INTO apps"
+        " (app, sign_in_level, header_names, accounts, open_paths)"
+        " VALUES (?, ?, ?, ?, ?)",
         app,
         level,
         header_names,
         accounts,
+        open_paths,
       )
 
   def delete_route(self, subdomain):

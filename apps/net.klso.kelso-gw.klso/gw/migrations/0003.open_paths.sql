@@ -1,0 +1,1 @@
+ALTER TABLE apps ADD COLUMN open_paths TEXT NOT NULL DEFAULT '[]';
