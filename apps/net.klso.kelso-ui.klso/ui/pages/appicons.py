@@ -1,7 +1,7 @@
 from functools import cache
 from urllib.parse import quote
 
-from api import fetch
+from api import image
 from fastapi import APIRouter
 from fastapi.responses import Response
 from icons import favicon_svg
@@ -9,12 +9,13 @@ from web import FAVICON, SELF_ID, STATIC
 
 router = APIRouter()
 
-# kelsod may ask the app for a few files before it answers.
-TIMEOUT = 15
+# Just over the time kelsod gives one look at an app.
+TIMEOUT = 7
 
 # What an app sends is served from this origin, so it may not run anything.
 HEADERS = {
   "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+  "X-Content-Type-Options": "nosniff",
   "Cache-Control": "private, max-age=60",
 }
 
@@ -28,6 +29,6 @@ def _drawn():
 def icon(app_id: str):
   if SELF_ID and app_id == SELF_ID:
     return Response(favicon_svg(*FAVICON), media_type="image/svg+xml", headers=HEADERS)
-  found = fetch(f"/apps/{quote(app_id, safe='')}/icon", timeout=TIMEOUT)
+  found = image(f"/apps/{quote(app_id, safe='')}/icon", timeout=TIMEOUT)
   kind, body = found or ("image/svg+xml", _drawn())
   return Response(body, media_type=kind, headers=HEADERS)

@@ -56,7 +56,7 @@ def open_socket(path):
   return ws_connect(f"ws://{host}:{port}{path}", compression=None)
 
 
-def fetch(path, timeout=10):
+def image(path, timeout=10):
   """(content type, body) of an image kelsod serves at `path`, or None."""
   conn = connect(timeout)
   try:

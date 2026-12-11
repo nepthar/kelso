@@ -125,6 +125,7 @@ def build_admin(gw) -> FastAPI:
   cfg = gw.config
   # A just-made secret, by admin session and the page that shows it, once.
   shown_once: dict[tuple[str, str], str] = {}
+  icon_slots = asyncio.Semaphore(2)
 
   admin = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
   admin.mount("/static", StaticFiles(directory=web.HERE / "static"), name="static")
@@ -365,7 +366,9 @@ def build_admin(gw) -> FastAPI:
 
   @admin.get("/admin/icons/{app_id}")
   async def admin_icon(app_id: str):
-    found = await asyncio.to_thread(gw.app_icon, app_id)
+    # Slow icons share the default executor with sign-ins, so take only a little of it.
+    async with icon_slots:
+      found = await asyncio.to_thread(gw.app_icon, app_id)
     kind, body = found or ("image/svg+xml", DRAWN_ICON.read_bytes())
     return Response(body, media_type=kind, headers=ICON_HEADERS)
 

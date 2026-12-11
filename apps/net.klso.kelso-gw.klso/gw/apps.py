@@ -168,8 +168,8 @@ def app_icon(socket_path: str, app_id: str) -> tuple[str, bytes] | None:
   """(type, body) of the icon kelsod's app API has for an app on this host, or None."""
   if not socket_path:
     return None
-  # kelsod may ask the app for a few files before it answers.
-  conn = _UnixConnection(socket_path, timeout=15)
+  # Just over the time kelsod gives one look at an app.
+  conn = _UnixConnection(socket_path, timeout=7)
   try:
     conn.request("GET", f"/apps/{quote(app_id, safe='')}/icon")
     response = conn.getresponse()
