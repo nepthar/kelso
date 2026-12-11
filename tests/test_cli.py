@@ -2792,3 +2792,11 @@ def test_init_web_refuses_a_machine_with_no_lan_address(
   assert result.returncode == 1
   assert "could not find this machine's LAN address" in result.stderr
   assert not root.exists()
+
+
+def test_init_human_yes_is_only_for_the_web_ui(kelso_env, tmp_path):
+  root = tmp_path / "fresh"
+  result = run_at(kelso_env, root, "system", "init", "--yes", "--human-yes")
+  assert result.returncode == 1
+  assert "--human-yes answers for the web UI" in result.stderr
+  assert not root.exists()

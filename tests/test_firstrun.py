@@ -58,12 +58,11 @@ def test_the_page_answers_only_to_its_code():
   saved = []
   setup = Setup(WORDS, saved.append)
   httpd = HTTPServer(("127.0.0.1", 0), _handler(setup))
-  served = threading.Thread(target=lambda: [httpd.handle_request() for _ in range(5)])
+  served = threading.Thread(target=lambda: [httpd.handle_request() for _ in range(4)])
   served.start()
   url = f"http://127.0.0.1:{httpd.server_port}/"
   try:
     assert fetch(url)[0] == 403
-    assert "font:" in fetch(f"{url}setup.css")[1]
     assert fetch(url, {**answers(setup), "code": "guess"})[0] == 403
     assert saved == [] and not setup.done
 
@@ -74,6 +73,8 @@ def test_the_page_answers_only_to_its_code():
 
     status, page = fetch(url, {**answers(setup), "code": setup.code})
     assert status == 200 and "password has been saved" in page
+    # Nothing is left to serve a stylesheet once this page is sent.
+    assert "<style>" in page and "<link" not in page
     assert saved == ["long enough"] and setup.done
   finally:
     served.join(timeout=10)

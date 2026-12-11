@@ -1,3 +1,5 @@
+import base64
+import hashlib
 import hmac
 import ipaddress
 import os
@@ -23,7 +25,6 @@ from kelso.lib.run_layout import load_run_data
 WEB_UI = "kelso-ui"
 MIN_PASSWORD = 8
 MAX_BODY = 4096
-CSP = "default-src 'none'; style-src 'self'; form-action 'self'"
 
 BY_HAND = f"""\
 To set up the web UI yourself, choose its admin password (typed at a hidden
@@ -34,12 +35,17 @@ prompt) and start it; it prints the address to open:
 STYLE = """\
 body { background: #F3F2EE; color: #1F2328; font: 14px/1.5 system-ui, sans-serif; padding: 3rem 1rem; }
 main { background: #FCFBF8; border: 1px solid #DAD7D0; border-radius: 3px; max-width: 24rem; margin: 0 auto; padding: 0 1rem 1rem; }
-h1 { font-size: 1.1em; }
+h1 { background: #F3F2EE; border-bottom: 1px solid #DAD7D0; border-radius: 2px 2px 0 0; color: #57606A; font-size: 11px; font-weight: 600; letter-spacing: .05em; line-height: 17px; margin: 0 -1rem 1rem; padding: 3px 1rem; text-transform: uppercase; }
 label { display: block; margin-top: 1rem; font-weight: 600; }
 input { font: inherit; width: 100%; box-sizing: border-box; padding: .35rem .5rem; }
 button { font: inherit; margin-top: 1.5rem; padding: .4rem 1.25rem; }
 .error { background: #FFF6D6; border: 1px solid #E3CF8A; padding: .5rem .75rem; }
 """
+
+# In the page, not a file of its own: the server is gone by the time a browser
+# would ask for one from the last page. The policy allows this block by its hash.
+_STYLE_HASH = base64.b64encode(hashlib.sha256(STYLE.encode()).digest()).decode()
+CSP = f"default-src 'none'; style-src 'sha256-{_STYLE_HASH}'; form-action 'self'"
 
 SHELL = Template("""\
 <!doctype html>
@@ -47,7 +53,7 @@ SHELL = Template("""\
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Set up Kelso</title>
-<link rel="stylesheet" href="/setup.css">
+<style>$style</style>
 <main>
 <h1>$title</h1>
 $body
@@ -78,8 +84,8 @@ enter two of its words here:</p>
 
 DONE = """\
 <p><b>Kelso is set up and your password has been saved</b>. Go back to your
-terminal: kelso asks there before it starts the web UI, then prints its
-address. You can close this page.</p>
+terminal: kelso starts the web UI there and prints its address. You can close
+this page.</p>
 """
 
 REFUSED = """\
@@ -143,13 +149,9 @@ def _handler(setup: Setup) -> type[BaseHTTPRequestHandler]:
       pass
 
     def _send(self, status: int, title: str, body: str) -> None:
-      page = SHELL.substitute(title=title, body=body)
-      self._write(status, "text/html; charset=utf-8", page)
-
-    def _write(self, status: int, kind: str, text: str) -> None:
-      page = text.encode()
+      page = SHELL.substitute(style=STYLE, title=title, body=body).encode()
       self.send_response(status)
-      self.send_header("Content-Type", kind)
+      self.send_header("Content-Type", "text/html; charset=utf-8")
       self.send_header("Content-Security-Policy", CSP)
       self.send_header("Content-Length", str(len(page)))
       self.send_header("Cache-Control", "no-store")
@@ -162,8 +164,6 @@ def _handler(setup: Setup) -> type[BaseHTTPRequestHandler]:
 
     def do_GET(self):
       url = urlsplit(self.path)
-      if url.path == "/setup.css":
-        return self._write(200, "text/css; charset=utf-8", STYLE)
       code = parse_qs(url.query).get("code", [""])[0]
       if url.path != "/" or not setup.allows(code):
         return self._refuse()
@@ -248,7 +248,7 @@ def ask_in_browser(words: list[str], host: str, save: Callable[[str], None]) -> 
   return True
 
 
-def run(config: Config, words: list[str]) -> None:
+def run(config: Config, words: list[str], *, human_yes: bool) -> None:
   ctx = KelsoCtx(config)
   app = ctx.resolve_app_id(WEB_UI)
 
@@ -264,9 +264,9 @@ def run(config: Config, words: list[str]) -> None:
 
   from kelso.cli.main import run as run_cli
 
-  # Its access card is shown and a person answers, as for any other start.
+  # Its access card is shown and a person answers, unless one already has.
   os.environ["KELSO_ROOT"] = str(config.kelso_root)
-  failed = run_cli(["start", WEB_UI, "--wait"])
+  failed = run_cli(["start", WEB_UI, "--wait", *(["--human-yes"] if human_yes else [])])
   if failed:
     print(f"\nThe web UI was not started. Start it with `kelso start {WEB_UI}`.")
     raise SystemExit(failed)

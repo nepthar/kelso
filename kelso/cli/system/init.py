@@ -170,6 +170,12 @@ def register(subparsers) -> None:
     "recovery phrase down and takes the web UI's admin password, then "
     "kelso-ui is started",
   )
+  parser.add_argument(
+    "--human-yes",
+    action="store_true",
+    help="With --web: start kelso-ui without asking about its access card, "
+    "which marks it DANGER; the operator should have agreed to it first",
+  )
   parser.set_defaults(func=run, needs_config=False)
 
 
@@ -197,6 +203,8 @@ def run(args: argparse.Namespace, _ctx) -> None:
       "kelso needs these working before it can be set up:\n"
       + "\n".join(f"  {f.subject}: {f.message}" for f in missing)
     )
+  if args.human_yes and not args.web:
+    raise ValueError("--human-yes answers for the web UI that --web starts")
   if args.web and args.with_phrase:
     raise ValueError(
       "--web starts the web UI on a new kelso, so it does not go with --with-phrase"
@@ -340,4 +348,4 @@ def run(args: argparse.Namespace, _ctx) -> None:
         f"kelsod is not running, so the web UI was not set up. Once "
         f"`kelso system service` succeeds:\n{firstrun.BY_HAND}"
       )
-    firstrun.run(config, recovery.phrase(entropy))
+    firstrun.run(config, recovery.phrase(entropy), human_yes=args.human_yes)

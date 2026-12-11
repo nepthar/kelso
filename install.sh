@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Installs docker, uv and kelso on Ubuntu, Raspberry Pi OS or Debian, then runs
-# `kelso system init --yes --web`, which ends with an address to open in a browser.
+# Asks first, then installs docker, uv and kelso on Ubuntu, Raspberry Pi OS or
+# Debian and runs `kelso system init --yes --web --human-yes`, which ends with
+# an address to open in a browser. KLSO_HUMAN_YES=true answers the question.
 # docs/install.md lists the same steps to run by hand.
 #
 # Safe to paste again after a failure: it skips what is already installed. On
@@ -23,6 +24,25 @@ main() {
   command -v sudo >/dev/null || refuse "sudo is not installed."
   command -v apt-get >/dev/null || refuse "this script knows apt only (Ubuntu, Raspberry Pi OS, Debian). Follow the install guide by hand: $guide"
   [ -d /run/systemd/system ] || refuse "this machine does not run systemd. Follow the install guide by hand: $guide"
+
+  if [ "${KLSO_HUMAN_YES:-}" != true ]; then
+    (exec </dev/tty) 2>/dev/null || refuse "there is no terminal to ask on. Once a person has agreed to install kelso and its web UI on this machine, set KLSO_HUMAN_YES=true for bash."
+    cat <<'ASK'
+
+This installs kelso on this machine, with docker and uv if they are missing,
+and starts kelso-ui, its web admin interface. Before you agree:
+  - kelso-ui controls kelso and every app kelso runs.
+  - kelso-ui can reach the internet and your network.
+
+ASK
+    printf 'Install kelso and kelso-ui? [y/N] '
+    local answer
+    read -r answer </dev/tty
+    case "$answer" in
+      y | Y | yes) ;;
+      *) echo "Nothing was installed."; exit 0 ;;
+    esac
+  fi
 
   local user joined_docker=no
   user="$(id -un)"
@@ -64,13 +84,8 @@ main() {
     say "Setting up kelso in $HOME/kelso"
     # Through sudo, which reads $user's groups afresh: this shell started
     # before $user joined the docker group.
-    # From the terminal, not this script's stdin: kelso asks before it starts
-    # the web UI, and with no one to ask it stops there and says so.
-    if (exec </dev/tty) 2>/dev/null; then
-      sudo -u "$user" -H env "PATH=$PATH" kelso system init --yes --web </dev/tty
-    else
-      sudo -u "$user" -H env "PATH=$PATH" kelso system init --yes --web </dev/null
-    fi
+    # --human-yes: the person at the top of this script agreed to kelso-ui.
+    sudo -u "$user" -H env "PATH=$PATH" kelso system init --yes --web --human-yes </dev/null
   fi
 
   if [ "$joined_docker" = yes ]; then

@@ -8,7 +8,9 @@ curl -fsSL https://raw.githubusercontent.com/nepthar/kelso/latest/install.sh | b
 ```
 
 Run it as the user kelso should run as, not root; it uses `sudo` where it needs
-to. It knows Ubuntu, Raspberry Pi OS and Debian, and can be pasted again after
+to. It asks before it installs anything, because the web UI it starts controls
+kelso and every app; `KLSO_HUMAN_YES=true`, set for `bash`, answers that for a
+person who has already agreed. It knows Ubuntu, Raspberry Pi OS and Debian, and can be pasted again after
 a failure: it skips what is already installed, and on an existing `~/kelso` it
 only brings kelsod and kelso's own apps up to the kelso it installed. It installs the newest release; `KLSO_VERSION`, set for `bash`, names
 another tag or a branch (`| KLSO_VERSION=main bash`). The rest of this section
@@ -68,7 +70,8 @@ secret recovery-phrase` shows it again.
 With `--web`, `init` then prints an address and waits. The page there asks for
 two words of the phrase, to check you have it, and for the web UI's admin
 password; then, in the terminal, `init` shows what the web UI is allowed to
-do, asks, starts it and prints where it is. The page is
+do, asks, starts it and prints where it is. `--human-yes` skips that question,
+as `install.sh` does once you have agreed at its own. The page is
 https with a certificate `init` makes for it, so your browser warns once
 here and once at the web UI, which makes its own. The phrase itself never
 leaves the terminal: what crosses the network is those two words and the
