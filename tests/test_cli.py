@@ -1845,6 +1845,15 @@ def test_init_configures_the_default_repos(kelso_env, tmp_path):
   assert "kelso repo update" in result.stdout
 
 
+def test_init_uninstall_says_how_and_removes_nothing(kelso_env):
+  root = kelso_env.config.parent
+  result = kelso_env.run("init", "--uninstall")
+  assert result.returncode == 0, result.stderr
+  assert f"sudo rm -rf {root}" in result.stdout
+  assert "sudo systemctl disable --now kelsod.service" in result.stdout
+  assert kelso_env.config.is_file()
+
+
 def test_init_schedules_nightly_backups(kelso_env, tmp_path):
   root = tmp_path / "fresh"
   result = run_at(kelso_env, root, "init", "--no-mirror", input="\n")

@@ -28,16 +28,8 @@ prompt) and start it; it prints the address to open:
   kelso config {WEB_UI} admin_pass=-
   kelso start {WEB_UI}"""
 
-# kelso-ui's light color tokens. pyproject.toml copies the file in from
-# shared-ui/ when kelso is built; a checkout reads it where it is.
-_BUILT_THEME = Path(__file__).parent / "firstrun_theme.css"
-_SOURCE_THEME = Path(__file__).parents[2] / "shared-ui/files/static/themes/light.css"
-
-
-def _theme() -> str:
-  return (_BUILT_THEME if _BUILT_THEME.is_file() else _SOURCE_THEME).read_text()
-
-
+# The colors are kelso-ui's light theme, written out: one page does not earn
+# a stylesheet of its own.
 SHELL = Template("""\
 <!doctype html>
 <html lang="en">
@@ -45,24 +37,20 @@ SHELL = Template("""\
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Set up Kelso</title>
 <style>
-$theme
-  body { background: var(--ground); color: var(--ink); font: 14px/1.5 system-ui, sans-serif; margin: 0; padding: 3rem 1rem; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 3px; max-width: 24rem; margin: 0 auto; }
-  h1 { background: var(--strip); border-bottom: 1px solid var(--line); font-size: 1em; margin: 0; padding: .5rem 1rem; }
-  .body { padding: .25rem 1rem 1rem; }
+  body { background: #F3F2EE; color: #1F2328; font: 14px/1.5 system-ui, sans-serif; padding: 3rem 1rem; }
+  main { background: #FCFBF8; border: 1px solid #DAD7D0; border-radius: 3px; max-width: 24rem; margin: 0 auto; padding: 0 1rem 1rem; }
+  h1 { font-size: 1.1em; }
   label { display: block; margin-top: 1rem; font-weight: 600; }
-  input { background: var(--panel); border: 1px solid var(--line-strong); border-radius: 3px; color: inherit; font: inherit; width: 100%; box-sizing: border-box; padding: .35rem .5rem; }
-  button { background: var(--primary-wash); border: 1px solid var(--link); border-radius: 3px; color: var(--link); font: inherit; font-weight: 600; margin-top: 1.5rem; padding: .4rem 1.25rem; }
-  .error { background: var(--notice); border: 1px solid var(--notice-line); border-radius: 3px; padding: .5rem .75rem; }
-  .muted { color: var(--ink-3); }
+  input { font: inherit; width: 100%; box-sizing: border-box; padding: .35rem .5rem; }
+  button { font: inherit; margin-top: 1.5rem; padding: .4rem 1.25rem; }
+  .error { background: #FFF6D6; border: 1px solid #E3CF8A; padding: .5rem .75rem; }
 </style>
-<section class="card"><h1>$title</h1><div class="body">
+<main>
+<h1>$title</h1>
 $body
-</div></section>
+</main>
 </html>
 """)
-
-#
 
 FORM = Template("""\
 $error
@@ -82,12 +70,12 @@ enter two of them here:</p>
   <input id="pw2" type="password" name="again" autocomplete="new-password" minlength="$min" required>
   <button type="submit">Finish</button>
 </form>
-<p class="muted">This page goes away once you finish.</p>
+<p>This page goes away once you finish.</p>
 """)
 
 DONE = """\
 <p><b>Kelso is set up and your password has been saved</b>. Kelso is starting the web UI, which takes about a minute the
-first time, and will print its address to your termainl. You can close this page.</p>
+first time, and will print its address to your terminal. You can close this page.</p>
 """
 
 REFUSED = """\
@@ -150,7 +138,7 @@ def _handler(setup: Setup) -> type[BaseHTTPRequestHandler]:
       pass
 
     def _send(self, status: int, title: str, body: str) -> None:
-      page = SHELL.substitute(title=title, body=body, theme=_theme()).encode()
+      page = SHELL.substitute(title=title, body=body).encode()
       self.send_response(status)
       self.send_header("Content-Type", "text/html; charset=utf-8")
       self.send_header("Content-Length", str(len(page)))

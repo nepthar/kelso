@@ -50,7 +50,6 @@ packages = ["kelso"]
 "docs/manifest.md" = "kelso/agent_help/manifest.md"
 "docs/volumes.md" = "kelso/agent_help/volumes.md"
 "docs/install.md" = "kelso/agent_help/install.md"
-"shared-ui/files/static/themes/light.css" = "kelso/cli/firstrun_theme.css"
 
 [dependency-groups]
 dev = [

@@ -68,7 +68,7 @@ def test_the_page_answers_only_to_its_code():
     assert not any(word in page for word in WORDS)
 
     status, page = fetch(url, {**answers(setup), "code": setup.code})
-    assert status == 200 and "Saved" in page
+    assert status == 200 and "password has been saved" in page
     assert setup.password == "long enough"
   finally:
     served.join(timeout=10)

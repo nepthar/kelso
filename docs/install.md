@@ -149,12 +149,17 @@ kelso, and `kelso update <app>` moves a loaded app to what its repo holds now.
 kelso down
 sudo systemctl disable --now kelsod.service
 sudo rm /etc/systemd/system/kelsod.service
-uv tool uninstall kelso
 sudo rm -rf ~/kelso
+uv tool uninstall kelso
 ```
-`kelso down` stops every app. The last command deletes all of kelso's data,
+`kelso init --uninstall` prints these for your machine, with your kelso root
+in them, and removes nothing itself.
+
+`kelso down` stops every app. The fourth command deletes all of kelso's data,
 app volumes included; `sudo`, because containers write volume files as root.
 Skip it to keep the root, which stays a folder of ordinary compose projects.
+Backups go with the root unless `backups/` is a link to another disk, and a
+backup you keep can only be read with the recovery phrase, so save it first.
 Docker images kelso pulled stay until you remove them (`docker image prune -a`).
 
 ## Volume storage locations

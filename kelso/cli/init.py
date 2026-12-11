@@ -5,7 +5,7 @@ import shutil
 import socket
 from pathlib import Path
 
-from kelso.cli import firstrun, phrase
+from kelso.cli import firstrun, phrase, uninstall
 from kelso.cli.service import NO_SYSTEMD, install_service
 from kelso.lib import git, recovery, service
 from kelso.lib.config import (
@@ -242,6 +242,12 @@ def register(subparsers) -> None:
     "recovery phrase down and takes the web UI's admin password, then "
     "kelso-ui is started",
   )
+  parser.add_argument(
+    "--uninstall",
+    action="store_true",
+    help="Print the commands that remove kelso from this machine completely; "
+    "removes nothing itself",
+  )
   parser.set_defaults(func=run)
 
 
@@ -285,6 +291,8 @@ def _mirror_default_repos(config) -> None:
 
 
 def run(args: argparse.Namespace, _ctx) -> None:
+  if args.uninstall:
+    return uninstall.run(DEFAULT_ROOT)
   missing = tool_problems()
   if missing:
     raise RuntimeError(
