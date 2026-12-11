@@ -16,7 +16,6 @@ from urllib.parse import quote
 import requests
 from urllib3.exceptions import InsecureRequestWarning
 
-from kelso.lib.app_config import resolve_value
 from kelso.lib.apps import AppID
 from kelso.lib.config import GATEWAY_APP, GatewayProviderEntry
 from kelso.lib.configflow import ConfigField
@@ -60,12 +59,11 @@ class KelsoGatewayProvider(GatewayProvider):
     address = route_ip(ctx)
     host = f"[{address}]" if ":" in address else address
     port = _main_port(app, ctx)
-    spec = ctx.readable_spec(app)
-    token = (
-      resolve_value(spec, ctx.existing_app_store(app), API_TOKEN_CONFIG).value
-      if spec is not None and API_TOKEN_CONFIG in spec.config
-      else None
-    )
+    # A generated secret with no default to fall back on: the store alone,
+    # so routes can still be taken down while kelso-gw's manifest is broken.
+    store = ctx.existing_app_store(app)
+    stored = store.stored_config(API_TOKEN_CONFIG) if store else None
+    token = stored.value if stored else None
     return cls(
       tag=tag,
       domain=conf.domain,
