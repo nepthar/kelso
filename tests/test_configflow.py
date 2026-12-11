@@ -363,16 +363,44 @@ def test_the_line_form_lists_a_fields_choices(monkeypatch, capsys):
   assert response.values == {"volume.files": "media"}
 
 
-def test_start_group_is_a_labelled_choice_and_its_default_stays_unset(kelso_env):
+def test_run_group_is_a_choice_and_its_default_stays_unset(kelso_env):
   from kelso.lib.configflow.app import app_config_request, apply_app_config
   from tests.test_api import ctx
 
   assert kelso_env.run("load", "ports-demo").returncode == 0
   c = ctx()
   spec = c.require_loaded_spec(c.resolve_app_id("ports-demo"))
-  field = app_config_request(spec, c).field("start_group")
-  assert field.choices == tuple(str(n) for n in range(10))
-  assert field.labels[0] == "0: init"
-  assert apply_app_config(spec, ConfigResponse(values={"start_group": "6"}), c) == []
-  written = apply_app_config(spec, ConfigResponse(values={"start_group": "4"}), c)
-  assert written == ["start_group"]
+  field = app_config_request(spec, c).field("run_group")
+  assert field.choices == (
+    "always",
+    "service",
+    "network",
+    "early_app",
+    "app",
+    "late_app",
+  )
+  assert apply_app_config(spec, ConfigResponse(values={"run_group": "app"}), c) == []
+  written = apply_app_config(spec, ConfigResponse(values={"run_group": "network"}), c)
+  assert written == ["run_group"]
+
+
+def test_a_stored_secret_is_not_shown_when_the_manifest_stops_calling_it_one(
+  tmp_path, kelso_env
+):
+  from kelso.lib.configflow.app import config_fields
+  from tests.conftest import spec_of
+  from tests.test_api import ctx
+
+  spec = spec_of(
+    tmp_path,
+    '[app]\nversion = "1"\nnetwork_mode = "open"\n'
+    '[config]\ntoken = { desc = "no longer a secret" }\n'
+    '[run.main]\nimage = "alpine"\n',
+  )
+  store = ctx().app_store("demo")
+  store.set_config("token", True, "hunter2")
+
+  (field,) = [f for f in config_fields(spec, store) if f.name == "token"]
+
+  assert field.value is None
+  assert not field.is_set

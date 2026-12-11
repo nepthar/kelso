@@ -12,7 +12,7 @@ GENERAL_HINT = (
   "holds everyone up. Wait a moment, then reload."
 )
 
-RELOAD = "kelso load kelso-ui"
+RELOAD = "kelso reload kelso-ui"
 
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 

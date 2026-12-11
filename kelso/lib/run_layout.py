@@ -21,6 +21,7 @@ from kelso.lib.connections import (
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest import PROXIED_MODES, Scheme, SignInEntry
+from kelso.lib.options import ALWAYS, DEFAULT_RUN_GROUP, RUN_GROUPS, validate_option
 from kelso.lib.route_address import RouteAddress, RouteAddressError
 from kelso.lib.spec import (
   KELSO_SUBDOMAIN_LABEL,
@@ -235,7 +236,7 @@ class AppRunData:
   port_binds: tuple[str, ...] = ()
   sign_in: SignInEntry | None = None
   kelso_id: str = ""
-  start_group: int = 6
+  run_group: str = DEFAULT_RUN_GROUP
 
   @property
   def load_blockers(self) -> tuple[ConfigIssue, ...]:
@@ -252,6 +253,14 @@ class AppRunData:
     return env
 
 
+def _option_problem(name: str, value: str) -> str | None:
+  try:
+    validate_option(name, value)
+  except ValueError as error:
+    return str(error)
+  return None
+
+
 def _load_config_values(
   spec: AppSpec, store: AppStore, issues: list[ConfigIssue], config_cmd: str
 ) -> dict[str, ConfigValue]:
@@ -266,6 +275,14 @@ def _load_config_values(
           ConfigIssue(
             f"config {config_name} expected secret={config.secret}, but found secret={is_secret}",
             f"Overwrite existing value with `{config_cmd} {spec.app} {config_name}=...`",
+          )
+        )
+      elif problem := _option_problem(config_name, value):
+        resolved = None
+        issues.append(
+          ConfigIssue(
+            f"config {problem}",
+            f"Set with `{config_cmd} {spec.app} {config_name}=<value>`",
           )
         )
     elif config.has_default() or config.optional_secret:
@@ -636,9 +653,16 @@ def store_subdomain(spec: AppSpec, store: AppStore) -> str | None:
   return value or spec.config["subdomain"].default
 
 
-def _store_start_group(spec: AppSpec, store: AppStore) -> int:
-  _, value = store.get_config("start_group")
-  return int(value or spec.config["start_group"].default or 6)
+def store_run_group(store: AppStore | None, manifest: str) -> str:
+  """The run_group the operator set, if it is one; else the manifest's."""
+  value = store.get_config("run_group")[1] if store else None
+  return value if value in RUN_GROUPS else manifest
+
+
+def run_group(app: AppID | str, ctx: KelsoCtx, spec: AppSpec | None) -> str:
+  """The app's run_group; `spec` is its manifest, None for one that does not parse."""
+  manifest = spec.run_group if spec else DEFAULT_RUN_GROUP
+  return store_run_group(ctx.existing_app_store(app), manifest)
 
 
 def _app_domain(
@@ -748,9 +772,11 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
         **HEALTHCHECK_TIMING,
       }
 
-    # At boot kelsod starts apps by start_group, so docker brings back only
-    # group 0, which has to be up before kelsod is.
-    always = "unless-stopped" if data.start_group == 0 else "on-failure"
+    # At boot kelsod starts apps by run_group, so docker brings back only
+    # `always`, which has to be up before kelsod is.
+    # The cap makes docker give up on a crash loop and leave the container
+    # exited, which is how kelso sees the app as failed.
+    always = "unless-stopped" if data.run_group == ALWAYS else "on-failure:5"
     service["restart"] = always if run_unit.restart == "yes" else "no"
 
     # Rotate container logs; dockerd otherwise keeps every byte. Deliberately not a
@@ -901,7 +927,7 @@ def build_run_data(
     route_binds=route_binds,
     port_binds=port_binds,
     kelso_id=kelso_id,
-    start_group=_store_start_group(spec, store),
+    run_group=store_run_group(store, spec.run_group),
   )
 
 

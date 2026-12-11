@@ -1,5 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import job_button, app_status %}
+{% from "macros.html" import job_button, app_status, self_note %}
 {% from "shared.html" import command, command_gap, icon_link, status %}
 
 {#- One loaded app as a card (visual-direction.md, "Loaded apps"). Expects an
@@ -51,7 +51,7 @@
       {%- if running %}{{ icon_link('Shell', here ~ '/shell', 'shell') }}{% endif %}
       {%- if app.get('status') not in ('stopped', 'finished', None) and running %}
       {{- job_button('Stop', 'stop', icon='stop', tone='stop', title='Stop ' ~ name, args={'app': id},
-          desc='Stops ' ~ id ~ "'s containers. Its data, configuration and published routes are untouched.") }}
+          desc='Stops ' ~ id ~ "'s containers. Its data, configuration and published routes are untouched.", warn=self_note(id)) }}
       {%- else %}
       {{- job_button('Start', 'start', icon='play', tone='go', title='Start ' ~ name, args={'app': id},
           desc='Starts ' ~ id ~ ', loading it first if it is not loaded yet.', autorun=true) }}
@@ -65,9 +65,9 @@
 
 {% block toolbar %}
 {{ job_button('Start all', 'up', icon='play', bar=true, tone='go', title='Start all apps', args={},
-    desc='Starts every loaded app by start_group, 1 to 9, waiting for each group to be ready before the next.') }}
+    desc='Starts every loaded app in run_group order (service, network, early_app, app, late_app), waiting for each group to be ready before the next. An app you stopped yourself stays stopped until you start it.') }}
 {{ job_button('Stop all', 'down', icon='stop', bar=true, tone='stop', title='Stop all apps', args={},
-    desc='Stops every running app by start_group, 9 down to 1. This web interface, and anything else in group 0, keeps running. Data, configuration and published routes are untouched.') }}
+    desc='Stops every running app in reverse run_group order. This web interface, and anything else in run_group always, keeps running. Data, configuration and published routes are untouched.') }}
 {{ command_gap() }}
 {{ command('Load app…', '/catalog', icon='plus-box-outline') }}
 {% endblock %}
@@ -87,7 +87,9 @@
 <div class="card"><p class="empty">
   {%- if show == 'attention' %}Nothing needs attention.
   {%- elif show == 'running' %}No app is running.
-  {%- else %}Every app is running.{% endif -%}
+  {%- elif show == 'stopped' %}No app has been stopped.
+  {%- elif show == 'services' %}No services are loaded.
+  {%- else %}Only services are loaded.{% endif -%}
 </p></div>
 {% else %}
 <div class="tiles">

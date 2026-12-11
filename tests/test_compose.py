@@ -121,7 +121,7 @@ image = "alpine:latest"
       "main": {
         "image": "alpine:latest",
         "hostname": "main",
-        "restart": "on-failure",
+        "restart": "on-failure:5",
         "logging": {
           "driver": "json-file",
           "options": {"max-size": "10m", "max-file": "3"},
@@ -682,11 +682,11 @@ restart = "no"
 
   assert set(services) == {"web", "db"}
   assert services["db"]["restart"] == "no"
-  assert services["web"]["restart"] == "on-failure"
+  assert services["web"]["restart"] == "on-failure:5"
   assert services["db"]["hostname"] == "db"
 
 
-def test_start_group_0_is_brought_back_by_docker(tmp_path):
+def test_run_group_always_is_brought_back_by_docker(tmp_path):
   spec = spec_of(
     tmp_path,
     """\
@@ -704,7 +704,7 @@ restart = "no"
 """,
   )
 
-  data = replace(run_data(spec), start_group=0)
+  data = replace(run_data(spec), run_group="always")
   services = make_compose_dict(spec, data)["services"]
 
   assert services["web"]["restart"] == "unless-stopped"

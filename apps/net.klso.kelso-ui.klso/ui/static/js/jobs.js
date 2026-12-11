@@ -16,6 +16,7 @@
   if (!dialog) return;
   var titleEl = document.getElementById("job-title");
   var descEl = document.getElementById("job-desc");
+  var warnEl = document.getElementById("job-warn");
   var fieldsEl = document.getElementById("job-fields");
   var choicesEl = document.getElementById("job-choices");
   var outEl = document.getElementById("job-out");
@@ -81,6 +82,7 @@
       verb: btn.getAttribute("data-verb"),
       title: btn.getAttribute("data-title") || btn.getAttribute("data-verb"),
       desc: btn.getAttribute("data-desc") || "",
+      warn: btn.getAttribute("data-warn") || "",
       args: JSON.parse(btn.getAttribute("data-args") || "{}"),
       fields: JSON.parse(btn.getAttribute("data-fields") || "[]"),
       choices: JSON.parse(btn.getAttribute("data-choices") || "[]"),
@@ -179,6 +181,8 @@
     titleEl.textContent = s.title;
     descEl.textContent = s.desc;
     descEl.hidden = !s.desc;
+    warnEl.textContent = s.warn || "";
+    warnEl.hidden = !s.warn;
     fieldsEl.textContent = "";
     choicesEl.textContent = "";
     stopPoll();

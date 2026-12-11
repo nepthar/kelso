@@ -28,7 +28,7 @@ from kelso.lib.connections import (
 )
 from kelso.lib.cronexpr import CronSchedule
 from kelso.lib.kproxy import KPROXY_SERVICE, endpoint_name, forward_target
-from kelso.lib.options import APP_OPTIONS
+from kelso.lib.options import APP_OPTIONS, DEFAULT_RUN_GROUP, RunGroup
 from kelso.lib.util import (
   KELSO_GUEST_DIR,
   KLSO_KEY_PREFIX,
@@ -55,6 +55,7 @@ class AppSection(BaseModel):
   app_id: str | None = None
   version: str
   network_mode: NetworkMode
+  run_group: RunGroup = DEFAULT_RUN_GROUP
   display_name: str = ""
   description: str = ""
   author: str = ""
@@ -556,7 +557,9 @@ def _validate_config(manifest: Manifest) -> list[str]:
       option = APP_OPTIONS.get(name)
       if option is None:
         continue
-      if entry.secret:
+      if name == "run_group":
+        errors.append(f"[{section}]: run_group is set on [app], not here")
+      elif entry.secret:
         errors.append(f"[{section}]: {name} is an app option and cannot be secret")
       elif entry.default is not None:
         try:

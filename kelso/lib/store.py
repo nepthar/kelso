@@ -29,6 +29,10 @@ REKEY_FIELD = "rekey"
 
 # App meta: why the last start could not publish its routes, or None.
 ROUTES_UNPUBLISHED = "routes_unpublished"
+# App meta: true from `kelso stop` until the next start; `kelso up` leaves it.
+STOPPED_BY_OPERATOR = "stopped"
+# App meta: true from a start that failed until a start or stop works, or an unload.
+FAILED = "failed"
 
 
 class ConfigStore(Protocol):

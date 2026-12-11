@@ -87,6 +87,9 @@ def generate_missing_config(spec: AppSpec, store: AppStore) -> None:
   for config_name, config in spec.config.items():
     if config.default is None or store.has_config(config_name):
       continue
+    # Stored only once the operator sets it, so a reload takes the manifest's.
+    if config_name == "run_group":
+      continue
     if config.optional_secret:
       continue
     try:

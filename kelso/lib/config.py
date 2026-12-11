@@ -174,9 +174,9 @@ class KelsodEntry(BaseModel):
   # kelso's scheduled jobs when kelsod starts: "on_startup" runs each at once,
   # "skip" counts each as just run, so it waits for its schedule.
   startup_jobs: Literal["on_startup", "skip"] = "on_startup"
-  # kelsod brings back the apps that were running in start groups 1 to this
-  # when it starts. 0 brings back none; group 0 starts with kelsod regardless.
-  startup_run_level: int = Field(default=9, ge=0, le=9)
+  # What kelsod's `kelso up` starts when it starts: everything ("apps"), only
+  # the services, or nothing. run_group always starts with kelsod regardless.
+  up_at_boot: Literal["none", "services", "apps"] = "apps"
 
 
 class ConfigFile(BaseModel):

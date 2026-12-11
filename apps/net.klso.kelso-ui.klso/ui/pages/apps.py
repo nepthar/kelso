@@ -4,7 +4,7 @@ import tomlview
 from api import ApiError, api
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from status import needs_attention
+from status import in_list
 from web import NO_STORE, PageDep, field, see, submitted_values
 
 router = APIRouter()
@@ -17,16 +17,15 @@ def home():
   return see("/apps")
 
 
-def _running(app):
-  return bool((app.get("containers") or {}).get("running"))
-
-
-# The Loaded apps page's filters: ?show=<key>, its tab label, and who it keeps.
+# The Loaded apps page's tabs: ?show=<key> and its label. Each key is a
+# `kelso list` filter, and kelsod says which ones an app is in.
 SHOWS = {
-  "all": ("All", lambda app: True),
-  "running": ("Running", _running),
-  "stopped": ("Stopped", lambda app: not _running(app)),
-  "attention": ("Needs attention", needs_attention),
+  "all": "All",
+  "apps": "Apps",
+  "services": "Services",
+  "running": "Running",
+  "stopped": "Stopped",
+  "attention": "Needs attention",
 }
 
 
@@ -62,25 +61,30 @@ def _tile(app):
 def apps_list(page: PageDep, show: str = "all"):
   apps = api("/apps").get("apps", [])
   show = show if show in SHOWS else "all"
-  keep = SHOWS[show][1]
   shown = sorted(
-    (a for a in apps if keep(a)),
+    (a for a in apps if in_list(a, show)),
     key=lambda a: (a.get("display_name") or a["app_id"]).lower(),
   )
-  tiles = [_tile(a) for a in shown]
   tabs = [
-    (key, label, sum(1 for a in apps if test(a)))
-    for key, (label, test) in SHOWS.items()
+    (key, label, sum(1 for a in apps if in_list(a, key)))
+    for key, label in SHOWS.items()
   ]
   return page.render(
-    "pages/apps.html", "Loaded apps", apps=tiles, total=len(apps), tabs=tabs, show=show
+    "pages/apps.html",
+    "Loaded apps",
+    apps=[_tile(a) for a in shown],
+    total=len(apps),
+    tabs=tabs,
+    show=show,
+    listed_apps=apps,
   )
 
 
 @router.get("/logs")
 def logs_index(page: PageDep):
-  apps = [a for a in api("/apps").get("apps", []) if a.get("state") == "loaded"]
-  return page.render("pages/logs.html", "Logs", apps=apps)
+  listed = api("/apps").get("apps", [])
+  apps = [a for a in listed if a.get("state") == "loaded"]
+  return page.render("pages/logs.html", "Logs", apps=apps, listed_apps=listed)
 
 
 def route_address(route):

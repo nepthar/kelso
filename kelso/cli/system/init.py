@@ -73,7 +73,7 @@ schedule = "0 3 * * *"
 # host              = "127.0.0.1"
 # sign_in_port      = 9801
 # startup_jobs      = "on_startup"
-# startup_run_level = 7
+# up_at_boot        = "apps"
 
 # Gateway providers publish app routes. Store a secret with
 # `kelso secret set <name>`, then check with `kelso route check <tag>`

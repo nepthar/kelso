@@ -45,7 +45,8 @@ def overview(page: PageDep, span: str = "day"):
   span = span if span in SPANS else "day"
   _, hours, span_start = SPANS[span]
   host = api("/host")
-  apps = [a for a in api("/apps").get("apps", []) if a.get("state") == "loaded"]
+  listed = api("/apps").get("apps", [])
+  apps = [a for a in listed if a.get("state") == "loaded"]
   body = api(f"/metrics?prefix=&hours={hours}")
   metrics, latest = body["metrics"], body["latest"]
   since, until, step = body["since"], body["until"], body["step"]
@@ -245,6 +246,7 @@ def overview(page: PageDep, span: str = "day"):
   return page.render(
     "pages/host.html",
     "Overview",
+    listed_apps=listed,
     lane=lane,
     since=since,
     until=until,

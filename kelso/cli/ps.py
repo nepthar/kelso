@@ -5,9 +5,9 @@ from tabulate import tabulate
 
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.lists import AppFacts, app_facts
 from kelso.lib.net import waiting_note
-from kelso.lib.observations import FINISHED, OK, STOPPED, UNLOADED, AppObservation
-from kelso.lib.run_layout import load_run_data
+from kelso.lib.observations import HEALTHY, OK, UNLOADED, AppObservation
 from kelso.lib.spec import AppSpec
 from kelso.lib.views import config_status
 
@@ -17,12 +17,17 @@ logger = logging.getLogger("kelso.cli")
 
 
 def register(subparsers) -> None:
-  parser = subparsers.add_parser("ps", help="List loaded Kelso apps and their state")
+  parser = subparsers.add_parser(
+    "ps", help="List loaded Kelso apps and their state, leaving out services"
+  )
   parser.add_argument(
     "-a",
     "--all",
     action="store_true",
-    help="Also list apps that are not loaded but whose config or data kelso kept",
+    help=(
+      "List services too (run_group always, service, network), and apps that "
+      "are not loaded but whose config or data kelso kept"
+    ),
   )
   parser.set_defaults(func=run)
 
@@ -30,6 +35,7 @@ def register(subparsers) -> None:
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   with ctx.kelso_lock("ps"):
     rows = []
+    hidden: list[AppFacts] = []
     for observation in ctx.observations():
       if not (observation.loaded or (args.all and observation.known)):
         continue
@@ -39,13 +45,18 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
           if observation.state == UNLOADED
           else ctx.loaded_spec(observation.app_id)
         )
-        config = _config(observation, spec, ctx)
+        broken = False
       except ValueError as e:
         logger.warning("%s", e)
-        spec, config = None, "broken manifest"
-      status = _status(observation, spec)
-      if spec is not None and observation.loaded:
-        dev = "dev" if ctx.dev_source(observation.app_id) else None
+        spec, broken = None, True
+      facts = app_facts(observation, ctx, spec) if observation.loaded else None
+      if facts is not None and facts.service and not args.all:
+        hidden.append(facts)
+        continue
+      config = "broken manifest" if broken else _config(spec, facts, observation, ctx)
+      status = _status(facts) if facts else observation.state
+      if spec is not None and facts is not None:
+        dev = "dev" if facts.dev else None
         status = ", ".join(filter(None, (status, dev, waiting_note(spec, ctx))))
       rows.append(
         (
@@ -65,6 +76,23 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
         disable_numparse=True,
       )
     )
+    if hidden:
+      _hidden_services(hidden)
+
+
+def _hidden_services(hidden: list[AppFacts]) -> None:
+  count = f"{len(hidden)} service{'s' if len(hidden) != 1 else ''}"
+  wrong = [
+    f"{facts.observation.app_id} is {facts.shown_status}"
+    for facts in hidden
+    if facts.status not in (OK, HEALTHY)
+  ]
+  if wrong:
+    logger.warning(
+      "%s not listed, and %s. `kelso ps -a` lists them.", count, ", ".join(wrong)
+    )
+  else:
+    logger.info("%s not listed, all running. `kelso ps -a` lists them.", count)
 
 
 def _bundle_spec(app: AppID, ctx: KelsoCtx) -> AppSpec | None:
@@ -74,25 +102,27 @@ def _bundle_spec(app: AppID, ctx: KelsoCtx) -> AppSpec | None:
     return None
 
 
-def _status(observation: AppObservation, spec: AppSpec | None) -> str:
-  if not observation.loaded:
-    return observation.state
-  status = observation.status(*((spec.run_units, spec.one_shots) if spec else ()))
-  if status in (STOPPED, FINISHED):
-    return status
-  return "running" if status == OK else f"running ({status})"
+def _status(facts: AppFacts) -> str:
+  if facts.running:
+    return "running" if facts.status == OK else f"running ({facts.status})"
+  return facts.shown_status
 
 
-def _config(observation: AppObservation, spec: AppSpec | None, ctx: KelsoCtx) -> str:
+def _config(
+  spec: AppSpec | None,
+  facts: AppFacts | None,
+  observation: AppObservation,
+  ctx: KelsoCtx,
+) -> str:
   if not observation.config_exists:
     return EMPTY
-  if observation.state == UNLOADED:
+  if facts is None:
     if spec is None:
       return "kept"
     return config_status(spec, ctx.app_store(observation.app_id))
   if spec is None:
     return EMPTY
-  if load_run_data(spec, ctx).start_blockers:
+  if facts.needs_config:
     return "missing"
   # Complete; a start applies it, so only what is running can be behind.
   if observation.changes_pending and observation.running_count:

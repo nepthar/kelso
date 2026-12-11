@@ -35,7 +35,7 @@ from kelso.lib.lifecycle.routes import (
   register_app_routes,
   take_down_routes,
 )
-from kelso.lib.observations import changes_since_start
+from kelso.lib.observations import RunState, changes_since_start
 from kelso.lib.run_layout import (
   ConfigIssue,
   command_argv,
@@ -43,7 +43,7 @@ from kelso.lib.run_layout import (
   write_compose,
 )
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import ROUTES_UNPUBLISHED
+from kelso.lib.store import FAILED, ROUTES_UNPUBLISHED, STOPPED_BY_OPERATOR, AppStore
 from kelso.lib.util import now_ts
 
 
@@ -54,6 +54,17 @@ def recovery_lines(app_id: AppID, issues: tuple[ConfigIssue, ...]) -> list[str]:
     if issue.fix:
       lines.append(f"    {issue.fix}")
   return lines
+
+
+def _start_failed(app: AppID, ctx: KelsoCtx) -> None:
+  ctx.app_store(app).set_meta(FAILED, True)
+  record_app_action("start-failed", app, ctx)
+
+
+def clear_flags(store: AppStore, *flags: str) -> None:
+  for flag in flags:
+    if store.get_meta(flag):
+      store.set_meta(flag, None)
 
 
 def start(
@@ -105,7 +116,7 @@ def start(
     except GatewayProviderUnreachable as e:
       unreachable = e
     except GatewayProviderError as e:
-      record_app_action("start-failed", app, ctx)
+      _start_failed(app, ctx)
       raise ValueError(str(e)) from e
 
     # Rebuilt from scratch every start, so a bind recorded since the last one --
@@ -129,7 +140,7 @@ def start(
         env={**blank_env(paths.run_path), **run_data.config_env()},
       )
     except DockerError as e:
-      record_app_action("start-failed", app, ctx)
+      _start_failed(app, ctx)
       raise ValueError(str(e)) from e
 
     try:
@@ -138,7 +149,7 @@ def start(
     except GatewayProviderUnreachable as e:
       unreachable = e
     except GatewayProviderError as e:
-      record_app_action("start-failed", app, ctx)
+      _start_failed(app, ctx)
       raise ValueError(
         f"{e}. Containers may still be running; run `kelso stop {app}` to stop them."
       ) from e
@@ -155,14 +166,19 @@ def start(
     store.set_meta(ROUTES_UNPUBLISHED, str(unreachable) if unreachable else None)
     # Everything on file is now what runs; `changes_since_start` counts from here.
     store.set_meta("started_at", now_ts())
+    clear_flags(store, STOPPED_BY_OPERATOR, FAILED)
     record_app_action("started", app, ctx)
     return result
 
 
+def refuse_restart(app: AppID, ctx: KelsoCtx) -> None:
+  if not ctx.is_loaded(app):
+    raise ValueError(f"App {app} is not loaded; run `kelso start {app}` instead")
+
+
 def restart(app: AppID, ctx: KelsoCtx) -> LoadResult:
   with ctx.locked(f"restart {app}", app):
-    if not ctx.is_loaded(app):
-      raise ValueError(f"App {app} is not loaded; run `kelso start {app}` instead")
+    refuse_restart(app, ctx)
     if ctx.run_state(app).running_count:
       stop(app, ctx)
     return start(app, ctx)
@@ -339,14 +355,23 @@ def reload_app(
     return ReloadResult(load=result, was_running=running)
 
 
-def stop(app_id: AppID, ctx: KelsoCtx, *, action: str = "stopped") -> None:
+def stoppable(app_id: AppID, ctx: KelsoCtx) -> RunState:
+  """The app's run state, once it is known to have a compose file to stop by."""
+  state = ctx.run_state(app_id)
+  if not state.compose_exists:
+    if state.containers:
+      raise ValueError(container_recovery_message(app_id, ctx))
+    raise ValueError(f"App {app_id} is not loaded; run `kelso load {app_id}` first")
+  return state
+
+
+def stop(
+  app_id: AppID, ctx: KelsoCtx, *, action: str = "stopped", keep_stopped: bool = False
+) -> None:
+  """Stop the app; `keep_stopped` has `kelso up` leave it until it is started."""
   with ctx.locked(f"stop {app_id}", app_id):
-    # Routes stay published; `up` skips an app whose last action is "stopped".
-    state = ctx.run_state(app_id)
-    if not state.compose_exists:
-      if state.containers:
-        raise ValueError(container_recovery_message(app_id, ctx))
-      raise ValueError(f"App {app_id} is not loaded; run `kelso load {app_id}` first")
+    # Routes stay published.
+    state = stoppable(app_id, ctx)
 
     try:
       docker_run_command(
@@ -357,6 +382,10 @@ def stop(app_id: AppID, ctx: KelsoCtx, *, action: str = "stopped") -> None:
         env=blank_env(state.run_path),
       )
       unlink_host_volumes(state.run_path)
+      store = ctx.app_store(app_id)
+      clear_flags(store, FAILED)
+      if keep_stopped:
+        store.set_meta(STOPPED_BY_OPERATOR, True)
       record_app_action(action, app_id, ctx)
     except DockerError as e:
       record_app_action("stop-failed", app_id, ctx)

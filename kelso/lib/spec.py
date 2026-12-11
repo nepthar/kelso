@@ -222,6 +222,10 @@ class AppSpec:
     return self.manifest.app.network_mode
 
   @property
+  def run_group(self) -> str:
+    return self.manifest.app.run_group
+
+  @property
   def sign_in(self) -> SignInEntry | None:
     return self.manifest.sign_in
 
@@ -244,10 +248,10 @@ def _build(manifest: Manifest, app: AppID) -> AppSpec:
     )
     for name, entry in entries.items()
   }
+  defaults = {"run_group": manifest.app.run_group}
   for name, option in APP_OPTIONS.items():
-    config.setdefault(
-      name, AppConfig(name, False, option.default(app), option.desc, "option")
-    )
+    default = defaults.get(name) or option.default(app)
+    config.setdefault(name, AppConfig(name, False, default, option.desc, "option"))
   # `app` volumes are always read-only: a write would be silently discarded by
   # the next `load`.
   volumes = {

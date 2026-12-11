@@ -1,13 +1,16 @@
 import argparse
 import logging
 
+from kelso.cli.batch import each, finish
 from kelso.cli.load import refuse_dev_by_id, review
+from kelso.lib.apps import AppID
 from kelso.lib.bundle import load_bundle
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import load_target, start
+from kelso.lib.lifecycle import LoadTarget, load_target, start
 from kelso.lib.lifecycle.load import refuse_dev_load
 from kelso.lib.lifecycle.updown import DEFAULT_WAIT, ensure_ready
 from kelso.lib.receipt import location_receipt
+from kelso.lib.spec import AppSpec
 
 logger = logging.getLogger("kelso.cli")
 
@@ -15,12 +18,16 @@ logger = logging.getLogger("kelso.cli")
 def register(subparsers) -> None:
   parser = subparsers.add_parser(
     "start",
-    help="Start an app, loading it first if needed (accepts app id or .klso path)",
+    help="Start apps, loading each first if needed (app id or .klso path)",
   )
   parser.add_argument(
-    "app",
+    "targets",
+    nargs="+",
     metavar="APP",
-    help="App ID (e.g. io.example.myapp or myapp) or path to a .klso directory or .klso.md file",
+    help=(
+      "App ID (e.g. io.example.myapp or myapp) or the path to a .klso "
+      "directory or .klso.md file"
+    ),
   )
   parser.add_argument(
     "--force",
@@ -37,7 +44,11 @@ def register(subparsers) -> None:
     type=float,
     default=DEFAULT_WAIT,
     metavar="SECONDS",
-    help=f"How long --wait waits for the app to be healthy (default: {DEFAULT_WAIT})",
+    help=(
+      "How long --wait waits for the app to be healthy, and how long several "
+      "apps wait for one run_group to be ready before the next "
+      f"(default: {DEFAULT_WAIT})"
+    ),
   )
   parser.add_argument(
     "--human-yes",
@@ -56,24 +67,36 @@ def register(subparsers) -> None:
 
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  if args.dev:
-    refuse_dev_by_id(args.app)
-  target = load_target(ctx, args.app, force=args.force)
-  app = target.app_id
-  if args.dev:
-    refuse_dev_load(target.require_bundle(), ctx)
-    if ctx.is_loaded(app) and ctx.dev_source(app) is None:
-      raise ValueError(
-        f"{app} is already loaded as a copy of its bundle. Load it as a dev app "
-        f"with `kelso load --dev {args.app}`"
-      )
-  if not ctx.is_loaded(app):
-    spec = load_bundle(target.require_bundle()).app_spec()
-    if not review(spec, ctx, human_yes=args.human_yes):
-      print("Nothing started.")
-      return
+  targets: dict[AppID, LoadTarget] = {}
+  for raw in args.targets:
+    if args.dev:
+      refuse_dev_by_id(raw)
+    target = load_target(ctx, raw, force=args.force)
+    targets[target.app_id] = target
+  batch = len(targets) > 1
+  unloaded: dict[AppID, AppSpec] = {}
 
-  result = start(app, ctx, target.bundle, dev=args.dev)
-  if args.wait:
-    ensure_ready(app, wait=args.timeout)
-  print(location_receipt(result.spec, result.run_data, ctx))
+  # Every refusal and every card before any app is touched.
+  for app, target in targets.items():
+    if args.dev:
+      refuse_dev_load(target.require_bundle(), ctx)
+      if ctx.is_loaded(app) and ctx.dev_source(app) is None:
+        raise ValueError(
+          f"{app} is already loaded as a copy of its bundle. Load it as a dev app "
+          f"with `kelso load --dev {target.bundle}`"
+        )
+    if not ctx.is_loaded(app):
+      spec = unloaded[app] = load_bundle(target.require_bundle()).app_spec()
+      if not review(spec, ctx, human_yes=args.human_yes, batch=batch):
+        print("Nothing started.")
+        return
+
+  def act(app: AppID) -> bool:
+    result = start(app, ctx, targets[app].bundle, dev=args.dev)
+    if args.wait:
+      ensure_ready(app, wait=args.timeout)
+    print(location_receipt(result.spec, result.run_data, ctx))
+    return True
+
+  problems = each(ctx, targets, act, wait=args.timeout, specs=unloaded)
+  finish(problems, len(targets))

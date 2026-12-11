@@ -11,7 +11,7 @@ from kelso.lib.apps import AppID, read_app_actions
 from kelso.lib.bundle import load_bundle
 from kelso.lib.docker import KelsoRunUnitStatus, load_kelso_run_unit_status
 from kelso.lib.logtab import LogTab
-from kelso.lib.store import REKEY_FIELD
+from kelso.lib.store import FAILED, REKEY_FIELD, STOPPED_BY_OPERATOR
 
 if TYPE_CHECKING:
   from kelso.lib.kelso import KelsoCtx
@@ -87,10 +87,27 @@ class AppObservation:
   source_version: str | None = None
   # Images the last check found a newer registry build of; `update` pulls them.
   newer_images: tuple[str, ...] = ()
+  # Stopped with `kelso stop` and not started since: `kelso up` leaves it.
+  stopped: bool = False
+  # kelso's last try at starting it failed, and nothing has worked since.
+  start_failed: bool = False
 
   @property
   def running_count(self) -> int:
     return sum(container.state.lower() == "running" for container in self.containers)
+
+  @property
+  def crashed(self) -> bool:
+    """Nothing runs, yet containers remain that did not all exit 0.
+
+    `kelso stop` and `kelso down` remove an app's containers, so these are
+    what it left when it went down by itself.
+    """
+    return (
+      not self.running_count
+      and bool(self.containers)
+      and not all(container.finished for container in self.containers)
+    )
 
   @property
   def state(self) -> str:
@@ -250,6 +267,8 @@ def collect_observations(
         _source_version(inventory.origins[app_id]) if store is not None else None
       ),
       newer_images=tuple(store.get_meta(NEWER_IMAGES) or ()) if store else (),
+      stopped=bool(store.get_meta(STOPPED_BY_OPERATOR)) if store else False,
+      start_failed=bool(store.get_meta(FAILED)) if store else False,
     )
   return observations
 

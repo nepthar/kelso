@@ -48,6 +48,10 @@ Highest-priority items for 1.1, in priority order.
   every demo app: split them into *demos to copy* and *demos that show or
   test a feature* (the `demo-login-*` set is the second kind), and drop the
   ones that earn nothing.
+- **Manifest sign_in part 2 - define paths that don't want auth** - For things
+  like API endpoints, we can't have the mobile phone login or anything. There
+  are also a lot of /.well_known/... paths that we want to keep open and not
+  expose them to auth. A manifest should descibe this in sign_in.
 
 ## Rest of 1.1
 
@@ -78,9 +82,18 @@ Smaller 1.1 work, ordered roughly from higher to lower priority.
   its manifest can say `network_mode = "restrict"`, which ran healthy on a
   test host. To check first: the macOS setup, where kelso-ui reaches kelsod
   over TCP, and which kelsod socket kelso-gw may use.
-- **Commands take groups and several app ids.** `kelso start`, `stop`,
-  `restart`, `update` and the like accept more than one app id, or a group of
-  apps, in place of a single app.
+- **A default or something the operator set, merged in one place.** An app's
+  config is its manifest with what the operator stored laid over it. Today
+  loading copies every non-secret default into the store, so a default changed
+  in the manifest never arrives, a copied default looks the same as a value
+  the operator typed, and nothing can be unset back to the manifest's. About
+  eight readers each do their own fallback and can disagree. Stop copying
+  non-secret defaults (generated secrets still have to be made once and
+  stored), resolve every setting in one function that also says where each
+  value came from, show that in `kelso config` and the web UI, and add a way
+  to unset. The stored key names need not match manifest paths. To decide:
+  whether `subdomain` follows the manifest or stays frozen under published
+  routes, and what to do with stores that already hold copied defaults.
 
 ## Future ideas
 
@@ -162,16 +175,16 @@ Small items we run into and want to keep track of.
 
 - **kelsod's shutdown cleanup never runs.** uvicorn re-raises SIGTERM after
   shutting down, with the default handler restored, so `systemctl stop kelsod`
-  kills it before the `finally` in `serve`: start group 0 keeps running and the
+  kills it before the `finally` in `serve`: run_group `always` keeps running and the
   admin socket is left behind. A SIGTERM handler that exits normally fixes it,
-  but then every kelsod restart, upgrades included, stops group 0 (kelso-ui).
+  but then every kelsod restart, upgrades included, stops run_group `always` (kelso-ui).
 - **`kelso config <app> --edit` breaks on a long form.** In a terminal, an app
   with more to configure than the terminal has rows runs off the bottom.
 - **Full loaded-manifest viewer on the app page.** Let operators open the
   complete loaded manifest in `kelso-ui` rather than only the short summary.
 - **"What kelso does to your containers" reference.** Document everything kelso
   adds beyond the manifest: `/etc/localtime`, log rotation (10 MB x 3),
-  `restart: on-failure` and boot resume, per-app private network, `kelso.*`
+  `restart: on-failure` and `kelso up` at boot, per-app private network, `kelso.*`
   labels, `KLSO_*` variables, and the `port_base` host port range.
 - **Release hygiene.** Add a changelog or release notes per tag, and a GitHub
   description and topics that match the README.

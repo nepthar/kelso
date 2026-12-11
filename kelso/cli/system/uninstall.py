@@ -14,7 +14,8 @@ removed yet.
   sudo rm -rf {root}
   uv tool uninstall kelso
 
-`kelso down` stops every app. The fourth command deletes all of kelso's data:
+`kelso down` stops every app but kelso-ui, which stops with kelsod in the
+second command. The fourth command deletes all of kelso's data:
 every app's volumes and config, the recovery phrase, and the backups in
 {root}/backups unless that is a link to another disk. `sudo`, because
 containers write volume files as root. A backup you keep can only be read with

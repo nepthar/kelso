@@ -40,6 +40,8 @@ APPS = [
     "changes_pending": False,
     "volume_count": 4,
     "last_action": "started",
+    "run_group": "always",
+    "lists": ["all", "services", "running"],
   },
   {
     "app_id": "jellyfin",
@@ -52,18 +54,21 @@ APPS = [
     "changes_pending": True,
     "volume_count": 0,
     "last_action": None,
+    "lists": ["all", "apps", "attention", "down", "needs_config"],
   },
   {
     "app_id": "mealie",
     "display_name": "Mealie",
     "version": "1.2.0",
     "status": "stopped",
-    "state": "unloaded",
-    "containers": {"running": 0, "total": 2},
-    "configured": None,
+    "state": "loaded",
+    "containers": {"running": 0, "total": 0},
+    "configured": "ready",
     "changes_pending": False,
     "volume_count": 1,
-    "last_action": "unloaded",
+    "last_action": "stopped",
+    "run_group": "app",
+    "lists": ["all", "apps", "stopped"],
   },
   {
     "app_id": "immich",
@@ -77,6 +82,7 @@ APPS = [
     "changes_pending": False,
     "volume_count": 3,
     "last_action": "started",
+    "lists": ["all", "apps", "running", "attention", "failed", "updateable"],
   },
 ]
 
@@ -306,21 +312,17 @@ APP_CONFIG = {
     _field("tuning", section="advanced"),
     _field("debug", section="advanced", default="0"),
     _field(
-      "start_group",
+      "run_group",
       section="option",
-      default="6",
-      choices=[str(n) for n in range(10)],
+      default="app",
+      choices=["always", "service", "network", "early_app", "app", "late_app"],
       labels=[
-        "0: init",
-        "1",
-        "2: support services",
-        "3",
-        "4",
-        "5",
-        "6: apps",
-        "7",
-        "8",
-        "9",
+        "always: up with kelsod; up and down leave it alone",
+        "service: what apps or networking depend on",
+        "network: gateways, proxies, tunnels",
+        "early_app: before the other apps",
+        "app (default)",
+        "late_app: after everything else",
       ],
     ),
     _field(
@@ -928,7 +930,7 @@ APPS = [_listed(a, DETAILS[a["app_id"]]) if a["state"] == "loaded" else a for a 
 GET = {
   "/version": {
     "kelso": "0.1.0",
-    "api": 4,
+    "api": 5,
     "hostname": f"tycho {EVIL}",
     "kelso_root": f"/home/kelso {EVIL}",
   },
@@ -971,6 +973,7 @@ GET = {
 class FakeKelsod:
   def __init__(self):
     self.posts = []
+    self.gets = []
     self.fail = None
     self.api = 3
     fake = self
@@ -991,6 +994,7 @@ class FakeKelsod:
         if fake.fail:
           return self._send(500, {"error": fake.fail})
         path = unquote(self.path)
+        fake.gets.append(path)
         if path == "/version":
           return self._send(200, {**GET["/version"], "api": fake.api})
         if path in GET:

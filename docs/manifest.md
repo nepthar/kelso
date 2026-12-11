@@ -29,6 +29,7 @@ The only required section. Keys kelso does not know are refused.
 | `url` | string | `""` | Where to read more. Must start with `https://` or `http://`; the web UI links to it. |
 | `main` | identifier | `"main"` | Which `[run]` unit is the app itself. Must exist. |
 | `network_mode` | `open` \| `restrict` \| `ask` \| `watch` \| `host` | **required** | What the app can reach. See [Network modes](#network-modes). |
+| `run_group` | `always` \| `service` \| `network` \| `early_app` \| `app` \| `late_app` | `"app"` | When the app starts among the others. See [Run groups](#run-groups). |
 
 ```toml
 [app]
@@ -52,7 +53,7 @@ creates.
 | `env` | `{ KEY = "value" }` | `{}` | `${…}` placeholders are substituted; see below. |
 | `routes` | table of `[run.<unit>.routes.<name>]` | `{}` | HTTP or HTTPS services a gateway provider can publish. |
 | `ports` | table of `[run.<unit>.ports.<name>]` | `{}` | Raw TCP or UDP ports, reachable on the host's address only. |
-| `restart` | `"yes"` \| `"no"` | `"yes"` | `"yes"` restarts a container that crashes; `"no"` leaves it stopped, for one-shot commands. Neither brings it back at boot: kelsod starts apps then, by `start_group`. The exception is `"yes"` in start group 0, written as `unless-stopped`, so docker starts it as soon as docker is up. |
+| `restart` | `"yes"` \| `"no"` | `"yes"` | `"yes"` restarts a container that crashes, up to five times since the app was last started; after that it stays down and the app shows as failed. `"no"` leaves it stopped, for one-shot commands. Neither brings it back at boot: kelsod starts apps then, by `run_group`. The exception is `"yes"` in run_group `always`, written as `unless-stopped`, so docker starts it as soon as docker is up. |
 | `shell` | list of strings | `["/bin/sh", "-c"]` | How kelso runs anything in this unit: its commands and its shell. It must exist in the image; without it they fail with docker's "not found". |
 | `connections` | list of strings | `[]` | [Connections](#connectionsname) to give this unit even though its `env` references none of their properties. |
 | `healthcheck` | string or list of strings | the image's own | Run in the container to say it is healthy: exits 0 when it is. A list runs as it is; a string runs in `shell`. See [Healthchecks](#healthchecks). |
@@ -335,17 +336,53 @@ share the config namespace and always have a default.
 | Name | Default | Accepts |
 | --- | --- | --- |
 | `subdomain` | the app id's last part | A DNS label: letters, digits, `_` and `-`. Routes are published under it. |
-| `start_group` | `6` | A whole number from 0 to 9: the group this app starts in. 0 init starts when kelsod starts and stops when it stops. `kelso up N` starts groups 1 to N in order (default 9) and never stops anything; `kelso down N` stops the groups above N, highest first (default 0), and never starts anything. Named groups: 2 support services (databases and the like), 4 routing & connections, 6 applications, 8 lazy applications. The odd numbers are free, to fit something between two of them. |
+| `run_group` | the manifest's `[app] run_group` | One of the six [run groups](#run-groups). |
 
-A manifest may declare one of these names in `[config]` or `[adv_config]` to
-change its default and description, or to leave the default out and make the
-operator set it. The value is still checked the same way, and it cannot be a
-secret.
+A manifest may declare `subdomain` in `[config]` or `[adv_config]` to change
+its default and description, or to leave the default out and make the operator
+set it. The value is still checked the same way, and it cannot be a secret.
+`run_group` is set on `[app]` instead.
 
 ```toml
 [adv_config]
 subdomain = { default = "recipes" }
 ```
+
+### Run groups
+
+`[app] run_group` says when an app starts among the others. The operator can
+move one app with `kelso config <app> run_group=<group>`; until they do, a
+reload takes whatever the manifest says now.
+
+| Group | For | |
+| --- | --- | --- |
+| `always` | kelso-ui | Starts with kelsod and stops with it; docker brings it back by itself (`unless-stopped`). `kelso up` and `kelso down` leave it alone. |
+| `service` | Support services that apps or networking depend on | |
+| `network` | Gateways, proxies, tunnels | |
+| `early_app` | Apps that must be up before the others | |
+| `app` | Everything else. The default | |
+| `late_app` | Apps that start after everything else | |
+
+`kelso up` starts them in this order, waiting for each group to be ready before
+the next; `kelso down` stops them in reverse. Commands that take several apps
+use the same order.
+
+`always`, `service` and `network` are *services*; `early_app`, `app` and
+`late_app` are *apps*. That one split is what every command means by the two
+words:
+
+- `kelso up services` starts only the services, and `kelso down apps` stops
+  only the apps. With no word, each does everything.
+- `kelso ps` leaves services out unless asked (`kelso ps -a`).
+- `kelso list services` and `kelso list apps` print each.
+
+`always` is the one exception: it is a service that `kelso up` and `kelso down`
+leave alone.
+
+kelsod runs `kelso up` when it starts; `[kelsod] up_at_boot` says how much:
+`apps` (everything, unless set), `services`, or `none`. An app stopped with
+`kelso stop` is left stopped by all of these until it is started with `kelso
+start`.
 
 ## `[run.<unit>.routes.<name>]`
 

@@ -173,6 +173,14 @@ def test_the_sidebar_lists_every_section_and_marks_where_you_are(client, fake):
   assert "aria-current" not in _row(shell, "/host")
 
 
+@pytest.mark.parametrize("path", ["/apps", "/logs", "/host", "/volumes"])
+def test_a_page_asks_kelsod_for_the_apps_once(client, fake, path):
+  for _ in range(2):
+    fake.gets.clear()
+    assert client.get(path).status_code == 200
+    assert fake.gets.count("/apps") == 1
+
+
 def test_the_sidebar_names_the_host_the_version_and_the_instance(
   client, fake, monkeypatch
 ):
@@ -352,7 +360,7 @@ def test_config_form(client, fake):
   assert 'name="set.tuning"' in basic
   assert 'name="set.debug"' in advanced
   assert 'placeholder="0 (default)"' in advanced
-  assert 'name="set.start_group"' in options
+  assert 'name="set.run_group"' in options
   assert 'name="set.subdomain"' in options
   assert '<input type="password" name="set.token" placeholder="••••••••"' in form
   assert '<input type="password" name="set.admin_pass" placeholder=""' in basic
@@ -361,8 +369,8 @@ def test_config_form(client, fake):
   assert '<option value="kelso_conn" selected>' in basic
   # A select with something picked offers no blank; an unpicked one shows a
   # placeholder that can't be picked back.
-  start_group = options.split('name="set.start_group"')[1].split("</select>")[0]
-  assert '<option value=""' not in start_group
+  run_group = options.split('name="set.run_group"')[1].split("</select>")[0]
+  assert '<option value=""' not in run_group
   conn = basic.split('name="set.volume.conn"')[1].split("</select>")[0]
   assert '<option value=""' not in conn
   assert 'name="set.route.main"' not in basic
@@ -902,7 +910,7 @@ def test_an_app_card_status_folds_in_needs_config(client, fake):
     'class="status attention"><span class="mark"></span>needs config'
     in cards["jellyfin"]
   )
-  assert 'class="status"><span class="mark"></span>unloaded' in cards["mealie"]
+  assert 'class="status"><span class="mark"></span>stopped' in cards["mealie"]
 
 
 def test_an_app_card_offers_an_update_on_its_version(client, fake):
@@ -918,7 +926,11 @@ def test_an_app_card_offers_a_newer_image_and_needs_attention(
   client, fake, monkeypatch
 ):
   (ui,) = [a for a in fakekelsod.APPS if a["app_id"] == "kelso-ui"]
-  newer = {**ui, "newer_images": [f"ghcr.io/example/ui:latest{EVIL}"]}
+  newer = {
+    **ui,
+    "newer_images": [f"ghcr.io/example/ui:latest{EVIL}"],
+    "lists": [*ui["lists"], "attention", "updateable"],
+  }
   monkeypatch.setitem(fakekelsod.GET, "/apps", {"apps": [newer]})
   text = client.get("/apps").text
   update = _tiles(text)["kelso-ui"].split('<span class="tile-label">version</span>')[1]
@@ -946,7 +958,7 @@ def test_an_app_card_foot_links_its_main_address(client, fake):
   assert "+1 route<" in cards["immich"]
   # Not running: what stands in its way, or that it is not.
   assert '<span class="tile-note">Fix 2 issues to start</span>' in cards["jellyfin"]
-  assert '<span class="tile-note">Not loaded</span>' in cards["mealie"]
+  assert '<span class="tile-note">Not running</span>' in cards["mealie"]
 
 
 def test_an_app_card_offers_logs_shell_and_start_or_stop(client, fake):
@@ -963,26 +975,67 @@ def test_an_app_card_offers_logs_shell_and_start_or_stop(client, fake):
   "show, apps",
   [
     ("", ["immich", "jellyfin", "kelso-ui", "mealie"]),
+    ("apps", ["immich", "jellyfin", "mealie"]),
+    ("services", ["kelso-ui"]),
     ("running", ["immich", "kelso-ui"]),
-    ("stopped", ["jellyfin", "mealie"]),
-    # The sidebar's rule: jellyfin needs config, immich has an update.
+    # Stopped with `kelso stop`; jellyfin is merely down.
+    ("stopped", ["mealie"]),
     ("attention", ["immich", "jellyfin"]),
     ("nonsense", ["immich", "jellyfin", "kelso-ui", "mealie"]),
   ],
 )
-def test_the_apps_filters(client, fake, show, apps):
+def test_the_apps_tabs_are_kelso_list_filters(client, fake, show, apps):
   text = client.get(f"/apps?show={show}").text
   assert list(_tiles(text)) == apps
   tabs = text.split('<nav class="linetabs"')[1].split("</nav>")[0]
   assert re.findall(r'>([\w ]+) <span class="mono">(\d+)</span>', tabs) == [
     ("All", "4"),
+    ("Apps", "3"),
+    ("Services", "1"),
     ("Running", "2"),
-    ("Stopped", "2"),
+    ("Stopped", "1"),
     ("Needs attention", "2"),
   ]
   selected = re.findall(r'<a href="([^"]+)" aria-current="page">', tabs)
-  key = show if show in ("running", "stopped", "attention") else ""
-  assert selected == [f"/apps?show={key}" if key else "/apps"]
+  tabbed = ("apps", "services", "running", "stopped", "attention")
+  assert selected == [f"/apps?show={show}" if show in tabbed else "/apps"]
+
+
+@pytest.mark.parametrize(
+  ("lists", "says"),
+  [
+    (["down"], "down"),
+    (["stopped"], "stopped"),
+    (["down", "failed"], "failed"),
+    (["stopped", "failed"], "failed"),
+  ],
+)
+def test_a_card_tells_stopped_down_and_failed_apart(
+  client, fake, monkeypatch, lists, says
+):
+  (immich,) = [a for a in fakekelsod.APPS if a["app_id"] == "immich"]
+  idle = {
+    **immich,
+    "status": "stopped",
+    "containers": {"running": 0, "total": 0},
+    "lists": ["all", "apps", *lists],
+  }
+  monkeypatch.setitem(fakekelsod.GET, "/apps", {"apps": [idle]})
+
+  head = _tiles(client.get("/apps").text)["immich"].split('class="tile-main"')[1]
+
+  assert f"</span>{says}</span>" in head.split("</div>")[1]
+
+
+def test_stopping_this_app_warns_that_the_page_goes_with_it(client, fake, monkeypatch):
+  import web
+
+  monkeypatch.setattr(web, "SELF_ID", "kelso-ui")
+  warning = "stop the web interface you're currently using"
+  text = client.get("/apps/kelso-ui").text
+  assert text.count(warning) == 3, "stop, restart and reload"
+  assert warning not in client.get("/apps/mealie").text
+  assert client.get("/apps").text.count(warning) == 1
 
 
 def test_an_empty_filter_says_so(client, fake, monkeypatch):
@@ -1090,8 +1143,8 @@ def test_a_labelled_choice_shows_its_label_and_picks_the_default_when_unset(
   client, fake
 ):
   text = client.get("/apps/kelso-ui").text
-  assert '<option value="2">2: support services</option>' in text
-  assert '<option value="6" selected>6: apps</option>' in text
+  assert '<option value="network">network: gateways, proxies, tunnels</option>' in text
+  assert '<option value="app" selected>app (default)</option>' in text
 
 
 def test_remove_is_disabled_while_the_app_runs(client, fake):

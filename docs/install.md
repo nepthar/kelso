@@ -81,7 +81,7 @@ phrase, and the web UI is two commands: `kelso config kelso-ui admin_pass=-`,
 which asks for the password, then `kelso start kelso-ui`.
 
 Without systemd, `kelso system init` skips the service: run `kelsod` in a terminal
-when you want apps resumed, cron run, or the web UI. `kelso system service`
+when you want apps started, cron run, or the web UI. `kelso system service`
 installs the service for a root that already exists.
 
 ## macOS with Docker Desktop
@@ -95,7 +95,7 @@ kelso system init --yes
 ```
 
 There is no systemd, so `init` installs no service and `--web` is refused.
-Run `kelsod` in a terminal when you want apps resumed, cron run, or the web
+Run `kelsod` in a terminal when you want apps started, cron run, or the web
 UI. Docker Desktop cannot carry kelsod's admin socket into a container, so
 the web UI reaches it over TCP: set `port = 9800` under `[kelsod]` in
 `config.toml`, restart `kelsod`, then:
@@ -114,7 +114,7 @@ change takes a restart of kelsod:
 port              = 9800          # also serve the admin API over TCP
 host              = "127.0.0.1"   # where; off loopback it has no authentication
 startup_jobs      = "skip"        # leave kelso's scheduled jobs to their schedules
-startup_run_level = 4             # bring back start groups 1 to 4 only; 0 for none
+up_at_boot        = "services"    # `kelso up services` at boot: no apps; "none" for nothing
 ```
 
 Left out, kelsod listens on its admin socket alone, runs each scheduled job as
@@ -144,7 +144,7 @@ kelso system update
 This looks up the release the `latest` tag names. If it is newer than yours, it
 asks you, installs it with `uv`, replaces `repos/staples` with the new kelso's
 own apps, and restarts kelsod with `sudo`. Apps keep running throughout, except
-those in start group 0, which stop and start with kelsod. Loaded apps keep the
+those in run_group `always`, which stop and start with kelsod. Loaded apps keep the
 version they were loaded at; `kelso update <app>` moves one to what its repo
 holds now.
 
@@ -170,7 +170,8 @@ uv tool uninstall kelso
 `kelso system uninstall` prints these for your machine, with your kelso root
 in them, and removes nothing itself.
 
-`kelso down` stops every app. The fourth command deletes all of kelso's data,
+`kelso down` stops every app but kelso-ui (run_group `always`), which stops
+with kelsod in the second command. The fourth command deletes all of kelso's data,
 app volumes included; `sudo`, because containers write volume files as root.
 Skip it to keep the root, which stays a folder of ordinary compose projects.
 Backups go with the root unless `backups/` is a link to another disk, and a

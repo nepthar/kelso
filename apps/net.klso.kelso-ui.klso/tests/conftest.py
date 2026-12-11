@@ -27,6 +27,7 @@ from starlette.testclient import TestClient  # noqa: E402
 def fake():
   web._hostname = ""
   _fake.posts.clear()
+  _fake.gets.clear()
   _fake.fail = None
   _fake.api = web.NEEDS_API
   yield _fake

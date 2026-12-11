@@ -6,8 +6,9 @@ their fix.
 | `kelso ps` says | Means | Do |
 | --- | --- | --- |
 | `running (degraded)` | A unit is down or failing its healthcheck | `kelso status <app>`, `kelso logs <app> --tail 50`, then `kelso start <app>` |
-| `stopped`, last action `start-failed` | The last start did not finish | `kelso activity <app> --show` for why, fix it, `kelso start <app>` |
-| `stopped`, last action `stopped` | Someone ran `kelso stop` | Leave it unless asked |
+| `failed` | The last start or update did not finish, or the app went down by itself | `kelso activity <app> --show` and `kelso logs <app> --tail 50` for why, fix it, `kelso start <app>` |
+| `stopped` | Someone ran `kelso stop` | Leave it unless asked; `kelso up` and a reboot leave it too |
+| `down` | Not running, and nobody stopped it: `kelso down`, a reboot, or never started | `kelso start <app>`, or `kelso up` for all of them |
 | `finished` | Every unit exited cleanly | Normal for a one-shot app; otherwise `kelso start <app>` |
 
 `kelso start` on an app that is partly up brings up the units that are down
@@ -15,8 +16,17 @@ and leaves the rest alone.
 
 ## After a reboot
 
-kelsod starts every app whose last action was `started`. An app whose last
-action was `start-failed` is left alone and needs `kelso start <app>`.
+kelsod runs `kelso up`: it starts every loaded app that is not running, in
+run_group order. `[kelsod] up_at_boot` in `config.toml` can limit that to
+`services`, or to `none`. Three kinds of app are left as they are:
+
+- one stopped with `kelso stop`, until `kelso start <app>`;
+- one missing config, which `kelso start <app>` names;
+- one in run_group `always` (kelso-ui), which kelsod starts itself.
+
+An app whose start failed is tried again at the next `kelso up` or reboot; one
+whose update failed is left until it is restored or started by name.
+`kelso list failed` and `kelso list down` print which apps are which.
 
 ## A route does not answer
 

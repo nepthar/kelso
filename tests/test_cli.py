@@ -608,7 +608,7 @@ def test_load_of_a_stopped_app_does_not_start_it(kelso_env):
   loaded = kelso_env.run("load", app_id)
   assert loaded.returncode == 0, loaded.stderr
   assert f"Start it with: kelso start {app_id}" in loaded.stdout
-  assert _ps_row(kelso_env.run("ps").stdout, app_id)[1] == "stopped"
+  assert _ps_row(kelso_env.run("ps").stdout, app_id)[1] == "down"
 
 
 def test_load_says_where_the_bundle_came_from(kelso_env):
@@ -890,18 +890,19 @@ def test_config_set_subdomain_rejects_a_dotted_name(kelso_env):
   assert "no periods" in result.stderr
 
 
-def test_config_set_refuses_a_start_group_out_of_range(kelso_env):
-  result = kelso_env.run("config", "ports-demo", "start_group=10")
+@pytest.mark.parametrize("value", ["6", "apps", "Network"])
+def test_config_set_refuses_a_run_group_that_does_not_exist(kelso_env, value):
+  result = kelso_env.run("config", "ports-demo", f"run_group={value}")
   assert result.returncode == 1
-  assert "start_group must be one of: 0, 1" in result.stderr
-  assert kelso_env.run("config", "ports-demo", "start_group").stdout == "6\n"
+  assert "run_group must be one of: always, service" in result.stderr
+  assert kelso_env.run("config", "ports-demo", "run_group").stdout == "app\n"
 
 
 def test_config_lists_app_options_in_their_own_section(kelso_env):
   listed = kelso_env.run("config", "ports-demo")
   assert listed.returncode == 0, listed.stderr
   options = listed.stdout.split("App options:")[1]
-  assert "start_group" in options
+  assert "run_group" in options
   # ports-demo declares subdomain itself, so it sits with the app's own config.
   assert "subdomain" not in options
 
@@ -1226,7 +1227,7 @@ cmd = ["true"]
   assert (kelso_env.run_root / app_id).is_dir()
 
   needs_config_row = _ps_row(kelso_env.run("ps").stdout, app_id)
-  assert needs_config_row[:4] == [app_id, "stopped", "missing", "0"]
+  assert needs_config_row[:4] == [app_id, "down", "missing", "0"]
 
   configured = kelso_env.run("config", app_id, "api_key=-", input="sekrit")
   assert configured.returncode == 0, configured.stderr
@@ -1267,7 +1268,7 @@ cmd = ["true"]
   assert ["compose", "up", "-d"] not in calls
 
   row = _ps_row(kelso_env.run("ps").stdout, app_id)
-  assert row[:4] == [app_id, "stopped", "missing", "0"]
+  assert row[:4] == [app_id, "down", "missing", "0"]
 
   assert kelso_env.run("config", app_id, "hostname=box").returncode == 0
   assert kelso_env.run("start", app_id).returncode == 0
@@ -1284,16 +1285,16 @@ cmd = ["true"]
 def test_ps_reports_config_readiness_and_volume_count(kelso_env):
   assert kelso_env.run("load", BASIC).returncode == 0
   row = _ps_row(kelso_env.run("ps").stdout, BASIC)
-  assert row[1:4] == ["stopped", "missing", "3"]
+  assert row[1:4] == ["down", "missing", "3"]
 
   # Complete now; the next start reads it, so nothing is pending while stopped.
   assert kelso_env.run("config", BASIC, "admin_user=alice").returncode == 0
   row = _ps_row(kelso_env.run("ps").stdout, BASIC)
-  assert row[1:4] == ["stopped", "ready", "3"]
+  assert row[1:4] == ["down", "ready", "3"]
 
   assert kelso_env.run("load", BASIC).returncode == 0
   row = _ps_row(kelso_env.run("ps").stdout, BASIC)
-  assert row[1:4] == ["stopped", "ready", "3"]
+  assert row[1:4] == ["down", "ready", "3"]
 
 
 def test_unallocated_routes_are_not_reported_as_missing_config(kelso_env):
@@ -1945,21 +1946,21 @@ def test_init_web_refuses_before_making_anything(kelso_env, tmp_path, monkeypatc
 def test_the_kelsod_table_says_how_this_machines_kelsod_runs(kelso_env):
   written = kelso_env.config.read_text()
   usual = load_config_file(kelso_env.config).kelsod
-  assert (usual.port, usual.startup_jobs, usual.startup_run_level) == (
+  assert (usual.port, usual.startup_jobs, usual.up_at_boot) == (
     None,
     "on_startup",
-    9,
+    "apps",
   )
 
   kelso_env.config.write_text(
-    written + '\n[kelsod]\nport = 9800\nstartup_jobs = "skip"\nstartup_run_level = 0\n'
+    written + '\n[kelsod]\nport = 9800\nstartup_jobs = "skip"\nup_at_boot = "none"\n'
   )
   dev = load_config_file(kelso_env.config).kelsod
-  assert (dev.port, dev.host, dev.startup_jobs, dev.startup_run_level) == (
+  assert (dev.port, dev.host, dev.startup_jobs, dev.up_at_boot) == (
     9800,
     "127.0.0.1",
     "skip",
-    0,
+    "none",
   )
 
   kelso_env.config.write_text(written + '\n[kelsod]\nstartup_jobs = "never"\n')

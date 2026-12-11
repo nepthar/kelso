@@ -74,14 +74,38 @@ holds for it remains. Config only ever goes with the data, never alone.
 Which app a name typed on the command line stands for: a loaded app, an app in
 a repo, or none because several match.
 
-**Start group**:
-The order, 0 to 9, in which apps start; group 0 (kelso-ui) stays up when every
-other app is stopped.
+**Run group**:
+Which of six named groups an app starts in, in this order: `always`,
+`service`, `network`, `early_app`, `app`, `late_app`. They stop in reverse. `always`
+(kelso-ui) comes up with kelsod and stays up when every other app is stopped.
+_Avoid_: start group, run level, tier
+
+**Service**:
+A loaded app in run group `always`, `service` or `network`: what other apps or
+the network lean on. Every other loaded app is, in this sense, an *app*.
+`kelso ps` leaves services out unless asked.
+
+**Reload**:
+Load a loaded app again from where it was loaded, restarting it if it runs.
 
 **Up / down**:
-Move a kelso host's running apps toward a start group, one direction only:
-`up N` starts groups 1 to N and never stops anything, `down N` stops groups
-above N and never starts anything.
+Start or stop many apps in run group order, one direction only: `up` starts
+and never stops anything, `down` stops and never starts anything. `up
+services` starts only the services and `down apps` stops only the apps.
+Neither touches run group `always`. kelsod runs `up` at boot.
+
+**Stopped**:
+An app the operator stopped with `kelso stop`. It stays stopped, through `up`
+and through a reboot, until it is started by name. An app that is not running
+for any other reason is *down*, and `up` starts it. An update that fails
+part-way leaves its app stopped in the same way, and failed.
+
+**Failed**:
+An app kelso tried to start and could not, until a start or a stop of it
+works; or one that is unhealthy, partly down, or went down by itself after
+running. An app nobody tried to start is *down*, not failed. `up` tries a
+failed app again.
+_Avoid_: crashed, broken
 
 ### Configuring apps
 

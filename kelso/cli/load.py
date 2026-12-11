@@ -101,13 +101,21 @@ def start_hint(app: AppID, run_data: AppRunData) -> str:
   return "\n".join([*lines, f"Then start it with: kelso start {app}"])
 
 
-def review(spec: AppSpec, ctx: KelsoCtx | None, *, human_yes: bool) -> bool:
-  """Print spec's access card; ask about DANGER unless it is what is loaded."""
+def review(
+  spec: AppSpec, ctx: KelsoCtx | None, *, human_yes: bool, batch: bool = False
+) -> bool:
+  """Print spec's access card; ask about DANGER unless it is what is loaded.
+
+  In a batch, a card that matches what is loaded is not printed.
+  """
   items = access_card(spec, ctx)
   loaded = _loaded_spec(spec.app, ctx) if ctx is not None else None
   if loaded is not None and access_card(loaded, ctx) == items:
-    print(format_access_card(items))
+    if not batch:
+      print(format_access_card(items))
     return True
+  if batch:
+    print(f"{spec.app}:")
   heading = "Access Card" if loaded is None else "Access has changed - Access Card"
   print(format_access_card(items, heading=heading))
   if human_yes or not any(item.level == "danger" for item in items):
