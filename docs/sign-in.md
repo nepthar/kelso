@@ -154,7 +154,7 @@ What kelsod, or `kelso sign-in answer`, does with a `start`:
 | Is not loaded | error |
 | Has no route on a gateway provider that signs visitors in | refused |
 | Request has no `account` | `{}` |
-| Has no `[sign_in]` section | refused |
+| Has no sign-in level: no `[sign_in]` section, or one with `open_paths` alone | refused |
 | `account` is not one the manifest's `accounts` allows | refused |
 | `level = "header"` | `headers` built from the manifest, and its `entry_path`. An error if `accepts` lacks `headers`. |
 | `level = "session"` | What the bundle's command prints, checked against this page. An error if the app is not running, or the request has no `session_id`. |
@@ -184,8 +184,9 @@ level app's command.
 ## Paths kelso-gw leaves open
 
 A route carries its app's `open_paths` from [`[sign_in]`](manifest.md#sign_in)
-when kelso puts it. A request under one of them reaches the app without a
-sign-in. The gateway reads the path as it arrived, before the app decodes it,
+when kelso puts it, with the app's sign-in level or none: an app behind
+passcodes alone can have open paths too. A request under one of them reaches
+the app without a sign-in. The gateway reads the path as it arrived, before the app decodes it,
 and treats it as open only when the app cannot read it differently: no `//`,
 `\`, `;`, `.` or `..` segment, no percent-encoded `.`, `/`, `\`, `%`, `;` or
 control character, and nothing that does not decode to UTF-8 (which rules
