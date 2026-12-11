@@ -345,6 +345,7 @@ def test_a_session_level_route_names_no_headers(host, monkeypatch):
     "level": "session",
     "header_names": [],
     "accounts": ["alice"],
+    "open_paths": [],
   }
 
 

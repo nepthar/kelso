@@ -228,7 +228,14 @@ def _sign_in(spec: AppSpec) -> list[AccessItem]:
     )
   else:
     summary = f"header level — a gateway names the app account in {sign_in.user_header}"
-  return [AccessItem("Sign-in", "info", summary, source=("sign_in",))]
+  items = [AccessItem("Sign-in", "info", summary, source=("sign_in",))]
+  if sign_in.open_paths:
+    paths = ", ".join(sign_in.open_paths)
+    summary = f"open without gateway sign-in: {paths}"
+    items.append(
+      AccessItem("Sign-in", "caution", summary, source=("sign_in", "open_paths"))
+    )
+  return items
 
 
 def _same_port(port: AppPort, saved: Mapping[str, Any]) -> bool:
