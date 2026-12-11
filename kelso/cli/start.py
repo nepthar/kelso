@@ -40,7 +40,7 @@ def register(subparsers) -> None:
     help=f"How long --wait waits for the app to be healthy (default: {DEFAULT_WAIT})",
   )
   parser.add_argument(
-    "--accept-danger",
+    "--human-yes",
     action="store_true",
     help=(
       "Load although its access card marks something DANGER; the operator "
@@ -69,7 +69,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
       )
   if not ctx.is_loaded(app):
     spec = load_bundle(target.require_bundle()).app_spec()
-    if not review(spec, ctx, accept_danger=args.accept_danger):
+    if not review(spec, ctx, human_yes=args.human_yes):
       print("Nothing started.")
       return
 

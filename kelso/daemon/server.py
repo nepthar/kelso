@@ -113,7 +113,7 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
   def ctx_factory() -> KelsoCtx:
     loaded = load_config()
     if loaded is None:
-      raise RuntimeError("Kelso is not initialized; run `kelso init` first")
+      raise RuntimeError("Kelso is not initialized; run `kelso system init` first")
     return KelsoCtx(loaded)
 
   # Group 0 lives and dies with kelsod. Containers restart on failure but not
@@ -205,7 +205,7 @@ def main() -> None:
     refuse_root("kelsod")
     config = load_config()
     if config is None:
-      raise RuntimeError("Kelso is not initialized; run `kelso init` first")
+      raise RuntimeError("Kelso is not initialized; run `kelso system init` first")
     # Without docker every app would read as stopped.
     missing = tool_problems()
     if missing:

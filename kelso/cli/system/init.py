@@ -6,8 +6,9 @@ import socket
 from pathlib import Path
 
 import kelso
-from kelso.cli import firstrun, phrase
-from kelso.cli.service import NO_SYSTEMD, install_service
+from kelso.cli import phrase
+from kelso.cli.system import firstrun
+from kelso.cli.system.service import NO_SYSTEMD, install_service
 from kelso.lib import git, recovery, service
 from kelso.lib.config import (
   CONF_DIR,
@@ -15,7 +16,6 @@ from kelso.lib.config import (
   ROOT_LOCATIONS,
   VAR_DIRS,
   VOLUME_KINDS,
-  load_config,
   load_config_file,
 )
 from kelso.lib.doctor import tool_problems
@@ -127,34 +127,6 @@ feature. Add them as a repo, then start one and run its commands:
 {firstrun.BY_HAND}"""
 
 
-UNINSTALL = """\
-To remove kelso from this machine completely, run these. Nothing has been
-removed yet.
-
-  kelso down
-  sudo systemctl disable --now {unit}
-  sudo rm {unit_path}
-  sudo rm -rf {root}
-  uv tool uninstall kelso
-
-`kelso down` stops every app. The fourth command deletes all of kelso's data:
-every app's volumes and config, the recovery phrase, and the backups in
-{root}/backups unless that is a link to another disk. `sudo`, because
-containers write volume files as root. A backup you keep can only be read with
-the recovery phrase: `kelso secret recovery-phrase` shows it, so save it first.
-
-Docker, uv and the images docker pulled stay; `docker image prune -a` removes
-the images."""
-
-
-def _uninstall() -> None:
-  config = load_config()
-  root = config.kelso_root if config else DEFAULT_ROOT.expanduser()
-  print(
-    UNINSTALL.format(unit=service.UNIT_NAME, unit_path=service.UNIT_PATH, root=root)
-  )
-
-
 def lan_address() -> str | None:
   # A UDP connect sends nothing; it only makes the kernel pick a source address.
   with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
@@ -203,13 +175,7 @@ def register(subparsers) -> None:
     "recovery phrase down and takes the web UI's admin password, then "
     "kelso-ui is started",
   )
-  parser.add_argument(
-    "--uninstall",
-    action="store_true",
-    help="Print the commands that remove kelso from this machine completely; "
-    "removes nothing itself",
-  )
-  parser.set_defaults(func=run)
+  parser.set_defaults(func=run, needs_config=False)
 
 
 RECOVERING = """\
@@ -252,8 +218,6 @@ def _mirror_default_repos(config) -> None:
 
 
 def run(args: argparse.Namespace, _ctx) -> None:
-  if args.uninstall:
-    return _uninstall()
   missing = tool_problems()
   if missing:
     raise RuntimeError(

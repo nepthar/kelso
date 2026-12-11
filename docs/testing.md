@@ -133,7 +133,7 @@ and `kelso unload`.
 **`logs -f`.** Streaming and TTY behavior, and that Ctrl-C exits 130 without a
 traceback.
 
-**`kelso init` on a fresh host.** Ownership and permissions of the volume
+**`kelso system init` on a fresh host.** Ownership and permissions of the volume
 roots as a non-root user, and on a filesystem that is not the developer's.
 
 **`kelso repo add` against real GitHub.** Rate-limit headers, redirects, and a

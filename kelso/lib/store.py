@@ -247,6 +247,13 @@ class KelsoStore:
   def set_repo_state(self, name: str, *, sha: str, at: str) -> None:
     self._store.write(f"repo/{name}", {"sha": sha, "at": at})
 
+  def set_upstream(self, name: str, sha: str) -> None:
+    self._store.write(f"upstream/{name}", sha)
+
+  def get_upstream(self, name: str) -> str | None:
+    found = self._store.read(f"upstream/{name}")
+    return found if isinstance(found, str) else None
+
   def get_repo_state(self, name: str) -> dict[str, str] | None:
     found = self._store.read(f"repo/{name}")
     if not isinstance(found, dict):

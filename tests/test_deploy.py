@@ -73,7 +73,7 @@ def test_first_deploy_copies_then_loads_and_starts(kelso_env, remote):
   assert remote.cwds[3] == remote.bundle
   assert remote.calls[1][-1] == f"kelso status {APP} --json"
   assert remote.calls[4][-1] == f"kelso config {APP} --json"
-  assert remote.calls[5][-1] == f"kelso start {APP}@local --accept-danger --wait"
+  assert remote.calls[5][-1] == f"kelso start {APP}@local --human-yes --wait"
   assert len(remote.calls) == 6
 
 
@@ -101,7 +101,7 @@ def test_deploy_on_a_terminal_opens_the_boxs_form(kelso_env, remote):
   assert done.returncode == 0, done.stderr
   assert remote.calls[-2][:4] == ["ssh", "-o", "BatchMode=yes", "-t"]
   assert remote.calls[-2][-1] == f"kelso config {APP} --edit"
-  assert remote.calls[-1][-1] == f"kelso start {APP}@local --accept-danger --wait"
+  assert remote.calls[-1][-1] == f"kelso start {APP}@local --human-yes --wait"
 
 
 def test_config_host_runs_the_same_command_on_the_host(kelso_env, remote):
@@ -126,9 +126,7 @@ def test_deploy_to_a_loaded_app_updates_it(kelso_env, remote):
   remote.source = f"{ROOT}/repos/local/{APP}.klso"
   done = kelso_env.run("deploy", str(remote.bundle), "box", "--no-backup")
   assert done.returncode == 0, done.stderr
-  assert remote.calls[-1][-1] == (
-    f"kelso update {APP} --accept-danger --start --no-backup"
-  )
+  assert remote.calls[-1][-1] == (f"kelso update {APP} --human-yes --start --no-backup")
 
 
 def test_deploy_refuses_a_volume_whose_files_are_missing(kelso_env, remote):

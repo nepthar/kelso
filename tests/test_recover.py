@@ -25,7 +25,14 @@ def _ctx_at(root) -> KelsoCtx:
 
 def _init_with(kelso_env, root, words: str):
   return run_at(
-    kelso_env, root, "init", "--yes", "--no-mirror", "--with-phrase", input=words + "\n"
+    kelso_env,
+    root,
+    "system",
+    "init",
+    "--yes",
+    "--no-mirror",
+    "--with-phrase",
+    input=words + "\n",
   )
 
 

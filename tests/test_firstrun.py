@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 
 import pytest
 
-from kelso.cli.firstrun import Setup, _handler, serve
+from kelso.cli.system.firstrun import Setup, _handler, serve
 
 WORDS = [f"word{i}" for i in range(1, 13)]
 

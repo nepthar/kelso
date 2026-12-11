@@ -4,6 +4,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+import kelso
 from kelso.lib import git as git_lib
 from kelso.lib.backup import SCHEDULED, destination_problem, shares_kelso_disk
 from kelso.lib.docker import DOCKER, DockerError, docker_run_command, server_major
@@ -15,6 +16,7 @@ from kelso.lib.recovery import read_keyfile
 from kelso.lib.run_layout import moved_route_binds
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import ROUTES_UNPUBLISHED
+from kelso.lib.update_check import KELSO
 
 
 @dataclass(frozen=True)
@@ -43,7 +45,12 @@ def diagnose(ctx: KelsoCtx) -> DoctorPrognosis:
     *_secret_problems(ctx),
     *_backup_problems(ctx),
   ]
-  warnings = [*_repo_warnings(ctx), *_backup_warnings(ctx), *_docker_warnings()]
+  warnings = [
+    *_update_warnings(ctx),
+    *_repo_warnings(ctx),
+    *_backup_warnings(ctx),
+    *_docker_warnings(),
+  ]
   for observation in ctx.observations():
     subject = observation.app_id
     problems += [Finding(subject, m) for m in _app_problems(observation, ctx)]
@@ -274,6 +281,32 @@ def _catalog_problems(ctx: KelsoCtx) -> list[Finding]:
       ctx.inventory.bundle(app_id)
     except ValueError as e:
       findings.append(Finding("", str(e)))
+  return findings
+
+
+def _update_warnings(ctx: KelsoCtx) -> list[Finding]:
+  findings = []
+  newest = ctx.kelso_db.get_upstream(KELSO)
+  if newest and kelso.INSTALLED_COMMIT and newest != kelso.INSTALLED_COMMIT:
+    findings.append(
+      Finding(
+        "kelso",
+        f"a newer kelso is out at {kelso.INSTALLED_REF} ({newest[:7]}). "
+        "`kelso system update` installs it.",
+      )
+    )
+  for name, repo in ctx.config.repos.items():
+    state = ctx.kelso_db.get_repo_state(name) if repo.mirrored else None
+    newest = ctx.kelso_db.get_upstream(name)
+    if state and newest and newest != state["sha"]:
+      findings.append(
+        Finding(
+          f"repo {name}",
+          f"{repo.describe()} has changed since it was mirrored. "
+          f"`kelso repo update {name}` fetches it; loaded apps stay as they "
+          "are until `kelso update <app>`.",
+        )
+      )
   return findings
 
 

@@ -3,9 +3,9 @@ import sys
 
 from tabulate import tabulate
 
-from kelso.cli import service, volumes
 from kelso.cli.confirm import Refused
 from kelso.cli.kv import parse_kv
+from kelso.cli.system import init, service, uninstall, update, volumes
 from kelso.jobs.runner import BUILTINS, JOBS
 from kelso.lib.activity import BY_CLI
 from kelso.lib.config_edit import add_host_volume, remove_host_volume, set_host_volume
@@ -15,7 +15,8 @@ from kelso.lib.lifecycle.recover import held_apps, purge
 
 def register(subparsers) -> None:
   parser = subparsers.add_parser(
-    "system", help="Set up and tear down this host: service, host volumes, purge, cmd"
+    "system",
+    help="Manage kelso itself: init, service, update, uninstall, host volumes, purge",
   )
   sub = parser.add_subparsers(dest="system_command", required=True)
 
@@ -63,7 +64,7 @@ def register(subparsers) -> None:
   cmd.add_argument("command", choices=BUILTINS, metavar="COMMAND")
   cmd.set_defaults(func=run_cmd)
 
-  for command in (service, volumes):
+  for command in (init, service, update, uninstall, volumes):
     command.register(sub)
 
 

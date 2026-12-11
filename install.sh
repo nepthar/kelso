@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs docker, uv and kelso on Ubuntu, Raspberry Pi OS or Debian, then runs
-# `kelso init --yes --web`, which ends with an address to open in a browser.
+# `kelso system init --yes --web`, which ends with an address to open in a browser.
 # docs/install.md lists the same steps to run by hand.
 #
 # Safe to paste again after a failure: it skips what is already installed and
@@ -54,12 +54,12 @@ main() {
 
   if [ -e "$HOME/kelso/config.toml" ]; then
     say "$HOME/kelso is already set up, so it was left as it is"
-    echo "Now on $(kelso --version). Restart kelsod on it with: kelso system service"
+    sudo -u "$user" -H env "PATH=$PATH" kelso system update --post </dev/null
   else
     say "Setting up kelso in $HOME/kelso"
     # Through sudo, which reads $user's groups afresh: this shell started
     # before $user joined the docker group.
-    sudo -u "$user" -H env "PATH=$PATH" kelso init --yes --web </dev/null
+    sudo -u "$user" -H env "PATH=$PATH" kelso system init --yes --web </dev/null
   fi
 
   if [ "$joined_docker" = yes ]; then

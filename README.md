@@ -136,7 +136,7 @@ Kelso is probably not for you if:
 
 ## Apps today
 
-`kelso init` adds the [staples](apps) repo, the apps kelso maintains:
+`kelso system init` adds the [staples](apps) repo, the apps kelso maintains:
 
 | App | |
 | --- | --- |

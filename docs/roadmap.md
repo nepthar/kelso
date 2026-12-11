@@ -35,7 +35,7 @@ Highest-priority items for 1.1, in priority order.
     If this lands, the separate `cloudflare_tunnel` gateway provider goes
     away. To settle first: the wider token this needs, and whether
     `cloudflared` runs inside kelso-gw or stays its own app.
-- **First run, on real hardware.** `install.sh` and `kelso init --web` are
+- **First run, on real hardware.** `install.sh` and `kelso system init --web` are
   built and run on a fresh Ubuntu 26.04 virtual machine. Still to do: run the
   pasted command on Ubuntu Server and on Raspberry Pi OS over ssh, with a sudo
   that asks for a password. The script installs the `latest` tag, which does
@@ -155,8 +155,6 @@ Small items we run into and want to keep track of.
   but then every kelsod restart, upgrades included, stops group 0 (kelso-ui).
 - **`kelso config <app> --edit` breaks on a long form.** In a terminal, an app
   with more to configure than the terminal has rows runs off the bottom.
-- **Rename `--accept-danger` to `--human-approved`.** The flag an agent must
-  not pass on its own should say who decided.
 - **Full loaded-manifest viewer on the app page.** Let operators open the
   complete loaded manifest in `kelso-ui` rather than only the short summary.
 - **"What kelso does to your containers" reference.** Document everything kelso

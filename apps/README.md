@@ -1,6 +1,6 @@
 # Apps
 
-These are common app stacks maintained by kelso. `kelso init` adds this folder
+These are common app stacks maintained by kelso. `kelso system init` adds this folder
 as the `staples` repo, so each one is a `kelso start <app>` away.
 
 Start with [kelso-ui](net.klso.kelso-ui.klso): it is kelso's web UI, and a big part of

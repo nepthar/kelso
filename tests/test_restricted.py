@@ -348,8 +348,8 @@ def test_an_address_the_operator_changed_is_no_longer_the_apps(kelso_env):
   _write(kelso_env, FORWARD.replace('desc = "host:port"', 'default = "172.17.0.1:22"'))
   refused = kelso_env.run("load", "restricted-demo")
   assert refused.returncode == 2
-  assert "pass --accept-danger to go ahead" in refused.stderr
-  assert kelso_env.run("load", "restricted-demo", "--accept-danger").returncode == 0
+  assert "pass --human-yes to go ahead" in refused.stderr
+  assert kelso_env.run("load", "restricted-demo", "--human-yes").returncode == 0
   assert _outbound("restricted-demo")[0].level == "danger"
 
   assert (

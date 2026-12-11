@@ -77,7 +77,7 @@ first time, and will print its address to your terminal. You can close this page
 """
 
 REFUSED = """\
-<p>Open the address exactly as <code>kelso init</code> printed it, code
+<p>Open the address exactly as <code>kelso system init</code> printed it, code
 included.</p>
 """
 
@@ -243,9 +243,9 @@ def run(config: Config, words: list[str]) -> None:
 
   from kelso.cli.main import run as run_cli
 
-  # The person who asked for the web UI here is who --accept-danger answers to.
+  # The person who asked for the web UI here is who --human-yes answers to.
   os.environ["KELSO_ROOT"] = str(config.kelso_root)
-  failed = run_cli(["start", WEB_UI, "--wait", "--accept-danger"])
+  failed = run_cli(["start", WEB_UI, "--wait", "--human-yes"])
   if failed:
     raise SystemExit(failed)
   ctx = KelsoCtx(config)

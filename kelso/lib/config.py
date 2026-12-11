@@ -150,7 +150,7 @@ class BackupEntry(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
   # When kelsod backs everything up, as a cron schedule in local time. None,
-  # the default, schedules nothing: `kelso init` writes one into config.toml,
+  # the default, schedules nothing: `kelso system init` writes one into config.toml,
   # and taking it out turns scheduled backups off.
   schedule: str | None = None
   # Refuse unless `backups/` resolves onto another filesystem than the kelso
@@ -631,7 +631,7 @@ def load_config() -> Config | None:
     if not path.is_file():
       raise RuntimeError(
         f"KELSO_ROOT is set, but no config file exists at {path}. Run "
-        f"`kelso init` to set it up there, or unset KELSO_ROOT."
+        f"`kelso system init` to set it up there, or unset KELSO_ROOT."
       )
     logger.debug(f"Loading from {path}")
     return load_config_file(path)

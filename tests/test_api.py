@@ -1309,6 +1309,7 @@ def test_builtins_list_kelsos_own_schedule(kelso_env, client, jobs):
     "volume-metrics",
     "metrics-rollup",
     "image-check",
+    "update-check",
     "scheduled-backup",
   }
   assert builtins["host-metrics"]["every"] == "every 5 min"

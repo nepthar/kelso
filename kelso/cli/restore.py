@@ -20,7 +20,7 @@ def register(subparsers) -> None:
     description="`kelso restore <app> <backup>` puts one app back as a backup "
     "holds it. `kelso restore <path>` restores kelso's state and every app from "
     "the backups at <path>, onto a kelso that holds no app yet: the second step "
-    "after `kelso init --with-phrase`.",
+    "after `kelso system init --with-phrase`.",
   )
   parser.add_argument(
     "target", metavar="APP|PATH", help="An app id, or a backups directory"

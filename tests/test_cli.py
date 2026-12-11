@@ -10,7 +10,7 @@ from unittest.mock import Mock
 import pytest
 import yaml
 
-import kelso.cli.init
+import kelso.cli.system.init
 import kelso.daemon.server
 import kelso.lib.config
 import kelso.lib.doctor
@@ -307,9 +307,9 @@ compose = { privileged = true }
 
   refused = kelso_env.run("start", "privileged-demo")
   assert refused.returncode == 2
-  assert "--accept-danger" in refused.stderr
+  assert "--human-yes" in refused.stderr
 
-  started = kelso_env.run("start", "privileged-demo", "--accept-danger")
+  started = kelso_env.run("start", "privileged-demo", "--human-yes")
   assert started.returncode == 0, started.stderr
 
 
@@ -1829,7 +1829,7 @@ def run_at(kelso_env, root, *args, **kwargs):
 
 def test_init_configures_the_default_repos(kelso_env, tmp_path):
   root = tmp_path / "fresh"
-  result = run_at(kelso_env, root, "init", "--no-mirror", input="\n")
+  result = run_at(kelso_env, root, "system", "init", "--no-mirror", input="\n")
   assert result.returncode == 0, result.stderr
 
   config = load_config_file(root / "config.toml")
@@ -1847,7 +1847,7 @@ def test_init_configures_the_default_repos(kelso_env, tmp_path):
 
 def test_init_uninstall_says_how_and_removes_nothing(kelso_env):
   root = kelso_env.config.parent
-  result = kelso_env.run("init", "--uninstall")
+  result = kelso_env.run("system", "uninstall")
   assert result.returncode == 0, result.stderr
   assert f"sudo rm -rf {root}" in result.stdout
   assert "sudo systemctl disable --now kelsod.service" in result.stdout
@@ -1859,7 +1859,7 @@ def test_init_takes_apps_from_where_kelso_was_installed(
 ):
   monkeypatch.setattr(kelso, "INSTALLED_REF", "v9.9.9")
   root = tmp_path / "fresh"
-  result = run_at(kelso_env, root, "init", "--no-mirror", input="\n")
+  result = run_at(kelso_env, root, "system", "init", "--no-mirror", input="\n")
   assert result.returncode == 0, result.stderr
   config = load_config_file(root / "config.toml")
   assert config.repos["staples"].remote.url == "github://nepthar/kelso/apps@v9.9.9"
@@ -1868,7 +1868,7 @@ def test_init_takes_apps_from_where_kelso_was_installed(
 
 def test_init_schedules_nightly_backups(kelso_env, tmp_path):
   root = tmp_path / "fresh"
-  result = run_at(kelso_env, root, "init", "--no-mirror", input="\n")
+  result = run_at(kelso_env, root, "system", "init", "--no-mirror", input="\n")
   assert result.returncode == 0, result.stderr
   assert load_config_file(root / "config.toml").backup.schedule == "0 3 * * *"
 
@@ -1877,7 +1877,7 @@ def test_init_refuses_without_git_and_writes_nothing(kelso_env, tmp_path, monkey
   monkeypatch.setattr(kelso.lib.git, "GIT", "no-such-git")
   root = tmp_path / "fresh"
 
-  result = run_at(kelso_env, root, "init", "--no-mirror", input="\n")
+  result = run_at(kelso_env, root, "system", "init", "--no-mirror", input="\n")
 
   assert result.returncode == 1
   assert "git: git is not installed" in result.stderr
@@ -1907,7 +1907,7 @@ def test_init_refuses_rootless_docker(kelso_env, tmp_path, monkeypatch):
   rootless_docker(monkeypatch)
   root = tmp_path / "fresh"
 
-  result = run_at(kelso_env, root, "init", "--yes", "--no-mirror")
+  result = run_at(kelso_env, root, "system", "init", "--yes", "--no-mirror")
 
   assert result.returncode == 1
   assert "docker is running rootless" in result.stderr
@@ -1949,9 +1949,9 @@ def test_doctor_refuses_a_git_too_old_to_mirror(kelso_env, monkeypatch):
 
 
 def test_init_web_refuses_before_making_anything(kelso_env, tmp_path, monkeypatch):
-  monkeypatch.setattr(kelso.cli.init.service, "has_systemd", lambda: True)
+  monkeypatch.setattr(kelso.cli.system.init.service, "has_systemd", lambda: True)
   root = tmp_path / "fresh"
-  result = run_at(kelso_env, root, "init", "--yes", "--web", "--no-mirror")
+  result = run_at(kelso_env, root, "system", "init", "--yes", "--web", "--no-mirror")
   assert result.returncode == 1
   assert "--web starts the web UI on a new kelso" in result.stderr
   assert not root.exists()
@@ -2016,14 +2016,14 @@ def test_a_service_that_does_not_stay_up_is_reported(kelso_env, monkeypatch):
 
 
 def test_init_writes_the_address_it_detects(kelso_env, tmp_path, monkeypatch):
-  monkeypatch.setattr(kelso.cli.init, "lan_address", lambda: "10.0.0.7")
+  monkeypatch.setattr(kelso.cli.system.init, "lan_address", lambda: "10.0.0.7")
   monkeypatch.setattr(
-    kelso.cli.init,
+    kelso.cli.system.init,
     "adapter_addresses",
     lambda: {"lo": ["127.0.0.1"], "eth0": ["10.0.0.7"]},
   )
   root = tmp_path / "fresh"
-  result = run_at(kelso_env, root, "init", "--yes", "--no-mirror")
+  result = run_at(kelso_env, root, "system", "init", "--yes", "--no-mirror")
   assert result.returncode == 0, result.stderr
   assert str(load_config_file(root / "config.toml").route_address) == "eth0"
   assert "eth0 (10.0.0.7), detected" in result.stdout
@@ -2032,9 +2032,9 @@ def test_init_writes_the_address_it_detects(kelso_env, tmp_path, monkeypatch):
 def test_init_leaves_the_address_unset_when_it_finds_none(
   kelso_env, tmp_path, monkeypatch
 ):
-  monkeypatch.setattr(kelso.cli.init, "lan_address", lambda: None)
+  monkeypatch.setattr(kelso.cli.system.init, "lan_address", lambda: None)
   root = tmp_path / "fresh"
-  result = run_at(kelso_env, root, "init", "--yes", "--no-mirror")
+  result = run_at(kelso_env, root, "system", "init", "--yes", "--no-mirror")
   assert result.returncode == 0, result.stderr
   assert not load_config_file(root / "config.toml").route_address
   assert "apps with routes will not start until you set route_address" in result.stdout
@@ -2043,7 +2043,7 @@ def test_init_leaves_the_address_unset_when_it_finds_none(
 def test_init_yes_takes_the_default_root_without_asking(kelso_env, tmp_path):
   root = tmp_path / "fresh"
   # No input at all: a prompt would read EOF and fail.
-  result = run_at(kelso_env, root, "init", "--yes", "--no-mirror")
+  result = run_at(kelso_env, root, "system", "init", "--yes", "--no-mirror")
   assert result.returncode == 0, result.stderr
   assert (root / "config.toml").is_file()
   assert "Kelso root directory" not in result.stdout
@@ -2073,7 +2073,7 @@ def test_a_kelso_root_without_a_config_stops_everything(
 
   assert result.returncode == 1
   assert "Error: KELSO_ROOT is set, but no config file exists" in result.stderr
-  assert "Run `kelso init`" in result.stderr
+  assert "Run `kelso system init`" in result.stderr
   assert "Traceback" not in result.stderr
 
 
@@ -2082,7 +2082,7 @@ def test_init_keeps_a_volume_kind_linked_before_it_ran(kelso_env, tmp_path):
   (root / "volumes").mkdir(parents=True)
   (root / "volumes" / "bulk").symlink_to(tmp_path / "nas-not-mounted")
 
-  result = run_at(kelso_env, root, "init", "--no-mirror", input="\n")
+  result = run_at(kelso_env, root, "system", "init", "--no-mirror", input="\n")
   assert result.returncode == 0, result.stderr
   assert (root / "volumes" / "bulk").is_symlink()
   assert "-> " + str(tmp_path / "nas-not-mounted") + " (missing)" in result.stdout
@@ -2094,7 +2094,7 @@ def test_init_bootstraps_a_usable_root(kelso_env, tmp_path):
   # --no-mirror because the default repos are on GitHub and the suite does not
   # touch the network; `test_init_configures_the_default_repos` covers the
   # tables it writes.
-  result = run_at(kelso_env, root, "init", "--no-mirror", input="\n")
+  result = run_at(kelso_env, root, "system", "init", "--no-mirror", input="\n")
 
   assert result.returncode == 0, result.stderr
   assert (root / "config.toml").is_file()
@@ -2249,7 +2249,7 @@ def test_refuse_root_names_who_and_what_to_do(monkeypatch):
 
 def test_every_command_refuses_to_run_as_root(kelso_env, monkeypatch):
   monkeypatch.setattr(os, "geteuid", lambda: 0)
-  for argv in (["init"], ["ps"], ["backup", "run", BASIC]):
+  for argv in (["system", "init"], ["ps"], ["backup", "run", BASIC]):
     refused = kelso_env.run(*argv)
     assert refused.returncode == 1, argv
     assert "refuses to run as root" in refused.stderr, argv
@@ -2648,3 +2648,53 @@ def test_status_says_where_each_location_links(kelso_env, tmp_path):
   assert where["backups"] == f"→ {tmp_path / 'unmounted'} (missing)"
   assert where["media"] == "(host) $kelso/external-data"
   assert where["other"] == "(host) $kelso/other-data (missing)"
+
+
+def test_doctor_says_when_kelso_or_a_repo_has_something_newer(kelso_env, monkeypatch):
+  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  monkeypatch.setattr(kelso, "INSTALLED_REF", "latest")
+  monkeypatch.setattr(kelso, "INSTALLED_COMMIT", "a" * 40)
+  ctx.kelso_db.set_upstream("kelso", "b" * 40)
+
+  result = kelso_env.run("doctor")
+
+  assert "a newer kelso is out at latest (bbbbbbb)" in result.stdout
+  assert "`kelso system update` installs it" in result.stdout
+
+
+def test_system_update_refuses_a_kelso_that_follows_nothing(kelso_env, monkeypatch):
+  monkeypatch.setattr(kelso, "INSTALLED_FROM", None)
+  result = kelso_env.run("system", "update")
+  assert result.returncode == 1
+  assert "nothing for it to follow" in result.stderr
+
+
+def test_system_update_stops_when_nothing_is_newer(kelso_env, monkeypatch):
+  monkeypatch.setattr(kelso, "INSTALLED_FROM", "https://example.invalid/kelso")
+  monkeypatch.setattr(kelso, "INSTALLED_REF", "latest")
+  monkeypatch.setattr(kelso, "INSTALLED_COMMIT", "a" * 40)
+  monkeypatch.setattr(kelso.lib.git, "remote_sha", lambda url, ref: "a" * 40)
+  monkeypatch.setattr("shutil.which", lambda name: f"/bin/{name}")
+  result = kelso_env.run("system", "update")
+  assert result.returncode == 0, result.stderr
+  assert "is the newest at latest" in result.stdout
+
+
+def test_system_update_asks_and_refuses_without_a_terminal(kelso_env, monkeypatch):
+  monkeypatch.setattr(kelso, "INSTALLED_FROM", "https://example.invalid/kelso")
+  monkeypatch.setattr(kelso, "INSTALLED_REF", "latest")
+  monkeypatch.setattr(kelso, "INSTALLED_COMMIT", "a" * 40)
+  monkeypatch.setattr(kelso.lib.git, "remote_sha", lambda url, ref: "b" * 40)
+  monkeypatch.setattr("shutil.which", lambda name: f"/bin/{name}")
+  result = kelso_env.run("system", "update")
+  assert result.returncode == 2
+  assert "--human-yes" in result.stderr
+
+
+def test_system_update_post_records_what_is_installed(kelso_env, monkeypatch):
+  monkeypatch.setattr(kelso, "INSTALLED_COMMIT", "c" * 40)
+  monkeypatch.setattr(kelso.lib.service, "has_systemd", lambda: False)
+  result = kelso_env.run("system", "update", "--post")
+  assert result.returncode == 0, result.stderr
+  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  assert ctx.kelso_db.get_upstream("kelso") == "c" * 40

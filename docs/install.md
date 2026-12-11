@@ -14,10 +14,10 @@ alone. It installs the newest release; `KLSO_VERSION`, set for `bash`, names
 another tag or a branch (`| KLSO_VERSION=main bash`). The rest of this section
 is the same steps, to run by hand.
 
-Kelso needs `git`, `docker` with the compose plugin, and `uv`, and `kelso init
+Kelso needs `git`, `docker` with the compose plugin, and `uv`, and `kelso system init
 --web` needs `openssl`. Docker must run
 as root, with your user in the `docker` group: rootless docker and podman are
-not supported yet. `kelso init` checks all of this and refuses to run until it
+not supported yet. `kelso system init` checks all of this and refuses to run until it
 holds.
 
 ## Prerequisites on a fresh Ubuntu Server
@@ -32,18 +32,17 @@ Then log out and back in, so your shell picks up the `docker` group and uv's
 
 ## Install kelso
 ```bash
-uv tool install "git+https://github.com/nepthar/kelso@v1.1.0"
-kelso init --yes --web
+uv tool install "git+https://github.com/nepthar/kelso@latest"
+kelso system init --yes --web
 ```
-`@v1.1.0` is a release tag. Name a branch or a commit there instead to install
-that: `@main` is the newest kelso, and `kelso --version` shows the commit you
-got.
+`latest` is a tag that moves to each release as it is cut. Name another tag or
+a branch there instead to install that: `@v1.0.1` stays on one release, `@main`
+is the newest kelso, and `kelso --version` shows the commit you got.
 
 A repo's url may end in `@<branch or tag>`; without one it is the
-repository's default branch. `kelso init` writes `[repo.staples]`, kelso's
-own apps, at the tag or branch kelso was installed from, so the two start out
-matching. After installing another version of kelso, change that `url` in
-`config.toml` to match. For another branch's apps as well, add the same repo
+repository's default branch. `kelso system init` writes `[repo.staples]`, kelso's
+own apps, at the tag or branch kelso was installed from, so the two follow the
+same thing. For another branch's apps as well, add the same repo
 again under another name, such as
 `kelso repo add github://nepthar/kelso/apps@main --name staples-main`.
 
@@ -53,7 +52,7 @@ admin API the web UI talks to.
 
 `init --yes` sets kelso up in `~/kelso`, fetches its repo of apps, and runs
 `kelsod` as a systemd service under your user. Installing that service takes
-`sudo`, which may ask for your password. Plain `kelso init` asks where to put
+`sudo`, which may ask for your password. Plain `kelso system init` asks where to put
 the root instead. It also sets `route_address` in `~/kelso/config.toml` to the
 network adapter carrying this machine's LAN address. Apps with routes are
 published there and do not start without it, so if `init` says it found none,
@@ -75,7 +74,7 @@ page, and kelso is set up either way. Without `--web`, `init` stops after the
 phrase, and the web UI is two commands: `kelso config kelso-ui admin_pass=-`,
 which asks for the password, then `kelso start kelso-ui`.
 
-Without systemd, `kelso init` skips the service: run `kelsod` in a terminal
+Without systemd, `kelso system init` skips the service: run `kelsod` in a terminal
 when you want apps resumed, cron run, or the web UI. `kelso system service`
 installs the service for a root that already exists.
 
@@ -86,7 +85,7 @@ refuses to run on one. Install Docker Desktop and `uv` yourself, then:
 
 ```bash
 uv tool install "git+https://github.com/nepthar/kelso@latest"
-kelso init --yes
+kelso system init --yes
 ```
 
 There is no systemd, so `init` installs no service and `--web` is refused.
@@ -116,7 +115,7 @@ Left out, kelsod listens on its admin socket alone, runs each scheduled job as
 it starts, and brings back every app that was running.
 
 ## Try it
-`kelso init` sets up one repo, `staples`: the apps kelso maintains. Kelso's demo
+`kelso system init` sets up one repo, `staples`: the apps kelso maintains. Kelso's demo
 apps are small ones that each show off a feature; add them, then start one and
 run its commands:
 ```bash
@@ -133,18 +132,26 @@ one above. `kelso repo list` shows every app you can start, and when you are
 done exploring, `kelso unload demo-cron` and `kelso repo remove demos` tidy up.
 
 ## Upgrading kelso
-Install the release you want by its tag, then restart kelsod on it:
 ```bash
-uv tool install --force "git+https://github.com/nepthar/kelso@<tag>"
-kelso system service
-kelso repo update
+kelso system update
 ```
-The second command rewrites kelsod's systemd unit for the new install and
-restarts it, with `sudo`. Apps keep running throughout, except those in start group 0, which
-stop and start with kelsod. Loaded apps keep the version they were loaded at;
-the third command fetches what each repo holds now, and `kelso update <app>`
-moves a loaded app to it. If `[repo.staples]` in `config.toml` names a release
-tag, change it to the new one first.
+Kelso follows the tag or branch it was installed from: `latest`, unless you
+named another. This asks that repository whether it has moved; if it has, it
+asks you, installs it with `uv`, and restarts kelsod with `sudo`. Apps keep
+running throughout, except those in start group 0, which stop and start with
+kelsod.
+
+Kelsod checks once a night whether kelso or a repo has something newer, and
+`kelso doctor` says so. Nothing changes until you ask: `kelso system update`
+for kelso, `kelso repo update <repo>` for a repo, and `kelso update <app>` to
+move a loaded app to what its repo holds now. Update kelso before `staples`,
+whose apps are written for the kelso released with them.
+
+To move to another tag or branch, install it by name, then let it take over:
+```bash
+uv tool install --force "git+https://github.com/nepthar/kelso@<tag or branch>"
+kelso system update --post
+```
 
 ## Uninstalling kelso
 ```bash
@@ -154,7 +161,7 @@ sudo rm /etc/systemd/system/kelsod.service
 sudo rm -rf ~/kelso
 uv tool uninstall kelso
 ```
-`kelso init --uninstall` prints these for your machine, with your kelso root
+`kelso system uninstall` prints these for your machine, with your kelso root
 in them, and removes nothing itself.
 
 `kelso down` stops every app. The fourth command deletes all of kelso's data,
@@ -192,7 +199,7 @@ included is in [volumes](volumes.md). `kelso backup` shows where they go and
 how the last run went; `kelso backup run` takes one now; `kelso restore <app>
 <backup>` puts an app back.
 
-The schedule is the `[backup]` table `kelso init` writes into `config.toml`:
+The schedule is the `[backup]` table `kelso system init` writes into `config.toml`:
 
 ```toml
 [backup]
@@ -225,7 +232,7 @@ another machine. Keep it somewhere other than this machine.
 
 To bring kelso back on a new machine, or a rebuilt one, from its backups:
 
-1. Install kelso, then `kelso init --with-phrase`. It asks for your recovery
+1. Install kelso, then `kelso system init --with-phrase`. It asks for your recovery
    phrase instead of making a new one, so it can read the backups.
 2. Point volume roots that should live on another disk at it, as above. This
    machine's disks need not match the old one's. Restore shows where each

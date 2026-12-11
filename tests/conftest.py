@@ -31,7 +31,7 @@ from .fakedocker import FakeDocker, FakeSubprocess, GuardDocker
 LOCK_TIMEOUT = 0.25
 
 
-# A fixed phrase: what a root made by `kelso init` holds.
+# A fixed phrase: what a root made by `kelso system init` holds.
 TEST_SEED = bytes(range(16))
 
 

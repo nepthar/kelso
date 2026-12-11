@@ -33,6 +33,15 @@ def head(checkout: Path) -> str | None:
     return None
 
 
+def remote_sha(url: str, ref: str) -> str | None:
+  """The commit a remote's branch or tag names now; None when it has neither."""
+  lines = git("ls-remote", url, ref, f"{ref}^{{}}").splitlines()
+  # An annotated tag lists its own object first, then the commit it names.
+  peeled = [line for line in lines if line.endswith("^{}")]
+  found = peeled or lines
+  return found[0].split()[0] if found else None
+
+
 def checkout_folder(checkout: Path, url: str, ref: str, folder: str) -> str:
   if not (checkout / ".git").is_dir():
     # Not a checkout, so nothing here is git's: start over.
