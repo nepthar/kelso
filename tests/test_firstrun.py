@@ -1,10 +1,14 @@
+import shutil
+import ssl
 import threading
 import urllib.error
 import urllib.request
 from http.server import HTTPServer
 from urllib.parse import urlencode
 
-from kelso.cli.firstrun import Setup, _handler
+import pytest
+
+from kelso.cli.firstrun import Setup, _handler, serve
 
 WORDS = [f"word{i}" for i in range(1, 13)]
 
@@ -38,10 +42,10 @@ def test_a_short_or_mistyped_password_is_refused():
   assert setup.password is None
 
 
-def fetch(url, data=None):
+def fetch(url, data=None, context=None):
   body = urlencode(data).encode() if data else None
   try:
-    with urllib.request.urlopen(url, body, timeout=5) as response:
+    with urllib.request.urlopen(url, body, timeout=5, context=context) as response:
       return response.status, response.read().decode()
   except urllib.error.HTTPError as e:
     return e.code, e.read().decode()
@@ -66,6 +70,24 @@ def test_the_page_answers_only_to_its_code():
     status, page = fetch(url, {**answers(setup), "code": setup.code})
     assert status == 200 and "Saved" in page
     assert setup.password == "long enough"
+  finally:
+    served.join(timeout=10)
+    httpd.server_close()
+
+
+@pytest.mark.skipif(shutil.which("openssl") is None, reason="needs openssl")
+def test_the_page_is_served_over_https_with_its_own_certificate(tmp_path):
+  setup = Setup(WORDS)
+  httpd = serve(setup, "127.0.0.1", tmp_path)
+  served = threading.Thread(target=lambda: [httpd.handle_request() for _ in range(2)])
+  served.start()
+  url = f"https://127.0.0.1:{httpd.server_port}/?code={setup.code}"
+  try:
+    with pytest.raises(urllib.error.URLError, match="CERTIFICATE_VERIFY_FAILED"):
+      fetch(url)
+    trusting = ssl.create_default_context(cafile=tmp_path / "cert.pem")
+    status, page = fetch(url, context=trusting)
+    assert status == 200 and "Word " in page
   finally:
     served.join(timeout=10)
     httpd.server_close()

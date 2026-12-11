@@ -14,14 +14,15 @@ alone. It installs the newest release; `KLSO_VERSION`, set for `bash`, names
 another tag or a branch (`| KLSO_VERSION=main bash`). The rest of this section
 is the same steps, to run by hand.
 
-Kelso needs `git`, `docker` with the compose plugin, and `uv`. Docker must run
+Kelso needs `git`, `docker` with the compose plugin, and `uv`, and `kelso init
+--web` needs `openssl`. Docker must run
 as root, with your user in the `docker` group: rootless docker and podman are
 not supported yet. `kelso init` checks all of this and refuses to run until it
 holds.
 
 ## Prerequisites on a fresh Ubuntu Server
 ```bash
-sudo apt-get update && sudo apt-get install -y git curl
+sudo apt-get update && sudo apt-get install -y git curl openssl
 curl -fsSL https://get.docker.com | sudo sh
 sudo usermod -aG docker $USER
 curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -65,8 +66,10 @@ secret recovery-phrase` shows it again.
 With `--web`, `init` then prints an address and waits. The page there asks for
 two words of the phrase, to check you have it, and for the web UI's admin
 password; then `init` starts the web UI and prints where it is. The page is
-plain http on your network: the phrase itself never leaves the terminal, and
-what crosses is those two words and the password. Ctrl-C at the wait skips the
+https with a certificate `init` makes for it, so your browser warns once
+here and once at the web UI, which makes its own. The phrase itself never
+leaves the terminal: what crosses the network is those two words and the
+password. Ctrl-C at the wait skips the
 page, and kelso is set up either way. Without `--web`, `init` stops after the
 phrase, and the web UI is two commands: `kelso config kelso-ui admin_pass=-`,
 which asks for the password, then `kelso start kelso-ui`.

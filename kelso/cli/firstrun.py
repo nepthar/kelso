@@ -1,16 +1,21 @@
 """The page `kelso init --web` serves once, then the web UI it starts.
 
 The page checks that the recovery phrase was written down and takes kelso-ui's
-admin password. The phrase itself is only ever shown in the terminal: this page
-is plain http, and what crosses the network is two of its words and the
-password.
+admin password, over https with a certificate made for the occasion. The
+phrase itself is only ever shown in the terminal: what crosses the network is
+two of its words and the password.
 """
 
 import hmac
+import ipaddress
 import os
 import secrets
+import ssl
+import subprocess
+import tempfile
 from html import escape
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 from string import Template
 from urllib.parse import parse_qs, urlsplit
 
@@ -68,7 +73,7 @@ its twelve words down, then enter two of them here.</p>
   <input id="pw2" type="password" name="again" autocomplete="new-password" minlength="$min" required>
   <button type="submit">Finish</button>
 </form>
-<p class="muted">This page is plain http and goes away once you finish.</p>
+<p class="muted">This page goes away once you finish.</p>
 """)
 
 DONE = """\
@@ -174,15 +179,53 @@ def _handler(setup: Setup) -> type[BaseHTTPRequestHandler]:
   return Handler
 
 
+class _Server(HTTPServer):
+  def handle_error(self, request, client_address):
+    # A browser hangs up on a certificate it has not been told to accept yet.
+    pass
+
+
+def certificate(folder: Path, host: str) -> tuple[Path, Path]:
+  """Make a throwaway certificate for host in folder; its cert and key files."""
+  try:
+    ipaddress.ip_address(host)
+    name = f"IP:{host}"
+  except ValueError:
+    name = f"DNS:{host}"
+  cert, key = folder / "cert.pem", folder / "key.pem"
+  command = ["openssl", "req", "-x509", "-newkey", "ec", "-nodes", "-days", "2"]
+  command += ["-pkeyopt", "ec_paramgen_curve:prime256v1"]
+  command += ["-subj", "/CN=Kelso setup", "-addext", f"subjectAltName={name}"]
+  command += ["-keyout", str(key), "-out", str(cert)]
+  result = subprocess.run(command, capture_output=True, text=True)
+  if result.returncode:
+    raise RuntimeError(f"openssl could not make a certificate: {result.stderr}")
+  return cert, key
+
+
+def serve(setup: Setup, host: str, folder: Path) -> HTTPServer:
+  httpd = _Server(("0.0.0.0", 0), _handler(setup))
+  tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+  tls.load_cert_chain(*certificate(folder, host))
+  # The handshake waits for the handler, whose timeout then covers it: on
+  # accept, a connection that says nothing would hold the page from everyone.
+  httpd.socket = tls.wrap_socket(
+    httpd.socket, server_side=True, do_handshake_on_connect=False
+  )
+  return httpd
+
+
 def ask_in_browser(words: list[str], host: str) -> str | None:
   """Serve the page until it is finished; the password, or None on Ctrl-C."""
   setup = Setup(words)
-  httpd = HTTPServer(("0.0.0.0", 0), _handler(setup))
+  with tempfile.TemporaryDirectory() as folder:
+    httpd = serve(setup, host, Path(folder))
   print(
     f"\nFinish in a browser. Write the phrase above down, then open:\n\n"
-    f"    http://{host}:{httpd.server_port}/?code={setup.code}\n\n"
-    f"It asks for two of those words and for the web UI's admin password, then "
-    f"kelso starts the web UI.\n"
+    f"    https://{host}:{httpd.server_port}/?code={setup.code}\n\n"
+    f"Your browser will warn about the certificate, which this machine just "
+    f"made for itself: choose to continue. The page asks for two of those words "
+    f"and for the web UI's admin password, then kelso starts the web UI.\n"
     f"Ctrl-C skips this: kelso is set up either way.",
     flush=True,
   )

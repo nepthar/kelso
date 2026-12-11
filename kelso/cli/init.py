@@ -1,6 +1,7 @@
 import argparse
 import logging
 import os
+import shutil
 import socket
 from pathlib import Path
 
@@ -294,6 +295,11 @@ def run(args: argparse.Namespace, _ctx) -> None:
     raise ValueError(
       "--web starts the web UI on a new kelso, so it goes with neither "
       "--with-phrase nor --no-mirror"
+    )
+  if args.web and shutil.which("openssl") is None:
+    raise ValueError(
+      "--web serves its page over https, which takes openssl to make a "
+      "certificate for. Install openssl, or leave --web off."
     )
   if args.web and not service.has_systemd():
     raise ValueError(
