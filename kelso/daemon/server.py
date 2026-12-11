@@ -1,6 +1,7 @@
 import argparse
 import logging
 import os
+import signal
 import socket
 import sys
 import threading
@@ -105,6 +106,10 @@ def _server(app) -> uvicorn.Server:
   return uvicorn.Server(uvicorn.Config(app, log_config=None, access_log=False))
 
 
+def _exit(*_) -> None:
+  raise SystemExit(0)
+
+
 def serve(config: Config, *, socket_path: Path | None = None) -> None:
   socket_path = socket_path or config.admin_socket_path
   # Read once: a change to [kelsod] takes a restart.
@@ -167,6 +172,9 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
   )
   app_thread.start()
 
+  # uvicorn shuts down on SIGTERM, then raises it again for the handler it
+  # found. The default one ends the process there, before the `finally` below.
+  signal.signal(signal.SIGTERM, _exit)
   try:
     _server(create_app(ctx_factory, jobs)).run(sockets=sockets)
   finally:

@@ -4,8 +4,12 @@
 uv run pytest
 ```
 
-Around 780 tests in ~25s. If the per-test cost starts climbing, something
-below has been violated.
+Around 1,200 tests in ~15s. It runs in parallel, one worker per core
+(`-n auto`, from `pyproject.toml`), so a test must not count on another
+having run, or on a fixed port or path outside its `tmp_path`. `-n 0` runs
+them in one process, which starts faster for a single test and is what a
+debugger wants. If the per-test cost starts climbing, something below has been
+violated.
 
 ## How it works
 

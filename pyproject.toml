@@ -60,6 +60,7 @@ dev = [
     "vulture>=2.16",
     # httpx2 backs starlette's TestClient.
     "httpx2>=2.12.0",
+    "pytest-xdist>=3.9.0",
 ]
 
 [tool.pytest.ini_options]
@@ -67,7 +68,7 @@ testpaths = ["tests"]
 markers = [
     "docker: requires a real docker daemon (deselected by default)",
 ]
-addopts = "-m 'not docker'"
+addopts = "-m 'not docker' -n auto"
 
 [tool.ruff]
 target-version = "py312"
