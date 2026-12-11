@@ -198,13 +198,13 @@ def test_status_app_shows_config_status(kelso_env):
   before = kelso_env.run("status", BASIC, "--all")
   assert before.returncode == 0, before.stderr
   assert "admin_user: (required)" in before.stdout
-  assert "admin_pass: (secret)" in before.stdout
+  assert "admin_pass: (set)" in before.stdout
 
   assert kelso_env.run("config", BASIC, "admin_user=alice").returncode == 0
   after = kelso_env.run("status", BASIC, "--all")
   assert after.returncode == 0, after.stderr
   assert "admin_user: alice" in after.stdout
-  assert "admin_pass: (secret)" in after.stdout
+  assert "admin_pass: (set)" in after.stdout
 
 
 def test_status_app_notes_when_the_source_manifest_has_drifted(kelso_env):
@@ -226,7 +226,7 @@ def test_status_app_by_path_shows_declared_config_without_loading(kelso_env):
   inspected = kelso_env.run("status", str(bundle), "--all")
   assert inspected.returncode == 0, inspected.stderr
   assert "admin_user: (required)" in inspected.stdout
-  assert "admin_pass: (secret)" in inspected.stdout
+  assert "admin_pass: (generated at load)" in inspected.stdout
   assert not kelso_env.app_logtab(BASIC).exists()
   assert "Note:" not in inspected.stdout
   assert "Last action:" not in inspected.stdout

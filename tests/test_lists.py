@@ -293,7 +293,9 @@ def test_the_operators_run_group_outlasts_a_reload(kelso_env):
   assert kelso_env.run("reload", "grouped").returncode == 0
 
   assert _list(kelso_env, "apps") == ["grouped"]
-  assert _ctx(kelso_env).app_store("grouped").get_config("run_group")[1] == "early_app"
+  assert (
+    _ctx(kelso_env).app_store("grouped").stored_config("run_group").value == "early_app"
+  )
 
 
 def test_start_orders_a_bundle_not_yet_loaded_by_its_own_run_group(kelso_env):

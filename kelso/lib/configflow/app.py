@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from kelso.lib.app_config import resolve_config, unset_config, unset_refusal
 from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG, format_gateway_providers
 from kelso.lib.configflow import ConfigField, ConfigRequest, ConfigResponse
 from kelso.lib.manifest import NETWORK_MODES
@@ -21,21 +22,19 @@ BACKUP_CHOICES = ("on", "off")
 NETWORK_FIELD = "network.mode"
 
 
-def config_fields(spec: AppSpec, store: AppStore) -> list[ConfigField]:
+def config_fields(spec: AppSpec, store: AppStore | None) -> list[ConfigField]:
   fields = []
-  for name, config in spec.config.items():
-    secret, value = store.get_config(name)
-    # Stored as the other kind, a secret would be shown: unset, as a start reads it.
-    if secret != config.secret:
-      value = None
+  for name, resolved in resolve_config(spec, store).items():
+    config = resolved.config
+    stored = resolved.stored and not resolved.problem
     option = APP_OPTIONS.get(name)
     fields.append(
       ConfigField(
         name=name,
-        value=None if config.secret else value,
+        value=resolved.value if stored and not config.secret else None,
         default=config.default if config.has_default() else None,
         secret=config.secret,
-        secret_set=config.secret and value is not None,
+        secret_set=config.secret and stored,
         desc=config.desc or "",
         section=config.section,
         # A secret's default is a generator kelso runs at load, so nobody
@@ -43,6 +42,9 @@ def config_fields(spec: AppSpec, store: AppStore) -> list[ConfigField]:
         required=not (config.secret and config.default is not None),
         choices=option.choices if option else None,
         labels=option.labels if option else (),
+        source=str(resolved.source),
+        can_unset=bool(resolved.stored or resolved.problem)
+        and unset_refusal(spec, name) is None,
       )
     )
   return fields
@@ -152,8 +154,16 @@ def apply_app_config(
   from kelso.lib.lifecycle import apply_config_sets, assign_route, bind, set_network
 
   store = ctx.app_store(spec.app)
-  changed = changed_values(app_config_request(spec, ctx), response)
+  for name in response.unset:
+    if refusal := unset_refusal(spec, name):
+      raise ValueError(refusal)
+  changed = [
+    (name, value)
+    for name, value in changed_values(app_config_request(spec, ctx), response)
+    if name not in response.unset
+  ]
   apply_config_sets(spec, [(n, v) for n, v in changed if "." not in n], store)
+  unset = [name for name in response.unset if unset_config(spec, store, name)]
   for name, value in changed:
     if name.startswith(VOLUME_PREFIX):
       bind(spec, name.removeprefix(VOLUME_PREFIX), value, ctx)
@@ -164,7 +174,7 @@ def apply_app_config(
       store.set_backup_bulk(volume, value == "on")
     elif name == NETWORK_FIELD:
       set_network(spec, value, store)
-  return [name for name, _ in changed]
+  return [name for name, _ in changed] + unset
 
 
 def changed_values(

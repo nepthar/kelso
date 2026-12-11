@@ -50,6 +50,11 @@ class AppConfig:
     """A secret that may stay unset: `default = ""`."""
     return self.secret and self.default == ""
 
+  @property
+  def generated(self) -> bool:
+    """A secret kelso makes once, at load, from the recipe in `default`."""
+    return self.secret and bool(self.default)
+
   def env_name(self) -> str:
     return f"{KELSO_CONFIG_ENV_PREFIX}_{self.name}"
 

@@ -126,7 +126,7 @@ def test_a_new_machine_comes_back_from_the_old_ones_backups(kelso_env, tmp_path)
   backups = _backed_up_root(kelso_env)
   old = KelsoCtx(load_config_file(kelso_env.config))
   kelso_id = old.kelso_id()
-  _, admin_pass = old.app_store(BASIC).get_config("admin_pass")
+  admin_pass = old.app_store(BASIC).stored_config("admin_pass").value
   # The old machine is gone. (The fake docker is one daemon both roots see.)
   assert kelso_env.run("stop", BASIC).returncode == 0
 
@@ -154,8 +154,8 @@ def test_a_new_machine_comes_back_from_the_old_ones_backups(kelso_env, tmp_path)
 
   ctx = _ctx_at(root)
   assert ctx.kelso_id() == kelso_id
-  assert ctx.app_store(BASIC).get_config("admin_pass") == (True, admin_pass)
-  assert ctx.app_store(BASIC).get_config("admin_user") == (False, "alice")
+  assert ctx.app_store(BASIC).stored_config("admin_pass").value == admin_pass
+  assert ctx.app_store(BASIC).stored_config("admin_user").value == "alice"
   assert (data_disk / BASIC / "config" / "db.txt").read_text() == "rows"
   assert ctx.is_loaded(BASIC) and ctx.is_loaded("ports-demo")
   # The next backup adds to the ones it came from.

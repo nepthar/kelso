@@ -9,6 +9,7 @@ from typing import Any, Literal
 import yaml
 
 from kelso.lib import kproxy
+from kelso.lib.app_config import resolve_config, resolve_value
 from kelso.lib.apps import AppID
 from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG, Config
 from kelso.lib.connections import (
@@ -21,7 +22,7 @@ from kelso.lib.connections import (
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest import PROXIED_MODES, Scheme, SignInEntry
-from kelso.lib.options import ALWAYS, DEFAULT_RUN_GROUP, RUN_GROUPS, validate_option
+from kelso.lib.options import ALWAYS, DEFAULT_RUN_GROUP
 from kelso.lib.route_address import RouteAddress, RouteAddressError
 from kelso.lib.spec import (
   KELSO_SUBDOMAIN_LABEL,
@@ -253,51 +254,24 @@ class AppRunData:
     return env
 
 
-def _option_problem(name: str, value: str) -> str | None:
-  try:
-    validate_option(name, value)
-  except ValueError as error:
-    return str(error)
-  return None
-
-
 def _load_config_values(
   spec: AppSpec, store: AppStore, issues: list[ConfigIssue], config_cmd: str
 ) -> dict[str, ConfigValue]:
   result = dict()
-  for config_name, config in spec.config.items():
-    is_secret, value = store.get_config(config_name)
-    resolved = value
-    if value is not None:
-      if is_secret != config.secret:
-        resolved = None
-        issues.append(
-          ConfigIssue(
-            f"config {config_name} expected secret={config.secret}, but found secret={is_secret}",
-            f"Overwrite existing value with `{config_cmd} {spec.app} {config_name}=...`",
-          )
-        )
-      elif problem := _option_problem(config_name, value):
-        resolved = None
-        issues.append(
-          ConfigIssue(
-            f"config {problem}",
-            f"Set with `{config_cmd} {spec.app} {config_name}=<value>`",
-          )
-        )
-    elif config.has_default() or config.optional_secret:
-      resolved = config.default
-    else:
-      # No value and nothing to fall back on. Kelso cannot invent one, secret
-      # or not, so this is the operator's to supply.
+  for name, resolved in resolve_config(spec, store).items():
+    config = resolved.config
+    set_it = (
+      f"Set with `{config_cmd} {spec.app} {name}={'-' if config.secret else '<value>'}`"
+    )
+    if resolved.problem:
+      issues.append(ConfigIssue(resolved.problem, set_it))
+    elif resolved.value is None:
+      # Nothing to fall back on. Kelso cannot invent a value, secret or not,
+      # so this is the operator's to supply.
       issues.append(
-        ConfigIssue(
-          f"config {config_name} is unset and no default specified",
-          f"Set with `{config_cmd} {spec.app} {config_name}="
-          f"{'-' if config.secret else '<value>'}`",
-        )
+        ConfigIssue(f"config {name} is unset and no default specified", set_it)
       )
-    result[config_name] = ConfigValue(config, resolved)
+    result[name] = ConfigValue(config, None if resolved.problem else resolved.value)
   return result
 
 
@@ -645,24 +619,18 @@ def provider_route_urls(route: AssignedRoute, config: Config) -> dict[str, str]:
 
 
 def resolved_subdomain(spec: AppSpec, ctx: KelsoCtx) -> str | None:
-  return store_subdomain(spec, ctx.app_store(spec.app))
+  return resolve_value(spec, ctx.app_store(spec.app), "subdomain").value
 
 
-def store_subdomain(spec: AppSpec, store: AppStore) -> str | None:
-  _, value = store.get_config("subdomain")
-  return value or spec.config["subdomain"].default
-
-
-def store_run_group(store: AppStore | None, manifest: str) -> str:
-  """The run_group the operator set, if it is one; else the manifest's."""
-  value = store.get_config("run_group")[1] if store else None
-  return value if value in RUN_GROUPS else manifest
+def resolved_run_group(spec: AppSpec | None, store: AppStore | None) -> str:
+  """The app's run_group; `spec` is its manifest, None for one that does not parse."""
+  if spec is None:
+    return DEFAULT_RUN_GROUP
+  return resolve_value(spec, store, "run_group").value or DEFAULT_RUN_GROUP
 
 
 def run_group(app: AppID | str, ctx: KelsoCtx, spec: AppSpec | None) -> str:
-  """The app's run_group; `spec` is its manifest, None for one that does not parse."""
-  manifest = spec.run_group if spec else DEFAULT_RUN_GROUP
-  return store_run_group(ctx.existing_app_store(app), manifest)
+  return resolved_run_group(spec, ctx.existing_app_store(app))
 
 
 def _app_domain(
@@ -907,7 +875,9 @@ def build_run_data(
   return AppRunData(
     app=spec.app,
     run_path=run_path,
-    app_domain=_app_domain(routes, config, store_subdomain(spec, store)),
+    app_domain=_app_domain(
+      routes, config, resolve_value(spec, store, "subdomain").value
+    ),
     volume_links=links,
     config_values=config_values,
     routes=routes,
@@ -927,7 +897,7 @@ def build_run_data(
     route_binds=route_binds,
     port_binds=port_binds,
     kelso_id=kelso_id,
-    run_group=store_run_group(store, spec.run_group),
+    run_group=resolved_run_group(spec, store),
   )
 
 

@@ -67,6 +67,10 @@ class ConfigValues(BaseModel):
   values: dict[str, str] = Field(default_factory=dict)
 
 
+class AppConfigValues(ConfigValues):
+  unset: list[str] = Field(default_factory=list)
+
+
 class NetDecisions(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
@@ -240,12 +244,13 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
     return views.config_request_view(app_config_request(spec, ctx))
 
   @app.post("/apps/{app_id}/config-response", tags=["config"])
-  def apply_app_config_response(app_id: str, body: ConfigValues, ctx: Ctx) -> dict:
+  def apply_app_config_response(app_id: str, body: AppConfigValues, ctx: Ctx) -> dict:
     try:
       resolved = ctx.resolve_app_id(app_id)
       with ctx.locked(f"config {resolved}", resolved):
         spec = ctx.loaded_spec(resolved) or ctx.bundle_spec(resolved)
-        apply_app_config(spec, ConfigResponse(values=body.values), ctx)
+        response = ConfigResponse(body.values, tuple(body.unset))
+        apply_app_config(spec, response, ctx)
     except (ValueError, RuntimeError) as e:
       raise HTTPException(400, str(e)) from e
     return views.config_request_view(app_config_request(spec, _ctx_again(ctx)))

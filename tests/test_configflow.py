@@ -50,6 +50,8 @@ def test_display_says_what_is_on_file():
   assert ConfigField(name="a", required=False).display() == "(unset)"
   assert ConfigField(name="a", secret=True).display() == "(not set)"
   assert ConfigField(name="a", secret=True, secret_set=True).display() == "(set)"
+  made_at_load = ConfigField(name="a", secret=True, required=False, source="unset")
+  assert made_at_load.display() == "(generated at load)"
 
 
 def test_missing_lists_required_fields_with_nothing_to_fall_back_on():

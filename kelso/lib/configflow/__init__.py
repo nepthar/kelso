@@ -2,11 +2,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+DEFAULT_SUFFIX = " (default)"
+
 
 @dataclass(frozen=True)
 class ConfigField:
   name: str
-  # The value on file, or None when nothing is set. Never a secret's plaintext.
+  # The value on file, or None when it follows the default. Never a secret's
+  # plaintext.
   value: str | None = None
   default: str | None = None
   secret: bool = False
@@ -33,6 +36,10 @@ class ConfigField:
   primary_desc: str = ""
   # With multi: the URL each choice would publish this at, in the same order.
   choice_urls: tuple[str, ...] = ()
+  # An app config value's ConfigSource: who chose the value it has.
+  source: str = ""
+  # Whether it can be unset, back to the manifest's default.
+  can_unset: bool = False
 
   def picked(self, value: str) -> list[str]:
     if not self.multi:
@@ -47,11 +54,15 @@ class ConfigField:
 
   def display(self) -> str:
     if self.secret:
-      return "(set)" if self.secret_set else "(not set)"
+      if self.secret_set:
+        return "(set)"
+      if self.source == "unset" and not self.required:
+        return "(generated at load)"
+      return "(not set)"
     if self.value is not None:
       return self.value
     if self.default is not None:
-      return f"{self.default} (default)"
+      return f"{self.default}{DEFAULT_SUFFIX}"
     return "(required)" if self.required else "(unset)"
 
 
@@ -114,6 +125,7 @@ class ConfigRequest:
 @dataclass(frozen=True)
 class ConfigResponse:
   values: dict[str, str] = field(default_factory=dict)
+  unset: tuple[str, ...] = ()
 
 
 def request_from_view(view: dict) -> ConfigRequest:

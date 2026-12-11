@@ -133,12 +133,12 @@ def run_reveal(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   raw, name = args.names
   app = ctx.resolve_app_id(raw)
   with ctx.locked(f"secret reveal {app}", app):
-    secret, value = ctx.app_store(app).get_config(name)
-  if value is None:
+    stored = ctx.app_store(app).stored_config(name)
+  if stored is None:
     raise ValueError(f"{app} has no {name} set; `kelso config {app}` lists its config")
-  if not secret:
+  if not stored.secret:
     raise ValueError(f"{name} is not a secret; `kelso config {app} {name}` prints it")
-  print(value)
+  print(stored.value)
 
 
 def run_rekey(args: argparse.Namespace, ctx: KelsoCtx) -> None:

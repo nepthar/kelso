@@ -3,12 +3,13 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
+from kelso.lib.app_config import ConfigSource
 from kelso.lib.apps import AppID
 from kelso.lib.crypto import FernetCryptoEngine, NoopCryptoEngine
 from kelso.lib.manifest import ConfigEntry, parse_manifest
 from kelso.lib.secrets import generate_secret
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import AppStore
+from kelso.lib.store import AppStore, StoredConfig
 
 FIXTURES = Path(__file__).parent / "fixtures" / "apps"
 
@@ -48,9 +49,9 @@ def test_store_secret_round_trip_encrypts(tmp_path):
   store = AppStore.from_path(path, FernetCryptoEngine("master-key"))
   store.set_config("admin_pass", secret=True, value="hunter2")
 
-  secret, value = store.get_config("admin_pass")
-  assert secret is True
-  assert value == "hunter2"
+  assert store.stored_config("admin_pass") == StoredConfig(
+    True, "hunter2", ConfigSource.SET
+  )
 
   # At rest it is stored as {"secret": true, "value": <ciphertext>}, and the
   # plaintext appears nowhere in the file.
@@ -61,13 +62,12 @@ def test_store_plain_round_trip_is_plaintext(tmp_path):
   store = AppStore.from_path(tmp_path / "config.logtab", NoopCryptoEngine())
   store.set_config("admin_user", secret=False, value="alice")
 
-  secret, value = store.get_config("admin_user")
-  assert secret is False
-  assert value == "alice"
-
+  assert store.stored_config("admin_user") == StoredConfig(
+    False, "alice", ConfigSource.SET
+  )
   assert store.has_config("admin_user")
   assert not store.has_config("missing")
-  assert store.get_config("missing") == (None, None)
+  assert store.stored_config("missing") is None
 
 
 def test_store_keeps_binds_and_meta(tmp_path):

@@ -3,11 +3,13 @@ import logging
 import secrets
 import time
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
 from cryptography.fernet import InvalidToken
 
+from kelso.lib.app_config import ConfigSource
 from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG, Config
 
 from . import kproxy
@@ -33,6 +35,13 @@ ROUTES_UNPUBLISHED = "routes_unpublished"
 STOPPED_BY_OPERATOR = "stopped"
 # App meta: true from a start that failed until a start or stop works, or an unload.
 FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class StoredConfig:
+  secret: bool
+  value: str
+  source: ConfigSource
 
 
 class ConfigStore(Protocol):
@@ -301,30 +310,56 @@ class AppStore:
     self._store = store
     self._crypto = crypto
 
-  def set_config(self, name: str, secret: bool, value: str) -> None:
-    if self._config_is(name, secret, value):
+  def set_config(
+    self,
+    name: str,
+    secret: bool,
+    value: str,
+    source: ConfigSource = ConfigSource.SET,
+  ) -> None:
+    """Store a value; `source` says who chose it, if not the operator."""
+    if self._config_is(name, secret, value, source):
       return
-    stored = self._crypto.encrypt(value) if secret else value
-    self._store.write(f"config/{name}", {"secret": secret, "value": stored})
+    entry: dict[str, Any] = {
+      "secret": secret,
+      "value": self._crypto.encrypt(value) if secret else value,
+    }
+    if source is not ConfigSource.SET:
+      entry["source"] = str(source)
+    self._store.write(f"config/{name}", entry)
 
-  def _config_is(self, name: str, secret: bool, value: str) -> bool:
+  def _config_is(
+    self, name: str, secret: bool, value: str, source: ConfigSource
+  ) -> bool:
     try:
-      return self.get_config(name) == (secret, value)
+      found = self.stored_config(name)
     except InvalidToken:
       return False
+    return found == StoredConfig(secret, value, source)
 
-  def get_config(self, name: str) -> tuple[bool, str] | tuple[None, None]:
+  def unset_config(self, name: str) -> None:
+    # Cleared as a write, not a delete: only writes count as a pending change.
+    self._store.write(f"config/{name}", None)
+
+  def has_config(self, name: str) -> bool:
+    return self._store.read(f"config/{name}") is not None
+
+  def stored_config(self, name: str) -> StoredConfig | None:
     entry = self._store.read(f"config/{name}")
     if entry is None:
-      return (None, None)
+      return None
     secret = entry["secret"]
     raw = entry["value"]
-    return secret, self._crypto.decrypt(raw) if secret else raw
+    return StoredConfig(
+      secret,
+      self._crypto.decrypt(raw) if secret else raw,
+      ConfigSource(entry.get("source", ConfigSource.SET)),
+    )
 
   def rekey_secrets(self, old: CryptoEngine) -> tuple[int, list[str]]:
     written, unreadable = 0, []
     for name, entry in self._store.scan("config/").items():
-      if not entry.get("secret"):
+      if not entry or not entry.get("secret"):
         continue
       plain = _decrypt_or_none(old, entry["value"])
       if plain is None:
@@ -332,13 +367,10 @@ class AppStore:
         continue
       self._store.write(
         f"config/{name}",
-        {"secret": True, "value": self._crypto.encrypt(plain), REKEY_FIELD: True},
+        {**entry, "value": self._crypto.encrypt(plain), REKEY_FIELD: True},
       )
       written += 1
     return written, unreadable
-
-  def has_config(self, name: str) -> bool:
-    return self._store.read(f"config/{name}") is not None
 
   def set_bind(self, volume_name: str, host_volume: str) -> None:
     if self._store.read(f"binds/{volume_name}") == host_volume:

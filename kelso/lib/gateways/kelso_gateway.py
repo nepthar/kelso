@@ -16,6 +16,7 @@ from urllib.parse import quote
 import requests
 from urllib3.exceptions import InsecureRequestWarning
 
+from kelso.lib.app_config import resolve_value
 from kelso.lib.apps import AppID
 from kelso.lib.config import GATEWAY_APP, GatewayProviderEntry
 from kelso.lib.configflow import ConfigField
@@ -59,8 +60,12 @@ class KelsoGatewayProvider(GatewayProvider):
     address = route_ip(ctx)
     host = f"[{address}]" if ":" in address else address
     port = _main_port(app, ctx)
-    store = ctx.existing_app_store(app)
-    token = store.get_config(API_TOKEN_CONFIG)[1] if store else None
+    spec = ctx.readable_spec(app)
+    token = (
+      resolve_value(spec, ctx.existing_app_store(app), API_TOKEN_CONFIG).value
+      if spec is not None and API_TOKEN_CONFIG in spec.config
+      else None
+    )
     return cls(
       tag=tag,
       domain=conf.domain,
