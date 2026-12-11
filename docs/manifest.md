@@ -497,6 +497,7 @@ operator's choice in the gateway, never the bundle's.
 | `entry_path` | string | none | `header` level. Where a browser is sent right after its host cookie is linked, for an app that reads its sign-in on one page only. `${return_path}` is the path the visitor asked for. |
 | `command` | string | **required** at `session` | The `[commands]` entry that starts and ends app sessions. |
 | `accounts` | list | `[]` | The app's account names, when they are fixed. A gateway then offers only these. |
+| `open_paths` | list | `[]` | Paths a gateway passes to the app without asking anyone to sign in, such as `"/api/"`. Either level. |
 
 ```toml
 [adv_config]
@@ -542,6 +543,28 @@ cmd = "python3 /app/sign_in.py"
 [sign_in]
 level   = "session"
 command = "sign-in"
+```
+
+`open_paths` is for what cannot follow a browser to a sign-in page: an API
+that a phone or TV app reaches with tokens of its own, or `/.well-known/`
+files another server fetches. Each is a path prefix on whole segments:
+`"/api"` and `"/api/"` both cover `/api` and `/api/recipes`, never `/apiary`.
+Matching is exact and case-sensitive, with no patterns. An entry is plain
+characters only: no `//`, `.` or `..` segments, `%`, `;`, `?`, `#`, `*`, `\`
+or spaces. `"/"` is refused; an operator who wants the whole app open turns
+its sign-in off in the gateway. The paths go on the app's access card, at
+caution level, since anyone who can reach the gateway can reach them.
+
+A gateway passes a request on an open path as it came, with no account
+named: the app's own login decides. A browser already signed in through the
+gateway stays signed in there. For an app whose sign-in is off in the
+gateway, every path is open anyway, so `open_paths` changes nothing.
+
+```toml
+[sign_in]
+level       = "header"
+user_header = "X-Forwarded-User"
+open_paths  = ["/api/", "/.well-known/"]
 ```
 
 ## `[cron.<name>]`

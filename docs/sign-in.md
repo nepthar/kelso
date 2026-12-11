@@ -181,6 +181,20 @@ level app's command.
   page. Requests from a page already loaded go on as they are. An
   `expires_in` under a minute counts as a minute.
 
+## Paths kelso-gw leaves open
+
+A route carries its app's `open_paths` from [`[sign_in]`](manifest.md#sign_in)
+when kelso puts it. A request under one of them reaches the app without a
+sign-in. The gateway reads the path as it arrived, before the app decodes it,
+and treats it as open only when the app cannot read it differently: no `//`,
+`\`, `;`, `.` or `..` segment, and no percent-encoded `.`, `/`, `\`, `%`, `;`,
+control character or non-ASCII byte. Anything else asks for a sign-in as
+usual. The query string is not read.
+
+A visitor not signed in passes with the app's own cookies and no account
+headers. A signed-in browser gets its sign-in there as anywhere else, so an
+app's web client that calls its own API keeps working.
+
 ## Not built yet
 
 - **`headers` in a `session` level result** is an error. The gateway keeps no

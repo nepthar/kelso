@@ -126,6 +126,11 @@ still answered through kelso-gw on that host.
 - **A new route has no sign-in until you turn one on.** Giving an app a route
   on the gateway publishes it. Turn on the gateway's sign-in for the app, or
   be sure the app's own login is enough.
+- **An app's `open_paths` skip the gateway's sign-in.** Its bundle lists them
+  in `[sign_in]`, for API clients and `/.well-known/` files, and the app's
+  access card shows them before it loads. Anyone who reaches the gateway
+  reaches those paths, so the app's own login has to guard them. The
+  gateway's Routes page lists them for each app.
 - **A domain account is a password and nothing else.** There is no second
   factor. Someone who learns the password is in.
 - **The gateway will not stay up through a flood aimed at it.** It is meant to

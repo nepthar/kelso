@@ -37,6 +37,11 @@ manifest` has every key.
 - At the session level the app's own sign-out button ends the app session, and
   the visitor then sees the app's own login. Opening the app from the gateway's
   sign-in host, or `https://<app host>/.kelso/open`, signs them in again.
+- A phone or TV app, or a server fetching `/.well-known/`, cannot follow a
+  browser to the gateway's sign-in page. List the prefixes those clients use
+  in `[sign_in] open_paths`, such as `["/api/"]`, and only those. An app whose
+  API has no prefix of its own (Jellyfin's sits at the root) cannot have one:
+  leave it out rather than open the whole app.
 - The gateway never creates accounts. A passcode mapped to an account the app
   does not have gets whatever the app does with an unknown name.
 - A secret only the app can issue is `default = ""`, so the app starts without
