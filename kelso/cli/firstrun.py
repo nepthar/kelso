@@ -1,11 +1,3 @@
-"""The page `kelso init --web` serves once, then the web UI it starts.
-
-The page checks that the recovery phrase was written down and takes kelso-ui's
-admin password, over https with a certificate made for the occasion. The
-phrase itself is only ever shown in the terminal: what crosses the network is
-two of its words and the password.
-"""
-
 import hmac
 import ipaddress
 import os
@@ -36,31 +28,48 @@ prompt) and start it; it prints the address to open:
   kelso config {WEB_UI} admin_pass=-
   kelso start {WEB_UI}"""
 
+# kelso-ui's light color tokens. pyproject.toml copies the file in from
+# shared-ui/ when kelso is built; a checkout reads it where it is.
+_BUILT_THEME = Path(__file__).parent / "firstrun_theme.css"
+_SOURCE_THEME = Path(__file__).parents[2] / "shared-ui/files/static/themes/light.css"
+
+
+def _theme() -> str:
+  return (_BUILT_THEME if _BUILT_THEME.is_file() else _SOURCE_THEME).read_text()
+
+
 SHELL = Template("""\
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
 <title>Set up Kelso</title>
 <style>
-  body { font: 16px/1.5 system-ui, sans-serif; max-width: 26rem; margin: 3rem auto; padding: 0 1rem; }
-  h1 { font-size: 1.25rem; }
+$theme
+  body { background: var(--ground); color: var(--ink); font: 14px/1.5 system-ui, sans-serif; margin: 0; padding: 3rem 1rem; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 3px; max-width: 24rem; margin: 0 auto; }
+  h1 { background: var(--strip); border-bottom: 1px solid var(--line); font-size: 1em; margin: 0; padding: .5rem 1rem; }
+  .body { padding: .25rem 1rem 1rem; }
   label { display: block; margin-top: 1rem; font-weight: 600; }
-  input { font: inherit; width: 100%; box-sizing: border-box; padding: .4rem; }
-  button { font: inherit; margin-top: 1.5rem; padding: .5rem 1.25rem; }
-  .error { border-left: 4px solid #c0392b; padding-left: .75rem; }
-  .muted { opacity: .7; }
+  input { background: var(--panel); border: 1px solid var(--line-strong); border-radius: 3px; color: inherit; font: inherit; width: 100%; box-sizing: border-box; padding: .35rem .5rem; }
+  button { background: var(--primary-wash); border: 1px solid var(--link); border-radius: 3px; color: var(--link); font: inherit; font-weight: 600; margin-top: 1.5rem; padding: .4rem 1.25rem; }
+  .error { background: var(--notice); border: 1px solid var(--notice-line); border-radius: 3px; padding: .5rem .75rem; }
+  .muted { color: var(--ink-3); }
 </style>
-<h1>$title</h1>
+<section class="card"><h1>$title</h1><div class="body">
 $body
+</div></section>
 </html>
 """)
 
+#
+
 FORM = Template("""\
 $error
-<p>Your recovery phrase is in the terminal where you installed Kelso. Write
-its twelve words down, then enter two of them here.</p>
+<p>Save your recovery phrase in a password manage or other secure area.
+you will need it to recover any backups if anything goes wrong with kelso.
+The phrase is currently displayed in your terminal. Once you save them,
+enter two of them here:</p>
 <form method="post" action="/">
   <input type="hidden" name="code" value="$code">
   <label for="a">Word $a</label>
@@ -77,8 +86,8 @@ its twelve words down, then enter two of them here.</p>
 """)
 
 DONE = """\
-<p>Saved. Your terminal is starting the web UI, which takes about a minute the
-first time, and will print its address. You can close this page.</p>
+<p><b>Kelso is set up and your password has been saved</b>. Kelso is starting the web UI, which takes about a minute the
+first time, and will print its address to your termainl. You can close this page.</p>
 """
 
 REFUSED = """\
@@ -141,7 +150,7 @@ def _handler(setup: Setup) -> type[BaseHTTPRequestHandler]:
       pass
 
     def _send(self, status: int, title: str, body: str) -> None:
-      page = SHELL.substitute(title=title, body=body).encode()
+      page = SHELL.substitute(title=title, body=body, theme=_theme()).encode()
       self.send_response(status)
       self.send_header("Content-Type", "text/html; charset=utf-8")
       self.send_header("Content-Length", str(len(page)))
@@ -174,7 +183,7 @@ def _handler(setup: Setup) -> type[BaseHTTPRequestHandler]:
       error = setup.submit(fields)
       if error is not None:
         return self._send(200, "Set up Kelso", setup.form(error))
-      self._send(200, "Kelso is set up", DONE)
+      self._send(200, "THESE WORDS ARE ACCEPTED", DONE)
 
   return Handler
 
