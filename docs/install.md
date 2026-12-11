@@ -38,6 +38,13 @@ kelso init --yes --web
 that: `@main` is the newest kelso, and `kelso --version` shows the commit you
 got.
 
+Kelso's own apps always match the kelso you installed. A repo's url may end
+in `@<branch or tag>`; the `url` of `[repo.staples]` in `config.toml` does
+not, which for the repository kelso was installed from means the commit kelso
+was installed at. For another branch's apps as well, add the same repo again
+under another name, such as
+`kelso repo add github://nepthar/kelso/apps@main --name staples-main`.
+
 The install carries two commands: `kelso`, the CLI, and `kelsod`, the daemon
 that starts apps at boot, runs their cron jobs, records metrics, and serves the
 admin API the web UI talks to.
@@ -109,7 +116,7 @@ it starts, and brings back every app that was running.
 apps are small ones that each show off a feature; add them, then start one and
 run its commands:
 ```bash
-kelso repo add github://nepthar/kelso/main/demo-apps --name demos
+kelso repo add github://nepthar/kelso/demo-apps --name demos
 kelso start demo-cron
 kelso cmd demo-cron
 kelso cmd demo-cron stamp hello
@@ -126,11 +133,13 @@ Install the release you want by its tag, then restart kelsod on it:
 ```bash
 uv tool install --force "git+https://github.com/nepthar/kelso@<tag>"
 kelso system service
+kelso repo update
 ```
 The second command rewrites kelsod's systemd unit for the new install and
 restarts it, with `sudo`. Apps keep running throughout, except those in start group 0, which
 stop and start with kelsod. Loaded apps keep the version they were loaded at;
-`kelso update <app>` moves one to what its repo holds now.
+the third command brings kelso's own apps to the ones that came with this
+kelso, and `kelso update <app>` moves a loaded app to what its repo holds now.
 
 ## Uninstalling kelso
 ```bash

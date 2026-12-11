@@ -641,7 +641,7 @@ def test_load_says_where_the_bundle_came_from(kelso_env):
 
 
 def test_a_load_from_a_mirrored_repo_names_the_remote_and_commit(tmp_path):
-  remote = parse_github_url("github://nepthar/kelso/main/apps")
+  remote = parse_github_url("github://nepthar/kelso/apps@main")
   repo = Repo("staples", tmp_path / "apps", "github", remote, tmp_path)
   ctx = SimpleNamespace(
     config=SimpleNamespace(repos={"staples": repo}),
@@ -650,7 +650,7 @@ def test_a_load_from_a_mirrored_repo_names_the_remote_and_commit(tmp_path):
   bundle = tmp_path / "apps" / "x.klso"
   target = LoadTarget(AppID("x"), None, "staples")
   assert load_source(target, bundle, ctx) == (
-    f"repo staples (github://nepthar/kelso/main/apps at 01234567): {bundle}"
+    f"repo staples (github://nepthar/kelso/apps@main at 01234567): {bundle}"
   )
 
 
@@ -1835,11 +1835,9 @@ def test_init_configures_the_default_repos(kelso_env, tmp_path):
   config = load_config_file(root / "config.toml")
 
   assert set(config.repos) == {"local", "staples"}
-  assert config.repos["staples"].remote.url == "github://nepthar/kelso/main/apps"
+  assert config.repos["staples"].remote.url == "github://nepthar/kelso/apps"
   # The demos are offered, not added: the tutorial at the end adds them.
-  assert (
-    "kelso repo add github://nepthar/kelso/main/demo-apps --name demos" in result.stdout
-  )
+  assert "kelso repo add github://nepthar/kelso/demo-apps --name demos" in result.stdout
   # local is the hand-drop directory and is never mirrored.
   assert not config.repos["local"].mirrored
   # --no-mirror leaves them configured but unfetched, and says so.

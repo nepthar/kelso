@@ -478,8 +478,8 @@ REPOS = {
     },
     {
       "name": "github",
-      "location": "github://u/r/main/apps",
-      "url": "github://u/r/main/apps",
+      "location": "github://u/r/apps@main",
+      "url": "github://u/r/apps@main",
       "exists": False,
       "removable": True,
       "bound_apps": [],

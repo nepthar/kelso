@@ -5,7 +5,7 @@
 {% block toolbar %}
 {{ job_button('Add repo', 'repo-add', icon='plus-box-outline', bar=true, title='Add a repo', done='/catalog',
     desc='Kelso mirrors the folder and every app in it becomes part of your catalog. Nothing is loaded or started.',
-    fields=[{'name': 'url', 'placeholder': 'github://user/repo/branch/folder'},
+    fields=[{'name': 'url', 'placeholder': 'github://user/repo/folder@branch'},
             {'name': 'name', 'placeholder': 'name (optional)'}]) }}
 {% endblock %}
 

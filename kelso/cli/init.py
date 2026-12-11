@@ -24,7 +24,7 @@ from kelso.lib.route_address import adapter_addresses
 logger = logging.getLogger("kelso.cli")
 
 DEFAULT_ROOT = Path("~/kelso")
-DEMO_REPO = "github://nepthar/kelso/main/demo-apps"
+DEMO_REPO = "github://nepthar/kelso/demo-apps"
 
 CONFIG_TEMPLATE = """\
 # Kelso configuration — edit this file to change your setup.
@@ -77,9 +77,14 @@ port_base = 41000
 # just to what is in it today. This one ships enabled; remove the table to drop
 # it, or run `kelso repo remove <name>`.
 
-# The apps kelso maintains and expects you to actually run.
+# The apps kelso maintains and expects you to actually run. A url may end in
+# @<branch or tag>. This one does not, and kelso was installed from this
+# repository, so its apps are the ones at the commit kelso was installed at:
+# they always match it, and after upgrading kelso, `kelso repo update` brings
+# them along. For another branch's apps as well, add the same repo again under
+# another name: `kelso repo add github://nepthar/kelso/apps@main --name staples-main`.
 [repo.staples]
-url = "github://nepthar/kelso/main/apps"
+url = "github://nepthar/kelso/apps"
 
 # A directory on this machine, for bundles you are writing yourself:
 #

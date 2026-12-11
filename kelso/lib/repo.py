@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+import kelso
 from kelso.lib import git
 from kelso.lib.bundle import scan_bundles
 from kelso.lib.util import (
@@ -26,23 +27,43 @@ _REF_RE = re.compile(r"[A-Za-z0-9._-]+")
 RepoKind = Literal["local", "github"]
 
 USAGE = (
-  f"{GITHUB_SCHEME}<user>/<repo>/<ref>[/<path>]\n"
-  f"  e.g. {GITHUB_SCHEME}nepthar/kelso/main/apps\n"
-  f"  <ref> is a branch, tag, or commit sha; <path> is the folder of apps\n"
-  f"  inside the repository, and defaults to its root."
+  f"{GITHUB_SCHEME}<user>/<repo>[/<path>][@<ref>]\n"
+  f"  e.g. {GITHUB_SCHEME}nepthar/kelso/apps@main\n"
+  f"  <path> is the folder of apps inside the repository, and defaults to its\n"
+  f"  root. <ref> is a branch, tag, or commit sha. Left off, it is the\n"
+  f"  repository's default branch; for the repository kelso was installed\n"
+  f"  from, it is the commit kelso was installed at."
 )
+
+# What git calls a repository's default branch.
+DEFAULT_BRANCH = "HEAD"
 
 
 @dataclass(frozen=True)
 class GithubFolder:
   user: str
   repo: str
-  ref: str
   path: tuple[str, ...]
+  ref: str | None = None
+
+  @property
+  def ships_with_kelso(self) -> bool:
+    installed = (kelso.INSTALLED_URL or "").lower().rstrip("/").removesuffix(".git")
+    return installed == f"https://github.com/{self.user}/{self.repo}".lower()
+
+  @property
+  def fetch_ref(self) -> str:
+    """What to fetch: the ref given, or the apps that match this kelso."""
+    if self.ref is not None:
+      return self.ref
+    if self.ships_with_kelso and kelso.INSTALLED_COMMIT:
+      return kelso.INSTALLED_COMMIT
+    return DEFAULT_BRANCH
 
   @property
   def url(self) -> str:
-    return "/".join((f"{GITHUB_SCHEME}{self.user}", self.repo, self.ref, *self.path))
+    where = "/".join((f"{GITHUB_SCHEME}{self.user}", self.repo, *self.path))
+    return f"{where}@{self.ref}" if self.ref is not None else where
 
   @property
   def clone_url(self) -> str:
@@ -78,24 +99,25 @@ def parse_github_url(raw: str) -> GithubFolder:
   if not raw.startswith(GITHUB_SCHEME):
     raise ValueError(f"Unsupported repo url {raw!r}; expected\n  {USAGE}")
 
-  parts = raw[len(GITHUB_SCHEME) :].split("/")
-  if len(parts) < 3:
+  where, at, ref = raw[len(GITHUB_SCHEME) :].partition("@")
+  parts = where.split("/")
+  if len(parts) < 2:
     raise ValueError(f"Malformed repo url {raw!r}; expected\n  {USAGE}")
 
-  user, repo, ref, *path = parts
+  user, repo, *path = parts
   user = validate_github_segment(user, "user")
   repo = validate_github_segment(repo, "repo")
-  if not ref:
-    raise ValueError(f"Malformed repo url {raw!r}: empty ref")
+  if at and not ref:
+    raise ValueError(f"Malformed repo url {raw!r}: empty ref after @")
   # The ref is handed to `git fetch`, where a leading dash would be an option.
-  if not _REF_RE.fullmatch(ref) or ref.startswith("-") or ".." in ref:
+  if at and (not _REF_RE.fullmatch(ref) or ref.startswith("-") or ".." in ref):
     raise ValueError(
       f"Malformed repo url {raw!r}: {ref!r} is not a branch, tag, or commit sha"
     )
   for segment in path:
     check_segment(segment, raw)
 
-  return GithubFolder(user=user, repo=repo, ref=ref, path=tuple(path))
+  return GithubFolder(user=user, repo=repo, path=tuple(path), ref=ref if at else None)
 
 
 def check_segment(segment: str, context: str) -> None:
@@ -146,7 +168,10 @@ def mirror(repo: Repo, ctx) -> MirrorResult:
   logger.info("Fetching the latest from %s", repo.remote.url)
   try:
     sha = git.checkout_folder(
-      repo.checkout, repo.remote.clone_url, repo.remote.ref, repo.remote.repo_path
+      repo.checkout,
+      repo.remote.clone_url,
+      repo.remote.fetch_ref,
+      repo.remote.repo_path,
     )
   except RuntimeError as e:
     raise ValueError(f"Could not update {repo.name} from {repo.remote.url}: {e}") from e

@@ -11,7 +11,7 @@ develop and `kelso deploy` usually takes.
 Add this folder as a repo, then start whichever demo you want:
 
 ```bash
-kelso repo add github://nepthar/kelso/main/demo-apps --name demos
+kelso repo add github://nepthar/kelso/demo-apps --name demos
 kelso start hello-world
 ```
 

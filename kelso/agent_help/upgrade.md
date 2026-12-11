@@ -7,7 +7,7 @@ uv tool install --force "git+https://github.com/nepthar/kelso@<tag or branch>"
 kelso --version           # shows the commit now installed
 kelso ps                  # must list the apps; see below if it refuses
 kelso system service      # rewrites kelsod's unit and restarts it
-kelso repo update
+kelso repo update         # kelso's own apps now match this kelso
 kelso ps && kelso doctor
 ```
 
