@@ -187,13 +187,19 @@ A route carries its app's `open_paths` from [`[sign_in]`](manifest.md#sign_in)
 when kelso puts it. A request under one of them reaches the app without a
 sign-in. The gateway reads the path as it arrived, before the app decodes it,
 and treats it as open only when the app cannot read it differently: no `//`,
-`\`, `;`, `.` or `..` segment, and no percent-encoded `.`, `/`, `\`, `%`, `;`,
-control character or non-ASCII byte. Anything else asks for a sign-in as
+`\`, `;`, `.` or `..` segment, no percent-encoded `.`, `/`, `\`, `%`, `;` or
+control character, and nothing that does not decode to UTF-8 (which rules
+out overlong forms such as `%c0%ae`). Anything else asks for a sign-in as
 usual. The query string is not read.
 
-A visitor not signed in passes with the app's own cookies and no account
-headers. A signed-in browser gets its sign-in there as anywhere else, so an
-app's web client that calls its own API keeps working.
+A visitor without a gateway sign-in reaches the app on an open path with no
+cookies and no account headers. A cookie the app issued could outlive the
+gateway sign-in that let the browser get it, so it is not passed. The app
+must authenticate those requests itself, such as by a token in
+`Authorization`. Opening a path that holds the app's own login endpoint puts
+that login on the internet without the gateway's throttling of wrong
+guesses. A signed-in browser keeps its sign-in and cookies there as anywhere
+else, so an app's web client that calls its own API keeps working.
 
 ## Not built yet
 

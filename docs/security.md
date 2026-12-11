@@ -129,8 +129,12 @@ still answered through kelso-gw on that host.
 - **An app's `open_paths` skip the gateway's sign-in.** Its bundle lists them
   in `[sign_in]`, for API clients and `/.well-known/` files, and the app's
   access card shows them before it loads. Anyone who reaches the gateway
-  reaches those paths, so the app's own login has to guard them. The
-  gateway's Routes page lists them for each app.
+  reaches those paths. A visitor without a gateway sign-in arrives there
+  with no cookies and no account headers, so the app must check those
+  requests itself, such as by a token in `Authorization`. An open path that
+  holds the app's own login endpoint puts that login on the internet without
+  the gateway's throttling of wrong guesses. The gateway's Routes page lists
+  open paths for each app.
 - **A domain account is a password and nothing else.** There is no second
   factor. Someone who learns the password is in.
 - **The gateway will not stay up through a flood aimed at it.** It is meant to

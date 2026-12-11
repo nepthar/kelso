@@ -555,9 +555,13 @@ or spaces. `"/"` is refused; an operator who wants the whole app open turns
 its sign-in off in the gateway. The paths go on the app's access card, at
 caution level, since anyone who can reach the gateway can reach them.
 
-A gateway passes a request on an open path as it came, with no account
-named: the app's own login decides. A browser already signed in through the
-gateway stays signed in there. For an app whose sign-in is off in the
+A gateway passes a request on an open path from a visitor it has not signed
+in with no account headers and no cookies: the app must authenticate it
+itself, such as by a token in `Authorization`. A browser already signed in
+through the gateway stays signed in there. `/.well-known/` alone is not
+enough for CalDAV or CardDAV: `/.well-known/caldav` redirects to the DAV
+root, which must be open too. See [the sign-in protocol](sign-in.md#paths-kelso-gw-leaves-open)
+for how kelso-gw reads a request's path. For an app whose sign-in is off in the
 gateway, every path is open anyway, so `open_paths` changes nothing.
 
 ```toml
