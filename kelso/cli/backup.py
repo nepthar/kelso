@@ -3,7 +3,6 @@ import argparse
 from tabulate import tabulate
 
 from kelso.lib import backup as backups_lib
-from kelso.lib.apps import AppID
 from kelso.lib.backup import MANUAL, Backup
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import find_backup
@@ -110,7 +109,7 @@ def run_list(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if not restic.exists():
     print("No backups yet. Take one with `kelso backup run`.")
     return
-  app = AppID(args.app) if args.app else None
+  app = backups_lib.backed_up_app(restic, args.app) if args.app else None
   found = backups_lib.backups(restic, app)
   if not found:
     print(f"No backups of {app}." if app else "No backups yet.")
@@ -127,6 +126,6 @@ def run_list(args: argparse.Namespace, ctx: KelsoCtx) -> None:
 
 def run_delete(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   restic = backups_lib.repository(ctx)
-  found = find_backup(AppID(args.app), args.backup, restic)
+  found = find_backup(backups_lib.backed_up_app(restic, args.app), args.backup, restic)
   backups_lib.delete(restic, found)
   print(f"Deleted backup {found.id} of {found.app}")

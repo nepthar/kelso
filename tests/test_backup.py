@@ -338,6 +338,21 @@ def test_restore_refuses_while_containers_are_running(kelso_env):
   assert f"kelso stop {app_id}" in refused.stderr
 
 
+def test_restore_and_backup_take_the_short_name_of_an_app(kelso_env):
+  assert kelso_env.run("load", BASIC).returncode == 0
+  backup_id = _back_up(kelso_env, BASIC)
+  short = BASIC.rsplit(".", 1)[-1]
+
+  assert backup_id in kelso_env.run("backup", "list", short).stdout
+  # Gone from the working set and the catalog alike: only the backup names it.
+  assert kelso_env.run("unload", BASIC, "--yes").returncode == 0
+  restored = kelso_env.run("restore", short, backup_id, "-y")
+  assert restored.returncode == 0, restored.stderr
+  assert f"Restored {BASIC}" in restored.stdout
+  deleted = kelso_env.run("backup", "delete", short, backup_id)
+  assert f"of {BASIC}" in deleted.stdout, deleted.stderr
+
+
 def test_restore_names_the_backups_it_could_have_used(kelso_env):
   app_id = "ports-demo"
   assert kelso_env.run("load", app_id).returncode == 0

@@ -6,7 +6,6 @@ from tabulate import tabulate
 
 from kelso.cli.confirm import confirm
 from kelso.lib import backup as backups_lib
-from kelso.lib.apps import AppID
 from kelso.lib.backup import PRE_RESTORE
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import RestorePlan, restore, restore_plan
@@ -41,7 +40,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if args.backup is None:
     _restore_everything(Path(args.target).expanduser(), ctx, yes=args.yes)
   else:
-    _restore_app(AppID(args.target), args.backup, args, ctx)
+    _restore_app(args.target, args.backup, args, ctx)
 
 
 def _restore_everything(path: Path, ctx: KelsoCtx, *, yes: bool) -> None:
@@ -118,10 +117,10 @@ def _go_ahead() -> bool:
 
 
 def _restore_app(
-  app: AppID, backup_id: str, args: argparse.Namespace, ctx: KelsoCtx
+  name: str, backup_id: str, args: argparse.Namespace, ctx: KelsoCtx
 ) -> None:
-  # Not resolved against the catalog: an app removed since can come back.
   restic = backups_lib.repository(ctx)
+  app = backups_lib.backed_up_app(restic, name)
   plan = restore_plan(app, backup_id, ctx, restic)
   backup_first = not args.no_backup
   if not args.yes and not _confirmed(plan, backup_first):

@@ -456,6 +456,21 @@ def backups(restic: Restic, app: AppID | None = None) -> list[Backup]:
   return sorted(found.values(), key=lambda b: b.run)
 
 
+def backed_up_app(restic: Restic, name: str) -> AppID:
+  """The app `name` means among those with backups, by full id or short name.
+
+  The backups are asked, not the catalog: an app removed since can come back.
+  """
+  ids = {b.app for b in backups(restic) if b.app is not None}
+  found = [i for i in ids if i == name] or sorted(i for i in ids if i.stem == name)
+  if len(found) > 1:
+    raise ValueError(
+      f'Backups of several apps match "{name}": {", ".join(found)}. '
+      "Name the one you mean in full."
+    )
+  return found[0] if found else AppID(name)
+
+
 def delete(restic: Restic, backup: Backup) -> None:
   restic.forget(backup.snapshots.values(), what=f"delete backup {backup.id}")
   restic.prune()
