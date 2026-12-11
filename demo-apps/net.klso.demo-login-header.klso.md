@@ -12,6 +12,11 @@ request, which is what `[sign_in]` says. Its Sign out button has no session
 to end: it reloads the page, and the next request is signed in again unless
 the gateway has stopped sending the header.
 
+`/api/whoami` answers with the account as JSON, `{"account": null}` when no
+one is signed in. It is in `open_paths`, so a gateway lets it through without
+a sign-in, the way a phone app's API calls would go: signed out it says
+`null` rather than sending you to sign in, and signed in it names you.
+
 ```toml klso_path="manifest.toml"
 [app]
 version      = "0.1.0"
@@ -39,11 +44,13 @@ main = { port = "8080" }
 level       = "header"
 user_header = "Remote-User"
 headers     = { X-Demo-Proxy-Secret = "${proxy_secret}" }
+open_paths  = ["/api/"]
 ```
 
 ```python klso_path="server.py"
 import hmac
 import html
+import json
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -76,14 +83,20 @@ class Handler(BaseHTTPRequestHandler):
 
   def do_GET(self):
     name = self.user()
+    if self.path == "/api/whoami":
+      self.send(json.dumps({"account": name}).encode(), "application/json")
+      return
     if name and name not in users:
       users.append(name)
     status = f"Welcome, {html.escape(name)}" if name else "Not signed in"
     items = "\n".join(f"<li>{html.escape(user)}</li>" for user in users)
     logout = LOGOUT if name else ""
     data = PAGE.format(status=status, logout=logout, users=items).encode()
+    self.send(data, "text/html; charset=utf-8")
+
+  def send(self, data, content_type):
     self.send_response(200)
-    self.send_header("Content-Type", "text/html; charset=utf-8")
+    self.send_header("Content-Type", content_type)
     self.send_header("Content-Length", str(len(data)))
     self.end_headers()
     self.wfile.write(data)
