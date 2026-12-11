@@ -197,3 +197,20 @@ def test_the_immich_bundle_leaves_its_api_open():
 
   assert sign_in.level is None
   assert sign_in.open_paths == ["/api/", "/.well-known/immich"]
+
+
+def test_the_jellyfin_bundle_leaves_its_client_sign_in_open():
+  bundle = Path(__file__).parent.parent / "apps" / "net.klso.jellyfin.klso.md"
+  sign_in = load_bundle(bundle).app_spec().sign_in
+
+  assert sign_in.level == "session"
+  assert sign_in.open_paths == [
+    "/system/info/public",
+    "/System/Info/Public",
+    "/Users/AuthenticateByName",
+    "/Users/Public",
+    "/QuickConnect/Initiate",
+    "/QuickConnect/Connect",
+    "/Users/AuthenticateWithQuickConnect",
+    "/Branding/Configuration",
+  ]
