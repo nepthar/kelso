@@ -38,7 +38,8 @@ Highest-priority items for 1.1, in priority order.
 - **First run, on real hardware.** `install.sh` and `kelso init --web` are
   built and run on a fresh Ubuntu 26.04 virtual machine. Still to do: run the
   pasted command on Ubuntu Server and on Raspberry Pi OS over ssh, with a sudo
-  that asks for a password, and tag the release the script installs.
+  that asks for a password. The script installs the `latest` tag, which does
+  not exist yet: cutting a release moves it.
 - **Demo apps to copy.** Three bundles an agent or a person starts from: a
   FastAPI app, a Ruby on Rails app, and a static site, each on a pinned
   runtime image with an `app` volume and a start script that installs
@@ -162,7 +163,8 @@ Small items we run into and want to keep track of.
   adds beyond the manifest: `/etc/localtime`, log rotation (10 MB x 3),
   `restart: on-failure` and boot resume, per-app private network, `kelso.*`
   labels, `KLSO_*` variables, and the `port_base` host port range.
-- **Release hygiene.** Add a changelog or release notes per tag, and a GitHub
+- **Release hygiene.** Move the `latest` tag to each release as it is cut,
+  since `install.sh` installs it. Add a changelog or release notes per tag, and a GitHub
   description and topics that match the README.
 - **Provide stable (host) x (app) identifier** Something like ${klso.app_uuid}
   which depends on both the host's master key and the app identifier.

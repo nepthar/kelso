@@ -7,18 +7,21 @@
 # leaves an existing ~/kelso alone.
 set -euo pipefail
 
-# What `uv tool install` is given: this release, or a branch, commit or path.
-KELSO_PACKAGE="${KELSO_PACKAGE:-git+https://github.com/nepthar/kelso@v1.1.0}"
+# The kelso to install: a tag or branch of the repo. `latest` is a tag moved to
+# each release as it is cut.
+KLSO_VERSION="${KLSO_VERSION:-latest}"
 
 say() { printf '\n==> %s\n' "$*"; }
 refuse() { printf 'install.sh: %s\n' "$*" >&2; exit 2; }
 
 # In a function, called on the last line: a download cut short runs nothing.
 main() {
+  local guide="https://github.com/nepthar/kelso/blob/$KLSO_VERSION/docs/install.md"
+  [ "$(uname -s)" != Darwin ] || refuse "this script does not set up macOS. See \"macOS with Docker Desktop\" in the install guide: $guide#macos-with-docker-desktop"
   [ "$(id -u)" -ne 0 ] || refuse "run this as the user kelso should run as, not root; it uses sudo where it needs to."
   command -v sudo >/dev/null || refuse "sudo is not installed."
-  command -v apt-get >/dev/null || refuse "this script knows apt only (Ubuntu, Raspberry Pi OS, Debian). Follow docs/install.md by hand."
-  [ -d /run/systemd/system ] || refuse "this machine does not run systemd. Follow docs/install.md by hand."
+  command -v apt-get >/dev/null || refuse "this script knows apt only (Ubuntu, Raspberry Pi OS, Debian). Follow the install guide by hand: $guide"
+  [ -d /run/systemd/system ] || refuse "this machine does not run systemd. Follow the install guide by hand: $guide"
 
   local user joined_docker=no
   user="$(id -un)"
@@ -46,8 +49,8 @@ main() {
     curl -LsSf https://astral.sh/uv/install.sh | sh
   fi
 
-  say "Installing kelso"
-  uv tool install --force "$KELSO_PACKAGE" </dev/null
+  say "Installing kelso ($KLSO_VERSION)"
+  uv tool install --force "git+https://github.com/nepthar/kelso@$KLSO_VERSION" </dev/null
 
   if [ -e "$HOME/kelso/config.toml" ]; then
     say "$HOME/kelso is already set up, so it was left as it is"

@@ -4,13 +4,15 @@ Kelso runs on Linux with systemd. One command installs docker, `uv` and kelso,
 sets kelso up in `~/kelso`, and ends with an address to open in a browser:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nepthar/kelso/v1.1.0/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/nepthar/kelso/latest/install.sh | bash
 ```
 
 Run it as the user kelso should run as, not root; it uses `sudo` where it needs
 to. It knows Ubuntu, Raspberry Pi OS and Debian, and can be pasted again after
 a failure: it skips what is already installed and leaves an existing `~/kelso`
-alone. The rest of this section is the same steps, to run by hand.
+alone. It installs the newest release; `KLSO_VERSION`, set for `bash`, names
+another tag or a branch (`| KLSO_VERSION=main bash`). The rest of this section
+is the same steps, to run by hand.
 
 Kelso needs `git`, `docker` with the compose plugin, and `uv`. Docker must run
 as root, with your user in the `docker` group: rootless docker and podman are
@@ -65,6 +67,28 @@ which asks for the password, then `kelso start kelso-ui`.
 Without systemd, `kelso init` skips the service: run `kelsod` in a terminal
 when you want apps resumed, cron run, or the web UI. `kelso system service`
 installs the service for a root that already exists.
+
+## macOS with Docker Desktop
+
+A Mac is a workstation for writing apps, not a kelso host, and `install.sh`
+refuses to run on one. Install Docker Desktop and `uv` yourself, then:
+
+```bash
+uv tool install "git+https://github.com/nepthar/kelso@latest"
+kelso init --yes
+```
+
+There is no systemd, so `init` installs no service and `--web` is refused.
+Run `kelsod` in a terminal when you want apps resumed, cron run, or the web
+UI. Docker Desktop cannot carry kelsod's admin socket into a container, so
+the web UI reaches it over TCP: set `port = 9800` under `[kelsod]` in
+`config.toml`, restart `kelsod`, then:
+
+```bash
+kelso config kelso-ui api_address=host.docker.internal:9800
+kelso config kelso-ui admin_pass=-
+kelso start kelso-ui
+```
 
 How a machine's kelsod runs is the `[kelsod]` table in `config.toml`; a
 change takes a restart of kelsod:
