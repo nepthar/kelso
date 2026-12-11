@@ -97,11 +97,13 @@ kelso system init --yes
 There is no systemd, so `init` installs no service and `--web` is refused.
 Run `kelsod` in a terminal when you want apps started, cron run, or the web
 UI. Docker Desktop cannot carry kelsod's admin socket into a container, so
-the web UI reaches it over TCP: set `port = 9800` under `[kelsod]` in
-`config.toml`, restart `kelsod`, then:
+the web UI reaches it over TCP, which its usual `restrict` network does not
+let through: set `port = 9800` under `[kelsod]` in `config.toml`, restart
+`kelsod`, then:
 
 ```bash
 kelso config kelso-ui api_address=host.docker.internal:9800
+kelso config kelso-ui network.mode=open
 kelso config kelso-ui admin_pass=-
 kelso start kelso-ui
 ```

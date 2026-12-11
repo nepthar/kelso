@@ -73,15 +73,6 @@ Smaller 1.1 work, ordered roughly from higher to lower priority.
 - **Notices in kelso-gw.** The gateway already counts requests per route. Its
   admin page shows a notice when a route with no gateway sign-in is getting
   a lot of traffic, so an app published by accident is noticed.
-- **App icons from kelsod, and kelso-ui in `restrict`.** Move the icon lookup
-  out of kelso-ui into kelsod, as an endpoint kelso-ui and kelso-gw both use.
-  kelsod asks the app on its own host port, never a published domain, and
-  keeps what it finds as `var/run/<app>/icon.<ext>`, using the file's age to
-  decide when to look again; re-loading the app drops it with the rest of the
-  run folder. Then kelso-ui needs only `pythonhosted.org` for its packages and
-  its manifest can say `network_mode = "restrict"`, which ran healthy on a
-  test host. To check first: the macOS setup, where kelso-ui reaches kelsod
-  over TCP, and which kelsod socket kelso-gw may use.
 - **A default or something the operator set, merged in one place.** An app's
   config is its manifest with what the operator stored laid over it. Today
   loading copies every non-secret default into the store, so a default changed

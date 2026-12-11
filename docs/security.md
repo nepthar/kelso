@@ -28,6 +28,14 @@ What follows from it:
   everything kelso can do, so choose a real one. It serves HTTPS itself, so
   the password never crosses your network in the clear; the certificate is one
   it made, which is why your browser warns the first time.
+  It runs in `restrict`, reaching kelsod and `pythonhosted.org` for its
+  packages and nothing else, so a flaw in it does not reach the rest of
+  your network or the internet directly. On Docker Desktop it reaches kelsod
+  over TCP and has to be `open`.
+- **kelsod asks apps for their icons.** It asks an app only on that app's own
+  host port, follows a redirect or an icon link only to that same port, and
+  keeps an answer only if it is an image under 256 KB. kelso-ui and kelso-gw
+  serve the icon so a browser will not run anything in it.
 - **An agent you let run `kelso` has what you have.** Kelso is written so an
   agent never needs to see a secret, and it refuses to load an app that asks
   for something dangerous until a person says yes. Those are guard rails for
