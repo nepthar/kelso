@@ -1,5 +1,5 @@
 [app]
-version      = "0.1.0"
+version      = "0.1.1"
 display_name = "Weather Board"
 description  = "A weather board for the hallway tablet"
 author       = "Kelso"
@@ -16,12 +16,11 @@ units = { default = "fahrenheit", desc = "fahrenheit or celsius" }
 [volumes]
 board = { kind = "app", src = "board.py" }
 data  = { kind = "data", desc = "Where the place is, once looked up" }
-cache = { kind = "temp", desc = "The last forecast, kept for 15 minutes" }
 
 [run.main]
 image       = "python:3.12-alpine"
 cmd         = ["python", "/app/board.py"]
-volumes     = { board = "/app/board.py", data = "/data", cache = "/cache" }
+volumes     = { board = "/app/board.py", data = "/data" }
 env         = { PLACE = "${place}", UNITS = "${units}", PYTHONUNBUFFERED = "1" }
 healthcheck = ["python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz', timeout=3)"]
 

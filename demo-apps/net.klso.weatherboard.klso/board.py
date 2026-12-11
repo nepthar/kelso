@@ -4,6 +4,7 @@ import html
 import json
 import os
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -12,8 +13,6 @@ from pathlib import Path
 PLACE = os.environ.get("PLACE", "Kelso Mountains, California")
 CELSIUS = os.environ.get("UNITS", "fahrenheit").lower().startswith("c")
 PLACE_FILE = Path("/data/place.json")
-FORECAST_FILE = Path("/cache/forecast.json")
-FORECAST_SECONDS = 15 * 60
 
 GEOCODE = "https://geocoding-api.open-meteo.com/v1/search"
 FORECAST = "https://api.open-meteo.com/v1/forecast"
@@ -79,12 +78,8 @@ def place():
 
 
 def forecast(where):
-  """The forecast for `where`, from the cache while it is fresh."""
-  cached = read(FORECAST_FILE)
-  key = [where["latitude"], where["longitude"], CELSIUS]
-  if cached and cached["key"] == key and time.time() - cached["at"] < FORECAST_SECONDS:
-    return cached["forecast"]
-  fresh = get(FORECAST, {
+  """The forecast for `where`, asked for anew each time the page is drawn."""
+  return get(FORECAST, {
     "latitude": where["latitude"],
     "longitude": where["longitude"],
     "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m",
@@ -94,10 +89,6 @@ def forecast(where):
     "timezone": "auto",
     "forecast_days": 5,
   })  # fmt: skip
-  FORECAST_FILE.write_text(
-    json.dumps({"key": key, "at": time.time(), "forecast": fresh})
-  )
-  return fresh
 
 
 PAGE = """<!doctype html>
@@ -122,6 +113,9 @@ PAGE = """<!doctype html>
   table {{ width: 100%; border-collapse: collapse; margin-top: 2rem; }}
   td {{ padding: .6rem 0; border-top: 1px solid var(--line); }}
   td.n {{ text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }}
+  .down {{ background: #b3261e; color: #fff; padding: 1.5rem; border-radius: .5rem; }}
+  .down h1 {{ color: #fff; font-size: clamp(2rem, 8vw, 3.5rem); font-weight: 700; }}
+  .down code {{ display: block; margin-top: 1rem; white-space: pre-wrap; }}
 </style>
 <main>{body}</main>
 """
@@ -158,11 +152,14 @@ def board():
 
 
 def sorry(error):
+  cut_off = isinstance(error, OSError) and not isinstance(error, urllib.error.HTTPError)
+  what = "Can't reach open-meteo.com" if cut_off else "No forecast"
+  why = "This app has no way out to its weather service." if cut_off else ""
   body = (
-    "<h1>Weather Board</h1><p class=sky>No forecast right now.</p>"
-    f"<p class=dim>{html.escape(str(error))}</p>"
+    f"<div class=down><h1>{what}</h1><p class=sky>{why}</p>"
+    f"<code>{html.escape(str(error))}</code></div>"
   )
-  return PAGE.format(title="Weather Board", body=body)
+  return PAGE.format(title=what, body=body)
 
 
 class Board(BaseHTTPRequestHandler):
