@@ -280,7 +280,14 @@ APP_CONFIG = {
     _field("api_address", value=EVIL, default="", desc=f"host:port {EVIL}"),
     _field("admin_pass", secret=True, secret_set=False, desc="password"),
     _field("token", secret=True, secret_set=True),
-    _field("subdomain", value="kelso", default="kelso", section="option"),
+    _field(
+      "subdomain",
+      value="kelso",
+      default="kelso",
+      section="option",
+      source="set",
+      can_unset=True,
+    ),
     _field("volume.conn", value="kelso_conn", choices=["kelso_conn", EVIL]),
     _field(
       "route.main",
@@ -310,7 +317,7 @@ APP_CONFIG = {
     ),
     _field("backup.movies", value="on", choices=["on", "off"]),
     _field("tuning", section="advanced"),
-    _field("debug", section="advanced", default="0"),
+    _field("debug", section="advanced", default="0", source="default"),
     _field(
       "run_group",
       section="option",

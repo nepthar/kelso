@@ -220,7 +220,8 @@ async def post_config(app_id: str, request: Request):
   if field(form, "action") != "config":
     return see(here)
   try:
-    api(f"{here}/config-response", "POST", {"values": submitted_values(form)})
+    body = {"values": submitted_values(form), "unset": form.getlist("unset")}
+    api(f"{here}/config-response", "POST", body)
   except ApiError as e:
     return see(here, err=str(e))
   return see(here, ok="Saved")
