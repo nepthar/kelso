@@ -189,3 +189,11 @@ def test_status_md_bundle_by_path(kelso_env):
   result = kelso_env.run("status", str(source), "--all")
   assert result.returncode == 0, result.stderr
   assert "alpine:latest" in result.stdout
+
+
+def test_the_immich_bundle_leaves_its_api_open():
+  bundle = Path(__file__).parent.parent / "apps" / "net.klso.immich.klso.md"
+  sign_in = load_bundle(bundle).app_spec().sign_in
+
+  assert sign_in.level is None
+  assert sign_in.open_paths == ["/api/", "/.well-known/immich"]
