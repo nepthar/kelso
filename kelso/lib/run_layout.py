@@ -263,9 +263,7 @@ def _load_config_values(
     set_it = (
       f"Set with `{config_cmd} {spec.app} {name}={'-' if config.secret else '<value>'}`"
     )
-    if resolved.unreadable:
-      issues.append(ConfigIssue(resolved.problem or "", None, load_blocking=True))
-    elif resolved.problem:
+    if resolved.problem:
       issues.append(ConfigIssue(resolved.problem, set_it))
     elif resolved.value is None:
       # Nothing to fall back on. Kelso cannot invent a value, secret or not,

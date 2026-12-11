@@ -39,8 +39,6 @@ class ResolvedValue:
   # Why a stored value was passed over, if one was: start refuses until it is
   # set again or unset.
   problem: str | None = None
-  # The stored secret could not be decrypted: load refuses, as well as start.
-  unreadable: bool = False
 
   @property
   def stored(self) -> bool:
@@ -61,10 +59,10 @@ def resolve_value(spec: AppSpec, store: AppStore | None, name: str) -> ResolvedV
       f"config {name} could not be decrypted: it was encrypted under another "
       f"key. Set it again with `kelso config {spec.app} {name}=-`"
     )
-    return ResolvedValue(config, None, ConfigSource.SET, problem, unreadable=True)
+    return ResolvedValue(config, None, ConfigSource.SET, problem)
   except ValueError as error:
     problem = f"config {name} could not be decrypted. {error}"
-    return ResolvedValue(config, None, ConfigSource.SET, problem, unreadable=True)
+    return ResolvedValue(config, None, ConfigSource.SET, problem)
   problem = None
   if entry is not None:
     if entry.secret != config.secret:

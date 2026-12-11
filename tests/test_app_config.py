@@ -268,17 +268,23 @@ def _rekey_host(kelso_env) -> None:
   write_seed(kelso_env.root / "conf" / "master.key", bytes(range(100, 116)))
 
 
-def test_load_refuses_a_secret_under_another_key(kelso_env):
+def test_a_secret_under_another_key_loads_but_does_not_start(kelso_env):
   assert kelso_env.run("load", BASIC).returncode == 0
   assert kelso_env.run("config", BASIC, "admin_user=alice").returncode == 0
+  logtab = kelso_env.app_logtab(BASIC)
+  secret_lines = [ln for ln in logtab.read_text().splitlines() if "admin_pass" in ln]
   _rekey_host(kelso_env)
+
+  loaded = kelso_env.run("load", BASIC)
+  assert loaded.returncode == 0, loaded.stderr
+  assert [
+    ln for ln in logtab.read_text().splitlines() if "admin_pass" in ln
+  ] == secret_lines
+
   started = kelso_env.run("start", BASIC)
   assert started.returncode != 0
   assert "admin_pass could not be decrypted" in started.stderr
-  refused = kelso_env.run("load", BASIC)
-  assert refused.returncode != 0
-  assert "admin_pass could not be decrypted" in refused.stderr
-  assert f"kelso config {BASIC} admin_pass=-" in refused.stderr
+  assert f"kelso config {BASIC} admin_pass=-" in started.stderr
   assert kelso_env.run("ps", "-a").returncode == 0
 
 
