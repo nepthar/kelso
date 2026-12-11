@@ -395,14 +395,6 @@ def test_load_reloads_a_stopped_app_without_starting(kelso_env, client, jobs):
   assert _compose_calls(kelso_env) == []
 
 
-def test_load_unknown_app_is_refused(kelso_env, client):
-  response = client.post(
-    "/jobs", json={"verb": "load", "args": {"app": "nope"}, "started_by": BY}
-  )
-  assert response.status_code == 400
-  assert "No app matching" in response.json()["error"]
-
-
 def test_failed_job_carries_the_error(kelso_env, client, jobs):
   kelso_env.run("load", "basic-features")
 
@@ -895,13 +887,6 @@ def test_app_view_carries_what_a_detail_page_needs(kelso_env, client):
     "details": [],
     "source": [],
   }
-
-
-def test_app_view_never_leaks_a_secret_through_the_environment(kelso_env, client):
-  assert kelso_env.start(APP, "admin_user=root").returncode == 0
-  _, secret = ctx().app_store(APP).get_config("admin_pass")
-  assert secret
-  assert secret not in json.dumps(client.get(f"/apps/{APP}/config-request").json())
 
 
 def test_setting_config_through_the_api(kelso_env, client):

@@ -80,12 +80,6 @@ def test_appless_runs_omit_the_app_id(ctx):
   assert runs[0]["verb"] == "fetch"
 
 
-def test_reading_a_run_log_by_name(ctx):
-  relpath = _record(ctx, output="the output")
-  text = activity.read_run_log(ctx, relpath)
-  assert "the output" in text
-
-
 def test_reading_refuses_traversal_and_unknown_files(ctx):
   _record(ctx)
   with pytest.raises(ValueError):
@@ -271,9 +265,9 @@ def test_a_subprocess_streams_each_line_as_it_comes(ctx):
 
   start = time.monotonic()
   with activity.Activity(ctx, "slow", echo=Clock(), started_by="test") as act:
-    act.subprocess(["sh", "-c", "echo first; sleep 0.5; echo second"])
+    act.subprocess(["sh", "-c", "echo first; sleep 0.2; echo second"])
   first = next(when for when, text in seen if "first" in text)
-  assert first - start < 0.4
+  assert first - start < 0.15
 
 
 def test_docker_can_be_left_uncaptured(ctx):

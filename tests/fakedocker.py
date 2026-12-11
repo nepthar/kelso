@@ -9,6 +9,8 @@ import yaml
 
 from kelso.lib.restic import RESTIC_IMAGE
 
+_YAML = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
 try:
   from . import fakerestic
 except ImportError:  # As `bin/docker`, with tests/ itself on the path.
@@ -166,7 +168,9 @@ class FakeDocker:
 def _compose_app(cwd: Path) -> tuple[str, str]:
   """`(app_id, project)` for the compose file in `cwd`."""
   compose = cwd / "compose.yml"
-  doc = (yaml.safe_load(compose.read_text()) or {}) if compose.is_file() else {}
+  doc = (
+    (yaml.load(compose.read_text(), Loader=_YAML) or {}) if compose.is_file() else {}
+  )
   return cwd.name, str(doc.get("name") or "")
 
 

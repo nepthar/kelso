@@ -1,4 +1,7 @@
+import functools
+import importlib
 import io
+import itertools
 import json
 import os
 import re
@@ -14,10 +17,10 @@ import pytest
 
 import kelso.lib.docker
 import kelso.lib.doctor
+import kelso.lib.git
 import kelso.lib.lifecycle.rootfs
 import kelso.lib.lifecycle.updown
 import kelso.lib.restic
-from kelso.cli.main import run as cli_run
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import scan_bundles
 from kelso.lib.config import VAR_DIRS
@@ -26,9 +29,11 @@ from kelso.lib.store import JsonLogtabStore
 
 from .fakedocker import FakeDocker, FakeSubprocess, GuardDocker
 
-# The contention tests wait this out in full; 5s each is more than the rest of
-# the suite costs. Anything that asserts on the wait should read it from here.
-LOCK_TIMEOUT = 0.25
+# `kelso.cli.main` the attribute is the function; this is the module.
+cli_main = importlib.import_module("kelso.cli.main")
+
+# No waiting: a lock that is held is refused on the first try.
+LOCK_TIMEOUT = 0
 
 
 # A fixed phrase: what a root made by `kelso system init` holds.
@@ -172,7 +177,7 @@ class KelsoEnv:
     sys.stdin = stdin
     try:
       with redirect_stdout(out), redirect_stderr(err):
-        code = cli_run(list(args))
+        code = cli_main.run(list(args))
     finally:
       sys.stdin = original_stdin
     return Result(code, out.getvalue(), err.getvalue())
@@ -238,21 +243,53 @@ def _docker_not_in_a_vm(monkeypatch):
   monkeypatch.setattr("kelso.lib.config.docker_in_vm", lambda: False)
 
 
+_numbers = itertools.count()
+
+
+@pytest.fixture(scope="session")
+def session_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+  # `mktemp` lists every folder made so far to number the next one, which an
+  # autouse fixture would pay on every test. A folder under here is free.
+  return tmp_path_factory.mktemp("session")
+
+
+@pytest.fixture(scope="session")
+def docker_guard_dir(session_dir: Path) -> Path:
+  guard_dir = session_dir / "docker-guard"
+  guard_dir.mkdir()
+  guard = guard_dir / "docker"
+  guard.write_text(DOCKER_GUARD)
+  guard.chmod(0o755)
+  return guard_dir
+
+
+@pytest.fixture(scope="session", autouse=True)
+def one_parser():
+  # Every command would otherwise build the whole argparse tree again.
+  with pytest.MonkeyPatch.context() as patch:
+    patch.setattr(cli_main, "build_parser", functools.cache(cli_main.build_parser))
+    yield
+
+
+@pytest.fixture(autouse=True)
+def cpu_is_not_sampled(monkeypatch: pytest.MonkeyPatch) -> None:
+  # psutil sleeps for the length of the sample.
+  monkeypatch.setattr("psutil.cpu_percent", lambda interval=None: 0.0)
+
+
 @pytest.fixture(autouse=True)
 def block_real_docker(
   request: pytest.FixtureRequest,
-  tmp_path_factory: pytest.TempPathFactory,
+  docker_guard_dir: Path,
+  session_dir: Path,
   monkeypatch: pytest.MonkeyPatch,
 ):
   if "docker" in request.keywords:
     yield None
     return
 
-  guard_dir = tmp_path_factory.mktemp("docker-guard")
-  guard = guard_dir / "docker"
-  guard.write_text(DOCKER_GUARD)
-  guard.chmod(0o755)
-  log = guard_dir / "invocations.log"
+  guard_dir = docker_guard_dir
+  log = session_dir / f"docker-invocations-{next(_numbers)}.log"
 
   monkeypatch.setenv("DOCKER_GUARD_LOG", str(log))
   monkeypatch.setenv("PATH", f"{guard_dir}{os.pathsep}{os.environ['PATH']}")
@@ -266,6 +303,47 @@ def block_real_docker(
       + "  ".join(log.read_text().splitlines(keepends=True))
       + "\nUse the kelso_env fixture, whose fake docker is safe to call."
     )
+
+
+class GitStub:
+  """Stands in for `subprocess` in `kelso.lib.git`: git is never run.
+
+  `calls` lists each command, as one string. `replies` maps how a command
+  starts to what it prints; an exception there makes it fail, and a function
+  is called with the folder it ran in. The longest match answers.
+  """
+
+  def __init__(self) -> None:
+    self.calls: list[str] = []
+    self.replies: dict[str, Any] = {
+      "--version": "git version 2.45.0",
+      "rev-parse --show-toplevel": RuntimeError("not a git repository"),
+      # Kelso tells a checkout from a plain folder by its `.git`.
+      "init": lambda cwd: (cwd / ".git").mkdir(exist_ok=True),
+    }
+
+  def run(self, argv: list[str], cwd: Path | None = None, **_):
+    if argv[0] != "git":
+      raise FileNotFoundError(argv[0])
+    args = argv[1:]
+    while args[:1] == ["-c"]:
+      args = args[2:]
+    command = " ".join(args)
+    self.calls.append(command)
+    matches = [start for start in self.replies if command.startswith(start)]
+    reply = self.replies[max(matches, key=len)] if matches else ""
+    if callable(reply):
+      reply = reply(Path(cwd) if cwd else Path.cwd())
+    if isinstance(reply, Exception):
+      return subprocess.CompletedProcess(argv, 1, "", str(reply))
+    return subprocess.CompletedProcess(argv, 0, reply or "", "")
+
+
+@pytest.fixture(autouse=True)
+def git_stub(monkeypatch: pytest.MonkeyPatch) -> GitStub:
+  stub = GitStub()
+  monkeypatch.setattr(kelso.lib.git, "subprocess", stub)
+  return stub
 
 
 @pytest.fixture(autouse=True)
@@ -283,9 +361,11 @@ def addresses_are_on_host(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def block_real_systemd(tmp_path_factory: pytest.TempPathFactory, monkeypatch):
+def block_real_systemd(session_dir: Path, monkeypatch):
   monkeypatch.setattr("kelso.lib.service.has_systemd", lambda: False)
-  monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("xdg-config")))
+  xdg = session_dir / f"xdg-config-{next(_numbers)}"
+  xdg.mkdir()
+  monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
 
 
 @pytest.fixture

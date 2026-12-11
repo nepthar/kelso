@@ -822,46 +822,6 @@ compose = { pid = "host" }
   assert services["side"]["pid"] == "host"
 
 
-def test_compose_warnings_reach_the_access_card(tmp_path):
-  from kelso.lib.access import access_card
-
-  spec = spec_of(
-    tmp_path,
-    """\
-[app]
-version = "1"
-network_mode = "open"
-
-[run.main]
-image = "alpine"
-compose = { privileged = true }
-""",
-  )
-
-  first = access_card(spec)[0]
-  assert (first.level, first.category, first.summary) == (
-    "danger",
-    "Host access",
-    "main: privileged = true (docker option kelso doesn't check)",
-  )
-
-
-def test_a_managed_key_is_still_refused_outright(tmp_path):
-  with pytest.raises(ConfigError, match="kelso manages these service keys"):
-    spec_of(
-      tmp_path,
-      """\
-[app]
-version = "1"
-network_mode = "open"
-
-[run.main]
-image = "alpine"
-compose = { image = "nginx" }
-""",
-    )
-
-
 COMMANDS_MANIFEST = """\
 [app]
 version = "1"

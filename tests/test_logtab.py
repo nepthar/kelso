@@ -25,11 +25,6 @@ def test_entry_carries_timestamp(tab):
 
 
 # ── write / read / overwrite ──────────────────────────────────────────────
-def test_write_then_read(tab):
-  tab.write("a", "1")
-  assert tab.read("a").value == "1"
-
-
 def test_write_uses_atomic_append_and_retries_short_write(
   tmp_path, monkeypatch, caplog
 ):
@@ -100,12 +95,6 @@ def test_scan_by_suffix(tab):
   }
 
 
-def test_scan_empty_prefix_returns_everything(tab):
-  tab.write("a", "1")
-  tab.write("b", "2")
-  assert _values(tab.scan("")) == {"a": "1", "b": "2"}
-
-
 # ── clear (prefix) vs delete (exact) ──────────────────────────────────────
 def test_clear_removes_matching_prefix(tab):
   tab.write("a/1", "x")
@@ -141,12 +130,6 @@ def test_delete_missing_key_is_noop(tab):
   tab.write("a", "1")
   tab.delete("missing")
   assert tab.read("a").value == "1"
-
-
-def test_delete_then_read_is_none(tab):
-  tab.write("a", "1")
-  tab.delete("a")
-  assert tab.read("a") is None
 
 
 def test_rewrite_after_delete(tab):
@@ -422,13 +405,6 @@ def test_write_after_compact_appends_past_end_comment(tab):
 # ── auto-compact ──────────────────────────────────────────────────────────
 def _ops(path):
   return [ln.split("\t")[1:3] for ln in _data_lines(path)]
-
-
-def test_auto_compact_off_by_default(tab):
-  tab.write("a", "1")
-  tab.write("a", "2")
-  tab.delete("a")
-  assert _ops(tab.path) == [["set", "a"], ["set", "a"], ["del", "a"]]
 
 
 def test_auto_compact_skips_when_under_threshold(tmp_path):

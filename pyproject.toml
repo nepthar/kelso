@@ -68,7 +68,7 @@ testpaths = ["tests"]
 markers = [
     "docker: requires a real docker daemon (deselected by default)",
 ]
-addopts = "-m 'not docker' -n auto"
+addopts = "-m 'not docker'"
 
 [tool.ruff]
 target-version = "py312"
