@@ -1,6 +1,6 @@
-import os
 import ssl
 import threading
+import urllib.error
 import urllib.request
 from email.message import Message
 from urllib.request import Request
@@ -42,10 +42,13 @@ class Site:
   def __init__(self, monkeypatch):
     self.files = {}
     self.hits = []
+    self.down = False
     monkeypatch.setattr(icon, "_get", self.get)
 
   def get(self, url, deadline):
     self.hits.append(url)
+    if self.down:
+      raise icon.Unreachable
     path = url.split("://", 1)[1].partition("/")[2]
     kind, body = self.files.get("/" + path, (None, b""))
     return (kind, body, url) if kind else None
@@ -78,11 +81,6 @@ def _origin():
   return icon.app_origin(ctx.loaded_spec("probe"), ctx)
 
 
-def _age(path, seconds):
-  then = path.stat().st_mtime - seconds
-  os.utime(path, (then, then))
-
-
 def test_the_main_routes_host_port_is_asked_and_icon_svg_comes_first(probe, site):
   site.files = {"/icon.svg": ("image/svg+xml", SVG), "/favicon.ico": ("x", ICO)}
   origin = _origin()
@@ -103,43 +101,40 @@ def test_favicon_ico_is_next(probe, site):
   assert (probe / "icon.ico").exists()
 
 
-def test_what_was_found_is_kept_until_the_file_is_old(probe, site):
+def test_a_found_icon_is_never_looked_for_again(probe, site):
   site.files = {"/icon.svg": ("image/svg+xml", SVG)}
   _icon()
-  _icon()
+  site.files = {}
+  assert _icon() == ("image/svg+xml", SVG)
   assert len(site.hits) == 1
-  _age(probe / "icon.svg", icon.FOUND_FOR + 1)
-  site.files = {"/icon.svg": ("image/png", PNG)}
-  assert _icon() == ("image/png", PNG)
-  assert len(site.hits) == 2
-  assert sorted(p.name for p in probe.glob("icon.*")) == ["icon.png"]
 
 
-def test_nothing_found_is_remembered_for_less_time(probe, site):
+def test_an_app_that_answers_with_no_icon_is_not_asked_again(probe, site):
   assert _icon() is None
   hits = len(site.hits)
   assert (probe / icon.MISSED).exists()
+  site.files = {"/icon.svg": ("image/svg+xml", SVG)}
   assert _icon() is None
   assert len(site.hits) == hits
-  _age(probe / icon.MISSED, icon.MISSING_FOR + 1)
+
+
+def test_an_app_that_cannot_be_reached_is_asked_again(probe, site):
+  site.down = True
+  assert _icon() is None
+  assert list(probe.glob("icon.*")) == []
+  site.down = False
   site.files = {"/icon.svg": ("image/svg+xml", SVG)}
   assert _icon() == ("image/svg+xml", SVG)
-  assert not (probe / icon.MISSED).exists()
 
 
-def test_an_icon_found_once_is_kept_when_a_later_look_finds_nothing(probe, site):
+def test_loading_again_drops_what_was_kept(probe, site, kelso_env):
   site.files = {"/icon.svg": ("image/svg+xml", SVG)}
   _icon()
-  _age(probe / "icon.svg", icon.FOUND_FOR + 1)
+  assert kelso_env.run("load", "probe").returncode == 0
+  assert list(probe.glob("icon.*")) == []
   site.files = {}
-  assert _icon() == ("image/svg+xml", SVG)
-  assert (probe / icon.MISSED).exists()
-
-
-def test_loading_again_drops_the_icon(probe, site, kelso_env):
-  site.files = {"/icon.svg": ("image/svg+xml", SVG)}
   _icon()
-  (probe / icon.MISSED).touch()
+  assert (probe / icon.MISSED).exists()
   assert kelso_env.run("load", "probe").returncode == 0
   assert list(probe.glob("icon.*")) == []
 
@@ -174,13 +169,6 @@ def test_a_page_is_read_for_its_icon_link_on_the_same_origin_only(probe, site):
   assert _icon() == ("image/png", PNG)
   assert not any("elsewhere" in url for url in site.hits)
   assert site.hits[-1] == origin + "/manage/img/fav.png?v=2"
-
-
-def test_a_page_sends_kelsod_to_only_a_few_links(probe, site):
-  links = "".join(f'<link rel="icon" href="/{i}.png">' for i in range(10))
-  site.files = {"/": ("text/html", links.encode())}
-  assert _icon() is None
-  assert len(site.hits) == len(icon.FILES) + 1 + icon.MAX_LINKS
 
 
 @pytest.mark.parametrize(
@@ -237,6 +225,7 @@ def test_both_the_app_and_admin_apis_serve_it(probe, site, api):
   site.files = {}
   (probe / "icon.svg").unlink()
   assert client.get("/apps/probe/icon").status_code == 404
+  assert client.get("/apps/probe/icon").status_code == 404
 
 
 def test_icons_are_sandboxed_when_opened_from_kelsod(probe, site):
@@ -287,7 +276,8 @@ def test_one_look_has_one_budget_for_every_request(monkeypatch):
   Trickle.opened = 0
   monkeypatch.setattr(icon.time, "monotonic", clock)
   monkeypatch.setattr(icon._opener, "open", lambda url, timeout: Trickle())
-  assert icon.search("http://127.0.0.1:41000") is None
+  with pytest.raises(icon.Unreachable):
+    icon.search("http://127.0.0.1:41000")
   assert now[0] <= icon.BUDGET + 2
   # The first request used it all; no other started.
   assert Trickle.opened == 1
@@ -323,10 +313,24 @@ def test_a_failed_write_leaves_no_temp_file(probe, monkeypatch):
   monkeypatch.setattr(icon.os, "replace", full)
   with pytest.raises(OSError):
     icon._keep(probe, "image/svg+xml", SVG)
-  assert list(probe.glob(".icon.*")) == []
+  assert not any(p.name.startswith(".icon") for p in probe.iterdir())
 
 
 def test_no_proxy_is_asked_instead_of_the_app():
   # The default ProxyHandler, which reads http_proxy and the system's, is left out.
   handlers = icon._opener.handlers
   assert not any(isinstance(h, urllib.request.ProxyHandler) for h in handlers)
+
+
+def test_an_error_answer_is_an_answer_and_no_connection_is_not(monkeypatch):
+  def answers(url, timeout):
+    raise urllib.error.HTTPError(url, 404, "Not Found", Message(), None)
+
+  def refuses(url, timeout):
+    raise urllib.error.URLError(ConnectionRefusedError("refused"))
+
+  monkeypatch.setattr(icon._opener, "open", answers)
+  assert icon.search("http://127.0.0.1:41000") is None
+  monkeypatch.setattr(icon._opener, "open", refuses)
+  with pytest.raises(icon.Unreachable):
+    icon.search("http://127.0.0.1:41000")

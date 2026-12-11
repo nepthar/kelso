@@ -178,5 +178,6 @@ it, and see the app reach it without a restart.
 **App icons from kelsod.** `test_icon.py` fakes what an app answers. On a host:
 kelso-ui in `restrict` starts with only `pythonhosted.org` and shows apps'
 icons, kelso-gw's Routes page shows them through the app socket, an app
-answering on a self-signed port gives its icon, and a reload drops
+answering on a self-signed port gives its icon, an app first asked about
+while stopped gets its icon once started, and a reload drops
 `var/run/<app>/icon.*`.

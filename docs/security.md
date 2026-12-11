@@ -34,8 +34,9 @@ What follows from it:
   over TCP and has to be `open`.
 - **kelsod asks apps for their icons.** It asks an app only on that app's own
   host port, follows a redirect or an icon link only to that same port, and
-  keeps an answer only if it is an image under 256 KB. kelso-ui and kelso-gw
-  serve the icon so a browser will not run anything in it.
+  keeps an answer only if it is an image under 256 KB, until the app is next
+  loaded. kelso-ui and kelso-gw serve the icon so a browser will not run
+  anything in it.
 - **An agent you let run `kelso` has what you have.** Kelso is written so an
   agent never needs to see a secret, and it refuses to load an app that asks
   for something dangerous until a person says yes. Those are guard rails for

@@ -1,20 +1,21 @@
 """An app's icon, as the app itself serves it on its own host port.
 
-Kept in the app's run folder as `icon.<ext>`, and looked for again once the
-file is old enough. A look that finds nothing leaves `icon.none`. Loading the
-app drops both. Only ever fetches from the main route's (or first route's) host
-port: never a published domain, and never a redirect or link to anywhere else.
+Kept in the app's run folder as `icon.<ext>` until the app is next loaded,
+which is the only time it can change. An app that answers with no icon leaves
+`icon.none`, kept the same way; one that cannot be reached leaves nothing, so
+it is asked again. Only ever fetches from the main route's (or first route's)
+host port: never a published domain, and never a redirect or link elsewhere.
 """
 
 import os
 import re
 import ssl
-import tempfile
 import threading
 import time
 from html.parser import HTMLParser
 from http.client import HTTPException
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import urljoin, urlsplit
 from urllib.request import (
   HTTPRedirectHandler,
@@ -29,15 +30,11 @@ from kelso.lib.route_address import RouteAddressError
 from kelso.lib.run_layout import loaded_routes, route_host_port
 from kelso.lib.spec import AppSpec
 
-FOUND_FOR = 600
-MISSING_FOR = 60
 LIMIT = 256 * 1024
 TIMEOUT = 1.5
 # For every request one look makes: an app that answers slowly cannot hold it.
 BUDGET = 5.0
 FILES = ("/icon.svg", "/favicon.ico")
-# How many <link rel="icon"> a page may send kelsod to.
-MAX_LINKS = 4
 MISSED = "icon.none"
 
 # What an image file starts with, the type it is served as, and its extension.
@@ -83,26 +80,32 @@ _locks: dict[str, threading.Lock] = {}
 _locks_lock = threading.Lock()
 
 
+class Unreachable(Exception):
+  """The app did not answer in time, or at all: stopped, or still starting."""
+
+
 def _get(url: str, deadline: float) -> tuple[str, bytes, str] | None:
-  """(content type, body, final url), or None for an error, a body over LIMIT, or
-  `deadline` (a time.monotonic()) passing."""
+  """(content type, body, final url), or None for an error answer or a body over
+  LIMIT. Raises Unreachable past `deadline` (a time.monotonic()) or for no answer."""
   left = deadline - time.monotonic()
   if left <= 0:
-    return None
+    raise Unreachable
   try:
     with _opener.open(url, timeout=min(TIMEOUT, left)) as response:
       kind = response.headers.get_content_type()
       body = b""
       while len(body) <= LIMIT:
         if time.monotonic() > deadline:
-          return None
+          raise Unreachable
         chunk = response.read1(LIMIT + 1 - len(body))
         if not chunk:
           break
         body += chunk
       final = response.geturl()
-  except (OSError, ValueError, HTTPException):
+  except (HTTPError, ValueError):
     return None
+  except (OSError, HTTPException) as e:
+    raise Unreachable from e
   if not body or len(body) > LIMIT:
     return None
   return kind, body, final
@@ -156,7 +159,7 @@ def _linked(origin: str, deadline: float) -> tuple[str, bytes] | None:
   links = _Links()
   links.feed(got[1].decode("utf-8", "replace"))
   base = urljoin(got[2], links.base or "")
-  for href in links.icons[:MAX_LINKS]:
+  for href in links.icons:
     url = urljoin(base, href)
     if _same_origin(url, origin) and (found := _fetch(url, deadline)):
       return found
@@ -164,7 +167,9 @@ def _linked(origin: str, deadline: float) -> tuple[str, bytes] | None:
 
 
 def search(origin: str) -> tuple[str, bytes] | None:
-  """The icon the app at `origin` serves, as (type, body), within BUDGET."""
+  """The icon the app at `origin` serves, as (type, body), or None if it has none.
+
+  Raises Unreachable when the app does not answer within BUDGET."""
   deadline = time.monotonic() + BUDGET
   for path in FILES:
     if found := _fetch(origin + path, deadline):
@@ -195,33 +200,13 @@ def _kept(run_path: Path) -> Path | None:
   )
 
 
-def _fresh(path: Path | None, seconds: float) -> bool:
-  try:
-    return path is not None and time.time() - path.stat().st_mtime < seconds
-  except FileNotFoundError:
-    return False
-
-
 def _keep(run_path: Path, kind: str, body: bytes) -> None:
-  name = f"icon.{EXTENSIONS[kind]}"
-  with tempfile.NamedTemporaryFile(dir=run_path, prefix=".icon.", delete=False) as f:
-    try:
-      f.write(body)
-      f.close()
-      os.replace(f.name, run_path / name)
-    except BaseException:
-      Path(f.name).unlink(missing_ok=True)
-      raise
-  for path in run_path.glob("icon.*"):
-    if path.name != name:
-      path.unlink(missing_ok=True)
-
-
-def _due(run_path: Path) -> bool:
-  missed = run_path / MISSED
-  if missed.exists():
-    return not _fresh(missed, MISSING_FOR)
-  return not _fresh(_kept(run_path), FOUND_FOR)
+  incoming = run_path / ".icon.incoming"
+  try:
+    incoming.write_bytes(body)
+    os.replace(incoming, run_path / f"icon.{EXTENSIONS[kind]}")
+  finally:
+    incoming.unlink(missing_ok=True)
 
 
 def _read(run_path: Path) -> tuple[str, bytes] | None:
@@ -232,6 +217,10 @@ def _read(run_path: Path) -> tuple[str, bytes] | None:
     return None
 
 
+def _known(run_path: Path) -> bool:
+  return (run_path / MISSED).exists() or _kept(run_path) is not None
+
+
 def _lock(app: AppID) -> threading.Lock:
   with _locks_lock:
     return _locks.setdefault(app, threading.Lock())
@@ -240,19 +229,23 @@ def _lock(app: AppID) -> threading.Lock:
 def app_icon(app: AppID, ctx: KelsoCtx) -> tuple[str, bytes] | None:
   """The app's icon as (type, body), from its run folder or the app; None if none.
 
-  One look at a time per app. A look that finds nothing keeps the last icon
-  found, and looks again sooner."""
+  One look at a time per app; a request that waited uses what the look kept."""
   spec = ctx.loaded_spec(app)
   if spec is None:
     return None
   run_path = ctx.loaded_paths(app).run_path
-  if not _due(run_path):
+  if _known(run_path):
     return _read(run_path)
   with _lock(app):
-    if not _due(run_path):
+    if _known(run_path):
       return _read(run_path)
     origin = app_origin(spec, ctx)
-    found = search(origin) if origin else None
+    if origin is None:
+      return None
+    try:
+      found = search(origin)
+    except Unreachable:
+      return None
     try:
       if found:
         _keep(run_path, *found)
@@ -261,7 +254,7 @@ def app_icon(app: AppID, ctx: KelsoCtx) -> tuple[str, bytes] | None:
     except FileNotFoundError:
       # Unloaded while it looked.
       return None
-    return found or _read(run_path)
+    return found
 
 
 def drop_icon(run_path: Path) -> None:
