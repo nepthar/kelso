@@ -17,6 +17,7 @@ from kelso.lib.configflow.app import apply_app_config
 from kelso.lib.crypto import FernetCryptoEngine, MissingKeyEngine, NoopCryptoEngine
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.load import _hold_subdomain, generate_missing_config
+from kelso.lib.recovery import write_seed
 from kelso.lib.run_layout import load_run_data
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import AppStore
@@ -212,7 +213,7 @@ def test_config_unset_puts_a_value_back_to_the_default(kelso_env):
 def test_config_unset_refuses_a_generated_secret(kelso_env):
   assert kelso_env.run("load", BASIC).returncode == 0
   refused = kelso_env.run("config", BASIC, "--unset", "admin_pass")
-  assert refused.returncode != 0
+  assert refused.returncode == 2
   assert "kelso generated" in refused.stderr
 
 
@@ -261,3 +262,39 @@ def test_start_refuses_a_secret_under_another_key(kelso_env):
   run_data = load_run_data(ctx.require_loaded_spec(AppID(BASIC)), ctx)
   problems = [issue.problem for issue in run_data.start_blockers]
   assert any("admin_pass could not be decrypted" in p for p in problems)
+
+
+def _rekey_host(kelso_env) -> None:
+  write_seed(kelso_env.root / "conf" / "master.key", bytes(range(100, 116)))
+
+
+def test_load_refuses_a_secret_under_another_key(kelso_env):
+  assert kelso_env.run("load", BASIC).returncode == 0
+  assert kelso_env.run("config", BASIC, "admin_user=alice").returncode == 0
+  _rekey_host(kelso_env)
+  started = kelso_env.run("start", BASIC)
+  assert started.returncode != 0
+  assert "admin_pass could not be decrypted" in started.stderr
+  refused = kelso_env.run("load", BASIC)
+  assert refused.returncode != 0
+  assert "admin_pass could not be decrypted" in refused.stderr
+  assert f"kelso config {BASIC} admin_pass=-" in refused.stderr
+  assert kelso_env.run("ps", "-a").returncode == 0
+
+
+@pytest.mark.parametrize(
+  "args",
+  [
+    ["--unset", "admin_pass"],
+    ["--unset", "admin_user"],
+    ["--unset", "nope"],
+    ["log_level=warn", "--unset", "log_level"],
+    ["nope=1"],
+    ["admin_pass=hunter2"],
+  ],
+)
+def test_config_refusals_exit_2_and_change_nothing(kelso_env, args):
+  assert kelso_env.run("load", BASIC).returncode == 0
+  before = kelso_env.app_logtab(BASIC).read_text()
+  assert kelso_env.run("config", BASIC, *args).returncode == 2
+  assert kelso_env.app_logtab(BASIC).read_text() == before

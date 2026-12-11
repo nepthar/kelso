@@ -726,7 +726,7 @@ def test_config_of_a_loaded_app_reads_the_run_copy(kelso_env):
   assert "since_loading" not in kelso_env.run("config", BASIC).stdout
 
   refused = kelso_env.run("config", BASIC, "since_loading=x")
-  assert refused.returncode == 1
+  assert refused.returncode == 2
   assert "no config named 'since_loading'" in refused.stderr
 
 
@@ -761,16 +761,16 @@ def test_a_route_published_through_two_providers_is_reachable_at_both(kelso_env)
 
 
 @pytest.mark.parametrize(
-  "routes, error",
+  "routes, error, code",
   [
-    (["main=web,none"], "or none alone"),
-    (["main=web", "main=web"], "route.main given more than once"),
+    (["main=web,none"], "or none alone", 1),
+    (["main=web", "main=web"], "route.main given more than once", 2),
   ],
 )
-def test_a_bad_set_of_gateway_providers_is_refused(kelso_env, routes, error):
+def test_a_bad_set_of_gateway_providers_is_refused(kelso_env, routes, error, code):
   args = [f"route.{route}" for route in routes]
   refused = kelso_env.run("config", "routes-demo", *args)
-  assert refused.returncode == 1
+  assert refused.returncode == code
   assert error in refused.stderr
   ctx = KelsoCtx(load_config_file(kelso_env.config))
   assert ctx.app_store("routes-demo").get_route_assignment("main") is None
@@ -782,10 +782,10 @@ def test_config_set_secret(kelso_env):
 
   password = "hunter2"
   inline = kelso_env.run("config", BASIC, f"admin_pass={password}")
-  assert inline.returncode == 1
+  assert inline.returncode == 2
   assert "admin_pass=-" in inline.stderr
   two = kelso_env.run("config", BASIC, "admin_pass=-", "admin_user=-", input="x")
-  assert two.returncode == 1
+  assert two.returncode == 2
   assert "Only one NAME=-" in two.stderr
 
   stored = kelso_env.run("config", BASIC, "admin_pass=-", input=password)

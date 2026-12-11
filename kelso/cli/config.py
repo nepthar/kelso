@@ -3,13 +3,15 @@ import json
 import logging
 import shlex
 import sys
+from collections.abc import Sequence
 
 from tabulate import tabulate
 
 from kelso.cli.configform import collect
+from kelso.cli.confirm import Refused
 from kelso.cli.kv import parse_kv, read_secret
 from kelso.cli.remote import run_remote
-from kelso.lib.app_config import ConfigSource
+from kelso.lib.app_config import ConfigSource, unset_refusal
 from kelso.lib.apps import AppID
 from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG
 from kelso.lib.configflow import (
@@ -137,7 +139,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     spec = _config_spec(app, ctx)
     modes = [args.edit, args.json, args.json_response, bool(args.items or args.unset)]
     if sum(modes) > 1:
-      raise ValueError(
+      raise Refused(
         "Give one of NAME, NAME=VALUE, --unset, --edit, --json or --json-response"
       )
 
@@ -146,6 +148,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     elif args.json_response:
       raw = json.load(sys.stdin)
       response = ConfigResponse(raw.get("values", {}), tuple(raw.get("unset", ())))
+      _refuse_unsets(spec, response.unset)
       _report(apply_app_config(spec, response, ctx, pin=True), response, spec, ctx)
     elif args.edit:
       _edit(app, spec, ctx)
@@ -156,13 +159,13 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     elif len(args.items) == 1:
       _get(app_config_request(spec, ctx), args.items[0])
     else:
-      raise ValueError("Give one NAME to print, or NAME=VALUE pairs to set")
+      raise Refused("Give one NAME to print, or NAME=VALUE pairs to set")
 
 
 def _get(request: ConfigRequest, name: str) -> None:
   field = request.field(name)
   if field is None:
-    raise ValueError(
+    raise Refused(
       f"{request.title} has no config named {name!r}; "
       f"`kelso config {request.title}` lists them"
     )
@@ -182,7 +185,7 @@ def _get(request: ConfigRequest, name: str) -> None:
 def _read_typed(app: AppID, items: list[str]) -> dict[str, str]:
   typed = [item.partition("=")[0] for item in items if item.endswith(f"={FROM_STDIN}")]
   if len(typed) > 1:
-    raise ValueError(
+    raise Refused(
       "Only one NAME=- per call, since there is one stdin; "
       f"`kelso config {app} --edit` sets several"
     )
@@ -200,8 +203,9 @@ def _set(
   pairs = [parse_kv(item, "NAME=VALUE") for item in items]
   names = [name for name, _ in pairs] + unset
   if repeated := sorted({n for n in names if names.count(n) > 1}):
-    raise ValueError(f"{', '.join(repeated)} given more than once")
+    raise Refused(f"{', '.join(repeated)} given more than once")
 
+  _refuse_unsets(spec, unset)
   request = app_config_request(spec, ctx)
   values = {}
   for name, value in pairs:
@@ -209,7 +213,7 @@ def _set(
     if field is None:
       _refuse_unknown(spec, name)
     if field is not None and field.secret and name not in typed:
-      raise ValueError(
+      raise Refused(
         f"{name} is a secret, and would land in your shell history; "
         f"give it as {name}=- to type it, or pipe it on stdin"
       )
@@ -227,13 +231,19 @@ def _refuse_unknown(spec: AppSpec, name: str) -> None:
   volume = spec.volumes.get(volume_name)
   if name.startswith(BACKUP_PREFIX) and volume is not None:
     always = {"data": "always backed up"}.get(volume.kind, "never backed up")
-    raise ValueError(
+    raise Refused(
       f"Volume {volume_name} is a {volume.kind} volume, which is {always}; "
       f"only bulk volumes can be turned on or off"
     )
-  raise ValueError(
+  raise Refused(
     f"{spec.app} has no config named {name!r}; `kelso config {spec.app}` lists them"
   )
+
+
+def _refuse_unsets(spec: AppSpec, names: Sequence[str]) -> None:
+  for name in names:
+    if refusal := unset_refusal(spec, name):
+      raise Refused(refusal)
 
 
 def _edit(app: AppID, spec: AppSpec, ctx: KelsoCtx) -> None:
