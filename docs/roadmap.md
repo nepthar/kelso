@@ -82,18 +82,6 @@ Smaller 1.1 work, ordered roughly from higher to lower priority.
   its manifest can say `network_mode = "restrict"`, which ran healthy on a
   test host. To check first: the macOS setup, where kelso-ui reaches kelsod
   over TCP, and which kelsod socket kelso-gw may use.
-- **A default or something the operator set, merged in one place.** An app's
-  config is its manifest with what the operator stored laid over it. Today
-  loading copies every non-secret default into the store, so a default changed
-  in the manifest never arrives, a copied default looks the same as a value
-  the operator typed, and nothing can be unset back to the manifest's. About
-  eight readers each do their own fallback and can disagree. Stop copying
-  non-secret defaults (generated secrets still have to be made once and
-  stored), resolve every setting in one function that also says where each
-  value came from, show that in `kelso config` and the web UI, and add a way
-  to unset. The stored key names need not match manifest paths. To decide:
-  whether `subdomain` follows the manifest or stays frozen under published
-  routes, and what to do with stores that already hold copied defaults.
 
 ## Future ideas
 

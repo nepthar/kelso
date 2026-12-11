@@ -57,7 +57,10 @@ sidecar on top without maintaining a custom image.
    From there it is a loaded app like any other: `kelso status <app>` prints
    its URLs, `kelso logs <app> --tail 50` its output, `kelso stop <app>` stops
    it, and `kelso rm --purge <app>` removes it with its data. After editing
-   `manifest.toml`, run `kelso load --dev <path>`, which restarts it. A
+   `manifest.toml`, run `kelso load --dev <path>`, which restarts it. A new
+   config `default` takes effect then, unless the value was set with `kelso
+   config`: `kelso config <app>` says where each value comes from, and
+   `kelso config <app> --unset NAME` goes back to the manifest's. A
    `.klso.md` bundle has no folder to link: run it with `kelso start <path>`
    and `kelso load <path>` after each edit. Fetch the printed URL to verify the
    app answers.
