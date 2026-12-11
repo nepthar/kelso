@@ -22,10 +22,10 @@ FIELDS = (
   ("host", "Host", ("eq",)),
   ("method", "Method", ("eq",)),
   ("path", "Path", ("eq", "prefix")),
-  ("query", "Query", ("eq",)),
-  ("ua", "User-Agent", ("eq", "contains")),
+  ("query", "Query", ("eq", "missing")),
+  ("ua", "User-Agent", ("eq", "contains", "missing")),
   ("lang", "Accept-Language", ("missing", "eq")),
-  ("referer", "Referer", ("eq",)),
+  ("referer", "Referer", ("eq", "missing")),
 )
 HEADERS = {"ua": "User-Agent", "lang": "Accept-Language", "referer": "Referer"}
 OP_WORDS = {
@@ -44,7 +44,9 @@ def new_id(taken) -> str:
 
 
 def network(ip: str) -> str:
-  """The /24 of an IPv4 address, or the /48 of an IPv6 one."""
+  """The /24 of an IPv4 address, the /48 of an IPv6 one, or the CIDR itself if given one."""
+  if "/" in ip:
+    return str(ipaddress.ip_network(ip, strict=False))
   address = ipaddress.ip_address(ip)
   bits = 24 if address.version == 4 else 48
   return str(ipaddress.ip_network(f"{address}/{bits}", strict=False))
@@ -65,11 +67,13 @@ def form_from(entry: dict | None, your_ip: str) -> tuple[dict, set]:
     "path": e.get("path", ""),
     "path_op": "eq",
     "query": e.get("query", ""),
+    "query_op": "eq" if e.get("query") or not entry else "missing",
     "ua": e.get("user_agent", ""),
-    "ua_op": "eq",
+    "ua_op": "eq" if e.get("user_agent") or not entry else "missing",
     "lang": e.get("accept_language", ""),
     "lang_op": "eq" if e.get("accept_language") else "missing",
     "referer": e.get("referer", ""),
+    "referer_op": "eq" if e.get("referer") or not entry else "missing",
     "action": "drop",
     "mode": "log_only",
     "expiry": "1h",
@@ -87,15 +91,21 @@ def _predicate(field: str, op: str, value: str) -> dict:
     try:
       if op == "net":
         return {"field": "ip", "op": "in", "values": [network(value)]}
+      if "/" in value:
+        return {
+          "field": "ip",
+          "op": "eq",
+          "value": str(ipaddress.ip_network(value, strict=False)),
+        }
       return {"field": "ip", "op": "eq", "value": str(ipaddress.ip_address(value))}
     except ValueError:
-      raise ValueError(f"{value!r} is not an IP address.") from None
+      raise ValueError(f"{value!r} is not an IP address or CIDR.") from None
   where = (
     {"field": "header", "name": HEADERS[field]}
     if field in HEADERS
     else {"field": field}
   )
-  if op == "missing" or (not value and field in ("query", *HEADERS)):
+  if op == "missing":
     return where | {"op": "missing"}
   if not value:
     label = next(label for name, label, _ in FIELDS if name == field)

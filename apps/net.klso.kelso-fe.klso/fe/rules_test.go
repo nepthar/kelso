@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func strp(s string) *string { return &s }
@@ -192,6 +193,12 @@ func TestRecentRing(t *testing.T) {
 	if len(e.path) != 512 || len(e.host) != 128 {
 		t.Fatalf("truncation: path=%d host=%d", len(e.path), len(e.host))
 	}
+
+	// Truncation must not split multi-byte UTF-8 runes.
+	utf8Path := strings.Repeat("a", 510) + "éé"
+	if got := truncate(utf8Path, 511); !utf8.ValidString(got) || len(got) != 510 {
+		t.Fatalf("utf8 truncate: valid=%v len=%d got=%q", utf8.ValidString(got), len(got), got)
+	}
 }
 
 // startRulesGateway runs a gateway with a direct listener and a control socket.
@@ -252,7 +259,9 @@ func controlJSON(t *testing.T, client *http.Client, method, path, body string, o
 }
 
 type recentResp struct {
-	Entries []recentJSON `json:"entries"`
+	Entries   []recentJSON `json:"entries"`
+	StartedAt string       `json:"started_at"`
+	Reset     bool         `json:"reset"`
 }
 
 type rulesTestResp struct {
@@ -470,19 +479,30 @@ func TestRulesEndToEnd(t *testing.T) {
 		mustStatus(c, "/ok", http.StatusTeapot)
 	}
 
-	// Unrouted host: recorded, rules don't run.
+	// Unrouted host: rules still run (so scanners hitting bogus Host headers can
+	// be dropped/closed), while unmatched paths still return 404.
 	nope := &http.Client{Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{RootCAs: pki.rootPool, ServerName: "nope.example.test"},
 	}}
-	nopeReq, _ := http.NewRequest("GET", "https://"+gw.ListenAddr()+"/drop", nil)
-	nopeReq.Host = "nope.example.test"
-	resp, err := nope.Do(nopeReq)
+	nopeDropReq, _ := http.NewRequest("GET", "https://"+gw.ListenAddr()+"/drop", nil)
+	nopeDropReq.Host = "nope.example.test"
+	resp, err := nope.Do(nopeDropReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("unrouted /drop: %d, want 403", resp.StatusCode)
+	}
+	nopeMissReq, _ := http.NewRequest("GET", "https://"+gw.ListenAddr()+"/miss", nil)
+	nopeMissReq.Host = "nope.example.test"
+	resp, err = nope.Do(nopeMissReq)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
-		t.Fatalf("unrouted: %d", resp.StatusCode)
+		t.Fatalf("unrouted /miss: %d, want 404", resp.StatusCode)
 	}
 
 	var rec recentResp
@@ -518,8 +538,12 @@ func TestRulesEndToEnd(t *testing.T) {
 		t.Fatalf("close entries = %d, want >= 2 (%+v)", closes, got)
 	}
 	last := rec.Entries[len(rec.Entries)-1]
-	if last.Host != "nope.example.test" || last.Status != 404 || last.RuleID != "" {
-		t.Fatalf("unrouted entry: %+v", last)
+	prev := rec.Entries[len(rec.Entries)-2]
+	if prev.Host != "nope.example.test" || prev.Status != 403 || prev.RuleID != "drop" {
+		t.Fatalf("unrouted /drop entry: %+v", prev)
+	}
+	if last.Host != "nope.example.test" || last.Status != 404 || last.RuleID != "shadow" {
+		t.Fatalf("unrouted /miss entry: %+v", last)
 	}
 	first := rec.Entries[0]
 	if first.IP != "127.0.0.1" || first.Host != "app.example.test" || first.Method != "GET" || first.Query != "q=1" ||
@@ -529,7 +553,7 @@ func TestRulesEndToEnd(t *testing.T) {
 
 	var stats gatewayStatsSnapshot
 	controlJSON(t, ctl, "GET", "/v1/stats", "", &stats)
-	if stats.Rules[0].Hits < 7 || stats.Rules[1].Hits != 1 || stats.Rules[3].Hits != 1 {
+	if stats.Rules[0].Hits < 8 || stats.Rules[1].Hits != 2 || stats.Rules[3].Hits != 1 {
 		t.Fatalf("hits: %+v", stats.Rules)
 	}
 
@@ -661,6 +685,18 @@ func TestRecentLongPoll(t *testing.T) {
 		gw.recent.mu.Unlock()
 		if wake != nil {
 			t.Fatal("wake channel left behind")
+		}
+	})
+
+	t.Run("started mismatch resets immediately", func(t *testing.T) {
+		start := time.Now()
+		rec, code, err := getRecent(ctx, ctl, "after=999&wait=4s&started=2000-01-01T00:00:00.000Z")
+		if err != nil || code != 200 || !rec.Reset || rec.StartedAt == "" || len(rec.Entries) == 0 || time.Since(start) > time.Second {
+			t.Fatalf("code=%d err=%v reset=%v started=%q entries=%d took=%s", code, err, rec.Reset, rec.StartedAt, len(rec.Entries), time.Since(start))
+		}
+		same, code, err := getRecent(ctx, ctl, "after=4&wait=50ms&started="+rec.StartedAt)
+		if err != nil || code != 200 || same.Reset || same.StartedAt != rec.StartedAt {
+			t.Fatalf("same started: code=%d err=%v reset=%v started=%q", code, err, same.Reset, same.StartedAt)
 		}
 	})
 

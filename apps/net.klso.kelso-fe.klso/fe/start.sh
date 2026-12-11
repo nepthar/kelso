@@ -26,7 +26,6 @@ cd /fe
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /cache/kelso-fe .
 
 set -- \
-  gateway \
   -listen :443 \
   -control /run/kelso-fe/control.sock \
   -domain "$FE_DOMAIN" \

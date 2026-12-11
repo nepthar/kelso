@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const recentSize = 1000
@@ -96,10 +97,14 @@ func (e *recentEntry) view() reqView {
 
 var recordedHeaders = map[string]bool{"User-Agent": true, "Accept-Language": true, "Referer": true}
 
-// truncate copies s when cutting it, so the entry doesn't pin a large original.
+// truncate copies s when cutting it at a UTF-8 rune boundary, so the entry
+// doesn't pin a large original or emit invalid UTF-8.
 func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
 	}
 	return strings.Clone(s[:n])
 }

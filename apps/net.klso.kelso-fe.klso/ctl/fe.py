@@ -44,17 +44,28 @@ class Fe:
     return await self._ask("GET", "/v1/stats")
 
   async def recent(
-    self, after: int | None = None, wait: int | None = None
-  ) -> list[dict]:
-    """The recorded requests with a `seq` past `after`, oldest first.
+    self,
+    after: int | None = None,
+    wait: int | None = None,
+    started: str = "",
+  ) -> dict:
+    """Recorded requests past `after`, oldest first, with `started_at` and `reset`.
 
-    With `wait` (seconds, and `after`), kelso-fe holds the answer until there is one.
+    With `wait` (seconds, and `after`), kelso-fe holds the answer until a
+    request is recorded or `started` no longer matches its `started_at`.
     """
     params = {} if after is None else {"after": after}
+    if started:
+      params["started"] = started
     if wait and after is not None:
       wait = min(wait, WAIT_MAX)
       params |= {"wait": f"{wait}s", "timeout": wait + TIMEOUT}
-    return (await self._ask("GET", "/v1/recent", **params))["entries"]
+    body = await self._ask("GET", "/v1/recent", **params)
+    return {
+      "entries": body["entries"],
+      "started_at": body.get("started_at", ""),
+      "reset": bool(body.get("reset", False)),
+    }
 
   async def put_rules(self, rules: list[dict]) -> int:
     return (await self._ask("PUT", "/v1/conf_rules", {"rules": rules}))["rules"]

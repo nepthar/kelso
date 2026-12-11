@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -25,6 +26,108 @@ import (
 
 	"github.com/quic-go/quic-go"
 )
+
+const (
+	defaultIdleTimeout   = 2 * time.Minute
+	defaultStatsInterval = 10 * time.Minute
+	quicKeepAlive        = 10 * time.Second
+	quicMaxIdle          = 30 * time.Second
+)
+
+type trafficStats struct {
+	bytesIn      atomic.Int64
+	bytesOut     atomic.Int64
+	totalConns   atomic.Int64
+	activeConns  atomic.Int64
+	refusedConns atomic.Int64
+}
+
+func toAddrPort(addr net.Addr) (netip.AddrPort, error) {
+	switch a := addr.(type) {
+	case *net.TCPAddr:
+		return a.AddrPort(), nil
+	case *net.UDPAddr:
+		return a.AddrPort(), nil
+	default:
+		return netip.ParseAddrPort(addr.String())
+	}
+}
+
+func dialRelayQUIC(ctx context.Context, relayAddr string, cert tls.Certificate, relayPin string, relayRoots *x509.CertPool, insecureRelay bool) (*quic.Conn, func(), error) {
+	tlsConf := &tls.Config{
+		MinVersion:   tls.VersionTLS13,
+		NextProtos:   []string{alpn},
+		Certificates: []tls.Certificate{cert},
+	}
+
+	switch {
+	case relayPin != "":
+		// Pinning verifies the relay's exact SPKI hash instead of a CA chain.
+		tlsConf.InsecureSkipVerify = true
+		expected := []byte(relayPin)
+		tlsConf.VerifyPeerCertificate = func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+			if len(rawCerts) == 0 {
+				return errors.New("relay presented no certificate")
+			}
+			leaf, err := x509.ParseCertificate(rawCerts[0])
+			if err != nil {
+				return fmt.Errorf("parse relay certificate: %w", err)
+			}
+			got := spkiPin(leaf)
+			if subtle.ConstantTimeCompare([]byte(got), expected) != 1 {
+				return fmt.Errorf("relay pin mismatch: got sha256:%s, want sha256:%s", got, relayPin)
+			}
+			return nil
+		}
+	case insecureRelay:
+		tlsConf.InsecureSkipVerify = true
+	default:
+		host, _, err := net.SplitHostPort(relayAddr)
+		if err != nil {
+			return nil, nil, fmt.Errorf("parse relay addr %q: %w", relayAddr, err)
+		}
+		tlsConf.ServerName = host
+		tlsConf.RootCAs = relayRoots
+	}
+
+	quicConf := &quic.Config{
+		KeepAlivePeriod:       quicKeepAlive,
+		MaxIdleTimeout:        quicMaxIdle,
+		MaxIncomingStreams:    1024,
+		MaxIncomingUniStreams: -1,
+	}
+
+	udpAddr, err := net.ResolveUDPAddr("udp", relayAddr)
+	if err != nil {
+		return nil, nil, fmt.Errorf("resolve relay %q: %w", relayAddr, err)
+	}
+	// Pick a local UDP socket matching the resolved address family so IPv6
+	// relays work (quic.DialAddr binds IPv4zero).
+	network := "udp4"
+	if udpAddr.IP.To4() == nil {
+		network = "udp6"
+	}
+	udpConn, err := net.ListenUDP(network, nil)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listen %s: %w", network, err)
+	}
+
+	tr := &quic.Transport{Conn: udpConn}
+	dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	conn, err := tr.Dial(dialCtx, udpAddr, tlsConf, quicConf)
+	if err != nil {
+		_ = tr.Close()
+		_ = udpConn.Close()
+		return nil, nil, err
+	}
+	cleanup := func() {
+		_ = conn.CloseWithError(0, "gateway shutting down")
+		_ = tr.Close()
+		_ = udpConn.Close()
+	}
+	return conn, cleanup, nil
+}
 
 type RouteConfig struct {
 	Host               string   `json:"host"`
@@ -696,20 +799,8 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 // serve answers req unless a close rule decides; the caller does the closing.
 func (g *Gateway) serve(w *statusWriter, req *http.Request, view *reqView, now time.Time) (decide, shadow *compiledRule) {
-	rs := g.routing.Load()
-	route := rs.lookup(req.Host)
-	if route == nil {
-		http.NotFound(w, req)
-		return nil, nil
-	}
-
-	peerIP := remoteIPFromAddrString(req.RemoteAddr)
-	for _, h := range route.stripCanon {
-		req.Header.Del(h)
-	}
-
-	// Re-evaluate live IP policy so hot-reloaded allow/drop/auth lists take effect
-	// immediately even on already-open HTTP/2 keep-alive connections.
+	// Re-evaluate live IP policy and Layer-7 rules before route lookup so
+	// scanners hitting unrouted hosts are still governed (matching rules_test).
 	policy := policyFromContext(req.Context())
 	if view.ip.IsValid() {
 		policy = g.ipFilter.Lookup(view.ip)
@@ -733,6 +824,18 @@ func (g *Gateway) serve(w *statusWriter, req *http.Request, view *reqView, now t
 		case ruleAuth:
 			forceAuth = true
 		}
+	}
+
+	rs := g.routing.Load()
+	route := rs.lookup(req.Host)
+	if route == nil {
+		http.NotFound(w, req)
+		return decide, shadow
+	}
+
+	peerIP := remoteIPFromAddrString(req.RemoteAddr)
+	for _, h := range route.stripCanon {
+		req.Header.Del(h)
 	}
 
 	var authHeaders http.Header

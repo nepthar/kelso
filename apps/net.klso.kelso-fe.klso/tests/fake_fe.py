@@ -8,6 +8,7 @@ ASGITransport, in the same task: cancelling the client cancels the fake.
 import asyncio
 import json
 import time
+from urllib.parse import parse_qsl
 
 import httpx2
 
@@ -102,6 +103,11 @@ class FakeFe:
   async def _recent(self, query):
     after = int(query.get("after", "0"))
     wait = float(query.get("wait", "0s").rstrip("s"))
+    started = query.get("started", "")
+    reset = bool(started) and started != self.started_at
+    if reset:
+      after = 0
+      wait = 0.0
     deadline = time.monotonic() + wait
     self.holding += 1
     try:
@@ -114,7 +120,11 @@ class FakeFe:
       raise
     finally:
       self.holding -= 1
-    return 200, {"entries": [dict(e) for e in self.entries if e["seq"] > after]}
+    return 200, {
+      "entries": [dict(e) for e in self.entries if e["seq"] > after],
+      "started_at": self.started_at,
+      "reset": reset,
+    }
 
   async def answer(self, method, path, query, payload):
     if self.down:
@@ -141,7 +151,7 @@ class FakeFe:
         break
     path, raw = scope["path"], scope["query_string"].decode()
     self.calls.append((scope["method"], path + (f"?{raw}" if raw else "")))
-    query = dict(p.split("=", 1) for p in raw.split("&") if p)
+    query = dict(parse_qsl(raw, keep_blank_values=True))
     status, answer = await self.answer(
       scope["method"], path, query, json.loads(body or b"null")
     )

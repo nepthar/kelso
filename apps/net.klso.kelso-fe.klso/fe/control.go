@@ -81,7 +81,7 @@ func listenControlSocket(path string) (net.Listener, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listen control unix %s: %w", path, err)
 	}
-	if err := os.Chmod(path, 0600); err != nil {
+	if err := os.Chmod(path, 0660); err != nil {
 		_ = ln.Close()
 		_ = os.Remove(path)
 		return nil, fmt.Errorf("chmod control socket %s: %w", path, err)
@@ -302,12 +302,25 @@ func (g *Gateway) handleGetRecent(w http.ResponseWriter, r *http.Request) {
 		}
 		wait = d
 	}
+
+	startedAt := formatJSONTime(g.startedAt)
+	reset := false
+	if s := q.Get("started"); s != "" && s != startedAt {
+		reset = true
+		after = 0
+		wait = 0
+	}
+
 	entries := g.recent.wait(r.Context(), after, wait)
 	out := make([]recentJSON, 0, len(entries))
 	for i := range entries {
 		out = append(out, entries[i].json())
 	}
-	writeControlJSON(w, http.StatusOK, map[string]any{"entries": out})
+	writeControlJSON(w, http.StatusOK, map[string]any{
+		"entries":    out,
+		"started_at": startedAt,
+		"reset":      reset,
+	})
 }
 
 func (g *Gateway) handleRulesTest(w http.ResponseWriter, r *http.Request) {

@@ -1,4 +1,5 @@
 import asyncio
+import json
 import threading
 import time
 from datetime import UTC, datetime
@@ -9,7 +10,23 @@ import pytest
 import rules
 from conftest import ADMIN_PASSWORD, client, run
 from fake_fe import entry
+from server import Config, Controller
 from starlette.datastructures import FormData
+
+
+def parse_sse(text: str) -> list[tuple[str, dict]]:
+  events = []
+  for block in text.strip().split("\n\n"):
+    event, data = "", ""
+    for line in block.splitlines():
+      if line.startswith("event: "):
+        event = line[7:]
+      elif line.startswith("data: "):
+        data = line[6:]
+    if event:
+      events.append((event, json.loads(data)))
+  return events
+
 
 NOW = datetime(2026, 12, 11, 14, 0, tzinfo=UTC)
 HOSTILE = '<script>alert(1)</script>"><img src=x onerror=alert(2)>'
@@ -44,6 +61,11 @@ def test_ip_and_path_are_ticked_by_default_unless_it_is_your_address():
     ),
     (
       ("ip",),
+      {"ip": "203.0.113.0/20"},
+      [{"field": "ip", "op": "eq", "value": "203.0.112.0/20"}],
+    ),
+    (
+      ("ip",),
       {"ip": "203.0.113.9", "ip_op": "net"},
       [{"field": "ip", "op": "in", "values": ["203.0.113.0/24"]}],
     ),
@@ -73,7 +95,11 @@ def test_ip_and_path_are_ticked_by_default_unless_it_is_your_address():
       [{"field": "path", "op": "prefix", "value": "/wp-"}],
     ),
     (("query",), {"query": "a=1"}, [{"field": "query", "op": "eq", "value": "a=1"}]),
-    (("query",), {"query": ""}, [{"field": "query", "op": "missing"}]),
+    (
+      ("query",),
+      {"query": "", "query_op": "missing"},
+      [{"field": "query", "op": "missing"}],
+    ),
     (
       ("ua",),
       {"ua": "python-requests", "ua_op": "contains"},
@@ -86,7 +112,11 @@ def test_ip_and_path_are_ticked_by_default_unless_it_is_your_address():
         }
       ],
     ),
-    (("ua",), {"ua": ""}, [{"field": "header", "name": "User-Agent", "op": "missing"}]),
+    (
+      ("ua",),
+      {"ua": "", "ua_op": "missing"},
+      [{"field": "header", "name": "User-Agent", "op": "missing"}],
+    ),
     (
       ("lang",),
       {"lang": "en-GB", "lang_op": "missing"},
@@ -159,8 +189,9 @@ def test_the_builder_sets_action_mode_expiry_and_note():
   "ticked, values, says",
   [
     ((), {}, "Tick at least one field"),
-    (("ip",), {"ip": "nope"}, "is not an IP address"),
+    (("ip",), {"ip": "nope"}, "is not an IP address or CIDR"),
     (("path",), {"path": ""}, "Path is ticked but empty"),
+    (("ua",), {"ua": "", "ua_op": "contains"}, "User-Agent is ticked but empty"),
     (("path",), {"path": "/x", "path_op": "regex"}, "is not a way to match"),
     (("path",), {"path": "/x", "action": "explode"}, "Pick an action"),
     (("path",), {"path": "/x", "note": "n" * 201}, "at most 200"),
@@ -240,8 +271,8 @@ def test_sign_in_is_needed_for_every_page_and_form(ctl):
   c = client(ctl)
   for path in ("/", "/live", "/rules", "/rules/new", "/rules/new?seq=2"):
     assert c.get(path).headers.get("location") == "/sign-in", path
-  assert c.get("/live/requests").status_code == 401
-  assert c.get("/live/requests?after=1&wait=10").status_code == 401
+  assert c.get("/live/stream").status_code == 401
+  assert c.get("/live/stream?after=1&wait=10").status_code == 401
   assert c.get("/live/stats").status_code == 401
   for path in (
     "/rules",
@@ -271,41 +302,49 @@ def test_a_form_from_another_site_is_refused(admin):
   )
 
 
-def test_live_shows_the_figures_and_the_feed_passes_after_through(admin, fake):
+def test_live_shows_the_figures_and_the_stream_passes_after_through(admin, fake):
   page = admin.get("/live").text
   assert 'data-tile="dropped">17<' in page and "9.9 MB" in page
   assert admin.get("/live/stats").json()["tiles"]["dropped"] == ["17", "by IP policy"]
-  got = admin.get("/live/requests?after=1").json()
-  assert ("GET", "/v1/recent?after=1") in fake.calls
-  assert [e["seq"] for e in got["entries"]] == [2]
+  fake.calls.clear()
+  resp = admin.get("/live/stream?after=1&once=1")
+  assert resp.headers["content-type"].startswith("text/event-stream")
+  assert ("GET", "/v1/stats") not in fake.calls
+  assert ("GET", "/v1/recent?after=1&wait=15s") in fake.calls
+  ev, got = parse_sse(resp.text)[0]
+  assert ev == "batch" and [e["seq"] for e in got["entries"]] == [2]
   assert got["entries"][0]["browser"] == "python-requests"
-  assert admin.get("/live/requests").json()["entries"][0]["browser"] == "Firefox"
+  first_ev, first_got = parse_sse(admin.get("/live/stream?once=1").text)[0]
+  assert first_ev == "batch" and first_got["entries"][0]["browser"] == "Firefox"
   assert ("GET", "/v1/recent") in fake.calls
 
 
-def test_the_feed_passes_wait_through_and_is_held_until_a_request_is_recorded(
+def test_the_stream_passes_wait_through_and_is_held_until_a_request_is_recorded(
   admin, fake
 ):
   started = time.monotonic()
-  assert admin.get("/live/requests?after=2&wait=1").json()["entries"] == []
+  idle = admin.get("/live/stream?after=2&wait=1&once=1")
+  assert idle.text == ": keepalive\n\n"
   assert time.monotonic() - started >= 0.9
   assert ("GET", "/v1/recent?after=2&wait=1s") in fake.calls
   # No `after`, no holding: the first ask gets the history at once.
-  admin.get("/live/requests?wait=10")
+  admin.get("/live/stream?wait=10&once=1")
   assert fake.calls[-1] == ("GET", "/v1/recent")
-  assert admin.get("/live/requests?after=2&wait=31").status_code == 422
+  assert admin.get("/live/stream?after=2&wait=31&once=1").status_code == 422
 
   threading.Timer(0.2, lambda: fake.add(path="/late")).start()
   started = time.monotonic()
-  held = admin.get("/live/requests?after=2&wait=10").json()
-  assert [e["path"] for e in held["entries"]] == ["/late"]
+  ev, held = parse_sse(admin.get("/live/stream?after=2&wait=10&once=1").text)[0]
+  assert ev == "batch" and [e["path"] for e in held["entries"]] == ["/late"]
   assert time.monotonic() - started < 5
 
 
-def test_a_feed_ask_that_fails_says_why(admin, fake):
+def test_a_stream_that_fails_emits_down_event(admin, fake):
   fake.down = True
-  failed = admin.get("/live/requests?after=2&wait=10")
-  assert failed.status_code == 502 and "not answering" in failed.json()["error"]
+  failed = admin.get("/live/stream?after=2&wait=10&once=1")
+  assert failed.status_code == 200
+  ev, body = parse_sse(failed.text)[0]
+  assert ev == "down" and "not answering" in body["error"]
 
 
 def test_a_cancelled_ask_hangs_up_on_kelso_fe(ctl, fake):
@@ -314,14 +353,14 @@ def test_a_cancelled_ask_hangs_up_on_kelso_fe(ctl, fake):
     await asyncio.sleep(0.1)
     assert fake.holding == 1
     asking.cancel()
-    await asyncio.sleep(0.05)
+    await asyncio.gather(asking, return_exceptions=True)
     return fake.holding, fake.hung_up
 
   assert run(go()) == (0, 1)
 
 
 def test_a_browser_that_leaves_the_live_page_hangs_up_on_kelso_fe(admin, ctl, fake):
-  """Drives the app as uvicorn would, with the browser going away mid-ask."""
+  """Drives the app as uvicorn would, with the browser going away mid-stream."""
   cookie = "; ".join(f"{k}={v}" for k, v in admin.cookies.items())
   scope = {
     "type": "http",
@@ -332,8 +371,8 @@ def test_a_browser_that_leaves_the_live_page_hangs_up_on_kelso_fe(admin, ctl, fa
     "server": ("fe.test", 443),
     "client": ("127.0.0.1", 1),
     "root_path": "",
-    "path": "/live/requests",
-    "raw_path": b"/live/requests",
+    "path": "/live/stream",
+    "raw_path": b"/live/stream",
     "query_string": b"after=2&wait=10",
     "headers": [(b"host", b"fe.test"), (b"cookie", cookie.encode())],
   }
@@ -369,8 +408,12 @@ def test_hostile_request_text_is_escaped(admin, fake):
   )
   page = admin.get("/rules/new?seq=3").text
   assert HOSTILE not in page and "&lt;script&gt;" in page
-  # The feed is JSON, and the page's script only ever sets textContent.
-  assert admin.get("/live/requests").headers["content-type"] == "application/json"
+  # The stream sends JSON over SSE, and live.js only ever sets textContent.
+  assert (
+    admin.get("/live/stream?once=1")
+    .headers["content-type"]
+    .startswith("text/event-stream")
+  )
   live_js = (Path(__file__).parent.parent / "ctl/static/js/live.js").read_text()
   assert "innerHTML" not in live_js and "insertAdjacentHTML" not in live_js
 
@@ -520,15 +563,78 @@ def test_the_theme_switch_is_kept(admin, ctl):
   )
 
 
-def test_the_feed_starts_over_when_kelso_fe_has_restarted(admin, fake):
-  first = admin.get("/live/requests").json()
+def test_the_stream_starts_over_when_kelso_fe_has_restarted(admin, fake):
+  _, first = parse_sse(admin.get("/live/stream?once=1").text)[0]
   assert first["started_at"] == fake.started_at and not first["reset"]
   old = first["started_at"]
   fake.started_at = "2026-12-11T15:00:00.000Z"
   fake.entries = [entry(1, path="/after-restart")]
-  again = admin.get(f"/live/requests?after=2&wait=10&started={old}").json()
-  assert again["reset"] and again["started_at"] == fake.started_at
+  ev, again = parse_sse(
+    admin.get(f"/live/stream?after=2&wait=10&started={old}&once=1").text
+  )[0]
+  assert ev == "batch" and again["reset"] and again["started_at"] == fake.started_at
   assert [e["path"] for e in again["entries"]] == ["/after-restart"]
-  assert fake.calls[-1] == ("GET", "/v1/recent")
-  same = admin.get(f"/live/requests?after=1&wait=1&started={fake.started_at}").json()
-  assert not same["reset"] and same["entries"] == []
+  same = admin.get(f"/live/stream?after=1&wait=1&started={fake.started_at}&once=1")
+  assert same.text == ": keepalive\n\n"
+
+
+def test_dev_mode_cookie_is_not_marked_secure(tmp_path, fake):
+  db.migrate(tmp_path / "controller.db")
+  ctl = Controller(
+    Config(data_dir=tmp_path, admin_password=ADMIN_PASSWORD, dev_mode=True),
+    fe_transport=fake.transport(),
+  )
+  try:
+    c = client(ctl)
+    resp = c.post("/sign-in", data={"password": ADMIN_PASSWORD})
+    assert resp.status_code == 303
+    cookie_hdr = resp.headers["set-cookie"]
+    assert "kelso_fe_admin=" in cookie_hdr and "Secure" not in cookie_hdr
+  finally:
+    run(ctl.fe.close())
+    ctl.close()
+
+
+def test_concurrent_wrong_sign_ins_cannot_bypass_throttle(ctl):
+  import httpx2
+
+  async def go():
+    async with httpx2.AsyncClient(
+      transport=httpx2.ASGITransport(app=ctl.admin),
+      base_url="https://fe.test",
+      headers={"origin": "https://fe.test"},
+    ) as c:
+      responses = await asyncio.gather(
+        *(c.post("/sign-in", data={"password": f"bad-{i}"}) for i in range(15))
+      )
+      return [r.status_code for r in responses]
+
+  codes = run(go())
+  assert codes.count(401) == 10 and codes.count(429) == 5
+
+
+def test_concurrent_rule_mutations_do_not_drop_edits(ctl, fake):
+  async def go():
+    await asyncio.gather(
+      *(
+        ctl.mutate(
+          lambda listed, i=i: (
+            listed
+            + [
+              {
+                "id": f"r-{i}",
+                "mode": "log_only",
+                "action": "drop",
+                "when": [{"field": "path", "op": "eq", "value": f"/{i}"}],
+              }
+            ],
+            None,
+          )
+        )
+        for i in range(5)
+      )
+    )
+
+  run(go())
+  assert {r["id"] for r in ctl.store.rules()} == {f"r-{i}" for i in range(5)}
+  assert len(fake.puts[-1]) == 5

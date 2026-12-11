@@ -1,7 +1,7 @@
 """The controller's entrypoint: kelso-fe's rules and the admin pages that make them.
 
-It listens on :8001 in plain http. How that is reached from outside (a listener
-in kelso-fe that rules never apply to) is not decided yet.
+It listens on :8001 in plain http and is kept unpublished until fronted by an
+admin listener of its own in kelso-fe that rules never apply to.
 """
 
 import asyncio
@@ -52,33 +52,51 @@ class Controller:
     self.web = web.Web(config.instance_id, theme=lambda: self.store.setting("theme"))
     self.admin = admin.build_admin(self)
 
+  async def sync(self, started: str | None) -> bool:
+    """Pushes stored rules if `started` differs from the kelso-fe we last pushed to."""
+    if not started or started == self.pushed_to:
+      return False
+    async with self._pushing:
+      if started == self.pushed_to:
+        return False
+      # Once the controller owns IP lists, push conf_allowlist before anything else.
+      await self.fe.put_rules(self.store.rules())
+      self.pushed_to = started
+      log.info("pushed the rules to kelso-fe started_at=%s", started)
+      return True
+
   async def stats(self) -> dict:
     """kelso-fe's stats, once it holds our rules. Raises fe.Down or fe.Refused."""
     try:
       stats = await self.fe.stats()
+      if await self.sync(stats.get("started_at")):
+        stats = await self.fe.stats()
     except fe.Down:
-      self.pushed_to = None
-      raise
-    started = stats.get("started_at")
-    if started != self.pushed_to:
       async with self._pushing:
-        # Once the controller owns IP lists, push conf_allowlist before anything else.
-        await self.fe.put_rules(self.store.rules())
-      self.pushed_to = started
-      log.info("pushed the rules to kelso-fe started_at=%s", started)
+        self.pushed_to = None
+      raise
     return stats
 
-  async def change(self, rules: list[dict]) -> None:
-    """Pushes the whole new list, then keeps it. Raises fe.Refused and keeps nothing.
+  async def mutate(self, fn):
+    """Runs `fn(rules)` -> `(new_rules, result)` under the push lock, pushes, then keeps.
 
-    With kelso-fe down it is kept anyway, and pushed when kelso-fe answers.
+    Raises fe.Refused (or ValueError from `fn`) and keeps nothing. With kelso-fe
+    down the new list is kept anyway, and pushed when kelso-fe answers.
     """
     async with self._pushing:
+      new_rules, result = fn(self.store.rules())
+      if new_rules is None:
+        return result
       try:
-        await self.fe.put_rules(rules)
+        await self.fe.put_rules(new_rules)
       except fe.Down:
         self.pushed_to = None
-      self.store.replace(rules)
+      self.store.replace(new_rules)
+      return result
+
+  async def change(self, rules: list[dict]) -> None:
+    """Pushes the whole new list, then keeps it. Raises fe.Refused and keeps nothing."""
+    await self.mutate(lambda _: (rules, None))
 
   async def watch(self) -> None:
     """Keeps kelso-fe holding our rules, though no page is open."""
@@ -98,7 +116,7 @@ class Controller:
 
 
 async def serve(ctl: Controller, host: str, port: int) -> None:
-  """Serves the admin app until a signal stops it; held long-polls get 2 seconds."""
+  """Serves the admin app until a signal stops it; open SSE streams get 2 seconds."""
   served = uvicorn.Config(
     ctl.admin, host=host, port=port, log_level="warning", timeout_graceful_shutdown=2
   )
@@ -107,6 +125,7 @@ async def serve(ctl: Controller, host: str, port: int) -> None:
     await uvicorn.Server(served).serve()
   finally:
     watching.cancel()
+    await asyncio.gather(watching, return_exceptions=True)
     await ctl.fe.close()
 
 

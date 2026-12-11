@@ -193,7 +193,7 @@ def start_fe() -> subprocess.Popen:
     capture_output=True,
   )
   proc = subprocess.Popen(
-    [binary, "gateway", "-dev", "-control", sock, "-cert", cert, "-key", key]
+    [binary, "-dev", "-control", sock, "-cert", cert, "-key", key]
   )
   for _ in range(100):
     if os.path.exists(sock) or proc.poll() is not None:

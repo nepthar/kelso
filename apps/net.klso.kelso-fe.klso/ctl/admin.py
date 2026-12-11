@@ -1,7 +1,8 @@
-"""The admin pages: Live (kelso-fe's counters and request feed), the rule builder, and Rules."""
+"""The admin pages: Live (kelso-fe's counters and live SSE request stream), the rule builder, and Rules."""
 
 import asyncio
 import hmac
+import json
 import logging
 import secrets
 import time
@@ -11,7 +12,7 @@ import rules
 import themes
 import web
 from fastapi import FastAPI, Form, Query, Request
-from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from paths import local_path
 
@@ -21,11 +22,18 @@ SESSION_SECONDS = 12 * 3600
 WRONG_PER_MINUTE = 10
 SIGN_IN_SECONDS = 0.05
 TOP_IPS = 5
-POLLED = ("/live/requests", "/live/stats")
+STREAM_WAIT = 15
+STREAM_COALESCE = 0.15
+STREAM_RETRY = 2.0
+POLLED = ("/live/stream", "/live/stats")
 
 
 def _done(to: str) -> RedirectResponse:
   return RedirectResponse(to, status_code=303)
+
+
+def _sse(event: str, payload: dict) -> str:
+  return f"event: {event}\ndata: {json.dumps(payload)}\n\n"
 
 
 def tiles(stats: dict | None) -> dict[str, tuple[str, str]]:
@@ -56,11 +64,6 @@ def tiles(stats: dict | None) -> dict[str, tuple[str, str]]:
   }
 
 
-async def _hung_up(request) -> None:
-  while (await request.receive())["type"] != "http.disconnect":
-    pass
-
-
 def _network(ip: str) -> str:
   try:
     return rules.network(ip)
@@ -72,8 +75,10 @@ def build_admin(ctl) -> FastAPI:
   app_web = ctl.web
   cfg = ctl.config
   cookie_name = "kelso_fe_admin" if cfg.dev_mode else "__Host-kelso_fe_admin"
+  cookie_secure = not cfg.dev_mode
   sessions: dict[str, float] = {}
   wrong: list[float] = []
+  sign_in_lock = asyncio.Lock()
 
   admin = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
   admin.mount("/static", StaticFiles(directory=web.HERE / "static"), name="static")
@@ -131,37 +136,40 @@ def build_admin(ctl) -> FastAPI:
 
   @admin.post("/sign-in")
   async def sign_in(request: Request, password: str = Form("")):
-    started = time.monotonic()
-    now = time.time()
-    wrong[:] = [t for t in wrong if t > now - 60]
     address = web.client_address(request)
-    if len(wrong) >= WRONG_PER_MINUTE:
-      log.info("admin sign-in refused address=%s", address)
-      return _sign_in_page(
-        request, "Too many wrong attempts. Try again in a minute.", 429
+    async with sign_in_lock:
+      started = time.monotonic()
+      now = time.time()
+      wrong[:] = [t for t in wrong if t > now - 60]
+      if len(wrong) >= WRONG_PER_MINUTE:
+        log.info("admin sign-in refused address=%s", address)
+        return _sign_in_page(
+          request, "Too many wrong attempts. Try again in a minute.", 429
+        )
+      # kelso will not start the app with admin_password unset; empty never matches.
+      right = bool(cfg.admin_password) and hmac.compare_digest(
+        password.encode(), cfg.admin_password.encode()
       )
-    # kelso will not start the app with admin_password unset; empty never matches.
-    right = bool(cfg.admin_password) and hmac.compare_digest(
-      password.encode(), cfg.admin_password.encode()
-    )
-    # Every answer takes as long, so how long one took says little.
-    await asyncio.sleep(max(0, SIGN_IN_SECONDS - (time.monotonic() - started)))
-    if not right:
-      wrong.append(now)
-      log.info("admin sign-in wrong address=%s", address)
-      return _sign_in_page(request, "Wrong password.", 401)
+      # Every answer takes as long, so how long one took says little.
+      await asyncio.sleep(max(0, SIGN_IN_SECONDS - (time.monotonic() - started)))
+      if not right:
+        wrong.append(now)
+        log.info("admin sign-in wrong address=%s", address)
+        return _sign_in_page(request, "Wrong password.", 401)
     log.info("admin sign-in ok address=%s", address)
     token = secrets.token_urlsafe(32)
     sessions[token] = now + SESSION_SECONDS
     response = _done("/live")
-    response.set_cookie(cookie_name, token, secure=True, httponly=True, samesite="lax")
+    response.set_cookie(
+      cookie_name, token, secure=cookie_secure, httponly=True, samesite="lax"
+    )
     return response
 
   @admin.post("/sign-out")
   async def sign_out(request: Request):
     sessions.pop(request.cookies.get(cookie_name, ""), None)
     response = _done("/sign-in")
-    response.delete_cookie(cookie_name, path="/", secure=True)
+    response.delete_cookie(cookie_name, path="/", secure=cookie_secure)
     return response
 
   @admin.post("/theme")
@@ -196,44 +204,76 @@ def build_admin(ctl) -> FastAPI:
     hits = {r["id"]: r["hits"] for r in (stats or {}).get("rules") or []}
     return {"tiles": tiles(stats), "hits": hits, "started_at": started, "error": error}
 
-  @admin.get("/live/requests")
-  async def live_requests(
+  @admin.get("/live/stream")
+  async def live_stream(
     request: Request,
     after: int | None = Query(None, ge=0),
-    wait: int | None = Query(None, ge=1, le=fe.WAIT_MAX),
+    wait: int = Query(STREAM_WAIT, ge=1, le=fe.WAIT_MAX),
     started: str = "",
+    once: bool = False,
   ):
-    """Requests past `after`, held up to `wait` seconds until there is one.
+    """Server-Sent Events stream of recorded requests, held on kelso-fe's wake channel.
 
-    `started` is the kelso-fe the page last heard from. One started since
-    counts from 1 again, so the answer is its whole buffer, with `reset`.
-    Leaving the page hangs up on kelso-fe too, so a held ask never outlives it.
+    Uses a single GET /v1/recent call per batch (no extra /v1/stats round-trip);
+    kelso-fe returns `started_at` and `reset` directly. Leaving the page cancels
+    the held request to kelso-fe cleanly.
     """
-    stats, error = await _stats()
-    if not stats:
-      return JSONResponse({"entries": [], "error": error}, status_code=502)
-    reset = bool(started) and started != stats["started_at"]
-    if reset:
-      after = wait = None
-    asking = asyncio.create_task(ctl.fe.recent(after, wait))
-    gone = asyncio.create_task(_hung_up(request))
-    await asyncio.wait({asking, gone}, return_when=asyncio.FIRST_COMPLETED)
-    gone.cancel()
-    if not asking.done():
-      asking.cancel()
-      return Response(status_code=499)
-    try:
-      entries = asking.result()
-    except (fe.Down, fe.Refused) as e:
-      return JSONResponse({"entries": [], "error": str(e)}, status_code=502)
-    for e in entries:
-      e["browser"] = web.browser(e.get("user_agent", ""))
-    return {
-      "entries": entries,
-      "started_at": stats["started_at"],
-      "reset": reset,
-      "error": "",
-    }
+
+    async def events():
+      cursor = after
+      seen_started = started
+      while True:
+        hold = wait if cursor is not None else None
+        try:
+          got = await ctl.fe.recent(cursor, hold, started=seen_started)
+        except (fe.Down, fe.Refused) as e:
+          if isinstance(e, fe.Down):
+            async with ctl._pushing:
+              ctl.pushed_to = None
+          yield _sse("down", {"error": str(e)})
+          if once:
+            return
+          await asyncio.sleep(STREAM_RETRY)
+          continue
+
+        fe_started = got["started_at"]
+        reset = got["reset"] or (bool(seen_started) and seen_started != fe_started)
+        seen_started = fe_started
+        if fe_started and fe_started != ctl.pushed_to:
+          try:
+            await ctl.sync(fe_started)
+          except (fe.Down, fe.Refused) as e:
+            log.warning("%s", e)
+
+        entries = got["entries"]
+        for e in entries:
+          e["browser"] = web.browser(e.get("user_agent", ""))
+
+        initial = cursor is None
+        if entries:
+          cursor = entries[-1]["seq"]
+        elif initial or reset:
+          cursor = 0
+
+        if initial or reset or entries:
+          yield _sse(
+            "batch",
+            {"entries": entries, "started_at": fe_started, "reset": reset},
+          )
+          if once:
+            return
+          if entries:
+            await asyncio.sleep(STREAM_COALESCE)
+        else:
+          yield ": keepalive\n\n"
+          if once:
+            return
+
+    return StreamingResponse(
+      events(),
+      media_type="text/event-stream",
+      headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
   # -- The rule builder -------------------------------------------------------
 
@@ -260,7 +300,8 @@ def build_admin(ctl) -> FastAPI:
     entry, error = None, ""
     if seq is not None:
       try:
-        entry = next((e for e in await ctl.fe.recent() if e["seq"] == seq), None)
+        recent = (await ctl.fe.recent())["entries"]
+        entry = next((e for e in recent if e["seq"] == seq), None)
         if entry is None:
           error = "That request is no longer among the last 1,000 kelso-fe keeps."
       except (fe.Down, fe.Refused) as e:
@@ -281,7 +322,9 @@ def build_admin(ctl) -> FastAPI:
       rule = rules.build(posted, "r-test", rules.utcnow())
       found = await ctl.fe.test_rule(rule)
     except (ValueError, fe.Down) as e:
-      return _builder(request, form, ticked, str(e), status=400)
+      return _builder(
+        request, form, ticked, str(e), status=400, fe_up=not isinstance(e, fe.Down)
+      )
     ips = found.get("ips") or {}
     yours = web.client_address(request)
     result = {
@@ -296,12 +339,15 @@ def build_admin(ctl) -> FastAPI:
   @admin.post("/rules")
   async def add_rule(request: Request):
     posted, form, ticked = await _posted(request)
-    listed = ctl.store.rules()
-    try:
+
+    def _add(listed):
       rule = rules.build(
         posted, rules.new_id({r["id"] for r in listed}), rules.utcnow()
       )
-      await ctl.change(listed + [rule])
+      return listed + [rule], rule
+
+    try:
+      rule = await ctl.mutate(_add)
     except ValueError as e:
       return _builder(request, form, ticked, str(e), status=400)
     log.info("rule added id=%s %s", rule["id"], rules.summary(rule))
@@ -337,42 +383,48 @@ def build_admin(ctl) -> FastAPI:
   async def rules_page(request: Request):
     return await _rules_page(request)
 
-  async def _changed(request, listed):
-    try:
-      await ctl.change(listed)
-    except fe.Refused as e:
-      return await _rules_page(request, str(e), 400)
-    return _done("/rules")
-
   def _find(listed, rule_id):
     return next((i for i, r in enumerate(listed) if r["id"] == rule_id), None)
 
   @admin.post("/rules/{rule_id}/mode")
   async def set_mode(request: Request, rule_id: str, mode: str = Form("")):
-    listed = ctl.store.rules()
-    i = _find(listed, rule_id)
-    if i is None or mode not in rules.MODES:
-      return await _rules_page(
-        request, "That rule is gone, or that is not a mode.", 400
-      )
-    listed[i]["mode"] = mode
+    def _set(listed):
+      i = _find(listed, rule_id)
+      if i is None or mode not in rules.MODES:
+        raise ValueError("That rule is gone, or that is not a mode.")
+      listed[i]["mode"] = mode
+      return listed, None
+
+    try:
+      await ctl.mutate(_set)
+    except ValueError as e:
+      return await _rules_page(request, str(e), 400)
     log.info("rule mode id=%s mode=%s", rule_id, mode)
-    return await _changed(request, listed)
+    return _done("/rules")
 
   @admin.post("/rules/{rule_id}/move")
   async def move(request: Request, rule_id: str, to: str = Form("")):
-    listed = ctl.store.rules()
-    i = _find(listed, rule_id)
-    j = None if i is None else i + {"up": -1, "down": 1}.get(to, 0)
-    if i is None or j == i or not 0 <= j < len(listed):
-      return _done("/rules")
-    listed[i], listed[j] = listed[j], listed[i]
-    return await _changed(request, listed)
+    def _move(listed):
+      i = _find(listed, rule_id)
+      j = None if i is None else i + {"up": -1, "down": 1}.get(to, 0)
+      if i is None or j == i or not 0 <= j < len(listed):
+        return None, None
+      listed[i], listed[j] = listed[j], listed[i]
+      return listed, None
+
+    try:
+      await ctl.mutate(_move)
+    except fe.Refused as e:
+      return await _rules_page(request, str(e), 400)
+    return _done("/rules")
 
   @admin.post("/rules/{rule_id}/delete")
   async def delete(request: Request, rule_id: str):
-    listed = [r for r in ctl.store.rules() if r["id"] != rule_id]
+    try:
+      await ctl.mutate(lambda listed: ([r for r in listed if r["id"] != rule_id], None))
+    except fe.Refused as e:
+      return await _rules_page(request, str(e), 400)
     log.info("rule removed id=%s", rule_id)
-    return await _changed(request, listed)
+    return _done("/rules")
 
   return admin

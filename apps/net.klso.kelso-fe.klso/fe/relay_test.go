@@ -20,13 +20,7 @@ import (
 	"github.com/quic-go/quic-go"
 )
 
-const (
-	defaultIdleTimeout   = 2 * time.Minute
-	defaultStatsInterval = 10 * time.Minute
-	quicKeepAlive        = 10 * time.Second
-	quicMaxIdle          = 30 * time.Second
-	dnsVerifyTimeout     = 3 * time.Second
-)
+const dnsVerifyTimeout = 3 * time.Second
 
 type RelayConfig struct {
 	TLSAddr       string
@@ -45,14 +39,6 @@ type RelayConfig struct {
 	StatsInterval time.Duration
 	MaxConns      int
 	Logger        *log.Logger
-}
-
-type trafficStats struct {
-	bytesIn      atomic.Int64
-	bytesOut     atomic.Int64
-	totalConns   atomic.Int64
-	activeConns  atomic.Int64
-	refusedConns atomic.Int64
 }
 
 type tunnel struct {
@@ -651,17 +637,6 @@ func (r *Relay) handleClient(ctx context.Context, client net.Conn) {
 	in, out := splice(ctx, client, stream, r.idleTimeout, &r.stats.bytesIn, &r.stats.bytesOut)
 	totalIn := helloLen + in
 	r.log.Printf("client %s -> %s disconnected in=%d out=%d dur=%s", src, sni, totalIn, out, time.Since(start).Round(time.Millisecond))
-}
-
-func toAddrPort(addr net.Addr) (netip.AddrPort, error) {
-	switch a := addr.(type) {
-	case *net.TCPAddr:
-		return a.AddrPort(), nil
-	case *net.UDPAddr:
-		return a.AddrPort(), nil
-	default:
-		return netip.ParseAddrPort(addr.String())
-	}
 }
 
 func remoteIPString(addr net.Addr) string {

@@ -1,13 +1,13 @@
-// Live: puts new requests on top as kelso-fe records them, keeps the newest
-// KEEP, and updates the figures. Every string from
-// kelso-fe is attacker-controlled, so it only ever goes in through textContent.
+// Live: streams new requests over Server-Sent Events as kelso-fe records them,
+// keeps the newest KEEP, and updates the figures. Every string from kelso-fe is
+// attacker-controlled, so it only ever goes in through textContent.
 (function () {
   const feed = document.getElementById("feed");
   if (!feed) return;
   const body = feed.tBodies[0], empty = document.getElementById("feed-empty");
   const pause = document.getElementById("pause"), state = document.getElementById("feed-state");
-  const KEEP = 200, WAVE = 10, WAIT = 10, GAP = 250, BACKOFF = 2000, STATS_EVERY = 3000;
-  let after = null, startedAt = null, paused = false;
+  const KEEP = 200, WAVE = 10, STATS_EVERY = 3000;
+  let after = null, startedAt = null, paused = false, source = null;
 
   function cell(text, cls) {
     const td = document.createElement("td");
@@ -96,31 +96,39 @@
   }
   feed.addEventListener("mouseleave", show);
 
-  // Long-polls: kelso-fe holds each ask until a request is recorded, and the
-  // next goes out as soon as one answers, but never sooner than GAP after the last.
-  let asking = null, round = 0;
-  async function ask() {
-    const started = Date.now(), mine = round;
-    let wait = GAP;
-    asking = new AbortController();
-    try {
-      const since = after === null ? "" : `?after=${after}&wait=${WAIT}&started=${encodeURIComponent(startedAt)}`;
-      const response = await fetch(feed.dataset.from + since, { signal: asking.signal });
-      if (response.status === 401) { location.reload(); return; }
-      const { entries, started_at, reset, error } = await response.json();
-      if (error || !response.ok) throw new Error(error);
+  function streamURL() {
+    if (after === null) return feed.dataset.from;
+    const params = new URLSearchParams({ after: String(after) });
+    if (startedAt) params.set("started", startedAt);
+    return `${feed.dataset.from}?${params}`;
+  }
+
+  function connect() {
+    if (source) source.close();
+    const es = new EventSource(streamURL());
+    source = es;
+
+    es.addEventListener("batch", (ev) => {
+      const { entries, started_at, reset } = JSON.parse(ev.data);
       // A restarted kelso-fe counts from 1 again: start the feed over.
       if (reset) { after = null; held = []; body.replaceChildren(); }
       startedAt = started_at;
       add(entries);
       say("live", "ok");
-    } catch (e) {
-      if (e.name === "AbortError") wait = 0;
-      else { say("kelso-fe unreachable", "danger"); wait = BACKOFF; }
-    }
-    if (mine !== round) return;
-    asking = null;
-    if (!paused) setTimeout(ask, Math.max(0, wait - (Date.now() - started)));
+    });
+
+    es.addEventListener("down", () => {
+      say("kelso-fe unreachable", "danger");
+    });
+
+    es.onerror = () => {
+      if (paused || source !== es) return;
+      say("reconnecting", "warning");
+      // EventSource cannot read HTTP 401 status; check stats to redirect if signed out.
+      fetch(feed.dataset.stats).then((r) => {
+        if (r.status === 401) location.reload();
+      }).catch(() => {});
+    };
   }
 
   // The figures change slowly; they have their own, slower ask.
@@ -142,10 +150,11 @@
     pause.setAttribute("aria-pressed", String(paused));
     pause.textContent = paused ? "Resume" : "Pause";
     if (paused) {
-      round++;
-      if (asking) asking.abort();
+      if (source) { source.close(); source = null; }
       say("paused");
-    } else ask();
+    } else {
+      connect();
+    }
   });
 
   body.addEventListener("click", (e) => {
@@ -153,6 +162,6 @@
     if (tr && !window.getSelection().toString()) location.href = `/rules/new?seq=${tr.dataset.seq}`;
   });
 
-  ask();
+  connect();
   setTimeout(figures, STATS_EVERY);
 })();
