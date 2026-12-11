@@ -16,6 +16,12 @@ from kelso.lib.apps import AppID
 from kelso.lib.icon import app_icon
 from kelso.lib.kelso import KelsoCtx
 
+# What an app sends may not run in kelsod's origin, which on TCP is the admin API.
+ICON_HEADERS = {
+  "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+  "X-Content-Type-Options": "nosniff",
+}
+
 
 def icon_response(app_id: str, ctx: KelsoCtx) -> Response:
   """The app's icon, or 404. Also served on the admin API."""
@@ -26,7 +32,7 @@ def icon_response(app_id: str, ctx: KelsoCtx) -> Response:
   if found is None:
     raise HTTPException(404, f"No icon for {app_id!r}")
   kind, body = found
-  return Response(body, media_type=kind, headers={"X-Content-Type-Options": "nosniff"})
+  return Response(body, media_type=kind, headers=ICON_HEADERS)
 
 
 def create_app_api(ctx_factory: Callable[[], KelsoCtx]) -> FastAPI:

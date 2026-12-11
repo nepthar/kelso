@@ -1,5 +1,8 @@
 import os
 import ssl
+import threading
+import urllib.request
+from email.message import Message
 from urllib.request import Request
 
 import pytest
@@ -41,7 +44,7 @@ class Site:
     self.hits = []
     monkeypatch.setattr(icon, "_get", self.get)
 
-  def get(self, url):
+  def get(self, url, deadline):
     self.hits.append(url)
     path = url.split("://", 1)[1].partition("/")[2]
     kind, body = self.files.get("/" + path, (None, b""))
@@ -234,3 +237,96 @@ def test_both_the_app_and_admin_apis_serve_it(probe, site, api):
   site.files = {}
   (probe / "icon.svg").unlink()
   assert client.get("/apps/probe/icon").status_code == 404
+
+
+def test_icons_are_sandboxed_when_opened_from_kelsod(probe, site):
+  site.files = {"/icon.svg": ("image/svg+xml", b"<svg onload='alert(1)'></svg>")}
+  for client in (
+    TestClient(create_app_api(_ctx)),
+    TestClient(create_app(_ctx, JobRunner(_ctx))),
+  ):
+    headers = client.get("/apps/probe/icon").headers
+    assert headers["content-security-policy"].startswith("sandbox;")
+    assert headers["x-content-type-options"] == "nosniff"
+
+
+class Trickle:
+  """A response that sends one byte at a time and never ends."""
+
+  opened = 0
+
+  def __init__(self, *args, **kwargs):
+    Trickle.opened += 1
+
+  def __enter__(self):
+    return self
+
+  def __exit__(self, *exc):
+    return False
+
+  @property
+  def headers(self):
+    message = Message()
+    message["Content-Type"] = "image/png"
+    return message
+
+  def read1(self, n):
+    return b"x"
+
+  def geturl(self):
+    return "http://127.0.0.1:41000/icon.svg"
+
+
+def test_one_look_has_one_budget_for_every_request(monkeypatch):
+  now = [0.0]
+
+  def clock():
+    now[0] += 0.5
+    return now[0]
+
+  Trickle.opened = 0
+  monkeypatch.setattr(icon.time, "monotonic", clock)
+  monkeypatch.setattr(icon._opener, "open", lambda url, timeout: Trickle())
+  assert icon.search("http://127.0.0.1:41000") is None
+  assert now[0] <= icon.BUDGET + 2
+  # The first request used it all; no other started.
+  assert Trickle.opened == 1
+
+
+def test_one_look_at_a_time_per_app(probe, monkeypatch):
+  started, release, looks = threading.Event(), threading.Event(), []
+
+  def slow(origin):
+    looks.append(origin)
+    started.set()
+    release.wait(5)
+    return ("image/svg+xml", SVG)
+
+  monkeypatch.setattr(icon, "search", slow)
+  results = []
+  first = threading.Thread(target=lambda: results.append(_icon()))
+  first.start()
+  assert started.wait(5)
+  second = threading.Thread(target=lambda: results.append(_icon()))
+  second.start()
+  release.set()
+  first.join(5)
+  second.join(5)
+  assert results == [("image/svg+xml", SVG)] * 2
+  assert len(looks) == 1
+
+
+def test_a_failed_write_leaves_no_temp_file(probe, monkeypatch):
+  def full(*args):
+    raise OSError("disk full")
+
+  monkeypatch.setattr(icon.os, "replace", full)
+  with pytest.raises(OSError):
+    icon._keep(probe, "image/svg+xml", SVG)
+  assert list(probe.glob(".icon.*")) == []
+
+
+def test_no_proxy_is_asked_instead_of_the_app():
+  # The default ProxyHandler, which reads http_proxy and the system's, is left out.
+  handlers = icon._opener.handlers
+  assert not any(isinstance(h, urllib.request.ProxyHandler) for h in handlers)

@@ -10,12 +10,18 @@ import os
 import re
 import ssl
 import tempfile
+import threading
 import time
 from html.parser import HTMLParser
 from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
-from urllib.request import HTTPRedirectHandler, HTTPSHandler, build_opener
+from urllib.request import (
+  HTTPRedirectHandler,
+  HTTPSHandler,
+  ProxyHandler,
+  build_opener,
+)
 
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
@@ -27,6 +33,8 @@ FOUND_FOR = 600
 MISSING_FOR = 60
 LIMIT = 256 * 1024
 TIMEOUT = 1.5
+# For every request one look makes: an app that answers slowly cannot hold it.
+BUDGET = 5.0
 FILES = ("/icon.svg", "/favicon.ico")
 # How many <link rel="icon"> a page may send kelsod to.
 MAX_LINKS = 4
@@ -69,15 +77,29 @@ class _SameOrigin(HTTPRedirectHandler):
     return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-_opener = build_opener(HTTPSHandler(context=_tls), _SameOrigin)
+# No proxy: the environment's or the system's would be asked instead of the app.
+_opener = build_opener(ProxyHandler({}), HTTPSHandler(context=_tls), _SameOrigin)
+_locks: dict[str, threading.Lock] = {}
+_locks_lock = threading.Lock()
 
 
-def _get(url: str) -> tuple[str, bytes, str] | None:
-  """(content type, body, final url), or None for an error or a body over LIMIT."""
+def _get(url: str, deadline: float) -> tuple[str, bytes, str] | None:
+  """(content type, body, final url), or None for an error, a body over LIMIT, or
+  `deadline` (a time.monotonic()) passing."""
+  left = deadline - time.monotonic()
+  if left <= 0:
+    return None
   try:
-    with _opener.open(url, timeout=TIMEOUT) as response:
+    with _opener.open(url, timeout=min(TIMEOUT, left)) as response:
       kind = response.headers.get_content_type()
-      body = response.read(LIMIT + 1)
+      body = b""
+      while len(body) <= LIMIT:
+        if time.monotonic() > deadline:
+          return None
+        chunk = response.read1(LIMIT + 1 - len(body))
+        if not chunk:
+          break
+        body += chunk
       final = response.geturl()
   except (OSError, ValueError, HTTPException):
     return None
@@ -102,8 +124,8 @@ def image_kind(body: bytes) -> str | None:
   return None
 
 
-def _fetch(url: str) -> tuple[str, bytes] | None:
-  got = _get(url)
+def _fetch(url: str, deadline: float) -> tuple[str, bytes] | None:
+  got = _get(url, deadline)
   if got is None or not got[0].startswith("image/"):
     return None
   kind = image_kind(got[1])
@@ -127,8 +149,8 @@ class _Links(HTMLParser):
       self.icons.append(href)
 
 
-def _linked(origin: str) -> tuple[str, bytes] | None:
-  got = _get(origin + "/")
+def _linked(origin: str, deadline: float) -> tuple[str, bytes] | None:
+  got = _get(origin + "/", deadline)
   if got is None or got[0] != "text/html":
     return None
   links = _Links()
@@ -136,17 +158,18 @@ def _linked(origin: str) -> tuple[str, bytes] | None:
   base = urljoin(got[2], links.base or "")
   for href in links.icons[:MAX_LINKS]:
     url = urljoin(base, href)
-    if _same_origin(url, origin) and (found := _fetch(url)):
+    if _same_origin(url, origin) and (found := _fetch(url, deadline)):
       return found
   return None
 
 
 def search(origin: str) -> tuple[str, bytes] | None:
-  """The icon the app at `origin` serves, as (type, body)."""
+  """The icon the app at `origin` serves, as (type, body), within BUDGET."""
+  deadline = time.monotonic() + BUDGET
   for path in FILES:
-    if found := _fetch(origin + path):
+    if found := _fetch(origin + path, deadline):
       return found
-  return _linked(origin)
+  return _linked(origin, deadline)
 
 
 def app_origin(spec: AppSpec, ctx: KelsoCtx) -> str | None:
@@ -182,40 +205,63 @@ def _fresh(path: Path | None, seconds: float) -> bool:
 def _keep(run_path: Path, kind: str, body: bytes) -> None:
   name = f"icon.{EXTENSIONS[kind]}"
   with tempfile.NamedTemporaryFile(dir=run_path, prefix=".icon.", delete=False) as f:
-    f.write(body)
-  os.replace(f.name, run_path / name)
+    try:
+      f.write(body)
+      f.close()
+      os.replace(f.name, run_path / name)
+    except BaseException:
+      Path(f.name).unlink(missing_ok=True)
+      raise
   for path in run_path.glob("icon.*"):
     if path.name != name:
       path.unlink(missing_ok=True)
 
 
+def _due(run_path: Path) -> bool:
+  missed = run_path / MISSED
+  if missed.exists():
+    return not _fresh(missed, MISSING_FOR)
+  return not _fresh(_kept(run_path), FOUND_FOR)
+
+
+def _read(run_path: Path) -> tuple[str, bytes] | None:
+  kept = _kept(run_path)
+  try:
+    return (KINDS[kept.suffix[1:]], kept.read_bytes()) if kept else None
+  except FileNotFoundError:
+    return None
+
+
+def _lock(app: AppID) -> threading.Lock:
+  with _locks_lock:
+    return _locks.setdefault(app, threading.Lock())
+
+
 def app_icon(app: AppID, ctx: KelsoCtx) -> tuple[str, bytes] | None:
   """The app's icon as (type, body), from its run folder or the app; None if none.
 
-  A look that finds nothing keeps the last icon found, and looks again sooner."""
+  One look at a time per app. A look that finds nothing keeps the last icon
+  found, and looks again sooner."""
   spec = ctx.loaded_spec(app)
   if spec is None:
     return None
   run_path = ctx.loaded_paths(app).run_path
-  kept, missed = _kept(run_path), run_path / MISSED
-  fresh = _fresh(missed, MISSING_FOR) if missed.exists() else _fresh(kept, FOUND_FOR)
-  if not fresh:
+  if not _due(run_path):
+    return _read(run_path)
+  with _lock(app):
+    if not _due(run_path):
+      return _read(run_path)
     origin = app_origin(spec, ctx)
     found = search(origin) if origin else None
     try:
       if found:
         _keep(run_path, *found)
       else:
-        missed.touch()
+        (run_path / MISSED).touch()
     except FileNotFoundError:
       # Unloaded while it looked.
       return None
-    if found:
-      return found
-  try:
-    return (KINDS[kept.suffix[1:]], kept.read_bytes()) if kept else None
-  except FileNotFoundError:
-    return None
+    return found or _read(run_path)
 
 
 def drop_icon(run_path: Path) -> None:
