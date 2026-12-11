@@ -144,6 +144,32 @@ def test_open_paths_are_on_the_access_card(tmp_path):
   assert ("caution", "open without gateway sign-in: /api/, /.well-known") in card
 
 
+def test_open_paths_alone_need_no_level(tmp_path):
+  spec = spec_of(tmp_path, BASE + '\n[sign_in]\nopen_paths = ["/api/"]\n')
+
+  assert spec.sign_in.level is None
+  card = [(i.level, i.summary) for i in access_card(spec) if i.category == "Sign-in"]
+  assert card == [("caution", "open without gateway sign-in: /api/")]
+
+
+@pytest.mark.parametrize(
+  "sign_in, error",
+  [
+    ("", "needs a level, or open_paths alone"),
+    ("open_paths = []", "needs a level, or open_paths alone"),
+    ('open_paths = ["/api/"]\nuser_header = "X-User"', "user_header needs a level"),
+    ('open_paths = ["/api/"]\ncommand = "sign-in"', "command needs a level"),
+    ('open_paths = ["/api/"]\naccounts = ["a"]', "accounts needs a level"),
+  ],
+)
+def test_a_sign_in_section_without_a_level_holds_only_open_paths(
+  tmp_path, sign_in, error
+):
+  with pytest.raises(ConfigError) as raised:
+    spec_of(tmp_path, f"{BASE}{COMMAND}\n[sign_in]\n{sign_in}\n")
+  assert error in str(raised.value)
+
+
 def _load(kelso_env, manifest: str) -> None:
   bundle = kelso_env.local_repo / f"{APP}.klso"
   bundle.mkdir()

@@ -221,14 +221,16 @@ def _sign_in(spec: AppSpec) -> list[AccessItem]:
   sign_in = spec.sign_in
   if sign_in is None:
     return []
+  items = []
   if sign_in.level == "session":
     summary = (
       f"session level — a gateway runs the command {sign_in.command} to start "
       "and end app sessions"
     )
-  else:
+    items.append(AccessItem("Sign-in", "info", summary, source=("sign_in",)))
+  elif sign_in.level == "header":
     summary = f"header level — a gateway names the app account in {sign_in.user_header}"
-  items = [AccessItem("Sign-in", "info", summary, source=("sign_in",))]
+    items.append(AccessItem("Sign-in", "info", summary, source=("sign_in",)))
   if sign_in.open_paths:
     paths = ", ".join(sign_in.open_paths)
     summary = f"open without gateway sign-in: {paths}"

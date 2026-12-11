@@ -56,8 +56,9 @@ def sign_in(spec: AppSpec, account: str, ctx: KelsoCtx) -> SignIn:
   Raises ValueError for an account the app does not have or a config left unset.
   """
   entry = spec.sign_in
-  if entry is None:
-    return NoSignIn(f"{spec.app}'s manifest has no [sign_in] section")
+  if reason := _no_sign_in(spec):
+    return NoSignIn(reason)
+  assert entry is not None
   _check_account(spec, entry, account)
   if entry.level == "session":
     assert entry.command is not None
@@ -72,6 +73,15 @@ def sign_in(spec: AppSpec, account: str, ctx: KelsoCtx) -> SignIn:
     if any(spec.config[ref].secret for ref in parsed.get_identifiers()):
       secret.add(header)
   return HeaderSignIn(headers, frozenset(secret), entry.entry_path)
+
+
+def _no_sign_in(spec: AppSpec) -> str | None:
+  """Why a gateway cannot sign visitors in to `spec`'s app as an account, or None."""
+  if spec.sign_in is None:
+    return f"{spec.app}'s manifest has no [sign_in] section"
+  if spec.sign_in.level is None:
+    return f"{spec.app}'s [sign_in] has no level, only open_paths"
+  return None
 
 
 def on_sign_in_gateway(spec: AppSpec, ctx: KelsoCtx) -> bool:
@@ -209,8 +219,9 @@ def _start(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
   account = request.get("account")
   if account is None:
     return {}
-  if spec.sign_in is None:
-    return {"refused": f"{spec.app}'s manifest has no [sign_in] section"}
+  if reason := _no_sign_in(spec):
+    return {"refused": reason}
+  assert spec.sign_in is not None
   try:
     _check_account(spec, spec.sign_in, account)
   except ValueError as e:

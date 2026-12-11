@@ -443,3 +443,19 @@ def test_a_route_puts_only_plain_open_paths(gateway, api, admin):
   assert "open without sign-in" not in admin.get("/admin/routes").text
   gateway.store.set_auth("net.klso.mealie", True)
   assert "open without sign-in" in admin.get("/admin/routes").text
+
+
+def test_a_passcode_only_app_leaves_its_open_paths_open(gateway, visitor):
+  sign_in = {"level": None, "header_names": [], "accounts": [], "open_paths": ["/api/"]}
+  gateway.store.put_route(
+    "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", sign_in, "kelso"
+  )
+  gateway.store.set_auth("net.klso.wiki", True)
+  ask = {"x-forwarded-host": WIKI_HOST, "accept": "application/json"}
+
+  def status(uri):
+    headers = ask | {"x-forwarded-uri": uri}
+    return visitor.get("http://main:8000/forward-auth", headers=headers).status_code
+
+  assert status("/api/x") == 200
+  assert status("/photos") == 401

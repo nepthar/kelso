@@ -350,7 +350,8 @@ HeaderName = Annotated[str, Field(pattern=_HEADER_NAME)]
 class SignInEntry(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
-  level: SignInLevel
+  # None: a gateway cannot sign visitors in, but leaves `open_paths` open.
+  level: SignInLevel | None = None
   # The header that names the app account, at the header level.
   user_header: HeaderName | None = None
   # The [commands] entry that starts and ends an app session, at the session level.
@@ -577,7 +578,15 @@ def _validate_sign_in(manifest: Manifest) -> list[str]:
   if sign_in is None:
     return []
   errors: list[str] = []
-  if sign_in.level == "header":
+  if sign_in.level is None:
+    if not sign_in.open_paths:
+      errors.append("[sign_in]: needs a level, or open_paths alone")
+    errors.extend(
+      f"[sign_in]: {name} needs a level"
+      for name in ("user_header", "headers", "entry_path", "command", "accounts")
+      if getattr(sign_in, name)
+    )
+  elif sign_in.level == "header":
     if sign_in.user_header is None:
       errors.append('[sign_in]: level "header" needs user_header')
     if sign_in.command is not None:
