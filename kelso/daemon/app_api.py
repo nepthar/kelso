@@ -1,18 +1,32 @@
 """What kelsod serves an app with a `kelso.app` connection.
 
-The API for an ordinary app, kept apart from the admin API. Reading metrics
-is all it does so far.
+The API for an ordinary app, kept apart from the admin API: recorded metrics
+and apps' icons, to read.
 """
 
 from collections.abc import Callable
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from kelso import VERSION
 from kelso.lib import views
+from kelso.lib.apps import AppID
+from kelso.lib.icon import app_icon
 from kelso.lib.kelso import KelsoCtx
+
+
+def icon_response(app_id: str, ctx: KelsoCtx) -> Response:
+  """The app's icon, or 404. Also served on the admin API."""
+  try:
+    found = app_icon(AppID(app_id), ctx)
+  except ValueError:
+    found = None
+  if found is None:
+    raise HTTPException(404, f"No icon for {app_id!r}")
+  kind, body = found
+  return Response(body, media_type=kind, headers={"X-Content-Type-Options": "nosniff"})
 
 
 def create_app_api(ctx_factory: Callable[[], KelsoCtx]) -> FastAPI:
@@ -36,5 +50,9 @@ def create_app_api(ctx_factory: Callable[[], KelsoCtx]) -> FastAPI:
       return views.metrics_view(ctx_factory(), prefix, hours)
     except ValueError as e:
       raise HTTPException(400, str(e)) from e
+
+  @app.get("/apps/{app_id}/icon")
+  def get_icon(app_id: str) -> Response:
+    return icon_response(app_id, ctx_factory())
 
   return app
