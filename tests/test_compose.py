@@ -121,7 +121,7 @@ image = "alpine:latest"
       "main": {
         "image": "alpine:latest",
         "hostname": "main",
-        "restart": "on-failure",
+        "restart": "on-failure:5",
         "logging": {
           "driver": "json-file",
           "options": {"max-size": "10m", "max-file": "3"},
@@ -682,7 +682,7 @@ restart = "no"
 
   assert set(services) == {"web", "db"}
   assert services["db"]["restart"] == "no"
-  assert services["web"]["restart"] == "on-failure"
+  assert services["web"]["restart"] == "on-failure:5"
   assert services["db"]["hostname"] == "db"
 
 

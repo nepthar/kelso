@@ -48,6 +48,10 @@ Highest-priority items for 1.1, in priority order.
   every demo app: split them into *demos to copy* and *demos that show or
   test a feature* (the `demo-login-*` set is the second kind), and drop the
   ones that earn nothing.
+- **Manifest sign_in part 2 - define paths that don't want auth** - For things
+  like API endpoints, we can't have the mobile phone login or anything. There
+  are also a lot of /.well_known/... paths that we want to keep open and not
+  expose them to auth. A manifest should descibe this in sign_in.
 
 ## Rest of 1.1
 

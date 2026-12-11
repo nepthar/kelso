@@ -774,7 +774,9 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
 
     # At boot kelsod starts apps by run_group, so docker brings back only
     # `always`, which has to be up before kelsod is.
-    always = "unless-stopped" if data.run_group == ALWAYS else "on-failure"
+    # The cap makes docker give up on a crash loop and leave the container
+    # exited, which is how kelso sees the app as failed.
+    always = "unless-stopped" if data.run_group == ALWAYS else "on-failure:5"
     service["restart"] = always if run_unit.restart == "yes" else "no"
 
     # Rotate container logs; dockerd otherwise keeps every byte. Deliberately not a

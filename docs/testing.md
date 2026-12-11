@@ -130,7 +130,7 @@ ordering, and drift between compose versions.
 
 **`kelso up` at boot.** `test_updown.py` drives the ordering against the fake,
 with the settle time at zero. Untested: that after a reboot Docker leaves
-`restart = "yes"` (`on-failure`) containers down, kelsod starts run_group `always` before
+`restart = "yes"` (`on-failure:5`) containers down, kelsod starts run_group `always` before
 it listens and queues an `up` that starts, by `run_group`, every app not
 stopped with `kelso stop`, a real healthcheck's
 `(healthy)` is what ends a group's wait, an app with no healthcheck is held for
