@@ -50,7 +50,7 @@ def test_display_says_what_is_on_file():
   assert ConfigField(name="a", required=False).display() == "(unset)"
   assert ConfigField(name="a", secret=True).display() == "(not set)"
   assert ConfigField(name="a", secret=True, secret_set=True).display() == "(set)"
-  made_at_load = ConfigField(name="a", secret=True, required=False, source="unset")
+  made_at_load = ConfigField(name="a", secret=True, required=False, source="missing")
   assert made_at_load.display() == "(generated at load)"
 
 

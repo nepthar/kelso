@@ -89,7 +89,7 @@ def generate_missing_config(spec: AppSpec, store: AppStore) -> None:
     if not config.generated or store.has_config(config_name):
       continue
     try:
-      value = generate_secret(config.default or "")
+      value = generate_secret(config.default)
       store.set_config(config_name, True, value, ConfigSource.GENERATED)
     except SecretGenerationError as e:
       logger.error(f"{config_name}: {e}")

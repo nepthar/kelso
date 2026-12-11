@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from kelso.lib.app_config import ConfigSource
+
 DEFAULT_SUFFIX = " (default)"
 
 
@@ -56,7 +58,7 @@ class ConfigField:
     if self.secret:
       if self.secret_set:
         return "(set)"
-      if self.source == "unset" and not self.required:
+      if self.source == ConfigSource.MISSING and not self.required:
         return "(generated at load)"
       return "(not set)"
     if self.value is not None:

@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from kelso.lib.access import access_card
 from kelso.lib.app_config import (
   ConfigSource,
   resolve_config,
@@ -11,11 +12,15 @@ from kelso.lib.app_config import (
 )
 from kelso.lib.apps import AppID
 from kelso.lib.config import load_config_file
-from kelso.lib.crypto import NoopCryptoEngine
+from kelso.lib.configflow import ConfigResponse
+from kelso.lib.configflow.app import apply_app_config
+from kelso.lib.crypto import FernetCryptoEngine, MissingKeyEngine, NoopCryptoEngine
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.load import _hold_subdomain, generate_missing_config
+from kelso.lib.run_layout import load_run_data
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import AppStore
+from kelso.lib.views import config_status
 
 BASIC = "net.klso.basic-features"
 
@@ -55,7 +60,7 @@ def test_with_nothing_stored_every_value_comes_from_the_manifest(spec, store):
   assert resolved["timezone"].value == "UTC"
   assert resolved["timezone"].source is ConfigSource.DEFAULT
   assert resolved["smtp_pass"].value == ""
-  assert resolved["admin_user"].source is ConfigSource.UNSET
+  assert resolved["admin_user"].source is ConfigSource.MISSING
   assert resolved["db_pass"].value is None
   assert resolve_config(spec, None) == resolved
 
@@ -83,11 +88,36 @@ def test_a_stored_value_of_the_wrong_kind_falls_back_and_says_why(spec, store):
   assert "expected secret=False" in (resolved.problem or "")
 
 
-def test_a_bad_run_group_falls_back_to_the_manifests(spec, store):
+def test_a_run_group_no_longer_valid_falls_back_but_is_not_ready(spec, store):
+  store.set_config("admin_user", False, "alice")
+  assert config_status(spec, store) == "ready"
   store.set_config("run_group", False, "sometime")
   resolved = resolve_value(spec, store, "run_group")
   assert resolved.value == "app"
   assert resolved.problem
+  assert config_status(spec, store) == "missing"
+
+
+@pytest.mark.parametrize(
+  ("engine", "says"),
+  [(FernetCryptoEngine("other"), "another key"), (MissingKeyEngine("k"), "rekey")],
+)
+def test_a_secret_that_cannot_be_decrypted_is_a_problem_not_a_crash(
+  spec, tmp_path, engine, says
+):
+  path = tmp_path / "app.logtab"
+  writer = AppStore.from_path(path, FernetCryptoEngine("mine"))
+  writer.set_config("admin_user", False, "alice")
+  generate_missing_config(spec, writer)
+  made = writer.stored_config("db_pass")
+
+  reader = AppStore.from_path(path, engine)
+  resolved = resolve_value(spec, reader, "db_pass")
+  assert resolved.value is None
+  assert says in (resolved.problem or "")
+  assert config_status(spec, reader) == "missing"
+  generate_missing_config(spec, reader)
+  assert writer.stored_config("db_pass") == made
 
 
 def test_unset_goes_back_to_the_default(spec, store):
@@ -192,3 +222,42 @@ def test_config_response_can_unset(kelso_env):
   body = json.dumps({"values": {}, "unset": ["log_level"]})
   assert kelso_env.run("config", BASIC, "--json-response", input=body).returncode == 0
   assert kelso_env.run("config", BASIC, "log_level").stdout == "info\n"
+
+
+def test_the_access_card_survives_a_secret_under_another_key(kelso_env):
+  assert kelso_env.run("load", BASIC).returncode == 0
+  ctx = _ctx(kelso_env)
+  ctx.config.master_key = "not the key it was made under"
+  spec = ctx.require_loaded_spec(AppID(BASIC))
+  assert access_card(spec, ctx)
+  assert config_status(spec, ctx.app_store(BASIC)) == "missing"
+
+
+def test_naming_a_value_on_the_command_line_pins_it(kelso_env):
+  assert kelso_env.run("load", BASIC).returncode == 0
+  pinned = kelso_env.run("config", BASIC, "log_level=info")
+  assert pinned.stdout.startswith("Set log_level\n")
+  spec = _ctx(kelso_env).require_loaded_spec(AppID(BASIC))
+  store = _ctx(kelso_env).app_store(BASIC)
+  assert resolve_value(spec, store, "log_level").source is ConfigSource.SET
+  again = kelso_env.run("config", BASIC, "log_level=info")
+  assert again.stdout.startswith("No changes\n")
+
+
+def test_a_form_sending_back_what_it_showed_pins_nothing(kelso_env):
+  assert kelso_env.run("load", BASIC).returncode == 0
+  ctx = _ctx(kelso_env)
+  spec = ctx.require_loaded_spec(AppID(BASIC))
+  shown = ConfigResponse(values={"log_level": "info", "run_group": "app"})
+  assert apply_app_config(spec, shown, ctx) == []
+  assert ctx.app_store(BASIC).stored_config("log_level") is None
+
+
+def test_start_refuses_a_secret_under_another_key(kelso_env):
+  assert kelso_env.run("load", BASIC).returncode == 0
+  assert kelso_env.run("config", BASIC, "admin_user=alice").returncode == 0
+  ctx = _ctx(kelso_env)
+  ctx.config.master_key = "not the key it was made under"
+  run_data = load_run_data(ctx.require_loaded_spec(AppID(BASIC)), ctx)
+  problems = [issue.problem for issue in run_data.start_blockers]
+  assert any("admin_pass could not be decrypted" in p for p in problems)

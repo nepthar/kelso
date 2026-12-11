@@ -227,10 +227,6 @@ class AppSpec:
     return self.manifest.app.network_mode
 
   @property
-  def run_group(self) -> str:
-    return self.manifest.app.run_group
-
-  @property
   def sign_in(self) -> SignInEntry | None:
     return self.manifest.sign_in
 

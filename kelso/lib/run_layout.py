@@ -271,7 +271,7 @@ def _load_config_values(
       issues.append(
         ConfigIssue(f"config {name} is unset and no default specified", set_it)
       )
-    result[name] = ConfigValue(config, None if resolved.problem else resolved.value)
+    result[name] = ConfigValue(config, resolved.value)
   return result
 
 

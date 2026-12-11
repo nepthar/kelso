@@ -39,7 +39,7 @@ SOURCE_WORDS = {
   ConfigSource.SET: "you",
   ConfigSource.GENERATED: "kelso",
   ConfigSource.PUBLISHED: "published",
-  ConfigSource.UNSET: "",
+  ConfigSource.MISSING: "",
 }
 
 
@@ -146,7 +146,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     elif args.json_response:
       raw = json.load(sys.stdin)
       response = ConfigResponse(raw.get("values", {}), tuple(raw.get("unset", ())))
-      _report(apply_app_config(spec, response, ctx), response, spec, ctx)
+      _report(apply_app_config(spec, response, ctx, pin=True), response, spec, ctx)
     elif args.edit:
       _edit(app, spec, ctx)
     elif not args.items and not args.unset:
@@ -219,7 +219,7 @@ def _set(
     values[name] = value
 
   response = ConfigResponse(values=values, unset=tuple(unset))
-  _report(apply_app_config(spec, response, ctx), response, spec, ctx)
+  _report(apply_app_config(spec, response, ctx, pin=True), response, spec, ctx)
 
 
 def _refuse_unknown(spec: AppSpec, name: str) -> None:

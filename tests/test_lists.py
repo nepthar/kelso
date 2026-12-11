@@ -48,7 +48,6 @@ run_group = "{}"
 image = "alpine"
 """
   spec = spec_of(tmp_path, manifest.format("network"))
-  assert spec.run_group == "network"
   assert spec.config["run_group"].default == "network"
 
 

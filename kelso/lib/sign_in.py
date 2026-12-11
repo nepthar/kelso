@@ -102,8 +102,7 @@ def _config_values(spec: AppSpec, entry: SignInEntry, ctx: KelsoCtx) -> dict[str
   values: dict[str, str] = {}
   for name in entry.config_refs:
     config = spec.config[name]
-    resolved = resolve_value(spec, store, name)
-    value = None if resolved.problem else resolved.value
+    value = resolve_value(spec, store, name).value
     if not value:
       raise ValueError(
         f"{spec.app}: [sign_in] headers needs config {name}, which is unset. "
