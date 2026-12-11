@@ -2703,7 +2703,7 @@ def test_system_update_post_replaces_staples_with_this_kelsos_apps(
   assert kelso_env.run("system", "update", "--post").returncode == 0
   manifest = folder / "net.klso.kelso-ui.klso" / "manifest.toml"
   manifest.unlink()
-  kelso.lib.git.git("commit", "-qam", "kelso 0.0.1", cwd=folder)
+  assert kelso.lib.git.commit_all(folder, "kelso 0.0.1")
 
   result = kelso_env.run("system", "update", "--post")
 
