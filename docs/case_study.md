@@ -311,4 +311,4 @@ healthcheck = "curl -fsk https://localhost:8443/status || exit 1"
 Finally, the bundle's `version` should say what it runs. Kelso compares it when you `kelso update`, so we set it to the application's version, `10.6.109`.
 
 ## Step 6. Publish!
-Now that we've got a working bundle we can share, we can push the folder it lives in to GitHub, and anyone can `kelso repo add github://<user>/<repo>/<branch>/<folder>` to run it.
+Now that we've got a working bundle we can share, we can push the folder it lives in to GitHub, and anyone can `kelso repo add github://<user>/<repo>/<folder>` to run it.

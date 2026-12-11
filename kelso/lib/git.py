@@ -33,6 +33,30 @@ def head(checkout: Path) -> str | None:
     return None
 
 
+def remote_sha(url: str, ref: str) -> str | None:
+  """The commit a remote's branch or tag names now; None when it has neither."""
+  # Full names: a bare one also matches any branch whose name ends with it.
+  tag = f"refs/tags/{ref}"
+  lines = git("ls-remote", url, f"refs/heads/{ref}", tag, f"{tag}^{{}}").splitlines()
+  # An annotated tag lists its own object first, then the commit it names.
+  peeled = [line for line in lines if line.endswith("^{}")]
+  found = peeled or lines
+  return found[0].split()[0] if found else None
+
+
+def remote_tags(url: str) -> dict[str, str]:
+  """Each of a remote's tags and the commit it names."""
+  tags = {}
+  for line in git("ls-remote", "--tags", url).splitlines():
+    sha, _, name = line.partition("\trefs/tags/")
+    # An annotated tag lists its own object first, then the commit it names.
+    if name.endswith("^{}"):
+      tags[name[:-3]] = sha
+    else:
+      tags.setdefault(name, sha)
+  return tags
+
+
 def checkout_folder(checkout: Path, url: str, ref: str, folder: str) -> str:
   if not (checkout / ".git").is_dir():
     # Not a checkout, so nothing here is git's: start over.
@@ -68,13 +92,20 @@ def _identity(cwd: Path) -> list[str]:
   return ["-c", "user.name=kelso", "-c", f"user.email=kelso@{socket.gethostname()}"]
 
 
+def commit_all(path: Path, message: str) -> bool:
+  """Commit everything in the work tree; False when there was nothing to."""
+  git("add", "-A", cwd=path)
+  if not git("status", "--porcelain", cwd=path):
+    return False
+  git(*_identity(path), "commit", "-q", "-m", message, cwd=path)
+  return True
+
+
 def adopt(path: Path) -> bool:
   if toplevel(path) is not None:
     return False
   git("init", "-q", cwd=path)
-  git("add", "-A", cwd=path)
-  if git("status", "--porcelain", cwd=path):
-    git(*_identity(path), "commit", "-q", "-m", "Added as a kelso repo", cwd=path)
+  commit_all(path, "Added as a kelso repo")
   return True
 
 

@@ -84,7 +84,7 @@ def open_backups(ctx: KelsoCtx, path: Path) -> Restic:
   if seed is None:
     raise ValueError(
       "This kelso has no recovery phrase. Make it with "
-      "`kelso init --with-phrase`, using the phrase the backups were made under."
+      "`kelso system init --with-phrase`, using the phrase the backups were made under."
     )
   if not (path / "config").is_file():
     raise ValueError(f"There is no backup repository at {path}")

@@ -25,7 +25,13 @@ def _ctx_at(root) -> KelsoCtx:
 
 def _init_with(kelso_env, root, words: str):
   return run_at(
-    kelso_env, root, "init", "--yes", "--no-mirror", "--with-phrase", input=words + "\n"
+    kelso_env,
+    root,
+    "system",
+    "init",
+    "--yes",
+    "--with-phrase",
+    input=words + "\n",
   )
 
 
@@ -230,8 +236,8 @@ def test_restore_fetches_the_repos_the_restored_config_names(
   config = kelso_env.config
   config.write_text(
     config.read_text()
-    + '\n[repo.demos]\nurl = "github://nepthar/kelso/backups/demo-apps"\n'
-    + '\n[repo.gone]\nurl = "github://nepthar/kelso/nowhere/apps"\n'
+    + '\n[repo.demos]\nurl = "github://nepthar/kelso/demo-apps@backups"\n'
+    + '\n[repo.gone]\nurl = "github://nepthar/kelso/apps@nowhere"\n'
   )
   backups = _backed_up_root(kelso_env)
   kelso_env.run("stop", BASIC)
@@ -249,7 +255,7 @@ def test_restore_fetches_the_repos_the_restored_config_names(
   restored = run_at(kelso_env, root, "restore", str(backups), "-y")
   assert restored.returncode == 0, restored.stderr
   # The branch the restored config names, not whatever init fetched.
-  assert fetched == [("demos", "github://nepthar/kelso/backups/demo-apps")]
+  assert fetched == [("demos", "github://nepthar/kelso/demo-apps@backups")]
   assert "Fetched repo demos" in restored.stdout
   assert "Could not fetch repo gone: no such ref" in restored.stdout
   assert f"Restored {BASIC}" in restored.stdout

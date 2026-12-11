@@ -630,7 +630,7 @@ shown on load, in `kelso status <app> --all`, and in the web UI:
 ```
 
 `kelso load` then asks before going on, unless the card is the same as the
-loaded copy's; `--accept-danger` answers for the operator.
+loaded copy's; `--human-yes` answers for the operator.
 
 Nothing is refused: the machine belongs to the operator, and `privileged =
 true` is a legitimate thing for a bundle to need. But kelso cannot know what an

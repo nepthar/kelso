@@ -290,7 +290,12 @@ def test_kelsod_submits_its_own_jobs_when_due_and_enabled(kelso_env):
   jobs = JobRunner(ctx)
   jobs._submit_due(ctx())
   submitted = {j["verb"] for j in jobs.list()}
-  assert submitted == {"cron-tick", "volume-metrics", "metrics-rollup", "image-check"}
+  assert submitted == {
+    "cron-tick",
+    "volume-metrics",
+    "metrics-rollup",
+    "image-check",
+  }
   [row] = [b for b in jobs.builtins(ctx()) if b["verb"] == "host-metrics"]
   assert row["enabled"] is False and row["next_at"] is None
 

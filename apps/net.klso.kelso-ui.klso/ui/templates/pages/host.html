@@ -1,5 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import meter %}
+{% from "macros.html" import meter, sub, bundle_load_button %}
 {% from "shared.html" import card, status %}
 
 {% block headnote %}
@@ -41,6 +41,20 @@
 {% for issue in issues %}
 <div class="notice{{ ' error' if issue.kind == 'danger' }}"><b>{{ issue.lead }}</b> {{ issue.why }} <a href="{{ issue.href }}">{{ issue.link }}</a></div>
 {% endfor %}
+
+{% if starters %}
+{% call card('Start an app', note='Load one, then start it from its page') %}
+<div class="scroll"><table><thead><tr><th>App</th><th>Description</th><th class="act"></th></tr></thead><tbody>
+{% for app in starters %}
+<tr>
+  <td class="name"><a href="/catalog/{{ app.repo|urlencode }}/{{ app.app_id|urlencode }}">{{ app.get('display_name') or app.app_id }}</a>{{ sub(app.app_id) }}</td>
+  <td class="wrap">{{ app.get('description') or '' }}</td>
+  <td class="act">{{ bundle_load_button(app, icon=true) }}</td>
+</tr>
+{% endfor %}
+</tbody></table></div>
+{% endcall %}
+{% endif %}
 
 {#- Every track shares one time axis, so a moment is the same place in each
   (js/timeline.js draws the line through them). -#}

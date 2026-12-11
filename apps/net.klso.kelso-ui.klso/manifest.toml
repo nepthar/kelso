@@ -1,5 +1,5 @@
 [app]
-version      = "1.0.4"
+version      = "1.0.5"
 display_name = "Kelso UI"
 description  = "Web interface for kelso: apps, repos, routes, volumes, backups and the host, in a browser"
 network_mode = "open"

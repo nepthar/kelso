@@ -26,23 +26,28 @@ _REF_RE = re.compile(r"[A-Za-z0-9._-]+")
 RepoKind = Literal["local", "github"]
 
 USAGE = (
-  f"{GITHUB_SCHEME}<user>/<repo>/<ref>[/<path>]\n"
-  f"  e.g. {GITHUB_SCHEME}nepthar/kelso/main/apps\n"
-  f"  <ref> is a branch, tag, or commit sha; <path> is the folder of apps\n"
-  f"  inside the repository, and defaults to its root."
+  f"{GITHUB_SCHEME}<user>/<repo>[/<path>][@<ref>]\n"
+  f"  e.g. {GITHUB_SCHEME}nepthar/kelso/apps@main\n"
+  f"  <path> is the folder of apps inside the repository, and defaults to its\n"
+  f"  root. <ref> is a branch, tag, or commit sha, and defaults to the\n"
+  f"  repository's default branch."
 )
+
+# What git calls a repository's default branch.
+DEFAULT_BRANCH = "HEAD"
 
 
 @dataclass(frozen=True)
 class GithubFolder:
   user: str
   repo: str
-  ref: str
   path: tuple[str, ...]
+  ref: str | None = None
 
   @property
   def url(self) -> str:
-    return "/".join((f"{GITHUB_SCHEME}{self.user}", self.repo, self.ref, *self.path))
+    where = "/".join((f"{GITHUB_SCHEME}{self.user}", self.repo, *self.path))
+    return f"{where}@{self.ref}" if self.ref is not None else where
 
   @property
   def clone_url(self) -> str:
@@ -78,24 +83,25 @@ def parse_github_url(raw: str) -> GithubFolder:
   if not raw.startswith(GITHUB_SCHEME):
     raise ValueError(f"Unsupported repo url {raw!r}; expected\n  {USAGE}")
 
-  parts = raw[len(GITHUB_SCHEME) :].split("/")
-  if len(parts) < 3:
+  where, at, ref = raw[len(GITHUB_SCHEME) :].partition("@")
+  parts = where.split("/")
+  if len(parts) < 2:
     raise ValueError(f"Malformed repo url {raw!r}; expected\n  {USAGE}")
 
-  user, repo, ref, *path = parts
+  user, repo, *path = parts
   user = validate_github_segment(user, "user")
   repo = validate_github_segment(repo, "repo")
-  if not ref:
-    raise ValueError(f"Malformed repo url {raw!r}: empty ref")
+  if at and not ref:
+    raise ValueError(f"Malformed repo url {raw!r}: empty ref after @")
   # The ref is handed to `git fetch`, where a leading dash would be an option.
-  if not _REF_RE.fullmatch(ref) or ref.startswith("-") or ".." in ref:
+  if at and (not _REF_RE.fullmatch(ref) or ref.startswith("-") or ".." in ref):
     raise ValueError(
       f"Malformed repo url {raw!r}: {ref!r} is not a branch, tag, or commit sha"
     )
   for segment in path:
     check_segment(segment, raw)
 
-  return GithubFolder(user=user, repo=repo, ref=ref, path=tuple(path))
+  return GithubFolder(user=user, repo=repo, path=tuple(path), ref=ref if at else None)
 
 
 def check_segment(segment: str, context: str) -> None:
@@ -146,7 +152,10 @@ def mirror(repo: Repo, ctx) -> MirrorResult:
   logger.info("Fetching the latest from %s", repo.remote.url)
   try:
     sha = git.checkout_folder(
-      repo.checkout, repo.remote.clone_url, repo.remote.ref, repo.remote.repo_path
+      repo.checkout,
+      repo.remote.clone_url,
+      repo.remote.ref or DEFAULT_BRANCH,
+      repo.remote.repo_path,
     )
   except RuntimeError as e:
     raise ValueError(f"Could not update {repo.name} from {repo.remote.url}: {e}") from e

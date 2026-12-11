@@ -652,6 +652,26 @@ def _track(text, name):
   return track
 
 
+def test_overview_offers_apps_to_a_host_that_runs_only_this_one(
+  client, fake, monkeypatch
+):
+  assert "Start an app" not in client.get("/host").text
+
+  only = [a for a in fakekelsod.APPS if a["state"] == "loaded"][:1]
+  monkeypatch.setitem(fakekelsod.GET, "/apps", {"apps": only})
+  text = client.get("/host").text
+  card = text.split("<h2>Start an app</h2>")[1].split("</section>")[0]
+  available = [
+    b
+    for c in fakekelsod.CATALOG["catalogs"]
+    for b in c["apps"]
+    if b["state"] == "available" and b.get("configured") is not None
+  ]
+  assert available
+  assert card.count("<tr>") == len(available) + 1
+  assert len(_job_buttons(card)) == len(available)
+
+
 def test_overview_marks_when_kelso_did_things(client, fake):
   text = client.get("/host").text
   lane = _track(text, "Activity")

@@ -6,7 +6,7 @@ from web import PageDep, render
 router = APIRouter()
 
 
-def _bundles():
+def bundles():
   body = api("/catalog")
   contested = body.get("contested", {})
   catalogs = body.get("catalogs", [])
@@ -24,7 +24,7 @@ def _bundles():
 @router.get("/catalog")
 def catalog(page: PageDep):
   repos = {r.get("name"): r for r in api("/repos").get("repos", [])}
-  return page.render("pages/catalog.html", "Repos", catalogs=_bundles(), repos=repos)
+  return page.render("pages/catalog.html", "Repos", catalogs=bundles(), repos=repos)
 
 
 @router.get("/catalog/{repo}/{app_id}")
@@ -33,7 +33,7 @@ def bundle(page: PageDep, repo: str, app_id: str):
   found = next(
     (
       b
-      for c in _bundles()
+      for c in bundles()
       if c.get("name") == repo
       for b in c.get("apps") or []
       if b.get("app_id") == app_id

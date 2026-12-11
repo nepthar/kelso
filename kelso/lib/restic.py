@@ -25,7 +25,7 @@ RESTIC_IMAGE = (
 # to each file it backs up. This profile makes only that call fail, with EPERM
 # (fcntl, F_SETFL = 4, O_NOATIME = 0o1000000), which restic ignores, so it
 # reads without O_NOATIME. A profile replaces Docker's default filter rather
-# than adding to it, so it is used only where the bug is: `docker_in_vm`.
+# than adding to it, so it is used only where the bug is: `docker_in_vm`, which is macOS.
 NOATIME_SECCOMP = Path(__file__).with_name("restic-seccomp.json")
 
 REPO = "/repo"

@@ -87,7 +87,7 @@ def test_the_default_config_has_only_main(kelso_env):
     ('[repo.local]\npath = "elsewhere"\n', "collides with the built-in"),
     ('[repo.dev]\npath = "repos/local"\n', "already the 'local' repo"),
     ("[repo.dev]\n", "exactly one of path"),
-    ('[repo.dev]\npath = "d"\nurl = "github://a/b/main"\n', "exactly one of path"),
+    ('[repo.dev]\npath = "d"\nurl = "github://a/b@main"\n', "exactly one of path"),
     ('[repo."b a d"]\npath = "elsewhere"\n', "not a valid name"),
     ('[repo.dev]\npath = "d"\nnope = 1\n', "takes one of path or url"),
   ],

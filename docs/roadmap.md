@@ -35,24 +35,11 @@ Highest-priority items for 1.1, in priority order.
     If this lands, the separate `cloudflare_tunnel` gateway provider goes
     away. To settle first: the wider token this needs, and whether
     `cloudflared` runs inside kelso-gw or stays its own app.
-- **First run.** One path for everyone, in two halves.
-  - *Install.* One pasted command installs docker, `uv` and kelso, runs
-    `kelso init`, and starts kelso-ui. It is a short script kept in this repo
-    at a release tag, and the install guide lists the same steps to run by
-    hand for anyone who won't pipe a script to a shell. It ends by printing
-    the address to open.
-  - *Finish in a browser.* kelso-ui's first page sets the admin password and
-    shows the recovery phrase to write down, then lands on the host page with
-    apps to start. Nothing has to be typed at a prompt.
-  - *The command line stays whole.* `kelso init`, `kelso config` and `kelso
-    secret recovery-phrase` do everything the page does, so an advanced user
-    never has to open it. The script only calls them.
-  - *Reboot or log in again only when needed* (design open). kelsod under
-    systemd's per-user manager cannot reach docker when that manager started
-    before the user joined the `docker` group. To try: running kelsod as a
-    system service for that user, which reads the user's groups when it
-    starts. If nothing avoids it, the script says so and asks for the reboot
-    itself.
+- **First run, on real hardware.** `install.sh` and `kelso system init --web` are
+  built and run on a fresh Ubuntu 26.04 virtual machine. Still to do: run the
+  pasted command on Ubuntu Server and on Raspberry Pi OS over ssh, with a sudo
+  that asks for a password. The script installs the `latest` tag, which does
+  not exist yet: cutting a release moves it.
 - **Demo apps to copy.** Three bundles an agent or a person starts from: a
   FastAPI app, a Ruby on Rails app, and a static site, each on a pinned
   runtime image with an `app` volume and a start script that installs
@@ -82,6 +69,18 @@ Smaller 1.1 work, ordered roughly from higher to lower priority.
 - **Notices in kelso-gw.** The gateway already counts requests per route. Its
   admin page shows a notice when a route with no gateway sign-in is getting
   a lot of traffic, so an app published by accident is noticed.
+- **App icons from kelsod, and kelso-ui in `restrict`.** Move the icon lookup
+  out of kelso-ui into kelsod, as an endpoint kelso-ui and kelso-gw both use.
+  kelsod asks the app on its own host port, never a published domain, and
+  keeps what it finds as `var/run/<app>/icon.<ext>`, using the file's age to
+  decide when to look again; re-loading the app drops it with the rest of the
+  run folder. Then kelso-ui needs only `pythonhosted.org` for its packages and
+  its manifest can say `network_mode = "restrict"`, which ran healthy on a
+  test host. To check first: the macOS setup, where kelso-ui reaches kelsod
+  over TCP, and which kelsod socket kelso-gw may use.
+- **Commands take groups and several app ids.** `kelso start`, `stop`,
+  `restart`, `update` and the like accept more than one app id, or a group of
+  apps, in place of a single app.
 
 ## Future ideas
 
@@ -168,8 +167,6 @@ Small items we run into and want to keep track of.
   but then every kelsod restart, upgrades included, stops group 0 (kelso-ui).
 - **`kelso config <app> --edit` breaks on a long form.** In a terminal, an app
   with more to configure than the terminal has rows runs off the bottom.
-- **Rename `--accept-danger` to `--human-approved`.** The flag an agent must
-  not pass on its own should say who decided.
 - **Full loaded-manifest viewer on the app page.** Let operators open the
   complete loaded manifest in `kelso-ui` rather than only the short summary.
 - **"What kelso does to your containers" reference.** Document everything kelso

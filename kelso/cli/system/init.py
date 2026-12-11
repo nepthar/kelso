@@ -1,12 +1,15 @@
 import argparse
 import logging
 import os
+import shutil
 import socket
 from pathlib import Path
 
+import kelso
 from kelso.cli import phrase
-from kelso.cli.service import NO_SYSTEMD, install_service
-from kelso.lib import git, recovery, service
+from kelso.cli.system import firstrun
+from kelso.cli.system.service import NO_SYSTEMD, install_service
+from kelso.lib import git, recovery, service, staples
 from kelso.lib.config import (
   CONF_DIR,
   MASTER_KEYFILE,
@@ -24,88 +27,47 @@ from kelso.lib.route_address import adapter_addresses
 logger = logging.getLogger("kelso.cli")
 
 DEFAULT_ROOT = Path("~/kelso")
-DEMO_REPO = "github://nepthar/kelso/main/demo-apps"
+DEMO_REPO = "github://nepthar/kelso/demo-apps"
+
 
 CONFIG_TEMPLATE = """\
-# Kelso configuration — edit this file to change your setup.
-# Paths are relative to the directory containing this file unless absolute.
-# Loaded apps live in var/run/, repos in repos/, and the master key, kelsodb
-# and per-app config in conf/; those are fixed.
+# Kelso configuration. Paths are relative to this file unless absolute.
 
 port_base = 41000
 
-# Each kproxy app's private network is a /24 from this pool. Move it if it
-# overlaps a network this machine is on.
+# The pool each restricted app's private /24 network comes from
 # subnet_pool = "10.250.0.0/16"
 
-# Set on a workstation, where apps are written: lets `kelso load --dev` run a
-# bundle folder with its app folders linked to the source, not copied.
+# Allow `kelso load --dev`, for a workstation where apps are written
 # dev_mode = true
 
-# Whether docker runs in a VM, as Docker Desktop does. Kelso then works around
-# two faults in such a VM's file sharing: it shows docker each folder it
-# remakes, and it keeps backups from a file flag the sharing cannot read with.
-# Unset, this is true on macOS and false elsewhere.
-# docker_in_vm = true
-
-# Where route ports are published and gateway providers send traffic: one IP
-# address of this host, or one or more of its network adapters, such as "eth0"
-# or "eth0,wlan0". An adapter follows whatever IPv4 address it has when an app
-# is loaded; providers point at the first one's. Apps with routes do not start
-# without it. A top-level key, like link_address: keep both above the first
-# [table].
+# Where apps are published: an IP address of this host, or adapters such as
+# "eth0" or "eth0,wlan0". Apps with routes do not start without it
 # route_address = "eth0"
 
-# The host in links people click: the `<-` URLs `kelso status APP` prints and
-# the web UI. Defaults to route_address's first address, then localhost.
+# Address used to generate links you click on, if different from route_address
 # link_address = "10.0.0.5"
 
-# Routes are auto-assigned to this provider tag on first load (like a config
-# default), unless marked admin = true in the manifest. The reserved tag
-# "none" is a built-in noop and is the default when this key is omitted.
+# The gateway provider new routes are assigned to. Defaults to "none"
 # default_gateway_provider = "web"
 
-# Repos are where the catalog comes from. `repos/local` is always there and is
-# where you drop bundles by hand. Add more with `kelso repo add`, which writes
-# tables like the ones below -- a directory on this machine, or a folder in a
-# GitHub repository that kelso mirrors into repos/<name> with git.
-#
-# An app id carried by two repos is ambiguous: `kelso doctor` reports those,
-# and you load one by naming its repo, `kelso load <app>@<repo>`.
-#
-# Adding a repo is a standing commitment to whatever appears in it later, not
-# just to what is in it today. This one ships enabled; remove the table to drop
-# it, or run `kelso repo remove <name>`.
-
-# The apps kelso maintains and expects you to actually run.
+# This is the default set of apps that ship with kelso
+# Kelso replaces this folder when it updates itself; change a copy in repos/local
 [repo.staples]
-url = "github://nepthar/kelso/main/apps"
+path = "repos/staples"
 
-# A directory on this machine, for bundles you are writing yourself:
-#
+# A folder of apps you are writing
 # [repo.dev]
 # path = "~/code/bundles"
 
-# Backups: every app's data volumes, its configuration and the bundle it was
-# loaded from, plus kelso's own state, into backups/ next to this file. Point
-# backups/ at another disk by replacing it with a link, as with a volume root;
-# require_mount refuses to back up while that disk is not mounted. Keep is per
-# app, and small on purpose. Without a schedule, kelsod takes none on its own:
-# remove the line to turn nightly backups off.
-
+# Nightly backups into backups/. Remove `schedule` to turn them off
 [backup]
 schedule = "0 3 * * *"
 # require_mount = false
 # keep          = { daily = 3, weekly = 2, monthly = 1, manual = 5 }
 
-# How this machine's kelsod runs; a change takes a restart of it. `port` also
-# serves the admin API over TCP, for a container the admin socket cannot reach
-# into (Docker Desktop) or an ssh tunnel: it has no authentication, so `host`
-# stays on loopback unless the network is trusted. `startup_jobs = "skip"`
-# leaves kelso's scheduled jobs to their schedules instead of running each as
-# kelsod starts. `startup_run_level` is the highest start group whose apps
-# kelsod brings back when it starts; 0 brings back none.
-#
+# How kelsod runs; restart it after a change. `port` serves the admin API over
+# TCP, with no authentication
 # [kelsod]
 # port              = 9800
 # host              = "127.0.0.1"
@@ -113,12 +75,8 @@ schedule = "0 3 * * *"
 # startup_jobs      = "on_startup"
 # startup_run_level = 7
 
-# Optional: reverse-proxy (or other) providers that publish app routes.
-# Each block is tagged by you ("web", "lan", "homelab", …); `kind` selects
-# the implementation. Kind-specific settings go under `args`. Store the
-# password with `kelso secret set gateway_provider.web.password`,
-# then verify with `kelso route check web`. Assign routes with
-# `kelso config <app> route.main=web`.
+# Gateway providers publish app routes. Store a secret with
+# `kelso secret set <name>`, then check with `kelso route check <tag>`
 #
 # [gateway_provider.web]
 # kind   = "nginx_proxy_manager"
@@ -127,12 +85,6 @@ schedule = "0 3 * * *"
 # endpoint        = "http://npm-host:81"
 # email           = "admin@example.com"
 # password_secret = "gateway_provider.web.password"
-
-# Pangolin publishes each route as a public HTTP resource on `domain`, with a
-# target on `site` pointing at route_address. `endpoint` must be https -- the
-# API key is a bearer token on every call. `org_id` and `site` are the names in
-# the Pangolin dashboard URL: .../<org_id>/settings/sites/<site>/general. Store
-# the key with `kelso secret set gateway_provider.tunnel.api_key`.
 #
 # [gateway_provider.tunnel]
 # kind   = "pangolin"
@@ -142,13 +94,6 @@ schedule = "0 3 * * *"
 # org_id         = "my-org"
 # site           = "substantial-atractaspis-branchi"
 # api_key_secret = "gateway_provider.tunnel.api_key"
-
-# Cloudflare Tunnel publishes each route as an ingress rule on a remotely-managed
-# tunnel plus a proxied CNAME in the zone, so nothing is exposed on your router.
-# Run the connector itself with `kelso load cloudflared`. `account_id` and
-# `tunnel_id` are in the Zero Trust dashboard; the API token needs Account >
-# Cloudflare Tunnel: Edit and Zone > DNS: Edit. Store the token with
-# `kelso secret set gateway_provider.cf.api_token`.
 #
 # [gateway_provider.cf]
 # kind   = "cloudflare_tunnel"
@@ -157,14 +102,8 @@ schedule = "0 3 * * *"
 # account_id       = "0123456789abcdef0123456789abcdef"
 # tunnel_id        = "8a7b6c5d-4e3f-2a1b-0c9d-8e7f6a5b4c3d"
 # api_token_secret = "gateway_provider.cf.api_token"
-# # zone_id is optional; kelso looks the zone up by domain when it is omitted.
 
-# Optional: tagged host paths that apps with kind = "host" volumes can bind to.
-# Paths must exist before an app binds one. Assign with
-# `kelso config <app> volume.media=media`.
-# Set require_mount = true for network shares or external drives so an empty
-# mount-point directory is refused when the share is not mounted.
-#
+# Host folders apps can bind, by tag
 # [host_volume.media]
 # path          = "/mnt/media"
 # readonly      = true
@@ -185,19 +124,7 @@ feature. Add them as a repo, then start one and run its commands:
 `kelso repo list` shows every app you can start. When you are done exploring,
 `kelso unload demo-cron` and `kelso repo remove demos` tidy up.
 
-For the web UI, choose its admin password (typed at a hidden prompt) and start
-it; it prints the address to open:
-  kelso config kelso-ui admin_pass=-
-  kelso start kelso-ui"""
-
-
-# kelsod runs under systemd's user manager, which keeps the groups it started
-# with: one started before `usermod -aG docker` cannot reach docker until it
-# restarts, however many times you log in again.
-RESTART = """
-Finally, restart this machine before trying any of that (`sudo reboot`). It
-completes the installation: kelsod comes back up with every group it needs, and
-you see that it starts at boot on its own."""
+{firstrun.BY_HAND}"""
 
 
 def lan_address() -> str | None:
@@ -231,17 +158,25 @@ def register(subparsers) -> None:
     help="Use the default root directory instead of asking for one",
   )
   parser.add_argument(
-    "--no-mirror",
-    action="store_true",
-    help="Skip fetching the default repos; `kelso repo update` gets them later",
-  )
-  parser.add_argument(
     "--with-phrase",
     action="store_true",
     help="Read an existing recovery phrase from stdin instead of making one: "
     "the first step of restoring a kelso from its backups",
   )
-  parser.set_defaults(func=run)
+  parser.add_argument(
+    "--web",
+    action="store_true",
+    help="Finish in a browser: a one-time page checks that you wrote the "
+    "recovery phrase down and takes the web UI's admin password, then "
+    "kelso-ui is started",
+  )
+  parser.add_argument(
+    "--human-yes",
+    action="store_true",
+    help="With --web: start kelso-ui without asking about its access card, "
+    "which marks it DANGER; the operator should have agreed to it first",
+  )
+  parser.set_defaults(func=run, needs_config=False)
 
 
 RECOVERING = """\
@@ -261,34 +196,34 @@ def _read_phrase() -> bytes:
   return recovery.entropy_from_phrase(entered.split())
 
 
-def _mirror_default_repos(config) -> None:
-  from kelso.lib import repo as repo_lib
-
-  remotes = [r for r in config.repos.values() if r.mirrored]
-  if not remotes:
-    return
-
-  print("")
-  ctx = KelsoCtx(config)
-  for repo in remotes:
-    try:
-      result = repo_lib.mirror(repo, ctx)
-    except Exception as e:
-      logger.warning(
-        f"Could not mirror {repo.name} from {repo.describe()}: {e}\n"
-        f"  It is still configured. Run `kelso repo update {repo.name}` "
-        f"when you can reach GitHub."
-      )
-      continue
-    print(f"Mirrored {repo.name}: {len(result.bundles)} apps at {result.sha[:8]}")
-
-
 def run(args: argparse.Namespace, _ctx) -> None:
   missing = tool_problems()
   if missing:
     raise RuntimeError(
       "kelso needs these working before it can be set up:\n"
       + "\n".join(f"  {f.subject}: {f.message}" for f in missing)
+    )
+  if args.human_yes and not args.web:
+    raise ValueError("--human-yes answers for the web UI that --web starts")
+  if args.web and args.with_phrase:
+    raise ValueError(
+      "--web starts the web UI on a new kelso, so it does not go with --with-phrase"
+    )
+  if args.web and shutil.which("openssl") is None:
+    raise ValueError(
+      "--web serves its page over https, which takes openssl to make a "
+      "certificate for. Install openssl, or leave --web off."
+    )
+  if args.web and not service.has_systemd():
+    raise ValueError(
+      f"--web starts the web UI, which needs kelsod running as a service. {NO_SYSTEMD}"
+    )
+  if args.web and detected_route_address() is None:
+    raise ValueError(
+      "--web ends with an address to open from another machine, and kelso "
+      "could not find this machine's LAN address. Run `kelso system init` "
+      "without --web and set route_address in config.toml. "
+      f"{firstrun.BY_HAND}"
     )
   # Before anything is made: a phrase that does not check out stops init here.
   given = _read_phrase() if args.with_phrase else None
@@ -368,24 +303,23 @@ def run(args: argparse.Namespace, _ctx) -> None:
     '    its directory with a symlink. See "Volume Storage Locations" in the README,\n'
     "    which covers what to link to on a share that may not be mounted."
   )
-  if args.no_mirror:
-    print("\nSkipped mirroring the default repos (--no-mirror).")
-    print("  Fetch them with `kelso repo update`.")
-  else:
-    _mirror_default_repos(config)
+  try:
+    if staples.refresh(config):
+      print(f"\nCopied kelso's own apps to {config.repos[staples.STAPLES].path}.")
+  except ValueError as e:
+    # Not raised: the recovery phrase is still to be shown.
+    logger.error("%s", e)
 
   print("")
+  kelsod_runs = False
   if not service.has_systemd():
     print(NO_SYSTEMD)
   else:
     try:
       install_service(config.kelso_root)
-    except RuntimeError:
-      print(
-        "kelsod is installed but not running yet. If you only just joined the "
-        "docker group, that is expected: the restart below fixes it. If it is "
-        f"still down afterwards, see `journalctl --user-unit {service.UNIT_NAME}`."
-      )
+      kelsod_runs = True
+    except RuntimeError as e:
+      logger.error("%s", e)
 
   if root not in (r.expanduser().resolve() for r in ROOT_LOCATIONS):
     print(
@@ -394,7 +328,11 @@ def run(args: argparse.Namespace, _ctx) -> None:
     )
 
   print(f"\nTo change your configuration, edit {config_path}")
-  print(TUTORIAL)
+  if not args.web:
+    # A repo url takes no `/` in its ref; such a branch gets the default one's demos.
+    ref = kelso.INSTALLED_REF
+    at = f"@{ref}" if ref and "/" not in ref else ""
+    print(TUTORIAL.replace(DEMO_REPO, DEMO_REPO + at))
 
   # Last, so it is what is on screen when init is done.
   print("")
@@ -404,5 +342,10 @@ def run(args: argparse.Namespace, _ctx) -> None:
     phrase.show(recovery.phrase(entropy))
     print("`kelso secret recovery-phrase` shows it again.")
 
-  if service.has_systemd():
-    print(RESTART)
+  if args.web:
+    if not kelsod_runs:
+      raise RuntimeError(
+        f"kelsod is not running, so the web UI was not set up. Once "
+        f"`kelso system service` succeeds:\n{firstrun.BY_HAND}"
+      )
+    firstrun.run(config, recovery.phrase(entropy), human_yes=args.human_yes)

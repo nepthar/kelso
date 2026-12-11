@@ -38,7 +38,7 @@ def register(subparsers) -> None:
     help="Update without backing up first, when the host's backup disk is not there",
   )
   parser.add_argument(
-    "--accept-danger",
+    "--human-yes",
     action="store_true",
     help=(
       "Load although its access card marks something DANGER; the operator "
@@ -54,7 +54,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   host = args.host
   spec = load_bundle(source).app_spec()
   files = _files(source, spec)
-  if not review(spec, None, accept_danger=args.accept_danger):
+  if not review(spec, None, human_yes=args.human_yes):
     print("Nothing deployed.")
     return
 
@@ -78,9 +78,9 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   there = json.loads(asked.stdout) if asked.returncode == 0 else {}
   was = there.get("bundle") if there.get("loaded") else None
   if not was:
-    command = f"kelso start {app}@{LOCAL_REPO} --accept-danger --wait"
+    command = f"kelso start {app}@{LOCAL_REPO} --human-yes --wait"
   elif was == dest:
-    command = f"kelso update {app} --accept-danger --start"
+    command = f"kelso update {app} --human-yes --start"
     if args.no_backup:
       command += " --no-backup"
   else:

@@ -4,8 +4,12 @@
 uv run pytest
 ```
 
-Around 780 tests in ~25s. If the per-test cost starts climbing, something
-below has been violated.
+Around 1,200 tests in ~15s. It runs in parallel, one worker per core
+(`-n auto`, from `pyproject.toml`), so a test must not count on another
+having run, or on a fixed port or path outside its `tmp_path`. `-n 0` runs
+them in one process, which starts faster for a single test and is what a
+debugger wants. If the per-test cost starts climbing, something below has been
+violated.
 
 ## How it works
 
@@ -117,8 +121,8 @@ with the settle time at zero. Untested: that after a reboot Docker leaves
 it listens and queues an `up` that resumes, by `start_group`, every app whose
 last action was `started`, a real healthcheck's
 `(healthy)` is what ends a group's wait, an app with no healthcheck is held for
-the 10 seconds before the next group, and stopping kelsod (`systemctl --user
-stop kelsod`) takes group 0 down with it.
+the 10 seconds before the next group, and stopping kelsod (`sudo systemctl stop
+kelsod`) takes group 0 down with it.
 
 **A multi-container app.** `net.klso.unifi-network-application.klso` is the natural
 smoke test — two units, a generated secret shared between them, and a real
@@ -133,7 +137,7 @@ and `kelso unload`.
 **`logs -f`.** Streaming and TTY behavior, and that Ctrl-C exits 130 without a
 traceback.
 
-**`kelso init` on a fresh host.** Ownership and permissions of the volume
+**`kelso system init` on a fresh host.** Ownership and permissions of the volume
 roots as a non-root user, and on a filesystem that is not the developer's.
 
 **`kelso repo add` against real GitHub.** Rate-limit headers, redirects, and a

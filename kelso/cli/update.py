@@ -31,7 +31,7 @@ def register(subparsers) -> None:
     help=f"How long to wait for the app to be healthy (default: {DEFAULT_WAIT})",
   )
   parser.add_argument(
-    "--accept-danger",
+    "--human-yes",
     action="store_true",
     help=(
       "Load although its access card marks something DANGER; the operator "
@@ -43,7 +43,7 @@ def register(subparsers) -> None:
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   app = ctx.resolve_app_id(args.app, prefer_loaded=True)
-  if not review(update_spec(app, ctx), ctx, accept_danger=args.accept_danger):
+  if not review(update_spec(app, ctx), ctx, human_yes=args.human_yes):
     print("Nothing updated.")
     return
   print(

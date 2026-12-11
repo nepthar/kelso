@@ -19,10 +19,10 @@ Kelso is a "small cloud" platform for running apps on a computer you own. It con
 Kelso runs on Linux with systemd, on amd64 and arm64, and is tested on Ubuntu Server 26.04 and Raspberry Pi OS.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nepthar/kelso/v1.1.0/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/nepthar/kelso/latest/install.sh | bash
 ```
 
-It installs docker and kelso, then prints an address. Open it in a browser to choose your admin password and write down your recovery phrase. From there, starting an app is two clicks, or one command:
+It installs docker and kelso, shows your recovery phrase to write down, then prints an address. Open it in a browser to choose your admin password. From there, starting an app is two clicks, or one command:
 
 ```bash
 kelso start mealie
@@ -136,7 +136,7 @@ Kelso is probably not for you if:
 
 ## Apps today
 
-`kelso init` adds the [staples](apps) repo, the apps kelso maintains:
+`kelso system init` adds the [staples](apps) repo, the apps kelso maintains:
 
 | App | |
 | --- | --- |

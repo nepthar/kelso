@@ -31,7 +31,7 @@ from .fakedocker import FakeDocker, FakeSubprocess, GuardDocker
 LOCK_TIMEOUT = 0.25
 
 
-# A fixed phrase: what a root made by `kelso init` holds.
+# A fixed phrase: what a root made by `kelso system init` holds.
 TEST_SEED = bytes(range(16))
 
 
@@ -56,7 +56,6 @@ FIXTURES = Path(__file__).parent / "fixtures" / "apps"
 
 CONFIG = """\
 port_base = 41000
-docker_in_vm = false
 route_address = "127.0.0.1"
 default_gateway_provider = "web"
 
@@ -231,6 +230,12 @@ def use_fake_docker(monkeypatch: pytest.MonkeyPatch, docker) -> None:
   monkeypatch.setattr(kelso.lib.docker, "subprocess", fake)
   monkeypatch.setattr(kelso.lib.lifecycle.rootfs, "subprocess", fake)
   monkeypatch.setattr(kelso.lib.restic, "subprocess", fake)
+
+
+@pytest.fixture(autouse=True)
+def _docker_not_in_a_vm(monkeypatch):
+  # Whatever this machine is: a test that wants the VM workarounds asks.
+  monkeypatch.setattr("kelso.lib.config.docker_in_vm", lambda: False)
 
 
 @pytest.fixture(autouse=True)

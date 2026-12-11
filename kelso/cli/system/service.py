@@ -12,7 +12,8 @@ NO_SYSTEMD = (
 
 def register(subparsers) -> None:
   parser = subparsers.add_parser(
-    "service", help="Write kelsod's systemd user unit, then start it now and at boot"
+    "service",
+    help="Write kelsod's systemd unit with sudo, then start it now and at boot",
   )
   parser.set_defaults(func=_install, activity="service")
 
@@ -26,11 +27,11 @@ def install_service(root: Path) -> None:
   if not service.stays_up():
     raise RuntimeError(
       f"kelsod started but did not stay running. See why with "
-      f"`journalctl --user-unit {service.UNIT_NAME}`, fix it, then run "
+      f"`journalctl -u {service.UNIT_NAME}`, fix it, then run "
       f"`kelso system service` again."
     )
   print(f"kelsod is running as {service.UNIT_NAME}, and will start at boot.")
-  print(f"  Logs: journalctl --user-unit {service.UNIT_NAME}")
+  print(f"  Logs: journalctl -u {service.UNIT_NAME}")
 
 
 def _install(_args: argparse.Namespace, ctx: KelsoCtx) -> None:

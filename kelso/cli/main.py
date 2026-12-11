@@ -16,7 +16,6 @@ from kelso.cli import (
   cron,
   deploy,
   doctor,
-  init,
   load,
   logs,
   net,
@@ -75,7 +74,6 @@ COMMANDS = [
   sign_in,
   secret,
   system,
-  init,
   agent_help,
 ]
 
@@ -107,7 +105,7 @@ Host
   backup            Back up now, or list backups: run | list | delete
   restore           Put an app back from a backup, or a whole host
 
-A new machine starts with `kelso init`.
+A new machine starts with `kelso system init`.
 
 `kelso help advanced` lists the other commands; `kelso COMMAND --help` details one.
 Agents: run `kelso agent-help` first. It is written for you.
@@ -115,7 +113,6 @@ Agents: run `kelso agent-help` first. It is written for you.
 
 HELP_ADVANCED = """\
 Advanced
-  init              Set kelso up on this machine; --with-phrase to restore one
   load APP|PATH     Load or re-load an app, restarting it if running
   unload APP        Stop an app and remove its loaded copy; data and config stay
   net APP           What an app behind kproxy reaches; allow or deny domains
@@ -125,8 +122,9 @@ Advanced
                     test | answer
   secret            Host secrets and the recovery phrase:
                     set | unset | reveal | rekey | recovery-phrase
-  system            Set up and tear down this host:
-                    service | host-volume | volumes | purge | cmd
+  system            Manage kelso itself:
+                    init | service | update | uninstall |
+                    host-volume | volumes | purge | cmd
   cleanup [APP]     What kelso no longer needs; --apply deletes it
                     (--temp: stopped apps' temp and logs instead)
   cron              List scheduled jobs; disable or enable one
@@ -215,15 +213,17 @@ def _app_named(args: argparse.Namespace, ctx: KelsoCtx) -> str | None:
 
 def _dispatch(args: argparse.Namespace) -> None:
   try:
-    # Before anything else, and before `init` in particular: the first command
+    # Before anything else, and before `system init` in particular: the first command
     # is the one that would create the kelso root with the wrong owner.
     refuse_root("kelso")
-    if args.command in (None, "help", "init", "agent-help"):
+    if args.command in (None, "help", "agent-help") or not getattr(
+      args, "needs_config", True
+    ):
       args.func(args, None)
     else:
       cfg = load_config()
       if not cfg:
-        raise ValueError("Kelso is not initialized; run `kelso init` first")
+        raise ValueError("Kelso is not initialized; run `kelso system init` first")
       ctx = KelsoCtx(cfg)
       verb = _activity(args)
       if verb is None:

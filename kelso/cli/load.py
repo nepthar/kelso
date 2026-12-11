@@ -31,7 +31,7 @@ def register(subparsers) -> None:
     help="Load even though this id was last loaded from somewhere else",
   )
   parser.add_argument(
-    "--accept-danger",
+    "--human-yes",
     action="store_true",
     help=(
       "Load although its access card marks something DANGER; the operator "
@@ -65,7 +65,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     refuse_dev_load(bundle, ctx)
   was_dev = ctx.dev_source(app) is not None
   spec = load_bundle(bundle).app_spec()
-  if not review(spec, ctx, accept_danger=args.accept_danger):
+  if not review(spec, ctx, human_yes=args.human_yes):
     print("Nothing loaded.")
     return
   result = reload_app(app, bundle, ctx, dev=args.dev)
@@ -101,7 +101,7 @@ def start_hint(app: AppID, run_data: AppRunData) -> str:
   return "\n".join([*lines, f"Then start it with: kelso start {app}"])
 
 
-def review(spec: AppSpec, ctx: KelsoCtx | None, *, accept_danger: bool) -> bool:
+def review(spec: AppSpec, ctx: KelsoCtx | None, *, human_yes: bool) -> bool:
   """Print spec's access card; ask about DANGER unless it is what is loaded."""
   items = access_card(spec, ctx)
   loaded = _loaded_spec(spec.app, ctx) if ctx is not None else None
@@ -110,11 +110,11 @@ def review(spec: AppSpec, ctx: KelsoCtx | None, *, accept_danger: bool) -> bool:
     return True
   heading = "Access Card" if loaded is None else "Access has changed - Access Card"
   print(format_access_card(items, heading=heading))
-  if accept_danger or not any(item.level == "danger" for item in items):
+  if human_yes or not any(item.level == "danger" for item in items):
     return True
   return confirm(
     f"{spec.app} has access marked DANGER (above). Load it anyway?",
-    flag="--accept-danger",
+    flag="--human-yes",
   )
 
 
