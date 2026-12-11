@@ -1958,22 +1958,21 @@ def test_init_web_refuses_before_making_anything(kelso_env, tmp_path, monkeypatc
 def test_the_kelsod_table_says_how_this_machines_kelsod_runs(kelso_env):
   written = kelso_env.config.read_text()
   usual = load_config_file(kelso_env.config).kelsod
-  assert (usual.port, usual.startup_jobs, usual.startup_run_group) == (
+  assert (usual.port, usual.startup_jobs, usual.up_at_boot) == (
     None,
     "on_startup",
-    "late",
+    "apps",
   )
 
   kelso_env.config.write_text(
-    written
-    + '\n[kelsod]\nport = 9800\nstartup_jobs = "skip"\nstartup_run_group = "always"\n'
+    written + '\n[kelsod]\nport = 9800\nstartup_jobs = "skip"\nup_at_boot = "none"\n'
   )
   dev = load_config_file(kelso_env.config).kelsod
-  assert (dev.port, dev.host, dev.startup_jobs, dev.startup_run_group) == (
+  assert (dev.port, dev.host, dev.startup_jobs, dev.up_at_boot) == (
     9800,
     "127.0.0.1",
     "skip",
-    "always",
+    "none",
   )
 
   kelso_env.config.write_text(written + '\n[kelsod]\nstartup_jobs = "never"\n')

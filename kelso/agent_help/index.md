@@ -33,8 +33,11 @@ kelso --version           # version and the git commit this install is from
 kelso root                # the kelso root; everything lives under it
 kelso status              # host, apps, routes, storage, last backup
 kelso ps                  # loaded apps and their state; services are left out
-kelso ps @all             # ...services too; or @svcs, @running, @outdated,
-                          # @stale: any group
+kelso ps -a               # ...services too, and apps unloaded with data kept
+kelso list attention      # just the app ids that match, for another command:
+                          # failed, updateable, needs_config, needs_restart
+                          # or needs_reload. Each is a filter too, as are
+                          # running, stopped and down: `kelso list --help`
 kelso status <app>        # one app: state, bundle, containers, routes
 kelso status <app> --all  # ...plus its access card, volumes and config
 kelso logs <app> --tail 50

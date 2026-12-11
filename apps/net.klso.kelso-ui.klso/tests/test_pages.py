@@ -918,7 +918,11 @@ def test_an_app_card_offers_a_newer_image_and_needs_attention(
   client, fake, monkeypatch
 ):
   (ui,) = [a for a in fakekelsod.APPS if a["app_id"] == "kelso-ui"]
-  newer = {**ui, "newer_images": [f"ghcr.io/example/ui:latest{EVIL}"]}
+  newer = {
+    **ui,
+    "newer_images": [f"ghcr.io/example/ui:latest{EVIL}"],
+    "lists": [*ui["lists"], "attention", "updateable"],
+  }
   monkeypatch.setitem(fakekelsod.GET, "/apps", {"apps": [newer]})
   text = client.get("/apps").text
   update = _tiles(text)["kelso-ui"].split('<span class="tile-label">version</span>')[1]
@@ -962,44 +966,49 @@ def test_an_app_card_offers_logs_shell_and_start_or_stop(client, fake):
 @pytest.mark.parametrize(
   "show, apps",
   [
-    # kelso-ui is a service: last, under the Services fold.
-    ("", ["immich", "jellyfin", "mealie", "kelso-ui"]),
+    ("", ["immich", "jellyfin", "kelso-ui", "mealie"]),
+    ("apps", ["immich", "jellyfin", "mealie"]),
+    ("services", ["kelso-ui"]),
     ("running", ["immich", "kelso-ui"]),
-    ("stopped", ["jellyfin", "mealie"]),
-    # The sidebar's rule: jellyfin needs config, immich has an update.
+    # Stopped on purpose; jellyfin is merely down.
+    ("stopped", ["mealie"]),
     ("attention", ["immich", "jellyfin"]),
-    ("nonsense", ["immich", "jellyfin", "mealie", "kelso-ui"]),
+    ("nonsense", ["immich", "jellyfin", "kelso-ui", "mealie"]),
   ],
 )
-def test_the_apps_filters(client, fake, show, apps):
+def test_the_apps_tabs_are_kelso_list_filters(client, fake, show, apps):
   text = client.get(f"/apps?show={show}").text
   assert list(_tiles(text)) == apps
   tabs = text.split('<nav class="linetabs"')[1].split("</nav>")[0]
   assert re.findall(r'>([\w ]+) <span class="mono">(\d+)</span>', tabs) == [
     ("All", "4"),
+    ("Apps", "3"),
+    ("Services", "1"),
     ("Running", "2"),
-    ("Stopped", "2"),
+    ("Stopped", "1"),
     ("Needs attention", "2"),
   ]
   selected = re.findall(r'<a href="([^"]+)" aria-current="page">', tabs)
-  key = show if show in ("running", "stopped", "attention") else ""
-  assert selected == [f"/apps?show={key}" if key else "/apps"]
+  tabbed = ("apps", "services", "running", "stopped", "attention")
+  assert selected == [f"/apps?show={show}" if show in tabbed else "/apps"]
 
 
-def test_services_fold_away_while_they_all_run(client, fake, monkeypatch):
-  text = client.get("/apps").text
-  fold = text.split('<details class="fold services"')[1].split("</details>")[0]
-  assert fold.startswith("><summary><h3>Services</h3>"), "folded: all running"
-  assert list(_tiles(fold)) == ["kelso-ui"]
+@pytest.mark.parametrize(
+  ("lists", "says"), [(["down"], "down"), (["stopped"], "stopped")]
+)
+def test_a_card_tells_stopped_from_down(client, fake, monkeypatch, lists, says):
+  (immich,) = [a for a in fakekelsod.APPS if a["app_id"] == "immich"]
+  idle = {
+    **immich,
+    "status": "stopped",
+    "containers": {"running": 0, "total": 0},
+    "lists": ["all", "apps", *lists],
+  }
+  monkeypatch.setitem(fakekelsod.GET, "/apps", {"apps": [idle]})
 
-  stopped = [
-    {**a, "status": "stopped", "containers": {"running": 0, "total": 0}}
-    if a["app_id"] == "kelso-ui"
-    else a
-    for a in fakekelsod.APPS
-  ]
-  monkeypatch.setitem(fakekelsod.GET, "/apps", {"apps": stopped})
-  assert '<details class="fold services" open>' in client.get("/apps").text
+  head = _tiles(client.get("/apps").text)["immich"].split('class="tile-main"')[1]
+
+  assert f"</span>{says}</span>" in head.split("</div>")[1]
 
 
 def test_stopping_this_app_warns_that_the_page_goes_with_it(client, fake, monkeypatch):

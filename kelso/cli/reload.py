@@ -3,7 +3,7 @@ import logging
 
 from kelso.cli.load import finish, review
 from kelso.lib.apps import AppID
-from kelso.lib.groups import GROUPS_HELP, resolve_targets
+from kelso.lib.groups import resolve_apps
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import reload_app
 from kelso.lib.lifecycle.update import update_spec
@@ -16,11 +16,8 @@ def register(subparsers) -> None:
   parser = subparsers.add_parser(
     "reload",
     help="Re-load loaded apps from where each was loaded, restarting the running",
-    epilog=GROUPS_HELP,
   )
-  parser.add_argument(
-    "targets", nargs="+", metavar="APP|@GROUP", help="App IDs or groups to re-load"
-  )
+  parser.add_argument("targets", nargs="+", metavar="APP", help="App IDs to re-load")
   parser.add_argument(
     "--human-yes",
     action="store_true",
@@ -33,7 +30,7 @@ def register(subparsers) -> None:
 
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  apps = resolve_targets(ctx, args.targets)
+  apps = resolve_apps(ctx, args.targets)
   for app in apps:
     if not ctx.is_loaded(app):
       raise ValueError(f"{app} is not loaded; run `kelso load {app}`")

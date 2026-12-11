@@ -43,7 +43,7 @@ from kelso.lib.run_layout import (
   write_compose,
 )
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import ROUTES_UNPUBLISHED
+from kelso.lib.store import ROUTES_UNPUBLISHED, STOPPED_BY_OPERATOR
 from kelso.lib.util import now_ts
 
 
@@ -155,6 +155,8 @@ def start(
     store.set_meta(ROUTES_UNPUBLISHED, str(unreachable) if unreachable else None)
     # Everything on file is now what runs; `changes_since_start` counts from here.
     store.set_meta("started_at", now_ts())
+    if store.get_meta(STOPPED_BY_OPERATOR):
+      store.set_meta(STOPPED_BY_OPERATOR, None)
     record_app_action("started", app, ctx)
     return result
 
@@ -339,9 +341,12 @@ def reload_app(
     return ReloadResult(load=result, was_running=running)
 
 
-def stop(app_id: AppID, ctx: KelsoCtx, *, action: str = "stopped") -> None:
+def stop(
+  app_id: AppID, ctx: KelsoCtx, *, action: str = "stopped", keep_stopped: bool = False
+) -> None:
+  """Stop the app; `keep_stopped` has `kelso up` leave it until it is started."""
   with ctx.locked(f"stop {app_id}", app_id):
-    # Routes stay published; `up` skips an app whose last action is "stopped".
+    # Routes stay published.
     state = ctx.run_state(app_id)
     if not state.compose_exists:
       if state.containers:
@@ -357,6 +362,8 @@ def stop(app_id: AppID, ctx: KelsoCtx, *, action: str = "stopped") -> None:
         env=blank_env(state.run_path),
       )
       unlink_host_volumes(state.run_path)
+      if keep_stopped:
+        ctx.app_store(app_id).set_meta(STOPPED_BY_OPERATOR, True)
       record_app_action(action, app_id, ctx)
     except DockerError as e:
       record_app_action("stop-failed", app_id, ctx)

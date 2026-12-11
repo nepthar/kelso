@@ -41,6 +41,7 @@ APPS = [
     "volume_count": 4,
     "last_action": "started",
     "run_group": "always",
+    "lists": ["all", "services", "running"],
   },
   {
     "app_id": "jellyfin",
@@ -53,6 +54,7 @@ APPS = [
     "changes_pending": True,
     "volume_count": 0,
     "last_action": None,
+    "lists": ["all", "apps", "attention", "down", "needs_config"],
   },
   {
     "app_id": "mealie",
@@ -65,6 +67,7 @@ APPS = [
     "changes_pending": False,
     "volume_count": 1,
     "last_action": "unloaded",
+    "lists": ["all", "apps", "stopped"],
   },
   {
     "app_id": "immich",
@@ -78,6 +81,7 @@ APPS = [
     "changes_pending": False,
     "volume_count": 3,
     "last_action": "started",
+    "lists": ["all", "apps", "running", "attention", "failed", "updateable"],
   },
 ]
 
@@ -310,14 +314,14 @@ APP_CONFIG = {
       "run_group",
       section="option",
       default="app",
-      choices=["always", "service", "network", "early", "app", "late"],
+      choices=["always", "service", "network", "early_app", "app", "late_app"],
       labels=[
         "always: up with kelsod; up and down leave it alone",
         "service: what apps or networking depend on",
         "network: gateways, proxies, tunnels",
-        "early: before the other apps",
+        "early_app: before the other apps",
         "app (default)",
-        "late: after everything else",
+        "late_app: after everything else",
       ],
     ),
     _field(

@@ -4,7 +4,6 @@ import logging
 from kelso.cli.load import finish, refuse_dev_by_id, review
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import load_bundle
-from kelso.lib.groups import refuse_groups
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import LoadTarget, load_target, start
 from kelso.lib.lifecycle.load import refuse_dev_load
@@ -18,7 +17,6 @@ def register(subparsers) -> None:
   parser = subparsers.add_parser(
     "start",
     help="Start apps, loading each first if needed (app id or .klso path)",
-    epilog="To start a group, use `kelso up @GROUP`.",
   )
   parser.add_argument(
     "targets",
@@ -63,7 +61,6 @@ def register(subparsers) -> None:
 
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  refuse_groups(args.targets, "start", "up")
   targets: dict[AppID, LoadTarget] = {}
   for raw in args.targets:
     if args.dev:

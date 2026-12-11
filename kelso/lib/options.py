@@ -29,12 +29,13 @@ def _subdomain(value: str) -> None:
     raise ValueError("use letters, digits, _ and -, with no periods") from None
 
 
-RunGroup = Literal["always", "service", "network", "early", "app", "late"]
+RunGroup = Literal["always", "service", "network", "early_app", "app", "late_app"]
 # In the order they start; they stop in reverse.
 RUN_GROUPS: tuple[str, ...] = get_args(RunGroup)
 DEFAULT_RUN_GROUP = "app"
 # Up with kelsod and docker, and left alone by `kelso up` and `kelso down`.
 ALWAYS = "always"
+# The rest are apps: what `kelso ps` lists and `kelso list apps` prints.
 SERVICE_RUN_GROUPS = ("always", "service", "network")
 
 
@@ -42,9 +43,9 @@ RUN_GROUP_LABELS = (
   "always: up with kelsod; up and down leave it alone",
   "service: what apps or networking depend on",
   "network: gateways, proxies, tunnels",
-  "early: before the other apps",
+  "early_app: before the other apps",
   "app (default)",
-  "late: after everything else",
+  "late_app: after everything else",
 )
 
 

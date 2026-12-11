@@ -1,17 +1,28 @@
 import argparse
 
-from kelso.lib.groups import GROUPS_HELP, members
+from kelso.lib.groups import LEVELS
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import updown
+
+_NOTE = (
+  "Apps in run_group always are left alone, and so is an app stopped with "
+  "`kelso stop`, until it is started with `kelso start`."
+)
 
 
 def register(subparsers) -> None:
   up = subparsers.add_parser(
     "up",
-    help="Start apps in run_group order; stops nothing",
-    epilog=GROUPS_HELP,
+    help="Start apps up to a level, in run_group order; stops nothing",
+    epilog=_NOTE,
   )
-  _group(up)
+  up.add_argument(
+    "level",
+    nargs="?",
+    choices=list(LEVELS),
+    default="apps",
+    help="How far: services, then network as well, then apps (default: apps)",
+  )
   up.add_argument(
     "--timeout",
     type=float,
@@ -25,32 +36,27 @@ def register(subparsers) -> None:
 
   down = subparsers.add_parser(
     "down",
-    help="Stop apps in reverse run_group order; starts nothing",
-    epilog=GROUPS_HELP,
+    help="Stop apps down to a level, in reverse run_group order; starts nothing",
+    epilog=_NOTE,
   )
-  _group(down)
+  down.add_argument(
+    "level",
+    nargs="?",
+    choices=list(LEVELS),
+    default="services",
+    help=(
+      "How far: apps, then network as well, then services, which is "
+      "everything (default: services)"
+    ),
+  )
   down.set_defaults(func=run_down, activity="down")
 
 
-def _group(parser: argparse.ArgumentParser) -> None:
-  parser.add_argument(
-    "group",
-    nargs="?",
-    metavar="@GROUP",
-    help=(
-      "Only the apps in this group (default: every loaded app). Apps in "
-      "run_group always are left alone either way"
-    ),
-  )
-
-
 def run_up(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  apps = members(ctx, args.group) if args.group else None
-  if updown.up(ctx, apps, wait=args.timeout):
+  if updown.up(ctx, args.level, wait=args.timeout):
     raise SystemExit(1)
 
 
 def run_down(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  apps = members(ctx, args.group) if args.group else None
-  if updown.down(ctx, apps):
+  if updown.down(ctx, args.level):
     raise SystemExit(1)

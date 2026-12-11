@@ -4,7 +4,7 @@ import logging
 from tabulate import tabulate
 
 from kelso.lib.apps import AppID
-from kelso.lib.groups import GROUPS_HELP, app_status, member
+from kelso.lib.groups import app_status, run_group
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.net import waiting_note
 from kelso.lib.observations import (
@@ -15,6 +15,7 @@ from kelso.lib.observations import (
   UNLOADED,
   AppObservation,
 )
+from kelso.lib.options import SERVICE_RUN_GROUPS
 from kelso.lib.run_layout import load_run_data
 from kelso.lib.spec import AppSpec
 from kelso.lib.views import config_status
@@ -26,30 +27,21 @@ logger = logging.getLogger("kelso.cli")
 
 def register(subparsers) -> None:
   parser = subparsers.add_parser(
-    "ps", help="List loaded Kelso apps and their state", epilog=GROUPS_HELP
-  )
-  parser.add_argument(
-    "group",
-    nargs="?",
-    metavar="@GROUP",
-    help="List the apps in this group (default: @apps, which leaves out services)",
+    "ps", help="List loaded Kelso apps and their state, leaving out services"
   )
   parser.add_argument(
     "-a",
     "--all",
     action="store_true",
     help=(
-      "List every loaded app, and apps that are not loaded but whose config or "
-      "data kelso kept"
+      "List services too (run_group always, service, network), and apps that "
+      "are not loaded but whose config or data kelso kept"
     ),
   )
   parser.set_defaults(func=run)
 
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  if args.all and args.group:
-    raise ValueError(f"-a lists everything; leave out {args.group}")
-  listed = member(args.group or "@apps")
   with ctx.kelso_lock("ps"):
     rows = []
     hidden: list[AppObservation] = []
@@ -59,9 +51,8 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
           continue
       elif not observation.loaded:
         continue
-      elif not listed(observation, ctx):
-        if not args.group:
-          hidden.append(observation)
+      elif run_group(observation.app_id, ctx) in SERVICE_RUN_GROUPS:
+        hidden.append(observation)
         continue
       try:
         spec = (
@@ -102,7 +93,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
 def _stopped_or_down(observation: AppObservation) -> str:
   # "stopped" is `kelso stop`, which `kelso up` leaves alone; anything else
   # that is not running, `up` starts.
-  return STOPPED if observation.last_action == "stopped" else "down"
+  return STOPPED if observation.stopped else "down"
 
 
 def _hidden_services(hidden: list[AppObservation], ctx: KelsoCtx) -> None:
@@ -114,10 +105,10 @@ def _hidden_services(hidden: list[AppObservation], ctx: KelsoCtx) -> None:
   ]
   if wrong:
     logger.warning(
-      "%s not listed, and %s. `kelso ps @svcs` lists them.", count, ", ".join(wrong)
+      "%s not listed, and %s. `kelso ps -a` lists them.", count, ", ".join(wrong)
     )
   else:
-    logger.info("%s not listed, all running. `kelso ps @svcs` lists them.", count)
+    logger.info("%s not listed, all running. `kelso ps -a` lists them.", count)
 
 
 def _bundle_spec(app: AppID, ctx: KelsoCtx) -> AppSpec | None:

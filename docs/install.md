@@ -114,7 +114,7 @@ change takes a restart of kelsod:
 port              = 9800          # also serve the admin API over TCP
 host              = "127.0.0.1"   # where; off loopback it has no authentication
 startup_jobs      = "skip"        # leave kelso's scheduled jobs to their schedules
-startup_run_group = "network"     # bring back run_groups up to network only; "always" for none
+up_at_boot        = "network"     # `kelso up network` at boot: no apps; "none" for nothing
 ```
 
 Left out, kelsod listens on its admin socket alone, runs each scheduled job as

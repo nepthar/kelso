@@ -20,7 +20,7 @@ from kelso.lib.cronexpr import describe as describe_schedule
 from kelso.lib.describe import AppDescription, describe
 from kelso.lib.docker import KelsoRunUnitStatus
 from kelso.lib.gateways import get_gateway_provider
-from kelso.lib.groups import run_group
+from kelso.lib.groups import app_facts, lists_of
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.cleanup import TEMP_AND_LOGS, UNUSED, cleanup_plans
 from kelso.lib.lifecycle.cron import cron_runs
@@ -516,6 +516,7 @@ def _summary(
       spec = ctx.loaded_spec(observation.app_id)
     except ValueError:
       broken = True
+  facts = app_facts(observation, ctx, spec)
   return {
     "app_id": str(observation.app_id),
     "display_name": spec.display_name if spec else "",
@@ -532,7 +533,9 @@ def _summary(
     "changes_pending": observation.changes_pending,
     "volume_count": len(spec.volumes) if spec else 0,
     "last_action": observation.last_action,
-    "run_group": run_group(observation.app_id, ctx),
+    "run_group": facts.run_group,
+    # The `kelso list` filters this app is in; the web UI's tabs read it.
+    "lists": lists_of(facts),
   }
 
 

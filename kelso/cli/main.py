@@ -16,6 +16,7 @@ from kelso.cli import (
   cron,
   deploy,
   doctor,
+  list_apps,
   load,
   logs,
   net,
@@ -41,7 +42,6 @@ from kelso.cli.confirm import Refused
 from kelso.lib.activity import BY_CLI, Activity
 from kelso.lib.bundle import app_id_from_path, is_pathlike
 from kelso.lib.config import load_config
-from kelso.lib.groups import is_group
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.util import refuse_root
 
@@ -54,6 +54,7 @@ COMMANDS = [
   activity,
   cleanup,
   ps,
+  list_apps,
   start,
   stop,
   restart,
@@ -86,13 +87,14 @@ Develop
   deploy PATH HOST  Copy an app bundle to a host, and start or update it there
 
 Apps
-  ps [@GROUP]       List loaded apps and their state (default @apps; -a for all)
-  status [APP]      The host at a glance; with APP, what it resolves to, in full
+  ps                List loaded apps and their state (-a: services too)
+  status [APP...]   The host at a glance; with APP, what each resolves to, in full
   start APP...      Start apps by name, loading each first if needed
   stop APP...       Stop apps by name; each stays stopped until you start it
   restart APP...    Stop apps and start them again, applying config changes
   reload APP...     Re-load apps from where each was loaded, restarting the running
   update APP...     Back up apps and re-load each from its repo's new version
+                    (--all: every app with one)
   rm APP            Unload a stopped app and delete its temp and logs
                     (--reset: every volume too; --purge: its config as well)
   config APP        View or set an app's config, routes, volume binds, network
@@ -102,18 +104,15 @@ Apps
   repo              Where apps come from: list | add | update | remove
 
 Host
-  up [@GROUP]       Start apps in run_group order; stops nothing
-  down [@GROUP]     Stop apps in reverse run_group order; starts nothing
+  up [LEVEL]        Start apps up to services, network or apps (the default)
+  down [LEVEL]      Stop apps down to apps, network or services (the default)
   doctor            What is wrong on this host, with the fix for each
   activity          What kelso ran, and what each run printed
   backup            Back up now, or list backups: run | list | delete
   restore           Put an app back from a backup, or a whole host
 
-restart, reload and update also take groups, as in `kelso reload @stale`:
-  @all  @apps  @svcs  @network       by run_group (@svcs: always, service, network)
-  @running  @stopped                 by state
-  @outdated  @stale  @dev            by what there is to do
-start and stop take names only; `up` and `down` are how a group starts and stops.
+APP... is one or more apps. `up` and `down` leave alone an app stopped with
+`stop`, and run_group always; `kelso start APP` brings either back.
 
 A new machine starts with `kelso system init`.
 
@@ -136,6 +135,8 @@ Advanced
   system            Manage kelso itself:
                     init | service | update | uninstall |
                     host-volume | volumes | purge | cmd
+  list [WHICH]      Print matching app ids, for another command to take:
+                    apps | services | running | stopped | attention | ...
   cleanup [APP]     What kelso no longer needs; --apply deletes it
                     (--temp: stopped apps' temp and logs instead)
   cron              List scheduled jobs; disable or enable one
@@ -209,7 +210,7 @@ def _activity(args: argparse.Namespace) -> str | None:
 def _app_named(args: argparse.Namespace, ctx: KelsoCtx) -> str | None:
   raw = getattr(args, "app", None) or getattr(args, "app_id", None)
   targets = getattr(args, "targets", None)
-  if targets and len(targets) == 1 and not is_group(targets[0]):
+  if targets and len(targets) == 1:
     raw = targets[0]
   if not raw:
     return None

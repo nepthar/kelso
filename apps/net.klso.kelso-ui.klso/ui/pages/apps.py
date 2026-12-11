@@ -4,14 +4,12 @@ import tomlview
 from api import ApiError, api
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from status import needs_attention
+from status import in_list
 from web import NO_STORE, PageDep, field, see, submitted_values
 
 router = APIRouter()
 
 PROXIED = ("restrict", "ask", "watch")
-# The run_groups listed under Services (`kelso ps @svcs`).
-SERVICE_RUN_GROUPS = ("always", "service", "network")
 
 
 @router.get("/")
@@ -19,16 +17,15 @@ def home():
   return see("/apps")
 
 
-def _running(app):
-  return bool((app.get("containers") or {}).get("running"))
-
-
-# The Loaded apps page's filters: ?show=<key>, its tab label, and who it keeps.
+# The Loaded apps page's tabs: ?show=<key> and its label. Each key is a
+# `kelso list` filter, and kelsod says which ones an app is in.
 SHOWS = {
-  "all": ("All", lambda app: True),
-  "running": ("Running", _running),
-  "stopped": ("Stopped", lambda app: not _running(app)),
-  "attention": ("Needs attention", needs_attention),
+  "all": "All",
+  "apps": "Apps",
+  "services": "Services",
+  "running": "Running",
+  "stopped": "Stopped",
+  "attention": "Needs attention",
 }
 
 
@@ -64,24 +61,18 @@ def _tile(app):
 def apps_list(page: PageDep, show: str = "all"):
   apps = api("/apps").get("apps", [])
   show = show if show in SHOWS else "all"
-  keep = SHOWS[show][1]
   shown = sorted(
-    (a for a in apps if keep(a)),
+    (a for a in apps if in_list(a, show)),
     key=lambda a: (a.get("display_name") or a["app_id"]).lower(),
   )
-  tiles = [_tile(a) for a in shown if a.get("run_group") not in SERVICE_RUN_GROUPS]
-  services = [_tile(a) for a in shown if a.get("run_group") in SERVICE_RUN_GROUPS]
   tabs = [
-    (key, label, sum(1 for a in apps if test(a)))
-    for key, (label, test) in SHOWS.items()
+    (key, label, sum(1 for a in apps if in_list(a, key)))
+    for key, label in SHOWS.items()
   ]
   return page.render(
     "pages/apps.html",
     "Loaded apps",
-    apps=tiles,
-    services=services,
-    # Folded while every service is up, so a stopped one is never hidden.
-    services_open=show != "all" or not all(_running(a) for a in services),
+    apps=[_tile(a) for a in shown],
     total=len(apps),
     tabs=tabs,
     show=show,

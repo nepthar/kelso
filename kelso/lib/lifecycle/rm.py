@@ -10,6 +10,7 @@ from kelso.lib.lifecycle._common import container_recovery_message, logger
 from kelso.lib.lifecycle.rootfs import run_as_root
 from kelso.lib.lifecycle.routes import take_down_routes
 from kelso.lib.lifecycle.run import stop
+from kelso.lib.store import STOPPED_BY_OPERATOR
 
 # Deleting config while keeping data regenerates an app's secrets against a
 # database initialised with the old ones, and it comes back as an app that no
@@ -123,6 +124,10 @@ def rm(plan: RemovalPlan, ctx: KelsoCtx) -> None:
 
     if plan.purges:
       ctx.kelso_db.purge_app(app_id)
+
+    store = ctx.existing_app_store(app_id)
+    if store is not None and store.get_meta(STOPPED_BY_OPERATOR):
+      store.set_meta(STOPPED_BY_OPERATOR, None)
 
     # The activity log outlives the app on purpose, so close it out rather than
     # leaving the trail ending at whatever happened before the removal.

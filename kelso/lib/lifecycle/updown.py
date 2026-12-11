@@ -2,40 +2,31 @@ import time
 from collections.abc import Callable, Iterable
 from logging import getLogger
 
-from kelso.lib.apps import AppID, read_last_app_action
+from kelso.lib.apps import AppID
 from kelso.lib.docker import KelsoRunUnitStatus, load_kelso_run_unit_status
-from kelso.lib.groups import by_run_group
+from kelso.lib.groups import by_run_group, down_from, up_to
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.run import start, stop
-from kelso.lib.options import ALWAYS, RUN_GROUPS
+from kelso.lib.options import ALWAYS
+from kelso.lib.store import STOPPED_BY_OPERATOR
 
 logger = getLogger("kelso.lifecycle.updown")
 
 DEFAULT_WAIT = 60
 SETTLE = 10
-# What `down` records for each app, so `up` starts them again.
-DOWN_ACTION = "down"
 
 Tiers = list[tuple[str, list[AppID]]]
 
 
-def _loaded(ctx: KelsoCtx) -> list[AppID]:
-  return [AppID(app) for app in ctx.inventory.loaded]
+def _tiers(ctx: KelsoCtx, run_groups: tuple[str, ...]) -> Tiers:
+  loaded = [AppID(app) for app in ctx.inventory.loaded]
+  return [(n, m) for n, m in by_run_group(ctx, loaded) if n in run_groups]
 
 
-def up(
-  ctx: KelsoCtx,
-  apps: Iterable[AppID] | None = None,
-  *,
-  wait: float = DEFAULT_WAIT,
-  resume: bool = False,
-  through: str = RUN_GROUPS[-1],
-) -> list[str]:
-  """Start `apps` (default: all loaded) by run_group, up to `through`; the problems."""
-  tiers = by_run_group(ctx, _loaded(ctx) if apps is None else apps)
-  last = RUN_GROUPS.index(through)
-  for name, members in tiers:
-    for app in members if name == ALWAYS else ():
+def up(ctx: KelsoCtx, level: str = "apps", *, wait: float = DEFAULT_WAIT) -> list[str]:
+  """Start every loaded app up to `level`, by run_group; the problems."""
+  for _, members in _tiers(ctx, (ALWAYS,)):
+    for app in members:
       if not ctx.run_state(app).running_count:
         logger.info(
           "%s is in run_group always, which `kelso up` leaves alone; start it "
@@ -43,26 +34,20 @@ def up(
           app,
           app,
         )
-  tiers = [(n, m) for n, m in tiers if n != ALWAYS and RUN_GROUPS.index(n) <= last]
-  return _up(ctx, tiers, wait, resume=resume)
+  return _up(ctx, _tiers(ctx, up_to(level)), wait)
 
 
-def down(ctx: KelsoCtx, apps: Iterable[AppID] | None = None) -> list[str]:
-  """Stop `apps` (default: all loaded) by run_group, last first; the problems."""
-  tiers = by_run_group(ctx, _loaded(ctx) if apps is None else apps)
-  return _down(ctx, [(n, m) for n, m in tiers if n != ALWAYS])
-
-
-def _always(ctx: KelsoCtx) -> Tiers:
-  return [(n, m) for n, m in by_run_group(ctx, _loaded(ctx)) if n == ALWAYS]
+def down(ctx: KelsoCtx, level: str = "services") -> list[str]:
+  """Stop every loaded app at `level` and above, last run_group first; the problems."""
+  return _down(ctx, _tiers(ctx, down_from(level)))
 
 
 def start_always(ctx: KelsoCtx) -> list[str]:
-  return _up(ctx, _always(ctx), None)
+  return _up(ctx, _tiers(ctx, (ALWAYS,)), None)
 
 
 def stop_always(ctx: KelsoCtx) -> list[str]:
-  return _down(ctx, _always(ctx))
+  return _down(ctx, _tiers(ctx, (ALWAYS,)))
 
 
 def each(
@@ -97,21 +82,16 @@ def each(
   return problems
 
 
-def _up(
-  ctx: KelsoCtx, tiers: Tiers, wait: float | None, *, resume: bool = False
-) -> list[str]:
+def _up(ctx: KelsoCtx, tiers: Tiers, wait: float | None) -> list[str]:
   problems: list[str] = []
   stopped: list[AppID] = []
   for name, apps in tiers:
     logger.info("Starting run_group %s", name)
     waiting = []
     for app in apps:
-      last = read_last_app_action(app, ctx)
-      if last == "stopped":
+      store = ctx.existing_app_store(app)
+      if store is not None and store.get_meta(STOPPED_BY_OPERATOR):
         stopped.append(app)
-        continue
-      if resume and last != "started":
-        logger.info("  %s: not running before, left alone", app)
         continue
       try:
         with ctx.locked(f"up {app}", app):
@@ -155,7 +135,7 @@ def _down(ctx: KelsoCtx, tiers: Tiers) -> list[str]:
     for app in running:
       try:
         with ctx.locked(f"down {app}", app):
-          stop(app, ctx, action=DOWN_ACTION)
+          stop(app, ctx, action="down")
         logger.info("  %s: stopped", app)
       except (ValueError, RuntimeError) as error:
         problems.append(f"{app}: {error}")

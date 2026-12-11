@@ -2,7 +2,7 @@ import argparse
 
 from kelso.cli.load import finish
 from kelso.lib.apps import AppID
-from kelso.lib.groups import GROUPS_HELP, is_group, members, resolve_targets
+from kelso.lib.groups import resolve_apps
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import restart
 from kelso.lib.lifecycle.updown import DEFAULT_WAIT, each
@@ -13,11 +13,8 @@ def register(subparsers) -> None:
   parser = subparsers.add_parser(
     "restart",
     help="Stop apps and start them again, applying any config changes",
-    epilog=GROUPS_HELP + ". Of a group, only the apps that are running restart.",
   )
-  parser.add_argument(
-    "targets", nargs="+", metavar="APP|@GROUP", help="App IDs or groups to restart"
-  )
+  parser.add_argument("targets", nargs="+", metavar="APP", help="App IDs to restart")
   parser.set_defaults(func=run, activity="restart")
 
 
@@ -28,8 +25,5 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     for url in published_urls(result.spec, result.run_data, ctx):
       print(f"  {url}")
 
-  named = resolve_targets(ctx, [t for t in args.targets if not is_group(t)])
-  running = set(members(ctx, "@running"))
-  grouped = resolve_targets(ctx, [t for t in args.targets if is_group(t)])
-  apps = sorted({*named, *(app for app in grouped if app in running)})
+  apps = resolve_apps(ctx, args.targets)
   finish(each(ctx, apps, act, wait=DEFAULT_WAIT), len(apps))

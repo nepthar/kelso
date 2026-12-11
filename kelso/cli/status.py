@@ -38,10 +38,10 @@ def register(subparsers) -> None:
     ),
   )
   parser.add_argument(
-    "app",
-    nargs="?",
+    "apps",
+    nargs="*",
     metavar="APP",
-    help="App ID, its last part, <app>@<repo>, or a path to a bundle",
+    help="App IDs, their last parts, <app>@<repo>, or paths to bundles",
   )
   parser.add_argument(
     "--all",
@@ -51,14 +51,20 @@ def register(subparsers) -> None:
   parser.add_argument(
     "--json",
     action="store_true",
-    help="With APP, print what it resolves to and its access card, as JSON",
+    help=(
+      "With APP, print what it resolves to and its access card, as JSON; one "
+      "line for each APP"
+    ),
   )
   parser.set_defaults(func=run)
 
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  if args.app:
-    _one_app(args.app, ctx, as_json=args.json, full=args.all)
+  for index, raw in enumerate(args.apps):
+    if index and not args.json:
+      print()
+    _one_app(raw, ctx, as_json=args.json, full=args.all)
+  if args.apps:
     return
   if args.json or args.all:
     raise ValueError(f"{'--json' if args.json else '--all'} needs an APP")

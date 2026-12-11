@@ -11,7 +11,7 @@ from kelso.lib.apps import AppID, read_app_actions
 from kelso.lib.bundle import load_bundle
 from kelso.lib.docker import KelsoRunUnitStatus, load_kelso_run_unit_status
 from kelso.lib.logtab import LogTab
-from kelso.lib.store import REKEY_FIELD
+from kelso.lib.store import REKEY_FIELD, STOPPED_BY_OPERATOR
 
 if TYPE_CHECKING:
   from kelso.lib.kelso import KelsoCtx
@@ -87,6 +87,8 @@ class AppObservation:
   source_version: str | None = None
   # Images the last check found a newer registry build of; `update` pulls them.
   newer_images: tuple[str, ...] = ()
+  # Stopped with `kelso stop` and not started since: `kelso up` leaves it.
+  stopped: bool = False
 
   @property
   def running_count(self) -> int:
@@ -250,6 +252,7 @@ def collect_observations(
         _source_version(inventory.origins[app_id]) if store is not None else None
       ),
       newer_images=tuple(store.get_meta(NEWER_IMAGES) or ()) if store else (),
+      stopped=bool(store.get_meta(STOPPED_BY_OPERATOR)) if store else False,
     )
   return observations
 

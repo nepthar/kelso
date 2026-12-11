@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from kelso.lib.config import load_config_file
-from kelso.lib.groups import members, resolve_targets
+from kelso.lib.groups import listed
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import updown
 from kelso.lib.manifest import ConfigError
@@ -61,30 +61,76 @@ def test_the_manifest_refuses_a_run_group_that_does_not_exist(tmp_path):
     )
 
 
-def test_groups_by_run_group_and_by_state(two):
+def _list(env, which: str) -> list[str]:
+  result = env.run("list", which)
+  assert result.returncode == 0, result.stderr
+  return [line.rsplit(".", 1)[-1] for line in result.stdout.splitlines()]
+
+
+def test_list_prints_the_ids_that_match_and_nothing_else(two):
   assert two.run("start", "routes-demo").returncode == 0
-  ctx = _ctx(two)
 
-  assert _stems(members(ctx, "@all")) == ["ports-demo", "routes-demo"]
-  assert _stems(members(ctx, "@apps")) == ["ports-demo"]
-  assert _stems(members(ctx, "@svcs")) == ["routes-demo"]
-  assert _stems(members(ctx, "@network")) == ["routes-demo"]
-  assert _stems(members(ctx, "@running")) == ["routes-demo"]
-  assert _stems(members(ctx, "@stopped")) == ["ports-demo"]
-  assert members(ctx, "@dev") == []
-  assert _stems(resolve_targets(ctx, ["@running", "routes-demo", "ports-demo"])) == [
-    "ports-demo",
-    "routes-demo",
-  ]
+  assert two.run("list").stdout == two.run("list", "all").stdout
+  assert _list(two, "all") == ["ports-demo", "routes-demo"]
+  assert _list(two, "apps") == ["ports-demo"]
+  assert _list(two, "services") == ["routes-demo"]
+  assert _list(two, "network") == ["routes-demo"]
+  assert _list(two, "running") == ["routes-demo"]
+  assert _list(two, "down") == ["ports-demo"]
+  assert _list(two, "stopped") == _list(two, "dev") == _list(two, "failed") == []
+  assert two.run("list", "nope").returncode == 2
 
 
-def test_a_running_app_with_changed_config_is_stale(two):
+def test_list_tells_stopped_from_down(two):
+  assert two.run("up").returncode == 0
+  assert two.run("stop", "ports-demo").returncode == 0
+  assert two.run("down").returncode == 0
+
+  assert _list(two, "stopped") == ["ports-demo"]
+  assert _list(two, "down") == ["routes-demo"]
+
+
+def test_a_running_app_with_changed_config_needs_a_restart(two):
   assert two.run("start", "ports-demo").returncode == 0
-  assert members(_ctx(two), "@stale") == []
+  assert listed(_ctx(two), "needs_restart") == []
 
-  assert two.run("config", "ports-demo", "run_group=late").returncode == 0
+  assert two.run("config", "ports-demo", "run_group=late_app").returncode == 0
 
-  assert _stems(members(_ctx(two), "@stale")) == ["ports-demo"]
+  assert _list(two, "needs_restart") == ["ports-demo"]
+  assert _list(two, "attention") == ["ports-demo"]
+
+
+def test_the_admin_api_says_which_lists_an_app_is_in(two):
+  from kelso.lib.views import apps_view
+
+  assert two.run("start", "routes-demo").returncode == 0
+
+  lists = {a["app_id"].rsplit(".", 1)[-1]: a["lists"] for a in apps_view(_ctx(two))}
+
+  assert lists == {
+    "ports-demo": ["all", "apps", "down"],
+    "routes-demo": ["all", "services", "running", "network"],
+  }
+
+
+def test_status_takes_what_list_prints(two):
+  ids = two.run("list", "all").stdout.split()
+
+  result = two.run("status", *ids)
+
+  assert result.returncode == 0, result.stderr
+  assert all(app in result.stdout for app in ids)
+  as_json = two.run("status", "--json", *ids)
+  assert [json.loads(line)["app"] for line in as_json.stdout.splitlines()] == ids
+
+
+def test_update_all_with_nothing_to_update_says_so(two):
+  result = two.run("update", "--all")
+
+  assert result.returncode == 0, result.stderr
+  assert result.stdout == "Nothing to update.\n"
+  assert two.run("update").returncode == 1
+  assert two.run("update", "--all", "ports-demo").returncode == 1
 
 
 def test_start_and_stop_take_several_names_in_run_group_order(two):
@@ -97,23 +143,14 @@ def test_start_and_stop_take_several_names_in_run_group_order(two):
   assert _compose(two, "down") == ["ports-demo", "routes-demo"]
 
 
-@pytest.mark.parametrize(("verb", "instead"), [("start", "up"), ("stop", "down")])
-def test_start_and_stop_send_a_group_to_up_and_down(two, verb, instead):
-  result = two.run(verb, "ports-demo", "@apps")
+def test_restart_takes_several_names(two):
+  assert two.run("up").returncode == 0
 
-  assert result.returncode == 1
-  assert f"run `kelso {instead} @apps`" in result.stderr
-  assert _compose(two, "up") == _compose(two, "down") == []
-
-
-def test_restart_of_a_group_leaves_what_is_not_running_alone(two):
-  assert two.run("start", "ports-demo").returncode == 0
-
-  restarted = two.run("restart", "@all")
+  restarted = two.run("restart", "ports-demo", "routes-demo")
 
   assert restarted.returncode == 0, restarted.stderr
-  assert restarted.stdout.count("Restarted ") == 1
-  assert _compose(two, "up") == ["ports-demo", "ports-demo"]
+  assert restarted.stdout.count("Restarted ") == 2
+  assert _compose(two, "up")[-2:] == ["routes-demo", "ports-demo"]
 
 
 def test_ps_says_stopped_only_for_an_app_stopped_by_name(two):
@@ -123,7 +160,7 @@ def test_ps_says_stopped_only_for_an_app_stopped_by_name(two):
 
   rows = {
     line.split()[0].rsplit(".", 1)[-1]: line.split()[1]
-    for line in two.run("ps", "@all").stdout.splitlines()[2:]
+    for line in two.run("ps", "-a").stdout.splitlines()[2:]
   }
 
   assert rows == {"ports-demo": "stopped", "routes-demo": "down"}
@@ -148,7 +185,7 @@ def test_one_app_that_fails_says_so_plainly(two):
 def test_reload_loads_again_from_the_recorded_source(two):
   assert two.run("start", "ports-demo").returncode == 0
 
-  result = two.run("reload", "@all")
+  result = two.run("reload", "ports-demo", "routes-demo")
 
   assert result.returncode == 0, result.stderr
   assert result.stdout.count("Reloaded ") == 2
@@ -171,7 +208,7 @@ def test_ps_leaves_services_out_and_says_so(two):
 
   assert "ports-demo" in ps.stdout
   assert "routes-demo" not in ps.stdout
-  assert "1 service not listed, all running. `kelso ps @svcs`" in ps.stderr
+  assert "1 service not listed, all running. `kelso ps -a`" in ps.stderr
 
 
 def test_ps_calls_out_a_service_that_is_not_running(two):
@@ -181,13 +218,9 @@ def test_ps_calls_out_a_service_that_is_not_running(two):
   assert "routes-demo is down" in ps.stderr
 
 
-def test_ps_lists_a_group_or_everything(two):
-  svcs = two.run("ps", "@svcs")
-  assert "routes-demo" in svcs.stdout
-  assert "ports-demo" not in svcs.stdout
-  assert "not listed" not in svcs.stderr
-
+def test_ps_a_lists_services_too(two):
   everything = two.run("ps", "-a")
+
   assert "routes-demo" in everything.stdout
   assert "ports-demo" in everything.stdout
-  assert two.run("ps", "-a", "@svcs").returncode == 1
+  assert "not listed" not in everything.stderr

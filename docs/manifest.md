@@ -29,7 +29,7 @@ The only required section. Keys kelso does not know are refused.
 | `url` | string | `""` | Where to read more. Must start with `https://` or `http://`; the web UI links to it. |
 | `main` | identifier | `"main"` | Which `[run]` unit is the app itself. Must exist. |
 | `network_mode` | `open` \| `restrict` \| `ask` \| `watch` \| `host` | **required** | What the app can reach. See [Network modes](#network-modes). |
-| `run_group` | `always` \| `service` \| `network` \| `early` \| `app` \| `late` | `"app"` | When the app starts among the others. See [Run groups](#run-groups). |
+| `run_group` | `always` \| `service` \| `network` \| `early_app` \| `app` \| `late_app` | `"app"` | When the app starts among the others. See [Run groups](#run-groups). |
 
 ```toml
 [app]
@@ -358,15 +358,26 @@ move one app with `kelso config <app> run_group=<group>`.
 | `always` | kelso-ui | Starts with kelsod and stops with it; docker brings it back by itself (`unless-stopped`). `kelso up` and `kelso down` leave it alone. |
 | `service` | Support services that apps or networking depend on | |
 | `network` | Gateways, proxies, tunnels | |
-| `early` | Apps that must be up before the others | |
+| `early_app` | Apps that must be up before the others | |
 | `app` | Everything else. The default | |
-| `late` | Apps that start after everything else | |
+| `late_app` | Apps that start after everything else | |
 
 `kelso up` starts them in this order, waiting for each group to be ready before
 the next; `kelso down` stops them in reverse. Commands that take several apps
-use the same order. The first three are *services*: `kelso ps` leaves them out
-unless asked (`kelso ps @svcs`, `kelso ps @all`), and the group `@svcs` names
-them, as `@apps` names the rest.
+use the same order. `up` and `down` take a level, to go part of the way:
+
+| | `services` | `network` | `apps` |
+| --- | --- | --- | --- |
+| `kelso up` to it starts | `service` | `service`, `network` | all five (the default) |
+| `kelso down` to it stops | all five (the default) | `network`, `early_app`, `app`, `late_app` | `early_app`, `app`, `late_app` |
+
+kelsod runs `kelso up` when it starts, to the level `[kelsod] up_at_boot` names
+(`apps` unless set; `none` for nothing). An app stopped with `kelso stop` is
+left stopped by all of these until it is started with `kelso start`.
+
+`always`, `service` and `network` are *services*; `early_app`, `app` and
+`late_app` are *apps*. `kelso ps` leaves services out unless asked (`kelso ps
+-a`), and `kelso list services` and `kelso list apps` print each.
 
 ## `[run.<unit>.routes.<name>]`
 

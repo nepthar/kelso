@@ -16,7 +16,6 @@ from pydantic import (
 from kelso.lib.apps import AppID
 from kelso.lib.cronexpr import CronSchedule
 from kelso.lib.kproxy import DEFAULT_SUBNET_POOL, subnets
-from kelso.lib.options import RunGroup
 from kelso.lib.recovery import read_keyfile
 from kelso.lib.repo import LOCAL_REPO, Repo, parse_github_url
 from kelso.lib.route_address import (
@@ -175,10 +174,9 @@ class KelsodEntry(BaseModel):
   # kelso's scheduled jobs when kelsod starts: "on_startup" runs each at once,
   # "skip" counts each as just run, so it waits for its schedule.
   startup_jobs: Literal["on_startup", "skip"] = "on_startup"
-  # When it starts, kelsod brings back the apps that were running in every
-  # run_group up to this one. "always" brings back none: that group starts
-  # with kelsod regardless.
-  startup_run_group: RunGroup = "late"
+  # When it starts, kelsod runs `kelso up` to this level. "none" starts only
+  # run_group always, which starts with kelsod regardless.
+  up_at_boot: Literal["none", "services", "network", "apps"] = "apps"
 
 
 class ConfigFile(BaseModel):

@@ -56,6 +56,8 @@
 {#- An app's state as a status. Expects an /apps entry. -#}
 {% macro app_status(app) -%}
 {% if app.get('state') == 'unloaded' %}{{ status('unloaded') }}
+{#- Not running, and not by `kelso stop`: "Start all" would start it. -#}
+{%- elif app.get('status') == 'stopped' and 'stopped' not in (app.get('lists') or []) %}{{ status('down') }}
 {%- else %}{% set health = app.get('status') or 'unknown' %}
 {{- status(health, {'healthy': 'ok', 'ok': 'ok', 'finished': 'ok', 'running': 'ok', 'stopped': '', 'unknown': '', 'failed': 'danger'}.get(health, 'warning')) }}{% endif %}
 {%- endmacro %}

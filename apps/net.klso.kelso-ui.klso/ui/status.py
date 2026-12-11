@@ -8,16 +8,13 @@ def percent(used, total):
   return round(100 * used / total) if total else 0
 
 
+def in_list(app, name):
+  """Whether `kelso list <name>` would print this app; kelsod says, per app."""
+  return name in (app.get("lists") or ())
+
+
 def needs_attention(app):
-  if app.get("state") != "loaded":
-    return False
-  running = (app.get("containers") or {}).get("running")
-  return bool(
-    app.get("configured") == "missing"
-    or app.get("update_version")
-    or app.get("newer_images")
-    or (app.get("changes_pending") and running)
-  )
+  return in_list(app, "attention")
 
 
 def sidebar():
@@ -35,7 +32,7 @@ def sidebar():
   fullest = max(disks, default=None)
   return {
     "reachable": True,
-    "running": sum(1 for a in apps if (a.get("containers") or {}).get("running")),
+    "running": sum(1 for a in apps if in_list(a, "running")),
     "attention": sum(1 for a in apps if needs_attention(a)),
     "meters": [
       ("CPU", round(cpu[-1]["v"] * 100) if cpu else None, ""),

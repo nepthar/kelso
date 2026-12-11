@@ -78,9 +78,6 @@ Smaller 1.1 work, ordered roughly from higher to lower priority.
   its manifest can say `network_mode = "restrict"`, which ran healthy on a
   test host. To check first: the macOS setup, where kelso-ui reaches kelsod
   over TCP, and which kelsod socket kelso-gw may use.
-- **Commands take groups and several app ids.** `kelso start`, `stop`,
-  `restart`, `update` and the like accept more than one app id, or a group of
-  apps, in place of a single app.
 
 ## Future ideas
 

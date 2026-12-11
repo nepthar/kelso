@@ -76,20 +76,21 @@ a repo, or none because several match.
 
 **Run group**:
 Which of six named groups an app starts in, in this order: `always`,
-`service`, `network`, `early`, `app`, `late`. They stop in reverse. `always`
+`service`, `network`, `early_app`, `app`, `late_app`. They stop in reverse. `always`
 (kelso-ui) comes up with kelsod and stays up when every other app is stopped.
 _Avoid_: start group, run level, tier
 
 **Service**:
 A loaded app in run group `always`, `service` or `network`: what other apps or
-the network lean on. `kelso ps` leaves services out unless asked.
+the network lean on. Every other loaded app is, in this sense, an *app*.
+`kelso ps` leaves services out unless asked.
 
-**Group**:
-A computed set of loaded apps, written `@name`, that a command takes in place
-of an app: by run group (`@apps`, `@svcs`, `@network`, `@all`), by state
-(`@running`, `@stopped`) or by what there is to do (`@outdated`, `@stale`,
-`@dev`). `start` and `stop` take names only: a group starts and stops with
-`up` and `down`.
+**Level**:
+How far `kelso up` and `kelso down` go: `services`, `network` or `apps`, each
+resting on the one before. `up network` starts services, then network; `down
+network` stops apps, then network. `apps` is run groups `early_app`, `app`
+and `late_app`, in that order.
+_Avoid_: run level, group
 
 **Reload**:
 Load a loaded app again from where it was loaded, restarting it if it runs.
@@ -97,9 +98,12 @@ Load a loaded app again from where it was loaded, restarting it if it runs.
 **Up / down**:
 Start or stop many apps in run group order, one direction only: `up` starts
 and never stops anything, `down` stops and never starts anything. Either takes
-a group to act on part of the host, and neither touches run group `always`.
-An app stopped with `stop` stays stopped through `up`, until it is started by
-name; one stopped by `down` comes back, and `kelso ps` calls it `down`.
+a level, and neither touches run group `always`. kelsod runs `up` at boot.
+
+**Stopped**:
+An app the operator stopped with `kelso stop`. It stays stopped, through `up`
+and through a reboot, until it is started by name. An app that is not running
+for any other reason is *down*, and `up` starts it.
 
 ### Configuring apps
 

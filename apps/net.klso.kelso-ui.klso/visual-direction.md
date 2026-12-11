@@ -227,7 +227,7 @@ becomes the primary button.
 ## Pages
 
 **Loaded apps.** Under the header bar, a row of underline tabs with counts:
-All, Running, Stopped, Needs attention. Then a grid of app cards, each at
+All, Apps, Services, Running, Stopped, Needs attention: each a `kelso list` filter. Then a grid of app cards, each at
 least 320px wide. An app card has, top to bottom:
 
 1. The app's icon, its name in 14px bold over its app id in mono 11px, and

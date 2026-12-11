@@ -3,7 +3,6 @@ from pathlib import Path
 
 import pytest
 
-from kelso.lib.apps import read_last_app_action
 from kelso.lib.config import load_config_file
 from kelso.lib.docker import KelsoRunUnitStatus
 from kelso.lib.kelso import KelsoCtx
@@ -52,28 +51,33 @@ def test_down_stops_in_reverse_and_up_brings_it_back(kelso_env):
   assert _compose(kelso_env, "up") == ["routes-demo", "ports-demo"] * 2
 
 
-def test_down_and_up_to_a_group_each_go_one_way(kelso_env):
+def test_down_and_up_to_a_level_each_go_one_way(kelso_env):
   _load(kelso_env, "ports-demo", "routes-demo")
   kelso_env.run("config", "routes-demo", "run_group=network")
   assert kelso_env.run("up").returncode == 0
 
-  assert kelso_env.run("up", "@network").returncode == 0
+  assert kelso_env.run("up", "network").returncode == 0
   assert _compose(kelso_env, "down") == [], "up never stops"
-  lowered = kelso_env.run("down", "@apps")
+  lowered = kelso_env.run("down", "apps")
   assert lowered.returncode == 0, lowered.stderr
   assert _compose(kelso_env, "down") == ["ports-demo"]
-  assert kelso_env.run("down", "@stopped").returncode == 0
   assert _compose(kelso_env, "up") == ["routes-demo", "ports-demo"], "down never starts"
   assert kelso_env.run("up").returncode == 0
   assert _compose(kelso_env, "up") == ["routes-demo", "ports-demo", "ports-demo"]
 
 
-def test_up_and_down_refuse_a_group_that_does_not_exist(kelso_env):
-  result = kelso_env.run("up", "@nope")
+def test_down_to_network_takes_the_apps_with_it(kelso_env):
+  _load(kelso_env, "ports-demo", "routes-demo")
+  kelso_env.run("config", "routes-demo", "run_group=network")
+  assert kelso_env.run("up").returncode == 0
 
-  assert result.returncode == 1
-  assert "No group @nope" in result.stderr
-  assert "@svcs: run_group always, service or network" in result.stderr
+  assert kelso_env.run("down", "network").returncode == 0
+
+  assert _compose(kelso_env, "down") == ["ports-demo", "routes-demo"]
+
+
+def test_up_and_down_refuse_a_level_that_does_not_exist(kelso_env):
+  assert kelso_env.run("up", "late_app").returncode == 2
 
 
 def test_up_leaves_an_app_stopped_with_kelso_stop_alone(kelso_env):
@@ -157,24 +161,28 @@ def test_up_without_waiting_does_not_ask_docker_whether_anything_is_ready(
   assert json.loads(calls[-1])["args"][:2] == ["compose", "up"]
 
 
-def test_kelsod_brings_back_run_groups_up_to_the_one_it_is_told(kelso_env):
-  _load(kelso_env, "ports-demo", "routes-demo")
-  kelso_env.run("config", "routes-demo", "run_group=network")
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
+def test_a_stop_is_kept_through_a_reload_and_cleared_by_a_start(kelso_env):
+  assert kelso_env.run("start", "ports-demo").returncode == 0
+  assert kelso_env.run("stop", "ports-demo").returncode == 0
+  assert kelso_env.run("reload", "ports-demo").returncode == 0
 
-  assert updown.up(ctx, through="network") == []
+  assert "Skipped 1 stopped app" in kelso_env.run("up").stderr
+  assert _compose(kelso_env, "up") == ["ports-demo"]
 
-  assert _compose(kelso_env, "up") == ["routes-demo"]
-
-
-def test_down_records_its_own_action_so_up_does_not_skip(kelso_env):
   assert kelso_env.run("start", "ports-demo").returncode == 0
   assert kelso_env.run("down").returncode == 0
+  assert "Skipped" not in kelso_env.run("up").stderr
+  assert _compose(kelso_env, "up") == ["ports-demo"] * 3
 
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
-  assert (
-    read_last_app_action(ctx.resolve_app_id("ports-demo"), ctx) == updown.DOWN_ACTION
-  )
+
+def test_unloading_forgets_that_an_app_was_stopped(kelso_env):
+  assert kelso_env.run("start", "ports-demo").returncode == 0
+  assert kelso_env.run("stop", "ports-demo").returncode == 0
+  assert kelso_env.run("unload", "ports-demo", "--yes").returncode == 0
+  assert kelso_env.run("load", "ports-demo").returncode == 0
+
+  assert "Skipped" not in kelso_env.run("up").stderr
+  assert _compose(kelso_env, "up") == ["ports-demo"] * 2
 
 
 @pytest.mark.parametrize(
@@ -194,19 +202,22 @@ def test_what_counts_as_ready(state, status, settled, ready):
   assert updown._unit_ready(unit, settled) is ready
 
 
-def test_resume_brings_back_only_what_was_running(kelso_env):
+def test_boot_brings_back_everything_but_what_was_stopped(kelso_env):
   _load(kelso_env, "ports-demo", "routes-demo", "net.klso.basic-features")
   assert kelso_env.run("start", "ports-demo").returncode == 0
   assert kelso_env.run("start", "routes-demo").returncode == 0
   assert kelso_env.run("stop", "routes-demo").returncode == 0
-  # A reboot: the containers are gone, the recorded last actions are not.
-  kelso_env.docker_state.unlink()
+  assert kelso_env.run("down").returncode == 0
+  # A reboot: the containers are gone, what the operator stopped is not.
+  kelso_env.docker_state.unlink(missing_ok=True)
   ctx = KelsoCtx(load_config_file(kelso_env.config))
   before = len(_compose(kelso_env, "up"))
 
-  assert updown.up(ctx, resume=True) == []
+  updown.up(ctx)
 
-  assert _compose(kelso_env, "up")[before:] == ["ports-demo"]
+  started = _compose(kelso_env, "up")[before:]
+  assert "ports-demo" in started
+  assert "routes-demo" not in started
 
 
 def test_up_starts_an_app_with_a_unit_down(kelso_env):
@@ -218,7 +229,7 @@ def test_up_starts_an_app_with_a_unit_down(kelso_env):
   ctx = KelsoCtx(load_config_file(kelso_env.config))
   before = len(_compose(kelso_env, "up"))
 
-  assert updown.up(ctx, resume=True) == []
+  assert updown.up(ctx) == []
 
   assert _compose(kelso_env, "up")[before:] == ["ports-demo"]
 

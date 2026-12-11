@@ -371,7 +371,14 @@ def test_run_group_is_a_choice_and_its_default_stays_unset(kelso_env):
   c = ctx()
   spec = c.require_loaded_spec(c.resolve_app_id("ports-demo"))
   field = app_config_request(spec, c).field("run_group")
-  assert field.choices == ("always", "service", "network", "early", "app", "late")
+  assert field.choices == (
+    "always",
+    "service",
+    "network",
+    "early_app",
+    "app",
+    "late_app",
+  )
   assert apply_app_config(spec, ConfigResponse(values={"run_group": "app"}), c) == []
   written = apply_app_config(spec, ConfigResponse(values={"run_group": "network"}), c)
   assert written == ["run_group"]
