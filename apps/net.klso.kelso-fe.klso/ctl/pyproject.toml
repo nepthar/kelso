@@ -1,0 +1,26 @@
+[project]
+name = "kelso-fe-ctl"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.121.0",
+  # Talks to kelso-fe's control socket, and backs starlette's TestClient.
+  "httpx2>=2.12.0",
+  "jinja2>=3.1.4",
+  "python-multipart>=0.0.9",
+  # standard: uvloop and httptools, which uvicorn uses when present.
+  "uvicorn[standard]>=0.34.0",
+  "yoyo-migrations>=9.0.0",
+]
+
+# `start.sh` syncs with --no-dev, so none of this reaches the container.
+[dependency-groups]
+dev = [
+  "pytest>=9.0.3",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["../tests"]

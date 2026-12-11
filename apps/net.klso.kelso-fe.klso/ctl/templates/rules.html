@@ -1,0 +1,39 @@
+{% extends "frame.html" %}
+{% from "shared.html" import card, command, empty, icon_button, status %}
+{% block headnote %}<span class="mono">{{ rows | length }}</span> rule{{ "" if rows | length == 1 else "s" }} · walked top to bottom; the first enforcing match decides{% endblock %}
+{% block toolbar %}{{ command("Add rule", "/rules/new", icon="plus-box-outline") }}{% endblock %}
+{% block content %}
+{% call card("Rules", note="Log only counts what a rule would do. Hits count since kelso-fe started.") %}
+{% if rows %}
+<div class="scroll"><table>
+  <thead><tr><th class="num">#</th><th>Rule</th><th>Enforce</th><th class="num">Hits</th><th>Expires</th><th class="act"></th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+  {% set r = row.rule %}{% set until, expired = row.expiry %}
+  <tr{% if expired %} class="expired"{% endif %}>
+    <td class="num mono muted">{{ loop.index }}</td>
+    <td class="wrap"><div class="rule-sentence">{{ row.summary }}</div><span class="sub"><span class="mono">{{ r.id }}</span>{% if r.get("note") %} · {{ r.note }}{% endif %}</span></td>
+    <td>
+      <form method="post" action="/rules/{{ r.id }}/mode"{% if r.mode == "log_only" %} data-confirm="Enforce {{ r.id }}? From now on kelso-fe will {{ row.summary }}."{% endif %}>
+        <input type="hidden" name="mode" value="{{ 'log_only' if r.mode == 'enforce' else 'enforce' }}">
+        <button class="switch" role="switch" aria-checked="{{ 'true' if r.mode == 'enforce' else 'false' }}" aria-label="Enforce {{ r.id }}" title="{{ 'Back to log only' if r.mode == 'enforce' else 'Enforce' }}"></button>
+      </form>
+      {% if r.mode == "enforce" %}{{ status("enforcing", "danger" if r.action in ("drop", "close") else "ok") }}{% else %}{{ status("log only", "attention") }}{% endif %}
+    </td>
+    <td class="num mono" data-hits="{{ r.id }}">{{ row.hits if row.hits is not none }}</td>
+    <td>{% if expired %}{{ status("expired") }}{% else %}<span class="{{ 'muted' if until == 'permanent' else 'mono' }}" title="{{ r.get('expires_at', '') }}">{{ until }}</span>{% endif %}</td>
+    <td class="act">
+      <form method="post" action="/rules/{{ r.id }}/move"><input type="hidden" name="to" value="up"><button class="icon" title="Move up" aria-label="Move {{ r.id }} up"{{ " disabled" if loop.first }}>↑</button></form>
+      <form method="post" action="/rules/{{ r.id }}/move"><input type="hidden" name="to" value="down"><button class="icon" title="Move down" aria-label="Move {{ r.id }} down"{{ " disabled" if loop.last }}>↓</button></form>
+      <form method="post" action="/rules/{{ r.id }}/delete" data-confirm="Remove {{ r.id }}: {{ row.summary }}?">{{ icon_button("Remove rule", "delete-outline", danger=true, submit=true) }}</form>
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+{{ empty("No rules yet. Click a request on Live to build one.") }}
+{% endif %}
+{% endcall %}
+{% endblock %}
+{% block scripts %}<script src="{{ asset('js/rules.js') }}"></script>{% endblock %}

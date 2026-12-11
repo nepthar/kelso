@@ -1,0 +1,71 @@
+[app]
+version      = "0.1-dev"
+display_name = "Kelso Frontend"
+description  = "An HTTPS frontend and reverse proxy with ACME DNS-01, IP policy filtering, and optional bouncer QUIC relay traversal"
+network_mode = "open"
+
+[config]
+domain        = { desc = "Your domain, such as home.example.com" }
+acme_email    = { desc = "Let's Encrypt writes here before a certificate expires" }
+dns_provider  = { default = "cloudflare", desc = "Who hosts the domain's DNS. Known: cloudflare" }
+dns_api_token = { secret = true, desc = "A token from the DNS provider that may edit the domain's records" }
+admin_password = { secret = true, desc = "The password for the controller's admin page" }
+
+[adv_config]
+start_group = { default = "4" }
+relay_addr  = { default = "", desc = "Optional bouncer relay QUIC address, e.g. x.domain.com:4443" }
+relay_pin   = { default = "", desc = "Expected bouncer relay SPKI pin (sha256:<hex>)" }
+acme_ca     = { default = "", desc = "Another ACME directory URL, such as Let's Encrypt's staging one, for testing" }
+
+[volumes]
+fe    = { kind = "app", src = "fe", desc = "The Go frontend data plane" }
+cache = { kind = "temp", desc = "Go build cache and compiled kelso-fe binary" }
+acme  = { kind = "data", desc = "The domain's certificate and its Let's Encrypt account" }
+lists = { kind = "data", desc = "IP policy CIDR list files (.netset / .zone)" }
+run   = { kind = "temp", desc = "Unix domain socket for the hot-reload control API" }
+ctl   = { kind = "app", src = "ctl", desc = "The controller: the rules and the admin page" }
+venv  = { kind = "temp", desc = "The controller's virtual env, dependencies" }
+data  = { kind = "data", desc = "controller.db: the rules, which the controller pushes to kelso-fe" }
+
+[run.main]
+image     = "golang:1.26-alpine"
+cmd       = ["/fe/start.sh"]
+mem_limit = "192m"
+volumes   = { fe = "/fe", cache = "/cache", acme = "/acme", lists = "/lists", run = "/run/kelso-fe" }
+healthcheck = ["test", "-S", "/run/kelso-fe/control.sock"]
+
+[run.main.env]
+FE_DOMAIN        = "${domain}"
+FE_ACME_EMAIL    = "${acme_email}"
+FE_DNS_PROVIDER  = "${dns_provider}"
+CF_DNS_API_TOKEN = "${dns_api_token}"
+FE_ACME_CA       = "${acme_ca}"
+FE_RELAY_ADDR    = "${relay_addr}"
+FE_RELAY_PIN     = "${relay_pin}"
+GOMEMLIMIT       = "160MiB"
+
+[run.main.ports]
+https = { port = "443:443", desc = "Every route on this frontend, over HTTPS" }
+
+[run.main.compose]
+# Reaches an app whose route_address is loopback, as on Docker Desktop.
+extra_hosts = ["host.docker.internal:host-gateway"]
+
+# Serves the admin page on :8001 inside the app, and is published nowhere yet:
+# how it is reached (a listener of its own in kelso-fe, which rules never
+# apply to) is a later step and the owner's decision.
+[run.controller]
+image     = "ghcr.io/astral-sh/uv:0.9.30-python3.12-bookworm-slim"
+cmd       = ["/app/start.sh"]
+mem_limit = "192m"
+volumes   = { ctl = "/app", venv = "/venv", data = "/data", run = "/run/kelso-fe" }
+healthcheck = ["python", "-c", "import socket; socket.create_connection(('localhost', 8001), 3)"]
+
+[run.controller.env]
+FE_ADMIN_PASSWORD      = "${admin_password}"
+FE_ID                  = "${klso.kelso_id}"
+FE_DATA                = "/data"
+FE_CONTROL_SOCKET      = "/run/kelso-fe/control.sock"
+PYTHONUNBUFFERED       = "1"
+UV_PROJECT_ENVIRONMENT = "/venv"
+UV_NO_MANAGED_PYTHON   = "1"

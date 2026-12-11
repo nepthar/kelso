@@ -1,0 +1,41 @@
+{#- The handler passes `back=` for a page reached from another page, and
+  `fe_up` for whether kelso-fe answered. -#}
+{% extends "base.html" %}
+{% from "shared.html" import theme_switch, ask_dialog, notice %}
+{% block title %}{{ title }} · Frontend Admin{% endblock %}
+{% block body %}
+{% set fe_state = "kelso-fe up" if fe_up else "kelso-fe unreachable" %}
+<div class="frame">
+<nav class="side" aria-label="Sections">
+  <div class="stripes" aria-hidden="true"></div>
+  <input type="checkbox" class="side-toggle" aria-label="Sections" autocomplete="off">
+  <span class="side-burger" aria-hidden="true">{{ line_icon("menu") }}</span>
+  <a class="side-brand" href="/live">{{ mdi("dune") }}
+    <span class="side-name"><span class="side-host">Frontend Admin</span><span class="mark {{ 'ok' if fe_up else 'danger' }}"></span>
+      <span class="side-version"><span class="mark {{ 'ok' if fe_up else 'danger' }}"></span>{{ fe_state }}</span></span></a>
+  <div class="side-version side-status">{{ fe_state }}</div>
+  <div class="side-section">
+    <div class="side-label">Frontend</div>
+    {% for href, label, icon in [("/live", "Live", "activity"), ("/rules", "Rules", "logs")] %}
+    <a class="side-row" href="{{ href }}"{% if here == href or here.startswith(href ~ "/") %} aria-current="page"{% endif %}>{{ line_icon(icon) }}<span>{{ label }}</span></a>
+    {% endfor %}
+  </div>
+  <div class="side-foot"><div class="side-buttons">{{ theme_switch("/theme", request.url.path if request.method == "GET" else here) }}<form method="post" action="/sign-out"><button>Sign out</button></form></div></div>
+</nav>
+<div class="page">
+<header class="bar">
+  {% if back is defined and back %}<a class="back" href="{{ back }}" aria-label="Back" title="Back">{{ line_icon("back") }}</a>{% endif %}
+  <h1>{{ title }}</h1>
+  {% if self.headnote()|trim %}<span class="headnote">{% block headnote %}{% endblock %}</span>{% endif %}
+</header>
+{% if self.toolbar()|trim %}<div class="toolbar" role="toolbar">{% block toolbar %}{% endblock %}</div>{% endif %}
+<main>
+  {% if error %}{{ notice(error, kind="error") }}{% endif %}
+  {% block content %}{% endblock %}
+</main>
+</div>
+</div>
+{{ ask_dialog() }}
+<script src="{{ asset('js/confirm.js') }}"></script>
+{% block scripts %}{% endblock %}
+{% endblock %}

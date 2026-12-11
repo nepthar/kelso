@@ -1,0 +1,58 @@
+{% extends "frame.html" %}
+{% from "shared.html" import card, notice %}
+{% set ops = {"eq": "is", "prefix": "starts with", "contains": "contains", "missing": "is missing", "exact": "is exactly"} %}
+{% block headnote %}Shadow it first: a log-only rule counts what it would have done.{% endblock %}
+{% block content %}
+<form method="post" action="/rules" class="builder">
+{% call card("Match", note="A request matches when every ticked field does. The values are the request's own; edit them.") %}
+<div class="scroll"><table class="kv">
+  <tbody>
+  {% for name, label, choices in fields %}
+  <tr>
+    <td><label><input type="checkbox" name="on" value="{{ name }}"{{ " checked" if name in ticked }}> {{ label }}</label></td>
+    <td>{% if choices | length > 1 %}<select name="{{ name }}_op" aria-label="How {{ label }} matches">
+      {% for op in choices %}<option value="{{ op }}"{{ " selected" if form[name ~ "_op"] == op }}>{{ ("is in " ~ (ip_net or "its network")) if op == "net" else ops[op] }}</option>{% endfor %}
+    </select>{% else %}<span class="muted">{{ ops[choices[0]] }}</span>{% endif %}</td>
+    <td class="field grow"><input class="mono" name="{{ name }}" value="{{ form[name] }}" aria-label="{{ label }}" autocomplete="off" spellcheck="false">
+      {% if name == "ip" and form.ip and form.ip == your_ip %}<div class="flag warnish">This is your own address.</div>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endcall %}
+
+{% call card("Then") %}
+<div class="scroll"><table class="kv">
+  <tbody>
+  <tr><td>Action</td><td class="field"><select name="action">
+    {% for value, label in [("drop", "drop: answer 403"), ("close", "close: hang up without an answer"), ("auth", "auth: require sign-in"), ("allow", "allow: skip the rules after it")] %}<option value="{{ value }}"{{ " selected" if form.action == value }}>{{ label }}</option>{% endfor %}
+  </select></td></tr>
+  <tr><td>Mode</td><td class="field"><select name="mode">
+    {% for value, label in [("log_only", "log only: count, do nothing"), ("enforce", "enforce")] %}<option value="{{ value }}"{{ " selected" if form.mode == value }}>{{ label }}</option>{% endfor %}
+  </select></td></tr>
+  <tr><td>Expires</td><td class="field"><select name="expiry">
+    {% for value, label in [("1h", "in 1 hour"), ("24h", "in 24 hours"), ("permanent", "never")] %}<option value="{{ value }}"{{ " selected" if form.expiry == value }}>{{ label }}</option>{% endfor %}
+  </select></td></tr>
+  <tr><td>Note</td><td class="field"><input name="note" value="{{ form.note }}" maxlength="200" autocomplete="off"></td></tr>
+  </tbody>
+</table></div>
+{% endcall %}
+
+{% if result %}
+{% if result.yours %}{{ notice(result.yours ~ " of the matching requests came from your address, " ~ your_ip ~ ".", "Enforced, this rule would " ~ form.action ~ " you too. Narrow it before you enforce it.", kind="error") }}{% endif %}
+{% call card("Dry run", note=result.summary) %}
+<div class="card-body"><p class="verdict">Would match <b class="mono">{{ result.matched }}</b> of <span class="mono">{{ result.tested }}</span> requests, <b class="mono{{ ' danger' if result.yours }}">{{ result.yours }}</b> from your IP <span class="mono">{{ your_ip }}</span>.</p></div>
+{% if result.top %}
+<div class="scroll"><table>
+  <thead><tr><th>Address</th><th class="num">Matching requests</th></tr></thead>
+  <tbody>
+  {% for ip, n in result.top %}<tr><td class="name">{{ ip }}{% if ip == your_ip %} <span class="tag">you</span>{% endif %}</td><td class="num mono">{{ n }}</td></tr>{% endfor %}
+  </tbody>
+</table></div>
+{% endif %}
+{% endcall %}
+{% endif %}
+
+<div class="form-buttons"><button formaction="/rules/test">Test against last 1,000 requests</button><button class="default">Add rule</button><a class="btn" href="/live">Cancel</a></div>
+</form>
+{% endblock %}

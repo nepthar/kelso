@@ -1,0 +1,332 @@
+/* The look (visual-direction.md): type, borders and color, drawn flat over the
+   theme's tokens. kelso.css holds the layout. No color literal here: a color
+   is a token, and the racing stripes' three come from /stripes.css. */
+/* Plex Sans is vendored in its Text and SemiBold cuts only, so Text stands in
+   for both 400 and 500; Plex Mono in Text only. */
+@font-face {
+  font-family: "IBM Plex Sans"; font-weight: 400 500; font-display: swap;
+  src: url("vendor/ibm-plex-sans-1.1.0/IBMPlexSans-Text.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Sans"; font-weight: 600; font-display: swap;
+  src: url("vendor/ibm-plex-sans-1.1.0/IBMPlexSans-SemiBold.woff2") format("woff2");
+}
+@font-face {
+  font-family: "IBM Plex Mono"; font-weight: 400 500; font-display: swap;
+  src: url("vendor/ibm-plex-mono-2.5.0/IBMPlexMono-Text.woff2") format("woff2");
+}
+:root { accent-color: var(--ink); font-variant-numeric: tabular-nums; }
+html { background: var(--ground); }
+body { background: var(--ground); color: var(--ink); font: 400 13px/1.45 var(--sans); }
+b, strong { font-weight: 600; }
+a, a:visited { color: var(--link); }
+::selection { background: var(--attention-wash); color: var(--ink); }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.mono, code, pre, td.muted:not(.wrap), td.path, td.name, td.key { font-family: var(--mono); font-size: 12px; }
+.muted { color: var(--ink-3); }
+.lede { color: var(--ink-2); }
+h1 { font-size: 16px; font-weight: 600; }
+h3 { font-size: 13px; font-weight: 600; }
+code { background: var(--strip); border-radius: 2px; }
+pre code { background: none; }
+
+/* --- the frame ------------------------------------------------------------ */
+.side { background: var(--panel); border-right: 1px solid var(--line); }
+/* The one decoration, and the one gradient: three bands that tell hosts apart. */
+.stripes {
+  background: linear-gradient(135deg, transparent 0 9px, var(--stripe-1) 9px 17px, transparent 17px 20px,
+    var(--stripe-2) 20px 28px, transparent 28px 31px, var(--stripe-3) 31px 39px, transparent 39px);
+}
+.side-brand, .side-brand:visited { color: var(--ink); text-decoration: none; }
+.side-host { font-size: 15px; font-weight: 600; line-height: 1.2; }
+.side-version { font: 11px var(--mono); color: var(--ink-3); }
+.side-label, .card-head h2, [role=tabpanel] h3 {
+  font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase;
+}
+.side-label { color: var(--ink-3); }
+.side-row, .side-row:visited {
+  color: var(--ink); text-decoration: none; border-left: 2px solid transparent; border-radius: 3px;
+}
+.side-row:hover { background: var(--strip); }
+.side-row[aria-current] { background: var(--strip); border-left-color: var(--ink); font-weight: 600; }
+.badge {
+  background: var(--attention); color: var(--attention-ink); border-radius: 2px;
+  font: 500 11px var(--mono);
+}
+.side-foot { border-top: 1px solid var(--line); font-size: 12px; color: var(--ink-3); }
+.side-meter > span:last-child { font-size: 11px; }
+.side-bar { background: var(--strip); }
+.side-bar rect { fill: var(--ink); }
+.side-buttons button { font-size: 12px; }
+.bar, .toolbar, .subnav { background: var(--panel); border-bottom: 1px solid var(--line); }
+.back, .back:visited { color: var(--ink); border-radius: 3px; }
+.back:hover { background: var(--strip); }
+.headnote { color: var(--ink-3); }
+.toolbar-sep { background: var(--line); }
+
+/* --- cards and tabs ------------------------------------------------------- */
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 3px; }
+.card-head { background: var(--strip); border-bottom: 1px solid var(--line); border-radius: 2px 2px 0 0; }
+.card-head h2 { color: var(--ink-2); }
+.fold-card > summary { cursor: default; }
+.fold-card:not([open]) > summary { border-bottom: 0; border-radius: 2px; }
+.fold-card > summary::before { border: 4px solid transparent; border-left-color: var(--ink-3); border-right: 0; }
+.fold-card[open] > summary::before { border: 4px solid transparent; border-top-color: var(--ink-3); border-bottom: 0; }
+.fold-card > summary:hover h2 { color: var(--ink); }
+.card-note { font-size: 12px; color: var(--ink-2); }
+/* The selected tab is cut out of the strip and joined to the body. */
+.card-head [role=tab] { border: solid transparent; border-width: 0 1px; font-size: 12px; }
+.card-head [role=tab] > a { color: var(--ink-2); text-decoration: none; }
+.card-head [role=tab]:not([aria-selected=true]) > a:hover { color: var(--ink); }
+.card-head [role=tab][aria-selected=true] { background: var(--panel); border-color: var(--line); }
+.card-head [role=tab][aria-selected=true] > a { color: var(--ink); font-weight: 600; }
+[role=tabpanel] h3 { color: var(--ink-3); border-top: 1px solid var(--strip); border-bottom: 1px solid var(--strip); }
+.linetabs > a, .linetabs > li > a { color: var(--ink-2); text-decoration: none; border-bottom: 2px solid transparent; }
+.linetabs > a[aria-current], .linetabs > li[aria-selected=true] > a {
+  color: var(--ink); font-weight: 600; border-bottom-color: var(--ink);
+}
+
+/* --- tables --------------------------------------------------------------- */
+th { font-size: 12px; font-weight: 500; color: var(--ink-3); border-bottom: 1px solid var(--line); }
+td { border-bottom: 1px solid var(--strip); }
+tbody tr:last-child td { border-bottom: 0; }
+tbody tr:nth-child(even) { background: var(--foot); }
+td.name, td.key { font-weight: 500; }
+.reachable .key { font: 500 12px var(--mono); }
+td.muted { color: var(--ink-3); }
+td.muted.wrap { color: var(--ink-2); }
+td.path a { color: inherit; }
+.sub { color: var(--ink-3); font: 400 12px var(--sans); }
+td.name .sub { font: 400 11px var(--mono); }
+tr.net-held td { background: var(--strip); }
+/* Attention is a fill, never a text color: a value that needs the operator
+   sits on the wash. */
+.warnish, a.warnish:visited, .req { background: var(--attention-wash); color: var(--ink); }
+.warnish, .req { border-radius: 2px; }
+.req { font: 400 11px var(--sans); }
+tr.now-cursor td { border: 0; }
+tr.now-cursor td::before { border-top: 1px solid var(--ink-3); }
+tr.now-cursor span { background: var(--panel); color: var(--ink-3); font-size: 11px; }
+.empty { color: var(--ink-3); }
+
+/* --- status --------------------------------------------------------------- */
+/* A square and its words; stopped unless it says otherwise. */
+.status { font-size: 12px; font-weight: 500; color: var(--ink-3); }
+.mark { background: var(--off); }
+.status.ok { color: var(--ok); }
+.status.attention { color: var(--ink); }
+.status.warning { color: var(--warning); }
+.status.danger { color: var(--danger); }
+.mark.ok, .status.ok > .mark, ul.access-card > li.access-item::before { background: var(--ok); }
+.mark.attention, .status.attention > .mark, ul.access-card > li.access-item.caution::before { background: var(--attention); }
+.mark.warning, .status.warning > .mark { background: var(--warning); }
+.mark.danger, .status.danger > .mark, ul.access-card > li.access-item.danger::before { background: var(--danger); }
+.tag { border: 1px solid var(--line); border-radius: 2px; font-size: 11px; color: var(--ink-3); }
+.access-cat { font-weight: 600; color: var(--ink-3); }
+ul.access-card > li.access-item.danger .access-cat { color: var(--danger); }
+ul.access-card > li.access-item.danger .access-sum { font-weight: 600; }
+
+/* --- controls ------------------------------------------------------------- */
+button, a.btn, a.btn:visited {
+  font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 3px; cursor: default; text-decoration: none;
+}
+button:not(:disabled):hover, a.btn:hover { background: var(--strip); }
+button:disabled { color: var(--off); }
+/* The primary button: one to a page. An outline, never a fill. */
+:is(button, a.btn, a.btn:visited).default {
+  background: var(--primary-wash); border-color: var(--link); color: var(--link); font-weight: 600;
+}
+:is(button, a.btn).default:not(:disabled):hover { background: var(--primary-wash); text-decoration: underline; }
+button.default:disabled { background: var(--panel); border-color: var(--line); color: var(--off); }
+button.danger:not(:disabled) { color: var(--danger); }
+/* A filled glyph takes the text color; Start and Stop take their own. */
+.mdi { fill: currentColor; }
+button.tone-go:not(:disabled) .mdi { fill: var(--ok); }
+button.tone-stop:not(:disabled) .mdi { fill: var(--danger); }
+:is(button, a.btn).icon { border-color: transparent; background: none; }
+a.btn.icon:hover { background: var(--strip); }
+button.link, button.link:not(:disabled):hover { border: 0; background: none; color: var(--link); text-decoration: underline; }
+:is(button.toggle[aria-pressed=true], a.btn[aria-current=true]) {
+  background: var(--strip); border-color: var(--line-strong); font-weight: 600;
+}
+:where(input:not([type=checkbox], [type=radio], [type=hidden]), select, textarea), .multi-pick summary {
+  font: inherit; color: var(--ink); background-color: var(--panel);
+  border: 1px solid var(--line-strong); border-radius: 3px;
+}
+:where(input:not([type=checkbox], [type=radio], [type=hidden]), select, textarea):focus, .multi-pick[open] summary {
+  outline: 1px solid var(--ink); outline-offset: 0; border-color: var(--ink);
+}
+input:read-only, input:disabled, select:disabled, textarea:disabled { background-color: var(--ground); }
+input:disabled, select:disabled, textarea:disabled { color: var(--off); }
+input::placeholder { color: var(--ink-3); }
+.multi-pick summary { cursor: default; }
+.multi-pick summary::after { border: 4px solid transparent; border-top-color: var(--ink-3); border-bottom: 0; }
+.multi-pick-menu { background: var(--panel); border: 1px solid var(--line-strong); border-radius: 3px; }
+.multi-pick-menu label:hover { background: var(--strip); }
+.cfg-form .cfg-actions, .net-actions { border-top: 1px solid var(--strip); }
+
+/* --- notices -------------------------------------------------------------- */
+.notice { background: var(--notice); border: 1px solid var(--notice-line); border-radius: 3px; }
+.notice.error > b:first-child { color: var(--danger); }
+
+/* --- dialogs -------------------------------------------------------------- */
+/* No shadow and no scrim: a dialog is told from the page by its ink edge. */
+dialog.modal { background: var(--panel); color: var(--ink); border: 1px solid var(--ink); border-radius: 3px; }
+dialog.modal::backdrop { background: transparent; }
+.modal-foot { border-top: 1px solid var(--line); }
+.job-choice { border: 1px solid var(--line); border-radius: 3px; }
+.job-choice:has(input:checked) { border-color: var(--ink); background: var(--strip); }
+.job-choice:has(input:disabled) { color: var(--ink-3); }
+
+/* --- wells: logs and terminals -------------------------------------------- */
+pre { background: var(--well); color: var(--well-fg); border-radius: 3px; }
+.job-out { border-left: 2px solid var(--well-dim); }
+.job-out.ok { border-left-color: var(--ok); }
+.job-out.bad { border-left-color: var(--danger); }
+/* The run's state: a bordered bar whose left edge takes the state's color, so
+   the end of a run shows at a glance with the output folded away. */
+.job-state { border: 1px solid var(--line); border-left: 3px solid var(--off); border-radius: 3px; }
+.job-state.ok { border-left-color: var(--ok); }
+.job-state.danger { border-left-color: var(--danger); }
+.job-state .status { font-weight: 600; color: var(--ink); }
+.job-state.ok .status { color: var(--ok); }
+.job-state.danger .status { color: var(--danger); }
+.job-note { color: var(--ink-2); }
+.job-time { color: var(--ink-3); }
+.job-fold > summary { cursor: default; color: var(--ink-2); }
+.job-fold > summary:hover { color: var(--ink); }
+.job-fold > summary::before { border: 4px solid transparent; border-left-color: currentColor; border-right: 0; }
+.job-fold[open] > summary::before { border: 4px solid transparent; border-top-color: currentColor; border-bottom: 0; }
+.logs-out { border-radius: 0; border-left: 0; }
+.terminal { background: var(--term-bg); font: 12px var(--mono); }
+/* xterm.css paints this #000 (as `.xterm .xterm-viewport`, and loads later); the
+   theme only reaches the element inside it. */
+.terminal .xterm .xterm-viewport { background: var(--term-bg); }
+/* A manifest is read on the panel, not in the well. */
+pre.manifest { background: var(--panel); color: var(--ink); border-radius: 0 0 2px 2px; line-height: 1.5; }
+.hljs-comment { color: var(--ink-3); font-style: italic; }
+.hljs-section { font-weight: 600; }
+/* A TOML document set out again: what frames a value is fainter than the value. */
+.toml-p { color: var(--ink-3); }
+.toml-k { color: var(--code-key); }
+.toml-h { font-weight: 500; }
+.toml-c { color: var(--code-comment); font-style: italic; }
+.toml-v { color: var(--code-number); }
+.toml-r { color: var(--code-ref); }
+.toml-mark { border-left: 3px solid; }
+.toml-mark.danger { background: var(--danger-wash); border-color: var(--danger); }
+.toml-mark.caution { background: var(--caution-wash); border-color: var(--attention); }
+.hljs-string, .hljs-number, .hljs-literal { color: var(--ink-2); }
+.hljs-punctuation, .hljs-meta { color: var(--ink-3); }
+
+/* --- Repos ---------------------------------------------------------------- */
+.bundle-warn { background: var(--attention-wash); color: var(--ink); border-radius: 2px; font-size: 12px; }
+pre.bundle-error { font-size: 11px; }
+
+/* --- A section folded until asked for -------------------------------------- */
+.fold > summary { cursor: default; color: var(--ink-3); border-top: 1px solid var(--strip); border-bottom: 1px solid var(--strip); }
+.fold > summary::before { border: 4px solid transparent; border-left-color: var(--ink-3); border-right: 0; }
+.fold[open] > summary::before { border: 4px solid transparent; border-top-color: var(--ink-3); border-bottom: 0; }
+.fold > summary > h3 { border: 0; }
+.fold > summary:hover { background: var(--foot); }
+
+/* --- Host overview and disk usage ------------------------------------------ */
+.track + .track:not(.axis) { border-top: 1px solid var(--strip); }
+.track-head h3 { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-2); }
+.gauge-value { font: 600 16px var(--mono); border-radius: 2px; }
+.gauge-value.attention { background: var(--attention-wash); }
+.gauge-value.danger { color: var(--danger); }
+.fact { font-size: 12px; color: var(--ink-3); }
+.fact .mono { color: var(--ink); }
+/* The graph: 0% and 100% ruled, 50% a hairline, time running left to right. */
+.graph-plot {
+  border-top: 1px solid var(--strip); border-bottom: 1px solid var(--line-strong);
+  background: linear-gradient(var(--strip), var(--strip)) 0 50% / calc(100% - var(--gutter)) 1px no-repeat;
+}
+.graph-plot polygon { fill: var(--strip); }
+/* Past a week each point is an hour or a day: the band is its low to its high. */
+.graph-plot polygon.band { fill: var(--line-strong); }
+.graph-plot polyline { fill: none; stroke: var(--ink); stroke-width: 1.25; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+/* The activity lane: a mark a column, taller the more kelso did in it. */
+.lane { border-bottom: 1px solid var(--line-strong); }
+.lane rect { fill: var(--ink); }
+.lane rect.routine { fill: var(--off); }
+.lane rect.failed { fill: var(--danger); }
+/* A row of the Apps table is pointed at: the total steps back, and the row's
+   share is drawn over it. */
+.track-plot .share { display: none; }
+.track-plot .share.shown { display: inline; }
+.graph-plot .share polygon { fill: var(--ink-3); }
+.tracks.sharing .total polyline { stroke: var(--off); }
+.tracks.sharing .total polygon.band { fill: var(--line); }
+.tracks.sharing .lane .total rect { fill: var(--line); }
+.cursor { background: var(--ink-3); }
+.graph-at { background: var(--panel); border: 1px solid var(--line-strong); border-radius: 2px; font: 12px var(--mono); }
+.graph-scale, .graph-foot, .graph-axis { font-size: 11px; color: var(--ink-3); }
+.graph-scale { font-family: var(--mono); }
+.graph-none { color: var(--ink-3); }
+.graph-share { color: var(--ink); }
+.gauge-holds { font-size: 12px; color: var(--ink-3); }
+.lane-tip { background: var(--panel); border: 1px solid var(--line-strong); border-radius: 3px; font: 12px var(--mono); }
+.lane-tip-when { font-family: var(--sans); font-weight: 600; }
+.lane-tip .routine { color: var(--ink-3); }
+.lane-tip .failed { color: var(--danger); }
+.usage-rows tbody tr { cursor: default; }
+.usage-rows tbody tr:is(:hover, :focus, .kept) { background: var(--strip); outline: 0; }
+.usage-rows tbody tr.kept td.name { font-weight: 600; }
+.usage-rows tbody:not(:last-of-type) tr:last-child td { border-bottom: 1px solid var(--strip); }
+.usage-rows tfoot td { border-top: 1px solid var(--line); font-weight: 600; }
+.meter { background: var(--strip); }
+.meter rect { fill: var(--ink); }
+.meter.attention rect { fill: var(--attention); }
+.meter.danger rect { fill: var(--danger); }
+.usage { background: var(--panel); border: 1px solid var(--line); border-radius: 2px; }
+.usage .mine { fill: var(--ink); } .usage .other { fill: var(--off); }
+.swatch { border: 1px solid var(--line); border-radius: 2px; }
+.swatch.mine { background: var(--ink); } .swatch.other { background: var(--off); } .swatch.free { background: var(--panel); }
+
+/* --- Loaded apps: a grid of app cards (pages/apps.html) ---------------------- */
+.tile-name > a, .tile-name > a:visited { font-size: 14px; font-weight: 600; color: var(--ink); text-decoration: none; }
+.tile-name > a:hover { text-decoration: underline; }
+.tile-id { font: 11px var(--mono); color: var(--ink-3); }
+.tile-desc { color: var(--ink-2); }
+.tile-facts { border-top: 1px solid var(--strip); font-size: 12px; }
+.tile-label, .tile-note { color: var(--ink-3); }
+.tile-note { font-size: 12px; }
+.tile-facts button.tile-update { font: 12px var(--mono); color: var(--ink); background: var(--attention-wash); border: 0; border-radius: 2px; }
+.tile-facts button.tile-update:not(:disabled):hover { background: var(--attention-wash); text-decoration: underline; }
+.tile-foot { border-top: 1px solid var(--strip); background: var(--foot); border-radius: 0 0 2px 2px; }
+.tile-address { font: 12px var(--mono); }
+.tile-buttons > a.btn.icon { border-color: transparent; background: none; }
+.tile-buttons > a.btn.icon:hover { background: var(--strip); }
+
+@media (max-width: 720px) {
+  .side { border-right: 0; border-bottom: 1px solid var(--line); }
+  .side-toggle { cursor: pointer; }
+  .side-burger { color: var(--ink); border-radius: 3px; }
+  .side-toggle:hover + .side-burger, .side-toggle:checked + .side-burger { background: var(--strip); }
+  .side-toggle:focus-visible + .side-burger { outline: 2px solid var(--ink); outline-offset: 1px; }
+}
+
+/* --- the single app page, shells and logs ---------------------------------- */
+.menu > summary {
+  color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+  border-radius: 3px; cursor: default;
+}
+.menu > summary:hover, .menu[open] > summary { background: var(--strip); }
+.menu-list { background: var(--panel); border: 1px solid var(--line-strong); border-radius: 3px; }
+.menu-list > a, .menu-list > a:visited { color: var(--ink); text-decoration: none; }
+.menu-list > a:hover { background: var(--strip); }
+.card-foot { font-size: 12px; color: var(--ink-3); border-top: 1px solid var(--strip); }
+.card-body + .scroll > table.addresses { border-top: 1px solid var(--strip); }
+td.links .via { font-size: 11px; color: var(--ink-3); }
+td.links a { font: 12px var(--mono); }
+a.out { font: 12px var(--mono); }
+.units .card-head [role=tab] > a { font-family: var(--mono); }
+/* The one rounded control: a scheduled job's switch, grey off, green on. */
+button[role="switch"], button[role="switch"]:hover { border: 0; border-radius: 8px; background: var(--off); }
+button[role="switch"][aria-checked="true"], button[role="switch"][aria-checked="true"]:hover { background: var(--ok); }
+button[role="switch"]::after { border-radius: 50%; background: var(--panel); }
+.toolbar .ribbon { border-color: transparent; background: none; }
+.toolbar .ribbon:not(:disabled):hover { background: var(--strip); }

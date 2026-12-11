@@ -1,0 +1,13 @@
+{% extends "box.html" %}
+{% from "shared.html" import notice %}
+{% block title %}Sign in · Frontend Admin{% endblock %}
+{% block heading %}Admin sign-in{% endblock %}
+{% block box %}
+{% if error %}{{ notice(error, kind="error") }}{% endif %}
+<form method="post" action="/sign-in">
+  <label>Admin password
+    <input type="password" name="password" autocomplete="current-password" autofocus required></label>
+  <button class="default">Sign in</button>
+</form>
+<p class="muted">Change it with <code>kelso config kelso-fe --edit</code>.</p>
+{% endblock %}

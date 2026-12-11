@@ -1,0 +1,37 @@
+/* What the controller's pages add to kelso-ui's look. kelso.css, skin.css and
+   themes/ are copies from shared-ui; a rule they already have is not repeated,
+   and a color is a theme token. Taken from kelso-gw's gw.css where it has one. */
+.flag { margin-top: 2px; font-size: 12px; }
+td :is(input, select) { height: 22px; }
+td > form:has(button.switch) { display: inline-flex; vertical-align: middle; margin-right: 8px; }
+.toolbar form { display: contents; }
+table.rows tbody tr { cursor: pointer; }
+table.rows tbody tr:hover td { background: var(--strip); }
+
+/* --- the box: sign-in, and messages ---------------------------------------- */
+.box label { flex-direction: column; align-items: flex-start; width: 100%; }
+.box label > input { width: 100%; }
+.box code { white-space: nowrap; }
+
+/* --- Live: the figures, and the request feed ------------------------------- */
+.stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: 6px 14px; padding: 7px 12px; }
+.stat { display: flex; flex-direction: column; min-width: 0; }
+.stat h3 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-2); }
+.stat .fact { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#feed td.bad, .mono.danger { color: var(--danger); }
+#feed td.path { white-space: nowrap; word-break: normal; max-width: 48ch; overflow: hidden; text-overflow: ellipsis; }
+/* A shape seen many times among the rows shown: a wave reads as one block. */
+#feed td:first-child { border-left: 3px solid transparent; padding-left: 9px; }
+#feed tr.wave td:first-child { border-left-color: var(--attention); }
+#feed tr.wave td.same { font-weight: 600; color: var(--ink); }
+
+/* --- the rule builder, and Rules ------------------------------------------- */
+.builder table.kv td.field { width: 100%; }
+.builder table.kv td.field input { width: 100%; min-width: 16em; }
+.builder { display: flex; flex-direction: column; gap: 10px; }
+.builder table.kv td:first-child { width: 10em; }
+.builder table.kv td label { display: inline-flex; align-items: center; gap: 6px; }
+.builder .form-buttons { margin: 0; }
+.verdict { margin: 0; }
+.rule-sentence { font-family: var(--mono); font-size: 12px; }
+tr.expired .rule-sentence { color: var(--ink-3); text-decoration: line-through; }

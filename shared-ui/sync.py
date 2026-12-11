@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Copy the files kelso-ui and kelso-gw share from `files/` into both bundles.
+"""Copy the files kelso-ui, kelso-gw and kelso-fe share from `files/` into each bundle.
 
 A file at `files/<path>` belongs at `<path>` in each bundle's app folder. Edit it
 here and run this; a bundle holds copies so it stays a whole folder on its own.
@@ -20,6 +20,7 @@ FILES = HERE / "files"
 BUNDLES = (
   HERE.parent / "apps/net.klso.kelso-ui.klso/ui",
   HERE.parent / "apps/net.klso.kelso-gw.klso/gw",
+  HERE.parent / "apps/net.klso.kelso-fe.klso/ctl",
 )
 
 
