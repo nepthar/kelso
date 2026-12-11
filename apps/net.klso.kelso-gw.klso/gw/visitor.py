@@ -132,9 +132,9 @@ def build_visitor(gw) -> FastAPI:
     uri = h.get("x-forwarded-uri") or "/"
     if not auth:
       if app.leaves_open(uri):
-        return Response(
-          status_code=200, headers={"Cookie": stripped} if stripped else None
-        )
+        # Empty, so Traefik passes none of the app's cookies: one can outlive the
+        # gateway sign-in that let the browser get it.
+        return Response(status_code=200, headers={"Cookie": ""})
       if navigating:
         if not uri.startswith("/"):
           uri = "/" + uri

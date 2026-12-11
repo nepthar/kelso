@@ -10,6 +10,7 @@ import json
 import re
 import socket
 from dataclasses import dataclass, field
+from urllib.parse import unquote_to_bytes
 
 import db
 
@@ -30,9 +31,9 @@ EXPIRES_IN = (60, 400 * 86400)
 OPEN_PATH = re.compile(r"(/[A-Za-z0-9._~!$&'()+,=:@-]+)+/?")
 # A request path an app might resolve to somewhere other than how it reads:
 # //, \, ;, a dot segment, or an encoded dot, slash, backslash, percent,
-# semicolon, control character or non-ASCII byte.
+# semicolon or control character.
 UNCLEAR_PATH = re.compile(
-  r"//|\\|;|#|(^|/)\.\.?(/|$)|%(2e|2f|5c|25|3b|[01][0-9a-f]|7f|[89a-f][0-9a-f])",
+  r"//|\\|;|(^|/)\.\.?(/|$)|%(2e|2f|5c|25|3b|[01][0-9a-f]|7f)",
   re.IGNORECASE,
 )
 
@@ -75,7 +76,7 @@ class App:
   def leaves_open(self, uri: str) -> bool:
     """Whether a request for `uri`, a path and query, is under one of `open_paths`."""
     path = uri.split("?", 1)[0]
-    if not path.startswith("/") or UNCLEAR_PATH.search(path):
+    if UNCLEAR_PATH.search(path) or not _utf8(path):
       return False
     return any(path == p or path.startswith(p + "/") for p in self.open_paths)
 
@@ -95,6 +96,15 @@ class App:
   @property
   def hosts(self):
     return [host for host, _ in self.routes]
+
+
+def _utf8(path: str) -> bool:
+  """Whether `path` decodes to strict UTF-8, which refuses overlong forms such as %c0%ae."""
+  try:
+    unquote_to_bytes(path).decode("utf-8")
+  except UnicodeDecodeError:
+    return False
+  return True
 
 
 def open_path_ok(path) -> bool:

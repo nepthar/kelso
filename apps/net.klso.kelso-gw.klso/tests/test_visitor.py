@@ -363,14 +363,21 @@ def ask_for(client, uri, cookie=""):
 
 @pytest.mark.parametrize(
   "uri",
-  ["/api", "/api/", "/api/recipes?x=1", "/api/a?next=/../admin", "/.well-known/x"],
+  [
+    "/api",
+    "/api/",
+    "/api/recipes?x=1",
+    "/api/a?next=/../admin",
+    "/api/caf%C3%A9",
+    "/.well-known/x",
+  ],
 )
 def test_an_open_path_passes_without_sign_in(gateway, visitor, uri):
   setup_open_mealie(gateway)
   response = ask_for(visitor, uri, "__Host-kelso_gw_state=s; app=1")
 
   assert response.status_code == 200
-  assert response.headers["cookie"] == "app=1"
+  assert response.headers["cookie"] == ""
   assert "x-forwarded-user" not in response.headers
   assert "x-mealie-reverse-proxy-secret" not in response.headers
 
@@ -397,6 +404,8 @@ def test_an_open_path_passes_without_sign_in(gateway, visitor, uri):
     "/api/..;/admin",
     "/api/x%00",
     "/api/%c0%ae%c0%ae/admin",
+    "/api/%C3",
+    "/api/%ff",
   ],
 )
 def test_a_path_that_only_looks_open_needs_sign_in(gateway, visitor, uri):
@@ -407,9 +416,11 @@ def test_a_path_that_only_looks_open_needs_sign_in(gateway, visitor, uri):
 def test_a_signed_in_browser_keeps_its_sign_in_on_an_open_path(gateway, visitor):
   setup_open_mealie(gateway)
   token, _ = sign_in(visitor)
-  response = ask_for(visitor, "/api/recipes", f"__Host-kelso_gw_host={token}")
+  cookie = f"__Host-kelso_gw_host={token}; app=1"
+  response = ask_for(visitor, "/api/recipes", cookie)
 
   assert response.headers["x-forwarded-user"] == "family"
+  assert response.headers["cookie"] == "app=1"
 
 
 def test_a_route_puts_only_plain_open_paths(gateway, api, admin):
