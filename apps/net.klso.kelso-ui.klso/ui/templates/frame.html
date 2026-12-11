@@ -70,7 +70,7 @@
   <div class="notice"><b>No password.</b> kelso-ui's <code>no_password</code> is set, so anyone who can reach this page can run kelso. For testing only. Turn it off with <code>kelso config kelso-ui no_password=off</code> and restart kelso-ui.</div>
   {% endif %}
   {% if daemon_api is not none and daemon_api != NEEDS_API %}
-  <div class="notice"><b>Version mismatch: reload this app and start it again.</b> This page was built for kelso API {{ NEEDS_API }}, but kelsod speaks {{ daemon_api }}. Buttons and status may be wrong until the two match. <code>kelso load kelso-ui</code> <code>kelso start kelso-ui</code></div>
+  <div class="notice"><b>Version mismatch: reload this app and start it again.</b> This page was built for kelso API {{ NEEDS_API }}, but kelsod speaks {{ daemon_api }}. Buttons and status may be wrong until the two match. <code>kelso reload kelso-ui</code> <code>kelso start kelso-ui</code></div>
   {% endif %}
   {{ notice_banner(ok, err) }}
   {% block content %}{% endblock %}

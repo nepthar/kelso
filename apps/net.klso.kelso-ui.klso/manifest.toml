@@ -3,6 +3,8 @@ version      = "1.0.5"
 display_name = "Kelso UI"
 description  = "Web interface for kelso: apps, repos, routes, volumes, backups and the host, in a browser"
 network_mode = "open"
+# Up with kelsod, and left running by "Stop all apps".
+run_group    = "always"
 
 [config]
 # Docker Desktop on macOS cannot carry the admin socket into a container: set
@@ -16,8 +18,6 @@ admin_pass  = { secret = true, desc = "password for the web ui" }
 # for anyone who can reach the page. Any other value leaves it on.
 no_password = { default = "off", desc = "Testing only: i-swear-im-just-testing-this turns the password off" }
 subdomain   = { default = "kelso" }
-# Group 0: up with kelsod, and left running by "Stop all apps".
-start_group = { default = "0" }
 
 [volumes]
 ui   = { kind = "app", src = "ui", desc = "The application"}

@@ -3,6 +3,8 @@ version      = "0.2-dev"
 display_name = "Kelso Gateway"
 description  = "An HTTPS proxy for your apps on ports 80 and 443, with sign-in for the apps you choose"
 network_mode = "open"
+# Up before the apps it routes to.
+run_group    = "network"
 
 [config]
 domain        = { desc = "Your domain, such as home.example.com" }
@@ -12,7 +14,6 @@ dns_api_token = { secret = true, desc = "A token from the DNS provider that may 
 admin_password = { secret = true, desc = "The password for the admin page" }
 
 [adv_config]
-start_group    = { default = "4" }
 auth_subdomain = { default = "auth", desc = "The sign-in host's name: auth.<domain>" }
 api_token      = { secret = true, default = "auto", desc = "Used by kelso to manage routes on this gateway" }
 # Docker Desktop on macOS cannot carry a socket into a container: set

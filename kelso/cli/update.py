@@ -1,18 +1,23 @@
 import argparse
 
-from kelso.cli.load import review
+from kelso.cli.load import finish, review
+from kelso.lib.apps import AppID
+from kelso.lib.groups import GROUPS_HELP, resolve_targets
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import update
 from kelso.lib.lifecycle.update import update_spec
-from kelso.lib.lifecycle.updown import DEFAULT_WAIT
+from kelso.lib.lifecycle.updown import DEFAULT_WAIT, each
 
 
 def register(subparsers) -> None:
   parser = subparsers.add_parser(
     "update",
-    help="Update an app from where it was loaded from, backing it up first",
+    help="Update apps from where each was loaded from, backing each up first",
+    epilog=GROUPS_HELP,
   )
-  parser.add_argument("app", metavar="APP", help="App ID to update")
+  parser.add_argument(
+    "targets", nargs="+", metavar="APP|@GROUP", help="App IDs or groups to update"
+  )
   parser.add_argument(
     "--no-backup",
     action="store_true",
@@ -42,16 +47,22 @@ def register(subparsers) -> None:
 
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  app = ctx.resolve_app_id(args.app, prefer_loaded=True)
-  if not review(update_spec(app, ctx), ctx, human_yes=args.human_yes):
-    print("Nothing updated.")
-    return
-  print(
-    update(
+  apps = resolve_targets(ctx, args.targets)
+  batch = len(apps) > 1
+  # Every card before any app is touched.
+  for app in apps:
+    if not review(update_spec(app, ctx), ctx, human_yes=args.human_yes, batch=batch):
+      print("Nothing updated.")
+      return
+
+  def act(app: AppID) -> None:
+    result = update(
       app,
       ctx,
       backup=not args.no_backup,
       start_after=args.start,
       wait=args.timeout,
-    ).summary(app)
-  )
+    )
+    print(result.summary(app))
+
+  finish(each(ctx, apps, act), len(apps))

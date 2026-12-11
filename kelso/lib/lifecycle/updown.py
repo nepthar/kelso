@@ -4,65 +4,111 @@ from logging import getLogger
 
 from kelso.lib.apps import AppID, read_last_app_action
 from kelso.lib.docker import KelsoRunUnitStatus, load_kelso_run_unit_status
+from kelso.lib.groups import by_run_group
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.run import start, stop
-from kelso.lib.options import start_group_name
+from kelso.lib.options import ALWAYS, RUN_GROUPS
 
 logger = getLogger("kelso.lifecycle.updown")
 
 DEFAULT_WAIT = 60
 SETTLE = 10
-KELSOD_GROUPS = range(0, 1)
-# What stopping a group records for each app, so raising it starts them again.
+# What `down` records for each app, so `up` starts them again.
 DOWN_ACTION = "down"
 
-
-def start_groups(ctx: KelsoCtx, which: Iterable[int]) -> list[tuple[int, list[AppID]]]:
-  which = set(which)
-  groups: dict[int, list[AppID]] = {}
-  for app_id in sorted(ctx.inventory.loaded):
-    app = AppID(app_id)
-    order = _start_group(app, ctx)
-    if order in which:
-      groups.setdefault(order, []).append(app)
-  return sorted(groups.items())
+Tiers = list[tuple[str, list[AppID]]]
 
 
-def _start_group(app: AppID, ctx: KelsoCtx) -> int:
-  # A bundle may make start_group required; unset, it waits with the default
-  # group, and `start` is what says it needs setting.
-  return int(ctx.app_option(app, "start_group"))
+def _loaded(ctx: KelsoCtx) -> list[AppID]:
+  return [AppID(app) for app in ctx.inventory.loaded]
 
 
 def up(
-  ctx: KelsoCtx, target: int = 9, *, wait: float = DEFAULT_WAIT, resume: bool = False
+  ctx: KelsoCtx,
+  apps: Iterable[AppID] | None = None,
+  *,
+  wait: float = DEFAULT_WAIT,
+  resume: bool = False,
+  through: str = RUN_GROUPS[-1],
 ) -> list[str]:
-  return _up(ctx, range(1, target + 1), wait, resume=resume)
+  """Start `apps` (default: all loaded) by run_group, up to `through`; the problems."""
+  tiers = by_run_group(ctx, _loaded(ctx) if apps is None else apps)
+  last = RUN_GROUPS.index(through)
+  for name, members in tiers:
+    for app in members if name == ALWAYS else ():
+      if not ctx.run_state(app).running_count:
+        logger.info(
+          "%s is in run_group always, which `kelso up` leaves alone; start it "
+          "with `kelso start %s`",
+          app,
+          app,
+        )
+  tiers = [(n, m) for n, m in tiers if n != ALWAYS and RUN_GROUPS.index(n) <= last]
+  return _up(ctx, tiers, wait, resume=resume)
 
 
-def down(ctx: KelsoCtx, target: int = 0) -> list[str]:
-  return _down(ctx, range(target + 1, 10))
+def down(ctx: KelsoCtx, apps: Iterable[AppID] | None = None) -> list[str]:
+  """Stop `apps` (default: all loaded) by run_group, last first; the problems."""
+  tiers = by_run_group(ctx, _loaded(ctx) if apps is None else apps)
+  return _down(ctx, [(n, m) for n, m in tiers if n != ALWAYS])
 
 
-def start_kelsod_group(ctx: KelsoCtx) -> list[str]:
-  return _up(ctx, KELSOD_GROUPS, None)
+def _always(ctx: KelsoCtx) -> Tiers:
+  return [(n, m) for n, m in by_run_group(ctx, _loaded(ctx)) if n == ALWAYS]
 
 
-def stop_kelsod_group(ctx: KelsoCtx) -> list[str]:
-  return _down(ctx, KELSOD_GROUPS)
+def start_always(ctx: KelsoCtx) -> list[str]:
+  return _up(ctx, _always(ctx), None)
+
+
+def stop_always(ctx: KelsoCtx) -> list[str]:
+  return _down(ctx, _always(ctx))
+
+
+def each(
+  ctx: KelsoCtx,
+  apps: Iterable[AppID],
+  act: Callable[[AppID], None],
+  *,
+  reverse: bool = False,
+  wait: float | None = None,
+) -> list[str]:
+  """Run `act` on each app by run_group, going on past a failure; the problems.
+
+  With `wait`, a group's running apps are given that long to be ready before
+  the next group begins.
+  """
+  apps = list(apps)
+  tiers = by_run_group(ctx, apps)
+  problems: list[str] = []
+  for index, (_, members) in enumerate(reversed(tiers) if reverse else tiers):
+    for app in members:
+      try:
+        act(app)
+      except (ValueError, RuntimeError) as error:
+        if len(apps) == 1:
+          raise
+        problems.append(f"{app}: {error}")
+        logger.error("%s: %s", app, error)
+    if wait is not None and index < len(tiers) - 1:
+      running = [app for app in members if ctx.run_state(app).running_count]
+      for app in wait_ready(running, wait):
+        logger.warning("%s: not ready after %gs; going on", app, wait)
+  return problems
 
 
 def _up(
-  ctx: KelsoCtx, groups: Iterable[int], wait: float | None, *, resume: bool = False
+  ctx: KelsoCtx, tiers: Tiers, wait: float | None, *, resume: bool = False
 ) -> list[str]:
   problems: list[str] = []
-  for order, apps in start_groups(ctx, groups):
-    logger.info("Starting run group %s", start_group_name(order))
+  stopped: list[AppID] = []
+  for name, apps in tiers:
+    logger.info("Starting run_group %s", name)
     waiting = []
     for app in apps:
       last = read_last_app_action(app, ctx)
       if last == "stopped":
-        logger.info("  %s: stopped with `kelso stop`, left stopped", app)
+        stopped.append(app)
         continue
       if resume and last != "started":
         logger.info("  %s: not running before, left alone", app)
@@ -88,16 +134,24 @@ def _up(
     for app in wait_ready(waiting, wait) if wait is not None else ():
       problems.append(f"{app}: not ready after {wait:g}s")
       logger.warning("  %s: not ready after %gs; going on", app, wait)
+  if stopped:
+    logger.info(
+      "Skipped %d stopped app%s: %s. An app stopped with `kelso stop` stays "
+      "stopped until you start it with `kelso start <app>`.",
+      len(stopped),
+      "" if len(stopped) == 1 else "s",
+      ", ".join(stopped),
+    )
   return problems
 
 
-def _down(ctx: KelsoCtx, groups: Iterable[int]) -> list[str]:
+def _down(ctx: KelsoCtx, tiers: Tiers) -> list[str]:
   problems: list[str] = []
-  for order, apps in reversed(start_groups(ctx, groups)):
+  for name, apps in reversed(tiers):
     running = [app for app in apps if ctx.run_state(app).running_count]
     if not running:
       continue
-    logger.info("Stopping run group %s", start_group_name(order))
+    logger.info("Stopping run_group %s", name)
     for app in running:
       try:
         with ctx.locked(f"down {app}", app):

@@ -180,7 +180,8 @@ class KelsoCtx:
     return self.loaded_paths(app).exists()
 
   def app_option(self, app: AppID | str, name: str) -> str:
-    _, value = self.app_store(app).get_config(name)
+    store = self.existing_app_store(app)
+    value = store.get_config(name)[1] if store else None
     if value is None:
       try:
         spec = self.loaded_spec(app)

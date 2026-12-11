@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Literal, get_args
 
 from kelso.lib.apps import AppID
 from kelso.lib.util import validate_identifier
@@ -28,30 +29,28 @@ def _subdomain(value: str) -> None:
     raise ValueError("use letters, digits, _ and -, with no periods") from None
 
 
-def _int_between(low: int, high: int | None) -> Callable[[str], None]:
-  def check(value: str) -> None:
-    number = int(value) if value.lstrip("-").isdigit() else None
-    if number is None or number < low or (high is not None and number > high):
-      bounds = f"from {low} to {high}" if high is not None else f"{low} or more"
-      raise ValueError(f"must be a whole number {bounds}")
-
-  return check
-
-
-# The named start groups. The odd numbers between them are free, for
-# squeezing something in.
-START_GROUPS = {
-  0: "init",
-  2: "support services",
-  4: "routing & connections",
-  6: "apps (default)",
-  9: "last",
-}
+RunGroup = Literal["always", "service", "network", "early", "app", "late"]
+# In the order they start; they stop in reverse.
+RUN_GROUPS: tuple[str, ...] = get_args(RunGroup)
+DEFAULT_RUN_GROUP = "app"
+# Up with kelsod and docker, and left alone by `kelso up` and `kelso down`.
+ALWAYS = "always"
+SERVICE_RUN_GROUPS = ("always", "service", "network")
 
 
-def start_group_name(order: int) -> str:
-  name = START_GROUPS.get(order)
-  return f"{order}: {name}" if name else str(order)
+RUN_GROUP_LABELS = (
+  "always: up with kelsod; up and down leave it alone",
+  "service: what apps or networking depend on",
+  "network: gateways, proxies, tunnels",
+  "early: before the other apps",
+  "app (default)",
+  "late: after everything else",
+)
+
+
+def _run_group(value: str) -> None:
+  if value not in RUN_GROUPS:
+    raise ValueError(f"must be one of {', '.join(RUN_GROUPS)}")
 
 
 APP_OPTIONS: dict[str, AppOption] = {
@@ -64,12 +63,12 @@ APP_OPTIONS: dict[str, AppOption] = {
       _subdomain,
     ),
     AppOption(
-      "start_group",
-      "Startup group order used with `kelso up` and `kelso down`",
-      lambda app: "6",
-      _int_between(0, 9),
-      tuple(str(n) for n in range(10)),
-      tuple(start_group_name(n) for n in range(10)),
+      "run_group",
+      "When this app starts among the others, with `kelso up` and at boot",
+      lambda app: DEFAULT_RUN_GROUP,
+      _run_group,
+      RUN_GROUPS,
+      RUN_GROUP_LABELS,
     ),
   )
 }

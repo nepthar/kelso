@@ -22,7 +22,7 @@ NO_STORE = {"Cache-Control": "no-store"}
 
 # The kelsod API version this UI is written against; a mismatch means one of
 # the two was loaded without the other.
-NEEDS_API = 4
+NEEDS_API = 5
 
 # The kelso id (`${klso.kelso_id}`), so two kelsos' kelso-ui tabs can be
 # told apart even when neither can reach its kelsod.
@@ -139,6 +139,7 @@ templates.globals.update(
   nav=NAV,
   NEEDS_API=NEEDS_API,
   INSTANCE_ID=INSTANCE_ID,
+  is_self=lambda app_id: bool(SELF_ID) and app_id == SELF_ID,
   NO_PASSWORD=auth.TESTING_NO_PASSWORD,
   FAVICON=favicon(*FAVICON),
 )

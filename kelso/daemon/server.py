@@ -20,6 +20,7 @@ from kelso.lib.config import Config, load_config
 from kelso.lib.doctor import tool_problems
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import updown
+from kelso.lib.options import ALWAYS
 from kelso.lib.util import refuse_root
 
 logger = logging.getLogger("kelsod")
@@ -121,7 +122,7 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
       raise RuntimeError("Kelso is not initialized; run `kelso system init` first")
     return KelsoCtx(loaded)
 
-  # Group 0 lives and dies with kelsod. Containers restart on failure but not
+  # run_group always lives and dies with kelsod. Containers restart on failure but not
   # at boot, so bringing back whatever else was running is kelsod's job too.
   updown.logger.setLevel(logging.INFO)
   ctx = ctx_factory()
@@ -131,9 +132,9 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
   def start_apps() -> None:
     logger.warning("kelsod starting apps in %ds", BOOT_DELAY)
     time.sleep(BOOT_DELAY)
-    updown.start_kelsod_group(ctx)
-    if kelsod.startup_run_level:
-      args = {"group": str(kelsod.startup_run_level), "resume": "yes"}
+    updown.start_always(ctx)
+    if kelsod.startup_run_group != ALWAYS:
+      args = {"through": kelsod.startup_run_group, "resume": "yes"}
       jobs.submit("up", args, ctx, started_by=BY_KELSOD)
 
   threading.Thread(target=start_apps, name="kelsod-boot", daemon=True).start()
@@ -185,7 +186,7 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
     socket_path.unlink(missing_ok=True)
     sign_in_path.unlink(missing_ok=True)
     app_path.unlink(missing_ok=True)
-    updown.stop_kelsod_group(ctx_factory())
+    updown.stop_always(ctx_factory())
 
 
 def build_parser() -> argparse.ArgumentParser:

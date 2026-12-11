@@ -10,6 +10,8 @@ from web import NO_STORE, PageDep, field, see, submitted_values
 router = APIRouter()
 
 PROXIED = ("restrict", "ask", "watch")
+# The run_groups listed under Services (`kelso ps @svcs`).
+SERVICE_RUN_GROUPS = ("always", "service", "network")
 
 
 @router.get("/")
@@ -67,13 +69,22 @@ def apps_list(page: PageDep, show: str = "all"):
     (a for a in apps if keep(a)),
     key=lambda a: (a.get("display_name") or a["app_id"]).lower(),
   )
-  tiles = [_tile(a) for a in shown]
+  tiles = [_tile(a) for a in shown if a.get("run_group") not in SERVICE_RUN_GROUPS]
+  services = [_tile(a) for a in shown if a.get("run_group") in SERVICE_RUN_GROUPS]
   tabs = [
     (key, label, sum(1 for a in apps if test(a)))
     for key, (label, test) in SHOWS.items()
   ]
   return page.render(
-    "pages/apps.html", "Loaded apps", apps=tiles, total=len(apps), tabs=tabs, show=show
+    "pages/apps.html",
+    "Loaded apps",
+    apps=tiles,
+    services=services,
+    # Folded while every service is up, so a stopped one is never hidden.
+    services_open=show != "all" or not all(_running(a) for a in services),
+    total=len(apps),
+    tabs=tabs,
+    show=show,
   )
 
 

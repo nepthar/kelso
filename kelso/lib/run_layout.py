@@ -21,6 +21,7 @@ from kelso.lib.connections import (
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest import PROXIED_MODES, Scheme, SignInEntry
+from kelso.lib.options import ALWAYS, DEFAULT_RUN_GROUP
 from kelso.lib.route_address import RouteAddress, RouteAddressError
 from kelso.lib.spec import (
   KELSO_SUBDOMAIN_LABEL,
@@ -235,7 +236,7 @@ class AppRunData:
   port_binds: tuple[str, ...] = ()
   sign_in: SignInEntry | None = None
   kelso_id: str = ""
-  start_group: int = 6
+  run_group: str = DEFAULT_RUN_GROUP
 
   @property
   def load_blockers(self) -> tuple[ConfigIssue, ...]:
@@ -636,9 +637,9 @@ def store_subdomain(spec: AppSpec, store: AppStore) -> str | None:
   return value or spec.config["subdomain"].default
 
 
-def _store_start_group(spec: AppSpec, store: AppStore) -> int:
-  _, value = store.get_config("start_group")
-  return int(value or spec.config["start_group"].default or 6)
+def _store_run_group(spec: AppSpec, store: AppStore) -> str:
+  _, value = store.get_config("run_group")
+  return value or spec.run_group
 
 
 def _app_domain(
@@ -748,9 +749,9 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
         **HEALTHCHECK_TIMING,
       }
 
-    # At boot kelsod starts apps by start_group, so docker brings back only
-    # group 0, which has to be up before kelsod is.
-    always = "unless-stopped" if data.start_group == 0 else "on-failure"
+    # At boot kelsod starts apps by run_group, so docker brings back only
+    # `always`, which has to be up before kelsod is.
+    always = "unless-stopped" if data.run_group == ALWAYS else "on-failure"
     service["restart"] = always if run_unit.restart == "yes" else "no"
 
     # Rotate container logs; dockerd otherwise keeps every byte. Deliberately not a
@@ -901,7 +902,7 @@ def build_run_data(
     route_binds=route_binds,
     port_binds=port_binds,
     kelso_id=kelso_id,
-    start_group=_store_start_group(spec, store),
+    run_group=_store_run_group(spec, store),
   )
 
 

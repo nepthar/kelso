@@ -71,7 +71,7 @@ reaches the host's loopback, so kelsod stays off the network:
 
 ```
 kelso config kelso-ui api_address=host.docker.internal:N
-kelso load kelso-ui
+kelso reload kelso-ui
 ```
 
 ## Signing in
@@ -83,7 +83,7 @@ the app with the new value:
 
 ```
 kelso config kelso-ui admin_pass=-
-kelso load kelso-ui
+kelso reload kelso-ui
 ```
 
 The app will not start until it has one. Signing in mints a cookie signed
@@ -118,7 +118,7 @@ request arrives from the proxy's address, so per-client counting would be
 counting one client. That means anyone who can reach this app can bring it to
 a halt, and anyone who can reach the sign-in form can spend the hour's
 attempts — the accepted trade for a LAN interface. Sessions already issued are
-unaffected, and `kelso load kelso-ui` clears both counts. A refusal does
+unaffected, and `kelso reload kelso-ui` clears both counts. A refusal does
 not move the window, so service resumes when the flooding stops rather than
 staying shut.
 

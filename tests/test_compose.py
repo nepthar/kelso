@@ -704,7 +704,7 @@ restart = "no"
 """,
   )
 
-  data = replace(run_data(spec), start_group=0)
+  data = replace(run_data(spec), run_group="always")
   services = make_compose_dict(spec, data)["services"]
 
   assert services["web"]["restart"] == "unless-stopped"

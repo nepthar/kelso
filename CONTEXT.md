@@ -74,14 +74,32 @@ holds for it remains. Config only ever goes with the data, never alone.
 Which app a name typed on the command line stands for: a loaded app, an app in
 a repo, or none because several match.
 
-**Start group**:
-The order, 0 to 9, in which apps start; group 0 (kelso-ui) stays up when every
-other app is stopped.
+**Run group**:
+Which of six named groups an app starts in, in this order: `always`,
+`service`, `network`, `early`, `app`, `late`. They stop in reverse. `always`
+(kelso-ui) comes up with kelsod and stays up when every other app is stopped.
+_Avoid_: start group, run level, tier
+
+**Service**:
+A loaded app in run group `always`, `service` or `network`: what other apps or
+the network lean on. `kelso ps` leaves services out unless asked.
+
+**Group**:
+A computed set of loaded apps, written `@name`, that a command takes in place
+of an app: by run group (`@apps`, `@svcs`, `@network`, `@all`), by state
+(`@running`, `@stopped`) or by what there is to do (`@outdated`, `@stale`,
+`@dev`). `start` and `stop` take names only: a group starts and stops with
+`up` and `down`.
+
+**Reload**:
+Load a loaded app again from where it was loaded, restarting it if it runs.
 
 **Up / down**:
-Move a kelso host's running apps toward a start group, one direction only:
-`up N` starts groups 1 to N and never stops anything, `down N` stops groups
-above N and never starts anything.
+Start or stop many apps in run group order, one direction only: `up` starts
+and never stops anything, `down` stops and never starts anything. Either takes
+a group to act on part of the host, and neither touches run group `always`.
+An app stopped with `stop` stays stopped through `up`, until it is started by
+name; one stopped by `down` comes back, and `kelso ps` calls it `down`.
 
 ### Configuring apps
 

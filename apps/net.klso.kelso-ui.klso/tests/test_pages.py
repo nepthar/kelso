@@ -352,7 +352,7 @@ def test_config_form(client, fake):
   assert 'name="set.tuning"' in basic
   assert 'name="set.debug"' in advanced
   assert 'placeholder="0 (default)"' in advanced
-  assert 'name="set.start_group"' in options
+  assert 'name="set.run_group"' in options
   assert 'name="set.subdomain"' in options
   assert '<input type="password" name="set.token" placeholder="••••••••"' in form
   assert '<input type="password" name="set.admin_pass" placeholder=""' in basic
@@ -361,8 +361,8 @@ def test_config_form(client, fake):
   assert '<option value="kelso_conn" selected>' in basic
   # A select with something picked offers no blank; an unpicked one shows a
   # placeholder that can't be picked back.
-  start_group = options.split('name="set.start_group"')[1].split("</select>")[0]
-  assert '<option value=""' not in start_group
+  run_group = options.split('name="set.run_group"')[1].split("</select>")[0]
+  assert '<option value=""' not in run_group
   conn = basic.split('name="set.volume.conn"')[1].split("</select>")[0]
   assert '<option value=""' not in conn
   assert 'name="set.route.main"' not in basic
@@ -962,12 +962,13 @@ def test_an_app_card_offers_logs_shell_and_start_or_stop(client, fake):
 @pytest.mark.parametrize(
   "show, apps",
   [
-    ("", ["immich", "jellyfin", "kelso-ui", "mealie"]),
+    # kelso-ui is a service: last, under the Services fold.
+    ("", ["immich", "jellyfin", "mealie", "kelso-ui"]),
     ("running", ["immich", "kelso-ui"]),
     ("stopped", ["jellyfin", "mealie"]),
     # The sidebar's rule: jellyfin needs config, immich has an update.
     ("attention", ["immich", "jellyfin"]),
-    ("nonsense", ["immich", "jellyfin", "kelso-ui", "mealie"]),
+    ("nonsense", ["immich", "jellyfin", "mealie", "kelso-ui"]),
   ],
 )
 def test_the_apps_filters(client, fake, show, apps):
@@ -983,6 +984,33 @@ def test_the_apps_filters(client, fake, show, apps):
   selected = re.findall(r'<a href="([^"]+)" aria-current="page">', tabs)
   key = show if show in ("running", "stopped", "attention") else ""
   assert selected == [f"/apps?show={key}" if key else "/apps"]
+
+
+def test_services_fold_away_while_they_all_run(client, fake, monkeypatch):
+  text = client.get("/apps").text
+  fold = text.split('<details class="fold services"')[1].split("</details>")[0]
+  assert fold.startswith("><summary><h3>Services</h3>"), "folded: all running"
+  assert list(_tiles(fold)) == ["kelso-ui"]
+
+  stopped = [
+    {**a, "status": "stopped", "containers": {"running": 0, "total": 0}}
+    if a["app_id"] == "kelso-ui"
+    else a
+    for a in fakekelsod.APPS
+  ]
+  monkeypatch.setitem(fakekelsod.GET, "/apps", {"apps": stopped})
+  assert '<details class="fold services" open>' in client.get("/apps").text
+
+
+def test_stopping_this_app_warns_that_the_page_goes_with_it(client, fake, monkeypatch):
+  import web
+
+  monkeypatch.setattr(web, "SELF_ID", "kelso-ui")
+  warning = "stop the web interface you're currently using"
+  text = client.get("/apps/kelso-ui").text
+  assert text.count(warning) == 3, "stop, restart and reload"
+  assert warning not in client.get("/apps/mealie").text
+  assert client.get("/apps").text.count(warning) == 1
 
 
 def test_an_empty_filter_says_so(client, fake, monkeypatch):
@@ -1090,8 +1118,8 @@ def test_a_labelled_choice_shows_its_label_and_picks_the_default_when_unset(
   client, fake
 ):
   text = client.get("/apps/kelso-ui").text
-  assert '<option value="2">2: support services</option>' in text
-  assert '<option value="6" selected>6: apps</option>' in text
+  assert '<option value="network">network: gateways, proxies, tunnels</option>' in text
+  assert '<option value="app" selected>app (default)</option>' in text
 
 
 def test_remove_is_disabled_while_the_app_runs(client, fake):

@@ -1,24 +1,26 @@
 from kelso.jobs.job import Job
+from kelso.lib.apps import AppID
+from kelso.lib.groups import members
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import updown
-from kelso.lib.options import validate_option
+from kelso.lib.options import RUN_GROUPS, validate_option
 
 
-def _group(kwargs: dict[str, str], default: int) -> int:
-  raw = kwargs.get("group", "")
-  if not raw:
-    return default
-  validate_option("start_group", raw)
-  return int(raw)
+def _apps(ctx: KelsoCtx, kwargs: dict[str, str]) -> list[AppID] | None:
+  group = kwargs.get("group", "")
+  return members(ctx, group) if group else None
 
 
 class UpJob(Job):
   name = "up"
-  description = "Start apps by start_group, 1 to N (default 9); stops nothing"
-  optional_args = ("group", "timeout", "resume")
+  description = "Start apps in run_group order; stops nothing"
+  optional_args = ("group", "timeout", "resume", "through")
 
   def init(self, ctx: KelsoCtx, kwargs: dict[str, str]) -> None:
-    self.group = _group(kwargs, 9)
+    self.group = kwargs.get("group", "")
+    _apps(ctx, kwargs)
+    self.through = kwargs.get("through", "") or RUN_GROUPS[-1]
+    validate_option("run_group", self.through)
     raw = kwargs.get("timeout", "")
     try:
       self.wait = float(raw) if raw else updown.DEFAULT_WAIT
@@ -27,20 +29,26 @@ class UpJob(Job):
     self.resume = self._bool_arg(kwargs, "resume")
 
   def run(self, ctx: KelsoCtx) -> None:
-    problems = updown.up(ctx, self.group, wait=self.wait, resume=self.resume)
+    problems = updown.up(
+      ctx,
+      _apps(ctx, self.args),
+      wait=self.wait,
+      resume=self.resume,
+      through=self.through,
+    )
     if problems:
       raise RuntimeError("; ".join(problems))
 
 
 class DownJob(Job):
   name = "down"
-  description = "Stop apps by start_group, 9 down to N+1 (default 0); starts nothing"
+  description = "Stop apps in reverse run_group order; starts nothing"
   optional_args = ("group",)
 
   def init(self, ctx: KelsoCtx, kwargs: dict[str, str]) -> None:
-    self.group = _group(kwargs, 0)
+    _apps(ctx, kwargs)
 
   def run(self, ctx: KelsoCtx) -> None:
-    problems = updown.down(ctx, self.group)
+    problems = updown.down(ctx, _apps(ctx, self.args))
     if problems:
       raise RuntimeError("; ".join(problems))

@@ -32,7 +32,9 @@ kelso that is installed here; prefer them to anything on the web.
 kelso --version           # version and the git commit this install is from
 kelso root                # the kelso root; everything lives under it
 kelso status              # host, apps, routes, storage, last backup
-kelso ps                  # loaded apps and their state
+kelso ps                  # loaded apps and their state; services are left out
+kelso ps @all             # ...services too; or @svcs, @running, @outdated,
+                          # @stale: any group
 kelso status <app>        # one app: state, bundle, containers, routes
 kelso status <app> --all  # ...plus its access card, volumes and config
 kelso logs <app> --tail 50

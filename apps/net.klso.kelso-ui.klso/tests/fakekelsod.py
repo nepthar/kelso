@@ -40,6 +40,7 @@ APPS = [
     "changes_pending": False,
     "volume_count": 4,
     "last_action": "started",
+    "run_group": "always",
   },
   {
     "app_id": "jellyfin",
@@ -306,21 +307,17 @@ APP_CONFIG = {
     _field("tuning", section="advanced"),
     _field("debug", section="advanced", default="0"),
     _field(
-      "start_group",
+      "run_group",
       section="option",
-      default="6",
-      choices=[str(n) for n in range(10)],
+      default="app",
+      choices=["always", "service", "network", "early", "app", "late"],
       labels=[
-        "0: init",
-        "1",
-        "2: support services",
-        "3",
-        "4",
-        "5",
-        "6: apps",
-        "7",
-        "8",
-        "9",
+        "always: up with kelsod; up and down leave it alone",
+        "service: what apps or networking depend on",
+        "network: gateways, proxies, tunnels",
+        "early: before the other apps",
+        "app (default)",
+        "late: after everything else",
       ],
     ),
     _field(
@@ -928,7 +925,7 @@ APPS = [_listed(a, DETAILS[a["app_id"]]) if a["state"] == "loaded" else a for a 
 GET = {
   "/version": {
     "kelso": "0.1.0",
-    "api": 4,
+    "api": 5,
     "hostname": f"tycho {EVIL}",
     "kelso_root": f"/home/kelso {EVIL}",
   },

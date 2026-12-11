@@ -29,7 +29,7 @@ image = "alpine:latest"
   assert spec.routes == {}
   assert {name: (c.default, c.section) for name, c in spec.config.items()} == {
     "subdomain": ("demo", "option"),
-    "start_group": ("6", "option"),
+    "run_group": ("app", "option"),
   }
   assert spec.volumes == {}
   assert spec.commands == {}
@@ -162,7 +162,7 @@ subdomain = { desc = "Pick one" }
 
 [run.main]
 image = "alpine"
-env = { ORDER = "${start_group}" }
+env = { ORDER = "${run_group}" }
 """,
   )
 
@@ -172,8 +172,8 @@ env = { ORDER = "${start_group}" }
     None,
     "Pick one",
   )
-  assert spec.config["start_group"].section == "option"
-  assert spec.run_units["main"].environment["ORDER"] == "${start_group}"
+  assert spec.config["run_group"].section == "option"
+  assert spec.run_units["main"].environment["ORDER"] == "${run_group}"
 
 
 def test_a_shadowed_app_option_keeps_its_description_unless_given_one(tmp_path):
@@ -185,8 +185,8 @@ version = "1"
 network_mode = "open"
 
 [adv_config]
-subdomain   = { default = "x" }
-start_group = { default = "3", desc = "Ours" }
+subdomain = { default = "x" }
+tuning    = { default = "3", desc = "Ours" }
 
 [run.main]
 image = "alpine"
@@ -194,13 +194,13 @@ image = "alpine"
   )
 
   assert spec.config["subdomain"].desc == APP_OPTIONS["subdomain"].desc
-  assert spec.config["start_group"].desc == "Ours"
+  assert spec.config["tuning"].desc == "Ours"
 
 
 @pytest.mark.parametrize(
   ("entry", "error"),
   [
-    ('start_group = { default = "10" }', "from 0 to 9"),
+    ('run_group = { default = "network" }', r"set on \[app\]"),
     ('subdomain = { default = "a.b" }', "no periods"),
     ("subdomain = { secret = true }", "cannot be secret"),
   ],

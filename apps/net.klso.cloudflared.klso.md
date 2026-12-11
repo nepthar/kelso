@@ -22,13 +22,11 @@ version      = "2026.9.1"
 display_name = "Cloudflared"
 description  = "Cloudflare Tunnel connector for the cloudflare_tunnel gateway provider"
 network_mode = "open"
+# Up before the apps it routes to.
+run_group    = "network"
 
 [config]
 tunnel_token = { desc = "Tunnel token from Zero Trust > Networks > Tunnels", secret = true }
-
-[adv_config]
-# Routing: up before the apps it routes to.
-start_group = { default = "4" }
 
 [run.main]
 image = "docker.io/cloudflare/cloudflared:2026.9.1"

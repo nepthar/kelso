@@ -114,7 +114,7 @@ change takes a restart of kelsod:
 port              = 9800          # also serve the admin API over TCP
 host              = "127.0.0.1"   # where; off loopback it has no authentication
 startup_jobs      = "skip"        # leave kelso's scheduled jobs to their schedules
-startup_run_level = 4             # bring back start groups 1 to 4 only; 0 for none
+startup_run_group = "network"     # bring back run_groups up to network only; "always" for none
 ```
 
 Left out, kelsod listens on its admin socket alone, runs each scheduled job as
@@ -144,7 +144,7 @@ kelso system update
 This looks up the release the `latest` tag names. If it is newer than yours, it
 asks you, installs it with `uv`, replaces `repos/staples` with the new kelso's
 own apps, and restarts kelsod with `sudo`. Apps keep running throughout, except
-those in start group 0, which stop and start with kelsod. Loaded apps keep the
+those in run_group `always`, which stop and start with kelsod. Loaded apps keep the
 version they were loaded at; `kelso update <app>` moves one to what its repo
 holds now.
 

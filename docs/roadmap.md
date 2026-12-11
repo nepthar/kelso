@@ -162,9 +162,9 @@ Small items we run into and want to keep track of.
 
 - **kelsod's shutdown cleanup never runs.** uvicorn re-raises SIGTERM after
   shutting down, with the default handler restored, so `systemctl stop kelsod`
-  kills it before the `finally` in `serve`: start group 0 keeps running and the
+  kills it before the `finally` in `serve`: run_group `always` keeps running and the
   admin socket is left behind. A SIGTERM handler that exits normally fixes it,
-  but then every kelsod restart, upgrades included, stops group 0 (kelso-ui).
+  but then every kelsod restart, upgrades included, stops run_group `always` (kelso-ui).
 - **`kelso config <app> --edit` breaks on a long form.** In a terminal, an app
   with more to configure than the terminal has rows runs off the bottom.
 - **Full loaded-manifest viewer on the app page.** Let operators open the

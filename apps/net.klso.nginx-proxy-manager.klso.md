@@ -10,10 +10,8 @@ version      = "2.17.1"
 display_name = "Nginx Proxy Manager"
 description  = "Reverse proxy, w/ ssl certs managed by letsencrypt"
 network_mode = "host"
-
-[adv_config]
-# Routing: up before the apps it routes to.
-start_group = { default = "4" }
+# Up before the apps it routes to.
+run_group    = "network"
 
 [volumes]
 data    = { kind = "data" }
