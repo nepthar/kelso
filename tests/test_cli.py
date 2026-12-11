@@ -2650,16 +2650,16 @@ def test_status_says_where_each_location_links(kelso_env, tmp_path):
   assert where["other"] == "(host) $kelso/other-data (missing)"
 
 
-def test_doctor_says_when_kelso_or_a_repo_has_something_newer(kelso_env, monkeypatch):
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
-  monkeypatch.setattr(kelso, "INSTALLED_REF", "latest")
+TAGS = {"v1.0.1": "a" * 40, "v1.0.2": "b" * 40, "latest": "b" * 40}
+
+
+@pytest.fixture
+def installed(monkeypatch):
+  monkeypatch.setattr(kelso, "INSTALLED_FROM", "https://github.com/nepthar/kelso")
+  monkeypatch.setattr(kelso, "INSTALLED_REF", "v1.0.1")
   monkeypatch.setattr(kelso, "INSTALLED_COMMIT", "a" * 40)
-  ctx.kelso_db.set_upstream("kelso", "b" * 40)
-
-  result = kelso_env.run("doctor")
-
-  assert "a newer kelso is out at latest (bbbbbbb)" in result.stdout
-  assert "`kelso system update` installs it" in result.stdout
+  monkeypatch.setattr(kelso.lib.git, "remote_tags", lambda url: dict(TAGS))
+  monkeypatch.setattr("shutil.which", lambda name: f"/bin/{name}")
 
 
 def test_system_update_refuses_a_kelso_that_follows_nothing(kelso_env, monkeypatch):
@@ -2669,32 +2669,52 @@ def test_system_update_refuses_a_kelso_that_follows_nothing(kelso_env, monkeypat
   assert "nothing for it to follow" in result.stderr
 
 
-def test_system_update_stops_when_nothing_is_newer(kelso_env, monkeypatch):
-  monkeypatch.setattr(kelso, "INSTALLED_FROM", "https://example.invalid/kelso")
-  monkeypatch.setattr(kelso, "INSTALLED_REF", "latest")
-  monkeypatch.setattr(kelso, "INSTALLED_COMMIT", "a" * 40)
-  monkeypatch.setattr(kelso.lib.git, "remote_sha", lambda url, ref: "a" * 40)
-  monkeypatch.setattr("shutil.which", lambda name: f"/bin/{name}")
-  result = kelso_env.run("system", "update")
-  assert result.returncode == 0, result.stderr
-  assert "is the newest at latest" in result.stdout
-
-
-def test_system_update_asks_and_refuses_without_a_terminal(kelso_env, monkeypatch):
-  monkeypatch.setattr(kelso, "INSTALLED_FROM", "https://example.invalid/kelso")
-  monkeypatch.setattr(kelso, "INSTALLED_REF", "latest")
-  monkeypatch.setattr(kelso, "INSTALLED_COMMIT", "a" * 40)
-  monkeypatch.setattr(kelso.lib.git, "remote_sha", lambda url, ref: "b" * 40)
-  monkeypatch.setattr("shutil.which", lambda name: f"/bin/{name}")
+def test_system_update_offers_the_release_latest_names(kelso_env, installed):
   result = kelso_env.run("system", "update")
   assert result.returncode == 2
+  assert "to v1.0.2 (bbbbbbb)" in result.stderr
   assert "--human-yes" in result.stderr
 
 
-def test_system_update_post_records_what_is_installed(kelso_env, monkeypatch):
-  monkeypatch.setattr(kelso, "INSTALLED_COMMIT", "c" * 40)
-  monkeypatch.setattr(kelso.lib.service, "has_systemd", lambda: False)
-  result = kelso_env.run("system", "update", "--post")
+def test_system_update_stops_at_the_newest_release(kelso_env, installed, monkeypatch):
+  monkeypatch.setattr(kelso, "INSTALLED_REF", "latest")
+  monkeypatch.setattr(kelso, "INSTALLED_COMMIT", "b" * 40)
+  result = kelso_env.run("system", "update")
   assert result.returncode == 0, result.stderr
-  ctx = KelsoCtx(load_config_file(kelso_env.config))
-  assert ctx.kelso_db.get_upstream("kelso") == "c" * 40
+  assert "is the newest" in result.stdout
+
+
+def test_system_update_needs_latest_to_name_a_release(
+  kelso_env, installed, monkeypatch
+):
+  monkeypatch.setattr(kelso.lib.git, "remote_tags", lambda url: {"latest": "c" * 40})
+  result = kelso_env.run("system", "update")
+  assert result.returncode == 1
+  assert "no `latest` tag that names a release" in result.stderr
+
+
+def test_system_update_post_moves_only_repos_at_the_old_tag(
+  kelso_env, installed, monkeypatch
+):
+  monkeypatch.setattr(kelso, "INSTALLED_REF", "v1.0.2")
+  monkeypatch.setattr(kelso, "INSTALLED_COMMIT", "b" * 40)
+  monkeypatch.setattr(kelso.lib.service, "has_systemd", lambda: False)
+  updated = []
+  monkeypatch.setattr(
+    kelso.lib.repo, "update", lambda ctx, name: updated.append(name) or ()
+  )
+  with kelso_env.config.open("a") as config:
+    config.write(
+      '\n[repo.staples]\nurl = "github://nepthar/kelso/apps@v1.0.1"\n'
+      '\n[repo.mine]\nurl = "github://nepthar/kelso/apps@main"\n'
+      '\n[repo.theirs]\nurl = "github://someone/else@v1.0.1"\n'
+    )
+
+  result = kelso_env.run("system", "update", "--post", "v1.0.1")
+
+  assert result.returncode == 0, result.stderr
+  repos = load_config_file(kelso_env.config).repos
+  assert repos["staples"].remote.ref == "v1.0.2"
+  assert repos["mine"].remote.ref == "main"
+  assert repos["theirs"].remote.ref == "v1.0.1"
+  assert updated == ["staples"]

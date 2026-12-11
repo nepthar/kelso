@@ -21,7 +21,6 @@ from kelso.jobs.restore import RestoreJob
 from kelso.jobs.start import StartJob
 from kelso.jobs.stop import StopJob
 from kelso.jobs.update import UpdateJob
-from kelso.jobs.update_check import UpdateCheckJob
 from kelso.jobs.updown import DownJob, UpJob
 from kelso.lib.activity import BY_KELSOD
 from kelso.lib.backup import next_backup_at
@@ -62,7 +61,6 @@ JOBS: dict[str, type[Job]] = {
   "metrics-rollup": MetricsRollupJob,
   "cron-tick": CronTickJob,
   "image-check": ImageCheckJob,
-  "update-check": UpdateCheckJob,
   "cleanup": CleanupJob,
 }
 
@@ -74,7 +72,6 @@ EVERY = {
   "volume-metrics": "0 * * * *",
   "metrics-rollup": "20 0 * * *",
   "image-check": "0 4 * * *",
-  "update-check": "30 4 * * *",
 }
 BUILTINS = (*EVERY, ScheduledBackupJob.name)
 

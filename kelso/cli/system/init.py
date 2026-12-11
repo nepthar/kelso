@@ -9,7 +9,7 @@ import kelso
 from kelso.cli import phrase
 from kelso.cli.system import firstrun
 from kelso.cli.system.service import NO_SYSTEMD, install_service
-from kelso.lib import git, recovery, service
+from kelso.lib import git, recovery, release, service
 from kelso.lib.config import (
   CONF_DIR,
   MASTER_KEYFILE,
@@ -53,6 +53,7 @@ port_base = 41000
 # default_gateway_provider = "web"
 
 # This is the default set of apps that ship with kelso
+# Kelso moves this tag when it updates itself, unless you change it
 [repo.staples]
 url = "{STAPLES_REPO}"
 
@@ -147,6 +148,13 @@ def detected_route_address() -> tuple[str, str] | None:
     if address in addresses:
       return name, address
   return address, address
+
+
+def _installed_ref() -> str:
+  try:
+    return release.installed_ref()
+  except RuntimeError:
+    return kelso.INSTALLED_REF
 
 
 def register(subparsers) -> None:
@@ -279,7 +287,7 @@ def run(args: argparse.Namespace, _ctx) -> None:
 
   detected = detected_route_address()
   # Kelso's apps, at the tag or branch kelso itself was installed from.
-  at = f"@{kelso.INSTALLED_REF}" if kelso.INSTALLED_REF else ""
+  at = f"@{_installed_ref()}" if kelso.INSTALLED_REF else ""
   template = CONFIG_TEMPLATE.replace(STAPLES_REPO, STAPLES_REPO + at)
   if detected:
     template = template.replace(

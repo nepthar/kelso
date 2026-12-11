@@ -153,6 +153,11 @@ def add_repo(ctx: KelsoCtx, name: str, *, path: str = "", url: str = "") -> None
     repos[name] = _table(path=path) if path else _table(url=url)
 
 
+def set_repo_url(ctx: KelsoCtx, name: str, url: str) -> None:
+  with edit_config(ctx) as document:
+    _repos(document)[name]["url"] = url
+
+
 def remove_repo(ctx: KelsoCtx, name: str) -> None:
   with edit_config(ctx) as document:
     repos = document.get("repo") or {}

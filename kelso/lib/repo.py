@@ -180,7 +180,6 @@ def mirror(repo: Repo, ctx) -> MirrorResult:
     )
 
   ctx.kelso_db.set_repo_state(repo.name, sha=sha, at=now_ts())
-  ctx.kelso_db.set_upstream(repo.name, sha)
   return MirrorResult(repo.name, sha, previous, bundles, total)
 
 

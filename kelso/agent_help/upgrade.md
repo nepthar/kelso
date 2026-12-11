@@ -8,11 +8,12 @@ kelso --version           # shows the commit now installed
 kelso ps && kelso doctor  # ps must list the apps; see below if it refuses
 ```
 
-`kelso system update` installs kelso again from the tag or branch it was
-installed from, if that has moved, and restarts kelsod. Without
-`--human-yes` it asks on the terminal, and refuses when there is none.
-`kelso doctor` then names any repo that has changed; `kelso repo update <repo>`
-fetches it. To move to another tag or branch instead:
+`kelso system update` installs the release the `latest` tag names, if it is
+newer, moves a `[repo.staples]` that sits at the old release to the new one,
+and restarts kelsod. Without `--human-yes` it asks on the terminal, and refuses
+when there is none. If it stops after installing, it names the
+`kelso system update --post <old tag>` command that finishes the job. To move
+to another tag or branch instead:
 
 ```bash
 uv tool install --force "git+https://github.com/nepthar/kelso@<tag or branch>"

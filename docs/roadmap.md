@@ -161,8 +161,7 @@ Small items we run into and want to keep track of.
   adds beyond the manifest: `/etc/localtime`, log rotation (10 MB x 3),
   `restart: on-failure` and boot resume, per-app private network, `kelso.*`
   labels, `KLSO_*` variables, and the `port_base` host port range.
-- **Release hygiene.** Move the `latest` tag to each release as it is cut,
-  since `install.sh` installs it. Add a changelog or release notes per tag, and a GitHub
+- **Release hygiene.** Add a changelog or release notes per tag, and a GitHub
   description and topics that match the README.
 - **Provide stable (host) x (app) identifier** Something like ${klso.app_uuid}
   which depends on both the host's master key and the app identifier.

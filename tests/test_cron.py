@@ -295,7 +295,6 @@ def test_kelsod_submits_its_own_jobs_when_due_and_enabled(kelso_env):
     "volume-metrics",
     "metrics-rollup",
     "image-check",
-    "update-check",
   }
   [row] = [b for b in jobs.builtins(ctx()) if b["verb"] == "host-metrics"]
   assert row["enabled"] is False and row["next_at"] is None
@@ -304,7 +303,7 @@ def test_kelsod_submits_its_own_jobs_when_due_and_enabled(kelso_env):
   assert kelso_env.run("cron", "enable", "host-metrics").returncode == 0
   jobs._submit_due(ctx())
   assert [j["verb"] for j in jobs.list()].count("host-metrics") == 1
-  assert len(jobs.list()) == 6
+  assert len(jobs.list()) == 5
 
 
 def test_kelsod_can_start_with_its_own_jobs_counted_as_just_run(kelso_env):

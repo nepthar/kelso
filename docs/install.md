@@ -41,8 +41,9 @@ is the newest kelso, and `kelso --version` shows the commit you got.
 
 A repo's url may end in `@<branch or tag>`; without one it is the
 repository's default branch. `kelso system init` writes `[repo.staples]`, kelso's
-own apps, at the tag or branch kelso was installed from, so the two follow the
-same thing. For another branch's apps as well, add the same repo
+own apps, at the release kelso was installed from, such as `@v1.0.1`, so the
+two match. `kelso system update` moves that tag along with kelso, unless you
+have changed it. For another branch's apps as well, add the same repo
 again under another name, such as
 `kelso repo add github://nepthar/kelso/apps@main --name staples-main`.
 
@@ -135,18 +136,17 @@ done exploring, `kelso unload demo-cron` and `kelso repo remove demos` tidy up.
 ```bash
 kelso system update
 ```
-Kelso follows the tag or branch it was installed from: `latest`, unless you
-named another. This asks that repository whether it has moved; if it has, it
-asks you, installs it with `uv`, and restarts kelsod with `sudo`. Apps keep
-running throughout, except those in start group 0, which stop and start with
-kelsod.
+This looks up the release the `latest` tag names. If it is newer than yours, it
+asks you, installs it with `uv`, moves `[repo.staples]` to the same release,
+and restarts kelsod with `sudo`. Apps keep running throughout, except those in
+start group 0, which stop and start with kelsod. Loaded apps keep the version
+they were loaded at; `kelso update <app>` moves one to what its repo holds now.
 
-Kelsod checks once a night whether kelso or a repo has something newer, and
-`kelso doctor` says so. Nothing changes until you ask: `kelso system update`
-for kelso, `kelso repo update <repo>` for a repo, and `kelso update <app>` to
-move a loaded app to what its repo holds now. Update kelso before `staples`,
-whose apps are written for the kelso released with them.
+A fix to one of kelso's own apps arrives the same way, as a point release such
+as `v1.0.2` to `v1.0.3`. If you point `[repo.staples]` somewhere else, kelso
+leaves it alone from then on.
 
+A kelso installed from a branch, such as `@main`, follows that branch instead.
 To move to another tag or branch, install it by name, then let it take over:
 ```bash
 uv tool install --force "git+https://github.com/nepthar/kelso@<tag or branch>"
