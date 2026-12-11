@@ -9,10 +9,11 @@ kelso ps && kelso doctor  # ps must list the apps; see below if it refuses
 ```
 
 `kelso system update` installs the release the `latest` tag names, if it is
-newer, moves a `[repo.staples]` that sits at the old release to the new one,
-and restarts kelsod. Without `--human-yes` it asks on the terminal, and refuses
-when there is none. If it stops after installing, it names the
-`kelso system update --post <old tag>` command that finishes the job. To move
+newer, replaces `repos/staples` with that kelso's own apps, and restarts
+kelsod. Without `--human-yes` it asks on the terminal, and refuses when there
+is none. It will not replace a `repos/staples` someone changed: it says so and
+names what to do. If it stops after installing, `kelso system update --post`
+finishes the job. To move
 to another tag or branch instead:
 
 ```bash

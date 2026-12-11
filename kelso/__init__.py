@@ -18,6 +18,7 @@ def _version() -> str:
 
 
 VERSION = _version()
+RELEASE = distribution("kelso").version
 _VCS = _source().get("vcs_info", {})
 # When kelso came from git: the repository, the tag or branch `uv tool install`
 # was given, and the commit that was then.

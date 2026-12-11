@@ -15,52 +15,39 @@ LATEST = "latest"
 _RELEASE = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
 
 
-def is_release(ref: str) -> bool:
-  return _RELEASE.fullmatch(ref) is not None
-
-
-def _version(tag: str) -> tuple[int, ...]:
-  return tuple(int(part) for part in _RELEASE.fullmatch(tag).groups())
-
-
-def _release_at(tags: dict[str, str], commit: str | None) -> str | None:
-  named = [tag for tag, sha in tags.items() if is_release(tag) and sha == commit]
-  return max(named, key=_version) if named else None
-
-
-def installed_ref() -> str:
-  """The ref this kelso sits at: its release tag, when `latest` was asked for."""
-  ref = kelso.INSTALLED_REF
-  if ref != LATEST:
-    return ref
-  tags = git.remote_tags(kelso.INSTALLED_FROM)
-  return _release_at(tags, kelso.INSTALLED_COMMIT) or ref
+def _version(tag: str) -> tuple[int, ...] | None:
+  found = _RELEASE.fullmatch(tag)
+  return tuple(int(part) for part in found.groups()) if found else None
 
 
 @dataclass(frozen=True)
 class Update:
-  old: str
-  new: str
+  ref: str
   commit: str
 
 
 def find_update() -> Update | None:
   """The update on offer; None when this kelso is the newest. Asks the remote."""
   url, ref, commit = kelso.INSTALLED_FROM, kelso.INSTALLED_REF, kelso.INSTALLED_COMMIT
-  if ref != LATEST and not is_release(ref):
+  if ref != LATEST and _version(ref) is None:
     newest = git.remote_sha(url, ref)
     if newest is None:
-      raise RuntimeError(f"{url} has no tag or branch named {ref}.")
-    return None if newest == commit else Update(ref, ref, newest)
+      raise RuntimeError(
+        f"Kelso follows a release or a branch, and {url} has no branch named "
+        f"{ref}. A commit id is not followed. Install what you want by name:\n"
+        f'  uv tool install --force "git+{url}@latest"\n'
+        f"  kelso system update --post"
+      )
+    return None if newest == commit else Update(ref, newest)
 
   tags = git.remote_tags(url)
-  new = _release_at(tags, tags.get(LATEST))
-  if new is None:
+  named = [t for t, sha in tags.items() if _version(t) and sha == tags.get(LATEST)]
+  if not named:
     raise RuntimeError(
       f"{url} has no `{LATEST}` tag that names a release, so there is no "
       f"newest kelso to move to."
     )
-  old = ref if is_release(ref) else _release_at(tags, commit) or ref
-  if tags[new] == commit or (is_release(old) and _version(new) <= _version(old)):
+  new = max(named, key=_version)
+  if tags[new] == commit or _version(f"v{kelso.RELEASE}") >= _version(new):
     return None
-  return Update(old, new, tags[new])
+  return Update(new, tags[new])

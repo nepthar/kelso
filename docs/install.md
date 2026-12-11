@@ -9,8 +9,8 @@ curl -fsSL https://raw.githubusercontent.com/nepthar/kelso/latest/install.sh | b
 
 Run it as the user kelso should run as, not root; it uses `sudo` where it needs
 to. It knows Ubuntu, Raspberry Pi OS and Debian, and can be pasted again after
-a failure: it skips what is already installed and leaves an existing `~/kelso`
-alone. It installs the newest release; `KLSO_VERSION`, set for `bash`, names
+a failure: it skips what is already installed, and on an existing `~/kelso` it
+only brings kelsod and kelso's own apps up to the kelso it installed. It installs the newest release; `KLSO_VERSION`, set for `bash`, names
 another tag or a branch (`| KLSO_VERSION=main bash`). The rest of this section
 is the same steps, to run by hand.
 
@@ -37,22 +37,23 @@ kelso system init --yes --web
 ```
 `latest` is a tag that moves to each release as it is cut. Name another tag or
 a branch there instead to install that: `@v1.0.1` stays on one release, `@main`
-is the newest kelso, and `kelso --version` shows the commit you got.
+is the newest kelso, and `kelso --version` shows the commit you got. Kelso
+follows a release or a branch from then on; it does not follow a commit id, and
+a branch with a `/` in its name is not supported.
 
-A repo's url may end in `@<branch or tag>`; without one it is the
-repository's default branch. `kelso system init` writes `[repo.staples]`, kelso's
-own apps, at the release kelso was installed from, such as `@v1.0.1`, so the
-two match. `kelso system update` moves that tag along with kelso, unless you
-have changed it. For another branch's apps as well, add the same repo
-again under another name, such as
-`kelso repo add github://nepthar/kelso/apps@main --name staples-main`.
+`kelso system init` copies kelso's own apps out of the install into
+`repos/staples`, the `[repo.staples]` entry in `config.toml`. That folder is a
+git repository kelso commits to once per version, and replaces when it updates
+itself. To change one of those apps, copy it to `repos/local` and change the
+copy. A repo you add from GitHub may end its url in `@<branch or tag>`; without
+one it is the repository's default branch.
 
 The install carries two commands: `kelso`, the CLI, and `kelsod`, the daemon
 that starts apps at boot, runs their cron jobs, records metrics, and serves the
 admin API the web UI talks to.
 
-`init --yes` sets kelso up in `~/kelso`, fetches its repo of apps, and runs
-`kelsod` as a systemd service under your user. Installing that service takes
+`init --yes` sets kelso up in `~/kelso`, copies its own apps into
+`repos/staples`, and runs `kelsod` as a systemd service that runs as you. Installing that service takes
 `sudo`, which may ask for your password. Plain `kelso system init` asks where to put
 the root instead. It also sets `route_address` in `~/kelso/config.toml` to the
 network adapter carrying this machine's LAN address. Apps with routes are
@@ -66,7 +67,8 @@ secret recovery-phrase` shows it again.
 
 With `--web`, `init` then prints an address and waits. The page there asks for
 two words of the phrase, to check you have it, and for the web UI's admin
-password; then `init` starts the web UI and prints where it is. The page is
+password; then, in the terminal, `init` shows what the web UI is allowed to
+do, asks, starts it and prints where it is. The page is
 https with a certificate `init` makes for it, so your browser warns once
 here and once at the web UI, which makes its own. The phrase itself never
 leaves the terminal: what crosses the network is those two words and the
@@ -137,14 +139,15 @@ done exploring, `kelso unload demo-cron` and `kelso repo remove demos` tidy up.
 kelso system update
 ```
 This looks up the release the `latest` tag names. If it is newer than yours, it
-asks you, installs it with `uv`, moves `[repo.staples]` to the same release,
-and restarts kelsod with `sudo`. Apps keep running throughout, except those in
-start group 0, which stop and start with kelsod. Loaded apps keep the version
-they were loaded at; `kelso update <app>` moves one to what its repo holds now.
+asks you, installs it with `uv`, replaces `repos/staples` with the new kelso's
+own apps, and restarts kelsod with `sudo`. Apps keep running throughout, except
+those in start group 0, which stop and start with kelsod. Loaded apps keep the
+version they were loaded at; `kelso update <app>` moves one to what its repo
+holds now.
 
 A fix to one of kelso's own apps arrives the same way, as a point release such
-as `v1.0.2` to `v1.0.3`. If you point `[repo.staples]` somewhere else, kelso
-leaves it alone from then on.
+as `v1.0.2` to `v1.0.3`. Kelso will not replace a `repos/staples` that someone
+changed: it leaves the folder and says what to do.
 
 A kelso installed from a branch, such as `@main`, follows that branch instead.
 To move to another tag or branch, install it by name, then let it take over:

@@ -20,26 +20,29 @@ def answers(setup, **changed):
 
 
 def test_the_right_words_and_a_password_finish_setup():
-  setup = Setup(WORDS)
+  saved = []
+  setup = Setup(WORDS, saved.append)
   assert setup.submit(answers(setup, word_a=f" {WORDS[setup.ask[0]].upper()} ")) is None
-  assert setup.password == "long enough"
+  assert saved == ["long enough"] and setup.done
 
 
 def test_a_wrong_word_is_refused_and_two_others_are_asked():
-  setup = Setup(WORDS)
+  saved = []
+  setup = Setup(WORDS, saved.append)
   setup._pick = lambda: [10, 11]
   asked = [i + 1 for i in setup.ask]
   error = setup.submit(answers(setup, word_a="nope"))
   assert f"not words {asked[0]} and {asked[1]}" in error
   assert setup.ask == [10, 11]
-  assert setup.password is None
+  assert saved == [] and not setup.done
 
 
 def test_a_short_or_mistyped_password_is_refused():
-  setup = Setup(WORDS)
+  saved = []
+  setup = Setup(WORDS, saved.append)
   assert "at least 8" in setup.submit(answers(setup, password="short", again="short"))
   assert "not the same" in setup.submit(answers(setup, again="long enough?"))
-  assert setup.password is None
+  assert saved == [] and not setup.done
 
 
 def fetch(url, data=None, context=None):
@@ -52,15 +55,17 @@ def fetch(url, data=None, context=None):
 
 
 def test_the_page_answers_only_to_its_code():
-  setup = Setup(WORDS)
+  saved = []
+  setup = Setup(WORDS, saved.append)
   httpd = HTTPServer(("127.0.0.1", 0), _handler(setup))
-  served = threading.Thread(target=lambda: [httpd.handle_request() for _ in range(4)])
+  served = threading.Thread(target=lambda: [httpd.handle_request() for _ in range(5)])
   served.start()
   url = f"http://127.0.0.1:{httpd.server_port}/"
   try:
     assert fetch(url)[0] == 403
+    assert "font:" in fetch(f"{url}setup.css")[1]
     assert fetch(url, {**answers(setup), "code": "guess"})[0] == 403
-    assert setup.password is None
+    assert saved == [] and not setup.done
 
     status, page = fetch(f"{url}?code={setup.code}")
     assert status == 200
@@ -69,7 +74,7 @@ def test_the_page_answers_only_to_its_code():
 
     status, page = fetch(url, {**answers(setup), "code": setup.code})
     assert status == 200 and "password has been saved" in page
-    assert setup.password == "long enough"
+    assert saved == ["long enough"] and setup.done
   finally:
     served.join(timeout=10)
     httpd.server_close()
@@ -77,7 +82,8 @@ def test_the_page_answers_only_to_its_code():
 
 @pytest.mark.skipif(shutil.which("openssl") is None, reason="needs openssl")
 def test_the_page_is_served_over_https_with_its_own_certificate(tmp_path):
-  setup = Setup(WORDS)
+  saved = []
+  setup = Setup(WORDS, saved.append)
   httpd = serve(setup, "127.0.0.1", tmp_path)
   served = threading.Thread(target=lambda: [httpd.handle_request() for _ in range(2)])
   served.start()
@@ -91,3 +97,12 @@ def test_the_page_is_served_over_https_with_its_own_certificate(tmp_path):
   finally:
     served.join(timeout=10)
     httpd.server_close()
+
+
+def test_a_password_that_could_not_be_saved_is_not_called_saved():
+  def save(password):
+    raise RuntimeError("the disk is full")
+
+  setup = Setup(WORDS, save)
+  assert "the disk is full" in setup.submit(answers(setup))
+  assert not setup.done

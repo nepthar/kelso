@@ -1829,23 +1829,23 @@ def run_at(kelso_env, root, *args, **kwargs):
 
 def test_init_configures_the_default_repos(kelso_env, tmp_path):
   root = tmp_path / "fresh"
-  result = run_at(kelso_env, root, "system", "init", "--no-mirror", input="\n")
+  result = run_at(kelso_env, root, "system", "init", input="\n")
   assert result.returncode == 0, result.stderr
 
   config = load_config_file(root / "config.toml")
 
   assert set(config.repos) == {"local", "staples"}
-  assert config.repos["staples"].remote.url == "github://nepthar/kelso/apps"
+  staples = config.repos["staples"]
+  assert staples.path == root / "repos" / "staples" and not staples.mirrored
+  assert (staples.path / "net.klso.kelso-ui.klso" / "manifest.toml").is_file()
+  assert kelso.lib.git.uncommitted(staples.path) == 0
   # The demos are offered, not added: the tutorial at the end adds them.
   assert "kelso repo add github://nepthar/kelso/demo-apps --name demos" in result.stdout
   # local is the hand-drop directory and is never mirrored.
   assert not config.repos["local"].mirrored
-  # --no-mirror leaves them configured but unfetched, and says so.
-  assert "Skipped mirroring" in result.stdout
-  assert "kelso repo update" in result.stdout
 
 
-def test_init_uninstall_says_how_and_removes_nothing(kelso_env):
+def test_system_uninstall_says_how_and_removes_nothing(kelso_env):
   root = kelso_env.config.parent
   result = kelso_env.run("system", "uninstall")
   assert result.returncode == 0, result.stderr
@@ -1854,21 +1854,19 @@ def test_init_uninstall_says_how_and_removes_nothing(kelso_env):
   assert kelso_env.config.is_file()
 
 
-def test_init_takes_apps_from_where_kelso_was_installed(
+def test_init_offers_the_demos_from_where_kelso_was_installed(
   kelso_env, tmp_path, monkeypatch
 ):
   monkeypatch.setattr(kelso, "INSTALLED_REF", "v9.9.9")
   root = tmp_path / "fresh"
-  result = run_at(kelso_env, root, "system", "init", "--no-mirror", input="\n")
+  result = run_at(kelso_env, root, "system", "init", input="\n")
   assert result.returncode == 0, result.stderr
-  config = load_config_file(root / "config.toml")
-  assert config.repos["staples"].remote.url == "github://nepthar/kelso/apps@v9.9.9"
   assert "github://nepthar/kelso/demo-apps@v9.9.9" in result.stdout
 
 
 def test_init_schedules_nightly_backups(kelso_env, tmp_path):
   root = tmp_path / "fresh"
-  result = run_at(kelso_env, root, "system", "init", "--no-mirror", input="\n")
+  result = run_at(kelso_env, root, "system", "init", input="\n")
   assert result.returncode == 0, result.stderr
   assert load_config_file(root / "config.toml").backup.schedule == "0 3 * * *"
 
@@ -1877,7 +1875,7 @@ def test_init_refuses_without_git_and_writes_nothing(kelso_env, tmp_path, monkey
   monkeypatch.setattr(kelso.lib.git, "GIT", "no-such-git")
   root = tmp_path / "fresh"
 
-  result = run_at(kelso_env, root, "system", "init", "--no-mirror", input="\n")
+  result = run_at(kelso_env, root, "system", "init", input="\n")
 
   assert result.returncode == 1
   assert "git: git is not installed" in result.stderr
@@ -1907,7 +1905,7 @@ def test_init_refuses_rootless_docker(kelso_env, tmp_path, monkeypatch):
   rootless_docker(monkeypatch)
   root = tmp_path / "fresh"
 
-  result = run_at(kelso_env, root, "system", "init", "--yes", "--no-mirror")
+  result = run_at(kelso_env, root, "system", "init", "--yes")
 
   assert result.returncode == 1
   assert "docker is running rootless" in result.stderr
@@ -1951,7 +1949,7 @@ def test_doctor_refuses_a_git_too_old_to_mirror(kelso_env, monkeypatch):
 def test_init_web_refuses_before_making_anything(kelso_env, tmp_path, monkeypatch):
   monkeypatch.setattr(kelso.cli.system.init.service, "has_systemd", lambda: True)
   root = tmp_path / "fresh"
-  result = run_at(kelso_env, root, "system", "init", "--yes", "--web", "--no-mirror")
+  result = run_at(kelso_env, root, "system", "init", "--yes", "--web", "--with-phrase")
   assert result.returncode == 1
   assert "--web starts the web UI on a new kelso" in result.stderr
   assert not root.exists()
@@ -2023,7 +2021,7 @@ def test_init_writes_the_address_it_detects(kelso_env, tmp_path, monkeypatch):
     lambda: {"lo": ["127.0.0.1"], "eth0": ["10.0.0.7"]},
   )
   root = tmp_path / "fresh"
-  result = run_at(kelso_env, root, "system", "init", "--yes", "--no-mirror")
+  result = run_at(kelso_env, root, "system", "init", "--yes")
   assert result.returncode == 0, result.stderr
   assert str(load_config_file(root / "config.toml").route_address) == "eth0"
   assert "eth0 (10.0.0.7), detected" in result.stdout
@@ -2034,7 +2032,7 @@ def test_init_leaves_the_address_unset_when_it_finds_none(
 ):
   monkeypatch.setattr(kelso.cli.system.init, "lan_address", lambda: None)
   root = tmp_path / "fresh"
-  result = run_at(kelso_env, root, "system", "init", "--yes", "--no-mirror")
+  result = run_at(kelso_env, root, "system", "init", "--yes")
   assert result.returncode == 0, result.stderr
   assert not load_config_file(root / "config.toml").route_address
   assert "apps with routes will not start until you set route_address" in result.stdout
@@ -2043,7 +2041,7 @@ def test_init_leaves_the_address_unset_when_it_finds_none(
 def test_init_yes_takes_the_default_root_without_asking(kelso_env, tmp_path):
   root = tmp_path / "fresh"
   # No input at all: a prompt would read EOF and fail.
-  result = run_at(kelso_env, root, "system", "init", "--yes", "--no-mirror")
+  result = run_at(kelso_env, root, "system", "init", "--yes")
   assert result.returncode == 0, result.stderr
   assert (root / "config.toml").is_file()
   assert "Kelso root directory" not in result.stdout
@@ -2082,7 +2080,7 @@ def test_init_keeps_a_volume_kind_linked_before_it_ran(kelso_env, tmp_path):
   (root / "volumes").mkdir(parents=True)
   (root / "volumes" / "bulk").symlink_to(tmp_path / "nas-not-mounted")
 
-  result = run_at(kelso_env, root, "system", "init", "--no-mirror", input="\n")
+  result = run_at(kelso_env, root, "system", "init", input="\n")
   assert result.returncode == 0, result.stderr
   assert (root / "volumes" / "bulk").is_symlink()
   assert "-> " + str(tmp_path / "nas-not-mounted") + " (missing)" in result.stdout
@@ -2091,10 +2089,7 @@ def test_init_keeps_a_volume_kind_linked_before_it_ran(kelso_env, tmp_path):
 def test_init_bootstraps_a_usable_root(kelso_env, tmp_path):
   root = tmp_path / "fresh"
   # init prompts for the root; an empty line accepts KELSO_ROOT as the default.
-  # --no-mirror because the default repos are on GitHub and the suite does not
-  # touch the network; `test_init_configures_the_default_repos` covers the
-  # tables it writes.
-  result = run_at(kelso_env, root, "system", "init", "--no-mirror", input="\n")
+  result = run_at(kelso_env, root, "system", "init", input="\n")
 
   assert result.returncode == 0, result.stderr
   assert (root / "config.toml").is_file()
@@ -2658,6 +2653,7 @@ def installed(monkeypatch):
   monkeypatch.setattr(kelso, "INSTALLED_FROM", "https://github.com/nepthar/kelso")
   monkeypatch.setattr(kelso, "INSTALLED_REF", "v1.0.1")
   monkeypatch.setattr(kelso, "INSTALLED_COMMIT", "a" * 40)
+  monkeypatch.setattr(kelso, "RELEASE", "1.0.1")
   monkeypatch.setattr(kelso.lib.git, "remote_tags", lambda url: dict(TAGS))
   monkeypatch.setattr("shutil.which", lambda name: f"/bin/{name}")
 
@@ -2693,28 +2689,106 @@ def test_system_update_needs_latest_to_name_a_release(
   assert "no `latest` tag that names a release" in result.stderr
 
 
-def test_system_update_post_moves_only_repos_at_the_old_tag(
-  kelso_env, installed, monkeypatch
-):
-  monkeypatch.setattr(kelso, "INSTALLED_REF", "v1.0.2")
-  monkeypatch.setattr(kelso, "INSTALLED_COMMIT", "b" * 40)
+def _staples(kelso_env, monkeypatch) -> Path:
   monkeypatch.setattr(kelso.lib.service, "has_systemd", lambda: False)
-  updated = []
-  monkeypatch.setattr(
-    kelso.lib.repo, "update", lambda ctx, name: updated.append(name) or ()
-  )
   with kelso_env.config.open("a") as config:
-    config.write(
-      '\n[repo.staples]\nurl = "github://nepthar/kelso/apps@v1.0.1"\n'
-      '\n[repo.mine]\nurl = "github://nepthar/kelso/apps@main"\n'
-      '\n[repo.theirs]\nurl = "github://someone/else@v1.0.1"\n'
-    )
+    config.write('\n[repo.staples]\npath = "repos/staples"\n')
+  return kelso_env.config.parent / "repos" / "staples"
 
-  result = kelso_env.run("system", "update", "--post", "v1.0.1")
+
+def test_system_update_post_replaces_staples_with_this_kelsos_apps(
+  kelso_env, monkeypatch
+):
+  folder = _staples(kelso_env, monkeypatch)
+  assert kelso_env.run("system", "update", "--post").returncode == 0
+  manifest = folder / "net.klso.kelso-ui.klso" / "manifest.toml"
+  manifest.unlink()
+  kelso.lib.git.git("commit", "-qam", "kelso 0.0.1", cwd=folder)
+
+  result = kelso_env.run("system", "update", "--post")
 
   assert result.returncode == 0, result.stderr
-  repos = load_config_file(kelso_env.config).repos
-  assert repos["staples"].remote.ref == "v1.0.2"
-  assert repos["mine"].remote.ref == "main"
-  assert repos["theirs"].remote.ref == "v1.0.1"
-  assert updated == ["staples"]
+  assert manifest.is_file()
+  assert f"Copied its apps to {folder}" in result.stdout
+
+
+def test_system_update_post_leaves_a_staples_someone_changed(kelso_env, monkeypatch):
+  folder = _staples(kelso_env, monkeypatch)
+  assert kelso_env.run("system", "update", "--post").returncode == 0
+  (folder / "mine.txt").write_text("keep me")
+
+  result = kelso_env.run("system", "update", "--post")
+
+  assert result.returncode == 1
+  assert "has changes kelso did not make" in result.stderr
+  assert (folder / "mine.txt").read_text() == "keep me"
+
+
+def test_system_update_never_offers_an_older_release(kelso_env, installed, monkeypatch):
+  monkeypatch.setattr(kelso, "INSTALLED_REF", "latest")
+  monkeypatch.setattr(kelso, "RELEASE", "1.0.3")
+  monkeypatch.setattr(kelso, "INSTALLED_COMMIT", "c" * 40)
+  result = kelso_env.run("system", "update")
+  assert result.returncode == 0, result.stderr
+  assert "is the newest" in result.stdout
+
+
+def test_remote_sha_names_the_branch_asked_for_and_peels_a_tag(tmp_path):
+  git = kelso.lib.git.git
+  git("init", "-q", "-b", "main", str(tmp_path))
+  commit = [
+    "-c",
+    "user.name=t",
+    "-c",
+    "user.email=t@t",
+    "commit",
+    "-q",
+    "--allow-empty",
+  ]
+  git(*commit, "-m", "one", cwd=tmp_path)
+  main = git("rev-parse", "HEAD", cwd=tmp_path)
+  git(
+    "-c",
+    "user.name=t",
+    "-c",
+    "user.email=t@t",
+    "tag",
+    "-a",
+    "v1.0.0",
+    "-m",
+    "x",
+    cwd=tmp_path,
+  )
+  git("checkout", "-q", "-b", "a/main", cwd=tmp_path)
+  git(*commit, "-m", "two", cwd=tmp_path)
+
+  assert kelso.lib.git.remote_sha(str(tmp_path), "main") == main
+  assert kelso.lib.git.remote_sha(str(tmp_path), "v1.0.0") == main
+  assert kelso.lib.git.remote_tags(str(tmp_path)) == {"v1.0.0": main}
+  assert kelso.lib.git.remote_sha(str(tmp_path), "gone") is None
+
+
+def test_a_staples_copy_cut_short_is_finished_by_the_next(kelso_env, monkeypatch):
+  folder = _staples(kelso_env, monkeypatch)
+  assert kelso_env.run("system", "update", "--post").returncode == 0
+  (folder / "README.md").unlink()
+  (folder / ".git" / "kelso-replacing").touch()
+
+  result = kelso_env.run("system", "update", "--post")
+
+  assert result.returncode == 0, result.stderr
+  assert (folder / "README.md").is_file()
+  assert not (folder / ".git" / "kelso-replacing").exists()
+  assert kelso.lib.git.uncommitted(folder) == 0
+
+
+def test_init_web_refuses_a_machine_with_no_lan_address(
+  kelso_env, tmp_path, monkeypatch
+):
+  monkeypatch.setattr(kelso.cli.system.init.service, "has_systemd", lambda: True)
+  monkeypatch.setattr(kelso.cli.system.init, "lan_address", lambda: None)
+  root = tmp_path / "fresh"
+  result = run_at(kelso_env, root, "system", "init", "--yes", "--web")
+  assert result.returncode == 1
+  assert "could not find this machine's LAN address" in result.stderr
+  assert not root.exists()

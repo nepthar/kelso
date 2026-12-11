@@ -4,7 +4,9 @@ import os
 import secrets
 import ssl
 import subprocess
+import sys
 import tempfile
+from collections.abc import Callable
 from html import escape
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -21,6 +23,7 @@ from kelso.lib.run_layout import load_run_data
 WEB_UI = "kelso-ui"
 MIN_PASSWORD = 8
 MAX_BODY = 4096
+CSP = "default-src 'none'; style-src 'self'; form-action 'self'"
 
 BY_HAND = f"""\
 To set up the web UI yourself, choose its admin password (typed at a hidden
@@ -28,21 +31,23 @@ prompt) and start it; it prints the address to open:
   kelso config {WEB_UI} admin_pass=-
   kelso start {WEB_UI}"""
 
+STYLE = """\
+body { background: #F3F2EE; color: #1F2328; font: 14px/1.5 system-ui, sans-serif; padding: 3rem 1rem; }
+main { background: #FCFBF8; border: 1px solid #DAD7D0; border-radius: 3px; max-width: 24rem; margin: 0 auto; padding: 0 1rem 1rem; }
+h1 { font-size: 1.1em; }
+label { display: block; margin-top: 1rem; font-weight: 600; }
+input { font: inherit; width: 100%; box-sizing: border-box; padding: .35rem .5rem; }
+button { font: inherit; margin-top: 1.5rem; padding: .4rem 1.25rem; }
+.error { background: #FFF6D6; border: 1px solid #E3CF8A; padding: .5rem .75rem; }
+"""
+
 SHELL = Template("""\
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Set up Kelso</title>
-<style>
-  body { background: #F3F2EE; color: #1F2328; font: 14px/1.5 system-ui, sans-serif; padding: 3rem 1rem; }
-  main { background: #FCFBF8; border: 1px solid #DAD7D0; border-radius: 3px; max-width: 24rem; margin: 0 auto; padding: 0 1rem 1rem; }
-  h1 { font-size: 1.1em; }
-  label { display: block; margin-top: 1rem; font-weight: 600; }
-  input { font: inherit; width: 100%; box-sizing: border-box; padding: .35rem .5rem; }
-  button { font: inherit; margin-top: 1.5rem; padding: .4rem 1.25rem; }
-  .error { background: #FFF6D6; border: 1px solid #E3CF8A; padding: .5rem .75rem; }
-</style>
+<link rel="stylesheet" href="/setup.css">
 <main>
 <h1>$title</h1>
 $body
@@ -52,10 +57,10 @@ $body
 
 FORM = Template("""\
 $error
-<p>Save your recovery phrase in a password manage or other secure area.
-you will need it to recover any backups if anything goes wrong with kelso.
-The phrase is currently displayed in your terminal. Once you save them,
-enter two of them here:</p>
+<p>Save your recovery phrase in a password manager or other secure area.
+You will need it to recover any backups if anything goes wrong with kelso.
+The phrase is currently displayed in your terminal. Once you have saved it,
+enter two of its words here:</p>
 <form method="post" action="/">
   <input type="hidden" name="code" value="$code">
   <label for="a">Word $a</label>
@@ -72,8 +77,9 @@ enter two of them here:</p>
 """)
 
 DONE = """\
-<p><b>Kelso is set up and your password has been saved</b>. Kelso is starting the web UI, which takes about a minute the
-first time, and will print its address to your terminal. You can close this page.</p>
+<p><b>Kelso is set up and your password has been saved</b>. Go back to your
+terminal: kelso asks there before it starts the web UI, then prints its
+address. You can close this page.</p>
 """
 
 REFUSED = """\
@@ -83,10 +89,11 @@ included.</p>
 
 
 class Setup:
-  def __init__(self, words: list[str]):
+  def __init__(self, words: list[str], save: Callable[[str], None]):
     self.words = words
+    self.save = save
     self.code = secrets.token_urlsafe(16)
-    self.password: str | None = None
+    self.done = False
     self.ask = self._pick()
 
   def _pick(self) -> list[int]:
@@ -120,7 +127,11 @@ class Setup:
       return f"The password needs at least {MIN_PASSWORD} characters."
     if password != fields.get("again", ""):
       return "The two passwords are not the same."
-    self.password = password
+    try:
+      self.save(password)
+    except (ValueError, RuntimeError) as e:
+      return f"Kelso could not save the password: {e}"
+    self.done = True
     return None
 
 
@@ -132,9 +143,14 @@ def _handler(setup: Setup) -> type[BaseHTTPRequestHandler]:
       pass
 
     def _send(self, status: int, title: str, body: str) -> None:
-      page = SHELL.substitute(title=title, body=body).encode()
+      page = SHELL.substitute(title=title, body=body)
+      self._write(status, "text/html; charset=utf-8", page)
+
+    def _write(self, status: int, kind: str, text: str) -> None:
+      page = text.encode()
       self.send_response(status)
-      self.send_header("Content-Type", "text/html; charset=utf-8")
+      self.send_header("Content-Type", kind)
+      self.send_header("Content-Security-Policy", CSP)
       self.send_header("Content-Length", str(len(page)))
       self.send_header("Cache-Control", "no-store")
       self.send_header("Referrer-Policy", "no-referrer")
@@ -146,6 +162,8 @@ def _handler(setup: Setup) -> type[BaseHTTPRequestHandler]:
 
     def do_GET(self):
       url = urlsplit(self.path)
+      if url.path == "/setup.css":
+        return self._write(200, "text/css; charset=utf-8", STYLE)
       code = parse_qs(url.query).get("code", [""])[0]
       if url.path != "/" or not setup.allows(code):
         return self._refuse()
@@ -173,7 +191,8 @@ def _handler(setup: Setup) -> type[BaseHTTPRequestHandler]:
 class _Server(HTTPServer):
   def handle_error(self, request, client_address):
     # A browser hangs up on a certificate it has not been told to accept yet.
-    pass
+    if not isinstance(sys.exc_info()[1], OSError):
+      super().handle_error(request, client_address)
 
 
 def certificate(folder: Path, host: str) -> tuple[Path, Path]:
@@ -205,8 +224,9 @@ def serve(setup: Setup, host: str, folder: Path) -> HTTPServer:
   return httpd
 
 
-def ask_in_browser(words: list[str], host: str) -> str | None:
-  setup = Setup(words)
+def ask_in_browser(words: list[str], host: str, save: Callable[[str], None]) -> bool:
+  """Serve the page until it has saved a password; False if Ctrl-C came first."""
+  setup = Setup(words, save)
   with tempfile.TemporaryDirectory() as folder:
     httpd = serve(setup, host, Path(folder))
   print(
@@ -214,39 +234,41 @@ def ask_in_browser(words: list[str], host: str) -> str | None:
     f"    https://{host}:{httpd.server_port}/?code={setup.code}\n\n"
     f"Your browser will warn about the certificate, which this machine just "
     f"made for itself: choose to continue. The page asks for two of those words "
-    f"and for the web UI's admin password, then kelso starts the web UI.\n"
+    f"and for the web UI's admin password.\n"
     f"Ctrl-C skips this: kelso is set up either way.",
     flush=True,
   )
   try:
-    while setup.password is None:
+    while not setup.done:
       httpd.handle_request()
   except KeyboardInterrupt:
-    return None
+    return False
   finally:
     httpd.server_close()
-  return setup.password
+  return True
 
 
 def run(config: Config, words: list[str]) -> None:
-  password = ask_in_browser(words, config.link_address)
-  if password is None:
-    print(f"\nSkipped. {BY_HAND}")
-    return
-
   ctx = KelsoCtx(config)
   app = ctx.resolve_app_id(WEB_UI)
-  with ctx.locked(f"config {app}", app):
-    response = ConfigResponse(values={"admin_pass": password})
-    apply_app_config(ctx.bundle_spec(app), response, ctx)
-  print("\nSaved the admin password. Starting the web UI:", flush=True)
+
+  def save(password: str) -> None:
+    with ctx.locked(f"config {app}", app):
+      response = ConfigResponse(values={"admin_pass": password})
+      apply_app_config(ctx.bundle_spec(app), response, ctx)
+
+  if not ask_in_browser(words, config.link_address, save):
+    print(f"\nSkipped. {BY_HAND}")
+    return
+  print("\nSaved the admin password. Next, the web UI:", flush=True)
 
   from kelso.cli.main import run as run_cli
 
-  # The person who asked for the web UI here is who --human-yes answers to.
+  # Its access card is shown and a person answers, as for any other start.
   os.environ["KELSO_ROOT"] = str(config.kelso_root)
-  failed = run_cli(["start", WEB_UI, "--wait", "--human-yes"])
+  failed = run_cli(["start", WEB_UI, "--wait"])
   if failed:
+    print(f"\nThe web UI was not started. Start it with `kelso start {WEB_UI}`.")
     raise SystemExit(failed)
   ctx = KelsoCtx(config)
   spec = ctx.require_loaded_spec(app)

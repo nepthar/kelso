@@ -30,7 +30,6 @@ def _init_with(kelso_env, root, words: str):
     "system",
     "init",
     "--yes",
-    "--no-mirror",
     "--with-phrase",
     input=words + "\n",
   )

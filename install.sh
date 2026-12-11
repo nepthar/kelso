@@ -3,8 +3,9 @@
 # `kelso system init --yes --web`, which ends with an address to open in a browser.
 # docs/install.md lists the same steps to run by hand.
 #
-# Safe to paste again after a failure: it skips what is already installed and
-# leaves an existing ~/kelso alone.
+# Safe to paste again after a failure: it skips what is already installed. On
+# an existing ~/kelso it only brings kelsod and kelso's own apps up to the kelso
+# it installed.
 set -euo pipefail
 
 # The kelso to install: a tag or branch of the repo. `latest` is a tag moved to
@@ -53,13 +54,23 @@ main() {
   uv tool install --force "git+https://github.com/nepthar/kelso@$KLSO_VERSION" </dev/null
 
   if [ -e "$HOME/kelso/config.toml" ]; then
-    say "$HOME/kelso is already set up, so it was left as it is"
+    say "$HOME/kelso is already set up; bringing it up to $(kelso --version)"
     sudo -u "$user" -H env "PATH=$PATH" kelso system update --post </dev/null
+    if [ ! -e "$HOME/kelso/var/run/net.klso.kelso-ui" ]; then
+      printf '\nThe web UI is not set up. Choose its admin password, typed at a hidden prompt, and start it:\n'
+      printf '  kelso config kelso-ui admin_pass=-\n  kelso start kelso-ui\n'
+    fi
   else
     say "Setting up kelso in $HOME/kelso"
     # Through sudo, which reads $user's groups afresh: this shell started
     # before $user joined the docker group.
-    sudo -u "$user" -H env "PATH=$PATH" kelso system init --yes --web </dev/null
+    # From the terminal, not this script's stdin: kelso asks before it starts
+    # the web UI, and with no one to ask it stops there and says so.
+    if (exec </dev/tty) 2>/dev/null; then
+      sudo -u "$user" -H env "PATH=$PATH" kelso system init --yes --web </dev/tty
+    else
+      sudo -u "$user" -H env "PATH=$PATH" kelso system init --yes --web </dev/null
+    fi
   fi
 
   if [ "$joined_docker" = yes ]; then

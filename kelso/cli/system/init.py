@@ -9,7 +9,7 @@ import kelso
 from kelso.cli import phrase
 from kelso.cli.system import firstrun
 from kelso.cli.system.service import NO_SYSTEMD, install_service
-from kelso.lib import git, recovery, release, service
+from kelso.lib import git, recovery, service, staples
 from kelso.lib.config import (
   CONF_DIR,
   MASTER_KEYFILE,
@@ -29,9 +29,8 @@ logger = logging.getLogger("kelso.cli")
 DEFAULT_ROOT = Path("~/kelso")
 DEMO_REPO = "github://nepthar/kelso/demo-apps"
 
-STAPLES_REPO = "github://nepthar/kelso/apps"
 
-CONFIG_TEMPLATE = f"""\
+CONFIG_TEMPLATE = """\
 # Kelso configuration. Paths are relative to this file unless absolute.
 
 port_base = 41000
@@ -53,9 +52,9 @@ port_base = 41000
 # default_gateway_provider = "web"
 
 # This is the default set of apps that ship with kelso
-# Kelso moves this tag when it updates itself, unless you change it
+# Kelso replaces this folder when it updates itself; change a copy in repos/local
 [repo.staples]
-url = "{STAPLES_REPO}"
+path = "repos/staples"
 
 # A folder of apps you are writing
 # [repo.dev]
@@ -65,7 +64,7 @@ url = "{STAPLES_REPO}"
 [backup]
 schedule = "0 3 * * *"
 # require_mount = false
-# keep          = {{ daily = 3, weekly = 2, monthly = 1, manual = 5 }}
+# keep          = { daily = 3, weekly = 2, monthly = 1, manual = 5 }
 
 # How kelsod runs; restart it after a change. `port` serves the admin API over
 # TCP, with no authentication
@@ -150,13 +149,6 @@ def detected_route_address() -> tuple[str, str] | None:
   return address, address
 
 
-def _installed_ref() -> str:
-  try:
-    return release.installed_ref()
-  except RuntimeError:
-    return kelso.INSTALLED_REF
-
-
 def register(subparsers) -> None:
   parser = subparsers.add_parser("init", help="Initialize a kelso root directory")
   parser.add_argument(
@@ -164,11 +156,6 @@ def register(subparsers) -> None:
     "--yes",
     action="store_true",
     help="Use the default root directory instead of asking for one",
-  )
-  parser.add_argument(
-    "--no-mirror",
-    action="store_true",
-    help="Skip fetching the default repos; `kelso repo update` gets them later",
   )
   parser.add_argument(
     "--with-phrase",
@@ -203,28 +190,6 @@ def _read_phrase() -> bytes:
   return recovery.entropy_from_phrase(entered.split())
 
 
-def _mirror_default_repos(config) -> None:
-  from kelso.lib import repo as repo_lib
-
-  remotes = [r for r in config.repos.values() if r.mirrored]
-  if not remotes:
-    return
-
-  print("")
-  ctx = KelsoCtx(config)
-  for repo in remotes:
-    try:
-      result = repo_lib.mirror(repo, ctx)
-    except Exception as e:
-      logger.warning(
-        f"Could not mirror {repo.name} from {repo.describe()}: {e}\n"
-        f"  It is still configured. Run `kelso repo update {repo.name}` "
-        f"when you can reach GitHub."
-      )
-      continue
-    print(f"Mirrored {repo.name}: {len(result.bundles)} apps at {result.sha[:8]}")
-
-
 def run(args: argparse.Namespace, _ctx) -> None:
   missing = tool_problems()
   if missing:
@@ -232,10 +197,9 @@ def run(args: argparse.Namespace, _ctx) -> None:
       "kelso needs these working before it can be set up:\n"
       + "\n".join(f"  {f.subject}: {f.message}" for f in missing)
     )
-  if args.web and (args.with_phrase or args.no_mirror):
+  if args.web and args.with_phrase:
     raise ValueError(
-      "--web starts the web UI on a new kelso, so it goes with neither "
-      "--with-phrase nor --no-mirror"
+      "--web starts the web UI on a new kelso, so it does not go with --with-phrase"
     )
   if args.web and shutil.which("openssl") is None:
     raise ValueError(
@@ -245,6 +209,13 @@ def run(args: argparse.Namespace, _ctx) -> None:
   if args.web and not service.has_systemd():
     raise ValueError(
       f"--web starts the web UI, which needs kelsod running as a service. {NO_SYSTEMD}"
+    )
+  if args.web and detected_route_address() is None:
+    raise ValueError(
+      "--web ends with an address to open from another machine, and kelso "
+      "could not find this machine's LAN address. Run `kelso system init` "
+      "without --web and set route_address in config.toml. "
+      f"{firstrun.BY_HAND}"
     )
   # Before anything is made: a phrase that does not check out stops init here.
   given = _read_phrase() if args.with_phrase else None
@@ -286,9 +257,7 @@ def run(args: argparse.Namespace, _ctx) -> None:
     backups.chmod(0o700)
 
   detected = detected_route_address()
-  # Kelso's apps, at the tag or branch kelso itself was installed from.
-  at = f"@{_installed_ref()}" if kelso.INSTALLED_REF else ""
-  template = CONFIG_TEMPLATE.replace(STAPLES_REPO, STAPLES_REPO + at)
+  template = CONFIG_TEMPLATE
   if detected:
     template = template.replace(
       '# route_address = "eth0"', f'route_address = "{detected[0]}"'
@@ -326,11 +295,12 @@ def run(args: argparse.Namespace, _ctx) -> None:
     '    its directory with a symlink. See "Volume Storage Locations" in the README,\n'
     "    which covers what to link to on a share that may not be mounted."
   )
-  if args.no_mirror:
-    print("\nSkipped mirroring the default repos (--no-mirror).")
-    print("  Fetch them with `kelso repo update`.")
-  else:
-    _mirror_default_repos(config)
+  try:
+    if staples.refresh(config):
+      print(f"\nCopied kelso's own apps to {config.repos[staples.STAPLES].path}.")
+  except ValueError as e:
+    # Not raised: the recovery phrase is still to be shown.
+    logger.error("%s", e)
 
   print("")
   kelsod_runs = False
@@ -351,6 +321,9 @@ def run(args: argparse.Namespace, _ctx) -> None:
 
   print(f"\nTo change your configuration, edit {config_path}")
   if not args.web:
+    # A repo url takes no `/` in its ref; such a branch gets the default one's demos.
+    ref = kelso.INSTALLED_REF
+    at = f"@{ref}" if ref and "/" not in ref else ""
     print(TUTORIAL.replace(DEMO_REPO, DEMO_REPO + at))
 
   # Last, so it is what is on screen when init is done.
