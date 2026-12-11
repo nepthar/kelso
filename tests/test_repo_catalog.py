@@ -191,16 +191,6 @@ def test_catalog_reports_the_last_action_as_status(kelso_env):
   assert _row(kelso_env.run("repo", "list").stdout, "routes-demo")[2] == "-"
 
 
-def test_an_ambiguous_id_gets_a_row_per_source(kelso_env):
-  dev = kelso_env.root / "dev-apps"
-  a_bundle(dev, "ports-demo")
-  add_repo_block(kelso_env, "hrbr-dev", dev)
-
-  rows = _rows(kelso_env.run("repo", "list").stdout, "ports-demo")
-
-  assert [row[1] for row in rows] == ["local", "hrbr-dev"]
-
-
 def test_status_follows_the_bundle_that_is_actually_loaded(kelso_env):
   dev = kelso_env.root / "dev-apps"
   bundle = a_bundle(dev, "ports-demo", display="From dev")

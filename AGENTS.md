@@ -203,8 +203,8 @@ smallest fix. Skip what ruff settles. Don't change code unless asked.
   stderr and a job records in its activity log. Code under `kelso/lib` never
   prints. Prompts are `input()`.
 - Tests must never reach the real docker daemon — `tests/conftest.py` enforces
-  this. Test doubles live in `tests/`, never in `kelso/`.
-- The suite runs in parallel, in ~15s, and commands run in-process; see `docs/testing.md`
+  this. They don't run git either: `git_stub` records the commands and returns canned output. Test doubles live in `tests/`, never in `kelso/`.
+- The suite runs in one process, in ~20s, and commands run in-process; see `docs/testing.md`
   before adding a test that spawns a subprocess or waits on a timeout. What
   cannot be tested without a real daemon is a live test, listed in that doc.
 - **Docker Desktop loses recreated folders.** On a macOS workstation, a folder

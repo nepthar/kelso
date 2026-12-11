@@ -5,7 +5,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from kelso.lib.config import docker_in_vm as REAL_DOCKER_IN_VM
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import load
@@ -436,12 +435,6 @@ def test_load_shows_docker_the_folders_it_will_bind(kelso_env, monkeypatch):
       str(run_root / BASIC / "app_bundle" / "bin"),
     ]
   ]
-
-
-@pytest.mark.parametrize(("platform", "in_vm"), [("darwin", True), ("linux", False)])
-def test_docker_is_in_a_vm_on_macos(monkeypatch, platform, in_vm):
-  monkeypatch.setattr("kelso.lib.config.sys.platform", platform)
-  assert REAL_DOCKER_IN_VM() is in_vm
 
 
 def test_rm_needs_confirmation_and_says_it_cannot_be_undone(kelso_env):

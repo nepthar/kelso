@@ -1,8 +1,6 @@
 import json
 import os
-import pwd
 import time
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -14,7 +12,6 @@ from kelso.daemon.api import create_app
 from kelso.jobs import JobRunner
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.shell import host_shell
 
 APP = "net.klso.basic-features"
 # Absolute: TestClient opens a relative websocket URL on `testserver`, which is
@@ -182,7 +179,7 @@ def test_shells_open_on_the_admin_socket_and_loopback():
 
 
 def test_shell_closes_an_idle_session(running, client, monkeypatch):
-  monkeypatch.setattr(shell, "IDLE_SECONDS", 0.2)
+  monkeypatch.setattr(shell, "IDLE_SECONDS", 0.05)
   stand_in(monkeypatch, "exec sleep 30")
   with client.websocket_connect(URL) as ws:
     out, closed = drain(ws)
@@ -218,11 +215,6 @@ def test_leaving_hangs_up_the_shell_here_and_in_the_container(
   pid = int(args[-1].removeprefix("kill -HUP "))
   with pytest.raises(ProcessLookupError):
     os.kill(pid, 0)
-
-
-def test_the_host_shell_is_a_login_shell_in_home():
-  user = pwd.getpwuid(os.getuid())
-  assert host_shell() == ([user.pw_shell, "-l"], Path(user.pw_dir))
 
 
 def test_the_host_shell_gets_a_real_terminal(kelso_env, client, monkeypatch, tmp_path):

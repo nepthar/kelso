@@ -1,13 +1,11 @@
 import json
 import os
-import time
 
 import pytest
 from filelock import FileLock
 
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
-from tests.conftest import LOCK_TIMEOUT
 
 
 def _holder(path) -> dict:
@@ -58,23 +56,31 @@ def test_the_recorded_holder_is_the_command_not_the_argv(kelso_env):
   assert _holder(kelso_env.kelso_lockfile_path)["by"] == f"config {app_id}"
 
 
-def test_a_held_lock_makes_a_command_give_up_with_a_reason(kelso_env):
+def test_a_held_lock_makes_a_command_give_up_with_a_reason(kelso_env, monkeypatch):
   lock = FileLock(kelso_env.kelso_lockfile_path)
 
   # Free when nothing is running.
   lock.acquire(timeout=0)
   lock.release()
 
+  # Kelso asks to wait 7 seconds; the test does not.
+  monkeypatch.setenv("KELSO_LOCK_TIMEOUT", "7")
+  asked = []
+  acquire = FileLock.acquire
+
+  def no_wait(self, timeout=None, **kwargs):
+    asked.append(timeout)
+    return acquire(self, timeout=0, **kwargs)
+
+  monkeypatch.setattr(FileLock, "acquire", no_wait)
   with lock:
-    started = time.monotonic()
     result = kelso_env.run("ps")
-    waited = time.monotonic() - started
+  monkeypatch.setattr(FileLock, "acquire", acquire)
 
   assert result.returncode == 1
   assert "Another process has locked kelso" in result.stderr
-  assert f"{LOCK_TIMEOUT:g} seconds" in result.stderr
-  # The wait must actually end on its own, not just eventually.
-  assert LOCK_TIMEOUT <= waited < LOCK_TIMEOUT + 5, waited
+  assert "7 seconds" in result.stderr
+  assert asked[-1] == 7
 
   # ...and it proceeds again once released.
   assert kelso_env.run("ps").returncode == 0

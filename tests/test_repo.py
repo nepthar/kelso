@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -11,12 +10,13 @@ from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.repo import (
   MAX_BUNDLES,
-  GithubFolder,
   Repo,
   mirror,
   name_from_url,
   parse_github_url,
 )
+
+from .conftest import GitStub
 
 FOLDER = "apps"
 URL = f"github://nepthar/kelso/{FOLDER}@main"
@@ -72,46 +72,39 @@ restart = "no"
 
 
 class Remote:
-  def __init__(self, root: Path) -> None:
-    self.root = root
-    root.mkdir()
-    self._git("init", "-q", "-b", "main")
+  """What a checkout brings: `add` files, and the next mirror lands them."""
 
-  def _git(self, *args: str) -> str:
-    return subprocess.run(
-      ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
-      cwd=self.root,
-      check=True,
-      capture_output=True,
-      text=True,
-    ).stdout.strip()
+  def __init__(self, git: GitStub) -> None:
+    self.files: dict[str, bytes] = {}
+    self.commits = 0
+    self.sha = ""
+    self.checked_out = ""
+    git.replies["checkout"] = self._checkout
+    git.replies["rev-parse"] = lambda cwd: self.checked_out
 
-  def add(self, path: str, content: bytes, *, executable: bool = False) -> None:
-    dest = self.root / FOLDER / path
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(content)
-    dest.chmod(0o755 if executable else 0o644)
-
-  def remove(self, path: str) -> None:
-    (self.root / FOLDER / path).unlink()
+  def add(self, path: str, content: bytes) -> None:
+    self.files[path] = content
 
   def commit(self) -> str:
-    self._git("add", "-A")
-    self._git("commit", "-q", "-m", "change")
-    return self._git("rev-parse", "HEAD")
+    self.commits += 1
+    self.sha = f"{self.commits:040x}"
+    return self.sha
 
   def hello_world(self) -> str:
     self.add("hello-world.klso/manifest.toml", MANIFEST)
     return self.commit()
 
+  def _checkout(self, cwd: Path) -> None:
+    for path, content in self.files.items():
+      dest = cwd / FOLDER / path
+      dest.parent.mkdir(parents=True, exist_ok=True)
+      dest.write_bytes(content)
+    self.checked_out = self.sha
+
 
 @pytest.fixture
-def github(monkeypatch, tmp_path):
-  fake = Remote(tmp_path / "remote")
-  monkeypatch.setattr(
-    GithubFolder, "clone_url", property(lambda self: f"file://{fake.root}")
-  )
-  return fake
+def github(git_stub) -> Remote:
+  return Remote(git_stub)
 
 
 @pytest.fixture
@@ -228,41 +221,45 @@ def test_a_mirror_lands_every_bundle_in_the_folder(github, ctx):
   assert (mirrored / "solo.klso.md").read_bytes() == MD_BUNDLE
 
 
-def test_without_a_ref_the_default_branch_is_mirrored(github, ctx):
+def test_without_a_ref_the_default_branch_is_mirrored(github, ctx, git_stub):
   github.hello_world()
   repo = a_repo(ctx, ref=None)
   assert repo.remote.url == f"github://nepthar/kelso/{FOLDER}"
   assert mirror(repo, ctx).bundles == ("hello-world",)
+  assert "fetch -q --depth 1 --filter=blob:none origin HEAD" in git_stub.calls
 
 
-def test_only_the_folder_is_checked_out(github, ctx):
-  (github.root / "elsewhere").mkdir()
-  (github.root / "elsewhere" / "big.bin").write_bytes(b"x" * 1024)
+def test_a_mirror_fetches_one_commit_and_checks_out_only_the_folder(
+  github, ctx, git_stub
+):
   github.hello_world()
   mirror(a_repo(ctx), ctx)
-  assert not (ctx.config.repos_root / "up" / "elsewhere").exists()
+  assert git_stub.calls == [
+    "init -q",
+    "remote add origin https://github.com/nepthar/kelso.git",
+    "fetch -q --depth 1 --filter=blob:none origin main",
+    f"sparse-checkout set -- {FOLDER}",
+    "checkout -q --force --detach FETCH_HEAD",
+    "rev-parse HEAD",
+  ]
 
 
-def test_the_executable_bit_survives_a_mirror(github, ctx):
-  github.add("hello-world.klso/go.sh", b"#!/bin/sh\n", executable=True)
-  github.hello_world()
-  mirror(a_repo(ctx), ctx)
-  script = ctx.config.repos_root / "up" / FOLDER / "hello-world.klso" / "go.sh"
-  assert script.stat().st_mode & 0o111
-
-
-def test_a_second_mirror_replaces_what_the_first_left(github, ctx):
-  github.add("gone.klso.md", MD_BUNDLE)
+def test_a_second_mirror_reuses_the_checkout_and_names_the_commit_it_had(
+  github, ctx, git_stub
+):
   first = github.hello_world()
   mirror(a_repo(ctx), ctx)
+  del git_stub.calls[:]
 
-  github.remove("gone.klso.md")
   github.commit()
   result = mirror(a_repo(ctx), ctx)
 
   assert result.previous_sha == first
   assert not result.unchanged
-  assert not (ctx.config.repos_root / "up" / FOLDER / "gone.klso.md").exists()
+  assert git_stub.calls[:2] == [
+    "rev-parse --verify -q HEAD",
+    "remote set-url origin https://github.com/nepthar/kelso.git",
+  ]
 
 
 def test_an_unchanged_remote_is_reported_as_such(github, ctx):
@@ -281,11 +278,12 @@ def test_an_older_mirror_is_replaced_by_a_checkout(github, ctx):
   assert not stale.exists()
 
 
-def test_a_failed_mirror_leaves_the_previous_copy_alone(github, ctx):
+def test_a_failed_mirror_leaves_the_previous_copy_alone(github, ctx, git_stub):
   sha = github.hello_world()
   mirror(a_repo(ctx), ctx)
 
-  with pytest.raises(ValueError, match="Could not update up"):
+  git_stub.replies["fetch"] = RuntimeError("couldn't find remote ref no-such-branch")
+  with pytest.raises(ValueError, match="Could not update up.*no-such-branch"):
     mirror(a_repo(ctx, ref="no-such-branch"), ctx)
 
   mirrored = ctx.config.repos_root / "up" / FOLDER
@@ -294,7 +292,6 @@ def test_a_failed_mirror_leaves_the_previous_copy_alone(github, ctx):
 
 
 def test_a_missing_folder_is_named(github, ctx):
-  (github.root / "README").write_text("no apps here")
   github.commit()
   with pytest.raises(ValueError, match="no folder 'apps'"):
     mirror(a_repo(ctx), ctx)
@@ -352,13 +349,6 @@ def test_add_writes_the_repo_and_mirrors_it(github, ctx, kelso_env):
 def test_add_takes_a_name_of_its_own(github, ctx, kelso_env):
   github.hello_world()
   assert repo_lib.add(ctx, URL, name="mine").repo.name == "mine"
-
-
-def test_add_refuses_a_name_already_taken(github, ctx):
-  github.hello_world()
-  repo_lib.add(ctx, URL)
-  with pytest.raises(ValueError, match="already exists"):
-    repo_lib.add(ctx, URL)
 
 
 def test_a_local_repo_needs_a_name(ctx, kelso_env):

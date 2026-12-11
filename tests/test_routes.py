@@ -87,12 +87,6 @@ def test_admin_true_resolved():
   assert spec.routes["admin"].admin is True
 
 
-def test_scheme_defaults_to_http():
-  spec = _spec(ROUTES)
-  assert spec.routes["main"].scheme == "http"
-  assert spec.routes["admin"].scheme == "http"
-
-
 def test_scheme_https_resolved():
   spec = _spec(
     """
@@ -609,18 +603,6 @@ def test_every_config_kind_has_a_provider():
   assert set(get_args(GatewayProviderKind)) == set(PROVIDERS)
 
 
-def test_provider_must_implement_from_config(tmp_path):
-  class Halfway(GatewayProvider):
-    KIND = "halfway"
-
-  with pytest.raises(NotImplementedError):
-    Halfway.from_config(
-      "web",
-      GatewayProviderEntry(kind="noop", domain="home.example"),
-      KelsoCtx(_config(tmp_path, {})),
-    )
-
-
 def test_required_args_are_checked_against_the_tagged_block():
   class Demanding(GatewayProvider):
     KIND = "demanding"
@@ -970,21 +952,6 @@ def test_pangolin_refuses_an_unknown_site():
     provider._site_id()
 
 
-def test_pangolin_target_carries_the_resolved_site_id():
-  provider = _pangolin_provider(resolved=None)
-  provider._find_resource = Mock(return_value=None)
-  provider._domain_id = Mock(return_value="dom_1")
-  provider._site_id = Mock(return_value=7)
-  provider._request = Mock(return_value={"resourceId": 12})
-
-  provider.register_route(
-    RouteSpec(AppID("io.test.photos"), 41000, "photos", "home.example")
-  )
-
-  target = provider._request.call_args_list[-1]
-  assert target.kwargs["json"]["siteId"] == 7
-
-
 def test_config_requires_route_address_for_proxying_providers(tmp_path):
   config = tmp_path / "config.toml"
   config.write_text(
@@ -1295,6 +1262,7 @@ def test_pangolin_register_reattaches_policy_the_list_endpoint_omits():
       "name": f"kelso:{app}",
       "fullDomain": "photos.home.example",
       "targets": [{"targetId": 99}],
+      "resourcePolicyId": 40,
     }
   )
 

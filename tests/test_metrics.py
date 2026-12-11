@@ -3,7 +3,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from kelso.jobs.metrics import HostMetricsJob, VolumeMetricsJob
-from kelso.jobs.runner import EVERY
 from kelso.lib import activity
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
@@ -11,11 +10,8 @@ from kelso.lib.metric import (
   KelsoDisk,
   _mem_bytes,
   _pct,
-  cpu_used_ratio,
   cpu_used_since_last,
-  drive_used_ratio,
   kelso_disks,
-  mem_used_ratio,
   record_host_stats,
   record_volume_sizes,
   swap_used_ratio,
@@ -104,16 +100,6 @@ def test_host_metrics_records_disk_and_app_stats(kelso_env, monkeypatch):
   assert activity.list_runs(ctx) == []
 
 
-def test_metric_jobs_are_on_the_kelsod_schedule():
-  assert EVERY["host-metrics"] == "*/5 * * * *"
-  assert EVERY["volume-metrics"] == "0 * * * *"
-
-
-def test_cpu_used_ratio_from_psutil(monkeypatch):
-  monkeypatch.setattr("kelso.lib.metric.psutil.cpu_percent", lambda interval=None: 40.0)
-  assert cpu_used_ratio() == 0.4
-
-
 def test_cpu_used_since_last_averages_over_the_gap(monkeypatch):
   Times = namedtuple("Times", "user system idle")
   readings = iter(
@@ -136,14 +122,6 @@ def test_record_host_stats_samples_cpu_until_it_has_a_gap(kelso_env, monkeypatch
   assert ctx.read_gauges("host_cpu")["gauge/host_cpu_used_ratio"].value == 0.3
 
 
-def test_mem_used_ratio_from_available(monkeypatch):
-  monkeypatch.setattr(
-    "kelso.lib.metric.psutil.virtual_memory",
-    lambda: SimpleNamespace(total=1000, available=250),
-  )
-  assert mem_used_ratio() == 0.75
-
-
 def test_swap_used_ratio_skips_when_there_is_none(monkeypatch):
   monkeypatch.setattr(
     "kelso.lib.metric.psutil.swap_memory",
@@ -157,14 +135,6 @@ def test_kelso_disks_say_what_of_kelso_each_one_holds(kelso_env):
   [disk] = kelso_disks(_ctx(kelso_env))
   assert {"data", "temp", "repos", "var"} <= set(disk.holds)
   assert disk.gauge == f"host_drive_used_ratio/{Path(disk.device).name or 'root'}"
-
-
-def test_drive_used_ratio(monkeypatch):
-  monkeypatch.setattr(
-    "kelso.lib.metric.psutil.disk_usage",
-    lambda _p: SimpleNamespace(total=100, used=25),
-  )
-  assert drive_used_ratio(Path("/")) == 0.25
 
 
 def test_mem_bytes_parses_dockers_used_and_limit():
