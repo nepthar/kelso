@@ -9,9 +9,9 @@
 # it installed.
 set -euo pipefail
 
-# The kelso to install: a tag or branch of the repo. `latest` is a tag moved to
-# each release as it is cut.
-KLSO_VERSION="${KLSO_VERSION:-latest}"
+# The kelso to install: a tag or branch of the repo. `main` until there is a
+# `latest` tag, moved to each release as it is cut.
+KLSO_VERSION="${KLSO_VERSION:-main}"
 
 say() { printf '\n==> %s\n' "$*"; }
 refuse() { printf 'install.sh: %s\n' "$*" >&2; exit 2; }
