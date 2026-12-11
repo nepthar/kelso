@@ -1,5 +1,17 @@
 # Installing kelso
 
+Kelso runs on Linux with systemd. One command installs docker, `uv` and kelso,
+sets kelso up in `~/kelso`, and ends with an address to open in a browser:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nepthar/kelso/v1.1.0/install.sh | bash
+```
+
+Run it as the user kelso should run as, not root; it uses `sudo` where it needs
+to. It knows Ubuntu, Raspberry Pi OS and Debian, and can be pasted again after
+a failure: it skips what is already installed and leaves an existing `~/kelso`
+alone. The rest of this section is the same steps, to run by hand.
+
 Kelso needs `git`, `docker` with the compose plugin, and `uv`. Docker must run
 as root, with your user in the `docker` group: rootless docker and podman are
 not supported yet. `kelso init` checks all of this and refuses to run until it
@@ -17,11 +29,10 @@ Then log out and back in, so your shell picks up the `docker` group and uv's
 
 ## Install kelso
 ```bash
-uv tool install "git+https://github.com/nepthar/kelso@v1.0.1"
-kelso init --yes
-sudo reboot
+uv tool install "git+https://github.com/nepthar/kelso@v1.1.0"
+kelso init --yes --web
 ```
-`@v1.0.1` is a release tag. Name a branch or a commit there instead to install
+`@v1.1.0` is a release tag. Name a branch or a commit there instead to install
 that: `@main` is the newest kelso, and `kelso --version` shows the commit you
 got.
 
@@ -30,22 +41,26 @@ that starts apps at boot, runs their cron jobs, records metrics, and serves the
 admin API the web UI talks to.
 
 `init --yes` sets kelso up in `~/kelso`, fetches its repo of apps, and runs
-`kelsod` as a systemd user service. Plain `kelso init` asks where to put the
-root instead. It also sets `route_address` in `~/kelso/config.toml` to the
+`kelsod` as a systemd service under your user. Installing that service takes
+`sudo`, which may ask for your password. Plain `kelso init` asks where to put
+the root instead. It also sets `route_address` in `~/kelso/config.toml` to the
 network adapter carrying this machine's LAN address. Apps with routes are
 published there and do not start without it, so if `init` says it found none,
 set it yourself: one IP address, or adapter names such as `"eth0"`.
 
-The last thing `init` shows is a twelve-word recovery phrase. Every key kelso
-encrypts your apps' secrets with is derived from it, and it is the only way to
-read them, or a backup of them, on another machine. Save it in a password
-manager. `kelso secret recovery-phrase` shows it again.
+`init` shows a twelve-word recovery phrase. Every key kelso encrypts your
+apps' secrets with is derived from it, and it is the only way to read them, or
+a backup of them, on another machine. Save it in a password manager. `kelso
+secret recovery-phrase` shows it again.
 
-The reboot matters even though you just logged back in. kelsod runs under
-systemd's per-user manager, which keeps the groups it started with; if that
-manager started before you joined the `docker` group, kelsod cannot reach
-docker until it restarts. A reboot fixes that and shows that kelsod comes back
-on its own.
+With `--web`, `init` then prints an address and waits. The page there asks for
+two words of the phrase, to check you have it, and for the web UI's admin
+password; then `init` starts the web UI and prints where it is. The page is
+plain http on your network: the phrase itself never leaves the terminal, and
+what crosses is those two words and the password. Ctrl-C at the wait skips the
+page, and kelso is set up either way. Without `--web`, `init` stops after the
+phrase, and the web UI is two commands: `kelso config kelso-ui admin_pass=-`,
+which asks for the password, then `kelso start kelso-ui`.
 
 Without systemd, `kelso init` skips the service: run `kelsod` in a terminal
 when you want apps resumed, cron run, or the web UI. `kelso system service`
@@ -82,10 +97,6 @@ Each demo is one readable file: `repos/demos/demo-apps/net.klso.demo-cron.klso.m
 one above. `kelso repo list` shows every app you can start, and when you are
 done exploring, `kelso unload demo-cron` and `kelso repo remove demos` tidy up.
 
-For the web UI, choose its admin password and start it; it prints the address
-to open: `kelso config kelso-ui admin_pass=-`, which asks for it, then
-`kelso start kelso-ui`.
-
 ## Upgrading kelso
 Install the release you want by its tag, then restart kelsod on it:
 ```bash
@@ -93,15 +104,15 @@ uv tool install --force "git+https://github.com/nepthar/kelso@<tag>"
 kelso system service
 ```
 The second command rewrites kelsod's systemd unit for the new install and
-restarts it. Apps keep running throughout, except those in start group 0, which
+restarts it, with `sudo`. Apps keep running throughout, except those in start group 0, which
 stop and start with kelsod. Loaded apps keep the version they were loaded at;
 `kelso update <app>` moves one to what its repo holds now.
 
 ## Uninstalling kelso
 ```bash
 kelso down
-systemctl --user disable --now kelsod.service
-rm ~/.config/systemd/user/kelsod.service
+sudo systemctl disable --now kelsod.service
+sudo rm /etc/systemd/system/kelsod.service
 uv tool uninstall kelso
 sudo rm -rf ~/kelso
 ```

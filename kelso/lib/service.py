@@ -1,43 +1,47 @@
-import os
+"""kelsod as a systemd system service that runs as the person who installed it.
+
+A system service, not one under the per-user manager: that manager keeps the
+groups it started with, so a kelsod under it cannot reach docker until a reboot
+when the user joined the `docker` group after logging in.
+"""
+
+import getpass
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
 UNIT_NAME = "kelsod.service"
+UNIT_PATH = Path("/etc/systemd/system") / UNIT_NAME
 
 UNIT_TEMPLATE = """\
 [Unit]
 Description=Kelso admin daemon
+After=docker.service
 
 [Service]
 Type=simple
+User={user}
 ExecStart="{kelsod}"
 Environment="KELSO_ROOT={root}"
 Restart=on-failure
 
 [Install]
-WantedBy=default.target
+WantedBy=multi-user.target
 """
 
 ACTIVATE = (
-  ("systemctl", "--user", "daemon-reload"),
-  ("systemctl", "--user", "enable", UNIT_NAME),
+  ("sudo", "systemctl", "daemon-reload"),
+  ("sudo", "systemctl", "enable", UNIT_NAME),
   # restart, not start: rerunning after an upgrade has to pick up the new code.
-  ("systemctl", "--user", "restart", UNIT_NAME),
-  # Without it the user manager, and kelsod with it, stops at logout.
-  ("loginctl", "enable-linger"),
+  ("sudo", "systemctl", "restart", UNIT_NAME),
 )
 
 
 def has_systemd() -> bool:
   return Path("/run/systemd/system").is_dir() and shutil.which("systemctl") is not None
-
-
-def unit_path() -> Path:
-  base = os.environ.get("XDG_CONFIG_HOME") or "~/.config"
-  return Path(base).expanduser() / "systemd" / "user" / UNIT_NAME
 
 
 def kelsod_path() -> Path:
@@ -62,34 +66,50 @@ def _unit_root(text: str) -> str | None:
 
 
 def write_unit(root: Path) -> Path:
-  path = unit_path()
-  if path.is_file():
-    serves = _unit_root(path.read_text())
+  if UNIT_PATH.is_file():
+    serves = _unit_root(UNIT_PATH.read_text())
     if serves is not None and serves != str(root):
       raise RuntimeError(
-        f"{path} already runs kelsod for {serves}. Remove it first if this "
+        f"{UNIT_PATH} already runs kelsod for {serves}. Remove it first if this "
         f"machine's kelsod should serve {root} instead."
       )
-  path.parent.mkdir(parents=True, exist_ok=True)
-  path.write_text(UNIT_TEMPLATE.format(kelsod=kelsod_path(), root=root))
-  return path
+  text = UNIT_TEMPLATE.format(user=getpass.getuser(), kelsod=kelsod_path(), root=root)
+  with tempfile.NamedTemporaryFile("w", suffix=".service") as unit:
+    unit.write(text)
+    unit.flush()
+    command = ("sudo", "install", "-m", "644", unit.name, str(UNIT_PATH))
+    error = _sudo(command)
+  if error is not None:
+    raise RuntimeError(
+      f"Could not write {UNIT_PATH}: {error}\n"
+      f"kelsod runs as a system service, which takes sudo to install. Run "
+      f"`kelso system service` from a terminal where sudo can ask for your "
+      f"password."
+    )
+  return UNIT_PATH
 
 
 def stays_up(settle: float = 2.0) -> bool:
   time.sleep(settle)
   result = subprocess.run(
-    ("systemctl", "--user", "is-active", UNIT_NAME), capture_output=True, text=True
+    ("systemctl", "is-active", UNIT_NAME), capture_output=True, text=True
   )
   return result.stdout.strip() == "active"
 
 
+def _sudo(command: tuple[str, ...]) -> str | None:
+  """Run command, which starts with sudo; why it failed, or None."""
+  # stdout and stdin stay the terminal's, so sudo can ask for a password.
+  try:
+    result = subprocess.run(command, stderr=subprocess.PIPE, text=True)
+  except OSError as e:
+    return str(e)
+  return (result.stderr.strip() or "failed") if result.returncode else None
+
+
 def activate() -> None:
   for i, command in enumerate(ACTIVATE):
-    try:
-      result = subprocess.run(command, capture_output=True, text=True)
-      error = result.stderr.strip() if result.returncode else None
-    except OSError as e:
-      error = str(e)
+    error = _sudo(command)
     if error is not None:
       left = "\n".join(f"  {' '.join(c)}" for c in ACTIVATE[i:])
       raise RuntimeError(

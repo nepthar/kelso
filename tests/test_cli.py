@@ -1559,7 +1559,7 @@ def test_a_loaded_manifest_that_no_longer_parses_is_named_until_reloaded(kelso_e
 def test_doctor_reports_kelsod_not_listening(kelso_env):
   (problem,) = kelsod_problems(KelsoCtx(load_config_file(kelso_env.config)))
   assert "nothing is listening on" in problem.message
-  assert "systemctl --user start kelsod" in problem.message
+  assert "sudo systemctl start kelsod" in problem.message
 
 
 def test_doctor_reports_kelsod_metrics_gone_stale(kelso_env, monkeypatch):
@@ -1918,8 +1918,8 @@ def test_doctor_says_how_to_pick_up_the_docker_group(kelso_env, monkeypatch):
   monkeypatch.setattr(kelso.lib.doctor, "docker_run_command", docker)
   result = kelso_env.run("doctor")
   assert result.returncode == 1
-  assert "log out of every session, console included" in result.stdout
-  assert "sudo systemctl restart user@$(id -u)" in result.stdout
+  assert "log out and back in" in result.stdout
+  assert "sudo systemctl restart kelsod" in result.stdout
 
 
 def test_doctor_refuses_a_git_too_old_to_mirror(kelso_env, monkeypatch):
@@ -1929,15 +1929,13 @@ def test_doctor_refuses_a_git_too_old_to_mirror(kelso_env, monkeypatch):
   assert "git version 2.20.1 is too old" in result.stdout
 
 
-def test_init_ends_by_asking_for_a_restart(kelso_env, tmp_path, monkeypatch):
+def test_init_web_refuses_before_making_anything(kelso_env, tmp_path, monkeypatch):
   monkeypatch.setattr(kelso.cli.init.service, "has_systemd", lambda: True)
-  monkeypatch.setattr(kelso.cli.init, "install_service", lambda root: None)
   root = tmp_path / "fresh"
-  result = run_at(kelso_env, root, "init", "--yes", "--no-mirror")
-  assert result.returncode == 0, result.stderr
-  last = result.stdout.strip().split("\n\n")[-1]
-  assert last.startswith("Finally, restart this machine")
-  assert "`sudo reboot`" in last
+  result = run_at(kelso_env, root, "init", "--yes", "--web", "--no-mirror")
+  assert result.returncode == 1
+  assert "--web starts the web UI on a new kelso" in result.stderr
+  assert not root.exists()
 
 
 def test_the_kelsod_table_says_how_this_machines_kelsod_runs(kelso_env):
@@ -1995,7 +1993,7 @@ def test_a_service_that_does_not_stay_up_is_reported(kelso_env, monkeypatch):
 
   assert result.returncode == 1
   assert "did not stay running" in result.stderr
-  assert "journalctl --user-unit kelsod.service" in result.stderr
+  assert "journalctl -u kelsod.service" in result.stderr
 
 
 def test_init_writes_the_address_it_detects(kelso_env, tmp_path, monkeypatch):

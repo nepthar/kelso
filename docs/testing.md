@@ -117,8 +117,8 @@ with the settle time at zero. Untested: that after a reboot Docker leaves
 it listens and queues an `up` that resumes, by `start_group`, every app whose
 last action was `started`, a real healthcheck's
 `(healthy)` is what ends a group's wait, an app with no healthcheck is held for
-the 10 seconds before the next group, and stopping kelsod (`systemctl --user
-stop kelsod`) takes group 0 down with it.
+the 10 seconds before the next group, and stopping kelsod (`sudo systemctl stop
+kelsod`) takes group 0 down with it.
 
 **A multi-container app.** `net.klso.unifi-network-application.klso` is the natural
 smoke test — two units, a generated secret shared between them, and a real

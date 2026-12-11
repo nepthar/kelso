@@ -133,9 +133,8 @@ def _docker_unreachable(stderr: str) -> str:
     return (
       "this user cannot reach the docker daemon. If you just added it to the "
       "docker group (`sudo usermod -aG docker $USER`), only processes started "
-      "since have it: log out of every session, console included, and back "
-      "in. kelsod runs under systemd's user manager, which keeps the groups it "
-      "started with until `sudo systemctl restart user@$(id -u)` or a reboot."
+      "since have it: log out and back in. kelsod reads its groups when it "
+      "starts: `sudo systemctl restart kelsod`."
     )
   detail = stderr.strip().splitlines()[-1] if stderr.strip() else "no output"
   return f"`{DOCKER} info` failed ({detail}). Is docker installed and running?"
@@ -158,7 +157,7 @@ def kelsod_problems(ctx: KelsoCtx) -> list[Finding]:
         "kelsod",
         f"nothing is listening on {path}, so apps do not resume at boot, cron "
         "jobs do not run, and volume sizes go blank. Start it with "
-        "`systemctl --user start kelsod`; `journalctl --user -u kelsod` says "
+        "`sudo systemctl start kelsod`; `journalctl -u kelsod` says "
         "why it stopped.",
       )
     ]
@@ -171,7 +170,7 @@ def kelsod_problems(ctx: KelsoCtx) -> list[Finding]:
         f"it is listening but has recorded no host metrics for over "
         f"{STALE_METRICS_SECONDS // 60} minutes, so its scheduler is stuck and "
         "cron jobs are not running either. Restart it with "
-        "`systemctl --user restart kelsod`.",
+        "`sudo systemctl restart kelsod`.",
       )
     ]
   return []

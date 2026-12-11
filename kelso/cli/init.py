@@ -4,7 +4,7 @@ import os
 import socket
 from pathlib import Path
 
-from kelso.cli import phrase
+from kelso.cli import firstrun, phrase
 from kelso.cli.service import NO_SYSTEMD, install_service
 from kelso.lib import git, recovery, service
 from kelso.lib.config import (
@@ -185,19 +185,7 @@ feature. Add them as a repo, then start one and run its commands:
 `kelso repo list` shows every app you can start. When you are done exploring,
 `kelso unload demo-cron` and `kelso repo remove demos` tidy up.
 
-For the web UI, choose its admin password (typed at a hidden prompt) and start
-it; it prints the address to open:
-  kelso config kelso-ui admin_pass=-
-  kelso start kelso-ui"""
-
-
-# kelsod runs under systemd's user manager, which keeps the groups it started
-# with: one started before `usermod -aG docker` cannot reach docker until it
-# restarts, however many times you log in again.
-RESTART = """
-Finally, restart this machine before trying any of that (`sudo reboot`). It
-completes the installation: kelsod comes back up with every group it needs, and
-you see that it starts at boot on its own."""
+{firstrun.BY_HAND}"""
 
 
 def lan_address() -> str | None:
@@ -240,6 +228,13 @@ def register(subparsers) -> None:
     action="store_true",
     help="Read an existing recovery phrase from stdin instead of making one: "
     "the first step of restoring a kelso from its backups",
+  )
+  parser.add_argument(
+    "--web",
+    action="store_true",
+    help="Finish in a browser: a one-time page checks that you wrote the "
+    "recovery phrase down and takes the web UI's admin password, then "
+    "kelso-ui is started",
   )
   parser.set_defaults(func=run)
 
@@ -289,6 +284,15 @@ def run(args: argparse.Namespace, _ctx) -> None:
     raise RuntimeError(
       "kelso needs these working before it can be set up:\n"
       + "\n".join(f"  {f.subject}: {f.message}" for f in missing)
+    )
+  if args.web and (args.with_phrase or args.no_mirror):
+    raise ValueError(
+      "--web starts the web UI on a new kelso, so it goes with neither "
+      "--with-phrase nor --no-mirror"
+    )
+  if args.web and not service.has_systemd():
+    raise ValueError(
+      f"--web starts the web UI, which needs kelsod running as a service. {NO_SYSTEMD}"
     )
   # Before anything is made: a phrase that does not check out stops init here.
   given = _read_phrase() if args.with_phrase else None
@@ -375,17 +379,15 @@ def run(args: argparse.Namespace, _ctx) -> None:
     _mirror_default_repos(config)
 
   print("")
+  kelsod_runs = False
   if not service.has_systemd():
     print(NO_SYSTEMD)
   else:
     try:
       install_service(config.kelso_root)
-    except RuntimeError:
-      print(
-        "kelsod is installed but not running yet. If you only just joined the "
-        "docker group, that is expected: the restart below fixes it. If it is "
-        f"still down afterwards, see `journalctl --user-unit {service.UNIT_NAME}`."
-      )
+      kelsod_runs = True
+    except RuntimeError as e:
+      logger.error("%s", e)
 
   if root not in (r.expanduser().resolve() for r in ROOT_LOCATIONS):
     print(
@@ -394,7 +396,8 @@ def run(args: argparse.Namespace, _ctx) -> None:
     )
 
   print(f"\nTo change your configuration, edit {config_path}")
-  print(TUTORIAL)
+  if not args.web:
+    print(TUTORIAL)
 
   # Last, so it is what is on screen when init is done.
   print("")
@@ -404,5 +407,10 @@ def run(args: argparse.Namespace, _ctx) -> None:
     phrase.show(recovery.phrase(entropy))
     print("`kelso secret recovery-phrase` shows it again.")
 
-  if service.has_systemd():
-    print(RESTART)
+  if args.web:
+    if not kelsod_runs:
+      raise RuntimeError(
+        f"kelsod is not running, so the web UI was not set up. Once "
+        f"`kelso system service` succeeds:\n{firstrun.BY_HAND}"
+      )
+    firstrun.run(config, recovery.phrase(entropy))

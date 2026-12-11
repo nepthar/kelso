@@ -6,6 +6,8 @@ from fastapi import APIRouter
 from status import needs_attention, percent
 from web import PageDep, fmt_size
 
+from pages.catalog import bundles
+
 router = APIRouter()
 
 # A history graph's box, in SVG units: time across, 0-100% up. CSS sizes it.
@@ -251,6 +253,7 @@ def overview(page: PageDep, span: str = "day"):
     where=where(),
     uptime=_uptime(host.get("uptime_seconds")),
     issues=_issues(host, apps, memory_now, memory_level, disks),
+    starters=_starters() if len(apps) <= 1 else [],
     gauges=gauges,
     usage=[u for u in usage if u["cpu"] is not None or u["memory"] is not None]
     if idle
@@ -265,6 +268,16 @@ def overview(page: PageDep, span: str = "day"):
     span_start=span_start,
     graph_box=f"0 0 {GRAPH_W} {GRAPH_H}",
   )
+
+
+def _starters():
+  """Apps to offer a host that runs nothing but this one."""
+  return [
+    b
+    for c in bundles()
+    for b in c.get("apps") or []
+    if b.get("state") == "available" and b.get("configured") is not None
+  ]
 
 
 def _runs(activity, since, until, names):

@@ -22,7 +22,7 @@ Kelso runs on Linux with systemd, on amd64 and arm64, and is tested on Ubuntu Se
 curl -fsSL https://raw.githubusercontent.com/nepthar/kelso/v1.1.0/install.sh | bash
 ```
 
-It installs docker and kelso, then prints an address. Open it in a browser to choose your admin password and write down your recovery phrase. From there, starting an app is two clicks, or one command:
+It installs docker and kelso, shows your recovery phrase to write down, then prints an address. Open it in a browser to choose your admin password. From there, starting an app is two clicks, or one command:
 
 ```bash
 kelso start mealie

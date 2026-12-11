@@ -1,0 +1,226 @@
+"""The page `kelso init --web` serves once, then the web UI it starts.
+
+The page checks that the recovery phrase was written down and takes kelso-ui's
+admin password. The phrase itself is only ever shown in the terminal: this page
+is plain http, and what crosses the network is two of its words and the
+password.
+"""
+
+import hmac
+import os
+import secrets
+from html import escape
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from string import Template
+from urllib.parse import parse_qs, urlsplit
+
+from kelso.lib.config import Config
+from kelso.lib.configflow import ConfigResponse
+from kelso.lib.configflow.app import apply_app_config
+from kelso.lib.describe import describe
+from kelso.lib.kelso import KelsoCtx
+from kelso.lib.run_layout import load_run_data
+
+WEB_UI = "kelso-ui"
+MIN_PASSWORD = 8
+MAX_BODY = 4096
+
+BY_HAND = f"""\
+To set up the web UI yourself, choose its admin password (typed at a hidden
+prompt) and start it; it prints the address to open:
+  kelso config {WEB_UI} admin_pass=-
+  kelso start {WEB_UI}"""
+
+SHELL = Template("""\
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Set up Kelso</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; max-width: 26rem; margin: 3rem auto; padding: 0 1rem; }
+  h1 { font-size: 1.25rem; }
+  label { display: block; margin-top: 1rem; font-weight: 600; }
+  input { font: inherit; width: 100%; box-sizing: border-box; padding: .4rem; }
+  button { font: inherit; margin-top: 1.5rem; padding: .5rem 1.25rem; }
+  .error { border-left: 4px solid #c0392b; padding-left: .75rem; }
+  .muted { opacity: .7; }
+</style>
+<h1>$title</h1>
+$body
+</html>
+""")
+
+FORM = Template("""\
+$error
+<p>Your recovery phrase is in the terminal where you installed Kelso. Write
+its twelve words down, then enter two of them here.</p>
+<form method="post" action="/">
+  <input type="hidden" name="code" value="$code">
+  <label for="a">Word $a</label>
+  <input id="a" name="word_a" autocomplete="off" autocapitalize="none" spellcheck="false" required autofocus>
+  <label for="b">Word $b</label>
+  <input id="b" name="word_b" autocomplete="off" autocapitalize="none" spellcheck="false" required>
+  <label for="pw">Admin password for the web UI</label>
+  <input id="pw" type="password" name="password" autocomplete="new-password" minlength="$min" required>
+  <label for="pw2">The same password again</label>
+  <input id="pw2" type="password" name="again" autocomplete="new-password" minlength="$min" required>
+  <button type="submit">Finish</button>
+</form>
+<p class="muted">This page is plain http and goes away once you finish.</p>
+""")
+
+DONE = """\
+<p>Saved. Your terminal is starting the web UI, which takes about a minute the
+first time, and will print its address. You can close this page.</p>
+"""
+
+REFUSED = """\
+<p>Open the address exactly as <code>kelso init</code> printed it, code
+included.</p>
+"""
+
+
+class Setup:
+  """What the page knows, and the password once it has been given."""
+
+  def __init__(self, words: list[str]):
+    self.words = words
+    self.code = secrets.token_urlsafe(16)
+    self.password: str | None = None
+    self.ask = self._pick()
+
+  def _pick(self) -> list[int]:
+    return sorted(secrets.SystemRandom().sample(range(len(self.words)), 2))
+
+  def allows(self, code: str) -> bool:
+    return hmac.compare_digest(code.encode(), self.code.encode())
+
+  def form(self, error: str = "") -> str:
+    a, b = self.ask
+    return FORM.substitute(
+      error=f'<p class="error">{escape(error)}</p>' if error else "",
+      code=escape(self.code),
+      a=a + 1,
+      b=b + 1,
+      min=MIN_PASSWORD,
+    )
+
+  def submit(self, fields: dict[str, str]) -> str | None:
+    """Take the form; the error to show with it again, or None once it is done."""
+    a, b = self.ask
+    given = [fields.get(name, "").strip().lower() for name in ("word_a", "word_b")]
+    if given != [self.words[a], self.words[b]]:
+      self.ask = self._pick()
+      return (
+        f"Those are not words {a + 1} and {b + 1} of the phrase in your "
+        f"terminal. Try these two."
+      )
+    password = fields.get("password", "")
+    if len(password) < MIN_PASSWORD:
+      return f"The password needs at least {MIN_PASSWORD} characters."
+    if password != fields.get("again", ""):
+      return "The two passwords are not the same."
+    self.password = password
+    return None
+
+
+def _handler(setup: Setup) -> type[BaseHTTPRequestHandler]:
+  class Handler(BaseHTTPRequestHandler):
+    # One request at a time: a connection that says nothing must not hold the
+    # page from the person it is for.
+    timeout = 10
+
+    def log_message(self, format, *args):
+      pass
+
+    def _send(self, status: int, title: str, body: str) -> None:
+      page = SHELL.substitute(title=title, body=body).encode()
+      self.send_response(status)
+      self.send_header("Content-Type", "text/html; charset=utf-8")
+      self.send_header("Content-Length", str(len(page)))
+      self.send_header("Cache-Control", "no-store")
+      self.send_header("Referrer-Policy", "no-referrer")
+      self.end_headers()
+      self.wfile.write(page)
+
+    def _refuse(self) -> None:
+      self._send(403, "Not this address", REFUSED)
+
+    def do_GET(self):
+      url = urlsplit(self.path)
+      code = parse_qs(url.query).get("code", [""])[0]
+      if url.path != "/" or not setup.allows(code):
+        return self._refuse()
+      self._send(200, "Set up Kelso", setup.form())
+
+    def do_POST(self):
+      try:
+        length = int(self.headers.get("Content-Length", ""))
+      except ValueError:
+        return self._refuse()
+      if not 0 < length <= MAX_BODY:
+        return self._refuse()
+      parsed = parse_qs(self.rfile.read(length).decode(errors="replace"))
+      fields = {name: values[0] for name, values in parsed.items()}
+      if not setup.allows(fields.get("code", "")):
+        return self._refuse()
+      error = setup.submit(fields)
+      if error is not None:
+        return self._send(200, "Set up Kelso", setup.form(error))
+      self._send(200, "Kelso is set up", DONE)
+
+  return Handler
+
+
+def ask_in_browser(words: list[str], host: str) -> str | None:
+  """Serve the page until it is finished; the password, or None on Ctrl-C."""
+  setup = Setup(words)
+  httpd = HTTPServer(("0.0.0.0", 0), _handler(setup))
+  print(
+    f"\nFinish in a browser. Write the phrase above down, then open:\n\n"
+    f"    http://{host}:{httpd.server_port}/?code={setup.code}\n\n"
+    f"It asks for two of those words and for the web UI's admin password, then "
+    f"kelso starts the web UI.\n"
+    f"Ctrl-C skips this: kelso is set up either way.",
+    flush=True,
+  )
+  try:
+    while setup.password is None:
+      httpd.handle_request()
+  except KeyboardInterrupt:
+    return None
+  finally:
+    httpd.server_close()
+  return setup.password
+
+
+def run(config: Config, words: list[str]) -> None:
+  password = ask_in_browser(words, config.link_address)
+  if password is None:
+    print(f"\nSkipped. {BY_HAND}")
+    return
+
+  ctx = KelsoCtx(config)
+  app = ctx.resolve_app_id(WEB_UI)
+  with ctx.locked(f"config {app}", app):
+    response = ConfigResponse(values={"admin_pass": password})
+    apply_app_config(ctx.bundle_spec(app), response, ctx)
+  print("\nSaved the admin password. Starting the web UI:", flush=True)
+
+  from kelso.cli.main import run as run_cli
+
+  # The person who asked for the web UI here is who --accept-danger answers to.
+  os.environ["KELSO_ROOT"] = str(config.kelso_root)
+  failed = run_cli(["start", WEB_UI, "--wait", "--accept-danger"])
+  if failed:
+    raise SystemExit(failed)
+  ctx = KelsoCtx(config)
+  spec = ctx.require_loaded_spec(app)
+  route = describe(spec, load_run_data(spec, ctx), ctx).routes[0]
+  print(
+    f"\nThe web UI is running. Open:\n\n    {route.host_url}\n\n"
+    f"Your browser will warn about the certificate, which this machine made "
+    f"for itself: choose to continue. Then sign in with the password you chose."
+  )

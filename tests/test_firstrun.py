@@ -1,0 +1,71 @@
+import threading
+import urllib.error
+import urllib.request
+from http.server import HTTPServer
+from urllib.parse import urlencode
+
+from kelso.cli.firstrun import Setup, _handler
+
+WORDS = [f"word{i}" for i in range(1, 13)]
+
+
+def answers(setup, **changed):
+  a, b = setup.ask
+  fields = {"word_a": WORDS[a], "word_b": WORDS[b]}
+  return {**fields, "password": "long enough", "again": "long enough", **changed}
+
+
+def test_the_right_words_and_a_password_finish_setup():
+  setup = Setup(WORDS)
+  assert setup.submit(answers(setup, word_a=f" {WORDS[setup.ask[0]].upper()} ")) is None
+  assert setup.password == "long enough"
+
+
+def test_a_wrong_word_is_refused_and_two_others_are_asked():
+  setup = Setup(WORDS)
+  setup._pick = lambda: [10, 11]
+  asked = [i + 1 for i in setup.ask]
+  error = setup.submit(answers(setup, word_a="nope"))
+  assert f"not words {asked[0]} and {asked[1]}" in error
+  assert setup.ask == [10, 11]
+  assert setup.password is None
+
+
+def test_a_short_or_mistyped_password_is_refused():
+  setup = Setup(WORDS)
+  assert "at least 8" in setup.submit(answers(setup, password="short", again="short"))
+  assert "not the same" in setup.submit(answers(setup, again="long enough?"))
+  assert setup.password is None
+
+
+def fetch(url, data=None):
+  body = urlencode(data).encode() if data else None
+  try:
+    with urllib.request.urlopen(url, body, timeout=5) as response:
+      return response.status, response.read().decode()
+  except urllib.error.HTTPError as e:
+    return e.code, e.read().decode()
+
+
+def test_the_page_answers_only_to_its_code():
+  setup = Setup(WORDS)
+  httpd = HTTPServer(("127.0.0.1", 0), _handler(setup))
+  served = threading.Thread(target=lambda: [httpd.handle_request() for _ in range(4)])
+  served.start()
+  url = f"http://127.0.0.1:{httpd.server_port}/"
+  try:
+    assert fetch(url)[0] == 403
+    assert fetch(url, {**answers(setup), "code": "guess"})[0] == 403
+    assert setup.password is None
+
+    status, page = fetch(f"{url}?code={setup.code}")
+    assert status == 200
+    assert f"Word {setup.ask[0] + 1}" in page
+    assert not any(word in page for word in WORDS)
+
+    status, page = fetch(url, {**answers(setup), "code": setup.code})
+    assert status == 200 and "Saved" in page
+    assert setup.password == "long enough"
+  finally:
+    served.join(timeout=10)
+    httpd.server_close()

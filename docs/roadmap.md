@@ -35,24 +35,10 @@ Highest-priority items for 1.1, in priority order.
     If this lands, the separate `cloudflare_tunnel` gateway provider goes
     away. To settle first: the wider token this needs, and whether
     `cloudflared` runs inside kelso-gw or stays its own app.
-- **First run.** One path for everyone, in two halves.
-  - *Install.* One pasted command installs docker, `uv` and kelso, runs
-    `kelso init`, and starts kelso-ui. It is a short script kept in this repo
-    at a release tag, and the install guide lists the same steps to run by
-    hand for anyone who won't pipe a script to a shell. It ends by printing
-    the address to open.
-  - *Finish in a browser.* kelso-ui's first page sets the admin password and
-    shows the recovery phrase to write down, then lands on the host page with
-    apps to start. Nothing has to be typed at a prompt.
-  - *The command line stays whole.* `kelso init`, `kelso config` and `kelso
-    secret recovery-phrase` do everything the page does, so an advanced user
-    never has to open it. The script only calls them.
-  - *Reboot or log in again only when needed* (design open). kelsod under
-    systemd's per-user manager cannot reach docker when that manager started
-    before the user joined the `docker` group. To try: running kelsod as a
-    system service for that user, which reads the user's groups when it
-    starts. If nothing avoids it, the script says so and asks for the reboot
-    itself.
+- **First run, on real hardware.** `install.sh` and `kelso init --web` are
+  built and run on a fresh Ubuntu 26.04 virtual machine. Still to do: run the
+  pasted command on Ubuntu Server and on Raspberry Pi OS over ssh, with a sudo
+  that asks for a password, and tag the release the script installs.
 - **Demo apps to copy.** Three bundles an agent or a person starts from: a
   FastAPI app, a Ruby on Rails app, and a static site, each on a pinned
   runtime image with an `app` volume and a start script that installs
