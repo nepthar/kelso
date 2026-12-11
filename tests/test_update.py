@@ -13,8 +13,8 @@ cmd   = ["sleep", "infinity"]
 """
 
 
-def write_bundle(kelso_env, version: str, tag: str = "latest") -> None:
-  bundle = kelso_env.local_repo / f"{APP}.klso"
+def write_bundle(kelso_env, version: str, tag: str = "latest", app: str = APP) -> None:
+  bundle = kelso_env.local_repo / f"{app}.klso"
   bundle.mkdir(exist_ok=True)
   (bundle / "manifest.toml").write_text(MANIFEST.format(version=version, tag=tag))
 
@@ -123,3 +123,67 @@ def test_update_with_start_starts_a_stopped_app(kelso_env):
   assert updated.returncode == 0, updated.stderr
   assert f"Started {APP}" in updated.stdout
   assert "running" in kelso_env.run("ps").stdout
+
+
+def test_update_all_goes_on_past_an_app_whose_source_is_gone(kelso_env):
+  import shutil
+
+  from kelso.lib.config import load_config_file
+  from kelso.lib.kelso import KelsoCtx
+  from kelso.lib.observations import NEWER_IMAGES
+
+  for app in (APP, "gone-app"):
+    write_bundle(kelso_env, "1.0", app=app)
+    assert kelso_env.run("load", app).returncode == 0
+  write_bundle(kelso_env, "1.1")
+  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx.app_store("gone-app").set_meta(NEWER_IMAGES, ["alpine:latest"])
+  shutil.rmtree(kelso_env.local_repo / "gone-app.klso")
+
+  updated = kelso_env.run("update", "--all", "--no-backup")
+
+  assert updated.returncode == 1
+  assert "Updated upd-app from 1.0 to 1.1" in updated.stdout
+  assert "gone-app: " in updated.stderr and "which is gone" in updated.stderr
+  assert "does not parse" not in updated.stderr
+  assert "1 of 2 apps failed" in updated.stderr
+
+
+def test_update_of_named_apps_refuses_them_all_when_one_source_is_gone(kelso_env):
+  import shutil
+
+  for app in (APP, "gone-app"):
+    write_bundle(kelso_env, "1.0", app=app)
+    assert kelso_env.run("load", app).returncode == 0
+  write_bundle(kelso_env, "1.1")
+  shutil.rmtree(kelso_env.local_repo / "gone-app.klso")
+
+  refused = kelso_env.run("update", APP, "gone-app", "--no-backup")
+
+  assert refused.returncode == 1
+  assert "Updated" not in refused.stdout
+
+
+def test_an_update_that_fails_to_load_leaves_the_app_for_the_operator(
+  kelso_env, monkeypatch
+):
+  import importlib
+
+  update = importlib.import_module("kelso.lib.lifecycle.update")
+  write_bundle(kelso_env, "1.0")
+  assert kelso_env.run("start", APP).returncode == 0
+  write_bundle(kelso_env, "1.1", tag="3.20")
+
+  def broken(*args, **kwargs):
+    raise RuntimeError("disk full")
+
+  with monkeypatch.context() as patch:
+    patch.setattr(update, "load", broken)
+    failed = kelso_env.run("update", APP, "--no-backup")
+  assert failed.returncode == 1
+
+  up = kelso_env.run("up")
+
+  assert "Skipped 1 stopped app: upd-app" in up.stderr
+  assert kelso_env.run("list", "failed").stdout.split() == [APP]
+  assert " failed " in kelso_env.run("ps").stdout

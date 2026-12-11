@@ -20,6 +20,7 @@ from kelso.lib.lifecycle.run import start, stop
 from kelso.lib.lifecycle.updown import DEFAULT_WAIT, ensure_ready
 from kelso.lib.observations import NEWER_IMAGES
 from kelso.lib.spec import AppSpec
+from kelso.lib.store import FAILED, STOPPED_BY_OPERATOR
 
 
 @dataclass(frozen=True)
@@ -65,8 +66,9 @@ def update_source(app: AppID, ctx: KelsoCtx) -> Path:
 
 
 def update_spec(app: AppID, ctx: KelsoCtx) -> AppSpec:
+  source = update_source(app, ctx)
   try:
-    return load_bundle(update_source(app, ctx)).app_spec()
+    return load_bundle(source).app_spec()
   except ValueError as e:
     raise ValueError(f"Nothing changed: {app}'s source does not parse. {e}") from e
 
@@ -116,6 +118,10 @@ def update(
       try:
         load(app, source, ctx, version_change=True)
       except Exception as e:
+        # Not the operator's stop, but `kelso up` and boot must leave it the same.
+        store = ctx.app_store(app)
+        store.set_meta(STOPPED_BY_OPERATOR, True)
+        store.set_meta(FAILED, True)
         back = (
           f"run `kelso restore {app} {name}`." if name else "load the old bundle again."
         )

@@ -21,7 +21,7 @@ from kelso.lib.connections import (
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest import PROXIED_MODES, Scheme, SignInEntry
-from kelso.lib.options import ALWAYS, DEFAULT_RUN_GROUP
+from kelso.lib.options import ALWAYS, DEFAULT_RUN_GROUP, RUN_GROUPS, validate_option
 from kelso.lib.route_address import RouteAddress, RouteAddressError
 from kelso.lib.spec import (
   KELSO_SUBDOMAIN_LABEL,
@@ -253,6 +253,14 @@ class AppRunData:
     return env
 
 
+def _option_problem(name: str, value: str) -> str | None:
+  try:
+    validate_option(name, value)
+  except ValueError as error:
+    return str(error)
+  return None
+
+
 def _load_config_values(
   spec: AppSpec, store: AppStore, issues: list[ConfigIssue], config_cmd: str
 ) -> dict[str, ConfigValue]:
@@ -267,6 +275,14 @@ def _load_config_values(
           ConfigIssue(
             f"config {config_name} expected secret={config.secret}, but found secret={is_secret}",
             f"Overwrite existing value with `{config_cmd} {spec.app} {config_name}=...`",
+          )
+        )
+      elif problem := _option_problem(config_name, value):
+        resolved = None
+        issues.append(
+          ConfigIssue(
+            f"config {problem}",
+            f"Set with `{config_cmd} {spec.app} {config_name}=<value>`",
           )
         )
     elif config.has_default() or config.optional_secret:
@@ -637,9 +653,16 @@ def store_subdomain(spec: AppSpec, store: AppStore) -> str | None:
   return value or spec.config["subdomain"].default
 
 
-def _store_run_group(spec: AppSpec, store: AppStore) -> str:
-  _, value = store.get_config("run_group")
-  return value or spec.run_group
+def store_run_group(store: AppStore | None, manifest: str) -> str:
+  """The run_group the operator set, if it is one; else the manifest's."""
+  value = store.get_config("run_group")[1] if store else None
+  return value if value in RUN_GROUPS else manifest
+
+
+def run_group(app: AppID | str, ctx: KelsoCtx, spec: AppSpec | None) -> str:
+  """The app's run_group; `spec` is its manifest, None for one that does not parse."""
+  manifest = spec.run_group if spec else DEFAULT_RUN_GROUP
+  return store_run_group(ctx.existing_app_store(app), manifest)
 
 
 def _app_domain(
@@ -902,7 +925,7 @@ def build_run_data(
     route_binds=route_binds,
     port_binds=port_binds,
     kelso_id=kelso_id,
-    run_group=_store_run_group(spec, store),
+    run_group=store_run_group(store, spec.run_group),
   )
 
 

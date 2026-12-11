@@ -1,11 +1,10 @@
 import argparse
 
-from kelso.cli.load import finish
+from kelso.cli.batch import each, finish, resolve_apps
 from kelso.lib.apps import AppID
-from kelso.lib.groups import resolve_apps
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import stop
-from kelso.lib.lifecycle.updown import each
+from kelso.lib.lifecycle.run import stoppable
 
 
 def register(subparsers) -> None:
@@ -19,9 +18,10 @@ def register(subparsers) -> None:
 
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  apps = resolve_apps(ctx, args.targets)
+  apps = resolve_apps(ctx, args.targets, refuse=stoppable)
 
-  def act(app: AppID) -> None:
+  def act(app: AppID) -> bool:
     stop(app, ctx, keep_stopped=True)
+    return False
 
   finish(each(ctx, apps, act, reverse=True), len(apps))

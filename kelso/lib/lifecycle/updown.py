@@ -1,13 +1,21 @@
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from logging import getLogger
 
 from kelso.lib.apps import AppID
 from kelso.lib.docker import KelsoRunUnitStatus, load_kelso_run_unit_status
-from kelso.lib.groups import by_run_group, down_from, up_to
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.run import start, stop
-from kelso.lib.options import ALWAYS
+from kelso.lib.options import (
+  ALWAYS,
+  APP_RUN_GROUPS,
+  APPS,
+  RUN_GROUPS,
+  SERVICE_RUN_GROUPS,
+  SERVICES,
+)
+from kelso.lib.run_layout import load_run_data, run_group
+from kelso.lib.spec import AppSpec
 from kelso.lib.store import STOPPED_BY_OPERATOR
 
 logger = getLogger("kelso.lifecycle.updown")
@@ -15,17 +23,78 @@ logger = getLogger("kelso.lifecycle.updown")
 DEFAULT_WAIT = 60
 SETTLE = 10
 
-Tiers = list[tuple[str, list[AppID]]]
+RunGroups = list[tuple[str, list[AppID]]]
+# What `up` and `down` move; run_group always is kelsod's.
+_SERVICES = tuple(group for group in SERVICE_RUN_GROUPS if group != ALWAYS)
 
 
-def _tiers(ctx: KelsoCtx, run_groups: tuple[str, ...]) -> Tiers:
+def by_run_group(
+  ctx: KelsoCtx, apps: Iterable[AppID], specs: Mapping[AppID, AppSpec] | None = None
+) -> RunGroups:
+  """The apps under their run_group, in the order the groups start.
+
+  `specs` holds the manifest of each app that is not loaded yet.
+  """
+  groups: dict[str, list[AppID]] = {}
+  for app in sorted(set(apps)):
+    spec = (specs or {}).get(app) or ctx.readable_spec(app)
+    groups.setdefault(run_group(app, ctx, spec), []).append(app)
+  return [(name, groups[name]) for name in RUN_GROUPS if name in groups]
+
+
+def in_order(
+  groups: RunGroups,
+  act: Callable[[AppID], bool],
+  *,
+  reverse: bool = False,
+  wait: float | None = None,
+  wait_last: bool = True,
+  verb: str = "",
+) -> list[str]:
+  """Run `act` on each app, a run_group at a time, past any failure; the problems.
+
+  `act` says whether the app should now be coming up. With `wait`, those of a
+  group get that long to be ready before the next begins (and the last group
+  too, with `wait_last`); one that is not ready is a problem.
+  """
+  problems: list[str] = []
+  ordered = groups[::-1] if reverse else groups
+  for index, (name, members) in enumerate(ordered):
+    if verb:
+      logger.info("%s run_group %s", verb, name)
+    coming_up = []
+    for app in members:
+      try:
+        if act(app):
+          coming_up.append(app)
+      except (ValueError, RuntimeError) as error:
+        problems.append(f"{app}: {error}")
+        logger.error("%s: %s", app, error)
+      except Exception as error:
+        # Whatever went wrong with one app, the rest still get their turn.
+        problems.append(f"{app}: {error}")
+        logger.exception("%s: failed", app)
+    if coming_up and wait is not None and (wait_last or index < len(ordered) - 1):
+      for app in wait_ready(coming_up, wait):
+        problems.append(f"{app}: not ready after {wait:g}s")
+        logger.error("%s: not ready after %gs", app, wait)
+  return problems
+
+
+def check_which(which: str) -> None:
+  if which not in (SERVICES, APPS):
+    raise ValueError(f"{which!r} is not one of {SERVICES}, {APPS}")
+
+
+def _loaded(ctx: KelsoCtx, run_groups: tuple[str, ...]) -> RunGroups:
   loaded = [AppID(app) for app in ctx.inventory.loaded]
   return [(n, m) for n, m in by_run_group(ctx, loaded) if n in run_groups]
 
 
-def up(ctx: KelsoCtx, level: str = "apps", *, wait: float = DEFAULT_WAIT) -> list[str]:
-  """Start every loaded app up to `level`, by run_group; the problems."""
-  for _, members in _tiers(ctx, (ALWAYS,)):
+def up(ctx: KelsoCtx, which: str = APPS, *, wait: float = DEFAULT_WAIT) -> list[str]:
+  """Start the services, and with "apps" the apps too, by run_group; the problems."""
+  check_which(which)
+  for _, members in _loaded(ctx, (ALWAYS,)):
     for app in members:
       if not ctx.run_state(app).running_count:
         logger.info(
@@ -34,86 +103,47 @@ def up(ctx: KelsoCtx, level: str = "apps", *, wait: float = DEFAULT_WAIT) -> lis
           app,
           app,
         )
-  return _up(ctx, _tiers(ctx, up_to(level)), wait)
+  return _up(ctx, _SERVICES + (APP_RUN_GROUPS if which == APPS else ()), wait)
 
 
-def down(ctx: KelsoCtx, level: str = "services") -> list[str]:
-  """Stop every loaded app at `level` and above, last run_group first; the problems."""
-  return _down(ctx, _tiers(ctx, down_from(level)))
+def down(ctx: KelsoCtx, which: str = SERVICES) -> list[str]:
+  """Stop the apps, and with "services" those too, in reverse; the problems."""
+  check_which(which)
+  return _down(ctx, APP_RUN_GROUPS + (_SERVICES if which == SERVICES else ()))
 
 
 def start_always(ctx: KelsoCtx) -> list[str]:
-  return _up(ctx, _tiers(ctx, (ALWAYS,)), None)
+  return _up(ctx, (ALWAYS,), None)
 
 
 def stop_always(ctx: KelsoCtx) -> list[str]:
-  return _down(ctx, _tiers(ctx, (ALWAYS,)))
+  return _down(ctx, (ALWAYS,))
 
 
-def each(
-  ctx: KelsoCtx,
-  apps: Iterable[AppID],
-  act: Callable[[AppID], None],
-  *,
-  reverse: bool = False,
-  wait: float | None = None,
-) -> list[str]:
-  """Run `act` on each app by run_group, going on past a failure; the problems.
-
-  With `wait`, a group's running apps are given that long to be ready before
-  the next group begins.
-  """
-  apps = list(apps)
-  tiers = by_run_group(ctx, apps)
-  problems: list[str] = []
-  for index, (_, members) in enumerate(reversed(tiers) if reverse else tiers):
-    for app in members:
-      try:
-        act(app)
-      except (ValueError, RuntimeError) as error:
-        if len(apps) == 1:
-          raise
-        problems.append(f"{app}: {error}")
-        logger.error("%s: %s", app, error)
-    if wait is not None and index < len(tiers) - 1:
-      running = [app for app in members if ctx.run_state(app).running_count]
-      for app in wait_ready(running, wait):
-        logger.warning("%s: not ready after %gs; going on", app, wait)
-  return problems
-
-
-def _up(ctx: KelsoCtx, tiers: Tiers, wait: float | None) -> list[str]:
-  problems: list[str] = []
+def _up(ctx: KelsoCtx, run_groups: tuple[str, ...], wait: float | None) -> list[str]:
   stopped: list[AppID] = []
-  for name, apps in tiers:
-    logger.info("Starting run_group %s", name)
-    waiting = []
-    for app in apps:
-      store = ctx.existing_app_store(app)
-      if store is not None and store.get_meta(STOPPED_BY_OPERATOR):
-        stopped.append(app)
-        continue
-      try:
-        with ctx.locked(f"up {app}", app):
-          # docker leaves a unit it stopped cleanly at shutdown down, so some
-          # units running does not mean the app is.
-          units = ctx.run_state(app).containers
-          if units and all(unit.state.lower() == "running" for unit in units):
-            logger.info("  %s: already running", app)
-          else:
-            start(app, ctx)
-            logger.info("  %s: started", app)
-        waiting.append(app)
-      except (ValueError, RuntimeError) as error:
-        problems.append(f"{app}: {error}")
-        logger.warning("  %s: failed: %s", app, error)
-      except Exception as error:
-        # Whatever went wrong with one app, the rest still start.
-        problems.append(f"{app}: {error}")
-        logger.exception("  %s: failed", app)
-    for app in wait_ready(waiting, wait) if wait is not None else ():
-      problems.append(f"{app}: not ready after {wait:g}s")
-      logger.warning("  %s: not ready after %gs; going on", app, wait)
+  blocked: list[AppID] = []
+
+  def act(app: AppID) -> bool:
+    store = ctx.existing_app_store(app)
+    if store is not None and store.get_meta(STOPPED_BY_OPERATOR):
+      stopped.append(app)
+      return False
+    with ctx.locked(f"up {app}", app):
+      # docker leaves a unit it stopped cleanly at shutdown down, so some
+      # units running does not mean the app is.
+      units = ctx.run_state(app).containers
+      if units and all(unit.state.lower() == "running" for unit in units):
+        logger.info("  %s: already running", app)
+        return True
+      if load_run_data(ctx.require_loaded_spec(app), ctx).start_blockers:
+        blocked.append(app)
+        return False
+      start(app, ctx)
+      logger.info("  %s: started", app)
+      return True
+
+  problems = in_order(_loaded(ctx, run_groups), act, wait=wait, verb="Starting")
   if stopped:
     logger.info(
       "Skipped %d stopped app%s: %s. An app stopped with `kelso stop` stays "
@@ -122,28 +152,35 @@ def _up(ctx: KelsoCtx, tiers: Tiers, wait: float | None) -> list[str]:
       "" if len(stopped) == 1 else "s",
       ", ".join(stopped),
     )
+  if blocked:
+    logger.info(
+      "Skipped %d app%s that cannot start yet: %s. `kelso start <app>` says "
+      "what each is missing.",
+      len(blocked),
+      "" if len(blocked) == 1 else "s",
+      ", ".join(blocked),
+    )
   return problems
 
 
-def _down(ctx: KelsoCtx, tiers: Tiers) -> list[str]:
-  problems: list[str] = []
-  for name, apps in reversed(tiers):
-    running = [app for app in apps if ctx.run_state(app).running_count]
-    if not running:
-      continue
-    logger.info("Stopping run_group %s", name)
-    for app in running:
-      try:
-        with ctx.locked(f"down {app}", app):
-          stop(app, ctx, action="down")
-        logger.info("  %s: stopped", app)
-      except (ValueError, RuntimeError) as error:
-        problems.append(f"{app}: {error}")
-        logger.warning("  %s: failed: %s", app, error)
-      except Exception as error:
-        problems.append(f"{app}: {error}")
-        logger.exception("  %s: failed", app)
-  return problems
+def _down(ctx: KelsoCtx, run_groups: tuple[str, ...]) -> list[str]:
+  def act(app: AppID) -> bool:
+    with ctx.locked(f"down {app}", app):
+      stop(app, ctx, action="down")
+    logger.info("  %s: stopped", app)
+    return False
+
+  units = load_kelso_run_unit_status()
+  groups = [
+    (name, running)
+    for name, members in _loaded(ctx, run_groups)
+    if (running := [a for a in members if _running(units.get(a, ()))])
+  ]
+  return in_order(groups, act, reverse=True, verb="Stopping")
+
+
+def _running(units: tuple[KelsoRunUnitStatus, ...]) -> bool:
+  return any(unit.state.lower() == "running" for unit in units)
 
 
 def wait_ready(

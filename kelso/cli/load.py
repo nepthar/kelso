@@ -87,13 +87,6 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     print(start_hint(app, load.run_data))
 
 
-def finish(problems: list[str], apps: int) -> None:
-  """End a command that went on past failed apps: exit 1 if any did."""
-  if problems:
-    logger.error("%d of %d apps failed: see above", len(problems), apps)
-    raise SystemExit(1)
-
-
 def start_hint(app: AppID, run_data: AppRunData) -> str:
   unset = [
     name for name, value in run_data.config_values.items() if value.value is None

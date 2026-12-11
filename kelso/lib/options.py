@@ -1,6 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Literal, get_args
+from typing import Literal
 
 from kelso.lib.apps import AppID
 from kelso.lib.util import validate_identifier
@@ -29,23 +29,31 @@ def _subdomain(value: str) -> None:
     raise ValueError("use letters, digits, _ and -, with no periods") from None
 
 
-RunGroup = Literal["always", "service", "network", "early_app", "app", "late_app"]
-# In the order they start; they stop in reverse.
-RUN_GROUPS: tuple[str, ...] = get_args(RunGroup)
+# Every run group, in the order they start (they stop in reverse): its name,
+# whether its apps are services, and what `kelso config` says of it.
+_RUN_GROUP_TABLE: tuple[tuple[str, bool, str], ...] = (
+  ("always", True, "up with kelsod; up and down leave it alone"),
+  ("service", True, "what apps or networking depend on"),
+  ("network", True, "gateways, proxies, tunnels"),
+  ("early_app", False, "before the other apps"),
+  ("app", False, ""),
+  ("late_app", False, "after everything else"),
+)
 DEFAULT_RUN_GROUP = "app"
 # Up with kelsod and docker, and left alone by `kelso up` and `kelso down`.
 ALWAYS = "always"
-# The rest are apps: what `kelso ps` lists and `kelso list apps` prints.
-SERVICE_RUN_GROUPS = ("always", "service", "network")
 
-
-RUN_GROUP_LABELS = (
-  "always: up with kelsod; up and down leave it alone",
-  "service: what apps or networking depend on",
-  "network: gateways, proxies, tunnels",
-  "early_app: before the other apps",
-  "app (default)",
-  "late_app: after everything else",
+RUN_GROUPS = tuple(name for name, _, _ in _RUN_GROUP_TABLE)
+RunGroup = Literal[*RUN_GROUPS]
+SERVICE_RUN_GROUPS = tuple(name for name, service, _ in _RUN_GROUP_TABLE if service)
+APP_RUN_GROUPS = tuple(name for name, service, _ in _RUN_GROUP_TABLE if not service)
+# The two words `kelso up`, `kelso down` and `[kelsod] up_at_boot` take.
+SERVICES, APPS = "services", "apps"
+RUN_GROUP_LABELS = tuple(
+  name
+  + (" (default)" if name == DEFAULT_RUN_GROUP else "")
+  + (f": {desc}" if desc else "")
+  for name, _, desc in _RUN_GROUP_TABLE
 )
 
 

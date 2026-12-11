@@ -173,6 +173,14 @@ def test_the_sidebar_lists_every_section_and_marks_where_you_are(client, fake):
   assert "aria-current" not in _row(shell, "/host")
 
 
+@pytest.mark.parametrize("path", ["/apps", "/logs", "/host", "/volumes"])
+def test_a_page_asks_kelsod_for_the_apps_once(client, fake, path):
+  for _ in range(2):
+    fake.gets.clear()
+    assert client.get(path).status_code == 200
+    assert fake.gets.count("/apps") == 1
+
+
 def test_the_sidebar_names_the_host_the_version_and_the_instance(
   client, fake, monkeypatch
 ):
@@ -902,7 +910,7 @@ def test_an_app_card_status_folds_in_needs_config(client, fake):
     'class="status attention"><span class="mark"></span>needs config'
     in cards["jellyfin"]
   )
-  assert 'class="status"><span class="mark"></span>unloaded' in cards["mealie"]
+  assert 'class="status"><span class="mark"></span>stopped' in cards["mealie"]
 
 
 def test_an_app_card_offers_an_update_on_its_version(client, fake):
@@ -950,7 +958,7 @@ def test_an_app_card_foot_links_its_main_address(client, fake):
   assert "+1 route<" in cards["immich"]
   # Not running: what stands in its way, or that it is not.
   assert '<span class="tile-note">Fix 2 issues to start</span>' in cards["jellyfin"]
-  assert '<span class="tile-note">Not loaded</span>' in cards["mealie"]
+  assert '<span class="tile-note">Not running</span>' in cards["mealie"]
 
 
 def test_an_app_card_offers_logs_shell_and_start_or_stop(client, fake):
@@ -970,7 +978,7 @@ def test_an_app_card_offers_logs_shell_and_start_or_stop(client, fake):
     ("apps", ["immich", "jellyfin", "mealie"]),
     ("services", ["kelso-ui"]),
     ("running", ["immich", "kelso-ui"]),
-    # Stopped on purpose; jellyfin is merely down.
+    # Stopped with `kelso stop`; jellyfin is merely down.
     ("stopped", ["mealie"]),
     ("attention", ["immich", "jellyfin"]),
     ("nonsense", ["immich", "jellyfin", "kelso-ui", "mealie"]),
@@ -994,9 +1002,17 @@ def test_the_apps_tabs_are_kelso_list_filters(client, fake, show, apps):
 
 
 @pytest.mark.parametrize(
-  ("lists", "says"), [(["down"], "down"), (["stopped"], "stopped")]
+  ("lists", "says"),
+  [
+    (["down"], "down"),
+    (["stopped"], "stopped"),
+    (["down", "failed"], "failed"),
+    (["stopped", "failed"], "failed"),
+  ],
 )
-def test_a_card_tells_stopped_from_down(client, fake, monkeypatch, lists, says):
+def test_a_card_tells_stopped_down_and_failed_apart(
+  client, fake, monkeypatch, lists, says
+):
   (immich,) = [a for a in fakekelsod.APPS if a["app_id"] == "immich"]
   idle = {
     **immich,

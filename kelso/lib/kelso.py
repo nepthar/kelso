@@ -24,7 +24,6 @@ from kelso.lib.observations import (
   app_state,
   collect_observations,
 )
-from kelso.lib.options import APP_OPTIONS
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import AppStore, KelsoStore
 
@@ -179,18 +178,6 @@ class KelsoCtx:
   def is_loaded(self, app: AppID | str) -> bool:
     return self.loaded_paths(app).exists()
 
-  def app_option(self, app: AppID | str, name: str) -> str:
-    store = self.existing_app_store(app)
-    value = store.get_config(name)[1] if store else None
-    if value is None:
-      try:
-        spec = self.loaded_spec(app)
-      except ValueError:
-        # `up` orders every app by this; `start` is what refuses a broken one.
-        spec = None
-      value = spec.config[name].default if spec else None
-    return value or APP_OPTIONS[name].default(AppID(app))
-
   def loaded_spec(self, app: AppID | str) -> "AppSpec | None":
     paths = self.loaded_paths(app)
     if not paths.manifest_path.is_file():
@@ -202,6 +189,13 @@ class KelsoCtx:
         f"{app}'s loaded manifest no longer parses; `kelso load {app}` from a "
         f"bundle that does. {e}"
       ) from e
+
+  def readable_spec(self, app: AppID | str) -> "AppSpec | None":
+    """The loaded spec; None when the app is not loaded or its manifest is broken."""
+    try:
+      return self.loaded_spec(app)
+    except ValueError:
+      return None
 
   def require_loaded_spec(self, app: AppID | str) -> "AppSpec":
     spec = self.loaded_spec(app)

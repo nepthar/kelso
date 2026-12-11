@@ -157,6 +157,8 @@ def render(request, template, title, *, status_code=200, headers=None, **context
     "active": nav_active(request.url.path),
     # Where a page reached from another page goes back to.
     "back": None,
+    # kelsod's /apps list, from a page that fetched it; the sidebar asks otherwise.
+    "listed_apps": None,
     "layout": "frame.html",
     "ok": request.query_params.get("ok"),
     "err": request.query_params.get("err"),

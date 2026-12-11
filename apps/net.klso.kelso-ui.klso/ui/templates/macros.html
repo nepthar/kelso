@@ -53,11 +53,13 @@
 {%- else %}{{ status(state, 'danger') }}{% endif -%}
 {%- endmacro %}
 
-{#- An app's state as a status. Expects an /apps entry. -#}
+{#- An app's state as a status. Expects an /apps entry. Not running is one of
+  three: failed, stopped with `kelso stop`, or down, which "Start all" starts. -#}
 {% macro app_status(app) -%}
+{% set lists = app.get('lists') or [] %}
 {% if app.get('state') == 'unloaded' %}{{ status('unloaded') }}
-{#- Not running, and not by `kelso stop`: "Start all" would start it. -#}
-{%- elif app.get('status') == 'stopped' and 'stopped' not in (app.get('lists') or []) %}{{ status('down') }}
+{%- elif app.get('status') == 'stopped' and 'failed' in lists %}{{ status('failed', 'danger') }}
+{%- elif app.get('status') == 'stopped' and 'stopped' not in lists %}{{ status('down') }}
 {%- else %}{% set health = app.get('status') or 'unknown' %}
 {{- status(health, {'healthy': 'ok', 'ok': 'ok', 'finished': 'ok', 'running': 'ok', 'stopped': '', 'unknown': '', 'failed': 'danger'}.get(health, 'warning')) }}{% endif %}
 {%- endmacro %}
@@ -130,6 +132,11 @@
 {% if tone == 'go' %}{{ mdi('play') }}{% elif tone == 'stop' %}{{ mdi('stop') }}{% endif %}
 {%- endmacro %}
 
+{#- Appended to the description of a verb that stops the app it names. -#}
+{% macro self_note(app_id) -%}
+{% if is_self(app_id) %} You're about to stop the web interface you're currently using: this page will stop answering until it is started again.{% endif %}
+{%- endmacro %}
+
 {#- A button that runs a job in the job dialog (modals.html, js/jobs.js).
 
   `verb` and `args` are the job; `fields` are inputs the operator fills in,
@@ -143,11 +150,6 @@
   `default` draws it as the page's one primary button, `danger` as destructive.
   The JSON attributes are single-quoted: `tojson` escapes ' but not ".
 -#}
-{#- Appended to the description of a verb that stops the app it names. -#}
-{% macro self_note(app_id) -%}
-{% if is_self(app_id) %} You're about to stop the web interface you're currently using: this page will stop answering until it is started again.{% endif %}
-{%- endmacro %}
-
 {% macro job_button(label, verb="", title="", desc="", args=none, fields=[], choices=[], enabled=true, why="", autorun=false, done="", icon="", danger=false, bar=false, tone="", default=false, cls="") -%}
 <button type="button" class="job-open{{ ' icon' if icon and not bar }}{{ ' ribbon' if icon and bar }}{{ ' tone-' ~ tone if tone }}{{ ' danger' if danger }}{{ ' default' if default }}{{ ' ' ~ cls if cls }}"
   {%- if not enabled %} disabled{% endif %}

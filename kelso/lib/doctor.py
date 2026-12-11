@@ -159,7 +159,7 @@ def kelsod_problems(ctx: KelsoCtx) -> list[Finding]:
     return [
       Finding(
         "kelsod",
-        f"nothing is listening on {path}, so apps do not resume at boot, cron "
+        f"nothing is listening on {path}, so apps do not start at boot, cron "
         "jobs do not run, and volume sizes go blank. Start it with "
         "`sudo systemctl start kelsod`; `journalctl -u kelsod` says "
         "why it stopped.",

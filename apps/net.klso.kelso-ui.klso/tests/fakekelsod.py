@@ -61,12 +61,13 @@ APPS = [
     "display_name": "Mealie",
     "version": "1.2.0",
     "status": "stopped",
-    "state": "unloaded",
-    "containers": {"running": 0, "total": 2},
-    "configured": None,
+    "state": "loaded",
+    "containers": {"running": 0, "total": 0},
+    "configured": "ready",
     "changes_pending": False,
     "volume_count": 1,
-    "last_action": "unloaded",
+    "last_action": "stopped",
+    "run_group": "app",
     "lists": ["all", "apps", "stopped"],
   },
   {
@@ -972,6 +973,7 @@ GET = {
 class FakeKelsod:
   def __init__(self):
     self.posts = []
+    self.gets = []
     self.fail = None
     self.api = 3
     fake = self
@@ -992,6 +994,7 @@ class FakeKelsod:
         if fake.fail:
           return self._send(500, {"error": fake.fail})
         path = unquote(self.path)
+        fake.gets.append(path)
         if path == "/version":
           return self._send(200, {**GET["/version"], "api": fake.api})
         if path in GET:

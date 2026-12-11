@@ -3,6 +3,7 @@ import json
 import os
 import socket
 import time
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 
@@ -60,11 +61,13 @@ def register(subparsers) -> None:
 
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  for index, raw in enumerate(args.apps):
+  # Every name before anything is printed.
+  targets = [_target(raw, ctx) for raw in args.apps]
+  for index, target in enumerate(targets):
     if index and not args.json:
       print()
-    _one_app(raw, ctx, as_json=args.json, full=args.all)
-  if args.apps:
+    _one_app(target, ctx, as_json=args.json, full=args.all)
+  if targets:
     return
   if args.json or args.all:
     raise ValueError(f"{'--json' if args.json else '--all'} needs an APP")
@@ -211,21 +214,37 @@ def _doctor(ctx: KelsoCtx) -> str:
   return f"Doctor     {found}"
 
 
-def _one_app(raw: str, ctx: KelsoCtx, *, as_json: bool, full: bool) -> None:
+@dataclass(frozen=True)
+class _Target:
+  app: AppID
+  entry: CatalogEntry | None
+  # The bundle's own spec, for one named by path.
+  spec: AppSpec | None = None
+
+
+def _target(raw: str, ctx: KelsoCtx) -> _Target:
   if is_pathlike(raw):
     source = Path(raw).expanduser().resolve()
-    with ctx.kelso_lock(f"status {source}"):
-      spec = load_bundle(source).app_spec()
-      entry = CatalogEntry(spec.app, source, None)
-      if as_json:
-        print(json.dumps(_resolution(spec.app, entry, spec, ctx)))
-        return
-      print(status_receipt(spec, None, ctx, full=full, bundle_line=str(source)))
-    return
-
+    spec = load_bundle(source).app_spec()
+    return _Target(spec.app, CatalogEntry(spec.app, source, None), spec)
   name, _, repo = raw.partition("@")
   app = ctx.inventory.app_id(name, repo=repo)
-  entry = ctx.inventory.bundle(app, repo)
+  return _Target(app, ctx.inventory.bundle(app, repo))
+
+
+def _one_app(target: _Target, ctx: KelsoCtx, *, as_json: bool, full: bool) -> None:
+  app, entry = target.app, target.entry
+  if target.spec is not None:
+    assert entry is not None
+    with ctx.kelso_lock(f"status {entry.path}"):
+      if as_json:
+        print(json.dumps(_resolution(app, entry, target.spec, ctx)))
+        return
+      print(
+        status_receipt(target.spec, None, ctx, full=full, bundle_line=str(entry.path))
+      )
+    return
+
   if as_json:
     print(json.dumps(_resolution(app, entry, _json_spec(app, entry, ctx), ctx)))
     return

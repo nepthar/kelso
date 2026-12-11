@@ -97,7 +97,15 @@ Neither touches run group `always`. kelsod runs `up` at boot.
 **Stopped**:
 An app the operator stopped with `kelso stop`. It stays stopped, through `up`
 and through a reboot, until it is started by name. An app that is not running
-for any other reason is *down*, and `up` starts it.
+for any other reason is *down*, and `up` starts it. An update that fails
+part-way leaves its app stopped in the same way, and failed.
+
+**Failed**:
+An app kelso tried to start and could not, until a start or a stop of it
+works; or one that is unhealthy, partly down, or went down by itself after
+running. An app nobody tried to start is *down*, not failed. `up` tries a
+failed app again.
+_Avoid_: crashed, broken
 
 ### Configuring apps
 

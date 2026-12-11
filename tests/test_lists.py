@@ -4,9 +4,9 @@ from pathlib import Path
 import pytest
 
 from kelso.lib.config import load_config_file
-from kelso.lib.groups import listed
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import updown
+from kelso.lib.lists import listed
 from kelso.lib.manifest import ConfigError
 from tests.test_spec import spec_of
 
@@ -59,6 +59,35 @@ def test_the_manifest_refuses_a_run_group_that_does_not_exist(tmp_path):
       '[app]\nversion = "1"\nnetwork_mode = "open"\nrun_group = "4"\n'
       '[run.main]\nimage = "alpine"\n',
     )
+
+
+MANIFEST = """\
+[app]
+version = "1"
+network_mode = "open"
+run_group = "{run_group}"
+
+[config]
+{config}
+
+[run.main]
+image = "alpine"
+"""
+
+
+def _bundle(env, app: str, run_group: str = "app", config: str = "") -> None:
+  bundle = env.local_repo / f"{app}.klso"
+  bundle.mkdir(exist_ok=True)
+  (bundle / "manifest.toml").write_text(
+    MANIFEST.format(run_group=run_group, config=config)
+  )
+
+
+def _ps(env) -> dict[str, str]:
+  return {
+    line.split()[0].rsplit(".", 1)[-1]: line.split()[1]
+    for line in env.run("ps", "-a").stdout.splitlines()[2:]
+  }
 
 
 def _list(env, which: str) -> list[str]:
@@ -158,21 +187,38 @@ def test_ps_says_stopped_only_for_an_app_stopped_by_name(two):
   assert two.run("stop", "ports-demo").returncode == 0
   assert two.run("down").returncode == 0
 
-  rows = {
-    line.split()[0].rsplit(".", 1)[-1]: line.split()[1]
-    for line in two.run("ps", "-a").stdout.splitlines()[2:]
-  }
-
-  assert rows == {"ports-demo": "stopped", "routes-demo": "down"}
+  assert _ps(two) == {"ports-demo": "stopped", "routes-demo": "down"}
 
 
 def test_a_batch_goes_on_past_an_app_that_fails_and_exits_1(two):
-  result = two.run("stop", "ports-demo", "basic-features")
+  _bundle(two, "aa-unset", config="hostname = {}")
+
+  result = two.run("start", "aa-unset", "ports-demo")
 
   assert result.returncode == 1
-  assert "basic-features: App" in result.stderr
+  assert "aa-unset: " in result.stderr
   assert "1 of 2 apps failed" in result.stderr
-  assert _compose(two, "down") == ["ports-demo"]
+  assert _compose(two, "up") == ["ports-demo"]
+
+
+@pytest.mark.parametrize("verb", ["stop", "restart", "reload"])
+def test_a_batch_touches_nothing_when_one_app_is_not_loaded(two, verb):
+  assert two.run("start", "ports-demo").returncode == 0
+  before = two.docker_log.read_text()
+
+  result = two.run(verb, "ports-demo", "basic-features")
+
+  assert result.returncode == 1
+  assert "basic-features is not loaded" in result.stderr
+  assert "apps failed" not in result.stderr
+  assert two.docker_log.read_text().count("compose") == before.count("compose")
+
+
+def test_status_prints_nothing_when_one_name_is_wrong(two):
+  result = two.run("status", "--json", "ports-demo", "no-such-app")
+
+  assert result.returncode == 1
+  assert result.stdout == ""
 
 
 def test_one_app_that_fails_says_so_plainly(two):
@@ -224,3 +270,128 @@ def test_ps_a_lists_services_too(two):
   assert "routes-demo" in everything.stdout
   assert "ports-demo" in everything.stdout
   assert "not listed" not in everything.stderr
+
+
+def test_a_reload_takes_the_manifests_new_run_group(kelso_env):
+  _bundle(kelso_env, "grouped", "network")
+  assert kelso_env.run("load", "grouped").returncode == 0
+  assert _list(kelso_env, "network") == ["grouped"]
+
+  _bundle(kelso_env, "grouped", "late_app")
+  assert kelso_env.run("reload", "grouped").returncode == 0
+
+  assert _list(kelso_env, "network") == []
+  assert _list(kelso_env, "apps") == ["grouped"]
+
+
+def test_the_operators_run_group_outlasts_a_reload(kelso_env):
+  _bundle(kelso_env, "grouped", "network")
+  assert kelso_env.run("load", "grouped").returncode == 0
+  assert kelso_env.run("config", "grouped", "run_group=early_app").returncode == 0
+
+  _bundle(kelso_env, "grouped", "late_app")
+  assert kelso_env.run("reload", "grouped").returncode == 0
+
+  assert _list(kelso_env, "apps") == ["grouped"]
+  assert _ctx(kelso_env).app_store("grouped").get_config("run_group")[1] == "early_app"
+
+
+def test_start_orders_a_bundle_not_yet_loaded_by_its_own_run_group(kelso_env):
+  _bundle(kelso_env, "zz-gateway", "network")
+
+  started = kelso_env.run("start", "ports-demo", "zz-gateway")
+
+  assert started.returncode == 0, started.stderr
+  assert _compose(kelso_env, "up") == ["zz-gateway", "ports-demo"]
+
+
+def test_a_stored_run_group_that_does_not_exist_blocks_the_start(kelso_env):
+  assert kelso_env.run("load", "ports-demo").returncode == 0
+  _ctx(kelso_env).app_store("ports-demo").set_config("run_group", False, "4")
+
+  started = kelso_env.run("start", "ports-demo")
+
+  assert started.returncode == 1
+  assert "kelso config ports-demo run_group=<value>" in started.stderr
+  assert _compose(kelso_env, "up") == []
+  assert _list(kelso_env, "needs_config") == ["ports-demo"]
+  assert _list(kelso_env, "apps") == ["ports-demo"], "ordered as its manifest says"
+
+
+def _fail_compose_up(monkeypatch):
+  from kelso.lib.docker import DockerError
+  from kelso.lib.lifecycle import run
+
+  real = run.docker_run_command
+
+  def docker(cmd, **kwargs):
+    if cmd[:2] == ["compose", "up"]:
+      raise DockerError(cmd, 1, "no such image")
+    return real(cmd, **kwargs)
+
+  monkeypatch.setattr(run, "docker_run_command", docker)
+
+
+def test_a_start_that_fails_marks_the_app_failed_until_one_works(two, monkeypatch):
+  with monkeypatch.context() as broken:
+    _fail_compose_up(broken)
+    assert two.run("up").returncode == 1
+
+  assert _list(two, "failed") == ["ports-demo", "routes-demo"]
+  assert _list(two, "attention") == ["ports-demo", "routes-demo"]
+  assert _ps(two) == {"ports-demo": "failed", "routes-demo": "failed"}
+
+  assert two.run("start", "ports-demo").returncode == 0
+
+  assert _list(two, "failed") == ["routes-demo"]
+
+
+@pytest.mark.parametrize("clear", [("stop",), ("unload", "--yes")])
+def test_a_stop_or_an_unload_clears_failed(two, monkeypatch, clear):
+  with monkeypatch.context() as broken:
+    _fail_compose_up(broken)
+    assert two.run("start", "ports-demo").returncode == 1
+  assert _list(two, "failed") == ["ports-demo"]
+
+  assert two.run(*clear, "ports-demo").returncode == 0
+  assert two.run("load", "ports-demo").returncode == 0
+
+  assert _list(two, "failed") == []
+
+
+def test_a_start_refused_before_it_is_tried_is_not_a_failure(kelso_env):
+  _bundle(kelso_env, "unset", config="hostname = {}")
+
+  assert kelso_env.run("start", "unset").returncode == 1
+
+  assert _list(kelso_env, "failed") == []
+  assert _ps(kelso_env)["unset"] == "down"
+
+
+def test_an_app_nobody_tried_to_start_is_down_not_failed(two):
+  assert two.run("up").returncode == 0
+  # A reboot: the containers are gone, and only the services come back.
+  two.docker_state.unlink()
+  assert two.run("up", "services").returncode == 0
+
+  assert _list(two, "failed") == []
+  assert _ps(two) == {"ports-demo": "down", "routes-demo": "running"}
+
+
+def test_an_app_that_went_down_by_itself_has_failed(two):
+  from kelso.lib.views import apps_view
+
+  assert two.run("start", "ports-demo").returncode == 0
+  (container,) = json.loads(two.docker_state.read_text())
+  exited = {**container, "state": "exited", "status": "Exited (1) 2 minutes ago"}
+  two.set_containers([exited])
+
+  assert _list(two, "failed") == ["ports-demo"]
+  assert _ps(two)["ports-demo"] == "failed"
+  lists = {a["app_id"]: a["lists"] for a in apps_view(_ctx(two))}
+  assert "failed" in lists["ports-demo"] and "down" in lists["ports-demo"]
+
+  two.set_containers([{**exited, "status": "Exited (0) 2 minutes ago"}])
+
+  assert _list(two, "failed") == []
+  assert _ps(two)["ports-demo"] == "finished"

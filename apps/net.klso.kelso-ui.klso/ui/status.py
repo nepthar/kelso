@@ -17,9 +17,12 @@ def needs_attention(app):
   return in_list(app, "attention")
 
 
-def sidebar():
+def sidebar(apps=None):
+  """`apps` is kelsod's /apps list when the page has fetched it for itself."""
   try:
-    apps = [a for a in api("/apps").get("apps", []) if a.get("state") == "loaded"]
+    if apps is None:
+      apps = api("/apps").get("apps", [])
+    apps = [a for a in apps if a.get("state") == "loaded"]
     host = api("/host")
     # /host has no CPU reading, so that one is the newest sample.
     metrics = api("/metrics?prefix=host_&hours=1").get("metrics") or {}

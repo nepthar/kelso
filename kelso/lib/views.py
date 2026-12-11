@@ -20,12 +20,12 @@ from kelso.lib.cronexpr import describe as describe_schedule
 from kelso.lib.describe import AppDescription, describe
 from kelso.lib.docker import KelsoRunUnitStatus
 from kelso.lib.gateways import get_gateway_provider
-from kelso.lib.groups import app_facts, lists_of
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.cleanup import TEMP_AND_LOGS, UNUSED, cleanup_plans
 from kelso.lib.lifecycle.cron import cron_runs
 from kelso.lib.lifecycle.run import logs_text
 from kelso.lib.lifecycle.volumes import volumes_on_disk
+from kelso.lib.lists import AppFacts, app_facts, lists_of
 from kelso.lib.metric import KELSO_DIRS, filesystem_of, kelso_disks
 from kelso.lib.observations import AppObservation, observe
 from kelso.lib.repo import LOCAL_REPO, bound_apps
@@ -52,11 +52,12 @@ def _listed(observation: AppObservation, ctx: KelsoCtx) -> dict[str, Any]:
   try:
     spec = ctx.loaded_spec(observation.app_id)
   except ValueError:
-    return _summary(observation, ctx)
-  view = _summary(observation, ctx, spec=spec)
+    return _summary(app_facts(observation, ctx, None), None, broken=True)
+  facts = app_facts(observation, ctx, spec)
+  view = _summary(facts, spec)
   if spec is None:
     return view
-  run_data = load_run_data(spec, ctx)
+  run_data = facts.run_data or load_run_data(spec, ctx)
   containers = {c.run_unit: c for c in observation.containers}
   view.update(
     {
@@ -450,13 +451,17 @@ def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
   try:
     spec = ctx.loaded_spec(app_id)
   except ValueError as e:
-    return {**_summary(observation, ctx), "issues": [{"problem": str(e)}]}
-  view = _summary(observation, ctx, spec=spec)
+    return {
+      **_summary(app_facts(observation, ctx, None), None, broken=True),
+      "issues": [{"problem": str(e)}],
+    }
+  facts = app_facts(observation, ctx, spec)
+  view = _summary(facts, spec)
 
   if spec is None:
     return view
 
-  run_data = load_run_data(spec, ctx)
+  run_data = facts.run_data or load_run_data(spec, ctx)
   description = describe(spec, run_data, ctx)
   volumes = _volumes(spec, description, ctx)
   disabled_cron = ctx.app_store(app_id).disabled_cron()
@@ -505,31 +510,28 @@ def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
 
 
 def _summary(
-  observation: AppObservation,
-  ctx: KelsoCtx,
-  *,
-  spec: AppSpec | None = None,
+  facts: AppFacts, spec: AppSpec | None, *, broken: bool = False
 ) -> dict[str, Any]:
-  broken = False
-  if spec is None:
-    try:
-      spec = ctx.loaded_spec(observation.app_id)
-    except ValueError:
-      broken = True
-  facts = app_facts(observation, ctx, spec)
+  """`spec` is None for an app that is not loaded, or whose manifest is `broken`."""
+  observation = facts.observation
+  configured = None
+  if broken:
+    configured = "broken manifest"
+  elif observation.config_exists and spec is not None:
+    configured = "missing" if facts.needs_config else "ready"
   return {
     "app_id": str(observation.app_id),
     "display_name": spec.display_name if spec else "",
     "version": spec.version if spec else None,
     "update_version": observation.update_version,
     "newer_images": list(observation.newer_images),
-    "status": observation.status(*((spec.run_units, spec.one_shots) if spec else ())),
+    "status": facts.status,
     "state": observation.state,
     "containers": {
       "running": observation.running_count,
       "total": len(observation.containers),
     },
-    "configured": "broken manifest" if broken else _configured(observation, spec, ctx),
+    "configured": configured,
     "changes_pending": observation.changes_pending,
     "volume_count": len(spec.volumes) if spec else 0,
     "last_action": observation.last_action,
@@ -537,14 +539,6 @@ def _summary(
     # The `kelso list` filters this app is in; the web UI's tabs read it.
     "lists": lists_of(facts),
   }
-
-
-def _configured(
-  observation: AppObservation, spec: AppSpec | None, ctx: KelsoCtx
-) -> str | None:
-  if not observation.config_exists or spec is None:
-    return None
-  return "missing" if load_run_data(spec, ctx).start_blockers else "ready"
 
 
 def _units(

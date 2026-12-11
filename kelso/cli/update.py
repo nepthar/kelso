@@ -1,12 +1,17 @@
 import argparse
+import logging
 
-from kelso.cli.load import finish, review
+from kelso.cli.batch import each, finish, resolve_apps
+from kelso.cli.load import review
 from kelso.lib.apps import AppID
-from kelso.lib.groups import listed, resolve_apps
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import update
 from kelso.lib.lifecycle.update import update_spec
-from kelso.lib.lifecycle.updown import DEFAULT_WAIT, each
+from kelso.lib.lifecycle.updown import DEFAULT_WAIT
+from kelso.lib.lists import listed
+from kelso.lib.spec import AppSpec
+
+logger = logging.getLogger("kelso.cli")
 
 
 def register(subparsers) -> None:
@@ -55,14 +60,25 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if not apps:
     print("Nothing to update.")
     return
-  batch = len(apps) > 1
-  # Every card before any app is touched.
+  # Every card before any app is touched. A named app whose source cannot be
+  # read refuses the lot; under --all it is one failure and the rest go on.
+  specs: dict[AppID, AppSpec] = {}
+  problems: list[str] = []
   for app in apps:
-    if not review(update_spec(app, ctx), ctx, human_yes=args.human_yes, batch=batch):
+    try:
+      specs[app] = update_spec(app, ctx)
+    except ValueError as error:
+      if not args.all:
+        raise
+      problems.append(f"{app}: {error}")
+      logger.error("%s: %s", app, error)
+  batch = len(apps) > 1
+  for spec in specs.values():
+    if not review(spec, ctx, human_yes=args.human_yes, batch=batch):
       print("Nothing updated.")
       return
 
-  def act(app: AppID) -> None:
+  def act(app: AppID) -> bool:
     result = update(
       app,
       ctx,
@@ -71,5 +87,8 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
       wait=args.timeout,
     )
     print(result.summary(app))
+    return False
 
-  finish(each(ctx, apps, act), len(apps))
+  if specs:
+    problems += each(ctx, specs, act)
+  finish(problems, len(apps))

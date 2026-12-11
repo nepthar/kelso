@@ -17,7 +17,7 @@
 {% from "shared.html" import theme_switch %}
 {% block chrome %}<link rel="stylesheet" href="{{ stripes_url() }}">{% endblock %}
 {% block body %}
-{% set side = sidebar() %}
+{% set side = sidebar(listed_apps) %}
 <div class="frame">
 <nav class="side" aria-label="Sections">
   <div class="stripes" aria-hidden="true"></div>

@@ -686,7 +686,7 @@ restart = "no"
   assert services["db"]["hostname"] == "db"
 
 
-def test_start_group_0_is_brought_back_by_docker(tmp_path):
+def test_run_group_always_is_brought_back_by_docker(tmp_path):
   spec = spec_of(
     tmp_path,
     """\

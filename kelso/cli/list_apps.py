@@ -1,7 +1,7 @@
 import argparse
 
-from kelso.lib.groups import FILTERS, listed
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.lists import FILTERS, listed
 
 
 def register(subparsers) -> None:

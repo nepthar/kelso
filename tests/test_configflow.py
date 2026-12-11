@@ -382,3 +382,25 @@ def test_run_group_is_a_choice_and_its_default_stays_unset(kelso_env):
   assert apply_app_config(spec, ConfigResponse(values={"run_group": "app"}), c) == []
   written = apply_app_config(spec, ConfigResponse(values={"run_group": "network"}), c)
   assert written == ["run_group"]
+
+
+def test_a_stored_secret_is_not_shown_when_the_manifest_stops_calling_it_one(
+  tmp_path, kelso_env
+):
+  from kelso.lib.configflow.app import config_fields
+  from tests.conftest import spec_of
+  from tests.test_api import ctx
+
+  spec = spec_of(
+    tmp_path,
+    '[app]\nversion = "1"\nnetwork_mode = "open"\n'
+    '[config]\ntoken = { desc = "no longer a secret" }\n'
+    '[run.main]\nimage = "alpine"\n',
+  )
+  store = ctx().app_store("demo")
+  store.set_config("token", True, "hunter2")
+
+  (field,) = [f for f in config_fields(spec, store) if f.name == "token"]
+
+  assert field.value is None
+  assert not field.is_set

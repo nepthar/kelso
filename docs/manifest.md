@@ -351,7 +351,8 @@ subdomain = { default = "recipes" }
 ### Run groups
 
 `[app] run_group` says when an app starts among the others. The operator can
-move one app with `kelso config <app> run_group=<group>`.
+move one app with `kelso config <app> run_group=<group>`; until they do, a
+reload takes whatever the manifest says now.
 
 | Group | For | |
 | --- | --- | --- |

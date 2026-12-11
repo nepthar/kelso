@@ -122,7 +122,9 @@ it listens and queues an `up` that starts, by `run_group`, every app not
 stopped with `kelso stop`, a real healthcheck's
 `(healthy)` is what ends a group's wait, an app with no healthcheck is held for
 the 10 seconds before the next group, and stopping kelsod (`sudo systemctl stop
-kelsod`) takes group 0 down with it.
+kelsod`) takes run_group `always` down with it. Also untested: what docker
+leaves of an app's containers across a reboot, which decides whether `kelso ps`
+says `down`, `finished` or `failed` for an app `up_at_boot` did not start.
 
 **A multi-container app.** `net.klso.unifi-network-application.klso` is the natural
 smoke test — two units, a generated secret shared between them, and a real

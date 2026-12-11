@@ -77,7 +77,7 @@ def test_up_services_starts_service_before_network_and_no_apps(kelso_env):
   assert _compose(kelso_env, "up") == ["ports-demo", "routes-demo"]
 
 
-def test_up_and_down_refuse_a_level_that_does_not_exist(kelso_env):
+def test_up_and_down_take_only_services_or_apps(kelso_env):
   assert kelso_env.run("up", "network").returncode == 2
 
 
@@ -251,3 +251,33 @@ def test_an_app_that_cannot_start_does_not_keep_the_rest_down(kelso_env, monkeyp
 
   assert len(problems) == 1 and problems[0].startswith("ports-demo: ")
   assert _compose(kelso_env, "up") == ["routes-demo"]
+
+
+def test_up_skips_an_app_that_is_missing_config_without_failing(kelso_env):
+  bundle = kelso_env.local_repo / "unset.klso"
+  bundle.mkdir()
+  (bundle / "manifest.toml").write_text(
+    '[app]\nversion = "1"\nnetwork_mode = "open"\n'
+    '[config]\nhostname = {}\n[run.main]\nimage = "alpine"\n'
+  )
+  _load(kelso_env, "ports-demo", "unset")
+
+  up = kelso_env.run("up")
+
+  assert up.returncode == 0, up.stderr
+  assert "Skipped 1 app that cannot start yet: unset" in up.stderr
+  assert _compose(kelso_env, "up") == ["ports-demo"]
+  assert kelso_env.run("list", "failed").stdout == ""
+
+
+def test_a_batch_counts_a_group_not_ready_in_time_as_a_problem(kelso_env, monkeypatch):
+  _load(kelso_env, "ports-demo", "routes-demo")
+  kelso_env.run("config", "routes-demo", "run_group=network")
+  monkeypatch.setattr(updown, "wait_ready", lambda apps, wait: apps)
+
+  restarted = kelso_env.run("restart", "ports-demo", "routes-demo")
+
+  assert restarted.returncode == 1
+  assert "routes-demo: not ready after" in restarted.stderr
+  assert "ports-demo: not ready" not in restarted.stderr, "nothing waits on the last"
+  assert _compose(kelso_env, "up") == ["routes-demo", "ports-demo"]

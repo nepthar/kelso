@@ -133,7 +133,7 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
     time.sleep(BOOT_DELAY)
     updown.start_always(ctx)
     if kelsod.up_at_boot != "none":
-      jobs.submit("up", {"level": kelsod.up_at_boot}, ctx, started_by=BY_KELSOD)
+      jobs.submit("up", {"which": kelsod.up_at_boot}, ctx, started_by=BY_KELSOD)
 
   threading.Thread(target=start_apps, name="kelsod-boot", daemon=True).start()
 

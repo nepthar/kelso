@@ -25,6 +25,9 @@ def config_fields(spec: AppSpec, store: AppStore) -> list[ConfigField]:
   fields = []
   for name, config in spec.config.items():
     secret, value = store.get_config(name)
+    # Stored as the other kind, a secret would be shown: unset, as a start reads it.
+    if secret != config.secret:
+      value = None
     option = APP_OPTIONS.get(name)
     fields.append(
       ConfigField(
@@ -32,7 +35,7 @@ def config_fields(spec: AppSpec, store: AppStore) -> list[ConfigField]:
         value=None if config.secret else value,
         default=config.default if config.has_default() else None,
         secret=config.secret,
-        secret_set=bool(secret) and value is not None,
+        secret_set=config.secret and value is not None,
         desc=config.desc or "",
         section=config.section,
         # A secret's default is a generator kelso runs at load, so nobody

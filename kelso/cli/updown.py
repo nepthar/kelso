@@ -1,8 +1,8 @@
 import argparse
 
-from kelso.lib.groups import LEVELS
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import updown
+from kelso.lib.options import APPS, SERVICES
 
 _NOTE = (
   "Apps in run_group always are left alone, and so is an app stopped with "
@@ -17,10 +17,10 @@ def register(subparsers) -> None:
     epilog=_NOTE,
   )
   up.add_argument(
-    "level",
+    "which",
     nargs="?",
-    choices=list(LEVELS),
-    default="apps",
+    choices=[SERVICES, APPS],
+    default=APPS,
     help="services: only the services. apps: everything (the default)",
   )
   up.add_argument(
@@ -40,20 +40,20 @@ def register(subparsers) -> None:
     epilog=_NOTE,
   )
   down.add_argument(
-    "level",
+    "which",
     nargs="?",
-    choices=list(LEVELS),
-    default="services",
+    choices=[APPS, SERVICES],
+    default=SERVICES,
     help="apps: only the apps. services: everything (the default)",
   )
   down.set_defaults(func=run_down, activity="down")
 
 
 def run_up(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  if updown.up(ctx, args.level, wait=args.timeout):
+  if updown.up(ctx, args.which, wait=args.timeout):
     raise SystemExit(1)
 
 
 def run_down(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  if updown.down(ctx, args.level):
+  if updown.down(ctx, args.which):
     raise SystemExit(1)
