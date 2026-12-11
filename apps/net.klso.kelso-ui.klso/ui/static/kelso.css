@@ -208,7 +208,7 @@ pre.manifest { padding: 7px 12px; overflow: auto; white-space: pre; }
 .toml-mark { display: inline-block; box-sizing: content-box; min-width: 100%; margin: 0 -12px; padding: 0 12px 0 9px; }
 
 /* --- notices and the access card ------------------------------------------ */
-.notice { padding: 5px 12px; }
+#job-warn, .notice { padding: 5px 12px; }
 .notice ul { margin: 4px 0 0; padding-left: 18px; }
 .notice p { margin: 4px 0 0; }
 ul.access-card { margin: 0; padding: 0; list-style: none; }

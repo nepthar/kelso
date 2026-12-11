@@ -51,7 +51,7 @@
       {%- if running %}{{ icon_link('Shell', here ~ '/shell', 'shell') }}{% endif %}
       {%- if app.get('status') not in ('stopped', 'finished', None) and running %}
       {{- job_button('Stop', 'stop', icon='stop', tone='stop', title='Stop ' ~ name, args={'app': id},
-          desc='Stops ' ~ id ~ "'s containers. Its data, configuration and published routes are untouched." ~ self_note(id)) }}
+          desc='Stops ' ~ id ~ "'s containers. Its data, configuration and published routes are untouched.", warn=self_note(id)) }}
       {%- else %}
       {{- job_button('Start', 'start', icon='play', tone='go', title='Start ' ~ name, args={'app': id},
           desc='Starts ' ~ id ~ ', loading it first if it is not loaded yet.', autorun=true) }}

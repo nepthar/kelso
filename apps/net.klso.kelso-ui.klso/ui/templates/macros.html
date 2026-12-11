@@ -132,9 +132,9 @@
 {% if tone == 'go' %}{{ mdi('play') }}{% elif tone == 'stop' %}{{ mdi('stop') }}{% endif %}
 {%- endmacro %}
 
-{#- Appended to the description of a verb that stops the app it names. -#}
+{#- The warning for a verb that stops the app it names, when that is this UI. -#}
 {% macro self_note(app_id) -%}
-{% if is_self(app_id) %} You're about to stop the web interface you're currently using: this page will stop answering until it is started again.{% endif %}
+{% if is_self(app_id) %}You're about to stop the web interface you're currently using: this page will stop answering until it is started again.{% endif %}
 {%- endmacro %}
 
 {#- A button that runs a job in the job dialog (modals.html, js/jobs.js).
@@ -150,12 +150,12 @@
   `default` draws it as the page's one primary button, `danger` as destructive.
   The JSON attributes are single-quoted: `tojson` escapes ' but not ".
 -#}
-{% macro job_button(label, verb="", title="", desc="", args=none, fields=[], choices=[], enabled=true, why="", autorun=false, done="", icon="", danger=false, bar=false, tone="", default=false, cls="") -%}
+{% macro job_button(label, verb="", title="", desc="", args=none, fields=[], choices=[], warn="", enabled=true, why="", autorun=false, done="", icon="", danger=false, bar=false, tone="", default=false, cls="") -%}
 <button type="button" class="job-open{{ ' icon' if icon and not bar }}{{ ' ribbon' if icon and bar }}{{ ' tone-' ~ tone if tone }}{{ ' danger' if danger }}{{ ' default' if default }}{{ ' ' ~ cls if cls }}"
   {%- if not enabled %} disabled{% endif %}
   {%- if not enabled and why %} title="{{ why }}"{% elif icon and not bar %} title="{{ label }}"{% endif %}
   {%- if icon and not bar %} aria-label="{{ label }}"{% endif %}
-  data-verb="{{ verb }}" data-title="{{ title }}" data-desc="{{ desc }}"
+  data-verb="{{ verb }}" data-title="{{ title }}" data-desc="{{ desc }}"{% if warn %} data-warn="{{ warn }}"{% endif %}
   data-args='{{ (args or {})|tojson }}' data-fields='{{ fields|tojson }}' data-choices='{{ choices|tojson }}'
   {%- if done %} data-done="{{ done }}"{% endif %}
   {%- if autorun %} data-autorun="1"{% endif %}>
