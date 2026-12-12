@@ -1,6 +1,7 @@
 """Which kelso to install next, from its repository's tags. A release is a
-`vX.Y.Z` tag; `latest` moves to the newest. A kelso installed from a release or
-`latest` moves to what `latest` names; one from a branch follows that branch.
+`vX.Y` tag, or `vX.Y.Z` for a point release; `latest` moves to the newest. A
+kelso installed from a release or `latest` moves to what `latest` names; one
+from a branch follows that branch.
 """
 
 import re
@@ -10,12 +11,12 @@ import kelso
 from kelso.lib import git
 
 LATEST = "latest"
-_RELEASE = re.compile(r"v(\d+)\.(\d+)\.(\d+)")
+_RELEASE = re.compile(r"v(\d+)\.(\d+)(?:\.(\d+))?")
 
 
 def _version(tag: str) -> tuple[int, ...] | None:
   found = _RELEASE.fullmatch(tag)
-  return tuple(int(part) for part in found.groups()) if found else None
+  return tuple(int(part or 0) for part in found.groups()) if found else None
 
 
 @dataclass(frozen=True)

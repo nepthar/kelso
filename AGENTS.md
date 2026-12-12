@@ -138,6 +138,8 @@ For the README, docs and UI.
   A change that deletes a run folder or relinks a loaded app's folders needs a
   live check on Docker Desktop: delete, then start, several times; it fails
   only sometimes.
+- **Versions are `X.Y`** (`pyproject.toml`, tags `vX.Y`). Add `.Z` only for a
+  point release.
 - ruff: 88 cols, **2-space indent**, double quotes, py312. Run `uv run ruff
   check kelso tests` and `uv run ruff format --check kelso tests` before
   reporting done. Say which tests you ran, or that you ran none.

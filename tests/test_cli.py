@@ -2410,15 +2410,15 @@ def test_status_says_where_each_location_links(kelso_env, tmp_path):
   assert where["other"] == "(host) $kelso/other-data (missing)"
 
 
-TAGS = {"v1.0.1": "a" * 40, "v1.0.2": "b" * 40, "latest": "b" * 40}
+TAGS = {"v0.5": "a" * 40, "v0.6": "b" * 40, "latest": "b" * 40}
 
 
 @pytest.fixture
 def installed(monkeypatch):
   monkeypatch.setattr(kelso, "INSTALLED_FROM", "https://github.com/nepthar/kelso")
-  monkeypatch.setattr(kelso, "INSTALLED_REF", "v1.0.1")
+  monkeypatch.setattr(kelso, "INSTALLED_REF", "v0.5")
   monkeypatch.setattr(kelso, "INSTALLED_COMMIT", "a" * 40)
-  monkeypatch.setattr(kelso, "RELEASE", "1.0.1")
+  monkeypatch.setattr(kelso, "RELEASE", "0.5")
   monkeypatch.setattr(kelso.lib.git, "remote_tags", lambda url: dict(TAGS))
   monkeypatch.setattr("shutil.which", lambda name: f"/bin/{name}")
 
@@ -2433,14 +2433,14 @@ def test_system_update_refuses_a_kelso_that_follows_nothing(kelso_env, monkeypat
 def test_system_update_offers_the_release_latest_names(kelso_env, installed):
   result = kelso_env.run("system", "update")
   assert result.returncode == 2
-  assert "to v1.0.2 (bbbbbbb)" in result.stderr
+  assert "to v0.6 (bbbbbbb)" in result.stderr
   assert "--human-yes" in result.stderr
 
 
 @pytest.mark.parametrize(
   "release, commit",
-  [("1.0.1", "b" * 40), ("1.0.3", "c" * 40)],
-  ids=["at the newest release", "ahead of what latest names"],
+  [("0.6", "b" * 40), ("0.6.0", "c" * 40), ("0.6.1", "c" * 40)],
+  ids=["at the newest release", "the same release with a point", "a point ahead"],
 )
 def test_system_update_offers_nothing_older_or_the_same(
   kelso_env, installed, monkeypatch, release, commit
