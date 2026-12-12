@@ -1,0 +1,19 @@
+{% extends "frame.html" %}
+{% from "macros.html" import app_status, app_units %}
+{% from "shared.html" import card, empty %}
+
+{% block headnote %}What each app's containers printed last. What kelso itself did is in Activity.{% endblock %}
+
+{% block content %}
+{% call card() %}
+{% if not apps %}{{ empty('No apps loaded.') }}{% else %}
+<div class="scroll"><table><thead><tr><th>App</th><th>Status</th><th>Units</th></tr></thead><tbody>
+{% for app in apps %}
+<tr><td class="name"><img class="app-icon" src="/icons/{{ app.app_id|urlencode }}" alt=""><a href="/apps/{{ app.app_id|urlencode }}/logs">{{ app.get('display_name') or app.app_id }}</a></td>
+  <td>{{ app_status(app) }}</td>
+  <td class="mono">{{ app_units(app) }}</td></tr>
+{% endfor %}
+</tbody></table></div>
+{% endif %}
+{% endcall %}
+{% endblock %}

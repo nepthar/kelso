@@ -1,0 +1,47 @@
+{% extends "frame.html" %}
+{% from "macros.html" import sub %}
+{% from "shared.html" import icon_button, icon_link, command, card, empty, notice %}
+
+{% block toolbar %}{{ command('New gateway provider', '/routes/new', icon='plus-box-outline') }}{% endblock %}
+
+{% block content %}
+{% call card('Gateway providers', note='Where app routes are published, one per domain') %}
+{% if not providers %}
+{{ empty('No gateway providers yet. Add one to publish apps at a domain.') }}
+{% else %}
+<div class="scroll"><table><thead><tr><th>Name</th><th>Kind</th><th>Domain</th><th class="act"></th></tr></thead><tbody>
+{% for p in providers %}
+<tr><td class="name"><a href="/routes/{{ p.tag|urlencode }}">{{ p.tag }}</a></td><td class="muted">{{ p.kind }}</td><td class="muted">{{ p.domain }}</td>
+  <td class="act">{{ icon_link('Settings', '/routes/' ~ p.tag|urlencode, 'settings') }}</td></tr>
+{% endfor %}
+</tbody></table></div>
+{% endif %}
+{% endcall %}
+
+{% for tag, err in unreachable %}
+{{ notice('Could not list the routes at ' ~ tag ~ '.', err, 'error') }}
+{% endfor %}
+{% call card('Published routes', note='What each provider publishes now. A removed route comes back the next time its app is loaded.') %}
+{% if not published %}
+{{ empty('No routes published' ~ (' that kelso could list' if unreachable else '') ~ '.') }}
+{% else %}
+<div class="scroll"><table><thead><tr>
+  <th>URL</th><th>Destination</th><th>App</th><th>Provider</th><th class="act"></th>
+</tr></thead><tbody>
+{% for r in published %}
+<tr>
+  <td class="name"><a href="{{ r.url }}" target="_blank" rel="noopener noreferrer">{{ r.url }}</a></td>
+  <td class="muted">{{ r.destination }}</td>
+  <td class="muted">{% if r.app %}{{ r.app }}{% else %}{{ sub('not published by kelso') }}{% endif %}</td>
+  <td class="muted">{{ r.provider }}</td>
+  <td class="act">{% if r.app %}<form method="post" action="/routes" data-confirm="Are you sure you want to remove {{ r.url }}? It stays down until {{ r.app }} is next loaded.">
+    <input type="hidden" name="provider" value="{{ r.provider }}">
+    <input type="hidden" name="subdomain" value="{{ r.subdomain }}">
+    {{- icon_button('Remove', 'delete-outline', submit=true, danger=true) -}}
+  </form>{% endif %}</td>
+</tr>
+{% endfor %}
+</tbody></table></div>
+{% endif %}
+{% endcall %}
+{% endblock %}

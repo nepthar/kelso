@@ -1,0 +1,130 @@
+{% from "shared.html" import card_head %}
+{#- A kelsod ConfigRequest as one form. Submitting posts `set.<name>` for each
+  field to `action`; `web.submitted_values` reads them back. js/configform.js
+  keeps Save and Cancel hidden until something has changed. -#}
+
+{% macro _control(f) -%}
+{% if f.get('choices') == ['on', 'off'] %}
+  {#- Unchecked posts only the hidden "off"; checked posts "on" after it, and
+    the last value is the one read. -#}
+  <input type="hidden" name="set.{{ f.name }}" value="off">
+  <input type="checkbox" name="set.{{ f.name }}" value="on"{% if f.get('value') == 'on' %} checked{% endif %}>
+{%- elif f.get('choices') is not none %}
+  {#- An unset field shows its default picked; kelsod keeps it unset when that
+    comes back. With nothing to show, a placeholder that can't be picked back,
+    and that submits nothing, which leaves what is on file alone. -#}
+  {%- set current = f.get('value') if f.get('value') is not none else f.get('default') %}
+  {%- set labels = f.get('labels') or f.choices %}
+  <select name="set.{{ f.name }}"{% if not f.choices %} disabled{% endif %}>
+    {%- if current not in f.choices %}
+    <option value="" disabled selected hidden>{{ 'choose one' if f.choices else 'none defined yet' }}</option>
+    {%- endif %}
+    {%- for c in f.choices %}<option value="{{ c }}"{% if c == current %} selected{% endif %}>{{ labels[loop.index0] }}</option>{% endfor -%}
+  </select>
+{%- elif f.secret %}
+  {#- The placeholder, never the value: a blank secret leaves what is on file. -#}
+  <input type="password" name="set.{{ f.name }}" placeholder="{{ '••••••••' if f.secret_set else '' }}" autocomplete="new-password">
+{%- else %}
+  <input name="set.{{ f.name }}" value="{{ f.get('value') or '' }}" placeholder="{{ f.default ~ ' (default)' if f.get('default') is not none else '' }}">
+{%- endif %}
+{%- endmacro %}
+
+{#- Where an app config value comes from, and a box that puts it back to the
+  manifest's default: checked, it posts `unset=<name>`. -#}
+{% macro _source(f) -%}
+{%- set words = {'default': 'default', 'set': 'set by you', 'generated': 'generated', 'published': 'kept while published'} %}
+{{ words.get(f.get('source'), '') }}
+{%- if f.get('can_unset') %}
+<label title="Put it back to the manifest's default"><input type="checkbox" name="unset" value="{{ f.name }}"> unset</label>
+{%- endif %}
+{%- endmacro %}
+
+{% macro _table(fields, missing) -%}
+{% set sourced = fields|selectattr('source', 'defined')|selectattr('source')|list %}
+<div class="scroll"><table class="kv"><tbody>
+{% for f in fields %}
+<tr><td class="key">{{ f.name }}
+  {%- if f.name in missing %}<span class="req" title="Required, not set">required</span>{% endif %}</td>
+  <td class="field">{{ _control(f) }}</td>
+  {%- if sourced %}
+  <td class="muted">{{ _source(f) }}</td>
+  {%- endif %}
+  <td class="muted wrap">{{ f.get('desc') or '' }}</td></tr>
+{% endfor %}
+</tbody></table></div>
+{%- endmacro %}
+
+{#- The routes tab: which providers publish each route, and which of their URLs
+  is the primary. js/routepick.js writes both into the hidden comma list the
+  field posts, primary first. Picking none sends the field's empty value; an
+  untouched blank sends nothing. The checkboxes and the primary select are
+  unnamed, `data-ui`, and post nothing of their own. -#}
+{% macro _routes_table(fields) -%}
+{% if not fields[0].choices %}
+<p class="empty">No gateway providers are set up. Add one under Routes.</p>
+{% else %}
+<div class="scroll"><table class="kv routes-pick"><thead><tr><th>Route</th><th>Providers</th><th>Primary URL</th><th>Description</th></tr></thead><tbody>
+{% for f in fields %}
+{%- set on = (f.get('value') or '').split(',')|map('trim')|list %}
+{%- set urls = f.get('choice_urls') or [] %}
+<tr data-route-pick>
+  <td class="key">{{ f.name.removeprefix('route.') }}</td>
+  <td class="field">
+    <input type="hidden" name="set.{{ f.name }}" value="{{ f.get('value') or '' }}" data-route-value data-empty="{{ f.get('empty_value') or '' }}">
+    <details class="multi-pick">
+      <summary></summary>
+      <div class="multi-pick-menu">
+        {%- for c in f.choices %}<label><input type="checkbox" value="{{ c }}" data-ui{% if c in on %} checked{% endif %}>{{ c }}</label>{% endfor -%}
+      </div>
+    </details>
+  </td>
+  <td class="field"><select data-ui data-route-primary title="{{ f.get('primary_desc') or '' }}">
+    {%- for c in f.choices %}<option value="{{ c }}" title="{{ urls[loop.index0] if urls else c }}">{{ urls[loop.index0] if urls else c }}</option>{% endfor -%}
+  </select></td>
+  <td class="muted wrap">{{ f.get('desc') or '' }}</td></tr>
+{% endfor %}
+</tbody></table></div>
+{% endif %}
+{%- endmacro %}
+
+{#- The form as a card, titled `title`; its groups of fields are tabs in the
+  title strip. `cancel`: where Cancel goes on a page that is nothing but this
+  form, and then Save and Cancel are always there and Save is live from the
+  start. `note` is a short remark in the strip. -#}
+{% macro config_form(request, action, hidden={}, title="Configuration", cancel="", note="") -%}
+{% set fields = request.get('fields') or [] %}
+{% set missing = request.get('missing') or [] %}
+{#- Params, options, routes and advanced config are tabs; a missing field is
+  always on the first. -#}
+{% set basic = [] %}{% set advanced = [] %}{% set options = [] %}{% set routes = [] %}
+{% for f in fields %}
+  {%- set section = f.get('section') or 'config' -%}
+  {% do (basic if section == 'config' or f.name in missing else advanced if section == 'advanced' else routes if section == 'route' else options).append(f) %}
+{%- endfor %}
+{% set panels = [] %}
+{% for id, label, group in [('params', 'Params', basic), ('options', 'Options', options), ('routes', 'Routes', routes), ('advanced', 'Advanced', advanced)] if group %}
+{% do panels.append((id, label, group)) %}
+{% endfor %}
+{% set tabs = [] %}
+{% if panels|length > 1 %}{% for id, label, group in panels %}{% do tabs.append(('cfg-' ~ id, label)) %}{% endfor %}{% endif %}
+<form method="post" action="{{ action }}" class="card cfg-form">
+  {{ card_head(title, note, tabs) }}
+  {% for k, v in hidden.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+  {% if not panels %}
+  <p class="empty">Nothing to configure.</p>
+  {% elif tabs %}
+  {% for id, label, group in panels %}
+  <div role="tabpanel" id="cfg-{{ id }}"{% if not loop.first %} hidden{% endif %}>{{ _routes_table(group) if id == 'routes' else _table(group, missing) }}</div>
+  {% endfor %}
+  {% elif panels[0][0] == 'routes' %}
+  {{ _routes_table(panels[0][2]) }}
+  {% else %}
+  {{ _table(panels[0][2], missing) }}
+  {% endif %}
+  {% if cancel %}
+  <div class="cfg-actions form-buttons"><a class="btn" href="{{ cancel }}">Cancel</a><button type="submit" class="cfg-save default">Save</button></div>
+  {% elif panels %}
+  <div class="cfg-actions"><button type="button" class="cfg-cancel">Cancel</button><button type="submit" class="cfg-save default" disabled>Save</button></div>
+  {% endif %}
+</form>
+{%- endmacro %}

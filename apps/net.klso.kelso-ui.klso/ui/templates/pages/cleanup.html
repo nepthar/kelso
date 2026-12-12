@@ -1,0 +1,53 @@
+{% extends "frame.html" %}
+{% from "macros.html" import job_button %}
+{% from "shared.html" import empty, card, status %}
+
+{% block headnote %}What no app needs, and apps' temp and logs{% endblock %}
+
+{% block toolbar %}
+{{ job_button('Clean unused', 'cleanup', icon='delete-outline', bar=true, danger=true, enabled=unused['items']|length > 0,
+    title='Clean unused', done='/host/cleanup',
+    desc='Deletes what no app uses any more, up to ' ~ unused.size|size ~ '. This cannot be undone.') }}
+{{ job_button('Clean temp & logs', 'cleanup', icon='cleanup', bar=true, danger=true, enabled=stopped > 0,
+    title='Clean temp & logs', args={'temp': 'yes'}, done='/host/cleanup',
+    desc='Empties the temp and logs volumes of every stopped app listed. They stay loaded, and their data is untouched. This cannot be undone.') }}
+{% endblock %}
+
+{% block content %}
+{% call card('Unused', note=('up to ' ~ unused.size|size) if unused['items'] else '') %}
+{% if not unused['items'] %}
+{{ empty('Nothing unused.') }}
+{% else %}
+<div class="scroll"><table><thead><tr>
+  <th>What</th><th>App</th><th>Detail</th><th>Size</th>
+</tr></thead><tbody>
+{% for item in unused['items'] %}
+<tr>
+  <td class="name">{{ item.kind }}</td>
+  <td class="mono">{{ item.app or '' }}</td>
+  <td class="muted path">{{ item.detail }}</td>
+  <td class="muted">{{ item.size|size }}</td>
+</tr>
+{% endfor %}
+</tbody></table></div>
+{% endif %}
+{% endcall %}
+
+{% call card('Temp & logs', note='Running apps cannot have their temp and log folders cleaned. Sizes are refreshed hourly.') %}
+{% if not temp.apps %}
+{{ empty('No app has anything in its temp or logs.') }}
+{% else %}
+<div class="scroll"><table><thead><tr>
+  <th>App</th><th>Size</th><th>Status</th>
+</tr></thead><tbody>
+{% for a in temp.apps %}
+<tr>
+  <td class="name">{{ a.app }}</td>
+  <td class="muted">{{ a.size|size }}</td>
+  <td>{{ status('running', 'ok') if a.running else status('stopped') }}</td>
+</tr>
+{% endfor %}
+</tbody></table></div>
+{% endif %}
+{% endcall %}
+{% endblock %}

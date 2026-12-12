@@ -1,0 +1,38 @@
+{% extends "frame.html" %}
+{% from "macros.html" import byline, access_card, manifest_card, bundle_status, bundle_load_button %}
+{% from "shared.html" import card, empty %}
+
+{% block headnote %}{{ bundle_status(app) }}{% if app.get('version') %}<span class="mono">{{ app.version }}</span>{% endif %}{% endblock %}
+
+{% block commands %}{{ bundle_load_button(app, bar=true, default=true) }}{% endblock %}
+
+{% block content %}
+{% if app.others %}<div class="notice"><b>Loading from here binds {{ app.app_id }} to {{ app.repo }}.</b> {{ app.others|join(', ') }} also carr{{ 'ies' if app.others|length == 1 else 'y' }} it.</div>{% endif %}
+{% if app.get('manifest_stale') %}<div class="notice"><b>Reload to pick up the new manifest.</b> It has changed since this app was loaded.</div>{% endif %}
+{% if app.get('configured') is none %}
+<div class="notice error"><b>This app's manifest could not be read.</b> Fix it in the repo, then come back.</div>
+{% endif %}
+
+<div class="app-top">
+{% call card('Info') %}
+<div class="card-body">
+  {% if app.get('description') %}<p class="lede">{{ app.description }}</p>{% endif %}
+  {{ byline(app) }}
+  <p class="mono muted bundle-id">{{ app.get('app_id') }} · {{ app.repo }}</p>
+  {% if app.get('error') %}<pre class="bundle-error">{{ app.error }}</pre>{% endif %}
+</div>
+{% endcall %}
+{% call card('Access card') %}
+<div class="card-body">{{ access_card(app.get('access'), 'Nothing to show until the manifest can be read.' if app.get('configured') is none else 'Nothing listed.') }}</div>
+{% endcall %}
+</div>
+
+{{ manifest_card(doc, app.get('manifest'), error, bundle=app.get('text') if app.get('markdown') else '') }}
+{% endblock %}
+
+{% block scripts %}
+{% if app.get('markdown') %}
+<script src="{{ asset('vendor/highlight-11.11.1/highlight.min.js') }}"></script>
+<script src="{{ asset('js/highlight.js') }}"></script>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,430 @@
+from __future__ import annotations
+
+import io
+import json
+import logging
+import os
+import re
+import subprocess
+import time
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
+from contextvars import ContextVar, Token
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, TextIO
+
+import psutil
+
+from kelso.lib.apps import AppID
+from kelso.lib.docker import sink_output
+
+if TYPE_CHECKING:
+  from kelso.lib.kelso import KelsoCtx
+
+logger = logging.getLogger("kelso.activity")
+
+_running: ContextVar[Activity | None] = ContextVar("activity", default=None)
+
+KEEP_RUNS = 50
+
+# Not `apps/kelso/run`: that would belong to an app named "kelso".
+KELSO_DIR = "kelso"
+
+# One path segment: the API reads run files by this name.
+FILENAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.log")
+
+OK = "ok"
+ERROR = "error"
+DETACHED = "detached"
+RUNNING = "running"
+KILLED = "killed"
+DETACH_NOTE = "\n[kelso] detaching from running activity after 5 minutes\n"
+
+# Runs recorded before `started_by` existed read back as "".
+BY_KELSOD = "kelsod"
+BY_CRON = "cron"
+BY_CLI = "cli"
+
+
+def _index_key(app_id: AppID | None) -> str:
+  return f"apps/{app_id}/run" if app_id else f"{KELSO_DIR}/run"
+
+
+def _run_file(
+  directory: Path, started: datetime, verb: str, app_id: AppID | None
+) -> Path:
+  stamp = started.strftime("%Y-%m-%dT%H%M%SZ")
+  middle = f"{app_id}." if app_id else ""
+  path = directory / f"{stamp}.{middle}{verb}.log"
+  counter = 2
+  while path.exists():
+    path = directory / f"{stamp}.{middle}{verb}-{counter}.log"
+    counter += 1
+  return path
+
+
+def _run_header(
+  verb: str,
+  app_id: AppID | None,
+  started: datetime,
+  args: dict[str, str],
+) -> str:
+  who = f" {app_id}" if app_id else ""
+  lines = [
+    f"# kelso {verb}{who}",
+    f"# started {started.isoformat(timespec='seconds')}",
+    f"# pid {os.getpid()}",
+  ]
+  arg_text = " ".join(f"{k}={v}" for k, v in sorted(args.items()))
+  if arg_text:
+    lines.append(f"# args: {arg_text}")
+  return "\n".join(lines) + "\n\n"
+
+
+def _run_trailer(status: str, finished: datetime, duration_ms: int) -> str:
+  return (
+    f"# — {status} · finished {finished.isoformat(timespec='seconds')}"
+    f" · {duration_ms / 1000:.1f}s\n"
+  )
+
+
+def _new_relpath(
+  ctx: KelsoCtx, app_id: AppID | None, started: datetime, verb: str
+) -> str:
+  directory = ctx.config.activity_root
+  directory.mkdir(parents=True, exist_ok=True)
+  return _run_file(directory, started, verb, app_id).name
+
+
+def begin_run(
+  ctx: KelsoCtx,
+  verb: str,
+  args: dict[str, str],
+  *,
+  app_id: AppID | None,
+  started: datetime,
+) -> str:
+  relpath = _new_relpath(ctx, app_id, started, verb)
+  path = ctx.config.activity_root / relpath
+  path.write_text(_run_header(verb, app_id, started, args))
+  return relpath
+
+
+def finish_run(
+  ctx: KelsoCtx,
+  relpath: str,
+  verb: str,
+  *,
+  app_id: AppID | None,
+  status: str,
+  started: datetime,
+  finished: datetime,
+  started_by: str,
+  args: dict[str, str] | None = None,
+) -> None:
+  path = ctx.config.activity_root / relpath
+  path.parent.mkdir(parents=True, exist_ok=True)
+  duration_ms = max(0, int((finished - started).total_seconds() * 1000))
+  with open(path, "a", encoding="utf-8") as f:
+    f.write(_run_trailer(status, finished, duration_ms))
+  ctx.activity_log.write(
+    _index_key(app_id),
+    json.dumps(
+      {
+        "verb": verb,
+        "args": args or {},
+        "status": status,
+        "ms": duration_ms,
+        "log": relpath,
+        "started_by": started_by,
+      },
+      separators=(",", ":"),
+    ),
+  )
+  _prune(path.parent)
+
+
+@contextmanager
+def _capture_kelso_logging(stream: io.TextIOBase) -> Iterator[None]:
+  handler = logging.StreamHandler(stream)
+  handler.setLevel(logging.INFO)
+  formatter = logging.Formatter(
+    "%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%SZ"
+  )
+  formatter.converter = time.gmtime
+  handler.setFormatter(formatter)
+  kelso_logger = logging.getLogger("kelso")
+  previous_level = kelso_logger.level
+  if kelso_logger.getEffectiveLevel() > logging.INFO:
+    kelso_logger.setLevel(logging.INFO)
+  kelso_logger.addHandler(handler)
+  try:
+    yield
+  finally:
+    kelso_logger.removeHandler(handler)
+    kelso_logger.setLevel(previous_level)
+
+
+class _Sink(io.TextIOBase):
+  def __init__(self, log: io.TextIOBase, echo: TextIO | None = None) -> None:
+    self._log = log
+    self._echo = echo
+
+  def write(self, s: str) -> int:
+    self._log.write(s)
+    self._log.flush()
+    if self._echo is not None:
+      self._echo.write(s)
+      self._echo.flush()
+    return len(s)
+
+  def flush(self) -> None:
+    self._log.flush()
+    if self._echo is not None:
+      self._echo.flush()
+
+
+class Detached(RuntimeError):
+  pass
+
+
+class Activity:
+  def __init__(
+    self,
+    ctx: KelsoCtx,
+    verb: str,
+    *,
+    started_by: str,
+    app: AppID | str | None = None,
+    args: dict[str, str] | None = None,
+    echo: TextIO | None = None,
+    echo_logs: bool = True,
+    capture_docker: bool = True,
+  ) -> None:
+    self.ctx = ctx
+    self.echo_logs = echo_logs
+    self.capture_docker = capture_docker
+    self.started_by = started_by
+    self.verb = verb
+    self.app = _as_app_id(app)
+    self.args = dict(args or {})
+    self.echo = echo
+    self.log: str | None = None
+    self.error: str | None = None
+    self._started: datetime | None = None
+    self._file: TextIO | None = None
+    self._sink: _Sink | None = None
+    self._stack: ExitStack | None = None
+    self._token: Token | None = None
+
+  def __enter__(self) -> Activity:
+    running = _running.get()
+    if running is not None:
+      raise RuntimeError(
+        f"{self.verb} cannot record an activity inside {running.verb}'s"
+      )
+    self._started = datetime.now(UTC)
+    self.log = begin_run(
+      self.ctx, self.verb, self.args, app_id=self.app, started=self._started
+    )
+    self._file = open(  # noqa: SIM115 - closed in __exit__
+      self.ctx.config.activity_root / self.log, "a", encoding="utf-8", buffering=1
+    )
+    self._sink = _Sink(self._file, self.echo)
+    logs = self._sink if self.echo_logs else _Sink(self._file)
+    self._stack = ExitStack()
+    self._stack.enter_context(_capture_kelso_logging(logs))
+    if self.capture_docker:
+      self._stack.enter_context(sink_output(self._sink))
+    self._token = _running.set(self)
+    return self
+
+  def __exit__(self, exc_type, exc, tb) -> None:
+    if self._token is not None:
+      _running.reset(self._token)
+      self._token = None
+    detached = isinstance(exc, Detached)
+    if detached or _succeeded(exc):
+      exc = None
+    if self._stack is not None:
+      self._stack.close()
+    if self._sink is not None:
+      # IOBase flushes on garbage collection, so close it while its file is open.
+      self._sink.close()
+    if exc is not None:
+      self.error = _describe(exc)
+    if self._file is not None:
+      # The file only: an attended caller prints the error itself.
+      if self.error is not None:
+        self._file.write(f"Error: {self.error}\n")
+      if detached:
+        self._file.write(DETACH_NOTE)
+        if self.echo is not None:
+          self.echo.write(DETACH_NOTE)
+      self._file.close()
+    self._sink = None
+    self._file = None
+    self._stack = None
+    if self.log is not None and self._started is not None:
+      try:
+        finish_run(
+          self.ctx,
+          self.log,
+          self.verb,
+          app_id=self.app,
+          status=DETACHED if detached else OK if exc is None else ERROR,
+          args=self.args,
+          started=self._started,
+          finished=datetime.now(UTC),
+          started_by=self.started_by,
+        )
+      except Exception:  # noqa: BLE001 - a log failure must not hide the block's own error
+        logger.exception("could not record activity for `%s`", self.verb)
+    return detached
+
+  def write(self, text: str) -> None:
+    if self._sink is None:
+      raise RuntimeError(f"{self.verb} activity is not running")
+    self._sink.write(text)
+
+  def subprocess(
+    self,
+    cmd: list[str],
+    *,
+    parse_json: bool = False,
+    env: dict[str, str] | None = None,
+    cwd: str | os.PathLike[str] | None = None,
+  ) -> Any:
+    if self._sink is None:
+      raise RuntimeError(f"{self.verb} activity is not running")
+    run_env = {**os.environ, **env} if env else None
+    if parse_json:
+      result = subprocess.run(cmd, capture_output=True, text=True, env=run_env, cwd=cwd)
+      if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        raise RuntimeError(
+          f"Command {cmd[0]!r} exited with status {result.returncode}"
+          + (f": {detail}" if detail else "")
+        )
+      try:
+        return json.loads(result.stdout)
+      except ValueError as e:
+        raise RuntimeError(f"Command {cmd[0]!r} did not return JSON: {e}") from e
+
+    proc = subprocess.Popen(
+      cmd,
+      cwd=cwd,
+      stdout=subprocess.PIPE,
+      stderr=subprocess.STDOUT,
+      text=True,
+      env=run_env,
+    )
+    stdout = proc.stdout
+    assert stdout is not None
+    try:
+      for line in iter(stdout.readline, ""):
+        self._sink.write(line)
+    finally:
+      stdout.close()
+      code = proc.wait()
+    if code != 0:
+      raise RuntimeError(f"Command {cmd[0]!r} exited with status {code}")
+    return None
+
+
+def _as_app_id(app: AppID | str | None) -> AppID | None:
+  if not app:
+    return None
+  if isinstance(app, AppID):
+    return app
+  try:
+    return AppID(app)
+  except ValueError:
+    return None
+
+
+def _succeeded(exc: BaseException | None) -> bool:
+  return exc is None or (isinstance(exc, SystemExit) and exc.code in (0, None))
+
+
+def _describe(exc: BaseException) -> str:
+  if isinstance(exc, ValueError | RuntimeError):
+    return str(exc)
+  if isinstance(exc, SystemExit):
+    return f"exited with status {exc.code}"
+  return f"{type(exc).__name__}: {exc}"
+
+
+def _prune(directory: Path) -> None:
+  files = sorted(p for p in directory.iterdir() if p.suffix == ".log")
+  for stale in files[: max(0, len(files) - KEEP_RUNS)]:
+    try:
+      stale.unlink()
+    except OSError as e:  # pragma: no cover - a prune must never fail a run
+      logger.warning("could not prune %s: %s", stale, e)
+
+
+def list_runs(
+  ctx: KelsoCtx,
+  *,
+  app: str | None = None,
+  verb: str | None = None,
+  limit: int = 20,
+) -> list[dict[str, Any]]:
+  key = _index_key(AppID(app)) if app and app != KELSO_DIR else None
+  runs: list[dict[str, Any]] = []
+  for record_key, entry in ctx.activity_log.history(suffix="/run"):
+    if key is not None and record_key != key:
+      continue
+    if app == KELSO_DIR and record_key != _index_key(None):
+      continue
+    try:
+      record = json.loads(entry.value)
+    except json.JSONDecodeError:
+      continue
+    if verb is not None and record.get("verb") != verb:
+      continue
+    relpath = record.get("log", "")
+    app_id = record_key.removeprefix("apps/").removesuffix("/run")
+    runs.append(
+      {
+        "ts": entry.ts,
+        "app_id": None if record_key == _index_key(None) else app_id,
+        "verb": record.get("verb", ""),
+        "args": record.get("args", {}),
+        "status": record.get("status", ""),
+        "duration_ms": record.get("ms"),
+        "log": relpath,
+        "started_by": record.get("started_by", ""),
+        "available": bool(relpath) and (ctx.config.activity_root / relpath).is_file(),
+      }
+    )
+  runs.reverse()
+  return runs[: max(0, limit)]
+
+
+def run_state(text: str) -> str:
+  last = text.rstrip().rsplit("\n", 1)[-1]
+  ended = re.fullmatch(r"# — (\w+) · finished .*", last)
+  if ended:
+    return ended[1]
+  pid = re.search(r"^# pid (\d+)$", text, re.M)
+  started = re.search(r"^# started (\S+)$", text, re.M)
+  alive = (
+    pid
+    and started
+    and psutil.pid_exists(int(pid[1]))
+    and datetime.fromisoformat(started[1]).timestamp() >= psutil.boot_time()
+  )
+  return RUNNING if alive else KILLED
+
+
+def read_run_log(ctx: KelsoCtx, filename: str) -> str:
+  if not FILENAME_RE.fullmatch(filename):
+    raise ValueError(f"No run log named {filename!r}")
+  path = (ctx.config.activity_root / filename).resolve()
+  root = ctx.config.activity_root.resolve()
+  if not path.is_relative_to(root) or not path.is_file():
+    raise ValueError(f"No run log named {filename!r}")
+  return path.read_text()

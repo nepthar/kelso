@@ -1,0 +1,33 @@
+{#- A shell on the host or in an app's run unit: the terminal fills everything
+  under the header. `layout` is solo.html for the popped-out window (`?pop=1`),
+  where the terminal is all there is. `src` is empty when nothing runs. -#}
+{% extends layout %}
+{% from "macros.html" import menu %}
+{% from "shared.html" import card, empty, status %}
+
+{% block head %}{% if src %}<link rel="stylesheet" href="{{ asset('vendor/xterm-6.0.0/xterm.css') }}">{% endif %}{% endblock %}
+
+{% block title %}{% if app_id %}<img class="app-icon" src="/icons/{{ app_id|urlencode }}" alt="">{% endif %}<h1>{{ title }}</h1>{% endblock %}
+
+{% block headnote %}{% if src %}<span id="terminal-status">{{ status('connecting') }}</span><span class="mono muted" id="terminal-size"></span>{% endif %}{% endblock %}
+
+{% block actions %}{% if commands %}{% call menu('Commands', cls='unit-commands') %}
+{% for c in commands %}<div><span class="mono">{{ c.name }}</span>{% if c.get('desc') %} <span class="muted">{{ c.desc }}</span>{% endif %}<pre>{{ c.cmd }}</pre></div>{% endfor %}
+{% endcall %}{% endif %}{% endblock %}
+
+{% block toolbar %}{% if src %}<button type="button" class="ribbon" id="terminal-reconnect">{{ glyph('refresh') }}<span>Reconnect</span></button><button type="button" class="ribbon" id="terminal-pop" data-pop="{{ pop }}">{{ glyph('external') }}<span>Pop out</span></button>{% endif %}{% endblock %}
+
+{% block content %}
+{% if src %}
+<div id="terminal" class="terminal" data-src="{{ src }}"></div>
+<div class="shell-away" id="terminal-away" hidden><div class="notice"><b>Shell is open in another window.</b> <button type="button" id="terminal-back">Bring it back</button></div></div>
+{% else %}
+{% call card() %}{{ empty('Nothing in this app is running. Start it to open a shell.') }}{% endcall %}
+{% endif %}
+{% endblock %}
+
+{% block scripts %}{% if src %}
+<script src="{{ asset('vendor/xterm-6.0.0/xterm.js') }}"></script>
+<script src="{{ asset('vendor/xterm-addon-fit-0.11.0/addon-fit.js') }}"></script>
+<script src="{{ asset('js/terminal.js') }}"></script>
+{% endif %}{% endblock %}

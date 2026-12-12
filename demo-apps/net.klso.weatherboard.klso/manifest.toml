@@ -1,0 +1,29 @@
+[app]
+version      = "0.1.0"
+display_name = "Weather Board"
+description  = "A weather board for the hallway tablet"
+author       = "Kelso"
+url          = "https://github.com/nepthar/kelso"
+network_mode = "restrict"
+
+[connections]
+weather = { kind = "web", hosts = ["open-meteo.com"], desc = "Forecasts and place lookup, from Open-Meteo" }
+
+[config]
+place = { default = "Kelso Mountains, California", desc = "The town to show, as Name or Name, Region" }
+units = { default = "fahrenheit", desc = "fahrenheit or celsius" }
+
+[volumes]
+board = { kind = "app", src = "board.py" }
+data  = { kind = "data", desc = "Where the place is, once looked up" }
+cache = { kind = "temp", desc = "The last forecast, kept for 15 minutes" }
+
+[run.main]
+image       = "python:3.12-alpine"
+cmd         = ["python", "/app/board.py"]
+volumes     = { board = "/app/board.py", data = "/data", cache = "/cache" }
+env         = { PLACE = "${place}", UNITS = "${units}", PYTHONUNBUFFERED = "1" }
+healthcheck = ["python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz', timeout=3)"]
+
+[run.main.routes]
+main = { port = "8080" }

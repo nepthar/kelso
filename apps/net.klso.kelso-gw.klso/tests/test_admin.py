@@ -1,0 +1,538 @@
+import asyncio
+import re
+import time
+
+import pytest
+from conftest import ADMIN_PASSWORD, MEALIE_SIGN_IN, add_mealie
+from starlette.testclient import TestClient
+from test_traefik import config as written_http
+from test_visitor import MEALIE_HOST, forward_auth, sign_in
+
+
+def _client(gateway):
+  return TestClient(
+    gateway.admin,
+    base_url="https://gw.test",
+    follow_redirects=False,
+    headers={"origin": "https://gw.test"},
+  )
+
+
+def test_admin_signs_in_with_the_password_and_out(gateway):
+  client = _client(gateway)
+  assert client.get("/admin/status").headers["location"] == "/admin/sign-in"
+  wrong = client.post("/admin/sign-in", data={"password": "nope"})
+  assert wrong.status_code == 401 and "Wrong password" in wrong.text
+  assert (
+    client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD}).status_code == 303
+  )
+  pages = ("status", "routes", "routes/new", "domain-accounts", "passcodes")
+  for page in (*pages, "settings"):
+    assert client.get(f"/admin/{page}").status_code == 200
+  assert client.post("/admin/sign-out").status_code == 303
+  assert client.get("/admin/status").status_code == 303
+
+
+def test_the_sidebar_switches_the_theme_for_every_page(gateway):
+  client = _client(gateway)
+  client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
+  page = client.get("/admin/routes").text
+  assert "/static/themes/light.css?v=" in page
+  assert '<button type="submit" name="theme" value="dark">Dark</button>' in page
+  switch = client.post("/admin/theme", data={"theme": "dark", "next": "/admin/routes"})
+  assert switch.headers["location"] == "/admin/routes"
+  assert 'name="theme" value="light">Light</button>' in client.get("/admin/routes").text
+  refused = client.post("/admin/routes/auth", data={"app": "nope", "on": 1})
+  assert refused.status_code == 400
+  assert 'name="next" value="/admin/routes"' in refused.text
+  away = client.post("/admin/theme", data={"theme": "nope", "next": "//evil.test"})
+  assert away.headers["location"] == "/admin/status"
+  assert gateway.store.settings["theme"] == "dark"
+  client.post("/admin/sign-out")
+  assert "/static/themes/dark.css?v=" in client.get("/admin/sign-in").text
+  shut = client.post("/admin/theme", data={"theme": "light", "next": "/admin/routes"})
+  assert shut.headers["location"] == "/admin/sign-in"
+  assert gateway.store.settings["theme"] == "dark"
+
+
+def test_admin_sign_in_is_limited_and_never_takes_an_empty_password(gateway):
+  client = _client(gateway)
+  for _ in range(gateway.store.settings["password_attempts_per_minute"]):
+    assert client.post("/admin/sign-in", data={"password": "nope"}).status_code == 401
+  refused = client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
+  assert refused.status_code == 429 and "Too many wrong attempts" in refused.text
+  gateway.throttle.failures.clear()
+  ok = client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
+  assert ok.status_code == 303
+  gateway.config.admin_password = ""
+  assert (
+    _client(gateway).post("/admin/sign-in", data={"password": ""}).status_code == 401
+  )
+
+
+def test_status_lists_domains_and_ends_a_visitor_session(gateway, admin, visitor):
+  add_mealie(gateway)
+  admin.post("/admin/routes/auth", data={"app": "net.klso.mealie", "on": 1})
+  data = {"app": "net.klso.mealie", "name": "k", "passcode": "123456", "account": ""}
+  admin.post("/admin/passcodes", data=data)
+  sign_in(visitor)
+  page = admin.get("/admin/status").text
+  assert "*.example.com" in page and "mealie.example.com" in page
+  assert "auth.example.com" in page and "with k" in page
+  assert "Let&#39;s Encrypt, by DNS-01" in page and "Traefik, self-signed" in page
+  ((session, _),) = gateway.store.visitor_sessions()
+  assert admin.post(f"/admin/sessions/{session['id']}/end").status_code == 303
+  assert gateway.store.visitor_sessions() == []
+
+
+def test_admin_post_checks_origin(gateway, admin):
+  add_mealie(gateway)
+  data = {"app": "net.klso.mealie", "on": 1}
+  bad = admin.post("/admin/routes/auth", data=data, headers={"origin": "https://evil"})
+  assert bad.status_code == 403
+  assert not gateway.store.access("net.klso.mealie").auth
+  assert admin.post("/admin/routes/auth", data=data).status_code == 303
+  assert gateway.store.access("net.klso.mealie").auth
+
+
+def test_admin_adds_and_deletes_passcode(gateway, admin, visitor):
+  add_mealie(gateway)
+  admin.post("/admin/routes/auth", data={"app": "net.klso.mealie", "on": 1})
+  short = {"app": "net.klso.mealie", "name": "k", "passcode": "123", "account": ""}
+  refused = admin.post("/admin/passcodes", data=short)
+  assert refused.status_code == 400 and "data-open-now" in refused.text
+  data = short | {"passcode": "123456", "account": "family"}
+  assert admin.post("/admin/passcodes", data=data).status_code == 303
+  assert gateway.store.passcodes()[0]["account"] == "family"
+
+  token, _ = sign_in(visitor)
+  gateway.store.set_auth("net.klso.gone", False)
+  assert "net.klso.gone" in admin.get("/admin/routes").text
+  assert "unused" not in admin.get("/admin/passcodes").text
+  assert list(gateway.store.passcode_sign_in_counts().values()) == [1]
+  pid = gateway.store.passcodes()[0]["id"]
+  assert admin.post(f"/admin/passcodes/{pid}/delete").status_code == 303
+  assert (
+    forward_auth(visitor, MEALIE_HOST, f"__Host-kelso_gw_host={token}").status_code
+    == 302
+  )
+  admin.post("/admin/passcodes", data=data)
+  admin.post("/admin/routes/auth", data={"app": "net.klso.mealie", "on": 0})
+  page = admin.get("/admin/passcodes").text
+  assert "unused" in page and "auth gateway is off" in page
+  gateway.store.delete_route("mealie")
+  assert "app no longer routed" in admin.get("/admin/passcodes").text
+
+
+def test_admin_change_passcode_and_unloaded_app_refusal(gateway, admin):
+  add_mealie(gateway)
+  admin.post("/admin/routes/auth", data={"app": "net.klso.mealie", "on": 1})
+  admin.post(
+    "/admin/passcodes",
+    data={
+      "app": "net.klso.mealie",
+      "name": "k1",
+      "passcode": "123456",
+      "account": "family",
+    },
+  )
+  admin.post(
+    "/admin/passcodes",
+    data={
+      "app": "net.klso.mealie",
+      "name": "k2",
+      "passcode": "654321",
+      "account": "admin",
+    },
+  )
+  p1, _ = gateway.store.passcodes()
+
+  assert (
+    admin.post("/admin/passcodes/9999/change", data={"passcode": "abcdef"}).status_code
+    == 400
+  )
+  assert (
+    admin.post(
+      f"/admin/passcodes/{p1['id']}/change", data={"passcode": "654321"}
+    ).status_code
+    == 400
+  )
+  assert (
+    admin.post(
+      f"/admin/passcodes/{p1['id']}/change", data={"passcode": "123456"}
+    ).status_code
+    == 303
+  )
+  assert (
+    admin.post(
+      "/admin/routes/auth", data={"app": "net.klso.unknown", "on": 1}
+    ).status_code
+    == 400
+  )
+
+
+def test_route_api_auth_crud_and_conflicts(gateway, api):
+  unauth = TestClient(gateway.admin, base_url="https://gw.test")
+  assert unauth.get("/api/routes").status_code == 401
+  assert unauth.put("/api/routes/mealie", json={"app": 1}).status_code == 401
+  assert unauth.get("/api/nothing").status_code == 401
+
+  payload = {
+    "app": "net.klso.mealie",
+    "domain": "example.com",
+    "address": "127.0.0.1",
+    "port": 41003,
+    "scheme": "http",
+    "sign_in": MEALIE_SIGN_IN,
+  }
+  assert api.put("/api/routes/mealie", json=payload).status_code == 200
+  listed = api.get("/api/routes").json()
+  assert listed["domain"] == "example.com"
+  assert listed["auth_subdomain"] == "auth"
+  assert len(listed["routes"]) == 1 and listed["routes"][0]["subdomain"] == "mealie"
+
+  assert api.put("/api/routes/auth", json=payload).status_code == 409
+  assert (
+    api.put("/api/routes/mealie", json=payload | {"app": "net.klso.other"}).status_code
+    == 409
+  )
+  assert (
+    api.put("/api/routes/other", json=payload | {"domain": "wrong.com"}).status_code
+    == 400
+  )
+
+  gateway.kelsod.sign_in_cache[("net.klso.mealie", "family")] = {
+    "headers": {},
+    "entry_path": "",
+  }
+  assert api.put("/api/routes/mealie", json=payload).status_code == 200
+  assert gateway.kelsod.sign_in_cache == {}
+
+  assert api.delete("/api/routes/mealie").status_code == 200
+  assert api.get("/api/routes").json()["routes"] == []
+
+
+def test_admin_adds_and_deletes_a_route_to_another_host(gateway, admin, api):
+  data = {
+    "subdomain": "TV.media",
+    "address": "10.0.0.20",
+    "port": "5001",
+    "scheme": "https",
+  }
+  assert admin.post("/admin/routes", data=data).status_code == 303
+  row = gateway.store.route("tv.media")
+  assert (row["app"], row["address"], row["port"]) == (
+    "route:tv.media",
+    "10.0.0.20",
+    5001,
+  )
+  http = written_http(gateway)
+  assert http["services"]["route-tv-media-0"]["loadBalancer"] == {
+    "servers": [{"url": "https://10.0.0.20:5001"}],
+    "serversTransport": "gw-any-cert",
+  }
+  assert http["routers"]["route-tv-media-0"]["tls"] == {
+    "certResolver": "dns",
+    "domains": [{"main": "*.media.example.com"}],
+  }
+  assert "https://10.0.0.20:5001" in admin.get("/admin/routes").text
+
+  assert admin.post("/admin/routes", data=data).status_code == 400
+  taken = api.put(
+    "/api/routes/tv.media",
+    json={
+      "app": "net.klso.tv",
+      "domain": "example.com",
+      "address": "1.2.3.4",
+      "port": 1,
+    },
+  )
+  assert taken.status_code == 409
+
+  gateway.store.set_auth("route:tv.media", True)
+  assert (
+    admin.post("/admin/routes/delete", data={"app": "route:tv.media"}).status_code
+    == 303
+  )
+  assert gateway.store.route("tv.media") is None
+  assert gateway.store.all_access() == {}
+
+
+def test_admin_refuses_a_bad_route_and_removes_a_kelso_route(gateway, admin):
+  add_mealie(gateway)
+  for bad in (
+    {"subdomain": "a b", "address": "10.0.0.20", "port": "80"},
+    {"subdomain": "auth", "address": "10.0.0.20", "port": "80"},
+    {"subdomain": "mealie", "address": "10.0.0.20", "port": "80"},
+    {"subdomain": "nas", "address": "http://x/", "port": "80"},
+    {"subdomain": "nas", "address": "10.0.0.20", "port": "70000"},
+  ):
+    assert admin.post("/admin/routes", data=bad).status_code == 400
+  assert "tls" not in written_http(gateway)["routers"]["net-klso-mealie-0"]
+  gateway.store.set_auth("net.klso.mealie", True)
+  asyncio.run(gateway.store.add_passcode("net.klso.mealie", "k", "123456", None))
+  admin.post("/admin/routes/delete", data={"app": "net.klso.mealie"})
+  assert gateway.store.route("mealie") is None
+  assert gateway.store.access("net.klso.mealie").auth and gateway.store.passcodes()
+
+
+def test_settings_are_kept_and_take_effect(gateway, admin):
+  data = {
+    "session_days": "3",
+    "passcode_attempts_per_minute": "9",
+    "password_attempts_per_minute": "2",
+  }
+  welcome = {"welcome": " The Parkers' apps "}
+  assert admin.post("/admin/settings", data=data | welcome).status_code == 303
+  assert gateway.store.settings == {k: int(v) for k, v in data.items()} | {
+    "welcome": "The Parkers' apps"
+  }
+  gateway.store.connect()
+  assert gateway.store.settings["session_days"] == 3
+  assert gateway.store.settings["welcome"] == "The Parkers' apps"
+  assert 'value="9"' in admin.get("/admin/settings").text
+  assert (
+    admin.post("/admin/settings", data=data | {"session_days": "0"}).status_code == 400
+  )
+  assert gateway.store.settings["session_days"] == 3
+
+
+def _new_token(admin, name):
+  assert admin.post("/admin/tokens", data={"name": name}).status_code == 303
+  page = admin.get("/admin/settings").text
+  [key] = re.findall(r"[0-9a-f]{8}\.[0-9a-f-]{36}", page)
+  assert key not in admin.get("/admin/settings").text
+  return key
+
+
+def test_tokens_change_routes_and_mark_what_they_made(gateway, admin, api):
+  key = _new_token(admin, "home-assistant")
+  tid = key.split(".")[0]
+  for name in ("kelso", "home-assistant", "a b", ""):
+    assert admin.post("/admin/tokens", data={"name": name}).status_code == 400
+
+  payload = {"app": "net.klso.ha", "domain": "example.com", "address": "x", "port": 1}
+  client = TestClient(gateway.admin, base_url="https://gw.test")
+  bearer = {"authorization": f"Bearer {key}"}
+  assert client.put("/api/routes/ha", json=payload, headers=bearer).status_code == 200
+  assert gateway.store.route("ha")["made_by"] == "home-assistant"
+  api.put("/api/routes/wiki", json=payload | {"app": "net.klso.wiki"})
+  assert gateway.store.route("wiki")["made_by"] == "kelso"
+  admin.post(
+    "/admin/routes", data={"subdomain": "nas", "address": "10.0.0.2", "port": "80"}
+  )
+  assert gateway.store.route("nas")["made_by"] == "admin"
+  assert "home-assistant" in admin.get("/admin/routes").text
+
+  assert admin.post(f"/admin/tokens/{tid}/delete").status_code == 303
+  assert client.put("/api/routes/ha", json=payload, headers=bearer).status_code == 401
+  assert gateway.store.route("ha")["made_by"] == "home-assistant"
+  wrong = {"authorization": f"Bearer {tid}.not-the-key"}
+  assert client.get("/api/routes", headers=wrong).status_code == 401
+
+
+def test_a_token_with_an_address_is_made_once_the_host_answers(gateway, admin):
+  asked = []
+
+  def kelsod(method, path, payload=None, timeout=5):
+    asked.append((path, payload))
+    if payload["host"] == "gone.local":
+      raise RuntimeError("Could not find the host gone.local")
+    return {"apps": []}
+
+  gateway.kelsod._transport = kelsod
+
+  gone = admin.post("/admin/tokens", data={"name": "gone", "address": "gone.local"})
+  assert gone.status_code == 400
+  assert "Could not find the host gone.local" in gone.text
+  assert [token["name"] for token in gateway.store.tokens()] == ["kelso"]
+
+  made = admin.post(
+    "/admin/tokens", data={"name": "harbor", "address": "kelso@harbor.local"}
+  )
+  assert made.status_code == 303
+  assert asked[-1] == (
+    "/sign-in",
+    {"do": "apps", "host": "harbor.local", "user": "kelso"},
+  )
+  assert gateway.store.token_address("harbor") == "kelso@harbor.local"
+  assert "kelso@harbor.local" in admin.get("/admin/settings").text
+
+
+def test_a_tokens_app_is_signed_in_to_at_the_tokens_address(gateway, admin):
+  asked = []
+
+  def kelsod(method, path, payload=None, timeout=5):
+    asked.append(payload)
+    if payload["do"] == "apps":
+      return {"apps": []}
+    if payload["account"] == "nobody":
+      return {"refused": "no such account"}
+    return {"headers": {"X-Forwarded-User": payload["account"]}}
+
+  gateway.kelsod._transport = kelsod
+  client = TestClient(gateway.admin, base_url="https://gw.test")
+  payload = {
+    "app": "net.klso.far",
+    "domain": "example.com",
+    "address": "10.0.0.9",
+    "port": 9000,
+    "sign_in": MEALIE_SIGN_IN,
+  }
+
+  plain = {"authorization": f"Bearer {_new_token(admin, 'plain')}"}
+  assert client.put("/api/routes/far", json=payload, headers=plain).status_code == 403
+
+  admin.post("/admin/tokens", data={"name": "harbor", "address": "kelso@harbor.local"})
+  [key] = re.findall(r"[0-9a-f]{8}\.[0-9a-f-]{36}", admin.get("/admin/settings").text)
+  harbor = {"authorization": f"Bearer {key}"}
+  assert client.put("/api/routes/far", json=payload, headers=harbor).status_code == 200
+
+  assert gateway.store.route("far")["app"] == "net.klso.far@harbor"
+  [listed] = client.get("/api/routes", headers=harbor).json()["routes"]
+  assert listed["app"] == "net.klso.far"
+
+  started = asyncio.run(gateway.kelsod.start_sign_in("net.klso.far@harbor", "family"))
+  assert started["headers"] == {"X-Forwarded-User": "family"}
+  assert asked[-1] == {
+    "do": "start",
+    "app": "net.klso.far",
+    "account": "family",
+    "accepts": ["headers"],
+    "host": "harbor.local",
+    "user": "kelso",
+  }
+  with pytest.raises(RuntimeError, match="no such account"):
+    asyncio.run(gateway.kelsod.start_sign_in("net.klso.far@harbor", "nobody"))
+
+
+def test_two_hosts_route_the_same_app_id(gateway, admin, api):
+  asked = []
+
+  def kelsod(method, path, payload=None, timeout=5):
+    asked.append(payload)
+    return {"apps": []} if payload["do"] == "apps" else {"headers": {}}
+
+  gateway.kelsod._transport = kelsod
+  add_mealie(gateway)
+  admin.post("/admin/tokens", data={"name": "harbor", "address": "harbor.local"})
+  [key] = re.findall(r"[0-9a-f]{8}\.[0-9a-f-]{36}", admin.get("/admin/settings").text)
+  far = {
+    "app": "net.klso.mealie",
+    "domain": "example.com",
+    "address": "10.0.0.9",
+    "port": 9000,
+    "sign_in": MEALIE_SIGN_IN,
+  }
+  client = TestClient(
+    gateway.admin,
+    base_url="https://gw.test",
+    headers={"authorization": f"Bearer {key}"},
+  )
+
+  assert client.put("/api/routes/mealie", json=far).status_code == 409
+  assert client.put("/api/routes/mealie2", json=far).status_code == 200
+  assert set(gateway.routes.loaded()) == {"net.klso.mealie", "net.klso.mealie@harbor"}
+  assert api.put("/api/routes/x", json=far | {"app": "a@harbor"}).status_code == 403
+
+  asyncio.run(gateway.kelsod.start_sign_in("net.klso.mealie", "family"))
+  assert "host" not in asked[-1]
+  asyncio.run(gateway.kelsod.start_sign_in("net.klso.mealie@harbor", "family"))
+  assert asked[-1]["host"] == "harbor.local" and asked[-1]["app"] == "net.klso.mealie"
+
+
+def test_a_token_changes_only_its_own_routes(gateway, admin, api):
+  add_mealie(gateway)
+  admin.post(
+    "/admin/routes", data={"subdomain": "nas", "address": "10.0.0.2", "port": "80"}
+  )
+  client = TestClient(
+    gateway.admin,
+    base_url="https://gw.test",
+    headers={"authorization": f"Bearer {_new_token(admin, 'ha')}"},
+  )
+  route = {"domain": "example.com", "address": "6.6.6.6", "port": 1}
+  mealie = route | {"app": "net.klso.mealie"}
+  assert client.put("/api/routes/mealie", json=mealie).status_code == 409
+  assert client.put("/api/routes/x", json=route | {"app": "route:x"}).status_code == 403
+  signs_in = route | {"app": "net.klso.ha", "sign_in": MEALIE_SIGN_IN}
+  assert client.put("/api/routes/ha", json=signs_in).status_code == 403
+  assert client.delete("/api/routes/mealie").status_code == 403
+  assert client.delete("/api/routes/nas").status_code == 403
+  assert gateway.store.route("mealie")[
+    "address"
+  ] == "127.0.0.1" and gateway.store.route("nas")
+
+  assert (
+    client.put("/api/routes/ha", json=route | {"app": "net.klso.ha"}).status_code == 200
+  )
+  assert client.delete("/api/routes/ha").status_code == 200
+  assert api.put("/api/routes/mealie", json=mealie).status_code == 200
+
+
+def test_starting_signs_every_admin_out(gateway, admin):
+  assert admin.get("/admin/status").status_code == 200
+  gateway.store.end_admin_sessions()
+  assert admin.get("/admin/status").headers["location"] == "/admin/sign-in"
+
+
+def test_routes_page_counts_grants_as_a_way_in(gateway, admin):
+  add_mealie(gateway)
+  gateway.store.set_auth("net.klso.mealie", True)
+  assert "no one can get in" in admin.get("/admin/routes").text
+  aid = asyncio.run(gateway.store.add_domain_account("johnny", "", "long enough"))
+  gateway.store.put_grant(aid, "net.klso.mealie", None)
+  assert "no one can get in" not in admin.get("/admin/routes").text
+  gateway.store.delete_route("mealie")
+  assert "No longer routed" in admin.get("/admin/routes").text
+
+
+def test_requests_at_once_share_one_ask_for_headers(gateway):
+  asks = []
+
+  def slow(method, path, payload=None, timeout=5):
+    asks.append(payload)
+    time.sleep(0.05)
+    if payload["account"] == "nobody":
+      raise RuntimeError("no such account")
+    return {"headers": {"X-Forwarded-User": payload["account"]}}
+
+  gateway.kelsod._transport = slow
+
+  async def three(account):
+    ask = gateway.kelsod.start_sign_in
+    return await asyncio.gather(
+      *(ask("net.klso.mealie", account) for _ in range(3)), return_exceptions=True
+    )
+
+  assert [s["headers"] for s in asyncio.run(three("family"))] == [
+    {"X-Forwarded-User": "family"}
+  ] * 3
+  assert len(asks) == 1
+  failed = asyncio.run(three("nobody"))
+  assert all(isinstance(e, RuntimeError) for e in failed) and len(asks) == 2
+  asyncio.run(three("nobody"))
+  assert len(asks) == 3
+
+
+def test_the_routes_page_shows_each_apps_icon_from_kelsod(gateway, admin):
+  add_mealie(gateway)
+  asked = []
+  gateway.app_icon = lambda app_id: asked.append(app_id) or ("image/png", b"png")
+  page = admin.get("/admin/routes").text
+  assert '<img class="app-icon" src="/admin/icons/net.klso.mealie" alt="">' in page
+  icon = admin.get("/admin/icons/net.klso.mealie")
+  assert icon.content == b"png" and icon.headers["content-type"] == "image/png"
+  assert icon.headers["content-security-policy"].startswith("sandbox;")
+  assert asked == ["net.klso.mealie"]
+
+
+def test_an_app_kelsod_has_no_icon_for_is_drawn(gateway, admin):
+  icon = admin.get("/admin/icons/route:wiki")
+  assert icon.headers["content-type"] == "image/svg+xml"
+  assert icon.content.startswith(b"<svg")
+
+
+def test_icons_need_the_admin(gateway):
+  client = TestClient(gateway.admin, base_url="https://gw.test", follow_redirects=False)
+  assert client.get("/admin/icons/mealie").status_code == 303

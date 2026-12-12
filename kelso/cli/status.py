@@ -1,0 +1,330 @@
+import argparse
+import json
+import os
+import socket
+import time
+from dataclasses import dataclass
+from datetime import timedelta
+from pathlib import Path
+
+import psutil
+from tabulate import tabulate
+
+from kelso import VERSION
+from kelso.lib import views
+from kelso.lib.access import access_view
+from kelso.lib.app_inventory import CatalogEntry
+from kelso.lib.apps import AppID, read_last_app_action
+from kelso.lib.bundle import is_pathlike, load_bundle
+from kelso.lib.doctor import diagnose
+from kelso.lib.kelso import KelsoCtx
+from kelso.lib.metric import KELSO_DIRS, cpu_used_ratio
+from kelso.lib.net import waiting_note
+from kelso.lib.observations import RunState, observe
+from kelso.lib.receipt import published_urls, status_receipt
+from kelso.lib.run_layout import load_run_data, moved_route_binds
+from kelso.lib.spec import AppSpec
+from kelso.lib.util import fmt_size
+
+
+def register(subparsers) -> None:
+  parser = subparsers.add_parser(
+    "status",
+    help="Show the host, apps, routes, and storage; or one app",
+    description=(
+      "With APP, shows what APP resolves to -- a loaded app, or the bundle "
+      "`kelso start` would load it from -- then its state, version, containers "
+      "and routes. --all adds its access card, volumes and config. A name "
+      "that matches several apps is an error that lists them."
+    ),
+  )
+  parser.add_argument(
+    "apps",
+    nargs="*",
+    metavar="APP",
+    help="App IDs, their last parts, <app>@<repo>, or paths to bundles",
+  )
+  parser.add_argument(
+    "--all",
+    action="store_true",
+    help="With APP, also show its access card, volumes and config",
+  )
+  parser.add_argument(
+    "--json",
+    action="store_true",
+    help=(
+      "With APP, print what it resolves to and its access card, as JSON; one "
+      "line for each APP"
+    ),
+  )
+  parser.set_defaults(func=run)
+
+
+def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
+  # Every name before anything is printed.
+  targets = [_target(raw, ctx) for raw in args.apps]
+  for index, target in enumerate(targets):
+    if index and not args.json:
+      print()
+    _one_app(target, ctx, as_json=args.json, full=args.all)
+  if targets:
+    return
+  if args.json or args.all:
+    raise ValueError(f"{'--json' if args.json else '--all'} needs an APP")
+  with ctx.kelso_lock("status"):
+    sections = [
+      _host(),
+      _apps(ctx),
+      _routes(ctx),
+      _locations(ctx),
+      _volumes(ctx),
+      _backups(ctx),
+      _doctor(ctx),
+    ]
+  print("\n\n".join(sections))
+
+
+def _host() -> str:
+  uptime = timedelta(seconds=int(time.time() - psutil.boot_time()))
+  mem = psutil.virtual_memory()
+  swap = psutil.swap_memory()
+  load = " ".join(f"{n:.2f}" for n in os.getloadavg())
+  return "\n".join(
+    [
+      f"{socket.gethostname()} · kelso {VERSION} · up {uptime}",
+      f"CPU     {cpu_used_ratio():.0%} of {psutil.cpu_count()} cores, load {load}",
+      f"Memory  {mem.percent:.0f}% of {fmt_size(mem.total)}",
+      f"Swap    {swap.percent:.0f}% of {fmt_size(swap.total)}",
+    ]
+  )
+
+
+def _apps(ctx: KelsoCtx) -> str:
+  rows = []
+  for app in views.apps_view(ctx):
+    running, total = app["containers"]["running"], app["containers"]["total"]
+    config = app["configured"] or "-"
+    if app["changes_pending"] and running:
+      config += ", restart to apply"
+    spec = ctx.loaded_spec(app["app_id"])
+    note = waiting_note(spec, ctx) if spec is not None else ""
+    if note:
+      config += f", {note}"
+    rows.append(
+      (
+        app["app_id"],
+        f"{app['status']} {running}/{total}" if total else "-",
+        config,
+        app["last_action"] or "-",
+      )
+    )
+  if not rows:
+    return "Apps\nNone loaded."
+  table = tabulate(rows, headers=["APP", "STATUS", "CONFIG", "LAST ACTION"])
+  return f"Apps\n{table}"
+
+
+def _routes(ctx: KelsoCtx) -> str:
+  lines = []
+  for observation in ctx.observations():
+    try:
+      spec = ctx.loaded_spec(observation.app_id) if observation.loaded else None
+    except ValueError:
+      continue
+    if spec is None:
+      continue
+    for url in published_urls(spec, load_run_data(spec, ctx), ctx):
+      lines.append(f"{observation.app_id}: {url}")
+  return "Routes\n" + ("\n".join(lines) or "None published.")
+
+
+def _locations(ctx: KelsoCtx) -> str:
+  root = ctx.config.kelso_root
+  places = [
+    *(
+      (f"volumes/{kind}", path)
+      for kind, path in sorted(ctx.config.volume_roots.items())
+    ),
+    *((entry.name, entry.root(ctx)) for entry in KELSO_DIRS),
+  ]
+  rows = [("$kelso", str(root))]
+  rows += [(name, _where(path, root)) for name, path in places]
+  # Host volumes are the operator's own folders: kelso never creates them.
+  for tag, volume in sorted(ctx.config.host_volumes.items()):
+    missing = "" if volume.path.is_dir() else " (missing)"
+    rows.append((f"{tag} (host)", f"{_short(volume.path, root)}{missing}"))
+  return f"Locations\n{tabulate(rows, headers=['FOLDER', 'PATH'])}"
+
+
+def _where(path: Path, root: Path) -> str:
+  if path.is_symlink():
+    target = path.readlink()
+    if not target.is_absolute():
+      target = path.parent / target
+    shown = f"→ {_short(target, root)}"
+    return shown if path.exists() else f"{shown} (missing)"
+  if not path.exists():
+    return f"{_short(path, root)} (not created yet)"
+  return _short(path, root)
+
+
+def _short(path: Path, root: Path) -> str:
+  if path.is_relative_to(root):
+    return str(Path("$kelso") / path.relative_to(root))
+  return str(path)
+
+
+def _volumes(ctx: KelsoCtx) -> str:
+  rows = []
+  roots = views.volume_roots_view(ctx)
+  for root in roots:
+    if root["used"] is None:
+      rows.append((root["kind"], "-", "-", "path is missing"))
+      continue
+    total = root["used"] + root["available"]
+    free = root["available"]
+    rows.append(
+      (
+        root["kind"],
+        root["device"],
+        "-" if root["bytes"] is None else fmt_size(root["bytes"]),
+        f"{fmt_size(free)} ({free / total:.0%})",
+      )
+    )
+  headers = ["KIND", "DEVICE", "SIZE", "FREE"]
+  table = f"Volumes\n{tabulate(rows, headers=headers)}"
+  if any(root["used"] is not None and root["bytes"] is None for root in roots):
+    table += "\nNo sizes: kelsod is not recording them; see `kelso doctor`."
+  return table
+
+
+def _backups(ctx: KelsoCtx) -> str:
+  last = ctx.kelso_db.last_backup_run()
+  if last is None:
+    return "Backups    none yet; `kelso backup run` takes one"
+  outcome = f"{len(last['failed'])} failed" if last["failed"] else "ok"
+  return f"Backups    last {last['time']} ({last['reason']}), {outcome}"
+
+
+def _doctor(ctx: KelsoCtx) -> str:
+  prognosis = diagnose(ctx)
+  found = f"{len(prognosis.problems)} problems, {len(prognosis.warnings)} warnings"
+  if prognosis.problems or prognosis.warnings:
+    found += "; see `kelso doctor`"
+  return f"Doctor     {found}"
+
+
+@dataclass(frozen=True)
+class _Target:
+  app: AppID
+  entry: CatalogEntry | None
+  # The bundle's own spec, for one named by path.
+  spec: AppSpec | None = None
+
+
+def _target(raw: str, ctx: KelsoCtx) -> _Target:
+  if is_pathlike(raw):
+    source = Path(raw).expanduser().resolve()
+    spec = load_bundle(source).app_spec()
+    return _Target(spec.app, CatalogEntry(spec.app, source, None), spec)
+  name, _, repo = raw.partition("@")
+  app = ctx.inventory.app_id(name, repo=repo)
+  return _Target(app, ctx.inventory.bundle(app, repo))
+
+
+def _one_app(target: _Target, ctx: KelsoCtx, *, as_json: bool, full: bool) -> None:
+  app, entry = target.app, target.entry
+  if target.spec is not None:
+    assert entry is not None
+    with ctx.kelso_lock(f"status {entry.path}"):
+      if as_json:
+        print(json.dumps(_resolution(app, entry, target.spec, ctx)))
+        return
+      print(
+        status_receipt(target.spec, None, ctx, full=full, bundle_line=str(entry.path))
+      )
+    return
+
+  if as_json:
+    print(json.dumps(_resolution(app, entry, _json_spec(app, entry, ctx), ctx)))
+    return
+  with ctx.locked(f"status {app}", app):
+    loaded = ctx.loaded_spec(app)
+    spec = loaded or ctx.bundle_spec(app)
+    dev = ctx.dev_source(app) if loaded is not None else None
+
+    notes: tuple[str, ...] = ()
+    if loaded is not None:
+      if ctx.manifest_stale(app):
+        again = f"--dev {dev}" if dev else str(app)
+        notes += (
+          f"manifest has changed, `kelso load {again}` may be required to "
+          f"reflect changes",
+        )
+      observation = observe(app, ctx)
+      if observation.changes_pending and observation.running_count:
+        notes += (
+          f"config has changed since {app} started; restart to apply: "
+          f"`kelso restart {app}`",
+        )
+      if moved := moved_route_binds(loaded, ctx):
+        notes += (moved,)
+
+    state = ctx.run_state(app)
+    print(
+      status_receipt(
+        spec,
+        load_run_data(spec, ctx) if loaded is not None else None,
+        ctx,
+        full=full,
+        containers={c.run_unit: c.status or c.state for c in state.containers},
+        notes=notes,
+        bundle_line=_bundle_line(entry, loaded is not None, dev),
+        state_line=_state_line(state),
+        last_action=read_last_app_action(app, ctx) or "-",
+      )
+    )
+
+
+def _resolution(
+  app: AppID, entry: CatalogEntry | None, spec: AppSpec | None, ctx: KelsoCtx
+) -> dict:
+  return {
+    "app": str(app),
+    "loaded": app in ctx.inventory.loaded,
+    "bundle": str(entry.path) if entry else None,
+    "repo": entry.repo if entry else None,
+    "dev": str(dev) if (dev := ctx.dev_source(app)) else None,
+    "access": access_view(spec, ctx) if spec else [],
+  }
+
+
+def _json_spec(app: AppID, entry: CatalogEntry | None, ctx: KelsoCtx) -> AppSpec | None:
+  try:
+    if spec := ctx.loaded_spec(app):
+      return spec
+    return load_bundle(entry.path).app_spec() if entry else None
+  except (ValueError, RuntimeError):
+    return None
+
+
+def _bundle_line(entry: CatalogEntry | None, loaded: bool, dev: Path | None) -> str:
+  if dev is not None:
+    return f"dev app; its app folders are linked to {dev}, not copied"
+  where = "-" if entry is None else str(entry.path)
+  if entry is not None and entry.repo:
+    where += f" (repo {entry.repo})"
+  if loaded:
+    return f"loaded from {where}"
+  return f"not loaded; `kelso start` loads it from {where}"
+
+
+def _state_line(state: RunState) -> str:
+  total = len(state.containers)
+  if state.running_count:
+    return f"running, {state.running_count}/{total or state.running_count} containers"
+  if total and all(c.finished for c in state.containers):
+    return f"finished, 0/{total} containers"
+  if total:
+    return f"exited, 0/{total} containers"
+  return "not running"

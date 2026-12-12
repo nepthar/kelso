@@ -1,0 +1,87 @@
+{#- A table goes in `div.scroll` to run to the card's edges; anything else in
+  `div.card-body`. -#}
+{% from "shared.html" import icon_button, status, notice %}
+
+{#- A History graph from metrics.Graph: time runs left to right, peak at the top. -#}
+{% macro graph(g) -%}
+<figure class="graph">
+{% if g.line -%}
+<figcaption><span>{{ g.title }}</span><span class="mono muted">peak {{ "%.3g" | format(g.peak) }}</span></figcaption>
+<div class="track-plot graph-plot"><svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true" data-top="{{ g.peak }}"><polyline points="{{ g.line }}"/></svg><span class="cursor"></span><span class="graph-at"></span></div>
+<div class="graph-axis"><span>24 hours ago</span><span class="graph-when"></span><span>now</span></div>
+{%- else -%}
+<figcaption><span>{{ g.title }}</span></figcaption>
+<div class="graph-plot graph-lone">{% if g.only is none %}<span class="muted">No readings yet</span>{% else %}<b class="mono">{{ "%.3g" | format(g.only) }}</b><span class="muted">one reading so far</span>{% endif %}</div>
+{%- endif %}
+</figure>
+{%- endmacro %}
+
+{% macro count(n, word) -%}<span class="mono">{{ n }}</span> {{ word }}{{ "" if n == 1 else "s" }}{%- endmacro %}
+
+{% macro command_dialog(label, dialog, icon) -%}
+<button type="button" class="ribbon" data-open="{{ dialog }}">{{ glyph(icon) }}<span>{{ label }}</span></button>
+{%- endmacro %}
+
+{% macro glyph_button(label, icon, danger=false) -%}
+<button class="ribbon{{ ' danger' if danger }}">{{ glyph(icon) }}<span>{{ label }}</span></button>
+{%- endmacro %}
+
+{% macro strength() -%}
+<div class="strength">
+<table><caption>Passcode Strength</caption><thead><tr><th>Characters</th><th>Passcodes on app</th><th>Time to guess</th><th>Unit</th></tr></thead>
+<tbody><tr><td class="mono" data-k="chars">-</td><td class="mono" data-k="count">-</td><td data-k="size">-</td><td data-k="unit">-</td></tr></tbody></table>
+<p class="sub">Less if it is weak, like abc123.</p>
+</div>
+{%- endmacro %}
+
+{#- How an account mapping stands: in use, or why it is not. -#}
+{% macro mapping_status(app, access) -%}
+{% if app and access and access.auth %}{{ status("ok", "ok") }}
+{% elif not app %}{{ status("unused", "danger") }}
+<a class="sub" href="/admin/routes">app no longer routed</a>
+{% else %}{{ status("unused", "attention") }}
+<a class="sub" href="/admin/routes">auth gateway is off: anyone gets in</a>{% endif %}
+{%- endmacro %}
+
+{#- The app and app account fields of an account mapping, for a passcode or a
+  grant. `prefix` keeps ids apart; `chosen` is the form to show again;
+  `counts` gives each app's passcode count, for the passcode strength table. -#}
+{% macro mapping_fields(apps, prefix, chosen=none, counts=none) -%}
+<div class="field-row-stacked"><label for="{{ prefix }}-app">App</label>
+  <select id="{{ prefix }}-app" name="app" required>
+  {% for app in apps %}
+  <option value="{{ app.id }}"{% if counts is not none %} data-count="{{ counts.get(app.id, 0) + 1 }}"{% endif %} data-accounts="{{ app.accounts | join(',') if app.signs_in_as_account else '-' }}"{{ " selected" if chosen and chosen.app == app.id }}>{{ app.name }}</option>
+  {% endfor %}
+  </select></div>
+<div class="field-row-stacked"><label for="{{ prefix }}-account">Account</label>
+  <input id="{{ prefix }}-account" name="account" value="{{ chosen.account if chosen else '' }}" list="{{ prefix }}-accounts" autocomplete="off"><datalist id="{{ prefix }}-accounts"></datalist>
+  <span class="sub account-note"></span></div>
+{%- endmacro %}
+
+{#- Deactivates or activates a domain account. `back` is the page to return to;
+  `ribbon` draws it for the toolbar. -#}
+{% macro active_form(d, back="", ribbon=false) -%}
+<form method="post" action="/admin/domain-accounts/{{ d.id }}/active"{% if d.active %} data-confirm="Deactivate {{ d.username }}? Their browsers are signed out and they cannot sign in until you activate them again. Their grants are kept."{% endif %}>
+  <input type="hidden" name="active" value="{{ 0 if d.active else 1 }}"><input type="hidden" name="back" value="{{ back }}">
+  {% set label = "Deactivate" if d.active else "Activate" %}
+  {% if ribbon %}{{ glyph_button(label, "user-off" if d.active else "user-on") }}{% else %}{{ icon_button(label, "pause" if d.active else "play", submit=true) }}{% endif %}
+</form>
+{%- endmacro %}
+
+{% macro delete_form(d, ribbon=false) -%}
+<form method="post" action="/admin/domain-accounts/{{ d.id }}/delete" data-confirm="Delete {{ d.username }}? Their grants go too, and their browsers are signed out.">
+  {% if ribbon %}{{ glyph_button("Delete", "delete-outline", danger=true) }}{% else %}{{ icon_button("Delete domain account", "delete-outline", danger=true, submit=true) }}{% endif %}
+</form>
+{%- endmacro %}
+
+{#- The username and password form of the sign-in host. `app`, `ret` and `state`
+  send the browser on to an app afterwards; `only` says no other form shares the page. -#}
+{% macro domain_sign_in_form(error="", app=none, ret="", state="", only=false) -%}
+{% if error %}{{ notice(error, kind="error") }}{% endif %}
+<form method="post" action="/domain-sign-in">
+  {% if app %}<input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="return" value="{{ ret }}"><input type="hidden" name="state" value="{{ state }}">{% endif %}
+  <label>Username <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required{{ " autofocus" if not app or error }}></label>
+  <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
+  <button{{ ' class="default"' | safe if not app or only }}>Sign in</button>
+</form>
+{%- endmacro %}

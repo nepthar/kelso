@@ -1,0 +1,53 @@
+[app]
+version      = "1.0.6"
+display_name = "Kelso UI"
+description  = "Web interface for kelso: apps, repos, routes, volumes, backups and the host, in a browser"
+network_mode = "restrict"
+# Up with kelsod, and left running by "Stop all apps".
+run_group    = "always"
+
+[config]
+# Docker Desktop on macOS cannot carry the admin socket into a container: set
+# `port = N` under [kelsod] in config.toml, this to host.docker.internal:N, and
+# network.mode=open, since restrict lets nothing reach the host. Empty, the app
+# uses the socket, which is all a Linux host needs.
+api_address = { default = "", desc = "host:port of kelsod, instead of the admin socket" }
+admin_pass  = { secret = true, desc = "password for the web ui" }
+
+[adv_config]
+# Testing only: exactly "i-swear-im-just-testing-this" turns the password off
+# for anyone who can reach the page. Any other value leaves it on.
+no_password = { default = "off", desc = "Testing only: i-swear-im-just-testing-this turns the password off" }
+subdomain   = { default = "kelso" }
+
+[volumes]
+ui   = { kind = "app", src = "ui", desc = "The application"}
+venv = { kind = "temp", desc = "virtual env, dependencies, etc." }
+tls  = { kind = "data", desc = "self-signed cert for the https listener" }
+settings = { kind = "data", desc = "what is picked in Settings: the theme" }
+
+[connections]
+admin = { kind = "kelso.admin", desc = "kelsod's admin API, which this app is a face for" }
+pypi  = { kind = "web", hosts = ["pythonhosted.org"], desc = "Its Python packages, fetched by uv on the first start" }
+
+[run.main]
+image   = "ghcr.io/astral-sh/uv:0.9.30-python3.12-bookworm-slim"
+cmd     = ["/app/start.sh"]
+volumes = { ui = "/app", venv = "/venv", tls = "/tls", settings = "/settings" }
+routes  = { main = { port = "8080", scheme = "https", admin = true } }
+# Accepting a TCP connection is enough: every page sits behind the sign-in and a
+# self-signed certificate.
+healthcheck = ["python", "-c", "import socket; socket.create_connection(('localhost', 8080), 3)"]
+
+[run.main.env]
+KELSO_SOCKET            = "${conn.admin.socket}"
+KELSO_API               = "${api_address}"
+ADMIN_PASSWORD           = "${admin_pass}"
+KELSO_UI_NO_PASSWORD     = "${no_password}"
+KELSO_UI_ID              = "${klso.kelso_id}"
+TLS_DOMAIN               = "${klso.domain}"
+KELSO_UI_SETTINGS        = "/settings/settings.json"
+PORT                     = "8080"
+PYTHONUNBUFFERED         = "1"
+UV_PROJECT_ENVIRONMENT   = "/venv"
+UV_NO_MANAGED_PYTHON     = "1"

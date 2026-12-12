@@ -1,0 +1,51 @@
+from api import ApiError
+from fastapi import FastAPI, Request
+from fastapi.staticfiles import StaticFiles
+from frontdoor import front_door
+from pages import (
+  activity,
+  appicons,
+  apps,
+  backups,
+  catalog,
+  cleanup,
+  cron,
+  host,
+  jobs,
+  routes,
+  session,
+  settings,
+  shell,
+  volumes,
+)
+from web import STATIC, api_error, render
+
+# No /docs: one more surface behind the one password.
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+app.middleware("http")(front_door)
+app.add_exception_handler(ApiError, api_error)
+
+for feature in (
+  session,
+  apps,
+  host,
+  shell,
+  cleanup,
+  catalog,
+  volumes,
+  backups,
+  routes,
+  cron,
+  activity,
+  settings,
+  jobs,
+  appicons,
+):
+  app.include_router(feature.router)
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@app.get("/{path:path}")
+def not_found(request: Request, path: str):
+  return render(request, "not_found.html", "Not found", status_code=404)

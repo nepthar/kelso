@@ -1,0 +1,10 @@
+{% extends "frame.html" %}
+{% from "configform.html" import config_form %}
+
+{% block headnote %}{{ config.title }}{% endblock %}
+
+{% block content %}
+{{ config_form(config, '/routes/' ~ tag|urlencode, {'kind': kind} if kind else {}, title='Settings', cancel='/routes', note=config.get('note') or '') }}
+{% endblock %}
+
+{% block scripts %}<script src="{{ asset('js/configform.js') }}"></script>{% endblock %}

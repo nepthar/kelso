@@ -1,0 +1,207 @@
+{% extends "frame.html" %}
+{% from "macros.html" import byline, access_card, sub, tag, job_button, menu, app_status, error_card, fold_card, self_note %}
+{% from "shared.html" import command, command_gap, empty, icon_button, card, card_head, status, notice, out %}
+{% from "configform.html" import config_form %}
+{% set app_id = app.app_id %}
+{% set name = app.get('display_name') or app_id %}
+{% set here = '/apps/' ~ app_id|urlencode %}
+{% set loaded = app.get('state') == 'loaded' %}
+{% set containers = app.get('containers') or {} %}
+
+
+{% block title %}<img class="app-icon" src="/icons/{{ app_id|urlencode }}" alt=""><h1>{{ title }}</h1>{% endblock %}
+
+{% block headnote %}{{ app_status(app) }}
+{%- set facts = [] %}
+{%- if loaded and containers.get('total') %}{% do facts.append(containers.get('running', 0) ~ '/' ~ containers.total ~ ' units') %}{% endif %}
+{%- if app.get('version') %}{% do facts.append('v' ~ app.version) %}{% endif %}
+{%- if facts %} <span class="mono">{{ facts|join(' · ') }}</span>{% endif %}{% endblock %}
+
+{% block actions %}<span class="mono muted">{{ app_id }}</span>{% endblock %}
+
+{#- Logs, Shell, Manifest | Stop or Start, Restart, Reload | Back up, Remove.
+  Each verb opens the job dialog. Only one of start/stop can apply. -#}
+{% block toolbar %}
+{{ command('Logs', here ~ '/logs', icon='text-box-outline') }}
+{% if running|length == 1 %}{{ command('Shell', here ~ '/shell?unit=' ~ running[0]|urlencode, icon='console') }}
+{% elif running %}{% call menu('Shell', icon='console') %}{% for u in running %}<a class="mono" href="{{ here }}/shell?unit={{ u|urlencode }}">{{ u }}</a>{% endfor %}{% endcall %}
+{% endif %}
+{% if loaded %}{{ command('Manifest', here ~ '/manifest', icon='file-code-outline') }}{% endif %}
+{{ command_gap() }}
+{% if app.status not in ('stopped', 'finished', None) %}
+{{ job_button('Stop', 'stop', icon='stop', bar=true, tone='stop', title='Stop ' ~ name, args={'app': app_id},
+    desc='Stops ' ~ app_id ~ "'s containers. Its data, configuration and published routes are untouched.", warn=self_note(app_id)) }}
+{% else %}
+{{ job_button('Start', 'start', icon='play', bar=true, tone='go', title='Start ' ~ name, args={'app': app_id},
+    desc='Starts ' ~ app_id ~ ', loading it first if it is not loaded yet.', autorun=true) }}
+{% endif %}
+{{ job_button('Restart', 'restart', icon='restart', bar=true, title='Restart ' ~ name, args={'app': app_id},
+    enabled=app.status not in ('stopped', 'finished', None),
+    desc='Stops ' ~ app_id ~ ' and starts it again from its loaded copy, so configuration changed since it started takes effect.', warn=self_note(app_id)) }}
+{{ job_button('Reload', 'load', icon='reload', bar=true, title='Reload ' ~ name, args={'app': app_id},
+    desc='Stops ' ~ app_id ~ ' if it is running, rebuilds its loaded copy from the catalog copy (pending configuration and a changed manifest included), then starts it again if it was running. Data and its address are kept.', warn=self_note(app_id)) }}
+{{ command_gap() }}
+{{ job_button('Back up', 'backup', icon='database-export', bar=true, title='Back up ' ~ name, args={'app': app_id},
+    desc='Backs up ' ~ app_id ~ "'s data volumes, configuration and loaded copy, and the bulk volumes turned on in its configuration. The app is stopped for the moment its data is read and started again after.",
+    enabled=loaded) }}
+{#- A chooser, least lost first. Each needs the app stopped. -#}
+{{ job_button('Remove…', icon='delete-outline', bar=true, title='Remove ' ~ name, danger=true,
+    enabled=app.status in ('stopped', 'finished', None), why='Stop it first',
+    done='/apps',
+    desc='Pick how much of ' ~ name ~ ' to remove. None of these can be undone. To keep a copy of its data first, close this and Back up.',
+    choices=[
+      {'label': 'Clear temp and logs', 'verb': 'rm', 'args': {'app': app_id},
+       'desc': 'Takes it down and empties its temp and logs volumes. Its data and settings are kept, and Start brings it back. '},
+      {'label': 'Reset data', 'verb': 'rm', 'args': {'app': app_id, 'tier': 'reset'},
+       'desc': 'Takes it down and deletes every volume, so it starts as when first loaded. Its settings and secrets are kept, folders on this machine it was given are never touched, and Start brings it back. '},
+      {'label': 'Delete everything', 'verb': 'rm', 'args': {'app': app_id, 'tier': 'purge'},
+       'desc': 'Deletes every volume, its settings and secrets, and its address. The catalog copy stays, so it can be installed again. '},
+    ]) }}
+{% endblock %}
+
+{% block content %}
+<div class="app-top">
+{% call card('Info') %}
+{% if app.get('description') or app.get('author') or app.get('url') %}
+<div class="card-body"><p class="lede">{{ app.get('description') or '' }}</p>{{ byline(app) }}</div>
+{% endif %}
+{% if addresses %}
+<div class="scroll"><table class="addresses"><tbody>
+{% for route, url, admin in addresses %}
+<tr><td class="key">{{ route }}</td><td>{{ out(url) }}{% if admin %} {{ tag('admin', title='An admin route: not published by default') }}{% endif %}</td></tr>
+{% endfor %}
+</tbody></table></div>
+{% endif %}
+{% endcall %}
+{#- The Access card also says how the network is set: its Outbound row names
+  the mode, and a manifest that asked for another mode is noted under it. -#}
+{% set manifest_mode = net.manifest_mode if net else none %}
+{% call card('Access card') %}
+<div class="card-body">{{ access_card(app.get('access')) }}</div>
+{% if manifest_mode and mode and manifest_mode != mode %}
+<p class="card-foot">The manifest asks for network {{ tag(manifest_mode) }}; overridden to {{ tag(mode) }} under Configuration, Options.</p>
+{% endif %}
+{% endcall %}
+</div>
+
+{#- The repo's manifest has moved on from the copy this app was loaded
+  from: the same drift the Repos page marks, said where it can be acted on. -#}
+{% if app.get('manifest_stale') %}
+{{ notice('Manifest differs, reload to pick up the latest changes.', 'The manifest in the repo has changed since this app was loaded. What is loaded keeps running until you reload.') }}
+{% endif %}
+{% if app.get('changes_pending') and containers.get('running') %}
+{{ notice('Restart to apply configuration changes.', 'Settings, volume binds or route assignments changed since this app started. What is running still has the old ones.') }}
+{% endif %}
+{% if app.get('issues') %}
+<div class="notice"><b>Not ready to start.</b><ul>
+{% for i in app.issues %}<li>{{ i.problem }}{% if i.get('fix') %}{{ sub(i.fix) }}{% endif %}</li>{% endfor %}
+</ul></div>
+{% endif %}
+
+{{ config_form(config, here, {'action': 'config'}) }}
+
+{#- Only a proxied network has more to show than the Access card: the
+  domains it has seen, to allow or deny. -#}
+{% set proxied = mode in ('restrict', 'ask', 'watch') %}
+{% if proxied %}
+{% set sentence = {
+  'restrict': 'Silently restricting domains not explicitly allowed in the manifest or by you.',
+  'ask': 'Connections require your explicit permission the first time they connect.',
+  'watch': 'Monitoring all outgoing connections.',
+}.get(mode, '') %}
+{% call card('Connections', tag=mode, note=sentence, id='connections') %}
+<div class="card-body">
+<p class="lede">A decision covers the domain and its subdomains, and applies at once.</p>
+{% if net_error %}{{ error_card(net_error) }}{% endif %}
+<p class="net-stamp" data-net-stamp></p>
+</div>
+<div class="net" data-net-src="{{ here }}/net.json" data-net-mode="{{ mode }}">
+  <div class="scroll"><table><thead><tr><th>Domain</th><th>Rule</th><th>Conns</th><th>Refused</th><th>In</th><th>Out</th><th>Last seen</th><th class="act"></th></tr></thead>
+  <tbody data-net-rows></tbody></table></div>
+  <div class="net-actions form-buttons card-body" hidden><button type="button" data-net-cancel>Cancel</button><button type="button" class="default" data-net-save>Save</button></div>
+  <template data-net-buttons>{{ icon_button('Allow', 'check') }}{{ icon_button('Deny', 'close') }}{{ icon_button('Forget', 'delete-outline') }}</template>
+</div>
+<script type="application/json" id="net-data">{{ net|tojson }}</script>
+{% endcall %}
+{% endif %}
+
+{% if ports %}
+{% call fold_card('Ports', note=ports|length ~ (' port' if ports|length == 1 else ' ports'), id='ports') %}
+<div class="scroll"><table class="ports"><thead><tr><th>Unit : port</th><th>Proto</th><th>Name</th><th>Description</th><th>Links</th></tr></thead><tbody>
+{% for p in ports %}
+<tr><td class="key">{{ p.where }}</td>
+  <td class="mono">{{ p.proto }}</td>
+  <td class="mono">{{ p.name }}{% if p.admin %} {{ tag('admin', title='An admin route: not published by default') }}{% endif %}</td>
+  <td class="muted wrap">{{ p.desc }}</td>
+  <td class="links">{% for via, url in p.links %}<div><span class="via">{{ via }}</span>{{ out(url) }}</div>{% endfor %}</td></tr>
+{% endfor %}
+</tbody></table></div>
+{% endcall %}
+{% endif %}
+
+{#- An app with no commands has no Commands card. -#}
+{% if app.get('commands') %}
+{% call card('Commands') %}
+<div class="scroll"><table><thead><tr><th>Command</th><th>Description</th><th>Unit</th><th>Cron</th><th class="act"></th></tr></thead><tbody>
+{% for c in app.commands %}
+<tr><td class="key">{{ c.name }}</td>
+  <td class="muted wrap">{{ c.get('desc') or '' }}</td>
+  <td class="muted">{{ c.unit }}</td>
+  <td class="muted">
+    {%- for job in c.get('cron', []) %}<div><a href="/cron" title="{{ job.job }}: {{ job.schedule }}">{{ job.every }}</a>{% if not job.enabled %}{{ sub('disabled') }}{% endif %}</div>{% endfor -%}
+  </td>
+  <td class="act">{{ job_button('Run now', 'cmd', icon='play', tone='go', title=app_id ~ ': ' ~ c.name,
+      desc=c.get('desc') or "Runs the '" ~ c.name ~ "' command declared in this app's manifest.",
+      args={'app': app_id, 'command': c.name},
+      fields=[{'name': 'args', 'placeholder': 'extra arguments (optional)'}], enabled=loaded) }}</td></tr>
+{% endfor %}
+</tbody></table></div>
+{% endcall %}
+{% endif %}
+
+{% if volumes %}
+{% call fold_card('Volumes', note=volumes|length ~ (' volume' if volumes|length == 1 else ' volumes') ~ ', ' ~ (volumes|map(attribute='bytes')|select|sum)|size, id='volumes') %}
+<div class="scroll"><table><thead><tr><th>Volume</th><th>Kind</th><th>Access</th><th>Mounted at</th><th>Host path</th><th>Size</th><th>Description</th></tr></thead><tbody>
+{% for v in volumes %}
+<tr><td class="key">{{ v.name }}</td>
+  <td class="muted">{{ v.kind }}</td>
+  <td class="muted">{{ 'read' if v.readonly else 'read/write' }}</td>
+  <td class="muted path">{% for m in v.mounts %}<div>{{ m }}</div>{% endfor %}</td>
+  <td class="path"><span class="muted">{{ 'not bound' if v.kind == 'host' and not v.get('bind') else v.path or '' }}</span></td>
+  <td class="muted">{{ v.bytes|size }}</td>
+  <td class="muted wrap">{{ v.desc }}</td></tr>
+{% endfor %}
+</tbody></table></div>
+{% endcall %}
+{% endif %}
+
+{% set units = app.get('units', []) %}
+{% set unit_tabs = [] %}
+{% for unit in units %}{% do unit_tabs.append(('unit-' ~ loop.index, unit.name)) %}{% endfor %}
+{% set up = units|selectattr('state', 'equalto', 'running')|list|length %}
+{% call fold_card('Run units', tabs=unit_tabs, note=up ~ ' of ' ~ units|length ~ ' running', id='units', cls='units') %}
+{% if not units %}{{ empty('No run units.', short=true) }}{% endif %}
+{% for unit in units %}
+{% set state = unit.get('state') %}
+<div role="tabpanel" id="unit-{{ loop.index }}"{% if not loop.first %} hidden{% endif %}>
+  <div class="card-body">
+    <div class="row">{{ status(state or 'not created', 'ok' if state in ('running', 'finished') else ('warning' if state in ('restarting', 'unhealthy', 'dead') else '')) }}<span class="muted mono">{{ unit.image }}</span></div>
+    {% if unit.get('command') %}<div class="muted mono">$ {{ unit.command|join(' ') }}</div>{% endif %}
+  </div>
+  {% if unit.get('environment') %}
+  {% set resolved = unit.get('resolved_environment') or {} %}
+  {#- Long and rarely read, so it stays folded until asked for. -#}
+  <details class="fold"><summary><h3>Environment</h3><span class="mono">{{ unit.environment|length }}</span></summary>
+  <div class="scroll"><table class="kv"><thead><tr><th>Variable</th><th>In the manifest</th><th>Value</th></tr></thead><tbody>
+  {% for k, v in unit.environment|dictsort(true) %}
+  <tr><td class="key">{{ k }}</td><td class="muted path">{{ v }}</td><td class="muted path">{{ resolved.get(k, '') }}</td></tr>
+  {% endfor %}
+  </tbody></table></div>
+  </details>
+  {% endif %}
+</div>
+{% endfor %}
+{% endcall %}
+{% endblock %}
+
+{% block scripts %}<script src="{{ asset('js/configform.js') }}"></script><script src="{{ asset('js/routepick.js') }}"></script>{% if mode in ('restrict', 'ask', 'watch') %}<script src="{{ asset('js/net.js') }}"></script>{% endif %}{% endblock %}

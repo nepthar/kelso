@@ -1,0 +1,9 @@
+{#- What a refused request gets: rate limited, or from another site. No reload
+  button: for a rate limit, that is more of the problem. Not framed: the
+  sidebar would ask kelsod for every refused request. -#}
+{% extends "box.html" %}
+{% from "shared.html" import notice %}
+{% block box %}
+{{ notice(message, hint) }}
+{% if command %}<p><code>{{ command }}</code></p>{% endif %}
+{% endblock %}

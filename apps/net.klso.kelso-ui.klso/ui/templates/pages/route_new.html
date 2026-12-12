@@ -1,0 +1,16 @@
+{% extends "frame.html" %}
+{% from "shared.html" import card %}
+
+{% block content %}
+<form method="get" action="/routes/new" class="narrow">
+{% call card('Gateway provider', note='Where app routes are published, one per domain') %}
+<div class="card-body">
+  <p class="lede">Name it, pick its kind, and its settings come next.</p>
+  <div class="field-row-stacked"><label for="rp-tag">Name</label><input id="rp-tag" name="tag" placeholder="e.g. web" required autofocus></div>
+  <div class="field-row-stacked"><label for="rp-kind">Kind</label>
+    <select id="rp-kind" name="kind" required>{% for k in kinds %}<option value="{{ k }}">{{ k }}</option>{% endfor %}</select></div>
+  <div class="form-buttons"><a class="btn" href="/routes">Cancel</a><button type="submit" class="default">Next</button></div>
+</div>
+{% endcall %}
+</form>
+{% endblock %}

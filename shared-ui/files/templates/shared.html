@@ -1,0 +1,76 @@
+{#- Uses the globals `asset`, `theme_name`, `theme_url`, `mdi`, `glyph` and
+  `line_icon`. Inline macros strip their own whitespace: a stray space between
+  two inline buttons is a visible gap. -#}
+
+{#- In the order they must load. -#}
+{% macro stylesheets() -%}
+<link rel="stylesheet" id="kelso-theme" href="{{ theme_url() }}">
+<link rel="stylesheet" href="{{ asset('kelso.css') }}">
+<link rel="stylesheet" href="{{ asset('skin.css') }}">
+{%- endmacro %}
+
+{% macro ask_dialog() -%}
+<dialog id="ask-dialog" class="modal" aria-labelledby="ask-title">
+  <header class="card-head"><h2 id="ask-title">Are you sure?</h2></header>
+  <div class="modal-body"><p id="ask-text"></p></div>
+  <div class="modal-foot"><button type="button" id="ask-close">Cancel</button><button type="button" id="ask-go" class="default">Yes, continue</button></div>
+</dialog>
+{%- endmacro %}
+
+{% macro theme_switch(action, here) -%}
+<form method="post" action="{{ action }}"><input type="hidden" name="next" value="{{ here }}">
+  {%- set other = 'light' if theme_name() == 'dark' else 'dark' %}
+  <button type="submit" name="theme" value="{{ other }}">{{ other|capitalize }}</button></form>
+{%- endmacro %}
+
+{#- `tabs`: (panel id, label) pairs. Each panel is an element with that id,
+  `role="tabpanel"`, and `hidden` on all but the first (js/tabs.js). -#}
+{% macro card_head(title, note="", tabs=[], tag="") -%}
+<header class="card-head"><h2>{{ title }}</h2>
+  {%- if tabs %}<menu role="tablist">
+    {%- for id, label in tabs %}<li role="tab" aria-selected="{{ 'true' if loop.first else 'false' }}"><a href="#{{ id }}">{{ label }}</a></li>{% endfor -%}
+  </menu>{% endif %}
+  {%- if tag %}<span class="tag">{{ tag }}</span>{% endif %}
+  {%- if note %}<span class="card-note">{{ note }}</span>{% endif -%}
+</header>
+{%- endmacro %}
+
+{#- A table goes in `div.scroll` and runs to the card's edges; anything else
+  goes in `div.card-body`. -#}
+{% macro card(title="", note="", tabs=[], id="", cls="", tag="") -%}
+<section class="card{{ ' ' ~ cls if cls }}"{% if id %} id="{{ id }}"{% endif %}>
+{% if title %}{{ card_head(title, note, tabs, tag) }}{% endif %}
+{{ caller() }}
+</section>
+{%- endmacro %}
+
+{% macro empty(text, short=false) -%}
+<p class="empty{{ ' short' if short }}">{{ text }}</p>
+{%- endmacro %}
+
+{% macro notice(lead, why="", kind="") -%}
+<div class="notice{{ ' ' ~ kind if kind }}"><b>{{ lead }}</b>{% if why %} {{ why }}{% endif %}</div>
+{%- endmacro %}
+
+{#- `kind`: ok, attention, warning, danger, or nothing for stopped. -#}
+{% macro status(text, kind="", title="") -%}
+<span class="status{{ ' ' ~ kind if kind }}"{% if title %} title="{{ title }}"{% endif %}><span class="mark"></span>{{ text }}</span>
+{%- endmacro %}
+
+{% macro out(href, text=none) -%}
+<a class="out" href="{{ href }}" target="_blank" rel="noopener noreferrer">{{ href if text is none else text }}{{ line_icon("external") }}</a>
+{%- endmacro %}
+
+{% macro icon_button(label, icon, submit=false, danger=false, disabled=false) -%}
+<button type="{{ 'submit' if submit else 'button' }}" class="{{ 'icon danger' if danger else 'icon' }}" title="{{ label }}" aria-label="{{ label }}"{{ ' disabled' if disabled }}>{{ mdi(icon) }}</button>
+{%- endmacro %}
+
+{% macro icon_link(label, href, icon) -%}
+<a class="btn icon" href="{{ href }}" title="{{ label }}" aria-label="{{ label }}">{{ line_icon(icon) }}</a>
+{%- endmacro %}
+
+{% macro command(label, href, default=false, icon="") -%}
+<a class="btn{{ ' default' if default }}{{ ' ribbon' if icon }}" href="{{ href }}">{% if icon %}{{ glyph(icon) }}<span>{{ label }}</span>{% else %}{{ label }}{% endif %}</a>
+{%- endmacro %}
+
+{% macro command_gap() -%}<span class="toolbar-sep" aria-hidden="true"></span>{%- endmacro %}

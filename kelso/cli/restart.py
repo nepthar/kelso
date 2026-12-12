@@ -1,0 +1,31 @@
+import argparse
+
+from kelso.cli.batch import each, finish, resolve_apps
+from kelso.lib.apps import AppID
+from kelso.lib.kelso import KelsoCtx
+from kelso.lib.lifecycle import restart
+from kelso.lib.lifecycle.run import refuse_restart
+from kelso.lib.lifecycle.updown import DEFAULT_WAIT
+from kelso.lib.receipt import published_urls
+
+
+def register(subparsers) -> None:
+  parser = subparsers.add_parser(
+    "restart",
+    help="Stop apps and start them again, applying any config changes",
+  )
+  parser.add_argument("targets", nargs="+", metavar="APP", help="App IDs to restart")
+  parser.set_defaults(func=run, activity="restart")
+
+
+def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
+  apps = resolve_apps(ctx, args.targets, refuse=refuse_restart)
+
+  def act(app: AppID) -> bool:
+    result = restart(app, ctx)
+    print(f"Restarted {app}")
+    for url in published_urls(result.spec, result.run_data, ctx):
+      print(f"  {url}")
+    return True
+
+  finish(each(ctx, apps, act, wait=DEFAULT_WAIT), len(apps))

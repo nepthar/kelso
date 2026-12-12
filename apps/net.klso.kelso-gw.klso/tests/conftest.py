@@ -1,0 +1,97 @@
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent.parent / "gw"))
+
+import db  # noqa: E402
+from server import Config, Gateway  # noqa: E402
+from starlette.testclient import TestClient  # noqa: E402
+
+ADMIN_PASSWORD = "correct horse battery"
+MEALIE_SIGN_IN = {
+  "level": "header",
+  "header_names": ["X-Forwarded-User", "X-Mealie-Reverse-Proxy-Secret"],
+  "accounts": ["admin", "family"],
+}
+
+
+def default_kelsod(method, path, payload=None, timeout=5):
+  return {
+    "headers": {
+      "X-Forwarded-User": payload["account"],
+      "X-Mealie-Reverse-Proxy-Secret": "s3",
+    },
+    "entry_path": "",
+  }
+
+
+@pytest.fixture
+def gateway(tmp_path):
+  (tmp_path / "traefik").mkdir()
+  cfg = Config(
+    data_dir=tmp_path,
+    traefik_dir=tmp_path / "traefik",
+    domain="example.com",
+    api_token="test-api-token",
+    admin_password=ADMIN_PASSWORD,
+    access_log=tmp_path / "access.log",
+  )
+  db.migrate(cfg.db_path)
+  gw = Gateway(cfg, kelsod_transport=default_kelsod)
+  gw.store.set_host_token(cfg.api_token)
+  gw.store.settings.update(
+    passcode_attempts_per_minute=3, password_attempts_per_minute=3
+  )
+  yield gw
+  gw.close()
+
+
+def add_mealie(gw: Gateway):
+  gw.store.put_route(
+    "mealie",
+    "net.klso.mealie",
+    "example.com",
+    "127.0.0.1",
+    41003,
+    "http",
+    MEALIE_SIGN_IN,
+    "kelso",
+  )
+  gw.write_traefik()
+
+
+def add_wiki(gw: Gateway):
+  gw.store.put_route(
+    "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", None, "kelso"
+  )
+  gw.write_traefik()
+
+
+@pytest.fixture
+def visitor(gateway):
+  return TestClient(gateway.visitor, follow_redirects=False)
+
+
+@pytest.fixture
+def admin(gateway):
+  client = TestClient(
+    gateway.admin,
+    base_url="https://gw.test",
+    follow_redirects=False,
+    headers={"origin": "https://gw.test"},
+  )
+  signed = client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
+  assert signed.status_code == 303
+  return client
+
+
+@pytest.fixture
+def api(gateway):
+  return TestClient(
+    gateway.admin,
+    base_url="https://gw.test",
+    follow_redirects=False,
+    headers={"authorization": "Bearer test-api-token"},
+  )

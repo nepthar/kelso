@@ -1,0 +1,79 @@
+{#- A signed-in domain account on the sign-in host: its apps, or with `settings` its details. -#}
+{% set d = domain_account %}
+{% extends "base.html" %}
+{% from "shared.html" import card, empty, notice %}
+{% block title %}{{ d.username }} · {{ domain }}{% endblock %}
+{% block body %}
+<main class="solo top">
+<div class="stripes" aria-hidden="true"></div>
+<div class="box wide">
+  <div class="who">
+    <div class="side-brand">{{ mdi("dune") }}<span class="side-name"><span class="side-host">{{ d.name or d.username }}</span>
+      <span class="side-version">{{ d.username }}@{{ domain }}</span></span></div>
+    <div class="who-actions">
+      <a class="btn" href="{{ '/' if settings else '/settings' }}">{{ 'Your apps' if settings else 'Settings' }}</a>
+      <form method="post" action="/sign-out"><button>Sign out</button></form>
+    </div>
+  </div>
+  {% if error %}{{ notice(error, kind="error") }}{% endif %}
+  {% if saved %}<div class="notice">{{ saved }}</div>{% endif %}
+
+  {% if not settings %}
+  {% call card("Your apps") %}
+  {% if grants %}
+  <div class="card-body app-cards">
+    {#- /.kelso/open signs them in afresh, so it also works after signing out inside the app. -#}
+    {% for app, gated, account in grants %}
+    <a class="app-card" href="https://{{ app.hosts[0] }}/{{ '.kelso/open' if gated and account and app.signs_in_as_account }}">
+      <b>{{ app.name }}</b>
+      <span class="mono">{{ app.hosts[0] }}</span>
+      <span class="muted">{{ "as " ~ account if gated and account else "its own sign-in" }}</span>
+    </a>
+    {% endfor %}
+  </div>
+  {% else %}
+  {{ empty("You have not been granted access to any app yet.") }}
+  {% endif %}
+  {% endcall %}
+  {% else %}
+
+  {% call card("You") %}
+  <form method="post" action="/own/profile" class="card-body fields">
+    <div class="field-row-stacked"><label for="name">Name</label>
+      <input id="name" name="name" value="{{ d.name }}" maxlength="100" autocomplete="name"></div>
+    <div class="field-row-stacked"><label for="email">Email</label>
+      <input id="email" name="email" type="email" value="{{ d.email }}" maxlength="200" autocomplete="email"></div>
+    <div class="form-buttons"><button>Save</button></div>
+  </form>
+  {% endcall %}
+
+  {% call card("Password", note="Changing it signs out your other browsers") %}
+  <form method="post" action="/own/password" class="card-body fields">
+    <input type="hidden" name="username" value="{{ d.username }}" autocomplete="username">
+    <div class="field-row-stacked"><label for="current">Current password</label>
+      <input id="current" name="current" type="password" autocomplete="current-password" required></div>
+    <div class="field-row-stacked"><label for="password">New password</label>
+      <input id="password" name="password" type="password" minlength="8" autocomplete="new-password" required></div>
+    <div class="form-buttons"><button>Change password</button></div>
+  </form>
+  {% endcall %}
+
+  {% call card("Signed-in browsers", note="Everywhere you are signed in to " ~ domain) %}
+  <div class="scroll"><table>
+    <thead><tr><th>Browser</th><th>Address</th><th>Last seen</th><th class="act"></th></tr></thead>
+    <tbody>
+    {% for s in sessions %}
+    <tr>
+      <td class="name" title="{{ s.user_agent }}">{{ s.user_agent | browser }}{% if s.id == this_session %} <span class="muted">(this one)</span>{% endif %}</td>
+      <td class="mono">{{ s.address }}</td>
+      <td class="mono muted" title="{{ s.last_seen | when }}">{{ s.last_seen | ago }}</td>
+      <td class="act"><form method="post" action="/own/sessions/{{ s.id }}/end"><button>Sign out</button></form></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% endcall %}
+  {% endif %}
+</div>
+</main>
+{% endblock %}

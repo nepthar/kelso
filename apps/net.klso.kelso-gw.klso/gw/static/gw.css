@@ -1,0 +1,68 @@
+/* What the gateway's pages add to kelso-ui's look. kelso.css, skin.css and
+   themes/ are kelso-ui's own files, copied here by shared-ui/sync.py; a rule
+   they already have is not repeated, and a color is a theme token. */
+.side-version { overflow-wrap: anywhere; }
+a.sub, a.sub:visited { color: var(--ink-3); }
+.status { text-decoration: none; }
+.flag { margin-top: 2px; font-size: 12px; }
+/* One click selects the whole key, ready to copy. */
+code.select-all { user-select: all; }
+.new-password { font-size: 18px; }
+
+/* --- cards and tables ----------------------------------------------------- */
+/* A card's buttons, under its table. */
+.card-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 12px; border-top: 1px solid var(--strip); }
+.card-buttons form { display: inline-flex; }
+table.kv td.field input { width: 16em; max-width: 100%; }
+td :is(input, select) { height: 22px; }
+table.rows tr[data-href] { cursor: pointer; }
+table.rows tr[data-href]:hover td { background: var(--strip); }
+td > form:has(button.switch) { display: inline-flex; vertical-align: middle; margin-right: 8px; }
+.toolbar form { display: contents; }
+
+/* --- forms and dialogs ---------------------------------------------------- */
+.fields { display: flex; flex-direction: column; gap: 6px; }
+.fields > .field-row-stacked { margin: 0; }
+.suffix { display: flex; align-items: center; gap: 4px; font: 12px var(--mono); color: var(--ink-3); }
+.suffix input { flex: 1; }
+dialog.modal > form { display: flex; flex-direction: column; min-height: 0; }
+.strength table { border: 1px solid var(--line); border-radius: 3px; }
+.strength caption { text-align: left; font-weight: 600; padding-bottom: 3px; }
+.strength .sub { margin-top: 3px; }
+
+/* --- the box: sign-in, and messages ---------------------------------------- */
+.box label { flex-direction: column; align-items: flex-start; width: 100%; }
+.box label > input { width: 100%; }
+.box code { white-space: nowrap; }
+.box td form { display: inline-flex; }
+.box .form-buttons { align-items: center; }
+/* The second way in, folded away under the first. */
+.other { padding-top: 6px; border-top: 1px solid var(--strip); }
+.other summary { color: var(--ink-2); cursor: default; }
+.other[open] summary { margin-bottom: 6px; }
+.welcome { display: flex; flex-direction: column; align-items: center; gap: 8px; padding-bottom: 6px; text-align: center; font-size: 17px; font-weight: 600; }
+.welcome .mdi { width: 44px; height: 44px; }
+
+/* --- a domain account's own page: the same box, wider, from the top -------- */
+main.solo.top:has(> .box) { justify-content: flex-start; }
+.box.wide { width: 40rem; padding-top: 44px; }
+.who { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.who-actions { display: flex; align-items: center; gap: 6px; }
+.box.wide form.fields { align-items: stretch; max-width: 22rem; }
+.app-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 8px; padding: 10px 12px; }
+.app-card, .app-card:visited {
+  display: flex; flex-direction: column; gap: 1px; padding: 8px 10px; color: var(--ink); text-decoration: none;
+  border: 1px solid var(--line-strong); border-radius: 3px; overflow-wrap: anywhere;
+}
+.app-card:hover { background: var(--strip); border-color: var(--ink); }
+.app-card b { font-size: 14px; }
+.app-card .mono { color: var(--link); }
+
+/* --- Status: History and the live request log ------------------------------ */
+/* kelso-ui's graph leaves a gutter for its scale; these have none. */
+.graphs { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: 10px; padding: 7px 12px; --gutter: 0px; --at: 0; }
+.graph { margin: 0; }
+.graph figcaption { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink-2); }
+.graph-lone { display: flex; align-items: baseline; justify-content: center; gap: 8px; padding-top: 16px; font-size: 12px; }
+.graph-lone b { font-size: 22px; font-weight: 600; }
+#requests td.bad { color: var(--danger); }

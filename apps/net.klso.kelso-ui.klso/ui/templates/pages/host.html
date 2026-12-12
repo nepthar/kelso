@@ -1,0 +1,140 @@
+{% extends "frame.html" %}
+{% from "macros.html" import meter, sub, bundle_load_button %}
+{% from "shared.html" import card, status %}
+
+{% block headnote %}
+{%- if issues %}{{ status(issues|length ~ (' needs' if issues|length == 1 else ' need') ~ ' attention', 'danger' if issues[0].kind == 'danger' else 'attention') }}
+{%- else %}{{ status('healthy', 'ok') }}{% endif %}
+{%- if uptime %}<span>up&nbsp;<span class="mono">{{ uptime }}</span></span>{% endif %}
+<span>kelso <span class="mono">{{ version }}</span> on <span class="mono">{{ hostname }}</span> over <span class="mono">{{ where }}</span></span>
+{%- endblock %}
+
+{% block subnav %}
+<nav class="linetabs" aria-label="Time frame">
+  {%- for key, label in spans %}
+  <a href="/host{{ '?span=' ~ key if key != 'day' }}"{% if key == span %} aria-current="page"{% endif %}>{{ label }}</a>
+  {%- endfor %}
+</nav>
+{% endblock %}
+
+{#- One row of the Apps table. Pointing at it draws its share in every graph
+  and leaves only its runs in the activity lane (js/usage.js), which finds
+  the row and what is its by `data-share`. -#}
+{% macro usage_row(u) -%}
+<tr data-share="{{ u.id }}" tabindex="0">
+  <td class="name">{% if u.href %}<a href="{{ u.href }}">{{ u.name }}</a>{% else %}{{ u.name }}{% endif %}</td>
+  <td class="grow">{% if u.cpu is not none %}{{ meter(u.cpu) }}{% endif %}</td>
+  <td class="num mono">{{ u.cpu ~ '%' if u.cpu is not none }}</td>
+  <td class="grow">{% if u.memory is not none %}{{ meter(u.memory_share) }}{% endif %}</td>
+  <td class="num mono">{{ u.memory|size }}</td>
+  <td class="grow">{% if u.disk is not none %}{{ meter(u.disk_share) }}{% endif %}</td>
+  <td class="num mono">{{ u.disk|size }}</td>
+  <td class="num mono">{{ u.threads if u.threads is not none }}</td>
+</tr>
+{%- endmacro %}
+
+{% macro ticks(marks) -%}
+{% for x, y, w, h, kind in marks %}<rect{% if kind %} class="{{ kind }}"{% endif %} x="{{ x }}" y="{{ y }}" width="{{ w }}" height="{{ h }}"/>{% endfor %}
+{%- endmacro %}
+
+{% block content %}
+{% for issue in issues %}
+<div class="notice{{ ' error' if issue.kind == 'danger' }}"><b>{{ issue.lead }}</b> {{ issue.why }} <a href="{{ issue.href }}">{{ issue.link }}</a></div>
+{% endfor %}
+
+{% if starters %}
+{% call card('Start an app', note='Load one, then start it from its page') %}
+<div class="scroll"><table><thead><tr><th>App</th><th>Description</th><th class="act"></th></tr></thead><tbody>
+{% for app in starters %}
+<tr>
+  <td class="name"><a href="/catalog/{{ app.repo|urlencode }}/{{ app.app_id|urlencode }}">{{ app.get('display_name') or app.app_id }}</a>{{ sub(app.app_id) }}</td>
+  <td class="wrap">{{ app.get('description') or '' }}</td>
+  <td class="act">{{ bundle_load_button(app, icon=true) }}</td>
+</tr>
+{% endfor %}
+</tbody></table></div>
+{% endcall %}
+{% endif %}
+
+{#- Every track shares one time axis, so a moment is the same place in each
+  (js/timeline.js draws the line through them). -#}
+{% call card('Usage', note='Point at a moment to see what kelso did then' if lane else '', cls='timeline') %}
+<div class="tracks" data-since="{{ since }}" data-until="{{ until }}" data-columns="{{ columns }}">
+  {% if lane %}
+  <div class="track">
+    <div class="track-head"><h3>Activity</h3><span class="fact"><span class="mono">{{ lane.runs|length }}</span> run{{ 's' if lane.runs|length != 1 }}</span></div>
+    <div class="track-plot lane"><svg viewBox="{{ lane_box }}" preserveAspectRatio="none" aria-hidden="true"><g class="total">{{ ticks(lane.ticks) }}</g>
+      {%- for id, marks in lane.shares %}{% if marks %}<g class="share" data-share="{{ id }}">{{ ticks(marks) }}</g>{% endif %}{% endfor -%}
+    </svg><span class="cursor"></span></div>
+  </div>
+  {% endif %}
+  {% for g in gauges %}
+  <div class="track">
+    <div class="track-head"><h3>{{ g.name }}</h3><span class="card-note">{{ g.note }}</span>
+      <div class="gauge-now">
+        <span class="gauge-value{{ ' ' ~ g.level if g.level }}">{{ g.now ~ '%' if g.now is not none }}</span>
+        {%- for label, value in g.facts %}<span class="fact">{{ label }} <span class="mono">{{ value }}</span></span>{% endfor -%}
+      </div>
+      {% if g.holds %}<p class="gauge-holds">Holds {{ g.holds }}</p>{% endif %}
+    </div>
+    <div class="track-graph">
+      <div class="track-plot graph-plot">
+        {%- if g.history %}<svg viewBox="{{ graph_box }}" preserveAspectRatio="none" aria-hidden="true" data-top="100" data-unit="%"><g class="total"><polygon points="{{ g.history.area }}"/>{% if g.history.band %}<polygon class="band" points="{{ g.history.band }}"/>{% endif %}<polyline points="{{ g.history.line }}"/></g>
+          {%- for id, name, share in g.shares %}<g class="share" data-share="{{ id }}"><polygon points="{{ share.area }}"/><polyline points="{{ share.line }}"/></g>{% endfor -%}
+        </svg>
+        {%- else %}<span class="graph-none">no samples yet</span>{% endif -%}
+        <span class="graph-scale top">100%</span><span class="graph-scale mid">50%</span><span class="cursor"></span><span class="graph-at"></span>
+      </div>
+      <div class="graph-foot">
+        {%- if g.history %}<span class="graph-total">low <span class="mono">{{ g.history.low }}</span> mean <span class="mono">{{ g.history.mean }}</span> peak <span class="mono">{{ g.history.peak }}</span></span>{% endif -%}
+        {%- for id, name, share in g.shares %}<span class="graph-share" data-share="{{ id }}">{{ name }} <span class="mono">{{ share.last }}</span> peak <span class="mono">{{ share.peak }}</span></span>{% endfor -%}
+      </div>
+    </div>
+  </div>
+  {% endfor %}
+  <div class="track axis"><div class="track-head"></div><div class="graph-axis"><span>{{ span_start }}</span><span>now</span></div></div>
+  <div class="lane-tip" hidden></div>
+</div>
+{% endcall %}
+
+{% call card('Apps', note='Point at a row to see its share in the graphs', id='usage') %}
+<div class="scroll"><table class="usage-rows"><thead><tr>
+  <th>App</th><th colspan="2">CPU</th><th colspan="2">Memory</th><th colspan="2">Disk</th><th class="num">Threads</th>
+</tr></thead><tbody>
+{% for u in usage %}
+{{ usage_row(u) }}
+{% endfor %}
+</tbody>
+{% if idle %}
+<tbody><tr class="usage-fold">
+  <td class="name"><button type="button" class="link" data-fold aria-expanded="false" aria-controls="usage-idle">{{ idle|length }} idle apps</button></td>
+  <td colspan="4"></td>
+  <td class="grow">{% if idle_disk_share is not none %}{{ meter(idle_disk_share) }}{% endif %}</td>
+  <td class="num mono">{{ idle_disk|size }}</td>
+  <td></td>
+</tr></tbody>
+<tbody id="usage-idle" hidden>
+{% for u in idle %}
+{{ usage_row(u) }}
+{% endfor %}
+</tbody>
+{% endif %}
+<tbody>
+{{ usage_row(rest) }}
+</tbody><tfoot><tr>
+  <td class="name">Host</td>
+  <td></td><td class="num mono">{{ total.cpu ~ '%' if total.cpu is not none }}</td>
+  <td></td><td class="num mono">{{ total.memory|size }}</td>
+  <td></td><td class="num mono">{{ total.disk|size }}</td>
+  <td></td>
+</tr></tfoot></table></div>
+{% endcall %}
+{% endblock %}
+
+{% block scripts %}
+{% if lane %}<script type="application/json" id="lane-runs">{{ lane.runs|tojson }}</script>{% endif %}
+<script src="{{ asset('js/usage.js') }}"></script>
+<script src="{{ asset('js/fold.js') }}"></script>
+<script src="{{ asset('js/graphs.js') }}"></script>
+<script src="{{ asset('js/timeline.js') }}"></script>
+{% endblock %}

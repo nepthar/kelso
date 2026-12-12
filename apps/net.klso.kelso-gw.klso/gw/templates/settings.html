@@ -1,0 +1,62 @@
+{% extends "frame.html" %}
+{% from "macros.html" import command_dialog %}
+{% from "shared.html" import card, icon_button %}
+{% block toolbar %}{{ command_dialog("New token", "token-dialog", "plus-box-outline") }}{% endblock %}
+{% block content %}
+{% if new_key %}
+<div class="notice"><b>Copy this key now: it is not shown again.</b> <code class="select-all">{{ new_key }}</code></div>
+{% endif %}
+{% call card("Tokens", note="What a program sends to add or remove routes on this gateway: Authorization: Bearer <key>") %}
+<div class="scroll"><table>
+  <thead><tr><th>Name</th><th>ID</th><th>Address</th><th>Created</th><th class="act"></th></tr></thead>
+  <tbody>
+  {% for token in tokens %}
+  <tr><td class="name">{{ token.name }}</td><td class="mono">{{ token.id }}</td>
+    <td class="mono">{{ token.address }}</td>
+    <td class="mono muted" title="{{ token.created | when }}">{{ token.created | ago }}</td>
+    <td class="act">{% if token.name == "kelso" %}<span class="muted">kelso-gw's <code>api_token</code> config</span>{% else %}<form method="post" action="/admin/tokens/{{ token.id }}/delete" data-confirm="Delete the token {{ token.name }}? Whatever uses it can no longer change routes. Routes it made stay.">{{ icon_button("Delete token", "delete-outline", danger=true, submit=true) }}</form>{% endif %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endcall %}
+
+{% call card("Visitor sign-in", note="These take effect at once") %}
+<form method="post" action="/admin/settings">
+<div class="scroll"><table class="kv"><tbody>
+  <tr><td class="field"><input name="welcome" aria-label="Welcome message" value="{{ settings.welcome }}" maxlength="100" placeholder="Welcome to {{ domain }}"></td>
+    <td class="muted wrap">Welcome message above the sign-in form</td></tr>
+  <tr><td class="field"><input name="session_days" aria-label="Session days" type="number" min="1" value="{{ settings.session_days }}" required></td>
+    <td class="muted wrap">Days without a visit before a browser is signed out</td></tr>
+  <tr><td class="field"><input name="passcode_attempts_per_minute" aria-label="Passcode attempts per minute" type="number" min="1" value="{{ settings.passcode_attempts_per_minute }}" required></td>
+    <td class="muted wrap">Wrong passcodes that may be tried on one app each minute</td></tr>
+  <tr><td class="field"><input name="password_attempts_per_minute" aria-label="Password attempts per minute" type="number" min="1" value="{{ settings.password_attempts_per_minute }}" required></td>
+    <td class="muted wrap">Wrong passwords that may be tried on one domain account each minute</td></tr>
+</tbody></table></div>
+<div class="card-buttons"><button class="default">Save</button></div>
+</form>
+{% endcall %}
+
+{% call card("Set with kelso config", note="Change these with kelso config kelso-gw --edit, then kelso restart kelso-gw") %}
+<div class="scroll"><table class="kv"><tbody>
+  <tr><td class="key">domain</td><td class="mono">{{ domain }}</td></tr>
+  <tr><td class="key">auth_subdomain</td><td class="mono">{{ auth_host }}</td></tr>
+</tbody></table></div>
+{% endcall %}
+{% endblock %}
+
+{% block dialogs %}
+<dialog id="token-dialog" class="modal" aria-labelledby="token-title">
+  <header class="card-head"><h2 id="token-title">New token</h2></header>
+  <form method="post" action="/admin/tokens">
+  <div class="modal-body fields">
+    <div class="field-row-stacked"><label for="token-name">Name</label>
+      <input id="token-name" name="name" placeholder="home-assistant" required autofocus>
+      <span class="sub">Routes it makes show this name.</span></div>
+    <div class="field-row-stacked"><label for="token-address">Address of another kelso host</label>
+      <input id="token-address" name="address" placeholder="kelso@harbor.local">
+      <span class="sub">Leave empty for a program that is not kelso. The host is asked over ssh before the token is made.</span></div>
+  </div>
+  <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default">Make token</button></div>
+  </form>
+</dialog>
+{% endblock %}

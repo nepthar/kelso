@@ -1,0 +1,44 @@
+{% extends "frame.html" %}
+{% from "macros.html" import run_status, when, log_button, schedule_toggle %}
+{% from "shared.html" import status %}
+
+{% block headnote %}Scheduled commands from each app's manifest, checked every five minutes{% endblock %}
+
+{% block subnav %}{% include "pages/cron_tabs.html" %}{% endblock %}
+
+{% block content %}
+<section class="card">
+{% if not upcoming and not runs %}
+<p class="empty">No cron jobs. An app declares them under <code>[cron]</code> in its manifest.</p>
+{% else %}
+<div class="scroll"><table><thead><tr>
+  <th>Job</th><th>App</th><th>When</th><th>Status</th><th>Took</th><th class="act"></th>
+</tr></thead><tbody>
+{% for job in upcoming %}
+<tr>
+  <td class="name">{{ job.job }}</td>
+  <td class="mono">{{ job.app_id }}</td>
+  <td class="muted">{% if job.enabled %}{{ when(job.next_at) }}{% endif %}</td>
+  <td>
+    {%- if job.status == 'scheduled' %}{{ status('scheduled', 'ok') }}
+    {%- else %}{{ status(job.status) }}{% endif -%}
+  </td>
+  <td></td>
+  <td class="act">{{ schedule_toggle('/cron', job.enabled, {'app_id': job.app_id, 'job': job.job}) }}</td>
+</tr>
+{% endfor %}
+<tr class="now-cursor"><td colspan="6"><span>now</span></td></tr>
+{% for run in runs %}
+<tr>
+  <td class="name">{{ run.args.get('job', '') }}</td>
+  <td class="mono">{{ run.app_id }}</td>
+  <td class="muted">{{ when(run.ts) }}</td>
+  <td>{{ run_status(run.status) }}</td>
+  <td class="muted">{{ '%.1fs'|format(run.duration_ms / 1000) if run.duration_ms is not none }}</td>
+  <td class="act">{% if run.available %}{{ log_button('Output', run.log, title='cron ' ~ run.app_id ~ ' ' ~ run.args.get('job', ''), icon=true) }}{% endif %}</td>
+</tr>
+{% endfor %}
+</tbody></table></div>
+{% endif %}
+</section>
+{% endblock %}

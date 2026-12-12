@@ -1,0 +1,87 @@
+{#- Every page: the sidebar, the header bar, and the content (visual-direction.md,
+  "Page frame").
+
+  A page fills `content` with cards. Optionally:
+    `headnote`  a short remark after the title: a status, a count, one sentence
+    `commands`  the page's verbs, as header buttons: `command` and
+                `job_button(bar=true)`
+    `actions`   anything else at the header's right end
+    `toolbar`   a row of its own under the header, for a page with many verbs
+    `subnav`    a row of underline tabs under the header, for page-level filters
+    `head`      stylesheets
+    `scripts`   scripts
+  The handler passes `back=` for a page reached from another page.
+-#}
+{% extends "base.html" %}
+{% from "macros.html" import notice_banner %}
+{% from "shared.html" import theme_switch %}
+{% block chrome %}<link rel="stylesheet" href="{{ stripes_url() }}">{% endblock %}
+{% block body %}
+{% set side = sidebar(listed_apps) %}
+<div class="frame">
+<nav class="side" aria-label="Sections">
+  <div class="stripes" aria-hidden="true"></div>
+  <input type="checkbox" class="side-toggle" aria-label="Sections" autocomplete="off">
+  <span class="side-burger" aria-hidden="true">{{ line_icon('menu') }}</span>
+  {% set reach %}<span class="mark {{ 'ok' if side.reachable else 'danger' }}"></span>{% endset %}
+  {% set version_line %}{{ ('kelso ' ~ version) if version else 'kelsod unreachable' }}{% endset %}
+  <a class="side-brand" href="/apps">{{ mdi('dune') }}
+    <span class="side-name"><span class="side-host">{{ hostname|brand }}</span>{{ reach }}
+      <span class="side-version"{% if INSTANCE_ID %} title="{{ INSTANCE_ID }}"{% endif %}>{{ reach }}{{ version_line }}</span></span>
+  </a>
+  <div class="side-version side-status"{% if INSTANCE_ID %} title="{{ INSTANCE_ID }}"{% endif %}>{{ version_line }}</div>
+  {% for section in nav %}
+  <div class="side-section">
+    <div class="side-label">{{ section.label }}</div>
+    {% for item in section.items %}
+    <a class="side-row" href="{{ item.href }}"{% if item == active %} aria-current="page"{% endif %}>{{ line_icon(item.icon) }}<span>{{ item.label }}</span>
+      {%- if item.href == '/apps' and side.get('attention') %}<span class="badge" title="{{ side.attention }} need{{ 's' if side.attention == 1 }} attention">{{ side.attention }}</span>{% endif -%}
+    </a>
+    {% endfor %}
+  </div>
+  {% endfor %}
+  <div class="side-foot">
+    {% if side.reachable %}
+    <div class="side-counts"><span><span class="mono">{{ side.running }}</span> running</span>
+      {%- if side.attention %}<span class="status attention"><span class="mark"></span>{{ side.attention }} need{{ 's' if side.attention == 1 }} attention</span>{% endif %}</div>
+    {% for name, percent, title in side.meters %}
+    <div class="side-meter"{% if title %} title="{{ title }}"{% endif %}><span>{{ name }}</span>
+      <svg class="side-bar" viewBox="0 0 100 4" preserveAspectRatio="none" aria-hidden="true"><rect width="{{ percent or 0 }}" height="4"/></svg>
+      <span class="mono">{{ percent ~ '%' if percent is not none }}</span></div>
+    {% endfor %}
+    {% endif %}
+    <div class="side-buttons">
+      {{ theme_switch("/settings", here) }}
+      <form method="post" action="/logout"><button type="submit">Sign out</button></form>
+    </div>
+  </div>
+</nav>
+<div class="page">
+<header class="bar">
+  {% if back %}<a class="back" href="{{ back }}" aria-label="Back" title="Back">{{ line_icon('back') }}</a>{% endif %}
+  {% block title %}<h1>{{ title }}</h1>{% endblock %}
+  {% if self.headnote()|trim %}<span class="headnote">{% block headnote %}{% endblock %}</span>{% endif %}
+  {% if (self.actions() ~ self.commands())|trim %}<div class="bar-actions">{% block actions %}{% endblock %}{% block commands %}{% endblock %}</div>{% endif %}
+</header>
+{% if self.toolbar()|trim %}<div class="toolbar" role="toolbar">{% block toolbar %}{% endblock %}</div>{% endif %}
+{% if self.subnav()|trim %}<div class="subnav">{% block subnav %}{% endblock %}</div>{% endif %}
+<main>
+  {% if NO_PASSWORD %}
+  <div class="notice"><b>No password.</b> kelso-ui's <code>no_password</code> is set, so anyone who can reach this page can run kelso. For testing only. Turn it off with <code>kelso config kelso-ui no_password=off</code> and restart kelso-ui.</div>
+  {% endif %}
+  {% if daemon_api is not none and daemon_api != NEEDS_API %}
+  <div class="notice"><b>Version mismatch: reload this app and start it again.</b> This page was built for kelso API {{ NEEDS_API }}, but kelsod speaks {{ daemon_api }}. Buttons and status may be wrong until the two match. <code>kelso reload kelso-ui</code> <code>kelso start kelso-ui</code></div>
+  {% endif %}
+  {{ notice_banner(ok, err) }}
+  {% block content %}{% endblock %}
+</main>
+</div>
+</div>
+{% include "modals.html" %}
+<script src="{{ asset('js/page.js') }}"></script>
+<script src="{{ asset('js/confirm.js') }}"></script>
+<script src="{{ asset('js/jobs.js') }}"></script>
+<script src="{{ asset('js/tabs.js') }}"></script>
+<script src="{{ asset('js/columns.js') }}"></script>
+{% block scripts %}{% endblock %}
+{% endblock %}

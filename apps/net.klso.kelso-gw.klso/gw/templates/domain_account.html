@@ -1,0 +1,71 @@
+{% extends "frame.html" %}
+{% from "macros.html" import command_dialog, count, active_form, delete_form, mapping_status, mapping_fields %}
+{% from "shared.html" import card, empty, icon_button, status %}
+{% set d = domain_account %}
+{% block headnote %}{{ d.name }}{% endblock %}
+{% block toolbar %}
+{% if ungranted %}{{ command_dialog("Add grant", "grant-dialog", "plus-box-outline") }}{% endif %}
+{{ active_form(d, "/admin/domain-accounts/" ~ d.id, ribbon=true) }}
+{{ delete_form(d, ribbon=true) }}
+{% endblock %}
+{% block content %}
+{% call card("Domain account") %}
+<div class="scroll"><table class="kv"><tbody>
+  <tr><td class="key">Username</td><td class="mono">{{ d.username }}<span class="muted">@{{ domain }}</span></td></tr>
+  <tr><td class="key">Name</td><td>{{ d.name }}</td></tr>
+  <tr><td class="key">Email</td><td>{{ d.email }}</td></tr>
+  <tr><td class="key">Status</td><td>{% if d.active %}{{ status("active", "ok") }}
+    {% else %}{{ status("deactivated", "danger") }} <span class="sub">cannot sign in</span>{% endif %}</td></tr>
+  <tr><td class="key">Added</td><td class="mono muted" title="{{ d.created | when }}">{{ d.created | ago }}</td></tr>
+  <tr><td class="key">Signed in on</td><td>{{ count(browsers | length, "browser") }}{% for b in browsers %}<div class="sub" title="{{ b.user_agent }}">{{ b.user_agent | browser }} at <span class="mono">{{ b.address }}</span>, seen {{ b.last_seen | ago }}</div>{% endfor %}</td></tr>
+</tbody></table></div>
+<div class="card-buttons">
+  <form method="post" action="/admin/domain-accounts/{{ d.id }}/password" data-confirm="Make a new password for {{ d.username }}? The old one stops working and their browsers are signed out."><button>Reset password</button></form>
+  <form method="post" action="/admin/domain-accounts/{{ d.id }}/end" data-confirm="Sign {{ d.username }} out of every browser?"><button{{ " disabled" if not browsers }}>Sign out everywhere</button></form>
+</div>
+{% endcall %}
+
+{% call card("Grants", note="Each lets " ~ d.username ~ " open one app, as an account inside it") %}
+{% if grants %}
+<div class="scroll"><table>
+  <thead><tr><th>Can open</th><th>Signed in as</th><th>Status</th><th class="act"></th></tr></thead>
+  <tbody>
+  {% for g, app, access in grants %}
+  <tr>
+    <td class="name">{{ app.name if app else g.app }}</td>
+    <td>{% if g.account %}<span class="mono">{{ g.account }}</span>{% else %}<span class="muted">no one: the app's own sign-in</span>{% endif %}</td>
+    <td>{{ mapping_status(app, access) }}</td>
+    <td class="act"><form method="post" action="/admin/grants/delete" data-confirm="Take {{ app.name if app else g.app }} away from {{ d.username }}?">
+      <input type="hidden" name="domain_account" value="{{ d.id }}"><input type="hidden" name="app" value="{{ g.app }}">{{ icon_button("Remove grant", "delete-outline", danger=true, submit=true) }}</form></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+{{ empty(d.username ~ " has not been granted any app.") }}
+{% endif %}
+{% endcall %}
+{% endblock %}
+
+{% block dialogs %}
+{% if ungranted %}
+<dialog id="grant-dialog" class="modal" aria-labelledby="grant-title">
+  <header class="card-head"><h2 id="grant-title">Grant {{ d.username }} access</h2></header>
+  <form method="post" action="/admin/grants" data-mapping="grant">
+  <input type="hidden" name="domain_account" value="{{ d.id }}">
+  <div class="modal-body fields">{{ mapping_fields(ungranted, "grant") }}</div>
+  <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default">Grant</button></div>
+  </form>
+</dialog>
+{% endif %}
+{% if new_password %}
+<dialog id="password-dialog" class="modal" aria-labelledby="password-title" data-open-now>
+  <header class="card-head"><h2 id="password-title">New password for {{ d.username }}</h2></header>
+  <div class="modal-body">
+    <p><code class="select-all new-password">{{ new_password }}</code></p>
+    <p class="muted">Copy it now and give it to them: it is not shown again once you close this. They can change it after signing in.</p>
+  </div>
+  <div class="modal-foot"><button type="button" data-close class="default">Done</button></div>
+</dialog>
+{% endif %}
+{% endblock %}

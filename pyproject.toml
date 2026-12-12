@@ -1,0 +1,83 @@
+[project]
+name = "kelso"
+version = "0.5"
+description = "A declarative selfhosting platform for managing and distributing apps"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.12"
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3.12",
+]
+dependencies = [
+    "pyyaml>=6.0",
+    "pydantic>=2.13.4",
+    "cryptography>=48.0.0",
+    "filelock>=3.29.4",
+    "tabulate>=0.10.0",
+    "requests>=2.32.0",
+    "tomlkit>=0.13.0",
+    "psutil>=6.0",
+    "textual>=8.2.8",
+    # kelsod's. The CLI never imports them -- see kelso/daemon/__init__.py --
+    # but kelsod is how kelso is normally run, so they are not optional.
+    "fastapi>=0.121.0",
+    "uvicorn>=0.34.0",
+    "websockets>=15.0",
+    "mnemonic>=0.21",
+]
+
+[project.urls]
+Repository = "https://github.com/nepthar/kelso"
+
+[project.scripts]
+kelso = "kelso.cli.main:main"
+kelsod = "kelso.daemon.server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["kelso"]
+
+# Restricted apps build kproxy from its source, in docker, on first use.
+[tool.hatch.build.targets.wheel.force-include]
+"kproxy" = "kelso/_kproxy"
+"apps" = "kelso/_apps"
+"docs/manifest.md" = "kelso/agent_help/manifest.md"
+"docs/volumes.md" = "kelso/agent_help/volumes.md"
+"docs/install.md" = "kelso/agent_help/install.md"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.3",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.15.21",
+    "vulture>=2.16",
+    # httpx2 backs starlette's TestClient.
+    "httpx2>=2.12.0",
+    "pytest-xdist>=3.9.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "docker: requires a real docker daemon (deselected by default)",
+]
+addopts = "-m 'not docker'"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 88
+indent-width = 2
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
+
+[tool.ruff.format]
+indent-style = "space"
+quote-style = "double"

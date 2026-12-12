@@ -1,0 +1,65 @@
+{% extends "frame.html" %}
+{% from "macros.html" import job_button, when, sub, bundle_status, bundle_load_button %}
+{% from "shared.html" import empty, status %}
+
+{% block toolbar %}
+{{ job_button('Add repo', 'repo-add', icon='plus-box-outline', bar=true, title='Add a repo', done='/catalog',
+    desc='Kelso mirrors the folder and every app in it becomes part of your catalog. Nothing is loaded or started.',
+    fields=[{'name': 'url', 'placeholder': 'github://user/repo/folder@branch'},
+            {'name': 'name', 'placeholder': 'name (optional)'}]) }}
+{% endblock %}
+
+{#- A repo's title strip: its name, where it comes from, and its own verbs.
+  Only a subscribed repo can be updated or removed. -#}
+{% macro repo_head(name, repo) -%}
+{% set bound = repo.get('bound_apps') or [] %}
+<header class="card-head"><h2>{{ name }}</h2>
+  <span class="card-note repo-where"><span class="mono">{{ repo.get('url') or repo.get('location') or '' }}</span>
+    {%- if repo.get('sha') %} · <span class="mono">{{ repo.sha[:8] }}</span>{% endif %}
+    {%- if repo.get('updated_at') %} · {{ when(repo.updated_at) }}{% endif %}</span>
+  {%- if repo and not repo.get('exists') %}{{ status('not mirrored yet', 'attention') }}{% endif %}
+  {%- if repo.get('removable') %}<span class="card-actions">
+  {%- if repo.get('url') %}{{ job_button('Update', 'repo-update', icon='refresh', title='Update ' ~ name, args={'name': name}, autorun=true,
+      desc='Re-reads ' ~ repo.url ~ ' and replaces the local copy with what it holds now. Loaded apps keep running until you re-load them.') }}{% endif -%}
+  {{- job_button('Remove', 'repo-remove', icon='delete-outline', title='Remove ' ~ name, args={'name': name}, danger=true, done='/catalog',
+      desc='Drops ' ~ name ~ ' from the catalog and deletes its mirrored copy.'
+        ~ (' ' ~ bound|length ~ ' loaded app(s) came from it (' ~ bound|join(', ') ~ '); they keep running, but kelso will stop seeing updates for them.' if bound else '')) -}}
+  </span>{% endif %}
+</header>
+{%- endmacro %}
+
+{#- One bundle: what it is, what is wrong with it, and how to load it. Its
+  name opens its page, with the access card and the manifest. -#}
+{% macro bundle_row(app) -%}
+{% set app_id = app.get('app_id') or '' %}
+<tr>
+  <td class="name"><a href="/catalog/{{ app.repo|urlencode }}/{{ app_id|urlencode }}">{{ app.get('display_name') or app_id }}</a>{{ sub(app_id) }}</td>
+  <td class="mono">{{ app.get('version') or '' }}</td>
+  <td><div class="statuses">{{ bundle_status(app) }}
+    {%- if app.get('manifest_stale') %}{{ status('changes', 'attention', title='The manifest has changed since this app was loaded. Reload to pick up the changes.') }}{% endif %}
+    {%- if app.others %}{{ status('also in ' ~ app.others|join(', '), 'attention', title='Also carried by ' ~ app.others|join(', ') ~ '. Loading from here binds it to ' ~ app.repo ~ '.') }}{% endif %}</div></td>
+  <td class="wrap">
+    {%- if app.get('configured') is none %}<span class="bundle-warn">This app's manifest could not be read.</span>
+    {%- if app.get('error') %}<pre class="bundle-error">{{ app.error }}</pre>{% endif %}
+    {%- else %}{{ app.get('description') or '' }}{% endif %}
+  </td>
+  <td class="act">{{ bundle_load_button(app, icon=true) }}</td>
+</tr>
+{%- endmacro %}
+
+{% block content %}
+{% if not catalogs %}
+<section class="card">{{ empty('No repos yet. Add one to see the apps it carries.') }}</section>
+{% endif %}
+{% for catalog in catalogs %}
+<section class="card repo">
+{{ repo_head(catalog.name, repos.get(catalog.name) or {}) }}
+{% if not catalog.get('apps') %}{{ empty('No apps in ' ~ catalog.name ~ '.', short=true) }}{% else %}
+<div class="scroll"><table><thead><tr><th>App</th><th>Version</th><th>Status</th><th>Description</th><th class="act"></th></tr></thead><tbody>
+{% for app in catalog.apps %}{{ bundle_row(app) }}
+{% endfor %}
+</tbody></table></div>
+{% endif %}
+</section>
+{% endfor %}
+{% endblock %}

@@ -1,0 +1,112 @@
+{% extends "frame.html" %}
+{% from "macros.html" import count, graph %}
+{% from "shared.html" import card, empty, icon_button, out, status %}
+{% block headnote %}{{ count(routes | length, "route") }} · {{ count(sessions | length, "visitor session") }}{% endblock %}
+{% block content %}
+{% call card("Activity", note=count(live_sessions, "live visitor session")) %}
+<div class="scroll"><table>
+  <thead><tr><th></th><th>Requests</th><th>Error rate</th><th>Failed sign-ins</th><th>Lockouts</th></tr></thead>
+  <tbody>
+  {% for w in windows %}
+  <tr><td>{{ w.label }}</td><td class="mono">{{ w.requests }}</td><td class="mono">{{ "%.1f%%" | format(100 * w.errors / w.requests) if w.requests else "-" }}</td><td class="mono">{{ w.failed_sign_ins }}</td><td class="mono">{{ w.lockouts }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endcall %}
+
+{% call card("Top addresses, last 24 hours", note="The 10 that made the most requests. Errors are responses of 500 or more.") %}
+{% if top_addresses %}
+<div class="scroll"><table>
+  <thead><tr><th>Address</th><th>Requests</th><th>Errors</th></tr></thead>
+  <tbody>
+  {% for a in top_addresses %}
+  <tr><td class="name">{{ a.address }}</td><td class="mono">{{ a.requests }}</td><td class="mono">{{ a.errors }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+{{ empty("No requests yet.") }}
+{% endif %}
+{% endcall %}
+
+{% call card("Sign-in attempts, last 24 hours", note="The 20 newest that failed") %}
+{% if failed_sign_ins %}
+<div class="scroll"><table>
+  <thead><tr><th>Time</th><th>Kind</th><th>Address</th><th>App</th></tr></thead>
+  <tbody>
+  {% for a in failed_sign_ins %}
+  <tr><td class="mono muted" title="{{ a.t | when }}">{{ a.t | ago }}</td><td>{{ a.kind | replace("_", " ") }}</td><td class="mono">{{ a.address }}</td><td>{{ app_name(a.app) if a.app }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+{{ empty("None failed.") }}
+{% endif %}
+{% endcall %}
+
+{% call card("History", note="The last 24 hours, as kelso collected them") %}
+{% if history %}
+<div class="graphs" data-since="{{ history.since }}" data-until="{{ history.until }}">{% for g in history.graphs %}{{ graph(g) }}{% endfor %}</div>
+{% else %}
+{{ empty("History needs kelsod.") }}
+{% endif %}
+{% endcall %}
+
+{% call card("Routes", note="Every host this gateway answers") %}
+{% if routes %}
+<div class="scroll"><table>
+  <thead><tr><th>Host</th><th>App</th><th>Auth gateway</th><th>Destination</th><th>Made by</th></tr></thead>
+  <tbody>
+  <tr><td class="name">{{ out("https://" ~ auth_host ~ "/", auth_host) }}</td><td>sign-in host</td><td></td><td class="mono muted">this gateway</td><td></td></tr>
+  {% for r in routes %}
+  <tr><td class="name">{{ out("https://" ~ r.host ~ "/", r.host) }}</td><td>{{ r.app.name }}</td>
+    <td>{% if r.access.paused %}{{ status("paused", "attention") }}{% elif r.access.auth %}{{ status("on", "ok") }}{% endif %}</td><td class="mono muted">{{ r.upstream }}</td><td>{{ "you" if r.app.made_by[r.host] == "admin" else r.app.made_by[r.host] }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+{{ empty("No routes yet.") }}
+{% endif %}
+{% endcall %}
+
+{% call card("Certificates") %}
+<div class="scroll"><table>
+  <thead><tr><th>Certificate</th><th>Provider</th></tr></thead>
+  <tbody>
+  {% for names, issuer in certificates %}
+  <tr><td class="name">{{ names | join(", ") }}</td><td>{{ issuer }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endcall %}
+
+{% call card("Visitor sessions", note="Browsers signed in with a passcode or a domain account. Ending one signs that browser out of every app.") %}
+{% if sessions %}
+<div class="scroll"><table>
+  <thead><tr><th>Browser</th><th>Address</th><th>Signed in to</th><th>Last seen</th><th>Started</th><th class="act"></th></tr></thead>
+  <tbody>
+  {% for session, sign_ins in sessions %}
+  <tr>
+    <td class="name" title="{{ session.user_agent }}">{{ session.user_agent | browser }}</td>
+    <td class="mono">{{ session.address }}</td>
+    <td>{% if session.username %}<div>domain account <b>{{ session.username }}</b></div>{% endif %}{% for s in sign_ins %}<div>{{ app_name(s.app) }} <span class="muted">with {{ s.passcode }}</span></div>{% endfor %}</td>
+    <td class="mono muted" title="{{ session.last_seen | when }}">{{ session.last_seen | ago }}</td>
+    <td class="mono muted" title="{{ session.created | when }}">{{ session.created | ago }}</td>
+    <td class="act"><form method="post" action="/admin/sessions/{{ session.id }}/end" data-confirm="End this session? {{ session.user_agent | browser }} at {{ session.address }} is signed out of every app.">{{ icon_button("End session", "delete-outline", danger=true, submit=true) }}</form></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+{{ empty("No one is signed in.") }}
+{% endif %}
+{% endcall %}
+
+{% call card("Requests", note="The last 50, live from Traefik's access log, newest first. The admin page's own requests are left out.") %}
+<div class="scroll"><table id="requests" data-from="/admin/status/requests" hidden>
+  <thead><tr><th>Time</th><th>Address</th><th>Host</th><th>Request</th><th>Status</th><th>Took</th></tr></thead>
+  <tbody></tbody>
+</table></div>
+<p class="empty" id="requests-empty">Waiting for a request.</p>
+{% endcall %}
+{% endblock %}

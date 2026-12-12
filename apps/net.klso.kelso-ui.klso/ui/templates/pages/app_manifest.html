@@ -1,0 +1,6 @@
+{% extends "frame.html" %}
+{% from "macros.html" import manifest_card %}
+
+{% block content %}
+{{ manifest_card(doc, text, error, note=path) }}
+{% endblock %}
