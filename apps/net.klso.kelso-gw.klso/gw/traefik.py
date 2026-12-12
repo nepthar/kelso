@@ -51,7 +51,8 @@ def traefik_config(loaded_apps, access, domain: str, auth_host: str) -> dict:
           routers[f"{key}-{i}"]["tls"] = tls
       continue
     gateway = app.id in access and access[app.id].auth
-    asks = gateway or not (app.id in access and access[app.id].internet)
+    internet = app.id in access and access[app.id].internet
+    asks = gateway or not internet or bool(app.login_paths)
     if asks:
       names = ["Cookie", *app.header_names] if gateway else []
       middlewares[f"{key}-auth"] = {

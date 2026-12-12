@@ -90,7 +90,7 @@ Five pages:
   password is made the same way.
 - **Passcodes**: every passcode, its app and the account it signs in as.
 - **Settings**: the welcome message, how long a visitor stays signed in, the
-  wrong-passcode limits, and tokens.
+  wrong-guess and login path limits, and tokens.
 
 kelso collects the gateway's counts from `http://<main>:8002/metrics`. Each
 address's requests by hour, and every sign-in attempt, stay in `gateway.db`
@@ -179,8 +179,10 @@ wrong passwords a minute on one domain account or on the admin page, from
 anywhere. While a limit is reached even the right one is refused, for that
 app's passcodes, that domain account or the admin page alone. Requests to an
 app's login paths from a visitor not signed in here are limited to the
-passcode limit per address, right or wrong; over it, the answer is `429` with
-no body. Every attempt
+passcode limit per address (an IPv6 address by its `/64`), and 200 a minute
+per app from every address together, right or wrong; over either, the answer
+is `429` with no body. Visitors behind one address, such as everyone through
+a tunnel, share its limit. Every attempt
 is one line in `kelso logs kelso-gw`. The 14 days and both limits are set
 under Settings.
 
@@ -230,8 +232,10 @@ or keep the ports closed and reach it over a VPN.
 - **A visitor's address** cannot be forged with a forwarded header.
 - **The LAN and the internet:** what Traefik v3 passes to the gateway's
   forward-auth check (which forwarded headers it replaces, and which reach it
-  untouched), that a Cloudflare Tunnel's requests carry its headers, and what
-  address Traefik sees through Docker's port publishing over IPv4 and IPv6.
+  untouched), that a Cloudflare Tunnel's requests carry its headers, that a
+  connection through Docker's userland proxy arrives from the network
+  gateway the service reads from its default route, and that Traefik refuses
+  a request when the forward-auth check cannot be reached.
 - **Browser hardening:** HSTS and the usual response headers.
 
 ## Working on it

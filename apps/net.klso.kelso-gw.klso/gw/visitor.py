@@ -35,6 +35,7 @@ def build_visitor(gw) -> FastAPI:
   kelsod = gw.kelsod
   sessions = gw.sessions
   throttle = gw.throttle
+  login_throttle = gw.login_throttle
   cfg = gw.config
   codes: dict[str, dict] = {}
 
@@ -42,12 +43,16 @@ def build_visitor(gw) -> FastAPI:
   visitor.mount("/static", StaticFiles(directory=web.HERE / "static"), name="static")
   visitor.get("/stripes.css")(app_web.stripes_response)
 
+  # Every request on an app's host that reaches this service: /.kelso/ and a
+  # paused app's whole host.
   @visitor.middleware("http")
-  async def paused(request: Request, call_next):
+  async def closed_or_paused(request: Request, call_next):
     app = routes.by_host(apps.norm_host(request.url.hostname))
     page = request.url.path != "/stripes.css" and not request.url.path.startswith(
       "/static/"
     )
+    if app and page and _closed(request, app):
+      return _not_on_internet(request, app, True)
     if app and page and store.access(app.id).paused:
       return app_web.message(request, f"{app.name} is paused.", 503)
     return await call_next(request)
@@ -116,26 +121,25 @@ def build_visitor(gw) -> FastAPI:
     if not app:
       return Response("This host has no gateway access.", status_code=401)
     access = store.access(app.id)
-    lan = web.from_lan(request)
+    lan = web.from_lan(request, cfg.docker_gateways)
     navigating = _navigating(request)
     if not lan and not access.internet:
       return _not_on_internet(request, app, navigating)
+    uri = h.get("x-forwarded-uri") or "/"
     if not access.auth:
+      if app.counts_as_login(uri) and (wait := _count_login(request, app)):
+        return _too_many(wait)
       return Response(status_code=200)
     token, stripped = web.parse_cookies(
       h.get("cookie", ""), app_web.host_cookie, app_web.our_cookies
     )
     auth = store.auth_lookup(token, app.id, host, navigating=navigating)
-    uri = h.get("x-forwarded-uri") or "/"
     if not auth:
       kind = (
         app.path_kind(uri) if lan or access.internet_open else apps.PathKind.SIGN_IN
       )
-      if kind is apps.PathKind.LOGIN:
-        bucket = limits.login(app.id, web.client_address(request))
-        if wait := throttle.count(bucket):
-          # No body: some TV apps crash on one where they expect the app's.
-          return Response(status_code=429, headers={"Retry-After": str(wait)})
+      if kind is apps.PathKind.LOGIN and (wait := _count_login(request, app)):
+        return _too_many(wait)
       if kind is not apps.PathKind.SIGN_IN:
         # Empty, so Traefik passes none of the app's cookies: one can outlive
         # the gateway sign-in that gave it.
@@ -159,8 +163,17 @@ def build_visitor(gw) -> FastAPI:
       out |= started["headers"]
     return Response(status_code=200, headers=out)
 
+  def _count_login(request, app) -> int:
+    address = web.client_address(request)
+    return login_throttle.count(limits.logins(app.id), limits.login(app.id, address))
+
+  def _too_many(wait: int) -> Response:
+    # No body: some TV apps crash on one where they expect the app's.
+    return Response(status_code=429, headers={"Retry-After": str(wait)})
+
   def _closed(request, app) -> bool:
-    return not web.from_lan(request) and not store.access(app.id).internet
+    lan = web.from_lan(request, cfg.docker_gateways)
+    return not lan and not store.access(app.id).internet
 
   def _not_on_internet(request, app, navigating):
     if not navigating:
@@ -415,6 +428,8 @@ def build_visitor(gw) -> FastAPI:
     found = routes.loaded().get(app) if app else None
     if app and not (found and _return_host(found, ret)):
       return app_web.message(request, "This sign-in link is not valid.", 400)
+    if found and _closed(request, found):
+      return _not_on_internet(request, found, True)
 
     def again(error, status):
       if found:

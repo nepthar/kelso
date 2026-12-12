@@ -574,10 +574,11 @@ These rules hold for both lists:
 - A path in both lists is a login path.
 
 A gateway cannot see whether a sign-in worked, so it counts every request to a
-login path from a visitor it has not signed in, against that visitor's address.
-An address over the limit gets `429` with no body, and the app never sees the
-request. kelso-gw allows its passcode limit per app per address, 20 a minute by
-default.
+login path from a visitor it has not signed in, against that visitor's address
+and against the app. Over the limit the answer is `429` with no body, and the
+app never sees the request. kelso-gw allows 20 a minute per address and 200 a
+minute per app by default; visitors behind one address share its 20. See
+[the sign-in protocol](sign-in.md#paths-kelso-gw-leaves-open).
 
 The app never says where a visitor may come from. Which apps the internet
 reaches, and whether their open and login paths are open to it, is the gateway

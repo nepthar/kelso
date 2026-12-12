@@ -7,6 +7,7 @@ import http.client
 import json
 import re
 import socket
+import string
 from dataclasses import dataclass, field
 from enum import Enum
 from urllib.parse import quote, unquote_to_bytes
@@ -29,6 +30,9 @@ UNCLEAR_PATH = re.compile(
   r"//|\\|;|(^|/)\.\.?(/|$)|%(2e|2f|5c|25|3b|[01][0-9a-f]|7f)",
   re.IGNORECASE,
 )
+# What an open or login path may hold; an app decodes %XX of these as if plain.
+SEGMENT_CHARS = frozenset(string.ascii_letters + string.digits + "-._~!$&'()+,=:@")
+ENCODED = re.compile(r"%([0-9A-Fa-f]{2})")
 
 
 class PathKind(Enum):
@@ -70,16 +74,23 @@ class App:
     return self.level == "header"
 
   def path_kind(self, uri: str) -> PathKind:
-    path = uri.split("?", 1)[0]
-    if UNCLEAR_PATH.search(path) or not _utf8(path):
+    path = _clear(uri)
+    if path is None:
       return PathKind.SIGN_IN
-    for kind, prefixes in (
-      (PathKind.LOGIN, self.login_paths),
-      (PathKind.OPEN, self.open_paths),
-    ):
-      if any(path == p or path.startswith(p + "/") for p in prefixes):
-        return kind
+    if _under(path, self.login_paths):
+      return PathKind.LOGIN
+    if _under(path, self.open_paths):
+      return PathKind.OPEN
     return PathKind.SIGN_IN
+
+  def counts_as_login(self, uri: str) -> bool:
+    """For an app with nothing behind the gateway's sign-in: every path reaches
+    it, so a login is counted however the app might spell it.
+    """
+    if not self.login_paths:
+      return False
+    path = _clear(uri)
+    return path is None or _under(path.lower(), [p.lower() for p in self.login_paths])
 
   @property
   def makers(self):
@@ -96,6 +107,19 @@ class App:
   @property
   def hosts(self):
     return [host for host, _ in self.routes]
+
+
+def _clear(uri: str) -> str | None:
+  path = uri.split("?", 1)[0]
+  if UNCLEAR_PATH.search(path) or not _utf8(path):
+    return None
+  return ENCODED.sub(
+    lambda m: c if (c := chr(int(m[1], 16))) in SEGMENT_CHARS else m[0], path
+  )
+
+
+def _under(path: str, prefixes: list[str]) -> bool:
+  return any(path == p or path.startswith(p + "/") for p in prefixes)
 
 
 def _utf8(path: str) -> bool:

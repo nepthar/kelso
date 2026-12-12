@@ -190,7 +190,9 @@ differently: no `//`,
 `\`, `;`, `.` or `..` segment, no percent-encoded `.`, `/`, `\`, `%`, `;` or
 control character, and nothing that does not decode to UTF-8 (which rules
 out overlong forms such as `%c0%ae`). Anything else asks for a sign-in as
-usual. The query string is not read.
+usual. A percent-encoded character a path may hold plainly, such as `%6E` for
+`n`, is decoded before matching, as the app would decode it. The query string
+is not read.
 
 A visitor without a gateway sign-in reaches an open path with no cookies (one
 the app issued could outlive the gateway sign-in that let the browser get it)
@@ -199,11 +201,28 @@ says what that leaves to the app. A signed-in browser keeps its sign-in and cook
 else, so an app's web client that calls its own API keeps working.
 
 A login path is an open path where each request from a visitor without a
-gateway sign-in counts as one attempt against that visitor's address, for that
-app. The gateway cannot see the app's answer, so a sign-in that works counts
-too. Over the limit, it answers `429` with no body and a `Retry-After`, and
-the app never sees the request. The limit is the gateway's passcode attempts
-per minute, 20 by default.
+gateway sign-in counts as one attempt, for that app, against the visitor's
+address and against the app as a whole. The gateway cannot see the app's
+answer, so a sign-in that works counts too. Over either limit, it answers
+`429` with no body and a `Retry-After`, and the app never sees the request.
+The limits, both under Settings:
+
+- per address: the gateway's passcode attempts per minute, 20 by default.
+  An IPv6 address counts by its `/64`, which one visitor usually holds whole.
+  Visitors behind one address share it: a household behind one router, or
+  everyone who comes through a tunnel such as Cloudflare's, which arrives
+  from one address.
+- per app: login path requests per app per minute, 200 by default, from
+  every address together. It bounds a guess spread over many addresses, and
+  while it is reached no one can sign in to the app through a login path.
+
+The gateway remembers at most 10,000 addresses at once; past that it forgets
+the one that tried least recently, so that address could start again early.
+
+Login paths are counted even with the app's sign-in off in the gateway, which
+then lets every path through. There a path is counted when it matches a login
+path ignoring case, or is unclear in any of the ways above, because the app
+might read it as its login.
 
 ## The LAN and the internet
 
@@ -215,7 +234,16 @@ front proxy: no `CF-Connecting-IP`, `CF-Ray`, `CDN-Loop`, `True-Client-IP`,
 `Forwarded` or `Via` header, and no `X-Forwarded-For` or `X-Real-IP` other
 than the address Traefik saw. Anything else is the internet. A Cloudflare
 Tunnel connects from the host itself, so its headers are what mark its
-visitors.
+visitors. Tailscale's `100.64/10` addresses are not private, so a visitor over
+Tailscale is from the internet.
+
+The address of the gateway's own Docker network is never the LAN. Docker's
+userland proxy, which carries a connection Docker cannot pass on directly
+(such as one over IPv6 to a network without it), and anything else forwarding
+on the host arrive from it. The gateway reads that address from its default
+route when it starts; if it cannot, nothing is the LAN. So a request from the
+kelso host itself is from the internet, and on Docker Desktop, where every
+visitor arrives from that address, everything is.
 
 Each app has two switches on the gateway's Routes page, both off at first:
 

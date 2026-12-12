@@ -39,6 +39,8 @@ class Config:
   app_socket: str = ""
   app_id: str = ""
   dev_mode: bool = False
+  # Its Docker network's gateways; None, unknown, sorts every visitor as internet.
+  docker_gateways: frozenset | None = None
 
   @classmethod
   def from_env(cls) -> "Config":
@@ -57,6 +59,8 @@ class Config:
       dns_provider=os.environ.get("GW_DNS_PROVIDER", "").strip(),
       app_socket=os.environ.get("KELSO_APP_SOCKET", ""),
       app_id=os.environ.get("KLSO_ID", ""),
+      # main and proxy share the app's one network, so they agree on these.
+      docker_gateways=web.network_gateways(),
     )
 
   @property
@@ -90,10 +94,13 @@ class Gateway:
       socket_path=config.app_socket,
       app_id=config.app_id,
     )
-    self.throttle = throttle.Throttle(
-      lambda bucket: self.store.settings[throttle.setting(bucket)],
-      on_lockout=self.metrics.lockout,
-    )
+
+    def limit_of(bucket):
+      return self.store.settings[throttle.setting(bucket)]
+
+    self.throttle = throttle.Throttle(limit_of, on_lockout=self.metrics.lockout)
+    # Apart, so a flood of login buckets cannot push a passcode's out.
+    self.login_throttle = throttle.Throttle(limit_of, on_lockout=self.metrics.lockout)
     self.sessions = app_sessions.AppSessions(self.store, self.kelsod)
     self.store.set_on_sign_ins_ended(self.sessions.wake)
     self.web = web.Web(

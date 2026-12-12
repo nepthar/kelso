@@ -13,9 +13,11 @@ place metadata.
 A TV or phone app cannot answer a gateway's passcode page, so `[sign_in]`
 leaves open the paths these apps use to find the server and sign in: its
 public info, the public user list, branding, Quick Connect and the password
-login. The password login and Quick Connect are login paths: a gateway counts
-each request to them against the visitor's address and refuses an address
-that sends too many.
+login. The password login and starting or using a Quick Connect code are login
+paths: a gateway counts each request to them against the visitor's address and
+refuses an address that sends too many. `/QuickConnect/Connect` only reads a
+code's state, and clients ask it again and again while they wait, so it is
+open and not counted.
 
 TODO: this is not enough yet. After signing in, a TV or phone app's calls are
 still stopped by the gateway, so today those apps need Jellyfin's auth gateway
@@ -81,13 +83,13 @@ open_paths = [
   "/system/info/public",
   "/System/Info/Public",
   "/Users/Public",
+  "/QuickConnect/Connect",
   "/Branding/Configuration",
 ]
 login_paths = [
   "/Users/AuthenticateByName",
   "/Users/AuthenticateWithQuickConnect",
   "/QuickConnect/Initiate",
-  "/QuickConnect/Connect",
 ]
 ```
 

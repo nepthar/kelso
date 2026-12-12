@@ -123,17 +123,24 @@ still answered through kelso-gw on that host.
 - **The gateway serves no app to the internet until you say so.** Each app
   has an Internet switch on the gateway's Routes page, off at first, also on
   a gateway that served the app to the internet before this switch existed.
-  Turn it on for an app, and the internet reaches it as the LAN does, with no
-  sign-in if the app's sign-in is off.
+  Turn it on, and visitors from the internet meet the same gateway sign-in as
+  the LAN, or none if the app's sign-in is off. Open and login paths stay the
+  LAN's alone until you also turn on "open and login paths too".
+- **With Internet off, every request passes through the gateway service.**
+  That holds for an app with its sign-in off too, and for any app with login
+  paths. The service sees those requests' headers, cookies included, though
+  it keeps none of them. If it is down, Traefik refuses the request rather
+  than passing it on, so such an app is unreachable, from the LAN as well.
 - **The gateway decides the LAN from the connection.** A private address with
   no front proxy's headers is the LAN; [the sign-in
-  protocol](sign-in.md#the-lan-and-the-internet) lists the rule. Two things
-  it cannot see. A front proxy on your network that sends none of those
-  headers, such as nginx or Caddy adding only `X-Forwarded-For`, makes every
-  visitor look like the LAN, because Traefik replaces that header. And if
-  Docker's userland proxy carries a connection, such as one over IPv6 to a
-  container without it, Traefik sees Docker's own private address. Neither
-  has been checked on a live host.
+  protocol](sign-in.md#the-lan-and-the-internet) lists the rule. The address
+  of the gateway's own Docker network never counts, so a connection Docker's
+  userland proxy or a forwarder on the host carries is from the internet. On
+  Docker Desktop that is every visitor. One thing it cannot see: a front proxy
+  on your network that sends none of those headers, such as nginx or Caddy
+  adding only `X-Forwarded-For`, makes every visitor look like the LAN,
+  because Traefik replaces that header. None of this has been checked on a
+  live host.
 - **An app's `open_paths` and `login_paths` skip the gateway's sign-in.** Its
   bundle lists them in `[sign_in]`, for API clients, `/.well-known/` files and
   the app's own login, and the app's access card shows them before it loads.
@@ -141,8 +148,9 @@ still answered through kelso-gw on that host.
   on "open and login paths too" for the app, with no cookies and no account
   headers, so the app must check those requests itself, such as by a token in
   `Authorization`. The gateway counts requests to login paths per address and
-  refuses an address over the limit, but cannot tell a wrong password from a
-  right one. An app login endpoint listed in `open_paths` instead has no limit
+  per app and refuses past either limit, but cannot tell a wrong password from
+  a right one, and visitors behind one address, such as a tunnel's, share its
+  limit. An app login endpoint listed in `open_paths` instead has no limit
   at all. The gateway's Routes page lists both for each app. Details are in
   [the sign-in protocol](sign-in.md#paths-kelso-gw-leaves-open).
 - **A domain account is a password and nothing else.** No second factor:

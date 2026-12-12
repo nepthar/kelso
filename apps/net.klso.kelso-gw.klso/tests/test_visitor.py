@@ -1,17 +1,22 @@
 import asyncio
+import ipaddress
 from urllib.parse import parse_qs, urlsplit
 
 import db
 import pytest
+import throttle as limits
 import web
-from conftest import MEALIE_SIGN_IN, add_mealie, add_wiki
+from conftest import DOCKER_GATEWAY, LAN, MEALIE_SIGN_IN, add_mealie, add_wiki
 from starlette.requests import Request
+
+import apps
 
 AUTH = "https://auth.example.com"
 MEALIE_HOST = "mealie.example.com"
 WIKI_HOST = "wiki.example.com"
 STATE = "__Host-kelso_gw_state"
 INTERNET = {"x-forwarded-for": "203.0.113.7"}
+GATEWAYS = frozenset(map(ipaddress.ip_address, (DOCKER_GATEWAY, "fe80::1")))
 
 
 def setup_mealie(gw, account="family"):
@@ -330,6 +335,8 @@ def test_a_paused_app_answers_that_it_is_paused_and_keeps_its_auth(gateway, visi
   for path in ("/", "/recipes", "/.kelso/open"):
     paused = visitor.get(f"https://{MEALIE_HOST}{path}")
     assert paused.status_code == 503 and "mealie is paused" in paused.text
+    closed = visitor.get(f"https://{MEALIE_HOST}{path}", headers=INTERNET)
+    assert closed.status_code == 403 and "not open to the internet" in closed.text
   assert visitor.get(f"https://{MEALIE_HOST}/static/gw.css").status_code == 200
   assert visitor.get(f"{AUTH}/").status_code == 200
 
@@ -421,6 +428,7 @@ def test_a_path_that_only_looks_open_needs_sign_in(gateway, visitor, uri):
 
 def test_a_login_path_refuses_an_address_over_the_limit_with_no_body(gateway, visitor):
   setup_open_mealie(gateway)
+  gateway.store.settings["login_attempts_per_app_per_minute"] = 5
   for _ in range(3):
     assert ask_for(visitor, "/auth/login").status_code == 200
   refused = ask_for(visitor, "/auth/login")
@@ -434,6 +442,75 @@ def test_a_login_path_refuses_an_address_over_the_limit_with_no_body(gateway, vi
   token, _ = sign_in(visitor)
   signed_in = ask_for(visitor, "/auth/login", f"__Host-kelso_gw_host={token}")
   assert signed_in.status_code == 200
+  more = {"x-forwarded-for": "10.0.0.11"}
+  assert ask_for(visitor, "/auth/login", **more).status_code == 200
+  last = {"x-forwarded-for": "10.0.0.12"}
+  assert ask_for(visitor, "/auth/login", **last).status_code == 429
+
+
+@pytest.mark.parametrize(
+  "address, key",
+  [
+    ("203.0.113.7", "203.0.113.7"),
+    ("::ffff:203.0.113.7", "203.0.113.7"),
+    ("2001:db8:1:2:3:4:5:6", "2001:db8:1:2::/64"),
+    ("2001:db8:1:2::9", "2001:db8:1:2::/64"),
+    ("fe80::1%eth0", "fe80::/64"),
+    ("testclient", "testclient"),
+  ],
+)
+def test_a_login_bucket_holds_an_ipv6_visitor_by_its_64(address, key):
+  assert limits.login("a", address) == ("login", "a", key)
+
+
+def test_the_throttle_forgets_old_buckets_and_keeps_at_most_its_cap(monkeypatch):
+  now = [1000.0]
+  monkeypatch.setattr(limits.time, "monotonic", lambda: now[0])
+  throttle = limits.Throttle(lambda bucket: 2, max_buckets=2)
+  for bucket in ("a", "b", "c"):
+    throttle.fail(bucket)
+  assert list(throttle.failures) == ["b", "c"]
+  throttle.fail("b")
+  assert list(throttle.failures) == ["c", "b"]
+  now[0] += limits.WINDOW
+  throttle.fail("d")
+  assert list(throttle.failures) == ["d"]
+
+
+def test_an_app_with_its_sign_in_off_still_counts_its_logins(gateway, visitor):
+  sign_in = {"level": None, "login_paths": ["/Users/Login"]}
+  gateway.store.put_route(
+    "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", sign_in, "kelso"
+  )
+  gateway.store.set_internet("net.klso.wiki", True, False)
+
+  for uri in ("/Users/Login", "/users/login", "/Users//Login"):
+    answer = ask_for(visitor, uri, host=WIKI_HOST, **INTERNET)
+    assert answer.status_code == 200 and "cookie" not in answer.headers
+  assert ask_for(visitor, "/USERS/LOGIN", host=WIKI_HOST, **INTERNET).status_code == 429
+  assert ask_for(visitor, "/photos", host=WIKI_HOST).status_code == 200
+
+
+@pytest.mark.parametrize(
+  "uri, kind, counted",
+  [
+    ("/api/login", apps.PathKind.LOGIN, True),
+    ("/api/logi%6E", apps.PathKind.LOGIN, True),
+    ("/api/logi%6e/x", apps.PathKind.LOGIN, True),
+    ("/api/%6c%6F%67in", apps.PathKind.LOGIN, True),
+    ("/ap%69/x", apps.PathKind.OPEN, False),
+    ("/api/login%20", apps.PathKind.OPEN, False),
+    ("/api/LOGIN", apps.PathKind.OPEN, True),
+    ("/API/login", apps.PathKind.SIGN_IN, True),
+    ("/api/log%2Fin", apps.PathKind.SIGN_IN, True),
+    ("/api/./login", apps.PathKind.SIGN_IN, True),
+    ("/other", apps.PathKind.SIGN_IN, False),
+  ],
+)
+def test_a_path_is_read_as_the_app_decodes_it(uri, kind, counted):
+  app = apps.App("a", open_paths=["/api"], login_paths=["/api/login"])
+  assert app.path_kind(uri) is kind
+  assert app.counts_as_login(uri) is counted
 
 
 def test_a_signed_in_browser_keeps_its_sign_in_on_an_open_path(gateway, visitor):
@@ -501,7 +578,7 @@ def _request(headers):
     ([("x-forwarded-for", "169.254.3.4")], True),
     ([("x-forwarded-for", "::1")], True),
     ([("x-forwarded-for", "fd12::5")], True),
-    ([("x-forwarded-for", "fe80::1%eth0")], True),
+    ([("x-forwarded-for", "fe80::2%eth0")], True),
     ([("x-forwarded-for", "::ffff:192.168.1.20")], True),
     ([("x-forwarded-for", "10.0.0.9"), ("x-real-ip", "10.0.0.9")], True),
     ([("x-forwarded-for", "203.0.113.7")], False),
@@ -514,9 +591,12 @@ def _request(headers):
     ([("x-forwarded-for", "203.0.113.7, 10.0.0.9")], False),
     ([("x-forwarded-for", "10.0.0.9"), ("x-forwarded-for", "10.0.0.9")], False),
     ([("x-forwarded-for", "10.0.0.9"), ("x-real-ip", "203.0.113.7")], False),
-    ([("x-forwarded-for", "172.18.0.1"), ("cf-connecting-ip", "203.0.113.7")], False),
-    ([("x-forwarded-for", "172.18.0.1"), ("cf-ray", "8f-AMS")], False),
-    ([("x-forwarded-for", "172.18.0.1"), ("cdn-loop", "cloudflare")], False),
+    ([("x-forwarded-for", "10.0.0.9"), ("cf-connecting-ip", "203.0.113.7")], False),
+    ([("x-forwarded-for", "10.0.0.9"), ("cf-ray", "8f-AMS")], False),
+    ([("x-forwarded-for", "10.0.0.9"), ("cdn-loop", "cloudflare")], False),
+    ([("x-forwarded-for", DOCKER_GATEWAY)], False),
+    ([("x-forwarded-for", "::ffff:" + DOCKER_GATEWAY)], False),
+    ([("x-forwarded-for", "fe80::1%eth0")], False),
     ([("x-forwarded-for", "10.0.0.9"), ("true-client-ip", "203.0.113.7")], False),
     ([("x-forwarded-for", "10.0.0.9"), ("forwarded", "for=203.0.113.7")], False),
     ([("x-forwarded-for", "10.0.0.9"), ("via", "1.1 proxy")], False),
@@ -525,7 +605,41 @@ def _request(headers):
 def test_a_request_is_from_the_lan_only_from_a_private_address_and_no_proxy(
   headers, lan
 ):
-  assert web.from_lan(_request(headers)) is lan
+  assert web.from_lan(_request(headers), GATEWAYS) is lan
+
+
+def test_nothing_is_the_lan_while_the_docker_gateway_is_unknown():
+  assert not web.from_lan(_request([("x-forwarded-for", LAN)]), None)
+
+
+ROUTE = """\
+Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask
+eth0\t00000000\t010012AC\t0003\t0\t0\t0\t00000000
+eth0\t000012AC\t00000000\t0001\t0\t0\t0\t0000FFFF
+"""
+IPV6_ROUTE = (
+  "00000000000000000000000000000000 00 00000000000000000000000000000000 00 "
+  "fe800000000000000000000000000001 00000400 00000001 00000000 00000003 eth0\n"
+  "fd000000000000000000000000000000 40 00000000000000000000000000000000 00 "
+  "00000000000000000000000000000000 00000100 00000001 00000000 00000001 eth0\n"
+)
+
+
+@pytest.mark.parametrize(
+  "route, ipv6_route, found",
+  [
+    (ROUTE, IPV6_ROUTE, {"172.18.0.1", "fe80::1"}),
+    (ROUTE, "", {"172.18.0.1"}),
+    (ROUTE.splitlines()[0] + "\n", IPV6_ROUTE, None),
+    (None, "", None),
+  ],
+)
+def test_the_docker_gateways_are_the_default_routes(tmp_path, route, ipv6_route, found):
+  if route is not None:
+    (tmp_path / "route").write_text(route)
+  (tmp_path / "ipv6_route").write_text(ipv6_route)
+  gateways = web.network_gateways(tmp_path)
+  assert gateways == (found and {ipaddress.ip_address(a) for a in found})
 
 
 def test_an_app_off_the_internet_is_refused_there_before_any_sign_in(gateway, visitor):
@@ -538,6 +652,8 @@ def test_an_app_off_the_internet_is_refused_there_before_any_sign_in(gateway, vi
   assert api.status_code == 403 and api.content == b""
   assert ask_for(visitor, "/auth/login", **INTERNET).status_code == 403
   assert ask_for(visitor, "/", host=WIKI_HOST, **INTERNET).status_code == 403
+  docker = {"x-forwarded-for": DOCKER_GATEWAY}
+  assert ask_for(visitor, "/", host=WIKI_HOST, **docker).status_code == 403
   assert ask_for(visitor, "/", host=WIKI_HOST).status_code == 200
   assert ask_for(visitor, "/api/x").status_code == 200
 

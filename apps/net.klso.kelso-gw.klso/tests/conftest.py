@@ -1,3 +1,4 @@
+import ipaddress
 import sys
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from starlette.testclient import TestClient  # noqa: E402
 
 ADMIN_PASSWORD = "correct horse battery"
 LAN = "10.0.0.9"
+DOCKER_GATEWAY = "172.18.0.1"
 MEALIE_SIGN_IN = {
   "level": "header",
   "header_names": ["X-Forwarded-User", "X-Mealie-Reverse-Proxy-Secret"],
@@ -38,6 +40,7 @@ def gateway(tmp_path):
     api_token="test-api-token",
     admin_password=ADMIN_PASSWORD,
     access_log=tmp_path / "access.log",
+    docker_gateways=frozenset({ipaddress.ip_address(DOCKER_GATEWAY)}),
   )
   db.migrate(cfg.db_path)
   gw = Gateway(cfg, kelsod_transport=default_kelsod)
@@ -70,11 +73,15 @@ def add_wiki(gw: Gateway):
   gw.write_traefik()
 
 
+def new_visitor(gw: Gateway) -> TestClient:
+  return TestClient(
+    gw.visitor, follow_redirects=False, headers={"x-forwarded-for": LAN}
+  )
+
+
 @pytest.fixture
 def visitor(gateway):
-  return TestClient(
-    gateway.visitor, follow_redirects=False, headers={"x-forwarded-for": LAN}
-  )
+  return new_visitor(gateway)
 
 
 @pytest.fixture

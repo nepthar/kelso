@@ -23,6 +23,7 @@ DEFAULTS = {
   "session_days": 14,
   "passcode_attempts_per_minute": 20,
   "password_attempts_per_minute": 5,
+  "login_attempts_per_app_per_minute": 200,
   "welcome": "",
 }
 ADMIN_SECONDS = 12 * 3600
@@ -259,7 +260,8 @@ class Store:
 
   def set_auth(self, app, on: bool):
     with self._tx():
-      self._set_access(app, self.access(app)._replace(auth=on))
+      access = self.access(app)._replace(auth=on)
+      self._set_access(app, access if on else access._replace(internet_open=False))
       if not on:
         self.end_app_sign_ins(app)
 

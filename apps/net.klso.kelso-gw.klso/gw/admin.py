@@ -383,9 +383,13 @@ def build_admin(gw) -> FastAPI:
     internet: int = Form(),
     internet_open: int = Form(0),
   ):
-    if app not in routes.loaded():
+    found = routes.loaded().get(app)
+    if not found:
       return _routes_page(request, f"{app} is not routed through this gateway.", 400)
-    store.set_internet(app, bool(internet), bool(internet and internet_open))
+    takes_effect = store.access(app).auth and (found.open_paths or found.login_paths)
+    store.set_internet(
+      app, bool(internet), bool(internet and internet_open and takes_effect)
+    )
     gw.write_traefik()
     return _done("/admin/routes")
 

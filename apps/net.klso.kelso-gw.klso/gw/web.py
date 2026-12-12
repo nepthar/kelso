@@ -103,7 +103,35 @@ def client_address(request) -> str:
   return forwarded.split(",")[-1].strip() or request.client.host
 
 
-def from_lan(request) -> bool:
+def network_gateways(proc: Path = Path("/proc/net")) -> frozenset | None:
+  try:
+    v4 = (proc / "route").read_text().splitlines()[1:]
+    v6 = (proc / "ipv6_route").read_text().splitlines()
+  except OSError:
+    return None
+  found = {
+    ipaddress.IPv4Address(bytes.fromhex(fields[2])[::-1])
+    for fields in map(str.split, v4)
+    if len(fields) > 2 and fields[1] == "00000000" and int(fields[2], 16)
+  }
+  if not found:
+    return None
+  found |= {
+    ipaddress.IPv6Address(bytes.fromhex(fields[4]))
+    for fields in map(str.split, v6)
+    if len(fields) > 4 and int(fields[0], 16) == 0 and fields[1] == "00"
+    if int(fields[4], 16)
+  }
+  return frozenset(found)
+
+
+def from_lan(request, gateways: frozenset | None) -> bool:
+  """`gateways` are the Docker network's own addresses: Docker's userland proxy
+  and anything forwarding on the host arrive from them. None when unknown, and
+  then nothing is the LAN.
+  """
+  if gateways is None:
+    return False
   h = request.headers
   # Traefik replaces both with the address it saw, so any other value came
   # past it.
@@ -120,7 +148,9 @@ def from_lan(request) -> bool:
   except ValueError:
     return False
   ip = getattr(ip, "ipv4_mapped", None) or ip
-  return any(ip in net for net in LAN_NETWORKS)
+  if ip.version == 6:
+    ip = ipaddress.IPv6Address(int(ip))
+  return ip not in gateways and any(ip in net for net in LAN_NETWORKS)
 
 
 def set_cookie(response, name: str, token: str, max_age: int = COOKIE_MAX_AGE) -> None:

@@ -114,6 +114,10 @@ def test_admin_serves_an_app_to_the_internet_with_or_without_its_open_paths(
   assert "open and login paths too" in admin.get("/admin/routes").text
   assert switch(1, 1) == (True, True)
   assert switch(0, 1) == (False, False)
+  assert switch(1, 1) == (True, True)
+  gateway.store.set_auth("net.klso.mealie", False)
+  assert not gateway.store.access("net.klso.mealie").internet_open
+  assert switch(1, 1) == (True, False)
   refused = {"app": "nope", "internet": 1}
   assert admin.post("/admin/routes/internet", data=refused).status_code == 400
 
@@ -304,6 +308,7 @@ def test_settings_are_kept_and_take_effect(gateway, admin):
     "session_days": "3",
     "passcode_attempts_per_minute": "9",
     "password_attempts_per_minute": "2",
+    "login_attempts_per_app_per_minute": "50",
   }
   welcome = {"welcome": " The Parkers' apps "}
   assert admin.post("/admin/settings", data=data | welcome).status_code == 303
