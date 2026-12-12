@@ -78,7 +78,9 @@ for 30 days.
   this host, its auth gateway switch, and who made its route:
   `kelso`, `you` for one added on this page, or a token's name. Any route can
   be removed here; kelso puts its own back the next time the app is loaded or
-  restarted. Turning an app's auth gateway off signs out its visitors. Pause
+  restarted. Turning an app's auth gateway off signs out its visitors. An
+  app's open paths, from its bundle's `[sign_in] open_paths`, are listed under
+  its switch: requests there reach the app without a sign-in. Pause
   stops anyone reaching an app until you resume it; they see that it is paused.
 - **Accounts**: every domain account in one table, with buttons to
   deactivate or delete each. A deactivated one is signed out everywhere and

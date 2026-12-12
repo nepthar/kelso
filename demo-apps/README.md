@@ -39,7 +39,7 @@ work on it. When you are done, `kelso unload <app>` removes a demo and
 | [demo-login-password](net.klso.demo-login-password.klso.md) | Sign-in with one password and no username |
 | [demo-login-session](net.klso.demo-login-session.klso.md) | Sign-in posted as JSON, then a session cookie, as AdGuard Home does |
 | [demo-login-token](net.klso.demo-login-token.klso.md) | A token cookie, or `[sign_in]` by header on the login page, as Mealie does |
-| [demo-login-header](net.klso.demo-login-header.klso.md) | `[sign_in]` by a header on every request, with accounts made on sight |
+| [demo-login-header](net.klso.demo-login-header.klso.md) | `[sign_in]` by a header on every request, with accounts made on sight, and an API path left open |
 | [demo-login-storage](net.klso.demo-login-storage.klso.md) | A token kept in `localStorage` and no cookie, as Jellyfin does; `[sign_in]` by a command at the session level |
 
 ## Sign-in demos
@@ -60,5 +60,5 @@ Signed in, each shows "Welcome, `<name>`" and a Sign out button.
 - **password**: a form posts the password alone; the answer sets a `session` cookie.
 - **session**: the page's script posts a name and password as JSON; the answer sets a `session` cookie.
 - **token**: a form posts to `/api/token`, which answers with a token and sets it as a cookie; or `/login` signs in an existing account named by `X-Forwarded-User` with the proxy secret.
-- **header**: no sign-in of its own; every request with `Remote-User` and the proxy secret is that account.
+- **header**: no sign-in of its own; every request with `Remote-User` and the proxy secret is that account. `/api/whoami` is in `open_paths`, so it answers signed out too.
 - **storage**: the page's script keeps the token in `localStorage` and sends it in `Authorization`; there is no cookie. Its `sign-in` command logs in as the account and gives the gateway the token to write into the browser's `localStorage`.

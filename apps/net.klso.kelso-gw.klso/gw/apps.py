@@ -10,7 +10,7 @@ import json
 import re
 import socket
 from dataclasses import dataclass, field
-from urllib.parse import quote
+from urllib.parse import quote, unquote_to_bytes
 
 import db
 
@@ -27,6 +27,15 @@ OUR_COOKIE_PREFIX = "__Host-kelso_gw"
 # A result is started again no sooner than this, or a browser would loop, and
 # no later than its cookies last.
 EXPIRES_IN = (60, 400 * 86400)
+# An open path as a bundle may write it: segments of plain characters.
+OPEN_PATH = re.compile(r"(/[A-Za-z0-9._~!$&'()+,=:@-]+)+/?")
+# A request path an app might resolve to somewhere other than how it reads:
+# //, \, ;, a dot segment, or an encoded dot, slash, backslash, percent,
+# semicolon or control character.
+UNCLEAR_PATH = re.compile(
+  r"//|\\|;|(^|/)\.\.?(/|$)|%(2e|2f|5c|25|3b|[01][0-9a-f]|7f)",
+  re.IGNORECASE,
+)
 
 
 def norm_host(host: str | None) -> str:
@@ -44,6 +53,8 @@ class App:
   level: str | None = None
   header_names: list[str] = field(default_factory=list)
   accounts: list[str] = field(default_factory=list)
+  # Path prefixes passed to the app without sign-in, without a trailing /.
+  open_paths: list[str] = field(default_factory=list)
   # host -> who made its route: "kelso", "admin", or a token's name.
   made_by: dict[str, str] = field(default_factory=dict)
 
@@ -62,6 +73,13 @@ class App:
     """Whether the gateway signs a visitor in with headers on every request."""
     return self.level == "header"
 
+  def leaves_open(self, uri: str) -> bool:
+    """Whether a request for `uri`, a path and query, is under one of `open_paths`."""
+    path = uri.split("?", 1)[0]
+    if UNCLEAR_PATH.search(path) or not _utf8(path):
+      return False
+    return any(path == p or path.startswith(p + "/") for p in self.open_paths)
+
   @property
   def makers(self):
     return ", ".join(sorted(set(self.made_by.values())))
@@ -78,6 +96,24 @@ class App:
   @property
   def hosts(self):
     return [host for host, _ in self.routes]
+
+
+def _utf8(path: str) -> bool:
+  """Whether `path` decodes to strict UTF-8, which refuses overlong forms such as %c0%ae."""
+  try:
+    unquote_to_bytes(path).decode("utf-8")
+  except UnicodeDecodeError:
+    return False
+  return True
+
+
+def open_path_ok(path) -> bool:
+  """Whether `path` is an open path a route may hold: not / alone, no dot segments."""
+  return (
+    isinstance(path, str)
+    and OPEN_PATH.fullmatch(path) is not None
+    and not UNCLEAR_PATH.search(path)
+  )
 
 
 def app_name(app_id: str) -> str:
@@ -120,6 +156,7 @@ class RouteCache:
           level=info.get("level"),
           header_names=list(info.get("header_names", [])),
           accounts=list(info.get("accounts", [])),
+          open_paths=[p.rstrip("/") for p in info.get("open_paths", [])],
         )
         by_id[app_id] = app
       host = f"{row['subdomain']}.{row['domain']}"

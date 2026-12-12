@@ -345,7 +345,43 @@ def test_a_session_level_route_names_no_headers(host, monkeypatch):
     "level": "session",
     "header_names": [],
     "accounts": ["alice"],
+    "open_paths": [],
   }
+
+
+PHOTOS = "net.test.photos"
+PHOTOS_MANIFEST = """\
+[app]
+version = "1.0"
+network_mode = "open"
+
+[run.main]
+image = "alpine:latest"
+routes = { main = { port = "9000" } }
+
+[sign_in]
+open_paths = ["/api/", "/.well-known/photos"]
+"""
+
+
+def test_an_app_with_only_open_paths_sends_them_and_refuses_accounts(host, monkeypatch):
+  fake = _fake_gw(monkeypatch)
+  _bundle(host, PHOTOS, PHOTOS_MANIFEST)
+  _ok(host, "load", PHOTOS)
+  _ok(host, "config", PHOTOS, "route.main=home")
+  _ok(host, "start", PHOTOS)
+
+  put = next(c for c in fake.calls if c[0] == "PUT")
+  assert put[2]["sign_in"] == {
+    "level": None,
+    "header_names": [],
+    "accounts": [],
+    "open_paths": ["/api/", "/.well-known/photos"],
+  }
+  assert _start(host, PHOTOS).json() == {}
+  refused = _start(host, PHOTOS, account="alice").json()
+  assert refused == {"refused": f"{PHOTOS}'s [sign_in] has no level, only open_paths"}
+  assert "no level" in host.run("sign-in", "test", PHOTOS, "alice").stderr
 
 
 @pytest.mark.parametrize(

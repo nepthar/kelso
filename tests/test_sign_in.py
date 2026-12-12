@@ -99,9 +99,70 @@ def test_a_manifest_without_sign_in_has_none(tmp_path):
       "it can only use ${return_path}",
     ),
     ('level = "header"\nuser_header = "X User"', "sign_in.user_header"),
+    ('level = "session"\ncommand = "sign-in"\nopen_paths = ["/"]', "whole app"),
+    ('level = "session"\ncommand = "sign-in"\nopen_paths = [""]', "whole app"),
   ],
 )
 def test_a_sign_in_section_that_does_not_fit_its_level_is_refused(
+  tmp_path, sign_in, error
+):
+  with pytest.raises(ConfigError) as raised:
+    spec_of(tmp_path, f"{BASE}{COMMAND}\n[sign_in]\n{sign_in}\n")
+  assert error in str(raised.value)
+
+
+@pytest.mark.parametrize(
+  "path",
+  [
+    "api",
+    "//api",
+    "/api//x",
+    "/api/../admin",
+    "/./api",
+    "/api/..",
+    "/api%2F",
+    "/api?x=1",
+    "/api#x",
+    "/api/*",
+    "/api;x",
+    "/api\\x",
+    "/my api",
+  ],
+)
+def test_an_open_path_that_is_not_a_plain_prefix_is_refused(tmp_path, path):
+  sign_in = f'level = "session"\ncommand = "sign-in"\nopen_paths = [{path!r}]'
+  with pytest.raises(ConfigError) as raised:
+    spec_of(tmp_path, f"{BASE}{COMMAND}\n[sign_in]\n{sign_in}\n")
+  assert "must be a path prefix" in str(raised.value)
+
+
+def test_open_paths_are_on_the_access_card(tmp_path):
+  spec = spec_of(tmp_path, SESSION + 'open_paths = ["/api/", "/.well-known"]\n')
+
+  assert spec.sign_in.open_paths == ["/api/", "/.well-known"]
+  card = [(i.level, i.summary) for i in access_card(spec) if i.category == "Sign-in"]
+  assert ("caution", "open without gateway sign-in: /api/, /.well-known") in card
+
+
+def test_open_paths_alone_need_no_level(tmp_path):
+  spec = spec_of(tmp_path, BASE + '\n[sign_in]\nopen_paths = ["/api/"]\n')
+
+  assert spec.sign_in.level is None
+  card = [(i.level, i.summary) for i in access_card(spec) if i.category == "Sign-in"]
+  assert card == [("caution", "open without gateway sign-in: /api/")]
+
+
+@pytest.mark.parametrize(
+  "sign_in, error",
+  [
+    ("", "needs a level, or open_paths alone"),
+    ("open_paths = []", "needs a level, or open_paths alone"),
+    ('open_paths = ["/api/"]\nuser_header = "X-User"', "user_header needs a level"),
+    ('open_paths = ["/api/"]\ncommand = "sign-in"', "command needs a level"),
+    ('open_paths = ["/api/"]\naccounts = ["a"]', "accounts needs a level"),
+  ],
+)
+def test_a_sign_in_section_without_a_level_holds_only_open_paths(
   tmp_path, sign_in, error
 ):
   with pytest.raises(ConfigError) as raised:

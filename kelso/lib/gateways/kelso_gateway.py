@@ -2,7 +2,7 @@
 
 Kelso pushes routes (`PUT/DELETE /api/routes/{subdomain}`) with only the
 `[sign_in]` metadata Traefik and the admin UI need (level, header names,
-accounts) — never secrets or templates. `kelso-gw` stores routes in its own
+accounts, open paths) — never secrets or templates. `kelso-gw` stores routes in its own
 SQLite database and asks `kelsod` over its sign-in socket when a visitor signs in.
 """
 
@@ -152,6 +152,7 @@ class KelsoGatewayProvider(GatewayProvider):
         "level": route.sign_in.level,
         "header_names": names,
         "accounts": list(route.sign_in.accounts),
+        "open_paths": list(route.sign_in.open_paths),
       }
     payload = {
       "app": str(route.app),

@@ -48,10 +48,26 @@ Highest-priority items for 1.1, in priority order.
   every demo app: split them into *demos to copy* and *demos that show or
   test a feature* (the `demo-login-*` set is the second kind), and drop the
   ones that earn nothing.
-- **Manifest sign_in part 2 - define paths that don't want auth** - For things
-  like API endpoints, we can't have the mobile phone login or anything. There
-  are also a lot of /.well_known/... paths that we want to keep open and not
-  expose them to auth. A manifest should descibe this in sign_in.
+- **Jellyfin's TV and phone apps behind the auth gateway.** Today they only
+  work with Jellyfin's auth gateway turned off. `open_paths` lets an app find
+  the server and sign in, but every call after that (`/Users/<id>/Views`,
+  `/Items`, `/Videos/<id>/stream`, `/socket`) sits at the root with no prefix
+  to open, so the gateway stops it. Two parts:
+  - *Throttle the logins an app keeps open.* A `[sign_in]` key naming which
+    open paths are logins (`/Users/AuthenticateByName`), counted per address
+    like wrong passcodes. The gateway sees requests, not answers, so it counts
+    attempts; being one high is fine.
+  - *Accept the app's own token.* A request with no gateway sign-in but the
+    app's token passes when the app vouches for it, and the answer is kept
+    for a few minutes. Design open: kelso-gw asks the app itself on a path
+    the manifest names, or the bundle offers a sign-in port that speaks
+    kelso's sign-in protocol (`start`, `end`, and a new `check`) and does
+    whatever it must inside the app.
+  To find out first, from Jellyfin's source and from a real Roku, iOS and
+  Android TV app: which headers and query parameters carry the token
+  (`Authorization: MediaBrowser`, `X-Emby-Token`, `api_key` on streams), which
+  paths are fetched with none (item images), what the websocket sends, the
+  cheapest call that proves a token, and which path casings clients use.
 
 ## Rest of 1.1
 

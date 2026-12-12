@@ -1,4 +1,5 @@
 import posixpath
+import re
 import shlex
 import tomllib
 from collections.abc import Mapping
@@ -349,7 +350,8 @@ HeaderName = Annotated[str, Field(pattern=_HEADER_NAME)]
 class SignInEntry(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
-  level: SignInLevel
+  # None: a gateway cannot sign visitors in, but leaves `open_paths` open.
+  level: SignInLevel | None = None
   # The header that names the app account, at the header level.
   user_header: HeaderName | None = None
   # The [commands] entry that starts and ends an app session, at the session level.
@@ -361,6 +363,8 @@ class SignInEntry(BaseModel):
   # app that reads its sign-in on one page only. `${return_path}` is the path
   # the visitor asked for.
   entry_path: str | None = None
+  # Path prefixes a gateway passes to the app without asking anyone to sign in.
+  open_paths: list[str] = Field(default_factory=list)
 
   @property
   def config_refs(self) -> tuple[str, ...]:
@@ -574,7 +578,15 @@ def _validate_sign_in(manifest: Manifest) -> list[str]:
   if sign_in is None:
     return []
   errors: list[str] = []
-  if sign_in.level == "header":
+  if sign_in.level is None:
+    if not sign_in.open_paths:
+      errors.append("[sign_in]: needs a level, or open_paths alone")
+    errors.extend(
+      f"[sign_in]: {name} needs a level"
+      for name in ("user_header", "headers", "entry_path", "command", "accounts")
+      if getattr(sign_in, name)
+    )
+  elif sign_in.level == "header":
     if sign_in.user_header is None:
       errors.append('[sign_in]: level "header" needs user_header')
     if sign_in.command is not None:
@@ -604,6 +616,7 @@ def _validate_sign_in(manifest: Manifest) -> list[str]:
       for ref in sorted(EnvTemplate(sign_in.entry_path).get_identifiers())
       if ref != "return_path"
     )
+  errors.extend(_open_path_errors(sign_in.open_paths))
   config = manifest.config.keys() | manifest.adv_config.keys()
   errors.extend(
     f"[sign_in]: headers references ${{{ref}}}, which is not declared in "
@@ -611,6 +624,28 @@ def _validate_sign_in(manifest: Manifest) -> list[str]:
     for ref in sign_in.config_refs
     if ref not in config
   )
+  return errors
+
+
+_OPEN_PATH = re.compile(r"(/[A-Za-z0-9._~!$&'()+,=:@-]+)+/?")
+
+
+def _open_path_errors(paths: list[str]) -> list[str]:
+  errors = []
+  for path in paths:
+    if path.strip("/") == "":
+      errors.append(
+        f"[sign_in]: open_paths cannot hold {path!r}, which leaves the whole app "
+        "open; an operator who wants that turns the app's sign-in off in their "
+        "gateway"
+      )
+    elif not _OPEN_PATH.fullmatch(path) or any(
+      part in (".", "..") for part in path.split("/")
+    ):
+      errors.append(
+        f"[sign_in]: open_paths entry {path!r} must be a path prefix such as "
+        '"/api/": no //, . or .. segments, and no %, ;, ?, #, *, \\ or spaces'
+      )
   return errors
 
 

@@ -78,6 +78,12 @@ def build_api_router(gw) -> APIRouter:
       )
     if reason := _token_refusal(who, body):
       return JSONResponse({"error": reason}, status_code=403)
+    open_paths = (body.sign_in or {}).get("open_paths", [])
+    if not isinstance(open_paths, list) or not all(map(apps.open_path_ok, open_paths)):
+      return JSONResponse(
+        {"error": "sign_in.open_paths must be paths such as /api/, and not / alone"},
+        status_code=400,
+      )
     # The token's name is in the app's key, so a token replaces only its own routes.
     app = routes.app_key(body.app, who)
     existing = store.route(sub)

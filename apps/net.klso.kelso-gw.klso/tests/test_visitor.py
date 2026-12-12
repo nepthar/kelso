@@ -2,7 +2,8 @@ import asyncio
 from urllib.parse import parse_qs, urlsplit
 
 import db
-from conftest import add_mealie, add_wiki
+import pytest
+from conftest import MEALIE_SIGN_IN, add_mealie, add_wiki
 
 AUTH = "https://auth.example.com"
 MEALIE_HOST = "mealie.example.com"
@@ -336,3 +337,125 @@ def test_a_paused_app_answers_that_it_is_paused_and_keeps_its_auth(gateway, visi
   gateway.store.set_paused("net.klso.mealie", False)
   assert gateway.store.access("net.klso.mealie") == db.Access(auth=True)
   assert visitor.get(f"https://{MEALIE_HOST}/.kelso/open").status_code == 302
+
+
+def setup_open_mealie(gw):
+  setup_mealie(gw)
+  sign_in = MEALIE_SIGN_IN | {"open_paths": ["/api/", "/.well-known"]}
+  gw.store.put_route(
+    "mealie",
+    "net.klso.mealie",
+    "example.com",
+    "127.0.0.1",
+    41003,
+    "http",
+    sign_in,
+    "kelso",
+  )
+
+
+def ask_for(client, uri, cookie=""):
+  headers = {"x-forwarded-host": MEALIE_HOST, "x-forwarded-uri": uri}
+  if cookie:
+    headers["cookie"] = cookie
+  return client.get("http://main:8000/forward-auth", headers=headers)
+
+
+@pytest.mark.parametrize(
+  "uri",
+  [
+    "/api",
+    "/api/",
+    "/api/recipes?x=1",
+    "/api/a?next=/../admin",
+    "/api/caf%C3%A9",
+    "/.well-known/x",
+  ],
+)
+def test_an_open_path_passes_without_sign_in(gateway, visitor, uri):
+  setup_open_mealie(gateway)
+  response = ask_for(visitor, uri, "__Host-kelso_gw_state=s; app=1")
+
+  assert response.status_code == 200
+  assert response.headers["cookie"] == ""
+  assert "x-forwarded-user" not in response.headers
+  assert "x-mealie-reverse-proxy-secret" not in response.headers
+
+
+@pytest.mark.parametrize(
+  "uri",
+  [
+    "/apiary",
+    "/API/x",
+    "/",
+    "api/x",
+    "",
+    "//api/x",
+    "/api//x",
+    "/api/../admin",
+    "/api/./x",
+    "/api/..",
+    "/api/%2e%2e/admin",
+    "/api/%2E%2E/admin",
+    "/api%2F..%2Fadmin",
+    "/api/%252e%252e/admin",
+    "/api/..%5cadmin",
+    "/api\\..\\admin",
+    "/api/..;/admin",
+    "/api/x%00",
+    "/api/%c0%ae%c0%ae/admin",
+    "/api/%C3",
+    "/api/%ff",
+  ],
+)
+def test_a_path_that_only_looks_open_needs_sign_in(gateway, visitor, uri):
+  setup_open_mealie(gateway)
+  assert ask_for(visitor, uri).status_code == 401
+
+
+def test_a_signed_in_browser_keeps_its_sign_in_on_an_open_path(gateway, visitor):
+  setup_open_mealie(gateway)
+  token, _ = sign_in(visitor)
+  cookie = f"__Host-kelso_gw_host={token}; app=1"
+  response = ask_for(visitor, "/api/recipes", cookie)
+
+  assert response.headers["x-forwarded-user"] == "family"
+  assert response.headers["cookie"] == "app=1"
+
+
+def test_a_route_puts_only_plain_open_paths(gateway, api, admin):
+  payload = {
+    "app": "net.klso.mealie",
+    "domain": "example.com",
+    "address": "127.0.0.1",
+    "port": 41003,
+    "sign_in": MEALIE_SIGN_IN | {"open_paths": ["/api/"]},
+  }
+  for bad in (["/"], ["/api/../x"], ["/a%2e"], "/api/", [1]):
+    sign_in = MEALIE_SIGN_IN | {"open_paths": bad}
+    assert (
+      api.put("/api/routes/mealie", json=payload | {"sign_in": sign_in}).status_code
+      == 400
+    )
+  assert api.put("/api/routes/mealie", json=payload).status_code == 200
+  assert gateway.routes.by_host(MEALIE_HOST).open_paths == ["/api"]
+
+  assert "open without sign-in" not in admin.get("/admin/routes").text
+  gateway.store.set_auth("net.klso.mealie", True)
+  assert "open without sign-in" in admin.get("/admin/routes").text
+
+
+def test_a_passcode_only_app_leaves_its_open_paths_open(gateway, visitor):
+  sign_in = {"level": None, "header_names": [], "accounts": [], "open_paths": ["/api/"]}
+  gateway.store.put_route(
+    "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", sign_in, "kelso"
+  )
+  gateway.store.set_auth("net.klso.wiki", True)
+  ask = {"x-forwarded-host": WIKI_HOST, "accept": "application/json"}
+
+  def status(uri):
+    headers = ask | {"x-forwarded-uri": uri}
+    return visitor.get("http://main:8000/forward-auth", headers=headers).status_code
+
+  assert status("/api/x") == 200
+  assert status("/photos") == 401
