@@ -43,7 +43,6 @@ NetworkMode = Literal["open", "restrict", "ask", "watch", "host"]
 NETWORK_MODES: tuple[str, ...] = get_args(NetworkMode)
 PROXIED_MODES = {"restrict": "deny", "ask": "ask", "watch": "allow"}
 VolumeKind = Literal["app", "data", "temp", "bulk", "logs", "host"]
-# Generated for an app with a sign-in service, which reads it as SIGN_IN_SECRET_ENV.
 SIGN_IN_SECRET = "sign_in_secret"
 SIGN_IN_SECRET_ENV = "KLSO_SIGN_IN_SECRET"
 
@@ -423,11 +422,10 @@ def _validate_manifest(app: AppID, manifest: Manifest) -> list[str]:
   if main_run_unit not in manifest.run:
     errors.append(f"[app]: main container ({main_run_unit}) not found in [run]")
 
-  # Two prometheus ports would name the same series; two sign_in ports, two answers.
   for port_type in PortType:
     typed = _typed_ports(manifest, port_type)
     if len(typed) > 1:
-      where = ", ".join(f"[run.{unit}.ports.{name}]" for unit, name in typed)
+      where = ", ".join(f"[run.{unit}.ports.{name}]" for unit, name, _ in typed)
       errors.append(f"{where}: an app has one {port_type} port at most")
 
   errors.extend(_validate_config(manifest))
@@ -559,32 +557,52 @@ def _validate_config(manifest: Manifest) -> list[str]:
   return errors
 
 
-def _typed_ports(manifest: Manifest, port_type: PortType) -> list[tuple[str, str]]:
+def _typed_ports(
+  manifest: Manifest, port_type: PortType
+) -> list[tuple[str, str, PortEntry]]:
   return [
-    (unit, name)
+    (unit, name, port)
     for unit, entry in manifest.run.items()
     for name, port in entry.ports.items()
     if port.type == port_type
   ]
 
 
-def _unit_port_types(manifest: Manifest) -> set[tuple[str, PortType | None]]:
-  return {
-    (unit, port.type)
-    for unit, entry in manifest.run.items()
-    for port in entry.ports.values()
-  }
-
-
 def _validate_sign_in(manifest: Manifest) -> list[str]:
   sign_in = manifest.sign_in
   service = sign_in.service if sign_in is not None else None
+  sign_in_ports = _typed_ports(manifest, PortType.SIGN_IN)
   errors = [
     f'[run.{unit}.ports.{name}]: a port of type = "sign_in" belongs to the unit '
     "[sign_in] service names"
-    for unit, name in _typed_ports(manifest, PortType.SIGN_IN)
+    for unit, name, _ in sign_in_ports
     if unit != service
   ]
+  for unit, name, port in sign_in_ports:
+    entry = manifest.run[unit]
+    number = port.port_spec.container_port
+    shared = [
+      f"routes.{other}"
+      for other, route in entry.routes.items()
+      if route.port_spec.container_port == number
+    ] + [
+      f"ports.{other}"
+      for other, used in entry.ports.items()
+      if other != name
+      and used.port_spec.container_port == number
+      and used.port_spec.proto == "tcp"
+    ]
+    errors.extend(
+      f"[run.{unit}.ports.{name}]: container port {number} is also "
+      f"[run.{unit}.{other}]; a sign_in port answers nothing else"
+      for other in shared
+    )
+  errors.extend(
+    f"[run.{unit}.env]: {SIGN_IN_SECRET_ENV} is set by kelso for a sign-in "
+    "service; remove it"
+    for unit, entry in manifest.run.items()
+    if SIGN_IN_SECRET_ENV in entry.env
+  )
   if sign_in is None:
     return errors
   if sign_in.level is None:
@@ -619,7 +637,7 @@ def _validate_sign_in(manifest: Manifest) -> list[str]:
           f"[sign_in]: command {sign_in.command!r} is not declared in [commands]"
         )
     elif sign_in.service is not None:
-      if (sign_in.service, PortType.SIGN_IN) not in _unit_port_types(manifest):
+      if all(unit != sign_in.service for unit, _, _ in sign_in_ports):
         errors.append(
           f"[sign_in]: service {sign_in.service!r} is not a [run] unit with a "
           'port of type = "sign_in"'

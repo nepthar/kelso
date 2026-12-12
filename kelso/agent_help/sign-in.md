@@ -85,8 +85,9 @@ app's token), write a sign-in service instead of a command: a run unit that
 answers HTTP on a port of `type = "sign_in"`, named by `[sign_in] service`.
 It answers `start` and `end` as a command does, and also:
 
-- `describe`: the app's paths by kind, as regular expressions: `open`,
-  `login`, `sign_out`. Only what the app's own API needs; never LAN or
+- `describe`: the app's paths by kind, `open`, `login` and `sign_out`, as
+  path patterns (`*` within a segment, `**` as the last one), such as
+  `/Items/*/Images/**`. Only what the app's own API needs; never LAN or
   internet, which the operator decides in the gateway.
 - `check`: a request's method, path, query, headers and client address. Find
   the app's token in it, ask the app whose it is, and answer a session whose

@@ -8,25 +8,25 @@ import json
 import logging
 import os
 import re
+import socket
 import subprocess
 import time
-import urllib.error
-import urllib.request
 from dataclasses import dataclass
-from http.client import HTTPException
 from typing import Any
 from urllib.parse import parse_qs
 
 from kelso.lib.app_config import resolve_value
 from kelso.lib.apps import AppID
-from kelso.lib.docker import DOCKER
+from kelso.lib.docker import DOCKER, load_kelso_run_unit_status
 from kelso.lib.gateways import PROVIDERS
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.kproxy import KPROXY_SERVICE
 from kelso.lib.lifecycle.run import compose_env
-from kelso.lib.manifest import SIGN_IN_SECRET, PortType, SignInEntry
-from kelso.lib.run_layout import command_argv, loaded_routes
+from kelso.lib.manifest import PROXIED_MODES, SIGN_IN_SECRET, PortType, SignInEntry
+from kelso.lib.path_patterns import MAX_PATTERNS, matches_every_path, pattern_problem
+from kelso.lib.run_layout import command_argv, loaded_routes, network_mode
 from kelso.lib.spec import AppSpec
-from kelso.lib.typed_ports import app_port, opener
+from kelso.lib.typed_ports import PRIVATE_ADDRESS, TypedPort, app_port
 from kelso.lib.util import EnvTemplate
 
 logger = logging.getLogger("kelso.sign_in")
@@ -347,66 +347,140 @@ def _check_result(
 
 SERVICE_PATH = "/sign-in"
 CHECK_SECONDS = 2
-_MAX_ANSWER = 1024 * 1024
+MAX_ANSWER = 1024 * 1024
+_MAX_HEAD = 64 * 1024
+_VISIBLE = re.compile(r"[\x21-\x7e]+")
+RUNNING_SECONDS = 5
+_running: dict[str, tuple[float, frozenset[str]]] = {}
+
+
+class _Late(Exception): ...
 
 
 def _call_service(
   spec: AppSpec, request: dict[str, Any], ctx: KelsoCtx, seconds: float
 ) -> dict:
+  assert spec.sign_in is not None and spec.sign_in.service is not None
+  who = f"{spec.app}'s sign-in service"
   port = app_port(str(spec.app), PortType.SIGN_IN, ctx)
   secret = resolve_value(spec, ctx.app_store(spec.app), SIGN_IN_SECRET).value
   if port is None or not secret:
     raise RuntimeError(
-      f"{spec.app}'s sign-in service has no port or secret; load it again with "
-      f"`kelso load {spec.app}`"
+      f"{who} has no port or secret; load it again with `kelso load {spec.app}`"
     )
-  sent = urllib.request.Request(
-    port.url(SERVICE_PATH),
-    json.dumps(request).encode(),
-    {"Content-Type": "application/json", "Authorization": f"Bearer {secret}"},
-  )
-  deadline = time.monotonic() + seconds
-  late = RuntimeError(
-    f"{spec.app}'s sign-in service did not answer in {seconds:g} seconds"
-  )
+  if not _VISIBLE.fullmatch(secret):
+    raise RuntimeError(
+      f"{spec.app}'s sign_in_secret holds characters a header cannot carry; set "
+      f"a new one with `kelso config {spec.app} {SIGN_IN_SECRET}=-`"
+    )
+  wanted = {spec.sign_in.service}
+  if network_mode(spec, ctx) in PROXIED_MODES:
+    wanted.add(KPROXY_SERVICE)
+  if not wanted <= _running_units(str(spec.app)):
+    raise ValueError(f"{who} is not running; start it with `kelso start {spec.app}`")
   try:
-    with opener.open(sent, timeout=seconds) as response:
-      body = b""
-      while len(body) <= _MAX_ANSWER:
-        if time.monotonic() > deadline:
-          raise late
-        chunk = response.read1(_MAX_ANSWER + 1 - len(body))
-        if not chunk:
-          break
-        body += chunk
-  except urllib.error.HTTPError as e:
-    raise RuntimeError(
-      f"{spec.app}'s sign-in service failed (HTTP {e.code}){_said(e)}"
-    ) from None
-  except TimeoutError:
-    raise late from None
-  except urllib.error.URLError as e:
-    if isinstance(e.reason, TimeoutError):
-      raise late from None
-    raise RuntimeError(
-      f"{spec.app}'s sign-in service could not be reached ({e.reason}); is it "
-      f"running? `kelso start {spec.app}`"
-    ) from None
-  except (OSError, HTTPException) as e:
-    raise RuntimeError(f"{spec.app}'s sign-in service failed: {e}") from None
+    status, body = _exchange(port, json.dumps(request).encode(), secret, seconds)
+  except (_Late, TimeoutError):
+    raise RuntimeError(f"{who} did not answer in {seconds:g} seconds") from None
+  except ValueError as e:
+    raise RuntimeError(f"{who} {e}") from None
+  except OSError as e:
+    raise RuntimeError(f"{who} could not be reached: {e}") from None
+  if secret.encode() in body:
+    raise RuntimeError(f"{who} answered with kelso's secret in it")
+  if status != 200:
+    raise RuntimeError(f"{who} failed (HTTP {status}){_said(body)}")
   try:
     result = json.loads(body)
   except ValueError:
     result = None
   if not isinstance(result, dict):
-    raise RuntimeError(f"{spec.app}'s sign-in service did not answer a JSON object")
+    raise RuntimeError(f"{who} did not answer a JSON object")
   return result
 
 
-def _said(error: urllib.error.HTTPError) -> str:
+def _running_units(app: str) -> frozenset[str]:
+  now = time.monotonic()
+  seen = _running.get(app)
+  if seen is None or now - seen[0] > RUNNING_SECONDS:
+    units = load_kelso_run_unit_status().get(app, ())
+    running = frozenset(u.run_unit for u in units if u.state.lower() == "running")
+    seen = _running[app] = (now, running)
+  return seen[1]
+
+
+def _exchange(
+  port: TypedPort, body: bytes, secret: str, seconds: float
+) -> tuple[int, bytes]:
+  deadline = time.monotonic() + seconds
+
+  def left() -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+      raise _Late
+    return remaining
+
+  request = (
+    f"POST {SERVICE_PATH} HTTP/1.0\r\n"
+    f"Host: {PRIVATE_ADDRESS}:{port.host_port}\r\n"
+    "Content-Type: application/json\r\n"
+    f"Content-Length: {len(body)}\r\n"
+    f"Authorization: Bearer {secret}\r\n"
+    "Connection: close\r\n\r\n"
+  ).encode()
+  address = (PRIVATE_ADDRESS, port.host_port)
+  with socket.create_connection(address, timeout=left()) as sock:
+    sock.settimeout(left())
+    sock.sendall(request + body)
+    received = b""
+    head: tuple[int, int | None] | None = None
+    while True:
+      if head is None:
+        end = received.find(b"\r\n\r\n")
+        if (end if end >= 0 else len(received)) > _MAX_HEAD:
+          raise ValueError("answered with headers over 64 KiB")
+        if end >= 0:
+          head, received = _head(received[:end]), received[end + 4 :]
+      if head is not None:
+        status, length = head
+        if len(received) > MAX_ANSWER or (length or 0) > MAX_ANSWER:
+          raise ValueError("answered more than 1 MiB")
+        if length is not None and len(received) >= length:
+          return status, received[:length]
+      sock.settimeout(left())
+      chunk = sock.recv(65536)
+      if not chunk:
+        break
+      received += chunk
+  if head is None:
+    raise ValueError("closed the connection without an HTTP answer")
+  if head[1] is not None:
+    raise ValueError("closed the connection before the end of its answer")
+  return head[0], received
+
+
+_STATUS = re.compile(r"HTTP/1\.[01] ([1-5][0-9][0-9])(?: .*)?")
+
+
+def _head(head: bytes) -> tuple[int, int | None]:
+  status, *lines = head.decode("latin-1").split("\r\n")
+  found = _STATUS.fullmatch(status)
+  if found is None:
+    raise ValueError("did not answer HTTP")
+  length = None
+  for line in lines:
+    name, _, value = line.partition(":")
+    if name.strip().lower() == "content-length":
+      if not value.strip().isdigit():
+        raise ValueError("answered a Content-Length that is not a number")
+      length = int(value.strip())
+  return int(found[1]), length
+
+
+def _said(body: bytes) -> str:
   try:
-    said = json.loads(error.read(4096)).get("error")
-  except (ValueError, AttributeError, OSError):
+    said = json.loads(body).get("error")
+  except (ValueError, AttributeError):
     return ""
   return f": {said.splitlines()[0]}" if isinstance(said, str) and said else ""
 
@@ -437,6 +511,8 @@ def _describe_or_check(do: str, request: dict[str, Any], ctx: KelsoCtx) -> dict:
       _check_session(result, payload)
   except (RuntimeError, ValueError) as e:
     return _refuse(spec, do, str(e))
+  except Exception as e:  # noqa: BLE001 - a result kelso cannot read is a no
+    return _refuse(spec, do, f"kelso could not read its answer ({type(e).__name__})")
   return result
 
 
@@ -454,7 +530,7 @@ MAX_HEADERS = 100
 
 def _check_request(request: dict[str, Any]) -> dict[str, Any]:
   method, path = request.get("method"), request.get("path")
-  query, headers = request.get("query", ""), request.get("headers")
+  query, headers = request.get("query"), request.get("headers")
   client = request.get("client")
   if not isinstance(method, str) or not _METHOD.fullmatch(method):
     raise ValueError("check needs method, such as GET")
@@ -484,6 +560,8 @@ def _check_request(request: dict[str, Any]) -> dict[str, Any]:
       "check needs headers, an object of lower-case names and one-line values"
     )
   try:
+    if not isinstance(client, str):
+      raise ValueError
     ipaddress.ip_address(client)
   except ValueError:
     raise ValueError("check needs client, the visitor's IP address") from None
@@ -497,47 +575,35 @@ def _check_request(request: dict[str, Any]) -> dict[str, Any]:
 
 
 DESCRIBE_KINDS = ("open", "login", "sign_out")
-MAX_PATTERNS = 64
-LONGEST_PATTERN = 256
-# What Python's re has and RE2 lacks: lookaround, backreferences, inline flags.
-_NOT_RE2 = re.compile(r"(?<!\\)\(\?(?!:|P<)|\\[1-9]")
 
 
 def _check_describe(result: dict) -> None:
   if unknown := sorted(set(result) - {*DESCRIBE_KINDS, "ignore_case"}):
     raise ValueError("describe gave keys it cannot hold: " + ", ".join(unknown))
-  ignore_case = result.get("ignore_case", False)
-  if not isinstance(ignore_case, bool):
+  if not isinstance(result.get("ignore_case", False), bool):
     raise ValueError("describe gave ignore_case that is not true or false")
-  patterns = []
   for kind in DESCRIBE_KINDS:
     listed = result.get(kind, [])
     if not isinstance(listed, list) or not all(isinstance(p, str) for p in listed):
       raise ValueError(f"describe gave {kind} that is not a list of patterns")
-    patterns += listed
-  if len(patterns) > MAX_PATTERNS:
+  if sum(len(result.get(kind, [])) for kind in DESCRIBE_KINDS) > MAX_PATTERNS:
     raise ValueError(f"describe gave more than {MAX_PATTERNS} patterns")
-  for pattern in patterns:
-    if not pattern.startswith("/") or len(pattern) > LONGEST_PATTERN:
-      raise ValueError(
-        f"describe gave the pattern {pattern[:40]!r}, which does not start with / "
-        f"or is over {LONGEST_PATTERN} characters"
-      )
-    if _NOT_RE2.search(pattern):
-      raise ValueError(
-        f"describe gave the pattern {pattern!r}, with lookaround, a "
-        "backreference or an inline flag"
-      )
-    try:
-      re.compile(pattern, re.IGNORECASE if ignore_case else 0)
-    except re.error as e:
-      raise ValueError(f"describe gave the pattern {pattern!r}: {e}") from None
+  for kind in DESCRIBE_KINDS:
+    for pattern in result.get(kind, []):
+      if problem := pattern_problem(pattern):
+        raise ValueError(f"describe gave the pattern {pattern[:64]!r}, which {problem}")
+      if kind != "sign_out" and matches_every_path(pattern):
+        raise ValueError(
+          f"describe gave {kind} the pattern {pattern!r}, which matches every path"
+        )
 
 
 LONGEST_SESSION_SECONDS = 300
 MAX_MATCHERS = 8
 SHORTEST_MATCH = 16
 LONGEST_MATCH = 1024
+_HEADER_NAME = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}")
+_QUERY_NAME = re.compile(r"[A-Za-z0-9._~-]{1,64}")
 
 
 def _check_session(result: dict, request: dict[str, Any]) -> None:
@@ -570,40 +636,46 @@ def _check_session(result: dict, request: dict[str, Any]) -> None:
     or not 1 <= valid_for <= LONGEST_SESSION_SECONDS
   ):
     raise ValueError(
-      f"check gave valid_for that is not whole seconds, {LONGEST_SESSION_SECONDS} at most"
+      "check gave valid_for that is not whole seconds, "
+      f"{LONGEST_SESSION_SECONDS} at most"
     )
   if not isinstance(match, list) or not 1 <= len(match) <= MAX_MATCHERS:
     raise ValueError(f"check gave match that is not a list of 1 to {MAX_MATCHERS}")
+  texts = []
   for matcher in match:
-    if not _matcher(matcher):
+    text = _matcher_text(matcher)
+    if text is None:
       raise ValueError(
         'check gave a matcher that is not {"header": name, "contains": text} or '
-        '{"query": name, "equals": text}, with text of '
-        f"{SHORTEST_MATCH} to {LONGEST_MATCH} printable characters"
+        '{"query": name, "equals": text}, with a name of token characters and '
+        f"text of {SHORTEST_MATCH} to {LONGEST_MATCH} printable characters"
       )
-  if not any(_satisfies(request, matcher) for matcher in match):
+    texts.append(text)
+  anchors = [t for m, t in zip(match, texts, strict=True) if _satisfies(request, m)]
+  if not anchors:
     raise ValueError("check gave a match that the request it checked does not satisfy")
+  if not any(all(a in t or t in a for t in texts) for a in anchors):
+    raise ValueError("check gave matchers that are not all the same credential")
 
 
-def _matcher(matcher: Any) -> bool:
-  if not isinstance(matcher, dict) or set(matcher) not in (
-    {"header", "contains"},
-    {"query", "equals"},
-  ):
-    return False
-  name = matcher.get("header", matcher.get("query"))
-  text = matcher.get("contains", matcher.get("equals"))
-  return (
+def _matcher_text(matcher: Any) -> str | None:
+  if not isinstance(matcher, dict):
+    return None
+  if set(matcher) == {"header", "contains"}:
+    name, text, rule = matcher["header"], matcher["contains"], _HEADER_NAME
+  elif set(matcher) == {"query", "equals"}:
+    name, text, rule = matcher["query"], matcher["equals"], _QUERY_NAME
+  else:
+    return None
+  if (
     isinstance(name, str)
-    and (
-      bool(_HEADER.fullmatch(name.lower()))
-      if "header" in matcher
-      else 0 < len(name) <= 256
-    )
+    and rule.fullmatch(name)
     and isinstance(text, str)
     and SHORTEST_MATCH <= len(text) <= LONGEST_MATCH
     and text.isprintable()
-  )
+  ):
+    return text
+  return None
 
 
 def _satisfies(request: dict[str, Any], matcher: dict) -> bool:

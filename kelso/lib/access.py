@@ -219,11 +219,12 @@ def _sign_in(spec: AppSpec) -> list[AccessItem]:
   items = []
   if sign_in.level == "session" and sign_in.service is not None:
     summary = (
-      f"session level — kelso asks the sign-in service on {sign_in.service}, for "
-      "a gateway, to start and end app sessions and to check a client's own "
-      "sign-in"
+      f"session level — the sign-in service on {sign_in.service} starts app "
+      "sessions for a gateway, and decides as the app runs which paths are open "
+      "and which of the app's own sessions pass the gateway"
     )
-    items.append(AccessItem("Sign-in", "info", summary, source=("sign_in",)))
+    source = ("sign_in", "service")
+    items.append(AccessItem("Sign-in", "caution", summary, source=source))
   elif sign_in.level == "session":
     summary = (
       f"session level — a gateway runs the command {sign_in.command} to start "

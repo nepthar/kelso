@@ -75,7 +75,7 @@ SECRET = os.environ["KLSO_SIGN_IN_SECRET"]
 sessions = {}
 
 DESCRIBE = {
-  "open": ["/", "/favicon\\.ico"],
+  "open": ["/", "/favicon.ico"],
   "login": ["/api/login"],
   "sign_out": ["/api/logout"],
 }

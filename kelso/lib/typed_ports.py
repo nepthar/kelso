@@ -48,6 +48,6 @@ class _NoRedirects(urllib.request.HTTPRedirectHandler):
     return None
 
 
-# A redirect could send kelsod, and its secret, to another app's port; a proxy
-# from the environment would take them off the host.
+# A redirect could send kelsod to another app's port; a proxy from the
+# environment would be asked instead of the app.
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirects)

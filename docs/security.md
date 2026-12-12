@@ -160,11 +160,21 @@ own token is real.
   stops software on the host itself from using the port, such as an app in
   `host` network mode, which shares the host's loopback, and the app's own
   other units, which reach the service by its unit name.
+- **kelso sends the secret only while the service runs.** A stopped app's
+  port is free, and anything on the host could listen there and collect the
+  secret from kelso's next request. kelso sends nothing unless docker says the
+  service's unit is running, but it asks docker at most every 5 seconds, and
+  a container that restarts frees its port for a moment. In that window a
+  program already waiting on the host can still catch the secret. Closing it
+  needs kelso's own parts on a private network of their own, which is not
+  built.
 - **It sees the requests a gateway checks,** with their headers and the
   visitor's address but never their body, and decides which later requests
   the gateway lets through without asking. A careless service can let too
-  many through; kelso checks only that what it names is a literal the checked
-  request carried.
+  many through. kelso checks only that the checked request carries at least
+  one of the literals the service names, and that every other literal contains
+  that one or is contained in it, so they are one credential; it cannot tell
+  whether that credential is the client's own.
 - **It is code from the bundle,** like the app. It runs in the app's
   containers with the app's network mode.
 

@@ -126,6 +126,23 @@ def test_a_manifest_without_sign_in_has_none(tmp_path):
       'level = "header"\nuser_header = "X-User"\nservice = "answers"',
       'service is only for level "session"',
     ),
+    ('open_paths = ["/api/"]', "belongs to the unit [sign_in] service names"),
+    ('level = "session"\nservice = "main"', "belongs to the unit [sign_in] service"),
+    (
+      'level = "session"\nservice = "answers"\n[adv_config]\n'
+      'sign_in_secret = { secret = true, default = "x" }',
+      "sign_in_secret is the name kelso gives",
+    ),
+    (
+      'level = "session"\nservice = "answers"\n[run.answers.routes]\n'
+      'web = { port = "9100" }',
+      "container port 9100 is also [run.answers.routes.web]",
+    ),
+    (
+      'level = "session"\nservice = "answers"\n[run.answers.env]\n'
+      'KLSO_SIGN_IN_SECRET = "mine"',
+      "KLSO_SIGN_IN_SECRET is set by kelso",
+    ),
   ],
 )
 def test_a_sign_in_section_that_does_not_fit_its_level_is_refused(
@@ -273,27 +290,10 @@ def test_a_service_level_manifest_gives_its_unit_a_secret(tmp_path):
     "Inbound",
     "sign-in: answers:9100/tcp, private to kelso (sign_in)",
   ) in card
-  assert any("sign-in service on answers" in summary for _, _, summary in card)
-
-
-@pytest.mark.parametrize(
-  "manifest, error",
-  [
-    (BASE + ANSWERS, "belongs to the unit [sign_in] service names"),
-    (
-      SERVICE.replace('service = "answers"', 'service = "main"'),
-      "belongs to the unit [sign_in] service names",
-    ),
-    (
-      SERVICE + '\n[adv_config]\nsign_in_secret = { secret = true, default = "x" }\n',
-      "sign_in_secret is the name kelso gives",
-    ),
-  ],
-)
-def test_a_sign_in_port_needs_a_service_and_its_secret_name(tmp_path, manifest, error):
-  with pytest.raises(ConfigError) as raised:
-    spec_of(tmp_path, manifest)
-  assert error in str(raised.value)
+  assert any(
+    level == "caution" and "sign-in service on answers" in summary
+    for level, _, summary in card
+  )
 
 
 def test_sign_in_test_does_not_run_a_session_command(kelso_env):

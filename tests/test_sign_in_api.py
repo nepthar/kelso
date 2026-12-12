@@ -1,8 +1,5 @@
-import io
 import json
 import subprocess
-import urllib.error
-from email.message import Message
 from urllib.parse import parse_qs
 
 import pytest
@@ -465,48 +462,60 @@ version = "1.0"
 network_mode = "open"
 
 [run.main]
-image = "alpine:latest"
-routes = { main = { port = "9002" } }
-
-[run.answers]
 image = "python:3.13-alpine"
+routes = { main = { port = "9002" } }
 ports = { sign-in = { port = "9100", type = "sign_in" } }
 
 [sign_in]
 level = "session"
-service = "answers"
+service = "main"
 accounts = ["alice"]
 """
 TOKEN = "0123456789abcdef0123456789abcdef"
 
 
-class FakeService:
-  """What demo-apps/net.klso.demo-login-service.klso.md's service.py answers."""
+def _http(status, body, head=""):
+  return f"HTTP/1.0 {status} X\r\n{head}\r\n".encode() + body
 
+
+class FakeService:
   def __init__(self, secret):
     self.secret = secret
+    self.now = 1000.0
     self.asked = []
-    self.status = 200
+    self.raw = None
+    self.piece = 65536
+    self.delay = 0.0
+    self.refuses = False
     self.answers = {
       "start": {"local_storage": {"k": "v"}, "session": True},
       "end": {},
-      "describe": {"open": ["/", "/favicon\\.ico"], "login": ["/api/login"]},
+      "describe": {"open": ["/", "/favicon.ico"], "login": ["/api/login"]},
     }
 
-  def open(self, request, timeout):
-    asked = json.loads(request.data)
-    self.asked.append((request.full_url, asked, timeout))
-    if request.get_header("Authorization") != f"Bearer {self.secret}":
-      return self._fail(401, "only kelso may ask")
-    if self.status != 200:
-      return self._fail(self.status, "it broke")
-    if asked["do"] in self.answers:
-      answer = self.answers[asked["do"]]
-    else:
-      answer = self._check(asked)
-    return io.BytesIO(
-      answer if isinstance(answer, bytes) else json.dumps(answer).encode()
-    )
+  def monotonic(self):
+    return self.now
+
+  def create_connection(self, address, timeout):
+    if self.refuses:
+      raise ConnectionRefusedError(61, "Connection refused")
+    return _FakeSocket(self, address, timeout)
+
+  def respond(self, sent):
+    head, _, body = sent.partition(b"\r\n\r\n")
+    lines = head.decode().split("\r\n")
+    headers = dict(line.split(": ", 1) for line in lines[1:])
+    asked = json.loads(body)
+    self.asked[-1] |= {"line": lines[0], "headers": headers, "asked": asked}
+    if headers.get("Authorization") != f"Bearer {self.secret}":
+      return _http(401, b'{"error": "only kelso may ask"}')
+    if self.raw is not None:
+      return self.raw
+    do = asked["do"]
+    answer = self.answers[do] if do in self.answers else self._check(asked)
+    if not isinstance(answer, bytes):
+      answer = json.dumps(answer).encode()
+    return _http(200, answer)
 
   def _check(self, asked):
     scheme, _, token = asked["headers"].get("authorization", "").partition(" ")
@@ -524,9 +533,33 @@ class FakeService:
       ],
     }
 
-  def _fail(self, status, why):
-    body = io.BytesIO(json.dumps({"error": why}).encode())
-    raise urllib.error.HTTPError("http://x", status, why, Message(), body)
+
+class _FakeSocket:
+  def __init__(self, service, address, timeout):
+    self.service = service
+    self.sent = b""
+    self.answer = None
+    service.asked.append({"address": address, "timeout": timeout})
+
+  def __enter__(self):
+    return self
+
+  def __exit__(self, *_):
+    return False
+
+  def settimeout(self, timeout):
+    pass
+
+  def sendall(self, data):
+    self.sent += data
+
+  def recv(self, size):
+    if self.answer is None:
+      self.answer = self.service.respond(self.sent)
+    self.service.now += self.service.delay
+    piece = self.answer[: min(size, self.service.piece)]
+    self.answer = self.answer[len(piece) :]
+    return piece
 
 
 @pytest.fixture
@@ -537,7 +570,11 @@ def service(host, monkeypatch):
   _ok(host, "start", SERVICE_APP)
   secret = _ok(host, "secret", "reveal", SERVICE_APP, "sign_in_secret").strip()
   fake = FakeService(secret)
-  monkeypatch.setattr(sign_in.opener, "open", fake.open)
+  monkeypatch.setattr(sign_in, "time", fake)
+  monkeypatch.setattr(sign_in, "_running", {})
+  monkeypatch.setattr(
+    "kelso.lib.sign_in.socket.create_connection", fake.create_connection
+  )
   return fake
 
 
@@ -550,6 +587,10 @@ def _ask(host, do, **more):
   return _client(host).post("/sign-in", json={"do": do, "app": SERVICE_APP, **more})
 
 
+def _start_service(host):
+  return _ask(host, "start", account="alice", session_id="s1", accepts=ACCEPTS)
+
+
 CHECK = {
   "method": "GET",
   "path": "/api/poster",
@@ -560,8 +601,7 @@ CHECK = {
 
 
 def test_a_service_answers_all_four_requests_with_kelsos_secret(host, service):
-  started = _ask(host, "start", account="alice", session_id="s1", accepts=ACCEPTS)
-  assert started.json() == service.answers["start"]
+  assert _start_service(host).json() == service.answers["start"]
   assert _ask(host, "end", session_id="s1").json() == {}
   assert _ask(host, "describe").json() == service.answers["describe"]
   checked = _ask(host, "check", **CHECK, body="never sent", account="root")
@@ -569,10 +609,11 @@ def test_a_service_answers_all_four_requests_with_kelsos_secret(host, service):
   bearer = CHECK | {"query": "", "headers": {"authorization": f"Bearer {TOKEN}"}}
   assert _ask(host, "check", **bearer).json()["account"] == "alice"
 
-  url, asked, _ = service.asked[3]
-  assert url == f"http://127.0.0.1:{_port(host)}/sign-in"
-  assert asked == {"do": "check", "app": SERVICE_APP, **CHECK}
-  assert [timeout for _, _, timeout in service.asked] == [15, 15, 2, 2, 2]
+  asked = service.asked[3]
+  assert asked["address"] == ("127.0.0.1", _port(host))
+  assert asked["line"] == "POST /sign-in HTTP/1.0"
+  assert asked["asked"] == {"do": "check", "app": SERVICE_APP, **CHECK}
+  assert [a["timeout"] for a in service.asked] == [15, 15, 2, 2, 2]
   assert len(service.secret) == 32
   compose = (host.root / "var/run" / SERVICE_APP / "compose.yml").read_text()
   assert service.secret not in compose
@@ -582,37 +623,73 @@ def test_a_service_answers_all_four_requests_with_kelsos_secret(host, service):
 def test_a_service_without_kelsos_secret_fails_closed(host, service):
   service.secret = "an old secret"
 
-  started = _ask(host, "start", account="alice", session_id="s1", accepts=ACCEPTS)
+  started = _start_service(host)
   assert started.status_code == 502
   assert "(HTTP 401): only kelso may ask" in started.json()["error"]
   assert "only kelso may ask" in _ask(host, "check", **CHECK).json()["refused"]
 
 
+@pytest.mark.parametrize("leak", ["header", "answer"])
+def test_kelsos_secret_never_reaches_an_error_or_the_log(host, service, caplog, leak):
+  if leak == "header":
+    secret = "line\r\nX-Injected: 1"
+    ctx = KelsoCtx(load_config_file(host.config))
+    ctx.app_store(SERVICE_APP).set_config("sign_in_secret", True, secret)
+  else:
+    secret = service.secret
+    service.raw = _http(500, json.dumps({"error": f"bad {secret}"}).encode())
+
+  started = _start_service(host)
+  checked = _ask(host, "check", **CHECK)
+
+  assert started.status_code == 502 and "refused" in checked.json()
+  for shown in (started.text, checked.text, caplog.text):
+    assert secret not in shown
+  assert service.asked == [] if leak == "header" else len(service.asked) == 2
+
+
+def test_a_stopped_service_is_not_sent_the_secret(host, service):
+  assert _ask(host, "describe").json() == service.answers["describe"]
+  _ok(host, "stop", SERVICE_APP)
+  service.now += sign_in.RUNNING_SECONDS - 1
+  assert _ask(host, "describe").json() == service.answers["describe"]
+
+  service.now += 2
+  started = _start_service(host)
+  assert started.status_code == 400
+  assert "not running" in started.json()["error"]
+  assert "not running" in _ask(host, "describe").json()["refused"]
+  assert len(service.asked) == 2
+
+
+MIB = sign_in.MAX_ANSWER
+
+
 @pytest.mark.parametrize(
   "fails, said",
   [
-    (TimeoutError(), "did not answer in 2 seconds"),
-    (urllib.error.URLError(TimeoutError()), "did not answer in 2 seconds"),
-    (urllib.error.URLError(ConnectionRefusedError()), "is it running?"),
-    (b"signed in", "did not answer a JSON object"),
-    (b"[]", "did not answer a JSON object"),
-    (500, "(HTTP 500): it broke"),
+    ({"delay": 0.5, "piece": 1}, "did not answer in 2 seconds"),
+    ({"delay": 3}, "did not answer in 2 seconds"),
+    ({"refuses": True}, "could not be reached: [Errno 61] Connection refused"),
+    ({"raw": _http(200, b"signed in")}, "did not answer a JSON object"),
+    ({"raw": _http(200, b"[]")}, "did not answer a JSON object"),
+    ({"raw": _http(500, b'{"error": "it broke"}')}, "(HTTP 500): it broke"),
+    ({"raw": _http(201, b"{}")}, "(HTTP 201)"),
+    ({"raw": b"SSH-2.0-OpenSSH\r\n\r\n"}, "did not answer HTTP"),
+    ({"raw": b"HTTP/1.0 200 OK\r\n"}, "without an HTTP answer"),
+    ({"raw": _http(200, b"{}", "Content-Length: 9\r\n")}, "before the end"),
+    ({"raw": _http(200, b"{}", "Content-Length: x\r\n")}, "not a number"),
+    ({"raw": _http(200, b" " * (MIB + 1))}, "more than 1 MiB"),
+    ({"raw": _http(200, b"", f"Content-Length: {MIB + 1}\r\n")}, "more than 1 MiB"),
+    ({"raw": _http(200, b"{}", "X: " + "y" * 70000 + "\r\n")}, "over 64 KiB"),
   ],
 )
 @pytest.mark.parametrize("do", ["describe", "check"])
 def test_a_service_that_fails_is_refused_and_logged(
-  host, service, monkeypatch, caplog, do, fails, said
+  host, service, caplog, do, fails, said
 ):
-  if isinstance(fails, int):
-    service.status = fails
-  elif isinstance(fails, bytes):
-    service.answers[do] = fails
-  else:
-
-    def open_(request, timeout):
-      raise fails
-
-    monkeypatch.setattr(sign_in.opener, "open", open_)
+  for name, value in fails.items():
+    setattr(service, name, value)
 
   response = _ask(host, do, **(CHECK if do == "check" else {}))
 
@@ -621,19 +698,48 @@ def test_a_service_that_fails_is_refused_and_logged(
   assert said in caplog.text
 
 
+def test_an_answer_of_exactly_the_limit_is_read(host, service):
+  service.raw = _http(200, b"{}" + b" " * (MIB - 2))
+  assert _ask(host, "describe").json() == {}
+
+
+@pytest.mark.parametrize("do, slow", [("start", False), ("describe", True)])
+def test_one_deadline_covers_the_whole_exchange(host, service, do, slow):
+  service.delay, service.piece = 0.1, 2
+  more = {"account": "alice", "session_id": "s1", "accepts": ACCEPTS}
+
+  response = _ask(host, do, **(more if do == "start" else {}))
+
+  assert ("did not answer in 2 seconds" in response.text) is slow
+  assert service.now - 1000.0 < (2.1 if slow else 15)
+
+
+def test_a_result_kelso_cannot_read_is_refused(host, service, monkeypatch):
+  def broken(result):
+    raise KeyError("x")
+
+  monkeypatch.setattr(sign_in, "_check_describe", broken)
+  assert "could not read" in _ask(host, "describe").json()["refused"]
+
+
 @pytest.mark.parametrize(
   "do, answer, said",
   [
     ("describe", {"open": ["/"], "closed": ["/x"]}, "cannot hold: closed"),
     ("describe", {"open": "/"}, "not a list of patterns"),
     ("describe", {"ignore_case": "yes"}, "ignore_case"),
-    ("describe", {"open": ["web/.*"]}, "does not start with /"),
+    ("describe", {"open": ["web/*"]}, "does not start with /"),
     ("describe", {"open": ["/" + "a" * 256]}, "over 256 characters"),
     ("describe", {"open": [f"/{i}" for i in range(65)]}, "more than 64"),
-    ("describe", {"login": ["/(?=admin)"]}, "lookaround"),
-    ("describe", {"login": ["/(a)\\1"]}, "backreference"),
-    ("describe", {"login": ["/(?i)web"]}, "inline flag"),
-    ("describe", {"open": ["/web/("]}, "/web/("),
+    ("describe", {"login": ["/(?=admin)"]}, "a character open_paths"),
+    ("describe", {"login": ["/a\\\\(?i)"]}, "a character open_paths"),
+    ("describe", {"login": ["/a//b"]}, "empty"),
+    ("describe", {"login": ["/a/../b"]}, ". or .."),
+    ("describe", {"login": ["/a**b"]}, "** other than"),
+    ("describe", {"login": ["/**/a"]}, "** other than"),
+    ("describe", {"login": ["/*a*b*"]}, "more than 2 *"),
+    ("describe", {"open": ["/**"]}, "matches every path"),
+    ("describe", {"login": ["/*/**"]}, "matches every path"),
     ("check", {"token": TOKEN}, "keys other than"),
     ("check", {"refused": "no", "session": "t-1"}, "refused beside"),
     ("check", {"valid_for": 301}, "300 at most"),
@@ -646,11 +752,23 @@ def test_a_service_that_fails_is_refused_and_logged(
     ("check", {"match": [{"query": "api_key", "equals": "short"}]}, "a matcher"),
     ("check", {"match": [{"header": "x", "equals": TOKEN}]}, "a matcher"),
     ("check", {"match": [{"header": "a b", "contains": TOKEN}]}, "a matcher"),
+    ("check", {"match": [{"header": "K", "contains": TOKEN}]}, "a matcher"),
+    ("check", {"match": [{"query": "api key", "equals": TOKEN}]}, "a matcher"),
     ("check", {"match": [{"query": "key", "equals": TOKEN}]}, "does not satisfy"),
     (
       "check",
       {"match": [{"header": "authorization", "contains": TOKEN}]},
       "does not satisfy",
+    ),
+    (
+      "check",
+      {
+        "match": [
+          {"query": "api_key", "equals": TOKEN},
+          {"header": "x-other", "contains": "an unrelated literal"},
+        ]
+      },
+      "not all the same credential",
     ),
   ],
 )
@@ -670,10 +788,12 @@ def test_a_result_the_protocol_does_not_allow_is_refused(
   "bad",
   [
     {"client": None},
+    {"client": 123},
     {"client": "nope"},
     {"method": "get"},
     {"path": "api"},
     {"path": "/a b"},
+    {"query": None},
     {"query": "a=1 2"},
     {"headers": {"User-Agent": "x"}},
     {"headers": {"x": "a\r\nb: c"}},
@@ -681,7 +801,9 @@ def test_a_result_the_protocol_does_not_allow_is_refused(
   ],
 )
 def test_a_bad_check_is_an_error_that_never_reaches_the_service(host, service, bad):
-  response = _ask(host, "check", **(CHECK | bad))
+  request = {k: v for k, v in (CHECK | bad).items() if v is not None}
+
+  response = _ask(host, "check", **request)
 
   assert response.status_code == 400
   assert service.asked == []

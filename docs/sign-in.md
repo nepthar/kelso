@@ -159,7 +159,7 @@ What kelsod, or `kelso sign-in answer`, does with a `start`:
 | Has no sign-in level: no `[sign_in]` section, or one with `open_paths` alone | refused |
 | `account` is not one the manifest's `accounts` allows | refused |
 | `level = "header"` | `headers` built from the manifest, and its `entry_path`. An error if `accepts` lacks `headers`. |
-| `level = "session"` | What the bundle's command prints, checked against this page. An error if the app is not running, or the request has no `session_id`. |
+| `level = "session"` | What the bundle's command prints, or its sign-in service answers, checked against this page. An error if the request has no `session_id`, or if the command's unit is not running (for a service: its unit, and kproxy for an app behind it). |
 
 A bundle's command has 15 seconds to print its result. kelso checks it before
 passing it on: no unknown keys, each part an object of strings,
@@ -218,7 +218,7 @@ The result sorts the app's paths into kinds:
 
 ```json
 {
-  "open": ["/web/.*", "/System/Info/Public"],
+  "open": ["/web/**", "/System/Info/Public", "/Items/*/Images/**"],
   "login": ["/Users/AuthenticateByName"],
   "sign_out": ["/Sessions/Logout"],
   "ignore_case": true
@@ -238,17 +238,36 @@ The kinds say what a path needs, never who is asking: the gateway alone
 decides whether a visitor is on the LAN or the internet, and what that
 allows.
 
-Each entry is a regular expression, matched against the whole path, start to
-end, as it arrived (still percent-encoded) and without the query string.
-`"/web/.*"` covers `/web/` and everything under it, `"/web"` only `/web`
-itself. The dialect is the part of Python's `re` that RE2 also has. kelso
-refuses the whole result for:
+Each entry is a path pattern, matched against the whole path as it arrived
+(still percent-encoded) and without the query string:
+
+- It starts with `/` and is made of segments split by `/`.
+- `*` inside a segment matches any run of characters but `/`, including
+  none. A segment holds at most two.
+- `**` as the whole last segment matches the rest of the path, including
+  nothing more: `/Items/*/Images/**` covers `/Items/1f2e/Images`,
+  `/Items/1f2e/Images/` and `/Items/1f2e/Images/Primary`.
+- Everything else is literal, in the characters
+  [`open_paths`](manifest.md#sign_in) allows: letters, digits and
+  `` . _ ~ ! $ & ' ( ) + , = : @ - ``. No empty, `.` or `..` segment, except
+  that a pattern may end in `/`, which then matches only a path ending in
+  `/`.
+- With `ignore_case`, letters match either case.
+
+`/Videos/*/stream` covers `/Videos/9/stream` and not
+`/Videos/9/stream.mp4`; `/Videos/*/stream.*` covers the second and not the
+first. `/System/Info/Public` covers that path alone. Matching takes time in
+proportion to the path's length.
+
+kelso refuses the whole result for:
 
 - more than 64 patterns in all, or one over 256 characters;
-- a pattern that does not start with `/`;
-- lookaround, a backreference, or an inline flag such as `(?i)`
-  (use `ignore_case`);
-- a pattern that does not compile.
+- a pattern that breaks the rules above;
+- an `open` or `login` pattern that matches every path, such as `/**` or
+  `/*/**`.
+
+`kelso/lib/path_patterns.py` is the matcher, in the standard library alone,
+so a gateway can carry a copy.
 
 A gateway applies the same reading of a path as for
 [open paths](#paths-kelso-gw-leaves-open): a path the app could read
@@ -279,9 +298,9 @@ itself, such as a TV app's token.
 | --- | --- |
 | `method` | The request's method, upper case. |
 | `path` | The path as it arrived, still percent-encoded, without the query. |
-| `query` | The query string as it arrived, without the `?`. `""` for none. |
+| `query` | The query string as it arrived, without the `?`. `""` for none, never left out. |
 | `headers` | An object of the request's headers. Names are lower case. A header sent more than once is one value, its values joined with `, ` in the order they came, except `cookie`, joined with `; `. |
-| `client` | The visitor's IP address, as the gateway saw it. |
+| `client` | The visitor's IP address as a string, as the gateway saw it. |
 
 The request's body is never sent. Each of `path`, `query` and a header's
 value is at most 8192 characters, and at most 100 headers are sent; kelso
@@ -317,13 +336,24 @@ or a session:
 A matcher is one of:
 
 - `{"header": "<name>", "contains": "<text>"}`: that header's value, joined
-  as above, contains the text. The name is matched without regard to case.
+  as above, contains the text. The name is 1 to 64 ASCII token characters
+  (letters, digits and `` ! # $ % & ' * + . ^ _ ` | ~ - ``), matched without
+  regard to case.
 - `{"query": "<name>", "equals": "<text>"}`: some value of that query
-  parameter, decoded as an HTML form decodes it (`+` is a space, then
-  percent-escapes), equals the text.
+  parameter equals the text. The name is 1 to 64 letters, digits, `.`, `_`,
+  `~` or `-`, matched exactly, case included: give `ApiKey` and `api_key` as
+  two matchers if the app takes both. The request's parameter names and
+  values are decoded as an HTML form decodes them (`+` is a space, then
+  percent-escapes) before they are compared, so `%41piKey=…` is `ApiKey`.
 
 The text is 16 to 1024 printable characters, matched exactly: matchers are
 literals, never patterns.
+
+**Every matcher is the same credential.** The request kelso checked must
+satisfy at least one matcher, and every other matcher's text must contain
+that one's text or be contained in it: `Token="abc…"` in a header and
+`abc…` in the query are one token in two places, and a second, unrelated
+literal is refused.
 
 **A service must return only matchers that the checked client's credential
 alone satisfies**: the token, not the client's name, its user agent or a
@@ -333,8 +363,8 @@ an address is shared by a household and by strangers on a phone network, and
 it changes. `client` is there for the service's own log and limits.
 
 kelso checks a session before passing it on: exactly those four keys, each in
-the shape above, and at least one matcher that the request it checked
-satisfies. A refusal holds `refused` alone.
+the shape above, and matchers that are one credential the checked request
+carries. A refusal holds `refused` alone.
 
 The gateway still asks the app nothing on the requests a session lets
 through; the app checks its own credential on every call, so one revoked a
@@ -348,19 +378,28 @@ A run unit in the bundle that answers the requests above over HTTP, named by
 
 - kelso sends each request as `POST /sign-in`, with the request as a JSON
   body and `Content-Type: application/json`.
+- kelso speaks HTTP/1.0 with `Connection: close`: answer with a
+  `Content-Length`, or close the connection after the body.
 - Every request carries `Authorization: Bearer <secret>`. kelso generates the
   secret for the app, keeps it as the app's `sign_in_secret`, and gives it to
   the service's unit as `KLSO_SIGN_IN_SECRET`. The service must answer
   any request without exactly that header with `401` and nothing else: it
-  can start a session for any account.
-- The answer is `200` with the result as a JSON object of at most 1 MiB.
-  Any other status is a failure; a JSON body of `{"error": "plain English"}`
-  says why, and that line reaches the gateway's log.
+  can start a session for any account. kelso refuses to send a secret with
+  anything but visible ASCII in it, and refuses an answer that holds it.
+- kelso sends nothing to the port unless the service's unit, and kproxy for
+  an app behind it, are running. It knows this from docker, asked at most
+  every 5 seconds.
+- Only `200` is an answer, with the result as a JSON object of at most
+  1 MiB of body. Any other status is a failure; a JSON body of
+  `{"error": "plain English"}` says why, and that line reaches the gateway's
+  log. A larger body is refused as larger, whatever it holds.
 - No redirects: kelso does not follow one.
 - The port is private to kelso: nothing but kelso reaches it, not the LAN, a
   gateway, or another app. [Security](security.md#sign-in-services) says how.
 - `start` and `end` have 15 seconds, as a command does. `describe` and `check`
-  have 2 seconds; kelso refuses one that takes longer, that cannot reach the
+  have 2 seconds. The time covers the whole exchange: connecting, sending,
+  and reading every header and body byte, an error's body included. kelso
+  refuses a `describe` or `check` that takes longer, that cannot reach the
   service, or whose result does not fit this page, and logs why. A failed
   `check` leaves the request needing a sign-in, and a failed `describe` leaves
   every path needing one.
