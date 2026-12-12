@@ -1,10 +1,6 @@
-// A graph says its value at the moment pointed at. Its <svg> carries
-// `data-top`, the value at the top of its box, and `data-unit`; the value is
-// written in the plot's `.graph-at`. `at` is 0 to 1 across the plot, and
-// `only` names the share to read instead of the total; a graph that does not
-// draw that share says nothing.
+// A graph's <svg> carries `data-top`, the value at the top of its box, and
+// `data-unit`; the value pointed at goes in the plot's `.graph-at`.
 window.graphValues = function (root, at, only) {
-  // How far up the line is at `x`, 0 to 1, or null where it has no reading.
   function up(line, x, height) {
     var points = line.points;
     for (var i = 1; i < points.numberOfItems; i++) {
@@ -30,9 +26,7 @@ window.graphValues = function (root, at, only) {
   });
 };
 
-// Pointing at a moment in any `.track-plot` under `root` draws the cursor
-// through all of them (kelso.css: `--at`, `.pointing`, `--gutter`) and writes
-// each graph's value. `onPoint(at)` and `onLeave()` are the page's own.
+// kelso.css draws the cursor from `--at`, `.pointing` and `--gutter`.
 window.scrubGraphs = function (root, onPoint, onLeave) {
   var gutter = parseFloat(getComputedStyle(root).getPropertyValue("--gutter")) || 0;
 

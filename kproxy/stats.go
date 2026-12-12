@@ -35,15 +35,12 @@ type Stats struct {
 
 func newStats() *Stats { return &Stats{m: map[statsKey]*counters{}} }
 
-// maxStatsKeys bounds the stats table; connections to domains beyond it are
-// counted under otherDomain.
+// Connections to domains beyond maxStatsKeys are counted under otherDomain.
 const (
 	maxStatsKeys = 10000
 	otherDomain  = "other"
 )
 
-// conn records a new connection and returns its counters for the caller to
-// update as it progresses.
 func (s *Stats) conn(domain, scheme string) *counters {
 	now := time.Now().UnixNano()
 	k := statsKey{domain, scheme}
@@ -78,7 +75,6 @@ func (c *counters) record(o Outcome, held bool) {
 	}
 }
 
-// Snapshot returns domain -> scheme -> counters.
 func (s *Stats) Snapshot() map[string]map[string]Counters {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -17,8 +17,7 @@ def home():
   return see("/apps")
 
 
-# The Loaded apps page's tabs: ?show=<key> and its label. Each key is a
-# `kelso list` filter, and kelsod says which ones an app is in.
+# Each key is a `kelso list` filter.
 SHOWS = {
   "all": "All",
   "apps": "Apps",
@@ -30,8 +29,6 @@ SHOWS = {
 
 
 def _address(routes):
-  """The main route's address, as Info picks it (`route_address`). Falls
-  through to the next route with a web address."""
   ordered = sorted(
     routes, key=lambda r: (r.get("name") != "main", bool(r.get("admin")))
   )
@@ -43,9 +40,8 @@ def _address(routes):
 
 
 def _tile(app):
-  """An /apps entry, shaped for its card."""
   routes = app.get("routes") or []
-  # A stopped app has no containers to count, but still has its run units.
+  # A stopped app has run units but no containers.
   counts = app.get("run_units") or app.get("containers") or {}
   return {
     **app,
@@ -88,8 +84,6 @@ def logs_index(page: PageDep):
 
 
 def route_address(route):
-  """A route's one address (visual-direction.md, "Single app"): its default
-  provider's URL, then the next provider's, then the host port."""
   urls = [p.get("url") for p in route.get("providers") or []]
   return next((u for u in [*urls, route.get("host_url")] if u), None)
 
@@ -103,8 +97,6 @@ def _route_links(route):
 
 
 def port_rows(app):
-  """Every port the app publishes, web routes first, with each address that
-  reaches it as (label, url)."""
   rows = []
   for r in app.get("routes") or []:
     links = _route_links(r)
@@ -138,9 +130,6 @@ def port_rows(app):
 
 
 def volume_rows(app):
-  """The app's volumes, each with where its run units mount it. A volume only
-  a unit names still gets a row. With one run unit a mount is its path; with
-  several, `unit:path`."""
   units = app.get("units") or []
   rows = {v["name"]: {**v, "mounts": [], "desc": ""} for v in app.get("volumes") or []}
   for unit in units:

@@ -14,16 +14,13 @@ if TYPE_CHECKING:
 class CatalogEntry:
   app_id: AppID
   path: Path
-  # None for a bundle outside every repo.
   repo: str | None
 
 
 @dataclass(frozen=True)
 class Inventory:
   loaded: frozenset[AppID]
-  # Every app with kept config -> the bundle it was last loaded from, if known.
   origins: dict[AppID, Path | None]
-  # Every repo's bundles: repos in config.toml order, then by app id.
   catalog: tuple[CatalogEntry, ...]
 
   def app_id(self, name: str, *, prefer_loaded: bool = False, repo: str = "") -> AppID:

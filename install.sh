@@ -1,16 +1,10 @@
 #!/usr/bin/env bash
-# Asks first, then installs docker, uv and kelso on Ubuntu, Raspberry Pi OS or
-# Debian and runs `kelso system init --yes --web --human-yes`, which ends with
-# an address to open in a browser. KLSO_HUMAN_YES=true answers the question.
-# docs/install.md lists the same steps to run by hand.
-#
-# Safe to paste again after a failure: it skips what is already installed. On
-# an existing ~/kelso it only brings kelsod and kelso's own apps up to the kelso
-# it installed.
+# Installs docker, uv and kelso on Ubuntu, Raspberry Pi OS or Debian, then
+# runs `kelso system init`. KLSO_HUMAN_YES=true answers the question. Safe to
+# paste again after a failure: it skips what is already installed.
 set -euo pipefail
 
-# The kelso to install: a tag or branch of the repo. `main` until there is a
-# `latest` tag, moved to each release as it is cut.
+# A tag or branch. `main` until there is a `latest` tag.
 KLSO_VERSION="${KLSO_VERSION:-main}"
 
 say() { printf '\n==> %s\n' "$*"; }

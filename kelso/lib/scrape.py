@@ -1,8 +1,3 @@
-"""Reading the metrics apps serve on a `prometheus` port.
-
-Understands only the counter and gauge lines of Prometheus text exposition.
-"""
-
 import logging
 import math
 import re
@@ -19,7 +14,6 @@ logger = logging.getLogger("kelso.scrape")
 FETCH_TIMEOUT_S = 2
 MAX_SERIES = 500
 MAX_BYTES = 1024 * 1024
-# Each counter's last value and when it was read, by series key.
 _counters_before: dict[str, tuple[float, float]] = {}
 
 _SAMPLE = re.compile(r"([a-zA-Z_:][a-zA-Z0-9_:]*)(?:\{(.*)\})?\s+(\S+)(?:\s+\S+)?")
@@ -28,7 +22,6 @@ _LABELS = re.compile(rf"(?:{_LABEL},)*(?:{_LABEL})?")
 
 
 def parse_exposition(text: str) -> list[tuple[str, str, float]]:
-  """Each counter and gauge sample as (series, type, value), in the order sent."""
   types: dict[str, str] = {}
   samples = []
   for line in text.splitlines():
@@ -74,7 +67,6 @@ def fetch_metrics(url: str) -> str:
 
 
 def record_app_metrics(ctx: KelsoCtx) -> int:
-  """Record what each running app serves on its prometheus ports; the count recorded."""
   n = 0
   running = running_apps()
   for port in ports_of(PortType.PROMETHEUS, ctx):

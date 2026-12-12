@@ -1,7 +1,3 @@
-// An app's Network group: its domains, polled every 3 seconds, and the allow,
-// deny and forget clicks held until Save. A held click is dropped when a poll
-// shows the saved decision changed under it (the last save wins) or already
-// matches it.
 (function () {
   var box = document.querySelector("[data-net-src]");
   if (!box) return;
@@ -17,8 +13,7 @@
   var DEFAULT = { ask: "asks you", restrict: "refused", watch: "allowed" };
   var PAST = { allow: "allowed", deny: "denied" };
   var view = initial ? JSON.parse(initial.textContent) : null;
-  // domain -> {verdict, base, name}: what the click asks for, the saved
-  // verdict it was made against, and the name the decision is saved under.
+  // `base`: the saved verdict a click was made against.
   var held = {};
   var drawn = "";
   var busy = false;
@@ -150,8 +145,7 @@
     return "Not running, and nothing counted yet.";
   }
 
-  // Keep a held click only while it still differs from, and was made against,
-  // what is saved now.
+  // A save made elsewhere since the click wins over it.
   function settle() {
     var saved = {};
     view.rows.forEach(function (row) { saved[row.domain] = row.verdict; });

@@ -49,7 +49,6 @@ def ctx(kelso_env, monkeypatch):
 
 
 def _serve(monkeypatch, *bodies, start=100.0):
-  """Serve each body on one fetch, 300 seconds apart."""
   queue = list(bodies)
   times = iter(start + 300 * i for i in range(len(bodies)))
   urls = []

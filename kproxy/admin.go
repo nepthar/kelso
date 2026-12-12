@@ -35,8 +35,6 @@ func browserGuard(h http.Handler) http.Handler {
 //go:embed ui.html
 var uiHTML []byte
 
-// ruleJSON is one rule as the admin API sends it: the long form of a rules
-// file line, with no shorthands.
 type ruleJSON struct {
 	Kind    Kind    `json:"kind"`
 	Port    int     `json:"port"`

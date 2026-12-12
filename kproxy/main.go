@@ -1,9 +1,5 @@
 // kproxy is a DNS server and transparent proxy that controls outbound
-// connections. DNS answers the names the rules allow with the address each
-// query arrived on. HTTP and TLS listeners match each connection's Host header
-// or SNI against the rules; TCP and UDP listeners send everything to one
-// destination, outbound or, for ingress, in to the app. Nothing is decrypted.
-// It is administered over a unix socket.
+// connections. Nothing is decrypted. It is administered over a unix socket.
 package main
 
 import (
@@ -122,7 +118,6 @@ func main() {
 	log.Fatal(http.Serve(adminLn, admin))
 }
 
-// writeStatsFile writes {"stats": GET /stats, "pending": GET /pending}.
 func writeStatsFile(path string, s *Stats, e *Engine) error {
 	b, err := json.Marshal(map[string]any{"stats": s.Snapshot(), "pending": e.Pending()})
 	if err != nil {
@@ -148,7 +143,6 @@ func adminClient(sock string) *http.Client {
 	}
 }
 
-// healthcheck exits 0 once the proxy on the admin socket has rules loaded.
 func healthcheck(args []string) int {
 	fs := flag.NewFlagSet("healthcheck", flag.ExitOnError)
 	sock := fs.String("admin", "/run/kproxy/admin.sock", "admin unix socket")
@@ -166,9 +160,6 @@ func healthcheck(args []string) int {
 	return 0
 }
 
-// adminCommand is `kproxy admin [-admin SOCK] METHOD PATH [BODY]`: one admin API
-// request, for a client that can run kproxy but not reach its socket. The
-// response body goes to stdout; a status other than 2xx exits 1 with it on stderr.
 func adminCommand(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("admin", flag.ContinueOnError)
 	fs.SetOutput(stderr)

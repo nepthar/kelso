@@ -15,12 +15,8 @@ def _free_port() -> int:
     return sock.getsockname()[1]
 
 
-# --- the suite must never touch the real docker daemon ---------------------
-#
-# These guard the guard: `block_real_docker` in conftest.py shadows the real
-# binary for every unmarked test. Without it, anything calling docker reads --
-# or disturbs -- whatever the developer has running, which silently couples
-# results to the machine.
+# These guard the guard: without `block_real_docker`, a test could read or
+# disturb whatever docker the developer has running.
 
 
 def test_docker_on_path_is_the_guard():
@@ -43,8 +39,8 @@ def test_a_refused_call_is_recorded_even_though_kelso_swallows_it(
 ):
   from kelso.lib.docker import load_kelso_run_unit_status
 
-  assert load_kelso_run_unit_status() == {}  # the swallowed failure
-  assert "docker ps -a" in expect_docker_calls.read_text()  # the real evidence
+  assert load_kelso_run_unit_status() == {}
+  assert "docker ps -a" in expect_docker_calls.read_text()
 
 
 def test_streamed_output_goes_to_the_sink_not_stdout(kelso_env, capsys):
@@ -62,7 +58,6 @@ def test_streamed_output_goes_to_the_sink_not_stdout(kelso_env, capsys):
     docker_run_command(["ps", "-a"], json_output=False, check=False)
 
   assert "abc" in sink.getvalue()
-  # Nothing leaked to the terminal the operator does not have.
   assert capsys.readouterr().out == ""
 
 
@@ -82,9 +77,7 @@ def test_a_streamed_failure_hands_the_error_a_tail(kelso_env, monkeypatch):
   sink = io.StringIO()
   with sink_output(sink), pytest.raises(DockerError) as excinfo:
     docker_run_command(["compose", "up"], json_output=False, check=True)
-  # Both streams, merged, reached the sink as they were written...
   assert sink.getvalue() == "starting up\nboom: something broke\n"
-  # ...and the failure carries them, since no terminal saw them.
   assert "boom: something broke" in str(excinfo.value)
   assert excinfo.value.returncode == 1
 

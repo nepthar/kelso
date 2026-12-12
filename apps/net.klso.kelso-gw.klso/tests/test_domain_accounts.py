@@ -69,7 +69,6 @@ def test_a_grant_signs_the_visitor_in_to_the_app_as_its_account(gateway, visitor
   assert allowed.status_code == 200
   assert allowed.headers["x-forwarded-user"] == "steve"
 
-  # Already signed in to the domain: the next app needs no typing.
   again = visitor.get(location)
   assert again.status_code == 303 and "/.kelso/callback" in again.headers["location"]
 
@@ -193,7 +192,6 @@ def check(gw, username, password):
 
 
 def new_password(admin, sent):
-  """The password a form's answer leads to: shown on the next page, and only once."""
   assert sent.status_code == 303
   page = admin.get(sent.headers["location"])
   assert "new-password" not in admin.get(sent.headers["location"]).text

@@ -26,31 +26,22 @@ KINDS = ("admin", "domain_account", "passcode")
 OUTCOMES = ("ok", "refused", "wrong")
 
 
+# Parsed instead of using Traefik's metrics endpoint, which lacks client addresses.
 class AccessLog:
-  """ We open and read Traefik's access log for two reasons:
-      1) to truncate and rotate it logrotate style when it gets long
-      2) to parse and pull out metrics.
-
-      Traefik HAS a metrics endpoint, but we want to track client
-      address, which those don't provide. So we have to parse it
-      anyway.
-  """
-
   def __init__(self, path: Path, max_bytes: int = ACCESS_LOG_BYTES):
     self.path = path
     self.max_bytes = max_bytes
     self._file = None
     self._part = b""
-    # What was logged before this start was counted by the last one.
+    # The last start already counted what is logged so far.
     self._skip = True
 
   def read(self) -> list[bytes]:
-    """The whole lines added since the last read."""
     if self._file is None:
       try:
         self._file = self.path.open("rb")
       except OSError:
-        # Traefik has not made it yet; when it does, all of it is new.
+        # Not made yet: when Traefik makes it, all of it is new.
         self._skip = False
         return []
       if self._skip:
@@ -62,14 +53,11 @@ class AccessLog:
     return lines
 
 
-def rotate_access_log( 
+# Copy-then-truncate: Traefik holds the file open in another container and
+# can't be signalled to reopen it.
+def rotate_access_log(
   access_log: Path, *, max_bytes: int = ACCESS_LOG_BYTES, keep: int = ACCESS_LOG_KEEP
 ) -> bool:
-  """Copy-truncates `access_log` past `max_bytes`, keeping `keep` rotated copies.
-
-  Traefik holds an open fd in another container, so copy-then-truncate keeps
-  it appending to the live path without needing a signal across containers.
-  """
   tmp = access_log.with_name(f".{access_log.name}.1.tmp")
   try:
     if access_log.stat().st_size <= max_bytes:
@@ -98,8 +86,6 @@ def _label(value: str) -> str:
 
 
 class Window(NamedTuple):
-  """The Status page's top-line numbers for one span of time."""
-
   label: str
   requests: int
   errors: int
@@ -107,12 +93,8 @@ class Window(NamedTuple):
   lockouts: int
 
 
+# Under two readings there is no `line`; `only` holds the one reading, if any.
 class Graph(NamedTuple):
-  """A History graph: `line` is its polyline's points in a GRAPH_WIDTH by GRAPH_HEIGHT box.
-
-  With fewer than two readings there is no line: `only` is the one there is, if any.
-  """
-
   title: str
   line: str
   peak: float
@@ -120,16 +102,12 @@ class Graph(NamedTuple):
 
 
 class History(NamedTuple):
-  """The graphs, and the time they span left to right, in seconds since the epoch."""
-
   since: int
   until: int
   graphs: list[Graph]
 
 
 class Metrics:
-  """The gateway's counters, its pending traffic rows, and its reads of kelsod's history."""
-
   def __init__(self, store, routes, *, socket_path: str = "", app_id: str = ""):
     self._store = store
     self._routes = routes
@@ -139,12 +117,10 @@ class Metrics:
     self.attempts: Counter = Counter()
     self.lockouts = 0
     self._lockout_times: deque = deque()
-    # (hour, address, host) -> [requests, errors], until the next flush.
     self.traffic: dict[tuple[int, str, str], list[int]] = {}
     self.fetch = self._ask_kelsod
 
   def take(self, line: bytes, now: float) -> None:
-    """Counts one line of the access log."""
     try:
       entry = json.loads(line)
     except ValueError:
@@ -161,10 +137,8 @@ class Metrics:
     counts[1] += isinstance(status, int) and status >= 500
 
   def attempt(self, kind, outcome, address, app=None, account=None) -> None:
-    """Counts and records one sign-in attempt."""
     self.attempts[(kind, outcome)] += 1
-    # A refused attempt is only counted: nothing limits how many a locked-out
-    # address can send, and each would be a row.
+    # Refused attempts get no row: nothing limits how many a locked-out address sends.
     if outcome != "refused":
       self._store.add_sign_in_attempt(kind, address, app, account, outcome)
 
@@ -176,12 +150,11 @@ class Metrics:
       self._lockout_times.popleft()
 
   async def flush(self, now: float) -> None:
-    """Adds the pending traffic to gateway.db and deletes old rows, off the event loop."""
     counts, self.traffic = self.traffic, {}
     try:
       await asyncio.to_thread(self._store.record_traffic, counts, now)
     except Exception:
-      # Kept for the next flush: a full disk or a locked database passes.
+      # Kept for the next flush: a full disk or locked database passes.
       log.exception("could not record traffic")
       for key, (requests, errors) in counts.items():
         pending = self.traffic.setdefault(key, [0, 0])
@@ -189,7 +162,6 @@ class Metrics:
         pending[1] += errors
 
   async def run(self, access_log: Path) -> None:
-    """Follows the access log, trimming it, and flushes traffic once a minute."""
     follower = AccessLog(access_log)
     flushed = time.time()
     while True:
@@ -202,12 +174,9 @@ class Metrics:
         flushed = now
       await asyncio.sleep(1)
 
+  # Every series starts at 0: kelso reads a rate from two readings, so a series
+  # first seen at 5 would lose the 5.
   def text(self) -> str:
-    """The counters in Prometheus' text format.
-
-    Every series is there from the start, at 0: kelso reads a counter's rate
-    from two readings, so one that first appears at 5 would lose the 5.
-    """
     routed = {app.name for app in self._routes.loaded().values()}
     names = sorted(routed | {app for app, _ in self.requests} | {"-"})
     out = ["# TYPE gw_requests_total counter"]
@@ -231,7 +200,6 @@ class Metrics:
     return "\n".join(out) + "\n"
 
   def windows(self, now: float) -> list[Window]:
-    """The last hour and the last 24 hours. Traffic counts whole hours, so up to an hour more."""
     found = []
     for label, span in (("Last hour", HOUR), ("Last 24 hours", DAY)):
       requests, errors = self._store.traffic_totals(int(now - span) // HOUR * HOUR)
@@ -262,7 +230,6 @@ class Metrics:
     return body
 
   def history(self) -> History | None:
-    """24 hours of requests and sign-in attempts a second, from kelsod; None without it."""
     try:
       reply = self.fetch()
       prefix = f"app/{self._app_id}/"
@@ -281,7 +248,6 @@ class Metrics:
 
 
 def _sum(metrics: dict, prefix: str, name: str) -> list[tuple[int, float]]:
-  """Each bucket's total over every series of `name`."""
   buckets: dict[int, float] = {}
   for key, points in metrics.items():
     if key.removeprefix(prefix).partition("{")[0] != name:
@@ -306,7 +272,6 @@ def _graph(title, points, since, until) -> Graph:
 
 
 def build_metrics(gw) -> FastAPI:
-  """The :8002 app: GET /metrics and nothing else."""
   app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
   @app.get("/metrics")

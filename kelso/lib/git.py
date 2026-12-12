@@ -34,7 +34,6 @@ def head(checkout: Path) -> str | None:
 
 
 def remote_sha(url: str, ref: str) -> str | None:
-  """The commit a remote's branch or tag names now; None when it has neither."""
   # Full names: a bare one also matches any branch whose name ends with it.
   tag = f"refs/tags/{ref}"
   lines = git("ls-remote", url, f"refs/heads/{ref}", tag, f"{tag}^{{}}").splitlines()
@@ -45,7 +44,6 @@ def remote_sha(url: str, ref: str) -> str | None:
 
 
 def remote_tags(url: str) -> dict[str, str]:
-  """Each of a remote's tags and the commit it names."""
   tags = {}
   for line in git("ls-remote", "--tags", url).splitlines():
     sha, _, name = line.partition("\trefs/tags/")
@@ -59,7 +57,6 @@ def remote_tags(url: str) -> dict[str, str]:
 
 def checkout_folder(checkout: Path, url: str, ref: str, folder: str) -> str:
   if not (checkout / ".git").is_dir():
-    # Not a checkout, so nothing here is git's: start over.
     shutil.rmtree(checkout, ignore_errors=True)
     checkout.mkdir(parents=True)
     git("init", "-q", cwd=checkout)
@@ -93,7 +90,6 @@ def _identity(cwd: Path) -> list[str]:
 
 
 def commit_all(path: Path, message: str) -> bool:
-  """Commit everything in the work tree; False when there was nothing to."""
   git("add", "-A", cwd=path)
   if not git("status", "--porcelain", cwd=path):
     return False

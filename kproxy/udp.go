@@ -19,10 +19,8 @@ type udpSession struct {
 	ctr *counters
 }
 
-// relayUDP relays datagrams arriving on pc to the address target gives for
-// each new client, "" to drop it. Each client address gets its own socket
-// towards the target, so replies can be told apart; a session ends after
-// udpIdle without traffic from the target.
+// Each client address gets its own socket towards the target, so replies can
+// be told apart; a session ends after udpIdle without traffic from the target.
 func (p *Proxy) relayUDP(pc net.PacketConn, name string, target func() (string, *counters)) {
 	var mu sync.Mutex
 	sessions := map[string]udpSession{}

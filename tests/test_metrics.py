@@ -92,7 +92,6 @@ def test_host_metrics_records_disk_and_app_stats(kelso_env, monkeypatch):
   assert gauges["gauge/host_mem_used_ratio"] == 0.5
   assert gauges["gauge/host_swap_used_ratio"] == 0.1
   assert gauges["gauge/host_drive_used_ratio/root"] == 0.25
-  # An app is the sum of its run units.
   assert gauges["gauge/cpu_used_ratio/demo.app"] == 0.75
   assert gauges["gauge/mem_used_bytes/demo.app"] == 100 * 1024**2 + 1.5 * 1024**3
   assert gauges["gauge/process_count/demo.app"] == 15
@@ -164,7 +163,6 @@ def test_record_host_stats_skips_unavailable_gauges(kelso_env, monkeypatch):
   monkeypatch.setattr("kelso.lib.metric.drive_used_ratio", lambda _p: 0.3)
   ctx = _ctx(kelso_env)
   n = record_host_stats(ctx)
-  # The disk and the process count: neither can be unavailable.
   assert n == 2
   assert (
     ctx.read_gauges("host_drive_used_ratio/")["gauge/host_drive_used_ratio/root"].value

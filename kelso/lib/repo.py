@@ -68,7 +68,6 @@ class Repo:
   path: Path
   kind: RepoKind
   remote: GithubFolder | None = None
-  # Where a mirrored repo's git checkout lives; `path` is its folder inside.
   checkout: Path | None = None
 
   @property
@@ -122,8 +121,6 @@ def name_from_url(raw: str) -> str:
     ) from e
   return name
 
-
-# --- mirroring -------------------------------------------------------------
 
 MAX_BUNDLES = 128
 MAX_REPO_BYTES = 64 * 1024 * 1024
@@ -181,9 +178,6 @@ def mirror(repo: Repo, ctx) -> MirrorResult:
 
   ctx.kelso_db.set_repo_state(repo.name, sha=sha, at=now_ts())
   return MirrorResult(repo.name, sha, previous, bundles, total)
-
-
-# --- the repo verbs --------------------------------------------------------
 
 
 @dataclass(frozen=True)

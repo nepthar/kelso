@@ -11,17 +11,13 @@ KPROXY_RUN_DIR = "kproxy"
 # Off the bind mount: Docker Desktop's file sharing can leave a socket there
 # that a later kproxy cannot bind over.
 KPROXY_ADMIN_SOCKET = "/admin.sock"
-# What kproxy saw, written when it stops: `{"stats": ..., "pending": ...}`.
 STATS_FILE = "stats.json"
 INTERNAL_NETWORK = "internal"
 EGRESS_NETWORK = "egress"
 
-# config.toml's `subnet_pool` when it sets none. Each app behind kproxy gets one
-# /24 from the pool, recorded in kelsodb like a port.
 DEFAULT_SUBNET_POOL = "10.250.0.0/16"
 
-# kproxy's own ports inside its container: DNS, HTTP and HTTPS. Ingress
-# listeners are numbered from INGRESS_PORT_BASE, clear of all three.
+# kproxy's DNS, HTTP and HTTPS ports in its container are below this.
 INGRESS_PORT_BASE = 20000
 
 # Set to rules_digest() when compose runs, so a change of rules -- a forward

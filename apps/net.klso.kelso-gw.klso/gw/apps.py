@@ -1,7 +1,5 @@
-"""Routed apps, host lookup cache, kelsod sign-in calls, and app icons.
-
-Routes and app sign-in metadata live in SQLite (`Store`). Rendered sign-in
-headers from kelsod stay in memory only, never written to disk or logged.
+"""Rendered sign-in headers from kelsod stay in memory only, never written to
+disk or logged.
 """
 
 import asyncio
@@ -15,23 +13,17 @@ from urllib.parse import quote, unquote_to_bytes
 import db
 
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
-# A route added on the admin page is its own app, "route:<subdomain>". A kelso
-# app id cannot hold a colon.
+# A kelso app id cannot hold a colon, so these never collide with one.
 OWN = "route:"
 
-# What a result may give a browser. A cookie's name is an RFC 6265 token and
-# its value that RFC's cookie-octets, so neither needs quoting or escaping.
+# RFC 6265 token and cookie-octets: neither needs quoting or escaping.
 COOKIE_NAME = re.compile(r"[A-Za-z0-9!#$%&'*+.^_`|~-]+")
 COOKIE_VALUE = re.compile(r"[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]*")
 OUR_COOKIE_PREFIX = "__Host-kelso_gw"
-# A result is started again no sooner than this, or a browser would loop, and
-# no later than its cookies last.
+# Lower bound stops a browser looping; upper is the longest its cookies last.
 EXPIRES_IN = (60, 400 * 86400)
-# An open path as a bundle may write it: segments of plain characters.
 OPEN_PATH = re.compile(r"(/[A-Za-z0-9._~!$&'()+,=:@-]+)+/?")
-# A request path an app might resolve to somewhere other than how it reads:
-# //, \, ;, a dot segment, or an encoded dot, slash, backslash, percent,
-# semicolon or control character.
+# Paths an app might resolve somewhere other than how they read.
 UNCLEAR_PATH = re.compile(
   r"//|\\|;|(^|/)\.\.?(/|$)|%(2e|2f|5c|25|3b|[01][0-9a-f]|7f)",
   re.IGNORECASE,
@@ -53,28 +45,23 @@ class App:
   level: str | None = None
   header_names: list[str] = field(default_factory=list)
   accounts: list[str] = field(default_factory=list)
-  # Path prefixes passed to the app without sign-in, without a trailing /.
+  # No trailing /.
   open_paths: list[str] = field(default_factory=list)
-  # host -> who made its route: "kelso", "admin", or a token's name.
   made_by: dict[str, str] = field(default_factory=dict)
 
   @property
   def signs_in_as_account(self):
-    """Whether the gateway can sign a visitor in to this app as one of its app accounts."""
     return self.level in ("header", "session")
 
   @property
   def starts_app_sessions(self):
-    """Whether signing a visitor in starts an app session for that visitor alone."""
     return self.level == "session"
 
   @property
   def sends_headers(self):
-    """Whether the gateway signs a visitor in with headers on every request."""
     return self.level == "header"
 
   def leaves_open(self, uri: str) -> bool:
-    """Whether a request for `uri`, a path and query, is under one of `open_paths`."""
     path = uri.split("?", 1)[0]
     if UNCLEAR_PATH.search(path) or not _utf8(path):
       return False
@@ -90,7 +77,6 @@ class App:
 
   @property
   def own_subdomain(self):
-    """The subdomain of a route added on the admin page, or None for a kelso app."""
     return self.id[len(OWN) :] if self.id.startswith(OWN) else None
 
   @property
@@ -99,7 +85,6 @@ class App:
 
 
 def _utf8(path: str) -> bool:
-  """Whether `path` decodes to strict UTF-8, which refuses overlong forms such as %c0%ae."""
   try:
     unquote_to_bytes(path).decode("utf-8")
   except UnicodeDecodeError:
@@ -108,7 +93,6 @@ def _utf8(path: str) -> bool:
 
 
 def open_path_ok(path) -> bool:
-  """Whether `path` is an open path a route may hold: not / alone, no dot segments."""
   return (
     isinstance(path, str)
     and OPEN_PATH.fullmatch(path) is not None
@@ -117,7 +101,6 @@ def open_path_ok(path) -> bool:
 
 
 def app_name(app_id: str) -> str:
-  """What the admin and sign-in pages call an app, routed or not."""
   return App(app_id).name
 
 
@@ -129,8 +112,6 @@ def _upstream(row) -> str:
 
 
 class RouteCache:
-  """Versioned in-memory view of routed apps, indexed by app id and by host."""
-
   def __init__(self, store: db.Store, domain: str):
     self._store = store
     self._domain = domain
@@ -168,17 +149,14 @@ class RouteCache:
     self._version = self._store.routes_version
 
   def loaded(self) -> dict[str, App]:
-    """Every app with a route on this gateway's domain. Do not mutate the result."""
     self._refresh()
     return self._by_id
 
   def by_host(self, host: str) -> App | None:
-    """The routed app for `host`, in O(1), or None."""
     self._refresh()
     return self._by_host.get(norm_host(host))
 
   def app_key(self, app_id: str, token: str) -> str:
-    """What this gateway calls a token's app: its id, with "@<token>" on another host."""
     return (
       app_id
       if self._store.token_address(token) == db.THIS_HOST
@@ -186,8 +164,7 @@ class RouteCache:
     )
 
 
-class Refused(RuntimeError):
-  """The app's host will not sign this visitor in; asking again will not change it."""
+class Refused(RuntimeError): ...
 
 
 class _UnixConnection(http.client.HTTPConnection):
@@ -202,10 +179,9 @@ class _UnixConnection(http.client.HTTPConnection):
 
 
 def app_icon(socket_path: str, app_id: str) -> tuple[str, bytes] | None:
-  """(type, body) of the icon kelsod's app API has for an app on this host, or None."""
   if not socket_path:
     return None
-  # Just over the time kelsod gives one look at an app.
+  # Just over kelsod's own timeout for one app.
   conn = _UnixConnection(socket_path, timeout=7)
   try:
     conn.request("GET", f"/apps/{quote(app_id, safe='')}/icon")
@@ -220,7 +196,6 @@ def app_icon(socket_path: str, app_id: str) -> tuple[str, bytes] | None:
 
 
 def _checked(result: dict, accepts: list[str]) -> dict:
-  """A result the gateway can give a browser as it is. Raises RuntimeError."""
   for part in ("headers", "cookies", "local_storage"):
     held = result.get(part, {})
     if not isinstance(held, dict) or not all(
@@ -256,8 +231,6 @@ def _checked(result: dict, accepts: list[str]) -> dict:
 
 
 class Kelsod:
-  """Client for kelsod's sign-in API, with in-memory cache for non-session results."""
-
   def __init__(
     self,
     store: db.Store,
@@ -271,7 +244,6 @@ class Kelsod:
     self._api = api_url.strip()
     self._transport = transport
     self.sign_in_cache: dict[tuple[str, str], dict] = {}
-    # The one ask under way for a result to cache, which every waiter shares.
     self._fills: dict[tuple[str, str], asyncio.Task] = {}
 
   def _call(self, method: str, path: str, payload=None, timeout: int = 5) -> dict:
@@ -295,19 +267,16 @@ class Kelsod:
     return body
 
   def _ask(self, request: dict, address: str = "") -> dict:
-    """kelsod's answer to a sign-in request, for this host or "host" / "user@host"."""
     if address:
       user, _, host = address.rpartition("@")
       request = request | {"host": host} | ({"user": user} if user else {})
     try:
-      # Longer than kelsod waits on a sign-in command, and on ssh before that, so
-      # its reason arrives and not our timeout.
+      # Longer than kelsod's own sign-in and ssh timeouts, so its reason arrives.
       return self._call("POST", "/sign-in", request, timeout=35 if address else 20)
     except (OSError, ValueError, KeyError) as e:
       raise RuntimeError(f"kelsod at {self._api or self._socket}: {e}") from e
 
   def _where(self, app_id: str) -> tuple[str, str]:
-    """The app id its host knows, and the host's address ("" for this host)."""
     name, _, token = app_id.partition("@")
     address = self._store.token_address(token) if token else ""
     if token and not address:
@@ -317,7 +286,6 @@ class Kelsod:
     return name, address
 
   def cached_sign_in(self, app_id: str, account: str) -> dict | None:
-    """Sync fast-path for cached header sign-ins on the hot path."""
     return self.sign_in_cache.get((app_id, account))
 
   def clear_cache(self, app_id: str) -> None:
@@ -327,20 +295,12 @@ class Kelsod:
       del self._fills[key]
 
   async def host_apps(self, address: str) -> list[str]:
-    """The apps a far kelso host can be asked about. Raises RuntimeError."""
     answered = await asyncio.to_thread(self._ask, {"do": "apps"}, address)
     return answered["apps"]
 
   async def start_sign_in(
     self, app_id: str, account: str, *, origin: str = "", session_id: str = ""
   ) -> dict:
-    """The result that signs a visitor in, asked of the app's host.
-
-    With `origin` a browser is being linked to that host: the host is asked
-    afresh, and may answer with cookies and storage for the browser, for the app
-    session `session_id` if the app starts those. Without it, a cached result
-    will do. One for a visitor alone is never kept. Raises Refused or RuntimeError.
-    """
     key = (app_id, account)
     if not origin:
       if kept := self.sign_in_cache.get(key):
@@ -352,7 +312,7 @@ class Kelsod:
         )
         self._fills[key] = fill
         fill.add_done_callback(lambda done: self._filled(key, done))
-      # Shielded: one waiter's browser going away does not fail the others.
+      # Shielded: one waiter cancelling must not fail the others.
       return await asyncio.shield(fill)
     return await self._start_uncached(
       key, app_id, account, origin=origin, session_id=session_id
@@ -361,7 +321,7 @@ class Kelsod:
   def _filled(self, key, fill: asyncio.Task) -> None:
     if self._fills.get(key) is fill:
       del self._fills[key]
-    # Read, so a failure every waiter gave up on is not reported as unhandled.
+    # Else asyncio reports a failure every waiter gave up on as unhandled.
     if not fill.cancelled():
       fill.exception()
 
@@ -389,7 +349,6 @@ class Kelsod:
     return result
 
   async def end_sign_in(self, app_id: str, session_id: str) -> None:
-    """Ends an app session the gateway started. Raises RuntimeError."""
     name, address = self._where(app_id)
     request = {"do": "end", "app": name, "session_id": session_id}
     await asyncio.to_thread(self._ask, request, address)

@@ -1,6 +1,4 @@
-"""The gateway service entrypoint: wires Config, Store, RouteCache, Kelsod, Throttle, AppSessions.
-
-Only Traefik reaches :8000 (visitor/ForwardAuth) and :8001 (admin/route API);
+"""Only Traefik reaches :8000 (visitor/ForwardAuth) and :8001 (admin/route API);
 kelso collects :8002/metrics.
 """
 
@@ -26,8 +24,6 @@ import apps
 
 @dataclass
 class Config:
-  """Runtime settings for one Gateway instance, loaded once at startup."""
-
   data_dir: Path
   traefik_dir: Path
   domain: str
@@ -78,8 +74,6 @@ class Config:
 
 
 class Gateway:
-  """One running gateway instance: owns all state, caches, locks, and both FastAPI apps."""
-
   def __init__(self, config: Config, *, kelsod_transport=None):
     self.config = config
     self.store = db.Store(config.db_path)

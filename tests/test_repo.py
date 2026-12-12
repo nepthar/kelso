@@ -68,12 +68,7 @@ restart = "no"
 """
 
 
-# --- the remote ------------------------------------------------------------
-
-
 class Remote:
-  """What a checkout brings: `add` files, and the next mirror lands them."""
-
   def __init__(self, git: GitStub) -> None:
     self.files: dict[str, bytes] = {}
     self.commits = 0
@@ -123,9 +118,6 @@ def a_repo(ctx, name: str = "up", ref: str | None = "main") -> Repo:
     ),
     checkout=checkout,
   )
-
-
-# --- addressing ------------------------------------------------------------
 
 
 def test_a_url_reads_repo_coordinates():
@@ -203,9 +195,6 @@ def test_a_repository_name_kelso_cannot_use_says_to_pass_one():
 def test_a_ref_that_git_would_misread_is_refused(ref):
   with pytest.raises(ValueError, match="not a branch, tag, or commit sha"):
     parse_github_url(f"github://nepthar/kelso/apps@{ref}")
-
-
-# --- mirroring ---------------------------------------------------------------
 
 
 def test_a_mirror_lands_every_bundle_in_the_folder(github, ctx):
@@ -322,9 +311,6 @@ def test_too_many_bundles_are_refused_and_not_kept(github, ctx):
   assert not (ctx.config.repos_root / "up").exists()
 
 
-# --- the repo verbs ---------------------------------------------------------
-
-
 def a_local_repo(kelso_env, name: str = "dev"):
   path = kelso_env.root / name
   path.mkdir()
@@ -404,9 +390,6 @@ def test_contested_lines_name_every_repo_carrying_an_id(github, ctx, kelso_env):
   [line] = repo_lib.contested_lines(fresh)
   assert "hello-world is in 2 repos (kelso, mirror)" in line
   assert "hello-world@<repo>" in line
-
-
-# --- the repo jobs ----------------------------------------------------------
 
 
 def test_repo_add_job_mirrors_the_folder(github, ctx, kelso_env):

@@ -73,7 +73,6 @@ def test_a_klso_md_card_shows_as_markdown(client, fake):
   text = client.get("/catalog/examples/broken").text
   assert 'class="language-markdown"' in text
   assert '<a href="#manifest-bundle">Bundle</a>' not in text
-  # No manifest could be taken from it, so there is none to call bad TOML.
   assert "Not valid TOML" not in text and "manifest could not be read" in text
 
 
@@ -82,7 +81,6 @@ def test_a_manifest_card_sets_the_manifest_out_for_reading(client, fake):
   assert '<span class="toml-k">version</span>' in text
   assert '<span class="toml-c"># &lt;i data-evil' in text
   assert "manifest-bundle" not in text
-  # The line an access item names as its source carries that item's level.
   assert '<span class="toml-mark caution" title="open — reaches any' in text
 
 
@@ -125,9 +123,7 @@ def test_kelsod_down_renders_inside_the_frame(client, fake):
   assert response.status_code == 502
   assert "Trouble talking to kelsod" in response.text
   assert "kelsod said &lt;b&gt;no&lt;/b&gt;" in response.text
-  # The handler named the page before kelsod failed it.
   assert "<h1>kelso-ui</h1>" in response.text
-  # The sidebar still draws, and says so.
   assert '<span class="mark danger"></span>kelsod unreachable' in response.text
   assert 'href="/host/shell"' in response.text
 
@@ -167,7 +163,6 @@ def test_the_sidebar_lists_every_section_and_marks_where_you_are(client, fake):
   assert text.index('href="/cron"') < host < text.index('href="/host"')
   assert _row(text, "/apps").startswith(' aria-current="page">')
   assert text.count('aria-current="page"') == 1
-  # The longest match wins: the host's shell is Shell, not Overview.
   shell = client.get("/host/shell").text
   assert _row(shell, "/host/shell").startswith(' aria-current="page">')
   assert "aria-current" not in _row(shell, "/host")
@@ -270,8 +265,6 @@ def test_catalog_row_offers_load_or_reload(client, fake):
   kelso_ui, mealie, broken = examples.split("<tr>")[2:]
   assert 'title="Reload" aria-label="Reload"' in kelso_ui
   assert "marks something DANGER" in kelso_ui
-  # A manifest that moved on is a status under the load status, explained on
-  # hover, not a sentence in the description.
   assert (
     '<span class="status attention" title="The manifest has changed since this '
     'app was loaded. Reload to pick up the changes."><span class="mark"></span>'
@@ -356,7 +349,6 @@ def test_config_form(client, fake):
   basic = form.split('id="cfg-params"')[1].split('role="tabpanel"')[0]
   options = form.split('id="cfg-options"')[1].split('role="tabpanel"')[0]
   advanced = form.split('id="cfg-advanced"')[1]
-  # Missing fields are on the first tab even when advanced.
   assert 'name="set.tuning"' in basic
   assert 'name="set.debug"' in advanced
   assert 'placeholder="0 (default)"' in advanced
@@ -367,15 +359,12 @@ def test_config_form(client, fake):
   assert '<span class="sub">secret</span>' not in form
   assert '<button type="button" class="cfg-cancel">Cancel</button>' in form
   assert '<option value="kelso_conn" selected>' in basic
-  # A select with something picked offers no blank; an unpicked one shows a
-  # placeholder that can't be picked back.
   run_group = options.split('name="set.run_group"')[1].split("</select>")[0]
   assert '<option value=""' not in run_group
   conn = basic.split('name="set.volume.conn"')[1].split("</select>")[0]
   assert '<option value=""' not in conn
   assert 'name="set.route.main"' not in basic
   assert '<input type="hidden" name="action" value="config">' in form
-  # Where each value comes from, and a box to put one set by you back.
   subdomain = options.split('name="set.subdomain"')[1].split("</tr>")[0]
   assert "set by you" in subdomain
   assert '<input type="checkbox" name="unset" value="subdomain">' in subdomain
@@ -391,7 +380,6 @@ def test_routes_tab_picks_providers_and_a_primary_url(client, fake):
   assert (
     "route.main" not in routes.split("<tbody>")[1].split('name="set.route.main"')[0]
   )
-  # The comma list posts, primary first; the controls that set it post nothing.
   assert (
     '<input type="hidden" name="set.route.main" value="web,lan" data-route-value '
     'data-empty="none">' in row
@@ -428,7 +416,6 @@ def test_ports_lists_every_published_port_with_every_address(client, fake):
     '<td class="key">main:3478',
   ]
   main, console, stun = rows
-  # Each provider, primary first, then the host port.
   vias = re.findall(
     r'<span class="via">([^<]*)</span><a class="out" href="([^"]+)"', main
   )
@@ -438,7 +425,6 @@ def test_ports_lists_every_published_port_with_every_address(client, fake):
     ("host port", "http://10.0.0.5:10001"),
   ]
   assert '<td class="mono">https</td>' in console and ">admin</span>" in console
-  # A plain udp port has no web address: its links cell is empty.
   assert '<td class="mono">udp</td>' in stun and "&lt;i" in stun
   assert '<td class="links"></td>' in stun
   info = text.split("<h2>Info</h2>")[1].split("</section>")[0]
@@ -575,7 +561,6 @@ def test_activity_says_who_started_each_run(client, fake):
 def test_cron_page_puts_upcoming_runs_above_now_and_finished_ones_below(client, fake):
   table = client.get("/cron").text.split("<tbody>")[1].split("</tbody>")[0]
   above, below = table.split('<tr class="now-cursor">')
-  # Furthest first above the line, so time runs down the page.
   assert above.index("jellyfin") < above.index("mealie")
   assert 'class="status ok"><span class="mark"></span>scheduled' in above
   assert 'class="status"><span class="mark"></span>disabled' in above
@@ -586,7 +571,7 @@ def test_cron_page_puts_upcoming_runs_above_now_and_finished_ones_below(client, 
 
 def test_app_page_order_and_one_address_per_route_in_the_info_box(client, fake):
   text = client.get("/apps/kelso-ui").text
-  # Each card's title strip, in visual-direction.md's order.
+  # visual-direction.md's order.
   headings = re.findall(r"<h2>([^<]+)</h2>", text)
   assert headings == [
     "Info",
@@ -598,7 +583,6 @@ def test_app_page_order_and_one_address_per_route_in_the_info_box(client, fake):
     "Volumes",
     "Run units",
   ]
-  # Ports, Volumes and Run units are rarely read, so they start folded.
   assert '<details class="card fold-card" id="ports">' in text
   assert '<details class="card fold-card" id="volumes">' in text
   assert '<details class="card fold-card units" id="units">' in text
@@ -607,8 +591,6 @@ def test_app_page_order_and_one_address_per_route_in_the_info_box(client, fake):
   rows = re.findall(
     r'<td class="key">([^<]+)</td><td><a class="out" href="([^"]+)"', info
   )
-  # The default provider's address; an admin route on its host port; a route
-  # with no address at all is left out.
   assert rows == [
     ("main", "https://kelso.example.test"),
     ("console", "https://10.0.0.5:10002"),
@@ -657,7 +639,6 @@ def test_app_environment_shows_the_manifest_and_what_it_resolves_to(client, fake
 
 
 def _track(text, name):
-  """One track of the Overview's timeline, found by its heading."""
   [track] = [
     t
     for t in text.split('<div class="track">')[1:]
@@ -689,7 +670,6 @@ def test_overview_offers_apps_to_a_host_that_runs_only_this_one(
 def test_overview_marks_when_kelso_did_things(client, fake):
   text = client.get("/host").text
   lane = _track(text, "Activity")
-  # The run before the hour is not in it.
   assert '<span class="mono">4</span> runs' in lane
   # Three columns have runs: one plain, one that failed, one of only cron runs.
   total = lane.split('<g class="total">')[1].split("</g>")[0]
@@ -698,7 +678,6 @@ def test_overview_marks_when_kelso_did_things(client, fake):
     ' class="failed"',
     ' class="routine"',
   ]
-  # Each row of the Apps table has its own marks; kelso's runs are Everything else's.
   assert '<g class="share" data-share="immich"><rect x=' in lane
   assert '<g class="share" data-share="*"><rect class="failed"' in lane
   runs = json.loads(text.split('id="lane-runs">')[1].split("</script>")[0])
@@ -736,7 +715,6 @@ def test_overview_graphs_cpu_and_memory_over_the_time_frame(client, fake):
   assert 'peak <span class="mono">50%</span>' in cpu
   assert "<span>24 hours ago</span><span>now</span>" in text
   assert '<h3>Memory</h3><span class="card-note">8.0 GB</span>' in memory
-  # The number reads /host, so it is there before the graph has a sample.
   assert "no samples yet" in memory
   assert '<span class="gauge-value">38%</span>' in memory
   assert 'free <span class="mono">5.0 GB</span>' in memory
@@ -774,7 +752,6 @@ def test_overview_past_a_week_still_says_what_is_used_now(client, fake):
 
 def test_overview_graphs_each_disk(client, fake):
   disk = _track(client.get("/host").text, "Disk")
-  # Named by where it is mounted.
   assert '<h3>Disk</h3><span class="card-note">/, 2.0 TB</span>' in disk
   assert '<span class="gauge-value">50%</span>' in disk
   assert 'free <span class="mono">1.0 TB</span>' in disk
@@ -805,7 +782,6 @@ def test_overview_says_what_each_app_uses(client, fake):
   assert rest[0] == "*" and "Everything else" in rest[1] and "<a" not in rest[1]
   assert '<td class="num mono">40.0%</td>' in rest[1]
   assert '<td class="num mono">1.0 GB</td>' in rest[1]
-  # docker counts immich's threads and the host counts processes: no difference to show.
   assert '<td class="num mono">512.0 GB</td>' in rest[1]
   assert rest[1].rstrip().endswith('<td class="num mono"></td>')
   foot = apps.split("<tfoot>")[1]
@@ -826,7 +802,6 @@ def test_overview_draws_each_rows_share_in_every_graph(client, fake):
   )
   assert 'data-share="*">Everything else' in cpu
   assert 'data-share="immich">Immich <span class="mono">2.0 GB</span>' in memory
-  # Only the volume on this disk: the bulk one.
   assert 'data-share="immich">Immich <span class="mono">512.0 GB</span>' in disk
   assert 'src="/static/js/usage.js' in text
 
@@ -946,7 +921,6 @@ def test_an_app_card_offers_a_newer_image_and_needs_attention(
 
 def test_an_app_card_states_its_facts(client, fake):
   cards = _tiles(client.get("/apps").text)
-  # Counted from its run units, so a stopped app still says how many it has.
   assert 'units</span> <span class="mono">3/4</span>' in cards["immich"]
   assert 'units</span> <span class="mono">0/1</span>' in cards["jellyfin"]
   assert 'volumes</span> <span class="mono">3</span>' in cards["immich"]
@@ -955,14 +929,11 @@ def test_an_app_card_states_its_facts(client, fake):
 
 def test_an_app_card_foot_links_its_main_address(client, fake):
   cards = _tiles(client.get("/apps").text)
-  # The default provider's address, and the routes it leaves out.
   assert 'href="https://kelso.example.test" target="_blank"' in cards["kelso-ui"]
   assert ">kelso.example.test<svg" in cards["kelso-ui"]
   assert '<span class="tile-note">+2 routes</span>' in cards["kelso-ui"]
-  # No provider: the host port.
   assert 'href="http://10.0.0.5:2283"' in cards["immich"]
   assert "+1 route<" in cards["immich"]
-  # Not running: what stands in its way, or that it is not.
   assert '<span class="tile-note">Fix 2 issues to start</span>' in cards["jellyfin"]
   assert '<span class="tile-note">Not running</span>' in cards["mealie"]
 
@@ -1121,7 +1092,6 @@ def test_a_page_reached_from_another_has_a_back_arrow(client, fake):
 
 def test_a_proxied_app_lists_its_connections(client, fake):
   text = client.get("/apps/kelso-ui").text
-  # The mode is on the Access card, with the manifest's own ask if overridden.
   access = text.split("<h2>Access card</h2>")[1].split("</section>")[0]
   assert "The manifest asks for network" in access and "overridden to" in access
   assert 'data-net-src="/apps/kelso-ui/net.json"' in text
@@ -1140,7 +1110,6 @@ def test_an_open_app_has_no_table(client, fake, monkeypatch):
     {**fakekelsod.APP_CONFIG, "fields": fields},
   )
   text = client.get("/apps/kelso-ui").text
-  # Nothing to decide, so no card: the Access card already says it is open.
   assert "<h2>Connections</h2>" not in text and "<h2>Network</h2>" not in text
   assert "data-net-src" not in text and "js/net.js" not in text
 
@@ -1169,7 +1138,6 @@ def test_a_manifest_that_is_not_toml_is_shown_as_written(client, fake, monkeypat
   monkeypatch.setitem(fakekelsod.APP_DETAIL, "manifest_text", f"[app\n{EVIL}")
   text = client.get("/apps/kelso-ui/manifest").text
   notice = text.index("Not valid TOML, so shown as written.")
-  # The notice is above the card, and the text is escaped.
   assert notice < text.index('<pre class="manifest">[app\n&lt;i data-evil')
 
 
@@ -1197,13 +1165,11 @@ def test_a_job_runs_in_a_dialog_over_the_page_that_started_it(client, fake):
   assert '<dialog id="job-dialog"' in text and '<dialog id="ask-dialog"' in text
   assert '<button type="button" class="job-open icon" title="Output"' in text
   assert 'data-log="' in text
-  # The run's state is one line; its output is folded under it, closed.
   dialog = text.split('<dialog id="job-dialog"')[1].split("</dialog>")[0]
   assert 'id="job-state" role="status" hidden' in dialog
   assert (
     '<details class="job-fold" id="job-fold" hidden><summary>Output</summary>' in dialog
   )
-  # A form that used to open as a window is an ordinary page, with a way back.
   new = client.get("/volumes/new").text
   assert '<a class="btn" href="/volumes">Cancel</a>' in new
   assert "data-close" not in new and "data-dialog" not in client.get("/routes").text
@@ -1214,7 +1180,6 @@ def test_a_job_runs_in_a_dialog_over_the_page_that_started_it(client, fake):
 def test_the_app_page_keeps_its_many_verbs_in_a_toolbar(client, fake):
   text = client.get("/apps/kelso-ui").text
   toolbar = text.split('<div class="toolbar" role="toolbar">')[1].split("</div>")[0]
-  # Each verb is a large icon over its label.
   labels = re.findall(r"</svg><span>([^<>]+)</span>", toolbar)
   assert [label.strip() for label in labels] == [
     "Logs",
@@ -1270,8 +1235,6 @@ def test_the_volumes_card_says_where_each_unit_mounts_a_volume(client, fake):
     r.split("</td>")[0].removeprefix('<td class="key">'): r
     for r in card.split("<tr>")[2:]
   }
-  # Two run units, so a mount names its unit; a volume only a unit names
-  # still has a row; a description is escaped.
   assert "<div>main:/app</div>" in rows["ui"] and "&lt;i" in rows["ui"]
   assert "<div>main:/tls</div>" in rows["tls"]
   assert "not bound" in rows["conn"]
@@ -1311,6 +1274,5 @@ def test_cron_offers_a_toggle_but_no_run_for_each_app_job(client, fake):
 def test_kelso_cron_marks_a_disabled_builtin(client, fake):
   text = client.get("/cron/kelso").text
   assert text.count('aria-checked="false"') == 1
-  # Scheduled backups are switched in config.toml, not here.
   assert text.count('aria-checked="true"') == 1
   assert "disabled</span>" in text and "not scheduled</span>" in text

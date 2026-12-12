@@ -95,8 +95,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   logger.info(f"Copying {source.name} to {host}:{dest}")
   rsync = ["rsync", "-a", "-e", shlex.join(SSH)]
   if source.is_dir():
-    # Nothing on the host reads this folder until the load below, so it is
-    # removed first and what the bundle no longer has goes with it.
+    # Safe to remove: nothing on the host reads it until the load below.
     _check(subprocess.run(remote(host, f"rm -rf {shlex.quote(dest)}")))
     copy = subprocess.run([*rsync, "--relative", *files, f"{host}:{dest}/"], cwd=source)
   else:
@@ -117,9 +116,7 @@ def _release(version: str) -> tuple[int, int]:
 
 
 def _check_version(host: str, theirs: str) -> None:
-  # A newer host is left to refuse what it no longer accepts when it loads the
-  # bundle. An older one would refuse a field it has never heard of, without
-  # saying that an upgrade is the fix.
+  # Only older: a newer host refuses what it dropped, with a clear message, at load.
   if _release(theirs) < _release(VERSION):
     raise Refused(
       f"{host} runs kelso {theirs}, older than the {VERSION} here that checked "

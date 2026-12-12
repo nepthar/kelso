@@ -111,7 +111,6 @@ def test_pruning_keeps_the_newest_files_but_the_index_remembers(ctx, monkeypatch
 
   runs = activity.list_runs(ctx, limit=10)
   assert len(runs) == 5
-  # The two oldest lost their files but not their index rows.
   assert [r["available"] for r in runs] == [True, True, True, False, False]
 
 
@@ -203,10 +202,8 @@ def test_activity_echo_copies_the_log_to_a_stream(ctx):
   with activity.Activity(ctx, "refresh", started_by="test", echo=echo) as act:
     logging.getLogger("kelso").info("working")
 
-  # Same bytes, both places -- but the trailer belongs to the file alone.
   assert "working" in echo.getvalue()
   assert echo.getvalue() in (ctx.config.activity_root / act.log).read_text()
-  # No app: the filename carries the verb and nothing else.
   assert act.log.endswith(".refresh.log")
 
 
@@ -218,7 +215,6 @@ def test_activity_subprocess_streams_into_the_log(ctx):
 
   body = (ctx.config.activity_root / act.log).read_text()
   assert "from the child" in body
-  # Parsed JSON is a return value, not output.
   assert '{"a": 1}' not in body
 
 
@@ -236,7 +232,6 @@ def test_activities_do_not_nest(ctx):
     with pytest.raises(RuntimeError, match="inside outer's"):
       with activity.Activity(ctx, "inner", started_by="test"):
         pass
-  # The outer one finished, so the next is not refused.
   with activity.Activity(ctx, "after", started_by="test"):
     pass
   assert [run["verb"] for run in activity.list_runs(ctx)] == ["after", "outer"]

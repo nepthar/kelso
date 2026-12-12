@@ -70,7 +70,6 @@ def clear_flags(store: AppStore, *flags: str) -> None:
 def start(
   app: AppID, ctx: KelsoCtx, bundle: Path | None = None, *, dev: bool = False
 ) -> LoadResult:
-  """Start the app, loading it from `bundle` (as a dev app, if `dev`) when needed."""
   with ctx.locked(f"start {app}", app):
     paths = ctx.loaded_paths(app)
 
@@ -107,7 +106,6 @@ def start(
 
     if not paths.compose_path.is_file():
       raise ValueError(f"App {app} is not loaded; run `kelso load {app}` first")
-    # From what runs now, so a moved route_address is bound where it resolves.
     write_compose(spec, run_data, ctx)
 
     unreachable: GatewayProviderUnreachable | None = None
@@ -195,7 +193,6 @@ def compose_env(app_id: AppID, ctx: KelsoCtx) -> dict[str, str]:
   return env
 
 
-# How long kelso watches a command before it detaches.
 WATCH_SECONDS = 5 * 60
 
 _PLACEHOLDER = re.compile(r"(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)")
@@ -245,12 +242,8 @@ _ANSI_COLOR = re.compile(r"\x1b\[[0-9;]*m")
 _LOG_LINE = re.compile(r"(?P<unit>\S+\s+\| )(?P<at>\d{4}-\d\d-\d\dT\S+Z) ?")
 
 
+# Compose prints containers' lines one after another, in an order that varies.
 def in_time_order(text: str) -> str:
-  """Timestamped `compose logs` lines, oldest first, without the timestamps.
-
-  Compose prints one container's lines after another's, in an order that
-  changes from call to call.
-  """
   lines = []
   for line in text.splitlines(keepends=True):
     found = _LOG_LINE.match(line)
@@ -260,7 +253,6 @@ def in_time_order(text: str) -> str:
 
 
 def require_command(app_id: AppID, cmd_name: str, ctx: KelsoCtx) -> AppSpec:
-  """The loaded spec, once it is known to declare `cmd_name`."""
   if not ctx.loaded_paths(app_id).compose_path.is_file():
     raise ValueError(f"App {app_id} is not loaded; run `kelso load {app_id}` first")
   spec = ctx.require_loaded_spec(app_id)
@@ -279,7 +271,6 @@ def run_command(
   args: list[str],
   ctx: KelsoCtx,
 ) -> int:
-  """Run a manifest command, holding only the app lock."""
   with ctx.app_lock(app_id, f"cmd {app_id}"):
     spec = require_command(app_id, cmd_name, ctx)
     entry = spec.commands[cmd_name]
@@ -324,8 +315,6 @@ def run_command(
 @dataclass(frozen=True)
 class ReloadResult:
   load: LoadResult
-  # Whether the app was running when the reload began, and so was started
-  # again at the end. A reload never starts an app that was not running.
   was_running: bool
 
 
@@ -343,7 +332,6 @@ def reload_app(
     try:
       running = bool(ctx.run_state(app).running_count)
     except ValueError:
-      # Never loaded, so nothing to stop -- loading below is the whole job.
       running = False
 
     check_same_version(app, bundle, ctx)
@@ -356,7 +344,6 @@ def reload_app(
 
 
 def stoppable(app_id: AppID, ctx: KelsoCtx) -> RunState:
-  """The app's run state, once it is known to have a compose file to stop by."""
   state = ctx.run_state(app_id)
   if not state.compose_exists:
     if state.containers:
@@ -368,9 +355,7 @@ def stoppable(app_id: AppID, ctx: KelsoCtx) -> RunState:
 def stop(
   app_id: AppID, ctx: KelsoCtx, *, action: str = "stopped", keep_stopped: bool = False
 ) -> None:
-  """Stop the app; `keep_stopped` has `kelso up` leave it until it is started."""
   with ctx.locked(f"stop {app_id}", app_id):
-    # Routes stay published.
     state = stoppable(app_id, ctx)
 
     try:

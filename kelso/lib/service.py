@@ -1,8 +1,7 @@
 """kelsod as a systemd system service that runs as the person who installed it.
 
-A system service, not one under the per-user manager: that manager keeps the
-groups it started with, so a kelsod under it cannot reach docker until a reboot
-when the user joined the `docker` group after logging in.
+Not a user service: the per-user manager keeps the groups it started with, so
+kelsod could not reach docker until a reboot after joining the `docker` group.
 """
 
 import getpass
@@ -98,7 +97,6 @@ def stays_up(settle: float = 2.0) -> bool:
 
 
 def _sudo(command: tuple[str, ...]) -> str | None:
-  """Run command, which starts with sudo; why it failed, or None."""
   # stdout and stdin stay the terminal's, so sudo can ask for a password.
   try:
     result = subprocess.run(command, stderr=subprocess.PIPE, text=True)

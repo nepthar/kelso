@@ -1,5 +1,3 @@
-// An app's logs page: poll the tail every two seconds, and follow it only
-// while the reader is already at the bottom.
 (function () {
   var out = document.getElementById("logs-out");
   if (!out) return;

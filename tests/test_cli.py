@@ -33,9 +33,6 @@ from kelso.lib.util import refuse_root
 BASIC = "net.klso.basic-features"
 
 
-# --- lifecycle -------------------------------------------------------------
-
-
 def _ps_row(stdout: str, app_id: str) -> list[str]:
   return next(line for line in stdout.splitlines() if line.startswith(app_id)).split()
 
@@ -178,7 +175,6 @@ def test_status_app_shows_live_state_for_an_loaded_app(kelso_env):
   assert "Containers:  main: running\n" in inspected.stdout
   assert "main:8080 <- http://127.0.0.1:41000" in inspected.stdout
   assert "Note:" not in inspected.stdout
-  # The rest waits for --all.
   assert "Access Card" not in inspected.stdout
   assert "Last action:" not in inspected.stdout
 
@@ -299,9 +295,6 @@ compose = { privileged = true }
   assert started.returncode == 0, started.stderr
 
 
-# --- commands --------------------------------------------------------------
-
-
 KELSO_RUN = ["/bin/sh", "-c", 'echo pong "$@"']
 
 
@@ -346,8 +339,6 @@ desc = "Another command"
   calls = [
     json.loads(line)["args"] for line in kelso_env.docker_log.read_text().splitlines()
   ]
-  # Every command goes through the unit's /kelso/shell.sh; test_compose.py
-  # covers what `kelso` does there.
   assert ["compose", "exec", "main", *KELSO_RUN, "ping", "extra"] in calls
 
 
@@ -395,9 +386,6 @@ cmd = "echo pong"
   assert missing.returncode == 1
   assert "Unknown command 'nope'" in missing.stderr
   assert "kelso cmd cmd-demo" in missing.stderr
-
-
-# --- refusals --------------------------------------------------------------
 
 
 def test_invalid_manifest_is_rejected_before_start(kelso_env):
@@ -456,7 +444,6 @@ def test_start_by_path_from_arbitrary_dir(kelso_env):
 
   started = kelso_env.run("start", str(elsewhere))
   assert started.returncode == 0, started.stderr
-  # A bundle named by path belongs to no repo, so nothing is added to one.
   assert not (kelso_env.local_repo / f"{app_id}.klso").exists()
   assert kelso_env.app_logtab(app_id).read_text().count(str(elsewhere.resolve()))
 
@@ -492,7 +479,6 @@ def test_missing_run_directory_with_container_refuses_lifecycle(kelso_env):
     assert refused.returncode == 1
     assert "fake-container" in refused.stderr
 
-  # Port claims survive a refused rm; nothing is purged.
   assert app_id in kelso_env.read_db().get("routes", {})
   assert kelso_env.docker_state.exists()
 
@@ -597,7 +583,6 @@ def test_load_refuses_a_new_version_and_names_update(kelso_env):
   loaded = (kelso_env.run_root / app_id / "app_bundle" / "manifest.toml").read_text()
   assert "0.1.0" in loaded
   assert not (kelso_env.run_root / app_id / ".app_bundle.incoming").exists()
-  # Refused before anything was stopped.
   assert _ps_row(kelso_env.run("ps").stdout, app_id)[1] == "running"
 
 
@@ -620,7 +605,6 @@ def test_load_says_where_the_bundle_came_from(kelso_env):
   assert loaded.returncode == 0, loaded.stderr
   assert f"\n  from repo local: {entry.path}\n" in loaded.stdout
 
-  # A bundle named by path belongs to no repo: the path is the whole answer.
   by_path = kelso_env.run("load", "--force", str(entry.path))
   assert by_path.returncode == 0, by_path.stderr
   assert f"\n  from {entry.path}\n" in by_path.stdout
@@ -661,9 +645,6 @@ def test_a_reload_of_a_stopped_app_shows_no_routes(kelso_env):
   assert again.returncode == 0, again.stderr
   assert "Routes:" not in again.stdout
   assert again.stdout.splitlines()[-1] == "Start it with: kelso start routes-demo"
-
-
-# --- config ----------------------------------------------------------------
 
 
 def test_config_before_loading_reads_the_bundle(kelso_env):
@@ -719,7 +700,6 @@ def test_config_of_a_loaded_app_reads_the_run_copy(kelso_env):
   manifest.write_text(
     manifest.read_text().replace("[volumes]", "since_loading = {}\n\n[volumes]")
   )
-  # The source now declares it; the loaded app does not.
   assert (
     "since_loading" in kelso_env.run("status", str(manifest.parent), "--all").stdout
   )
@@ -863,7 +843,6 @@ def test_config_set_subdomain_overrides_the_manifest(kelso_env):
   assert kelso_env.run("start", app_id).returncode == 0
   assert kelso_env.read_db()["routes"][app_id]["web"]["subdomain"] == "web-ports"
 
-  # Accepted while running, and applied by the next start, not right away.
   set_result = kelso_env.run("config", app_id, "subdomain=lab")
   assert set_result.returncode == 0, set_result.stderr
   assert f"kelso restart {app_id}" in set_result.stderr
@@ -903,7 +882,6 @@ def test_config_lists_app_options_in_their_own_section(kelso_env):
   assert listed.returncode == 0, listed.stderr
   options = listed.stdout.split("App options:")[1]
   assert "run_group" in options
-  # ports-demo declares subdomain itself, so it sits with the app's own config.
   assert "subdomain" not in options
 
 
@@ -1121,7 +1099,6 @@ def test_start_refuses_when_a_bound_path_has_gone(kelso_env):
   assert str(host_path) in blocked.stderr
   assert not host_path.exists(), "a failed start must not recreate the host path"
 
-  # The bind is still on file, so putting the path back is the whole fix.
   host_path.mkdir()
   assert kelso_env.run("start", app_id).returncode == 0
 
@@ -1199,9 +1176,6 @@ def test_readonly_host_volume_refuses_writable_app_volume(kelso_env):
   assert "readonly" in refused.stderr
 
 
-# --- start blockers --------------------------------------------------------
-
-
 def test_missing_secret_blocks_start_with_recovery_command(kelso_env):
   app_id = "needs-secret"
   app = kelso_env.local_repo / f"{app_id}.klso"
@@ -1274,12 +1248,8 @@ cmd = ["true"]
   assert kelso_env.run("start", app_id).returncode == 0
 
 
-# --- ps status accuracy ----------------------------------------------------
-#
-# `start` establishes preconditions before it judges readiness: load() generates
-# config defaults and reallocates every route, *then* evaluates blockers. `ps`
-# calls load_run_data() with neither having run, so anything start repairs itself
-# must not be reported as something the operator has to fix.
+# `ps` judges readiness without the defaults and route allocation `start` does
+# first, so anything start repairs itself must not be reported as a blocker.
 
 
 def test_ps_reports_config_readiness_and_volume_count(kelso_env):
@@ -1287,7 +1257,6 @@ def test_ps_reports_config_readiness_and_volume_count(kelso_env):
   row = _ps_row(kelso_env.run("ps").stdout, BASIC)
   assert row[1:4] == ["down", "missing", "3"]
 
-  # Complete now; the next start reads it, so nothing is pending while stopped.
   assert kelso_env.run("config", BASIC, "admin_user=alice").returncode == 0
   row = _ps_row(kelso_env.run("ps").stdout, BASIC)
   assert row[1:4] == ["down", "ready", "3"]
@@ -1310,7 +1279,6 @@ def test_unallocated_routes_are_not_reported_as_missing_config(kelso_env):
   assert listed.returncode == 0, listed.stderr
   assert _ps_row(listed.stdout, app_id)[2] == "ready"
 
-  # ...and it is genuinely startable, configuring nothing.
   assert kelso_env.run("start", app_id).returncode == 0
 
 
@@ -1344,9 +1312,6 @@ def test_an_unloadable_app_is_not_reported_as_missing_config(kelso_env):
   row = _ps_row(listed.stdout, app_id)
   assert row[1:4] == ["stopped", "broken", "manifest"]
   assert "missing" not in row
-
-
-# --- doctor ----------------------------------------------------------------
 
 
 def test_doctor_reports_a_dangling_volume_root_and_lists_no_others(kelso_env):
@@ -1566,12 +1531,6 @@ def _diagnose(kelso_env):
   return diagnose(KelsoCtx(load_config_file(kelso_env.config)))
 
 
-# --- gateway provider --------------------------------------------------------
-#
-# The provider is stubbed here. Registering against a real Nginx Proxy Manager
-# is a live test; what these pin down is *when* kelso calls it.
-
-
 class _RecordingGatewayProvider:
   def __init__(self, owners: dict[str, str] | None = None):
     self.registered = []
@@ -1609,8 +1568,6 @@ def stub_provider(monkeypatch):
 def test_duplicate_fqdn_is_rejected_before_compose_up(
   kelso_env, monkeypatch, stub_provider
 ):
-  # Provider already owns photos.* under another app -- start must refuse
-  # before compose.
   provider = stub_provider({"photos": "other-routes", "api-photos": "other-routes"})
   docker_calls = []
   monkeypatch.setattr(
@@ -1706,7 +1663,7 @@ def test_reload_takes_routes_down_then_publishes_them_again(
   ctx = KelsoCtx(load_config_file(kelso_env.config))
   lifecycle.reload_app(app, ctx.inventory.bundle(app).path, ctx)
   assert provider.unregistered == ROUTES_DEMO_PUBLISHED
-  assert provider.registered == []  # Stopped, so back on its next start.
+  assert provider.registered == []
 
   ctx = KelsoCtx(load_config_file(kelso_env.config))
   lifecycle.start(app, ctx)
@@ -1801,9 +1758,6 @@ def test_stop_hands_compose_down_every_config_value_empty(kelso_env, monkeypatch
   )
 
 
-# --- bootstrap -------------------------------------------------------------
-
-
 def run_at(kelso_env, root, *args, **kwargs):
   saved = os.environ["KELSO_ROOT"]
   os.environ["KELSO_ROOT"] = str(root)
@@ -1827,9 +1781,7 @@ def test_init_configures_the_default_repos(kelso_env, tmp_path, git_stub):
   assert staples.path == root / "repos" / "staples" and not staples.mirrored
   assert (staples.path / "net.klso.kelso-ui.klso" / "manifest.toml").is_file()
   assert f"commit -q -m kelso {kelso.VERSION}" in git_stub.calls
-  # The demos are offered, not added: the tutorial at the end adds them.
   assert "kelso repo add github://nepthar/kelso/demo-apps --name demos" in result.stdout
-  # local is the hand-drop directory and is never mirrored.
   assert not config.repos["local"].mirrored
 
 
@@ -2052,7 +2004,6 @@ def test_a_kelso_root_without_a_config_stops_everything(
   kelso_env, tmp_path, monkeypatch
 ):
   monkeypatch.setenv("KELSO_ROOT", str(tmp_path / "nowhere"))
-  # A root the search would otherwise find is not a fallback.
   monkeypatch.setattr(kelso.lib.config, "ROOT_LOCATIONS", [kelso_env.root])
 
   result = kelso_env.run("ps")
@@ -2094,7 +2045,6 @@ def test_init_bootstraps_a_usable_root(kelso_env, tmp_path):
   after = run_at(kelso_env, root, "ps")
   assert after.returncode == 0, after.stderr
 
-  # It comes from a recovery phrase, shown last.
   keyfile = recovery.read_keyfile(root / "conf" / "master.key")
   assert keyfile.seed is not None
   for word in recovery.phrase(keyfile.seed):
@@ -2135,9 +2085,6 @@ def test_readme_quickstart_from_repo_apps(kelso_env):
   ps = kelso_env.run("ps")
   assert ps.returncode == 0, ps.stderr
   assert "demo-routes" in ps.stdout
-
-
-# --- activity log ----------------------------------------------------------
 
 
 def test_last_action_is_read_in_one_pass(kelso_env):
@@ -2182,7 +2129,6 @@ def test_a_cli_write_is_recorded_as_started_by_the_cli(kelso_env):
   assert configured["verb"] == "config"
   assert (run["verb"], run["app_id"], run["status"]) == ("start", BASIC, "ok")
   assert run["started_by"] == "cli"
-  # Arguments are not recorded: a config value can be private.
   assert configured["args"] == {} and run["args"] == {}
   log = (kelso_env.root / "var" / "logs" / run["log"]).read_text()
   assert "sekrit-name" not in log
@@ -2214,9 +2160,6 @@ def test_a_cli_write_shows_each_log_line_once(kelso_env):
   assert "Removed run directory" in log
 
 
-# --- running as root -------------------------------------------------------
-
-
 def test_refuse_root_names_who_and_what_to_do(monkeypatch):
   monkeypatch.setattr(os, "geteuid", lambda: 0)
   with pytest.raises(RuntimeError) as raised:
@@ -2244,9 +2187,6 @@ def test_kelsod_refuses_to_run_as_root(monkeypatch, capsys):
     kelsod_main()
   assert exit_info.value.code == 1
   assert "kelsod refuses to run as root" in capsys.readouterr().err
-
-
-# --- activity --------------------------------------------------------------
 
 
 def _seed_activity(kelso_env, **kwargs):
@@ -2285,7 +2225,6 @@ def test_activity_lists_recorded_runs(kelso_env):
   assert result.returncode == 0
   assert "start ports-demo" in result.stdout
   assert "stop ports-demo" in result.stdout
-  # Newest first.
   assert result.stdout.index("stop") < result.stdout.index("start")
 
 
@@ -2313,9 +2252,7 @@ def test_unload_keeps_data_and_configuration(kelso_env):
   removed = kelso_env.run("unload", BASIC, "-y")
   assert removed.returncode == 0, removed.stderr
 
-  # The loaded copy goes...
   assert not (kelso_env.run_root / BASIC).exists()
-  # ...and everything that would have to be set up again stays.
   assert (data / "app.db").read_text() == "rows"
   assert "config/admin_user" in kelso_env.app_logtab(BASIC).read_text()
 
@@ -2333,7 +2270,6 @@ def test_unload_and_rm_keep_an_app_route_allocation(kelso_env):
   assert kelso_env.run("rm", app_id, "-y").returncode == 0
   assert kelso_env.read_db()["routes"][app_id]["web"]["host_port"] == allocated
 
-  # Only a purge gives the address back.
   kelso_env.run("stop", app_id)
   assert kelso_env.run("rm", "--purge", app_id, "-y").returncode == 0
   assert app_id not in kelso_env.read_db().get("routes", {})
@@ -2348,7 +2284,6 @@ def test_unload_then_load_restores_the_app(kelso_env):
   loaded = kelso_env.run("load", BASIC)
   assert loaded.returncode == 0, loaded.stderr
   assert (kelso_env.run_root / BASIC).is_dir()
-  # Reloading did not ask for the config again, and left the data alone.
   assert (data / "app.db").read_text() == "rows"
   assert "config/admin_user" in kelso_env.app_logtab(BASIC).read_text()
 
@@ -2455,9 +2390,7 @@ def test_unload_confirmation_says_what_it_keeps(kelso_env):
   assert declined.returncode == 0, declined.stderr
   assert "Configuration and volume data will be kept" in declined.stdout
   assert f"kelso rm {BASIC}" in declined.stdout
-  # Nothing irreversible is at stake, so it must not borrow rm's warning.
   assert "back it up first" not in declined.stdout
-  # Where kelso keeps a loaded copy is not the operator's problem.
   assert str(kelso_env.run_root) not in declined.stdout
   assert "Nothing removed" in declined.stdout
   assert (kelso_env.run_root / BASIC).is_dir()
@@ -2512,8 +2445,6 @@ def test_ps_reports_what_an_unloaded_app_kept(kelso_env):
   listed = kelso_env.run("ps", "-a")
   assert listed.returncode == 0, listed.stderr
   row = _ps_row(listed.stdout, BASIC)
-  # STATUS says where it stands, and CONFIG/VOLUMES say what survived --
-  # read from the bundle, since there is no loaded manifest any more.
   assert row[1] == "unloaded"
   assert row[2] == "ready"
   assert row[3:5] == ["3", "kept"]
@@ -2553,7 +2484,6 @@ def test_status_app_falls_back_to_the_bundle_when_unloaded(kelso_env):
 
   inspected = kelso_env.run("status", BASIC)
   assert inspected.returncode == 0, inspected.stderr
-  # Not an errno about a missing manifest.
   assert "No such file" not in inspected.stderr
   assert "not loaded; `kelso start` loads it from" in inspected.stdout
 
@@ -2686,7 +2616,6 @@ def test_system_update_post_replaces_staples_with_this_kelsos_apps(
   assert kelso_env.run("system", "update", "--post").returncode == 0
   manifest = folder / "net.klso.kelso-ui.klso" / "manifest.toml"
   manifest.unlink()
-  # An older kelso's commit with nothing since, and the copy changes it.
   git_stub.replies["log -1"] = "kelso 0.0.1"
   git_stub.replies["status --porcelain"] = " D net.klso.kelso-ui.klso/manifest.toml"
   git_stub.replies["status --porcelain=v1"] = ""

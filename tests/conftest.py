@@ -36,7 +36,6 @@ cli_main = importlib.import_module("kelso.cli.main")
 LOCK_TIMEOUT = 0
 
 
-# A fixed phrase: what a root made by `kelso system init` holds.
 TEST_SEED = bytes(range(16))
 
 
@@ -121,7 +120,6 @@ class KelsoEnv:
     return self.conf_root / "master.key"
 
   def set_route_address(self, value: str | None, link_address: str = "") -> None:
-    """Replace the host's route_address, or remove it with None."""
     line = f'route_address = "{value}"\n' if value is not None else ""
     if link_address:
       line += f'link_address = "{link_address}"\n'
@@ -160,7 +158,6 @@ class KelsoEnv:
         else:
           app.setdefault(section, {})[rest] = value
       else:
-        # routes/<app>/<name>, system/secrets/<name>, …
         section, rest = parts[1], "/".join(parts[2:])
         db.setdefault(parts[0], {}).setdefault(section, {})[rest] = value
     return db
@@ -305,14 +302,10 @@ def block_real_docker(
     )
 
 
+# `replies` maps how a command starts to what it prints; an exception there
+# makes it fail, and a function is called with the folder it ran in. The
+# longest match answers.
 class GitStub:
-  """Stands in for `subprocess` in `kelso.lib.git`: git is never run.
-
-  `calls` lists each command, as one string. `replies` maps how a command
-  starts to what it prints; an exception there makes it fail, and a function
-  is called with the folder it ran in. The longest match answers.
-  """
-
   def __init__(self) -> None:
     self.calls: list[str] = []
     self.replies: dict[str, Any] = {

@@ -29,8 +29,6 @@ def _subdomain(value: str) -> None:
     raise ValueError("use letters, digits, _ and -, with no periods") from None
 
 
-# Every run group, in the order they start (they stop in reverse): its name,
-# whether its apps are services, and what `kelso config` says of it.
 _RUN_GROUP_TABLE: tuple[tuple[str, bool, str], ...] = (
   ("always", True, "up with kelsod; up and down leave it alone"),
   ("service", True, "what apps or networking depend on"),
@@ -47,7 +45,6 @@ RUN_GROUPS = tuple(name for name, _, _ in _RUN_GROUP_TABLE)
 RunGroup = Literal[*RUN_GROUPS]
 SERVICE_RUN_GROUPS = tuple(name for name, service, _ in _RUN_GROUP_TABLE if service)
 APP_RUN_GROUPS = tuple(name for name, service, _ in _RUN_GROUP_TABLE if not service)
-# The two words `kelso up`, `kelso down` and `[kelsod] up_at_boot` take.
 SERVICES, APPS = "services", "apps"
 RUN_GROUP_LABELS = tuple(
   name

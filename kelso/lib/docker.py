@@ -18,11 +18,8 @@ logger = getLogger("kelso.docker")
 
 DOCKER = "docker"
 
-# Where streamed output goes when the caller has no terminal. Unset, the child
-# inherits kelso's stdio.
 _output_sink: ContextVar[TextIO | None] = ContextVar("docker_output_sink", default=None)
 
-# How much captured output a DockerError carries; the full text is in the sink.
 _ERROR_TAIL = 1500
 
 
@@ -42,7 +39,6 @@ class KelsoRunUnitStatus:
   container_id: str
   name: str
   state: str
-  # docker's own summary, e.g. "Up 2 minutes (healthy)" or "Exited (0) 3s ago".
   status: str = ""
 
   @property
@@ -76,7 +72,6 @@ def _parse_docker_label_string(raw: str) -> dict[str, str]:
 
 
 def load_unit_status(app_label: str) -> dict[str, tuple[KelsoRunUnitStatus, ...]]:
-  """Every container with `app_label`, grouped by that label's value."""
   result = docker_run_command(
     ["ps", "-a", "--filter", f"label={app_label}"],
     check=False,
@@ -119,7 +114,6 @@ def running_apps() -> set[str]:
 @dataclass(frozen=True)
 class DockerImage:
   id: str
-  # Every repo:tag naming it; empty for a dangling image.
   refs: tuple[str, ...]
   size: int
 
@@ -161,7 +155,6 @@ def pull_image(image: str) -> None:
 
 
 def local_digests(image: str) -> set[str]:
-  """The registry digests the local copy of `image` was pulled as, if any."""
   cmd = ["image", "inspect", "--format", "{{json .RepoDigests}}", image]
   result = subprocess.run([DOCKER, *cmd], capture_output=True, text=True)
   if result.returncode != 0:
@@ -176,7 +169,6 @@ def has_buildx() -> bool:
 
 
 def registry_digest(image: str, timeout: float = 60) -> str:
-  """The digest `image` resolves to in its registry now, without pulling it."""
   cmd = ["buildx", "imagetools", "inspect", "--format", "{{json .Manifest.Digest}}"]
   cmd.append(image)
   result = subprocess.run(
@@ -192,8 +184,6 @@ class DockerError(RuntimeError):
     self.cmd = cmd
     self.returncode = returncode
     self.stderr = stderr
-    # A streamed command already put its own diagnostics on the terminal, so
-    # point at those rather than reporting a bare exit code with no detail.
     detail = stderr.strip() or "see the docker output above"
     super().__init__(f"docker {' '.join(cmd)} failed ({returncode}): {detail}")
 
@@ -206,7 +196,6 @@ def _parse_json_output(stdout: str) -> list[dict[str, Any]]:
     parsed = json.loads(text)
     return parsed if isinstance(parsed, list) else [parsed]
   except json.JSONDecodeError:
-    # Fall back to newline-delimited JSON (one object per line).
     return [json.loads(line) for line in text.splitlines() if line.strip()]
 
 
@@ -241,7 +230,6 @@ def docker_run_command(
 
   sink = _output_sink.get() if not json_output else None
   if sink is not None:
-    # Merge stderr so the sink reads the way a terminal would have.
     proc = subprocess.Popen(
       full,
       cwd=cwd,
@@ -282,9 +270,7 @@ def docker_run_command(
     return DockerReturn(returncode=proc.returncode or 0, data=[])
 
   if not json_output:
-    # The child is about to write to the same stdout kelso has been buffering
-    # into. Without this, a piped command prints its receipt *after* the
-    # compose output it was meant to introduce.
+    # Else a piped command prints its receipt after the compose output it introduces.
     sys.stdout.flush()
   try:
     result = subprocess.run(

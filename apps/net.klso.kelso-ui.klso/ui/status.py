@@ -1,6 +1,3 @@
-"""What every page's sidebar says about the host: apps running, apps needing
-attention, and how full the machine is."""
-
 from api import ApiError, api
 
 
@@ -9,7 +6,6 @@ def percent(used, total):
 
 
 def in_list(app, name):
-  """Whether `kelso list <name>` would print this app; kelsod says, per app."""
   return name in (app.get("lists") or ())
 
 
@@ -18,7 +14,6 @@ def needs_attention(app):
 
 
 def sidebar(apps=None):
-  """`apps` is kelsod's /apps list when the page has fetched it for itself."""
   try:
     if apps is None:
       apps = api("/apps").get("apps", [])

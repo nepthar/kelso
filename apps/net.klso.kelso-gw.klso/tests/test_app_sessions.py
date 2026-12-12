@@ -15,7 +15,6 @@ HOST_COOKIE = "__Host-kelso_gw_host"
 
 @pytest.fixture
 def kelsod(gateway):
-  """Every request the gateway sends kelsod, and what it answers each `start`."""
   fake = {"asked": [], "start": {"local_storage": {"k": "v"}, "session": True}}
 
   def answer(method, path, payload=None, timeout=5):
@@ -43,7 +42,6 @@ def add_johnny(gw):
 
 
 def link(client, cookie="app=old"):
-  """Signs johnny in from a fresh redirect; the callback's response."""
   start = forward_auth(client, HOST)
   sent = client.post(
     f"{AUTH}/domain-sign-in",
@@ -57,7 +55,6 @@ def link(client, cookie="app=old"):
 
 
 def wakes(gw):
-  """A list that grows each time the store tells the sweep that sign-ins ended."""
   woken = []
   gw.store.set_on_sign_ins_ended(lambda: woken.append(True))
   return woken
@@ -72,7 +69,6 @@ def ends(kelsod):
 
 
 def relink(client, start):
-  """Follows a redirect to sign-in for a browser already signed in to the domain."""
   sent = client.get(start.headers["location"])
   return client.get(sent.headers["location"], headers={"cookie": state_cookie(start)})
 
@@ -131,7 +127,7 @@ def test_the_next_visitor_session_never_gets_an_ended_ones_app_session(
   link(visitor)
   [sid] = [row["id"] for row in gateway.store.q("SELECT id FROM visitor_sessions")]
   kelsod["end_fails"] = True
-  # Signing in again ends the session; SQLite gives the new one its id.
+  # SQLite gives the new visitor session the ended one's id.
   link(visitor)
   asyncio.run(gateway.sessions.sweep())
 
@@ -297,7 +293,7 @@ def test_a_refused_result_is_a_403(gateway, visitor, kelsod):
 
   assert callback.status_code == 403 and "no such user" in callback.text
   assert HOST_COOKIE not in callback.cookies
-  # A fresh refusal leaves no app_session row for the sweep to end.
+
   assert gateway.store.q("SELECT * FROM app_sessions") == []
 
 
@@ -398,7 +394,7 @@ def test_sweep_skips_failing_app_and_still_ends_others(gateway, visitor, kelsod)
 
   ended = ends(kelsod)
   assert [e["session_id"] for e in ended if e["app"] == other_app] == ["ok-1"]
-  # Stopped after the first failure on STORAGE instead of retrying fail-2 in the same pass.
+  # A pass stops at an app's first failure.
   assert len([e for e in ended if e["app"] == STORAGE]) == 1
   assert [
     r["id"] for r in gateway.store.q("SELECT id FROM app_sessions ORDER BY id")
@@ -474,7 +470,7 @@ def test_a_result_past_its_time_is_started_again_when_a_page_opens(
   assert forward_auth(visitor, HOST, cookie).status_code == 200
 
   gateway.store.q("UPDATE host_links SET expires = 1")
-  # What the page already loaded asks for (and form POSTs) goes on; the next GET page starts again.
+  # Only a page load restarts an expired app session.
   assert forward_auth(visitor, HOST, cookie, accept="*/*").status_code == 200
   post_req = visitor.get(
     "http://main:8000/forward-auth",

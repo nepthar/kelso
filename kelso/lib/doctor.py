@@ -322,7 +322,6 @@ def _app_problems(observation: AppObservation, ctx: KelsoCtx) -> list[str]:
         notes.append(f"should be running but is not; `kelso start {app}` says why")
       if moved := moved_route_binds(spec, ctx):
         notes.append(moved)
-  # A route entry alone is the orphaned allocation warned about, not this.
   if observation.bundle_path is None and (
     observation.run_dir_exists or observation.containers
   ):

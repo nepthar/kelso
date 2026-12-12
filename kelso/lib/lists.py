@@ -1,5 +1,3 @@
-"""The filters `kelso list` offers, and what each asks of a loaded app."""
-
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -13,16 +11,12 @@ from kelso.lib.spec import AppSpec
 
 @dataclass(frozen=True)
 class AppFacts:
-  """What the filters ask about one loaded app, worked out once."""
-
   observation: AppObservation
   run_group: str
-  # ok, healthy, degraded, finished, or stopped for anything not running.
   status: str
   needs_config: bool
   needs_reload: bool
   dev: bool
-  # None when the manifest no longer parses, or the app has no stored config.
   run_data: AppRunData | None
 
   @property
@@ -43,7 +37,6 @@ class AppFacts:
 
   @property
   def shown_status(self) -> str:
-    """`status`, with not running told apart: failed, stopped, or down."""
     if self.status != STOPPED:
       return self.status
     if self.failed:
@@ -72,7 +65,6 @@ class AppFacts:
 def app_facts(
   observation: AppObservation, ctx: KelsoCtx, spec: AppSpec | None
 ) -> AppFacts:
-  """`spec` is the app's loaded spec, or None when its manifest no longer parses."""
   app = observation.app_id
   # Never for an app with no store: reading one creates it.
   run_data = (
@@ -82,7 +74,6 @@ def app_facts(
     observation=observation,
     run_group=run_group(app, ctx, spec),
     status=observation.status(*((spec.run_units, spec.one_shots) if spec else ())),
-    # A manifest that no longer parses needs fixing before anything else.
     needs_config=spec is None or bool(run_data and run_data.start_blockers),
     needs_reload=ctx.manifest_stale(app),
     dev=ctx.dev_source(app) is not None,
@@ -96,7 +87,7 @@ def _named(run_groups: tuple[str, ...]) -> str:
 
 Filter = Callable[[AppFacts], bool]
 
-# `kelso list` takes these; kelso-ui's tabs are the first six.
+# kelso-ui's tabs are the first six.
 FILTERS: dict[str, tuple[str, Filter]] = {
   "all": ("every loaded app", lambda a: True),
   APPS: (_named(APP_RUN_GROUPS), lambda a: not a.service),
@@ -131,12 +122,10 @@ FILTERS: dict[str, tuple[str, Filter]] = {
 
 
 def lists_of(facts: AppFacts) -> list[str]:
-  """Every `kelso list` filter the app is in."""
   return [name for name, (_, test) in FILTERS.items() if test(facts)]
 
 
 def listed(ctx: KelsoCtx, name: str) -> list[AppID]:
-  """The loaded apps `kelso list` prints for the filter `name`."""
   test = FILTERS[name][1]
   return sorted(
     o.app_id

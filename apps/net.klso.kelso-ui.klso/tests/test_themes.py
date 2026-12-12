@@ -8,49 +8,38 @@ STATIC = Path(__file__).parent.parent / "ui" / "static"
 HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 each_theme = pytest.mark.parametrize("name", themes.THEMES)
 
-# What a theme must set, each with one job (visual-direction.md, "Colors").
+# Each token's job: visual-direction.md, "Colors".
 # kelso.css derives the terminal's own from the well's.
 TOKENS = (
-  # surfaces: the page, cards and bars, title strips and hairlines, a card's foot
   "--ground",
   "--panel",
   "--strip",
   "--foot",
-  # borders: cards and buttons, then inputs
   "--line",
   "--line-strong",
-  # text: content, descriptions, labels
   "--ink",
   "--ink-2",
   "--ink-3",
-  # links and the primary button, and its face
   "--link",
   "--primary-wash",
-  # healthy, unhealthy, failed or destructive, the mark for stopped
   "--ok",
   "--warning",
   "--danger",
   "--off",
-  # the highlight behind a manifest's line that is a danger, or a caution
   "--danger-wash",
   "--caution-wash",
-  # needs the operator: a fill, the type on it, the highlight behind a value
   "--attention",
   "--attention-ink",
   "--attention-wash",
   "--notice",
   "--notice-line",
-  # terminals and logs: ground, text, dim text
   "--well",
   "--well-fg",
   "--well-dim",
-  # a manifest's text: keys, comments, numbers and booleans, ${references}
   "--code-key",
   "--code-comment",
   "--code-number",
   "--code-ref",
-  # the terminal's sixteen colors: black red green yellow blue magenta cyan
-  # white, then the bright eight. Drawn on --well.
   *(f"--ansi-{i}" for i in range(16)),
 )
 
@@ -119,13 +108,11 @@ def test_a_theme_is_legible(name):
     # Attention is a fill, never text: what must read is the type on it.
     ("--attention-ink", "--attention"): 4.5,
     ("--ink", "--attention-wash"): 7.0,
-    # A status word's color, and the mark for stopped.
     ("--ok", "--panel"): 4.5,
     ("--warning", "--panel"): 4.0,
     ("--danger", "--panel"): 4.5,
     ("--danger", "--notice"): 4.5,
     ("--off", "--panel"): 2.5,
-    # A manifest's text, on the card and on a marked line.
     **{
       (text, under): 4.5
       for text in (

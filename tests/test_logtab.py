@@ -24,7 +24,6 @@ def test_entry_carries_timestamp(tab):
   assert entry.datetime.tzinfo is not None
 
 
-# ── write / read / overwrite ──────────────────────────────────────────────
 def test_write_uses_atomic_append_and_retries_short_write(
   tmp_path, monkeypatch, caplog
 ):
@@ -74,7 +73,6 @@ def test_load_returns_all_live_keys(tab):
   assert _values(tab.load()) == {"a": "1", "b": "2"}
 
 
-# ── scan ──────────────────────────────────────────────────────────────────
 def test_scan_by_prefix(tab):
   tab.write("apps/x/config/u", "1")
   tab.write("apps/x/config/p", "2")
@@ -95,7 +93,6 @@ def test_scan_by_suffix(tab):
   }
 
 
-# ── clear (prefix) vs delete (exact) ──────────────────────────────────────
 def test_clear_removes_matching_prefix(tab):
   tab.write("a/1", "x")
   tab.write("a/2", "y")
@@ -111,7 +108,6 @@ def test_clear_no_match_is_noop(tab):
 
 
 def test_clear_is_prefix_based_not_exact(tab):
-  # clear matches by prefix: "app" would also match "apple".
   tab.write("app", "1")
   tab.write("apple", "2")
   tab.clear("app")
@@ -119,7 +115,6 @@ def test_clear_is_prefix_based_not_exact(tab):
 
 
 def test_delete_is_exact_not_prefix(tab):
-  # delete removes only the exact key, leaving prefix-siblings intact.
   tab.write("app", "1")
   tab.write("apple", "2")
   tab.delete("app")
@@ -139,7 +134,6 @@ def test_rewrite_after_delete(tab):
   assert tab.read("a").value == "2"
 
 
-# ── append-only persistence across reopen ─────────────────────────────────
 def test_state_persists_across_instances(tmp_path):
   path = tmp_path / "t.logtab"
   first = LogTab(path)
@@ -157,14 +151,12 @@ def test_reopen_does_not_rewrite_header(tmp_path):
   path = tmp_path / "t.logtab"
   LogTab(path).write("a", "1")
   before = path.read_text()
-  # Reopening an existing file must not append another header.
   LogTab(path)
   assert path.read_text() == before
   assert before.count("# Format:") == 1
 
 
 def test_history_is_append_only(tmp_path):
-  # Every mutation is a new line; nothing is rewritten in place.
   path = tmp_path / "t.logtab"
   tab = LogTab(path)
   tab.write("a", "1")
@@ -177,11 +169,9 @@ def test_history_is_append_only(tmp_path):
   assert body[2].split("\t")[1:3] == ["del", "a"]
 
 
-# ── header / comment / blank-line tolerance ───────────────────────────────
 def test_fresh_file_loads_clean(tmp_path):
-  # The created header must not leave a stray blank line that breaks load().
   path = tmp_path / "t.logtab"
-  LogTab(path)  # creates header only
+  LogTab(path)
   assert LogTab(path).load() == {}
 
 
@@ -192,7 +182,6 @@ def test_title_written_into_header(tmp_path):
 
 
 def test_load_ignores_comments_and_blank_lines(tmp_path):
-  # Load skips comments and blank lines rather than raising.
   path = tmp_path / "legacy.logtab"
   path.write_text(
     "# header\n"
@@ -242,7 +231,6 @@ def test_load_skips_record_behind_nul_bytes(tmp_path, caplog):
   assert "Skipping malformed logtab record" in caplog.text
 
 
-# ── key / value validation ────────────────────────────────────────────────
 @pytest.mark.parametrize(
   "key", ["", "has space", "bad!char", "x" * (LogTab.MAX_KEY_LENGTH + 1)]
 )
@@ -282,7 +270,6 @@ def test_empty_value_round_trips(tab):
   assert _values(tab.load()) == {"a": ""}
 
 
-# ── compact ───────────────────────────────────────────────────────────────
 def _data_lines(path):
   return [ln for ln in path.read_text().splitlines() if ln and not ln.startswith("#")]
 
@@ -402,7 +389,6 @@ def test_write_after_compact_appends_past_end_comment(tab):
   assert _values(tab.load()) == {"a": "1", "b": "2"}
 
 
-# ── auto-compact ──────────────────────────────────────────────────────────
 def _ops(path):
   return [ln.split("\t")[1:3] for ln in _data_lines(path)]
 

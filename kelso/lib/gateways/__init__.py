@@ -36,8 +36,6 @@ __all__ = [
   "route_ip",
 ]
 
-# Every provider kelso can build, keyed by the config `kind` that selects it.
-# Adding a provider means adding it here and nowhere else in this module.
 PROVIDERS: dict[str, type[GatewayProvider]] = {
   cls.KIND: cls
   for cls in (

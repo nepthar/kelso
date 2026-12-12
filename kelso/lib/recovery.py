@@ -17,7 +17,6 @@ SEED_KEY = "seed"
 # The label for the key that encrypts secrets. A new use gets its own label,
 # never this one, so a key for one thing cannot decrypt another.
 SECRETS_LABEL = "kelso/secrets/v1"
-# The backup repository's password, so the phrase alone opens a backup.
 BACKUP_LABEL = "kelso/backup/v1"
 
 _WORDLIST = Mnemonic("english")

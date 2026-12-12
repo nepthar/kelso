@@ -71,7 +71,6 @@ def test_echo_copies_the_log_to_the_stream(ctx):
   )
 
   assert job.state == DONE
-  # Same bytes, both places: the terminal sees what the log file keeps.
   assert "Hello, kelso!" in echo.getvalue()
   assert echo.getvalue() in _log_text(ctx, job)
 

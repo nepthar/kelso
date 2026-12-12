@@ -6,8 +6,6 @@ import (
 	"testing"
 )
 
-// sinkServer accepts connections and, for each, discards what it reads and
-// then sends n bytes before closing.
 func sinkServer(b *testing.B, n int64) string {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

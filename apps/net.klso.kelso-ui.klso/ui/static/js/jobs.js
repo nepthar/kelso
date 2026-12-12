@@ -1,16 +1,6 @@
-// Jobs. Any `.job-open` button -- see `job_button` in macros.html -- describes
-// a job in its data attributes, and opens it in the #job-dialog dialog
-// (modals.html), modal over the page it is on. There, OK posts the job and
-// tails its activity log until it ends. Closing the dialog after a run takes
-// the page where the button's `data-done` says: by default, itself again,
-// since its status and last action have moved.
-//
-// A button with `data-log` names a finished run instead, and the dialog shows
-// that run's output, followed for as long as it is still running.
-//
-// A run's state sits on one line above its output -- running, finished,
-// failed -- and the output is folded under "Output": closed while a job runs,
-// opened when it fails or when the button only asked to see a log.
+// `.job-open` buttons (`job_button` in macros.html) open #job-dialog
+// (modals.html). `data-done` says where closing goes after a run; `data-log`
+// shows a finished run instead.
 (function () {
   var dialog = document.getElementById("job-dialog");
   if (!dialog) return;
@@ -32,7 +22,6 @@
   var timer = null, waiting = null, clock = null, started = 0;
   var spec = null, ran = false;
 
-  // How a run ended: its word, its color, and what it means for the operator.
   var ENDS = {
     ok: ["finished", "ok", ""],
     done: ["finished", "ok", ""],
@@ -64,7 +53,6 @@
     }
   }
 
-  // The run is over: say how, stop the clock, and make Close the way on.
   function finish(state, out) {
     stopPoll();
     var end = ENDS[state] || ENDS.failed;
@@ -144,7 +132,6 @@
     return spec.choices[picked ? Number(picked.value) : 0];
   }
 
-  // Nothing left to cancel.
   function settle() {
     go.hidden = true;
     close.textContent = "Close";
@@ -247,7 +234,6 @@
   });
   go.addEventListener("click", submit);
   close.addEventListener("click", function () { dialog.close(); });
-  // Also what Escape does.
   dialog.addEventListener("close", function () {
     stopPoll();
     if (ran) location.assign(spec.done);

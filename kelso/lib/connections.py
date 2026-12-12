@@ -12,10 +12,8 @@ CONN_KEY_PREFIX = "conn."
 @dataclass(frozen=True)
 class MountKind:
   name: str
-  # What the app gets; also the danger callout.
   desc: str
   host_path: Callable[["Config"], Path]
-  # Property -> value, given the config and where the host path is mounted.
   properties: Callable[["Config", str], dict[str, str]]
   property_names: tuple[str, ...]
 
@@ -72,7 +70,7 @@ class WebConnection:
 
 @dataclass(frozen=True)
 class HttpConnection:
-  # host:port, which may hold `${config}` references.
+  # May hold `${config}` references.
   address: str
   property_names: ClassVar[tuple[str, ...]] = ("host", "url")
 

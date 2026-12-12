@@ -41,7 +41,6 @@ from kelso.lib.util import (
 
 NetworkMode = Literal["open", "restrict", "ask", "watch", "host"]
 NETWORK_MODES: tuple[str, ...] = get_args(NetworkMode)
-# The modes that run an app behind kproxy, and kproxy's policy for unlisted hosts.
 PROXIED_MODES = {"restrict": "deny", "ask": "ask", "watch": "allow"}
 VolumeKind = Literal["app", "data", "temp", "bulk", "logs", "host"]
 
@@ -183,8 +182,7 @@ class PortEntry(BaseModel):
     return PortSpec.parse(self.port)
 
 
-# Compose service keys kelso generates itself; [run.<unit>.compose] may not
-# shadow them -- those settings go through the dedicated manifest fields.
+# [run.<unit>.compose] may not shadow these.
 _COMPOSE_MANAGED_KEYS = frozenset(
   {
     "image",
@@ -206,7 +204,6 @@ _COMPOSE_MANAGED_KEYS = frozenset(
 # runs, not what it can reach outside itself. Any other key is warned about.
 _COMPOSE_ALLOWED_KEYS = frozenset(
   {
-    # Lifecycle.
     "depends_on",
     "stop_grace_period",
     "stop_signal",
@@ -214,7 +211,6 @@ _COMPOSE_ALLOWED_KEYS = frozenset(
     "pull_policy",
     "platform",
     "profiles",
-    # Resources.
     "deploy",
     "cpu_shares",
     "cpu_period",
@@ -225,7 +221,6 @@ _COMPOSE_ALLOWED_KEYS = frozenset(
     "oom_score_adj",
     "pids_limit",
     "ulimits",
-    # Process and filesystem, container-local.
     "user",
     "working_dir",
     "entrypoint",
@@ -233,7 +228,6 @@ _COMPOSE_ALLOWED_KEYS = frozenset(
     "tmpfs",
     "tty",
     "stdin_open",
-    # Naming and logging.
     "dns",
     "dns_search",
     "extra_hosts",
@@ -261,20 +255,12 @@ class RunEntry(BaseModel):
   routes: dict[Identifier, RouteEntry] = Field(default_factory=dict)
   ports: dict[Identifier, PortEntry] = Field(default_factory=dict)
   restart: Literal["yes", "no"] = "yes"
-  # How kelso runs anything in this unit: `[*shell, script]`. The unit's commands
-  # and its shell need it to exist in the image.
   shell: list[str] = Field(default_factory=lambda: ["/bin/sh", "-c"], min_length=1)
-  # Run in the container to say it is healthy: a list as it is, a string by
-  # `shell`. Kelso sets how often. Unset, the image's own healthcheck applies.
+  # Unset, the image's own healthcheck applies.
   healthcheck: str | list[str] | None = Field(default=None, min_length=1)
-  # `[connections]` to give this unit beyond the ones its env references.
   connections: list[Identifier] = Field(default_factory=list)
-  # The most memory the unit may use, as docker writes it ("256m", "1g"), and
-  # the most CPUs (0.5 is half of one). Unset, there is no limit.
   mem_limit: str | None = Field(default=None, pattern=_MEM_LIMIT)
   cpus: float | None = Field(default=None, gt=0)
-  # Escape hatch: copied verbatim into this unit's compose service for
-  # anything kelso doesn't model (ulimits, shm_size, ...).
   compose: dict[str, Any] = Field(default_factory=dict)
 
   @model_validator(mode="after")
@@ -291,7 +277,6 @@ class RunEntry(BaseModel):
 class CommandEntry(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
-  # Run by the unit's `shell`, with operator arguments added as typed.
   cmd: str
   run_unit: Identifier = "main"
   desc: str = ""
@@ -304,7 +289,6 @@ class _Connection(BaseModel):
 
 
 class MountEntry(_Connection):
-  # The names in MOUNT_KINDS.
   kind: Literal["kelso.admin", "kelso.sign_in", "kelso.app", "docker.admin"]
 
 
@@ -337,7 +321,6 @@ class CronEntry(BaseModel):
 
   # Five-field cron, in the host's local time.
   schedule: str
-  # A [commands] entry; cron says when, the command says what.
   command: Identifier
   args: str = ""
 
@@ -350,25 +333,18 @@ HeaderName = Annotated[str, Field(pattern=_HEADER_NAME)]
 class SignInEntry(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
-  # None: a gateway cannot sign visitors in, but leaves `open_paths` open.
+  # None still leaves `open_paths` open.
   level: SignInLevel | None = None
-  # The header that names the app account, at the header level.
   user_header: HeaderName | None = None
-  # The [commands] entry that starts and ends an app session, at the session level.
   command: Identifier | None = None
-  # Sent on every request; values may reference config, secrets included.
+  # Values may reference secrets.
   headers: dict[HeaderName, str] = Field(default_factory=dict)
   accounts: list[str] = Field(default_factory=list)
-  # Where a browser goes right after it is signed in as an app account, for an
-  # app that reads its sign-in on one page only. `${return_path}` is the path
-  # the visitor asked for.
   entry_path: str | None = None
-  # Path prefixes a gateway passes to the app without asking anyone to sign in.
   open_paths: list[str] = Field(default_factory=list)
 
   @property
   def config_refs(self) -> tuple[str, ...]:
-    """The config names `headers` references, sorted."""
     return tuple(
       sorted(
         {
@@ -470,8 +446,7 @@ def _validate_manifest(app: AppID, manifest: Manifest) -> list[str]:
   return errors
 
 
-# Compose keys kelso sets for an app behind kproxy. Any app but a host one can be
-# put behind it with `kelso config <app> network.mode=...`, so they are reserved for all of them.
+# Reserved for every app: `kelso config` can put any non-host app behind kproxy.
 _PROXIED_COMPOSE_KEYS = frozenset({"dns", "networks"})
 
 
@@ -755,8 +730,6 @@ def _validate_run_volumes(manifest: Manifest) -> list[str]:
 def _validate_routes(manifest: Manifest) -> list[str]:
   errors: list[str] = []
 
-  # Route and port names are app-level identifiers, unique across run units and
-  # each other: each names a host port, and a route also a subdomain label.
   owners: dict[str, list[str]] = {}
   for unit_name, run_entry in manifest.run.items():
     for name in run_entry.routes:

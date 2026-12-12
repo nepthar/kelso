@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
-"""Mirror: keeps bare mirrors of git repositories up to date.
-
-One worker thread does every git operation, so no two ever touch the same repo
-at once. It runs whichever mirror is due soonest, then makes that mirror due
-again INTERVAL_MINUTES after the run finished, whether it succeeded or not.
-A run of a mirror forgotten while it was underway deletes what it wrote.
+"""One worker thread does every git operation, so no two touch a repo at once. A
+mirror is due again INTERVAL_MINUTES after its run ends, pass or fail. A run of a
+mirror forgotten mid-run deletes what it wrote.
 """
 
 import html

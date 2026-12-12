@@ -167,10 +167,8 @@ def test_a_full_path_picks_the_flavor_to_load(kelso_env):
 
   result = kelso_env.run("load", str(md))
   assert result.returncode == 0, result.stderr
-  # The md flavor's manifest, not the fixture directory's.
   loaded = kelso_env.run_root / "ports-demo" / "app_bundle" / "manifest.toml"
   assert "Markdown demo" in loaded.read_text()
-  # Nothing new in apps/: it was already catalogued where it lay.
   assert not (kelso_env.local_repo / "ports-demo.klso.md").is_symlink()
 
 

@@ -191,7 +191,6 @@ def test_route_api_auth_crud_and_conflicts(gateway, api):
   assert listed["auth_subdomain"] == "auth"
   assert len(listed["routes"]) == 1 and listed["routes"][0]["subdomain"] == "mealie"
 
-  # Reserved sign-in host and foreign owners get 409; wrong domain gets 400.
   assert api.put("/api/routes/auth", json=payload).status_code == 409
   assert (
     api.put("/api/routes/mealie", json=payload | {"app": "net.klso.other"}).status_code
@@ -202,7 +201,6 @@ def test_route_api_auth_crud_and_conflicts(gateway, api):
     == 400
   )
 
-  # Re-putting clears cached sign-in headers so rotated secrets take effect.
   gateway.kelsod.sign_in_cache[("net.klso.mealie", "family")] = {
     "headers": {},
     "entry_path": "",

@@ -64,12 +64,11 @@ def test_decisions_are_kept_and_written_into_the_rules(kelso_env):
   assert allowed.returncode == 0, allowed.stderr
   assert "allowed image.tmdb.org and its subdomains" in allowed.stdout
   assert kelso_env.run("net", APP, "deny", "weather.com").returncode == 0
-  assert _admin_calls(kelso_env) == []  # not running: nothing to push to
+  assert _admin_calls(kelso_env) == []
 
   assert kelso_env.run("load", APP).returncode == 0
   rules = _rules(kelso_env)
   assert "https *.image.tmdb.org\n" in rules
-  # Your deny beats the manifest's web host.
   assert "https *.weather.com deny\n" in rules
   assert "https *.weather.com\n" not in rules
 
@@ -196,7 +195,6 @@ def test_the_api_lists_domains_and_decides_several_at_once(kelso_env):
     "fonts.gstatic.com",
     "tmdb.org",
   }
-  # Your deny of weather.com overrides the manifest's listing of its subdomain.
   assert rows["api.weather.com"]["verdict"] == "deny"
   assert rows["api.weather.com"]["decided_as"] == "weather.com"
   assert rows["api.weather.com"]["listed"] == "weather"
@@ -229,7 +227,7 @@ def test_a_stopped_app_shows_its_last_run(kelso_env):
   assert view["source"] == "last_run"
   rows = {r["domain"]: r for r in view["rows"]}
   assert rows["example-site.org"]["conns"] == 1
-  assert "held.net" not in rows  # held then, not now
+  assert "held.net" not in rows
   assert "main" not in rows
 
 

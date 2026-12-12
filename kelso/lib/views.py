@@ -49,7 +49,6 @@ def apps_view(ctx: KelsoCtx) -> list[dict[str, Any]]:
 
 
 def _listed(observation: AppObservation, ctx: KelsoCtx) -> dict[str, Any]:
-  """An /apps entry: the summary, and what the app's card shows."""
   try:
     spec = ctx.loaded_spec(observation.app_id)
   except ValueError:
@@ -80,7 +79,6 @@ def _listed(observation: AppObservation, ctx: KelsoCtx) -> dict[str, Any]:
 
 
 def metrics_view(ctx: KelsoCtx, prefix: str, hours: int) -> dict[str, Any]:
-  """Gauges over the last `hours`, in buckets `step` seconds long, and each one's newest reading."""
   until = int(datetime.now(UTC).timestamp())
   since = until - hours * 60 * 60
   tier = rollup.tier_for(until - since)
@@ -126,7 +124,6 @@ def _catalog_app(entry: CatalogEntry, ctx: KelsoCtx) -> dict[str, Any]:
     "state": ctx.app_state(entry.app_id),
     "configured": config_status(spec, store) if spec else None,
     "manifest": manifest,
-    # What the card shows: a .klso.md is shown whole.
     "text": bundle_text(entry.path),
     "markdown": entry.path.name.endswith(KLSO_MD_SUFFIX),
     "manifest_stale": _catalog_manifest_stale(entry, manifest, ctx),
@@ -511,7 +508,6 @@ def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
 def _summary(
   facts: AppFacts, spec: AppSpec | None, *, broken: bool = False
 ) -> dict[str, Any]:
-  """`spec` is None for an app that is not loaded, or whose manifest is `broken`."""
   observation = facts.observation
   configured = None
   if broken:
@@ -535,7 +531,6 @@ def _summary(
     "volume_count": len(spec.volumes) if spec else 0,
     "last_action": observation.last_action,
     "run_group": facts.run_group,
-    # The `kelso list` filters this app is in; the web UI's tabs read it.
     "lists": lists_of(facts),
   }
 
@@ -635,7 +630,6 @@ def _volumes(
         "kind": volume.kind,
         "readonly": volume.readonly,
         "path": volume.path,
-        # None until volume-metrics has run over this volume at least once.
         "bytes": _gauge_bytes(gauges, key) if key else None,
         "bind": volume.bind,
       }

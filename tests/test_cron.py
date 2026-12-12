@@ -64,7 +64,6 @@ def listed(kelso_env) -> list[str]:
     ("0 3 * * *", datetime(2026, 10, 2, 14, 7), datetime(2026, 10, 3, 3, 0)),
     ("*/15 * * * *", datetime(2026, 10, 2, 14, 7), datetime(2026, 10, 2, 14, 15)),
     ("30 9 * * 1-5", datetime(2026, 10, 2, 14, 7), datetime(2026, 10, 5, 9, 30)),
-    # Both day fields restricted: either one matching is enough.
     ("0 12 13 * 5", datetime(2026, 10, 2, 14, 7), datetime(2026, 10, 9, 12, 0)),
     ("0 0 29 2 *", datetime(2026, 10, 2, 14, 7), datetime(2028, 2, 29, 0, 0)),
     ("0 0 * * 7", datetime(2026, 10, 2, 14, 7), datetime(2026, 10, 4, 0, 0)),
@@ -211,7 +210,6 @@ def test_a_disabled_job_is_skipped_and_enabling_does_not_push_it_back(kelso_env)
   assert listed(kelso_env)[0].split() == [APP, "every-minute", "disabled"]
   assert kelso_env.run("cron", "tick").stdout == "No cron jobs ran.\n"
 
-  # Enabling twice changes nothing more; it is due as if it was never off.
   for _ in range(2):
     assert kelso_env.run("cron", "enable", APP, "every-minute").returncode == 0
   assert listed(kelso_env)[0].split() == [APP, "every-minute", "due"]
@@ -299,7 +297,6 @@ def test_kelsod_submits_its_own_jobs_when_due_and_enabled(kelso_env):
   [row] = [b for b in jobs.builtins(ctx()) if b["verb"] == "host-metrics"]
   assert row["enabled"] is False and row["next_at"] is None
 
-  # Not due again within the minute, and host-metrics runs once enabled.
   assert kelso_env.run("cron", "enable", "host-metrics").returncode == 0
   jobs._submit_due(ctx())
   assert [j["verb"] for j in jobs.list()].count("host-metrics") == 1
@@ -341,9 +338,6 @@ def test_enabling_and_disabling_over_the_api(kelso_env):
   assert backup.status_code == 400
 
 
-# --- detaching from long commands --------------------------------------------
-
-
 def still_running(monkeypatch) -> list:
   waited = []
   real = kelso.lib.lifecycle.run.docker_run_command
@@ -371,11 +365,9 @@ def test_a_command_detaches_after_five_minutes(kelso_env, monkeypatch):
   [run, *_] = activity.list_runs(ctx())
   assert (run["verb"], run["status"]) == ("cmd", "detached")
   log = activity.read_run_log(ctx(), run["log"])
-  # Last, before the footer every run log ends with.
   assert (
     "\n[kelso] detaching from running activity after 5 minutes\n# — detached" in log
   )
-  # Detaching let go of the app, so it can be stopped right away.
   assert kelso_env.run("stop", APP).returncode == 0
 
 

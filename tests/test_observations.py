@@ -136,20 +136,17 @@ def _with_units(*units: KelsoRunUnitStatus) -> AppObservation:
     ((), ("main",), STOPPED),
     ((_unit("main", "exited", "Exited (0) 1 minute ago"),), ("main",), FINISHED),
     ((_unit("main", "exited", "Exited (1) 1 minute ago"),), ("main",), STOPPED),
-    # Finished only when every declared unit is.
     ((_unit("main", "exited", "Exited (0) 1 minute ago"),), ("main", "db"), STOPPED),
     ((_unit("main", "running", "Up 2 minutes"),), ("main",), OK),
     ((_unit("main", "running", "Up 2 minutes (healthy)"),), ("main",), HEALTHY),
     ((_unit("main", "running", "Up 9 seconds (health: starting)"),), ("main",), OK),
     ((_unit("main", "running", "Up 2 minutes (unhealthy)"),), ("main",), DEGRADED),
-    # A declared unit with no container at all.
     ((_unit("main", "running", "Up 2 minutes"),), ("main", "db"), DEGRADED),
     (
       (_unit("main", "running", "Up 1 minute"), _unit("db", "exited", "Exited (1) 1s")),
       ("main", "db"),
       DEGRADED,
     ),
-    # A one-shot that finished cleanly has done its job.
     (
       (
         _unit("main", "running", "Up 1 minute (healthy)"),
@@ -158,7 +155,6 @@ def _with_units(*units: KelsoRunUnitStatus) -> AppObservation:
       ("main", "init"),
       HEALTHY,
     ),
-    # A unit with no healthcheck does not keep the others from reading healthy.
     (
       (_unit("main", "running", "Up 1 minute (healthy)"), _unit("db", "running", "Up")),
       ("main", "db"),

@@ -1,7 +1,5 @@
-// A terminal: xterm.js on a websocket to kelsod's PTY, by way of this server.
 // Binary frames carry the terminal both ways; a resize goes up as JSON text.
-// How the session ended arrives as the close code and reason. Pop out opens
-// the same page bare (`?pop=1`) in a window of its own and lets this one go.
+// How the session ended arrives as the close code and reason.
 (function () {
   var box = document.getElementById("terminal");
   if (!box) return;
@@ -63,14 +61,13 @@
   new ResizeObserver(function () { if (!box.hidden) fit.fit(); }).observe(box);
   term.onData(function (data) {
     if (live()) ws.send(encoder.encode(data));
-    // The bare window has no Reconnect button: a key brings the session back.
+    // The bare window has no Reconnect button.
     else if (!again && !ws) { term.write("\r\n"); connect(); }
   });
   term.onBinary(function (data) {
     if (live()) ws.send(Uint8Array.from(data, function (ch) { return ch.charCodeAt(0); }));
   });
 
-  // A closed session keeps its output, to read and copy, but draws no cursor.
   // "\x1b[?25l" / "\x1b[?25h" hide and show xterm's cursor.
   function setLive(on) {
     box.classList.toggle("ended", !on);
@@ -113,8 +110,7 @@
     connect();
   });
 
-  // The page's own terminal is let go while the window has it, so the two
-  // never fight over one session. Closing the window leaves the notice up.
+  // Let go while the window has it, so the two never fight over one session.
   var popup = null;
   function show(here) {
     box.hidden = !here;

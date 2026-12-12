@@ -1,8 +1,6 @@
-"""Which kelso to install next, read from its repository's tags.
-
-A release is a `vX.Y.Z` tag, and `latest` is a tag moved to the newest one as
-it is cut. A kelso installed from a release, or from `latest`, moves to the
-release `latest` names. One installed from a branch follows that branch.
+"""Which kelso to install next, from its repository's tags. A release is a
+`vX.Y.Z` tag; `latest` moves to the newest. A kelso installed from a release or
+`latest` moves to what `latest` names; one from a branch follows that branch.
 """
 
 import re
@@ -27,7 +25,6 @@ class Update:
 
 
 def find_update() -> Update | None:
-  """The update on offer; None when this kelso is the newest. Asks the remote."""
   url, ref, commit = kelso.INSTALLED_FROM, kelso.INSTALLED_REF, kelso.INSTALLED_COMMIT
   if ref != LATEST and _version(ref) is None:
     newest = git.remote_sha(url, ref)

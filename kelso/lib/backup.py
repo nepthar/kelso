@@ -16,9 +16,8 @@ from kelso.lib.util import fmt_size, path_size
 
 logger = getLogger("kelso.backup")
 
-# Why a backup was taken. Retention treats each differently: scheduled ones
-# thin out by age, the rest are kept by count, and the two kelso takes on its
-# own -- before an update, before a restore -- never push yours out.
+# Retention: scheduled ones thin out by age, the rest are kept by count, and
+# those kelso takes before an update or a restore never push yours out.
 SCHEDULED = "scheduled"
 MANUAL = "manual"
 UPDATE = "update"
@@ -28,7 +27,6 @@ REASONS = (SCHEDULED, MANUAL, UPDATE, PRE_RESTORE)
 DATA = "data"
 BULK = "bulk"
 
-# The tag kelso's own state is backed up under, in place of `app`.
 STATE = "state"
 
 APP_ROOT = "/kelso/app"
@@ -55,10 +53,8 @@ class Backup:
 @dataclass
 class RunResult:
   run: str
-  # The repository was created by this run: the moment to say what opens it.
   created: bool = False
   backed_up: list[str] = field(default_factory=list)
-  # "<app>: <what went wrong>" for each app this run could not back up.
   failed: list[str] = field(default_factory=list)
 
 
@@ -175,7 +171,6 @@ def backup_due(ctx: KelsoCtx, *, since: datetime, now: datetime) -> bool:
 
 
 def next_backup_at(ctx: KelsoCtx, *, since: datetime) -> datetime | None:
-  """When the next scheduled backup is due, in naive local time; None if never."""
   if ctx.config.backup.schedule is None:
     return None
   last = ctx.kelso_db.last_backup_run(SCHEDULED)
@@ -203,9 +198,6 @@ def refuse_same_second(restic: Restic, run: str, app: AppID | None = None) -> No
     raise ValueError(
       f"There is already a backup {run}, taken within this second; no action taken."
     )
-
-
-# --- what an app's backup holds ------------------------------------------------
 
 
 def backed_up_apps(ctx: KelsoCtx) -> list[AppID]:
@@ -293,9 +285,6 @@ def state_sources(ctx: KelsoCtx) -> dict[Path, str]:
     config.repos[LOCAL_REPO].path: f"{STATE_ROOT}/repos/{LOCAL_REPO}",
   }
   return {host: guest for host, guest in sources.items() if host.exists()}
-
-
-# --- taking backups --------------------------------------------------------------
 
 
 def _version(ctx: KelsoCtx, app: AppID) -> str:
@@ -428,9 +417,6 @@ def run_backups(
     result.failed.append(f"repository check: {e}")
   record()
   return result
-
-
-# --- listing and retention ----------------------------------------------------
 
 
 def backups(restic: Restic, app: AppID | None = None) -> list[Backup]:

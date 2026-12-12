@@ -24,13 +24,11 @@ BUNDLES = (
 
 
 def _stray(source: Path) -> bool:
-  """What macOS or Python left behind, such as .DS_Store."""
   parts = source.relative_to(FILES).parts
   return any(part.startswith(".") or part == "__pycache__" for part in parts)
 
 
 def stale() -> list[Path]:
-  """The copies that are missing or differ from `files/`."""
   return [
     copy
     for source in sorted(FILES.rglob("*"))
@@ -41,7 +39,6 @@ def stale() -> list[Path]:
 
 
 def sync() -> list[Path]:
-  """Rewrite the stale copies, and say which they were."""
   copies = stale()
   for copy in copies:
     for bundle in BUNDLES:

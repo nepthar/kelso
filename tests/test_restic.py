@@ -26,7 +26,7 @@ def test_a_backup_round_trips(tmp_path):
   sources = {data: "/kelso/app/demo/data/vol", config: "/kelso/app/demo/config.logtab"}
   restic = Restic(tmp_path / "repo", "pw", tmp_path / "cache")
   assert restic.init()
-  assert not restic.init()  # Already there: nothing to do.
+  assert not restic.init()
 
   first = restic.backup(sources, {"app": "demo", "run": "a"}, what="back up demo")
   (data / "db.txt").write_text("v2")
@@ -39,7 +39,6 @@ def test_a_backup_round_trips(tmp_path):
   )
   assert restic.snapshots({"app": "other"}) == []
 
-  # Restored at the fixed paths, under the target.
   restic.restore(first, tmp_path / "out", what="restore demo")
   out = tmp_path / "out" / "kelso" / "app" / "demo"
   assert (out / "data" / "vol" / "db.txt").read_text() == "v1"
@@ -49,7 +48,6 @@ def test_a_backup_round_trips(tmp_path):
   restic.prune()
   assert [s.id for s in restic.snapshots()] == [first]
 
-  # Everything restic wrote, as root, is left to the user kelso runs as.
   owners = {
     (p.stat().st_uid, p.stat().st_gid)
     for root in (tmp_path / "repo", tmp_path / "cache")

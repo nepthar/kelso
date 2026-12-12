@@ -108,7 +108,6 @@ _WEEKDAYS = ("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 
 def describe(text: str) -> str:
-  """How often a schedule runs, in words; the schedule itself if nothing shorter."""
   minute, hour, day, month, weekday = text.split()
   every = {f: f[2:] for f in (minute, hour) if f.startswith("*/") and f[2:].isdigit()}
   if (day, month) != ("*", "*"):

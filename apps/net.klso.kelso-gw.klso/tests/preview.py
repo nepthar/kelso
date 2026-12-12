@@ -1,12 +1,6 @@
-"""Serves the sign-in host or the admin page over plain http with made-up data, for a look.
-
-  ./dev.sh preview visitor 9795
-  ./dev.sh preview admin 9797
-
-The domain accounts are johnny and maria, password "preview-password", which
-is also the admin password; grandpa is deactivated. `?as=passcode` on the
-visitor's front page signs the browser in with a passcode instead;
-`?as=nobody` signs it out.
+"""Domain accounts johnny and maria (grandpa deactivated) and the admin share the
+password "preview-password". `?as=passcode` or `?as=nobody` on the visitor's front
+page signs in with a passcode or signs out.
 """
 
 import asyncio
@@ -122,7 +116,6 @@ gw.metrics.lockout()
 
 
 def history():
-  """Made-up 24 hours from kelsod, five minutes a point."""
   since = hour - 23 * 3600
   ts = range(since, hour + 3600, 300)
   wave = [(t, 1 + math.sin((t - since) / 86400 * 2 * math.pi)) for t in ts]
@@ -164,7 +157,6 @@ async def sign_in_as(request: Request, call_next):
 
 
 def traffic():
-  """A made-up request every few seconds, as Traefik would log it."""
   paths = ["/", "/recipes", "/api/users/self", "/web/index.html", "/missing"]
   n = 0
   while True:

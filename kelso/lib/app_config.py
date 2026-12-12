@@ -1,7 +1,7 @@
 """An app's config values: its manifest's defaults with what is stored laid over.
 
 `resolve_value` is the one place a config value is worked out; everything that
-reads an app's config, from compose to the web UI, asks it.
+reads an app's config asks it.
 """
 
 from __future__ import annotations
@@ -23,21 +23,18 @@ class ConfigSource(StrEnum):
   DEFAULT = "default"
   SET = "set"
   GENERATED = "generated"
-  # A subdomain kelso keeps while the app's routes are published, so a new
-  # default in the manifest does not move them.
+  # Kept while routes are published, so a new manifest default cannot move them.
   PUBLISHED = "published"
-  # No value: required and not set, or a secret not generated yet.
   MISSING = "missing"
 
 
 @dataclass(frozen=True)
 class ResolvedValue:
   config: AppConfig
-  # None when there is none, or a stored secret cannot be decrypted.
+  # Also None when a stored secret cannot be decrypted.
   value: str | None
   source: ConfigSource
-  # Why a stored value was passed over, if one was: start refuses until it is
-  # set again or unset.
+  # Start refuses until this value is set again or unset.
   problem: str | None = None
 
   @property
@@ -50,7 +47,6 @@ class ResolvedValue:
 
 
 def resolve_value(spec: AppSpec, store: AppStore | None, name: str) -> ResolvedValue:
-  """Config `name` of `spec`'s app; `store` None reads the manifest alone."""
   config = spec.config[name]
   try:
     entry = store.stored_config(name) if store is not None else None
@@ -92,7 +88,6 @@ def _option_problem(name: str, value: str) -> str | None:
 
 
 def unset_refusal(spec: AppSpec, name: str) -> str | None:
-  """Why config `name` cannot go back to the manifest's default, if it cannot."""
   config = spec.config.get(name)
   if config is None:
     return (
@@ -114,7 +109,6 @@ def unset_refusal(spec: AppSpec, name: str) -> str | None:
 
 
 def unset_config(spec: AppSpec, store: AppStore, name: str) -> bool:
-  """Put `name` back to the manifest's default; whether anything was stored."""
   if refusal := unset_refusal(spec, name):
     raise ValueError(refusal)
   if store.stored_config(name) is None:

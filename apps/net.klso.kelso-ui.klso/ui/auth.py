@@ -4,20 +4,15 @@ import os
 import sys
 import time
 
-# Kelso is a single-user application, there is only one admin password
-
 COOKIE = "kelso_session"
 SESSION_SECONDS = 7 * 24 * 3600
 
 PASSWORD = os.environ.get("ADMIN_PASSWORD", "").strip()
 
-# For running the UI on a dev machine. The manifest fixes the container's env,
-# so a deployed kelso-ui cannot be switched into this through `kelso config`.
+# The manifest fixes the container's env, so `kelso config` cannot set this.
 DEV_NO_AUTH = os.environ.get("KELSO_UI_NO_AUTH") == "1"
 
-# For a deployed kelso-ui on a machine that exists to be tested: the
-# `no_password` config turns the password off only when it is exactly this.
-# Long and silly on purpose, so nobody sets it by accident or out of habit.
+# Long and silly so nobody sets it by accident.
 NO_PASSWORD_PHRASE = "i-swear-im-just-testing-this"
 TESTING_NO_PASSWORD = os.environ.get("KELSO_UI_NO_PASSWORD") == NO_PASSWORD_PHRASE
 
@@ -70,5 +65,5 @@ def valid(cookie):
 
 
 def is_open(path):
-  # The stripes are on the sign-in page, to tell hosts apart before signing in.
+  # The stripes tell hosts apart before sign-in.
   return path in ("/login", "/stripes.css") or path.startswith("/static/")

@@ -1,5 +1,3 @@
-"""The admin FastAPI app (:8001): HTML management pages, access-log tailer, and /api."""
-
 import asyncio
 import hmac
 import json
@@ -25,7 +23,7 @@ import apps
 
 log = logging.getLogger("kelso.gw")
 DRAWN_ICON = web.HERE / "static" / "icons" / "app.svg"
-# What an app sends is served from this origin, so it may not run anything.
+# Icons come from apps but are served from this origin: they must not run anything.
 ICON_HEADERS = {
   "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
   "X-Content-Type-Options": "nosniff",
@@ -52,7 +50,6 @@ class RouteGroup(NamedTuple):
   title: str
   note: str
   empty: str
-  # (app, its access, how many passcodes and grants let visitors in)
   apps: list[tuple[apps.App, db.Access, int]]
 
 
@@ -61,7 +58,6 @@ def _done(to: str) -> RedirectResponse:
 
 
 def _check_app_account(app: apps.App, account: str | None) -> None:
-  """Raises ValueError unless the gateway can sign a visitor in to the app as this account."""
   if account and not app.signs_in_as_account:
     raise ValueError(
       f"{app.name} cannot sign anyone in as an account, only pass through."
@@ -76,11 +72,10 @@ def _check_passcode(value: str) -> None:
 
 
 def _requests(access_log: Path, after: int | None):
-  """Requests Traefik logged past byte `after` of its access log, and where to read next."""
   try:
     with access_log.open("rb") as f:
       size = os.fstat(f.fileno()).st_size
-      # No place yet, or the log was emptied since: start near its end.
+      # after > size: the log was truncated since.
       fresh = after is None or after > size
       start = max(0, size - ACCESS_LOG_TAIL) if fresh else after
       f.seek(start)
@@ -90,7 +85,7 @@ def _requests(access_log: Path, after: int | None):
   if fresh and start:
     cut = data.find(b"\n") + 1
     data, start = data[cut:], start + cut
-  # A line longer than one read is skipped, or the reader would never get past it.
+  # A line longer than one read is skipped, or the reader would stall on it.
   whole = data.rfind(b"\n") + 1 or (len(data) if len(data) == ACCESS_LOG_TAIL else 0)
   rows = []
   for line in data[:whole].splitlines():
@@ -98,7 +93,7 @@ def _requests(access_log: Path, after: int | None):
       entry = json.loads(line)
     except ValueError:
       continue
-    # The admin page's own requests would fill the log it is showing.
+    # Else the page's own polling fills the log it shows.
     if entry.get("entryPointName") == "admin":
       continue
     rows.append(
@@ -117,13 +112,11 @@ def _requests(access_log: Path, after: int | None):
 
 
 def build_admin(gw) -> FastAPI:
-  """Builds the admin FastAPI app bound to `gw`, including `/api/routes`."""
   app_web = gw.web
   store = gw.store
   routes = gw.routes
   kelsod = gw.kelsod
   cfg = gw.config
-  # A just-made secret, by admin session and the page that shows it, once.
   shown_once: dict[tuple[str, str], str] = {}
   icon_slots = asyncio.Semaphore(2)
 
@@ -145,10 +138,10 @@ def build_admin(gw) -> FastAPI:
     if path.startswith("/static/") or path == "/stripes.css":
       return await call_next(request)
     if request.method == "POST":
-      # Always https to the browser: Traefik ends TLS in front of this listener.
+      # Always https: Traefik ends TLS in front of this listener.
       if not app_web.same_origin(request, f"https://{request.headers.get('host')}"):
         return app_web.message(request, "This form was sent from another site.", 403)
-    # The Status page asks for new requests by itself, which is not the admin using it.
+    # The Status page polls this itself; that is not the admin being active.
     polling = path == "/admin/status/requests"
     cookie = request.cookies.get(app_web.admin_cookie)
     if path == "/admin/sign-in" or store.admin_session(cookie, slide=not polling):
@@ -168,15 +161,12 @@ def build_admin(gw) -> FastAPI:
     )
 
   def _show_once(request, where: str, secret: str) -> RedirectResponse:
-    """Sends the admin to `where`, which shows this secret the one time."""
     shown_once[(request.cookies.get(app_web.admin_cookie, ""), where)] = secret
     return _done(where)
 
   def _shown_once(request) -> str:
     key = (request.cookies.get(app_web.admin_cookie, ""), request.url.path)
     return shown_once.pop(key, "")
-
-  # -- Admin sign-in / sign-out -----------------------------------------------
 
   def _sign_in_page(request, error="", status=200):
     return app_web.page(request, "admin_sign_in.html", status, error=error)
@@ -193,7 +183,7 @@ def build_admin(gw) -> FastAPI:
     address = web.client_address(request)
 
     async def matches():
-      # kelso will not start the app with admin_password unset; empty never matches.
+      # An empty admin_password must never match.
       return bool(cfg.admin_password) and hmac.compare_digest(
         password.encode(), cfg.admin_password.encode()
       )
@@ -232,10 +222,7 @@ def build_admin(gw) -> FastAPI:
   async def admin_root():
     return RedirectResponse("/admin/status", status_code=303)
 
-  # -- Status -----------------------------------------------------------------
-
   def _certificates(loaded_apps):
-    """Each certificate the gateway serves: its names and who issues it."""
     nested = sorted(
       {
         f"*.{parent}"
@@ -293,10 +280,7 @@ def build_admin(gw) -> FastAPI:
     store.end_visitor_session(sid)
     return _done("/admin/status")
 
-  # -- Routes & access --------------------------------------------------------
-
   def _route_groups(loaded_apps, access, counts) -> list[RouteGroup]:
-    """The routed apps by who made their routes: kelso, each token, then this page."""
     by_maker: dict[str, list] = {}
     for app in sorted(loaded_apps.values(), key=lambda a: a.name):
       row = (app, access.get(app.id, db.Access()), counts.get(app.id, 0))
@@ -366,7 +350,7 @@ def build_admin(gw) -> FastAPI:
 
   @admin.get("/admin/icons/{app_id}")
   async def admin_icon(app_id: str):
-    # Slow icons share the default executor with sign-ins, so take only a little of it.
+    # Shares the default executor with sign-ins; take only a little of it.
     async with icon_slots:
       found = await asyncio.to_thread(gw.app_icon, app_id)
     kind, body = found or ("image/svg+xml", DRAWN_ICON.read_bytes())
@@ -441,7 +425,6 @@ def build_admin(gw) -> FastAPI:
 
   @admin.post("/admin/routes/delete")
   async def delete_routes(app: str = Form()):
-    """Removes every route an app has here. One added on this page goes entirely."""
     for row in store.app_routes(app):
       store.delete_route(row["subdomain"])
     if app.startswith(apps.OWN):
@@ -449,8 +432,6 @@ def build_admin(gw) -> FastAPI:
     kelsod.clear_cache(app)
     gw.write_traefik()
     return _done("/admin/routes")
-
-  # -- Domain accounts & grants -----------------------------------------------
 
   def _domain_accounts_page(request, error="", status=200, add=None):
     return _admin_page(
@@ -487,7 +468,6 @@ def build_admin(gw) -> FastAPI:
       back=ACCOUNTS,
       error=error,
       domain_account=domain_account,
-      # (the grant, its app if still routed, that app's access)
       grants=[(g, loaded_apps.get(g["app"]), access.get(g["app"])) for g in grants],
       ungranted=sorted(
         (a for a in loaded_apps.values() if a.id not in have), key=lambda a: a.name
@@ -501,7 +481,6 @@ def build_admin(gw) -> FastAPI:
     return _domain_account_page(request, aid, new_password=_shown_once(request))
 
   def _did(what, aid, *more):
-    """One log line for something the admin did to a domain account."""
     found = store.domain_account(aid)
     name = found["username"] if found else aid
     log.info("admin %s domain_account=%s%s", what, name, "".join(f" {m}" for m in more))
@@ -526,7 +505,6 @@ def build_admin(gw) -> FastAPI:
 
   @admin.post(ACCOUNTS + "/{aid}/password")
   async def reset_password(request: Request, aid: int):
-    """Gives a domain account a made-up password, shown once, and ends its sessions."""
     if not store.domain_account(aid):
       return _domain_account_page(request, aid)
     password = secrets.token_urlsafe(9)
@@ -578,8 +556,6 @@ def build_admin(gw) -> FastAPI:
     store.delete_grant(domain_account, app)
     _did("took a grant from", domain_account, f"app={app}")
     return _done(f"{ACCOUNTS}/{domain_account}")
-
-  # -- Passcodes --------------------------------------------------------------
 
   def _passcodes_page(request, error="", status=200, add=None):
     loaded_apps = routes.loaded()
@@ -655,8 +631,6 @@ def build_admin(gw) -> FastAPI:
   async def end_passcode_sign_ins(pid: int):
     store.end_passcode_sign_ins(pid)
     return _done("/admin/passcodes")
-
-  # -- Settings & tokens ------------------------------------------------------
 
   def _settings_page(request, error="", status=200, new_key=""):
     return _admin_page(

@@ -40,7 +40,6 @@ class FakeDocker:
     return json.loads(path.read_text()) if path.exists() else []
 
   def call(self, args: list[str], cwd: Path, stdout=None, stderr=None, env=None):
-    # Where the `app` volume links pointed at the moment of the call.
     app_volumes = cwd / "volumes" / "app"
     app_links = (
       {p.name: os.readlink(p) for p in sorted(app_volumes.iterdir())}
@@ -166,7 +165,6 @@ class FakeDocker:
 
 
 def _compose_app(cwd: Path) -> tuple[str, str]:
-  """`(app_id, project)` for the compose file in `cwd`."""
   compose = cwd / "compose.yml"
   doc = (
     (yaml.load(compose.read_text(), Loader=_YAML) or {}) if compose.is_file() else {}

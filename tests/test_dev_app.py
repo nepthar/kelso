@@ -1,5 +1,3 @@
-"""`kelso load --dev`: a loaded app whose app folders link to its bundle folder."""
-
 import json
 from pathlib import Path
 

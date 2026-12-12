@@ -16,7 +16,7 @@ from frontdoor import same_origin
       {"host": "10.0.0.5:10001", "x-forwarded-host": "kelso.test", "origin": ORIGIN},
       True,
     ),
-    # A sibling subdomain: same *site*, so the cookie rides along. Refused.
+    # Sibling subdomain: same site, so the cookie rides along.
     ({"host": "kelso.test", "origin": "https://jellyfin.kelso.test"}, False),
     ({"host": "kelso.test", "origin": "https://kelso.test.evil"}, False),
     ({"host": "kelso.test", "origin": "null"}, False),
@@ -94,7 +94,6 @@ def test_general_rate_limit(client, fake):
   limited = client.get("/login")
   assert "Retry-After" in limited.headers
   assert "Rate limiter hit" in limited.text
-  # Static files never answer to the limiter.
   assert client.get("/static/kelso.css").status_code == 200
 
 

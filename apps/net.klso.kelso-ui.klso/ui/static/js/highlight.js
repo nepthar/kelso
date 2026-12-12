@@ -1,4 +1,3 @@
-// A .klso.md whole in `pre.manifest`, highlighted if highlight.js loaded.
 (function () {
   if (window.hljs) {
     document.querySelectorAll("pre.manifest code.language-markdown").forEach(highlightBundle);
@@ -13,8 +12,7 @@
     return hljs.highlight(text, { language: language, ignoreIllegals: true }).value;
   }
 
-  // A .klso.md whole: hljs's markdown mode leaves a fenced block as one plain
-  // span, so each block is highlighted in its own fence's language instead.
+  // hljs's markdown mode leaves a fenced block as one plain span.
   function highlightBundle(el) {
     var out = [], prose = [], body = [], language = null;
     function flush(lines, as) {

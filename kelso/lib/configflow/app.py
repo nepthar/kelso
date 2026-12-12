@@ -41,8 +41,6 @@ def config_fields(spec: AppSpec, store: AppStore | None) -> list[ConfigField]:
         secret_set=config.secret and resolved.stored,
         desc=config.desc or "",
         section=config.section,
-        # A secret's default is a generator kelso runs at load, so nobody
-        # has to supply it.
         required=not (config.secret and config.default is not None),
         choices=option.choices if option else None,
         labels=option.labels if option else (),
@@ -81,7 +79,6 @@ def _route_fields(spec: AppSpec, ctx: KelsoCtx) -> list[ConfigField]:
       name=f"{ROUTE_PREFIX}{name}",
       value=None if picked is None else format_gateway_providers(picked),
       desc=route.desc + (" (admin: not published by default)" if route.admin else ""),
-      # Unassigned is a valid state: the route stays on its host port.
       required=False,
       section="route",
       choices=tags,
@@ -155,7 +152,6 @@ def app_config_request(spec: AppSpec, ctx: KelsoCtx) -> ConfigRequest:
 def apply_app_config(
   spec: AppSpec, response: ConfigResponse, ctx: KelsoCtx, *, pin: bool = False
 ) -> list[str]:
-  """Apply `response`; `pin` stores each config value it names as the operator's."""
   from kelso.lib.lifecycle import apply_config_sets, assign_route, bind, set_network
 
   store = ctx.app_store(spec.app)
@@ -182,14 +178,10 @@ def apply_app_config(
   return [name for name, _ in changed] + unset
 
 
+# With `pin`, a config value counts unless the operator already set it.
 def changed_values(
   request: ConfigRequest, response: ConfigResponse, pin: bool = False
 ) -> list[tuple[str, str]]:
-  """The response's values that change what's stored; raises if any is invalid.
-
-  A form sends back every value it shows, so one equal to what it showed is no
-  change. With `pin`, a config value counts unless the operator already set it.
-  """
   errors = request.validate(response.values)
   if errors:
     raise ValueError("; ".join(errors))

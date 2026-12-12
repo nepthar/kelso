@@ -1,7 +1,5 @@
-"""Metric readings and their rollups, in one SQLite file (var/metrics.db).
-
-Owns the tables and what is asked of them. What gets measured is metric.py's;
-how long each tier is kept is rollup.py's.
+"""Metric readings and their rollups, in var/metrics.db. What gets measured is
+metric.py's; how long each tier is kept is rollup.py's.
 """
 
 import sqlite3
@@ -10,9 +8,6 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-# A reading is ~21 bytes: its series by number, and no index but the primary
-# key, which keeps one series' readings together in time order for a graph.
-# The daily rollup and trim scan the whole table instead.
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS series (id INTEGER PRIMARY KEY, key TEXT NOT NULL UNIQUE);
 CREATE TABLE IF NOT EXISTS readings (
@@ -25,7 +20,6 @@ CREATE TABLE IF NOT EXISTS rollups (
   PRIMARY KEY (tier, series, t)
 ) WITHOUT ROWID;
 """
-# Every series whose key starts with :prefix.
 HAS_PREFIX = "key >= :prefix AND key < :prefix || char(1114111)"
 
 
@@ -50,14 +44,12 @@ class MetricDB:
 
   @property
   def _con(self) -> sqlite3.Connection:
-    """This thread's connection: kelsod's threads and the CLI all write here."""
     con = getattr(self._local, "con", None)
     if con is None:
       # Autocommit: every statement here is a whole change.
       con = sqlite3.connect(self.path, timeout=10, isolation_level=None)
-      # WAL lets a graph be read while a reading is written. With it, NORMAL
-      # syncs at a checkpoint and not at every write: a power cut can lose the
-      # last readings, never the file.
+      # With WAL, NORMAL syncs only at a checkpoint: a power cut can lose the last
+      # readings, never the file.
       con.execute("PRAGMA journal_mode = WAL")
       con.execute("PRAGMA synchronous = NORMAL")
       con.execute("PRAGMA temp_store = MEMORY")
@@ -80,7 +72,6 @@ class MetricDB:
     )
 
   def latest(self, prefix: str, since: int = 0) -> dict[str, Reading]:
-    """Each key's newest reading, for keys starting with `prefix` read since `since`."""
     if not self.path.is_file():
       return {}
     query = (
@@ -94,7 +85,6 @@ class MetricDB:
   def bucketed(
     self, prefix: str, bucket_s: int, start: int, end: int
   ) -> dict[str, list[Rollup]]:
-    """Rollups of the readings taken in [start, end), oldest bucket first."""
     query = (
       "SELECT key, t - t % :b AS bucket, min(v), max(v), avg(v)"
       " FROM series JOIN readings ON series = id"
@@ -120,7 +110,6 @@ class MetricDB:
     return by_key
 
   def stored_until(self, tier: str, bucket_s: int) -> int:
-    """Where the first bucket this tier has not stored starts."""
     if not self.path.is_file():
       return 0
     (newest,) = self._con.execute(
@@ -129,7 +118,6 @@ class MetricDB:
     return 0 if newest is None else newest + bucket_s
 
   def roll_up(self, tier: str, bucket_s: int, end: int, keep_from: int) -> int:
-    """Store the tier's finished buckets before `end`; drop its rollups before `keep_from`."""
     start = self.stored_until(tier, bucket_s)
     written = self._con.execute(
       "INSERT INTO rollups"
@@ -141,7 +129,6 @@ class MetricDB:
     return written
 
   def drop_readings(self, before: int) -> None:
-    """Drop readings from before `before`, and the series that then have nothing."""
     self._con.execute("DELETE FROM readings WHERE t < ?", (before,))
     self._con.execute(
       "DELETE FROM series"

@@ -1,6 +1,4 @@
-/* The look (visual-direction.md): type, borders and color, drawn flat over the
-   theme's tokens. kelso.css holds the layout. No color literal here: a color
-   is a token, and the racing stripes' three come from /stripes.css. */
+/* No color literal here: a color is a token; the stripes' come from /stripes.css. */
 /* Plex Sans is vendored in its Text and SemiBold cuts only, so Text stands in
    for both 400 and 500; Plex Mono in Text only. */
 @font-face {
@@ -30,9 +28,7 @@ h3 { font-size: 13px; font-weight: 600; }
 code { background: var(--strip); border-radius: 2px; }
 pre code { background: none; }
 
-/* --- the frame ------------------------------------------------------------ */
 .side { background: var(--panel); border-right: 1px solid var(--line); }
-/* The one decoration, and the one gradient: three bands that tell hosts apart. */
 .stripes {
   background: linear-gradient(135deg, transparent 0 9px, var(--stripe-1) 9px 17px, transparent 17px 20px,
     var(--stripe-2) 20px 28px, transparent 28px 31px, var(--stripe-3) 31px 39px, transparent 39px);
@@ -64,7 +60,6 @@ pre code { background: none; }
 .headnote { color: var(--ink-3); }
 .toolbar-sep { background: var(--line); }
 
-/* --- cards and tabs ------------------------------------------------------- */
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 3px; }
 .card-head { background: var(--strip); border-bottom: 1px solid var(--line); border-radius: 2px 2px 0 0; }
 .card-head h2 { color: var(--ink-2); }
@@ -74,7 +69,6 @@ pre code { background: none; }
 .fold-card[open] > summary::before { border: 4px solid transparent; border-top-color: var(--ink-3); border-bottom: 0; }
 .fold-card > summary:hover h2 { color: var(--ink); }
 .card-note { font-size: 12px; color: var(--ink-2); }
-/* The selected tab is cut out of the strip and joined to the body. */
 .card-head [role=tab] { border: solid transparent; border-width: 0 1px; font-size: 12px; }
 .card-head [role=tab] > a { color: var(--ink-2); text-decoration: none; }
 .card-head [role=tab]:not([aria-selected=true]) > a:hover { color: var(--ink); }
@@ -86,7 +80,6 @@ pre code { background: none; }
   color: var(--ink); font-weight: 600; border-bottom-color: var(--ink);
 }
 
-/* --- tables --------------------------------------------------------------- */
 th { font-size: 12px; font-weight: 500; color: var(--ink-3); border-bottom: 1px solid var(--line); }
 td { border-bottom: 1px solid var(--strip); }
 tbody tr:last-child td { border-bottom: 0; }
@@ -109,8 +102,6 @@ tr.now-cursor td::before { border-top: 1px solid var(--ink-3); }
 tr.now-cursor span { background: var(--panel); color: var(--ink-3); font-size: 11px; }
 .empty { color: var(--ink-3); }
 
-/* --- status --------------------------------------------------------------- */
-/* A square and its words; stopped unless it says otherwise. */
 .status { font-size: 12px; font-weight: 500; color: var(--ink-3); }
 .mark { background: var(--off); }
 .status.ok { color: var(--ok); }
@@ -126,21 +117,18 @@ tr.now-cursor span { background: var(--panel); color: var(--ink-3); font-size: 1
 ul.access-card > li.access-item.danger .access-cat { color: var(--danger); }
 ul.access-card > li.access-item.danger .access-sum { font-weight: 600; }
 
-/* --- controls ------------------------------------------------------------- */
 button, a.btn, a.btn:visited {
   font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line);
   border-radius: 3px; cursor: default; text-decoration: none;
 }
 button:not(:disabled):hover, a.btn:hover { background: var(--strip); }
 button:disabled { color: var(--off); }
-/* The primary button: one to a page. An outline, never a fill. */
 :is(button, a.btn, a.btn:visited).default {
   background: var(--primary-wash); border-color: var(--link); color: var(--link); font-weight: 600;
 }
 :is(button, a.btn).default:not(:disabled):hover { background: var(--primary-wash); text-decoration: underline; }
 button.default:disabled { background: var(--panel); border-color: var(--line); color: var(--off); }
 button.danger:not(:disabled) { color: var(--danger); }
-/* A filled glyph takes the text color; Start and Stop take their own. */
 .mdi { fill: currentColor; }
 button.tone-go:not(:disabled) .mdi { fill: var(--ok); }
 button.tone-stop:not(:disabled) .mdi { fill: var(--danger); }
@@ -166,12 +154,9 @@ input::placeholder { color: var(--ink-3); }
 .multi-pick-menu label:hover { background: var(--strip); }
 .cfg-form .cfg-actions, .net-actions { border-top: 1px solid var(--strip); }
 
-/* --- notices -------------------------------------------------------------- */
 #job-warn, .notice { background: var(--notice); border: 1px solid var(--notice-line); border-radius: 3px; }
 .notice.error > b:first-child { color: var(--danger); }
 
-/* --- dialogs -------------------------------------------------------------- */
-/* No shadow and no scrim: a dialog is told from the page by its ink edge. */
 dialog.modal { background: var(--panel); color: var(--ink); border: 1px solid var(--ink); border-radius: 3px; }
 dialog.modal::backdrop { background: transparent; }
 .modal-foot { border-top: 1px solid var(--line); }
@@ -179,13 +164,10 @@ dialog.modal::backdrop { background: transparent; }
 .job-choice:has(input:checked) { border-color: var(--ink); background: var(--strip); }
 .job-choice:has(input:disabled) { color: var(--ink-3); }
 
-/* --- wells: logs and terminals -------------------------------------------- */
 pre { background: var(--well); color: var(--well-fg); border-radius: 3px; }
 .job-out { border-left: 2px solid var(--well-dim); }
 .job-out.ok { border-left-color: var(--ok); }
 .job-out.bad { border-left-color: var(--danger); }
-/* The run's state: a bordered bar whose left edge takes the state's color, so
-   the end of a run shows at a glance with the output folded away. */
 .job-state { border: 1px solid var(--line); border-left: 3px solid var(--off); border-radius: 3px; }
 .job-state.ok { border-left-color: var(--ok); }
 .job-state.danger { border-left-color: var(--danger); }
@@ -200,14 +182,11 @@ pre { background: var(--well); color: var(--well-fg); border-radius: 3px; }
 .job-fold[open] > summary::before { border: 4px solid transparent; border-top-color: currentColor; border-bottom: 0; }
 .logs-out { border-radius: 0; border-left: 0; }
 .terminal { background: var(--term-bg); font: 12px var(--mono); }
-/* xterm.css paints this #000 (as `.xterm .xterm-viewport`, and loads later); the
-   theme only reaches the element inside it. */
+/* xterm.css paints this #000 (`.xterm .xterm-viewport`, loaded later). */
 .terminal .xterm .xterm-viewport { background: var(--term-bg); }
-/* A manifest is read on the panel, not in the well. */
 pre.manifest { background: var(--panel); color: var(--ink); border-radius: 0 0 2px 2px; line-height: 1.5; }
 .hljs-comment { color: var(--ink-3); font-style: italic; }
 .hljs-section { font-weight: 600; }
-/* A TOML document set out again: what frames a value is fainter than the value. */
 .toml-p { color: var(--ink-3); }
 .toml-k { color: var(--code-key); }
 .toml-h { font-weight: 500; }
@@ -220,18 +199,15 @@ pre.manifest { background: var(--panel); color: var(--ink); border-radius: 0 0 2
 .hljs-string, .hljs-number, .hljs-literal { color: var(--ink-2); }
 .hljs-punctuation, .hljs-meta { color: var(--ink-3); }
 
-/* --- Repos ---------------------------------------------------------------- */
 .bundle-warn { background: var(--attention-wash); color: var(--ink); border-radius: 2px; font-size: 12px; }
 pre.bundle-error { font-size: 11px; }
 
-/* --- A section folded until asked for -------------------------------------- */
 .fold > summary { cursor: default; color: var(--ink-3); border-top: 1px solid var(--strip); border-bottom: 1px solid var(--strip); }
 .fold > summary::before { border: 4px solid transparent; border-left-color: var(--ink-3); border-right: 0; }
 .fold[open] > summary::before { border: 4px solid transparent; border-top-color: var(--ink-3); border-bottom: 0; }
 .fold > summary > h3 { border: 0; }
 .fold > summary:hover { background: var(--foot); }
 
-/* --- Host overview and disk usage ------------------------------------------ */
 .track + .track:not(.axis) { border-top: 1px solid var(--strip); }
 .track-head h3 { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-2); }
 .gauge-value { font: 600 16px var(--mono); border-radius: 2px; }
@@ -239,22 +215,17 @@ pre.bundle-error { font-size: 11px; }
 .gauge-value.danger { color: var(--danger); }
 .fact { font-size: 12px; color: var(--ink-3); }
 .fact .mono { color: var(--ink); }
-/* The graph: 0% and 100% ruled, 50% a hairline, time running left to right. */
 .graph-plot {
   border-top: 1px solid var(--strip); border-bottom: 1px solid var(--line-strong);
   background: linear-gradient(var(--strip), var(--strip)) 0 50% / calc(100% - var(--gutter)) 1px no-repeat;
 }
 .graph-plot polygon { fill: var(--strip); }
-/* Past a week each point is an hour or a day: the band is its low to its high. */
 .graph-plot polygon.band { fill: var(--line-strong); }
 .graph-plot polyline { fill: none; stroke: var(--ink); stroke-width: 1.25; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-/* The activity lane: a mark a column, taller the more kelso did in it. */
 .lane { border-bottom: 1px solid var(--line-strong); }
 .lane rect { fill: var(--ink); }
 .lane rect.routine { fill: var(--off); }
 .lane rect.failed { fill: var(--danger); }
-/* A row of the Apps table is pointed at: the total steps back, and the row's
-   share is drawn over it. */
 .track-plot .share { display: none; }
 .track-plot .share.shown { display: inline; }
 .graph-plot .share polygon { fill: var(--ink-3); }
@@ -286,7 +257,6 @@ pre.bundle-error { font-size: 11px; }
 .swatch { border: 1px solid var(--line); border-radius: 2px; }
 .swatch.mine { background: var(--ink); } .swatch.other { background: var(--off); } .swatch.free { background: var(--panel); }
 
-/* --- Loaded apps: a grid of app cards (pages/apps.html) ---------------------- */
 .tile-name > a, .tile-name > a:visited { font-size: 14px; font-weight: 600; color: var(--ink); text-decoration: none; }
 .tile-name > a:hover { text-decoration: underline; }
 .tile-id { font: 11px var(--mono); color: var(--ink-3); }
@@ -309,7 +279,6 @@ pre.bundle-error { font-size: 11px; }
   .side-toggle:focus-visible + .side-burger { outline: 2px solid var(--ink); outline-offset: 1px; }
 }
 
-/* --- the single app page, shells and logs ---------------------------------- */
 .menu > summary {
   color: var(--ink); background: var(--panel); border: 1px solid var(--line);
   border-radius: 3px; cursor: default;
@@ -324,7 +293,6 @@ td.links .via { font-size: 11px; color: var(--ink-3); }
 td.links a { font: 12px var(--mono); }
 a.out { font: 12px var(--mono); }
 .units .card-head [role=tab] > a { font-family: var(--mono); }
-/* The one rounded control: a scheduled job's switch, grey off, green on. */
 button[role="switch"], button[role="switch"]:hover { border: 0; border-radius: 8px; background: var(--off); }
 button[role="switch"][aria-checked="true"], button[role="switch"][aria-checked="true"]:hover { background: var(--ok); }
 button[role="switch"]::after { border-radius: 50%; background: var(--panel); }

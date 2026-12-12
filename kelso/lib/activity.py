@@ -26,15 +26,12 @@ logger = logging.getLogger("kelso.activity")
 
 _running: ContextVar[Activity | None] = ContextVar("activity", default=None)
 
-# Output files kept. The logtab index outlives them.
 KEEP_RUNS = 50
 
-# Index key for runs that name no app. Distinct from `apps/kelso/run`,
-# which would belong to an app literally named "kelso".
+# Not `apps/kelso/run`: that would belong to an app named "kelso".
 KELSO_DIR = "kelso"
 
-# What a run file may be called: the timestamp-verb names `_run_file` builds.
-# One path segment, no separators -- the API reads files by this name.
+# One path segment: the API reads run files by this name.
 FILENAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.log")
 
 OK = "ok"
@@ -44,10 +41,9 @@ RUNNING = "running"
 KILLED = "killed"
 DETACH_NOTE = "\n[kelso] detaching from running activity after 5 minutes\n"
 
-# Who started a run, as `started_by` records it. Every run records one; runs
-# recorded before the field existed read back as "".
-BY_KELSOD = "kelsod"  # kelsod's own startup and schedule
-BY_CRON = "cron"  # a cron job kelsod's tick found due
+# Runs recorded before `started_by` existed read back as "".
+BY_KELSOD = "kelsod"
+BY_CRON = "cron"
 BY_CLI = "cli"
 
 
@@ -61,7 +57,6 @@ def _run_file(
   stamp = started.strftime("%Y-%m-%dT%H%M%SZ")
   middle = f"{app_id}." if app_id else ""
   path = directory / f"{stamp}.{middle}{verb}.log"
-  # A second run of one verb in the same second must not append to the first's.
   counter = 2
   while path.exists():
     path = directory / f"{stamp}.{middle}{verb}-{counter}.log"
@@ -246,7 +241,6 @@ class Activity:
     self.app = _as_app_id(app)
     self.args = dict(args or {})
     self.echo = echo
-    # Set once the file exists; `None` means the run never got that far.
     self.log: str | None = None
     self.error: str | None = None
     self._started: datetime | None = None
@@ -292,8 +286,7 @@ class Activity:
     if exc is not None:
       self.error = _describe(exc)
     if self._file is not None:
-      # The error goes to the file only; an attended caller prints it to the
-      # terminal itself on the way out.
+      # The file only: an attended caller prints the error itself.
       if self.error is not None:
         self._file.write(f"Error: {self.error}\n")
       if detached:

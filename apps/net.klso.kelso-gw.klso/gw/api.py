@@ -1,6 +1,4 @@
-"""The route management JSON API (/api/routes).
-
-The admin app's guard authenticates every /api/ request before it is routed
+"""The admin app's guard authenticates every /api/ request before it is routed
 and leaves the token's name in `request.state.made_by`.
 """
 
@@ -21,20 +19,15 @@ class RoutePayload(BaseModel):
 
 
 def build_api_router(gw) -> APIRouter:
-  """The `/api` router bound to `gw`, for an app whose guard sets `made_by`."""
   store = gw.store
   routes = gw.routes
   kelsod = gw.kelsod
   cfg = gw.config
   router = APIRouter(prefix="/api")
 
+  # A token sets `sign_in` only with an address: otherwise this host's kelsod
+  # would hand its own app's sign-in to the token's route.
   def _token_refusal(who: str, body: RoutePayload) -> str | None:
-    """Why a token may not put this route, or None.
-
-    A token sets `sign_in` only with an address, where its sign-ins are then
-    asked for: otherwise this host's kelsod would hand its own app's sign-in to
-    the token's route.
-    """
     if "@" in body.app:
       return "An app id cannot hold @."
     if body.sign_in and not store.token_address(who):
@@ -46,8 +39,7 @@ def build_api_router(gw) -> APIRouter:
   @router.get("/routes")
   async def api_list_routes(request: Request):
     who = request.state.made_by
-    # A caller sees its own apps by the ids it sent, and others' as this gateway
-    # names them.
+    # A caller sees its own apps by the ids it sent, others' by this gateway's.
     mine = "@" + who
     return {
       "domain": cfg.domain,
@@ -84,7 +76,7 @@ def build_api_router(gw) -> APIRouter:
         {"error": "sign_in.open_paths must be paths such as /api/, and not / alone"},
         status_code=400,
       )
-    # The token's name is in the app's key, so a token replaces only its own routes.
+    # The token's name in the key stops a token replacing others' routes.
     app = routes.app_key(body.app, who)
     existing = store.route(sub)
     if existing and existing["app"] != app:

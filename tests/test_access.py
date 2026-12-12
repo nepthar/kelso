@@ -51,7 +51,6 @@ compose = { pids_limit = 256 }
 """,
   )
 
-  # Secrets, isolated storage, limits and schedules are not access.
   assert _rows(spec) == [
     ("info", "Host access", "none"),
     ("info", "Outbound", "restrict — listed destinations only"),
@@ -278,7 +277,6 @@ ports = { dns = { port = "53/udp" } }
       for key in item.source:
         at = at[key]
       found.add(item.source)
-  # kelso-ui marks these lines of the manifest; a path it can't find marks nothing.
   assert found == {
     (),
     ("app", "network_mode"),

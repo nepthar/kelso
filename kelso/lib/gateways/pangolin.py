@@ -28,9 +28,8 @@ class PangolinGatewayProvider(GatewayProvider):
   KIND = "pangolin"
   REQUIRED_ARGS = ("endpoint", "org_id", "site", "api_key_secret")
 
-  # Pangolin's integration API is versioned in the path, not the host.
   API_PREFIX = "/v1"
-  # Ownership marker, in lieu of a metadata field. See the class docstring.
+  # Marks resources kelso owns: Pangolin has no metadata field.
   NAME_PREFIX = "kelso:"
 
   @classmethod
@@ -73,19 +72,14 @@ class PangolinGatewayProvider(GatewayProvider):
     kelso_domain: str,
     route_address: str,
     shared_policy: str | None = None,
-    # A string when it comes from config.toml, where every arg is one.
     timeout: float | str = 30.0,
   ):
     self.endpoint = self._https_endpoint(endpoint)
     self._api_key = api_key
     self.org_id = org_id
-    # The niceId of the Pangolin site (newt tunnel or local site) that can
-    # reach kelso. Resolved to the numeric id targets need; see _site_id.
     self.site = site
     self._resolved_site_id: int | None = None
     self.kelso_domain = kelso_domain
-    # LAN IP/hostname of the docker host Pangolin forwards traffic to. The
-    # app's published port is reachable there.
     self.route_address = route_address
     self.shared_policy = shared_policy or None
     self._resolved_policy_id: int | None = None
@@ -102,8 +96,6 @@ class PangolinGatewayProvider(GatewayProvider):
         f"set args.endpoint to https://<host> and serve the API over TLS"
       )
     return endpoint
-
-  # ── low-level request helper ──────────────────────────────────────────
 
   def _failure(
     self, method: str, path: str, resp: requests.Response, action: str
@@ -156,8 +148,6 @@ class PangolinGatewayProvider(GatewayProvider):
     body = resp.json() if resp.content else {}
     return body.get("data") if isinstance(body, dict) else body
 
-  # ── sites ─────────────────────────────────────────────────────────────
-
   def _site_id(self) -> int:
     if self._resolved_site_id is None:
       data = (
@@ -171,8 +161,6 @@ class PangolinGatewayProvider(GatewayProvider):
         )
       self._resolved_site_id = int(site_id)
     return self._resolved_site_id
-
-  # ── shared policies ───────────────────────────────────────────────────
 
   def _policy_id(self) -> int | None:
     if not self.shared_policy:
@@ -211,8 +199,6 @@ class PangolinGatewayProvider(GatewayProvider):
       json={"resourcePolicyId": policy_id},
     )
 
-  # ── domains ───────────────────────────────────────────────────────────
-
   def _domain(self) -> dict | None:
     data = self._request("GET", f"/org/{self.org_id}/domains", "listOrgDomains") or {}
     for domain in data.get("domains", []):
@@ -228,8 +214,6 @@ class PangolinGatewayProvider(GatewayProvider):
         f"add it in Pangolin before publishing routes there"
       )
     return domain["domainId"]
-
-  # ── resources ─────────────────────────────────────────────────────────
 
   def _resources(self) -> list[dict]:
     # pageSize defaults to 20; ask for the lot so paging never hides a route.
@@ -283,8 +267,6 @@ class PangolinGatewayProvider(GatewayProvider):
 
   def _domain_name(self, subdomain: str | None, domain: str) -> str:
     return f"{subdomain}.{domain}" if subdomain else domain
-
-  # ── GatewayProvider interface ───────────────────────────────────────────
 
   def validate(self) -> list[str]:
     try:
@@ -350,7 +332,6 @@ class PangolinGatewayProvider(GatewayProvider):
         raise GatewayProviderError(
           f"Pangolin did not return a resource id when creating {domain_name}"
         )
-      # Nothing to clear on a resource that did not exist a moment ago.
       resource = {**resource, "targets": []}
 
     self._set_target(resource, route.port, route.scheme)

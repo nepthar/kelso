@@ -24,22 +24,18 @@ from kelso.lib.util import refuse_root
 
 logger = logging.getLogger("kelsod")
 
-# Owner and group only. The group is the whole access-control story: anything
-# that can open this socket can run every verb the API exposes, which is why
-# the API exposes no verb that can define a new app.
+# Anything that can open this socket can run every API verb, which is why no
+# verb can define a new app.
 SOCKET_MODE = 0o660
 
-# sun_path is 104 bytes on macOS and 108 on Linux. Binding past it fails with
-# "AF_UNIX path too long", which says nothing about which path or what to do.
+# sun_path on macOS (108 on Linux). Past it, bind fails naming no path.
 MAX_SOCKET_PATH = 104
 
 BACKLOG = 128
 
-# How long kelsod waits before starting apps, so the network an app's routes
-# are published on can come up first at boot.
+# Lets the network that apps' routes publish on come up first at boot.
 BOOT_DELAY = 30
 
-# Addresses that only a process on this machine can reach.
 LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
 
 
@@ -86,7 +82,6 @@ def _bind_unix(path: Path) -> socket.socket:
 
 def _bind_tcp(host: str, port: int, label: str = "admin API") -> socket.socket:
   if host not in LOOPBACK:
-    # Neither API has authentication: off loopback, that is the network.
     logger.warning(
       "kelsod is listening on %s:%d (%s), which is NOT loopback. It has no "
       "authentication. Use this only on a trusted network.",
@@ -121,8 +116,7 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
       raise RuntimeError("Kelso is not initialized; run `kelso system init` first")
     return KelsoCtx(loaded)
 
-  # run_group always lives and dies with kelsod. Containers restart on failure
-  # but not at boot, so bringing the rest back up is kelsod's job too.
+  # Containers restart on failure but not at boot: kelsod brings apps back up.
   updown.logger.setLevel(logging.INFO)
   ctx = ctx_factory()
   jobs = JobRunner(ctx_factory, startup_jobs=kelsod.startup_jobs == "on_startup")
@@ -213,7 +207,6 @@ def main() -> None:
     config = load_config()
     if config is None:
       raise RuntimeError("Kelso is not initialized; run `kelso system init` first")
-    # Without docker every app would read as stopped.
     missing = tool_problems()
     if missing:
       raise RuntimeError(

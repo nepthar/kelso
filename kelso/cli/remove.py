@@ -89,7 +89,6 @@ _DONE: dict[RemovalMode, str] = {
   PURGE: "Purged {app}.",
 }
 
-# How each removal asks.
 _ASKED: dict[RemovalMode, str] = {
   UNLOAD: "Unload",
   RM: "Remove",

@@ -37,7 +37,6 @@ def test_an_edit_keeps_the_comments_around_it(kelso_env, host_dir):
 
   text = kelso_env.config.read_text()
   assert "# a note the operator left" in text
-  # Everything that was there before is still there, in order.
   assert text.startswith(original.rstrip() + "\n" or original)
   assert "[host_volume.media]" in text
 
@@ -71,7 +70,6 @@ def test_add_set_and_remove_round_trip(kelso_env, host_dir):
   assert volume.path == host_dir
   assert volume.readonly is True
 
-  # Flags are the whole truth on --set, not a patch: readonly clears.
   set_host_volume(ctx_of(kelso_env), "extra", str(other))
   volume = ctx_of(kelso_env).config.host_volumes["extra"]
   assert volume.path == other
@@ -99,7 +97,6 @@ def test_config_toml_is_never_left_invalid(kelso_env):
 
   assert "not valid" in str(raised.value)
   assert kelso_env.config.read_text() == before
-  # And no half-written sibling left behind for the next command to trip on.
   assert not list(kelso_env.root.glob(".config.toml*"))
 
 

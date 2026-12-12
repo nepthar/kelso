@@ -44,15 +44,11 @@ def _backed_up_root(kelso_env):
   return kelso_env.root / "backups"
 
 
-# --- init --with-phrase ---------------------------------------------------------
-
-
 def test_init_with_phrase_keeps_the_phrase_it_is_given(kelso_env, tmp_path):
   root = tmp_path / "new"
   made = _init_with(kelso_env, root, WORDS)
   assert made.returncode == 0, made.stderr
   assert recovery.read_keyfile(root / "conf" / "master.key").seed == TEST_SEED
-  # It tells you what to do next, and does not print the phrase back.
   assert "kelso restore <backups directory>" in made.stdout
   assert recovery.phrase(TEST_SEED)[0] not in made.stdout.split("Recovery phrase")[-1]
 
@@ -64,9 +60,6 @@ def test_init_with_a_wrong_phrase_makes_nothing(kelso_env, tmp_path):
   assert refused.returncode == 1
   assert "checksum" in refused.stderr
   assert not root.exists()
-
-
-# --- purge ------------------------------------------------------------------
 
 
 def test_purge_clears_every_app_and_keeps_the_rest(kelso_env, tmp_path):
@@ -93,15 +86,11 @@ def test_purge_clears_every_app_and_keeps_the_rest(kelso_env, tmp_path):
   assert not kelso_env.app_logtab(BASIC).exists()
   assert not (kelso_env.run_root / BASIC).exists()
   assert not (kelso_env.volumes_root / "data" / BASIC).exists()
-  # What a restore needs, and what you set up, are left alone.
   assert (kelso_env.root / "config.toml").is_file()
   assert recovery.read_keyfile(kelso_env.master_keyfile).seed == TEST_SEED
   assert (kelso_env.root / "backups" / "config").is_file()
   assert bulk.is_symlink() and bulk.resolve() == bulk_disk.resolve()
   assert kelso_env.run("backup", "list").returncode == 0
-
-
-# --- restoring everything -------------------------------------------------------
 
 
 def test_restore_everything_refuses_a_kelso_that_holds_apps(kelso_env):
@@ -140,7 +129,6 @@ def test_a_new_machine_comes_back_from_the_old_ones_backups(kelso_env, tmp_path)
 
   restored = run_at(kelso_env, root, "restore", str(backups), "-y")
   assert restored.returncode == 0, restored.stderr
-  # What the old machine's root looked like, next to this one's.
   layout = restored.stdout.split("Restored kelso")[0]
   data_row = next(
     line for line in layout.splitlines() if line.startswith("volumes/data")
@@ -158,17 +146,12 @@ def test_a_new_machine_comes_back_from_the_old_ones_backups(kelso_env, tmp_path)
   assert ctx.app_store(BASIC).stored_config("admin_user").value == "alice"
   assert (data_disk / BASIC / "config" / "db.txt").read_text() == "rows"
   assert ctx.is_loaded(BASIC) and ctx.is_loaded("ports-demo")
-  # The next backup adds to the ones it came from.
   assert (root / "backups").resolve() == backups.resolve()
   listed = run_at(kelso_env, root, "backup", "list")
   assert BASIC in listed.stdout
 
-  # Restored stopped; a start brings it up.
   started = run_at(kelso_env, root, "start", BASIC)
   assert started.returncode == 0, started.stderr
-
-
-# --- the layout a state backup records ---------------------------------------------
 
 
 def test_a_state_backup_records_where_the_roots_links_pointed(kelso_env, tmp_path):
@@ -254,7 +237,6 @@ def test_restore_fetches_the_repos_the_restored_config_names(
   assert _init_with(kelso_env, root, WORDS).returncode == 0
   restored = run_at(kelso_env, root, "restore", str(backups), "-y")
   assert restored.returncode == 0, restored.stderr
-  # The branch the restored config names, not whatever init fetched.
   assert fetched == [("demos", "github://nepthar/kelso/demo-apps@backups")]
   assert "Fetched repo demos" in restored.stdout
   assert "Could not fetch repo gone: no such ref" in restored.stdout

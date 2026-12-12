@@ -74,7 +74,6 @@ metrics = { port = "9090:9091/udp" }
 """
 
 
-# ── resolution ────────────────────────────────────────────────────────────
 def test_admin_defaults_to_false():
   spec = _spec(ROUTES)
   assert spec.routes["main"].admin is False
@@ -124,11 +123,9 @@ def test_named_route_subdomain_is_prefixed():
 
 def test_port_spec_parsed_onto_route():
   spec = _spec(ROUTES)
-  # bare "8080" -> host auto-assigned, container 8080
   main = spec.routes["main"]
   assert (main.host_port, main.container_port) == (-1, 8080)
   assert main.needs_allocation is True
-  # "9090:9091/udp" -> host 9090, container 9091, udp (no allocation)
   metrics = spec.ports["metrics"]
   assert (metrics.host_port, metrics.container_port, metrics.proto) == (
     9090,
@@ -141,7 +138,6 @@ def test_port_spec_parsed_onto_route():
 def test_routes_report_their_run_unit():
   spec = _spec(ROUTES)
   assert {r.run_unit_name for r in spec.routes.values()} == {"main"}
-  # the resolved port also lands on the run unit's port map
   assert set(spec.run_units["main"].routes) == {"main", "api", "admin", "default"}
   assert set(spec.run_units["main"].ports) == {"metrics"}
 
@@ -172,7 +168,6 @@ metrics = { port = "9090" }
   assert spec.routes["metrics"].run_unit_name == "worker"
 
 
-# ── assigned-route filtering (lifecycle) ───────────────────────────────────
 def test_assigned_routes_skips_none_and_unassigned():
   spec = _spec(ROUTES)
   run_data = _run_data(spec, providers={"main": ("web",), "api": ()})
@@ -210,7 +205,6 @@ def test_the_first_provider_gives_a_route_its_url():
   )
   for order, url in [
     (("pangolin", "npm"), "https://photos.example.com"),
-    # Take the primary out and the next one up is the primary.
     (("npm",), "https://photos.home.lan"),
   ]:
     route = _assigned(spec, "main", providers=order)
@@ -264,7 +258,6 @@ def test_gateway_providers_refuse_a_bad_set(raw, match):
     parse_gateway_providers("main", raw)
 
 
-# ── validation ────────────────────────────────────────────────────────────
 def test_routes_need_no_subdomain_in_the_manifest():
   errors = _validate_routes(
     _model(
@@ -376,7 +369,6 @@ dash = { port = "8081/udp" }
     )
 
 
-# ── schema ────────────────────────────────────────────────────────────────
 def test_route_refuses_a_proto():
   with pytest.raises(ConfigError, match=r"\[run.<unit>.ports\]"):
     _spec(
@@ -435,7 +427,6 @@ bad = { port = "8080", scheme = "ftp" }
 
 
 def test_removed_top_level_routes_section_rejected():
-  # A top-level [routes] is refused.
   with pytest.raises(ConfigError):
     _spec(
       """
@@ -449,9 +440,7 @@ site = { audience = "web" }
     )
 
 
-# ── ${routes.<name>} references in [run.*.env] ────────────────────────────
 def test_env_may_reference_any_declared_route():
-  # Resolving it needs an allocated route; see test_compose.py for the value.
   spec = _spec(
     """
 [app]
@@ -598,7 +587,6 @@ def _ctx(
   return ctx
 
 
-# ── provider dispatch ──────────────────────────────────────────────────────
 def test_every_config_kind_has_a_provider():
   assert set(get_args(GatewayProviderKind)) == set(PROVIDERS)
 
@@ -611,7 +599,6 @@ def test_required_args_are_checked_against_the_tagged_block():
   conf = GatewayProviderEntry(
     kind="noop", domain="home.example", args={"endpoint": "http://x", "token": ""}
   )
-  # An empty value is as missing as an absent key, and the error names the block.
   with pytest.raises(GatewayProviderError, match=r"gateway_provider.web.args: missing"):
     Demanding._args("web", conf)
 
@@ -778,7 +765,6 @@ def test_npm_route_owners_maps_kelso_meta():
   ]
 
 
-# ── pangolin ───────────────────────────────────────────────────────────────
 SITE = "substantial-atractaspis-branchi"
 
 
@@ -882,7 +868,6 @@ def test_pangolin_names_the_wrong_endpoint_on_an_html_error():
 
   assert "not serving the integration API" in message
   assert "enable_integration_api" in message
-  # The markup itself is not echoed back at the operator.
   assert "DOCTYPE" not in message
 
 
@@ -939,7 +924,6 @@ def test_pangolin_resolves_the_site_name_once():
   assert provider._site_id() == 7
   provider._request.assert_called_once_with("GET", f"/org/acme/site/{SITE}", "getSite")
 
-  # Cached: a second route registration must not re-resolve it.
   assert provider._site_id() == 7
   assert provider._request.call_count == 1
 
@@ -985,7 +969,7 @@ domain = "home.example"
   "endpoint",
   [
     "http://pangolin.example:3003",
-    "pangolin.example:3003",  # no scheme is not an implicit https
+    "pangolin.example:3003",
     "ftp://pangolin.example",
   ],
 )
@@ -1014,7 +998,6 @@ def test_pangolin_https_endpoint_keeps_case_and_drops_trailing_slash():
 
 
 def test_pangolin_config_refuses_plaintext_endpoint(tmp_path):
-  # The refusal has to survive the config path, not just direct construction.
   ctx = _pangolin_ctx(
     tmp_path, {**PANGOLIN_ARGS, "endpoint": "http://pangolin.example"}
   )
@@ -1076,7 +1059,6 @@ def test_pangolin_register_reuses_resource_and_replaces_targets():
 
   provider.register_route(RouteSpec(app, 41001, "photos", "home.example"))
 
-  # No resource is created; the stale target is dropped before the new one.
   delete, create = provider._request.call_args_list
   assert delete.args == ("DELETE", "/target/99", "deleteTarget")
   assert create.args == ("PUT", "/public-resource/12/target", "createTarget")
@@ -1310,7 +1292,6 @@ def test_pangolin_validate_reports_missing_shared_policy():
   assert any("has no shared policy 'closed-spea-hammondii'" in e for e in errors)
 
 
-# ── preflight against the gateway provider ───────────────────────────────────
 def _assigned(
   spec, route_name: str, host_port: int = 41000, providers: tuple[str, ...] = ()
 ) -> AssignedRoute:
@@ -1418,7 +1399,6 @@ def test_noop_first_publisher_wins():
   assert provider.routes["photos"] == ":41002"
 
 
-# ── cloudflare tunnel ──────────────────────────────────────────────────────
 TUNNEL = "8a7b6c5d-4e3f-2a1b-0c9d-8e7f6a5b4c3d"
 
 
@@ -1505,7 +1485,6 @@ def test_cloudflare_register_adds_ingress_rule_and_proxied_cname():
     RouteSpec(AppID("io.test.photos"), 41000, "photos", "home.example")
   )
 
-  # The new rule lands before the catch-all, and the unrelated one is kept.
   assert api.ingress == [
     {"hostname": "other.home.example", "service": "x"},
     {
@@ -1563,7 +1542,6 @@ def test_cloudflare_register_refuses_a_hostname_it_does_not_own():
       RouteSpec(AppID("io.test.photos"), 41000, "photos", "home.example")
     )
 
-  # Refused before the tunnel config was touched.
   assert api.ingress == [{"service": "http_status:404"}]
 
 

@@ -34,10 +34,7 @@ EXITED = 1000
 IDLE = 4000
 REFUSED = 4001
 
-# Run by the new session leader: take the PTY on stdin as its controlling
-# terminal, then become the real program, so job control, window-size signals
-# and hangup work as in any terminal. preexec_fn would do it, but is not safe in
-# a threaded process.
+# Not preexec_fn: it is unsafe in a threaded process.
 _CTTY = """\
 import fcntl, os, sys, termios
 fcntl.ioctl(0, termios.TIOCSCTTY, 0)
@@ -231,7 +228,6 @@ async def _relay(
       elif message.get("text"):
         size = json.loads(message["text"]).get("resize")
         if size:
-          # The kernel tells the terminal's foreground job, as for any terminal.
           _set_size(master, int(size[0]), int(size[1]))
 
   async def idle() -> None:

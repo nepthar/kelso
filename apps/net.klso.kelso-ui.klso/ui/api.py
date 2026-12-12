@@ -8,10 +8,8 @@ from websockets.asyncio.client import connect as ws_connect
 from websockets.asyncio.client import unix_connect as ws_unix_connect
 
 SOCKET = os.environ.get("KELSO_SOCKET", "/run/kelso/conn/admin/admin.sock")
-# host:port wins over the socket when set. Docker Desktop's bind mounts cannot
-# carry AF_UNIX, so a mac host serves this over TCP instead.
+# Wins over the socket. Docker Desktop's bind mounts cannot carry AF_UNIX.
 API = os.environ.get("KELSO_API", "").strip()
-# How kelsod's activity log names this app, on every job and shell it starts.
 STARTED_BY = "kelso_ui"
 
 
@@ -57,7 +55,6 @@ def open_socket(path):
 
 
 def image(path, timeout=10):
-  """(content type, body) of an image kelsod serves at `path`, or None."""
   conn = connect(timeout)
   try:
     conn.request("GET", path)
@@ -87,8 +84,6 @@ def api(path, method="GET", payload=None, timeout=10):
     ) from e
   except OSError as e:
     hint = ""
-    # EOPNOTSUPP on a socket that is plainly there is Docker Desktop: its bind
-    # mounts cannot carry AF_UNIX, and no amount of rebinding will fix it.
     if not API and e.errno == errno.EOPNOTSUPP:
       hint = (
         " This host's bind mounts cannot carry a unix socket (Docker Desktop "

@@ -1,6 +1,4 @@
 #!/bin/sh
-# Starts Traefik with a wildcard certificate by DNS-01, which needs the DNS
-# provider's token under the name that provider reads.
 set -eu
 
 refuse() {

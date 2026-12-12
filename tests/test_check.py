@@ -1,5 +1,3 @@
-"""`kelso check`: what is wrong with a bundle, without loading it."""
-
 import json
 from pathlib import Path
 

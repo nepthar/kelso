@@ -104,10 +104,6 @@ def start_hint(app: AppID, run_data: AppRunData) -> str:
 def review(
   spec: AppSpec, ctx: KelsoCtx | None, *, human_yes: bool, batch: bool = False
 ) -> bool:
-  """Print spec's access card; ask about DANGER unless it is what is loaded.
-
-  In a batch, a card that matches what is loaded is not printed.
-  """
   items = access_card(spec, ctx)
   loaded = _loaded_spec(spec.app, ctx) if ctx is not None else None
   if loaded is not None and access_card(loaded, ctx) == items:

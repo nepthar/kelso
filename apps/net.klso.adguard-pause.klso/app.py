@@ -1,23 +1,6 @@
 #!/usr/bin/env python3
-"""
-adpause — a one-button pause for AdGuard Home.
-
-Serves:
-  GET  /        the page (bookmark this, add to home screen)
-  GET  /go      pause for PAUSE_MINUTES, plain text  <- point the physical button here
-  GET  /state   JSON: {"paused": bool, "seconds_left": int}
-  POST /pause   pause
-  POST /resume  un-pause immediately
-
-AdGuard Home does the timing itself, so protection always comes back
-even if this process dies, the phone sleeps, or the button is mashed.
-
-Config via environment:
-  AGH_URL         default http://127.0.0.1:3000
-  AGH_USER        default admin
-  AGH_PASS        (required)
-  PAUSE_MINUTES   default 15
-  PORT            default 8099
+"""AdGuard Home does the timing itself, so protection always comes back even if
+this process dies, the phone sleeps, or the button is mashed.
 """
 
 import json
@@ -38,10 +21,8 @@ def log(msg):
   print(msg, file=sys.stderr, flush=True)
 
 
-# AdGuard Home authenticates the /control API with a session cookie from
-# /control/login. It does *not* accept HTTP Basic: a 401 there comes back with
-# no `WWW-Authenticate` challenge at all, which is how this went unnoticed --
-# every call just failed as "unauthorized" with nothing to say why.
+# AdGuard Home's /control API wants a session cookie from /control/login, not
+# HTTP Basic; its 401 carries no WWW-Authenticate to say so.
 _session = {"cookie": None}
 
 
@@ -77,8 +58,7 @@ def _call(path, payload=None, retry=True):
     with urllib.request.urlopen(req, timeout=8) as r:
       body = r.read()
   except urllib.error.HTTPError as e:
-    # Sessions expire. One silent re-login, then give up so a wrong
-    # password cannot turn into a login loop.
+    # One re-login only, so a wrong password cannot loop.
     if e.code == 401 and retry:
       _session["cookie"] = None
       return _call(path, payload, retry=False)
@@ -93,7 +73,6 @@ def _call(path, payload=None, retry=True):
 
 
 def state():
-  """Ask AdGuard Home what's actually true right now."""
   s = _call("/control/status")
   if s.get("protection_enabled", True):
     return {"paused": False, "seconds_left": 0}
@@ -229,7 +208,7 @@ class Handler(BaseHTTPRequestHandler):
         )
       elif self.path == "/state":
         self._send(200, json.dumps(state()), "application/json")
-      elif self.path == "/go":  # physical button
+      elif self.path == "/go":
         pause()
         self._send(200, f"ads allowed for {PAUSE_MINUTES} min\n", "text/plain")
       else:
@@ -252,8 +231,7 @@ class Handler(BaseHTTPRequestHandler):
       self._send(502, json.dumps({"error": str(e)}), "application/json")
 
   def log_message(self, format: str, *args: object) -> None:
-    # /state is polled every 10s per open page; logging it drowns out
-    # everything worth reading. Everything else is rare and interesting.
+    # /state is polled every 10s per open page.
     if self.path != "/state":
       log(f"{self.command} {self.path}")
 

@@ -40,7 +40,6 @@ def test_rollup_keeps_each_buckets_low_high_and_average(kelso_env):
       (two_hours_ago + 360, CPU, 0.5),
       (two_hours_ago + 660, CPU, 0.3),
       (two_hours_ago + 60, "gauge/host_mem_used_ratio", 0.6),
-      # The hour and the day still filling wait for the next run.
       (NOW - 60, CPU, 0.9),
     ],
   )
@@ -56,7 +55,6 @@ def test_rollup_does_not_roll_a_bucket_up_twice(kelso_env):
   _record(ctx, [(NOW - 30 * HOUR, CPU, 0.2), (NOW - 2 * HOUR, CPU, 0.4)])
   assert rollup.rollup_metrics(ctx, NOW) == {"hourly": 2, "daily": 1}
   assert rollup.rollup_metrics(_ctx(), NOW) == {"hourly": 0, "daily": 0}
-  # An hour later one more hour has finished, and no day has.
   _record(ctx, [(NOW - 30 * 60, CPU, 0.6)])
   assert rollup.rollup_metrics(_ctx(), NOW + HOUR) == {"hourly": 1, "daily": 0}
   assert len(_rollups(ctx, rollup.HOURLY)) == 3
@@ -89,7 +87,6 @@ def test_metrics_view_buckets_a_span_by_its_length(kelso_env, monkeypatch):
   ctx = _ctx()
   _record(ctx, [(NOW - 10 * rollup.DAY, CPU, 0.2), (NOW - 26 * HOUR, CPU, 0.4)])
   rollup.rollup_metrics(ctx, NOW)
-  # Read after the job ran but before its next run: not rolled up yet.
   _record(ctx, [(NOW - 120, CPU, 0.6), (NOW - 60, CPU, 0.8)])
   monkeypatch.setattr("kelso.lib.views.datetime", _At(NOW))
 

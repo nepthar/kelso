@@ -35,7 +35,6 @@ def settings_page(page: PageDep):
 @router.post("/settings")
 async def post_settings(request: Request):
   form = await request.form()
-  # The sidebar's theme button posts from any page, and goes back to it.
   back = local_path(field(form, "next")) or "/settings"
   theme = field(form, "theme") or settings.theme()
   if theme not in themes.THEMES:
@@ -47,9 +46,8 @@ async def post_settings(request: Request):
   return see(back) if back != "/settings" else see("/settings", ok="Saved")
 
 
-# The racing stripes' colors. A stylesheet of its own because the
-# Content-Security-Policy allows no inline style; its address carries the colors,
-# so it can be kept.
+# Its own stylesheet: the CSP allows no inline style. The address carries the
+# colors, so it can be cached.
 @router.get("/stripes.css")
 def stripes_css():
   return Response(

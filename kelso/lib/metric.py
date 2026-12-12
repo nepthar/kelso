@@ -11,7 +11,6 @@ from kelso.lib.scrape import record_app_metrics
 from kelso.lib.util import path_size
 
 CPU_SAMPLE_S = 0.2
-# Busy and total CPU seconds when this process last recorded a reading.
 _cpu_before: tuple[float, float] | None = None
 # docker prints memory in binary units, and anything under 1 KiB in bytes.
 _MEM_UNITS = {"B": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3, "TiB": 1024**4}
@@ -48,7 +47,6 @@ KELSO_DIRS = (
 
 
 def record_app_volume_sizes(ctx: KelsoCtx, app: str, kinds: tuple[str, ...]) -> int:
-  """Measure one app's volumes of these kinds now, rather than at the next hour."""
   n = 0
   for kind in kinds:
     app_dir = ctx.config.volume_roots[kind] / app
@@ -107,7 +105,6 @@ def record_host_stats(ctx: KelsoCtx) -> int:
   n = 0
   cpu = cpu_used_since_last()
   if cpu is None:
-    # Nothing to measure from yet: kelsod just started, or this is a one-off run.
     cpu = cpu_used_ratio()
   if cpu is not None:
     ctx.record_gauge("host_cpu_used_ratio", cpu)
@@ -136,7 +133,6 @@ def cpu_used_ratio(*, sample_s: float = CPU_SAMPLE_S) -> float:
 
 
 def cpu_used_since_last() -> float | None:
-  """Average CPU use since this process last asked; None the first time."""
   global _cpu_before
   times = psutil.cpu_times()
   # Linux counts guest time inside user time as well.
@@ -166,7 +162,6 @@ def swap_used_ratio() -> float | None:
 class KelsoDisk:
   device: str
   mountpoint: Path
-  # Volume kinds, kelso's own directories, and host volumes as `<tag> (host)`.
   holds: tuple[str, ...]
 
   @property
@@ -236,7 +231,6 @@ def record_app_stats(ctx: KelsoCtx) -> int:
     ]
     if not stats:
       continue
-    # An app is the sum of its run units.
     ctx.record_gauge(f"cpu_used_ratio/{app_id}", sum(s.cpu for s in stats))
     ctx.record_gauge(f"mem_used_bytes/{app_id}", sum(s.mem_bytes for s in stats))
     ctx.record_gauge(f"process_count/{app_id}", sum(s.processes for s in stats))
@@ -291,7 +285,6 @@ def _pct(raw: str | None) -> float:
 
 
 def _mem_bytes(raw: str | None) -> int:
-  """The used half of docker's `454.4MiB / 1000MiB`, in bytes."""
   used = re.fullmatch(r"([0-9.]+)([A-Za-z]+)", (raw or "").split("/")[0].strip())
   if used is None or used[2] not in _MEM_UNITS:
     return 0

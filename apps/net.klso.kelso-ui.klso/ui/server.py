@@ -20,8 +20,7 @@ from pages import (
 )
 from web import STATIC, api_error, render
 
-# No OpenAPI: this app has no API consumers, and /docs would be one more
-# surface behind the same one password.
+# No /docs: one more surface behind the one password.
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.middleware("http")(front_door)
 app.add_exception_handler(ApiError, api_error)

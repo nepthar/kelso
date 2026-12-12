@@ -1,5 +1,3 @@
-"""Which loaded apps have a port of each type, read from kelso_db."""
-
 from dataclasses import dataclass
 
 from kelso.lib.kelso import KelsoCtx
@@ -13,7 +11,6 @@ class TypedPort:
 
 
 def ports_of(port_type: str, ctx: KelsoCtx) -> tuple[TypedPort, ...]:
-  """Every loaded app's port of that type, by app then name."""
   return tuple(
     sorted(
       (

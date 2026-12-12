@@ -1,23 +1,18 @@
-// A config form's Save and Cancel stay hidden until something in it has
-// changed, and go again if every change is undone. Cancel undoes them all.
 (function () {
   document.querySelectorAll(".cfg-form").forEach(function (form) {
-    // A redirect with no fragment keeps the request's, so the page comes back
-    // on the tab that was saved. Not `form.action`: the hidden input named
-    // "action" shadows it.
+    // A redirect with no fragment keeps the request's. Not `form.action`: the
+    // hidden input named "action" shadows it.
     form.addEventListener("submit", function () {
       var tab = form.querySelector('li[aria-selected="true"] a');
       var action = (form.getAttribute("action") || "").split("#")[0];
       if (tab) form.setAttribute("action", action + tab.getAttribute("href"));
     });
-    // A route's value is a hidden input that js/routepick.js sets from its
-    // `data-ui` controls, which post nothing themselves.
+    // js/routepick.js sets a route's hidden input from its `data-ui` controls.
     var controls = form.querySelectorAll(
       "input:not([type=hidden]):not([data-ui]), input[data-route-value], select:not([data-ui])"
     );
     var save = form.querySelector(".cfg-save");
     if (!controls.length || !save || save.closest(".form-buttons")) return;
-    // A checkbox's value never changes; whether it is checked does.
     function state(c) { return c.type === "checkbox" ? String(c.checked) : c.value; }
     var initial = Array.prototype.map.call(controls, state);
     function dirty() {

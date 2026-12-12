@@ -1,7 +1,3 @@
-"""Keeps the metrics small, and buckets gauges for whoever graphs them.
-Readings are kept as recorded for a week, as hourly rollups for a day longer
-and as daily rollups for a year (metricdb.py)."""
-
 import time
 from dataclasses import dataclass
 
@@ -19,7 +15,6 @@ class Tier:
   keep_s: int
 
 
-# The readings themselves, bucketed by how often they are taken; never stored.
 READINGS = Tier("readings", 5 * 60, RAW_KEEP_S)
 HOURLY = Tier("hourly", 60 * 60, 8 * DAY)
 DAILY = Tier("daily", DAY, 366 * DAY)
@@ -27,14 +22,12 @@ TIERS = (HOURLY, DAILY)
 
 
 def tier_for(span_s: int) -> Tier:
-  """The tier a span that long is drawn from: a week by the hour, more by the day."""
   if span_s <= 2 * DAY:
     return READINGS
   return HOURLY if span_s <= 7 * DAY else DAILY
 
 
 def rollup_metrics(ctx: KelsoCtx, now: int | None = None) -> dict[str, int]:
-  """Roll every finished bucket up, then drop what each tier is past keeping."""
   now = int(time.time()) if now is None else now
   db = ctx.metrics_db
   written = {
@@ -51,7 +44,6 @@ def rollup_metrics(ctx: KelsoCtx, now: int | None = None) -> dict[str, int]:
 def read_rollups(
   ctx: KelsoCtx, tier: Tier, prefix: str, since: int, now: int
 ) -> dict[str, list[Rollup]]:
-  """A tier's rollups from `since`, ending with the buckets not rolled up yet."""
   db = ctx.metrics_db
   prefix = "gauge/" + prefix
   if tier is READINGS:

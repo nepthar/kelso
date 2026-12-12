@@ -25,7 +25,6 @@ func checkAsync(e *Engine, host string) <-chan Outcome {
 
 func decide(e *Engine, name string, v Verdict) error { return e.Decide(KindTLS, httpsPort, name, v) }
 
-// waitPending waits until there are n pending domains with hits in total.
 func waitPending(t *testing.T, e *Engine, n, hits int) {
 	t.Helper()
 	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
@@ -79,7 +78,7 @@ func TestCheckIsPerListener(t *testing.T) {
 		{httpsPort, "ok.com", Denied},
 		{6443, "api.ok.com", Allowed},
 		{6443, "ok.com", Denied},
-		{9669, "redis", Denied}, // not a name-routed listener
+		{9669, "redis", Denied},
 		{1234, "ok.com", Denied},
 	} {
 		if o, _, _ := e.Check(context.Background(), tc.port, tc.host); o != tc.want {

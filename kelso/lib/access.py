@@ -1,8 +1,7 @@
 """An app's access card: what loading it gives it, shown by the CLI and kelso-ui.
 
-One item per thing the operator might object to, most dangerous first. When the
-app has saved settings (network mode, host binds, config), the items read them,
-so the card for a bundle shows what loading it would give it.
+For a bundle, the items read the app's saved settings, so the card shows what
+loading it would give it.
 """
 
 import json
@@ -46,12 +45,10 @@ class AccessItem:
   level: Level
   summary: str
   details: tuple[str, ...] = ()
-  # The manifest key this comes from, as a path; empty when no one key does.
   source: tuple[str, ...] = ()
 
 
 def access_card(spec: AppSpec, ctx: KelsoCtx | None = None) -> tuple[AccessItem, ...]:
-  """spec's access, most dangerous first, read with the app's saved settings."""
   store = ctx.existing_app_store(spec.app) if ctx is not None else None
   saved_mode = store.get_network_mode() if store is not None else None
   mode = saved_mode or spec.network_mode
@@ -62,7 +59,6 @@ def access_card(spec: AppSpec, ctx: KelsoCtx | None = None) -> tuple[AccessItem,
     *_inbound(spec, mode, assigned),
     *_sign_in(spec),
   ]
-  # A stable sort keeps the category order within each level.
   return tuple(sorted(items, key=lambda item: _LEVELS.index(item.level)))
 
 
@@ -154,7 +150,6 @@ def _outbound(spec: AppSpec, mode: str, store: AppStore | None) -> list[AccessIt
       needs = address.get_identifiers()
       if not all(n in values and values[n] == spec.config[n].default for n in needs):
         details.append(f"{name}: {target}")
-      # Open and watch already reach anything, so a chosen address adds nothing.
       elif mode in ("restrict", "ask"):
         chosen.append(
           AccessItem(
@@ -179,7 +174,6 @@ def _outbound(spec: AppSpec, mode: str, store: AppStore | None) -> list[AccessIt
 
 
 def _mode_source(spec: AppSpec, mode: str) -> tuple[str, ...]:
-  """Where the mode comes from, unless the operator's own setting replaced it."""
   return ("app", "network_mode") if mode == spec.network_mode else ()
 
 

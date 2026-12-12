@@ -17,7 +17,6 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// clientHello returns the bytes a TLS client sends first for serverName.
 func clientHello(t testing.TB, serverName string) []byte {
 	t.Helper()
 	c, s := net.Pipe()
@@ -35,7 +34,6 @@ func clientHello(t testing.TB, serverName string) []byte {
 	return append(hdr[:], body...)
 }
 
-// fragment re-splits a single handshake record into records of n bytes.
 func fragment(rec []byte, n int) []byte {
 	var out []byte
 	for body := rec[5:]; len(body) > 0; {
@@ -47,7 +45,6 @@ func fragment(rec []byte, n int) []byte {
 	return out
 }
 
-// feed writes data to one end of a pipe and returns the other.
 func feed(data []byte) net.Conn {
 	c, s := net.Pipe()
 	go func() {
@@ -128,7 +125,6 @@ func TestDNSAnswer(t *testing.T) {
 	}
 }
 
-// testProxy routes every upstream dial to addr.
 func testProxy(t testing.TB, r *Rules, addr string) (*Proxy, string, string) {
 	return testProxyN(t, r, addr, 64)
 }
@@ -308,8 +304,6 @@ func TestAskHTTPTimeoutClosesWithoutVerdict(t *testing.T) {
 	}
 }
 
-// An idle connection is closed; one busy in a single direction is not, though
-// the other direction's deadline keeps passing.
 func TestIdleTimeout(t *testing.T) {
 	pair := func() (net.Conn, net.Conn) {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -362,8 +356,6 @@ func TestIdleTimeout(t *testing.T) {
 	}
 }
 
-// After one side finishes sending, the other may go on for as long as it keeps
-// sending, and is closed once it goes quiet.
 func TestHalfCloseIsAnIdleLimit(t *testing.T) {
 	const halfIdle = 200 * time.Millisecond
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -412,7 +404,6 @@ func TestHalfCloseIsAnIdleLimit(t *testing.T) {
 	}
 }
 
-// Bytes count while the connection is still open, not only when it closes.
 func TestCountsWhileOpen(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

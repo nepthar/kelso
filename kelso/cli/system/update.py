@@ -68,7 +68,6 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
 
 
 def _post(ctx: KelsoCtx) -> None:
-  """What a newly installed kelso does to take over from the one before it."""
   print(f"Now on kelso {kelso.VERSION}.")
   with ctx.kelso_lock("system-update"):
     folder = staples.refresh(ctx.config)

@@ -43,8 +43,6 @@ image = "alpine:latest"
   assert main.volumes == {}
   assert main.routes == {}
 
-  # Every unit gets its identity in both env and labels, with no manifest
-  # having asked for it.
   assert main.environment == {
     "KLSO_ID": "demo",
     "KLSO_VERSION": "1.2.3",
@@ -86,8 +84,6 @@ env = { USER = "${admin_user}", PASS = "${admin_pass}", PORT = "${port}", PLAIN 
 
   assert spec.config["port"].has_default() is True
   assert spec.config["admin_pass"].secret is True
-  # A secret with a default is still generated per loaded app, never taken
-  # from the manifest -- so it does not count as having one.
   assert spec.config["mongo_pass"].default == "auto"
   assert spec.config["mongo_pass"].has_default() is False
 
@@ -144,8 +140,6 @@ env = { USER = "${admin_user}", LEVEL = "${log_level}" }
   assert spec.config["log_level"].desc == "internal log verbosity"
   assert spec.config["debug_key"].secret is True
 
-  # Advanced is a display hint, nothing more: an advanced name substitutes into
-  # env exactly like a plain one.
   assert spec.run_units["main"].environment["LEVEL"] == "${log_level}"
 
 
@@ -288,8 +282,6 @@ volumes = { bin = "/opt/bin", app_config = "/config", media = "/media" }
 """,
   )
 
-  # `app` volumes carry the bundle's own files, so kelso mounts them read-only
-  # whether or not the manifest said so.
   assert spec.volumes["bin"].readonly is True
   assert spec.volumes["bin"].src == "scripts"
   assert spec.volumes["bin"].desc == "shipped scripts"
@@ -301,8 +293,6 @@ volumes = { bin = "/opt/bin", app_config = "/config", media = "/media" }
   assert spec.volumes["media"].readonly is True
   assert spec.volumes["hostvol"].run_rel_path == "./volumes/host/hostvol"
 
-  # Declared but unmounted volumes still belong to the spec -- loading links
-  # them regardless of whether a run unit asked for one.
   assert set(spec.volumes) == {"bin", "app_config", "cache", "media", "hostvol"}
 
   mounts = spec.run_units["main"].volumes
@@ -337,7 +327,6 @@ dns    = { port = "53/udp" }
 """,
   )
 
-  # No host side, so kelso allocates one at start.
   primary = spec.routes["main"]
   assert primary.host_port == -1
   assert primary.needs_allocation is True
@@ -346,7 +335,6 @@ dns    = { port = "53/udp" }
   assert primary.scheme == "http"
   assert primary.run_unit_name == "main"
 
-  # Pinned host port.
   admin = spec.routes["admin"]
   assert (admin.host_port, admin.container_port) == (9000, 80)
   assert admin.needs_allocation is False
@@ -356,8 +344,6 @@ dns    = { port = "53/udp" }
   assert spec.ports["dns"].proto == "udp"
   assert spec.routes["secure"].scheme == "https"
 
-  # The reserved name "main" takes the bare app subdomain; everything else is
-  # labelled by route name.
   assert primary.subdomain("photos") == "photos"
   assert spec.routes["secure"].subdomain("photos") == "secure-photos"
 
@@ -390,8 +376,6 @@ env = { POSTGRES_DB = "app" }
 
   assert set(spec.run_units) == {"web", "db"}
 
-  # Routes are app-level, so a route declared on one unit records which unit
-  # owns it and appears once in the spec.
   assert set(spec.routes) == {"main"}
   assert spec.routes["main"].run_unit_name == "web"
 

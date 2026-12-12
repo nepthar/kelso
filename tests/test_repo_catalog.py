@@ -61,9 +61,6 @@ def _row(catalog_output: str, app_id: str) -> list[str]:
   return rows[0]
 
 
-# --- configuration ----------------------------------------------------------
-
-
 def test_main_is_always_the_first_repo(kelso_env):
   dev = kelso_env.root / "dev-apps"
   a_bundle(dev, "dev-app")
@@ -137,9 +134,6 @@ def test_two_extra_repos_may_not_share_a_name(kelso_env):
   assert str(kelso_env.config) in str(caught.value)
 
 
-# --- using an extra source --------------------------------------------------
-
-
 def test_an_app_in_a_second_source_loads_by_id(kelso_env):
   dev = kelso_env.root / "dev-apps"
   a_bundle(dev, "dev-app")
@@ -149,7 +143,6 @@ def test_an_app_in_a_second_source_loads_by_id(kelso_env):
 
   assert result.returncode == 0, result.stderr
   assert (kelso_env.run_root / "dev-app" / "compose.yml").is_file()
-  # Loaded from where it lives. Nothing is copied or linked into apps/.
   assert not (kelso_env.root / "repos" / "local" / "dev-app.klso").exists()
 
 
@@ -187,7 +180,6 @@ def test_catalog_reports_the_last_action_as_status(kelso_env):
   started = _row(kelso_env.run("repo", "list").stdout, "ports-demo")
   assert started[2] == "started"
 
-  # Not loaded, so no status of its own.
   assert _row(kelso_env.run("repo", "list").stdout, "routes-demo")[2] == "-"
 
 
@@ -204,8 +196,6 @@ def test_status_follows_the_bundle_that_is_actually_loaded(kelso_env):
     ("hrbr-dev", "started"),
   ]
 
-  # Re-loading from the other bundle is a rebinding: refused on its own, and
-  # the status stays where it was.
   assert kelso_env.run("stop", "ports-demo").returncode == 0
   from_local = kelso_env.root / "repos" / "local" / "ports-demo.klso"
   refused = kelso_env.run("load", str(from_local))
@@ -236,8 +226,6 @@ def test_a_bundle_reachable_through_two_repos_counts_twice(kelso_env):
   assert "Multiple bundles found" in by_id.stderr
 
   assert kelso_env.run("load", str(link)).returncode == 0
-  # Naming the link and naming its target are the same binding, so neither
-  # load is refused as a change of source.
   assert kelso_env.run("load", str(bundle)).returncode == 0
 
   rows = _rows(kelso_env.run("repo", "list").stdout, "dev-app")
@@ -253,9 +241,6 @@ def test_doctor_reports_a_missing_repo_directory(kelso_env):
   (problem,) = diagnose(KelsoCtx(load_config_file(kelso_env.config))).problems
   assert problem.subject == "repo gone"
   assert "is not a directory" in problem.message
-
-
-# --- one id in two sources --------------------------------------------------
 
 
 def test_an_id_in_two_sources_cannot_be_loaded_or_started_by_id(kelso_env):
@@ -294,7 +279,6 @@ def test_a_full_path_picks_which_source_to_load(kelso_env):
   assert result.returncode == 0, result.stderr
   loaded = kelso_env.run_root / "ports-demo" / "app_bundle" / "manifest.toml"
   assert "From dev" in loaded.read_text()
-  # Picking one did not add a third entry for the id.
   assert len(ctx_for(kelso_env).inventory.contested()["ports-demo"]) == 2
 
 
@@ -322,9 +306,6 @@ def test_an_ambiguous_id_still_stops_and_removes(kelso_env):
 
   assert kelso_env.run("stop", "ports-demo").returncode == 0
   assert kelso_env.run("rm", "--purge", "ports-demo", "-y").returncode == 0
-
-
-# --- binding ----------------------------------------------------------------
 
 
 def test_loading_records_the_repo_it_came_from(kelso_env):

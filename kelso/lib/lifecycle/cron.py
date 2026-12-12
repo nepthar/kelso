@@ -27,7 +27,6 @@ class CronRun:
   schedule: str
   # Aware, in the host's local zone.
   next_at: datetime
-  # Whether the unit its command runs in is up; a tick skips it otherwise.
   runnable: bool
   enabled: bool = True
 
@@ -107,7 +106,6 @@ def cron_lock_path(ctx: KelsoCtx) -> Path:
 
 
 def set_cron_enabled(ctx: KelsoCtx, app: AppID, name: str, enabled: bool) -> None:
-  """A disabled job is skipped until enabled; then it is due as if never off."""
   jobs = ctx.require_loaded_spec(app).manifest.cron
   if name not in jobs:
     have = ", ".join(jobs) or "none"

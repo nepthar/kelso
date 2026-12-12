@@ -1,10 +1,5 @@
-/* ---------------------------------------------------------------------------
-   How pages are laid out: the frame, and where each component's parts sit.
-   Nothing in this file is a color; skin.css draws everything over the theme's
-   tokens, and a property set there is not set here too.
-   --------------------------------------------------------------------------- */
+/* Layout only: skin.css draws everything, and a property set there is not set here too. */
 :root {
-  /* The terminal draws in the well. Its sixteen colors are the theme's. */
   --term-bg: var(--well);
   --term-fg: var(--well-fg);
   --term-cursor: var(--well-fg);
@@ -17,7 +12,6 @@
 html, body { margin: 0; }
 [hidden] { display: none !important; }
 
-/* --- the frame: sidebar, header bar, content ------------------------------ */
 .frame { display: flex; height: 100vh; height: 100dvh; }
 .side {
   position: relative; flex: none; width: 210px; overflow-y: auto;
@@ -57,7 +51,6 @@ html, body { margin: 0; }
 h1 { margin: 0; line-height: 24px; }
 .back { display: flex; align-items: center; justify-content: center; width: 26px; height: 24px; margin-left: -5px; }
 .back .line-icon { width: 17px; height: 17px; }
-/* An app's own icon, shown as it is. */
 .app-icon { flex: none; width: 24px; height: 24px; object-fit: contain; }
 td.name:has(> .app-icon) { position: relative; padding-left: 44px; }
 td > .app-icon { position: absolute; left: 12px; top: 50%; margin-top: -12px; }
@@ -72,7 +65,6 @@ main {
 }
 main > * { flex: none; margin-top: 0; margin-bottom: 0; }
 
-/* A page with no frame (solo.html), and the one card sign-in puts on it. */
 main.solo { min-height: 100vh; padding: 0; gap: 0; }
 main.solo:has(> .terminal) { height: 100vh; height: 100dvh; }
 main.solo:has(> .box) { align-items: center; justify-content: center; }
@@ -85,7 +77,6 @@ main.solo > .stripes { position: fixed; }
 :where(.box) .card-body { display: flex; flex-direction: column; gap: 8px; }
 .box p { margin: 0; }
 
-/* --- cards ---------------------------------------------------------------- */
 .card { min-width: 0; }
 .card-head { display: flex; flex-wrap: wrap; align-items: stretch; gap: 0 12px; padding: 0 12px; }
 .card-head h2 { margin: 0; padding: 3px 0; line-height: 17px; }
@@ -98,14 +89,11 @@ menu[role=tablist] { display: flex; flex-wrap: wrap; margin: 0; padding: 0; list
 .card-head menu[role=tablist] { margin-bottom: -1px; }
 .card-head [role=tab] > a { display: block; padding: 3px 10px 4px; line-height: 17px; }
 [role=tabpanel] h3 { margin: 0; padding: 3px 12px; line-height: 17px; }
-/* Underline tabs, for a page's filters: links, or a tablist. */
 .linetabs { display: flex; flex-wrap: wrap; align-items: flex-end; margin: 0; padding: 0; list-style: none; }
 .linetabs > a, .linetabs > li > a { display: block; padding: 4px 11px 3px; }
-/* The app page's first row: what the app is, beside its access card. */
 .app-top { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 10px; }
 .narrow { max-width: 34rem; }
 
-/* --- tables --------------------------------------------------------------- */
 .scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 3px 8px; text-align: left; vertical-align: middle; white-space: nowrap; }
@@ -122,29 +110,23 @@ td :is(button, a.btn):not(.link) { height: 21px; }
 .warnish, .req { padding: 0 4px; }
 .sub.warnish { display: inline-block; }
 .req { margin-left: 6px; }
-/* Paths are long and matter; let them wrap rather than push the row's
-   controls off the edge. */
 td.path { white-space: normal; word-break: break-all; min-width: 16ch; }
 td.wrap { white-space: normal; min-width: 20ch; }
 table.kv td.key { width: 1%; padding-right: 28px; }
 table.kv td.field { width: 1%; }
 td.grow { width: 50%; min-width: 120px; }
-/* A "now" line across a timeline table, between what is to come and what ran. */
 tr.now-cursor td { position: relative; height: 18px; padding-top: 0; padding-bottom: 0; }
 tr.now-cursor td::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; }
 tr.now-cursor span { position: relative; padding: 0 6px; }
-/* columns.js: drag a header's right edge. */
 .col-grip { position: absolute; top: 0; right: -3px; bottom: 0; width: 6px; z-index: 1; cursor: col-resize; touch-action: none; }
 th:last-child > .col-grip { right: 0; width: 4px; }
 table.sized { table-layout: fixed; }
 table.sized :is(td, th) { overflow: hidden; text-overflow: ellipsis; }
 
-/* --- status, tags --------------------------------------------------------- */
 .status { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .mark { display: inline-block; flex: none; width: 7px; height: 7px; }
 .tag { display: inline-block; padding: 0 5px; line-height: 16px; vertical-align: 1px; }
 
-/* --- controls and forms --------------------------------------------------- */
 button, a.btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   height: 23px; padding: 0 9px; white-space: nowrap;
@@ -163,13 +145,10 @@ label { display: inline-flex; align-items: center; gap: 4px; }
 .field-row-stacked :is(input:not([type=radio], [type=checkbox]), select) { width: 100%; }
 .field-row-stacked > label { align-self: flex-start; }
 .form-buttons { display: flex; gap: 6px; margin-top: 10px; }
-/* A config form's Save and Cancel are out of the layout until something
-   changes, so a form ends at its last field. */
 .cfg-form .cfg-actions { display: none; gap: 6px; margin: 0; padding: 7px 12px; }
 .cfg-form.is-dirty .cfg-actions, .cfg-form .cfg-actions.form-buttons { display: flex; }
 .cfg-form td.field :is(input, select) { width: 16em; max-width: 100%; }
 td.field input[type=checkbox] { width: auto; vertical-align: middle; margin: 0; }
-/* The routes tab: a dropdown of provider checkboxes, and a primary URL select. */
 .multi-pick { position: relative; width: 12em; max-width: 100%; }
 .multi-pick summary {
   position: relative; display: flex; align-items: center; height: 24px; padding: 0 22px 0 10px;
@@ -182,12 +161,10 @@ td.field input[type=checkbox] { width: auto; vertical-align: middle; margin: 0; 
 .multi-pick-menu label { display: flex; gap: 6px; padding: 3px 6px; }
 .cfg-form td.field .multi-pick-menu input { width: auto; }
 .routes-pick td.field select { width: 22em; }
-/* The Network card: clicks held until Save are marked on their row. */
 .net-stamp { margin: 0; }
 .net-actions { margin: 0; }
 .net td.act button + button { margin-left: 2px; }
 
-/* --- text ----------------------------------------------------------------- */
 .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .row .grow { flex: 1; min-width: 200px; }
 .row.between { justify-content: space-between; width: 100%; }
@@ -207,7 +184,6 @@ pre.manifest { padding: 7px 12px; overflow: auto; white-space: pre; }
 /* A marked line runs to the card's edges, through the pre's padding. */
 .toml-mark { display: inline-block; box-sizing: content-box; min-width: 100%; margin: 0 -12px; padding: 0 12px 0 9px; }
 
-/* --- notices and the access card ------------------------------------------ */
 #job-warn, .notice { padding: 5px 12px; }
 .notice ul { margin: 4px 0 0; padding-left: 18px; }
 .notice p { margin: 4px 0 0; }
@@ -222,7 +198,6 @@ ul.access-card > li.access-item::before { content: ""; width: 7px; height: 7px; 
 .access-body { min-width: 0; overflow-wrap: anywhere; }
 ul.access-details { margin: 2px 0 0; padding: 0; list-style: none; }
 
-/* --- dialogs -------------------------------------------------------------- */
 dialog.modal { width: min(34rem, calc(100vw - 28px)); max-height: calc(100vh - 28px); padding: 0; }
 dialog.modal[open] { display: flex; flex-direction: column; }
 dialog.job-modal { width: min(52rem, calc(100vw - 28px)); }
@@ -243,36 +218,28 @@ progress { flex: none; width: 100%; height: 4px; }
 .job-choice { display: flex; gap: 10px; align-items: flex-start; padding: 5px 8px; }
 .job-choice .sub { margin-top: 2px; }
 
-/* --- wells: logs and terminals -------------------------------------------- */
-/* A page of nothing but a log or a terminal: it fills everything under the
-   header, edge to edge. Padding sits on xterm's own element, which the fit
-   addon subtracts; on the terminal's box it would push the last row out. */
+/* Padding sits on xterm's own element, which the fit addon subtracts; on the
+   terminal's box it would push the last row out. */
 main:has(> .logs-out), main:has(> .terminal) { padding: 0; gap: 0; overflow: hidden; }
 .logs-out { flex: 1 1 0; min-height: 0; max-height: none; white-space: pre; }
 .terminal { flex: 1 1 0; min-height: 120px; overflow: hidden; }
 .terminal .xterm { height: 100%; padding: 8px 12px; }
 
-/* --- Repos: a card per repo, a row per bundle ----------------------------- */
 .card-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; padding: 2px 0; }
-/* A strip with buttons is taller than its text: center the title and note on them. */
 .card-head:has(> .card-actions) > :is(h2, .card-note, .status) { align-self: center; }
 .repo-where { overflow-wrap: anywhere; }
-/* A cell holding a status and, under it, what else to know (Repos: changes). */
 .statuses { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; }
 .bundle-warn { display: block; width: fit-content; margin: 2px 0 0; padding: 0 6px; }
 pre.bundle-error { margin: 2px 0 0; padding: 4px 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bundle-id { margin: 4px 0 0; }
 .bundle-id + pre.bundle-error { margin-top: 6px; }
 
-/* --- A section folded until asked for -------------------------------------- */
 .fold > summary { display: flex; align-items: center; gap: 8px; list-style: none; }
 .fold > summary::-webkit-details-marker { display: none; }
 .fold > summary::before { content: ""; margin-left: 12px; }
 .fold > summary > h3 { flex: none; }
 
-/* --- Host overview and disk usage ------------------------------------------ */
-/* Tracks stacked on one time axis: what a track is on the left, its plot on
-   the right. Every plot is the same width, so a moment lines up down the page. */
+/* Every plot is the same width, so a moment lines up down the page. */
 .tracks { position: relative; padding: 7px 12px; --at: 0; --gutter: 34px; }
 .track { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 0 14px; padding: 5px 0; }
 .track.axis { padding: 0; }
@@ -283,13 +250,11 @@ pre.bundle-error { margin: 2px 0 0; padding: 4px 8px; white-space: pre-wrap; ove
 .gauge-value { min-width: 4ch; padding: 0 3px; margin-left: -3px; line-height: 22px; }
 .gauge-holds { flex: 1 0 100%; margin: 0; }
 .track-plot { position: relative; }
-/* The scale has a gutter of its own, so it never sits on the newest reading. */
 .track-plot svg { position: absolute; top: 0; left: 0; width: calc(100% - var(--gutter)); height: 100%; }
 .graph-plot { height: 62px; }
 .lane { height: 18px; }
 .cursor { position: absolute; top: 0; bottom: 0; left: calc(var(--at) * (100% - var(--gutter))); width: 1px; display: none; pointer-events: none; }
 .pointing .cursor { display: block; }
-/* js/graphs.js: the graph's value at the cursor, beside it, halfway up. */
 .graph-at { position: absolute; top: 50%; left: calc(var(--at) * (100% - var(--gutter)) + 5px); margin-top: -9px; padding: 0 4px; line-height: 16px; white-space: nowrap; display: none; pointer-events: none; }
 .graph-at.before { left: auto; right: calc((1 - var(--at)) * (100% - var(--gutter)) + var(--gutter) + 5px); }
 .pointing .graph-at:not(:empty) { display: block; }
@@ -311,7 +276,6 @@ th.num, td.num { text-align: right; }
 .swatch { display: inline-block; width: 10px; height: 10px; margin-left: 8px; }
 .swatch:first-child { margin-left: 0; }
 
-/* --- Loaded apps: a grid of app cards (pages/apps.html) ---------------------- */
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 10px; }
 .tile { display: flex; flex-direction: column; }
 .tile-main { flex-grow: 1; display: flex; flex-direction: column; gap: 4px; padding: 7px 10px 6px; }
@@ -332,7 +296,6 @@ th.num, td.num { text-align: right; }
 .tile-buttons > .icon { width: 26px; height: 24px; padding: 0; }
 .tile-buttons .icon :is(.line-icon, .mdi) { width: 14px; height: 14px; }
 
-/* --- phone width: the sidebar is one line that opens into a menu ----------- */
 @media (max-width: 720px) {
   .frame { flex-direction: column; height: auto; min-height: 100vh; }
   .side { width: auto; overflow: visible; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 8px; }
@@ -354,8 +317,6 @@ th.num, td.num { text-align: right; }
   .track { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* --- the single app page, shells and logs ---------------------------------- */
-/* A button that drops a list (macros.menu): a native <details>. */
 .menu { position: relative; display: inline-block; }
 .menu > summary {
   display: inline-flex; align-items: center; gap: 6px; height: 23px; padding: 0 9px;
@@ -369,7 +330,6 @@ th.num, td.num { text-align: right; }
 .menu-list > a { display: block; padding: 3px 10px; white-space: nowrap; }
 .bar-actions .menu-list { left: auto; right: 0; }
 .shell-commands .menu-list { width: min(36rem, calc(100vw - 28px)); max-height: 60vh; overflow: auto; gap: 8px; padding: 7px 12px; }
-/* One click selects the whole command, ready to copy. */
 .shell-commands pre { margin-top: 4px; user-select: all; }
 button .line-icon { flex: none; width: 12px; height: 12px; }
 a.out .line-icon { width: 11px; height: 11px; margin-left: 3px; vertical-align: -1px; }
@@ -385,11 +345,9 @@ td.links > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8
 td.links .via { flex: none; width: 76px; }
 .shell-away { padding: 10px 14px; }
 .shell-away .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
-/* A scheduled job's switch (schedule_toggle): a track with a knob. */
 button.switch[role="switch"]:not(.link) { position: relative; width: 30px; height: 16px; padding: 0; vertical-align: middle; }
 button.switch[role="switch"]::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; }
 button.switch[aria-checked="true"]::after { left: 16px; }
-/* A toolbar button given an icon (the app page): a large icon over its label. */
 .toolbar .ribbon { flex-direction: column; gap: 3px; height: auto; min-width: 54px; padding: 4px 6px 3px; }
 .toolbar .ribbon :is(.mdi, .line-icon) { width: 22px; height: 22px; }
 .toolbar .ribbon span { font-size: 11px; line-height: 1; }

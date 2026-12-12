@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// rules parses rules file lines under default policy p, panicking on a
-// mistake.
 func rules(p Policy, lines ...string) *Rules {
 	r, err := parseRules(strings.NewReader(strings.Join(lines, "\n")), p)
 	if err != nil {
@@ -188,11 +186,9 @@ func TestBadRules(t *testing.T) {
 			t.Errorf("%q: got %v, want %q", line, err, want)
 		}
 	}
-	// TCP and UDP ports are separate.
 	rules(DefaultDeny, "tcp :53 a a.lan:53", "udp :53 b b.lan:53")
 }
 
-// TestReadmeExample keeps the README's rules file example valid.
 func TestReadmeExample(t *testing.T) {
 	b, err := os.ReadFile("README.md")
 	if err != nil {

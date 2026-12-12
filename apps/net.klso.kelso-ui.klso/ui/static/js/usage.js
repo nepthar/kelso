@@ -1,6 +1,3 @@
-// The Overview's Apps table: pointing at a row, or moving to it with the
-// keyboard, draws that row's share in every graph and leaves only its runs in
-// the activity lane. Clicking a row keeps it drawn until it is clicked again.
 (function () {
   var rows = document.querySelectorAll("tr[data-share]");
   var tracks = document.querySelector(".tracks");
