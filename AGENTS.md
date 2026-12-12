@@ -75,6 +75,11 @@ For the README, docs and UI.
 - **Refuse, don't orchestrate.** An unmet precondition raises an error naming
   the command that fixes it. No stop-and-restart, retry or workaround: this is
   the largest source of accidental complexity here.
+- **Extend, don't copy.** Before writing a function, test or helper, find the
+  one that already does most of it and change that. Two near-identical blocks
+  are one function with a parameter; tests that differ only in inputs are one
+  `parametrize`d test; a repeated arrange block is a helper or fixture.
+  Copy-and-tweak is how this codebase grows without need.
 - **No design docs unless asked.** A doc written ahead of the code becomes a
   scope floor. One that is asked for describes what exists.
 - **Question the premise.** If a question presupposes a design ("what should
@@ -121,7 +126,9 @@ For the README, docs and UI.
   `input()`.
 - **Tests** never reach the docker daemon (`tests/conftest.py` enforces it) or
   run git (`git_stub` records commands and returns canned output). Doubles live
-  in `tests/`, never `kelso/`. The suite runs in-process in ~20s: read
+  in `tests/`, never `kelso/`, and production code has no test-only functions.
+  A new case for tested behavior joins the existing test's `parametrize`; it
+  doesn't get a new function. The suite runs in-process in ~20s: read
   `docs/testing.md` before adding a subprocess or a timeout. What needs a real
   daemon is a live test, listed there.
 - **Docker Desktop loses recreated folders.** On macOS, a bound folder that is
@@ -144,8 +151,9 @@ Read the changed code, not just the diff. Run the full suite (`uv run pytest
 1. **Bugs.**
 2. **Trust.** What can each part reach, and is that the least it needs? Say
    what each guard stops. Kelso never reaches into an app's volumes or files.
-3. **No stated purpose.** A file, flag, check or helper you can't justify in a
-   sentence, or that repeats another part.
+3. **No stated purpose or a near-copy.** A file, flag, check or helper you
+   can't justify in a sentence; code or tests that repeat another part with a
+   small change.
 4. **Bad modelling.** Flag combinations no caller uses; a feature with no
    single function to call; a value threaded through calls that belongs on an
    object already passed; a `str` or dict where an enum or named type fits.

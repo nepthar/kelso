@@ -1,56 +1,47 @@
 # Security: what kelso promises, and what it does not
 
-Kelso runs apps on a machine you own, for you and the people you let in. This
-page says plainly what kelso protects, what it leaves to you, and what it has
-no way to protect at all. Where a fact is technical, the line after it says
-what it means for you.
-
-If something here surprises you, that is the page working. Nothing below is
-hidden elsewhere in smaller print.
+What kelso protects, what it leaves to you, and what it cannot protect at
+all. Where a fact is technical, the line after it says what it means for you.
 
 ## Kelso has full control of the machine
 
 **Kelso can run any program as root and read every file on the kelso host.**
 It needs your user to be in the `docker` group, and being able to start a
 container is the same as being root: a container can be given the whole disk.
-This is true of every tool that manages docker for you, such as Portainer or
-Dockge. It is not special to kelso, but it is rarely said.
-
-What follows from it:
+The same is true of every docker manager, such as Portainer or Dockge.
 
 - **Anyone who can log in as your user owns the machine.** Kelso has one
-  operator and no roles. It does not try to protect the kelso host from the
-  account that runs it.
+  operator and no roles, and does not protect the kelso host from the account
+  that runs it.
 - **kelsod's admin socket is full control of kelso.** Anything that can open
   it can start, stop, restore or delete any app. Only your user can open it.
 - **kelso-ui has that same control.** It is the one app that should be given
-  the admin socket. Its admin password is what stands between your network and
-  everything kelso can do, so choose a real one. It serves HTTPS itself, so
-  the password never crosses your network in the clear; the certificate is one
-  it made, which is why your browser warns the first time.
-  It runs in `restrict`, reaching kelsod and `pythonhosted.org` for its
-  packages and nothing else, so a flaw in it does not reach the rest of
-  your network or the internet directly. On Docker Desktop it reaches kelsod
-  over TCP and has to be `open`.
+  the admin socket. Its admin password is all that stands between your network
+  and everything kelso can do, so choose a real one. It serves HTTPS with a
+  certificate it made (hence the browser's first warning), so the password
+  never crosses your network in the clear. It runs in `restrict`, reaching
+  only kelsod and `pythonhosted.org` for its packages, so a flaw in it does not
+  reach the rest of your network or the internet directly. On Docker Desktop
+  it reaches kelsod over TCP and has to be `open`.
 - **kelsod asks apps for their icons.** It asks an app only on that app's own
   host port, follows a redirect or an icon link only to that same port, and
   keeps an answer only if it is an image under 256 KB, until the app is next
   loaded. kelso-ui and kelso-gw serve the icon so a browser will not run
   anything in it.
-- **An agent you let run `kelso` has what you have.** Kelso is written so an
-  agent never needs to see a secret, and it refuses to load an app that asks
-  for something dangerous until a person says yes. Those are guard rails for
-  an honest agent, not a cage.
+- **An agent you let run `kelso` has what you have.** An agent never needs to
+  see a secret, and kelso refuses to load an app that asks for something
+  dangerous until a person says yes. Those are guard rails for an honest
+  agent, not a cage.
 
 ## An app is code you chose to run
 
-Kelso does not review apps, and a repo is only a folder someone pushed to git.
-What kelso does is show you what an app asks for before it loads.
+Kelso does not review apps; a repo is only a folder someone pushed to git.
+Kelso shows you what an app asks for before it loads.
 
 - **The access card.** Before an app loads, kelso lists what it will be able
   to reach: its network mode, folders of yours it wants, sockets, and docker
   options kelso does not check. Read it. `kelso status <app> --all` shows it
-  again later.
+  again.
 - **Dangerous items need your yes.** The docker socket, kelsod's own sockets,
   the host's network, and unchecked docker options are marked `[DANGER]`, and
   the app does not load until you accept them. An app with the docker socket
@@ -70,8 +61,8 @@ What kelso does is show you what an app asks for before it loads.
 
 ## Your network can reach your apps directly
 
-**Kelso does not protect your apps from other devices on your network.** This
-is the one people most often assume, so it is worth being exact.
+**Kelso does not protect your apps from other devices on your network.**
+People most often assume it does.
 
 - **Every route is also an address and a port.** An app with a route is
   published on the kelso host's address, such as `http://10.0.0.5:41001`.
@@ -87,31 +78,28 @@ is the one people most often assume, so it is worth being exact.
   between the gateway and the app. Anyone who can watch your network can read
   it.
 
-Kelso cannot honestly claim to guard you from a hostile device on your own
-network, such as a compromised camera or a guest's laptop, and it does not
-try. If that worries you, the tools are outside kelso: a firewall on the kelso
-host (below), or a separate network for devices you do not trust.
+Kelso does not try to guard you from a hostile device on your own network,
+such as a compromised camera or a guest's laptop. The tools for that are
+outside kelso: a firewall on the kelso host (below), or a separate network for
+devices you do not trust.
 
 ### Closing the app ports
 
-This makes the kelso host drop connections from your network to the ports
-kelso assigns, while the gateway on the same host still reaches them. Replace
+These rules make the kelso host drop connections from your network to the
+ports kelso assigns; the gateway on the same host still reaches them. Replace
 `eth0` with the adapter your network is on, and `41000:41999` if you changed
 `port_base` in `config.toml` (kelso assigns 1000 ports from it).
 
 ```bash
 sudo iptables -I DOCKER-USER -i eth0 -p tcp -m conntrack --ctorigdstport 41000:41999 --ctdir ORIGINAL -j DROP
-```
-
-```bash
 sudo iptables -I DOCKER-USER -i eth0 -p udp -m conntrack --ctorigdstport 41000:41999 --ctdir ORIGINAL -j DROP
 ```
 
 What to know before relying on it:
 
 - **`ufw` will not do this.** Docker publishes ports ahead of `ufw`'s rules,
-  so a `ufw deny` on an app's port has no effect. `DOCKER-USER` is the place
-  docker leaves for rules of your own.
+  so a `ufw deny` on an app's port has no effect. `DOCKER-USER` is docker's
+  chain for your own rules.
 - **It lasts until the next reboot.** Save it the way your system saves
   firewall rules; on Ubuntu that is the `iptables-persistent` package.
 - **It covers only the ports kelso assigned.** An app that pins a port of its
@@ -138,14 +126,14 @@ still answered through kelso-gw on that host.
 - **An app's `open_paths` skip the gateway's sign-in.** Its bundle lists them
   in `[sign_in]`, for API clients and `/.well-known/` files, and the app's
   access card shows them before it loads. Anyone who reaches the gateway
-  reaches those paths. A visitor without a gateway sign-in arrives there
-  with no cookies and no account headers, so the app must check those
-  requests itself, such as by a token in `Authorization`. An open path that
-  holds the app's own login endpoint puts that login on the internet without
-  the gateway's throttling of wrong guesses. The gateway's Routes page lists
-  open paths for each app.
-- **A domain account is a password and nothing else.** There is no second
-  factor. Someone who learns the password is in.
+  reaches those paths, with no cookies and no account headers, so the app must
+  check those requests itself, such as by a token in `Authorization`. An open
+  path that holds the app's own login endpoint puts that login on the
+  internet without the gateway's throttling of wrong guesses. The gateway's
+  Routes page lists open paths for each app. Details are in
+  [the sign-in protocol](sign-in.md#paths-kelso-gw-leaves-open).
+- **A domain account is a password and nothing else.** No second factor:
+  someone who learns the password is in.
 - **The gateway will not stay up through a flood aimed at it.** It is meant to
   shrug off the scanning every public address gets. For more than that, put a
   service such as Cloudflare in front, or keep the ports closed and use a VPN.
@@ -155,8 +143,8 @@ still answered through kelso-gw on that host.
 
 ## Secrets
 
-- **Secrets are encrypted on disk.** An app's secrets are stored encrypted and
-  decrypted only to hand them to its containers.
+- **Secrets are encrypted on disk,** and decrypted only to hand them to the
+  app's containers.
 - **The key is on the same machine.** It is a file only your user can read,
   made from your recovery phrase. Encryption protects a copied folder, a
   leaked repo or a stolen backup. It does not protect against someone who is
@@ -189,8 +177,8 @@ still answered through kelso-gw on that host.
 
 ## What leaves your machine
 
-Kelso sends nothing about you or your apps to anyone. It has no telemetry and
-no account. It reaches out only to:
+Kelso has no telemetry and no account, and sends nothing about you or your
+apps to anyone. It reaches out only to:
 
 - the git repos you added, to fetch bundles;
 - the registries your apps' images come from, to pull them and to see whether

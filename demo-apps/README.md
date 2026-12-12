@@ -1,24 +1,20 @@
 # Demo apps
 
 Small apps that each show off one kelso feature. Most are a single `.klso.md`
-file, so the manifest, scripts and notes are all readable in one place; open
-any of them to see how a feature is declared before you use it in an app of
-your own. `demo-comments` is a `.klso` folder instead, the form an app you
-develop and `kelso deploy` usually takes.
+file holding the manifest, scripts and notes. `demo-comments` and
+`weatherboard` are `.klso` folders, the usual form of an app you develop and
+`kelso deploy`.
 
 ## Installing them
-
-Add this folder as a repo, then start whichever demo you want:
 
 ```bash
 kelso repo add github://nepthar/kelso/demo-apps --name demos
 kelso start hello-world
 ```
 
-`kelso repo list` shows every app the repo carries. A started demo is an
-ordinary kelso app: `kelso logs <app>`, `kelso cmd <app>` and the web UI all
-work on it. When you are done, `kelso unload <app>` removes a demo and
-`kelso repo remove demos` removes the repo.
+`kelso repo list` shows every app the repo carries. A demo is an ordinary app:
+`kelso logs <app>`, `kelso cmd <app>` and the web UI work on it.
+`kelso unload <app>` removes one; `kelso repo remove demos` removes the repo.
 
 ## What they show
 
@@ -44,18 +40,18 @@ work on it. When you are done, `kelso unload <app>` removes a demo and
 
 ## Sign-in demos
 
-The `demo-login-*` apps are for trying a gateway against each way an app
-signs people in. They keep everything in memory, so a restart signs everyone
-out and forgets accounts made on sight. Every password is `<name>-pa55word`.
-Signed in, each shows "Welcome, `<name>`" and a Sign out button.
+The `demo-login-*` apps try a gateway against each way an app signs people
+in. They keep everything in memory: a restart signs everyone out and forgets
+accounts made on sight. Every password is `<name>-pa55word`. Signed in, each
+shows "Welcome, `<name>`" and a Sign out button.
 
-| App | Accounts | Passwords |
-| --- | --- | --- |
-| demo-login-password | `alice` | `alice-pa55word` |
-| demo-login-session | `alice` | `alice-pa55word` |
-| demo-login-token | `alice`, `bob`, `family` | `alice-pa55word`, `bob-pa55word`, `family-pa55word` |
-| demo-login-header | `alice`, `bob`, `family`, and any name the header brings | none |
-| demo-login-storage | `alice`, `bob`, `family` | `alice-pa55word`, `bob-pa55word`, `family-pa55word` |
+| App | Accounts |
+| --- | --- |
+| demo-login-password | `alice` |
+| demo-login-session | `alice` |
+| demo-login-token | `alice`, `bob`, `family` |
+| demo-login-header | `alice`, `bob`, `family`, and any name the header brings; no passwords |
+| demo-login-storage | `alice`, `bob`, `family` |
 
 - **password**: a form posts the password alone; the answer sets a `session` cookie.
 - **session**: the page's script posts a name and password as JSON; the answer sets a `session` cookie.

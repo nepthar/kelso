@@ -1,7 +1,7 @@
 # An app is not running, or not healthy
 
-Start with `kelso ps`, then `kelso doctor`. Doctor's findings each name
-their fix.
+Start with `kelso ps`, then `kelso doctor`, whose findings each name their
+fix.
 
 | `kelso ps` says | Means | Do |
 | --- | --- | --- |
@@ -11,8 +11,7 @@ their fix.
 | `down` | Not running, and nobody stopped it: `kelso down`, a reboot, or never started | `kelso start <app>`, or `kelso up` for all of them |
 | `finished` | Every unit exited cleanly | Normal for a one-shot app; otherwise `kelso start <app>` |
 
-`kelso start` on an app that is partly up brings up the units that are down
-and leaves the rest alone.
+`kelso start` on a partly-up app starts only the units that are down.
 
 ## After a reboot
 
@@ -31,12 +30,12 @@ whose update failed is left until it is restored or started by name.
 ## A route does not answer
 
 If `kelso doctor` says an app is "running, but its routes are not
-published", its gateway provider did not answer when the app started. The app is
-up; run `kelso start <app>` again once the provider is reachable.
+published", its gateway provider did not answer when the app started. Run
+`kelso start <app>` again once the provider is reachable.
 
 1. `kelso status <app>` shows the route as `container port <- host address
-   <- public URL`. Fetch the host address from the host itself. If that fails, the app
-   is the problem: read its logs.
+   <- public URL`. Fetch the host address from the host itself. If that
+   fails, the app is the problem: read its logs.
 2. If the host address answers and the public URL does not, the gateway provider
    is the problem: `kelso route check <provider tag>`.
 

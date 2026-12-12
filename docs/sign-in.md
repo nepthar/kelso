@@ -1,10 +1,8 @@
 # The sign-in protocol
 
-How a gateway asks for a visitor to be signed in to an app. A sign-in is one
-JSON request and one JSON result. Nothing in either depends on kelso, a socket
-or a host, so anything that can carry a JSON object each way can carry one.
-
-This page is the reference for the two sides:
+How a gateway asks for a visitor to be signed in to an app: one JSON request
+and one JSON result. Neither depends on kelso, a socket or a host, so anything
+that can carry a JSON object each way can carry one. The two sides:
 
 - **A gateway app**, such as kelso-gw, sends requests.
 - **A bundle's sign-in command**, at the `session` level, answers them for its
@@ -70,30 +68,30 @@ A result holds only the parts the app needs:
 
 Three results carry no parts:
 
-- **`{}`** is a yes with nothing to apply. The gateway lets the visitor
-  through as they are.
-- **`{"refused": "plain English"}`** is a no. The app will not have this
-  visitor, and asking again will not change that. The gateway tells the
-  visitor they are unauthorized, not that something broke.
+- **`{}`** is a yes with nothing to apply: the visitor goes through as they
+  are.
+- **`{"refused": "plain English"}`** is a no that asking again will not
+  change. The gateway tells the visitor they are unauthorized, not that
+  something broke.
 - **`{"error": "plain English"}`** is a failure: an HTTP error status on the
   socket, or a non-zero exit from a command with the reason as the last line
   of its stderr. That line reaches the gateway's log, so keep secrets out of
   it.
 
 A result that needs a part the request's `accepts` does not list is an error,
-never a smaller result. Dropping `local_storage` would give a visitor who
-looks signed out with nothing saying why.
+never a smaller result: dropping `local_storage`, say, would leave a visitor
+who looks signed out with nothing saying why.
 
 ### `session_id`
 
 The gateway makes it up, sends the same one every time it repeats a request,
 and makes a new one after an `end`.
 
-- It is letters, digits, `-` and `_`, at most 64, so it can go into a header
-  or a URL as it is.
+- Letters, digits, `-` and `_`, at most 64, so it can go into a header or a
+  URL as it is.
 - A second `start` with an id already seen gives that app session again or
   replaces it. It never leaves two.
-- It is not a secret and never the visitor's cookie. An app may show it to its
+- Not a secret, and never the visitor's cookie. An app may show it to its
   admin.
 
 Whatever starts an app session must be able to find it again by this id.
@@ -105,7 +103,7 @@ Jellyfin's command uses it as the device id.
 {"do": "end", "app": "net.klso.jellyfin", "session_id": "k3Jx0pQ9vTz1"}
 ```
 
-The result is `{}`. An `end` for an id with no app session also answers `{}`.
+The result is `{}`, also for an id with no app session.
 
 ## Asking which apps there are
 
@@ -113,16 +111,16 @@ The result is `{}`. An `end` for an id with no app session also answers `{}`.
 {"do": "apps"}
 ```
 
-is answered with the app ids a `start` could name:
+answers with the app ids a `start` could name:
 
 ```json
 {"apps": ["net.klso.mealie"]}
 ```
 
 An empty list is a good answer. The request needs no app and no account, so it
-is also how a gateway finds out that a host can be reached at all.
+also tells a gateway whether a host can be reached at all.
 
-A `do` the answering side does not know is an `error` that names it. That is
+A `do` the answering side does not know is an `error` that names it, which is
 how a gateway finds out what the other side can do.
 
 ## Asking another host
@@ -133,11 +131,11 @@ A request may say where the app is:
 {"do": "apps", "host": "harbor.example.com", "user": "kelso"}
 ```
 
-kelsod sends a request with a `host` on to that host over ssh, without `host`
-and `user`, and gives back the answer. `user` is optional. Both are checked
-before use: a host name's or a user name's characters only, no spaces, no
-leading `-`. The request travels on stdin, so nothing a gateway sends becomes
-part of a command.
+kelsod forwards it to that host over ssh, without `host` and `user`, and
+gives back the answer. `user` is optional. Both are checked first: a host
+name's or a user name's characters only, no spaces, no leading `-`. The
+request travels on stdin, so nothing a gateway sends becomes part of a
+command.
 
 `kelso sign-in answer` on the far host answers only for itself; it refuses a
 request that names a host.
@@ -159,8 +157,8 @@ What kelsod, or `kelso sign-in answer`, does with a `start`:
 | `level = "header"` | `headers` built from the manifest, and its `entry_path`. An error if `accepts` lacks `headers`. |
 | `level = "session"` | What the bundle's command prints, checked against this page. An error if the app is not running, or the request has no `session_id`. |
 
-A bundle's command has 15 seconds to print its result. kelso checks that
-result before passing it on: no unknown keys, each part an object of strings,
+A bundle's command has 15 seconds to print its result. kelso checks it before
+passing it on: no unknown keys, each part an object of strings,
 no part the request did not accept, and `entry_path` and `expires_in` in the
 shapes above.
 
@@ -186,26 +184,24 @@ level app's command.
 A route carries its app's `open_paths` from [`[sign_in]`](manifest.md#sign_in)
 when kelso puts it, with the app's sign-in level or none: an app behind
 passcodes alone can have open paths too. A request under one of them reaches
-the app without a sign-in. The gateway reads the path as it arrived, before the app decodes it,
-and treats it as open only when the app cannot read it differently: no `//`,
+the app without a sign-in. The gateway reads the path as it arrived, before
+the app decodes it, and treats it as open only when the app cannot read it
+differently: no `//`,
 `\`, `;`, `.` or `..` segment, no percent-encoded `.`, `/`, `\`, `%`, `;` or
 control character, and nothing that does not decode to UTF-8 (which rules
 out overlong forms such as `%c0%ae`). Anything else asks for a sign-in as
 usual. The query string is not read.
 
-A visitor without a gateway sign-in reaches the app on an open path with no
-cookies and no account headers. A cookie the app issued could outlive the
-gateway sign-in that let the browser get it, so it is not passed. The app
-must authenticate those requests itself, such as by a token in
-`Authorization`. Opening a path that holds the app's own login endpoint puts
-that login on the internet without the gateway's throttling of wrong
-guesses. A signed-in browser keeps its sign-in and cookies there as anywhere
+A visitor without a gateway sign-in reaches an open path with no cookies (one
+the app issued could outlive the gateway sign-in that let the browser get it)
+and no account headers. [Security](security.md#putting-an-app-on-the-internet)
+says what that leaves to the app. A signed-in browser keeps its sign-in and cookies there as anywhere
 else, so an app's web client that calls its own API keeps working.
 
 ## Not built yet
 
-- **`headers` in a `session` level result** is an error. The gateway keeps no
-  headers per visitor.
+- **`headers` in a `session` level result** is an error: the gateway keeps
+  no headers per visitor.
 - **`accounts`, `add_account` and `remove_account`** are names kept for
   listing, making and removing app accounts. They have no shape yet, and a
   gateway never creates an account.

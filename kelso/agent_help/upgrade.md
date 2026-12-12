@@ -13,8 +13,7 @@ newer, replaces `repos/staples` with that kelso's own apps, and restarts
 kelsod. Without `--human-yes` it asks on the terminal, and refuses when there
 is none. It will not replace a `repos/staples` someone changed: it says so and
 names what to do. If it stops after installing, `kelso system update --post`
-finishes the job. To move
-to another tag or branch instead:
+finishes the job. To move to another tag or branch instead:
 
 ```bash
 uv tool install --force "git+https://github.com/nepthar/kelso@<tag or branch>"
@@ -29,7 +28,8 @@ with kelsod. Loaded apps stay at the version they were loaded at;
 
 `Extra inputs are not permitted` names a `config.toml` key this version no
 longer has. Known renames: `kelso_address` is now `route_address`;
-`repos_root` and `docker_in_vm` are gone, delete the lines. Edit `config.toml` and run it again.
+`repos_root` and `docker_in_vm` are gone, delete the lines. Edit
+`config.toml` and run it again.
 
 ## If an app's id changed in its repo
 

@@ -1,17 +1,16 @@
 # Fit an app to a gateway's sign-in
 
 A gateway app (kelso-gw) can put a passcode in front of any app with no change
-to its bundle: the visitor types the passcode and reaches the app's own login.
-This page is for the next step, where the passcode signs the visitor in as an
-account in the app. The bundle says how in `[sign_in]`; `kelso agent-help
-manifest` has every key.
+to its bundle; the visitor then reaches the app's own login. This page is for
+making the passcode sign the visitor in as an account in the app. The bundle
+says how in `[sign_in]`; `kelso agent-help manifest` has every key.
 
 1. Run the app as a dev app: `kelso start --dev <path> --wait`.
-2. Find out whether the app can trust a header from a reverse proxy
-   (`Remote-User`, `X-Forwarded-User` and the like). Read its docs for
-   "reverse proxy authentication" or "header authentication". If it can, its
-   level is `header`. If it cannot, but a script can sign in to it over its
-   own API, its level is `session`: see below.
+2. Find the level. If the app can trust a header from a reverse proxy
+   (`Remote-User`, `X-Forwarded-User` and the like; its docs say "reverse
+   proxy authentication" or "header authentication"), it is `header`. If not,
+   but a script can sign in to it over its own API, it is `session`: see
+   below.
 3. If nothing fits, stop. Leaving `[sign_in]` out is a valid result: the app
    keeps its own login and can still sit behind a gateway passcode.
 4. Turn the app's header sign-in on in `[run.<unit>.env]`, and make the app
@@ -32,11 +31,12 @@ manifest` has every key.
 - An app may read the header on one page only and show a signed-out page
   everywhere else (Mealie reads it on `/login`). Set `entry_path` to that page;
   `${return_path}` carries the path the visitor asked for, if the page takes one.
-- The app's own sign-out button does not sign the visitor out: the next request
-  carries the header again. A visitor signs out on the gateway's sign-in host.
-- At the session level the app's own sign-out button ends the app session, and
-  the visitor then sees the app's own login. Opening the app from the gateway's
-  sign-in host, or `https://<app host>/.kelso/open`, signs them in again.
+- At the header level the app's own sign-out button does nothing: the next
+  request carries the header again. A visitor signs out on the gateway's
+  sign-in host.
+- At the session level it ends the app session, and the visitor sees the
+  app's own login. Opening the app from the gateway's sign-in host, or
+  `https://<app host>/.kelso/open`, signs them in again.
 - A phone or TV app, or a server fetching `/.well-known/`, cannot follow a
   browser to the gateway's sign-in page. List the prefixes those clients use
   in `[sign_in] open_paths`, such as `["/api/"]`, and only those. An app whose
