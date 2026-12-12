@@ -74,7 +74,8 @@ It has five pages:
 kelso collects the gateway's counts from `http://<main>:8002/metrics`. Each
 address's requests by hour, and every sign-in attempt, stay in `gateway.db`
 for 30 days.
-- **Routes**: every app routed here, its auth gateway switch, and who made its route:
+- **Routes**: every app routed here, with its icon from kelso for an app on
+  this host, its auth gateway switch, and who made its route:
   `kelso`, `you` for one added on this page, or a token's name. Any route can
   be removed here; kelso puts its own back the next time the app is loaded or
   restarted. Turning an app's auth gateway off signs out its visitors. An

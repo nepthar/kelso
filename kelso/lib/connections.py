@@ -39,7 +39,7 @@ MOUNT_KINDS = {
     ),
     MountKind(
       "kelso.app",
-      "kelsod's app API: reads every recorded metric",
+      "kelsod's app API: reads every recorded metric and every app's icon",
       lambda config: config.app_socket_path.parent,
       lambda config, mounted: {"socket": f"{mounted}/app.sock"},
       ("socket",),

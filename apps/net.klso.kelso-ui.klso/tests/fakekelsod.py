@@ -280,7 +280,14 @@ APP_CONFIG = {
     _field("api_address", value=EVIL, default="", desc=f"host:port {EVIL}"),
     _field("admin_pass", secret=True, secret_set=False, desc="password"),
     _field("token", secret=True, secret_set=True),
-    _field("subdomain", value="kelso", default="kelso", section="option"),
+    _field(
+      "subdomain",
+      value="kelso",
+      default="kelso",
+      section="option",
+      source="set",
+      can_unset=True,
+    ),
     _field("volume.conn", value="kelso_conn", choices=["kelso_conn", EVIL]),
     _field(
       "route.main",
@@ -310,7 +317,7 @@ APP_CONFIG = {
     ),
     _field("backup.movies", value="on", choices=["on", "off"]),
     _field("tuning", section="advanced"),
-    _field("debug", section="advanced", default="0"),
+    _field("debug", section="advanced", default="0", source="default"),
     _field(
       "run_group",
       section="option",
@@ -970,6 +977,10 @@ GET = {
 }
 
 
+# Path -> (content type, body), for what kelsod serves that is not JSON.
+RAW = {}
+
+
 class FakeKelsod:
   def __init__(self):
     self.posts = []
@@ -999,6 +1010,13 @@ class FakeKelsod:
           return self._send(200, {**GET["/version"], "api": fake.api})
         if path in GET:
           return self._send(200, GET[path])
+        if path in RAW:
+          kind, raw = RAW[path]
+          self.send_response(200)
+          self.send_header("Content-Type", kind)
+          self.send_header("Content-Length", str(len(raw)))
+          self.end_headers()
+          return self.wfile.write(raw)
         return self._send(404, {"error": f"no fixture for {path}"})
 
       def _write(self):

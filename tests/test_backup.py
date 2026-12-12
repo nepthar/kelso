@@ -184,11 +184,11 @@ def test_bulk_volumes_are_only_backed_up_when_turned_on(kelso_env):
 def test_only_bulk_volumes_can_be_toggled(kelso_env):
   assert kelso_env.run("load", BASIC).returncode == 0
   refused = kelso_env.run("config", BASIC, "backup.config=off")
-  assert refused.returncode == 1
+  assert refused.returncode == 2
   assert "always backed up" in refused.stderr
 
   missing = kelso_env.run("config", BASIC, "backup.nope=on")
-  assert missing.returncode == 1
+  assert missing.returncode == 2
   assert "no config named 'backup.nope'" in missing.stderr
 
 

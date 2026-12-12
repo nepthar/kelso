@@ -10,6 +10,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from kelso.lib.app_config import resolve_config
 from kelso.lib.connections import (
   HttpConnection,
   MountConnection,
@@ -134,15 +135,11 @@ def _host_access(spec: AppSpec, store: AppStore | None) -> list[AccessItem]:
 
 def _outbound(spec: AppSpec, mode: str, store: AppStore | None) -> list[AccessItem]:
   network = network_connections(spec.connections)
-  defaults = {n: c.default for n, c in spec.config.items() if c.has_default()}
-  values = dict(defaults)
-  if store is not None:
-    for name, entry in spec.config.items():
-      if entry.secret:
-        continue
-      is_secret, value = store.get_config(name)
-      if value is not None and not is_secret:
-        values[name] = value
+  values = {
+    name: resolved.value
+    for name, resolved in resolve_config(spec, store).items()
+    if not resolved.config.secret and resolved.value is not None
+  }
 
   details: list[str] = []
   chosen: list[AccessItem] = []
@@ -155,7 +152,7 @@ def _outbound(spec: AppSpec, mode: str, store: AppStore | None) -> list[AccessIt
       address = EnvTemplate(entry.address)
       target = address.safe_substitute(values)
       needs = address.get_identifiers()
-      if not all(n in defaults and values[n] == defaults[n] for n in needs):
+      if not all(n in values and values[n] == spec.config[n].default for n in needs):
         details.append(f"{name}: {target}")
       # Open and watch already reach anything, so a chosen address adds nothing.
       elif mode in ("restrict", "ask"):

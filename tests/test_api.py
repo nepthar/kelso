@@ -311,7 +311,7 @@ def test_app_config_request_never_projects_a_secret(kelso_env, client):
   assert config["admin_user"]["value"] == "root"
 
   # And the generated secret appears nowhere in the serialized response.
-  _, secret = ctx().app_store(APP).get_config("admin_pass")
+  secret = ctx().app_store(APP).stored_config("admin_pass").value
   assert secret
   assert secret not in json.dumps(body)
 
@@ -1201,7 +1201,7 @@ def test_app_routes_say_where_they_answer_on_the_host(kelso_env, client):
 def test_app_view_resolves_the_environment_but_never_a_secret(kelso_env, client):
   assert kelso_env.run("load", APP).returncode == 0
   assert kelso_env.run("config", APP, "admin_user=alice").returncode == 0
-  _, secret = ctx().app_store(APP).get_config("admin_pass")
+  secret = ctx().app_store(APP).stored_config("admin_pass").value
   body = client.get(f"/apps/{APP}").json()
 
   [unit] = body["units"]

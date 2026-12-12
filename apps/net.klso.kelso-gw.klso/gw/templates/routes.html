@@ -12,7 +12,7 @@
   <tbody>
   {% for app, access, n in group.apps %}
   <tr>
-    <td class="name">{{ app.name }}{% if not app.own_subdomain %}<span class="sub">{{ app.id }}</span>{% endif %}</td>
+    <td class="name"><img class="app-icon" src="/admin/icons/{{ app.id | urlencode }}" alt="">{{ app.name }}{% if not app.own_subdomain %}<span class="sub">{{ app.id }}</span>{% endif %}</td>
     <td>
       <form method="post" action="/admin/routes/auth"{% if access.auth %} data-confirm="Turn the auth gateway off for {{ app.name }}? Anyone can then reach it, and the browsers signed in to it here are signed out."{% endif %}>
         <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="on" value="{{ 0 if access.auth else 1 }}">

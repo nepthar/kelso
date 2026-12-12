@@ -187,6 +187,11 @@ class LogTab:
         records.append((key, LogTab.Entry(ts=ts, value=value)))
     return records
 
+  def changes(self) -> Iterator[tuple[str, str, Entry]]:
+    """Every record in order, as (operation, key, entry); a clr's key is a prefix."""
+    for ts, operation, key, value in self._records():
+      yield operation, key, LogTab.Entry(ts=ts, value=value)
+
   def compact(self, history: int = 0) -> None:
     if history < 0:
       raise ValueError(f"history must be >= 0, got {history}")

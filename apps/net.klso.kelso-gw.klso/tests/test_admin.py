@@ -515,3 +515,26 @@ def test_requests_at_once_share_one_ask_for_headers(gateway):
   assert all(isinstance(e, RuntimeError) for e in failed) and len(asks) == 2
   asyncio.run(three("nobody"))
   assert len(asks) == 3
+
+
+def test_the_routes_page_shows_each_apps_icon_from_kelsod(gateway, admin):
+  add_mealie(gateway)
+  asked = []
+  gateway.app_icon = lambda app_id: asked.append(app_id) or ("image/png", b"png")
+  page = admin.get("/admin/routes").text
+  assert '<img class="app-icon" src="/admin/icons/net.klso.mealie" alt="">' in page
+  icon = admin.get("/admin/icons/net.klso.mealie")
+  assert icon.content == b"png" and icon.headers["content-type"] == "image/png"
+  assert icon.headers["content-security-policy"].startswith("sandbox;")
+  assert asked == ["net.klso.mealie"]
+
+
+def test_an_app_kelsod_has_no_icon_for_is_drawn(gateway, admin):
+  icon = admin.get("/admin/icons/route:wiki")
+  assert icon.headers["content-type"] == "image/svg+xml"
+  assert icon.content.startswith(b"<svg")
+
+
+def test_icons_need_the_admin(gateway):
+  client = TestClient(gateway.admin, base_url="https://gw.test", follow_redirects=False)
+  assert client.get("/admin/icons/mealie").status_code == 303

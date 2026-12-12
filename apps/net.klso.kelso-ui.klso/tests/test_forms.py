@@ -6,7 +6,26 @@ def test_app_config_drops_blanks(client, fake):
   assert response.status_code == 303
   assert response.headers["location"] == "/apps/kelso-ui?ok=Saved"
   assert fake.posts == [
-    ("POST", "/apps/kelso-ui/config-response", {"values": {"subdomain": "web"}})
+    (
+      "POST",
+      "/apps/kelso-ui/config-response",
+      {"values": {"subdomain": "web"}, "unset": []},
+    )
+  ]
+
+
+def test_app_config_sends_what_to_unset(client, fake):
+  response = client.post(
+    "/apps/kelso-ui",
+    data={"action": "config", "set.debug": "0", "unset": ["subdomain"]},
+  )
+  assert response.status_code == 303
+  assert fake.posts == [
+    (
+      "POST",
+      "/apps/kelso-ui/config-response",
+      {"values": {"debug": "0"}, "unset": ["subdomain"]},
+    )
   ]
 
 

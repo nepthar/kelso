@@ -2,6 +2,7 @@ from collections.abc import Mapping, Sequence
 
 from kelso.lib.access import access_card, format_access_card
 from kelso.lib.config import Config
+from kelso.lib.configflow.app import config_fields
 from kelso.lib.describe import PortFact, RouteFact, VolumeFact, describe
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.run_layout import AppRunData, resolved_subdomain
@@ -48,33 +49,8 @@ def port_lines(ports: Sequence[PortFact], host: str) -> list[str]:
 
 
 def config_lines(spec: AppSpec, ctx: KelsoCtx, *, loaded: bool) -> list[str]:
-  if not spec.config:
-    return []
   store = ctx.existing_app_store(spec.app) if loaded else None
-  lines: list[str] = []
-  for name, entry in spec.config.items():
-    if store is None:
-      if entry.secret:
-        display = "(secret)"
-      elif entry.has_default():
-        display = f"{entry.default} (default)"
-      else:
-        display = "(required)"
-    else:
-      secret, value = store.get_config(name)
-      if value is None:
-        if entry.has_default():
-          display = f"{entry.default} (default)"
-        elif entry.optional_secret:
-          display = "(not set)"
-        else:
-          display = "(required)"
-      elif secret:
-        display = "(secret)"
-      else:
-        display = value
-    lines.append(f"{name}: {display}")
-  return lines
+  return [f"{f.name}: {f.display()}" for f in config_fields(spec, store)]
 
 
 def _volume_where(volume: VolumeFact) -> str | None:

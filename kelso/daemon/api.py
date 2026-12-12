@@ -5,12 +5,13 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from kelso import VERSION
 from kelso.daemon import shell
+from kelso.daemon.app_api import icon_response
 from kelso.jobs import JobRunner
 from kelso.jobs.runner import set_builtin_enabled
 from kelso.lib import views
@@ -65,6 +66,10 @@ class ConfigValues(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
   values: dict[str, str] = Field(default_factory=dict)
+
+
+class AppConfigValues(ConfigValues):
+  unset: list[str] = Field(default_factory=list)
 
 
 class NetDecisions(BaseModel):
@@ -172,6 +177,10 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
     except (ValueError, RuntimeError) as e:
       raise HTTPException(404, str(e)) from e
 
+  @app.get("/apps/{app_id}/icon", tags=["apps"])
+  def get_app_icon(app_id: str, ctx: Ctx) -> Response:
+    return icon_response(app_id, ctx)
+
   @app.get("/apps/{app_id}/logs", tags=["apps"])
   def get_app_logs(app_id: str, ctx: Ctx, tail: int = DEFAULT_TAIL) -> dict:
     if not 1 <= tail <= MAX_TAIL:
@@ -240,12 +249,13 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
     return views.config_request_view(app_config_request(spec, ctx))
 
   @app.post("/apps/{app_id}/config-response", tags=["config"])
-  def apply_app_config_response(app_id: str, body: ConfigValues, ctx: Ctx) -> dict:
+  def apply_app_config_response(app_id: str, body: AppConfigValues, ctx: Ctx) -> dict:
     try:
       resolved = ctx.resolve_app_id(app_id)
       with ctx.locked(f"config {resolved}", resolved):
         spec = ctx.loaded_spec(resolved) or ctx.bundle_spec(resolved)
-        apply_app_config(spec, ConfigResponse(values=body.values), ctx)
+        response = ConfigResponse(body.values, tuple(body.unset))
+        apply_app_config(spec, response, ctx)
     except (ValueError, RuntimeError) as e:
       raise HTTPException(400, str(e)) from e
     return views.config_request_view(app_config_request(spec, _ctx_again(ctx)))

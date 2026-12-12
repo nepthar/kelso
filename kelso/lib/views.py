@@ -11,6 +11,7 @@ import psutil
 from kelso.lib import activity, rollup
 from kelso.lib import backup as backup_lib
 from kelso.lib.access import access_view
+from kelso.lib.app_config import resolve_config
 from kelso.lib.app_inventory import CatalogEntry
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import KLSO_MD_SUFFIX, bundle_text, load_bundle, manifest_text
@@ -155,13 +156,11 @@ def _catalog_manifest_stale(entry: CatalogEntry, manifest: str, ctx: KelsoCtx) -
 
 
 def config_status(spec: AppSpec, store: AppStore | None) -> str:
-  for name, cfg in spec.config.items():
-    if cfg.default is not None:
-      continue
-    if store is not None and store.has_config(name):
-      continue
-    return "missing"
-  return "ready"
+  missing = any(
+    resolved.problem or (resolved.value is None and not resolved.config.generated)
+    for resolved in resolve_config(spec, store).values()
+  )
+  return "missing" if missing else "ready"
 
 
 def repos_view(ctx: KelsoCtx) -> list[dict[str, Any]]:

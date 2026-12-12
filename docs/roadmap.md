@@ -89,27 +89,6 @@ Smaller 1.1 work, ordered roughly from higher to lower priority.
 - **Notices in kelso-gw.** The gateway already counts requests per route. Its
   admin page shows a notice when a route with no gateway sign-in is getting
   a lot of traffic, so an app published by accident is noticed.
-- **App icons from kelsod, and kelso-ui in `restrict`.** Move the icon lookup
-  out of kelso-ui into kelsod, as an endpoint kelso-ui and kelso-gw both use.
-  kelsod asks the app on its own host port, never a published domain, and
-  keeps what it finds as `var/run/<app>/icon.<ext>`, using the file's age to
-  decide when to look again; re-loading the app drops it with the rest of the
-  run folder. Then kelso-ui needs only `pythonhosted.org` for its packages and
-  its manifest can say `network_mode = "restrict"`, which ran healthy on a
-  test host. To check first: the macOS setup, where kelso-ui reaches kelsod
-  over TCP, and which kelsod socket kelso-gw may use.
-- **A default or something the operator set, merged in one place.** An app's
-  config is its manifest with what the operator stored laid over it. Today
-  loading copies every non-secret default into the store, so a default changed
-  in the manifest never arrives, a copied default looks the same as a value
-  the operator typed, and nothing can be unset back to the manifest's. About
-  eight readers each do their own fallback and can disagree. Stop copying
-  non-secret defaults (generated secrets still have to be made once and
-  stored), resolve every setting in one function that also says where each
-  value came from, show that in `kelso config` and the web UI, and add a way
-  to unset. The stored key names need not match manifest paths. To decide:
-  whether `subdomain` follows the manifest or stays frozen under published
-  routes, and what to do with stores that already hold copied defaults.
 
 ## Future ideas
 
