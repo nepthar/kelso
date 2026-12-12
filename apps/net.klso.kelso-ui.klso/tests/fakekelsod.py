@@ -977,6 +977,10 @@ GET = {
 }
 
 
+# Path -> (content type, body), for what kelsod serves that is not JSON.
+RAW = {}
+
+
 class FakeKelsod:
   def __init__(self):
     self.posts = []
@@ -1006,6 +1010,13 @@ class FakeKelsod:
           return self._send(200, {**GET["/version"], "api": fake.api})
         if path in GET:
           return self._send(200, GET[path])
+        if path in RAW:
+          kind, raw = RAW[path]
+          self.send_response(200)
+          self.send_header("Content-Type", kind)
+          self.send_header("Content-Length", str(len(raw)))
+          self.end_headers()
+          return self.wfile.write(raw)
         return self._send(404, {"error": f"no fixture for {path}"})
 
       def _write(self):

@@ -141,7 +141,7 @@ one out as a danger on load and on the app's page:
 | --- | --- | --- |
 | `kelso.admin` | kelsod's admin API: full control of kelso. | `socket`: the admin socket's path in the container. |
 | `kelso.sign_in` | kelsod's sign-in API: starts app sign-ins for apps with `[sign_in]`. For a gateway app. | `socket`: the sign-in socket's path in the container. |
-| `kelso.app` | kelsod's app API: reads every recorded metric, with `GET /metrics?prefix=&hours=`. | `socket`: the app socket's path in the container. |
+| `kelso.app` | kelsod's app API: reads every recorded metric, with `GET /metrics?prefix=&hours=`, and any app's icon, with `GET /apps/<app>/icon`. | `socket`: the app socket's path in the container. |
 | `docker.admin` | The docker daemon: full control of the host. | `socket`: the docker socket's path in the container. `host`: the same as a `DOCKER_HOST` value. |
 
 ```toml
@@ -158,7 +158,8 @@ KELSO_SOCKET = "${conn.admin.socket}"
 A mounted connection does not cross machines. Docker Desktop on macOS mounts
 the admin socket but cannot carry connections through it, so an app that must
 work there takes kelsod's TCP address as an ordinary config value instead, as
-kelso-ui does with `api_address`.
+kelso-ui does with `api_address`. Behind kproxy nothing reaches the host, so
+such an app runs `open` there.
 
 The second family is what an app may reach over the network. These are what
 [`network_mode = "restrict"`](#network-modes) lets through, and they are

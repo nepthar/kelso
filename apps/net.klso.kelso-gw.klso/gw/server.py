@@ -40,7 +40,7 @@ class Config:
   instance_id: str = ""
   acme_ca: str = ""
   dns_provider: str = ""
-  metrics_socket: str = ""
+  app_socket: str = ""
   app_id: str = ""
   dev_mode: bool = False
 
@@ -59,7 +59,7 @@ class Config:
       instance_id=os.environ.get("GW_ID", "").strip(),
       acme_ca=os.environ.get("GW_ACME_CA", "").strip(),
       dns_provider=os.environ.get("GW_DNS_PROVIDER", "").strip(),
-      metrics_socket=os.environ.get("KELSO_METRICS_SOCKET", ""),
+      app_socket=os.environ.get("KELSO_APP_SOCKET", ""),
       app_id=os.environ.get("KLSO_ID", ""),
     )
 
@@ -93,7 +93,7 @@ class Gateway:
     self.metrics = metrics.Metrics(
       self.store,
       self.routes,
-      socket_path=config.metrics_socket,
+      socket_path=config.app_socket,
       app_id=config.app_id,
     )
     self.throttle = throttle.Throttle(
@@ -114,6 +114,7 @@ class Gateway:
     self.visitor = visitor.build_visitor(self)
     self.admin = admin.build_admin(self)
     self.metrics_app = metrics.build_metrics(self)
+    self.app_icon = lambda app_id: apps.app_icon(config.app_socket, app_id)
 
   def write_traefik(self) -> None:
     traefik.write_traefik(
