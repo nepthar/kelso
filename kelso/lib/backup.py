@@ -165,11 +165,6 @@ def refuse_without_space(
     )
 
 
-def backup_due(ctx: KelsoCtx, *, since: datetime, now: datetime) -> bool:
-  due = next_backup_at(ctx, since=since)
-  return due is not None and due <= now
-
-
 def next_backup_at(ctx: KelsoCtx, *, since: datetime) -> datetime | None:
   if ctx.config.backup.schedule is None:
     return None

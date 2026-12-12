@@ -2,9 +2,9 @@ from pathlib import Path
 
 import pytest
 
-from kelso.lib.crypto import NoopCryptoEngine
 from kelso.lib.run_layout import AssignedRoute
 from kelso.lib.store import JsonLogtabStore, KelsoStore
+from tests.conftest import NoopCryptoEngine
 
 
 def _route(

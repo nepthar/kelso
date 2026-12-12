@@ -10,6 +10,7 @@ import subprocess
 import sys
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,7 @@ import kelso.lib.git
 import kelso.lib.lifecycle.rootfs
 import kelso.lib.lifecycle.updown
 import kelso.lib.restic
+from kelso.lib import activity
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import scan_bundles
 from kelso.lib.config import VAR_DIRS
@@ -448,3 +450,42 @@ def backup_clock(monkeypatch: pytest.MonkeyPatch) -> TickingClock:
   monkeypatch.setattr(kelso.lib.backup, "now", clock)
   monkeypatch.setattr(fakerestic, "now", clock)
   return clock
+
+
+class NoopCryptoEngine:
+  def encrypt(self, plaintext: str) -> str:
+    return plaintext
+
+  def decrypt(self, ciphertext: str) -> str:
+    return ciphertext
+
+
+def record_run(
+  ctx,
+  verb: str,
+  args: dict[str, str],
+  *,
+  app_id,
+  status: str,
+  started: datetime,
+  finished: datetime,
+  output: str,
+  started_by: str,
+) -> str:
+  relpath = activity.begin_run(ctx, verb, args, app_id=app_id, started=started)
+  if output:
+    text = output if output.endswith("\n") else output + "\n"
+    with open(ctx.config.activity_root / relpath, "a", encoding="utf-8") as f:
+      f.write(text)
+  activity.finish_run(
+    ctx,
+    relpath,
+    verb,
+    app_id=app_id,
+    status=status,
+    started=started,
+    finished=finished,
+    args=args,
+    started_by=started_by,
+  )
+  return relpath

@@ -167,12 +167,6 @@ class LogTab:
     LogTab.write_entry(self.path, key, "del", comment)
     self._maybe_compact()
 
-  def last_ts(self) -> str | None:
-    newest = None
-    for ts, *_ in self._records():
-      newest = ts
-    return newest
-
   def history(self, prefix: str = "", suffix: str = "") -> list[tuple[str, Entry]]:
     if prefix:
       LogTab.validate_key(prefix)

@@ -11,6 +11,7 @@ from kelso.lib import activity
 from kelso.lib.apps import AppID
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
+from tests.conftest import record_run
 
 
 @pytest.fixture
@@ -22,7 +23,7 @@ def ctx(kelso_env):
 
 def _record(ctx, verb="start", app="demo.app", status=activity.OK, output="hello"):
   started = datetime(2026, 8, 25, 3, 30, 0, tzinfo=UTC)
-  return activity.record_run(
+  return record_run(
     ctx,
     verb,
     {"app": app or ""},
@@ -94,7 +95,7 @@ def test_pruning_keeps_the_newest_files_but_the_index_remembers(ctx, monkeypatch
   monkeypatch.setattr(activity, "KEEP_RUNS", 3)
   started = datetime(2026, 8, 25, 3, 0, 0, tzinfo=UTC)
   for i in range(5):
-    activity.record_run(
+    record_run(
       ctx,
       "start",
       {"app": "demo.app"},

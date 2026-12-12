@@ -1,4 +1,3 @@
-import difflib
 import os
 import time
 from dataclasses import asdict
@@ -129,17 +128,6 @@ def _catalog_app(entry: CatalogEntry, ctx: KelsoCtx) -> dict[str, Any]:
     "manifest_stale": _catalog_manifest_stale(entry, manifest, ctx),
     "access": access_view(spec, ctx) if spec else [],
   }
-
-
-def _manifest_diff(current: str, remote: str) -> str:
-  return "".join(
-    difflib.unified_diff(
-      current.splitlines(keepends=True),
-      remote.splitlines(keepends=True),
-      fromfile="loaded",
-      tofile="remote",
-    )
-  )
 
 
 def _catalog_manifest_stale(entry: CatalogEntry, manifest: str, ctx: KelsoCtx) -> bool:

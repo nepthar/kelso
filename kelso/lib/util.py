@@ -21,10 +21,6 @@ def now_ts() -> str:
   return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def ts_to_seconds(ts: str) -> int:
-  return int(datetime.fromisoformat(ts).timestamp())
-
-
 def refuse_root(who: str) -> None:
   if os.geteuid() == 0:
     raise RuntimeError(

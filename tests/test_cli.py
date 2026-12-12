@@ -2194,11 +2194,12 @@ def _seed_activity(kelso_env, **kwargs):
 
   from kelso.lib import activity
   from kelso.lib.apps import AppID
+  from tests.conftest import record_run
 
   ctx = KelsoCtx(load_config_file(kelso_env.config))
   started = kwargs.get("started", datetime(2026, 8, 25, 3, 30, tzinfo=UTC))
   app = kwargs.get("app", "ports-demo")
-  return activity.record_run(
+  return record_run(
     ctx,
     kwargs.get("verb", "start"),
     {"app": app or ""},

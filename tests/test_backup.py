@@ -7,7 +7,7 @@ import yaml
 
 from kelso.lib import backup as backup_lib
 from kelso.lib.apps import read_last_app_action
-from kelso.lib.backup import Backup, BackupKeep, backup_due, expired
+from kelso.lib.backup import Backup, BackupKeep, expired, next_backup_at
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.rootfs import ROOTFS_IMAGE, run_as_root
@@ -498,14 +498,13 @@ def test_without_a_schedule_no_backup_is_ever_due(kelso_env):
   ctx = _ctx(kelso_env)
   assert ctx.config.backup.schedule is None
   started = datetime(2026, 10, 7, 12, 0)
-  assert not backup_due(ctx, since=started, now=datetime(2027, 10, 8, 3, 0))
+  assert next_backup_at(ctx, since=started) is None
 
 
 def test_the_schedule_is_due_once_its_time_passes(kelso_env):
   ctx = _scheduled(kelso_env)
   started = datetime(2026, 10, 7, 12, 0)
-  assert not backup_due(ctx, since=started, now=datetime(2026, 10, 8, 2, 59))
-  assert backup_due(ctx, since=started, now=datetime(2026, 10, 8, 3, 0))
+  assert next_backup_at(ctx, since=started) == datetime(2026, 10, 8, 3, 0)
 
 
 def test_a_scheduled_run_resets_the_clock(kelso_env):
@@ -521,8 +520,7 @@ def test_a_scheduled_run_resets_the_clock(kelso_env):
     }
   )
   started = datetime(2026, 10, 1)
-  assert not backup_due(ctx, since=started, now=datetime(2026, 10, 8, 23, 0))
-  assert backup_due(ctx, since=started, now=datetime(2026, 10, 9, 3, 0))
+  assert next_backup_at(ctx, since=started) == datetime(2026, 10, 9, 3, 0)
 
 
 def test_a_colon_in_a_path_is_refused(tmp_path):

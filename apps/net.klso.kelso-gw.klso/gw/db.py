@@ -401,11 +401,6 @@ class Store:
   def grants_of(self, aid):
     return self.q("SELECT * FROM grants WHERE domain_account_id = ? ORDER BY app", aid)
 
-  def grant_for(self, aid, app):
-    return self.one(
-      "SELECT * FROM grants WHERE domain_account_id = ? AND app = ?", aid, app
-    )
-
   def _unlink(self, aid, app):
     self.q(
       "DELETE FROM host_links WHERE app = ? AND session_id IN"

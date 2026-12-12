@@ -213,7 +213,6 @@ def test_load_skips_record_with_bad_timestamp(tmp_path, caplog):
 
   tab = LogTab(path)
   assert _values(tab.load()) == {"b": "2"}
-  assert tab.last_ts() == "2026-01-01T00:00:01Z"
   assert "Skipping malformed logtab record" in caplog.text
 
 
@@ -227,7 +226,6 @@ def test_load_skips_record_behind_nul_bytes(tmp_path, caplog):
 
   tab = LogTab(path)
   assert _values(tab.load()) == {"a": "1"}
-  assert tab.last_ts() == "2026-01-01T00:00:00Z"
   assert "Skipping malformed logtab record" in caplog.text
 
 

@@ -5,11 +5,12 @@ from pydantic import ValidationError
 
 from kelso.lib.app_config import ConfigSource
 from kelso.lib.apps import AppID
-from kelso.lib.crypto import FernetCryptoEngine, NoopCryptoEngine
+from kelso.lib.crypto import FernetCryptoEngine
 from kelso.lib.manifest import ConfigEntry, parse_manifest
 from kelso.lib.secrets import generate_secret
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import AppStore, StoredConfig
+from tests.conftest import NoopCryptoEngine
 
 FIXTURES = Path(__file__).parent / "fixtures" / "apps"
 

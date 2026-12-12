@@ -145,37 +145,6 @@ def finish_run(
   _prune(path.parent)
 
 
-def record_run(
-  ctx: KelsoCtx,
-  verb: str,
-  args: dict[str, str],
-  *,
-  app_id: AppID | None,
-  status: str,
-  started: datetime,
-  finished: datetime,
-  output: str,
-  started_by: str,
-) -> str:
-  relpath = begin_run(ctx, verb, args, app_id=app_id, started=started)
-  if output:
-    text = output if output.endswith("\n") else output + "\n"
-    with open(ctx.config.activity_root / relpath, "a", encoding="utf-8") as f:
-      f.write(text)
-  finish_run(
-    ctx,
-    relpath,
-    verb,
-    app_id=app_id,
-    status=status,
-    started=started,
-    finished=finished,
-    args=args,
-    started_by=started_by,
-  )
-  return relpath
-
-
 @contextmanager
 def _capture_kelso_logging(stream: io.TextIOBase) -> Iterator[None]:
   handler = logging.StreamHandler(stream)
