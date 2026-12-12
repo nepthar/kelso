@@ -16,6 +16,11 @@ public info, the public user list, branding, Quick Connect and the password
 login. `/Users/AuthenticateByName` is Jellyfin's own password login, now
 reachable without the gateway's limits on wrong guesses.
 
+TODO: this is not enough yet. After signing in, a TV or phone app's calls are
+still stopped by the gateway, so today those apps need Jellyfin's auth gateway
+turned off. See "Jellyfin's TV and phone apps behind the auth gateway" in
+`docs/roadmap.md`.
+
 ## manifest.toml
 ```toml klso_path="manifest.toml"
 [app]
