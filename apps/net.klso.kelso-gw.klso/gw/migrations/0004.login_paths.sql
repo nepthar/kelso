@@ -1,0 +1,1 @@
+ALTER TABLE apps ADD COLUMN login_paths TEXT NOT NULL DEFAULT '[]';

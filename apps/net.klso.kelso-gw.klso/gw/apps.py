@@ -7,7 +7,9 @@ import http.client
 import json
 import re
 import socket
+import string
 from dataclasses import dataclass, field
+from enum import Enum
 from urllib.parse import quote, unquote_to_bytes
 
 import db
@@ -22,12 +24,22 @@ COOKIE_VALUE = re.compile(r"[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]*")
 OUR_COOKIE_PREFIX = "__Host-kelso_gw"
 # Lower bound stops a browser looping; upper is the longest its cookies last.
 EXPIRES_IN = (60, 400 * 86400)
-OPEN_PATH = re.compile(r"(/[A-Za-z0-9._~!$&'()+,=:@-]+)+/?")
+OPEN_PATH = re.compile(r"(/[a-z0-9._~-]+)+/?")
 # Paths an app might resolve somewhere other than how they read.
 UNCLEAR_PATH = re.compile(
-  r"//|\\|;|(^|/)\.\.?(/|$)|%(2e|2f|5c|25|3b|[01][0-9a-f]|7f)",
+  r"//|\\|;|(^|/)\.\.?(/|$)|%(?![0-9a-f]{2})|%(2e|2f|5c|25|3b|[01][0-9a-f]|7f)",
   re.IGNORECASE,
 )
+# An app decodes %XX of these as if plain.
+UNRESERVED = frozenset(string.ascii_letters + string.digits + "-._~")
+ENCODED = re.compile(r"%([0-9A-Fa-f]{2})")
+ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
+
+
+class PathKind(Enum):
+  OPEN = "open"
+  LOGIN = "login"
+  SIGN_IN = "needs a sign-in"
 
 
 def norm_host(host: str | None) -> str:
@@ -47,6 +59,7 @@ class App:
   accounts: list[str] = field(default_factory=list)
   # No trailing /.
   open_paths: list[str] = field(default_factory=list)
+  login_paths: list[str] = field(default_factory=list)
   made_by: dict[str, str] = field(default_factory=dict)
 
   @property
@@ -61,11 +74,13 @@ class App:
   def sends_headers(self):
     return self.level == "header"
 
-  def leaves_open(self, uri: str) -> bool:
-    path = uri.split("?", 1)[0]
-    if UNCLEAR_PATH.search(path) or not _utf8(path):
-      return False
-    return any(path == p or path.startswith(p + "/") for p in self.open_paths)
+  def path_kind(self, uri: str) -> PathKind:
+    path = uri.split("?", 1)[0].translate(ASCII_LOWER)
+    if _under(path, self.login_paths):
+      return PathKind.LOGIN
+    if _under(path, self.open_paths):
+      return PathKind.OPEN
+    return PathKind.SIGN_IN
 
   @property
   def makers(self):
@@ -82,6 +97,19 @@ class App:
   @property
   def hosts(self):
     return [host for host, _ in self.routes]
+
+
+def unclear(uri: str) -> bool:
+  path = uri.split("?", 1)[0]
+  return bool(
+    UNCLEAR_PATH.search(path)
+    or any(chr(int(code, 16)) in UNRESERVED for code in ENCODED.findall(path))
+    or not _utf8(path)
+  )
+
+
+def _under(path: str, prefixes: list[str]) -> bool:
+  return any(path == p or path.startswith(p + "/") for p in prefixes)
 
 
 def _utf8(path: str) -> bool:
@@ -138,6 +166,7 @@ class RouteCache:
           header_names=list(info.get("header_names", [])),
           accounts=list(info.get("accounts", [])),
           open_paths=[p.rstrip("/") for p in info.get("open_paths", [])],
+          login_paths=[p.rstrip("/") for p in info.get("login_paths", [])],
         )
         by_id[app_id] = app
       host = f"{row['subdomain']}.{row['domain']}"

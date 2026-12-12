@@ -152,7 +152,7 @@ What kelsod, or `kelso sign-in answer`, does with a `start`:
 | Is not loaded | error |
 | Has no route on a gateway provider that signs visitors in | refused |
 | Request has no `account` | `{}` |
-| Has no sign-in level: no `[sign_in]` section, or one with `open_paths` alone | refused |
+| Has no sign-in level: no `[sign_in]` section, or one with only `open_paths` or `login_paths` | refused |
 | `account` is not one the manifest's `accounts` allows | refused |
 | `level = "header"` | `headers` built from the manifest, and its `entry_path`. An error if `accepts` lacks `headers`. |
 | `level = "session"` | What the bundle's command prints, checked against this page. An error if the app is not running, or the request has no `session_id`. |
@@ -181,22 +181,88 @@ level app's command.
 
 ## Paths kelso-gw leaves open
 
-A route carries its app's `open_paths` from [`[sign_in]`](manifest.md#sign_in)
-when kelso puts it, with the app's sign-in level or none: an app behind
-passcodes alone can have open paths too. A request under one of them reaches
-the app without a sign-in. The gateway reads the path as it arrived, before
-the app decodes it, and treats it as open only when the app cannot read it
-differently: no `//`,
-`\`, `;`, `.` or `..` segment, no percent-encoded `.`, `/`, `\`, `%`, `;` or
-control character, and nothing that does not decode to UTF-8 (which rules
-out overlong forms such as `%c0%ae`). Anything else asks for a sign-in as
-usual. The query string is not read.
+A route carries its app's `open_paths` and `login_paths` from
+[`[sign_in]`](manifest.md#sign_in) when kelso puts it, with the app's sign-in
+level or none: an app behind passcodes alone can have them too. A request
+under one of them reaches the app without a sign-in. The gateway matches the
+path as it arrived, before the app decodes it, with its ASCII letters in lower
+case; the app gets the path unchanged. On an app that tells `/API` from
+`/api`, opening `/api` also opens `/API`. Percent-encoded bytes such as
+`%20`, `%28` or `%C3%A9` are matched as written, and an open or login path
+holds no `%`, so they can never spell one: `/api/photo%20%281%29.jpg` is open
+under `/api` like any other path there. The query string is not read.
+
+A path the app might read as a different one is unclear, and the gateway
+refuses it with `400` whoever asks, signed in or not, with any sign-in
+setting: a `//`, `\`, `;`, or `.` or `..` segment; a percent-encoded `.`,
+`/`, `\`, `%`, `;` or control character; a percent-encoded letter, digit,
+`-`, `_` or `~` (such as `%6E` for `n`), which needs no encoding; a `%` not
+followed by two hex digits; and anything that does not decode to UTF-8
+(which rules out overlong forms such as `%c0%ae`). A browser gets a page
+saying so, anything else no body. Only an Internet-off refusal comes first.
+An app with its sign-in off, on the internet and with no login paths does
+not pass through the gateway service, so its paths get no such check.
 
 A visitor without a gateway sign-in reaches an open path with no cookies (one
 the app issued could outlive the gateway sign-in that let the browser get it)
 and no account headers. [Security](security.md#putting-an-app-on-the-internet)
 says what that leaves to the app. A signed-in browser keeps its sign-in and cookies there as anywhere
 else, so an app's web client that calls its own API keeps working.
+
+A login path is an open path where each request from a visitor without a
+gateway sign-in counts as one attempt, for that app, against the visitor's
+address and against the app as a whole. The gateway cannot see the app's
+answer, so a sign-in that works counts too. Over either limit, it answers
+`429` with no body and a `Retry-After`, and the app never sees the request.
+The limits, both under Settings:
+
+- per address: the gateway's passcode attempts per minute, 20 by default.
+  An IPv6 address counts by its `/64`, which one visitor usually holds whole.
+  Visitors behind one address share it: a household behind one router, or
+  everyone who comes through a tunnel such as Cloudflare's, which arrives
+  from one address.
+- per app: login path requests per app per minute, 200 by default, from
+  every address together. It bounds a guess spread over many addresses, and
+  while it is reached no one can sign in to the app through a login path.
+
+The gateway counts addresses in 4,096 bins, so some visitors share one and
+are limited together.
+
+Login paths are counted even with the app's sign-in off in the gateway, which
+then lets every path through.
+
+## The LAN and the internet
+
+kelso-gw sorts every request into the LAN or the internet, and the app never
+knows which. A request is from the LAN only when the address Traefik saw is
+private (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`), loopback or
+link-local, IPv4 or IPv4-mapped IPv6, and nothing shows it came through a
+front proxy: no `CF-Connecting-IP`, `CF-Ray`, `CDN-Loop`, `True-Client-IP`,
+`Forwarded` or `Via` header, and no `X-Forwarded-For` or `X-Real-IP` other
+than the address Traefik saw. Anything else is the internet. A Cloudflare
+Tunnel connects from the host itself, so its headers are what mark its
+visitors. Tailscale's `100.64/10` addresses are not private, so a visitor over
+Tailscale is from the internet.
+
+The address of the gateway's own Docker network is never the LAN. Docker's
+userland proxy, which carries a connection Docker cannot pass on directly
+(such as one over IPv6 to a network without it), and anything else forwarding
+on the host arrive from it. The gateway reads that address from its default
+route when it starts; if it cannot, nothing is the LAN. So a request from the
+kelso host itself is from the internet, and on Docker Desktop, where every
+visitor arrives from that address, everything is.
+
+Each app has two switches on the gateway's Routes page, both off at first:
+
+- **Internet**: off, a request from the internet is refused with `403`
+  before any sign-in page. This holds for an app with its sign-in off too.
+- **Open and login paths too**: off, a visitor from the internet meets the
+  gateway's sign-in on every path of the app, open and login paths included.
+  On, they are open to the internet as to the LAN, and login paths are still
+  counted.
+
+A visitor from the LAN always gets the app's paths as its bundle declares
+them.
 
 ## Not built yet
 

@@ -1,14 +1,22 @@
 import asyncio
+import ipaddress
 from urllib.parse import parse_qs, urlsplit
 
 import db
 import pytest
-from conftest import MEALIE_SIGN_IN, add_mealie, add_wiki
+import throttle as limits
+import web
+from conftest import DOCKER_GATEWAY, LAN, MEALIE_SIGN_IN, add_mealie, add_wiki
+from starlette.requests import Request
+
+import apps
 
 AUTH = "https://auth.example.com"
 MEALIE_HOST = "mealie.example.com"
 WIKI_HOST = "wiki.example.com"
 STATE = "__Host-kelso_gw_state"
+INTERNET = {"x-forwarded-for": "203.0.113.7"}
+GATEWAYS = frozenset(map(ipaddress.ip_address, (DOCKER_GATEWAY, "fe80::1")))
 
 
 def setup_mealie(gw, account="family"):
@@ -327,6 +335,8 @@ def test_a_paused_app_answers_that_it_is_paused_and_keeps_its_auth(gateway, visi
   for path in ("/", "/recipes", "/.kelso/open"):
     paused = visitor.get(f"https://{MEALIE_HOST}{path}")
     assert paused.status_code == 503 and "mealie is paused" in paused.text
+    closed = visitor.get(f"https://{MEALIE_HOST}{path}", headers=INTERNET)
+    assert closed.status_code == 403 and "not open to the internet" in closed.text
   assert visitor.get(f"https://{MEALIE_HOST}/static/gw.css").status_code == 200
   assert visitor.get(f"{AUTH}/").status_code == 200
 
@@ -337,7 +347,10 @@ def test_a_paused_app_answers_that_it_is_paused_and_keeps_its_auth(gateway, visi
 
 def setup_open_mealie(gw):
   setup_mealie(gw)
-  sign_in = MEALIE_SIGN_IN | {"open_paths": ["/api/", "/.well-known"]}
+  sign_in = MEALIE_SIGN_IN | {
+    "open_paths": ["/api/", "/.well-known"],
+    "login_paths": ["/auth/login"],
+  }
   gw.store.put_route(
     "mealie",
     "net.klso.mealie",
@@ -350,8 +363,8 @@ def setup_open_mealie(gw):
   )
 
 
-def ask_for(client, uri, cookie=""):
-  headers = {"x-forwarded-host": MEALIE_HOST, "x-forwarded-uri": uri}
+def ask_for(client, uri, cookie="", host=MEALIE_HOST, **sent):
+  headers = {"x-forwarded-host": host, "x-forwarded-uri": uri} | sent
   if cookie:
     headers["cookie"] = cookie
   return client.get("http://main:8000/forward-auth", headers=headers)
@@ -365,7 +378,11 @@ def ask_for(client, uri, cookie=""):
     "/api/recipes?x=1",
     "/api/a?next=/../admin",
     "/api/caf%C3%A9",
+    "/api/photo%20%281%29.jpg",
+    "/API/Recipes",
     "/.well-known/x",
+    "/auth/login",
+    "/Auth/Login/quick?x=1",
   ],
 )
 def test_an_open_path_passes_without_sign_in(gateway, visitor, uri):
@@ -378,35 +395,144 @@ def test_an_open_path_passes_without_sign_in(gateway, visitor, uri):
   assert "x-mealie-reverse-proxy-secret" not in response.headers
 
 
-@pytest.mark.parametrize(
-  "uri",
-  [
-    "/apiary",
-    "/API/x",
-    "/",
-    "api/x",
-    "",
-    "//api/x",
-    "/api//x",
-    "/api/../admin",
-    "/api/./x",
-    "/api/..",
-    "/api/%2e%2e/admin",
-    "/api/%2E%2E/admin",
-    "/api%2F..%2Fadmin",
-    "/api/%252e%252e/admin",
-    "/api/..%5cadmin",
-    "/api\\..\\admin",
-    "/api/..;/admin",
-    "/api/x%00",
-    "/api/%c0%ae%c0%ae/admin",
-    "/api/%C3",
-    "/api/%ff",
-  ],
-)
+@pytest.mark.parametrize("uri", ["/apiary", "/", "api/x", "", "/auth/loginx"])
 def test_a_path_that_only_looks_open_needs_sign_in(gateway, visitor, uri):
   setup_open_mealie(gateway)
   assert ask_for(visitor, uri).status_code == 401
+
+
+@pytest.mark.parametrize(
+  "uri, unclear",
+  [
+    ("//api/x", True),
+    ("/api//x", True),
+    ("/api/../admin", True),
+    ("/api/./x", True),
+    ("/api/..", True),
+    ("/api/%2e%2e/admin", True),
+    ("/api%2F..%2Fadmin", True),
+    ("/api/%252e%252e/admin", True),
+    ("/api/..%5cadmin", True),
+    ("/api\\..\\admin", True),
+    ("/api/..;/admin", True),
+    ("/api/x%00", True),
+    ("/api/x%7f", True),
+    ("/api/%c0%ae%c0%ae/admin", True),
+    ("/api/%C3", True),
+    ("/api/%ff", True),
+    ("/api/logi%6E", True),
+    ("/api/logi%6e", True),
+    ("/api/%41", True),
+    ("/api/%35", True),
+    ("/api/a%2Db", True),
+    ("/api/a%5Fb", True),
+    ("/api/%7Ex", True),
+    ("/api/x%", True),
+    ("/api/x%4", True),
+    ("/api/x%zz", True),
+    ("/api/photo%20%281%29.jpg", False),
+    ("/api/a%2Cb", False),
+    ("/api/caf%C3%A9", False),
+    ("/api/x?next=/../admin%6E", False),
+  ],
+)
+def test_a_path_an_app_might_read_differently_is_unclear(uri, unclear):
+  assert apps.unclear(uri) is unclear
+
+
+def test_an_unclear_path_is_refused_whoever_asks(gateway, visitor):
+  setup_open_mealie(gateway)
+  token, _ = sign_in(visitor)
+  for cookie in ("", f"__Host-kelso_gw_host={token}"):
+    refused = ask_for(visitor, "/api/logi%6E", cookie)
+    assert refused.status_code == 400 and refused.content == b""
+  page = ask_for(visitor, "/api/../admin", accept="text/html")
+  assert page.status_code == 400 and "gateway refuses" in page.text
+  gateway.store.set_auth("net.klso.mealie", False)
+  assert ask_for(visitor, "/x/../admin").status_code == 400
+
+
+def test_a_login_path_refuses_an_address_over_the_limit_with_no_body(gateway, visitor):
+  setup_open_mealie(gateway)
+  gateway.store.settings["login_attempts_per_app_per_minute"] = 5
+  for _ in range(3):
+    assert ask_for(visitor, "/auth/login").status_code == 200
+  refused = ask_for(visitor, "/auth/login")
+
+  assert refused.status_code == 429
+  assert refused.content == b""
+  assert 0 < int(refused.headers["retry-after"]) <= 60
+  assert ask_for(visitor, "/api/x").status_code == 200
+  other = {"x-forwarded-for": "10.0.0.10"}
+  assert ask_for(visitor, "/auth/login", **other).status_code == 200
+  token, _ = sign_in(visitor)
+  signed_in = ask_for(visitor, "/auth/login", f"__Host-kelso_gw_host={token}")
+  assert signed_in.status_code == 200
+  more = {"x-forwarded-for": "10.0.0.11"}
+  assert ask_for(visitor, "/auth/login", **more).status_code == 200
+  last = {"x-forwarded-for": "10.0.0.12"}
+  assert ask_for(visitor, "/auth/login", **last).status_code == 429
+
+
+@pytest.mark.parametrize(
+  "address, key",
+  [
+    ("203.0.113.7", "203.0.113.7"),
+    ("::ffff:203.0.113.7", "203.0.113.7"),
+    ("2001:db8:1:2:3:4:5:6", "2001:db8:1:2::/64"),
+    ("2001:db8:1:2::9", "2001:db8:1:2::/64"),
+    ("fe80::1%eth0", "fe80::/64"),
+    ("testclient", "testclient"),
+  ],
+)
+def test_a_login_bucket_holds_an_ipv6_visitor_by_its_64(address, key):
+  assert limits.login("a", address) == ("login", "a", key)
+
+
+def test_a_bin_counts_for_one_window_and_each_throttle_has_its_salt(monkeypatch):
+  now = [1000.0]
+  monkeypatch.setattr(limits.time, "monotonic", lambda: now[0])
+  throttle = limits.Throttle(lambda bucket: 2)
+  bucket = limits.login("a", "203.0.113.7")
+  assert throttle.count(bucket) == throttle.count(bucket) == 0
+  now[0] += limits.WINDOW - 1
+  assert throttle.count(bucket) == 1
+  now[0] += 1
+  assert throttle.count(bucket) == 0
+  assert sum(count for count, _ in throttle.bins) == 1
+  assert throttle.failures == {}
+  other = limits.Throttle(lambda bucket: 2)
+  assert other.salt != throttle.salt
+
+
+def test_an_app_with_its_sign_in_off_still_counts_its_logins(gateway, visitor):
+  sign_in = {"level": None, "login_paths": ["/users/login"]}
+  gateway.store.put_route(
+    "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", sign_in, "kelso"
+  )
+  gateway.store.set_internet("net.klso.wiki", True, False)
+
+  for uri in ("/Users/Login", "/users/login", "/users/login/x"):
+    answer = ask_for(visitor, uri, host=WIKI_HOST, **INTERNET)
+    assert answer.status_code == 200 and "cookie" not in answer.headers
+  assert ask_for(visitor, "/USERS/LOGIN", host=WIKI_HOST, **INTERNET).status_code == 429
+  assert ask_for(visitor, "/photos", host=WIKI_HOST).status_code == 200
+
+
+@pytest.mark.parametrize(
+  "uri, kind",
+  [
+    ("/api/login", apps.PathKind.LOGIN),
+    ("/API/Login/x", apps.PathKind.LOGIN),
+    ("/api/login%20", apps.PathKind.OPEN),
+    ("/Api/Caf%C3%A9", apps.PathKind.OPEN),
+    ("/apix", apps.PathKind.SIGN_IN),
+    ("/other?/api", apps.PathKind.SIGN_IN),
+  ],
+)
+def test_a_path_is_matched_in_lower_case(uri, kind):
+  app = apps.App("a", open_paths=["/api"], login_paths=["/api/login"])
+  assert app.path_kind(uri) is kind
 
 
 def test_a_signed_in_browser_keeps_its_sign_in_on_an_open_path(gateway, visitor):
@@ -419,26 +545,28 @@ def test_a_signed_in_browser_keeps_its_sign_in_on_an_open_path(gateway, visitor)
   assert response.headers["cookie"] == "app=1"
 
 
-def test_a_route_puts_only_plain_open_paths(gateway, api, admin):
+@pytest.mark.parametrize(
+  "key, shown",
+  [("open_paths", "open without sign-in"), ("login_paths", "own sign-in, throttled")],
+)
+def test_a_route_puts_only_plain_open_paths(gateway, api, admin, key, shown):
   payload = {
     "app": "net.klso.mealie",
     "domain": "example.com",
     "address": "127.0.0.1",
     "port": 41003,
-    "sign_in": MEALIE_SIGN_IN | {"open_paths": ["/api/"]},
+    "sign_in": MEALIE_SIGN_IN | {key: ["/api/"]},
   }
-  for bad in (["/"], ["/api/../x"], ["/a%2e"], "/api/", [1]):
-    sign_in = MEALIE_SIGN_IN | {"open_paths": bad}
-    assert (
-      api.put("/api/routes/mealie", json=payload | {"sign_in": sign_in}).status_code
-      == 400
-    )
+  for bad in (["/"], ["/api/../x"], ["/a%2e"], ["/Api"], ["/a+b"], "/api/", [1]):
+    sign_in = MEALIE_SIGN_IN | {key: bad}
+    refused = api.put("/api/routes/mealie", json=payload | {"sign_in": sign_in})
+    assert refused.status_code == 400 and key in refused.json()["error"]
   assert api.put("/api/routes/mealie", json=payload).status_code == 200
-  assert gateway.routes.by_host(MEALIE_HOST).open_paths == ["/api"]
+  assert getattr(gateway.routes.by_host(MEALIE_HOST), key) == ["/api"]
 
-  assert "open without sign-in" not in admin.get("/admin/routes").text
+  assert shown not in admin.get("/admin/routes").text
   gateway.store.set_auth("net.klso.mealie", True)
-  assert "open without sign-in" in admin.get("/admin/routes").text
+  assert shown in admin.get("/admin/routes").text
 
 
 def test_a_passcode_only_app_leaves_its_open_paths_open(gateway, visitor):
@@ -455,3 +583,128 @@ def test_a_passcode_only_app_leaves_its_open_paths_open(gateway, visitor):
 
   assert status("/api/x") == 200
   assert status("/photos") == 401
+
+
+def _request(headers):
+  raw = [(k.encode(), v.encode()) for k, v in headers]
+  return Request({"type": "http", "headers": raw, "client": ("172.18.0.3", 5000)})
+
+
+@pytest.mark.parametrize(
+  "headers, lan",
+  [
+    ([("x-forwarded-for", "10.0.0.9")], True),
+    ([("x-forwarded-for", "172.31.255.1")], True),
+    ([("x-forwarded-for", "192.168.1.20")], True),
+    ([("x-forwarded-for", "127.0.0.1")], True),
+    ([("x-forwarded-for", "169.254.3.4")], True),
+    ([("x-forwarded-for", "::1")], True),
+    ([("x-forwarded-for", "fd12::5")], True),
+    ([("x-forwarded-for", "fe80::2%eth0")], True),
+    ([("x-forwarded-for", "::ffff:192.168.1.20")], True),
+    ([("x-forwarded-for", "10.0.0.9"), ("x-real-ip", "10.0.0.9")], True),
+    ([("x-forwarded-for", "203.0.113.7")], False),
+    ([("x-forwarded-for", "172.32.0.1")], False),
+    ([("x-forwarded-for", "100.64.0.1")], False),
+    ([("x-forwarded-for", "2001:db8::1")], False),
+    ([("x-forwarded-for", "::ffff:203.0.113.7")], False),
+    ([("x-forwarded-for", "not an address")], False),
+    ([], False),
+    ([("x-forwarded-for", "203.0.113.7, 10.0.0.9")], False),
+    ([("x-forwarded-for", "10.0.0.9"), ("x-forwarded-for", "10.0.0.9")], False),
+    ([("x-forwarded-for", "10.0.0.9"), ("x-real-ip", "203.0.113.7")], False),
+    ([("x-forwarded-for", "10.0.0.9"), ("cf-connecting-ip", "203.0.113.7")], False),
+    ([("x-forwarded-for", "10.0.0.9"), ("cf-ray", "8f-AMS")], False),
+    ([("x-forwarded-for", "10.0.0.9"), ("cdn-loop", "cloudflare")], False),
+    ([("x-forwarded-for", DOCKER_GATEWAY)], False),
+    ([("x-forwarded-for", "::ffff:" + DOCKER_GATEWAY)], False),
+    ([("x-forwarded-for", "fe80::1%eth0")], False),
+    ([("x-forwarded-for", "10.0.0.9"), ("true-client-ip", "203.0.113.7")], False),
+    ([("x-forwarded-for", "10.0.0.9"), ("forwarded", "for=203.0.113.7")], False),
+    ([("x-forwarded-for", "10.0.0.9"), ("via", "1.1 proxy")], False),
+  ],
+)
+def test_a_request_is_from_the_lan_only_from_a_private_address_and_no_proxy(
+  headers, lan
+):
+  assert web.from_lan(_request(headers), GATEWAYS) is lan
+
+
+def test_nothing_is_the_lan_while_the_docker_gateway_is_unknown():
+  assert not web.from_lan(_request([("x-forwarded-for", LAN)]), None)
+
+
+ROUTE = """\
+Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask
+eth0\t00000000\t010012AC\t0003\t0\t0\t0\t00000000
+eth0\t000012AC\t00000000\t0001\t0\t0\t0\t0000FFFF
+"""
+IPV6_ROUTE = (
+  "00000000000000000000000000000000 00 00000000000000000000000000000000 00 "
+  "fe800000000000000000000000000001 00000400 00000001 00000000 00000003 eth0\n"
+  "fd000000000000000000000000000000 40 00000000000000000000000000000000 00 "
+  "00000000000000000000000000000000 00000100 00000001 00000000 00000001 eth0\n"
+)
+
+
+@pytest.mark.parametrize(
+  "route, ipv6_route, found",
+  [
+    (ROUTE, IPV6_ROUTE, {"172.18.0.1", "fe80::1"}),
+    (ROUTE, "", {"172.18.0.1"}),
+    (ROUTE.splitlines()[0] + "\n", IPV6_ROUTE, None),
+    (None, "", None),
+  ],
+)
+def test_the_docker_gateways_are_the_default_routes(tmp_path, route, ipv6_route, found):
+  if route is not None:
+    (tmp_path / "route").write_text(route)
+  (tmp_path / "ipv6_route").write_text(ipv6_route)
+  gateways = web.network_gateways(tmp_path)
+  assert gateways == (found and {ipaddress.ip_address(a) for a in found})
+
+
+def test_an_app_off_the_internet_is_refused_there_before_any_sign_in(gateway, visitor):
+  setup_open_mealie(gateway)
+  add_wiki(gateway)
+
+  page = ask_for(visitor, "/recipes", accept="text/html", **INTERNET)
+  assert page.status_code == 403 and "not open to the internet" in page.text
+  api = ask_for(visitor, "/api/x", **INTERNET)
+  assert api.status_code == 403 and api.content == b""
+  assert ask_for(visitor, "/auth/login", **INTERNET).status_code == 403
+  assert ask_for(visitor, "/", host=WIKI_HOST, **INTERNET).status_code == 403
+  docker = {"x-forwarded-for": DOCKER_GATEWAY}
+  assert ask_for(visitor, "/", host=WIKI_HOST, **docker).status_code == 403
+  assert ask_for(visitor, "/", host=WIKI_HOST).status_code == 200
+  assert ask_for(visitor, "/api/x").status_code == 200
+
+  start = forward_auth(visitor, MEALIE_HOST)
+  query = {"app": "net.klso.mealie", "return": f"https://{MEALIE_HOST}/"}
+  assert (
+    visitor.get(f"{AUTH}/sign-in", params=query, headers=INTERNET).status_code == 403
+  )
+  sent = visitor.post(
+    f"{AUTH}/sign-in",
+    data=asked(start) | {"passcode": "123456"},
+    headers={"origin": AUTH} | INTERNET,
+  )
+  assert sent.status_code == 403
+
+
+@pytest.mark.parametrize(
+  "internet_open, open_path, login_path",
+  [(False, 401, 401), (True, 200, 200)],
+)
+def test_the_internet_gets_open_and_login_paths_only_when_the_operator_says(
+  gateway, visitor, internet_open, open_path, login_path
+):
+  setup_open_mealie(gateway)
+  gateway.store.set_internet("net.klso.mealie", True, internet_open)
+
+  assert ask_for(visitor, "/api/x", **INTERNET).status_code == open_path
+  assert ask_for(visitor, "/auth/login", **INTERNET).status_code == login_path
+  assert forward_auth(visitor, MEALIE_HOST).status_code == 302
+  token, _ = sign_in(visitor)
+  cookie = f"__Host-kelso_gw_host={token}"
+  assert ask_for(visitor, "/recipes", cookie, **INTERNET).status_code == 200

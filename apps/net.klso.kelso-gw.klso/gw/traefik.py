@@ -51,8 +51,10 @@ def traefik_config(loaded_apps, access, domain: str, auth_host: str) -> dict:
           routers[f"{key}-{i}"]["tls"] = tls
       continue
     gateway = app.id in access and access[app.id].auth
-    if gateway:
-      names = ["Cookie", *app.header_names]
+    internet = app.id in access and access[app.id].internet
+    asks = gateway or not internet or bool(app.login_paths)
+    if asks:
+      names = ["Cookie", *app.header_names] if gateway else []
       middlewares[f"{key}-auth"] = {
         "forwardAuth": {
           "address": f"{MAIN}/forward-auth",
@@ -75,7 +77,7 @@ def traefik_config(loaded_apps, access, domain: str, auth_host: str) -> dict:
         "rule": f"Host(`{host}`)",
         "service": name,
       }
-      wares = [f"{key}-strip"] * bool(app.header_names) + [f"{key}-auth"] * gateway
+      wares = [f"{key}-strip"] * bool(app.header_names) + [f"{key}-auth"] * asks
       if wares:
         routers[name]["middlewares"] = wares
       if gateway:

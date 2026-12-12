@@ -8,7 +8,7 @@
 {% call card(group.title, note=group.note) %}
 {% if group.apps %}
 <div class="scroll"><table>
-  <thead><tr><th>App</th><th>Auth gateway</th><th>Hosts</th><th>Destination</th><th class="act"></th></tr></thead>
+  <thead><tr><th>App</th><th>Auth gateway</th><th>Internet</th><th>Hosts</th><th>Destination</th><th class="act"></th></tr></thead>
   <tbody>
   {% for app, access, n in group.apps %}
   <tr>
@@ -20,7 +20,21 @@
       </form>
       {% if access.paused %}{{ status("paused", "attention") }}{% endif %}
       {% if access.auth and app.open_paths %}<div class="flag muted">open without sign-in: <span class="mono">{{ app.open_paths | join(", ") }}</span></div>{% endif %}
+      {% if access.auth and app.login_paths %}<div class="flag muted">open for the app's own sign-in, throttled: <span class="mono">{{ app.login_paths | join(", ") }}</span></div>{% endif %}
       {% if access.auth and not n %}<div class="flag"><a class="warnish" href="/admin/passcodes?add={{ app.id | urlencode }}">no passcodes or grants: no one can get in</a></div>{% endif %}
+    </td>
+    <td>
+      <form method="post" action="/admin/routes/internet"{% if not access.internet %} data-confirm="Serve {{ app.name }} to the internet? Visitors from outside your network can then reach it{% if not access.auth %}, with no sign-in{% endif %}."{% endif %}>
+        <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="internet" value="{{ 0 if access.internet else 1 }}"><input type="hidden" name="internet_open" value="{{ 1 if access.internet_open else 0 }}">
+        <button class="switch" role="switch" aria-checked="{{ 'true' if access.internet else 'false' }}" aria-label="Serve {{ app.name }} to the internet" title="{{ 'Turn off' if access.internet else 'Turn on' }}"></button>
+      </form>
+      {% if access.internet and access.auth and (app.open_paths or app.login_paths) %}
+      <div class="flag"><form method="post" action="/admin/routes/internet"{% if not access.internet_open %} data-confirm="Open {{ app.name }}'s open and login paths to the internet? Visitors from outside your network then reach them with no sign-in here."{% endif %}>
+        <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="internet" value="1"><input type="hidden" name="internet_open" value="{{ 0 if access.internet_open else 1 }}">
+        <button class="switch" role="switch" aria-checked="{{ 'true' if access.internet_open else 'false' }}" aria-label="Open and login paths of {{ app.name }} from the internet" title="{{ 'Turn off' if access.internet_open else 'Turn on' }}"></button>
+        <span class="muted">open and login paths too</span>
+      </form></div>
+      {% endif %}
     </td>
     <td class="hosts">{% for host in app.hosts %}<div>{{ out("https://" ~ host ~ "/", host) }}</div>{% endfor %}</td>
     <td class="mono muted">{{ app.routes | map("last") | join(", ") }}</td>

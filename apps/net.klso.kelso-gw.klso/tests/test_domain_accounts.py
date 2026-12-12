@@ -2,7 +2,7 @@ import asyncio
 import re
 
 from conftest import add_mealie, add_wiki
-from test_visitor import AUTH, MEALIE_HOST, asked, forward_auth, state_cookie
+from test_visitor import AUTH, INTERNET, MEALIE_HOST, asked, forward_auth, state_cookie
 
 MEALIE = "net.klso.mealie"
 PASSWORD = "long enough"
@@ -260,3 +260,29 @@ def test_a_deactivated_domain_account_is_signed_out_and_cannot_sign_in(
   assert "deactivated" in admin.get("/admin/domain-accounts").text
   admin.post(f"/admin/domain-accounts/{uid}/active", data={"active": 1})
   assert sign_in(visitor).status_code == 303
+
+
+def test_an_app_off_the_internet_takes_no_sign_in_or_link_from_there(gateway, visitor):
+  asked_kelsod = []
+  gateway.kelsod._transport = lambda method, path, payload=None, timeout=5: (
+    asked_kelsod.append(payload) or {"headers": {"X-Forwarded-User": "steve"}}
+  )
+  add_johnny(gateway)
+  start = forward_auth(visitor, MEALIE_HOST)
+  data = {"username": "johnny", "password": PASSWORD} | asked(start)
+  internet = HEADERS | INTERNET
+
+  refused = visitor.post(f"{AUTH}/domain-sign-in", data=data, headers=internet)
+  assert refused.status_code == 403
+  sent = visitor.post(f"{AUTH}/domain-sign-in", data=data, headers=HEADERS)
+  assert sent.status_code == 303
+  callback = sent.headers["location"]
+  cookie = {"cookie": state_cookie(start)}
+  linked = visitor.get(callback, headers=cookie | INTERNET)
+  assert linked.status_code == 403 and "set-cookie" not in linked.headers
+  for path in ("/.kelso/open", "/.kelso/handoff"):
+    assert (
+      visitor.get(f"https://{MEALIE_HOST}{path}", headers=INTERNET).status_code == 403
+    )
+  assert asked_kelsod == []
+  assert visitor.get(callback, headers=cookie).status_code == 302

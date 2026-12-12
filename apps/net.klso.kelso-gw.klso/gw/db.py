@@ -23,6 +23,7 @@ DEFAULTS = {
   "session_days": 14,
   "passcode_attempts_per_minute": 20,
   "password_attempts_per_minute": 5,
+  "login_attempts_per_app_per_minute": 200,
   "welcome": "",
 }
 ADMIN_SECONDS = 12 * 3600
@@ -58,6 +59,8 @@ THIS_HOST = "this host"
 class Access(NamedTuple):
   auth: bool = False
   paused: bool = False
+  internet: bool = False
+  internet_open: bool = False
 
 
 class AuthResult(NamedTuple):
@@ -127,7 +130,12 @@ class Store:
       {row["name"]: row["value"] for row in self.q("SELECT * FROM settings")}
     )
     self._access = {
-      row["app"]: Access(bool(row["auth"]), bool(row["paused"]))
+      row["app"]: Access(
+        bool(row["auth"]),
+        bool(row["paused"]),
+        bool(row["internet"]),
+        bool(row["internet_open"]),
+      )
       for row in self.q("SELECT * FROM access")
     }
     self._written.clear()
@@ -177,6 +185,7 @@ class Store:
         "header_names": json.loads(row["header_names"]),
         "accounts": json.loads(row["accounts"]),
         "open_paths": json.loads(row["open_paths"]),
+        "login_paths": json.loads(row["login_paths"]),
       }
       for row in self.q("SELECT * FROM apps")
     }
@@ -186,6 +195,7 @@ class Store:
     header_names = json.dumps(sign_in.get("header_names", [])) if sign_in else "[]"
     accounts = json.dumps(sign_in.get("accounts", [])) if sign_in else "[]"
     open_paths = json.dumps(sign_in.get("open_paths", [])) if sign_in else "[]"
+    login_paths = json.dumps(sign_in.get("login_paths", [])) if sign_in else "[]"
     self.routes_version += 1
     with self._tx():
       self.q(
@@ -202,13 +212,14 @@ class Store:
       )
       self.q(
         "INSERT OR REPLACE INTO apps"
-        " (app, sign_in_level, header_names, accounts, open_paths)"
-        " VALUES (?, ?, ?, ?, ?)",
+        " (app, sign_in_level, header_names, accounts, open_paths, login_paths)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
         app,
         level,
         header_names,
         accounts,
         open_paths,
+        login_paths,
       )
 
   def delete_route(self, subdomain):
@@ -240,22 +251,28 @@ class Store:
 
   def _set_access(self, app, access: Access):
     self.q(
-      "INSERT OR REPLACE INTO access (app, auth, paused) VALUES (?, ?, ?)",
+      "INSERT OR REPLACE INTO access (app, auth, paused, internet, internet_open)"
+      " VALUES (?, ?, ?, ?, ?)",
       app,
-      int(access.auth),
-      int(access.paused),
+      *map(int, access),
     )
     self._access[app] = access
 
   def set_auth(self, app, on: bool):
     with self._tx():
-      self._set_access(app, self.access(app)._replace(auth=on))
+      access = self.access(app)._replace(auth=on)
+      self._set_access(app, access if on else access._replace(internet_open=False))
       if not on:
         self.end_app_sign_ins(app)
 
   def set_paused(self, app, paused: bool):
     with self._tx():
       self._set_access(app, self.access(app)._replace(paused=paused))
+
+  def set_internet(self, app, internet: bool, internet_open: bool):
+    with self._tx():
+      access = self.access(app)._replace(internet=internet, internet_open=internet_open)
+      self._set_access(app, access)
 
   def passcodes(self):
     return self.q("SELECT id, app, name, account FROM passcodes ORDER BY app, name")

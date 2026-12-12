@@ -67,7 +67,7 @@ def _no_sign_in(spec: AppSpec) -> str | None:
   if spec.sign_in is None:
     return f"{spec.app}'s manifest has no [sign_in] section"
   if spec.sign_in.level is None:
-    return f"{spec.app}'s [sign_in] has no level, only open_paths"
+    return f"{spec.app}'s [sign_in] has no level, only open_paths or login_paths"
   return None
 
 

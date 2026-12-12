@@ -4,7 +4,7 @@ import time
 
 import pytest
 import yaml
-from starlette.testclient import TestClient
+from conftest import new_visitor
 from test_domain_accounts import HEADERS, PASSWORD, post
 from test_visitor import AUTH, asked, forward_auth, state_cookie
 
@@ -87,9 +87,7 @@ def test_a_session_level_app_hands_its_storage_to_the_linked_browser_once(
   assert request["accepts"] == ["cookies", "local_storage"]
 
   token = callback.cookies[HOST_COOKIE]
-  stranger = TestClient(gateway.visitor, follow_redirects=False).get(
-    f"https://{HOST}/.kelso/handoff"
-  )
+  stranger = new_visitor(gateway).get(f"https://{HOST}/.kelso/handoff")
   assert stranger.status_code == 302 and stranger.headers["location"] == "/"
 
   page = visitor.get(
@@ -175,7 +173,7 @@ def test_pass_through_links_to_root_not_open(gateway, visitor, kelsod):
   link(visitor)
   assert f'href="https://{HOST}/"' in visitor.get(f"{AUTH}/").text
 
-  other = TestClient(gateway.visitor, follow_redirects=False)
+  other = new_visitor(gateway)
   asyncio.run(gateway.store.add_passcode(STORAGE, "door", "secret12", None))
   start = forward_auth(other, HOST)
   sent = other.post(
@@ -326,7 +324,7 @@ def test_refused_after_expiry_unlinks_and_ends_old_session(gateway, visitor, kel
 
 def test_changing_own_password_wakes_sweep(gateway, visitor, kelsod):
   add_johnny(gateway)
-  other = TestClient(gateway.visitor, follow_redirects=False)
+  other = new_visitor(gateway)
   link(other)
   link(visitor)
   woken = wakes(gateway)

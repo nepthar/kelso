@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import ipaddress
 import time
 from functools import cache
 from pathlib import Path
@@ -25,6 +26,29 @@ COOKIE_MAX_AGE = 400 * 86400
 CODE_SECONDS = 60
 SIGN_IN_SECONDS = 0.05
 PASSWORD_LENGTH = 8
+LAN_NETWORKS = tuple(
+  ipaddress.ip_network(net)
+  for net in (
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "127.0.0.0/8",
+    "169.254.0.0/16",
+    "::1/128",
+    "fc00::/7",
+    "fe80::/10",
+  )
+)
+# Traefik passes these on untouched. A tunnel such as Cloudflare's connects
+# from the host itself, so only these tell its visitors from the LAN.
+FRONT_PROXY_HEADERS = (
+  "cf-connecting-ip",
+  "cf-ray",
+  "cdn-loop",
+  "true-client-ip",
+  "forwarded",
+  "via",
+)
 
 PAGE_HEADERS = {
   "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'",
@@ -77,6 +101,56 @@ def asset(name: str) -> str:
 def client_address(request) -> str:
   forwarded = request.headers.get("x-forwarded-for", "")
   return forwarded.split(",")[-1].strip() or request.client.host
+
+
+def network_gateways(proc: Path = Path("/proc/net")) -> frozenset | None:
+  try:
+    v4 = (proc / "route").read_text().splitlines()[1:]
+    v6 = (proc / "ipv6_route").read_text().splitlines()
+  except OSError:
+    return None
+  found = {
+    ipaddress.IPv4Address(bytes.fromhex(fields[2])[::-1])
+    for fields in map(str.split, v4)
+    if len(fields) > 2 and fields[1] == "00000000" and int(fields[2], 16)
+  }
+  if not found:
+    return None
+  found |= {
+    ipaddress.IPv6Address(bytes.fromhex(fields[4]))
+    for fields in map(str.split, v6)
+    if len(fields) > 4 and int(fields[0], 16) == 0 and fields[1] == "00"
+    if int(fields[4], 16)
+  }
+  return frozenset(found)
+
+
+def from_lan(request, gateways: frozenset | None) -> bool:
+  """`gateways` are the Docker network's own addresses: Docker's userland proxy
+  and anything forwarding on the host arrive from them. None when unknown, and
+  then nothing is the LAN.
+  """
+  if gateways is None:
+    return False
+  h = request.headers
+  # Traefik replaces both with the address it saw, so any other value came
+  # past it.
+  seen = h.getlist("x-forwarded-for")
+  if len(seen) != 1 or "," in seen[0]:
+    return False
+  address = seen[0].strip()
+  if h.get("x-real-ip", address) != address:
+    return False
+  if any(name in h for name in FRONT_PROXY_HEADERS):
+    return False
+  try:
+    ip = ipaddress.ip_address(address)
+  except ValueError:
+    return False
+  ip = getattr(ip, "ipv4_mapped", None) or ip
+  if ip.version == 6:
+    ip = ipaddress.IPv6Address(int(ip))
+  return ip not in gateways and any(ip in net for net in LAN_NETWORKS)
 
 
 def set_cookie(response, name: str, token: str, max_age: int = COOKIE_MAX_AGE) -> None:

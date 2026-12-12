@@ -68,13 +68,24 @@ Five pages:
   issuers, every visitor session (with a button to end it), and live requests
   through Traefik.
 - **Routes**: every app routed here, with its icon (for an app on this host),
-  its auth gateway switch, and who made its route: `kelso`, `you` (added on
-  this page), or a token's name. Any route can be removed; kelso puts its own
-  back the next time the app is loaded or restarted. Turning an app's auth
-  gateway off signs out its visitors. An app's open paths (its bundle's
-  `[sign_in] open_paths`) are listed under its switch: requests there skip
-  sign-in. Pause stops anyone reaching an app until you resume it; visitors
-  see that it is paused.
+  its auth gateway and Internet switches, and who made its route: `kelso`,
+  `you` (added on this page), or a token's name. Any route can be removed;
+  kelso puts its own back the next time the app is loaded or restarted.
+  Turning an app's auth gateway off signs out its visitors. An app's open and
+  login paths (its bundle's `[sign_in] open_paths` and `login_paths`) are
+  listed under its switch: requests there skip sign-in, and requests to login
+  paths are counted. Paths are matched in lower case. A path the app might
+  read as another, such as `/api/../admin` or `/api/logi%6E`, is refused with
+  `400` whoever asks, except on an app with its sign-in off, on the internet
+  and with no login paths, which skips the gateway service. Pause stops anyone reaching an app until you resume it;
+  visitors see that it is paused.
+- **Internet**, on Routes: off, the default, a visitor from the internet is
+  refused before any sign-in page. On, with an app's open or login paths,
+  a second switch, "open and login paths too", decides whether the internet
+  gets them or meets the sign-in on every path. A visitor from the LAN always
+  gets them. [The sign-in protocol](../../docs/sign-in.md#the-lan-and-the-internet)
+  says how a request is sorted. An app served to the internet before this
+  switch existed is not served there until you turn it on.
 - **Accounts**: every domain account, with deactivate and delete. A
   deactivated one is signed out everywhere and cannot sign in; its grants are
   kept. An account's own page has its owner, a button that makes a new
@@ -82,7 +93,7 @@ Five pages:
   password is made the same way.
 - **Passcodes**: every passcode, its app and the account it signs in as.
 - **Settings**: the welcome message, how long a visitor stays signed in, the
-  wrong-passcode limits, and tokens.
+  wrong-guess and login path limits, and tokens.
 
 kelso collects the gateway's counts from `http://<main>:8002/metrics`. Each
 address's requests by hour, and every sign-in attempt, stay in `gateway.db`
@@ -169,7 +180,13 @@ use a passcode for it without signing out.
 Wrong guesses are limited: 20 wrong passcodes a minute on one app, and 5
 wrong passwords a minute on one domain account or on the admin page, from
 anywhere. While a limit is reached even the right one is refused, for that
-app's passcodes, that domain account or the admin page alone. Every attempt
+app's passcodes, that domain account or the admin page alone. Requests to an
+app's login paths from a visitor not signed in here are limited to the
+passcode limit per address (an IPv6 address by its `/64`), and 200 a minute
+per app from every address together, right or wrong; over either, the answer
+is `429` with no body. Visitors behind one address, such as everyone through
+a tunnel, share its limit. Domain accounts and addresses are counted in 4,096
+bins each, so some share one and are limited together. Every attempt
 is one line in `kelso logs kelso-gw`. The 14 days and both limits are set
 under Settings.
 
@@ -217,6 +234,12 @@ or keep the ports closed and reach it over a VPN.
 - **The sign-in flow:** cookie flags, the check on the return address,
   one-time codes, and the origin check on every form.
 - **A visitor's address** cannot be forged with a forwarded header.
+- **The LAN and the internet:** what Traefik v3 passes to the gateway's
+  forward-auth check (which forwarded headers it replaces, and which reach it
+  untouched), that a Cloudflare Tunnel's requests carry its headers, that a
+  connection through Docker's userland proxy arrives from the network
+  gateway the service reads from its default route, and that Traefik refuses
+  a request when the forward-auth check cannot be reached.
 - **Browser hardening:** HSTS and the usual response headers.
 
 ## Working on it

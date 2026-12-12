@@ -13,8 +13,11 @@ place metadata.
 A TV or phone app cannot answer a gateway's passcode page, so `[sign_in]`
 leaves open the paths these apps use to find the server and sign in: its
 public info, the public user list, branding, Quick Connect and the password
-login. `/Users/AuthenticateByName` is Jellyfin's own password login, now
-reachable without the gateway's limits on wrong guesses.
+login. The password login and starting or using a Quick Connect code are login
+paths: a gateway counts each request to them against the visitor's address and
+refuses an address that sends too many. `/QuickConnect/Connect` only reads a
+code's state, and clients ask it again and again while they wait, so it is
+open and not counted.
 
 TODO: this is not enough yet. After signing in, a TV or phone app's calls are
 still stopped by the gateway, so today those apps need Jellyfin's auth gateway
@@ -74,17 +77,16 @@ desc     = "Answers a gateway's sign-in request, JSON on stdin"
 [sign_in]
 level   = "session"
 command = "sign-in"
-# Matching is case-sensitive and Jellyfin's routing is not: iOS asks for the
-# lower-case info path, Roku for the other.
 open_paths = [
   "/system/info/public",
-  "/System/Info/Public",
-  "/Users/AuthenticateByName",
-  "/Users/Public",
-  "/QuickConnect/Initiate",
-  "/QuickConnect/Connect",
-  "/Users/AuthenticateWithQuickConnect",
-  "/Branding/Configuration",
+  "/users/public",
+  "/quickconnect/connect",
+  "/branding/configuration",
+]
+login_paths = [
+  "/users/authenticatebyname",
+  "/users/authenticatewithquickconnect",
+  "/quickconnect/initiate",
 ]
 ```
 

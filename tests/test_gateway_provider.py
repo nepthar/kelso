@@ -44,6 +44,7 @@ user_header = "X-Forwarded-User"
 headers = { X-Proxy-Secret = "${proxy_secret}" }
 entry_path = "/login?redirect=${return_path}"
 open_paths = ["/api/", "/.well-known"]
+login_paths = ["/login"]
 """
 
 
@@ -171,6 +172,7 @@ def test_start_pushes_route_with_sign_in_metadata_and_no_secrets(host, monkeypat
       "header_names": ["X-Forwarded-User", "X-Proxy-Secret"],
       "accounts": [],
       "open_paths": ["/api/", "/.well-known"],
+      "login_paths": ["/login"],
     },
   }
   assert run_data.config_values["proxy_secret"].value not in json.dumps(put[2])

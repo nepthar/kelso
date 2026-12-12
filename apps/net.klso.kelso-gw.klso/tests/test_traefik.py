@@ -1,3 +1,7 @@
+from pathlib import Path
+
+import pytest
+import traefik
 import yaml
 from conftest import add_mealie, add_wiki
 
@@ -23,8 +27,10 @@ def test_startup_with_no_apps_writes_sign_in_host_and_https_redirect(gateway):
   assert http["middlewares"]["gw-https"] == {"redirectScheme": {"scheme": "https"}}
 
 
-def test_open_app_has_no_auth_middleware(gateway):
+def test_an_open_app_on_the_internet_has_no_auth_middleware(gateway):
   add_wiki(gateway)
+  gateway.store.set_internet("net.klso.wiki", True, False)
+  gateway.write_traefik()
   http = config(gateway)
   assert http["routers"]["net-klso-wiki-0"] == {
     "entryPoints": ["websecure"],
@@ -35,6 +41,37 @@ def test_open_app_has_no_auth_middleware(gateway):
     {"url": "http://10.0.0.5:41004"}
   ]
   assert "net-klso-wiki-auth" not in http["middlewares"]
+
+
+@pytest.mark.parametrize(
+  "sign_in, internet",
+  [(None, False), ({"level": None, "login_paths": ["/login"]}, True)],
+)
+def test_an_open_app_off_the_internet_or_with_logins_asks_and_takes_no_headers(
+  gateway, sign_in, internet
+):
+  gateway.store.put_route(
+    "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", sign_in, "kelso"
+  )
+  gateway.store.set_internet("net.klso.wiki", internet, False)
+  gateway.write_traefik()
+  http = config(gateway)
+  assert http["routers"]["net-klso-wiki-0"]["middlewares"] == ["net-klso-wiki-auth"]
+  auth = http["middlewares"]["net-klso-wiki-auth"]["forwardAuth"]
+  assert auth["authResponseHeaders"] == []
+  assert auth["trustForwardHeader"] is False
+  assert "net-klso-wiki-0-kelso" not in http["routers"]
+
+
+def test_traefik_trusts_no_forwarded_header_from_a_visitor(gateway):
+  # The gateway sorts the LAN from the internet by the address Traefik saw.
+  proxy = (Path(traefik.__file__).parent / "proxy.sh").read_text().lower()
+  assert "forwardedheaders" not in proxy
+  add_mealie(gateway)
+  gateway.store.set_auth("net.klso.mealie", True)
+  gateway.write_traefik()
+  auth = config(gateway)["middlewares"]["net-klso-mealie-auth"]["forwardAuth"]
+  assert auth["trustForwardHeader"] is False
 
 
 def test_gateway_app_gets_forward_auth(gateway):
@@ -65,6 +102,8 @@ def test_gateway_app_gets_forward_auth(gateway):
 
 def test_an_app_never_gets_a_sign_in_header_the_visitor_sent(gateway):
   add_mealie(gateway)
+  gateway.store.set_internet("net.klso.mealie", True, False)
+  gateway.write_traefik()
   http = config(gateway)
   assert http["routers"]["net-klso-mealie-0"]["middlewares"] == [
     "net-klso-mealie-strip"
