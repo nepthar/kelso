@@ -11,8 +11,8 @@ Usage: ./release.sh <command>
   log            the releases, newest first
   pending        what main has that latest does not
   cut [-m MSG]   release main as v<version in pyproject.toml>: makes the commit
-                 and tag, then asks before pushing. Without -m, opens $EDITOR
-                 on the pending changes.
+                 and tag, then asks before pushing them and making the GitHub
+                 release. Without -m, opens git's editor on the pending changes.
 EOF
 }
 
@@ -79,14 +79,16 @@ cut() {
       pending | sed 's/^[0-9a-f]* /- /'
       printf '\n# Lines starting with # are dropped. Empty the file to stop.\n'
     } >"$file"
-    "${EDITOR:-vi}" "$file"
+    local editor
+    editor=$(git var GIT_EDITOR)
+    sh -c "$editor \"\$@\"" "$editor" "$file"
   fi
   git stripspace --strip-comments <"$file" >"$file.clean" && mv "$file.clean" "$file"
   [ -s "$file" ] || refuse "empty message; nothing released."
 
   local commit
   commit=$(git commit-tree "HEAD^{tree}" -p "$parent" -p HEAD -F "$file")
-  git tag "$tag" "$commit"
+  git tag -a "$tag" -F "$file" "$commit"
   git branch -f latest "$commit"
 
   echo
@@ -95,6 +97,13 @@ cut() {
   read -r -p "Push latest and $tag to origin? [y/N] " answer
   if [[ $answer =~ ^[yY] ]]; then
     git push origin "$commit:refs/heads/latest" "refs/tags/$tag"
+    local notes
+    notes=$(git log -1 --format=%b "$commit")
+    if ! gh release create "$tag" --verify-tag --title "$tag" --notes "$notes"; then
+      echo "Pushed, but the GitHub release was not made. To make it:" >&2
+      echo "  git log -1 --format=%b $tag | gh release create $tag --verify-tag --title $tag --notes-file -" >&2
+      exit 1
+    fi
   else
     echo "Not pushed. To undo: git tag -d $tag, and move or delete the latest branch."
   fi
