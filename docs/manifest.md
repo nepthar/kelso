@@ -556,7 +556,8 @@ These rules hold for both lists:
 
 - Each is a path prefix on whole segments: `"/api"` and `"/api/"` both cover
   `/api` and `/api/recipes`, never `/apiary`. Matching is exact and
-  case-sensitive, with no patterns.
+  case-sensitive, with no patterns. A request that percent-encodes a character
+  it could hold plainly, such as `/api/logi%6E`, matches neither list.
 - Plain characters only: no `//`, `.` or `..` segments, `%`, `;`, `?`, `#`,
   `*`, `\` or spaces. `"/"` is refused; to open the whole app, the operator
   turns its sign-in off in the gateway.

@@ -48,6 +48,8 @@ def gateway(tmp_path):
   gw.store.settings.update(
     passcode_attempts_per_minute=3, password_attempts_per_minute=3
   )
+  # A random salt would put two of a test's visitors in one bin now and then.
+  gw.throttle.salt = gw.login_throttle.salt = b"test"
   yield gw
   gw.close()
 

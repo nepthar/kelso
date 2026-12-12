@@ -99,7 +99,7 @@ class Gateway:
       return self.store.settings[throttle.setting(bucket)]
 
     self.throttle = throttle.Throttle(limit_of, on_lockout=self.metrics.lockout)
-    # Apart, so a flood of login buckets cannot push a passcode's out.
+    # Apart, so a flood on login paths cannot fill the bins of domain accounts.
     self.login_throttle = throttle.Throttle(limit_of, on_lockout=self.metrics.lockout)
     self.sessions = app_sessions.AppSessions(self.store, self.kelsod)
     self.store.set_on_sign_ins_ended(self.sessions.wake)

@@ -111,11 +111,13 @@ class App:
 
 def _clear(uri: str) -> str | None:
   path = uri.split("?", 1)[0]
-  if UNCLEAR_PATH.search(path) or not _utf8(path):
+  if UNCLEAR_PATH.search(path) or not _utf8(path) or _needless(path):
     return None
-  return ENCODED.sub(
-    lambda m: c if (c := chr(int(m[1], 16))) in SEGMENT_CHARS else m[0], path
-  )
+  return path
+
+
+def _needless(path: str) -> bool:
+  return any(chr(int(code, 16)) in SEGMENT_CHARS for code in ENCODED.findall(path))
 
 
 def _under(path: str, prefixes: list[str]) -> bool:

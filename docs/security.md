@@ -151,7 +151,8 @@ still answered through kelso-gw on that host.
   per app and refuses past either limit, but cannot tell a wrong password from
   a right one, and visitors behind one address, such as a tunnel's, share its
   limit. An app login endpoint listed in `open_paths` instead has no limit
-  at all. The gateway's Routes page lists both for each app. Details are in
+  at all. A path spelled with a needless percent-encoding, such as
+  `/api/logi%6E`, is never open. The gateway's Routes page lists both for each app. Details are in
   [the sign-in protocol](sign-in.md#paths-kelso-gw-leaves-open).
 - **A domain account is a password and nothing else.** No second factor:
   someone who learns the password is in.

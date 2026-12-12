@@ -188,11 +188,11 @@ under one of them reaches the app without a sign-in. The gateway reads the path 
 the app decodes it, and treats it as open only when the app cannot read it
 differently: no `//`,
 `\`, `;`, `.` or `..` segment, no percent-encoded `.`, `/`, `\`, `%`, `;` or
-control character, and nothing that does not decode to UTF-8 (which rules
-out overlong forms such as `%c0%ae`). Anything else asks for a sign-in as
-usual. A percent-encoded character a path may hold plainly, such as `%6E` for
-`n`, is decoded before matching, as the app would decode it. The query string
-is not read.
+control character, no percent-encoded character a path may hold plainly
+(such as `%6E` for `n`, or `%2D` for `-`), and nothing that does not decode to
+UTF-8 (which rules out overlong forms such as `%c0%ae`). Anything else asks
+for a sign-in as usual. Encoded non-ASCII, such as `%C3%A9` for `é`, is
+fine. The query string is not read.
 
 A visitor without a gateway sign-in reaches an open path with no cookies (one
 the app issued could outlive the gateway sign-in that let the browser get it)
@@ -216,8 +216,8 @@ The limits, both under Settings:
   every address together. It bounds a guess spread over many addresses, and
   while it is reached no one can sign in to the app through a login path.
 
-The gateway remembers at most 10,000 addresses at once; past that it forgets
-the one that tried least recently, so that address could start again early.
+The gateway counts addresses in 4,096 bins, so some visitors share one and
+are limited together.
 
 Login paths are counted even with the app's sign-in off in the gateway, which
 then lets every path through. There a path is counted when it matches a login

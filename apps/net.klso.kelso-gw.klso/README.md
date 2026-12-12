@@ -182,7 +182,8 @@ app's login paths from a visitor not signed in here are limited to the
 passcode limit per address (an IPv6 address by its `/64`), and 200 a minute
 per app from every address together, right or wrong; over either, the answer
 is `429` with no body. Visitors behind one address, such as everyone through
-a tunnel, share its limit. Every attempt
+a tunnel, share its limit. Domain accounts and addresses are counted in 4,096
+bins each, so some share one and are limited together. Every attempt
 is one line in `kelso logs kelso-gw`. The 14 days and both limits are set
 under Settings.
 

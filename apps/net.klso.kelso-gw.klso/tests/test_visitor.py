@@ -463,18 +463,20 @@ def test_a_login_bucket_holds_an_ipv6_visitor_by_its_64(address, key):
   assert limits.login("a", address) == ("login", "a", key)
 
 
-def test_the_throttle_forgets_old_buckets_and_keeps_at_most_its_cap(monkeypatch):
+def test_a_bin_counts_for_one_window_and_each_throttle_has_its_salt(monkeypatch):
   now = [1000.0]
   monkeypatch.setattr(limits.time, "monotonic", lambda: now[0])
-  throttle = limits.Throttle(lambda bucket: 2, max_buckets=2)
-  for bucket in ("a", "b", "c"):
-    throttle.fail(bucket)
-  assert list(throttle.failures) == ["b", "c"]
-  throttle.fail("b")
-  assert list(throttle.failures) == ["c", "b"]
-  now[0] += limits.WINDOW
-  throttle.fail("d")
-  assert list(throttle.failures) == ["d"]
+  throttle = limits.Throttle(lambda bucket: 2)
+  bucket = limits.login("a", "203.0.113.7")
+  assert throttle.count(bucket) == throttle.count(bucket) == 0
+  now[0] += limits.WINDOW - 1
+  assert throttle.count(bucket) == 1
+  now[0] += 1
+  assert throttle.count(bucket) == 0
+  assert sum(count for count, _ in throttle.bins) == 1
+  assert throttle.failures == {}
+  other = limits.Throttle(lambda bucket: 2)
+  assert other.salt != throttle.salt
 
 
 def test_an_app_with_its_sign_in_off_still_counts_its_logins(gateway, visitor):
@@ -495,10 +497,13 @@ def test_an_app_with_its_sign_in_off_still_counts_its_logins(gateway, visitor):
   "uri, kind, counted",
   [
     ("/api/login", apps.PathKind.LOGIN, True),
-    ("/api/logi%6E", apps.PathKind.LOGIN, True),
-    ("/api/logi%6e/x", apps.PathKind.LOGIN, True),
-    ("/api/%6c%6F%67in", apps.PathKind.LOGIN, True),
-    ("/ap%69/x", apps.PathKind.OPEN, False),
+    ("/api/logi%6E", apps.PathKind.SIGN_IN, True),
+    ("/api/logi%6e/x", apps.PathKind.SIGN_IN, True),
+    ("/api/%41", apps.PathKind.SIGN_IN, True),
+    ("/api/a%2Db", apps.PathKind.SIGN_IN, True),
+    ("/api/%7Ex", apps.PathKind.SIGN_IN, True),
+    ("/api/a%2Cb", apps.PathKind.SIGN_IN, True),
+    ("/api/caf%C3%A9", apps.PathKind.OPEN, False),
     ("/api/login%20", apps.PathKind.OPEN, False),
     ("/api/LOGIN", apps.PathKind.OPEN, True),
     ("/API/login", apps.PathKind.SIGN_IN, True),
@@ -507,7 +512,7 @@ def test_an_app_with_its_sign_in_off_still_counts_its_logins(gateway, visitor):
     ("/other", apps.PathKind.SIGN_IN, False),
   ],
 )
-def test_a_path_is_read_as_the_app_decodes_it(uri, kind, counted):
+def test_a_path_that_encodes_what_it_could_hold_plainly_is_unclear(uri, kind, counted):
   app = apps.App("a", open_paths=["/api"], login_paths=["/api/login"])
   assert app.path_kind(uri) is kind
   assert app.counts_as_login(uri) is counted
