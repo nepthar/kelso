@@ -2,6 +2,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from kelso.lib.app_config import (
+  ConfigSource,
+  resolve_config,
+  unset_config,
+  unset_refusal,
+)
 from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG, format_gateway_providers
 from kelso.lib.configflow import ConfigField, ConfigRequest, ConfigResponse
 from kelso.lib.manifest import NETWORK_MODES
@@ -21,21 +27,18 @@ BACKUP_CHOICES = ("on", "off")
 NETWORK_FIELD = "network.mode"
 
 
-def config_fields(spec: AppSpec, store: AppStore) -> list[ConfigField]:
+def config_fields(spec: AppSpec, store: AppStore | None) -> list[ConfigField]:
   fields = []
-  for name, config in spec.config.items():
-    secret, value = store.get_config(name)
-    # Stored as the other kind, a secret would be shown: unset, as a start reads it.
-    if secret != config.secret:
-      value = None
+  for name, resolved in resolve_config(spec, store).items():
+    config = resolved.config
     option = APP_OPTIONS.get(name)
     fields.append(
       ConfigField(
         name=name,
-        value=None if config.secret else value,
+        value=resolved.value if resolved.stored and not config.secret else None,
         default=config.default if config.has_default() else None,
         secret=config.secret,
-        secret_set=config.secret and value is not None,
+        secret_set=config.secret and resolved.stored,
         desc=config.desc or "",
         section=config.section,
         # A secret's default is a generator kelso runs at load, so nobody
@@ -43,6 +46,9 @@ def config_fields(spec: AppSpec, store: AppStore) -> list[ConfigField]:
         required=not (config.secret and config.default is not None),
         choices=option.choices if option else None,
         labels=option.labels if option else (),
+        source=str(resolved.source),
+        can_unset=bool(resolved.stored or resolved.problem)
+        and unset_refusal(spec, name) is None,
       )
     )
   return fields
@@ -147,13 +153,22 @@ def app_config_request(spec: AppSpec, ctx: KelsoCtx) -> ConfigRequest:
 
 
 def apply_app_config(
-  spec: AppSpec, response: ConfigResponse, ctx: KelsoCtx
+  spec: AppSpec, response: ConfigResponse, ctx: KelsoCtx, *, pin: bool = False
 ) -> list[str]:
+  """Apply `response`; `pin` stores each config value it names as the operator's."""
   from kelso.lib.lifecycle import apply_config_sets, assign_route, bind, set_network
 
   store = ctx.app_store(spec.app)
-  changed = changed_values(app_config_request(spec, ctx), response)
+  for name in response.unset:
+    if refusal := unset_refusal(spec, name):
+      raise ValueError(refusal)
+  changed = [
+    (name, value)
+    for name, value in changed_values(app_config_request(spec, ctx), response, pin)
+    if name not in response.unset
+  ]
   apply_config_sets(spec, [(n, v) for n, v in changed if "." not in n], store)
+  unset = [name for name in response.unset if unset_config(spec, store, name)]
   for name, value in changed:
     if name.startswith(VOLUME_PREFIX):
       bind(spec, name.removeprefix(VOLUME_PREFIX), value, ctx)
@@ -164,21 +179,29 @@ def apply_app_config(
       store.set_backup_bulk(volume, value == "on")
     elif name == NETWORK_FIELD:
       set_network(spec, value, store)
-  return [name for name, _ in changed]
+  return [name for name, _ in changed] + unset
 
 
 def changed_values(
-  request: ConfigRequest, response: ConfigResponse
+  request: ConfigRequest, response: ConfigResponse, pin: bool = False
 ) -> list[tuple[str, str]]:
-  """The response's values that change what's stored; raises if any is invalid."""
+  """The response's values that change what's stored; raises if any is invalid.
+
+  A form sends back every value it shows, so one equal to what it showed is no
+  change. With `pin`, a config value counts unless the operator already set it.
+  """
   errors = request.validate(response.values)
   if errors:
     raise ValueError("; ".join(errors))
-  # An unset field sent back as its default stays unset, so it keeps following
-  # the manifest.
   return [
     (name, value)
     for name, value in response.values.items()
-    if (field := request.field(name)).value != value
-    and not (field.value is None and value == field.default)
+    if _changes(request.field(name), value, pin)
   ]
+
+
+def _changes(field: ConfigField, value: str, pin: bool) -> bool:
+  if pin and field.source:
+    return field.source != ConfigSource.SET or field.value != value
+  shown = field.default if field.value is None else field.value
+  return value != shown

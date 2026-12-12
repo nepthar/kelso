@@ -29,12 +29,26 @@
 {%- endif %}
 {%- endmacro %}
 
+{#- Where an app config value comes from, and a box that puts it back to the
+  manifest's default: checked, it posts `unset=<name>`. -#}
+{% macro _source(f) -%}
+{%- set words = {'default': 'default', 'set': 'set by you', 'generated': 'generated', 'published': 'kept while published'} %}
+{{ words.get(f.get('source'), '') }}
+{%- if f.get('can_unset') %}
+<label title="Put it back to the manifest's default"><input type="checkbox" name="unset" value="{{ f.name }}"> unset</label>
+{%- endif %}
+{%- endmacro %}
+
 {% macro _table(fields, missing) -%}
+{% set sourced = fields|selectattr('source', 'defined')|selectattr('source')|list %}
 <div class="scroll"><table class="kv"><tbody>
 {% for f in fields %}
 <tr><td class="key">{{ f.name }}
   {%- if f.name in missing %}<span class="req" title="Required, not set">required</span>{% endif %}</td>
   <td class="field">{{ _control(f) }}</td>
+  {%- if sourced %}
+  <td class="muted">{{ _source(f) }}</td>
+  {%- endif %}
   <td class="muted wrap">{{ f.get('desc') or '' }}</td></tr>
 {% endfor %}
 </tbody></table></div>

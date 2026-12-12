@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from kelso.lib import kproxy
+from kelso.lib.app_config import ConfigSource, resolve_value
 from kelso.lib.app_inventory import no_bundle_message
 from kelso.lib.apps import AppID, record_app_action
 from kelso.lib.bundle import app_id_from_path, is_pathlike, load_bundle
@@ -87,18 +88,23 @@ def _discard_incoming(run_path: Path) -> None:
 
 def generate_missing_config(spec: AppSpec, store: AppStore) -> None:
   for config_name, config in spec.config.items():
-    if config.default is None or store.has_config(config_name):
-      continue
-    # Stored only once the operator sets it, so a reload takes the manifest's.
-    if config_name == "run_group":
-      continue
-    if config.optional_secret:
+    if not config.generated or store.has_config(config_name):
       continue
     try:
-      value = generate_secret(config.default) if config.secret else config.default
-      store.set_config(config_name, config.secret, value)
+      value = generate_secret(config.default)
+      store.set_config(config_name, True, value, ConfigSource.GENERATED)
     except SecretGenerationError as e:
       logger.error(f"{config_name}: {e}")
+
+
+def _hold_subdomain(spec: AppSpec, store: AppStore) -> None:
+  """Keep the subdomain while a route is published, and follow the manifest after."""
+  published = any(store.get_route_assignment(name) for name in spec.routes)
+  current = resolve_value(spec, store, "subdomain")
+  if published and current.source is ConfigSource.DEFAULT and current.value:
+    store.set_config("subdomain", False, current.value, ConfigSource.PUBLISHED)
+  elif not published and current.source is ConfigSource.PUBLISHED:
+    store.unset_config("subdomain")
 
 
 def _clear_and_reallocate_ports(spec: AppSpec, ctx: KelsoCtx) -> None:
@@ -108,6 +114,7 @@ def _clear_and_reallocate_ports(spec: AppSpec, ctx: KelsoCtx) -> None:
   if spec.network_mode == "host":
     return
 
+  _hold_subdomain(spec, ctx.app_store(spec.app))
   app_subdomain = resolved_subdomain(spec, ctx)
   if spec.routes and not app_subdomain:
     raise ValueError(

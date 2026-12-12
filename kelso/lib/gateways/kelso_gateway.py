@@ -59,8 +59,11 @@ class KelsoGatewayProvider(GatewayProvider):
     address = route_ip(ctx)
     host = f"[{address}]" if ":" in address else address
     port = _main_port(app, ctx)
+    # A generated secret with no default to fall back on: the store alone,
+    # so routes can still be taken down while kelso-gw's manifest is broken.
     store = ctx.existing_app_store(app)
-    token = store.get_config(API_TOKEN_CONFIG)[1] if store else None
+    stored = store.stored_config(API_TOKEN_CONFIG) if store else None
+    token = stored.value if stored else None
     return cls(
       tag=tag,
       domain=conf.domain,

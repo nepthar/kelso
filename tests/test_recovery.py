@@ -97,7 +97,7 @@ def test_rekey_moves_every_secret_onto_the_new_key(kelso_env, monkeypatch):
   assert kelso_env.run("load", BASIC).returncode == 0
   assert kelso_env.run("secret", "set", "api", input="hunter2").returncode == 0
   ctx = _ctx(kelso_env)
-  _, admin_pass = ctx.app_store(BASIC).get_config("admin_pass")
+  admin_pass = ctx.app_store(BASIC).stored_config("admin_pass").value
   app_log = ctx.config.app_config_path(BASIC)
   assert _secret_blobs(app_log)
 
@@ -110,7 +110,7 @@ def test_rekey_moves_every_secret_onto_the_new_key(kelso_env, monkeypatch):
 
   ctx = _ctx(kelso_env)
   assert ctx.config.master_key == recovery.master_key_from(NEW_SEED)
-  assert ctx.app_store(BASIC).get_config("admin_pass") == (True, admin_pass)
+  assert ctx.app_store(BASIC).stored_config("admin_pass").value == admin_pass
   assert ctx.kelso_db.get_secret("api") == "hunter2"
 
   # Appended, not rewritten: the old record is still there as written, and the
@@ -138,7 +138,7 @@ def test_a_backup_from_before_a_rekey_restores(kelso_env, monkeypatch, backup_cl
   # be written on the same clock.
   monkeypatch.setattr(logtab, "now_ts", backup_clock.stamp)
   assert kelso_env.run("load", BASIC).returncode == 0
-  _, admin_pass = _ctx(kelso_env).app_store(BASIC).get_config("admin_pass")
+  admin_pass = _ctx(kelso_env).app_store(BASIC).stored_config("admin_pass").value
   backup_id = _back_up(kelso_env, BASIC)
 
   _fix_phrase(monkeypatch, NEW_SEED)
@@ -150,7 +150,7 @@ def test_a_backup_from_before_a_rekey_restores(kelso_env, monkeypatch, backup_cl
   restored = kelso_env.run("restore", BASIC, backup_id, "-y")
   assert restored.returncode == 0, restored.stderr
   ctx = _ctx(kelso_env)
-  assert ctx.app_store(BASIC).get_config("admin_pass") == (True, admin_pass)
+  assert ctx.app_store(BASIC).stored_config("admin_pass").value == admin_pass
   # And restoring appended it under the current key.
   latest = _secret_blobs(ctx.config.app_config_path(BASIC))[-1]
   _fernet(recovery.master_key_from(NEW_SEED)).decrypt(latest.encode())

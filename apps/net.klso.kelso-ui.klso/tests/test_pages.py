@@ -375,6 +375,12 @@ def test_config_form(client, fake):
   assert '<option value=""' not in conn
   assert 'name="set.route.main"' not in basic
   assert '<input type="hidden" name="action" value="config">' in form
+  # Where each value comes from, and a box to put one set by you back.
+  subdomain = options.split('name="set.subdomain"')[1].split("</tr>")[0]
+  assert "set by you" in subdomain
+  assert '<input type="checkbox" name="unset" value="subdomain">' in subdomain
+  debug = advanced.split('name="set.debug"')[1].split("</tr>")[0]
+  assert "default" in debug and 'name="unset"' not in debug
 
 
 def test_routes_tab_picks_providers_and_a_primary_url(client, fake):

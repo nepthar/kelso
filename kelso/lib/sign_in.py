@@ -10,6 +10,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import Any
 
+from kelso.lib.app_config import resolve_value
 from kelso.lib.apps import AppID
 from kelso.lib.docker import DOCKER
 from kelso.lib.gateways import PROVIDERS
@@ -101,11 +102,7 @@ def _config_values(spec: AppSpec, entry: SignInEntry, ctx: KelsoCtx) -> dict[str
   values: dict[str, str] = {}
   for name in entry.config_refs:
     config = spec.config[name]
-    is_secret, value = store.get_config(name)
-    if value is None:
-      value = config.default if config.has_default() else None
-    elif is_secret != config.secret:
-      value = None
+    value = resolve_value(spec, store, name).value
     if not value:
       raise ValueError(
         f"{spec.app}: [sign_in] headers needs config {name}, which is unset. "

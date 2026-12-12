@@ -206,16 +206,23 @@ class PendingChanges:
 def changes_since_start(path: Path) -> PendingChanges:
   # By order in the log, not timestamp: timestamps are only to the second.
   config = routes = False
-  for key, entry in LogTab(path).history():
-    if key in _APPLIED_AT:
+  for operation, key, entry in LogTab(path).changes():
+    if operation == "set" and key in _APPLIED_AT:
       config = routes = False
-    elif _rekeyed(entry.value):
+    elif operation == "set" and _rekeyed(entry.value):
       continue
+    elif operation == "clr":
+      routes = routes or _overlaps(key, _ROUTE_KEYS)
+      config = config or _overlaps(key, _CONFIG_KEYS)
     elif key.startswith(_ROUTE_KEYS):
       routes = True
     elif key.startswith(_CONFIG_KEYS):
       config = True
   return PendingChanges(config=config, routes=routes)
+
+
+def _overlaps(prefix: str, keys: tuple[str, ...]) -> bool:
+  return any(k.startswith(prefix) or prefix.startswith(k) for k in keys)
 
 
 def collect_observations(
