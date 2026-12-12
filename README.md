@@ -19,7 +19,7 @@ Kelso is a "small cloud" platform for running apps on a computer you own. It con
 Kelso runs on Linux with systemd, on amd64 and arm64, and is tested on Ubuntu Server 26.04 and Raspberry Pi OS.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nepthar/kelso/latest/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/nepthar/kelso/main/install.sh | bash
 ```
 
 It installs docker and kelso, shows your recovery phrase to write down, then prints an address. Open it in a browser to choose your admin password. From there, starting an app is two clicks, or one command:
