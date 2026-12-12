@@ -12,7 +12,7 @@ Kelso is a "small cloud" platform for running apps on a computer you own: a host
 - **Copy, modify, share.** An app is a few files layered onto an existing container image. Remix one by editing a few lines of text (or have AI do it).
 - **Build your own.** Run an app live on your own computer while you work on it, then push it to your machine with one command.
 
-> **0.6 is in progress.** Kelso is not 1.0: its security, the gateway's above all, has not been reviewed, so don't rely on it yet. Until 0.6 is tagged, the one-line install below does not work: follow the [install guide](docs/install.md). The [roadmap](docs/roadmap.md) says what is left.
+> **0.6 is in progress.** Kelso is not 1.0: its security, the gateway's above all, has not been reviewed, so don't rely on it yet. The [roadmap](docs/roadmap.md) says what is left.
 
 ## Try it
 

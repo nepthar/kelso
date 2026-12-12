@@ -2410,16 +2410,12 @@ def test_status_says_where_each_location_links(kelso_env, tmp_path):
   assert where["other"] == "(host) $kelso/other-data (missing)"
 
 
-TAGS = {"v0.5": "a" * 40, "v0.6": "b" * 40, "latest": "b" * 40}
-
-
 @pytest.fixture
 def installed(monkeypatch):
   monkeypatch.setattr(kelso, "INSTALLED_FROM", "https://github.com/nepthar/kelso")
-  monkeypatch.setattr(kelso, "INSTALLED_REF", "v0.5")
+  monkeypatch.setattr(kelso, "INSTALLED_REF", "latest")
   monkeypatch.setattr(kelso, "INSTALLED_COMMIT", "a" * 40)
-  monkeypatch.setattr(kelso, "RELEASE", "0.5")
-  monkeypatch.setattr(kelso.lib.git, "remote_tags", lambda url: dict(TAGS))
+  monkeypatch.setattr(kelso.lib.git, "remote_sha", lambda url, ref: "b" * 40)
   monkeypatch.setattr("shutil.which", lambda name: f"/bin/{name}")
 
 
@@ -2430,36 +2426,34 @@ def test_system_update_refuses_a_kelso_that_follows_nothing(kelso_env, monkeypat
   assert "nothing for it to follow" in result.stderr
 
 
-def test_system_update_offers_the_release_latest_names(kelso_env, installed):
+def test_system_update_offers_the_tip_of_its_branch(kelso_env, installed):
   result = kelso_env.run("system", "update")
   assert result.returncode == 2
-  assert "to v0.6 (bbbbbbb)" in result.stderr
+  assert "to latest (bbbbbbb)" in result.stderr
   assert "--human-yes" in result.stderr
 
 
-@pytest.mark.parametrize(
-  "release, commit",
-  [("0.6", "b" * 40), ("0.6.0", "c" * 40), ("0.6.1", "c" * 40)],
-  ids=["at the newest release", "the same release with a point", "a point ahead"],
-)
-def test_system_update_offers_nothing_older_or_the_same(
-  kelso_env, installed, monkeypatch, release, commit
-):
-  monkeypatch.setattr(kelso, "INSTALLED_REF", "latest")
-  monkeypatch.setattr(kelso, "RELEASE", release)
-  monkeypatch.setattr(kelso, "INSTALLED_COMMIT", commit)
+def test_system_update_at_the_tip_offers_nothing(kelso_env, installed, monkeypatch):
+  monkeypatch.setattr(kelso, "INSTALLED_COMMIT", "b" * 40)
   result = kelso_env.run("system", "update")
   assert result.returncode == 0, result.stderr
   assert "is the newest" in result.stdout
 
 
-def test_system_update_needs_latest_to_name_a_release(
-  kelso_env, installed, monkeypatch
-):
-  monkeypatch.setattr(kelso.lib.git, "remote_tags", lambda url: {"latest": "c" * 40})
+@pytest.mark.parametrize("tag", ["v0.5", "v0.6.1"])
+def test_system_update_leaves_a_pinned_release(kelso_env, installed, monkeypatch, tag):
+  monkeypatch.setattr(kelso, "INSTALLED_REF", tag)
+  result = kelso_env.run("system", "update")
+  assert result.returncode == 0, result.stderr
+  assert f"pinned to {tag}" in result.stdout
+  assert "@latest" in result.stdout
+
+
+def test_system_update_names_a_branch_that_is_gone(kelso_env, installed, monkeypatch):
+  monkeypatch.setattr(kelso.lib.git, "remote_sha", lambda url, ref: None)
   result = kelso_env.run("system", "update")
   assert result.returncode == 1
-  assert "no `latest` tag that names a release" in result.stderr
+  assert "has no branch named latest" in result.stderr
 
 
 def _staples(kelso_env, monkeypatch) -> Path:
@@ -2508,11 +2502,9 @@ def test_remote_sha_names_the_branch_asked_for_and_peels_a_tag(git_stub):
   # An annotated tag: its own object, then the commit it names.
   tags = f"{tag}\trefs/tags/v1.0.0\n{main}\trefs/tags/v1.0.0^{{}}\n"
   git_stub.replies["ls-remote url refs/heads/v1.0.0"] = tags
-  git_stub.replies["ls-remote --tags url"] = tags
 
   assert kelso.lib.git.remote_sha("url", "main") == main
   assert kelso.lib.git.remote_sha("url", "v1.0.0") == main
-  assert kelso.lib.git.remote_tags("url") == {"v1.0.0": main}
   assert kelso.lib.git.remote_sha("url", "gone") is None
   # Full ref names: a bare `main` would also match a branch named `a/main`.
   assert git_stub.calls[0] == (

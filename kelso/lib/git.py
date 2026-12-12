@@ -43,18 +43,6 @@ def remote_sha(url: str, ref: str) -> str | None:
   return found[0].split()[0] if found else None
 
 
-def remote_tags(url: str) -> dict[str, str]:
-  tags = {}
-  for line in git("ls-remote", "--tags", url).splitlines():
-    sha, _, name = line.partition("\trefs/tags/")
-    # An annotated tag lists its own object first, then the commit it names.
-    if name.endswith("^{}"):
-      tags[name[:-3]] = sha
-    else:
-      tags.setdefault(name, sha)
-  return tags
-
-
 def checkout_folder(checkout: Path, url: str, ref: str, folder: str) -> str:
   if not (checkout / ".git").is_dir():
     shutil.rmtree(checkout, ignore_errors=True)

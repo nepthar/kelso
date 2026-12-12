@@ -38,8 +38,6 @@ an agent can walk them through it.
 - **First run, on real hardware.** `install.sh` and `kelso system init --web`
   run on a fresh Ubuntu 26.04 VM. Still to do: the pasted command on Ubuntu
   Server and on Raspberry Pi OS over ssh, with a sudo that asks for a password.
-  The script installs the `latest` tag, which does not exist until a release is
-  cut.
 - **Demo apps to copy.** Three bundles to start from: FastAPI, Ruby on Rails,
   and a static site, each on a pinned runtime image with an `app` volume and a
   start script that installs dependencies into `temp` (no image to build or

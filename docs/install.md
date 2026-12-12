@@ -16,7 +16,7 @@ curl -fsSL https://raw.githubusercontent.com/nepthar/kelso/main/install.sh | bas
   an existing `~/kelso` it only brings kelsod and kelso's own apps up to the
   kelso it installed.
 - It installs the newest release; `KLSO_VERSION`, set for `bash`, names
-  another tag or a branch (`| KLSO_VERSION=main bash`).
+  another branch or a release tag (`| KLSO_VERSION=main bash`).
 
 The rest of this section is the same steps by hand.
 
@@ -37,13 +37,13 @@ Then log out and back in, so your shell picks up the `docker` group and uv's
 
 ## Install kelso
 ```bash
-uv tool install "git+https://github.com/nepthar/kelso@main"
+uv tool install "git+https://github.com/nepthar/kelso@latest"
 kelso system init --yes --web
 ```
-`main` is the newest kelso; name a tag instead (`@v0.6`) to stay on one
-release. `kelso --version` shows the commit you got. Kelso then follows that
-release or branch. It does not follow a commit id, and a branch with a `/` in
-its name is not supported.
+Kelso follows the branch it was installed from: `latest` moves once per
+release, `main` on every change. A release tag (`@v0.6`) stays on that
+release. `kelso --version` shows the commit you got. A commit id is not
+followed, and a branch with a `/` in its name is not supported.
 
 The install carries two commands: `kelso`, the CLI, and `kelsod`, the daemon
 that starts apps at boot, runs their cron jobs, records metrics, and serves the
@@ -149,21 +149,20 @@ remove demos`.
 ```bash
 kelso system update
 ```
-This looks up the release the `latest` tag names. If it is newer than yours, it
-asks, installs it with `uv`, replaces `repos/staples` with the new kelso's own
+This looks up the newest commit of the branch kelso follows. If it is not
+yours, it asks, installs it with `uv`, replaces `repos/staples` with the new kelso's own
 apps, and restarts kelsod with `sudo`. Apps keep running, except those in
 run_group `always`, which stop and start with kelsod. Loaded apps keep the
 version they were loaded at; `kelso update <app>` moves one to what its repo
 holds now.
 
 Fixes to kelso's own apps arrive the same way, as a point release (`v0.6` to
-`v0.6.1`). Kelso will not replace a `repos/staples` that someone changed: it
+`v0.6.1`) on `latest`. Kelso will not replace a `repos/staples` that someone changed: it
 leaves the folder and says what to do.
 
-A kelso installed from a branch, such as `@main`, follows that branch instead.
-To move to another tag or branch, install it by name, then let it take over:
+A kelso on a release tag stays there. To move to another branch or tag, install it by name, then let it take over:
 ```bash
-uv tool install --force "git+https://github.com/nepthar/kelso@<tag or branch>"
+uv tool install --force "git+https://github.com/nepthar/kelso@<branch or tag>"
 kelso system update --post
 ```
 

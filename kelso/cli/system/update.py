@@ -15,9 +15,9 @@ def register(subparsers) -> None:
   parser = subparsers.add_parser(
     "update",
     help="Install the newest kelso, with its own apps, and restart kelsod",
-    description="Installs the release the `latest` tag names, when that is "
-    "newer than this kelso, or the newest commit of the branch this kelso was "
-    "installed from. The `staples` repo's folder is replaced with the new "
+    description="Installs the newest commit of the branch this kelso was "
+    "installed from: `latest` for releases, `main` for every change. A kelso "
+    "installed from a release tag stays on it. The `staples` repo's folder is replaced with the new "
     "kelso's own apps. Then kelsod restarts: apps keep running, except those "
     "in run_group always. Loaded apps stay as they are until "
     "`kelso update <app>`.",
@@ -43,6 +43,14 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if uv is None:
     raise RuntimeError("uv is not on PATH, and kelso is installed with it.")
 
+  if release.pinned():
+    print(
+      f"kelso {kelso.VERSION} is pinned to {kelso.INSTALLED_REF}. To follow "
+      f"releases instead:\n"
+      f'  uv tool install --force "git+{kelso.INSTALLED_FROM}@latest"\n'
+      f"  kelso system update --post"
+    )
+    return
   update = release.find_update()
   if update is None:
     print(f"kelso {kelso.VERSION} is the newest.")
