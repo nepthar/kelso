@@ -1,7 +1,7 @@
 # Kelso
 
 Kelso is a small cloud you own: it runs apps on your hardware; an app says what
-it needs and kelso provides it. **1.0, one operator: no users to migrate, no
+it needs and kelso provides it. **Pre-1.0, one operator: no users to migrate, no
 backwards compatibility.** Delete old code paths instead of deprecating them,
 and write no migration or compatibility code unless asked. That includes the
 manifest format and the bundles in `apps/`: change the layout or bump an image
@@ -138,6 +138,9 @@ For the README, docs and UI.
   A change that deletes a run folder or relinks a loaded app's folders needs a
   live check on Docker Desktop: delete, then start, several times; it fails
   only sometimes.
+- **Versions are `X.Y`** (`pyproject.toml`, tags `vX.Y`). Add `.Z` only for a
+  point release. `./release.sh` cuts a release onto the `latest` branch:
+  `git log --first-parent latest` is the list of releases.
 - ruff: 88 cols, **2-space indent**, double quotes, py312. Run `uv run ruff
   check kelso tests` and `uv run ruff format --check kelso tests` before
   reporting done. Say which tests you ran, or that you ran none.

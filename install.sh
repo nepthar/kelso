@@ -4,8 +4,8 @@
 # paste again after a failure: it skips what is already installed.
 set -euo pipefail
 
-# A tag or branch. `main` until there is a `latest` tag.
-KLSO_VERSION="${KLSO_VERSION:-main}"
+# A branch to follow, or a release tag to stay on.
+KLSO_VERSION="${KLSO_VERSION:-latest}"
 
 say() { printf '\n==> %s\n' "$*"; }
 refuse() { printf 'install.sh: %s\n' "$*" >&2; exit 2; }

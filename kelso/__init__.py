@@ -18,7 +18,6 @@ def _version() -> str:
 
 
 VERSION = _version()
-RELEASE = distribution("kelso").version
 _VCS = _source().get("vcs_info", {})
 INSTALLED_FROM: str | None = _source().get("url") if _VCS else None
 INSTALLED_REF: str | None = _VCS.get("requested_revision")

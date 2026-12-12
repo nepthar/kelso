@@ -1,6 +1,6 @@
 # Roadmap
 
-1.1 is done when:
+0.6 is done when:
 
 - Someone who could set up Home Assistant can set up a kelso host: paste one
   command, finish in a browser, and start an app.
@@ -12,16 +12,18 @@ Setting up a domain and a Cloudflare account stays the person's job: the docs
 say what to create and which permissions a token needs, and
 an agent can walk them through it.
 
+1.0 comes after a security review of kelso and kelso-gw.
+
 ## Up Next
 
-1.1 priorities, in order.
+0.6 priorities, in order.
 
 - **A gateway that is safe to publish through.** From kelso-gw's "Before you
   put it on the internet" list: auth gateway on by default for a new route,
   the "still to verify" items checked on a live host, both containers
   read-only and without root or capabilities, and a doc for a DNS token
   limited to one zone. The note in kelso-gw's README stays until the rest of
-  that list is done (see Future ideas), and says 1.1 signs domain accounts in
+  that list is done (see Future ideas), and says 0.6 signs domain accounts in
   from the internet with a password alone.
 - **Cloudflare Tunnel in front of kelso-gw.** A tested, documented path to the
   gateway through a tunnel instead of forwarded ports.
@@ -36,8 +38,6 @@ an agent can walk them through it.
 - **First run, on real hardware.** `install.sh` and `kelso system init --web`
   run on a fresh Ubuntu 26.04 VM. Still to do: the pasted command on Ubuntu
   Server and on Raspberry Pi OS over ssh, with a sudo that asks for a password.
-  The script installs the `latest` tag, which does not exist until a release is
-  cut.
 - **Demo apps to copy.** Three bundles to start from: FastAPI, Ruby on Rails,
   and a static site, each on a pinned runtime image with an `app` volume and a
   start script that installs dependencies into `temp` (no image to build or
@@ -65,9 +65,9 @@ an agent can walk them through it.
   paths are fetched with none (item images), what the websocket sends, the
   cheapest call that proves a token, and which path casings clients use.
 
-## Rest of 1.1
+## Rest of 0.6
 
-Smaller 1.1 work, roughly by priority.
+Smaller 0.6 work, roughly by priority.
 
 - **`kelso cron run <app> <job> --wait` and `kelso cron runs <app>`.** Run a
   scheduled job now; read past runs and their output.
@@ -87,7 +87,7 @@ Smaller 1.1 work, roughly by priority.
 
 ## Future ideas
 
-Parked post-1.1 reminders, not committed specs.
+Parked post-0.6 reminders, not committed specs.
 
 - **Gateway sign-in, hardened.** The rest of kelso-gw's "Before you put it on
   the internet" list: a second factor for domain accounts, guessing limits

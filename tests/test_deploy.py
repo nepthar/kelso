@@ -138,10 +138,10 @@ def test_deploy_refuses_a_volume_whose_files_are_missing(kelso_env, remote):
 
 
 def test_deploy_refuses_a_host_on_an_older_release(kelso_env, remote):
-  remote.version = "0.9.4 (abc1234)"
+  remote.version = "0.0.1 (abc1234)"
   done = kelso_env.run("deploy", str(remote.bundle), "box")
   assert done.returncode == 2
-  assert "box runs kelso 0.9.4 (abc1234), older than" in done.stderr
+  assert "box runs kelso 0.0.1 (abc1234), older than" in done.stderr
   assert "kelso agent-help upgrade" in done.stderr
   assert not any(argv[0] == "rsync" for argv in remote.calls)
 
