@@ -40,7 +40,7 @@ Then log out and back in, so your shell picks up the `docker` group and uv's
 uv tool install "git+https://github.com/nepthar/kelso@main"
 kelso system init --yes --web
 ```
-`main` is the newest kelso; name a tag instead (`@v1.0.1`) to stay on one
+`main` is the newest kelso; name a tag instead (`@v0.9.0`) to stay on one
 release. `kelso --version` shows the commit you got. Kelso then follows that
 release or branch. It does not follow a commit id, and a branch with a `/` in
 its name is not supported.
@@ -156,8 +156,8 @@ run_group `always`, which stop and start with kelsod. Loaded apps keep the
 version they were loaded at; `kelso update <app>` moves one to what its repo
 holds now.
 
-Fixes to kelso's own apps arrive the same way, as a point release (`v1.0.2` to
-`v1.0.3`). Kelso will not replace a `repos/staples` that someone changed: it
+Fixes to kelso's own apps arrive the same way, as a point release (`v0.9.2` to
+`v0.9.3`). Kelso will not replace a `repos/staples` that someone changed: it
 leaves the folder and says what to do.
 
 A kelso installed from a branch, such as `@main`, follows that branch instead.

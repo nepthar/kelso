@@ -1,7 +1,7 @@
 # Kelso
 
 Kelso is a small cloud you own: it runs apps on your hardware; an app says what
-it needs and kelso provides it. **1.0, one operator: no users to migrate, no
+it needs and kelso provides it. **Pre-1.0, one operator: no users to migrate, no
 backwards compatibility.** Delete old code paths instead of deprecating them,
 and write no migration or compatibility code unless asked. That includes the
 manifest format and the bundles in `apps/`: change the layout or bump an image
