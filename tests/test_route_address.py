@@ -27,9 +27,6 @@ def adapters(monkeypatch):
   return ADAPTERS
 
 
-# ── parsing ────────────────────────────────────────────────────────────────
-
-
 @pytest.mark.parametrize(
   ("raw", "parsed"),
   [
@@ -68,9 +65,6 @@ def test_refuses_anything_else(raw, complaint):
 @pytest.mark.parametrize("raw", ["", "10.0.0.5", "fd7a::2", "eth0", "eth0,wlan0"])
 def test_writes_back_as_it_was_read(raw):
   assert str(parse_route_address(raw)) == raw
-
-
-# ── resolving ──────────────────────────────────────────────────────────────
 
 
 def test_an_ip_resolves_to_itself_without_looking_at_adapters(monkeypatch):
@@ -121,9 +115,6 @@ def test_says_what_is_wrong_with_each_adapter_when_none_resolves(adapters):
   )
 
 
-# ── config.toml ────────────────────────────────────────────────────────────
-
-
 def _config(tmp_path, route_address: str, extra: str = ""):
   path = tmp_path / "config.toml"
   path.write_text(f'route_address = "{route_address}"\n{extra}')
@@ -141,8 +132,6 @@ def test_config_refuses_a_hostname(tmp_path):
 
 
 def test_config_loads_without_the_adapter_present(tmp_path, adapters):
-  # Naming an adapter is checked where it is used, so a missing one cannot
-  # take down every kelso command.
   config = load_config_file(_config(tmp_path, "eth9"))
   assert config.route_address == RouteAddress(adapters=("eth9",))
 
@@ -161,8 +150,6 @@ def test_an_explicit_link_address_wins(tmp_path, adapters):
   config = load_config_file(_config(tmp_path, "eth0", 'link_address = "kelso.lan"\n'))
   assert config.link_address == "kelso.lan"
 
-
-# ── where route ports are published ────────────────────────────────────────
 
 MANIFEST = """\
 [app]
@@ -201,9 +188,6 @@ def test_route_ports_go_on_every_interface_without_a_route_address(tmp_path):
   service = make_compose_dict(spec, data)["services"]["main"]
 
   assert service["ports"] == ["41000:8080", "41001:53/udp"]
-
-
-# ── end to end ─────────────────────────────────────────────────────────────
 
 
 def test_start_publishes_routes_on_the_adapters_address(kelso_env, adapters):
@@ -260,9 +244,6 @@ password_secret = "gateway_provider.npm.password"
   ctx.kelso_db.set_secret("gateway_provider.npm.password", "pw")
 
   assert get_gateway_provider(ctx, "npm").route_address == "192.168.1.20"
-
-
-# ── when an adapter's address moves ────────────────────────────────────────
 
 
 def _bound(kelso_env, app: str) -> list[str]:

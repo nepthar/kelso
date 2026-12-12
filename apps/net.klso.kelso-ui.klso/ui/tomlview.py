@@ -1,11 +1,6 @@
-"""A TOML document set out again for reading: keys aligned, inline tables that
-share keys lined up as columns, and a line too long to read broken over
-several. The result is lines of (kind, text) tokens for
-`templates/tomlview.html`, so punctuation can be drawn fainter than what it
-holds. Every key, value and comment is drawn as its author wrote it, in the
-order they wrote it; only the spacing and the line breaks are this module's.
-tomllib says whether the text is TOML at all. A broken inline table is TOML
-1.1, so what this draws is for reading, not for loading.
+"""A TOML document set out again for reading. Only spacing and line breaks are
+this module's; a broken inline table is TOML 1.1, so the result is for reading,
+not for loading.
 """
 
 import re
@@ -18,8 +13,6 @@ CLOSE = {"[": "]", "{": "}"}
 BLANK = (None, None, None)
 REF = re.compile(r"(\$\{[^}]*\})")
 
-# A comment, a line break, a bracket, comma or equals, or a word: a run of
-# quoted strings and anything else that is none of those.
 ATOM = re.compile(
   r"""(?P<c>\#[^\n]*) | (?P<n>\n) | (?P<p>[\[\]{},=])
   | (?P<w>(?: \"{3}(?:\\.|[^\\])*?\"{3,5} | '{3}.*?'{3,5}
@@ -32,10 +25,6 @@ ATOM = re.compile(
 
 
 def parse(text, marks=()):
-  """(lines, None), or (None, why not) if `text` is not valid TOML.
-
-  A line is its tokens with the level and sentences of the `marks` it gave rise
-  to: kelsod's access items, each with the manifest key path it comes from."""
   if not (text or "").strip():
     return None, None
   try:
@@ -47,7 +36,6 @@ def parse(text, marks=()):
     path = ()
     if name is not None:
       path = _parts(name)
-      # A comment right above a header stays right above it.
       above = [kind for kind, _ in out[-1]["tokens"] if kind] if out else []
       if above[:1] not in ([], ["c"]):
         _put(out, None, False, [])
@@ -71,7 +59,6 @@ def _mark(lines, marks):
       continue
     hits = [line for line in keyed if line["path"][: len(source)] == source]
     if not hits:
-      # Written inside a one-line value: the line that holds it.
       holders = [
         line
         for line in keyed
@@ -86,7 +73,6 @@ def _mark(lines, marks):
 
 
 def _atoms(text):
-  """The document's atoms as (kind, text), last first, to pop from the end."""
   atoms = []
   for m in ATOM.finditer(text):
     atoms.append((m.group() if m.lastgroup in "np" else m.lastgroup, m.group()))
@@ -95,7 +81,6 @@ def _atoms(text):
 
 
 def _tables(text):
-  """(name, opening bracket, comment, rows) per table; the root's name is None."""
   at = _atoms(text)
   tables = [(None, "", None, _rows(at))]
   while at:
@@ -111,10 +96,6 @@ def _tables(text):
 
 
 def _rows(at, close=None):
-  """Read (key, value, comment) rows up to `close`, or to the next table header.
-
-  A row with no value is a comment on a line of its own, or a blank line. An
-  array's rows have no key."""
   rows, fresh = [], True
   while at:
     kind, text = at[-1]
@@ -147,7 +128,6 @@ def _rows(at, close=None):
 
 
 def _value(at):
-  """A scalar as written, or (opening bracket, rows) for an array or inline table."""
   kind = at[-1][0]
   if kind in CLOSE:
     at.pop()
@@ -163,7 +143,6 @@ def _words(at, between=""):
 
 
 def _parts(key):
-  """A key as written (`a."b c".d`) as its path."""
   path, at = [], tomllib.loads(f"{key} = 0")
   while isinstance(at, dict):
     ((name, at),) = at.items()
@@ -172,7 +151,6 @@ def _parts(key):
 
 
 def _put(out, path, entry, tokens):
-  """Add a line, and one more for each line break inside a string."""
   out.append({"path": path, "entry": entry, "tokens": []})
   for kind, text in tokens:
     first, *rest = text.split("\n")
@@ -196,7 +174,6 @@ def _body(out, rows, indent, path, comma=False):
 
 
 def _run(out, rows, indent, path, comma):
-  """Rows with their keys aligned, and as columns if they are records."""
   valued = [(k or "", v) for k, v, _ in rows if v is not None]
   pad = max((len(k) for k, _ in valued), default=0)
   space = [("", " " * indent)]
@@ -222,7 +199,6 @@ def _run(out, rows, indent, path, comma):
 
 
 def _flat(value):
-  """A value's tokens on one line, or None if a comment in it needs its own."""
   if isinstance(value, str):
     return _scalar(value)
   bracket, rows = value
@@ -255,8 +231,6 @@ def _width(tokens):
 
 
 def _columns(values, used):
-  """The shared keys of two or more one-line records and each one's width, or
-  None if these are not records or lining them up would run too wide."""
   if len(values) < 2:
     return None
   for value in values:
@@ -279,7 +253,6 @@ def _cells(value):
 
 
 def _record(value, columns):
-  """An inline table with each key in its column; a key it lacks leaves a gap."""
   cells = _cells(value)
   last = max(i for i, k in enumerate(columns) if k in cells)
   out = [("p", "{ ")]

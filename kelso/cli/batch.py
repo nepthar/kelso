@@ -1,5 +1,3 @@
-"""What the commands that take several apps share."""
-
 import logging
 from collections.abc import Callable, Iterable, Mapping
 
@@ -16,11 +14,6 @@ def resolve_apps(
   raws: Iterable[str],
   refuse: Callable[[AppID, KelsoCtx], object] | None = None,
 ) -> list[AppID]:
-  """The apps the names stand for, each once.
-
-  `refuse` raises for an app the command cannot act on; it sees every app
-  before the caller touches the first.
-  """
   apps = sorted({ctx.resolve_app_id(raw, prefer_loaded=True) for raw in raws})
   for app in apps if refuse else ():
     refuse(app, ctx)
@@ -36,12 +29,8 @@ def each(
   wait: float | None = None,
   specs: Mapping[AppID, AppSpec] | None = None,
 ) -> list[str]:
-  """Run `act` on each app in run_group order, going on past a failure; the problems.
-
-  One app alone fails as itself. `act`, `wait` and `specs` are `in_order`'s
-  and `by_run_group`'s.
-  """
   apps = list(apps)
+  # One app alone raises; several go on past a failure and return the problems.
   if len(apps) == 1:
     act(apps[0])
     return []
@@ -50,7 +39,6 @@ def each(
 
 
 def finish(problems: list[str], apps: int) -> None:
-  """End a command that went on past failed apps: exit 1 if any did."""
   if problems:
     logger.error("%d of %d apps failed: see above", len(problems), apps)
     raise SystemExit(1)

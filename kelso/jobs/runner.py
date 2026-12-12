@@ -31,13 +31,9 @@ logger = logging.getLogger("kelso.jobs")
 
 MAX_HISTORY = 200
 
-# Every verb here takes the name of something that already exists -- an app id,
-# a repo name, or a `command` the app's own manifest declares -- or, for
-# `repo-add`, a github:// url. Nothing accepts a manifest or a filesystem path:
-# those are the arguments that let a caller define what an app *is*, and
-# defining an app means arbitrary bind mounts, which means root. Path-style
-# `load`, and adding a local directory as a repo, stay CLI-only for exactly
-# that reason; `job.app_target` is where the app-side refusal happens.
+# No verb may take a manifest or a filesystem path: defining an app means
+# arbitrary bind mounts, which means root. Path-style `load` and local repos
+# stay CLI-only; `job.app_target` refuses paths.
 JOBS: dict[str, type[Job]] = {
   "start": StartJob,
   "stop": StopJob,
@@ -77,12 +73,10 @@ BUILTINS = (*EVERY, ScheduledBackupJob.name)
 
 
 def builtin_schedules(ctx: KelsoCtx) -> dict[str, str | None]:
-  """Each of kelso's own jobs and its schedule; None for one never scheduled."""
   return {**EVERY, ScheduledBackupJob.name: ctx.config.backup.schedule}
 
 
 def set_builtin_enabled(ctx: KelsoCtx, verb: str, enabled: bool) -> None:
-  """Caller holds the kelso lock."""
   if verb == ScheduledBackupJob.name:
     raise ValueError(
       "Scheduled backups follow `schedule` under [backup] in config.toml; "
@@ -200,7 +194,6 @@ class JobRunner:
         self._submit_due(self._ctx_factory())
       except Exception:  # noqa: BLE001 - a bad check must not kill the scheduler
         logger.exception("could not check kelso's schedule")
-      # Schedules are to the minute: look again as the next one starts.
       time.sleep(60 - datetime.now().second)
 
   def _due(self, ctx: KelsoCtx, now: datetime) -> dict[str, datetime]:
@@ -231,7 +224,6 @@ class JobRunner:
         logger.exception("could not submit scheduled %s", verb)
 
   def _busy_with(self, verb: str, args: dict[str, str]) -> bool:
-    """Caller holds self._lock."""
     return any(
       job.name == verb and job.args == args and job.state in (QUEUED, RUNNING)
       for job in self._jobs.values()

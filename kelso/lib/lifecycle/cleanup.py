@@ -29,7 +29,6 @@ class Reclaim:
   kind: Kind
   app: AppID | None
   target: Path | DockerImage | None
-  # None when nothing has measured it.
   size: int | None
 
   @property
@@ -45,7 +44,6 @@ class Reclaim:
 @dataclass(frozen=True)
 class CleanupPlan:
   items: tuple[Reclaim, ...]
-  # The temp and logs of running apps, which are left alone.
   skipped: tuple[Reclaim, ...] = ()
 
   @property
@@ -53,8 +51,6 @@ class CleanupPlan:
     return sum(item.size or 0 for item in self.items)
 
 
-# What a cleanup takes: what nothing needs any more, or the temp and logs
-# volumes of stopped apps.
 UNUSED = "unused"
 TEMP_AND_LOGS = "temp"
 What = Literal["unused", "temp"]
@@ -65,7 +61,6 @@ def cleanup_plan(ctx: KelsoCtx, what: What, *, app: AppID | None = None) -> Clea
 
 
 def cleanup_plans(ctx: KelsoCtx) -> dict[What, CleanupPlan]:
-  """Both plans, from one look at the apps."""
   observations = ctx.observations()
   return {
     what: _plan(ctx, what, observations, None) for what in (UNUSED, TEMP_AND_LOGS)
@@ -95,7 +90,6 @@ def _plan(
 def _temp_and_logs(
   ctx: KelsoCtx, observations: tuple[AppObservation, ...]
 ) -> tuple[list[Reclaim], list[Reclaim]]:
-  # Listed by what is on disk; the size is the last hourly reading, if any.
   recorded = _recorded_temp_sizes(ctx)
   roots = ctx.config.volume_roots
   items: list[Reclaim] = []

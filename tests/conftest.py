@@ -10,6 +10,7 @@ import subprocess
 import sys
 from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,7 @@ import kelso.lib.git
 import kelso.lib.lifecycle.rootfs
 import kelso.lib.lifecycle.updown
 import kelso.lib.restic
+from kelso.lib import activity
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import scan_bundles
 from kelso.lib.config import VAR_DIRS
@@ -36,7 +38,6 @@ cli_main = importlib.import_module("kelso.cli.main")
 LOCK_TIMEOUT = 0
 
 
-# A fixed phrase: what a root made by `kelso system init` holds.
 TEST_SEED = bytes(range(16))
 
 
@@ -121,7 +122,6 @@ class KelsoEnv:
     return self.conf_root / "master.key"
 
   def set_route_address(self, value: str | None, link_address: str = "") -> None:
-    """Replace the host's route_address, or remove it with None."""
     line = f'route_address = "{value}"\n' if value is not None else ""
     if link_address:
       line += f'link_address = "{link_address}"\n'
@@ -160,7 +160,6 @@ class KelsoEnv:
         else:
           app.setdefault(section, {})[rest] = value
       else:
-        # routes/<app>/<name>, system/secrets/<name>, …
         section, rest = parts[1], "/".join(parts[2:])
         db.setdefault(parts[0], {}).setdefault(section, {})[rest] = value
     return db
@@ -305,14 +304,10 @@ def block_real_docker(
     )
 
 
+# `replies` maps how a command starts to what it prints; an exception there
+# makes it fail, and a function is called with the folder it ran in. The
+# longest match answers.
 class GitStub:
-  """Stands in for `subprocess` in `kelso.lib.git`: git is never run.
-
-  `calls` lists each command, as one string. `replies` maps how a command
-  starts to what it prints; an exception there makes it fail, and a function
-  is called with the folder it ran in. The longest match answers.
-  """
-
   def __init__(self) -> None:
     self.calls: list[str] = []
     self.replies: dict[str, Any] = {
@@ -455,3 +450,42 @@ def backup_clock(monkeypatch: pytest.MonkeyPatch) -> TickingClock:
   monkeypatch.setattr(kelso.lib.backup, "now", clock)
   monkeypatch.setattr(fakerestic, "now", clock)
   return clock
+
+
+class NoopCryptoEngine:
+  def encrypt(self, plaintext: str) -> str:
+    return plaintext
+
+  def decrypt(self, ciphertext: str) -> str:
+    return ciphertext
+
+
+def record_run(
+  ctx,
+  verb: str,
+  args: dict[str, str],
+  *,
+  app_id,
+  status: str,
+  started: datetime,
+  finished: datetime,
+  output: str,
+  started_by: str,
+) -> str:
+  relpath = activity.begin_run(ctx, verb, args, app_id=app_id, started=started)
+  if output:
+    text = output if output.endswith("\n") else output + "\n"
+    with open(ctx.config.activity_root / relpath, "a", encoding="utf-8") as f:
+      f.write(text)
+  activity.finish_run(
+    ctx,
+    relpath,
+    verb,
+    app_id=app_id,
+    status=status,
+    started=started,
+    finished=finished,
+    args=args,
+    started_by=started_by,
+  )
+  return relpath

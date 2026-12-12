@@ -15,7 +15,6 @@ DOMAIN_FIELD = ConfigField(
   desc="Domain routes are published under, e.g. example.com",
 )
 
-# Global rather than per-provider, but a provider cannot be written without it.
 ADDRESS_FIELD = ConfigField(
   name="route_address",
   desc="This host's IP, or its adapters to follow, e.g. 10.0.0.5 or eth0,wlan0",

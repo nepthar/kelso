@@ -24,17 +24,14 @@ DEFAULT_WAIT = 60
 SETTLE = 10
 
 RunGroups = list[tuple[str, list[AppID]]]
-# What `up` and `down` move; run_group always is kelsod's.
+# run_group always is kelsod's.
 _SERVICES = tuple(group for group in SERVICE_RUN_GROUPS if group != ALWAYS)
 
 
+# `specs` holds the manifest of each app that is not loaded yet.
 def by_run_group(
   ctx: KelsoCtx, apps: Iterable[AppID], specs: Mapping[AppID, AppSpec] | None = None
 ) -> RunGroups:
-  """The apps under their run_group, in the order the groups start.
-
-  `specs` holds the manifest of each app that is not loaded yet.
-  """
   groups: dict[str, list[AppID]] = {}
   for app in sorted(set(apps)):
     spec = (specs or {}).get(app) or ctx.readable_spec(app)
@@ -42,6 +39,7 @@ def by_run_group(
   return [(name, groups[name]) for name in RUN_GROUPS if name in groups]
 
 
+# `act` says whether the app should now be coming up.
 def in_order(
   groups: RunGroups,
   act: Callable[[AppID], bool],
@@ -51,12 +49,6 @@ def in_order(
   wait_last: bool = True,
   verb: str = "",
 ) -> list[str]:
-  """Run `act` on each app, a run_group at a time, past any failure; the problems.
-
-  `act` says whether the app should now be coming up. With `wait`, those of a
-  group get that long to be ready before the next begins (and the last group
-  too, with `wait_last`); one that is not ready is a problem.
-  """
   problems: list[str] = []
   ordered = groups[::-1] if reverse else groups
   for index, (name, members) in enumerate(ordered):
@@ -71,7 +63,6 @@ def in_order(
         problems.append(f"{app}: {error}")
         logger.error("%s: %s", app, error)
       except Exception as error:
-        # Whatever went wrong with one app, the rest still get their turn.
         problems.append(f"{app}: {error}")
         logger.exception("%s: failed", app)
     if coming_up and wait is not None and (wait_last or index < len(ordered) - 1):
@@ -92,7 +83,6 @@ def _loaded(ctx: KelsoCtx, run_groups: tuple[str, ...]) -> RunGroups:
 
 
 def up(ctx: KelsoCtx, which: str = APPS, *, wait: float = DEFAULT_WAIT) -> list[str]:
-  """Start the services, and with "apps" the apps too, by run_group; the problems."""
   check_which(which)
   for _, members in _loaded(ctx, (ALWAYS,)):
     for app in members:
@@ -107,7 +97,6 @@ def up(ctx: KelsoCtx, which: str = APPS, *, wait: float = DEFAULT_WAIT) -> list[
 
 
 def down(ctx: KelsoCtx, which: str = SERVICES) -> list[str]:
-  """Stop the apps, and with "services" those too, in reverse; the problems."""
   check_which(which)
   return _down(ctx, APP_RUN_GROUPS + (_SERVICES if which == SERVICES else ()))
 
@@ -237,7 +226,5 @@ def _ready(units: tuple[KelsoRunUnitStatus, ...], settled: bool) -> bool:
 
 def _unit_ready(unit: KelsoRunUnitStatus, settled: bool) -> bool:
   if unit.state == "running":
-    # With no healthcheck, still running once SETTLE has passed is the test.
     return unit.health == "healthy" or (unit.health == "" and settled)
-  # A one-shot command that finished cleanly has done what it was started for.
   return unit.finished

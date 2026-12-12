@@ -124,7 +124,7 @@ def _config(
     return EMPTY
   if facts.needs_config:
     return "missing"
-  # Complete; a start applies it, so only what is running can be behind.
+  # A start applies pending changes, so only a running app is behind.
   if observation.changes_pending and observation.running_count:
     return "restart"
   return "ready"

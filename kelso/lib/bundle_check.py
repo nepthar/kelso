@@ -1,5 +1,3 @@
-"""Checks an app bundle without loading it, for whoever is writing one."""
-
 import os
 import re
 from collections.abc import Iterator
@@ -28,11 +26,9 @@ class BundleReport:
   warnings: tuple[Finding, ...]
 
 
-# Not the author's source, and large.
 SKIPPED_DIRS = frozenset({".git", ".venv", "node_modules", "__pycache__"})
 MAX_SOURCE_BYTES = 256 * 1024
 
-# `host="127.0.0.1"`, `--bind localhost`, `listen 127.0.0.1:8080`, `("127.0.0.1", 80)`.
 _LOOPBACK = r"(?:127\.0\.0\.1|localhost)"
 _BINDS_LOOPBACK = re.compile(
   rf"(?<![a-z])(?:host|bind|listen|addr(?:ess)?)\w*\W{{1,4}}{_LOOPBACK}\b"
@@ -42,8 +38,6 @@ _BINDS_LOOPBACK = re.compile(
 
 
 class _Files:
-  """The files of a bundle, whether it is a folder or one markdown file."""
-
   def __init__(self, bundle: KelsoApp):
     self._root = bundle.path
     self._md = (
@@ -121,7 +115,6 @@ def check_bundle(path: Path) -> BundleReport:
 
 
 def _in_bundle(unit: AppRunUnit, guest: str, files: _Files) -> str | None:
-  """Where in the bundle a path in the container comes from, if it does."""
   for bound in unit.volumes.values():
     if bound.volume.kind != "app":
       continue
@@ -168,7 +161,6 @@ def _image_warnings(unit: AppRunUnit) -> list[str]:
 
 
 def _serving_warnings(unit: AppRunUnit, spec: AppSpec, files: _Files) -> list[str]:
-  """Guesses, from the unit's own code, at a server no route would reach."""
   if not unit.routes:
     return []
   sources = [

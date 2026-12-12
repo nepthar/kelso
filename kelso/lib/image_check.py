@@ -1,7 +1,5 @@
-"""Finds loaded apps whose images have a newer build in their registry.
-
-It only asks the registry: nothing is pulled, so what an app runs, and what a
-restart would run, stays as it was until `kelso update` pulls it.
+"""Finds loaded apps whose images have a newer build in their registry. Nothing
+is pulled: what an app runs stays as it was until `kelso update` pulls it.
 """
 
 import logging
@@ -16,7 +14,6 @@ logger = logging.getLogger("kelso.image_check")
 
 
 def check_images(ctx: KelsoCtx) -> dict[AppID, list[str]]:
-  """Record, per loaded app, the images with a newer build; return them."""
   if not has_buildx():
     logger.warning(
       "Skipped checking images for newer builds: docker buildx is not "

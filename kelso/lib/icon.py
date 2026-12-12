@@ -1,10 +1,6 @@
-"""An app's icon, as the app itself serves it on its own host port.
-
-Kept in the app's run folder as `icon.<ext>` until the app is next loaded,
-which is the only time it can change. An app that answers with no icon leaves
-`icon.none`, kept the same way; one that cannot be reached leaves nothing, so
-it is asked again. Only ever fetches from the main route's (or first route's)
-host port: never a published domain, and never a redirect or link elsewhere.
+"""An app's icon, fetched only from its main (or first) route's host port: never a
+published domain, a redirect or a link. Kept in the run folder until the next
+load; `icon.none` keeps "no icon", and an unreachable app keeps nothing.
 """
 
 import os
@@ -32,12 +28,10 @@ from kelso.lib.spec import AppSpec
 
 LIMIT = 256 * 1024
 TIMEOUT = 1.5
-# For every request one look makes: an app that answers slowly cannot hold it.
 BUDGET = 5.0
 FILES = ("/icon.svg", "/favicon.ico")
 MISSED = "icon.none"
 
-# What an image file starts with, the type it is served as, and its extension.
 MAGIC = (
   (b"\x89PNG\r\n\x1a\n", "image/png"),
   (b"\xff\xd8\xff", "image/jpeg"),
@@ -80,13 +74,11 @@ _locks: dict[str, threading.Lock] = {}
 _locks_lock = threading.Lock()
 
 
-class Unreachable(Exception):
-  """The app did not answer in time, or at all: stopped, or still starting."""
+class Unreachable(Exception): ...
 
 
+# None for an error answer or a body over LIMIT; Unreachable for no answer.
 def _get(url: str, deadline: float) -> tuple[str, bytes, str] | None:
-  """(content type, body, final url), or None for an error answer or a body over
-  LIMIT. Raises Unreachable past `deadline` (a time.monotonic()) or for no answer."""
   left = deadline - time.monotonic()
   if left <= 0:
     raise Unreachable
@@ -111,11 +103,8 @@ def _get(url: str, deadline: float) -> tuple[str, bytes, str] | None:
   return kind, body, final
 
 
+# Content-Type is only a claim: a catch-all page still labels /favicon.ico an icon.
 def image_kind(body: bytes) -> str | None:
-  """The type `body` really is, or None if it is not an image.
-
-  A server's Content-Type is only a claim: one that answers every path with the
-  same page still labels /favicon.ico an icon by its extension."""
   for magic, kind in MAGIC:
     if body.startswith(magic):
       return kind
@@ -167,9 +156,6 @@ def _linked(origin: str, deadline: float) -> tuple[str, bytes] | None:
 
 
 def search(origin: str) -> tuple[str, bytes] | None:
-  """The icon the app at `origin` serves, as (type, body), or None if it has none.
-
-  Raises Unreachable when the app does not answer within BUDGET."""
   deadline = time.monotonic() + BUDGET
   for path in FILES:
     if found := _fetch(origin + path, deadline):
@@ -178,7 +164,6 @@ def search(origin: str) -> tuple[str, bytes] | None:
 
 
 def app_origin(spec: AppSpec, ctx: KelsoCtx) -> str | None:
-  """scheme://address:port of the app's main route (or first) on this host."""
   if not spec.routes:
     return None
   name = "main" if "main" in spec.routes else next(iter(spec.routes))
@@ -227,9 +212,6 @@ def _lock(app: AppID) -> threading.Lock:
 
 
 def app_icon(app: AppID, ctx: KelsoCtx) -> tuple[str, bytes] | None:
-  """The app's icon as (type, body), from its run folder or the app; None if none.
-
-  One look at a time per app; a request that waited uses what the look kept."""
   spec = ctx.loaded_spec(app)
   if spec is None:
     return None

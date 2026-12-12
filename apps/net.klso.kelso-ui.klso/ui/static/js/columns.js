@@ -1,5 +1,3 @@
-// Column widths: drag the right edge of a header. The first drag fixes every
-// column at the width it has, so moving one edge moves only that column.
 (function () {
   var MIN = 32;
   document.querySelectorAll("table").forEach(function (table) {

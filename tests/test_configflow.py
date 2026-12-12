@@ -42,7 +42,6 @@ def _request(**overrides) -> ConfigRequest:
   return ConfigRequest(title="demo", fields=fields, **overrides)
 
 
-# ── the model ──────────────────────────────────────────────────────────────
 def test_display_says_what_is_on_file():
   assert ConfigField(name="a", value="set-value").display() == "set-value"
   assert ConfigField(name="a", default="UTC").display() == "UTC (default)"
@@ -86,7 +85,6 @@ def test_response_refuses_values_it_cannot_apply():
     request.response({"nope": "x"})
 
 
-# ── the terminal form ──────────────────────────────────────────────────────
 # The wizard asks each basic field in order (admin_email, timezone, api_key),
 # then offers the advanced ones, then loops on the review screen.
 def test_wizard_walks_the_fields_then_submits(monkeypatch):
@@ -165,7 +163,6 @@ def test_an_unknown_choice_at_review_says_so_and_keeps_going(monkeypatch, capsys
   assert response.values == {"admin_email": "a@b.c", "api_key": "k"}
 
 
-# ── gateway providers ────────────────────────────────────────────────────────
 CF = CloudflareTunnelGatewayProvider
 
 CF_ANSWERS = {
@@ -238,7 +235,6 @@ def test_applying_a_provider_response_writes_the_block_and_stores_the_secret(
   assert written.domain == "example.com"
   assert written.args["account_id"] == "acct-1"
   assert written.args["api_token_secret"] == secret_ref("cf", "api_token")
-  # The token itself never lands in config.toml.
   assert "cf-token" not in ctx.config.config_path.read_text()
   assert ctx.kelso_db.get_secret(secret_ref("cf", "api_token")) == "cf-token"
 
@@ -259,7 +255,6 @@ def test_a_second_pass_keeps_answers_it_was_not_given_again(kelso_env):
   assert written.domain == "example.com"
 
 
-# ── apps: binds and routes ─────────────────────────────────────────────────
 def _app_request(kelso_env, app: str) -> tuple:
   from kelso.lib.configflow.app import app_config_request
 
@@ -298,11 +293,9 @@ def test_every_route_is_a_choice_of_providers_admin_ones_included(kelso_env):
 
   routes = {f.name: f for f in request.fields if f.name.startswith("route.")}
   assert set(routes) == {"route.main", "route.api", "route.admin"}
-  # Pick several, or none: `none` is what picking nothing sends, not a choice.
   assert routes["route.admin"].choices == ("web",)
   assert routes["route.admin"].multi
   assert routes["route.admin"].empty_value == "none"
-  # The first provider picked is the primary: its URL is what the app is given.
   assert routes["route.admin"].primary_desc == (
     "Primary route: passed to the app as ${routes.admin}"
   )
@@ -310,7 +303,6 @@ def test_every_route_is_a_choice_of_providers_admin_ones_included(kelso_env):
     "Primary route: passed to the app as ${routes.main} and ${klso.domain}"
   )
   assert all(not field.required for field in routes.values())
-  # Where each provider would publish it, so a front end can offer the primary by URL.
   (admin_url,) = routes["route.admin"].choice_urls
   (main_url,) = routes["route.main"].choice_urls
   assert admin_url.startswith("https://admin-photos.")

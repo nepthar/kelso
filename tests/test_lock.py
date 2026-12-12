@@ -59,7 +59,6 @@ def test_the_recorded_holder_is_the_command_not_the_argv(kelso_env):
 def test_a_held_lock_makes_a_command_give_up_with_a_reason(kelso_env, monkeypatch):
   lock = FileLock(kelso_env.kelso_lockfile_path)
 
-  # Free when nothing is running.
   lock.acquire(timeout=0)
   lock.release()
 
@@ -82,7 +81,6 @@ def test_a_held_lock_makes_a_command_give_up_with_a_reason(kelso_env, monkeypatc
   assert "7 seconds" in result.stderr
   assert asked[-1] == 7
 
-  # ...and it proceeds again once released.
   assert kelso_env.run("ps").returncode == 0
 
 
@@ -145,7 +143,6 @@ def test_logs_does_not_hold_the_kelso_lock(kelso_env):
 
   with FileLock(kelso_env.kelso_lockfile_path):
     tailed = kelso_env.run("logs", "ports-demo")
-    # ...while a state-changing command still waits and gives up.
     blocked = kelso_env.run("ps")
 
   assert tailed.returncode == 0, tailed.stderr

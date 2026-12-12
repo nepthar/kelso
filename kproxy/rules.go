@@ -16,13 +16,12 @@ import (
 	"golang.org/x/net/publicsuffix"
 )
 
-// Policy is what a name-routed listener does with a name no rule matches.
 type Policy string
 
 const (
 	DefaultAllow Policy = "allow"
 	DefaultDeny  Policy = "deny"
-	DefaultAsk   Policy = "ask" // hold the connection and list the name as pending
+	DefaultAsk   Policy = "ask"
 )
 
 func parsePolicy(s string) (Policy, error) {
@@ -48,9 +47,6 @@ func parseVerdict(s string) (Verdict, error) {
 	return "", fmt.Errorf("unknown verdict %q: use allow or deny", s)
 }
 
-// Kind is what a listener does with a connection. HTTP and TLS listeners route
-// by the name in the traffic (Host header, SNI), so many rules can share one;
-// TCP and UDP listeners send everything to their one rule's destination.
 type Kind string
 
 const (
@@ -70,8 +66,7 @@ func parseKind(s string) (Kind, error) {
 
 func (k Kind) named() bool { return k == KindHTTP || k == KindTLS }
 
-// portKey is one listening socket. TCP and UDP ports are separate, and HTTP,
-// TLS and TCP listeners all use TCP ports.
+// TCP and UDP ports are separate, and HTTP, TLS and TCP listeners all use TCP ports.
 type portKey struct {
 	udp  bool
 	port int
@@ -79,7 +74,6 @@ type portKey struct {
 
 func keyOf(k Kind, port int) portKey { return portKey{k == KindUDP, port} }
 
-// The listeners that always exist, written as "http" and "https" rules.
 const (
 	httpPort  = 80
 	httpsPort = 443
@@ -87,7 +81,7 @@ const (
 
 func implicit(k portKey) bool { return k == portKey{false, httpPort} || k == portKey{false, httpsPort} }
 
-// Rule is one line of the rules file. Name is an exact name or "*.name" (name
+// Name is an exact name or "*.name" (name
 // and everything below it) on HTTP and TLS listeners, and a label for the stats
 // and DNS on TCP and UDP ones. Dest is what an allow connects to: host:port,
 // or on HTTP and TLS "*:port" for the name asked for.
@@ -95,12 +89,10 @@ type Rule struct {
 	Name    string
 	Verdict Verdict
 	Dest    string
-	at      string // where the rule came from, for error messages
+	at      string
 }
 
-// Listener is one port and what it does. An ingress listener is a TCP or UDP
-// one that relays connections in to the app rather than out of it: the same
-// forwarder, but DNS never answers its name.
+// An ingress listener's name is never answered by DNS.
 type Listener struct {
 	Kind    Kind
 	Port    int
@@ -108,11 +100,8 @@ type Listener struct {
 	Rules   map[string]Rule
 }
 
-// String names a listener the way the rules file writes it.
 func (l *Listener) String() string { return listenerName(l.Kind, l.Port, l.Ingress) }
 
-// listenerName names a listener the way the rules file writes it: plain
-// "http" and "https" for the ones that always exist.
 func listenerName(k Kind, port int, ingress bool) string {
 	switch {
 	case k == KindHTTP && port == httpPort:
@@ -125,7 +114,6 @@ func listenerName(k Kind, port int, ingress bool) string {
 	return fmt.Sprintf("%s :%d", k, port)
 }
 
-// ruleSpec is one rule as written, before add validates it.
 type ruleSpec struct {
 	Kind    Kind
 	Port    int
@@ -135,8 +123,7 @@ type ruleSpec struct {
 	Dest    string
 }
 
-// match returns the most specific rule matching host: an exact name, then the
-// longest wildcard.
+// Most specific first: an exact name, then the longest wildcard.
 func (l *Listener) match(host string) (Rule, bool) {
 	if r, ok := l.Rules[host]; ok {
 		return r, true
@@ -153,7 +140,6 @@ func (l *Listener) match(host string) (Rule, bool) {
 	}
 }
 
-// fixed returns a TCP or UDP listener's one rule.
 func (l *Listener) fixed() Rule {
 	for _, r := range l.Rules {
 		return r
@@ -187,8 +173,6 @@ func (r *Rules) clone() *Rules {
 	return out
 }
 
-// add validates one rule and adds it, creating its listener if needed. at
-// says where the rule came from, for later errors about it.
 func (r *Rules) add(s ruleSpec, at string) error {
 	kind, port, name, verdict, dest := s.Kind, s.Port, s.Name, s.Verdict, s.Dest
 	if port < 1 || port > 65535 {
@@ -246,8 +230,7 @@ func (r *Rules) add(s ruleSpec, at string) error {
 	return nil
 }
 
-// remove deletes one rule, and its listener once empty unless it's one of the
-// listeners that always exist.
+// Listeners that always exist are kept even when empty.
 func (r *Rules) remove(kind Kind, port int, name string) error {
 	k := keyOf(kind, port)
 	l := r.Listeners[k]
@@ -266,8 +249,6 @@ func (r *Rules) remove(kind Kind, port int, name string) error {
 
 var errNoRule = errors.New("no such rule")
 
-// resolves reports whether DNS should answer host: some listener would take a
-// connection for it, or it is an outbound TCP or UDP rule's name.
 func (r *Rules) resolves(host string) bool {
 	for _, l := range r.Listeners {
 		if l.Ingress {
@@ -290,9 +271,6 @@ func (r *Rules) resolves(host string) bool {
 	return false
 }
 
-// each calls fn for every rule, in rules file order: the implicit HTTP and TLS
-// listeners, then the other outbound ones by port, then ingress by port, and
-// each listener's names grouped by domain.
 func (r *Rules) each(fn func(*Listener, Rule)) {
 	keys := make([]portKey, 0, len(r.Listeners))
 	for k := range r.Listeners {
@@ -338,15 +316,12 @@ func compareBool(a, b bool) int {
 	return -1
 }
 
-// reversed turns "*.ads.google.com" into "com.google.ads", so a domain sorts
-// next to its subdomains.
 func reversed(name string) string {
 	labels := strings.Split(strings.TrimPrefix(name, "*."), ".")
 	slices.Reverse(labels)
 	return strings.Join(labels, ".")
 }
 
-// warnings lists rules that are allowed but probably mistakes.
 func (r *Rules) warnings() []string {
 	var out []string
 	denyOnly := map[*Listener]bool{}
@@ -376,10 +351,6 @@ func (r *Rules) warnings() []string {
 
 func normHost(h string) string { return strings.TrimSuffix(strings.ToLower(h), ".") }
 
-// suffixes returns host's ICANN public suffix ("" if none) and the PSL
-// private-section suffixes above it that host falls under, such as
-// googleapis.com or s3.amazonaws.com: names whose subdomains belong to many
-// different owners.
 func suffixes(host string) (icannSuffix string, private []string) {
 	suffix, icann := publicsuffix.PublicSuffix(host)
 	for !icann {
@@ -393,10 +364,8 @@ func suffixes(host string) (icannSuffix string, private []string) {
 	return suffix, private
 }
 
-// rootDomain returns host's domain directly under its ICANN suffix
-// (bbc.co.uk, googleapis.com), ignoring the PSL's private section. It is ""
-// for hosts without one: IP literals, single labels, unknown TLDs, bare
-// suffixes.
+// Ignores the PSL's private section; "" for IP literals, single labels,
+// unknown TLDs and bare suffixes.
 func rootDomain(host string) string {
 	host = normHost(host)
 	if host == "" || net.ParseIP(host) != nil {
@@ -410,7 +379,6 @@ func rootDomain(host string) string {
 	return rest[strings.LastIndex(rest, ".")+1:] + "." + suffix
 }
 
-// ruleName normalizes a name: any domain name, down to a bare TLD.
 func ruleName(s string) (string, error) {
 	n := normHost(strings.TrimSpace(s))
 	if n == "" || net.ParseIP(n) != nil {
@@ -424,8 +392,6 @@ func ruleName(s string) (string, error) {
 	return n, nil
 }
 
-// rulePattern normalizes a name-routed rule's name: a name, or "*." and a name
-// for that name and everything below it.
 func rulePattern(s string) (string, error) {
 	base, wild := strings.CutPrefix(strings.TrimSpace(s), "*.")
 	n, err := ruleName(base)
@@ -438,8 +404,6 @@ func rulePattern(s string) (string, error) {
 	return n, nil
 }
 
-// parseDest normalizes HOST:PORT, where HOST is a name or IPv4 address and
-// PORT is numeric. star allows "*" for the name asked for.
 func parseDest(s string, star bool) (string, error) {
 	bad := fmt.Errorf("destination %q must be HOST:PORT with a numeric port, like rpi.lan:3000 or 192.168.1.3:3000", s)
 	host, port, err := net.SplitHostPort(s)
@@ -471,9 +435,6 @@ const ruleSyntax = "want 'default <allow|deny|ask>', 'http <name> [<dest>|deny]'
 	"'<http|tls> :<port> <name> [<dest>|deny]', '<tcp|udp> :<port> <name> <dest>' " +
 	"or 'ingress <tcp|udp> :<port> <name> <dest>'"
 
-// parseLine turns one rule line, already split into fields, into a rule for
-// add to check. "http NAME" and "https NAME" are short for the listeners on 80
-// and 443, and "ingress" in front of a tcp or udp rule makes it relay in.
 func parseLine(f []string) (ruleSpec, error) {
 	var s ruleSpec
 	if f[0] == "ingress" {
@@ -550,8 +511,6 @@ func parseRules(r io.Reader, defaultPolicy Policy) (*Rules, error) {
 	return rules, sc.Err()
 }
 
-// line writes a rule the way the rules file does, using the http and https
-// shorthands where they say the same thing.
 func (l *Listener) line(rule Rule) string {
 	tail := rule.Dest
 	if rule.Verdict == Deny {

@@ -29,11 +29,8 @@ STORE_MAX_BYTES = 1 * 1024 * 1024
 REKEY_FIELD = "rekey"
 
 
-# App meta: why the last start could not publish its routes, or None.
 ROUTES_UNPUBLISHED = "routes_unpublished"
-# App meta: true from `kelso stop` until the next start; `kelso up` leaves it.
 STOPPED_BY_OPERATOR = "stopped"
-# App meta: true from a start that failed until a start or stop works, or an unload.
 FAILED = "failed"
 
 
@@ -139,7 +136,6 @@ class KelsoStore:
     self._store.write(f"ports/{app_id}/{port_name}", dict(entry))
 
   def typed_ports(self) -> list[tuple[str, str, dict[str, Any]]]:
-    """(app id, port name, record) for every port that has a type."""
     found = []
     for key, entry in self._store.scan("ports/").items():
       if isinstance(entry, dict) and entry.get("type"):
@@ -164,8 +160,8 @@ class KelsoStore:
       raise ValueError(f"No free host ports remaining. Limit is {PORT_RANGE_SIZE}")
     return port
 
-  # An app behind kproxy has its subnet is central too: docker refuses two networks that
-  # overlap. Unlike routes it outlives a reload, so the network isn't recreated.
+  # Central: docker refuses overlapping networks. Outlives a reload, so the
+  # network is not recreated.
   def get_subnet(self, app_id: str) -> str | None:
     return self._store.read(f"subnets/{app_id}")
 
@@ -203,7 +199,6 @@ class KelsoStore:
     found = self._store.read(key)
     return found if isinstance(found, dict) else None
 
-  # Tokens - Ephemeral secrets with expiration, and automatic refresh (session keys, etc.)
   def set_token(self, key: str, value: str, expire_at_epoch_s: int = -1) -> None:
     self._store.write(
       f"system/tokens/{key}",
@@ -223,7 +218,6 @@ class KelsoStore:
 
     return self._crypto.decrypt(found["tok"]), exp
 
-  # Secrets - Long-lived secrets like API keys or passwords
   def set_secret(self, name: str, value: str) -> None:
     self._store.write(f"system/secrets/{name}", self._crypto.encrypt(value))
 
@@ -273,7 +267,6 @@ class KelsoStore:
   def del_repo_state(self, name: str) -> None:
     self._store.delete(f"repo/{name}")
 
-  # App Management
   def set_builtin_disabled(self, verb: str, disabled: bool) -> None:
     if disabled:
       self._store.write(f"disabled/{verb}", True)
@@ -317,7 +310,6 @@ class AppStore:
     value: str,
     source: ConfigSource = ConfigSource.SET,
   ) -> None:
-    """Store a value; `source` says who chose it, if not the operator."""
     if self._config_is(name, secret, value, source):
       return
     entry: dict[str, Any] = {

@@ -10,8 +10,6 @@ router = APIRouter()
 @router.get("/volumes")
 def volumes(page: PageDep):
   managed = api("/volumes")
-  # Biggest first: this table is where you go to find what is eating the disk.
-  # A volume not measured yet has no size and sorts to the bottom.
   by_size = sorted(
     managed.get("volumes") or [],
     key=lambda v: -1 if v.get("bytes") is None else v["bytes"],

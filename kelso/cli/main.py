@@ -157,7 +157,6 @@ class _Narration(logging.Formatter):
 
 
 def _configure_logging() -> None:
-  # Everything that is not kelso's own: warnings only, and labelled.
   logging.basicConfig(
     level=logging.WARNING,
     format="%(levelname)s %(name)s: %(message)s",
@@ -228,8 +227,7 @@ def _app_named(args: argparse.Namespace, ctx: KelsoCtx) -> str | None:
 
 def _dispatch(args: argparse.Namespace) -> None:
   try:
-    # Before anything else, and before `system init` in particular: the first command
-    # is the one that would create the kelso root with the wrong owner.
+    # First: `system init` as root would create the kelso root with the wrong owner.
     refuse_root("kelso")
     if args.command in (None, "help", "agent-help") or not getattr(
       args, "needs_config", True
@@ -244,9 +242,7 @@ def _dispatch(args: argparse.Namespace) -> None:
       if verb is None:
         args.func(args, ctx)
       else:
-        # The CLI's own handler already shows kelso's log lines. On a terminal,
-        # docker writes straight to it, keeping its live progress display;
-        # anywhere else its output is captured and echoed line by line.
+        # The CLI's own handler already shows kelso's log lines.
         with Activity(
           ctx,
           verb,

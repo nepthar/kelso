@@ -1,8 +1,6 @@
-"""Serves kelso-ui over plain http against the tests' fake kelsod, for a look.
+"""Serves kelso-ui over plain http against the fake kelsod, with no password:
 
-  cd ui && uv run python ../tests/preview.py 9794
-
-No password is asked. The theme is kept in a temporary file.
+cd ui && uv run python ../tests/preview.py 9794
 """
 
 import os

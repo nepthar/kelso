@@ -31,12 +31,10 @@ def forward_auth(client, host, cookie="", accept="text/html"):
 
 
 def state_cookie(start):
-  """The Cookie header's part for the state a redirect to sign-in gave the browser."""
   return f"{STATE}={start.cookies[STATE]}"
 
 
 def asked(start):
-  """The fields a redirect to sign-in asks the sign-in form to send back."""
   query = parse_qs(urlsplit(start.headers["location"]).query)
   return {name: query[name][0] for name in ("app", "return", "state")}
 
@@ -48,7 +46,6 @@ def post_passcode(client, start, passcode, origin=AUTH):
 
 
 def sign_in(client, host=MEALIE_HOST, passcode="123456", cookie="app_session=old"):
-  """Signs in through the gateway; the host cookie value and the callback response."""
   start = forward_auth(client, host)
   assert start.status_code == 302
   sent = post_passcode(client, start, passcode)
@@ -248,7 +245,6 @@ def test_entry_path_landing_and_loop_guard(gateway, visitor):
     == f"https://{MEALIE_HOST}/login?redirect=%2Frecipes%3Fx%3D1"
   )
 
-  # Already on /login does not loop.
   ret = f"https://{MEALIE_HOST}/login?redirect=%2Frecipes"
   start = forward_auth(visitor, MEALIE_HOST)
   sent = visitor.post(
@@ -264,7 +260,7 @@ def test_a_sign_in_is_finished_only_by_the_browser_that_started_it(gateway, visi
   setup_mealie(gateway)
   start = forward_auth(visitor, MEALIE_HOST)
   sent = post_passcode(visitor, start, "123456")
-  # Another browser, sent the link: it holds no state, or its own.
+
   other = forward_auth(visitor, MEALIE_HOST)
   for cookie in ("", state_cookie(other)):
     refused = visitor.get(sent.headers["location"], headers={"cookie": cookie})
@@ -280,7 +276,7 @@ def test_a_sign_in_is_finished_only_by_the_browser_that_started_it(gateway, visi
   refused = visitor.get(forged.headers["location"])
   assert refused.headers["location"].startswith(f"{AUTH}/sign-in?")
   assert "__Host-kelso_gw_host" not in refused.cookies
-  # A browser sent to sign in again keeps the state it has.
+
   again = forward_auth(visitor, MEALIE_HOST, state_cookie(start))
   assert asked(again)["state"] == asked(start)["state"]
 

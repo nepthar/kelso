@@ -1,6 +1,3 @@
-// Tabs: a menu[role=tablist]. A tab's link names its panel by id;
-// choosing one shows that panel and hides its siblings'. A page opened at
-// #<panel id> starts on that tab.
 (function () {
   document.querySelectorAll('menu[role="tablist"]').forEach(function (list) {
     var tabs = list.querySelectorAll('li[role="tab"]');

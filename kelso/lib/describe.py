@@ -1,7 +1,5 @@
-"""What an app's routes, ports and volumes are, and where each is on this host.
-
-The facts the CLI receipts and the web UI both show, worked out once. Wording
-belongs to `receipt` and `views`.
+"""What an app's routes, ports and volumes are, and where each is on this host,
+for both the CLI receipts and the web UI. Wording belongs to `receipt` and `views`.
 """
 
 from dataclasses import dataclass
@@ -19,11 +17,9 @@ class RouteFact:
   admin: bool
   scheme: str
   container_port: int
-  # As recorded at load; None when not loaded.
   host_port: int | None
   url: str | None
   host_url: str | None
-  # (tag, url), primary first.
   providers: tuple[tuple[str, str], ...]
 
 
@@ -34,9 +30,7 @@ class PortFact:
   desc: str
   proto: str
   container_port: int
-  # As recorded at load; None when not loaded.
   host_port: int | None
-  # The manifest's fixed host port; None when kelso allocates one.
   declared_host_port: int | None
 
 
@@ -45,9 +39,7 @@ class VolumeFact:
   name: str
   kind: str
   readonly: bool
-  # Where it is mounted from; None when it has no link yet.
   path: str | None
-  # Where kelso places a volume of this kind, linked or not.
   default_path: str | None
   bind: str | None
 
@@ -62,7 +54,6 @@ class AppDescription:
 def describe(
   spec: AppSpec, run_data: AppRunData | None, ctx: KelsoCtx
 ) -> AppDescription:
-  """`run_data` is None for a bundle that is not loaded."""
   host = ctx.config.link_address
   routes = []
   for name, route in spec.routes.items():

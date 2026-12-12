@@ -7,8 +7,6 @@ import (
 	"time"
 )
 
-// TestDNSServerAnswersWithArrivalAddress runs the real UDP and TCP servers and
-// resolves through them with Go's resolver.
 func TestDNSServerAnswersWithArrivalAddress(t *testing.T) {
 	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {

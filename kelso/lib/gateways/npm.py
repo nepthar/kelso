@@ -30,9 +30,7 @@ class NginxProxyManagerGatewayProvider(GatewayProvider):
   KIND = "nginx_proxy_manager"
   REQUIRED_ARGS = ("endpoint", "email", "password_secret")
 
-  # Refresh slightly ahead of the real expiry to avoid racing the clock.
   TOKEN_REFRESH_LEEWAY = 60  # seconds
-  # State keys in the kelso db.
   _TOKEN_KEY = "npm_token"
   _TOKEN_EXPIRE_KEY = "npm_token_expire"
 
@@ -75,15 +73,12 @@ class NginxProxyManagerGatewayProvider(GatewayProvider):
     kelso_db: KelsoStore | None = None,
     token: str | None = None,
     token_expire: float | None = None,
-    # A string when it comes from config.toml, where every arg is one.
     timeout: float | str = 30.0,
   ):
     self.endpoint = endpoint.rstrip("/")
     self.email = email
     self._password = password
     self.kelso_domain = kelso_domain
-    # LAN IP/hostname of the docker host that NPM forwards traffic to. The
-    # app's published port is reachable there.
     self.route_address = route_address
     self._kelso_db = kelso_db
     self._token = token
@@ -91,7 +86,6 @@ class NginxProxyManagerGatewayProvider(GatewayProvider):
     self._timeout = float(timeout)
     self._session = requests.Session()
 
-  # ── auth ──────────────────────────────────────────────────────────────
   def _fetch_token(self) -> str:
     if self._token and self._token_expire - self.TOKEN_REFRESH_LEEWAY > time():
       return self._token
@@ -134,8 +128,6 @@ class NginxProxyManagerGatewayProvider(GatewayProvider):
       return
     self._kelso_db.set_token(self._TOKEN_KEY, str(self._token), int(self._token_expire))
 
-  # ── low-level request helper ──────────────────────────────────────────
-
   def _request(self, method: str, path: str, **kwargs):
     url = f"{self.endpoint}{path}"
     headers = kwargs.pop("headers", {})
@@ -153,16 +145,12 @@ class NginxProxyManagerGatewayProvider(GatewayProvider):
       )
     return resp.json() if resp.content else None
 
-  # ── certificates ──────────────────────────────────────────────────────
-
   def _wildcard_certificate_id(self) -> int | None:
     wildcard = f"*.{self.kelso_domain}"
     for cert in self._request("GET", "/api/nginx/certificates") or []:
       if wildcard in cert.get("domain_names", []):
         return cert["id"]
     return None
-
-  # ── proxy hosts ───────────────────────────────────────────────────────
 
   def _find_proxy_host(self, domain_name: str) -> dict | None:
     for host in self._request("GET", "/api/nginx/proxy-hosts") or []:
@@ -172,8 +160,6 @@ class NginxProxyManagerGatewayProvider(GatewayProvider):
 
   def _domain_name(self, subdomain: str | None, domain: str) -> str:
     return f"{subdomain}.{domain}" if subdomain else domain
-
-  # ── GatewayProvider interface ───────────────────────────────────────────
 
   def validate(self) -> list[str]:
     try:

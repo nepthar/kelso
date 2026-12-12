@@ -1,6 +1,4 @@
-"""The gateway's state in SQLite: routes, access, passcodes, domain accounts, grants, tokens, sessions, sign-in attempts, traffic.
-
-Every cookie and token is stored as its SHA-256 hash; passcodes and domain
+"""Every cookie and token is stored as its SHA-256 hash; passcodes and domain
 accounts' passwords as scrypt hashes.
 """
 
@@ -21,21 +19,16 @@ from yoyo import get_backend, read_migrations
 
 PATH = Path(os.environ.get("GW_DATA", "/data")) / "gateway.db"
 MIGRATIONS = Path(__file__).parent / "migrations"
-# What the Settings page sets, with the value each has until it is set.
 DEFAULTS = {
   "session_days": 14,
-  # Wrong guesses a minute: at one app's passcodes, and at one domain account's password.
   "passcode_attempts_per_minute": 20,
   "password_attempts_per_minute": 5,
-  # Shown above the sign-in form; empty says "Welcome to <domain>".
   "welcome": "",
 }
 ADMIN_SECONDS = 12 * 3600
-# How long sign-in attempts and traffic are kept.
 KEEP = 30 * 86400
 
-# Set on every connection. cache_size is in KiB when negative (16 MB);
-# mmap_size is in bytes (64 MB). Both are ceilings, not allocations, and fit
+# Negative cache_size is KiB (16 MB); mmap_size is bytes (64 MB). Both must fit
 # under the manifest's mem_limit.
 PRAGMAS = """
 PRAGMA journal_mode = WAL;
@@ -47,36 +40,27 @@ PRAGMA mmap_size = 67108864;
 PRAGMA temp_store = MEMORY;
 """
 
-# A visitor session with its domain account's username, when it has one.
 SESSIONS = (
   "SELECT v.*, d.username FROM visitor_sessions v"
   " LEFT JOIN domain_accounts d ON d.id = v.domain_account_id"
 )
 
-# An app session whose browser is no longer linked to its host: one to end.
 UNLINKED = (
   "SELECT * FROM app_sessions a WHERE (a.session_id IS NULL OR NOT EXISTS"
   " (SELECT 1 FROM host_links h WHERE h.session_id = a.session_id"
   " AND h.app = a.app AND h.host = a.host))"
 )
 
-# What the route API records for kelso's own token and for the admin page; no
-# token made on the Settings page may take either name.
 RESERVED_TOKEN_NAMES = {"kelso", "admin"}
-# A token's address when its apps are on the gateway's own host. Not a host name.
 THIS_HOST = "this host"
 
 
 class Access(NamedTuple):
-  """An app's row on the Routes page: its auth gateway switch and its pause button."""
-
   auth: bool = False
   paused: bool = False
 
 
 class AuthResult(NamedTuple):
-  """Outcome of a single-query forward-auth check: the mapped app account, or None."""
-
   account: str | None
 
 
@@ -95,18 +79,13 @@ def _scrypt(value, salt):
   return hashlib.scrypt(value.encode(), salt=salt, n=2**14, r=8, p=1)
 
 
+# Runs on another thread: never touch the connection there, a transaction owns it.
 async def _hash(value):
-  """A new salt and the value's hash under it, worked out off the event loop.
-
-  Only this and match_passcode/check_domain_account leave the loop's thread,
-  and none touch the connection there: a transaction belongs to the connection.
-  """
   salt = secrets.token_bytes(16)
   return salt, await asyncio.to_thread(_scrypt, value, salt)
 
 
 def match_passcode_rows(rows, value):
-  """The passcode row whose value this is, or None. Checks every one."""
   found = None
   for row in rows:
     if hmac.compare_digest(_scrypt(value, row["salt"]), row["hash"]):
@@ -115,13 +94,11 @@ def match_passcode_rows(rows, value):
 
 
 class Store:
-  """One SQLite connection and its in-memory caches (settings, access, touch debounce)."""
-
   def __init__(self, path: Path):
     self.path = path
     self._on_sign_ins_ended = None
     self._conn: sqlite3.Connection | None = None
-    # Goes up whenever routes or apps change, for RouteCache.
+    # RouteCache compares this; bump it on any route or app change.
     self.routes_version = 0
     self.settings: dict = dict(DEFAULTS)
     self._access: dict[str, Access] = {}
@@ -139,7 +116,7 @@ class Store:
     if self._conn is not None:
       self._conn.close()
     self.routes_version += 1
-    # One thread at a time uses it: the server's event loop, or a test's own thread.
+    # Used by one thread at a time: the event loop, or a test's thread.
     self._conn = sqlite3.connect(
       self.path, isolation_level=None, check_same_thread=False
     )
@@ -235,7 +212,6 @@ class Store:
       )
 
   def delete_route(self, subdomain):
-    """Delete a route. Returns the app id if it was removed (no routes left), else None."""
     self.routes_version += 1
     removed = None
     with self._tx():
@@ -272,7 +248,6 @@ class Store:
     self._access[app] = access
 
   def set_auth(self, app, on: bool):
-    """Turns an app's auth gateway on or off; off signs its visitors out."""
     with self._tx():
       self._set_access(app, self.access(app)._replace(auth=on))
       if not on:
@@ -292,7 +267,6 @@ class Store:
     return self.q("SELECT * FROM passcodes WHERE app = ? ORDER BY id", app)
 
   async def match_passcode(self, app, value):
-    """The app's passcode whose value this is, or None. Checks every one."""
     return await asyncio.to_thread(match_passcode_rows, self.app_passcodes(app), value)
 
   async def add_passcode(self, app, name, value, account):
@@ -360,7 +334,6 @@ class Store:
       self._access.pop(app, None)
 
   def domain_accounts(self):
-    """Every domain account, with how many grants and live visitor sessions it has."""
     return self.q(
       "SELECT d.id, d.username, d.name, d.email, d.active, d.created,"
       " (SELECT count(*) FROM grants g WHERE g.domain_account_id = d.id) AS grants,"
@@ -378,7 +351,6 @@ class Store:
     )
 
   async def add_domain_account(self, username, name, password):
-    """Adds a domain account and returns its id."""
     salt, hashed = await _hash(password)
     if self.one("SELECT 1 FROM domain_accounts WHERE username = ?", username):
       raise ValueError(f"There is already a domain account named {username}.")
@@ -390,7 +362,6 @@ class Store:
     return cur.lastrowid
 
   async def check_domain_account(self, username, password):
-    """The active domain account with this name and password, or None. As slow for any name."""
     row = self.one("SELECT * FROM domain_accounts WHERE username = ?", username)
     salt = row["salt"] if row else b"no such name 16b"
     hashed = await asyncio.to_thread(_scrypt, password, salt)
@@ -403,7 +374,6 @@ class Store:
     )
 
   async def set_password(self, aid, password, keep=None):
-    """Changes a domain account's password and ends its sessions, all but session `keep`."""
     salt, hashed = await _hash(password)
     with self._tx():
       self.q(
@@ -412,7 +382,6 @@ class Store:
       self.end_domain_account_sessions(aid, keep)
 
   def set_active(self, aid, active):
-    """Deactivating ends the domain account's sessions; it cannot sign in until active."""
     with self._tx():
       self.q("UPDATE domain_accounts SET active = ? WHERE id = ?", int(active), aid)
       if not active:
@@ -432,11 +401,6 @@ class Store:
   def grants_of(self, aid):
     return self.q("SELECT * FROM grants WHERE domain_account_id = ? ORDER BY app", aid)
 
-  def grant_for(self, aid, app):
-    return self.one(
-      "SELECT * FROM grants WHERE domain_account_id = ? AND app = ?", aid, app
-    )
-
   def _unlink(self, aid, app):
     self.q(
       "DELETE FROM host_links WHERE app = ? AND session_id IN"
@@ -447,7 +411,6 @@ class Store:
     self._notify_ended()
 
   def put_grant(self, aid, app, account):
-    """Grants a domain account an app; its browsers link to the app again."""
     with self._tx():
       self._unlink(aid, app)
       self.q(
@@ -474,7 +437,6 @@ class Store:
     return token, cur.lastrowid
 
   def visitor_session(self, token):
-    """The live visitor session for this cookie, or None. Deletes a dead one."""
     if not token:
       return None
     session = self._live(self.one(SESSIONS + " WHERE v.cookie_hash = ?", digest(token)))
@@ -486,7 +448,6 @@ class Store:
     return self._live(self.one(SESSIONS + " WHERE v.id = ?", sid))
 
   def _oldest_live(self, now=None):
-    """The `last_seen` before which a visitor session has run out."""
     return (now if now is not None else time.time()) - self.settings[
       "session_days"
     ] * 86400
@@ -500,7 +461,6 @@ class Store:
     return row
 
   def touch_if_stale(self, sid: int, now: float | None = None) -> None:
-    """Records that a visitor session was just used, at most once a minute."""
     now = now if now is not None else time.time()
     if now - self._written.get(sid, 0) >= 60:
       self.q("UPDATE visitor_sessions SET last_seen = ? WHERE id = ?", now, sid)
@@ -511,7 +471,6 @@ class Store:
   def auth_lookup(
     self, token: str | None, app: str, host: str, *, navigating: bool
   ) -> AuthResult | None:
-    """Single-query hot-path check for ForwardAuth: mapped account, or None."""
     if not token:
       return None
     row = self.one(
@@ -533,8 +492,7 @@ class Store:
     if not row:
       return None
     now = time.time()
-    # An app session past its time is started again the next time the browser
-    # opens a page, which can take a new one; its other requests go on as they are.
+    # Only a page load ends an expired app session, so the browser can take a new one.
     if row["expires"] and row["expires"] < now and navigating:
       return None
     if row["last_seen"] < self._oldest_live(now):
@@ -547,12 +505,9 @@ class Store:
       AuthResult(row["passcode_account"]) if row["sign_in_app"] is not None else None
     )
 
+  # Every way a visitor session ends comes here. Its app sessions are unlinked
+  # for the sweep to end, not kept: SQLite can reuse the id.
   def _end_visitor_sessions(self, where, *args):
-    """Ends the visitor sessions the SQL `where` matches. Every way one ends comes here.
-
-    Their app sessions are left without a visitor session, for the sweep to end:
-    SQLite can give the next visitor session the same id.
-    """
     with self._tx():
       ids = [
         row["id"]
@@ -580,7 +535,6 @@ class Store:
     self._end_visitor_sessions("domain_account_id = ? AND id IS NOT ?", aid, keep)
 
   def visitor_sessions(self):
-    """Each live visitor session, with the apps and passcode names it signed in with."""
     rows = self.q(SESSIONS + " ORDER BY v.last_seen DESC")
     return [(row, self.session_sign_ins(row["id"])) for row in rows if self._live(row)]
 
@@ -593,12 +547,10 @@ class Store:
     )
 
   def passcode_counts(self):
-    """How many passcodes each app has."""
     rows = self.q("SELECT app, count(*) AS n FROM passcodes GROUP BY app")
     return {row["app"]: row["n"] for row in rows}
 
   def grant_counts(self):
-    """How many domain accounts each app is granted to."""
     rows = self.q("SELECT app, count(*) AS n FROM grants GROUP BY app")
     return {row["app"]: row["n"] for row in rows}
 
@@ -619,10 +571,6 @@ class Store:
     )
 
   def sign_in_for(self, session, app):
-    """The account mapping that lets this visitor session into the app, or None.
-
-    A session is a domain account's, let in by a grant, or else one that typed passcodes.
-    """
     if aid := session["domain_account_id"]:
       return self.one(
         "SELECT account FROM grants WHERE domain_account_id = ? AND app = ?", aid, app
@@ -635,7 +583,6 @@ class Store:
     )
 
   def link_host(self, sid, app, host, expires=None):
-    """A new host cookie for this browser. `expires` is when to start its app session again."""
     token = secrets.token_urlsafe(32)
     with self._tx():
       self.q(
@@ -669,7 +616,6 @@ class Store:
     return self.one("SELECT * FROM host_links WHERE cookie_hash = ?", digest(token))
 
   def app_session(self, sid, app, host):
-    """The id of this browser's app session on the app's host, or None."""
     row = self.one(
       "SELECT id FROM app_sessions WHERE session_id = ? AND app = ? AND host = ?",
       sid,
@@ -679,7 +625,6 @@ class Store:
     return row["id"] if row else None
 
   def make_app_session(self, sid, app, host):
-    """The id of this browser's app session on the app's host, made if it has none."""
     self.q(
       "INSERT OR IGNORE INTO app_sessions (id, session_id, app, host) VALUES (?, ?, ?, ?)",
       secrets.token_urlsafe(12),
@@ -690,7 +635,6 @@ class Store:
     return self.app_session(sid, app, host)
 
   def detach_app_session(self, sid, app, host):
-    """Leaves this browser's app session on the host, if any, for the sweep to end."""
     cur = self._conn.execute(
       "UPDATE app_sessions SET session_id = NULL"
       " WHERE session_id = ? AND app = ? AND host = ?",
@@ -714,7 +658,6 @@ class Store:
     return self.q("SELECT id, name, address, created FROM tokens ORDER BY name")
 
   def add_token(self, name, address=""):
-    """A new token's key, "<id>.<uuid>". Only its hash is kept."""
     if name.lower() in RESERVED_TOKEN_NAMES:
       raise ValueError(
         f"{name} is reserved: routes made by kelso or here are marked so."
@@ -727,7 +670,6 @@ class Store:
     return key
 
   def set_host_token(self, key):
-    """Make `key` the token of this host's kelso, or with no key, leave it none."""
     self.q("DELETE FROM tokens WHERE name = 'kelso'")
     if key:
       self._put_token("kelso", "kelso", key, THIS_HOST)
@@ -743,7 +685,6 @@ class Store:
     )
 
   def token_address(self, name):
-    """Where a token's apps are: THIS_HOST, another host's address, or "" for neither."""
     row = self.one("SELECT address FROM tokens WHERE name = ?", name)
     return row["address"] if row else ""
 
@@ -751,25 +692,21 @@ class Store:
     self.q("DELETE FROM tokens WHERE id = ? AND name != 'kelso'", tid)
 
   def token_name(self, key):
-    """The name of the token whose key this is, or None."""
     row = self.one("SELECT name FROM tokens WHERE key_hash = ?", digest(key))
     return row["name"] if row else None
 
   def new_admin_session(self):
-    """A new admin session's cookie."""
     session = secrets.token_urlsafe(32)
     self.q("INSERT INTO admin_sessions VALUES (?, ?)", digest(session), time.time())
     return session
 
   def end_admin_sessions(self):
-    """Signs every admin out; run at start, so a changed admin_password takes effect."""
     self.q("DELETE FROM admin_sessions")
 
   def end_admin_session(self, token):
     self.q("DELETE FROM admin_sessions WHERE cookie_hash = ?", digest(token or ""))
 
   def admin_session(self, token, slide=True):
-    """Whether this cookie is a live admin session; slides it if so, unless told not to."""
     if not token:
       return False
     now = time.time()
@@ -802,11 +739,8 @@ class Store:
       outcome,
     )
 
+  # Called off the event loop, so it opens its own connection.
   def record_traffic(self, counts, now):
-    """Adds {(hour, address, host): (requests, errors)} and deletes what is past KEEP.
-
-    Runs off the event loop, so on a connection of its own.
-    """
     conn = sqlite3.connect(self.path)
     try:
       conn.execute("PRAGMA busy_timeout = 5000")
@@ -823,7 +757,6 @@ class Store:
       conn.close()
 
   def traffic_totals(self, since):
-    """(requests, errors) in the hours that start at or after `since`."""
     row = self.one(
       "SELECT coalesce(sum(requests), 0) AS r, coalesce(sum(errors), 0) AS e"
       " FROM traffic WHERE hour >= ?",

@@ -9,7 +9,6 @@ import (
 	"time"
 )
 
-// freePort returns a port that was free a moment ago.
 func freePort(t *testing.T, network string) int {
 	t.Helper()
 	if network == "udp" {
@@ -28,8 +27,6 @@ func freePort(t *testing.T, network string) int {
 	return ln.Addr().(*net.TCPAddr).Port
 }
 
-// listenerProxy is a proxy whose listeners follow its rules, bound on
-// localhost, with 80 and 443 on random ports.
 func listenerProxy(t *testing.T) *Proxy {
 	e := newEngine(time.Second, nil)
 	p := &Proxy{
@@ -126,7 +123,6 @@ func TestTCPAndUDPRulesForward(t *testing.T) {
 		t.Fatalf("stats: %+v", s)
 	}
 
-	// Removing the rule closes its port.
 	if err := p.engine.Remove(KindTCP, tcpPort, "redis"); err != nil {
 		t.Fatal(err)
 	}

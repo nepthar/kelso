@@ -53,5 +53,4 @@ def test_the_lane_marks_each_column_by_what_ran_in_it():
   assert plain == ("1", LANE_H - 4, "3", 4, "")
   assert routine == ("51", LANE_H - 3, "3", 3, "routine")
   assert failed[0] == "101" and failed[4] == "failed"
-  # Four or more fill it.
   assert busy[3] == LANE_H

@@ -27,7 +27,6 @@ type snapshot struct {
 	changed chan struct{}
 }
 
-// Pending groups the undecided hosts on one listener under one root domain.
 // Shared lists the private public suffixes those hosts fall under.
 type Pending struct {
 	Kind      Kind                   `json:"kind"`
@@ -53,7 +52,7 @@ type pendingKey struct {
 type Engine struct {
 	hold    time.Duration
 	persist func(*Rules) error
-	apply   func(*Rules) error // opens and closes listeners; runs before persist
+	apply   func(*Rules) error // runs before persist
 
 	snap atomic.Pointer[snapshot]
 
@@ -71,18 +70,13 @@ func (e *Engine) loaded() bool { return e.snap.Load().rules != nil }
 
 func (e *Engine) rules() *Rules { return e.snap.Load().rules }
 
-// Resolves reports whether DNS should answer host. Before rules load it
-// answers everything, since connections are held until they do.
+// Before rules load, DNS answers everything, since connections are held until they do.
 func (e *Engine) Resolves(host string) bool {
 	r := e.rules()
 	return r == nil || r.resolves(normHost(host))
 }
 
-// Check decides whether a connection for host on the HTTP or TLS listener on
-// port may proceed, holding it while rules are unloaded or (with the ask
-// policy) while no rule matches host. held reports whether the connection had
-// to wait; rule is the matching rule, zero if none matched. A host with no
-// root domain is only ever allowed by a rule naming it.
+// A host with no root domain is only ever allowed by a rule naming it.
 func (e *Engine) Check(ctx context.Context, port int, host string) (o Outcome, held bool, rule Rule) {
 	var timeout <-chan time.Time
 	marked := false
@@ -129,8 +123,7 @@ func (e *Engine) Check(ctx context.Context, port int, host string) (o Outcome, h
 	}
 }
 
-// maxPending bounds the pending list against an app hitting endless random
-// hostnames. Hosts beyond it are still held, just not listed.
+// Hosts beyond maxPending are still held, just not listed.
 const maxPending = 1000
 
 func (e *Engine) markPending(k pendingKey) {
@@ -190,7 +183,6 @@ func (e *Engine) Pending() []Pending {
 	return out
 }
 
-// Replace installs a complete rule set.
 func (e *Engine) Replace(r *Rules) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -205,8 +197,6 @@ func (e *Engine) Replace(r *Rules) error {
 
 var errNotLoaded = errors.New("no rules loaded yet: PUT /rules first")
 
-// Decide sets one name's verdict on an existing HTTP or TLS listener, on top
-// of the current rules. An allow connects to the name asked for.
 func (e *Engine) Decide(kind Kind, port int, name string, v Verdict) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -229,7 +219,6 @@ func (e *Engine) Decide(kind Kind, port int, name string, v Verdict) error {
 	return e.publish(next)
 }
 
-// Remove deletes one rule from the current rules.
 func (e *Engine) Remove(kind Kind, port int, name string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()

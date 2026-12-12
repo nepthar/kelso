@@ -12,9 +12,7 @@ IN_USE = "in use"
 IDLE = "idle"
 # The app is not loaded, so no manifest speaks for the volume; kept on purpose.
 UNLOADED = "unloaded"
-# The app is loaded and its manifest does not name the volume as this kind.
 ORPHANED = "orphaned"
-# The app is loaded but its manifest no longer parses, so nothing can say.
 UNKNOWN = "unknown"
 
 

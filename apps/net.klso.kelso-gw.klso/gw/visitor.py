@@ -1,5 +1,3 @@
-"""The visitor-facing FastAPI app (:8000): ForwardAuth, sign-in host, and /.kelso/*."""
-
 import hmac
 import logging
 import secrets
@@ -31,7 +29,6 @@ def _navigating(request: Request) -> bool:
 
 
 def build_visitor(gw) -> FastAPI:
-  """Builds the visitor FastAPI app bound to `gw`."""
   app_web = gw.web
   store = gw.store
   routes = gw.routes
@@ -47,7 +44,6 @@ def build_visitor(gw) -> FastAPI:
 
   @visitor.middleware("http")
   async def paused(request: Request, call_next):
-    """Traefik sends a paused app's hosts here: every path answers that it is paused."""
     app = routes.by_host(apps.norm_host(request.url.hostname))
     page = request.url.path != "/stripes.css" and not request.url.path.startswith(
       "/static/"
@@ -60,7 +56,6 @@ def build_visitor(gw) -> FastAPI:
     return app_web.dev_mode or apps.norm_host(request.url.hostname) == cfg.auth_host
 
   def _not_our_form(request: Request):
-    """The response refusing a form the sign-in host did not serve, or None."""
     if not _is_auth_host(request):
       return Response(status_code=404)
     if not app_web.same_origin(request, apps.origin(cfg.auth_host)):
@@ -68,7 +63,6 @@ def build_visitor(gw) -> FastAPI:
     return None
 
   def _return_host(app: apps.App, ret: str) -> str | None:
-    """The host of a return URL that is one of this gateway app's routes, or None."""
     if "\r" in ret or "\n" in ret:
       return None
     parts = urlsplit(ret)
@@ -77,7 +71,6 @@ def build_visitor(gw) -> FastAPI:
     return host if ok and store.access(app.id).auth else None
 
   def _to_sign_in(request: Request, app: apps.App, ret: str) -> RedirectResponse:
-    """Sends a browser on an app's host to sign in, and marks it as the one that asked."""
     state = request.cookies.get(app_web.state_cookie) or secrets.token_urlsafe(24)
     query = urlencode({"app": app.id, "return": ret, "state": db.digest(state)})
     url = f"{apps.origin(cfg.auth_host)}/sign-in?{query}"
@@ -106,15 +99,13 @@ def build_visitor(gw) -> FastAPI:
     return store.visitor_session(request.cookies.get(app_web.visitor_cookie))
 
   def _own_link(request: Request):
-    """This browser's link to the app whose host it asked, and that app; either may be None."""
     host = apps.norm_host(request.url.hostname)
     app = routes.by_host(host)
     link = app and store.host_link(request.cookies.get(app_web.host_cookie))
     ok = link and link["host"] == host and link["app"] == app.id
     return (link if ok else None), app
 
-  # -- Hot path: runs on every HTTP request to every gated app ----------------
-
+  # Hot path: runs on every request to every gated app.
   @visitor.get("/forward-auth")
   async def forward_auth(request: Request):
     if apps.norm_host(request.url.hostname) != "main":
@@ -132,8 +123,8 @@ def build_visitor(gw) -> FastAPI:
     uri = h.get("x-forwarded-uri") or "/"
     if not auth:
       if app.leaves_open(uri):
-        # Empty, so Traefik passes none of the app's cookies: one can outlive the
-        # gateway sign-in that let the browser get it.
+        # Empty, so Traefik passes none of the app's cookies: one can outlive
+        # the gateway sign-in that gave it.
         return Response(status_code=200, headers={"Cookie": ""})
       if navigating:
         if not uri.startswith("/"):
@@ -153,8 +144,6 @@ def build_visitor(gw) -> FastAPI:
           return Response("Could not sign you in.", status_code=502)
       out |= started["headers"]
     return Response(status_code=200, headers=out)
-
-  # -- Sign-in flow & /.kelso/* -----------------------------------------------
 
   def _app_sign_in_page(
     request, app, ret, state, error="", status=200, domain_error=""
@@ -257,12 +246,12 @@ def build_visitor(gw) -> FastAPI:
       and entry["host"] == host
       and entry["app"] == app.id
     )
-    # Only the browser the gateway sent to sign in holds the state its code was made for.
+    # Binds the code to the browser that was sent to sign in.
     state = request.cookies.get(app_web.state_cookie)
     good = (
       good and bool(state) and hmac.compare_digest(entry["state"], db.digest(state))
     )
-    # A session can end between the sign-in and this request.
+    # The session can end between the sign-in and this request.
     session = good and store.visitor_session_by_id(entry["session"])
     mapping = session and store.sign_in_for(session, app.id)
     if not mapping:
@@ -288,7 +277,7 @@ def build_visitor(gw) -> FastAPI:
     response.headers["Clear-Site-Data"] = '"storage"'
     web.set_cookie(response, app_web.host_cookie, outcome.token)
     for name, value in cookies.items():
-      # Written out, not through set_cookie, which would quote a value holding / or =.
+      # Not set_cookie: it would quote a value holding / or =.
       # Not HttpOnly: the app's own script may read it.
       response.headers.append(
         "set-cookie",
@@ -298,7 +287,6 @@ def build_visitor(gw) -> FastAPI:
 
   @visitor.get("/.kelso/open")
   async def open_app(request: Request):
-    """Links this browser to the app again: the way back after signing out inside the app."""
     host = apps.norm_host(request.url.hostname)
     app = routes.by_host(host)
     if not app or not store.access(app.id).auth:
@@ -307,7 +295,6 @@ def build_visitor(gw) -> FastAPI:
 
   @visitor.get("/.kelso/handoff")
   async def handoff(request: Request):
-    """Gives a just-linked browser the app session's storage, then opens the app."""
     link, app = _own_link(request)
     if not app:
       return Response(status_code=404)
@@ -325,8 +312,6 @@ def build_visitor(gw) -> FastAPI:
     return FileResponse(
       web.HERE / "static" / "js" / "handoff.js", headers=web.PAGE_HEADERS
     )
-
-  # -- Sign-in host front page & domain account self-service ------------------
 
   def _home(request, error="", status=200):
     session = _visitor_session(request)
@@ -352,7 +337,6 @@ def build_visitor(gw) -> FastAPI:
     )
 
   def _own_page(request, session, error="", status=200, settings=False):
-    """A signed-in domain account's apps, or with `settings` its profile, password and browsers."""
     loaded_apps = routes.loaded()
     aid = session["domain_account_id"]
     return app_web.page(
@@ -362,7 +346,6 @@ def build_visitor(gw) -> FastAPI:
       settings=settings,
       domain_account=store.domain_account(aid),
       domain=cfg.domain,
-      # (the app, whether it has gateway access, the app account of the grant)
       grants=[
         (loaded_apps[g["app"]], store.access(g["app"]).auth, g["account"])
         for g in store.grants_of(aid)
@@ -401,7 +384,6 @@ def build_visitor(gw) -> FastAPI:
     )
 
   async def _check_domain_sign_in(request, username, password, app, ret, state):
-    """Signs a browser in to the domain: on to the app it came for, or to the front page."""
     if refusal := _not_our_form(request):
       return refusal
     found = routes.loaded().get(app) if app else None
@@ -449,7 +431,6 @@ def build_visitor(gw) -> FastAPI:
     return _own_page(request, session, error, status, settings=True)
 
   def _own_session(request: Request):
-    """A domain sign-in's session for a form of its own page, or the response refusing it."""
     if refusal := _not_our_form(request):
       return None, refusal
     session = _visitor_session(request)

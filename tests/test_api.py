@@ -50,16 +50,47 @@ def submit(client: TestClient, jobs: JobRunner, verb: str, args: dict[str, str])
   return jobs.get(response.json()["id"])
 
 
+def finish(client: TestClient, jobs: JobRunner, verb: str, args: dict[str, str]):
+  job = submit(client, jobs, verb, args)
+  assert job["state"] == "done", job["error"]
+  return job
+
+
+def refusal(client: TestClient, verb: str, args: dict[str, str]) -> str:
+  response = client.post("/jobs", json={"verb": verb, "args": args, "started_by": BY})
+  assert response.status_code == 400, response.text
+  return response.json()["error"]
+
+
+def by_name(rows, key: str = "name") -> dict:
+  return {row[key]: row for row in rows}
+
+
+def catalog_apps(client: TestClient) -> dict:
+  catalogs = client.get("/catalog").json()["catalogs"]
+  return by_name([app for catalog in catalogs for app in catalog["apps"]], "app_id")
+
+
+def bundle_manifest(kelso_env) -> Path:
+  return kelso_env.local_repo / f"{APP}.klso" / "manifest.toml"
+
+
+def docker_calls(kelso_env) -> list[list[str]]:
+  lines = kelso_env.docker_log.read_text().splitlines()
+  return [json.loads(line)["args"] for line in lines]
+
+
+def _compose_calls(kelso_env) -> list[list[str]]:
+  return [args for args in docker_calls(kelso_env) if args[:1] == ["compose"]]
+
+
 def test_a_job_records_who_started_it(kelso_env, client, jobs):
-  response = client.post(
-    "/jobs", json={"verb": "load", "args": {"app": APP}, "started_by": "a-script"}
-  )
-  assert response.json()["started_by"] == "a-script"
-  response = client.post(
-    "/jobs",
-    json={"verb": "load", "args": {"app": APP}, "started_by": "kelso_ui"},
-  )
-  assert response.json()["started_by"] == "kelso_ui"
+  for started_by in ("a-script", "kelso_ui"):
+    response = client.post(
+      "/jobs",
+      json={"verb": "load", "args": {"app": APP}, "started_by": started_by},
+    )
+    assert response.json()["started_by"] == started_by
   jobs.run_pending()
 
   runs = client.get("/activity").json()["activity"]
@@ -77,7 +108,6 @@ def test_version(kelso_env, client):
   assert body["hostname"] == socket.gethostname()
   assert body["kelso_root"] == str(kelso_env.root)
   assert body["kelso"]
-  # The root is the same answer, so a bare curl at the socket says something.
   assert client.get("/").json() == body
 
 
@@ -85,7 +115,7 @@ def test_catalog_lists_available_apps_grouped_by_source(kelso_env, client):
   catalogs = client.get("/catalog").json()["catalogs"]
   assert [c["name"] for c in catalogs] == ["local"]
 
-  apps = {app["app_id"]: app for app in catalogs[0]["apps"]}
+  apps = catalog_apps(client)
   assert apps[APP]["display_name"] == "Basic Features"
   assert apps[APP]["version"] == "0.1.0"
   assert apps[APP]["description"] == "Config and volumes fixture"
@@ -102,29 +132,21 @@ def test_catalog_lists_available_apps_grouped_by_source(kelso_env, client):
 
 
 def test_catalog_reports_loaded_and_manifest_drift(kelso_env, client, jobs):
-  def entry():
-    catalogs = client.get("/catalog").json()["catalogs"]
-    return {app["app_id"]: app for app in catalogs[0]["apps"]}[APP]
+  assert catalog_apps(client)[APP]["state"] == "available"
+  assert catalog_apps(client)[APP]["manifest_stale"] is False
 
-  # A catalog entry alone is not a loaded app, and nothing is loaded to
-  # have drifted from.
-  assert entry()["state"] == "available"
-  assert entry()["manifest_stale"] is False
+  finish(client, jobs, "load", {"app": APP})
+  assert catalog_apps(client)[APP]["state"] == "loaded"
+  assert catalog_apps(client)[APP]["manifest_stale"] is False
 
-  assert submit(client, jobs, "load", {"app": APP})["state"] == "done"
-  assert entry()["state"] == "loaded"
-  assert entry()["manifest_stale"] is False
-
-  # Editing the bundle leaves the loaded copy behind: that is the drift the
-  # catalog card offers to close with a re-load.
-  manifest = kelso_env.local_repo / f"{APP}.klso" / "manifest.toml"
+  manifest = bundle_manifest(kelso_env)
   manifest.write_text(
     manifest.read_text() + "\n# a comment the loaded copy has not seen\n"
   )
-  assert entry()["manifest_stale"] is True
+  assert catalog_apps(client)[APP]["manifest_stale"] is True
 
-  assert submit(client, jobs, "load", {"app": APP})["state"] == "done"
-  assert entry()["manifest_stale"] is False
+  finish(client, jobs, "load", {"app": APP})
+  assert catalog_apps(client)[APP]["manifest_stale"] is False
 
 
 def test_catalog_groups_a_second_repo(kelso_env, client):
@@ -158,12 +180,7 @@ def test_catalog_keeps_a_broken_bundle(kelso_env, client):
   broken.mkdir()
   (broken / "manifest.toml").write_text("not toml")
 
-  apps = {
-    app["app_id"]: app
-    for catalog in client.get("/catalog").json()["catalogs"]
-    for app in catalog["apps"]
-  }
-  assert apps["broken"] == {
+  assert catalog_apps(client)["broken"] == {
     "app_id": "broken",
     "display_name": "",
     "version": None,
@@ -178,7 +195,6 @@ def test_catalog_keeps_a_broken_bundle(kelso_env, client):
     "text": "not toml",
     "markdown": False,
     "manifest_stale": False,
-    # A bundle that does not parse has no spec, so nothing to warn about.
     "access": [],
   }
 
@@ -190,14 +206,10 @@ def test_catalog_listing_does_not_create_config_stores(kelso_env, client):
 
 def test_catalog_config_turns_ready_once_required_values_are_set(kelso_env, client):
   assert kelso_env.run("config", "basic-features", "admin_user=root").returncode == 0
-  apps = {
-    app["app_id"]: app for app in client.get("/catalog").json()["catalogs"][0]["apps"]
-  }
-  assert apps[APP]["configured"] == "ready"
+  assert catalog_apps(client)[APP]["configured"] == "ready"
 
 
 def test_apps_lists_only_loaded(kelso_env, client):
-  # Every fixture is in the catalog; none is loaded until it is loaded.
   assert client.get("/apps").json()["apps"] == []
 
   kelso_env.run("load", "basic-features")
@@ -212,7 +224,6 @@ def test_apps_lists_only_loaded(kelso_env, client):
   assert app["containers"] == {"running": 0, "total": 0}
   # admin_user has no default and was never set, so the app cannot start yet.
   assert app["configured"] == "missing"
-  # What its card shows, so a list needs no request per app.
   assert app["description"] == "Config and volumes fixture"
   assert app["run_units"] == {"running": 0, "total": 1}
   assert [issue["problem"] for issue in app["issues"]]
@@ -243,13 +254,13 @@ def test_app_detail(kelso_env, client):
   assert body["units"][0]["image"] == "alpine:latest"
   assert body["units"][0]["state"] is None
 
-  volumes = {v["name"]: v for v in body["volumes"]}
+  volumes = by_name(body["volumes"])
   assert set(volumes) == {"config", "cache", "bin"}
   assert volumes["config"]["kind"] == "data"
   assert volumes["bin"]["readonly"] is True
   assert body["volume_bytes"] >= 0
 
-  mounts = {v["name"]: v for v in body["units"][0]["volumes"]}
+  mounts = by_name(body["units"][0]["volumes"])
   assert mounts["config"]["path"] == "/myapp/config"
   assert mounts["config"]["desc"] == "persistent app data"
   assert mounts["cache"]["kind"] == "temp"
@@ -280,15 +291,11 @@ def test_app_logs_refuses_an_out_of_range_tail(kelso_env, client):
   assert client.get(f"/apps/{APP}/logs?tail=99999").status_code == 400
 
 
-def test_app_logs_for_an_unloaded_app_is_404(kelso_env, client):
-  assert client.get("/apps/basic-features/logs").status_code == 404
-
-
 def test_app_config_request_describes_every_field(kelso_env, client):
   kelso_env.run("load", "basic-features")
 
   body = client.get(f"/apps/{APP}/config-request").json()
-  fields = {f["name"]: f for f in body["fields"]}
+  fields = by_name(body["fields"])
   assert fields["admin_user"]["section"] == "config"
   assert fields["log_level"]["section"] == "advanced"
   assert fields["log_level"]["default"] == "info"
@@ -301,38 +308,51 @@ def test_app_config_request_never_projects_a_secret(kelso_env, client):
   kelso_env.start("basic-features", "admin_user=root")
 
   body = client.get(f"/apps/{APP}/config-request").json()
-  config = {f["name"]: f for f in body["fields"]}
+  config = by_name(body["fields"])
   assert config["admin_pass"]["secret"] is True
   assert config["admin_pass"]["secret_set"] is True
   assert config["admin_pass"]["value"] is None
 
-  # A non-secret value is shown, exactly as `kelso status APP` prints it.
   assert config["admin_user"]["secret"] is False
   assert config["admin_user"]["value"] == "root"
 
-  # And the generated secret appears nowhere in the serialized response.
   secret = ctx().app_store(APP).stored_config("admin_pass").value
   assert secret
   assert secret not in json.dumps(body)
 
 
-def test_unknown_app_is_404(kelso_env, client):
-  assert client.get("/apps/nope").status_code == 404
-  # Not a valid app id at all.
-  assert client.get("/apps/not a name!").status_code == 404
-
-
-def test_method_not_allowed(kelso_env, client):
-  assert client.delete("/apps").status_code == 405
-  assert client.put("/nope").status_code == 404
+@pytest.mark.parametrize(
+  ("method", "path", "status"),
+  [
+    ("GET", "/apps/nope", 404),
+    ("GET", "/apps/not a name!", 404),
+    ("DELETE", "/apps", 405),
+    ("PUT", "/nope", 404),
+    ("GET", "/jobs/deadbeef", 404),
+    ("GET", "/apps/basic-features/logs", 404),
+    ("GET", "/activity/nope.log", 404),
+    ("GET", "/activity/..%2F..%2Fetc%2Fpasswd", 404),
+  ],
+  ids=[
+    "unknown app",
+    "invalid app id",
+    "method not allowed",
+    "unknown path",
+    "unknown job",
+    "logs of an unloaded app",
+    "unknown activity log",
+    "activity path traversal",
+  ],
+)
+def test_a_request_for_nothing_is_refused(kelso_env, client, method, path, status):
+  assert client.request(method, path).status_code == status
 
 
 def test_stop_runs_as_a_job(kelso_env, client, jobs):
   kelso_env.start("basic-features", "admin_user=root")
   assert client.get("/apps").json()["apps"][0]["status"] == "ok"
 
-  job = submit(client, jobs, "stop", {"app": "basic-features"})
-  assert job["state"] == "done"
+  job = finish(client, jobs, "stop", {"app": "basic-features"})
   assert job["error"] is None
   assert "output" not in job
   assert f"Stopped {APP}" in read_log(job)
@@ -342,21 +362,12 @@ def test_stop_runs_as_a_job(kelso_env, client, jobs):
   assert client.get(f"/jobs/{job['id']}").json() == job
 
 
-def _compose_calls(kelso_env) -> list[list[str]]:
-  return [
-    json.loads(line)["args"]
-    for line in kelso_env.docker_log.read_text().splitlines()
-    if json.loads(line)["args"][:1] == ["compose"]
-  ]
-
-
 def test_restart_runs_as_a_job(kelso_env, client, jobs):
   kelso_env.start(APP, "admin_user=root")
   kelso_env.run("config", APP, "admin_user=alice")
   assert client.get(f"/apps/{APP}").json()["changes_pending"] is True
 
-  job = submit(client, jobs, "restart", {"app": APP})
-  assert job["state"] == "done", job["error"]
+  job = finish(client, jobs, "restart", {"app": APP})
   assert f"Restarted {APP}" in read_log(job)
   view = client.get(f"/apps/{APP}").json()
   assert view["status"] == "ok"
@@ -365,11 +376,10 @@ def test_restart_runs_as_a_job(kelso_env, client, jobs):
 
 def test_load_stops_reloads_and_starts_a_running_app(kelso_env, client, jobs):
   kelso_env.start(APP, "admin_user=root")
-  manifest = kelso_env.local_repo / f"{APP}.klso" / "manifest.toml"
+  manifest = bundle_manifest(kelso_env)
   manifest.write_text(manifest.read_text().replace("Basic Features", "Renamed"))
 
-  job = submit(client, jobs, "load", {"app": APP})
-  assert job["state"] == "done", job["error"]
+  job = finish(client, jobs, "load", {"app": APP})
   assert f"Restarted {APP}" in read_log(job)
   assert client.get(f"/apps/{APP}").json()["status"] == "ok"
   loaded = (kelso_env.run_root / APP / "app_bundle" / "manifest.toml").read_text()
@@ -383,11 +393,10 @@ def test_load_stops_reloads_and_starts_a_running_app(kelso_env, client, jobs):
 
 def test_load_reloads_a_stopped_app_without_starting(kelso_env, client, jobs):
   kelso_env.run("load", APP)
-  manifest = kelso_env.local_repo / f"{APP}.klso" / "manifest.toml"
+  manifest = bundle_manifest(kelso_env)
   manifest.write_text(manifest.read_text().replace("Basic Features", "Renamed"))
 
-  job = submit(client, jobs, "load", {"app": APP})
-  assert job["state"] == "done", job["error"]
+  job = finish(client, jobs, "load", {"app": APP})
   assert "Restarted" not in read_log(job)
   assert client.get("/apps").json()["apps"][0]["status"] == "stopped"
   loaded = (kelso_env.run_root / APP / "app_bundle" / "manifest.toml").read_text()
@@ -413,14 +422,8 @@ def test_jobs_are_listed_newest_first(kelso_env, client, jobs):
   assert [job["verb"] for job in listed] == ["stop", "load"]
 
 
-def test_unknown_job_is_404(kelso_env, client):
-  assert client.get("/jobs/deadbeef").status_code == 404
-
-
 def test_a_job_files_activity_that_the_api_serves(kelso_env, client, jobs):
-  job = submit(client, jobs, "load", {"app": "basic-features"})
-  assert job["state"] == "done"
-  # The finished job points at its own output file...
+  job = finish(client, jobs, "load", {"app": "basic-features"})
   assert job["log"] and job["log"].endswith(f".{APP}.load.log")
 
   runs = client.get("/activity").json()["activity"]
@@ -483,12 +486,7 @@ def test_a_running_job_tees_output_to_its_log(kelso_env, jobs, monkeypatch):
   assert "done" in body
 
 
-def test_activity_log_rejects_a_bad_name(kelso_env, client):
-  assert client.get("/activity/nope.log").status_code == 404
-  assert client.get("/activity/..%2F..%2Fetc%2Fpasswd").status_code == 404
-
-
-def _load_cmd_demo(kelso_env):
+def _start_cmd_demo(kelso_env):
   app_dir = kelso_env.local_repo / "cmd-demo.klso"
   app_dir.mkdir()
   (app_dir / "manifest.toml").write_text(
@@ -497,69 +495,37 @@ def _load_cmd_demo(kelso_env):
     'cmd = ["/bin/sh", "-c", "sleep infinity"]\n\n'
     '[commands.ping]\ncmd = "echo pong"\ndesc = "Print pong"\n'
   )
+  kelso_env.run("start", "cmd-demo")
 
 
 def test_cmd_verb_runs_a_manifest_command_as_a_job(kelso_env, client, jobs):
-  _load_cmd_demo(kelso_env)
-  kelso_env.run("start", "cmd-demo")
+  _start_cmd_demo(kelso_env)
 
-  job = submit(client, jobs, "cmd", {"app": "cmd-demo", "command": "ping"})
-  assert job["state"] == "done", job["error"]
+  job = finish(client, jobs, "cmd", {"app": "cmd-demo", "command": "ping"})
   assert "ping" in read_log(job)
+  assert any(
+    call[:3] == ["compose", "exec", "main"] for call in docker_calls(kelso_env)
+  )
 
-  # It reached docker as an exec of the declared argv, not something the caller
-  # supplied.
-  calls = [
-    json.loads(line)["args"] for line in kelso_env.docker_log.read_text().splitlines()
-  ]
-  assert any(call[:3] == ["compose", "exec", "main"] for call in calls)
-
-  # And it filed activity like every other job.
   runs = client.get("/activity?app=cmd-demo").json()["activity"]
   assert runs[0]["verb"] == "cmd"
   assert runs[0]["status"] == "ok"
 
 
 def test_cmd_verb_forwards_extra_arguments(kelso_env, client, jobs):
-  _load_cmd_demo(kelso_env)
-  kelso_env.run("start", "cmd-demo")
+  _start_cmd_demo(kelso_env)
 
-  job = submit(
-    client,
-    jobs,
-    "cmd",
-    {"app": "cmd-demo", "command": "ping", "args": 'extra "two words"'},
-  )
-  assert job["state"] == "done", job["error"]
-  calls = [
-    json.loads(line)["args"] for line in kelso_env.docker_log.read_text().splitlines()
-  ]
+  args = {"app": "cmd-demo", "command": "ping", "args": 'extra "two words"'}
+  finish(client, jobs, "cmd", args)
+  calls = docker_calls(kelso_env)
   execs = [call for call in calls if call[:3] == ["compose", "exec", "main"]]
   assert execs
-  # The box is split the way a shell would; the words reach `kelso` as typed.
   assert execs[-1][-3:] == ["ping", "extra", "two words"]
-
-
-def test_cmd_verb_requires_a_command_argument(kelso_env, client):
-  response = client.post(
-    "/jobs", json={"verb": "cmd", "args": {"app": APP}, "started_by": BY}
-  )
-  assert response.status_code == 400
-  assert "command" in response.json()["error"]
 
 
 def test_cmd_verb_reports_an_unknown_command(kelso_env, client):
   kelso_env.start("basic-features", "admin_user=root")
-  response = client.post(
-    "/jobs",
-    json={
-      "verb": "cmd",
-      "args": {"app": "basic-features", "command": "nope"},
-      "started_by": BY,
-    },
-  )
-  assert response.status_code == 400
-  assert "nope" in response.json()["error"]
+  assert "nope" in refusal(client, "cmd", {"app": "basic-features", "command": "nope"})
 
 
 def test_backups_before_any_are_taken(kelso_env, client):
@@ -573,8 +539,7 @@ def test_backups_before_any_are_taken(kelso_env, client):
 
 def test_backups_lists_each_app_backup_newest_first(kelso_env, client, jobs):
   assert kelso_env.run("load", "ports-demo").returncode == 0
-  job = submit(client, jobs, "backup", {"app": "ports-demo"})
-  assert job["state"] == "done", job["error"]
+  finish(client, jobs, "backup", {"app": "ports-demo"})
   body = client.get("/backups").json()
   [row] = body["backups"]
   assert row["app_id"] == "ports-demo"
@@ -582,10 +547,7 @@ def test_backups_lists_each_app_backup_newest_first(kelso_env, client, jobs):
   assert row["size"] > 0
   assert body["last_run"]["backed_up"] == ["ports-demo"]
 
-  job = submit(
-    client, jobs, "delete-backup", {"app": "ports-demo", "backup": row["id"]}
-  )
-  assert job["state"] == "done", job["error"]
+  finish(client, jobs, "delete-backup", {"app": "ports-demo", "backup": row["id"]})
   assert client.get("/backups").json()["backups"] == []
 
 
@@ -603,30 +565,24 @@ def test_restore_verb(kelso_env, client, jobs):
   taken = kelso_env.run("backup", "run", "ports-demo")
   assert taken.returncode == 0, taken.stderr
   backup_id = taken.stdout.split("Backup ")[1].split()[0]
-  job = submit(client, jobs, "restore", {"app": "ports-demo", "backup": backup_id})
-  assert job["state"] == "done", job["error"]
+  job = finish(client, jobs, "restore", {"app": "ports-demo", "backup": backup_id})
   assert "Restored" in read_log(job)
 
 
 def test_restore_unknown_backup_is_refused(kelso_env, client):
   assert kelso_env.run("load", "ports-demo").returncode == 0
   assert kelso_env.run("backup", "run", "ports-demo").returncode == 0
-  response = client.post(
-    "/jobs",
-    json={
-      "verb": "restore",
-      "args": {"app": "ports-demo", "backup": "nope"},
-      "started_by": BY,
-    },
-  )
-  assert response.status_code == 400
-  assert "No backup nope" in response.json()["error"]
+  error = refusal(client, "restore", {"app": "ports-demo", "backup": "nope"})
+  assert "No backup nope" in error
+
+
+def _job(verb: str, **args: str) -> dict:
+  return {"verb": verb, "args": args, "started_by": BY}
 
 
 @pytest.mark.parametrize(
   ("body", "expected"),
   [
-    # Shape, rejected by the JobSubmission model...
     ([1, 2], "valid dictionary"),
     ({"args": {"app": "basic-features"}}, "verb: Field required"),
     ({"verb": "stop", "args": {"app": 3}}, "args.app: Input should be a valid str"),
@@ -636,12 +592,37 @@ def test_restore_unknown_backup_is_refused(kelso_env, client):
       {"verb": "stop", "args": {"app": "x"}, "started_by": "a b"},
       "Invalid identifier",
     ),
-    # ...and meaning, which only a live context can judge.
+    (_job("explode", app="basic-features"), "Unknown verb"),
+    (_job("stop"), "requires argument"),
+    (_job("cmd", app=APP), "command"),
     (
-      {"verb": "explode", "args": {"app": "basic-features"}, "started_by": BY},
-      "Unknown verb",
+      _job("stop", app="basic-features", bundle="/tmp/evil.klso"),
+      "no argument 'bundle'",
     ),
-    ({"verb": "stop", "args": {}, "started_by": BY}, "requires argument"),
+    (_job("load", app="nope"), "No app matching"),
+    (_job("load", app="/etc/passwd"), "No app matching"),
+    (_job("load", app="../../etc"), "No app matching"),
+    (_job("load", app="tests/fixtures/apps/ports-demo.klso"), "No app matching"),
+    (_job("unload", app="nope"), "No app matching"),
+    (_job("rm", app="nope"), "No app matching"),
+  ],
+  ids=[
+    "not an object",
+    "no verb",
+    "app not a string",
+    "args outside args",
+    "no started_by",
+    "invalid started_by",
+    "unknown verb",
+    "missing required argument",
+    "cmd without a command",
+    "undeclared argument",
+    "unknown app",
+    "absolute path as app",
+    "relative path as app",
+    "bundle path as app",
+    "unload of an unknown app",
+    "rm of an unknown app",
   ],
 )
 def test_submission_is_refused_with_a_reason(kelso_env, client, body, expected):
@@ -682,34 +663,6 @@ def test_openapi_documents_the_surface(kelso_env, client):
   assert "post" in paths["/jobs"]
 
 
-@pytest.mark.parametrize(
-  "app",
-  ["nope", "/etc/passwd", "../../etc", "tests/fixtures/apps/ports-demo.klso"],
-)
-def test_verbs_take_ids_of_loaded_apps_and_nothing_else(kelso_env, client, app):
-  response = client.post(
-    "/jobs", json={"verb": "load", "args": {"app": app}, "started_by": BY}
-  )
-  assert response.status_code == 400
-  assert "No app matching" in response.json()["error"]
-
-
-def test_verbs_reject_arguments_they_do_not_declare(kelso_env, client):
-  response = client.post(
-    "/jobs",
-    json={
-      "verb": "stop",
-      "args": {"app": "basic-features", "bundle": "/tmp/evil.klso"},
-      "started_by": BY,
-    },
-  )
-  assert response.status_code == 400
-  assert "no argument 'bundle'" in response.json()["error"]
-
-
-# --- host volumes ----------------------------------------------------------
-
-
 def test_host_volumes_round_trip_over_the_api(kelso_env, client):
   fresh = kelso_env.root / "extra-data"
   fresh.mkdir()
@@ -721,20 +674,16 @@ def test_host_volumes_round_trip_over_the_api(kelso_env, client):
     "/host-volumes", json={"tag": "extra", "path": str(fresh), "readonly": True}
   )
   assert created.status_code == 201, created.text
-  entry = {v["tag"]: v for v in created.json()["host_volumes"]}["extra"]
+  entry = by_name(created.json()["host_volumes"], "tag")["extra"]
   assert entry["path"] == str(fresh)
   assert entry["readonly"] is True
   assert entry["exists"] is True
 
-  # The response reflects config.toml after the write, not the request's own
-  # stale read of it.
   assert "extra" in kelso_env.config.read_text()
 
   replaced = client.put("/host-volumes/extra", json={"path": str(fresh)})
   assert replaced.status_code == 200
-  assert {v["tag"]: v for v in replaced.json()["host_volumes"]}["extra"][
-    "readonly"
-  ] is False
+  assert by_name(replaced.json()["host_volumes"], "tag")["extra"]["readonly"] is False
 
   removed = client.delete("/host-volumes/extra")
   assert removed.status_code == 200
@@ -766,13 +715,12 @@ def test_volumes_view_reports_ownership_and_use(kelso_env, client):
   (kelso_env.volumes_root / "data" / APP / "config" / "db.txt").write_text("xy")
 
   body = client.get("/volumes").json()
-  volumes = {v["name"]: v for v in body["volumes"]}
+  volumes = by_name(body["volumes"])
   assert volumes["config"]["app_id"] == APP
   assert volumes["config"]["kind"] == "data"
   assert volumes["config"]["use"] == "in use"
   assert volumes["config"]["bytes"] is None
-  # The set of directories is kelsod's to name; the UI renders what it sends.
-  dirs = {d["name"]: d for d in body["kelso_dirs"]}
+  dirs = by_name(body["kelso_dirs"])
   assert set(dirs) == {"repos", "backups", "var"}
   assert all(d["description"] for d in dirs.values())
   assert all(d["bytes"] is None for d in dirs.values())
@@ -782,15 +730,14 @@ def test_volumes_view_reports_ownership_and_use(kelso_env, client):
   (media_dir / "clip").write_bytes(b"abcd")
   record_volume_sizes(ctx())
   body = client.get("/volumes").json()
-  volumes = {v["name"]: v for v in body["volumes"]}
-  assert volumes["config"]["bytes"] == 2
-  dirs = {d["name"]: d for d in body["kelso_dirs"]}
+  assert by_name(body["volumes"])["config"]["bytes"] == 2
+  dirs = by_name(body["kelso_dirs"])
   assert dirs["var"]["bytes"] > 0
   # repos/local holds the fixture bundles, so it is gauged and non-empty.
   assert dirs["repos"]["bytes"] > 0
-  media = {v["tag"]: v for v in client.get("/host-volumes").json()["host_volumes"]}
+  media = by_name(client.get("/host-volumes").json()["host_volumes"], "tag")
   assert media["media"]["bytes"] == 4
-  roots = {r["kind"]: r for r in body["volume_roots"]}
+  roots = by_name(body["volume_roots"], "kind")
   assert set(roots) == {"bulk", "data", "logs", "temp"}
   assert roots["data"]["bytes"] == 2
   assert roots["data"]["device"]
@@ -803,12 +750,12 @@ def test_app_detail_volume_sizes_come_from_gauges(kelso_env, client):
   (kelso_env.volumes_root / "data" / APP / "config" / "db.txt").write_text("xyz")
 
   # Before volume-metrics has run there is no gauge, and no size is invented.
-  before = {v["name"]: v for v in client.get(f"/apps/{APP}").json()["volumes"]}
+  before = by_name(client.get(f"/apps/{APP}").json()["volumes"])
   assert before["config"]["bytes"] is None
 
   record_volume_sizes(ctx())
 
-  after = {v["name"]: v for v in client.get(f"/apps/{APP}").json()["volumes"]}
+  after = by_name(client.get(f"/apps/{APP}").json()["volumes"])
   assert after["config"]["bytes"] == 3
   # `bin` is an app volume: shipped with the bundle, under the run dir rather
   # than a volume root, and gauged there so it is not the one hole left.
@@ -824,16 +771,14 @@ def test_volume_data_outliving_its_manifest_still_shows_up(kelso_env, client):
     "cache",
   }
 
-  manifest = kelso_env.local_repo / f"{APP}.klso" / "manifest.toml"
-  # Dropped from [volumes] *and* from the unit that mounted it -- a manifest
-  # that declares neither is what re-loading leaves data behind for.
+  manifest = bundle_manifest(kelso_env)
   text = manifest.read_text().replace(
     'config = { kind = "data", desc = "persistent app data" }', ""
   )
   manifest.write_text(text.replace('config = "/myapp/config", ', ""))
   assert kelso_env.run("load", APP).returncode == 0
 
-  volumes = {v["name"]: v for v in client.get("/volumes").json()["volumes"]}
+  volumes = by_name(client.get("/volumes").json()["volumes"])
   assert volumes["config"]["use"] == "orphaned", "data left behind, flagged"
   assert volumes["cache"]["use"] == "idle"
 
@@ -858,9 +803,6 @@ def test_an_unloaded_apps_volumes_are_kept_not_orphaned(kelso_env, client):
   assert (kelso_env.volumes_root / "data" / APP / "config").is_dir()
 
 
-# --- the single app view ---------------------------------------------------
-
-
 def test_app_view_carries_what_a_detail_page_needs(kelso_env, client):
   assert kelso_env.run("load", APP).returncode == 0
   body = client.get(f"/apps/{APP}").json()
@@ -872,7 +814,7 @@ def test_app_view_carries_what_a_detail_page_needs(kelso_env, client):
   assert unit["environment"]["ADMIN_PASS"] == "${admin_pass}"
 
   assert "security" not in body
-  access = {p["category"]: p for p in body["access"]}
+  access = by_name(body["access"], "category")
   assert access["Outbound"] == {
     "category": "Outbound",
     "level": "caution",
@@ -896,9 +838,7 @@ def test_setting_config_through_the_api(kelso_env, client):
     f"/apps/{APP}/config-response", json={"values": {"admin_user": "alice"}}
   )
   assert updated.status_code == 200, updated.text
-  fields = {f["name"]: f for f in updated.json()["fields"]}
-  # The response is read back after the write, not from the request's context.
-  assert fields["admin_user"]["value"] == "alice"
+  assert by_name(updated.json()["fields"])["admin_user"]["value"] == "alice"
   assert updated.json()["missing"] == []
 
 
@@ -956,13 +896,12 @@ def test_gateway_providers_lists_what_can_be_added_but_not_noop(kelso_env, clien
 def noop_routes(monkeypatch) -> NoopGatewayProvider:
   provider = NoopGatewayProvider(domain="kelso.localhost")
   monkeypatch.setattr(NoopGatewayProvider, "from_config", lambda *a: provider)
+  provider.register_route(RouteSpec(AppID("demo"), 41001, "demo", "kelso.localhost"))
+  provider.routes["stray"] = ":80"
   return provider
 
 
 def test_published_routes_name_their_app(kelso_env, client, noop_routes):
-  noop_routes.register_route(RouteSpec(AppID("demo"), 41001, "demo", "kelso.localhost"))
-  noop_routes.routes["stray"] = ":80"
-
   body = client.get("/gateway-providers/web/routes").json()
 
   assert body["routes"] == [
@@ -983,9 +922,6 @@ def test_published_routes_name_their_app(kelso_env, client, noop_routes):
 
 
 def test_removing_a_published_route(kelso_env, client, noop_routes):
-  noop_routes.register_route(RouteSpec(AppID("demo"), 41001, "demo", "kelso.localhost"))
-  noop_routes.routes["stray"] = ":80"
-
   assert client.delete("/gateway-providers/web/routes/demo").status_code == 200
   assert "demo" not in noop_routes.routes
 
@@ -1007,7 +943,7 @@ def test_binding_a_host_volume_through_the_api(kelso_env, client):
     json={"values": {"volume.hostvol1": "media"}},
   )
   assert bound.status_code == 200, bound.text
-  volumes = {v["name"]: v for v in client.get("/apps/host-volumes").json()["volumes"]}
+  volumes = by_name(client.get("/apps/host-volumes").json()["volumes"])
   assert volumes["hostvol1"]["bind"] == "media"
 
 
@@ -1026,30 +962,24 @@ def test_config_changes_are_refused_with_a_reason(kelso_env, client):
 
 
 def test_apps_and_catalog_agree_on_state(kelso_env, client, jobs):
-  def catalog_entry():
-    catalogs = client.get("/catalog").json()["catalogs"]
-    return {app["app_id"]: app for app in catalogs[0]["apps"]}[APP]
-
-  assert catalog_entry()["state"] == "available"
+  assert catalog_apps(client)[APP]["state"] == "available"
   assert client.get("/apps").json()["apps"] == []
 
-  assert submit(client, jobs, "load", {"app": APP})["state"] == "done"
+  finish(client, jobs, "load", {"app": APP})
   app = client.get("/apps").json()["apps"][0]
   assert app["state"] == "loaded"
   assert "app_bundle" not in app
-  assert catalog_entry()["state"] == "loaded"
-  # `status` is about containers and stays its own axis.
+  assert catalog_apps(client)[APP]["state"] == "loaded"
   assert app["status"] == "stopped"
 
-  # /apps is the loaded list; an unloaded app is the catalog's to report.
   kelso_env.run("unload", APP, "-y")
   assert client.get("/apps").json()["apps"] == []
-  assert catalog_entry()["state"] == "unloaded"
+  assert catalog_apps(client)[APP]["state"] == "unloaded"
 
   kelso_env.run("stop", APP)
   kelso_env.run("rm", "--purge", APP, "-y")
   assert client.get("/apps").json()["apps"] == []
-  assert catalog_entry()["state"] == "available"
+  assert catalog_apps(client)[APP]["state"] == "available"
 
 
 def test_unload_verb_keeps_data_and_config(kelso_env, client, jobs):
@@ -1057,8 +987,7 @@ def test_unload_verb_keeps_data_and_config(kelso_env, client, jobs):
   data = kelso_env.volumes_root / "data" / APP / "config"
   (data / "app.db").write_text("rows")
 
-  job = submit(client, jobs, "unload", {"app": APP})
-  assert job["state"] == "done", job["error"]
+  finish(client, jobs, "unload", {"app": APP})
   assert (data / "app.db").read_text() == "rows"
   assert kelso_env.app_logtab(APP).exists()
   assert client.get("/apps").json()["apps"] == []
@@ -1067,8 +996,7 @@ def test_unload_verb_keeps_data_and_config(kelso_env, client, jobs):
 def test_rm_purge_takes_everything(kelso_env, client, jobs):
   kelso_env.start(APP, "admin_user=alice")
   kelso_env.run("stop", APP)
-  job = submit(client, jobs, "rm", {"app": APP, "tier": "purge"})
-  assert job["state"] == "done", job["error"]
+  finish(client, jobs, "rm", {"app": APP, "tier": "purge"})
   assert not (kelso_env.volumes_root / "data" / APP).exists()
   assert not kelso_env.app_logtab(APP).exists()
 
@@ -1079,34 +1007,17 @@ def test_rm_verb_takes_a_tier(kelso_env, client, jobs):
   data = kelso_env.volumes_root / "data" / APP / "config"
   (data / "app.db").write_text("rows")
 
-  job = submit(client, jobs, "rm", {"app": APP, "tier": "reset"})
-  assert job["state"] == "done", job["error"]
+  finish(client, jobs, "rm", {"app": APP, "tier": "reset"})
   assert not data.exists()
   assert not (kelso_env.run_root / APP).exists()
   assert "config/admin_user" in kelso_env.app_logtab(APP).read_text()
 
-  refused = client.post(
-    "/jobs",
-    json={"verb": "rm", "args": {"app": APP, "tier": "x"}, "started_by": BY},
-  )
-  assert refused.status_code == 400
-
-
-def test_removal_verbs_refuse_an_unknown_app(kelso_env, client):
-  for verb in ("unload", "rm"):
-    response = client.post(
-      "/jobs", json={"verb": verb, "args": {"app": "nope"}, "started_by": BY}
-    )
-    assert response.status_code == 400, verb
-
-
-def test_a_freshly_started_app_has_nothing_pending(kelso_env, client):
-  kelso_env.start(APP, "admin_user=alice")
-  assert client.get(f"/apps/{APP}").json()["changes_pending"] is False
+  refusal(client, "rm", {"app": APP, "tier": "x"})
 
 
 def test_config_set_after_a_start_is_pending_until_the_next_one(kelso_env, client):
   kelso_env.start(APP, "admin_user=alice")
+  assert client.get(f"/apps/{APP}").json()["changes_pending"] is False
   kelso_env.run("config", APP, "admin_user=bob")
   assert client.get(f"/apps/{APP}").json()["changes_pending"] is True
   kelso_env.run("restart", APP)
@@ -1131,15 +1042,7 @@ def test_route_assignment_is_recorded_without_calling_the_provider(
     "/apps/routes-demo/config-response", json={"values": {"route.main": "web"}}
   )
   assert response.status_code == 200, response.text
-  # The default provider again, so nothing changed and nothing is pending.
   assert client.get("/apps/routes-demo").json()["changes_pending"] is False
-
-
-# --- metrics ---------------------------------------------------------------
-
-
-def _record_ago(ago_s: int, name: str, value: float) -> None:
-  ctx().metrics_db.record(f"gauge/{name}", value, int(time.time()) - ago_s)
 
 
 def test_metrics_empty_when_nothing_recorded(kelso_env, client):
@@ -1167,7 +1070,7 @@ def test_metrics_returns_recent_gauge_history(kelso_env, client):
 
 def test_metrics_drops_points_older_than_hours(kelso_env, client):
   c = ctx()
-  _record_ago(7200, "host_cpu_used_ratio", 0.9)
+  c.metrics_db.record("gauge/host_cpu_used_ratio", 0.9, int(time.time()) - 7200)
   c.record_gauge("host_cpu_used_ratio", 0.2)
 
   body = client.get("/metrics?prefix=host_cpu_used_ratio&hours=1").json()
@@ -1213,7 +1116,7 @@ def test_app_view_resolves_the_environment_but_never_a_secret(kelso_env, client)
 
 def test_app_volumes_show_as_their_place_in_the_bundle(kelso_env, client):
   assert kelso_env.run("load", APP).returncode == 0
-  volumes = {v["name"]: v for v in client.get(f"/apps/{APP}").json()["volumes"]}
+  volumes = by_name(client.get(f"/apps/{APP}").json()["volumes"])
   assert volumes["bin"]["path"] == "$app/bin"
 
 
@@ -1241,8 +1144,7 @@ def test_kelso_ui_expects_the_api_version_kelsod_speaks():
 
 def test_the_scheduled_backup_backs_up_everything(kelso_env, client, jobs):
   assert kelso_env.run("load", "ports-demo").returncode == 0
-  job = submit(client, jobs, "scheduled-backup", {})
-  assert job["state"] == "done", job["error"]
+  finish(client, jobs, "scheduled-backup", {})
   last = client.get("/backups").json()["last_run"]
   assert last["reason"] == "scheduled"
   assert last["everything"] is True
@@ -1268,26 +1170,25 @@ def test_cleanup_shows_its_plan_and_runs_as_a_job(kelso_env, client, jobs):
     ("routes", "io.example.abandoned")
   ]
 
-  job = submit(client, jobs, "cleanup", {})
-  assert job["state"] == "done", job
+  finish(client, jobs, "cleanup", {})
   assert client.get("/cleanup").json()["unused"]["items"] == []
 
 
 def test_cleanup_temp_lists_each_apps_temp_and_whether_it_runs(kelso_env, client, jobs):
-  assert submit(client, jobs, "load", {"app": APP})["state"] == "done"
+  finish(client, jobs, "load", {"app": APP})
   cache = kelso_env.volumes_root / "temp" / APP / "cache"
   (cache / "junk").write_text("x")
   view = client.get("/cleanup").json()
   assert view["temp"]["apps"] == [{"app": APP, "size": None, "running": False}]
   assert view["unused"]["items"] == []
 
-  assert submit(client, jobs, "cleanup", {"temp": "yes"})["state"] == "done"
+  finish(client, jobs, "cleanup", {"temp": "yes"})
   assert not (cache / "junk").exists()
   assert client.get("/cleanup").json()["temp"]["apps"] == []
 
 
 def test_builtins_list_kelsos_own_schedule(kelso_env, client, jobs):
-  builtins = {b["verb"]: b for b in client.get("/builtins").json()["builtins"]}
+  builtins = by_name(client.get("/builtins").json()["builtins"], "verb")
   assert set(builtins) == {
     "host-metrics",
     "cron-tick",
@@ -1302,7 +1203,7 @@ def test_builtins_list_kelsos_own_schedule(kelso_env, client, jobs):
 
   job = submit(client, jobs, "host-metrics", {})
   assert job["log"], "a run started by hand is recorded"
-  builtins = {b["verb"]: b for b in client.get("/builtins").json()["builtins"]}
+  builtins = by_name(client.get("/builtins").json()["builtins"], "verb")
   assert builtins["host-metrics"]["last"]["id"] == job["id"]
 
 

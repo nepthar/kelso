@@ -128,7 +128,6 @@ feature. Add them as a repo, then start one and run its commands:
 
 
 def lan_address() -> str | None:
-  # A UDP connect sends nothing; it only makes the kernel pick a source address.
   with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
     try:
       probe.connect(("192.0.2.1", 9))
@@ -139,7 +138,6 @@ def lan_address() -> str | None:
 
 
 def detected_route_address() -> tuple[str, str] | None:
-  """The adapter carrying this host's LAN address, or that address; and the address."""
   address = lan_address()
   if address is None:
     return None
@@ -272,7 +270,6 @@ def run(args: argparse.Namespace, _ctx) -> None:
     )
   config_path.write_text(template)
 
-  # A new root has no secrets, so making its key is all a rekey would do.
   master_key_path = root / CONF_DIR / MASTER_KEYFILE
   entropy = given if given is not None else recovery.new_entropy()
   recovery.write_seed(master_key_path, entropy)

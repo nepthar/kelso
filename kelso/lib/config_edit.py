@@ -184,14 +184,6 @@ def set_gateway_provider(
     providers[tag] = table
 
 
-def remove_gateway_provider(ctx: KelsoCtx, tag: str) -> None:
-  with edit_config(ctx) as document:
-    providers = document.get("gateway_provider") or {}
-    if tag not in providers:
-      raise ValueError(f"Gateway provider {tag!r} is not in {ctx.config.config_path}")
-    del providers[tag]
-
-
 def set_route_address(ctx: KelsoCtx, address: str) -> None:
   if not address:
     raise ValueError("route_address cannot be empty")

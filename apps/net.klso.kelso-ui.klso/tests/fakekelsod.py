@@ -239,7 +239,7 @@ APP_DETAIL = {
   ],
 }
 
-# An app with nothing declared, unloaded, stopped: the empty branches.
+# The empty branches.
 APP_BARE = {
   **APPS[2],
   "description": "",
@@ -251,8 +251,7 @@ APP_BARE = {
   "issues": [],
 }
 
-# Loaded apps cards: one with an address on the host port alone, one held back
-# by what it needs before it can start.
+# One with an address on the host port alone, one held back by what it needs.
 APP_IMMICH = {
   **APPS[3],
   "description": f"Photos {EVIL}",
@@ -869,8 +868,6 @@ LANE = {
   ]
 }
 
-# Past a week: one bucket a point, with its low and high.
-# Each gauge's newest reading, as /metrics sends beside its buckets.
 METRICS["step"] = 300
 METRICS["latest"] = {
   name: points[-1] for name, points in METRICS["metrics"].items() if points
@@ -912,7 +909,6 @@ LOGS = {"app_id": "kelso-ui", "tail": 200, "text": f"main-1  | started\n{EVIL}\n
 
 
 def _listed(app, detail):
-  """An /apps entry as kelsod sends it: what the card shows, from its view."""
   units = detail.get("units") or []
   return {
     **app,
@@ -977,7 +973,6 @@ GET = {
 }
 
 
-# Path -> (content type, body), for what kelsod serves that is not JSON.
 RAW = {}
 
 

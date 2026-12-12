@@ -27,8 +27,7 @@ type Proxy struct {
 	engine *Engine
 	stats  *Stats
 	dial   func(ctx context.Context, network, addr string) (net.Conn, error)
-	// dialPublic dials a destination that came from the name a client asked
-	// for, and refuses private addresses. nil means dial.
+	// Refuses private addresses. nil means dial.
 	dialPublic func(ctx context.Context, network, addr string) (net.Conn, error)
 	slots      chan struct{} // one per open client connection, shared by all listeners
 	idle       time.Duration // close a connection quiet both ways this long; 0 for never
@@ -41,12 +40,10 @@ type Proxy struct {
 	open map[portKey]io.Closer
 }
 
-// implicitRules says what the always-there ports are before rules load.
 var implicitRules = newRules(DefaultDeny)
 
-// apply opens a socket for every listener r has and the proxy doesn't yet,
-// then closes the ones r no longer has. A socket outlives a change of kind on
-// its port: each connection asks the current rules what its port does.
+// A socket outlives a change of kind on its port: each connection asks the
+// current rules what its port does.
 func (p *Proxy) apply(r *Rules) error {
 	for k, l := range r.Listeners {
 		if what, ok := p.reserved[k]; ok {
@@ -106,8 +103,8 @@ func (p *Proxy) listenOn(k portKey) (io.Closer, error) {
 	return ln, nil
 }
 
-// serve stops accepting while every slot is taken, so excess connections
-// wait in the kernel's listen backlog.
+// Stops accepting while every slot is taken, so excess connections wait in
+// the kernel's listen backlog.
 func (p *Proxy) serve(ln net.Listener, handle func(net.Conn)) {
 	for {
 		c, err := ln.Accept()
@@ -128,7 +125,6 @@ func (p *Proxy) serve(ln net.Listener, handle func(net.Conn)) {
 	}
 }
 
-// listener returns what the TCP or UDP port does under the current rules.
 func (p *Proxy) listener(udp bool, port int) *Listener {
 	r := p.engine.rules()
 	if r == nil {
@@ -137,7 +133,6 @@ func (p *Proxy) listener(udp bool, port int) *Listener {
 	return r.Listeners[portKey{udp, port}]
 }
 
-// handleTCP serves one connection on a TCP port, by what the port does now.
 func (p *Proxy) handleTCP(port int) func(net.Conn) {
 	return func(c net.Conn) {
 		l := p.listener(false, port)
@@ -155,7 +150,6 @@ func (p *Proxy) handleTCP(port int) func(net.Conn) {
 	}
 }
 
-// recorder keeps every byte read through it so it can be replayed upstream.
 type recorder struct {
 	r   io.Reader
 	buf bytes.Buffer
@@ -167,7 +161,6 @@ func (r *recorder) Read(b []byte) (int, error) {
 	return n, err
 }
 
-// helloConn feeds a real connection to crypto/tls for parsing only.
 type helloConn struct {
 	net.Conn
 	rec *recorder
@@ -178,8 +171,6 @@ func (c helloConn) Write(b []byte) (int, error) { return 0, io.ErrClosedPipe }
 
 var errHelloRead = errors.New("client hello read")
 
-// readSNI parses the ClientHello on c and returns its server name (possibly
-// empty) and every byte consumed from c.
 func readSNI(c net.Conn) (string, []byte) {
 	rec := &recorder{r: io.LimitReader(c, maxHeadBytes)}
 	var sni string
@@ -216,8 +207,6 @@ func (p *Proxy) handleTLS(c net.Conn, port int) {
 	pipe(c, up, head, ctr, p.idle)
 }
 
-// readHost parses the HTTP request head on c and returns its host (without
-// port; empty if absent) and every byte consumed from c.
 func readHost(c net.Conn) (string, []byte) {
 	rec := &recorder{r: io.LimitReader(c, maxHeadBytes)}
 	req, err := http.ReadRequest(bufio.NewReader(rec))
@@ -260,9 +249,7 @@ func writeHTTPError(c net.Conn, code int, msg string) {
 		code, http.StatusText(code), len(msg)+1, msg)
 }
 
-// forwardTCP pipes a connection to a TCP listener's destination. It dials
-// straight away and reads nothing first, so protocols where the server
-// speaks first work.
+// Reads nothing before dialing, so protocols where the server speaks first work.
 func (p *Proxy) forwardTCP(c net.Conn, l *Listener) {
 	rule := l.fixed()
 	ctr := p.stats.conn(rule.Name, l.String())
@@ -276,8 +263,6 @@ func (p *Proxy) forwardTCP(c net.Conn, l *Listener) {
 	pipe(c, up, nil, ctr, p.idle)
 }
 
-// udpTarget gives a UDP listener's relay its destination for each new client,
-// from the current rules.
 func (p *Proxy) udpTarget(port int) func() (string, *counters) {
 	return func() (string, *counters) {
 		l := p.listener(true, port)
@@ -291,9 +276,8 @@ func (p *Proxy) udpTarget(port int) func() (string, *counters) {
 	}
 }
 
-// dialer picks how to dial: a destination taken from the name a client asked
-// for may only be a public address, since whoever runs that name's DNS chooses
-// it. A destination a rule spells out may be anywhere.
+// A destination taken from the name a client asked for may only be public,
+// since whoever runs that name's DNS chooses it.
 func (p *Proxy) dialer(byName bool) func(context.Context, string, string) (net.Conn, error) {
 	if byName && p.dialPublic != nil {
 		return p.dialPublic
@@ -301,9 +285,6 @@ func (p *Proxy) dialer(byName bool) func(context.Context, string, string) (net.C
 	return p.dial
 }
 
-// route counts the connection and decides it, returning the address to dial:
-// the allowing rule's destination, with the name asked for in place of "*",
-// or that name on port. byName reports that the address's host is that name.
 // A missing name or IP literal is always denied.
 func (p *Proxy) route(host string, kind Kind, port int) (o Outcome, ctr *counters, addr string, byName bool) {
 	name := normHost(host)
@@ -337,7 +318,6 @@ func closeWrite(c net.Conn) {
 	c.Close()
 }
 
-// link is what the two directions of one piped connection share.
 // Times are unix nanoseconds.
 type link struct {
 	idle time.Duration
@@ -350,8 +330,7 @@ type link struct {
 	tally    time.Duration // how often a copy returns to count; 0 for only at the limit
 }
 
-// wait is how long one copy may block for the given limit: half of it, or
-// tally if that is sooner. 0 is no deadline.
+// 0 is no deadline.
 func (l *link) wait(limit time.Duration) time.Duration {
 	w := limit / 2
 	if l.tally > 0 && (w == 0 || l.tally < w) {
@@ -360,8 +339,6 @@ func (l *link) wait(limit time.Duration) time.Duration {
 	return w
 }
 
-// limit is how long the connection may stay quiet: idle, or halfIdle if that
-// is shorter and one side has finished sending. 0 is no limit.
 func (l *link) limit() time.Duration {
 	if l.half.Load() && (l.idle == 0 || l.halfIdle < l.idle) {
 		return l.halfIdle
@@ -369,15 +346,12 @@ func (l *link) limit() time.Duration {
 	return l.idle
 }
 
-// expired reports whether both directions have been quiet for the limit. A
-// direction that has finished sending counts as quiet.
+// A direction that has finished sending counts as quiet.
 func (l *link) expired() bool {
 	a, b, limit := l.quiet[0].Load(), l.quiet[1].Load(), l.limit()
 	return limit > 0 && a != 0 && b != 0 && time.Now().UnixNano()-max(a, b) >= int64(limit)
 }
 
-// pipe replays head to up, then copies both directions until both finish or
-// neither has moved a byte for idle (0 for no limit).
 func pipe(client, up net.Conn, head []byte, ctr *counters, idle time.Duration) {
 	relay(client, up, head, ctr, &link{idle: idle, halfIdle: halfCloseTimeout, tally: tallyEvery})
 }
@@ -409,15 +383,10 @@ const (
 	tallyEvery = time.Second
 )
 
-// copyCounting copies src to dst, adding to n each time a copy returns: after a
-// chunk, or at a read deadline at least every tally. dst and src must stay
-// unwrapped *net.TCPConns (an *io.LimitedReader is fine) for Linux to splice
-// instead of copying through a buffer, which is why counts and quiet are found
-// by read deadlines rather than by watching the bytes: a deadline that passes
-// while the other direction is busy just starts another. On EOF it
-// half-closes dst and wakes the other direction, which reads from dst, to
-// take up the shorter limit; on error it closes both so the other direction
-// stops too.
+// dst and src must stay unwrapped *net.TCPConns (an *io.LimitedReader is
+// fine) for Linux to splice, which is why counts and quiet are found by read
+// deadlines rather than by watching the bytes. On EOF it wakes the other
+// direction to take up the shorter limit.
 func copyCounting(dst, src net.Conn, n *atomic.Int64, l *link, dir int) {
 	for {
 		limit := l.limit()

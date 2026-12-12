@@ -13,10 +13,6 @@ import (
 
 const dnsTTL = 60
 
-// dnsAnswer answers A queries for names resolves accepts with self, and other
-// types for them empty. If it accepts none of the names asked about, the
-// answer is NXDOMAIN, so an app fails at the lookup instead of connecting and
-// being refused.
 func dnsAnswer(query []byte, self [4]byte, resolves func(string) bool) ([]byte, error) {
 	var p dnsmessage.Parser
 	h, err := p.Start(query)
@@ -69,10 +65,8 @@ func dnsAnswer(query []byte, self [4]byte, resolves func(string) bool) ([]byte, 
 	return b.Finish()
 }
 
-// serveDNSUDP answers each query with the address it arrived on, which is the
-// proxy's own address on the asker's network. The reply is sent from that
-// address too: on a socket bound to every address the kernel might otherwise
-// pick another, and the asker would drop the reply.
+// The reply goes from the address the query arrived on: on a socket bound to
+// every address the kernel might pick another, and the asker would drop it.
 func serveDNSUDP(pc net.PacketConn, resolves func(string) bool) {
 	p := ipv4.NewPacketConn(pc)
 	if err := p.SetControlMessage(ipv4.FlagDst|ipv4.FlagInterface, true); err != nil {

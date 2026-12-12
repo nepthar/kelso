@@ -1,7 +1,5 @@
-"""What kelsod serves an app with a `kelso.app` connection.
-
-The API for an ordinary app, kept apart from the admin API: recorded metrics
-and apps' icons, to read.
+"""What kelsod serves an app with a `kelso.app` connection, kept apart from the
+admin API.
 """
 
 from collections.abc import Callable
@@ -24,7 +22,6 @@ ICON_HEADERS = {
 
 
 def icon_response(app_id: str, ctx: KelsoCtx) -> Response:
-  """The app's icon, or 404. Also served on the admin API."""
   try:
     found = app_icon(AppID(app_id), ctx)
   except ValueError:

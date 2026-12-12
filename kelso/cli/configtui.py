@@ -54,14 +54,11 @@ class ConfigApp(App[ConfigResponse]):
     super().__init__()
     self.request = request
     missing = request.missing()
-    # Advanced config and app options fold away, unless one is what is missing.
     self._folded = {
       f.name for f in request.fields if f.section != "config" and f.name not in missing
     }
-    # Widget ids are positional: field names such as `volume.media` hold dots,
-    # which Textual refuses in an id.
+    # Textual refuses dots in ids, and names such as `volume.media` have them.
     self._ids = {f.name: f"field-{i}" for i, f in enumerate(request.fields)}
-    # Names line up so every input starts in the same column.
     self._name_width = max((len(f.name) for f in request.fields), default=0) + 2
 
   def _field(self, entry: ConfigField) -> Vertical:
@@ -80,7 +77,6 @@ class ConfigApp(App[ConfigResponse]):
 
   def _control(self, entry: ConfigField) -> Input | Select:
     if entry.multi:
-      # A Select picks one; an ordered few are typed, comma-separated.
       choices = ", ".join(entry.choices or ()) or "(none defined)"
       alone = f", or {entry.empty_value}" if entry.empty_value else ""
       return Input(
@@ -111,8 +107,7 @@ class ConfigApp(App[ConfigResponse]):
     return self.query_one(f"#{self._ids[name]}")
 
   def compose(self) -> ComposeResult:
-    # The scroll container is focusable by default, which would make it the
-    # first thing focused and a tab stop between fields.
+    # Focusable by default, it would take first focus and a tab stop.
     with VerticalScroll(can_focus=False):
       yield Static(self.request.title, id="title")
       if self.request.note:
@@ -184,7 +179,6 @@ class ConfigApp(App[ConfigResponse]):
 
 
 def run_tui(request: ConfigRequest) -> ConfigResponse:
-  # Inline draws below the prompt and keeps scrollback. With mouse capture on,
-  # Textual swallows drags and the terminal can't select text.
-  # `run` returns None when the app ends without an exit value, e.g. on ctrl+c.
+  # With mouse capture on, Textual swallows drags and text can't be selected.
+  # `run` returns None on ctrl+c.
   return ConfigApp(request).run(inline=True, mouse=False) or EMPTY_CONFIG_RESPONSE

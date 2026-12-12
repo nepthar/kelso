@@ -83,7 +83,6 @@ def _list(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   with ctx.kelso_lock("repo list"):
     catalog = ctx.inventory.catalog
     loaded = ctx.inventory.loaded
-    # One read of the activity log for every app, rather than one per row.
     actions = read_app_actions(ctx)
     origins = ctx.inventory.origins
 

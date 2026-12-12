@@ -10,11 +10,9 @@ from pages.catalog import bundles
 
 router = APIRouter()
 
-# A history graph's box, in SVG units: time across, 0-100% up. CSS sizes it.
+# SVG units; CSS sizes the graph.
 GRAPH_W, GRAPH_H = 600, 100
 
-# ?span=<key>: its tab label, the hours it covers, and how the graph names its
-# left edge.
 SPANS = {
   "hour": ("Hour", 1, "1 hour ago"),
   "day": ("Day", 24, "24 hours ago"),
@@ -23,19 +21,16 @@ SPANS = {
   "year": ("Year", 8760, "1 year ago"),
 }
 
-# Percent full at which a meter asks for the operator, and at which it is
-# failing.
+# Percent full: (attention, failing).
 DISK_LEVELS = (85, 95)
 MEMORY_LEVELS = (90, 97)
 
-# The Apps table's row for what no app accounts for. Not a valid app id.
+# Not a valid app id.
 REST = "*"
 
 CPU, MEMORY = "host_cpu_used_ratio", "host_mem_used_ratio"
 
-# The activity lane: how many columns it sorts runs into, its height in SVG
-# units, and the longest time frame it is drawn for. kelsod keeps its newest
-# 2000 runs, which a busy host fills in days.
+# kelsod keeps its newest 2000 runs, which a busy host fills in days.
 LANE_COLUMNS, LANE_H, LANE_HOURS, LANE_RUNS = 120, 10, 24, 2000
 FAILED = {"error", "failed", "killed"}
 
@@ -58,7 +53,6 @@ def overview(page: PageDep, span: str = "day"):
     return _buckets(metrics.get(gauge) or [], every)
 
   def now(gauge, every=300):
-    """A gauge's newest reading, or None when it is too old to call now."""
     reading = latest.get(gauge)
     fresh = reading and until - reading["t"] <= max(2 * every, 900)
     return reading["v"] if fresh else None
@@ -79,14 +73,12 @@ def overview(page: PageDep, span: str = "day"):
       "full": percent(d["used_bytes"], d["total_bytes"]),
       "level": _level(percent(d["used_bytes"], d["total_bytes"]), DISK_LEVELS),
     }
-    # A mount with no size (an automounter's) has nothing to graph.
+    # An automounter's mount has no size.
     for d in host["disks"]
     if d["total_bytes"]
   ]
   disk_bytes = sum(d["total"] for d in disks)
 
-  # Each graph: what it totals, as shares of the host by time bucket, and how
-  # a share reads as a figure.
   graphs = {
     CPU: (buckets(CPU), lambda v: f"{v * 100:.1f}%"),
     MEMORY: (buckets(MEMORY), _sized(memory_bytes)),
@@ -94,7 +86,6 @@ def overview(page: PageDep, span: str = "day"):
   }
 
   def volumes(app_id, names, on):
-    """An app's volume gauges among `names` that sit on one of the disks `on`."""
     mine = f"volume_size_bytes/{app_id}/"
     return [k for k in names if k.startswith(mine) and any(_on(k, d) for d in on)]
 
@@ -108,7 +99,6 @@ def overview(page: PageDep, span: str = "day"):
       "id": app_id,
       "name": app.get("display_name") or app_id,
       "href": f"/apps/{quote(app_id)}",
-      # Its share of each graph's total, by time bucket.
       "shares": {
         # docker counts one busy CPU as 1.0; the host's graph counts all of them.
         CPU: _scaled(buckets(f"cpu_used_ratio/{app_id}"), cpus),
@@ -129,7 +119,6 @@ def overview(page: PageDep, span: str = "day"):
       "threads": None if threads is None else round(threads),
     }
 
-  # An app with nothing recorded, now or in this time frame, has no row.
   usage = [
     u
     for u in map(row, apps)
@@ -148,8 +137,6 @@ def overview(page: PageDep, span: str = "day"):
       return None
     return max(total[key] - sum(u[key] or 0 for u in usage), 0)
 
-  # What the host uses that no app accounts for: the system, kelso itself, and
-  # anything kelso does not run.
   rest = {
     "id": REST,
     "name": "Everything else",
@@ -238,7 +225,6 @@ def overview(page: PageDep, span: str = "day"):
       ],
     }
 
-  # Apps using no CPU or memory fold into one row, once there are a few.
   idle = [u for u in usage if u["cpu"] is None and u["memory"] is None]
   if len(idle) < 2:
     idle = []
@@ -273,7 +259,6 @@ def overview(page: PageDep, span: str = "day"):
 
 
 def _starters():
-  """Apps to offer a host that runs nothing but this one."""
   return [
     b
     for c in bundles()
@@ -283,7 +268,6 @@ def _starters():
 
 
 def _runs(activity, since, until, names):
-  """The runs that finished in the time frame, oldest first, as the lane lists them."""
   runs = []
   for run in activity:
     t = int(datetime.fromisoformat(run["ts"]).timestamp())
@@ -296,13 +280,11 @@ def _runs(activity, since, until, names):
         # kelsod stamps a run when it ends.
         "t": t,
         "ms": run.get("duration_ms") or 0,
-        # kelso's own runs belong to no app, so to the Everything else row.
         "share": app_id or REST,
         "name": names.get(app_id, app_id) if app_id else "kelso",
         "what": f"{run['verb']} {job}" if job else run["verb"],
         "status": run.get("status") or "",
         "by": run.get("started_by") or "",
-        # An app's own schedule: expected, and far too frequent to mark like the rest.
         "routine": run["verb"] == "cron",
         "failed": run.get("status") in FAILED,
       }
@@ -311,11 +293,6 @@ def _runs(activity, since, until, names):
 
 
 def _ticks(runs, since, until):
-  """One mark a column of the lane with runs in it: `(x, y, width, height, class)`.
-
-  Taller the more runs, up to four; short and dim when all of them were
-  routine; `failed` when any of them failed.
-  """
   wide = max(until - since, 1)
   columns = {}
   for run in runs:
@@ -334,7 +311,6 @@ def _ticks(runs, since, until):
 
 
 def _buckets(points, every):
-  """A gauge's points by the `every`-second bucket each falls in; the last in one wins."""
   return {p["t"] - p["t"] % every: p["v"] for p in points}
 
 
@@ -363,22 +339,15 @@ def _sized(total):
 
 
 def _on(volume_gauge, disk):
-  """Whether a `volume_size_bytes/<app>/<kind>/<name>` gauge is on this disk."""
   kind = volume_gauge.split("/")[2]
   # An `app` volume is the loaded bundle's own files, under var.
   return ("var" if kind == "app" else kind) in disk["holds"]
 
 
 def _plot(points, since, until, figure):
-  """A series of shares of a whole on its graph, its figures worded by `figure`.
-
-  A point's `min` and `max`, where it has them, are the range its bucket
-  covered: the band is the room between them, and the line their average.
-  """
   if not points:
     return None
   if len(points) == 1:
-    # One point is no line: carry it across to now.
     points = [*points, {**points[0], "t": until}]
   wide = max(until - since, 1)
 
@@ -430,7 +399,6 @@ def _uptime(seconds):
 
 
 def _issues(host, apps, memory_now, memory_level, disks):
-  """What the operator should look at, worst first: `{kind, lead, why, href, link}`."""
   issues = []
   for disk in disks:
     if disk["level"]:

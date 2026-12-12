@@ -20,13 +20,12 @@ its verbs, and the content is cards. How it looks is in
 | Which machine this is | The host's name, and the racing stripes in the sidebar's corner, colored from the kelso id |
 | Apps needing attention | A yellow count on the Apps row |
 
-The interface reads kelso state over the admin socket that
-`kelsod` publishes and renders it server-side — no polling, no client
-framework, no build step. The `ui/` directory is the application. `start.sh`
-runs `uv sync` into a `temp` volume at `/venv`, writes a self-signed
-certificate if there isn't one, then serves https with uvicorn. The venv
-survives container recreate; uv rebuilds it if the image Python no longer
-matches.
+The interface reads kelso state over kelsod's admin socket and renders it
+server-side: no polling, no client framework, no build step. `ui/` is the
+application. `start.sh` runs `uv sync` into a `temp` volume at `/venv` (it
+survives container recreate; uv rebuilds it if the image's Python changes),
+writes a self-signed certificate if there isn't one, then serves https with
+uvicorn.
 
 | Path | What it is |
 |---|---|
@@ -55,21 +54,18 @@ matches.
 ## Setup
 
 It needs `kelsod` running on the host. Its manifest asks for a `kelso.admin`
-connection, so kelso mounts the admin socket in and tells the app where it is;
-there is nothing to bind:
+connection, so kelso mounts the admin socket and tells the app where it is:
 
 ```
 kelso config kelso-ui admin_pass=-
 kelso start kelso-ui
 ```
 
-On a host whose bind mounts cannot carry a unix socket — Docker Desktop on
-macOS, where the socket is visible in the container and unusable — set
-`port = N` under `[kelsod]` in `config.toml`, restart kelsod, and point the
-app at it over TCP instead. Docker Desktop
-reaches the host's loopback, so kelsod stays off the network. The app's
-manifest says `restrict`, which reaches only `pythonhosted.org` for its
-packages, so open its network too:
+On Docker Desktop on macOS a bind-mounted unix socket is visible in the
+container but unusable. Set `port = N` under `[kelsod]` in `config.toml`,
+restart kelsod, and point the app at it over TCP (Docker Desktop reaches the
+host's loopback, so kelsod stays off the network). The manifest's `restrict`
+network reaches only `pythonhosted.org`, so open it too:
 
 ```
 kelso config kelso-ui api_address=host.docker.internal:N
@@ -82,81 +78,69 @@ its own host port; this app reaches nothing but kelsod and its packages.
 
 ## Signing in
 
-One password, no accounts. It is the `admin_pass` config value, so it is set
-and reset the way every other kelso secret is. The first time, pass it to
-`kelso start` as above. To change it later, set it and reload, which restarts
-the app with the new value:
+One password, no accounts: the `admin_pass` config value. Pass it to `kelso
+start` the first time as above; to change it, set it and reload:
 
 ```
 kelso config kelso-ui admin_pass=-
 kelso reload kelso-ui
 ```
 
-The app will not start until it has one. Signing in mints a cookie signed
-with a key derived from the password and good for seven days, which means
-resetting the password signs every browser out — and is the only way to,
-since nothing about a session is stored server-side. There is nowhere to
-change the password from inside the UI, on purpose: the shell you administer
-kelso from is the one place that can.
+The app will not start without one. Signing in mints a cookie good for seven
+days, signed with a key derived from the password. Nothing about a session is
+stored server-side, so resetting the password is the only way to sign every
+browser out. The password cannot be changed from inside the UI, on purpose.
 
 ## Rate limiting
 
 Two fixed-window buckets. A window opens on the first request after an idle
-gap; what fits in it, fits, and the rest of that window is refused.
+gap; requests beyond the limit are refused for the rest of the window.
 
 | Bucket | Allowed | Window | Applies to |
 |---|---|---|---|
 | general | 10 | 1 second | everything |
 | auth | 10 | 1 hour | `POST /login`, on top of the general one |
 
-Ten a second absorbs a burst — a cold page load is four requests in the same
-millisecond — while capping the sustained rate. Ten an hour is 240 sign-in
-attempts a day, which is not a dictionary attack. A sign-in spends from both,
-so a flood exhausts itself against the per-second budget before it can eat far
-into the hour's guesses.
+A cold page load is four requests in the same millisecond. Ten sign-ins an
+hour is 240 a day.
 
-`/static` and `/stripes.css` are outside both: a refused stylesheet renders a
-page that looks broken rather than one that says it is limited. So are app
-icons (`/icons/`), which a page asks for one per app at once.
+Exempt: `/static` and `/stripes.css` (a refused stylesheet would just look
+broken) and app icons (`/icons/`, one per app at once).
 
-One budget for the whole app, not one per client: behind a reverse proxy every
-request arrives from the proxy's address, so per-client counting would be
-counting one client. That means anyone who can reach this app can bring it to
-a halt, and anyone who can reach the sign-in form can spend the hour's
-attempts — the accepted trade for a LAN interface. Sessions already issued are
-unaffected, and `kelso reload kelso-ui` clears both counts. A refusal does
-not move the window, so service resumes when the flooding stops rather than
-staying shut.
+The budget is for the whole app, not per client, since behind a reverse proxy
+every request comes from the proxy's address. So anyone who can reach this app
+can halt it, and anyone who can reach the sign-in form can spend the hour's
+attempts: the accepted trade for a LAN interface. Issued sessions are
+unaffected, and `kelso reload kelso-ui` clears both counts. A refusal does not
+move the window, so service resumes when the flooding stops.
 
 Over the limit, a browser gets a page saying so and the job dialog's `fetch`
-gets the same sentence as JSON, both with an honest `Retry-After`. Which one
-you get is decided by the `Accept` header, not the method — the sign-in form
-is a POST too.
+gets the same sentence as JSON, both with `Retry-After`. The `Accept` header
+decides which, not the method (the sign-in form is a POST too).
 
 ## Trust
 
-Anything that can open the admin socket can run every verb the API exposes, so
-this app is exactly as privileged as `kelsod` is. It is the one app that
-should be bound to it, which is why it serves TLS itself rather than trusting
-whatever is in front of it — the password is never on the wire in the clear,
-even between a reverse proxy and this container.
+Anything that can open the admin socket can run every verb the API exposes,
+so this app is exactly as privileged as `kelsod`, and the one app that should be bound
+to it. It serves TLS itself, so the
+password is never in the clear, even between a reverse proxy and the
+container.
 
-Everything a page needs comes from this server, since kelso may run on a
-network with no internet at all. The Content-Security-Policy says as much:
-scripts and styles only from this server, never inline. A script that got into
-a page some other way would not run. Nothing may frame a page, and a page
-frames nothing: a link to an app opens it in a tab of its own.
+Everything a page needs comes from this server, since kelso may run with no
+internet. The Content-Security-Policy allows scripts and styles only from this
+server, never inline. Nothing may frame a page, and a page frames nothing: a
+link to an app opens a new tab.
 
-The session cookie is `SameSite=Lax`, which stops other *sites* from sending
-it, but kelso publishes every app on a subdomain beside this one and sibling
-subdomains count as the same site. So every request that changes something is
-also checked against its `Origin` header (or `Referer`), and refused with a 403
-unless it names this server. A proxy that rewrites `Host` is fine as long as it
-passes `X-Forwarded-Host`.
+The session cookie is `SameSite=Lax`, but kelso publishes every app on a
+sibling subdomain, which counts as the same site. So every request that
+changes something is checked against its `Origin` header (or `Referer`) and
+refused with a 403 unless it names this server. A proxy that rewrites `Host`
+must pass `X-Forwarded-Host`.
 
 The certificate is self-signed and written into the `tls` data volume on first
-start, so a browser warns once and the fingerprint holds across restarts. The
-route declares `scheme = "https"`, which is what tells a proxy to dial the
-container over TLS; nginx-proxy-manager accepts a self-signed upstream as it
-is, and a Traefik-backed provider needs its `serversTransport` set to skip
-verification. Removing the volume regenerates the pair on the next start.
+start, so a browser warns once and the fingerprint holds across restarts.
+Removing the volume regenerates it on the next start. The route declares
+`scheme = "https"`, which tells a proxy to dial the container over TLS;
+nginx-proxy-manager accepts a self-signed upstream as is, and a
+Traefik-backed provider needs its `serversTransport` set to skip
+verification.

@@ -37,8 +37,6 @@ main  = { port = "8080" }
 
 
 class Site:
-  """What an app answers: a url's path -> (content type, body), or a redirect."""
-
   def __init__(self, monkeypatch):
     self.files = {}
     self.hits = []
@@ -240,8 +238,6 @@ def test_icons_are_sandboxed_when_opened_from_kelsod(probe, site):
 
 
 class Trickle:
-  """A response that sends one byte at a time and never ends."""
-
   opened = 0
 
   def __init__(self, *args, **kwargs):
@@ -279,7 +275,6 @@ def test_one_look_has_one_budget_for_every_request(monkeypatch):
   with pytest.raises(icon.Unreachable):
     icon.search("http://127.0.0.1:41000")
   assert now[0] <= icon.BUDGET + 2
-  # The first request used it all; no other started.
   assert Trickle.opened == 1
 
 

@@ -119,7 +119,6 @@ class Setup:
     )
 
   def submit(self, fields: dict[str, str]) -> str | None:
-    """Take the form; the error to show with it again, or None once it is done."""
     a, b = self.ask
     given = [fields.get(name, "").strip().lower() for name in ("word_a", "word_b")]
     if given != [self.words[a], self.words[b]]:
@@ -225,7 +224,6 @@ def serve(setup: Setup, host: str, folder: Path) -> HTTPServer:
 
 
 def ask_in_browser(words: list[str], host: str, save: Callable[[str], None]) -> bool:
-  """Serve the page until it has saved a password; False if Ctrl-C came first."""
   setup = Setup(words, save)
   with tempfile.TemporaryDirectory() as folder:
     httpd = serve(setup, host, Path(folder))
@@ -264,7 +262,6 @@ def run(config: Config, words: list[str], *, human_yes: bool) -> None:
 
   from kelso.cli.main import run as run_cli
 
-  # Its access card is shown and a person answers, unless one already has.
   os.environ["KELSO_ROOT"] = str(config.kelso_root)
   failed = run_cli(["start", WEB_UI, "--wait", *(["--human-yes"] if human_yes else [])])
   if failed:

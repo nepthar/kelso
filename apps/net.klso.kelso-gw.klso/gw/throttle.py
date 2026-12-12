@@ -1,8 +1,5 @@
-"""Wrong-guess limits: sliding 60-second windows of failed attempts, in memory.
-
-One bucket per app for its passcodes, one per domain account username for
-its password, and one for the admin password. While a bucket is full, sign-in refuses every attempt on it
-without checking it. A visitor's address plays no part.
+"""While a bucket is full, every attempt on it is refused unchecked. A
+visitor's address plays no part.
 """
 
 import asyncio
@@ -15,18 +12,15 @@ log = logging.getLogger("kelso.gw")
 WINDOW = 60
 
 
-# The bucket for the admin password. A tuple, so it takes the password limit.
+# A tuple, so it takes the password limit.
 ADMIN = ("admin",)
 
 
 def account(username: str):
-  """The bucket for a domain account's password."""
   return ("account", username[:64])
 
 
 class Throttle:
-  """Sliding-window limits by bucket, with bounded concurrent checks."""
-
   def __init__(self, limit_of, *, max_concurrent: int = 2, on_lockout=None):
     self._limit_of = limit_of
     self._on_lockout = on_lockout
@@ -36,7 +30,6 @@ class Throttle:
     self._checking = asyncio.Semaphore(max_concurrent)
 
   def wait(self, bucket) -> int:
-    """Seconds until an attempt on this bucket is checked again."""
     now = time.monotonic()
     times = self.failures.get(bucket)
     while times and now - times[0] >= WINDOW:
@@ -61,7 +54,6 @@ class Throttle:
         self._on_lockout()
 
   async def check(self, bucket, verify):
-    """(seconds the throttle makes this attempt wait, what `verify()` found if it ran)."""
     async with self._checking:
       if wait := self.wait(bucket):
         return wait, None

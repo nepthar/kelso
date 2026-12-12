@@ -9,8 +9,6 @@ router = APIRouter()
 
 @router.get("/cron")
 def cron(page: PageDep):
-  # Furthest first, so time runs down the page to the "now" line; disabled
-  # jobs have no time, so they go above all of it.
   jobs = api("/cron")["cron"]
   upcoming = [j for j in jobs if not j["enabled"]]
   upcoming += list(reversed([j for j in jobs if j["enabled"]]))

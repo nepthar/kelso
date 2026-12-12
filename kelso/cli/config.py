@@ -133,7 +133,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     run_remote(args.host, f"kelso config {shlex.join(_remote_args(args))}")
     return
   app = ctx.resolve_app_id(args.app)
-  # Asked for before the lock, which nothing else should wait on while you type.
+  # Before the lock: nothing should wait on someone typing.
   typed = _read_typed(app, args.items)
   with ctx.locked(f"config {app}", app):
     spec = _config_spec(app, ctx)
@@ -295,7 +295,6 @@ def _config_spec(app: AppID, ctx: KelsoCtx) -> AppSpec:
   paths = ctx.loaded_paths(app)
   if paths.exists():
     return ctx.require_loaded_spec(app)
-  # Refuses an id carried by two sources, and a bundle with no manifest.
   return ctx.bundle_spec(app)
 
 
@@ -316,7 +315,6 @@ def _list(app: AppID, spec: AppSpec, ctx: KelsoCtx) -> None:
   print(f"Configuration parameters for: {app}")
   print(f"Network: {_network_display(spec, store)}")
   for title, fields in app_config_request(spec, ctx).groups():
-    # Binds and route assignments have their own tables below.
     rows = [
       [f.name, f.display().removesuffix(DEFAULT_SUFFIX), SOURCE_WORDS[f.source], f.desc]
       for f in fields

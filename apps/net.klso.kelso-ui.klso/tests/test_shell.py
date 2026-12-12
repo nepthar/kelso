@@ -111,7 +111,6 @@ def test_the_shell_page_has_no_unit_picker(client, fake, monkeypatch):
   assert "<h1>Shell on Kelso UI / worker</h1>" in text
   assert 'data-src="/apps/kelso-ui/shell/ws?unit=worker"' in text
   assert "?unit=main" not in text
-  # No unit asked for: the first running one.
   first = client.get("/apps/kelso-ui/shell").text
   assert 'data-src="/apps/kelso-ui/shell/ws?unit=main"' in first
 

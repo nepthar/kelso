@@ -1,5 +1,3 @@
-"""A weather board: one page, the forecast for one place, from Open-Meteo."""
-
 import html
 import json
 import os
@@ -48,7 +46,6 @@ def read(path):
 
 
 def place():
-  """Where PLACE is. Looked up once and kept in the data volume."""
   saved = read(PLACE_FILE)
   if saved and saved.get("asked") == PLACE:
     return saved
@@ -79,7 +76,6 @@ def place():
 
 
 def forecast(where):
-  """The forecast for `where`, from the cache while it is fresh."""
   cached = read(FORECAST_FILE)
   key = [where["latitude"], where["longitude"], CELSIUS]
   if cached and cached["key"] == key and time.time() - cached["at"] < FORECAST_SECONDS:

@@ -43,7 +43,6 @@ from kelso.lib.util import (
 
 logger = getLogger("kelso.run_layout")
 
-# The host clock, bind-mounted into every container. See `_host_mounts`.
 LOCALTIME_PATH = "/etc/localtime"
 
 PROD_CONFIG_CMD = "kelso config"
@@ -116,7 +115,6 @@ class ConfigIssue:
 
   load_blocking: bool = False
 
-  # True when loading repairs this itself, as it does an unallocated route.
   self_healing: bool = False
 
   def line(self) -> str:
@@ -125,10 +123,8 @@ class ConfigIssue:
 
 @dataclass(frozen=True)
 class ResolvedConnection:
-  # None, with an empty guest path, for a network connection: nothing is mounted.
   host_path: Path | None
   guest_path: str
-  # What `${conn.<name>.<property>}` resolves to.
   properties: Mapping[str, str]
 
 
@@ -160,9 +156,7 @@ class AssignedRoute:
   host_port: int
   container_port: int
   scheme: Scheme
-  # The gateway provider tags it was loaded with, primary first: what start
-  # publishes to and what a reload or removal unpublishes from, whatever the
-  # assignment says now. Empty when it is published nowhere.
+  # What reload and removal unpublish from, whatever the assignment says now.
   providers: tuple[str, ...] = ()
 
   @property
@@ -208,10 +202,8 @@ class AssignedPort:
 @dataclass(frozen=True)
 class Restricted:
   subnet: str
-  # What kproxy's image is built from.
   source: Path
   rules: str
-  # Each http connection's address as config fills it in, where it can.
   forwards: Mapping[str, str]
 
 
@@ -223,15 +215,12 @@ class AppRunData:
   volume_links: Mapping[str, VolumeLink]
   config_values: Mapping[str, ConfigValue]
   routes: Mapping[str, AssignedRoute]
-  # URL of each route by name; what `${routes.<name>}` resolves to.
   route_urls: Mapping[str, str]
   host_mounts: tuple[dict[str, Any], ...]
   issues: tuple[ConfigIssue, ...]
-  # The manifest's network_mode, or the operator's `--network` over it.
   network_mode: str
   ports: Mapping[str, AssignedPort] = field(default_factory=dict)
   connections: Mapping[str, ResolvedConnection] = field(default_factory=dict)
-  # None for an app that isn't behind kproxy, or one that can't be yet: see `issues`.
   restricted: "Restricted | None" = None
   route_binds: tuple[str, ...] = ()
   port_binds: tuple[str, ...] = ()
@@ -266,8 +255,6 @@ def _load_config_values(
     if resolved.problem:
       issues.append(ConfigIssue(resolved.problem, set_it))
     elif resolved.value is None:
-      # Nothing to fall back on. Kelso cannot invent a value, secret or not,
-      # so this is the operator's to supply.
       issues.append(
         ConfigIssue(f"config {name} is unset and no default specified", set_it)
       )
@@ -492,9 +479,7 @@ def _compare_route(
 def route_host_port(
   spec: AppSpec, name: str, assigned: AssignedRoute | None
 ) -> int | None:
-  """The host port route `name` answers on, if it has one."""
   if spec.network_mode == "host":
-    # Host networking maps nothing, so the container port is the host port.
     return spec.routes[name].container_port
   if assigned is not None and assigned.host_port > 0:
     return assigned.host_port
@@ -538,7 +523,6 @@ def _load_routes(
   for name, configd in found_routes.items():
     from_spec = spec.routes.get(name)
     if from_spec is None:
-      # We already added an issue for extra/missing routes.
       continue
 
     _compare_route(spec.app, issues, from_spec, configd)
@@ -623,7 +607,6 @@ def resolved_subdomain(spec: AppSpec, ctx: KelsoCtx) -> str | None:
 
 
 def resolved_run_group(spec: AppSpec | None, store: AppStore | None) -> str:
-  """The app's run_group; `spec` is its manifest, None for one that does not parse."""
   if spec is None:
     return DEFAULT_RUN_GROUP
   return resolve_value(spec, store, "run_group").value or DEFAULT_RUN_GROUP
@@ -674,7 +657,6 @@ def _env_substitutions(
   }
 
 
-# Often while a container starts, so `kelso up` hears quickly; rarely after.
 HEALTHCHECK_TIMING = {"interval": "60s", "start_period": "2m", "start_interval": "5s"}
 
 SECRET_SHOWN = "<secret>"
@@ -772,7 +754,6 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
       service["command"] = [arg.replace("$", "$$") for arg in run_unit.command]
 
     if restricted:
-      # Routes and ports are published on kproxy, which relays them in.
       service["networks"] = [kproxy.INTERNAL_NETWORK]
       service["dns"] = [kproxy.proxy_address(restricted.subnet)]
     elif run_unit.routes or run_unit.ports:
@@ -809,8 +790,7 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
     if run_unit.cpus:
       service["cpus"] = run_unit.cpus
 
-    # Manifest [run.<unit>.compose] passthrough; the manifest validator
-    # guarantees it never shadows a kelso-managed key.
+    # The manifest validator guarantees this never shadows a kelso-managed key.
     service.update(run_unit.compose_extra)
     if restricted:
       service["depends_on"] = _depends_on_kproxy(service.get("depends_on"))
@@ -959,7 +939,6 @@ def _route_binds(address: RouteAddress, issues: list[ConfigIssue]) -> tuple[str,
 
 
 def moved_route_binds(spec: AppSpec, ctx: KelsoCtx) -> str | None:
-  """How a loaded app's route bindings no longer match route_address, if they don't."""
   compose_path = ctx.loaded_paths(spec.app).compose_path
   if not spec.routes or spec.network_mode == "host" or not compose_path.is_file():
     return None
@@ -1019,8 +998,6 @@ def _http_addresses(
     if not isinstance(entry, HttpConnection):
       continue
     needs = EnvTemplate(entry.address).get_identifiers()
-    # A connection whose config isn't set yet is left out: that config is already
-    # an issue, and the app can't start without it.
     if not set(needs) <= config.keys():
       continue
     try:

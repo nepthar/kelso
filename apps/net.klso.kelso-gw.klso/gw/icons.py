@@ -142,10 +142,7 @@ MDI = {
 }
 
 
-# Drawn for kelso rather than taken from MDI, as 2px lines on the same 24px grid
-# so they match MDI's outline icons.
 STROKED = {
-  # In a ring: a dune running edge to edge, and the sun.
   "dune": (
     "M12 2A10 10 0 1 1 12 22A10 10 0 1 1 12 2Z"
     "M2.4 15C8 15 9.5 10 14 10C16 11 18.5 13.5 21.6 15"
@@ -154,7 +151,6 @@ STROKED = {
 }
 
 
-# The sidebar's icons and the header's back arrow: 1.7px lines, one color.
 LINE = {
   "apps": "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z",
   "repos": "M21 8l-9-5-9 5v8l9 5 9-5z M3 8l9 5 9-5 M12 13v8",
@@ -173,7 +169,6 @@ LINE = {
   "logs": "M5 4h14v16H5z M9 8h6 M9 12h6 M9 16h4",
   "shell": "M5 7l5 5-5 5 M12 18h7",
   "cleanup": "M16 3l-3 8 M7 11h9l1 3H6z M6 14l-1 7h13l-1-7 M10 17v4 M13 17v4",
-  # A gear: eight teeth around a hub.
   "settings": (
     "M18.9 9.9L21.5 10.5L21.5 13.5L18.9 14.1L18.4 15.4L19.8 17.6L17.6 19.8"
     "L15.4 18.4L14.1 18.9L13.5 21.5L10.5 21.5L9.9 18.9L8.6 18.4L6.4 19.8"
@@ -197,7 +192,6 @@ LINE = {
 
 
 def glyph(name):
-  """A ribbon entry's icon: a line icon by that name, otherwise a filled one."""
   return line_icon(name) if name in LINE else mdi(name)
 
 

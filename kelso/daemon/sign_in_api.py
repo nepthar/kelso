@@ -1,7 +1,5 @@
-"""What kelsod serves a gateway app, on its own socket: starting app sign-ins.
-
-Kept apart from the admin API so the app most exposed to the internet never
-holds the admin socket.
+"""Kept apart from the admin API so the app most exposed to the internet, a
+gateway, never holds the admin socket.
 """
 
 from collections.abc import Callable
@@ -25,7 +23,6 @@ def create_sign_in_app(ctx_factory: Callable[[], KelsoCtx]) -> FastAPI:
 
   @app.post("/sign-in")
   def ask(request: dict[str, Any]) -> dict:
-    """Answer one sign-in request, or send it on to the host it names."""
     try:
       if "host" not in request:
         return answer(request, ctx_factory())

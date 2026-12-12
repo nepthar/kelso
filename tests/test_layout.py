@@ -39,9 +39,6 @@ volumes = {{ }}
 """
 
 
-# --- load ------------------------------------------------------------------
-
-
 def test_load_copies_the_bundle_into_the_run_dir(kelso_env):
   app_id = "ports-demo"
   loaded = kelso_env.run("load", app_id)
@@ -177,9 +174,6 @@ def test_reloading_after_a_deleted_run_dir_reuses_config(kelso_env):
   assert kelso_env.run("load", BASIC).returncode == 0
   again = kelso_env.run("secret", "reveal", BASIC, "admin_pass").stdout.strip()
   assert again == minted
-
-
-# --- volume links -----------------------------------------------------------
 
 
 def test_app_links_are_relative_and_managed_links_are_absolute(kelso_env):
@@ -333,9 +327,6 @@ def test_changing_a_volumes_kind_is_refused(kelso_env):
   assert (kelso_env.run_root / app_id / "volumes" / "data" / "one").is_symlink()
 
 
-# --- config -----------------------------------------------------------------
-
-
 def test_config_round_trips_through_config_dir(kelso_env):
   assert kelso_env.run("load", BASIC).returncode == 0
   assert kelso_env.run("config", BASIC, "admin_user=alice").returncode == 0
@@ -348,7 +339,6 @@ def test_config_round_trips_through_config_dir(kelso_env):
   activity = (kelso_env.root / "var" / "activity.logtab").read_text()
   assert f'apps/{BASIC}/status\t{{"verb":"loaded","version":"0.1.0"}}' in activity
 
-  # ...and nothing about this app is left in the central db.
   assert BASIC not in kelso_env.read_db().get("apps", {})
 
 
@@ -376,9 +366,6 @@ def test_reloading_does_not_regenerate_an_existing_auto_secret(kelso_env):
   assert again == first
 
 
-# --- bundle paths -----------------------------------------------------------
-
-
 def _respelled(path: Path) -> Path:
   other = path.parent.parent / path.parent.name.swapcase() / path.name
   if not other.exists():
@@ -392,9 +379,6 @@ def test_load_accepts_its_own_bundle_spelled_in_another_case(kelso_env):
 
   again = kelso_env.run("load", str(source))
   assert again.returncode == 0, again.stderr
-
-
-# --- rm ---------------------------------------------------------------------
 
 
 def test_rm_removes_the_run_dir_volumes_and_routes(kelso_env):
@@ -416,7 +400,6 @@ def test_rm_removes_the_run_dir_volumes_and_routes(kelso_env):
 
 
 def test_load_shows_docker_the_folders_it_will_bind(kelso_env, monkeypatch):
-  """Docker Desktop cannot bind a folder remade on the host until it looks."""
   monkeypatch.setattr("kelso.lib.config.docker_in_vm", lambda: True)
 
   assert kelso_env.run("load", BASIC).returncode == 0
@@ -479,6 +462,5 @@ def test_rm_then_start_is_a_clean_reload(kelso_env):
   assert restarted.returncode == 0, restarted.stderr
   assert (kelso_env.run_root / BASIC / "app_bundle" / "manifest.toml").is_file()
 
-  # Config and data went together, so a fresh secret is correct here.
   fresh = kelso_env.run("secret", "reveal", BASIC, "admin_pass").stdout.strip()
   assert fresh and fresh != minted

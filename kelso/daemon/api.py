@@ -89,7 +89,7 @@ class JobSubmission(BaseModel):
 
   verb: str
   args: dict[str, str] = Field(default_factory=dict)
-  # Who is asking, as the activity log records it; kelso-ui says `kelso_ui`.
+  # kelso-ui sends `kelso_ui`.
   started_by: Identifier
 
 
@@ -317,7 +317,6 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
 
   @app.get("/config", tags=["host"])
   def get_config(ctx: Ctx) -> dict:
-    """config.toml as written. It names host secrets and holds none."""
     return {"text": ctx.config.config_path.read_text()}
 
   @app.get("/volumes", tags=["volumes"])

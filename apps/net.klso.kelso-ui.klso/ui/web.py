@@ -20,20 +20,14 @@ STATIC = HERE / "static"
 
 NO_STORE = {"Cache-Control": "no-store"}
 
-# The kelsod API version this UI is written against; a mismatch means one of
-# the two was loaded without the other.
 NEEDS_API = 5
 
-# The kelso id (`${klso.kelso_id}`), so two kelsos' kelso-ui tabs can be
-# told apart even when neither can reach its kelsod.
+# `${klso.kelso_id}`, not this app's id.
 INSTANCE_ID = os.environ.get("KELSO_UI_ID", "").strip()
 SELF_ID = os.environ.get("KLSO_ID", "").strip()
-# A tab icon has no theme, and this reads on light and dark.
 FAVICON = ("dune", "#f08a4b")
 
 
-# kelsod's hostname, as it last gave it. Pages that do not otherwise need
-# kelsod (sign-in) read this rather than asking again.
 _hostname = ""
 
 
@@ -63,7 +57,6 @@ class NavSection(NamedTuple):
   items: tuple[NavItem, ...]
 
 
-# The sidebar. `icon` names a line icon in icons.LINE.
 NAV = (
   NavSection(
     "Manage",
@@ -116,9 +109,7 @@ def fmt_size(n):
   return f"{size:.1f} PB"
 
 
-# Every template is HTML, so every template escapes. StrictUndefined turns a
-# misspelt variable or a missing required field into an error rather than a
-# blank; optional API fields are read with `.get()`, as in Python.
+# StrictUndefined: templates read optional API fields with `.get()`.
 templates = Environment(
   loader=FileSystemLoader(HERE / "templates"),
   autoescape=True,
@@ -155,9 +146,7 @@ def render(request, template, title, *, status_code=200, headers=None, **context
     "daemon_api": None,
     "here": request.url.path,
     "active": nav_active(request.url.path),
-    # Where a page reached from another page goes back to.
     "back": None,
-    # kelsod's /apps list, from a page that fetched it; the sidebar asks otherwise.
     "listed_apps": None,
     "layout": "frame.html",
     "ok": request.query_params.get("ok"),
@@ -180,13 +169,11 @@ class Page:
     context.setdefault("daemon_api", info.get("api"))
     remember_hostname(info.get("hostname", ""))
     context.setdefault("hostname", info.get("hostname", ""))
-    # `?pop=1` draws a page that offers it without the sidebar and header.
     if self.request.query_params.get("pop") and context.get("poppable"):
       context["layout"] = "solo.html"
     return render(self.request, template, title, **context)
 
 
-# What a GET handler takes: `def handler(page: PageDep, ...)`.
 PageDep = Annotated[Page, Depends()]
 
 

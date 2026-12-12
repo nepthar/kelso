@@ -60,8 +60,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if not apps:
     print("Nothing to update.")
     return
-  # Every card before any app is touched. A named app whose source cannot be
-  # read refuses the lot; under --all it is one failure and the rest go on.
+  # Every card before any app is touched.
   specs: dict[AppID, AppSpec] = {}
   problems: list[str] = []
   for app in apps:

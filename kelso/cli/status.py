@@ -300,7 +300,6 @@ def _resolution(
 
 
 def _json_spec(app: AppID, entry: CatalogEntry | None, ctx: KelsoCtx) -> AppSpec | None:
-  """The spec status shows, or None; deploy resolves apps whose manifest is broken."""
   try:
     if spec := ctx.loaded_spec(app):
       return spec

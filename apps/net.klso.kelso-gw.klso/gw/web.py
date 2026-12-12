@@ -1,5 +1,3 @@
-"""Shared HTTP helpers, cookies, templates, and formatting for visitor and admin apps."""
-
 import asyncio
 import hashlib
 import time
@@ -19,8 +17,8 @@ HERE = Path(__file__).parent
 VISITOR_COOKIE = "__Host-kelso_gw"
 HOST_COOKIE = "__Host-kelso_gw_host"
 ADMIN_COOKIE = "__Host-kelso_gw_admin"
-# On an app's host from the moment the gateway sends a browser to sign in: the
-# sign-in's answer is taken only from the browser that holds it.
+# Set when a browser is sent to sign in; the answer is taken only from the
+# browser that holds it.
 STATE_COOKIE = "__Host-kelso_gw_state"
 STATE_SECONDS = 3600
 COOKIE_MAX_AGE = 400 * 86400
@@ -28,7 +26,6 @@ CODE_SECONDS = 60
 SIGN_IN_SECONDS = 0.05
 PASSWORD_LENGTH = 8
 
-# No page is framed, kept by the browser, or runs anything this gateway did not serve.
 PAGE_HEADERS = {
   "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; base-uri 'none'",
   "X-Frame-Options": "DENY",
@@ -57,7 +54,6 @@ SYSTEMS = [
 
 
 def browser(agent: str) -> str:
-  """A short name for a user agent, such as "Firefox on macOS"."""
   name = next((n for key, n in BROWSERS if key in agent), "Unknown browser")
   system = next((n for key, n in SYSTEMS if key in agent), "")
   return f"{name} on {system}" if system else name
@@ -74,7 +70,6 @@ def ago(t: float) -> str:
 
 @cache
 def asset(name: str) -> str:
-  """A static file's URL, named by its contents so a browser never keeps an old one."""
   version = hashlib.blake2s((HERE / "static" / name).read_bytes(), digest_size=6)
   return f"/static/{name}?v={version.hexdigest()}"
 
@@ -93,7 +88,6 @@ def set_cookie(response, name: str, token: str, max_age: int = COOKIE_MAX_AGE) -
 def parse_cookies(
   raw: str, host_cookie: str, strip_names: set[str]
 ) -> tuple[str | None, str]:
-  """Extracts `host_cookie` and returns the Cookie header without `strip_names`, in one pass."""
   if not raw:
     return None, ""
   token = None
@@ -112,7 +106,6 @@ def parse_cookies(
 
 
 async def steadily(checking):
-  """Every sign-in answer takes at least this long, so how long one took says little."""
   started = time.monotonic()
   response = await checking
   await asyncio.sleep(max(0, SIGN_IN_SECONDS - (time.monotonic() - started)))
@@ -120,12 +113,9 @@ async def steadily(checking):
 
 
 class Web:
-  """Template rendering, stripe CSS, and cookie/origin settings for one Gateway."""
-
   def __init__(self, instance_id: str = "", *, dev_mode: bool = False, theme=None):
-    """`theme` returns the chosen theme's id, or anything else for none chosen."""
     self.dev_mode = dev_mode
-    # A browser keeps a Secure cookie from http://localhost, but not a __Host- one.
+    # Browsers keep a Secure cookie from http://localhost, but not a __Host- one.
     self.visitor_cookie = "kelso_gw" if dev_mode else VISITOR_COOKIE
     self.admin_cookie = "kelso_gw_admin" if dev_mode else ADMIN_COOKIE
     self.host_cookie = HOST_COOKIE
@@ -134,7 +124,7 @@ class Web:
 
     self.stripes_css = stripes.css(instance_id)
     self.theme = lambda: themes.pick(theme() if theme else None)
-    # As kelso-ui sets its own up, so a template they share reads the same in both.
+    # Must match kelso-ui's setup: they share templates.
     self.templates = Jinja2Templates(
       env=Environment(
         loader=FileSystemLoader(HERE / "templates"),
@@ -169,7 +159,7 @@ class Web:
     return self.page(request, "message.html", status, text=text)
 
   def stripes_response(self) -> Response:
-    # Its address carries the colors, so a browser can keep it.
+    # Its URL carries the colors, so a browser may cache it.
     return Response(
       self.stripes_css,
       media_type="text/css",

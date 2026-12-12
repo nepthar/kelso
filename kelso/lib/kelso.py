@@ -157,7 +157,6 @@ class KelsoCtx:
     return KelsoStore.from_config(self.config)
 
   def kelso_id(self) -> str:
-    """This kelso's id: 64 random bits in hex, made once and kept in kelsodb."""
     return self.kelso_db.kelso_id()
 
   def run_path(self, app: AppID | str) -> Path:
@@ -191,7 +190,6 @@ class KelsoCtx:
       ) from e
 
   def readable_spec(self, app: AppID | str) -> "AppSpec | None":
-    """The loaded spec; None when the app is not loaded or its manifest is broken."""
     try:
       return self.loaded_spec(app)
     except ValueError:
@@ -225,7 +223,6 @@ class KelsoCtx:
     )
 
   def existing_app_store(self, app: AppID | str) -> AppStore | None:
-    """The app's store if it has one; `app_store` creates it on contact."""
     if not self.config.app_config_path(app).is_file():
       return None
     return self.app_store(app)
@@ -238,7 +235,6 @@ class KelsoCtx:
     return Path(origin) if origin else None
 
   def dev_source(self, app: AppID | str) -> Path | None:
-    """The bundle folder a dev app's app volumes link to; None for any other app."""
     store = self.existing_app_store(app)
     if store is None or not store.get_meta("dev"):
       return None
@@ -273,6 +269,5 @@ class KelsoCtx:
     self.metrics_db.record("gauge/" + name, reading)
 
   def read_gauges(self, prefix: str) -> dict[str, Reading]:
-    """Each gauge's newest reading, unless it is too old to call current."""
     cutoff = int(datetime.now(UTC).timestamp()) - LIVE_METRIC_CUTOFF_AGE_SECONDS
     return self.metrics_db.latest("gauge/" + prefix, cutoff)

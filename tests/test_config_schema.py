@@ -5,22 +5,21 @@ from pydantic import ValidationError
 
 from kelso.lib.app_config import ConfigSource
 from kelso.lib.apps import AppID
-from kelso.lib.crypto import FernetCryptoEngine, NoopCryptoEngine
+from kelso.lib.crypto import FernetCryptoEngine
 from kelso.lib.manifest import ConfigEntry, parse_manifest
 from kelso.lib.secrets import generate_secret
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import AppStore, StoredConfig
+from tests.conftest import NoopCryptoEngine
 
 FIXTURES = Path(__file__).parent / "fixtures" / "apps"
 
 
-# ── ConfigEntry schema ────────────────────────────────────────────────────
 def test_unknown_key_rejected():
   with pytest.raises(ValidationError):
     ConfigEntry.model_validate({"bogus": 1})
 
 
-# ── Manifest parsing + spec resolution ───────────────────────────────────
 MANIFEST = b"""
 [app]
 version = "0.1.0"
@@ -43,7 +42,6 @@ def _spec_from(manifest_bytes):
   )
 
 
-# ── config.logtab round-trip (secret bool persistence) ────────────────────
 def test_store_secret_round_trip_encrypts(tmp_path):
   path = tmp_path / "config.logtab"
   store = AppStore.from_path(path, FernetCryptoEngine("master-key"))
@@ -53,8 +51,6 @@ def test_store_secret_round_trip_encrypts(tmp_path):
     True, "hunter2", ConfigSource.SET
   )
 
-  # At rest it is stored as {"secret": true, "value": <ciphertext>}, and the
-  # plaintext appears nowhere in the file.
   assert "hunter2" not in path.read_text()
 
 

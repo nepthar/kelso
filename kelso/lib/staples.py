@@ -1,7 +1,5 @@
-"""Kelso's own apps: shipped inside the package, copied out to a repo folder.
-
-The folder is a git repository only kelso commits to, once per kelso, so a
-change someone else made there is seen before the folder is replaced.
+"""Kelso's own apps, shipped in the package and copied out to a repo folder. Only
+kelso commits there, so a change someone else made is seen before replacing it.
 """
 
 import shutil
@@ -42,11 +40,6 @@ def _kelso_made(folder: Path) -> bool:
 
 
 def refresh(config: Config) -> Path | None:
-  """Replace the staples repo's folder with this kelso's apps; None if unchanged.
-
-  Raises ValueError, replacing nothing, when the folder holds a change kelso
-  did not make.
-  """
   repo = config.repos.get(STAPLES)
   if repo is None or repo.mirrored:
     return None

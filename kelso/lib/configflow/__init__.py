@@ -10,37 +10,23 @@ DEFAULT_SUFFIX = " (default)"
 @dataclass(frozen=True)
 class ConfigField:
   name: str
-  # The value on file, or None when it follows the default. Never a secret's
-  # plaintext.
+  # None when it follows the default. Never a secret's plaintext.
   value: str | None = None
   default: str | None = None
   secret: bool = False
-  # Secrets never carry their value, so "is it set" has to be said separately.
   secret_set: bool = False
   desc: str = ""
-  # "config", "advanced", "option" (an app option) or "route". Front ends group
-  # by it.
   section: str = "config"
   required: bool = True
-  # None for free text. Otherwise the value must be one of these; an empty tuple
-  # means "pick one" with nothing defined to pick from yet.
+  # An empty tuple means "pick one" with nothing to pick from yet.
   choices: tuple[str, ...] | None = None
-  # With choices: what a front end shows for each, in the same order. Empty
-  # shows the choices themselves.
   labels: tuple[str, ...] = ()
-  # With choices: the value is one or more of them, comma-separated, in order.
   multi: bool = False
-  # With multi: the value that means none of them were picked. It is not one of
-  # the choices; a front end sends it when every choice is deselected.
+  # Not one of the choices.
   empty_value: str | None = None
-  # With multi: what being picked first means, when order matters. A front end
-  # marks the first pick as the primary and says this beside it.
   primary_desc: str = ""
-  # With multi: the URL each choice would publish this at, in the same order.
   choice_urls: tuple[str, ...] = ()
-  # An app config value's ConfigSource: who chose the value it has.
   source: str = ""
-  # Whether it can be unset, back to the manifest's default.
   can_unset: bool = False
 
   def picked(self, value: str) -> list[str]:
@@ -73,7 +59,6 @@ class ConfigRequest:
   title: str
   fields: tuple[ConfigField, ...] = ()
   note: str = ""
-  # What to call the "config" section; the others have fixed names.
   config_title: str = "Configuration"
 
   def groups(self) -> list[tuple[str, tuple[ConfigField, ...]]]:

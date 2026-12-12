@@ -49,7 +49,6 @@ def _load_incoming(source: Path, run_path: Path, *, dev: bool) -> Path:
     shutil.rmtree(incoming)
 
   if dev:
-    # A dev app's folders are the source's own: see `KelsoCtx.dev_source`.
     incoming.mkdir()
     shutil.copy2(source / "manifest.toml", incoming)
   else:
@@ -98,7 +97,6 @@ def generate_missing_config(spec: AppSpec, store: AppStore) -> None:
 
 
 def _hold_subdomain(spec: AppSpec, store: AppStore) -> None:
-  """Keep the subdomain while a route is published, and follow the manifest after."""
   published = any(store.get_route_assignment(name) for name in spec.routes)
   current = resolve_value(spec, store, "subdomain")
   if published and current.source is ConfigSource.DEFAULT and current.value:
@@ -189,8 +187,7 @@ def rebuild_volume_links(spec: AppSpec, run_data: AppRunData) -> tuple[str, ...]
         f"hand, or run `kelso rm --purge {spec.app}` to delete it."
       )
 
-  # Only links live here; the data they point at is outside the run dir, or (for
-  # app volumes) under app_bundle/. So the whole tree can be torn down and rebuilt.
+  # Only links live here, so the whole tree can be torn down and rebuilt.
   if volumes_root.exists():
     shutil.rmtree(volumes_root)
 
@@ -262,7 +259,6 @@ class LoadResult:
 
 
 def routes_behind_assignment(run_data: AppRunData, ctx: KelsoCtx) -> bool:
-  """Whether a loaded route's providers differ from what it is assigned now."""
   store = ctx.app_store(run_data.app)
   return any(
     route.providers != tuple(store.get_route_assignment(name) or ())
@@ -333,9 +329,7 @@ def write_kproxy_rules(run_data: AppRunData) -> None:
 @dataclass(frozen=True)
 class LoadTarget:
   app_id: AppID
-  # None when no bundle is on disk; a loaded app then starts from its run copy.
   bundle: Path | None
-  # The repo the bundle is in, to say so; None for one named by path.
   repo: str | None
 
   def require_bundle(self) -> Path:
@@ -513,7 +507,6 @@ def load(
   version_change: bool = False,
   dev: bool = False,
 ) -> LoadResult:
-  """Load `bundle`; `dev` links its app folders to the bundle instead of copying."""
   with ctx.locked(f"load {app}", app):
     if dev:
       refuse_dev_load(bundle, ctx)
@@ -539,8 +532,7 @@ def load(
         f"`kelso rm --purge {app}` to delete its config and data together."
       )
 
-    # Extract the bundle under var/run/ first, validate *that* copy, then promote it
-    # to app_bundle/. AppSpec always comes from the run tree, never the source bundle.
+    # AppSpec always comes from the run tree, never the source bundle.
     run_path = paths.run_path
     run_path.mkdir(parents=True, exist_ok=True)
     run_path.chmod(0o700)
@@ -564,7 +556,6 @@ def load(
       take_down_routes(app, ctx)
 
     generate_missing_config(spec, ctx.app_store(spec.app))
-    # A dev app's routes stay on host ports until the operator assigns one.
     if not dev:
       _apply_default_route_assignments(spec, ctx)
 

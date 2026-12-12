@@ -26,11 +26,8 @@ KELSO_SUBDOMAIN_LABEL = "kelso.app_subdomain"
 
 KELSO_CONFIG_ENV_PREFIX = "__KELSO_CONFIG_"
 
-# The route name that maps to the bare app subdomain, not "<name>-<subdomain>".
 PRIMARY_ROUTE_NAME = "main"
 
-# Where a config value was declared: [config], [adv_config], or kelso's own
-# app options. Front ends group fields by it.
 ConfigSection = Literal["config", "advanced", "option"]
 
 
@@ -47,12 +44,10 @@ class AppConfig:
 
   @property
   def optional_secret(self) -> bool:
-    """A secret that may stay unset: `default = ""`."""
     return self.secret and self.default == ""
 
   @property
   def generated(self) -> bool:
-    """A secret kelso makes once, at load, from the recipe in `default`."""
     return self.secret and bool(self.default)
 
   def env_name(self) -> str:
@@ -141,10 +136,8 @@ class AppRunUnit:
   labels: Mapping[str, str]
   restart: str
   shell: tuple[str, ...]
-  # The argv a healthcheck runs, or None to leave the image's own.
   healthcheck: tuple[str, ...] | None
-  # Names in `[connections]` this unit lists or its env references. A mounted kind is
-  # mounted only into these units; a network kind is app-wide regardless.
+  # A mounted kind is mounted only into these units; a network kind is app-wide.
   connections: tuple[str, ...]
   mem_limit: str | None
   cpus: float | None
@@ -232,9 +225,8 @@ class AppSpec:
 
 
 def _build(manifest: Manifest, app: AppID) -> AppSpec:
-  # One flat namespace: `_validate_config` has already refused a name in both
-  # sections. A manifest entry shadows the app option of the same name, keeping
-  # the option's description if it gives none.
+  # `_validate_config` already refused a name in both sections. A manifest entry
+  # shadows the same-named app option, keeping its description if it gives none.
   config = {
     name: AppConfig(
       name,
@@ -276,8 +268,6 @@ def _build(manifest: Manifest, app: AppID) -> AppSpec:
     app=app,
     manifest=manifest,
     run_units=run_units,
-    # Route and port names are unique across units -- `_validate_routes`
-    # rejected anything else before we got here.
     routes={
       name: route for unit in run_units.values() for name, route in unit.routes.items()
     },

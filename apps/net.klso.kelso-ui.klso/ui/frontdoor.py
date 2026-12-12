@@ -17,9 +17,7 @@ RELOAD = "kelso reload kelso-ui"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
-# Everything a page needs comes from this server -- it may be on a network with
-# no internet at all. No inline script anywhere: a script that got into a page
-# some other way cannot run. Nothing frames a page, and a page frames nothing.
+# 'self' only: a host may have no internet at all.
 def _csp(style_src="'self'"):
   return "; ".join(
     (
@@ -40,8 +38,7 @@ def _csp(style_src="'self'"):
 
 CSP = _csp()
 
-# xterm.js lays out and colors the terminal through <style> elements it
-# creates, which the strict policy blocks. Only the shell page sends this.
+# xterm.js styles the terminal through <style> elements it creates.
 TERMINAL_CSP = _csp("'self' 'unsafe-inline'")
 
 SECURITY_HEADERS = {
@@ -78,12 +75,9 @@ class Bucket:
     return max(1, int(self.reset_at + self.window - time.monotonic()) + 1)
 
 
-# One budget for the whole process, not one per client: behind a reverse proxy
-# every request arrives from the proxy's address. `/static` is outside both --
-# a refused stylesheet renders a page that looks broken rather than limited,
-# which goes for `/stripes.css` too. So is `/icons/`: a page asks for one per
-# app at once, and a refused icon would fall back to the drawn one while
-# spending the budget the page needs.
+# Per process, not per client: behind a reverse proxy every request comes from
+# the proxy. Styles and icons are unmetered: a refused one makes the page look
+# broken, and a page asks for an icon per app at once.
 general = Bucket(10, 1.0)
 signin = Bucket(10, 3600.0)
 
@@ -134,9 +128,7 @@ async def _admit(request, call_next):
   if path.startswith("/static/"):
     return await call_next(request)
 
-  # Everything answers to the general bucket; a sign-in attempt answers to both,
-  # so a flood spends itself on the per-second budget before it can eat far into
-  # the hour's worth of guesses.
+  # General first, so a flood spends it before the hour's sign-in guesses.
   unmetered = path.startswith("/icons/") or path == "/stripes.css"
   if not unmetered and not general.check():
     return _limited(request, general, GENERAL_HINT)
@@ -157,8 +149,7 @@ async def _admit(request, call_next):
     return await call_next(request)
   if not wants_html(request):
     return JSONResponse({"error": "Session expired. Reload and sign in."}, 401)
-  # A form submission that lost its session cannot be replayed by landing on
-  # it, and `next` would point at a path with no GET. Send those to the door.
+  # A form post's path may have no GET, so it cannot be `next`.
   if request.method != "GET":
     return see("/login")
   here = path + (f"?{request.url.query}" if request.url.query else "")

@@ -1,7 +1,5 @@
-// The routes tab: each route's providers are checkboxes in a dropdown, and its
-// primary is a select over the URLs of the ones picked. Both write the hidden
-// comma list the field posts, primary first. Picking none leaves the field's
-// empty value (data-empty), not a blank, which would change nothing.
+// Picking no provider posts the field's empty value (data-empty), not a blank,
+// which would change nothing.
 (function () {
   document.querySelectorAll("tr[data-route-pick]").forEach(function (row) {
     var input = row.querySelector("input[data-route-value]");
@@ -57,8 +55,6 @@
       if (d !== except) d.open = false;
     });
   }
-  // One open at a time; a click elsewhere, or a scroll, which would leave it
-  // behind, closes it.
   document.addEventListener("click", function (event) {
     closeAll(event.target.closest && event.target.closest("details.multi-pick"));
   });

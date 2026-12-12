@@ -1,56 +1,28 @@
-"""The racing stripes' colors (visual-direction.md, "Racing stripes").
-
-An instance id is hashed to six bytes, and the bytes pick a small palette:
-
-  bytes 0-1  the first stripe's hue
-  byte 2     the harmony: where the other two hues sit on the wheel
-  bytes 3-5  one per stripe: its lightness nudge and its chroma
-
-Three things keep any id's palette from looking like an accident:
-
-- It is built in OKLCH, where equal steps look equal. A harmony's hues are
-  evenly spaced to the eye, and no host's stripes are louder than another's,
-  which HSL cannot promise (its 50% yellow is far brighter than its 50% blue).
-- The stripes take three separate lightnesses, handed out in the hues' natural
-  order: the one nearest yellow is the lightest, the one nearest violet the
-  darkest. A dark yellow beside a pale blue reads as mud.
-- Warm hues are lifted a little further, because a dark orange is brown.
-
-Each color is then fitted to what a screen can show and written as hex.
-"""
-
 from hashlib import blake2s
 from math import cos, radians, sin
 
-# Hue offsets of the second and third stripes from the first.
 HARMONIES = (
-  (30, 60),  # analogous, stepping one way round the wheel
-  (-30, -60),  # analogous, stepping the other way
-  (30, 180),  # a neighbor, then the complement as an accent
-  (150, 210),  # split complementary
-  (120, 240),  # triadic
+  (30, 60),
+  (-30, -60),
+  (30, 180),
+  (150, 210),
+  (120, 240),
 )
-# Darkest to lightest. The steps are wide enough that the stripes separate
-# even where their hues are close, and for an operator who cannot tell the
-# hues apart.
+# Steps this wide keep the stripes apart for operators who cannot tell hues apart.
 LIGHTNESS = (0.54, 0.65, 0.76)
-NUDGE = 0.05  # How far a byte moves a stripe's lightness, end to end.
-YELLOW = 100  # The OKLCH hue that is lightest by nature.
-LIFT = 0.1  # How much lighter yellow itself is drawn.
+NUDGE = 0.05
+YELLOW = 100
+LIFT = 0.1
 CHROMA = (0.1, 0.18)
 
-# What an install with no id gets: a blue analogous set.
 PLAIN = bytes([0, 255, 0, 0x8C, 0x8C, 0x8C])
 
 
 def _warmth(hue):
-  """1 at yellow, 0 opposite it."""
   return (1 + cos(radians(hue - YELLOW))) / 2
 
 
 def _srgb(lightness, chroma, hue):
-  """OKLCH to linear-light sRGB channels, which leave 0..1 when the color is
-  outside what a screen can show."""
   a, b = chroma * cos(radians(hue)), chroma * sin(radians(hue))
   long = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3
   mid = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3
@@ -67,8 +39,6 @@ def _shows(channels):
 
 
 def _hex(lightness, chroma, hue):
-  """The color as #rrggbb. One a screen cannot show gives up chroma, never
-  lightness or hue, until it fits."""
   if not _shows(_srgb(lightness, chroma, hue)):
     low, high = 0.0, chroma
     for _ in range(16):
@@ -87,7 +57,6 @@ def _hex(lightness, chroma, hue):
 
 
 def palette(instance_id):
-  """The three stripes as (lightness, chroma, hue), in OKLCH."""
   seed = blake2s(instance_id.encode(), digest_size=6).digest() if instance_id else PLAIN
   first = int.from_bytes(seed[:2]) % 360
   hues = [(first + step) % 360 for step in (0, *HARMONIES[seed[2] % len(HARMONIES)])]
@@ -106,16 +75,13 @@ def palette(instance_id):
 
 
 def colors(instance_id):
-  """The three stripe colors for an instance, as #rrggbb."""
   return tuple(_hex(*stripe) for stripe in palette(instance_id))
 
 
 def version(instance_id):
-  """Names one set of colors, for the stylesheet's address."""
   return "".join(c[1:] for c in colors(instance_id))
 
 
 def css(instance_id):
-  """The stylesheet that hands the stripes their colors."""
   one, two, three = colors(instance_id)
   return f":root {{ --stripe-1: {one}; --stripe-2: {two}; --stripe-3: {three}; }}\n"

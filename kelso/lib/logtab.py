@@ -167,12 +167,6 @@ class LogTab:
     LogTab.write_entry(self.path, key, "del", comment)
     self._maybe_compact()
 
-  def last_ts(self) -> str | None:
-    newest = None
-    for ts, *_ in self._records():
-      newest = ts
-    return newest
-
   def history(self, prefix: str = "", suffix: str = "") -> list[tuple[str, Entry]]:
     if prefix:
       LogTab.validate_key(prefix)
@@ -188,7 +182,6 @@ class LogTab:
     return records
 
   def changes(self) -> Iterator[tuple[str, str, Entry]]:
-    """Every record in order, as (operation, key, entry); a clr's key is a prefix."""
     for ts, operation, key, value in self._records():
       yield operation, key, LogTab.Entry(ts=ts, value=value)
 

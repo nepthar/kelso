@@ -5,7 +5,6 @@ for (const button of document.querySelectorAll("dialog [data-close]")) {
   button.addEventListener("click", () => button.closest("dialog").close());
 }
 
-// How long someone guessing at the rate limit takes to hit one of the app's passcodes.
 const UNITS = [["years", 525600], ["days", 1440], ["hours", 60], ["minutes", 1]];
 const SIZES = [[1e12, "trillions"], [1e9, "billions"], [1e6, "millions"], [1e3, "thousands"], [100, "hundreds"], [10, "tens"]];
 
@@ -34,8 +33,6 @@ function showStrength(form, count) {
   cell("unit").textContent = unit;
 }
 
-// A form that makes an account mapping, a passcode's or a grant's, offers the
-// accounts of the app it has chosen.
 for (const form of document.querySelectorAll("form[data-mapping]")) {
   const app = form.querySelector("select[name=app]"), account = form.querySelector("input[name=account]");
   const accounts = form.querySelector("datalist"), note = form.querySelector(".account-note");
@@ -78,7 +75,6 @@ if (change) {
   }
 }
 
-// A table row with data-href opens that page, unless the click was on a control.
 for (const row of document.querySelectorAll("tr[data-href]")) {
   row.addEventListener("click", (e) => {
     if (!e.target.closest("a, button, form")) location.href = row.dataset.href;
@@ -87,8 +83,6 @@ for (const row of document.querySelectorAll("tr[data-href]")) {
 
 for (const dialog of document.querySelectorAll("dialog[data-open-now]")) dialog.showModal();
 
-// Status: pointing at a History graph draws a line through all of them, and
-// says when that was and what each read then (graphs.js).
 const graphs = document.querySelector(".graphs");
 if (graphs) {
   const since = Number(graphs.dataset.since), until = Number(graphs.dataset.until);
@@ -102,7 +96,6 @@ if (graphs) {
   );
 }
 
-// Status: the request log asks for what is new every two seconds while the page shows.
 const requests = document.getElementById("requests");
 if (requests) {
   const body = requests.tBodies[0], empty = document.getElementById("requests-empty");
@@ -135,7 +128,7 @@ if (requests) {
     requests.hidden = !body.rows.length;
     empty.hidden = !requests.hidden;
   }
-  // The next asks only once this one has answered, so none overlap.
+  // setTimeout, not setInterval: polls must not overlap.
   async function poll() {
     await more().catch(() => {});
     setTimeout(poll, 2000);

@@ -19,8 +19,6 @@ logger = logging.getLogger("kelso.gateways")
 
 @dataclass(frozen=True)
 class RouteSpec:
-  """Everything a gateway provider needs to publish one route."""
-
   app: AppID
   port: int
   subdomain: str
@@ -45,7 +43,6 @@ def refuse_foreign_route(domain_name: str, owner: str | None) -> GatewayProvider
 
 
 def route_ip(ctx: KelsoCtx) -> str:
-  """The address gateway providers send traffic to: route_address's first."""
   try:
     address = ctx.config.route_address.first()
   except RouteAddressError as e:
@@ -58,12 +55,8 @@ def route_ip(ctx: KelsoCtx) -> str:
 
 
 class GatewayProvider:
-  # The config `kind` that selects this provider. `get_gateway_provider` builds
-  # its dispatch table from these, so a new provider only has to set one.
   KIND: str = ""
-  # `args` keys that must be present and non-empty in the provider's block.
   REQUIRED_ARGS: tuple[str, ...] = ()
-  # Whether this provider uses `[sign_in]` (and may read its secrets via kelsod).
   SUPPORTS_SIGN_IN: bool = False
 
   @classmethod

@@ -39,9 +39,6 @@ def _fix_phrase(monkeypatch, seed: bytes) -> None:
   monkeypatch.setattr(recovery, "new_entropy", lambda: seed)
 
 
-# --- the phrase -------------------------------------------------------------
-
-
 def test_a_phrase_round_trips_to_its_entropy():
   words = recovery.phrase(NEW_SEED)
   assert len(words) == 12
@@ -90,9 +87,6 @@ def test_the_key_file_answers_for_any_moment_in_its_history(tmp_path):
   assert recovery.read_keyfile(path).master_key == recovery.master_key_from(NEW_SEED)
 
 
-# --- rekey ------------------------------------------------------------------
-
-
 def test_rekey_moves_every_secret_onto_the_new_key(kelso_env, monkeypatch):
   assert kelso_env.run("load", BASIC).returncode == 0
   assert kelso_env.run("secret", "set", "api", input="hunter2").returncode == 0
@@ -104,7 +98,6 @@ def test_rekey_moves_every_secret_onto_the_new_key(kelso_env, monkeypatch):
   _fix_phrase(monkeypatch, NEW_SEED)
   result = kelso_env.run("secret", "rekey")
   assert result.returncode == 0, result.stderr
-  # Shown on stdout, never through logging into the activity log.
   assert recovery.phrase(NEW_SEED)[0] in result.stdout
   assert recovery.phrase(NEW_SEED)[0] not in result.stderr
 
@@ -113,8 +106,6 @@ def test_rekey_moves_every_secret_onto_the_new_key(kelso_env, monkeypatch):
   assert ctx.app_store(BASIC).stored_config("admin_pass").value == admin_pass
   assert ctx.kelso_db.get_secret("api") == "hunter2"
 
-  # Appended, not rewritten: the old record is still there as written, and the
-  # one now in effect is readable under the new key alone.
   blobs = _secret_blobs(app_log)
   assert _fernet(OLD_KEY).decrypt(blobs[0].encode())
   new = _fernet(recovery.master_key_from(NEW_SEED))
@@ -144,14 +135,12 @@ def test_a_backup_from_before_a_rekey_restores(kelso_env, monkeypatch, backup_cl
   _fix_phrase(monkeypatch, NEW_SEED)
   rekeyed = kelso_env.run("secret", "rekey")
   assert rekeyed.returncode == 0, rekeyed.stderr
-  # The repository moved to the password the new phrase derives.
   assert [b.id for b in _backups(kelso_env, BASIC)] == [backup_id]
 
   restored = kelso_env.run("restore", BASIC, backup_id, "-y")
   assert restored.returncode == 0, restored.stderr
   ctx = _ctx(kelso_env)
   assert ctx.app_store(BASIC).stored_config("admin_pass").value == admin_pass
-  # And restoring appended it under the current key.
   latest = _secret_blobs(ctx.config.app_config_path(BASIC))[-1]
   _fernet(recovery.master_key_from(NEW_SEED)).decrypt(latest.encode())
 
@@ -171,9 +160,6 @@ def test_rekey_refuses_while_the_backup_disk_is_missing(
   assert kelso_env.master_keyfile.read_text() == before
 
 
-# --- showing the phrase -----------------------------------------
-
-
 def test_recovery_phrase_shows_the_words_on_file(kelso_env):
   result = kelso_env.run("secret", "recovery-phrase")
   assert result.returncode == 0, result.stderr
@@ -189,7 +175,6 @@ def test_a_root_without_a_seed_is_told_to_rekey(kelso_env):
   doctor = kelso_env.run("doctor")
   assert "kelso secret rekey" in doctor.stdout + doctor.stderr
 
-  # Secrets are refused rather than stored in the clear.
   refused = kelso_env.run("config", BASIC, "admin_pass=-", input="x")
   assert refused.returncode != 0
   assert "No recovery phrase" in refused.stderr
@@ -220,9 +205,6 @@ def test_rekey_keeps_a_change_that_was_already_pending(kelso_env, monkeypatch):
   ps = kelso_env.run("ps").stdout
   row = next(line for line in ps.splitlines() if line.startswith(BASIC)).split()
   assert row[2] == "restart"
-
-
-# --- what counts as a change ---------------------------------------------------
 
 
 def _store(tmp_path):

@@ -14,7 +14,6 @@ KLSO_TAR_SUFFIX = ".klso.tar.gz"
 
 KLSO_MD_CUTOFF_KB = 128
 
-# Groups: language, path, and an optional ":+x".
 KLSO_MD_FILE_PATTERN = re.compile(r'^```(\w*)\s+klso_path="([^"]+?)(:\+x)?"\s*$')
 
 
@@ -196,7 +195,6 @@ def load_bundle(path: Path) -> KelsoApp:
   name = path.name
 
   if name.endswith(BundleFolder.SUFFIX):
-    # Known: If name ends with .klso after could_be_bundle, it has a toml file.
     return load_bundle_folder(path, AppID(name.removesuffix(BundleFolder.SUFFIX)))
 
   if name.endswith(BundleMdFile.SUFFIX):

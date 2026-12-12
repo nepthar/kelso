@@ -33,7 +33,6 @@ class CloudflareTunnelGatewayProvider(GatewayProvider):
 
   API_BASE = "https://api.cloudflare.com/client/v4"
   COMMENT_PREFIX = "kelso:"
-  # Every tunnel config ends with a catch-all; ingress rules go before it.
   CATCH_ALL = {"service": "http_status:404"}
 
   @classmethod
@@ -78,7 +77,6 @@ class CloudflareTunnelGatewayProvider(GatewayProvider):
     kelso_domain: str,
     route_address: str,
     zone_id: str = "",
-    # A string when it comes from config.toml, where every arg is one.
     timeout: float | str = 30.0,
   ):
     self.account_id = account_id
@@ -89,8 +87,6 @@ class CloudflareTunnelGatewayProvider(GatewayProvider):
     self._zone_id = zone_id or None
     self._timeout = float(timeout)
     self._session = requests.Session()
-
-  # ── low-level request helper ──────────────────────────────────────────
 
   def _failure(self, method: str, path: str, resp: requests.Response) -> str:
     try:
@@ -135,8 +131,6 @@ class CloudflareTunnelGatewayProvider(GatewayProvider):
       raise GatewayProviderError(self._failure(method, path, resp))
     return body.get("result") if isinstance(body, dict) else body
 
-  # ── zone ──────────────────────────────────────────────────────────────
-
   def zone_id(self) -> str:
     if self._zone_id is None:
       zones = self._request("GET", "/zones", params={"name": self.kelso_domain}) or []
@@ -147,8 +141,6 @@ class CloudflareTunnelGatewayProvider(GatewayProvider):
         )
       self._zone_id = str(zones[0]["id"])
     return self._zone_id
-
-  # ── tunnel ingress ────────────────────────────────────────────────────
 
   def _config(self) -> dict:
     result = (
@@ -173,8 +165,6 @@ class CloudflareTunnelGatewayProvider(GatewayProvider):
 
   def _write_rules(self, config: dict, rules: list[dict]) -> None:
     self._put_config({**config, "ingress": [*rules, self.CATCH_ALL]})
-
-  # ── dns ───────────────────────────────────────────────────────────────
 
   def _dns_record(self, hostname: str) -> dict | None:
     records = (
@@ -209,8 +199,6 @@ class CloudflareTunnelGatewayProvider(GatewayProvider):
 
   def _hostname(self, subdomain: str | None, domain: str) -> str:
     return f"{subdomain}.{domain}" if subdomain else domain
-
-  # ── GatewayProvider interface ───────────────────────────────────────────
 
   def validate(self) -> list[str]:
     try:

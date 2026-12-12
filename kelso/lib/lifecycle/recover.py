@@ -38,9 +38,6 @@ def held_apps(ctx: KelsoCtx) -> list[AppID]:
   return [AppID(raw) for raw in sorted(ids)]
 
 
-# --- purge -------------------------------------------------------------------
-
-
 def purge(ctx: KelsoCtx) -> list[AppID]:
   purged = []
   for app in held_apps(ctx):
@@ -63,18 +60,12 @@ def purge(ctx: KelsoCtx) -> list[AppID]:
   return purged
 
 
-# --- restoring everything -------------------------------------------------------
-
-
 @dataclass
 class RecoverResult:
   kelso_id: str
   restored: list[str] = field(default_factory=list)
-  # "<app>: <what went wrong>" for each app that did not come back.
   failed: list[str] = field(default_factory=list)
-  # Whether backups/ now points at where the backups were restored from.
   linked: bool = False
-  # Mirrored repos fetched again, and "<repo>: <error>" for those that were not.
   mirrored: list[str] = field(default_factory=list)
   unmirrored: list[str] = field(default_factory=list)
 

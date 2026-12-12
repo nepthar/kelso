@@ -1,10 +1,10 @@
 #!/bin/sh
-# /venv is a temp volume. uv sync recreates it if the image Python no longer matches.
+# /venv is a temp volume; uv sync recreates it if the image's Python changed.
 set -eu
 
 uv sync --frozen --no-dev --project /app
-# Traefik makes a new certificate at every start unless it is given one, and a
-# browser's exception is for one certificate.
+# Else Traefik makes a new certificate every start, and a browser's exception
+# is for one certificate.
 if [ ! -s /traefik/admin.crt ] || [ ! -s /traefik/admin.key ]; then
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
     -days 3650 -subj "/CN=Kelso Gateway admin" \

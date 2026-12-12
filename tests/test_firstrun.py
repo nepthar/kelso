@@ -73,7 +73,6 @@ def test_the_page_answers_only_to_its_code():
 
     status, page = fetch(url, {**answers(setup), "code": setup.code})
     assert status == 200 and "password has been saved" in page
-    # Nothing is left to serve a stylesheet once this page is sent.
     assert "<style>" in page and "<link" not in page
     assert saved == ["long enough"] and setup.done
   finally:

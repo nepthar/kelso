@@ -27,7 +27,6 @@ from kelso.lib.store import FAILED, STOPPED_BY_OPERATOR
 class UpdateResult:
   previous: str | None
   version: str
-  # The backup of the version it replaced; None when told not to take one.
   backup: str | None
   was_running: bool
   started: bool = False

@@ -1,4 +1,3 @@
-// The Settings page: picking a theme previews it here, before Save.
 (function () {
   var theme = document.getElementById("theme");
   theme.addEventListener("change", function () {

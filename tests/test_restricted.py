@@ -58,7 +58,6 @@ def test_restricted_compose_puts_units_behind_kproxy(tmp_path):
   }
   assert db["depends_on"] == {"kproxy": {"condition": "service_healthy"}}
 
-  # Routes are published on kproxy, in route-name order, and relayed in.
   assert proxy["ports"] == ["41001:20000/udp", "41000:20001"]
   assert "-ingress" not in proxy["command"]
   assert proxy["networks"] == {
@@ -92,7 +91,6 @@ def test_rules_file_allows_every_connection_and_relays_every_route(kelso_env):
     "ingress udp :20000 dns main:53",
     "ingress tcp :20001 main main:8080",
   ]
-  # The ports kproxy publishes are the listeners those rules open.
   spec = _spec("restricted-demo")
   ports = make_compose_dict(spec, data)["services"]["kproxy"]["ports"]
   assert [p.split(":")[-1] for p in ports] == ["20000/udp", "20001"]
@@ -235,7 +233,6 @@ def _outbound_of(spec, ctx=None):
 
 
 def _network_of(spec, ctx=None):
-  # The mode item comes after any app-chosen address, which is always danger.
   return _outbound_of(spec, ctx)[-1]
 
 
@@ -256,7 +253,6 @@ def _run_data(app: str):
 def test_a_forward_follows_its_config_and_a_bad_value_blocks_start(kelso_env):
   _write(kelso_env, FORWARD)
   assert kelso_env.run("load", "restricted-demo").returncode == 0
-  # Unset config leaves the connection out; the missing value blocks start already.
   assert "http nas" not in _run_data("restricted-demo").restricted.rules
 
   set_ok = kelso_env.run("config", "restricted-demo", "nas_address=10.0.0.5:5000")
@@ -291,7 +287,6 @@ def test_the_card_says_what_a_restricted_app_may_reach(kelso_env):
   )
   shown = kelso_env.run("load", "restricted-demo")
   assert "open — reaches any internet or LAN host, unlogged" in shown.stdout
-  # Nothing holds an open app to its web hosts, so they are not listed.
   assert "api.weather.com" not in shown.stdout
 
 

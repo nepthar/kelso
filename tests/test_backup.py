@@ -7,7 +7,7 @@ import yaml
 
 from kelso.lib import backup as backup_lib
 from kelso.lib.apps import read_last_app_action
-from kelso.lib.backup import Backup, BackupKeep, backup_due, expired
+from kelso.lib.backup import Backup, BackupKeep, expired, next_backup_at
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.rootfs import ROOTFS_IMAGE, run_as_root
@@ -48,9 +48,6 @@ def _ps_row(kelso_env, app: str) -> list[str]:
   return next(line for line in out.splitlines() if line.startswith(app)).split()
 
 
-# --- taking backups -------------------------------------------------------------
-
-
 def test_a_backup_holds_data_config_and_bundle_at_fixed_paths(kelso_env):
   assert kelso_env.run("load", BASIC).returncode == 0
   volume = kelso_env.volumes_root / "data" / BASIC / "config"
@@ -63,7 +60,6 @@ def test_a_backup_holds_data_config_and_bundle_at_fixed_paths(kelso_env):
   assert f"{volume.resolve()}:{base}/data/config:ro" in mounts
   bundle = kelso_env.run_root / BASIC / "app_bundle"
   assert f"{bundle.resolve()}:{base}/app_bundle:ro" in mounts
-  # The password reaches restic through the environment, never the arguments.
   assert "-e" in backup and "RESTIC_PASSWORD" in backup
   assert not any(arg.startswith("RESTIC_PASSWORD=") for arg in backup)
 
@@ -134,9 +130,6 @@ def test_a_backup_knows_its_size_and_can_be_deleted(kelso_env):
   assert any("prune" in args for args in _runs(kelso_env, RESTIC_IMAGE))
 
 
-# --- bulk volumes ----------------------------------------------------------------
-
-
 BULK_APP = """\
 [app]
 version = "1.0.0"
@@ -168,7 +161,6 @@ def test_bulk_volumes_are_only_backed_up_when_turned_on(kelso_env):
   assert "movies" in listed.stdout and "off" in listed.stdout
   turned = kelso_env.run("config", "bulk-demo", "backup.movies=on")
   assert turned.returncode == 0, turned.stderr
-  # Not something a running app has to pick up.
   assert _ps_row(kelso_env, "bulk-demo")[2] == "ready"
 
   backup_id = _back_up(kelso_env, "bulk-demo")
@@ -192,9 +184,6 @@ def test_only_bulk_volumes_can_be_toggled(kelso_env):
   assert "no config named 'backup.nope'" in missing.stderr
 
 
-# --- where backups go ---------------------------------------------------------------
-
-
 def test_a_dangling_backups_link_is_refused(kelso_env, tmp_path):
   backups = kelso_env.root / "backups"
   if backups.exists():
@@ -205,7 +194,6 @@ def test_a_dangling_backups_link_is_refused(kelso_env, tmp_path):
   refused = kelso_env.run("backup", "run")
   assert refused.returncode == 1
   assert "not there" in refused.stderr
-  # Nothing was written in its place on the local disk.
   assert backups.is_symlink()
 
 
@@ -238,9 +226,6 @@ def test_a_bad_schedule_is_a_config_error(kelso_env):
   assert "[backup] schedule" in result.stderr
 
 
-# --- restoring ----------------------------------------------------------------------
-
-
 def test_restore_brings_a_data_volume_back(kelso_env):
   assert kelso_env.run("load", BASIC).returncode == 0
   volume = kelso_env.volumes_root / "data" / BASIC / "config"
@@ -264,7 +249,6 @@ def test_restore_brings_a_data_volume_back(kelso_env):
   )
   data_root = (kelso_env.volumes_root / "data" / BASIC).resolve()
   assert put_back[-1].startswith(f"set -e; rm -rf -- {data_root / 'config'}; cp -a -- ")
-  # And the scratch space restic restored into is gone afterwards.
   assert not (kelso_env.root / "var" / "temp" / "restore" / BASIC).exists()
 
 
@@ -281,8 +265,6 @@ def test_restore_rebuilds_a_removed_app(kelso_env):
   assert restored.returncode == 0, restored.stderr
   assert kelso_env.app_logtab(app_id).is_file()
 
-  # compose.yml is regenerated rather than copied back, so the host ports it
-  # publishes are the ones kelsodb has just re-allocated.
   compose = yaml.safe_load((kelso_env.run_root / app_id / "compose.yml").read_text())
   assert compose["services"]["main"]["ports"] == [
     "127.0.0.1:41000:8080",
@@ -371,9 +353,6 @@ def test_backup_list_shows_newest_first(kelso_env):
   assert rows[0][0] > rows[1][0]
 
 
-# --- update -----------------------------------------------------------------------
-
-
 def test_update_without_a_backup_disk_changes_nothing_unless_told(kelso_env, tmp_path):
   assert kelso_env.run("load", BASIC).returncode == 0
   backups = kelso_env.root / "backups"
@@ -438,9 +417,6 @@ def test_a_held_lock_still_refuses_the_update(kelso_env):
   assert refused.returncode == 1
   assert "Nothing changed" in refused.stderr
   assert "already locked" in refused.stderr
-
-
-# --- retention ---------------------------------------------------------------------
 
 
 def _b(name: str, reason: str, time: str) -> Backup:
@@ -512,9 +488,6 @@ def test_a_second_backup_in_the_same_second_does_nothing(kelso_env, monkeypatch)
   assert len(_backups(kelso_env, "ports-demo")) == 1
 
 
-# --- the schedule -------------------------------------------------------------------
-
-
 def _scheduled(kelso_env) -> KelsoCtx:
   config = kelso_env.config
   config.write_text(config.read_text() + '\n[backup]\nschedule = "0 3 * * *"\n')
@@ -525,14 +498,13 @@ def test_without_a_schedule_no_backup_is_ever_due(kelso_env):
   ctx = _ctx(kelso_env)
   assert ctx.config.backup.schedule is None
   started = datetime(2026, 10, 7, 12, 0)
-  assert not backup_due(ctx, since=started, now=datetime(2027, 10, 8, 3, 0))
+  assert next_backup_at(ctx, since=started) is None
 
 
 def test_the_schedule_is_due_once_its_time_passes(kelso_env):
   ctx = _scheduled(kelso_env)
   started = datetime(2026, 10, 7, 12, 0)
-  assert not backup_due(ctx, since=started, now=datetime(2026, 10, 8, 2, 59))
-  assert backup_due(ctx, since=started, now=datetime(2026, 10, 8, 3, 0))
+  assert next_backup_at(ctx, since=started) == datetime(2026, 10, 8, 3, 0)
 
 
 def test_a_scheduled_run_resets_the_clock(kelso_env):
@@ -548,11 +520,7 @@ def test_a_scheduled_run_resets_the_clock(kelso_env):
     }
   )
   started = datetime(2026, 10, 1)
-  assert not backup_due(ctx, since=started, now=datetime(2026, 10, 8, 23, 0))
-  assert backup_due(ctx, since=started, now=datetime(2026, 10, 9, 3, 0))
-
-
-# --- what does and does not need a container ------------------------------------
+  assert next_backup_at(ctx, since=started) == datetime(2026, 10, 9, 3, 0)
 
 
 def test_a_colon_in_a_path_is_refused(tmp_path):
@@ -645,5 +613,4 @@ def test_a_backup_says_what_restic_is_doing(kelso_env):
   taken = kelso_env.run("backup", "run", "ports-demo")
   assert "restic: back up ports-demo" in taken.stderr
   assert "files," in taken.stderr and " new of " in taken.stderr
-  # The containers kelso runs as root are its own business.
   assert "throwaway" not in taken.stderr

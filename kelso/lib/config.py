@@ -38,15 +38,13 @@ VAR_DIRS = (
   "lock",
 )
 
-# Under `$kelso/conf/`: the master key, kelsodb, and one logtab per app in apps/.
 CONF_DIR = "conf"
 MASTER_KEYFILE = "master.key"
 
 REPOS_DIR = "repos"
 
-# Built-in noop provider tag. Always present; operators may not redefine it.
+# Operators may not redefine it.
 NONE_GATEWAY_PROVIDER_TAG = "none"
-# Domain used for route URLs when a route is unassigned or assigned to none.
 PLACEHOLDER_DOMAIN = "kelso.localhost"
 # A gateway provider arg ending in this names a host secret instead of holding
 # the value: `password_secret = "gateway_provider.web.password"`.
@@ -82,8 +80,6 @@ GatewayProviderKind = Literal[
   "kelso_gw_remote",
   "noop",
 ]
-# The app a `kelso_gw` gateway provider sends routes to, unless its `app` arg
-# names another.
 GATEWAY_APP = "net.klso.kelso-gw"
 
 
@@ -107,7 +103,6 @@ def _expand_path(
 
 
 def docker_in_vm() -> bool:
-  """Whether docker runs in a VM, as Docker Desktop does: see `show_to_docker`."""
   return sys.platform == "darwin"
 
 
@@ -137,24 +132,17 @@ class HostVolumeEntry(BaseModel):
 class BackupKeep(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
-  # Scheduled backups: the newest of each of the last n days, weeks and months.
   daily: int = Field(default=3, ge=0)
   weekly: int = Field(default=2, ge=0)
   monthly: int = Field(default=1, ge=0)
-  # Ones you asked for. Those taken before an update or a restore are kept
-  # apart, the newest one of each, so they never push these out.
   manual: int = Field(default=5, ge=0)
 
 
 class BackupEntry(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
-  # When kelsod backs everything up, as a cron schedule in local time. None,
-  # the default, schedules nothing: `kelso system init` writes one into config.toml,
-  # and taking it out turns scheduled backups off.
+  # Local time. None schedules nothing; `kelso system init` writes one.
   schedule: str | None = None
-  # Refuse unless `backups/` resolves onto another filesystem than the kelso
-  # root: the share it links into is mounted.
   require_mount: bool = False
   keep: BackupKeep = Field(default_factory=BackupKeep)
 
@@ -162,20 +150,13 @@ class BackupEntry(BaseModel):
 class KelsodEntry(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
-  # Also listen on this TCP port, for an ssh tunnel or a container the admin
-  # socket cannot reach into. None, the default, is the socket alone.
   port: int | None = Field(default=None, ge=1, le=65535)
-  # The address for `port`. Anything but loopback is the network, and the admin
-  # API has no authentication.
+  # The admin API has no authentication: anything but loopback is the network.
   host: str = "127.0.0.1"
-  # Also serve the sign-in API on this TCP port of `host`, for a gateway app
-  # in a container its socket cannot reach into (Docker Desktop).
+  # For a gateway container its socket cannot reach into (Docker Desktop).
   sign_in_port: int | None = Field(default=None, ge=1, le=65535)
-  # kelso's scheduled jobs when kelsod starts: "on_startup" runs each at once,
-  # "skip" counts each as just run, so it waits for its schedule.
   startup_jobs: Literal["on_startup", "skip"] = "on_startup"
-  # What kelsod's `kelso up` starts when it starts: everything ("apps"), only
-  # the services, or nothing. run_group always starts with kelsod regardless.
+  # run_group always starts with kelsod regardless.
   up_at_boot: Literal["none", "services", "apps"] = "apps"
 
 
@@ -186,7 +167,6 @@ class ConfigFile(BaseModel):
   subnet_pool: str = DEFAULT_SUBNET_POOL
   route_address: str = ""
   link_address: str = ""
-  # Whether `--dev` may load an app here: see `refuse_dev_load`.
   dev_mode: bool = False
   default_gateway_provider: str = NONE_GATEWAY_PROVIDER_TAG
   gateway_provider: dict[str, GatewayProviderEntry] = Field(default_factory=dict)
@@ -200,8 +180,7 @@ class HostVolume:
   tag: str
   path: Path
   readonly: bool = False
-  # When true, refuse unless `path` is an active mount point (NFS, etc.).
-  # The bare path can exist as an empty directory when the mount is down.
+  # A down mount leaves the bare path as an empty directory.
   require_mount: bool = False
 
 
@@ -260,7 +239,6 @@ class Config:
 
   @property
   def link_address(self) -> str:
-    """Where people reach a route's host port."""
     if self._link_address:
       return self._link_address
     try:
@@ -408,8 +386,7 @@ def load_config_file(config_file: str | Path) -> Config:
   except tomllib.TOMLDecodeError as e:
     raise ValueError(f"config {config_path}: not valid TOML\n  {e}") from e
 
-  # Soft-fail section: validated after the hard schema so a typo here cannot
-  # take down every kelso command (see `_resolve_repos`).
+  # Validated after the hard schema so a typo here cannot break every command.
   repo_raw = data.get("repo", {})
   parse_data = {k: v for k, v in data.items() if k != "repo"}
 
@@ -471,7 +448,6 @@ def load_config_file(config_file: str | Path) -> Config:
   )
 
 
-# Settings config.toml no longer has, and what to do with one.
 _DROPPED_KEYS = {
   "kelso_address": "renamed; change it to route_address",
   "repos_root": "no longer a setting; delete the line",
@@ -621,7 +597,6 @@ def _resolve_repos(entries: Any, repos_root: Path, ep) -> dict[str, Repo]:
   return repos
 
 
-# Where kelso looks for a root, in order, when nothing names one.
 ROOT_LOCATIONS = [Path("~/kelso"), Path("~/.local/kelso"), Path("/kelso")]
 
 

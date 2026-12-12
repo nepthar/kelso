@@ -52,7 +52,7 @@ def _spec(body: str, app_id: str = "io.test.example"):
   return AppSpec.from_bytes(body.encode(), AppID(app_id), Path("manifest.toml"))
 
 
-ROUTES = """
+HEAD = """
 [app]
 version = "0.1.0"
 network_mode = "open"
@@ -62,73 +62,86 @@ subdomain = { default = "photos" }
 
 [run.main]
 image = "alpine:latest"
+"""
 
+ROUTES = f"""{HEAD}
 [run.main.routes]
-main    = { port = "8080" }
-api     = { port = "8081" }
-admin   = { port = "8082", admin = true }
-default = { port = "8083", admin = true }
+main    = {{ port = "8080" }}
+api     = {{ port = "8081" }}
+admin   = {{ port = "8082", admin = true }}
+default = {{ port = "8083", admin = true }}
 
 [run.main.ports]
-metrics = { port = "9090:9091/udp" }
+metrics = {{ port = "9090:9091/udp" }}
 """
 
 
-# ── resolution ────────────────────────────────────────────────────────────
-def test_admin_defaults_to_false():
-  spec = _spec(ROUTES)
-  assert spec.routes["main"].admin is False
-  assert spec.routes["api"].admin is False
+def _two_units(web_route: str, worker_route: str) -> str:
+  return f"""
+[app]
+version = "0.1.0"
+main = "web"
+network_mode = "open"
+
+[adv_config]
+subdomain = {{ default = "photos" }}
+
+[run.web]
+image = "alpine:latest"
+[run.web.routes]
+{web_route}
+
+[run.worker]
+image = "alpine:latest"
+[run.worker.routes]
+{worker_route}
+"""
 
 
-def test_admin_true_resolved():
-  spec = _spec(ROUTES)
-  assert spec.routes["default"].admin is True
-  assert spec.routes["admin"].admin is True
+DUPLICATE_ROUTE = _two_units('dash = { port = "8080" }', 'dash = { port = "8081" }')
+
+
+def _routes(routes: str) -> str:
+  return f"{HEAD}[run.main.routes]\n{routes}\n"
+
+
+def _env(**values: str) -> str:
+  pairs = ", ".join(f'{name} = "{value}"' for name, value in values.items())
+  return f"{HEAD}env = {{ {pairs} }}\n"
+
+
+@pytest.mark.parametrize(
+  "name, admin",
+  [("main", False), ("api", False), ("admin", True), ("default", True)],
+)
+def test_admin_is_false_unless_declared(name, admin):
+  assert _spec(ROUTES).routes[name].admin is admin
 
 
 def test_scheme_https_resolved():
   spec = _spec(
-    """
-[app]
-version = "0.1.0"
-network_mode = "open"
-
-[adv_config]
-subdomain = { default = "photos" }
-
-[run.main]
-image = "alpine:latest"
-
-[run.main.routes]
-main  = { port = "8080" }
-admin = { port = "8443:8443", scheme = "https" }
-"""
+    _routes(
+      'main  = { port = "8080" }\nadmin = { port = "8443:8443", scheme = "https" }'
+    )
   )
   assert spec.routes["main"].scheme == "http"
   assert spec.routes["admin"].scheme == "https"
 
 
-def test_primary_route_subdomain_is_bare_app_subdomain():
-  spec = _spec(ROUTES)
-  main = spec.routes["main"]
-  assert main.subdomain("photos") == "photos"
-  assert main.admin is False
-
-
-def test_named_route_subdomain_is_prefixed():
-  spec = _spec(ROUTES)
-  assert spec.routes["api"].subdomain("photos") == "api-photos"
-  assert spec.routes["admin"].subdomain("photos") == "admin-photos"
+@pytest.mark.parametrize(
+  "name, subdomain",
+  [("main", "photos"), ("api", "api-photos"), ("admin", "admin-photos")],
+  ids=["primary is bare", "named is prefixed", "admin is prefixed"],
+)
+def test_route_subdomain(name, subdomain):
+  assert _spec(ROUTES).routes[name].subdomain("photos") == subdomain
 
 
 def test_port_spec_parsed_onto_route():
   spec = _spec(ROUTES)
-  # bare "8080" -> host auto-assigned, container 8080
   main = spec.routes["main"]
   assert (main.host_port, main.container_port) == (-1, 8080)
   assert main.needs_allocation is True
-  # "9090:9091/udp" -> host 9090, container 9091, udp (no allocation)
   metrics = spec.ports["metrics"]
   assert (metrics.host_port, metrics.container_port, metrics.proto) == (
     9090,
@@ -141,38 +154,16 @@ def test_port_spec_parsed_onto_route():
 def test_routes_report_their_run_unit():
   spec = _spec(ROUTES)
   assert {r.run_unit_name for r in spec.routes.values()} == {"main"}
-  # the resolved port also lands on the run unit's port map
   assert set(spec.run_units["main"].routes) == {"main", "api", "admin", "default"}
   assert set(spec.run_units["main"].ports) == {"metrics"}
 
 
 def test_routes_across_multiple_run_units():
-  spec = _spec(
-    """
-[app]
-version = "0.1.0"
-main = "web"
-network_mode = "open"
-
-[adv_config]
-subdomain = { default = "photos" }
-
-[run.web]
-image = "alpine:latest"
-[run.web.routes]
-main = { port = "8080" }
-
-[run.worker]
-image = "alpine:latest"
-[run.worker.routes]
-metrics = { port = "9090" }
-"""
-  )
+  spec = _spec(_two_units('main = { port = "8080" }', 'metrics = { port = "9090" }'))
   assert spec.routes["main"].run_unit_name == "web"
   assert spec.routes["metrics"].run_unit_name == "worker"
 
 
-# ── assigned-route filtering (lifecycle) ───────────────────────────────────
 def test_assigned_routes_skips_none_and_unassigned():
   spec = _spec(ROUTES)
   run_data = _run_data(spec, providers={"main": ("web",), "api": ()})
@@ -210,7 +201,6 @@ def test_the_first_provider_gives_a_route_its_url():
   )
   for order, url in [
     (("pangolin", "npm"), "https://photos.example.com"),
-    # Take the primary out and the next one up is the primary.
     (("npm",), "https://photos.home.lan"),
   ]:
     route = _assigned(spec, "main", providers=order)
@@ -264,7 +254,6 @@ def test_gateway_providers_refuse_a_bad_set(raw, match):
     parse_gateway_providers("main", raw)
 
 
-# ── validation ────────────────────────────────────────────────────────────
 def test_routes_need_no_subdomain_in_the_manifest():
   errors = _validate_routes(
     _model(
@@ -284,289 +273,73 @@ admin = { port = "8082" }
 
 
 def test_duplicate_route_name_across_units_is_rejected():
-  errors = _validate_routes(
-    _model(
-      """
-[app]
-version = "0.1.0"
-network_mode = "open"
-
-[adv_config]
-subdomain = { default = "photos" }
-
-[run.a]
-image = "alpine:latest"
-[run.a.routes]
-dash = { port = "8080" }
-
-[run.b]
-image = "alpine:latest"
-[run.b.routes]
-dash = { port = "8081" }
-"""
-    )
-  )
+  errors = _validate_routes(_model(DUPLICATE_ROUTE))
   assert any("dash" in e and "declared more than once" in e for e in errors)
 
 
-def test_duplicate_route_name_never_reaches_a_spec():
-  with pytest.raises(ConfigError, match="declared more than once"):
-    _spec(
-      """
-[app]
-version = "0.1.0"
-main = "web"
-network_mode = "open"
-
-[adv_config]
-subdomain = { default = "photos" }
-
-[run.web]
-image = "alpine:latest"
-[run.web.routes]
-dash = { port = "8080" }
-
-[run.worker]
-image = "alpine:latest"
-[run.worker.routes]
-dash = { port = "8081" }
-"""
-    )
-
-
 def test_host_network_mode_forbids_routes():
-  errors = _validate_routes(
-    _model(
-      """
-[app]
-version = "0.1.0"
-network_mode = "host"
-
-[adv_config]
-subdomain = { default = "photos" }
-
-[run.main]
-image = "alpine:latest"
-[run.main.routes]
-admin = { port = "8082" }
-"""
-    )
-  )
+  manifest = _routes('admin = { port = "8082" }').replace('"open"', '"host"')
+  errors = _validate_routes(_model(manifest))
   assert any("host" in e for e in errors)
 
 
-def test_route_and_port_may_not_share_a_name():
-  with pytest.raises(ConfigError, match="declared more than once"):
-    _spec(
-      """
-[app]
-version = "0.1.0"
-network_mode = "open"
-
-[adv_config]
-subdomain = { default = "photos" }
-
-[run.main]
-image = "alpine:latest"
-[run.main.routes]
-dash = { port = "8080" }
-[run.main.ports]
-dash = { port = "8081/udp" }
-"""
-    )
-
-
-# ── schema ────────────────────────────────────────────────────────────────
-def test_route_refuses_a_proto():
-  with pytest.raises(ConfigError, match=r"\[run.<unit>.ports\]"):
-    _spec(
-      """
-[app]
-version = "0.1.0"
-network_mode = "open"
-
-[adv_config]
-subdomain = { default = "photos" }
-
-[run.main]
-image = "alpine:latest"
-[run.main.routes]
-dns = { port = "53/udp" }
-"""
-    )
+@pytest.mark.parametrize(
+  "manifest, match",
+  [
+    (DUPLICATE_ROUTE, "declared more than once"),
+    (
+      _routes(
+        'dash = { port = "8080" }\n[run.main.ports]\ndash = { port = "8081/udp" }'
+      ),
+      "declared more than once",
+    ),
+    (_routes('dns = { port = "53/udp" }'), r"\[run.<unit>.ports\]"),
+    (_routes('bad = { port = "not-a-port" }'), "is not a port number"),
+    (_routes('bad = { port = "8080", scheme = "ftp" }'), None),
+    (
+      '[app]\nversion = "0.1.0"\nnetwork_mode = "open"\n\n'
+      '[routes]\nsite = { audience = "web" }\n',
+      None,
+    ),
+    (_env(BASE_URL="${routes.nope}"), "not a known substitution"),
+    (_env(BASE_URL="${volumes.data}"), "not a known substitution"),
+    (_env(HOST="${klso.host}"), "not a known substitution"),
+  ],
+  ids=[
+    "route name on two units",
+    "route and port share a name",
+    "route with a proto",
+    "port that is not a number",
+    "unknown scheme",
+    "removed top-level routes section",
+    "env names an undeclared route",
+    "env names an unknown dotted key",
+    "env names an unknown klso key",
+  ],
+)
+def test_a_bad_manifest_never_reaches_a_spec(manifest, match):
+  with pytest.raises(ConfigError, match=match):
+    _spec(manifest)
 
 
-def test_invalid_port_spec_rejected():
-  with pytest.raises(ConfigError, match="is not a port number"):
-    _spec(
-      """
-[app]
-version = "0.1.0"
-network_mode = "open"
-
-[adv_config]
-subdomain = { default = "photos" }
-
-[run.main]
-image = "alpine:latest"
-[run.main.routes]
-bad = { port = "not-a-port" }
-"""
-    )
-
-
-def test_unknown_scheme_value_rejected():
-  with pytest.raises(ConfigError):
-    _spec(
-      """
-[app]
-version = "0.1.0"
-network_mode = "open"
-
-[adv_config]
-subdomain = { default = "photos" }
-
-[run.main]
-image = "alpine:latest"
-[run.main.routes]
-bad = { port = "8080", scheme = "ftp" }
-"""
-    )
-
-
-def test_removed_top_level_routes_section_rejected():
-  # A top-level [routes] is refused.
-  with pytest.raises(ConfigError):
-    _spec(
-      """
-[app]
-version = "0.1.0"
-network_mode = "open"
-
-[routes]
-site = { audience = "web" }
-"""
-    )
-
-
-# ── ${routes.<name>} references in [run.*.env] ────────────────────────────
-def test_env_may_reference_any_declared_route():
-  # Resolving it needs an allocated route; see test_compose.py for the value.
-  spec = _spec(
-    """
-[app]
-version = "0.1.0"
-network_mode = "open"
-
-[adv_config]
-subdomain = { default = "photos" }
-
-[run.main]
-image = "alpine:latest"
-env = { BASE_URL = "${routes.main}", ADMIN = "${routes.admin}" }
-[run.main.routes]
-main = { port = "8080" }
-admin = { port = "8082" }
-"""
-  )
-  assert spec.run_units["main"].environment["BASE_URL"] == "${routes.main}"
-  assert spec.run_units["main"].environment["ADMIN"] == "${routes.admin}"
-
-
-def test_env_may_reference_a_route_on_another_run_unit():
-  spec = _spec(
-    """
-[app]
-version = "0.1.0"
-network_mode = "open"
-
-[adv_config]
-subdomain = { default = "photos" }
-
-[run.main]
-image = "alpine:latest"
-env = { PEER = "${routes.api}" }
-
-[run.api]
-image = "alpine:latest"
-[run.api.routes]
-api = { port = "8080" }
-"""
-  )
-  assert spec.run_units["main"].environment["PEER"] == "${routes.api}"
-
-
-def test_env_reference_to_an_undeclared_route_is_rejected():
-  with pytest.raises(ConfigError, match="not a known substitution"):
-    _spec(
-      """
-[app]
-version = "0.1.0"
-network_mode = "open"
-
-[adv_config]
-subdomain = { default = "photos" }
-
-[run.main]
-image = "alpine:latest"
-env = { BASE_URL = "${routes.nope}" }
-"""
-    )
-
-
-def test_env_reference_to_an_unknown_dotted_key_is_rejected():
-  with pytest.raises(ConfigError, match="not a known substitution"):
-    _spec(
-      """
-[app]
-version = "0.1.0"
-network_mode = "open"
-
-[adv_config]
-subdomain = { default = "photos" }
-
-[run.main]
-image = "alpine:latest"
-env = { BASE_URL = "${volumes.data}" }
-"""
-    )
-
-
-def test_env_may_reference_klso_keys():
-  spec = _spec(
-    """
-[app]
-version = "0.1.0"
-network_mode = "open"
-
-[adv_config]
-subdomain = { default = "photos" }
-
-[run.main]
-image = "alpine:latest"
-env = { DOMAIN = "${klso.domain}", VOLS = "${klso.volumes}" }
-"""
-  )
-  assert spec.run_units["main"].environment["DOMAIN"] == "${klso.domain}"
-  assert spec.run_units["main"].environment["VOLS"] == "${klso.volumes}"
-
-
-def test_env_reference_to_an_unknown_klso_key_is_rejected():
-  with pytest.raises(ConfigError, match="not a known substitution"):
-    _spec(
-      """
-[app]
-version = "0.1.0"
-network_mode = "open"
-
-[adv_config]
-subdomain = { default = "photos" }
-
-[run.main]
-image = "alpine:latest"
-env = { HOST = "${klso.host}" }
-"""
-    )
+@pytest.mark.parametrize(
+  "env, rest",
+  [
+    (
+      {"BASE_URL": "${routes.main}", "ADMIN": "${routes.admin}"},
+      '[run.main.routes]\nmain = { port = "8080" }\nadmin = { port = "8082" }',
+    ),
+    (
+      {"PEER": "${routes.api}"},
+      '[run.api]\nimage = "alpine:latest"\n[run.api.routes]\napi = { port = "8080" }',
+    ),
+    ({"DOMAIN": "${klso.domain}", "VOLS": "${klso.volumes}"}, ""),
+  ],
+  ids=["any declared route", "a route on another run unit", "klso keys"],
+)
+def test_env_may_reference(env, rest):
+  spec = _spec(f"{_env(**env)}{rest}\n")
+  assert spec.run_units["main"].environment.items() >= env.items()
 
 
 def _config(tmp_path: Path, gateway_providers: dict) -> Config:
@@ -598,7 +371,6 @@ def _ctx(
   return ctx
 
 
-# ── provider dispatch ──────────────────────────────────────────────────────
 def test_every_config_kind_has_a_provider():
   assert set(get_args(GatewayProviderKind)) == set(PROVIDERS)
 
@@ -611,7 +383,6 @@ def test_required_args_are_checked_against_the_tagged_block():
   conf = GatewayProviderEntry(
     kind="noop", domain="home.example", args={"endpoint": "http://x", "token": ""}
   )
-  # An empty value is as missing as an absent key, and the error names the block.
   with pytest.raises(GatewayProviderError, match=r"gateway_provider.web.args: missing"):
     Demanding._args("web", conf)
 
@@ -620,6 +391,13 @@ def test_required_args_are_checked_against_the_tagged_block():
   assert args == {"endpoint": "http://x", "token": "t"}
   # A copy, so from_config can pop resolved args without touching the config.
   assert args is not conf.args
+
+
+PHOTOS = AppID("io.test.photos")
+
+
+def _route(port: int = 41000, subdomain: str = "photos", **kwargs) -> RouteSpec:
+  return RouteSpec(PHOTOS, port, subdomain, "home.example", **kwargs)
 
 
 def _npm_provider():
@@ -662,9 +440,7 @@ def test_register_route_requires_wildcard_certificate():
   provider._wildcard_certificate_id = Mock(return_value=None)
 
   with pytest.raises(GatewayProviderError, match="wildcard certificate"):
-    provider.register_route(
-      RouteSpec(AppID("io.test.photos"), 41000, "photos", "home.example")
-    )
+    provider.register_route(_route())
 
 
 def test_register_route_creates_updates_and_refuses_foreign_owner():
@@ -672,9 +448,8 @@ def test_register_route_creates_updates_and_refuses_foreign_owner():
   provider._wildcard_certificate_id = Mock(return_value=7)
   provider._request = Mock()
   provider._find_proxy_host = Mock(return_value=None)
-  app = AppID("io.test.photos")
 
-  provider.register_route(RouteSpec(app, 41000, "photos", "home.example"))
+  provider.register_route(_route())
 
   method, path = provider._request.call_args.args
   payload = provider._request.call_args.kwargs["json"]
@@ -683,14 +458,14 @@ def test_register_route_creates_updates_and_refuses_foreign_owner():
   assert payload["forward_scheme"] == "http"
   assert payload["certificate_id"] == 7
   assert payload["ssl_forced"] is True
-  assert payload["meta"]["kelso_app"] == app
+  assert payload["meta"]["kelso_app"] == PHOTOS
 
   provider._request.reset_mock()
   provider._find_proxy_host.return_value = {
     "id": 42,
-    "meta": {"kelso_app": app},
+    "meta": {"kelso_app": PHOTOS},
   }
-  provider.register_route(RouteSpec(app, 41001, "photos", "home.example"))
+  provider.register_route(_route(41001))
   assert provider._request.call_args.args == (
     "PUT",
     "/api/nginx/proxy-hosts/42",
@@ -701,7 +476,7 @@ def test_register_route_creates_updates_and_refuses_foreign_owner():
     "meta": {"kelso_app": "io.test.other"},
   }
   with pytest.raises(GatewayProviderError, match="already owned"):
-    provider.register_route(RouteSpec(app, 41002, "photos", "home.example"))
+    provider.register_route(_route(41002))
 
 
 def test_register_route_forwards_https_scheme():
@@ -710,11 +485,7 @@ def test_register_route_forwards_https_scheme():
   provider._request = Mock()
   provider._find_proxy_host = Mock(return_value=None)
 
-  provider.register_route(
-    RouteSpec(
-      AppID("io.test.photos"), 8443, "admin", "home.example", scheme=Scheme.HTTPS
-    )
-  )
+  provider.register_route(_route(8443, "admin", scheme=Scheme.HTTPS))
 
   payload = provider._request.call_args.kwargs["json"]
   assert payload["forward_scheme"] == "https"
@@ -778,7 +549,6 @@ def test_npm_route_owners_maps_kelso_meta():
   ]
 
 
-# ── pangolin ───────────────────────────────────────────────────────────────
 SITE = "substantial-atractaspis-branchi"
 
 
@@ -786,10 +556,13 @@ POLICY = "closed-spea-hammondii"
 
 
 def _pangolin_provider(
-  site: str = SITE, resolved: int | None = 3, shared_policy: str | None = None
+  site: str = SITE,
+  resolved: int | None = 3,
+  shared_policy: str | None = None,
+  endpoint: str = "https://pangolin.example:3003",
 ):
   provider = PangolinGatewayProvider(
-    endpoint="https://pangolin.example:3003",
+    endpoint=endpoint,
     api_key="test-key",
     org_id="acme",
     site=site,
@@ -818,6 +591,16 @@ PANGOLIN_ARGS = {
   "site": SITE,
   "api_key_secret": "pangolin.api_key",
 }
+
+
+def _own_resource(**extra):
+  return {
+    "resourceId": 12,
+    "name": f"kelso:{PHOTOS}",
+    "fullDomain": "photos.home.example",
+    "targets": [{"targetId": 99}],
+    **extra,
+  }
 
 
 def test_pangolin_config_constructs(tmp_path):
@@ -870,66 +653,66 @@ def _response(status: int, *, json_body=None, text: str = "", content_type: str 
   return resp
 
 
-def test_pangolin_names_the_wrong_endpoint_on_an_html_error():
-  provider = _pangolin_provider()
-  resp = _response(
-    404,
-    text="<!DOCTYPE html><html lang='en-US'><head><title>404</title></head></html>",
-    content_type="text/html; charset=utf-8",
-  )
+@pytest.mark.parametrize(
+  "resp, call, present, absent",
+  [
+    (
+      _response(
+        404,
+        text="<!DOCTYPE html><html lang='en-US'><head><title>404</title></head></html>",
+        content_type="text/html; charset=utf-8",
+      ),
+      ("GET", "/org/acme/domains", "listOrgDomains"),
+      ["not serving the integration API", "enable_integration_api"],
+      ["DOCTYPE"],
+    ),
+    (
+      _response(
+        404,
+        json_body={"message": "Organization not found", "success": False},
+        content_type="application/json",
+      ),
+      ("GET", "/org/acme/domains", "listOrgDomains"),
+      ["Organization not found"],
+      ["not serving the integration API"],
+    ),
+    (
+      _response(
+        401, json_body={"message": "Unauthorized"}, content_type="application/json"
+      ),
+      ("GET", "/org/acme/domains", "listOrgDomains"),
+      ["rejected the API key (401: Unauthorized)", "'acme'"],
+      [],
+    ),
+    (
+      _response(
+        403,
+        json_body={"message": "Key does not have permission perform this action"},
+        content_type="application/json",
+      ),
+      ("PUT", "/org/acme/public-resource", "createResource"),
+      ["'createResource' permission", "PUT /org/acme/public-resource"],
+      # Pangolin checks org access before the per-action permission, so reaching
+      # this 403 already proves the key is scoped to the org -- don't send the
+      # operator off to re-check that.
+      ["'acme'"],
+    ),
+  ],
+  ids=[
+    "html error names the wrong endpoint",
+    "json error surfaces the api message",
+    "rejected key with its reason",
+    "403 names the missing permission",
+  ],
+)
+def test_pangolin_failure_message(resp, call, present, absent):
+  method, path, action = call
+  message = _pangolin_provider()._failure(method, path, resp, action)
 
-  message = provider._failure("GET", "/org/acme/domains", resp, "listOrgDomains")
-
-  assert "not serving the integration API" in message
-  assert "enable_integration_api" in message
-  # The markup itself is not echoed back at the operator.
-  assert "DOCTYPE" not in message
-
-
-def test_pangolin_surfaces_the_api_message_on_a_json_error():
-  provider = _pangolin_provider()
-  resp = _response(
-    404,
-    json_body={"message": "Organization not found", "success": False},
-    content_type="application/json",
-  )
-
-  message = provider._failure("GET", "/org/acme/domains", resp, "listOrgDomains")
-
-  assert "Organization not found" in message
-  assert "not serving the integration API" not in message
-
-
-def test_pangolin_reports_a_rejected_key_with_its_reason():
-  provider = _pangolin_provider()
-  resp = _response(
-    401, json_body={"message": "Unauthorized"}, content_type="application/json"
-  )
-
-  message = provider._failure("GET", "/org/acme/domains", resp, "listOrgDomains")
-
-  assert "rejected the API key (401: Unauthorized)" in message
-  assert "'acme'" in message
-
-
-def test_pangolin_403_names_the_permission_the_key_is_missing():
-  provider = _pangolin_provider()
-  resp = _response(
-    403,
-    json_body={"message": "Key does not have permission perform this action"},
-    content_type="application/json",
-  )
-
-  message = provider._failure(
-    "PUT", "/org/acme/public-resource", resp, "createResource"
-  )
-
-  assert "'createResource' permission" in message
-  assert "PUT /org/acme/public-resource" in message
-  # Pangolin checks org access before the per-action permission, so reaching
-  # this 403 already proves the key is scoped to the org -- don't send the
-  # operator off to re-check that.
-  assert "'acme'" not in message
+  for text in present:
+    assert text in message
+  for text in absent:
+    assert text not in message
 
 
 def test_pangolin_resolves_the_site_name_once():
@@ -939,7 +722,6 @@ def test_pangolin_resolves_the_site_name_once():
   assert provider._site_id() == 7
   provider._request.assert_called_once_with("GET", f"/org/acme/site/{SITE}", "getSite")
 
-  # Cached: a second route registration must not re-resolve it.
   assert provider._site_id() == 7
   assert provider._request.call_count == 1
 
@@ -985,36 +767,21 @@ domain = "home.example"
   "endpoint",
   [
     "http://pangolin.example:3003",
-    "pangolin.example:3003",  # no scheme is not an implicit https
+    "pangolin.example:3003",
     "ftp://pangolin.example",
   ],
 )
 def test_pangolin_refuses_a_non_https_endpoint(endpoint):
   with pytest.raises(GatewayProviderError, match="is not https"):
-    PangolinGatewayProvider(
-      endpoint=endpoint,
-      api_key="test-key",
-      org_id="acme",
-      site=SITE,
-      kelso_domain="home.example",
-      route_address="192.168.1.10",
-    )
+    _pangolin_provider(endpoint=endpoint)
 
 
 def test_pangolin_https_endpoint_keeps_case_and_drops_trailing_slash():
-  provider = PangolinGatewayProvider(
-    endpoint="HTTPS://Pangolin.Example:3003/",
-    api_key="test-key",
-    org_id="acme",
-    site=SITE,
-    kelso_domain="home.example",
-    route_address="192.168.1.10",
-  )
+  provider = _pangolin_provider(endpoint="HTTPS://Pangolin.Example:3003/")
   assert provider.endpoint == "HTTPS://Pangolin.Example:3003"
 
 
 def test_pangolin_config_refuses_plaintext_endpoint(tmp_path):
-  # The refusal has to survive the config path, not just direct construction.
   ctx = _pangolin_ctx(
     tmp_path, {**PANGOLIN_ARGS, "endpoint": "http://pangolin.example"}
   )
@@ -1038,9 +805,8 @@ def test_pangolin_register_creates_resource_and_target():
   provider._find_resource = Mock(return_value=None)
   provider._domain_id = Mock(return_value="dom_1")
   provider._request = Mock(return_value={"resourceId": 12})
-  app = AppID("io.test.photos")
 
-  provider.register_route(RouteSpec(app, 41000, "photos", "home.example"))
+  provider.register_route(_route())
 
   create, target = provider._request.call_args_list
   assert create.args == ("PUT", "/org/acme/public-resource", "createResource")
@@ -1063,20 +829,11 @@ def test_pangolin_register_creates_resource_and_target():
 
 def test_pangolin_register_reuses_resource_and_replaces_targets():
   provider = _pangolin_provider()
-  app = AppID("io.test.photos")
-  provider._find_resource = Mock(
-    return_value={
-      "resourceId": 12,
-      "name": f"kelso:{app}",
-      "fullDomain": "photos.home.example",
-      "targets": [{"targetId": 99}],
-    }
-  )
+  provider._find_resource = Mock(return_value=_own_resource())
   provider._request = Mock()
 
-  provider.register_route(RouteSpec(app, 41001, "photos", "home.example"))
+  provider.register_route(_route(41001))
 
-  # No resource is created; the stale target is dropped before the new one.
   delete, create = provider._request.call_args_list
   assert delete.args == ("DELETE", "/target/99", "deleteTarget")
   assert create.args == ("PUT", "/public-resource/12/target", "createTarget")
@@ -1095,9 +852,7 @@ def test_pangolin_register_refuses_foreign_owner():
   )
 
   with pytest.raises(GatewayProviderError, match="already owned"):
-    provider.register_route(
-      RouteSpec(AppID("io.test.photos"), 41000, "photos", "home.example")
-    )
+    provider.register_route(_route())
   provider._request.assert_not_called()
 
 
@@ -1107,11 +862,7 @@ def test_pangolin_register_forwards_https_scheme():
   provider._domain_id = Mock(return_value="dom_1")
   provider._request = Mock(return_value={"resourceId": 12})
 
-  provider.register_route(
-    RouteSpec(
-      AppID("io.test.photos"), 8443, "admin", "home.example", scheme=Scheme.HTTPS
-    )
-  )
+  provider.register_route(_route(8443, "admin", scheme=Scheme.HTTPS))
 
   target = provider._request.call_args_list[-1]
   assert target.kwargs["json"]["method"] == "https"
@@ -1200,84 +951,50 @@ def _policies(*nice_ids: str):
   }
 
 
+def _answer_policies(provider, policies: dict, other=None) -> None:
+  provider._request = Mock(
+    side_effect=lambda method, path, action, **kwargs: (
+      policies if action == "listResourcePolicies" else other
+    )
+  )
+
+
+def _attach_call(provider):
+  return next(
+    c for c in provider._request.call_args_list if c.args[2] == "updateResource"
+  )
+
+
 def test_pangolin_register_attaches_shared_policy_on_create():
   provider = _pangolin_provider(shared_policy=POLICY)
   provider._find_resource = Mock(return_value=None)
   provider._domain_id = Mock(return_value="dom_1")
+  _answer_policies(provider, _policies(POLICY), {"resourceId": 12})
 
-  def _request(method, path, action, **kwargs):
-    if action == "listResourcePolicies":
-      return _policies(POLICY)
-    return {"resourceId": 12}
+  provider.register_route(_route())
 
-  provider._request = Mock(side_effect=_request)
-
-  provider.register_route(
-    RouteSpec(AppID("io.test.photos"), 41000, "photos", "home.example")
-  )
-
-  attach = next(
-    c for c in provider._request.call_args_list if c.args[2] == "updateResource"
-  )
+  attach = _attach_call(provider)
   assert attach.args == ("POST", "/public-resource/12", "updateResource")
   assert attach.kwargs["json"] == {"resourcePolicyId": 40}
 
 
-def test_pangolin_register_attaches_shared_policy_on_reuse():
+# Pangolin's list-resources endpoint does not return resourcePolicyId, so a
+# resource that already carries the policy is indistinguishable from one
+# that does not. Re-attaching is the idempotent way out; don't skip on a
+# field the real API never sends.
+@pytest.mark.parametrize(
+  "resource",
+  [_own_resource(), _own_resource(resourcePolicyId=40)],
+  ids=["on reuse", "again when the resource says it has it"],
+)
+def test_pangolin_register_attaches_shared_policy_to_its_resource(resource):
   provider = _pangolin_provider(shared_policy=POLICY)
-  app = AppID("io.test.photos")
-  provider._find_resource = Mock(
-    return_value={
-      "resourceId": 12,
-      "name": f"kelso:{app}",
-      "fullDomain": "photos.home.example",
-      "targets": [{"targetId": 99}],
-    }
-  )
+  provider._find_resource = Mock(return_value=resource)
+  _answer_policies(provider, _policies(POLICY))
 
-  def _request(method, path, action, **kwargs):
-    if action == "listResourcePolicies":
-      return _policies(POLICY)
+  provider.register_route(_route(41001))
 
-  provider._request = Mock(side_effect=_request)
-
-  provider.register_route(RouteSpec(app, 41001, "photos", "home.example"))
-
-  attach = next(
-    c for c in provider._request.call_args_list if c.args[2] == "updateResource"
-  )
-  assert attach.kwargs["json"] == {"resourcePolicyId": 40}
-
-
-def test_pangolin_register_reattaches_policy_the_list_endpoint_omits():
-  # Pangolin's list-resources endpoint does not return resourcePolicyId, so a
-  # resource that already carries the policy is indistinguishable from one
-  # that does not. Re-attaching is the idempotent way out; don't skip on a
-  # field the real API never sends.
-  provider = _pangolin_provider(shared_policy=POLICY)
-  app = AppID("io.test.photos")
-  provider._find_resource = Mock(
-    return_value={
-      "resourceId": 12,
-      "name": f"kelso:{app}",
-      "fullDomain": "photos.home.example",
-      "targets": [{"targetId": 99}],
-      "resourcePolicyId": 40,
-    }
-  )
-
-  def _request(method, path, action, **kwargs):
-    if action == "listResourcePolicies":
-      return _policies(POLICY)
-
-  provider._request = Mock(side_effect=_request)
-
-  provider.register_route(RouteSpec(app, 41001, "photos", "home.example"))
-
-  attach = next(
-    c for c in provider._request.call_args_list if c.args[2] == "updateResource"
-  )
-  assert attach.kwargs["json"] == {"resourcePolicyId": 40}
+  assert _attach_call(provider).kwargs["json"] == {"resourcePolicyId": 40}
 
 
 def test_pangolin_register_refuses_unknown_shared_policy():
@@ -1288,29 +1005,20 @@ def test_pangolin_register_refuses_unknown_shared_policy():
   with pytest.raises(
     GatewayProviderError, match="has no shared policy 'closed-spea-hammondii'"
   ):
-    provider.register_route(
-      RouteSpec(AppID("io.test.photos"), 41000, "photos", "home.example")
-    )
+    provider.register_route(_route())
   provider._find_resource.assert_not_called()
 
 
 def test_pangolin_validate_reports_missing_shared_policy():
   provider = _pangolin_provider(shared_policy=POLICY)
   provider._domain = Mock(return_value={"domainId": "dom_1", "verified": True})
-
-  def _request(method, path, action, **kwargs):
-    if action == "listResourcePolicies":
-      return {"policies": []}
-    return {"siteId": 3}
-
-  provider._request = Mock(side_effect=_request)
+  _answer_policies(provider, {"policies": []}, {"siteId": 3})
 
   errors = provider.validate()
 
   assert any("has no shared policy 'closed-spea-hammondii'" in e for e in errors)
 
 
-# ── preflight against the gateway provider ───────────────────────────────────
 def _assigned(
   spec, route_name: str, host_port: int = 41000, providers: tuple[str, ...] = ()
 ) -> AssignedRoute:
@@ -1418,7 +1126,6 @@ def test_noop_first_publisher_wins():
   assert provider.routes["photos"] == ":41002"
 
 
-# ── cloudflare tunnel ──────────────────────────────────────────────────────
 TUNNEL = "8a7b6c5d-4e3f-2a1b-0c9d-8e7f6a5b4c3d"
 
 
@@ -1460,16 +1167,20 @@ class _FakeCloudflare:
     return self.config["ingress"]
 
 
-def _cf_provider(api=None):
+def _cf_provider(api=None, route_address: str = "192.168.1.10"):
   provider = CloudflareTunnelGatewayProvider(
     account_id="acct-1",
     tunnel_id=TUNNEL,
     api_token="cf-token",
     kelso_domain="home.example",
-    route_address="192.168.1.10",
+    route_address=route_address,
   )
   provider._request = api or _FakeCloudflare()
   return provider
+
+
+def _record(comment: str, subdomain: str = "photos", record_id: str = "rec-1") -> dict:
+  return {"id": record_id, "name": f"{subdomain}.home.example", "comment": comment}
 
 
 def test_documented_cloudflare_config_constructs(tmp_path):
@@ -1501,11 +1212,8 @@ def test_cloudflare_register_adds_ingress_rule_and_proxied_cname():
   api = _FakeCloudflare(ingress=[{"hostname": "other.home.example", "service": "x"}])
   provider = _cf_provider(api)
 
-  provider.register_route(
-    RouteSpec(AppID("io.test.photos"), 41000, "photos", "home.example")
-  )
+  provider.register_route(_route())
 
-  # The new rule lands before the catch-all, and the unrelated one is kept.
   assert api.ingress == [
     {"hostname": "other.home.example", "service": "x"},
     {
@@ -1524,21 +1232,11 @@ def test_cloudflare_register_adds_ingress_rule_and_proxied_cname():
 def test_cloudflare_register_replaces_its_own_rule_and_record():
   api = _FakeCloudflare(
     ingress=[{"hostname": "photos.home.example", "service": "http://old:1"}],
-    records=[
-      {
-        "id": "rec-1",
-        "name": "photos.home.example",
-        "comment": "kelso:io.test.photos",
-      }
-    ],
+    records=[_record("kelso:io.test.photos")],
   )
   provider = _cf_provider(api)
 
-  provider.register_route(
-    RouteSpec(
-      AppID("io.test.photos"), 8443, "photos", "home.example", scheme=Scheme.HTTPS
-    )
-  )
+  provider.register_route(_route(8443, "photos", scheme=Scheme.HTTPS))
 
   assert api.ingress == [
     {"hostname": "photos.home.example", "service": "https://192.168.1.10:8443"},
@@ -1549,34 +1247,23 @@ def test_cloudflare_register_replaces_its_own_rule_and_record():
 
 
 def test_cloudflare_register_refuses_a_hostname_it_does_not_own():
-  api = _FakeCloudflare(
-    records=[
-      {"id": "rec-1", "name": "photos.home.example", "comment": "kelso:io.test.other"}
-    ]
-  )
+  api = _FakeCloudflare(records=[_record("kelso:io.test.other")])
   provider = _cf_provider(api)
 
   with pytest.raises(
     GatewayProviderError, match="already owned by app 'io.test.other'"
   ):
-    provider.register_route(
-      RouteSpec(AppID("io.test.photos"), 41000, "photos", "home.example")
-    )
+    provider.register_route(_route())
 
-  # Refused before the tunnel config was touched.
   assert api.ingress == [{"service": "http_status:404"}]
 
 
 def test_cloudflare_register_refuses_a_record_with_no_kelso_comment():
-  api = _FakeCloudflare(
-    records=[{"id": "rec-1", "name": "photos.home.example", "comment": ""}]
-  )
+  api = _FakeCloudflare(records=[_record("")])
   provider = _cf_provider(api)
 
   with pytest.raises(GatewayProviderError, match="non-Kelso proxy host"):
-    provider.register_route(
-      RouteSpec(AppID("io.test.photos"), 41000, "photos", "home.example")
-    )
+    provider.register_route(_route())
 
 
 def test_cloudflare_unregister_drops_the_rule_and_its_own_record():
@@ -1585,13 +1272,7 @@ def test_cloudflare_unregister_drops_the_rule_and_its_own_record():
       {"hostname": "photos.home.example", "service": "http://192.168.1.10:41000"},
       {"hostname": "other.home.example", "service": "x"},
     ],
-    records=[
-      {
-        "id": "rec-1",
-        "name": "photos.home.example",
-        "comment": "kelso:io.test.photos",
-      }
-    ],
+    records=[_record("kelso:io.test.photos")],
   )
   provider = _cf_provider(api)
 
@@ -1607,7 +1288,7 @@ def test_cloudflare_unregister_drops_the_rule_and_its_own_record():
 def test_cloudflare_unregister_leaves_a_foreign_dns_record_alone():
   api = _FakeCloudflare(
     ingress=[{"hostname": "photos.home.example", "service": "http://x:1"}],
-    records=[{"id": "rec-1", "name": "photos.home.example", "comment": "hand made"}],
+    records=[_record("hand made")],
   )
   provider = _cf_provider(api)
 
@@ -1628,12 +1309,8 @@ def test_cloudflare_routes_and_owners_cover_only_the_kelso_domain():
       {"hostname": "home.example", "service": "http://10.0.0.1:80"},
     ],
     records=[
-      {
-        "id": "rec-1",
-        "name": "photos.home.example",
-        "comment": "kelso:io.test.photos",
-      },
-      {"id": "rec-2", "name": "manual.home.example", "comment": "hand made"},
+      _record("kelso:io.test.photos"),
+      _record("hand made", "manual", "rec-2"),
     ],
   )
   provider = _cf_provider(api)
@@ -1662,8 +1339,11 @@ def test_cloudflare_missing_zone_names_the_domain():
     provider.zone_id()
 
 
-def _cf_validate(tunnel: dict) -> list[str]:
-  provider = _cf_provider()
+HEALTHY = {"status": "healthy", "remote_config": True}
+
+
+def _cf_validate(tunnel: dict, route_address: str = "192.168.1.10") -> list[str]:
+  provider = _cf_provider(route_address=route_address)
   provider._request = Mock(
     side_effect=lambda method, path, **kw: (
       [{"id": "zone-1"}] if path == "/zones" else tunnel
@@ -1673,41 +1353,32 @@ def _cf_validate(tunnel: dict) -> list[str]:
 
 
 def test_cloudflare_validate_accepts_a_healthy_tunnel():
-  assert _cf_validate({"status": "healthy", "remote_config": True}) == []
+  assert _cf_validate(HEALTHY) == []
 
 
-def test_cloudflare_validate_reports_a_tunnel_with_no_connector():
-  [error] = _cf_validate({"status": "down", "connections": [], "remote_config": True})
-  assert "is down" in error
-  assert "kelso start cloudflared" in error
-
-  [error] = _cf_validate({"connections": []})
-  assert "not connected" in error
-
-
-def test_cloudflare_validate_reports_a_locally_managed_tunnel():
-  [error] = _cf_validate({"status": "healthy", "remote_config": False})
-  assert "locally managed" in error
-
-
-def test_cloudflare_validate_refuses_a_loopback_route_address():
-  provider = CloudflareTunnelGatewayProvider(
-    account_id="acct-1",
-    tunnel_id=TUNNEL,
-    api_token="cf-token",
-    kelso_domain="home.example",
-    route_address="localhost",
-  )
-  provider._request = Mock(
-    side_effect=lambda method, path, **kw: (
-      [{"id": "zone-1"}]
-      if path == "/zones"
-      else {"status": "healthy", "remote_config": True}
-    )
-  )
-
-  [error] = provider.validate()
-  assert "means the container itself" in error
+@pytest.mark.parametrize(
+  "tunnel, route_address, fragments",
+  [
+    (
+      {"status": "down", "connections": [], "remote_config": True},
+      "192.168.1.10",
+      ["is down", "kelso start cloudflared"],
+    ),
+    ({"connections": []}, "192.168.1.10", ["not connected"]),
+    ({**HEALTHY, "remote_config": False}, "192.168.1.10", ["locally managed"]),
+    (HEALTHY, "localhost", ["means the container itself"]),
+  ],
+  ids=[
+    "tunnel down",
+    "no connector",
+    "locally managed tunnel",
+    "loopback route address",
+  ],
+)
+def test_cloudflare_validate_reports(tunnel, route_address, fragments):
+  [error] = _cf_validate(tunnel, route_address)
+  for fragment in fragments:
+    assert fragment in error
 
 
 def test_start_refuses_a_subdomain_a_running_app_holds(kelso_env):

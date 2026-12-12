@@ -21,10 +21,6 @@ def now_ts() -> str:
   return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def ts_to_seconds(ts: str) -> int:
-  return int(datetime.fromisoformat(ts).timestamp())
-
-
 def refuse_root(who: str) -> None:
   if os.geteuid() == 0:
     raise RuntimeError(
@@ -61,8 +57,6 @@ def validate_github_segment(value: str, kind: str) -> str:
 
 Identifier = Annotated[str, AfterValidator(validate_identifier)]
 
-# Flat substitution key prefixes. Keys look namespaced (`routes.main`,
-# `klso.domain`) but the keyspace itself is flat — see EnvTemplate.
 ROUTE_KEY_PREFIX = "routes."
 KLSO_KEY_PREFIX = "klso."
 KLSO_KEYS = frozenset({"domain", "kelso_id", "volumes", "cmd", "routes", "ports"})
@@ -76,7 +70,6 @@ PUBLIC_ROUTE_SCHEME = "https"
 
 
 class EnvTemplate(string.Template):
-  # Up to two dots, for `conn.<name>.<property>`.
   idpattern = r"(?a:[_a-z][_a-z0-9-]*(?:\.[_a-z0-9-]+){0,2})"
 
 

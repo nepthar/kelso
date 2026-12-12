@@ -15,7 +15,6 @@ from kelso.lib.lifecycle.cron import (
   tick,
 )
 
-# Each unit takes over once a time is more than two of it.
 _UNITS = (
   ("second", 1),
   ("minute", 60),

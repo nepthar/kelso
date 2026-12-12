@@ -1,11 +1,9 @@
 # Write an app, run it here, deploy it to a host
 
-Before building an app from scratch, consider whether an open-source project
-already publishes a Docker image (or an existing kelso bundle) that covers most
-of what the user wants. A kelso bundle is a visible management and modification
-layer on top of a Docker image: you can start from that image and layer custom
-files (`app` volumes), config, commands, or a small sibling `[run.<unit>]`
-sidecar on top without maintaining a custom image.
+Before building from scratch, look for an existing kelso bundle or a
+published Docker image that covers most of what the user wants. A bundle can
+layer files (`app` volumes), config, commands or a sibling `[run.<unit>]`
+sidecar on that image, with no custom image to maintain.
 
 1. **Write the bundle** in `$(kelso root)/repos/local/`. Its file name is its
    app id: `com.example.notes.klso.md` is the app `com.example.notes`. The
@@ -42,9 +40,9 @@ sidecar on top without maintaining a custom image.
    accounts, see `kelso agent-help sign-in`.
 
 2. **Check it without running it:** `kelso check <path>` lists everything
-   wrong with the bundle at once, each with its fix: manifest errors, files
-   the manifest names that are missing, a start script that is not executable.
-   It exits 1 on problems; its warnings are guesses to look at, not failures.
+   wrong with the bundle, each with its fix: manifest errors, missing files
+   the manifest names, a start script that is not executable. It exits 1 on
+   problems; its warnings are guesses to look at, not failures.
    `kelso status <path> --all` prints what the manifest resolves to.
 
 3. **Run it:** `kelso start --dev <path> --wait` loads the bundle folder as a
@@ -55,8 +53,7 @@ sidecar on top without maintaining a custom image.
    If the app needs config or a host volume, the start refuses and names the
    `kelso config <app> NAME=VALUE` command for each; set them and start again.
    From there it is a loaded app like any other: `kelso status <app>` prints
-   its URLs, `kelso logs <app> --tail 50` its output, `kelso stop <app>` stops
-   it, and `kelso rm --purge <app>` removes it with its data. After editing
+   its URLs, and `kelso rm --purge <app>` removes it with its data. After editing
    `manifest.toml`, run `kelso load --dev <path>`, which restarts it. A new
    config `default` takes effect then, unless the value was set with `kelso
    config`: `kelso config <app>` says where each value comes from, and
@@ -88,9 +85,8 @@ sidecar on top without maintaining a custom image.
 
 Docker Desktop on a Mac hides file ownership problems that Linux shows. A
 container runs as whatever user its image sets; kelso does not change that.
-Kelso makes each volume folder writable by any user, so an image that runs as
-a non-root user can still write to its volumes, and files owned by root in a
-volume on the host are normal for an image that runs as root. Never mount one
-volume inside another's path. Check the app on a Linux host before
-calling it done: `kelso ps` there should say `running`, and `healthy` if the
-app has a healthcheck.
+Kelso makes each volume folder writable by any user, so a non-root image can
+write to its volumes, and root-owned files in a volume are normal for an
+image that runs as root. Never mount one volume inside another's path. Check
+the app on a Linux host before calling it done: `kelso ps` there should say
+`running`, and `healthy` if the app has a healthcheck.

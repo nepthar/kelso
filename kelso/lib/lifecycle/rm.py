@@ -46,15 +46,11 @@ _ACTIONS: dict[str, str] = {
 class RemovalPlan:
   app_id: AppID
   mode: RemovalMode
-  # The loaded copy, when this mode unloads.
   run_path: Path | None
   config_path: Path | None
-  # Deleted outright, or emptied in place for a mode that leaves the app loaded:
-  # its bind mounts must still resolve.
+  # Emptied in place when the app stays loaded: its bind mounts must still resolve.
   volume_paths: tuple[Path, ...]
   host_paths: tuple[Path, ...]
-  # Containers to take down first: a running app for unload, leftover stopped
-  # ones for anything that removes the loaded copy.
   stop_first: bool
 
   @property
@@ -129,8 +125,7 @@ def rm(plan: RemovalPlan, ctx: KelsoCtx) -> None:
     if store is not None and plan.run_path is not None:
       clear_flags(store, STOPPED_BY_OPERATOR, FAILED)
 
-    # The activity log outlives the app on purpose, so close it out rather than
-    # leaving the trail ending at whatever happened before the removal.
+    # The activity log outlives the app, so close out its trail.
     record_app_action(_ACTIONS[plan.mode], app_id, ctx)
 
 

@@ -14,8 +14,6 @@ logger = logging.getLogger("kelso.rekey")
 class RekeyResult:
   apps: int = 0
   values: int = 0
-  # "<app or kelsodb>: <key>" for each value the old key could not decrypt;
-  # left as it was.
   unreadable: list[str] = field(default_factory=list)
 
 

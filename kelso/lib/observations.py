@@ -32,7 +32,6 @@ class RunState:
     return sum(container.state.lower() == "running" for container in self.containers)
 
 
-# How a loaded app is doing, as one word.
 HEALTHY = "healthy"  # everything up, and every healthcheck passes
 OK = "ok"  # everything up, with no healthcheck to say more
 DEGRADED = "degraded"  # some unit is down, failed, or failing its healthcheck
@@ -46,7 +45,6 @@ def _active(unit: KelsoRunUnitStatus, one_shot: bool) -> bool:
   return one_shot and unit.finished
 
 
-# Where an app stands, as one word.
 LOADED = "loaded"  # its run dir holds a frozen bundle kelso can start from
 UNLOADED = "unloaded"  # not loaded, but kelso still holds state for it
 AVAILABLE = "available"  # a catalog entry and nothing else
@@ -75,21 +73,13 @@ class AppObservation:
   containers: tuple[KelsoRunUnitStatus, ...]
   db_present: bool
   last_action: str | None
-  # Config, binds or route assignments written since the app last started (or
-  # was loaded). The next start applies them, so only a running app has
-  # anything to do: restart.
   changes_pending: bool = False
-  # The subdomain or a route assignment is among them. `start` re-derives the
-  # routes when so; nothing a user needs to act on.
   routes_pending: bool = False
   loaded_version: str | None = None
-  # The version in the bundle it was loaded from; None if that is gone or broken.
   source_version: str | None = None
-  # Images the last check found a newer registry build of; `update` pulls them.
   newer_images: tuple[str, ...] = ()
-  # Stopped with `kelso stop` and not started since: `kelso up` leaves it.
+  # `kelso up` leaves it stopped.
   stopped: bool = False
-  # kelso's last try at starting it failed, and nothing has worked since.
   start_failed: bool = False
 
   @property
@@ -98,11 +88,7 @@ class AppObservation:
 
   @property
   def crashed(self) -> bool:
-    """Nothing runs, yet containers remain that did not all exit 0.
-
-    `kelso stop` and `kelso down` remove an app's containers, so these are
-    what it left when it went down by itself.
-    """
+    # `kelso stop` and `kelso down` remove containers, so these went down by themselves.
     return (
       not self.running_count
       and bool(self.containers)
@@ -174,11 +160,7 @@ def _source_version(origin: Path | None) -> str | None:
     return None
 
 
-# A load or a start applies every change recorded before it.
 _APPLIED_AT = ("meta/loaded_at", "meta/started_at")
-# The records a start applies, by what it does with them: it reads config and
-# binds, and re-derives routes (and the network, which carries them behind
-# kproxy) from the subdomain, route assignments and network mode.
 _CONFIG_KEYS = ("config/", "binds/")
 _ROUTE_KEYS = ("config/subdomain", "routes/", "network/")
 
@@ -193,9 +175,7 @@ def _rekeyed(raw: str) -> bool:
 
 @dataclass(frozen=True)
 class PendingChanges:
-  # Config and binds: the next start reads them.
   config: bool = False
-  # The subdomain and route assignments: the next start re-derives the routes.
   routes: bool = False
 
   @property

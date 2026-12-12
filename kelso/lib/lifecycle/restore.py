@@ -55,8 +55,6 @@ def restore_plan(
 ) -> RestorePlan:
   backup = find_backup(app, backup_id, restic)
 
-  # Clobbering files and data volumes out from under live containers is how a
-  # restore becomes a corrupt half-state.
   try:
     running_count = ctx.run_state(app).running_count
   except ValueError:
@@ -93,12 +91,9 @@ def _replace_volumes(app: AppID, kind: str, restored: Path, ctx: KelsoCtx) -> No
   live_root = ctx.config.volume_roots[kind] / app
   live_root.mkdir(parents=True, exist_ok=True)
 
-  # Containers write as root, so neither the removal nor the copy can be done
-  # by this process. One `sh -c` in one container keeps it to a single step, so
-  # a failure to start that container fails before anything has been deleted.
-  # Targets are named under the *resolved* root: they have to match the bind
-  # mount, and a target that is itself a symlink should be replaced, not
-  # followed.
+  # Containers write as root, so do it in one container: failing to start it
+  # fails before anything is deleted. Use the resolved root to match the bind
+  # mount, and so a target that is a symlink is replaced, not followed.
   root = live_root.resolve()
   targets = " ".join(shlex.quote(str(root / name)) for name in names)
   sources = " ".join(shlex.quote(str(restored.resolve() / name)) for name in names)
@@ -178,8 +173,6 @@ def _restore_from(
     try:
       run_data, _ = materialize(spec, ctx)
     except Exception as e:
-      # The volumes and loaded copy are already the backup's; only the generated
-      # half is missing, which is what re-loading rebuilds.
       record_app_action("restore-failed", app, ctx)
       raise ValueError(
         f"App {app} was restored from backup {plan.backup.id}, but its compose.yml "

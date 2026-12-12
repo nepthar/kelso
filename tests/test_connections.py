@@ -55,7 +55,6 @@ def test_kelso_admin_mounts_the_socket_folder_and_says_where(kelso_env):
   assert mount["source"] == str(kelso_env.root / "var" / "conn" / "kelso" / "admin")
   assert mount["bind"] == {"create_host_path": False}
   assert main["environment"]["SOCK"] == "/run/kelso/conn/admin/admin.sock"
-  # Only a unit that references a connection is given it.
   assert "/run/kelso/conn" not in str(service(kelso_env, "worker").get("volumes"))
 
   inspected = kelso_env.run("status", APP, "--all")
@@ -138,7 +137,6 @@ def test_a_reload_asks_again_only_when_the_access_card_changed(kelso_env):
   assert "conn-app has access marked DANGER (above)" in first.stderr
   assert kelso_env.run("load", APP, "--human-yes").returncode == 0
 
-  # The same card as what is loaded: it is shown, nothing is asked.
   again = kelso_env.run("load", APP)
   assert again.returncode == 0, again.stderr
   assert again.stdout.startswith("Access Card\n")

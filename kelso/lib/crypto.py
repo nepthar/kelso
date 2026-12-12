@@ -32,14 +32,6 @@ class MissingKeyEngine:
   encrypt = decrypt = _refuse
 
 
-class NoopCryptoEngine:
-  def encrypt(self, plaintext: str) -> str:
-    return plaintext
-
-  def decrypt(self, ciphertext: str) -> str:
-    return ciphertext
-
-
 def _fernet(master_key: str) -> Fernet:
   digest = hashlib.sha256(master_key.encode()).digest()
   return Fernet(base64.urlsafe_b64encode(digest))

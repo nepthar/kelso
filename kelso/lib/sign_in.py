@@ -24,38 +24,25 @@ from kelso.lib.util import EnvTemplate
 
 @dataclass(frozen=True)
 class HeaderSignIn:
-  """The `header` level: a gateway sends `headers` on every request."""
-
   headers: dict[str, str]
-  # The headers whose value holds a secret, for whoever prints them.
   secret_headers: frozenset[str]
-  # Where the browser goes first, if the app reads its sign-in on one page.
   entry_path: str | None
 
 
 @dataclass(frozen=True)
 class SessionSignIn:
-  """The `session` level: a bundle command starts and ends app sessions."""
-
   command: str
 
 
 @dataclass(frozen=True)
 class NoSignIn:
-  """The app cannot be signed in to, whatever the account."""
-
   reason: str
 
 
-# One variant per `[sign_in]` level, plus the refusal.
 SignIn = HeaderSignIn | SessionSignIn | NoSignIn
 
 
 def sign_in(spec: AppSpec, account: str, ctx: KelsoCtx) -> SignIn:
-  """What signs a visitor in to `spec`'s app as `account`, secrets included.
-
-  Raises ValueError for an account the app does not have or a config left unset.
-  """
   entry = spec.sign_in
   if reason := _no_sign_in(spec):
     return NoSignIn(reason)
@@ -77,7 +64,6 @@ def sign_in(spec: AppSpec, account: str, ctx: KelsoCtx) -> SignIn:
 
 
 def _no_sign_in(spec: AppSpec) -> str | None:
-  """Why a gateway cannot sign visitors in to `spec`'s app as an account, or None."""
   if spec.sign_in is None:
     return f"{spec.app}'s manifest has no [sign_in] section"
   if spec.sign_in.level is None:
@@ -86,7 +72,6 @@ def _no_sign_in(spec: AppSpec) -> str | None:
 
 
 def on_sign_in_gateway(spec: AppSpec, ctx: KelsoCtx) -> bool:
-  """Whether the app has a route on a gateway provider that signs visitors in."""
   providers = ctx.config.gateway_providers
   return any(
     tag in providers
@@ -132,8 +117,6 @@ _ANSWER_COMMAND = "PATH=~/.local/bin:$PATH; kelso sign-in answer"
 
 @dataclass(frozen=True)
 class HostAddress:
-  """Another kelso host, as ssh reaches it. Raises ValueError for a bad name."""
-
   host: str
   user: str | None = None
 
@@ -150,7 +133,6 @@ class HostAddress:
 
 
 def answer(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
-  """This host's answer to one sign-in request. Raises ValueError for a bad one."""
   if "host" in request:
     raise ValueError(
       "This request names a host, and kelso here only answers for itself"
@@ -248,7 +230,6 @@ def _start(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
   return result
 
 
-# Every key a result may hold, and the parts of it a request must accept.
 _RESULT_KEYS = {"headers", "cookies", "local_storage", "entry_path", "session"}
 _RESULT_KEYS |= {"expires_in", "refused"}
 _PARTS = ("headers", "cookies", "local_storage")
@@ -257,11 +238,7 @@ _LONGEST_SECONDS = 10 * 365 * 86400
 
 
 def _run_command(spec: AppSpec, request: dict[str, Any], ctx: KelsoCtx) -> dict:
-  """What the app's sign-in command prints for this request, checked.
-
-  Its output holds secrets, so nothing here logs it. Raises RuntimeError when the
-  command fails and ValueError when the app is not running.
-  """
+  # Its output holds secrets: never log it.
   if not request.get("session_id"):
     raise ValueError(f"{spec.app} starts an app session, which needs a session_id")
   assert spec.sign_in is not None and spec.sign_in.command is not None
@@ -347,7 +324,6 @@ def _check_result(spec: AppSpec, request: dict[str, Any], result: dict) -> None:
 def ask_host(
   address: HostAddress, request: dict[str, Any], timeout: float = COMMAND_SECONDS + 10
 ) -> dict[str, Any]:
-  """Another host's answer to one sign-in request. Raises RuntimeError without one."""
   command = [
     "ssh",
     "-o",

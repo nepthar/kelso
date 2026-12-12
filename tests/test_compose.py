@@ -97,9 +97,6 @@ def run_data(
   )
 
 
-# --- compose generation ----------------------------------------------------
-
-
 def test_a_minimal_spec_becomes_a_minimal_compose_file(tmp_path):
   spec = spec_of(
     tmp_path,
@@ -181,8 +178,7 @@ volumes = { bin = "/opt/bin", app_config = "/config" }
 
   service = make_compose_dict(spec, run_data(spec))["services"]["main"]
 
-  # Relative to the compose file, so the run dir stays movable. `app` volumes
-  # are read-only. create_host_path keeps docker from creating a missing source.
+  # create_host_path keeps docker from creating a missing source.
   assert service["volumes"] == [
     {
       "type": "bind",
@@ -492,7 +488,6 @@ compose = { logging = { driver = "journald" } }
     "driver": "json-file",
     "options": {"max-size": "10m", "max-file": "3"},
   }
-  # Passthrough replaces the whole key, so a bundle can opt out entirely.
   assert services["side"]["logging"] == {"driver": "journald"}
 
 
@@ -560,7 +555,6 @@ api  = { port = "9001" }
   # Assigned non-admin routes use the provider domain. Public URLs are
   # https (TLS terminates at the reverse proxy); `scheme` on a route is only
   # how the proxy dials the backend.
-  # "main" is the one route that gets the bare app subdomain.
   assert env["BASE_URL"] == "https://mealie.home.example"
   assert env["API"] == "https://api-mealie.home.example/v1"
 
@@ -711,9 +705,6 @@ restart = "no"
   assert services["once"]["restart"] == "no"
 
 
-# --- readiness -------------------------------------------------------------
-
-
 def test_start_blockers_leave_out_what_loading_repairs_itself():
   operator = ConfigIssue("config api_key is unset", "Set with `kelso config`")
   allocation = ConfigIssue("route web: not allocated", "…", self_healing=True)
@@ -757,14 +748,6 @@ def test_config_env_names_every_value_including_the_unset_ones():
     "__KELSO_CONFIG__admin_user": "alice",
     "__KELSO_CONFIG__api_key": "",
   }
-
-
-# --- unmodelled compose keys ------------------------------------------------
-#
-# The allowlist exists so that `[run.<unit>.compose]` cannot ask for host root
-# without saying so. Nothing here refuses a manifest: the box is the operator's,
-# and kelso cannot say what an arbitrary compose key does -- only that it does
-# not know, and what was asked for.
 
 
 def test_allowed_compose_keys_warn_about_nothing(tmp_path):
@@ -812,11 +795,9 @@ compose = { pid = "host" }
   main, side = spec.compose_warnings
 
   assert main.run_unit == "main"
-  # pids_limit is allowed, so it is not part of what the operator is shown.
   assert main.options == {"devcies": ["/dev/sda"], "privileged": True}
   assert side.options == {"pid": "host"}
 
-  # Still copied through verbatim -- warning is not refusing.
   services = make_compose_dict(spec, run_data(spec))["services"]
   assert services["main"]["privileged"] is True
   assert services["side"]["pid"] == "host"

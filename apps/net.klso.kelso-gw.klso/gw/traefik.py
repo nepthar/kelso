@@ -1,5 +1,3 @@
-"""Traefik dynamic config generation from the gateway's routes and access rules."""
-
 import logging
 import os
 import re
@@ -10,12 +8,11 @@ import yaml
 log = logging.getLogger("kelso.gw")
 MAIN = "http://main:8000"
 ADMIN = "http://main:8001"
-# Where Traefik finds the certificate start.sh makes.
+# start.sh makes this certificate.
 ADMIN_CERT, ADMIN_KEY = "/traefik/admin.crt", "/traefik/admin.key"
 
 
 def traefik_config(loaded_apps, access, domain: str, auth_host: str) -> dict:
-  """Traefik's dynamic config for all currently routed apps."""
   routers = {
     "gw-auth": {
       "entryPoints": ["websecure"],
@@ -100,16 +97,13 @@ def traefik_config(loaded_apps, access, domain: str, auth_host: str) -> dict:
     "middlewares": middlewares,
     "serversTransports": transports,
   }
-  # What Traefik serves when no route's certificate fits: the admin page.
+  # Served when no route's certificate fits.
   ours = {"certFile": ADMIN_CERT, "keyFile": ADMIN_KEY}
   return {"http": http, "tls": {"stores": {"default": {"defaultCertificate": ours}}}}
 
 
+# The entrypoint's own certificate covers the domain and one label under it.
 def _nested_tls(host: str, domain: str):
-  """A certificate for a name two or more labels under the domain, or None.
-
-  The entrypoint's own certificate covers the domain and one label under it.
-  """
   parent = host.split(".", 1)[1]
   if parent == domain:
     return None

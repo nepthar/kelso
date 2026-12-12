@@ -1,9 +1,5 @@
-"""The gateway provider for a kelso-gw app: plain HTTP calls to its admin API.
-
-Kelso pushes routes (`PUT/DELETE /api/routes/{subdomain}`) with only the
-`[sign_in]` metadata Traefik and the admin UI need (level, header names,
-accounts, open paths) — never secrets or templates. `kelso-gw` stores routes in its own
-SQLite database and asks `kelsod` over its sign-in socket when a visitor signs in.
+"""Routes pushed to a kelso-gw app's admin API carry only `[sign_in]` metadata,
+never secrets: kelso-gw asks kelsod over its sign-in socket when a visitor signs in.
 """
 
 from __future__ import annotations
@@ -204,8 +200,6 @@ class KelsoGatewayProvider(GatewayProvider):
 
 
 class KelsoGatewayRemoteProvider(KelsoGatewayProvider):
-  """A kelso-gw app on another kelso host, reached with one of its tokens."""
-
   KIND = "kelso_gw_remote"
   REQUIRED_ARGS = ("endpoint", "token_secret")
 

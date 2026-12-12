@@ -27,7 +27,6 @@ def test_the_stripes_differ_in_lightness_and_yellow_is_lightest():
 
 
 def test_a_color_no_screen_shows_gives_up_chroma():
-  # A light, very vivid blue is outside sRGB.
   assert not stripes._shows(stripes._srgb(0.76, 0.3, 264))
   fitted = stripes._hex(0.76, 0.3, 264)
   assert fitted == stripes._hex(0.76, 0.4, 264)
@@ -40,7 +39,6 @@ def test_every_framed_page_links_the_stripes(client, fake):
     r'<link rel="stylesheet" href="(/stripes\.css\?v=[0-9a-f]{18})">', text
   )
   assert link and '<div class="stripes" aria-hidden="true"></div>' in text
-  # No inline style anywhere: the policy refuses it.
   assert " style=" not in text and "<style" not in text
   css = client.get(link[1])
   assert css.headers["content-type"].startswith("text/css")

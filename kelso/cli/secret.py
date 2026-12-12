@@ -99,7 +99,7 @@ def run_list(args: argparse.Namespace, ctx: KelsoCtx) -> None:
 
 
 def run_set(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  # Asked for before the lock, which nothing else should wait on while you type.
+  # Before the lock: nothing should wait on someone typing.
   value = read_secret(args.name)
   if not value:
     raise ValueError(f"No value given for {args.name!r}; nothing was stored")

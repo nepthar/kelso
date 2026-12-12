@@ -2,29 +2,28 @@
 
 Kelso runs apps on this machine. An app is loaded from a bundle (a `.klso`
 folder or `.klso.md` file) and named by its app id. These pages describe the
-kelso that is installed here; prefer them to anything on the web.
+kelso installed here; prefer them to the web.
 
 ## Rules that hold for every command
 
-- **Results go to stdout, narration to stderr.** A table, a path or a value is
-  on stdout. Progress, warnings and errors are on stderr.
+- **Results (a table, path or value) go to stdout;** progress, warnings and
+  errors to stderr.
 - **Exit codes.** 0: done. 1: failed, and something may have changed. 2: kelso
   refused before changing anything (a question it could not ask, or a usage
   error); the message names what to pass.
-- **Kelso never waits for an answer you cannot give.** A command that would ask
-  `[y/N]` refuses with exit 2 when there is no terminal. Pass `--yes` once you
-  have read what it is about to do.
+- **No terminal, no question.** A command that would ask `[y/N]` refuses with
+  exit 2. Pass `--yes` once you have read what it is about to do.
 - **Never pass `--human-yes` on your own.** It loads an app whose access
   card marks something DANGER, such as the docker socket or `privileged`. Show
   the operator those items and pass it only once they say to. A reload whose
   access card is unchanged does not ask.
-- **An error names its fix.** Read the whole message before trying something
-  else. Do not reach for `--force` or `rm --purge` unless the message offers it
-  and you understand why: `--purge` deletes the app's data.
+- **An error names its fix.** Read the whole message. Use `--force` or
+  `rm --purge` only when the message offers it and you understand why:
+  `--purge` deletes the app's data.
 - **Never handle secrets.** Do not read, print or pass secret values. A person
   sets them with `kelso secret set <name>` or `kelso config <app> --edit`.
-- **Do not edit files under `var/` or `conf/`** in the kelso root. Change
-  things with commands. `config.toml` is the one file meant to be edited.
+- **Do not edit files under `var/` or `conf/`** in the kelso root; use
+  commands. `config.toml` is the one file meant to be edited.
 
 ## Finding your way
 
@@ -47,8 +46,7 @@ kelso activity     # what kelso did recently; --show N prints a run's log
 kelso repo list           # every app that can be started here
 ```
 
-Docker containers kelso did not start are invisible to these. `docker ps -a`
-shows everything on the host.
+These do not show containers kelso did not start; `docker ps -a` does.
 
 ## Over ssh
 

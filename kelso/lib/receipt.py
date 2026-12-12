@@ -120,7 +120,6 @@ def status_receipt(
   state_line: str | None = None,
   last_action: str | None = None,
 ) -> str:
-  """`containers` maps a run unit to what docker says it is doing."""
   app_id = spec.app
   lines: list[str] = [f"{app_id}"]
   if state_line is not None:

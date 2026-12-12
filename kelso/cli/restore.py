@@ -51,8 +51,7 @@ def _restore_everything(path: Path, ctx: KelsoCtx, *, yes: bool) -> None:
       f"`kelso restore <app> <backup>`, or all of kelso with "
       f"`kelso restore <backups directory>`."
     )
-  # Before anything is restored, which is when re-linking a volume root is
-  # still free. A kelso that holds apps is refused by `recover` itself.
+  # Before anything is restored, while re-linking a volume root is still free.
   layout = None if held_apps(ctx) else recorded_layout(ctx, path)
   if layout is not None:
     _show_layout(layout, ctx)

@@ -1,5 +1,3 @@
-// What every page shares: the theme switch, the color helper for what is drawn
-// outside CSS, and timestamps in the viewer's own zone.
 (function () {
   var root = document.documentElement;
   window.kelso = {
@@ -9,9 +7,8 @@
     }
   };
 
-  // A token's color as rgba(), for what is drawn outside CSS (the terminal).
-  // Drawn to a pixel because computed style reports color-mix() as
-  // color(srgb ...), which xterm does not read.
+  // Drawn to a pixel: computed style reports color-mix() as color(srgb ...),
+  // which xterm does not read.
   var pixel = null;
   function color(name) {
     var probe = document.createElement("span");
@@ -28,8 +25,6 @@
   }
   window.kelso.color = color;
 
-  // A link to a folded card (#ports) opens it, so the link always lands on
-  // something to read.
   function openFolded() {
     var target = location.hash && document.getElementById(location.hash.slice(1));
     if (target && target.tagName === "DETAILS") target.open = true;
@@ -37,9 +32,6 @@
   openFolded();
   window.addEventListener("hashchange", openFolded);
 
-  // Timestamps ship as UTC in `datetime`; only the browser knows the viewer's
-  // zone, so the friendly text is filled in here. Absolute local time stays on
-  // the tooltip, and the ISO fallback survives with no JS.
   function relTime(then, now) {
     var future = then > now;
     var secs = Math.round(Math.abs(now - then) / 1000);
@@ -62,7 +54,6 @@
     el.title = then.toLocaleString();
   });
 
-  // A timeline page (cron) opens with its "now" line mid-screen.
   var cursor = document.querySelector(".now-cursor");
   if (cursor) cursor.scrollIntoView({ block: "center" });
 })();
