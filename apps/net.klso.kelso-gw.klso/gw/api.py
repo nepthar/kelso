@@ -70,12 +70,13 @@ def build_api_router(gw) -> APIRouter:
       )
     if reason := _token_refusal(who, body):
       return JSONResponse({"error": reason}, status_code=403)
-    open_paths = (body.sign_in or {}).get("open_paths", [])
-    if not isinstance(open_paths, list) or not all(map(apps.open_path_ok, open_paths)):
-      return JSONResponse(
-        {"error": "sign_in.open_paths must be paths such as /api/, and not / alone"},
-        status_code=400,
-      )
+    for key in ("open_paths", "login_paths"):
+      paths = (body.sign_in or {}).get(key, [])
+      if not isinstance(paths, list) or not all(map(apps.open_path_ok, paths)):
+        return JSONResponse(
+          {"error": f"sign_in.{key} must be paths such as /api/, and not / alone"},
+          status_code=400,
+        )
     # The token's name in the key stops a token replacing others' routes.
     app = routes.app_key(body.app, who)
     existing = store.route(sub)

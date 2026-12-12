@@ -113,16 +113,30 @@ def build_visitor(gw) -> FastAPI:
     h = request.headers
     host = apps.norm_host(h.get("x-forwarded-host", ""))
     app = routes.by_host(host)
-    if not app or not store.access(app.id).auth:
+    if not app:
       return Response("This host has no gateway access.", status_code=401)
+    access = store.access(app.id)
+    lan = web.from_lan(request)
+    navigating = _navigating(request)
+    if not lan and not access.internet:
+      return _not_on_internet(request, app, navigating)
+    if not access.auth:
+      return Response(status_code=200)
     token, stripped = web.parse_cookies(
       h.get("cookie", ""), app_web.host_cookie, app_web.our_cookies
     )
-    navigating = _navigating(request)
     auth = store.auth_lookup(token, app.id, host, navigating=navigating)
     uri = h.get("x-forwarded-uri") or "/"
     if not auth:
-      if app.leaves_open(uri):
+      kind = (
+        app.path_kind(uri) if lan or access.internet_open else apps.PathKind.SIGN_IN
+      )
+      if kind is apps.PathKind.LOGIN:
+        bucket = limits.login(app.id, web.client_address(request))
+        if wait := throttle.count(bucket):
+          # No body: some TV apps crash on one where they expect the app's.
+          return Response(status_code=429, headers={"Retry-After": str(wait)})
+      if kind is not apps.PathKind.SIGN_IN:
         # Empty, so Traefik passes none of the app's cookies: one can outlive
         # the gateway sign-in that gave it.
         return Response(status_code=200, headers={"Cookie": ""})
@@ -144,6 +158,14 @@ def build_visitor(gw) -> FastAPI:
           return Response("Could not sign you in.", status_code=502)
       out |= started["headers"]
     return Response(status_code=200, headers=out)
+
+  def _closed(request, app) -> bool:
+    return not web.from_lan(request) and not store.access(app.id).internet
+
+  def _not_on_internet(request, app, navigating):
+    if not navigating:
+      return Response(status_code=403)
+    return app_web.message(request, f"{app.name} is not open to the internet.", 403)
 
   def _app_sign_in_page(
     request, app, ret, state, error="", status=200, domain_error=""
@@ -179,6 +201,8 @@ def build_visitor(gw) -> FastAPI:
     found = routes.loaded().get(app)
     if not found or not _return_host(found, ret):
       return app_web.message(request, "This sign-in link is not valid.", 400)
+    if _closed(request, found):
+      return _not_on_internet(request, found, True)
     session = _visitor_session(request)
     if session and store.sign_in_for(session, found.id):
       return _send_to_app(session["id"], found, ret, state)
@@ -202,6 +226,8 @@ def build_visitor(gw) -> FastAPI:
     found = routes.loaded().get(app)
     if not found or not _return_host(found, ret):
       return app_web.message(request, "This sign-in link is not valid.", 400)
+    if _closed(request, found):
+      return _not_on_internet(request, found, True)
     session = _visitor_session(request)
     if session and session["domain_account_id"]:
       return _unauthorized(request, found, session)

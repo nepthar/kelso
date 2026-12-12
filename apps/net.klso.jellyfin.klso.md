@@ -13,8 +13,9 @@ place metadata.
 A TV or phone app cannot answer a gateway's passcode page, so `[sign_in]`
 leaves open the paths these apps use to find the server and sign in: its
 public info, the public user list, branding, Quick Connect and the password
-login. `/Users/AuthenticateByName` is Jellyfin's own password login, now
-reachable without the gateway's limits on wrong guesses.
+login. The password login and Quick Connect are login paths: a gateway counts
+each request to them against the visitor's address and refuses an address
+that sends too many.
 
 TODO: this is not enough yet. After signing in, a TV or phone app's calls are
 still stopped by the gateway, so today those apps need Jellyfin's auth gateway
@@ -79,12 +80,14 @@ command = "sign-in"
 open_paths = [
   "/system/info/public",
   "/System/Info/Public",
-  "/Users/AuthenticateByName",
   "/Users/Public",
+  "/Branding/Configuration",
+]
+login_paths = [
+  "/Users/AuthenticateByName",
+  "/Users/AuthenticateWithQuickConnect",
   "/QuickConnect/Initiate",
   "/QuickConnect/Connect",
-  "/Users/AuthenticateWithQuickConnect",
-  "/Branding/Configuration",
 ]
 ```
 

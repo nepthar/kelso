@@ -486,16 +486,17 @@ asks visitors anything is the operator's choice, never the bundle's.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `level` | string | none | `header`: the app trusts a header naming the account. `session`: a command starts an app session. Without it, the section holds `open_paths` and nothing else. |
+| `level` | string | none | `header`: the app trusts a header naming the account. `session`: a command starts an app session. Without it, the section holds `open_paths` and `login_paths` and nothing else. |
 | `user_header` | string | **required** at `header` | The request header the app reads the account's name from. |
 | `headers` | table | `{}` | `header` level. Headers sent on every signed-in request. Values may reference config, secrets included: `"${proxy_secret}"`. |
 | `entry_path` | string | none | `header` level. Where a browser is sent right after its host cookie is linked, for an app that reads its sign-in on one page only. `${return_path}` is the path the visitor asked for. |
 | `command` | string | **required** at `session` | The `[commands]` entry that starts and ends app sessions. |
 | `accounts` | list | `[]` | The app's account names, when fixed. A gateway then offers only these. |
 | `open_paths` | list | `[]` | Paths a gateway passes to the app without asking anyone to sign in, such as `"/api/"`. At either level, or with none. |
+| `login_paths` | list | `[]` | The app's own sign-in paths, such as `"/Users/AuthenticateByName"`. Open like `open_paths`, and a gateway counts each request to them as a sign-in attempt. At either level, or with none. |
 
 Without a `level`, any other `[sign_in]` key is refused, and so is a section
-with neither `level` nor `open_paths`.
+with none of `level`, `open_paths` and `login_paths`.
 
 ```toml
 [adv_config]
@@ -548,7 +549,10 @@ command = "sign-in"
 
 `open_paths` is for what cannot follow a browser to a sign-in page: an API a
 phone or TV app reaches with its own tokens, or `/.well-known/` files another
-server fetches.
+server fetches. `login_paths` is for where such an app signs in to the app
+itself, with a password or a code.
+
+These rules hold for both lists:
 
 - Each is a path prefix on whole segments: `"/api"` and `"/api/"` both cover
   `/api` and `/api/recipes`, never `/apiary`. Matching is exact and
@@ -567,9 +571,20 @@ server fetches.
   [the sign-in protocol](sign-in.md#paths-kelso-gw-leaves-open) for how
   kelso-gw reads a request's path.
 - With the app's sign-in off in the gateway, every path is open anyway.
+- A path in both lists is a login path.
 
-An app the gateway cannot sign anyone in to can still have open paths (`[sign_in]`
-with `open_paths` alone). Immich's
+A gateway cannot see whether a sign-in worked, so it counts every request to a
+login path from a visitor it has not signed in, against that visitor's address.
+An address over the limit gets `429` with no body, and the app never sees the
+request. kelso-gw allows its passcode limit per app per address, 20 a minute by
+default.
+
+The app never says where a visitor may come from. Which apps the internet
+reaches, and whether their open and login paths are open to it, is the gateway
+operator's choice.
+
+An app the gateway cannot sign anyone in to can still have open and login paths
+(`[sign_in]` with `open_paths` or `login_paths` alone). Immich's
 phone app finds its server by `/.well-known/immich`, then talks to `/api/`, and
 cannot answer a passcode page:
 

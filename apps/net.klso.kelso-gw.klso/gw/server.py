@@ -91,11 +91,7 @@ class Gateway:
       app_id=config.app_id,
     )
     self.throttle = throttle.Throttle(
-      lambda bucket: self.store.settings[
-        "password_attempts_per_minute"
-        if isinstance(bucket, tuple)
-        else "passcode_attempts_per_minute"
-      ],
+      lambda bucket: self.store.settings[throttle.setting(bucket)],
       on_lockout=self.metrics.lockout,
     )
     self.sessions = app_sessions.AppSessions(self.store, self.kelsod)

@@ -8,6 +8,7 @@ import json
 import re
 import socket
 from dataclasses import dataclass, field
+from enum import Enum
 from urllib.parse import quote, unquote_to_bytes
 
 import db
@@ -30,6 +31,12 @@ UNCLEAR_PATH = re.compile(
 )
 
 
+class PathKind(Enum):
+  OPEN = "open"
+  LOGIN = "login"
+  SIGN_IN = "needs a sign-in"
+
+
 def norm_host(host: str | None) -> str:
   return (host or "").split(":")[0].lower()
 
@@ -47,6 +54,7 @@ class App:
   accounts: list[str] = field(default_factory=list)
   # No trailing /.
   open_paths: list[str] = field(default_factory=list)
+  login_paths: list[str] = field(default_factory=list)
   made_by: dict[str, str] = field(default_factory=dict)
 
   @property
@@ -61,11 +69,17 @@ class App:
   def sends_headers(self):
     return self.level == "header"
 
-  def leaves_open(self, uri: str) -> bool:
+  def path_kind(self, uri: str) -> PathKind:
     path = uri.split("?", 1)[0]
     if UNCLEAR_PATH.search(path) or not _utf8(path):
-      return False
-    return any(path == p or path.startswith(p + "/") for p in self.open_paths)
+      return PathKind.SIGN_IN
+    for kind, prefixes in (
+      (PathKind.LOGIN, self.login_paths),
+      (PathKind.OPEN, self.open_paths),
+    ):
+      if any(path == p or path.startswith(p + "/") for p in prefixes):
+        return kind
+    return PathKind.SIGN_IN
 
   @property
   def makers(self):
@@ -138,6 +152,7 @@ class RouteCache:
           header_names=list(info.get("header_names", [])),
           accounts=list(info.get("accounts", [])),
           open_paths=[p.rstrip("/") for p in info.get("open_paths", [])],
+          login_paths=[p.rstrip("/") for p in info.get("login_paths", [])],
         )
         by_id[app_id] = app
       host = f"{row['subdomain']}.{row['domain']}"

@@ -6,7 +6,7 @@ import pytest
 from conftest import ADMIN_PASSWORD, MEALIE_SIGN_IN, add_mealie
 from starlette.testclient import TestClient
 from test_traefik import config as written_http
-from test_visitor import MEALIE_HOST, forward_auth, sign_in
+from test_visitor import MEALIE_HOST, forward_auth, setup_open_mealie, sign_in
 
 
 def _client(gateway):
@@ -93,6 +93,29 @@ def test_admin_post_checks_origin(gateway, admin):
   assert not gateway.store.access("net.klso.mealie").auth
   assert admin.post("/admin/routes/auth", data=data).status_code == 303
   assert gateway.store.access("net.klso.mealie").auth
+
+
+def test_admin_serves_an_app_to_the_internet_with_or_without_its_open_paths(
+  gateway, admin
+):
+  setup_open_mealie(gateway)
+  assert "open and login paths too" not in admin.get("/admin/routes").text
+
+  def switch(internet, internet_open):
+    data = {"app": "net.klso.mealie", "internet": internet}
+    sent = admin.post(
+      "/admin/routes/internet", data=data | {"internet_open": internet_open}
+    )
+    assert sent.status_code == 303
+    access = gateway.store.access("net.klso.mealie")
+    return access.internet, access.internet_open
+
+  assert switch(1, 0) == (True, False)
+  assert "open and login paths too" in admin.get("/admin/routes").text
+  assert switch(1, 1) == (True, True)
+  assert switch(0, 1) == (False, False)
+  refused = {"app": "nope", "internet": 1}
+  assert admin.post("/admin/routes/internet", data=refused).status_code == 400
 
 
 def test_admin_adds_and_deletes_passcode(gateway, admin, visitor):

@@ -1,5 +1,5 @@
-"""While a bucket is full, every attempt on it is refused unchecked. A
-visitor's address plays no part.
+"""While a bucket is full, every attempt on it is refused unchecked. Only an
+app's login paths count a visitor's address.
 """
 
 import asyncio
@@ -12,12 +12,21 @@ log = logging.getLogger("kelso.gw")
 WINDOW = 60
 
 
-# A tuple, so it takes the password limit.
 ADMIN = ("admin",)
 
 
 def account(username: str):
   return ("account", username[:64])
+
+
+def login(app_id: str, address: str):
+  return ("login", app_id, address)
+
+
+def setting(bucket) -> str:
+  if isinstance(bucket, str) or bucket[0] == "login":
+    return "passcode_attempts_per_minute"
+  return "password_attempts_per_minute"
 
 
 class Throttle:
@@ -52,6 +61,12 @@ class Throttle:
       log.warning("lockout bucket=%s count=%d window=%ds", bucket, limit, WINDOW)
       if self._on_lockout:
         self._on_lockout()
+
+  def count(self, bucket) -> int:
+    if wait := self.wait(bucket):
+      return wait
+    self.fail(bucket)
+    return 0
 
   async def check(self, bucket, verify):
     async with self._checking:

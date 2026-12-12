@@ -346,6 +346,7 @@ def test_a_session_level_route_names_no_headers(host, monkeypatch):
     "header_names": [],
     "accounts": ["alice"],
     "open_paths": [],
+    "login_paths": [],
   }
 
 
@@ -361,6 +362,7 @@ routes = { main = { port = "9000" } }
 
 [sign_in]
 open_paths = ["/api/", "/.well-known/photos"]
+login_paths = ["/auth/login"]
 """
 
 
@@ -377,10 +379,13 @@ def test_an_app_with_only_open_paths_sends_them_and_refuses_accounts(host, monke
     "header_names": [],
     "accounts": [],
     "open_paths": ["/api/", "/.well-known/photos"],
+    "login_paths": ["/auth/login"],
   }
   assert _start(host, PHOTOS).json() == {}
   refused = _start(host, PHOTOS, account="alice").json()
-  assert refused == {"refused": f"{PHOTOS}'s [sign_in] has no level, only open_paths"}
+  assert refused == {
+    "refused": f"{PHOTOS}'s [sign_in] has no level, only open_paths or login_paths"
+  }
   assert "no level" in host.run("sign-in", "test", PHOTOS, "alice").stderr
 
 

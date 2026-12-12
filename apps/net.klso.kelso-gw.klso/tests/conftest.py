@@ -10,6 +10,7 @@ from server import Config, Gateway  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
 
 ADMIN_PASSWORD = "correct horse battery"
+LAN = "10.0.0.9"
 MEALIE_SIGN_IN = {
   "level": "header",
   "header_names": ["X-Forwarded-User", "X-Mealie-Reverse-Proxy-Secret"],
@@ -71,7 +72,9 @@ def add_wiki(gw: Gateway):
 
 @pytest.fixture
 def visitor(gateway):
-  return TestClient(gateway.visitor, follow_redirects=False)
+  return TestClient(
+    gateway.visitor, follow_redirects=False, headers={"x-forwarded-for": LAN}
+  )
 
 
 @pytest.fixture

@@ -23,8 +23,10 @@ def test_startup_with_no_apps_writes_sign_in_host_and_https_redirect(gateway):
   assert http["middlewares"]["gw-https"] == {"redirectScheme": {"scheme": "https"}}
 
 
-def test_open_app_has_no_auth_middleware(gateway):
+def test_an_open_app_on_the_internet_has_no_auth_middleware(gateway):
   add_wiki(gateway)
+  gateway.store.set_internet("net.klso.wiki", True, False)
+  gateway.write_traefik()
   http = config(gateway)
   assert http["routers"]["net-klso-wiki-0"] == {
     "entryPoints": ["websecure"],
@@ -35,6 +37,15 @@ def test_open_app_has_no_auth_middleware(gateway):
     {"url": "http://10.0.0.5:41004"}
   ]
   assert "net-klso-wiki-auth" not in http["middlewares"]
+
+
+def test_an_open_app_off_the_internet_asks_the_gateway_and_takes_no_headers(gateway):
+  add_wiki(gateway)
+  http = config(gateway)
+  assert http["routers"]["net-klso-wiki-0"]["middlewares"] == ["net-klso-wiki-auth"]
+  auth = http["middlewares"]["net-klso-wiki-auth"]["forwardAuth"]
+  assert auth["authResponseHeaders"] == []
+  assert "net-klso-wiki-0-kelso" not in http["routers"]
 
 
 def test_gateway_app_gets_forward_auth(gateway):
@@ -65,6 +76,8 @@ def test_gateway_app_gets_forward_auth(gateway):
 
 def test_an_app_never_gets_a_sign_in_header_the_visitor_sent(gateway):
   add_mealie(gateway)
+  gateway.store.set_internet("net.klso.mealie", True, False)
+  gateway.write_traefik()
   http = config(gateway)
   assert http["routers"]["net-klso-mealie-0"]["middlewares"] == [
     "net-klso-mealie-strip"

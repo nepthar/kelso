@@ -152,7 +152,7 @@ What kelsod, or `kelso sign-in answer`, does with a `start`:
 | Is not loaded | error |
 | Has no route on a gateway provider that signs visitors in | refused |
 | Request has no `account` | `{}` |
-| Has no sign-in level: no `[sign_in]` section, or one with `open_paths` alone | refused |
+| Has no sign-in level: no `[sign_in]` section, or one with only `open_paths` or `login_paths` | refused |
 | `account` is not one the manifest's `accounts` allows | refused |
 | `level = "header"` | `headers` built from the manifest, and its `entry_path`. An error if `accepts` lacks `headers`. |
 | `level = "session"` | What the bundle's command prints, checked against this page. An error if the app is not running, or the request has no `session_id`. |
@@ -181,10 +181,10 @@ level app's command.
 
 ## Paths kelso-gw leaves open
 
-A route carries its app's `open_paths` from [`[sign_in]`](manifest.md#sign_in)
-when kelso puts it, with the app's sign-in level or none: an app behind
-passcodes alone can have open paths too. A request under one of them reaches
-the app without a sign-in. The gateway reads the path as it arrived, before
+A route carries its app's `open_paths` and `login_paths` from
+[`[sign_in]`](manifest.md#sign_in) when kelso puts it, with the app's sign-in
+level or none: an app behind passcodes alone can have them too. A request
+under one of them reaches the app without a sign-in. The gateway reads the path as it arrived, before
 the app decodes it, and treats it as open only when the app cannot read it
 differently: no `//`,
 `\`, `;`, `.` or `..` segment, no percent-encoded `.`, `/`, `\`, `%`, `;` or
@@ -197,6 +197,37 @@ the app issued could outlive the gateway sign-in that let the browser get it)
 and no account headers. [Security](security.md#putting-an-app-on-the-internet)
 says what that leaves to the app. A signed-in browser keeps its sign-in and cookies there as anywhere
 else, so an app's web client that calls its own API keeps working.
+
+A login path is an open path where each request from a visitor without a
+gateway sign-in counts as one attempt against that visitor's address, for that
+app. The gateway cannot see the app's answer, so a sign-in that works counts
+too. Over the limit, it answers `429` with no body and a `Retry-After`, and
+the app never sees the request. The limit is the gateway's passcode attempts
+per minute, 20 by default.
+
+## The LAN and the internet
+
+kelso-gw sorts every request into the LAN or the internet, and the app never
+knows which. A request is from the LAN only when the address Traefik saw is
+private (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`), loopback or
+link-local, IPv4 or IPv4-mapped IPv6, and nothing shows it came through a
+front proxy: no `CF-Connecting-IP`, `CF-Ray`, `CDN-Loop`, `True-Client-IP`,
+`Forwarded` or `Via` header, and no `X-Forwarded-For` or `X-Real-IP` other
+than the address Traefik saw. Anything else is the internet. A Cloudflare
+Tunnel connects from the host itself, so its headers are what mark its
+visitors.
+
+Each app has two switches on the gateway's Routes page, both off at first:
+
+- **Internet**: off, a request from the internet is refused with `403`
+  before any sign-in page. This holds for an app with its sign-in off too.
+- **Open and login paths too**: off, a visitor from the internet meets the
+  gateway's sign-in on every path of the app, open and login paths included.
+  On, they are open to the internet as to the LAN, and login paths are still
+  counted.
+
+A visitor from the LAN always gets the app's paths as its bundle declares
+them.
 
 ## Not built yet
 

@@ -149,6 +149,7 @@ class KelsoGatewayProvider(GatewayProvider):
         "header_names": names,
         "accounts": list(route.sign_in.accounts),
         "open_paths": list(route.sign_in.open_paths),
+        "login_paths": list(route.sign_in.login_paths),
       }
     payload = {
       "app": str(route.app),

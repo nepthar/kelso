@@ -333,7 +333,7 @@ HeaderName = Annotated[str, Field(pattern=_HEADER_NAME)]
 class SignInEntry(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
-  # None still leaves `open_paths` open.
+  # None still leaves `open_paths` and `login_paths` open.
   level: SignInLevel | None = None
   user_header: HeaderName | None = None
   command: Identifier | None = None
@@ -342,6 +342,7 @@ class SignInEntry(BaseModel):
   accounts: list[str] = Field(default_factory=list)
   entry_path: str | None = None
   open_paths: list[str] = Field(default_factory=list)
+  login_paths: list[str] = Field(default_factory=list)
 
   @property
   def config_refs(self) -> tuple[str, ...]:
@@ -554,8 +555,8 @@ def _validate_sign_in(manifest: Manifest) -> list[str]:
     return []
   errors: list[str] = []
   if sign_in.level is None:
-    if not sign_in.open_paths:
-      errors.append("[sign_in]: needs a level, or open_paths alone")
+    if not sign_in.open_paths and not sign_in.login_paths:
+      errors.append("[sign_in]: needs a level, or open_paths or login_paths alone")
     errors.extend(
       f"[sign_in]: {name} needs a level"
       for name in ("user_header", "headers", "entry_path", "command", "accounts")
@@ -591,7 +592,8 @@ def _validate_sign_in(manifest: Manifest) -> list[str]:
       for ref in sorted(EnvTemplate(sign_in.entry_path).get_identifiers())
       if ref != "return_path"
     )
-  errors.extend(_open_path_errors(sign_in.open_paths))
+  errors.extend(_open_path_errors("open_paths", sign_in.open_paths))
+  errors.extend(_open_path_errors("login_paths", sign_in.login_paths))
   config = manifest.config.keys() | manifest.adv_config.keys()
   errors.extend(
     f"[sign_in]: headers references ${{{ref}}}, which is not declared in "
@@ -605,12 +607,12 @@ def _validate_sign_in(manifest: Manifest) -> list[str]:
 _OPEN_PATH = re.compile(r"(/[A-Za-z0-9._~!$&'()+,=:@-]+)+/?")
 
 
-def _open_path_errors(paths: list[str]) -> list[str]:
+def _open_path_errors(key: str, paths: list[str]) -> list[str]:
   errors = []
   for path in paths:
     if path.strip("/") == "":
       errors.append(
-        f"[sign_in]: open_paths cannot hold {path!r}, which leaves the whole app "
+        f"[sign_in]: {key} cannot hold {path!r}, which leaves the whole app "
         "open; an operator who wants that turns the app's sign-in off in their "
         "gateway"
       )
@@ -618,7 +620,7 @@ def _open_path_errors(paths: list[str]) -> list[str]:
       part in (".", "..") for part in path.split("/")
     ):
       errors.append(
-        f"[sign_in]: open_paths entry {path!r} must be a path prefix such as "
+        f"[sign_in]: {key} entry {path!r} must be a path prefix such as "
         '"/api/": no //, . or .. segments, and no %, ;, ?, #, *, \\ or spaces'
       )
   return errors

@@ -222,12 +222,13 @@ def _sign_in(spec: AppSpec) -> list[AccessItem]:
   elif sign_in.level == "header":
     summary = f"header level — a gateway names the app account in {sign_in.user_header}"
     items.append(AccessItem("Sign-in", "info", summary, source=("sign_in",)))
-  if sign_in.open_paths:
-    paths = ", ".join(sign_in.open_paths)
-    summary = f"open without gateway sign-in: {paths}"
-    items.append(
-      AccessItem("Sign-in", "caution", summary, source=("sign_in", "open_paths"))
-    )
+  for key, says in (
+    ("open_paths", "open without gateway sign-in"),
+    ("login_paths", "open for the app's own sign-in, throttled by a gateway"),
+  ):
+    if paths := getattr(sign_in, key):
+      summary = f"{says}: {', '.join(paths)}"
+      items.append(AccessItem("Sign-in", "caution", summary, source=("sign_in", key)))
   return items
 
 

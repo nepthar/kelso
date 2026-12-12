@@ -49,11 +49,7 @@ an agent can walk them through it.
   Jellyfin's auth gateway off. `open_paths` lets an app find the server and
   sign in, but later calls (`/Users/<id>/Views`, `/Items`,
   `/Videos/<id>/stream`, `/socket`) sit at the root with no prefix to open.
-  Two parts:
-  - *Throttle the logins an app keeps open.* A `[sign_in]` key naming which
-    open paths are logins (`/Users/AuthenticateByName`), counted per address
-    like wrong passcodes. The gateway sees requests, not answers, so it counts
-    attempts; being one high is fine.
+  Its logins are `login_paths`, counted per address. Left:
   - *Accept the app's own token.* A request with no gateway sign-in but the
     app's token passes when the app vouches for it; the answer is cached for a
     few minutes. Design open: kelso-gw asks the app on a path the manifest

@@ -376,6 +376,19 @@ def build_admin(gw) -> FastAPI:
     gw.write_traefik()
     return _done("/admin/routes")
 
+  @admin.post("/admin/routes/internet")
+  async def set_internet(
+    request: Request,
+    app: str = Form(),
+    internet: int = Form(),
+    internet_open: int = Form(0),
+  ):
+    if app not in routes.loaded():
+      return _routes_page(request, f"{app} is not routed through this gateway.", 400)
+    store.set_internet(app, bool(internet), bool(internet and internet_open))
+    gw.write_traefik()
+    return _done("/admin/routes")
+
   @admin.post("/admin/apps/delete")
   async def forget_app(app: str = Form()):
     if app not in routes.loaded():

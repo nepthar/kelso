@@ -46,9 +46,15 @@ says how in `[sign_in]`; `kelso agent-help manifest` has every key.
   `apps/net.klso.immich.klso.md` does. Those requests arrive with no
   cookies and no account headers, so the app must check a token of its own.
   For CalDAV or CardDAV, `/.well-known/` is not enough: it redirects to the
-  DAV root, which must be open too. A path that holds the app's own login
-  puts that login on the internet without the gateway's limits on wrong
-  guesses; say so in the bundle's notes, as Immich's do.
+  DAV root, which must be open too.
+- List the paths where such a client signs in to the app itself, with a
+  password or a code, in `[sign_in] login_paths` instead, as
+  `apps/net.klso.jellyfin.klso.md` does. They are open too, and the gateway
+  counts each request to them against the visitor's address. A login under
+  an `open_paths` prefix gets no such limit; say so in the bundle's notes, as
+  Immich's do.
+- Never say who may reach a path: the gateway's operator decides what the
+  internet reaches, and the bundle stays the same on every host.
 - The gateway never creates accounts. A passcode mapped to an account the app
   does not have gets whatever the app does with an unknown name.
 - A secret only the app can issue is `default = ""`, so the app starts without

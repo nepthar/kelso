@@ -120,17 +120,30 @@ still answered through kelso-gw on that host.
 - **kelso-gw has not had a security review.** Forward ports 80 and 443 to it
   at your own risk. Its README lists
   [what is still to be done](../apps/net.klso.kelso-gw.klso/README.md#before-you-put-it-on-the-internet).
-- **A new route has no sign-in until you turn one on.** Giving an app a route
-  on the gateway publishes it. Turn on the gateway's sign-in for the app, or
-  be sure the app's own login is enough.
-- **An app's `open_paths` skip the gateway's sign-in.** Its bundle lists them
-  in `[sign_in]`, for API clients and `/.well-known/` files, and the app's
-  access card shows them before it loads. Anyone who reaches the gateway
-  reaches those paths, with no cookies and no account headers, so the app must
-  check those requests itself, such as by a token in `Authorization`. An open
-  path that holds the app's own login endpoint puts that login on the
-  internet without the gateway's throttling of wrong guesses. The gateway's
-  Routes page lists open paths for each app. Details are in
+- **The gateway serves no app to the internet until you say so.** Each app
+  has an Internet switch on the gateway's Routes page, off at first, also on
+  a gateway that served the app to the internet before this switch existed.
+  Turn it on for an app, and the internet reaches it as the LAN does, with no
+  sign-in if the app's sign-in is off.
+- **The gateway decides the LAN from the connection.** A private address with
+  no front proxy's headers is the LAN; [the sign-in
+  protocol](sign-in.md#the-lan-and-the-internet) lists the rule. Two things
+  it cannot see. A front proxy on your network that sends none of those
+  headers, such as nginx or Caddy adding only `X-Forwarded-For`, makes every
+  visitor look like the LAN, because Traefik replaces that header. And if
+  Docker's userland proxy carries a connection, such as one over IPv6 to a
+  container without it, Traefik sees Docker's own private address. Neither
+  has been checked on a live host.
+- **An app's `open_paths` and `login_paths` skip the gateway's sign-in.** Its
+  bundle lists them in `[sign_in]`, for API clients, `/.well-known/` files and
+  the app's own login, and the app's access card shows them before it loads.
+  Anyone on the LAN reaches those paths, and the internet too once you turn
+  on "open and login paths too" for the app, with no cookies and no account
+  headers, so the app must check those requests itself, such as by a token in
+  `Authorization`. The gateway counts requests to login paths per address and
+  refuses an address over the limit, but cannot tell a wrong password from a
+  right one. An app login endpoint listed in `open_paths` instead has no limit
+  at all. The gateway's Routes page lists both for each app. Details are in
   [the sign-in protocol](sign-in.md#paths-kelso-gw-leaves-open).
 - **A domain account is a password and nothing else.** No second factor:
   someone who learns the password is in.

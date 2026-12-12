@@ -205,10 +205,12 @@ def test_the_jellyfin_bundle_leaves_its_client_sign_in_open():
   assert sign_in.open_paths == [
     "/system/info/public",
     "/System/Info/Public",
-    "/Users/AuthenticateByName",
     "/Users/Public",
+    "/Branding/Configuration",
+  ]
+  assert sign_in.login_paths == [
+    "/Users/AuthenticateByName",
+    "/Users/AuthenticateWithQuickConnect",
     "/QuickConnect/Initiate",
     "/QuickConnect/Connect",
-    "/Users/AuthenticateWithQuickConnect",
-    "/Branding/Configuration",
   ]

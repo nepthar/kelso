@@ -51,13 +51,22 @@ def route(sub, app, sign_in=None, made_by="kelso", address="127.0.0.1"):
 
 
 route("mealie", "net.klso.mealie", MEALIE | {"accounts": ["admin", "family", "steve"]})
-route("jellyfin", "net.klso.jellyfin", MEALIE | {"accounts": ["family", "kids"]})
+JELLYFIN = {
+  "accounts": ["family", "kids"],
+  "open_paths": ["/System/Info/Public"],
+  "login_paths": ["/Users/AuthenticateByName"],
+}
+route("jellyfin", "net.klso.jellyfin", MEALIE | JELLYFIN)
 route("photos", "net.klso.immich")
 route("notes", "sh.parker.notes")
 route("tv.media", "route:tv.media", made_by="admin", address="10.0.0.20")
 for app in ("net.klso.mealie", "net.klso.jellyfin", "net.klso.immich"):
   store.set_auth(app, True)
 store.set_paused("sh.parker.notes", True)
+# The preview has no Traefik, so every visitor is from the internet.
+store.set_internet("net.klso.mealie", True, False)
+store.set_internet("net.klso.jellyfin", True, True)
+store.set_internet("net.klso.immich", True, False)
 asyncio.run(store.add_passcode("net.klso.mealie", "guests", "guest-pass", None))
 asyncio.run(
   store.add_passcode("net.klso.jellyfin", "living-room", "tv-pass-1", "family")
