@@ -428,7 +428,7 @@ Route and port names share one namespace in an app.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `port` | string | **required** | `"3478"` (kelso picks the host port) or `"3478:3478"` (pinned), TCP unless it ends in `/udp`. |
-| `type` | string | none | What speaks on the port. Only `"prometheus"`, on a TCP port. |
+| `type` | string | none | What speaks on the port: `"prometheus"` or `"sign_in"`, on a TCP port. A typed port is private to kelso. |
 | `desc` | string | `""` | Shown beside the port. |
 
 ```toml
@@ -437,11 +437,17 @@ stun    = { port = "3478:3478/udp" }
 metrics = { port = "9090", type = "prometheus" }
 ```
 
-An app has at most one `prometheus` port, published on the host's loopback
-address only: only kelsod reads it. While the app runs, kelsod reads `/metrics`
-every five minutes and records each counter and gauge as
-`app/<app_id>/<name>{<labels>}`: a gauge as read, a counter as its rate per
-second. At most 500 series per read; redirects are not followed.
+A typed port is private to kelso: only kelsod speaks to it, so kelso
+publishes it on the host's loopback address alone, never on your network or
+through a gateway, and the access card says so. An app has at most one port of
+each type.
+
+- `prometheus`: while the app runs, kelsod reads `/metrics` every five minutes
+  and records each counter and gauge as `app/<app_id>/<name>{<labels>}`: a
+  gauge as read, a counter as its rate per second. At most 500 series per
+  read; redirects are not followed.
+- `sign_in`: the app's sign-in service listens here, on the unit
+  [`[sign_in] service`](#sign_in) names. See there.
 
 ## `[commands.<name>]`
 
@@ -486,11 +492,12 @@ asks visitors anything is the operator's choice, never the bundle's.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `level` | string | none | `header`: the app trusts a header naming the account. `session`: a command starts an app session. Without it, the section holds `open_paths` and nothing else. |
+| `level` | string | none | `header`: the app trusts a header naming the account. `session`: a command or a sign-in service starts an app session. Without it, the section holds `open_paths` and nothing else. |
 | `user_header` | string | **required** at `header` | The request header the app reads the account's name from. |
 | `headers` | table | `{}` | `header` level. Headers sent on every signed-in request. Values may reference config, secrets included: `"${proxy_secret}"`. |
 | `entry_path` | string | none | `header` level. Where a browser is sent right after its host cookie is linked, for an app that reads its sign-in on one page only. `${return_path}` is the path the visitor asked for. |
-| `command` | string | **required** at `session` | The `[commands]` entry that starts and ends app sessions. |
+| `command` | string | **required** at `session`, unless `service` | The `[commands]` entry that starts and ends app sessions. |
+| `service` | string | none | `session` level, in place of `command`. The run unit whose sign-in service answers over HTTP on its port of `type = "sign_in"`. |
 | `accounts` | list | `[]` | The app's account names, when fixed. A gateway then offers only these. |
 | `open_paths` | list | `[]` | Paths a gateway passes to the app without asking anyone to sign in, such as `"/api/"`. At either level, or with none. |
 
@@ -544,6 +551,38 @@ cmd = "python3 /app/sign_in.py"
 [sign_in]
 level   = "session"
 command = "sign-in"
+```
+
+A `session` level app has `command` or `service`, never both. A sign-in
+service is a run unit, often a small one beside the app's own, that answers
+the same `start` and `end` over HTTP and also `describe` (which of the app's
+paths are open, a login, or a sign-out) and `check` (whether a request
+carries a sign-in the app gave the client itself, such as a TV app's token).
+Write one when the app has clients that cannot follow a browser to a sign-in
+page.
+
+- It listens on a port of `type = "sign_in"`, which only the unit
+  `service` names may have. kelso publishes it where only kelso reaches it.
+- kelso generates a secret for the app, `sign_in_secret` (shown with its
+  other settings), and gives it to that unit as `KLSO_SIGN_IN_SECRET`. kelso
+  sends it with every request as `Authorization: Bearer <secret>`; the
+  service must refuse any request without it. A manifest cannot declare a
+  config named `sign_in_secret`.
+- The service, unlike a command, needs no shell in the image.
+- [The sign-in protocol](sign-in.md#a-sign-in-service) defines the requests,
+  results and limits.
+
+```toml
+[run.sign-in]
+image = "python:3.13-alpine"
+cmd   = ["python", "/app/service.py"]
+
+[run.sign-in.ports]
+sign-in = { port = "9000", type = "sign_in" }
+
+[sign_in]
+level   = "session"
+service = "sign-in"
 ```
 
 `open_paths` is for what cannot follow a browser to a sign-in page: an API a

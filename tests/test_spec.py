@@ -494,16 +494,21 @@ def test_a_port_may_say_it_speaks_prometheus(tmp_path):
 
 @pytest.mark.parametrize(
   ("port", "type", "error"),
-  [("9090", "statsd", "prometheus"), ("9090/udp", "prometheus", "is TCP")],
+  [
+    ("9090", "statsd", "prometheus"),
+    ("9090/udp", "prometheus", "is TCP"),
+    ("9090/udp", "sign_in", "is TCP"),
+  ],
 )
-def test_a_port_type_is_refused_unless_prometheus_on_tcp(tmp_path, port, type, error):
+def test_a_port_type_is_refused_unless_known_on_tcp(tmp_path, port, type, error):
   with pytest.raises(ConfigError, match=error):
     spec_of(tmp_path, PORT_TYPE_MANIFEST.format(port=port, type=type))
 
 
-def test_an_app_has_one_prometheus_port_at_most(tmp_path):
-  two = PORT_TYPE_MANIFEST.format(port="9090", type="prometheus") + (
-    'more = { port = "9091", type = "prometheus" }\n'
+@pytest.mark.parametrize("type", ["prometheus", "sign_in"])
+def test_an_app_has_one_port_of_a_type_at_most(tmp_path, type):
+  two = PORT_TYPE_MANIFEST.format(port="9090", type=type) + (
+    f'more = {{ port = "9091", type = "{type}" }}\n'
   )
-  with pytest.raises(ConfigError, match="one prometheus port at most"):
+  with pytest.raises(ConfigError, match=f"one {type} port at most"):
     spec_of(tmp_path, two)

@@ -6,6 +6,8 @@ from typing import Any, Literal
 from kelso.lib.apps import AppID
 from kelso.lib.connections import Connection
 from kelso.lib.manifest import (
+  SIGN_IN_SECRET,
+  SIGN_IN_SECRET_ENV,
   ConfigError,
   Manifest,
   PortType,
@@ -245,6 +247,15 @@ def _build(manifest: Manifest, app: AppID) -> AppSpec:
   for name, option in APP_OPTIONS.items():
     default = defaults.get(name) or option.default(app)
     config.setdefault(name, AppConfig(name, False, default, option.desc, "option"))
+  if manifest.sign_in is not None and manifest.sign_in.service is not None:
+    config[SIGN_IN_SECRET] = AppConfig(
+      SIGN_IN_SECRET,
+      True,
+      "auto",
+      "Sent by kelso on every request to the sign-in service, which refuses "
+      "any request without it",
+      "advanced",
+    )
   # `app` volumes are always read-only: a write would be silently discarded by
   # the next `load`.
   volumes = {
@@ -308,6 +319,8 @@ def _resolve_run_units(
       "KLSO_RUN_UNIT": run_unit_name,
       **{str(k): str(v) for k, v in run_entry.env.items()},
     }
+    if manifest.sign_in is not None and manifest.sign_in.service == run_unit_name:
+      run_env[SIGN_IN_SECRET_ENV] = f"${{{SIGN_IN_SECRET}}}"
 
     run_units[run_unit_name] = AppRunUnit(
       hostname=run_unit_name,

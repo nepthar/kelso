@@ -43,6 +43,9 @@ NetworkMode = Literal["open", "restrict", "ask", "watch", "host"]
 NETWORK_MODES: tuple[str, ...] = get_args(NetworkMode)
 PROXIED_MODES = {"restrict": "deny", "ask": "ask", "watch": "allow"}
 VolumeKind = Literal["app", "data", "temp", "bulk", "logs", "host"]
+# Generated for an app with a sign-in service, which reads it as SIGN_IN_SECRET_ENV.
+SIGN_IN_SECRET = "sign_in_secret"
+SIGN_IN_SECRET_ENV = "KLSO_SIGN_IN_SECRET"
 
 
 class ConfigError(ValueError):
@@ -162,6 +165,7 @@ class RouteEntry(BaseModel):
 
 class PortType(StrEnum):
   PROMETHEUS = "prometheus"
+  SIGN_IN = "sign_in"
 
 
 class PortEntry(BaseModel):
@@ -337,6 +341,7 @@ class SignInEntry(BaseModel):
   level: SignInLevel | None = None
   user_header: HeaderName | None = None
   command: Identifier | None = None
+  service: Identifier | None = None
   # Values may reference secrets.
   headers: dict[HeaderName, str] = Field(default_factory=dict)
   accounts: list[str] = Field(default_factory=list)
@@ -418,15 +423,12 @@ def _validate_manifest(app: AppID, manifest: Manifest) -> list[str]:
   if main_run_unit not in manifest.run:
     errors.append(f"[app]: main container ({main_run_unit}) not found in [run]")
 
-  # A series is named for its app, so two of these ports would share names.
-  metrics_ports = [
-    f"[run.{unit}.ports.{name}]"
-    for unit, entry in manifest.run.items()
-    for name, port in entry.ports.items()
-    if port.type == PortType.PROMETHEUS
-  ]
-  if len(metrics_ports) > 1:
-    errors.append(f"{', '.join(metrics_ports)}: an app has one prometheus port at most")
+  # Two prometheus ports would name the same series; two sign_in ports, two answers.
+  for port_type in PortType:
+    typed = _typed_ports(manifest, port_type)
+    if len(typed) > 1:
+      where = ", ".join(f"[run.{unit}.ports.{name}]" for unit, name in typed)
+      errors.append(f"{where}: an app has one {port_type} port at most")
 
   errors.extend(_validate_config(manifest))
   errors.extend(_validate_volumes(manifest))
@@ -528,6 +530,15 @@ def _validate_config(manifest: Manifest) -> list[str]:
     f"move it to one section or the other"
     for name in sorted(manifest.config.keys() & manifest.adv_config.keys())
   ]
+  errors.extend(
+    f"[{section}]: {SIGN_IN_SECRET} is the name kelso gives a sign-in service's "
+    "secret; rename it"
+    for section, entries in (
+      ("config", manifest.config),
+      ("adv_config", manifest.adv_config),
+    )
+    if SIGN_IN_SECRET in entries
+  )
   for section, entries in (
     ("config", manifest.config),
     ("adv_config", manifest.adv_config),
@@ -548,30 +559,75 @@ def _validate_config(manifest: Manifest) -> list[str]:
   return errors
 
 
+def _typed_ports(manifest: Manifest, port_type: PortType) -> list[tuple[str, str]]:
+  return [
+    (unit, name)
+    for unit, entry in manifest.run.items()
+    for name, port in entry.ports.items()
+    if port.type == port_type
+  ]
+
+
+def _unit_port_types(manifest: Manifest) -> set[tuple[str, PortType | None]]:
+  return {
+    (unit, port.type)
+    for unit, entry in manifest.run.items()
+    for port in entry.ports.values()
+  }
+
+
 def _validate_sign_in(manifest: Manifest) -> list[str]:
   sign_in = manifest.sign_in
+  service = sign_in.service if sign_in is not None else None
+  errors = [
+    f'[run.{unit}.ports.{name}]: a port of type = "sign_in" belongs to the unit '
+    "[sign_in] service names"
+    for unit, name in _typed_ports(manifest, PortType.SIGN_IN)
+    if unit != service
+  ]
   if sign_in is None:
-    return []
-  errors: list[str] = []
+    return errors
   if sign_in.level is None:
     if not sign_in.open_paths:
       errors.append("[sign_in]: needs a level, or open_paths alone")
     errors.extend(
       f"[sign_in]: {name} needs a level"
-      for name in ("user_header", "headers", "entry_path", "command", "accounts")
+      for name in (
+        "user_header",
+        "headers",
+        "entry_path",
+        "command",
+        "service",
+        "accounts",
+      )
       if getattr(sign_in, name)
     )
   elif sign_in.level == "header":
     if sign_in.user_header is None:
       errors.append('[sign_in]: level "header" needs user_header')
-    if sign_in.command is not None:
-      errors.append('[sign_in]: command is only for level "session"')
+    errors.extend(
+      f'[sign_in]: {name} is only for level "session"'
+      for name in ("command", "service")
+      if getattr(sign_in, name) is not None
+    )
   else:
-    if sign_in.command is None:
-      errors.append('[sign_in]: level "session" needs command, a [commands] entry')
-    elif sign_in.command not in manifest.commands:
+    if sign_in.command is not None and sign_in.service is not None:
+      errors.append("[sign_in]: give command or service, not both")
+    elif sign_in.command is not None:
+      if sign_in.command not in manifest.commands:
+        errors.append(
+          f"[sign_in]: command {sign_in.command!r} is not declared in [commands]"
+        )
+    elif sign_in.service is not None:
+      if (sign_in.service, PortType.SIGN_IN) not in _unit_port_types(manifest):
+        errors.append(
+          f"[sign_in]: service {sign_in.service!r} is not a [run] unit with a "
+          'port of type = "sign_in"'
+        )
+    else:
       errors.append(
-        f"[sign_in]: command {sign_in.command!r} is not declared in [commands]"
+        '[sign_in]: level "session" needs command, a [commands] entry, or '
+        'service, a [run] unit with a port of type = "sign_in"'
       )
     errors.extend(
       f'[sign_in]: {name} is only for level "header"'

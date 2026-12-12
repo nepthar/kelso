@@ -2,12 +2,11 @@ import logging
 import math
 import re
 import time
-import urllib.request
 
 from kelso.lib.docker import running_apps
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest import PortType
-from kelso.lib.typed_ports import ports_of
+from kelso.lib.typed_ports import opener, ports_of
 
 logger = logging.getLogger("kelso.scrape")
 
@@ -52,17 +51,8 @@ def _label_set(labels: str) -> str:
   return "{" + ",".join(f'{k}="{v}"' for k, v in pairs) + "}" if pairs else ""
 
 
-class _NoRedirects(urllib.request.HTTPRedirectHandler):
-  def redirect_request(self, *args, **kwargs):
-    return None
-
-
-# An app could otherwise send kelsod to another app's port, or anywhere.
-_opener = urllib.request.build_opener(_NoRedirects)
-
-
 def fetch_metrics(url: str) -> str:
-  with _opener.open(url, timeout=FETCH_TIMEOUT_S) as response:
+  with opener.open(url, timeout=FETCH_TIMEOUT_S) as response:
     return response.read(MAX_BYTES).decode("utf-8", errors="replace")
 
 
@@ -72,8 +62,7 @@ def record_app_metrics(ctx: KelsoCtx) -> int:
   for port in ports_of(PortType.PROMETHEUS, ctx):
     if port.app not in running:
       continue
-    # A prometheus port is published on the host's loopback alone.
-    url = f"http://127.0.0.1:{port.host_port}/metrics"
+    url = port.url("/metrics")
     try:
       samples = parse_exposition(fetch_metrics(url))
     except Exception as e:  # noqa: BLE001 - one app must not fail the job

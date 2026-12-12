@@ -72,8 +72,8 @@ People most often assume it does.
   through the names it serves. It does nothing about the address and port
   behind it. A visitor on your network who knows the port walks around it.
 - **A port in `[ports]` is published on every address the host has.** Routes
-  are published only on `route_address`. An app's metrics port is published
-  only to the host itself.
+  are published only on `route_address`. An app's metrics port and its
+  sign-in service's port are private to kelso.
 - **Traffic to an address and port is usually plain HTTP.** So is traffic
   between the gateway and the app. Anyone who can watch your network can read
   it.
@@ -140,6 +140,33 @@ still answered through kelso-gw on that host.
 - **The gateway holds a token for your domain's DNS.** Give it one limited to
   the one zone, so that losing it costs you one domain's records and not your
   whole account.
+
+## Sign-in services
+
+An app can run a sign-in service in place of a sign-in command: the code that
+starts app sessions for a gateway and tells it whether a TV or phone app's
+own token is real.
+
+- **A sign-in service can sign anyone in as any account.** That is its job:
+  kelso asks it to start a session for the account a gateway names. Anything
+  that could reach it could do the same.
+- **Its port is private to kelso.** kelso publishes it on the host's own
+  loopback address and nowhere else: not on your network, not through a
+  gateway, and not on another app's network. The access card shows it as
+  private.
+- **It answers only kelso.** kelso generates a secret for the app, keeps it
+  encrypted with the app's other secrets as `sign_in_secret`, and sends it on
+  every request; the service refuses a request without it. This is what
+  stops software on the host itself from using the port, such as an app in
+  `host` network mode, which shares the host's loopback, and the app's own
+  other units, which reach the service by its unit name.
+- **It sees the requests a gateway checks,** with their headers and the
+  visitor's address but never their body, and decides which later requests
+  the gateway lets through without asking. A careless service can let too
+  many through; kelso checks only that what it names is a literal the checked
+  request carried.
+- **It is code from the bundle,** like the app. It runs in the app's
+  containers with the app's network mode.
 
 ## Secrets
 

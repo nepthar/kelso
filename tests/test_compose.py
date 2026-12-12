@@ -865,8 +865,9 @@ volumes = {{ data = "{target}" }}
     )
 
 
+@pytest.mark.parametrize("type", ["prometheus", "sign_in"])
 @pytest.mark.parametrize("mode", ["open", "watch"])
-def test_a_prometheus_port_is_published_on_loopback_alone(tmp_path, mode):
+def test_a_typed_port_is_published_on_loopback_alone(tmp_path, mode, type):
   spec = spec_of(
     tmp_path,
     f"""\
@@ -878,9 +879,12 @@ network_mode = "{mode}"
 image = "alpine"
 
 [run.main.ports]
-metrics = {{ port = "41001:9090", type = "prometheus" }}
+metrics = {{ port = "41001:9090", type = "{type}" }}
 game = {{ port = "41002:7777" }}
-""",
+"""
+    + (
+      '\n[sign_in]\nlevel = "session"\nservice = "main"\n' if type == "sign_in" else ""
+    ),
   )
 
   data = run_data(spec)

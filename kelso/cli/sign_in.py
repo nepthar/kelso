@@ -47,9 +47,14 @@ def run_test(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if isinstance(result, NoSignIn):
     raise ValueError(result.reason)
   if isinstance(result, SessionSignIn):
+    how = (
+      f"run `kelso cmd {app} {result.command}`"
+      if result.command
+      else f"ask the sign-in service on {result.service}"
+    )
     print(
-      f"A gateway would run `kelso cmd {app} {result.command}`, which starts a "
-      f"real app session as {args.account}, so this test does not run it"
+      f"A gateway would {how}, which starts a real app session as "
+      f"{args.account}, so this test does not run it"
     )
     return
   for name, value in result.headers.items():

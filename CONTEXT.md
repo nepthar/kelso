@@ -183,6 +183,13 @@ themselves from the header (Mealie). At the session level the gateway names
 each one and asks the bundle's command to end it when the visitor signs out
 (Jellyfin).
 
+**Sign-in service**:
+A run unit in a session-level bundle that answers kelso's sign-in requests
+over HTTP, in place of the bundle's command: `start` and `end`, plus
+`describe` (the app's paths by kind) and `check` (whether a request carries
+a sign-in the app gave the client itself). Its port is private to kelso.
+_Avoid_: auth service, sign-in server
+
 **Unauthenticated path**:
 A path of an app with gateway access that skips gateway sign-in and reaches
 the app's own login. Not the same as unauthorized.

@@ -37,6 +37,7 @@ kelso start hello-world
 | [demo-login-token](net.klso.demo-login-token.klso.md) | A token cookie, or `[sign_in]` by header on the login page, as Mealie does |
 | [demo-login-header](net.klso.demo-login-header.klso.md) | `[sign_in]` by a header on every request, with accounts made on sight, and an API path left open |
 | [demo-login-storage](net.klso.demo-login-storage.klso.md) | A token kept in `localStorage` and no cookie, as Jellyfin does; `[sign_in]` by a command at the session level |
+| [demo-login-service](net.klso.demo-login-service.klso.md) | The same, signed in by a sign-in service that also recognises the app's own tokens |
 
 ## Sign-in demos
 
@@ -52,9 +53,11 @@ shows "Welcome, `<name>`" and a Sign out button.
 | demo-login-token | `alice`, `bob`, `family` |
 | demo-login-header | `alice`, `bob`, `family`, and any name the header brings; no passwords |
 | demo-login-storage | `alice`, `bob`, `family` |
+| demo-login-service | `alice`, `bob`, `family` |
 
 - **password**: a form posts the password alone; the answer sets a `session` cookie.
 - **session**: the page's script posts a name and password as JSON; the answer sets a `session` cookie.
 - **token**: a form posts to `/api/token`, which answers with a token and sets it as a cookie; or `/login` signs in an existing account named by `X-Forwarded-User` with the proxy secret.
 - **header**: no sign-in of its own; every request with `Remote-User` and the proxy secret is that account. `/api/whoami` is in `open_paths`, so it answers signed out too.
 - **storage**: the page's script keeps the token in `localStorage` and sends it in `Authorization`; there is no cookie. Its `sign-in` command logs in as the account and gives the gateway the token to write into the browser's `localStorage`.
+- **service**: as storage, but a sign-in service in its own unit answers the gateway, and `/api/poster` also takes the token as `?api_key=`. The service tells a gateway which paths are open and whether a request's own token is real.

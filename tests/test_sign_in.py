@@ -47,6 +47,22 @@ accounts = ["alice"]
 """
 )
 
+ANSWERS = """
+[run.answers]
+image = "python:3.13-alpine"
+ports = { sign-in = { port = "9100", type = "sign_in" } }
+"""
+
+SERVICE = (
+  BASE
+  + ANSWERS
+  + """
+[sign_in]
+level = "session"
+service = "answers"
+"""
+)
+
 
 def test_a_header_level_manifest_parses(tmp_path):
   spec = spec_of(tmp_path, HEADER)
@@ -101,13 +117,22 @@ def test_a_manifest_without_sign_in_has_none(tmp_path):
     ('level = "header"\nuser_header = "X User"', "sign_in.user_header"),
     ('level = "session"\ncommand = "sign-in"\nopen_paths = ["/"]', "whole app"),
     ('level = "session"\ncommand = "sign-in"\nopen_paths = [""]', "whole app"),
+    (
+      'level = "session"\ncommand = "sign-in"\nservice = "answers"',
+      "command or service, not both",
+    ),
+    ('level = "session"\nservice = "nope"', "'nope' is not a [run] unit with a port"),
+    (
+      'level = "header"\nuser_header = "X-User"\nservice = "answers"',
+      'service is only for level "session"',
+    ),
   ],
 )
 def test_a_sign_in_section_that_does_not_fit_its_level_is_refused(
   tmp_path, sign_in, error
 ):
   with pytest.raises(ConfigError) as raised:
-    spec_of(tmp_path, f"{BASE}{COMMAND}\n[sign_in]\n{sign_in}\n")
+    spec_of(tmp_path, f"{BASE}{COMMAND}{ANSWERS}\n[sign_in]\n{sign_in}\n")
   assert error in str(raised.value)
 
 
@@ -160,6 +185,7 @@ def test_open_paths_alone_need_no_level(tmp_path):
     ('open_paths = ["/api/"]\nuser_header = "X-User"', "user_header needs a level"),
     ('open_paths = ["/api/"]\ncommand = "sign-in"', "command needs a level"),
     ('open_paths = ["/api/"]\naccounts = ["a"]', "accounts needs a level"),
+    ('open_paths = ["/api/"]\nservice = "main"', "service needs a level"),
   ],
 )
 def test_a_sign_in_section_without_a_level_holds_only_open_paths(
@@ -231,6 +257,43 @@ def test_a_session_level_manifest_parses(tmp_path):
   assert spec.sign_in.config_refs == ()
   card = [i.summary for i in access_card(spec) if i.category == "Sign-in"]
   assert "sign-in" in card[0]
+
+
+def test_a_service_level_manifest_gives_its_unit_a_secret(tmp_path):
+  spec = spec_of(tmp_path, SERVICE)
+
+  secret = spec.config["sign_in_secret"]
+  assert (secret.secret, secret.generated, secret.section) == (True, True, "advanced")
+  answers = spec.run_units["answers"].environment
+  assert answers["KLSO_SIGN_IN_SECRET"] == "${sign_in_secret}"
+  assert "KLSO_SIGN_IN_SECRET" not in spec.run_units["main"].environment
+  card = [(i.level, i.category, i.summary) for i in access_card(spec)]
+  assert (
+    "info",
+    "Inbound",
+    "sign-in: answers:9100/tcp, private to kelso (sign_in)",
+  ) in card
+  assert any("sign-in service on answers" in summary for _, _, summary in card)
+
+
+@pytest.mark.parametrize(
+  "manifest, error",
+  [
+    (BASE + ANSWERS, "belongs to the unit [sign_in] service names"),
+    (
+      SERVICE.replace('service = "answers"', 'service = "main"'),
+      "belongs to the unit [sign_in] service names",
+    ),
+    (
+      SERVICE + '\n[adv_config]\nsign_in_secret = { secret = true, default = "x" }\n',
+      "sign_in_secret is the name kelso gives",
+    ),
+  ],
+)
+def test_a_sign_in_port_needs_a_service_and_its_secret_name(tmp_path, manifest, error):
+  with pytest.raises(ConfigError) as raised:
+    spec_of(tmp_path, manifest)
+  assert error in str(raised.value)
 
 
 def test_sign_in_test_does_not_run_a_session_command(kelso_env):

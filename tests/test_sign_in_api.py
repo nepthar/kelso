@@ -1,10 +1,15 @@
+import io
 import json
 import subprocess
+import urllib.error
+from email.message import Message
+from urllib.parse import parse_qs
 
 import pytest
 from fastapi.testclient import TestClient
 
 from kelso.daemon.sign_in_api import create_sign_in_app
+from kelso.lib import sign_in
 from kelso.lib.config import GATEWAY_APP, load_config_file
 from kelso.lib.connections import MOUNT_KINDS
 from kelso.lib.kelso import KelsoCtx
@@ -451,3 +456,240 @@ def test_extra_keys_are_not_forwarded_to_sign_in_command(storage, monkeypatch):
   assert response.status_code == 200
   [(_, sent)] = calls
   assert "extra" not in sent and "user" not in sent
+
+
+SERVICE_APP = "net.test.service"
+SERVICE_MANIFEST = """\
+[app]
+version = "1.0"
+network_mode = "open"
+
+[run.main]
+image = "alpine:latest"
+routes = { main = { port = "9002" } }
+
+[run.answers]
+image = "python:3.13-alpine"
+ports = { sign-in = { port = "9100", type = "sign_in" } }
+
+[sign_in]
+level = "session"
+service = "answers"
+accounts = ["alice"]
+"""
+TOKEN = "0123456789abcdef0123456789abcdef"
+
+
+class FakeService:
+  """What demo-apps/net.klso.demo-login-service.klso.md's service.py answers."""
+
+  def __init__(self, secret):
+    self.secret = secret
+    self.asked = []
+    self.status = 200
+    self.answers = {
+      "start": {"local_storage": {"k": "v"}, "session": True},
+      "end": {},
+      "describe": {"open": ["/", "/favicon\\.ico"], "login": ["/api/login"]},
+    }
+
+  def open(self, request, timeout):
+    asked = json.loads(request.data)
+    self.asked.append((request.full_url, asked, timeout))
+    if request.get_header("Authorization") != f"Bearer {self.secret}":
+      return self._fail(401, "only kelso may ask")
+    if self.status != 200:
+      return self._fail(self.status, "it broke")
+    if asked["do"] in self.answers:
+      answer = self.answers[asked["do"]]
+    else:
+      answer = self._check(asked)
+    return io.BytesIO(
+      answer if isinstance(answer, bytes) else json.dumps(answer).encode()
+    )
+
+  def _check(self, asked):
+    scheme, _, token = asked["headers"].get("authorization", "").partition(" ")
+    if scheme != "Bearer":
+      token = parse_qs(asked["query"]).get("api_key", [""])[0]
+    if token != TOKEN:
+      return {"refused": "not a token the app knows"}
+    return {
+      "session": "t-1",
+      "account": "alice",
+      "valid_for": 300,
+      "match": [
+        {"header": "authorization", "contains": f"Bearer {token}"},
+        {"query": "api_key", "equals": token},
+      ],
+    }
+
+  def _fail(self, status, why):
+    body = io.BytesIO(json.dumps({"error": why}).encode())
+    raise urllib.error.HTTPError("http://x", status, why, Message(), body)
+
+
+@pytest.fixture
+def service(host, monkeypatch):
+  _bundle(host, SERVICE_APP, SERVICE_MANIFEST)
+  _ok(host, "load", SERVICE_APP)
+  _ok(host, "config", SERVICE_APP, "route.main=home")
+  _ok(host, "start", SERVICE_APP)
+  secret = _ok(host, "secret", "reveal", SERVICE_APP, "sign_in_secret").strip()
+  fake = FakeService(secret)
+  monkeypatch.setattr(sign_in.opener, "open", fake.open)
+  return fake
+
+
+def _port(host) -> int:
+  ports = KelsoCtx(load_config_file(host.config)).kelso_db.list_ports(SERVICE_APP)
+  return ports["sign-in"]["host_port"]
+
+
+def _ask(host, do, **more):
+  return _client(host).post("/sign-in", json={"do": do, "app": SERVICE_APP, **more})
+
+
+CHECK = {
+  "method": "GET",
+  "path": "/api/poster",
+  "query": f"api_key={TOKEN}&w=300",
+  "headers": {"user-agent": "Roku/DVP-12.5"},
+  "client": "203.0.113.7",
+}
+
+
+def test_a_service_answers_all_four_requests_with_kelsos_secret(host, service):
+  started = _ask(host, "start", account="alice", session_id="s1", accepts=ACCEPTS)
+  assert started.json() == service.answers["start"]
+  assert _ask(host, "end", session_id="s1").json() == {}
+  assert _ask(host, "describe").json() == service.answers["describe"]
+  checked = _ask(host, "check", **CHECK, body="never sent", account="root")
+  assert checked.json()["session"] == "t-1"
+  bearer = CHECK | {"query": "", "headers": {"authorization": f"Bearer {TOKEN}"}}
+  assert _ask(host, "check", **bearer).json()["account"] == "alice"
+
+  url, asked, _ = service.asked[3]
+  assert url == f"http://127.0.0.1:{_port(host)}/sign-in"
+  assert asked == {"do": "check", "app": SERVICE_APP, **CHECK}
+  assert [timeout for _, _, timeout in service.asked] == [15, 15, 2, 2, 2]
+  assert len(service.secret) == 32
+  compose = (host.root / "var/run" / SERVICE_APP / "compose.yml").read_text()
+  assert service.secret not in compose
+  assert "KLSO_SIGN_IN_SECRET: ${__KELSO_CONFIG__sign_in_secret}" in compose
+
+
+def test_a_service_without_kelsos_secret_fails_closed(host, service):
+  service.secret = "an old secret"
+
+  started = _ask(host, "start", account="alice", session_id="s1", accepts=ACCEPTS)
+  assert started.status_code == 502
+  assert "(HTTP 401): only kelso may ask" in started.json()["error"]
+  assert "only kelso may ask" in _ask(host, "check", **CHECK).json()["refused"]
+
+
+@pytest.mark.parametrize(
+  "fails, said",
+  [
+    (TimeoutError(), "did not answer in 2 seconds"),
+    (urllib.error.URLError(TimeoutError()), "did not answer in 2 seconds"),
+    (urllib.error.URLError(ConnectionRefusedError()), "is it running?"),
+    (b"signed in", "did not answer a JSON object"),
+    (b"[]", "did not answer a JSON object"),
+    (500, "(HTTP 500): it broke"),
+  ],
+)
+@pytest.mark.parametrize("do", ["describe", "check"])
+def test_a_service_that_fails_is_refused_and_logged(
+  host, service, monkeypatch, caplog, do, fails, said
+):
+  if isinstance(fails, int):
+    service.status = fails
+  elif isinstance(fails, bytes):
+    service.answers[do] = fails
+  else:
+
+    def open_(request, timeout):
+      raise fails
+
+    monkeypatch.setattr(sign_in.opener, "open", open_)
+
+  response = _ask(host, do, **(CHECK if do == "check" else {}))
+
+  assert response.status_code == 200
+  assert said in response.json()["refused"]
+  assert said in caplog.text
+
+
+@pytest.mark.parametrize(
+  "do, answer, said",
+  [
+    ("describe", {"open": ["/"], "closed": ["/x"]}, "cannot hold: closed"),
+    ("describe", {"open": "/"}, "not a list of patterns"),
+    ("describe", {"ignore_case": "yes"}, "ignore_case"),
+    ("describe", {"open": ["web/.*"]}, "does not start with /"),
+    ("describe", {"open": ["/" + "a" * 256]}, "over 256 characters"),
+    ("describe", {"open": [f"/{i}" for i in range(65)]}, "more than 64"),
+    ("describe", {"login": ["/(?=admin)"]}, "lookaround"),
+    ("describe", {"login": ["/(a)\\1"]}, "backreference"),
+    ("describe", {"login": ["/(?i)web"]}, "inline flag"),
+    ("describe", {"open": ["/web/("]}, "/web/("),
+    ("check", {"token": TOKEN}, "keys other than"),
+    ("check", {"refused": "no", "session": "t-1"}, "refused beside"),
+    ("check", {"valid_for": 301}, "300 at most"),
+    ("check", {"valid_for": True}, "300 at most"),
+    ("check", {"session": "a b"}, "session that is not"),
+    ("check", {"account": ""}, "account that is not"),
+    ("check", {"account": "a\nb"}, "account that is not"),
+    ("check", {"match": []}, "list of 1 to 8"),
+    ("check", {"match": [{"query": "api_key", "equals": TOKEN}] * 9}, "1 to 8"),
+    ("check", {"match": [{"query": "api_key", "equals": "short"}]}, "a matcher"),
+    ("check", {"match": [{"header": "x", "equals": TOKEN}]}, "a matcher"),
+    ("check", {"match": [{"header": "a b", "contains": TOKEN}]}, "a matcher"),
+    ("check", {"match": [{"query": "key", "equals": TOKEN}]}, "does not satisfy"),
+    (
+      "check",
+      {"match": [{"header": "authorization", "contains": TOKEN}]},
+      "does not satisfy",
+    ),
+  ],
+)
+def test_a_result_the_protocol_does_not_allow_is_refused(
+  host, service, do, answer, said
+):
+  good = service._check(CHECK) if do == "check" else {}
+  service.answers[do] = good | answer
+
+  response = _ask(host, do, **(CHECK if do == "check" else {}))
+
+  assert response.status_code == 200
+  assert said in response.json()["refused"]
+
+
+@pytest.mark.parametrize(
+  "bad",
+  [
+    {"client": None},
+    {"client": "nope"},
+    {"method": "get"},
+    {"path": "api"},
+    {"path": "/a b"},
+    {"query": "a=1 2"},
+    {"headers": {"User-Agent": "x"}},
+    {"headers": {"x": "a\r\nb: c"}},
+    {"headers": "x: y"},
+  ],
+)
+def test_a_bad_check_is_an_error_that_never_reaches_the_service(host, service, bad):
+  response = _ask(host, "check", **(CHECK | bad))
+
+  assert response.status_code == 400
+  assert service.asked == []
+
+
+@pytest.mark.parametrize("do", ["describe", "check"])
+def test_an_app_without_a_service_is_not_asked_describe_or_check(storage, do):
+  response = _client(storage).post("/sign-in", json={"do": do, "app": STORAGE, **CHECK})
+
+  assert response.status_code == 400
+  assert "command, not a sign-in service" in response.json()["error"]

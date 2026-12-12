@@ -76,3 +76,23 @@ Never store an account's password; use an admin API key the operator sets as
 a secret. Prove it with the gateway in a browser: `kelso sign-in test` does
 not run the command. `demo-apps/net.klso.demo-login-storage.klso.md` and
 `apps/net.klso.jellyfin.klso.md` are the worked examples.
+
+## A sign-in service
+
+When the app also has clients that sign in to it by themselves and cannot
+follow a browser to a gateway's sign-in page (a TV or phone app carrying the
+app's token), write a sign-in service instead of a command: a run unit that
+answers HTTP on a port of `type = "sign_in"`, named by `[sign_in] service`.
+It answers `start` and `end` as a command does, and also:
+
+- `describe`: the app's paths by kind, as regular expressions: `open`,
+  `login`, `sign_out`. Only what the app's own API needs; never LAN or
+  internet, which the operator decides in the gateway.
+- `check`: a request's method, path, query, headers and client address. Find
+  the app's token in it, ask the app whose it is, and answer a session whose
+  `match` is that token alone, in each place the client sends it. Never the
+  client's address or anything every client sends.
+
+Refuse every request whose `Authorization` is not `Bearer
+$KLSO_SIGN_IN_SECRET`. `docs/sign-in.md` has every shape and limit;
+`demo-apps/net.klso.demo-login-service.klso.md` is the service to copy.

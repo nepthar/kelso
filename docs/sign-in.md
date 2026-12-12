@@ -5,10 +5,13 @@ and one JSON result. Neither depends on kelso, a socket or a host, so anything
 that can carry a JSON object each way can carry one. The two sides:
 
 - **A gateway app**, such as kelso-gw, sends requests.
-- **A bundle's sign-in command**, at the `session` level, answers them for its
-  app. [Fitting an app to a gateway's sign-in](../kelso/agent_help/sign-in.md)
-  is the how-to for writing one, and [`[sign_in]`](manifest.md#sign_in) is
-  what the manifest says.
+- **A bundle's sign-in command or sign-in service**, at the `session` level,
+  answers them for its app. A command answers `start` and `end`; a service
+  answers those and also `describe` and `check`, which let a gateway recognise
+  a client that signed in to the app by itself, such as a TV app.
+  [Fitting an app to a gateway's sign-in](../kelso/agent_help/sign-in.md) is
+  the how-to for writing one, and [`[sign_in]`](manifest.md#sign_in) is what
+  the manifest says.
 
 ## Where a request travels
 
@@ -16,6 +19,7 @@ that can carry a JSON object each way can carry one. The two sides:
 | --- | --- | --- |
 | A gateway app | kelsod on its own host | `POST /sign-in` on kelsod's sign-in socket, which the app gets from a `kelso.sign_in` connection |
 | kelsod | A bundle's sign-in command | The request on stdin, the result on stdout, run in the app's container |
+| kelsod | A bundle's sign-in service | `POST /sign-in` on the service's port, the request as the body, the result as the answer. See [A sign-in service](#a-sign-in-service) |
 | kelsod | kelso on another host | `ssh <user>@<host> kelso sign-in answer`, the request on stdin |
 
 The sign-in socket is separate from the admin socket, so a gateway never holds
@@ -165,6 +169,9 @@ shapes above.
 An `end` runs the command for a `session` level app, and answers `{}` for any
 other.
 
+An app with a sign-in service is asked in place of a command, for `start` and
+`end` alike, with the same allowance and the same checks.
+
 `kelso sign-in test <app> <account>` prints the headers a gateway would send
 for a `header` level app, with secrets hidden. It does not run a `session`
 level app's command.
@@ -197,6 +204,170 @@ the app issued could outlive the gateway sign-in that let the browser get it)
 and no account headers. [Security](security.md#putting-an-app-on-the-internet)
 says what that leaves to the app. A signed-in browser keeps its sign-in and cookies there as anywhere
 else, so an app's web client that calls its own API keeps working.
+
+## Asking what an app's paths need
+
+A gateway asks this of an app with a [sign-in service](#a-sign-in-service)
+when the app starts, and may ask again at any time:
+
+```json
+{"do": "describe", "app": "net.klso.jellyfin"}
+```
+
+The result sorts the app's paths into kinds:
+
+```json
+{
+  "open": ["/web/.*", "/System/Info/Public"],
+  "login": ["/Users/AuthenticateByName"],
+  "sign_out": ["/Sessions/Logout"],
+  "ignore_case": true
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `open` | Paths that need no sign-in. |
+| `login` | Paths that need no sign-in, where each request counts as a sign-in attempt for the gateway's limit on wrong guesses. |
+| `sign_out` | Paths that need a sign-in and end the client's session: the gateway forgets it once the request has passed. |
+| `ignore_case` | `true` when the patterns match without regard to case. `false` when left out. |
+
+Every key may be left out, and `{}` is a good answer. A path no pattern
+matches needs a sign-in: the gateway's own, or a session a `check` found.
+The kinds say what a path needs, never who is asking: the gateway alone
+decides whether a visitor is on the LAN or the internet, and what that
+allows.
+
+Each entry is a regular expression, matched against the whole path, start to
+end, as it arrived (still percent-encoded) and without the query string.
+`"/web/.*"` covers `/web/` and everything under it, `"/web"` only `/web`
+itself. The dialect is the part of Python's `re` that RE2 also has. kelso
+refuses the whole result for:
+
+- more than 64 patterns in all, or one over 256 characters;
+- a pattern that does not start with `/`;
+- lookaround, a backreference, or an inline flag such as `(?i)`
+  (use `ignore_case`);
+- a pattern that does not compile.
+
+A gateway applies the same reading of a path as for
+[open paths](#paths-kelso-gw-leaves-open): a path the app could read
+differently is not open, whatever a pattern says.
+
+## Checking a client's own sign-in
+
+A gateway asks this when a request on a path that needs a sign-in belongs to
+no session it knows: the request may carry a sign-in the app gave the client
+itself, such as a TV app's token.
+
+```json
+{
+  "do": "check",
+  "app": "net.klso.jellyfin",
+  "method": "GET",
+  "path": "/Items/1f2e/Images/Primary",
+  "query": "api_key=0123456789abcdef0123456789abcdef&maxWidth=300",
+  "headers": {
+    "authorization": "MediaBrowser Client=\"Roku\", Token=\"0123456789abcdef0123456789abcdef\"",
+    "user-agent": "Roku/DVP-12.5"
+  },
+  "client": "203.0.113.7"
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `method` | The request's method, upper case. |
+| `path` | The path as it arrived, still percent-encoded, without the query. |
+| `query` | The query string as it arrived, without the `?`. `""` for none. |
+| `headers` | An object of the request's headers. Names are lower case. A header sent more than once is one value, its values joined with `, ` in the order they came, except `cookie`, joined with `; `. |
+| `client` | The visitor's IP address, as the gateway saw it. |
+
+The request's body is never sent. Each of `path`, `query` and a header's
+value is at most 8192 characters, and at most 100 headers are sent; kelso
+refuses a check that breaks this, or one with a key missing.
+
+The result is a refusal:
+
+```json
+{"refused": "no token"}
+```
+
+or a session:
+
+```json
+{
+  "session": "roku-3f9a0c",
+  "account": "family",
+  "valid_for": 300,
+  "match": [
+    {"header": "authorization", "contains": "Token=\"0123456789abcdef0123456789abcdef\""},
+    {"query": "api_key", "equals": "0123456789abcdef0123456789abcdef"}
+  ]
+}
+```
+
+| Key | Meaning |
+| --- | --- |
+| `session` | A name for the client's session that stays the same each time the same credential is checked. Letters, digits, `-` and `_`, at most 64. Not a secret: never the credential itself. |
+| `account` | The app account the credential belongs to, for the gateway's status page and log. One line, at most 256 characters. |
+| `valid_for` | How many seconds the gateway may recognise the session without asking again: a whole number, 1 to 300. |
+| `match` | What a later request must carry to belong to the session: a list of 1 to 8 matchers. A request belongs when it satisfies any one of them. |
+
+A matcher is one of:
+
+- `{"header": "<name>", "contains": "<text>"}`: that header's value, joined
+  as above, contains the text. The name is matched without regard to case.
+- `{"query": "<name>", "equals": "<text>"}`: some value of that query
+  parameter, decoded as an HTML form decodes it (`+` is a space, then
+  percent-escapes), equals the text.
+
+The text is 16 to 1024 printable characters, matched exactly: matchers are
+literals, never patterns.
+
+**A service must return only matchers that the checked client's credential
+alone satisfies**: the token, not the client's name, its user agent or a
+header every client sends. Whatever the matchers allow through, the gateway
+passes as signed in. A session is never identified by the client's address:
+an address is shared by a household and by strangers on a phone network, and
+it changes. `client` is there for the service's own log and limits.
+
+kelso checks a session before passing it on: exactly those four keys, each in
+the shape above, and at least one matcher that the request it checked
+satisfies. A refusal holds `refused` alone.
+
+The gateway still asks the app nothing on the requests a session lets
+through; the app checks its own credential on every call, so one revoked a
+minute ago is refused there.
+
+## A sign-in service
+
+A run unit in the bundle that answers the requests above over HTTP, named by
+`[sign_in] service` and listening on a port of `type = "sign_in"`
+([`[run.<unit>.ports.<name>]`](manifest.md#runlt-unitgtportsltnamegt)).
+
+- kelso sends each request as `POST /sign-in`, with the request as a JSON
+  body and `Content-Type: application/json`.
+- Every request carries `Authorization: Bearer <secret>`. kelso generates the
+  secret for the app, keeps it as the app's `sign_in_secret`, and gives it to
+  the service's unit as `KLSO_SIGN_IN_SECRET`. The service must answer
+  any request without exactly that header with `401` and nothing else: it
+  can start a session for any account.
+- The answer is `200` with the result as a JSON object of at most 1 MiB.
+  Any other status is a failure; a JSON body of `{"error": "plain English"}`
+  says why, and that line reaches the gateway's log.
+- No redirects: kelso does not follow one.
+- The port is private to kelso: nothing but kelso reaches it, not the LAN, a
+  gateway, or another app. [Security](security.md#sign-in-services) says how.
+- `start` and `end` have 15 seconds, as a command does. `describe` and `check`
+  have 2 seconds; kelso refuses one that takes longer, that cannot reach the
+  service, or whose result does not fit this page, and logs why. A failed
+  `check` leaves the request needing a sign-in, and a failed `describe` leaves
+  every path needing one.
+- A command form app is not asked `describe` or `check`: kelso answers either
+  with an error.
+
+`demo-apps/net.klso.demo-login-service.klso.md` is a service to copy.
 
 ## Not built yet
 

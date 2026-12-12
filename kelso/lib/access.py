@@ -190,8 +190,6 @@ def _inbound(
       )
     ]
   items = []
-  # Host ports bypass kelso's proxy, login and TLS: anything that reaches the host
-  # reaches them.
   for name, port in spec.ports.items():
     line = f"{name}: {port.run_unit_name}:{port.container_port}/{port.proto}"
     host_port = None if port.needs_allocation else port.host_port
@@ -201,7 +199,13 @@ def _inbound(
     if host_port is not None:
       line += f" on host port {host_port}"
     source = ("run", port.run_unit_name, "ports", name)
-    items.append(AccessItem("Inbound", "caution", line, source=source))
+    if port.type is not None:
+      line += f", private to kelso ({port.type})"
+      items.append(AccessItem("Inbound", "info", line, source=source))
+    else:
+      # Host ports bypass kelso's proxy, login and TLS: anything that reaches the
+      # host reaches them.
+      items.append(AccessItem("Inbound", "caution", line, source=source))
   for name, route in spec.routes.items():
     admin = ", admin" if route.admin else ""
     items.append(AccessItem("Inbound", "info", f"{name}: route through kelso{admin}"))
@@ -213,7 +217,14 @@ def _sign_in(spec: AppSpec) -> list[AccessItem]:
   if sign_in is None:
     return []
   items = []
-  if sign_in.level == "session":
+  if sign_in.level == "session" and sign_in.service is not None:
+    summary = (
+      f"session level — kelso asks the sign-in service on {sign_in.service}, for "
+      "a gateway, to start and end app sessions and to check a client's own "
+      "sign-in"
+    )
+    items.append(AccessItem("Sign-in", "info", summary, source=("sign_in",)))
+  elif sign_in.level == "session":
     summary = (
       f"session level — a gateway runs the command {sign_in.command} to start "
       "and end app sessions"

@@ -94,8 +94,8 @@ def _published(
 
 
 def _port_binds(port: "AssignedPort", data: "AppRunData") -> tuple[str, ...]:
-  # Only kelsod reads an app's metrics, and it is on the host.
-  return ("127.0.0.1",) if port.type == "prometheus" else data.port_binds
+  # Only kelsod speaks to a typed port, and it is on the host.
+  return ("127.0.0.1",) if port.type is not None else data.port_binds
 
 
 def address_on_host(address: str) -> bool:
