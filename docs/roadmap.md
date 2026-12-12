@@ -89,6 +89,8 @@ Parked post-0.6 reminders, not committed specs.
   the internet" list: a second factor for domain accounts, guessing limits
   that cannot be turned against a real visitor, expiring passcodes, and a way
   to learn that Traefik needs a newer image.
+- **`[sign_in] refuse_paths`.** Paths a gateway always refuses, whoever
+  asks, such as an app's admin API that should never leave the host.
 - **Kelso auth, the rest.** `headers` in a session-level result, and bundle
   commands that create and remove app accounts.
 - **Published bundles.** A bundle as one file an author publishes and anyone

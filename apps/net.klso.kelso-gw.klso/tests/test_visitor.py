@@ -378,9 +378,11 @@ def ask_for(client, uri, cookie="", host=MEALIE_HOST, **sent):
     "/api/recipes?x=1",
     "/api/a?next=/../admin",
     "/api/caf%C3%A9",
+    "/api/photo%20%281%29.jpg",
+    "/API/Recipes",
     "/.well-known/x",
     "/auth/login",
-    "/auth/login/quick?x=1",
+    "/Auth/Login/quick?x=1",
   ],
 )
 def test_an_open_path_passes_without_sign_in(gateway, visitor, uri):
@@ -393,37 +395,61 @@ def test_an_open_path_passes_without_sign_in(gateway, visitor, uri):
   assert "x-mealie-reverse-proxy-secret" not in response.headers
 
 
-@pytest.mark.parametrize(
-  "uri",
-  [
-    "/apiary",
-    "/API/x",
-    "/",
-    "api/x",
-    "",
-    "//api/x",
-    "/api//x",
-    "/api/../admin",
-    "/api/./x",
-    "/api/..",
-    "/api/%2e%2e/admin",
-    "/api/%2E%2E/admin",
-    "/api%2F..%2Fadmin",
-    "/api/%252e%252e/admin",
-    "/api/..%5cadmin",
-    "/api\\..\\admin",
-    "/api/..;/admin",
-    "/api/x%00",
-    "/api/%c0%ae%c0%ae/admin",
-    "/api/%C3",
-    "/api/%ff",
-    "/auth/loginx",
-    "/auth/login/../../admin",
-  ],
-)
+@pytest.mark.parametrize("uri", ["/apiary", "/", "api/x", "", "/auth/loginx"])
 def test_a_path_that_only_looks_open_needs_sign_in(gateway, visitor, uri):
   setup_open_mealie(gateway)
   assert ask_for(visitor, uri).status_code == 401
+
+
+@pytest.mark.parametrize(
+  "uri, unclear",
+  [
+    ("//api/x", True),
+    ("/api//x", True),
+    ("/api/../admin", True),
+    ("/api/./x", True),
+    ("/api/..", True),
+    ("/api/%2e%2e/admin", True),
+    ("/api%2F..%2Fadmin", True),
+    ("/api/%252e%252e/admin", True),
+    ("/api/..%5cadmin", True),
+    ("/api\\..\\admin", True),
+    ("/api/..;/admin", True),
+    ("/api/x%00", True),
+    ("/api/x%7f", True),
+    ("/api/%c0%ae%c0%ae/admin", True),
+    ("/api/%C3", True),
+    ("/api/%ff", True),
+    ("/api/logi%6E", True),
+    ("/api/logi%6e", True),
+    ("/api/%41", True),
+    ("/api/%35", True),
+    ("/api/a%2Db", True),
+    ("/api/a%5Fb", True),
+    ("/api/%7Ex", True),
+    ("/api/x%", True),
+    ("/api/x%4", True),
+    ("/api/x%zz", True),
+    ("/api/photo%20%281%29.jpg", False),
+    ("/api/a%2Cb", False),
+    ("/api/caf%C3%A9", False),
+    ("/api/x?next=/../admin%6E", False),
+  ],
+)
+def test_a_path_an_app_might_read_differently_is_unclear(uri, unclear):
+  assert apps.unclear(uri) is unclear
+
+
+def test_an_unclear_path_is_refused_whoever_asks(gateway, visitor):
+  setup_open_mealie(gateway)
+  token, _ = sign_in(visitor)
+  for cookie in ("", f"__Host-kelso_gw_host={token}"):
+    refused = ask_for(visitor, "/api/logi%6E", cookie)
+    assert refused.status_code == 400 and refused.content == b""
+  page = ask_for(visitor, "/api/../admin", accept="text/html")
+  assert page.status_code == 400 and "gateway refuses" in page.text
+  gateway.store.set_auth("net.klso.mealie", False)
+  assert ask_for(visitor, "/x/../admin").status_code == 400
 
 
 def test_a_login_path_refuses_an_address_over_the_limit_with_no_body(gateway, visitor):
@@ -480,13 +506,13 @@ def test_a_bin_counts_for_one_window_and_each_throttle_has_its_salt(monkeypatch)
 
 
 def test_an_app_with_its_sign_in_off_still_counts_its_logins(gateway, visitor):
-  sign_in = {"level": None, "login_paths": ["/Users/Login"]}
+  sign_in = {"level": None, "login_paths": ["/users/login"]}
   gateway.store.put_route(
     "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", sign_in, "kelso"
   )
   gateway.store.set_internet("net.klso.wiki", True, False)
 
-  for uri in ("/Users/Login", "/users/login", "/Users//Login"):
+  for uri in ("/Users/Login", "/users/login", "/users/login/x"):
     answer = ask_for(visitor, uri, host=WIKI_HOST, **INTERNET)
     assert answer.status_code == 200 and "cookie" not in answer.headers
   assert ask_for(visitor, "/USERS/LOGIN", host=WIKI_HOST, **INTERNET).status_code == 429
@@ -494,28 +520,19 @@ def test_an_app_with_its_sign_in_off_still_counts_its_logins(gateway, visitor):
 
 
 @pytest.mark.parametrize(
-  "uri, kind, counted",
+  "uri, kind",
   [
-    ("/api/login", apps.PathKind.LOGIN, True),
-    ("/api/logi%6E", apps.PathKind.SIGN_IN, True),
-    ("/api/logi%6e/x", apps.PathKind.SIGN_IN, True),
-    ("/api/%41", apps.PathKind.SIGN_IN, True),
-    ("/api/a%2Db", apps.PathKind.SIGN_IN, True),
-    ("/api/%7Ex", apps.PathKind.SIGN_IN, True),
-    ("/api/a%2Cb", apps.PathKind.SIGN_IN, True),
-    ("/api/caf%C3%A9", apps.PathKind.OPEN, False),
-    ("/api/login%20", apps.PathKind.OPEN, False),
-    ("/api/LOGIN", apps.PathKind.OPEN, True),
-    ("/API/login", apps.PathKind.SIGN_IN, True),
-    ("/api/log%2Fin", apps.PathKind.SIGN_IN, True),
-    ("/api/./login", apps.PathKind.SIGN_IN, True),
-    ("/other", apps.PathKind.SIGN_IN, False),
+    ("/api/login", apps.PathKind.LOGIN),
+    ("/API/Login/x", apps.PathKind.LOGIN),
+    ("/api/login%20", apps.PathKind.OPEN),
+    ("/Api/Caf%C3%A9", apps.PathKind.OPEN),
+    ("/apix", apps.PathKind.SIGN_IN),
+    ("/other?/api", apps.PathKind.SIGN_IN),
   ],
 )
-def test_a_path_that_encodes_what_it_could_hold_plainly_is_unclear(uri, kind, counted):
+def test_a_path_is_matched_in_lower_case(uri, kind):
   app = apps.App("a", open_paths=["/api"], login_paths=["/api/login"])
   assert app.path_kind(uri) is kind
-  assert app.counts_as_login(uri) is counted
 
 
 def test_a_signed_in_browser_keeps_its_sign_in_on_an_open_path(gateway, visitor):
@@ -540,7 +557,7 @@ def test_a_route_puts_only_plain_open_paths(gateway, api, admin, key, shown):
     "port": 41003,
     "sign_in": MEALIE_SIGN_IN | {key: ["/api/"]},
   }
-  for bad in (["/"], ["/api/../x"], ["/a%2e"], "/api/", [1]):
+  for bad in (["/"], ["/api/../x"], ["/a%2e"], ["/Api"], ["/a+b"], "/api/", [1]):
     sign_in = MEALIE_SIGN_IN | {key: bad}
     refused = api.put("/api/routes/mealie", json=payload | {"sign_in": sign_in})
     assert refused.status_code == 400 and key in refused.json()["error"]

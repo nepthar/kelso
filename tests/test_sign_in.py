@@ -128,6 +128,9 @@ def test_a_sign_in_section_that_does_not_fit_its_level_is_refused(
     "/api;x",
     "/api\\x",
     "/my api",
+    "/api/a+b",
+    "/api/a@b",
+    "/api/a(1)",
   ],
 )
 @pytest.mark.parametrize("key", ["open_paths", "login_paths"])
@@ -137,6 +140,14 @@ def test_an_open_path_that_is_not_a_plain_prefix_is_refused(tmp_path, path, key)
     spec_of(tmp_path, f"{BASE}{COMMAND}\n[sign_in]\n{sign_in}\n")
   assert f"{key} entry" in str(raised.value)
   assert "must be a path prefix" in str(raised.value)
+
+
+@pytest.mark.parametrize("key", ["open_paths", "login_paths"])
+def test_an_open_path_in_upper_case_is_refused(tmp_path, key):
+  sign_in = f'level = "session"\ncommand = "sign-in"\n{key} = ["/Users/Login"]'
+  with pytest.raises(ConfigError) as raised:
+    spec_of(tmp_path, f"{BASE}{COMMAND}\n[sign_in]\n{sign_in}\n")
+  assert "matches paths in lower case: write '/users/login'" in str(raised.value)
 
 
 def test_open_paths_are_on_the_access_card(tmp_path):
@@ -149,7 +160,7 @@ def test_open_paths_are_on_the_access_card(tmp_path):
 
 LOGIN_CARD = (
   "caution",
-  "open for the app's own sign-in, throttled by a gateway: /Users/Login",
+  "open for the app's own sign-in, throttled by a gateway: /users/login",
 )
 
 
@@ -157,9 +168,9 @@ LOGIN_CARD = (
   "paths, card",
   [
     ('open_paths = ["/api/"]', [("caution", "open without gateway sign-in: /api/")]),
-    ('login_paths = ["/Users/Login"]', [LOGIN_CARD]),
+    ('login_paths = ["/users/login"]', [LOGIN_CARD]),
     (
-      'open_paths = ["/api/"]\nlogin_paths = ["/Users/Login"]',
+      'open_paths = ["/api/"]\nlogin_paths = ["/users/login"]',
       [("caution", "open without gateway sign-in: /api/"), LOGIN_CARD],
     ),
   ],

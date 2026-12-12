@@ -126,8 +126,15 @@ def build_visitor(gw) -> FastAPI:
     if not lan and not access.internet:
       return _not_on_internet(request, app, navigating)
     uri = h.get("x-forwarded-uri") or "/"
+    if apps.unclear(uri):
+      if not navigating:
+        return Response(status_code=400)
+      return app_web.message(
+        request, "This address is written in a way the gateway refuses.", 400
+      )
+    kind = app.path_kind(uri)
     if not access.auth:
-      if app.counts_as_login(uri) and (wait := _count_login(request, app)):
+      if kind is apps.PathKind.LOGIN and (wait := _count_login(request, app)):
         return _too_many(wait)
       return Response(status_code=200)
     token, stripped = web.parse_cookies(
@@ -135,9 +142,8 @@ def build_visitor(gw) -> FastAPI:
     )
     auth = store.auth_lookup(token, app.id, host, navigating=navigating)
     if not auth:
-      kind = (
-        app.path_kind(uri) if lan or access.internet_open else apps.PathKind.SIGN_IN
-      )
+      if not lan and not access.internet_open:
+        kind = apps.PathKind.SIGN_IN
       if kind is apps.PathKind.LOGIN and (wait := _count_login(request, app)):
         return _too_many(wait)
       if kind is not apps.PathKind.SIGN_IN:

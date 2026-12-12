@@ -74,7 +74,10 @@ Five pages:
   Turning an app's auth gateway off signs out its visitors. An app's open and
   login paths (its bundle's `[sign_in] open_paths` and `login_paths`) are
   listed under its switch: requests there skip sign-in, and requests to login
-  paths are counted. Pause stops anyone reaching an app until you resume it;
+  paths are counted. Paths are matched in lower case. A path the app might
+  read as another, such as `/api/../admin` or `/api/logi%6E`, is refused with
+  `400` whoever asks, except on an app with its sign-in off, on the internet
+  and with no login paths, which skips the gateway service. Pause stops anyone reaching an app until you resume it;
   visitors see that it is paused.
 - **Internet**, on Routes: off, the default, a visitor from the internet is
   refused before any sign-in page. On, with an app's open or login paths,

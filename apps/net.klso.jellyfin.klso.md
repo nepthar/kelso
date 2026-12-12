@@ -77,19 +77,16 @@ desc     = "Answers a gateway's sign-in request, JSON on stdin"
 [sign_in]
 level   = "session"
 command = "sign-in"
-# Matching is case-sensitive and Jellyfin's routing is not: iOS asks for the
-# lower-case info path, Roku for the other.
 open_paths = [
   "/system/info/public",
-  "/System/Info/Public",
-  "/Users/Public",
-  "/QuickConnect/Connect",
-  "/Branding/Configuration",
+  "/users/public",
+  "/quickconnect/connect",
+  "/branding/configuration",
 ]
 login_paths = [
-  "/Users/AuthenticateByName",
-  "/Users/AuthenticateWithQuickConnect",
-  "/QuickConnect/Initiate",
+  "/users/authenticatebyname",
+  "/users/authenticatewithquickconnect",
+  "/quickconnect/initiate",
 ]
 ```
 

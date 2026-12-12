@@ -74,7 +74,11 @@ def build_api_router(gw) -> APIRouter:
       paths = (body.sign_in or {}).get(key, [])
       if not isinstance(paths, list) or not all(map(apps.open_path_ok, paths)):
         return JSONResponse(
-          {"error": f"sign_in.{key} must be paths such as /api/, and not / alone"},
+          {
+            "error": f"sign_in.{key} must be paths such as /api/, not / alone, "
+            "in lower-case letters, digits, -, ., _ and ~, as paths are matched "
+            "in lower case"
+          },
           status_code=400,
         )
     # The token's name in the key stops a token replacing others' routes.

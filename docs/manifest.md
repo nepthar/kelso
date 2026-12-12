@@ -493,7 +493,7 @@ asks visitors anything is the operator's choice, never the bundle's.
 | `command` | string | **required** at `session` | The `[commands]` entry that starts and ends app sessions. |
 | `accounts` | list | `[]` | The app's account names, when fixed. A gateway then offers only these. |
 | `open_paths` | list | `[]` | Paths a gateway passes to the app without asking anyone to sign in, such as `"/api/"`. At either level, or with none. |
-| `login_paths` | list | `[]` | The app's own sign-in paths, such as `"/Users/AuthenticateByName"`. Open like `open_paths`, and a gateway counts each request to them as a sign-in attempt. At either level, or with none. |
+| `login_paths` | list | `[]` | The app's own sign-in paths, such as `"/users/authenticatebyname"`. Open like `open_paths`, and a gateway counts each request to them as a sign-in attempt. At either level, or with none. |
 
 Without a `level`, any other `[sign_in]` key is refused, and so is a section
 with none of `level`, `open_paths` and `login_paths`.
@@ -555,12 +555,12 @@ itself, with a password or a code.
 These rules hold for both lists:
 
 - Each is a path prefix on whole segments: `"/api"` and `"/api/"` both cover
-  `/api` and `/api/recipes`, never `/apiary`. Matching is exact and
-  case-sensitive, with no patterns. A request that percent-encodes a character
-  it could hold plainly, such as `/api/logi%6E`, matches neither list.
-- Plain characters only: no `//`, `.` or `..` segments, `%`, `;`, `?`, `#`,
-  `*`, `\` or spaces. `"/"` is refused; to open the whole app, the operator
-  turns its sign-in off in the gateway.
+  `/api` and `/api/recipes`, never `/apiary`. There are no patterns.
+- Lower-case letters, digits, `-`, `.`, `_`, `~` and `/` only, with no `//`
+  and no `.` or `..` segments. A gateway matches a request's path in lower
+  case, so an upper-case letter here is an error: on an app that tells `/API`
+  from `/api`, opening `/api` also opens `/API`. `"/"` is refused; to open the
+  whole app, the operator turns its sign-in off in the gateway.
 - The paths go on the access card at caution level: anyone who can reach the
   gateway can reach them.
 - A request on an open path from a visitor the gateway has not signed in

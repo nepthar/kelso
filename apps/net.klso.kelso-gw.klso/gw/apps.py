@@ -24,15 +24,16 @@ COOKIE_VALUE = re.compile(r"[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]*")
 OUR_COOKIE_PREFIX = "__Host-kelso_gw"
 # Lower bound stops a browser looping; upper is the longest its cookies last.
 EXPIRES_IN = (60, 400 * 86400)
-OPEN_PATH = re.compile(r"(/[A-Za-z0-9._~!$&'()+,=:@-]+)+/?")
+OPEN_PATH = re.compile(r"(/[a-z0-9._~-]+)+/?")
 # Paths an app might resolve somewhere other than how they read.
 UNCLEAR_PATH = re.compile(
-  r"//|\\|;|(^|/)\.\.?(/|$)|%(2e|2f|5c|25|3b|[01][0-9a-f]|7f)",
+  r"//|\\|;|(^|/)\.\.?(/|$)|%(?![0-9a-f]{2})|%(2e|2f|5c|25|3b|[01][0-9a-f]|7f)",
   re.IGNORECASE,
 )
-# What an open or login path may hold; an app decodes %XX of these as if plain.
-SEGMENT_CHARS = frozenset(string.ascii_letters + string.digits + "-._~!$&'()+,=:@")
+# An app decodes %XX of these as if plain.
+UNRESERVED = frozenset(string.ascii_letters + string.digits + "-._~")
 ENCODED = re.compile(r"%([0-9A-Fa-f]{2})")
+ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
 
 class PathKind(Enum):
@@ -74,23 +75,12 @@ class App:
     return self.level == "header"
 
   def path_kind(self, uri: str) -> PathKind:
-    path = _clear(uri)
-    if path is None:
-      return PathKind.SIGN_IN
+    path = uri.split("?", 1)[0].translate(ASCII_LOWER)
     if _under(path, self.login_paths):
       return PathKind.LOGIN
     if _under(path, self.open_paths):
       return PathKind.OPEN
     return PathKind.SIGN_IN
-
-  def counts_as_login(self, uri: str) -> bool:
-    """For an app with nothing behind the gateway's sign-in: every path reaches
-    it, so a login is counted however the app might spell it.
-    """
-    if not self.login_paths:
-      return False
-    path = _clear(uri)
-    return path is None or _under(path.lower(), [p.lower() for p in self.login_paths])
 
   @property
   def makers(self):
@@ -109,15 +99,13 @@ class App:
     return [host for host, _ in self.routes]
 
 
-def _clear(uri: str) -> str | None:
+def unclear(uri: str) -> bool:
   path = uri.split("?", 1)[0]
-  if UNCLEAR_PATH.search(path) or not _utf8(path) or _needless(path):
-    return None
-  return path
-
-
-def _needless(path: str) -> bool:
-  return any(chr(int(code, 16)) in SEGMENT_CHARS for code in ENCODED.findall(path))
+  return bool(
+    UNCLEAR_PATH.search(path)
+    or any(chr(int(code, 16)) in UNRESERVED for code in ENCODED.findall(path))
+    or not _utf8(path)
+  )
 
 
 def _under(path: str, prefixes: list[str]) -> bool:

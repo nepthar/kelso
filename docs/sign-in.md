@@ -184,15 +184,24 @@ level app's command.
 A route carries its app's `open_paths` and `login_paths` from
 [`[sign_in]`](manifest.md#sign_in) when kelso puts it, with the app's sign-in
 level or none: an app behind passcodes alone can have them too. A request
-under one of them reaches the app without a sign-in. The gateway reads the path as it arrived, before
-the app decodes it, and treats it as open only when the app cannot read it
-differently: no `//`,
-`\`, `;`, `.` or `..` segment, no percent-encoded `.`, `/`, `\`, `%`, `;` or
-control character, no percent-encoded character a path may hold plainly
-(such as `%6E` for `n`, or `%2D` for `-`), and nothing that does not decode to
-UTF-8 (which rules out overlong forms such as `%c0%ae`). Anything else asks
-for a sign-in as usual. Encoded non-ASCII, such as `%C3%A9` for `é`, is
-fine. The query string is not read.
+under one of them reaches the app without a sign-in. The gateway matches the
+path as it arrived, before the app decodes it, with its ASCII letters in lower
+case; the app gets the path unchanged. On an app that tells `/API` from
+`/api`, opening `/api` also opens `/API`. Percent-encoded bytes such as
+`%20`, `%28` or `%C3%A9` are matched as written, and an open or login path
+holds no `%`, so they can never spell one: `/api/photo%20%281%29.jpg` is open
+under `/api` like any other path there. The query string is not read.
+
+A path the app might read as a different one is unclear, and the gateway
+refuses it with `400` whoever asks, signed in or not, with any sign-in
+setting: a `//`, `\`, `;`, or `.` or `..` segment; a percent-encoded `.`,
+`/`, `\`, `%`, `;` or control character; a percent-encoded letter, digit,
+`-`, `_` or `~` (such as `%6E` for `n`), which needs no encoding; a `%` not
+followed by two hex digits; and anything that does not decode to UTF-8
+(which rules out overlong forms such as `%c0%ae`). A browser gets a page
+saying so, anything else no body. Only an Internet-off refusal comes first.
+An app with its sign-in off, on the internet and with no login paths does
+not pass through the gateway service, so its paths get no such check.
 
 A visitor without a gateway sign-in reaches an open path with no cookies (one
 the app issued could outlive the gateway sign-in that let the browser get it)
@@ -220,9 +229,7 @@ The gateway counts addresses in 4,096 bins, so some visitors share one and
 are limited together.
 
 Login paths are counted even with the app's sign-in off in the gateway, which
-then lets every path through. There a path is counted when it matches a login
-path ignoring case, or is unclear in any of the ways above, because the app
-might read it as its login.
+then lets every path through.
 
 ## The LAN and the internet
 

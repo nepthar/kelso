@@ -53,8 +53,8 @@ def route(sub, app, sign_in=None, made_by="kelso", address="127.0.0.1"):
 route("mealie", "net.klso.mealie", MEALIE | {"accounts": ["admin", "family", "steve"]})
 JELLYFIN = {
   "accounts": ["family", "kids"],
-  "open_paths": ["/System/Info/Public"],
-  "login_paths": ["/Users/AuthenticateByName"],
+  "open_paths": ["/system/info/public"],
+  "login_paths": ["/users/authenticatebyname"],
 }
 route("jellyfin", "net.klso.jellyfin", MEALIE | JELLYFIN)
 route("photos", "net.klso.immich")

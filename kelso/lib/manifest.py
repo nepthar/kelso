@@ -604,7 +604,7 @@ def _validate_sign_in(manifest: Manifest) -> list[str]:
   return errors
 
 
-_OPEN_PATH = re.compile(r"(/[A-Za-z0-9._~!$&'()+,=:@-]+)+/?")
+_OPEN_PATH = re.compile(r"(/[a-z0-9._~-]+)+/?")
 
 
 def _open_path_errors(key: str, paths: list[str]) -> list[str]:
@@ -616,12 +616,18 @@ def _open_path_errors(key: str, paths: list[str]) -> list[str]:
         "open; an operator who wants that turns the app's sign-in off in their "
         "gateway"
       )
-    elif not _OPEN_PATH.fullmatch(path) or any(
+    elif not _OPEN_PATH.fullmatch(path.lower()) or any(
       part in (".", "..") for part in path.split("/")
     ):
       errors.append(
         f"[sign_in]: {key} entry {path!r} must be a path prefix such as "
-        '"/api/": no //, . or .. segments, and no %, ;, ?, #, *, \\ or spaces'
+        '"/api/": lower-case letters, digits, -, ., _, ~ and /, with no // and '
+        "no . or .. segments"
+      )
+    elif path != path.lower():
+      errors.append(
+        f"[sign_in]: {key} entry {path!r} must be in lower case, as a gateway "
+        f"matches paths in lower case: write {path.lower()!r}"
       )
   return errors
 

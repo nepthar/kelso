@@ -39,7 +39,9 @@ says how in `[sign_in]`; `kelso agent-help manifest` has every key.
   `https://<app host>/.kelso/open`, signs them in again.
 - A phone or TV app, or a server fetching `/.well-known/`, cannot follow a
   browser to the gateway's sign-in page. List the prefixes those clients use
-  in `[sign_in] open_paths`, such as `["/api/"]`, and only those. An app whose
+  in `[sign_in] open_paths`, such as `["/api/"]`, and only those: lower-case
+  letters, digits, `-`, `.`, `_`, `~` and `/`, since a gateway matches paths
+  in lower case (Jellyfin's `/Users/Public` is `"/users/public"`). An app whose
   API has no prefix of its own (Jellyfin's sits at the root) cannot have one:
   leave it out rather than open the whole app. An app with no sign-in level
   can still have them: `[sign_in]` with `open_paths` alone, as
@@ -50,7 +52,9 @@ says how in `[sign_in]`; `kelso agent-help manifest` has every key.
 - List the paths where such a client signs in to the app itself, with a
   password or a code, in `[sign_in] login_paths` instead, as
   `apps/net.klso.jellyfin.klso.md` does. They are open too, and the gateway
-  counts each request to them against the visitor's address. A login under
+  counts each request to them against the visitor's address. A gateway
+  refuses with `400` a path the app might read as another, such as
+  `/api/../x` or `/api/logi%6E`, whoever asks. A login under
   an `open_paths` prefix gets no such limit; say so in the bundle's notes, as
   Immich's do.
 - Never say who may reach a path: the gateway's operator decides what the
