@@ -74,6 +74,26 @@ def test_the_subdomain_and_route_assignments_are_route_changes(tmp_path, key):
   assert not pending.config
 
 
+@pytest.mark.parametrize(
+  ("key", "config", "routes"),
+  [("config/tz", True, False), ("config/subdomain", False, True)],
+)
+def test_a_delete_after_the_start_is_pending(tmp_path, key, config, routes):
+  path = _log(tmp_path, key, "meta/started_at")
+  LogTab(path).delete(key)
+  assert changes_since_start(path) == PendingChanges(config=config, routes=routes)
+
+
+@pytest.mark.parametrize(
+  ("prefix", "config", "routes"),
+  [("config/", True, True), ("routes/", False, True), ("meta/", False, False)],
+)
+def test_a_clear_is_pending_where_its_prefix_reaches(tmp_path, prefix, config, routes):
+  path = _log(tmp_path, "meta/started_at")
+  LogTab(path).clear(prefix)
+  assert changes_since_start(path) == PendingChanges(config=config, routes=routes)
+
+
 def test_a_secret_a_rekey_appended_is_not_a_change(tmp_path):
   path = _log(tmp_path, "meta/started_at", "config/pw", rekeyed=("config/pw",))
   assert changes_since_start(path) == PendingChanges()

@@ -17,6 +17,8 @@ from kelso.lib.configflow.app import apply_app_config
 from kelso.lib.crypto import FernetCryptoEngine, MissingKeyEngine, NoopCryptoEngine
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.load import _hold_subdomain, generate_missing_config
+from kelso.lib.logtab import LogTab
+from kelso.lib.observations import changes_since_start
 from kelso.lib.recovery import write_seed
 from kelso.lib.run_layout import load_run_data
 from kelso.lib.spec import AppSpec
@@ -121,11 +123,17 @@ def test_a_secret_that_cannot_be_decrypted_is_a_problem_not_a_crash(
   assert writer.stored_config("db_pass") == made
 
 
-def test_unset_goes_back_to_the_default(spec, store):
+def test_unset_goes_back_to_the_default(spec, store, tmp_path):
   store.set_config("timezone", False, "Europe/Oslo")
   assert unset_config(spec, store, "timezone") is True
   assert resolve_value(spec, store, "timezone").source is ConfigSource.DEFAULT
   assert unset_config(spec, store, "timezone") is False
+
+  path = tmp_path / "app.logtab"
+  last = path.read_text().splitlines()[-1].split("\t")
+  assert last[1:3] == ["del", "config/timezone"]
+  LogTab(path).compact()
+  assert "config/timezone" not in path.read_text()
 
 
 @pytest.mark.parametrize(
@@ -151,6 +159,14 @@ def test_subdomain_is_held_while_a_route_is_published(spec, store):
   store.set_route_assignment("main", [])
   _hold_subdomain(spec, store)
   assert resolve_value(spec, store, "subdomain").source is ConfigSource.DEFAULT
+
+
+def test_unsetting_a_held_subdomain_marks_routes_pending(spec, store, tmp_path):
+  store.set_route_assignment("main", ["web"])
+  _hold_subdomain(spec, store)
+  store.set_meta("started_at", "now")
+  assert unset_config(spec, store, "subdomain") is True
+  assert changes_since_start(tmp_path / "app.logtab").routes
 
 
 def test_subdomain_the_operator_set_is_never_released(spec, store):
@@ -304,3 +320,16 @@ def test_config_refusals_exit_2_and_change_nothing(kelso_env, args):
   before = kelso_env.app_logtab(BASIC).read_text()
   assert kelso_env.run("config", BASIC, *args).returncode == 2
   assert kelso_env.app_logtab(BASIC).read_text() == before
+
+
+def test_unsetting_a_running_apps_config_shows_restart_pending(kelso_env):
+  assert kelso_env.run("load", BASIC).returncode == 0
+  assert kelso_env.run("config", BASIC, "admin_user=alice").returncode == 0
+  assert kelso_env.run("config", BASIC, "log_level=warn").returncode == 0
+  assert kelso_env.run("start", BASIC).returncode == 0
+  assert not changes_since_start(kelso_env.app_logtab(BASIC)).any
+  assert "restart" not in kelso_env.run("ps").stdout
+
+  assert kelso_env.run("config", BASIC, "--unset", "log_level").returncode == 0
+  assert changes_since_start(kelso_env.app_logtab(BASIC)).config
+  assert "restart" in kelso_env.run("ps").stdout

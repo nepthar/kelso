@@ -338,8 +338,8 @@ class AppStore:
     return found == StoredConfig(secret, value, source)
 
   def unset_config(self, name: str) -> None:
-    # Cleared as a write, not a delete: only writes count as a pending change.
-    self._store.write(f"config/{name}", None)
+    if self.has_config(name):
+      self._store.delete(f"config/{name}")
 
   def has_config(self, name: str) -> bool:
     return self._store.read(f"config/{name}") is not None
@@ -359,7 +359,7 @@ class AppStore:
   def rekey_secrets(self, old: CryptoEngine) -> tuple[int, list[str]]:
     written, unreadable = 0, []
     for name, entry in self._store.scan("config/").items():
-      if not entry or not entry.get("secret"):
+      if not entry.get("secret"):
         continue
       plain = _decrypt_or_none(old, entry["value"])
       if plain is None:
@@ -384,8 +384,10 @@ class AppStore:
   def set_network_mode(self, mode: str | None) -> None:
     if self.get_network_mode() == mode:
       return
-    # Cleared as a write, not a delete: only writes count as a pending change.
-    self._store.write("network/mode", mode)
+    if mode is None:
+      self._store.delete("network/mode")
+    else:
+      self._store.write("network/mode", mode)
 
   def get_network_mode(self) -> str | None:
     mode = self._store.read("network/mode")
