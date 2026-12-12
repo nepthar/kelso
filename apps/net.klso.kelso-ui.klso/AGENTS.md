@@ -110,6 +110,7 @@ every response.
 **Some files here are copies shared with kelso-gw.** `shared-ui/files/` at the
 top of the repo holds them, at the same path they have under `ui/`: the
 stylesheets and themes, `static/js/confirm.js` and `graphs.js`, the fonts,
+`static/icons/app.svg`,
 `templates/shared.html`, and `icons.py`, `stripes.py`, `themes.py` and
 `paths.py`. Edit them there, run `shared-ui/sync.py`, and look at both apps:
 a change to one of them changes kelso-gw too. An edit made to a copy fails

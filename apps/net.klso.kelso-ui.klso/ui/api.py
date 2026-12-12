@@ -56,6 +56,21 @@ def open_socket(path):
   return ws_connect(f"ws://{host}:{port}{path}", compression=None)
 
 
+def image(path, timeout=10):
+  """(content type, body) of an image kelsod serves at `path`, or None."""
+  conn = connect(timeout)
+  try:
+    conn.request("GET", path)
+    response = conn.getresponse()
+    body = response.read()
+  except (OSError, http.client.HTTPException):
+    return None
+  finally:
+    conn.close()
+  kind = response.headers.get_content_type()
+  return (kind, body) if response.status == 200 and kind.startswith("image/") else None
+
+
 def api(path, method="GET", payload=None, timeout=10):
   conn = connect(timeout)
   body = json.dumps(payload).encode() if payload is not None else None

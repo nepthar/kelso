@@ -1,4 +1,4 @@
-"""Routed apps, host lookup cache, and kelsod sign-in calls.
+"""Routed apps, host lookup cache, kelsod sign-in calls, and app icons.
 
 Routes and app sign-in metadata live in SQLite (`Store`). Rendered sign-in
 headers from kelsod stay in memory only, never written to disk or logged.
@@ -10,6 +10,7 @@ import json
 import re
 import socket
 from dataclasses import dataclass, field
+from urllib.parse import quote
 
 import db
 
@@ -161,6 +162,24 @@ class _UnixConnection(http.client.HTTPConnection):
     self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     self.sock.settimeout(self.timeout)
     self.sock.connect(self._unix_path)
+
+
+def app_icon(socket_path: str, app_id: str) -> tuple[str, bytes] | None:
+  """(type, body) of the icon kelsod's app API has for an app on this host, or None."""
+  if not socket_path:
+    return None
+  # Just over the time kelsod gives one look at an app.
+  conn = _UnixConnection(socket_path, timeout=7)
+  try:
+    conn.request("GET", f"/apps/{quote(app_id, safe='')}/icon")
+    response = conn.getresponse()
+    body = response.read()
+  except (OSError, http.client.HTTPException):
+    return None
+  finally:
+    conn.close()
+  kind = response.headers.get_content_type()
+  return (kind, body) if response.status == 200 and kind.startswith("image/") else None
 
 
 def _checked(result: dict, accepts: list[str]) -> dict:

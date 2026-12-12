@@ -8,6 +8,7 @@ from kelso.lib.app_inventory import no_bundle_message
 from kelso.lib.apps import AppID, record_app_action
 from kelso.lib.bundle import app_id_from_path, is_pathlike, load_bundle
 from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG, parse_gateway_providers
+from kelso.lib.icon import drop_icon
 from kelso.lib.kelso import KelsoCtx, LoadedAppPaths
 from kelso.lib.lifecycle._common import logger, managed_volume_dirs
 from kelso.lib.lifecycle.rootfs import show_to_docker
@@ -73,6 +74,7 @@ def _commit_incoming(paths: LoadedAppPaths, incoming: Path) -> None:
   if loaded.exists():
     shutil.rmtree(loaded)
   os.replace(incoming, loaded)
+  drop_icon(paths.run_path)
 
 
 def _discard_incoming(run_path: Path) -> None:

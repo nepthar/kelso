@@ -5,12 +5,13 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from kelso import VERSION
 from kelso.daemon import shell
+from kelso.daemon.app_api import icon_response
 from kelso.jobs import JobRunner
 from kelso.jobs.runner import set_builtin_enabled
 from kelso.lib import views
@@ -171,6 +172,10 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
       return views.app_view(resolved, ctx)
     except (ValueError, RuntimeError) as e:
       raise HTTPException(404, str(e)) from e
+
+  @app.get("/apps/{app_id}/icon", tags=["apps"])
+  def get_app_icon(app_id: str, ctx: Ctx) -> Response:
+    return icon_response(app_id, ctx)
 
   @app.get("/apps/{app_id}/logs", tags=["apps"])
   def get_app_logs(app_id: str, ctx: Ctx, tail: int = DEFAULT_TAIL) -> dict:

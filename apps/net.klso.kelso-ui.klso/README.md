@@ -67,12 +67,18 @@ On a host whose bind mounts cannot carry a unix socket — Docker Desktop on
 macOS, where the socket is visible in the container and unusable — set
 `port = N` under `[kelsod]` in `config.toml`, restart kelsod, and point the
 app at it over TCP instead. Docker Desktop
-reaches the host's loopback, so kelsod stays off the network:
+reaches the host's loopback, so kelsod stays off the network. The app's
+manifest says `restrict`, which reaches only `pythonhosted.org` for its
+packages, so open its network too:
 
 ```
 kelso config kelso-ui api_address=host.docker.internal:N
+kelso config kelso-ui network.mode=open
 kelso reload kelso-ui
 ```
+
+App icons come from kelsod (`GET /apps/<app>/icon`), which asks each app on
+its own host port; this app reaches nothing but kelsod and its packages.
 
 ## Signing in
 

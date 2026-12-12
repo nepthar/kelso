@@ -91,6 +91,7 @@ to 0, so a held lock is refused on the first try with no wait.
 | `test_activity.py` | The activity log: kelso's own run output, on disk and indexed |
 | `test_shell.py` | `kelso shell`, and kelsod's shell PTY (a local `sh` stands in for the container) |
 | `test_metrics.py` | Volume-size and host-resource metric jobs |
+| `test_icon.py` | App icons kelsod finds and keeps, against a fake app (`Site`) |
 
 `test_spec.py` and `test_compose.py` share `spec_of` from `conftest.py`:
 manifest TOML in, `AppSpec` out, through the real parse-and-validate path.
@@ -173,3 +174,10 @@ address is refused, and that the route answers from outside. For `kelso net`:
 put an app in `ask`, see a held domain in `kelso net` and `kelso ps`, allow
 it, and see the app reach it without a restart.
 
+
+**App icons from kelsod.** `test_icon.py` fakes what an app answers. On a host:
+kelso-ui in `restrict` starts with only `pythonhosted.org` and shows apps'
+icons, kelso-gw's Routes page shows them through the app socket, an app
+answering on a self-signed port gives its icon, an app first asked about
+while stopped gets its icon once started, and a reload drops
+`var/run/<app>/icon.*`.
