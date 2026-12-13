@@ -84,6 +84,7 @@
   function showCommands(open) {
     list.hidden = !open;
     commands.setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) list.querySelector("[data-cmd]").focus();
   }
   if (commands) {
     commands.addEventListener("click", function () { showCommands(list.hidden); });
@@ -91,15 +92,15 @@
       var pick = event.target.closest("[data-cmd]");
       if (!pick) return;
       showCommands(false);
-      term.paste(pick.getAttribute("data-cmd"));
+      term.paste(pick.getAttribute("data-cmd").replace(/\s+$/, ""));
       term.focus();
     });
     document.addEventListener("click", function (event) {
       if (!list.hidden && !list.contains(event.target) && !commands.contains(event.target))
         showCommands(false);
     });
-    document.addEventListener("keydown", function (event) {
-      if (event.key === "Escape" && !list.hidden) { showCommands(false); term.focus(); }
+    list.addEventListener("keydown", function (event) {
+      if (event.key === "Escape") { showCommands(false); term.focus(); }
     });
   }
 

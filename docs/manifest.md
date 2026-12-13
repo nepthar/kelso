@@ -450,7 +450,8 @@ runnable from the CLI or as a button in the web UI.
 
 The Run button and `kelso cmd` run the command's string in its unit's `shell`,
 with the operator's arguments appended as typed. `kelso shell` prints a unit's
-commands before opening its shell; the web UI's shell lists them to copy.
+commands before opening its shell; the web UI's shell lists them under
+Commands, and clicking one pastes it into the shell.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |

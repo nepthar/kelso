@@ -331,7 +331,6 @@ th.num, td.num { text-align: right; }
 .bar-actions .menu-list { left: auto; right: 0; }
 main:has(> .shell-commands) { position: relative; }
 .shell-commands { position: absolute; z-index: 5; top: 6px; left: 10px; width: min(36rem, calc(100% - 20px)); max-height: calc(100% - 12px); display: flex; }
-.shell-commands[hidden] { display: none; }
 .shell-commands > .card { display: flex; flex-direction: column; min-width: 0; width: 100%; }
 .shell-command-list { display: flex; flex-direction: column; overflow: auto; }
 .shell-command { display: block; flex: none; height: auto; padding: 6px 12px; text-align: left; white-space: normal; }

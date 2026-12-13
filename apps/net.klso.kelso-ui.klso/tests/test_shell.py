@@ -132,16 +132,18 @@ def test_the_shell_header_has_status_size_reconnect_and_pop_out(client, fake):
   assert 'id="terminal-away" hidden' in text and "Bring it back" in text
 
 
-def test_the_shell_offers_the_units_commands_to_copy(client, fake, monkeypatch):
+def test_the_shell_offers_the_units_commands_to_paste(client, fake, monkeypatch):
   text = client.get("/apps/kelso-ui/shell").text
   assert " / main · kelso</title>" in text and "<title>Shell on " in text
-  assert "Commands ▾</summary>" in text
-  assert "<pre>true</pre>" in text
-  assert "<pre>run-tests &lt;" in text
+  toolbar = text.split('<div class="toolbar" role="toolbar">')[1].split("</div>")[0]
+  assert 'id="terminal-commands"' in toolbar
+  assert 'data-cmd="true"' in text
+  assert 'data-cmd="run-tests &lt;i data-evil=&#34;1&#34;&gt;' in text
 
   units = [dict(u, state="running") for u in APP_DETAIL["units"]]
   monkeypatch.setitem(APP_DETAIL, "units", units)
-  assert "Commands ▾" not in client.get("/apps/kelso-ui/shell?unit=worker").text
+  worker = client.get("/apps/kelso-ui/shell?unit=worker").text
+  assert "terminal-commands" not in worker and "shell-commands" not in worker
 
 
 def test_nothing_running_draws_no_terminal(client, fake):
@@ -178,6 +180,7 @@ def test_a_shell_pops_out_of_the_frame(client, fake, path):
   assert 'id="terminal"' in bare and "js/terminal.js" in bare
   assert "xterm.css" in bare
   assert "Reconnect" not in bare and "terminal-pop" not in bare
+  assert "shell-commands" not in bare
   assert "<title>Shell on " in bare
 
 
