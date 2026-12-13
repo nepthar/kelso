@@ -329,8 +329,13 @@ th.num, td.num { text-align: right; }
 }
 .menu-list > a { display: block; padding: 3px 10px; white-space: nowrap; }
 .bar-actions .menu-list { left: auto; right: 0; }
-.shell-commands .menu-list { width: min(36rem, calc(100vw - 28px)); max-height: 60vh; overflow: auto; gap: 8px; padding: 7px 12px; }
-.shell-commands pre { margin-top: 4px; user-select: all; }
+main:has(> .shell-commands) { position: relative; }
+.shell-commands { position: absolute; z-index: 5; top: 6px; left: 10px; width: min(36rem, calc(100% - 20px)); max-height: calc(100% - 12px); display: flex; }
+.shell-commands[hidden] { display: none; }
+.shell-commands > .card { display: flex; flex-direction: column; min-width: 0; width: 100%; }
+.shell-command-list { display: flex; flex-direction: column; overflow: auto; }
+.shell-command { display: block; flex: none; height: auto; padding: 6px 12px; text-align: left; white-space: normal; }
+.shell-command code { display: block; width: fit-content; max-width: 100%; margin-top: 3px; white-space: pre-wrap; overflow-wrap: anywhere; }
 button .line-icon { flex: none; width: 12px; height: 12px; }
 a.out .line-icon { width: 11px; height: 11px; margin-left: 3px; vertical-align: -1px; }
 .card-head > .tag { align-self: center; }

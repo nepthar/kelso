@@ -10,6 +10,8 @@
   var away = document.getElementById("terminal-away");
   var back = document.getElementById("terminal-back");
   var lead = away && away.querySelector("b");
+  var commands = document.getElementById("terminal-commands");
+  var list = document.getElementById("shell-commands");
   var url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host +
     box.getAttribute("data-src");
   var IDLE = 4000;
@@ -73,6 +75,32 @@
     box.classList.toggle("ended", !on);
     term.write(on ? "\x1b[?25h" : "\x1b[?25l");
     if (!on) term.blur();
+    if (commands) {
+      commands.disabled = !on;
+      if (!on) showCommands(false);
+    }
+  }
+
+  function showCommands(open) {
+    list.hidden = !open;
+    commands.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  if (commands) {
+    commands.addEventListener("click", function () { showCommands(list.hidden); });
+    list.addEventListener("click", function (event) {
+      var pick = event.target.closest("[data-cmd]");
+      if (!pick) return;
+      showCommands(false);
+      term.paste(pick.getAttribute("data-cmd"));
+      term.focus();
+    });
+    document.addEventListener("click", function (event) {
+      if (!list.hidden && !list.contains(event.target) && !commands.contains(event.target))
+        showCommands(false);
+    });
+    document.addEventListener("keydown", function (event) {
+      if (event.key === "Escape" && !list.hidden) { showCommands(false); term.focus(); }
+    });
   }
 
   function connect() {
@@ -117,6 +145,7 @@
     away.hidden = here;
     if (again) again.hidden = !here;
     pop.hidden = !here;
+    if (commands) commands.hidden = !here;
   }
   if (pop) pop.addEventListener("click", function () {
     var rect = box.getBoundingClientRect();
