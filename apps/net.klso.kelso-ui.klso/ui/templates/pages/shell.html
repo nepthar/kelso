@@ -15,8 +15,8 @@
 {% block content %}
 {% if src %}
 <div id="terminal" class="terminal" data-src="{{ src }}"></div>
-{% if commands and layout != 'solo.html' %}<div class="shell-commands" id="shell-commands" hidden>{% call card('Commands', note='Click one to paste it into the shell') %}
-<div class="shell-command-list">{% for c in commands %}<button type="button" class="shell-command" data-cmd="{{ c.cmd }}"><span class="mono">{{ c.name }}</span>{% if c.get('desc') %} <span class="muted">{{ c.desc }}</span>{% endif %}<code>{{ c.cmd }}</code></button>{% endfor %}</div>
+{% if commands and layout != 'solo.html' %}<div class="shell-commands" id="shell-commands" hidden>{% call card('Commands defined on this run unit') %}
+<div class="shell-command-list">{% for c in commands %}<div class="shell-command"><div><span class="mono">{{ c.name }}</span>{% if c.get('desc') %} <span class="muted">{{ c.desc }}</span>{% endif %}</div><button type="button" data-cmd="{{ c.cmd }}" title="{{ c.cmd }}">Paste to terminal</button></div>{% endfor %}</div>
 {% endcall %}</div>{% endif %}
 <div class="shell-away" id="terminal-away" hidden><div class="notice"><b>Shell is open in another window.</b> <button type="button" id="terminal-back">Bring it back</button></div></div>
 {% else %}

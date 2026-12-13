@@ -300,6 +300,4 @@ button[role="switch"]::after { border-radius: 50%; background: var(--panel); }
 .toolbar .ribbon:not(:disabled):hover { background: var(--strip); }
 .toolbar .ribbon[aria-expanded="true"] { background: var(--strip); }
 .shell-commands > .card { border-color: var(--line-strong); }
-.shell-command { border: 0; border-radius: 0; background: none; }
 .shell-command + .shell-command { border-top: 1px solid var(--strip); }
-.shell-command:hover code { background: var(--panel); }

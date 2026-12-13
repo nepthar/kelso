@@ -276,8 +276,9 @@ in the well colors. The title is "Shell on <host>" from the sidebar, or
 ribbon holds Reconnect and Pop out, and Commands when the run unit has
 manifest commands. Pop out moves the terminal to a
 bare browser window. Commands drops a card over the terminal's top edge,
-like a menu: one row per command (name, description, the command in code);
-clicking a row pastes the command into the shell without pressing Enter.
+like a menu: one row per command, its name and description and a Paste to
+terminal button, which pastes the command into the shell without pressing
+Enter.
 Escape or a click elsewhere closes it. There is no control for switching to another run unit;
 an app with several running units offers them in its Shell button's menu.
 
