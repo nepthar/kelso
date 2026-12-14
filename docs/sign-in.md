@@ -14,12 +14,26 @@ that can carry a JSON object each way can carry one. The two sides:
 
 | From | To | Carried by |
 | --- | --- | --- |
-| A gateway app | kelsod on its own host | One line each way on kelsod's sign-in socket, which the app gets from a `kelso.sign_in` connection. A connection may stay open for more requests. |
+| A gateway app | kelsod on its own host | A call on kelsod's sign-in socket, which the app gets from a `kelso.sign_in` connection, or over kelsod's HTTPS port with an access token. See below. |
 | kelsod | A bundle's sign-in command | The request on stdin, the result on stdout, run in the app's container |
 | kelsod | kelso on another host | `ssh <user>@<host> kelso sign-in answer`, the request on stdin |
 
 The sign-in socket is separate from the admin socket, so a gateway never holds
 control of kelso.
+
+### On kelsod's socket
+
+A gateway wraps a request in a call to kelsod: its `do` becomes the call's
+name, `sign_in.<do>`, and its other keys become `args`. The result comes back
+as `result`, or a failure as `error`. One line each way:
+
+```json
+{"id": 7, "do": "sign_in.end", "caller": "app:net.klso.kelso-gw", "args": {"app": "net.klso.jellyfin", "session_id": "k3Jx0pQ9vTz1"}}
+{"id": 7, "result": {}}
+```
+
+[Calling kelsod](kelsod.md) covers the rest: `id` and `caller`, more than one
+call on a connection, and the HTTPS port with its access tokens.
 
 ## Starting a sign-in
 
@@ -73,9 +87,10 @@ Three results carry no parts:
 - **`{"refused": "plain English"}`** is a no that asking again will not
   change. The gateway tells the visitor they are unauthorized, not that
   something broke.
-- **`{"error": "plain English"}`** is a failure: this object as the
-  result on the socket, or a non-zero exit from a command with the reason as
-  the last line of its stderr. That line reaches the gateway's log, so keep secrets out of
+- **`{"error": "plain English"}`** is a failure: the call's `error` from
+  kelsod, this object on stdout from `kelso sign-in answer`, or a non-zero
+  exit from a bundle's command with the reason as the last line of its
+  stderr. That line reaches the gateway's log, so keep secrets out of
   it.
 
 A result that needs a part the request's `accepts` does not list is an error,

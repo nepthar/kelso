@@ -36,8 +36,10 @@ lets it ask kelsod to start app sign-ins for apps whose bundle declares
 `[sign_in]`. It never holds the admin socket.
 
 On Docker Desktop a socket cannot be mounted into a container. Set
-`sign_in_port = 9801` under `[kelsod]` in `config.toml`, restart kelsod, and
-`kelso config kelso-gw sign_in_api_address=host.docker.internal:9801`.
+`https_port = 9801` under `[kelsod]` in `config.toml`, restart kelsod, make a
+token with `kelso access new sign_in app:net.klso.kelso-gw`, then
+`kelso config kelso-gw sign_in_api_address=host.docker.internal:9801` and
+`kelso config kelso-gw sign_in_api_token=-` to enter the token.
 
 The admin page can also route to something kelso does not run, such as
 another machine: a name, an address, a port and http or https. Over https the

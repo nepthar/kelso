@@ -6,6 +6,7 @@ from pathlib import Path
 
 from kelso import VERSION
 from kelso.cli import (
+  access,
   activity,
   agent_help,
   backup,
@@ -76,6 +77,7 @@ COMMANDS = [
   repo,
   routes,
   sign_in,
+  access,
   secret,
   system,
   agent_help,
@@ -130,6 +132,8 @@ Advanced
                     list | add | remove | check | add-provider
   sign-in           How a gateway would sign a visitor into an app:
                     test | answer
+  access            Access tokens for calling kelsod over HTTPS:
+                    new | list | revoke
   secret            Host secrets and the recovery phrase:
                     set | unset | reveal | rekey | recovery-phrase
   system            Manage kelso itself:

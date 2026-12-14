@@ -33,6 +33,33 @@ The same is true of every docker manager, such as Portainer or Dockge.
   dangerous until a person says yes. Those are guard rails for an honest
   agent, not a cage.
 
+## Calling kelsod from elsewhere
+
+kelsod answers on sockets only your user can open, and, with `https_port` set
+under `[kelsod]` in `config.toml`, over HTTPS. [Calling kelsod](kelsod.md)
+says how.
+
+- **The HTTPS port needs an access token for every call.** It listens on
+  loopback unless `https_host` says otherwise. Reaching it from another
+  machine means setting `https_host`, and then anything on your network can
+  reach it; without a token it gets nothing but a refusal.
+- **A token is as strong as its realm.** A `sign_in` token can start
+  sign-ins for apps with `[sign_in]`. An `admin` token reaches every realm, so
+  once kelsod serves its admin calls over HTTPS it will be full control of
+  kelso. Make tokens for the realm a caller needs, and revoke one you no longer
+  use with `kelso access revoke`.
+- **Kelso keeps a hash of a token, never the token.** `kelso access new`
+  prints it once. Someone who copies `conf/access.logtab` cannot call kelsod
+  with what they find there; someone who copies a token can, until you revoke
+  it.
+- **kelsod's certificate is self-signed, and the token pins it.** The last
+  part of a token is the certificate's fingerprint, and a caller checks it
+  before sending the token, so a machine pretending to be kelsod does not get
+  it. Delete `conf/kelsod/` and every token stops working.
+- **`caller` on a socket is a claim, not proof.** A call names who is asking,
+  but kelsod does not check that on a socket: an app given the sign-in socket
+  can call itself anything. Over HTTPS the token fixes the caller.
+
 ## An app is code you chose to run
 
 Kelso does not review apps; a repo is only a folder someone pushed to git.

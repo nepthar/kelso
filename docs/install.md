@@ -121,11 +121,13 @@ change takes a restart of kelsod:
 [kelsod]
 port              = 9800          # also serve the admin API over TCP
 host              = "127.0.0.1"   # where; off loopback it has no authentication
+https_port        = 9801          # also answer calls with an access token over HTTPS
+https_host        = "127.0.0.1"   # where; set it for another machine to reach it
 startup_jobs      = "skip"        # leave kelso's scheduled jobs to their schedules
 up_at_boot        = "services"    # `kelso up services` at boot: no apps; "none" for nothing
 ```
 
-Left out, kelsod listens on its admin socket alone, runs each scheduled job as
+Left out, kelsod listens on its sockets alone, runs each scheduled job as
 it starts, and brings back every app that was running.
 
 ## Try it

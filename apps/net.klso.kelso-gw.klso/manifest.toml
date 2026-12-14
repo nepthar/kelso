@@ -17,9 +17,12 @@ admin_password = { secret = true, desc = "The password for the admin page" }
 auth_subdomain = { default = "auth", desc = "The sign-in host's name: auth.<domain>" }
 api_token      = { secret = true, default = "auto", desc = "Used by kelso to manage routes on this gateway" }
 # Docker Desktop on macOS cannot carry a socket into a container: set
-# `sign_in_port = N` under [kelsod] in config.toml and this to
-# host.docker.internal:N. Empty, the app uses the socket.
-sign_in_api_address = { default = "", desc = "host:port of kelsod's sign-in API, instead of its socket" }
+# `https_port = N` under [kelsod] in config.toml, this to
+# host.docker.internal:N, and sign_in_api_token to what
+# `kelso access new sign_in app:net.klso.kelso-gw` prints. Empty, the app uses
+# the socket.
+sign_in_api_address = { default = "", desc = "host:port of kelsod's HTTPS port, instead of its socket" }
+sign_in_api_token   = { secret = true, default = "", desc = "An access token for kelsod's sign_in realm, when sign_in_api_address is set" }
 acme_ca       = { default = "", desc = "Another ACME directory URL, such as Let's Encrypt's staging one, for testing" }
 
 [volumes]
@@ -46,6 +49,7 @@ healthcheck = ["python", "-c", "import socket; socket.create_connection(('localh
 [run.main.env]
 KELSO_GATEWAY_SOCKET   = "${conn.sign_in.socket}"
 KELSO_GATEWAY_API      = "${sign_in_api_address}"
+KELSO_GATEWAY_TOKEN    = "${sign_in_api_token}"
 KELSO_APP_SOCKET       = "${conn.app.socket}"
 GW_DOMAIN              = "${domain}"
 GW_AUTH_SUBDOMAIN      = "${auth_subdomain}"

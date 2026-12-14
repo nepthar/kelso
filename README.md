@@ -159,6 +159,7 @@ The [demo apps](demo-apps) each show off one feature in one readable file.
 - [Writing an app](kelso/agent_help/write-app.md): from bundle to `kelso start --dev` to `kelso deploy`
 - [Fitting an app to a gateway's sign-in](kelso/agent_help/sign-in.md): `[sign_in]`, for apps that can trust a header
 - [The sign-in protocol](docs/sign-in.md): the request and result a gateway and an app exchange
+- [Calling kelsod](docs/kelsod.md): its realms, its socket and HTTPS, and access tokens
 - [Roadmap](docs/roadmap.md): known issues and the todo list
 - [Test suite](docs/testing.md): how it is put together
 

@@ -13,13 +13,15 @@ import uvicorn
 from kelso import VERSION
 from kelso.daemon.api import create_app
 from kelso.daemon.app_api import create_app_api
-from kelso.daemon.hot_path import HotPath
-from kelso.daemon.sip import sip_handlers
+from kelso.daemon.https import HttpsWire, https_service
+from kelso.daemon.listener import Listener
+from kelso.daemon.sip import sip_calls
 from kelso.jobs import JobRunner
 from kelso.lib.activity import BY_KELSOD
 from kelso.lib.config import Config, load_config
 from kelso.lib.doctor import tool_problems
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.kelsod_access import Realm, check, kelsod_certificate
 from kelso.lib.lifecycle import updown
 from kelso.lib.util import refuse_root
 
@@ -81,15 +83,7 @@ def _bind_unix(path: Path) -> socket.socket:
   return sock
 
 
-def _bind_tcp(host: str, port: int, label: str = "admin API") -> socket.socket:
-  if host not in LOOPBACK:
-    logger.warning(
-      "kelsod is listening on %s:%d (%s), which is NOT loopback. It has no "
-      "authentication. Use this only on a trusted network.",
-      host,
-      port,
-      label,
-    )
+def _bind_tcp(host: str, port: int) -> socket.socket:
   sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
   sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
   sock.bind((host, port))
@@ -135,28 +129,39 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
   sockets = [_bind_unix(socket_path)]
   logger.warning("kelsod %s listening on %s", VERSION, socket_path)
   if kelsod.port is not None:
+    if kelsod.host not in LOOPBACK:
+      logger.warning(
+        "kelsod's admin API is listening on %s:%d, which is NOT loopback. It "
+        "has no authentication. Use this only on a trusted network.",
+        kelsod.host,
+        kelsod.port,
+      )
     sockets.append(_bind_tcp(kelsod.host, kelsod.port))
     logger.warning("kelsod also listening on http://%s:%d", kelsod.host, kelsod.port)
 
   sign_in_path = config.sign_in_socket_path
-  sign_in_sockets = [_bind_unix(sign_in_path)]
-  if kelsod.sign_in_port is not None:
-    sign_in_sockets.append(
-      _bind_tcp(kelsod.host, kelsod.sign_in_port, "sign-in socket")
-    )
+  listener = Listener(sip_calls(ctx_factory))
+  listener.listen(_bind_unix(sign_in_path), Realm.SIGN_IN)
+  if kelsod.https_port is not None:
+    if kelsod.https_host not in LOOPBACK:
+      logger.warning(
+        "kelsod's HTTPS port is open to the network on %s; every call needs an "
+        "access token",
+        kelsod.https_host,
+      )
+    cert, key = kelsod_certificate(config)
+    wire = HttpsWire(listener.dispatcher, lambda token: check(config, token))
+    https = _bind_tcp(kelsod.https_host, kelsod.https_port)
+    listener.also_run(https_service(wire, https, cert, key))
     logger.warning(
-      "kelsod serving the sign-in protocol on %s:%d",
-      kelsod.host,
-      kelsod.sign_in_port,
+      "kelsod answering access tokens on https://%s:%d",
+      kelsod.https_host,
+      kelsod.https_port,
     )
-  sign_in = HotPath(sip_handlers(ctx_factory))
-  sign_in_thread = threading.Thread(
-    target=sign_in.run,
-    args=(sign_in_sockets,),
-    name="kelsod-hot-path",
-    daemon=True,
+  listener_thread = threading.Thread(
+    target=listener.run, name="kelsod-listener", daemon=True
   )
-  sign_in_thread.start()
+  listener_thread.start()
 
   app_path = config.app_socket_path
   app_api = _server(create_app_api(ctx_factory))
@@ -174,9 +179,9 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
   try:
     _server(create_app(ctx_factory, jobs)).run(sockets=sockets)
   finally:
-    sign_in.stop()
+    listener.stop()
     app_api.should_exit = True
-    sign_in_thread.join(timeout=2)
+    listener_thread.join(timeout=2)
     app_thread.join(timeout=2)
     socket_path.unlink(missing_ok=True)
     sign_in_path.unlink(missing_ok=True)

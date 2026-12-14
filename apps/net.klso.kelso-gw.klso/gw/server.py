@@ -32,6 +32,7 @@ class Config:
   admin_password: str = ""
   socket_path: str = ""
   sign_in_api: str = ""
+  sign_in_api_token: str = ""
   access_log: Path = Path("/log/access.log")
   instance_id: str = ""
   acme_ca: str = ""
@@ -53,6 +54,7 @@ class Config:
       admin_password=os.environ.get("GW_ADMIN_PASSWORD", ""),
       socket_path=os.environ.get("KELSO_GATEWAY_SOCKET", ""),
       sign_in_api=os.environ.get("KELSO_GATEWAY_API", "").strip(),
+      sign_in_api_token=os.environ.get("KELSO_GATEWAY_TOKEN", "").strip(),
       access_log=Path(os.environ.get("GW_ACCESS_LOG", "/log/access.log")),
       instance_id=os.environ.get("GW_ID", "").strip(),
       acme_ca=os.environ.get("GW_ACME_CA", "").strip(),
@@ -86,6 +88,8 @@ class Gateway:
       self.store,
       socket_path=config.socket_path,
       api_url=config.sign_in_api,
+      api_token=config.sign_in_api_token,
+      caller=f"app:{config.app_id or 'net.klso.kelso-gw'}",
       transport=kelsod_transport,
     )
     self.metrics = metrics.Metrics(

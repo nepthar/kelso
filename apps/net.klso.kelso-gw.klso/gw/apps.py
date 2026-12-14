@@ -3,10 +3,13 @@ disk or logged.
 """
 
 import asyncio
+import hashlib
+import hmac
 import http.client
 import json
 import re
 import socket
+import ssl
 import string
 from dataclasses import dataclass, field
 from enum import Enum
@@ -259,18 +262,39 @@ def _checked(result: dict, accepts: list[str]) -> dict:
   return result
 
 
+def _pinned(host: str, port: int, fingerprint: str, timeout: int):
+  # kelsod's certificate is its own; the token says which one to expect.
+  tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+  tls.check_hostname = False
+  tls.verify_mode = ssl.CERT_NONE
+  conn = http.client.HTTPSConnection(host, port, timeout=timeout, context=tls)
+  conn.connect()
+  seen = hashlib.sha256(conn.sock.getpeercert(binary_form=True)).hexdigest()
+  if not hmac.compare_digest(seen, fingerprint):
+    conn.close()
+    raise RuntimeError(
+      "its certificate is not the one this access token names; make a new "
+      "token with `kelso access new sign_in <caller>`"
+    )
+  return conn
+
+
 class Kelsod:
   def __init__(
     self,
     store: db.Store,
     *,
+    caller: str,
     socket_path: str = "",
     api_url: str = "",
+    api_token: str = "",
     transport=None,
   ):
     self._store = store
     self._socket = socket_path
     self._api = api_url.strip()
+    self._token = api_token.strip()
+    self._caller = caller
     self._transport = transport
     self.sign_in_cache: dict[tuple[str, str], dict] = {}
     self._fills: dict[tuple[str, str], asyncio.Task] = {}
@@ -278,21 +302,50 @@ class Kelsod:
   def _call(self, method: str, path: str, payload=None, timeout: int = 5) -> dict:
     if self._transport is not None:
       return self._transport(method, path, payload, timeout)
+    args = dict(payload or {})
+    do = f"sign_in.{args.pop('do')}"
     if self._api:
-      host, _, port = self._api.split("://", 1)[-1].rstrip("/").rpartition(":")
-      conn = socket.create_connection((host, int(port)), timeout=timeout)
+      answer = self._over_https(do, args, timeout)
     else:
-      conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-      conn.settimeout(timeout)
+      answer = self._over_socket(do, args, timeout)
+    if "result" not in answer:
+      raise RuntimeError(answer.get("error", "kelsod gave no result"))
+    return answer["result"]
+
+  def _over_socket(self, do: str, args: dict, timeout: int) -> dict:
+    request = {"id": 1, "do": do, "caller": self._caller, "args": args}
+    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    conn.settimeout(timeout)
     with conn, conn.makefile("rwb") as wire:
-      if not self._api:
-        conn.connect(self._socket)
-      wire.write(json.dumps(payload).encode() + b"\n")
+      conn.connect(self._socket)
+      wire.write(json.dumps(request).encode() + b"\n")
       wire.flush()
-      body = json.loads(wire.readline())
-    if "error" in body:
-      raise RuntimeError(body["error"])
-    return body
+      line = wire.readline()
+    if not line:
+      raise RuntimeError("kelsod closed the connection without answering")
+    return json.loads(line)
+
+  def _over_https(self, do: str, args: dict, timeout: int) -> dict:
+    if not self._token:
+      raise RuntimeError(
+        "kelsod's sign-in API needs an access token: set it with "
+        "`kelso config kelso-gw sign_in_api_token=-`"
+      )
+    host, _, port = self._api.split("://", 1)[-1].rstrip("/").rpartition(":")
+    conn = _pinned(host, int(port), self._token.rpartition(".")[2], timeout)
+    try:
+      conn.request(
+        "POST",
+        f"/{do}",
+        body=json.dumps({"args": args}),
+        headers={
+          "Authorization": f"Bearer {self._token}",
+          "Content-Type": "application/json",
+        },
+      )
+      return json.loads(conn.getresponse().read())
+    finally:
+      conn.close()
 
   def _ask(self, request: dict, address: str = "") -> dict:
     if address:

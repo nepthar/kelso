@@ -1,13 +1,15 @@
+import asyncio
 import json
 import subprocess
 
 import pytest
 
-from kelso.daemon.hot_path import HotPath
-from kelso.daemon.sip import sip_handlers
+from kelso.daemon.listener import Dispatcher
+from kelso.daemon.sip import sip_calls
 from kelso.lib.config import GATEWAY_APP, load_config_file
 from kelso.lib.connections import MOUNT_KINDS
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.kelsod_access import Realm
 from tests.test_gateway_provider import (
   GATEWAY,
   RECIPES,
@@ -30,13 +32,20 @@ def host(kelso_env, monkeypatch):
   return kelso_env
 
 
-def _handlers(kelso_env):
-  return sip_handlers(lambda: KelsoCtx(load_config_file(kelso_env.config)))
+def _calls(kelso_env):
+  return sip_calls(lambda: KelsoCtx(load_config_file(kelso_env.config)))
 
 
 def _ask(kelso_env, request) -> dict:
-  line = json.dumps(request).encode() + b"\n"
-  return json.loads(HotPath(_handlers(kelso_env)).answer(line))
+  args = dict(request)
+  message = {
+    "id": 1,
+    "do": f"sign_in.{args.pop('do')}",
+    "caller": "app:net.klso.kelso-gw",
+    "args": args,
+  }
+  _, answer = asyncio.run(Dispatcher(_calls(kelso_env)).answer(message, Realm.SIGN_IN))
+  return answer.get("result", answer)
 
 
 def _start(host, app, **more):
@@ -189,7 +198,7 @@ def test_the_answer_command_answers_a_request_on_stdin(host):
 
 
 def test_the_sign_in_socket_answers_only_the_sign_in_protocol(host):
-  assert set(_handlers(host)) == {"apps", "start", "end"}
+  assert set(_calls(host)) == {"sign_in.apps", "sign_in.start", "sign_in.end"}
   assert "error" in _ask(host, {"do": "jobs"})
 
 
