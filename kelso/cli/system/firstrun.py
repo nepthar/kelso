@@ -1,11 +1,9 @@
 import base64
 import hashlib
 import hmac
-import ipaddress
 import os
 import secrets
 import ssl
-import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
@@ -21,6 +19,7 @@ from kelso.lib.configflow.app import apply_app_config
 from kelso.lib.describe import describe
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.run_layout import load_run_data
+from kelso.lib.tls import certificate
 
 WEB_UI = "kelso-ui"
 MIN_PASSWORD = 8
@@ -192,23 +191,6 @@ class _Server(HTTPServer):
     # A browser hangs up on a certificate it has not been told to accept yet.
     if not isinstance(sys.exc_info()[1], OSError):
       super().handle_error(request, client_address)
-
-
-def certificate(folder: Path, host: str) -> tuple[Path, Path]:
-  try:
-    ipaddress.ip_address(host)
-    name = f"IP:{host}"
-  except ValueError:
-    name = f"DNS:{host}"
-  cert, key = folder / "cert.pem", folder / "key.pem"
-  command = ["openssl", "req", "-x509", "-newkey", "ec", "-nodes", "-days", "2"]
-  command += ["-pkeyopt", "ec_paramgen_curve:prime256v1"]
-  command += ["-subj", "/CN=Kelso setup", "-addext", f"subjectAltName={name}"]
-  command += ["-keyout", str(key), "-out", str(cert)]
-  result = subprocess.run(command, capture_output=True, text=True)
-  if result.returncode:
-    raise RuntimeError(f"openssl could not make a certificate: {result.stderr}")
-  return cert, key
 
 
 def serve(setup: Setup, host: str, folder: Path) -> HTTPServer:

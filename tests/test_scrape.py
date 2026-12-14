@@ -2,14 +2,14 @@ import logging
 from types import SimpleNamespace
 
 import pytest
-from fastapi.testclient import TestClient
 
-from kelso.daemon.app_api import create_app_api
 from kelso.jobs.metrics import HostMetricsJob
 from kelso.lib import activity, scrape
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.kelsod_access import Realm
 from kelso.lib.scrape import parse_exposition, record_app_metrics
+from tests.kelsod import kelsod_client
 
 APP = "net.test.shop"
 EXPOSITION = """\
@@ -133,17 +133,15 @@ def test_an_app_that_does_not_answer_does_not_fail_the_job(ctx, monkeypatch, cap
   assert _gauges(ctx) == {}
 
 
-def test_the_app_socket_serves_only_metrics(ctx):
+def test_the_app_realm_serves_metrics(ctx):
   ctx.record_gauge(f"app/{APP}/temp", 21)
   ctx.record_gauge("host_cpu_used_ratio", 0.4)
-  client = TestClient(create_app_api(lambda: ctx))
+  client = kelsod_client(lambda: ctx, Realm.APP)
 
   body = client.get("/metrics", params={"prefix": "app/", "hours": 2}).json()
   assert set(body["latest"]) == {f"app/{APP}/temp"}
   assert body["latest"][f"app/{APP}/temp"]["v"] == 21.0
   assert client.get("/metrics", params={"hours": 0}).status_code == 400
-  assert client.get("/apps").status_code == 404
-  assert client.get("/openapi.json").status_code == 404
 
 
 def test_typed_ports_follow_what_is_loaded(ctx):

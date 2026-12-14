@@ -15,6 +15,19 @@ The same is true of every docker manager, such as Portainer or Dockge.
   that runs it.
 - **kelsod's admin socket is full control of kelso.** Anything that can open
   it can start, stop, restore or delete any app. Only your user can open it.
+- **kelsod's HTTPS port needs a token for every call.** It is off until you
+  set `https_port`, and a call without a token kelso issued is refused, so
+  reaching the port is not enough. See [calling kelsod](kelsod.md).
+- **An admin token is full control of kelso,** the same as the admin socket,
+  from wherever the port can be reached. Give one only to something you would
+  give the socket, and `kelso access revoke` it when that changes.
+- **kelso stores a hash of each token, never the token.** `kelso access new`
+  shows it once. Someone who reads `conf/access.logtab` cannot call kelsod
+  with what they find, and a lost token cannot be shown again, only replaced.
+- **kelsod's certificate is self-signed, and the token pins it.** No
+  certificate authority vouches for it; the last part of each token is its
+  fingerprint. A caller that checks it cannot be fooled by another server
+  into sending its token, and one that does not check it can.
 - **kelso-ui has that same control.** It is the one app that should be given
   the admin socket. Its admin password is all that stands between your network
   and everything kelso can do, so choose a real one. It serves HTTPS with a

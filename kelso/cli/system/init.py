@@ -66,12 +66,15 @@ schedule = "0 3 * * *"
 # require_mount = false
 # keep          = { daily = 3, weekly = 2, monthly = 1, manual = 5 }
 
-# How kelsod runs; restart it after a change. `port` serves the admin API over
-# TCP, with no authentication
+# How kelsod runs; restart it after a change. `port` serves the admin realm over
+# TCP, with no authentication; `https_port` serves every realm to a caller with
+# a token from `kelso access new`
 # [kelsod]
 # port              = 9800
 # host              = "127.0.0.1"
 # sign_in_port      = 9801
+# https_port        = 9802
+# https_host        = "127.0.0.1"
 # startup_jobs      = "on_startup"
 # up_at_boot        = "apps"
 

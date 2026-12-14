@@ -61,7 +61,7 @@ def network_refusal(ws: WebSocket) -> str | None:
   # The API has no auth: refuse network shells whatever [kelsod] host says.
   server = ws.scope.get("server")
   if server and server[1] is None:
-    return None  # The admin socket: uvicorn gives its path and no port.
+    return None  # A unix socket: uvicorn gives its path and no port.
   try:
     if server and ipaddress.ip_address(server[0]).is_loopback:
       return None

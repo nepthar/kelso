@@ -155,6 +155,8 @@ class KelsodEntry(BaseModel):
   host: str = "127.0.0.1"
   # For a gateway container its socket cannot reach into (Docker Desktop).
   sign_in_port: int | None = Field(default=None, ge=1, le=65535)
+  https_port: int | None = Field(default=None, ge=1, le=65535)
+  https_host: str = "127.0.0.1"
   startup_jobs: Literal["on_startup", "skip"] = "on_startup"
   # run_group always starts with kelsod regardless.
   up_at_boot: Literal["none", "services", "apps"] = "apps"
@@ -294,6 +296,14 @@ class Config:
   @property
   def master_keyfile(self) -> Path:
     return self.conf_root / MASTER_KEYFILE
+
+  @property
+  def access_tokens_path(self) -> Path:
+    return self.conf_root / "access.logtab"
+
+  @property
+  def kelsod_tls_root(self) -> Path:
+    return self.conf_root / "kelsod"
 
   @property
   def kelsodb_path(self) -> Path:

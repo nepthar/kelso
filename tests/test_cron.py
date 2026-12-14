@@ -2,12 +2,10 @@ import json
 from datetime import datetime
 
 import pytest
-from fastapi.testclient import TestClient
 from filelock import FileLock
 
 import kelso.lib.lifecycle.run
 from kelso.cli.cron import in_words
-from kelso.daemon.api import create_app
 from kelso.jobs import JobRunner
 from kelso.lib import activity
 from kelso.lib.config import load_config
@@ -15,6 +13,7 @@ from kelso.lib.cronexpr import CronSchedule, describe
 from kelso.lib.docker import DockerTimeout
 from kelso.lib.kelso import KelsoCtx, write_lock_holder
 from kelso.lib.lifecycle.cron import cron_lock_path
+from tests.kelsod import kelsod_client
 
 APP = "cron-demo"
 
@@ -185,7 +184,7 @@ def test_a_tick_refuses_and_names_whoever_holds_the_cron_lock(kelso_env):
 def test_cron_over_the_api(kelso_env):
   a_cron_app(kelso_env)
   assert kelso_env.run("start", APP).returncode == 0
-  client = TestClient(create_app(ctx, JobRunner(ctx)))
+  client = kelsod_client(ctx)
 
   [job] = client.get("/cron").json()["cron"]
   assert job["app_id"] == APP
@@ -240,7 +239,7 @@ def test_an_apps_commands_say_when_cron_runs_them(kelso_env):
   a_cron_app(kelso_env, 'nightly = { schedule = "0 3 * * *", command = "hello" }')
   assert kelso_env.run("load", APP).returncode == 0
   assert kelso_env.run("cron", "disable", APP, "nightly").returncode == 0
-  client = TestClient(create_app(ctx, JobRunner(ctx)))
+  client = kelsod_client(ctx)
   [command] = client.get(f"/apps/{APP}").json()["commands"]
   assert command["cron"] == [
     {
@@ -320,7 +319,7 @@ def test_enabling_and_disabling_over_the_api(kelso_env):
   a_cron_app(kelso_env)
   assert kelso_env.run("start", APP).returncode == 0
   jobs = JobRunner(ctx)
-  client = TestClient(create_app(ctx, jobs))
+  client = kelsod_client(ctx, jobs=jobs)
 
   off = client.post(f"/cron/{APP}/every-minute", json={"enabled": False})
   assert off.status_code == 200, off.text

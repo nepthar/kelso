@@ -12,20 +12,19 @@ import uvicorn
 
 from kelso import VERSION
 from kelso.daemon.api import create_app
-from kelso.daemon.app_api import create_app_api
-from kelso.daemon.sign_in_api import create_sign_in_app
 from kelso.jobs import JobRunner
 from kelso.lib.activity import BY_KELSOD
 from kelso.lib.config import Config, load_config
 from kelso.lib.doctor import tool_problems
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.kelsod_access import Realm, kelsod_certificate
 from kelso.lib.lifecycle import updown
 from kelso.lib.util import refuse_root
 
 logger = logging.getLogger("kelsod")
 
-# Anything that can open this socket can run every API verb, which is why no
-# verb can define a new app.
+# Anything that can open the admin socket can run every API verb, which is why
+# no verb can define a new app.
 SOCKET_MODE = 0o660
 
 # sun_path on macOS (108 on Linux). Past it, bind fails naming no path.
@@ -80,14 +79,18 @@ def _bind_unix(path: Path) -> socket.socket:
   return sock
 
 
-def _bind_tcp(host: str, port: int, label: str = "admin API") -> socket.socket:
+def _bind_tcp(
+  host: str, port: int, label: str, *, tokens: bool = False
+) -> socket.socket:
   if host not in LOOPBACK:
     logger.warning(
-      "kelsod is listening on %s:%d (%s), which is NOT loopback. It has no "
-      "authentication. Use this only on a trusted network.",
+      "kelsod is listening on %s:%d (%s), which is NOT loopback. %s",
       host,
       port,
       label,
+      "Anyone who can reach it can try a token."
+      if tokens
+      else "It has no authentication. Use this only on a trusted network.",
     )
   sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
   sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -96,9 +99,12 @@ def _bind_tcp(host: str, port: int, label: str = "admin API") -> socket.socket:
   return sock
 
 
-def _server(app) -> uvicorn.Server:
-  # kelso configures its own logging; uvicorn's would replace it.
-  return uvicorn.Server(uvicorn.Config(app, log_config=None, access_log=False))
+def _server(app, **tls) -> uvicorn.Server:
+  # kelso configures its own logging; uvicorn's would replace it. Forwarded
+  # headers would let a caller choose its scheme, which picks token checks.
+  return uvicorn.Server(
+    uvicorn.Config(app, log_config=None, access_log=False, proxy_headers=False, **tls)
+  )
 
 
 def _exit(*_) -> None:
@@ -131,53 +137,52 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
 
   threading.Thread(target=start_apps, name="kelsod-boot", daemon=True).start()
 
-  sockets = [_bind_unix(socket_path)]
+  app = create_app(ctx_factory, jobs)
+  unix = {
+    socket_path: Realm.ADMIN,
+    config.sign_in_socket_path: Realm.SIGN_IN,
+    config.app_socket_path: Realm.APP,
+  }
+  sockets = []
+  for path, realm in unix.items():
+    sockets.append(_bind_unix(path))
+    app.state.realms[str(path)] = realm
   logger.warning("kelsod %s listening on %s", VERSION, socket_path)
-  if kelsod.port is not None:
-    sockets.append(_bind_tcp(kelsod.host, kelsod.port))
-    logger.warning("kelsod also listening on http://%s:%d", kelsod.host, kelsod.port)
+  for port, realm in ((kelsod.port, Realm.ADMIN), (kelsod.sign_in_port, Realm.SIGN_IN)):
+    if port is not None:
+      sockets.append(_bind_tcp(kelsod.host, port, f"{realm} realm"))
+      app.state.realms[port] = realm
+      logger.warning(
+        "kelsod serving the %s realm on http://%s:%d", realm, kelsod.host, port
+      )
 
-  sign_in_path = config.sign_in_socket_path
-  sign_in_sockets = [_bind_unix(sign_in_path)]
-  if kelsod.sign_in_port is not None:
-    sign_in_sockets.append(_bind_tcp(kelsod.host, kelsod.sign_in_port, "sign-in API"))
-    logger.warning(
-      "kelsod serving the sign-in API on http://%s:%d",
-      kelsod.host,
-      kelsod.sign_in_port,
+  https = None
+  if kelsod.https_port is not None:
+    cert, key = kelsod_certificate(config)
+    https = _server(app, ssl_certfile=cert, ssl_keyfile=key)
+    listening = _bind_tcp(kelsod.https_host, kelsod.https_port, "HTTPS", tokens=True)
+    https_thread = threading.Thread(
+      target=https.run,
+      kwargs={"sockets": [listening]},
+      name="kelsod-https",
+      daemon=True,
     )
-  sign_in = _server(create_sign_in_app(ctx_factory))
-  sign_in_thread = threading.Thread(
-    target=sign_in.run,
-    kwargs={"sockets": sign_in_sockets},
-    name="kelsod-sign-in",
-    daemon=True,
-  )
-  sign_in_thread.start()
-
-  app_path = config.app_socket_path
-  app_api = _server(create_app_api(ctx_factory))
-  app_thread = threading.Thread(
-    target=app_api.run,
-    kwargs={"sockets": [_bind_unix(app_path)]},
-    name="kelsod-app",
-    daemon=True,
-  )
-  app_thread.start()
+    https_thread.start()
+    logger.warning(
+      "kelsod serving HTTPS on https://%s:%d", kelsod.https_host, kelsod.https_port
+    )
 
   # uvicorn shuts down on SIGTERM, then raises it again for the handler it
   # found. The default one ends the process there, before the `finally` below.
   signal.signal(signal.SIGTERM, _exit)
   try:
-    _server(create_app(ctx_factory, jobs)).run(sockets=sockets)
+    _server(app).run(sockets=sockets)
   finally:
-    sign_in.should_exit = True
-    app_api.should_exit = True
-    sign_in_thread.join(timeout=2)
-    app_thread.join(timeout=2)
-    socket_path.unlink(missing_ok=True)
-    sign_in_path.unlink(missing_ok=True)
-    app_path.unlink(missing_ok=True)
+    if https is not None:
+      https.should_exit = True
+      https_thread.join(timeout=2)
+    for path in unix:
+      path.unlink(missing_ok=True)
     updown.stop_always(ctx_factory())
 
 

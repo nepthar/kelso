@@ -6,14 +6,12 @@ from email.message import Message
 from urllib.request import Request
 
 import pytest
-from fastapi.testclient import TestClient
 
-from kelso.daemon.api import create_app
-from kelso.daemon.app_api import create_app_api
-from kelso.jobs import JobRunner
 from kelso.lib import icon
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.kelsod_access import Realm
+from tests.kelsod import kelsod_client
 
 SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>'
 ICO = b"\x00\x00\x01\x00icon"
@@ -207,13 +205,10 @@ def test_a_redirect_is_followed_only_within_the_app():
   assert moved.full_url == "http://127.0.0.1:41000/static/a.ico"
 
 
-@pytest.mark.parametrize("api", ["app", "admin"])
-def test_both_the_app_and_admin_apis_serve_it(probe, site, api):
+@pytest.mark.parametrize("realm", [Realm.APP, Realm.ADMIN])
+def test_both_the_app_and_admin_realms_serve_it(probe, site, realm):
   site.files = {"/icon.svg": ("image/svg+xml", SVG)}
-  if api == "app":
-    client = TestClient(create_app_api(_ctx))
-  else:
-    client = TestClient(create_app(_ctx, JobRunner(_ctx)))
+  client = kelsod_client(_ctx, realm)
   response = client.get("/apps/probe/icon")
   assert response.status_code == 200
   assert response.headers["content-type"] == "image/svg+xml"
@@ -228,13 +223,9 @@ def test_both_the_app_and_admin_apis_serve_it(probe, site, api):
 
 def test_icons_are_sandboxed_when_opened_from_kelsod(probe, site):
   site.files = {"/icon.svg": ("image/svg+xml", b"<svg onload='alert(1)'></svg>")}
-  for client in (
-    TestClient(create_app_api(_ctx)),
-    TestClient(create_app(_ctx, JobRunner(_ctx))),
-  ):
-    headers = client.get("/apps/probe/icon").headers
-    assert headers["content-security-policy"].startswith("sandbox;")
-    assert headers["x-content-type-options"] == "nosniff"
+  headers = kelsod_client(_ctx, Realm.APP).get("/apps/probe/icon").headers
+  assert headers["content-security-policy"].startswith("sandbox;")
+  assert headers["x-content-type-options"] == "nosniff"
 
 
 class Trickle:

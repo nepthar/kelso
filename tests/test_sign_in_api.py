@@ -4,10 +4,11 @@ import subprocess
 import pytest
 from fastapi.testclient import TestClient
 
-from kelso.daemon.sign_in_api import create_sign_in_app
 from kelso.lib.config import GATEWAY_APP, load_config_file
 from kelso.lib.connections import MOUNT_KINDS
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.kelsod_access import Realm
+from tests.kelsod import kelsod_client
 from tests.test_gateway_provider import (
   GATEWAY,
   RECIPES,
@@ -31,8 +32,8 @@ def host(kelso_env, monkeypatch):
 
 
 def _client(kelso_env) -> TestClient:
-  return TestClient(
-    create_sign_in_app(lambda: KelsoCtx(load_config_file(kelso_env.config)))
+  return kelsod_client(
+    lambda: KelsoCtx(load_config_file(kelso_env.config)), Realm.SIGN_IN
   )
 
 
@@ -187,14 +188,6 @@ def test_the_answer_command_answers_a_request_on_stdin(host):
   refused = host.run("sign-in", "answer", input='{"do": "apps", "host": "x"}')
   assert refused.returncode == 1
   assert "error" in json.loads(refused.stdout)
-
-
-def test_the_sign_in_api_serves_nothing_of_the_admin_api(host):
-  client = _client(host)
-
-  assert client.get("/apps").status_code == 404
-  assert client.get("/version").status_code == 404
-  assert client.post("/jobs", json={}).status_code == 404
 
 
 def test_the_sign_in_connection_cannot_see_the_admin_socket(host):

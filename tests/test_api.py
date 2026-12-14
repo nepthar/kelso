@@ -7,13 +7,14 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from kelso.daemon.api import API_VERSION, create_app
+from kelso.daemon.api import API_VERSION
 from kelso.jobs import JobRunner
 from kelso.lib.apps import AppID
 from kelso.lib.config import load_config
 from kelso.lib.gateways import NoopGatewayProvider, RouteSpec
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.metric import record_volume_sizes
+from tests.kelsod import kelsod_client
 
 APP = "net.klso.basic-features"
 # Who these tests' jobs say started them; POST /jobs requires one.
@@ -33,7 +34,7 @@ def jobs() -> JobRunner:
 
 @pytest.fixture
 def client(jobs: JobRunner) -> TestClient:
-  return TestClient(create_app(ctx, jobs))
+  return kelsod_client(ctx, jobs=jobs)
 
 
 def read_log(job) -> str:

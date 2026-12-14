@@ -8,10 +8,9 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from kelso.daemon import shell
-from kelso.daemon.api import create_app
-from kelso.jobs import JobRunner
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
+from tests.kelsod import kelsod_client
 
 APP = "net.klso.basic-features"
 # Absolute: TestClient opens a relative websocket URL on `testserver`, which is
@@ -28,7 +27,7 @@ def ctx() -> KelsoCtx:
 
 @pytest.fixture
 def client() -> TestClient:
-  return TestClient(create_app(ctx, JobRunner(ctx)))
+  return kelsod_client(ctx)
 
 
 @pytest.fixture
