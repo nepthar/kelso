@@ -234,6 +234,12 @@ def build_visitor(gw) -> FastAPI:
   def _app_sign_in_page(
     request, app, ret, state, error="", status=200, domain_error=""
   ):
+    if not store.has_way_in(app.id):
+      text = (
+        f"No one can sign in to {app.name} yet. Whoever runs this gateway can"
+        " make a passcode for it or grant it to a user."
+      )
+      return app_web.message(request, text, 403)
     return app_web.page(
       request,
       "sign_in.html",

@@ -28,8 +28,10 @@ kelso config <app> route.main=home
 kelso restart <app>
 ```
 
-The app is now at `https://<its subdomain>.<domain>`. Every app starts with
-its auth gateway off, so nothing is asked of visitors yet.
+The app is now at `https://<its subdomain>.<domain>`, behind its auth
+gateway: no one gets in until you make it a passcode or grant it to a domain
+account on the admin page, or turn its auth gateway off. An app routed here
+before the auth gateway was on by default keeps it off.
 
 kelso-gw's access card shows one DANGER item: it holds `kelso.sign_in`, which
 lets it ask kelsod to start app sign-ins for apps whose bundle declares
@@ -129,7 +131,7 @@ kelso route add-provider den --kind kelso_gw_remote
 kelsod here reaches the other host as the user it runs as, with that user's
 ssh key, which the other host must accept.
 
-Each app's **auth gateway** switch:
+Each app's **auth gateway** switch, on for a new route:
 
 - **off**: visitors pass straight to the app, and to its own sign-in if it
   has one.
@@ -162,7 +164,8 @@ the app from the sign-in host signs them in again.
 
 A visitor to an app whose auth gateway is on is sent to `https://auth.<domain>`,
 types a passcode or signs in with a domain account, and lands in the app. A
-sign-in ends after 14 days without a visit.
+sign-in ends after 14 days without a visit. An app with no passcode and no
+grant says that no one can sign in to it yet.
 
 The sign-in host's front page shows:
 

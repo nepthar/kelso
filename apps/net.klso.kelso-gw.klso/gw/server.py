@@ -119,7 +119,7 @@ class Gateway:
     traefik.write_traefik(
       self.config.traefik_dir,
       self.routes.loaded(),
-      self.store.all_access(),
+      self.store.access,
       self.config.domain,
       self.config.auth_host,
     )

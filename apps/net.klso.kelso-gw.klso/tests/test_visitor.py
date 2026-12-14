@@ -25,7 +25,6 @@ GATEWAYS = frozenset(map(ipaddress.ip_address, (DOCKER_GATEWAY, "fe80::1")))
 
 def setup_mealie(gw, account="family"):
   add_mealie(gw)
-  gw.store.set_auth("net.klso.mealie", True)
   asyncio.run(gw.store.add_passcode("net.klso.mealie", "kitchen", "123456", account))
 
 
@@ -115,7 +114,7 @@ def test_pass_through_sends_only_cookies(gateway, visitor):
 def test_second_app_reuses_visitor_session_only_with_its_own_sign_in(gateway, visitor):
   setup_mealie(gateway)
   add_wiki(gateway)
-  gateway.store.set_auth("net.klso.wiki", True)
+  asyncio.run(gateway.store.add_passcode("net.klso.wiki", "w", "654321", None))
   token, _ = sign_in(visitor)
   start = forward_auth(visitor, WIKI_HOST, f"__Host-kelso_gw_host={token}")
   assert start.status_code == 302
@@ -194,7 +193,6 @@ def test_throttle_refuses_right_passcode(gateway, visitor):
 def test_wrong_passcodes_on_one_app_do_not_limit_another(gateway, visitor):
   setup_mealie(gateway)
   add_wiki(gateway)
-  gateway.store.set_auth("net.klso.wiki", True)
   asyncio.run(gateway.store.add_passcode("net.klso.wiki", "w", "654321", None))
   start = forward_auth(visitor, MEALIE_HOST)
   for _ in range(3):
@@ -514,6 +512,7 @@ def test_an_app_with_its_sign_in_off_still_counts_its_logins(gateway, visitor):
   gateway.store.put_route(
     "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", sign_in, "kelso"
   )
+  gateway.store.set_auth("net.klso.wiki", False)
   gateway.store.set_internet("net.klso.wiki", True, False)
 
   for uri in ("/Users/Login", "/users/login", "/users/login/x"):
@@ -573,9 +572,9 @@ def test_a_route_puts_only_plain_open_paths(gateway, api, admin, key, shown):
   assert api.put("/api/routes/mealie", json=payload).status_code == 200
   assert getattr(gateway.routes.by_host(MEALIE_HOST), key) == ["/api"]
 
-  assert shown not in admin.get("/admin/routes").text
-  gateway.store.set_auth("net.klso.mealie", True)
   assert shown in admin.get("/admin/routes").text
+  gateway.store.set_auth("net.klso.mealie", False)
+  assert shown not in admin.get("/admin/routes").text
 
 
 def test_a_passcode_only_app_leaves_its_open_paths_open(gateway, visitor):
@@ -583,7 +582,6 @@ def test_a_passcode_only_app_leaves_its_open_paths_open(gateway, visitor):
   gateway.store.put_route(
     "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", sign_in, "kelso"
   )
-  gateway.store.set_auth("net.klso.wiki", True)
   ask = {"x-forwarded-host": WIKI_HOST, "accept": "application/json"}
 
   def status(uri):
@@ -675,7 +673,7 @@ def test_the_docker_gateways_are_the_default_routes(tmp_path, route, ipv6_route,
 
 def test_an_app_off_the_internet_is_refused_there_before_any_sign_in(gateway, visitor):
   setup_open_mealie(gateway)
-  add_wiki(gateway)
+  add_wiki(gateway, auth=False)
 
   page = ask_for(visitor, "/recipes", accept="text/html", **INTERNET)
   assert page.status_code == 403 and "not open to the internet" in page.text

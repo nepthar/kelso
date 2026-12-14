@@ -60,8 +60,8 @@ route("jellyfin", "net.klso.jellyfin", MEALIE | JELLYFIN)
 route("photos", "net.klso.immich")
 route("notes", "sh.parker.notes")
 route("tv.media", "route:tv.media", made_by="admin", address="10.0.0.20")
-for app in ("net.klso.mealie", "net.klso.jellyfin", "net.klso.immich"):
-  store.set_auth(app, True)
+for app in ("sh.parker.notes", "route:tv.media"):
+  store.set_auth(app, False)
 store.set_paused("sh.parker.notes", True)
 # The preview has no Traefik, so every visitor is from the internet.
 store.set_internet("net.klso.mealie", True, False)

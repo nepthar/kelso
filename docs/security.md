@@ -120,6 +120,10 @@ still answered through kelso-gw on that host.
 - **kelso-gw has not had a security review.** Forward ports 80 and 443 to it
   at your own risk. Its README lists
   [what is still to be done](../apps/net.klso.kelso-gw.klso/README.md#before-you-put-it-on-the-internet).
+- **A new route is behind the gateway's sign-in.** Its app's auth gateway
+  starts on, so routing an app publishes nothing: until you make a passcode
+  or a grant, no one gets in, from the LAN or the internet. An app routed
+  before this default keeps its auth gateway off.
 - **The gateway serves no app to the internet until you say so.** Each app
   has an Internet switch on the gateway's Routes page, off at first, also on
   a gateway that served the app to the internet before this switch existed.

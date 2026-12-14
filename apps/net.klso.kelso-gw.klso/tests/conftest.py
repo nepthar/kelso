@@ -54,7 +54,7 @@ def gateway(tmp_path):
   gw.close()
 
 
-def add_mealie(gw: Gateway):
+def add_mealie(gw: Gateway, auth: bool = True):
   gw.store.put_route(
     "mealie",
     "net.klso.mealie",
@@ -65,13 +65,17 @@ def add_mealie(gw: Gateway):
     MEALIE_SIGN_IN,
     "kelso",
   )
+  if not auth:
+    gw.store.set_auth("net.klso.mealie", False)
   gw.write_traefik()
 
 
-def add_wiki(gw: Gateway):
+def add_wiki(gw: Gateway, auth: bool = True):
   gw.store.put_route(
     "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", None, "kelso"
   )
+  if not auth:
+    gw.store.set_auth("net.klso.wiki", False)
   gw.write_traefik()
 
 

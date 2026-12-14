@@ -92,12 +92,12 @@ def test_status_lists_domains_and_ends_a_visitor_session(gateway, admin, visitor
 
 def test_admin_post_checks_origin(gateway, admin):
   add_mealie(gateway)
-  data = {"app": "net.klso.mealie", "on": 1}
+  data = {"app": "net.klso.mealie", "on": 0}
   bad = admin.post("/admin/routes/auth", data=data, headers={"origin": "https://evil"})
   assert bad.status_code == 403
-  assert not gateway.store.access("net.klso.mealie").auth
-  assert admin.post("/admin/routes/auth", data=data).status_code == 303
   assert gateway.store.access("net.klso.mealie").auth
+  assert admin.post("/admin/routes/auth", data=data).status_code == 303
+  assert not gateway.store.access("net.klso.mealie").auth
 
 
 def test_admin_serves_an_app_to_the_internet_with_or_without_its_open_paths(
@@ -218,6 +218,7 @@ def test_route_api_auth_crud_and_conflicts(gateway, api):
     "sign_in": MEALIE_SIGN_IN,
   }
   assert api.put("/api/routes/mealie", json=payload).status_code == 200
+  assert gateway.store.access("net.klso.mealie").auth
   listed = api.get("/api/routes").json()
   assert listed["domain"] == "example.com"
   assert listed["auth_subdomain"] == "auth"
@@ -240,8 +241,10 @@ def test_route_api_auth_crud_and_conflicts(gateway, api):
     "headers": {},
     "entry_path": "",
   }
+  gateway.store.set_auth("net.klso.mealie", False)
   assert api.put("/api/routes/mealie", json=payload).status_code == 200
   assert gateway.kelsod.sign_in_cache == {}
+  assert not gateway.store.access("net.klso.mealie").auth
 
   assert api.delete("/api/routes/mealie").status_code == 200
   assert api.get("/api/routes").json()["routes"] == []
@@ -266,6 +269,8 @@ def test_admin_adds_and_deletes_a_route_to_another_host(gateway, admin, api):
     "servers": [{"url": "https://10.0.0.20:5001"}],
     "serversTransport": "gw-any-cert",
   }
+  assert gateway.store.access("route:tv.media").auth
+  assert "route-tv-media-0-kelso" in http["routers"]
   assert http["routers"]["route-tv-media-0"]["tls"] == {
     "certResolver": "dns",
     "domains": [{"main": "*.media.example.com"}],
@@ -284,7 +289,7 @@ def test_admin_adds_and_deletes_a_route_to_another_host(gateway, admin, api):
   )
   assert taken.status_code == 409
 
-  gateway.store.set_auth("route:tv.media", True)
+  gateway.store.set_auth("route:tv.media", False)
   assert (
     admin.post("/admin/routes/delete", data={"app": "route:tv.media"}).status_code
     == 303
@@ -304,7 +309,6 @@ def test_admin_refuses_a_bad_route_and_removes_a_kelso_route(gateway, admin):
   ):
     assert admin.post("/admin/routes", data=bad).status_code == 400
   assert "tls" not in written_http(gateway)["routers"]["net-klso-mealie-0"]
-  gateway.store.set_auth("net.klso.mealie", True)
   asyncio.run(gateway.store.add_passcode("net.klso.mealie", "k", "123456", None))
   admin.post("/admin/routes/delete", data={"app": "net.klso.mealie"})
   assert gateway.store.route("mealie") is None
@@ -515,13 +519,17 @@ def test_starting_signs_every_admin_out(gateway, admin):
   assert admin.get("/admin/status").headers["location"] == "/admin/sign-in"
 
 
-def test_routes_page_counts_grants_as_a_way_in(gateway, admin):
+def test_an_app_with_no_way_in_says_so_on_both_pages(gateway, admin, visitor):
   add_mealie(gateway)
-  gateway.store.set_auth("net.klso.mealie", True)
   assert "no one can get in" in admin.get("/admin/routes").text
+  sign_in_page = forward_auth(visitor, MEALIE_HOST).headers["location"]
+  page = visitor.get(sign_in_page)
+  assert page.status_code == 403 and "No one can sign in to mealie yet" in page.text
   aid = asyncio.run(gateway.store.add_domain_account("johnny", "", "long enough"))
   gateway.store.put_grant(aid, "net.klso.mealie", None)
   assert "no one can get in" not in admin.get("/admin/routes").text
+  page = visitor.get(sign_in_page)
+  assert page.status_code == 200 and 'name="username"' in page.text
   gateway.store.delete_route("mealie")
   assert "No longer routed" in admin.get("/admin/routes").text
 
@@ -633,7 +641,7 @@ def test_the_route_api_takes_a_routes_name_and_refuses_a_bad_check(
     assert check.path == "/users/me" and check.query == ("api_key",)
 
 
-def test_migrating_moves_an_apps_sign_in_onto_each_of_its_routes(tmp_path):
+def test_migrating_moves_sign_ins_onto_routes_and_keeps_each_apps_auth(tmp_path):
   path = tmp_path / "gateway.db"
   backend = get_backend(f"sqlite:///{path}")
   before = read_migrations(str(db.MIGRATIONS)).filter(lambda m: m.id < "0006")
@@ -650,6 +658,7 @@ def test_migrating_moves_an_apps_sign_in_onto_each_of_its_routes(tmp_path):
       (subdomain, app),
     )
   old.execute("INSERT INTO app_sessions VALUES ('s1', NULL, 'a', 'a.example.com')")
+  old.execute("INSERT INTO access (app, auth) VALUES ('b', 1)")
   old.commit()
   old.close()
 
@@ -662,6 +671,8 @@ def test_migrating_moves_an_apps_sign_in_onto_each_of_its_routes(tmp_path):
   assert loaded["b"].routes["b.example.com"].sign_in == apps.SignIn()
   assert {r.name for app in loaded.values() for r in app.routes.values()} == {"main"}
   assert store.unlinked_app_sessions()[0]["route"] == "main"
+  assert (store.access("a").auth, store.access("b").auth) == (False, True)
+  assert store.access("c").auth
   store.close()
 
 
