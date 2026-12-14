@@ -7,11 +7,6 @@ refuse() {
   exit 1
 }
 
-for path in /data/* /traefik/* /venv/*; do
-  if [ -e "$path" ] && [ ! -w "$path" ]; then
-    refuse "$path belongs to another user. See \"Running without root\" in kelso-gw's README."
-  fi
-done
 socket=${KELSO_GATEWAY_SOCKET:-}
 if [ -S "$socket" ] && [ ! -w "$socket" ]; then
   refuse "it runs in group $(id -g) and kelso's sockets are in group $(stat -c %g "$socket"). Set that group in user under [run.main.compose] in its manifest."

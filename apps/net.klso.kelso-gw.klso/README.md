@@ -79,16 +79,6 @@ and 4443 inside, published as 80 and 443. Only the volumes and `main`'s `/tmp`
 can be written. Where kelso's user has another group, `main` refuses to start
 and names it: put it in `user` under `[run.main.compose]`.
 
-A gateway that ran as root left its files to root, and both containers refuse
-to start until they belong to uid 65534. With the volume roots `kelso status`
-lists, by default:
-
-```bash
-kelso stop kelso-gw
-sudo find ~/kelso/volumes/{data,temp,logs}/net.klso.kelso-gw -mindepth 2 -user 0 -exec chown -h 65534 {} +
-kelso start kelso-gw
-```
-
 ### Your own network
 
 To use the domain on your own network, point `<domain>` and `*.<domain>` at

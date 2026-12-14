@@ -3,7 +3,7 @@ set -eu
 
 refuse() {
   echo "kelso-gw cannot start: $1" >&2
-  echo "${2:-Set it with \`kelso config kelso-gw --edit\`.}" >&2
+  echo "Set it with \`kelso config kelso-gw --edit\`." >&2
   exit 1
 }
 
@@ -11,11 +11,6 @@ GW_DOMAIN=$(printf '%s' "${GW_DOMAIN:-}" | tr '[:upper:]' '[:lower:]' | tr -d '[
 [ -n "$GW_DOMAIN" ] || refuse "domain is not set"
 [ -n "${GW_ACME_EMAIL:-}" ] || refuse "acme_email is not set"
 [ -n "${GW_DNS_API_TOKEN:-}" ] || refuse "dns_api_token is not set"
-for path in /acme/* /log/* /traefik/admin.key; do
-  if [ -e "$path" ] && [ ! -w "$path" ]; then
-    refuse "$path belongs to another user." "See \"Running without root\" in kelso-gw's README."
-  fi
-done
 case "${GW_DNS_PROVIDER:-}" in
   cloudflare) export CF_DNS_API_TOKEN="$GW_DNS_API_TOKEN" ;;
   "") refuse "dns_provider is not set" ;;
