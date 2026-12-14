@@ -655,7 +655,21 @@ def _check_errors(check: SignInCheckEntry, sign_in: SignInEntry) -> list[str]:
   return errors
 
 
-_OPEN_PATH = re.compile(r"(/[a-z0-9._~-]+)+(/\*(/[a-z0-9._~-]+)+)?/?")
+_OPEN_PATH_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789._~-")
+
+
+# A * is one whole part, never the first or the last. One trailing / is allowed.
+def _open_path_ok(path: str) -> bool:
+  first, *parts = path.removesuffix("/").split("/")
+  return (
+    first == ""
+    and bool(parts)
+    and "*" not in (parts[0], parts[-1])
+    and all(
+      part == "*" or (part not in ("", ".", "..") and _OPEN_PATH_CHARS.issuperset(part))
+      for part in parts
+    )
+  )
 
 
 def _open_path_errors(key: str, paths: list[str]) -> list[str]:
@@ -667,14 +681,12 @@ def _open_path_errors(key: str, paths: list[str]) -> list[str]:
         "open; an operator who wants that turns the app's sign-in off in their "
         "gateway"
       )
-    elif not _OPEN_PATH.fullmatch(path.lower()) or any(
-      part in (".", "..") for part in path.split("/")
-    ):
+    elif not _open_path_ok(path.lower()):
       errors.append(
         f"{key} entry {path!r} must be a path prefix such as "
         '"/api/": lower-case letters, digits, -, ., _, ~ and /, with no // and '
-        "no . or .. segments. One * may stand for one whole segment between "
-        'two others, as in "/items/*/images"'
+        "no . or .. segments. A * stands for one whole segment, never the first "
+        'or the last, as in "/items/*/images"'
       )
     elif path != path.lower():
       errors.append(

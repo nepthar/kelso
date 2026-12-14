@@ -560,10 +560,11 @@ These rules hold for both lists:
 
 - Each is a path prefix on whole segments: `"/api"` and `"/api/"` both cover
   `/api` and `/api/recipes`, never `/apiary`.
-- One `*` may stand for one whole segment, between two plain parts:
+- A `*` stands for one whole segment, whatever it holds:
   `"/items/*/images"` covers `/items/42/images` and `/items/42/images/primary`,
-  never `/items/images` or `/items/a/b/images`. That is the only pattern:
-  no `*` first or last, no second `*`, none inside a segment.
+  never `/items/images` or `/items/a/b/images`. There may be several, as in
+  `"/images/*/user/*/count"`, never as the first or last part and never
+  inside a segment.
 - Lower-case letters, digits, `-`, `.`, `_`, `~` and `/` only, with no `//`
   and no `.` or `..` segments. A gateway matches a request's path in lower
   case, so an upper-case letter here is an error: on an app that tells `/API`

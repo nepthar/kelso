@@ -192,9 +192,12 @@ case; the app gets the path unchanged. On an app that tells `/API` from
 `/api`, opening `/api` also opens `/API`. Percent-encoded bytes such as
 `%20`, `%28` or `%C3%A9` are matched as written, and an open or login path
 holds no `%`, so they can never spell one: `/api/photo%20%281%29.jpg` is open
-under `/api` like any other path there. The query string is not read. A `*`
-in an open or login path stands for one whole segment, whatever it holds:
-`/items/*/images` covers `/items/42/images/primary`.
+under `/api` like any other path there. The query string is not read. The
+gateway splits an open or login path and the request's path on `/`: the
+request is under it when each of the entry's parts equals the request's part
+in the same place, or is a `*` over a part that is not empty. A `*` stands
+for one whole segment, whatever it holds: `/items/*/images` covers
+`/items/42/images/primary`.
 
 A path the app might read as a different one is unclear, and the gateway
 refuses it with `400` whoever asks, signed in or not, with any sign-in

@@ -561,7 +561,7 @@ def test_a_route_puts_only_plain_open_paths(gateway, api, admin, key, shown):
     "port": 41003,
     "sign_in": MEALIE_SIGN_IN | {key: ["/api/"]},
   }
-  unplain = (["/a/*"], ["/*/a"], ["/a/*/b/*/c"], ["/a/x*/b"])
+  unplain = (["/a/*"], ["/*/a"], ["/a/**/b"], ["/a/x*/b"])
   for bad in (["/"], ["/api/../x"], ["/a%2e"], ["/Api"], ["/a+b"], *unplain):
     sign_in = MEALIE_SIGN_IN | {key: bad}
     refused = api.put("/api/routes/mealie", json=payload | {"sign_in": sign_in})
@@ -960,11 +960,16 @@ def test_a_probe_sends_the_tokens_under_the_routes_own_host():
     ("/items/abc/def/images", apps.PathKind.SIGN_IN),
     ("/itemsx/abc/images", apps.PathKind.SIGN_IN),
     ("/users/abc/login", apps.PathKind.LOGIN),
+    ("/images/1/user/2/count/x", apps.PathKind.OPEN),
+    ("/images/1/user//count", apps.PathKind.SIGN_IN),
+    ("/images/1/user/2", apps.PathKind.SIGN_IN),
+    ("/images/1/users/2/count", apps.PathKind.SIGN_IN),
   ],
 )
 def test_a_star_in_a_path_is_one_whole_segment(uri, kind):
   sign_in = apps.SignIn(
-    open_paths=("/items/*/images",), login_paths=("/users/*/login",)
+    open_paths=("/items/*/images", "/images/*/user/*/count"),
+    login_paths=("/users/*/login",),
   )
   assert sign_in.path_kind(uri) is kind
 

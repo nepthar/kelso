@@ -143,7 +143,6 @@ def test_a_sign_in_section_that_does_not_fit_its_level_is_refused(
     "/api/*",
     "/*/api",
     "/api/*/",
-    "/api/*/x/*/y",
     "/api/**/x",
     "/api/x*/y",
     "/api;x",

@@ -25,8 +25,6 @@ COOKIE_VALUE = re.compile(r"[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]*")
 OUR_COOKIE_PREFIX = "__Host-kelso_gw"
 # Lower bound stops a browser looping; upper is the longest its cookies last.
 EXPIRES_IN = (60, 400 * 86400)
-# One * may stand for one whole segment, between two plain parts.
-OPEN_PATH = re.compile(r"(/[a-z0-9._~-]+)+(/\*(/[a-z0-9._~-]+)+)?/?")
 # Paths an app might resolve somewhere other than how they read.
 UNCLEAR_PATH = re.compile(
   r"//|\\|;|(^|/)\.\.?(/|$)|%(?![0-9a-f]{2})|%(2e|2f|5c|25|3b|[01][0-9a-f]|7f)",
@@ -34,6 +32,7 @@ UNCLEAR_PATH = re.compile(
 )
 # An app decodes %XX of these as if plain.
 UNRESERVED = frozenset(string.ascii_letters + string.digits + "-._~")
+OPEN_PATH_CHARS = frozenset(string.ascii_lowercase + string.digits + "-._~")
 ENCODED = re.compile(r"%([0-9A-Fa-f]{2})")
 ASCII_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 
@@ -96,7 +95,7 @@ class SignIn:
     return self.level == "header"
 
   def path_kind(self, uri: str) -> PathKind:
-    path = uri.split("?", 1)[0].translate(ASCII_LOWER)
+    path = uri.split("?", 1)[0].translate(ASCII_LOWER).split("/")
     if _under(path, self.login_paths):
       return PathKind.LOGIN
     if _under(path, self.open_paths):
@@ -173,20 +172,16 @@ def unclear(uri: str) -> bool:
   )
 
 
-def _under(path: str, prefixes: tuple[str, ...]) -> bool:
-  return any(_covers(p, path) for p in prefixes)
+# Both split on /. A prefix covers a path that starts with its parts.
+def _under(path: list[str], prefixes: tuple[str, ...]) -> bool:
+  return any(_covers(p.split("/"), path) for p in prefixes)
 
 
-def _covers(prefix: str, path: str) -> bool:
-  head, any_segment, tail = prefix.partition("/*")
-  if any_segment:
-    if not path.startswith(head + "/"):
-      return False
-    segment, _, rest = path[len(head) + 1 :].partition("/")
-    if not segment:
-      return False
-    prefix, path = tail, "/" + rest
-  return path == prefix or path.startswith(prefix + "/")
+def _covers(prefix: list[str], path: list[str]) -> bool:
+  return len(path) >= len(prefix) and all(
+    part == seen or (part == "*" and seen)
+    for part, seen in zip(prefix, path, strict=False)
+  )
 
 
 def _utf8(path: str) -> bool:
@@ -218,12 +213,22 @@ def check_ok(path: str, headers: list[str], query: list[str], sent=()) -> bool:
   )
 
 
+# Plain lower-case parts after a leading /. A * is one whole part, never the
+# first or the last. One trailing / is allowed.
 def open_path_ok(path) -> bool:
+  if not isinstance(path, str):
+    return False
+  first, *parts = path.removesuffix("/").split("/")
   return (
-    isinstance(path, str)
-    and OPEN_PATH.fullmatch(path) is not None
-    and not UNCLEAR_PATH.search(path)
+    first == ""
+    and bool(parts)
+    and "*" not in (parts[0], parts[-1])
+    and all(part == "*" or _plain(part) for part in parts)
   )
+
+
+def _plain(part: str) -> bool:
+  return part not in ("", ".", "..") and OPEN_PATH_CHARS.issuperset(part)
 
 
 def app_name(app_id: str) -> str:
