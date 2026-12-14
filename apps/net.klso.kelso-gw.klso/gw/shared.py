@@ -10,6 +10,9 @@ class Shared:
   def __contains__(self, key) -> bool:
     return key in self._asking
 
+  def __len__(self) -> int:
+    return len(self._asking)
+
   async def ask(self, key, question):
     task = self._asking.get(key)
     if task is None:

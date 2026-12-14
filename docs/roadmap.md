@@ -57,6 +57,11 @@ an agent can walk them through it.
   with its User-Agent, for an hour after its last request. It is kept in
   memory and forgotten on restart, and an operator cannot end one, since the
   app owns the token.
+- **Re-examine the gateway's throttle buckets and how they are structured.**
+  Passcodes, login paths and refused checks share one throttle, keyed per
+  address and per app, with limits set for passcodes. Swiftfin locked itself
+  out of it once. To look at: which attempts belong in which bucket, whether
+  the limits fit each kind, and whether the keys and code are laid out well.
 - **A switch for checked tokens from the internet.** Today kelso-gw offers a
   route's `check` to the internet only with "open and login paths too" on.
 

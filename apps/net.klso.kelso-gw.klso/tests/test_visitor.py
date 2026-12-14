@@ -878,7 +878,9 @@ def test_checks_at_once_share_one_question_and_few_run_together(gateway):
   gateway.checks._probe = probe
 
   async def many():
-    ask = gateway.checks.ask
+    def ask(*asked):
+      return gateway.checks.ask(*asked, wait=lambda: 0, fail=None)
+
     same = [ask("http://a:1", "h", "/me", ()) for _ in "abc"]
     others = [ask("http://a:1", f"h{n}", "/me", ()) for n in range(8)]
     return await asyncio.gather(*same, *others)
@@ -982,3 +984,63 @@ def test_status_shows_a_client_an_app_vouched_for(gateway, visitor, admin):
   page = admin.get("/admin/status").text
   assert "mealie session" in page and "10.0.0.7" in page
   assert "Swiftfin/2, libmpv" in page
+
+
+def test_a_burst_of_refused_tokens_stops_at_the_limit_whoever_hangs_up(gateway):
+  probed = []
+  failed = []
+
+  def probe(*asked):
+    probed.append(asked)
+    time.sleep(0.01)
+    return 401
+
+  gateway.checks._probe = probe
+
+  async def burst():
+    def ask(n):
+      return gateway.checks.ask(
+        "http://a:1",
+        f"h{n}",
+        "/me",
+        (),
+        wait=lambda: 7 if len(failed) >= 6 else 0,
+        fail=lambda: failed.append(n),
+      )
+
+    asks = [asyncio.ensure_future(ask(n)) for n in range(20)]
+    await asyncio.sleep(0)
+    # A client that hangs up before its answer still counts.
+    asks[0].cancel()
+    return await asyncio.gather(*asks, return_exceptions=True)
+
+  answers = asyncio.run(burst())
+  assert isinstance(answers[0], asyncio.CancelledError) and 0 in failed
+  assert len(failed) == len(probed) < 6 + check.AT_ONCE
+  assert sum(isinstance(a, check.TooMany) for a in answers) == 20 - len(probed)
+
+
+def test_only_so_many_questions_wait_for_a_probe(gateway):
+  gateway.checks._probe = lambda *asked: time.sleep(0.01) or 204
+
+  async def flood():
+    def ask(n):
+      return gateway.checks.ask(
+        "http://a:1", f"h{n}", "/me", (), wait=lambda: 0, fail=None
+      )
+
+    return await asyncio.gather(
+      *(ask(n) for n in range(check.WAITING + 5)), return_exceptions=True
+    )
+
+  answers = asyncio.run(flood())
+  assert answers.count(True) == check.WAITING
+  assert sum(isinstance(a, check.Busy) for a in answers) == 5
+
+
+def test_a_token_too_long_to_be_one_is_not_asked_about(gateway, visitor):
+  asked = setup_checked_mealie(gateway)
+  long = "good " + "x" * check.LONGEST
+
+  assert ask_for(visitor, "/items", **{"x-token": long}).status_code == 401
+  assert asked == []

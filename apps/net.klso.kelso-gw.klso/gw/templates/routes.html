@@ -24,7 +24,7 @@
       {% if app.open_paths %}{% set _ = skips.append(app.open_paths | length ~ " public endpoint" ~ ("" if app.open_paths | length == 1 else "s")) %}{% endif %}
       {% if app.login_paths %}{% set _ = skips.append(app.login_paths | length ~ " sign-in endpoint" ~ ("" if app.login_paths | length == 1 else "s")) %}{% endif %}
       {% if app.check_paths %}{% set _ = skips.append("the app's own tokens") %}{% endif %}
-      <div class="flag muted" title="{{ (app.open_paths + app.login_paths + app.check_paths) | join(", ") }}">{{ skips | join(", ") }}</div>
+      <div class="flag muted" title="{{ (app.open_paths + app.login_paths) | join(", ") }}{% if app.check_paths %}{{ "; " if app.open_paths or app.login_paths }}check: {{ app.check_paths | join(", ") }}{% endif %}">{{ skips | join(", ") }}</div>
       {% endif %}
       {% if access.auth and not n %}<div class="flag"><a class="warnish" href="/admin/passcodes?add={{ app.id | urlencode }}">no passcodes or grants: no one can get in</a></div>{% endif %}
     </td>

@@ -496,7 +496,6 @@ asks visitors anything is the operator's choice, never the bundle's.
 | `accounts` | list | `[]` | The app's account names, when fixed. A gateway then offers only these. |
 | `open_paths` | list | `[]` | Paths a gateway passes to the app without asking anyone to sign in, such as `"/api/"`. At either level, or with none. |
 | `login_paths` | list | `[]` | The app's own sign-in paths, such as `"/users/authenticatebyname"`. Open like `open_paths`, and a gateway counts each request to them as a sign-in attempt. At either level, or with none. |
-
 | `check` | table | none | Where the app says whether a client's own token is real; see [below](#check). At either level, or with none. |
 
 Without a `level`, any other key is refused, and so is a section with none of

@@ -204,14 +204,17 @@ CHECK_NAME = re.compile(r"[A-Za-z0-9._-]+")
 NOT_A_TOKEN = ("cookie", "host")
 
 
-def check_ok(path: str, headers: list[str], query: list[str]) -> bool:
+# `sent` are the headers the gateway itself sends the app: Traefik strips those
+# from a request before the gateway sees it.
+def check_ok(path: str, headers: list[str], query: list[str], sent=()) -> bool:
   names = [*headers, *query]
+  not_a_token = {*NOT_A_TOKEN, *(name.lower() for name in sent)}
   return (
     CHECK_PATH.fullmatch(path) is not None
     and "//" not in path
     and bool(names)
     and all(CHECK_NAME.fullmatch(name) for name in names)
-    and not any(name.lower() in NOT_A_TOKEN for name in headers)
+    and not any(name.lower() in not_a_token for name in headers)
   )
 
 
@@ -363,6 +366,8 @@ class Kelsod:
     self._api = api_url.strip()
     self._transport = transport
     self.sign_in_cache: dict[tuple[str, str, str], dict] = {}
+    # Counts clear_cache calls: an answer asked for before one is not kept.
+    self._cleared = 0
     self._fills = Shared()
 
   def _call(self, method: str, path: str, payload=None, timeout: int = 5) -> dict:
@@ -411,6 +416,7 @@ class Kelsod:
     for key in [k for k in self.sign_in_cache if k[0] == app_id]:
       del self.sign_in_cache[key]
     self._fills.forget(lambda key: key[0] == app_id)
+    self._cleared += 1
 
   async def host_apps(self, address: str) -> list[str]:
     answered = await asyncio.to_thread(self._ask, {"do": "apps"}, address)
@@ -454,11 +460,12 @@ class Kelsod:
       request["origin"] = origin
     if session_id:
       request["session_id"] = session_id
+    cleared = self._cleared
     result = await asyncio.to_thread(self._ask, request, address)
     if "refused" in result:
       raise Refused(result["refused"])
     _checked(result, accepts).setdefault("headers", {})
-    if not result.get("session"):
+    if not result.get("session") and cleared == self._cleared:
       self.sign_in_cache[key] = result
     return result
 

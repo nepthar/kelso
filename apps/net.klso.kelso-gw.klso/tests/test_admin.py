@@ -232,6 +232,9 @@ def test_route_api_auth_crud_and_conflicts(gateway, api):
     api.put("/api/routes/other", json=payload | {"domain": "wrong.com"}).status_code
     == 400
   )
+  assert (
+    api.put("/api/routes/mealie", json=payload | {"scheme": "ftp"}).status_code == 422
+  )
 
   gateway.kelsod.sign_in_cache[("net.klso.mealie", "main", "family")] = {
     "headers": {},
@@ -552,6 +555,24 @@ def test_requests_at_once_share_one_ask_for_headers(gateway):
   assert len(asks) == 3
 
 
+def test_an_answer_asked_for_before_a_route_changed_is_not_kept(gateway):
+  def slow(method, path, payload=None, timeout=5):
+    time.sleep(0.05)
+    return {"headers": {"X-Forwarded-User": "old"}}
+
+  gateway.kelsod._transport = slow
+  key = ("net.klso.mealie", "main", "family")
+
+  async def changed_meanwhile():
+    asking = asyncio.ensure_future(gateway.kelsod.start_sign_in(*key))
+    await asyncio.sleep(0.01)
+    gateway.kelsod.clear_cache("net.klso.mealie")
+    return await asking
+
+  assert asyncio.run(changed_meanwhile())["headers"] == {"X-Forwarded-User": "old"}
+  assert gateway.kelsod.cached_sign_in(*key) is None
+
+
 def test_the_routes_page_shows_each_apps_icon_from_kelsod(gateway, admin):
   add_mealie(gateway)
   asked = []
@@ -642,3 +663,21 @@ def test_migrating_moves_an_apps_sign_in_onto_each_of_its_routes(tmp_path):
   assert {r.name for app in loaded.values() for r in app.routes.values()} == {"main"}
   assert store.unlinked_app_sessions()[0]["route"] == "main"
   store.close()
+
+
+def test_the_route_api_refuses_a_check_header_the_gateway_sends(api):
+  sign_in = {
+    "level": "header",
+    "header_names": ["X-Forwarded-User"],
+    "check": {"path": "/me", "headers": ["x-forwarded-user"], "query": []},
+  }
+  payload = {
+    "app": "net.klso.mealie",
+    "domain": "example.com",
+    "address": "127.0.0.1",
+    "port": 41003,
+    "sign_in": sign_in,
+  }
+
+  refused = api.put("/api/routes/mealie", json=payload)
+  assert refused.status_code == 400 and "gateway sends" in refused.json()["error"]

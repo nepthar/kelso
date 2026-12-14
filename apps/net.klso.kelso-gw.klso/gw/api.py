@@ -36,7 +36,7 @@ class RoutePayload(BaseModel):
   domain: str
   address: str
   port: int
-  scheme: str = "http"
+  scheme: Literal["http", "https"] = "http"
   sign_in: SignInPayload | None = None
 
 
@@ -105,12 +105,13 @@ def build_api_router(gw) -> APIRouter:
           },
           status_code=400,
         )
-    if check and not apps.check_ok(check.path, check.headers, check.query):
+    sent = body.sign_in.header_names if body.sign_in else []
+    if check and not apps.check_ok(check.path, check.headers, check.query, sent):
       return JSONResponse(
         {
           "error": "sign_in.check needs a path starting with one /, with no # "
           "or spaces, and headers or query: the names a client's token arrives "
-          "under, never Cookie or Host"
+          "under, never Cookie, Host or a header the gateway sends"
         },
         status_code=400,
       )

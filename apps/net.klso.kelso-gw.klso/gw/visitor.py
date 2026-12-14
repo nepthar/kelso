@@ -188,18 +188,24 @@ def build_visitor(gw) -> FastAPI:
       # client's own token must never lock it out.
       address = web.client_address(request)
       buckets = (limits.logins(app.id), limits.login(app.id, address))
-      if wait := max(map(login_throttle.wait, buckets)):
-        return _too_many(wait)
-      first = not checks.asking(key)
-      try:
-        valid = await checks.ask(*asked)
-      except RuntimeError as e:
-        log.warning("Could not check a token with %s: %s", app.id, e)
-        valid = None
-      if not valid and first:
+
+      def wait() -> int:
+        return max(map(login_throttle.wait, buckets))
+
+      def fail() -> None:
         for bucket in buckets:
           login_throttle.fail(bucket)
-      if valid is None:
+
+      if left := wait():
+        return _too_many(left)
+      try:
+        valid = await checks.ask(*asked, wait=wait, fail=fail)
+      except check.TooMany as e:
+        return _too_many(e.wait)
+      except check.Busy:
+        return Response(status_code=503, headers={"Retry-After": "1"})
+      except RuntimeError as e:
+        log.warning("Could not check a token with %s: %s", app.id, e)
         return Response(status_code=502)
     if not valid:
       return Response(status_code=401)

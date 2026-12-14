@@ -278,7 +278,10 @@ path:
   login path, against the address and the app. A yes never counts, so a
   client's own token cannot lock it out. Over a limit the answer is `429` and
   the app is not asked. Requests carrying the same values at once share one
-  question, and four questions at most are out at a time.
+  question, and four questions at most are out at a time. It counts even when
+  the client hangs up before the answer. With 32 questions already waiting, a
+  new one is answered `503`.
+- A value longer than 4096 characters is not a token and is never sent.
 - A header's words are sorted before hashing, so a client
   that writes one header's fields in a new order each time, as Swiftfin does,
   is asked about once.

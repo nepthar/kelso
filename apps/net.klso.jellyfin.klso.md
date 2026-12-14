@@ -20,7 +20,8 @@ code's state, and clients ask it again and again while they wait, so it is
 open and not counted.
 
 After it signs in, such an app sends Jellyfin's token with every call, in
-`Authorization`, `X-Emby-Authorization`, `X-Emby-Token`, `?api_key=` or
+`Authorization`, `X-Emby-Authorization`, `X-Emby-Token`,
+`X-MediaBrowser-Token`, `?api_key=` or
 `?ApiKey=`, which its web client uses on `/socket`. `check`
 has a gateway ask Jellyfin's `/Users/Me` whether a token is real, and let its
 requests through when it is.
@@ -103,7 +104,7 @@ login_paths = [
 
 [sign_in.main.check]
 path    = "/Users/Me"
-headers = ["Authorization", "X-Emby-Authorization", "X-Emby-Token"]
+headers = ["Authorization", "X-Emby-Authorization", "X-Emby-Token", "X-MediaBrowser-Token"]
 query   = ["api_key", "ApiKey"]
 ```
 
