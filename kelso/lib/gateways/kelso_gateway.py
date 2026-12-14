@@ -211,7 +211,7 @@ class KelsoGatewayRemoteProvider(KelsoGatewayProvider):
     return (
       ConfigField(
         name="endpoint",
-        desc="The gateway's admin URL on its own host, e.g. https://10.0.0.5:41008",
+        desc="The gateway's admin URL, shown on its Settings page with a new token",
       ),
       ConfigField(
         name="token",

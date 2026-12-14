@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from kelso.lib.access import access_card
@@ -325,3 +327,11 @@ def test_each_route_has_its_own_sign_in(kelso_env, tmp_path):
     (("sign_in", "main"), "route main: header"),
     (("sign_in", "admin"), "route admin: session"),
   ]
+
+
+def test_ending_a_session_of_an_app_not_loaded_is_done(kelso_env):
+  ask = '{"do": "%s", "app": "%s", "route": "main", "session_id": "s1"}'
+  ended = kelso_env.run("sign-in", "answer", input=ask % ("end", APP))
+  assert ended.returncode == 0 and json.loads(ended.stdout) == {}
+  started = kelso_env.run("sign-in", "answer", input=ask % ("start", APP))
+  assert started.returncode == 1 and "No loaded app" in started.stdout

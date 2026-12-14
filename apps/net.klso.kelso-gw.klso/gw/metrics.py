@@ -116,6 +116,7 @@ class Metrics:
     self.requests: Counter = Counter()
     self.attempts: Counter = Counter()
     self.lockouts = 0
+    self.lockdowns = 0
     self._lockout_times: deque = deque()
     self.traffic: dict[tuple[int, str, str], list[int]] = {}
     self.fetch = self._ask_kelsod
@@ -141,6 +142,9 @@ class Metrics:
     # Refused attempts get no row: nothing limits how many a locked-out address sends.
     if outcome != "refused":
       self._store.add_sign_in_attempt(kind, address, app, account, outcome)
+
+  def lockdown(self) -> None:
+    self.lockdowns += 1
 
   def lockout(self) -> None:
     now = time.time()
@@ -194,6 +198,8 @@ class Metrics:
     out += [
       "# TYPE gw_lockouts_total counter",
       f"gw_lockouts_total {self.lockouts}",
+      "# TYPE gw_lockdowns_total counter",
+      f"gw_lockdowns_total {self.lockdowns}",
       "# TYPE gw_visitor_sessions gauge",
       f"gw_visitor_sessions {self._store.live_visitor_session_count()}",
     ]

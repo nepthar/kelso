@@ -2,6 +2,7 @@ import asyncio
 import hmac
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -188,7 +189,7 @@ def build_admin(gw) -> FastAPI:
         password.encode(), cfg.admin_password.encode()
       )
 
-    wait, right = await gw.throttle.check(throttle.ADMIN, matches)
+    wait, right = await gw.throttle.check(throttle.Kind.ADMIN, address, matches)
     if wait:
       log.info("admin sign-in refused address=%s", address)
       gw.metrics.attempt("admin", "refused", address)
@@ -334,7 +335,22 @@ def build_admin(gw) -> FastAPI:
       routed=len(loaded_apps),
       left=sorted((set(access) | set(counts)) - set(loaded_apps)),
       auth_host=cfg.auth_host,
+      lockdowns=[
+        (key, _lockdown_name(key, loaded_apps), math.ceil(left / 60))
+        for key, left in gw.lockdowns.locked().items()
+      ],
     )
+
+  def _lockdown_name(key, loaded_apps) -> str:
+    if key == throttle.SIGN_IN:
+      return "Domain account sign-in"
+    found = loaded_apps.get(key)
+    return found.name if found else key
+
+  @admin.post("/admin/lockdowns/lift")
+  async def lift_lockdown(key: str = Form()):
+    gw.lockdowns.lift(key)
+    return _done("/admin/routes")
 
   @admin.get("/admin/routes")
   async def admin_routes(request: Request):
@@ -389,7 +405,7 @@ def build_admin(gw) -> FastAPI:
     found = routes.loaded().get(app)
     if not found:
       return _routes_page(request, f"{app} is not routed through this gateway.", 400)
-    opens = found.open_paths or found.login_paths or found.check_paths
+    opens = found.open_paths or found.login_paths
     takes_effect = store.access(app).auth and opens
     store.set_internet(
       app, bool(internet), bool(internet and internet_open and takes_effect)
@@ -603,7 +619,7 @@ def build_admin(gw) -> FastAPI:
       rows=rows,
       apps=sorted(loaded_apps.values(), key=lambda a: a.name),
       per_app=store.passcode_counts(),
-      rate=store.settings["passcode_attempts_per_minute"],
+      rate=throttle.LIMITS[throttle.Kind.PASSCODE],
       add=add,
     )
 
@@ -665,6 +681,8 @@ def build_admin(gw) -> FastAPI:
       auth_host=cfg.auth_host,
       tokens=store.tokens(),
       new_key=new_key,
+      # Traefik ends TLS on the admin entry point and passes plain HTTP on.
+      admin_url=f"https://{request.url.netloc}",
     )
 
   @admin.get("/admin/settings")
