@@ -13,6 +13,7 @@ import api
 import db
 import themes
 import throttle
+import traefik
 import web
 from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
@@ -127,6 +128,8 @@ def build_admin(gw) -> FastAPI:
 
   @admin.middleware("http")
   async def admin_guard(request: Request, call_next):
+    if traefik.PUBLIC_HEADER in request.headers:
+      return Response(status_code=404)
     path = request.url.path
     if path.startswith("/api/"):
       auth = request.headers.get("authorization", "")

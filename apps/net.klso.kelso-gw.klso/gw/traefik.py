@@ -10,6 +10,9 @@ MAIN = "http://main:8000"
 ADMIN = "http://main:8001"
 # start.sh makes this certificate.
 ADMIN_CERT, ADMIN_KEY = "/traefik/admin.crt", "/traefik/admin.key"
+# proxy.sh sets it on every request through 443. A route whose upstream is the
+# gateway itself would otherwise publish the admin page there.
+PUBLIC_HEADER = "X-Kelso-Gw-Public"
 
 
 def traefik_config(loaded_apps, access, domain: str, auth_host: str) -> dict:
@@ -36,7 +39,10 @@ def traefik_config(loaded_apps, access, domain: str, auth_host: str) -> dict:
     "gw-main": {"loadBalancer": {"servers": [{"url": MAIN}]}},
     "gw-admin": {"loadBalancer": {"servers": [{"url": ADMIN}]}},
   }
-  middlewares = {"gw-https": {"redirectScheme": {"scheme": "https"}}}
+  middlewares = {
+    "gw-https": {"redirectScheme": {"scheme": "https"}},
+    "gw-public": {"headers": {"customRequestHeaders": {PUBLIC_HEADER: "1"}}},
+  }
   for app in sorted(loaded_apps.values(), key=lambda a: a.id):
     key = re.sub(r"[^a-z0-9]", "-", app.id.lower())
     allowed = access(app.id)

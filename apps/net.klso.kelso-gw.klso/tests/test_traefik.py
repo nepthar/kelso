@@ -10,6 +10,15 @@ def config(gw):
   return yaml.safe_load((gw.config.traefik_dir / "dynamic.yml").read_text())["http"]
 
 
+def test_every_request_through_443_is_marked_for_the_admin_page(gateway):
+  proxy = (Path(traefik.__file__).parent / "proxy.sh").read_text()
+  assert "--entrypoints.websecure.http.middlewares=gw-public@file" in proxy
+  gateway.write_traefik()
+  assert config(gateway)["middlewares"]["gw-public"] == {
+    "headers": {"customRequestHeaders": {"X-Kelso-Gw-Public": "1"}}
+  }
+
+
 def test_startup_with_no_apps_writes_sign_in_host_and_https_redirect(gateway):
   gateway.write_traefik()
   http = config(gateway)
@@ -68,6 +77,9 @@ def test_traefik_trusts_no_forwarded_header_from_a_visitor(gateway):
   # The gateway sorts the LAN from the internet by the address Traefik saw.
   proxy = (Path(traefik.__file__).parent / "proxy.sh").read_text().lower()
   assert "forwardedheaders" not in proxy
+  # Some apps read X_Forwarded_User as X-Forwarded-User; a strip middleware
+  # removes only the second. Checked on Traefik v3.8.
+  assert "--global.aliasheadersstrategy=delete" in proxy
   add_mealie(gateway)
   gateway.write_traefik()
   auth = config(gateway)["middlewares"]["net-klso-mealie-0-auth"]["forwardAuth"]

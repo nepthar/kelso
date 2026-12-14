@@ -1,5 +1,6 @@
 import asyncio
 import ipaddress
+import re
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -10,7 +11,14 @@ import db
 import pytest
 import throttle as limits
 import web
-from conftest import DOCKER_GATEWAY, LAN, MEALIE_SIGN_IN, add_mealie, add_wiki
+from conftest import (
+  DOCKER_GATEWAY,
+  LAN,
+  MEALIE_SIGN_IN,
+  add_mealie,
+  add_wiki,
+  assert_our_cookie,
+)
 from starlette.requests import Request
 
 import apps
@@ -75,17 +83,15 @@ def test_sign_in_as_account(gateway, visitor):
   assert location.startswith(f"{AUTH}/sign-in?")
   page = visitor.get(location)
   assert 'type="password"' in page.text
+  assert_our_cookie(start, "__Host-kelso_gw_state=")
+  assert_our_cookie(post_passcode(visitor, start, "123456"), "__Host-kelso_gw=")
 
   token, callback = sign_in(visitor)
   assert callback.headers["location"] == f"https://{MEALIE_HOST}/recipes?x=1"
   assert callback.headers["clear-site-data"] == '"storage"'
   cookies = callback.headers.get_list("set-cookie")
   assert any(c.startswith("app_session=") and "Max-Age=0" in c for c in cookies)
-  [host_cookie] = [c for c in cookies if c.startswith("__Host-kelso_gw_host=")]
-  assert (
-    "Secure" in host_cookie and "Path=/" in host_cookie and "Max-Age=" in host_cookie
-  )
-  assert "Domain" not in host_cookie
+  assert_our_cookie(callback, "__Host-kelso_gw_host=")
 
   allowed = forward_auth(visitor, MEALIE_HOST, f"__Host-kelso_gw_host={token}; a=1")
   assert allowed.status_code == 200
@@ -132,26 +138,24 @@ def test_replayed_code_is_refused(gateway, visitor):
   assert "__Host-kelso_gw_host" not in again.cookies
 
 
-def test_bad_or_http_return_is_refused(gateway, visitor):
+@pytest.mark.parametrize(
+  "ret",
+  [
+    "https://evil.example.com/",
+    f"http://{MEALIE_HOST}/",
+    f"https://{MEALIE_HOST}:8443/",
+    f"https://{MEALIE_HOST}",
+    f"//{MEALIE_HOST}/",
+    f"https://evil@{MEALIE_HOST}/",
+    f"https://{MEALIE_HOST}\\@evil.example.com/",
+    f"https://{MEALIE_HOST}.evil.example.com/",
+    f"https://{MEALIE_HOST}/\r\nSet-Cookie: x=1",
+  ],
+)
+def test_a_return_address_off_the_apps_own_https_host_is_refused(gateway, visitor, ret):
   setup_mealie(gateway)
-  assert (
-    visitor.get(
-      f"{AUTH}/sign-in?app=net.klso.mealie&return=https://evil.example.com/"
-    ).status_code
-    == 400
-  )
-  assert (
-    visitor.get(
-      f"{AUTH}/sign-in?app=net.klso.mealie&return=http://{MEALIE_HOST}/"
-    ).status_code
-    == 400
-  )
-  assert (
-    visitor.get(
-      f"{AUTH}/sign-in?app=net.klso.mealie&return=https://{MEALIE_HOST}:8443/"
-    ).status_code
-    == 400
-  )
+  query = {"app": "net.klso.mealie", "return": ret}
+  assert visitor.get(f"{AUTH}/sign-in", params=query).status_code == 400
 
 
 def test_route_put_again_during_the_passcode_check(gateway, visitor):
@@ -207,6 +211,15 @@ def test_origin_check(gateway, visitor):
   start = forward_auth(visitor, MEALIE_HOST)
   sent = post_passcode(visitor, start, "123456", origin="https://evil.example.com")
   assert sent.status_code == 403
+  forms = [
+    r.path for r in gateway.visitor.routes if "POST" in getattr(r, "methods", ())
+  ]
+  assert len(forms) == 6
+  for path in forms:
+    url = AUTH + re.sub(r"\{[^}]+\}", "1", path)
+    for origin in ("https://evil.example.com", None):
+      headers = {"origin": origin} if origin else {}
+      assert visitor.post(url, headers=headers).status_code == 403, (path, origin)
 
 
 def test_deleting_passcode_ends_its_sign_ins(gateway, visitor):

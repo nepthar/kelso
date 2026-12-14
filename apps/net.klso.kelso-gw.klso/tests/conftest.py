@@ -79,6 +79,13 @@ def add_wiki(gw: Gateway, auth: bool = True):
   gw.write_traefik()
 
 
+def assert_our_cookie(response, name: str) -> None:
+  [cookie] = [c for c in response.headers.get_list("set-cookie") if c.startswith(name)]
+  flags = {flag.strip().lower() for flag in cookie.split(";")[1:]}
+  assert {"secure", "httponly", "samesite=lax", "path=/"} <= flags
+  assert not any(flag.startswith("domain") for flag in flags)
+
+
 def new_visitor(gw: Gateway) -> TestClient:
   return TestClient(
     gw.visitor, follow_redirects=False, headers={"x-forwarded-for": LAN}

@@ -5,7 +5,7 @@ import time
 
 import db
 import pytest
-from conftest import ADMIN_PASSWORD, MEALIE_SIGN_IN, add_mealie
+from conftest import ADMIN_PASSWORD, MEALIE_SIGN_IN, add_mealie, assert_our_cookie
 from starlette.testclient import TestClient
 from test_traefik import config as written_http
 from test_visitor import MEALIE_HOST, forward_auth, setup_open_mealie, sign_in
@@ -28,9 +28,9 @@ def test_admin_signs_in_with_the_password_and_out(gateway):
   assert client.get("/admin/status").headers["location"] == "/admin/sign-in"
   wrong = client.post("/admin/sign-in", data={"password": "nope"})
   assert wrong.status_code == 401 and "Wrong password" in wrong.text
-  assert (
-    client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD}).status_code == 303
-  )
+  signed = client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
+  assert signed.status_code == 303
+  assert_our_cookie(signed, "__Host-kelso_gw_admin=")
   pages = ("status", "routes", "routes/new", "domain-accounts", "passcodes")
   for page in (*pages, "settings"):
     assert client.get(f"/admin/{page}").status_code == 200
@@ -90,6 +90,15 @@ def test_status_lists_domains_and_ends_a_visitor_session(gateway, admin, visitor
   assert gateway.store.visitor_sessions() == []
 
 
+def test_a_request_that_came_through_443_never_reaches_the_admin_page(admin, api):
+  marked = {"x-kelso-gw-public": "1"}
+  assert admin.get("/admin/status").status_code == 200
+  assert admin.get("/admin/status", headers=marked).status_code == 404
+  assert admin.get("/admin/sign-in", headers=marked).status_code == 404
+  assert api.get("/api/routes").status_code == 200
+  assert api.get("/api/routes", headers=marked).status_code == 404
+
+
 def test_admin_post_checks_origin(gateway, admin):
   add_mealie(gateway)
   data = {"app": "net.klso.mealie", "on": 0}
@@ -98,6 +107,14 @@ def test_admin_post_checks_origin(gateway, admin):
   assert gateway.store.access("net.klso.mealie").auth
   assert admin.post("/admin/routes/auth", data=data).status_code == 303
   assert not gateway.store.access("net.klso.mealie").auth
+  forms = [r.path for r in gateway.admin.routes if "POST" in getattr(r, "methods", ())]
+  for path in forms:
+    if path.startswith("/api/"):
+      continue
+    url = re.sub(r"\{[^}]+\}", "1", path)
+    for origin in ("https://evil", "null"):
+      sent = admin.post(url, headers={"origin": origin})
+      assert sent.status_code == 403, (path, origin)
 
 
 def test_admin_serves_an_app_to_the_internet_with_or_without_its_open_paths(
