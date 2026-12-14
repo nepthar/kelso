@@ -177,6 +177,11 @@ still answered through kelso-gw on that host.
 - **The gateway will not stay up through a flood aimed at it.** It is meant to
   shrug off the scanning every public address gets. For more than that, put a
   service such as Cloudflare in front, or keep the ports closed and use a VPN.
+- **Both gateway containers run without root.** Read-only, with no
+  capabilities, as uid 65534, so a flaw in Traefik or the gateway service can
+  write only the gateway's own volumes. The gateway service can still open
+  kelso's sign-in socket, and so start a sign-in to any app as any of its
+  accounts.
 - **The gateway holds a token for your domain's DNS.** Give it one limited to
   the one zone, so that losing it costs you one domain's records and not your
   whole account.

@@ -754,7 +754,7 @@ them). Use the manifest fields instead.
 
 **Keys kelso does not recognise are announced.** An allowlist covers options
 that shape how a container runs without reaching outside it (`depends_on`,
-`shm_size`, `user`, `ulimits`, `read_only` and friends). Anything else is a
+`shm_size`, `user`, `ulimits`, `read_only`, `cap_drop` and friends). Anything else is a
 DANGER item on the app's access card, shown on load, in
 `kelso status <app> --all`, and in the web UI:
 

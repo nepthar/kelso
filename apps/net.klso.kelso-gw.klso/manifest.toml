@@ -47,6 +47,12 @@ healthcheck = ["python", "-c", "import socket; socket.create_connection(('localh
 # Checks a client's token at an app whose route_address is loopback, as the
 # proxy reaches it.
 extra_hosts = ["host.docker.internal:host-gateway"]
+# Group 1000 is the group of kelso's sockets on a host whose kelso user is its
+# first user; start.sh refuses to start when it is not.
+user        = "65534:1000"
+read_only   = true
+cap_drop    = ["ALL"]
+tmpfs       = ["/tmp"]
 
 [run.main.env]
 KELSO_GATEWAY_SOCKET   = "${conn.sign_in.socket}"
@@ -64,6 +70,7 @@ GW_TRAEFIK             = "/traefik"
 PYTHONUNBUFFERED       = "1"
 UV_PROJECT_ENVIRONMENT = "/venv"
 UV_NO_MANAGED_PYTHON   = "1"
+UV_NO_CACHE            = "1"
 
 [run.main.ports]
 metrics = { port = "8002", type = "prometheus", desc = "Request and sign-in counts, collected by kelso" }
@@ -87,9 +94,14 @@ GW_ACME_CA       = "${acme_ca}"
 GOMEMLIMIT       = "160MiB"
 
 [run.proxy.ports]
-http  = { port = "80:80", desc = "Redirects HTTP to HTTPS" }
-https = { port = "443:443", desc = "Every route on this gateway, over HTTPS" }
+# Ports over 1024 inside, so Traefik binds them without a capability.
+http  = { port = "80:8000", desc = "Redirects HTTP to HTTPS" }
+https = { port = "443:4443", desc = "Every route on this gateway, over HTTPS" }
 
 [run.proxy.compose]
 # Reaches an app whose route_address is loopback, as on Docker Desktop.
 extra_hosts = ["host.docker.internal:host-gateway"]
+# main's uid: it reads the admin page's key main writes.
+user        = "65534:65534"
+read_only   = true
+cap_drop    = ["ALL"]

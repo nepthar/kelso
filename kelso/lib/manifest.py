@@ -226,6 +226,7 @@ _COMPOSE_ALLOWED_KEYS = frozenset(
     "entrypoint",
     "read_only",
     "tmpfs",
+    "cap_drop",
     "tty",
     "stdin_open",
     "dns",

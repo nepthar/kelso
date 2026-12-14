@@ -46,6 +46,27 @@ another machine: a name, an address, a port and http or https. Over https the
 destination's certificate is not checked. A name may be nested, such as
 `tv.media`; kelso-gw gets a `*.media.<domain>` certificate for it.
 
+### Running without root
+
+Both containers run read-only, with no capabilities, as uid 65534: `proxy` in
+group 65534, and `main` in group 1000, which can open kelso's sign-in and app
+sockets where kelso runs as the host's first user. Traefik listens on 8000
+and 4443 inside, published as 80 and 443. Only the volumes and `main`'s `/tmp`
+can be written. Where kelso's user has another group, `main` refuses to start
+and names it: put it in `user` under `[run.main.compose]`.
+
+A gateway that ran as root left its files to root, and both containers refuse
+to start until they belong to uid 65534. With the volume roots `kelso status`
+lists, by default:
+
+```bash
+kelso stop kelso-gw
+sudo find ~/kelso/volumes/{data,temp,logs}/net.klso.kelso-gw -mindepth 2 -user 0 -exec chown 65534 {} +
+kelso start kelso-gw
+```
+
+### Your own network
+
 To use the domain on your own network, point `<domain>` and `*.<domain>` at
 the kelso host's LAN address, in public DNS or your network's own DNS. Some
 routers refuse public names that resolve to private addresses ("DNS rebinding
