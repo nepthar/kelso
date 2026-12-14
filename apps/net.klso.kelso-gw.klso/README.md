@@ -70,15 +70,6 @@ find the zone's id; kelso-gw has not yet been tried with one limited to a
 single zone. If the certificate fails with an error about finding the zone,
 `kelso logs kelso-gw` says so.
 
-### Running without root
-
-Both containers run read-only, with no capabilities, as uid 65534: `proxy` in
-group 65534, and `main` in group 1000, which can open kelso's sign-in and app
-sockets where kelso runs as the host's first user. Traefik listens on 8000
-and 4443 inside, published as 80 and 443. Only the volumes and `main`'s `/tmp`
-can be written. Where kelso's user has another group, `main` refuses to start
-and names it: put it in `user` under `[run.main.compose]`.
-
 ### Your own network
 
 To use the domain on your own network, point `<domain>` and `*.<domain>` at

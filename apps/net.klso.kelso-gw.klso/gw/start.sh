@@ -2,16 +2,6 @@
 # /venv is a temp volume; uv sync recreates it if the image's Python changed.
 set -eu
 
-refuse() {
-  echo "kelso-gw cannot start: $1" >&2
-  exit 1
-}
-
-socket=${KELSO_GATEWAY_SOCKET:-}
-if [ -S "$socket" ] && [ ! -w "$socket" ]; then
-  refuse "it runs in group $(id -g) and kelso's sockets are in group $(stat -c %g "$socket"). Set that group in user under [run.main.compose] in its manifest."
-fi
-
 uv sync --frozen --no-dev --project /app
 # Else Traefik makes a new certificate every start, and a browser's exception
 # is for one certificate.

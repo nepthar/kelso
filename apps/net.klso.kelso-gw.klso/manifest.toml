@@ -48,7 +48,7 @@ healthcheck = ["python", "-c", "import socket; socket.create_connection(('localh
 # proxy reaches it.
 extra_hosts = ["host.docker.internal:host-gateway"]
 # Group 1000 is the group of kelso's sockets on a host whose kelso user is its
-# first user; start.sh refuses to start when it is not.
+# first user.
 user        = "65534:1000"
 read_only   = true
 cap_drop    = ["ALL"]
