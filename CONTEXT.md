@@ -129,11 +129,14 @@ A person arriving at an app's route through the gateway.
 _Avoid_: user, guest
 
 **Access**:
-An app's setting inside `kelso-gw` for who signs a visitor in: **pass** (the
-gateway asks nothing and passes the visitor on to the app's own sign-in, if it
-has one) or **gateway** (the gateway, through account mappings; "passcode" in
-the admin page). Owned by
-the gateway, not the manifest or `kelso config`.
+An app's four switches inside `kelso-gw`, set on the admin page's Routes:
+**auth gateway** (off, the gateway asks nothing and visitors reach the app's
+own sign-in, if it has one; on, a visitor signs in to the gateway first, by a
+passcode or a grant), **paused** (no one reaches the app), **Internet** (off,
+a visitor from outside the LAN is refused before any sign-in) and **open and
+login paths too** (with Internet and the auth gateway on, whether the internet
+also gets the app's open paths, login paths and check). All start off. Owned
+by the gateway, not the manifest or `kelso config`.
 _Avoid_: auth mode, protection
 
 **Sign-in method**:
@@ -181,12 +184,22 @@ An app's own record that one visitor is signed in as an app account, started
 by the gateway for that visitor alone. Some header-level apps start one
 themselves from the header (Mealie). At the session level the gateway names
 each one and asks the bundle's command to end it when the visitor signs out
-(Jellyfin).
+(Jellyfin). A phone or TV app that signs in to the app itself has one the
+gateway did not start; the gateway lets it through by the route's **check**
+and cannot end it.
 
-**Unauthenticated path**:
-A path of an app with gateway access that skips gateway sign-in and reaches
-the app's own login. Not the same as unauthorized.
-_Avoid_: skip path, open path, bypass
+**Open path**:
+A path of a route that skips gateway sign-in and reaches the app, which must
+authenticate the request itself. `open_paths` in `[sign_in.<route>]`.
+_Avoid_: skip path, unauthenticated path, bypass
+
+**Login path**:
+An open path where a client signs in to the app itself. The gateway counts
+each request to one as a sign-in attempt. `login_paths`.
+
+**Check**:
+A path of a route the gateway asks whether a client's own app token is real,
+so the app vouches for the client where the gateway cannot sign it in.
 
 **Sign-in host**:
 The gateway's own visitor-facing host on a domain, `auth.<domain>`, owned directly by `kelso-gw`. Where a visitor enters a

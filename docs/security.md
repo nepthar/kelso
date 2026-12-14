@@ -129,7 +129,8 @@ still answered through kelso-gw on that host.
 - **With Internet off, every request passes through the gateway service.**
   That holds for an app with its sign-in off too, and for any app with login
   paths. The service sees those requests' headers, cookies included, though
-  it keeps none of them. If it is down, Traefik refuses the request rather
+  it keeps none of them, except, for a client an app vouched for, its address
+  and the first word of its User-Agent, in memory for an hour. If it is down, Traefik refuses the request rather
   than passing it on, so such an app is unreachable, from the LAN as well.
 - **The gateway decides the LAN from the connection.** A private address with
   no front proxy's headers is the LAN; [the sign-in
@@ -156,7 +157,7 @@ still answered through kelso-gw on that host.
   might read as another, such as `/api/../admin` or `/api/logi%6E`, with
   `400` for everyone; an app with its sign-in off, on the internet and with
   no login paths skips the gateway service and that check. The gateway's
-  Routes page lists both for each app. Details are in
+  Routes page counts both for each app, with the paths in a tooltip. Details are in
   [the sign-in protocol](sign-in.md#paths-kelso-gw-leaves-open).
 - **An app's own token gets a client past the gateway's sign-in, where the
   bundle has a `check`.** A request carrying one in a header or parameter the

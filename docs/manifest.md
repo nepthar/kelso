@@ -481,7 +481,7 @@ desc     = "Open a database shell"
 How a gateway app signs a visitor in to this app as one of its accounts on one
 of its routes, and which of that route's paths it leaves open. `<route>` is a
 name from `[run.<unit>.routes]`; each route has its own section or none.
-Optional; kelso itself ignores it. A gateway such as kelso-gw reads it when the
+Optional. kelso validates it and answers a gateway's sign-in requests from it; a gateway such as kelso-gw applies it when the
 route is on a `kelso_gw` gateway provider. Without it, or without a `level`, the app can still sit behind a
 gateway's passcodes, and visitors reach the app's own login. Whether a gateway
 asks visitors anything is the operator's choice, never the bundle's.
@@ -614,8 +614,8 @@ a client through on every path without its own sign-in.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `path` | string | **required** | A path of this route that answers a `GET` with 2xx for a real token and `401` or `403` for any other, such as `"/Users/Me"`. Plain ASCII starting with one `/`, with no `//`, `#` or spaces. |
-| `headers` | list | `[]` | Request headers a client's token arrives in. Never `Cookie` or `Host`, nor a header this section has the gateway send. |
-| `query` | list | `[]` | Query parameters a client's token arrives in. |
+| `headers` | list | `[]` | Request headers a client's token arrives in. Letters, digits and `-`. Never `Cookie` or `Host`, nor a header this section has the gateway send. |
+| `query` | list | `[]` | Query parameters a client's token arrives in. Letters, digits, `.`, `_` and `-`. |
 
 At least one of `headers` and `query` is needed.
 
@@ -627,7 +627,7 @@ query   = ["api_key"]
 ```
 
 - A gateway sends `GET <path>` to the route with every one of these a request
-  carries, whole and unparsed, and nothing else of the request. So list each
+  carries, and nothing else of the request. So list each
   place a client may put its token: one that sends a header without a token
   and the token elsewhere is still answered rightly. kelso-gw remembers a yes
   for five minutes and a no for thirty seconds, by a hash, in memory only.

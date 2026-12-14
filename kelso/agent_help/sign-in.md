@@ -20,7 +20,7 @@ says how in `[sign_in.<route>]`, for one route; `kelso agent-help manifest` has 
    (or a check on the sender's address) anyone there can claim any account.
 5. Write `[sign_in.<route>]`: `level`, `user_header`, `headers`.
 6. Check it: `kelso sign-in test <app> <account>` prints the headers a gateway
-   would send, secrets hidden. Then prove the app believes them, on its own
+   would send, secrets hidden (`--route <name>` with several signed-in routes). Then prove the app believes them, on its own
    host port, with the secret's value read by the operator, not by you.
 7. Load the gateway, assign the app's route to a `kelso_gw` gateway provider, and
    ask the operator to add a passcode on the gateway's admin page and type it
@@ -44,7 +44,8 @@ says how in `[sign_in.<route>]`, for one route; `kelso agent-help manifest` has 
   in lower case (Jellyfin's `/Users/Public` is `"/users/public"`). An app whose
   API has no prefix of its own (Jellyfin's sits at the root) cannot have one:
   leave it out rather than open the whole app, and give the route a `check`
-  if the app has a path that answers 200 only for a real token. An app with no sign-in level
+  if the app has a path that answers 2xx for a real token and `401` or `403`
+  otherwise. An app with no sign-in level
   can still have them: `[sign_in.<route>]` with `open_paths` alone, as
   `apps/net.klso.immich.klso.md` does. Those requests arrive with no
   cookies and no account headers, so the app must check a token of its own.
@@ -53,7 +54,7 @@ says how in `[sign_in.<route>]`, for one route; `kelso agent-help manifest` has 
 - List the paths where such a client signs in to the app itself, with a
   password or a code, in `[sign_in.<route>] login_paths` instead, as
   `apps/net.klso.jellyfin.klso.md` does. They are open too, and the gateway
-  counts each request to them against the visitor's address. A gateway
+  counts each request to them against the visitor's address and the app. A gateway
   refuses with `400` a path the app might read as another, such as
   `/api/../x` or `/api/logi%6E`, whoever asks. A login under
   an `open_paths` prefix gets no such limit; say so in the bundle's notes, as
