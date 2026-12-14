@@ -273,8 +273,13 @@ Configuration; Connections; Ports; Commands; Volumes; Run units.
 edge to edge,
 in the well colors. The title is "Shell on <host>" from the sidebar, or
 "Shell on <app> / <run unit>" from an app, which also has a back arrow. The
-ribbon holds Reconnect and Pop out. Pop out moves the terminal to a
-bare browser window. There is no control for switching to another run unit;
+ribbon holds Reconnect and Pop out, and Commands when the run unit has
+manifest commands. Pop out moves the terminal to a
+bare browser window. Commands drops a card over the terminal's top edge,
+like a menu: one row per command, its name and description and a Paste to
+terminal button, which pastes the command into the shell without pressing
+Enter.
+Escape or a click elsewhere closes it. There is no control for switching to another run unit;
 an app with several running units offers them in its Shell button's menu.
 
 **Repos.** One card per repo, each holding one table of that repo's apps.

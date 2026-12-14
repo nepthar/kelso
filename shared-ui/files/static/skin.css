@@ -298,3 +298,6 @@ button[role="switch"][aria-checked="true"], button[role="switch"][aria-checked="
 button[role="switch"]::after { border-radius: 50%; background: var(--panel); }
 .toolbar .ribbon { border-color: transparent; background: none; }
 .toolbar .ribbon:not(:disabled):hover { background: var(--strip); }
+.toolbar .ribbon[aria-expanded="true"] { background: var(--strip); }
+.shell-commands > .card { border-color: var(--line-strong); }
+.shell-command + .shell-command { border-top: 1px solid var(--strip); }
