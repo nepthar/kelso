@@ -85,7 +85,7 @@ lists, by default:
 
 ```bash
 kelso stop kelso-gw
-sudo find ~/kelso/volumes/{data,temp,logs}/net.klso.kelso-gw -mindepth 2 -user 0 -exec chown 65534 {} +
+sudo find ~/kelso/volumes/{data,temp,logs}/net.klso.kelso-gw -mindepth 2 -user 0 -exec chown -h 65534 {} +
 kelso start kelso-gw
 ```
 
