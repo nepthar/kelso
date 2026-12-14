@@ -189,7 +189,8 @@ still answered through kelso-gw on that host.
   accounts.
 - **The gateway holds a token for your domain's DNS.** Give it one limited to
   the one zone, so that losing it costs you one domain's records and not your
-  whole account.
+  whole account. kelso-gw's README says
+  [what to create](../apps/net.klso.kelso-gw.klso/README.md#a-dns-token-for-one-zone).
 
 ## Secrets
 
