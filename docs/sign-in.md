@@ -168,7 +168,8 @@ An `end` runs the command for a `session` level app, and answers `{}` for any
 other.
 
 `kelso sign-in test <app> <account>` prints the headers a gateway would send
-for a `header` level app, with secrets hidden. It does not run a `session`
+for a `header` level app, with secrets hidden (`--route <name>` when the app
+signs in on several routes). It does not run a `session`
 level app's command.
 
 ## What kelso-gw does with a result
@@ -267,8 +268,9 @@ path:
   parameter the check names. With none, the request meets the gateway's
   sign-in as before.
 - The gateway sends `GET <check.path>` to the route's own upstream, with every
-  named header and parameter the request carries, as they arrived and
-  unparsed, under the route's host name. It sends nothing else of the
+  named header and parameter the request carries, under the route's host
+  name. A header goes as it arrived; a parameter is decoded and encoded
+  again. It sends nothing else of the
   request, follows no redirect and reads no body. Of a parameter given twice
   it sends the first. kelsod is not asked.
 - 2xx is a yes, kept for five minutes. `401` or `403` is a no, kept for thirty

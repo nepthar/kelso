@@ -181,12 +181,22 @@ An app's own record that one visitor is signed in as an app account, started
 by the gateway for that visitor alone. Some header-level apps start one
 themselves from the header (Mealie). At the session level the gateway names
 each one and asks the bundle's command to end it when the visitor signs out
-(Jellyfin).
+(Jellyfin). A phone or TV app that signs in to the app itself has one the
+gateway did not start; the gateway lets it through by the route's **check**
+and cannot end it.
 
-**Unauthenticated path**:
-A path of an app with gateway access that skips gateway sign-in and reaches
-the app's own login. Not the same as unauthorized.
-_Avoid_: skip path, open path, bypass
+**Open path**:
+A path of a route that skips gateway sign-in and reaches the app, which must
+authenticate the request itself. `open_paths` in `[sign_in.<route>]`.
+_Avoid_: skip path, unauthenticated path, bypass
+
+**Login path**:
+An open path where a client signs in to the app itself. The gateway counts
+each request to one as a sign-in attempt. `login_paths`.
+
+**Check**:
+A path of a route the gateway asks whether a client's own app token is real,
+so the app vouches for the client where the gateway cannot sign it in.
 
 **Sign-in host**:
 The gateway's own visitor-facing host on a domain, `auth.<domain>`, owned directly by `kelso-gw`. Where a visitor enters a

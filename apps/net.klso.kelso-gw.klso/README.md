@@ -83,8 +83,8 @@ Five pages:
   and with no login paths, which skips the gateway service. Pause stops anyone reaching an app until you resume it;
   visitors see that it is paused.
 - **Internet**, on Routes: off, the default, a visitor from the internet is
-  refused before any sign-in page. On, with an app's open or login paths,
-  a second switch, "open and login paths too", decides whether the internet
+  refused before any sign-in page. On, for an app with its auth gateway on and open paths, login paths or a
+  check, a second switch, "open and login paths too", decides whether the internet
   gets them or meets the sign-in on every path. A visitor from the LAN always
   gets them. [The sign-in protocol](../../docs/sign-in.md#the-lan-and-the-internet)
   says how a request is sorted. An app served to the internet before this

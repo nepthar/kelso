@@ -53,10 +53,8 @@ an agent can walk them through it.
   and Android TV apps, a static API key (which `/Users/Me` may refuse where
   `/System/Info` would not), and a client outside the LAN.
 - **End a session an app vouches for.** The gateway's Status page lists a
-  client let through by a route's `check` as one row per app and address,
-  with its User-Agent, for an hour after its last request. It is kept in
-  memory and forgotten on restart, and an operator cannot end one, since the
-  app owns the token.
+  client let through by a route's `check`, from memory, for an hour. An
+  operator cannot end one, since the app owns the token.
 - **Re-examine the gateway's throttle buckets and how they are structured.**
   Passcodes, login paths and refused checks share one throttle, keyed per
   address and per app, with limits set for passcodes. Swiftfin locked itself
