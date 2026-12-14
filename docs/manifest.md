@@ -560,7 +560,11 @@ itself, with a password or a code.
 These rules hold for both lists:
 
 - Each is a path prefix on whole segments: `"/api"` and `"/api/"` both cover
-  `/api` and `/api/recipes`, never `/apiary`. There are no patterns.
+  `/api` and `/api/recipes`, never `/apiary`.
+- One `*` may stand for one whole segment, between two plain parts:
+  `"/items/*/images"` covers `/items/42/images` and `/items/42/images/primary`,
+  never `/items/images` or `/items/a/b/images`. That is the only pattern:
+  no `*` first or last, no second `*`, none inside a segment.
 - Lower-case letters, digits, `-`, `.`, `_`, `~` and `/` only, with no `//`
   and no `.` or `..` segments. A gateway matches a request's path in lower
   case, so an upper-case letter here is an error: on an app that tells `/API`
@@ -632,9 +636,11 @@ query   = ["api_key"]
   `path` is a `502`.
 - The gateway only keeps strangers out. The app still checks its token on
   every request, so one revoked a minute ago is refused there.
-- kelso-gw counts each token it has to ask about like a request to a login
-  path, and offers the check to visitors who get the route's open paths: the
-  LAN, and the internet when the operator has opened those to it.
+- kelso-gw counts each token the app refuses, or cannot answer about, like a
+  request to a login path, and stops asking for an address or app over its
+  limit. A token the app accepts is never counted. It offers the check to
+  visitors who get the route's open paths: the LAN, and the internet when the
+  operator has opened those to it.
 - It goes on the access card at caution level.
 
 ## `[cron.<name>]`

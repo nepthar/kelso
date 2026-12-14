@@ -98,7 +98,8 @@ def build_api_router(gw) -> APIRouter:
       if not all(map(apps.open_path_ok, paths)):
         return JSONResponse(
           {
-            "error": f"sign_in.{key} must be paths such as /api/, not / alone, "
+            "error": f"sign_in.{key} must be paths such as /api/ or "
+            "/items/*/images, not / alone, "
             "in lower-case letters, digits, -, ., _ and ~, as paths are matched "
             "in lower case"
           },

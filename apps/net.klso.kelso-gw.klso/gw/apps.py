@@ -25,7 +25,8 @@ COOKIE_VALUE = re.compile(r"[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]*")
 OUR_COOKIE_PREFIX = "__Host-kelso_gw"
 # Lower bound stops a browser looping; upper is the longest its cookies last.
 EXPIRES_IN = (60, 400 * 86400)
-OPEN_PATH = re.compile(r"(/[a-z0-9._~-]+)+/?")
+# One * may stand for one whole segment, between two plain parts.
+OPEN_PATH = re.compile(r"(/[a-z0-9._~-]+)+(/\*(/[a-z0-9._~-]+)+)?/?")
 # Paths an app might resolve somewhere other than how they read.
 UNCLEAR_PATH = re.compile(
   r"//|\\|;|(^|/)\.\.?(/|$)|%(?![0-9a-f]{2})|%(2e|2f|5c|25|3b|[01][0-9a-f]|7f)",
@@ -173,7 +174,19 @@ def unclear(uri: str) -> bool:
 
 
 def _under(path: str, prefixes: tuple[str, ...]) -> bool:
-  return any(path == p or path.startswith(p + "/") for p in prefixes)
+  return any(_covers(p, path) for p in prefixes)
+
+
+def _covers(prefix: str, path: str) -> bool:
+  head, any_segment, tail = prefix.partition("/*")
+  if any_segment:
+    if not path.startswith(head + "/"):
+      return False
+    segment, _, rest = path[len(head) + 1 :].partition("/")
+    if not segment:
+      return False
+    prefix, path = tail, "/" + rest
+  return path == prefix or path.startswith(prefix + "/")
 
 
 def _utf8(path: str) -> bool:

@@ -6,6 +6,7 @@ route's upstream, and remembers the answer by a hash, in memory only.
 import asyncio
 import hashlib
 import http.client
+import re
 import ssl
 import time
 from typing import Literal, NamedTuple
@@ -17,6 +18,9 @@ VALID_SECONDS = 300
 REFUSED_SECONDS = 30
 TIMEOUT = 5
 KEPT = 10_000
+# Clients on the Status page: how many, and how long after their last request.
+SHOWN = 500
+SHOWN_SECONDS = 3600
 # A stranger picks the token, and a probe holds a thread until the app answers.
 AT_ONCE = 4
 # Apps on https serve kelso's self-signed certificates, as for the proxy.
@@ -55,17 +59,32 @@ def _probe(upstream: str, host: str, path: str, tokens: tuple[Token, ...]) -> in
     conn.close()
 
 
+class Client(NamedTuple):
+  host: str
+  address: str
+  # The first word of each User-Agent it sent, such as "Swiftfin/2".
+  agents: list[str]
+  first_seen: float
+  last_seen: float
+
+
 class Checks:
   def __init__(self, probe=_probe):
     self._probe = probe
+    # By host and address, for the Status page only: an address is no identity.
+    self._clients: dict[tuple[str, str], Client] = {}
     self._kept: dict[bytes, tuple[bool, float]] = {}
     self._asking = Shared()
     self._probing = asyncio.Semaphore(AT_ONCE)
 
   # A hash, so a kept answer holds no token and a long one takes no more room.
+  # A value's words are sorted first: Swiftfin writes the fields of its
+  # Authorization header in a new order on each request, and the scheme stays
+  # with whichever comes first.
   @staticmethod
   def key(upstream: str, host: str, path: str, tokens: tuple[Token, ...]) -> bytes:
-    return hashlib.sha256(repr((upstream, host, path, tokens)).encode()).digest()
+    same = tuple((t.kind, t.name, sorted(re.split(r"[,\s]+", t.value))) for t in tokens)
+    return hashlib.sha256(repr((upstream, host, path, same)).encode()).digest()
 
   def known(self, key: bytes) -> bool | None:
     kept = self._kept.get(key)
@@ -75,6 +94,25 @@ class Checks:
       del self._kept[key]
       return None
     return kept[0]
+
+  def passed(self, host: str, address: str, agent: str) -> None:
+    now = time.time()
+    client = self._clients.get((host, address))
+    if client is None or client.last_seen < now - SHOWN_SECONDS:
+      if len(self._clients) >= SHOWN:
+        self._clients = {(c.host, c.address): c for c in self.clients()}
+      if len(self._clients) >= SHOWN:
+        return
+      client = Client(host, address, [], now, now)
+    name = agent.split(" ")[0][:40]
+    if name and name not in client.agents and len(client.agents) < 4:
+      client.agents.append(name)
+    self._clients[host, address] = client._replace(last_seen=now)
+
+  def clients(self) -> list[Client]:
+    since = time.time() - SHOWN_SECONDS
+    recent = [c for c in self._clients.values() if c.last_seen >= since]
+    return sorted(recent, key=lambda c: -c.last_seen)
 
   def asking(self, key: bytes) -> bool:
     return key in self._asking

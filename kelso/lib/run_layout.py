@@ -945,11 +945,13 @@ def moved_route_binds(spec: AppSpec, ctx: KelsoCtx) -> str | None:
   if not spec.routes or spec.network_mode == "host" or not compose_path.is_file():
     return None
   compose = yaml.safe_load(compose_path.read_text()) or {}
+  # Only routes follow route_address: a prometheus port is always on loopback.
+  routed = {str(route.host_port) for route in loaded_routes(spec.app, ctx).values()}
   bound: set[str] = set()
   for service in (compose.get("services") or {}).values():
     for port in service.get("ports") or ():
       parts = str(port).rsplit(":", 2)
-      if len(parts) == 3:
+      if len(parts) == 3 and parts[1] in routed:
         bound.add(parts[0].strip("[]"))
   try:
     current = set(ctx.config.route_address.addresses())

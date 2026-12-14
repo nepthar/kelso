@@ -48,12 +48,15 @@ an agent can walk them through it.
 - **Jellyfin's TV and phone apps behind the auth gateway.** `open_paths` and
   `login_paths` let an app find the server and sign in, and
   `[sign_in.main.check]` lets its later calls through when Jellyfin vouches
-  for the token they carry. Built, not yet tried live. To find out from real
-  Roku, iOS and Android TV apps: whether `/Users/Me` answers 200 for every
-  form of token they send (`Authorization: MediaBrowser`, `X-Emby-Token`,
-  `api_key` on streams) or a static API key needs `/System/Info`, whether
-  `/socket?api_key=` passes, and which paths are fetched with no token at all
-  (item images).
+  for the token they carry. Infuse and Swiftfin on iOS work. Swiftfin fetches
+  item images with no token, so `/items/*/images` is open. Still to try: Roku
+  and Android TV apps, a static API key (which `/Users/Me` may refuse where
+  `/System/Info` would not), and a client outside the LAN.
+- **End a session an app vouches for.** The gateway's Status page lists a
+  client let through by a route's `check` as one row per app and address,
+  with its User-Agent, for an hour after its last request. It is kept in
+  memory and forgotten on restart, and an operator cannot end one, since the
+  app owns the token.
 - **A switch for checked tokens from the internet.** Today kelso-gw offers a
   route's `check` to the internet only with "open and login paths too" on.
 
@@ -159,6 +162,7 @@ Parked post-0.6 reminders, not committed specs.
   `always` (kelso-ui).
 - **`kelso config <app> --edit` breaks on a long form.** A form with more rows
   than the terminal runs off the bottom.
+- **Fix edit mode.**
 - **Full loaded-manifest viewer on the app page.** Open the complete loaded
   manifest in `kelso-ui`, not only the summary.
 - **"What kelso does to your containers" reference.** Document everything kelso

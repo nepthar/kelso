@@ -551,7 +551,7 @@ def test_a_signed_in_browser_keeps_its_sign_in_on_an_open_path(gateway, visitor)
 
 @pytest.mark.parametrize(
   "key, shown",
-  [("open_paths", "open without sign-in"), ("login_paths", "own sign-in, throttled")],
+  [("open_paths", "1 public endpoint"), ("login_paths", "1 sign-in endpoint")],
 )
 def test_a_route_puts_only_plain_open_paths(gateway, api, admin, key, shown):
   payload = {
@@ -561,7 +561,8 @@ def test_a_route_puts_only_plain_open_paths(gateway, api, admin, key, shown):
     "port": 41003,
     "sign_in": MEALIE_SIGN_IN | {key: ["/api/"]},
   }
-  for bad in (["/"], ["/api/../x"], ["/a%2e"], ["/Api"], ["/a+b"]):
+  unplain = (["/a/*"], ["/*/a"], ["/a/*/b/*/c"], ["/a/x*/b"])
+  for bad in (["/"], ["/api/../x"], ["/a%2e"], ["/Api"], ["/a+b"], *unplain):
     sign_in = MEALIE_SIGN_IN | {key: bad}
     refused = api.put("/api/routes/mealie", json=payload | {"sign_in": sign_in})
     assert refused.status_code == 400 and key in refused.json()["error"]
@@ -799,6 +800,24 @@ def test_a_token_is_checked_with_the_app_once(
     assert "x-forwarded-user" not in first.headers
 
 
+def test_a_header_with_its_fields_in_another_order_is_the_same_token(gateway, visitor):
+  asked = setup_checked_mealie(gateway)
+  one = 'MediaBrowser Client="tv", Token="good", Device="a, b"'
+  other = 'MediaBrowser Token="good", Device="a, b",Client="tv"'
+  changed = 'MediaBrowser Client="tv", Device="a, b", Token="stolen"'
+
+  def probe(*asking):
+    asked.append(asking)
+    return 204 if 'Token="good"' in asking[3][0].value else 401
+
+  gateway.checks._probe = probe
+
+  assert ask_for(visitor, "/items", authorization=one).status_code == 200
+  assert ask_for(visitor, "/items", authorization=other).status_code == 200
+  assert ask_for(visitor, "/items", authorization=changed).status_code == 401
+  assert [probe[3][0].value for probe in asked] == [one, changed]
+
+
 def test_a_request_with_no_token_is_not_checked(gateway, visitor):
   asked = setup_checked_mealie(gateway)
 
@@ -818,7 +837,7 @@ def test_an_answer_is_for_one_check_path(gateway, visitor):
   assert [probe[2] for probe in asked] == ["/users/me", "/admins/me"]
 
 
-def test_a_token_is_for_where_open_paths_are_and_counted_like_a_login(
+def test_a_token_is_for_where_open_paths_are_and_only_a_refused_one_counts(
   gateway, visitor, admin
 ):
   asked = setup_checked_mealie(gateway)
@@ -829,18 +848,20 @@ def test_a_token_is_for_where_open_paths_are_and_counted_like_a_login(
   assert asked == []
 
   page = admin.get("/admin/routes").text
-  assert "checked at" in page and "/users/me" in page
+  assert "the app's own tokens" in page.replace("&#39;", "'") and "/users/me" in page
   switch = {"app": "net.klso.mealie", "internet": 1, "internet_open": 1}
   assert admin.post("/admin/routes/internet", data=switch).status_code == 303
   assert gateway.store.access("net.klso.mealie").internet_open
 
   assert ask_for(visitor, "/items", **INTERNET, **good).status_code == 200
+  for n in range(6):
+    assert ask_for(visitor, f"/items?api_key=mine{n}", **good).status_code == 200
   for n in range(3):
     assert ask_for(visitor, "/items", **{"x-token": f"guess{n}"}).status_code == 401
   refused = ask_for(visitor, "/items", **{"x-token": "guess3"})
   assert refused.status_code == 429 and refused.headers["retry-after"]
   assert ask_for(visitor, "/items", **good).status_code == 200
-  assert len(asked) == 4
+  assert len(asked) == 10
 
 
 def test_checks_at_once_share_one_question_and_few_run_together(gateway):
@@ -923,3 +944,41 @@ def test_a_probe_sends_the_tokens_under_the_routes_own_host():
     "X-Token": "t",
     "Accept-Encoding": "identity",
   }
+
+
+@pytest.mark.parametrize(
+  "uri, kind",
+  [
+    ("/items/abc/images", apps.PathKind.OPEN),
+    ("/Items/abc/Images/Primary/0?tag=x", apps.PathKind.OPEN),
+    ("/items/abc/imagesets", apps.PathKind.SIGN_IN),
+    ("/items/abc", apps.PathKind.SIGN_IN),
+    ("/items/images", apps.PathKind.SIGN_IN),
+    ("/items//images", apps.PathKind.SIGN_IN),
+    ("/items/abc/def/images", apps.PathKind.SIGN_IN),
+    ("/itemsx/abc/images", apps.PathKind.SIGN_IN),
+    ("/users/abc/login", apps.PathKind.LOGIN),
+  ],
+)
+def test_a_star_in_a_path_is_one_whole_segment(uri, kind):
+  sign_in = apps.SignIn(
+    open_paths=("/items/*/images",), login_paths=("/users/*/login",)
+  )
+  assert sign_in.path_kind(uri) is kind
+
+
+def test_status_shows_a_client_an_app_vouched_for(gateway, visitor, admin):
+  setup_checked_mealie(gateway)
+  assert "mealie session" not in admin.get("/admin/status").text
+  sent = {"x-token": "good", "x-forwarded-for": "10.0.0.7"}
+  for agent in ("Swiftfin/2 CFNetwork/3860", "libmpv", "Swiftfin/2 CFNetwork/3860"):
+    assert (
+      ask_for(visitor, "/items", **sent, **{"user-agent": agent}).status_code == 200
+    )
+  assert ask_for(visitor, "/items", **{"x-token": "bad"}).status_code == 401
+
+  (client,) = gateway.checks.clients()
+  assert (client.address, client.agents) == ("10.0.0.7", ["Swiftfin/2", "libmpv"])
+  page = admin.get("/admin/status").text
+  assert "mealie session" in page and "10.0.0.7" in page
+  assert "Swiftfin/2, libmpv" in page

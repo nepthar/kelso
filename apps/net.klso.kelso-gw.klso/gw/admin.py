@@ -259,6 +259,9 @@ def build_admin(gw) -> FastAPI:
       auth_host=cfg.auth_host,
       certificates=_certificates(loaded_apps),
       sessions=store.visitor_sessions(),
+      checked=[
+        (c, app) for c in gw.checks.clients() if (app := routes.by_host(c.host))
+      ],
       windows=gw.metrics.windows(now),
       live_sessions=store.live_visitor_session_count(),
       top_addresses=store.top_addresses(int(now - 86400) // 3600 * 3600),

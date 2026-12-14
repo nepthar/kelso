@@ -192,7 +192,9 @@ case; the app gets the path unchanged. On an app that tells `/API` from
 `/api`, opening `/api` also opens `/API`. Percent-encoded bytes such as
 `%20`, `%28` or `%C3%A9` are matched as written, and an open or login path
 holds no `%`, so they can never spell one: `/api/photo%20%281%29.jpg` is open
-under `/api` like any other path there. The query string is not read.
+under `/api` like any other path there. The query string is not read. A `*`
+in an open or login path stands for one whole segment, whatever it holds:
+`/items/*/images` covers `/items/42/images/primary`.
 
 A path the app might read as a different one is unclear, and the gateway
 refuses it with `400` whoever asks, signed in or not, with any sign-in
@@ -272,10 +274,14 @@ path:
 - An answer is kept in memory under a hash of the upstream, the host, the
   check path and what was sent, so the gateway holds no token and an answer
   never outlives a change to any of them.
-- Each question counts as one attempt on a login path, against the address
-  and the app, before the app is asked; over a limit the answer is `429`.
-  Requests carrying the same values at once share one question, and four
-  questions at most are out at a time.
+- A no, or a question the app could not answer, counts as one attempt on a
+  login path, against the address and the app. A yes never counts, so a
+  client's own token cannot lock it out. Over a limit the answer is `429` and
+  the app is not asked. Requests carrying the same values at once share one
+  question, and four questions at most are out at a time.
+- A header's words are sorted before hashing, so a client
+  that writes one header's fields in a new order each time, as Swiftfin does,
+  is asked about once.
 - A request the app said yes to reaches it with no cookies and no account
   headers, as on an open path.
 - The check is offered to whoever gets the route's open paths: the LAN, and

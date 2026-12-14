@@ -184,17 +184,27 @@ def build_visitor(gw) -> FastAPI:
     key = checks.key(*asked)
     valid = checks.known(key)
     if valid is None:
-      # Counted like a login: a stranger picks the token, and each new one
-      # costs the app a request.
-      if not checks.asking(key) and (wait := _count_login(request, app)):
+      # Only a token the app does not accept counts, like a wrong passcode: a
+      # client's own token must never lock it out.
+      address = web.client_address(request)
+      buckets = (limits.logins(app.id), limits.login(app.id, address))
+      if wait := max(map(login_throttle.wait, buckets)):
         return _too_many(wait)
+      first = not checks.asking(key)
       try:
         valid = await checks.ask(*asked)
       except RuntimeError as e:
         log.warning("Could not check a token with %s: %s", app.id, e)
+        valid = None
+      if not valid and first:
+        for bucket in buckets:
+          login_throttle.fail(bucket)
+      if valid is None:
         return Response(status_code=502)
     if not valid:
       return Response(status_code=401)
+    agent = request.headers.get("user-agent", "")
+    checks.passed(route.host, web.client_address(request), agent)
     # Empty, as on an open path: the app knows this client by its token alone.
     return Response(status_code=200, headers={"Cookie": ""})
 

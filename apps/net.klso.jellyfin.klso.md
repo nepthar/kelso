@@ -12,21 +12,25 @@ place metadata.
 
 A TV or phone app cannot answer a gateway's passcode page, so `[sign_in.main]`
 leaves open the paths these apps use to find the server and sign in: its
-public info, the public user list, branding, Quick Connect and the password
-login. The password login and starting or using a Quick Connect code are login
+public info, the public user list and its pictures, branding, Quick Connect
+and the password login. The password login and starting or using a Quick Connect code are login
 paths: a gateway counts each request to them against the visitor's address and
 refuses an address that sends too many. `/QuickConnect/Connect` only reads a
 code's state, and clients ask it again and again while they wait, so it is
 open and not counted.
 
 After it signs in, such an app sends Jellyfin's token with every call, in
-`Authorization`, `X-Emby-Authorization`, `X-Emby-Token` or `?api_key=`. `check`
+`Authorization`, `X-Emby-Authorization`, `X-Emby-Token`, `?api_key=` or
+`?ApiKey=`, which its web client uses on `/socket`. `check`
 has a gateway ask Jellyfin's `/Users/Me` whether a token is real, and let its
 requests through when it is.
 
-TODO: not tried against real TV and phone apps yet. To find out: whether
-`/Users/Me` answers 200 for every form of token they send, whether `/socket`
-passes, and whether they fetch posters (`/Items/<id>/Images/`) with no token.
+Swiftfin fetches posters and backdrops with no token at all, so
+`/items/*/images` is open too. Jellyfin serves an item's images to anyone who
+knows its id, with or without a gateway.
+
+Infuse and Swiftfin on iOS work this way. TODO: Roku and Android TV apps, and
+a static API key, are not tried yet.
 
 ## manifest.toml
 ```toml klso_path="manifest.toml"
@@ -85,7 +89,11 @@ open_paths = [
   "/system/info/public",
   "/users/public",
   "/quickconnect/connect",
+  "/quickconnect/enabled",
   "/branding/configuration",
+  "/branding/splashscreen",
+  "/userimage",
+  "/items/*/images",
 ]
 login_paths = [
   "/users/authenticatebyname",
@@ -96,7 +104,7 @@ login_paths = [
 [sign_in.main.check]
 path    = "/Users/Me"
 headers = ["Authorization", "X-Emby-Authorization", "X-Emby-Token"]
-query   = ["api_key"]
+query   = ["api_key", "ApiKey"]
 ```
 
 ## sign_in.py

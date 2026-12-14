@@ -277,12 +277,33 @@ def test_a_moved_address_is_reported_with_the_restart_that_fixes_it(
   assert "now resolves to 10.0.0.9" in status.stdout
 
 
-def test_nothing_is_reported_while_the_address_holds(kelso_env, adapters):
+METRICS = """\
+[app]
+version = "1.0"
+network_mode = "open"
+
+[run.main]
+image = "alpine:latest"
+routes = { main = { port = "9000" } }
+ports = { metrics = { port = "9100", type = "prometheus" } }
+"""
+
+
+@pytest.mark.parametrize("manifest", [None, METRICS])
+def test_nothing_is_reported_while_the_address_holds(kelso_env, adapters, manifest):
+  app = "ports-demo"
+  if manifest:
+    app = "metrics-demo"
+    (kelso_env.local_repo / f"{app}.klso").mkdir()
+    (kelso_env.local_repo / f"{app}.klso" / "manifest.toml").write_text(manifest)
   kelso_env.set_route_address("eth0")
-  assert kelso_env.run("start", "ports-demo").returncode == 0
+  assert kelso_env.run("start", app).returncode == 0
+  assert any(port.startswith("127.0.0.1:") for port in _bound(kelso_env, app)) == bool(
+    manifest
+  )
 
   assert "now resolves to" not in kelso_env.run("doctor").stdout
-  assert "now resolves to" not in kelso_env.run("status", "ports-demo").stdout
+  assert "now resolves to" not in kelso_env.run("status", app).stdout
 
 
 def test_restart_rebinds_to_the_new_address_on_the_same_ports(

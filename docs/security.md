@@ -163,9 +163,10 @@ still answered through kelso-gw on that host.
   bundle names passes once the app's check path has said it is real, and for
   five minutes after without asking again. The gateway then relies on the app
   to refuse a token it has since revoked. Anyone who gets the open paths can
-  make the gateway ask the app about a token they made up: 20 a minute per
-  address and 200 per app, counted with login paths. A flood of made-up tokens
-  can use up an app's 200 and keep real clients waiting.
+  make the gateway ask the app about a token they made up: 20 refusals a
+  minute per address and 200 per app, counted with login paths. A flood of
+  made-up tokens can use up an app's 200; until the minute is out, a real
+  client whose answer has lapsed is refused with `429`.
 - **A domain account is a password and nothing else.** No second factor:
   someone who learns the password is in.
 - **The gateway will not stay up through a flood aimed at it.** It is meant to

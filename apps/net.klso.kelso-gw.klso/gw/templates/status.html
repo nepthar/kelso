@@ -102,6 +102,27 @@
 {% endif %}
 {% endcall %}
 
+{% call card("App sessions by token", note="Phone and TV apps the gateway let through because the app accepted their token, in the last hour. The gateway cannot end one: revoke the device in the app.") %}
+{% if checked %}
+<div class="scroll"><table>
+  <thead><tr><th>Session</th><th>Address</th><th>Client</th><th>Last seen</th><th>First seen</th></tr></thead>
+  <tbody>
+  {% for c, app in checked %}
+  <tr>
+    <td class="name">{{ app.name }} session</td>
+    <td class="mono">{{ c.address }}</td>
+    <td>{{ c.agents | join(", ") }}</td>
+    <td class="mono muted" title="{{ c.last_seen | when }}">{{ c.last_seen | ago }}</td>
+    <td class="mono muted" title="{{ c.first_seen | when }}">{{ c.first_seen | ago }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+{{ empty("No app has vouched for a client in the last hour.") }}
+{% endif %}
+{% endcall %}
+
 {% call card("Requests", note="The last 50, live from Traefik's access log, newest first. The admin page's own requests are left out.") %}
 <div class="scroll"><table id="requests" data-from="/admin/status/requests" hidden>
   <thead><tr><th>Time</th><th>Address</th><th>Host</th><th>Request</th><th>Status</th><th>Took</th></tr></thead>

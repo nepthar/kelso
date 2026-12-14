@@ -65,18 +65,19 @@ Five pages:
 - **Status**: requests, errors, failed sign-ins and lockouts in the last hour
   and day; the top addresses by requests and the latest failed sign-ins; 24
   hours of history from kelso; every route, the certificates and their
-  issuers, every visitor session (with a button to end it), and live requests
-  through Traefik.
+  issuers, every visitor session (with a button to end it), the clients an
+  app vouched for by its `check` in the last hour, and live requests through
+  Traefik.
 - **Routes**: every app routed here, with its icon (for an app on this host),
   its auth gateway and Internet switches, and who made its route: `kelso`,
   `you` (added on this page), or a token's name. Any route can be removed;
   kelso puts its own back the next time the app is loaded or restarted.
   Turning an app's auth gateway off signs out its visitors. An app's open and
   login paths (its bundle's `[sign_in.<route>] open_paths` and `login_paths`)
-  are listed under its switch: requests there skip sign-in, and requests to
-  login paths are counted. Where a route's bundle has a `check`, a request
+  are counted under its switch, with the paths in a tooltip: requests there
+  skip sign-in, and requests to login paths are counted. Where a route's bundle has a `check`, a request
   carrying the app's own token also skips sign-in once the app has said the
-  token is real; each token asked about is counted like a login. Paths are matched in lower case. A path the app might
+  token is real; each token the app refuses is counted like a wrong login. Paths are matched in lower case. A path the app might
   read as another, such as `/api/../admin` or `/api/logi%6E`, is refused with
   `400` whoever asks, except on an app with its sign-in off, on the internet
   and with no login paths, which skips the gateway service. Pause stops anyone reaching an app until you resume it;

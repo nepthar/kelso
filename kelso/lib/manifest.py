@@ -655,7 +655,7 @@ def _check_errors(check: SignInCheckEntry, sign_in: SignInEntry) -> list[str]:
   return errors
 
 
-_OPEN_PATH = re.compile(r"(/[a-z0-9._~-]+)+/?")
+_OPEN_PATH = re.compile(r"(/[a-z0-9._~-]+)+(/\*(/[a-z0-9._~-]+)+)?/?")
 
 
 def _open_path_errors(key: str, paths: list[str]) -> list[str]:
@@ -673,7 +673,8 @@ def _open_path_errors(key: str, paths: list[str]) -> list[str]:
       errors.append(
         f"{key} entry {path!r} must be a path prefix such as "
         '"/api/": lower-case letters, digits, -, ., _, ~ and /, with no // and '
-        "no . or .. segments"
+        "no . or .. segments. One * may stand for one whole segment between "
+        'two others, as in "/items/*/images"'
       )
     elif path != path.lower():
       errors.append(
