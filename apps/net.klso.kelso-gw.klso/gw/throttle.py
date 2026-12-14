@@ -33,6 +33,13 @@ class Kind(Enum):
 LIMITS = {Kind.PASSCODE: 20, Kind.PASSWORD: 5, Kind.ADMIN: 5, Kind.LOGIN: 20}
 
 
+class LockedDown(Exception):
+  def __init__(self, name: str, left: int):
+    super().__init__(name, left)
+    self.name = name
+    self.left = left
+
+
 def address_key(address: str) -> str:
   try:
     ip = ipaddress.ip_address(address)
@@ -93,8 +100,12 @@ class Throttle:
     self.fail(kind, address)
     return 0
 
-  async def check(self, kind: Kind, address: str, verify):
+  # `before` runs when a check's turn comes, so a lockdown reached while it
+  # waited refuses it by raising LockedDown.
+  async def check(self, kind: Kind, address: str, verify, *, before=None):
     async with self._checking:
+      if before:
+        before()
       if wait := self.wait(kind, address):
         return wait, None
       found = await verify()
@@ -146,9 +157,9 @@ class Lockdowns:
       self._on_lockdown()
 
   def lift(self, key: str) -> None:
-    self._until.pop(key, None)
     self._failures.pop(key, None)
-    log.info("lockdown lifted %s", key)
+    if self._until.pop(key, None) is not None:
+      log.info("lockdown lifted %s", key)
 
   def locked(self) -> dict[str, int]:
     return {key: left for key in list(self._until) if (left := self.left(key))}

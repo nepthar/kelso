@@ -226,10 +226,11 @@ usually holds whole. Visitors behind one address share it: a household behind
 one router, or everyone who comes through a tunnel such as Cloudflare's,
 which arrives from one address.
 
-A request from the internet that gets past that limit also counts toward the
-app's lockdown: 100 in ten minutes, under Settings, close the app to the
-internet for 5 minutes, signed-in visitors and app tokens included. Each
-request is answered `429` with a `Retry-After`, and a page to a browser. The
+A login path request from the internet that gets past that limit also counts
+toward the app's lockdown, right or wrong, with its other failures from the
+internet. 100 in ten minutes (under Settings) close the app to the internet
+for 5 minutes, signed-in visitors and app tokens included: each request is
+answered `429` with a `Retry-After`, and a browser gets a page saying so. The
 LAN is not affected, and the gateway's Routes page lifts a lockdown.
 
 The gateway counts addresses in 4,096 bins, so some visitors share one and

@@ -12,11 +12,12 @@ from app_sessions import Link
 from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
-from throttle import SIGN_IN, Kind
+from throttle import SIGN_IN, Kind, LockedDown
 
 import apps
 
 log = logging.getLogger("kelso.gw")
+DOMAIN_SIGN_IN = "Signing in with a domain account"
 SAVED = {
   "profile": "Saved.",
   "password": "Password changed. Your other browsers were signed out.",
@@ -56,6 +57,8 @@ def build_visitor(gw) -> FastAPI:
     )
     if app and page and _closed(request, app):
       return _not_on_internet(request, app, True)
+    if app and page and (left := _lockdown_left(request, app.id)):
+      return _locked_down(request, app.name, left)
     if app and page and store.access(app.id).paused:
       return app_web.message(request, f"{app.name} is paused.", 503)
     return await call_next(request)
@@ -188,7 +191,7 @@ def build_visitor(gw) -> FastAPI:
       address = web.client_address(request)
 
       def wait() -> int:
-        return throttle.wait(Kind.LOGIN, address)
+        return throttle.wait(Kind.LOGIN, address) or _lockdown_left(request, app.id)
 
       # An app that is down must not lock itself down.
       def fail(refused: bool) -> None:
@@ -228,6 +231,11 @@ def build_visitor(gw) -> FastAPI:
     if web.from_lan(request, cfg.docker_gateways):
       return 0
     return lockdowns.left(key)
+
+  def _guard(request, *locks: tuple[str, str]) -> None:
+    for key, name in locks:
+      if left := _lockdown_left(request, key):
+        raise LockedDown(name, left)
 
   def _locked_down(request, name: str, left: int, navigating: bool = True):
     headers = {"Retry-After": str(left)}
@@ -291,6 +299,8 @@ def build_visitor(gw) -> FastAPI:
       return app_web.message(request, "This sign-in link is not valid.", 400)
     if _closed(request, found):
       return _not_on_internet(request, found, True)
+    if left := _lockdown_left(request, found.id):
+      return _locked_down(request, found.name, left)
     session = _visitor_session(request)
     if session and store.sign_in_for(session, found.id):
       return _send_to_app(session["id"], found, ret, state)
@@ -316,16 +326,20 @@ def build_visitor(gw) -> FastAPI:
       return app_web.message(request, "This sign-in link is not valid.", 400)
     if _closed(request, found):
       return _not_on_internet(request, found, True)
-    if left := _lockdown_left(request, app):
-      return _locked_down(request, found.name, left)
     session = _visitor_session(request)
     if session and session["domain_account_id"]:
       return _unauthorized(request, found, session)
     address = web.client_address(request)
     attempt = "sign-in %s app=%s address=%s passcode=%s"
-    wait, row = await throttle.check(
-      Kind.PASSCODE, address, lambda: store.match_passcode(app, passcode)
-    )
+    try:
+      wait, row = await throttle.check(
+        Kind.PASSCODE,
+        address,
+        lambda: store.match_passcode(app, passcode),
+        before=lambda: _guard(request, (app, found.name)),
+      )
+    except LockedDown as e:
+      return _locked_down(request, e.name, e.left)
     if wait:
       log.info(attempt, "refused", app, address, "-")
       gw.metrics.attempt("passcode", "refused", address, app)
@@ -510,10 +524,8 @@ def build_visitor(gw) -> FastAPI:
       return app_web.message(request, "This sign-in link is not valid.", 400)
     if found and _closed(request, found):
       return _not_on_internet(request, found, True)
-    if found and (left := _lockdown_left(request, found.id)):
-      return _locked_down(request, found.name, left)
-    if left := _lockdown_left(request, SIGN_IN):
-      return _locked_down(request, "Signing in with a domain account", left)
+    locks = [(found.id, found.name)] if found else []
+    locks.append((SIGN_IN, DOMAIN_SIGN_IN))
 
     def again(error, status):
       if found:
@@ -525,9 +537,15 @@ def build_visitor(gw) -> FastAPI:
     address = web.client_address(request)
     name = username.strip().lower().removesuffix("@" + cfg.domain)
     attempt = "domain sign-in %s address=%s domain_account=%s"
-    wait, domain_account = await throttle.check(
-      Kind.PASSWORD, address, lambda: store.check_domain_account(name, password)
-    )
+    try:
+      wait, domain_account = await throttle.check(
+        Kind.PASSWORD,
+        address,
+        lambda: store.check_domain_account(name, password),
+        before=lambda: _guard(request, *locks),
+      )
+    except LockedDown as e:
+      return _locked_down(request, e.name, e.left)
     if wait:
       log.info(attempt, "refused", address, "-")
       gw.metrics.attempt("domain_account", "refused", address, app or None)
@@ -584,12 +602,16 @@ def build_visitor(gw) -> FastAPI:
     session, refusal = _own_session(request)
     if refusal:
       return refusal
-    if left := _lockdown_left(request, SIGN_IN):
-      return _locked_down(request, "Signing in with a domain account", left)
     address, name = web.client_address(request), session["username"]
-    wait, right = await throttle.check(
-      Kind.PASSWORD, address, lambda: store.check_domain_account(name, current)
-    )
+    try:
+      wait, right = await throttle.check(
+        Kind.PASSWORD,
+        address,
+        lambda: store.check_domain_account(name, current),
+        before=lambda: _guard(request, (SIGN_IN, DOMAIN_SIGN_IN)),
+      )
+    except LockedDown as e:
+      return _locked_down(request, e.name, e.left)
     if wait:
       error = f"Too many wrong attempts. Try again in {wait} seconds."
       return _own_settings(request, session, error, 429)

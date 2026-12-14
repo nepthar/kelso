@@ -2,6 +2,7 @@ import asyncio
 import hmac
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -335,7 +336,7 @@ def build_admin(gw) -> FastAPI:
       left=sorted((set(access) | set(counts)) - set(loaded_apps)),
       auth_host=cfg.auth_host,
       lockdowns=[
-        (key, _lockdown_name(key, loaded_apps), -(-left // 60))
+        (key, _lockdown_name(key, loaded_apps), math.ceil(left / 60))
         for key, left in gw.lockdowns.locked().items()
       ],
     )
@@ -680,7 +681,8 @@ def build_admin(gw) -> FastAPI:
       auth_host=cfg.auth_host,
       tokens=store.tokens(),
       new_key=new_key,
-      admin_url=str(request.base_url).rstrip("/"),
+      # Traefik ends TLS on the admin entry point and passes plain HTTP on.
+      admin_url=f"https://{request.url.netloc}",
     )
 
   @admin.get("/admin/settings")

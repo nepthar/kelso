@@ -12,6 +12,7 @@ import throttle as limits
 import web
 from conftest import DOCKER_GATEWAY, LAN, MEALIE_SIGN_IN, add_mealie, add_wiki
 from starlette.requests import Request
+from starlette.testclient import TestClient
 
 import apps
 
@@ -1050,7 +1051,7 @@ def test_a_token_too_long_to_be_one_is_not_asked_about(gateway, visitor):
   assert asked == []
 
 
-def test_a_lockdown_lasts_its_minutes_unless_lifted(monkeypatch):
+def test_a_lockdown_lasts_its_minutes_unless_lifted(monkeypatch, caplog):
   now = [1000.0]
   monkeypatch.setattr(limits.time, "monotonic", lambda: now[0])
   settings = {"lockdown_failures": 2, "lockdown_minutes": 5}
@@ -1067,8 +1068,11 @@ def test_a_lockdown_lasts_its_minutes_unless_lifted(monkeypatch):
   assert lockdowns.locked() == {}
   lockdowns.fail("a")
   lockdowns.fail("a")
+  caplog.set_level("INFO", logger="kelso.gw")
   lockdowns.lift("a")
+  lockdowns.lift("b")
   assert lockdowns.left("a") == 0
+  assert caplog.text.count("lifted") == 1
 
 
 def test_wrong_passcodes_from_the_internet_lock_an_app_down_until_lifted(
@@ -1087,6 +1091,11 @@ def test_wrong_passcodes_from_the_internet_lock_an_app_down_until_lifted(
 
   locked = post_passcode(visitor, start, "123456", address="203.0.113.4")
   assert locked.status_code == 429 and "locked down" in locked.text
+  for url in (start.headers["location"], f"https://{MEALIE_HOST}/.kelso/open"):
+    page = visitor.get(url, headers=INTERNET)
+    assert page.status_code == 429 and "locked down" in page.text
+  metrics = TestClient(gateway.metrics_app).get("/metrics").text
+  assert "gw_lockdowns_total 1" in metrics.splitlines()
   refused = ask_for(visitor, "/", **INTERNET)
   assert refused.status_code == 429 and refused.content == b""
   assert int(refused.headers["retry-after"]) == 300
@@ -1111,3 +1120,28 @@ def test_only_a_token_the_app_refuses_counts_toward_its_lockdown(gateway, visito
   sent = {"x-token": "guess2", "x-forwarded-for": "203.0.113.9"}
   assert ask_for(visitor, "/items", **sent).status_code == 401
   assert gateway.lockdowns.locked() == {"net.klso.mealie": 300}
+
+
+def test_a_check_waiting_its_turn_meets_a_lockdown_reached_meanwhile():
+  throttle = limits.Throttle(max_concurrent=1)
+  locked = []
+
+  def before():
+    if locked:
+      raise limits.LockedDown("mealie", 300)
+
+  async def verify():
+    locked.append(True)
+    return None
+
+  async def both():
+    return await asyncio.gather(
+      *(
+        throttle.check(limits.Kind.PASSCODE, f"203.0.113.{n}", verify, before=before)
+        for n in range(2)
+      ),
+      return_exceptions=True,
+    )
+
+  first, second = asyncio.run(both())
+  assert first == (0, None) and isinstance(second, limits.LockedDown)
