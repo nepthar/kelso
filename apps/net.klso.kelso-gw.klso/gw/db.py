@@ -617,8 +617,9 @@ class Store:
 
   def make_app_session(self, sid, app, host, route):
     self.q(
-      "INSERT OR IGNORE INTO app_sessions (id, session_id, app, host, route)"
-      " VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO app_sessions (id, session_id, app, host, route)"
+      " VALUES (?, ?, ?, ?, ?)"
+      " ON CONFLICT (session_id, app, host) DO UPDATE SET route = excluded.route",
       secrets.token_urlsafe(12),
       sid,
       app,

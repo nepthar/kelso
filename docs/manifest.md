@@ -609,8 +609,8 @@ a client through on every path without its own sign-in.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `path` | string | **required** | A path of this route that answers a `GET` with 2xx for a real token and `401` or `403` for any other, such as `"/Users/Me"`. |
-| `headers` | list | `[]` | Request headers a client's token arrives in. Never `Cookie`. |
+| `path` | string | **required** | A path of this route that answers a `GET` with 2xx for a real token and `401` or `403` for any other, such as `"/Users/Me"`. Plain ASCII starting with one `/`, with no `//`, `#` or spaces. |
+| `headers` | list | `[]` | Request headers a client's token arrives in. Never `Cookie` or `Host`, nor a header this section has the gateway send. |
 | `query` | list | `[]` | Query parameters a client's token arrives in. |
 
 At least one of `headers` and `query` is needed.
@@ -622,12 +622,13 @@ headers = ["Authorization", "X-Emby-Authorization", "X-Emby-Token"]
 query   = ["api_key"]
 ```
 
-- A gateway takes the first of these a request carries, whole and unparsed,
-  and sends `GET <path>` to the route with that one header or parameter and
-  nothing else of the request. kelso-gw remembers a yes for five minutes and a
-  no for thirty seconds, by the token's hash, in memory only.
-- A request the app said yes to reaches the app without the gateway's cookies
-  and with no account headers. A no is answered `401`; any other answer from
+- A gateway sends `GET <path>` to the route with every one of these a request
+  carries, whole and unparsed, and nothing else of the request. So list each
+  place a client may put its token: one that sends a header without a token
+  and the token elsewhere is still answered rightly. kelso-gw remembers a yes
+  for five minutes and a no for thirty seconds, by a hash, in memory only.
+- A request the app said yes to reaches the app with no cookies and no
+  account headers, as on an open path. A no is answered `401`; any other answer from
   `path` is a `502`.
 - The gateway only keeps strangers out. The app still checks its token on
   every request, so one revoked a minute ago is refused there.

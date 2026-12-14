@@ -501,3 +501,14 @@ def test_an_end_that_keeps_failing_is_said_once(gateway, visitor, kelsod, caplog
     asyncio.run(gateway.sessions.sweep())
     asyncio.run(gateway.sessions.sweep())
   assert len([r for r in caplog.records if "app session" in r.message]) == 1
+
+
+def test_an_app_session_follows_its_routes_new_name(gateway):
+  store = gateway.store
+  _, sid = store.new_visitor_session("10.0.0.9", "agent")
+
+  first = store.make_app_session(sid, "net.klso.a", "a.example.com", "main")
+  again = store.make_app_session(sid, "net.klso.a", "a.example.com", "web")
+
+  assert first == again
+  assert [row["route"] for row in store.q("SELECT route FROM app_sessions")] == ["web"]

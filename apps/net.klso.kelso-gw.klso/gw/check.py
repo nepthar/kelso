@@ -1,6 +1,6 @@
 """A client that signed in to the app itself carries the app's token. The
 gateway asks the app's own check path whether the token is real, straight at the
-route's upstream, and remembers the answer by the token's hash, in memory only.
+route's upstream, and remembers the answer by a hash, in memory only.
 """
 
 import asyncio
@@ -8,40 +8,44 @@ import hashlib
 import http.client
 import ssl
 import time
+from typing import Literal, NamedTuple
 from urllib.parse import parse_qsl, urlencode, urlsplit
+
+from shared import Shared
 
 VALID_SECONDS = 300
 REFUSED_SECONDS = 30
 TIMEOUT = 5
 KEPT = 10_000
-
-Token = tuple[str, str, str]
-
-
-def token_of(check, headers, uri: str) -> Token | None:
-  for name in check.headers:
-    if value := headers.get(name):
-      return "header", name, value
-  asked = dict(parse_qsl(urlsplit(uri).query))
-  for name in check.query:
-    if value := asked.get(name):
-      return "query", name, value
-  return None
+# A stranger picks the token, and a probe holds a thread until the app answers.
+AT_ONCE = 4
+# Apps on https serve kelso's self-signed certificates, as for the proxy.
+ANY_CERT = ssl._create_unverified_context()
 
 
-def _probe(upstream: str, path: str, token: Token) -> int:
-  kind, name, value = token
+class Token(NamedTuple):
+  kind: Literal["header", "query"]
+  name: str
+  value: str
+
+
+def tokens_of(check, headers, uri: str) -> tuple[Token, ...]:
+  found = [Token("header", n, v) for n in check.headers if (v := headers.get(n))]
+  asked: dict[str, str] = {}
+  for name, value in parse_qsl(urlsplit(uri).query):
+    asked.setdefault(name, value)
+  found += [Token("query", n, v) for n in check.query if (v := asked.get(n))]
+  return tuple(found)
+
+
+def _probe(upstream: str, host: str, path: str, tokens: tuple[Token, ...]) -> int:
   parts = urlsplit(upstream)
-  headers = {}
-  if kind == "header":
-    headers[name] = value
-  else:
-    path += ("&" if "?" in path else "?") + urlencode({name: value})
+  # The host the proxy would send, for an app that answers only to its own name.
+  headers = {"Host": host} | {t.name: t.value for t in tokens if t.kind == "header"}
+  if query := [(t.name, t.value) for t in tokens if t.kind == "query"]:
+    path += ("&" if "?" in path else "?") + urlencode(query)
   if parts.scheme == "https":
-    # Apps on https serve kelso's self-signed certificates, as for the proxy.
-    conn = http.client.HTTPSConnection(
-      parts.netloc, timeout=TIMEOUT, context=ssl._create_unverified_context()
-    )
+    conn = http.client.HTTPSConnection(parts.netloc, timeout=TIMEOUT, context=ANY_CERT)
   else:
     conn = http.client.HTTPConnection(parts.netloc, timeout=TIMEOUT)
   try:
@@ -54,16 +58,16 @@ def _probe(upstream: str, path: str, token: Token) -> int:
 class Checks:
   def __init__(self, probe=_probe):
     self._probe = probe
-    self._kept: dict[tuple, tuple[bool, float]] = {}
-    self._asking: dict[tuple, asyncio.Task] = {}
+    self._kept: dict[bytes, tuple[bool, float]] = {}
+    self._asking = Shared()
+    self._probing = asyncio.Semaphore(AT_ONCE)
 
+  # A hash, so a kept answer holds no token and a long one takes no more room.
   @staticmethod
-  def _key(host: str, token: Token) -> tuple:
-    kind, name, value = token
-    return host, kind, name.lower(), hashlib.sha256(value.encode()).digest()
+  def key(upstream: str, host: str, path: str, tokens: tuple[Token, ...]) -> bytes:
+    return hashlib.sha256(repr((upstream, host, path, tokens)).encode()).digest()
 
-  def known(self, host: str, token: Token) -> bool | None:
-    key = self._key(host, token)
+  def known(self, key: bytes) -> bool | None:
     kept = self._kept.get(key)
     if kept is None:
       return None
@@ -72,28 +76,21 @@ class Checks:
       return None
     return kept[0]
 
-  def asking(self, host: str, token: Token) -> bool:
-    return self._key(host, token) in self._asking
+  def asking(self, key: bytes) -> bool:
+    return key in self._asking
 
-  async def ask(self, host: str, upstream: str, path: str, token: Token) -> bool:
-    key = self._key(host, token)
-    task = self._asking.get(key)
-    if task is None:
-      task = asyncio.ensure_future(self._ask(key, upstream, path, token))
-      self._asking[key] = task
-      task.add_done_callback(lambda done: self._asked(key, done))
-    # Shielded: one waiter cancelling must not fail the others.
-    return await asyncio.shield(task)
+  async def ask(
+    self, upstream: str, host: str, path: str, tokens: tuple[Token, ...]
+  ) -> bool:
+    key = self.key(upstream, host, path, tokens)
+    return await self._asking.ask(
+      key, lambda: self._ask(key, upstream, host, path, tokens)
+    )
 
-  def _asked(self, key, task: asyncio.Task) -> None:
-    del self._asking[key]
-    # Else asyncio reports a failure every waiter gave up on as unhandled.
-    if not task.cancelled():
-      task.exception()
-
-  async def _ask(self, key, upstream: str, path: str, token: Token) -> bool:
+  async def _ask(self, key: bytes, *probe) -> bool:
     try:
-      status = await asyncio.to_thread(self._probe, upstream, path, token)
+      async with self._probing:
+        status = await asyncio.to_thread(self._probe, *probe)
     except (OSError, http.client.HTTPException) as e:
       raise RuntimeError(f"its check path did not answer: {e}") from e
     if 200 <= status < 300:

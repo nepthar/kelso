@@ -612,7 +612,7 @@ def _sign_in_errors(sign_in: SignInEntry, manifest: Manifest) -> list[str]:
   errors.extend(_open_path_errors("open_paths", sign_in.open_paths))
   errors.extend(_open_path_errors("login_paths", sign_in.login_paths))
   if sign_in.check is not None:
-    errors.extend(_check_errors(sign_in.check))
+    errors.extend(_check_errors(sign_in.check, sign_in))
   config = manifest.config.keys() | manifest.adv_config.keys()
   errors.extend(
     f"headers references ${{{ref}}}, which is not declared in [config] or [adv_config]"
@@ -623,23 +623,28 @@ def _sign_in_errors(sign_in: SignInEntry, manifest: Manifest) -> list[str]:
 
 
 _QUERY_NAME = re.compile(r"[A-Za-z0-9._-]+")
+# No # : a gateway adds a query after the path.
+_CHECK_PATH = re.compile(r"/[\x21\x22\x24-\x7e]*")
 
 
-def _check_errors(check: SignInCheckEntry) -> list[str]:
+def _check_errors(check: SignInCheckEntry, sign_in: SignInEntry) -> list[str]:
   errors = []
-  path = check.path
-  if (
-    not path.startswith("/")
-    or "//" in path
-    or any(c.isspace() or not c.isprintable() for c in path)
-  ):
+  if not _CHECK_PATH.fullmatch(check.path) or "//" in check.path:
     errors.append(
-      "check.path must be a path starting with a single /, with no // or spaces"
+      "check.path must be a path starting with a single /, in plain ASCII with "
+      "no //, # or spaces"
     )
-  if any(name.lower() == "cookie" for name in check.headers):
-    errors.append(
-      "check.headers cannot hold Cookie, which carries a gateway's own cookies"
-    )
+  sent = {name.lower() for name in (sign_in.user_header, *sign_in.headers) if name}
+  for name in check.headers:
+    if name.lower() in ("cookie", "host"):
+      errors.append(
+        f"check.headers cannot hold {name}: a token travels in a header of its own"
+      )
+    elif name.lower() in sent:
+      errors.append(
+        f"check.headers cannot hold {name}, which a gateway sends itself and "
+        "takes off every request"
+      )
   if not check.headers and not check.query:
     errors.append("check needs headers or query: where a client carries its token")
   errors.extend(

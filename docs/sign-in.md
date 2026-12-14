@@ -7,8 +7,8 @@ that can carry a JSON object each way can carry one. The two sides:
 - **A gateway app**, such as kelso-gw, sends requests.
 - **A bundle's sign-in command**, at the `session` level, answers them for its
   app. [Fitting an app to a gateway's sign-in](../kelso/agent_help/sign-in.md)
-  is the how-to for writing one, and [`[sign_in]`](manifest.md#sign_in) is
-  what the manifest says.
+  is the how-to for writing one, and [`[sign_in.<route>]`](manifest.md#sign_inroute)
+  is what the manifest says.
 
 ## Where a request travels
 
@@ -27,6 +27,7 @@ control of kelso.
 {
   "do": "start",
   "app": "net.klso.jellyfin",
+  "route": "main",
   "account": "family",
   "session_id": "k3Jx0pQ9vTz1",
   "origin": "https://jellyfin.example.com",
@@ -37,6 +38,7 @@ control of kelso.
 | Key | Meaning |
 | --- | --- |
 | `app` | The app id of a loaded app. |
+| `route` | The name of the app's route the visitor is on, as its manifest has it. Required. |
 | `account` | The app account to sign the visitor in as. Left out, it asks for a visitor who is no one in the app: pass through. |
 | `session_id` | The gateway's name for one visitor's sign-in to one app. See below. Required for an app at the `session` level. |
 | `origin` | `https://<host>` or `http://<host>`: the address the visitor's browser uses for the app. Optional. |
@@ -100,7 +102,7 @@ Jellyfin's command uses it as the device id.
 ## Ending a sign-in
 
 ```json
-{"do": "end", "app": "net.klso.jellyfin", "session_id": "k3Jx0pQ9vTz1"}
+{"do": "end", "app": "net.klso.jellyfin", "route": "main", "session_id": "k3Jx0pQ9vTz1"}
 ```
 
 The result is `{}`, also for an id with no app session.
@@ -150,9 +152,9 @@ What kelsod, or `kelso sign-in answer`, does with a `start`:
 | The app | Answer |
 | --- | --- |
 | Is not loaded | error |
-| Has no route on a gateway provider that signs visitors in | refused |
+| Has no such route, or the route is not on a gateway provider that signs visitors in | refused |
 | Request has no `account` | `{}` |
-| Has no sign-in level: no `[sign_in]` section, or one with only `open_paths` or `login_paths` | refused |
+| The route has no sign-in level: no `[sign_in.<route>]` section, or one with no `level` | refused |
 | `account` is not one the manifest's `accounts` allows | refused |
 | `level = "header"` | `headers` built from the manifest, and its `entry_path`. An error if `accepts` lacks `headers`. |
 | `level = "session"` | What the bundle's command prints, checked against this page. An error if the app is not running, or the request has no `session_id`. |
@@ -181,8 +183,8 @@ level app's command.
 
 ## Paths kelso-gw leaves open
 
-A route carries its app's `open_paths` and `login_paths` from
-[`[sign_in]`](manifest.md#sign_in) when kelso puts it, with the app's sign-in
+A route carries its own `open_paths` and `login_paths` from
+[`[sign_in.<route>]`](manifest.md#sign_inroute) when kelso puts it, with a sign-in
 level or none: an app behind passcodes alone can have them too. A request
 under one of them reaches the app without a sign-in. The gateway matches the
 path as it arrived, before the app decodes it, with its ASCII letters in lower
@@ -231,6 +233,54 @@ are limited together.
 Login paths are counted even with the app's sign-in off in the gateway, which
 then lets every path through.
 
+## A token the app vouches for
+
+Every sign-in on a route has two parts that do not depend on each other: the
+web sign-in, where the gateway vouches for a visitor to the app, and what
+clients and the public reach without one, where the app's own login vouches
+for a client to the gateway.
+
+```text
+[sign_in.<route>]
+├── Web sign-in (pick 0 or 1):
+│   ├── level = "header"   -> user_header (req), headers, entry_path, accounts
+│   └── level = "session"  -> command (req), accounts
+│
+└── Client / public access (any combination, with or without level):
+    ├── open_paths
+    ├── login_paths
+    └── [sign_in.<route>.check] -> path (req), headers, query (at least one)
+```
+
+A phone or TV app signs in to the app itself on a login path and carries the
+app's token from then on. Where a route's bundle has a
+[`check`](manifest.md#check), kelso-gw lets such a client through on every
+path:
+
+- It applies to a request with no gateway sign-in, on a path that is neither
+  open nor a login path, that carries a value in at least one header or query
+  parameter the check names. With none, the request meets the gateway's
+  sign-in as before.
+- The gateway sends `GET <check.path>` to the route's own upstream, with every
+  named header and parameter the request carries, as they arrived and
+  unparsed, under the route's host name. It sends nothing else of the
+  request, follows no redirect and reads no body. Of a parameter given twice
+  it sends the first. kelsod is not asked.
+- 2xx is a yes, kept for five minutes. `401` or `403` is a no, kept for thirty
+  seconds and answered `401` with no body. Anything else, or no answer in
+  five seconds, is a `502` and is not kept.
+- An answer is kept in memory under a hash of the upstream, the host, the
+  check path and what was sent, so the gateway holds no token and an answer
+  never outlives a change to any of them.
+- Each question counts as one attempt on a login path, against the address
+  and the app, before the app is asked; over a limit the answer is `429`.
+  Requests carrying the same values at once share one question, and four
+  questions at most are out at a time.
+- A request the app said yes to reaches it with no cookies and no account
+  headers, as on an open path.
+- The check is offered to whoever gets the route's open paths: the LAN, and
+  the internet when "open and login paths too" is on for the app.
+
 ## The LAN and the internet
 
 kelso-gw sorts every request into the LAN or the internet, and the app never
@@ -271,28 +321,3 @@ them.
 - **`accounts`, `add_account` and `remove_account`** are names kept for
   listing, making and removing app accounts. They have no shape yet, and a
   gateway never creates an account.
-- **Per-route `[sign_in.<route>]` and API token `check`.** Moving `[sign_in]`
-  to be keyed by route name (matching `[commands.<name>]` and `[cron.<name>]`)
-  and adding a declarative HTTP `GET` check so `kelso-gw` can let native/API
-  clients pass when the app vouches for their token. Every sign-in then falls
-  into two orthogonal parts on a route—**web sign-in** (gateway vouches for the
-  user to the app) and **client / public access** (open paths, login paths, or
-  the app vouching for a client's token to the gateway):
-
-  ```text
-  [sign_in.<route>]
-  ├── Web sign-in (pick 0 or 1):
-  │   ├── level = "header"   -> user_header (req), headers, entry_path, accounts
-  │   └── level = "session"  -> command (req), accounts
-  │
-  └── Client / public access (any combination, with or without level):
-      ├── open_paths
-      ├── login_paths
-      └── [sign_in.<route>.check] -> path (req), headers, query (at least one)
-  ```
-
-  `check` probes `GET <upstream><path>` forwarding only the matching candidate
-  header or query parameter, caches valid/invalid results by `(host, source,
-  sha256(value))`, throttles misses like `login_paths`, and answers `401` on
-  invalid tokens while stripping gateway cookies and account headers on valid
-  ones.

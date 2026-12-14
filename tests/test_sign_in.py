@@ -107,6 +107,15 @@ def test_a_manifest_without_sign_in_has_none(tmp_path):
       "check.path must be a path",
     ),
     ('open_paths = ["/api/"]\n[sign_in.main.check]\npath = "/me"', "check needs"),
+    ('[sign_in.main.check]\npath = "/me#x"\nquery = ["k"]', "check.path must be"),
+    ('[sign_in.main.check]\npath = "/m\u00e9"\nquery = ["k"]', "check.path must be"),
+    ('[sign_in.main.check]\npath = "/me"\nheaders = ["Cookie"]', "cannot hold Cookie"),
+    ('[sign_in.main.check]\npath = "/me"\nheaders = ["host"]', "cannot hold host"),
+    (
+      'level = "header"\nuser_header = "X-User"\n'
+      '[sign_in.main.check]\npath = "/me"\nheaders = ["x-user"]',
+      "a gateway sends itself",
+    ),
     ('[sign_in.main.check]\npath = "/me"\nquery = ["a b"]', "parameter name"),
     ('open_paths = ["/a/"]\n[sign_in.other]\nopen_paths = ["/a/"]', "not a route"),
   ],
@@ -277,3 +286,38 @@ def test_sign_in_test_does_not_run_a_session_command(kelso_env):
 
   assert result.returncode == 0, result.stderr
   assert "does not run it" in result.stdout
+
+
+TWO_ROUTES = (
+  HEADER.replace(
+    'routes = { main = { port = "9000" } }',
+    'routes = { main = { port = "9000" }, admin = { port = "9001" } }',
+  )
+  + COMMAND
+  + """
+[sign_in.admin]
+level = "session"
+command = "sign-in"
+"""
+)
+
+
+def test_each_route_has_its_own_sign_in(kelso_env, tmp_path):
+  _load(kelso_env, TWO_ROUTES)
+
+  unsure = kelso_env.run("sign-in", "test", APP, "family")
+  main = kelso_env.run("sign-in", "test", APP, "family", "--route", "main")
+  admin = kelso_env.run("sign-in", "test", APP, "family", "--route", "admin")
+  nowhere = kelso_env.run("sign-in", "test", APP, "family", "--route", "nope")
+
+  assert unsure.returncode != 0 and "--route: main, admin" in unsure.stderr
+  assert main.stdout.splitlines()[0] == "X-Forwarded-User: family"
+  assert f"kelso cmd {APP} sign-in" in admin.stdout
+  assert nowhere.returncode != 0 and "has no route 'nope'" in nowhere.stderr
+  card = [
+    i for i in access_card(spec_of(tmp_path, TWO_ROUTES)) if i.category == "Sign-in"
+  ]
+  assert [(i.source, i.summary.split(" level")[0]) for i in card] == [
+    (("sign_in", "main"), "route main: header"),
+    (("sign_in", "admin"), "route admin: session"),
+  ]

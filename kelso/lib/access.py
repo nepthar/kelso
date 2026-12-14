@@ -212,7 +212,7 @@ def _sign_in(spec: AppSpec) -> list[AccessItem]:
   items = []
   entries = {name: r.sign_in for name, r in spec.routes.items() if r.sign_in}
   for name, sign_in in entries.items():
-    prefix = f"route {name}: " if len(entries) > 1 else ""
+    prefix = f"route {name}: " if len(spec.routes) > 1 else ""
 
     def item(level, summary, *key, prefix=prefix, name=name):
       source = ("sign_in", name, *key)

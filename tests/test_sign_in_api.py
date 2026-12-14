@@ -96,6 +96,28 @@ def test_an_app_off_the_gateway_is_refused(host):
   assert "refused" in response.json()
 
 
+def test_a_start_is_for_one_route_on_the_gateway(host):
+  two = (
+    RECIPES_MANIFEST.replace(
+      'routes = { main = { port = "9000" } }',
+      'routes = { main = { port = "9000" }, admin = { port = "9001" } }',
+    )
+    + '\n[sign_in.admin]\nlevel = "header"\nuser_header = "X-Admin"\n'
+  )
+  (host.local_repo / f"{RECIPES}.klso" / "manifest.toml").write_text(two)
+  _ok(host, "load", RECIPES)
+  _ok(host, "config", RECIPES, "route.main=home")
+  _ok(host, "start", RECIPES)
+
+  main = _start(host, RECIPES, account="family").json()
+  admin = _start(host, RECIPES, route="admin", account="family").json()
+  unnamed = _client(host).post("/sign-in", json={"do": "start", "app": RECIPES})
+
+  assert main["headers"]["X-Forwarded-User"] == "family"
+  assert "route admin is not on a gateway provider" in admin["refused"]
+  assert unnamed.status_code == 400 and "route" in unnamed.json()["error"]
+
+
 def test_an_account_on_an_app_without_sign_in_is_refused(host):
   _ok(host, "config", GATEWAY_APP, "subdomain=gw")
 
@@ -441,6 +463,7 @@ def test_a_session_start_for_another_host_is_sent_on_whole(host, monkeypatch):
   request = {
     "do": "start",
     "app": "net.test.far",
+    "route": "main",
     "account": "alice",
     "session_id": "s1",
     "origin": "https://far.home.example",

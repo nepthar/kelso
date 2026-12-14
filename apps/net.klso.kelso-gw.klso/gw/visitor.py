@@ -134,7 +134,8 @@ def build_visitor(gw) -> FastAPI:
       return app_web.message(
         request, "This address is written in a way the gateway refuses.", 400
       )
-    sign_in = app.sign_ins[host]
+    route = app.routes[host]
+    sign_in = route.sign_in
     kind = sign_in.path_kind(uri)
     if not access.auth:
       if kind is apps.PathKind.LOGIN and (wait := _count_login(request, app)):
@@ -157,8 +158,8 @@ def build_visitor(gw) -> FastAPI:
         # the gateway sign-in that gave it.
         return Response(status_code=200, headers={"Cookie": ""})
       asks = sign_in.check if opened else None
-      if asks and (carried := check.token_of(asks, h, uri)):
-        return await _checked(request, app, host, asks, carried, stripped)
+      if asks and (carried := check.tokens_of(asks, h, uri)):
+        return await _checked(request, app, route, carried)
       if navigating:
         if not uri.startswith("/"):
           uri = "/" + uri
@@ -168,33 +169,34 @@ def build_visitor(gw) -> FastAPI:
     if stripped:
       out["Cookie"] = stripped
     if auth.account and sign_in.sends_headers:
-      started = kelsod.cached_sign_in(app.id, sign_in.route, auth.account)
+      started = kelsod.cached_sign_in(app.id, route.name, auth.account)
       if started is None:
         try:
-          started = await kelsod.start_sign_in(app.id, sign_in.route, auth.account)
+          started = await kelsod.start_sign_in(app.id, route.name, auth.account)
         except RuntimeError as e:
           log.error("Could not sign a visitor in to %s: %s", app.id, e)
           return Response("Could not sign you in.", status_code=502)
       out |= started["headers"]
     return Response(status_code=200, headers=out)
 
-  async def _checked(request, app, host, asks, token, stripped) -> Response:
-    valid = checks.known(host, token)
+  async def _checked(request, app, route, carried) -> Response:
+    asked = (route.upstream, route.host, route.sign_in.check.path, carried)
+    key = checks.key(*asked)
+    valid = checks.known(key)
     if valid is None:
       # Counted like a login: a stranger picks the token, and each new one
       # costs the app a request.
-      if not checks.asking(host, token) and (wait := _count_login(request, app)):
+      if not checks.asking(key) and (wait := _count_login(request, app)):
         return _too_many(wait)
       try:
-        valid = await checks.ask(host, dict(app.routes)[host], asks.path, token)
+        valid = await checks.ask(*asked)
       except RuntimeError as e:
         log.warning("Could not check a token with %s: %s", app.id, e)
         return Response(status_code=502)
     if not valid:
       return Response(status_code=401)
-    # Without the gateway's cookies, and with no account headers: the app
-    # knows this client by its own token.
-    return Response(status_code=200, headers={"Cookie": stripped})
+    # Empty, as on an open path: the app knows this client by its token alone.
+    return Response(status_code=200, headers={"Cookie": ""})
 
   def _count_login(request, app) -> int:
     address = web.client_address(request)

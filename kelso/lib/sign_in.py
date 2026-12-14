@@ -53,7 +53,7 @@ def sign_in(spec: AppSpec, route: str, account: str, ctx: KelsoCtx) -> SignIn:
     assert entry.command is not None
     return SessionSignIn(entry.command)
   assert entry.user_header is not None
-  values = _config_values(spec, entry, ctx)
+  values = _config_values(spec, route, entry, ctx)
   headers = {entry.user_header: account}
   secret: set[str] = set()
   for header, template in entry.headers.items():
@@ -111,7 +111,9 @@ def _check_account(spec: AppSpec, entry: SignInEntry, account: str) -> None:
     )
 
 
-def _config_values(spec: AppSpec, entry: SignInEntry, ctx: KelsoCtx) -> dict[str, str]:
+def _config_values(
+  spec: AppSpec, route: str, entry: SignInEntry, ctx: KelsoCtx
+) -> dict[str, str]:
   store = ctx.app_store(spec.app)
   values: dict[str, str] = {}
   for name in entry.config_refs:
@@ -119,7 +121,7 @@ def _config_values(spec: AppSpec, entry: SignInEntry, ctx: KelsoCtx) -> dict[str
     value = resolve_value(spec, store, name).value
     if not value:
       raise ValueError(
-        f"{spec.app}: [sign_in.<route>] headers needs config {name}, which is unset. "
+        f"{spec.app}: [sign_in.{route}] headers needs config {name}, which is unset. "
         f"Set it with `kelso config {spec.app} {name}="
         f"{'-' if config.secret else '<value>'}`"
       )

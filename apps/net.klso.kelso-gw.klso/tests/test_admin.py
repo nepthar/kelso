@@ -1,12 +1,17 @@
 import asyncio
 import re
+import sqlite3
 import time
 
+import db
 import pytest
 from conftest import ADMIN_PASSWORD, MEALIE_SIGN_IN, add_mealie
 from starlette.testclient import TestClient
 from test_traefik import config as written_http
 from test_visitor import MEALIE_HOST, forward_auth, setup_open_mealie, sign_in
+from yoyo import get_backend, read_migrations
+
+import apps
 
 
 def _client(gateway):
@@ -576,13 +581,15 @@ def test_icons_need_the_admin(gateway):
     ({"path": "/users/me", "headers": ["Authorization"], "query": ["api_key"]}, 200),
     ({"path": "/users/me", "headers": [], "query": ["api_key"]}, 200),
     ({"path": "users/me", "headers": ["X-Token"], "query": []}, 400),
+    ({"path": "/me#x", "headers": ["X-Token"], "query": []}, 400),
+    ({"path": "/me", "headers": ["Host"], "query": []}, 400),
+    ({"path": "/me", "headers": None, "query": ["k"]}, 422),
     ({"path": "//evil/me", "headers": ["X-Token"], "query": []}, 400),
     ({"path": "/me x", "headers": ["X-Token"], "query": []}, 400),
     ({"path": "/me", "headers": [], "query": []}, 400),
     ({"path": "/me", "headers": ["Cookie"], "query": []}, 400),
     ({"path": "/me", "headers": ["X Token"], "query": []}, 400),
-    ({"path": "/me", "headers": ["X-Token"]}, 400),
-    ({"path": "/me", "headers": ["X-Token"], "query": [], "command": "x"}, 400),
+    ({"path": "/me", "headers": ["X-Token"], "query": [], "command": "x"}, 422),
   ],
 )
 def test_the_route_api_takes_a_routes_name_and_refuses_a_bad_check(
@@ -599,8 +606,39 @@ def test_the_route_api_takes_a_routes_name_and_refuses_a_bad_check(
 
   assert api.put("/api/routes/mealie", json=payload).status_code == status
   if status == 200:
-    sign_in = gateway.routes.by_host("mealie.example.com").sign_ins[
-      "mealie.example.com"
-    ]
-    assert sign_in.route == "admin"
-    assert sign_in.check.path == "/users/me" and sign_in.check.query == ("api_key",)
+    route = gateway.routes.by_host("mealie.example.com").routes["mealie.example.com"]
+    assert route.name == "admin"
+    check = route.sign_in.check
+    assert check.path == "/users/me" and check.query == ("api_key",)
+
+
+def test_migrating_moves_an_apps_sign_in_onto_each_of_its_routes(tmp_path):
+  path = tmp_path / "gateway.db"
+  backend = get_backend(f"sqlite:///{path}")
+  before = read_migrations(str(db.MIGRATIONS)).filter(lambda m: m.id < "0006")
+  with backend.lock():
+    backend.apply_migrations(backend.to_apply(before))
+  old = sqlite3.connect(path)
+  old.execute(
+    "INSERT INTO apps VALUES ('a', 'header', '[\"X-User\"]', '[\"bo\"]',"
+    " '[\"/api/\"]', '[\"/login\"]')"
+  )
+  for subdomain, app in (("a", "a"), ("a-admin", "a"), ("b", "b")):
+    old.execute(
+      "INSERT INTO routes VALUES (?, ?, 'example.com', '10.0.0.5', 1, 'http', 'kelso')",
+      (subdomain, app),
+    )
+  old.execute("INSERT INTO app_sessions VALUES ('s1', NULL, 'a', 'a.example.com')")
+  old.commit()
+  old.close()
+
+  db.migrate(path)
+
+  store = db.Store(path)
+  loaded = apps.RouteCache(store, "example.com").loaded()
+  moved = apps.SignIn("header", ("X-User",), ("bo",), ("/api",), ("/login",))
+  assert [r.sign_in for r in loaded["a"].routes.values()] == [moved, moved]
+  assert loaded["b"].routes["b.example.com"].sign_in == apps.SignIn()
+  assert {r.name for app in loaded.values() for r in app.routes.values()} == {"main"}
+  assert store.unlinked_app_sessions()[0]["route"] == "main"
+  store.close()

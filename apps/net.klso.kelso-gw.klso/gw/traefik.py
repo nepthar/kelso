@@ -41,7 +41,7 @@ def traefik_config(loaded_apps, access, domain: str, auth_host: str) -> dict:
     key = re.sub(r"[^a-z0-9]", "-", app.id.lower())
     paused = app.id in access and access[app.id].paused
     if paused:
-      for i, (host, _) in enumerate(app.routes):
+      for i, host in enumerate(app.routes):
         routers[f"{key}-{i}"] = {
           "entryPoints": ["websecure"],
           "rule": f"Host(`{host}`)",
@@ -52,9 +52,9 @@ def traefik_config(loaded_apps, access, domain: str, auth_host: str) -> dict:
       continue
     gateway = app.id in access and access[app.id].auth
     internet = app.id in access and access[app.id].internet
-    for i, (host, upstream) in enumerate(app.routes):
+    for i, route in enumerate(app.routes.values()):
       name = f"{key}-{i}"
-      sign_in = app.sign_ins[host]
+      host, upstream, sign_in = route.host, route.upstream, route.sign_in
       asks = gateway or not internet or bool(sign_in.login_paths)
       if asks:
         names = ["Cookie", *sign_in.header_names] if gateway else []

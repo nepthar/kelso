@@ -69,14 +69,15 @@ class AppSessions:
   async def link(
     self, app: apps.App, host: str, sid: int, mapping, ret: str
   ) -> LinkResult:
-    account = _account(app.sign_ins[host], mapping)
+    account = _account(app.routes[host].sign_in, mapping)
     async with self._lock(app.id):
       return await self._link_locked(app, host, sid, account, ret)
 
   async def _link_locked(
     self, app: apps.App, host: str, sid: int, account: str | None, ret: str
   ) -> LinkResult:
-    sign_in = app.sign_ins[host]
+    route = app.routes[host]
+    sign_in = route.sign_in
     started: dict = {}
     asid = ""
     existed = bool(self._store.app_session(sid, app.id, host))
@@ -85,12 +86,12 @@ class AppSessions:
         # Asked on every link so a changed sign-in is picked up; the same id
         # replaces an existing app session.
         asid = (
-          self._store.make_app_session(sid, app.id, host, sign_in.route)
+          self._store.make_app_session(sid, app.id, host, route.name)
           if sign_in.starts_app_sessions
           else ""
         )
         started = await self._kelsod.start_sign_in(
-          app.id, sign_in.route, account, origin=apps.origin(host), session_id=asid
+          app.id, route.name, account, origin=apps.origin(host), session_id=asid
         )
       landing = _landing(started.get("entry_path"), ret)
     except apps.Refused as e:
