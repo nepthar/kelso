@@ -14,7 +14,7 @@ that can carry a JSON object each way can carry one. The two sides:
 
 | From | To | Carried by |
 | --- | --- | --- |
-| A gateway app | kelsod on its own host | `POST /sign-in` on kelsod's sign-in socket, which the app gets from a `kelso.sign_in` connection |
+| A gateway app | kelsod on its own host | One line each way on kelsod's sign-in socket, which the app gets from a `kelso.sign_in` connection. A connection may stay open for more requests. |
 | kelsod | A bundle's sign-in command | The request on stdin, the result on stdout, run in the app's container |
 | kelsod | kelso on another host | `ssh <user>@<host> kelso sign-in answer`, the request on stdin |
 
@@ -73,9 +73,9 @@ Three results carry no parts:
 - **`{"refused": "plain English"}`** is a no that asking again will not
   change. The gateway tells the visitor they are unauthorized, not that
   something broke.
-- **`{"error": "plain English"}`** is a failure: an HTTP error status on the
-  socket, or a non-zero exit from a command with the reason as the last line
-  of its stderr. That line reaches the gateway's log, so keep secrets out of
+- **`{"error": "plain English"}`** is a failure: this object as the
+  result on the socket, or a non-zero exit from a command with the reason as
+  the last line of its stderr. That line reaches the gateway's log, so keep secrets out of
   it.
 
 A result that needs a part the request's `accepts` does not list is an error,

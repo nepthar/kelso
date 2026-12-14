@@ -280,19 +280,18 @@ class Kelsod:
       return self._transport(method, path, payload, timeout)
     if self._api:
       host, _, port = self._api.split("://", 1)[-1].rstrip("/").rpartition(":")
-      conn = http.client.HTTPConnection(host, int(port), timeout=timeout)
+      conn = socket.create_connection((host, int(port)), timeout=timeout)
     else:
-      conn = _UnixConnection(self._socket, timeout=timeout)
-    body_bytes = json.dumps(payload).encode() if payload is not None else None
-    headers = {"Content-Type": "application/json"} if body_bytes is not None else {}
-    try:
-      conn.request(method, path, body=body_bytes, headers=headers)
-      response = conn.getresponse()
-      body = json.loads(response.read())
-    finally:
-      conn.close()
-    if response.status >= 400:
-      raise RuntimeError(body.get("error", f"kelsod answered {response.status}"))
+      conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+      conn.settimeout(timeout)
+    with conn, conn.makefile("rwb") as wire:
+      if not self._api:
+        conn.connect(self._socket)
+      wire.write(json.dumps(payload).encode() + b"\n")
+      wire.flush()
+      body = json.loads(wire.readline())
+    if "error" in body:
+      raise RuntimeError(body["error"])
     return body
 
   def _ask(self, request: dict, address: str = "") -> dict:

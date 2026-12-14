@@ -13,7 +13,8 @@ import uvicorn
 from kelso import VERSION
 from kelso.daemon.api import create_app
 from kelso.daemon.app_api import create_app_api
-from kelso.daemon.sign_in_api import create_sign_in_app
+from kelso.daemon.hot_path import HotPath
+from kelso.daemon.sip import sip_handlers
 from kelso.jobs import JobRunner
 from kelso.lib.activity import BY_KELSOD
 from kelso.lib.config import Config, load_config
@@ -140,17 +141,19 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
   sign_in_path = config.sign_in_socket_path
   sign_in_sockets = [_bind_unix(sign_in_path)]
   if kelsod.sign_in_port is not None:
-    sign_in_sockets.append(_bind_tcp(kelsod.host, kelsod.sign_in_port, "sign-in API"))
+    sign_in_sockets.append(
+      _bind_tcp(kelsod.host, kelsod.sign_in_port, "sign-in socket")
+    )
     logger.warning(
-      "kelsod serving the sign-in API on http://%s:%d",
+      "kelsod serving the sign-in protocol on %s:%d",
       kelsod.host,
       kelsod.sign_in_port,
     )
-  sign_in = _server(create_sign_in_app(ctx_factory))
+  sign_in = HotPath(sip_handlers(ctx_factory))
   sign_in_thread = threading.Thread(
     target=sign_in.run,
-    kwargs={"sockets": sign_in_sockets},
-    name="kelsod-sign-in",
+    args=(sign_in_sockets,),
+    name="kelsod-hot-path",
     daemon=True,
   )
   sign_in_thread.start()
@@ -171,7 +174,7 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
   try:
     _server(create_app(ctx_factory, jobs)).run(sockets=sockets)
   finally:
-    sign_in.should_exit = True
+    sign_in.stop()
     app_api.should_exit = True
     sign_in_thread.join(timeout=2)
     app_thread.join(timeout=2)

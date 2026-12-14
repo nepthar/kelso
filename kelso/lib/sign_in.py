@@ -138,22 +138,27 @@ def answer(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
       "This request names a host, and kelso here only answers for itself"
     )
   do = request.get("do")
-  if do == "apps":
-    return {"apps": _sign_in_apps(ctx)}
-  if do == "start":
-    return _start(request, ctx)
-  if do == "end":
-    spec = _asked_app(request, ctx)
-    if spec.sign_in is None or spec.sign_in.level != "session":
-      return {}
-    # Skips on_sign_in_gateway so a gateway can still end sessions after unrouting an app.
-    payload = {
-      "do": "end",
-      "app": str(spec.app),
-      "session_id": request.get("session_id"),
-    }
-    return _run_command(spec, payload, ctx)
-  raise ValueError(f"kelso does not know the request {do!r}")
+  handler = HANDLERS.get(do) if isinstance(do, str) else None
+  if handler is None:
+    raise ValueError(f"kelso does not know the request {do!r}")
+  return handler(request, ctx)
+
+
+def _apps(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
+  return {"apps": _sign_in_apps(ctx)}
+
+
+def _end(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
+  spec = _asked_app(request, ctx)
+  if spec.sign_in is None or spec.sign_in.level != "session":
+    return {}
+  # Skips on_sign_in_gateway so a gateway can still end sessions after unrouting an app.
+  payload = {
+    "do": "end",
+    "app": str(spec.app),
+    "session_id": request.get("session_id"),
+  }
+  return _run_command(spec, payload, ctx)
 
 
 def _accepts(request: dict[str, Any]) -> list[str]:
@@ -408,3 +413,6 @@ def _sign_in_apps(ctx: KelsoCtx) -> list[str]:
     if spec is not None and on_sign_in_gateway(spec, ctx):
       apps.append(name)
   return apps
+
+
+HANDLERS = {"apps": _apps, "start": _start, "end": _end}
