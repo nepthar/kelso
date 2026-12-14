@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "gw"))
 import db  # noqa: E402
 from server import Config, Gateway  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
+from throttle import Kind  # noqa: E402
 
 ADMIN_PASSWORD = "correct horse battery"
 LAN = "10.0.0.9"
@@ -45,11 +46,9 @@ def gateway(tmp_path):
   db.migrate(cfg.db_path)
   gw = Gateway(cfg, kelsod_transport=default_kelsod)
   gw.store.set_host_token(cfg.api_token)
-  gw.store.settings.update(
-    passcode_attempts_per_minute=3, password_attempts_per_minute=3
-  )
+  gw.throttle.limits = dict.fromkeys(Kind, 3)
   # A random salt would put two of a test's visitors in one bin now and then.
-  gw.throttle.salt = gw.login_throttle.salt = b"test"
+  gw.throttle.salt = b"test"
   yield gw
   gw.close()
 

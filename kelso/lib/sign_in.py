@@ -164,7 +164,10 @@ def answer(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
   if do == "start":
     return _start(request, ctx)
   if do == "end":
-    spec = _asked_app(request, ctx)
+    spec = _loaded_app(request, ctx)
+    # Ended as far as a gateway can tell, so it stops asking.
+    if spec is None:
+      return {}
     route = spec.routes.get(_route(request))
     entry = route.sign_in if route else None
     if entry is None or entry.level != "session":
@@ -207,16 +210,22 @@ def _origin(request: dict[str, Any]) -> str | None:
   return origin
 
 
-def _asked_app(request: dict[str, Any], ctx: KelsoCtx) -> AppSpec:
+def _loaded_app(request: dict[str, Any], ctx: KelsoCtx) -> AppSpec | None:
   session_id = request.get("session_id")
   if session_id is not None and not (
     isinstance(session_id, str) and _SESSION_ID.fullmatch(session_id)
   ):
     raise ValueError("session_id is up to 64 letters, digits, - or _")
   app = request.get("app")
-  spec = ctx.loaded_spec(AppID(app)) if isinstance(app, str) else None
+  if not isinstance(app, str):
+    raise ValueError("A sign-in request names the app")
+  return ctx.loaded_spec(AppID(app))
+
+
+def _asked_app(request: dict[str, Any], ctx: KelsoCtx) -> AppSpec:
+  spec = _loaded_app(request, ctx)
   if spec is None:
-    raise ValueError(f"No loaded app {app!r}")
+    raise ValueError(f"No loaded app {request['app']!r}")
   return spec
 
 

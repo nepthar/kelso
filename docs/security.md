@@ -128,7 +128,8 @@ still answered through kelso-gw on that host.
   has an Internet switch on the gateway's Routes page, off at first, also on
   a gateway that served the app to the internet before this switch existed.
   Turn it on, and visitors from the internet meet the same gateway sign-in as
-  the LAN, or none if the app's sign-in is off. Open and login paths stay the
+  the LAN, or none if the app's sign-in is off, and a client carrying a token
+  the app vouches for passes as on the LAN. Open and login paths stay the
   LAN's alone until you also turn on "open and login paths too".
 - **With Internet off, every request passes through the gateway service.**
   That holds for an app with its sign-in off too, and for any app with login
@@ -153,9 +154,9 @@ still answered through kelso-gw on that host.
   on "open and login paths too" for the app, with no cookies and no account
   headers, so the app must check those requests itself, such as by a token in
   `Authorization`. The gateway counts requests to login paths per address and
-  per app and refuses past either limit, but cannot tell a wrong password from
-  a right one, and visitors behind one address, such as a tunnel's, share its
-  limit. An app login endpoint listed in `open_paths` instead has no limit
+  refuses past the limit, but cannot tell a wrong password from a right one;
+  visitors behind one address, such as a tunnel's, share its limit. Many
+  addresses together trip the app's lockdown instead. An app login endpoint listed in `open_paths` instead has no limit
   at all. Paths are matched in lower case, so on an app that tells `/API`
   from `/api`, opening `/api` opens both. The gateway refuses a path the app
   might read as another, such as `/api/../admin` or `/api/logi%6E`, with
@@ -167,11 +168,15 @@ still answered through kelso-gw on that host.
   bundle has a `check`.** A request carrying one in a header or parameter the
   bundle names passes once the app's check path has said it is real, and for
   five minutes after without asking again. The gateway then relies on the app
-  to refuse a token it has since revoked. Anyone who gets the open paths can
-  make the gateway ask the app about a token they made up: 20 refusals a
-  minute per address and 200 per app, counted with login paths. A flood of
-  made-up tokens can use up an app's 200; until the minute is out, a real
-  client whose answer has lapsed is refused with `429`.
+  to refuse a token it has since revoked. Anyone who reaches the app, from
+  the internet too once its Internet switch is on, can make the gateway ask
+  the app about a token they made up: 20 a minute per address, with login
+  paths, and the app's lockdown past that.
+- **Guessing from the internet ends in a lockdown, not a fight.** Past
+  per-address limits, 100 failures from the internet in ten minutes close the
+  app, or domain account sign-in, to the internet for 5 minutes. Anyone who
+  keeps failing keeps it closed, and real visitors from the internet with it;
+  the LAN is never locked down, and the Routes page lifts a lockdown.
 - **A domain account is a password and nothing else.** No second factor:
   someone who learns the password is in.
 - **The gateway will not stay up through a flood aimed at it.** It is meant to

@@ -4,7 +4,7 @@
 {% block toolbar %}{{ command_dialog("New token", "token-dialog", "plus-box-outline") }}{% endblock %}
 {% block content %}
 {% if new_key %}
-<div class="notice"><b>Copy this key now: it is not shown again.</b> <code class="select-all">{{ new_key }}</code></div>
+<div class="notice"><b>Copy this key now: it is not shown again.</b> <code class="select-all">{{ new_key }}</code><br>It is for this gateway's admin URL, <code class="select-all">{{ admin_url }}</code></div>
 {% endif %}
 {% call card("Tokens", note="What a program sends to add or remove routes on this gateway: Authorization: Bearer <key>") %}
 <div class="scroll"><table>
@@ -27,12 +27,10 @@
     <td class="muted wrap">Welcome message above the sign-in form</td></tr>
   <tr><td class="field"><input name="session_days" aria-label="Session days" type="number" min="1" value="{{ settings.session_days }}" required></td>
     <td class="muted wrap">Days without a visit before a browser is signed out</td></tr>
-  <tr><td class="field"><input name="passcode_attempts_per_minute" aria-label="Passcode attempts per minute" type="number" min="1" value="{{ settings.passcode_attempts_per_minute }}" required></td>
-    <td class="muted wrap">Wrong passcodes that may be tried on one app each minute, and requests to one app's login paths from one address</td></tr>
-  <tr><td class="field"><input name="password_attempts_per_minute" aria-label="Password attempts per minute" type="number" min="1" value="{{ settings.password_attempts_per_minute }}" required></td>
-    <td class="muted wrap">Wrong passwords that may be tried on one domain account each minute</td></tr>
-  <tr><td class="field"><input name="login_attempts_per_app_per_minute" aria-label="Login path requests per app per minute" type="number" min="1" value="{{ settings.login_attempts_per_app_per_minute }}" required></td>
-    <td class="muted wrap">Requests to one app's login paths each minute, from every address together</td></tr>
+  <tr><td class="field"><input name="lockdown_failures" aria-label="Failures before a lockdown" type="number" min="1" value="{{ settings.lockdown_failures }}" required></td>
+    <td class="muted wrap">Failures from the internet in ten minutes before an app, or domain account sign-in, is locked down: closed to the internet, the LAN not affected. Wrong passcodes and passwords, tokens an app refuses and every login path request count, once past their address's limit</td></tr>
+  <tr><td class="field"><input name="lockdown_minutes" aria-label="Lockdown minutes" type="number" min="1" value="{{ settings.lockdown_minutes }}" required></td>
+    <td class="muted wrap">Minutes a lockdown lasts, unless you lift it on Routes</td></tr>
 </tbody></table></div>
 <div class="card-buttons"><button class="default">Save</button></div>
 </form>

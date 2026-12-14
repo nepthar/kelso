@@ -99,15 +99,16 @@ def test_wrong_passwords_are_limited(gateway, visitor):
   assert sign_in(visitor).status_code == 429
 
 
-def test_wrong_passwords_on_one_account_do_not_limit_another(gateway, visitor):
+def test_wrong_passwords_limit_their_address_on_every_account(gateway, visitor):
   add_johnny(gateway)
   asyncio.run(gateway.store.add_domain_account("maria", "Maria", PASSWORD))
-  for _ in range(3):
-    assert sign_in(visitor, password="wrong").status_code == 401
-  for name in ("nobody", "someone-else", "a-third", "a-fourth"):
-    assert sign_in(visitor, username=name).status_code == 401
-  assert sign_in(visitor).status_code == 429
-  assert sign_in(visitor, username="maria").status_code == 303
+  for name in ("nobody", "someone-else", "johnny"):
+    assert sign_in(visitor, username=name, password="wrong").status_code == 401
+  assert sign_in(visitor, username="maria").status_code == 429
+  elsewhere = HEADERS | {"x-forwarded-for": "10.0.0.10"}
+  data = {"username": "johnny", "password": PASSWORD}
+  sent = visitor.post(f"{AUTH}/domain-sign-in", data=data, headers=elsewhere)
+  assert sent.status_code == 303
 
 
 def test_a_domain_account_changes_its_own_profile_and_password(gateway, visitor):
@@ -285,3 +286,19 @@ def test_an_app_off_the_internet_takes_no_sign_in_or_link_from_there(gateway, vi
     )
   assert asked_kelsod == []
   assert visitor.get(callback, headers=cookie).status_code == 302
+
+
+def test_wrong_passwords_from_the_internet_lock_domain_sign_in_down(gateway, visitor):
+  add_johnny(gateway)
+  gateway.store.settings["lockdown_failures"] = 2
+
+  def sign_in_from(address, password=PASSWORD):
+    data = {"username": "johnny", "password": password}
+    headers = HEADERS | {"x-forwarded-for": address}
+    return visitor.post(f"{AUTH}/domain-sign-in", data=data, headers=headers)
+
+  for address in ("203.0.113.1", "203.0.113.2"):
+    assert sign_in_from(address, "wrong").status_code == 401
+  locked = sign_in_from("203.0.113.3")
+  assert locked.status_code == 429 and "locked down" in locked.text
+  assert sign_in_from("10.0.0.10").status_code == 303

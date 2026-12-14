@@ -14,8 +14,8 @@ A TV or phone app cannot answer a gateway's passcode page, so `[sign_in.main]`
 leaves open the paths these apps use to find the server and sign in: its
 public info, the public user list and its pictures, branding, Quick Connect
 and the password login. The password login and starting or using a Quick Connect code are login
-paths: a gateway counts each request to them against the visitor's address and
-the app, and refuses an address that sends too many. `/QuickConnect/Connect` only reads a
+paths: a gateway counts each request to them against the visitor's address,
+and refuses an address that sends too many. `/QuickConnect/Connect` only reads a
 code's state, and clients ask it again and again while they wait, so it is
 open and not counted.
 

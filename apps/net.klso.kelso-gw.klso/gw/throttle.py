@@ -1,6 +1,7 @@
-"""While a bucket is full, every attempt on it is refused unchecked. A visitor
-picks the keys of account and address buckets, so those share a fixed number of
-bins, hashed with a salt made at start: visitors in one bin are limited together.
+"""Two guards against guessing. Each kind of attempt is limited per address; a
+visitor picks its address, so each kind's addresses share a fixed number of
+bins, hashed with a salt made at start. Failures from the internet that get
+past those limits count toward a lockdown, which closes one app to the internet.
 """
 
 import asyncio
@@ -10,17 +11,33 @@ import logging
 import math
 import secrets
 import time
+from enum import Enum, auto
 
 log = logging.getLogger("kelso.gw")
 WINDOW = 60
 BINS = 4096
+LOCKDOWN_WINDOW = 600
+# What a lockdown of the gateway's own sign-in is kept under, beside app ids.
+SIGN_IN = "sign-in"
 
 
-ADMIN = ("admin",)
+class Kind(Enum):
+  PASSCODE = auto()
+  PASSWORD = auto()
+  ADMIN = auto()
+  # Requests to login paths, and tokens an app's check refuses.
+  LOGIN = auto()
 
 
-def account(username: str):
-  return ("account", username[:64])
+# Per address, each minute.
+LIMITS = {Kind.PASSCODE: 20, Kind.PASSWORD: 5, Kind.ADMIN: 5, Kind.LOGIN: 20}
+
+
+class LockedDown(Exception):
+  def __init__(self, name: str, left: int):
+    super().__init__(name, left)
+    self.name = name
+    self.left = left
 
 
 def address_key(address: str) -> str:
@@ -36,77 +53,113 @@ def address_key(address: str) -> str:
   return str(ipaddress.IPv6Network((int(ip) >> 64 << 64, 64)))
 
 
-def login(app_id: str, address: str):
-  return ("login", app_id, address_key(address))
-
-
-def logins(app_id: str):
-  return ("login", app_id)
-
-
-def setting(bucket) -> str:
-  if isinstance(bucket, str) or bucket[0] == "login" and len(bucket) == 3:
-    return "passcode_attempts_per_minute"
-  if bucket[0] == "login":
-    return "login_attempts_per_app_per_minute"
-  return "password_attempts_per_minute"
-
-
-def _binned(bucket) -> bool:
-  return isinstance(bucket, tuple) and (bucket[0] == "account" or len(bucket) == 3)
-
-
 class Throttle:
-  def __init__(self, limit_of, *, max_concurrent: int = 2, on_lockout=None):
-    self._limit_of = limit_of
+  def __init__(self, *, max_concurrent: int = 2, on_lockout=None):
+    self.limits = dict(LIMITS)
     self._on_lockout = on_lockout
     self.salt = secrets.token_bytes(16)
-    # Each is [count, window start].
-    self.bins = [[0, -math.inf] for _ in range(BINS)]
-    self.failures: dict[object, list] = {}
+    # Each is [count, window start]. Apart per kind, so a flood of one kind
+    # cannot fill the bins of another.
+    self.bins = {kind: [[0, -math.inf] for _ in range(BINS)] for kind in Kind}
     # Few concurrent checks so a burst cannot get past the throttle before the
     # first fails, and scrypt's 16 MB each stays bounded.
     self._checking = asyncio.Semaphore(max_concurrent)
 
-  def _entry(self, bucket) -> list:
-    if _binned(bucket):
-      digest = hashlib.blake2b(repr(bucket).encode(), key=self.salt, digest_size=8)
-      return self.bins[int.from_bytes(digest.digest()) % BINS]
-    return self.failures.get(bucket, [0, -math.inf])
+  def _bin(self, kind: Kind, address: str) -> list:
+    key = address_key(address).encode()
+    digest = hashlib.blake2b(key, key=self.salt, digest_size=8).digest()
+    return self.bins[kind][int.from_bytes(digest) % BINS]
 
-  def wait(self, bucket) -> int:
-    count, start = self._entry(bucket)
+  def wait(self, kind: Kind, address: str) -> int:
+    count, start = self._bin(kind, address)
     left = WINDOW - (time.monotonic() - start)
-    if left <= 0 or count < self._limit_of(bucket):
+    if left <= 0 or count < self.limits[kind]:
       return 0
     return math.ceil(left)
 
-  def fail(self, bucket) -> None:
-    entry = self._entry(bucket)
-    if not _binned(bucket):
-      self.failures.setdefault(bucket, entry)
+  def fail(self, kind: Kind, address: str) -> None:
+    entry = self._bin(kind, address)
     now = time.monotonic()
     if now - entry[1] >= WINDOW:
       entry[:] = [0, now]
     entry[0] += 1
-    limit = self._limit_of(bucket)
-    if entry[0] == limit:
-      log.warning("lockout bucket=%s count=%d window=%ds", bucket, limit, WINDOW)
+    if entry[0] == self.limits[kind]:
+      log.warning(
+        "lockout kind=%s address=%s count=%d window=%ds",
+        kind.name.lower(),
+        address_key(address),
+        entry[0],
+        WINDOW,
+      )
       if self._on_lockout:
         self._on_lockout()
 
-  def count(self, *buckets) -> int:
-    if wait := max(self.wait(bucket) for bucket in buckets):
+  def count(self, kind: Kind, address: str) -> int:
+    if wait := self.wait(kind, address):
       return wait
-    for bucket in buckets:
-      self.fail(bucket)
+    self.fail(kind, address)
     return 0
 
-  async def check(self, bucket, verify):
+  # `before` runs when a check's turn comes, so a lockdown reached while it
+  # waited refuses it by raising LockedDown.
+  async def check(self, kind: Kind, address: str, verify, *, before=None):
     async with self._checking:
-      if wait := self.wait(bucket):
+      if before:
+        before()
+      if wait := self.wait(kind, address):
         return wait, None
       found = await verify()
       if not found:
-        self.fail(bucket)
+        self.fail(kind, address)
       return 0, found
+
+
+# In memory only: a restart lifts every lockdown.
+class Lockdowns:
+  def __init__(self, settings, *, on_lockdown=None):
+    self._settings = settings
+    self._on_lockdown = on_lockdown
+    # By app id or SIGN_IN; each is [count, window start].
+    self._failures: dict[str, list] = {}
+    self._until: dict[str, float] = {}
+
+  def left(self, key: str) -> int:
+    until = self._until.get(key)
+    if until is None:
+      return 0
+    left = until - time.monotonic()
+    if left <= 0:
+      del self._until[key]
+      return 0
+    return math.ceil(left)
+
+  def fail(self, key: str) -> None:
+    if self.left(key):
+      return
+    entry = self._failures.setdefault(key, [0, -math.inf])
+    now = time.monotonic()
+    if now - entry[1] >= LOCKDOWN_WINDOW:
+      entry[:] = [0, now]
+    entry[0] += 1
+    if entry[0] < self._settings()["lockdown_failures"]:
+      return
+    minutes = self._settings()["lockdown_minutes"]
+    del self._failures[key]
+    self._until[key] = now + minutes * 60
+    log.warning(
+      "lockdown %s failures=%d window=%ds minutes=%d",
+      key,
+      entry[0],
+      LOCKDOWN_WINDOW,
+      minutes,
+    )
+    if self._on_lockdown:
+      self._on_lockdown()
+
+  def lift(self, key: str) -> None:
+    self._failures.pop(key, None)
+    if self._until.pop(key, None) is not None:
+      log.info("lockdown lifted %s", key)
+
+  def locked(self) -> dict[str, int]:
+    return {key: left for key in list(self._until) if (left := self.left(key))}

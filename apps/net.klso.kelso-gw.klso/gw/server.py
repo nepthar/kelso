@@ -96,12 +96,10 @@ class Gateway:
       app_id=config.app_id,
     )
 
-    def limit_of(bucket):
-      return self.store.settings[throttle.setting(bucket)]
-
-    self.throttle = throttle.Throttle(limit_of, on_lockout=self.metrics.lockout)
-    # Apart, so a flood on login paths cannot fill the bins of domain accounts.
-    self.login_throttle = throttle.Throttle(limit_of, on_lockout=self.metrics.lockout)
+    self.throttle = throttle.Throttle(on_lockout=self.metrics.lockout)
+    self.lockdowns = throttle.Lockdowns(
+      lambda: self.store.settings, on_lockdown=self.metrics.lockdown
+    )
     self.checks = check.Checks()
     self.sessions = app_sessions.AppSessions(self.store, self.kelsod)
     self.store.set_on_sign_ins_ended(self.sessions.wake)

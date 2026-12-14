@@ -218,20 +218,20 @@ says what that leaves to the app. A signed-in browser keeps its sign-in and cook
 else, so an app's web client that calls its own API keeps working.
 
 A login path is an open path where each request from a visitor without a
-gateway sign-in counts as one attempt, for that app, against the visitor's
-address and against the app as a whole. The gateway cannot see the app's
-answer, so a sign-in that works counts too. Over either limit, it answers
-`429` with no body and a `Retry-After`, and the app never sees the request.
-The limits, both under Settings:
+gateway sign-in counts as one attempt against the visitor's address, on any
+app. The gateway cannot see the app's answer, so a sign-in that works counts
+too. Over 20 a minute, it answers `429` with no body and a `Retry-After`,
+and the app never sees the request. An IPv6 address counts by its `/64`, which one visitor
+usually holds whole. Visitors behind one address share it: a household behind
+one router, or everyone who comes through a tunnel such as Cloudflare's,
+which arrives from one address.
 
-- per address: the gateway's passcode attempts per minute, 20 by default.
-  An IPv6 address counts by its `/64`, which one visitor usually holds whole.
-  Visitors behind one address share it: a household behind one router, or
-  everyone who comes through a tunnel such as Cloudflare's, which arrives
-  from one address.
-- per app: login path requests per app per minute, 200 by default, from
-  every address together. It bounds a guess spread over many addresses, and
-  while it is reached no one can sign in to the app through a login path.
+A login path request from the internet that gets past that limit also counts
+toward the app's lockdown, right or wrong, with its other failures from the
+internet. 100 in ten minutes (under Settings) close the app to the internet
+for 5 minutes, signed-in visitors and app tokens included: each request is
+answered `429` with a `Retry-After`, and a browser gets a page saying so. The
+LAN is not affected, and the gateway's Routes page lifts a lockdown.
 
 The gateway counts addresses in 4,096 bins, so some visitors share one and
 are limited together.
@@ -279,8 +279,10 @@ path:
 - An answer is kept in memory under a hash of the upstream, the host, the
   check path and what was sent, so the gateway holds no token and an answer
   never outlives a change to any of them.
-- A no, or a question the app could not answer, counts as one attempt on a
-  login path, against the address and the app. A yes never counts, so a
+- A no, or a question the app could not answer, counts as one login path
+  request against the address. Only a no from the internet counts toward the
+  app's lockdown, so an app that is down does not lock itself down.
+  A yes never counts, so a
   client's own token cannot lock it out. Over a limit the answer is `429` and
   the app is not asked. Requests carrying the same values at once share one
   question, and four questions at most are out at a time. It counts even when
@@ -292,8 +294,8 @@ path:
   is asked about once.
 - A request the app said yes to reaches it with no cookies and no account
   headers, as on an open path.
-- The check is offered to whoever gets the route's open paths: the LAN, and
-  the internet when "open and login paths too" is on for the app.
+- The check is offered to whoever reaches the app: the LAN, and the
+  internet when the app's Internet switch is on.
 
 ## The LAN and the internet
 
@@ -321,9 +323,9 @@ Each app has two switches on the gateway's Routes page, both off at first:
 - **Internet**: off, a request from the internet is refused with `403`
   before any sign-in page. This holds for an app with its sign-in off too.
 - **Open and login paths too**: off, a visitor from the internet meets the
-  gateway's sign-in on every path of the app, open and login paths included.
-  On, they are open to the internet as to the LAN, and login paths are still
-  counted.
+  gateway's sign-in on every path of the app, open and login paths included,
+  unless it carries a token the app vouches for. On, they are open to the
+  internet as to the LAN, and login paths are still counted.
 
 A visitor from the LAN always gets the app's paths as its bundle declares
 them.
