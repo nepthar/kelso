@@ -129,11 +129,14 @@ A person arriving at an app's route through the gateway.
 _Avoid_: user, guest
 
 **Access**:
-An app's setting inside `kelso-gw` for who signs a visitor in: **pass** (the
-gateway asks nothing and passes the visitor on to the app's own sign-in, if it
-has one) or **gateway** (the gateway, through account mappings; "passcode" in
-the admin page). Owned by
-the gateway, not the manifest or `kelso config`.
+An app's four switches inside `kelso-gw`, set on the admin page's Routes:
+**auth gateway** (off, the gateway asks nothing and visitors reach the app's
+own sign-in, if it has one; on, a visitor signs in to the gateway first, by a
+passcode or a grant), **paused** (no one reaches the app), **Internet** (off,
+a visitor from outside the LAN is refused before any sign-in) and **open and
+login paths too** (with Internet and the auth gateway on, whether the internet
+also gets the app's open paths, login paths and check). All start off. Owned
+by the gateway, not the manifest or `kelso config`.
 _Avoid_: auth mode, protection
 
 **Sign-in method**:
