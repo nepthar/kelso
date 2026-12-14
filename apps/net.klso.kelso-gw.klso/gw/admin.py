@@ -239,9 +239,9 @@ def build_admin(gw) -> FastAPI:
 
   def _route_rows(loaded_apps, access):
     rows = [
-      RouteRow(host, app, access.get(app.id, db.Access()), upstream)
+      RouteRow(route.host, app, access.get(app.id, db.Access()), route.upstream)
       for app in loaded_apps.values()
-      for host, upstream in app.routes
+      for route in app.routes.values()
     ]
     return sorted(rows, key=lambda r: r.host)
 
@@ -259,6 +259,9 @@ def build_admin(gw) -> FastAPI:
       auth_host=cfg.auth_host,
       certificates=_certificates(loaded_apps),
       sessions=store.visitor_sessions(),
+      checked=[
+        (c, app) for c in gw.checks.clients() if (app := routes.by_host(c.host))
+      ],
       windows=gw.metrics.windows(now),
       live_sessions=store.live_visitor_session_count(),
       top_addresses=store.top_addresses(int(now - 86400) // 3600 * 3600),
@@ -386,7 +389,8 @@ def build_admin(gw) -> FastAPI:
     found = routes.loaded().get(app)
     if not found:
       return _routes_page(request, f"{app} is not routed through this gateway.", 400)
-    takes_effect = store.access(app).auth and (found.open_paths or found.login_paths)
+    opens = found.open_paths or found.login_paths or found.check_paths
+    takes_effect = store.access(app).auth and opens
     store.set_internet(
       app, bool(internet), bool(internet and internet_open and takes_effect)
     )

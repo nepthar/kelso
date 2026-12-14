@@ -209,26 +209,39 @@ def _inbound(
 
 
 def _sign_in(spec: AppSpec) -> list[AccessItem]:
-  sign_in = spec.sign_in
-  if sign_in is None:
-    return []
   items = []
-  if sign_in.level == "session":
-    summary = (
-      f"session level — a gateway runs the command {sign_in.command} to start "
-      "and end app sessions"
-    )
-    items.append(AccessItem("Sign-in", "info", summary, source=("sign_in",)))
-  elif sign_in.level == "header":
-    summary = f"header level — a gateway names the app account in {sign_in.user_header}"
-    items.append(AccessItem("Sign-in", "info", summary, source=("sign_in",)))
-  for key, says in (
-    ("open_paths", "open without gateway sign-in"),
-    ("login_paths", "open for the app's own sign-in, throttled by a gateway"),
-  ):
-    if paths := getattr(sign_in, key):
-      summary = f"{says}: {', '.join(paths)}"
-      items.append(AccessItem("Sign-in", "caution", summary, source=("sign_in", key)))
+  entries = {name: r.sign_in for name, r in spec.routes.items() if r.sign_in}
+  for name, sign_in in entries.items():
+    prefix = f"route {name}: " if len(spec.routes) > 1 else ""
+
+    def item(level, summary, *key, prefix=prefix, name=name):
+      source = ("sign_in", name, *key)
+      return AccessItem("Sign-in", level, prefix + summary, source=source)
+
+    if sign_in.level == "session":
+      summary = (
+        f"session level — a gateway runs the command {sign_in.command} to start "
+        "and end app sessions"
+      )
+      items.append(item("info", summary))
+    elif sign_in.level == "header":
+      summary = (
+        f"header level — a gateway names the app account in {sign_in.user_header}"
+      )
+      items.append(item("info", summary))
+    for key, says in (
+      ("open_paths", "open without gateway sign-in"),
+      ("login_paths", "open for the app's own sign-in, throttled by a gateway"),
+    ):
+      if paths := getattr(sign_in, key):
+        items.append(item("caution", f"{says}: {', '.join(paths)}", key))
+    if check := sign_in.check:
+      carried = ", ".join([*check.headers, *(f"?{q}=" for q in check.query)])
+      summary = (
+        f"a gateway lets through a request whose {carried} the app accepts at "
+        f"{check.path}"
+      )
+      items.append(item("caution", summary, "check"))
   return items
 
 

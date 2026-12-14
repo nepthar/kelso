@@ -38,13 +38,18 @@ proxy_secret = { secret = true, default = "auto" }
 image = "alpine:latest"
 routes = { main = { port = "9000" } }
 
-[sign_in]
+[sign_in.main]
 level = "header"
 user_header = "X-Forwarded-User"
 headers = { X-Proxy-Secret = "${proxy_secret}" }
 entry_path = "/login?redirect=${return_path}"
 open_paths = ["/api/", "/.well-known"]
 login_paths = ["/login"]
+
+[sign_in.main.check]
+path = "/api/me"
+headers = ["Authorization"]
+query = ["key"]
 """
 
 
@@ -163,6 +168,7 @@ def test_start_pushes_route_with_sign_in_metadata_and_no_secrets(host, monkeypat
   assert put[3] == f"Bearer {token}"
   assert put[2] == {
     "app": RECIPES,
+    "name": "main",
     "domain": "home.example",
     "address": "127.0.0.1",
     "port": run_data.routes["main"].host_port,
@@ -173,6 +179,7 @@ def test_start_pushes_route_with_sign_in_metadata_and_no_secrets(host, monkeypat
       "accounts": [],
       "open_paths": ["/api/", "/.well-known"],
       "login_paths": ["/login"],
+      "check": {"path": "/api/me", "headers": ["Authorization"], "query": ["key"]},
     },
   }
   assert run_data.config_values["proxy_secret"].value not in json.dumps(put[2])

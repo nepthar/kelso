@@ -1,12 +1,17 @@
 import asyncio
 import re
+import sqlite3
 import time
 
+import db
 import pytest
 from conftest import ADMIN_PASSWORD, MEALIE_SIGN_IN, add_mealie
 from starlette.testclient import TestClient
 from test_traefik import config as written_http
 from test_visitor import MEALIE_HOST, forward_auth, setup_open_mealie, sign_in
+from yoyo import get_backend, read_migrations
+
+import apps
 
 
 def _client(gateway):
@@ -227,8 +232,11 @@ def test_route_api_auth_crud_and_conflicts(gateway, api):
     api.put("/api/routes/other", json=payload | {"domain": "wrong.com"}).status_code
     == 400
   )
+  assert (
+    api.put("/api/routes/mealie", json=payload | {"scheme": "ftp"}).status_code == 422
+  )
 
-  gateway.kelsod.sign_in_cache[("net.klso.mealie", "family")] = {
+  gateway.kelsod.sign_in_cache[("net.klso.mealie", "main", "family")] = {
     "headers": {},
     "entry_path": "",
   }
@@ -420,18 +428,21 @@ def test_a_tokens_app_is_signed_in_to_at_the_tokens_address(gateway, admin):
   [listed] = client.get("/api/routes", headers=harbor).json()["routes"]
   assert listed["app"] == "net.klso.far"
 
-  started = asyncio.run(gateway.kelsod.start_sign_in("net.klso.far@harbor", "family"))
+  started = asyncio.run(
+    gateway.kelsod.start_sign_in("net.klso.far@harbor", "main", "family")
+  )
   assert started["headers"] == {"X-Forwarded-User": "family"}
   assert asked[-1] == {
     "do": "start",
     "app": "net.klso.far",
+    "route": "main",
     "account": "family",
     "accepts": ["headers"],
     "host": "harbor.local",
     "user": "kelso",
   }
   with pytest.raises(RuntimeError, match="no such account"):
-    asyncio.run(gateway.kelsod.start_sign_in("net.klso.far@harbor", "nobody"))
+    asyncio.run(gateway.kelsod.start_sign_in("net.klso.far@harbor", "main", "nobody"))
 
 
 def test_two_hosts_route_the_same_app_id(gateway, admin, api):
@@ -463,9 +474,9 @@ def test_two_hosts_route_the_same_app_id(gateway, admin, api):
   assert set(gateway.routes.loaded()) == {"net.klso.mealie", "net.klso.mealie@harbor"}
   assert api.put("/api/routes/x", json=far | {"app": "a@harbor"}).status_code == 403
 
-  asyncio.run(gateway.kelsod.start_sign_in("net.klso.mealie", "family"))
+  asyncio.run(gateway.kelsod.start_sign_in("net.klso.mealie", "main", "family"))
   assert "host" not in asked[-1]
-  asyncio.run(gateway.kelsod.start_sign_in("net.klso.mealie@harbor", "family"))
+  asyncio.run(gateway.kelsod.start_sign_in("net.klso.mealie@harbor", "main", "family"))
   assert asked[-1]["host"] == "harbor.local" and asked[-1]["app"] == "net.klso.mealie"
 
 
@@ -530,7 +541,8 @@ def test_requests_at_once_share_one_ask_for_headers(gateway):
   async def three(account):
     ask = gateway.kelsod.start_sign_in
     return await asyncio.gather(
-      *(ask("net.klso.mealie", account) for _ in range(3)), return_exceptions=True
+      *(ask("net.klso.mealie", "main", account) for _ in range(3)),
+      return_exceptions=True,
     )
 
   assert [s["headers"] for s in asyncio.run(three("family"))] == [
@@ -541,6 +553,24 @@ def test_requests_at_once_share_one_ask_for_headers(gateway):
   assert all(isinstance(e, RuntimeError) for e in failed) and len(asks) == 2
   asyncio.run(three("nobody"))
   assert len(asks) == 3
+
+
+def test_an_answer_asked_for_before_a_route_changed_is_not_kept(gateway):
+  def slow(method, path, payload=None, timeout=5):
+    time.sleep(0.05)
+    return {"headers": {"X-Forwarded-User": "old"}}
+
+  gateway.kelsod._transport = slow
+  key = ("net.klso.mealie", "main", "family")
+
+  async def changed_meanwhile():
+    asking = asyncio.ensure_future(gateway.kelsod.start_sign_in(*key))
+    await asyncio.sleep(0.01)
+    gateway.kelsod.clear_cache("net.klso.mealie")
+    return await asking
+
+  assert asyncio.run(changed_meanwhile())["headers"] == {"X-Forwarded-User": "old"}
+  assert gateway.kelsod.cached_sign_in(*key) is None
 
 
 def test_the_routes_page_shows_each_apps_icon_from_kelsod(gateway, admin):
@@ -564,3 +594,90 @@ def test_an_app_kelsod_has_no_icon_for_is_drawn(gateway, admin):
 def test_icons_need_the_admin(gateway):
   client = TestClient(gateway.admin, base_url="https://gw.test", follow_redirects=False)
   assert client.get("/admin/icons/mealie").status_code == 303
+
+
+@pytest.mark.parametrize(
+  "check, status",
+  [
+    ({"path": "/users/me", "headers": ["Authorization"], "query": ["api_key"]}, 200),
+    ({"path": "/users/me", "headers": [], "query": ["api_key"]}, 200),
+    ({"path": "users/me", "headers": ["X-Token"], "query": []}, 400),
+    ({"path": "/me#x", "headers": ["X-Token"], "query": []}, 400),
+    ({"path": "/me", "headers": ["Host"], "query": []}, 400),
+    ({"path": "/me", "headers": None, "query": ["k"]}, 422),
+    ({"path": "//evil/me", "headers": ["X-Token"], "query": []}, 400),
+    ({"path": "/me x", "headers": ["X-Token"], "query": []}, 400),
+    ({"path": "/me", "headers": [], "query": []}, 400),
+    ({"path": "/me", "headers": ["Cookie"], "query": []}, 400),
+    ({"path": "/me", "headers": ["X Token"], "query": []}, 400),
+    ({"path": "/me", "headers": ["X-Token"], "query": [], "command": "x"}, 422),
+  ],
+)
+def test_the_route_api_takes_a_routes_name_and_refuses_a_bad_check(
+  gateway, api, check, status
+):
+  payload = {
+    "app": "net.klso.mealie",
+    "name": "admin",
+    "domain": "example.com",
+    "address": "127.0.0.1",
+    "port": 41003,
+    "sign_in": {"check": check},
+  }
+
+  assert api.put("/api/routes/mealie", json=payload).status_code == status
+  if status == 200:
+    route = gateway.routes.by_host("mealie.example.com").routes["mealie.example.com"]
+    assert route.name == "admin"
+    check = route.sign_in.check
+    assert check.path == "/users/me" and check.query == ("api_key",)
+
+
+def test_migrating_moves_an_apps_sign_in_onto_each_of_its_routes(tmp_path):
+  path = tmp_path / "gateway.db"
+  backend = get_backend(f"sqlite:///{path}")
+  before = read_migrations(str(db.MIGRATIONS)).filter(lambda m: m.id < "0006")
+  with backend.lock():
+    backend.apply_migrations(backend.to_apply(before))
+  old = sqlite3.connect(path)
+  old.execute(
+    "INSERT INTO apps VALUES ('a', 'header', '[\"X-User\"]', '[\"bo\"]',"
+    " '[\"/api/\"]', '[\"/login\"]')"
+  )
+  for subdomain, app in (("a", "a"), ("a-admin", "a"), ("b", "b")):
+    old.execute(
+      "INSERT INTO routes VALUES (?, ?, 'example.com', '10.0.0.5', 1, 'http', 'kelso')",
+      (subdomain, app),
+    )
+  old.execute("INSERT INTO app_sessions VALUES ('s1', NULL, 'a', 'a.example.com')")
+  old.commit()
+  old.close()
+
+  db.migrate(path)
+
+  store = db.Store(path)
+  loaded = apps.RouteCache(store, "example.com").loaded()
+  moved = apps.SignIn("header", ("X-User",), ("bo",), ("/api",), ("/login",))
+  assert [r.sign_in for r in loaded["a"].routes.values()] == [moved, moved]
+  assert loaded["b"].routes["b.example.com"].sign_in == apps.SignIn()
+  assert {r.name for app in loaded.values() for r in app.routes.values()} == {"main"}
+  assert store.unlinked_app_sessions()[0]["route"] == "main"
+  store.close()
+
+
+def test_the_route_api_refuses_a_check_header_the_gateway_sends(api):
+  sign_in = {
+    "level": "header",
+    "header_names": ["X-Forwarded-User"],
+    "check": {"path": "/me", "headers": ["x-forwarded-user"], "query": []},
+  }
+  payload = {
+    "app": "net.klso.mealie",
+    "domain": "example.com",
+    "address": "127.0.0.1",
+    "port": 41003,
+    "sign_in": sign_in,
+  }
+
+  refused = api.put("/api/routes/mealie", json=payload)
+  assert refused.status_code == 400 and "gateway sends" in refused.json()["error"]

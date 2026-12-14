@@ -30,7 +30,7 @@ MOUNT_KINDS = {
     ),
     MountKind(
       "kelso.sign_in",
-      "kelsod's sign-in API: starts sign-ins for apps with [sign_in]",
+      "kelsod's sign-in API: starts sign-ins for apps with [sign_in.<route>]",
       lambda config: config.sign_in_socket_path.parent,
       lambda config, mounted: {"socket": f"{mounted}/sign_in.sock"},
       ("socket",),

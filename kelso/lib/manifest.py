@@ -330,10 +330,18 @@ _HEADER_NAME = r"^[A-Za-z0-9][A-Za-z0-9-]*$"
 HeaderName = Annotated[str, Field(pattern=_HEADER_NAME)]
 
 
+class SignInCheckEntry(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
+  path: str
+  headers: list[HeaderName] = Field(default_factory=list)
+  query: list[str] = Field(default_factory=list)
+
+
 class SignInEntry(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
-  # None still leaves `open_paths` and `login_paths` open.
+  # None still leaves `open_paths`, `login_paths` and `check`.
   level: SignInLevel | None = None
   user_header: HeaderName | None = None
   command: Identifier | None = None
@@ -343,6 +351,7 @@ class SignInEntry(BaseModel):
   entry_path: str | None = None
   open_paths: list[str] = Field(default_factory=list)
   login_paths: list[str] = Field(default_factory=list)
+  check: SignInCheckEntry | None = None
 
   @property
   def config_refs(self) -> tuple[str, ...]:
@@ -369,7 +378,8 @@ class Manifest(BaseModel):
   commands: dict[Identifier, CommandEntry] = Field(default_factory=dict)
   cron: dict[Identifier, CronEntry] = Field(default_factory=dict)
   connections: dict[Identifier, ConnectionEntry] = Field(default_factory=dict)
-  sign_in: SignInEntry | None = None
+  # Keyed by route name.
+  sign_in: dict[Identifier, SignInEntry] = Field(default_factory=dict)
 
 
 def parse_manifest(data: bytes, app: AppID, source: Path) -> Manifest:
@@ -550,32 +560,39 @@ def _validate_config(manifest: Manifest) -> list[str]:
 
 
 def _validate_sign_in(manifest: Manifest) -> list[str]:
-  sign_in = manifest.sign_in
-  if sign_in is None:
-    return []
+  routes = {name for entry in manifest.run.values() for name in entry.routes}
+  errors = []
+  for name, sign_in in manifest.sign_in.items():
+    if name not in routes:
+      errors.append(f"[sign_in.{name}]: {name!r} is not a route declared in [run]")
+    errors.extend(
+      f"[sign_in.{name}]: {error}" for error in _sign_in_errors(sign_in, manifest)
+    )
+  return errors
+
+
+def _sign_in_errors(sign_in: SignInEntry, manifest: Manifest) -> list[str]:
   errors: list[str] = []
   if sign_in.level is None:
-    if not sign_in.open_paths and not sign_in.login_paths:
-      errors.append("[sign_in]: needs a level, or open_paths or login_paths alone")
+    if not sign_in.open_paths and not sign_in.login_paths and sign_in.check is None:
+      errors.append("needs a level, open_paths, login_paths or check")
     errors.extend(
-      f"[sign_in]: {name} needs a level"
+      f"{name} needs a level"
       for name in ("user_header", "headers", "entry_path", "command", "accounts")
       if getattr(sign_in, name)
     )
   elif sign_in.level == "header":
     if sign_in.user_header is None:
-      errors.append('[sign_in]: level "header" needs user_header')
+      errors.append('level "header" needs user_header')
     if sign_in.command is not None:
-      errors.append('[sign_in]: command is only for level "session"')
+      errors.append('command is only for level "session"')
   else:
     if sign_in.command is None:
-      errors.append('[sign_in]: level "session" needs command, a [commands] entry')
+      errors.append('level "session" needs command, a [commands] entry')
     elif sign_in.command not in manifest.commands:
-      errors.append(
-        f"[sign_in]: command {sign_in.command!r} is not declared in [commands]"
-      )
+      errors.append(f"command {sign_in.command!r} is not declared in [commands]")
     errors.extend(
-      f'[sign_in]: {name} is only for level "header"'
+      f'{name} is only for level "header"'
       for name in ("user_header", "headers", "entry_path")
       if getattr(sign_in, name)
     )
@@ -586,25 +603,73 @@ def _validate_sign_in(manifest: Manifest) -> list[str]:
       or "\r" in sign_in.entry_path
       or "\n" in sign_in.entry_path
     ):
-      errors.append("[sign_in]: entry_path must be a path starting with a single /")
+      errors.append("entry_path must be a path starting with a single /")
     errors.extend(
-      f"[sign_in]: entry_path references ${{{ref}}}; it can only use ${{return_path}}"
+      f"entry_path references ${{{ref}}}; it can only use ${{return_path}}"
       for ref in sorted(EnvTemplate(sign_in.entry_path).get_identifiers())
       if ref != "return_path"
     )
   errors.extend(_open_path_errors("open_paths", sign_in.open_paths))
   errors.extend(_open_path_errors("login_paths", sign_in.login_paths))
+  if sign_in.check is not None:
+    errors.extend(_check_errors(sign_in.check, sign_in))
   config = manifest.config.keys() | manifest.adv_config.keys()
   errors.extend(
-    f"[sign_in]: headers references ${{{ref}}}, which is not declared in "
-    "[config] or [adv_config]"
+    f"headers references ${{{ref}}}, which is not declared in [config] or [adv_config]"
     for ref in sign_in.config_refs
     if ref not in config
   )
   return errors
 
 
-_OPEN_PATH = re.compile(r"(/[a-z0-9._~-]+)+/?")
+_QUERY_NAME = re.compile(r"[A-Za-z0-9._-]+")
+# No # : a gateway adds a query after the path.
+_CHECK_PATH = re.compile(r"/[\x21\x22\x24-\x7e]*")
+
+
+def _check_errors(check: SignInCheckEntry, sign_in: SignInEntry) -> list[str]:
+  errors = []
+  if not _CHECK_PATH.fullmatch(check.path) or "//" in check.path:
+    errors.append(
+      "check.path must be a path starting with a single /, in plain ASCII with "
+      "no //, # or spaces"
+    )
+  sent = {name.lower() for name in (sign_in.user_header, *sign_in.headers) if name}
+  for name in check.headers:
+    if name.lower() in ("cookie", "host"):
+      errors.append(
+        f"check.headers cannot hold {name}: a token travels in a header of its own"
+      )
+    elif name.lower() in sent:
+      errors.append(
+        f"check.headers cannot hold {name}, which a gateway sends itself and "
+        "takes off every request"
+      )
+  if not check.headers and not check.query:
+    errors.append("check needs headers or query: where a client carries its token")
+  errors.extend(
+    f"check.query entry {name!r} must be a parameter name: letters, digits, -, . and _"
+    for name in check.query
+    if not _QUERY_NAME.fullmatch(name)
+  )
+  return errors
+
+
+_OPEN_PATH_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789._~-")
+
+
+# A * is one whole part, never the first or the last. One trailing / is allowed.
+def _open_path_ok(path: str) -> bool:
+  first, *parts = path.removesuffix("/").split("/")
+  return (
+    first == ""
+    and bool(parts)
+    and "*" not in (parts[0], parts[-1])
+    and all(
+      part == "*" or (part not in ("", ".", "..") and _OPEN_PATH_CHARS.issuperset(part))
+      for part in parts
+    )
+  )
 
 
 def _open_path_errors(key: str, paths: list[str]) -> list[str]:
@@ -612,21 +677,20 @@ def _open_path_errors(key: str, paths: list[str]) -> list[str]:
   for path in paths:
     if path.strip("/") == "":
       errors.append(
-        f"[sign_in]: {key} cannot hold {path!r}, which leaves the whole app "
+        f"{key} cannot hold {path!r}, which leaves the whole app "
         "open; an operator who wants that turns the app's sign-in off in their "
         "gateway"
       )
-    elif not _OPEN_PATH.fullmatch(path.lower()) or any(
-      part in (".", "..") for part in path.split("/")
-    ):
+    elif not _open_path_ok(path.lower()):
       errors.append(
-        f"[sign_in]: {key} entry {path!r} must be a path prefix such as "
+        f"{key} entry {path!r} must be a path prefix such as "
         '"/api/": lower-case letters, digits, -, ., _, ~ and /, with no // and '
-        "no . or .. segments"
+        "no . or .. segments. A * stands for one whole segment, never the first "
+        'or the last, as in "/items/*/images"'
       )
     elif path != path.lower():
       errors.append(
-        f"[sign_in]: {key} entry {path!r} must be in lower case, as a gateway "
+        f"{key} entry {path!r} must be in lower case, as a gateway "
         f"matches paths in lower case: write {path.lower()!r}"
       )
   return errors

@@ -1,7 +1,11 @@
 import asyncio
 import ipaddress
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlsplit
 
+import check
 import db
 import pytest
 import throttle as limits
@@ -531,8 +535,8 @@ def test_an_app_with_its_sign_in_off_still_counts_its_logins(gateway, visitor):
   ],
 )
 def test_a_path_is_matched_in_lower_case(uri, kind):
-  app = apps.App("a", open_paths=["/api"], login_paths=["/api/login"])
-  assert app.path_kind(uri) is kind
+  sign_in = apps.SignIn(open_paths=["/api"], login_paths=["/api/login"])
+  assert sign_in.path_kind(uri) is kind
 
 
 def test_a_signed_in_browser_keeps_its_sign_in_on_an_open_path(gateway, visitor):
@@ -547,7 +551,7 @@ def test_a_signed_in_browser_keeps_its_sign_in_on_an_open_path(gateway, visitor)
 
 @pytest.mark.parametrize(
   "key, shown",
-  [("open_paths", "open without sign-in"), ("login_paths", "own sign-in, throttled")],
+  [("open_paths", "1 public endpoint"), ("login_paths", "1 sign-in endpoint")],
 )
 def test_a_route_puts_only_plain_open_paths(gateway, api, admin, key, shown):
   payload = {
@@ -557,10 +561,15 @@ def test_a_route_puts_only_plain_open_paths(gateway, api, admin, key, shown):
     "port": 41003,
     "sign_in": MEALIE_SIGN_IN | {key: ["/api/"]},
   }
-  for bad in (["/"], ["/api/../x"], ["/a%2e"], ["/Api"], ["/a+b"], "/api/", [1]):
+  unplain = (["/a/*"], ["/*/a"], ["/a/**/b"], ["/a/x*/b"])
+  for bad in (["/"], ["/api/../x"], ["/a%2e"], ["/Api"], ["/a+b"], *unplain):
     sign_in = MEALIE_SIGN_IN | {key: bad}
     refused = api.put("/api/routes/mealie", json=payload | {"sign_in": sign_in})
     assert refused.status_code == 400 and key in refused.json()["error"]
+  for bad in ("/api/", [1], None):
+    sign_in = MEALIE_SIGN_IN | {key: bad}
+    refused = api.put("/api/routes/mealie", json=payload | {"sign_in": sign_in})
+    assert refused.status_code == 422
   assert api.put("/api/routes/mealie", json=payload).status_code == 200
   assert getattr(gateway.routes.by_host(MEALIE_HOST), key) == ["/api"]
 
@@ -708,3 +717,335 @@ def test_the_internet_gets_open_and_login_paths_only_when_the_operator_says(
   token, _ = sign_in(visitor)
   cookie = f"__Host-kelso_gw_host={token}"
   assert ask_for(visitor, "/recipes", cookie, **INTERNET).status_code == 200
+
+
+CHECK = {
+  "path": "/users/me",
+  "headers": ["Authorization", "X-Token"],
+  "query": ["api_key"],
+}
+UPSTREAM = "http://host.docker.internal:41003"
+
+
+def put_checked_mealie(gw, asks=CHECK):
+  gw.store.put_route(
+    "mealie",
+    "net.klso.mealie",
+    "example.com",
+    "127.0.0.1",
+    41003,
+    "http",
+    MEALIE_SIGN_IN | {"check": asks},
+    "kelso",
+  )
+
+
+def setup_checked_mealie(gw):
+  setup_mealie(gw)
+  put_checked_mealie(gw)
+  asked = []
+
+  def probe(upstream, host, path, tokens):
+    asked.append((upstream, host, path, tokens))
+    said = {t.value for t in tokens}
+    if "down" in said:
+      raise OSError("connection refused")
+    if "broken" in said:
+      return 500
+    return 204 if said & {"good", "go od"} else 401
+
+  gw.checks._probe = probe
+  return asked
+
+
+@pytest.mark.parametrize(
+  "uri, sent, tokens, status",
+  [
+    ("/items", {"x-token": "good"}, [("header", "X-Token", "good")], 200),
+    (
+      "/items?api_key=other&API_KEY=x",
+      {"authorization": "Client=tv", "x-token": "good"},
+      [
+        ("header", "Authorization", "Client=tv"),
+        ("header", "X-Token", "good"),
+        ("query", "api_key", "other"),
+      ],
+      200,
+    ),
+    (
+      "/socket?api_key=go%20od&api_key=second",
+      {},
+      [("query", "api_key", "go od")],
+      200,
+    ),
+    ("/items", {"x-token": "stolen"}, [("header", "X-Token", "stolen")], 401),
+    ("/items", {"x-token": "broken"}, [("header", "X-Token", "broken")], 502),
+    ("/items", {"x-token": "down"}, [("header", "X-Token", "down")], 502),
+  ],
+)
+def test_a_token_is_checked_with_the_app_once(
+  gateway, visitor, uri, sent, tokens, status
+):
+  asked = setup_checked_mealie(gateway)
+  cookie = "__Host-kelso_gw_state=s; app=1"
+
+  first = ask_for(visitor, uri, cookie, **sent)
+  again = ask_for(visitor, uri, cookie, **sent)
+
+  assert first.status_code == again.status_code == status
+  assert asked[0] == (UPSTREAM, MEALIE_HOST, "/users/me", tuple(tokens))
+  assert len(asked) == (2 if status == 502 else 1)
+  if status == 200:
+    assert first.headers["cookie"] == ""
+    assert "x-forwarded-user" not in first.headers
+
+
+def test_a_header_with_its_fields_in_another_order_is_the_same_token(gateway, visitor):
+  asked = setup_checked_mealie(gateway)
+  one = 'MediaBrowser Client="tv", Token="good", Device="a, b"'
+  other = 'MediaBrowser Token="good", Device="a, b",Client="tv"'
+  changed = 'MediaBrowser Client="tv", Device="a, b", Token="stolen"'
+
+  def probe(*asking):
+    asked.append(asking)
+    return 204 if 'Token="good"' in asking[3][0].value else 401
+
+  gateway.checks._probe = probe
+
+  assert ask_for(visitor, "/items", authorization=one).status_code == 200
+  assert ask_for(visitor, "/items", authorization=other).status_code == 200
+  assert ask_for(visitor, "/items", authorization=changed).status_code == 401
+  assert [probe[3][0].value for probe in asked] == [one, changed]
+
+
+def test_a_request_with_no_token_is_not_checked(gateway, visitor):
+  asked = setup_checked_mealie(gateway)
+
+  assert ask_for(visitor, "/items?other=1", **{"x-other": "good"}).status_code == 401
+  assert asked == []
+
+
+def test_an_answer_is_for_one_check_path(gateway, visitor):
+  asked = setup_checked_mealie(gateway)
+  good = {"x-token": "good"}
+  assert ask_for(visitor, "/items", **good).status_code == 200
+
+  put_checked_mealie(gateway, CHECK | {"path": "/admins/me"})
+  gateway.checks._probe = lambda *probe: asked.append(probe) or 401
+
+  assert ask_for(visitor, "/items", **good).status_code == 401
+  assert [probe[2] for probe in asked] == ["/users/me", "/admins/me"]
+
+
+def test_a_token_is_for_where_open_paths_are_and_only_a_refused_one_counts(
+  gateway, visitor, admin
+):
+  asked = setup_checked_mealie(gateway)
+  good = {"x-token": "good"}
+  gateway.store.set_internet("net.klso.mealie", True, False)
+
+  assert ask_for(visitor, "/items", **INTERNET, **good).status_code == 401
+  assert asked == []
+
+  page = admin.get("/admin/routes").text
+  assert "the app's own tokens" in page.replace("&#39;", "'") and "/users/me" in page
+  switch = {"app": "net.klso.mealie", "internet": 1, "internet_open": 1}
+  assert admin.post("/admin/routes/internet", data=switch).status_code == 303
+  assert gateway.store.access("net.klso.mealie").internet_open
+
+  assert ask_for(visitor, "/items", **INTERNET, **good).status_code == 200
+  for n in range(6):
+    assert ask_for(visitor, f"/items?api_key=mine{n}", **good).status_code == 200
+  for n in range(3):
+    assert ask_for(visitor, "/items", **{"x-token": f"guess{n}"}).status_code == 401
+  refused = ask_for(visitor, "/items", **{"x-token": "guess3"})
+  assert refused.status_code == 429 and refused.headers["retry-after"]
+  assert ask_for(visitor, "/items", **good).status_code == 200
+  assert len(asked) == 10
+
+
+def test_checks_at_once_share_one_question_and_few_run_together(gateway):
+  running = []
+  most = []
+
+  def probe(*asked):
+    running.append(asked)
+    most.append(len(running))
+    time.sleep(0.02)
+    running.remove(asked)
+    return 204
+
+  gateway.checks._probe = probe
+
+  async def many():
+    def ask(*asked):
+      return gateway.checks.ask(*asked, wait=lambda: 0, fail=None)
+
+    same = [ask("http://a:1", "h", "/me", ()) for _ in "abc"]
+    others = [ask("http://a:1", f"h{n}", "/me", ()) for n in range(8)]
+    return await asyncio.gather(*same, *others)
+
+  assert asyncio.run(many()) == [True] * 11
+  assert len(most) == 9 and max(most) == check.AT_ONCE
+
+
+def test_each_route_of_an_app_has_its_own_sign_in(gateway, visitor):
+  setup_open_mealie(gateway)
+  gateway.store.put_route(
+    "mealie-admin",
+    "net.klso.mealie",
+    "example.com",
+    "127.0.0.1",
+    41009,
+    "http",
+    {"level": "header", "header_names": ["X-User"], "open_paths": ["/health"]},
+    "kelso",
+    name="admin",
+  )
+  app = gateway.routes.by_host(MEALIE_HOST)
+  admin_host = "mealie-admin.example.com"
+
+  assert ask_for(visitor, "/api/x").status_code == 200
+  assert ask_for(visitor, "/health").status_code == 401
+  assert ask_for(visitor, "/health", host=admin_host).status_code == 200
+  assert ask_for(visitor, "/api/x", host=admin_host).status_code == 401
+  assert app.routes[admin_host].name == "admin"
+  assert app.open_paths == ["/.well-known", "/api", "/health"]
+  # The admin route takes any account, so the main route's list limits no one.
+  assert app.accounts == []
+
+
+def test_a_probe_sends_the_tokens_under_the_routes_own_host():
+  seen = []
+
+  class App(BaseHTTPRequestHandler):
+    def do_GET(self):
+      seen.append((self.path, dict(self.headers)))
+      self.send_response(204)
+      self.end_headers()
+
+    def log_message(self, *args):
+      pass
+
+  server = HTTPServer(("127.0.0.1", 0), App)
+  threading.Thread(target=server.handle_request, daemon=True).start()
+  tokens = (
+    check.Token("header", "X-Token", "t"),
+    check.Token("query", "api_key", "a b"),
+  )
+
+  upstream = f"http://127.0.0.1:{server.server_port}"
+  status = check._probe(upstream, "tv.example.com", "/users/me", tokens)
+  server.server_close()
+
+  assert status == 204
+  [(path, headers)] = seen
+  assert path == "/users/me?api_key=a+b"
+  assert headers == {
+    "Host": "tv.example.com",
+    "X-Token": "t",
+    "Accept-Encoding": "identity",
+  }
+
+
+@pytest.mark.parametrize(
+  "uri, kind",
+  [
+    ("/items/abc/images", apps.PathKind.OPEN),
+    ("/Items/abc/Images/Primary/0?tag=x", apps.PathKind.OPEN),
+    ("/items/abc/imagesets", apps.PathKind.SIGN_IN),
+    ("/items/abc", apps.PathKind.SIGN_IN),
+    ("/items/images", apps.PathKind.SIGN_IN),
+    ("/items//images", apps.PathKind.SIGN_IN),
+    ("/items/abc/def/images", apps.PathKind.SIGN_IN),
+    ("/itemsx/abc/images", apps.PathKind.SIGN_IN),
+    ("/users/abc/login", apps.PathKind.LOGIN),
+    ("/images/1/user/2/count/x", apps.PathKind.OPEN),
+    ("/images/1/user//count", apps.PathKind.SIGN_IN),
+    ("/images/1/user/2", apps.PathKind.SIGN_IN),
+    ("/images/1/users/2/count", apps.PathKind.SIGN_IN),
+  ],
+)
+def test_a_star_in_a_path_is_one_whole_segment(uri, kind):
+  sign_in = apps.SignIn(
+    open_paths=("/items/*/images", "/images/*/user/*/count"),
+    login_paths=("/users/*/login",),
+  )
+  assert sign_in.path_kind(uri) is kind
+
+
+def test_status_shows_a_client_an_app_vouched_for(gateway, visitor, admin):
+  setup_checked_mealie(gateway)
+  assert "mealie session" not in admin.get("/admin/status").text
+  sent = {"x-token": "good", "x-forwarded-for": "10.0.0.7"}
+  for agent in ("Swiftfin/2 CFNetwork/3860", "libmpv", "Swiftfin/2 CFNetwork/3860"):
+    assert (
+      ask_for(visitor, "/items", **sent, **{"user-agent": agent}).status_code == 200
+    )
+  assert ask_for(visitor, "/items", **{"x-token": "bad"}).status_code == 401
+
+  (client,) = gateway.checks.clients()
+  assert (client.address, client.agents) == ("10.0.0.7", ["Swiftfin/2", "libmpv"])
+  page = admin.get("/admin/status").text
+  assert "mealie session" in page and "10.0.0.7" in page
+  assert "Swiftfin/2, libmpv" in page
+
+
+def test_a_burst_of_refused_tokens_stops_at_the_limit_whoever_hangs_up(gateway):
+  probed = []
+  failed = []
+
+  def probe(*asked):
+    probed.append(asked)
+    time.sleep(0.01)
+    return 401
+
+  gateway.checks._probe = probe
+
+  async def burst():
+    def ask(n):
+      return gateway.checks.ask(
+        "http://a:1",
+        f"h{n}",
+        "/me",
+        (),
+        wait=lambda: 7 if len(failed) >= 6 else 0,
+        fail=lambda: failed.append(n),
+      )
+
+    asks = [asyncio.ensure_future(ask(n)) for n in range(20)]
+    await asyncio.sleep(0)
+    # A client that hangs up before its answer still counts.
+    asks[0].cancel()
+    return await asyncio.gather(*asks, return_exceptions=True)
+
+  answers = asyncio.run(burst())
+  assert isinstance(answers[0], asyncio.CancelledError) and 0 in failed
+  assert len(failed) == len(probed) < 6 + check.AT_ONCE
+  assert sum(isinstance(a, check.TooMany) for a in answers) == 20 - len(probed)
+
+
+def test_only_so_many_questions_wait_for_a_probe(gateway):
+  gateway.checks._probe = lambda *asked: time.sleep(0.01) or 204
+
+  async def flood():
+    def ask(n):
+      return gateway.checks.ask(
+        "http://a:1", f"h{n}", "/me", (), wait=lambda: 0, fail=None
+      )
+
+    return await asyncio.gather(
+      *(ask(n) for n in range(check.WAITING + 5)), return_exceptions=True
+    )
+
+  answers = asyncio.run(flood())
+  assert answers.count(True) == check.WAITING
+  assert sum(isinstance(a, check.Busy) for a in answers) == 5
+
+
+def test_a_token_too_long_to_be_one_is_not_asked_about(gateway, visitor):
+  asked = setup_checked_mealie(gateway)
+  long = "good " + "x" * check.LONGEST
+
+  assert ask_for(visitor, "/items", **{"x-token": long}).status_code == 401
+  assert asked == []

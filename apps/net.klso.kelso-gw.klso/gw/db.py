@@ -178,49 +178,24 @@ class Store:
   def app_routes(self, app):
     return self.q("SELECT * FROM routes WHERE app = ? ORDER BY subdomain", app)
 
-  def apps_meta(self):
-    return {
-      row["app"]: {
-        "level": row["sign_in_level"],
-        "header_names": json.loads(row["header_names"]),
-        "accounts": json.loads(row["accounts"]),
-        "open_paths": json.loads(row["open_paths"]),
-        "login_paths": json.loads(row["login_paths"]),
-      }
-      for row in self.q("SELECT * FROM apps")
-    }
-
-  def put_route(self, subdomain, app, domain, address, port, scheme, sign_in, made_by):
-    level = sign_in.get("level") if sign_in else None
-    header_names = json.dumps(sign_in.get("header_names", [])) if sign_in else "[]"
-    accounts = json.dumps(sign_in.get("accounts", [])) if sign_in else "[]"
-    open_paths = json.dumps(sign_in.get("open_paths", [])) if sign_in else "[]"
-    login_paths = json.dumps(sign_in.get("login_paths", [])) if sign_in else "[]"
+  def put_route(
+    self, subdomain, app, domain, address, port, scheme, sign_in, made_by, name="main"
+  ):
     self.routes_version += 1
-    with self._tx():
-      self.q(
-        "INSERT OR REPLACE INTO routes"
-        " (subdomain, app, domain, address, port, scheme, made_by)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?)",
-        subdomain,
-        app,
-        domain,
-        address,
-        port,
-        scheme,
-        made_by,
-      )
-      self.q(
-        "INSERT OR REPLACE INTO apps"
-        " (app, sign_in_level, header_names, accounts, open_paths, login_paths)"
-        " VALUES (?, ?, ?, ?, ?, ?)",
-        app,
-        level,
-        header_names,
-        accounts,
-        open_paths,
-        login_paths,
-      )
+    self.q(
+      "INSERT OR REPLACE INTO routes"
+      " (subdomain, app, domain, address, port, scheme, made_by, name, sign_in)"
+      " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      subdomain,
+      app,
+      domain,
+      address,
+      port,
+      scheme,
+      made_by,
+      name,
+      json.dumps(sign_in or {}),
+    )
 
   def delete_route(self, subdomain):
     self.routes_version += 1
@@ -237,7 +212,6 @@ class Store:
         f"{subdomain}.{row['domain']}",
       )
       if not self.one("SELECT 1 FROM routes WHERE app = ?", app):
-        self.q("DELETE FROM apps WHERE app = ?", app)
         self.end_app_sign_ins(app)
         removed = app
     self._notify_ended()
@@ -641,13 +615,16 @@ class Store:
     )
     return row["id"] if row else None
 
-  def make_app_session(self, sid, app, host):
+  def make_app_session(self, sid, app, host, route):
     self.q(
-      "INSERT OR IGNORE INTO app_sessions (id, session_id, app, host) VALUES (?, ?, ?, ?)",
+      "INSERT INTO app_sessions (id, session_id, app, host, route)"
+      " VALUES (?, ?, ?, ?, ?)"
+      " ON CONFLICT (session_id, app, host) DO UPDATE SET route = excluded.route",
       secrets.token_urlsafe(12),
       sid,
       app,
       host,
+      route,
     )
     return self.app_session(sid, app, host)
 

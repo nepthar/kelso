@@ -170,9 +170,9 @@ _Avoid_: refused, denied
 
 **Sign-in level**:
 How the gateway makes an app treat a visitor as their mapped app account. One
-per app: **header** (the app trusts a header naming the app account) or
+per route of an app: **header** (the app trusts a header naming the app account) or
 **session** (a bundle command starts an app session, and the gateway gives it
-to the browser as cookies or browser storage). Apps without a `[sign_in]` section can still use gateway passcodes with **pass
+to the browser as cookies or browser storage). Apps without a `[sign_in.<route>]` section can still use gateway passcodes with **pass
 through** (or act as a plain passcode door for apps with no login).
 _Avoid_: auth mode, sign-in method
 

@@ -23,7 +23,7 @@ routes = { main = { port = "9000" } }
 HEADER = (
   BASE
   + """
-[sign_in]
+[sign_in.main]
 level = "header"
 user_header = "X-Forwarded-User"
 headers = { X-Proxy-Secret = "${proxy_secret}" }
@@ -40,7 +40,7 @@ SESSION = (
   BASE
   + COMMAND
   + """
-[sign_in]
+[sign_in.main]
 level = "session"
 command = "sign-in"
 accounts = ["alice"]
@@ -51,13 +51,13 @@ accounts = ["alice"]
 def test_a_header_level_manifest_parses(tmp_path):
   spec = spec_of(tmp_path, HEADER)
 
-  assert spec.sign_in.level == "header"
-  assert spec.sign_in.config_refs == ("proxy_secret",)
+  assert spec.routes["main"].sign_in.level == "header"
+  assert spec.routes["main"].sign_in.config_refs == ("proxy_secret",)
   assert ("info", "Sign-in") in [(i.level, i.category) for i in access_card(spec)]
 
 
 def test_a_manifest_without_sign_in_has_none(tmp_path):
-  assert spec_of(tmp_path, BASE).sign_in is None
+  assert spec_of(tmp_path, BASE).routes["main"].sign_in is None
 
 
 @pytest.mark.parametrize(
@@ -66,7 +66,7 @@ def test_a_manifest_without_sign_in_has_none(tmp_path):
     ('level = "header"', 'level "header" needs user_header'),
     (
       'level = "header"\nuser_header = "X-User"\nhandoff_page = "h.html"',
-      "sign_in.handoff_page",
+      "sign_in.main.handoff_page",
     ),
     ('level = "header"\nuser_header = "X-User"\ncommand = "s"', "command is only"),
     ('level = "session"', 'level "session" needs command'),
@@ -79,12 +79,12 @@ def test_a_manifest_without_sign_in_has_none(tmp_path):
       'level = "session"\ncommand = "sign-in"\nentry_path = "/web/"',
       'entry_path is only for level "header"',
     ),
-    ('level = "handoff"', "sign_in.level"),
+    ('level = "handoff"', "sign_in.main.level"),
     (
       'level = "header"\nuser_header = "X-User"\nheaders = { X-S = "${nope}" }',
       "references ${nope}",
     ),
-    ('level = "credential"', "sign_in.level"),
+    ('level = "credential"', "sign_in.main.level"),
     (
       'level = "header"\nuser_header = "X-User"\nentry_path = "login"',
       "entry_path must be a path starting with a single /",
@@ -98,17 +98,33 @@ def test_a_manifest_without_sign_in_has_none(tmp_path):
       'entry_path = "/login?next=${proxy_secret}"',
       "it can only use ${return_path}",
     ),
-    ('level = "header"\nuser_header = "X User"', "sign_in.user_header"),
+    ('level = "header"\nuser_header = "X User"', "sign_in.main.user_header"),
     ('level = "session"\ncommand = "sign-in"\nopen_paths = ["/"]', "whole app"),
     ('level = "session"\ncommand = "sign-in"\nopen_paths = [""]', "whole app"),
     ('level = "session"\ncommand = "sign-in"\nlogin_paths = ["/"]', "whole app"),
+    (
+      'open_paths = ["/api/"]\n[sign_in.main.check]\npath = "me"\nheaders = ["X-T"]',
+      "check.path must be a path",
+    ),
+    ('open_paths = ["/api/"]\n[sign_in.main.check]\npath = "/me"', "check needs"),
+    ('[sign_in.main.check]\npath = "/me#x"\nquery = ["k"]', "check.path must be"),
+    ('[sign_in.main.check]\npath = "/m\u00e9"\nquery = ["k"]', "check.path must be"),
+    ('[sign_in.main.check]\npath = "/me"\nheaders = ["Cookie"]', "cannot hold Cookie"),
+    ('[sign_in.main.check]\npath = "/me"\nheaders = ["host"]', "cannot hold host"),
+    (
+      'level = "header"\nuser_header = "X-User"\n'
+      '[sign_in.main.check]\npath = "/me"\nheaders = ["x-user"]',
+      "a gateway sends itself",
+    ),
+    ('[sign_in.main.check]\npath = "/me"\nquery = ["a b"]', "parameter name"),
+    ('open_paths = ["/a/"]\n[sign_in.other]\nopen_paths = ["/a/"]', "not a route"),
   ],
 )
 def test_a_sign_in_section_that_does_not_fit_its_level_is_refused(
   tmp_path, sign_in, error
 ):
   with pytest.raises(ConfigError) as raised:
-    spec_of(tmp_path, f"{BASE}{COMMAND}\n[sign_in]\n{sign_in}\n")
+    spec_of(tmp_path, f"{BASE}{COMMAND}\n[sign_in.main]\n{sign_in}\n")
   assert error in str(raised.value)
 
 
@@ -125,6 +141,10 @@ def test_a_sign_in_section_that_does_not_fit_its_level_is_refused(
     "/api?x=1",
     "/api#x",
     "/api/*",
+    "/*/api",
+    "/api/*/",
+    "/api/**/x",
+    "/api/x*/y",
     "/api;x",
     "/api\\x",
     "/my api",
@@ -137,7 +157,7 @@ def test_a_sign_in_section_that_does_not_fit_its_level_is_refused(
 def test_an_open_path_that_is_not_a_plain_prefix_is_refused(tmp_path, path, key):
   sign_in = f'level = "session"\ncommand = "sign-in"\n{key} = [{path!r}]'
   with pytest.raises(ConfigError) as raised:
-    spec_of(tmp_path, f"{BASE}{COMMAND}\n[sign_in]\n{sign_in}\n")
+    spec_of(tmp_path, f"{BASE}{COMMAND}\n[sign_in.main]\n{sign_in}\n")
   assert f"{key} entry" in str(raised.value)
   assert "must be a path prefix" in str(raised.value)
 
@@ -146,14 +166,14 @@ def test_an_open_path_that_is_not_a_plain_prefix_is_refused(tmp_path, path, key)
 def test_an_open_path_in_upper_case_is_refused(tmp_path, key):
   sign_in = f'level = "session"\ncommand = "sign-in"\n{key} = ["/Users/Login"]'
   with pytest.raises(ConfigError) as raised:
-    spec_of(tmp_path, f"{BASE}{COMMAND}\n[sign_in]\n{sign_in}\n")
+    spec_of(tmp_path, f"{BASE}{COMMAND}\n[sign_in.main]\n{sign_in}\n")
   assert "matches paths in lower case: write '/users/login'" in str(raised.value)
 
 
 def test_open_paths_are_on_the_access_card(tmp_path):
   spec = spec_of(tmp_path, SESSION + 'open_paths = ["/api/", "/.well-known"]\n')
 
-  assert spec.sign_in.open_paths == ["/api/", "/.well-known"]
+  assert spec.routes["main"].sign_in.open_paths == ["/api/", "/.well-known"]
   card = [(i.level, i.summary) for i in access_card(spec) if i.category == "Sign-in"]
   assert ("caution", "open without gateway sign-in: /api/, /.well-known") in card
 
@@ -176,9 +196,9 @@ LOGIN_CARD = (
   ],
 )
 def test_open_and_login_paths_alone_need_no_level(tmp_path, paths, card):
-  spec = spec_of(tmp_path, BASE + f"\n[sign_in]\n{paths}\n")
+  spec = spec_of(tmp_path, BASE + f"\n[sign_in.main]\n{paths}\n")
 
-  assert spec.sign_in.level is None
+  assert spec.routes["main"].sign_in.level is None
   items = [(i.level, i.summary) for i in access_card(spec) if i.category == "Sign-in"]
   assert items == card
 
@@ -186,8 +206,8 @@ def test_open_and_login_paths_alone_need_no_level(tmp_path, paths, card):
 @pytest.mark.parametrize(
   "sign_in, error",
   [
-    ("", "needs a level, or open_paths or login_paths alone"),
-    ("open_paths = []", "needs a level, or open_paths or login_paths alone"),
+    ("", "needs a level, open_paths, login_paths or check"),
+    ("open_paths = []", "needs a level, open_paths, login_paths or check"),
     ('login_paths = ["/login"]\ncommand = "sign-in"', "command needs a level"),
     ('open_paths = ["/api/"]\nuser_header = "X-User"', "user_header needs a level"),
     ('open_paths = ["/api/"]\ncommand = "sign-in"', "command needs a level"),
@@ -196,7 +216,7 @@ def test_open_and_login_paths_alone_need_no_level(tmp_path, paths, card):
 )
 def test_a_sign_in_section_without_a_level_holds_only_paths(tmp_path, sign_in, error):
   with pytest.raises(ConfigError) as raised:
-    spec_of(tmp_path, f"{BASE}{COMMAND}\n[sign_in]\n{sign_in}\n")
+    spec_of(tmp_path, f"{BASE}{COMMAND}\n[sign_in.main]\n{sign_in}\n")
   assert error in str(raised.value)
 
 
@@ -251,14 +271,14 @@ def test_sign_in_test_refuses_an_app_without_sign_in(kelso_env):
   result = kelso_env.run("sign-in", "test", APP, "family")
 
   assert result.returncode != 0
-  assert "no [sign_in] section" in result.stderr
+  assert "no [sign_in.<route>] with a level" in result.stderr
 
 
 def test_a_session_level_manifest_parses(tmp_path):
   spec = spec_of(tmp_path, SESSION)
 
-  assert spec.sign_in.command == "sign-in"
-  assert spec.sign_in.config_refs == ()
+  assert spec.routes["main"].sign_in.command == "sign-in"
+  assert spec.routes["main"].sign_in.config_refs == ()
   card = [i.summary for i in access_card(spec) if i.category == "Sign-in"]
   assert "sign-in" in card[0]
 
@@ -270,3 +290,38 @@ def test_sign_in_test_does_not_run_a_session_command(kelso_env):
 
   assert result.returncode == 0, result.stderr
   assert "does not run it" in result.stdout
+
+
+TWO_ROUTES = (
+  HEADER.replace(
+    'routes = { main = { port = "9000" } }',
+    'routes = { main = { port = "9000" }, admin = { port = "9001" } }',
+  )
+  + COMMAND
+  + """
+[sign_in.admin]
+level = "session"
+command = "sign-in"
+"""
+)
+
+
+def test_each_route_has_its_own_sign_in(kelso_env, tmp_path):
+  _load(kelso_env, TWO_ROUTES)
+
+  unsure = kelso_env.run("sign-in", "test", APP, "family")
+  main = kelso_env.run("sign-in", "test", APP, "family", "--route", "main")
+  admin = kelso_env.run("sign-in", "test", APP, "family", "--route", "admin")
+  nowhere = kelso_env.run("sign-in", "test", APP, "family", "--route", "nope")
+
+  assert unsure.returncode != 0 and "--route: main, admin" in unsure.stderr
+  assert main.stdout.splitlines()[0] == "X-Forwarded-User: family"
+  assert f"kelso cmd {APP} sign-in" in admin.stdout
+  assert nowhere.returncode != 0 and "has no route 'nope'" in nowhere.stderr
+  card = [
+    i for i in access_card(spec_of(tmp_path, TWO_ROUTES)) if i.category == "Sign-in"
+  ]
+  assert [(i.source, i.summary.split(" level")[0]) for i in card] == [
+    (("sign_in", "main"), "route main: header"),
+    (("sign_in", "admin"), "route admin: session"),
+  ]

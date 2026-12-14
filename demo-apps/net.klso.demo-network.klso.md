@@ -107,7 +107,9 @@ def probe():
 
 class Page(BaseHTTPRequestHandler):
   def do_GET(self):
-    body = b"demo-network: run `kelso cmd demo-network probe` to see what it can reach\n"
+    body = (
+      b"demo-network: run `kelso cmd demo-network probe` to see what it can reach\n"
+    )
     self.send_response(200)
     self.send_header("Content-Type", "text/plain")
     self.send_header("Content-Length", str(len(body)))

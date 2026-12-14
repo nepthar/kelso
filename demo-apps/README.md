@@ -34,9 +34,9 @@ kelso start hello-world
 | [demo-danger](net.klso.demo-danger.klso.md) | Compose keys kelso warns about before loading |
 | [demo-login-password](net.klso.demo-login-password.klso.md) | Sign-in with one password and no username |
 | [demo-login-session](net.klso.demo-login-session.klso.md) | Sign-in posted as JSON, then a session cookie, as AdGuard Home does |
-| [demo-login-token](net.klso.demo-login-token.klso.md) | A token cookie, or `[sign_in]` by header on the login page, as Mealie does |
-| [demo-login-header](net.klso.demo-login-header.klso.md) | `[sign_in]` by a header on every request, with accounts made on sight, and an API path left open |
-| [demo-login-storage](net.klso.demo-login-storage.klso.md) | A token kept in `localStorage` and no cookie, as Jellyfin does; `[sign_in]` by a command at the session level |
+| [demo-login-token](net.klso.demo-login-token.klso.md) | A token cookie, or `[sign_in.<route>]` by header on the login page, as Mealie does |
+| [demo-login-header](net.klso.demo-login-header.klso.md) | `[sign_in.<route>]` by a header on every request, with accounts made on sight, and an API path left open |
+| [demo-login-storage](net.klso.demo-login-storage.klso.md) | A token kept in `localStorage` and no cookie, as Jellyfin does; `[sign_in.<route>]` by a command at the session level |
 
 ## Sign-in demos
 

@@ -224,7 +224,7 @@ class AppRunData:
   restricted: "Restricted | None" = None
   route_binds: tuple[str, ...] = ()
   port_binds: tuple[str, ...] = ()
-  sign_in: SignInEntry | None = None
+  sign_ins: Mapping[str, SignInEntry] = field(default_factory=dict)
   kelso_id: str = ""
   run_group: str = DEFAULT_RUN_GROUP
 
@@ -873,7 +873,9 @@ def build_run_data(
     issues=tuple(issues),
     network_mode=mode,
     restricted=restricted,
-    sign_in=spec.sign_in,
+    sign_ins={
+      name: route.sign_in for name, route in spec.routes.items() if route.sign_in
+    },
     route_binds=route_binds,
     port_binds=port_binds,
     kelso_id=kelso_id,
@@ -943,11 +945,13 @@ def moved_route_binds(spec: AppSpec, ctx: KelsoCtx) -> str | None:
   if not spec.routes or spec.network_mode == "host" or not compose_path.is_file():
     return None
   compose = yaml.safe_load(compose_path.read_text()) or {}
+  # Only routes follow route_address: a prometheus port is always on loopback.
+  routed = {str(route.host_port) for route in loaded_routes(spec.app, ctx).values()}
   bound: set[str] = set()
   for service in (compose.get("services") or {}).values():
     for port in service.get("ports") or ():
       parts = str(port).rsplit(":", 2)
-      if len(parts) == 3:
+      if len(parts) == 3 and parts[1] in routed:
         bound.add(parts[0].strip("[]"))
   try:
     current = set(ctx.config.route_address.addresses())

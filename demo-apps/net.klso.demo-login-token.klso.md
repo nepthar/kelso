@@ -10,7 +10,7 @@ only: a GET to `/login` carrying `X-Forwarded-User` with an existing account
 and `X-Demo-Proxy-Secret` with `proxy_secret` signs that account in and goes
 on to `redirect`. It never creates an account from the header. So a gateway
 signs a visitor in by sending those two headers and sending the browser to
-`/login` first, which is what `[sign_in]` says.
+`/login` first, which is what `[sign_in.<route>]` says.
 
 ```toml klso_path="manifest.toml"
 [app]
@@ -35,7 +35,7 @@ healthcheck = "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"
 [run.main.routes]
 main = { port = "8080" }
 
-[sign_in]
+[sign_in.main]
 level       = "header"
 user_header = "X-Forwarded-User"
 headers     = { X-Demo-Proxy-Secret = "${proxy_secret}" }

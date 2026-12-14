@@ -99,6 +99,7 @@ class AppRoute:
   admin: bool
   scheme: Scheme
   desc: str = ""
+  sign_in: SignInEntry | None = None
 
   def subdomain(self, app_subdomain: str) -> str:
     prefix = "" if self.route_name == PRIMARY_ROUTE_NAME else f"{self.route_name}-"
@@ -219,10 +220,6 @@ class AppSpec:
   def network_mode(self) -> str:
     return self.manifest.app.network_mode
 
-  @property
-  def sign_in(self) -> SignInEntry | None:
-    return self.manifest.sign_in
-
 
 def _build(manifest: Manifest, app: AppID) -> AppSpec:
   # `_validate_config` already refused a name in both sections. A manifest entry
@@ -327,6 +324,7 @@ def _resolve_run_units(
           admin=route.admin,
           scheme=route.scheme,
           desc=route.desc,
+          sign_in=manifest.sign_in.get(name),
         )
         for name, route in run_entry.routes.items()
       },

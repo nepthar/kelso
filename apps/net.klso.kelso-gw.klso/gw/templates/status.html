@@ -60,7 +60,7 @@
   <tr><td class="name">{{ out("https://" ~ auth_host ~ "/", auth_host) }}</td><td>sign-in host</td><td></td><td class="mono muted">this gateway</td><td></td></tr>
   {% for r in routes %}
   <tr><td class="name">{{ out("https://" ~ r.host ~ "/", r.host) }}</td><td>{{ r.app.name }}</td>
-    <td>{% if r.access.paused %}{{ status("paused", "attention") }}{% elif r.access.auth %}{{ status("on", "ok") }}{% endif %}</td><td class="mono muted">{{ r.upstream }}</td><td>{{ "you" if r.app.made_by[r.host] == "admin" else r.app.made_by[r.host] }}</td></tr>
+    <td>{% if r.access.paused %}{{ status("paused", "attention") }}{% elif r.access.auth %}{{ status("on", "ok") }}{% endif %}</td><td class="mono muted">{{ r.upstream }}</td><td>{{ "you" if r.app.routes[r.host].made_by == "admin" else r.app.routes[r.host].made_by }}</td></tr>
   {% endfor %}
   </tbody>
 </table></div>
@@ -99,6 +99,27 @@
 </table></div>
 {% else %}
 {{ empty("No one is signed in.") }}
+{% endif %}
+{% endcall %}
+
+{% call card("App sessions by token", note="Phone and TV apps the gateway let through because the app accepted their token, in the last hour. The gateway cannot end one: revoke the device in the app.") %}
+{% if checked %}
+<div class="scroll"><table>
+  <thead><tr><th>Session</th><th>Address</th><th>Client</th><th>Last seen</th><th>First seen</th></tr></thead>
+  <tbody>
+  {% for c, app in checked %}
+  <tr>
+    <td class="name">{{ app.name }} session</td>
+    <td class="mono">{{ c.address }}</td>
+    <td>{{ c.agents | join(", ") }}</td>
+    <td class="mono muted" title="{{ c.last_seen | when }}">{{ c.last_seen | ago }}</td>
+    <td class="mono muted" title="{{ c.first_seen | when }}">{{ c.first_seen | ago }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+{{ empty("No app has vouched for a client in the last hour.") }}
 {% endif %}
 {% endcall %}
 

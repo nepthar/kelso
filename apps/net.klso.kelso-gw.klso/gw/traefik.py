@@ -41,7 +41,7 @@ def traefik_config(loaded_apps, access, domain: str, auth_host: str) -> dict:
     key = re.sub(r"[^a-z0-9]", "-", app.id.lower())
     paused = app.id in access and access[app.id].paused
     if paused:
-      for i, (host, _) in enumerate(app.routes):
+      for i, host in enumerate(app.routes):
         routers[f"{key}-{i}"] = {
           "entryPoints": ["websecure"],
           "rule": f"Host(`{host}`)",
@@ -52,23 +52,25 @@ def traefik_config(loaded_apps, access, domain: str, auth_host: str) -> dict:
       continue
     gateway = app.id in access and access[app.id].auth
     internet = app.id in access and access[app.id].internet
-    asks = gateway or not internet or bool(app.login_paths)
-    if asks:
-      names = ["Cookie", *app.header_names] if gateway else []
-      middlewares[f"{key}-auth"] = {
-        "forwardAuth": {
-          "address": f"{MAIN}/forward-auth",
-          "authResponseHeaders": names,
-          "trustForwardHeader": False,
-          "maxResponseBodySize": 65536,
-        }
-      }
-    if app.header_names:
-      # An empty value removes the header: only the gateway may say who is signed in.
-      strip = {"customRequestHeaders": dict.fromkeys(app.header_names, "")}
-      middlewares[f"{key}-strip"] = {"headers": strip}
-    for i, (host, upstream) in enumerate(app.routes):
+    for i, route in enumerate(app.routes.values()):
       name = f"{key}-{i}"
+      host, upstream, sign_in = route.host, route.upstream, route.sign_in
+      asks = gateway or not internet or bool(sign_in.login_paths)
+      if asks:
+        names = ["Cookie", *sign_in.header_names] if gateway else []
+        middlewares[f"{name}-auth"] = {
+          "forwardAuth": {
+            "address": f"{MAIN}/forward-auth",
+            "authResponseHeaders": names,
+            "trustForwardHeader": False,
+            "maxResponseBodySize": 65536,
+          }
+        }
+      if sign_in.header_names:
+        # An empty value removes the header: only the gateway may say who is
+        # signed in.
+        strip = {"customRequestHeaders": dict.fromkeys(sign_in.header_names, "")}
+        middlewares[f"{name}-strip"] = {"headers": strip}
       services[name] = {"loadBalancer": {"servers": [{"url": upstream}]}}
       if upstream.startswith("https:"):
         services[name]["loadBalancer"]["serversTransport"] = "gw-any-cert"
@@ -77,7 +79,7 @@ def traefik_config(loaded_apps, access, domain: str, auth_host: str) -> dict:
         "rule": f"Host(`{host}`)",
         "service": name,
       }
-      wares = [f"{key}-strip"] * bool(app.header_names) + [f"{key}-auth"] * asks
+      wares = [f"{name}-strip"] * bool(sign_in.header_names) + [f"{name}-auth"] * asks
       if wares:
         routers[name]["middlewares"] = wares
       if gateway:

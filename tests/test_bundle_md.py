@@ -191,7 +191,7 @@ def test_status_md_bundle_by_path(kelso_env):
 
 def test_the_immich_bundle_leaves_its_api_open():
   bundle = Path(__file__).parent.parent / "apps" / "net.klso.immich.klso.md"
-  sign_in = load_bundle(bundle).app_spec().sign_in
+  sign_in = load_bundle(bundle).app_spec().routes["main"].sign_in
 
   assert sign_in.level is None
   assert sign_in.open_paths == ["/api/", "/.well-known/immich"]
@@ -199,14 +199,18 @@ def test_the_immich_bundle_leaves_its_api_open():
 
 def test_the_jellyfin_bundle_leaves_its_client_sign_in_open():
   bundle = Path(__file__).parent.parent / "apps" / "net.klso.jellyfin.klso.md"
-  sign_in = load_bundle(bundle).app_spec().sign_in
+  sign_in = load_bundle(bundle).app_spec().routes["main"].sign_in
 
   assert sign_in.level == "session"
   assert sign_in.open_paths == [
     "/system/info/public",
     "/users/public",
     "/quickconnect/connect",
+    "/quickconnect/enabled",
     "/branding/configuration",
+    "/branding/splashscreen",
+    "/userimage",
+    "/items/*/images",
   ]
   assert sign_in.login_paths == [
     "/users/authenticatebyname",

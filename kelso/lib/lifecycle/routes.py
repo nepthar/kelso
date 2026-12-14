@@ -84,11 +84,12 @@ def register_app_routes(run_data: AppRunData, ctx: KelsoCtx) -> None:
     provider.register_route(
       RouteSpec(
         app=run_data.app,
+        name=route_name,
         port=host_port,
         subdomain=route.subdomain,
         domain=domain,
         scheme=route.scheme,
-        sign_in=run_data.sign_in,
+        sign_in=run_data.sign_ins.get(route_name),
       )
     )
     logger.info(

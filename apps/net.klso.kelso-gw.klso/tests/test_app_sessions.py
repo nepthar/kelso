@@ -245,7 +245,7 @@ def test_a_cookie_value_is_sent_as_it_is_and_expires_in_is_bounded(
 
 def test_an_app_whose_token_was_deleted_is_not_asked_of_this_host(gateway, kelsod):
   with pytest.raises(RuntimeError, match="was deleted"):
-    asyncio.run(gateway.kelsod.end_sign_in("net.klso.far@gone", "abc"))
+    asyncio.run(gateway.kelsod.end_sign_in("net.klso.far@gone", "main", "abc"))
   assert kelsod["asked"] == []
 
 
@@ -410,7 +410,7 @@ def test_signing_out_ends_the_app_session(gateway, visitor, kelsod):
   asyncio.run(gateway.sessions.sweep())
 
   assert ends(kelsod) == [
-    {"do": "end", "app": STORAGE, "session_id": started["session_id"]}
+    {"do": "end", "app": STORAGE, "route": "main", "session_id": started["session_id"]}
   ]
   assert gateway.store.q("SELECT * FROM app_sessions") == []
 
@@ -455,7 +455,7 @@ def test_a_session_level_app_gets_no_auth_response_headers_but_cookie(gateway):
     "http"
   ]
 
-  auth = http["middlewares"]["net-klso-demo-login-storage-auth"]["forwardAuth"]
+  auth = http["middlewares"]["net-klso-demo-login-storage-0-auth"]["forwardAuth"]
   assert auth["authResponseHeaders"] == ["Cookie"]
 
 
@@ -501,3 +501,14 @@ def test_an_end_that_keeps_failing_is_said_once(gateway, visitor, kelsod, caplog
     asyncio.run(gateway.sessions.sweep())
     asyncio.run(gateway.sessions.sweep())
   assert len([r for r in caplog.records if "app session" in r.message]) == 1
+
+
+def test_an_app_session_follows_its_routes_new_name(gateway):
+  store = gateway.store
+  _, sid = store.new_visitor_session("10.0.0.9", "agent")
+
+  first = store.make_app_session(sid, "net.klso.a", "a.example.com", "main")
+  again = store.make_app_session(sid, "net.klso.a", "a.example.com", "web")
+
+  assert first == again
+  assert [row["route"] for row in store.q("SELECT route FROM app_sessions")] == ["web"]

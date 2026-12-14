@@ -142,7 +142,7 @@ still answered through kelso-gw on that host.
   because Traefik replaces that header. None of this has been checked on a
   live host.
 - **An app's `open_paths` and `login_paths` skip the gateway's sign-in.** Its
-  bundle lists them in `[sign_in]`, for API clients, `/.well-known/` files and
+  bundle lists them in `[sign_in.<route>]`, for API clients, `/.well-known/` files and
   the app's own login, and the app's access card shows them before it loads.
   Anyone on the LAN reaches those paths, and the internet too once you turn
   on "open and login paths too" for the app, with no cookies and no account
@@ -158,6 +158,15 @@ still answered through kelso-gw on that host.
   no login paths skips the gateway service and that check. The gateway's
   Routes page lists both for each app. Details are in
   [the sign-in protocol](sign-in.md#paths-kelso-gw-leaves-open).
+- **An app's own token gets a client past the gateway's sign-in, where the
+  bundle has a `check`.** A request carrying one in a header or parameter the
+  bundle names passes once the app's check path has said it is real, and for
+  five minutes after without asking again. The gateway then relies on the app
+  to refuse a token it has since revoked. Anyone who gets the open paths can
+  make the gateway ask the app about a token they made up: 20 refusals a
+  minute per address and 200 per app, counted with login paths. A flood of
+  made-up tokens can use up an app's 200; until the minute is out, a real
+  client whose answer has lapsed is refused with `429`.
 - **A domain account is a password and nothing else.** No second factor:
   someone who learns the password is in.
 - **The gateway will not stay up through a flood aimed at it.** It is meant to

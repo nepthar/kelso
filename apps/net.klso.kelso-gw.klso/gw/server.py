@@ -10,6 +10,7 @@ from pathlib import Path
 
 import admin
 import app_sessions
+import check
 import db
 import metrics
 import throttle
@@ -101,6 +102,7 @@ class Gateway:
     self.throttle = throttle.Throttle(limit_of, on_lockout=self.metrics.lockout)
     # Apart, so a flood on login paths cannot fill the bins of domain accounts.
     self.login_throttle = throttle.Throttle(limit_of, on_lockout=self.metrics.lockout)
+    self.checks = check.Checks()
     self.sessions = app_sessions.AppSessions(self.store, self.kelsod)
     self.store.set_on_sign_ins_ended(self.sessions.wake)
     self.web = web.Web(

@@ -40,7 +40,7 @@ main = { port = "8080" }
 cmd  = "python /demo/sign_in.py"
 desc = "Answers a gateway's sign-in request, JSON on stdin"
 
-[sign_in]
+[sign_in.main]
 level    = "session"
 command  = "sign-in"
 accounts = ["alice", "bob", "family"]

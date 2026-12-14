@@ -2,20 +2,42 @@
 and leaves the token's name in `request.state.made_by`.
 """
 
+from typing import Literal
+
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 
 import apps
 
 
+class CheckPayload(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
+  path: str
+  headers: list[str] = []
+  query: list[str] = []
+
+
+class SignInPayload(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
+  level: Literal["header", "session"] | None = None
+  header_names: list[str] = []
+  accounts: list[str] = []
+  open_paths: list[str] = []
+  login_paths: list[str] = []
+  check: CheckPayload | None = None
+
+
 class RoutePayload(BaseModel):
   app: str
+  name: str = "main"
   domain: str
   address: str
   port: int
-  scheme: str = "http"
-  sign_in: dict | None = None
+  scheme: Literal["http", "https"] = "http"
+  sign_in: SignInPayload | None = None
 
 
 def build_api_router(gw) -> APIRouter:
@@ -70,17 +92,29 @@ def build_api_router(gw) -> APIRouter:
       )
     if reason := _token_refusal(who, body):
       return JSONResponse({"error": reason}, status_code=403)
+    check = body.sign_in.check if body.sign_in else None
     for key in ("open_paths", "login_paths"):
-      paths = (body.sign_in or {}).get(key, [])
-      if not isinstance(paths, list) or not all(map(apps.open_path_ok, paths)):
+      paths = getattr(body.sign_in, key, [])
+      if not all(map(apps.open_path_ok, paths)):
         return JSONResponse(
           {
-            "error": f"sign_in.{key} must be paths such as /api/, not / alone, "
+            "error": f"sign_in.{key} must be paths such as /api/ or "
+            "/items/*/images, not / alone, "
             "in lower-case letters, digits, -, ., _ and ~, as paths are matched "
             "in lower case"
           },
           status_code=400,
         )
+    sent = body.sign_in.header_names if body.sign_in else []
+    if check and not apps.check_ok(check.path, check.headers, check.query, sent):
+      return JSONResponse(
+        {
+          "error": "sign_in.check needs a path starting with one /, with no # "
+          "or spaces, and headers or query: the names a client's token arrives "
+          "under, never Cookie, Host or a header the gateway sends"
+        },
+        status_code=400,
+      )
     # The token's name in the key stops a token replacing others' routes.
     app = routes.app_key(body.app, who)
     existing = store.route(sub)
@@ -100,8 +134,9 @@ def build_api_router(gw) -> APIRouter:
       body.address,
       body.port,
       body.scheme,
-      body.sign_in,
+      body.sign_in.model_dump() if body.sign_in else None,
       made_by=who,
+      name=body.name,
     )
     kelsod.clear_cache(app)
     gw.write_traefik()
