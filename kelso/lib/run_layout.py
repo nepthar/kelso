@@ -224,7 +224,7 @@ class AppRunData:
   restricted: "Restricted | None" = None
   route_binds: tuple[str, ...] = ()
   port_binds: tuple[str, ...] = ()
-  sign_in: SignInEntry | None = None
+  sign_ins: Mapping[str, SignInEntry] = field(default_factory=dict)
   kelso_id: str = ""
   run_group: str = DEFAULT_RUN_GROUP
 
@@ -873,7 +873,9 @@ def build_run_data(
     issues=tuple(issues),
     network_mode=mode,
     restricted=restricted,
-    sign_in=spec.sign_in,
+    sign_ins={
+      name: route.sign_in for name, route in spec.routes.items() if route.sign_in
+    },
     route_binds=route_binds,
     port_binds=port_binds,
     kelso_id=kelso_id,

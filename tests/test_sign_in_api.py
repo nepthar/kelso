@@ -37,7 +37,13 @@ def _client(kelso_env) -> TestClient:
 
 
 def _start(host, app, **more):
-  request = {"do": "start", "app": str(app), "accepts": ["headers"], **more}
+  request = {
+    "do": "start",
+    "app": str(app),
+    "route": "main",
+    "accepts": ["headers"],
+    **more,
+  }
   return _client(host).post("/sign-in", json=request)
 
 
@@ -57,14 +63,25 @@ def test_start_gives_an_accounts_headers_and_entry_path(host):
     "entry_path": "/login?redirect=${return_path}",
   }
   assert _start(host, RECIPES).json() == {}
-  ended = {"do": "end", "app": str(RECIPES), "session_id": "k3Jx0pQ9vTz1"}
+  ended = {
+    "do": "end",
+    "app": str(RECIPES),
+    "route": "main",
+    "session_id": "k3Jx0pQ9vTz1",
+  }
   assert _client(host).post("/sign-in", json=ended).json() == {}
 
 
 def test_start_fails_when_the_gateway_cannot_apply_headers(host):
   _ok(host, "config", RECIPES, "route.main=home")
   _ok(host, "start", RECIPES)
-  request = {"do": "start", "app": str(RECIPES), "account": "family", "accepts": []}
+  request = {
+    "do": "start",
+    "app": str(RECIPES),
+    "route": "main",
+    "account": "family",
+    "accepts": [],
+  }
 
   response = _client(host).post("/sign-in", json=request)
 
@@ -219,7 +236,7 @@ routes = { main = { port = "9001" } }
 [commands.sign-in]
 cmd = "python /app/sign_in.py"
 
-[sign_in]
+[sign_in.main]
 level = "session"
 command = "sign-in"
 accounts = ["alice"]
@@ -248,7 +265,13 @@ def _fake_command(monkeypatch, returncode=0, stdout="{}", stderr=""):
 
 
 def _session(host, **more):
-  request = {"do": "start", "app": STORAGE, "session_id": "s1", "accepts": ACCEPTS}
+  request = {
+    "do": "start",
+    "app": STORAGE,
+    "route": "main",
+    "session_id": "s1",
+    "accepts": ACCEPTS,
+  }
   return _client(host).post("/sign-in", json=request | more)
 
 
@@ -264,6 +287,7 @@ def test_a_session_level_start_runs_the_command_with_the_request(storage, monkey
   assert sent == {
     "do": "start",
     "app": STORAGE,
+    "route": "main",
     "account": "alice",
     "session_id": "s1",
     "origin": "https://s.home.example",
@@ -274,7 +298,7 @@ def test_a_session_level_start_runs_the_command_with_the_request(storage, monkey
 def test_a_session_level_end_runs_the_command(storage, monkeypatch):
   calls = _fake_command(monkeypatch)
 
-  ended = {"do": "end", "app": STORAGE, "session_id": "s1"}
+  ended = {"do": "end", "app": STORAGE, "route": "main", "session_id": "s1"}
   assert _client(storage).post("/sign-in", json=ended).json() == {}
   assert calls[0][1] == ended
 
@@ -347,6 +371,7 @@ def test_a_session_level_route_names_no_headers(host, monkeypatch):
     "accounts": ["alice"],
     "open_paths": [],
     "login_paths": [],
+    "check": None,
   }
 
 
@@ -360,7 +385,7 @@ network_mode = "open"
 image = "alpine:latest"
 routes = { main = { port = "9000" } }
 
-[sign_in]
+[sign_in.main]
 open_paths = ["/api/", "/.well-known/photos"]
 login_paths = ["/auth/login"]
 """
@@ -380,13 +405,12 @@ def test_an_app_with_only_open_paths_sends_them_and_refuses_accounts(host, monke
     "accounts": [],
     "open_paths": ["/api/", "/.well-known/photos"],
     "login_paths": ["/auth/login"],
+    "check": None,
   }
   assert _start(host, PHOTOS).json() == {}
   refused = _start(host, PHOTOS, account="alice").json()
-  assert refused == {
-    "refused": f"{PHOTOS}'s [sign_in] has no level, only open_paths or login_paths"
-  }
-  assert "no level" in host.run("sign-in", "test", PHOTOS, "alice").stderr
+  assert refused == {"refused": f"{PHOTOS}'s [sign_in.main] has no level"}
+  assert "with a level" in host.run("sign-in", "test", PHOTOS, "alice").stderr
 
 
 @pytest.mark.parametrize(

@@ -531,8 +531,8 @@ def test_an_app_with_its_sign_in_off_still_counts_its_logins(gateway, visitor):
   ],
 )
 def test_a_path_is_matched_in_lower_case(uri, kind):
-  app = apps.App("a", open_paths=["/api"], login_paths=["/api/login"])
-  assert app.path_kind(uri) is kind
+  sign_in = apps.SignIn(open_paths=["/api"], login_paths=["/api/login"])
+  assert sign_in.path_kind(uri) is kind
 
 
 def test_a_signed_in_browser_keeps_its_sign_in_on_an_open_path(gateway, visitor):
@@ -708,3 +708,108 @@ def test_the_internet_gets_open_and_login_paths_only_when_the_operator_says(
   token, _ = sign_in(visitor)
   cookie = f"__Host-kelso_gw_host={token}"
   assert ask_for(visitor, "/recipes", cookie, **INTERNET).status_code == 200
+
+
+CHECK = {
+  "path": "/users/me",
+  "headers": ["Authorization", "X-Token"],
+  "query": ["api_key"],
+}
+ANSWERS = {"Bearer good": 200, "good": 200, "go od": 204, "broken": 500, "down": None}
+
+
+def setup_checked_mealie(gw):
+  setup_mealie(gw)
+  gw.store.put_route(
+    "mealie",
+    "net.klso.mealie",
+    "example.com",
+    "127.0.0.1",
+    41003,
+    "http",
+    MEALIE_SIGN_IN | {"check": CHECK},
+    "kelso",
+  )
+  asked = []
+
+  def probe(upstream, path, token):
+    asked.append((upstream, path, token))
+    status = ANSWERS.get(token[2], 401)
+    if status is None:
+      raise OSError("connection refused")
+    return status
+
+  gw.checks._probe = probe
+  return asked
+
+
+@pytest.mark.parametrize(
+  "uri, sent, token, status",
+  [
+    (
+      "/items",
+      {"authorization": "Bearer good"},
+      ("header", "Authorization", "Bearer good"),
+      200,
+    ),
+    ("/items", {"x-token": "good"}, ("header", "X-Token", "good"), 200),
+    ("/socket?api_key=go%20od", {}, ("query", "api_key", "go od"), 200),
+    ("/items", {"x-token": "stolen"}, ("header", "X-Token", "stolen"), 401),
+    ("/items", {"x-token": "broken"}, ("header", "X-Token", "broken"), 502),
+    ("/items", {"x-token": "down"}, ("header", "X-Token", "down"), 502),
+  ],
+)
+def test_a_token_is_checked_with_the_app_once(
+  gateway, visitor, uri, sent, token, status
+):
+  asked = setup_checked_mealie(gateway)
+  cookie = "__Host-kelso_gw_state=s; app=1"
+
+  first = ask_for(visitor, uri, cookie, **sent)
+  again = ask_for(visitor, uri, cookie, **sent)
+
+  assert first.status_code == again.status_code == status
+  assert asked[0] == ("http://host.docker.internal:41003", "/users/me", token)
+  assert len(asked) == (2 if status == 502 else 1)
+  if status == 200:
+    assert first.headers["cookie"] == "app=1"
+    assert "x-forwarded-user" not in first.headers
+
+
+def test_a_request_with_no_token_is_not_checked(gateway, visitor):
+  asked = setup_checked_mealie(gateway)
+
+  assert ask_for(visitor, "/items?other=1", **{"x-other": "good"}).status_code == 401
+  assert asked == []
+
+
+def test_a_token_is_for_where_open_paths_are_and_counted_like_a_login(gateway, visitor):
+  asked = setup_checked_mealie(gateway)
+  good = {"x-token": "good"}
+  gateway.store.set_internet("net.klso.mealie", True, False)
+
+  assert ask_for(visitor, "/items", **INTERNET, **good).status_code == 401
+  assert asked == []
+
+  gateway.store.set_internet("net.klso.mealie", True, True)
+  assert ask_for(visitor, "/items", **INTERNET, **good).status_code == 200
+  for n in range(3):
+    assert ask_for(visitor, "/items", **{"x-token": f"guess{n}"}).status_code == 401
+  refused = ask_for(visitor, "/items", **{"x-token": "guess3"})
+  assert refused.status_code == 429 and refused.headers["retry-after"]
+  assert ask_for(visitor, "/items", **good).status_code == 200
+  assert len(asked) == 4
+
+
+def test_checks_at_once_share_one_question(gateway):
+  import asyncio
+
+  asked = setup_checked_mealie(gateway)
+  token = ("header", "X-Token", "good")
+
+  async def three():
+    ask = gateway.checks.ask
+    return await asyncio.gather(*(ask("h", "http://a:1", "/me", token) for _ in "abc"))
+
+  assert asyncio.run(three()) == [True, True, True]
+  assert len(asked) == 1

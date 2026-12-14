@@ -10,7 +10,7 @@ place metadata.
 
 ## Behind a gateway
 
-A TV or phone app cannot answer a gateway's passcode page, so `[sign_in]`
+A TV or phone app cannot answer a gateway's passcode page, so `[sign_in.main]`
 leaves open the paths these apps use to find the server and sign in: its
 public info, the public user list, branding, Quick Connect and the password
 login. The password login and starting or using a Quick Connect code are login
@@ -19,10 +19,14 @@ refuses an address that sends too many. `/QuickConnect/Connect` only reads a
 code's state, and clients ask it again and again while they wait, so it is
 open and not counted.
 
-TODO: this is not enough yet. After signing in, a TV or phone app's calls are
-still stopped by the gateway, so today those apps need Jellyfin's auth gateway
-turned off. See "Jellyfin's TV and phone apps behind the auth gateway" in
-`docs/roadmap.md`.
+After it signs in, such an app sends Jellyfin's token with every call, in
+`Authorization`, `X-Emby-Authorization`, `X-Emby-Token` or `?api_key=`. `check`
+has a gateway ask Jellyfin's `/Users/Me` whether a token is real, and let its
+requests through when it is.
+
+TODO: not tried against real TV and phone apps yet. To find out: whether
+`/Users/Me` answers 200 for every form of token they send, whether `/socket`
+passes, and whether they fetch posters (`/Items/<id>/Images/`) with no token.
 
 ## manifest.toml
 ```toml klso_path="manifest.toml"
@@ -74,7 +78,7 @@ cmd      = "python /sign_in.py"
 run_unit = "sign-in"
 desc     = "Answers a gateway's sign-in request, JSON on stdin"
 
-[sign_in]
+[sign_in.main]
 level   = "session"
 command = "sign-in"
 open_paths = [
@@ -88,6 +92,11 @@ login_paths = [
   "/users/authenticatewithquickconnect",
   "/quickconnect/initiate",
 ]
+
+[sign_in.main.check]
+path    = "/Users/Me"
+headers = ["Authorization", "X-Emby-Authorization", "X-Emby-Token"]
+query   = ["api_key"]
 ```
 
 ## sign_in.py

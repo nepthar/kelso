@@ -31,7 +31,7 @@ log     = { kind = "logs", desc = "Traefik's access log, shown on the Status pag
 acme    = { kind = "data", desc = "The domain's certificate and its Let's Encrypt account" }
 
 [connections]
-sign_in = { kind = "kelso.sign_in", desc = "Starts app sign-ins for apps whose bundle declares [sign_in]" }
+sign_in = { kind = "kelso.sign_in", desc = "Starts app sign-ins for apps whose bundle declares [sign_in.<route>]" }
 app     = { kind = "kelso.app", desc = "Reads this gateway's recorded metrics for the Status page, and app icons for the Routes page" }
 
 [run.main]
@@ -42,6 +42,11 @@ cmd     = ["/app/start.sh"]
 mem_limit = "256m"
 volumes = { gw = "/app", venv = "/venv", data = "/data", traefik = "/traefik", log = "/log" }
 healthcheck = ["python", "-c", "import socket; socket.create_connection(('localhost', 8000), 3)"]
+
+[run.main.compose]
+# Checks a client's token at an app whose route_address is loopback, as the
+# proxy reaches it.
+extra_hosts = ["host.docker.internal:host-gateway"]
 
 [run.main.env]
 KELSO_GATEWAY_SOCKET   = "${conn.sign_in.socket}"

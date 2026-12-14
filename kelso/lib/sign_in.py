@@ -1,4 +1,5 @@
-"""Signing a visitor in to an app as one of its accounts, from its `[sign_in]`.
+"""Signing a visitor in to an app as one of its accounts, from a route's
+`[sign_in.<route>]`.
 
 Kelso works out what a sign-in takes; a gateway app decides who gets one.
 """
@@ -42,10 +43,10 @@ class NoSignIn:
 SignIn = HeaderSignIn | SessionSignIn | NoSignIn
 
 
-def sign_in(spec: AppSpec, account: str, ctx: KelsoCtx) -> SignIn:
-  entry = spec.sign_in
-  if reason := _no_sign_in(spec):
+def sign_in(spec: AppSpec, route: str, account: str, ctx: KelsoCtx) -> SignIn:
+  if reason := _no_sign_in(spec, route):
     return NoSignIn(reason)
+  entry = spec.routes[route].sign_in
   assert entry is not None
   _check_account(spec, entry, account)
   if entry.level == "session":
@@ -63,22 +64,40 @@ def sign_in(spec: AppSpec, account: str, ctx: KelsoCtx) -> SignIn:
   return HeaderSignIn(headers, frozenset(secret), entry.entry_path)
 
 
-def _no_sign_in(spec: AppSpec) -> str | None:
-  if spec.sign_in is None:
-    return f"{spec.app}'s manifest has no [sign_in] section"
-  if spec.sign_in.level is None:
-    return f"{spec.app}'s [sign_in] has no level, only open_paths or login_paths"
+def _no_sign_in(spec: AppSpec, route: str) -> str | None:
+  if route not in spec.routes:
+    return f"{spec.app} has no route {route!r}"
+  entry = spec.routes[route].sign_in
+  if entry is None:
+    return f"{spec.app}'s manifest has no [sign_in.{route}] section"
+  if entry.level is None:
+    return f"{spec.app}'s [sign_in.{route}] has no level"
   return None
 
 
-def on_sign_in_gateway(spec: AppSpec, ctx: KelsoCtx) -> bool:
+def sign_in_route(spec: AppSpec) -> str:
+  routes = [
+    name for name, route in spec.routes.items() if route.sign_in and route.sign_in.level
+  ]
+  if not routes:
+    raise ValueError(f"{spec.app}'s manifest has no [sign_in.<route>] with a level")
+  if len(routes) > 1:
+    raise ValueError(
+      f"{spec.app} signs visitors in on several routes; pick one with --route: "
+      + ", ".join(routes)
+    )
+  return routes[0]
+
+
+def on_sign_in_gateway(spec: AppSpec, ctx: KelsoCtx, route: str | None = None) -> bool:
   providers = ctx.config.gateway_providers
   return any(
     tag in providers
     and (cls := PROVIDERS.get(providers[tag].kind)) is not None
     and cls.SUPPORTS_SIGN_IN
-    for route in loaded_routes(spec.app, ctx).values()
-    for tag in route.providers
+    for name, assigned in loaded_routes(spec.app, ctx).items()
+    if route in (None, name)
+    for tag in assigned.providers
   )
 
 
@@ -100,7 +119,7 @@ def _config_values(spec: AppSpec, entry: SignInEntry, ctx: KelsoCtx) -> dict[str
     value = resolve_value(spec, store, name).value
     if not value:
       raise ValueError(
-        f"{spec.app}: [sign_in] headers needs config {name}, which is unset. "
+        f"{spec.app}: [sign_in.<route>] headers needs config {name}, which is unset. "
         f"Set it with `kelso config {spec.app} {name}="
         f"{'-' if config.secret else '<value>'}`"
       )
@@ -144,15 +163,18 @@ def answer(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
     return _start(request, ctx)
   if do == "end":
     spec = _asked_app(request, ctx)
-    if spec.sign_in is None or spec.sign_in.level != "session":
+    route = spec.routes.get(_route(request))
+    entry = route.sign_in if route else None
+    if entry is None or entry.level != "session":
       return {}
     # Skips on_sign_in_gateway so a gateway can still end sessions after unrouting an app.
     payload = {
       "do": "end",
       "app": str(spec.app),
+      "route": route.route_name,
       "session_id": request.get("session_id"),
     }
-    return _run_command(spec, payload, ctx)
+    return _run_command(spec, entry, payload, ctx)
   raise ValueError(f"kelso does not know the request {do!r}")
 
 
@@ -161,6 +183,13 @@ def _accepts(request: dict[str, Any]) -> list[str]:
   if not isinstance(raw, list) or not all(isinstance(part, str) for part in raw):
     raise ValueError("accepts must be a list of part names")
   return raw
+
+
+def _route(request: dict[str, Any]) -> str:
+  route = request.get("route")
+  if not isinstance(route, str):
+    raise ValueError("A sign-in request names the app's route")
+  return route
 
 
 def _origin(request: dict[str, Any]) -> str | None:
@@ -191,34 +220,38 @@ def _asked_app(request: dict[str, Any], ctx: KelsoCtx) -> AppSpec:
 
 def _start(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
   spec = _asked_app(request, ctx)
-  if not on_sign_in_gateway(spec, ctx):
+  route = _route(request)
+  if not on_sign_in_gateway(spec, ctx, route):
     return {
-      "refused": f"{spec.app} has no route on a gateway provider that signs visitors in"
+      "refused": f"{spec.app}'s route {route} is not on a gateway provider that "
+      "signs visitors in"
     }
   account = request.get("account")
   if account is None:
     return {}
-  if reason := _no_sign_in(spec):
+  if reason := _no_sign_in(spec, route):
     return {"refused": reason}
-  assert spec.sign_in is not None
+  entry = spec.routes[route].sign_in
+  assert entry is not None
   try:
-    _check_account(spec, spec.sign_in, account)
+    _check_account(spec, entry, account)
   except ValueError as e:
     return {"refused": str(e)}
   accepts = _accepts(request)
   origin = _origin(request)
-  found = sign_in(spec, account, ctx)
+  found = sign_in(spec, route, account, ctx)
   if isinstance(found, SessionSignIn):
     payload: dict[str, Any] = {
       "do": "start",
       "app": str(spec.app),
+      "route": route,
       "account": account,
       "session_id": request.get("session_id"),
       "accepts": accepts,
     }
     if origin is not None:
       payload["origin"] = origin
-    return _run_command(spec, payload, ctx)
+    return _run_command(spec, entry, payload, ctx)
   assert isinstance(found, HeaderSignIn)
   if "headers" not in accepts:
     raise ValueError(
@@ -237,12 +270,14 @@ COMMAND_SECONDS = 15
 _LONGEST_SECONDS = 10 * 365 * 86400
 
 
-def _run_command(spec: AppSpec, request: dict[str, Any], ctx: KelsoCtx) -> dict:
+def _run_command(
+  spec: AppSpec, entry: SignInEntry, request: dict[str, Any], ctx: KelsoCtx
+) -> dict:
   # Its output holds secrets: never log it.
   if not request.get("session_id"):
     raise ValueError(f"{spec.app} starts an app session, which needs a session_id")
-  assert spec.sign_in is not None and spec.sign_in.command is not None
-  command = spec.commands[spec.sign_in.command]
+  assert entry.command is not None
+  command = spec.commands[entry.command]
   state = ctx.run_state(spec.app)
   running = {c.run_unit for c in state.containers if c.state.lower() == "running"}
   if command.run_unit not in running:

@@ -4,6 +4,7 @@ import secrets
 import time
 from urllib.parse import urlencode, urlsplit
 
+import check
 import db
 import throttle as limits
 import web
@@ -36,6 +37,7 @@ def build_visitor(gw) -> FastAPI:
   sessions = gw.sessions
   throttle = gw.throttle
   login_throttle = gw.login_throttle
+  checks = gw.checks
   cfg = gw.config
   codes: dict[str, dict] = {}
 
@@ -132,7 +134,8 @@ def build_visitor(gw) -> FastAPI:
       return app_web.message(
         request, "This address is written in a way the gateway refuses.", 400
       )
-    kind = app.path_kind(uri)
+    sign_in = app.sign_ins[host]
+    kind = sign_in.path_kind(uri)
     if not access.auth:
       if kind is apps.PathKind.LOGIN and (wait := _count_login(request, app)):
         return _too_many(wait)
@@ -142,7 +145,10 @@ def build_visitor(gw) -> FastAPI:
     )
     auth = store.auth_lookup(token, app.id, host, navigating=navigating)
     if not auth:
-      if not lan and not access.internet_open:
+      # TODO: give the operator a switch of their own for checked tokens from
+      # the internet, apart from internet_open.
+      opened = lan or access.internet_open
+      if not opened:
         kind = apps.PathKind.SIGN_IN
       if kind is apps.PathKind.LOGIN and (wait := _count_login(request, app)):
         return _too_many(wait)
@@ -150,6 +156,9 @@ def build_visitor(gw) -> FastAPI:
         # Empty, so Traefik passes none of the app's cookies: one can outlive
         # the gateway sign-in that gave it.
         return Response(status_code=200, headers={"Cookie": ""})
+      asks = sign_in.check if opened else None
+      if asks and (carried := check.token_of(asks, h, uri)):
+        return await _checked(request, app, host, asks, carried, stripped)
       if navigating:
         if not uri.startswith("/"):
           uri = "/" + uri
@@ -158,16 +167,34 @@ def build_visitor(gw) -> FastAPI:
     out = {}
     if stripped:
       out["Cookie"] = stripped
-    if auth.account and app.sends_headers:
-      started = kelsod.cached_sign_in(app.id, auth.account)
+    if auth.account and sign_in.sends_headers:
+      started = kelsod.cached_sign_in(app.id, sign_in.route, auth.account)
       if started is None:
         try:
-          started = await kelsod.start_sign_in(app.id, auth.account)
+          started = await kelsod.start_sign_in(app.id, sign_in.route, auth.account)
         except RuntimeError as e:
           log.error("Could not sign a visitor in to %s: %s", app.id, e)
           return Response("Could not sign you in.", status_code=502)
       out |= started["headers"]
     return Response(status_code=200, headers=out)
+
+  async def _checked(request, app, host, asks, token, stripped) -> Response:
+    valid = checks.known(host, token)
+    if valid is None:
+      # Counted like a login: a stranger picks the token, and each new one
+      # costs the app a request.
+      if not checks.asking(host, token) and (wait := _count_login(request, app)):
+        return _too_many(wait)
+      try:
+        valid = await checks.ask(host, dict(app.routes)[host], asks.path, token)
+      except RuntimeError as e:
+        log.warning("Could not check a token with %s: %s", app.id, e)
+        return Response(status_code=502)
+    if not valid:
+      return Response(status_code=401)
+    # Without the gateway's cookies, and with no account headers: the app
+    # knows this client by its own token.
+    return Response(status_code=200, headers={"Cookie": stripped})
 
   def _count_login(request, app) -> int:
     address = web.client_address(request)

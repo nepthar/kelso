@@ -8,7 +8,7 @@ name in the header is an account, made the first time it is seen; `alice`,
 Its own host port is reachable directly, so it believes the header only with
 `X-Demo-Proxy-Secret` set to `proxy_secret`; without both it shows "Not
 signed in". A gateway signs a visitor in by sending both headers on every
-request, which is what `[sign_in]` says. Its Sign out button has no session
+request, which is what `[sign_in.main]` says. Its Sign out button has no session
 to end: it reloads the page, and the next request is signed in again unless
 the gateway has stopped sending the header.
 
@@ -40,7 +40,7 @@ healthcheck = "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"
 [run.main.routes]
 main = { port = "8080" }
 
-[sign_in]
+[sign_in.main]
 level       = "header"
 user_header = "Remote-User"
 headers     = { X-Demo-Proxy-Secret = "${proxy_secret}" }

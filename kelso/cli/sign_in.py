@@ -4,7 +4,7 @@ import sys
 
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.run_layout import SECRET_SHOWN
-from kelso.lib.sign_in import NoSignIn, SessionSignIn, answer, sign_in
+from kelso.lib.sign_in import NoSignIn, SessionSignIn, answer, sign_in, sign_in_route
 
 
 def register(subparsers) -> None:
@@ -20,6 +20,7 @@ def register(subparsers) -> None:
   )
   test.add_argument("app_id", help="App ID")
   test.add_argument("account", help="App account to sign in as")
+  test.add_argument("--route", help="The route, when the app signs in on several")
   test.set_defaults(func=run_test)
 
   answer_ = sub.add_parser(
@@ -43,7 +44,7 @@ def run_answer(args: argparse.Namespace, ctx: KelsoCtx) -> None:
 def run_test(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   app = ctx.resolve_app_id(args.app_id, prefer_loaded=True)
   spec = ctx.require_loaded_spec(app)
-  result = sign_in(spec, args.account, ctx)
+  result = sign_in(spec, args.route or sign_in_route(spec), args.account, ctx)
   if isinstance(result, NoSignIn):
     raise ValueError(result.reason)
   if isinstance(result, SessionSignIn):

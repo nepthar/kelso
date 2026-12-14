@@ -128,7 +128,7 @@ the app's page:
 | Kind | Gives the app | Properties |
 | --- | --- | --- |
 | `kelso.admin` | kelsod's admin API: full control of kelso. | `socket`: the admin socket's path in the container. |
-| `kelso.sign_in` | kelsod's sign-in API: starts app sign-ins for apps with `[sign_in]`. For a gateway app. | `socket`: the sign-in socket's path in the container. |
+| `kelso.sign_in` | kelsod's sign-in API: starts app sign-ins for apps with `[sign_in.<route>]`. For a gateway app. | `socket`: the sign-in socket's path in the container. |
 | `kelso.app` | kelsod's app API: every recorded metric (`GET /metrics?prefix=&hours=`) and any app's icon (`GET /apps/<app>/icon`). | `socket`: the app socket's path in the container. |
 | `docker.admin` | The docker daemon: full control of the host. | `socket`: the docker socket's path in the container. `host`: the same as a `DOCKER_HOST` value. |
 
@@ -476,18 +476,19 @@ run_unit = "database"
 desc     = "Open a database shell"
 ```
 
-## `[sign_in]`
+## `[sign_in.<route>]`
 
-How a gateway app signs a visitor in to this app as one of its accounts, and
-which paths it leaves open. Optional; kelso itself ignores it. A gateway such as
-kelso-gw reads it when one of the app's routes is on a `kelso_gw` gateway
-provider. Without it, or without a `level`, the app can still sit behind a
+How a gateway app signs a visitor in to this app as one of its accounts on one
+of its routes, and which of that route's paths it leaves open. `<route>` is a
+name from `[run.<unit>.routes]`; each route has its own section or none.
+Optional; kelso itself ignores it. A gateway such as kelso-gw reads it when the
+route is on a `kelso_gw` gateway provider. Without it, or without a `level`, the app can still sit behind a
 gateway's passcodes, and visitors reach the app's own login. Whether a gateway
 asks visitors anything is the operator's choice, never the bundle's.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `level` | string | none | `header`: the app trusts a header naming the account. `session`: a command starts an app session. Without it, the section holds `open_paths` and `login_paths` and nothing else. |
+| `level` | string | none | `header`: the app trusts a header naming the account. `session`: a command starts an app session. Without it, the section holds `open_paths`, `login_paths` and `check` and nothing else. |
 | `user_header` | string | **required** at `header` | The request header the app reads the account's name from. |
 | `headers` | table | `{}` | `header` level. Headers sent on every signed-in request. Values may reference config, secrets included: `"${proxy_secret}"`. |
 | `entry_path` | string | none | `header` level. Where a browser is sent right after its host cookie is linked, for an app that reads its sign-in on one page only. `${return_path}` is the path the visitor asked for. |
@@ -496,8 +497,10 @@ asks visitors anything is the operator's choice, never the bundle's.
 | `open_paths` | list | `[]` | Paths a gateway passes to the app without asking anyone to sign in, such as `"/api/"`. At either level, or with none. |
 | `login_paths` | list | `[]` | The app's own sign-in paths, such as `"/users/authenticatebyname"`. Open like `open_paths`, and a gateway counts each request to them as a sign-in attempt. At either level, or with none. |
 
-Without a `level`, any other `[sign_in]` key is refused, and so is a section
-with none of `level`, `open_paths` and `login_paths`.
+| `check` | table | none | Where the app says whether a client's own token is real; see [below](#check). At either level, or with none. |
+
+Without a `level`, any other key is refused, and so is a section with none of
+`level`, `open_paths`, `login_paths` and `check`.
 
 ```toml
 [adv_config]
@@ -506,7 +509,7 @@ proxy_secret = { secret = true, default = "auto" }
 [run.main.env]
 REVERSE_PROXY_AUTH_SECRET = "${proxy_secret}"
 
-[sign_in]
+[sign_in.main]
 level       = "header"
 user_header = "X-Forwarded-User"
 headers     = { X-Mealie-Reverse-Proxy-Secret = "${proxy_secret}" }
@@ -520,14 +523,15 @@ address.
 
 `kelso sign-in test <app> <account>` prints the headers a gateway would send
 for that account, secret values hidden, and refuses if a config they reference
-is unset. It sends no request.
+is unset. It sends no request. An app that signs visitors in on several routes
+needs `--route <name>`.
 
 At the `session` level a gateway asks kelso to run `command` each time it links
 a browser to the app, and again when the visitor signs out. The command runs in
 its `run_unit`, which must be running.
 
 - **Input:** one JSON request on stdin. `do` is `start` or `end`, with `app`,
-  `session_id`, and for `start` also `account`, `origin` (`https://<host>`) and
+  `route`, `session_id`, and for `start` also `account`, `origin` (`https://<host>`) and
   `accepts`.
 - **Output:** one JSON result on stdout, exit 0, within 15 seconds. A `start`
   prints what the browser needs, such as
@@ -543,7 +547,7 @@ its `run_unit`, which must be running.
 [commands.sign-in]
 cmd = "python3 /app/sign_in.py"
 
-[sign_in]
+[sign_in.main]
 level   = "session"
 command = "sign-in"
 ```
@@ -587,14 +591,50 @@ reaches, and whether their open and login paths are open to it, is the gateway
 operator's choice.
 
 An app the gateway cannot sign anyone in to can still have open and login paths
-(`[sign_in]` with `open_paths` or `login_paths` alone). Immich's
+(`[sign_in.<route>]` with `open_paths` or `login_paths` alone). Immich's
 phone app finds its server by `/.well-known/immich`, then talks to `/api/`, and
 cannot answer a passcode page:
 
 ```toml
-[sign_in]
+[sign_in.main]
 open_paths = ["/api/", "/.well-known/immich"]
 ```
+
+### `check`
+
+A phone or TV app that signed in to the app itself, on a login path, carries
+the app's own token from then on. `[sign_in.<route>.check]` says where that
+token travels and where the app can be asked about it, so a gateway lets such
+a client through on every path without its own sign-in.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | **required** | A path of this route that answers a `GET` with 2xx for a real token and `401` or `403` for any other, such as `"/Users/Me"`. |
+| `headers` | list | `[]` | Request headers a client's token arrives in. Never `Cookie`. |
+| `query` | list | `[]` | Query parameters a client's token arrives in. |
+
+At least one of `headers` and `query` is needed.
+
+```toml
+[sign_in.main.check]
+path    = "/Users/Me"
+headers = ["Authorization", "X-Emby-Authorization", "X-Emby-Token"]
+query   = ["api_key"]
+```
+
+- A gateway takes the first of these a request carries, whole and unparsed,
+  and sends `GET <path>` to the route with that one header or parameter and
+  nothing else of the request. kelso-gw remembers a yes for five minutes and a
+  no for thirty seconds, by the token's hash, in memory only.
+- A request the app said yes to reaches the app without the gateway's cookies
+  and with no account headers. A no is answered `401`; any other answer from
+  `path` is a `502`.
+- The gateway only keeps strangers out. The app still checks its token on
+  every request, so one revoked a minute ago is refused there.
+- kelso-gw counts each token it has to ask about like a request to a login
+  path, and offers the check to visitors who get the route's open paths: the
+  LAN, and the internet when the operator has opened those to it.
+- It goes on the access card at caution level.
 
 ## `[cron.<name>]`
 

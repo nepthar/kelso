@@ -271,3 +271,28 @@ them.
 - **`accounts`, `add_account` and `remove_account`** are names kept for
   listing, making and removing app accounts. They have no shape yet, and a
   gateway never creates an account.
+- **Per-route `[sign_in.<route>]` and API token `check`.** Moving `[sign_in]`
+  to be keyed by route name (matching `[commands.<name>]` and `[cron.<name>]`)
+  and adding a declarative HTTP `GET` check so `kelso-gw` can let native/API
+  clients pass when the app vouches for their token. Every sign-in then falls
+  into two orthogonal parts on a route—**web sign-in** (gateway vouches for the
+  user to the app) and **client / public access** (open paths, login paths, or
+  the app vouching for a client's token to the gateway):
+
+  ```text
+  [sign_in.<route>]
+  ├── Web sign-in (pick 0 or 1):
+  │   ├── level = "header"   -> user_header (req), headers, entry_path, accounts
+  │   └── level = "session"  -> command (req), accounts
+  │
+  └── Client / public access (any combination, with or without level):
+      ├── open_paths
+      ├── login_paths
+      └── [sign_in.<route>.check] -> path (req), headers, query (at least one)
+  ```
+
+  `check` probes `GET <upstream><path>` forwarding only the matching candidate
+  header or query parameter, caches valid/invalid results by `(host, source,
+  sha256(value))`, throttles misses like `login_paths`, and answers `401` on
+  invalid tokens while stripping gateway cookies and account headers on valid
+  ones.

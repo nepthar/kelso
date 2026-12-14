@@ -35,8 +35,8 @@ class LinkResult(NamedTuple):
   detail: str = ""
 
 
-def _account(app: apps.App, mapping) -> str | None:
-  return mapping["account"] if app.signs_in_as_account else None
+def _account(sign_in: apps.SignIn, mapping) -> str | None:
+  return mapping["account"] if sign_in.signs_in_as_account else None
 
 
 def _landing(entry_path: str | None, ret: str) -> str:
@@ -69,13 +69,14 @@ class AppSessions:
   async def link(
     self, app: apps.App, host: str, sid: int, mapping, ret: str
   ) -> LinkResult:
-    account = _account(app, mapping)
+    account = _account(app.sign_ins[host], mapping)
     async with self._lock(app.id):
       return await self._link_locked(app, host, sid, account, ret)
 
   async def _link_locked(
     self, app: apps.App, host: str, sid: int, account: str | None, ret: str
   ) -> LinkResult:
+    sign_in = app.sign_ins[host]
     started: dict = {}
     asid = ""
     existed = bool(self._store.app_session(sid, app.id, host))
@@ -84,12 +85,12 @@ class AppSessions:
         # Asked on every link so a changed sign-in is picked up; the same id
         # replaces an existing app session.
         asid = (
-          self._store.make_app_session(sid, app.id, host)
-          if app.starts_app_sessions
+          self._store.make_app_session(sid, app.id, host, sign_in.route)
+          if sign_in.starts_app_sessions
           else ""
         )
         started = await self._kelsod.start_sign_in(
-          app.id, account, origin=apps.origin(host), session_id=asid
+          app.id, sign_in.route, account, origin=apps.origin(host), session_id=asid
         )
       landing = _landing(started.get("entry_path"), ret)
     except apps.Refused as e:
@@ -107,7 +108,7 @@ class AppSessions:
     # what was started.
     session = self._store.visitor_session_by_id(sid)
     current = session and self._store.sign_in_for(session, app.id)
-    if not current or _account(app, current) != account:
+    if not current or _account(sign_in, current) != account:
       return LinkResult(Link.SIGN_IN_AGAIN)
     # An app session this link does not carry on is the sweep's to end.
     if not started.get("session"):
@@ -147,7 +148,7 @@ class AppSessions:
           continue
         # Asked even with the app's routes gone: the app session still exists.
         try:
-          await self._kelsod.end_sign_in(app_id, asid)
+          await self._kelsod.end_sign_in(app_id, row["route"], asid)
         except RuntimeError as e:
           if asid not in self._end_failed:
             log.warning("Could not end an app session of %s yet: %s", app_id, e)

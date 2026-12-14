@@ -50,17 +50,40 @@ def origin(host: str) -> str:
   return f"https://{host}"
 
 
+@dataclass(frozen=True)
+class Check:
+  path: str
+  headers: tuple[str, ...] = ()
+  query: tuple[str, ...] = ()
+
+
 @dataclass
-class App:
-  id: str
-  routes: list[tuple[str, str]] = field(default_factory=list)
+class SignIn:
+  route: str = "main"
   level: str | None = None
   header_names: list[str] = field(default_factory=list)
   accounts: list[str] = field(default_factory=list)
   # No trailing /.
   open_paths: list[str] = field(default_factory=list)
   login_paths: list[str] = field(default_factory=list)
-  made_by: dict[str, str] = field(default_factory=dict)
+  check: Check | None = None
+
+  @classmethod
+  def stored(cls, route: str, kept: dict) -> "SignIn":
+    check = kept.get("check")
+    return cls(
+      route=route,
+      level=kept.get("level"),
+      header_names=list(kept.get("header_names", [])),
+      accounts=list(kept.get("accounts", [])),
+      open_paths=[p.rstrip("/") for p in kept.get("open_paths", [])],
+      login_paths=[p.rstrip("/") for p in kept.get("login_paths", [])],
+      check=Check(
+        check["path"], tuple(check.get("headers", [])), tuple(check.get("query", []))
+      )
+      if check
+      else None,
+    )
 
   @property
   def signs_in_as_account(self):
@@ -81,6 +104,34 @@ class App:
     if _under(path, self.open_paths):
       return PathKind.OPEN
     return PathKind.SIGN_IN
+
+
+@dataclass
+class App:
+  id: str
+  routes: list[tuple[str, str]] = field(default_factory=list)
+  # By host: each route's own [sign_in.<route>].
+  sign_ins: dict[str, SignIn] = field(default_factory=dict)
+  made_by: dict[str, str] = field(default_factory=dict)
+
+  def _all(self, key: str) -> list[str]:
+    return sorted({item for s in self.sign_ins.values() for item in getattr(s, key)})
+
+  @property
+  def signs_in_as_account(self):
+    return any(s.signs_in_as_account for s in self.sign_ins.values())
+
+  @property
+  def accounts(self):
+    return self._all("accounts")
+
+  @property
+  def open_paths(self):
+    return self._all("open_paths")
+
+  @property
+  def login_paths(self):
+    return self._all("login_paths")
 
   @property
   def makers(self):
@@ -120,6 +171,32 @@ def _utf8(path: str) -> bool:
   return True
 
 
+CHECK_PATH = re.compile(r"/[\x21-\x7e]*")
+CHECK_NAME = re.compile(r"[A-Za-z0-9._-]+")
+
+
+def check_ok(check) -> bool:
+  if check is None:
+    return True
+  if not isinstance(check, dict) or set(check) - {"path", "headers", "query"}:
+    return False
+  path, headers, query = check.get("path"), check.get("headers"), check.get("query")
+  names = (
+    [*headers, *query]
+    if isinstance(headers, list) and isinstance(query, list)
+    else None
+  )
+  return (
+    isinstance(path, str)
+    and CHECK_PATH.fullmatch(path) is not None
+    and "//" not in path
+    and bool(names)
+    and all(isinstance(n, str) and CHECK_NAME.fullmatch(n) for n in names)
+    # A browser's Cookie header holds the gateway's own cookies.
+    and not any(n.lower() in ("cookie", "host") for n in headers)
+  )
+
+
 def open_path_ok(path) -> bool:
   return (
     isinstance(path, str)
@@ -150,7 +227,6 @@ class RouteCache:
   def _refresh(self) -> None:
     if self._version == self._store.routes_version:
       return
-    meta = self._store.apps_meta()
     by_id: dict[str, App] = {}
     by_host: dict[str, App] = {}
     for row in self._store.routes():
@@ -159,18 +235,10 @@ class RouteCache:
       app_id = row["app"]
       app = by_id.get(app_id)
       if app is None:
-        info = meta.get(app_id, {})
-        app = App(
-          id=app_id,
-          level=info.get("level"),
-          header_names=list(info.get("header_names", [])),
-          accounts=list(info.get("accounts", [])),
-          open_paths=[p.rstrip("/") for p in info.get("open_paths", [])],
-          login_paths=[p.rstrip("/") for p in info.get("login_paths", [])],
-        )
-        by_id[app_id] = app
+        app = by_id[app_id] = App(id=app_id)
       host = f"{row['subdomain']}.{row['domain']}"
       app.routes.append((host, _upstream(row)))
+      app.sign_ins[host] = SignIn.stored(row["name"], json.loads(row["sign_in"]))
       app.made_by[host] = row["made_by"]
       by_host[host] = app
     self._by_id = by_id
@@ -272,8 +340,8 @@ class Kelsod:
     self._socket = socket_path
     self._api = api_url.strip()
     self._transport = transport
-    self.sign_in_cache: dict[tuple[str, str], dict] = {}
-    self._fills: dict[tuple[str, str], asyncio.Task] = {}
+    self.sign_in_cache: dict[tuple[str, str, str], dict] = {}
+    self._fills: dict[tuple[str, str, str], asyncio.Task] = {}
 
   def _call(self, method: str, path: str, payload=None, timeout: int = 5) -> dict:
     if self._transport is not None:
@@ -314,8 +382,8 @@ class Kelsod:
       )
     return name, address
 
-  def cached_sign_in(self, app_id: str, account: str) -> dict | None:
-    return self.sign_in_cache.get((app_id, account))
+  def cached_sign_in(self, app_id: str, route: str, account: str) -> dict | None:
+    return self.sign_in_cache.get((app_id, route, account))
 
   def clear_cache(self, app_id: str) -> None:
     for key in [k for k in self.sign_in_cache if k[0] == app_id]:
@@ -328,24 +396,28 @@ class Kelsod:
     return answered["apps"]
 
   async def start_sign_in(
-    self, app_id: str, account: str, *, origin: str = "", session_id: str = ""
+    self,
+    app_id: str,
+    route: str,
+    account: str,
+    *,
+    origin: str = "",
+    session_id: str = "",
   ) -> dict:
-    key = (app_id, account)
+    key = (app_id, route, account)
     if not origin:
       if kept := self.sign_in_cache.get(key):
         return kept
       fill = self._fills.get(key)
       if fill is None:
         fill = asyncio.ensure_future(
-          self._start_uncached(key, app_id, account, origin="", session_id="")
+          self._start_uncached(key, origin="", session_id="")
         )
         self._fills[key] = fill
         fill.add_done_callback(lambda done: self._filled(key, done))
       # Shielded: one waiter cancelling must not fail the others.
       return await asyncio.shield(fill)
-    return await self._start_uncached(
-      key, app_id, account, origin=origin, session_id=session_id
-    )
+    return await self._start_uncached(key, origin=origin, session_id=session_id)
 
   def _filled(self, key, fill: asyncio.Task) -> None:
     if self._fills.get(key) is fill:
@@ -354,9 +426,8 @@ class Kelsod:
     if not fill.cancelled():
       fill.exception()
 
-  async def _start_uncached(
-    self, key, app_id: str, account: str, *, origin: str, session_id: str
-  ) -> dict:
+  async def _start_uncached(self, key, *, origin: str, session_id: str) -> dict:
+    app_id, route, account = key
     name, address = self._where(app_id)
     if session_id:
       accepts = ["cookies", "local_storage"]
@@ -364,7 +435,13 @@ class Kelsod:
       accepts = ["headers", "cookies", "local_storage"]
     else:
       accepts = ["headers"]
-    request = {"do": "start", "app": name, "account": account, "accepts": accepts}
+    request = {
+      "do": "start",
+      "app": name,
+      "route": route,
+      "account": account,
+      "accepts": accepts,
+    }
     if origin:
       request["origin"] = origin
     if session_id:
@@ -377,7 +454,7 @@ class Kelsod:
       self.sign_in_cache[key] = result
     return result
 
-  async def end_sign_in(self, app_id: str, session_id: str) -> None:
+  async def end_sign_in(self, app_id: str, route: str, session_id: str) -> None:
     name, address = self._where(app_id)
-    request = {"do": "end", "app": name, "session_id": session_id}
+    request = {"do": "end", "app": name, "route": route, "session_id": session_id}
     await asyncio.to_thread(self._ask, request, address)

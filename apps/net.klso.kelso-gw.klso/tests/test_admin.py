@@ -228,7 +228,7 @@ def test_route_api_auth_crud_and_conflicts(gateway, api):
     == 400
   )
 
-  gateway.kelsod.sign_in_cache[("net.klso.mealie", "family")] = {
+  gateway.kelsod.sign_in_cache[("net.klso.mealie", "main", "family")] = {
     "headers": {},
     "entry_path": "",
   }
@@ -420,18 +420,21 @@ def test_a_tokens_app_is_signed_in_to_at_the_tokens_address(gateway, admin):
   [listed] = client.get("/api/routes", headers=harbor).json()["routes"]
   assert listed["app"] == "net.klso.far"
 
-  started = asyncio.run(gateway.kelsod.start_sign_in("net.klso.far@harbor", "family"))
+  started = asyncio.run(
+    gateway.kelsod.start_sign_in("net.klso.far@harbor", "main", "family")
+  )
   assert started["headers"] == {"X-Forwarded-User": "family"}
   assert asked[-1] == {
     "do": "start",
     "app": "net.klso.far",
+    "route": "main",
     "account": "family",
     "accepts": ["headers"],
     "host": "harbor.local",
     "user": "kelso",
   }
   with pytest.raises(RuntimeError, match="no such account"):
-    asyncio.run(gateway.kelsod.start_sign_in("net.klso.far@harbor", "nobody"))
+    asyncio.run(gateway.kelsod.start_sign_in("net.klso.far@harbor", "main", "nobody"))
 
 
 def test_two_hosts_route_the_same_app_id(gateway, admin, api):
@@ -463,9 +466,9 @@ def test_two_hosts_route_the_same_app_id(gateway, admin, api):
   assert set(gateway.routes.loaded()) == {"net.klso.mealie", "net.klso.mealie@harbor"}
   assert api.put("/api/routes/x", json=far | {"app": "a@harbor"}).status_code == 403
 
-  asyncio.run(gateway.kelsod.start_sign_in("net.klso.mealie", "family"))
+  asyncio.run(gateway.kelsod.start_sign_in("net.klso.mealie", "main", "family"))
   assert "host" not in asked[-1]
-  asyncio.run(gateway.kelsod.start_sign_in("net.klso.mealie@harbor", "family"))
+  asyncio.run(gateway.kelsod.start_sign_in("net.klso.mealie@harbor", "main", "family"))
   assert asked[-1]["host"] == "harbor.local" and asked[-1]["app"] == "net.klso.mealie"
 
 
@@ -530,7 +533,8 @@ def test_requests_at_once_share_one_ask_for_headers(gateway):
   async def three(account):
     ask = gateway.kelsod.start_sign_in
     return await asyncio.gather(
-      *(ask("net.klso.mealie", account) for _ in range(3)), return_exceptions=True
+      *(ask("net.klso.mealie", "main", account) for _ in range(3)),
+      return_exceptions=True,
     )
 
   assert [s["headers"] for s in asyncio.run(three("family"))] == [
@@ -564,3 +568,39 @@ def test_an_app_kelsod_has_no_icon_for_is_drawn(gateway, admin):
 def test_icons_need_the_admin(gateway):
   client = TestClient(gateway.admin, base_url="https://gw.test", follow_redirects=False)
   assert client.get("/admin/icons/mealie").status_code == 303
+
+
+@pytest.mark.parametrize(
+  "check, status",
+  [
+    ({"path": "/users/me", "headers": ["Authorization"], "query": ["api_key"]}, 200),
+    ({"path": "/users/me", "headers": [], "query": ["api_key"]}, 200),
+    ({"path": "users/me", "headers": ["X-Token"], "query": []}, 400),
+    ({"path": "//evil/me", "headers": ["X-Token"], "query": []}, 400),
+    ({"path": "/me x", "headers": ["X-Token"], "query": []}, 400),
+    ({"path": "/me", "headers": [], "query": []}, 400),
+    ({"path": "/me", "headers": ["Cookie"], "query": []}, 400),
+    ({"path": "/me", "headers": ["X Token"], "query": []}, 400),
+    ({"path": "/me", "headers": ["X-Token"]}, 400),
+    ({"path": "/me", "headers": ["X-Token"], "query": [], "command": "x"}, 400),
+  ],
+)
+def test_the_route_api_takes_a_routes_name_and_refuses_a_bad_check(
+  gateway, api, check, status
+):
+  payload = {
+    "app": "net.klso.mealie",
+    "name": "admin",
+    "domain": "example.com",
+    "address": "127.0.0.1",
+    "port": 41003,
+    "sign_in": {"check": check},
+  }
+
+  assert api.put("/api/routes/mealie", json=payload).status_code == status
+  if status == 200:
+    sign_in = gateway.routes.by_host("mealie.example.com").sign_ins[
+      "mealie.example.com"
+    ]
+    assert sign_in.route == "admin"
+    assert sign_in.check.path == "/users/me" and sign_in.check.query == ("api_key",)

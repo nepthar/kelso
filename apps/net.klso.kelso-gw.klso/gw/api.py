@@ -11,6 +11,7 @@ import apps
 
 class RoutePayload(BaseModel):
   app: str
+  name: str = "main"
   domain: str
   address: str
   port: int
@@ -81,6 +82,14 @@ def build_api_router(gw) -> APIRouter:
           },
           status_code=400,
         )
+    if not apps.check_ok((body.sign_in or {}).get("check")):
+      return JSONResponse(
+        {
+          "error": "sign_in.check needs a path starting with one /, and headers "
+          "or query: the names a client's token arrives under, never Cookie"
+        },
+        status_code=400,
+      )
     # The token's name in the key stops a token replacing others' routes.
     app = routes.app_key(body.app, who)
     existing = store.route(sub)
@@ -102,6 +111,7 @@ def build_api_router(gw) -> APIRouter:
       body.scheme,
       body.sign_in,
       made_by=who,
+      name=body.name,
     )
     kelsod.clear_cache(app)
     gw.write_traefik()

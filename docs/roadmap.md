@@ -45,21 +45,17 @@ an agent can walk them through it.
   sort every demo app into *demos to copy* and *demos that show or test a
   feature* (such as the `demo-login-*` set), and drop the ones that earn
   nothing.
-- **Jellyfin's TV and phone apps behind the auth gateway.** They work only with
-  Jellyfin's auth gateway off. `open_paths` lets an app find the server and
-  sign in, but later calls (`/Users/<id>/Views`, `/Items`,
-  `/Videos/<id>/stream`, `/socket`) sit at the root with no prefix to open.
-  Its logins are `login_paths`, counted per address. Left:
-  - *Accept the app's own token.* A request with no gateway sign-in but the
-    app's token passes when the app vouches for it; the answer is cached for a
-    few minutes. Design open: kelso-gw asks the app on a path the manifest
-    names, or the bundle offers a sign-in port speaking kelso's sign-in
-    protocol (`start`, `end`, and a new `check`).
-  To find out first, from Jellyfin's source and real Roku, iOS and Android TV
-  apps: which headers and query parameters carry the token
-  (`Authorization: MediaBrowser`, `X-Emby-Token`, `api_key` on streams), which
-  paths are fetched with none (item images), what the websocket sends, the
-  cheapest call that proves a token, and which path casings clients use.
+- **Jellyfin's TV and phone apps behind the auth gateway.** `open_paths` and
+  `login_paths` let an app find the server and sign in, and
+  `[sign_in.main.check]` lets its later calls through when Jellyfin vouches
+  for the token they carry. Built, not yet tried live. To find out from real
+  Roku, iOS and Android TV apps: whether `/Users/Me` answers 200 for every
+  form of token they send (`Authorization: MediaBrowser`, `X-Emby-Token`,
+  `api_key` on streams) or a static API key needs `/System/Info`, whether
+  `/socket?api_key=` passes, and which paths are fetched with no token at all
+  (item images).
+- **A switch for checked tokens from the internet.** Today kelso-gw offers a
+  route's `check` to the internet only with "open and login paths too" on.
 
 ## Rest of 0.6
 
@@ -89,7 +85,7 @@ Parked post-0.6 reminders, not committed specs.
   the internet" list: a second factor for domain accounts, guessing limits
   that cannot be turned against a real visitor, expiring passcodes, and a way
   to learn that Traefik needs a newer image.
-- **`[sign_in] refuse_paths`.** Paths a gateway always refuses, whoever
+- **`[sign_in.<route>] refuse_paths`.** Paths a gateway always refuses, whoever
   asks, such as an app's admin API that should never leave the host.
 - **Kelso auth, the rest.** `headers` in a session-level result, and bundle
   commands that create and remove app accounts.

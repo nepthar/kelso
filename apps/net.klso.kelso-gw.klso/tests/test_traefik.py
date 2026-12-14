@@ -40,7 +40,7 @@ def test_an_open_app_on_the_internet_has_no_auth_middleware(gateway):
   assert http["services"]["net-klso-wiki-0"]["loadBalancer"]["servers"] == [
     {"url": "http://10.0.0.5:41004"}
   ]
-  assert "net-klso-wiki-auth" not in http["middlewares"]
+  assert "net-klso-wiki-0-auth" not in http["middlewares"]
 
 
 @pytest.mark.parametrize(
@@ -56,8 +56,8 @@ def test_an_open_app_off_the_internet_or_with_logins_asks_and_takes_no_headers(
   gateway.store.set_internet("net.klso.wiki", internet, False)
   gateway.write_traefik()
   http = config(gateway)
-  assert http["routers"]["net-klso-wiki-0"]["middlewares"] == ["net-klso-wiki-auth"]
-  auth = http["middlewares"]["net-klso-wiki-auth"]["forwardAuth"]
+  assert http["routers"]["net-klso-wiki-0"]["middlewares"] == ["net-klso-wiki-0-auth"]
+  auth = http["middlewares"]["net-klso-wiki-0-auth"]["forwardAuth"]
   assert auth["authResponseHeaders"] == []
   assert auth["trustForwardHeader"] is False
   assert "net-klso-wiki-0-kelso" not in http["routers"]
@@ -70,7 +70,7 @@ def test_traefik_trusts_no_forwarded_header_from_a_visitor(gateway):
   add_mealie(gateway)
   gateway.store.set_auth("net.klso.mealie", True)
   gateway.write_traefik()
-  auth = config(gateway)["middlewares"]["net-klso-mealie-auth"]["forwardAuth"]
+  auth = config(gateway)["middlewares"]["net-klso-mealie-0-auth"]["forwardAuth"]
   assert auth["trustForwardHeader"] is False
 
 
@@ -81,15 +81,15 @@ def test_gateway_app_gets_forward_auth(gateway):
   http = config(gateway)
   routers = http["routers"]
   assert routers["net-klso-mealie-0"]["middlewares"] == [
-    "net-klso-mealie-strip",
-    "net-klso-mealie-auth",
+    "net-klso-mealie-0-strip",
+    "net-klso-mealie-0-auth",
   ]
   kelso = routers["net-klso-mealie-0-kelso"]
   assert kelso["entryPoints"] == ["websecure"]
   assert kelso["rule"] == "Host(`mealie.example.com`) && PathPrefix(`/.kelso/`)"
   assert kelso["service"] == "gw-main"
   assert "middlewares" not in kelso
-  auth = http["middlewares"]["net-klso-mealie-auth"]["forwardAuth"]
+  auth = http["middlewares"]["net-klso-mealie-0-auth"]["forwardAuth"]
   assert auth["address"] == "http://main:8000/forward-auth"
   assert auth["authResponseHeaders"] == [
     "Cookie",
@@ -106,9 +106,9 @@ def test_an_app_never_gets_a_sign_in_header_the_visitor_sent(gateway):
   gateway.write_traefik()
   http = config(gateway)
   assert http["routers"]["net-klso-mealie-0"]["middlewares"] == [
-    "net-klso-mealie-strip"
+    "net-klso-mealie-0-strip"
   ]
-  assert http["middlewares"]["net-klso-mealie-strip"] == {
+  assert http["middlewares"]["net-klso-mealie-0-strip"] == {
     "headers": {
       "customRequestHeaders": {
         "X-Forwarded-User": "",
@@ -130,7 +130,7 @@ def test_paused_app_is_routed_to_the_gateway_itself(gateway):
     "service": "gw-main",
   }
   assert "net-klso-mealie-0" not in http["services"]
-  assert "net-klso-mealie-auth" not in http["middlewares"]
+  assert "net-klso-mealie-0-auth" not in http["middlewares"]
 
 
 def test_traefik_is_given_the_admin_certificate(gateway):

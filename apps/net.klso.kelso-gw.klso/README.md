@@ -33,7 +33,7 @@ its auth gateway off, so nothing is asked of visitors yet.
 
 kelso-gw's access card shows one DANGER item: it holds `kelso.sign_in`, which
 lets it ask kelsod to start app sign-ins for apps whose bundle declares
-`[sign_in]`. It never holds the admin socket.
+`[sign_in.<route>]`. It never holds the admin socket.
 
 On Docker Desktop a socket cannot be mounted into a container. Set
 `sign_in_port = 9801` under `[kelsod]` in `config.toml`, restart kelsod, and
@@ -72,9 +72,11 @@ Five pages:
   `you` (added on this page), or a token's name. Any route can be removed;
   kelso puts its own back the next time the app is loaded or restarted.
   Turning an app's auth gateway off signs out its visitors. An app's open and
-  login paths (its bundle's `[sign_in] open_paths` and `login_paths`) are
-  listed under its switch: requests there skip sign-in, and requests to login
-  paths are counted. Paths are matched in lower case. A path the app might
+  login paths (its bundle's `[sign_in.<route>] open_paths` and `login_paths`)
+  are listed under its switch: requests there skip sign-in, and requests to
+  login paths are counted. Where a route's bundle has a `check`, a request
+  carrying the app's own token also skips sign-in once the app has said the
+  token is real; each token asked about is counted like a login. Paths are matched in lower case. A path the app might
   read as another, such as `/api/../admin` or `/api/logi%6E`, is refused with
   `400` whoever asks, except on an app with its sign-in off, on the internet
   and with no login paths, which skips the gateway service. Pause stops anyone reaching an app until you resume it;
@@ -141,7 +143,7 @@ sign-in. Grants only matter where the auth gateway is on; a domain account
 with no grant for such an app is told it is unauthorized.
 
 A passcode has a name and one meaning: **sign in as** an account in the app
-(apps whose bundle has `[sign_in]`), or **pass through** to the app's own
+(apps whose bundle has a `[sign_in.<route>]` level), or **pass through** to the app's own
 login. Deleting a passcode or changing its value signs out everyone who used
 it.
 

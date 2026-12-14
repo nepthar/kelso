@@ -1,4 +1,4 @@
-"""Routes pushed to a kelso-gw app's admin API carry only `[sign_in]` metadata,
+"""Routes pushed to a kelso-gw app's admin API carry only `[sign_in.<route>]` metadata,
 never secrets: kelso-gw asks kelsod over its sign-in socket when a visitor signs in.
 """
 
@@ -150,9 +150,11 @@ class KelsoGatewayProvider(GatewayProvider):
         "accounts": list(route.sign_in.accounts),
         "open_paths": list(route.sign_in.open_paths),
         "login_paths": list(route.sign_in.login_paths),
+        "check": check.model_dump() if (check := route.sign_in.check) else None,
       }
     payload = {
       "app": str(route.app),
+      "name": route.name,
       "domain": route.domain,
       "address": self.route_address,
       "port": route.port,
