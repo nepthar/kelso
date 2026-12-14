@@ -77,16 +77,17 @@ Five pages:
   are counted under its switch, with the paths in a tooltip: requests there
   skip sign-in, and requests to login paths are counted. Where a route's bundle has a `check`, a request
   carrying the app's own token also skips sign-in once the app has said the
-  token is real; each token the app refuses is counted like a wrong login. Paths are matched in lower case. A path the app might
+  token is real; each token the app refuses is counted like a login path request. Paths are matched in lower case. A path the app might
   read as another, such as `/api/../admin` or `/api/logi%6E`, is refused with
   `400` whoever asks, except on an app with its sign-in off, on the internet
   and with no login paths, which skips the gateway service. Pause stops anyone reaching an app until you resume it;
   visitors see that it is paused.
 - **Internet**, on Routes: off, the default, a visitor from the internet is
-  refused before any sign-in page. On, for an app with its auth gateway on and open paths, login paths or a
-  check, a second switch, "open and login paths too", decides whether the internet
-  gets them or meets the sign-in on every path. A visitor from the LAN always
-  gets them. [The sign-in protocol](../../docs/sign-in.md#the-lan-and-the-internet)
+  refused before any sign-in page. On, a request carrying a token the app
+  accepts on its `check` passes from the internet as from the LAN. For an app
+  with its auth gateway on and open or login paths, a second switch, "open and
+  login paths too", decides whether the internet gets them or meets the sign-in
+  there. A visitor from the LAN always gets them. [The sign-in protocol](../../docs/sign-in.md#the-lan-and-the-internet)
   says how a request is sorted. An app served to the internet before this
   switch existed is not served there until you turn it on.
 - **Accounts**: every domain account, with deactivate and delete. A
@@ -95,8 +96,8 @@ Five pages:
   password and shows it once, and its grants. A new domain account's first
   password is made the same way.
 - **Passcodes**: every passcode, its app and the account it signs in as.
-- **Settings**: the welcome message, how long a visitor stays signed in, the
-  wrong-guess and login path limits, and tokens.
+- **Settings**: the welcome message, how long a visitor stays signed in, when
+  a lockdown starts and how long it lasts, and tokens.
 
 kelso collects the gateway's counts from `http://<main>:8002/metrics`. Each
 address's requests by hour, and every sign-in attempt, stay in `gateway.db`
@@ -120,7 +121,7 @@ hosts can route the same app id. Only a token with an address may set
 `sign_in`, and its apps' sign-ins are asked for at that address.
 
 On the other host, this gateway is a provider of kind `kelso_gw_remote`, with
-this gateway's admin URL and the token:
+this gateway's admin URL and the token, both shown when the token is made:
 
 ```bash
 kelso route add-provider den --kind kelso_gw_remote
@@ -180,18 +181,28 @@ Signing out there signs that browser out of every app on the domain. A
 visitor signed in with a domain account that has no grant for an app cannot
 use a passcode for it without signing out.
 
-Wrong guesses are limited: 20 wrong passcodes a minute on one app, and 5
-wrong passwords a minute on one domain account or on the admin page, from
-anywhere. While a limit is reached even the right one is refused, for that
-app's passcodes, that domain account or the admin page alone. Requests to an
-app's login paths from a visitor not signed in here are limited to the
-passcode limit per address (an IPv6 address by its `/64`), and 200 a minute
-per app from every address together, right or wrong; over either, the answer
-is `429` with no body. Visitors behind one address, such as everyone through
-a tunnel, share its limit. Domain accounts and addresses are counted in 4,096
-bins each, so some share one and are limited together. Every attempt
-is one line in `kelso logs kelso-gw`. The 14 days and both limits are set
-under Settings.
+Two guards stop guessing. **Per-address limits**, fixed in the code, slow one
+noisy client (an IPv6 address counts by its `/64`), each minute: 20 wrong
+passcodes, 5 wrong domain account passwords, 5 wrong admin passwords, and 20
+requests to login paths and tokens an app's `check` refuses, together. While
+an address is over a limit, even its right answer of that kind is refused; on
+a login path or a check the answer is `429` with no body. Addresses are
+counted in 4,096 bins for each kind, so some share one and are limited
+together, and visitors behind one address, such as everyone through a
+tunnel, share its limits.
+
+A **lockdown** stops many addresses. Failures from the internet that get
+past those limits count against the app they were for, or against domain
+account sign-in: 100 in ten minutes lock it down for 5 minutes. A locked-down
+app is closed to the internet, signed-in visitors and vouched-for tokens
+included, with `429` and a `Retry-After`, and a page saying so to a browser;
+a locked-down domain account sign-in refuses every domain account sign-in from
+the internet. The LAN is never locked down, and nothing it sends counts. The
+Routes page lists each lockdown with a Lift button; a restart of the gateway
+lifts them all too. This is not meant to outlast an attack, only to stop
+guessing: anyone who keeps sending failures keeps the app closed to the
+internet. Every attempt and lockdown is one line in `kelso logs kelso-gw`.
+The 14 days, the lockdown's 100 and its 5 minutes are set under Settings.
 
 ## Before you put it on the internet
 
@@ -212,12 +223,9 @@ or keep the ports closed and reach it over a VPN.
   an app publishes it.
 - **A second factor for domain accounts.** A password alone is the weakest
   part of signing in from the internet.
-- **Limits on guessing that cannot be turned against you.** Wrong guesses are
-  counted per domain account and per app's passcodes, so anyone who knows a
-  username, or an app's address, can keep its limit reached and lock real
-  visitors out. Fix: remember a browser that has signed in to a domain
-  account and count its wrong guesses separately, so strangers only stop
-  sign-ins from new browsers.
+- **Lockdowns a stranger can cause.** Anyone who sends enough failures
+  keeps an app, or domain account sign-in, closed to the internet. The LAN
+  still gets in.
 - **Passcodes that expire.** The minimum is six characters, the one secret
   here short enough to guess. Expire a passcode after a time set by its
   length: the shorter, the sooner.

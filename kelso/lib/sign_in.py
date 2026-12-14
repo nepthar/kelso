@@ -164,6 +164,10 @@ def answer(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
   if do == "start":
     return _start(request, ctx)
   if do == "end":
+    app = request.get("app")
+    # Ended as far as a gateway can tell, so it stops asking.
+    if isinstance(app, str) and ctx.loaded_spec(AppID(app)) is None:
+      return {}
     spec = _asked_app(request, ctx)
     route = spec.routes.get(_route(request))
     entry = route.sign_in if route else None

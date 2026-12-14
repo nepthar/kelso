@@ -55,13 +55,6 @@ an agent can walk them through it.
 - **End a session an app vouches for.** The gateway's Status page lists a
   client let through by a route's `check`, from memory, for an hour. An
   operator cannot end one, since the app owns the token.
-- **Re-examine the gateway's throttle buckets and how they are structured.**
-  Passcodes, login paths and refused checks share one throttle, keyed per
-  address and per app, with limits set for passcodes. Swiftfin locked itself
-  out of it once. To look at: which attempts belong in which bucket, whether
-  the limits fit each kind, and whether the keys and code are laid out well.
-- **A switch for checked tokens from the internet.** Today kelso-gw offers a
-  route's `check` to the internet only with "open and login paths too" on.
 
 ## Rest of 0.6
 
@@ -88,8 +81,8 @@ Smaller 0.6 work, roughly by priority.
 Parked post-0.6 reminders, not committed specs.
 
 - **Gateway sign-in, hardened.** The rest of kelso-gw's "Before you put it on
-  the internet" list: a second factor for domain accounts, guessing limits
-  that cannot be turned against a real visitor, expiring passcodes, and a way
+  the internet" list: a second factor for domain accounts, limits on guessing
+  from many addresses, expiring passcodes, and a way
   to learn that Traefik needs a newer image.
 - **`[sign_in.<route>] refuse_paths`.** Paths a gateway always refuses, whoever
   asks, such as an app's admin API that should never leave the host.

@@ -4,6 +4,18 @@
 {% block headnote %}{{ count(routed, "app") }} · sign-in host <span class="mono">{{ auth_host }}</span>{% endblock %}
 {% block toolbar %}{{ command("Add route", "/admin/routes/new", icon="plus-box-outline") }}{% endblock %}
 {% block content %}
+{% if lockdowns %}
+{% call card("Locked down", note="Closed to the internet after too many failed sign-ins from it. The LAN is not affected.") %}
+<div class="scroll"><table>
+  <tbody>
+  {% for key, name, minutes in lockdowns %}
+  <tr><td class="name">{{ name }}</td><td class="muted">{{ minutes }} more minute{{ "" if minutes == 1 else "s" }}</td>
+    <td class="act"><form method="post" action="/admin/lockdowns/lift"><input type="hidden" name="key" value="{{ key }}"><button>Lift</button></form></td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endcall %}
+{% endif %}
 {% for group in groups %}
 {% call card(group.title, note=group.note) %}
 {% if group.apps %}
@@ -29,12 +41,12 @@
       {% if access.auth and not n %}<div class="flag"><a class="warnish" href="/admin/passcodes?add={{ app.id | urlencode }}">no passcodes or grants: no one can get in</a></div>{% endif %}
     </td>
     <td>
-      <form method="post" action="/admin/routes/internet"{% if not access.internet %} data-confirm="Serve {{ app.name }} to the internet? Visitors from outside your network can then reach it{% if not access.auth %}, with no sign-in{% endif %}."{% endif %}>
+      <form method="post" action="/admin/routes/internet"{% if not access.internet %} data-confirm="Serve {{ app.name }} to the internet? Visitors from outside your network can then reach it{% if not access.auth %}, with no sign-in{% elif app.check_paths %}, and every path with a token {{ app.name }} accepts{% endif %}."{% endif %}>
         <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="internet" value="{{ 0 if access.internet else 1 }}"><input type="hidden" name="internet_open" value="{{ 1 if access.internet_open else 0 }}">
         <button class="switch" role="switch" aria-checked="{{ 'true' if access.internet else 'false' }}" aria-label="Serve {{ app.name }} to the internet" title="{{ 'Turn off' if access.internet else 'Turn on' }}"></button>
       </form>
-      {% if access.internet and access.auth and (app.open_paths or app.login_paths or app.check_paths) %}
-      <div class="flag"><form method="post" action="/admin/routes/internet"{% if not access.internet_open %} data-confirm="Open {{ app.name }}'s open and login paths to the internet? Visitors from outside your network then reach them with no sign-in here{% if app.check_paths %}, and every path with a token {{ app.name }} accepts{% endif %}."{% endif %}>
+      {% if access.internet and access.auth and (app.open_paths or app.login_paths) %}
+      <div class="flag"><form method="post" action="/admin/routes/internet"{% if not access.internet_open %} data-confirm="Open {{ app.name }}'s open and login paths to the internet? Visitors from outside your network then reach them with no sign-in here."{% endif %}>
         <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="internet" value="1"><input type="hidden" name="internet_open" value="{{ 0 if access.internet_open else 1 }}">
         <button class="switch" role="switch" aria-checked="{{ 'true' if access.internet_open else 'false' }}" aria-label="Open and login paths of {{ app.name }} from the internet" title="{{ 'Turn off' if access.internet_open else 'Turn on' }}"></button>
         <span class="muted">open and login paths too</span>

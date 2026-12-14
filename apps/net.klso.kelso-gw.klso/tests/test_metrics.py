@@ -72,7 +72,7 @@ def test_metrics_text_counts_requests_and_sign_ins(gateway, admin, visitor):
   got = TestClient(gateway.metrics_app).get("/metrics")
   assert got.headers["content-type"].startswith("text/plain")
   lines = got.text.splitlines()
-  assert got.text.endswith("\n") and len(lines) == 4 + 2 * 4 + 3 * 3 + 2
+  assert got.text.endswith("\n") and len(lines) == 4 + 2 * 4 + 3 * 3 + 2 + 2
   assert 'gw_requests_total{app="-",class="4xx"} 1' in lines
   assert 'gw_requests_total{app="-",class="2xx"} 0' in lines
   assert 'gw_requests_total{app="mealie",class="2xx"} 1' in lines
@@ -84,7 +84,7 @@ def test_metrics_text_counts_requests_and_sign_ins(gateway, admin, visitor):
   assert 'gw_sign_in_attempts_total{kind="passcode",outcome="refused"} 1' in lines
   assert 'gw_sign_in_attempts_total{kind="passcode",outcome="wrong"} 3' in lines
   assert 'gw_sign_in_attempts_total{kind="domain_account",outcome="ok"} 0' in lines
-  assert "gw_lockouts_total 1" in lines
+  assert "gw_lockouts_total 1" in lines and "gw_lockdowns_total 0" in lines
   assert "gw_visitor_sessions 0" in lines
   assert TestClient(gateway.metrics_app).get("/admin/status").status_code == 404
 

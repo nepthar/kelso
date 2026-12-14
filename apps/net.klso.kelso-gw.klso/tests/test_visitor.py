@@ -51,9 +51,9 @@ def asked(start):
   return {name: query[name][0] for name in ("app", "return", "state")}
 
 
-def post_passcode(client, start, passcode, origin=AUTH):
+def post_passcode(client, start, passcode, origin=AUTH, address="10.0.0.9"):
   data = asked(start) | {"passcode": passcode}
-  headers = {"origin": origin, "x-forwarded-for": "10.0.0.9"}
+  headers = {"origin": origin, "x-forwarded-for": address}
   return client.post(f"{AUTH}/sign-in", data=data, headers=headers)
 
 
@@ -188,10 +188,10 @@ def test_throttle_refuses_right_passcode(gateway, visitor):
     assert post_passcode(visitor, start, "000000").status_code == 401
   refused = post_passcode(visitor, start, "123456")
   assert refused.status_code == 429
-  assert "Too many wrong attempts for mealie" in refused.text
+  assert "Too many wrong attempts" in refused.text
 
 
-def test_wrong_passcodes_on_one_app_do_not_limit_another(gateway, visitor):
+def test_wrong_passcodes_limit_their_address_on_every_app(gateway, visitor):
   setup_mealie(gateway)
   add_wiki(gateway)
   gateway.store.set_auth("net.klso.wiki", True)
@@ -201,7 +201,8 @@ def test_wrong_passcodes_on_one_app_do_not_limit_another(gateway, visitor):
     assert post_passcode(visitor, start, "000000").status_code == 401
   assert post_passcode(visitor, start, "123456").status_code == 429
   wiki = forward_auth(visitor, WIKI_HOST)
-  assert post_passcode(visitor, wiki, "654321").status_code == 303
+  assert post_passcode(visitor, wiki, "654321").status_code == 429
+  assert post_passcode(visitor, wiki, "654321", address="10.0.0.10").status_code == 303
 
 
 def test_origin_check(gateway, visitor):
@@ -330,7 +331,7 @@ def test_uppercase_host_with_port_and_clean_throttle(gateway, visitor):
     visitor, "MEALIE.EXAMPLE.COM:443", f"__Host-kelso_gw_host={token}"
   )
   assert allowed.status_code == 200
-  assert gateway.throttle.failures == {}
+  assert not any(count for count, _ in gateway.throttle.bins[limits.Kind.PASSCODE])
 
 
 def test_a_paused_app_answers_that_it_is_paused_and_keeps_its_auth(gateway, visitor):
@@ -458,7 +459,6 @@ def test_an_unclear_path_is_refused_whoever_asks(gateway, visitor):
 
 def test_a_login_path_refuses_an_address_over_the_limit_with_no_body(gateway, visitor):
   setup_open_mealie(gateway)
-  gateway.store.settings["login_attempts_per_app_per_minute"] = 5
   for _ in range(3):
     assert ask_for(visitor, "/auth/login").status_code == 200
   refused = ask_for(visitor, "/auth/login")
@@ -472,10 +472,6 @@ def test_a_login_path_refuses_an_address_over_the_limit_with_no_body(gateway, vi
   token, _ = sign_in(visitor)
   signed_in = ask_for(visitor, "/auth/login", f"__Host-kelso_gw_host={token}")
   assert signed_in.status_code == 200
-  more = {"x-forwarded-for": "10.0.0.11"}
-  assert ask_for(visitor, "/auth/login", **more).status_code == 200
-  last = {"x-forwarded-for": "10.0.0.12"}
-  assert ask_for(visitor, "/auth/login", **last).status_code == 429
 
 
 @pytest.mark.parametrize(
@@ -489,23 +485,26 @@ def test_a_login_path_refuses_an_address_over_the_limit_with_no_body(gateway, vi
     ("testclient", "testclient"),
   ],
 )
-def test_a_login_bucket_holds_an_ipv6_visitor_by_its_64(address, key):
-  assert limits.login("a", address) == ("login", "a", key)
+def test_an_ipv6_visitor_is_limited_by_its_64(address, key):
+  assert limits.address_key(address) == key
 
 
-def test_a_bin_counts_for_one_window_and_each_throttle_has_its_salt(monkeypatch):
+def test_a_bin_counts_one_kind_for_one_window_and_each_throttle_has_its_salt(
+  monkeypatch,
+):
   now = [1000.0]
   monkeypatch.setattr(limits.time, "monotonic", lambda: now[0])
-  throttle = limits.Throttle(lambda bucket: 2)
-  bucket = limits.login("a", "203.0.113.7")
-  assert throttle.count(bucket) == throttle.count(bucket) == 0
+  throttle = limits.Throttle()
+  throttle.limits = dict.fromkeys(limits.Kind, 2)
+  login, address = limits.Kind.LOGIN, "203.0.113.7"
+  assert throttle.count(login, address) == throttle.count(login, address) == 0
+  assert throttle.count(limits.Kind.PASSCODE, address) == 0
   now[0] += limits.WINDOW - 1
-  assert throttle.count(bucket) == 1
+  assert throttle.count(login, address) == 1
   now[0] += 1
-  assert throttle.count(bucket) == 0
-  assert sum(count for count, _ in throttle.bins) == 1
-  assert throttle.failures == {}
-  other = limits.Throttle(lambda bucket: 2)
+  assert throttle.count(login, address) == 0
+  assert sum(count for count, _ in throttle.bins[login]) == 1
+  other = limits.Throttle()
   assert other.salt != throttle.salt
 
 
@@ -837,21 +836,21 @@ def test_an_answer_is_for_one_check_path(gateway, visitor):
   assert [probe[2] for probe in asked] == ["/users/me", "/admins/me"]
 
 
-def test_a_token_is_for_where_open_paths_are_and_only_a_refused_one_counts(
+def test_a_token_is_checked_wherever_the_app_is_served_and_only_a_refused_one_counts(
   gateway, visitor, admin
 ):
   asked = setup_checked_mealie(gateway)
   good = {"x-token": "good"}
-  gateway.store.set_internet("net.klso.mealie", True, False)
 
-  assert ask_for(visitor, "/items", **INTERNET, **good).status_code == 401
+  assert ask_for(visitor, "/items", **INTERNET, **good).status_code == 403
   assert asked == []
 
   page = admin.get("/admin/routes").text
   assert "the app's own tokens" in page.replace("&#39;", "'") and "/users/me" in page
-  switch = {"app": "net.klso.mealie", "internet": 1, "internet_open": 1}
+  switch = {"app": "net.klso.mealie", "internet": 1}
   assert admin.post("/admin/routes/internet", data=switch).status_code == 303
-  assert gateway.store.access("net.klso.mealie").internet_open
+  assert not gateway.store.access("net.klso.mealie").internet_open
+  assert "open and login paths too" not in admin.get("/admin/routes").text
 
   assert ask_for(visitor, "/items", **INTERNET, **good).status_code == 200
   for n in range(6):
@@ -1010,7 +1009,7 @@ def test_a_burst_of_refused_tokens_stops_at_the_limit_whoever_hangs_up(gateway):
         "/me",
         (),
         wait=lambda: 7 if len(failed) >= 6 else 0,
-        fail=lambda: failed.append(n),
+        fail=lambda refused: failed.append(n),
       )
 
     asks = [asyncio.ensure_future(ask(n)) for n in range(20)]
@@ -1049,3 +1048,66 @@ def test_a_token_too_long_to_be_one_is_not_asked_about(gateway, visitor):
 
   assert ask_for(visitor, "/items", **{"x-token": long}).status_code == 401
   assert asked == []
+
+
+def test_a_lockdown_lasts_its_minutes_unless_lifted(monkeypatch):
+  now = [1000.0]
+  monkeypatch.setattr(limits.time, "monotonic", lambda: now[0])
+  settings = {"lockdown_failures": 2, "lockdown_minutes": 5}
+  lockdowns = limits.Lockdowns(lambda: settings)
+  lockdowns.fail("a")
+  now[0] += limits.LOCKDOWN_WINDOW
+  lockdowns.fail("a")
+  assert lockdowns.locked() == {}
+  lockdowns.fail("a")
+  assert lockdowns.locked() == {"a": 300}
+  now[0] += 299
+  assert lockdowns.left("a") == 1 and lockdowns.left("b") == 0
+  now[0] += 1
+  assert lockdowns.locked() == {}
+  lockdowns.fail("a")
+  lockdowns.fail("a")
+  lockdowns.lift("a")
+  assert lockdowns.left("a") == 0
+
+
+def test_wrong_passcodes_from_the_internet_lock_an_app_down_until_lifted(
+  gateway, visitor, admin
+):
+  setup_mealie(gateway)
+  gateway.store.set_internet("net.klso.mealie", True, False)
+  gateway.store.settings["lockdown_failures"] = 3
+  start = forward_auth(visitor, MEALIE_HOST)
+  for address in ("10.0.0.9", "10.0.0.9", "203.0.113.1", "203.0.113.2"):
+    assert post_passcode(visitor, start, "000000", address=address).status_code == 401
+  assert ask_for(visitor, "/", **INTERNET).status_code == 401
+  assert (
+    post_passcode(visitor, start, "000000", address="203.0.113.3").status_code == 401
+  )
+
+  locked = post_passcode(visitor, start, "123456", address="203.0.113.4")
+  assert locked.status_code == 429 and "locked down" in locked.text
+  refused = ask_for(visitor, "/", **INTERNET)
+  assert refused.status_code == 429 and refused.content == b""
+  assert int(refused.headers["retry-after"]) == 300
+  assert post_passcode(visitor, start, "123456", address="10.0.0.10").status_code == 303
+  page = admin.get("/admin/routes").text
+  assert "Locked down" in page and "5 more minutes" in page
+
+  lift = {"key": "net.klso.mealie"}
+  assert admin.post("/admin/lockdowns/lift", data=lift).status_code == 303
+  assert ask_for(visitor, "/", **INTERNET).status_code == 401
+  assert "Locked down" not in admin.get("/admin/routes").text
+
+
+def test_only_a_token_the_app_refuses_counts_toward_its_lockdown(gateway, visitor):
+  setup_checked_mealie(gateway)
+  gateway.store.set_internet("net.klso.mealie", True, False)
+  gateway.store.settings["lockdown_failures"] = 2
+  for n, token in enumerate(("down", "broken", "down", "guess")):
+    sent = {"x-token": token, "x-forwarded-for": f"203.0.113.{n}"}
+    assert ask_for(visitor, "/items", **sent).status_code in (401, 502)
+  assert gateway.lockdowns.locked() == {}
+  sent = {"x-token": "guess2", "x-forwarded-for": "203.0.113.9"}
+  assert ask_for(visitor, "/items", **sent).status_code == 401
+  assert gateway.lockdowns.locked() == {"net.klso.mealie": 300}

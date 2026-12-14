@@ -9,6 +9,7 @@ from conftest import ADMIN_PASSWORD, MEALIE_SIGN_IN, add_mealie
 from starlette.testclient import TestClient
 from test_traefik import config as written_http
 from test_visitor import MEALIE_HOST, forward_auth, setup_open_mealie, sign_in
+from throttle import Kind
 from yoyo import get_backend, read_migrations
 
 import apps
@@ -62,17 +63,21 @@ def test_the_sidebar_switches_the_theme_for_every_page(gateway):
 
 def test_admin_sign_in_is_limited_and_never_takes_an_empty_password(gateway):
   client = _client(gateway)
-  for _ in range(gateway.store.settings["password_attempts_per_minute"]):
+  for _ in range(gateway.throttle.limits[Kind.ADMIN]):
     assert client.post("/admin/sign-in", data={"password": "nope"}).status_code == 401
   refused = client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
   assert refused.status_code == 429 and "Too many wrong attempts" in refused.text
-  gateway.throttle.failures.clear()
-  ok = client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
-  assert ok.status_code == 303
+
+  def elsewhere(password):
+    headers = {"x-forwarded-for": "10.0.0.20"}
+    sent = _client(gateway).post(
+      "/admin/sign-in", data={"password": password}, headers=headers
+    )
+    return sent.status_code
+
+  assert elsewhere(ADMIN_PASSWORD) == 303
   gateway.config.admin_password = ""
-  assert (
-    _client(gateway).post("/admin/sign-in", data={"password": ""}).status_code == 401
-  )
+  assert elsewhere("") == 401
 
 
 def test_status_lists_domains_and_ends_a_visitor_session(gateway, admin, visitor):
@@ -314,9 +319,8 @@ def test_admin_refuses_a_bad_route_and_removes_a_kelso_route(gateway, admin):
 def test_settings_are_kept_and_take_effect(gateway, admin):
   data = {
     "session_days": "3",
-    "passcode_attempts_per_minute": "9",
-    "password_attempts_per_minute": "2",
-    "login_attempts_per_app_per_minute": "50",
+    "lockdown_failures": "9",
+    "lockdown_minutes": "2",
   }
   welcome = {"welcome": " The Parkers' apps "}
   assert admin.post("/admin/settings", data=data | welcome).status_code == 303
@@ -337,6 +341,7 @@ def _new_token(admin, name):
   assert admin.post("/admin/tokens", data={"name": name}).status_code == 303
   page = admin.get("/admin/settings").text
   [key] = re.findall(r"[0-9a-f]{8}\.[0-9a-f-]{36}", page)
+  assert 'admin URL, <code class="select-all">https://gw.test</code>' in page
   assert key not in admin.get("/admin/settings").text
   return key
 

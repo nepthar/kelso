@@ -1,17 +1,18 @@
 import hmac
 import logging
+import math
 import secrets
 import time
 from urllib.parse import urlencode, urlsplit
 
 import check
 import db
-import throttle as limits
 import web
 from app_sessions import Link
 from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from throttle import SIGN_IN, Kind
 
 import apps
 
@@ -36,7 +37,7 @@ def build_visitor(gw) -> FastAPI:
   kelsod = gw.kelsod
   sessions = gw.sessions
   throttle = gw.throttle
-  login_throttle = gw.login_throttle
+  lockdowns = gw.lockdowns
   checks = gw.checks
   cfg = gw.config
   codes: dict[str, dict] = {}
@@ -127,6 +128,8 @@ def build_visitor(gw) -> FastAPI:
     navigating = _navigating(request)
     if not lan and not access.internet:
       return _not_on_internet(request, app, navigating)
+    if not lan and (left := lockdowns.left(app.id)):
+      return _locked_down(request, app.name, left, navigating)
     uri = h.get("x-forwarded-uri") or "/"
     if apps.unclear(uri):
       if not navigating:
@@ -146,10 +149,7 @@ def build_visitor(gw) -> FastAPI:
     )
     auth = store.auth_lookup(token, app.id, host, navigating=navigating)
     if not auth:
-      # TODO: give the operator a switch of their own for checked tokens from
-      # the internet, apart from internet_open.
-      opened = lan or access.internet_open
-      if not opened:
+      if not (lan or access.internet_open):
         kind = apps.PathKind.SIGN_IN
       if kind is apps.PathKind.LOGIN and (wait := _count_login(request, app)):
         return _too_many(wait)
@@ -157,8 +157,7 @@ def build_visitor(gw) -> FastAPI:
         # Empty, so Traefik passes none of the app's cookies: one can outlive
         # the gateway sign-in that gave it.
         return Response(status_code=200, headers={"Cookie": ""})
-      asks = sign_in.check if opened else None
-      if asks and (carried := check.tokens_of(asks, h, uri)):
+      if sign_in.check and (carried := check.tokens_of(sign_in.check, h, uri)):
         return await _checked(request, app, route, carried)
       if navigating:
         if not uri.startswith("/"):
@@ -187,14 +186,15 @@ def build_visitor(gw) -> FastAPI:
       # Only a token the app does not accept counts, like a wrong passcode: a
       # client's own token must never lock it out.
       address = web.client_address(request)
-      buckets = (limits.logins(app.id), limits.login(app.id, address))
 
       def wait() -> int:
-        return max(map(login_throttle.wait, buckets))
+        return throttle.wait(Kind.LOGIN, address)
 
-      def fail() -> None:
-        for bucket in buckets:
-          login_throttle.fail(bucket)
+      # An app that is down must not lock itself down.
+      def fail(refused: bool) -> None:
+        throttle.fail(Kind.LOGIN, address)
+        if refused:
+          _failed(request, app.id)
 
       if left := wait():
         return _too_many(left)
@@ -215,8 +215,32 @@ def build_visitor(gw) -> FastAPI:
     return Response(status_code=200, headers={"Cookie": ""})
 
   def _count_login(request, app) -> int:
-    address = web.client_address(request)
-    return login_throttle.count(limits.logins(app.id), limits.login(app.id, address))
+    if wait := throttle.count(Kind.LOGIN, web.client_address(request)):
+      return wait
+    _failed(request, app.id)
+    return 0
+
+  def _failed(request, key: str) -> None:
+    if not web.from_lan(request, cfg.docker_gateways):
+      lockdowns.fail(key)
+
+  def _lockdown_left(request, key: str) -> int:
+    if web.from_lan(request, cfg.docker_gateways):
+      return 0
+    return lockdowns.left(key)
+
+  def _locked_down(request, name: str, left: int, navigating: bool = True):
+    headers = {"Retry-After": str(left)}
+    if not navigating:
+      return Response(status_code=429, headers=headers)
+    minutes = math.ceil(left / 60)
+    text = (
+      f"{name} is locked down: too many failed sign-ins from the internet. "
+      f"Try again in {minutes} minute{'' if minutes == 1 else 's'}."
+    )
+    response = app_web.message(request, text, 429)
+    response.headers.update(headers)
+    return response
 
   def _too_many(wait: int) -> Response:
     # No body: some TV apps crash on one where they expect the app's.
@@ -292,20 +316,25 @@ def build_visitor(gw) -> FastAPI:
       return app_web.message(request, "This sign-in link is not valid.", 400)
     if _closed(request, found):
       return _not_on_internet(request, found, True)
+    if left := _lockdown_left(request, app):
+      return _locked_down(request, found.name, left)
     session = _visitor_session(request)
     if session and session["domain_account_id"]:
       return _unauthorized(request, found, session)
     address = web.client_address(request)
     attempt = "sign-in %s app=%s address=%s passcode=%s"
-    wait, row = await throttle.check(app, lambda: store.match_passcode(app, passcode))
+    wait, row = await throttle.check(
+      Kind.PASSCODE, address, lambda: store.match_passcode(app, passcode)
+    )
     if wait:
       log.info(attempt, "refused", app, address, "-")
       gw.metrics.attempt("passcode", "refused", address, app)
-      error = f"Too many wrong attempts for {found.name}. Try again in {wait} seconds."
+      error = f"Too many wrong attempts. Try again in {wait} seconds."
       return _app_sign_in_page(request, found, ret, state, error, 429)
     if not row:
       log.info(attempt, "wrong", app, address, "-")
       gw.metrics.attempt("passcode", "wrong", address, app)
+      _failed(request, app)
       return _app_sign_in_page(request, found, ret, state, "Wrong passcode.", 401)
     log.info(attempt, "ok", app, address, row["name"])
     gw.metrics.attempt("passcode", "ok", address, app, row["name"])
@@ -481,6 +510,10 @@ def build_visitor(gw) -> FastAPI:
       return app_web.message(request, "This sign-in link is not valid.", 400)
     if found and _closed(request, found):
       return _not_on_internet(request, found, True)
+    if found and (left := _lockdown_left(request, found.id)):
+      return _locked_down(request, found.name, left)
+    if left := _lockdown_left(request, SIGN_IN):
+      return _locked_down(request, "Signing in with a domain account", left)
 
     def again(error, status):
       if found:
@@ -493,7 +526,7 @@ def build_visitor(gw) -> FastAPI:
     name = username.strip().lower().removesuffix("@" + cfg.domain)
     attempt = "domain sign-in %s address=%s domain_account=%s"
     wait, domain_account = await throttle.check(
-      limits.account(name), lambda: store.check_domain_account(name, password)
+      Kind.PASSWORD, address, lambda: store.check_domain_account(name, password)
     )
     if wait:
       log.info(attempt, "refused", address, "-")
@@ -502,6 +535,7 @@ def build_visitor(gw) -> FastAPI:
     if not domain_account:
       log.info(attempt, "wrong", address, "-")
       gw.metrics.attempt("domain_account", "wrong", address, app or None)
+      _failed(request, SIGN_IN)
       return again("Wrong username or password.", 401)
     log.info(attempt, "ok", address, name)
     gw.metrics.attempt("domain_account", "ok", address, app or None, name)
@@ -550,14 +584,17 @@ def build_visitor(gw) -> FastAPI:
     session, refusal = _own_session(request)
     if refusal:
       return refusal
+    if left := _lockdown_left(request, SIGN_IN):
+      return _locked_down(request, "Signing in with a domain account", left)
     address, name = web.client_address(request), session["username"]
     wait, right = await throttle.check(
-      limits.account(name), lambda: store.check_domain_account(name, current)
+      Kind.PASSWORD, address, lambda: store.check_domain_account(name, current)
     )
     if wait:
       error = f"Too many wrong attempts. Try again in {wait} seconds."
       return _own_settings(request, session, error, 429)
     if not right:
+      _failed(request, SIGN_IN)
       return _own_settings(request, session, "Wrong current password.", 401)
     if len(password) < web.PASSWORD_LENGTH:
       error = f"A password needs at least {web.PASSWORD_LENGTH} characters."
