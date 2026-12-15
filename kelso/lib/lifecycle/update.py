@@ -1,3 +1,4 @@
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -98,7 +99,7 @@ def update(
         if missing:
           raise ValueError(
             f"Nothing changed. The update to {app} needs {', '.join(missing)}. "
-            f"Run `kelso config --for-update {app} --edit`, then try again."
+            f"Run `kelso config {shlex.quote(str(source))} --edit`, then try again."
           )
       if running:
         stop(app, ctx)

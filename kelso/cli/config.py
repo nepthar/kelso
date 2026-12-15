@@ -13,6 +13,7 @@ from kelso.cli.kv import parse_kv, read_secret
 from kelso.cli.remote import run_remote
 from kelso.lib.app_config import ConfigSource, unset_refusal
 from kelso.lib.apps import AppID
+from kelso.lib.bundle import is_pathlike, load_bundle
 from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG
 from kelso.lib.configflow import (
   DEFAULT_SUFFIX,
@@ -27,7 +28,7 @@ from kelso.lib.configflow.app import (
   apply_app_config,
 )
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.update import update_spec
+from kelso.lib.lifecycle import load_target
 from kelso.lib.observations import observe
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import AppStore
@@ -82,7 +83,10 @@ def register(subparsers) -> None:
   parser.add_argument(
     "app",
     metavar="APP",
-    help="App ID of a loaded app, or of an app in a repo",
+    help=(
+      "APP prefers the loaded manifest. APP@REPO or PATH reads the bundle. "
+      "All write to the same app settings."
+    ),
   )
   parser.add_argument(
     "items",
@@ -114,11 +118,6 @@ def register(subparsers) -> None:
     help='Apply a ConfigResponse read from stdin: {"values": {NAME: VALUE}}',
   )
   parser.add_argument(
-    "--for-update",
-    action="store_true",
-    help="Use the bundle kelso update will load. Edits go to the app's usual settings.",
-  )
-  parser.add_argument(
     "--host",
     metavar="HOST",
     help="Run this on HOST, a host you can `ssh` to, instead of here",
@@ -138,11 +137,17 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if args.host:
     run_remote(args.host, f"kelso config {shlex.join(_remote_args(args))}")
     return
-  app = ctx.resolve_app_id(args.app)
+  explicit = "@" in args.app or is_pathlike(args.app)
+  target = load_target(ctx, args.app) if explicit else None
+  app = target.app_id if target else ctx.resolve_app_id(args.app)
   # Before the lock: nothing should wait on someone typing.
   typed = _read_typed(app, args.items)
   with ctx.locked(f"config {app}", app):
-    spec = update_spec(app, ctx) if args.for_update else _config_spec(app, ctx)
+    spec = (
+      load_bundle(target.require_bundle()).app_spec()
+      if target
+      else _config_spec(app, ctx)
+    )
     modes = [args.edit, args.json, args.json_response, bool(args.items or args.unset)]
     if sum(modes) > 1:
       raise Refused(
@@ -157,12 +162,9 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
       response = ConfigResponse(raw.get("values", {}), tuple(raw.get("unset", ())))
       _refuse_unsets(spec, response.unset)
     elif args.edit:
-      command = (
-        f"kelso config --for-update {app}" if args.for_update else f"kelso config {app}"
-      )
       response = collect(
         app_config_request(spec, ctx),
-        f"set values with `{command} NAME=VALUE` (see --help)",
+        f"set values with `kelso config {shlex.quote(args.app)} NAME=VALUE` (see --help)",
       )
       if response == EMPTY_CONFIG_RESPONSE:
         print("No changes")
@@ -180,7 +182,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
 
     written = apply_app_config(spec, response, ctx, pin=not args.edit)
     _report(written, response, spec, ctx)
-    if written and not args.for_update:
+    if written and not target:
       _what_applies_it(app, ctx)
 
 
@@ -270,8 +272,7 @@ def _remote_args(args: argparse.Namespace) -> list[str]:
   flags = [("--edit", args.edit), ("--json", args.json)]
   flags.append(("--json-response", args.json_response))
   unset = [arg for name in args.unset for arg in ("--unset", name)]
-  source = ["--for-update"] if args.for_update else []
-  return [*source, args.app, *args.items, *unset, *(flag for flag, on in flags if on)]
+  return [args.app, *args.items, *unset, *(flag for flag, on in flags if on)]
 
 
 def _report(

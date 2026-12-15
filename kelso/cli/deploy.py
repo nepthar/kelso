@@ -4,13 +4,12 @@ import logging
 import re
 import shlex
 import subprocess
-import sys
 from pathlib import Path
 
 from kelso import VERSION
 from kelso.cli.confirm import Refused
 from kelso.cli.load import review
-from kelso.cli.remote import SSH, remote, run_remote
+from kelso.cli.remote import SSH, remote
 from kelso.lib.bundle import KLSO_MD_SUFFIX, KLSO_SUFFIX, app_id_from_path, load_bundle
 from kelso.lib.config import REPOS_DIR
 from kelso.lib.configflow import ConfigRequest, request_from_view
@@ -102,7 +101,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     copy = subprocess.run([*rsync, str(source), f"{host}:{dest}"])
   _check(copy)
 
-  _ask_for_missing(host, app, updating=bool(was))
+  _check_settings(host, app, updating=bool(was))
   _check(subprocess.run(remote(host, command)))
 
 
@@ -127,18 +126,17 @@ def _check_version(host: str, theirs: str) -> None:
     )
 
 
-def _ask_for_missing(host: str, app: str, *, updating: bool) -> None:
-  config = f"kelso config --for-update {app}" if updating else f"kelso config {app}"
+def _check_settings(host: str, app: str, *, updating: bool) -> None:
+  config = f"kelso config {app}@{LOCAL_REPO}"
   request = _remote_request(host, config)
-  if request.missing() and sys.stdin.isatty():
-    run_remote(host, f"{config} --edit")
-    request = _remote_request(host, config)
   missing = request.missing()
   if not missing:
     return
 
   action = "updated" if updating else "started"
-  lines = [f"{app} was copied to {host} but not {action}. It needs:"]
+  lines = [
+    f"{app} was copied to {host} but not {action}. Required settings are missing:"
+  ]
   for name in missing:
     entry = request.field(name)
     assert entry is not None
@@ -147,9 +145,9 @@ def _ask_for_missing(host: str, app: str, *, updating: bool) -> None:
     lines.append(f"  {name}{secret}: {entry.desc}{one_of}")
   lines.append(
     f"Set each with `{config} NAME=VALUE --host {host}` (NAME=- for a "
-    f"secret), or fill them in with `{config} --edit --host {host}`; "
-    f"then deploy again."
+    f"secret), or fill them in with `{config} --edit --host {host}`."
   )
+  lines.append("Once addressed, redeploy to start.")
   raise ValueError("\n".join(lines))
 
 

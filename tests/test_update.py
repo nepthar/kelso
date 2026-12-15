@@ -72,18 +72,16 @@ photos = "/photos"
 
   refused = kelso_env.run("update", APP, "--human-yes")
   assert refused.returncode != 0
-  assert f"kelso config --for-update {APP} --edit" in refused.stderr
+  assert f"kelso config {path.parent} --edit" in refused.stderr
   assert not any(c[:2] == ["compose", "down"] for c in docker_calls(kelso_env))
   assert not (kelso_env.root / "backups" / "config").exists()
   assert "running" in kelso_env.run("ps").stdout
   assert kelso_env.run("config", APP, "city").returncode != 0
 
-  asked = kelso_env.run("config", "--for-update", APP, "--json")
+  asked = kelso_env.run("config", str(path.parent), "--json")
   assert json.loads(asked.stdout)["missing"] == ["city", "volume.photos"]
   (kelso_env.root / "external-data").mkdir()
-  saved = kelso_env.run(
-    "config", "--for-update", APP, "city=Denver", "volume.photos=media"
-  )
+  saved = kelso_env.run("config", f"{APP}@local", "city=Denver", "volume.photos=media")
   assert saved.returncode == 0, saved.stderr
   assert "kelso restart" not in saved.stderr
   assert kelso_env.run("config", APP, "city").returncode != 0

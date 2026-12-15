@@ -104,9 +104,9 @@ for `example.com` on `closet`. Check the intended host, provider and app id
 with the operator. For the first deployment, confirm where new routes go
 by default (`default_gateway_provider` in the host's `config.toml`).
 If that would publish somewhere unexpected, stop here. Agree on any new
-host volume bindings before deploying. On an update, deploy checks the
-copied bundle against the host's settings. If a required setting is
-missing, the running app stays up while you fill it in.
+host volume bindings before deploying. Deploy checks the copied bundle
+against the host's settings. If anything required is missing, deploy
+lists what to set and exits. A running app stays up.
 
 ```bash
 kelso deploy ./ closet
@@ -168,13 +168,14 @@ edits, so fix them before deploying again.
 
 - **The app needs config or a host volume.** If deploy lists missing
   settings after copying the bundle, use the choices it gives for that host.
-  On first deploy use `kelso config <app> NAME=VALUE --host <host>`.
-  On update use `kelso config --for-update <app> NAME=VALUE --host <host>`.
-  The flag reads the incoming manifest. Both commands write to the same
-  app settings, so edits to existing fields can affect the next start
-  even if the update never runs. For `volume.<name>` the tag must exist
-  in the host's `config.toml` first. For secrets have a person replace
-  `NAME=VALUE` with `--edit` and fill in the form. Then deploy again.
+  Use `kelso config <app>@local NAME=VALUE --host <host>` for both first
+  installs and updates. The `@local` selects the bundle just copied to
+  the host's local repo. Plain `kelso config <app>` prefers the loaded
+  manifest. Both write to the same settings, so changes to existing
+  fields can affect the next start even if the update never runs.
+  For `volume.<name>` the tag must exist in the host's `config.toml` first.
+  For secrets have a person run `kelso config <app>@local --edit --host <host>`.
+  Once the settings are in place, run the same deploy command again.
 - **The host runs an older kelso.** Deploy refuses and copies nothing when the
   host's release is older than the one here, since it may not know everything
   the manifest uses. See `kelso agent-help upgrade` on the host.
