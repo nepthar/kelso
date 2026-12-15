@@ -203,7 +203,7 @@ def compose_service(*, source: Path, subnet: str, ports: list[str]) -> dict[str,
     "user": f"{os.getuid()}:{os.getgid()}",
     "read_only": True,
     "cap_drop": ["ALL"],
-    "tmpfs": ["/tmp"],
+    "tmpfs": ["/tmp:mode=1777,nosuid,nodev,noexec"],
     "command": command,
     "networks": {
       INTERNAL_NETWORK: {"ipv4_address": proxy_address(subnet)},

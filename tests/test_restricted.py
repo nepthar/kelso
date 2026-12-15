@@ -70,7 +70,7 @@ def test_restricted_compose_puts_units_behind_kproxy(tmp_path):
   assert proxy["user"] == f"{os.getuid()}:{os.getgid()}"
   assert proxy["read_only"] is True
   assert proxy["cap_drop"] == ["ALL"]
-  assert proxy["tmpfs"] == ["/tmp"]
+  assert proxy["tmpfs"] == ["/tmp:mode=1777,nosuid,nodev,noexec"]
   assert compose["networks"]["internal"] == {
     "internal": True,
     "driver_opts": {"com.docker.network.bridge.gateway_mode_ipv4": "isolated"},
