@@ -18,11 +18,12 @@ an agent can walk them through it.
 
 0.6 priorities, in order.
 
-- **A gateway that is safe to publish through.** From kelso-gw's "Before you
-  put it on the internet" list: auth gateway on by default for a new route,
-  the "still to verify" items checked on a live host, both containers
-  read-only and without root or capabilities, and a doc for a DNS token
-  limited to one zone. The note in kelso-gw's README stays until the rest of
+- **A gateway that is safe to publish through.** Done: auth gateway on by
+  default for a new route, both containers read-only without root or
+  capabilities, a doc for a DNS token limited to one zone, and tests for the
+  admin page, header stripping, the sign-in flow and a visitor's address.
+  Still to do: run the hardened gateway on a live host as kelso loads it, and
+  get a certificate with a token limited to one zone. The note in kelso-gw's README stays until the rest of
   that list is done (see Future ideas), and says 0.6 signs domain accounts in
   from the internet with a password alone.
 - **Cloudflare Tunnel in front of kelso-gw.** A tested, documented path to the

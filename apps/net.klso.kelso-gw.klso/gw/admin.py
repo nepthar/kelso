@@ -14,6 +14,7 @@ import api
 import db
 import themes
 import throttle
+import traefik
 import web
 from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
@@ -128,6 +129,10 @@ def build_admin(gw) -> FastAPI:
 
   @admin.middleware("http")
   async def admin_guard(request: Request, call_next):
+    key = request.headers.get(traefik.ADMIN_HEADER, "")
+    by_admin_port = hmac.compare_digest(key.encode(), gw.admin_key.encode())
+    if not by_admin_port or traefik.PUBLIC_HEADER in request.headers:
+      return Response(status_code=404)
     path = request.url.path
     if path.startswith("/api/"):
       auth = request.headers.get("authorization", "")
@@ -238,9 +243,9 @@ def build_admin(gw) -> FastAPI:
       (["this admin page"], "Traefik, self-signed"),
     ]
 
-  def _route_rows(loaded_apps, access):
+  def _route_rows(loaded_apps):
     rows = [
-      RouteRow(route.host, app, access.get(app.id, db.Access()), route.upstream)
+      RouteRow(route.host, app, store.access(app.id), route.upstream)
       for app in loaded_apps.values()
       for route in app.routes.values()
     ]
@@ -256,7 +261,7 @@ def build_admin(gw) -> FastAPI:
       title="Status",
       here="/admin/status",
       error=error,
-      routes=_route_rows(loaded_apps, store.all_access()),
+      routes=_route_rows(loaded_apps),
       auth_host=cfg.auth_host,
       certificates=_certificates(loaded_apps),
       sessions=store.visitor_sessions(),
@@ -284,10 +289,10 @@ def build_admin(gw) -> FastAPI:
     store.end_visitor_session(sid)
     return _done("/admin/status")
 
-  def _route_groups(loaded_apps, access, counts) -> list[RouteGroup]:
+  def _route_groups(loaded_apps, counts) -> list[RouteGroup]:
     by_maker: dict[str, list] = {}
     for app in sorted(loaded_apps.values(), key=lambda a: a.name):
-      row = (app, access.get(app.id, db.Access()), counts.get(app.id, 0))
+      row = (app, store.access(app.id), counts.get(app.id, 0))
       by_maker.setdefault(app.makers, []).append(row)
     groups = []
     addresses = {token["name"]: token["address"] for token in store.tokens()}
@@ -319,7 +324,6 @@ def build_admin(gw) -> FastAPI:
 
   def _routes_page(request, error="", status=200):
     loaded_apps = routes.loaded()
-    access = store.all_access()
     passcodes, grants = store.passcode_counts(), store.grant_counts()
     counts = {
       app: passcodes.get(app, 0) + grants.get(app, 0) for app in passcodes | grants
@@ -331,9 +335,9 @@ def build_admin(gw) -> FastAPI:
       title="Routes",
       here="/admin/routes",
       error=error,
-      groups=_route_groups(loaded_apps, access, counts),
+      groups=_route_groups(loaded_apps, counts),
       routed=len(loaded_apps),
-      left=sorted((set(access) | set(counts)) - set(loaded_apps)),
+      left=sorted((set(store.all_access()) | set(counts)) - set(loaded_apps)),
       auth_host=cfg.auth_host,
       lockdowns=[
         (key, _lockdown_name(key, loaded_apps), math.ceil(left / 60))
@@ -493,7 +497,6 @@ def build_admin(gw) -> FastAPI:
         request, "That domain account no longer exists.", 404
       )
     loaded_apps = routes.loaded()
-    access = store.all_access()
     grants = store.grants_of(aid)
     have = {g["app"] for g in grants}
     return _admin_page(
@@ -505,7 +508,7 @@ def build_admin(gw) -> FastAPI:
       back=ACCOUNTS,
       error=error,
       domain_account=domain_account,
-      grants=[(g, loaded_apps.get(g["app"]), access.get(g["app"])) for g in grants],
+      grants=[(g, loaded_apps.get(g["app"]), store.access(g["app"])) for g in grants],
       ungranted=sorted(
         (a for a in loaded_apps.values() if a.id not in have), key=lambda a: a.name
       ),
@@ -596,14 +599,13 @@ def build_admin(gw) -> FastAPI:
 
   def _passcodes_page(request, error="", status=200, add=None):
     loaded_apps = routes.loaded()
-    access = store.all_access()
     counts = store.passcode_sign_in_counts()
     passcodes = store.passcodes()
     rows = [
       (
         row,
         loaded_apps.get(row["app"]),
-        access.get(row["app"]),
+        store.access(row["app"]),
         counts.get(row["id"], 0),
       )
       for row in passcodes

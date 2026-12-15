@@ -19,8 +19,9 @@ esac
 unset GW_DNS_API_TOKEN
 
 set -- \
-  --entrypoints.web.address=:80 \
-  --entrypoints.websecure.address=:443 \
+  --entrypoints.web.address=:8000 \
+  --entrypoints.websecure.address=:4443 \
+  --entrypoints.websecure.http.middlewares=gw-public@file \
   --entrypoints.admin.address=:8443 \
   --ping=true \
   --providers.file.directory=/traefik \

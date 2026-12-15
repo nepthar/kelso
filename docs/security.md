@@ -120,6 +120,10 @@ still answered through kelso-gw on that host.
 - **kelso-gw has not had a security review.** Forward ports 80 and 443 to it
   at your own risk. Its README lists
   [what is still to be done](../apps/net.klso.kelso-gw.klso/README.md#before-you-put-it-on-the-internet).
+- **A new route is behind the gateway's sign-in.** Its app's auth gateway
+  starts on, so routing an app publishes nothing: until you make a passcode
+  or a grant, no one gets in, from the LAN or the internet. An app routed
+  before this default keeps its auth gateway off.
 - **The gateway serves no app to the internet until you say so.** Each app
   has an Internet switch on the gateway's Routes page, off at first, also on
   a gateway that served the app to the internet before this switch existed.
@@ -178,9 +182,15 @@ still answered through kelso-gw on that host.
 - **The gateway will not stay up through a flood aimed at it.** It is meant to
   shrug off the scanning every public address gets. For more than that, put a
   service such as Cloudflare in front, or keep the ports closed and use a VPN.
+- **Both gateway containers run without root.** Read-only, with no
+  capabilities, as uid 65534, so a flaw in Traefik or the gateway service can
+  write only the gateway's own volumes. The gateway service can still open
+  kelso's sign-in socket, and so start a sign-in to any app as any of its
+  accounts.
 - **The gateway holds a token for your domain's DNS.** Give it one limited to
   the one zone, so that losing it costs you one domain's records and not your
-  whole account.
+  whole account. kelso-gw's README says
+  [what to create](../apps/net.klso.kelso-gw.klso/README.md#a-dns-token-for-one-zone).
 
 ## Secrets
 

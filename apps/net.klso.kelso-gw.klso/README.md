@@ -28,8 +28,10 @@ kelso config <app> route.main=home
 kelso restart <app>
 ```
 
-The app is now at `https://<its subdomain>.<domain>`. Every app starts with
-its auth gateway off, so nothing is asked of visitors yet.
+The app is now at `https://<its subdomain>.<domain>`, behind its auth
+gateway: no one gets in until you make it a passcode or grant it to a domain
+account on the admin page, or turn its auth gateway off. An app routed here
+before the auth gateway was on by default keeps it off.
 
 kelso-gw's access card shows one DANGER item: it holds `kelso.sign_in`, which
 lets it ask kelsod to start app sign-ins for apps whose bundle declares
@@ -44,6 +46,32 @@ another machine: a name, an address, a port and http or https. Over https the
 destination's certificate is not checked. A name may be nested, such as
 `tv.media`; kelso-gw gets a `*.media.<domain>` certificate for it.
 
+### A DNS token for one zone
+
+`dns_api_token` is a Cloudflare API token. Traefik uses it to look up the
+zone's id and to write a `_acme-challenge` TXT record whenever it gets or
+renews the certificate, about every 60 days. Make one that reaches only the
+zone holding `<domain>`: for `home.example.com` that is `example.com`, so the
+token can change every record in `example.com`.
+
+In Cloudflare's dashboard, under My Profile, API Tokens, Create Token, start
+from the "Edit zone DNS" template or from scratch, and give it:
+
+- **Permissions:** Zone, Zone, Read; and Zone, DNS, Edit. Nothing else.
+- **Zone Resources:** Include, Specific zone, the one zone.
+- **Client IP Address Filtering:** optional. Your home address, if it does
+  not change.
+- **TTL:** none, or remember to make a new token before it ends: renewals
+  fail without one.
+
+Cloudflare shows the token once. Paste it into `kelso config kelso-gw
+--edit`. Traefik's DNS library suggests a token for all zones, so that it can
+find the zone's id; kelso-gw has not yet been tried with one limited to a
+single zone. If the certificate fails with an error about finding the zone,
+`kelso logs kelso-gw` says so.
+
+### Your own network
+
 To use the domain on your own network, point `<domain>` and `*.<domain>` at
 the kelso host's LAN address, in public DNS or your network's own DNS. Some
 routers refuse public names that resolve to private addresses ("DNS rebinding
@@ -54,7 +82,10 @@ protection"); their DNS settings have an exception list for that.
 The gateway's `main` route, on HTTPS with a self-signed certificate made at
 first start and kept in the `traefik` temp volume, so the browser's warning
 exception lasts until that volume is cleared. It asks for `admin_password`
-(`kelso config kelso-gw --edit`). A sign-in lasts 12 hours of use; restarting
+(`kelso config kelso-gw --edit`). It answers only a request that came in
+through its own port, and never one that came in on port 443, even through a
+route whose address is the gateway itself. A
+sign-in lasts 12 hours of use; restarting
 kelso-gw signs everyone out, so a changed password takes effect.
 
 The sidebar's Light or Dark button sets the theme for every page the gateway
@@ -130,7 +161,7 @@ kelso route add-provider den --kind kelso_gw_remote
 kelsod here reaches the other host as the user it runs as, with that user's
 ssh key, which the other host must accept.
 
-Each app's **auth gateway** switch:
+Each app's **auth gateway** switch, on for a new route:
 
 - **off**: visitors pass straight to the app, and to its own sign-in if it
   has one.
@@ -163,7 +194,8 @@ the app from the sign-in host signs them in again.
 
 A visitor to an app whose auth gateway is on is sent to `https://auth.<domain>`,
 types a passcode or signs in with a domain account, and lands in the app. A
-sign-in ends after 14 days without a visit.
+sign-in ends after 14 days without a visit. An app with no passcode and no
+grant says that no one can sign in to it yet.
 
 The sign-in host's front page shows:
 
@@ -207,7 +239,8 @@ The 14 days, the lockdown's 100 and its 5 minutes are set under Settings.
 ## Before you put it on the internet
 
 kelso-gw has not had a security review. Until the two lists below are done,
-forward ports 80 and 443 to it from the internet at your own risk. The goal:
+forward ports 80 and 443 to it from the internet at your own risk: a domain
+account signs in from the internet with a password alone. The goal:
 a stranger can reach only the gateway's sign-in pages and the apps whose auth
 gateway you turned off.
 
@@ -219,8 +252,6 @@ or keep the ports closed and reach it over a VPN.
 
 ### Design changes still to make
 
-- **Auth gateway on by default.** A new route starts with it off, so routing
-  an app publishes it.
 - **A second factor for domain accounts.** A password alone is the weakest
   part of signing in from the internet.
 - **Lockdowns a stranger can cause.** Anyone who sends enough failures
@@ -229,22 +260,11 @@ or keep the ports closed and reach it over a VPN.
 - **Passcodes that expire.** The minimum is six characters, the one secret
   here short enough to guess. Expire a passcode after a time set by its
   length: the shorter, the sooner.
-- **A smaller blast radius.** The gateway service can start a sign-in to any
-  app as any of its accounts, and Traefik holds a DNS token. Run both
-  containers read-only, without root and without capabilities, and document a
-  token limited to the one zone.
 - **A way to get security updates.** Traefik's image is pinned by digest;
   nothing says when it needs a newer one.
 
 ### Still to verify
 
-- **The admin page** cannot be reached through port 443, under any host name
-  or path.
-- **Header stripping** holds against other spellings of a header's name, such
-  as another case or underscores for dashes.
-- **The sign-in flow:** cookie flags, the check on the return address,
-  one-time codes, and the origin check on every form.
-- **A visitor's address** cannot be forged with a forwarded header.
 - **The LAN and the internet:** what Traefik v3 passes to the gateway's
   forward-auth check (which forwarded headers it replaces, and which reach it
   untouched), that a Cloudflare Tunnel's requests carry its headers, that a

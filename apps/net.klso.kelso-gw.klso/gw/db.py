@@ -56,7 +56,7 @@ THIS_HOST = "this host"
 
 
 class Access(NamedTuple):
-  auth: bool = False
+  auth: bool = True
   paused: bool = False
   internet: bool = False
   internet_open: bool = False
@@ -534,6 +534,12 @@ class Store:
       " JOIN passcodes p ON p.id = s.passcode_id"
       " WHERE s.session_id = ? ORDER BY s.app",
       sid,
+    )
+
+  def has_way_in(self, app) -> bool:
+    return bool(
+      self.one("SELECT 1 FROM passcodes WHERE app = ?", app)
+      or self.one("SELECT 1 FROM grants WHERE app = ?", app)
     )
 
   def passcode_counts(self):

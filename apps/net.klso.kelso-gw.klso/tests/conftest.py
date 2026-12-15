@@ -7,6 +7,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent / "gw"))
 
 import db  # noqa: E402
+import traefik  # noqa: E402
 from server import Config, Gateway  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
 from throttle import Kind  # noqa: E402
@@ -53,7 +54,7 @@ def gateway(tmp_path):
   gw.close()
 
 
-def add_mealie(gw: Gateway):
+def add_mealie(gw: Gateway, auth: bool = True):
   gw.store.put_route(
     "mealie",
     "net.klso.mealie",
@@ -64,14 +65,31 @@ def add_mealie(gw: Gateway):
     MEALIE_SIGN_IN,
     "kelso",
   )
+  if not auth:
+    gw.store.set_auth("net.klso.mealie", False)
   gw.write_traefik()
 
 
-def add_wiki(gw: Gateway):
+def add_wiki(gw: Gateway, auth: bool = True):
   gw.store.put_route(
     "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", None, "kelso"
   )
+  if not auth:
+    gw.store.set_auth("net.klso.wiki", False)
   gw.write_traefik()
+
+
+def assert_our_cookie(response, name: str) -> None:
+  [cookie] = [c for c in response.headers.get_list("set-cookie") if c.startswith(name)]
+  flags = {flag.strip().lower() for flag in cookie.split(";")[1:]}
+  assert {"secure", "httponly", "samesite=lax", "path=/"} <= flags
+  assert not any(flag.startswith("domain") for flag in flags)
+
+
+# What Traefik's admin entry point adds; the admin service answers nothing
+# without it.
+def by_admin_port(gw: Gateway) -> dict:
+  return {traefik.ADMIN_HEADER: gw.admin_key}
 
 
 def new_visitor(gw: Gateway) -> TestClient:
@@ -91,7 +109,7 @@ def admin(gateway):
     gateway.admin,
     base_url="https://gw.test",
     follow_redirects=False,
-    headers={"origin": "https://gw.test"},
+    headers={"origin": "https://gw.test"} | by_admin_port(gateway),
   )
   signed = client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
   assert signed.status_code == 303
@@ -104,5 +122,5 @@ def api(gateway):
     gateway.admin,
     base_url="https://gw.test",
     follow_redirects=False,
-    headers={"authorization": "Bearer test-api-token"},
+    headers={"authorization": "Bearer test-api-token"} | by_admin_port(gateway),
   )

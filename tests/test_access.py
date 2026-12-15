@@ -47,7 +47,7 @@ nightly = { schedule = "0 3 * * *", command = "ping" }
 image = "python:3.12"
 volumes = { state = "/data" }
 routes = { main = { port = "8099" } }
-compose = { pids_limit = 256 }
+compose = { pids_limit = 256, cap_drop = ["ALL"] }
 """,
   )
 

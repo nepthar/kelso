@@ -5,6 +5,7 @@ kelso collects :8002/metrics.
 import asyncio
 import logging
 import os
+import secrets
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -109,6 +110,7 @@ class Gateway:
       theme=lambda: self.store.settings.get("theme"),
     )
     self.visitor = visitor.build_visitor(self)
+    self.admin_key = secrets.token_urlsafe(24)
     self.admin = admin.build_admin(self)
     self.metrics_app = metrics.build_metrics(self)
     self.app_icon = lambda app_id: apps.app_icon(config.app_socket, app_id)
@@ -117,9 +119,10 @@ class Gateway:
     traefik.write_traefik(
       self.config.traefik_dir,
       self.routes.loaded(),
-      self.store.all_access(),
+      self.store.access,
       self.config.domain,
       self.config.auth_host,
+      self.admin_key,
     )
 
   def close(self) -> None:

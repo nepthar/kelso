@@ -10,6 +10,24 @@ def config(gw):
   return yaml.safe_load((gw.config.traefik_dir / "dynamic.yml").read_text())["http"]
 
 
+def test_every_request_through_443_is_marked_for_the_admin_page(gateway):
+  proxy = (Path(traefik.__file__).parent / "proxy.sh").read_text()
+  assert "--entrypoints.websecure.http.middlewares=gw-public@file" in proxy
+  gateway.write_traefik()
+  assert config(gateway)["middlewares"]["gw-public"] == {
+    "headers": {"customRequestHeaders": {"X-Kelso-Gw-Public": "1"}}
+  }
+
+
+def test_only_the_admin_entry_point_carries_the_admin_services_key(gateway):
+  gateway.write_traefik()
+  http = config(gateway)
+  key = {"customRequestHeaders": {"X-Kelso-Gw-Admin": gateway.admin_key}}
+  assert http["middlewares"]["gw-admin-key"] == {"headers": key}
+  with_key = [n for n, r in http["routers"].items() if "gw-admin-key" in str(r)]
+  assert with_key == ["gw-admin"] and len(gateway.admin_key) >= 32
+
+
 def test_startup_with_no_apps_writes_sign_in_host_and_https_redirect(gateway):
   gateway.write_traefik()
   http = config(gateway)
@@ -28,7 +46,7 @@ def test_startup_with_no_apps_writes_sign_in_host_and_https_redirect(gateway):
 
 
 def test_an_open_app_on_the_internet_has_no_auth_middleware(gateway):
-  add_wiki(gateway)
+  add_wiki(gateway, auth=False)
   gateway.store.set_internet("net.klso.wiki", True, False)
   gateway.write_traefik()
   http = config(gateway)
@@ -53,6 +71,7 @@ def test_an_open_app_off_the_internet_or_with_logins_asks_and_takes_no_headers(
   gateway.store.put_route(
     "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", sign_in, "kelso"
   )
+  gateway.store.set_auth("net.klso.wiki", False)
   gateway.store.set_internet("net.klso.wiki", internet, False)
   gateway.write_traefik()
   http = config(gateway)
@@ -67,8 +86,10 @@ def test_traefik_trusts_no_forwarded_header_from_a_visitor(gateway):
   # The gateway sorts the LAN from the internet by the address Traefik saw.
   proxy = (Path(traefik.__file__).parent / "proxy.sh").read_text().lower()
   assert "forwardedheaders" not in proxy
+  # Some apps read X_Forwarded_User as X-Forwarded-User; a strip middleware
+  # removes only the second. Checked on Traefik v3.8.
+  assert "--global.aliasheadersstrategy=delete" in proxy
   add_mealie(gateway)
-  gateway.store.set_auth("net.klso.mealie", True)
   gateway.write_traefik()
   auth = config(gateway)["middlewares"]["net-klso-mealie-0-auth"]["forwardAuth"]
   assert auth["trustForwardHeader"] is False
@@ -76,7 +97,6 @@ def test_traefik_trusts_no_forwarded_header_from_a_visitor(gateway):
 
 def test_gateway_app_gets_forward_auth(gateway):
   add_mealie(gateway)
-  gateway.store.set_auth("net.klso.mealie", True)
   gateway.write_traefik()
   http = config(gateway)
   routers = http["routers"]
@@ -101,7 +121,7 @@ def test_gateway_app_gets_forward_auth(gateway):
 
 
 def test_an_app_never_gets_a_sign_in_header_the_visitor_sent(gateway):
-  add_mealie(gateway)
+  add_mealie(gateway, auth=False)
   gateway.store.set_internet("net.klso.mealie", True, False)
   gateway.write_traefik()
   http = config(gateway)
@@ -120,7 +140,6 @@ def test_an_app_never_gets_a_sign_in_header_the_visitor_sent(gateway):
 
 def test_paused_app_is_routed_to_the_gateway_itself(gateway):
   add_mealie(gateway)
-  gateway.store.set_auth("net.klso.mealie", True)
   gateway.store.set_paused("net.klso.mealie", True)
   gateway.write_traefik()
   http = config(gateway)

@@ -11,7 +11,6 @@ HEADERS = {"origin": AUTH, "x-forwarded-for": "10.0.0.9"}
 
 def add_johnny(gw, account="steve"):
   add_mealie(gw)
-  gw.store.set_auth(MEALIE, True)
   asyncio.run(gw.store.add_domain_account("johnny", "Johnny", PASSWORD))
   uid = asyncio.run(gw.store.check_domain_account("johnny", PASSWORD))["id"]
   if account is not False:
@@ -203,7 +202,7 @@ def new_password(admin, sent):
 def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
   gateway, admin, visitor
 ):
-  add_mealie(gateway)
+  add_mealie(gateway, auth=False)
   add_wiki(gateway)
   assert (
     admin.post("/admin/domain-accounts", data={"username": "Bad Name"}).status_code
