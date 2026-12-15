@@ -46,7 +46,7 @@
   <td class="act">
     {{- job_button('Restore', 'restore', icon='refresh',
         title='Restore ' ~ b.app_id,
-        desc='Puts ' ~ b.app_id ~ "'s data, configuration and loaded copy back as backup " ~ b.id ~ ' holds them. What is there now is backed up first. The app must be stopped.',
+        desc='Puts ' ~ b.app_id ~ "'s data, configuration and loaded copy back as backup " ~ b.id ~ ' holds them. Stop the app first. Restoring replaces current data. Development apps get no safety backup.',
         args={'app': b.app_id, 'backup': b.id}) -}}
     {{- job_button('Delete', 'delete-backup', icon='delete-outline', danger=true,
         title='Delete backup ' ~ b.id ~ ' of ' ~ b.app_id,

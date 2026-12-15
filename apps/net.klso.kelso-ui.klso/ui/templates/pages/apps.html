@@ -10,6 +10,7 @@
 {% set here = '/apps/' ~ id|urlencode %}
 {% set containers = app.get('containers') or {} %}
 {% set running = containers.get('running') %}
+{% set backup = 'Development apps are updated without a backup.' if 'dev' in app.get('lists', []) else 'It is backed up first.' %}
 <article class="card tile">
   <div class="tile-main">
     <div class="tile-head">
@@ -24,11 +25,11 @@
     {% if app.get('state') == 'loaded' and app.units[1] %}<span><span class="tile-label">units</span> <span class="mono">{{ app.units[0] }}/{{ app.units[1] }}</span></span>{% endif %}
     {% if app.get('update_version') %}<span><span class="tile-label">version</span> {{ job_button((app.get('version') or '') ~ ' → ' ~ app.update_version, 'update', cls='tile-update', action='Update',
         title='Update ' ~ name,
-        desc='Updates ' ~ id ~ ' from ' ~ (app.get('version') or '') ~ ' to ' ~ app.update_version ~ '. It is backed up first.',
+        desc='Updates ' ~ id ~ ' from ' ~ (app.get('version') or '') ~ ' to ' ~ app.update_version ~ '. ' ~ backup,
         args={'app': id}) }}</span>
     {%- elif app.get('newer_images') %}<span><span class="tile-label">version</span> {{ job_button((app.get('version') or '') ~ ' → newer image', 'update', cls='tile-update', action='Update',
         title='Update ' ~ name,
-        desc='Pulls the newer build of ' ~ app.newer_images|join(', ') ~ ' and reloads ' ~ id ~ ' on it. It is backed up first.',
+        desc='Pulls the newer build of ' ~ app.newer_images|join(', ') ~ ' and reloads ' ~ id ~ ' on it. ' ~ backup,
         args={'app': id}) }}</span>
     {%- elif app.get('version') %}<span><span class="tile-label">version</span> <span class="mono">{{ app.version }}</span></span>{% endif %}
     <span><span class="tile-label">volumes</span> <span class="mono">{{ app.get('volume_count', 0) }}</span></span>

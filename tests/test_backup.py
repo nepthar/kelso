@@ -530,8 +530,7 @@ def test_dev_mode_pauses_the_host_schedule_but_allows_manual_backups(kelso_env):
   started = datetime(2026, 10, 7, 12, 0)
   assert next_backup_at(ctx, since=started) is None
   assert "paused by dev_mode" in kelso_env.run("backup").stdout
-  with pytest.raises(ValueError, match="paused by dev_mode"):
-    backup_lib.run_backups(ctx, reason=backup_lib.SCHEDULED)
+  assert backup_lib.run_backups(ctx, reason=backup_lib.SCHEDULED) is None
   assert kelso_env.run("load", BASIC).returncode == 0
   _back_up(kelso_env, BASIC)
   config.write_text(original)
@@ -549,9 +548,10 @@ def test_dev_apps_are_excluded_even_after_dev_mode_is_switched_off(kelso_env):
   view = app_view(BASIC, ctx)
   assert view["dev"]
   assert all(not v["backup"] for v in view["volumes"])
-  refused = kelso_env.run("backup", "run", BASIC)
-  assert refused.returncode != 0
-  assert "Development apps aren't backed up" in refused.stderr
+  skipped = kelso_env.run("backup", "run", BASIC)
+  assert skipped.returncode == 0
+  assert f"Skipping backup of {BASIC} in development mode" in skipped.stderr
+  assert not skipped.stdout
   repo = backup_lib.repository(ctx)
   assert not repo.exists()
   assert kelso_env.run("load", "ports-demo").returncode == 0
@@ -567,18 +567,28 @@ def test_dev_apps_are_excluded_even_after_dev_mode_is_switched_off(kelso_env):
   assert (root / "repos/local/ports-demo.klso").is_dir()
 
 
-def test_dev_apps_cannot_be_replaced_silently_without_a_safety_backup(kelso_env):
+@pytest.mark.parametrize(
+  "action, label", [("update", "pre-deploy"), ("restore", "pre-restore")]
+)
+def test_dev_apps_skip_the_safety_backup_and_continue(kelso_env, action, label):
   assert kelso_env.run("load", BASIC).returncode == 0
   before = _back_up(kelso_env, BASIC)
   config = kelso_env.config
   config.write_text("dev_mode = true\n" + config.read_text())
   source = kelso_env.local_repo / f"{BASIC}.klso"
   assert kelso_env.run("load", "--dev", str(source)).returncode == 0
-  for args in [("update", BASIC), ("restore", BASIC, before, "-y")]:
-    refused = kelso_env.run(*args)
-    assert refused.returncode != 0
-    assert "Development apps aren't backed up" in refused.stderr
-    assert _ctx(kelso_env).dev_source(BASIC) == source
+  if action == "restore":
+    declined = kelso_env.run("restore", BASIC, before, input="n\n", tty=True)
+    assert "replaced without a backup" in declined.stdout
+    result = kelso_env.run("restore", BASIC, before, "-y")
+  else:
+    result = kelso_env.run("update", BASIC)
+  assert result.returncode == 0, result.stderr
+  assert (
+    f"Skipping automatic {label} backup of {BASIC} in development mode" in result.stderr
+  )
+  assert "holds the version it replaced" not in result.stdout
+  assert _ctx(kelso_env).dev_source(BASIC) is None
   assert [b.id for b in _backups(kelso_env, BASIC)] == [before]
 
 

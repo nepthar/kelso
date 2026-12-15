@@ -234,7 +234,9 @@ the setting resumes the configured schedule. Ordinary apps still get manual
 backups and safety backups before updates and restores.
 
 Kelso skips apps loaded with `--dev` even after you turn off `dev_mode`.
-Run `kelso load <path>` without `--dev` to include one in backups again.
+Updating or restoring a development app proceeds without saving its current
+state. Kelso prints a note when it skips that backup. To include an app
+in backups again, run `kelso load <path>` without `--dev`.
 Existing backups stay subject to the usual retention rules.
 
 Like a volume root, `backups/` is meant to be linked to another disk:
