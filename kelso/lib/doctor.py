@@ -5,7 +5,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kelso.lib import git as git_lib
-from kelso.lib.backup import SCHEDULED, destination_problem, shares_kelso_disk
+from kelso.lib.backup import (
+  backup_health,
+  destination_problem,
+  shares_kelso_disk,
+  stamp,
+)
 from kelso.lib.docker import DOCKER, DockerError, docker_run_command, server_major
 from kelso.lib.git import git
 from kelso.lib.kelso import KelsoCtx
@@ -193,18 +198,24 @@ def _listening(path: Path) -> bool:
 
 
 def _backup_problems(ctx: KelsoCtx) -> list[Finding]:
-  findings = []
-  problem = destination_problem(ctx)
-  if problem:
-    findings.append(Finding("backups", problem))
-  last = ctx.kelso_db.last_backup_run(SCHEDULED)
-  if last and last["failed"]:
+  health = backup_health(ctx)
+  findings = [Finding("backups", health.problem)] if health.problem else []
+  failures = health.scheduled_failures
+  if failures:
+    assert health.last_scheduled is not None and health.next_at is not None
+    ok = health.last_scheduled_ok
+    since = (
+      f"The last one that succeeded ran at {ok['time']}."
+      if ok
+      else "None has succeeded yet."
+    )
     findings.append(
       Finding(
         "backups",
-        f"the scheduled backup at {last['time']} could not back up "
-        + "; ".join(last["failed"])
-        + ". `kelso backup run` tries again.",
+        f"the scheduled backup at {health.last_scheduled['time']} failed: "
+        + "; ".join(failures)
+        + f". {since} The next runs at {stamp(health.next_at)}; "
+        "`kelso backup run` backs up now.",
       )
     )
   return findings

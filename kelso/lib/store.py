@@ -21,6 +21,7 @@ logger = logging.getLogger("kelso.store")
 PORT_RANGE_SIZE = 1000
 KELSO_ID_KEY = "system/kelso_id"
 BACKUP_RUN_KEY = "system/backup/last_run"
+BACKUP_OK_KEY = "system/backup/last_ok"
 
 STORE_MAX_BYTES = 1 * 1024 * 1024
 
@@ -190,12 +191,20 @@ class KelsoStore:
     self._store.write(KELSO_ID_KEY, made)
     return made
 
-  def record_backup_run(self, run: dict[str, Any]) -> None:
+  def record_backup_run(self, run: dict[str, Any], *, succeeded: bool) -> None:
     self._store.write(BACKUP_RUN_KEY, run)
     self._store.write(f"{BACKUP_RUN_KEY}/{run['reason']}", run)
+    if succeeded:
+      self._store.write(f"{BACKUP_OK_KEY}/{run['reason']}", run)
 
-  def last_backup_run(self, reason: str | None = None) -> dict[str, Any] | None:
-    key = BACKUP_RUN_KEY if reason is None else f"{BACKUP_RUN_KEY}/{reason}"
+  def last_backup_run(
+    self, reason: str | None = None, *, succeeded: bool = False
+  ) -> dict[str, Any] | None:
+    if succeeded:
+      assert reason is not None
+      key = f"{BACKUP_OK_KEY}/{reason}"
+    else:
+      key = BACKUP_RUN_KEY if reason is None else f"{BACKUP_RUN_KEY}/{reason}"
     found = self._store.read(key)
     return found if isinstance(found, dict) else None
 

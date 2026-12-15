@@ -40,7 +40,7 @@ from kelso.lib.util import Identifier, validate_identifier
 
 # Bumped when a response shape changes in a way a client would notice: the web
 # UI ships separately from the daemon, and checks it.
-API_VERSION = 6
+API_VERSION = 7
 
 CtxFactory = Callable[[], KelsoCtx]
 

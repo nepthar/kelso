@@ -13,7 +13,7 @@ from status import sidebar
 
 NO_STORE = {"Cache-Control": "no-store"}
 
-NEEDS_API = 6
+NEEDS_API = 7
 
 # `${klso.kelso_id}`, not this app's id.
 INSTANCE_ID = os.environ.get("KELSO_UI_ID", "").strip()

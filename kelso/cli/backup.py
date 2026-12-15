@@ -46,44 +46,65 @@ def register(subparsers) -> None:
   delete.set_defaults(func=run_delete, activity="delete-backup")
 
 
+def outcome(run: dict) -> str:
+  failures = backups_lib.run_failures(run)
+  if not failures:
+    return "ok"
+  if not run["failed"]:
+    return "did not finish"
+  return f"{len(run['failed'])} failed"
+
+
+def _scheduled_line(health: backups_lib.BackupHealth) -> str:
+  last, ok = health.last_scheduled, health.last_scheduled_ok
+  if last is None:
+    return "none yet"
+  line = f"{last['time']}, {outcome(last)}"
+  if health.scheduled_failures:
+    line += f"; last ok {ok['time']}" if ok else "; none ok yet"
+  return line
+
+
 def run_status(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   config = ctx.config
   keep = config.backup.keep
-  root = config.backups_root
-  try:
-    where = str(backups_lib.destination(ctx))
-    if root.is_symlink():
-      where += f" (through {root})"
-  except ValueError as e:
-    where = f"unavailable: {e}"
-  last = ctx.kelso_db.last_backup_run()
-  if last is None:
-    last_line = "never"
+  health = backups_lib.backup_health(ctx)
+  if health.destination is None:
+    where = f"unavailable: {health.problem}"
   else:
-    outcome = f"{len(last['failed'])} failed" if last["failed"] else "ok"
-    last_line = f"{last['time']}, {last['reason']}, {outcome}"
-  print(
-    tabulate(
-      [
-        ("Kelso id", ctx.kelso_id()),
-        ("Backups to", where),
-        (
-          "Schedule",
-          "paused by dev_mode" if config.dev_mode else config.backup_schedule or "none",
-        ),
-        (
-          "Keep",
-          f"{keep.daily} daily, {keep.weekly} weekly, {keep.monthly} monthly, "
-          f"{keep.manual} manual",
-        ),
-        ("Last run", last_line),
-      ],
-      tablefmt="plain",
-    )
-  )
-  if last and last["failed"]:
-    for failure in last["failed"]:
-      print(f"  failed: {failure}")
+    where = str(health.destination)
+    if config.backups_root.is_symlink():
+      where += f" (through {config.backups_root})"
+  if health.paused:
+    schedule = "paused by dev_mode"
+  elif health.schedule is None:
+    schedule = "none"
+  else:
+    assert health.next_at is not None
+    schedule = f"{health.schedule}, next {backups_lib.stamp(health.next_at)}"
+  last = health.last_run
+  rows = [
+    ("Kelso id", ctx.kelso_id()),
+    ("Backups to", where),
+    ("Schedule", schedule),
+    (
+      "Keep",
+      f"{keep.daily} daily, {keep.weekly} weekly, {keep.monthly} monthly, "
+      f"{keep.manual} manual",
+    ),
+    (
+      "Last run",
+      "never" if last is None else f"{last['time']}, {last['reason']}, {outcome(last)}",
+    ),
+  ]
+  if health.schedule is not None:
+    rows.append(("Last scheduled", _scheduled_line(health)))
+  print(tabulate(rows, tablefmt="plain"))
+  failures = backups_lib.run_failures(last) if last else []
+  if last != health.last_scheduled:
+    failures += [f"scheduled: {f}" for f in health.scheduled_failures]
+  for failure in failures:
+    print(f"  failed: {failure}")
 
 
 def run_run(args: argparse.Namespace, ctx: KelsoCtx) -> None:

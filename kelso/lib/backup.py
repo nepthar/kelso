@@ -4,6 +4,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from logging import getLogger
 from pathlib import Path
+from typing import Any
 
 from kelso.lib.apps import AppID
 from kelso.lib.config import BackupKeep
@@ -207,6 +208,10 @@ def _local(stamp: str) -> datetime:
 
 def now() -> datetime:
   return datetime.now(UTC)
+
+
+def stamp(at: datetime) -> str:
+  return at.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def run_id() -> str:
@@ -442,11 +447,29 @@ def run_backups(
     apps = [app for app in apps if not _skip_dev(ctx, app, reason)]
     if not apps:
       return None
-  restic = repository(ctx)
-  run = run_id()
-  refuse_same_second(restic, run)
-  result = RunResult(run=run, created=create_repository(ctx, restic))
+  result = RunResult(run=run_id())
   everything = apps is None
+
+  def record(*, finished: bool) -> None:
+    run = {
+      "run": result.run,
+      "time": stamp(now()),
+      "reason": reason,
+      "everything": everything,
+      "finished": finished,
+      "backed_up": result.backed_up,
+      "failed": [failure[:400] for failure in result.failed],
+    }
+    ctx.kelso_db.record_backup_run(run, succeeded=succeeded(run))
+
+  try:
+    restic = repository(ctx)
+  except ValueError as e:
+    result.failed.append(str(e))
+    record(finished=True)
+    raise
+  refuse_same_second(restic, result.run)
+  result.created = create_repository(ctx, restic)
   for app in backed_up_apps(ctx) if apps is None else apps:
     try:
       if backup_app(app, ctx, restic, reason=reason, run=result.run):
@@ -455,22 +478,10 @@ def run_backups(
       logger.error("could not back up %s: %s", app, e)
       result.failed.append(f"{app}: {e}")
 
-  def record() -> None:
-    ctx.kelso_db.record_backup_run(
-      {
-        "run": result.run,
-        "time": now().isoformat(timespec="seconds").replace("+00:00", "Z"),
-        "reason": reason,
-        "everything": everything,
-        "backed_up": result.backed_up,
-        "failed": [failure[:120] for failure in result.failed],
-      }
-    )
-
   if everything:
     # Recorded before kelsodb is backed up as well as after, so a kelso
     # restored from this run says this run was its last.
-    record()
+    record(finished=False)
     try:
       backup_state(ctx, restic, reason=reason, run=result.run)
     except Exception as e:
@@ -482,8 +493,50 @@ def run_backups(
   except Exception as e:
     logger.error("the backup repository failed its check: %s", e)
     result.failed.append(f"repository check: {e}")
-  record()
+  record(finished=True)
   return result
+
+
+def succeeded(run: dict[str, Any]) -> bool:
+  return bool(run.get("finished")) and not run["failed"]
+
+
+def run_failures(run: dict[str, Any]) -> list[str]:
+  return [*run["failed"], *([] if run.get("finished") else ["it did not finish"])]
+
+
+@dataclass(frozen=True)
+class BackupHealth:
+  destination: Path | None
+  problem: str | None
+  # None when there is no schedule or dev_mode pauses it.
+  schedule: str | None
+  paused: bool
+  next_at: datetime | None
+  last_run: dict[str, Any] | None
+  last_scheduled: dict[str, Any] | None
+  last_scheduled_ok: dict[str, Any] | None
+
+  @property
+  def scheduled_failures(self) -> list[str]:
+    if self.schedule is None or self.last_scheduled is None:
+      return []
+    return run_failures(self.last_scheduled)
+
+
+def backup_health(ctx: KelsoCtx) -> BackupHealth:
+  config, db = ctx.config, ctx.kelso_db
+  problem = destination_problem(ctx)
+  return BackupHealth(
+    destination=None if problem else config.backups_root.resolve(),
+    problem=problem,
+    schedule=config.backup_schedule,
+    paused=config.dev_mode,
+    next_at=next_backup_at(ctx, since=datetime.now()),
+    last_run=db.last_backup_run(),
+    last_scheduled=db.last_backup_run(SCHEDULED),
+    last_scheduled_ok=db.last_backup_run(SCHEDULED, succeeded=True),
+  )
 
 
 def backups(restic: Restic, app: AppID | None = None) -> list[Backup]:

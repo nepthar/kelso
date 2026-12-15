@@ -522,8 +522,12 @@ def test_dev_mode_pauses_the_schedule_and_dev_apps_cannot_be_backed_up(
 def test_backups_page_shows_the_last_run_and_each_backup(client, fake):
   text = client.get("/backups").text
   assert "/mnt/nas/kelso" in text
-  assert "3 daily, 2 weekly, 1 monthly, 5 manual" in re.sub(r"<[^>]+>", "", text)
+  plain = re.sub(r"<[^>]+>", "", text)
+  assert "3 daily, 2 weekly, 1 monthly, 5 manual" in plain
+  assert "next 2026-09-24T03:00:00Z" in plain
+  assert '<span class="status ok"><span class="mark"></span>ok</span>' in text
   assert '<span class="status danger"><span class="mark"></span>1 failed</span>' in text
+  assert "last ok 2026-09-22T03:00:00Z" in plain
   rows = text.split("<tbody>")[-1].split("<tr>")[1:]
   assert len(rows) == 2
   assert '"backup": "20260923-030000"' in rows[0] or "20260923-030000" in rows[0]

@@ -13,7 +13,7 @@ from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.rootfs import ROOTFS_IMAGE, run_as_root
 from kelso.lib.restic import RESTIC_IMAGE
 from kelso.lib.store import ROUTES_UNPUBLISHED
-from kelso.lib.views import app_view
+from kelso.lib.views import app_view, backups_view
 
 BASIC = "net.klso.basic-features"
 
@@ -598,20 +598,151 @@ def test_the_schedule_is_due_once_its_time_passes(kelso_env):
   assert next_backup_at(ctx, since=started) == datetime(2026, 10, 8, 3, 0)
 
 
+def _record(ctx: KelsoCtx, reason: str, time: str, *failed: str, finished=True):
+  run = {
+    "run": time,
+    "time": time,
+    "reason": reason,
+    "everything": True,
+    "finished": finished,
+    "backed_up": [],
+    "failed": list(failed),
+  }
+  ctx.kelso_db.record_backup_run(run, succeeded=backup_lib.succeeded(run))
+
+
 def test_a_scheduled_run_resets_the_clock(kelso_env):
   ctx = _scheduled(kelso_env)
-  ctx.kelso_db.record_backup_run(
-    {
-      "run": "x",
-      "time": datetime(2026, 10, 8, 3, 0).astimezone().isoformat(),
-      "reason": "scheduled",
-      "everything": True,
-      "backed_up": [],
-      "failed": [],
-    }
-  )
+  _record(ctx, "scheduled", datetime(2026, 10, 8, 3, 0).astimezone().isoformat())
   started = datetime(2026, 10, 1)
   assert next_backup_at(ctx, since=started) == datetime(2026, 10, 9, 3, 0)
+
+
+NIGHT_1, NIGHT_2, MORNING = (
+  "2026-12-14T03:00:00Z",
+  "2026-12-15T03:00:00Z",
+  "2026-12-15T09:00:00Z",
+)
+
+
+@pytest.mark.parametrize(
+  "config, runs, failures, last_ok",
+  [
+    pytest.param(
+      "",
+      [
+        ("scheduled", NIGHT_1),
+        ("scheduled", NIGHT_2, "a: disk full"),
+        ("manual", MORNING),
+      ],
+      ["a: disk full"],
+      NIGHT_1,
+      id="manual-success-leaves-scheduled-failure",
+    ),
+    pytest.param(
+      "",
+      [("scheduled", NIGHT_1, "a: disk full"), ("scheduled", NIGHT_2)],
+      [],
+      NIGHT_2,
+      id="scheduled-success-clears-it",
+    ),
+    pytest.param(
+      "",
+      [("scheduled", NIGHT_1, "a: disk full")],
+      ["a: disk full"],
+      None,
+      id="never-succeeded",
+    ),
+    pytest.param("", [], [], None, id="awaiting-first-run"),
+    pytest.param(
+      "drop-schedule",
+      [("scheduled", NIGHT_1, "a: disk full")],
+      [],
+      None,
+      id="schedule-disabled",
+    ),
+    pytest.param(
+      "dev_mode",
+      [("scheduled", NIGHT_1, "a: disk full")],
+      [],
+      None,
+      id="paused-by-dev-mode",
+    ),
+  ],
+)
+def test_backup_health_keeps_the_scheduled_outcome(
+  kelso_env, config, runs, failures, last_ok
+):
+  ctx = _scheduled(kelso_env)
+  for reason, time, *failed in runs:
+    _record(ctx, reason, time, *failed)
+  text = kelso_env.config.read_text()
+  if config == "drop-schedule":
+    kelso_env.config.write_text(text.replace('schedule = "0 3 * * *"', ""))
+  elif config == "dev_mode":
+    kelso_env.config.write_text("dev_mode = true\n" + text)
+  ctx = _ctx(kelso_env)
+
+  health = backup_lib.backup_health(ctx)
+  assert health.scheduled_failures == failures
+  assert (health.last_scheduled_ok or {}).get("time") == last_ok
+  assert (health.next_at is None) == (config != "")
+  doctor = kelso_env.run("doctor").stdout
+  status = next(
+    line for line in kelso_env.run("status").stdout.splitlines() if "Backups" in line
+  )
+  shown = kelso_env.run("backup").stdout
+  if failures:
+    since = f"ran at {NIGHT_1}" if last_ok else "None has succeeded yet"
+    assert "the scheduled backup at" in doctor
+    assert "failed: a: disk full." in doctor and since in doctor
+    assert "1 failed" in status
+    assert "1 failed" in next(r for r in shown.splitlines() if "Last scheduled" in r)
+    assert "failed: " in shown and "a: disk full" in shown
+  else:
+    assert "scheduled backup" not in doctor
+  if not config and not failures:
+    assert "failed" not in status + shown
+  if not runs and not config:
+    assert "Last scheduled  none yet" in shown
+  if config:
+    assert "Last scheduled" not in shown
+  if config == "dev_mode":
+    assert "paused by dev_mode" in shown + status
+  assert backups_view(ctx)["scheduled_failures"] == failures
+
+
+def test_an_interrupted_scheduled_run_is_not_a_success(kelso_env, monkeypatch):
+  ctx = _scheduled(kelso_env)
+  assert kelso_env.run("load", "ports-demo").returncode == 0
+  assert backup_lib.run_backups(ctx, reason=backup_lib.SCHEDULED).failed == []
+  ok = ctx.kelso_db.last_backup_run(backup_lib.SCHEDULED, succeeded=True)
+
+  def interrupted(*_, **__):
+    raise KeyboardInterrupt
+
+  monkeypatch.setattr(backup_lib, "backup_state", interrupted)
+  with pytest.raises(KeyboardInterrupt):
+    backup_lib.run_backups(ctx, reason=backup_lib.SCHEDULED)
+  health = backup_lib.backup_health(ctx)
+  assert health.last_scheduled["run"] != ok["run"]
+  assert health.scheduled_failures == ["it did not finish"]
+  assert health.last_scheduled_ok == ok
+
+
+def test_a_scheduled_run_with_no_destination_is_recorded(kelso_env, tmp_path):
+  ctx = _scheduled(kelso_env)
+  backups = kelso_env.root / "backups"
+  if backups.exists():
+    backups.rmdir()
+  backups.symlink_to(tmp_path / "gone")
+  with pytest.raises(ValueError):
+    backup_lib.run_backups(ctx, reason=backup_lib.SCHEDULED)
+  health = backup_lib.backup_health(ctx)
+  assert "not there" in health.problem
+  [failure] = health.scheduled_failures
+  assert "not there" in failure
+  assert health.next_at > datetime.now()
 
 
 def test_a_colon_in_a_path_is_refused(tmp_path):
