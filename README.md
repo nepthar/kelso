@@ -160,6 +160,7 @@ The [demo apps](demo-apps) each show off one feature in one readable file.
 
 ## Docs
 
+- [Vision](docs/vision.md) — what it means to own the software you use together
 - [Installing kelso](docs/install.md): prerequisites, upgrading, uninstalling, volume locations
 - [Manifest](docs/manifest.md): the anatomy of an app's manifest
 - [Volumes](docs/volumes.md): the kinds, and which are backed up
@@ -183,3 +184,5 @@ Contributions are welcome under the Apache License 2.0; see [CONTRIBUTING.md](CO
 ## Run software like it's 1997
 
 I want to enable more people to **run software like it's 1997**. Back in 1997, you bought a copy of Microsoft Word and MSFT had NO IDEA what crazy manifestos you were writing with it, because it was your copy running on hardware you controlled. You could pull the plug. You didn't lose access to your documents if you stopped paying a subscription. "I'm altering the deal, pray I don't alter it any further" was a fun line from Star Wars, not the *implication* of the latest "update" from Adobe Creative Cloud.
+
+What I want to keep from today is the ability to send someone a link and work together. [That’s the other half of the vision for Kelso.](docs/vision.md)
