@@ -49,6 +49,18 @@ the kelso host's LAN address, in public DNS or your network's own DNS. Some
 routers refuse public names that resolve to private addresses ("DNS rebinding
 protection"); their DNS settings have an exception list for that.
 
+## A link everyone at home can open
+
+Use the DNS and certificate setup above even if you only serve the LAN.
+On Routes leave **Internet** off. For a shared app with no login, set
+**Auth gateway** off too. Turn it on if you want visitors to sign in to
+the gateway at home. An app can still ask for its own login.
+
+Try the HTTPS name from a second device on your network. Check that the
+certificate is accepted and that you reach the page you intended. These
+settings apply to this gateway. The app's own host port and any other
+gateway provider are separate ways to reach it.
+
 ## The admin page
 
 The gateway's `main` route, on HTTPS with a self-signed certificate made at
@@ -219,8 +231,8 @@ or keep the ports closed and reach it over a VPN.
 
 ### Design changes still to make
 
-- **Auth gateway on by default.** A new route starts with it off, so routing
-  an app publishes it.
+- **Auth gateway on by default.** A new app starts with it off. Internet
+  starts off independently. Turning Internet on alone leaves gateway sign-in off.
 - **A second factor for domain accounts.** A password alone is the weakest
   part of signing in from the internet.
 - **Lockdowns a stranger can cause.** Anyone who sends enough failures

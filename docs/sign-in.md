@@ -1,14 +1,26 @@
 # The sign-in protocol
 
-How a gateway asks for a visitor to be signed in to an app: one JSON request
-and one JSON result. Neither depends on kelso, a socket or a host, so anything
-that can carry a JSON object each way can carry one. The two sides:
+A gateway can admit a visitor to a shared page on its own. When it also
+needs the app to know the visitor as an app account, it asks for a sign-in
+with one JSON request and one JSON result.
 
-- **A gateway app**, such as kelso-gw, sends requests.
-- **A bundle's sign-in command**, at the `session` level, answers them for its
-  app. [Fitting an app to a gateway's sign-in](../kelso/agent_help/sign-in.md)
-  is the how-to for writing one, and [`[sign_in.<route>]`](manifest.md#sign_inroute)
-  is what the manifest says.
+| Who vouches for whom? | Example | What happens |
+| --- | --- | --- |
+| Gateway for visitor | Mealie in a browser | The gateway supplies the app account in a header. |
+| Gateway for visitor | Jellyfin in a browser | The bundle command starts a session for that browser. |
+| App for client | Jellyfin on a TV | The TV signs in to Jellyfin. The gateway asks Jellyfin about its token over HTTP. |
+
+The last case is independent of the browser protocol. Both can apply on
+the same route. The TV session belongs to Jellyfin. Signing out of the
+gateway in a browser leaves the TV alone.
+
+For pass through, kelso-gw handles admission locally. It skips `start`
+when there is no app account to supply. The protocol also accepts a
+request without `account` for callers that send one.
+
+See [Fitting an app to a gateway's sign-in](../kelso/agent_help/sign-in.md)
+for a walkthrough and [the manifest reference](manifest.md#sign_inroute)
+for the keys on each route.
 
 ## Where a request travels
 
@@ -31,7 +43,7 @@ control of kelso.
   "account": "family",
   "session_id": "k3Jx0pQ9vTz1",
   "origin": "https://jellyfin.example.com",
-  "accepts": ["headers", "cookies", "local_storage"]
+  "accepts": ["cookies", "local_storage"]
 }
 ```
 
@@ -46,16 +58,22 @@ control of kelso.
 
 ### The result
 
-A result holds only the parts the app needs:
+A header result for an app such as Mealie can look like this.
 
 ```json
 {
-  "headers": {"Remote-User": "family", "X-Proxy-Secret": "..."},
-  "cookies": {"name": "value"},
+  "headers": {"X-Forwarded-User": "family", "X-Mealie-Reverse-Proxy-Secret": "..."},
+  "entry_path": "/login?redirect=${return_path}"
+}
+```
+
+That request must accept `headers`. For the Jellyfin request above,
+kelso-gw accepts cookies and browser storage. A simplified result follows.
+
+```json
+{
   "local_storage": {"jellyfin_credentials": "..."},
-  "entry_path": "/web/",
-  "session": true,
-  "expires_in": 86400
+  "session": true
 }
 ```
 
@@ -164,8 +182,9 @@ passing it on: no unknown keys, each part an object of strings,
 no part the request did not accept, and `entry_path` and `expires_in` in the
 shapes above.
 
-An `end` runs the command for a `session` level app, and answers `{}` for any
-other.
+An `end` runs the command if the loaded route still uses a session command.
+An unloaded app or a route without that integration answers `{}`. In those
+cases the gateway stops asking, even if the app retained a session in its data.
 
 `kelso sign-in test <app> <account>` prints the headers a gateway would send
 for a `header` level app, with secrets hidden (`--route <name>` when the app

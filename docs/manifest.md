@@ -264,9 +264,15 @@ starts behind it (about a minute), and later starts reuse the image. See
 
 ## `[config]` and `[adv_config]`
 
-Values the operator supplies. `[adv_config]` is the same, marked as noise a
-normal operator need not read. They share one namespace: a name may appear in
-only one.
+Keep `[config]` short. Put the decisions someone needs to make to use the
+app here. Put occasional overrides and generated values with sensible
+defaults in `[adv_config]` so the main form stays easy to scan. A name
+can appear in only one of the two.
+
+Expose a setting when you can name a reason an operator would change it.
+Leave the image's other defaults alone. A fixed value the bundle needs can
+go straight in the unit's `env`. For a connection, an optional `desc` can
+explain why the app needs to reach that destination.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -478,13 +484,21 @@ desc     = "Open a database shell"
 
 ## `[sign_in.<route>]`
 
-How a gateway app signs a visitor in to this app as one of its accounts on one
-of its routes, and which of that route's paths it leaves open. `<route>` is a
-name from `[run.<unit>.routes]`; each route has its own section or none.
-Optional. kelso validates it and answers a gateway's sign-in requests from it; a gateway such as kelso-gw applies it when the
-route is on a `kelso_gw` gateway provider. Without it, or without a `level`, the app can still sit behind a
-gateway's passcodes, and visitors reach the app's own login. Whether a gateway
-asks visitors anything is the operator's choice, never the bundle's.
+For an app everyone uses the same way, declare a route and stop there.
+An operator can require a gateway sign-in even if the app has no accounts.
+
+When an app needs more, keep the facts for one route together. `<route>`
+is the name in `[run.<unit>.routes]`. A route can use either direction or both.
+
+- **The gateway vouches for a visitor.** Use `level = "header"` for an app
+  that accepts an account name from a trusted gateway. Use `level = "session"`
+  when a command has to sign the browser in to the app.
+- **The app vouches for a client.** A phone or TV can sign in directly to
+  the app. Describe its discovery and login paths and, where supported,
+  the app's token check here. These work without `level`.
+
+The operator decides who may reach the route. The bundle describes how
+the app works on any host.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |

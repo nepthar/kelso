@@ -41,8 +41,8 @@ _Avoid_: installed app
 
 **Dev app**:
 A loaded app whose app folders are linked to its bundle folder instead of
-copied from it, so an edit to the bundle shows in the running app. Only on a
-kelso root that allows dev apps, which a workstation's does.
+copied from it. The app sees file changes there. The workstation needs
+`dev_mode = true` in its `config.toml`.
 _Avoid_: dev mode, live app, dev instance
 
 **Load**:
@@ -129,14 +129,12 @@ A person arriving at an app's route through the gateway.
 _Avoid_: user, guest
 
 **Access**:
-An app's four switches inside `kelso-gw`, set on the admin page's Routes:
-**auth gateway** (off, the gateway asks nothing and visitors reach the app's
-own sign-in, if it has one; on, a visitor signs in to the gateway first, by a
-passcode or a grant), **paused** (no one reaches the app), **Internet** (off,
-a visitor from outside the LAN is refused before any sign-in) and **open and
-login paths too** (with Internet and the auth gateway on, whether the internet
-also gets the app's open paths, login paths and check). All start off. Owned
-by the gateway, not the manifest or `kelso config`.
+What the gateway lets a visitor reach through its names. The operator sets
+access per app on Routes. **Internet** admits traffic from outside the LAN
+and starts off. **Auth gateway** asks for a passcode or a domain account
+with a grant. **Open and login paths too** extends the route's open and login
+paths to internet clients when both switches are on. A route's **check**
+follows Internet itself. **Paused** closes the app at the gateway.
 _Avoid_: auth mode, protection
 
 **Sign-in method**:
@@ -164,29 +162,26 @@ _Avoid_: user, connection
 
 **Account mapping**:
 What a sign-in means for one app: **sign in as** a named app account, or
-**pass through** to the app's own login.
+**pass through** without naming an account. The app may have a login of its own.
 _Avoid_: rule, binding
 
 **Unauthorized**:
 A sign-in with no account mapping for the app. Not an outcome anyone sets.
 _Avoid_: refused, denied
 
-**Sign-in level**:
-How the gateway makes an app treat a visitor as their mapped app account. One
-per route of an app: **header** (the app trusts a header naming the app account) or
-**session** (a bundle command starts an app session, and the gateway gives it
-to the browser as cookies or browser storage). Apps without a `[sign_in.<route>]` section can still use gateway passcodes with **pass
-through** (or act as a plain passcode door for apps with no login).
-_Avoid_: auth mode, sign-in method
+**Signing in to an app**:
+The gateway vouches for the visitor to the app. A route's manifest key
+`level` selects how. With `header` the app trusts a header naming the account.
+With `session` a bundle command starts an app session for the browser. The
+gateway can also admit visitors without naming an account. That needs no
+`[sign_in.<route>]` at all.
 
 **App session**:
-An app's own record that one visitor is signed in as an app account, started
-by the gateway for that visitor alone. Some header-level apps start one
-themselves from the header (Mealie). At the session level the gateway names
-each one and asks the bundle's command to end it when the visitor signs out
-(Jellyfin). A phone or TV app that signs in to the app itself has one the
-gateway did not start; the gateway lets it through by the route's **check**
-and cannot end it.
+An app's own record of a visitor signed in as an app account. Mealie
+creates one from a header. For Jellyfin in a browser, the gateway names
+the session and asks the bundle's command to end it at sign-out. A TV
+signed in directly to Jellyfin has a session that only Jellyfin can end.
+The gateway can ask Jellyfin about it through the route's **check**.
 
 **Open path**:
 A path of a route that skips gateway sign-in and reaches the app, which must
@@ -202,13 +197,13 @@ A path of a route the gateway asks whether a client's own app token is real,
 so the app vouches for the client where the gateway cannot sign it in.
 
 **Sign-in host**:
-The gateway's own visitor-facing host on a domain, `auth.<domain>`, owned directly by `kelso-gw`. Where a visitor enters a
-passcode or signs in to the domain, signs out, and is told when they are
-unauthorized. The only place a visitor types a secret.
+The gateway's `auth.<domain>`. Visitors sign in here with a domain account
+or passcode, see the apps they can open, and sign out.
 _Avoid_: login page, portal
 
 **Visitor session**:
-The gateway's record of one browser on one domain: either one domain sign-in
-or a set of passcode sign-ins, one per app. Ending it signs the browser out of
-every app on that domain.
+The gateway's record of one browser on one domain. It holds one domain
+sign-in or a set of passcode sign-ins, one per app. Ending it signs the
+browser out at the gateway across that domain. A phone or TV signed in
+directly to an app stays signed in there.
 _Avoid_: gateway session, login session
