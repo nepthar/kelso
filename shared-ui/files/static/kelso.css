@@ -84,7 +84,7 @@ menu[role=tablist] { display: flex; flex-wrap: wrap; margin: 0; padding: 0; list
 .card-head [role=tab] { display: block; padding: 3px 10px 4px; line-height: 17px; }
 [role=tabpanel] h3 { margin: 0; padding: 3px 12px; line-height: 17px; }
 .linetabs { display: flex; flex-wrap: wrap; align-items: flex-end; margin: 0; padding: 0; list-style: none; }
-.linetabs > a, .linetabs > li > a { display: block; padding: 4px 11px 3px; }
+.linetabs > a { display: block; padding: 4px 11px 3px; }
 .narrow { max-width: 34rem; }
 
 .scroll { overflow-x: auto; }
@@ -155,7 +155,7 @@ pre { margin: 0; padding: 10px 12px; overflow-x: auto; white-space: pre-wrap; }
 code { padding: 0 3px; }
 pre code { padding: 0; }
 
-#job-warn, .notice { padding: 5px 12px; }
+.notice { padding: 5px 12px; }
 .notice ul { margin: 4px 0 0; padding-left: 18px; }
 .notice p { margin: 4px 0 0; }
 

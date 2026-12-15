@@ -10,9 +10,9 @@ if (requests) {
     if (cls) td.className = cls;
     return td;
   }
-  async function more() {
+  async function more(signal) {
     const url = requests.dataset.from + (after === null ? "" : `?after=${after}`);
-    const response = await fetch(url);
+    const response = await fetch(url, { signal });
     if (response.status === 401) { location.reload(); return; }
     if (!response.ok) throw new Error(response.statusText);
     const { rows, next } = await response.json();
@@ -30,14 +30,14 @@ if (requests) {
     while (body.rows.length > KEEP) body.deleteRow(-1);
     requests.hidden = !body.rows.length;
     empty.hidden = !requests.hidden;
+    stamp.textContent = "Updated " + new Date().toLocaleTimeString();
   }
-  window.poll(async () => {
+  window.poll(async (signal) => {
     if (document.hidden) return;
     try {
-      await more();
-      stamp.textContent = "Updated " + new Date().toLocaleTimeString();
+      await more(signal);
     } catch {
-      stamp.textContent = "Unable to refresh requests. Retrying…";
+      if (!signal.aborted) stamp.textContent = "Unable to refresh requests. Retrying…";
     }
   }, 2000);
 }

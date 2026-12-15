@@ -11,7 +11,6 @@ from presentation import environment
 
 import apps
 
-HERE = Path(__file__).parent
 VISITOR_COOKIE = "__Host-kelso_gw"
 HOST_COOKIE = "__Host-kelso_gw_host"
 ADMIN_COOKIE = "__Host-kelso_gw_admin"

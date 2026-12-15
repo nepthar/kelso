@@ -28,7 +28,13 @@
 .multi-pick-menu label { display: flex; gap: 6px; padding: 3px 6px; }
 .cfg-form td.field .multi-pick-menu input { width: auto; }
 
-.multi-pick summary { cursor: default; }
+.multi-pick summary {
+  cursor: default; font: inherit; color: var(--ink); background-color: var(--panel);
+  border: 1px solid var(--line-strong); border-radius: 3px;
+}
+.multi-pick[open] summary {
+  outline: 1px solid var(--ink); outline-offset: 0; border-color: var(--ink);
+}
 .multi-pick summary::after { border: 4px solid transparent; border-top-color: var(--ink-3); border-bottom: 0; }
 .multi-pick-menu { background: var(--panel); border: 1px solid var(--line-strong); border-radius: 3px; }
 .multi-pick-menu label:hover { background: var(--strip); }
@@ -50,8 +56,12 @@ ul.access-card > li.access-item {
   gap: 0 8px; align-items: baseline; margin: 0 0 6px;
 }
 ul.access-card > li.access-item:last-child { margin-bottom: 0; }
-ul.access-card > li.access-item::before { content: ""; width: 7px; height: 7px; align-self: start; margin-top: 6px; }
-.access-cat { white-space: nowrap; }
+ul.access-card > li.access-item::before { content: ""; width: 7px; height: 7px; align-self: start; margin-top: 6px; background: var(--ok); }
+ul.access-card > li.access-item.caution::before { background: var(--attention); }
+ul.access-card > li.access-item.danger::before { background: var(--danger); }
+.access-cat { white-space: nowrap; font-weight: 600; color: var(--ink-3); }
+ul.access-card > li.access-item.danger .access-cat { color: var(--danger); }
+ul.access-card > li.access-item.danger .access-sum { font-weight: 600; }
 .access-body { min-width: 0; overflow-wrap: anywhere; }
 ul.access-details { margin: 2px 0 0; padding: 0; list-style: none; }
 
@@ -99,7 +109,6 @@ dialog.job-modal { width: min(52rem, calc(100vw - 28px)); }
 .job-choice:has(input:checked) { border-color: var(--ink); background: var(--strip); }
 .job-choice:has(input:disabled) { color: var(--ink-3); }
 
-pre { background: var(--well); color: var(--well-fg); border-radius: 3px; }
 .job-out { border-left: 2px solid var(--well-dim); }
 .job-out.ok { border-left-color: var(--ok); }
 .job-out.bad { border-left-color: var(--danger); }
@@ -184,6 +193,7 @@ main:has(> .shell-commands) { position: relative; }
 .tracks.sharing .total polyline { stroke: var(--off); }
 .tracks.sharing .total polygon.band { fill: var(--line); }
 .tracks.sharing .lane .total rect { fill: var(--line); }
+.graph-scale, .graph-foot { font-size: 11px; color: var(--ink-3); }
 .graph-scale { font-family: var(--mono); }
 .graph-none { color: var(--ink-3); }
 .graph-share { color: var(--ink); }

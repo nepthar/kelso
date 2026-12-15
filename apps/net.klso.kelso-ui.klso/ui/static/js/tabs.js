@@ -22,6 +22,7 @@ for (const list of document.querySelectorAll('[role="tablist"]')) {
       choose(tab);
     });
     tab.addEventListener("keydown", (event) => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
       let next;
       switch (event.key) {
         case "ArrowLeft": next = tabs.at(index - 1); break;

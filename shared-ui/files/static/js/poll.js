@@ -3,8 +3,11 @@ window.poll = (refresh, delay, immediate = true) => {
   const controller = new AbortController();
   let timer;
   async function tick() {
-    await refresh(controller.signal);
-    if (!controller.signal.aborted) timer = setTimeout(tick, delay);
+    try {
+      await refresh(controller.signal);
+    } finally {
+      if (!controller.signal.aborted) timer = setTimeout(tick, delay);
+    }
   }
   if (immediate) tick();
   else timer = setTimeout(tick, delay);

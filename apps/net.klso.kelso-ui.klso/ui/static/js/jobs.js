@@ -75,7 +75,7 @@ if (dialog) {
       choices: JSON.parse(btn.getAttribute("data-choices") || "[]"),
       done: btn.getAttribute("data-done") || location.pathname + location.search,
       danger: btn.classList.contains("danger"),
-      label: btn.getAttribute("aria-label") || btn.textContent.trim(),
+      label: btn.dataset.action || btn.getAttribute("aria-label") || btn.textContent.trim(),
       autorun: !!btn.getAttribute("data-autorun"),
       log: btn.getAttribute("data-log")
     };
@@ -191,6 +191,8 @@ if (dialog) {
     outEl.textContent = "";
     outEl.classList.remove("ok", "bad");
     go.hidden = false;
+    go.classList.toggle("default", !s.danger);
+    go.classList.toggle("danger", s.danger);
     go.textContent = s.label || "Run";
     close.textContent = "Cancel";
     close.classList.remove("default");

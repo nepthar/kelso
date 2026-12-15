@@ -45,7 +45,7 @@
     desc='Backs up ' ~ app_id ~ "'s data volumes, configuration and loaded copy, and the bulk volumes turned on in its configuration. The app is stopped for the moment its data is read and started again after.",
     enabled=loaded) }}
 {#- A chooser, least lost first. Each needs the app stopped. -#}
-{{ job_button('Remove…', icon='delete-outline', bar=true, title='Remove ' ~ name, danger=true,
+{{ job_button('Remove…', action='Remove', icon='delete-outline', bar=true, title='Remove ' ~ name, danger=true,
     enabled=app.status in ('stopped', 'finished', None), why='Stop it first',
     done='/apps',
     desc='Pick how much of ' ~ name ~ ' to remove. None of these can be undone. To keep a copy of its data first, close this and Back up.',

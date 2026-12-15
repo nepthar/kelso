@@ -143,16 +143,18 @@
   `icon` is an MDI name, and then the button is that icon alone with `label`
   as its tooltip: a row action. `bar` is a header or toolbar button, which is
   always its label; `tone` (go, stop) gives it Start's or Stop's glyph.
+  `action` overrides the dialog button when the trigger label is a badge or prompt.
   `done` is where the page goes once the job has run and the dialog is closed;
   the default is a reload.
   `default` draws it as the page's one primary button, `danger` as destructive.
   The JSON attributes are single-quoted: `tojson` escapes ' but not ".
 -#}
-{% macro job_button(label, verb="", title="", desc="", args=none, fields=[], choices=[], warn="", enabled=true, why="", autorun=false, done="", icon="", danger=false, bar=false, tone="", default=false, cls="") -%}
+{% macro job_button(label, verb="", title="", desc="", args=none, fields=[], choices=[], warn="", enabled=true, why="", autorun=false, done="", icon="", danger=false, bar=false, tone="", default=false, cls="", action="") -%}
 <button type="button" class="job-open{{ ' icon' if icon and not bar }}{{ ' ribbon' if icon and bar }}{{ ' tone-' ~ tone if tone }}{{ ' danger' if danger }}{{ ' default' if default }}{{ ' ' ~ cls if cls }}"
   {%- if not enabled %} disabled{% endif %}
   {%- if not enabled and why %} title="{{ why }}"{% elif icon and not bar %} title="{{ label }}"{% endif %}
   {%- if icon and not bar %} aria-label="{{ label }}"{% endif %}
+  {%- if action %} data-action="{{ action }}"{% endif %}
   data-verb="{{ verb }}" data-title="{{ title }}" data-desc="{{ desc }}"{% if warn %} data-warn="{{ warn }}"{% endif %}
   data-args='{{ (args or {})|tojson }}' data-fields='{{ fields|tojson }}' data-choices='{{ choices|tojson }}'
   {%- if done %} data-done="{{ done }}"{% endif %}

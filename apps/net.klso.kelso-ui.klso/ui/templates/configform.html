@@ -114,7 +114,7 @@
   <p class="empty">Nothing to configure.</p>
   {% elif tabs %}
   {% for id, label, group in panels %}
-  <div role="tabpanel" id="cfg-{{ id }}" aria-labelledby="tab-cfg-{{ id }}" tabindex="0"{% if not loop.first %} hidden{% endif %}>{{ _routes_table(group) if id == 'routes' else _table(group, missing) }}</div>
+  <div role="tabpanel" id="cfg-{{ id }}" aria-labelledby="tab-cfg-{{ id }}"{% if not loop.first %} hidden{% endif %}>{{ _routes_table(group) if id == 'routes' else _table(group, missing) }}</div>
   {% endfor %}
   {% elif panels[0][0] == 'routes' %}
   {{ _routes_table(panels[0][2]) }}
