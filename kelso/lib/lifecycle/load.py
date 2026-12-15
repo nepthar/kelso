@@ -8,7 +8,11 @@ from kelso.lib.app_config import ConfigSource, resolve_value
 from kelso.lib.app_inventory import no_bundle_message
 from kelso.lib.apps import AppID, record_app_action
 from kelso.lib.bundle import app_id_from_path, is_pathlike, load_bundle
-from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG, parse_gateway_providers
+from kelso.lib.config import (
+  NONE_GATEWAY_PROVIDER_TAG,
+  VOLUME_KINDS,
+  parse_gateway_providers,
+)
 from kelso.lib.icon import drop_icon
 from kelso.lib.kelso import KelsoCtx, LoadedAppPaths
 from kelso.lib.lifecycle._common import logger, managed_volume_dirs
@@ -174,7 +178,24 @@ def _make_link(destination: Path, target: Path) -> None:
   destination.symlink_to(target)
 
 
-def rebuild_volume_links(spec: AppSpec, run_data: AppRunData) -> tuple[str, ...]:
+@dataclass(frozen=True)
+class DroppedVolume:
+  name: str
+  kind: str
+
+  def warning(self) -> str:
+    message = f"Volume {self.name} is no longer declared in the manifest."
+    if self.kind in VOLUME_KINDS:
+      message += (
+        f" Its files were left in place. To use them, declare {self.name} "
+        f"as a {self.kind} volume again."
+      )
+    return message
+
+
+def rebuild_volume_links(
+  spec: AppSpec, run_data: AppRunData
+) -> tuple[DroppedVolume, ...]:
   volumes_root = run_data.run_path / "volumes"
   existing = _existing_volume_kinds(volumes_root)
 
@@ -202,7 +223,10 @@ def rebuild_volume_links(spec: AppSpec, run_data: AppRunData) -> tuple[str, ...]
     _make_link(link.destination, link.target)
 
   _make_nested_mountpoints(spec, run_data)
-  return tuple(sorted(name for name in existing if name not in spec.volumes))
+  return tuple(
+    DroppedVolume(name, existing[name])
+    for name in sorted(existing.keys() - spec.volumes.keys())
+  )
 
 
 # Sticky and writable by everyone, as /tmp is: a container running as any uid can
@@ -255,7 +279,7 @@ def unlink_host_volumes(run_path: Path) -> None:
 class LoadResult:
   spec: AppSpec
   run_data: AppRunData
-  dropped_volumes: tuple[str, ...] = ()
+  dropped_volumes: tuple[DroppedVolume, ...] = ()
 
 
 def routes_behind_assignment(run_data: AppRunData, ctx: KelsoCtx) -> bool:
@@ -266,7 +290,9 @@ def routes_behind_assignment(run_data: AppRunData, ctx: KelsoCtx) -> bool:
   )
 
 
-def materialize(spec: AppSpec, ctx: KelsoCtx) -> tuple[AppRunData, tuple[str, ...]]:
+def materialize(
+  spec: AppSpec, ctx: KelsoCtx
+) -> tuple[AppRunData, tuple[DroppedVolume, ...]]:
   _clear_and_reallocate_ports(spec, ctx)
   _allocate_subnet(spec, ctx)
 

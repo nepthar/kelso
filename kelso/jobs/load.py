@@ -24,9 +24,5 @@ class LoadJob(Job):
     ]
     if result.was_running:
       lines.append(f"Restarted {app}")
-    lines += [
-      f"  volume {name} is no longer declared in the manifest; its link is gone "
-      f"but its data was left in place"
-      for name in result.load.dropped_volumes
-    ]
+    lines.extend(volume.warning() for volume in result.load.dropped_volumes)
     logger.info("\n".join(lines))

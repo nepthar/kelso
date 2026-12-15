@@ -15,4 +15,4 @@ class UpdateJob(Job):
 
   def run(self, ctx: KelsoCtx) -> None:
     result = update(self.app_id, ctx)
-    logger.info(result.summary(self.app))
+    logger.info(result.summary())

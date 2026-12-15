@@ -48,12 +48,8 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     assert origin is not None
     dev = ctx.dev_source(app) is not None
     result = reload_app(app, origin, ctx, dev=dev)
-    for name in result.load.dropped_volumes:
-      logger.warning(
-        "volume %s is no longer declared in the manifest; its link is gone "
-        "but its data was left in place",
-        name,
-      )
+    for volume in result.load.dropped_volumes:
+      logger.warning(volume.warning())
     print(f"Reloaded {app} from {origin}")
     if result.was_running:
       print(f"Restarted {app}")

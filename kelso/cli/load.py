@@ -70,11 +70,8 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     return
   result = reload_app(app, bundle, ctx, dev=args.dev)
   load = result.load
-  for name in load.dropped_volumes:
-    logger.warning(
-      f"volume {name} is no longer declared in the manifest; "
-      f"its link is gone but its data was left in place"
-    )
+  for volume in load.dropped_volumes:
+    logger.warning(volume.warning())
   print(f"Loaded {app} at {ctx.run_path(app)}")
   print(f"  from {load_source(target, bundle, ctx)}")
   if args.dev:
