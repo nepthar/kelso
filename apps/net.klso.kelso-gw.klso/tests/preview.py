@@ -46,8 +46,10 @@ gw = Gateway(cfg)
 store = gw.store
 
 
-def route(sub, app, sign_in=None, made_by="kelso", address="127.0.0.1"):
-  store.put_route(sub, app, "example.com", address, 41000, "http", sign_in, made_by)
+def route(sub, app, sign_in=None, made_by="kelso", address="127.0.0.1", name="main"):
+  store.put_route(
+    sub, app, "example.com", address, 41000, "http", sign_in, made_by, name
+  )
 
 
 route("mealie", "net.klso.mealie", MEALIE | {"accounts": ["admin", "family", "steve"]})
@@ -59,6 +61,10 @@ JELLYFIN = {
 route("jellyfin", "net.klso.jellyfin", MEALIE | JELLYFIN)
 route("photos", "net.klso.immich")
 route("notes", "sh.parker.notes")
+route("admin-notes", "sh.parker.notes", name="admin")
+route("tv", "net.klso.demo-media", name="tv")
+route("music", "net.klso.demo-media", name="music")
+route("paperless", "net.klso.paperless", MEALIE | {"accounts": ["admin"]})
 route("tv.media", "route:tv.media", made_by="admin", address="10.0.0.20")
 for app in ("sh.parker.notes", "route:tv.media"):
   store.set_auth(app, False)
@@ -87,6 +93,9 @@ store.set_active(
 store.put_grant(johnny, "net.klso.mealie", "steve")
 store.put_grant(johnny, "net.klso.jellyfin", "family")
 store.put_grant(johnny, "net.klso.immich", None)
+store.put_grant(johnny, "sh.parker.notes", None)
+store.put_grant(johnny, "net.klso.demo-media", None)
+store.put_grant(johnny, "net.klso.paperless", "johnny")
 store.put_grant(maria, "net.klso.mealie", "family")
 store.put_grant(maria, "sh.parker.notes", None)
 _, phone = store.new_visitor_session("203.0.113.9", ANDROID, johnny)
@@ -105,7 +114,7 @@ store.record_traffic(
     (hour - 3600, "192.168.1.40", "jellyfin.example.com"): (1288, 3),
     (hour - 7200, "203.0.113.9", "photos.example.com"): (96, 12),
     (hour - 5 * 3600, "198.51.100.23", "mealie.example.com"): (37, 0),
-    (hour, "192.168.1.77", "auth.example.com"): (18, 0),
+    (hour, "192.168.1.77", "home.example.com"): (18, 0),
   },
   now,
 )
@@ -173,7 +182,7 @@ def traffic():
     entry = {
       "StartUTC": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
       "ClientHost": f"192.168.1.{40 + n % 3}",
-      "RequestHost": ["mealie", "jellyfin", "auth"][n % 3] + ".example.com",
+      "RequestHost": ["mealie", "jellyfin", "home"][n % 3] + ".example.com",
       "RequestMethod": "GET",
       "RequestPath": paths[n % 5],
       "DownstreamStatus": 404 if n % 5 == 4 else 200,

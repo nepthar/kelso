@@ -3,6 +3,7 @@ import logging
 import math
 import secrets
 import time
+from typing import NamedTuple
 from urllib.parse import urlencode, urlsplit
 
 import check
@@ -24,6 +25,36 @@ SAVED = {
   "profile": "Saved.",
   "password": "Password changed. Your other browsers were signed out.",
 }
+
+
+class AppLink(NamedTuple):
+  route: str
+  host: str
+  url: str
+  account: str | None
+
+
+class AppCard(NamedTuple):
+  app: apps.App
+  # None when no route stands out; then `others` holds every choice.
+  opens: AppLink | None
+  others: list[AppLink]
+
+
+def app_card(app: apps.App, access: db.Access, account: str | None) -> AppCard:
+  account = account if access.auth else None
+  links = []
+  for route in app.routes.values():
+    if not route.sign_in.takes(account):
+      continue
+    signs_in_as = account if route.sign_in.signs_in_as_account else None
+    # /.kelso/open signs them in afresh, so it also works after signing out
+    # inside the app.
+    url = f"{apps.origin(route.host)}/{'.kelso/open' if signs_in_as else ''}"
+    links.append(AppLink(route.name, route.host, url, signs_in_as))
+  only = links[0] if len(links) == 1 else None
+  opens = next((link for link in links if link.route == "main"), only)
+  return AppCard(app, opens, [link for link in links if link is not opens])
 
 
 def _navigating(request: Request) -> bool:
@@ -458,31 +489,41 @@ def build_visitor(gw) -> FastAPI:
   async def handoff_js():
     return FileResponse(STATIC / "js" / "handoff.js", headers=web.PAGE_HEADERS)
 
+  @visitor.get("/icons/{app_id}")
+  async def app_icon(request: Request, app_id: str):
+    session = _visitor_session(request) if _is_auth_host(request) else None
+    if (
+      not session
+      or app_id not in routes.loaded()
+      or not store.sign_in_for(session, app_id)
+    ):
+      return Response(status_code=404)
+    return await gw.icon_response(app_id)
+
+  def _app_cards(sign_ins) -> list[AppCard]:
+    loaded_apps = routes.loaded()
+    cards = [
+      app_card(loaded_apps[row["app"]], store.access(row["app"]), row["account"])
+      for row in sign_ins
+      if row["app"] in loaded_apps
+    ]
+    return sorted(cards, key=lambda c: (c.app.name, c.app.id))
+
   def _home(request, error="", status=200):
     session = _visitor_session(request)
     if session and session["domain_account_id"]:
       return _own_page(request, session, error, status)
-    loaded_apps = routes.loaded()
-    signed_in = [
-      (
-        loaded_apps[row["app"]],
-        bool(row["account"]) and loaded_apps[row["app"]].signs_in_as_account,
-      )
-      for row in (store.session_sign_ins(session["id"]) if session else [])
-      if row["app"] in loaded_apps
-    ]
     return app_web.page(
       request,
       "home.html",
       status,
-      signed_in=signed_in,
+      cards=_app_cards(store.session_sign_ins(session["id"]) if session else []),
       domain=cfg.domain,
       welcome=store.settings["welcome"],
       error=error,
     )
 
   def _own_page(request, session, error="", status=200, settings=False):
-    loaded_apps = routes.loaded()
     aid = session["domain_account_id"]
     return app_web.page(
       request,
@@ -491,11 +532,7 @@ def build_visitor(gw) -> FastAPI:
       settings=settings,
       domain_account=store.domain_account(aid),
       domain=cfg.domain,
-      grants=[
-        (loaded_apps[g["app"]], store.access(g["app"]).auth, g["account"])
-        for g in store.grants_of(aid)
-        if g["app"] in loaded_apps
-      ],
+      cards=_app_cards(store.grants_of(aid)),
       sessions=store.domain_account_sessions(aid),
       this_session=session["id"],
       error=error,

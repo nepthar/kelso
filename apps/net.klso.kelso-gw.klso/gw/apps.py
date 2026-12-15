@@ -94,6 +94,11 @@ class SignIn:
   def sends_headers(self):
     return self.level == "header"
 
+  def takes(self, account: str | None) -> bool:
+    if not account or not self.signs_in_as_account or not self.accounts:
+      return True
+    return account in self.accounts
+
   def path_kind(self, uri: str) -> PathKind:
     path = uri.split("?", 1)[0].translate(ASCII_LOWER).split("/")
     if _under(path, self.login_paths):

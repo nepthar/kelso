@@ -33,7 +33,7 @@ def test_startup_with_no_apps_writes_sign_in_host_and_https_redirect(gateway):
   http = config(gateway)
   assert http["routers"]["gw-auth"] == {
     "entryPoints": ["websecure"],
-    "rule": "Host(`auth.example.com`)",
+    "rule": "Host(`home.example.com`)",
     "service": "gw-main",
   }
   assert http["routers"]["gw-https"] == {

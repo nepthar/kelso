@@ -19,7 +19,7 @@ DOCKER_GATEWAY = "172.18.0.1"
 MEALIE_SIGN_IN = {
   "level": "header",
   "header_names": ["X-Forwarded-User", "X-Mealie-Reverse-Proxy-Secret"],
-  "accounts": ["admin", "family"],
+  "accounts": ["admin", "family", "steve"],
 }
 
 

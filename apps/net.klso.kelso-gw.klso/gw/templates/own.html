@@ -2,6 +2,7 @@
 {% set d = domain_account %}
 {% extends "base.html" %}
 {% from "shared.html" import card, empty, notice %}
+{% from "macros.html" import app_card %}
 {% block title %}{{ d.username }} · {{ domain }}{% endblock %}
 {% block body %}
 <main class="solo top">
@@ -20,16 +21,9 @@
 
   {% if not settings %}
   {% call card("Your apps") %}
-  {% if grants %}
+  {% if cards %}
   <div class="card-body app-cards">
-    {#- /.kelso/open signs them in afresh, so it also works after signing out inside the app. -#}
-    {% for app, gated, account in grants %}
-    <a class="app-card" href="https://{{ app.hosts[0] }}/{{ '.kelso/open' if gated and account and app.signs_in_as_account }}">
-      <b>{{ app.name }}</b>
-      <span class="mono">{{ app.hosts[0] }}</span>
-      <span class="muted">{{ "as " ~ account if gated and account else "its own sign-in" }}</span>
-    </a>
-    {% endfor %}
+    {% for c in cards %}{{ app_card(c) }}{% endfor %}
   </div>
   {% else %}
   {{ empty("You have not been granted access to any app yet.") }}

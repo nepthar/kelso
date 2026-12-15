@@ -20,8 +20,19 @@ import uvicorn
 import uvloop
 import visitor
 import web
+from fastapi import Response
+from presentation import STATIC
+from shared import Shared
 
 import apps
+
+DRAWN_ICON = ("image/svg+xml", (STATIC / "icons" / "app.svg").read_bytes())
+# Icons come from apps but are served from this origin: they must not run anything.
+ICON_HEADERS = {
+  "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+  "X-Content-Type-Options": "nosniff",
+  "Cache-Control": "private, max-age=60",
+}
 
 
 @dataclass
@@ -29,7 +40,7 @@ class Config:
   data_dir: Path
   traefik_dir: Path
   domain: str
-  auth_label: str = "auth"
+  auth_label: str = "home"
   api_token: str = ""
   admin_password: str = ""
   socket_path: str = ""
@@ -50,7 +61,7 @@ class Config:
       data_dir=Path(os.environ.get("GW_DATA", "/data")),
       traefik_dir=Path(os.environ.get("GW_TRAEFIK", "/traefik")),
       domain=os.environ.get("GW_DOMAIN", "").strip().lower(),
-      auth_label=os.environ.get("GW_AUTH_SUBDOMAIN") or "auth",
+      auth_label=os.environ.get("GW_AUTH_SUBDOMAIN") or "home",
       api_token=os.environ.get("GW_API_TOKEN", ""),
       admin_password=os.environ.get("GW_ADMIN_PASSWORD", ""),
       socket_path=os.environ.get("KELSO_GATEWAY_SOCKET", ""),
@@ -113,7 +124,22 @@ class Gateway:
     self.admin_key = secrets.token_urlsafe(24)
     self.admin = admin.build_admin(self)
     self.metrics_app = metrics.build_metrics(self)
+    self._icon_slots = asyncio.Semaphore(2)
+    self._icon_fills = Shared()
     self.app_icon = lambda app_id: apps.app_icon(config.app_socket, app_id)
+
+  async def icon_response(self, app_id: str) -> Response:
+    found = None
+    # This host's kelsod only knows its own apps.
+    if not app_id.startswith(apps.OWN) and "@" not in app_id:
+      found = await self._icon_fills.ask(app_id, lambda: self._fetch_icon(app_id))
+    kind, body = found or DRAWN_ICON
+    return Response(body, media_type=kind, headers=ICON_HEADERS)
+
+  async def _fetch_icon(self, app_id: str) -> tuple[str, bytes] | None:
+    # Shares the default executor with sign-ins; take only a little of it.
+    async with self._icon_slots:
+      return await asyncio.to_thread(self.app_icon, app_id)
 
   def write_traefik(self) -> None:
     traefik.write_traefik(
