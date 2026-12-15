@@ -46,6 +46,11 @@ class ResolvedValue:
     )
 
 
+def resolved_network_mode(spec: AppSpec, store: AppStore | None) -> str:
+  saved = store.get_network_mode() if store is not None else None
+  return saved or spec.network_mode
+
+
 def resolve_value(spec: AppSpec, store: AppStore | None, name: str) -> ResolvedValue:
   config = spec.config[name]
   try:

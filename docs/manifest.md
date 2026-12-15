@@ -227,9 +227,14 @@ the mode is the operator's.
 `kelso net <app>` shows, for an app behind kproxy, domains waiting on a
 decision in `ask`, and connections and bytes by domain since kproxy started. `kelso net <app> allow <domain>`, `deny` and `forget` decide a domain
 and its subdomains, like a `web` host. Decisions are kept with the app's config
-across loads and updates, and a running app gets them at once. A deny beats the
-manifest's own `web` host. `kelso ps` and `kelso status` say when an app in
-`ask` is waiting on you.
+across loads and updates, and a running app gets them at once. `kelso ps` and
+`kelso status` say when an app in `ask` is waiting on you.
+
+The access card shows your saved web rules in `restrict`, `ask` and `watch`.
+Denying a name replaces the manifest's `web` rule for that name. A more
+specific rule still wins. For example, if the app lists `api.example.com`,
+denying `example.com` leaves that API available. In `open` mode the proxy
+is off and saved rules have no effect.
 
 To find what an app needs, run it in `watch`, use it, and read
 `kelso net <app>`, which adds a `[connections]` line for each domain reached

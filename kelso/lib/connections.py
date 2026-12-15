@@ -3,6 +3,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
+from kelso.lib.kproxy import endpoint_name
+
 if TYPE_CHECKING:
   from kelso.lib.config import Config
 
@@ -91,6 +93,38 @@ def network_connections(
     for name, conn in connections.items()
     if not isinstance(conn, MountConnection)
   }
+
+
+@dataclass(frozen=True)
+class WebRules:
+  listed: dict[str, tuple[str, ...]]
+  allowed_by_you: tuple[str, ...]
+  denied_by_you: tuple[str, ...]
+
+  @property
+  def allowed_hosts(self) -> list[str]:
+    hosts = [host for group in self.listed.values() for host in group]
+    return hosts + list(self.allowed_by_you)
+
+
+def web_rules(
+  connections: Mapping[str, Connection], decisions: Mapping[str, str]
+) -> WebRules:
+  listed = {}
+  for name, entry in connections.items():
+    if not isinstance(entry, WebConnection):
+      continue
+    # Only an identical rule is replaced. kproxy matches more specific names.
+    hosts = tuple(
+      host for host in entry.hosts if decisions.get(endpoint_name(host)) != "deny"
+    )
+    if hosts:
+      listed[name] = hosts
+  return WebRules(
+    listed,
+    tuple(sorted(host for host, choice in decisions.items() if choice == "allow")),
+    tuple(sorted(host for host, choice in decisions.items() if choice == "deny")),
+  )
 
 
 def guest_path(name: str) -> str:

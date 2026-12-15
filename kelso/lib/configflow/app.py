@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from kelso.lib.app_config import (
   ConfigSource,
   resolve_config,
+  resolved_network_mode,
   unset_config,
   unset_refusal,
 )
@@ -124,7 +125,7 @@ def network_field(spec: AppSpec, store: AppStore) -> ConfigField:
   host = spec.network_mode == "host"
   return ConfigField(
     name=NETWORK_FIELD,
-    value=store.get_network_mode() or spec.network_mode,
+    value=resolved_network_mode(spec, store),
     default=spec.network_mode,
     desc=f"Override the manifest's network mode, {spec.network_mode}",
     section="option",

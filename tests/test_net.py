@@ -71,10 +71,58 @@ def test_decisions_are_kept_and_written_into_the_rules(kelso_env):
   assert "https *.image.tmdb.org\n" in rules
   assert "https *.weather.com deny\n" in rules
   assert "https *.weather.com\n" not in rules
+  assert "https *.api.weather.com\n" in rules
+
+  card = kelso_env.run("status", APP, "--all").stdout
+  assert "Allowed by you: image.tmdb.org" in card
+  assert "Denied by you: weather.com" in card
+  assert "weather: api.weather.com\n" in card
 
   assert kelso_env.run("net", APP, "forget", "weather.com").returncode == 0
   assert kelso_env.run("load", APP).returncode == 0
   assert "https *.weather.com\n" in _rules(kelso_env)
+  card = kelso_env.run("status", APP, "--all").stdout
+  assert "Denied by you" not in card
+  assert "weather: api.weather.com, Weather.COM." in card
+
+
+def test_a_saved_allow_can_be_the_only_way_out(kelso_env):
+  _write(
+    kelso_env,
+    """\
+[app]
+version = "1"
+network_mode = "restrict"
+
+[run.main]
+image = "alpine:3.20"
+""",
+  )
+  assert kelso_env.run("load", APP).returncode == 0
+  assert kelso_env.run("net", APP, "allow", "example.org").returncode == 0
+  assert kelso_env.run("load", APP).returncode == 0
+  assert "https *.example.org\n" in _rules(kelso_env)
+  card = kelso_env.run("status", APP, "--all").stdout
+  assert "Allowed by you: example.org" in card
+  assert "no outbound network access" not in card
+
+  assert kelso_env.run("net", APP, "forget", "example.org").returncode == 0
+  assert "no outbound network access" in kelso_env.run("status", APP, "--all").stdout
+
+
+def test_saved_denials_apply_in_watch_but_not_open(kelso_env):
+  _write(kelso_env, RESTRICTED)
+  assert kelso_env.run("load", APP).returncode == 0
+  assert kelso_env.run("net", APP, "deny", "fonts.gstatic.com").returncode == 0
+  assert kelso_env.run("config", APP, "network.mode=watch").returncode == 0
+  card = kelso_env.run("status", APP, "--all").stdout
+  assert "Denied by you: fonts.gstatic.com" in card
+  assert "fonts: fonts.gstatic.com" not in card
+  assert "reaches anything" not in card
+
+  assert kelso_env.run("config", APP, "network.mode=open").returncode == 0
+  card = kelso_env.run("status", APP, "--all").stdout
+  assert "fonts.gstatic.com" not in card
 
 
 def test_a_decision_reaches_a_running_kproxy_at_once(kelso_env):
