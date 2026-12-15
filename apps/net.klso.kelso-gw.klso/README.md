@@ -82,8 +82,9 @@ protection"); their DNS settings have an exception list for that.
 The gateway's `main` route, on HTTPS with a self-signed certificate made at
 first start and kept in the `traefik` temp volume, so the browser's warning
 exception lasts until that volume is cleared. It asks for `admin_password`
-(`kelso config kelso-gw --edit`). It never answers a request that came in
-on port 443, even through a route whose address is the gateway itself. A
+(`kelso config kelso-gw --edit`). It answers only a request that came in
+through its own port, and never one that came in on port 443, even through a
+route whose address is the gateway itself. A
 sign-in lasts 12 hours of use; restarting
 kelso-gw signs everyone out, so a changed password takes effect.
 

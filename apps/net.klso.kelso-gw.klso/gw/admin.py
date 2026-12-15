@@ -129,7 +129,9 @@ def build_admin(gw) -> FastAPI:
 
   @admin.middleware("http")
   async def admin_guard(request: Request, call_next):
-    if traefik.PUBLIC_HEADER in request.headers:
+    key = request.headers.get(traefik.ADMIN_HEADER, "")
+    by_admin_port = hmac.compare_digest(key.encode(), gw.admin_key.encode())
+    if not by_admin_port or traefik.PUBLIC_HEADER in request.headers:
       return Response(status_code=404)
     path = request.url.path
     if path.startswith("/api/"):

@@ -187,5 +187,7 @@ def traffic():
 
 if which == "admin":
   threading.Thread(target=traffic, daemon=True).start()
+# No Traefik here to add the admin entry point's key.
+gw.admin_key = ""
 app = gw.visitor if which == "visitor" else gw.admin
 uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")

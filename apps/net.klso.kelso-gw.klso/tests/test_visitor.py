@@ -133,8 +133,11 @@ def test_replayed_code_is_refused(gateway, visitor):
   setup_mealie(gateway)
   start = forward_auth(visitor, MEALIE_HOST)
   sent = post_passcode(visitor, start, "123456")
-  assert visitor.get(sent.headers["location"]).status_code == 302
-  again = visitor.get(sent.headers["location"])
+  same_browser = {"cookie": state_cookie(start)}
+  first = visitor.get(sent.headers["location"], headers=same_browser)
+  assert first.headers["location"] == f"https://{MEALIE_HOST}/recipes?x=1"
+  assert "__Host-kelso_gw_host" in first.cookies
+  again = visitor.get(sent.headers["location"], headers=same_browser)
   assert again.headers["location"].startswith(f"{AUTH}/sign-in?")
   assert "__Host-kelso_gw_host" not in again.cookies
 

@@ -7,6 +7,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent / "gw"))
 
 import db  # noqa: E402
+import traefik  # noqa: E402
 from server import Config, Gateway  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
 from throttle import Kind  # noqa: E402
@@ -85,6 +86,12 @@ def assert_our_cookie(response, name: str) -> None:
   assert not any(flag.startswith("domain") for flag in flags)
 
 
+# What Traefik's admin entry point adds; the admin service answers nothing
+# without it.
+def by_admin_port(gw: Gateway) -> dict:
+  return {traefik.ADMIN_HEADER: gw.admin_key}
+
+
 def new_visitor(gw: Gateway) -> TestClient:
   return TestClient(
     gw.visitor, follow_redirects=False, headers={"x-forwarded-for": LAN}
@@ -102,7 +109,7 @@ def admin(gateway):
     gateway.admin,
     base_url="https://gw.test",
     follow_redirects=False,
-    headers={"origin": "https://gw.test"},
+    headers={"origin": "https://gw.test"} | by_admin_port(gateway),
   )
   signed = client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
   assert signed.status_code == 303
@@ -115,5 +122,5 @@ def api(gateway):
     gateway.admin,
     base_url="https://gw.test",
     follow_redirects=False,
-    headers={"authorization": "Bearer test-api-token"},
+    headers={"authorization": "Bearer test-api-token"} | by_admin_port(gateway),
   )

@@ -19,6 +19,15 @@ def test_every_request_through_443_is_marked_for_the_admin_page(gateway):
   }
 
 
+def test_only_the_admin_entry_point_carries_the_admin_services_key(gateway):
+  gateway.write_traefik()
+  http = config(gateway)
+  key = {"customRequestHeaders": {"X-Kelso-Gw-Admin": gateway.admin_key}}
+  assert http["middlewares"]["gw-admin-key"] == {"headers": key}
+  with_key = [n for n, r in http["routers"].items() if "gw-admin-key" in str(r)]
+  assert with_key == ["gw-admin"] and len(gateway.admin_key) >= 32
+
+
 def test_startup_with_no_apps_writes_sign_in_host_and_https_redirect(gateway):
   gateway.write_traefik()
   http = config(gateway)

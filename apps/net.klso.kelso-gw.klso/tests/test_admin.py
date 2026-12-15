@@ -5,7 +5,13 @@ import time
 
 import db
 import pytest
-from conftest import ADMIN_PASSWORD, MEALIE_SIGN_IN, add_mealie, assert_our_cookie
+from conftest import (
+  ADMIN_PASSWORD,
+  MEALIE_SIGN_IN,
+  add_mealie,
+  assert_our_cookie,
+  by_admin_port,
+)
 from starlette.testclient import TestClient
 from test_traefik import config as written_http
 from test_visitor import MEALIE_HOST, forward_auth, setup_open_mealie, sign_in
@@ -20,7 +26,7 @@ def _client(gateway):
     gateway.admin,
     base_url="https://gw.test",
     follow_redirects=False,
-    headers={"origin": "https://gw.test"},
+    headers={"origin": "https://gw.test"} | by_admin_port(gateway),
   )
 
 
@@ -82,7 +88,6 @@ def test_admin_sign_in_is_limited_and_never_takes_an_empty_password(gateway):
 
 def test_status_lists_domains_and_ends_a_visitor_session(gateway, admin, visitor):
   add_mealie(gateway)
-  admin.post("/admin/routes/auth", data={"app": "net.klso.mealie", "on": 1})
   data = {"app": "net.klso.mealie", "name": "k", "passcode": "123456", "account": ""}
   admin.post("/admin/passcodes", data=data)
   sign_in(visitor)
@@ -95,7 +100,13 @@ def test_status_lists_domains_and_ends_a_visitor_session(gateway, admin, visitor
   assert gateway.store.visitor_sessions() == []
 
 
-def test_a_request_that_came_through_443_never_reaches_the_admin_page(admin, api):
+def test_a_request_that_came_through_443_never_reaches_the_admin_page(
+  gateway, admin, api
+):
+  straight = TestClient(gateway.admin, base_url="https://gw.test")
+  assert straight.get("/admin/sign-in").status_code == 404
+  wrong = {"x-kelso-gw-admin": "guess"}
+  assert straight.get("/api/routes", headers=wrong).status_code == 404
   marked = {"x-kelso-gw-public": "1"}
   assert admin.get("/admin/status").status_code == 200
   assert admin.get("/admin/status", headers=marked).status_code == 404
@@ -113,6 +124,13 @@ def test_admin_post_checks_origin(gateway, admin):
   assert admin.post("/admin/routes/auth", data=data).status_code == 303
   assert not gateway.store.access("net.klso.mealie").auth
   forms = [r.path for r in gateway.admin.routes if "POST" in getattr(r, "methods", ())]
+  no_origin = TestClient(
+    gateway.admin,
+    base_url="https://gw.test",
+    headers=by_admin_port(gateway),
+    cookies=admin.cookies,
+  )
+  assert no_origin.get("/admin/status").status_code == 200
   for path in forms:
     if path.startswith("/api/"):
       continue
@@ -120,6 +138,7 @@ def test_admin_post_checks_origin(gateway, admin):
     for origin in ("https://evil", "null"):
       sent = admin.post(url, headers={"origin": origin})
       assert sent.status_code == 403, (path, origin)
+    assert no_origin.post(url).status_code == 403, path
 
 
 def test_admin_serves_an_app_to_the_internet_with_or_without_its_open_paths(
@@ -151,7 +170,6 @@ def test_admin_serves_an_app_to_the_internet_with_or_without_its_open_paths(
 
 def test_admin_adds_and_deletes_passcode(gateway, admin, visitor):
   add_mealie(gateway)
-  admin.post("/admin/routes/auth", data={"app": "net.klso.mealie", "on": 1})
   short = {"app": "net.klso.mealie", "name": "k", "passcode": "123", "account": ""}
   refused = admin.post("/admin/passcodes", data=short)
   assert refused.status_code == 400 and "data-open-now" in refused.text
@@ -180,7 +198,6 @@ def test_admin_adds_and_deletes_passcode(gateway, admin, visitor):
 
 def test_admin_change_passcode_and_unloaded_app_refusal(gateway, admin):
   add_mealie(gateway)
-  admin.post("/admin/routes/auth", data={"app": "net.klso.mealie", "on": 1})
   admin.post(
     "/admin/passcodes",
     data={
@@ -226,7 +243,9 @@ def test_admin_change_passcode_and_unloaded_app_refusal(gateway, admin):
 
 
 def test_route_api_auth_crud_and_conflicts(gateway, api):
-  unauth = TestClient(gateway.admin, base_url="https://gw.test")
+  unauth = TestClient(
+    gateway.admin, base_url="https://gw.test", headers=by_admin_port(gateway)
+  )
   assert unauth.get("/api/routes").status_code == 401
   assert unauth.put("/api/routes/mealie", json={"app": 1}).status_code == 401
   assert unauth.get("/api/nothing").status_code == 401
@@ -374,7 +393,9 @@ def test_tokens_change_routes_and_mark_what_they_made(gateway, admin, api):
     assert admin.post("/admin/tokens", data={"name": name}).status_code == 400
 
   payload = {"app": "net.klso.ha", "domain": "example.com", "address": "x", "port": 1}
-  client = TestClient(gateway.admin, base_url="https://gw.test")
+  client = TestClient(
+    gateway.admin, base_url="https://gw.test", headers=by_admin_port(gateway)
+  )
   bearer = {"authorization": f"Bearer {key}"}
   assert client.put("/api/routes/ha", json=payload, headers=bearer).status_code == 200
   assert gateway.store.route("ha")["made_by"] == "home-assistant"
@@ -433,7 +454,9 @@ def test_a_tokens_app_is_signed_in_to_at_the_tokens_address(gateway, admin):
     return {"headers": {"X-Forwarded-User": payload["account"]}}
 
   gateway.kelsod._transport = kelsod
-  client = TestClient(gateway.admin, base_url="https://gw.test")
+  client = TestClient(
+    gateway.admin, base_url="https://gw.test", headers=by_admin_port(gateway)
+  )
   payload = {
     "app": "net.klso.far",
     "domain": "example.com",
@@ -492,7 +515,7 @@ def test_two_hosts_route_the_same_app_id(gateway, admin, api):
   client = TestClient(
     gateway.admin,
     base_url="https://gw.test",
-    headers={"authorization": f"Bearer {key}"},
+    headers={"authorization": f"Bearer {key}"} | by_admin_port(gateway),
   )
 
   assert client.put("/api/routes/mealie", json=far).status_code == 409
@@ -514,7 +537,8 @@ def test_a_token_changes_only_its_own_routes(gateway, admin, api):
   client = TestClient(
     gateway.admin,
     base_url="https://gw.test",
-    headers={"authorization": f"Bearer {_new_token(admin, 'ha')}"},
+    headers={"authorization": f"Bearer {_new_token(admin, 'ha')}"}
+    | by_admin_port(gateway),
   )
   route = {"domain": "example.com", "address": "6.6.6.6", "port": 1}
   mealie = route | {"app": "net.klso.mealie"}
@@ -622,7 +646,12 @@ def test_an_app_kelsod_has_no_icon_for_is_drawn(gateway, admin):
 
 
 def test_icons_need_the_admin(gateway):
-  client = TestClient(gateway.admin, base_url="https://gw.test", follow_redirects=False)
+  client = TestClient(
+    gateway.admin,
+    base_url="https://gw.test",
+    headers=by_admin_port(gateway),
+    follow_redirects=False,
+  )
   assert client.get("/admin/icons/mealie").status_code == 303
 
 
