@@ -333,6 +333,7 @@ def backups_view(ctx: KelsoCtx) -> dict[str, Any]:
     "schedule": health.schedule,
     "dev_mode": health.paused,
     "next_at": health.next_at and backup_lib.stamp(health.next_at),
+    "overdue": health.overdue,
     "keep": ctx.config.backup.keep.model_dump(),
     "last_run": health.last_run,
     "last_scheduled": health.last_scheduled,

@@ -528,9 +528,16 @@ def test_backups_page_shows_the_last_run_and_each_backup(client, fake):
   assert '<span class="status ok"><span class="mark"></span>ok</span>' in text
   assert '<span class="status danger"><span class="mark"></span>1 failed</span>' in text
   assert "last ok 2026-09-22T03:00:00Z" in plain
+  assert "scheduled: mealie: " in plain
+  assert "overdue" not in plain
   rows = text.split("<tbody>")[-1].split("<tr>")[1:]
   assert len(rows) == 2
   assert '"backup": "20260923-030000"' in rows[0] or "20260923-030000" in rows[0]
+
+
+def test_backups_page_marks_an_overdue_schedule(client, fake, monkeypatch):
+  monkeypatch.setitem(fakekelsod.BACKUPS, "overdue", True)
+  assert "overdue</span>" in client.get("/backups").text
 
 
 def test_backups_page_says_why_they_cannot_run(client, fake, monkeypatch):

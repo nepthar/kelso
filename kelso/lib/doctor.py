@@ -6,6 +6,7 @@ from pathlib import Path
 
 from kelso.lib import git as git_lib
 from kelso.lib.backup import (
+  BackupHealth,
   backup_health,
   destination_problem,
   shares_kelso_disk,
@@ -202,7 +203,7 @@ def _backup_problems(ctx: KelsoCtx) -> list[Finding]:
   findings = [Finding("backups", health.problem)] if health.problem else []
   failures = health.scheduled_failures
   if failures:
-    assert health.last_scheduled is not None and health.next_at is not None
+    assert health.last_scheduled is not None
     ok = health.last_scheduled_ok
     since = (
       f"The last one that succeeded ran at {ok['time']}."
@@ -213,12 +214,17 @@ def _backup_problems(ctx: KelsoCtx) -> list[Finding]:
       Finding(
         "backups",
         f"the scheduled backup at {health.last_scheduled['time']} failed: "
-        + "; ".join(failures)
-        + f". {since} The next runs at {stamp(health.next_at)}; "
-        "`kelso backup run` backs up now.",
+        + "; ".join(failure.rstrip(".") for failure in failures)
+        + f". {since} {_next_scheduled(health)}; `kelso backup run` backs up now.",
       )
     )
   return findings
+
+
+def _next_scheduled(health: BackupHealth) -> str:
+  assert health.next_at is not None
+  at = stamp(health.next_at)
+  return f"Another was due at {at}" if health.overdue else f"The next runs at {at}"
 
 
 def _docker_warnings() -> list[Finding]:

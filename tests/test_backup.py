@@ -6,7 +6,7 @@ import pytest
 import yaml
 
 from kelso.lib import backup as backup_lib
-from kelso.lib.apps import read_last_app_action
+from kelso.lib.apps import AppID, read_last_app_action
 from kelso.lib.backup import Backup, BackupKeep, expired, next_backup_at
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
@@ -619,9 +619,9 @@ def test_a_scheduled_run_resets_the_clock(kelso_env):
 
 
 NIGHT_1, NIGHT_2, MORNING = (
-  "2026-12-14T03:00:00Z",
-  "2026-12-15T03:00:00Z",
-  "2026-12-15T09:00:00Z",
+  "2026-10-06T03:00:00Z",
+  "2026-10-07T03:00:00Z",
+  "2026-10-07T09:00:00Z",
 )
 
 
@@ -687,6 +687,7 @@ def test_backup_health_keeps_the_scheduled_outcome(
   assert health.scheduled_failures == failures
   assert (health.last_scheduled_ok or {}).get("time") == last_ok
   assert (health.next_at is None) == (config != "")
+  assert health.overdue == bool(runs and not config)
   doctor = kelso_env.run("doctor").stdout
   status = next(
     line for line in kelso_env.run("status").stdout.splitlines() if "Backups" in line
@@ -696,6 +697,8 @@ def test_backup_health_keeps_the_scheduled_outcome(
     since = f"ran at {NIGHT_1}" if last_ok else "None has succeeded yet"
     assert "the scheduled backup at" in doctor
     assert "failed: a: disk full." in doctor and since in doctor
+    assert "Another was due at" in doctor
+    assert "(overdue)" in shown
     assert "1 failed" in status
     assert "1 failed" in next(r for r in shown.splitlines() if "Last scheduled" in r)
     assert "failed: " in shown and "a: disk full" in shown
@@ -712,7 +715,16 @@ def test_backup_health_keeps_the_scheduled_outcome(
   assert backups_view(ctx)["scheduled_failures"] == failures
 
 
-def test_an_interrupted_scheduled_run_is_not_a_success(kelso_env, monkeypatch):
+@pytest.fixture
+def run_ids(monkeypatch):
+  ids = iter(f"20261215-0300{n:02}" for n in range(60))
+  monkeypatch.setattr(backup_lib, "run_id", lambda: next(ids))
+
+
+@pytest.mark.parametrize("step", ["backup_app", "backup_state"])
+def test_an_interrupted_scheduled_run_is_not_a_success(
+  kelso_env, monkeypatch, run_ids, step
+):
   ctx = _scheduled(kelso_env)
   assert kelso_env.run("load", "ports-demo").returncode == 0
   assert backup_lib.run_backups(ctx, reason=backup_lib.SCHEDULED).failed == []
@@ -721,7 +733,7 @@ def test_an_interrupted_scheduled_run_is_not_a_success(kelso_env, monkeypatch):
   def interrupted(*_, **__):
     raise KeyboardInterrupt
 
-  monkeypatch.setattr(backup_lib, "backup_state", interrupted)
+  monkeypatch.setattr(backup_lib, step, interrupted)
   with pytest.raises(KeyboardInterrupt):
     backup_lib.run_backups(ctx, reason=backup_lib.SCHEDULED)
   health = backup_lib.backup_health(ctx)
@@ -730,19 +742,61 @@ def test_an_interrupted_scheduled_run_is_not_a_success(kelso_env, monkeypatch):
   assert health.last_scheduled_ok == ok
 
 
-def test_a_scheduled_run_with_no_destination_is_recorded(kelso_env, tmp_path):
+def _break(kelso_env, monkeypatch, step):
+  if step == "destination":
+    backups = kelso_env.root / "backups"
+    if backups.exists():
+      backups.rmdir()
+    backups.symlink_to(kelso_env.root / "gone")
+    return
+
+  def broken(*_, **__):
+    raise RuntimeError(f"{step} broke")
+
+  monkeypatch.setattr(backup_lib, step, broken)
+
+
+@pytest.mark.parametrize(
+  "step, raises, failure",
+  [
+    ("destination", ValueError, "which is not there"),
+    ("create_repository", RuntimeError, "create_repository broke"),
+    ("forget_expired", None, "forget expired backups: forget_expired broke"),
+  ],
+)
+def test_a_scheduled_run_that_fails_is_recorded(
+  kelso_env, monkeypatch, step, raises, failure
+):
   ctx = _scheduled(kelso_env)
-  backups = kelso_env.root / "backups"
-  if backups.exists():
-    backups.rmdir()
-  backups.symlink_to(tmp_path / "gone")
-  with pytest.raises(ValueError):
-    backup_lib.run_backups(ctx, reason=backup_lib.SCHEDULED)
+  _break(kelso_env, monkeypatch, step)
+  if raises:
+    with pytest.raises(raises):
+      backup_lib.run_backups(ctx, reason=backup_lib.SCHEDULED)
+  else:
+    assert backup_lib.run_backups(ctx, reason=backup_lib.SCHEDULED).failed
   health = backup_lib.backup_health(ctx)
-  assert "not there" in health.problem
-  [failure] = health.scheduled_failures
-  assert "not there" in failure
+  [recorded] = health.scheduled_failures
+  assert failure in recorded
   assert health.next_at > datetime.now()
+  if step == "destination":
+    assert "not there" in health.problem
+    assert ".." not in kelso_env.run("doctor").stdout
+
+
+def test_a_run_with_many_failures_still_fits_its_record(kelso_env, monkeypatch):
+  ctx = _scheduled(kelso_env)
+  apps = [AppID(f"io.example.app{n}") for n in range(8)]
+  monkeypatch.setattr(backup_lib, "backed_up_apps", lambda _: apps)
+
+  def failing(app, *_, **__):
+    raise RuntimeError('a "quoted" restic error ' * 40)
+
+  monkeypatch.setattr(backup_lib, "backup_app", failing)
+  result = backup_lib.run_backups(ctx, reason=backup_lib.SCHEDULED)
+  assert len(result.failed) == 8
+  *shown, more = backup_lib.backup_health(ctx).scheduled_failures
+  assert shown and shown[0].startswith("io.example.app0: ")
+  assert more == f"and {8 - len(shown)} more"
 
 
 def test_a_colon_in_a_path_is_refused(tmp_path):

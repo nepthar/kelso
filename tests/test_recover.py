@@ -1,5 +1,6 @@
 import os
 
+from kelso.lib import backup as backup_lib
 from kelso.lib import recovery
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
@@ -75,8 +76,13 @@ def test_purge_clears_every_app_and_keeps_the_rest(kelso_env, tmp_path):
   assert refused.returncode == 2
   assert "--yes" in refused.stderr
 
+  db = KelsoCtx(load_config_file(kelso_env.config)).kelso_db
+  ok = db.last_backup_run(succeeded=True)
+  db.record_backup_run({**ok, "run": "later", "failed": ["x: broke"]}, succeeded=False)
+
   declined = kelso_env.run("system", "purge", input="no\n", tty=True)
   assert "Nothing purged." in declined.stdout
+  assert f"The last backup that succeeded ran {ok['time']}." in declined.stdout
   assert kelso_env.app_logtab(BASIC).is_file()
 
   purged = kelso_env.run("system", "purge", input="purge\n", tty=True)
@@ -156,8 +162,6 @@ def test_a_new_machine_comes_back_from_the_old_ones_backups(kelso_env, tmp_path)
 
 def test_a_state_backup_records_where_the_roots_links_pointed(kelso_env, tmp_path):
   import tomllib
-
-  from kelso.lib import backup as backup_lib
 
   big = tmp_path / "big-disk"
   big.mkdir()
@@ -259,4 +263,6 @@ def test_a_restored_kelso_names_the_run_it_came_from_as_its_last(kelso_env, tmp_
   root = tmp_path / "new"
   assert _init_with(kelso_env, root, WORDS).returncode == 0
   assert run_at(kelso_env, root, "restore", str(backups), "-y").returncode == 0
-  assert _ctx_at(root).kelso_db.last_backup_run()["run"] == run
+  restored = backup_lib.backup_health(_ctx_at(root))
+  assert restored.last_run["run"] == run
+  assert backup_lib.succeeded(restored.last_run)

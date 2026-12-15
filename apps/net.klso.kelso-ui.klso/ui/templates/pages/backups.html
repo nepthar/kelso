@@ -31,7 +31,7 @@
   <tr><td class="key">Schedule</td><td>
     {%- if view.get('dev_mode') %}Paused by dev_mode
     {%- elif not view.schedule %}None
-    {%- else %}<span class="row"><span class="mono">{{ view.schedule }}</span>{% if view.get('next_at') %}<span>next {{ when(view.next_at) }}</span>{% endif %}</span>{% endif -%}
+    {%- else %}<span class="row"><span class="mono">{{ view.schedule }}</span>{% if view.get('next_at') %}<span>next {{ when(view.next_at) }}</span>{% if view.get('overdue') %}{{ status('overdue', 'danger') }}{% endif %}{% endif %}</span>{% endif -%}
   </td></tr>
   <tr><td class="key">Keep</td><td><span class="mono">{{ keep.daily }}</span> daily, <span class="mono">{{ keep.weekly }}</span> weekly, <span class="mono">{{ keep.monthly }}</span> monthly, <span class="mono">{{ keep.manual }}</span> manual</td></tr>
   <tr><td class="key">Last run</td><td>
@@ -45,8 +45,12 @@
   </td></tr>
   {%- endif %}
 </tbody></table></div>
-{% set shown = (last.failed if last else []) + (failures if sched != last else []) %}
-{% if shown %}<div class="card-body"><ul class="plain">{% for f in shown %}<li>{{ f }}</li>{% endfor %}</ul></div>{% endif %}
+{% set mine = (last.failed + ([] if last.finished else ['it did not finish'])) if last else [] %}
+{% set scheduled = failures if sched != last else [] %}
+{% if mine or scheduled %}<div class="card-body"><ul class="plain">
+  {%- for f in mine %}<li>{{ f }}</li>{% endfor %}
+  {%- for f in scheduled %}<li>scheduled: {{ f }}</li>{% endfor -%}
+</ul></div>{% endif %}
 {% endcall %}
 
 {% call card('Backups') %}

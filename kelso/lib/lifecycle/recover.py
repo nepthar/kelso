@@ -11,6 +11,7 @@ from kelso.lib.backup import (
   STATE_ROOT,
   backup_password_from,
   backups,
+  mark_restored_run,
   root_links,
   state_backups,
 )
@@ -196,6 +197,7 @@ def recover(ctx: KelsoCtx, path: Path) -> RecoverResult:
     restic.restore(states[-1].id, scratch, what="read kelso's state from its backup")
     with ctx.kelso_lock("restore kelso"):
       ctx = _copy_state(scratch / STATE_ROOT.lstrip("/"), ctx)
+      mark_restored_run(ctx, states[-1].tags.get("run", ""))
   finally:
     _remove_as_root(scratch)
 

@@ -82,6 +82,8 @@ def run_status(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   else:
     assert health.next_at is not None
     schedule = f"{health.schedule}, next {backups_lib.stamp(health.next_at)}"
+    if health.overdue:
+      schedule += " (overdue)"
   last = health.last_run
   rows = [
     ("Kelso id", ctx.kelso_id()),

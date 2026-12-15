@@ -587,6 +587,7 @@ BACKUPS = {
   "schedule": "0 3 * * *",
   "keep": {"daily": 3, "weekly": 2, "monthly": 1, "manual": 5},
   "next_at": "2026-09-24T03:00:00Z",
+  "overdue": False,
   "last_run": {
     "run": "20260923-090000",
     "time": "2026-09-23T09:00:00Z",
