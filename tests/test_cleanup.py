@@ -1,3 +1,5 @@
+import shutil
+
 BASIC = "net.klso.basic-features"
 
 ORPHAN_ROUTE = {
@@ -65,8 +67,19 @@ def test_cleanup_keeps_the_images_kelso_runs_itself(kelso_env):
 
 def test_cleanup_removes_only_images_nothing_uses(kelso_env):
   assert kelso_env.run("load", BASIC).returncode == 0
+  built = kelso_env.local_repo / "built.klso"
+  (built / "web").mkdir(parents=True)
+  (built / "web" / "Dockerfile").write_text("FROM alpine:3\n")
+  (built / "manifest.toml").write_text(
+    '[app]\nversion = "1"\nnetwork_mode = "open"\n\n[run.main]\nbuild = "web"\n'
+  )
+  assert kelso_env.run("load", "built").returncode == 0
+  compose = (kelso_env.run_root / "built" / "compose.yml").read_text()
+  current = compose.split("image: kelso-built-main:")[1].split()[0]
   kelso_env.set_images(
     [
+      {"ID": "eee", "Repository": "kelso-built-main", "Tag": current, "Size": "1kB"},
+      {"ID": "fff", "Repository": "kelso-built-main", "Tag": "old", "Size": "1kB"},
       {"ID": "aaa", "Repository": "alpine", "Tag": "latest", "Size": "8MB"},
       {"ID": "bbb", "Repository": "alpine", "Tag": "3.0", "Size": "5MB"},
       {"ID": "ccc", "Repository": "<none>", "Tag": "<none>", "Size": "1kB"},
@@ -90,12 +103,18 @@ def test_cleanup_removes_only_images_nothing_uses(kelso_env):
   assert "ccc" in shown.stdout
   assert "alpine:latest" not in shown.stdout
   assert "someone/else" not in shown.stdout
+  assert "kelso-built-main:old" in shown.stdout
+  assert f"kelso-built-main:{current}" not in shown.stdout
   assert "Up to 4.8 MB" in shown.stdout
 
   assert kelso_env.run("cleanup", "--apply").returncode == 0
   remaining = kelso_env.run("cleanup").stdout
   assert "alpine:3.0" not in remaining
   assert "ccc" not in remaining
+
+  # Without the source to hash, every image the app built is kept.
+  shutil.rmtree(kelso_env.run_root / "built" / "app_bundle" / "web")
+  assert f"kelso-built-main:{current}" not in kelso_env.run("cleanup").stdout
 
 
 def test_cleanup_temp_empties_stopped_apps_and_skips_running_ones(kelso_env):

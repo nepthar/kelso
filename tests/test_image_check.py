@@ -11,9 +11,11 @@ APP = "img-app"
 @pytest.fixture
 def app(kelso_env, monkeypatch):
   bundle = kelso_env.local_repo / f"{APP}.klso"
-  bundle.mkdir()
+  (bundle / "web").mkdir(parents=True)
+  (bundle / "web" / "Dockerfile").write_text("FROM alpine:3\n")
   (bundle / "manifest.toml").write_text(
     '[app]\nversion = "1.0"\nnetwork_mode = "open"\n\n[run.main]\nimage = "alpine:latest"\n'
+    '\n[run.web]\nbuild = "web"\n'
   )
   assert kelso_env.run("load", APP).returncode == 0
   monkeypatch.setattr(image_check, "has_buildx", lambda: True)

@@ -6,6 +6,8 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from kelso.lib.util import folder_digest
+
 KPROXY_SERVICE = "kproxy"
 KPROXY_GUEST_DIR = "/run/kproxy"
 KPROXY_RUN_DIR = "kproxy"
@@ -168,14 +170,14 @@ def source_dir() -> Path | None:
   return None
 
 
+def _built_from(rel: Path) -> bool:
+  return rel.name in ("Dockerfile", "go.mod", "go.sum", "ui.html") or (
+    rel.suffix == ".go" and not rel.name.endswith("_test.go")
+  )
+
+
 def image_tag(source: Path) -> str:
-  digest = hashlib.sha256()
-  for path in sorted(source.iterdir()):
-    if path.name in ("Dockerfile", "go.mod", "go.sum", "ui.html") or (
-      path.suffix == ".go" and not path.name.endswith("_test.go")
-    ):
-      digest.update(path.name.encode() + b"\0" + path.read_bytes() + b"\0")
-  return f"kelso-kproxy:{digest.hexdigest()[:12]}"
+  return f"kelso-kproxy:{folder_digest(source, _built_from)}"
 
 
 def compose_networks(subnet: str) -> dict[str, Any]:

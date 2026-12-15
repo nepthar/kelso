@@ -252,6 +252,7 @@ def test_app_detail(kelso_env, client):
   assert "[app]" in body["manifest_text"]
   assert [unit["name"] for unit in body["units"]] == ["main"]
   assert body["units"][0]["image"] == "alpine:latest"
+  assert body["units"][0]["build"] is None
   assert body["units"][0]["state"] is None
 
   volumes = by_name(body["volumes"])
