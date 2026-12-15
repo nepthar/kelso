@@ -1,6 +1,8 @@
 import json
 
 from kelso.lib import kproxy
+from kelso.lib.net import domain_rows
+from tests.conftest import spec_of
 from tests.test_restricted import RESTRICTED, _write
 
 APP = "restricted-demo"
@@ -223,6 +225,20 @@ def _client():
   return TestClient(create_app(ctx, JobRunner(ctx)))
 
 
+def test_traffic_uses_the_most_specific_rule_in_either_order(tmp_path):
+  spec = spec_of(tmp_path, RESTRICTED)
+  choices = {"weather.com": "deny", "local.weather.com": "allow"}
+  stats = {name: {"https": {}} for name in ("a.local.weather.com", "b.api.weather.com")}
+  for decisions in (choices, dict(reversed(choices.items()))):
+    rows = {r["domain"]: r for r in domain_rows(spec, stats, [], decisions)}
+    assert rows["weather.com"]["verdict"] == "deny"
+    assert rows["a.local.weather.com"]["decided_as"] == "local.weather.com"
+    assert rows["a.local.weather.com"]["verdict"] == "allow"
+    assert rows["a.local.weather.com"]["listed"] == "weather"
+    assert rows["b.api.weather.com"]["verdict"] is None
+    assert rows["b.api.weather.com"]["listed"] == "weather"
+
+
 def test_the_api_lists_domains_and_decides_several_at_once(kelso_env):
   _write(kelso_env, RESTRICTED)
   assert kelso_env.run("config", APP, "network.mode=ask").returncode == 0
@@ -247,8 +263,13 @@ def test_the_api_lists_domains_and_decides_several_at_once(kelso_env):
     "fonts.gstatic.com",
     "tmdb.org",
   }
-  assert rows["api.weather.com"]["verdict"] == "deny"
-  assert rows["api.weather.com"]["decided_as"] == "weather.com"
+  assert rows["api.weather.com"]["verdict"] is None
+  assert rows["api.weather.com"]["decided_as"] is None
+  assert rows["weather.com"]["verdict"] == "deny"
+  shown = kelso_env.run("net", APP).stdout
+  assert "listed (weather)" in next(
+    line for line in shown.splitlines() if line.strip().startswith("api.weather.com ")
+  )
   assert rows["api.weather.com"]["listed"] == "weather"
   assert rows["api.weather.com"]["refused"] == 2
   assert rows["tmdb.org"]["waiting"] and rows["tmdb.org"]["hosts"] == ["image.tmdb.org"]

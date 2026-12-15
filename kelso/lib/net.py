@@ -71,19 +71,21 @@ def domain_rows(
   decided: Mapping[str, str],
 ) -> list[dict[str, Any]]:
   waiting = {p["domain"]: sorted(p.get("hosts") or ()) for p in pending}
-  listed = {
-    host.lower().rstrip(".")
-    for entry in network_connections(spec.connections).values()
-    if isinstance(entry, WebConnection)
-    for host in entry.hosts
-  }
+  web = {}
+  http = set()
+  for name, entry in network_connections(spec.connections).items():
+    if isinstance(entry, HttpConnection):
+      http.add(name)
+    elif isinstance(entry, WebConnection):
+      for host in entry.hosts:
+        web[kproxy.endpoint_name(host)] = name
   counted = {
     domain
     for domain, listeners in stats.items()
     if any(listener in ("http", "https") for listener in listeners)
   }
   rows = []
-  for domain in sorted(counted | waiting.keys() | decided.keys() | listed):
+  for domain in sorted(counted | waiting.keys() | web.keys() | decided.keys()):
     total = {
       "conns": 0,
       "allowed": 0,
@@ -99,31 +101,24 @@ def domain_rows(
         total[key] += count.get(key, 0)
       total["refused"] += count.get("denied", 0)
       total["last_seen"] = max(total["last_seen"], count.get("last_seen", ""))
-    decided_as = next((n for n in decided if covers(n, domain)), None)
+    listed = _longest_match(web, domain)
+    connection = web[listed] if listed else None
+    decided_as = _longest_match(decided, domain)
+    # A decision replaces the same manifest host, but not a more specific one.
+    if listed and decided_as and len(listed) > len(decided_as):
+      decided_as = None
     rows.append(
       {
         "domain": domain,
         "verdict": decided[decided_as] if decided_as else None,
         "decided_as": decided_as,
-        "listed": listed_as(spec, domain),
+        "listed": domain if domain in http else connection,
         "waiting": domain in waiting,
         "hosts": waiting.get(domain, []),
         **total,
       }
     )
   return rows
-
-
-def listed_as(spec: AppSpec, domain: str) -> str | None:
-  for name, entry in network_connections(spec.connections).items():
-    if isinstance(entry, HttpConnection) and domain == name:
-      return name
-    if isinstance(entry, WebConnection) and any(
-      covers(host.lower().rstrip("."), domain) or covers(domain, host.lower())
-      for host in entry.hosts
-    ):
-      return name
-  return None
 
 
 def net_view(spec: AppSpec, ctx: KelsoCtx) -> dict[str, Any]:
@@ -173,5 +168,6 @@ def last_run(app: AppID, ctx: KelsoCtx) -> dict[str, Any] | None:
     return None
 
 
-def covers(rule: str, domain: str) -> bool:
-  return domain == rule or domain.endswith("." + rule)
+def _longest_match(rules: Iterable[str], domain: str) -> str | None:
+  matches = (rule for rule in rules if domain == rule or domain.endswith("." + rule))
+  return max(matches, key=len, default=None)
