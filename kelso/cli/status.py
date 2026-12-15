@@ -19,12 +19,12 @@ from kelso.lib.app_inventory import CatalogEntry
 from kelso.lib.apps import AppID, read_last_app_action
 from kelso.lib.backup import backup_health
 from kelso.lib.bundle import is_pathlike, load_bundle
-from kelso.lib.doctor import diagnose
+from kelso.lib.doctor import diagnose, run_problem
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lists import AppFacts, app_facts, lists_of
 from kelso.lib.metric import KELSO_DIRS, cpu_used_ratio
 from kelso.lib.net import waiting_note
-from kelso.lib.observations import RunState, observe
+from kelso.lib.observations import observe
 from kelso.lib.receipt import published_urls, status_receipt
 from kelso.lib.run_layout import load_run_data, moved_route_binds
 from kelso.lib.spec import AppSpec
@@ -108,9 +108,9 @@ def _apps(ctx: KelsoCtx) -> str:
   for app in views.apps_view(ctx):
     running, total = app["containers"]["running"], app["containers"]["total"]
     config = app["configured"] or "-"
-    if app["needs_restart"]:
+    if "needs_restart" in app["lists"]:
       config += ", restart to apply"
-    spec = ctx.loaded_spec(app["app_id"])
+    spec = ctx.readable_spec(app["app_id"])
     note = waiting_note(spec, ctx) if spec is not None else ""
     if note:
       config += f", {note}"
@@ -265,15 +265,17 @@ def _one_app(target: _Target, ctx: KelsoCtx, *, as_json: bool, full: bool) -> No
     dev = ctx.dev_source(app) if loaded is not None else None
 
     notes: tuple[str, ...] = ()
-    facts = None
+    facts = app_facts(observe(app, ctx), ctx, loaded) if loaded is not None else None
     if loaded is not None:
-      if ctx.manifest_stale(app):
+      assert facts is not None
+      if problem := run_problem(facts):
+        notes += (problem,)
+      if facts.needs_reload:
         again = f"--dev {dev}" if dev else str(app)
         notes += (
           f"manifest has changed, `kelso load {again}` may be required to "
           f"reflect changes",
         )
-      facts = app_facts(observe(app, ctx), ctx, loaded)
       if facts.needs_restart:
         notes += (
           f"config has changed since {app} started; restart to apply: "
@@ -282,18 +284,25 @@ def _one_app(target: _Target, ctx: KelsoCtx, *, as_json: bool, full: bool) -> No
       if moved := moved_route_binds(loaded, ctx):
         notes += (moved,)
 
-    state = ctx.run_state(app)
+    if facts is None:
+      state = ctx.run_state(app)
+      containers, running = state.containers, state.running_count
+      last_action = read_last_app_action(app, ctx)
+    else:
+      containers = facts.observation.containers
+      running = facts.observation.running_count
+      last_action = facts.observation.last_action
     print(
       status_receipt(
         spec,
-        load_run_data(spec, ctx) if loaded is not None else None,
+        (facts.run_data or load_run_data(spec, ctx)) if facts else None,
         ctx,
         full=full,
-        containers={c.run_unit: c.status or c.state for c in state.containers},
+        containers={c.run_unit: c.status or c.state for c in containers},
         notes=notes,
         bundle_line=_bundle_line(entry, loaded is not None, dev),
-        state_line=_state_line(state, facts),
-        last_action=read_last_app_action(app, ctx) or "-",
+        state_line=_state_line(len(containers), running, facts),
+        last_action=last_action or "-",
       )
     )
 
@@ -315,12 +324,8 @@ def _resolution(
 def _json_state(app: AppID, ctx: KelsoCtx) -> dict:
   if app not in ctx.inventory.loaded:
     return {"status": None, "lists": []}
-  try:
-    spec = ctx.loaded_spec(app)
-  except ValueError:
-    spec = None
-  facts = app_facts(observe(app, ctx), ctx, spec)
-  return {"status": facts.shown_status, "lists": lists_of(facts)}
+  facts = app_facts(observe(app, ctx), ctx, ctx.readable_spec(app))
+  return {"status": facts.status, "lists": lists_of(facts)}
 
 
 def _json_spec(app: AppID, entry: CatalogEntry | None, ctx: KelsoCtx) -> AppSpec | None:
@@ -343,7 +348,6 @@ def _bundle_line(entry: CatalogEntry | None, loaded: bool, dev: Path | None) -> 
   return f"not loaded; `kelso start` loads it from {where}"
 
 
-def _state_line(state: RunState, facts: AppFacts | None) -> str:
+def _state_line(total: int, running: int, facts: AppFacts | None) -> str:
   shown = status_word(facts) if facts else "not running"
-  total = len(state.containers)
-  return f"{shown}, {state.running_count}/{total} containers" if total else shown
+  return f"{shown}, {running}/{total} containers" if total else shown

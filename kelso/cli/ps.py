@@ -83,7 +83,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
 def _hidden_services(hidden: list[AppFacts]) -> None:
   count = f"{len(hidden)} service{'s' if len(hidden) != 1 else ''}"
   wrong = [
-    f"{facts.observation.app_id} is {facts.shown_status}"
+    f"{facts.observation.app_id} is {facts.status}"
     for facts in hidden
     if facts.status not in (OK, HEALTHY)
   ]
@@ -105,7 +105,7 @@ def _bundle_spec(app: AppID, ctx: KelsoCtx) -> AppSpec | None:
 def status_word(facts: AppFacts) -> str:
   if facts.running:
     return "running" if facts.status == OK else f"running ({facts.status})"
-  return facts.shown_status
+  return facts.status
 
 
 def _config(

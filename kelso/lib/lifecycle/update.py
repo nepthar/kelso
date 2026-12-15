@@ -14,7 +14,7 @@ from kelso.lib.lifecycle.run import start, stop
 from kelso.lib.lifecycle.updown import DEFAULT_WAIT, ensure_ready
 from kelso.lib.observations import NEWER_IMAGES
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import FAILED, STOPPED_BY_OPERATOR
+from kelso.lib.store import FAILURE, STOPPED_BY_OPERATOR
 
 
 @dataclass(frozen=True)
@@ -122,7 +122,7 @@ def update(
         # Not the operator's stop, but `kelso up` and boot must leave it the same.
         store = ctx.app_store(app)
         store.set_meta(STOPPED_BY_OPERATOR, True)
-        store.set_meta(FAILED, True)
+        store.set_meta(FAILURE, "update")
         back = (
           f"run `kelso restore {app} {name}`." if name else "load the old bundle again."
         )

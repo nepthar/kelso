@@ -510,7 +510,9 @@ def test_dev_mode_pauses_the_schedule_and_dev_apps_cannot_be_backed_up(
 ):
   monkeypatch.setitem(fakekelsod.BACKUPS, "dev_mode", True)
   assert "Paused by dev_mode" in client.get("/backups").text
-  monkeypatch.setitem(fakekelsod.APP_DETAIL, "dev", True)
+  monkeypatch.setitem(
+    fakekelsod.APP_DETAIL, "lists", [*fakekelsod.APP_DETAIL["lists"], "dev"]
+  )
   monkeypatch.setitem(
     fakekelsod.APP_DETAIL, "backup_note", "Development apps are skipped."
   )
@@ -1051,20 +1053,25 @@ def test_catalog_marks_a_bundle_that_does_not_parse(client, fake):
   assert 'title="manifest broken.klso/manifest.toml: not valid TOML"' in page
 
 
-def test_app_page_asks_for_a_restart_when_kelso_says_so(client, fake, monkeypatch):
+@pytest.mark.parametrize(
+  ("name", "notice"),
+  [
+    ("needs_restart", "Restart to apply configuration changes."),
+    ("needs_reload", "Manifest differs, reload to pick up the latest changes."),
+    ("exited", "Its units exited outside Kelso."),
+  ],
+)
+def test_app_page_gives_a_notice_for_each_list_it_is_in(
+  client, fake, monkeypatch, name, notice
+):
   from fakekelsod import APP_DETAIL, GET
 
-  notice = "Restart to apply configuration changes."
+  rest = [n for n in APP_DETAIL["lists"] if n != name]
+  monkeypatch.setitem(GET, "/apps/kelso-ui", {**APP_DETAIL, "lists": [*rest, name]})
+  assert notice in client.get("/apps/kelso-ui").text
 
-  # The fixture: config changed while one container runs.
-  text = client.get("/apps/kelso-ui").text
-  assert notice in text
-  assert 'value="restart"' in text or "Restart" in text
-
-  monkeypatch.setitem(GET, "/apps/kelso-ui", {**APP_DETAIL, "needs_restart": False})
-  text = client.get("/apps/kelso-ui").text
-  assert notice not in text
-
+  monkeypatch.setitem(GET, "/apps/kelso-ui", {**APP_DETAIL, "lists": rest})
+  assert notice not in client.get("/apps/kelso-ui").text
 
 def test_a_bulk_volume_backup_is_a_checkbox(client, fake):
   text = client.get("/apps/kelso-ui").text

@@ -1,4 +1,5 @@
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -83,10 +84,8 @@ def _bundle(env, app: str, run_group: str = "app", config: str = "") -> None:
 
 
 def _ps(env) -> dict[str, str]:
-  return {
-    line.split()[0].rsplit(".", 1)[-1]: line.split()[1]
-    for line in env.run("ps", "-a").stdout.splitlines()[2:]
-  }
+  rows = [re.split(r"\s{2,}", line) for line in env.run("ps", "-a").stdout.splitlines()]
+  return {row[0].rsplit(".", 1)[-1]: row[1] for row in rows[2:]}
 
 
 def _list(env, which: str) -> list[str]:
@@ -424,15 +423,15 @@ def _down_then_up(env, app, monkeypatch):
 
 
 def _failed_start(env, app, monkeypatch):
-  from kelso.lib.docker import DockerError
-  from kelso.lib.lifecycle import run
-
-  def refuse(cmd, **kwargs):
-    raise DockerError(cmd, 1, "no such image")
-
   with monkeypatch.context() as patch:
-    patch.setattr(run, "docker_run_command", refuse)
+    _fail_compose_up(patch)
     assert env.run("start", app).returncode == 1
+
+
+def _stopped_then_failed_start(env, app, monkeypatch):
+  _ok(env.run("start", app))
+  _ok(env.run("stop", app))
+  _failed_start(env, app, monkeypatch)
 
 
 def _failed_update(env, app, monkeypatch):
@@ -496,6 +495,14 @@ def _new_source_and_config(env, app, monkeypatch):
     ),
     (
       "svc",
+      _stopped_then_failed_start,
+      "failed",
+      "failed",
+      ["stopped", "attention", "failed"],
+      "its last start failed",
+    ),
+    (
+      "svc",
       _failed_update,
       "failed",
       "failed",
@@ -507,8 +514,8 @@ def _new_source_and_config(env, app, monkeypatch):
       _shut_down_cleanly,
       "down",
       "down",
-      ["attention", "down", "down_by_itself"],
-      "is not running, but nobody stopped it",
+      ["attention", "down", "exited"],
+      "its units exited outside kelso",
     ),
     (
       "svc",
@@ -516,13 +523,13 @@ def _new_source_and_config(env, app, monkeypatch):
       "failed",
       "failed",
       ["attention", "down", "failed"],
-      "went down by itself",
+      "a unit exited with an error",
     ),
     ("job", _shut_down_cleanly, "finished", "finished", ["down"], None),
     (
       "pair",
       _partly_running,
-      "running",
+      "running (degraded)",
       "degraded",
       ["running", "attention", "failed"],
       "unhealthy or partly down",

@@ -256,7 +256,6 @@ class KelsoCtx:
     return RunState(
       app_id=resolved,
       run_path=paths.run_path,
-      run_dir_exists=paths.run_path.is_dir(),
       compose_exists=paths.compose_path.is_file(),
       containers=load_kelso_run_unit_status().get(resolved, ()),
     )

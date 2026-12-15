@@ -464,14 +464,12 @@ def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
       "subdomain": resolved_subdomain(spec, ctx),
       "network_mode": run_data.network_mode,
       "run_path": str(ctx.loaded_paths(app_id).run_path),
-      "manifest_stale": ctx.manifest_stale(app_id),
       "manifest_text": ctx.loaded_paths(app_id).manifest_path.read_text(),
       "units": _units(spec, observation, run_data),
       **_route_view(description),
       "ports": _ports(description),
       "volumes": volumes,
       "backup_note": description.backup_note,
-      "dev": description.dev,
       "volume_bytes": sum(v["bytes"] for v in volumes if v["bytes"] is not None),
       "commands": [
         {
@@ -516,17 +514,15 @@ def _summary(
     "version": spec.version if spec else None,
     "update_version": observation.update_version,
     "newer_images": list(observation.newer_images),
-    "status": facts.shown_status,
+    "status": facts.status,
     "state": observation.state,
     "containers": {
       "running": observation.running_count,
       "total": len(observation.containers),
     },
     "configured": configured,
-    "needs_restart": facts.needs_restart,
     "volume_count": len(spec.volumes) if spec else 0,
     "last_action": observation.last_action,
-    "run_group": facts.run_group,
     "lists": lists_of(facts),
   }
 

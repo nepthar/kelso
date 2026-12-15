@@ -16,13 +16,13 @@
     <div class="tile-head">
       <img class="app-icon" src="/icons/{{ id|urlencode }}" alt="">
       <div class="tile-name"><a href="{{ here }}">{{ name }}</a><span class="tile-id">{{ id }}</span></div>
-      {% if app.get('state') == 'loaded' and app.get('configured') == 'missing' %}{{ status('needs config', 'attention') }}
+      {% if app.get('configured') == 'missing' %}{{ status('needs config', 'attention') }}
       {%- else %}{{ app_status(app) }}{% endif %}
     </div>
     {% if app.description %}<p class="tile-desc">{{ app.description }}</p>{% endif %}
   </div>
   <div class="tile-facts">
-    {% if app.get('state') == 'loaded' and app.units[1] %}<span><span class="tile-label">units</span> <span class="mono">{{ app.units[0] }}/{{ app.units[1] }}</span></span>{% endif %}
+    {% if app.units[1] %}<span><span class="tile-label">units</span> <span class="mono">{{ app.units[0] }}/{{ app.units[1] }}</span></span>{% endif %}
     {% if app.get('update_version') %}<span><span class="tile-label">version</span> {{ job_button((app.get('version') or '') ~ ' → ' ~ app.update_version, 'update', cls='tile-update', action='Update',
         title='Update ' ~ name,
         desc='Updates ' ~ id ~ ' from ' ~ (app.get('version') or '') ~ ' to ' ~ app.update_version ~ '. ' ~ backup,
@@ -37,8 +37,7 @@
   <div class="tile-foot">
     {% if not running %}
     <span class="tile-note">
-      {%- if app.get('state') != 'loaded' %}Not loaded
-      {%- elif app.issues %}Fix {{ app.issues }} issue{{ 's' if app.issues != 1 }} to start
+      {%- if app.issues %}Fix {{ app.issues }} issue{{ 's' if app.issues != 1 }} to start
       {%- else %}Not running{% endif -%}
     </span>
     {% elif app.get('publication_error') %}

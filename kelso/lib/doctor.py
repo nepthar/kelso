@@ -332,9 +332,7 @@ def _app_problems(observation: AppObservation, ctx: KelsoCtx) -> list[str]:
         f"{app}` from a bundle that does. {e}"
       )
     else:
-      if observation.loaded and (
-        why := _run_problem(app_facts(observation, ctx, spec))
-      ):
+      if observation.loaded and (why := run_problem(app_facts(observation, ctx, spec))):
         notes.append(why)
       if moved := moved_route_binds(spec, ctx):
         notes.append(moved)
@@ -357,21 +355,23 @@ def _app_problems(observation: AppObservation, ctx: KelsoCtx) -> list[str]:
   return notes
 
 
-def _run_problem(facts: AppFacts) -> str | None:
+def run_problem(facts: AppFacts) -> str | None:
   app, observation = facts.observation.app_id, facts.observation
-  if observation.start_failed and observation.stopped:
+  if observation.failure == "update":
     return (
       f"its last update failed and left it stopped; `kelso backup list {app}` "
       f"names the backup that `kelso restore {app} <backup>` goes back to"
     )
-  if observation.start_failed:
+  if observation.failure == "start":
     return f"its last start failed; `kelso start {app}` says why"
   if observation.crashed:
-    return f"went down by itself; `kelso logs {app}` says why"
+    return f"a unit exited with an error; `kelso logs {app}` says why"
   if facts.status == DEGRADED:
     return f"unhealthy or partly down; `kelso status {app}` says which unit"
-  if facts.down_by_itself:
-    return f"is not running, but nobody stopped it; `kelso start {app}` starts it"
+  if facts.exited:
+    return (
+      f"its units exited outside kelso, as at a reboot; `kelso start {app}` starts it"
+    )
   return None
 
 
