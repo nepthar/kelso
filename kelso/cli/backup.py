@@ -30,7 +30,9 @@ def register(subparsers) -> None:
   parser.set_defaults(func=run_status)
   sub = parser.add_subparsers(dest="backup_command")
 
-  run = sub.add_parser("run", help="Back up now: the apps named, or everything")
+  run = sub.add_parser(
+    "run", help="Back up named apps or the whole host. Skips development apps."
+  )
   run.add_argument("apps", nargs="*", metavar="APP", help="Apps to back up (all)")
   run.set_defaults(func=run_run, activity="backup")
 
@@ -65,7 +67,10 @@ def run_status(args: argparse.Namespace, ctx: KelsoCtx) -> None:
       [
         ("Kelso id", ctx.kelso_id()),
         ("Backups to", where),
-        ("Schedule", config.backup.schedule or "none"),
+        (
+          "Schedule",
+          "paused by dev_mode" if config.dev_mode else config.backup_schedule or "none",
+        ),
         (
           "Keep",
           f"{keep.daily} daily, {keep.weekly} weekly, {keep.monthly} monthly, "
@@ -84,6 +89,8 @@ def run_status(args: argparse.Namespace, ctx: KelsoCtx) -> None:
 def run_run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   apps = [ctx.resolve_app_id(name) for name in args.apps] or None
   result = backups_lib.run_backups(ctx, reason=MANUAL, apps=apps)
+  if result is None:
+    return
   for app in result.backed_up:
     print(f"Backed up {app}")
   if apps is None and not any("state" in f for f in result.failed):

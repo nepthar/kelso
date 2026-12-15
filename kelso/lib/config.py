@@ -280,6 +280,10 @@ class Config:
     return None
 
   @property
+  def backup_schedule(self) -> str | None:
+    return None if self.dev_mode else self.backup.schedule
+
+  @property
   def backups_root(self) -> Path:
     return self.kelso_root / "backups"
 

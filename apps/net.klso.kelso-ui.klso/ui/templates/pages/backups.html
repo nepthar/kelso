@@ -4,7 +4,7 @@
 
 {% block toolbar %}
 {{ job_button('Back up kelso', 'backup', icon='database-export', bar=true, title='Back up everything',
-    desc='Backs up every app and kelso itself. Each app is stopped for the moment its data is read, then started again.',
+    desc='Backs up kelso and all apps except development apps. Each app is stopped for the moment its data is read, then started again.',
     enabled=not view.get('problem')) }}
 {% endblock %}
 
@@ -20,7 +20,7 @@
 {% call card('Settings') %}
 <div class="scroll"><table class="kv"><tbody>
   <tr><td class="key">Backups to</td><td class="mono">{{ view.get('destination') or '' }}</td></tr>
-  <tr><td class="key">Schedule</td><td class="mono">{{ view.schedule or '' }}</td></tr>
+  <tr><td class="key">Schedule</td><td class="mono">{{ 'Paused by dev_mode' if view.get('dev_mode') else view.schedule or 'None' }}</td></tr>
   <tr><td class="key">Keep</td><td><span class="mono">{{ keep.daily }}</span> daily, <span class="mono">{{ keep.weekly }}</span> weekly, <span class="mono">{{ keep.monthly }}</span> monthly, <span class="mono">{{ keep.manual }}</span> manual</td></tr>
   <tr><td class="key">Last run</td><td>
     {%- if last %}<span class="row"><span class="mono">{{ when(last.time) }}</span><span>{{ last.reason }}</span>{{ status(last.failed|length ~ ' failed', 'danger') if last.failed else status('ok', 'ok') }}</span>{% endif -%}
@@ -46,7 +46,7 @@
   <td class="act">
     {{- job_button('Restore', 'restore', icon='refresh',
         title='Restore ' ~ b.app_id,
-        desc='Puts ' ~ b.app_id ~ "'s data, configuration and loaded copy back as backup " ~ b.id ~ ' holds them. What is there now is backed up first. The app must be stopped.',
+        desc='Puts ' ~ b.app_id ~ "'s data, configuration and loaded copy back as backup " ~ b.id ~ ' holds them. Stop the app first. Restoring replaces current data. Development apps get no safety backup.',
         args={'app': b.app_id, 'backup': b.id}) -}}
     {{- job_button('Delete', 'delete-backup', icon='delete-outline', danger=true,
         title='Delete backup ' ~ b.id ~ ' of ' ~ b.app_id,

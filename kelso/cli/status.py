@@ -199,6 +199,8 @@ def _volumes(ctx: KelsoCtx) -> str:
 
 
 def _backups(ctx: KelsoCtx) -> str:
+  if ctx.config.dev_mode:
+    return "Backups    schedule paused by dev_mode; `kelso backup run` skips dev apps"
   last = ctx.kelso_db.last_backup_run()
   if last is None:
     return "Backups    none yet; `kelso backup run` takes one"

@@ -123,14 +123,14 @@ def _restore_app(
   restic = backups_lib.repository(ctx)
   plan = restore_plan(app, backup_id, ctx, restic)
   backup_first = not args.no_backup
-  if not args.yes and not _confirmed(plan, backup_first):
+  if not args.yes and not _confirmed(plan, backup_first, ctx):
     print("Nothing restored.")
     return
   restore(plan, ctx, restic, backup_first=backup_first)
   print(f"Restored {app} from backup {plan.backup.id}")
 
 
-def _confirmed(plan: RestorePlan, backup_first: bool) -> bool:
+def _confirmed(plan: RestorePlan, backup_first: bool, ctx: KelsoCtx) -> bool:
   app = plan.app_id
   bulk = ", bulk volumes" if "bulk" in plan.backup.snapshots else ""
   print(f"Restoring {app} from backup {plan.backup.id} ({plan.backup.time}) replaces:")
@@ -139,11 +139,13 @@ def _confirmed(plan: RestorePlan, backup_first: bool) -> bool:
   print(f"  {plan.run_path} (loaded bundle, compose)")
   print("  its route and host-port allocations")
 
-  exists = plan.run_path.exists() or plan.config_path.exists()
-  if exists and not backup_first:
-    print(f"What {app} holds right now is destroyed, not backed up (--no-backup).")
-  if backup_first and exists and plan.is_latest_pre_restore:
-    print(f"This is the newest {PRE_RESTORE} backup, so no new one is taken first.")
-  elif backup_first and exists:
-    print(f"What {app} holds now is backed up first.")
+  if plan.run_path.exists() or plan.config_path.exists():
+    if not backup_first:
+      print(f"What {app} holds right now is destroyed, not backed up (--no-backup).")
+    elif plan.is_latest_pre_restore:
+      print(f"This is the newest {PRE_RESTORE} backup, so no new one is taken first.")
+    elif ctx.dev_source(app) is not None:
+      print("This development app's current data will be replaced without a backup.")
+    else:
+      print(f"What {app} holds now is backed up first.")
   return confirm(f"Restore {app} to {plan.backup.id}?")

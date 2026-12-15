@@ -330,7 +330,8 @@ def backups_view(ctx: KelsoCtx) -> dict[str, Any]:
   config = ctx.config
   view: dict[str, Any] = {
     "kelso_id": ctx.kelso_id(),
-    "schedule": config.backup.schedule,
+    "schedule": config.backup_schedule,
+    "dev_mode": config.dev_mode,
     "keep": config.backup.keep.model_dump(),
     "last_run": ctx.kelso_db.last_backup_run(),
     "destination": None,
@@ -463,6 +464,8 @@ def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
       **_route_view(description),
       "ports": _ports(description),
       "volumes": volumes,
+      "backup_note": description.backup_note,
+      "dev": description.dev,
       "volume_bytes": sum(v["bytes"] for v in volumes if v["bytes"] is not None),
       "commands": [
         {
@@ -612,9 +615,12 @@ def _volumes(
       key = f"volume_size_bytes//host/{volume.bind}" if volume.bind else None
     else:
       key = f"volume_size_bytes/{spec.app}/{volume.kind}/{volume.name}"
+    assert volume.backup is not None
     volumes.append(
       {
         "name": volume.name,
+        "backup": volume.backup.included,
+        "backup_reason": volume.backup.reason,
         "kind": volume.kind,
         "readonly": volume.readonly,
         "path": volume.path,

@@ -89,6 +89,7 @@ APPS = [
 APP_DETAIL = {
   **APPS[0],
   "description": f"Web interface {EVIL}",
+  "backup_note": "Backups include the loaded bundle and app config.",
   "author": f"Jordan {EVIL}",
   "url": "https://example.com/help",
   "access": [
@@ -192,6 +193,8 @@ APP_DETAIL = {
       "name": "ui",
       "kind": "app",
       "readonly": True,
+      "backup": True,
+      "backup_reason": "Loaded bundle",
       "path": "$app/ui",
       "bytes": 79549702,
       "bind": None,
@@ -200,6 +203,8 @@ APP_DETAIL = {
       "name": "conn",
       "kind": "host",
       "readonly": False,
+      "backup": False,
+      "backup_reason": "Host folder",
       "path": None,
       "bytes": None,
       "bind": None,
@@ -208,6 +213,8 @@ APP_DETAIL = {
       "name": "media",
       "kind": "host",
       "readonly": False,
+      "backup": False,
+      "backup_reason": "Host folder",
       "path": "/mnt/media",
       "bytes": 0,
       "bind": "media",
@@ -393,6 +400,7 @@ CATALOG = {
           "display_name": "Kelso UI",
           "version": "0.6.0",
           "description": f"Web interface {EVIL}",
+  "backup_note": "Backups include the loaded bundle and app config.",
           "repo": "examples",
           "state": "loaded",
           "configured": "ready",
@@ -933,7 +941,7 @@ APPS = [_listed(a, DETAILS[a["app_id"]]) if a["state"] == "loaded" else a for a 
 GET = {
   "/version": {
     "kelso": "0.1.0",
-    "api": 5,
+    "api": 6,
     "hostname": f"tycho {EVIL}",
     "kelso_root": f"/home/kelso {EVIL}",
   },

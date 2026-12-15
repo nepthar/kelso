@@ -3,15 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kelso.lib.apps import AppID, record_app_action
-from kelso.lib.backup import (
-  UPDATE,
-  backup_app,
-  create_repository,
-  forget_expired,
-  refuse_same_second,
-  repository,
-  run_id,
-)
+from kelso.lib.backup import UPDATE, backup_app
 from kelso.lib.bundle import load_bundle
 from kelso.lib.configflow.app import app_config_request
 from kelso.lib.docker import pull_image
@@ -112,12 +104,7 @@ def update(
     name = None
     if backup:
       try:
-        restic = repository(ctx)
-        create_repository(ctx, restic)
-        run = run_id()
-        refuse_same_second(restic, run, app)
-        name = backup_app(app, ctx, restic, reason=UPDATE, run=run).id
-        forget_expired(ctx, restic, prune=False)
+        name = backup_app(app, ctx, reason=UPDATE)
       except Exception as e:
         if running:
           with ctx.kelso_lock(by):

@@ -42,13 +42,14 @@
     desc='Stops ' ~ app_id ~ ' if it is running, rebuilds its loaded copy from the catalog copy (pending configuration and a changed manifest included), then starts it again if it was running. Data and its address are kept.', warn=self_note(app_id)) }}
 {{ command_gap() }}
 {{ job_button('Back up', 'backup', icon='database-export', bar=true, title='Back up ' ~ name, args={'app': app_id},
-    desc='Backs up ' ~ app_id ~ "'s data volumes, configuration and loaded copy, and the bulk volumes turned on in its configuration. The app is stopped for the moment its data is read and started again after.",
-    enabled=loaded) }}
+    desc=app.get('backup_note', '') ~ (' See Volumes for the folders included.' if volumes else '') ~
+         ' A running app stops while Kelso copies its data and starts again afterward.',
+    enabled=loaded and not app.get('dev'), why=app.backup_note if app.get('dev') else '') }}
 {#- A chooser, least lost first. Each needs the app stopped. -#}
 {{ job_button('Remove…', action='Remove', icon='delete-outline', bar=true, title='Remove ' ~ name, danger=true,
     enabled=app.status in ('stopped', 'finished', None), why='Stop it first',
     done='/apps',
-    desc='Pick how much of ' ~ name ~ ' to remove. None of these can be undone. To keep a copy of its data first, close this and Back up.',
+    desc='Pick how much of ' ~ name ~ ' to remove. None of these can be undone.' ~ (' Copy its data first.' if app.get('dev') else ' To keep a copy of its data first, close this and Back up.'),
     choices=[
       {'label': 'Clear temp and logs', 'verb': 'rm', 'args': {'app': app_id},
        'desc': 'Takes it down and empties its temp and logs volumes. Its data and settings are kept, and Start brings it back. '},
@@ -86,6 +87,9 @@
 
 {#- The repo's manifest has moved on from the copy this app was loaded
   from: the same drift the Repos page marks, said where it can be acted on. -#}
+{% if app.get('dev') %}
+{{ notice(app.backup_note, 'Load the bundle without --dev to enable backups for this app.') }}
+{% endif %}
 {% if app.get('manifest_stale') %}
 {{ notice('Manifest differs, reload to pick up the latest changes.', 'The manifest in the repo has changed since this app was loaded. What is loaded keeps running until you reload.') }}
 {% endif %}
@@ -164,10 +168,11 @@
 
 {% if volumes %}
 {% call fold_card('Volumes', note=volumes|length ~ (' volume' if volumes|length == 1 else ' volumes') ~ ', ' ~ (volumes|map(attribute='bytes')|select|sum)|size, id='volumes') %}
-<div class="scroll"><table><thead><tr><th>Volume</th><th>Kind</th><th>Access</th><th>Mounted at</th><th>Host path</th><th>Size</th><th>Description</th></tr></thead><tbody>
+<div class="scroll"><table><thead><tr><th>Volume</th><th>Kind</th><th>Next backup</th><th>Access</th><th>Mounted at</th><th>Host path</th><th>Size</th><th>Description</th></tr></thead><tbody>
 {% for v in volumes %}
 <tr><td class="key">{{ v.name }}</td>
   <td class="muted">{{ v.kind }}</td>
+  <td class="wrap">{% if v.get('backup') is not none %}{{ 'Included' if v.backup else 'Excluded' }}{{ sub(v.backup_reason) }}{% endif %}</td>
   <td class="muted">{{ 'read' if v.readonly else 'read/write' }}</td>
   <td class="muted path">{% for m in v.mounts %}<div>{{ m }}</div>{% endfor %}</td>
   <td class="path"><span class="muted">{{ 'not bound' if v.kind == 'host' and not v.get('bind') else v.path or '' }}</span></td>
@@ -175,6 +180,7 @@
   <td class="muted wrap">{{ v.desc }}</td></tr>
 {% endfor %}
 </tbody></table></div>
+{% if app.get('backup_note') and not app.get('dev') %}<p class="card-foot">{{ app.backup_note }} <a href="/backups">Backup history</a></p>{% endif %}
 {% endcall %}
 {% endif %}
 

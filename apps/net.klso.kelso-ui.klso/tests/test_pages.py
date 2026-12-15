@@ -505,6 +505,20 @@ def test_volume_disks_split_the_disk_into_volume_other_and_free(client, fake):
   assert "path is missing" in bulk
 
 
+def test_dev_mode_pauses_the_schedule_and_dev_apps_cannot_be_backed_up(
+  client, fake, monkeypatch
+):
+  monkeypatch.setitem(fakekelsod.BACKUPS, "dev_mode", True)
+  assert "Paused by dev_mode" in client.get("/backups").text
+  monkeypatch.setitem(fakekelsod.APP_DETAIL, "dev", True)
+  monkeypatch.setitem(
+    fakekelsod.APP_DETAIL, "backup_note", "Development apps are skipped."
+  )
+  text = client.get("/apps/kelso-ui").text
+  assert "Load the bundle without --dev" in text
+  assert re.search(r'<button[^>]*disabled[^>]*data-verb="backup"', text)
+
+
 def test_backups_page_shows_the_last_run_and_each_backup(client, fake):
   text = client.get("/backups").text
   assert "/mnt/nas/kelso" in text
@@ -1242,6 +1256,11 @@ def test_the_volumes_card_says_where_each_unit_mounts_a_volume(client, fake):
   assert "<div>main:/app</div>" in rows["ui"] and "&lt;i" in rows["ui"]
   assert "<div>main:/tls</div>" in rows["tls"]
   assert "not bound" in rows["conn"]
+  assert "<th>Next backup</th>" in card
+  assert "Included" in rows["ui"] and "Loaded bundle" in rows["ui"]
+  assert "Excluded" in rows["media"] and "Host folder" in rows["media"]
+  assert "Included" not in rows["tls"] and "Excluded" not in rows["tls"]
+  assert fakekelsod.APP_DETAIL["backup_note"] in card
   units = text.split('id="units">')[1].split("</details>")[0]
   assert "<h3>Volumes</h3>" not in units
 

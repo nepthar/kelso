@@ -346,9 +346,10 @@ def _app_warnings(observation: AppObservation, ctx: KelsoCtx) -> list[str]:
   if not ctx.config.dev_mode and (source := ctx.dev_source(observation.app_id)):
     notes.append(
       f"DEV APP ON A ROOT THAT DOES NOT ALLOW THEM. It runs from {source}, not "
-      f"from a copy, so it changes whenever that folder does and backups do not "
-      f"hold its code. Load a copy with `kelso load {source}`. If this root is "
-      f"for writing apps, add `dev_mode = true` to {ctx.config.config_path}."
+      f"from a copy, so it changes whenever that folder does. Backups skip "
+      f"this app. Load a copy with `kelso load {source}`. If this root is "
+      f"for writing apps, add `dev_mode = true` to {ctx.config.config_path}. "
+      "That pauses scheduled backups for the whole host."
     )
   if observation.running_count and (
     why := ctx.app_store(observation.app_id).get_meta(ROUTES_UNPUBLISHED)

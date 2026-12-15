@@ -38,7 +38,7 @@ port_base = 41000
 # The pool each restricted app's private /24 network comes from
 # subnet_pool = "10.250.0.0/16"
 
-# Allow `kelso load --dev`, for a workstation where apps are written
+# Workstation only. Allow --dev apps and pause scheduled backups for this host.
 # dev_mode = true
 
 # Where apps are published: an IP address of this host, or adapters such as

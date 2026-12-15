@@ -52,6 +52,9 @@ kelso start --dev ./ --wait
 kelso status com.example.notes
 ```
 
+Kelso skips development apps in every backup. Keep your edits in version
+control and use disposable test data.
+
 Fix problems reported by `check`. Warnings are guesses worth reviewing.
 Open the printed local URL and save a sample entry. Edit the app and show
 the person the result. Repeat as often as needed.
@@ -143,6 +146,11 @@ Use the actual subdomain shown by `kelso status`. Open
 app without a certificate warning or a gateway prompt. Save an entry on
 the host and refresh. If the link fails, use `kelso agent-help troubleshoot`.
 A running container alone doesn't establish that the address works.
+
+In the `kelso status com.example.notes --all` output, check that the volume
+holding the entry is included in the next backup. A host folder needs its
+own backup. For a bulk volume, agree on the choice with the operator before
+turning it on with `kelso config com.example.notes backup.<volume>=on`.
 
 ```bash
 kelso backup

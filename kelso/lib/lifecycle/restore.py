@@ -13,8 +13,6 @@ from kelso.lib.backup import (
   Backup,
   backup_app,
   backups,
-  refuse_same_second,
-  run_id,
 )
 from kelso.lib.crypto import FernetCryptoEngine
 from kelso.lib.kelso import KelsoCtx
@@ -136,15 +134,14 @@ def _restore_from(
   has_state = plan.run_path.exists() or plan.config_path.exists()
   if backup_first and has_state and not plan.is_latest_pre_restore:
     try:
-      run = run_id()
-      refuse_same_second(restic, run, app)
-      pre = backup_app(app, ctx, restic, reason=PRE_RESTORE, run=run)
+      pre = backup_app(app, ctx, restic, reason=PRE_RESTORE)
     except Exception as e:
       raise ValueError(
         f"Backing up {app} before restoring failed; the restore was not started. "
         f"Fix the problem below, or pass --no-backup to skip.\n{e}"
       ) from e
-    logger.info("backed up %s before restoring, as %s", app, pre.id)
+    if pre:
+      logger.info("backed up %s before restoring, as %s", app, pre)
 
   with ctx.kelso_lock(f"restore {app}"):
     # Volumes first: the step most likely to fail outright, and failing here

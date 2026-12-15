@@ -76,9 +76,12 @@ def run(args: list[str], process_env: dict[str, str]) -> tuple[int, str, str]:
     )
 
   if command == "backup":
-    tags, paths, i = [], [], 0
+    tags, paths, excluded, i = [], [], [], 0
     while i < len(rest):
-      if rest[i] in ("--host", "--tag"):
+      if rest[i] == "--exclude":
+        excluded.append(rest[i + 1])
+        i += 2
+      elif rest[i] in ("--host", "--tag"):
         if rest[i] == "--tag":
           tags.append(rest[i + 1])
         i += 2
@@ -105,6 +108,12 @@ def run(args: list[str], process_env: dict[str, str]) -> tuple[int, str, str]:
         shutil.copytree(source, dest, symlinks=True)
       else:
         shutil.copy2(source, dest)
+    for guest in excluded:
+      path = tree / guest.lstrip("/")
+      if path.is_dir():
+        shutil.rmtree(path)
+      else:
+        path.unlink(missing_ok=True)
     meta = {
       "id": snap_id,
       "time": now().isoformat(),

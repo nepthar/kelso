@@ -258,6 +258,12 @@ def test_app_detail(kelso_env, client):
   assert set(volumes) == {"config", "cache", "bin"}
   assert volumes["config"]["kind"] == "data"
   assert volumes["bin"]["readonly"] is True
+  assert "loaded bundle and app config" in body["backup_note"]
+  assert {v["name"]: (v["backup"], v["backup_reason"]) for v in body["volumes"]} == {
+    "config": (True, "Persistent data"),
+    "cache": (False, "Temporary files"),
+    "bin": (True, "Loaded bundle"),
+  }
   assert body["volume_bytes"] >= 0
 
   mounts = by_name(body["units"][0]["volumes"])
@@ -945,6 +951,8 @@ def test_binding_a_host_volume_through_the_api(kelso_env, client):
   assert bound.status_code == 200, bound.text
   volumes = by_name(client.get("/apps/host-volumes").json()["volumes"])
   assert volumes["hostvol1"]["bind"] == "media"
+  assert volumes["hostvol1"]["backup"] is False
+  assert "separately" in volumes["hostvol1"]["backup_reason"]
 
 
 def test_config_changes_are_refused_with_a_reason(kelso_env, client):

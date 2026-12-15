@@ -38,6 +38,10 @@ def test_dev_load_links_app_folders_to_the_bundle_and_copies_only_the_manifest(
   assert (run_dir / "volumes" / "app" / "bin").resolve() == source / "bin"
   assert f"as a dev app: its app folders are linked to {source}" in loaded.stdout
 
+  status = kelso_env.run("status", BASIC, "--all").stdout
+  assert "Excluded from backup — Development app" in status
+  assert "Development apps aren't backed up." in status
+
   (source / "bin" / "new.sh").write_text("echo new\n")
   assert (run_dir / "volumes" / "app" / "bin" / "new.sh").is_file()
 
@@ -62,11 +66,14 @@ def test_dev_load_takes_a_bundle_folder_by_path(kelso_env):
 
 
 def test_loading_without_dev_copies_the_bundle_again(kelso_env):
-  _load_dev(kelso_env)
+  assert kelso_env.run("load", BASIC).returncode == 0
+  switched = _load_dev(kelso_env)
+  assert "excludes it from future backups" in switched.stderr
 
   frozen = kelso_env.run("load", str(_source(kelso_env)))
   assert frozen.returncode == 0, frozen.stderr
   assert "no longer a dev app" in frozen.stdout
+  assert kelso_env.run("backup", "run", BASIC).returncode == 0
 
   run_dir = kelso_env.run_root / BASIC
   bundle_copy = run_dir / "app_bundle"

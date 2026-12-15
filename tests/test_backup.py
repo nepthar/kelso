@@ -13,6 +13,7 @@ from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.rootfs import ROOTFS_IMAGE, run_as_root
 from kelso.lib.restic import RESTIC_IMAGE
 from kelso.lib.store import ROUTES_UNPUBLISHED
+from kelso.lib.views import app_view
 
 BASIC = "net.klso.basic-features"
 
@@ -113,6 +114,18 @@ def test_an_unloaded_app_with_kept_data_is_backed_up(kelso_env):
   assert "data" in backup.snapshots
 
 
+def test_backup_keeps_folders_dropped_from_the_manifest(kelso_env):
+  assert kelso_env.run("load", BASIC).returncode == 0
+  ctx = _ctx(kelso_env)
+  data = kelso_env.volumes_root / "data" / BASIC / "old"
+  bulk = kelso_env.volumes_root / "bulk" / BASIC / "old"
+  data.mkdir()
+  bulk.mkdir(parents=True)
+  ctx.app_store(BASIC).set_backup_bulk("old", True)
+  assert data in backup_lib.app_sources(ctx, BASIC)
+  assert bulk in backup_lib.bulk_sources(ctx, BASIC)
+
+
 def test_an_empty_data_folder_for_an_unknown_app_is_not_backed_up(kelso_env):
   (kelso_env.volumes_root / "data" / "gone").mkdir(parents=True)
   assert "gone" not in backup_lib.backed_up_apps(_ctx(kelso_env))
@@ -139,10 +152,11 @@ network_mode = "open"
 [volumes]
 db     = { kind = "data" }
 movies = { kind = "bulk" }
+logs = { kind = "logs" }
 
 [run.main]
 image   = "alpine:latest"
-volumes = { db = "/db", movies = "/movies" }
+volumes = { db = "/db", movies = "/movies", logs = "/logs" }
 """
 
 
@@ -160,14 +174,17 @@ def test_bulk_volumes_are_only_backed_up_when_turned_on(kelso_env):
 
   listed = kelso_env.run("config", "bulk-demo")
   assert "movies" in listed.stdout and "off" in listed.stdout
+  assert kelso_env.run("start", "bulk-demo").returncode == 0
   turned = kelso_env.run("config", "bulk-demo", "backup.movies=on")
   assert turned.returncode == 0, turned.stderr
+  assert "kelso restart" not in turned.stderr
   assert _ps_row(kelso_env, "bulk-demo")[2] == "ready"
 
   backup_id = _back_up(kelso_env, "bulk-demo")
   second = next(b for b in _backups(kelso_env, "bulk-demo") if b.id == backup_id)
   assert set(second.snapshots) == {"data", "bulk"}
 
+  assert kelso_env.run("stop", "bulk-demo").returncode == 0
   movie.write_text("re-encoded")
   restored = kelso_env.run("restore", "bulk-demo", backup_id, "-y")
   assert restored.returncode == 0, restored.stderr
@@ -178,7 +195,7 @@ def test_only_bulk_volumes_can_be_toggled(kelso_env):
   assert kelso_env.run("load", BASIC).returncode == 0
   refused = kelso_env.run("config", BASIC, "backup.config=off")
   assert refused.returncode == 2
-  assert "always backed up" in refused.stderr
+  assert "Only bulk volumes" in refused.stderr
 
   missing = kelso_env.run("config", BASIC, "backup.nope=on")
   assert missing.returncode == 2
@@ -504,6 +521,77 @@ def test_without_a_schedule_no_backup_is_ever_due(kelso_env):
   assert next_backup_at(ctx, since=started) is None
 
 
+def test_dev_mode_pauses_the_host_schedule_but_allows_manual_backups(kelso_env):
+  _scheduled(kelso_env)
+  config = kelso_env.config
+  original = config.read_text()
+  config.write_text("dev_mode = true\n" + original)
+  ctx = _ctx(kelso_env)
+  started = datetime(2026, 10, 7, 12, 0)
+  assert next_backup_at(ctx, since=started) is None
+  assert "paused by dev_mode" in kelso_env.run("backup").stdout
+  assert backup_lib.run_backups(ctx, reason=backup_lib.SCHEDULED) is None
+  assert kelso_env.run("load", BASIC).returncode == 0
+  _back_up(kelso_env, BASIC)
+  config.write_text(original)
+  assert next_backup_at(_ctx(kelso_env), since=started) == datetime(2026, 10, 8, 3)
+
+
+def test_dev_apps_are_excluded_even_after_dev_mode_is_switched_off(kelso_env):
+  config = kelso_env.config
+  original = config.read_text()
+  config.write_text("dev_mode = true\n" + original)
+  source = kelso_env.local_repo / f"{BASIC}.klso"
+  assert kelso_env.run("load", "--dev", str(source)).returncode == 0
+  config.write_text(original)
+  ctx = _ctx(kelso_env)
+  view = app_view(BASIC, ctx)
+  assert view["dev"]
+  assert all(not v["backup"] for v in view["volumes"])
+  skipped = kelso_env.run("backup", "run", BASIC)
+  assert skipped.returncode == 0
+  assert f"Skipping backup of {BASIC} in development mode" in skipped.stderr
+  assert not skipped.stdout
+  repo = backup_lib.repository(ctx)
+  assert not repo.exists()
+  assert kelso_env.run("load", "ports-demo").returncode == 0
+  result = backup_lib.run_backups(ctx, reason=backup_lib.SCHEDULED)
+  assert not result.failed
+  assert result.backed_up == ["ports-demo"]
+  assert not _backups(kelso_env, BASIC)
+  [state] = backup_lib.state_backups(repo)
+  root = repo.repo / "trees" / state.id / "kelso/state"
+  assert not (root / "apps" / f"{BASIC}.logtab").exists()
+  assert not (root / "repos/local" / source.name).exists()
+  assert (root / "apps/ports-demo.logtab").exists()
+  assert (root / "repos/local/ports-demo.klso").is_dir()
+
+
+@pytest.mark.parametrize(
+  "action, label", [("update", "pre-deploy"), ("restore", "pre-restore")]
+)
+def test_dev_apps_skip_the_safety_backup_and_continue(kelso_env, action, label):
+  assert kelso_env.run("load", BASIC).returncode == 0
+  before = _back_up(kelso_env, BASIC)
+  config = kelso_env.config
+  config.write_text("dev_mode = true\n" + config.read_text())
+  source = kelso_env.local_repo / f"{BASIC}.klso"
+  assert kelso_env.run("load", "--dev", str(source)).returncode == 0
+  if action == "restore":
+    declined = kelso_env.run("restore", BASIC, before, input="n\n", tty=True)
+    assert "replaced without a backup" in declined.stdout
+    result = kelso_env.run("restore", BASIC, before, "-y")
+  else:
+    result = kelso_env.run("update", BASIC)
+  assert result.returncode == 0, result.stderr
+  assert (
+    f"Skipping automatic {label} backup of {BASIC} in development mode" in result.stderr
+  )
+  assert "holds the version it replaced" not in result.stdout
+  assert _ctx(kelso_env).dev_source(BASIC) is None
+  assert [b.id for b in _backups(kelso_env, BASIC)] == [before]
+
+
 def test_the_schedule_is_due_once_its_time_passes(kelso_env):
   ctx = _scheduled(kelso_env)
   started = datetime(2026, 10, 7, 12, 0)
@@ -544,7 +632,7 @@ def test_doctor_notes_backups_on_kelsos_own_disk(kelso_env):
   assert noted.returncode == 0
 
 
-def test_the_config_form_turns_a_bulk_volume_on(kelso_env):
+def test_the_config_form_and_backup_agree_on_bulk_selection(kelso_env):
   from kelso.lib.configflow import ConfigResponse
   from kelso.lib.configflow.app import app_config_request, apply_app_config
 
@@ -555,10 +643,15 @@ def test_the_config_form_turns_a_bulk_volume_on(kelso_env):
   ctx = _ctx(kelso_env)
   spec = ctx.loaded_spec("bulk-demo")
   assert app_config_request(spec, ctx).field("backup.movies").value == "off"
-
-  written = apply_app_config(spec, ConfigResponse({"backup.movies": "on"}), ctx)
-  assert written == ["backup.movies"]
-  assert ctx.app_store("bulk-demo").backed_up_bulk() == {"movies"}
+  for setting in ("on", "off"):
+    written = apply_app_config(spec, ConfigResponse({"backup.movies": setting}), ctx)
+    assert written == ["backup.movies"]
+    assert app_config_request(spec, ctx).field("backup.movies").value == setting
+    volumes = {v["name"]: v for v in app_view(spec.app, ctx)["volumes"]}
+    assert volumes["movies"]["backup"] == (setting == "on")
+    assert bool(backup_lib.bulk_sources(ctx, spec.app)) == (setting == "on")
+    assert volumes["movies"]["backup_reason"] == f"backup.movies={setting}"
+    assert volumes["logs"]["backup"] is False
 
 
 def test_restic_hands_the_repository_back_to_kelsos_user(kelso_env):

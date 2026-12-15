@@ -20,6 +20,8 @@ class BackupJob(Job):
   def run(self, ctx: KelsoCtx) -> None:
     apps = [ctx.resolve_app_id(self.app)] if self.app else None
     result = run_backups(ctx, reason=self.reason, apps=apps)
+    if result is None:
+      return
     lines = [f"Backup {result.run}"]
     lines += [f"  backed up {app}" for app in result.backed_up]
     if result.created:
