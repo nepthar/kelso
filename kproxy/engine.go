@@ -52,7 +52,9 @@ type pendingKey struct {
 type Engine struct {
 	hold    time.Duration
 	persist func(*Rules) error
-	apply   func(*Rules) error // runs before persist
+	// prepare binds new listeners before persist without serving them or closing
+	// old ones; commit starts them and closes removed ones after snap swaps.
+	prepare func(*Rules) (commit func(), rollback func(), err error)
 
 	snap atomic.Pointer[snapshot]
 
@@ -77,14 +79,15 @@ func (e *Engine) Resolves(host string) bool {
 }
 
 // A host with no root domain is only ever allowed by a rule naming it.
-func (e *Engine) Check(ctx context.Context, port int, host string) (o Outcome, held bool, rule Rule) {
+func (e *Engine) Check(ctx context.Context, kind Kind, port int, host string) (o Outcome, held bool, rule Rule) {
 	var timeout <-chan time.Time
 	marked := false
+	rootChecked, hasRoot := false, false
 	for {
 		s := e.snap.Load()
 		if r := s.rules; r != nil {
 			l := r.Listeners[portKey{false, port}]
-			if l == nil || !l.Kind.named() {
+			if l == nil || l.Kind != kind || !l.Kind.named() {
 				return Denied, held, Rule{}
 			}
 			if rule, ok := l.match(host); ok {
@@ -93,7 +96,10 @@ func (e *Engine) Check(ctx context.Context, port int, host string) (o Outcome, h
 				}
 				return Denied, held, rule
 			}
-			if rootDomain(host) == "" {
+			if !rootChecked {
+				rootChecked, hasRoot = true, rootDomain(host) != ""
+			}
+			if !hasRoot {
 				return Denied, held, Rule{}
 			}
 			switch r.Default {
@@ -103,7 +109,7 @@ func (e *Engine) Check(ctx context.Context, port int, host string) (o Outcome, h
 				return Denied, held, Rule{}
 			}
 			if !marked {
-				e.markPending(pendingKey{l.Kind, port, host})
+				e.markPending(s, pendingKey{l.Kind, port, host})
 				marked = true
 			}
 		}
@@ -126,9 +132,12 @@ func (e *Engine) Check(ctx context.Context, port int, host string) (o Outcome, h
 // Hosts beyond maxPending are still held, just not listed.
 const maxPending = 1000
 
-func (e *Engine) markPending(k pendingKey) {
+func (e *Engine) markPending(s *snapshot, k pendingKey) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.snap.Load() != s {
+		return
+	}
 	h := e.pending[k]
 	if h == nil {
 		if len(e.pending) >= maxPending {
@@ -238,19 +247,18 @@ func (e *Engine) Remove(kind Kind, port int, name string) error {
 
 // publish must be called with e.mu held.
 func (e *Engine) publish(r *Rules) error {
-	if e.apply != nil {
-		if err := e.apply(r); err != nil {
+	var commit, rollback func()
+	if e.prepare != nil {
+		var err error
+		commit, rollback, err = e.prepare(r)
+		if err != nil {
 			return err
 		}
 	}
 	if e.persist != nil {
 		if err := e.persist(r); err != nil {
-			if e.apply != nil {
-				prev := e.snap.Load().rules
-				if prev == nil {
-					prev = implicitRules
-				}
-				e.apply(prev)
+			if rollback != nil {
+				rollback()
 			}
 			return err
 		}
@@ -265,5 +273,8 @@ func (e *Engine) publish(r *Rules) error {
 	}
 	old := e.snap.Swap(&snapshot{rules: r, changed: make(chan struct{})})
 	close(old.changed)
+	if commit != nil {
+		commit()
+	}
 	return nil
 }

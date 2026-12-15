@@ -802,8 +802,10 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
     "services": services,
   }
   if restricted:
-    route_ports = {route.host_port for route in data.routes.values()}
-    port_binds = {p.host_port: _port_binds(p, data) for p in data.ports.values()}
+    route_ports = {(route.host_port, "tcp") for route in data.routes.values()}
+    port_binds = {
+      (p.host_port, p.proto): _port_binds(p, data) for p in data.ports.values()
+    }
     services[kproxy.KPROXY_SERVICE] = kproxy.compose_service(
       source=restricted.source,
       subnet=restricted.subnet,
@@ -816,7 +818,9 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
           host_port,
           kproxy.ingress_port(i),
           proto,
-          data.route_binds if host_port in route_ports else port_binds[host_port],
+          data.route_binds
+          if (host_port, proto) in route_ports
+          else port_binds[(host_port, proto)],
         )
       ],
     )

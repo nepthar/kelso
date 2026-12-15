@@ -10,7 +10,7 @@ import (
 )
 
 func check(e *Engine, host string) (Outcome, bool) {
-	o, held, _ := e.Check(context.Background(), httpsPort, host)
+	o, held, _ := e.Check(context.Background(), KindTLS, httpsPort, host)
 	return o, held
 }
 
@@ -70,20 +70,38 @@ func TestCheckIsPerListener(t *testing.T) {
 	e := newEngine(10*time.Millisecond, nil)
 	e.Replace(rules(DefaultDeny, "http ok.com", "tls :6443 api.ok.com", "tcp :9669 redis redis.lan:9669"))
 	for _, tc := range []struct {
+		kind Kind
 		port int
 		host string
 		want Outcome
 	}{
-		{httpPort, "ok.com", Allowed},
-		{httpsPort, "ok.com", Denied},
-		{6443, "api.ok.com", Allowed},
-		{6443, "ok.com", Denied},
-		{9669, "redis", Denied},
-		{1234, "ok.com", Denied},
+		{KindHTTP, httpPort, "ok.com", Allowed},
+		{KindTLS, httpPort, "ok.com", Denied},
+		{KindTLS, httpsPort, "ok.com", Denied},
+		{KindTLS, 6443, "api.ok.com", Allowed},
+		{KindHTTP, 6443, "api.ok.com", Denied},
+		{KindTLS, 6443, "ok.com", Denied},
+		{KindTCP, 9669, "redis", Denied},
+		{KindTLS, 1234, "ok.com", Denied},
 	} {
-		if o, _, _ := e.Check(context.Background(), tc.port, tc.host); o != tc.want {
-			t.Errorf(":%d %s: got %v, want %v", tc.port, tc.host, o, tc.want)
+		if o, _, _ := e.Check(context.Background(), tc.kind, tc.port, tc.host); o != tc.want {
+			t.Errorf("%s :%d %s: got %v, want %v", tc.kind, tc.port, tc.host, o, tc.want)
 		}
+	}
+}
+
+func TestHeldConnectionDeniedWhenPortChangesKind(t *testing.T) {
+	e := newEngine(time.Minute, nil)
+	e.Replace(rules(DefaultAsk, "http :8080 known.com"))
+	ch := make(chan Outcome, 1)
+	go func() {
+		o, _, _ := e.Check(context.Background(), KindHTTP, 8080, "new.com")
+		ch <- o
+	}()
+	waitPending(t, e, 1, 1)
+	e.Replace(rules(DefaultAsk, "tls :8080 *.new.com"))
+	if o := <-ch; o != Denied {
+		t.Fatalf("held http conn authorized by tls rule: got %v", o)
 	}
 }
 
@@ -149,8 +167,8 @@ func TestAskSubdomainApprovalLeavesSiblingsPending(t *testing.T) {
 func TestPendingIsPerListener(t *testing.T) {
 	e := newEngine(time.Minute, nil)
 	e.Replace(rules(DefaultAsk, "tls :6443 known.com"))
-	go e.Check(context.Background(), httpPort, "new.com")
-	go e.Check(context.Background(), 6443, "new.com")
+	go e.Check(context.Background(), KindHTTP, httpPort, "new.com")
+	go e.Check(context.Background(), KindTLS, 6443, "new.com")
 	waitPending(t, e, 2, 2)
 	if err := e.Decide(KindTLS, 6443, "new.com", Allow); err != nil {
 		t.Fatal(err)
@@ -213,10 +231,9 @@ func TestPersistFailureKeepsOldRules(t *testing.T) {
 		}
 		return nil
 	})
-	var applied []*Rules
-	e.apply = func(r *Rules) error {
-		applied = append(applied, r)
-		return nil
+	var committed, rolledBack int
+	e.prepare = func(r *Rules) (func(), func(), error) {
+		return func() { committed++ }, func() { rolledBack++ }, nil
 	}
 	old := rules(DefaultDeny)
 	e.Replace(old)
@@ -227,18 +244,18 @@ func TestPersistFailureKeepsOldRules(t *testing.T) {
 	if _, ok := e.rules().Listeners[portKey{false, httpsPort}].Rules["ok.com"]; ok {
 		t.Fatal("rules changed despite persist failure")
 	}
-	if len(applied) != 3 || applied[2] != old {
-		t.Fatalf("listeners not put back: applied %d times", len(applied))
+	if committed != 1 || rolledBack != 1 {
+		t.Fatalf("committed=%d rolledBack=%d, want 1, 1", committed, rolledBack)
 	}
 }
 
 func TestApplyFailureKeepsOldRules(t *testing.T) {
 	e := newEngine(time.Second, nil)
-	e.apply = func(r *Rules) error {
+	e.prepare = func(r *Rules) (func(), func(), error) {
 		if _, ok := r.Listeners[portKey{false, 9669}]; ok {
-			return fmt.Errorf("port taken")
+			return nil, nil, fmt.Errorf("port taken")
 		}
-		return nil
+		return func() {}, func() {}, nil
 	}
 	e.Replace(rules(DefaultDeny, "https ok.com"))
 	if err := e.Replace(rules(DefaultDeny, "tcp :9669 redis redis.lan:9669")); err == nil {

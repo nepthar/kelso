@@ -30,12 +30,13 @@ func freePort(t *testing.T, network string) int {
 func listenerProxy(t *testing.T) *Proxy {
 	e := newEngine(time.Second, nil)
 	p := &Proxy{
-		engine: e, stats: newStats(), dial: (&net.Dialer{}).DialContext, slots: make(chan struct{}, 8),
+		engine: e, stats: newStats(), dial: (&net.Dialer{}).DialContext,
+		slots: make(chan struct{}, 8), ingressSlots: make(chan struct{}, 8),
 		bind:     "127.0.0.1",
 		addrs:    map[portKey]string{{false, httpPort}: "127.0.0.1:0", {false, httpsPort}: "127.0.0.1:0"},
 		reserved: map[portKey]string{},
 	}
-	e.apply = p.apply
+	e.prepare = p.prepare
 	t.Cleanup(func() { p.apply(&Rules{}) })
 	return p
 }
@@ -209,5 +210,77 @@ func TestBindFailureOpensNothing(t *testing.T) {
 	}
 	if len(p.open) != 0 {
 		t.Fatalf("left open: %v", p.open)
+	}
+}
+
+func TestUDPTargetChangeUpdatesExistingClient(t *testing.T) {
+	p := listenerProxy(t)
+	udpPort := freePort(t, "udp")
+	echo := func(prefix string) string {
+		pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { pc.Close() })
+		go func() {
+			buf := make([]byte, 1500)
+			for {
+				n, from, err := pc.ReadFrom(buf)
+				if err != nil {
+					return
+				}
+				pc.WriteTo(append([]byte(prefix), buf[:n]...), from)
+			}
+		}()
+		return pc.LocalAddr().String()
+	}
+	first, second := echo("a:"), echo("b:")
+	if err := p.engine.Replace(rules(DefaultDeny, fmt.Sprintf("udp :%d s %s", udpPort, first))); err != nil {
+		t.Fatal(err)
+	}
+	u, err := net.Dial("udp4", fmt.Sprintf("127.0.0.1:%d", udpPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer u.Close()
+	buf := make([]byte, 100)
+	ask := func(want string) {
+		t.Helper()
+		u.SetDeadline(time.Now().Add(2 * time.Second))
+		u.Write([]byte("hi"))
+		n, err := u.Read(buf)
+		if err != nil || string(buf[:n]) != want {
+			t.Fatalf("got %q, %v; want %q", buf[:n], err, want)
+		}
+	}
+	ask("a:hi")
+	if err := p.engine.Replace(rules(DefaultDeny, fmt.Sprintf("udp :%d s %s", udpPort, second))); err != nil {
+		t.Fatal(err)
+	}
+	ask("b:hi")
+}
+
+func TestIngressHasOwnSlots(t *testing.T) {
+	p := listenerProxy(t)
+	p.slots = make(chan struct{}, 1)
+	p.ingressSlots = make(chan struct{}, 1)
+	p.slots <- struct{}{} // outbound saturated
+	defer func() { <-p.slots }()
+
+	tcpPort := freePort(t, "tcp")
+	if err := p.engine.Replace(rules(DefaultDeny, fmt.Sprintf("ingress tcp :%d web %s", tcpPort, tcpEcho(t)))); err != nil {
+		t.Fatal(err)
+	}
+	c, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", tcpPort), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(time.Second))
+	c.Write([]byte("ok"))
+	c.(*net.TCPConn).CloseWrite()
+	got, err := io.ReadAll(c)
+	if err != nil || string(got) != "hi:ok" {
+		t.Fatalf("ingress blocked by outbound slots: %q, %v", got, err)
 	}
 }

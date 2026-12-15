@@ -59,7 +59,7 @@ func TestAdminCommand(t *testing.T) {
 func TestWriteStatsFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "stats.json")
 	s := newStats()
-	s.conn("example.com", "https").record(Allowed, false)
+	s.conn("example.com", "https", false).record(Allowed, false)
 	if err := writeStatsFile(path, s, newEngine(time.Second, nil)); err != nil {
 		t.Fatal(err)
 	}

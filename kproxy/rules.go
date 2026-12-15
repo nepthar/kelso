@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -86,21 +87,30 @@ func implicit(k portKey) bool { return k == portKey{false, httpPort} || k == por
 // and DNS on TCP and UDP ones. Dest is what an allow connects to: host:port,
 // or on HTTP and TLS "*:port" for the name asked for.
 type Rule struct {
-	Name    string
-	Verdict Verdict
-	Dest    string
-	at      string
+	Name     string
+	Verdict  Verdict
+	Dest     string
+	destPort string
+	byName   bool
+	at       string
 }
 
 // An ingress listener's name is never answered by DNS.
 type Listener struct {
-	Kind    Kind
-	Port    int
-	Ingress bool
-	Rules   map[string]Rule
+	Kind      Kind
+	Port      int
+	Ingress   bool
+	Rules     map[string]Rule
+	wildcards map[string]Rule // keyed without "*."
+	name      string
 }
 
-func (l *Listener) String() string { return listenerName(l.Kind, l.Port, l.Ingress) }
+func (l *Listener) String() string {
+	if l.name != "" {
+		return l.name
+	}
+	return listenerName(l.Kind, l.Port, l.Ingress)
+}
 
 func listenerName(k Kind, port int, ingress bool) string {
 	switch {
@@ -125,11 +135,17 @@ type ruleSpec struct {
 
 // Most specific first: an exact name, then the longest wildcard.
 func (l *Listener) match(host string) (Rule, bool) {
+	if strings.HasPrefix(host, "*.") {
+		return Rule{}, false
+	}
 	if r, ok := l.Rules[host]; ok {
 		return r, true
 	}
+	if len(l.wildcards) == 0 {
+		return Rule{}, false
+	}
 	for name := host; ; {
-		if r, ok := l.Rules["*."+name]; ok {
+		if r, ok := l.wildcards[name]; ok {
 			return r, true
 		}
 		_, parent, ok := strings.Cut(name, ".")
@@ -153,10 +169,21 @@ type Rules struct {
 	Listeners map[portKey]*Listener
 }
 
+func newListener(kind Kind, port int, ingress bool) *Listener {
+	return &Listener{
+		Kind:      kind,
+		Port:      port,
+		Ingress:   ingress,
+		Rules:     map[string]Rule{},
+		wildcards: map[string]Rule{},
+		name:      listenerName(kind, port, ingress),
+	}
+}
+
 func newRules(p Policy) *Rules {
 	return &Rules{Default: p, Listeners: map[portKey]*Listener{
-		{false, httpPort}:  {Kind: KindHTTP, Port: httpPort, Rules: map[string]Rule{}},
-		{false, httpsPort}: {Kind: KindTLS, Port: httpsPort, Rules: map[string]Rule{}},
+		{false, httpPort}:  newListener(KindHTTP, httpPort, false),
+		{false, httpsPort}: newListener(KindTLS, httpsPort, false),
 	}}
 }
 
@@ -167,6 +194,10 @@ func (r *Rules) clone() *Rules {
 		c.Rules = make(map[string]Rule, len(l.Rules))
 		for n, rule := range l.Rules {
 			c.Rules[n] = rule
+		}
+		c.wildcards = make(map[string]Rule, len(l.wildcards))
+		for n, rule := range l.wildcards {
+			c.wildcards[n] = rule
 		}
 		out.Listeners[k] = &c
 	}
@@ -216,7 +247,7 @@ func (r *Rules) add(s ruleSpec, at string) error {
 	}
 	switch {
 	case l == nil:
-		l = &Listener{Kind: kind, Port: port, Ingress: s.Ingress, Rules: map[string]Rule{}}
+		l = newListener(kind, port, s.Ingress)
 		r.Listeners[k] = l
 	case l.Kind != kind:
 		return fmt.Errorf("kproxy can't add %s %s listener on port %d because it already has a %s listener", a, what, port, l.Kind)
@@ -226,7 +257,16 @@ func (r *Rules) add(s ruleSpec, at string) error {
 	if prev, ok := l.Rules[name]; ok {
 		return fmt.Errorf("%s on %s :%d is already set (%s)", name, kind, port, prev.at)
 	}
-	l.Rules[name] = Rule{Name: name, Verdict: verdict, Dest: dest, at: at}
+	rule := Rule{Name: name, Verdict: verdict, Dest: dest, at: at}
+	if dest != "" {
+		if h, p, err := net.SplitHostPort(dest); err == nil {
+			rule.destPort, rule.byName = p, h == "*"
+		}
+	}
+	l.Rules[name] = rule
+	if base, ok := strings.CutPrefix(name, "*."); ok {
+		l.wildcards[base] = rule
+	}
 	return nil
 }
 
@@ -241,6 +281,9 @@ func (r *Rules) remove(kind Kind, port int, name string) error {
 		return errNoRule
 	}
 	delete(l.Rules, name)
+	if base, ok := strings.CutPrefix(name, "*."); ok {
+		delete(l.wildcards, base)
+	}
 	if len(l.Rules) == 0 && !implicit(k) {
 		delete(r.Listeners, k)
 	}
@@ -250,6 +293,10 @@ func (r *Rules) remove(kind Kind, port int, name string) error {
 var errNoRule = errors.New("no such rule")
 
 func (r *Rules) resolves(host string) bool {
+	if !validHost(host) {
+		return false
+	}
+	rootChecked, hasRoot := false, false
 	for _, l := range r.Listeners {
 		if l.Ingress {
 			continue
@@ -264,8 +311,13 @@ func (r *Rules) resolves(host string) bool {
 			if rule.Verdict == Allow {
 				return true
 			}
-		} else if r.Default != DefaultDeny && rootDomain(host) != "" {
-			return true
+		} else if r.Default != DefaultDeny {
+			if !rootChecked {
+				rootChecked, hasRoot = true, rootDomain(host) != ""
+			}
+			if hasRoot {
+				return true
+			}
 		}
 	}
 	return false
@@ -351,6 +403,18 @@ func (r *Rules) warnings() []string {
 
 func normHost(h string) string { return strings.TrimSuffix(strings.ToLower(h), ".") }
 
+func icannSuffix(host string) string {
+	suffix, icann := publicsuffix.PublicSuffix(host)
+	for !icann {
+		_, parent, ok := strings.Cut(suffix, ".")
+		if !ok {
+			return ""
+		}
+		suffix, icann = publicsuffix.PublicSuffix(parent)
+	}
+	return suffix
+}
+
 func suffixes(host string) (icannSuffix string, private []string) {
 	suffix, icann := publicsuffix.PublicSuffix(host)
 	for !icann {
@@ -365,29 +429,61 @@ func suffixes(host string) (icannSuffix string, private []string) {
 }
 
 // Ignores the PSL's private section; "" for IP literals, single labels,
-// unknown TLDs and bare suffixes.
+// unknown TLDs, bare suffixes and malformed names.
 func rootDomain(host string) string {
 	host = normHost(host)
-	if host == "" || net.ParseIP(host) != nil {
+	if !validHost(host) {
 		return ""
 	}
-	suffix, _ := suffixes(host)
-	if suffix == "" || host == suffix {
+	suffix := icannSuffix(host)
+	if suffix == "" || len(host) <= len(suffix)+1 {
 		return ""
 	}
-	rest := strings.TrimSuffix(host, "."+suffix)
-	return rest[strings.LastIndex(rest, ".")+1:] + "." + suffix
+	sep := len(host) - len(suffix) - 1
+	if host[sep] != '.' {
+		return ""
+	}
+	start := strings.LastIndexByte(host[:sep], '.') + 1
+	if start == sep {
+		return ""
+	}
+	return host[start:]
+}
+
+const (
+	maxDomainLen = 253
+	maxLabelLen  = 63
+)
+
+func validHost(name string) bool {
+	if len(name) == 0 || len(name) > maxDomainLen {
+		return false
+	}
+	if _, err := netip.ParseAddr(name); err == nil {
+		return false
+	}
+	labelLen := 0
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if c == '.' {
+			if labelLen == 0 || labelLen > maxLabelLen {
+				return false
+			}
+			labelLen = 0
+			continue
+		}
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '_' {
+			return false
+		}
+		labelLen++
+	}
+	return labelLen > 0 && labelLen <= maxLabelLen
 }
 
 func ruleName(s string) (string, error) {
 	n := normHost(strings.TrimSpace(s))
-	if n == "" || net.ParseIP(n) != nil {
+	if !validHost(n) {
 		return "", fmt.Errorf("%q is not a domain name", s)
-	}
-	for _, l := range strings.Split(n, ".") {
-		if l == "" || strings.Trim(l, "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" {
-			return "", fmt.Errorf("%q is not a domain name", s)
-		}
 	}
 	return n, nil
 }
@@ -562,24 +658,29 @@ func loadRulesFile(path string, defaultPolicy Policy) (*Rules, error) {
 }
 
 func writeRulesFile(path string, r *Rules) error {
+	return writeFileAtomic(path, []byte(r.format()), true)
+}
+
+func writeFileAtomic(path string, data []byte, preserveMeta bool) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
 	perm := os.FileMode(0o644)
-	if fi, err := os.Stat(path); err == nil {
-		perm = fi.Mode().Perm()
-		// Keep the file its owner's: kproxy runs as root in its container.
-		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-			tmp.Chown(int(st.Uid), int(st.Gid))
+	if preserveMeta {
+		if fi, err := os.Stat(path); err == nil {
+			perm = fi.Mode().Perm()
+			if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+				tmp.Chown(int(st.Uid), int(st.Gid))
+			}
 		}
 	}
 	if err := tmp.Chmod(perm); err != nil {
 		tmp.Close()
 		return err
 	}
-	if _, err := tmp.WriteString(r.format()); err != nil {
+	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
 		return err
 	}

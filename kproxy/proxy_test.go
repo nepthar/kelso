@@ -82,10 +82,18 @@ func TestReadSNI(t *testing.T) {
 
 func TestReadHost(t *testing.T) {
 	for req, want := range map[string]string{
-		"GET / HTTP/1.1\r\nHost: Example.com:8080\r\n\r\n":  "Example.com",
-		"GET http://x.org/ HTTP/1.1\r\nHost: y.org\r\n\r\n": "x.org",
-		"GET / HTTP/1.0\r\n\r\n":                            "",
-		"garbage\r\n\r\n":                                   "",
+		"GET / HTTP/1.1\r\nHost: Example.com:8080\r\n\r\n":        "Example.com",
+		"GET http://x.org/ HTTP/1.1\r\nHost: X.ORG:80\r\n\r\n":    "X.ORG",
+		"GET http://x.org/ HTTP/1.0\r\n\r\n":                      "",
+		"GET http://x.org/ HTTP/1.1\r\nHost: y.org\r\n\r\n":       "",
+		"GET / HTTP/1.1\r\nHost: a.com\r\nHost: b.com\r\n\r\n":    "",
+		"GET / HTTP/1.1\r\nHost: a.com\r\nHost: a.com\r\n\r\n":    "",
+		"GET / HTTP/1.1\r\nHost: allowed.com:80@evil.com\r\n\r\n": "",
+		"GET / HTTP/1.1\r\nHost: allowed.com:abc\r\n\r\n":         "",
+		"GET / HTTP/1.1\r\nHost: allowed.com:0\r\n\r\n":           "",
+		"GET / HTTP/1.1\r\nHost: 1.2.3.4\r\n\r\n":                 "",
+		"GET / HTTP/1.0\r\n\r\n":                                  "",
+		"garbage\r\n\r\n":                                         "",
 	} {
 		host, raw := readHost(feed([]byte(req)))
 		if host != want {
@@ -141,9 +149,31 @@ func testProxyN(t testing.TB, r *Rules, addr string, maxConns int) (*Proxy, stri
 	httpLn, _ := net.Listen("tcp", "127.0.0.1:0")
 	httpsLn, _ := net.Listen("tcp", "127.0.0.1:0")
 	t.Cleanup(func() { httpLn.Close(); httpsLn.Close() })
-	go p.serve(httpLn, p.handleTCP(httpPort))
-	go p.serve(httpsLn, p.handleTCP(httpsPort))
+	go p.serve(httpLn, nil, httpPort, p.handleTCP(httpPort))
+	go p.serve(httpsLn, nil, httpsPort, p.handleTCP(httpsPort))
 	return p, httpLn.Addr().String(), httpsLn.Addr().String()
+}
+
+func TestDNSAnswerIgnoresResponsesAndRejectsNonQueryOpCode(t *testing.T) {
+	self := [4]byte{10, 0, 0, 2}
+	respMsg := dnsmessage.Message{Header: dnsmessage.Header{ID: 1, Response: true}}
+	rb, _ := respMsg.Pack()
+	if _, err := dnsAnswer(rb, self, func(string) bool { return true }); err == nil {
+		t.Fatal("answered a DNS response packet")
+	}
+	upd := dnsmessage.Message{Header: dnsmessage.Header{ID: 2, OpCode: 5}}
+	ub, _ := upd.Pack()
+	out, err := dnsAnswer(ub, self, func(string) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m dnsmessage.Message
+	if err := m.Unpack(out); err != nil {
+		t.Fatal(err)
+	}
+	if m.RCode != dnsmessage.RCodeNotImplemented {
+		t.Fatalf("opcode 5: rcode = %v", m.RCode)
+	}
 }
 
 func TestDNSAnswerRefusesUnknownNames(t *testing.T) {
@@ -208,8 +238,54 @@ func TestHTTPThroughProxy(t *testing.T) {
 	if c := s["example.com"]["http"]; c.Allowed != 1 || c.BytesIn != int64(n) || c.BytesOut == 0 {
 		t.Errorf("example.com stats: %+v (read %d)", c, n)
 	}
-	if s["evil.com"]["http"].Denied != 1 || s[unknownDomain]["http"].Denied != 1 {
+	if s["evil.com"]["http"].Denied != 1 || s[otherDeniedDomain]["http"].Denied != 1 {
 		t.Errorf("stats: %+v", s)
+	}
+}
+
+func TestInvalidAndDeniedCapGoToOtherDenied(t *testing.T) {
+	e := newEngine(50*time.Millisecond, nil)
+	e.Replace(rules(DefaultAsk, "https *.ok.com"))
+	p := &Proxy{engine: e, stats: newStats()}
+
+	for _, bad := range []string{"", "1.2.3.4", ".com", "foo..com", "*.ok.com", "a\nb.com", strings.Repeat("a", 64) + ".com"} {
+		if o, _, _, _ := p.route(bad, KindTLS, httpsPort); o != Denied {
+			t.Errorf("route(%q) = %v, want Denied", bad, o)
+		}
+	}
+	if len(e.Pending()) != 0 {
+		t.Fatalf("invalid hosts marked pending: %+v", e.Pending())
+	}
+	if got := p.stats.Snapshot()[otherDeniedDomain]["https"].Denied; got != 7 {
+		t.Fatalf("other_denied = %d, want 7", got)
+	}
+
+	// Denied domains past maxDeniedStatsKeys collapse into other_denied without
+	// starving allowed domains.
+	e.Replace(rules(DefaultDeny, "https *.ok.com"))
+	for i := range maxDeniedStatsKeys + 5 {
+		p.route(fmt.Sprintf("d%d.example.com", i), KindTLS, httpsPort)
+		// Each has root example.com; use unique roots to fill denied keys.
+		p.route(fmt.Sprintf("bad%d.com", i), KindTLS, httpsPort)
+	}
+	p.route("ok.com", KindTLS, httpsPort)
+	snap := p.stats.Snapshot()
+	if snap["ok.com"]["https"].Allowed != 1 {
+		t.Fatalf("allowed domain starved: %+v", snap["ok.com"])
+	}
+	if snap[otherDeniedDomain]["https"].Denied < 12 {
+		t.Fatalf("denied overflow not counted in other_denied: %+v", snap[otherDeniedDomain])
+	}
+
+	// Timed-out domains in ask mode share the same cap so they cannot starve allowed stats.
+	eAsk := newEngine(0, nil)
+	eAsk.Replace(rules(DefaultAsk, "https *.ok.com"))
+	pAsk := &Proxy{engine: eAsk, stats: newStats()}
+	for i := range maxDeniedStatsKeys + 3 {
+		pAsk.route(fmt.Sprintf("slow%d.com", i), KindTLS, httpsPort)
+	}
+	if got := pAsk.stats.Snapshot()[otherDeniedDomain]["https"].TimedOut; got != 3 {
+		t.Fatalf("timed-out overflow in other_denied = %d, want 3", got)
 	}
 }
 
@@ -436,5 +512,34 @@ func TestCountsWhileOpen(t *testing.T) {
 			t.Fatalf("out %d, in %d", ctr.bytesOut.Load(), ctr.bytesIn.Load())
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestStalledWriteClosesAtLimit(t *testing.T) {
+	client, proxyClient := net.Pipe()
+	proxyUp, up := net.Pipe()
+	defer client.Close()
+	defer up.Close()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		relay(proxyClient, proxyUp, nil, &counters{}, &link{idle: 150 * time.Millisecond, halfIdle: 150 * time.Millisecond, tally: 20 * time.Millisecond})
+	}()
+
+	// Send two writes: the first succeeds (k > 0 in copyCounting), the second
+	// stalls because up stops reading, so proxyUp.Write must time out and close.
+	go func() {
+		client.Write([]byte("first"))
+		client.Write([]byte("stalled"))
+	}()
+	buf := make([]byte, 5)
+	if _, err := io.ReadFull(up, buf); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stalled write did not close at limit")
 	}
 }
