@@ -12,6 +12,7 @@ from conftest import (
   assert_our_cookie,
   by_admin_port,
 )
+from page_checks import check_page
 from starlette.testclient import TestClient
 from test_traefik import config as written_http
 from test_visitor import MEALIE_HOST, forward_auth, setup_open_mealie, sign_in
@@ -33,6 +34,7 @@ def _client(gateway):
 def test_admin_signs_in_with_the_password_and_out(gateway):
   client = _client(gateway)
   assert client.get("/admin/status").headers["location"] == "/admin/sign-in"
+  check_page(client, "/admin/sign-in")
   wrong = client.post("/admin/sign-in", data={"password": "nope"})
   assert wrong.status_code == 401 and "Wrong password" in wrong.text
   signed = client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
@@ -40,7 +42,7 @@ def test_admin_signs_in_with_the_password_and_out(gateway):
   assert_our_cookie(signed, "__Host-kelso_gw_admin=")
   pages = ("status", "routes", "routes/new", "domain-accounts", "passcodes")
   for page in (*pages, "settings"):
-    assert client.get(f"/admin/{page}").status_code == 200
+    check_page(client, f"/admin/{page}")
   assert client.post("/admin/sign-out").status_code == 303
   assert client.get("/admin/status").status_code == 303
 
@@ -370,7 +372,9 @@ def test_settings_are_kept_and_take_effect(gateway, admin):
   gateway.store.connect()
   assert gateway.store.settings["session_days"] == 3
   assert gateway.store.settings["welcome"] == "The Parkers' apps"
-  assert 'value="9"' in admin.get("/admin/settings").text
+  page = check_page(admin, "/admin/settings")
+  assert 'value="9"' in page.text
+  assert "The Parkers&#39; apps" in page.text
   assert (
     admin.post("/admin/settings", data=data | {"session_days": "0"}).status_code == 400
   )

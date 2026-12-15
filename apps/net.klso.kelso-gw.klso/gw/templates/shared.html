@@ -10,10 +10,10 @@
 {%- endmacro %}
 
 {% macro ask_dialog() -%}
-<dialog id="ask-dialog" class="modal" aria-labelledby="ask-title">
+<dialog id="ask-dialog" class="modal" aria-labelledby="ask-title" aria-describedby="ask-text">
   <header class="card-head"><h2 id="ask-title">Are you sure?</h2></header>
   <div class="modal-body"><p id="ask-text"></p></div>
-  <div class="modal-foot"><button type="button" id="ask-close">Cancel</button><button type="button" id="ask-go" class="default">Yes, continue</button></div>
+  <div class="modal-foot"><button type="button" id="ask-close" autofocus>Cancel</button><button type="button" id="ask-go">Continue</button></div>
 </dialog>
 {%- endmacro %}
 
@@ -23,13 +23,19 @@
   <button type="submit" name="theme" value="{{ other }}">{{ other|capitalize }}</button></form>
 {%- endmacro %}
 
+{% macro tab_list(title, tabs) -%}
+<menu role="tablist" aria-label="{{ title }}">
+  {% for id, label in tabs %}
+  <li role="presentation"><a href="#{{ id }}" role="tab" id="tab-{{ id }}" aria-controls="{{ id }}" aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ 0 if loop.first else -1 }}">{{ label }}</a></li>
+  {% endfor %}
+</menu>
+{%- endmacro %}
+
 {#- `tabs`: (panel id, label) pairs. Each panel is an element with that id,
   `role="tabpanel"`, and `hidden` on all but the first (js/tabs.js). -#}
 {% macro card_head(title, note="", tabs=[], tag="") -%}
 <header class="card-head"><h2>{{ title }}</h2>
-  {%- if tabs %}<menu role="tablist">
-    {%- for id, label in tabs %}<li role="tab" aria-selected="{{ 'true' if loop.first else 'false' }}"><a href="#{{ id }}">{{ label }}</a></li>{% endfor -%}
-  </menu>{% endif %}
+  {%- if tabs %}{{ tab_list(title, tabs) }}{% endif %}
   {%- if tag %}<span class="tag">{{ tag }}</span>{% endif %}
   {%- if note %}<span class="card-note">{{ note }}</span>{% endif -%}
 </header>

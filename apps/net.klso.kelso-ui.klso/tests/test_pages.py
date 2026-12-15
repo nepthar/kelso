@@ -5,6 +5,7 @@ import fakekelsod
 import pytest
 import web
 from fakekelsod import EVIL
+from page_checks import check_page
 
 PAGES = [
   "/apps",
@@ -40,39 +41,19 @@ PAGES = [
 
 @pytest.mark.parametrize("path", PAGES)
 def test_page_renders_escaped(client, fake, path):
-  response = client.get(path)
-  assert response.status_code == 200, response.text
-  assert response.headers["content-type"].startswith("text/html")
-  assert response.headers["cache-control"] == "no-store"
-  assert EVIL not in response.text
-  assert "<i data-evil" not in response.text
-
-
-@pytest.mark.parametrize("path", PAGES)
-def test_no_inline_script(client, fake, path):
-  for tag in re.findall(r"<script\b[^>]*>", client.get(path).text):
-    assert "src=" in tag or 'type="application/json"' in tag, tag
-
-
-@pytest.mark.parametrize("path", PAGES)
-def test_every_asset_is_served(client, fake, path):
-  text = client.get(path).text
-  for url in re.findall(r'(?:src|href)="(/static/[^"]+)"', text):
-    assert "?v=dev" not in url, f"{url} names a file that does not exist"
-    assert client.get(url).status_code == 200, url
-
-
-@pytest.mark.parametrize("path", PAGES)
-def test_nothing_loads_from_off_the_box(client, fake, path):
-  text = client.get(path).text
-  for url in re.findall(r'<(?:script|link)\b[^>]*(?:src|href)="([^"]+)"', text):
-    assert url.startswith(("/static/", "/stripes.css?", "data:")), url
+  text = check_page(client, path).text
+  assert EVIL not in text
+  assert "<i data-evil" not in text
+  for tab, panel in re.findall(
+    r'role="tab" id="([^"]+)" aria-controls="([^"]+)"', text
+  ):
+    assert f'id="{panel}" aria-labelledby="{tab}"' in text
 
 
 def test_a_klso_md_card_shows_as_markdown(client, fake):
   text = client.get("/catalog/examples/broken").text
   assert 'class="language-markdown"' in text
-  assert '<a href="#manifest-bundle">Bundle</a>' not in text
+  assert '<a href="#manifest-bundle" role="tab"' not in text
   assert "Not valid TOML" not in text and "manifest could not be read" in text
 
 
@@ -345,10 +326,13 @@ def test_config_form(client, fake):
   text = client.get("/apps/kelso-ui").text
   form = text.split('class="card cfg-form"')[1].split("</form>")[0]
   assert "<h2>Configuration</h2>" in form, "the tabs sit in the card's title strip"
-  assert '<a href="#cfg-params">Params</a>' in form
+  assert '<a href="#cfg-params" role="tab"' in form
   basic = form.split('id="cfg-params"')[1].split('role="tabpanel"')[0]
   options = form.split('id="cfg-options"')[1].split('role="tabpanel"')[0]
   advanced = form.split('id="cfg-advanced"')[1]
+  for name in ("tuning", "debug", "admin_pass", "run_group"):
+    assert f'<label for="field-{name}">{name}</label>' in form
+    assert f'id="field-{name}"' in form
   assert 'name="set.tuning"' in basic
   assert 'name="set.debug"' in advanced
   assert 'placeholder="0 (default)"' in advanced

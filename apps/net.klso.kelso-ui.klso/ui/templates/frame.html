@@ -1,28 +1,10 @@
-{#- Every page: the sidebar, the header bar, and the content (visual-direction.md,
-  "Page frame").
-
-  A page fills `content` with cards. Optionally:
-    `headnote`  a short remark after the title: a status, a count, one sentence
-    `commands`  the page's verbs, as header buttons: `command` and
-                `job_button(bar=true)`
-    `actions`   anything else at the header's right end
-    `toolbar`   a row of its own under the header, for a page with many verbs
-    `subnav`    a row of underline tabs under the header, for page-level filters
-    `head`      stylesheets
-    `scripts`   scripts
-  The handler passes `back=` for a page reached from another page.
--#}
-{% extends "base.html" %}
+{% extends "layout.html" %}
 {% from "macros.html" import notice_banner %}
-{% from "shared.html" import theme_switch %}
-{% block chrome %}<link rel="stylesheet" href="{{ stripes_url() }}">{% endblock %}
-{% block body %}
+{% set theme_action = "/settings" %}
+{% set logout_action = "/logout" %}
+{% set return_to = here %}
 {% set side = sidebar(listed_apps) %}
-<div class="frame">
-<nav class="side" aria-label="Sections">
-  <div class="stripes" aria-hidden="true"></div>
-  <input type="checkbox" class="side-toggle" aria-label="Sections" autocomplete="off">
-  <span class="side-burger" aria-hidden="true">{{ line_icon('menu') }}</span>
+{% block navigation %}
   {% set reach %}<span class="mark {{ 'ok' if side.reachable else 'danger' }}"></span>{% endset %}
   {% set version_line %}{{ ('kelso ' ~ version) if version else 'kelsod unreachable' }}{% endset %}
   <a class="side-brand" href="/apps">{{ mdi('dune') }}
@@ -40,7 +22,8 @@
     {% endfor %}
   </div>
   {% endfor %}
-  <div class="side-foot">
+{% endblock %}
+{% block summary %}
     {% if side.reachable %}
     <div class="side-counts"><span><span class="mono">{{ side.running }}</span> running</span>
       {%- if side.attention %}<span class="status attention"><span class="mark"></span>{{ side.attention }} need{{ 's' if side.attention == 1 }} attention</span>{% endif %}</div>
@@ -50,22 +33,8 @@
       <span class="mono">{{ percent ~ '%' if percent is not none }}</span></div>
     {% endfor %}
     {% endif %}
-    <div class="side-buttons">
-      {{ theme_switch("/settings", here) }}
-      <form method="post" action="/logout"><button type="submit">Sign out</button></form>
-    </div>
-  </div>
-</nav>
-<div class="page">
-<header class="bar">
-  {% if back %}<a class="back" href="{{ back }}" aria-label="Back" title="Back">{{ line_icon('back') }}</a>{% endif %}
-  {% block title %}<h1>{{ title }}</h1>{% endblock %}
-  {% if self.headnote()|trim %}<span class="headnote">{% block headnote %}{% endblock %}</span>{% endif %}
-  {% if (self.actions() ~ self.commands())|trim %}<div class="bar-actions">{% block actions %}{% endblock %}{% block commands %}{% endblock %}</div>{% endif %}
-</header>
-{% if self.toolbar()|trim %}<div class="toolbar" role="toolbar">{% block toolbar %}{% endblock %}</div>{% endif %}
-{% if self.subnav()|trim %}<div class="subnav">{% block subnav %}{% endblock %}</div>{% endif %}
-<main>
+{% endblock %}
+{% block notices %}
   {% if NO_PASSWORD %}
   <div class="notice"><b>No password.</b> kelso-ui's <code>no_password</code> is set, so anyone who can reach this page can run kelso. For testing only. Turn it off with <code>kelso config kelso-ui no_password=off</code> and restart kelso-ui.</div>
   {% endif %}
@@ -73,15 +42,11 @@
   <div class="notice"><b>Version mismatch: reload this app and start it again.</b> This page was built for kelso API {{ NEEDS_API }}, but kelsod speaks {{ daemon_api }}. Buttons and status may be wrong until the two match. <code>kelso reload kelso-ui</code> <code>kelso start kelso-ui</code></div>
   {% endif %}
   {{ notice_banner(ok, err) }}
-  {% block content %}{% endblock %}
-</main>
-</div>
-</div>
-{% include "modals.html" %}
-<script src="{{ asset('js/page.js') }}"></script>
-<script src="{{ asset('js/confirm.js') }}"></script>
-<script src="{{ asset('js/jobs.js') }}"></script>
-<script src="{{ asset('js/tabs.js') }}"></script>
-<script src="{{ asset('js/columns.js') }}"></script>
-{% block scripts %}{% endblock %}
+{% endblock %}
+{% block dialogs %}{% include "modals.html" %}{% endblock %}
+{% block frame_scripts %}
+<script type="module" src="{{ asset('js/page.js') }}"></script>
+<script type="module" src="{{ asset('js/jobs.js') }}"></script>
+<script type="module" src="{{ asset('js/tabs.js') }}"></script>
+<script type="module" src="{{ asset('js/columns.js') }}"></script>
 {% endblock %}

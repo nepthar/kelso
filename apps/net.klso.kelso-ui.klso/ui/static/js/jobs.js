@@ -1,28 +1,27 @@
 // `.job-open` buttons (`job_button` in macros.html) open #job-dialog
 // (modals.html). `data-done` says where closing goes after a run; `data-log`
 // shows a finished run instead.
-(function () {
-  var dialog = document.getElementById("job-dialog");
-  if (!dialog) return;
-  var titleEl = document.getElementById("job-title");
-  var descEl = document.getElementById("job-desc");
-  var warnEl = document.getElementById("job-warn");
-  var fieldsEl = document.getElementById("job-fields");
-  var choicesEl = document.getElementById("job-choices");
-  var outEl = document.getElementById("job-out");
-  var go = document.getElementById("job-go");
-  var close = document.getElementById("job-close");
-  var progress = document.getElementById("job-progress");
-  var stateEl = document.getElementById("job-state");
-  var statusEl = document.getElementById("job-status");
-  var wordEl = document.getElementById("job-word");
-  var noteEl = document.getElementById("job-note");
-  var timeEl = document.getElementById("job-time");
-  var fold = document.getElementById("job-fold");
-  var timer = null, waiting = null, clock = null, started = 0;
-  var spec = null, ran = false;
+const dialog = document.getElementById("job-dialog");
+if (dialog) {
+  const titleEl = document.getElementById("job-title");
+  const descEl = document.getElementById("job-desc");
+  const warnEl = document.getElementById("job-warn");
+  const fieldsEl = document.getElementById("job-fields");
+  const choicesEl = document.getElementById("job-choices");
+  const outEl = document.getElementById("job-out");
+  const go = document.getElementById("job-go");
+  const close = document.getElementById("job-close");
+  const progress = document.getElementById("job-progress");
+  const stateEl = document.getElementById("job-state");
+  const statusEl = document.getElementById("job-status");
+  const wordEl = document.getElementById("job-word");
+  const noteEl = document.getElementById("job-note");
+  const timeEl = document.getElementById("job-time");
+  const fold = document.getElementById("job-fold");
+  let stop = null, clock = null, started = 0;
+  let spec = null, ran = false;
 
-  var ENDS = {
+  const ENDS = {
     ok: ["finished", "ok", ""],
     done: ["finished", "ok", ""],
     failed: ["failed", "danger", "See the output for why."],
@@ -31,7 +30,7 @@
   };
 
   function elapsed() {
-    var s = Math.round((Date.now() - started) / 1000);
+    const s = Math.round((Date.now() - started) / 1000);
     return s < 60 ? s + "s" : Math.floor(s / 60) + "m " + (s % 60) + "s";
   }
 
@@ -49,13 +48,13 @@
     if (!clock) {
       started = Date.now();
       timeEl.textContent = "";
-      clock = setInterval(function () { timeEl.textContent = elapsed(); }, 1000);
+      clock = setInterval(() => { timeEl.textContent = elapsed(); }, 1000);
     }
   }
 
   function finish(state, out) {
     stopPoll();
-    var end = ENDS[state] || ENDS.failed;
+    const end = ENDS[state] || ENDS.failed;
     setState(end[0], end[1], end[2]);
     if (started) timeEl.textContent = Date.now() - started < 1000 ? "in under 1s" : "in " + elapsed();
     if (end[1]) outEl.classList.add(end[1] === "ok" ? "ok" : "bad");
@@ -75,14 +74,16 @@
       fields: JSON.parse(btn.getAttribute("data-fields") || "[]"),
       choices: JSON.parse(btn.getAttribute("data-choices") || "[]"),
       done: btn.getAttribute("data-done") || location.pathname + location.search,
+      danger: btn.classList.contains("danger"),
+      label: btn.getAttribute("aria-label") || btn.textContent.trim(),
       autorun: !!btn.getAttribute("data-autorun"),
       log: btn.getAttribute("data-log")
     };
   }
 
   function stopPoll() {
-    if (timer) { clearInterval(timer); timer = null; }
-    if (waiting) { clearTimeout(waiting); waiting = null; }
+    stop?.();
+    stop = null;
     if (clock) { clearInterval(clock); clock = null; }
     progress.hidden = true;
   }
@@ -93,42 +94,47 @@
     outEl.scrollTop = outEl.scrollHeight;
   }
 
-  function tail(log) {
-    fetch("/activity/" + encodeURIComponent(log)).then(function (r) {
-      return r.json().then(function (run) {
-        if (!dialog.open) return;
-        if (!r.ok) { finish("failed", run.error); return; }
-        showText(run.text);
-        if (run.state === "running") return;
-        finish(run.state);
-      });
-    }).catch(function () {});
-  }
-
   function follow(log) {
     running("running");
-    timer = setInterval(function () { tail(log); }, 1000);
-    tail(log);
+    stop = window.poll(async (signal) => {
+      try {
+        const response = await fetch("/activity/" + encodeURIComponent(log), { signal });
+        const run = await response.json();
+        if (signal.aborted || !dialog.open) return;
+        if (!response.ok) return finish("failed", run.error);
+        noteEl.textContent = "";
+        showText(run.text);
+        if (run.state !== "running") finish(run.state);
+      } catch {
+        if (!signal.aborted) noteEl.textContent = "Unable to refresh output. Retrying…";
+      }
+    }, 1000);
   }
 
   // A queued job has no log until kelsod starts it.
   function awaitLog(id) {
-    fetch("/jobs/" + encodeURIComponent(id)).then(function (r) {
-      return r.json();
-    }).then(function (job) {
-      if (job.log) {
-        follow(job.log);
-      } else if (job.state === "failed" || job.state === "done") {
-        finish(job.state, job.error || "");
-      } else {
-        waiting = setTimeout(function () { awaitLog(id); }, 500);
+    stop = window.poll(async (signal) => {
+      try {
+        const response = await fetch("/jobs/" + encodeURIComponent(id), { signal });
+        const job = await response.json();
+        if (signal.aborted || !dialog.open) return;
+        if (!response.ok) return finish("failed", job.error);
+        noteEl.textContent = "";
+        if (job.log) {
+          stop();
+          follow(job.log);
+        } else if (job.state === "failed" || job.state === "done") {
+          finish(job.state, job.error || "");
+        }
+      } catch {
+        if (!signal.aborted) noteEl.textContent = "Unable to refresh job. Retrying…";
       }
-    }).catch(function () { waiting = setTimeout(function () { awaitLog(id); }, 2000); });
+    }, 500);
   }
 
   function chosen() {
     if (!spec.choices.length) return { verb: spec.verb, args: spec.args };
-    var picked = choicesEl.querySelector("input[name=job-choice]:checked");
+    const picked = choicesEl.querySelector("input[name=job-choice]:checked");
     return spec.choices[picked ? Number(picked.value) : 0];
   }
 
@@ -137,29 +143,33 @@
     close.textContent = "Close";
   }
 
-  function submit() {
-    var pick = chosen();
-    var args = {};
-    Object.keys(pick.args || {}).forEach(function (k) { args[k] = pick.args[k]; });
-    fieldsEl.querySelectorAll("input").forEach(function (input) {
+  async function submit() {
+    const current = spec;
+    const pick = chosen();
+    const args = {};
+    Object.keys(pick.args || {}).forEach((k) => { args[k] = pick.args[k]; });
+    fieldsEl.querySelectorAll("input").forEach((input) => {
       if (input.value.trim()) args[input.name] = input.value;
     });
     ran = true;
-    fieldsEl.querySelectorAll("input").forEach(function (i) { i.disabled = true; });
-    choicesEl.querySelectorAll("input").forEach(function (i) { i.disabled = true; });
+    fieldsEl.querySelectorAll("input").forEach((i) => { i.disabled = true; });
+    choicesEl.querySelectorAll("input").forEach((i) => { i.disabled = true; });
     settle();
     showText("");
     running("queued");
-    fetch("/jobs", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ verb: pick.verb, args: args })
-    }).then(function (r) {
-      return r.json().then(function (body) { return { ok: r.ok, body: body }; });
-    }).then(function (res) {
-      if (!res.ok) { finish("failed", res.body.error || "failed"); return; }
-      awaitLog(res.body.id);
-    }).catch(function (err) { finish("failed", String(err)); });
+    try {
+      const response = await fetch("/jobs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ verb: pick.verb, args })
+      });
+      const body = await response.json();
+      if (spec !== current || !dialog.open) return;
+      if (!response.ok) return finish("failed", body.error || "failed");
+      awaitLog(body.id);
+    } catch (error) {
+      if (spec === current && dialog.open) finish("failed", String(error));
+    }
   }
 
   function show(s) {
@@ -181,29 +191,33 @@
     outEl.textContent = "";
     outEl.classList.remove("ok", "bad");
     go.hidden = false;
+    go.textContent = s.label || "Run";
     close.textContent = "Cancel";
     close.classList.remove("default");
-    s.fields.forEach(function (f) {
-      var input = document.createElement("input");
+    s.fields.forEach((f) => {
+      const input = document.createElement("input");
       input.name = f.name;
       input.placeholder = f.placeholder || f.name;
-      input.className = "grow";
+      const label = document.createElement("label");
+      label.className = "grow";
+      label.textContent = f.label || f.name;
       input.autocomplete = "off";
-      fieldsEl.appendChild(input);
+      label.append(input);
+      fieldsEl.append(label);
     });
     fieldsEl.hidden = !s.fields.length;
-    s.choices.forEach(function (c, i) {
-      var label = document.createElement("label");
+    s.choices.forEach((c, i) => {
+      const label = document.createElement("label");
       label.className = "job-choice";
-      var radio = document.createElement("input");
+      const radio = document.createElement("input");
       radio.type = "radio";
       radio.name = "job-choice";
       radio.value = String(i);
       radio.disabled = !!c.disabled;
-      var text = document.createElement("span");
-      var strong = document.createElement("b");
+      const text = document.createElement("span");
+      const strong = document.createElement("b");
       strong.textContent = c.label;
-      var note = document.createElement("span");
+      const note = document.createElement("span");
       note.className = "sub";
       note.textContent = c.desc || "";
       text.appendChild(strong);
@@ -212,7 +226,7 @@
       label.appendChild(text);
       choicesEl.appendChild(label);
     });
-    var first = choicesEl.querySelector("input:not(:disabled)");
+    const first = choicesEl.querySelector("input:not(:disabled)");
     if (first) first.checked = true;
     choicesEl.hidden = !s.choices.length;
     go.disabled = s.choices.length > 0 && !first;
@@ -225,17 +239,17 @@
     } else if (s.fields.length) {
       fieldsEl.querySelector("input").focus();
     } else {
-      go.focus();
+      (s.danger ? close : go).focus();
     }
   }
 
-  document.querySelectorAll(".job-open").forEach(function (btn) {
-    btn.addEventListener("click", function () { show(specOf(btn)); });
+  document.querySelectorAll(".job-open").forEach((btn) => {
+    btn.addEventListener("click", () => { show(specOf(btn)); });
   });
   go.addEventListener("click", submit);
-  close.addEventListener("click", function () { dialog.close(); });
-  dialog.addEventListener("close", function () {
+  close.addEventListener("click", () => { dialog.close(); });
+  dialog.addEventListener("close", () => {
     stopPoll();
     if (ran) location.assign(spec.done);
   });
-})();
+}

@@ -10,4 +10,4 @@
 <pre id="logs-out" class="job-out logs-out" data-src="{{ here }}/logs.json">{{ logs.text }}</pre>
 {% endblock %}
 
-{% block scripts %}<script src="{{ asset('js/logs.js') }}"></script>{% endblock %}
+{% block scripts %}<script type="module" src="{{ asset('js/logs.js') }}"></script>{% endblock %}

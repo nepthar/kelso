@@ -289,11 +289,12 @@ or keep the ports closed and reach it over a VPN.
 
 ## Working on it
 
-The gateway shares kelso-ui's files: those in `shared-ui/files/` at the repo
-root are copied to the same path under `gw/` and under kelso-ui's `ui/` (the
-stylesheets and themes, `static/js/confirm.js` and `graphs.js`, the fonts,
-`templates/shared.html`, and `icons.py`, `stripes.py`, `themes.py`,
-`paths.py`). Edit them there, run `shared-ui/sync.py`, and check both apps.
+The gateway and kelso-ui share the Jinja setup, document, frame, centered
+card, component macros, styles, icons, themes, fonts and scripts for
+confirmation, polling and graphs. Edit the originals in `shared-ui/files/`
+at the repo root, run `shared-ui/sync.py` and check both apps. The script
+copies each file to the same path under `gw/` and kelso-ui's `ui/`.
+Gateway pages load their own browser modules from `static/js/`.
 `gw.css` holds only what the gateway adds.
 
 Use `dev.sh`, which keeps the virtualenv out of `gw/`:

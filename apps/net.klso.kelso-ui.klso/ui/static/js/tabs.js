@@ -1,32 +1,41 @@
-(function () {
-  document.querySelectorAll('menu[role="tablist"]').forEach(function (list) {
-    var tabs = list.querySelectorAll('li[role="tab"]');
-    function panel(tab) {
-      return document.getElementById(tab.querySelector("a").getAttribute("href").slice(1));
+for (const list of document.querySelectorAll('[role="tablist"]')) {
+  const tabs = [...list.querySelectorAll('[role="tab"]')];
+  function choose(tab) {
+    for (const item of tabs) {
+      const selected = item === tab;
+      item.setAttribute("aria-selected", String(selected));
+      item.tabIndex = selected ? 0 : -1;
+      document.getElementById(item.getAttribute("aria-controls")).hidden = !selected;
     }
-    function choose(tab) {
-      tabs.forEach(function (t) {
-        var on = t === tab;
-        t.setAttribute("aria-selected", String(on));
-        var p = panel(t);
-        if (p) p.hidden = !on;
-      });
-    }
-    tabs.forEach(function (tab) {
-      tab.querySelector("a").addEventListener("click", function (event) {
-        event.preventDefault();
-        // The hash follows the tab, so asking for one again is a change.
-        history.replaceState(null, "", location.pathname + location.search + this.getAttribute("href"));
-        choose(tab);
-      });
+  }
+  function fromHash() {
+    const tab = tabs.find((item) => item.hash === location.hash);
+    if (!tab) return;
+    const fold = tab.closest("details");
+    if (fold) fold.open = true;
+    choose(tab);
+  }
+  for (const [index, tab] of tabs.entries()) {
+    tab.addEventListener("click", (event) => {
+      event.preventDefault();
+      history.replaceState(null, "", tab.hash);
+      choose(tab);
     });
-    function fromHash() {
-      var tab = Array.prototype.filter.call(tabs, function (t) {
-        return t.querySelector("a").getAttribute("href") === location.hash;
-      })[0];
-      if (tab) choose(tab);
-    }
-    fromHash();
-    window.addEventListener("hashchange", fromHash);
-  });
-})();
+    tab.addEventListener("keydown", (event) => {
+      let next;
+      switch (event.key) {
+        case "ArrowLeft": next = tabs.at(index - 1); break;
+        case "ArrowRight": next = tabs[(index + 1) % tabs.length]; break;
+        case "Home": next = tabs[0]; break;
+        case "End": next = tabs.at(-1); break;
+        case " ": next = tab; break;
+        default: return;
+      }
+      event.preventDefault();
+      next.click();
+      next.focus();
+    });
+  }
+  fromHash();
+  window.addEventListener("hashchange", fromHash);
+}

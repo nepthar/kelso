@@ -5,7 +5,8 @@ from api import image
 from fastapi import APIRouter
 from fastapi.responses import Response
 from icons import favicon_svg
-from web import FAVICON, SELF_ID, STATIC
+from presentation import STATIC
+from web import FAVICON, SELF_ID
 
 router = APIRouter()
 

@@ -9,7 +9,7 @@
 {% set containers = app.get('containers') or {} %}
 
 
-{% block title %}<img class="app-icon" src="/icons/{{ app_id|urlencode }}" alt=""><h1>{{ title }}</h1>{% endblock %}
+{% block page_title %}<img class="app-icon" src="/icons/{{ app_id|urlencode }}" alt=""><h1>{{ title }}</h1>{% endblock %}
 
 {% block headnote %}{{ app_status(app) }}
 {%- set facts = [] %}
@@ -153,7 +153,7 @@
   <td class="act">{{ job_button('Run now', 'cmd', icon='play', tone='go', title=app_id ~ ': ' ~ c.name,
       desc=c.get('desc') or "Runs the '" ~ c.name ~ "' command declared in this app's manifest.",
       args={'app': app_id, 'command': c.name},
-      fields=[{'name': 'args', 'placeholder': 'extra arguments (optional)'}], enabled=loaded) }}</td></tr>
+      fields=[{'name': 'args', 'label': 'Extra arguments', 'placeholder': 'extra arguments (optional)'}], enabled=loaded) }}</td></tr>
 {% endfor %}
 </tbody></table></div>
 {% endcall %}
@@ -183,7 +183,7 @@
 {% if not units %}{{ empty('No run units.', short=true) }}{% endif %}
 {% for unit in units %}
 {% set state = unit.get('state') %}
-<div role="tabpanel" id="unit-{{ loop.index }}"{% if not loop.first %} hidden{% endif %}>
+<div role="tabpanel" id="unit-{{ loop.index }}" aria-labelledby="tab-unit-{{ loop.index }}" tabindex="0"{% if not loop.first %} hidden{% endif %}>
   <div class="card-body">
     <div class="row">{{ status(state or 'not created', 'ok' if state in ('running', 'finished') else ('warning' if state in ('restarting', 'unhealthy', 'dead') else '')) }}<span class="muted mono">{{ unit.image }}</span></div>
     {% if unit.get('command') %}<div class="muted mono">$ {{ unit.command|join(' ') }}</div>{% endif %}
@@ -204,4 +204,4 @@
 {% endcall %}
 {% endblock %}
 
-{% block scripts %}<script src="{{ asset('js/configform.js') }}"></script><script src="{{ asset('js/routepick.js') }}"></script>{% if mode in ('restrict', 'ask', 'watch') %}<script src="{{ asset('js/net.js') }}"></script>{% endif %}{% endblock %}
+{% block scripts %}<script type="module" src="{{ asset('js/configform.js') }}"></script><script type="module" src="{{ asset('js/routepick.js') }}"></script>{% if mode in ('restrict', 'ask', 'watch') %}<script type="module" src="{{ asset('js/net.js') }}"></script>{% endif %}{% endblock %}

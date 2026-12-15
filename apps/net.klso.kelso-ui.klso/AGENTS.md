@@ -25,7 +25,7 @@ first `api()` call if the nav label is the wrong name for that error page. A
 new section is a page plus a `NAV` entry in `web.py` and a line icon in
 `icons.LINE`.
 
-**The frame is `templates/frame.html`.** A page extends it and fills blocks:
+**`templates/frame.html` fills the shared `layout.html`.** A page extends it and fills blocks:
 
 | Block | Holds |
 |---|---|
@@ -35,7 +35,7 @@ new section is a page plus a `NAV` entry in `web.py` and a line icon in
 | `actions` | Anything else at the header's right end |
 | `toolbar` | A row of its own under the header, for a page with many verbs |
 | `subnav` | A row of underline tabs (`.linetabs`) under the header |
-| `title` | The `<h1>`, for a page that puts something before it |
+| `page_title` | The `<h1>`, for a page that puts something before it |
 | `head`, `scripts` | Stylesheets and scripts |
 
 A page reached from another page passes `back="/where/it/came/from"` to
@@ -43,9 +43,9 @@ A page reached from another page passes `back="/where/it/came/from"` to
 apps needing attention, CPU, memory, disk) is `status.sidebar()`, asked on
 every framed page.
 
-**A page with no frame extends `solo.html`:** `content` and nothing else.
-Sign-in and refusals are one card on it (`box.html`). A page that can be
-popped out into a bare browser window writes `{% extends layout %}` and its
+**Pages without a frame.** Sign-in and refusals use `box.html`, which extends
+the shared `centered.html`. A page that can be popped out into a bare
+browser window writes `{% extends layout %}` and its
 handler passes `poppable=True`; `?pop=1` then draws it on `solo.html`.
 
 **Components are macros.** `templates/macros.html` holds them, and
@@ -67,7 +67,7 @@ markup again, and add one when a second page needs the same thing.
 | `config_form(request, action, hidden, title, cancel)` | A kelsod ConfigRequest as a card with its groups as tabs |
 
 **No inline script, no inline style.** The Content-Security-Policy refuses
-both. Behaviour goes in `ui/static/js/<name>.js`, one file per behaviour,
+both. Behaviour goes in `ui/static/js/<name>.js`, one native browser module per behaviour,
 hooked to elements by class or `data-*` attribute, and a page loads it from its
 `scripts` block with `asset('js/<name>.js')`. Scripts set only positions, sizes
 and custom properties, through the CSSOM. Third-party code is vendored under
@@ -78,23 +78,24 @@ page is the one exception on styles: xterm.js writes its layout into `<style>`
 elements, so that page alone sends `TERMINAL_CSP`, which allows inline styles
 and never inline script.
 
-**Three stylesheets, one job each.** `static/themes/<id>.css` is one `:root`
+**Stylesheets.** `static/themes/<id>.css` is one `:root`
 rule of color tokens and nothing else, listed in `themes.THEMES`;
 `tests/test_themes.py` holds every theme to the token list and a contrast
 floor, and the light theme to the values in `visual-direction.md`.
 `static/skin.css` is the look: type, borders and color, from the tokens only.
 `static/kelso.css` is layout and holds no color; a property skin.css sets is
-not set there too. No per-page `<style>`. The dark theme is not designed: it
-is the same tokens with dark values, so the switch works.
+not set there too. `static/ui.css` holds the console-specific rules.
+No per-page `<style>`. The dark theme uses the same tokens with dark values.
 
 **The racing stripes' colors come from `/stripes.css`,** three custom
 properties worked out from the kelso id in `stripes.colors`. A
 stylesheet of its own because nothing inline is allowed. They are used nowhere
 else.
 
-**A job runs in a dialog over the page that started it.** `templates/modals.html`
-holds two native `<dialog>`s every framed page shares. A `job_button` opens the
-job dialog (`js/jobs.js`), which posts the job and tails its log; closing it
+**A job runs in a dialog over the page that started it.** The shared layout
+includes the confirmation dialog and `templates/modals.html` adds the job
+dialog. A `job_button` opens the job dialog (`js/jobs.js`), which posts
+the job and tails its log. Closing it
 after a run takes the page to the button's `done`, by default a reload. A form
 with `data-confirm` asks the other first (`js/confirm.js`). Something that
 needs a form of its own is an ordinary page with a back arrow and a Cancel
@@ -108,11 +109,9 @@ rate limit, origin and session checks itself.
 every response.
 
 **Some files here are copies shared with kelso-gw.** `shared-ui/files/` at the
-top of the repo holds them, at the same path they have under `ui/`: the
-stylesheets and themes, `static/js/confirm.js` and `graphs.js`, the fonts,
-`static/icons/app.svg`,
-`templates/shared.html`, and `icons.py`, `stripes.py`, `themes.py` and
-`paths.py`. Edit them there, run `shared-ui/sync.py`, and look at both apps:
+top of the repo holds the shared templates, presentation helpers, styles,
+themes, icons, fonts and scripts for confirmation, polling and graphs at
+their paths under `ui/`. Edit them there, run `shared-ui/sync.py`, and look at both apps:
 a change to one of them changes kelso-gw too. An edit made to a copy fails
 `tests/test_shared_ui.py`. Share a file only when it means the same in both.
 

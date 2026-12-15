@@ -1,28 +1,19 @@
-// Gates forms with `data-confirm` on #ask-dialog (shared.html's ask_dialog).
-(function () {
-  var dialog = document.getElementById("ask-dialog");
-  if (!dialog) return;
-  var textEl = document.getElementById("ask-text");
-  var go = document.getElementById("ask-go");
-  var pending = null;
-
-  document.querySelectorAll("form[data-confirm]").forEach(function (form) {
-    form.addEventListener("submit", function (event) {
-      if (form.dataset.confirmed) return;
-      event.preventDefault();
-      pending = form;
-      textEl.textContent = form.getAttribute("data-confirm");
-      dialog.showModal();
-      go.focus();
-    });
+const ask = document.getElementById("ask-dialog");
+const accept = document.getElementById("ask-go");
+let pending;
+for (const form of document.querySelectorAll("form[data-confirm]")) {
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    pending = form;
+    const button = event.submitter;
+    accept.textContent = form.dataset.action || button?.getAttribute("aria-label") ||
+      button?.textContent.trim() || "Continue";
+    document.getElementById("ask-text").textContent = form.dataset.confirm;
+    ask.showModal();
   });
-
-  go.addEventListener("click", function () {
-    if (!pending) return;
-    pending.dataset.confirmed = "1";
-    pending.submit();
-    dialog.close();
-  });
-  document.getElementById("ask-close").addEventListener("click", function () { dialog.close(); });
-  dialog.addEventListener("close", function () { pending = null; });
-})();
+}
+accept.addEventListener("click", () => {
+  pending.submit();
+  ask.close();
+});
+document.getElementById("ask-close").addEventListener("click", () => ask.close());

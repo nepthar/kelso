@@ -1,14 +1,3 @@
-{#- The two dialogs every framed page shares, each a native modal <dialog>
-  over the page that opened it.
-
-  confirm.js drives the first: any form with `data-confirm` asks it before
-  submitting. jobs.js drives the second: a `.job-open` button (job_button,
-  log_button) describes a job or names a finished run, which runs or is shown
-  here, with its state on one line and its output folded under it; closing it
-  after a run takes the page where the button's `done` says. -#}
-{% from "shared.html" import ask_dialog %}
-{{ ask_dialog() }}
-
 <dialog id="job-dialog" class="modal job-modal" aria-labelledby="job-title">
   <header class="card-head"><h2 id="job-title"></h2></header>
   <div class="modal-body">

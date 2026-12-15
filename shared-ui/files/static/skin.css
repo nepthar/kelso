@@ -63,20 +63,13 @@ pre code { background: none; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 3px; }
 .card-head { background: var(--strip); border-bottom: 1px solid var(--line); border-radius: 2px 2px 0 0; }
 .card-head h2 { color: var(--ink-2); }
-.fold-card > summary { cursor: default; }
-.fold-card:not([open]) > summary { border-bottom: 0; border-radius: 2px; }
-.fold-card > summary::before { border: 4px solid transparent; border-left-color: var(--ink-3); border-right: 0; }
-.fold-card[open] > summary::before { border: 4px solid transparent; border-top-color: var(--ink-3); border-bottom: 0; }
-.fold-card > summary:hover h2 { color: var(--ink); }
 .card-note { font-size: 12px; color: var(--ink-2); }
-.card-head [role=tab] { border: solid transparent; border-width: 0 1px; font-size: 12px; }
-.card-head [role=tab] > a { color: var(--ink-2); text-decoration: none; }
-.card-head [role=tab]:not([aria-selected=true]) > a:hover { color: var(--ink); }
-.card-head [role=tab][aria-selected=true] { background: var(--panel); border-color: var(--line); }
-.card-head [role=tab][aria-selected=true] > a { color: var(--ink); font-weight: 600; }
+.card-head [role=tab] { border: solid transparent; border-width: 0 1px; font-size: 12px; color: var(--ink-2); text-decoration: none; }
+.card-head [role=tab]:not([aria-selected=true]):hover { color: var(--ink); }
+.card-head [role=tab][aria-selected=true] { background: var(--panel); border-color: var(--line); color: var(--ink); font-weight: 600; }
 [role=tabpanel] h3 { color: var(--ink-3); border-top: 1px solid var(--strip); border-bottom: 1px solid var(--strip); }
 .linetabs > a, .linetabs > li > a { color: var(--ink-2); text-decoration: none; border-bottom: 2px solid transparent; }
-.linetabs > a[aria-current], .linetabs > li[aria-selected=true] > a {
+.linetabs > a[aria-current], .linetabs > li[aria-selected=true] {
   color: var(--ink); font-weight: 600; border-bottom-color: var(--ink);
 }
 
@@ -91,7 +84,6 @@ td.muted.wrap { color: var(--ink-2); }
 td.path a { color: inherit; }
 .sub { color: var(--ink-3); font: 400 12px var(--sans); }
 td.name .sub { font: 400 11px var(--mono); }
-tr.net-held td { background: var(--strip); }
 /* Attention is a fill, never a text color: a value that needs the operator
    sits on the wash. */
 .warnish, a.warnish:visited, .req { background: var(--attention-wash); color: var(--ink); }
@@ -148,11 +140,6 @@ button.link, button.link:not(:disabled):hover { border: 0; background: none; col
 input:read-only, input:disabled, select:disabled, textarea:disabled { background-color: var(--ground); }
 input:disabled, select:disabled, textarea:disabled { color: var(--off); }
 input::placeholder { color: var(--ink-3); }
-.multi-pick summary { cursor: default; }
-.multi-pick summary::after { border: 4px solid transparent; border-top-color: var(--ink-3); border-bottom: 0; }
-.multi-pick-menu { background: var(--panel); border: 1px solid var(--line-strong); border-radius: 3px; }
-.multi-pick-menu label:hover { background: var(--strip); }
-.cfg-form .cfg-actions, .net-actions { border-top: 1px solid var(--strip); }
 
 #job-warn, .notice { background: var(--notice); border: 1px solid var(--notice-line); border-radius: 3px; }
 .notice.error > b:first-child { color: var(--danger); }
@@ -160,47 +147,6 @@ input::placeholder { color: var(--ink-3); }
 dialog.modal { background: var(--panel); color: var(--ink); border: 1px solid var(--ink); border-radius: 3px; }
 dialog.modal::backdrop { background: transparent; }
 .modal-foot { border-top: 1px solid var(--line); }
-.job-choice { border: 1px solid var(--line); border-radius: 3px; }
-.job-choice:has(input:checked) { border-color: var(--ink); background: var(--strip); }
-.job-choice:has(input:disabled) { color: var(--ink-3); }
-
-pre { background: var(--well); color: var(--well-fg); border-radius: 3px; }
-.job-out { border-left: 2px solid var(--well-dim); }
-.job-out.ok { border-left-color: var(--ok); }
-.job-out.bad { border-left-color: var(--danger); }
-.job-state { border: 1px solid var(--line); border-left: 3px solid var(--off); border-radius: 3px; }
-.job-state.ok { border-left-color: var(--ok); }
-.job-state.danger { border-left-color: var(--danger); }
-.job-state .status { font-weight: 600; color: var(--ink); }
-.job-state.ok .status { color: var(--ok); }
-.job-state.danger .status { color: var(--danger); }
-.job-note { color: var(--ink-2); }
-.job-time { color: var(--ink-3); }
-.job-fold > summary { cursor: default; color: var(--ink-2); }
-.job-fold > summary:hover { color: var(--ink); }
-.job-fold > summary::before { border: 4px solid transparent; border-left-color: currentColor; border-right: 0; }
-.job-fold[open] > summary::before { border: 4px solid transparent; border-top-color: currentColor; border-bottom: 0; }
-.logs-out { border-radius: 0; border-left: 0; }
-.terminal { background: var(--term-bg); font: 12px var(--mono); }
-/* xterm.css paints this #000 (`.xterm .xterm-viewport`, loaded later). */
-.terminal .xterm .xterm-viewport { background: var(--term-bg); }
-pre.manifest { background: var(--panel); color: var(--ink); border-radius: 0 0 2px 2px; line-height: 1.5; }
-.hljs-comment { color: var(--ink-3); font-style: italic; }
-.hljs-section { font-weight: 600; }
-.toml-p { color: var(--ink-3); }
-.toml-k { color: var(--code-key); }
-.toml-h { font-weight: 500; }
-.toml-c { color: var(--code-comment); font-style: italic; }
-.toml-v { color: var(--code-number); }
-.toml-r { color: var(--code-ref); }
-.toml-mark { border-left: 3px solid; }
-.toml-mark.danger { background: var(--danger-wash); border-color: var(--danger); }
-.toml-mark.caution { background: var(--caution-wash); border-color: var(--attention); }
-.hljs-string, .hljs-number, .hljs-literal { color: var(--ink-2); }
-.hljs-punctuation, .hljs-meta { color: var(--ink-3); }
-
-.bundle-warn { background: var(--attention-wash); color: var(--ink); border-radius: 2px; font-size: 12px; }
-pre.bundle-error { font-size: 11px; }
 
 .fold > summary { cursor: default; color: var(--ink-3); border-top: 1px solid var(--strip); border-bottom: 1px solid var(--strip); }
 .fold > summary::before { border: 4px solid transparent; border-left-color: var(--ink-3); border-right: 0; }
@@ -208,68 +154,14 @@ pre.bundle-error { font-size: 11px; }
 .fold > summary > h3 { border: 0; }
 .fold > summary:hover { background: var(--foot); }
 
-.track + .track:not(.axis) { border-top: 1px solid var(--strip); }
-.track-head h3 { font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--ink-2); }
-.gauge-value { font: 600 16px var(--mono); border-radius: 2px; }
-.gauge-value.attention { background: var(--attention-wash); }
-.gauge-value.danger { color: var(--danger); }
-.fact { font-size: 12px; color: var(--ink-3); }
-.fact .mono { color: var(--ink); }
 .graph-plot {
   border-top: 1px solid var(--strip); border-bottom: 1px solid var(--line-strong);
   background: linear-gradient(var(--strip), var(--strip)) 0 50% / calc(100% - var(--gutter)) 1px no-repeat;
 }
-.graph-plot polygon { fill: var(--strip); }
-.graph-plot polygon.band { fill: var(--line-strong); }
 .graph-plot polyline { fill: none; stroke: var(--ink); stroke-width: 1.25; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.lane { border-bottom: 1px solid var(--line-strong); }
-.lane rect { fill: var(--ink); }
-.lane rect.routine { fill: var(--off); }
-.lane rect.failed { fill: var(--danger); }
-.track-plot .share { display: none; }
-.track-plot .share.shown { display: inline; }
-.graph-plot .share polygon { fill: var(--ink-3); }
-.tracks.sharing .total polyline { stroke: var(--off); }
-.tracks.sharing .total polygon.band { fill: var(--line); }
-.tracks.sharing .lane .total rect { fill: var(--line); }
 .cursor { background: var(--ink-3); }
 .graph-at { background: var(--panel); border: 1px solid var(--line-strong); border-radius: 2px; font: 12px var(--mono); }
 .graph-scale, .graph-foot, .graph-axis { font-size: 11px; color: var(--ink-3); }
-.graph-scale { font-family: var(--mono); }
-.graph-none { color: var(--ink-3); }
-.graph-share { color: var(--ink); }
-.gauge-holds { font-size: 12px; color: var(--ink-3); }
-.lane-tip { background: var(--panel); border: 1px solid var(--line-strong); border-radius: 3px; font: 12px var(--mono); }
-.lane-tip-when { font-family: var(--sans); font-weight: 600; }
-.lane-tip .routine { color: var(--ink-3); }
-.lane-tip .failed { color: var(--danger); }
-.usage-rows tbody tr { cursor: default; }
-.usage-rows tbody tr:is(:hover, :focus, .kept) { background: var(--strip); outline: 0; }
-.usage-rows tbody tr.kept td.name { font-weight: 600; }
-.usage-rows tbody:not(:last-of-type) tr:last-child td { border-bottom: 1px solid var(--strip); }
-.usage-rows tfoot td { border-top: 1px solid var(--line); font-weight: 600; }
-.meter { background: var(--strip); }
-.meter rect { fill: var(--ink); }
-.meter.attention rect { fill: var(--attention); }
-.meter.danger rect { fill: var(--danger); }
-.usage { background: var(--panel); border: 1px solid var(--line); border-radius: 2px; }
-.usage .mine { fill: var(--ink); } .usage .other { fill: var(--off); }
-.swatch { border: 1px solid var(--line); border-radius: 2px; }
-.swatch.mine { background: var(--ink); } .swatch.other { background: var(--off); } .swatch.free { background: var(--panel); }
-
-.tile-name > a, .tile-name > a:visited { font-size: 14px; font-weight: 600; color: var(--ink); text-decoration: none; }
-.tile-name > a:hover { text-decoration: underline; }
-.tile-id { font: 11px var(--mono); color: var(--ink-3); }
-.tile-desc { color: var(--ink-2); }
-.tile-facts { border-top: 1px solid var(--strip); font-size: 12px; }
-.tile-label, .tile-note { color: var(--ink-3); }
-.tile-note { font-size: 12px; }
-.tile-facts button.tile-update { font: 12px var(--mono); color: var(--ink); background: var(--attention-wash); border: 0; border-radius: 2px; }
-.tile-facts button.tile-update:not(:disabled):hover { background: var(--attention-wash); text-decoration: underline; }
-.tile-foot { border-top: 1px solid var(--strip); background: var(--foot); border-radius: 0 0 2px 2px; }
-.tile-address { font: 12px var(--mono); }
-.tile-buttons > a.btn.icon { border-color: transparent; background: none; }
-.tile-buttons > a.btn.icon:hover { background: var(--strip); }
 
 @media (max-width: 720px) {
   .side { border-right: 0; border-bottom: 1px solid var(--line); }
@@ -292,12 +184,9 @@ pre.bundle-error { font-size: 11px; }
 td.links .via { font-size: 11px; color: var(--ink-3); }
 td.links a { font: 12px var(--mono); }
 a.out { font: 12px var(--mono); }
-.units .card-head [role=tab] > a { font-family: var(--mono); }
 button[role="switch"], button[role="switch"]:hover { border: 0; border-radius: 8px; background: var(--off); }
 button[role="switch"][aria-checked="true"], button[role="switch"][aria-checked="true"]:hover { background: var(--ok); }
 button[role="switch"]::after { border-radius: 50%; background: var(--panel); }
 .toolbar .ribbon { border-color: transparent; background: none; }
 .toolbar .ribbon:not(:disabled):hover { background: var(--strip); }
 .toolbar .ribbon[aria-expanded="true"] { background: var(--strip); }
-.shell-commands > .card { border-color: var(--line-strong); }
-.shell-command + .shell-command { border-top: 1px solid var(--strip); }

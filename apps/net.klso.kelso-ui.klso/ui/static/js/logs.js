@@ -1,38 +1,36 @@
-(function () {
-  var out = document.getElementById("logs-out");
-  if (!out) return;
-  var stamp = document.getElementById("logs-stamp");
-  var toggle = document.getElementById("logs-auto");
-  var url = out.getAttribute("data-src");
-  var live = true;
+const out = document.getElementById("logs-out");
+const stamp = document.getElementById("logs-stamp");
+const toggle = document.getElementById("logs-auto");
 
-  function atBottom() {
-    return out.scrollHeight - out.scrollTop - out.clientHeight < 24;
+async function refresh(signal) {
+  if (document.hidden) return;
+  try {
+    const response = await fetch(out.dataset.src, { signal, headers: { Accept: "application/json" } });
+    const body = await response.json();
+    if (signal.aborted) return;
+    if (!response.ok) {
+      stamp.textContent = body.error || "unavailable";
+      return;
+    }
+    const pinned = out.scrollHeight - out.scrollTop - out.clientHeight < 24;
+    const keep = out.scrollTop;
+    out.textContent = body.text || "";
+    out.scrollTop = pinned ? out.scrollHeight : keep;
+    stamp.textContent = "updated " + new Date().toLocaleTimeString();
+  } catch {
+    if (!signal.aborted) stamp.textContent = "kelsod unreachable";
   }
+}
 
-  function refresh() {
-    var pinned = atBottom();
-    var keep = out.scrollTop;
-    fetch(url, { headers: { "Accept": "application/json" } }).then(function (r) {
-      return r.json().then(function (body) { return { ok: r.ok, body: body }; });
-    }).then(function (res) {
-      if (!live) return;
-      if (!res.ok) { stamp.textContent = res.body.error || "unavailable"; return; }
-      out.textContent = res.body.text || "";
-      out.scrollTop = pinned ? out.scrollHeight : keep;
-      stamp.textContent = "updated " + new Date().toLocaleTimeString();
-    }).catch(function () {
-      if (live) stamp.textContent = "kelsod unreachable";
-    });
+out.scrollTop = out.scrollHeight;
+let stopLogs = window.poll(refresh, 2000, false);
+toggle.addEventListener("click", () => {
+  if (stopLogs) {
+    stopLogs();
+    stopLogs = null;
+  } else {
+    stopLogs = window.poll(refresh, 2000);
   }
-
-  toggle.addEventListener("click", function () {
-    live = !live;
-    toggle.setAttribute("aria-pressed", String(live));
-    stamp.textContent = live ? "live" : "paused";
-    if (live) refresh();
-  });
-
-  out.scrollTop = out.scrollHeight;
-  setInterval(function () { if (live) refresh(); }, 2000);
-})();
+  toggle.setAttribute("aria-pressed", String(!!stopLogs));
+  stamp.textContent = stopLogs ? "live" : "paused";
+});
