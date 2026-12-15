@@ -135,12 +135,14 @@ def run_purge(args: argparse.Namespace, ctx: KelsoCtx) -> None:
         f"Purge deletes {len(apps)} app(s). There is no terminal to ask on; "
         "pass --yes to go ahead."
       )
-    last = ctx.kelso_db.last_backup_run()
+    last = ctx.kelso_db.last_backup_run(succeeded=True)
     print(f"This permanently deletes {len(apps)} app(s), with their data and config:")
     for app in apps:
       print(f"  {app}")
     print(
-      f"The last backup ran {last['time']}." if last else "Kelso has never backed up."
+      f"The last backup that succeeded ran {last['time']}."
+      if last
+      else "Kelso has no backup that succeeded."
     )
     try:
       answer = input("Type purge to delete them: ")

@@ -11,10 +11,12 @@ import psutil
 from tabulate import tabulate
 
 from kelso import VERSION
+from kelso.cli.backup import outcome
 from kelso.lib import views
 from kelso.lib.access import access_view
 from kelso.lib.app_inventory import CatalogEntry
 from kelso.lib.apps import AppID, read_last_app_action
+from kelso.lib.backup import backup_health
 from kelso.lib.bundle import is_pathlike, load_bundle
 from kelso.lib.doctor import diagnose
 from kelso.lib.kelso import KelsoCtx
@@ -199,13 +201,18 @@ def _volumes(ctx: KelsoCtx) -> str:
 
 
 def _backups(ctx: KelsoCtx) -> str:
-  if ctx.config.dev_mode:
+  health = backup_health(ctx)
+  if health.paused:
     return "Backups    schedule paused by dev_mode; `kelso backup run` skips dev apps"
-  last = ctx.kelso_db.last_backup_run()
+  last = health.last_run
   if last is None:
     return "Backups    none yet; `kelso backup run` takes one"
-  outcome = f"{len(last['failed'])} failed" if last["failed"] else "ok"
-  return f"Backups    last {last['time']} ({last['reason']}), {outcome}"
+  line = f"Backups    last {last['time']} ({last['reason']}), {outcome(last)}"
+  failed = health.last_scheduled
+  if health.scheduled_failures and failed != last:
+    assert failed is not None
+    line += f"; scheduled {failed['time']}, {outcome(failed)}"
+  return line
 
 
 def _doctor(ctx: KelsoCtx) -> str:

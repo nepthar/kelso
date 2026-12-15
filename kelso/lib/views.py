@@ -327,23 +327,29 @@ def _holds_volumes(root: Path) -> bool:
 
 
 def backups_view(ctx: KelsoCtx) -> dict[str, Any]:
-  config = ctx.config
+  health = backup_lib.backup_health(ctx)
   view: dict[str, Any] = {
     "kelso_id": ctx.kelso_id(),
-    "schedule": config.backup_schedule,
-    "dev_mode": config.dev_mode,
-    "keep": config.backup.keep.model_dump(),
-    "last_run": ctx.kelso_db.last_backup_run(),
-    "destination": None,
-    "problem": None,
+    "schedule": health.schedule,
+    "dev_mode": health.paused,
+    "next_at": health.next_at and backup_lib.stamp(health.next_at),
+    "overdue": health.overdue,
+    "keep": ctx.config.backup.keep.model_dump(),
+    "last_run": health.last_run,
+    "last_scheduled": health.last_scheduled,
+    "last_scheduled_ok": health.last_scheduled_ok,
+    "scheduled_failures": health.scheduled_failures,
+    "destination": health.destination and str(health.destination),
+    "problem": health.problem,
     "backups": [],
   }
+  if health.problem:
+    return view
   try:
     restic = backup_lib.repository(ctx)
   except ValueError as e:
     view["problem"] = str(e)
     return view
-  view["destination"] = str(restic.repo)
   if restic.exists():
     view["backups"] = [
       {
