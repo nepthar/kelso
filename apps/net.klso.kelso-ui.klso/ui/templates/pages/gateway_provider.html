@@ -7,4 +7,4 @@
 {{ config_form(config, '/routes/' ~ tag|urlencode, {'kind': kind} if kind else {}, title='Settings', cancel='/routes', note=config.get('note') or '') }}
 {% endblock %}
 
-{% block scripts %}<script src="{{ asset('js/configform.js') }}"></script>{% endblock %}
+{% block scripts %}<script type="module" src="{{ asset('js/configform.js') }}"></script>{% endblock %}

@@ -16,4 +16,4 @@
 {{ manifest_card(doc, text, error, note='$kelso/config.toml · read-only here, edit it on the host', title='Kelso config') }}
 {% endblock %}
 
-{% block scripts %}<script src="{{ asset('js/settings.js') }}"></script>{% endblock %}
+{% block scripts %}<script type="module" src="{{ asset('js/settings.js') }}"></script>{% endblock %}

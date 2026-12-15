@@ -1,34 +1,33 @@
 // Binary frames carry the terminal both ways; a resize goes up as JSON text.
 // How the session ended arrives as the close code and reason.
-(function () {
-  var box = document.getElementById("terminal");
-  if (!box) return;
-  var status = document.querySelector("#terminal-status .status");
-  var size = document.getElementById("terminal-size");
-  var again = document.getElementById("terminal-reconnect");
-  var pop = document.getElementById("terminal-pop");
-  var away = document.getElementById("terminal-away");
-  var back = document.getElementById("terminal-back");
-  var lead = away && away.querySelector("b");
-  var commands = document.getElementById("terminal-commands");
-  var list = document.getElementById("shell-commands");
-  var url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host +
+const box = document.getElementById("terminal");
+if (box) {
+  const status = document.querySelector("#terminal-status .status");
+  const size = document.getElementById("terminal-size");
+  const again = document.getElementById("terminal-reconnect");
+  const pop = document.getElementById("terminal-pop");
+  const away = document.getElementById("terminal-away");
+  const back = document.getElementById("terminal-back");
+  const lead = away && away.querySelector("b");
+  const commands = document.getElementById("terminal-commands");
+  const list = document.getElementById("shell-commands");
+  const url = (location.protocol === "https:" ? "wss://" : "ws://") + location.host +
     box.getAttribute("data-src");
-  var IDLE = 4000;
+  const IDLE = 4000;
 
-  var ANSI = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+  const ANSI = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
     "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue",
     "brightMagenta", "brightCyan", "brightWhite"];
   function theme() {
-    var c = window.kelso.color;
-    var t = {
+    const c = window.kelso.color;
+    const t = {
       background: c("--term-bg"),
       foreground: c("--term-fg"),
       cursor: c("--term-cursor"),
       cursorAccent: c("--term-bg"),
       selectionBackground: c("--term-selection")
     };
-    ANSI.forEach(function (name, i) { t[name] = c("--ansi-" + i); });
+    ANSI.forEach((name, i) => { t[name] = c("--ansi-" + i); });
     return t;
   }
 
@@ -38,20 +37,20 @@
     status.lastChild.nodeValue = text;
   }
 
-  var style = getComputedStyle(box);
-  var term = new Terminal({
+  const style = getComputedStyle(box);
+  const term = new Terminal({
     theme: theme(),
     fontFamily: style.fontFamily,
     fontSize: parseFloat(style.fontSize),
     scrollback: 5000,
     cursorBlink: true
   });
-  var fit = new FitAddon.FitAddon();
+  const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.open(box);
 
-  var ws = null;
-  var encoder = new TextEncoder();
+  let ws = null;
+  const encoder = new TextEncoder();
   function live() { return ws && ws.readyState === WebSocket.OPEN; }
   function sendSize() {
     if (size) size.textContent = term.cols + " × " + term.rows;
@@ -60,14 +59,14 @@
   term.onResize(sendSize);
   fit.fit();
   sendSize();
-  new ResizeObserver(function () { if (!box.hidden) fit.fit(); }).observe(box);
-  term.onData(function (data) {
+  new ResizeObserver(() => { if (!box.hidden) fit.fit(); }).observe(box);
+  term.onData((data) => {
     if (live()) ws.send(encoder.encode(data));
     // The bare window has no Reconnect button.
     else if (!again && !ws) { term.write("\r\n"); connect(); }
   });
-  term.onBinary(function (data) {
-    if (live()) ws.send(Uint8Array.from(data, function (ch) { return ch.charCodeAt(0); }));
+  term.onBinary((data) => {
+    if (live()) ws.send(Uint8Array.from(data, (ch) => ch.charCodeAt(0)));
   });
 
   // "\x1b[?25l" / "\x1b[?25h" hide and show xterm's cursor.
@@ -87,37 +86,37 @@
     if (open) list.querySelector("[data-cmd]").focus();
   }
   if (commands) {
-    commands.addEventListener("click", function () { showCommands(list.hidden); });
-    list.addEventListener("click", function (event) {
-      var pick = event.target.closest("[data-cmd]");
+    commands.addEventListener("click", () => { showCommands(list.hidden); });
+    list.addEventListener("click", (event) => {
+      const pick = event.target.closest("[data-cmd]");
       if (!pick) return;
       showCommands(false);
       term.paste(pick.getAttribute("data-cmd").replace(/\s+$/, ""));
       term.focus();
     });
-    document.addEventListener("click", function (event) {
+    document.addEventListener("click", (event) => {
       if (!list.hidden && !list.contains(event.target) && !commands.contains(event.target))
         showCommands(false);
     });
-    list.addEventListener("keydown", function (event) {
+    list.addEventListener("keydown", (event) => {
       if (event.key === "Escape") { showCommands(false); term.focus(); }
     });
   }
 
   function connect() {
     say("connecting");
-    var socket = ws = new WebSocket(url);
+    const socket = ws = new WebSocket(url);
     socket.binaryType = "arraybuffer";
-    socket.onopen = function () {
+    socket.onopen = () => {
       setLive(true);
       say("connected", "ok");
       sendSize();
       term.focus();
     };
-    socket.onmessage = function (event) {
+    socket.onmessage = (event) => {
       if (typeof event.data !== "string") term.write(new Uint8Array(event.data));
     };
-    socket.onclose = function (event) {
+    socket.onclose = (event) => {
       if (ws !== socket) return;
       ws = null;
       setLive(false);
@@ -127,20 +126,20 @@
   }
 
   function disconnect() {
-    var socket = ws;
+    const socket = ws;
     ws = null;
     if (socket) socket.close();
     setLive(false);
   }
 
-  if (again) again.addEventListener("click", function () {
+  if (again) again.addEventListener("click", () => {
     disconnect();
     term.write("\r\n");
     connect();
   });
 
   // Let go while the window has it, so the two never fight over one session.
-  var popup = null;
+  let popup = null;
   function show(here) {
     box.hidden = !here;
     away.hidden = here;
@@ -148,9 +147,9 @@
     pop.hidden = !here;
     if (commands) commands.hidden = !here;
   }
-  if (pop) pop.addEventListener("click", function () {
-    var rect = box.getBoundingClientRect();
-    var win = window.open(pop.getAttribute("data-pop"), "kelso-shell-" + location.pathname,
+  if (pop) pop.addEventListener("click", () => {
+    const rect = box.getBoundingClientRect();
+    const win = window.open(pop.getAttribute("data-pop"), "kelso-shell-" + location.pathname,
       "popup,width=" + Math.round(rect.width) + ",height=" + Math.round(rect.height));
     if (!win) { say("pop-up blocked", "warning"); return; }
     popup = win;
@@ -158,7 +157,7 @@
     show(false);
     lead.textContent = "Shell is open in another window.";
     say("in another window");
-    var watch = setInterval(function () {
+    const watch = setInterval(() => {
       if (popup !== win) return clearInterval(watch);
       if (!win.closed) return;
       clearInterval(watch);
@@ -166,7 +165,7 @@
       say("disconnected");
     }, 1000);
   });
-  if (back) back.addEventListener("click", function () {
+  if (back) back.addEventListener("click", () => {
     if (popup && !popup.closed) popup.close();
     popup = null;
     show(true);
@@ -176,4 +175,4 @@
   });
 
   connect();
-})();
+}

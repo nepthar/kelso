@@ -3,6 +3,7 @@ import re
 
 from conftest import add_mealie, add_wiki
 from fastapi.testclient import TestClient
+from page_checks import check_page
 from test_visitor import AUTH, INTERNET, MEALIE_HOST, asked, forward_auth, state_cookie
 
 MEALIE = "net.klso.mealie"
@@ -214,9 +215,8 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
   uid = user["id"]
   first = new_password(admin, made)
   assert check(gateway, "johnny", first)
-  assert (
-    f'href="/admin/domain-accounts/{uid}"' in admin.get("/admin/domain-accounts").text
-  )
+  accounts = check_page(admin, "/admin/domain-accounts")
+  assert f'href="/admin/domain-accounts/{uid}"' in accounts.text
 
   grant = {"domain_account": uid, "app": MEALIE, "account": "nobody"}
   assert "no account named nobody" in admin.post("/admin/grants", data=grant).text
@@ -227,7 +227,8 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
   assert [dict(g) for g in gateway.store.grants_of(uid)] == [
     {"domain_account_id": uid, "app": MEALIE, "account": "family"}
   ]
-  page = admin.get(f"/admin/domain-accounts/{uid}").text
+  page = check_page(admin, f"/admin/domain-accounts/{uid}").text
+  assert "js/mapping.js" in page
   assert "auth gateway is off" in page and "new-password" not in page
 
   sign_in(visitor, password=first)

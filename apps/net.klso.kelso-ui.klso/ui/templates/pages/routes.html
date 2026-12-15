@@ -34,7 +34,7 @@
   <td class="muted">{{ r.destination }}</td>
   <td class="muted">{% if r.app %}{{ r.app }}{% else %}{{ sub('not published by kelso') }}{% endif %}</td>
   <td class="muted">{{ r.provider }}</td>
-  <td class="act">{% if r.app %}<form method="post" action="/routes" data-confirm="Are you sure you want to remove {{ r.url }}? It stays down until {{ r.app }} is next loaded.">
+  <td class="act">{% if r.app %}<form method="post" action="/routes" data-action="Remove route" data-confirm="Are you sure you want to remove {{ r.url }}? It stays down until {{ r.app }} is next loaded.">
     <input type="hidden" name="provider" value="{{ r.provider }}">
     <input type="hidden" name="subdomain" value="{{ r.subdomain }}">
     {{- icon_button('Remove', 'delete-outline', submit=true, danger=true) -}}

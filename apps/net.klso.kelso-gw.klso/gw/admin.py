@@ -21,11 +21,12 @@ from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from paths import local_path
+from presentation import STATIC
 
 import apps
 
 log = logging.getLogger("kelso.gw")
-DRAWN_ICON = web.HERE / "static" / "icons" / "app.svg"
+DRAWN_ICON = STATIC / "icons" / "app.svg"
 # Icons come from apps but are served from this origin: they must not run anything.
 ICON_HEADERS = {
   "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
@@ -124,7 +125,7 @@ def build_admin(gw) -> FastAPI:
   icon_slots = asyncio.Semaphore(2)
 
   admin = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-  admin.mount("/static", StaticFiles(directory=web.HERE / "static"), name="static")
+  admin.mount("/static", StaticFiles(directory=STATIC), name="static")
   admin.get("/stripes.css")(app_web.stripes_response)
   admin.include_router(api.build_api_router(gw))
 

@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "shared.html" import theme_switch, ask_dialog %}
+{% block body %}
+<div class="frame">
+<nav class="side" aria-label="Sections">
+  <div class="stripes" aria-hidden="true"></div>
+  <input type="checkbox" class="side-toggle" aria-label="Sections" autocomplete="off">
+  <span class="side-burger" aria-hidden="true">{{ line_icon('menu') }}</span>
+  {% block navigation %}{% endblock %}
+  <div class="side-foot">
+    {% block summary %}{% endblock %}
+    <div class="side-buttons">
+      {{ theme_switch(theme_action, return_to) }}
+      <form method="post" action="{{ logout_action }}"><button type="submit">Sign out</button></form>
+    </div>
+  </div>
+</nav>
+<div class="page">
+<header class="bar">
+  {% if back is defined and back %}<a class="back" href="{{ back }}" aria-label="Back" title="Back">{{ line_icon('back') }}</a>{% endif %}
+  {% block page_title %}<h1>{{ title }}</h1>{% endblock %}
+  {% if self.headnote()|trim %}<span class="headnote">{% block headnote %}{% endblock %}</span>{% endif %}
+  {% if (self.actions() ~ self.commands())|trim %}<div class="bar-actions">{% block actions %}{% endblock %}{% block commands %}{% endblock %}</div>{% endif %}
+</header>
+{% if self.toolbar()|trim %}<div class="toolbar" role="toolbar">{% block toolbar %}{% endblock %}</div>{% endif %}
+{% if self.subnav()|trim %}<div class="subnav">{% block subnav %}{% endblock %}</div>{% endif %}
+<main>
+  {% block notices %}{% endblock %}
+  {% block content %}{% endblock %}
+</main>
+</div>
+</div>
+{{ ask_dialog() }}
+{% block dialogs %}{% endblock %}
+<script type="module" src="{{ asset('js/confirm.js') }}"></script>
+{% block frame_scripts %}{% endblock %}
+{% block scripts %}{% endblock %}
+{% endblock %}

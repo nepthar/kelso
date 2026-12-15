@@ -18,7 +18,8 @@ from pages import (
   shell,
   volumes,
 )
-from web import STATIC, api_error, render
+from presentation import STATIC
+from web import api_error, render
 
 # No /docs: one more surface behind the one password.
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)

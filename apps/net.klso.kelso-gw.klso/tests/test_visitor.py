@@ -19,6 +19,7 @@ from conftest import (
   add_wiki,
   assert_our_cookie,
 )
+from page_checks import check_page
 from starlette.requests import Request
 from starlette.testclient import TestClient
 
@@ -326,7 +327,7 @@ def test_an_app_that_cannot_be_asked_is_not_linked(gateway, visitor):
 
 
 def test_pages_are_not_framed_or_kept(gateway, visitor):
-  page = visitor.get(f"{AUTH}/")
+  page = check_page(visitor, f"{AUTH}/")
   assert page.headers["x-frame-options"] == "DENY"
   assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
   assert page.headers["cache-control"] == "no-store"

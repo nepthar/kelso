@@ -1,15 +1,5 @@
-{% from "shared.html" import stylesheets %}
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{% block title %}Kelso Gateway{% endblock %}</title>
-{{ stylesheets() }}
+{% extends "document.html" %}
+{% block document_title %}{% block title %}Kelso Gateway{% endblock %}{% endblock %}
+{% block chrome %}
 <link rel="stylesheet" href="{{ asset('gw.css') }}">
-<link rel="stylesheet" href="{{ stripes_url }}">
-</head>
-<body>
-{% block body %}{% endblock %}
-</body>
-</html>
+{% endblock %}

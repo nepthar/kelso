@@ -1,6 +1,6 @@
 import fakekelsod
 from pages import appicons
-from web import STATIC
+from presentation import STATIC
 
 SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><rect width="1" height="1"/></svg>'
 DRAWN = (STATIC / "icons" / "app.svg").read_bytes()

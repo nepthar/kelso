@@ -15,6 +15,7 @@ os.environ["ADMIN_PASSWORD"] = PASSWORD
 os.environ.pop("KELSO_UI_NO_AUTH", None)
 SETTINGS = Path(tempfile.mkdtemp()) / "settings.json"
 os.environ["KELSO_UI_SETTINGS"] = str(SETTINGS)
+sys.path.append(str(Path(__file__).resolve().parents[3] / "shared-ui"))
 sys.path.insert(0, str(Path(__file__).parent.parent / "ui"))
 
 import frontdoor  # noqa: E402

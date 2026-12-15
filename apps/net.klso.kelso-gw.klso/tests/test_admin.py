@@ -12,6 +12,7 @@ from conftest import (
   assert_our_cookie,
   by_admin_port,
 )
+from page_checks import check_page
 from starlette.testclient import TestClient
 from test_traefik import config as written_http
 from test_visitor import MEALIE_HOST, forward_auth, setup_open_mealie, sign_in
@@ -33,6 +34,7 @@ def _client(gateway):
 def test_admin_signs_in_with_the_password_and_out(gateway):
   client = _client(gateway)
   assert client.get("/admin/status").headers["location"] == "/admin/sign-in"
+  check_page(client, "/admin/sign-in")
   wrong = client.post("/admin/sign-in", data={"password": "nope"})
   assert wrong.status_code == 401 and "Wrong password" in wrong.text
   signed = client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
@@ -40,7 +42,8 @@ def test_admin_signs_in_with_the_password_and_out(gateway):
   assert_our_cookie(signed, "__Host-kelso_gw_admin=")
   pages = ("status", "routes", "routes/new", "domain-accounts", "passcodes")
   for page in (*pages, "settings"):
-    assert client.get(f"/admin/{page}").status_code == 200
+    html = check_page(client, f"/admin/{page}").text
+    assert ("js/poll.js" in html) == (page == "status")
   assert client.post("/admin/sign-out").status_code == 303
   assert client.get("/admin/status").status_code == 303
 
@@ -91,7 +94,7 @@ def test_status_lists_domains_and_ends_a_visitor_session(gateway, admin, visitor
   data = {"app": "net.klso.mealie", "name": "k", "passcode": "123456", "account": ""}
   admin.post("/admin/passcodes", data=data)
   sign_in(visitor)
-  page = admin.get("/admin/status").text
+  page = check_page(admin, "/admin/status").text
   assert "*.example.com" in page and "mealie.example.com" in page
   assert "auth.example.com" in page and "with k" in page
   assert "Let&#39;s Encrypt, by DNS-01" in page and "Traefik, self-signed" in page
@@ -190,7 +193,7 @@ def test_admin_adds_and_deletes_passcode(gateway, admin, visitor):
   )
   admin.post("/admin/passcodes", data=data)
   admin.post("/admin/routes/auth", data={"app": "net.klso.mealie", "on": 0})
-  page = admin.get("/admin/passcodes").text
+  page = check_page(admin, "/admin/passcodes").text
   assert "unused" in page and "auth gateway is off" in page
   gateway.store.delete_route("mealie")
   assert "app no longer routed" in admin.get("/admin/passcodes").text
@@ -370,7 +373,9 @@ def test_settings_are_kept_and_take_effect(gateway, admin):
   gateway.store.connect()
   assert gateway.store.settings["session_days"] == 3
   assert gateway.store.settings["welcome"] == "The Parkers' apps"
-  assert 'value="9"' in admin.get("/admin/settings").text
+  page = check_page(admin, "/admin/settings")
+  assert 'value="9"' in page.text
+  assert "The Parkers&#39; apps" in page.text
   assert (
     admin.post("/admin/settings", data=data | {"session_days": "0"}).status_code == 400
   )
@@ -405,7 +410,7 @@ def test_tokens_change_routes_and_mark_what_they_made(gateway, admin, api):
     "/admin/routes", data={"subdomain": "nas", "address": "10.0.0.2", "port": "80"}
   )
   assert gateway.store.route("nas")["made_by"] == "admin"
-  assert "home-assistant" in admin.get("/admin/routes").text
+  assert "home-assistant" in check_page(admin, "/admin/routes").text
 
   assert admin.post(f"/admin/tokens/{tid}/delete").status_code == 303
   assert client.put("/api/routes/ha", json=payload, headers=bearer).status_code == 401

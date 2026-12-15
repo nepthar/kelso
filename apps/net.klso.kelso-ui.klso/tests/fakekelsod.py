@@ -981,7 +981,7 @@ class FakeKelsod:
     self.posts = []
     self.gets = []
     self.fail = None
-    self.api = 3
+    self.api = GET["/version"]["api"]
     fake = self
 
     class Handler(BaseHTTPRequestHandler):
