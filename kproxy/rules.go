@@ -658,24 +658,29 @@ func loadRulesFile(path string, defaultPolicy Policy) (*Rules, error) {
 }
 
 func writeRulesFile(path string, r *Rules) error {
+	return writeFileAtomic(path, []byte(r.format()), true)
+}
+
+func writeFileAtomic(path string, data []byte, preserveMeta bool) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
 	perm := os.FileMode(0o644)
-	if fi, err := os.Stat(path); err == nil {
-		perm = fi.Mode().Perm()
-		// Keep the file its owner's: kproxy runs as root in its container.
-		if st, ok := fi.Sys().(*syscall.Stat_t); ok {
-			tmp.Chown(int(st.Uid), int(st.Gid))
+	if preserveMeta {
+		if fi, err := os.Stat(path); err == nil {
+			perm = fi.Mode().Perm()
+			if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+				tmp.Chown(int(st.Uid), int(st.Gid))
+			}
 		}
 	}
 	if err := tmp.Chmod(perm); err != nil {
 		tmp.Close()
 		return err
 	}
-	if _, err := tmp.WriteString(r.format()); err != nil {
+	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
 		return err
 	}

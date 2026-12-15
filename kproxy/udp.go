@@ -22,7 +22,7 @@ type udpSession struct {
 
 // Each client address gets its own socket towards the target, so replies can
 // be told apart; a session ends after udpIdle without traffic either way.
-func (p *Proxy) relayUDP(pc net.PacketConn, name string, target func() udpRule) {
+func (p *Proxy) relayUDP(pc net.PacketConn, stop <-chan struct{}, name string, target func() udpRule) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var mu sync.Mutex
 	closed := false
@@ -47,7 +47,11 @@ func (p *Proxy) relayUDP(pc net.PacketConn, name string, target func() udpRule) 
 				return
 			}
 			log.Printf("%s: %v", name, err)
-			time.Sleep(50 * time.Millisecond)
+			select {
+			case <-stop:
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
 			continue
 		}
 		rule := target()

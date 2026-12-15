@@ -27,12 +27,12 @@ Kelso-specific.
   After deciding, the proxy pipes the bytes through untouched, starting with
   the ones it already read.
 - **Always refused:** `http` and `tls` connections with no name (no SNI, no
-  `Host`), a malformed name, an IP address, or a mismatched HTTP request-URI
-  host and `Host` header. Names with no root domain (single labels, unknown
-  TLDs, bare suffixes like `co.uk`) pass only by a rule naming them, never by
-  the default policy. Plain HTTP inspects only the first request on a TCP
-  connection, so `http` deny rules do not separate co-hosted domains sharing a
-  keep-alive connection.
+  `Host`), duplicate or malformed `Host` headers, a malformed name, an IP
+  address, or a mismatched HTTP request-URI host and `Host` header. Names with
+  no root domain (single labels, unknown TLDs, bare suffixes like `co.uk`) pass
+  only by a rule naming them, never by the default policy. Plain HTTP inspects
+  only the first request on a TCP connection, so `http` deny rules do not
+  separate co-hosted domains sharing a keep-alive connection.
 - **Names reach the internet, not your network.** A name sent where its own
   DNS says (`*`, the default) is only connected to a public address:
   loopback, private, link-local and shared address space are refused, so
@@ -381,8 +381,8 @@ at the default `-max-conns`. On Linux bytes are spliced between sockets, not
 copied. Once one side has finished sending, both are closed after 30 seconds
 with no bytes from the other. The pending list keeps at most 1,000 hosts (more are still held, just not
 listed). The stats keep at most 10,000 domains (counting overflow under
-`other`) and at most 1,000 denied-only domains; invalid or missing host names,
-IP addresses, and denied domains past that cap are counted under
+`other`) and at most 1,000 denied or timed-out domains; invalid or missing host
+names, IP addresses, and unallowed domains past that cap are counted under
 `other_denied`. `GOMEMLIMIT` makes Go return memory sooner after a spike.
 
 ## Testing

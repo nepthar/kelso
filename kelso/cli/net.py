@@ -91,7 +91,7 @@ def _other_denied_note(rows: list[dict[str, Any]]) -> None:
   if any(r["domain"] == "other_denied" for r in rows):
     print(
       "other_denied counts invalid or missing host names, IP addresses, "
-      "and denied domains beyond the 1,000-domain cap."
+      "and denied or timed-out domains beyond the 1,000-domain cap."
     )
 
 

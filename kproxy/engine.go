@@ -109,7 +109,7 @@ func (e *Engine) Check(ctx context.Context, kind Kind, port int, host string) (o
 				return Denied, held, Rule{}
 			}
 			if !marked {
-				e.markPending(pendingKey{l.Kind, port, host})
+				e.markPending(s, pendingKey{l.Kind, port, host})
 				marked = true
 			}
 		}
@@ -132,9 +132,12 @@ func (e *Engine) Check(ctx context.Context, kind Kind, port int, host string) (o
 // Hosts beyond maxPending are still held, just not listed.
 const maxPending = 1000
 
-func (e *Engine) markPending(k pendingKey) {
+func (e *Engine) markPending(s *snapshot, k pendingKey) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.snap.Load() != s {
+		return
+	}
 	h := e.pending[k]
 	if h == nil {
 		if len(e.pending) >= maxPending {

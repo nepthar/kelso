@@ -82,12 +82,18 @@ func TestReadSNI(t *testing.T) {
 
 func TestReadHost(t *testing.T) {
 	for req, want := range map[string]string{
-		"GET / HTTP/1.1\r\nHost: Example.com:8080\r\n\r\n":     "Example.com",
-		"GET http://x.org/ HTTP/1.1\r\nHost: X.ORG:80\r\n\r\n": "x.org",
-		"GET http://x.org/ HTTP/1.0\r\n\r\n":                   "x.org",
-		"GET http://x.org/ HTTP/1.1\r\nHost: y.org\r\n\r\n":    "",
-		"GET / HTTP/1.0\r\n\r\n":                               "",
-		"garbage\r\n\r\n":                                      "",
+		"GET / HTTP/1.1\r\nHost: Example.com:8080\r\n\r\n":        "Example.com",
+		"GET http://x.org/ HTTP/1.1\r\nHost: X.ORG:80\r\n\r\n":    "X.ORG",
+		"GET http://x.org/ HTTP/1.0\r\n\r\n":                      "",
+		"GET http://x.org/ HTTP/1.1\r\nHost: y.org\r\n\r\n":       "",
+		"GET / HTTP/1.1\r\nHost: a.com\r\nHost: b.com\r\n\r\n":    "",
+		"GET / HTTP/1.1\r\nHost: a.com\r\nHost: a.com\r\n\r\n":    "",
+		"GET / HTTP/1.1\r\nHost: allowed.com:80@evil.com\r\n\r\n": "",
+		"GET / HTTP/1.1\r\nHost: allowed.com:abc\r\n\r\n":         "",
+		"GET / HTTP/1.1\r\nHost: allowed.com:0\r\n\r\n":           "",
+		"GET / HTTP/1.1\r\nHost: 1.2.3.4\r\n\r\n":                 "",
+		"GET / HTTP/1.0\r\n\r\n":                                  "",
+		"garbage\r\n\r\n":                                         "",
 	} {
 		host, raw := readHost(feed([]byte(req)))
 		if host != want {
@@ -269,6 +275,17 @@ func TestInvalidAndDeniedCapGoToOtherDenied(t *testing.T) {
 	}
 	if snap[otherDeniedDomain]["https"].Denied < 12 {
 		t.Fatalf("denied overflow not counted in other_denied: %+v", snap[otherDeniedDomain])
+	}
+
+	// Timed-out domains in ask mode share the same cap so they cannot starve allowed stats.
+	eAsk := newEngine(0, nil)
+	eAsk.Replace(rules(DefaultAsk, "https *.ok.com"))
+	pAsk := &Proxy{engine: eAsk, stats: newStats()}
+	for i := range maxDeniedStatsKeys + 3 {
+		pAsk.route(fmt.Sprintf("slow%d.com", i), KindTLS, httpsPort)
+	}
+	if got := pAsk.stats.Snapshot()[otherDeniedDomain]["https"].TimedOut; got != 3 {
+		t.Fatalf("timed-out overflow in other_denied = %d, want 3", got)
 	}
 }
 
@@ -495,5 +512,34 @@ func TestCountsWhileOpen(t *testing.T) {
 			t.Fatalf("out %d, in %d", ctr.bytesOut.Load(), ctr.bytesIn.Load())
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestStalledWriteClosesAtLimit(t *testing.T) {
+	client, proxyClient := net.Pipe()
+	proxyUp, up := net.Pipe()
+	defer client.Close()
+	defer up.Close()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		relay(proxyClient, proxyUp, nil, &counters{}, &link{idle: 150 * time.Millisecond, halfIdle: 150 * time.Millisecond, tally: 20 * time.Millisecond})
+	}()
+
+	// Send two writes: the first succeeds (k > 0 in copyCounting), the second
+	// stalls because up stops reading, so proxyUp.Write must time out and close.
+	go func() {
+		client.Write([]byte("first"))
+		client.Write([]byte("stalled"))
+	}()
+	buf := make([]byte, 5)
+	if _, err := io.ReadFull(up, buf); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("stalled write did not close at limit")
 	}
 }

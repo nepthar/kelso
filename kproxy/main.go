@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -13,7 +14,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -119,24 +119,28 @@ func main() {
 		log.Printf("kproxy: admin UI at http://%s/", ln.Addr())
 	}
 
+	srv := adminServer(admin)
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, os.Interrupt)
+	done := make(chan struct{})
 	go func() {
+		defer close(done)
 		<-sig
 		if *statsFile != "" {
 			if err := writeStatsFile(*statsFile, proxy.stats, engine); err != nil {
 				log.Printf("kproxy: stats file: %v", err)
 			}
 		}
-		adminLn.Close()
-		os.Remove(*adminSock)
-		os.Exit(0)
+		srv.Close()
 	}()
 
 	go serveDNSUDP(pc, engine.Resolves)
 	go serveDNSTCP(dnsTCP, engine.Resolves)
 	log.Printf("kproxy: DNS on %s, rules loaded: %v", pc.LocalAddr(), engine.loaded())
-	log.Fatal(adminServer(admin).Serve(adminLn))
+	if err := srv.Serve(adminLn); !errors.Is(err, http.ErrServerClosed) {
+		log.Fatal(err)
+	}
+	<-done
 }
 
 func writeStatsFile(path string, s *Stats, e *Engine) error {
@@ -144,27 +148,7 @@ func writeStatsFile(path string, s *Stats, e *Engine) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0o644); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(b); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return writeFileAtomic(path, b, false)
 }
 
 func listen(network, addr string) net.Listener {

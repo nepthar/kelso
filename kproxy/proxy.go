@@ -131,7 +131,7 @@ func (p *Proxy) bindOn(k portKey, name string) (openListener, func(), error) {
 		}
 		start := func() {
 			log.Printf("kproxy: listening on %s/udp", pc.LocalAddr())
-			go p.relayUDP(pc, name, p.udpTarget(k.port))
+			go p.relayUDP(pc, stop, name, p.udpTarget(k.port))
 		}
 		return openListener{pc, stop}, start, nil
 	}
@@ -275,20 +275,28 @@ func (p *Proxy) handleTLS(c net.Conn, port int) {
 	pipe(c, up, head, ctr, p.idle)
 }
 
-func stripHostPort(h string) string {
-	if host, _, err := net.SplitHostPort(h); err == nil {
-		return host
+func parseHostHeader(s string) (string, bool) {
+	host := s
+	if strings.ContainsRune(s, ':') {
+		h, port, err := net.SplitHostPort(s)
+		if err != nil || !validPort(port) {
+			return "", false
+		}
+		host = h
 	}
-	return h
+	if !validHost(normHost(host)) {
+		return "", false
+	}
+	return host, true
 }
 
-// rawHostHeader finds the Host header value in recorded HTTP request bytes,
-// because http.ReadRequest deletes Host from req.Header and prefers req.URL.Host.
-func rawHostHeader(raw []byte) (string, bool) {
+// rawHostHeader scans all recorded HTTP headers for Host lines, because
+// http.ReadRequest drops Host headers and silently accepts duplicates.
+func rawHostHeader(raw []byte) (host string, count int) {
 	// Skip the request line.
 	i := bytes.IndexByte(raw, '\n')
 	if i < 0 {
-		return "", false
+		return "", 0
 	}
 	rest := raw[i+1:]
 	for len(rest) > 0 {
@@ -300,13 +308,14 @@ func rawHostHeader(raw []byte) (string, bool) {
 		}
 		line = bytes.TrimSuffix(line, []byte{'\r'})
 		if len(line) == 0 {
-			return "", false
+			break
 		}
 		if len(line) >= 5 && strings.EqualFold(string(line[:5]), "host:") {
-			return strings.TrimSpace(string(line[5:])), true
+			host = strings.TrimSpace(string(line[5:]))
+			count++
 		}
 	}
-	return "", false
+	return host, count
 }
 
 func readHost(c net.Conn) (string, []byte) {
@@ -320,10 +329,17 @@ func readHost(c net.Conn) (string, []byte) {
 	if err != nil {
 		return "", rec.buf.Bytes()
 	}
-	host := stripHostPort(req.Host)
+	rawHost, count := rawHostHeader(rec.buf.Bytes())
+	if count != 1 {
+		return "", rec.buf.Bytes()
+	}
+	host, ok := parseHostHeader(rawHost)
+	if !ok {
+		return "", rec.buf.Bytes()
+	}
 	if req.URL.Host != "" {
-		if rawHost, ok := rawHostHeader(rec.buf.Bytes()); ok &&
-			normHost(stripHostPort(rawHost)) != normHost(host) {
+		urlHost, ok := parseHostHeader(req.URL.Host)
+		if !ok || normHost(urlHost) != normHost(host) {
 			return "", rec.buf.Bytes()
 		}
 	}
@@ -404,9 +420,11 @@ func (p *Proxy) dialer(byName bool) func(context.Context, string, string) (net.C
 // A missing, invalid, or IP-literal name is always denied under other_denied.
 func (p *Proxy) route(host string, kind Kind, port int) (o Outcome, ctr *counters, addr string, byName bool) {
 	name := normHost(host)
-	scheme := listenerName(kind, port, false)
+	var scheme string
 	if l := p.listener(false, port); l != nil && l.Kind == kind {
 		scheme = l.String()
+	} else {
+		scheme = listenerName(kind, port, false)
 	}
 	if !validHost(name) {
 		ctr := p.stats.conn(otherDeniedDomain, scheme, true)
@@ -418,7 +436,7 @@ func (p *Proxy) route(host string, kind Kind, port int) (o Outcome, ctr *counter
 	if domain == "" {
 		domain = name
 	}
-	ctr = p.stats.conn(domain, scheme, o == Denied)
+	ctr = p.stats.conn(domain, scheme, o != Allowed)
 	ctr.record(o, held)
 	if o != Allowed {
 		return o, ctr, "", false
@@ -521,7 +539,7 @@ const (
 	halfCloseTimeout = 30 * time.Second
 
 	tallyEvery = time.Second
-	quietTally = 30 * time.Second
+	quietTally = 10 * time.Second
 )
 
 var copyBufPool = sync.Pool{New: func() any {
@@ -549,8 +567,10 @@ func copyCounting(dst, src net.Conn, n *atomic.Int64, l *link, dir int) {
 	lr := io.LimitedReader{R: src}
 	for {
 		limit := l.limit()
+		var writeDL time.Time
 		if limit > 0 {
-			dst.SetWriteDeadline(time.Now().Add(limit))
+			writeDL = time.Now().Add(limit)
+			dst.SetWriteDeadline(writeDL)
 		}
 		if wait := l.wait(limit, l.quiet[dir].Load() != 0); wait > 0 {
 			src.SetReadDeadline(time.Now().Add(wait))
@@ -558,19 +578,20 @@ func copyCounting(dst, src net.Conn, n *atomic.Int64, l *link, dir int) {
 				continue // the other side finished meanwhile, and its wake-up was overwritten
 			}
 		}
-		before := l.now()
 		lr.N = copyChunk
 		k, err := io.CopyBuffer(w, &lr, buf)
 		n.Add(k)
 		timedOut := errors.Is(err, os.ErrDeadlineExceeded)
+		// Check write-deadline expiry before k > 0: a stalled dst can time out
+		// mid-chunk with buffered bytes already read from src and now lost.
+		if timedOut && limit > 0 && !time.Now().Before(writeDL) {
+			dst.Close()
+			src.Close()
+			return
+		}
 		if k > 0 {
 			l.quiet[dir].Store(0)
 		} else if timedOut {
-			if limit > 0 && l.now()-before >= int64(limit) {
-				dst.Close()
-				src.Close()
-				return
-			}
 			l.quiet[dir].CompareAndSwap(0, l.now())
 		}
 		if timedOut && !l.expired() {

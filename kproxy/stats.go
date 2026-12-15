@@ -7,7 +7,7 @@ import (
 )
 
 // otherDeniedDomain buckets invalid or missing host names, IP literals, and
-// denied domains beyond maxDeniedStatsKeys.
+// denied or timed-out domains beyond maxDeniedStatsKeys.
 const (
 	otherDeniedDomain  = "other_denied"
 	otherDomain        = "other"
