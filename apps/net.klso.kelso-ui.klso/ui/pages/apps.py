@@ -78,9 +78,8 @@ def apps_list(page: PageDep, show: str = "all"):
 
 @router.get("/logs")
 def logs_index(page: PageDep):
-  listed = api("/apps").get("apps", [])
-  apps = [a for a in listed if a.get("state") == "loaded"]
-  return page.render("pages/logs.html", "Logs", apps=apps, listed_apps=listed)
+  apps = api("/apps").get("apps", [])
+  return page.render("pages/logs.html", "Logs", apps=apps, listed_apps=apps)
 
 
 def route_address(route):

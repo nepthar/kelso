@@ -546,7 +546,7 @@ def test_dev_apps_are_excluded_even_after_dev_mode_is_switched_off(kelso_env):
   config.write_text(original)
   ctx = _ctx(kelso_env)
   view = app_view(BASIC, ctx)
-  assert view["dev"]
+  assert "dev" in view["lists"]
   assert all(not v["backup"] for v in view["volumes"])
   skipped = kelso_env.run("backup", "run", BASIC)
   assert skipped.returncode == 0

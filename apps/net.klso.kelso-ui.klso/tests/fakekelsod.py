@@ -37,7 +37,6 @@ APPS = [
     "state": "loaded",
     "containers": {"running": 1, "total": 1},
     "configured": "ready",
-    "changes_pending": False,
     "volume_count": 4,
     "last_action": "started",
     "run_group": "always",
@@ -47,11 +46,10 @@ APPS = [
     "app_id": "jellyfin",
     "display_name": f"Jellyfin {EVIL}",
     "version": None,
-    "status": "stopped",
+    "status": "down",
     "state": "loaded",
     "containers": {"running": 0, "total": 0},
     "configured": "missing",
-    "changes_pending": True,
     "volume_count": 0,
     "last_action": None,
     "lists": ["all", "apps", "attention", "down", "needs_config"],
@@ -64,7 +62,6 @@ APPS = [
     "state": "loaded",
     "containers": {"running": 0, "total": 0},
     "configured": "ready",
-    "changes_pending": False,
     "volume_count": 1,
     "last_action": "stopped",
     "run_group": "app",
@@ -79,7 +76,6 @@ APPS = [
     "state": "loaded",
     "containers": {"running": 3, "total": 4},
     "configured": "ready",
-    "changes_pending": False,
     "volume_count": 3,
     "last_action": "started",
     "lists": ["all", "apps", "running", "attention", "failed", "updateable"],
@@ -88,6 +84,7 @@ APPS = [
 
 APP_DETAIL = {
   **APPS[0],
+  "lists": [*APPS[0]["lists"], "attention", "needs_restart", "needs_reload"],
   "description": f"Web interface {EVIL}",
   "backup_note": "Backups include the loaded bundle and app config.",
   "author": f"Jordan {EVIL}",
@@ -113,13 +110,11 @@ APP_DETAIL = {
       "details": [],
     },
   ],
-  "manifest_stale": True,
   "manifest_text": (
     f'[app]\nversion = "0.6.0"\nnetwork_mode = "ask"\n# {EVIL}\n'
     '[volumes]\nmedia = { kind = "host" }\n'
   ),
   "run_path": "/home/kelso/var/run/kelso-ui",
-  "changes_pending": True,
   "units": [
     {
       "name": "main",
@@ -250,7 +245,6 @@ APP_DETAIL = {
 APP_BARE = {
   **APPS[2],
   "description": "",
-  "manifest_stale": False,
   "units": [],
   "routes": [],
   "volumes": [],

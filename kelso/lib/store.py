@@ -32,7 +32,8 @@ REKEY_FIELD = "rekey"
 
 ROUTES_UNPUBLISHED = "routes_unpublished"
 STOPPED_BY_OPERATOR = "stopped"
-FAILED = "failed"
+# Which lifecycle step failed last: "start" or "update".
+FAILURE = "failed"
 
 
 @dataclass(frozen=True)

@@ -54,12 +54,9 @@
 {#- An app's state as a status. Expects an /apps entry. Not running is one of
   three: failed, stopped with `kelso stop`, or down, which "Start all" starts. -#}
 {% macro app_status(app) -%}
-{% set lists = app.get('lists') or [] %}
 {% if app.get('state') == 'unloaded' %}{{ status('unloaded') }}
-{%- elif app.get('status') == 'stopped' and 'failed' in lists %}{{ status('failed', 'danger') }}
-{%- elif app.get('status') == 'stopped' and 'stopped' not in lists %}{{ status('down') }}
 {%- else %}{% set health = app.get('status') or 'unknown' %}
-{{- status(health, {'healthy': 'ok', 'ok': 'ok', 'finished': 'ok', 'running': 'ok', 'stopped': '', 'unknown': '', 'failed': 'danger'}.get(health, 'warning')) }}{% endif %}
+{{- status(health, {'healthy': 'ok', 'ok': 'ok', 'finished': 'ok', 'stopped': '', 'down': '', 'unknown': '', 'failed': 'danger'}.get(health, 'warning')) }}{% endif %}
 {%- endmacro %}
 
 {#- An app's containers, running/total, unless nothing is loaded for them to belong to. -#}

@@ -43,7 +43,7 @@ from kelso.lib.run_layout import (
   write_compose,
 )
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import FAILED, ROUTES_UNPUBLISHED, STOPPED_BY_OPERATOR
+from kelso.lib.store import FAILURE, ROUTES_UNPUBLISHED, STOPPED_BY_OPERATOR
 from kelso.lib.util import now_ts
 
 
@@ -57,7 +57,7 @@ def recovery_lines(app_id: AppID, issues: tuple[ConfigIssue, ...]) -> list[str]:
 
 
 def _start_failed(app: AppID, ctx: KelsoCtx) -> None:
-  ctx.app_store(app).set_meta(FAILED, True)
+  ctx.app_store(app).set_meta(FAILURE, "start")
   record_app_action("start-failed", app, ctx)
 
 
@@ -160,7 +160,7 @@ def start(
 
     # Everything on file is now what runs; `changes_since_start` counts from here.
     store.set_meta("started_at", now_ts())
-    store.clear_flags(STOPPED_BY_OPERATOR, FAILED)
+    store.clear_flags(STOPPED_BY_OPERATOR, FAILURE)
     record_app_action("started", app, ctx)
     return result
 
@@ -364,7 +364,7 @@ def stop(
       )
       unlink_host_volumes(state.run_path)
       store = ctx.app_store(app_id)
-      store.clear_flags(FAILED, ROUTES_UNPUBLISHED)
+      store.clear_flags(FAILURE, ROUTES_UNPUBLISHED)
       if keep_stopped:
         store.set_meta(STOPPED_BY_OPERATOR, True)
       record_app_action(action, app_id, ctx)

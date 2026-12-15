@@ -3,7 +3,7 @@ from dataclasses import dataclass
 
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.observations import DEGRADED, STOPPED, AppObservation
+from kelso.lib.observations import DEGRADED, DOWN, FAILED, AppObservation
 from kelso.lib.options import APP_RUN_GROUPS, APPS, SERVICE_RUN_GROUPS, SERVICES
 from kelso.lib.run_layout import AppRunData, load_run_data, run_group
 from kelso.lib.spec import AppSpec
@@ -29,19 +29,12 @@ class AppFacts:
 
   @property
   def failed(self) -> bool:
-    return (
-      self.observation.start_failed
-      or self.status == DEGRADED
-      or self.observation.crashed
-    )
+    return self.observation.failure is not None or self.status in (DEGRADED, FAILED)
 
   @property
-  def shown_status(self) -> str:
-    if self.status != STOPPED:
-      return self.status
-    if self.failed:
-      return "failed"
-    return STOPPED if self.observation.stopped else "down"
+  def exited(self) -> bool:
+    # Kelso removes the containers it stops, so these exited outside it.
+    return self.status == DOWN and bool(self.observation.containers)
 
   @property
   def updateable(self) -> bool:
@@ -55,6 +48,7 @@ class AppFacts:
   def attention(self) -> bool:
     return (
       self.failed
+      or self.exited
       or self.updateable
       or self.needs_config
       or self.needs_restart
@@ -93,9 +87,12 @@ FILTERS: dict[str, tuple[str, Filter]] = {
   APPS: (_named(APP_RUN_GROUPS), lambda a: not a.service),
   SERVICES: (_named(SERVICE_RUN_GROUPS), lambda a: a.service),
   "running": ("something of it is running", lambda a: a.running),
-  "stopped": ("stopped with `kelso stop`", lambda a: a.observation.stopped),
+  "stopped": (
+    "stopped with `kelso stop`, or by a failed update: `kelso up` leaves it",
+    lambda a: not a.running and a.observation.stopped,
+  ),
   "attention": (
-    "any of: failed, updateable, needs_config, needs_restart, needs_reload",
+    "any of: failed, exited, updateable, needs_config, needs_restart, needs_reload",
     lambda a: a.attention,
   ),
   "down": (
@@ -103,8 +100,13 @@ FILTERS: dict[str, tuple[str, Filter]] = {
     lambda a: not a.running and not a.observation.stopped,
   ),
   "failed": (
-    "its last start failed, it went down by itself, or it is unhealthy or partly down",
+    "its last start or update failed, a unit exited with an error, or it is "
+    "unhealthy or partly down",
     lambda a: a.failed,
+  ),
+  "exited": (
+    "down, its units having exited cleanly outside kelso, as at a reboot",
+    lambda a: a.exited,
   ),
   "updateable": ("a new version or image is available", lambda a: a.updateable),
   "needs_config": ("cannot start until config is set", lambda a: a.needs_config),

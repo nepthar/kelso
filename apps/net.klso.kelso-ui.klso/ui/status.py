@@ -17,7 +17,6 @@ def sidebar(apps=None):
   try:
     if apps is None:
       apps = api("/apps").get("apps", [])
-    apps = [a for a in apps if a.get("state") == "loaded"]
     host = api("/host")
     # /host has no CPU reading, so that one is the newest sample.
     metrics = api("/metrics?prefix=host_&hours=1").get("metrics") or {}
