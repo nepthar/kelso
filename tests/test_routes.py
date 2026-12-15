@@ -502,6 +502,15 @@ def test_unregister_route_deletes_existing_proxy_host():
   provider._request.assert_called_once_with("DELETE", "/api/nginx/proxy-hosts/42")
 
 
+def _check_published_routes(provider):
+  published = provider.published_routes()
+  assert {r.subdomain: r.app for r in published} == {
+    "photos": "io.test.photos",
+    "manual": None,
+  }
+  assert [(r.subdomain, r.destination) for r in published] == provider.list_routes()
+
+
 def test_npm_route_owners_maps_kelso_meta():
   provider = _npm_provider()
   provider._request = Mock(
@@ -543,6 +552,7 @@ def test_npm_route_owners_maps_kelso_meta():
     "photos": "io.test.photos",
     "manual": None,
   }
+  _check_published_routes(provider)
   assert provider.list_routes() == [
     ("photos", "10.0.0.5:41000"),
     ("manual", "10.0.0.5:80"),
@@ -918,6 +928,7 @@ def test_pangolin_route_owners_maps_name_prefix():
     "photos": "io.test.photos",
     "manual": None,
   }
+  _check_published_routes(provider)
   assert provider.list_routes() == [
     ("photos", "10.0.0.5:41000"),
     ("manual", "10.0.0.5:80"),
@@ -1320,6 +1331,7 @@ def test_cloudflare_routes_and_owners_cover_only_the_kelso_domain():
     ("manual", "http://10.0.0.9:80"),
   ]
   assert provider.route_owners() == {"photos": "io.test.photos", "manual": None}
+  _check_published_routes(provider)
 
 
 def test_cloudflare_zone_is_looked_up_once_by_domain():

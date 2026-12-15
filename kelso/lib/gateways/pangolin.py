@@ -13,6 +13,7 @@ from .base import (
   GatewayProvider,
   GatewayProviderError,
   GatewayProviderUnreachable,
+  PublishedRoute,
   RouteSpec,
   refuse_foreign_route,
   route_ip,
@@ -359,8 +360,8 @@ class PangolinGatewayProvider(GatewayProvider):
       out.append((subdomain, resource))
     return out
 
-  def list_routes(self) -> list[tuple[str, str]]:
-    routes: list[tuple[str, str]] = []
+  def published_routes(self) -> list[PublishedRoute]:
+    routes = []
     for subdomain, resource in self._kelso_resources():
       targets = self._targets(resource)
       dest = (
@@ -368,7 +369,7 @@ class PangolinGatewayProvider(GatewayProvider):
         if targets
         else "(no target)"
       )
-      routes.append((subdomain, dest))
+      routes.append(PublishedRoute(subdomain, dest, self._owner(resource)))
     return routes
 
   def route_owners(self) -> dict[str, str | None]:
