@@ -4,7 +4,7 @@ for both the CLI receipts and the web UI. Wording belongs to `receipt` and `view
 
 from dataclasses import dataclass
 
-from kelso.lib.backup import VolumeBackup, volume_backup
+from kelso.lib.backup import DEV_BACKUP_NOTE, VolumeBackup, volume_backup
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.run_layout import AppRunData, provider_route_urls, route_host_port
 from kelso.lib.spec import AppSpec
@@ -54,6 +54,7 @@ class AppDescription:
   volumes: tuple[VolumeFact, ...]
   publication_error: str | None
   backup_note: str | None
+  dev: bool
 
   def provider_urls(self, route: RouteFact) -> list[str]:
     # A failed start-time registration doesn't identify which routes made it.
@@ -109,9 +110,7 @@ def describe(
   backup_note = None
   if run_data:
     backup_note = (
-      "Backups include the manifest and app config. Back up the dev folder separately."
-      if dev
-      else "Backups include the loaded bundle and app config."
+      DEV_BACKUP_NOTE if dev else "Backups include the loaded bundle and app config."
     )
   volumes = []
   for name, volume in spec.volumes.items():
@@ -137,4 +136,6 @@ def describe(
     if store and any(route.providers for route in routes)
     else None
   )
-  return AppDescription(tuple(routes), tuple(ports), tuple(volumes), error, backup_note)
+  return AppDescription(
+    tuple(routes), tuple(ports), tuple(volumes), error, backup_note, dev
+  )

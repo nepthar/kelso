@@ -52,6 +52,9 @@ kelso start --dev ./ --wait
 kelso status com.example.notes
 ```
 
+Kelso skips development apps in every backup. Keep your edits in version
+control and use disposable test data.
+
 Fix problems reported by `check`. Warnings are guesses worth reviewing.
 Open the printed local URL and save a sample entry. Edit the app and show
 the person the result. Repeat as often as needed.

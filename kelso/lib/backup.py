@@ -27,6 +27,7 @@ REASONS = (SCHEDULED, MANUAL, UPDATE, PRE_RESTORE)
 DATA = "data"
 BULK = "bulk"
 
+DEV_BACKUP_NOTE = "Development apps aren't backed up."
 STATE = "state"
 
 APP_ROOT = "/kelso/app"
@@ -42,14 +43,14 @@ class VolumeBackup:
 def volume_backup(
   kind: str, name: str, bulk: Set[str] = frozenset(), *, dev: bool = False
 ) -> VolumeBackup:
+  if dev:
+    return VolumeBackup(False, "Development app")
   if kind == DATA:
     return VolumeBackup(True, "Persistent data")
   if kind == BULK:
     selected = name in bulk
     return VolumeBackup(selected, f"backup.{name}={'on' if selected else 'off'}")
   if kind == "app":
-    if dev:
-      return VolumeBackup(False, "Live dev folder")
     return VolumeBackup(True, "Loaded bundle")
   if kind == "host":
     return VolumeBackup(False, "Back up the host folder separately")
@@ -193,11 +194,11 @@ def refuse_without_space(
 
 
 def next_backup_at(ctx: KelsoCtx, *, since: datetime) -> datetime | None:
-  if ctx.config.backup.schedule is None:
+  if ctx.config.backup_schedule is None:
     return None
   last = ctx.kelso_db.last_backup_run(SCHEDULED)
   anchor = _local(last["time"]) if last is not None else since
-  return CronSchedule.parse(ctx.config.backup.schedule).next_after(anchor)
+  return CronSchedule.parse(ctx.config.backup_schedule).next_after(anchor)
 
 
 def _local(stamp: str) -> datetime:
@@ -231,7 +232,14 @@ def backed_up_apps(ctx: KelsoCtx) -> list[AppID]:
       for entry in data_root.iterdir()
       if entry.is_dir() and any(v.is_dir() for v in entry.iterdir())
     }
-  return [AppID(raw) for raw in sorted(ids)]
+  return [AppID(raw) for raw in sorted(ids) if ctx.dev_source(raw) is None]
+
+
+def refuse_dev_backup(ctx: KelsoCtx, app: AppID) -> None:
+  if ctx.dev_source(app) is not None:
+    raise ValueError(
+      f"{app}: {DEV_BACKUP_NOTE} Load it without --dev to enable backups."
+    )
 
 
 def _volume_dirs(ctx: KelsoCtx, app: AppID, kind: str) -> dict[str, Path]:
@@ -313,6 +321,20 @@ def state_sources(ctx: KelsoCtx) -> dict[Path, str]:
   return {host: guest for host, guest in sources.items() if host.exists()}
 
 
+def _state_exclusions(ctx: KelsoCtx) -> list[str]:
+  # Host snapshots also carry app settings and the local repo.
+  local = ctx.config.repos[LOCAL_REPO].path.resolve()
+  excluded = []
+  for app in sorted(ctx.config.app_config_ids()):
+    source = ctx.dev_source(app)
+    if source is None:
+      continue
+    excluded.append(f"{STATE_ROOT}/apps/{app}.logtab")
+    if source.is_relative_to(local):
+      excluded.append(f"{STATE_ROOT}/repos/{LOCAL_REPO}/{source.relative_to(local)}")
+  return excluded
+
+
 def _version(ctx: KelsoCtx, app: AppID) -> str:
   try:
     spec = ctx.loaded_spec(app)
@@ -340,6 +362,7 @@ def backup_app(
   by = f"back up {app}"
   snapshots: dict[str, str] = {}
   with ctx.app_lock(app, by):
+    refuse_dev_backup(ctx, app)
     bulk = bulk_sources(ctx, app)
     bulk_names = [guest.rsplit("/", 1)[-1] for guest in bulk.values()]
     refuse_without_space(
@@ -393,7 +416,9 @@ def backup_state(ctx: KelsoCtx, restic: Restic, *, reason: str, run: str) -> str
     links.write_text(links_toml(ctx))
     try:
       sources = {**state_sources(ctx), links: LINKS_FILE}
-      return restic.backup(sources, tags, what="back up kelso's own state")
+      return restic.backup(
+        sources, tags, what="back up kelso's own state", exclude=_state_exclusions(ctx)
+      )
     finally:
       links.unlink(missing_ok=True)
 
@@ -401,12 +426,18 @@ def backup_state(ctx: KelsoCtx, restic: Restic, *, reason: str, run: str) -> str
 def run_backups(
   ctx: KelsoCtx, *, reason: str, apps: Iterable[AppID] | None = None
 ) -> RunResult:
+  if reason == SCHEDULED and ctx.config.dev_mode:
+    raise ValueError("Scheduled backups are paused by dev_mode.")
+  if apps is not None:
+    apps = list(apps)
+    for app in apps:
+      refuse_dev_backup(ctx, app)
   restic = repository(ctx)
   run = run_id()
   refuse_same_second(restic, run)
   result = RunResult(run=run, created=create_repository(ctx, restic))
   everything = apps is None
-  for app in backed_up_apps(ctx) if apps is None else list(apps):
+  for app in backed_up_apps(ctx) if apps is None else apps:
     try:
       backup_app(app, ctx, restic, reason=reason, run=result.run)
       result.backed_up.append(str(app))

@@ -521,6 +521,67 @@ def test_without_a_schedule_no_backup_is_ever_due(kelso_env):
   assert next_backup_at(ctx, since=started) is None
 
 
+def test_dev_mode_pauses_the_host_schedule_but_allows_manual_backups(kelso_env):
+  _scheduled(kelso_env)
+  config = kelso_env.config
+  original = config.read_text()
+  config.write_text("dev_mode = true\n" + original)
+  ctx = _ctx(kelso_env)
+  started = datetime(2026, 10, 7, 12, 0)
+  assert next_backup_at(ctx, since=started) is None
+  assert "paused by dev_mode" in kelso_env.run("backup").stdout
+  with pytest.raises(ValueError, match="paused by dev_mode"):
+    backup_lib.run_backups(ctx, reason=backup_lib.SCHEDULED)
+  assert kelso_env.run("load", BASIC).returncode == 0
+  _back_up(kelso_env, BASIC)
+  config.write_text(original)
+  assert next_backup_at(_ctx(kelso_env), since=started) == datetime(2026, 10, 8, 3)
+
+
+def test_dev_apps_are_excluded_even_after_dev_mode_is_switched_off(kelso_env):
+  config = kelso_env.config
+  original = config.read_text()
+  config.write_text("dev_mode = true\n" + original)
+  source = kelso_env.local_repo / f"{BASIC}.klso"
+  assert kelso_env.run("load", "--dev", str(source)).returncode == 0
+  config.write_text(original)
+  ctx = _ctx(kelso_env)
+  view = app_view(BASIC, ctx)
+  assert view["dev"]
+  assert all(not v["backup"] for v in view["volumes"])
+  refused = kelso_env.run("backup", "run", BASIC)
+  assert refused.returncode != 0
+  assert "Development apps aren't backed up" in refused.stderr
+  repo = backup_lib.repository(ctx)
+  assert not repo.exists()
+  assert kelso_env.run("load", "ports-demo").returncode == 0
+  result = backup_lib.run_backups(ctx, reason=backup_lib.SCHEDULED)
+  assert not result.failed
+  assert result.backed_up == ["ports-demo"]
+  assert not _backups(kelso_env, BASIC)
+  [state] = backup_lib.state_backups(repo)
+  root = repo.repo / "trees" / state.id / "kelso/state"
+  assert not (root / "apps" / f"{BASIC}.logtab").exists()
+  assert not (root / "repos/local" / source.name).exists()
+  assert (root / "apps/ports-demo.logtab").exists()
+  assert (root / "repos/local/ports-demo.klso").is_dir()
+
+
+def test_dev_apps_cannot_be_replaced_silently_without_a_safety_backup(kelso_env):
+  assert kelso_env.run("load", BASIC).returncode == 0
+  before = _back_up(kelso_env, BASIC)
+  config = kelso_env.config
+  config.write_text("dev_mode = true\n" + config.read_text())
+  source = kelso_env.local_repo / f"{BASIC}.klso"
+  assert kelso_env.run("load", "--dev", str(source)).returncode == 0
+  for args in [("update", BASIC), ("restore", BASIC, before, "-y")]:
+    refused = kelso_env.run(*args)
+    assert refused.returncode != 0
+    assert "Development apps aren't backed up" in refused.stderr
+    assert _ctx(kelso_env).dev_source(BASIC) == source
+  assert [b.id for b in _backups(kelso_env, BASIC)] == [before]
+
+
 def test_the_schedule_is_due_once_its_time_passes(kelso_env):
   ctx = _scheduled(kelso_env)
   started = datetime(2026, 10, 7, 12, 0)

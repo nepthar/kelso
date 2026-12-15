@@ -73,7 +73,7 @@ BUILTINS = (*EVERY, ScheduledBackupJob.name)
 
 
 def builtin_schedules(ctx: KelsoCtx) -> dict[str, str | None]:
-  return {**EVERY, ScheduledBackupJob.name: ctx.config.backup.schedule}
+  return {**EVERY, ScheduledBackupJob.name: ctx.config.backup_schedule}
 
 
 def set_builtin_enabled(ctx: KelsoCtx, verb: str, enabled: bool) -> None:

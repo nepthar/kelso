@@ -68,7 +68,8 @@ def refuse_dev_load(bundle: Path, ctx: KelsoCtx) -> None:
   if not ctx.config.dev_mode:
     raise ValueError(
       f"This kelso root does not allow dev apps. If it is for writing apps, "
-      f"add `dev_mode = true` to {ctx.config.config_path}"
+      f"add `dev_mode = true` to {ctx.config.config_path}. "
+      "That pauses scheduled backups for the whole host."
     )
 
 

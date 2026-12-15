@@ -204,9 +204,18 @@ class Restic:
     return True
 
   def backup(
-    self, sources: Mapping[Path, str], tags: Mapping[str, str], *, what: str
+    self,
+    sources: Mapping[Path, str],
+    tags: Mapping[str, str],
+    *,
+    what: str,
+    exclude: Iterable[str] = (),
   ) -> str:
     args = ["backup", "--json", "--host", socket.gethostname()]
+    for path in exclude:
+      # Restic accepts glob patterns. Treat the given paths literally.
+      literal = "".join("\\" + c if c in "\\*?[" else c for c in path)
+      args += ["--exclude", literal]
     for key, value in tags.items():
       args += ["--tag", f"{key}={value}"]
     out = self.run(

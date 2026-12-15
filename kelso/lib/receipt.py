@@ -1,6 +1,7 @@
 from collections.abc import Mapping, Sequence
 
 from kelso.lib.access import access_card, format_access_card
+from kelso.lib.backup import DEV_BACKUP_NOTE
 from kelso.lib.config import Config
 from kelso.lib.configflow.app import config_fields
 from kelso.lib.describe import AppDescription, PortFact, VolumeFact, describe
@@ -104,6 +105,8 @@ def location_receipt(
     if volume.kind == "data" and not volume.readonly:
       rows.append(("Data:", f"{volume.name}: {_volume_where(volume)}"))
 
+  if description.dev:
+    rows.append(("Backup:", DEV_BACKUP_NOTE))
   rows.append(("Logs:", f"kelso logs -f {app_id}"))
 
   return _format_labeled(title, rows)
@@ -149,6 +152,8 @@ def status_receipt(
   elif spec.routes and (subdomain := resolved_subdomain(spec, ctx)):
     lines.append(_labeled_line("Routes:", f"subdomain={subdomain}"))
 
+  if not full and description.dev:
+    lines.append(_labeled_line("Backup:", DEV_BACKUP_NOTE))
   if full:
     card = format_access_card(
       access_card(spec, ctx), heading="  Access Card", indent="    "

@@ -1,8 +1,10 @@
 import argparse
+import logging
 
 from kelso.cli.confirm import confirm
 from kelso.lib.access import access_card, format_access_card
 from kelso.lib.apps import AppID
+from kelso.lib.backup import DEV_BACKUP_NOTE
 from kelso.lib.bundle import is_pathlike, load_bundle
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import load_source, load_target, reload_app
@@ -61,6 +63,10 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if args.dev:
     refuse_dev_load(bundle, ctx)
   was_dev = ctx.dev_source(app) is not None
+  if args.dev and not was_dev and ctx.is_loaded(app):
+    logging.getLogger("kelso.cli").warning(
+      "Switching %s to --dev keeps its data but excludes it from future backups.", app
+    )
   spec = load_bundle(bundle).app_spec()
   if not review(spec, ctx, human_yes=args.human_yes):
     print("Nothing loaded.")
@@ -71,6 +77,8 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   print(f"  from {load_source(target, bundle, ctx)}")
   if args.dev:
     print(f"  as a dev app: its app folders are linked to {bundle}, not copied")
+    if not result.was_running:
+      print(f"  {DEV_BACKUP_NOTE}")
   elif was_dev:
     print("  no longer a dev app: its app folders are now a copy")
   if result.was_running:

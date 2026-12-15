@@ -8,6 +8,7 @@ from kelso.lib.backup import (
   backup_app,
   create_repository,
   forget_expired,
+  refuse_dev_backup,
   refuse_same_second,
   repository,
   run_id,
@@ -103,6 +104,8 @@ def update(
   by = f"update {app}"
   previous = ctx.app_store(app).get_meta("loaded_version")
   with ctx.app_lock(app, by):
+    if backup:
+      refuse_dev_backup(ctx, app)
     with ctx.kelso_lock(by):
       running = bool(ctx.run_state(app).running_count)
       if running or start_after:

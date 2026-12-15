@@ -358,7 +358,7 @@ def _list(app: AppID, spec: AppSpec, ctx: KelsoCtx) -> None:
       )
     )
 
-  bulk = [name for name, v in spec.volumes.items() if v.kind == "bulk"]
+  bulk = [name for name in spec.volumes if BACKUP_PREFIX + name in values]
   if bulk:
     rows = [[name, values[BACKUP_PREFIX + name]] for name in bulk]
     print("")

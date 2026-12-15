@@ -147,7 +147,7 @@ def app_config_request(spec: AppSpec, ctx: KelsoCtx) -> ConfigRequest:
       *config_fields(spec, store),
       *_bind_fields(spec, ctx, store),
       *_route_fields(spec, ctx, store),
-      *_backup_fields(spec, store),
+      *(_backup_fields(spec, store) if ctx.dev_source(spec.app) is None else []),
       network_field(spec, store),
     ),
     note=spec.description,

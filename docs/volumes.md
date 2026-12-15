@@ -72,9 +72,11 @@ Kelso never backs it up; back it up with the rest of that disk.
 Files inside the app's bundle, such as an init script, mounted read-only. A
 backup keeps the loaded copy, so these files come back with the app.
 
-With `--dev`, the loaded copy contains only the manifest. The backup still
-includes app settings and the selected volumes. Back up the working folder
-separately to keep your code and edits.
+Kelso skips apps loaded with `--dev` entirely, including their settings,
+working folders and data. Keep your own copy of anything you want to save.
+Load the folder without `--dev` to include the app in backups again.
+On a workstation, `dev_mode = true` also pauses the host's
+[backup schedule](install.md#backups).
 
 ## What a backup holds
 

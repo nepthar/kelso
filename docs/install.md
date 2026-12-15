@@ -212,8 +212,9 @@ the volume root with empty folders.
 
 ## Backups
 
-Every night at 3am, kelsod backs up each app's data volumes, configuration and
-loaded copy, and kelso's own state, into `backups/` in the kelso root. What is
+By default, kelsod backs up each hosted app's data volumes, configuration
+and loaded copy every night at 3am. It saves these and kelso's own state
+in `backups/` in the kelso root. What is
 included is in [volumes](volumes.md). `kelso backup` shows where they go and
 how the last run went; `kelso backup run` takes one now; `kelso restore <app>
 <backup>` puts an app back.
@@ -226,6 +227,15 @@ no backups on its own; `kelso backup run` still works.
 [backup]
 schedule = "0 3 * * *"
 ```
+
+**Workstations.** Setting `dev_mode = true` at the top of `config.toml`
+enables `--dev` and pauses scheduled backups for the entire host. Removing
+the setting resumes the configured schedule. Ordinary apps still get manual
+backups and safety backups before updates and restores.
+
+Kelso skips apps loaded with `--dev` even after you turn off `dev_mode`.
+Run `kelso load <path>` without `--dev` to include one in backups again.
+Existing backups stay subject to the usual retention rules.
 
 Like a volume root, `backups/` is meant to be linked to another disk:
 

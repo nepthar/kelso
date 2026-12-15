@@ -34,7 +34,9 @@ service. On a Mac the CLI can preview an app without kelsod or the web UI.
 With the workstation owner's approval, enable `dev_mode = true` at the top
 level of `$(kelso root)/config.toml` (above the first table). Run
 `kelso doctor` for local setup problems. Restricted apps require Docker 27 or newer.
-Only the workstation needs dev apps enabled.
+Enable this only on the workstation. It pauses scheduled backups for the
+whole host. Manual backups still work for ordinary apps. Kelso never backs
+up apps loaded with `--dev`.
 
 Continue with `kelso agent-help write-app`. Skip the SSH checks below
 until the app is ready to share.
