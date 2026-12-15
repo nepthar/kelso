@@ -2,6 +2,7 @@ import asyncio
 import re
 
 from conftest import add_mealie, add_wiki
+from fastapi.testclient import TestClient
 from test_visitor import AUTH, INTERNET, MEALIE_HOST, asked, forward_auth, state_cookie
 
 MEALIE = "net.klso.mealie"
@@ -302,4 +303,6 @@ def test_wrong_passwords_from_the_internet_lock_domain_sign_in_down(gateway, vis
     assert sign_in_from(address, "wrong").status_code == 401
   locked = sign_in_from("203.0.113.3")
   assert locked.status_code == 429 and "locked down" in locked.text
+  metrics = TestClient(gateway.metrics_app).get("/metrics").text.splitlines()
+  assert 'gw_throttled_total{app="domain sign-in"} 1' in metrics
   assert sign_in_from("10.0.0.10").status_code == 303

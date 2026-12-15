@@ -7,6 +7,7 @@ from urllib.parse import urlencode, urlsplit
 
 import check
 import db
+import metrics
 import web
 from app_sessions import Link
 from fastapi import FastAPI, Form, Query, Request
@@ -145,7 +146,7 @@ def build_visitor(gw) -> FastAPI:
     kind = sign_in.path_kind(uri)
     if not access.auth:
       if kind is apps.PathKind.LOGIN and (wait := _count_login(request, app)):
-        return _too_many(wait)
+        return _too_many(app.name, wait)
       return Response(status_code=200)
     token, stripped = web.parse_cookies(
       h.get("cookie", ""), app_web.host_cookie, app_web.our_cookies
@@ -155,7 +156,7 @@ def build_visitor(gw) -> FastAPI:
       if not (lan or access.internet_open):
         kind = apps.PathKind.SIGN_IN
       if kind is apps.PathKind.LOGIN and (wait := _count_login(request, app)):
-        return _too_many(wait)
+        return _too_many(app.name, wait)
       if kind is not apps.PathKind.SIGN_IN:
         # Empty, so Traefik passes none of the app's cookies: one can outlive
         # the gateway sign-in that gave it.
@@ -200,11 +201,11 @@ def build_visitor(gw) -> FastAPI:
           _failed(request, app.id)
 
       if left := wait():
-        return _too_many(left)
+        return _too_many(app.name, left)
       try:
         valid = await checks.ask(*asked, wait=wait, fail=fail)
       except check.TooMany as e:
-        return _too_many(e.wait)
+        return _too_many(app.name, e.wait)
       except check.Busy:
         return Response(status_code=503, headers={"Retry-After": "1"})
       except RuntimeError as e:
@@ -238,6 +239,7 @@ def build_visitor(gw) -> FastAPI:
         raise LockedDown(name, left)
 
   def _locked_down(request, name: str, left: int, navigating: bool = True):
+    _throttled(name)
     headers = {"Retry-After": str(left)}
     if not navigating:
       return Response(status_code=429, headers=headers)
@@ -250,7 +252,11 @@ def build_visitor(gw) -> FastAPI:
     response.headers.update(headers)
     return response
 
-  def _too_many(wait: int) -> Response:
+  def _throttled(name: str) -> None:
+    gw.metrics.throttle(metrics.DOMAIN_SIGN_IN if name == DOMAIN_SIGN_IN else name)
+
+  def _too_many(name: str, wait: int) -> Response:
+    _throttled(name)
     # No body: some TV apps crash on one where they expect the app's.
     return Response(status_code=429, headers={"Retry-After": str(wait)})
 
@@ -343,6 +349,7 @@ def build_visitor(gw) -> FastAPI:
     if wait:
       log.info(attempt, "refused", app, address, "-")
       gw.metrics.attempt("passcode", "refused", address, app)
+      _throttled(found.name)
       error = f"Too many wrong attempts. Try again in {wait} seconds."
       return _app_sign_in_page(request, found, ret, state, error, 429)
     if not row:
@@ -549,6 +556,7 @@ def build_visitor(gw) -> FastAPI:
     if wait:
       log.info(attempt, "refused", address, "-")
       gw.metrics.attempt("domain_account", "refused", address, app or None)
+      _throttled(DOMAIN_SIGN_IN)
       return again(f"Too many wrong attempts. Try again in {wait} seconds.", 429)
     if not domain_account:
       log.info(attempt, "wrong", address, "-")
@@ -613,6 +621,7 @@ def build_visitor(gw) -> FastAPI:
     except LockedDown as e:
       return _locked_down(request, e.name, e.left)
     if wait:
+      _throttled(DOMAIN_SIGN_IN)
       error = f"Too many wrong attempts. Try again in {wait} seconds."
       return _own_settings(request, session, error, 429)
     if not right:

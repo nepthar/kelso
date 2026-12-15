@@ -1096,6 +1096,7 @@ def test_wrong_passcodes_from_the_internet_lock_an_app_down_until_lifted(
     assert page.status_code == 429 and "locked down" in page.text
   metrics = TestClient(gateway.metrics_app).get("/metrics").text
   assert "gw_lockdowns_total 1" in metrics.splitlines()
+  assert 'gw_throttled_total{app="mealie"} 3' in metrics.splitlines()
   refused = ask_for(visitor, "/", **INTERNET)
   assert refused.status_code == 429 and refused.content == b""
   assert int(refused.headers["retry-after"]) == 300
