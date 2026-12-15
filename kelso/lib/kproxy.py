@@ -100,15 +100,12 @@ def rules_text(
 ) -> str:
   http: dict[str, str] = {}
   https: dict[str, str] = {}
-  refused = {endpoint_name(host) for host in denied}
   for host in hosts:
-    if endpoint_name(host) in refused:
-      continue
     pattern = "*." + endpoint_name(host)
-    http.setdefault(pattern, "")
-    https[pattern] = ""
-  for host in refused:
-    http["*." + host] = https["*." + host] = " deny"
+    http[pattern] = https[pattern] = ""
+  for host in denied:
+    pattern = "*." + endpoint_name(host)
+    http[pattern] = https[pattern] = " deny"
   for name, target in forwards.items():
     try:
       http[endpoint_name(name)] = " " + forward_target(target)

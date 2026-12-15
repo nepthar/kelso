@@ -46,6 +46,11 @@ class ResolvedValue:
     )
 
 
+def resolved_network_mode(spec: AppSpec, store: AppStore | None) -> str:
+  saved = store.get_network_mode() if store is not None else None
+  return saved or spec.network_mode
+
+
 def resolve_value(spec: AppSpec, store: AppStore | None, name: str) -> ResolvedValue:
   config = spec.config[name]
   try:
@@ -87,22 +92,21 @@ def _option_problem(name: str, value: str) -> str | None:
   return None
 
 
-def unset_refusal(spec: AppSpec, name: str) -> str | None:
+def unset_refusal(spec: AppSpec, name: str, command: str | None = None) -> str | None:
+  command = command or f"kelso config {spec.app}"
   config = spec.config.get(name)
   if config is None:
-    return (
-      f"No config {name} in {spec.app}'s manifest; `kelso config {spec.app}` lists them"
-    )
+    return f"No config {name} in {spec.app}'s manifest; `{command}` lists them"
   if config.generated:
     return (
       f"{name} is a secret kelso generated, and its data expects it; unsetting "
       f"it would make a new one. Give a new value with "
-      f"`kelso config {spec.app} {name}=-` instead"
+      f"`{command} {name}=-` instead"
     )
   if config.default is None:
     return (
       f"{name} has no default in {spec.app}'s manifest, so the app needs a "
-      f"value; set another with `kelso config {spec.app} {name}="
+      f"value; set another with `{command} {name}="
       f"{'-' if config.secret else '<value>'}`"
     )
   return None

@@ -9,12 +9,13 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from kelso.lib.app_config import resolve_config
+from kelso.lib.app_config import resolve_config, resolved_network_mode
 from kelso.lib.connections import (
   HttpConnection,
   MountConnection,
   WebConnection,
   network_connections,
+  web_rules,
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest import PROXIED_MODES
@@ -50,8 +51,7 @@ class AccessItem:
 
 def access_card(spec: AppSpec, ctx: KelsoCtx | None = None) -> tuple[AccessItem, ...]:
   store = ctx.existing_app_store(spec.app) if ctx is not None else None
-  saved_mode = store.get_network_mode() if store is not None else None
-  mode = saved_mode or spec.network_mode
+  mode = resolved_network_mode(spec, store)
   assigned = ctx.kelso_db.list_ports(str(spec.app)) if ctx is not None else {}
   items = [
     *_host_access(spec, store),
@@ -131,6 +131,8 @@ def _host_access(spec: AppSpec, store: AppStore | None) -> list[AccessItem]:
 
 def _outbound(spec: AppSpec, mode: str, store: AppStore | None) -> list[AccessItem]:
   network = network_connections(spec.connections)
+  decisions = store.list_hosts() if store is not None and mode in PROXIED_MODES else {}
+  web = web_rules(network, decisions)
   values = {
     name: resolved.value
     for name, resolved in resolve_config(spec, store).items()
@@ -142,8 +144,8 @@ def _outbound(spec: AppSpec, mode: str, store: AppStore | None) -> list[AccessIt
   for name, entry in network.items():
     if isinstance(entry, WebConnection):
       # Outside kproxy nothing enforces or logs these hosts.
-      if mode in PROXIED_MODES:
-        details.append(f"{name}: {', '.join(entry.hosts)}")
+      if mode in PROXIED_MODES and name in web.listed:
+        details.append(f"{name}: {', '.join(web.listed[name])}")
     elif isinstance(entry, HttpConnection):
       address = EnvTemplate(entry.address)
       target = address.safe_substitute(values)
@@ -162,8 +164,16 @@ def _outbound(spec: AppSpec, mode: str, store: AppStore | None) -> list[AccessIt
       else:
         details.append(f"{name}: {target} (chosen by app)")
 
+  if web.allowed_by_you:
+    details.append(f"Allowed by you: {', '.join(web.allowed_by_you)}")
+  if web.denied_by_you:
+    details.append(f"Denied by you: {', '.join(web.denied_by_you)}")
+
   level, summary = _MODES[mode]
-  if mode == "restrict" and not network:
+  if mode == "watch" and web.denied_by_you:
+    summary = "watch — reaches any host except those denied; kelso logs every host"
+  has_http = any(isinstance(entry, HttpConnection) for entry in network.values())
+  if mode == "restrict" and not web.allowed_hosts and not has_http:
     summary = "restrict — no outbound network access"
   if mode != spec.network_mode:
     summary += f" (set by you; manifest: {spec.network_mode})"

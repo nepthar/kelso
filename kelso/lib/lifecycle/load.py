@@ -332,6 +332,12 @@ class LoadTarget:
   bundle: Path | None
   repo: str | None
 
+  def conflicting_origin(self, ctx: KelsoCtx) -> Path | None:
+    origin = ctx.loaded_origin(self.app_id)
+    if origin and self.bundle and not same_path(origin, self.bundle):
+      return origin
+    return None
+
   def require_bundle(self) -> Path:
     if self.bundle is None:
       raise ValueError(no_bundle_message(self.app_id))
@@ -350,7 +356,7 @@ def load_source(target: LoadTarget, bundle: Path, ctx: KelsoCtx) -> str:
   return f"{where}: {bundle}"
 
 
-def load_target(ctx: KelsoCtx, target: str, *, force: bool = False) -> LoadTarget:
+def resolve_target(ctx: KelsoCtx, target: str) -> LoadTarget:
   if is_pathlike(target):
     bundle = Path(target).expanduser().resolve()
     resolved = LoadTarget(app_id_from_path(bundle), bundle, None)
@@ -362,22 +368,20 @@ def load_target(ctx: KelsoCtx, target: str, *, force: bool = False) -> LoadTarge
       app, entry.path if entry else None, entry.repo if entry else None
     )
 
-  _check_binding(ctx, resolved, force=force)
   return resolved
 
 
-def _check_binding(ctx: KelsoCtx, target: LoadTarget, *, force: bool) -> None:
-  was = ctx.loaded_origin(target.app_id)
-  now = target.bundle
-  if force or was is None or now is None or same_path(was, now):
-    return
+def load_target(ctx: KelsoCtx, target: str, *, force: bool = False) -> LoadTarget:
+  resolved = resolve_target(ctx, target)
+  if force or not (was := resolved.conflicting_origin(ctx)):
+    return resolved
   raise ValueError(
-    f"{target.app_id} was previously loaded from {was}, and this would "
-    f"load it from {now}.\n"
+    f"{resolved.app_id} was previously loaded from {was}, and this would "
+    f"load it from {resolved.bundle}.\n"
     f"Its configuration, secrets and volume data were made for the old source "
     f"and would carry over.\n"
     f"Pass --force if you know that is fine. Otherwise remove it completely "
-    f"with `kelso rm --purge {target.app_id}` and load again."
+    f"with `kelso rm --purge {resolved.app_id}` and load again."
   )
 
 
@@ -414,9 +418,7 @@ def assign_route(spec: AppSpec, route_name: str, raw: str, ctx: KelsoCtx) -> lis
       )
 
   ctx.app_store(app).set_route_assignment(route_name, tags)
-  # The compose file carries ${routes.*} URLs, so the next start needs it rewritten.
-  if ctx.is_loaded(app):
-    write_compose(spec, load_run_data(spec, ctx), ctx)
+  # Start writes Compose after allocating routes for the version it will run.
   return tags
 
 

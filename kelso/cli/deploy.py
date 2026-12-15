@@ -4,16 +4,15 @@ import logging
 import re
 import shlex
 import subprocess
-import sys
 from pathlib import Path
 
 from kelso import VERSION
 from kelso.cli.confirm import Refused
 from kelso.cli.load import review
-from kelso.cli.remote import SSH, remote, remote_request, run_remote
+from kelso.cli.remote import SSH, remote
 from kelso.lib.bundle import KLSO_MD_SUFFIX, KLSO_SUFFIX, app_id_from_path, load_bundle
 from kelso.lib.config import REPOS_DIR
-from kelso.lib.configflow import ConfigRequest
+from kelso.lib.configflow import ConfigRequest, request_from_view
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.repo import LOCAL_REPO
 from kelso.lib.spec import AppSpec
@@ -102,7 +101,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     copy = subprocess.run([*rsync, str(source), f"{host}:{dest}"])
   _check(copy)
 
-  _ask_for_missing(host, app)
+  _check_settings(host, app, updating=bool(was))
   _check(subprocess.run(remote(host, command)))
 
 
@@ -127,18 +126,15 @@ def _check_version(host: str, theirs: str) -> None:
     )
 
 
-def _ask_for_missing(host: str, app: str) -> None:
-  request = remote_request(host, app)
+def _check_settings(host: str, app: str, *, updating: bool) -> None:
+  config = f"kelso config {app}@{LOCAL_REPO}"
+  request = _remote_request(host, config)
   missing = request.missing()
   if not missing:
     return
-  if not sys.stdin.isatty():
-    raise ValueError(_needs(host, app, request, missing))
-  run_remote(host, f"kelso config {app} --edit")
 
-
-def _needs(host: str, app: str, request: ConfigRequest, missing: list[str]) -> str:
-  lines = [f"{app} was copied to {host} but not started. It needs:"]
+  action, past = ("update", "updated") if updating else ("start", "started")
+  lines = [f"{app} was copied to {host} but not {past}. Required settings are missing:"]
   for name in missing:
     entry = request.field(name)
     assert entry is not None
@@ -146,11 +142,20 @@ def _needs(host: str, app: str, request: ConfigRequest, missing: list[str]) -> s
     secret = " (secret)" if entry.secret else ""
     lines.append(f"  {name}{secret}: {entry.desc}{one_of}")
   lines.append(
-    f"Set each with `kelso config {app} NAME=VALUE --host {host}` (NAME=- for a "
-    f"secret), or fill them in with `kelso config {app} --edit --host {host}`; "
-    f"then deploy again."
+    f"Set each with `{config} NAME=VALUE --host {host}` (NAME=- for a "
+    f"secret), or fill them in with `{config} --edit --host {host}`."
   )
-  return "\n".join(lines)
+  lines.append(f"Once addressed, redeploy to {action}.")
+  raise ValueError("\n".join(lines))
+
+
+def _remote_request(host: str, config: str) -> ConfigRequest:
+  asked = subprocess.run(
+    remote(host, f"{config} --json"), capture_output=True, text=True
+  )
+  if asked.returncode:
+    raise ValueError(f"Could not read config on {host}: {asked.stderr.strip()}")
+  return request_from_view(json.loads(asked.stdout))
 
 
 def _files(source: Path, spec: AppSpec) -> list[str]:

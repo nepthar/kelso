@@ -20,7 +20,12 @@ ROOT = "/srv/kelso"
 @pytest.fixture
 def remote(kelso_env, monkeypatch):
   box = SimpleNamespace(
-    calls=[], cwds=[], inputs=[], source="", fields=[], version=kelso.VERSION
+    calls=[],
+    cwds=[],
+    inputs=[],
+    source="",
+    fields=[],
+    version=kelso.VERSION,
   )
 
   def run(argv, **kwargs):
@@ -72,7 +77,7 @@ def test_first_deploy_copies_then_loads_and_starts(kelso_env, remote):
   ]
   assert remote.cwds[3] == remote.bundle
   assert remote.calls[1][-1] == f"kelso status {APP} --json"
-  assert remote.calls[4][-1] == f"kelso config {APP} --json"
+  assert remote.calls[4][-1] == f"kelso config {APP}@local --json"
   assert remote.calls[5][-1] == f"kelso start {APP}@local --human-yes --wait"
   assert len(remote.calls) == 6
 
@@ -83,25 +88,58 @@ NEEDS = [
 ]
 
 
-def test_deploy_stops_and_lists_what_the_app_needs(kelso_env, remote):
+@pytest.mark.parametrize("tty", [False, True])
+@pytest.mark.parametrize("updating", [False, True])
+def test_deploy_lists_missing_settings_and_waits_for_redeploy(
+  kelso_env, remote, tty, updating
+):
+  if updating:
+    remote.source = f"{ROOT}/repos/local/{APP}.klso"
   remote.fields = NEEDS
-  done = kelso_env.run("deploy", str(remote.bundle), "box")
+  done = kelso_env.run("deploy", str(remote.bundle), "box", tty=tty)
   assert done.returncode == 1
-  assert f"{APP} was copied to box but not started. It needs:" in done.stderr
+  action = "updated" if updating else "started"
+  assert f"{APP} was copied to box but not {action}" in done.stderr
   assert "admin_pass (secret): Password for the admin" in done.stderr
   assert "volume.media: Where the media is One of: media, nas." in done.stderr
-  assert f"kelso config {APP} --edit --host box" in done.stderr
-  assert f"kelso config {APP} NAME=VALUE --host box" in done.stderr
-  assert remote.calls[-1][-1] == f"kelso config {APP} --json"
+  assert f"kelso config {APP}@local --edit --host box" in done.stderr
+  assert f"kelso config {APP}@local NAME=VALUE --host box" in done.stderr
+  retry_action = "update" if updating else "start"
+  assert done.stderr.rstrip().endswith(f"Once addressed, redeploy to {retry_action}.")
+  assert [c[-1] for c in remote.calls[4:]] == [f"kelso config {APP}@local --json"]
+
+  saved = kelso_env.run("config", f"{APP}@local", "volume.media=nas", "--host", "box")
+  assert saved.returncode == 0
+  assert remote.calls[-1][-1] == f"kelso config {APP}@local volume.media=nas"
+  remote.fields = []
+  retry = kelso_env.run("deploy", str(remote.bundle), "box", tty=tty)
+  assert retry.returncode == 0, retry.stderr
+  assert remote.calls[-1][-1] == (
+    f"kelso update {APP} --human-yes --start"
+    if updating
+    else f"kelso start {APP}@local --human-yes --wait"
+  )
 
 
-def test_deploy_on_a_terminal_opens_the_boxs_form(kelso_env, remote):
-  remote.fields = NEEDS
-  done = kelso_env.run("deploy", str(remote.bundle), "box", tty=True)
-  assert done.returncode == 0, done.stderr
-  assert remote.calls[-2][:4] == ["ssh", "-o", "BatchMode=yes", "-t"]
-  assert remote.calls[-2][-1] == f"kelso config {APP} --edit"
-  assert remote.calls[-1][-1] == f"kelso start {APP}@local --human-yes --wait"
+def test_config_can_fill_in_a_copied_bundle_before_first_start(kelso_env, remote):
+  bundle = remote.bundle.rename(kelso_env.local_repo / remote.bundle.name)
+  with (bundle / "manifest.toml").open("a") as manifest:
+    manifest.write('\n[config]\ncity = { desc = "City to display" }\n')
+
+  def missing():
+    asked = kelso_env.run("config", f"{APP}@local", "--json")
+    assert asked.returncode == 0, asked.stderr
+    return json.loads(asked.stdout)["missing"]
+
+  assert missing() == ["city"]
+  for target in (APP, f"{APP}@local"):
+    listed = kelso_env.run("config", target)
+    assert listed.returncode == 0, listed.stderr
+    assert "city" in listed.stdout
+    assert not (kelso_env.root / f"conf/apps/{APP}.logtab").exists()
+  saved = kelso_env.run("config", f"{APP}@local", "city=Denver")
+  assert saved.returncode == 0, saved.stderr
+  assert missing() == []
 
 
 def test_config_host_runs_the_same_command_on_the_host(kelso_env, remote):
@@ -164,6 +202,7 @@ def test_config_speaks_requests_and_responses_as_json(kelso_env):
   assert asked.returncode == 0, asked.stderr
   request = request_from_view(json.loads(asked.stdout))
   assert request.field("subdomain") is not None
+  assert not (kelso_env.root / "conf/apps/ports-demo.logtab").exists()
 
   answer = json.dumps({"values": {"subdomain": "elsewhere"}})
   done = kelso_env.run("config", "ports-demo", "--json-response", input=answer)

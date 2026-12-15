@@ -1,6 +1,8 @@
 import json
 
 from kelso.lib import kproxy
+from kelso.lib.net import domain_rows
+from tests.conftest import spec_of
 from tests.test_restricted import RESTRICTED, _write
 
 APP = "restricted-demo"
@@ -71,10 +73,61 @@ def test_decisions_are_kept_and_written_into_the_rules(kelso_env):
   assert "https *.image.tmdb.org\n" in rules
   assert "https *.weather.com deny\n" in rules
   assert "https *.weather.com\n" not in rules
+  assert "https *.api.weather.com\n" in rules
+
+  card = kelso_env.run("status", APP, "--all").stdout
+  assert "Allowed by you: image.tmdb.org" in card
+  assert "Denied by you: weather.com" in card
+  assert "weather: api.weather.com\n" in card
 
   assert kelso_env.run("net", APP, "forget", "weather.com").returncode == 0
   assert kelso_env.run("load", APP).returncode == 0
   assert "https *.weather.com\n" in _rules(kelso_env)
+  card = kelso_env.run("status", APP, "--all").stdout
+  assert "Denied by you" not in card
+  assert "weather: api.weather.com, Weather.COM." in card
+
+
+def test_a_saved_allow_can_be_the_only_way_out(kelso_env):
+  _write(
+    kelso_env,
+    """\
+[app]
+version = "1"
+network_mode = "restrict"
+
+[run.main]
+image = "alpine:3.20"
+""",
+  )
+  assert kelso_env.run("load", APP).returncode == 0
+  assert kelso_env.run("net", APP, "allow", "example.org").returncode == 0
+  assert kelso_env.run("load", APP).returncode == 0
+  assert "https *.example.org\n" in _rules(kelso_env)
+  card = kelso_env.run("status", APP, "--all").stdout
+  assert "Allowed by you: example.org" in card
+  assert "no outbound network access" not in card
+
+  assert kelso_env.run("net", APP, "forget", "example.org").returncode == 0
+  assert "no outbound network access" in kelso_env.run("status", APP, "--all").stdout
+
+
+def test_saved_denials_apply_in_watch_but_not_open(kelso_env):
+  _write(kelso_env, RESTRICTED)
+  assert kelso_env.run("load", APP).returncode == 0
+  assert kelso_env.run("net", APP, "deny", "fonts.gstatic.com").returncode == 0
+  assert kelso_env.run("config", APP, "network.mode=watch").returncode == 0
+  card = kelso_env.run("status", APP, "--all").stdout
+  assert "Denied by you: fonts.gstatic.com" in card
+  assert "fonts: fonts.gstatic.com" not in card
+  assert "reaches anything" not in card
+
+  assert kelso_env.run("config", APP, "network.mode=open").returncode == 0
+  card = kelso_env.run("status", APP, "--all").stdout
+  assert "fonts.gstatic.com" not in card
+  shown = kelso_env.run("net", APP)
+  assert "Your decisions apply once it is" in shown.stdout
+  assert "denied by you" in shown.stdout
 
 
 def test_a_decision_reaches_a_running_kproxy_at_once(kelso_env):
@@ -121,6 +174,7 @@ def test_net_shows_pending_and_traffic_by_domain(kelso_env):
   out = shown.stdout
   assert "ask — unlisted hosts wait for your approval" in out
   assert "tmdb.org  image.tmdb.org" in out
+  assert "Traffic since kproxy started:" in out
   assert f"kelso net {APP} allow|deny tmdb.org" in out
   lines = {line.split()[0]: line for line in out.splitlines() if line.strip()}
   assert "listed (weather)" in lines["weather.com"]
@@ -171,6 +225,20 @@ def _client():
   return TestClient(create_app(ctx, JobRunner(ctx)))
 
 
+def test_traffic_uses_the_most_specific_rule_in_either_order(tmp_path):
+  spec = spec_of(tmp_path, RESTRICTED)
+  choices = {"weather.com": "deny", "local.weather.com": "allow"}
+  stats = {name: {"https": {}} for name in ("a.local.weather.com", "b.api.weather.com")}
+  for decisions in (choices, dict(reversed(choices.items()))):
+    rows = {r["domain"]: r for r in domain_rows(spec, stats, [], decisions)}
+    assert rows["weather.com"]["verdict"] == "deny"
+    assert rows["a.local.weather.com"]["decided_as"] == "local.weather.com"
+    assert rows["a.local.weather.com"]["verdict"] == "allow"
+    assert rows["a.local.weather.com"]["listed"] == "weather"
+    assert rows["b.api.weather.com"]["verdict"] is None
+    assert rows["b.api.weather.com"]["listed"] == "weather"
+
+
 def test_the_api_lists_domains_and_decides_several_at_once(kelso_env):
   _write(kelso_env, RESTRICTED)
   assert kelso_env.run("config", APP, "network.mode=ask").returncode == 0
@@ -195,8 +263,13 @@ def test_the_api_lists_domains_and_decides_several_at_once(kelso_env):
     "fonts.gstatic.com",
     "tmdb.org",
   }
-  assert rows["api.weather.com"]["verdict"] == "deny"
-  assert rows["api.weather.com"]["decided_as"] == "weather.com"
+  assert rows["api.weather.com"]["verdict"] is None
+  assert rows["api.weather.com"]["decided_as"] is None
+  assert rows["weather.com"]["verdict"] == "deny"
+  shown = kelso_env.run("net", APP).stdout
+  assert "listed (weather)" in next(
+    line for line in shown.splitlines() if line.strip().startswith("api.weather.com ")
+  )
   assert rows["api.weather.com"]["listed"] == "weather"
   assert rows["api.weather.com"]["refused"] == 2
   assert rows["tmdb.org"]["waiting"] and rows["tmdb.org"]["hosts"] == ["image.tmdb.org"]
@@ -229,6 +302,16 @@ def test_a_stopped_app_shows_its_last_run(kelso_env):
   assert rows["example-site.org"]["conns"] == 1
   assert "held.net" not in rows
   assert "main" not in rows
+  assert view["waiting_at_stop"] == ["held.net"]
+
+  shown = kelso_env.run("net", APP)
+  assert shown.returncode == 0, shown.stderr
+  assert "Traffic in its last run:" in shown.stdout
+  assert "Still waiting when it stopped: held.net" in shown.stdout
+  assert "Waiting for you" not in shown.stdout
+  assert 'example_site = { kind = "web", hosts = ["example-site.org"] }' in shown.stdout
+  assert "weather = {" not in shown.stdout
+  assert _admin_calls(kelso_env) == []
 
 
 def test_the_network_mode_is_an_app_option(kelso_env):

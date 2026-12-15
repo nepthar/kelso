@@ -1,4 +1,8 @@
 import json
+import shlex
+import shutil
+
+import pytest
 
 APP = "upd-app"
 
@@ -47,6 +51,107 @@ def test_update_pulls_first_then_backs_up_and_restarts(kelso_env):
   assert row[2:4] == ["1.0", "update"]
   assert f"backup {row[0]} holds the version it replaced" in updated.stdout
   assert kelso_env.run("ps").stdout.count("available") == 0
+
+
+def test_update_asks_about_the_incoming_bundle_before_stopping(kelso_env):
+  write_bundle(kelso_env, "1.0")
+  assert kelso_env.run("start", APP).returncode == 0
+  write_bundle(kelso_env, "2.0")
+  path = kelso_env.local_repo / f"{APP}.klso" / "manifest.toml"
+  path.write_text(
+    path.read_text()
+    + """
+[config]
+city = { desc = "City to display" }
+units = { default = "metric" }
+token = { secret = true, default = "auto" }
+
+[volumes]
+photos = { kind = "host", readonly = true }
+
+[run.main.volumes]
+photos = "/photos"
+"""
+  )
+
+  before = docker_calls(kelso_env)
+  refused = kelso_env.run("update", APP, "--human-yes")
+  assert refused.returncode != 0
+  assert f"kelso config {path.parent} --edit" in refused.stderr
+  assert not any(c[0] == "pull" for c in docker_calls(kelso_env)[len(before) :])
+  assert not any(c[:2] == ["compose", "down"] for c in docker_calls(kelso_env))
+  assert not (kelso_env.root / "backups" / "config").exists()
+  assert "running" in kelso_env.run("ps").stdout
+  assert kelso_env.run("config", APP, "city").returncode != 0
+
+  asked = kelso_env.run("config", str(path.parent), "--json")
+  assert json.loads(asked.stdout)["missing"] == ["city", "volume.photos"]
+  (kelso_env.root / "external-data").mkdir()
+  saved = kelso_env.run("config", f"{APP}@local", "city=Denver", "volume.photos=media")
+  assert saved.returncode == 0, saved.stderr
+  assert "kelso restart" not in saved.stderr
+  assert kelso_env.run("config", APP, "city").returncode != 0
+
+  updated = kelso_env.run("update", APP, "--human-yes")
+  assert updated.returncode == 0, updated.stderr
+  assert "holds the version it replaced" in updated.stdout
+  assert kelso_env.run("config", APP, "city").stdout.strip() == "Denver"
+
+
+def test_incoming_routes_leave_loaded_compose_alone(kelso_env):
+  write_bundle(kelso_env, "1.0")
+  bundle = kelso_env.local_repo / f"{APP}.klso"
+  manifest = bundle / "manifest.toml"
+  with manifest.open("a") as f:
+    f.write('env = { BASE_URL = "${routes.main}" }\n')
+    f.write('[adv_config]\nsubdomain = { default = "notes" }\n')
+    f.write('[run.main.routes]\nmain = { port = "8080" }\n')
+  assert kelso_env.run("config", APP, "route.main=none").returncode == 0
+  assert kelso_env.run("load", APP).returncode == 0
+  compose = kelso_env.run_root / APP / "compose.yml"
+  loaded = compose.read_bytes()
+  manifest.write_text(manifest.read_text().replace("alpine:latest", "alpine:3.20"))
+  saved = kelso_env.run("config", f"{APP}@local", "route.main=web")
+  assert saved.returncode == 0, saved.stderr
+  assert compose.read_bytes() == loaded
+
+  manifest.write_text(
+    manifest.read_text().replace('"open"', '"restrict"') + 'extra = { port = "8081" }\n'
+  )
+  saved = kelso_env.run("config", str(bundle), "route.extra=web", "route.main=none")
+  assert saved.returncode == 0, saved.stderr
+  assert kelso_env.run("config", APP, "route.main").stdout.strip() == "none"
+  assert compose.read_bytes() == loaded
+
+  assert kelso_env.run("config", APP, "route.main=web").returncode == 0
+  started = kelso_env.run("start", APP)
+  assert started.returncode == 0, started.stderr
+  assert "https://notes.kelso.localhost" in compose.read_text()
+  assert "alpine:latest" in compose.read_text()
+
+
+def test_config_refuses_another_source_without_suggesting_force(kelso_env):
+  write_bundle(kelso_env, "1.0")
+  assert kelso_env.run("load", APP).returncode == 0
+  source = kelso_env.local_repo / f"{APP}.klso"
+  other = shutil.copytree(source, kelso_env.root / "other" / source.name)
+  refused = kelso_env.run("config", str(other), "--json")
+  assert refused.returncode != 0
+  assert f"kelso config {source}" in refused.stderr
+  assert "--force" not in refused.stderr
+
+
+@pytest.mark.parametrize(
+  "items", [("typo",), ("typo=x",), ("a=-", "b=-"), ("--unset", "typo")]
+)
+def test_config_hints_keep_the_bundle_name(kelso_env, items):
+  write_bundle(kelso_env, "1.0")
+  source = kelso_env.local_repo / f"{APP}.klso"
+  other = shutil.copytree(source, kelso_env.root / "with space" / source.name)
+  for target in (f"{APP}@local", str(other)):
+    refused = kelso_env.run("config", target, *items)
+    assert refused.returncode != 0
+    assert f"kelso config {shlex.quote(target)}" in refused.stderr
 
 
 def test_update_keeps_one_update_backup(kelso_env):
@@ -126,8 +231,6 @@ def test_update_with_start_starts_a_stopped_app(kelso_env):
 
 
 def test_update_all_goes_on_past_an_app_whose_source_is_gone(kelso_env):
-  import shutil
-
   from kelso.lib.config import load_config_file
   from kelso.lib.kelso import KelsoCtx
   from kelso.lib.observations import NEWER_IMAGES
@@ -150,8 +253,6 @@ def test_update_all_goes_on_past_an_app_whose_source_is_gone(kelso_env):
 
 
 def test_update_of_named_apps_refuses_them_all_when_one_source_is_gone(kelso_env):
-  import shutil
-
   for app in (APP, "gone-app"):
     write_bundle(kelso_env, "1.0", app=app)
     assert kelso_env.run("load", app).returncode == 0

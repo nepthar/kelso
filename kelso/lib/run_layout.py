@@ -9,16 +9,16 @@ from typing import Any, Literal
 import yaml
 
 from kelso.lib import kproxy
-from kelso.lib.app_config import resolve_config, resolve_value
+from kelso.lib.app_config import resolve_config, resolve_value, resolved_network_mode
 from kelso.lib.apps import AppID
 from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG, Config
 from kelso.lib.connections import (
   CONN_KEY_PREFIX,
   HttpConnection,
   MountConnection,
-  WebConnection,
   guest_path,
   network_connections,
+  web_rules,
 )
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest import PROXIED_MODES, Scheme, SignInEntry
@@ -603,7 +603,7 @@ def provider_route_urls(route: AssignedRoute, config: Config) -> dict[str, str]:
 
 
 def resolved_subdomain(spec: AppSpec, ctx: KelsoCtx) -> str | None:
-  return resolve_value(spec, ctx.app_store(spec.app), "subdomain").value
+  return resolve_value(spec, ctx.existing_app_store(spec.app), "subdomain").value
 
 
 def resolved_run_group(spec: AppSpec | None, store: AppStore | None) -> str:
@@ -848,7 +848,7 @@ def build_run_data(
   kelso_id: str = "",
 ) -> AppRunData:
   config_values = _load_config_values(spec, store, issues, config_cmd)
-  mode = store.get_network_mode() or spec.network_mode
+  mode = resolved_network_mode(spec, store)
   addresses = _http_addresses(spec, issues, config_values, config_cmd)
   restricted = _restricted(spec, mode, subnet, store, issues, addresses, routes, ports)
   connections = _load_connections(spec, mode, addresses, issues, config)
@@ -972,7 +972,7 @@ def moved_route_binds(spec: AppSpec, ctx: KelsoCtx) -> str | None:
 
 
 def network_mode(spec: AppSpec, ctx: KelsoCtx) -> str:
-  return ctx.app_store(spec.app).get_network_mode() or spec.network_mode
+  return resolved_network_mode(spec, ctx.existing_app_store(spec.app))
 
 
 def _ingress(
@@ -1042,19 +1042,12 @@ def _restricted(
     )
   if subnet is None or source is None:
     return None
-  hosts = [
-    host
-    for entry in network_connections(spec.connections).values()
-    if isinstance(entry, WebConnection)
-    for host in entry.hosts
-  ]
-  decided = store.list_hosts()
-  hosts += [name for name, verdict in decided.items() if verdict == "allow"]
+  web = web_rules(spec.connections, store.list_hosts())
   rules = kproxy.rules_text(
-    hosts,
+    web.allowed_hosts,
     forwards,
     _ingress(routes, ports),
     default=PROXIED_MODES[mode],
-    denied=[name for name, verdict in decided.items() if verdict == "deny"],
+    denied=web.denied_by_you,
   )
   return Restricted(subnet, source, rules, dict(forwards))
