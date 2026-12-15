@@ -1,5 +1,5 @@
 import shutil
-from collections.abc import Iterable
+from collections.abc import Iterable, Set
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from logging import getLogger
@@ -31,6 +31,33 @@ STATE = "state"
 
 APP_ROOT = "/kelso/app"
 STATE_ROOT = "/kelso/state"
+
+
+@dataclass(frozen=True)
+class VolumeBackup:
+  included: bool
+  reason: str
+
+
+def volume_backup(
+  kind: str, name: str, bulk: Set[str] = frozenset(), *, dev: bool = False
+) -> VolumeBackup:
+  if kind == DATA:
+    return VolumeBackup(True, "Persistent data")
+  if kind == BULK:
+    selected = name in bulk
+    return VolumeBackup(selected, f"backup.{name}={'on' if selected else 'off'}")
+  if kind == "app":
+    if dev:
+      return VolumeBackup(False, "Live dev folder")
+    return VolumeBackup(True, "Loaded bundle")
+  if kind == "host":
+    return VolumeBackup(False, "Back up the host folder separately")
+  if kind == "temp":
+    return VolumeBackup(False, "Temporary files")
+  if kind == "logs":
+    return VolumeBackup(False, "Logs")
+  raise ValueError(f"Unknown volume kind {kind!r}")
 
 
 @dataclass(frozen=True)
@@ -214,11 +241,20 @@ def _volume_dirs(ctx: KelsoCtx, app: AppID, kind: str) -> dict[str, Path]:
   return {entry.name: entry for entry in sorted(root.iterdir()) if entry.is_dir()}
 
 
+def _volume_sources(
+  ctx: KelsoCtx, app: AppID, kind: str, bulk: Set[str] = frozenset()
+) -> dict[Path, str]:
+  # Folders can outlive their manifest entries.
+  return {
+    path: f"{APP_ROOT}/{app}/{kind}/{name}"
+    for name, path in _volume_dirs(ctx, app, kind).items()
+    if volume_backup(kind, name, bulk).included
+  }
+
+
 def app_sources(ctx: KelsoCtx, app: AppID) -> dict[Path, str]:
   base = f"{APP_ROOT}/{app}"
-  sources = {
-    path: f"{base}/{DATA}/{name}" for name, path in _volume_dirs(ctx, app, DATA).items()
-  }
+  sources = _volume_sources(ctx, app, DATA)
   bundle = ctx.loaded_paths(app).bundle_path_in_run
   if bundle.is_dir():
     sources[bundle] = f"{base}/app_bundle"
@@ -232,12 +268,7 @@ def bulk_sources(ctx: KelsoCtx, app: AppID) -> dict[Path, str]:
   store = ctx.existing_app_store(app)
   if store is None:
     return {}
-  wanted = store.backed_up_bulk()
-  return {
-    path: f"{APP_ROOT}/{app}/{BULK}/{name}"
-    for name, path in _volume_dirs(ctx, app, BULK).items()
-    if name in wanted
-  }
+  return _volume_sources(ctx, app, BULK, store.backed_up_bulk())
 
 
 LINKS_FILE = f"{STATE_ROOT}/links.toml"

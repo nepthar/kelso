@@ -257,8 +257,9 @@ Configuration; Connections; Ports; Commands; Volumes; Run units.
   already names it, and a manifest that asked for another mode is noted at
   the Access card's foot. Only a proxied app (restrict, ask, watch) has a
   Connections card, which holds the domains to allow or deny.
-- Volumes is the one place volumes are listed: name, kind, access, where each
-  run unit mounts it (`unit:path` when there are several units), host path,
+- Volumes is the one place volumes are listed: name, kind, inclusion in
+  the next backup and why, access, where each run unit mounts it
+  (`unit:path` when there are several units), host path,
   size and description. Run units show only the image, the command and the
   folded environment.
 

@@ -61,7 +61,11 @@ def volume_lines(volumes: Sequence[VolumeFact]) -> list[str]:
   for volume in volumes:
     kind = f"{volume.kind}, read-only" if volume.readonly else volume.kind
     if (where := _volume_where(volume)) is not None:
-      lines.append(f"{volume.name} ({kind}): {where}")
+      line = f"{volume.name} ({kind}): {where}"
+      if backup := volume.backup:
+        state = "Included in backup" if backup.included else "Excluded from backup"
+        line += f" [{state} — {backup.reason}]"
+      lines.append(line)
   return lines
 
 
@@ -151,6 +155,8 @@ def status_receipt(
     )
     lines += ["", card, ""]
     lines += _labeled_block("Volumes:", volume_lines(description.volumes))
+    if description.backup_note:
+      lines.append(_labeled_line("Backup:", description.backup_note))
     lines += _labeled_block(
       "Config:", config_lines(spec, ctx, loaded=run_data is not None)
     )

@@ -4,6 +4,7 @@ for both the CLI receipts and the web UI. Wording belongs to `receipt` and `view
 
 from dataclasses import dataclass
 
+from kelso.lib.backup import VolumeBackup, volume_backup
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.run_layout import AppRunData, provider_route_urls, route_host_port
 from kelso.lib.spec import AppSpec
@@ -43,6 +44,7 @@ class VolumeFact:
   path: str | None
   default_path: str | None
   bind: str | None
+  backup: VolumeBackup | None
 
 
 @dataclass(frozen=True)
@@ -51,6 +53,7 @@ class AppDescription:
   ports: tuple[PortFact, ...]
   volumes: tuple[VolumeFact, ...]
   publication_error: str | None
+  backup_note: str | None
 
   def provider_urls(self, route: RouteFact) -> list[str]:
     # A failed start-time registration doesn't identify which routes made it.
@@ -101,6 +104,15 @@ def describe(
 
   store = ctx.existing_app_store(spec.app) if run_data else None
   binds = store.list_binds() if store else {}
+  bulk = store.backed_up_bulk() if store else set()
+  dev = run_data is not None and ctx.dev_source(spec.app) is not None
+  backup_note = None
+  if run_data:
+    backup_note = (
+      "Backups include the manifest and app config. Back up the dev folder separately."
+      if dev
+      else "Backups include the loaded bundle and app config."
+    )
   volumes = []
   for name, volume in spec.volumes.items():
     link = run_data.volume_links.get(name) if run_data else None
@@ -117,6 +129,7 @@ def describe(
         path=path,
         default_path=str(root / spec.app / name) if root else None,
         bind=binds.get(name) if volume.kind == "host" else None,
+        backup=volume_backup(volume.kind, name, bulk, dev=dev) if run_data else None,
       )
     )
   error = (
@@ -124,4 +137,4 @@ def describe(
     if store and any(route.providers for route in routes)
     else None
   )
-  return AppDescription(tuple(routes), tuple(ports), tuple(volumes), error)
+  return AppDescription(tuple(routes), tuple(ports), tuple(volumes), error, backup_note)

@@ -463,6 +463,7 @@ def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
       **_route_view(description),
       "ports": _ports(description),
       "volumes": volumes,
+      "backup_note": description.backup_note,
       "volume_bytes": sum(v["bytes"] for v in volumes if v["bytes"] is not None),
       "commands": [
         {
@@ -612,9 +613,12 @@ def _volumes(
       key = f"volume_size_bytes//host/{volume.bind}" if volume.bind else None
     else:
       key = f"volume_size_bytes/{spec.app}/{volume.kind}/{volume.name}"
+    assert volume.backup is not None
     volumes.append(
       {
         "name": volume.name,
+        "backup": volume.backup.included,
+        "backup_reason": volume.backup.reason,
         "kind": volume.kind,
         "readonly": volume.readonly,
         "path": volume.path,

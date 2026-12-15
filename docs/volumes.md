@@ -4,6 +4,18 @@ A volume is a directory an app keeps something in. The manifest says what
 *kind* each one is; kelso puts every app's volumes of a kind under one root,
 so where a kind lives is decided once for every app.
 
+## Check the next backup
+
+Open **Volumes** on the app page or run `kelso status <app> --all`.
+Each row shows whether the next backup includes that volume and why.
+To see which backups have finished, open **Backup history** or run
+`kelso backup list <app>`.
+
+The table shows the volumes the app declares today. If you remove a volume
+from the manifest, Kelso still looks for its folder when taking a backup.
+It includes retained `data` folders and any retained `bulk` folders you
+selected for backup.
+
 ## The kinds
 
 | Kind | Holds | Lives in | Backed up |
@@ -28,8 +40,8 @@ root, is usually right.
 
 Big, mostly write-once files, often already somewhere safe such as a NAS.
 Not backed up unless you turn it on per volume, with the checkbox on the app's
-page or `kelso config <app> backup.<volume>=on`. Read without stopping the
-app.
+page or `kelso config <app> backup.<volume>=on`. This applies to the next
+backup without a restart. Kelso can read bulk files while the app runs.
 
 `volumes/bulk` is the kind most worth moving to a big disk; see
 [Volume storage locations](install.md#volume-storage-locations).
@@ -58,14 +70,20 @@ Kelso never backs it up; back it up with the rest of that disk.
 ### `app`
 
 Files inside the app's bundle, such as an init script, mounted read-only. A
-backup keeps the bundle, so they come back with the app.
+backup keeps the loaded copy, so these files come back with the app.
+
+With `--dev`, the loaded copy contains only the manifest. The backup still
+includes app settings and the selected volumes. Back up the working folder
+separately to keep your code and edits.
 
 ## What a backup holds
 
-For each app: its `data` volumes, the bulk volumes you turned on, the bundle it
-was loaded from, and its configuration and secrets. For kelso itself: its
-configuration, kelsodb, and your own apps in the `local` repo. A restore puts
-an app back as it was when backed up.
+An app backup includes its `data` volumes, the bulk volumes you turned on,
+the loaded copy and its configuration and secrets. A restore puts these
+back together as they were at the chosen time.
+
+Kelso also backs up its own configuration, kelsodb and your apps in the
+`local` repo as part of the host backup.
 
 Secrets stay encrypted in the backup. Reading them anywhere but this machine
 takes your recovery phrase (`kelso secret recovery-phrase`).

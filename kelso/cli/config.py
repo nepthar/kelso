@@ -68,8 +68,9 @@ def register(subparsers) -> None:
       "\n"
       "--host HOST runs the same command on HOST over ssh.\n"
       "\n"
-      "Changes to a loaded app take effect when it next starts;\n"
-      "`kelso restart <app>` applies them to a running one."
+      "Bulk volume choices apply to the next backup. Other changes take\n"
+      "effect when the app next starts. Use `kelso restart <app>` to apply\n"
+      "them to a running app."
     ),
     epilog=(
       "examples:\n"
@@ -190,7 +191,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
 
     written = apply_app_config(spec, response, ctx, pin=not args.edit)
     _report(written, response, spec, ctx)
-    if written and not target:
+    if not target and any(not name.startswith(BACKUP_PREFIX) for name in written):
       _what_applies_it(app, ctx)
 
 
@@ -259,10 +260,9 @@ def _field(
   volume_name = name.removeprefix(BACKUP_PREFIX)
   volume = spec.volumes.get(volume_name)
   if name.startswith(BACKUP_PREFIX) and volume is not None:
-    always = {"data": "always backed up"}.get(volume.kind, "never backed up")
     raise Refused(
-      f"Volume {volume_name} is a {volume.kind} volume, which is {always}; "
-      f"only bulk volumes can be turned on or off"
+      f"Volume {volume_name} has kind {volume.kind}. "
+      "Only bulk volumes can be turned on or off"
     )
   raise Refused(f"{spec.app} has no config named {name!r}; `{command}` lists them")
 

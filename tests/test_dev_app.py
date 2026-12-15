@@ -38,6 +38,10 @@ def test_dev_load_links_app_folders_to_the_bundle_and_copies_only_the_manifest(
   assert (run_dir / "volumes" / "app" / "bin").resolve() == source / "bin"
   assert f"as a dev app: its app folders are linked to {source}" in loaded.stdout
 
+  status = kelso_env.run("status", BASIC, "--all").stdout
+  assert "Excluded from backup — Live dev folder" in status
+  assert "manifest and app config. Back up the dev folder separately." in status
+
   (source / "bin" / "new.sh").write_text("echo new\n")
   assert (run_dir / "volumes" / "app" / "bin" / "new.sh").is_file()
 

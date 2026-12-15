@@ -1242,6 +1242,11 @@ def test_the_volumes_card_says_where_each_unit_mounts_a_volume(client, fake):
   assert "<div>main:/app</div>" in rows["ui"] and "&lt;i" in rows["ui"]
   assert "<div>main:/tls</div>" in rows["tls"]
   assert "not bound" in rows["conn"]
+  assert "<th>Next backup</th>" in card
+  assert "Included" in rows["ui"] and "Loaded bundle" in rows["ui"]
+  assert "Excluded" in rows["media"] and "Host folder" in rows["media"]
+  assert "Included" not in rows["tls"] and "Excluded" not in rows["tls"]
+  assert fakekelsod.APP_DETAIL["backup_note"] in card
   units = text.split('id="units">')[1].split("</details>")[0]
   assert "<h3>Volumes</h3>" not in units
 

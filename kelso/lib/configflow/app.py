@@ -9,6 +9,7 @@ from kelso.lib.app_config import (
   unset_config,
   unset_refusal,
 )
+from kelso.lib.backup import BULK, volume_backup
 from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG, format_gateway_providers
 from kelso.lib.configflow import ConfigField, ConfigRequest, ConfigResponse
 from kelso.lib.manifest import NETWORK_MODES
@@ -115,13 +116,13 @@ def _backup_fields(spec: AppSpec, store: AppStore | None) -> list[ConfigField]:
   return [
     ConfigField(
       name=f"{BACKUP_PREFIX}{name}",
-      value="on" if name in on else "off",
+      value="on" if volume_backup(volume.kind, name, on).included else "off",
       desc=f"Back up {name}" + (f": {volume.desc}" if volume.desc else ""),
       required=False,
       choices=BACKUP_CHOICES,
     )
     for name, volume in spec.volumes.items()
-    if volume.kind == "bulk"
+    if volume.kind == BULK
   ]
 
 
