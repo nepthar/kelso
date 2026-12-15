@@ -20,6 +20,7 @@ from .base import (
   GatewayProvider,
   GatewayProviderError,
   GatewayProviderUnreachable,
+  RouteListing,
   RouteSpec,
   refuse_foreign_route,
   route_ip,
@@ -169,24 +170,25 @@ class KelsoGatewayProvider(GatewayProvider):
   def _state(self) -> dict[str, Any]:
     return self._request("GET", "/api/routes")
 
-  def list_routes(self) -> list[tuple[str, str]]:
+  def route_listing(self) -> RouteListing:
     data = self._state()
-    return sorted(
-      (route["subdomain"], f"{route['address']}:{route['port']}")
-      for route in data.get("routes", [])
-      if route["domain"] == self.domain
-    )
-
-  def route_owners(self) -> dict[str, str | None]:
-    data = self._state()
-    owners: dict[str, str | None] = {
-      route["subdomain"]: route["app"]
-      for route in data.get("routes", [])
-      if route["domain"] == self.domain
-    }
+    routes = []
+    owners: dict[str, str | None] = {}
+    for route in data.get("routes", []):
+      if route["domain"] != self.domain:
+        continue
+      name = route["subdomain"]
+      routes.append((name, f"{route['address']}:{route['port']}"))
+      owners[name] = route["app"]
     if auth := data.get("auth_subdomain"):
       owners[auth] = self.app
-    return owners
+    return RouteListing(sorted(routes), owners)
+
+  def list_routes(self) -> list[tuple[str, str]]:
+    return self.route_listing().routes
+
+  def route_owners(self) -> dict[str, str | None]:
+    return self.route_listing().owners
 
   def validate(self) -> list[str]:
     try:

@@ -9,6 +9,7 @@ from kelso.lib.config import GATEWAY_APP, load_config_file
 from kelso.lib.gateways import get_gateway_provider
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.run_layout import load_run_data
+from kelso.lib.views import published_routes_view
 
 APP = "routes-demo"
 RECIPES = "net.test.recipes"
@@ -198,6 +199,34 @@ def test_unloading_the_app_deletes_its_route(host, monkeypatch):
   _ok(host, "rm", "--yes", RECIPES)
 
   assert "recipes" not in fake.routes
+
+
+def test_route_listing_reads_one_gateway_response_each_time(host, monkeypatch):
+  fake = _fake_gw(monkeypatch)
+  _ok(host, "load", GATEWAY_APP)
+  ctx = _ctx(host)
+  fake.routes["recipes"] = {
+    "domain": fake.domain,
+    "subdomain": "recipes",
+    "app": RECIPES,
+    "address": "server",
+    "port": 41001,
+  }
+  fake.routes["other"] = {"domain": "other.example"}
+  fake.calls.clear()
+
+  assert published_routes_view(ctx, "home") == [
+    {
+      "subdomain": "recipes",
+      "url": "https://recipes.home.example",
+      "destination": "server:41001",
+      "app": RECIPES,
+    }
+  ]
+  assert len(fake.calls) == 1
+  fake.routes.clear()
+  assert published_routes_view(ctx, "home") == []
+  assert len(fake.calls) == 2
 
 
 def test_the_sign_in_host_is_reserved(host, monkeypatch):

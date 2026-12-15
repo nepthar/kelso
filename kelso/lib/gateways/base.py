@@ -29,6 +29,13 @@ class RouteSpec:
   sign_in: SignInEntry | None = None
 
 
+@dataclass(frozen=True)
+class RouteListing:
+  routes: list[tuple[str, str]]
+  # A reserved hostname can have an owner without a published destination.
+  owners: dict[str, str | None]
+
+
 class GatewayProviderError(RuntimeError):
   pass
 
@@ -104,6 +111,10 @@ class GatewayProvider:
 
   def route_owners(self) -> dict[str, str | None]:
     raise NotImplementedError
+
+  def route_listing(self) -> RouteListing:
+    owners = self.route_owners()
+    return RouteListing(self.list_routes(), owners)
 
   def validate(self) -> list[str]:
     raise NotImplementedError

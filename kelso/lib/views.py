@@ -237,15 +237,15 @@ def gateway_providers_view(ctx: KelsoCtx) -> list[dict[str, Any]]:
 def published_routes_view(ctx: KelsoCtx, tag: str) -> list[dict[str, Any]]:
   provider = get_gateway_provider(ctx, tag)
   domain = ctx.config.provider_domain(tag)
-  owners = provider.route_owners()
+  listing = provider.route_listing()
   return [
     {
       "subdomain": subdomain,
       "url": f"https://{subdomain}.{domain}",
       "destination": destination,
-      "app": owners.get(subdomain),
+      "app": listing.owners.get(subdomain),
     }
-    for subdomain, destination in provider.list_routes()
+    for subdomain, destination in listing.routes
   ]
 
 
