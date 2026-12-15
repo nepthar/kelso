@@ -133,10 +133,8 @@ def _check_settings(host: str, app: str, *, updating: bool) -> None:
   if not missing:
     return
 
-  action = "updated" if updating else "started"
-  lines = [
-    f"{app} was copied to {host} but not {action}. Required settings are missing:"
-  ]
+  action, past = ("update", "updated") if updating else ("start", "started")
+  lines = [f"{app} was copied to {host} but not {past}. Required settings are missing:"]
   for name in missing:
     entry = request.field(name)
     assert entry is not None
@@ -147,7 +145,7 @@ def _check_settings(host: str, app: str, *, updating: bool) -> None:
     f"Set each with `{config} NAME=VALUE --host {host}` (NAME=- for a "
     f"secret), or fill them in with `{config} --edit --host {host}`."
   )
-  lines.append("Once addressed, redeploy to start.")
+  lines.append(f"Once addressed, redeploy to {action}.")
   raise ValueError("\n".join(lines))
 
 

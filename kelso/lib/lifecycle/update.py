@@ -74,6 +74,15 @@ def update_spec(app: AppID, ctx: KelsoCtx) -> AppSpec:
     raise ValueError(f"Nothing changed: {app}'s source does not parse. {e}") from e
 
 
+def _check_settings(spec: AppSpec, source: Path, ctx: KelsoCtx) -> None:
+  missing = app_config_request(spec, ctx).missing()
+  if missing:
+    raise ValueError(
+      f"Nothing changed. The update to {spec.app} needs {', '.join(missing)}. "
+      f"Run `kelso config {shlex.quote(str(source))} --edit`, then try again."
+    )
+
+
 def update(
   app: AppID,
   ctx: KelsoCtx,
@@ -84,6 +93,8 @@ def update(
 ) -> UpdateResult:
   source = update_source(app, ctx)
   spec = update_spec(app, ctx)
+  if start_after or ctx.run_state(app).running_count:
+    _check_settings(spec, source, ctx)
 
   for image in sorted({unit.image for unit in spec.run_units.values()}):
     logger.info("Pulling %s", image)
@@ -95,12 +106,7 @@ def update(
     with ctx.kelso_lock(by):
       running = bool(ctx.run_state(app).running_count)
       if running or start_after:
-        missing = app_config_request(spec, ctx).missing()
-        if missing:
-          raise ValueError(
-            f"Nothing changed. The update to {app} needs {', '.join(missing)}. "
-            f"Run `kelso config {shlex.quote(str(source))} --edit`, then try again."
-          )
+        _check_settings(spec, source, ctx)
       if running:
         stop(app, ctx)
     name = None

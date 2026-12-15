@@ -104,7 +104,8 @@ def test_deploy_lists_missing_settings_and_waits_for_redeploy(
   assert "volume.media: Where the media is One of: media, nas." in done.stderr
   assert f"kelso config {APP}@local --edit --host box" in done.stderr
   assert f"kelso config {APP}@local NAME=VALUE --host box" in done.stderr
-  assert done.stderr.rstrip().endswith("Once addressed, redeploy to start.")
+  retry_action = "update" if updating else "start"
+  assert done.stderr.rstrip().endswith(f"Once addressed, redeploy to {retry_action}.")
   assert [c[-1] for c in remote.calls[4:]] == [f"kelso config {APP}@local --json"]
 
   saved = kelso_env.run("config", f"{APP}@local", "volume.media=nas", "--host", "box")
@@ -131,6 +132,11 @@ def test_config_can_fill_in_a_copied_bundle_before_first_start(kelso_env, remote
     return json.loads(asked.stdout)["missing"]
 
   assert missing() == ["city"]
+  for target in (APP, f"{APP}@local"):
+    listed = kelso_env.run("config", target)
+    assert listed.returncode == 0, listed.stderr
+    assert "city" in listed.stdout
+    assert not (kelso_env.root / f"conf/apps/{APP}.logtab").exists()
   saved = kelso_env.run("config", f"{APP}@local", "city=Denver")
   assert saved.returncode == 0, saved.stderr
   assert missing() == []
