@@ -367,7 +367,7 @@ def run_problem(facts: AppFacts) -> str | None:
   if observation.crashed:
     return f"a unit exited with an error; `kelso logs {app}` says why"
   if facts.status == DEGRADED:
-    return f"unhealthy or partly down; `kelso status {app}` says which unit"
+    return f"unhealthy or partly down; `kelso logs {app}` says why"
   if facts.exited:
     return (
       f"its units exited outside kelso, as at a reboot; `kelso start {app}` starts it"
