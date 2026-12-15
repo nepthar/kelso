@@ -29,6 +29,9 @@ func TestRootDomain(t *testing.T) {
 		"bucket.s3.amazonaws.com": "amazonaws.com",
 		"co.uk":                   "",
 		"com":                     "",
+		".com":                    "",
+		"foo..com":                "",
+		"a..b.com":                "",
 		"localhost":               "",
 		"printer.internal":        "",
 		"1.2.3.4":                 "",
@@ -53,7 +56,7 @@ func TestRulePattern(t *testing.T) {
 			t.Errorf("rulePattern(%q) = %q, %v", in, got, err)
 		}
 	}
-	for _, bad := range []string{"1.2.3.4", "", "a..com", "*googleapis.com", "a.*.com", "*", "*.", "a b.com"} {
+	for _, bad := range []string{"1.2.3.4", "", "a..com", ".com", "*googleapis.com", "a.*.com", "*", "*.", "a b.com", strings.Repeat("a", 64) + ".com", strings.Repeat("a.", 128) + "com"} {
 		if _, err := rulePattern(bad); err == nil {
 			t.Errorf("rulePattern(%q) accepted", bad)
 		}
@@ -87,6 +90,7 @@ func TestMatchMostSpecificWins(t *testing.T) {
 		"api.weather.com":           Allow,
 		"weather.com":               "",
 		"x.api.weather.com":         "",
+		"*.googleapis.com":          "",
 	} {
 		if got, _ := l.match(host); got.Verdict != want {
 			t.Errorf("match(%q) = %q, want %q", host, got.Verdict, want)
@@ -238,6 +242,8 @@ func TestResolves(t *testing.T) {
 		"ads.googleapis.com": false,
 		"tracker.com":        true,
 		"printer":            false,
+		".com":               false,
+		"foo..com":           false,
 	} {
 		if got := r.resolves(host); got != want {
 			t.Errorf("ask: resolves(%q) = %v", host, got)

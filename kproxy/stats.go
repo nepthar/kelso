@@ -6,7 +6,14 @@ import (
 	"time"
 )
 
-const unknownDomain = "unknown"
+// otherDeniedDomain buckets invalid or missing host names, IP literals, and
+// denied or timed-out domains beyond maxDeniedStatsKeys.
+const (
+	otherDeniedDomain  = "other_denied"
+	otherDomain        = "other"
+	maxDeniedStatsKeys = 1000
+	maxStatsKeys       = 10000
+)
 
 type counters struct {
 	conns, bytesIn, bytesOut        atomic.Int64
@@ -29,33 +36,41 @@ type Counters struct {
 type statsKey struct{ domain, scheme string }
 
 type Stats struct {
-	mu sync.Mutex
-	m  map[statsKey]*counters
+	mu         sync.RWMutex
+	m          map[statsKey]*counters
+	deniedKeys int
 }
 
 func newStats() *Stats { return &Stats{m: map[statsKey]*counters{}} }
 
-// Connections to domains beyond maxStatsKeys are counted under otherDomain.
-const (
-	maxStatsKeys = 10000
-	otherDomain  = "other"
-)
-
-func (s *Stats) conn(domain, scheme string) *counters {
+func (s *Stats) conn(domain, scheme string, denied bool) *counters {
 	now := time.Now().UnixNano()
 	k := statsKey{domain, scheme}
-	s.mu.Lock()
+	s.mu.RLock()
 	c := s.m[k]
-	if c == nil && len(s.m) >= maxStatsKeys {
-		k.domain = otherDomain
-		c = s.m[k]
-	}
+	s.mu.RUnlock()
 	if c == nil {
-		c = &counters{}
-		c.firstSeen.Store(now)
-		s.m[k] = c
+		s.mu.Lock()
+		c = s.m[k]
+		if c == nil {
+			if denied && k.domain != otherDeniedDomain && s.deniedKeys >= maxDeniedStatsKeys {
+				k.domain = otherDeniedDomain
+				c = s.m[k]
+			} else if len(s.m) >= maxStatsKeys {
+				k.domain = otherDomain
+				c = s.m[k]
+			}
+		}
+		if c == nil {
+			c = &counters{}
+			c.firstSeen.Store(now)
+			s.m[k] = c
+			if denied && k.domain != otherDeniedDomain && k.domain != otherDomain {
+				s.deniedKeys++
+			}
+		}
+		s.mu.Unlock()
 	}
-	s.mu.Unlock()
 	c.conns.Add(1)
 	c.lastSeen.Store(now)
 	return c
@@ -76,8 +91,8 @@ func (c *counters) record(o Outcome, held bool) {
 }
 
 func (s *Stats) Snapshot() map[string]map[string]Counters {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	out := map[string]map[string]Counters{}
 	for k, c := range s.m {
 		if out[k.domain] == nil {

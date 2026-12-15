@@ -15,57 +15,117 @@ const (
 )
 
 type udpSession struct {
-	up  net.Conn
-	ctr *counters
+	up   net.Conn
+	ctr  *counters
+	addr string
 }
 
 // Each client address gets its own socket towards the target, so replies can
-// be told apart; a session ends after udpIdle without traffic from the target.
-func (p *Proxy) relayUDP(pc net.PacketConn, name string, target func() (string, *counters)) {
+// be told apart; a session ends after udpIdle without traffic either way.
+func (p *Proxy) relayUDP(pc net.PacketConn, stop <-chan struct{}, name string, target func() udpRule) {
+	ctx, cancel := context.WithCancel(context.Background())
 	var mu sync.Mutex
+	closed := false
 	sessions := map[string]udpSession{}
+	dialing := map[string]bool{}
+	defer func() {
+		cancel()
+		mu.Lock()
+		closed = true
+		for k, s := range sessions {
+			s.up.Close()
+			delete(sessions, k)
+		}
+		mu.Unlock()
+	}()
+
 	buf := make([]byte, 65535)
 	for {
 		n, client, err := pc.ReadFrom(buf)
 		if err != nil {
-			if !errors.Is(err, net.ErrClosed) {
-				log.Printf("%s: %v", name, err)
+			if errors.Is(err, net.ErrClosed) {
+				return
 			}
-			return
+			log.Printf("%s: %v", name, err)
+			select {
+			case <-stop:
+				return
+			case <-time.After(50 * time.Millisecond):
+			}
+			continue
+		}
+		rule := target()
+		if rule.addr == "" {
+			continue
 		}
 		key := client.String()
 		mu.Lock()
 		s, ok := sessions[key]
-		if !ok && len(sessions) < maxUDPSessions {
-			if addr, ctr := target(); addr != "" {
-				if s.up, err = p.dial(context.Background(), "udp4", addr); err != nil {
-					log.Printf("%s: %v", name, err)
-				} else {
-					s.ctr, ok = ctr, true
-					sessions[key] = s
-					go func() {
-						back := make([]byte, 65535)
-						for {
-							s.up.SetReadDeadline(time.Now().Add(udpIdle))
-							k, err := s.up.Read(back)
-							if err != nil {
-								break
-							}
-							s.ctr.bytesIn.Add(int64(k))
-							pc.WriteTo(back[:k], client)
-						}
-						mu.Lock()
-						delete(sessions, key)
-						mu.Unlock()
-						s.up.Close()
-					}()
+		if ok && s.addr != rule.addr {
+			s.up.Close()
+			delete(sessions, key)
+			ok = false
+		}
+		if ok {
+			mu.Unlock()
+			s.ctr.bytesOut.Add(int64(n))
+			s.up.SetReadDeadline(time.Now().Add(udpIdle))
+			s.up.Write(buf[:n])
+			continue
+		}
+		if dialing[key] || len(sessions)+len(dialing) >= maxUDPSessions {
+			mu.Unlock()
+			continue
+		}
+		dialing[key] = true
+		mu.Unlock()
+
+		pkt := append([]byte(nil), buf[:n]...)
+		go func() {
+			up, err := p.dial(ctx, "udp4", rule.addr)
+			if err != nil {
+				mu.Lock()
+				delete(dialing, key)
+				mu.Unlock()
+				if !errors.Is(err, context.Canceled) {
+					log.Printf("%s: %v", rule.scheme, err)
+				}
+				return
+			}
+			ctr := p.stats.conn(rule.name, rule.scheme, false)
+			ctr.record(Allowed, false)
+			mu.Lock()
+			delete(dialing, key)
+			if closed {
+				mu.Unlock()
+				up.Close()
+				return
+			}
+			sessions[key] = udpSession{up: up, ctr: ctr, addr: rule.addr}
+			mu.Unlock()
+
+			ctr.bytesOut.Add(int64(len(pkt)))
+			up.SetReadDeadline(time.Now().Add(udpIdle))
+			up.Write(pkt)
+
+			back := make([]byte, 65535)
+			for {
+				up.SetReadDeadline(time.Now().Add(udpIdle))
+				k, err := up.Read(back)
+				if err != nil {
+					break
+				}
+				ctr.bytesIn.Add(int64(k))
+				if _, err := pc.WriteTo(back[:k], client); errors.Is(err, net.ErrClosed) {
+					break
 				}
 			}
-		}
-		mu.Unlock()
-		if ok {
-			s.ctr.bytesOut.Add(int64(n))
-			s.up.Write(buf[:n])
-		}
+			mu.Lock()
+			if cur, ok := sessions[key]; ok && cur.up == up {
+				delete(sessions, key)
+			}
+			mu.Unlock()
+			up.Close()
+		}()
 	}
 }

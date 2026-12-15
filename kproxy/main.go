@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -63,19 +64,26 @@ func main() {
 		n, _ := strconv.Atoi(p)
 		reserved[portKey{false, n}], reserved[portKey{true, n}] = "dns", "dns"
 	}
+	if *adminHTTP != "" {
+		if _, p, err := net.SplitHostPort(*adminHTTP); err == nil && validPort(p) {
+			n, _ := strconv.Atoi(p)
+			reserved[portKey{false, n}] = "admin-http"
+		}
+	}
 	engine := newEngine(*hold, nil)
 	proxy := &Proxy{
-		engine:     engine,
-		stats:      newStats(),
-		dial:       (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
-		dialPublic: (&net.Dialer{Timeout: 10 * time.Second, Control: publicOnly}).DialContext,
-		slots:      make(chan struct{}, *maxConns),
-		idle:       *idle,
-		bind:       *bind,
-		addrs:      map[portKey]string{{false, httpPort}: *httpAddr, {false, httpsPort}: *httpsAddr},
-		reserved:   reserved,
+		engine:       engine,
+		stats:        newStats(),
+		dial:         (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+		dialPublic:   (&net.Dialer{Timeout: 10 * time.Second, Control: publicOnly}).DialContext,
+		slots:        make(chan struct{}, *maxConns),
+		ingressSlots: make(chan struct{}, *maxConns),
+		idle:         *idle,
+		bind:         *bind,
+		addrs:        map[portKey]string{{false, httpPort}: *httpAddr, {false, httpsPort}: *httpsAddr},
+		reserved:     reserved,
 	}
-	engine.apply = proxy.apply
+	engine.prepare = proxy.prepare
 	if err := proxy.apply(implicitRules); err != nil {
 		log.Fatal(err)
 	}
@@ -93,29 +101,46 @@ func main() {
 	dnsTCP := listen("tcp4", *dnsAddr)
 	os.Remove(*adminSock)
 	adminLn := listen("unix", *adminSock)
+	if err := os.Chmod(*adminSock, 0o600); err != nil {
+		log.Fatal(err)
+	}
 	admin := adminHandler(engine, proxy.stats)
+	adminServer := func(h http.Handler) *http.Server {
+		return &http.Server{
+			Handler:           h,
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       10 * time.Second,
+			WriteTimeout:      10 * time.Second,
+		}
+	}
 	if *adminHTTP != "" {
 		ln := listen("tcp", *adminHTTP)
-		go func() { log.Fatal(http.Serve(ln, browserGuard(admin))) }()
+		go func() { log.Fatal(adminServer(browserGuard(admin)).Serve(ln)) }()
 		log.Printf("kproxy: admin UI at http://%s/", ln.Addr())
 	}
 
-	if *statsFile != "" {
-		sig := make(chan os.Signal, 1)
-		signal.Notify(sig, syscall.SIGTERM, os.Interrupt)
-		go func() {
-			<-sig
+	srv := adminServer(admin)
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, os.Interrupt)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-sig
+		if *statsFile != "" {
 			if err := writeStatsFile(*statsFile, proxy.stats, engine); err != nil {
 				log.Printf("kproxy: stats file: %v", err)
 			}
-			os.Exit(0)
-		}()
-	}
+		}
+		srv.Close()
+	}()
 
 	go serveDNSUDP(pc, engine.Resolves)
 	go serveDNSTCP(dnsTCP, engine.Resolves)
 	log.Printf("kproxy: DNS on %s, rules loaded: %v", pc.LocalAddr(), engine.loaded())
-	log.Fatal(http.Serve(adminLn, admin))
+	if err := srv.Serve(adminLn); !errors.Is(err, http.ErrServerClosed) {
+		log.Fatal(err)
+	}
+	<-done
 }
 
 func writeStatsFile(path string, s *Stats, e *Engine) error {
@@ -123,7 +148,7 @@ func writeStatsFile(path string, s *Stats, e *Engine) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, b, 0o644)
+	return writeFileAtomic(path, b, false)
 }
 
 func listen(network, addr string) net.Listener {
@@ -136,7 +161,7 @@ func listen(network, addr string) net.Listener {
 
 func adminClient(sock string) *http.Client {
 	return &http.Client{
-		Timeout: 3 * time.Second,
+		Timeout: 10 * time.Second,
 		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
 		}},
@@ -195,7 +220,10 @@ func adminCommand(args []string, stdout, stderr io.Writer) int {
 		out = stderr
 		fmt.Fprintln(stderr, resp.Status)
 	}
-	io.Copy(out, resp.Body)
+	if _, err := io.Copy(out, resp.Body); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
 	if out == stderr {
 		return 1
 	}

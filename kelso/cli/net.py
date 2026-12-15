@@ -70,6 +70,7 @@ def _show(spec: AppSpec, ctx: KelsoCtx) -> None:
     if view["source"] == "last_run":
       print("\nTraffic in its last run:")
       print(_table(rows))
+      _other_denied_note(rows)
       if previous := view["waiting_at_stop"]:
         print(f"Still waiting when it stopped: {', '.join(previous)}")
       _suggestions(spec, rows, view["network_mode"])
@@ -83,6 +84,15 @@ def _show(spec: AppSpec, ctx: KelsoCtx) -> None:
     print(f"Decide with: kelso net {spec.app} allow|deny {waiting[0]['domain']}")
   print("\nTraffic since kproxy started:")
   print(_table(rows))
+  _other_denied_note(rows)
+
+
+def _other_denied_note(rows: list[dict[str, Any]]) -> None:
+  if any(r["domain"] == "other_denied" for r in rows):
+    print(
+      "other_denied counts invalid or missing host names, IP addresses, "
+      "and denied or timed-out domains beyond the 1,000-domain cap."
+    )
 
 
 def _suggestions(spec: AppSpec, rows: list[dict[str, Any]], mode: str) -> None:

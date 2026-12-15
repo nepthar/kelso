@@ -106,7 +106,7 @@ function pendingRows(p) {
   for (const n of nodes) {
     if (n === p.domain) continue;
     let a = parentOf(n);
-    while (!nodes.has(a)) a = parentOf(a);
+    while (!nodes.has(a) && a.includes(".")) a = parentOf(a);
     (children[a] ||= []).push(n);
   }
   const shared = (n) => (p.shared || []).some((s) => s === n || s.endsWith("." + n));
@@ -150,7 +150,7 @@ async function refresh() {
     rb.replaceChildren(...(rules?.rules.length ? rules.rules.map((r) => {
       const actions = el("td", undefined, "actions");
       actions.append(button("remove", () => remove(r)));
-      const asked = r.dest && r.dest.startsWith("*:");
+      const asked = r.dest === `*:${r.port}`;
       const verdict = r.verdict === "deny" ? "deny" : asked ? "allow" : `allow → ${r.dest}`;
       return row([listenerName(r.kind, r.port, r.ingress), r.name, verdict, actions]);
     }) : [empty(4)]));
