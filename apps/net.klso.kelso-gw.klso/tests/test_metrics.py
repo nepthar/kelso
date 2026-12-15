@@ -72,7 +72,7 @@ def test_metrics_text_counts_requests_and_sign_ins(gateway, admin, visitor):
   got = TestClient(gateway.metrics_app).get("/metrics")
   assert got.headers["content-type"].startswith("text/plain")
   lines = got.text.splitlines()
-  assert got.text.endswith("\n") and len(lines) == 4 + 2 * 4 + 3 * 3 + 2 + 2
+  assert got.text.endswith("\n") and len(lines) == 4 + 2 * 4 + 3 * 3 + 1 + 3 + 2 + 2
   assert 'gw_requests_total{app="-",class="4xx"} 1' in lines
   assert 'gw_requests_total{app="-",class="2xx"} 0' in lines
   assert 'gw_requests_total{app="mealie",class="2xx"} 1' in lines
@@ -84,6 +84,9 @@ def test_metrics_text_counts_requests_and_sign_ins(gateway, admin, visitor):
   assert 'gw_sign_in_attempts_total{kind="passcode",outcome="refused"} 1' in lines
   assert 'gw_sign_in_attempts_total{kind="passcode",outcome="wrong"} 3' in lines
   assert 'gw_sign_in_attempts_total{kind="domain_account",outcome="ok"} 0' in lines
+  assert 'gw_throttled_total{app="mealie"} 1' in lines
+  assert 'gw_throttled_total{app="admin"} 0' in lines
+  assert 'gw_throttled_total{app="domain sign-in"} 0' in lines
   assert "gw_lockouts_total 1" in lines and "gw_lockdowns_total 0" in lines
   assert "gw_visitor_sessions 0" in lines
   assert TestClient(gateway.metrics_app).get("/admin/status").status_code == 404
@@ -135,6 +138,14 @@ HISTORY = {
       {"t": 1300, "v": 2.0},
     ],
     "app/net.klso.kelso-gw/gw_lockouts_total": [{"t": 1000, "v": 9.0}],
+    'app/net.klso.kelso-gw/gw_throttled_total{app="mealie"}': [
+      {"t": 1000, "v": 0.0},
+      {"t": 1300, "v": 0.5},
+    ],
+    'app/net.klso.kelso-gw/gw_throttled_total{app="wiki"}': [
+      {"t": 1000, "v": 0.0},
+      {"t": 1300, "v": 0.0},
+    ],
   },
   "latest": {},
 }
@@ -158,12 +169,18 @@ def test_status_page_with_and_without_kelsod_history(gateway, admin, visitor):
   assert 'points="0.0,75.0 3.5,0.0"' in page
   assert 'data-since="1000" data-until="87400"' in page
   assert "peak 4" in page
+  assert "Throttled a second" in page and "peak 0.5" in page
+  assert '<polyline class="s0" points="0.0,100.0 3.5,0.0"/>' in page
+  assert '<span class="s0">mealie</span>' in page and ">wiki<" not in page
+
+  gateway.metrics.fetch = lambda: {**HISTORY, "metrics": {}}
+  assert "None throttled" in admin.get("/admin/status").text
 
 
 def test_a_graph_with_one_reading_shows_its_number():
   from metrics import _graph
 
-  assert _graph("Requests a second", [(50, 1.77)], 0, 100) == (
+  assert _graph("Requests a second", [(50, 1.77)], 0, 100)[:4] == (
     "Requests a second",
     "",
     1.77,

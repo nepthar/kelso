@@ -65,4 +65,12 @@ main.solo.top:has(> .box) { justify-content: flex-start; }
 .graph figcaption { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink-2); }
 .graph-lone { display: flex; align-items: baseline; justify-content: center; gap: 8px; padding-top: 16px; font-size: 12px; }
 .graph-lone b { font-size: 22px; font-weight: 600; }
+/* One color an app, by its place in the key; a seventh app repeats the first. */
+.graph-plot polyline.s1, .graph-key .s1::before { stroke: var(--danger); background: var(--danger); }
+.graph-plot polyline.s2, .graph-key .s2::before { stroke: var(--warning); background: var(--warning); }
+.graph-plot polyline.s3, .graph-key .s3::before { stroke: var(--ok); background: var(--ok); }
+.graph-plot polyline.s4, .graph-key .s4::before { stroke: var(--attention); background: var(--attention); }
+.graph-plot polyline.s5, .graph-key .s5::before { stroke: var(--off); background: var(--off); }
+.graph-key { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 12px; color: var(--ink-2); }
+.graph-key span::before { content: ""; display: inline-block; width: 10px; height: 2px; margin-right: 4px; vertical-align: middle; background: var(--ink); }
 #requests td.bad { color: var(--danger); }

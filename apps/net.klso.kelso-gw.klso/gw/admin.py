@@ -12,6 +12,7 @@ from typing import NamedTuple
 
 import api
 import db
+import metrics
 import themes
 import throttle
 import traefik
@@ -198,6 +199,7 @@ def build_admin(gw) -> FastAPI:
     if wait:
       log.info("admin sign-in refused address=%s", address)
       gw.metrics.attempt("admin", "refused", address)
+      gw.metrics.throttle(metrics.ADMIN)
       error = f"Too many wrong attempts. Try again in {wait} seconds."
       return _sign_in_page(request, error, 429)
     if not right:

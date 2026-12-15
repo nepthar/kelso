@@ -130,9 +130,11 @@ Five pages:
 - **Settings**: the welcome message, how long a visitor stays signed in, when
   a lockdown starts and how long it lasts, and tokens.
 
-kelso collects the gateway's counts from `http://<main>:8002/metrics`. Each
-address's requests by hour, and every sign-in attempt, stay in `gateway.db`
-for 30 days.
+kelso collects the gateway's counts from `http://<main>:8002/metrics`. The
+Status page graphs the last 24 hours of them: requests, sign-in attempts, and
+throttled requests by app, meaning every `429` the gateway answers itself, with
+an app left out until it has been throttled. Each address's requests by hour,
+and every sign-in attempt, stay in `gateway.db` for 30 days.
 
 A token lets a program add or remove routes through the gateway's route API
 with `Authorization: Bearer <key>`. The key is shown once, when the token is
