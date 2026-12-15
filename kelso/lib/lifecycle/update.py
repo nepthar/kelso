@@ -17,7 +17,7 @@ from kelso.lib.configflow.app import app_config_request
 from kelso.lib.docker import pull_image
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle._common import logger
-from kelso.lib.lifecycle.load import LoadResult, load
+from kelso.lib.lifecycle.load import load
 from kelso.lib.lifecycle.run import start, stop
 from kelso.lib.lifecycle.updown import DEFAULT_WAIT, ensure_ready
 from kelso.lib.observations import NEWER_IMAGES
@@ -28,21 +28,21 @@ from kelso.lib.store import FAILED, STOPPED_BY_OPERATOR
 @dataclass(frozen=True)
 class UpdateResult:
   previous: str | None
-  load: LoadResult
+  version: str
   backup: str | None
   was_running: bool
   started: bool = False
 
-  def summary(self) -> str:
-    app = self.load.spec.app
-    version = self.load.spec.version
-    if self.previous == version:
+  def summary(self, app: AppID) -> str:
+    if self.previous == self.version:
       first = (
-        f"Reloaded {app} at {version}: its source changed without a new version number"
+        f"Reloaded {app} at {self.version}: its source changed without a new "
+        f"version number"
       )
     else:
       first = (
-        f"Updated {app} from {self.previous or 'an unrecorded version'} to {version}"
+        f"Updated {app} from {self.previous or 'an unrecorded version'} to "
+        f"{self.version}"
       )
     lines = [first]
     if self.backup:
@@ -51,7 +51,6 @@ class UpdateResult:
       lines.append(f"Restarted {app}")
     elif self.started:
       lines.append(f"Started {app}")
-    lines.extend(volume.warning() for volume in self.load.dropped_volumes)
     return "\n".join(lines)
 
 
@@ -131,7 +130,7 @@ def update(
     should_start = running or start_after
     with ctx.kelso_lock(by):
       try:
-        loaded = load(app, source, ctx, version_change=True)
+        load(app, source, ctx, version_change=True)
       except Exception as e:
         # Not the operator's stop, but `kelso up` and boot must leave it the same.
         store = ctx.app_store(app)
@@ -159,4 +158,4 @@ def update(
         start(app, ctx)
     if should_start:
       ensure_ready(app, wait=wait, backup=name)
-  return UpdateResult(previous, loaded, name, running, should_start)
+  return UpdateResult(previous, spec.version, name, running, should_start)

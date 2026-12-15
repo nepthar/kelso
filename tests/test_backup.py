@@ -12,6 +12,7 @@ from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.rootfs import ROOTFS_IMAGE, run_as_root
 from kelso.lib.restic import RESTIC_IMAGE
+from kelso.lib.store import ROUTES_UNPUBLISHED
 
 BASIC = "net.klso.basic-features"
 
@@ -291,8 +292,10 @@ def test_restore_replaces_config_and_backs_up_what_was_there(kelso_env):
 def test_restore_no_backup_takes_none_first(kelso_env):
   app_id = "ports-demo"
   assert kelso_env.run("load", app_id).returncode == 0
+  _ctx(kelso_env).app_store(app_id).set_meta(ROUTES_UNPUBLISHED, "old failure")
   backup_id = _back_up(kelso_env, app_id)
   restored = kelso_env.run("restore", app_id, backup_id, "-y", "--no-backup")
+  assert _ctx(kelso_env).app_store(app_id).get_meta(ROUTES_UNPUBLISHED) is None
   assert restored.returncode == 0, restored.stderr
   assert [b.reason for b in _backups(kelso_env, app_id)] == ["manual"]
 

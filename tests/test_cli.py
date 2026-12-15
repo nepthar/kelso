@@ -23,7 +23,7 @@ from kelso.lib.bundle import scan_bundles
 from kelso.lib.config import VAR_DIRS, VOLUME_KINDS, load_config, load_config_file
 from kelso.lib.docker import DockerError, DockerReturn
 from kelso.lib.doctor import STALE_METRICS_SECONDS, Finding, diagnose, kelsod_problems
-from kelso.lib.gateways import GatewayProviderUnreachable
+from kelso.lib.gateways import GatewayProviderError, GatewayProviderUnreachable
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.load import LoadTarget, load_source
 from kelso.lib.repo import Repo, parse_github_url
@@ -1515,6 +1515,57 @@ def test_an_unreachable_gateway_provider_does_not_stop_a_start(
   recovered = kelso_env.run("status", app)
   assert "no answer" not in recovered.stdout
   assert "https://photos.kelso.localhost" in recovered.stdout
+
+
+@pytest.mark.parametrize(
+  "action",
+  [
+    ("stop",),
+    ("load",),
+    ("reload",),
+    ("update",),
+    ("unload", "-y"),
+    ("rm", "-y"),
+    ("rm", "--reset", "-y"),
+  ],
+)
+def test_publication_errors_end_with_the_previous_run(kelso_env, action):
+  app = "routes-demo"
+  command = "start" if action == ("stop",) else "load"
+  assert kelso_env.run(command, app).returncode == 0
+  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  ctx.app_store(app).set_meta(ROUTES_UNPUBLISHED, "old failure")
+  done = kelso_env.run(*action, app)
+  assert done.returncode == 0, done.stderr
+  store = ctx.existing_app_store(app)
+  assert store is None or store.get_meta(ROUTES_UNPUBLISHED) is None
+
+
+def test_registration_error_replaces_an_old_failure_and_docker_failure_clears_it(
+  kelso_env, monkeypatch, stub_provider
+):
+  provider = stub_provider()
+  provider.register_route = Mock(
+    side_effect=GatewayProviderError("registration refused.")
+  )
+  app = "routes-demo"
+  assert kelso_env.run("load", app).returncode == 0
+  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  store = ctx.app_store(app)
+  store.set_meta(ROUTES_UNPUBLISHED, "old failure")
+  failed = kelso_env.run("start", app)
+  assert failed.returncode != 0
+  assert store.get_meta(ROUTES_UNPUBLISHED) == "registration refused."
+  status = kelso_env.run("status", app).stdout
+  assert "registration refused. " in status and "old failure" not in status
+  assert "https://photos.kelso.localhost" not in status
+
+  monkeypatch.setattr(
+    "kelso.lib.lifecycle.run.docker_run_command",
+    Mock(side_effect=DockerError(["compose", "up"], 1, "compose failed")),
+  )
+  assert kelso_env.run("start", app).returncode != 0
+  assert store.get_meta(ROUTES_UNPUBLISHED) is None
 
 
 def test_doctor_warns_about_a_running_app_whose_routes_are_not_published(kelso_env):

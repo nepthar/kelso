@@ -1,6 +1,7 @@
 from kelso.lib.describe import describe
 from kelso.lib.run_layout import load_run_data
 from kelso.lib.spec import AppSpec
+from kelso.lib.store import ROUTES_UNPUBLISHED
 from tests.conftest import spec_of
 from tests.test_api import ctx
 
@@ -60,6 +61,18 @@ def test_a_loaded_app(kelso_env):
   assert state.path == str(kelso_env.root / "volumes" / "data" / "probe" / "state")
   assert files.path == str(kelso_env.root / "external-data")
   assert files.bind == "media" and files.default_path is None
+
+
+def test_an_unassigned_route_does_not_show_a_provider_failure(kelso_env):
+  a_bundle(kelso_env)
+  assert kelso_env.run("config", "probe", "route.main=none").returncode == 0
+  assert kelso_env.run("load", "probe").returncode == 0
+  c = ctx()
+  spec = c.require_loaded_spec(c.resolve_app_id("probe"))
+  c.app_store(spec.app).set_meta(ROUTES_UNPUBLISHED, "stale")
+  description = describe(spec, load_run_data(spec, c), c)
+  assert not description.routes[0].providers
+  assert description.publication_error is None
 
 
 def test_a_bundle_that_is_not_loaded(kelso_env, tmp_path):

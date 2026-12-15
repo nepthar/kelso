@@ -24,5 +24,4 @@ class LoadJob(Job):
     ]
     if result.was_running:
       lines.append(f"Restarted {app}")
-    lines.extend(volume.warning() for volume in result.load.dropped_volumes)
     logger.info("\n".join(lines))

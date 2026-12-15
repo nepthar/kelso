@@ -272,7 +272,7 @@ def test_a_dropped_volume_keeps_its_data_and_is_reported(kelso_env, action):
   if isinstance(action, str):
     done = kelso_env.run(action, app_id)
     assert done.returncode == 0, done.stderr
-    report = done.stderr if action != "update" else done.stdout
+    report = done.stderr
   else:
     ctx = KelsoCtx(load_config_file(kelso_env.config))
     job = action.call({"app": app_id}, ctx, started_by="test")
@@ -281,8 +281,34 @@ def test_a_dropped_volume_keeps_its_data_and_is_reported(kelso_env, action):
 
   assert not (kelso_env.run_root / app_id / "volumes" / "data" / "two").exists()
   assert payload.read_text() == "still here"
-  assert report.count("Volume two is no longer declared") == 1
+  assert report.count(f"{app_id}: Volume two is no longer declared") == 1
   assert "declare two as a data volume again" in report
+
+
+@pytest.mark.parametrize("kind", ["data", "bulk", "temp", "logs", "host", "app"])
+def test_removed_volume_warnings_depend_on_who_owns_the_files(kelso_env, kind):
+  app = "vol-churn"
+  bundle = _write_bundle(
+    kelso_env, app, _volumes_manifest(f'old = {{ kind = "{kind}" }}')
+  )
+  if kind == "app":
+    (bundle / "old").mkdir()
+  if kind == "host":
+    (kelso_env.root / "external-data").mkdir()
+    assert kelso_env.run("config", app, "volume.old=media").returncode == 0
+  started = kelso_env.run("start", app)
+  assert started.returncode == 0, started.stderr
+  _write_bundle(kelso_env, app, _volumes_manifest(""))
+  done = kelso_env.run("reload", app)
+  assert done.returncode == 0, done.stderr
+  if kind == "app":
+    assert "Volume old" not in done.stderr
+  elif kind == "host":
+    assert "host directory was left untouched" in done.stderr
+  elif kind in ("temp", "logs"):
+    assert "remain until cleanup" in done.stderr
+  else:
+    assert f"declare old as a {kind} volume again" in done.stderr
 
 
 def test_an_added_volume_is_created_empty(kelso_env):

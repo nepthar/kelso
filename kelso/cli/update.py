@@ -85,7 +85,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
       start_after=args.start,
       wait=args.timeout,
     )
-    print(result.summary())
+    print(result.summary(app))
     return False
 
   if specs:

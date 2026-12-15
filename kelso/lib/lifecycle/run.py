@@ -43,7 +43,7 @@ from kelso.lib.run_layout import (
   write_compose,
 )
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import FAILED, ROUTES_UNPUBLISHED, STOPPED_BY_OPERATOR, AppStore
+from kelso.lib.store import FAILED, ROUTES_UNPUBLISHED, STOPPED_BY_OPERATOR
 from kelso.lib.util import now_ts
 
 
@@ -59,12 +59,6 @@ def recovery_lines(app_id: AppID, issues: tuple[ConfigIssue, ...]) -> list[str]:
 def _start_failed(app: AppID, ctx: KelsoCtx) -> None:
   ctx.app_store(app).set_meta(FAILED, True)
   record_app_action("start-failed", app, ctx)
-
-
-def clear_flags(store: AppStore, *flags: str) -> None:
-  for flag in flags:
-    if store.get_meta(flag):
-      store.set_meta(flag, None)
 
 
 def start(
@@ -86,7 +80,7 @@ def start(
       if routes_changed:
         take_down_routes(app, ctx)
       if routes_changed or any(issue.self_healing for issue in run_data.issues):
-        run_data, _ = materialize(spec, ctx)
+        run_data = materialize(spec, ctx)
       result = LoadResult(spec, run_data)
 
     spec, run_data = result.spec, result.run_data
@@ -108,6 +102,8 @@ def start(
       raise ValueError(f"App {app} is not loaded; run `kelso load {app}` first")
     write_compose(spec, run_data, ctx)
 
+    store = ctx.app_store(app)
+    store.clear_flags(ROUTES_UNPUBLISHED)
     unreachable: GatewayProviderUnreachable | None = None
     try:
       preflight_app_routes(run_data, ctx)
@@ -147,24 +143,24 @@ def start(
     except GatewayProviderUnreachable as e:
       unreachable = e
     except GatewayProviderError as e:
+      store.set_meta(ROUTES_UNPUBLISHED, str(e))
       _start_failed(app, ctx)
       raise ValueError(
-        f"{e}. Containers may still be running; run `kelso stop {app}` to stop them."
+        f"{str(e).rstrip('.')}. Containers may still be running; run `kelso stop {app}` to stop them."
       ) from e
     if unreachable:
+      store.set_meta(ROUTES_UNPUBLISHED, str(unreachable))
       logger.warning(
         "%s is running, but its routes are not published: %s. "
         "Run `kelso start %s` again once the gateway provider answers.",
         app,
-        unreachable,
+        str(unreachable).rstrip("."),
         app,
       )
 
-    store = ctx.app_store(app)
-    store.set_meta(ROUTES_UNPUBLISHED, str(unreachable) if unreachable else None)
     # Everything on file is now what runs; `changes_since_start` counts from here.
     store.set_meta("started_at", now_ts())
-    clear_flags(store, STOPPED_BY_OPERATOR, FAILED)
+    store.clear_flags(STOPPED_BY_OPERATOR, FAILED)
     record_app_action("started", app, ctx)
     return result
 
@@ -368,7 +364,7 @@ def stop(
       )
       unlink_host_volumes(state.run_path)
       store = ctx.app_store(app_id)
-      clear_flags(store, FAILED)
+      store.clear_flags(FAILED, ROUTES_UNPUBLISHED)
       if keep_stopped:
         store.set_meta(STOPPED_BY_OPERATOR, True)
       record_app_action(action, app_id, ctx)

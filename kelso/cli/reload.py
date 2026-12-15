@@ -1,5 +1,4 @@
 import argparse
-import logging
 
 from kelso.cli.batch import each, finish, resolve_apps
 from kelso.cli.load import review
@@ -8,8 +7,6 @@ from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import reload_app
 from kelso.lib.lifecycle.update import update_spec
 from kelso.lib.lifecycle.updown import DEFAULT_WAIT
-
-logger = logging.getLogger("kelso.cli")
 
 
 def register(subparsers) -> None:
@@ -48,8 +45,6 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     assert origin is not None
     dev = ctx.dev_source(app) is not None
     result = reload_app(app, origin, ctx, dev=dev)
-    for volume in result.load.dropped_volumes:
-      logger.warning(volume.warning())
     print(f"Reloaded {app} from {origin}")
     if result.was_running:
       print(f"Restarted {app}")

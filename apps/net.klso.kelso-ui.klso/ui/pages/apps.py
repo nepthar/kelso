@@ -88,7 +88,7 @@ def route_address(route):
 
 
 def _route_links(route):
-  providers = route.get("providers", []) if route.get("published_url") else []
+  providers = (route.get("providers") or []) if route.get("published_url") else []
   links = [(p.get("tag") or "", p["url"]) for p in providers if p.get("url")]
   if route.get("host_url"):
     links.append(("host port", route["host_url"]))

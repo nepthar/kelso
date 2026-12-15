@@ -119,5 +119,9 @@ def describe(
         bind=binds.get(name) if volume.kind == "host" else None,
       )
     )
-  error = store.get_meta(ROUTES_UNPUBLISHED) if store and routes else None
+  error = (
+    store.get_meta(ROUTES_UNPUBLISHED)
+    if store and any(route.providers for route in routes)
+    else None
+  )
   return AppDescription(tuple(routes), tuple(ports), tuple(volumes), error)

@@ -917,12 +917,13 @@ def test_failed_publication_keeps_the_host_link_and_explains_why(
   client, fake, monkeypatch
 ):
   for app in (fakekelsod.APP_DETAIL, fakekelsod.APPS[0]):
-    monkeypatch.setitem(app, "publication_error", "no answer")
+    monkeypatch.setitem(app, "publication_error", "no answer.")
     monkeypatch.setitem(app["routes"][0], "published_url", None)
   card = _tiles(client.get("/apps").text)["kelso-ui"]
   assert "Route publication failed" in card
   detail = client.get("/apps/kelso-ui").text
-  assert "no answer" in detail and "kelso start kelso-ui" in detail
+  assert "no answer. After fixing the problem, use Restart" in detail
+  assert "kelso start kelso-ui" in detail
   assert 'href="http://10.0.0.5:10001"' in detail
   for page in (card, detail):
     assert 'href="https://kelso.example.test"' not in page

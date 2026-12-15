@@ -139,8 +139,8 @@ def status_receipt(
     lines += _labeled_block("Routes:", route_lines(description))
     if description.publication_error:
       notes += (
-        f"Route publication failed at the last start: {description.publication_error}. "
-        f"Once the gateway answers, retry with `kelso start {app_id}`.",
+        f"Route publication failed at the last start: {description.publication_error.rstrip('.')}. "
+        f"After fixing the problem, retry with `kelso start {app_id}`.",
       )
   elif spec.routes and (subdomain := resolved_subdomain(spec, ctx)):
     lines.append(_labeled_line("Routes:", f"subdomain={subdomain}"))
