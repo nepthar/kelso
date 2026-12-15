@@ -9,7 +9,8 @@ whenever a design wants it.
 
 ## Philosophy
 
-Use these to choose between two designs.
+[The vision for Kelso](docs/vision.md) describes who we're building for.
+Use these principles to choose between two designs.
 
 - **Compute like it's 1997.** Hardware you own, data at home, your recovery
   phrase. Erase kelso and you still have a folder tree of Docker Compose
@@ -18,6 +19,13 @@ Use these to choose between two designs.
   business: no failover, multi-node scheduling or hundreds of users. Minutes of
   downtime for a backup or update are fine; corrupt data or an irreversible
   change is not. Trade uptime for simplicity and reversibility every time.
+- **The operator might be upstairs.** One person can run the host for
+  several people who use it and write apps. Someone can spend all afternoon
+  building an app with `kelso start --dev`, then call upstairs to ask
+  “Can you put this on the server?” Five minutes of the operator's help
+  to review and publish it is a complete workflow. Keep the edit loop
+  independent and make the handoff easy to review. The operator can run
+  the command without giving the author or their agent access to the host.
 - **Control without toil.** Separate *what* an app needs (its manifest) from
   *how* the host provides it (one-time host config).
 - **As simple as possible, no simpler.** Folders, text files, append-only
@@ -75,6 +83,12 @@ For the README, docs and UI.
 - **Refuse, don't orchestrate.** An unmet precondition raises an error naming
   the command that fixes it. No stop-and-restart, retry or workaround: this is
   the largest source of accidental complexity here.
+- **Count the interruptions.** Before adding a role, approval screen or
+  background job, walk through the simpler version. What would someone
+  have to remember, how often would they need help, and can it wait?
+  A first deployment can wait until dinner. A TV should play without
+  calling anyone, and a scheduled backup should run while everyone sleeps.
+  If the handoff keeps getting in the way, fix the part that costs time.
 - **Extend, don't copy.** Before writing a function, test or helper, find the
   one that already does most of it and change that. Two near-identical blocks
   are one function with a parameter; tests that differ only in inputs are one
@@ -163,7 +177,9 @@ Read the changed code, not just the diff. Run the full suite (`uv run pytest
 5. **Not as simple as possible.** Code to delete, the long way round, hardening
    against what hasn't happened, a shape that blocks the roadmap's next step.
 6. **Fit** with Philosophy and Conventions, names and comments included.
-7. **In a service that must be fast:** what blocks the event loop, measured.
+7. **Who waits, and how often?** A Docker call during a manual start may
+   be cheap enough. The same delay on every page load matters. In a busy
+   service, measure whether the work blocks unrelated requests too.
 
 Say what was run where (tests, a live host, a browser) and what was only read.
 A small wart is fine on `devel` when its fix is the next change, not on `main`.
