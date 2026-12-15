@@ -198,7 +198,7 @@ A path of a route the gateway asks whether a client's own app token is real,
 so the app vouches for the client where the gateway cannot sign it in.
 
 **Sign-in host**:
-The gateway's `auth.<domain>`. Visitors sign in here with a domain account
+The gateway's `home.<domain>`. Visitors sign in here with a domain account
 or passcode, see the apps they can open, and sign out.
 _Avoid_: login page, portal
 

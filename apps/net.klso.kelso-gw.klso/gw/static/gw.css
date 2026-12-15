@@ -49,14 +49,17 @@ main.solo.top:has(> .box) { justify-content: flex-start; }
 .who { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .who-actions { display: flex; align-items: center; gap: 6px; }
 .box.wide form.fields { align-items: stretch; max-width: 22rem; }
-.app-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 8px; padding: 10px 12px; }
-.app-card, .app-card:visited {
-  display: flex; flex-direction: column; gap: 1px; padding: 8px 10px; color: var(--ink); text-decoration: none;
-  border: 1px solid var(--line-strong); border-radius: 3px; overflow-wrap: anywhere;
-}
-.app-card:hover { background: var(--strip); border-color: var(--ink); }
-.app-card b { font-size: 14px; }
-.app-card .mono { color: var(--link); }
+.app-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 8px; padding: 10px 12px; }
+.box:not(.wide) .app-cards { padding: 0; }
+.app-card { display: flex; flex-direction: column; border: 1px solid var(--line-strong); border-radius: 3px; overflow: hidden; overflow-wrap: anywhere; }
+.app-link, .app-link:visited { display: block; padding: 6px 10px; color: var(--ink); text-decoration: none; }
+.app-link:only-child { flex: 1; }
+.app-link + .app-link { border-top: 1px solid var(--strip); }
+a.app-link:hover { background: var(--strip); }
+.app-link > span, .app-link > span > * { display: block; }
+.app-main { display: flex; align-items: flex-start; gap: 8px; padding-block: 8px; }
+.app-link b { font-size: 14px; }
+.app-link .mono { color: var(--link); }
 
 /* --- Status: History and the live request log ------------------------------ */
 /* kelso-ui's graph leaves a gutter for its scale; these have none. */

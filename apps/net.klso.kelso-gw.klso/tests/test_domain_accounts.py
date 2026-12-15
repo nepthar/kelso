@@ -1,10 +1,12 @@
 import asyncio
 import re
 
+import pytest
 from conftest import add_mealie, add_wiki
 from fastapi.testclient import TestClient
 from page_checks import check_page
 from test_visitor import AUTH, INTERNET, MEALIE_HOST, asked, forward_auth, state_cookie
+from visitor import app_card
 
 MEALIE = "net.klso.mealie"
 PASSWORD = "long enough"
@@ -306,3 +308,81 @@ def test_wrong_passwords_from_the_internet_lock_domain_sign_in_down(gateway, vis
   metrics = TestClient(gateway.metrics_app).get("/metrics").text.splitlines()
   assert 'gw_throttled_total{app="domain sign-in"} 1' in metrics
   assert sign_in_from("10.0.0.10").status_code == 303
+
+
+@pytest.mark.parametrize(
+  "routes, account, opens, others",
+  [
+    ({"recipes": ("kitchen", None)}, None, "recipes/", []),
+    (
+      {"admin-notes": ("admin", None), "notes": ("main", None)},
+      None,
+      "notes/",
+      ["admin-notes/"],
+    ),
+    (
+      {"notes": ("main", ["boss"]), "pad": ("pad", ["steve"])},
+      "steve",
+      "pad/.kelso/open",
+      [],
+    ),
+    (
+      {"music": ("music", None), "tv": ("tv", [])},
+      "steve",
+      None,
+      ["music/", "tv/.kelso/open"],
+    ),
+    ({"notes": ("main", ["boss"])}, "steve", None, []),
+  ],
+)
+def test_an_app_card_opens_main_or_the_only_route_the_account_can_use(
+  gateway, visitor, routes, account, opens, others
+):
+  for sub, (name, accounts) in routes.items():
+    sign_in = None if accounts is None else {"level": "header", "accounts": accounts}
+    gateway.store.put_route(
+      sub, "a.b.notes", "example.com", "10.0.0.5", 80, "http", sign_in, "kelso", name
+    )
+  app = gateway.routes.loaded()["a.b.notes"]
+  card = app_card(app, gateway.store.access(app.id), account)
+
+  def url(path):
+    return "https://" + path.replace("/", ".example.com/", 1)
+
+  assert (card.opens and card.opens.url) == (opens and url(opens))
+  assert [link.url for link in card.others] == [url(path) for path in others]
+
+  uid = add_johnny(gateway, account=False)
+  store = gateway.store
+  store.put_grant(uid, app.id, account)
+  asyncio.run(store.add_passcode(app.id, "door", "secret12", account))
+  granted, _ = store.new_visitor_session("10.0.0.9", "", uid)
+  guest, sid = store.new_visitor_session("10.0.0.9", "")
+  store.sign_in(sid, app.id, store.passcodes()[0]["id"])
+  for token in (granted, guest):
+    cookie = {"cookie": f"{gateway.web.visitor_cookie}={token}"}
+    page = visitor.get(f"{AUTH}/", headers=cookie).text
+    assert re.findall(r'class="app-link.*? href="(.*?)"', page) == [
+      link.url for link in (card.opens, *card.others) if link
+    ]
+    assert ("Ask whoever runs" in page) == (not opens and not others)
+
+
+def test_an_app_account_is_not_sent_when_the_auth_gateway_is_off(gateway):
+  add_mealie(gateway, auth=False)
+  app = gateway.routes.loaded()[MEALIE]
+  card = app_card(app, gateway.store.access(MEALIE), "nobody")
+  assert card.opens.url == f"https://{MEALIE_HOST}/" and card.opens.account is None
+
+
+def test_icons_are_only_for_apps_the_visitor_may_use(gateway, visitor):
+  add_johnny(gateway)
+  add_wiki(gateway)
+  gateway.app_icon = lambda app_id: ("image/png", b"png")
+  assert visitor.get(f"{AUTH}/icons/{MEALIE}").status_code == 404
+  sign_in(visitor)
+  icon = visitor.get(f"{AUTH}/icons/{MEALIE}")
+  assert icon.content == b"png"
+  assert icon.headers["content-security-policy"].startswith("sandbox;")
+  assert visitor.get(f"{AUTH}/icons/net.klso.wiki").status_code == 404
+  assert visitor.get(f"https://{MEALIE_HOST}/icons/{MEALIE}").status_code == 404

@@ -206,7 +206,7 @@ the app from the sign-in host signs them in again.
 
 ## What a visitor sees
 
-A visitor to an app whose auth gateway is on is sent to `https://auth.<domain>`,
+A visitor to an app whose auth gateway is on is sent to `https://home.<domain>`,
 types a passcode or signs in with a domain account, and lands in the app. A
 sign-in ends after 14 days without a visit. An app with no passcode and no
 grant says that no one can sign in to it yet.
@@ -215,10 +215,16 @@ The sign-in host's front page shows:
 
 - **Signed out**: "Welcome to `<domain>`" (changed under Settings) and the
   username and password form.
-- **Signed in with a passcode**: which app it opens, its address, and Sign out.
+- **Signed in with a passcode**: a card for the app it opens, and Sign out.
 - **Signed in with a domain account**: a card for each granted app. Settings,
   beside Sign out, has its name, email and password, and every browser it is
   signed in from.
+
+A card opens the app's `main` route, or its only route. Its other routes are
+listed below. An app with several routes and no `main` lists them all. A route
+whose `accounts` leaves out the visitor's app account is not shown, and a card
+with no route left says to ask whoever runs the gateway. The gateway does not
+know which routes are for admins, so every visitor with a grant sees them.
 
 The sign-in host says "username" and "user" to visitors; everywhere else it is
 a domain account.

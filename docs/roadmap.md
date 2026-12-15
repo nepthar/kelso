@@ -102,10 +102,8 @@ Smaller 0.6 work, roughly by priority.
 
 Timing is open.
 
-- **A home page at `home.<domain>`.** Build on the signed-in app list at
-  `auth.<domain>`. Discover apps from routes and grants, use the icon service
-  and show a single direct link when a person has one route to an app.
-  Show the operator who can get in from home and from the internet.
+- **A home page at `home.<domain>`.** The app list is there, with
+  icons and a direct link to each app's main route. Show the operator who can get in from home and from the internet.
 - **Simpler sign-in.** Keep one section per route. Explain who vouches for
   whom and let a shared page grow into an app that reads `Remote-User`.
   Keep client-specific work in the bundle.

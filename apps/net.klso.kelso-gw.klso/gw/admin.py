@@ -26,13 +26,6 @@ from presentation import STATIC
 import apps
 
 log = logging.getLogger("kelso.gw")
-DRAWN_ICON = STATIC / "icons" / "app.svg"
-# Icons come from apps but are served from this origin: they must not run anything.
-ICON_HEADERS = {
-  "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
-  "X-Content-Type-Options": "nosniff",
-  "Cache-Control": "private, max-age=60",
-}
 USERNAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 SUBDOMAIN = re.compile(
   r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*"
@@ -122,7 +115,6 @@ def build_admin(gw) -> FastAPI:
   kelsod = gw.kelsod
   cfg = gw.config
   shown_once: dict[tuple[str, str], str] = {}
-  icon_slots = asyncio.Semaphore(2)
 
   admin = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
   admin.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -376,11 +368,7 @@ def build_admin(gw) -> FastAPI:
 
   @admin.get("/admin/icons/{app_id}")
   async def admin_icon(app_id: str):
-    # Shares the default executor with sign-ins; take only a little of it.
-    async with icon_slots:
-      found = await asyncio.to_thread(gw.app_icon, app_id)
-    kind, body = found or ("image/svg+xml", DRAWN_ICON.read_bytes())
-    return Response(body, media_type=kind, headers=ICON_HEADERS)
+    return await gw.icon_response(app_id)
 
   @admin.get("/admin/routes/new")
   async def admin_new_route(request: Request):

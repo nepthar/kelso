@@ -94,3 +94,21 @@
   <button{{ ' class="default"' | safe if not app or only }}>Sign in</button>
 </form>
 {%- endmacro %}
+
+{#- An app on the sign-in host's front page, from visitor.AppCard. -#}
+{% macro app_card(c) -%}
+{% macro as_who(link) %}{{ "as " ~ link.account if link.account else "its own sign-in" }}{% endmacro %}
+<div class="app-card">
+  {% set tag = "a" if c.opens else "div" %}
+  <{{ tag }} class="app-link app-main"{% if c.opens %} href="{{ c.opens.url }}"{% endif %}>
+    <img class="app-icon" src="/icons/{{ c.app.id | urlencode }}" alt="">
+    <span><b>{{ c.app.name }}</b>
+    {% if c.opens %}<span class="mono">{{ c.opens.host }}</span>
+    <span class="muted">{{ as_who(c.opens) }}</span>
+    {% elif not c.others %}<span class="muted">No address here takes your account. Ask whoever runs this gateway.</span>{% endif %}</span>
+  </{{ tag }}>
+  {% for link in c.others %}
+  <a class="app-link" href="{{ link.url }}"><span class="mono">{{ link.host }}</span><span class="muted">{{ link.route }} · {{ as_who(link) }}</span></a>
+  {% endfor %}
+</div>
+{%- endmacro %}

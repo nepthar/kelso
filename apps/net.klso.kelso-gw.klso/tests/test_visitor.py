@@ -25,7 +25,7 @@ from starlette.testclient import TestClient
 
 import apps
 
-AUTH = "https://auth.example.com"
+AUTH = "https://home.example.com"
 MEALIE_HOST = "mealie.example.com"
 WIKI_HOST = "wiki.example.com"
 STATE = "__Host-kelso_gw_state"
@@ -103,10 +103,7 @@ def test_sign_in_as_account(gateway, visitor):
   assert forward_auth(visitor, MEALIE_HOST, f"kelso_gw_host={token}").status_code == 302
 
   home = visitor.get(f"{AUTH}/")
-  assert (
-    "Accessing" in home.text
-    and f'href="https://{MEALIE_HOST}/.kelso/open"' in home.text
-  )
+  assert f'href="https://{MEALIE_HOST}/.kelso/open"' in home.text
 
 
 def test_pass_through_sends_only_cookies(gateway, visitor):

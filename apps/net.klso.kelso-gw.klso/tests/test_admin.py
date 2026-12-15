@@ -96,7 +96,7 @@ def test_status_lists_domains_and_ends_a_visitor_session(gateway, admin, visitor
   sign_in(visitor)
   page = check_page(admin, "/admin/status").text
   assert "*.example.com" in page and "mealie.example.com" in page
-  assert "auth.example.com" in page and "with k" in page
+  assert "home.example.com" in page and "with k" in page
   assert "Let&#39;s Encrypt, by DNS-01" in page and "Traefik, self-signed" in page
   ((session, _),) = gateway.store.visitor_sessions()
   assert admin.post(f"/admin/sessions/{session['id']}/end").status_code == 303
@@ -265,10 +265,10 @@ def test_route_api_auth_crud_and_conflicts(gateway, api):
   assert gateway.store.access("net.klso.mealie").auth
   listed = api.get("/api/routes").json()
   assert listed["domain"] == "example.com"
-  assert listed["auth_subdomain"] == "auth"
+  assert listed["auth_subdomain"] == "home"
   assert len(listed["routes"]) == 1 and listed["routes"][0]["subdomain"] == "mealie"
 
-  assert api.put("/api/routes/auth", json=payload).status_code == 409
+  assert api.put("/api/routes/home", json=payload).status_code == 409
   assert (
     api.put("/api/routes/mealie", json=payload | {"app": "net.klso.other"}).status_code
     == 409
@@ -346,7 +346,7 @@ def test_admin_refuses_a_bad_route_and_removes_a_kelso_route(gateway, admin):
   add_mealie(gateway)
   for bad in (
     {"subdomain": "a b", "address": "10.0.0.20", "port": "80"},
-    {"subdomain": "auth", "address": "10.0.0.20", "port": "80"},
+    {"subdomain": "home", "address": "10.0.0.20", "port": "80"},
     {"subdomain": "mealie", "address": "10.0.0.20", "port": "80"},
     {"subdomain": "nas", "address": "http://x/", "port": "80"},
     {"subdomain": "nas", "address": "10.0.0.20", "port": "70000"},
