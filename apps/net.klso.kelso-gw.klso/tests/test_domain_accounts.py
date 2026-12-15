@@ -32,7 +32,11 @@ def post(client, path, **data):
 
 
 def test_a_domain_account_signs_in_and_sees_its_apps(gateway, visitor):
-  add_johnny(gateway)
+  uid = add_johnny(gateway)
+  gateway.store.put_route(
+    "bread", "sh.parker.bread", "example.com", "10.0.0.5", 80, "http", None, "kelso"
+  )
+  gateway.store.put_grant(uid, "sh.parker.bread", None)
   signed_out = visitor.get(f"{AUTH}/")
   assert 'name="username"' in signed_out.text
   assert "Welcome to example.com" in signed_out.text
@@ -43,6 +47,8 @@ def test_a_domain_account_signs_in_and_sees_its_apps(gateway, visitor):
   assert (
     f'href="https://{MEALIE_HOST}/.kelso/open"' in home.text and "as steve" in home.text
   )
+  # By the name shown, not the app id.
+  assert re.findall(r"<b>(.*?)</b>", home.text) == ["bread", "mealie"]
 
   assert post(visitor, "/sign-out").status_code == 303
   assert 'name="username"' in visitor.get(f"{AUTH}/").text
@@ -362,7 +368,7 @@ def test_an_app_card_opens_main_or_the_only_route_the_account_can_use(
   for token in (granted, guest):
     cookie = {"cookie": f"{gateway.web.visitor_cookie}={token}"}
     page = visitor.get(f"{AUTH}/", headers=cookie).text
-    assert re.findall(r'class="app-link.*? href="(.*?)"', page) == [
+    assert re.findall(r'class="(?:app-main|out)" href="(.*?)"', page) == [
       link.url for link in (card.opens, *card.others) if link
     ]
     assert ("Ask whoever runs" in page) == (not opens and not others)
@@ -375,14 +381,23 @@ def test_an_app_account_is_not_sent_when_the_auth_gateway_is_off(gateway):
   assert card.opens.url == f"https://{MEALIE_HOST}/" and card.opens.account is None
 
 
-def test_icons_are_only_for_apps_the_visitor_may_use(gateway, visitor):
-  add_johnny(gateway)
+@pytest.mark.parametrize("by_passcode", [False, True])
+def test_icons_are_only_for_apps_the_visitor_may_use(gateway, visitor, by_passcode):
+  uid = add_johnny(gateway)
+  store = gateway.store
   add_wiki(gateway)
   gateway.app_icon = lambda app_id: ("image/png", b"png")
   assert visitor.get(f"{AUTH}/icons/{MEALIE}").status_code == 404
-  sign_in(visitor)
-  icon = visitor.get(f"{AUTH}/icons/{MEALIE}")
-  assert icon.content == b"png"
-  assert icon.headers["content-security-policy"].startswith("sandbox;")
-  assert visitor.get(f"{AUTH}/icons/net.klso.wiki").status_code == 404
-  assert visitor.get(f"https://{MEALIE_HOST}/icons/{MEALIE}").status_code == 404
+  token, sid = store.new_visitor_session("10.0.0.9", "", None if by_passcode else uid)
+  if by_passcode:
+    asyncio.run(store.add_passcode(MEALIE, "door", "secret12", None))
+    store.sign_in(sid, MEALIE, store.passcodes()[0]["id"])
+  cookie = {"cookie": f"{gateway.web.visitor_cookie}={token}"}
+
+  def icon(app, host=AUTH):
+    return visitor.get(f"{host}/icons/{app}", headers=cookie)
+
+  assert icon(MEALIE).content == b"png"
+  assert icon(MEALIE).headers["content-security-policy"].startswith("sandbox;")
+  assert icon("net.klso.wiki").status_code == 404
+  assert icon(MEALIE, f"https://{MEALIE_HOST}").status_code == 404

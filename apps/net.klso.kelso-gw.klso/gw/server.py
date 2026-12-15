@@ -22,10 +22,11 @@ import visitor
 import web
 from fastapi import Response
 from presentation import STATIC
+from shared import Shared
 
 import apps
 
-DRAWN_ICON = STATIC / "icons" / "app.svg"
+DRAWN_ICON = ("image/svg+xml", (STATIC / "icons" / "app.svg").read_bytes())
 # Icons come from apps but are served from this origin: they must not run anything.
 ICON_HEADERS = {
   "Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'",
@@ -124,14 +125,21 @@ class Gateway:
     self.admin = admin.build_admin(self)
     self.metrics_app = metrics.build_metrics(self)
     self._icon_slots = asyncio.Semaphore(2)
+    self._icon_fills = Shared()
     self.app_icon = lambda app_id: apps.app_icon(config.app_socket, app_id)
 
   async def icon_response(self, app_id: str) -> Response:
+    found = None
+    # This host's kelsod only knows its own apps.
+    if not app_id.startswith(apps.OWN) and "@" not in app_id:
+      found = await self._icon_fills.ask(app_id, lambda: self._fetch_icon(app_id))
+    kind, body = found or DRAWN_ICON
+    return Response(body, media_type=kind, headers=ICON_HEADERS)
+
+  async def _fetch_icon(self, app_id: str) -> tuple[str, bytes] | None:
     # Shares the default executor with sign-ins; take only a little of it.
     async with self._icon_slots:
-      found = await asyncio.to_thread(self.app_icon, app_id)
-    kind, body = found or ("image/svg+xml", DRAWN_ICON.read_bytes())
-    return Response(body, media_type=kind, headers=ICON_HEADERS)
+      return await asyncio.to_thread(self.app_icon, app_id)
 
   def write_traefik(self) -> None:
     traefik.write_traefik(

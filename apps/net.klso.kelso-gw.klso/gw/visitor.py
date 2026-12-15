@@ -502,11 +502,12 @@ def build_visitor(gw) -> FastAPI:
 
   def _app_cards(sign_ins) -> list[AppCard]:
     loaded_apps = routes.loaded()
-    return [
+    cards = [
       app_card(loaded_apps[row["app"]], store.access(row["app"]), row["account"])
       for row in sign_ins
       if row["app"] in loaded_apps
     ]
+    return sorted(cards, key=lambda c: (c.app.name, c.app.id))
 
   def _home(request, error="", status=200):
     session = _visitor_session(request)

@@ -51,7 +51,7 @@ destination's certificate is not checked. A name may be nested, such as
 `dns_api_token` is a Cloudflare API token. Traefik uses it to look up the
 zone's id and to write a `_acme-challenge` TXT record whenever it gets or
 renews the certificate, about every 60 days. Make one that reaches only the
-zone holding `<domain>`: for `home.example.com` that is `example.com`, so the
+zone holding `<domain>`: for `apps.example.com` that is `example.com`, so the
 token can change every record in `example.com`.
 
 In Cloudflare's dashboard, under My Profile, API Tokens, Create Token, start
@@ -221,7 +221,8 @@ The sign-in host's front page shows:
   signed in from.
 
 A card opens the app's `main` route, or its only route. Its other routes are
-listed below. An app with several routes and no `main` lists them all. A route
+small links under it, by route name. An app with several routes and no `main`
+has only those. A route
 whose `accounts` leaves out the visitor's app account is not shown, and a card
 with no route left says to ask whoever runs the gateway. The gateway does not
 know which routes are for admins, so every visitor with a grant sees them.

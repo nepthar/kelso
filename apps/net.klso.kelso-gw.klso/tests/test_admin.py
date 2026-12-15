@@ -644,10 +644,27 @@ def test_the_routes_page_shows_each_apps_icon_from_kelsod(gateway, admin):
   assert asked == ["net.klso.mealie"]
 
 
-def test_an_app_kelsod_has_no_icon_for_is_drawn(gateway, admin):
-  icon = admin.get("/admin/icons/route:wiki")
+@pytest.mark.parametrize(
+  "app, asks", [("a.b.wiki", True), ("route:wiki", False), ("a.b.wiki@dev1", False)]
+)
+def test_an_app_kelsod_has_no_icon_for_is_drawn(gateway, admin, app, asks):
+  asked = []
+  gateway.app_icon = asked.append
+  icon = admin.get(f"/admin/icons/{app}")
+  assert bool(asked) == asks
   assert icon.headers["content-type"] == "image/svg+xml"
   assert icon.content.startswith(b"<svg")
+
+
+def test_callers_asking_for_one_icon_at_once_share_one_fetch(gateway):
+  asked = []
+  gateway.app_icon = lambda app_id: time.sleep(0.05) or asked.append(app_id)
+
+  async def ask():
+    await asyncio.gather(*(gateway.icon_response("a.b.wiki") for _ in range(3)))
+
+  asyncio.run(ask())
+  assert asked == ["a.b.wiki"]
 
 
 def test_icons_need_the_admin(gateway):

@@ -52,14 +52,13 @@ main.solo.top:has(> .box) { justify-content: flex-start; }
 .app-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 8px; padding: 10px 12px; }
 .box:not(.wide) .app-cards { padding: 0; }
 .app-card { display: flex; flex-direction: column; border: 1px solid var(--line-strong); border-radius: 3px; overflow: hidden; overflow-wrap: anywhere; }
-.app-link, .app-link:visited { display: block; padding: 6px 10px; color: var(--ink); text-decoration: none; }
-.app-link:only-child { flex: 1; }
-.app-link + .app-link { border-top: 1px solid var(--strip); }
-a.app-link:hover { background: var(--strip); }
-.app-link > span, .app-link > span > * { display: block; }
-.app-main { display: flex; align-items: flex-start; gap: 8px; padding-block: 8px; }
-.app-link b { font-size: 14px; }
-.app-link .mono { color: var(--link); }
+.app-main, .app-main:visited { display: flex; flex: 1; align-items: flex-start; gap: 8px; padding: 8px 10px; color: var(--ink); text-decoration: none; }
+a.app-main:hover { background: var(--strip); }
+.app-main > span, .app-main > span > * { display: block; }
+.app-main b { font-size: 14px; }
+.app-main .mono { color: var(--link); }
+/* In line with the name, past the icon. */
+.app-others { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 0 10px 8px 42px; }
 
 /* --- Status: History and the live request log ------------------------------ */
 /* kelso-ui's graph leaves a gutter for its scale; these have none. */

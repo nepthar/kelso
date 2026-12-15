@@ -7,7 +7,7 @@ network_mode = "open"
 run_group    = "network"
 
 [config]
-domain        = { desc = "Your domain, such as home.example.com" }
+domain        = { desc = "Your domain, such as apps.example.com" }
 acme_email    = { desc = "Let's Encrypt writes here before a certificate expires" }
 dns_provider  = { default = "cloudflare", desc = "Who hosts the domain's DNS. Known: cloudflare" }
 dns_api_token = { secret = true, desc = "A token from the DNS provider that may edit the domain's records" }
@@ -32,7 +32,7 @@ acme    = { kind = "data", desc = "The domain's certificate and its Let's Encryp
 
 [connections]
 sign_in = { kind = "kelso.sign_in", desc = "Starts app sign-ins for apps whose bundle declares [sign_in.<route>]" }
-app     = { kind = "kelso.app", desc = "Reads this gateway's recorded metrics for the Status page, and app icons for the Routes page" }
+app     = { kind = "kelso.app", desc = "Reads this gateway's recorded metrics for the Status page, and app icons for its pages" }
 
 [run.main]
 image   = "ghcr.io/astral-sh/uv:0.9.30-python3.12-bookworm-slim"
