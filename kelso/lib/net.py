@@ -4,6 +4,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from kelso.lib import kproxy
+from kelso.lib.app_config import resolved_network_mode
 from kelso.lib.apps import AppID
 from kelso.lib.connections import HttpConnection, WebConnection, network_connections
 from kelso.lib.docker import DockerError, docker_output
@@ -37,11 +38,8 @@ def kproxy_admin(app: AppID, ctx: KelsoCtx, method: str, path: str, body=None) -
   return json.loads(out) if out.strip() else None
 
 
-def is_proxied_and_running(spec: AppSpec, ctx: KelsoCtx) -> bool:
-  data = load_run_data(spec, ctx)
-  return data.network_mode in PROXIED_MODES and bool(
-    ctx.run_state(spec.app).running_count
-  )
+def _proxy_running(app: AppID, mode: str, ctx: KelsoCtx) -> bool:
+  return mode in PROXIED_MODES and bool(ctx.run_state(app).running_count)
 
 
 def decide(spec: AppSpec, host: str, verdict: str | None, ctx: KelsoCtx) -> str:
@@ -59,7 +57,7 @@ def decide_many(
   store = ctx.app_store(spec.app)
   for name, verdict in named.items():
     store.set_host(name, verdict)
-  if named and is_proxied_and_running(spec, ctx):
+  if named and _proxy_running(spec.app, resolved_network_mode(spec, store), ctx):
     restricted = load_run_data(spec, ctx).restricted
     assert restricted is not None
     kproxy_admin(spec.app, ctx, "PUT", "/rules", kproxy.rules_json(restricted.rules))
@@ -129,23 +127,27 @@ def listed_as(spec: AppSpec, domain: str) -> str | None:
 
 
 def net_view(spec: AppSpec, ctx: KelsoCtx) -> dict[str, Any]:
-  mode = network_mode(spec, ctx)
-  decided = ctx.app_store(spec.app).list_hosts()
+  store = ctx.app_store(spec.app)
+  mode = resolved_network_mode(spec, store)
+  decided = store.list_hosts()
   stats: Mapping[str, Any] = {}
   pending: list[Any] = []
+  waiting_at_stop: list[str] = []
   source = None
-  if is_proxied_and_running(spec, ctx):
+  if _proxy_running(spec.app, mode, ctx):
     pending = kproxy_admin(spec.app, ctx, "GET", "/pending") or []
     stats = kproxy_admin(spec.app, ctx, "GET", "/stats") or {}
     source = "live"
   elif mode in PROXIED_MODES and (last := last_run(spec.app, ctx)) is not None:
     stats = last.get("stats") or {}
+    waiting_at_stop = [p["domain"] for p in last.get("pending") or []]
     source = "last_run"
   return {
     "network_mode": mode,
     "manifest_mode": spec.network_mode,
     "proxied": mode in PROXIED_MODES,
     "source": source,
+    "waiting_at_stop": waiting_at_stop,
     "rows": domain_rows(spec, stats, pending, decided),
   }
 

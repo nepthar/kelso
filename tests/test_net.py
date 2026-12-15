@@ -123,6 +123,9 @@ def test_saved_denials_apply_in_watch_but_not_open(kelso_env):
   assert kelso_env.run("config", APP, "network.mode=open").returncode == 0
   card = kelso_env.run("status", APP, "--all").stdout
   assert "fonts.gstatic.com" not in card
+  shown = kelso_env.run("net", APP)
+  assert "Your decisions apply once it is" in shown.stdout
+  assert "denied by you" in shown.stdout
 
 
 def test_a_decision_reaches_a_running_kproxy_at_once(kelso_env):
@@ -169,6 +172,7 @@ def test_net_shows_pending_and_traffic_by_domain(kelso_env):
   out = shown.stdout
   assert "ask — unlisted hosts wait for your approval" in out
   assert "tmdb.org  image.tmdb.org" in out
+  assert "Traffic since kproxy started:" in out
   assert f"kelso net {APP} allow|deny tmdb.org" in out
   lines = {line.split()[0]: line for line in out.splitlines() if line.strip()}
   assert "listed (weather)" in lines["weather.com"]
@@ -277,6 +281,16 @@ def test_a_stopped_app_shows_its_last_run(kelso_env):
   assert rows["example-site.org"]["conns"] == 1
   assert "held.net" not in rows
   assert "main" not in rows
+  assert view["waiting_at_stop"] == ["held.net"]
+
+  shown = kelso_env.run("net", APP)
+  assert shown.returncode == 0, shown.stderr
+  assert "Traffic in its last run:" in shown.stdout
+  assert "Still waiting when it stopped: held.net" in shown.stdout
+  assert "Waiting for you" not in shown.stdout
+  assert 'example_site = { kind = "web", hosts = ["example-site.org"] }' in shown.stdout
+  assert "weather = {" not in shown.stdout
+  assert _admin_calls(kelso_env) == []
 
 
 def test_the_network_mode_is_an_app_option(kelso_env):

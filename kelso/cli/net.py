@@ -6,16 +6,7 @@ from tabulate import tabulate
 
 from kelso.lib.access import access_card
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.manifest import PROXIED_MODES
-from kelso.lib.net import (
-  decide,
-  domain_rows,
-  is_proxied_and_running,
-  kproxy_admin,
-  last_run,
-  listed_as,
-)
-from kelso.lib.run_layout import load_run_data
+from kelso.lib.net import decide, net_view
 from kelso.lib.spec import AppSpec
 from kelso.lib.util import fmt_size
 
@@ -55,77 +46,60 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
 
 
 def _show(spec: AppSpec, ctx: KelsoCtx) -> None:
-  data = load_run_data(spec, ctx)
   for item in access_card(spec, ctx):
     if item.category != "Outbound":
       continue
     print(item.summary if item.level != "danger" else f"[DANGER] {item.summary}")
     for detail in item.details:
       print(f"  {detail}")
-  decided = ctx.app_store(spec.app).list_hosts()
-  if data.network_mode not in PROXIED_MODES:
+
+  view = net_view(spec, ctx)
+  rows = view["rows"]
+  if not view["proxied"]:
     print(
       f"\nNot behind kproxy, so nothing is counted. To see what it reaches: "
       f"kelso config {spec.app} network.mode=watch"
     )
-    if decided:
+    if any(row["verdict"] for row in rows):
       print("\nYour decisions apply once it is:")
-      print(_table(spec, {}, decided))
+      print(_table(rows))
     return
-  if not is_proxied_and_running(spec, ctx):
+
+  if view["source"] != "live":
     print(f"\nNot running: kelso start {spec.app}")
-    last = last_run(spec.app, ctx)
-    if last is not None:
-      print("\n" + summary(spec, last, decided, data.network_mode))
-    elif decided:
-      print("\n" + _table(spec, {}, decided))
+    if view["source"] == "last_run":
+      print("\nTraffic in its last run:")
+      print(_table(rows))
+      if previous := view["waiting_at_stop"]:
+        print(f"Still waiting when it stopped: {', '.join(previous)}")
+      _suggestions(spec, rows, view["network_mode"])
     return
 
-  pending = kproxy_admin(spec.app, ctx, "GET", "/pending") or []
-  if pending:
+  waiting = [row for row in rows if row["waiting"]]
+  if waiting:
     print("\nWaiting for you (each connection is held up to 60s):")
-    rows = [(p["domain"], ", ".join(sorted(p["hosts"]))) for p in pending]
-    print(tabulate(rows, headers=["DOMAIN", "HOSTS"], tablefmt="simple"))
-    print(f"Decide with: kelso net {spec.app} allow|deny {pending[0]['domain']}")
-  stats = kproxy_admin(spec.app, ctx, "GET", "/stats") or {}
+    hosts = [(row["domain"], ", ".join(row["hosts"])) for row in waiting]
+    print(tabulate(hosts, headers=["DOMAIN", "HOSTS"], tablefmt="simple"))
+    print(f"Decide with: kelso net {spec.app} allow|deny {waiting[0]['domain']}")
   print("\nTraffic since kproxy started:")
-  print(_table(spec, stats, decided))
+  print(_table(rows))
 
 
-def summary(
-  spec: AppSpec,
-  last: Mapping[str, Any],
-  decided: Mapping[str, str],
-  mode: str,
-) -> str:
-  stats = last.get("stats") or {}
-  lines = ["Traffic in its last run:", _table(spec, stats, decided)]
-  pending = [p["domain"] for p in last.get("pending") or []]
-  if pending:
-    lines.append(f"Still waiting when it stopped: {', '.join(pending)}")
-  unlisted = sorted(
-    domain
-    for domain, listeners in stats.items()
-    if any(
-      lst in ("http", "https") and c.get("allowed") for lst, c in listeners.items()
-    )
-    and listed_as(spec, domain) is None
-  )
+def _suggestions(spec: AppSpec, rows: list[dict[str, Any]], mode: str) -> None:
+  unlisted = [r["domain"] for r in rows if r["allowed"] and not r["listed"]]
   if unlisted:
-    lines.append("Reached but not in the manifest; to list them, add to [connections]:")
-    lines += [
-      f'  {d.split(".")[0].replace("-", "_")} = {{ kind = "web", hosts = ["{d}"] }}'
-      for d in unlisted
-    ]
+    print("Reached but not in the manifest; to list them, add to [connections]:")
+    for domain in unlisted:
+      name = domain.split(".")[0].replace("-", "_")
+      print(f'{name} = {{ kind = "web", hosts = ["{domain}"] }}')
   if mode == "restrict":
-    lines.append(
+    print(
       "In restrict, a name not listed fails at its DNS lookup and isn't counted. "
       f"To see those: kelso config {spec.app} network.mode=watch"
     )
-  return "\n".join(lines)
 
 
-def _table(spec: AppSpec, stats: Mapping[str, Any], decided: Mapping[str, str]) -> str:
+def _table(domains: list[dict[str, Any]]) -> str:
   rows = [
     (
       row["domain"],
@@ -136,7 +110,7 @@ def _table(spec: AppSpec, stats: Mapping[str, Any], decided: Mapping[str, str]) 
       fmt_size(row["bytes_out"]),
       row["last_seen"][:19].replace("T", " ") or "-",
     )
-    for row in domain_rows(spec, stats, (), decided)
+    for row in domains
   ]
   if not rows:
     return "(nothing yet)"
