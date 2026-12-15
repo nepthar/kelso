@@ -8,6 +8,19 @@
   that host, running, published and backed up, without the agent guessing at
   any step.
 
+The first useful milestone is a five-minute operator handoff. Give an agent
+on a fresh workstation one hint that the home network runs Kelso. It should
+find the [workstation instructions](../kelso/agent_help/workstation.md),
+install the tool, use the help it ships and get a person editing a working
+app with `kelso start --dev`. They can save something and see it after a
+restart without needing access to the host.
+
+With a domain and gateway already set up, the operator should be able to
+review and deploy the folder in about five minutes of hands-on work. Anyone
+on the LAN can use the HTTPS link without a warning. Internet stays off.
+Name the first backup, make a second deployment that keeps the entry and
+practice restoring the app to the earlier point in time.
+
 Setting up a domain and a Cloudflare account stays the person's job: the docs
 say what to create and which permissions a token needs, and
 an agent can walk them through it.
@@ -39,23 +52,29 @@ an agent can walk them through it.
 - **First run, on real hardware.** `install.sh` and `kelso system init --web`
   run on a fresh Ubuntu 26.04 VM. Still to do: the pasted command on Ubuntu
   Server and on Raspberry Pi OS over ssh, with a sudo that asks for a password.
-- **Demo apps to copy.** Three bundles to start from: FastAPI, Ruby on Rails,
-  and a static site, each on a pinned runtime image with an `app` volume and a
-  start script that installs dependencies into `temp` (no image to build or
-  host). `write-app` points at them; a live canary test proves each runs. Also
-  sort every demo app into *demos to copy* and *demos that show or test a
-  feature* (such as the `demo-login-*` set), and drop the ones that earn
-  nothing.
+- **Demo apps to copy.** Start with one working form that saves data, like
+  [Comments](../demo-apps/net.klso.demo-comments.klso/manifest.toml).
+  Default examples that need no external services to `restrict`. Keep
+  dependency downloads explicit in examples that need them. Follow with
+  FastAPI, Rails and static examples where they save the author work.
+  Separate starting points from demos that exercise a feature.
+- **The second deployment.** Check the incoming bundle against the host's
+  config and access before stopping the working app. Show changed access,
+  missing settings and the next step. Make retrying after a refusal simple.
+  Report the backup and route outcome separately from container health.
 - **Jellyfin's TV and phone apps behind the auth gateway.** `open_paths` and
   `login_paths` let an app find the server and sign in, and
   `[sign_in.main.check]` lets its later calls through when Jellyfin vouches
-  for the token they carry. Infuse and Swiftfin on iOS work. Swiftfin fetches
-  item images with no token, so `/items/*/images` is open. Still to try: Roku
-  and Android TV apps, a static API key (which `/Users/Me` may refuse where
+  for the token they carry. Treat browser sign-in across apps, playback on
+  a TV and playback after reopening the client as release checks. Infuse and
+  Swiftfin on iOS work. Swiftfin fetches item images with no token, so
+  `/items/*/images` is open. Still to try are Roku and Android TV apps,
+  a static API key (which `/Users/Me` may refuse where
   `/System/Info` would not), and a client outside the LAN.
-- **End a session an app vouches for.** The gateway's Status page lists a
-  client let through by a route's `check`, from memory, for an hour. An
-  operator cannot end one, since the app owns the token.
+- **Show where to end a client session.** The gateway's Status page lists
+  a client let through by a route's `check`, from memory, for an hour.
+  Direct the operator to the app that owns the token. Whether the gateway
+  should be able to ask the app to end one is still open.
 
 ## Rest of 0.6
 
@@ -63,8 +82,10 @@ Smaller 0.6 work, roughly by priority.
 
 - **`kelso cron run <app> <job> --wait` and `kelso cron runs <app>`.** Run a
   scheduled job now; read past runs and their output.
-- **Routes guide.** kelso-gw first, including the Cloudflare token, its
-  permissions and the tunnel path; then Nginx Proxy Manager, Pangolin,
+- **Routes guide.** Start with a LAN-only app on a real domain with a
+  trusted certificate. Show how to add gateway sign-in, then pass a user
+  name to the app. Cover the Cloudflare token, its permissions and the
+  tunnel path separately. Then cover Nginx Proxy Manager, Pangolin,
   `route_address`, and assigning and checking routes. One sentence on
   Tailscale: installed on the host, it already reaches apps by address and
   port.
@@ -77,13 +98,30 @@ Smaller 0.6 work, roughly by priority.
   getting a lot of traffic, so an app published by accident is noticed. The
   gateway already counts requests per route.
 
+## Direction after the first handoff
+
+Timing is open.
+
+- **A home page at `home.<domain>`.** Build on the signed-in app list at
+  `auth.<domain>`. Discover apps from routes and grants, use the icon service
+  and show a single direct link when a person has one route to an app.
+  Show the operator who can get in from home and from the internet.
+- **Simpler sign-in.** Keep one section per route. Explain who vouches for
+  whom and let a shared page grow into an app that reads `Remote-User`.
+  Keep client-specific work in the bundle.
+- **Restricted networking.** Show what is allowed after operator changes.
+  Count DNS questions refused by kproxy separately from connections.
+- **Operations.** Keep an intentional stop across reboots. Simplify startup
+  order by removing early and late app groups. Surface missed backups and
+  changes that need attention, with operator notifications to follow.
+
 ## Future ideas
 
 Parked post-0.6 reminders, not committed specs.
 
 - **Gateway sign-in, hardened.** The rest of kelso-gw's "Before you put it on
   the internet" list: a second factor for domain accounts, limits on guessing
-  from many addresses, expiring passcodes, and a way
+  from many addresses, passcode expiry if we keep passcodes, and a way
   to learn that Traefik needs a newer image.
 - **`[sign_in.<route>] refuse_paths`.** Paths a gateway always refuses, whoever
   asks, such as an app's admin API that should never leave the host.

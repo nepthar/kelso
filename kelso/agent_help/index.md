@@ -4,6 +4,10 @@ Kelso runs apps on this machine. An app is loaded from a bundle (a `.klso`
 folder or `.klso.md` file) and named by its app id. These pages describe the
 kelso installed here; prefer them to the web.
 
+For a new app on an existing host, start with `kelso agent-help workstation`,
+then `kelso agent-help write-app`. The first works before `kelso system init`.
+Keep the workstation's local preview and the host's live data separate.
+
 ## Rules that hold for every command
 
 - **Results (a table, path or value) go to stdout;** progress, warnings and
@@ -17,9 +21,9 @@ kelso installed here; prefer them to the web.
   card marks something DANGER, such as the docker socket or `privileged`. Show
   the operator those items and pass it only once they say to. A reload whose
   access card is unchanged does not ask.
-- **An error names its fix.** Read the whole message. Use `--force` or
-  `rm --purge` only when the message offers it and you understand why:
-  `--purge` deletes the app's data.
+- **Read the whole error.** A suggested command can discard data. If a name
+  belongs to another app, choose a new id. Ask the operator before replacing
+  an existing source, skipping a backup, resetting, purging or restoring.
 - **Never handle secrets.** Do not read, print or pass secret values. A person
   sets them with `kelso secret set <name>` or `kelso config <app> --edit`.
 - **Do not edit files under `var/` or `conf/`** in the kelso root; use

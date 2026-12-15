@@ -16,6 +16,9 @@ Kelso is a "small cloud" platform for running apps on a computer you own: a host
 
 ## Try it
 
+Already have a host? [Set up a workstation](kelso/agent_help/workstation.md)
+to write apps. The command below sets up a new host.
+
 Linux with systemd, amd64 or arm64; tested on Ubuntu Server 26.04 and Raspberry Pi OS.
 
 ```bash
@@ -96,19 +99,25 @@ To change someone's app, copy its bundle and edit it. To add your own script or 
 
 ## Build your own apps
 
-Write a bundle on your own computer and run it there:
+Already have a Kelso host? Start on the computer where you'll write the
+app. The [workstation guide](kelso/agent_help/workstation.md) covers installing
+the tool and previewing an app with `kelso start --dev`. You can hand the
+finished folder to the operator for `kelso deploy`. Only the operator needs
+access to the host.
+
+Once installed, `kelso agent-help` works even before initialization. The
+guides travel with the version you installed.
 
 ```bash
-kelso start --dev ./my-app.klso
+kelso agent-help workstation
+kelso agent-help write-app
 ```
 
-The running app is linked to your bundle folder, so edits show up without loading it again. When it works, push it to your kelso host:
-
-```bash
-kelso deploy ./my-app.klso closet
-```
-
-That copies the bundle over and starts it, or updates it if already running. [Writing an app](kelso/agent_help/write-app.md) walks through each step; the [weather board](demo-apps/net.klso.weatherboard.klso) demo is a whole small app to copy.
+[Writing an app](kelso/agent_help/write-app.md) starts with a working form
+that saves entries in SQLite. It walks through a local preview, deployment,
+checking the link on your network, taking a backup and making a second change.
+The [weather board](demo-apps/net.klso.weatherboard.klso) also shows how to
+let an app reach one site for data.
 
 ### With an agent's help
 
@@ -156,8 +165,9 @@ The [demo apps](demo-apps) each show off one feature in one readable file.
 - [Volumes](docs/volumes.md): the kinds, and which are backed up
 - [Security](docs/security.md): what kelso promises, and what it does not
 - [Case study](docs/case_study.md): building an app from scratch
+- [Setting up a workstation](kelso/agent_help/workstation.md) for an existing host
 - [Writing an app](kelso/agent_help/write-app.md): from bundle to `kelso start --dev` to `kelso deploy`
-- [Fitting an app to a gateway's sign-in](kelso/agent_help/sign-in.md): `[sign_in.<route>]`, for apps that can trust a header
+- [Fitting an app to a gateway's sign-in](kelso/agent_help/sign-in.md): when to let the gateway handle sign-in and when to add an app account
 - [The sign-in protocol](docs/sign-in.md): the request and result a gateway and an app exchange
 - [Roadmap](docs/roadmap.md): known issues and the todo list
 - [Test suite](docs/testing.md): how it is put together

@@ -1,5 +1,9 @@
 # Installing kelso
 
+Writing an app for an existing host? Start with the
+[workstation guide](../kelso/agent_help/workstation.md). It also ships as
+`kelso agent-help workstation`. The installer below sets up a host.
+
 Kelso runs on Linux with systemd. One command installs docker, `uv` and kelso,
 sets kelso up in `~/kelso`, and ends with an address to open in a browser:
 
@@ -100,8 +104,12 @@ uv tool install "git+https://github.com/nepthar/kelso@main"
 kelso system init --yes
 ```
 
-There is no systemd, so `init` installs no service and `--web` is refused. Run
-`kelsod` in a terminal when you want apps started, cron run, or the web UI.
+Save the recovery phrase privately. For a local preview, enable
+`dev_mode = true` at the top of `$(kelso root)/config.toml` and follow
+`kelso agent-help write-app`. The CLI can start apps directly.
+
+There is no systemd, so `init` installs no service and `--web` is refused.
+Run `kelsod` in a terminal for scheduled jobs or the optional web UI.
 Docker Desktop cannot carry kelsod's admin socket into a container, so the web
 UI reaches it over TCP: set `port = 9800` under `[kelsod]` in `config.toml`,
 restart `kelsod`, then run the commands below. The second is needed because the
@@ -232,6 +240,26 @@ local disk. To insist that backups are on a mounted disk, add
 
 Backups are encrypted, and your recovery phrase is the only way to read them on
 another machine. Keep it somewhere other than this machine.
+
+## Restore one app
+
+Choose a point in time with `kelso backup list <full-app-id>`. Restore puts
+the loaded bundle, settings and backed-up data back together. Changes since
+that time disappear from the live app. A host folder such as a photo library
+has its own backup arrangements.
+
+```bash
+kelso stop com.example.notes
+kelso restore com.example.notes <backup-id>
+kelso start com.example.notes --wait
+```
+
+Use the full id and replace `<backup-id>` with the id you chose. If the app
+is already stopped, skip the first command. Check its usual link afterward.
+Kelso normally saves the current state before replacing it. Restoring the
+newest such safety copy skips that extra backup so you can undo a restore
+without starting another cycle. The source you edit on your workstation
+stays as it was.
 
 ## Recovering a machine
 

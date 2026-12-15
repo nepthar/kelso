@@ -1,30 +1,59 @@
 # Fit an app to a gateway's sign-in
 
-A gateway app (kelso-gw) can put a passcode in front of any app with no change
-to its bundle; the visitor then reaches the app's own login. This page is for
-making the passcode sign the visitor in as an account in the app. The bundle
-says how in `[sign_in.<route>]`, for one route; `kelso agent-help manifest` has every key.
+For a shared web page, declare a route. The operator can put a gateway
+sign-in in front of it. The app needs no `[sign_in.<route>]` section. If it
+has its own login, visitors can still use it.
 
-1. Run the app as a dev app: `kelso start --dev <path> --wait`.
-2. Find the level. If the app can trust a header from a reverse proxy
-   (`Remote-User`, `X-Forwarded-User` and the like; its docs say "reverse
-   proxy authentication" or "header authentication"), it is `header`. If not,
-   but a script can sign in to it over its own API, it is `session`: see
-   below.
-3. If nothing fits, stop. Leaving `[sign_in.<route>]` out is a valid result: the app
-   keeps its own login and can still sit behind a gateway passcode.
-4. Turn the app's header sign-in on in `[run.<unit>.env]`, and make the app
-   require a secret with it: declare `proxy_secret = { secret = true, default =
-   "auto" }`, pass it to the app in `env`, and send it from `[sign_in.<route>] headers`.
-   The app's host port stays reachable on the network, so without the secret
-   (or a check on the sender's address) anyone there can claim any account.
-5. Write `[sign_in.<route>]`: `level`, `user_header`, `headers`.
-6. Check it: `kelso sign-in test <app> <account>` prints the headers a gateway
-   would send, secrets hidden (`--route <name>` with several signed-in routes). Then prove the app believes them, on its own
-   host port, with the secret's value read by the operator, not by you.
-7. Load the gateway, assign the app's route to a `kelso_gw` gateway provider, and
-   ask the operator to add a passcode on the gateway's admin page and type it
-   in a browser. Only a browser proves the app's pages sign in.
+## When the app needs a name
+
+1. For an app you write, prefer a trusted header such as `Remote-User`.
+   For an existing app, look for reverse proxy authentication in its docs.
+   If it needs its own browser session instead, see the session command
+   below. If neither fits, let the app handle its own login.
+2. Start a folder with `kelso start --dev <path> --wait`. For a `.klso.md`
+   file use `kelso start <path> --wait`.
+3. Enable header authentication in the app. Require a shared secret too.
+   The app's own port is reachable on the LAN. Have the app verify the
+   secret before accepting any name. For example, a new app reading
+   `PROXY_SECRET` could use the following additions to its manifest.
+
+   ```toml
+   [adv_config]
+   proxy_secret = { secret = true, default = "auto", desc = "Proves the name came from the gateway" }
+
+   [run.main.env]
+   PROXY_SECRET = "${proxy_secret}"
+
+   [sign_in.main]
+   level       = "header"
+   user_header = "Remote-User"
+   headers     = { X-Proxy-Secret = "${proxy_secret}" }
+   ```
+
+4. Reload the edited bundle. `kelso sign-in test <app> <account>` previews
+   the headers with secrets hidden. Use `--route <name>` for several routes.
+   This sends no request to the app.
+5. On a host with kelso-gw, assign the route, enable Auth gateway and ask
+   the operator to grant a domain account access as an existing app account.
+   Open the app in a browser and confirm that it shows the expected person.
+
+## When a phone or TV signs in to the app
+
+The app vouches for the client. Keep its path lists and token check in
+the same route's section. Jellyfin uses both directions. Immich describes
+client paths alone. See `kelso agent-help manifest` for the exact keys.
+
+For Jellyfin, compare two ways of opening the same server.
+
+- In a browser, use the gateway grant mapped to a Jellyfin account. The
+  bundle's `sign-in` command uses Quick Connect and supplies browser storage.
+- On a TV, open the server URL and sign in to Jellyfin. The gateway allows
+  discovery and login on the paths named in the bundle. For later requests
+  carrying a token it asks Jellyfin's `/Users/Me` whether to admit them.
+
+Check artwork, playback and reopening the client after quitting. Record which
+clients you actually tried. Signing out of the gateway in the browser leaves
+the TV signed in. Manage that device in Jellyfin.
 
 ## Things that trip you
 
@@ -68,7 +97,7 @@ says how in `[sign_in.<route>]`, for one route; `kelso agent-help manifest` has 
 
 `apps/net.klso.mealie.klso.md` is the worked example.
 
-## The session level
+## The session command
 
 For an app whose web client keeps its sign-in in cookies or browser storage
 (Jellyfin). Write a command, shipped in the bundle as an `app` volume file,
