@@ -1,0 +1,528 @@
+package tunnel_test
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/nepthar/kelso/bouncer/internal/testkit"
+	"github.com/nepthar/kelso/bouncer/relay"
+	"github.com/nepthar/kelso/bouncer/tunnel"
+)
+
+type testRelay struct {
+	*relay.Relay
+	stop func()
+}
+
+// startRelay runs a relay on loopback; cfg fields left empty get test values.
+func startRelay(t *testing.T, cfg relay.Config) *testRelay {
+	t.Helper()
+	if cfg.TLSAddr == "" {
+		cfg.TLSAddr = "127.0.0.1:0"
+	}
+	if cfg.QUICAddr == "" {
+		cfg.QUICAddr = cfg.TLSAddr
+	}
+	if cfg.KeyPath == "" {
+		cfg.KeyPath = filepath.Join(t.TempDir(), "relay.key")
+	}
+	cfg.CounterInterval = 20 * time.Millisecond
+	cfg.Logger, _ = testkit.Logger(t, "relay: ")
+	r, err := relay.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		_ = r.Run(ctx)
+		close(done)
+	}()
+	tr := &testRelay{Relay: r, stop: func() { cancel(); <-done }}
+	t.Cleanup(tr.stop)
+	return tr
+}
+
+type clientOpts struct {
+	names    []string
+	filters  []tunnel.Filter
+	checkCAA func(context.Context, string) error
+}
+
+func startClient(t *testing.T, r *testRelay, cert *atomic.Pointer[tls.Certificate], o clientOpts) *tunnel.Client {
+	t.Helper()
+	if o.checkCAA == nil {
+		o.checkCAA = func(context.Context, string) error { return nil }
+	}
+	logger, _ := testkit.Logger(t, "client: ")
+	c, err := tunnel.New(tunnel.Config{
+		Relay:       r.QUICAddr(),
+		RelayPin:    "sha256:" + r.Pin(),
+		Certificate: func(context.Context) (*tls.Certificate, error) { return cert.Load(), nil },
+		Names:       o.names,
+		Filters:     o.filters,
+		CheckCAA:    o.checkCAA,
+		Logger:      logger,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		_ = c.Run(context.Background())
+		close(done)
+	}()
+	t.Cleanup(func() { _ = c.Close(); <-done })
+	return c
+}
+
+func certPtr(c *tls.Certificate) *atomic.Pointer[tls.Certificate] {
+	p := new(atomic.Pointer[tls.Certificate])
+	p.Store(c)
+	return p
+}
+
+// serveEcho terminates TLS on each accepted visitor and answers every line
+// with "<label>|<remote address>|<line>".
+func serveEcho(t *testing.T, ln net.Listener, label string, cert *tls.Certificate) {
+	t.Helper()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				tc := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{*cert}})
+				lines := bufio.NewScanner(tc)
+				for lines.Scan() {
+					if _, err := fmt.Fprintf(tc, "%s|%s|%s\n", label, conn.RemoteAddr(), lines.Text()); err != nil {
+						return
+					}
+				}
+			}()
+		}
+	}()
+}
+
+type visitor struct {
+	conn  *tls.Conn
+	lines *bufio.Scanner
+}
+
+func dialVisitor(addr, host string, roots *x509.CertPool) (*visitor, error) {
+	raw, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	_ = raw.SetDeadline(time.Now().Add(5 * time.Second))
+	tc := tls.Client(raw, &tls.Config{ServerName: host, RootCAs: roots})
+	if err := tc.Handshake(); err != nil {
+		_ = raw.Close()
+		return nil, err
+	}
+	return &visitor{tc, bufio.NewScanner(tc)}, nil
+}
+
+func (v *visitor) say(msg string) (string, error) {
+	_ = v.conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := fmt.Fprintln(v.conn, msg); err != nil {
+		return "", err
+	}
+	if !v.lines.Scan() {
+		return "", errors.Join(errors.New("no reply"), v.lines.Err())
+	}
+	return v.lines.Text(), nil
+}
+
+// visit makes one round trip and returns the reply and the visitor's address.
+func visit(addr, host string, roots *x509.CertPool) (string, string, error) {
+	v, err := dialVisitor(addr, host, roots)
+	if err != nil {
+		return "", "", err
+	}
+	defer v.conn.Close()
+	reply, err := v.say("hello")
+	return reply, v.conn.LocalAddr().String(), err
+}
+
+func nameState(c *tunnel.Client, name string) tunnel.NameState {
+	for _, ns := range c.Status().Names {
+		if ns.Name == name {
+			return ns
+		}
+	}
+	return tunnel.NameState{}
+}
+
+func TestVisitorAddress(t *testing.T) {
+	for _, addr := range []string{"127.0.0.1:0", "[::1]:0"} {
+		t.Run(addr, func(t *testing.T) {
+			if ln, err := net.Listen("tcp", addr); err != nil {
+				t.Skipf("no %s: %v", addr, err)
+			} else {
+				_ = ln.Close()
+			}
+			pki := testkit.New(t)
+			cert := pki.Issue(t, "app.example.test")
+			r := startRelay(t, relay.Config{TLSAddr: addr, Roots: pki.Roots})
+			c := startClient(t, r, certPtr(cert), clientOpts{names: []string{"app.example.test"}})
+			serveEcho(t, c, "home", cert)
+			testkit.Eventually(t, "the route", func() bool { return r.HasRoute("app.example.test") })
+
+			reply, local, err := visit(r.TLSAddr(), "app.example.test", pki.Roots)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := "home|" + local + "|hello"; reply != want {
+				t.Fatalf("got %q, want %q", reply, want)
+			}
+		})
+	}
+}
+
+func TestFiltersApplyBeforeFirstForwardAndCount(t *testing.T) {
+	pki := testkit.New(t)
+	cert := pki.Issue(t, "*.example.test")
+	r := startRelay(t, relay.Config{Roots: pki.Roots})
+	c := startClient(t, r, certPtr(cert), clientOpts{
+		names: []string{"a.example.test", "b.example.test"},
+		filters: []tunnel.Filter{
+			{ID: "loopback-a", CIDRs: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}, Names: []string{"a.example.test"}},
+			{ID: "elsewhere", CIDRs: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}},
+		},
+	})
+	var accepted atomic.Int64
+	go func() {
+		for {
+			conn, err := c.Accept()
+			if err != nil {
+				return
+			}
+			accepted.Add(1)
+			go func() {
+				defer conn.Close()
+				tc := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{*cert}})
+				lines := bufio.NewScanner(tc)
+				for lines.Scan() {
+					fmt.Fprintf(tc, "ok|%s\n", lines.Text())
+				}
+			}()
+		}
+	}()
+	testkit.Eventually(t, "the route", func() bool { return r.HasRoute("a.example.test") })
+
+	if _, _, err := visit(r.TLSAddr(), "a.example.test", pki.Roots); err == nil {
+		t.Fatal("a filtered visitor got through")
+	}
+	if accepted.Load() != 0 {
+		t.Fatal("a filtered visitor reached home")
+	}
+	if reply, _, err := visit(r.TLSAddr(), "b.example.test", pki.Roots); err != nil || reply != "ok|hello" {
+		t.Fatalf("unfiltered name: %q, %v", reply, err)
+	}
+	testkit.Eventually(t, "counters", func() bool {
+		got := c.Status().Counters
+		return got.Connections == 1 && got.Active == 0 && got.BytesIn > 0 && got.BytesOut > 0 &&
+			got.Filtered["loopback-a"] == 1 && got.Filtered["elsewhere"] == 0
+	})
+}
+
+func TestFilterExpires(t *testing.T) {
+	pki := testkit.New(t)
+	cert := pki.Issue(t, "app.example.test")
+	r := startRelay(t, relay.Config{Roots: pki.Roots})
+	c := startClient(t, r, certPtr(cert), clientOpts{
+		names:   []string{"app.example.test"},
+		filters: []tunnel.Filter{{ID: "brief", ExpiresIn: 1}},
+	})
+	serveEcho(t, c, "home", cert)
+	testkit.Eventually(t, "the route", func() bool { return r.HasRoute("app.example.test") })
+
+	if _, _, err := visit(r.TLSAddr(), "app.example.test", pki.Roots); err == nil {
+		t.Fatal("the filter did not apply")
+	}
+	time.Sleep(1100 * time.Millisecond)
+	if _, _, err := visit(r.TLSAddr(), "app.example.test", pki.Roots); err != nil {
+		t.Fatalf("the filter did not expire: %v", err)
+	}
+}
+
+func TestUpdatesDoNotRedial(t *testing.T) {
+	pki := testkit.New(t)
+	cert := pki.Issue(t, "*.example.test")
+	r := startRelay(t, relay.Config{Roots: pki.Roots})
+	c := startClient(t, r, certPtr(cert), clientOpts{names: []string{"a.example.test"}})
+	serveEcho(t, c, "home", cert)
+	testkit.Eventually(t, "a", func() bool { return nameState(c, "a.example.test").State == tunnel.Accepted })
+	since := c.Status().ConnectedSince
+
+	if err := c.SetNames([]string{"a.example.test", "B.example.test."}); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Eventually(t, "b", func() bool { return r.HasRoute("b.example.test") })
+	if err := c.SetFilters([]tunnel.Filter{{ID: "all-b", Names: []string{"b.example.test"}}}); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Eventually(t, "the filter revision", func() bool {
+		s := c.Status()
+		return s.AppliedRevision == s.Revision && s.Counters.Filtered != nil
+	})
+	if _, _, err := visit(r.TLSAddr(), "b.example.test", pki.Roots); err == nil {
+		t.Fatal("the new filter did not apply")
+	}
+	if _, _, err := visit(r.TLSAddr(), "a.example.test", pki.Roots); err != nil {
+		t.Fatalf("a filter for b affected a: %v", err)
+	}
+	if got := c.Status().ConnectedSince; !got.Equal(since) {
+		t.Fatalf("the client redialed: connected since %v, then %v", since, got)
+	}
+
+	if err := c.SetFilters([]tunnel.Filter{{ID: "bad", Names: []string{"not a name"}}}); err == nil {
+		t.Fatal("an invalid filter was accepted")
+	}
+}
+
+func TestRelayRestartRebuildsNamesAndFilters(t *testing.T) {
+	pki := testkit.New(t)
+	cert := pki.Issue(t, "*.example.test")
+	key := filepath.Join(t.TempDir(), "relay.key")
+	first := startRelay(t, relay.Config{Roots: pki.Roots, KeyPath: key})
+	addr := first.TLSAddr()
+	c := startClient(t, first, certPtr(cert), clientOpts{
+		names:   []string{"a.example.test", "b.example.test"},
+		filters: []tunnel.Filter{{ID: "block-a", Names: []string{"a.example.test"}, ExpiresIn: 3600}},
+	})
+	serveEcho(t, c, "home", cert)
+	testkit.Eventually(t, "the first relay's route", func() bool { return first.HasRoute("b.example.test") })
+
+	first.stop()
+	testkit.Eventually(t, "the client to notice", func() bool { return !c.Status().Connected })
+	second := startRelay(t, relay.Config{Roots: pki.Roots, KeyPath: key, TLSAddr: addr, QUICAddr: first.QUICAddr()})
+
+	testkit.Eventually(t, "the second relay's route", func() bool { return second.HasRoute("b.example.test") })
+	if reply, _, err := visit(addr, "b.example.test", pki.Roots); err != nil || !strings.HasPrefix(reply, "home|") {
+		t.Fatalf("after restart: %q, %v", reply, err)
+	}
+	if _, _, err := visit(addr, "a.example.test", pki.Roots); err == nil {
+		t.Fatal("the filter was not rebuilt after the relay restarted")
+	}
+	if s := c.Status(); !s.Connected || s.Error != "" {
+		t.Fatalf("status after restart: %+v", s)
+	}
+}
+
+func TestNewestTunnelWins(t *testing.T) {
+	pki := testkit.New(t)
+	cert := pki.Issue(t, "app.example.test")
+	r := startRelay(t, relay.Config{Roots: pki.Roots})
+	opts := clientOpts{names: []string{"app.example.test"}}
+	older := startClient(t, r, certPtr(cert), opts)
+	serveEcho(t, older, "older", cert)
+	testkit.Eventually(t, "the older tunnel", func() bool { return nameState(older, "app.example.test").State == tunnel.Accepted })
+
+	newer := startClient(t, r, certPtr(cert), opts)
+	serveEcho(t, newer, "newer", cert)
+	testkit.Eventually(t, "the takeover", func() bool { return nameState(older, "app.example.test").State == tunnel.Taken })
+	if reply, _, err := visit(r.TLSAddr(), "app.example.test", pki.Roots); err != nil || !strings.HasPrefix(reply, "newer|") {
+		t.Fatalf("got %q, %v; want the newer tunnel", reply, err)
+	}
+
+	_ = newer.Close()
+	testkit.Eventually(t, "the older tunnel to get the name back", func() bool { return nameState(older, "app.example.test").State == tunnel.Accepted })
+	if reply, _, err := visit(r.TLSAddr(), "app.example.test", pki.Roots); err != nil || !strings.HasPrefix(reply, "older|") {
+		t.Fatalf("got %q, %v; want the older tunnel", reply, err)
+	}
+}
+
+func TestRefusedNames(t *testing.T) {
+	pki := testkit.New(t)
+	cert := pki.Issue(t, "a.example.test", "caa.example.test")
+	r := startRelay(t, relay.Config{Roots: pki.Roots, AllowSuffixes: []string{"example.test"}})
+	c := startClient(t, r, certPtr(cert), clientOpts{
+		names: []string{"a.example.test", "uncovered.example.test", "caa.example.test"},
+		checkCAA: func(_ context.Context, name string) error {
+			if name == "caa.example.test" {
+				return errors.New("no CAA record")
+			}
+			return nil
+		},
+	})
+	testkit.Eventually(t, "the relay's answer", func() bool { return nameState(c, "a.example.test").State == tunnel.Accepted })
+
+	want := map[string]string{
+		"uncovered.example.test": "does not cover uncovered.example.test",
+		"caa.example.test":       "no CAA record",
+	}
+	for name, reason := range want {
+		if ns := nameState(c, name); ns.State != tunnel.Refused || !strings.Contains(ns.Reason, reason) {
+			t.Errorf("%s: %+v, want refused with %q", name, ns, reason)
+		}
+		if r.HasRoute(name) {
+			t.Errorf("%s was registered", name)
+		}
+	}
+}
+
+func TestRenewedCertificateKeepsVisitors(t *testing.T) {
+	pki := testkit.New(t)
+	cert := certPtr(pki.Issue(t, "app.example.test"))
+	r := startRelay(t, relay.Config{Roots: pki.Roots})
+	c := startClient(t, r, cert, clientOpts{names: []string{"app.example.test"}})
+	serveEcho(t, c, "home", cert.Load())
+	testkit.Eventually(t, "the route", func() bool { return r.HasRoute("app.example.test") })
+	since := c.Status().ConnectedSince
+
+	v, err := dialVisitor(r.TLSAddr(), "app.example.test", pki.Roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.conn.Close()
+	if _, err := v.say("before"); err != nil {
+		t.Fatal(err)
+	}
+
+	cert.Store(pki.Issue(t, "app.example.test"))
+	c.CertificateChanged()
+	testkit.Eventually(t, "the new tunnel", func() bool { return c.Status().ConnectedSince.After(since) })
+
+	if reply, err := v.say("after"); err != nil || !strings.HasSuffix(reply, "|after") {
+		t.Fatalf("the established visitor broke: %q, %v", reply, err)
+	}
+	if _, _, err := visit(r.TLSAddr(), "app.example.test", pki.Roots); err != nil {
+		t.Fatalf("a new visitor: %v", err)
+	}
+
+	// The replaced tunnel is told its name was taken; that must not show.
+	for range 5 {
+		since := c.Status().ConnectedSince
+		cert.Store(pki.Issue(t, "app.example.test"))
+		c.CertificateChanged()
+		testkit.Eventually(t, "the new tunnel", func() bool { return c.Status().ConnectedSince.After(since) })
+		time.Sleep(300 * time.Millisecond)
+		if ns := nameState(c, "app.example.test"); ns.State != tunnel.Accepted {
+			t.Fatalf("after a renewal: %+v", ns)
+		}
+	}
+}
+
+func TestUpdatesDuringRenewalReachTheNewTunnel(t *testing.T) {
+	pki := testkit.New(t)
+	cert := certPtr(pki.Issue(t, "app.example.test"))
+	r := startRelay(t, relay.Config{Roots: pki.Roots})
+	c := startClient(t, r, cert, clientOpts{names: []string{"app.example.test"}})
+	serveEcho(t, c, "home", cert.Load())
+	testkit.Eventually(t, "the route", func() bool { return r.HasRoute("app.example.test") })
+
+	block := []tunnel.Filter{{ID: "loopback", CIDRs: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}}
+	for i := range 6 {
+		since := c.Status().ConnectedSince
+		cert.Store(pki.Issue(t, "app.example.test"))
+		c.CertificateChanged()
+		time.Sleep(time.Duration(i) * 10 * time.Millisecond)
+		filters := block
+		if i%2 == 1 {
+			filters = nil
+		}
+		if err := c.SetFilters(filters); err != nil {
+			t.Fatal(err)
+		}
+		testkit.Eventually(t, "the new tunnel", func() bool { return c.Status().ConnectedSince.After(since) })
+		testkit.Eventually(t, "the update applied", func() bool {
+			s := c.Status()
+			return s.AppliedRevision == s.Revision && nameState(c, "app.example.test").State == tunnel.Accepted
+		})
+		_, _, err := visit(r.TLSAddr(), "app.example.test", pki.Roots)
+		if blocked := err != nil; blocked != (filters != nil) {
+			t.Fatalf("renewal %d: blocked=%v with filters %v; status %+v", i, blocked, filters, c.Status())
+		}
+	}
+}
+
+func TestCAAChecksRunBeforeDialing(t *testing.T) {
+	pki := testkit.New(t)
+	cert := pki.Issue(t, "*.example.test")
+	r := startRelay(t, relay.Config{Roots: pki.Roots})
+	names := []string{"a.example.test", "b.example.test", "c.example.test"}
+	var checked atomic.Int64
+	var early atomic.Bool
+	logger, _ := testkit.Logger(t, "client: ")
+	c, err := tunnel.New(tunnel.Config{
+		Relay:    r.QUICAddr(),
+		RelayPin: "sha256:" + r.Pin(),
+		Certificate: func(context.Context) (*tls.Certificate, error) {
+			if checked.Load() < int64(len(names)) {
+				early.Store(true)
+			}
+			return cert, nil
+		},
+		Names: names,
+		CheckCAA: func(context.Context, string) error {
+			time.Sleep(300 * time.Millisecond)
+			checked.Add(1)
+			return nil
+		},
+		Logger: logger,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { _ = c.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+	testkit.Eventually(t, "the routes", func() bool { return r.HasRoute("c.example.test") })
+	if early.Load() {
+		t.Fatal("the client dialed before its CAA checks finished, and the relay waits only briefly for a registration")
+	}
+	if took := time.Since(start); took > 800*time.Millisecond {
+		t.Fatalf("three 300ms CAA checks took %s; they should run at once", took)
+	}
+
+	if err := c.SetFilters([]tunnel.Filter{{ID: "x", Names: []string{"a.example.test"}}}); err != nil {
+		t.Fatal(err)
+	}
+	testkit.Eventually(t, "the filter", func() bool { s := c.Status(); return s.AppliedRevision == s.Revision && s.Counters.Filtered != nil })
+	if got := checked.Load(); got != int64(len(names)) {
+		t.Fatalf("%d CAA checks; a filter update must not recheck names", got)
+	}
+}
+
+func TestCAARecheckDoesNotAdvanceRevision(t *testing.T) {
+	tunnel.SetCAARecheck(t, 50*time.Millisecond)
+	pki := testkit.New(t)
+	cert := pki.Issue(t, "a.example.test", "caa.example.test")
+	r := startRelay(t, relay.Config{Roots: pki.Roots})
+	var rechecks atomic.Int64
+	c := startClient(t, r, certPtr(cert), clientOpts{
+		names: []string{"a.example.test", "caa.example.test"},
+		checkCAA: func(_ context.Context, name string) error {
+			if name == "caa.example.test" {
+				rechecks.Add(1)
+				return errors.New("no CAA record")
+			}
+			return nil
+		},
+	})
+	testkit.Eventually(t, "the route", func() bool { return r.HasRoute("a.example.test") })
+	testkit.Eventually(t, "a few rechecks", func() bool { return rechecks.Load() >= 4 })
+	if s := c.Status(); s.Revision != s.AppliedRevision {
+		t.Fatalf("revision %d, applied %d: a recheck that sent nothing advanced the revision", s.Revision, s.AppliedRevision)
+	}
+	if ns := nameState(c, "caa.example.test"); ns.State != tunnel.Refused {
+		t.Fatalf("caa.example.test: %+v", ns)
+	}
+}

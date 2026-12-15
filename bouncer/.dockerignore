@@ -1,0 +1,6 @@
+Dockerfile
+README.md
+**/*_test.go
+/bouncer
+*.key
+*.pem
