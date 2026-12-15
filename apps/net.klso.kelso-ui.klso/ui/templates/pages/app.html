@@ -92,6 +92,9 @@
 {% if app.get('changes_pending') and containers.get('running') %}
 {{ notice('Restart to apply configuration changes.', 'Settings, volume binds or route assignments changed since this app started. What is running still has the old ones.') }}
 {% endif %}
+{% if app.get('publication_error') %}
+{{ notice('Route publication failed at the last start.', app.publication_error.rstrip('.') ~ '. After fixing the problem, use Restart or run kelso start ' ~ app_id ~ ' again.') }}
+{% endif %}
 {% if app.get('issues') %}
 <div class="notice"><b>Not ready to start.</b><ul>
 {% for i in app.issues %}<li>{{ i.problem }}{% if i.get('fix') %}{{ sub(i.fix) }}{% endif %}</li>{% endfor %}

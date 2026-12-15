@@ -13,6 +13,7 @@ from .base import (
   GatewayProvider,
   GatewayProviderError,
   GatewayProviderUnreachable,
+  PublishedRoute,
   RouteSpec,
   refuse_foreign_route,
   route_ip,
@@ -294,9 +295,15 @@ class CloudflareTunnelGatewayProvider(GatewayProvider):
       for subdomain, rule in self._kelso_rules()
     ]
 
+  def _route_owner(self, subdomain: str) -> str | None:
+    record = self._dns_record(f"{subdomain}.{self.kelso_domain}")
+    return self._dns_owner(record) if record else None
+
+  def published_routes(self) -> list[PublishedRoute]:
+    return [
+      PublishedRoute(name, destination, self._route_owner(name))
+      for name, destination in self.list_routes()
+    ]
+
   def route_owners(self) -> dict[str, str | None]:
-    owners: dict[str, str | None] = {}
-    for subdomain, _ in self._kelso_rules():
-      record = self._dns_record(f"{subdomain}.{self.kelso_domain}")
-      owners[subdomain] = self._dns_owner(record) if record else None
-    return owners
+    return {name: self._route_owner(name) for name, _ in self._kelso_rules()}

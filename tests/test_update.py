@@ -200,6 +200,9 @@ def test_update_fails_when_the_restarted_app_is_not_healthy(kelso_env, monkeypat
   from kelso.lib.lifecycle import updown
 
   write_bundle(kelso_env, "1.0")
+  manifest = kelso_env.local_repo / f"{APP}.klso" / "manifest.toml"
+  with manifest.open("a") as f:
+    f.write('[volumes]\nold = { kind = "data" }\n')
   assert kelso_env.run("start", APP).returncode == 0
   write_bundle(kelso_env, "1.1", tag="3.20")
 
@@ -214,6 +217,7 @@ def test_update_fails_when_the_restarted_app_is_not_healthy(kelso_env, monkeypat
 
   failed = kelso_env.run("update", APP)
   assert failed.returncode == 1
+  assert failed.stderr.count(f"{APP}: Volume old is no longer declared") == 1
   assert "did not become healthy" in failed.stderr
   assert "unhealthy" in failed.stderr
   assert f"kelso restore {APP}" in failed.stderr

@@ -126,6 +126,10 @@ kelso status com.example.notes --all
 kelso config com.example.notes route.main
 ```
 
+If status reports that route publication failed, the app can still be
+running. Resolve the reported problem, retry `kelso start com.example.notes`
+and check status again. A host port alone is not the household HTTPS link.
+
 If `main` needs the provider `home` and has no other assignment to keep,
 run `kelso config com.example.notes route.main=home` and
 `kelso restart com.example.notes`. A route assignment replaces the list of

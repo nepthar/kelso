@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.run_layout import AppRunData, provider_route_urls, route_host_port
 from kelso.lib.spec import AppSpec
+from kelso.lib.store import ROUTES_UNPUBLISHED
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,13 @@ class AppDescription:
   routes: tuple[RouteFact, ...]
   ports: tuple[PortFact, ...]
   volumes: tuple[VolumeFact, ...]
+  publication_error: str | None
+
+  def provider_urls(self, route: RouteFact) -> list[str]:
+    # A failed start-time registration doesn't identify which routes made it.
+    if self.publication_error:
+      return []
+    return [url for _, url in route.providers]
 
 
 def describe(
@@ -91,7 +99,8 @@ def describe(
       )
     )
 
-  binds = ctx.app_store(spec.app).list_binds() if run_data else {}
+  store = ctx.existing_app_store(spec.app) if run_data else None
+  binds = store.list_binds() if store else {}
   volumes = []
   for name, volume in spec.volumes.items():
     link = run_data.volume_links.get(name) if run_data else None
@@ -110,4 +119,9 @@ def describe(
         bind=binds.get(name) if volume.kind == "host" else None,
       )
     )
-  return AppDescription(tuple(routes), tuple(ports), tuple(volumes))
+  error = (
+    store.get_meta(ROUTES_UNPUBLISHED)
+    if store and any(route.providers for route in routes)
+    else None
+  )
+  return AppDescription(tuple(routes), tuple(ports), tuple(volumes), error)

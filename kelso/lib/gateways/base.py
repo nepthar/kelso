@@ -29,6 +29,13 @@ class RouteSpec:
   sign_in: SignInEntry | None = None
 
 
+@dataclass(frozen=True)
+class PublishedRoute:
+  subdomain: str
+  destination: str
+  app: str | None
+
+
 class GatewayProviderError(RuntimeError):
   pass
 
@@ -99,11 +106,14 @@ class GatewayProvider:
   def unregister_route(self, subdomain: str, domain: str):
     raise NotImplementedError
 
-  def list_routes(self) -> list[tuple[str, str]]:
+  def published_routes(self) -> list[PublishedRoute]:
     raise NotImplementedError
 
+  def list_routes(self) -> list[tuple[str, str]]:
+    return [(r.subdomain, r.destination) for r in self.published_routes()]
+
   def route_owners(self) -> dict[str, str | None]:
-    raise NotImplementedError
+    return {r.subdomain: r.app for r in self.published_routes()}
 
   def validate(self) -> list[str]:
     raise NotImplementedError
@@ -141,11 +151,11 @@ class NoopGatewayProvider(GatewayProvider):
     self.routes.pop(subdomain, None)
     self.owners.pop(subdomain, None)
 
-  def list_routes(self) -> list[tuple[str, str]]:
-    return sorted(self.routes.items())
-
-  def route_owners(self) -> dict[str, str | None]:
-    return {subdomain: self.owners.get(subdomain) for subdomain in self.routes}
+  def published_routes(self) -> list[PublishedRoute]:
+    return [
+      PublishedRoute(name, destination, self.owners.get(name))
+      for name, destination in sorted(self.routes.items())
+    ]
 
   def validate(self) -> list[str]:
     return []

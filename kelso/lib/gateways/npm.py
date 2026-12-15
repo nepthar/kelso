@@ -15,6 +15,7 @@ from .base import (
   GatewayProvider,
   GatewayProviderError,
   GatewayProviderUnreachable,
+  PublishedRoute,
   RouteSpec,
   refuse_foreign_route,
   route_ip,
@@ -244,15 +245,10 @@ class NginxProxyManagerGatewayProvider(GatewayProvider):
         out.append((subdomain, host))
     return out
 
-  def list_routes(self) -> list[tuple[str, str]]:
-    routes: list[tuple[str, str]] = []
+  def published_routes(self) -> list[PublishedRoute]:
+    routes = []
     for subdomain, host in self._kelso_proxy_hosts():
       dest = f"{host.get('forward_host', '?')}:{host.get('forward_port', '?')}"
-      routes.append((subdomain, dest))
+      owner = (host.get("meta") or {}).get("kelso_app")
+      routes.append(PublishedRoute(subdomain, dest, owner))
     return routes
-
-  def route_owners(self) -> dict[str, str | None]:
-    return {
-      subdomain: (host.get("meta") or {}).get("kelso_app")
-      for subdomain, host in self._kelso_proxy_hosts()
-    }

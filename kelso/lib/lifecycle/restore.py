@@ -24,6 +24,7 @@ from kelso.lib.recovery import master_key_at
 from kelso.lib.restic import Restic
 from kelso.lib.run_layout import AppRunData
 from kelso.lib.spec import AppSpec
+from kelso.lib.store import ROUTES_UNPUBLISHED
 
 logger = getLogger("kelso.lifecycle.restore")
 
@@ -153,6 +154,7 @@ def _restore_from(
 
     plan.config_path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(tree / "config.logtab", plan.config_path)
+    ctx.app_store(app).clear_flags(ROUTES_UNPUBLISHED)
     # Taken before a rekey, its secrets are under the key current then: append
     # them again under today's.
     then = master_key_at(ctx.config.master_keyfile, plan.backup.time)
@@ -171,7 +173,7 @@ def _restore_from(
     plan.run_path.mkdir(parents=True, mode=0o700)
     shutil.copytree(bundle, plan.run_path / "app_bundle")
     try:
-      run_data, _ = materialize(spec, ctx)
+      run_data = materialize(spec, ctx)
     except Exception as e:
       record_app_action("restore-failed", app, ctx)
       raise ValueError(

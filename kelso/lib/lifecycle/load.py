@@ -8,7 +8,10 @@ from kelso.lib.app_config import ConfigSource, resolve_value
 from kelso.lib.app_inventory import no_bundle_message
 from kelso.lib.apps import AppID, record_app_action
 from kelso.lib.bundle import app_id_from_path, is_pathlike, load_bundle
-from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG, parse_gateway_providers
+from kelso.lib.config import (
+  NONE_GATEWAY_PROVIDER_TAG,
+  parse_gateway_providers,
+)
 from kelso.lib.icon import drop_icon
 from kelso.lib.kelso import KelsoCtx, LoadedAppPaths
 from kelso.lib.lifecycle._common import logger, managed_volume_dirs
@@ -27,7 +30,7 @@ from kelso.lib.run_layout import (
 )
 from kelso.lib.secrets import SecretGenerationError, generate_secret
 from kelso.lib.spec import AppSpec
-from kelso.lib.store import AppStore
+from kelso.lib.store import ROUTES_UNPUBLISHED, AppStore
 from kelso.lib.util import now_ts, same_path
 
 INCOMING = ".app_bundle.incoming"
@@ -174,7 +177,23 @@ def _make_link(destination: Path, target: Path) -> None:
   destination.symlink_to(target)
 
 
-def rebuild_volume_links(spec: AppSpec, run_data: AppRunData) -> tuple[str, ...]:
+def _warn_dropped_volumes(previous: AppSpec, spec: AppSpec) -> None:
+  for name in sorted(previous.volumes.keys() - spec.volumes.keys()):
+    kind = previous.volumes[name].kind
+    if kind == "app":
+      continue
+    if kind == "host":
+      note = "Any bound host directory was left untouched."
+    elif kind in ("temp", "logs"):
+      note = f"Its {kind} files remain until cleanup."
+    else:
+      note = f"Its files were left in place. To use them, declare {name} as a {kind} volume again."
+    logger.warning(
+      "%s: Volume %s is no longer declared in the manifest. %s", spec.app, name, note
+    )
+
+
+def rebuild_volume_links(spec: AppSpec, run_data: AppRunData) -> None:
   volumes_root = run_data.run_path / "volumes"
   existing = _existing_volume_kinds(volumes_root)
 
@@ -202,7 +221,6 @@ def rebuild_volume_links(spec: AppSpec, run_data: AppRunData) -> tuple[str, ...]
     _make_link(link.destination, link.target)
 
   _make_nested_mountpoints(spec, run_data)
-  return tuple(sorted(name for name in existing if name not in spec.volumes))
 
 
 # Sticky and writable by everyone, as /tmp is: a container running as any uid can
@@ -255,7 +273,6 @@ def unlink_host_volumes(run_path: Path) -> None:
 class LoadResult:
   spec: AppSpec
   run_data: AppRunData
-  dropped_volumes: tuple[str, ...] = ()
 
 
 def routes_behind_assignment(run_data: AppRunData, ctx: KelsoCtx) -> bool:
@@ -266,7 +283,7 @@ def routes_behind_assignment(run_data: AppRunData, ctx: KelsoCtx) -> bool:
   )
 
 
-def materialize(spec: AppSpec, ctx: KelsoCtx) -> tuple[AppRunData, tuple[str, ...]]:
+def materialize(spec: AppSpec, ctx: KelsoCtx) -> AppRunData:
   _clear_and_reallocate_ports(spec, ctx)
   _allocate_subnet(spec, ctx)
 
@@ -279,13 +296,13 @@ def materialize(spec: AppSpec, ctx: KelsoCtx) -> tuple[AppRunData, tuple[str, ..
       )
     )
 
-  dropped = rebuild_volume_links(spec, run_data)
+  rebuild_volume_links(spec, run_data)
   rebuild_kproxy_dir(spec, run_data)
   write_compose(spec, run_data, ctx)
   if ctx.config.docker_in_vm:
     show_to_docker(ctx.config.run_root, _binds_in_run_dir(spec, run_data))
 
-  return run_data, dropped
+  return run_data
 
 
 def _binds_in_run_dir(spec: AppSpec, run_data: AppRunData) -> list[Path]:
@@ -481,11 +498,8 @@ def bind(spec: AppSpec, volname: str, host_volume_tag: str, ctx: KelsoCtx) -> No
   ctx.app_store(app).set_bind(volname, host_volume_tag)
 
 
-def _refuse_version_change(app: AppID, spec: AppSpec, ctx: KelsoCtx) -> None:
-  try:
-    loaded = ctx.loaded_spec(app)
-  except ValueError:
-    return
+def _refuse_version_change(loaded: AppSpec | None, spec: AppSpec) -> None:
+  app = spec.app
   if loaded is not None and loaded.version != spec.version:
     raise ValueError(
       f"App {app} is loaded at version {loaded.version}, and this would load "
@@ -498,7 +512,7 @@ def check_same_version(app: AppID, bundle: Path, ctx: KelsoCtx) -> None:
     spec = load_bundle(bundle).app_spec()
   except ValueError:
     return
-  _refuse_version_change(app, spec, ctx)
+  _refuse_version_change(ctx.readable_spec(app), spec)
 
 
 def load(
@@ -514,6 +528,7 @@ def load(
       refuse_dev_load(bundle, ctx)
     paths = ctx.loaded_paths(app)
     was_loaded = paths.exists()
+    previous = ctx.readable_spec(app) if was_loaded else None
 
     running_count = ctx.run_state(app).running_count
     if running_count:
@@ -542,13 +557,14 @@ def load(
       incoming = _load_incoming(bundle, run_path, dev=dev)
       spec = AppSpec.from_file(incoming / "manifest.toml", app)
       if not version_change:
-        _refuse_version_change(app, spec, ctx)
+        _refuse_version_change(previous, spec)
     except Exception:
       _discard_incoming(run_path)
       raise
     _commit_incoming(paths, incoming)
 
     store = ctx.app_store(app)
+    store.clear_flags(ROUTES_UNPUBLISHED)
     store.set_meta("origin", str(bundle))
     store.set_meta("dev", dev or None)
 
@@ -562,12 +578,14 @@ def load(
       _apply_default_route_assignments(spec, ctx)
 
     try:
-      run_data, dropped = materialize(spec, ctx)
+      run_data = materialize(spec, ctx)
     except Exception:
       record_app_action("load-failed", app, ctx)
       raise
 
+    if previous:
+      _warn_dropped_volumes(previous, spec)
     store.set_meta("loaded_at", now_ts())
     store.set_meta("loaded_version", spec.version)
     record_app_action("loaded", app, ctx, version=spec.version)
-    return LoadResult(spec, run_data, dropped)
+    return LoadResult(spec, run_data)

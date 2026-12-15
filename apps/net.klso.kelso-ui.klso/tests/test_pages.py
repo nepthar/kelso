@@ -420,10 +420,8 @@ def test_route_address_picks_one_address_per_route():
   from pages.apps import route_address
 
   host = {"host_url": "http://h:1"}
-  both = [{"tag": "web", "url": "https://a"}, {"tag": "lan", "url": "https://b"}]
-  assert route_address({**host, "providers": both}) == "https://a"
-  assert route_address({**host, "providers": [{"tag": "web"}, both[1]]}) == "https://b"
-  assert route_address({**host, "providers": []}) == "http://h:1"
+  assert route_address({**host, "published_url": "https://a"}) == "https://a"
+  assert route_address({**host, "published_url": None}) == "http://h:1"
   assert route_address(host) == "http://h:1"
   assert route_address({"providers": [], "host_url": None}) is None
 
@@ -439,6 +437,7 @@ def test_port_rows_merge_routes_and_ports_and_skip_what_is_not_published():
           "unit": "u",
           "container_port": 80,
           "scheme": "http",
+          "published_url": "https://a",
           "providers": [
             {"tag": "a", "url": "https://a"},
             {"tag": "b", "url": "https://b"},
@@ -912,6 +911,23 @@ def test_an_app_card_states_its_facts(client, fake):
   assert 'units</span> <span class="mono">0/1</span>' in cards["jellyfin"]
   assert 'volumes</span> <span class="mono">3</span>' in cards["immich"]
   assert '<p class="tile-desc">Photos &lt;i' in cards["immich"]
+
+
+def test_failed_publication_keeps_the_host_link_and_explains_why(
+  client, fake, monkeypatch
+):
+  for app in (fakekelsod.APP_DETAIL, fakekelsod.APPS[0]):
+    monkeypatch.setitem(app, "publication_error", "no answer.")
+    monkeypatch.setitem(app["routes"][0], "published_url", None)
+  card = _tiles(client.get("/apps").text)["kelso-ui"]
+  assert "Route publication failed" in card
+  detail = client.get("/apps/kelso-ui").text
+  assert "no answer. After fixing the problem, use Restart" in detail
+  assert "kelso start kelso-ui" in detail
+  assert 'href="http://10.0.0.5:10001"' in detail
+  for page in (card, detail):
+    assert 'href="https://kelso.example.test"' not in page
+    assert 'href="https://kelso.lan.test"' not in page
 
 
 def test_an_app_card_foot_links_its_main_address(client, fake):

@@ -354,8 +354,8 @@ def _app_warnings(observation: AppObservation, ctx: KelsoCtx) -> list[str]:
     why := ctx.app_store(observation.app_id).get_meta(ROUTES_UNPUBLISHED)
   ):
     notes.append(
-      f"running, but its routes are not published: {why}. Run `kelso start "
-      f"{observation.app_id}` again once the gateway provider answers."
+      f"running, but its routes are not published: {why.rstrip('.')}. Run `kelso start "
+      f"{observation.app_id}` again after fixing the problem."
     )
   if 0 < observation.running_count < len(observation.containers):
     notes.append("mixed container states")

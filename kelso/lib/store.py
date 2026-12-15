@@ -434,6 +434,11 @@ class AppStore:
   def disabled_cron(self) -> set[str]:
     return {key.split("/")[0] for key in self._store.scan("cron/", "/disabled")}
 
+  def clear_flags(self, *flags: str) -> None:
+    for flag in flags:
+      if self.get_meta(flag):
+        self.set_meta(flag, None)
+
   def set_meta(self, name: str, value: Any) -> None:
     self._store.write(f"meta/{name}", value)
 

@@ -1,5 +1,4 @@
 import argparse
-import logging
 
 from kelso.cli.confirm import confirm
 from kelso.lib.access import access_card, format_access_card
@@ -11,8 +10,6 @@ from kelso.lib.lifecycle.load import refuse_dev_load
 from kelso.lib.receipt import location_receipt
 from kelso.lib.run_layout import AppRunData
 from kelso.lib.spec import AppSpec
-
-logger = logging.getLogger("kelso.cli")
 
 
 def register(subparsers) -> None:
@@ -70,11 +67,6 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     return
   result = reload_app(app, bundle, ctx, dev=args.dev)
   load = result.load
-  for name in load.dropped_volumes:
-    logger.warning(
-      f"volume {name} is no longer declared in the manifest; "
-      f"its link is gone but its data was left in place"
-    )
   print(f"Loaded {app} at {ctx.run_path(app)}")
   print(f"  from {load_source(target, bundle, ctx)}")
   if args.dev:

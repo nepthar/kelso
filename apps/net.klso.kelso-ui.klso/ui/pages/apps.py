@@ -84,12 +84,11 @@ def logs_index(page: PageDep):
 
 
 def route_address(route):
-  urls = [p.get("url") for p in route.get("providers") or []]
-  return next((u for u in [*urls, route.get("host_url")] if u), None)
+  return route.get("published_url") or route.get("host_url")
 
 
 def _route_links(route):
-  providers = route.get("providers") or []
+  providers = (route.get("providers") or []) if route.get("published_url") else []
   links = [(p.get("tag") or "", p["url"]) for p in providers if p.get("url")]
   if route.get("host_url"):
     links.append(("host port", route["host_url"]))
