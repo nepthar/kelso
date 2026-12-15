@@ -603,7 +603,7 @@ def provider_route_urls(route: AssignedRoute, config: Config) -> dict[str, str]:
 
 
 def resolved_subdomain(spec: AppSpec, ctx: KelsoCtx) -> str | None:
-  return resolve_value(spec, ctx.app_store(spec.app), "subdomain").value
+  return resolve_value(spec, ctx.existing_app_store(spec.app), "subdomain").value
 
 
 def resolved_run_group(spec: AppSpec | None, store: AppStore | None) -> str:

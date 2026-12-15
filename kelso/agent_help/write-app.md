@@ -103,10 +103,10 @@ For this example the operator has already set up the `home` gateway provider
 for `example.com` on `closet`. Check the intended host, provider and app id
 with the operator. For the first deployment, confirm where new routes go
 by default (`default_gateway_provider` in the host's `config.toml`).
-If that would publish somewhere unexpected, stop here. On an update, review any new required
-settings first. The remote config form can still describe the loaded version
-until the new one is loaded. If an update would need a new binding, agree
-on it with the operator before scheduling the interruption.
+If that would publish somewhere unexpected, stop here. Agree on any new
+host volume bindings before deploying. On an update, deploy checks the
+copied bundle against the host's settings. If a required setting is
+missing, the running app stays up while you fill it in.
 
 ```bash
 kelso deploy ./ closet
@@ -168,10 +168,13 @@ edits, so fix them before deploying again.
 
 - **The app needs config or a host volume.** If deploy lists missing
   settings after copying the bundle, use the choices it gives for that host.
-  Use `kelso config <app> NAME=VALUE --host <host>` for ordinary settings.
-  For `volume.<name>` the tag must exist in the host's `config.toml` first.
-  A person sets secrets with `kelso config <app> --edit --host <host>`.
-  Then deploy again.
+  On first deploy use `kelso config <app> NAME=VALUE --host <host>`.
+  On update use `kelso config --for-update <app> NAME=VALUE --host <host>`.
+  The flag reads the incoming manifest. Both commands write to the same
+  app settings, so edits to existing fields can affect the next start
+  even if the update never runs. For `volume.<name>` the tag must exist
+  in the host's `config.toml` first. For secrets have a person replace
+  `NAME=VALUE` with `--edit` and fill in the form. Then deploy again.
 - **The host runs an older kelso.** Deploy refuses and copies nothing when the
   host's release is older than the one here, since it may not know everything
   the manifest uses. See `kelso agent-help upgrade` on the host.

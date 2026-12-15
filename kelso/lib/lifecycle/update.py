@@ -12,6 +12,7 @@ from kelso.lib.backup import (
   run_id,
 )
 from kelso.lib.bundle import load_bundle
+from kelso.lib.configflow.app import app_config_request
 from kelso.lib.docker import pull_image
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle._common import logger
@@ -92,6 +93,13 @@ def update(
   with ctx.app_lock(app, by):
     with ctx.kelso_lock(by):
       running = bool(ctx.run_state(app).running_count)
+      if running or start_after:
+        missing = app_config_request(spec, ctx).missing()
+        if missing:
+          raise ValueError(
+            f"Nothing changed. The update to {app} needs {', '.join(missing)}. "
+            f"Run `kelso config --for-update {app} --edit`, then try again."
+          )
       if running:
         stop(app, ctx)
     name = None

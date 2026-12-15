@@ -53,8 +53,10 @@ def config_fields(spec: AppSpec, store: AppStore | None) -> list[ConfigField]:
   return fields
 
 
-def _bind_fields(spec: AppSpec, ctx: KelsoCtx) -> list[ConfigField]:
-  binds = ctx.app_store(spec.app).list_binds()
+def _bind_fields(
+  spec: AppSpec, ctx: KelsoCtx, store: AppStore | None
+) -> list[ConfigField]:
+  binds = store.list_binds() if store else {}
   return [
     ConfigField(
       name=f"{VOLUME_PREFIX}{name}",
@@ -67,8 +69,10 @@ def _bind_fields(spec: AppSpec, ctx: KelsoCtx) -> list[ConfigField]:
   ]
 
 
-def _route_fields(spec: AppSpec, ctx: KelsoCtx) -> list[ConfigField]:
-  assignments = ctx.app_store(spec.app).list_route_assignments()
+def _route_fields(
+  spec: AppSpec, ctx: KelsoCtx, store: AppStore | None
+) -> list[ConfigField]:
+  assignments = store.list_route_assignments() if store else {}
   tags = tuple(
     tag
     for tag in sorted(ctx.config.gateway_providers)
@@ -106,8 +110,8 @@ def _primary_route_desc(route_name: str) -> str:
   return f"Primary route: passed to the app as {given}"
 
 
-def _backup_fields(spec: AppSpec, ctx: KelsoCtx) -> list[ConfigField]:
-  on = ctx.app_store(spec.app).backed_up_bulk()
+def _backup_fields(spec: AppSpec, store: AppStore | None) -> list[ConfigField]:
+  on = store.backed_up_bulk() if store else set()
   return [
     ConfigField(
       name=f"{BACKUP_PREFIX}{name}",
@@ -121,7 +125,7 @@ def _backup_fields(spec: AppSpec, ctx: KelsoCtx) -> list[ConfigField]:
   ]
 
 
-def network_field(spec: AppSpec, store: AppStore) -> ConfigField:
+def network_field(spec: AppSpec, store: AppStore | None) -> ConfigField:
   host = spec.network_mode == "host"
   return ConfigField(
     name=NETWORK_FIELD,
@@ -135,14 +139,14 @@ def network_field(spec: AppSpec, store: AppStore) -> ConfigField:
 
 
 def app_config_request(spec: AppSpec, ctx: KelsoCtx) -> ConfigRequest:
-  store = ctx.app_store(spec.app)
+  store = ctx.existing_app_store(spec.app)
   return ConfigRequest(
     title=str(spec.app),
     fields=(
       *config_fields(spec, store),
-      *_bind_fields(spec, ctx),
-      *_route_fields(spec, ctx),
-      *_backup_fields(spec, ctx),
+      *_bind_fields(spec, ctx, store),
+      *_route_fields(spec, ctx, store),
+      *_backup_fields(spec, store),
       network_field(spec, store),
     ),
     note=spec.description,

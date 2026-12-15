@@ -49,6 +49,51 @@ def test_update_pulls_first_then_backs_up_and_restarts(kelso_env):
   assert kelso_env.run("ps").stdout.count("available") == 0
 
 
+def test_update_asks_about_the_incoming_bundle_before_stopping(kelso_env):
+  write_bundle(kelso_env, "1.0")
+  assert kelso_env.run("start", APP).returncode == 0
+  write_bundle(kelso_env, "2.0")
+  path = kelso_env.local_repo / f"{APP}.klso" / "manifest.toml"
+  path.write_text(
+    path.read_text()
+    + """
+[config]
+city = { desc = "City to display" }
+units = { default = "metric" }
+token = { secret = true, default = "auto" }
+
+[volumes]
+photos = { kind = "host", readonly = true }
+
+[run.main.volumes]
+photos = "/photos"
+"""
+  )
+
+  refused = kelso_env.run("update", APP, "--human-yes")
+  assert refused.returncode != 0
+  assert f"kelso config --for-update {APP} --edit" in refused.stderr
+  assert not any(c[:2] == ["compose", "down"] for c in docker_calls(kelso_env))
+  assert not (kelso_env.root / "backups" / "config").exists()
+  assert "running" in kelso_env.run("ps").stdout
+  assert kelso_env.run("config", APP, "city").returncode != 0
+
+  asked = kelso_env.run("config", "--for-update", APP, "--json")
+  assert json.loads(asked.stdout)["missing"] == ["city", "volume.photos"]
+  (kelso_env.root / "external-data").mkdir()
+  saved = kelso_env.run(
+    "config", "--for-update", APP, "city=Denver", "volume.photos=media"
+  )
+  assert saved.returncode == 0, saved.stderr
+  assert "kelso restart" not in saved.stderr
+  assert kelso_env.run("config", APP, "city").returncode != 0
+
+  updated = kelso_env.run("update", APP, "--human-yes")
+  assert updated.returncode == 0, updated.stderr
+  assert "holds the version it replaced" in updated.stdout
+  assert kelso_env.run("config", APP, "city").stdout.strip() == "Denver"
+
+
 def test_update_keeps_one_update_backup(kelso_env):
   write_bundle(kelso_env, "1.0")
   assert kelso_env.run("load", APP).returncode == 0

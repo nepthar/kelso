@@ -58,9 +58,9 @@ an agent can walk them through it.
   dependency downloads explicit in examples that need them. Follow with
   FastAPI, Rails and static examples where they save the author work.
   Separate starting points from demos that exercise a feature.
-- **The second deployment.** Check the incoming bundle against the host's
-  config and access before stopping the working app. Show changed access,
-  missing settings and the next step. Make retrying after a refusal simple.
+- **The second deployment.** Deploy and update now check for missing settings
+  in the incoming bundle before stopping a running app. Next, show what
+  access would change and let the operator review it before the stop.
   Report the backup and route outcome separately from container health.
 - **Jellyfin's TV and phone apps behind the auth gateway.** `open_paths` and
   `login_paths` let an app find the server and sign in, and

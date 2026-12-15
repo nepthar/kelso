@@ -27,6 +27,7 @@ from kelso.lib.configflow.app import (
   apply_app_config,
 )
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.lifecycle.update import update_spec
 from kelso.lib.observations import observe
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import AppStore
@@ -113,6 +114,11 @@ def register(subparsers) -> None:
     help='Apply a ConfigResponse read from stdin: {"values": {NAME: VALUE}}',
   )
   parser.add_argument(
+    "--for-update",
+    action="store_true",
+    help="Use the bundle kelso update will load. Edits go to the app's usual settings.",
+  )
+  parser.add_argument(
     "--host",
     metavar="HOST",
     help="Run this on HOST, a host you can `ssh` to, instead of here",
@@ -136,7 +142,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   # Before the lock: nothing should wait on someone typing.
   typed = _read_typed(app, args.items)
   with ctx.locked(f"config {app}", app):
-    spec = _config_spec(app, ctx)
+    spec = update_spec(app, ctx) if args.for_update else _config_spec(app, ctx)
     modes = [args.edit, args.json, args.json_response, bool(args.items or args.unset)]
     if sum(modes) > 1:
       raise Refused(
@@ -145,21 +151,37 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
 
     if args.json:
       print(json.dumps(config_request_view(app_config_request(spec, ctx))))
-    elif args.json_response:
+      return
+    if args.json_response:
       raw = json.load(sys.stdin)
       response = ConfigResponse(raw.get("values", {}), tuple(raw.get("unset", ())))
       _refuse_unsets(spec, response.unset)
-      _report(apply_app_config(spec, response, ctx, pin=True), response, spec, ctx)
     elif args.edit:
-      _edit(app, spec, ctx)
-    elif not args.items and not args.unset:
-      _list(app, spec, ctx)
+      command = (
+        f"kelso config --for-update {app}" if args.for_update else f"kelso config {app}"
+      )
+      response = collect(
+        app_config_request(spec, ctx),
+        f"set values with `{command} NAME=VALUE` (see --help)",
+      )
+      if response == EMPTY_CONFIG_RESPONSE:
+        print("No changes")
+        return
     elif args.unset or any("=" in item for item in args.items):
-      _set(app, spec, args.items, args.unset, typed, ctx)
+      response = _settings(spec, args.items, args.unset, typed, ctx)
+    elif not args.items:
+      _list(app, spec, ctx)
+      return
     elif len(args.items) == 1:
       _get(app_config_request(spec, ctx), args.items[0])
+      return
     else:
       raise Refused("Give one NAME to print, or NAME=VALUE pairs to set")
+
+    written = apply_app_config(spec, response, ctx, pin=not args.edit)
+    _report(written, response, spec, ctx)
+    if written and not args.for_update:
+      _what_applies_it(app, ctx)
 
 
 def _get(request: ConfigRequest, name: str) -> None:
@@ -192,14 +214,13 @@ def _read_typed(app: AppID, items: list[str]) -> dict[str, str]:
   return {name: read_secret(name) for name in typed}
 
 
-def _set(
-  app: AppID,
+def _settings(
   spec: AppSpec,
   items: list[str],
   unset: list[str],
   typed: dict[str, str],
   ctx: KelsoCtx,
-) -> None:
+) -> ConfigResponse:
   pairs = [parse_kv(item, "NAME=VALUE") for item in items]
   names = [name for name, _ in pairs] + unset
   if repeated := sorted({n for n in names if names.count(n) > 1}):
@@ -222,8 +243,7 @@ def _set(
       value = spec.network_mode
     values[name] = value
 
-  response = ConfigResponse(values=values, unset=tuple(unset))
-  _report(apply_app_config(spec, response, ctx, pin=True), response, spec, ctx)
+  return ConfigResponse(values=values, unset=tuple(unset))
 
 
 def _refuse_unknown(spec: AppSpec, name: str) -> None:
@@ -246,26 +266,12 @@ def _refuse_unsets(spec: AppSpec, names: Sequence[str]) -> None:
       raise Refused(refusal)
 
 
-def _edit(app: AppID, spec: AppSpec, ctx: KelsoCtx) -> None:
-  request = app_config_request(spec, ctx)
-  if not request.fields:
-    print(f"App {app} declares no config")
-    return
-
-  response = collect(
-    request, f"set values with `kelso config {app} NAME=VALUE` (see --help)"
-  )
-  if response == EMPTY_CONFIG_RESPONSE:
-    print("No changes")
-    return
-  _report(apply_app_config(spec, response, ctx), response, spec, ctx)
-
-
 def _remote_args(args: argparse.Namespace) -> list[str]:
   flags = [("--edit", args.edit), ("--json", args.json)]
   flags.append(("--json-response", args.json_response))
   unset = [arg for name in args.unset for arg in ("--unset", name)]
-  return [args.app, *args.items, *unset, *(flag for flag, on in flags if on)]
+  source = ["--for-update"] if args.for_update else []
+  return [*source, args.app, *args.items, *unset, *(flag for flag, on in flags if on)]
 
 
 def _report(
@@ -287,8 +293,6 @@ def _report(
   print(
     f"Still needs: {', '.join(missing)}" if missing else "All required config is set"
   )
-  if written:
-    _what_applies_it(spec.app, ctx)
 
 
 def _config_spec(app: AppID, ctx: KelsoCtx) -> AppSpec:
