@@ -67,7 +67,7 @@ def _listed(observation: AppObservation, ctx: KelsoCtx) -> dict[str, Any]:
         ),
         "total": len(spec.run_units),
       },
-      "routes": _routes(describe(spec, run_data, ctx)),
+      **_route_view(describe(spec, run_data, ctx)),
       "issues": [
         {"problem": issue.problem, "fix": issue.fix}
         for issue in run_data.start_blockers
@@ -461,7 +461,7 @@ def app_view(app_id: AppID, ctx: KelsoCtx) -> dict[str, Any]:
       "manifest_stale": ctx.manifest_stale(app_id),
       "manifest_text": ctx.loaded_paths(app_id).manifest_path.read_text(),
       "units": _units(spec, observation, run_data),
-      "routes": _routes(description),
+      **_route_view(description),
       "ports": _ports(description),
       "volumes": volumes,
       "volume_bytes": sum(v["bytes"] for v in volumes if v["bytes"] is not None),
@@ -564,8 +564,8 @@ def _unit_state(container: KelsoRunUnitStatus | None) -> str | None:
   return "finished" if container.finished else container.state
 
 
-def _routes(description: AppDescription) -> list[dict[str, Any]]:
-  return [
+def _route_view(description: AppDescription) -> dict[str, Any]:
+  routes = [
     {
       "name": route.name,
       "unit": route.unit,
@@ -575,12 +575,13 @@ def _routes(description: AppDescription) -> list[dict[str, Any]]:
       "container_port": route.container_port,
       "host_port": route.host_port,
       "url": route.url,
-      "published_url": route.providers[0][1] if route.providers else None,
+      "published_url": next(iter(description.provider_urls(route)), None),
       "host_url": route.host_url,
       "providers": [{"tag": tag, "url": url} for tag, url in route.providers],
     }
     for route in description.routes
   ]
+  return {"routes": routes, "publication_error": description.publication_error}
 
 
 def _ports(description: AppDescription) -> list[dict[str, Any]]:

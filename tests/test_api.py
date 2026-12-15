@@ -1101,6 +1101,24 @@ def test_app_routes_say_where_they_answer_on_the_host(kelso_env, client):
     assert route["host_url"] == f"{route['scheme']}://127.0.0.1:{route['host_port']}"
 
 
+def test_a_publication_failure_keeps_the_assignment_and_host_port(kelso_env, client):
+  from kelso.lib.store import ROUTES_UNPUBLISHED
+
+  assert kelso_env.run("start", "routes-demo").returncode == 0
+  host = ctx()
+  app = host.resolve_app_id("routes-demo")
+  host.app_store(app).set_meta(ROUTES_UNPUBLISHED, "no answer")
+  listed = client.get("/apps").json()["apps"][0]
+  detail = client.get(f"/apps/{app}").json()
+  for view in (listed, detail):
+    assert view["publication_error"] == "no answer"
+    main = next(route for route in view["routes"] if route["name"] == "main")
+    assert main["providers"][0]["url"] == "https://photos.kelso.localhost"
+    assert main["host_url"].startswith("http://127.0.0.1:")
+    assert main["published_url"] is None
+    assert not view["issues"]
+
+
 def test_app_view_resolves_the_environment_but_never_a_secret(kelso_env, client):
   assert kelso_env.run("load", APP).returncode == 0
   assert kelso_env.run("config", APP, "admin_user=alice").returncode == 0

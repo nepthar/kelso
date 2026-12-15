@@ -3,7 +3,7 @@ from collections.abc import Mapping, Sequence
 from kelso.lib.access import access_card, format_access_card
 from kelso.lib.config import Config
 from kelso.lib.configflow.app import config_fields
-from kelso.lib.describe import PortFact, RouteFact, VolumeFact, describe
+from kelso.lib.describe import AppDescription, PortFact, VolumeFact, describe
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.run_layout import AppRunData, resolved_subdomain
 from kelso.lib.spec import AppSpec
@@ -12,21 +12,18 @@ LABEL_WIDTH = len("Containers:")
 
 
 def published_urls(spec: AppSpec, run_data: AppRunData, ctx: KelsoCtx) -> list[str]:
-  routes = describe(spec, run_data, ctx).routes
-  return [url for route in routes for _, url in route.providers]
+  description = describe(spec, run_data, ctx)
+  return [
+    url for route in description.routes for url in description.provider_urls(route)
+  ]
 
 
-def route_lines(
-  routes: Sequence[RouteFact], published: Mapping[str, Sequence[str]] | None = None
-) -> list[str]:
+def route_lines(description: AppDescription) -> list[str]:
   lines: list[str] = []
-  for route in routes:
+  for route in description.routes:
     where = route.host_url or "(no host port allocated)"
     line = f"{route.name}: {route.unit}:{route.container_port} <- {where}"
-    if published is None:
-      urls: Sequence[str] = [url for _, url in route.providers]
-    else:
-      urls = published.get(route.name, ())
+    urls = description.provider_urls(route)
     if urls:
       line += f" <- {', '.join(urls)}"
     if route.admin:
@@ -95,7 +92,7 @@ def location_receipt(
   ]
 
   description = describe(spec, run_data, ctx)
-  for i, line in enumerate(route_lines(description.routes)):
+  for i, line in enumerate(route_lines(description)):
     rows.append(("Routes:" if i == 0 else "", line))
   for i, line in enumerate(port_lines(description.ports, ctx.config.link_address)):
     rows.append(("Ports:" if i == 0 else "", line))
@@ -139,7 +136,12 @@ def status_receipt(
 
   description = describe(spec, run_data, ctx)
   if run_data is not None:
-    lines += _labeled_block("Routes:", route_lines(description.routes))
+    lines += _labeled_block("Routes:", route_lines(description))
+    if description.publication_error:
+      notes += (
+        f"Route publication failed at the last start: {description.publication_error}. "
+        f"Once the gateway answers, retry with `kelso start {app_id}`.",
+      )
   elif spec.routes and (subdomain := resolved_subdomain(spec, ctx)):
     lines.append(_labeled_line("Routes:", f"subdomain={subdomain}"))
 

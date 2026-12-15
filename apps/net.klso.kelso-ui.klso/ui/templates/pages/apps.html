@@ -40,6 +40,8 @@
       {%- elif app.issues %}Fix {{ app.issues }} issue{{ 's' if app.issues != 1 }} to start
       {%- else %}Not running{% endif -%}
     </span>
+    {% elif app.get('publication_error') %}
+    <span class="tile-note">Route publication failed</span>
     {% elif app.address %}
     <a class="tile-address" href="{{ app.address }}" target="_blank" rel="noopener noreferrer">{{ app.address.split('://', 1)[1] }}{{ line_icon('external') }}</a>
     {%- if app.routes > 1 %}<span class="tile-note">+{{ app.routes - 1 }} route{{ 's' if app.routes > 2 }}</span>{% endif %}

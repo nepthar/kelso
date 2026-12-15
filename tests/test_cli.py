@@ -1482,7 +1482,7 @@ def test_duplicate_fqdn_is_rejected_before_compose_up(
 
 
 def test_an_unreachable_gateway_provider_does_not_stop_a_start(
-  kelso_env, monkeypatch, stub_provider, caplog
+  kelso_env, monkeypatch, stub_provider
 ):
   provider = stub_provider()
   provider.route_owners = Mock(side_effect=GatewayProviderUnreachable("no answer"))
@@ -1492,18 +1492,29 @@ def test_an_unreachable_gateway_provider_does_not_stop_a_start(
   lifecycle.load(app, ctx.inventory.bundle(app).path, ctx)
 
   ctx = KelsoCtx(load_config_file(kelso_env.config))
-  lifecycle.start(app, ctx, ctx.inventory.bundle(app).path)
+  started = kelso_env.run("start", app)
+  assert started.returncode == 0, started.stderr
+  assert "routes are not published: no answer" in started.stderr
+  assert "https://photos.kelso.localhost" not in started.stdout
+  assert "http://127.0.0.1:" in started.stdout
 
   assert ["compose", "up", "-d"] in docker_calls
   assert provider.registered == []
   assert read_last_app_action(app, ctx) == "started"
-  assert "routes are not published: no answer" in caplog.text
   assert ctx.app_store(app).get_meta(ROUTES_UNPUBLISHED) == "no answer"
+
+  shown = kelso_env.run("status", app)
+  assert "no answer" in shown.stdout
+  assert "https://photos.kelso.localhost" not in shown.stdout
+  assert "http://127.0.0.1:" in shown.stdout
 
   provider.route_owners = Mock(return_value={})
   lifecycle.start(app, ctx, ctx.inventory.bundle(app).path)
   assert provider.registered
   assert ctx.app_store(app).get_meta(ROUTES_UNPUBLISHED) is None
+  recovered = kelso_env.run("status", app)
+  assert "no answer" not in recovered.stdout
+  assert "https://photos.kelso.localhost" in recovered.stdout
 
 
 def test_doctor_warns_about_a_running_app_whose_routes_are_not_published(kelso_env):
