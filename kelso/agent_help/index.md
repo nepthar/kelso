@@ -38,10 +38,12 @@ kelso status              # host, apps, routes, storage, last backup
 kelso ps                  # loaded apps and their state; services are left out
 kelso ps -a               # ...services too, and apps unloaded with data kept
 kelso list attention      # just the app ids that match, for another command:
-                          # failed, updateable, needs_config, needs_restart
-                          # or needs_reload. Each is a filter too, as are
-                          # running, stopped and down: `kelso list --help`
-kelso status <app>        # one app: state, bundle, containers, routes
+                          # failed, exited, updateable, needs_config,
+                          # needs_restart or needs_reload. Each is a filter
+                          # too, as are running, stopped and down: `kelso
+                          # list --help`
+kelso status <app>        # one app: state, bundle, containers, routes;
+                          # --json gives its status and lists
 kelso status <app> --all  # ...plus its access card, volumes and config
 kelso logs <app> --tail 50
 kelso doctor       # what is wrong on this host, with the fix for each;

@@ -11,7 +11,7 @@ from kelso.lib.apps import AppID, read_app_actions
 from kelso.lib.bundle import load_bundle
 from kelso.lib.docker import KelsoRunUnitStatus, load_kelso_run_unit_status
 from kelso.lib.logtab import LogTab
-from kelso.lib.store import FAILED, REKEY_FIELD, STOPPED_BY_OPERATOR
+from kelso.lib.store import FAILURE, REKEY_FIELD, STOPPED_BY_OPERATOR
 
 if TYPE_CHECKING:
   from kelso.lib.kelso import KelsoCtx
@@ -23,7 +23,6 @@ logger = logging.getLogger("kelso")
 class RunState:
   app_id: AppID
   run_path: Path
-  run_dir_exists: bool
   compose_exists: bool
   containers: tuple[KelsoRunUnitStatus, ...]
 
@@ -35,8 +34,10 @@ class RunState:
 HEALTHY = "healthy"  # everything up, and every healthcheck passes
 OK = "ok"  # everything up, with no healthcheck to say more
 DEGRADED = "degraded"  # some unit is down, failed, or failing its healthcheck
-STOPPED = "stopped"
-FINISHED = "finished"  # nothing running, and every unit exited 0
+FINISHED = "finished"  # nothing running, and every unit is a one-shot that exited 0
+FAILED = "failed"  # nothing running: a start or update failed, or a unit crashed
+STOPPED = "stopped"  # by `kelso stop`; `kelso up` leaves it
+DOWN = "down"  # nothing running, and `kelso up` starts it
 
 
 def _active(unit: KelsoRunUnitStatus, one_shot: bool) -> bool:
@@ -74,26 +75,26 @@ class AppObservation:
   db_present: bool
   last_action: str | None
   changes_pending: bool = False
-  routes_pending: bool = False
   loaded_version: str | None = None
   source_version: str | None = None
   newer_images: tuple[str, ...] = ()
   # `kelso up` leaves it stopped.
   stopped: bool = False
-  start_failed: bool = False
+  # "start" or "update"; a start that succeeds clears it.
+  failure: str | None = None
 
   @property
   def running_count(self) -> int:
     return sum(container.state.lower() == "running" for container in self.containers)
 
   @property
-  def crashed(self) -> bool:
+  def went_down(self) -> bool:
     # `kelso stop` and `kelso down` remove containers, so these went down by themselves.
-    return (
-      not self.running_count
-      and bool(self.containers)
-      and not all(container.finished for container in self.containers)
-    )
+    return not self.running_count and bool(self.containers)
+
+  @property
+  def crashed(self) -> bool:
+    return self.went_down and not all(c.finished for c in self.containers)
 
   @property
   def state(self) -> str:
@@ -128,10 +129,16 @@ class AppObservation:
     containers = {c.run_unit: c for c in self.containers}
     if not self.running_count:
       done = containers and all(
-        unit in containers and containers[unit].finished
+        unit in containers
+        and containers[unit].finished
+        and (one_shots is None or unit in one_shots)
         for unit in {*units, *containers}
       )
-      return FINISHED if done else STOPPED
+      if self.failure is None and done:
+        return FINISHED
+      if self.failure is not None or self.crashed:
+        return FAILED
+      return STOPPED if self.stopped else DOWN
     if any(
       unit not in containers
       or not _active(containers[unit], one_shots is None or unit in one_shots)
@@ -248,14 +255,13 @@ def collect_observations(
       db_present=raw_id in db_ids,
       last_action=action[1] if action else None,
       changes_pending=pending.any,
-      routes_pending=pending.routes,
       loaded_version=store.get_meta("loaded_version") if store is not None else None,
       source_version=(
         _source_version(inventory.origins[app_id]) if store is not None else None
       ),
       newer_images=tuple(store.get_meta(NEWER_IMAGES) or ()) if store else (),
       stopped=bool(store.get_meta(STOPPED_BY_OPERATOR)) if store else False,
-      start_failed=bool(store.get_meta(FAILED)) if store else False,
+      failure=store.get_meta(FAILURE) or None if store else None,
     )
   return observations
 

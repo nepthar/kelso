@@ -7,6 +7,9 @@
 {% set here = '/apps/' ~ app_id|urlencode %}
 {% set loaded = app.get('state') == 'loaded' %}
 {% set containers = app.get('containers') or {} %}
+{% set lists = app.get('lists') or [] %}
+{% set is_running = 'running' in lists %}
+{% set dev = 'dev' in lists %}
 
 
 {% block page_title %}<img class="app-icon" src="/icons/{{ app_id|urlencode }}" alt=""><h1>{{ title }}</h1>{% endblock %}
@@ -28,7 +31,7 @@
 {% endif %}
 {% if loaded %}{{ command('Manifest', here ~ '/manifest', icon='file-code-outline') }}{% endif %}
 {{ command_gap() }}
-{% if app.status not in ('stopped', 'finished', None) %}
+{% if is_running %}
 {{ job_button('Stop', 'stop', icon='stop', bar=true, tone='stop', title='Stop ' ~ name, args={'app': app_id},
     desc='Stops ' ~ app_id ~ "'s containers. Its data, configuration and published routes are untouched.", warn=self_note(app_id)) }}
 {% else %}
@@ -36,7 +39,7 @@
     desc='Starts ' ~ app_id ~ ', loading it first if it is not loaded yet.', autorun=true) }}
 {% endif %}
 {{ job_button('Restart', 'restart', icon='restart', bar=true, title='Restart ' ~ name, args={'app': app_id},
-    enabled=app.status not in ('stopped', 'finished', None),
+    enabled=is_running,
     desc='Stops ' ~ app_id ~ ' and starts it again from its loaded copy, so configuration changed since it started takes effect.', warn=self_note(app_id)) }}
 {{ job_button('Reload', 'load', icon='reload', bar=true, title='Reload ' ~ name, args={'app': app_id},
     desc='Stops ' ~ app_id ~ ' if it is running, rebuilds its loaded copy from the catalog copy (pending configuration and a changed manifest included), then starts it again if it was running. Data and its address are kept.', warn=self_note(app_id)) }}
@@ -44,12 +47,12 @@
 {{ job_button('Back up', 'backup', icon='database-export', bar=true, title='Back up ' ~ name, args={'app': app_id},
     desc=app.get('backup_note', '') ~ (' See Volumes for the folders included.' if volumes else '') ~
          ' A running app stops while Kelso copies its data and starts again afterward.',
-    enabled=loaded and not app.get('dev'), why=app.backup_note if app.get('dev') else '') }}
+    enabled=loaded and not dev, why=app.backup_note if dev else '') }}
 {#- A chooser, least lost first. Each needs the app stopped. -#}
 {{ job_button('Remove…', action='Remove', icon='delete-outline', bar=true, title='Remove ' ~ name, danger=true,
-    enabled=app.status in ('stopped', 'finished', None), why='Stop it first',
+    enabled=not is_running, why='Stop it first',
     done='/apps',
-    desc='Pick how much of ' ~ name ~ ' to remove. None of these can be undone.' ~ (' Copy its data first.' if app.get('dev') else ' To keep a copy of its data first, close this and Back up.'),
+    desc='Pick how much of ' ~ name ~ ' to remove. None of these can be undone.' ~ (' Copy its data first.' if dev else ' To keep a copy of its data first, close this and Back up.'),
     choices=[
       {'label': 'Clear temp and logs', 'verb': 'rm', 'args': {'app': app_id},
        'desc': 'Takes it down and empties its temp and logs volumes. Its data and settings are kept, and Start brings it back. '},
@@ -87,14 +90,17 @@
 
 {#- The repo's manifest has moved on from the copy this app was loaded
   from: the same drift the Repos page marks, said where it can be acted on. -#}
-{% if app.get('dev') %}
+{% if dev %}
 {{ notice(app.backup_note, 'Load the bundle without --dev to enable backups for this app.') }}
 {% endif %}
-{% if app.get('manifest_stale') %}
+{% if 'needs_reload' in lists %}
 {{ notice('Manifest differs, reload to pick up the latest changes.', 'The manifest in the repo has changed since this app was loaded. What is loaded keeps running until you reload.') }}
 {% endif %}
-{% if app.get('changes_pending') and containers.get('running') %}
+{% if 'needs_restart' in lists %}
 {{ notice('Restart to apply configuration changes.', 'Settings, volume binds or route assignments changed since this app started. What is running still has the old ones.') }}
+{% endif %}
+{% if 'exited' in lists %}
+{{ notice('Its units exited outside Kelso.', 'They stopped without an error and without Kelso stopping them, as happens at a reboot. Start brings it back.') }}
 {% endif %}
 {% if app.get('publication_error') %}
 {{ notice('Route publication failed at the last start.', app.publication_error.rstrip('.') ~ '. After fixing the problem, use Restart or run kelso start ' ~ app_id ~ ' again.') }}
@@ -180,7 +186,7 @@
   <td class="muted wrap">{{ v.desc }}</td></tr>
 {% endfor %}
 </tbody></table></div>
-{% if app.get('backup_note') and not app.get('dev') %}<p class="card-foot">{{ app.backup_note }} <a href="/backups">Backup history</a></p>{% endif %}
+{% if app.get('backup_note') and not dev %}<p class="card-foot">{{ app.backup_note }} <a href="/backups">Backup history</a></p>{% endif %}
 {% endcall %}
 {% endif %}
 

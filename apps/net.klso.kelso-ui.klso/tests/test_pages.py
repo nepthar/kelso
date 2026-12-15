@@ -510,7 +510,9 @@ def test_dev_mode_pauses_the_schedule_and_dev_apps_cannot_be_backed_up(
 ):
   monkeypatch.setitem(fakekelsod.BACKUPS, "dev_mode", True)
   assert "Paused by dev_mode" in client.get("/backups").text
-  monkeypatch.setitem(fakekelsod.APP_DETAIL, "dev", True)
+  monkeypatch.setitem(
+    fakekelsod.APP_DETAIL, "lists", [*fakekelsod.APP_DETAIL["lists"], "dev"]
+  )
   monkeypatch.setitem(
     fakekelsod.APP_DETAIL, "backup_note", "Development apps are skipped."
   )
@@ -522,11 +524,22 @@ def test_dev_mode_pauses_the_schedule_and_dev_apps_cannot_be_backed_up(
 def test_backups_page_shows_the_last_run_and_each_backup(client, fake):
   text = client.get("/backups").text
   assert "/mnt/nas/kelso" in text
-  assert "3 daily, 2 weekly, 1 monthly, 5 manual" in re.sub(r"<[^>]+>", "", text)
+  plain = re.sub(r"<[^>]+>", "", text)
+  assert "3 daily, 2 weekly, 1 monthly, 5 manual" in plain
+  assert "next 2026-09-24T03:00:00Z" in plain
+  assert '<span class="status ok"><span class="mark"></span>ok</span>' in text
   assert '<span class="status danger"><span class="mark"></span>1 failed</span>' in text
+  assert "last ok 2026-09-22T03:00:00Z" in plain
+  assert "scheduled: mealie: " in plain
+  assert "overdue" not in plain
   rows = text.split("<tbody>")[-1].split("<tr>")[1:]
   assert len(rows) == 2
   assert '"backup": "20260923-030000"' in rows[0] or "20260923-030000" in rows[0]
+
+
+def test_backups_page_marks_an_overdue_schedule(client, fake, monkeypatch):
+  monkeypatch.setitem(fakekelsod.BACKUPS, "overdue", True)
+  assert "overdue</span>" in client.get("/backups").text
 
 
 def test_backups_page_says_why_they_cannot_run(client, fake, monkeypatch):
@@ -995,24 +1008,14 @@ def test_the_apps_tabs_are_kelso_list_filters(client, fake, show, apps):
   assert selected == [f"/apps?show={show}" if show in tabbed else "/apps"]
 
 
-@pytest.mark.parametrize(
-  ("lists", "says"),
-  [
-    (["down"], "down"),
-    (["stopped"], "stopped"),
-    (["down", "failed"], "failed"),
-    (["stopped", "failed"], "failed"),
-  ],
-)
-def test_a_card_tells_stopped_down_and_failed_apart(
-  client, fake, monkeypatch, lists, says
-):
+@pytest.mark.parametrize("says", ["down", "stopped", "failed"])
+def test_a_card_tells_stopped_down_and_failed_apart(client, fake, monkeypatch, says):
   (immich,) = [a for a in fakekelsod.APPS if a["app_id"] == "immich"]
   idle = {
     **immich,
-    "status": "stopped",
+    "status": says,
     "containers": {"running": 0, "total": 0},
-    "lists": ["all", "apps", *lists],
+    "lists": ["all", "apps"],
   }
   monkeypatch.setitem(fakekelsod.GET, "/apps", {"apps": [idle]})
 
@@ -1050,25 +1053,25 @@ def test_catalog_marks_a_bundle_that_does_not_parse(client, fake):
   assert 'title="manifest broken.klso/manifest.toml: not valid TOML"' in page
 
 
-def test_app_page_asks_for_a_restart_only_while_running(client, fake, monkeypatch):
+@pytest.mark.parametrize(
+  ("name", "notice"),
+  [
+    ("needs_restart", "Restart to apply configuration changes."),
+    ("needs_reload", "Manifest differs, reload to pick up the latest changes."),
+    ("exited", "Its units exited outside Kelso."),
+  ],
+)
+def test_app_page_gives_a_notice_for_each_list_it_is_in(
+  client, fake, monkeypatch, name, notice
+):
   from fakekelsod import APP_DETAIL, GET
 
-  notice = "Restart to apply configuration changes."
+  rest = [n for n in APP_DETAIL["lists"] if n != name]
+  monkeypatch.setitem(GET, "/apps/kelso-ui", {**APP_DETAIL, "lists": [*rest, name]})
+  assert notice in client.get("/apps/kelso-ui").text
 
-  # The fixture: config changed while one container runs.
-  text = client.get("/apps/kelso-ui").text
-  assert notice in text
-  assert 'value="restart"' in text or "Restart" in text
-
-  stopped = {
-    **APP_DETAIL,
-    "status": "stopped",
-    "containers": {"running": 0, "total": 1},
-  }
-  monkeypatch.setitem(GET, "/apps/kelso-ui", stopped)
-  text = client.get("/apps/kelso-ui").text
-  assert notice not in text
-
+  monkeypatch.setitem(GET, "/apps/kelso-ui", {**APP_DETAIL, "lists": rest})
+  assert notice not in client.get("/apps/kelso-ui").text
 
 def test_a_bulk_volume_backup_is_a_checkbox(client, fake):
   text = client.get("/apps/kelso-ui").text

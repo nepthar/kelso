@@ -37,7 +37,6 @@ APPS = [
     "state": "loaded",
     "containers": {"running": 1, "total": 1},
     "configured": "ready",
-    "changes_pending": False,
     "volume_count": 4,
     "last_action": "started",
     "run_group": "always",
@@ -47,11 +46,10 @@ APPS = [
     "app_id": "jellyfin",
     "display_name": f"Jellyfin {EVIL}",
     "version": None,
-    "status": "stopped",
+    "status": "down",
     "state": "loaded",
     "containers": {"running": 0, "total": 0},
     "configured": "missing",
-    "changes_pending": True,
     "volume_count": 0,
     "last_action": None,
     "lists": ["all", "apps", "attention", "down", "needs_config"],
@@ -64,7 +62,6 @@ APPS = [
     "state": "loaded",
     "containers": {"running": 0, "total": 0},
     "configured": "ready",
-    "changes_pending": False,
     "volume_count": 1,
     "last_action": "stopped",
     "run_group": "app",
@@ -79,7 +76,6 @@ APPS = [
     "state": "loaded",
     "containers": {"running": 3, "total": 4},
     "configured": "ready",
-    "changes_pending": False,
     "volume_count": 3,
     "last_action": "started",
     "lists": ["all", "apps", "running", "attention", "failed", "updateable"],
@@ -88,6 +84,7 @@ APPS = [
 
 APP_DETAIL = {
   **APPS[0],
+  "lists": [*APPS[0]["lists"], "attention", "needs_restart", "needs_reload"],
   "description": f"Web interface {EVIL}",
   "backup_note": "Backups include the loaded bundle and app config.",
   "author": f"Jordan {EVIL}",
@@ -113,13 +110,11 @@ APP_DETAIL = {
       "details": [],
     },
   ],
-  "manifest_stale": True,
   "manifest_text": (
     f'[app]\nversion = "0.6.0"\nnetwork_mode = "ask"\n# {EVIL}\n'
     '[volumes]\nmedia = { kind = "host" }\n'
   ),
   "run_path": "/home/kelso/var/run/kelso-ui",
-  "changes_pending": True,
   "units": [
     {
       "name": "main",
@@ -250,7 +245,6 @@ APP_DETAIL = {
 APP_BARE = {
   **APPS[2],
   "description": "",
-  "manifest_stale": False,
   "units": [],
   "routes": [],
   "volumes": [],
@@ -586,14 +580,36 @@ BACKUPS = {
   "kelso_id": "3fa9c2d18b04e6a7",
   "schedule": "0 3 * * *",
   "keep": {"daily": 3, "weekly": 2, "monthly": 1, "manual": 5},
+  "next_at": "2026-09-24T03:00:00Z",
+  "overdue": False,
   "last_run": {
+    "run": "20260923-090000",
+    "time": "2026-09-23T09:00:00Z",
+    "reason": "manual",
+    "everything": True,
+    "finished": True,
+    "backed_up": ["kelso-ui", "mealie"],
+    "failed": [],
+  },
+  "last_scheduled": {
     "run": "20260923-030000",
     "time": "2026-09-23T03:00:00Z",
     "reason": "scheduled",
     "everything": True,
+    "finished": True,
     "backed_up": ["kelso-ui"],
     "failed": [f"mealie: {EVIL}"],
   },
+  "last_scheduled_ok": {
+    "run": "20260922-030000",
+    "time": "2026-09-22T03:00:00Z",
+    "reason": "scheduled",
+    "everything": True,
+    "finished": True,
+    "backed_up": ["kelso-ui", "mealie"],
+    "failed": [],
+  },
+  "scheduled_failures": [f"mealie: {EVIL}"],
   "destination": "/mnt/nas/kelso",
   "problem": None,
   "backups": [
@@ -941,7 +957,7 @@ APPS = [_listed(a, DETAILS[a["app_id"]]) if a["state"] == "loaded" else a for a 
 GET = {
   "/version": {
     "kelso": "0.1.0",
-    "api": 6,
+    "api": 7,
     "hostname": f"tycho {EVIL}",
     "kelso_root": f"/home/kelso {EVIL}",
   },

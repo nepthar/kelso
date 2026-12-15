@@ -1313,44 +1313,6 @@ def test_ps_says_running_and_adds_what_a_healthcheck_says(kelso_env):
   assert "running (degraded)" in kelso_env.run("ps").stdout
 
 
-def test_doctor_exposes_mixed_container_states(kelso_env):
-  app_id = "io.example.docker-only"
-  kelso_env.set_containers(
-    [
-      {
-        "app_id": app_id,
-        "run_unit": "main",
-        "id": "running-container",
-        "state": "running",
-      },
-      {
-        "app_id": app_id,
-        "run_unit": "worker",
-        "id": "exited-container",
-        "state": "exited",
-      },
-    ]
-  )
-
-  prognosis = _diagnose(kelso_env)
-  assert Finding(app_id, "mixed container states") in prognosis.warnings
-  assert Finding(app_id, "mixed container states") not in prognosis.problems
-
-
-def test_doctor_reports_a_started_app_with_nothing_running(kelso_env):
-  assert kelso_env.run("start", "ports-demo").returncode == 0
-  assert not _diagnose(kelso_env).problems
-  kelso_env.set_containers([])
-
-  prognosis = _diagnose(kelso_env)
-  assert (
-    Finding(
-      "ports-demo", "should be running but is not; `kelso start ports-demo` says why"
-    )
-    in prognosis.problems
-  )
-
-
 def test_doctor_lists_problems_then_warnings(kelso_env):
   kelso_env.seed_db(ABANDONED_ROUTE)
 
@@ -2417,7 +2379,7 @@ def test_status_app_says_each_volumes_kind_and_when_nothing_runs(kelso_env):
 
   inspected = kelso_env.run("status", BASIC, "--all")
   assert inspected.returncode == 0, inspected.stderr
-  assert "State:       not running" in inspected.stdout
+  assert "State:       down" in inspected.stdout
   assert "bin (app, read-only): $app/bin" in inspected.stdout
   assert f"config (data): {kelso_env.volumes_root / 'data' / BASIC / 'config'}" in (
     inspected.stdout

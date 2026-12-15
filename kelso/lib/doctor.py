@@ -5,12 +5,19 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kelso.lib import git as git_lib
-from kelso.lib.backup import SCHEDULED, destination_problem, shares_kelso_disk
+from kelso.lib.backup import (
+  BackupHealth,
+  backup_health,
+  destination_problem,
+  shares_kelso_disk,
+  stamp,
+)
 from kelso.lib.docker import DOCKER, DockerError, docker_run_command, server_major
 from kelso.lib.git import git
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.kproxy import docker_too_old
-from kelso.lib.observations import AppObservation
+from kelso.lib.lists import AppFacts, app_facts
+from kelso.lib.observations import DEGRADED, AppObservation
 from kelso.lib.recovery import read_keyfile
 from kelso.lib.run_layout import moved_route_binds
 from kelso.lib.spec import AppSpec
@@ -193,21 +200,32 @@ def _listening(path: Path) -> bool:
 
 
 def _backup_problems(ctx: KelsoCtx) -> list[Finding]:
-  findings = []
-  problem = destination_problem(ctx)
-  if problem:
-    findings.append(Finding("backups", problem))
-  last = ctx.kelso_db.last_backup_run(SCHEDULED)
-  if last and last["failed"]:
+  health = backup_health(ctx)
+  findings = [Finding("backups", health.problem)] if health.problem else []
+  failures = health.scheduled_failures
+  if failures:
+    assert health.last_scheduled is not None
+    ok = health.last_scheduled_ok
+    since = (
+      f"The last one that succeeded ran at {ok['time']}."
+      if ok
+      else "None has succeeded yet."
+    )
     findings.append(
       Finding(
         "backups",
-        f"the scheduled backup at {last['time']} could not back up "
-        + "; ".join(last["failed"])
-        + ". `kelso backup run` tries again.",
+        f"the scheduled backup at {health.last_scheduled['time']} failed: "
+        + "; ".join(failure.rstrip(".") for failure in failures)
+        + f". {since} {_next_scheduled(health)}; `kelso backup run` backs up now.",
       )
     )
   return findings
+
+
+def _next_scheduled(health: BackupHealth) -> str:
+  assert health.next_at is not None
+  at = stamp(health.next_at)
+  return f"Another was due at {at}" if health.overdue else f"The next runs at {at}"
 
 
 def _docker_warnings() -> list[Finding]:
@@ -314,12 +332,8 @@ def _app_problems(observation: AppObservation, ctx: KelsoCtx) -> list[str]:
         f"{app}` from a bundle that does. {e}"
       )
     else:
-      if (
-        set(spec.run_units) - spec.one_shots
-        and observation.last_action in ("started", "start-failed")
-        and not observation.running_count
-      ):
-        notes.append(f"should be running but is not; `kelso start {app}` says why")
+      if observation.loaded and (why := run_problem(app_facts(observation, ctx, spec))):
+        notes.append(why)
       if moved := moved_route_binds(spec, ctx):
         notes.append(moved)
   if observation.bundle_path is None and (
@@ -341,6 +355,26 @@ def _app_problems(observation: AppObservation, ctx: KelsoCtx) -> list[str]:
   return notes
 
 
+def run_problem(facts: AppFacts) -> str | None:
+  app, observation = facts.observation.app_id, facts.observation
+  if observation.failure == "update":
+    return (
+      f"its last update failed and left it stopped; `kelso backup list {app}` "
+      f"names the backup that `kelso restore {app} <backup>` goes back to"
+    )
+  if observation.failure == "start":
+    return f"its last start failed; `kelso start {app}` says why"
+  if observation.crashed:
+    return f"a unit exited with an error; `kelso logs {app}` says why"
+  if facts.status == DEGRADED:
+    return f"unhealthy or partly down; `kelso logs {app}` says why"
+  if facts.exited:
+    return (
+      f"its units exited outside kelso, as at a reboot; `kelso start {app}` starts it"
+    )
+  return None
+
+
 def _app_warnings(observation: AppObservation, ctx: KelsoCtx) -> list[str]:
   notes = []
   if not ctx.config.dev_mode and (source := ctx.dev_source(observation.app_id)):
@@ -358,8 +392,6 @@ def _app_warnings(observation: AppObservation, ctx: KelsoCtx) -> list[str]:
       f"running, but its routes are not published: {why.rstrip('.')}. Run `kelso start "
       f"{observation.app_id}` again after fixing the problem."
     )
-  if 0 < observation.running_count < len(observation.containers):
-    notes.append("mixed container states")
   if observation.orphaned_routes:
     notes.append("orphaned route allocation; `kelso cleanup` releases it")
   return notes

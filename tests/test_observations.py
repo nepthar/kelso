@@ -7,10 +7,11 @@ from kelso.lib.kelso import KelsoCtx
 from kelso.lib.logtab import LogTab
 from kelso.lib.observations import (
   DEGRADED,
+  DOWN,
+  FAILED,
   FINISHED,
   HEALTHY,
   OK,
-  STOPPED,
   AppObservation,
   PendingChanges,
   changes_since_start,
@@ -133,10 +134,10 @@ def _with_units(*units: KelsoRunUnitStatus) -> AppObservation:
 @pytest.mark.parametrize(
   "units, declared, status",
   [
-    ((), ("main",), STOPPED),
+    ((), ("main",), DOWN),
     ((_unit("main", "exited", "Exited (0) 1 minute ago"),), ("main",), FINISHED),
-    ((_unit("main", "exited", "Exited (1) 1 minute ago"),), ("main",), STOPPED),
-    ((_unit("main", "exited", "Exited (0) 1 minute ago"),), ("main", "db"), STOPPED),
+    ((_unit("main", "exited", "Exited (1) 1 minute ago"),), ("main",), FAILED),
+    ((_unit("main", "exited", "Exited (0) 1 minute ago"),), ("main", "db"), DOWN),
     ((_unit("main", "running", "Up 2 minutes"),), ("main",), OK),
     ((_unit("main", "running", "Up 2 minutes (healthy)"),), ("main",), HEALTHY),
     ((_unit("main", "running", "Up 9 seconds (health: starting)"),), ("main",), OK),

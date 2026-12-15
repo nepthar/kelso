@@ -218,7 +218,7 @@ def test_apps_lists_only_loaded(kelso_env, client):
 
   app = apps[0]
   assert app["display_name"] == "Basic Features"
-  assert app["status"] == "stopped"
+  assert app["status"] == "down"
   assert app["state"] == "loaded"
   assert app["volume_count"] == 3
   assert app["containers"] == {"running": 0, "total": 0}
@@ -371,13 +371,13 @@ def test_stop_runs_as_a_job(kelso_env, client, jobs):
 def test_restart_runs_as_a_job(kelso_env, client, jobs):
   kelso_env.start(APP, "admin_user=root")
   kelso_env.run("config", APP, "admin_user=alice")
-  assert client.get(f"/apps/{APP}").json()["changes_pending"] is True
+  assert "needs_restart" in client.get(f"/apps/{APP}").json()["lists"]
 
   job = finish(client, jobs, "restart", {"app": APP})
   assert f"Restarted {APP}" in read_log(job)
   view = client.get(f"/apps/{APP}").json()
   assert view["status"] == "ok"
-  assert view["changes_pending"] is False
+  assert "needs_restart" not in view["lists"]
 
 
 def test_load_stops_reloads_and_starts_a_running_app(kelso_env, client, jobs):
@@ -404,7 +404,7 @@ def test_load_reloads_a_stopped_app_without_starting(kelso_env, client, jobs):
 
   job = finish(client, jobs, "load", {"app": APP})
   assert "Restarted" not in read_log(job)
-  assert client.get("/apps").json()["apps"][0]["status"] == "stopped"
+  assert client.get("/apps").json()["apps"][0]["status"] == "down"
   loaded = (kelso_env.run_root / APP / "app_bundle" / "manifest.toml").read_text()
   assert 'display_name = "Renamed"' in loaded
   assert _compose_calls(kelso_env) == []
@@ -978,7 +978,7 @@ def test_apps_and_catalog_agree_on_state(kelso_env, client, jobs):
   assert app["state"] == "loaded"
   assert "app_bundle" not in app
   assert catalog_apps(client)[APP]["state"] == "loaded"
-  assert app["status"] == "stopped"
+  assert app["status"] == "down"
 
   kelso_env.run("unload", APP, "-y")
   assert client.get("/apps").json()["apps"] == []
@@ -1025,21 +1025,21 @@ def test_rm_verb_takes_a_tier(kelso_env, client, jobs):
 
 def test_config_set_after_a_start_is_pending_until_the_next_one(kelso_env, client):
   kelso_env.start(APP, "admin_user=alice")
-  assert client.get(f"/apps/{APP}").json()["changes_pending"] is False
+  assert "needs_restart" not in client.get(f"/apps/{APP}").json()["lists"]
   kelso_env.run("config", APP, "admin_user=bob")
-  assert client.get(f"/apps/{APP}").json()["changes_pending"] is True
+  assert "needs_restart" in client.get(f"/apps/{APP}").json()["lists"]
   kelso_env.run("restart", APP)
-  assert client.get(f"/apps/{APP}").json()["changes_pending"] is False
+  assert "needs_restart" not in client.get(f"/apps/{APP}").json()["lists"]
 
 
 def test_a_subdomain_change_is_pending_until_a_start_rederives_routes(
   kelso_env, client
 ):
-  kelso_env.run("load", "routes-demo")
-  kelso_env.run("config", "routes-demo", "subdomain=pics")
-  assert client.get("/apps/routes-demo").json()["changes_pending"] is True
   kelso_env.run("start", "routes-demo")
-  assert client.get("/apps/routes-demo").json()["changes_pending"] is False
+  kelso_env.run("config", "routes-demo", "subdomain=pics")
+  assert "needs_restart" in client.get("/apps/routes-demo").json()["lists"]
+  kelso_env.run("restart", "routes-demo")
+  assert "needs_restart" not in client.get("/apps/routes-demo").json()["lists"]
 
 
 def test_route_assignment_is_recorded_without_calling_the_provider(
@@ -1050,7 +1050,7 @@ def test_route_assignment_is_recorded_without_calling_the_provider(
     "/apps/routes-demo/config-response", json={"values": {"route.main": "web"}}
   )
   assert response.status_code == 200, response.text
-  assert client.get("/apps/routes-demo").json()["changes_pending"] is False
+  assert "needs_restart" not in client.get("/apps/routes-demo").json()["lists"]
 
 
 def test_metrics_empty_when_nothing_recorded(kelso_env, client):

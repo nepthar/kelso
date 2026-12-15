@@ -21,6 +21,7 @@ logger = logging.getLogger("kelso.store")
 PORT_RANGE_SIZE = 1000
 KELSO_ID_KEY = "system/kelso_id"
 BACKUP_RUN_KEY = "system/backup/last_run"
+BACKUP_OK_KEY = "system/backup/last_ok"
 
 STORE_MAX_BYTES = 1 * 1024 * 1024
 
@@ -31,7 +32,8 @@ REKEY_FIELD = "rekey"
 
 ROUTES_UNPUBLISHED = "routes_unpublished"
 STOPPED_BY_OPERATOR = "stopped"
-FAILED = "failed"
+# Which lifecycle step failed last: "start" or "update".
+FAILURE = "failed"
 
 
 @dataclass(frozen=True)
@@ -190,12 +192,19 @@ class KelsoStore:
     self._store.write(KELSO_ID_KEY, made)
     return made
 
-  def record_backup_run(self, run: dict[str, Any]) -> None:
+  def record_backup_run(self, run: dict[str, Any], *, succeeded: bool) -> None:
+    run = _fitted(run)
     self._store.write(BACKUP_RUN_KEY, run)
     self._store.write(f"{BACKUP_RUN_KEY}/{run['reason']}", run)
+    if succeeded:
+      self._store.write(BACKUP_OK_KEY, run)
+      self._store.write(f"{BACKUP_OK_KEY}/{run['reason']}", run)
 
-  def last_backup_run(self, reason: str | None = None) -> dict[str, Any] | None:
-    key = BACKUP_RUN_KEY if reason is None else f"{BACKUP_RUN_KEY}/{reason}"
+  def last_backup_run(
+    self, reason: str | None = None, *, succeeded: bool = False
+  ) -> dict[str, Any] | None:
+    base = BACKUP_OK_KEY if succeeded else BACKUP_RUN_KEY
+    key = base if reason is None else f"{base}/{reason}"
     found = self._store.read(key)
     return found if isinstance(found, dict) else None
 
@@ -444,3 +453,23 @@ class AppStore:
 
   def get_meta(self, name: str) -> Any:
     return self._store.read(f"meta/{name}")
+
+
+def _fitted(run: dict[str, Any]) -> dict[str, Any]:
+  failed: list[str] = run["failed"]
+  shown, length = len(failed), 500
+  while True:
+    hidden = len(failed) - shown
+    fitted = {
+      **run,
+      "failed": [f[:length] for f in failed[:shown]]
+      + ([f"and {hidden} more"] if hidden else []),
+    }
+    if len(json.dumps(fitted, separators=(",", ":"))) <= LogTab.MAX_VAL_LENGTH:
+      return fitted
+    if shown > 1:
+      shown -= 1
+    elif length > 100:
+      length //= 2
+    else:
+      return fitted

@@ -13,6 +13,14 @@
 {% block content %}
 {% set keep = view.get('keep') or {} %}
 {% set last = view.get('last_run') %}
+{% set sched = view.get('last_scheduled') %}
+{% set ok = view.get('last_scheduled_ok') %}
+{% set failures = view.get('scheduled_failures') or [] %}
+{% macro outcome(run) -%}
+{%- if run.failed %}{{ status(run.failed|length ~ ' failed', 'danger') }}
+{%- elif not run.finished %}{{ status('did not finish', 'danger') }}
+{%- else %}{{ status('ok', 'ok') }}{% endif -%}
+{%- endmacro %}
 {% if view.get('problem') %}
 {{ notice('Backups cannot run.', view.problem, 'error') }}
 {% endif %}
@@ -20,13 +28,29 @@
 {% call card('Settings') %}
 <div class="scroll"><table class="kv"><tbody>
   <tr><td class="key">Backups to</td><td class="mono">{{ view.get('destination') or '' }}</td></tr>
-  <tr><td class="key">Schedule</td><td class="mono">{{ 'Paused by dev_mode' if view.get('dev_mode') else view.schedule or 'None' }}</td></tr>
+  <tr><td class="key">Schedule</td><td>
+    {%- if view.get('dev_mode') %}Paused by dev_mode
+    {%- elif not view.schedule %}None
+    {%- else %}<span class="row"><span class="mono">{{ view.schedule }}</span>{% if view.get('next_at') %}<span>next {{ when(view.next_at) }}</span>{% if view.get('overdue') %}{{ status('overdue', 'danger') }}{% endif %}{% endif %}</span>{% endif -%}
+  </td></tr>
   <tr><td class="key">Keep</td><td><span class="mono">{{ keep.daily }}</span> daily, <span class="mono">{{ keep.weekly }}</span> weekly, <span class="mono">{{ keep.monthly }}</span> monthly, <span class="mono">{{ keep.manual }}</span> manual</td></tr>
   <tr><td class="key">Last run</td><td>
-    {%- if last %}<span class="row"><span class="mono">{{ when(last.time) }}</span><span>{{ last.reason }}</span>{{ status(last.failed|length ~ ' failed', 'danger') if last.failed else status('ok', 'ok') }}</span>{% endif -%}
+    {%- if last %}<span class="row"><span class="mono">{{ when(last.time) }}</span><span>{{ last.reason }}</span>{{ outcome(last) }}</span>{% endif -%}
   </td></tr>
+  {%- if view.schedule %}
+  <tr><td class="key">Last scheduled</td><td>
+    {%- if sched %}<span class="row"><span class="mono">{{ when(sched.time) }}</span>{{ outcome(sched) }}
+      {%- if failures %}<span class="muted">{% if ok %}last ok {{ when(ok.time) }}{% else %}none ok yet{% endif %}</span>{% endif %}</span>
+    {%- else %}<span class="muted">None yet</span>{% endif -%}
+  </td></tr>
+  {%- endif %}
 </tbody></table></div>
-{% if last and last.failed %}<div class="card-body"><ul class="plain">{% for f in last.failed %}<li>{{ f }}</li>{% endfor %}</ul></div>{% endif %}
+{% set mine = (last.failed + ([] if last.finished else ['it did not finish'])) if last else [] %}
+{% set scheduled = failures if sched != last else [] %}
+{% if mine or scheduled %}<div class="card-body"><ul class="plain">
+  {%- for f in mine %}<li>{{ f }}</li>{% endfor %}
+  {%- for f in scheduled %}<li>scheduled: {{ f }}</li>{% endfor -%}
+</ul></div>{% endif %}
 {% endcall %}
 
 {% call card('Backups') %}
