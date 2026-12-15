@@ -77,11 +77,15 @@ func TestBrowserGuard(t *testing.T) {
 		want                int
 	}{
 		{"GET", "127.0.0.1:18099", "", 200},
+		{"HEAD", "127.0.0.1:18099", "", 200},
 		{"GET", "localhost:18099", "", 200},
+		{"GET", "Localhost:18099", "", 200},
 		{"GET", "[::1]:18099", "", 200},
+		{"GET", "[::1]", "", 200},
 		{"GET", "evil.example:18099", "", 403},
 		{"POST", "127.0.0.1:18099", "text/plain", 415},
 		{"POST", "127.0.0.1:18099", "application/json", 204},
+		{"POST", "127.0.0.1:18099", "application/json; charset=utf-8", 204},
 	} {
 		r := httptest.NewRequest(tc.method, "/rules", nil)
 		if tc.method == "POST" {

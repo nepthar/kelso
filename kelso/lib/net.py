@@ -70,7 +70,9 @@ def domain_rows(
   pending: Iterable[Mapping[str, Any]],
   decided: Mapping[str, str],
 ) -> list[dict[str, Any]]:
-  waiting = {p["domain"]: sorted(p.get("hosts") or ()) for p in pending}
+  waiting: dict[str, set[str]] = {}
+  for p in pending:
+    waiting.setdefault(p["domain"], set()).update(p.get("hosts") or ())
   web = {}
   http = set()
   for name, entry in network_connections(spec.connections).items():
@@ -114,7 +116,7 @@ def domain_rows(
         "decided_as": decided_as,
         "listed": domain if domain in http else connection,
         "waiting": domain in waiting,
-        "hosts": waiting.get(domain, []),
+        "hosts": sorted(waiting.get(domain, ())),
         **total,
       }
     )
@@ -135,7 +137,9 @@ def net_view(spec: AppSpec, ctx: KelsoCtx) -> dict[str, Any]:
     source = "live"
   elif mode in PROXIED_MODES and (last := last_run(spec.app, ctx)) is not None:
     stats = last.get("stats") or {}
-    waiting_at_stop = [p["domain"] for p in last.get("pending") or []]
+    waiting_at_stop = list(
+      dict.fromkeys(p["domain"] for p in last.get("pending") or [])
+    )
     source = "last_run"
   return {
     "network_mode": mode,
@@ -151,7 +155,9 @@ def waiting_note(spec: AppSpec, ctx: KelsoCtx) -> str:
   if network_mode(spec, ctx) != "ask" or not ctx.run_state(spec.app).running_count:
     return ""
   try:
-    count = len(kproxy_admin(spec.app, ctx, "GET", "/pending") or [])
+    count = len(
+      {p["domain"] for p in (kproxy_admin(spec.app, ctx, "GET", "/pending") or [])}
+    )
   except RuntimeError as e:
     logger.debug("%s", e)
     return ""

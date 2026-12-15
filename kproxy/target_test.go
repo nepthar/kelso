@@ -35,8 +35,8 @@ func TestRuleDestinations(t *testing.T) {
 	httpsLn, _ := net.Listen("tcp", "127.0.0.1:0")
 	defer httpLn.Close()
 	defer httpsLn.Close()
-	go p.serve(httpLn, p.handleTCP(httpPort))
-	go p.serve(httpsLn, p.handleTCP(httpsPort))
+	go p.serve(httpLn, nil, httpPort, p.handleTCP(httpPort))
+	go p.serve(httpsLn, nil, httpsPort, p.handleTCP(httpsPort))
 
 	for _, host := range []string{"evil.com", "bare"} {
 		if code, _ := httpGet(t, httpLn.Addr().String(), host, 0); code != 503 {

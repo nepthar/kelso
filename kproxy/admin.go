@@ -5,11 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net"
 	"net/http"
+	"net/netip"
 	"sort"
 	"strconv"
+	"strings"
 )
+
+const maxAdminBody = 1 << 20
 
 // browserGuard protects a TCP admin listener from other sites in the same
 // browser: a foreign Host header means DNS rebinding, and requiring a JSON
@@ -18,15 +23,18 @@ func browserGuard(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.Host)
 		if err != nil {
-			host = r.Host
+			host = strings.TrimSuffix(strings.TrimPrefix(r.Host, "["), "]")
 		}
-		if host != "localhost" && net.ParseIP(host) == nil {
+		if _, err := netip.ParseAddr(host); err != nil && !strings.EqualFold(host, "localhost") {
 			http.Error(w, "use an IP address or localhost", http.StatusForbidden)
 			return
 		}
-		if r.Method != http.MethodGet && r.Header.Get("Content-Type") != "application/json" {
-			http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
-			return
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if mt != "application/json" {
+				http.Error(w, "Content-Type must be application/json", http.StatusUnsupportedMediaType)
+				return
+			}
 		}
 		h.ServeHTTP(w, r)
 	})
@@ -67,11 +75,23 @@ func adminHandler(e *Engine, s *Stats) http.Handler {
 
 	mux.HandleFunc("GET /pending", func(w http.ResponseWriter, r *http.Request) {
 		ps := e.Pending()
-		sort.Slice(ps, func(i, j int) bool { return ps[i].FirstSeen.Before(ps[j].FirstSeen) })
+		sort.Slice(ps, func(i, j int) bool {
+			if !ps[i].FirstSeen.Equal(ps[j].FirstSeen) {
+				return ps[i].FirstSeen.Before(ps[j].FirstSeen)
+			}
+			if ps[i].Kind != ps[j].Kind {
+				return ps[i].Kind < ps[j].Kind
+			}
+			if ps[i].Port != ps[j].Port {
+				return ps[i].Port < ps[j].Port
+			}
+			return ps[i].Domain < ps[j].Domain
+		})
 		writeJSON(w, ps)
 	})
 
 	mux.HandleFunc("POST /decide", func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, maxAdminBody)
 		var req ruleJSON
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -96,6 +116,7 @@ func adminHandler(e *Engine, s *Stats) http.Handler {
 	})
 
 	mux.HandleFunc("PUT /rules", func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, maxAdminBody)
 		var req rulesJSON
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)

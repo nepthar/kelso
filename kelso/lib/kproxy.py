@@ -1,5 +1,6 @@
 import hashlib
 import ipaddress
+import os
 import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
@@ -9,8 +10,8 @@ KPROXY_SERVICE = "kproxy"
 KPROXY_GUEST_DIR = "/run/kproxy"
 KPROXY_RUN_DIR = "kproxy"
 # Off the bind mount: Docker Desktop's file sharing can leave a socket there
-# that a later kproxy cannot bind over.
-KPROXY_ADMIN_SOCKET = "/admin.sock"
+# that a later kproxy cannot bind over. Lives on the container's /tmp tmpfs.
+KPROXY_ADMIN_SOCKET = "/tmp/admin.sock"
 STATS_FILE = "stats.json"
 INTERNAL_NETWORK = "internal"
 EGRESS_NETWORK = "egress"
@@ -199,6 +200,10 @@ def compose_service(*, source: Path, subnet: str, ports: list[str]) -> dict[str,
     "build": {"context": str(source)},
     # The image exists nowhere but here: build it rather than try to pull it.
     "pull_policy": "never",
+    "user": f"{os.getuid()}:{os.getgid()}",
+    "read_only": True,
+    "cap_drop": ["ALL"],
+    "tmpfs": ["/tmp"],
     "command": command,
     "networks": {
       INTERNAL_NETWORK: {"ipv4_address": proxy_address(subnet)},

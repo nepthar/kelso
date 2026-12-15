@@ -27,9 +27,12 @@ Kelso-specific.
   After deciding, the proxy pipes the bytes through untouched, starting with
   the ones it already read.
 - **Always refused:** `http` and `tls` connections with no name (no SNI, no
-  `Host`) or an IP address for a name. Names with no root domain (single
-  labels, unknown TLDs, bare suffixes like `co.uk`) pass only by a rule naming
-  them, never by the default policy.
+  `Host`), a malformed name, an IP address, or a mismatched HTTP request-URI
+  host and `Host` header. Names with no root domain (single labels, unknown
+  TLDs, bare suffixes like `co.uk`) pass only by a rule naming them, never by
+  the default policy. Plain HTTP inspects only the first request on a TCP
+  connection, so `http` deny rules do not separate co-hosted domains sharing a
+  keep-alive connection.
 - **Names reach the internet, not your network.** A name sent where its own
   DNS says (`*`, the default) is only connected to a public address:
   loopback, private, link-local and shared address space are refused, so
@@ -125,7 +128,9 @@ host, and for a listener with only denies under `default deny`.
 With a rules file, the proxy loads it at startup and rewrites it (atomically,
 keeping its permissions, with a header comment) on every change. Without one,
 rules live in memory until pushed with `PUT /rules`. Changing the rules opens
-and closes listeners to match.
+and closes listeners to match and re-checks held connections; already-open
+streams keep running until they close (restart `kproxy` to cut them off at
+once).
 
 ### Forward Targets
 
@@ -322,7 +327,7 @@ so keep `-admin` short.
 | `-rules-file` | | load rules from and save them to this file |
 | `-default` | `deny` | default policy for a rules file that doesn't set one |
 | `-hold` | `60s` | how long the `ask` policy holds a connection |
-| `-max-conns` | `1024` | most client connections open at once |
+| `-max-conns` | `1024` | most outbound client connections open at once (ingress gets a separate cap of the same size) |
 | `-idle` | `10m` | close a connection after this long with no bytes either way; `0` for never |
 | `-stats-file` | | on SIGTERM or SIGINT, write `{"stats": …, "pending": …}` (what `GET /stats` and `GET /pending` return) here, then exit |
 
@@ -374,10 +379,11 @@ Measured on arm64 Linux: about 8 MB idle, plus about 22 KB and 6 file
 descriptors (2 sockets, 2 kernel pipes) per open connection, so roughly 30 MB
 at the default `-max-conns`. On Linux bytes are spliced between sockets, not
 copied. Once one side has finished sending, both are closed after 30 seconds
-with no bytes from the other. The pending list keeps at most 1,000 hosts (more
-are still held, just not listed). The stats keep at most 10,000 domains and
-count the rest under `other`. `GOMEMLIMIT` makes Go return memory sooner
-after a spike.
+with no bytes from the other. The pending list keeps at most 1,000 hosts (more are still held, just not
+listed). The stats keep at most 10,000 domains (counting overflow under
+`other`) and at most 1,000 denied-only domains; invalid or missing host names,
+IP addresses, and denied domains past that cap are counted under
+`other_denied`. `GOMEMLIMIT` makes Go return memory sooner after a spike.
 
 ## Testing
 

@@ -152,7 +152,20 @@ def test_net_shows_pending_and_traffic_by_domain(kelso_env):
   _kproxy_answers(
     kelso_env,
     {
-      "GET /pending": [{"domain": "tmdb.org", "hosts": {"image.tmdb.org": {}}}],
+      "GET /pending": [
+        {
+          "kind": "http",
+          "port": 80,
+          "domain": "tmdb.org",
+          "hosts": {"cdn.tmdb.org": {}},
+        },
+        {
+          "kind": "tls",
+          "port": 443,
+          "domain": "tmdb.org",
+          "hosts": {"image.tmdb.org": {}},
+        },
+      ],
       "GET /stats": {
         "weather.com": {
           "https": {
@@ -164,6 +177,7 @@ def test_net_shows_pending_and_traffic_by_domain(kelso_env):
             "last_seen": "2026-11-15T20:31:02.5Z",
           },
         },
+        "other_denied": {"https": {"conns": 2, "denied": 2}},
         "main": {"ingress tcp :20000": {"conns": 9}},
       },
     },
@@ -173,8 +187,9 @@ def test_net_shows_pending_and_traffic_by_domain(kelso_env):
   assert shown.returncode == 0, shown.stderr
   out = shown.stdout
   assert "ask — unlisted hosts wait for your approval" in out
-  assert "tmdb.org  image.tmdb.org" in out
+  assert "tmdb.org  cdn.tmdb.org, image.tmdb.org" in out
   assert "Traffic since kproxy started:" in out
+  assert "other_denied counts invalid or missing host names" in out
   assert f"kelso net {APP} allow|deny tmdb.org" in out
   lines = {line.split()[0]: line for line in out.splitlines() if line.strip()}
   assert "listed (weather)" in lines["weather.com"]
@@ -211,7 +226,10 @@ LAST_RUN = {
     "nas": {"http": {"conns": 1, "allowed": 1, "bytes_in": 7}},
     "main": {"ingress tcp :20000": {"conns": 4}},
   },
-  "pending": [{"domain": "held.net", "hosts": {"held.net": {}}}],
+  "pending": [
+    {"kind": "http", "port": 80, "domain": "held.net", "hosts": {"held.net": {}}},
+    {"kind": "tls", "port": 443, "domain": "held.net", "hosts": {"held.net": {}}},
+  ],
 }
 
 

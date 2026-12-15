@@ -1,4 +1,5 @@
 import dataclasses
+import os
 
 import pytest
 import yaml
@@ -66,6 +67,10 @@ def test_restricted_compose_puts_units_behind_kproxy(tmp_path):
   }
   assert proxy["build"] == {"context": str(kproxy.source_dir())}
   assert proxy["image"].startswith("kelso-kproxy:")
+  assert proxy["user"] == f"{os.getuid()}:{os.getgid()}"
+  assert proxy["read_only"] is True
+  assert proxy["cap_drop"] == ["ALL"]
+  assert proxy["tmpfs"] == ["/tmp"]
   assert compose["networks"]["internal"] == {
     "internal": True,
     "driver_opts": {"com.docker.network.bridge.gateway_mode_ipv4": "isolated"},
