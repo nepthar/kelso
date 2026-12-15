@@ -32,17 +32,19 @@ uvicorn.
 | `start.sh` | Container entrypoint: `uv sync`, certificate, then uvicorn |
 | `server.py` | Assembles the app: front door, feature routers, static files |
 | `frontdoor.py` | Rate limits, the origin check, the session gate, security headers |
-| `web.py` | Rendering: the Jinja environment, `Page`, redirects, form fields |
+| `presentation.py` | Shared Jinja setup and versioned static files |
+| `web.py` | Page rendering, redirects and form fields |
 | `pages/` | One router per feature: its pages, form posts and JSON |
 | `status.py` | What the sidebar's foot says: apps running, apps needing attention, host usage |
-| `templates/` | All markup. `frame.html` is the sidebar and header every page shares, `solo.html` a page without them, `macros.html` the components |
+| `templates/` | All markup. `frame.html` fills the shared `layout.html` with the console sidebar and notices, `solo.html` a page without them, `macros.html` the components |
 | `static/kelso.css` | How pages are laid out; no colors of its own |
 | `static/skin.css` | The look: type, borders and color, from the theme's tokens |
 | `static/icons/` | Original artwork: what an app with no icon of its own is shown as |
 | `static/themes/` | The color tokens, light and dark, and nothing else |
 | `tomlview.py` | A manifest's TOML set out again for reading, as lines of tokens the Manifest card draws |
 | `settings.py` | The theme, kept in the `settings` volume, and the racing stripes' colors |
-| `static/js/` | One script per behaviour, loaded by the pages that need it |
+| `static/ui.css` | Styles specific to the console |
+| `static/js/` | One browser module per behaviour, loaded by the pages that need it |
 | `static/vendor/` | Third-party browser code, pinned and served from here |
 | `icons.py` | The icon paths the templates draw: the sidebar's line icons, and Material Design's for buttons |
 | `api.py` | Client for kelsod (unix socket or TCP) |

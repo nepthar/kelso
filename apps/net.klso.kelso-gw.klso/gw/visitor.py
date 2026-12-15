@@ -13,6 +13,7 @@ from app_sessions import Link
 from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from presentation import STATIC
 from throttle import SIGN_IN, Kind, LockedDown
 
 import apps
@@ -45,7 +46,7 @@ def build_visitor(gw) -> FastAPI:
   codes: dict[str, dict] = {}
 
   visitor = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-  visitor.mount("/static", StaticFiles(directory=web.HERE / "static"), name="static")
+  visitor.mount("/static", StaticFiles(directory=STATIC), name="static")
   visitor.get("/stripes.css")(app_web.stripes_response)
 
   # Every request on an app's host that reaches this service: /.kelso/ and a
@@ -455,9 +456,7 @@ def build_visitor(gw) -> FastAPI:
 
   @visitor.get("/.kelso/handoff.js")
   async def handoff_js():
-    return FileResponse(
-      web.HERE / "static" / "js" / "handoff.js", headers=web.PAGE_HEADERS
-    )
+    return FileResponse(STATIC / "js" / "handoff.js", headers=web.PAGE_HEADERS)
 
   def _home(request, error="", status=200):
     session = _visitor_session(request)

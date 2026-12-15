@@ -133,8 +133,8 @@
 
 {% block scripts %}
 {% if lane %}<script type="application/json" id="lane-runs">{{ lane.runs|tojson }}</script>{% endif %}
-<script src="{{ asset('js/usage.js') }}"></script>
-<script src="{{ asset('js/fold.js') }}"></script>
-<script src="{{ asset('js/graphs.js') }}"></script>
-<script src="{{ asset('js/timeline.js') }}"></script>
+<script type="module" src="{{ asset('js/usage.js') }}"></script>
+<script type="module" src="{{ asset('js/fold.js') }}"></script>
+<script type="module" src="{{ asset('js/graphs.js') }}"></script>
+<script type="module" src="{{ asset('js/timeline.js') }}"></script>
 {% endblock %}

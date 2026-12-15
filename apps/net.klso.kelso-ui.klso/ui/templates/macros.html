@@ -1,5 +1,5 @@
 {% from "tomlview.html" import toml_view %}
-{% from "shared.html" import card, empty, status %}
+{% from "shared.html" import card, empty, status, tab_list %}
 {#- The components pages draw with. Pages hand these data; the markup and the
   class names the stylesheet expects live here and nowhere else.
 
@@ -14,9 +14,7 @@
 {% macro fold_card(title, note="", tabs=[], id="", cls="") -%}
 <details class="card fold-card{{ ' ' ~ cls if cls }}"{% if id %} id="{{ id }}"{% endif %}>
 <summary class="card-head"><h2>{{ title }}</h2>
-  {%- if tabs %}<menu role="tablist">
-    {%- for tid, label in tabs %}<li role="tab" aria-selected="{{ 'true' if loop.first else 'false' }}"><a href="#{{ tid }}">{{ label }}</a></li>{% endfor -%}
-  </menu>{% endif %}
+  {%- if tabs %}{{ tab_list(title, tabs) }}{% endif %}
   {%- if note %}<span class="card-note">{{ note }}</span>{% endif -%}
 </summary>
 {{ caller() }}
@@ -91,10 +89,10 @@
 {% set first = tabs[0][0] %}
 {% if error %}<div class="notice error"><b>Not valid TOML, so shown as written.</b> {{ error }}</div>{% endif %}
 {% call card(title, note=note, tabs=tabs if tabs|length > 1 else []) %}
-{% if doc or not bundle %}<div id="manifest-text" role="tabpanel">
+{% if doc or not bundle %}<div id="manifest-text"{% if tabs|length > 1 %} role="tabpanel" aria-labelledby="tab-manifest-text" tabindex="0"{% endif %}>
 {%- if doc %}{{ toml_view(doc) }}{% elif text %}<pre class="manifest">{{ text }}</pre>{% else %}{{ empty('No manifest text.') }}{% endif -%}
 </div>{% endif %}
-{% if bundle %}<pre class="manifest" id="manifest-bundle" role="tabpanel"{% if first != 'manifest-bundle' %} hidden{% endif %}><code class="language-markdown">{{ bundle }}</code></pre>{% endif %}
+{% if bundle %}<pre class="manifest" id="manifest-bundle"{% if tabs|length > 1 %} role="tabpanel" aria-labelledby="tab-manifest-bundle" tabindex="0"{% endif %}{% if first != 'manifest-bundle' %} hidden{% endif %}><code class="language-markdown">{{ bundle }}</code></pre>{% endif %}
 {% endcall %}
 {%- endmacro %}
 
@@ -145,16 +143,18 @@
   `icon` is an MDI name, and then the button is that icon alone with `label`
   as its tooltip: a row action. `bar` is a header or toolbar button, which is
   always its label; `tone` (go, stop) gives it Start's or Stop's glyph.
+  `action` overrides the dialog button when the trigger label is a badge or prompt.
   `done` is where the page goes once the job has run and the dialog is closed;
   the default is a reload.
   `default` draws it as the page's one primary button, `danger` as destructive.
   The JSON attributes are single-quoted: `tojson` escapes ' but not ".
 -#}
-{% macro job_button(label, verb="", title="", desc="", args=none, fields=[], choices=[], warn="", enabled=true, why="", autorun=false, done="", icon="", danger=false, bar=false, tone="", default=false, cls="") -%}
+{% macro job_button(label, verb="", title="", desc="", args=none, fields=[], choices=[], warn="", enabled=true, why="", autorun=false, done="", icon="", danger=false, bar=false, tone="", default=false, cls="", action="") -%}
 <button type="button" class="job-open{{ ' icon' if icon and not bar }}{{ ' ribbon' if icon and bar }}{{ ' tone-' ~ tone if tone }}{{ ' danger' if danger }}{{ ' default' if default }}{{ ' ' ~ cls if cls }}"
   {%- if not enabled %} disabled{% endif %}
   {%- if not enabled and why %} title="{{ why }}"{% elif icon and not bar %} title="{{ label }}"{% endif %}
   {%- if icon and not bar %} aria-label="{{ label }}"{% endif %}
+  {%- if action %} data-action="{{ action }}"{% endif %}
   data-verb="{{ verb }}" data-title="{{ title }}" data-desc="{{ desc }}"{% if warn %} data-warn="{{ warn }}"{% endif %}
   data-args='{{ (args or {})|tojson }}' data-fields='{{ fields|tojson }}' data-choices='{{ choices|tojson }}'
   {%- if done %} data-done="{{ done }}"{% endif %}

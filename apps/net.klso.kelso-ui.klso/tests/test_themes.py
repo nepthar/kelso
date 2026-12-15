@@ -9,7 +9,7 @@ HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 each_theme = pytest.mark.parametrize("name", themes.THEMES)
 
 # Each token's job: visual-direction.md, "Colors".
-# kelso.css derives the terminal's own from the well's.
+# ui.css derives the terminal's own from the well's.
 TOKENS = (
   "--ground",
   "--panel",
@@ -146,8 +146,9 @@ def test_a_themes_terminal_is_legible(name):
   assert not low, f"on --well: {low}"
 
 
-def test_the_layout_stylesheet_has_no_colors_of_its_own():
-  css = re.sub(r"/\*.*?\*/", "", (STATIC / "kelso.css").read_text(), flags=re.S)
+@pytest.mark.parametrize("name", ["kelso.css", "ui.css", "skin.css"])
+def test_stylesheets_have_no_colors_of_their_own(name):
+  css = re.sub(r"/\*.*?\*/", "", (STATIC / name).read_text(), flags=re.S)
   assert not re.findall(r"#[0-9a-fA-F]{3,8}\b", css)
 
 

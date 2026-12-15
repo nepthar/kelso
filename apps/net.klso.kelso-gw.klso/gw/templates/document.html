@@ -1,0 +1,16 @@
+{% from "shared.html" import stylesheets %}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block document_title %}{% endblock %}</title>
+{{ stylesheets() }}
+{% block chrome %}{% endblock %}
+{% block stripes %}<link rel="stylesheet" href="{{ stripes_url }}">{% endblock %}
+{% block head %}{% endblock %}
+</head>
+<body>
+{% block body %}{% endblock %}
+</body>
+</html>

@@ -1,22 +1,15 @@
 import os
-from functools import cache
-from hashlib import blake2s
-from pathlib import Path
 from typing import Annotated, NamedTuple
 from urllib.parse import urlencode
 
 import auth
 import settings
-import stripes
 from api import ApiError, api
 from fastapi import Depends, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
-from icons import favicon, glyph, line_icon, mdi
-from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from icons import favicon
+from presentation import environment
 from status import sidebar
-
-HERE = Path(__file__).parent
-STATIC = HERE / "static"
 
 NO_STORE = {"Cache-Control": "no-store"}
 
@@ -89,15 +82,6 @@ def nav_active(path):
   return max(matches, key=lambda i: len(i.href), default=None)
 
 
-@cache
-def asset(name):
-  try:
-    version = blake2s((STATIC / name).read_bytes(), digest_size=6).hexdigest()
-  except OSError:
-    version = "dev"
-  return f"/static/{name}?v={version}"
-
-
 def fmt_size(n):
   if n is None:
     return ""
@@ -109,24 +93,9 @@ def fmt_size(n):
   return f"{size:.1f} PB"
 
 
-# StrictUndefined: templates read optional API fields with `.get()`.
-templates = Environment(
-  loader=FileSystemLoader(HERE / "templates"),
-  autoescape=True,
-  undefined=StrictUndefined,
-  trim_blocks=True,
-  lstrip_blocks=True,
-  extensions=["jinja2.ext.do"],
-)
+templates = environment(settings.theme, INSTANCE_ID)
 templates.globals.update(
-  asset=asset,
-  mdi=mdi,
-  glyph=glyph,
-  line_icon=line_icon,
   sidebar=sidebar,
-  stripes_url=lambda: f"/stripes.css?v={stripes.version(INSTANCE_ID)}",
-  theme_name=settings.theme,
-  theme_url=lambda name=None: asset(f"themes/{name or settings.theme()}.css"),
   nav=NAV,
   NEEDS_API=NEEDS_API,
   INSTANCE_ID=INSTANCE_ID,

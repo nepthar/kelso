@@ -1,20 +1,16 @@
 import asyncio
-import hashlib
 import ipaddress
 import time
-from functools import cache
 from pathlib import Path
 
-import icons
 import stripes
 import themes
 from fastapi.responses import Response
 from fastapi.templating import Jinja2Templates
-from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from presentation import environment
 
 import apps
 
-HERE = Path(__file__).parent
 VISITOR_COOKIE = "__Host-kelso_gw"
 HOST_COOKIE = "__Host-kelso_gw_host"
 ADMIN_COOKIE = "__Host-kelso_gw_admin"
@@ -90,12 +86,6 @@ def ago(t: float) -> str:
       n = int(seconds // size)
       return f"{n} {unit}{'s' if n > 1 else ''} ago"
   return "just now"
-
-
-@cache
-def asset(name: str) -> str:
-  version = hashlib.blake2s((HERE / "static" / name).read_bytes(), digest_size=6)
-  return f"/static/{name}?v={version.hexdigest()}"
 
 
 def client_address(request) -> str:
@@ -198,31 +188,13 @@ class Web:
 
     self.stripes_css = stripes.css(instance_id)
     self.theme = lambda: themes.pick(theme() if theme else None)
-    # Must match kelso-ui's setup: they share templates.
-    self.templates = Jinja2Templates(
-      env=Environment(
-        loader=FileSystemLoader(HERE / "templates"),
-        autoescape=True,
-        undefined=StrictUndefined,
-        trim_blocks=True,
-        lstrip_blocks=True,
-      )
-    )
+    self.templates = Jinja2Templates(env=environment(self.theme, instance_id))
     self.templates.env.filters["when"] = lambda t: time.strftime(
       "%Y-%m-%d %H:%M %Z", time.localtime(t)
     )
     self.templates.env.filters["browser"] = browser
     self.templates.env.filters["ago"] = ago
-    self.templates.env.globals.update(
-      asset=asset,
-      theme_name=self.theme,
-      theme_url=lambda: asset(f"themes/{self.theme()}.css"),
-      stripes_url=f"/stripes.css?v={stripes.version(instance_id)}",
-      app_name=apps.app_name,
-      line_icon=icons.line_icon,
-      mdi=icons.mdi,
-      glyph=icons.glyph,
-    )
+    self.templates.env.globals["app_name"] = apps.app_name
 
   def page(self, request, name: str, status: int = 200, **context):
     return self.templates.TemplateResponse(

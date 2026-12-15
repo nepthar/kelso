@@ -21,7 +21,7 @@
   <td class="muted path">{{ v.path }}{% if not v.exists %}{{ sub('path is missing') }}{% endif %}</td>
   <td class="muted">{{ flags|join(', ') }}</td>
   <td class="muted">{{ v.get('bytes')|size }}</td>
-  <td class="act"><form method="post" action="/volumes" data-confirm="Are you sure you want to delete the host volume {{ v.tag }}? Apps bound to it will fail to start until they are bound somewhere else. Nothing under {{ v.path }} is touched.">
+  <td class="act"><form method="post" action="/volumes" data-action="Delete volume" data-confirm="Are you sure you want to delete the host volume {{ v.tag }}? Apps bound to it will fail to start until they are bound somewhere else. Nothing under {{ v.path }} is touched.">
     <input type="hidden" name="action" value="delete">
     <input type="hidden" name="tag" value="{{ v.tag }}">
     {{- icon_button('Delete', 'delete-outline', submit=true, danger=true) -}}
@@ -47,7 +47,7 @@
   <td class="muted">{{ v.kind }}</td>
   <td>{{ status(v.use, {'in use': 'ok', 'orphaned': 'attention'}.get(v.use, '')) }}</td>
   <td class="muted">{{ v.get('bytes')|size }}</td>
-  <td class="act">{% if orphaned %}<form method="post" action="/volumes" data-confirm="Are you sure you want to delete the orphaned volume {{ v.name }} of {{ v.app_id }}? Everything in it is deleted, and this cannot be undone.">
+  <td class="act">{% if orphaned %}<form method="post" action="/volumes" data-action="Delete volume" data-confirm="Are you sure you want to delete the orphaned volume {{ v.name }} of {{ v.app_id }}? Everything in it is deleted, and this cannot be undone.">
     <input type="hidden" name="action" value="delete-volume">
     <input type="hidden" name="app_id" value="{{ v.app_id }}">
     <input type="hidden" name="name" value="{{ v.name }}">

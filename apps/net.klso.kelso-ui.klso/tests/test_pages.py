@@ -5,6 +5,7 @@ import fakekelsod
 import pytest
 import web
 from fakekelsod import EVIL
+from page_checks import check_page
 
 PAGES = [
   "/apps",
@@ -40,39 +41,19 @@ PAGES = [
 
 @pytest.mark.parametrize("path", PAGES)
 def test_page_renders_escaped(client, fake, path):
-  response = client.get(path)
-  assert response.status_code == 200, response.text
-  assert response.headers["content-type"].startswith("text/html")
-  assert response.headers["cache-control"] == "no-store"
-  assert EVIL not in response.text
-  assert "<i data-evil" not in response.text
-
-
-@pytest.mark.parametrize("path", PAGES)
-def test_no_inline_script(client, fake, path):
-  for tag in re.findall(r"<script\b[^>]*>", client.get(path).text):
-    assert "src=" in tag or 'type="application/json"' in tag, tag
-
-
-@pytest.mark.parametrize("path", PAGES)
-def test_every_asset_is_served(client, fake, path):
-  text = client.get(path).text
-  for url in re.findall(r'(?:src|href)="(/static/[^"]+)"', text):
-    assert "?v=dev" not in url, f"{url} names a file that does not exist"
-    assert client.get(url).status_code == 200, url
-
-
-@pytest.mark.parametrize("path", PAGES)
-def test_nothing_loads_from_off_the_box(client, fake, path):
-  text = client.get(path).text
-  for url in re.findall(r'<(?:script|link)\b[^>]*(?:src|href)="([^"]+)"', text):
-    assert url.startswith(("/static/", "/stripes.css?", "data:")), url
+  text = check_page(client, path).text
+  assert EVIL not in text
+  assert "<i data-evil" not in text
+  for tab, panel in re.findall(
+    r'role="tab" id="([^"]+)" aria-controls="([^"]+)"', text
+  ):
+    assert f'id="{panel}" aria-labelledby="{tab}"' in text
 
 
 def test_a_klso_md_card_shows_as_markdown(client, fake):
   text = client.get("/catalog/examples/broken").text
   assert 'class="language-markdown"' in text
-  assert '<a href="#manifest-bundle">Bundle</a>' not in text
+  assert '<a href="#manifest-bundle" role="tab"' not in text
   assert "Not valid TOML" not in text and "manifest could not be read" in text
 
 
@@ -345,10 +326,14 @@ def test_config_form(client, fake):
   text = client.get("/apps/kelso-ui").text
   form = text.split('class="card cfg-form"')[1].split("</form>")[0]
   assert "<h2>Configuration</h2>" in form, "the tabs sit in the card's title strip"
-  assert '<a href="#cfg-params">Params</a>' in form
+  assert '<a href="#cfg-params" role="tab"' in form
+  assert not re.search(r'<div role="tabpanel"[^>]*tabindex=', form)
   basic = form.split('id="cfg-params"')[1].split('role="tabpanel"')[0]
   options = form.split('id="cfg-options"')[1].split('role="tabpanel"')[0]
   advanced = form.split('id="cfg-advanced"')[1]
+  for name in ("tuning", "debug", "admin_pass", "run_group"):
+    assert f'<label for="field-{name}">{name}</label>' in form
+    assert f'id="field-{name}"' in form
   assert 'name="set.tuning"' in basic
   assert 'name="set.debug"' in advanced
   assert 'placeholder="0 (default)"' in advanced
@@ -827,7 +812,7 @@ def test_overview_leads_with_what_needs_the_operator(client, fake, monkeypatch):
   monkeypatch.setitem(fakekelsod.GET, "/host", fakekelsod.HOST)
   text = client.get("/host").text
   assert '<span class="status ok"><span class="mark"></span>healthy' in text
-  assert 'class="notice' not in text.split("<main>")[1]
+  assert 'class="notice' not in text.split("<main>")[1].split("</main>")[0]
 
 
 def test_overview_folds_the_apps_that_are_not_running(client, fake, monkeypatch):
@@ -897,6 +882,7 @@ def test_an_app_card_offers_an_update_on_its_version(client, fake):
   cards = _tiles(client.get("/apps").text)
   update = cards["immich"].split('<span class="tile-label">version</span>')[1]
   assert update.startswith(' <button type="button" class="job-open tile-update"')
+  assert 'data-action="Update"' in update
   assert 'data-verb="update"' in update and ">3.1.0 → 3.2.0</button>" in update
   assert 'data-verb="update"' not in cards["kelso-ui"]
   assert '<span class="mono">0.6.0</span>' in cards["kelso-ui"]
@@ -914,6 +900,7 @@ def test_an_app_card_offers_a_newer_image_and_needs_attention(
   monkeypatch.setitem(fakekelsod.GET, "/apps", {"apps": [newer]})
   text = client.get("/apps").text
   update = _tiles(text)["kelso-ui"].split('<span class="tile-label">version</span>')[1]
+  assert 'data-action="Update"' in update
   assert 'data-verb="update"' in update and ">0.6.0 → newer image</button>" in update
   assert "1 need" in text.split('<nav class="side"')[1].split("</nav>")[0]
 
@@ -1208,6 +1195,7 @@ def test_the_app_page_keeps_its_many_verbs_in_a_toolbar(client, fake):
   ]
   assert 'class="job-open ribbon tone-stop"' in toolbar
   assert 'class="job-open ribbon danger"' in toolbar
+  assert 'data-action="Remove"' in toolbar
 
 
 def test_list_pages_put_their_verbs_in_a_ribbon(client, fake):

@@ -1,10 +1,5 @@
 /* Layout only: skin.css draws everything, and a property set there is not set here too. */
 :root {
-  --term-bg: var(--well);
-  --term-fg: var(--well-fg);
-  --term-cursor: var(--well-fg);
-  --term-selection: color-mix(in srgb, var(--well-fg) 30%, var(--well));
-
   --sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
 }
@@ -66,7 +61,6 @@ main {
 main > * { flex: none; margin-top: 0; margin-bottom: 0; }
 
 main.solo { min-height: 100vh; padding: 0; gap: 0; }
-main.solo:has(> .terminal) { height: 100vh; height: 100dvh; }
 main.solo:has(> .box) { align-items: center; justify-content: center; }
 main.solo > .stripes { position: fixed; }
 .box { display: flex; flex-direction: column; gap: 10px; width: 22rem; max-width: 100%; padding: 14px; }
@@ -87,11 +81,10 @@ main.solo > .stripes { position: fixed; }
 /* Tabs in the title strip: the selected one covers the strip's bottom line. */
 menu[role=tablist] { display: flex; flex-wrap: wrap; margin: 0; padding: 0; list-style: none; }
 .card-head menu[role=tablist] { margin-bottom: -1px; }
-.card-head [role=tab] > a { display: block; padding: 3px 10px 4px; line-height: 17px; }
+.card-head [role=tab] { display: block; padding: 3px 10px 4px; line-height: 17px; }
 [role=tabpanel] h3 { margin: 0; padding: 3px 12px; line-height: 17px; }
 .linetabs { display: flex; flex-wrap: wrap; align-items: flex-end; margin: 0; padding: 0; list-style: none; }
-.linetabs > a, .linetabs > li > a { display: block; padding: 4px 11px 3px; }
-.app-top { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 10px; }
+.linetabs > a { display: block; padding: 4px 11px 3px; }
 .narrow { max-width: 34rem; }
 
 .scroll { overflow-x: auto; }
@@ -145,25 +138,7 @@ label { display: inline-flex; align-items: center; gap: 4px; }
 .field-row-stacked :is(input:not([type=radio], [type=checkbox]), select) { width: 100%; }
 .field-row-stacked > label { align-self: flex-start; }
 .form-buttons { display: flex; gap: 6px; margin-top: 10px; }
-.cfg-form .cfg-actions { display: none; gap: 6px; margin: 0; padding: 7px 12px; }
-.cfg-form.is-dirty .cfg-actions, .cfg-form .cfg-actions.form-buttons { display: flex; }
-.cfg-form td.field :is(input, select) { width: 16em; max-width: 100%; }
 td.field input[type=checkbox] { width: auto; vertical-align: middle; margin: 0; }
-.multi-pick { position: relative; width: 12em; max-width: 100%; }
-.multi-pick summary {
-  position: relative; display: flex; align-items: center; height: 24px; padding: 0 22px 0 10px;
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; list-style: none;
-}
-.multi-pick summary::-webkit-details-marker { display: none; }
-.multi-pick summary::after { content: ""; position: absolute; right: 8px; top: 50%; margin-top: -2px; }
-/* Fixed, placed by js/routepick.js: the table's scroll box would clip it. */
-.multi-pick-menu { position: fixed; z-index: 2; padding: 4px; }
-.multi-pick-menu label { display: flex; gap: 6px; padding: 3px 6px; }
-.cfg-form td.field .multi-pick-menu input { width: auto; }
-.routes-pick td.field select { width: 22em; }
-.net-stamp { margin: 0; }
-.net-actions { margin: 0; }
-.net td.act button + button { margin-left: 2px; }
 
 .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .row .grow { flex: 1; min-width: 200px; }
@@ -179,122 +154,37 @@ ul.plain { margin: 0; padding-left: 18px; }
 pre { margin: 0; padding: 10px 12px; overflow-x: auto; white-space: pre-wrap; }
 code { padding: 0 3px; }
 pre code { padding: 0; }
-pre.manifest { padding: 7px 12px; overflow: auto; white-space: pre; }
-.card > pre.manifest { max-height: 70vh; }
-/* A marked line runs to the card's edges, through the pre's padding. */
-.toml-mark { display: inline-block; box-sizing: content-box; min-width: 100%; margin: 0 -12px; padding: 0 12px 0 9px; }
 
-#job-warn, .notice { padding: 5px 12px; }
+.notice { padding: 5px 12px; }
 .notice ul { margin: 4px 0 0; padding-left: 18px; }
 .notice p { margin: 4px 0 0; }
-ul.access-card { margin: 0; padding: 0; list-style: none; }
-ul.access-card > li.access-item {
-  display: grid; grid-template-columns: 7px 6.5rem minmax(0, 1fr);
-  gap: 0 8px; align-items: baseline; margin: 0 0 6px;
-}
-ul.access-card > li.access-item:last-child { margin-bottom: 0; }
-ul.access-card > li.access-item::before { content: ""; width: 7px; height: 7px; align-self: start; margin-top: 6px; }
-.access-cat { white-space: nowrap; }
-.access-body { min-width: 0; overflow-wrap: anywhere; }
-ul.access-details { margin: 2px 0 0; padding: 0; list-style: none; }
 
 dialog.modal { width: min(34rem, calc(100vw - 28px)); max-height: calc(100vh - 28px); padding: 0; }
 dialog.modal[open] { display: flex; flex-direction: column; }
-dialog.job-modal { width: min(52rem, calc(100vw - 28px)); }
 .modal .card-head { flex: none; }
 .modal-body { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: auto; padding: 10px 12px; }
 .modal-body p { margin: 0; }
 .modal-foot { flex: none; display: flex; gap: 6px; padding: 7px 12px; }
 progress { flex: none; width: 100%; height: 4px; }
-.job-fields { width: 100%; gap: 10px; }
-.job-out { margin: 6px 0 0; max-height: 50vh; overflow: auto; }
-.job-state { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; padding: 6px 10px; }
-.job-state .status { font-size: 13px; }
-.job-time { margin-left: auto; }
-.job-fold > summary { display: inline-flex; align-items: center; gap: 6px; list-style: none; padding: 2px 0; }
-.job-fold > summary::-webkit-details-marker { display: none; }
-.job-fold > summary::before { content: ""; }
-.job-choices { display: flex; flex-direction: column; gap: 6px; }
-.job-choice { display: flex; gap: 10px; align-items: flex-start; padding: 5px 8px; }
-.job-choice .sub { margin-top: 2px; }
-
-/* Padding sits on xterm's own element, which the fit addon subtracts; on the
-   terminal's box it would push the last row out. */
-main:has(> .logs-out), main:has(> .terminal) { padding: 0; gap: 0; overflow: hidden; }
-.logs-out { flex: 1 1 0; min-height: 0; max-height: none; white-space: pre; }
-.terminal { flex: 1 1 0; min-height: 120px; overflow: hidden; }
-.terminal .xterm { height: 100%; padding: 8px 12px; }
 
 .card-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; padding: 2px 0; }
 .card-head:has(> .card-actions) > :is(h2, .card-note, .status) { align-self: center; }
-.repo-where { overflow-wrap: anywhere; }
-.statuses { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; }
-.bundle-warn { display: block; width: fit-content; margin: 2px 0 0; padding: 0 6px; }
-pre.bundle-error { margin: 2px 0 0; padding: 4px 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.bundle-id { margin: 4px 0 0; }
-.bundle-id + pre.bundle-error { margin-top: 6px; }
 
 .fold > summary { display: flex; align-items: center; gap: 8px; list-style: none; }
 .fold > summary::-webkit-details-marker { display: none; }
 .fold > summary::before { content: ""; margin-left: 12px; }
 .fold > summary > h3 { flex: none; }
 
-/* Every plot is the same width, so a moment lines up down the page. */
-.tracks { position: relative; padding: 7px 12px; --at: 0; --gutter: 34px; }
-.track { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 0 14px; padding: 5px 0; }
-.track.axis { padding: 0; }
-.track-head { display: flex; flex-wrap: wrap; align-items: baseline; align-content: flex-start; gap: 0 8px; min-width: 0; }
-.track-head h3 { margin: 0; line-height: 17px; }
-.track-head .card-note { padding: 0; }
-.gauge-now { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
-.gauge-value { min-width: 4ch; padding: 0 3px; margin-left: -3px; line-height: 22px; }
-.gauge-holds { flex: 1 0 100%; margin: 0; }
 .track-plot { position: relative; }
 .track-plot svg { position: absolute; top: 0; left: 0; width: calc(100% - var(--gutter)); height: 100%; }
 .graph-plot { height: 62px; }
-.lane { height: 18px; }
 .cursor { position: absolute; top: 0; bottom: 0; left: calc(var(--at) * (100% - var(--gutter))); width: 1px; display: none; pointer-events: none; }
 .pointing .cursor { display: block; }
 .graph-at { position: absolute; top: 50%; left: calc(var(--at) * (100% - var(--gutter)) + 5px); margin-top: -9px; padding: 0 4px; line-height: 16px; white-space: nowrap; display: none; pointer-events: none; }
 .graph-at.before { left: auto; right: calc((1 - var(--at)) * (100% - var(--gutter)) + var(--gutter) + 5px); }
 .pointing .graph-at:not(:empty) { display: block; }
-.graph-none { position: absolute; inset: 0; display: grid; place-items: center; }
-.graph-scale { position: absolute; right: 0; line-height: 12px; }
-.graph-scale.top { top: 1px; }
-.graph-scale.mid { top: calc(50% - 6px); }
-.graph-foot { box-sizing: border-box; height: 18px; line-height: 16px; padding-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .graph-axis { display: flex; justify-content: space-between; margin-right: var(--gutter); }
-.graph-share, .tracks.sharing .graph-total { display: none; }
-.graph-share.shown { display: inline; }
-.lane-tip { position: absolute; z-index: 5; max-width: min(34rem, calc(100% - 8px)); padding: 4px 9px; white-space: nowrap; overflow: hidden; pointer-events: none; }
-.lane-tip > div { overflow: hidden; text-overflow: ellipsis; }
-.meter { display: block; width: 100%; min-width: 60px; height: 4px; }
-td.grow:has(> .meter) { width: 20%; }
 th.num, td.num { text-align: right; }
-.usage { display: block; width: 100%; height: 12px; }
-.usage-key { display: flex; align-items: center; gap: 6px; margin: 0; }
-.swatch { display: inline-block; width: 10px; height: 10px; margin-left: 8px; }
-.swatch:first-child { margin-left: 0; }
-
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 10px; }
-.tile { display: flex; flex-direction: column; }
-.tile-main { flex-grow: 1; display: flex; flex-direction: column; gap: 4px; padding: 7px 10px 6px; }
-.tile-head { display: flex; align-items: center; gap: 8px; }
-.tile-name { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.tile-name > a, .tile-id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tile-name > a { line-height: 1.2; }
-.tile-id { line-height: 1.25; }
-.tile-desc { margin: 0; line-height: 1.35; }
-.tile-facts { display: flex; flex-wrap: wrap; gap: 2px 14px; padding: 3px 10px; }
-.tile-facts .mono { padding: 0 3px; }
-.tile-facts button.tile-update { display: inline; height: auto; padding: 0 3px; }
-.tile-foot { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 4px 0 10px; }
-.tile-address { display: inline-flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; white-space: nowrap; }
-.tile-address .line-icon { flex: none; width: 11px; height: 11px; }
-.tile-note { white-space: nowrap; }
-.tile-buttons { margin-left: auto; display: flex; flex: none; }
-.tile-buttons > .icon { width: 26px; height: 24px; padding: 0; }
-.tile-buttons .icon :is(.line-icon, .mdi) { width: 14px; height: 14px; }
 
 @media (max-width: 720px) {
   .frame { flex-direction: column; height: auto; min-height: 100vh; }
@@ -312,9 +202,6 @@ th.num, td.num { text-align: right; }
   .side-toggle:checked ~ :is(.side-status, .side-section, .side-foot) { display: flex; }
   .side-row { height: 32px; }
   main { overflow: visible; }
-  .logs-out, .terminal { flex: none; height: 70vh; }
-  .app-top { grid-template-columns: minmax(0, 1fr); }
-  .track { grid-template-columns: minmax(0, 1fr); }
 }
 
 .menu { position: relative; display: inline-block; }
@@ -329,26 +216,13 @@ th.num, td.num { text-align: right; }
 }
 .menu-list > a { display: block; padding: 3px 10px; white-space: nowrap; }
 .bar-actions .menu-list { left: auto; right: 0; }
-main:has(> .shell-commands) { position: relative; }
-.shell-commands { position: absolute; z-index: 5; top: 6px; left: 10px; width: min(36rem, calc(100% - 20px)); max-height: calc(100% - 12px); display: flex; }
-.shell-commands > .card { display: flex; flex-direction: column; min-width: 0; width: 100%; }
-.shell-command-list { display: flex; flex-direction: column; overflow: auto; }
-.shell-command { flex: none; display: flex; align-items: center; gap: 12px; padding: 6px 12px; }
-.shell-command > div { flex: 1; min-width: 0; }
 button .line-icon { flex: none; width: 12px; height: 12px; }
 a.out .line-icon { width: 11px; height: 11px; margin-left: 3px; vertical-align: -1px; }
 .card-head > .tag { align-self: center; }
-.fold-card > summary { list-style: none; }
-.fold-card > summary::-webkit-details-marker { display: none; }
-.fold-card > summary::before { content: ""; align-self: center; margin-right: -4px; }
-.fold-card > summary > .card-note { align-self: center; }
-.fold-card:not([open]) > summary menu[role=tablist] { display: none; }
 .card-foot { margin: 0; padding: 3px 12px; }
 table.addresses td.key { width: 1%; }
 td.links > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
 td.links .via { flex: none; width: 76px; }
-.shell-away { padding: 10px 14px; }
-.shell-away .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 button.switch[role="switch"]:not(.link) { position: relative; width: 30px; height: 16px; padding: 0; vertical-align: middle; }
 button.switch[role="switch"]::after { content: ""; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; }
 button.switch[aria-checked="true"]::after { left: 16px; }

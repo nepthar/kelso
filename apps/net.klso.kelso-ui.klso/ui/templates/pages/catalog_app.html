@@ -33,6 +33,6 @@
 {% block scripts %}
 {% if app.get('markdown') %}
 <script src="{{ asset('vendor/highlight-11.11.1/highlight.min.js') }}"></script>
-<script src="{{ asset('js/highlight.js') }}"></script>
+<script type="module" src="{{ asset('js/highlight.js') }}"></script>
 {% endif %}
 {% endblock %}
