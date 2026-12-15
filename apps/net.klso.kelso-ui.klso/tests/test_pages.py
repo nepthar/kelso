@@ -1006,24 +1006,14 @@ def test_the_apps_tabs_are_kelso_list_filters(client, fake, show, apps):
   assert selected == [f"/apps?show={show}" if show in tabbed else "/apps"]
 
 
-@pytest.mark.parametrize(
-  ("lists", "says"),
-  [
-    (["down"], "down"),
-    (["stopped"], "stopped"),
-    (["down", "failed"], "failed"),
-    (["stopped", "failed"], "failed"),
-  ],
-)
-def test_a_card_tells_stopped_down_and_failed_apart(
-  client, fake, monkeypatch, lists, says
-):
+@pytest.mark.parametrize("says", ["down", "stopped", "failed"])
+def test_a_card_tells_stopped_down_and_failed_apart(client, fake, monkeypatch, says):
   (immich,) = [a for a in fakekelsod.APPS if a["app_id"] == "immich"]
   idle = {
     **immich,
-    "status": "stopped",
+    "status": says,
     "containers": {"running": 0, "total": 0},
-    "lists": ["all", "apps", *lists],
+    "lists": ["all", "apps"],
   }
   monkeypatch.setitem(fakekelsod.GET, "/apps", {"apps": [idle]})
 
@@ -1061,7 +1051,7 @@ def test_catalog_marks_a_bundle_that_does_not_parse(client, fake):
   assert 'title="manifest broken.klso/manifest.toml: not valid TOML"' in page
 
 
-def test_app_page_asks_for_a_restart_only_while_running(client, fake, monkeypatch):
+def test_app_page_asks_for_a_restart_when_kelso_says_so(client, fake, monkeypatch):
   from fakekelsod import APP_DETAIL, GET
 
   notice = "Restart to apply configuration changes."
@@ -1071,12 +1061,7 @@ def test_app_page_asks_for_a_restart_only_while_running(client, fake, monkeypatc
   assert notice in text
   assert 'value="restart"' in text or "Restart" in text
 
-  stopped = {
-    **APP_DETAIL,
-    "status": "stopped",
-    "containers": {"running": 0, "total": 1},
-  }
-  monkeypatch.setitem(GET, "/apps/kelso-ui", stopped)
+  monkeypatch.setitem(GET, "/apps/kelso-ui", {**APP_DETAIL, "needs_restart": False})
   text = client.get("/apps/kelso-ui").text
   assert notice not in text
 

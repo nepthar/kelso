@@ -16,7 +16,8 @@ from kelso.lib.docker import DOCKER, DockerError, docker_run_command, server_maj
 from kelso.lib.git import git
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.kproxy import docker_too_old
-from kelso.lib.observations import AppObservation
+from kelso.lib.lists import AppFacts, app_facts
+from kelso.lib.observations import DEGRADED, AppObservation
 from kelso.lib.recovery import read_keyfile
 from kelso.lib.run_layout import moved_route_binds
 from kelso.lib.spec import AppSpec
@@ -331,12 +332,10 @@ def _app_problems(observation: AppObservation, ctx: KelsoCtx) -> list[str]:
         f"{app}` from a bundle that does. {e}"
       )
     else:
-      if (
-        set(spec.run_units) - spec.one_shots
-        and observation.last_action in ("started", "start-failed")
-        and not observation.running_count
+      if observation.loaded and (
+        why := _run_problem(app_facts(observation, ctx, spec))
       ):
-        notes.append(f"should be running but is not; `kelso start {app}` says why")
+        notes.append(why)
       if moved := moved_route_binds(spec, ctx):
         notes.append(moved)
   if observation.bundle_path is None and (
@@ -358,6 +357,24 @@ def _app_problems(observation: AppObservation, ctx: KelsoCtx) -> list[str]:
   return notes
 
 
+def _run_problem(facts: AppFacts) -> str | None:
+  app, observation = facts.observation.app_id, facts.observation
+  if observation.start_failed and observation.stopped:
+    return (
+      f"its last update failed and left it stopped; `kelso backup list {app}` "
+      f"names the backup that `kelso restore {app} <backup>` goes back to"
+    )
+  if observation.start_failed:
+    return f"its last start failed; `kelso start {app}` says why"
+  if observation.crashed:
+    return f"went down by itself; `kelso logs {app}` says why"
+  if facts.status == DEGRADED:
+    return f"unhealthy or partly down; `kelso status {app}` says which unit"
+  if facts.down_by_itself:
+    return f"is not running, but nobody stopped it; `kelso start {app}` starts it"
+  return None
+
+
 def _app_warnings(observation: AppObservation, ctx: KelsoCtx) -> list[str]:
   notes = []
   if not ctx.config.dev_mode and (source := ctx.dev_source(observation.app_id)):
@@ -375,8 +392,6 @@ def _app_warnings(observation: AppObservation, ctx: KelsoCtx) -> list[str]:
       f"running, but its routes are not published: {why.rstrip('.')}. Run `kelso start "
       f"{observation.app_id}` again after fixing the problem."
     )
-  if 0 < observation.running_count < len(observation.containers):
-    notes.append("mixed container states")
   if observation.orphaned_routes:
     notes.append("orphaned route allocation; `kelso cleanup` releases it")
   return notes

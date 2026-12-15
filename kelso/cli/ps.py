@@ -54,7 +54,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
         hidden.append(facts)
         continue
       config = "broken manifest" if broken else _config(spec, facts, observation, ctx)
-      status = _status(facts) if facts else observation.state
+      status = status_word(facts) if facts else observation.state
       if spec is not None and facts is not None:
         dev = "dev" if facts.dev else None
         status = ", ".join(filter(None, (status, dev, waiting_note(spec, ctx))))
@@ -102,7 +102,7 @@ def _bundle_spec(app: AppID, ctx: KelsoCtx) -> AppSpec | None:
     return None
 
 
-def _status(facts: AppFacts) -> str:
+def status_word(facts: AppFacts) -> str:
   if facts.running:
     return "running" if facts.status == OK else f"running ({facts.status})"
   return facts.shown_status
@@ -124,8 +124,7 @@ def _config(
     return EMPTY
   if facts.needs_config:
     return "missing"
-  # A start applies pending changes, so only a running app is behind.
-  if observation.changes_pending and observation.running_count:
+  if facts.needs_restart:
     return "restart"
   return "ready"
 

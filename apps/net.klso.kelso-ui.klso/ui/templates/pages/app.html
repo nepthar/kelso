@@ -28,7 +28,7 @@
 {% endif %}
 {% if loaded %}{{ command('Manifest', here ~ '/manifest', icon='file-code-outline') }}{% endif %}
 {{ command_gap() }}
-{% if app.status not in ('stopped', 'finished', None) %}
+{% if 'running' in (app.get('lists') or []) %}
 {{ job_button('Stop', 'stop', icon='stop', bar=true, tone='stop', title='Stop ' ~ name, args={'app': app_id},
     desc='Stops ' ~ app_id ~ "'s containers. Its data, configuration and published routes are untouched.", warn=self_note(app_id)) }}
 {% else %}
@@ -36,7 +36,7 @@
     desc='Starts ' ~ app_id ~ ', loading it first if it is not loaded yet.', autorun=true) }}
 {% endif %}
 {{ job_button('Restart', 'restart', icon='restart', bar=true, title='Restart ' ~ name, args={'app': app_id},
-    enabled=app.status not in ('stopped', 'finished', None),
+    enabled='running' in (app.get('lists') or []),
     desc='Stops ' ~ app_id ~ ' and starts it again from its loaded copy, so configuration changed since it started takes effect.', warn=self_note(app_id)) }}
 {{ job_button('Reload', 'load', icon='reload', bar=true, title='Reload ' ~ name, args={'app': app_id},
     desc='Stops ' ~ app_id ~ ' if it is running, rebuilds its loaded copy from the catalog copy (pending configuration and a changed manifest included), then starts it again if it was running. Data and its address are kept.', warn=self_note(app_id)) }}
@@ -47,7 +47,7 @@
     enabled=loaded and not app.get('dev'), why=app.backup_note if app.get('dev') else '') }}
 {#- A chooser, least lost first. Each needs the app stopped. -#}
 {{ job_button('Remove…', action='Remove', icon='delete-outline', bar=true, title='Remove ' ~ name, danger=true,
-    enabled=app.status in ('stopped', 'finished', None), why='Stop it first',
+    enabled='running' not in (app.get('lists') or []), why='Stop it first',
     done='/apps',
     desc='Pick how much of ' ~ name ~ ' to remove. None of these can be undone.' ~ (' Copy its data first.' if app.get('dev') else ' To keep a copy of its data first, close this and Back up.'),
     choices=[
@@ -93,7 +93,7 @@
 {% if app.get('manifest_stale') %}
 {{ notice('Manifest differs, reload to pick up the latest changes.', 'The manifest in the repo has changed since this app was loaded. What is loaded keeps running until you reload.') }}
 {% endif %}
-{% if app.get('changes_pending') and containers.get('running') %}
+{% if app.get('needs_restart') %}
 {{ notice('Restart to apply configuration changes.', 'Settings, volume binds or route assignments changed since this app started. What is running still has the old ones.') }}
 {% endif %}
 {% if app.get('publication_error') %}

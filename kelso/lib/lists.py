@@ -36,6 +36,10 @@ class AppFacts:
     )
 
   @property
+  def down_by_itself(self) -> bool:
+    return self.observation.went_down and self.status == STOPPED and not self.failed
+
+  @property
   def shown_status(self) -> str:
     if self.status != STOPPED:
       return self.status
@@ -55,6 +59,7 @@ class AppFacts:
   def attention(self) -> bool:
     return (
       self.failed
+      or self.down_by_itself
       or self.updateable
       or self.needs_config
       or self.needs_restart
@@ -95,7 +100,8 @@ FILTERS: dict[str, tuple[str, Filter]] = {
   "running": ("something of it is running", lambda a: a.running),
   "stopped": ("stopped with `kelso stop`", lambda a: a.observation.stopped),
   "attention": (
-    "any of: failed, updateable, needs_config, needs_restart, needs_reload",
+    "any of: failed, down_by_itself, updateable, needs_config, needs_restart, "
+    "needs_reload",
     lambda a: a.attention,
   ),
   "down": (
@@ -105,6 +111,11 @@ FILTERS: dict[str, tuple[str, Filter]] = {
   "failed": (
     "its last start failed, it went down by itself, or it is unhealthy or partly down",
     lambda a: a.failed,
+  ),
+  "down_by_itself": (
+    "not running, without failing or `kelso stop` or `kelso down`: `kelso up` "
+    "starts it",
+    lambda a: a.down_by_itself,
   ),
   "updateable": ("a new version or image is available", lambda a: a.updateable),
   "needs_config": ("cannot start until config is set", lambda a: a.needs_config),

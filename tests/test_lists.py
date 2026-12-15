@@ -379,20 +379,184 @@ def test_an_app_nobody_tried_to_start_is_down_not_failed(two):
   assert _ps(two) == {"ports-demo": "down", "routes-demo": "running"}
 
 
-def test_an_app_that_went_down_by_itself_has_failed(two):
+UNITS = {
+  "svc": '[run.main]\nimage = "alpine"\n',
+  "pair": '[run.main]\nimage = "alpine"\n[run.db]\nimage = "alpine"\n',
+  "job": '[run.main]\nimage = "alpine"\nrestart = "no"\n',
+}
+
+
+def _app(env, name: str, version: str = "1") -> None:
+  bundle = env.local_repo / f"{name}.klso"
+  bundle.mkdir(exist_ok=True)
+  (bundle / "manifest.toml").write_text(
+    f'[app]\nversion = "{version}"\nnetwork_mode = "open"\n{UNITS[name]}'
+  )
+
+
+def _ok(result) -> None:
+  assert result.returncode == 0, result.stderr
+
+
+def _units(env, app: str, *units: tuple[str, str, str]) -> None:
+  env.set_containers(
+    [
+      {"app_id": app, "run_unit": unit, "id": unit, "state": state, "status": status}
+      for unit, state, status in units
+    ]
+  )
+
+
+def _stopped_through_a_reboot(env, app, monkeypatch):
+  _ok(env.run("start", app))
+  _ok(env.run("stop", app))
+  _ok(env.run("up"))
+
+
+def _down(env, app, monkeypatch):
+  _ok(env.run("start", app))
+  _ok(env.run("down"))
+
+
+def _down_then_up(env, app, monkeypatch):
+  _down(env, app, monkeypatch)
+  _ok(env.run("up"))
+
+
+def _failed_start(env, app, monkeypatch):
+  from kelso.lib.docker import DockerError
+  from kelso.lib.lifecycle import run
+
+  def refuse(cmd, **kwargs):
+    raise DockerError(cmd, 1, "no such image")
+
+  with monkeypatch.context() as patch:
+    patch.setattr(run, "docker_run_command", refuse)
+    assert env.run("start", app).returncode == 1
+
+
+def _failed_update(env, app, monkeypatch):
+  import importlib
+
+  update = importlib.import_module("kelso.lib.lifecycle.update")
+
+  def broken(*args, **kwargs):
+    raise RuntimeError("disk full")
+
+  _ok(env.run("start", app))
+  _app(env, "svc", version="2")
+  with monkeypatch.context() as patch:
+    patch.setattr(update, "load", broken)
+    assert env.run("update", app, "--no-backup").returncode == 1
+  _ok(env.run("up"))
+
+
+def _shut_down_cleanly(env, app, monkeypatch):
+  _ok(env.run("start", app))
+  _units(env, app, ("main", "exited", "Exited (0) 1 minute ago"))
+
+
+def _crashed(env, app, monkeypatch):
+  _ok(env.run("start", app))
+  _units(env, app, ("main", "exited", "Exited (137) 1 minute ago"))
+
+
+def _partly_running(env, app, monkeypatch):
+  _ok(env.run("start", app))
+  _units(
+    env, app, ("main", "running", "Up 1 minute"), ("db", "exited", "Exited (1) 1s")
+  )
+
+
+def _config_while_stopped(env, app, monkeypatch):
+  _ok(env.run("start", app))
+  _ok(env.run("stop", app))
+  _ok(env.run("config", app, "run_group=late_app"))
+
+
+def _new_source_and_config(env, app, monkeypatch):
+  _ok(env.run("start", app))
+  _ok(env.run("config", app, "run_group=late_app"))
+  _app(env, "svc", version="2")
+
+
+@pytest.mark.parametrize(
+  ("name", "arrange", "ps", "status", "lists", "doctor"),
+  [
+    ("svc", _stopped_through_a_reboot, "stopped", "stopped", ["stopped"], None),
+    ("svc", _down, "down", "down", ["down"], None),
+    ("svc", _down_then_up, "running", "ok", ["running"], None),
+    (
+      "svc",
+      _failed_start,
+      "failed",
+      "failed",
+      ["attention", "down", "failed"],
+      "its last start failed",
+    ),
+    (
+      "svc",
+      _failed_update,
+      "failed",
+      "failed",
+      ["stopped", "attention", "failed", "updateable", "needs_reload"],
+      "its last update failed and left it stopped",
+    ),
+    (
+      "svc",
+      _shut_down_cleanly,
+      "down",
+      "down",
+      ["attention", "down", "down_by_itself"],
+      "is not running, but nobody stopped it",
+    ),
+    (
+      "svc",
+      _crashed,
+      "failed",
+      "failed",
+      ["attention", "down", "failed"],
+      "went down by itself",
+    ),
+    ("job", _shut_down_cleanly, "finished", "finished", ["down"], None),
+    (
+      "pair",
+      _partly_running,
+      "running",
+      "degraded",
+      ["running", "attention", "failed"],
+      "unhealthy or partly down",
+    ),
+    ("svc", _config_while_stopped, "stopped", "stopped", ["stopped"], None),
+    (
+      "svc",
+      _new_source_and_config,
+      "running",
+      "ok",
+      ["running", "attention", "updateable", "needs_restart", "needs_reload"],
+      None,
+    ),
+  ],
+)
+def test_every_caller_reads_the_same_app_state(
+  kelso_env, monkeypatch, name, arrange, ps, status, lists, doctor
+):
+  from kelso.lib.doctor import diagnose
   from kelso.lib.views import apps_view
 
-  assert two.run("start", "ports-demo").returncode == 0
-  (container,) = json.loads(two.docker_state.read_text())
-  exited = {**container, "state": "exited", "status": "Exited (1) 2 minutes ago"}
-  two.set_containers([exited])
+  _app(kelso_env, name)
+  _ok(kelso_env.run("load", name))
+  app = kelso_env.run("list", "all").stdout.strip()
 
-  assert _list(two, "failed") == ["ports-demo"]
-  assert _ps(two)["ports-demo"] == "failed"
-  lists = {a["app_id"]: a["lists"] for a in apps_view(_ctx(two))}
-  assert "failed" in lists["ports-demo"] and "down" in lists["ports-demo"]
+  arrange(kelso_env, app, monkeypatch)
 
-  two.set_containers([{**exited, "status": "Exited (0) 2 minutes ago"}])
-
-  assert _list(two, "failed") == []
-  assert _ps(two)["ports-demo"] == "finished"
+  ctx = _ctx(kelso_env)
+  expected = ["all", "apps", *lists]
+  [view] = apps_view(ctx)
+  assert (view["status"], view["lists"]) == (status, expected)
+  as_json = json.loads(kelso_env.run("status", "--json", app).stdout)
+  assert (as_json["status"], as_json["lists"]) == (status, expected)
+  assert _ps(kelso_env) == {name: ps}
+  found = [f.message for f in diagnose(ctx).problems if f.subject == app]
+  assert [m for m in found if doctor and m.startswith(doctor)] == found[:1]
+  assert bool(found) == bool(doctor)

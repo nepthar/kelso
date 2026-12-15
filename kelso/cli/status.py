@@ -12,6 +12,7 @@ from tabulate import tabulate
 
 from kelso import VERSION
 from kelso.cli.backup import outcome
+from kelso.cli.ps import status_word
 from kelso.lib import views
 from kelso.lib.access import access_view
 from kelso.lib.app_inventory import CatalogEntry
@@ -20,6 +21,7 @@ from kelso.lib.backup import backup_health
 from kelso.lib.bundle import is_pathlike, load_bundle
 from kelso.lib.doctor import diagnose
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.lists import AppFacts, app_facts, lists_of
 from kelso.lib.metric import KELSO_DIRS, cpu_used_ratio
 from kelso.lib.net import waiting_note
 from kelso.lib.observations import RunState, observe
@@ -106,7 +108,7 @@ def _apps(ctx: KelsoCtx) -> str:
   for app in views.apps_view(ctx):
     running, total = app["containers"]["running"], app["containers"]["total"]
     config = app["configured"] or "-"
-    if app["changes_pending"] and running:
+    if app["needs_restart"]:
       config += ", restart to apply"
     spec = ctx.loaded_spec(app["app_id"])
     note = waiting_note(spec, ctx) if spec is not None else ""
@@ -115,7 +117,7 @@ def _apps(ctx: KelsoCtx) -> str:
     rows.append(
       (
         app["app_id"],
-        f"{app['status']} {running}/{total}" if total else "-",
+        f"{app['status']} {running}/{total}" if total else app["status"],
         config,
         app["last_action"] or "-",
       )
@@ -263,6 +265,7 @@ def _one_app(target: _Target, ctx: KelsoCtx, *, as_json: bool, full: bool) -> No
     dev = ctx.dev_source(app) if loaded is not None else None
 
     notes: tuple[str, ...] = ()
+    facts = None
     if loaded is not None:
       if ctx.manifest_stale(app):
         again = f"--dev {dev}" if dev else str(app)
@@ -270,8 +273,8 @@ def _one_app(target: _Target, ctx: KelsoCtx, *, as_json: bool, full: bool) -> No
           f"manifest has changed, `kelso load {again}` may be required to "
           f"reflect changes",
         )
-      observation = observe(app, ctx)
-      if observation.changes_pending and observation.running_count:
+      facts = app_facts(observe(app, ctx), ctx, loaded)
+      if facts.needs_restart:
         notes += (
           f"config has changed since {app} started; restart to apply: "
           f"`kelso restart {app}`",
@@ -289,7 +292,7 @@ def _one_app(target: _Target, ctx: KelsoCtx, *, as_json: bool, full: bool) -> No
         containers={c.run_unit: c.status or c.state for c in state.containers},
         notes=notes,
         bundle_line=_bundle_line(entry, loaded is not None, dev),
-        state_line=_state_line(state),
+        state_line=_state_line(state, facts),
         last_action=read_last_app_action(app, ctx) or "-",
       )
     )
@@ -304,8 +307,20 @@ def _resolution(
     "bundle": str(entry.path) if entry else None,
     "repo": entry.repo if entry else None,
     "dev": str(dev) if (dev := ctx.dev_source(app)) else None,
+    **_json_state(app, ctx),
     "access": access_view(spec, ctx) if spec else [],
   }
+
+
+def _json_state(app: AppID, ctx: KelsoCtx) -> dict:
+  if app not in ctx.inventory.loaded:
+    return {"status": None, "lists": []}
+  try:
+    spec = ctx.loaded_spec(app)
+  except ValueError:
+    spec = None
+  facts = app_facts(observe(app, ctx), ctx, spec)
+  return {"status": facts.shown_status, "lists": lists_of(facts)}
 
 
 def _json_spec(app: AppID, entry: CatalogEntry | None, ctx: KelsoCtx) -> AppSpec | None:
@@ -328,12 +343,7 @@ def _bundle_line(entry: CatalogEntry | None, loaded: bool, dev: Path | None) -> 
   return f"not loaded; `kelso start` loads it from {where}"
 
 
-def _state_line(state: RunState) -> str:
+def _state_line(state: RunState, facts: AppFacts | None) -> str:
+  shown = status_word(facts) if facts else "not running"
   total = len(state.containers)
-  if state.running_count:
-    return f"running, {state.running_count}/{total or state.running_count} containers"
-  if total and all(c.finished for c in state.containers):
-    return f"finished, 0/{total} containers"
-  if total:
-    return f"exited, 0/{total} containers"
-  return "not running"
+  return f"{shown}, {state.running_count}/{total} containers" if total else shown

@@ -87,13 +87,13 @@ class AppObservation:
     return sum(container.state.lower() == "running" for container in self.containers)
 
   @property
-  def crashed(self) -> bool:
+  def went_down(self) -> bool:
     # `kelso stop` and `kelso down` remove containers, so these went down by themselves.
-    return (
-      not self.running_count
-      and bool(self.containers)
-      and not all(container.finished for container in self.containers)
-    )
+    return not self.running_count and bool(self.containers)
+
+  @property
+  def crashed(self) -> bool:
+    return self.went_down and not all(c.finished for c in self.containers)
 
   @property
   def state(self) -> str:
@@ -128,7 +128,9 @@ class AppObservation:
     containers = {c.run_unit: c for c in self.containers}
     if not self.running_count:
       done = containers and all(
-        unit in containers and containers[unit].finished
+        unit in containers
+        and containers[unit].finished
+        and (one_shots is None or unit in one_shots)
         for unit in {*units, *containers}
       )
       return FINISHED if done else STOPPED
