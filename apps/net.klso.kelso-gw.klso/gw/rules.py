@@ -6,13 +6,13 @@ alike, and reads the frontend's recent requests.
 import asyncio
 import ipaddress
 import json
-import posixpath
 import re
 import secrets
 import time
-from urllib.parse import unquote
 
 import frontend
+
+import apps
 
 MOST_ACTIVE = 200
 KEEP_ENDED = 500
@@ -22,21 +22,7 @@ LASTS = {"1h": 3600, "24h": 86400, "7d": 7 * 86400, "forever": None}
 CONDITIONS = ("addresses", "hosts", "methods", "path", "path_is", "user_agent")
 METHOD = re.compile(r"[A-Z]{1,20}")
 HOST = re.compile(r"[a-z0-9.-]{1,253}")
-_BAD_PERCENT = re.compile(r"%(?![0-9A-Fa-f]{2})")
 ACTIVE = "ended_at IS NULL AND (expires_at IS NULL OR expires_at > ?)"
-
-
-def canonical_path(p: str) -> str:
-  # Matches fe/rules.go:canonicalPath so stored paths and summaries always
-  # state the exact path the frontend enforces.
-  if not _BAD_PERCENT.search(p):
-    p = unquote(p)
-  cleaned = posixpath.normpath("/" + p.lstrip("/"))
-  if cleaned.startswith("//"):
-    cleaned = "/" + cleaned.lstrip("/")
-  if p.endswith("/") and cleaned != "/":
-    cleaned += "/"
-  return cleaned.lower()
 
 
 class NotFound(LookupError): ...
@@ -99,13 +85,18 @@ def normalise(when) -> dict:
   if path:
     if not path.startswith("/") or any(c.isspace() for c in path):
       raise ValueError("A path starts with / and has no spaces, such as /wp-login.php.")
-    if "?" in path or "#" in path:
+    if "?" in path:
+      raise ValueError("A path has no query (?...): rules do not match the query.")
+    # The frontend decodes a path once; what it then means must be what it says.
+    if apps.unclear(path):
       raise ValueError(
-        "A path has no query (?...) or fragment (#...): rules do not match the query."
+        f"{path} can be read as more than one path. Write it as an app reads it,"
+        " without //, ;, \\, . or .. parts or needless escapes such as %2e, or"
+        " block the address instead."
       )
     if path_is not in ("", "prefix", "exact"):
       raise ValueError("path_is is prefix or exact.")
-    found |= {"path": canonical_path(path), "path_is": path_is or "prefix"}
+    found |= {"path": path, "path_is": path_is or "prefix"}
   elif path_is:
     raise ValueError("path_is goes with a path.")
   if user_agent := _text(when, "user_agent").strip():

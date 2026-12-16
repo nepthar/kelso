@@ -66,6 +66,11 @@ def _token(gateway, scope):
       {"path": "/.env", "path_is": "exact", "hosts": list("abcde")},
       "Block requests to /.env on a, b or 3 more, for visitors from the internet",
     ),
+    (
+      {"path": "/Caf%C3%A9%3F", "path_is": "exact"},
+      {"path": "/Caf%C3%A9%3F", "path_is": "exact"},
+      "Block requests to /Caf%C3%A9%3F, for visitors from the internet",
+    ),
   ],
 )
 def test_a_rule_is_normalised_and_said_in_one_sentence(when, normalised, summary):
@@ -85,6 +90,17 @@ def test_a_rule_is_normalised_and_said_in_one_sentence(when, normalised, summary
     ({"methods": ["GET;"]}, "not a method"),
     ({"path": "wp-login"}, "starts with /"),
     ({"path": "/" + "a" * 200}, "at most 200"),
+    ({"path": "/wp-login.php?action=register"}, "no query"),
+    ({"path": "/admin#x"}, "more than one path"),
+    ({"path": "/cgi-bin/.%2e/.%2e/"}, "more than one path"),
+    ({"path": "/%2541"}, "more than one path"),
+    ({"path": "/%77p-login.php"}, "more than one path"),
+    ({"path": "//wp-login.php"}, "more than one path"),
+    ({"path": "/a%2Fb"}, "more than one path"),
+    ({"path": "/a%5cb"}, "more than one path"),
+    ({"path": "/x%00"}, "more than one path"),
+    ({"path": "/%ff"}, "more than one path"),
+    ({"path": "/x%zz"}, "more than one path"),
     ({"path_is": "exact"}, "goes with a path"),
     ({"path": "/a", "path_is": "regex"}, "prefix or exact"),
     ({"addresses": "203.0.113.7"}, "a list"),
@@ -313,22 +329,3 @@ def test_a_token_is_made_with_what_it_may_do(gateway, admin):
   far = {"name": "c", "scope": "rules", "address": "kelso@host.example.com"}
   assert admin.post("/admin/tokens", data=far).status_code == 400
   assert "see live requests and rules" in admin.get("/admin/settings").text
-
-
-def test_chunk7_path_canonicalisation_query_fragment_dot_host_and_error_banner():
-  # Path traversal and encoding are canonicalised before storage and summary so
-  # the sentence matches what Go enforces.
-  norm = rules.normalise({"path": "/cgi-bin/.%2e/.%2e/.%2e/.%2e/", "path_is": "exact"})
-  assert norm == {"path": "/", "path_is": "exact"}
-  assert rules.summary(norm) == "Block requests to /, for visitors from the internet"
-
-  norm2 = rules.normalise({"path": "//WP-Login.php", "path_is": "prefix"})
-  assert norm2 == {"path": "/wp-login.php", "path_is": "prefix"}
-
-  # Query strings, fragments, and bare "." hostnames are refused.
-  for bad in (
-    {"path": "/wp-login.php?action=register"},
-    {"path": "/admin#frag"},
-  ):
-    with pytest.raises(ValueError):
-      rules.normalise(bad)
