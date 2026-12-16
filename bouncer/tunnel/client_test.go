@@ -681,3 +681,58 @@ func TestEndedAndRefusedTunnelsCloseTheirSockets(t *testing.T) {
 	}
 	testkit.Eventually(t, "the sockets of 10 tunnels to close", func() bool { return open() <= before+2 })
 }
+
+func TestPipeWriteDeadlineStopsReverseTrickling(t *testing.T) {
+	a1, a2 := net.Pipe()
+	b1, b2 := net.Pipe()
+	defer a2.Close()
+	defer b2.Close()
+
+	done := make(chan struct{})
+	go func() {
+		tunnel.Pipe(context.Background(), a1, b1, 150*time.Millisecond, nil)
+		close(done)
+	}()
+
+	// Write a chunk from a2 -> b2 without reading on b2 (stalls b1.Write).
+	go func() { _, _ = a2.Write([]byte("stalled payload")) }()
+	// Continuously trickle bytes in the reverse direction b2 -> a2 (reading on a2).
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		buf := make([]byte, 16)
+		for {
+			if _, err := a2.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+	go func() {
+		tk := time.NewTicker(30 * time.Millisecond)
+		defer tk.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tk.C:
+				_, _ = b2.Write([]byte("x"))
+			}
+		}
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Pipe stayed open despite stalled write direction")
+	}
+}
+
+func TestRegistrationRejectsOverflowExpiresIn(t *testing.T) {
+	reg := tunnel.Registration{
+		Revision: 1,
+		Filters:  []tunnel.Filter{{ID: "f1", ExpiresIn: 1 << 60}},
+	}
+	if err := reg.Validate(); err == nil {
+		t.Fatal("expected huge ExpiresIn to be rejected")
+	}
+}

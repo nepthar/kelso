@@ -200,6 +200,9 @@ func (t *tunnels) drop(certName string) {
 
 func (t *tunnels) checkCAA(ctx context.Context, name string) error {
 	err := t.caaProblem(ctx, name)
+	if ctx.Err() != nil {
+		return err
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.caa[name] = "ok"
