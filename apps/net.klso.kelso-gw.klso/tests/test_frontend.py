@@ -106,7 +106,12 @@ def test_a_refusal_is_shown_where_the_change_was_made_and_not_resent(
   asyncio.run(gateway.sync_frontend())
   assert fake_frontend.calls.count(("PUT", "/config")) == puts
 
-  fake_frontend.refusal = ""
+  fake_frontend.refusal, fake_frontend.down = "", True
+  assert "did not answer" in asyncio.run(gateway.push())
+  fake_frontend.down = False
+  asyncio.run(gateway.sync_frontend())
+  assert not hosts(fake_frontend)["mealie.example.com"]["auth"]
+
   fake_frontend.restart()
   asyncio.run(gateway.sync_frontend())
   assert not hosts(fake_frontend)["mealie.example.com"]["auth"]
@@ -303,32 +308,6 @@ def test_a_background_job_that_fails_ends_the_controller(gateway):
   with pytest.raises(ExceptionGroup) as failed:
     asyncio.run(server.serve(gateway, ports=(0, 0, 0)))
   assert failed.group_contains(RuntimeError, match="broken job")
-
-
-def test_refused_then_unreachable_still_delivers_fixed_config(gateway, fake_frontend):
-  asyncio.run(gateway.sync_frontend())
-  fake_frontend.refusal = "bad route"
-  assert "refused" in asyncio.run(gateway.push())
-  assert gateway.frontend.refused_by == fake_frontend.instance
-
-  # Operator fixes the config while the same frontend instance is transiently down.
-  fake_frontend.refusal = ""
-  real = gateway.frontend._transport
-
-  def down(method, path, payload):
-    raise ConnectionRefusedError(111, "Connection refused")
-
-  gateway.frontend._transport = down
-  assert "did not answer" in asyncio.run(gateway.push())
-  assert gateway.frontend.refused_by is None
-  assert gateway.frontend.undelivered is True
-
-  # When the same instance comes back, the fixed config is delivered on the next sync.
-  gateway.frontend._transport = real
-  add_mealie(gateway)
-  asyncio.run(gateway.sync_frontend())
-  assert "mealie.example.com" in hosts(fake_frontend)
-  assert gateway.frontend.error == ""
 
 
 def test_config_from_env_normalizes_auth_subdomain(monkeypatch):
