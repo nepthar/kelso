@@ -121,7 +121,12 @@ class Web:
     self.admin_cookie = "kelso_gw_admin" if dev_mode else ADMIN_COOKIE
     self.host_cookie = HOST_COOKIE
     self.state_cookie = STATE_COOKIE
-    self.our_cookies = {self.visitor_cookie, self.host_cookie, self.state_cookie}
+    self.our_cookies = {
+      self.visitor_cookie,
+      self.host_cookie,
+      self.state_cookie,
+      self.admin_cookie,
+    }
 
     self.stripes_css = stripes.css(instance_id)
     self.theme = lambda: themes.pick(theme() if theme else None)
