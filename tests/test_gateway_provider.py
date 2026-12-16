@@ -424,6 +424,8 @@ def test_gateway_unblock_ends_a_rule_once(host, monkeypatch):
   ("argv", "code", "error"),
   [
     (["gateway", "block", "--yes"], 2, "at least one condition"),
+    (["gateway", "requests", "--limit", "0"], 2, "between 1 and 1000"),
+    (["gateway", "requests", "--limit", "2000"], 2, "between 1 and 1000"),
     (["gateway", "rules", "--provider", "none"], 1, "not a kelso-gw gateway"),
     (["gateway", "rules"], 1, "found none"),
   ],

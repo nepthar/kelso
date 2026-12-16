@@ -188,7 +188,9 @@ class KelsoGatewayProvider(GatewayProvider):
     return owners
 
   def recent_requests(self, **filters: str | int | None) -> dict[str, Any]:
-    params = {k: v for k, v in filters.items() if v not in (None, "", False)}
+    params = {
+      k: v for k, v in filters.items() if v is not None and v != "" and v is not False
+    }
     return self._request("GET", "/api/requests", params=params)
 
   def rules(self) -> dict[str, Any]:

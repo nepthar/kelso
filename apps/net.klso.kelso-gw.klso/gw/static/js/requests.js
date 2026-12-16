@@ -18,7 +18,7 @@ if (requests) {
     if (!response.ok) throw new Error(response.statusText);
     const { rows, next } = await response.json();
     after = next;
-    for (const r of rows) {
+    for (const r of rows.slice(-KEEP)) {
       const tr = document.createElement("tr");
       const status = cell(r.status, "mono");
       if (r.status >= 400) status.classList.add(r.status >= 500 ? "bad" : "muted");

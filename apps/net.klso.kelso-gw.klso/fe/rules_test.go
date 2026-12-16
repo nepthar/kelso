@@ -241,7 +241,7 @@ func TestPreviewAgreesWithEnforcement(t *testing.T) {
 	var visits []sent
 	for i, client := range []string{"203.0.113.7", "203.0.113.8", "198.51.100.4", "2001:db8::9"} {
 		for _, method := range []string{"GET", "POST"} {
-			for _, path := range []string{"/", "/wp-login.php", "/wp-", "/fa/401/x"} {
+			for _, path := range []string{"/", "/wp-login.php", "/wp-", "/fa/401/x", "/.kelso/x"} {
 				host := "open.example.com"
 				if strings.HasPrefix(path, "/fa/") {
 					host = "lanonly.example.com"
@@ -306,6 +306,12 @@ func TestPreviewAgreesWithEnforcement(t *testing.T) {
 		if when.Path == "/fa/" && (p["answered"] != 0.0 || blocked == 0) {
 			t.Errorf("answered counts denied requests: %v", p)
 		}
+		if when.Path == "/.kelso/x" && blocked == 0 {
+			t.Errorf("expected /.kelso/x rule to match /.kelso/x visits")
+		}
+		if when.Path == "/.kelso/" && when.PathIs == "exact" && blocked != 0 {
+			t.Errorf("redacted /.kelso/ must not match exact /.kelso/x: blocked=%d", blocked)
+		}
 	}
 	h := newHarness(t)
 	h.mustPush(h.webDoc())
@@ -357,5 +363,45 @@ func TestRulesAtTheRelay(t *testing.T) {
 	}
 	if resp, _ := w.get("https://tlsapp.example.com/lan"); resp.StatusCode != 200 {
 		t.Errorf("a LAN visitor: %d", resp.StatusCode)
+	}
+}
+
+func TestPlanRelayRespectsMaxMessageSize(t *testing.T) {
+	// 64 valid rules each naming 30 long offered hosts would exceed 64 KiB if
+	// planRelay checked only MaxFilters and MaxCIDRs.
+	var names []string
+	for i := range 30 {
+		names = append(names, fmt.Sprintf("service-%02d-long-subdomain.example.com", i))
+	}
+	var rules []*rule
+	for i := range 64 {
+		w, err := compileWhen(whenDoc{Hosts: names})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rules = append(rules, &rule{id: fmt.Sprintf("r-%02d", i), when: w})
+	}
+	now := time.Now()
+	p := planRelay(rules, names, now)
+	if len(p.filters) == 0 || len(p.filters) >= 64 {
+		t.Fatalf("expected some filters kept home due to 64 KiB limit, got %d filters, %d home", len(p.filters), len(p.home))
+	}
+	for id, why := range p.home {
+		if why != homeSizeLimit {
+			t.Errorf("%s: %q, want %q", id, why, homeSizeLimit)
+		}
+	}
+	var buf strings.Builder
+	reg := tunnel.Registration{Revision: 1, Names: names, Filters: p.timed(now)}
+	if err := tunnel.WriteMessage(&buf, reg); err != nil {
+		t.Fatalf("planned registration exceeded WriteMessage limit: %v", err)
+	}
+}
+
+func TestCompileWhenRejectsQueryAndFragment(t *testing.T) {
+	for _, bad := range []string{"/wp-login.php?action=register", "/page#frag"} {
+		if _, err := compileWhen(whenDoc{Path: bad, PathIs: "exact"}); err == nil {
+			t.Errorf("compileWhen(%q): expected error", bad)
+		}
 	}
 }

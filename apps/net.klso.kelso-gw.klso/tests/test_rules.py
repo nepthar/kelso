@@ -313,3 +313,29 @@ def test_a_token_is_made_with_what_it_may_do(gateway, admin):
   far = {"name": "c", "scope": "rules", "address": "kelso@host.example.com"}
   assert admin.post("/admin/tokens", data=far).status_code == 400
   assert "see live requests and rules" in admin.get("/admin/settings").text
+
+
+def test_chunk7_path_canonicalisation_query_fragment_dot_host_and_error_banner(
+  gateway, admin, fake_frontend
+):
+  # Path traversal and encoding are canonicalised before storage and summary so
+  # the sentence matches what Go enforces.
+  norm = rules.normalise({"path": "/cgi-bin/.%2e/.%2e/.%2e/.%2e/", "path_is": "exact"})
+  assert norm == {"path": "/", "path_is": "exact"}
+  assert rules.summary(norm) == "Block requests to /, for visitors from the internet"
+
+  norm2 = rules.normalise({"path": "//WP-Login.php", "path_is": "prefix"})
+  assert norm2 == {"path": "/wp-login.php", "path_is": "prefix"}
+
+  # Query strings, fragments, and bare "." hostnames are refused.
+  for bad in (
+    {"path": "/wp-login.php?action=register"},
+    {"path": "/admin#frag"},
+    {"hosts": ["."]},
+  ):
+    with pytest.raises(ValueError):
+      rules.normalise(bad)
+
+  # A frontend error persists on /admin/rules across reloads.
+  gateway.frontend.error = "Saved, but the frontend refused it"
+  assert "Saved, but the frontend refused it" in admin.get("/admin/rules").text
