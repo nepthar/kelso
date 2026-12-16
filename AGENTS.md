@@ -104,6 +104,11 @@ For the README, docs and UI.
   subagent a document gets a document's worth of code.
 - **Tests cost my token budget.** Don't run the full suite unless asked. Run
   one test or file when you need it to trust a change; none for cosmetic ones.
+  `./check.sh` is the full suite: all that GitHub checks, in under a minute,
+  printing only failures.
+- **Try it on this machine first.** Most of the gateway and Bouncer runs here in
+  seconds; a live host is for what cannot. Read [Trying the gateway and
+  Bouncer](docs/testing.md#trying-the-gateway-and-bouncer) before using one.
 
 ## Conventions
 
@@ -162,8 +167,8 @@ For the README, docs and UI.
 ## Reviewing a branch
 
 Review against the branch it was cut from (`devel` if it exists, else `main`).
-Read the changed code, not just the diff. Run the full suite (`uv run pytest
--q`) and report it: the exception to the token-budget rule. Look for, in order:
+Read the changed code, not just the diff. Run the full suite (`./check.sh`)
+and report it: the exception to the token-budget rule. Look for, in order:
 
 1. **Bugs.**
 2. **Trust.** What can each part reach, and is that the least it needs? Say

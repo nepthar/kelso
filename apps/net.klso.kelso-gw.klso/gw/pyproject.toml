@@ -17,6 +17,7 @@ dev = [
   "pytest>=9.0.3",
   # httpx2 backs starlette's TestClient.
   "httpx2>=2.12.0",
+  "pytest-xdist>=3.9.0",
 ]
 
 [tool.uv]

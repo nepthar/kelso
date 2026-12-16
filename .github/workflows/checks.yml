@@ -31,7 +31,7 @@ jobs:
           uv run ruff format --check kelso tests
 
       - name: kelso tests
-        run: uv run pytest -q
+        run: uv run pytest -q -n auto
 
       - name: kelso-ui tests
         working-directory: apps/net.klso.kelso-ui.klso/ui
@@ -39,7 +39,7 @@ jobs:
 
       - name: kelso-gw tests
         working-directory: apps/net.klso.kelso-gw.klso/gw
-        run: uv run pytest -q
+        run: uv run pytest -q -n auto
 
   go:
     runs-on: ubuntu-latest
@@ -56,6 +56,9 @@ jobs:
         with:
           go-version-file: ${{ matrix.module }}/go.mod
           cache-dependency-path: ${{ matrix.module }}/go.sum
+      # fe's tests run the gateway's controller too.
+      - uses: astral-sh/setup-uv@v10.4.2
+        if: matrix.module == 'apps/net.klso.kelso-gw.klso/fe'
 
       - name: Vet
         run: go vet ./...
