@@ -12,7 +12,7 @@ passes requests on to apps. Before it starts, `build` compiles `fe/` into the
 `fe_bin` volume, or exits at once if the program there was compiled from the
 same source, for the same machine, with the same Go. So the first start, and
 the first after an update that changes `fe/`, needs the internet and takes
-longer: a few minutes on a Raspberry Pi. `main` is the
+longer, most of all on a Raspberry Pi. `main` is the
 gateway service in `gw/`: it receives routes from kelso over its admin API,
 sends the frontend every route, serves the sign-in host and the admin page,
 and tells the frontend whether a request may go through to apps behind

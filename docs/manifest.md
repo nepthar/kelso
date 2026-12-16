@@ -862,9 +862,10 @@ kelso load <app>         # parse errors, one list, with the key that caused each
 `kelso check` reads a bundle folder or `.klso.md` file and lists its problems
 together: a manifest kelso would refuse, an `app` volume whose files are
 missing, a link that loading would refuse, a start script missing or not
-executable. It exits 1 when there are any. Warnings are guesses and exit 0: an image with no version, a server that
-seems to listen on loopback, a route on a port nothing in the bundle mentions.
-`--json` prints both lists as `{subject, message}` records.
+executable. It exits 1 when there are any. Warnings are guesses and exit 0: an
+image with no version, a server that seems to listen on loopback, a route on a
+port nothing in the bundle mentions. `--json` prints both lists as
+`{subject, message}` records.
 
 `kelso status APP` on an unloaded app reads the manifest it *would* load from:
 the fastest way to see whether an edit did what you meant.
