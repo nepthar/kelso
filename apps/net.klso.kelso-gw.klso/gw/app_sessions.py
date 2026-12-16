@@ -3,6 +3,7 @@ handoffs) lives here; no caller manages locks directly.
 """
 
 import asyncio
+import hmac
 import logging
 import string
 import time
@@ -58,7 +59,7 @@ class AppSessions:
     self._locks: dict[str, asyncio.Lock] = {}
     self._ended = asyncio.Event()
     self._end_failed: set[str] = set()
-    self._handoffs: dict[tuple, dict] = {}
+    self._handoffs: dict[str, dict] = {}
 
   def _lock(self, app_id: str) -> asyncio.Lock:
     return self._locks.setdefault(app_id, asyncio.Lock())
@@ -67,14 +68,20 @@ class AppSessions:
     self._ended.set()
 
   async def link(
-    self, app: apps.App, host: str, sid: int, mapping, ret: str
+    self, app: apps.App, host: str, sid: int, cookie_hash: str, mapping, ret: str
   ) -> LinkResult:
     account = _account(app.routes[host].sign_in, mapping)
     async with self._lock(app.id):
-      return await self._link_locked(app, host, sid, account, ret)
+      return await self._link_locked(app, host, sid, cookie_hash, account, ret)
 
   async def _link_locked(
-    self, app: apps.App, host: str, sid: int, account: str | None, ret: str
+    self,
+    app: apps.App,
+    host: str,
+    sid: int,
+    cookie_hash: str,
+    account: str | None,
+    ret: str,
   ) -> LinkResult:
     route = app.routes[host]
     sign_in = route.sign_in
@@ -108,6 +115,8 @@ class AppSessions:
     # The sign-in can end or change while the host answers; then the sweep ends
     # what was started.
     session = self._store.visitor_session_by_id(sid)
+    if session and not hmac.compare_digest(session["cookie_hash"], cookie_hash):
+      session = None
     current = session and self._store.sign_in_for(session, app.id)
     if not current or _account(sign_in, current) != account:
       return LinkResult(Link.SIGN_IN_AGAIN)
@@ -125,7 +134,7 @@ class AppSessions:
       now = time.time()
       for key in [k for k, e in self._handoffs.items() if e["expires"] < now]:
         del self._handoffs[key]
-      self._handoffs[(sid, app.id, host)] = {
+      self._handoffs[db.digest(token)] = {
         "storage": storage,
         "landing": landing,
         "expires": now + HANDOFF_SECONDS,
@@ -135,8 +144,8 @@ class AppSessions:
       Link.OK, landing=landing, token=token, cookies=started.get("cookies", {})
     )
 
-  def take_handoff(self, sid: int, app_id: str, host: str) -> dict | None:
-    entry = self._handoffs.pop((sid, app_id, host), None)
+  def take_handoff(self, link_hash: str) -> dict | None:
+    entry = self._handoffs.pop(link_hash, None)
     if not entry or entry["expires"] < time.time():
       return None
     return {"storage": entry["storage"], "landing": entry["landing"]}
