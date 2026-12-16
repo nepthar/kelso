@@ -120,6 +120,13 @@ def test_status_lists_domains_and_ends_a_visitor_session(
       "not_after": "",
       "error": "the DNS provider refused the token",
     },
+    {
+      "name": "*.home.example.com",
+      "ready": True,
+      "issuer": "Let's Encrypt",
+      "not_after": "2027-03-01T00:00:00Z",
+      "error": "the token expired",
+    },
   ]
   asyncio.run(gateway.sync_frontend())
   page = check_page(admin, "/admin/status").text
@@ -127,6 +134,7 @@ def test_status_lists_domains_and_ends_a_visitor_session(
   assert "home.example.com" in page and "with k" in page
   assert "Let&#39;s Encrypt" in page and "2027-03-01T00:00:00Z" in page
   assert "the DNS provider refused the token" in page
+  assert "renewal failed: the token expired" in page
   assert "the frontend, self-signed" in page
   ((session, _),) = gateway.store.visitor_sessions()
   assert admin.post(f"/admin/sessions/{session['id']}/end").status_code == 303
@@ -482,7 +490,9 @@ def test_tokens_change_routes_and_mark_what_they_made(gateway, admin, api):
     "/admin/routes", data={"subdomain": "nas", "address": "10.0.0.2", "port": "80"}
   )
   assert gateway.store.route("nas")["made_by"] == "admin"
-  assert "home-assistant" in check_page(admin, "/admin/routes").text
+  admin.post("/admin/tokens", data={"name": "watcher", "scope": "look"})
+  routes = check_page(admin, "/admin/routes").text
+  assert "home-assistant" in routes and "watcher" not in routes
 
   assert admin.post(f"/admin/tokens/{tid}/delete").status_code == 303
   assert client.put("/api/routes/ha", json=payload, headers=bearer).status_code == 401
@@ -862,6 +872,9 @@ PIN = "sha256:" + "ab" * 32
 def test_the_relay_is_set_only_with_an_address_and_pin(
   gateway, admin, fake_frontend, address, pin, kept
 ):
+  fake_frontend.caa_record = 'example.com. CAA 0 issue "letsencrypt.org"'
+  asyncio.run(gateway.sync_frontend())
+  fake_frontend.config = None
   sent = admin.post("/admin/settings/relay", data={"address": address, "pin": pin})
   stored = (
     gateway.store.settings.get("relay_address"),
@@ -875,6 +888,7 @@ def test_the_relay_is_set_only_with_an_address_and_pin(
   assert sent.status_code == 400 and kept in sent.text
   assert stored == (None, None) and fake_frontend.config is None
   assert "<script>x" not in sent.text
+  assert "letsencrypt.org" not in sent.text and "has not said" not in sent.text
 
 
 def test_a_web_gateway_gets_a_server_name_no_route_can_take(
@@ -991,6 +1005,32 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend):
   assert "Nothing is offered to the relay" in page
   assert "not connected" not in page and "no app has it on" not in page
 
+  fake_frontend.caa_record = ""
+  fake_frontend.relay |= {
+    "error": "wrong relay pin",
+    "names": [
+      {
+        "name": "mealie.example.com",
+        "certificate": "ready",
+        "caa": "ok",
+        "relay": "pending",
+      }
+    ],
+  }
+  asyncio.run(gateway.sync_frontend())
+  assert (
+    "Waiting for the gateway&#39;s ACME account" in admin.get("/admin/settings").text
+  )
+  routes = admin.get("/admin/routes").text
+  assert "mealie.example.com: not connected: wrong relay pin" in routes
+  fake_frontend.relay["address"] = "old.test:4443"
+  asyncio.run(gateway.sync_frontend())
+  page = admin.get("/admin/settings").text
+  assert "wrong relay pin" not in page and "has not said how the relay" in page
+  admin.post("/admin/settings/relay", data={"address": "", "pin": ""})
+  page = admin.get("/admin/settings").text
+  assert "has not said" not in page and "ACME account" not in page
+
 
 @pytest.mark.parametrize(
   "certificate, caa, relay, problem",
@@ -1008,79 +1048,3 @@ def test_a_relayed_name_says_what_keeps_it_from_visitors(
 ):
   name = {"name": "a", "certificate": certificate, "caa": caa, "relay": relay}
   assert gw_admin._relay_problem(name) == problem
-
-
-def test_chunk4_status_renewal_error_stale_relay_and_pending_disconnect(
-  gateway, admin, fake_frontend
-):
-  add_mealie(gateway)
-  gateway.store.set_internet("net.klso.mealie", True, False)
-
-  # Certificate renewal failure is shown even when the current cert is still ready.
-  fake_frontend.certificates = [
-    {
-      "name": "*.example.com",
-      "ready": True,
-      "issuer": "Let's Encrypt",
-      "not_after": "2027-01-01T00:00:00Z",
-      "error": "cloudflare token expired",
-    }
-  ]
-  asyncio.run(gateway.sync_frontend())
-  status_page = admin.get("/admin/status").text
-  assert (
-    "ready" in status_page and "renewal failed: cloudflare token expired" in status_page
-  )
-
-  # Invalid unsaved relay form must not render the CAA card or relay status.
-  bad = admin.post(
-    "/admin/settings/relay", data={"address": "relay.example.net:4443", "pin": ""}
-  )
-  assert bad.status_code == 400
-  assert "CAA record" not in bad.text
-  assert "has not said how the relay is doing yet" not in bad.text
-
-  # Saved relay with no caa_record yet shows the waiting explanation.
-  pin = "sha256:" + "a" * 64
-  fake_frontend.caa_record = ""
-  saved = admin.post(
-    "/admin/settings/relay", data={"address": "relay.example.net:4443", "pin": pin}
-  )
-  assert saved.status_code == 303
-  settings = admin.get("/admin/settings").text
-  assert "Waiting for the gateway&#39;s ACME account" in settings
-
-  # Disconnected relay with pending name surfaces the connection error on Routes.
-  fake_frontend.relay = {
-    "address": "relay.example.net:4443",
-    "connected": False,
-    "since": None,
-    "error": "wrong relay pin",
-    "names": [
-      {
-        "name": "mealie.example.com",
-        "certificate": "ready",
-        "caa": "ok",
-        "relay": "pending",
-      }
-    ],
-  }
-  asyncio.run(gateway.sync_frontend())
-  routes_page = admin.get("/admin/routes").text
-  assert (
-    "the relay, for mealie.example.com: not connected: wrong relay pin" in routes_page
-  )
-
-  # Turning the relay off hides stale status from the old relay immediately.
-  off = admin.post("/admin/settings/relay", data={"address": "", "pin": ""})
-  assert off.status_code == 303
-  settings_off = admin.get("/admin/settings").text
-  assert "wrong relay pin" not in settings_off
-  assert "mealie.example.com" not in settings_off
-  assert "CAA record" not in settings_off
-
-  # Non-route tokens (look/rules) do not show empty route groups on /admin/routes.
-  gateway.store.add_token("watcher", "", "look")
-  gateway.store.add_token("blocker", "", "rules")
-  routes_after = admin.get("/admin/routes").text
-  assert "watcher" not in routes_after and "blocker" not in routes_after
