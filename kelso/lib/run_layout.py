@@ -780,13 +780,11 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
     else:
       context = data.builds[run_name]
       service["image"] = build_tag(spec.app, run_name, context)
-      raw_context = (
-        f"./{context.relative_to(data.run_path)}"
+      service["build"] = {
+        "context": f"./{context.relative_to(data.run_path)}"
         if context.is_relative_to(data.run_path)
         else str(context)
-      )
-      # `$$` is compose's literal dollar; a lone one is a compose variable.
-      service["build"] = {"context": raw_context.replace("$", "$$")}
+      }
       # The image exists nowhere but here: build it rather than try to pull it.
       service["pull_policy"] = "never"
     service["hostname"] = run_unit.hostname

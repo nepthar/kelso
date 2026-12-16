@@ -343,32 +343,16 @@ def test_a_build_folder_kelso_cannot_use_is_refused(kelso_env, kind, breaks, say
   assert says in refused.stderr
 
 
-def test_build_context_escapes_dollar_and_rejects_pull_policy(kelso_env):
+def test_blank_env_blanks_unbraced_names(kelso_env):
   from kelso.lib.lifecycle.run import blank_env
 
-  manifest = """
-[app]
-version = "1.0.0"
-network_mode = "open"
-
-[run.main]
-build = "${A:-..}"
-"""
-  bundle = _write_bundle(kelso_env, "dollar", manifest)
-  ctx_dir = bundle / "${A:-..}"
-  ctx_dir.mkdir()
-  (ctx_dir / "Dockerfile").write_text("FROM alpine:3\n")
-  loaded = kelso_env.run("load", str(bundle))
-  assert loaded.returncode == 0, loaded.stderr
-  service = _compose(kelso_env, "dollar")["services"]["main"]
-  assert service["build"]["context"] == "./app_bundle/$${A:-..}"
-
-  # blank_env also blanks unbraced $VAR references.
   run_dir = kelso_env.root / "var" / "run" / "dollar"
+  run_dir.mkdir()
   (run_dir / "compose.yml").write_text("x: $HOST_SECRET\ny: ${OTHER_VAR}\nz: $$SAFE\n")
   assert blank_env(run_dir) == {"HOST_SECRET": "", "OTHER_VAR": ""}
 
-  # pull_policy on a build unit is refused.
+
+def test_pull_policy_on_a_build_unit_is_refused(kelso_env):
   bad_manifest = """
 [app]
 version = "1.0.0"

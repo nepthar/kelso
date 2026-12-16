@@ -278,6 +278,12 @@ class RunEntry(BaseModel):
       )
     if self.build is not None:
       _check_in_bundle("build", self.build, '"web" or "src/server"')
+      # Compose, then buildx bake, expand templates in a build path.
+      if not re.fullmatch(r"[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*", self.build):
+        raise ValueError(
+          f"build: {self.build!r} may use only letters, digits, ., _ and - "
+          "in each folder name"
+        )
     return self
 
   @model_validator(mode="after")

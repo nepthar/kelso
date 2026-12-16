@@ -472,6 +472,14 @@ def test_a_path_outside_the_bundle_is_refused(src, entry):
     entry(src)
 
 
+@pytest.mark.parametrize(
+  "build", ["${A:-..}", "%{if true}..%{endif}", "web/${X}", "my web", "web:1"]
+)
+def test_a_build_folder_name_compose_would_expand_is_refused(build):
+  with pytest.raises(ValidationError, match="only letters, digits"):
+    RunEntry(build=build)
+
+
 @pytest.mark.parametrize("given", [{}, {"image": "alpine:3", "build": "web"}])
 def test_a_run_unit_gives_an_image_or_a_build_folder(given):
   with pytest.raises(ValidationError, match='image = .* or build = "<folder>"'):
