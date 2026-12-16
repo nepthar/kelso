@@ -57,7 +57,7 @@
 </tbody></table></div>
 <div class="card-buttons"><button class="default">Save</button></div>
 </form>
-{% if relay_set and relay_status and relay_status.names %}
+{% if relay_status and relay_status.names %}
 <p class="card-body">{% if relay_status.connected %}{{ status("connected", "ok") }} <span class="muted" title="{{ relay_since | when }}">to {{ relay_status.address }}, {{ relay_since | ago }}</span>{% else %}{{ status("not connected", "danger") }}{% endif %}{% if relay_status.error %} <span class="sub">{{ relay_status.error }}</span>{% endif %}</p>
 <div class="scroll"><table>
   <thead><tr><th>Name</th><th>Certificate</th><th>CAA record</th><th>Relay</th></tr></thead>
@@ -69,7 +69,7 @@
 </table></div>
 <p class="card-body muted">Public DNS must send each of these names, or *.{{ domain }}, to the relay's public address. At home, your own DNS can answer with this host's address instead, so visits from your network stay on it.</p>
 {% if frontend.unreachable %}<p class="card-body muted">As of its last answer: {{ frontend.unreachable }}</p>{% endif %}
-{% elif relay_set and relay_status %}
+{% elif relay_status %}
 {{ empty("Nothing is offered to the relay: no app has its Internet switch on.") }}
 {% if frontend.unreachable %}<p class="card-body muted">As of its last answer: {{ frontend.unreachable }}</p>{% endif %}
 {% elif relay_set %}
