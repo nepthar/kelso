@@ -1,5 +1,6 @@
 import os
 import re
+import shlex
 import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -36,8 +37,11 @@ def check_bundle_links(root: Path) -> None:
   def walk(folder: Path, ancestors: frozenset[Path]) -> None:
     try:
       entries = sorted(folder.iterdir())
-    except OSError:
-      return
+    except OSError as e:
+      raise ValueError(
+        f"kelso cannot read {folder}: {e.strerror}. Make it readable, as with "
+        f"`chmod u+rx {shlex.quote(str(folder))}`, or remove it from the bundle."
+      ) from e
     for path in entries:
       if path.is_symlink():
         if not path.exists():

@@ -259,6 +259,7 @@ def test_status_says_what_an_app_name_resolves_to(kelso_env):
   [
     ("/nowhere/python3", "{link} is a link to /nowhere/python3, which is not there"),
     ("secret", "{link} links to {target}, outside the bundle. Remove the link"),
+    ("unreadable", "kelso cannot read {link}: Permission denied. Make it readable"),
   ],
 )
 def test_loading_a_bundle_with_a_link_it_cannot_copy_says_which(
@@ -268,8 +269,13 @@ def test_loading_a_bundle_with_a_link_it_cannot_copy_says_which(
     target = kelso_env.root / "host-secret"
     target.write_text("host secret")
   link = remote.bundle / "src" / "python3"
-  link.symlink_to(target)
+  if target == "unreadable":
+    link.mkdir(mode=0)
+  else:
+    link.symlink_to(target)
   loaded = kelso_env.run("load", str(remote.bundle))
+  if target == "unreadable":
+    link.chmod(0o755)
   assert loaded.returncode != 0
   assert says.format(link=link, target=target) in loaded.stderr
   assert "Traceback" not in loaded.stderr
