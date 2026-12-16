@@ -39,6 +39,7 @@ type Frontend struct {
 	instance   string
 	startedAt  time.Time
 	routing    atomic.Pointer[routing] // nil until the first config arrives
+	configMu   sync.Mutex
 	openMu     sync.Mutex
 	open       map[*visit]context.CancelFunc // visitor requests in progress
 	// gateways holds the addresses of the container's default gateways. Nil
@@ -145,9 +146,18 @@ func (f *Frontend) serve(ls listeners) func(context.Context) {
 		defer cancel()
 		var wg sync.WaitGroup
 		for _, s := range []*http.Server{visitors, redirect, admin, relayed} {
-			wg.Go(func() { s.Shutdown(requests) })
+			wg.Go(func() {
+				if err := s.Shutdown(requests); err != nil {
+					_ = s.Close()
+				}
+			})
 		}
 		wg.Wait()
+		f.openMu.Lock()
+		for _, stop := range f.open {
+			stop()
+		}
+		f.openMu.Unlock()
 		f.totals.settle(ctx)
 		if f.tunnels.open() {
 			time.Sleep(tunnelLinger)

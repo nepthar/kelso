@@ -1217,7 +1217,7 @@ func TestSettings(t *testing.T) {
 		{"CF_DNS_API_TOKEN", "", "", "dns_api_token is not set\nSet it with"},
 		{"GW_DNS_PROVIDER", "", "", "dns_provider is not set\nSet it with"},
 		{"", "GW_DNS_PROVIDER", "route53", `dns_provider "route53" is not one kelso-gw knows; it knows: cloudflare` + "\nSet it with"},
-		{"", "GW_DOMAIN", "exa mple.com/x", `domain "example.com/x" is not a domain name`},
+		{"", "GW_DOMAIN", "exa mple.com/x", `domain "exa mple.com/x" is not a domain name`},
 		{"GW_LINK_KEY", "", "", "link_key is not set\nSet it with"},
 		{"GW_CONTROLLER", "", "", "GW_CONTROLLER must be an http URL"},
 	} {
@@ -1234,5 +1234,22 @@ func TestSettings(t *testing.T) {
 	s, err := settingsFrom(func(k string) string { return full[k] })
 	if err != nil || s.domain != "example.com" {
 		t.Errorf("%v %q", err, s.domain)
+	}
+}
+
+func TestControlEdgeCases(t *testing.T) {
+	// ring.since(MaxUint64) must not wrap around to 0 and dump the whole ring.
+	var r ring
+	r.add(&entry{Host: "a.example.com"})
+	if got := r.since(^uint64(0)); len(got) != 0 {
+		t.Fatalf("ring.since(MaxUint64) returned %d entries, want 0", len(got))
+	}
+
+	// Trailing closing brace after a valid JSON object must be refused.
+	h := newHarness(t)
+	raw, _ := json.Marshal(h.baseline())
+	code, _ := h.controlCall("PUT", "/config", json.RawMessage(append(raw, '}')))
+	if code != 400 {
+		t.Fatalf("PUT /config with trailing }: %d, want 400", code)
 	}
 }

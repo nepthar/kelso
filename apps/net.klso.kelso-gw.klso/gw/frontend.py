@@ -60,7 +60,7 @@ def config_document(
     "hosts": sorted(hosts, key=lambda h: h["host"]),
     "relay": (
       {"address": settings["relay_address"], "pin": settings["relay_pin"]}
-      if settings.get("relay_address")
+      if settings.get("relay_address") and settings.get("relay_pin")
       else None
     ),
     "connectors": [
@@ -136,7 +136,7 @@ class Frontend:
       self.undelivered = False
       self.refused_by = (self.status or {}).get("instance")
     except Unreachable as e:
-      self.undelivered = True
+      self.undelivered, self.refused_by = True, None
       if resync:
         self.unreachable = str(e)
         return ""
@@ -145,6 +145,15 @@ class Frontend:
       self.applied, self.instance, self.error = taken["revision"], None, ""
       self.undelivered, self.refused_by = False, None
     return self.error
+
+  def refresh_status(self) -> None:
+    try:
+      status = self.call("GET", "/status")
+    except (Unreachable, Refused):
+      return
+    self.status, self.unreachable = status, ""
+    self.revision = max(self.revision, status.get("revision") or 0)
+    self.instance = status.get("instance") or self.instance
 
   def stale(self) -> bool:
     try:
