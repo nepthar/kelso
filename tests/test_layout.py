@@ -11,6 +11,7 @@ from kelso.jobs.update import UpdateJob
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import load
+from kelso.lib.lifecycle.run import blank_env
 from kelso.lib.run_layout import build_tag
 
 BASIC = "net.klso.basic-features"
@@ -343,13 +344,24 @@ def test_a_build_folder_kelso_cannot_use_is_refused(kelso_env, kind, breaks, say
   assert says in refused.stderr
 
 
-def test_blank_env_blanks_unbraced_names(kelso_env):
-  from kelso.lib.lifecycle.run import blank_env
-
-  run_dir = kelso_env.root / "var" / "run" / "dollar"
-  run_dir.mkdir()
-  (run_dir / "compose.yml").write_text("x: $HOST_SECRET\ny: ${OTHER_VAR}\nz: $$SAFE\n")
-  assert blank_env(run_dir) == {"HOST_SECRET": "", "OTHER_VAR": ""}
+@pytest.mark.parametrize(
+  ("text", "blanked"),
+  [
+    ("$HOME", {"HOME"}),
+    ("${HOME}", {"HOME"}),
+    ("${HOME:-x}", {"HOME"}),
+    ("$$HOME", set()),
+    ("$$${HOME}", {"HOME"}),
+    ("$$$HOME", {"HOME"}),
+    ("$$$$HOME", set()),
+    ("a $X and ${Y}", {"X", "Y"}),
+  ],
+)
+def test_compose_variables_are_blanked_but_literal_dollars_are_not(
+  tmp_path, text, blanked
+):
+  (tmp_path / "compose.yml").write_text(f"x: {text}\n")
+  assert blank_env(tmp_path) == dict.fromkeys(blanked, "")
 
 
 def test_pull_policy_on_a_build_unit_is_refused(kelso_env):

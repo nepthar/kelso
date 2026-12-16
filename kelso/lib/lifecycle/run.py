@@ -194,9 +194,8 @@ def compose_env(app_id: AppID, ctx: KelsoCtx) -> dict[str, str]:
 
 WATCH_SECONDS = 5 * 60
 
-_PLACEHOLDER = re.compile(
-  r"(?<!\$)\$(?:\{([A-Za-z_][A-Za-z0-9_]*)|([A-Za-z_][A-Za-z0-9_]*))"
-)
+# `$$` is compose's literal dollar, so pairs are consumed left to right.
+_PLACEHOLDER = re.compile(r"\$(?:\$|\{?([A-Za-z_][A-Za-z0-9_]*))")
 
 
 def blank_env(run_path: Path) -> dict[str, str]:
@@ -204,7 +203,7 @@ def blank_env(run_path: Path) -> dict[str, str]:
     text = (run_path / "compose.yml").read_text()
   except FileNotFoundError:
     return {}
-  return dict.fromkeys((a or b for a, b in _PLACEHOLDER.findall(text)), "")
+  return dict.fromkeys(filter(None, _PLACEHOLDER.findall(text)), "")
 
 
 def logs(app_id: AppID, extra_args: list[str], ctx: KelsoCtx) -> None:
