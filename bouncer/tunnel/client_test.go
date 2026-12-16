@@ -573,10 +573,17 @@ func TestCAAChecksRunBeforeDialing(t *testing.T) {
 		t.Fatalf("three 300ms CAA checks took %s; they should run at once", took)
 	}
 
+	before := c.Status().Filters
 	if err := c.SetFilters([]tunnel.Filter{{ID: "x", Names: []string{"a.example.test"}}}); err != nil {
 		t.Fatal(err)
 	}
-	testkit.Eventually(t, "the filter", func() bool { s := c.Status(); return s.AppliedRevision == s.Revision && s.Counters.Filtered != nil })
+	if s := c.Status(); s.Filters != before+1 {
+		t.Fatalf("filters %d after %d and one SetFilters", s.Filters, before)
+	}
+	testkit.Eventually(t, "the filter", func() bool {
+		s := c.Status()
+		return s.AppliedRevision == s.Revision && s.AppliedFilters == before+1 && s.Counters.Filtered != nil
+	})
 	if got := checked.Load(); got != int64(len(names)) {
 		t.Fatalf("%d CAA checks; a filter update must not recheck names", got)
 	}

@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "gw"))
 
 import db  # noqa: E402
 import frontend  # noqa: E402
+import rules  # noqa: E402
 import uvicorn  # noqa: E402
 import web  # noqa: E402
 from conftest import FakeFrontend  # noqa: E402
@@ -196,6 +197,36 @@ for ago, kind, address, app, outcome in [
     int(now - ago),
   )
 gw.metrics.lockout()
+
+
+def block(when, note="", lasts="1h", by="admin"):
+  return asyncio.run(rules.add(gw, when, note, lasts, by))[0]["id"]
+
+
+wp = block(
+  {"addresses": ["198.51.100.0/24"]},
+  "Scanner",
+  "7d",
+)
+agent = block({"user_agent": "sqlmap"}, lasts="forever", by="kelso")
+env = block({"path": "/.env", "path_is": "exact", "hosts": ["mealie.example.com"]})
+asyncio.run(rules.end(gw, env, "admin"))
+fake.rules = [
+  {
+    "id": wp,
+    "hits": 112,
+    "last": "2026-12-15T09:58:12Z",
+    "relay": "active",
+    "relay_drops": 40,
+  },
+  {
+    "id": agent,
+    "hits": 3,
+    "last": None,
+    "relay": "home only: it has conditions the relay cannot check",
+    "relay_drops": 0,
+  },
+]
 asyncio.run(gw.sync_frontend())
 
 
@@ -253,8 +284,11 @@ def traffic():
         "host": ["mealie", "jellyfin", "home"][n % 3] + ".example.com",
         "method": "GET",
         "path": paths[n % 5],
-        "status": 404 if n % 5 == 4 else 200,
+        "status": 403 if n % 8 == 4 else 404 if n % 5 == 4 else 200,
         "ms": 3 * (1 + n % 4),
+        "user_agent": SAFARI if n % 4 else "<b>sqlmap</b>/1.8",
+        "rule": agent if n % 8 == 4 else "",
+        "blockable": not n % 4,
       }
     )
     time.sleep(3)

@@ -1,0 +1,21 @@
+{% extends "frame.html" %}
+{% from "macros.html" import block_dialog %}
+{% from "shared.html" import card %}
+{% block content %}
+{% call card("Requests", note="The last 100, live from the frontend, newest first. Click one from the internet to block requests like it. The admin page's own requests are left out.") %}
+<p class="card-body muted" id="requests-stamp">Connecting…</p>
+<div class="scroll"><table id="requests" class="rows" data-from="/admin/live/requests" hidden>
+  <thead><tr><th>Time</th><th>Address</th><th>From</th><th>Host</th><th>Request</th><th>Status</th><th>Took</th><th>Blocked by</th></tr></thead>
+  <tbody></tbody>
+</table></div>
+<p class="empty" id="requests-empty">Waiting for a request.</p>
+{% endcall %}
+{% endblock %}
+
+{% block dialogs %}{{ block_dialog(block) }}{% endblock %}
+
+{% block scripts %}
+<script type="module" src="{{ asset('js/poll.js') }}"></script>
+<script type="module" src="{{ asset('js/block.js') }}"></script>
+<script type="module" src="{{ asset('js/requests.js') }}"></script>
+{% endblock %}

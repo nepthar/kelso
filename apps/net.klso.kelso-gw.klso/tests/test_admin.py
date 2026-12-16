@@ -41,10 +41,10 @@ def test_admin_signs_in_with_the_password_and_out(gateway):
   signed = client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
   assert signed.status_code == 303
   assert_our_cookie(signed, "__Host-kelso_gw_admin=")
-  pages = ("status", "routes", "routes/new", "domain-accounts", "passcodes")
-  for page in (*pages, "settings"):
+  pages = ("status", "live", "rules", "routes", "routes/new", "domain-accounts")
+  for page in (*pages, "passcodes", "settings"):
     html = check_page(client, f"/admin/{page}").text
-    assert ("js/poll.js" in html) == (page == "status")
+    assert ("js/poll.js" in html) == (page == "live")
   assert client.post("/admin/sign-out").status_code == 303
   assert client.get("/admin/status").status_code == 303
 

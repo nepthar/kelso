@@ -39,6 +39,7 @@ type configDoc struct {
 	Hosts          []hostDoc      `json:"hosts"`
 	Relay          *relayDoc      `json:"relay"`
 	Connectors     []connectorDoc `json:"connectors"`
+	Rules          []ruleDoc      `json:"rules"`
 }
 
 type relayDoc struct {
@@ -78,6 +79,7 @@ type routing struct {
 	offered    map[string]bool
 	relay      *relayDoc
 	connectors map[string]*connector // by server name
+	rules      []*rule
 }
 
 type connector struct {
@@ -165,6 +167,10 @@ func (f *Frontend) compile(doc []byte) (*routing, error) {
 		if err := f.addConnector(rt, cd); err != nil {
 			return nil, err
 		}
+	}
+	var err error
+	if rt.rules, err = compileRules(c.Rules); err != nil {
+		return nil, err
 	}
 	return rt, nil
 }
@@ -270,6 +276,7 @@ func (f *Frontend) controlHandler() http.Handler {
 	mux.HandleFunc("GET /status", f.getStatus)
 	mux.HandleFunc("GET /recent", f.getRecent)
 	mux.HandleFunc("POST /drain", f.postDrain)
+	mux.HandleFunc("POST /rules/preview", f.postPreview)
 	want := sha256.Sum256([]byte("Bearer " + f.linkKey))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got := sha256.Sum256([]byte(r.Header.Get("Authorization")))
@@ -323,6 +330,7 @@ func (f *Frontend) getStatus(w http.ResponseWriter, _ *http.Request) {
 		"certificates": list,
 		"caa_record":   caaRecord,
 		"relay":        f.tunnels.status(f.routing.Load()),
+		"rules":        f.tunnels.ruleStatuses(f.routing.Load()),
 	})
 }
 
@@ -368,6 +376,9 @@ type entry struct {
 	QueryNames []string
 	UserAgent  string
 	Status     int
+	Rule       string // the id of the rule that blocked it
+	Blockable  bool   // whether a rule may apply to it
+	req        *request
 	routed     bool
 	micros     atomic.Int64
 	bytes      atomic.Int64
@@ -378,7 +389,7 @@ func (e *entry) MarshalJSON() ([]byte, error) {
 		"id": e.ID, "time": e.Time.Format(time.RFC3339Nano), "client": e.Client, "origin": e.Origin,
 		"via": e.Via, "host": e.Host, "app": e.App, "method": e.Method, "path": e.Path,
 		"query_names": e.QueryNames, "status": e.Status, "ms": float64(e.micros.Load()) / 1000,
-		"bytes": e.bytes.Load(), "user_agent": e.UserAgent,
+		"bytes": e.bytes.Load(), "user_agent": e.UserAgent, "rule": e.Rule, "blockable": e.Blockable,
 	})
 }
 

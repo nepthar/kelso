@@ -1,0 +1,357 @@
+package main
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nepthar/kelso/bouncer/testkit"
+	"github.com/nepthar/kelso/bouncer/tunnel"
+)
+
+func TestRuleMatching(t *testing.T) {
+	req := newRequest(netip.MustParseAddr("203.0.113.7"), "photos.example.com", "POST", "/wp-login.php", "Mozilla sqlmap/1.7")
+	for _, c := range []struct {
+		when whenDoc
+		want bool
+	}{
+		{whenDoc{Addresses: []string{"203.0.113.0/24"}}, true},
+		{whenDoc{Addresses: []string{"203.0.113.9/24"}}, true},
+		{whenDoc{Addresses: []string{"203.0.113.7"}}, true},
+		{whenDoc{Addresses: []string{"::ffff:203.0.113.7"}}, true},
+		{whenDoc{Addresses: []string{"::ffff:203.0.113.0/120"}}, true},
+		{whenDoc{Addresses: []string{"198.51.100.0/24", "203.0.113.7/32"}}, true},
+		{whenDoc{Addresses: []string{"203.0.113.8"}}, false},
+		{whenDoc{Addresses: []string{"2001:db8::/32"}}, false},
+		{whenDoc{Hosts: []string{"photos.example.com"}}, true},
+		{whenDoc{Hosts: []string{"example.com"}}, false},
+		{whenDoc{Methods: []string{"GET", "POST"}}, true},
+		{whenDoc{Methods: []string{"GET"}}, false},
+		{whenDoc{Path: "/wp-", PathIs: "prefix"}, true},
+		{whenDoc{Path: "/wp-", PathIs: "exact"}, false},
+		{whenDoc{Path: "/wp-login.php", PathIs: "exact"}, true},
+		{whenDoc{Path: "/WP-", PathIs: "prefix"}, true},
+		{whenDoc{Path: "/%77p-login.php", PathIs: "exact"}, true},
+		{whenDoc{Path: "/wp-login.php/", PathIs: "exact"}, false},
+		{whenDoc{UserAgent: "SQLMap"}, true},
+		{whenDoc{UserAgent: "curl"}, false},
+		{whenDoc{Addresses: []string{"203.0.113.0/24"}, Hosts: []string{"photos.example.com"}, Methods: []string{"POST"}, Path: "/wp-", PathIs: "prefix", UserAgent: "sqlmap"}, true},
+		{whenDoc{Addresses: []string{"203.0.113.0/24"}, Methods: []string{"GET"}}, false},
+	} {
+		w, err := compileWhen(c.when)
+		if err != nil {
+			t.Fatalf("%+v: %v", c.when, err)
+		}
+		if got := w.matches(req); got != c.want {
+			t.Errorf("%+v: %v, want %v", c.when, got, c.want)
+		}
+	}
+
+	// Every spelling an app reads as /wp-login.php is blocked.
+	wp, _ := compileWhen(whenDoc{Path: "/wp-", PathIs: "prefix"})
+	for _, target := range []string{"/%77p-login.php", "/WP-login.php", "/./wp-login.php", "/x/../wp-login.php", "/%2Fwp-login.php", "//wp-login.php", "/wp%2Dlogin.php"} {
+		if !wp.matches(newRequest(req.addr, req.host, "GET", target, "")) {
+			t.Errorf("%s got past /wp-", target)
+		}
+	}
+	for _, target := range []string{"/wp", "/x/wp-login.php", "/wp/../x"} {
+		if wp.matches(newRequest(req.addr, req.host, "GET", target, "")) {
+			t.Errorf("%s matched /wp-", target)
+		}
+	}
+	cafe, _ := compileWhen(whenDoc{Path: "/café/", PathIs: "exact"})
+	if !cafe.matches(newRequest(req.addr, req.host, "GET", "/caf%C3%A9/", "")) {
+		t.Error("an encoded path missed its rule")
+	}
+
+	for _, bad := range []whenDoc{{}, {Hosts: []string{}}, {Methods: []string{}, Addresses: []string{}}, {Path: "wp-", PathIs: "prefix"}} {
+		if _, err := compileWhen(bad); err == nil {
+			t.Errorf("%+v was taken", bad)
+		}
+	}
+}
+
+func TestPlanRelay(t *testing.T) {
+	now := time.Now()
+	addrs := func(n int) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = netip.AddrFrom4([4]byte{198, 51, byte(i / 256), byte(i)}).String()
+		}
+		return out
+	}
+	docs := []ruleDoc{
+		{ID: "cut", When: whenDoc{Hosts: []string{"open.example.com", "lanonly.example.com"}}},
+		{ID: "elsewhere", When: whenDoc{Hosts: []string{"lanonly.example.com"}}},
+		{ID: "path", When: whenDoc{Hosts: []string{"open.example.com"}, Path: "/wp-", PathIs: "prefix"}},
+		{ID: "expired", When: whenDoc{Addresses: []string{"203.0.113.7"}}, ExpiresAt: new(now.Add(-time.Second))},
+		{ID: "ending", When: whenDoc{Addresses: []string{"203.0.113.7"}}, ExpiresAt: new(now.Add(500 * time.Millisecond))},
+		{ID: "hour", When: whenDoc{Addresses: []string{"203.0.113.7"}}, ExpiresAt: new(now.Add(time.Hour))},
+	}
+	for i := range 4 {
+		docs = append(docs, ruleDoc{ID: "big" + strconv.Itoa(i), When: whenDoc{Addresses: addrs(256 - i)}})
+	}
+	docs = append(docs, ruleDoc{ID: "no room", When: whenDoc{Addresses: addrs(6)}}, ruleDoc{ID: "fits", When: whenDoc{Addresses: addrs(5)}})
+	for i := len(docs); i < 70; i++ {
+		docs = append(docs, ruleDoc{ID: "n" + strconv.Itoa(i), When: whenDoc{Hosts: []string{"open.example.com"}}})
+	}
+	rules, err := compileRules(docs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := planRelay(rules, []string{"open.example.com", "tlsapp.example.com"}, now)
+	if err := (&tunnel.Registration{Filters: p.timed(now)}).Validate(); err != nil || len(p.filters) != tunnel.MaxFilters {
+		t.Fatalf("%d filters: %v", len(p.filters), err)
+	}
+	if f := p.filters[0]; f.ID != "cut" || fmt.Sprint(f.Names) != "[open.example.com]" || f.CIDRs != nil {
+		t.Errorf("first filter %+v", f)
+	}
+	if f := p.timed(now)[1]; f.ID != "hour" || f.ExpiresIn != 3600 || fmt.Sprint(f.CIDRs) != "[203.0.113.7/32]" {
+		t.Errorf("second filter %+v", f)
+	}
+	want := map[string]string{"path": homeConditions, "no room": homeCIDRLimit, "n69": homeFilterLimit}
+	if fmt.Sprint(p.home) != fmt.Sprint(want) {
+		t.Errorf("home only %v, want %v", p.home, want)
+	}
+	for _, id := range []string{"elsewhere", "expired", "ending"} {
+		if slices.ContainsFunc(p.filters, func(f tunnel.Filter) bool { return f.ID == id }) {
+			t.Errorf("%s went to the relay", id)
+		}
+	}
+}
+
+// web sends one request for host through the web gateway from client.
+func (h *harness) web(client, host, method, path, userAgent string) *http.Response {
+	h.t.Helper()
+	return h.fromConnector(serverName, method+" "+path+" HTTP/1.1\r\nHost: "+host+"\r\nCF-Connecting-IP: "+client+
+		"\r\nUser-Agent: "+userAgent+"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+}
+
+func (h *harness) ruleStatus(id string) map[string]any {
+	h.t.Helper()
+	_, status := h.controlCall("GET", "/status", nil)
+	rules, _ := status["rules"].([]any)
+	for _, r := range rules {
+		if m := r.(map[string]any); m["id"] == id {
+			return m
+		}
+	}
+	return nil
+}
+
+func (h *harness) webDoc(rules ...ruleDoc) configDoc {
+	doc := h.baseline()
+	doc.Hosts[1].Internet, doc.Hosts[2].Internet = true, true
+	doc.Connectors = []connectorDoc{{Name: "cloudflare", ServerName: serverName, AddressHeader: "CF-Connecting-IP"}}
+	doc.Rules = rules
+	return doc
+}
+
+func TestRulesBlockOnlyInternetVisitors(t *testing.T) {
+	h := newHarness(t)
+	everything := whenDoc{Path: "/", PathIs: "prefix"}
+	h.mustPush(h.webDoc(ruleDoc{ID: "r-net", When: whenDoc{Addresses: []string{"203.0.113.0/24"}, Hosts: []string{"open.example.com"}}},
+		ruleDoc{ID: "r-all", When: everything, ExpiresAt: new(time.Now().Add(time.Hour))}))
+
+	sni := serverName
+	resp, _, _, br := h.exchange("visitors", &sni, "GET /blocked HTTP/1.1\r\nHost: open.example.com\r\nCF-Connecting-IP: 203.0.113.7\r\nConnection: close\r\n\r\n")
+	body, _ := io.ReadAll(io.LimitReader(br, resp.ContentLength))
+	if resp.StatusCode != 403 || string(body) != "This gateway is not accepting this request.\n" {
+		t.Errorf("blocked: %d %q", resp.StatusCode, body)
+	}
+	if e := h.recentFor("/blocked"); e["rule"] != "r-net" || e["status"] != 403.0 {
+		t.Errorf("recorded as %v", e)
+	}
+	if s := h.ruleStatus("r-net"); s["hits"] != 1.0 || s["last"] == nil || s["relay"] != "off" {
+		t.Errorf("status %v", s)
+	}
+	if s := h.ruleStatus("r-all"); s["hits"] != 0.0 || s["last"] != nil {
+		t.Errorf("status %v", s)
+	}
+	h.mustPush(h.webDoc(ruleDoc{ID: "r-new", When: whenDoc{UserAgent: "nothing sends this"}},
+		ruleDoc{ID: "r-net", When: whenDoc{Addresses: []string{"203.0.113.0/24"}, Hosts: []string{"open.example.com"}}},
+		ruleDoc{ID: "r-all", When: everything, ExpiresAt: new(time.Now().Add(time.Hour))}))
+	if s := h.ruleStatus("r-net"); s["hits"] != 1.0 || s["last"] == nil {
+		t.Errorf("after another push: %v", s)
+	}
+	_, rows := h.controlCall("POST", "/drain", map[string]string{"ack": ""})
+	if !strings.Contains(fmt.Sprint(rows["rows"]), "class:4xx client:203.0.113.7 count:1") {
+		t.Errorf("totals %v", rows)
+	}
+
+	if resp, _ := h.get("https://open.example.com/lan"); resp.StatusCode != 200 {
+		t.Errorf("a LAN visitor: %d", resp.StatusCode)
+	}
+	if resp, _, _, _ := h.exchange("admin", nil, "GET /admin HTTP/1.1\r\nHost: home.example.com\r\nX-Forwarded-For: 203.0.113.7\r\nConnection: close\r\n\r\n"); resp.StatusCode != 200 {
+		t.Errorf("the admin listener: %d", resp.StatusCode)
+	}
+	if n := len(h.echo.take()) + len(h.adminSrv.take()); n != 2 {
+		t.Errorf("%d requests reached the app and the admin page, want 2", n)
+	}
+	if n := len(h.main.take()); n != 0 {
+		t.Errorf("a blocked request reached /forward-auth or the controller %d times", n)
+	}
+
+	h.mustPush(h.webDoc(ruleDoc{ID: "r-soon", When: everything, ExpiresAt: new(time.Now().Add(300 * time.Millisecond))}))
+	if resp := h.web("198.51.100.4", "open.example.com", "GET", "/soon", ""); resp.StatusCode != 403 {
+		t.Errorf("before expiry: %d", resp.StatusCode)
+	}
+	testkit.Eventually(t, "the rule expiring without a push", func() bool {
+		return h.web("198.51.100.4", "open.example.com", "GET", "/soon", "").StatusCode == 200
+	})
+	if s := h.ruleStatus("r-net"); s != nil {
+		t.Errorf("an ended rule is still listed: %v", s)
+	}
+}
+
+func TestRulesSkipVisitorsThroughDockersPortMapping(t *testing.T) {
+	h := newHarness(t, func(f *Frontend) { f.gateways = map[netip.Addr]bool{netip.MustParseAddr("127.0.0.1"): true} })
+	doc := h.webDoc(ruleDoc{ID: "r-all", When: whenDoc{Path: "/", PathIs: "prefix"}})
+	doc.DirectInternet = true
+	h.mustPush(doc)
+	if resp, _ := h.get("https://open.example.com/mapped"); resp.StatusCode != 200 {
+		t.Errorf("a visitor through the port mapping: %d", resp.StatusCode)
+	}
+	if e := h.recentFor("/mapped"); e["origin"] != "internet" || e["blockable"] != false {
+		t.Errorf("recorded as %v", e)
+	}
+	if resp := h.web("203.0.113.7", "open.example.com", "GET", "/web", ""); resp.StatusCode != 403 {
+		t.Errorf("through the web gateway: %d", resp.StatusCode)
+	}
+	if e := h.recentFor("/web"); e["blockable"] != true {
+		t.Errorf("recorded as %v", e)
+	}
+	if _, p := h.controlCall("POST", "/rules/preview", map[string]any{"when": whenDoc{Path: "/", PathIs: "prefix"}}); p["examined"] != 1.0 || p["matched"] != 1.0 {
+		t.Errorf("preview %v", p)
+	}
+}
+
+func TestPreviewAgreesWithEnforcement(t *testing.T) {
+	type sent struct{ client, host, method, path, ua string }
+	var visits []sent
+	for i, client := range []string{"203.0.113.7", "203.0.113.8", "198.51.100.4", "2001:db8::9"} {
+		for _, method := range []string{"GET", "POST"} {
+			for _, path := range []string{"/", "/wp-login.php", "/wp-", "/fa/401/x"} {
+				host := "open.example.com"
+				if strings.HasPrefix(path, "/fa/") {
+					host = "lanonly.example.com"
+				}
+				visits = append(visits, sent{client, host, method, path, []string{"curl/8", "Mozilla sqlmap", strings.Repeat("a", 199) + " zzbad"}[i%3]})
+			}
+		}
+	}
+	// replay sends every visit, and one from the LAN, and returns what /recent
+	// recorded of them.
+	replay := func(h *harness) []map[string]any {
+		_, before := h.controlCall("GET", "/recent", nil)
+		last := len(before["requests"].([]any))
+		for _, v := range visits {
+			h.web(v.client, v.host, v.method, v.path, v.ua)
+		}
+		h.get("https://open.example.com/wp-lan")
+		_, after := h.controlCall("GET", "/recent", nil)
+		var out []map[string]any
+		for _, e := range after["requests"].([]any)[last:] {
+			out = append(out, e.(map[string]any))
+		}
+		return out
+	}
+	for i, when := range []whenDoc{
+		{Addresses: []string{"203.0.113.0/24"}},
+		{Methods: []string{"POST"}, Path: "/wp-", PathIs: "prefix"},
+		{Path: "/wp-", PathIs: "exact", UserAgent: "SQLMAP"},
+		{Addresses: []string{"2001:db8::/32"}, Hosts: []string{"lanonly.example.com"}},
+		{Path: "/fa/", PathIs: "prefix"},
+		{UserAgent: "nothing sends this"},
+		{UserAgent: "zzbad"},
+		{Path: "/.kelso/x", PathIs: "exact"},
+		{Path: "/.kelso/", PathIs: "exact"},
+	} {
+		h := newHarness(t)
+		h.mustPush(h.webDoc())
+		replay(h)
+		code, p := h.controlCall("POST", "/rules/preview", map[string]any{"when": when})
+		if code != 200 || p["examined"] != float64(len(visits)) || p["oldest"] == nil {
+			t.Fatalf("%+v: %d %v", when, code, p)
+		}
+		id := "r-" + strconv.Itoa(i)
+		h.mustPush(h.webDoc(ruleDoc{ID: id, When: when}))
+		blocked, addrs, hosts := 0, map[any]bool{}, map[string]any{}
+		for _, e := range replay(h) {
+			if e["rule"] == id {
+				blocked++
+				addrs[e["client"]] = true
+				n, _ := hosts[e["host"].(string)].(float64)
+				hosts[e["host"].(string)] = n + 1
+			} else if e["rule"] != "" {
+				t.Errorf("%+v: %v", when, e)
+			}
+		}
+		if p["matched"] != float64(blocked) || p["addresses"] != float64(len(addrs)) || fmt.Sprint(p["hosts"]) != fmt.Sprint(hosts) {
+			t.Errorf("%+v: preview %v, enforcing blocked %d from %d addresses, %v", when, p, blocked, len(addrs), hosts)
+		}
+		if s := p["sample"].([]any); len(s) != min(blocked, 20) {
+			t.Errorf("%+v: %d in the sample", when, len(s))
+		}
+		if when.Path == "/fa/" && (p["answered"] != 0.0 || blocked == 0) {
+			t.Errorf("answered counts denied requests: %v", p)
+		}
+	}
+	h := newHarness(t)
+	h.mustPush(h.webDoc())
+	for _, body := range []any{
+		map[string]any{"when": whenDoc{}},
+		map[string]any{"when": map[string]any{"hosts": []string{}}},
+		map[string]any{"when": map[string]any{"regex": ".*"}},
+		map[string]any{},
+		"not json",
+	} {
+		if code, out := h.controlCall("POST", "/rules/preview", body); code != 400 || out["error"] == "" {
+			t.Errorf("%v: %d %v", body, code, out)
+		}
+	}
+}
+
+func TestRulesAtTheRelay(t *testing.T) {
+	w := newWays(t, map[string][]string{"example.com": {goodCAA}})
+	doc := w.doc("open.example.com", "tlsapp.example.com")
+	doc.Rules = []ruleDoc{
+		{ID: "r-relayed", When: whenDoc{Addresses: []string{"127.0.0.1"}, Hosts: []string{"tlsapp.example.com", "lanonly.example.com"}}},
+		{ID: "r-path", When: whenDoc{Hosts: []string{"open.example.com"}, Path: "/wp-", PathIs: "prefix"}},
+		{ID: "r-lan-only", When: whenDoc{Hosts: []string{"lanonly.example.com"}}},
+	}
+	w.mustPush(doc)
+	testkit.Eventually(t, "the filter active", func() bool {
+		return w.ruleStatus("r-relayed")["relay"] == "active" && w.relay.HasRoute("tlsapp.example.com")
+	})
+	if _, _, err := w.getVia(w.throughRelay(false, ""), "https://tlsapp.example.com/"); err == nil {
+		t.Error("the relay passed on a visitor its filter drops")
+	}
+	testkit.Eventually(t, "the relay counting the drop", func() bool { return w.ruleStatus("r-relayed")["relay_drops"] == 1.0 })
+	doc.Rules = append(doc.Rules, ruleDoc{ID: "r-later", When: whenDoc{Addresses: []string{"198.51.100.9"}}})
+	w.mustPush(doc)
+	testkit.Eventually(t, "a rule added to an open tunnel active", func() bool { return w.ruleStatus("r-later")["relay"] == "active" })
+	if resp, _, err := w.getVia(w.throughRelay(false, ""), "https://open.example.com/wp-admin"); err != nil || resp.StatusCode != 403 {
+		t.Errorf("a rule kept home, through the relay: %v %v", resp, err)
+	}
+	for id, want := range map[string]string{"r-relayed": "active", "r-path": "home only: " + homeConditions, "r-lan-only": "off"} {
+		if s := w.ruleStatus(id); s["relay"] != want {
+			t.Errorf("%s: %v, want %q", id, s, want)
+		}
+	}
+	if s := w.ruleStatus("r-path"); s["hits"] != 1.0 {
+		t.Errorf("r-path %v", s)
+	}
+	if s := w.ruleStatus("r-relayed"); s["hits"] != 0.0 {
+		t.Errorf("the frontend saw what the relay dropped: %v", s)
+	}
+	if resp, _ := w.get("https://tlsapp.example.com/lan"); resp.StatusCode != 200 {
+		t.Errorf("a LAN visitor: %d", resp.StatusCode)
+	}
+}

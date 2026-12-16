@@ -13,6 +13,7 @@ import api
 import db
 import frontend
 import metrics
+import rules
 import themes
 import throttle
 import web
@@ -32,6 +33,12 @@ RELAY_ADDRESS = re.compile(r"(\[[0-9a-f:.]+\]|[a-z0-9][a-z0-9.-]*):([0-9]{1,5})"
 RELAY_PIN = re.compile(r"(?:sha256:)?([0-9a-f]{64})")
 VIA = {"direct": "direct", "relay": "relay", "web": "web gateway"}
 ACCOUNTS = "/admin/domain-accounts"
+LISTS = ("addresses", "hosts", "methods")
+SCOPES = {
+  "routes": "add and remove routes",
+  "look": "see live requests and rules",
+  "rules": "see live requests, and add and end rules",
+}
 
 
 class RouteRow(NamedTuple):
@@ -120,17 +127,38 @@ def _requests(found: list[dict]) -> list[dict]:
     {
       "time": r["time"],
       "address": r["client"],
+      "blockable": r["blockable"],
       "from": "LAN"
       if r["origin"] == "lan"
+      # Docker's port mapping: the household and the internet share its address.
+      else "LAN or internet, direct"
+      if not r["blockable"]
       else f"internet, {VIA.get(r['via'], r['via'])}",
       "host": r["host"],
       "method": r["method"],
       "path": r["path"],
       "status": r["status"],
       "ms": round(r["ms"]),
+      "user_agent": r["user_agent"],
+      "rule": r["rule"],
     }
     for r in found
   ]
+
+
+# The block dialog sends only the conditions that are ticked.
+def _when_from_form(form) -> dict:
+  when = {key: re.split(r"[\s,]+", str(form[key])) for key in LISTS if key in form}
+  when |= {key: str(form[key]) for key in ("path", "user_agent") if key in form}
+  if when.get("path"):
+    when["path_is"] = str(form.get("path_is") or "")
+  return when
+
+
+# A rule as the Rules page shows it: its times as Unix seconds.
+def _rule_row(rule: dict) -> dict:
+  times = ("created", "expires_at", "ended_at", "last")
+  return rule | {f"t_{key}": _timestamp(rule[key]) for key in times}
 
 
 def build_admin(gw) -> FastAPI:
@@ -158,10 +186,20 @@ def build_admin(gw) -> FastAPI:
     path = request.url.path
     if path.startswith("/api/"):
       auth = request.headers.get("authorization", "")
-      who = store.token_name(auth[7:]) if auth.startswith("Bearer ") else None
-      if not who:
+      token = store.token(auth[7:]) if auth.startswith("Bearer ") else None
+      if not token:
         return JSONResponse({"error": "Unauthorized"}, status_code=401)
-      request.state.made_by = who
+      need = api.needs(request.method, path)
+      if need not in api.SCOPES.get(token["scope"], ()):
+        return JSONResponse(
+          {
+            "error": f"The token {token['name']} may not do this: it needs the "
+            f"{need} scope and has {token['scope']}. Make one that may on the "
+            "gateway's Settings page."
+          },
+          status_code=403,
+        )
+      request.state.made_by = token["name"]
       return await call_next(request)
     if path.startswith("/static/") or path == "/stripes.css":
       return await call_next(request)
@@ -169,8 +207,8 @@ def build_admin(gw) -> FastAPI:
       # Always https: the frontend ends TLS in front of this listener.
       if not app_web.same_origin(request, f"https://{request.headers.get('host')}"):
         return app_web.message(request, "This form was sent from another site.", 403)
-    # The Status page polls this itself; that is not the admin being active.
-    polling = path == "/admin/status/requests"
+    # The Live page polls this itself; that is not the admin being active.
+    polling = path == "/admin/live/requests"
     cookie = request.cookies.get(app_web.admin_cookie)
     if path == "/admin/sign-in" or store.admin_session(cookie, slide=not polling):
       return await call_next(request)
@@ -295,13 +333,67 @@ def build_admin(gw) -> FastAPI:
   async def admin_status(request: Request):
     return _status_page(request, await asyncio.to_thread(gw.metrics.history))
 
-  @admin.get("/admin/status/requests")
+  @admin.get("/admin/live")
+  async def admin_live(request: Request):
+    return _admin_page(request, "live.html", title="Live", block=None)
+
+  @admin.get("/admin/live/requests")
   async def admin_requests(after: str = Query("", pattern=r"^([^:]*:[0-9]+)?$")):
     try:
-      found, cursor = await asyncio.to_thread(gw.frontend.recent, after)
-    except (frontend.Unreachable, frontend.Refused) as e:
+      found = await rules.requests(gw, after)
+    except RuntimeError as e:
       return JSONResponse({"error": str(e)}, status_code=502)
-    return {"rows": _requests(found), "next": cursor}
+    return {"rows": _requests(found["requests"]), "next": found["cursor"]}
+
+  def _rules_page(request, error="", status=200, block=None):
+    shown = [_rule_row(r) for r in rules.listed(gw)]
+    return _admin_page(
+      request,
+      "rules.html",
+      status,
+      title="Rules",
+      here="/admin/rules",
+      error=error,
+      active=[r for r in shown if r["state"] == "active"],
+      ended=[r for r in shown if r["state"] != "active"][:50],
+      block=block,
+    )
+
+  @admin.get("/admin/rules")
+  async def admin_rules(request: Request):
+    return _rules_page(request)
+
+  @admin.post("/admin/rules/preview")
+  async def admin_preview_rule(request: Request):
+    try:
+      return await rules.preview(gw, _when_from_form(await request.form()))
+    except (ValueError, RuntimeError) as e:
+      return api.refusal(e)
+
+  @admin.post("/admin/rules")
+  async def admin_add_rule(request: Request):
+    form = await request.form()
+    try:
+      _, problem = await rules.add(
+        gw,
+        _when_from_form(form),
+        str(form.get("note") or ""),
+        str(form.get("lasts") or "1h"),
+        "admin",
+      )
+    except (ValueError, RuntimeError) as e:
+      block = {key: str(value) for key, value in form.items()}
+      status = 400 if isinstance(e, ValueError) else 502
+      return _rules_page(request, str(e), status, block)
+    return _done("/admin/rules") if not problem else _rules_page(request, problem, 502)
+
+  @admin.post("/admin/rules/{rid}/end")
+  async def admin_end_rule(request: Request, rid: str):
+    try:
+      _, problem = await rules.end(gw, rid, "admin")
+    except (LookupError, rules.Conflict) as e:
+      return _rules_page(request, str(e), 404 if isinstance(e, LookupError) else 409)
+    return _done("/admin/rules") if not problem else _rules_page(request, problem, 502)
 
   @admin.post("/admin/sessions/{sid}/end")
   async def end_session(sid: int):
@@ -719,6 +811,7 @@ def build_admin(gw) -> FastAPI:
       auth_host=cfg.auth_host,
       tokens=store.tokens(),
       new_key=new_key,
+      scopes=SCOPES,
       # The frontend ends TLS on the admin listener and passes plain HTTP on.
       admin_url=f"https://{request.url.netloc}",
       acme_account=known.get("acme_account", ""),
@@ -740,19 +833,28 @@ def build_admin(gw) -> FastAPI:
     return _settings_page(request, new_key=_shown_once(request))
 
   @admin.post("/admin/tokens")
-  async def add_token(request: Request, name: str = Form(""), address: str = Form("")):
+  async def add_token(
+    request: Request,
+    name: str = Form(""),
+    address: str = Form(""),
+    scope: str = Form("routes"),
+  ):
     name, address = name.strip(), address.strip()
     try:
       if not TOKEN_NAME.fullmatch(name):
         raise ValueError(
           "A token's name is up to 40 letters, digits, dots, dashes or _."
         )
+      if scope not in SCOPES:
+        raise ValueError(f"A token may {', or '.join(SCOPES.values())}.")
+      if address and scope != "routes":
+        raise ValueError("Only a token that adds routes has a kelso host's address.")
       if address:
         await kelsod.host_apps(address)
-      key = store.add_token(name, address)
+      key = store.add_token(name, address, scope)
     except (ValueError, RuntimeError) as e:
       return _settings_page(request, str(e), 400)
-    log.info("token added name=%s address=%s", name, address)
+    log.info("token added name=%s address=%s scope=%s", name, address, scope)
     return _show_once(request, "/admin/settings", key)
 
   @admin.post("/admin/tokens/{tid}/delete")

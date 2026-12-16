@@ -72,6 +72,8 @@ type Status struct {
 	Error           string // the last problem, in plain English; empty when healthy
 	Revision        uint64 // the latest names and filters sent
 	AppliedRevision uint64 // the latest the relay applied
+	Filters         uint64 // counts SetFilters calls
+	AppliedFilters  uint64 // the Filters count the relay last applied
 	Names           []NameState
 	Counters        Counters
 }
@@ -215,6 +217,7 @@ func (c *Client) SetFilters(filters []Filter) error {
 	defer c.mu.Unlock()
 	c.filters = timed
 	c.filterGen++
+	c.status.Filters = c.filterGen
 	c.changedLocked()
 	return nil
 }
@@ -460,6 +463,12 @@ func (c *Client) applyReply(s *session, r Reply) {
 	switch r.Type {
 	case ReplyStatus:
 		c.status.AppliedRevision = r.Revision
+		i := 0
+		for i < len(s.gens) && s.gens[i].revision <= r.Revision {
+			c.status.AppliedFilters = s.gens[i].filters
+			i++
+		}
+		s.gens = s.gens[i:]
 		c.status.Error = ""
 		for _, ns := range r.Names {
 			c.setNameLocked(ns)
@@ -489,7 +498,8 @@ func suffix(reason string) string {
 type session struct {
 	c       *Client
 	id      uint64
-	sent    uint64 // the last revision written, guarded by c.mu
+	sent    uint64    // the last revision written, guarded by c.mu
+	gens    []sentGen // revisions written and not yet applied, guarded by c.mu
 	conn    *quic.Conn
 	tr      *quic.Transport
 	control *quic.Stream
@@ -680,7 +690,7 @@ func (s *session) writeLoop(ctx context.Context) {
 		}
 		reg, gen, unchecked, changed := s.c.registration()
 		if first || gen != sentGen || !slices.Equal(reg.Names, sentNames) {
-			if !s.send(reg) {
+			if !s.send(reg, gen) {
 				return
 			}
 			sentNames, sentGen = reg.Names, gen
@@ -700,10 +710,13 @@ func (s *session) writeLoop(ctx context.Context) {
 	}
 }
 
-func (s *session) send(reg Registration) bool {
+type sentGen struct{ revision, filters uint64 }
+
+func (s *session) send(reg Registration, filterGen uint64) bool {
 	s.c.mu.Lock()
 	reg.Revision = s.c.revision.Add(1)
 	s.sent = reg.Revision
+	s.gens = append(s.gens, sentGen{reg.Revision, filterGen})
 	if s.id == s.c.current {
 		s.c.status.Revision = reg.Revision
 	}

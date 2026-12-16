@@ -42,6 +42,21 @@ type tunnelClient struct {
 	stop  context.CancelFunc
 	names []string
 	leaf  []byte // the certificate last announced
+	// The rules last given as filters: the relay has them once its
+	// AppliedFilters reaches Filters.
+	filters   string
+	filterIDs map[string]bool
+}
+
+func (tc *tunnelClient) setFilters(p relayPlan, now time.Time) error {
+	if err := tc.SetFilters(p.timed(now)); err != nil {
+		return err
+	}
+	tc.filters, tc.filterIDs = p.key(), map[string]bool{}
+	for _, f := range p.filters {
+		tc.filterIDs[f.ID] = true
+	}
+	return nil
 }
 
 func newTunnels(domain string, c *certs) *tunnels {
@@ -86,16 +101,30 @@ func (t *tunnels) open() bool {
 	return len(t.clients) > 0
 }
 
-func (t *tunnels) follow(ctx context.Context, rt *routing) {
+// wanted is the offered names by the certificate that covers them, when a
+// relay is set.
+func (t *tunnels) wanted(rt *routing) map[string][]string {
 	want := map[string][]string{}
-	var relay relayDoc
-	if rt != nil && rt.relay != nil && ctx.Err() == nil {
-		relay = *rt.relay
+	if rt != nil && rt.relay != nil {
 		for _, name := range slices.Sorted(maps.Keys(rt.offered)) {
 			cert := coveringCert(t.domain, name)
 			want[cert] = append(want[cert], name)
 		}
 	}
+	return want
+}
+
+func (t *tunnels) follow(ctx context.Context, rt *routing) {
+	if ctx.Err() != nil {
+		rt = nil
+	}
+	want := t.wanted(rt)
+	var relay relayDoc
+	var rules []*rule
+	if rt != nil && rt.relay != nil {
+		relay, rules = *rt.relay, rt.rules
+	}
+	now := time.Now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if relay != t.relay {
@@ -108,13 +137,20 @@ func (t *tunnels) follow(ctx context.Context, rt *routing) {
 	for certName, tc := range t.clients {
 		if _, ok := t.certs.get(certName); !ok || want[certName] == nil {
 			t.drop(certName)
-		} else if names := want[certName]; !slices.Equal(names, tc.names) {
+			continue
+		}
+		if names := want[certName]; !slices.Equal(names, tc.names) {
 			if err := tc.SetNames(names); err != nil {
 				t.log.Printf("closing the tunnel for %s: %v", certName, err)
 				t.drop(certName)
 				continue
 			}
 			tc.names = names
+		}
+		if p := planRelay(rules, want[certName], now); p.key() != tc.filters {
+			if err := tc.setFilters(p, now); err != nil {
+				t.log.Printf("the relay's filters for %s are unchanged: %v", certName, err)
+			}
 		}
 	}
 	for certName, names := range want {
@@ -147,7 +183,11 @@ func (t *tunnels) follow(ctx context.Context, rt *routing) {
 			continue
 		}
 		cctx, stop := context.WithCancel(ctx)
-		t.clients[certName] = &tunnelClient{Client: client, stop: stop, names: names, leaf: cert.Leaf.Raw}
+		tc := &tunnelClient{Client: client, stop: stop, names: names, leaf: cert.Leaf.Raw}
+		if err := tc.setFilters(planRelay(rules, names, now), now); err != nil {
+			t.log.Printf("the relay's filters for %s are unchanged: %v", certName, err)
+		}
+		t.clients[certName] = tc
 		go client.Run(cctx)
 		go t.serve(client)
 	}

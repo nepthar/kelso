@@ -1,0 +1,280 @@
+"""Rules block matching requests from the internet; the frontend enforces them.
+This module lists, previews, adds and ends them for the admin pages and the API
+alike, and reads the frontend's recent requests.
+"""
+
+import asyncio
+import ipaddress
+import json
+import re
+import secrets
+import time
+
+import frontend
+
+MOST_ACTIVE = 200
+KEEP_ENDED = 500
+LONGEST = 200
+MOST_ADDRESSES = 256
+LASTS = {"1h": 3600, "24h": 86400, "7d": 7 * 86400, "forever": None}
+CONDITIONS = ("addresses", "hosts", "methods", "path", "path_is", "user_agent")
+METHOD = re.compile(r"[A-Z]{1,20}")
+HOST = re.compile(r"[a-z0-9.-]{1,253}")
+ACTIVE = "ended_at IS NULL AND (expires_at IS NULL OR expires_at > ?)"
+
+
+class NotFound(LookupError): ...
+
+
+class Conflict(Exception): ...
+
+
+def rfc3339(t: float | None) -> str | None:
+  return None if t is None else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+
+
+def _strings(when: dict, key: str) -> list[str]:
+  found = when.get(key) or []
+  if not isinstance(found, list) or not all(isinstance(v, str) for v in found):
+    raise ValueError(f"{key} is a list of text.")
+  return list(dict.fromkeys(v.strip() for v in found if v.strip()))
+
+
+def _text(when: dict, key: str) -> str:
+  found = when.get(key) or ""
+  if not isinstance(found, str) or len(found) > LONGEST:
+    raise ValueError(f"{key} is text of at most {LONGEST} characters.")
+  return found
+
+
+def normalise(when) -> dict:
+  if not isinstance(when, dict):
+    raise ValueError("when is an object of conditions.")
+  if unknown := sorted(set(when) - set(CONDITIONS)):
+    raise ValueError(
+      f"A rule has no condition {unknown[0]}: use {', '.join(CONDITIONS)}."
+    )
+  found: dict = {}
+  if addresses := _strings(when, "addresses"):
+    if len(addresses) > MOST_ADDRESSES:
+      raise ValueError(f"A rule holds at most {MOST_ADDRESSES} addresses.")
+    nets = []
+    for address in addresses:
+      try:
+        nets.append(str(ipaddress.ip_network(address, strict=False)))
+      except ValueError:
+        raise ValueError(
+          f"{address} is not an address or a range such as 203.0.113.0/24."
+        ) from None
+    found["addresses"] = list(dict.fromkeys(nets))
+  if hosts := [h.lower().rstrip(".") for h in _strings(when, "hosts")]:
+    if bad := next((h for h in hosts if not HOST.fullmatch(h)), None):
+      raise ValueError(f"{bad} is not a host name.")
+    found["hosts"] = hosts
+  if methods := [m.upper() for m in _strings(when, "methods")]:
+    if bad := next((m for m in methods if not METHOD.fullmatch(m)), None):
+      raise ValueError(f"{bad} is not a method such as GET or POST.")
+    found["methods"] = methods
+  path, path_is = _text(when, "path"), _text(when, "path_is")
+  if path:
+    if not path.startswith("/") or any(c.isspace() for c in path):
+      raise ValueError("A path starts with / and has no spaces, such as /wp-login.php.")
+    if path_is not in ("", "prefix", "exact"):
+      raise ValueError("path_is is prefix or exact.")
+    found |= {"path": path, "path_is": path_is or "prefix"}
+  elif path_is:
+    raise ValueError("path_is goes with a path.")
+  if user_agent := _text(when, "user_agent").strip():
+    found["user_agent"] = user_agent
+  if not found:
+    raise ValueError(
+      "A rule needs at least one condition: an address, host, method, path or "
+      "user agent."
+    )
+  return found
+
+
+def _either(items: list[str]) -> str:
+  if len(items) > 3:
+    return f"{', '.join(items[:2])} or {len(items) - 2} more"
+  return " or ".join([", ".join(items[:-1]), items[-1]] if len(items) > 1 else items)
+
+
+def summary(when: dict) -> str:
+  words = ["Block"]
+  methods, path = when.get("methods"), when.get("path")
+  words.append(_either(methods) if methods else "requests")
+  if methods and not path:
+    words.append("requests")
+  if path:
+    exact = when.get("path_is") == "exact"
+    words.append(f"to {path}" if exact else f"to paths starting {path}")
+  if hosts := when.get("hosts"):
+    words.append("on " + _either(hosts))
+  if addresses := when.get("addresses"):
+    words.append("from " + _either(addresses))
+  if user_agent := when.get("user_agent"):
+    words.append(f'with a user agent containing "{user_agent}"')
+  return " ".join(words) + ", for visitors from the internet"
+
+
+def active(store) -> list[dict]:
+  rows = store.q(f"SELECT * FROM rules WHERE {ACTIVE} ORDER BY created", time.time())
+  return [
+    {
+      "id": r["id"],
+      "when": json.loads(r["when"]),
+      "expires_at": rfc3339(r["expires_at"]),
+    }
+    for r in rows
+  ]
+
+
+def _shown(row, now: float, live: dict) -> dict:
+  when = json.loads(row["when"])
+  state = (
+    "ended"
+    if row["ended_at"] is not None
+    else "expired"
+    if row["expires_at"] is not None and row["expires_at"] <= now
+    else "active"
+  )
+  here = live.get(row["id"], {}) if state == "active" else {}
+  return {
+    "id": row["id"],
+    "note": row["note"],
+    "when": when,
+    "summary": summary(when),
+    "created": rfc3339(row["created"]),
+    "created_by": row["created_by"],
+    "expires_at": rfc3339(row["expires_at"]),
+    "ended_at": rfc3339(row["ended_at"]),
+    "ended_by": row["ended_by"],
+    "state": state,
+    "hits": here.get("hits", 0),
+    "last": here.get("last"),
+    "relay": here.get("relay", "not sent") if state == "active" else "",
+    "relay_drops": here.get("relay_drops", 0),
+  }
+
+
+def listed(gw) -> list[dict]:
+  now = time.time()
+  live = {r["id"]: r for r in (gw.frontend.status or {}).get("rules") or []}
+  rows = gw.store.q(
+    f"SELECT *, {ACTIVE} AS on_now FROM rules"
+    " ORDER BY on_now DESC,"
+    " CASE WHEN on_now THEN created ELSE coalesce(ended_at, expires_at) END DESC",
+    now,
+  )
+  return [_shown(row, now, live) for row in rows]
+
+
+def _one(gw, rid: str) -> dict:
+  found = next((r for r in listed(gw) if r["id"] == rid), None)
+  if not found:
+    raise NotFound(f"There is no rule {rid}.")
+  return found
+
+
+async def preview(gw, when) -> dict:
+  when = normalise(when)
+  try:
+    found = await asyncio.to_thread(
+      gw.frontend.call, "POST", "/rules/preview", {"when": when}
+    )
+  except frontend.Refused as e:
+    raise ValueError(str(e)) from e
+  return found | {"summary": summary(when)}
+
+
+# Returns the rule and, when the frontend did not take it, why.
+async def add(gw, when, note: str, lasts: str, by: str) -> tuple[dict, str]:
+  when, note = normalise(when), note.strip()
+  if len(note) > LONGEST:
+    raise ValueError(f"A note is at most {LONGEST} characters.")
+  if lasts not in LASTS:
+    raise ValueError(f"lasts is {', '.join(LASTS)}.")
+  try:
+    seen = await preview(gw, when)
+  except frontend.Unreachable as e:
+    raise RuntimeError(f"Nothing was blocked: {e}.") from e
+  # No await from the count to the insert, so two adds cannot both pass.
+  store, now = gw.store, time.time()
+  if store.one(f"SELECT count(*) FROM rules WHERE {ACTIVE}", now)[0] >= MOST_ACTIVE:
+    raise ValueError(f"There are {MOST_ACTIVE} active rules: end one first.")
+  rid = "r-" + secrets.token_hex(4)
+  seconds = LASTS[lasts]
+  store.q(
+    'INSERT INTO rules (id, note, "when", created, created_by, expires_at)'
+    " VALUES (?, ?, ?, ?, ?, ?)",
+    rid,
+    note,
+    json.dumps(when),
+    now,
+    by,
+    None if seconds is None else now + seconds,
+  )
+  _prune(store, now)
+  problem = await _push(gw)
+  return _one(gw, rid) | {"preview": seen}, problem
+
+
+def _prune(store, now: float) -> None:
+  store.q(
+    "DELETE FROM rules WHERE id IN (SELECT id FROM rules WHERE NOT"
+    f" ({ACTIVE}) ORDER BY coalesce(ended_at, expires_at) DESC LIMIT -1 OFFSET ?)",
+    now,
+    KEEP_ENDED,
+  )
+
+
+async def end(gw, rid: str, by: str) -> tuple[dict, str]:
+  found = _one(gw, rid)
+  if found["state"] != "active":
+    raise Conflict(f"The rule {rid} has already {found['state']}.")
+  now = time.time()
+  gw.store.q("UPDATE rules SET ended_at = ?, ended_by = ? WHERE id = ?", now, by, rid)
+  _prune(gw.store, now)
+  problem = await _push(gw)
+  return _one(gw, rid), problem
+
+
+# Reads the frontend's status again once it took the rules, so a rule it has
+# is never shown as not sent.
+async def _push(gw) -> str:
+  if problem := await gw.push():
+    return problem
+  try:
+    gw.frontend.status = await asyncio.to_thread(gw.frontend.call, "GET", "/status")
+  except (frontend.Unreachable, frontend.Refused):
+    pass
+  return ""
+
+
+def _from(client: str, net) -> bool:
+  try:
+    return ipaddress.ip_address(client) in net
+  except ValueError:
+    return False
+
+
+async def requests(
+  gw, cursor: str, host="", address="", blocked=False, limit=1000
+) -> dict:
+  net = None
+  if address:
+    try:
+      net = ipaddress.ip_network(address.strip(), strict=False)
+    except ValueError:
+      raise ValueError(f"{address} is not an address or a range.") from None
+  found, cursor = await asyncio.to_thread(gw.frontend.recent, cursor)
+  host = host.strip().lower()
+  kept = [
+    r
+    for r in found
+    if (not host or r["host"] == host)
+    and (not blocked or r.get("rule"))
+    and (net is None or _from(r["client"], net))
+  ]
+  return {"cursor": cursor, "requests": kept[-limit:]}

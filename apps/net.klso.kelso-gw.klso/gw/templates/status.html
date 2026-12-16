@@ -130,20 +130,9 @@
 {{ empty("No app has vouched for a client in the last hour.") }}
 {% endif %}
 {% endcall %}
-
-{% call card("Requests", note="The last 50, live from the frontend, newest first. The admin page's own requests are left out.") %}
-<p class="card-body muted" id="requests-stamp">Connecting…</p>
-<div class="scroll"><table id="requests" data-from="/admin/status/requests" hidden>
-  <thead><tr><th>Time</th><th>Address</th><th>From</th><th>Host</th><th>Request</th><th>Status</th><th>Took</th></tr></thead>
-  <tbody></tbody>
-</table></div>
-<p class="empty" id="requests-empty">Waiting for a request.</p>
-{% endcall %}
 {% endblock %}
 
 {% block scripts %}
-<script type="module" src="{{ asset('js/poll.js') }}"></script>
 <script type="module" src="{{ asset('js/graphs.js') }}"></script>
 <script type="module" src="{{ asset('js/history.js') }}"></script>
-<script type="module" src="{{ asset('js/requests.js') }}"></script>
 {% endblock %}

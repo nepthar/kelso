@@ -17,6 +17,7 @@ import check
 import db
 import frontend
 import metrics
+import rules
 import throttle
 import uvicorn
 import uvloop
@@ -142,6 +143,7 @@ class Gateway:
         self.config.auth_host,
         self.store.settings,
         self.store.connectors(),
+        rules.active(self.store),
       )
       before = self.frontend.error
       problem = await asyncio.to_thread(self.frontend.push, desired, resync)

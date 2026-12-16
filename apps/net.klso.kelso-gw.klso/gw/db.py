@@ -654,9 +654,9 @@ class Store:
     self.q("DELETE FROM app_sessions WHERE id = ?", asid)
 
   def tokens(self):
-    return self.q("SELECT id, name, address, created FROM tokens ORDER BY name")
+    return self.q("SELECT id, name, address, created, scope FROM tokens ORDER BY name")
 
-  def add_token(self, name, address=""):
+  def add_token(self, name, address="", scope="routes"):
     if name.lower() in RESERVED_TOKEN_NAMES:
       raise ValueError(
         f"{name} is reserved: routes made by kelso or here are marked so."
@@ -665,22 +665,24 @@ class Store:
       raise ValueError(f"There is already a token named {name}.")
     tid = secrets.token_hex(4)
     key = f"{tid}.{uuid.uuid4()}"
-    self._put_token(tid, name, key, address)
+    self._put_token(tid, name, key, address, scope)
     return key
 
   def set_host_token(self, key):
     self.q("DELETE FROM tokens WHERE name = 'kelso'")
     if key:
-      self._put_token("kelso", "kelso", key, THIS_HOST)
+      self._put_token("kelso", "kelso", key, THIS_HOST, "all")
 
-  def _put_token(self, tid, name, key, address):
+  def _put_token(self, tid, name, key, address, scope):
     self.q(
-      "INSERT INTO tokens (id, name, key_hash, created, address) VALUES (?, ?, ?, ?, ?)",
+      "INSERT INTO tokens (id, name, key_hash, created, address, scope)"
+      " VALUES (?, ?, ?, ?, ?, ?)",
       tid,
       name,
       digest(key),
       time.time(),
       address,
+      scope,
     )
 
   def token_address(self, name):
@@ -690,9 +692,8 @@ class Store:
   def delete_token(self, tid):
     self.q("DELETE FROM tokens WHERE id = ? AND name != 'kelso'", tid)
 
-  def token_name(self, key):
-    row = self.one("SELECT name FROM tokens WHERE key_hash = ?", digest(key))
-    return row["name"] if row else None
+  def token(self, key):
+    return self.one("SELECT name, scope FROM tokens WHERE key_hash = ?", digest(key))
 
   def connectors(self):
     return self.q("SELECT * FROM connectors ORDER BY name")

@@ -1,0 +1,57 @@
+{% extends "frame.html" %}
+{% from "macros.html" import block_dialog, command_dialog, count %}
+{% from "shared.html" import card, empty, icon_button, status %}
+{% block headnote %}{{ count(active | length, "active rule") }}{% endblock %}
+{% block toolbar %}{{ command_dialog("New rule", "block-dialog", "plus-box-outline") }}{% endblock %}
+{% block content %}
+{% call card("Active", note="A rule blocks visitors from the internet with 403. It never applies to your network or to this admin page.") %}
+{% if active %}
+<div class="scroll"><table>
+  <thead><tr><th>Rule</th><th>Until</th><th>Blocked here</th><th>At the relay</th><th class="act"></th></tr></thead>
+  <tbody>
+  {% for r in active %}
+  <tr id="{{ r.id }}">
+    <td class="wrap"><div>{{ r.summary }}</div><div class="sub">{{ r.id }} · by {{ r.created_by }}, <span title="{{ r.t_created | when }}">{{ r.t_created | ago }}</span>{% if r.note %} · {{ r.note }}{% endif %}</div></td>
+    <td class="mono muted">{{ r.t_expires_at | when if r.t_expires_at else "you end it" }}</td>
+    <td>{{ count(r.hits, "request") }}{% if r.t_last %} <span class="sub" title="{{ r.t_last | when }}">last {{ r.t_last | ago }}</span>{% endif %}</td>
+    <td>{% if r.relay == "active" %}{{ status("active", "ok") }} <span class="sub">{{ count(r.relay_drops, "connection") }} dropped</span>
+      {%- elif r.relay == "pending" %}{{ status("pending", "attention") }}
+      {%- elif r.relay.startswith("home only") %}{{ status("here only", "attention", title=r.relay) }} <span class="sub">{{ r.relay.removeprefix("home only: ") }}</span>
+      {%- elif r.relay == "off" %}<span class="muted">no relay</span>
+      {%- else %}{{ status("not sent", "attention", title="The frontend has not taken this rule, so it blocks nothing yet") }}{% endif %}</td>
+    <td class="act"><form method="post" action="/admin/rules/{{ r.id }}/end" data-action="End rule" data-confirm="End this rule? {{ r.summary }}.">{{ icon_button("End rule", "stop", danger=true, submit=true) }}</form></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+{{ empty("No rule blocks anything. Click a request on Live, or New rule, to add one.") }}
+{% endif %}
+{% endcall %}
+
+{% call card("Recently ended", note="The newest 50 of the 500 kept, as the record of who blocked what") %}
+{% if ended %}
+<div class="scroll"><table>
+  <thead><tr><th>Rule</th><th>Ended</th><th>By</th></tr></thead>
+  <tbody>
+  {% for r in ended %}
+  {% set t = r.t_ended_at or r.t_expires_at %}
+  <tr>
+    <td class="wrap"><div>{{ r.summary }}</div><div class="sub">{{ r.id }} · by {{ r.created_by }}, <span title="{{ r.t_created | when }}">{{ r.t_created | ago }}</span>{% if r.note %} · {{ r.note }}{% endif %}</div></td>
+    <td class="mono muted" title="{{ t | when }}">{{ t | ago }}</td>
+    <td>{{ r.ended_by if r.state == "ended" else "expired" }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+{{ empty("None yet.") }}
+{% endif %}
+{% endcall %}
+{% endblock %}
+
+{% block dialogs %}{{ block_dialog(block, error) }}{% endblock %}
+
+{% block scripts %}
+<script type="module" src="{{ asset('js/block.js') }}"></script>
+{% endblock %}

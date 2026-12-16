@@ -75,12 +75,18 @@ class _FakeKelsoGw:
     self.domain = domain
     self.auth_subdomain = auth_subdomain
     self.routes: dict[str, dict] = {}
+    self.rules: dict[str, dict] = {}
+    self.problem = ""
     self.calls: list[tuple[str, str, dict | None, str]] = []
 
-  def request(self, method: str, url: str, *, headers=None, json=None, **_kwargs):
+  def request(
+    self, method: str, url: str, *, headers=None, json=None, params=None, **_kwargs
+  ):
     path = urlsplit(url).path
     token = (headers or {}).get("Authorization", "")
-    self.calls.append((method, path, json, token))
+    self.calls.append((method, path, json if params is None else params, token))
+    if path.startswith(("/api/requests", "/api/rules")):
+      return self._live(method, path, json)
     if method == "GET" and path == "/api/routes":
       return _resp(
         200,
@@ -118,6 +124,60 @@ class _FakeKelsoGw:
         self.routes.pop(sub, None)
         return _resp(200, {"ok": True})
     return _resp(404, {"error": "not found"})
+
+  def _live(self, method: str, path: str, body: dict | None):
+    if path == "/api/requests":
+      return _resp(200, {"cursor": "7", "requests": [REQUEST]})
+    if path == "/api/rules":
+      if method == "GET":
+        return _resp(200, {"rules": list(self.rules.values())})
+      rule = {**RULE, "when": body["when"], "note": body["note"], "preview": PREVIEW}
+      self.rules[rule["id"]] = rule
+      return _resp(201, rule | ({"problem": self.problem} if self.problem else {}))
+    if path == "/api/rules/preview":
+      return _resp(200, PREVIEW)
+    rule = self.rules[path.split("/")[3]]
+    if rule["state"] == "ended":
+      return _resp(409, {"error": f"{rule['id']} has already ended"})
+    rule.update(state="ended", ended_by="kelso")
+    return _resp(200, rule)
+
+
+REQUEST = {
+  "id": 7,
+  "time": "2026-12-15T10:00:00.123Z",
+  "client": "203.0.113.7",
+  "host": "photos.home.example",
+  "method": "POST",
+  "path": "/wp-login.php\u009b2J\u202e",
+  "status": 403,
+  "rule": "r-1a2b3c4d",
+}
+SUMMARY = (
+  "Block paths starting /wp- from 203.0.113.0/24, for visitors from the internet"
+)
+PREVIEW = {
+  "examined": 40,
+  "oldest": "2026-12-15T09:00:00Z",
+  "matched": 3,
+  "answered": 1,
+  "addresses": 2,
+  "hosts": {"photos.home.example": 3},
+  "sample": [REQUEST],
+  "summary": SUMMARY,
+}
+RULE = {
+  "id": "r-1a2b3c4d",
+  "summary": SUMMARY,
+  "state": "active",
+  "expires_at": "2026-12-15T11:00:00Z",
+  "ended_at": None,
+  "ended_by": None,
+  "hits": 3,
+  "relay": "off",
+  "relay_drops": 0,
+}
+WHEN = {"addresses": ["203.0.113.0/24"], "path": "/wp-", "path_is": "prefix"}
 
 
 def _resp(status: int, body: dict):
@@ -270,3 +330,116 @@ def test_start_publishes_an_assigned_route_whose_record_names_no_provider(
   assert [path for method, path, *_ in fake.calls if method == "PUT"] == [
     "/api/routes/recipes"
   ]
+
+
+@pytest.mark.parametrize(
+  ("argv", "call", "shown"),
+  [
+    (["requests"], ("GET", "/api/requests", {}), "/wp-login.php"),
+    (
+      ["requests", "--host", "photos.home.example", "--blocked", "--limit", "5"],
+      (
+        "GET",
+        "/api/requests",
+        {"host": "photos.home.example", "blocked": 1, "limit": 5},
+      ),
+      "r-1a2b3c4d",
+    ),
+    (["rules"], ("GET", "/api/rules", None), "No active rules"),
+    (
+      ["preview", "--address", "203.0.113.0/24", "--path-prefix", "/wp-"],
+      ("POST", "/api/rules/preview", {"when": WHEN}),
+      "matches 3 from 2 addresses; 1 of them were answered",
+    ),
+  ],
+)
+def test_gateway_reads_change_nothing(host, monkeypatch, argv, call, shown):
+  fake = _fake_gw(monkeypatch)
+  _ok(host, "load", GATEWAY_APP)
+  fake.calls.clear()
+
+  out = _ok(host, "gateway", *argv)
+
+  assert [c[:3] for c in fake.calls] == [call]
+  assert shown in out
+
+
+def test_gateway_block_previews_and_asks_before_adding_a_rule(host, monkeypatch):
+  fake = _fake_gw(monkeypatch)
+  _ok(host, "load", GATEWAY_APP)
+  block = ["gateway", "block", "--address", "203.0.113.0/24", "--path-prefix", "/wp-"]
+
+  refused = host.run(*block)
+  declined = host.run(*block, input="n\n", tty=True)
+
+  assert refused.returncode == 2
+  assert "--yes" in refused.stderr
+  assert declined.returncode == 0
+  assert SUMMARY in declined.stdout
+  assert "Nothing blocked." in declined.stdout
+  assert not fake.rules
+
+  added = json.loads(
+    _ok(host, *block, "--for", "24h", "--note", "scanner", "--yes", "--json")
+  )
+
+  assert added["id"] == RULE["id"]
+  assert fake.calls[-1][1:3] == (
+    "/api/rules",
+    {"when": WHEN, "note": "scanner", "lasts": "24h"},
+  )
+  assert "2026-12-15 11:00:00" in _ok(host, "gateway", "rules")
+
+  fake.problem = "Saved, but the frontend did not answer."
+  stored = host.run(*block, "--yes")
+  assert stored.returncode == 1
+  assert f"Blocked as {RULE['id']}" in stored.stdout
+  assert f"stored {RULE['id']}, but it blocks nothing yet" in stored.stderr
+
+
+def test_gateway_tables_escape_what_a_visitor_sent(host, monkeypatch):
+  _fake_gw(monkeypatch)
+  _ok(host, "load", GATEWAY_APP)
+
+  out = _ok(host, "gateway", "requests")
+
+  assert "/wp-login.php\\u009b2J\\u202e" in out
+  assert "\u009b" not in out and "\u202e" not in out
+
+
+def test_gateway_unblock_ends_a_rule_once(host, monkeypatch):
+  fake = _fake_gw(monkeypatch)
+  _ok(host, "load", GATEWAY_APP)
+  fake.rules[RULE["id"]] = dict(RULE)
+
+  assert f"Ended {RULE['id']}" in _ok(host, "gateway", "unblock", RULE["id"])
+  again = host.run("gateway", "unblock", RULE["id"])
+
+  assert again.returncode == 1
+  assert "has already ended" in again.stderr
+  assert RULE["id"] in _ok(host, "gateway", "rules", "--all")
+
+
+@pytest.mark.parametrize(
+  ("argv", "code", "error"),
+  [
+    (["gateway", "block", "--yes"], 2, "at least one condition"),
+    (["gateway", "rules", "--provider", "none"], 1, "not a kelso-gw gateway"),
+    (["gateway", "rules"], 1, "found none"),
+  ],
+)
+def test_gateway_refusals(host, monkeypatch, argv, code, error):
+  fake = _fake_gw(monkeypatch)
+  _ok(host, "load", GATEWAY_APP)
+  if argv == ["gateway", "rules"]:
+    # A remote provider's token may only add routes.
+    text = host.config.read_text().replace(
+      'kind = "kelso_gw"', 'kind = "kelso_gw_remote"'
+    )
+    host.config.write_text(text)
+  fake.calls.clear()
+
+  result = host.run(*argv)
+
+  assert (result.returncode, fake.calls) == (code, [])
+  assert error in result.stderr

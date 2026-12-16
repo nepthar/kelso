@@ -1,8 +1,9 @@
+// Every string here came from a visitor: it only ever goes in as textContent.
 const requests = document.getElementById("requests");
 if (requests) {
   const body = requests.tBodies[0], empty = document.getElementById("requests-empty");
   const stamp = document.getElementById("requests-stamp");
-  const KEEP = 50;
+  const KEEP = 100;
   let after = null;
   function cell(text, cls) {
     const td = document.createElement("td");
@@ -21,10 +22,18 @@ if (requests) {
       const tr = document.createElement("tr");
       const status = cell(r.status, "mono");
       if (r.status >= 400) status.classList.add(r.status >= 500 ? "bad" : "muted");
+      tr.title = r.user_agent;
       tr.append(
         cell(r.time ? new Date(r.time).toLocaleTimeString() : "", "mono muted"), cell(r.address, "mono"),
         cell(r.from, "muted"), cell(r.host, "name"), cell(`${r.method} ${r.path}`, "mono path"), status, cell(`${r.ms} ms`, "mono muted"),
+        cell(r.rule, "mono bad"),
       );
+      if (r.blockable) {
+        tr.classList.add("pick");
+        tr.addEventListener("click", () => {
+          if (!window.getSelection().toString()) document.dispatchEvent(new CustomEvent("block-like", { detail: r }));
+        });
+      }
       body.prepend(tr);
     }
     while (body.rows.length > KEEP) body.deleteRow(-1);

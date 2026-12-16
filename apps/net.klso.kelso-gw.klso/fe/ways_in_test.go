@@ -458,8 +458,12 @@ func TestRelayNeedsCAA(t *testing.T) {
 
 func TestRelayGoneAndBack(t *testing.T) {
 	w := newWays(t, map[string][]string{"example.com": {goodCAA}})
-	w.mustPush(w.doc("open.example.com"))
-	testkit.Eventually(t, "the relay accepting open", func() bool { return w.relay.HasRoute("open.example.com") })
+	doc := w.doc("open.example.com")
+	doc.Rules = []ruleDoc{{ID: "r-1", When: whenDoc{Addresses: []string{"198.51.100.0/24"}}}}
+	w.mustPush(doc)
+	testkit.Eventually(t, "the relay accepting open and the rule", func() bool {
+		return w.relay.HasRoute("open.example.com") && w.ruleStatus("r-1")["relay"] == "active"
+	})
 
 	var lanFailures, lanRequests atomic.Int64
 	ctx, cancel := context.WithCancel(context.Background())
@@ -485,9 +489,13 @@ func TestRelayGoneAndBack(t *testing.T) {
 		rs := w.status()["relay"].(map[string]any)
 		return rs["connected"] == false && rs["error"] != ""
 	})
+	if s := w.ruleStatus("r-1"); s["relay"] != "pending" {
+		t.Errorf("a rule while the relay is away: %v", s)
+	}
 	w.startRelay(w.quic)
-	testkit.Eventually(t, "the tunnel back", func() bool {
-		return w.relay.HasRoute("open.example.com") && w.status()["relay"].(map[string]any)["connected"] == true
+	testkit.Eventually(t, "the tunnel and the rule back, with no push", func() bool {
+		return w.relay.HasRoute("open.example.com") && w.status()["relay"].(map[string]any)["connected"] == true &&
+			w.ruleStatus("r-1")["relay"] == "active"
 	})
 	if resp, _, err := w.getVia(w.throughRelay(false, ""), "https://open.example.com/back"); err != nil || resp.StatusCode != 200 {
 		t.Errorf("through the relay again: %v %v", resp, err)
@@ -614,8 +622,12 @@ func TestSwitchingOffEndsOpenConnections(t *testing.T) {
 	doc.Hosts[1].Internet = true
 	doc.Connectors = []connectorDoc{{Name: "cloudflare", ServerName: serverName, AddressHeader: "CF-Connecting-IP"}}
 	h.mustPush(doc)
-	websocket := func(sni string) *bufio.ReadWriter {
-		resp, _, c, br := h.exchange("visitors", &sni, "GET /ws HTTP/1.1\r\nHost: open.example.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"+
+	// websocket opens one through sni; through the web gateway, from client.
+	websocket := func(sni, client string) *bufio.ReadWriter {
+		if client != "" {
+			client = "CF-Connecting-IP: " + client + "\r\n"
+		}
+		resp, _, c, br := h.exchange("visitors", &sni, "GET /ws HTTP/1.1\r\nHost: open.example.com\r\n"+client+"Upgrade: websocket\r\nConnection: Upgrade\r\n"+
 			"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
 		if resp.StatusCode != 101 {
 			t.Fatalf("websocket through %s: %d", sni, resp.StatusCode)
@@ -623,18 +635,31 @@ func TestSwitchingOffEndsOpenConnections(t *testing.T) {
 		c.SetDeadline(time.Now().Add(3 * time.Second))
 		return bufio.NewReadWriter(br, bufio.NewWriter(c))
 	}
-	web, lan := websocket(serverName), websocket("open.example.com")
+	alive := func(name string, ws *bufio.ReadWriter) {
+		t.Helper()
+		ws.WriteString("frame")
+		ws.Flush()
+		if got, err := ws.Peek(5); string(got) != "frame" {
+			t.Errorf("%s: %q %v", name, got, err)
+		}
+		ws.Discard(5)
+	}
+	blocked, web, lan := websocket(serverName, "203.0.113.7"), websocket(serverName, "203.0.113.8"), websocket("open.example.com", "")
+
+	doc.Rules = []ruleDoc{{ID: "r-1", When: whenDoc{Addresses: []string{"203.0.113.7", "127.0.0.1"}}}}
+	h.mustPush(doc)
+	if _, err := blocked.ReadByte(); err != io.EOF {
+		t.Errorf("a websocket a new rule blocks: %v", err)
+	}
+	alive("a websocket from another address after a rule", web)
+	alive("a LAN websocket after a rule", lan)
 
 	doc.Hosts[1].Internet = false
 	h.mustPush(doc)
 	if _, err := web.ReadByte(); err != io.EOF {
 		t.Errorf("a websocket through the web gateway after Internet went off: %v", err)
 	}
-	lan.WriteString("frame")
-	lan.Flush()
-	if got, err := lan.Peek(5); string(got) != "frame" {
-		t.Errorf("a LAN websocket after Internet went off: %q %v", got, err)
-	}
+	alive("a LAN websocket after Internet went off", lan)
 }
 
 func TestStoppingFinishesRelayedRequests(t *testing.T) {

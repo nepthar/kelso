@@ -1,0 +1,99 @@
+// The block dialog: a condition's fields go with its checkbox, and Block works
+// only once the preview has answered for what the form now says.
+const dialog = document.getElementById("block-dialog");
+if (dialog) {
+  const form = dialog.querySelector("form"), go = document.getElementById("block-go");
+  const shown = document.getElementById("block-preview");
+  const boxes = [...form.querySelectorAll("input[data-use]")];
+  let timer, asked = 0;
+
+  function fields(box) {
+    return box.closest(".condition").querySelectorAll("input:not([type=checkbox]), select");
+  }
+  function line(text, cls) {
+    const p = document.createElement("p");
+    p.textContent = text;
+    if (cls) p.className = cls;
+    return p;
+  }
+  function plural(n, one, many = one + "s") {
+    return `${n} ${n === 1 ? one : many}`;
+  }
+  function show(found) {
+    const parts = [line(found.summary + ".")];
+    const since = found.oldest ? ` since ${new Date(found.oldest).toLocaleTimeString()}` : "";
+    parts.push(line(`It matches ${found.matched} of the last ${plural(found.examined, "request")} from the internet${since}, ` +
+      `from ${plural(found.addresses, "address", "addresses")}; ${found.answered} of them were answered.`));
+    const hosts = Object.entries(found.hosts).map(([host, n]) => `${host} ${n}`).join(", ");
+    if (hosts) parts.push(line(hosts, "sub"));
+    if (found.sample.length) {
+      const list = document.createElement("ul");
+      list.className = "sample mono";
+      for (const r of found.sample.slice(0, 5)) {
+        const li = document.createElement("li");
+        li.textContent = `${new Date(r.time).toLocaleTimeString()} ${r.client} ${r.method} ${r.host}${r.path} ${r.status}`;
+        list.append(li);
+      }
+      parts.push(list);
+    }
+    shown.replaceChildren(...parts);
+  }
+
+  async function preview() {
+    const mine = ++asked;
+    go.disabled = true;
+    if (!boxes.some((box) => box.checked)) {
+      shown.replaceChildren(line("Tick a condition to see what it would have blocked.", "muted"));
+      return;
+    }
+    shown.replaceChildren(line("Looking at recent requests…", "muted"));
+    let found, response;
+    try {
+      response = await fetch(form.dataset.preview, { method: "POST", body: new FormData(form) });
+      if (response.redirected) { location.reload(); return; }
+      found = await response.json();
+    } catch {
+      found = { error: "The gateway did not answer. Try again." };
+    }
+    if (mine !== asked) return;
+    if (!response?.ok || found.error) {
+      shown.replaceChildren(line(found.error || response.statusText, "bad"));
+      return;
+    }
+    show(found);
+    go.disabled = false;
+  }
+  function soon() {
+    go.disabled = true;
+    clearTimeout(timer);
+    timer = setTimeout(preview, 300);
+  }
+
+  for (const box of boxes) {
+    box.addEventListener("change", () => {
+      for (const field of fields(box)) field.disabled = !box.checked;
+    });
+  }
+  form.addEventListener("input", soon);
+  form.addEventListener("change", soon);
+  dialog.addEventListener("close", () => { asked++; clearTimeout(timer); });
+  for (const opener of document.querySelectorAll('[data-open="block-dialog"]')) opener.addEventListener("click", preview);
+  if (dialog.hasAttribute("data-open-now")) preview();
+
+  // A request on Live: its address and path ticked, the rest filled in but not.
+  document.addEventListener("block-like", ({ detail: r }) => {
+    const values = { addresses: r.address, path: r.path, hosts: r.host, methods: r.method, user_agent: r.user_agent };
+    for (const box of boxes) {
+      const key = box.dataset.use.replace("block-", "");
+      box.checked = key === "addresses" || key === "path";
+      for (const field of fields(box)) field.disabled = !box.checked;
+      document.getElementById(box.dataset.use).value = values[key] || "";
+    }
+    // The frontend records every /.kelso/ path as that.
+    form.elements.path_is.value = r.path === "/.kelso/" ? "prefix" : "exact";
+    form.elements.lasts.value = "1h";
+    form.elements.note.value = "";
+    dialog.showModal();
+    preview();
+  });
+}

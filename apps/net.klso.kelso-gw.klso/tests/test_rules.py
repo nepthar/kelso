@@ -1,0 +1,315 @@
+import asyncio
+import time
+
+import pytest
+import rules
+from conftest import by_admin_port
+from page_checks import check_page
+from starlette.testclient import TestClient
+from test_requests import recent
+
+WP = {"addresses": ["203.0.113.0/24"], "path": "/wp-", "methods": ["POST"]}
+
+
+def internet(n, path, client="203.0.113.7", status=404, method="GET"):
+  return recent(n, path, "internet", "relay", client) | {
+    "status": status,
+    "method": method,
+    "user_agent": "Mozilla/5.0 sqlmap",
+  }
+
+
+@pytest.fixture
+def traffic(fake_frontend):
+  fake_frontend.requests = [
+    internet(1, "/wp-login.php", method="POST"),
+    internet(2, "/wp-admin/", "203.0.113.8", 200, "POST"),
+    internet(3, "/recipes", status=200),
+    recent(4, "/wp-login.php"),
+  ]
+  return fake_frontend
+
+
+def _token(gateway, scope):
+  key = gateway.store.add_token(f"t-{scope}", "", scope)
+  return TestClient(
+    gateway.admin,
+    base_url="https://gw.test",
+    follow_redirects=False,
+    headers={"authorization": f"Bearer {key}"} | by_admin_port(gateway),
+  )
+
+
+@pytest.mark.parametrize(
+  "when, normalised, summary",
+  [
+    (
+      WP | {"hosts": ["Photos.Example.com"], "path_is": ""},
+      WP | {"hosts": ["photos.example.com"], "path_is": "prefix"},
+      "Block POST to paths starting /wp- on photos.example.com from 203.0.113.0/24,"
+      " for visitors from the internet",
+    ),
+    (
+      {"addresses": ["203.0.113.7", " 2001:db8::1 ", "198.51.100.9/24", "203.0.113.7"]},
+      {"addresses": ["203.0.113.7/32", "2001:db8::1/128", "198.51.100.0/24"]},
+      "Block requests from 203.0.113.7/32, 2001:db8::1/128 or 198.51.100.0/24,"
+      " for visitors from the internet",
+    ),
+    (
+      {"methods": ["put", "delete"], "user_agent": "sqlmap", "hosts": []},
+      {"methods": ["PUT", "DELETE"], "user_agent": "sqlmap"},
+      'Block PUT or DELETE requests with a user agent containing "sqlmap",'
+      " for visitors from the internet",
+    ),
+    (
+      {"path": "/.env", "path_is": "exact", "hosts": list("abcde")},
+      {"path": "/.env", "path_is": "exact", "hosts": list("abcde")},
+      "Block requests to /.env on a, b or 3 more, for visitors from the internet",
+    ),
+  ],
+)
+def test_a_rule_is_normalised_and_said_in_one_sentence(when, normalised, summary):
+  assert rules.normalise(when) == normalised
+  assert rules.summary(normalised) == summary
+
+
+@pytest.mark.parametrize(
+  "when, problem",
+  [
+    ({}, "at least one condition"),
+    ({"methods": [], "path": ""}, "at least one condition"),
+    ({"query": "x"}, "no condition query"),
+    ({"addresses": ["203.0.113.300"]}, "203.0.113.300 is not an address"),
+    ({"addresses": [f"10.0.{i // 256}.{i % 256}" for i in range(257)]}, "256"),
+    ({"hosts": ["a b"]}, "not a host name"),
+    ({"methods": ["GET;"]}, "not a method"),
+    ({"path": "wp-login"}, "starts with /"),
+    ({"path": "/" + "a" * 200}, "at most 200"),
+    ({"path_is": "exact"}, "goes with a path"),
+    ({"path": "/a", "path_is": "regex"}, "prefix or exact"),
+    ({"addresses": "203.0.113.7"}, "a list"),
+    ("POST", "object"),
+  ],
+)
+def test_a_bad_rule_is_refused_in_words(when, problem):
+  with pytest.raises(ValueError, match=problem):
+    rules.normalise(when)
+
+
+def test_a_rule_is_previewed_added_sent_and_ended(gateway, api, traffic):
+  found = api.post("/api/rules/preview", json={"when": WP})
+  assert found.status_code == 200
+  seen = found.json()
+  assert seen | {"sample": None} == {
+    "examined": 3,
+    "oldest": "2026-12-15T10:00:00Z",
+    "matched": 2,
+    "answered": 1,
+    "addresses": 2,
+    "hosts": {"a.example.com": 2},
+    "sample": None,
+    "summary": rules.summary(rules.normalise(WP)),
+  }
+  assert [r["id"] for r in seen["sample"]] == [2, 1]
+  assert gateway.store.q("SELECT * FROM rules") == []
+
+  added = api.post("/api/rules", json={"when": WP, "note": " scanner "})
+  assert added.status_code == 201
+  rule = added.json()
+  assert rule["preview"]["matched"] == 2
+  assert rule["note"] == "scanner" and rule["created_by"] == "kelso"
+  assert rule["state"] == "active" and rule["ended_at"] is None
+  expires = rules.rfc3339(time.time() + 3600)
+  assert rule["expires_at"][:15] == expires[:15]
+  assert traffic.config["rules"] == [
+    {"id": rule["id"], "when": rules.normalise(WP), "expires_at": rule["expires_at"]}
+  ]
+
+  traffic.rules = [
+    {"id": rule["id"], "hits": 4, "last": "2026-12-15T10:01:00Z", "relay": "pending"}
+  ]
+  gateway.frontend.stale()
+  [listed] = api.get("/api/rules").json()["rules"]
+  assert (listed["hits"], listed["relay"], listed["relay_drops"]) == (4, "pending", 0)
+
+  ended = api.post(f"/api/rules/{rule['id']}/end")
+  assert ended.status_code == 200
+  assert ended.json()["state"] == "ended" and ended.json()["ended_by"] == "kelso"
+  assert ended.json()["hits"] == 0
+  assert traffic.config["rules"] == []
+  again = api.post(f"/api/rules/{rule['id']}/end")
+  assert again.status_code == 409 and "already ended" in again.json()["error"]
+  assert api.post("/api/rules/r-nope/end").status_code == 404
+
+
+def test_a_rule_the_frontend_refuses_or_cannot_check_is_not_stored(
+  gateway, api, fake_frontend
+):
+  fake_frontend.refusal = "rule r-?: path_is must be prefix or exact"
+  refused = api.post("/api/rules", json={"when": WP})
+  assert refused.status_code == 400 and "path_is" in refused.json()["error"]
+  fake_frontend.refusal, fake_frontend.down = "", True
+  down = api.post("/api/rules", json={"when": WP})
+  assert down.status_code == 502
+  assert down.json()["error"].startswith("Nothing was blocked: the frontend did not")
+  assert api.post("/api/rules", json={"when": {}}).status_code == 400
+  bad = api.post("/api/rules", json={"when": WP, "lasts": "2h"})
+  assert bad.status_code == 400 and "forever" in bad.json()["error"]
+  assert gateway.store.q("SELECT * FROM rules") == []
+
+
+def test_a_rule_stored_but_not_taken_says_so(gateway, api, fake_frontend):
+  fake_frontend.config_refusal = "201 rules is more than the limit of 200"
+  added = api.post("/api/rules", json={"when": WP})
+  assert added.status_code == 201
+  rule = added.json()
+  assert rule["id"].startswith("r-") and "limit of 200" in rule["problem"]
+  assert rule["relay"] == "not sent"
+  fake_frontend.config_refusal = ""
+  gateway.frontend.stale()
+  taken = api.post("/api/rules", json={"when": WP}).json()
+  assert "problem" not in taken and taken["relay"] == "off"
+  fake_frontend.down = True
+  ended = api.post(f"/api/rules/{taken['id']}/end")
+  assert ended.status_code == 200 and "did not answer" in ended.json()["problem"]
+
+
+def test_two_adds_at_once_keep_to_the_limit(gateway, monkeypatch):
+  async def slow_preview(gw, when):
+    await asyncio.sleep(0.05)
+    return {}
+
+  monkeypatch.setattr(rules, "MOST_ACTIVE", 1)
+  monkeypatch.setattr(rules, "preview", slow_preview)
+
+  async def both():
+    return await asyncio.gather(
+      *(rules.add(gateway, WP, "", "1h", "kelso") for _ in range(2)),
+      return_exceptions=True,
+    )
+
+  outcomes = asyncio.run(both())
+  assert sorted(type(o).__name__ for o in outcomes) == ["ValueError", "tuple"]
+  assert len(gateway.store.q("SELECT * FROM rules")) == 1
+
+
+def test_expired_and_ended_rules_are_kept_newest_first_up_to_a_limit(
+  gateway, api, fake_frontend, monkeypatch
+):
+  monkeypatch.setattr(rules, "KEEP_ENDED", 2)
+  ids = [
+    api.post("/api/rules", json={"when": {"path": f"/{n}"}}).json()["id"]
+    for n in range(4)
+  ]
+  forever = api.post("/api/rules", json={"when": {"path": "/x"}, "lasts": "forever"})
+  assert forever.json()["expires_at"] is None
+  gateway.store.q(
+    "UPDATE rules SET expires_at = ? WHERE id = ?", time.time() - 5, ids[0]
+  )
+  for rid in ids[1:3]:
+    api.post(f"/api/rules/{rid}/end")
+  states = [(r["id"], r["state"]) for r in api.get("/api/rules").json()["rules"]]
+  assert states == [
+    (forever.json()["id"], "active"),
+    (ids[3], "active"),
+    (ids[2], "ended"),
+    (ids[1], "ended"),
+  ]
+  assert [r["id"] for r in fake_frontend.config["rules"]] == [ids[3], states[0][0]]
+
+
+@pytest.mark.parametrize(
+  "scope, allowed",
+  [
+    ("routes", {"GET /api/routes"}),
+    ("look", {"GET /api/requests", "GET /api/rules", "POST /api/rules/preview"}),
+    (
+      "rules",
+      {
+        "GET /api/requests",
+        "GET /api/rules",
+        "POST /api/rules/preview",
+        "POST /api/rules",
+      },
+    ),
+  ],
+)
+def test_a_token_does_only_what_its_scope_allows(gateway, traffic, scope, allowed):
+  client = _token(gateway, scope)
+  for call in (
+    "GET /api/routes",
+    "GET /api/requests",
+    "GET /api/rules",
+    "POST /api/rules/preview",
+    "POST /api/rules",
+  ):
+    method, path = call.split()
+    answer = client.request(method, path, json={"when": WP})
+    assert (answer.status_code < 400) == (call in allowed), call
+    if call not in allowed:
+      assert answer.status_code == 403
+      assert "scope" in answer.json()["error"]
+
+
+def test_requests_are_filtered_and_follow_a_cursor(gateway, api, traffic):
+  traffic.requests[1]["rule"] = "r-1"
+
+  def ask(**params):
+    found = api.get("/api/requests", params=params).json()
+    return [r["id"] for r in found["requests"]], found["cursor"]
+
+  assert ask() == ([1, 2, 3, 4], "first:4")
+  assert ask(after="first:2") == ([3, 4], "first:4")
+  assert ask(host="A.example.com", limit=2) == ([3, 4], "first:4")
+  assert ask(address="203.0.113.0/24")[0] == [1, 2, 3]
+  assert ask(address="203.0.113.8")[0] == [2]
+  assert ask(blocked=1)[0] == [2]
+  assert ask(host="b.example.com")[0] == []
+  assert api.get("/api/requests", params={"address": "nope"}).status_code == 400
+  assert api.get("/api/requests", params={"limit": 0}).status_code == 422
+
+
+def test_the_admin_blocks_from_a_request_and_ends_it_on_the_pages(
+  gateway, admin, traffic
+):
+  hostile = "/<script>alert(1)</script>"
+  form = {"addresses": "203.0.113.7, 203.0.113.8", "path": hostile, "path_is": "exact"}
+  found = admin.post("/admin/rules/preview", data=form)
+  assert found.status_code == 200 and found.json()["matched"] == 0
+  refused = admin.post("/admin/rules/preview", data={"path": "nope"})
+  assert refused.status_code == 400 and "starts with /" in refused.json()["error"]
+
+  added = admin.post("/admin/rules", data=form | {"note": "<b>bots</b>", "lasts": "7d"})
+  assert added.status_code == 303 and added.headers["location"] == "/admin/rules"
+  [rule] = gateway.store.q("SELECT * FROM rules")
+  assert rule["created_by"] == "admin"
+  assert rule["expires_at"] == pytest.approx(time.time() + 7 * 86400, abs=5)
+  page = check_page(admin, "/admin/rules").text
+  assert hostile not in page and "&lt;script&gt;" in page
+  assert "<b>bots</b>" not in page and "&lt;b&gt;bots&lt;/b&gt;" in page
+  assert "data-open-now" not in page
+
+  bad = admin.post("/admin/rules", data={"methods": "GET;", "note": "x"})
+  assert bad.status_code == 400 and "not a method" in bad.text
+  assert "data-open-now" in bad.text and 'name="methods" value="GET;"' in bad.text
+
+  assert admin.post(f"/admin/rules/{rule['id']}/end").status_code == 303
+  assert admin.post(f"/admin/rules/{rule['id']}/end").status_code == 409
+  page = check_page(admin, "/admin/rules").text
+  assert "No rule blocks anything" in page and rule["id"] in page
+
+
+def test_a_token_is_made_with_what_it_may_do(gateway, admin):
+  assert (
+    admin.post("/admin/tokens", data={"name": "a", "scope": "look"}).status_code == 303
+  )
+  assert {t["name"]: t["scope"] for t in gateway.store.tokens()} == {
+    "a": "look",
+    "kelso": "all",
+  }
+  assert (
+    admin.post("/admin/tokens", data={"name": "b", "scope": "all"}).status_code == 400
+  )
+  far = {"name": "c", "scope": "rules", "address": "kelso@host.example.com"}
+  assert admin.post("/admin/tokens", data=far).status_code == 400
+  assert "see live requests and rules" in admin.get("/admin/settings").text

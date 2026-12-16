@@ -130,7 +130,7 @@ class KelsoGatewayProvider(GatewayProvider):
       body = resp.json()
     except ValueError:
       body = {}
-    if resp.status_code == 409:
+    if resp.status_code == 409 and path.startswith("/api/routes/"):
       raise refuse_foreign_route(
         body.get("host") or path,
         body.get("owner"),
@@ -186,6 +186,23 @@ class KelsoGatewayProvider(GatewayProvider):
     if auth := data.get("auth_subdomain"):
       owners[auth] = self.app
     return owners
+
+  def recent_requests(self, **filters: str | int | None) -> dict[str, Any]:
+    params = {k: v for k, v in filters.items() if v not in (None, "", False)}
+    return self._request("GET", "/api/requests", params=params)
+
+  def rules(self) -> dict[str, Any]:
+    return self._request("GET", "/api/rules")
+
+  def preview_rule(self, when: dict[str, Any]) -> dict[str, Any]:
+    return self._request("POST", "/api/rules/preview", json={"when": when})
+
+  def add_rule(self, when: dict[str, Any], note: str, lasts: str) -> dict[str, Any]:
+    payload = {"when": when, "note": note, "lasts": lasts}
+    return self._request("POST", "/api/rules", json=payload)
+
+  def end_rule(self, rule_id: str) -> dict[str, Any]:
+    return self._request("POST", f"/api/rules/{quote(rule_id, safe='')}/end")
 
   def validate(self) -> list[str]:
     try:

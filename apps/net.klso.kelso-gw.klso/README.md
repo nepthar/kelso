@@ -200,14 +200,30 @@ kelso-gw signs everyone out, so a changed password takes effect.
 The sidebar's Light or Dark button sets the theme for every page the gateway
 draws, the sign-in host's too.
 
-Five pages:
+Seven pages:
 
 - **Status**: requests, errors, failed sign-ins and lockouts in the last hour
   and day; the top addresses by requests and the latest failed sign-ins; 24
   hours of history from kelso; every route, the certificates and their
-  state and issuers, every visitor session (with a button to end it), the
-  clients an app vouched for by its `check` in the last hour, and live
-  requests through the frontend.
+  state and issuers, every visitor session (with a button to end it), and the
+  clients an app vouched for by its `check` in the last hour.
+- **Live**: the last 100 requests through the frontend, and the rule that
+  blocked any of them. Clicking one from the internet opens the block dialog
+  with its address and path ticked.
+- **Rules**: each rule as one sentence, until when, how many requests it
+  blocked here and connections at the relay, and End; then the recently ended,
+  with who ended them. A rule blocks matching requests from the internet with
+  `403`, for an hour unless you choose 24 hours, 7 days or until ended. It
+  never applies to a visitor on the LAN or to this admin page. Its conditions
+  are addresses or ranges, hosts, methods, a path or path prefix, and text in
+  the user agent; all given must hold. A path is compared as an app reads it:
+  decoded, with `.` and `..` resolved, in any case. The dialog shows what the
+  rule would have matched among the frontend's last 1000 requests before Block
+  works. A rule of only addresses and hosts also goes to the relay, which
+  drops those connections before they reach home. Where Docker's port mapping
+  shows every direct visitor as the container's gateway, the LAN cannot be
+  told from the internet, and no rule applies to direct visitors; Live shows
+  them as "LAN or internet".
 - **Routes**: every app routed here, with its icon (for an app on this host),
   its auth gateway and Internet switches, and who made its route: `kelso`,
   `you` (added on this page), or a token's name. Any route can be removed;
@@ -247,10 +263,12 @@ throttled requests by app, meaning every `429` the gateway answers itself, with
 an app left out until it has been throttled. Each address's requests by hour,
 and every sign-in attempt, stay in `gateway.db` for 30 days.
 
-A token lets a program add or remove routes through the gateway's route API
-with `Authorization: Bearer <key>`. The key is shown once, when the token is
-made. A token changes only routes it made. Deleting a token stops it working;
-its routes stay.
+A token lets a program use the gateway's API under `/api` with
+`Authorization: Bearer <key>`. The key is shown once, when the token is made,
+with what it may do: add and remove routes, see live requests and rules, or
+see them and add and end rules. The `kelso` token may do all three; `kelso
+gateway` on this host uses it (`kelso agent-help gateway`). A token changes only
+routes it made. Deleting a token stops it working; its routes and rules stay.
 
 A token's address says where its apps are:
 

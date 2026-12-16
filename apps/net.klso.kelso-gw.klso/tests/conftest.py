@@ -1,4 +1,6 @@
+import ipaddress
 import sys
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -32,6 +34,22 @@ def default_kelsod(method, path, payload=None, timeout=5):
   }
 
 
+def matches(when: dict, r: dict) -> bool:
+  path = when.get("path")
+  client = ipaddress.ip_address(r["client"])
+  return (
+    any(client in ipaddress.ip_network(a) for a in when.get("addresses") or [client])
+    and r["host"] in (when.get("hosts") or [r["host"]])
+    and r["method"] in (when.get("methods") or [r["method"]])
+    and (
+      not path
+      or r["path"] == path
+      or (when["path_is"] == "prefix" and r["path"].startswith(path))
+    )
+    and when.get("user_agent", "").lower() in r["user_agent"].lower()
+  )
+
+
 class FakeFrontend:
   """The frontend's control API, as the contract describes it."""
 
@@ -39,11 +57,14 @@ class FakeFrontend:
     self.instance = "first"
     self.config: dict | None = None
     self.refusal = ""
+    self.config_refusal = ""
     self.down = False
     self.certificates: list[dict] = []
     self.acme_account = ""
     self.caa_record = ""
     self.relay: dict | None = None
+    # What /status says of each rule: hits, last, relay, relay_drops.
+    self.rules: list[dict] = []
     self.requests: list[dict] = []
     # Counts not yet acknowledged; the first `sent` went out in `batch`.
     self.rows: list[dict] = []
@@ -60,8 +81,8 @@ class FakeFrontend:
       raise ConnectionRefusedError(111, "Connection refused")
     self.calls.append((method, path))
     if (method, path) == ("PUT", "/config"):
-      if self.refusal:
-        return 400, {"error": self.refusal}
+      if self.refusal or self.config_refusal:
+        return 400, {"error": self.refusal or self.config_refusal}
       self.config = payload
       return 200, {"revision": payload["revision"]}
     if (method, path) == ("GET", "/status"):
@@ -73,6 +94,25 @@ class FakeFrontend:
         "certificates": self.certificates,
         "caa_record": self.caa_record,
         "relay": self.relay,
+        "rules": self.rules
+        or [
+          {"id": r["id"], "hits": 0, "last": None, "relay": "off", "relay_drops": 0}
+          for r in (self.config or {}).get("rules", [])
+        ],
+      }
+    if (method, path) == ("POST", "/rules/preview"):
+      if self.refusal:
+        return 400, {"error": self.refusal}
+      seen = [r for r in self.requests if r["blockable"]]
+      hit = [r for r in seen if matches(payload["when"], r)]
+      return 200, {
+        "examined": len(seen),
+        "oldest": seen[0]["time"] if seen else None,
+        "matched": len(hit),
+        "answered": sum(r["status"] < 400 for r in hit),
+        "addresses": len({r["client"] for r in hit}),
+        "hosts": dict(Counter(r["host"] for r in hit)),
+        "sample": hit[::-1][:20],
       }
     if (method, path) == ("POST", "/drain"):
       acked = payload["ack"] == self.batch and self.sent

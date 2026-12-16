@@ -25,7 +25,13 @@ class Refused(RuntimeError): ...
 
 
 def config_document(
-  loaded_apps, access, domain: str, auth_host: str, settings: dict, connectors
+  loaded_apps,
+  access,
+  domain: str,
+  auth_host: str,
+  settings: dict,
+  connectors,
+  rules: list[dict],
 ) -> dict:
   hosts = []
   for app in loaded_apps.values():
@@ -65,6 +71,7 @@ def config_document(
       }
       for c in connectors
     ],
+    "rules": rules,
   }
 
 

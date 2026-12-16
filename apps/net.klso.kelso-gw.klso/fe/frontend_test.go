@@ -435,6 +435,21 @@ func TestOrigin(t *testing.T) {
 			t.Errorf("%s with %q: %s, want %s", c.peer, c.header, got, c.want)
 		}
 	}
+	for _, c := range []struct {
+		peer     string
+		gateways map[netip.Addr]bool
+		want     bool
+	}{
+		{"203.0.113.9", gateways, true},
+		{"172.17.0.1", gateways, false},
+		{"203.0.113.9", nil, true},
+		{"192.168.1.20", nil, false},
+	} {
+		f := &Frontend{gateways: c.gateways}
+		if got := f.attributable(netip.MustParseAddr(c.peer)); got != c.want {
+			t.Errorf("attributable(%s): %v, want %v", c.peer, got, c.want)
+		}
+	}
 
 	v4 := "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\nCHECKSUM\neth0\t00000000\t010011AC\t0003\t0\t0\t0\t00000000\neth0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\n"
 	v6 := "00000000000000000000000000000000 00 00000000000000000000000000000000 00 fd000000000000000000000000000001 00000400 00000000 00000000 00000003 eth0\n" +
@@ -836,6 +851,26 @@ func TestConfigValidation(t *testing.T) {
 		{edit(func(c *configDoc) {
 			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, AddressHeader: "CF Connecting IP"}}
 		}), "not a header name"},
+		{edit(func(c *configDoc) { c.Rules = []ruleDoc{{ID: "r-1"}} }), `rule "r-1": a rule needs at least one condition`},
+		{edit(func(c *configDoc) {
+			c.Rules = []ruleDoc{{ID: "r-1", When: whenDoc{Addresses: []string{"203.0.113.300"}}}}
+		}), `rule "r-1": address`},
+		{edit(func(c *configDoc) { c.Rules = []ruleDoc{{ID: "r-1", When: whenDoc{Addresses: make([]string, 257)}}} }), "limit of 256"},
+		{edit(func(c *configDoc) {
+			c.Rules = []ruleDoc{{ID: "r-1", When: whenDoc{Hosts: []string{"Open.example.com"}}}}
+		}), "lower-case"},
+		{edit(func(c *configDoc) { c.Rules = []ruleDoc{{ID: "r-1", When: whenDoc{Methods: []string{"post"}}}} }), "in capitals"},
+		{edit(func(c *configDoc) { c.Rules = []ruleDoc{{ID: "r-1", When: whenDoc{Path: "/wp-"}}} }), "path_is"},
+		{edit(func(c *configDoc) { c.Rules = []ruleDoc{{ID: "r-1", When: whenDoc{PathIs: "exact", UserAgent: "x"}}} }), "path_is needs a path"},
+		{edit(func(c *configDoc) {
+			c.Rules = []ruleDoc{{ID: "r-1", When: whenDoc{UserAgent: strings.Repeat("u", 201)}}}
+		}), "200 characters"},
+		{edit(func(c *configDoc) {
+			c.Rules = []ruleDoc{{ID: "r-1", When: whenDoc{UserAgent: "x"}}, {ID: "r-1", When: whenDoc{UserAgent: "y"}}}
+		}), `rule "r-1" appears more than once`},
+		{edit(func(c *configDoc) { c.Rules = slices.Repeat([]ruleDoc{{When: whenDoc{UserAgent: "x"}}}, 201) }), "limit of 200"},
+		{`{"revision": 2, "domain": "example.com", "auth_host": "home.example.com", "hosts": [], "rules": [{"id": "r-1", "when": {"headers": ["X"]}}]}`, `unknown field "headers"`},
+		{`{"revision": 2, "domain": "example.com", "auth_host": "home.example.com", "hosts": [], "rules": [{"id": "r-1", "note": "", "when": {"user_agent": "x"}}]}`, `unknown field "note"`},
 	} {
 		code, body := h.push(c.doc)
 		if msg, _ := body["error"].(string); code != 400 || !strings.Contains(msg, c.want) {
@@ -849,8 +884,9 @@ func TestConfigValidation(t *testing.T) {
 		c.Hosts[3].Upstream = ""
 		c.Relay = &relayDoc{Address: "relay.example.net:4443", Pin: strings.Repeat("AB", 32)}
 		c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, AddressHeader: "CF-Connecting-IP"}}
+		c.Rules = []ruleDoc{{ID: "r-1", When: whenDoc{Addresses: []string{"203.0.113.7", "2001:db8::/32"}}, ExpiresAt: new(time.Now().Add(-time.Hour))}}
 	})); code != 200 || body["revision"] != 2.0 {
-		t.Errorf("a paused host without an upstream, a relay and a connector: %d %v", code, body)
+		t.Errorf("a paused host without an upstream, a relay, a connector and an expired rule: %d %v", code, body)
 	}
 }
 

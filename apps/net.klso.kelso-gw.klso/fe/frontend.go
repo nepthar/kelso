@@ -211,6 +211,7 @@ type visit struct {
 	host   string
 	sni    string
 	strip  map[string]bool // front-proxy headers, by headerID
+	req    *request        // what rules match; nil when no rule may apply
 	entry  *entry
 }
 
@@ -233,13 +234,22 @@ func (f *Frontend) serveVisitor(w http.ResponseWriter, r *http.Request) {
 }
 
 // swap makes rt the routing and ends the requests it no longer admits, such
-// as websockets and streams to an app whose Internet switch went off.
+// as websockets and streams to an app whose Internet switch went off, or that
+// a rule now blocks. A rule keeps its counts across swaps.
 func (f *Frontend) swap(rt *routing) {
 	f.openMu.Lock()
 	defer f.openMu.Unlock()
+	if old := f.routing.Load(); old != nil {
+		for _, r := range rt.rules {
+			if i := slices.IndexFunc(old.rules, func(o *rule) bool { return o.id == r.id }); i >= 0 {
+				r.count = old.rules[i].count
+			}
+		}
+	}
 	f.routing.Store(rt)
+	now := time.Now()
 	for v, cancel := range f.open {
-		if !rt.admits(v) {
+		if !rt.admits(v) || rt.blockedBy(v, now) != nil {
 			cancel()
 		}
 	}
@@ -282,6 +292,9 @@ func (f *Frontend) newVisit(r *http.Request, rt *routing) *visit {
 		recorded = "" // a server name is never shown
 	}
 	path, query, _ := strings.Cut(requestTarget(r), "?")
+	if v.origin == "internet" && (v.via != "direct" || f.attributable(v.peer)) {
+		v.req = newRequest(v.peer, v.host, r.Method, path, r.UserAgent())
+	}
 	if strings.HasPrefix(path, "/.kelso/") {
 		path = "/.kelso/"
 	}
@@ -295,6 +308,8 @@ func (f *Frontend) newVisit(r *http.Request, rt *routing) *visit {
 		Path:       clip(path, 1000),
 		QueryNames: queryNames(query),
 		UserAgent:  clip(r.UserAgent(), 200),
+		Blockable:  v.req != nil,
+		req:        v.req,
 	}
 	return v
 }
@@ -346,6 +361,16 @@ func (f *Frontend) origin(peer netip.Addr, h http.Header) string {
 	return "lan"
 }
 
+// attributable is whether a direct visitor at peer is that one client. Through
+// Docker's port mapping every visitor, the household's too, comes from the
+// container's gateway, so no rule may apply there.
+func (f *Frontend) attributable(peer netip.Addr) bool {
+	if f.gateways == nil {
+		return !peer.IsPrivate() && !peer.IsLoopback() && !peer.IsLinkLocalUnicast()
+	}
+	return !f.gateways[peer]
+}
+
 func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *routing) {
 	if t := requestTarget(r); strings.HasPrefix(t, "//") && t != r.URL.RequestURI() {
 		http.Error(w, "Bad Request: a path starting with // cannot be passed on as sent", http.StatusBadRequest)
@@ -354,6 +379,14 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 	if rt == nil {
 		w.Header().Set("Retry-After", "5")
 		http.Error(w, startingPage, http.StatusServiceUnavailable)
+		return
+	}
+	now := time.Now()
+	if rl := rt.blockedBy(v, now); rl != nil {
+		rl.count.hits.Add(1)
+		rl.count.last.Store(now.UnixNano())
+		v.entry.Rule = rl.id
+		http.Error(w, blockedPage, http.StatusForbidden)
 		return
 	}
 	switch {

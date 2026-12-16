@@ -1,14 +1,46 @@
-"""The admin app's guard authenticates every /api/ request before it is routed
-and leaves the token's name in `request.state.made_by`.
+"""The admin app's guard authenticates every /api/ request before it is routed,
+checks its token's scope with `needs`, and leaves the token's name in
+`request.state.made_by`.
 """
 
 from typing import Literal
 
-from fastapi import APIRouter, Request
+import rules
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 
 import apps
+
+SCOPES = {
+  "routes": {"routes"},
+  "look": {"look"},
+  "rules": {"look", "rules"},
+  "all": {"routes", "look", "rules"},
+}
+
+
+def needs(method: str, path: str) -> str:
+  if path.startswith("/api/routes"):
+    return "routes"
+  if (
+    method == "POST" and path.startswith("/api/rules") and not path.endswith("/preview")
+  ):
+    return "rules"
+  return "look"
+
+
+def refusal(e: Exception) -> JSONResponse:
+  status = (
+    404
+    if isinstance(e, rules.NotFound)
+    else 409
+    if isinstance(e, rules.Conflict)
+    else 400
+    if isinstance(e, ValueError)
+    else 502
+  )
+  return JSONResponse({"error": str(e)}, status_code=status)
 
 
 class CheckPayload(BaseModel):
@@ -28,6 +60,17 @@ class SignInPayload(BaseModel):
   open_paths: list[str] = []
   login_paths: list[str] = []
   check: CheckPayload | None = None
+
+
+class PreviewPayload(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
+  when: dict
+
+
+class RulePayload(PreviewPayload):
+  note: str = ""
+  lasts: str = "1h"
 
 
 class RoutePayload(BaseModel):
@@ -177,5 +220,49 @@ def build_api_router(gw) -> APIRouter:
     if existing:
       kelsod.clear_cache(existing["app"])
     return await _pushed(gw)
+
+  @router.get("/requests")
+  async def api_requests(
+    after: str = Query("", pattern=r"^([^:]*:[0-9]+)?$"),
+    host: str = "",
+    address: str = "",
+    blocked: bool = False,
+    limit: int = Query(100, ge=1, le=1000),
+  ):
+    try:
+      return await rules.requests(gw, after, host, address, blocked, limit)
+    except (ValueError, RuntimeError) as e:
+      return refusal(e)
+
+  @router.get("/rules")
+  async def api_rules():
+    return {"rules": rules.listed(gw)}
+
+  @router.post("/rules/preview")
+  async def api_preview(body: PreviewPayload):
+    try:
+      return await rules.preview(gw, body.when)
+    except (ValueError, RuntimeError) as e:
+      return refusal(e)
+
+  def _changed(rule, problem, status=200):
+    return JSONResponse(rule | ({"problem": problem} if problem else {}), status)
+
+  @router.post("/rules")
+  async def api_add_rule(request: Request, body: RulePayload):
+    who = request.state.made_by
+    try:
+      rule, problem = await rules.add(gw, body.when, body.note, body.lasts, who)
+    except (ValueError, RuntimeError) as e:
+      return refusal(e)
+    return _changed(rule, problem, 201)
+
+  @router.post("/rules/{rid}/end")
+  async def api_end_rule(request: Request, rid: str):
+    try:
+      rule, problem = await rules.end(gw, rid, request.state.made_by)
+    except (LookupError, rules.Conflict) as e:
+      return refusal(e)
+    return _changed(rule, problem)
 
   return router
