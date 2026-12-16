@@ -99,8 +99,9 @@ compose = { depends_on = { build = { condition = "service_completed_successfully
 
 `build.sh` hashes the source, `uname -m` and `go version`, and exits at once
 when the hash matches the one it wrote beside the program last time, so only a
-start after a change compiles. `main` waits for it, and `kelso start` returns
-when both have. [kelso-gw](../apps/net.klso.kelso-gw.klso/manifest.toml) does
+start after a change compiles. `main` starts only after `build` exits
+successfully, so `kelso start` returns once the compile has finished and `main`
+has started. [kelso-gw](../apps/net.klso.kelso-gw.klso/manifest.toml) does
 this, with `fe/build.sh`.
 
 ## `[volumes]`

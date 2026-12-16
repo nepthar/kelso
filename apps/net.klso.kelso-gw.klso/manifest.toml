@@ -31,7 +31,7 @@ acme       = { kind = "data", desc = "The domain's certificates and their Let's 
 admin_cert = { kind = "temp", desc = "The admin page's self-signed certificate" }
 fe         = { kind = "app", src = "fe", desc = "The frontend's Go source" }
 fe_bin     = { kind = "data", desc = "The frontend, compiled from fe, and a hash of what it was compiled from" }
-go_cache   = { kind = "temp", desc = "Go's module and build caches" }
+go_cache   = { kind = "temp", desc = "Go's module and build caches, and its scratch files while compiling" }
 
 [connections]
 sign_in = { kind = "kelso.sign_in", desc = "Starts app sign-ins for apps whose bundle declares [sign_in.<route>]" }
