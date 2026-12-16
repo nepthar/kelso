@@ -6,10 +6,13 @@ visitors for a passcode before they reach an app. A kelso gateway provider
 `https://<name>.<domain>`, with one wildcard certificate from Let's Encrypt by
 DNS-01.
 
-Two containers. `proxy` is the frontend, a small Go program in `fe/`: it
-holds the certificates, tells the LAN from the internet, and passes requests
-on to apps. kelso builds its image on the host the first time kelso-gw
-starts, so that start needs the internet and takes longer. `main` is the
+Two containers, and a one-shot. `proxy` is the frontend, a small Go program
+in `fe/`: it holds the certificates, tells the LAN from the internet, and
+passes requests on to apps. Before it starts, `build` compiles `fe/` into the
+`fe_bin` volume, or exits at once if the program there was compiled from the
+same source, for the same machine, with the same Go. So the first start, and
+the first after an update that changes `fe/`, needs the internet and takes
+longer, most of all on a Raspberry Pi. `main` is the
 gateway service in `gw/`: it receives routes from kelso over its admin API,
 sends the frontend every route, serves the sign-in host and the admin page,
 and tells the frontend whether a request may go through to apps behind
@@ -412,9 +415,9 @@ or reach it only over a VPN.
 - **Passcodes that expire.** The minimum is six characters, the one secret
   here short enough to guess. Expire a passcode after a time set by its
   length: the shorter, the sooner.
-- **A way to get security updates.** The frontend is built from a Go image
-  pinned by digest and modules pinned in `fe/go.sum`; nothing says when they
-  need newer ones.
+- **A way to get security updates.** The frontend is compiled with a Go image
+  pinned by version, from modules pinned in `fe/go.sum`, and runs on an Alpine
+  image pinned by version; nothing says when they need newer ones.
 
 ### Still to verify
 

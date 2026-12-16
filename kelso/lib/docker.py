@@ -154,10 +154,6 @@ def pull_image(image: str) -> None:
   docker_run_command(["pull", image], json_output=False)
 
 
-def build_image(tag: str, context: Path) -> None:
-  docker_run_command(["build", "--pull", "-t", tag, str(context)], json_output=False)
-
-
 def local_digests(image: str) -> set[str]:
   cmd = ["image", "inspect", "--format", "{{json .RepoDigests}}", image]
   result = subprocess.run([DOCKER, *cmd], capture_output=True, text=True)

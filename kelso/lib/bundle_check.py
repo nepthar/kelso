@@ -9,9 +9,9 @@ from kelso.lib.bundle import (
   BundleMdFile,
   KelsoApp,
   app_id_from_path,
+  check_bundle_links,
   load_bundle,
 )
-from kelso.lib.run_layout import build_context
 from kelso.lib.spec import AppRunUnit, AppSpec
 
 
@@ -94,6 +94,11 @@ def check_bundle(path: Path) -> BundleReport:
   files = _Files(bundle)
 
   problems = []
+  if path.is_dir():
+    try:
+      check_bundle_links(path)
+    except ValueError as e:
+      problems.append(Finding("", str(e)))
   for name, volume in spec.volumes.items():
     src = volume.src or name
     if volume.kind == "app" and not files.exists(src):
@@ -110,7 +115,6 @@ def check_bundle(path: Path) -> BundleReport:
   for unit_name, unit in spec.run_units.items():
     subject = f"[run.{unit_name}]"
     problems += [Finding(subject, m) for m in _start_problems(unit, files)]
-    problems += [Finding(subject, m) for m in _build_problems(unit, path, files)]
     warnings += [Finding(subject, m) for m in _image_warnings(unit)]
     warnings += [Finding(subject, m) for m in _serving_warnings(unit, spec, files)]
   return BundleReport(tuple(problems), tuple(warnings))
@@ -149,27 +153,9 @@ def _start_problems(unit: AppRunUnit, files: _Files) -> list[str]:
   return []
 
 
-def _build_problems(unit: AppRunUnit, bundle: Path, files: _Files) -> list[str]:
-  if unit.build is None:
-    return []
-  if bundle.is_dir():
-    try:
-      build_context(bundle, unit.build)
-    except ValueError as e:
-      return [str(e)]
-    return []
-  dockerfile = str(PurePosixPath(unit.build) / "Dockerfile")
-  if files.is_file(dockerfile):
-    return []
-  return [
-    f"build: {unit.build} has no Dockerfile. Add a file block for {dockerfile}, "
-    "or fix build."
-  ]
-
-
 def _image_warnings(unit: AppRunUnit) -> list[str]:
   image = unit.image
-  if image is None or "@" in image:
+  if "@" in image:
     return []
   tag = image.rsplit("/", 1)[-1].partition(":")[2]
   if tag and tag != "latest":

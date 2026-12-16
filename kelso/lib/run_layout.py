@@ -1,6 +1,6 @@
 import re
 import socket
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from logging import getLogger
 from pathlib import Path
@@ -39,7 +39,6 @@ from kelso.lib.util import (
   PUBLIC_ROUTE_SCHEME,
   ROUTE_KEY_PREFIX,
   EnvTemplate,
-  folder_digest,
 )
 
 logger = getLogger("kelso.run_layout")
@@ -228,8 +227,6 @@ class AppRunData:
   sign_ins: Mapping[str, SignInEntry] = field(default_factory=dict)
   kelso_id: str = ""
   run_group: str = DEFAULT_RUN_GROUP
-  # By run unit: the folder a unit that builds its image builds it from.
-  builds: Mapping[str, Path] = field(default_factory=dict)
 
   @property
   def load_blockers(self) -> tuple[ConfigIssue, ...]:
@@ -407,63 +404,6 @@ def volume_links(
     elif (root := data_roots.get(volume.kind)) is not None:
       links[name] = VolumeLink(root / name, root / name, destination, mkdir=True)
   return links
-
-
-def build_context(root: Path, folder: str) -> Path:
-  context = root / folder
-  dockerfile = context / "Dockerfile"
-  if not context.is_dir():
-    raise ValueError(f"build: {context} is not a folder. Add it, or fix build.")
-  if not dockerfile.is_file():
-    raise ValueError(f"build: {context} has no Dockerfile. Add one, or fix build.")
-  for path in (context, *_linked_files(context)):
-    if not path.resolve().is_relative_to(root.resolve()):
-      raise ValueError(
-        f"build: {path} links to {path.resolve()}, outside the bundle. Copy what "
-        "it builds from into the bundle instead."
-      )
-  return context
-
-
-def _linked_files(folder: Path) -> Iterator[Path]:
-  """Everything under folder, through links to folders too, as a copy of the
-  bundle holds it. Each folder is yielded before it is entered."""
-  seen = set()
-  for here, folders, files in folder.walk(follow_symlinks=True):
-    if (real := here.resolve()) in seen:
-      folders.clear()
-      continue
-    seen.add(real)
-    yield from (here / name for name in (*folders, *files))
-
-
-def build_contexts(spec: AppSpec, root: Path) -> dict[str, Path]:
-  contexts: dict[str, Path] = {}
-  problems = []
-  for name, unit in spec.run_units.items():
-    if unit.build is None:
-      continue
-    try:
-      contexts[name] = build_context(root, unit.build)
-    except ValueError as e:
-      problems.append(f"[run.{name}] {e}")
-  if problems:
-    raise ValueError("\n".join(problems))
-  return contexts
-
-
-def build_repo(app: AppID | str, unit_name: str) -> str:
-  return re.sub(r"[^a-z0-9]+", "-", f"kelso-{app}-{unit_name}".lower()).strip("-")
-
-
-def build_tag(app: AppID | str, unit_name: str, context: Path) -> str:
-  try:
-    return f"{build_repo(app, unit_name)}:{folder_digest(context)}"
-  except OSError as e:
-    raise ValueError(
-      f"{e.filename}: {e.strerror}. {app}'s {unit_name} image is built from "
-      f"{context}, so kelso must be able to read all of it."
-    ) from e
 
 
 def _load_volume_links(
@@ -770,20 +710,10 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
     if data.app_domain:
       labels[KELSO_SUBDOMAIN_LABEL] = data.app_domain
 
-    service: dict[str, Any] = {}
-    if run_unit.build is None:
-      service["image"] = run_unit.image
-    else:
-      context = data.builds[run_name]
-      service["image"] = build_tag(spec.app, run_name, context)
-      service["build"] = {
-        "context": f"./{context.relative_to(data.run_path)}"
-        if context.is_relative_to(data.run_path)
-        else str(context)
-      }
-      # The image exists nowhere but here: build it rather than try to pull it.
-      service["pull_policy"] = "never"
-    service["hostname"] = run_unit.hostname
+    service: dict[str, Any] = {
+      "image": run_unit.image,
+      "hostname": run_unit.hostname,
+    }
 
     if run_unit.healthcheck is not None:
       service["healthcheck"] = {
@@ -899,11 +829,9 @@ def make_compose_dict(spec: AppSpec, data: AppRunData) -> dict[str, Any]:
   return compose
 
 
-def write_compose(spec: AppSpec, run_data: AppRunData, ctx: KelsoCtx) -> dict[str, Any]:
-  compose = make_compose_dict(spec, run_data)
+def write_compose(spec: AppSpec, run_data: AppRunData, ctx: KelsoCtx) -> None:
   with open(ctx.loaded_paths(spec.app).compose_path, "w") as f:
-    yaml.safe_dump(compose, f, sort_keys=False)
-  return compose
+    yaml.safe_dump(make_compose_dict(spec, run_data), f, sort_keys=False)
 
 
 def build_run_data(
@@ -922,7 +850,6 @@ def build_run_data(
   port_binds: tuple[str, ...] = (),
   link_address: str | None = None,
   kelso_id: str = "",
-  builds: Mapping[str, Path] | None = None,
 ) -> AppRunData:
   config_values = _load_config_values(spec, store, issues, config_cmd)
   mode = resolved_network_mode(spec, store)
@@ -957,7 +884,6 @@ def build_run_data(
     port_binds=port_binds,
     kelso_id=kelso_id,
     run_group=resolved_run_group(spec, store),
-    builds=builds or {},
   )
 
 
@@ -976,17 +902,11 @@ def load_run_data(spec: AppSpec, ctx: KelsoCtx) -> AppRunData:
       )
     )
   route_binds = _route_binds(ctx.config.route_address, issues) if routes else ()
-  paths = ctx.loaded_paths(spec.app)
-  try:
-    builds = build_contexts(spec, ctx.dev_source(spec.app) or paths.bundle_path_in_run)
-  except ValueError as e:
-    builds = {}
-    issues.append(ConfigIssue(str(e), None, load_blocking=True))
   return build_run_data(
     spec,
     ctx.app_store(spec.app),
     ctx.config,
-    run_path=paths.run_path,
+    run_path=ctx.loaded_paths(spec.app).run_path,
     routes=routes,
     ports=ports,
     links=links,
@@ -995,7 +915,6 @@ def load_run_data(spec: AppSpec, ctx: KelsoCtx) -> AppRunData:
     config_cmd=PROD_CONFIG_CMD,
     route_binds=route_binds,
     kelso_id=ctx.kelso_id(),
-    builds=builds,
   )
 
 

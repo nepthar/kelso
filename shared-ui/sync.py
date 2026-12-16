@@ -4,14 +4,16 @@
 - `files/<path>` belongs at `<path>` in kelso-ui's and kelso-gw's app folders.
 - The `bouncer/` module's Go source and go.mod/go.sum, without tests, belong
   in kelso-gw's `fe/bouncer/`, so its frontend builds from its own folder.
+  That folder holds nothing else: a file there with no original is deleted.
 
 Edit the original and run this; a bundle holds copies so it stays a whole folder
 on its own.
 
   shared-ui/sync.py           copy
-  shared-ui/sync.py --check   list the copies that differ, and exit 1 if any do
+  shared-ui/sync.py --check   list copies that differ or lack an original, and
+                              exit 1 if any do
 
-A file deleted from an original is not deleted from the bundles.
+A file deleted from `files/` is not deleted from the app folders.
 Share a file only when it means the same in both apps.
 """
 
@@ -34,19 +36,44 @@ SHARES = (
     HERE / "files",
     (ROOT / "apps/net.klso.kelso-ui.klso/ui", ROOT / "apps/net.klso.kelso-gw.klso/gw"),
     lambda path: True,
+    False,
   ),
-  (ROOT / "bouncer", (ROOT / "apps/net.klso.kelso-gw.klso/fe/bouncer",), _go_source),
+  (
+    ROOT / "bouncer",
+    (ROOT / "apps/net.klso.kelso-gw.klso/fe/bouncer",),
+    _go_source,
+    True,
+  ),
 )
 
 
+def _stray(path: Path) -> bool:
+  return any(part.startswith(".") or part == "__pycache__" for part in path.parts)
+
+
 def _copies():
-  for originals, bundles, wanted in SHARES:
+  for originals, bundles, wanted, _ in SHARES:
     for source in sorted(originals.rglob("*")):
       path = source.relative_to(originals)
-      stray = any(part.startswith(".") or part == "__pycache__" for part in path.parts)
-      if source.is_file() and not stray and wanted(path):
+      if source.is_file() and not _stray(path) and wanted(path):
         for bundle in bundles:
           yield source, bundle / path
+
+
+def extra() -> list[Path]:
+  expected = {copy for _, copy in _copies()}
+  found = []
+  for _, bundles, _, mirror in SHARES:
+    if not mirror:
+      continue
+    for bundle in bundles:
+      if not bundle.is_dir():
+        continue
+      for path in sorted(bundle.rglob("*")):
+        stray = _stray(path.relative_to(bundle))
+        if path.is_file() and not stray and path not in expected:
+          found.append(path)
+  return found
 
 
 def stale() -> list[tuple[Path, Path]]:
@@ -57,20 +84,23 @@ def stale() -> list[tuple[Path, Path]]:
   ]
 
 
-def sync() -> list[tuple[Path, Path]]:
+def sync() -> list[Path]:
   pairs = stale()
   for source, copy in pairs:
     copy.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, copy)
-  return pairs
+  removed = extra()
+  for path in removed:
+    path.unlink()
+  return [copy for _, copy in pairs] + removed
 
 
 if __name__ == "__main__":
   check = sys.argv[1:] == ["--check"]
   if sys.argv[1:] and not check:
     sys.exit(__doc__)
-  changed = stale() if check else sync()
-  for _, copy in changed:
+  changed = [copy for _, copy in stale()] + extra() if check else sync()
+  for copy in changed:
     print(copy.relative_to(ROOT))
   if check and changed:
     sys.exit("These differ from their originals. Run: shared-ui/sync.py")

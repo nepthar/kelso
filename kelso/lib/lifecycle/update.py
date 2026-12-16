@@ -1,5 +1,4 @@
 import shlex
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -7,14 +6,13 @@ from kelso.lib.apps import AppID, record_app_action
 from kelso.lib.backup import UPDATE, backup_app
 from kelso.lib.bundle import load_bundle
 from kelso.lib.configflow.app import app_config_request
-from kelso.lib.docker import build_image, pull_image
+from kelso.lib.docker import pull_image
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle._common import logger
 from kelso.lib.lifecycle.load import load
 from kelso.lib.lifecycle.run import start, stop
-from kelso.lib.lifecycle.updown import DEFAULT_WAIT, ensure_ready
+from kelso.lib.lifecycle.updown import DEFAULT_WAIT, ensure_ready, go_back
 from kelso.lib.observations import NEWER_IMAGES
-from kelso.lib.run_layout import build_contexts, build_tag
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import FAILURE, STOPPED_BY_OPERATOR
 
@@ -77,25 +75,6 @@ def _check_settings(spec: AppSpec, source: Path, ctx: KelsoCtx) -> None:
     )
 
 
-def _build_images(spec: AppSpec, source: Path, ctx: KelsoCtx) -> None:
-  if all(unit.build is None for unit in spec.run_units.values()):
-    return
-  temp_root = ctx.config.temp_root
-  temp_root.mkdir(parents=True, exist_ok=True)
-  try:
-    if source.is_dir():
-      build_contexts(spec, source)
-    # Built from a copy made as loading makes one, so the tag is the one the
-    # loaded app's compose file names and starting it builds nothing more.
-    with tempfile.TemporaryDirectory(dir=temp_root) as tmp:
-      load_bundle(source).extract_to(Path(tmp))
-      for name, context in build_contexts(spec, Path(tmp)).items():
-        logger.info("Building %s's %s image", spec.app, name)
-        build_image(build_tag(spec.app, name, context), context)
-  except ValueError as e:
-    raise ValueError(f"Nothing changed: {e}") from e
-
-
 def update(
   app: AppID,
   ctx: KelsoCtx,
@@ -109,10 +88,9 @@ def update(
   if start_after or ctx.run_state(app).running_count:
     _check_settings(spec, source, ctx)
 
-  for image in sorted({u.image for u in spec.run_units.values() if u.image}):
+  for image in sorted({unit.image for unit in spec.run_units.values()}):
     logger.info("Pulling %s", image)
     pull_image(image)
-  _build_images(spec, source, ctx)
 
   by = f"update {app}"
   previous = ctx.app_store(app).get_meta("loaded_version")
@@ -164,7 +142,12 @@ def update(
       if store.get_meta(NEWER_IMAGES):
         store.set_meta(NEWER_IMAGES, None)
       if should_start:
-        start(app, ctx)
+        try:
+          start(app, ctx)
+        except (ValueError, RuntimeError) as e:
+          if name is None:
+            raise
+          raise RuntimeError(f"{e}\n{go_back(app, name)}") from e
     if should_start:
       ensure_ready(app, wait=wait, backup=name)
   return UpdateResult(previous, spec.version, name, running, should_start)

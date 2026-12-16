@@ -23,7 +23,6 @@ from kelso.lib.run_layout import (
   AppRunData,
   AssignedPort,
   AssignedRoute,
-  build_contexts,
   load_run_data,
   network_mode,
   resolved_subdomain,
@@ -556,9 +555,6 @@ def load(
     try:
       incoming = _load_incoming(bundle, run_path, dev=dev)
       spec = AppSpec.from_file(incoming / "manifest.toml", app)
-      # The copy follows links, so only the bundle itself shows one leading out.
-      if bundle.is_dir():
-        build_contexts(spec, bundle)
       if not version_change:
         _refuse_version_change(previous, spec)
     except Exception:
