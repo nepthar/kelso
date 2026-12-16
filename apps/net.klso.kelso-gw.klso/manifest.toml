@@ -86,8 +86,8 @@ volumes = { fe = "/src", fe_bin = "/out", go_cache = "/cache" }
 env     = { GOCACHE = "/cache/build", GOMODCACHE = "/cache/mod" }
 
 [run.build.compose]
-# Root, so the frontend it leaves in fe_bin's sticky folder is one proxy, as
-# 65534, can run but not replace.
+# Root, so the frontend it leaves in fe_bin is one proxy, as 65534, can run but
+# not replace.
 user      = "0:0"
 read_only = true
 cap_drop  = ["ALL"]
@@ -95,12 +95,12 @@ tmpfs     = ["/tmp"]
 
 [run.proxy]
 image = "docker.io/library/alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
-cmd   = ["/fe/frontend"]
+cmd   = ["/fe/bin/frontend"]
 mem_limit = "192m"
 volumes = { acme = "/acme", admin_cert = "/admin-cert", fe_bin = "/fe" }
 # The frontend serves it with the self-signed certificate it keeps in admin_cert.
 routes  = { main = { port = "8443", scheme = "https", admin = true, desc = "The admin page" } }
-healthcheck = ["/fe/frontend", "healthcheck"]
+healthcheck = ["/fe/bin/frontend", "healthcheck"]
 
 [run.proxy.env]
 GW_LINK_KEY       = "${link_key}"

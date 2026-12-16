@@ -1,6 +1,6 @@
 #!/bin/sh
-# Compiles the frontend into /out, unless /out/frontend.hash says it was
-# compiled from this source, for this machine, with this Go.
+# Compiles the frontend into /out/bin, unless /out/bin/frontend.hash says it
+# was compiled from this source, for this machine, with this Go.
 set -eu
 cd /src
 hash=$({
@@ -8,15 +8,19 @@ hash=$({
   go version
   find . -type f -exec sha256sum {} + | LC_ALL=C sort -k2
 } | sha256sum | cut -d' ' -f1)
-if [ -f /out/frontend ] && [ "$(cat /out/frontend.hash 2>/dev/null)" = "$hash" ]; then
+# Fails, as it must, if 65534 made bin first: with no capabilities, root cannot
+# change a folder it does not own.
+mkdir -p /out/bin
+chmod 0755 /out/bin
+if [ -x /out/bin/frontend ] && [ "$(cat /out/bin/frontend.hash 2>/dev/null)" = "$hash" ]; then
   echo "The frontend is up to date."
   exit 0
 fi
 echo "Compiling the frontend. On a Raspberry Pi this can take a few minutes."
 # Low parallelism leaves memory for the other apps on a small host.
 CGO_ENABLED=0 GOTOOLCHAIN=local GOMAXPROCS=2 \
-  go build -p 1 -trimpath -ldflags="-s -w" -o /out/frontend.new .
-chmod 0755 /out/frontend.new
-mv -f /out/frontend.new /out/frontend
-echo "$hash" >/out/frontend.hash
+  go build -p 1 -trimpath -ldflags="-s -w" -o /out/bin/frontend.new .
+chmod 0755 /out/bin/frontend.new
+mv -f /out/bin/frontend.new /out/bin/frontend
+echo "$hash" >/out/bin/frontend.hash
 echo "Compiled the frontend."
