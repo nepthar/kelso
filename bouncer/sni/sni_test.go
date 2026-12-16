@@ -111,3 +111,16 @@ func TestMatches(t *testing.T) {
 		}
 	}
 }
+
+func TestParseServerNameRejectsDuplicates(t *testing.T) {
+	// Two host_name entries inside one server_name extension.
+	entry := func(h string) []byte {
+		b := []byte{0, byte(len(h) >> 8), byte(len(h))}
+		return append(b, h...)
+	}
+	list := append(entry("a.example.com"), entry("b.example.com")...)
+	ext := append([]byte{byte(len(list) >> 8), byte(len(list))}, list...)
+	if _, err := parseServerName(ext); err == nil {
+		t.Fatal("expected duplicate host_name in server_name extension to be rejected")
+	}
+}

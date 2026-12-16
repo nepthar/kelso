@@ -407,6 +407,7 @@ func TestOrigin(t *testing.T) {
 		{"169.254.3.4", gateways, "", "lan"},
 		{"fd00::5", gateways, "", "lan"},
 		{"fe80::1", gateways, "", "lan"},
+		{"fe80::2%eth0", map[netip.Addr]bool{netip.MustParseAddr("fe80::2"): true}, "", "internet"},
 		{"::1", gateways, "", "lan"},
 		{"::ffff:192.168.1.20", gateways, "", "lan"},
 		{"203.0.113.9", gateways, "", "internet"},
@@ -442,11 +443,12 @@ func TestOrigin(t *testing.T) {
 	}{
 		{"203.0.113.9", gateways, true},
 		{"172.17.0.1", gateways, false},
+		{"fe80::2%eth0", map[netip.Addr]bool{netip.MustParseAddr("fe80::2"): true}, false},
 		{"203.0.113.9", nil, true},
 		{"192.168.1.20", nil, false},
 	} {
 		f := &Frontend{gateways: c.gateways}
-		if got := f.attributable(netip.MustParseAddr(c.peer)); got != c.want {
+		if got := f.attributable(peerAddr(netip.AddrPortFrom(netip.MustParseAddr(c.peer), 1).String())); got != c.want {
 			t.Errorf("attributable(%s): %v, want %v", c.peer, got, c.want)
 		}
 	}
@@ -592,7 +594,7 @@ func TestCookieByAuthAnswer(t *testing.T) {
 		{"mealie", "ok-nocookie", "", "X-Forwarded-User", ""},
 		{"mealie", "ok-identity", "app_session=from-auth", "X-Forwarded-User", "visitor@example.com"},
 	} {
-		resp, _ := h.get("https://"+c.host+".example.com/fa/"+c.mode+"/p", "Cookie", "__Host-kelso_gw_host=tok; app_session=orig", c.name, "mallory")
+		resp, _ := h.get("https://"+c.host+".example.com/fa/"+c.mode+"/p", "Cookie", "__Host-kelso_gw_admin=secret; __Host-kelso_gw_host=tok; app_session=orig", c.name, "mallory")
 		h.main.take()
 		app := one(t, h.echo)
 		if resp.StatusCode != 200 || strings.Join(headerOf(app, "Cookie"), ";") != c.cookie || strings.Join(headerOf(app, c.name), ",") != c.user {

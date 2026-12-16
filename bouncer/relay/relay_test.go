@@ -504,3 +504,27 @@ func TestUpdateKeepsServedNamesWithoutRechecking(t *testing.T) {
 		t.Fatalf("%d DNS lookups for one new name", got)
 	}
 }
+
+func TestHTTPRedirectLimitsHeaders(t *testing.T) {
+	pki := testkit.New(t)
+	r, _ := startRelay(t, Config{Roots: pki.Roots, HTTPAddr: "127.0.0.1:0", MaxConnsPerAddr: 4})
+	conn, err := net.DialTimeout("tcp", r.HTTPAddr(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_, _ = conn.Write([]byte("GET / HTTP/1.1\r\nHost: a.example.test\r\nX-Pad: " + strings.Repeat("a", 8192) + "\r\n\r\n"))
+	buf := make([]byte, 256)
+	n, _ := conn.Read(buf)
+	if !strings.Contains(string(buf[:n]), "431") {
+		t.Fatalf("expected 431 Request Header Fields Too Large, got %q", string(buf[:n]))
+	}
+}
+
+func TestClipReasonBoundsStatusMessage(t *testing.T) {
+	long := strings.Repeat("a", 1000)
+	got := clipReason(long, 400)
+	if len(got) != 400 || !strings.HasSuffix(got, "...") {
+		t.Fatalf("clipReason returned len=%d", len(got))
+	}
+}

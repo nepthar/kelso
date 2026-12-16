@@ -190,7 +190,7 @@ func New(cfg Config) (*Relay, error) {
 		return nil, fmt.Errorf("listen TLS %s: %w", cfg.TLSAddr, err)
 	}
 	if cfg.HTTPAddr != "" {
-		if r.http, err = net.Listen("tcp", cfg.HTTPAddr); err != nil {
+		if r.http, err = visitors.Listen(context.Background(), "tcp", cfg.HTTPAddr); err != nil {
 			r.closeQUIC()
 			_ = r.tcp.Close()
 			return nil, fmt.Errorf("listen HTTP %s: %w", cfg.HTTPAddr, err)
@@ -200,10 +200,13 @@ func New(cfg Config) (*Relay, error) {
 			ReadHeaderTimeout: 5 * time.Second,
 			WriteTimeout:      5 * time.Second,
 			IdleTimeout:       5 * time.Second,
+			MaxHeaderBytes:    4 << 10,
 		}
 	}
 	return r, nil
 }
+
+var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
 
 func localIPs() ([]netip.Addr, error) {
 	addrs, err := net.InterfaceAddrs()
@@ -217,7 +220,7 @@ func localIPs() ([]netip.Addr, error) {
 			continue
 		}
 		ip := p.Addr().Unmap()
-		if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.IsUnspecified() {
+		if !ip.IsGlobalUnicast() || ip.IsPrivate() || cgnatPrefix.Contains(ip) {
 			continue
 		}
 		out = append(out, ip)
@@ -248,7 +251,12 @@ func (r *Relay) Run(ctx context.Context) error {
 	r.spawn(func() { r.acceptVisitors(ctx) })
 	if r.httpServer != nil {
 		r.spawn(func() {
-			if err := r.httpServer.Serve(r.http); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			l := &httpLimitListener{
+				Listener: r.http,
+				relay:    r,
+				slots:    make(chan struct{}, min(r.cfg.MaxConns, 128)),
+			}
+			if err := r.httpServer.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				r.log.Printf("HTTP redirects: %v", err)
 			}
 		})
@@ -471,4 +479,55 @@ func (r *Relay) handleVisitor(ctx context.Context, visitor net.Conn) {
 	reg.active.Add(-1)
 	r.stats.active.Add(-1)
 	r.verbosef("visitor %s -> %s disconnected in=%d out=%d dur=%s", src, host, int64(len(hello))+in, out, time.Since(start).Round(time.Millisecond))
+}
+
+type httpLimitListener struct {
+	net.Listener
+	relay *Relay
+	slots chan struct{}
+}
+
+func (l *httpLimitListener) Accept() (net.Conn, error) {
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		var from netip.Prefix
+		if ta, ok := c.RemoteAddr().(*net.TCPAddr); ok {
+			from = visitorKey(ta.AddrPort().Addr())
+		}
+		if from.IsValid() && !l.relay.admit(from) {
+			l.relay.stats.refused.Add(1)
+			_ = c.Close()
+			continue
+		}
+		select {
+		case l.slots <- struct{}{}:
+			return &trackedConn{Conn: c, release: func() {
+				if from.IsValid() {
+					l.relay.leave(from)
+				}
+				<-l.slots
+			}}, nil
+		default:
+			if from.IsValid() {
+				l.relay.leave(from)
+			}
+			l.relay.stats.refused.Add(1)
+			_ = c.Close()
+		}
+	}
+}
+
+type trackedConn struct {
+	net.Conn
+	once    sync.Once
+	release func()
+}
+
+func (c *trackedConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(c.release)
+	return err
 }

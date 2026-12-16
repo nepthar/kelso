@@ -173,6 +173,44 @@ def test_route_put_again_during_the_passcode_check(gateway, visitor):
   assert sent.headers["location"].startswith(f"https://{MEALIE_HOST}/.kelso/callback?")
 
 
+def test_a_session_ended_during_the_passcode_check_signs_in_nobody_else(
+  gateway, visitor
+):
+  setup_mealie(gateway)
+  sign_in(visitor)
+  [sid] = [r["id"] for r in gateway.store.q("SELECT id FROM visitor_sessions")]
+  match = gateway.store.match_passcode
+
+  def replace_session(app, passcode):
+    gateway.store.end_visitor_session(sid)
+    _, reused = gateway.store.new_visitor_session("10.0.0.5", "Other")
+    assert reused == sid
+    return match(app, passcode)
+
+  gateway.store.match_passcode = replace_session
+  sent = post_passcode(visitor, forward_auth(visitor, MEALIE_HOST), "123456")
+
+  assert sent.status_code == 303
+  assert gateway.store.session_sign_ins(sid) == []
+
+
+def test_cookies_sent_on_several_lines_are_all_read(gateway, visitor):
+  setup_mealie(gateway)
+  token, _ = sign_in(visitor)
+  response = visitor.get(
+    "http://main:8000/forward-auth",
+    headers=[
+      ("x-forwarded-host", MEALIE_HOST),
+      ("x-forwarded-uri", "/"),
+      ("x-kelso-gw-origin", "lan"),
+      ("cookie", "app=1"),
+      ("cookie", f"__Host-kelso_gw_host={token}"),
+    ],
+  )
+  assert response.status_code == 200
+  assert response.headers["cookie"] == "app=1"
+
+
 def test_api_request_gets_401(gateway, visitor):
   setup_mealie(gateway)
   response = forward_auth(visitor, MEALIE_HOST, accept="application/json")
@@ -1111,3 +1149,43 @@ def test_a_check_waiting_its_turn_meets_a_lockdown_reached_meanwhile():
 
   first, second = asyncio.run(both())
   assert first == (0, None) and isinstance(second, limits.LockedDown)
+
+
+def test_forward_auth_hardening_paused_admin_cookie_trailing_dot_and_fragment(
+  gateway, visitor
+):
+  setup_mealie(gateway)
+  token, _ = sign_in(visitor)
+  cookie = f"__Host-kelso_gw_host={token}"
+
+  # Admin session cookie is stripped even when present alongside a valid host cookie.
+  res = visitor.get(
+    "http://main:8000/forward-auth",
+    headers={
+      "x-forwarded-host": f"{MEALIE_HOST}.",
+      "x-forwarded-uri": "/",
+      "x-kelso-gw-origin": "lan",
+      "cookie": f"{cookie}; __Host-kelso_gw_admin=topsecret; app=1",
+    },
+  )
+  assert res.status_code == 200
+  assert res.headers["cookie"] == "app=1"
+
+  # Paused apps are refused directly in /forward-auth even before the frontend swaps.
+  gateway.store.set_paused("net.klso.mealie", True)
+  assert (
+    forward_auth(visitor, MEALIE_HOST, cookie=cookie, accept="*/*").status_code == 503
+  )
+  assert forward_auth(visitor, MEALIE_HOST, cookie=cookie).status_code == 503
+  gateway.store.set_paused("net.klso.mealie", False)
+
+  # Some apps read /api/login#x as /api/login. Encoded, # and ? are part of a name.
+  assert ask_for(visitor, "/api/login#x", cookie=cookie).status_code == 400
+  for name in ("/files/C%23%20notes.pdf", "/files/Who%3F.jpg"):
+    assert ask_for(visitor, name, cookie=cookie).status_code == 200
+
+  # /settings on a non-auth host returns 404.
+  assert (
+    visitor.get(f"https://{MEALIE_HOST}/settings", headers=sent_from(LAN)).status_code
+    == 404
+  )
