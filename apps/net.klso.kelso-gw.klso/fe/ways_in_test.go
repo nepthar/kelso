@@ -61,6 +61,7 @@ func newWays(t *testing.T, records map[string][]string, change ...func(*Frontend
 	w.resolver = w.serveCAA(t)
 	ca := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/directory" {
+			rw.Header().Set("Content-Type", "application/json")
 			io.WriteString(rw, `{"meta": {"caaIdentities": ["`+testIssuer+`"]}}`)
 			return
 		}
@@ -75,11 +76,11 @@ func newWays(t *testing.T, records map[string][]string, change ...func(*Frontend
 	before := filepath.Join(filepath.Dir(users), "before@example.com") // the email it had earlier
 	os.MkdirAll(before, 0o700)
 	os.WriteFile(filepath.Join(before, "before.json"), []byte(`{"location": "https://ca.example/acme/acct/1"}`), 0o600)
-	w.harness = newHarness(t, append(change, func(f *Frontend) {
+	w.harness = newHarness(t, append([]func(*Frontend){func(f *Frontend) {
 		f.tunnels.resolver, f.tunnels.every = w.resolver, 20*time.Millisecond
 		f.tunnels.log, _ = testkit.Logger(t, "relay client: ")
 		f.certs.startACME(ctx, acmeSettings{domain: "example.com", email: "ops@example.com", ca: ca.URL + "/directory", dnsToken: "test-token", storage: storage})
-	})...)
+	}}, change...)...)
 	for _, name := range []string{"example.com", "*.example.com", "*.b.example.com"} {
 		w.issue(time.Now().Add(24*time.Hour), name)
 	}

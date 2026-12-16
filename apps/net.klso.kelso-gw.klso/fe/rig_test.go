@@ -4,11 +4,14 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -34,20 +37,39 @@ func newRig(t *testing.T) *rig {
 	if _, err := exec.LookPath("uv"); err != nil {
 		t.Fatal("the controller runs with uv, which is not installed: https://docs.astral.sh/uv/")
 	}
-	visitor, admin, metrics := closedPort(t), closedPort(t), closedPort(t)
+	// The controller's ports, held until it starts so nothing else takes them.
+	var held []net.Listener
+	var addrs, ports []string
+	for range 3 {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer ln.Close()
+		_, port, _ := net.SplitHostPort(ln.Addr().String())
+		held, addrs, ports = append(held, ln), append(addrs, ln.Addr().String()), append(ports, port)
+	}
 	r := &rig{ways: newWays(t, map[string][]string{"example.com": {goodCAA}}, func(f *Frontend) {
-		f.controller, f.admin = &url.URL{Scheme: "http", Host: visitor}, &url.URL{Scheme: "http", Host: admin}
+		f.controller, f.admin = &url.URL{Scheme: "http", Host: addrs[0]}, &url.URL{Scheme: "http", Host: addrs[1]}
 	})}
-	port := func(addr string) string { _, p, _ := strings.Cut(addr, ":"); return p }
 	logger, lines := testkit.Logger(t, "controller: ")
 	c := exec.Command("uv", "run", "--quiet", "python", "../tests/rig.py")
 	c.Dir = "../gw"
 	c.Env = append(os.Environ(),
 		"RIG_DATA="+t.TempDir(), "RIG_CONTROL="+r.control, "RIG_APP="+r.echo.url.Host,
-		"RIG_PORTS="+strings.Join([]string{port(visitor), port(admin), port(metrics)}, ","),
+		"RIG_PORTS="+strings.Join(ports, ","),
 		"RIG_RELAY="+r.quic, "RIG_PIN=sha256:"+r.relay.Pin(),
 		"RIG_WEB_LABEL="+strings.TrimSuffix(serverName, ".example.com"),
 		"RIG_LINK_KEY="+testKey, "RIG_PASSWORD="+rigPassword, "RIG_API_TOKEN="+rigToken)
+	if os.Getenv("UV_PROJECT_ENVIRONMENT") == "" {
+		// As dev.sh does: an environment inside the bundle would stop it from loading.
+		cache, err := os.UserHomeDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		bundle, _ := filepath.Abs("..")
+		c.Env = append(c.Env, "UV_PROJECT_ENVIRONMENT="+filepath.Join(cache, ".cache", "kelso-gw", "venv-go"+strings.ReplaceAll(bundle, "/", "-")))
+	}
 	c.Stdout, c.Stderr = logger.Writer(), logger.Writer()
 	// Its own group: Ctrl-C reaches it by its stdin closing, after the rig is told.
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -55,30 +77,48 @@ func newRig(t *testing.T) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, ln := range held {
+		ln.Close()
+	}
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
 	exited := make(chan struct{})
 	go func() { c.Wait(); close(exited) }()
-	t.Cleanup(func() { stdin.Close(); <-exited })
+	t.Cleanup(func() {
+		stdin.Close()
+		select {
+		case <-exited:
+		case <-time.After(10 * time.Second):
+			syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+			<-exited
+		}
+	})
 
-	// Past testkit.Eventually's limit: the first run installs the packages.
-	for deadline := time.Now().Add(2 * time.Minute); r.relayNames()["gated.example.com"]["relay"] != "accepted"; time.Sleep(20 * time.Millisecond) {
+	// The controller sends the routes before it listens, so a sign-in shows it
+	// is ready. Past testkit.Eventually's limit: the first run installs packages.
+	ready := func() bool {
+		names := r.relayNames()
+		for _, name := range []string{"open", "gated", "home"} {
+			if names[name+".example.com"]["relay"] != "accepted" {
+				return false
+			}
+		}
+		resp, _ := r.adminPost("/admin/sign-in", "password", rigPassword)
+		for _, k := range resp.Cookies() {
+			r.cookie = k.Name + "=" + k.Value
+		}
+		return r.cookie != ""
+	}
+	for deadline := time.Now().Add(2 * time.Minute); !ready(); time.Sleep(20 * time.Millisecond) {
 		select {
 		case <-exited:
 			t.Fatalf("the controller stopped:\n%s", lines.String())
 		default:
 		}
 		if time.Now().After(deadline) || lines.Contains("the frontend refused it") {
-			t.Fatalf("the relay has not taken the apps: %v\n%s", r.status(), lines.String())
+			t.Fatalf("the gateway is not ready: %v\n%s", r.status(), lines.String())
 		}
-	}
-	resp, _ := r.adminPost("/admin/sign-in", "password", rigPassword)
-	for _, k := range resp.Cookies() {
-		r.cookie = k.Name + "=" + k.Value
-	}
-	if r.cookie == "" {
-		t.Fatalf("the admin sign-in answered %d", resp.StatusCode)
 	}
 	return r
 }
@@ -106,10 +146,12 @@ func (r *rig) adminPost(path string, form ...string) (*http.Response, string) {
 
 // TestRig serves the rig for trying things by hand: run it as `./dev.sh rig`.
 func TestRig(t *testing.T) {
-	file := os.Getenv("KELSO_GW_RIG")
-	if file == "" {
+	dir := os.Getenv("KELSO_GW_RIG")
+	if dir == "" {
 		t.Skip("runs until stopped; use ./dev.sh rig")
 	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	file := filepath.Join(dir, "rig.sh")
 	r := newRig(t)
 	commands := fmt.Sprintf(`# The kelso-gw rig's commands. Each passes extra arguments on to curl.
 lan()   { curl -sk --connect-to ::%[1]s "$@"; }
@@ -122,7 +164,6 @@ api()   { api_path=$1; shift; curl -sk -H 'Authorization: Bearer %[5]s' -H 'Cont
 	if err := os.WriteFile(file, []byte(commands), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Remove(file) })
 	fmt.Printf(`
 The gateway is up. Apps: open, gated (passcode %[1]s) and lan (Internet off), under example.com.
 Admin page: https://%[2]s/admin (password %[1]s)
@@ -165,6 +206,27 @@ func TestBothHalves(t *testing.T) {
 		t.Errorf("a LAN visitor to the LAN app: %d", resp.StatusCode)
 	}
 
+	fromWeb := func(address string) int {
+		return r.fromConnector(serverName, "GET / HTTP/1.1\r\nHost: open.example.com\r\nCF-Connecting-IP: "+address+"\r\nConnection: close\r\n\r\n").StatusCode
+	}
+
+	browser := r.throughRelay(false, "")
+	browser.Jar, _ = cookiejar.New(nil)
+	if resp, _, err := r.getVia(browser, "https://gated.example.com/x", "Accept", "text/html"); err != nil {
+		t.Error(err)
+	} else {
+		form := resp.Request.URL.Query() // where it was sent to sign in
+		form.Set("passcode", rigPassword)
+		req, _ := http.NewRequest("POST", "https://home.example.com/sign-in", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", "https://home.example.com")
+		if resp, err = browser.Do(req); err != nil {
+			t.Error(err)
+		} else if resp.Body.Close(); resp.StatusCode != 200 || resp.Request.URL.String() != "https://gated.example.com/x" {
+			t.Errorf("signing in through the relay ended at %s with %d", resp.Request.URL, resp.StatusCode)
+		}
+	}
+
 	// Whatever the controller stores the frontend must take, or no later
 	// change reaches it.
 	for _, path := range []string{"/wp-login.php", "/WP-", "/a%3Fb", "/a%23b", "/caf%C3%A9", "/café", "/a%20b", "/İ",
@@ -181,6 +243,10 @@ func TestBothHalves(t *testing.T) {
 		t.Errorf("a rule stopped a LAN visitor: %d", resp.StatusCode)
 	}
 
+	r.adminPost("/admin/rules", "addresses", "203.0.113.0/24")
+	if blocked, other := fromWeb("203.0.113.7"), fromWeb("198.51.100.1"); blocked != 403 || other != 200 {
+		t.Errorf("through a web gateway a blocked address got %d, want 403, and another %d, want 200", blocked, other)
+	}
 	r.adminPost("/admin/rules", "addresses", "127.0.0.1")
 	testkit.Eventually(t, "the relay to drop a blocked address", func() bool { return relayed(open+"/") == 0 })
 	for _, rule := range r.status()["rules"].([]any) {

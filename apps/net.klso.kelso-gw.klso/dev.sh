@@ -23,9 +23,9 @@ case "${1:-}" in
     shift
     uv run pytest "$@"
     cd "$bundle/fe"
-    go test ./...
-    # Again, for changes in gw/, which Go does not see.
-    exec go test -count=1 -run TestBothHalves .
+    go test -skip '^TestBothHalves$' ./...
+    # Apart, and never cached: it runs gw/, which Go does not see.
+    exec go test -count=1 -run '^TestBothHalves$' .
     ;;
   preview)
     which=${2:?visitor or admin}
@@ -35,8 +35,10 @@ case "${1:-}" in
   rig)
     cd "$bundle/fe"
     rig=$(mktemp -d)
+    trap 'rm -rf "$rig"' EXIT
     go test -c -o "$rig/rig" .
-    KELSO_GW_RIG="$rig/rig.sh" exec "$rig/rig" -test.v -test.run '^TestRig$'
+    # It removes the folder when it stops.
+    KELSO_GW_RIG="$rig" exec "$rig/rig" -test.v -test.run '^TestRig$'
     ;;
   start)
     exec kelso start --dev "$bundle"

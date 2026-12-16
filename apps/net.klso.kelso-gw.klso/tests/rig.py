@@ -9,6 +9,7 @@ import os
 import signal
 import sys
 import threading
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "gw"))
@@ -16,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "gw"))
 import db  # noqa: E402
 import frontend  # noqa: E402
 import server  # noqa: E402
+import uvloop  # noqa: E402
 
 import apps  # noqa: E402
 
@@ -51,7 +53,11 @@ for name, auth, internet in (
 asyncio.run(gw.store.add_passcode("net.klso.gated", "rig", rig["RIG_PASSWORD"], None))
 gw.store.set_setting("relay_address", rig["RIG_RELAY"])
 gw.store.set_setting("relay_pin", rig["RIG_PIN"])
-gw.store.q("INSERT INTO connectors VALUES ('rig', ?, 0)", rig["RIG_WEB_LABEL"])
+gw.store.q(
+  "INSERT INTO connectors (name, label, created) VALUES ('rig', ?, ?)",
+  rig["RIG_WEB_LABEL"],
+  time.time(),
+)
 
 
 def stop_with_stdin():
@@ -61,5 +67,5 @@ def stop_with_stdin():
 
 threading.Thread(target=stop_with_stdin, daemon=True).start()
 ports = tuple(int(p) for p in rig["RIG_PORTS"].split(","))
-asyncio.run(server.serve(gw, ports, host="127.0.0.1"))
+uvloop.run(server.serve(gw, ports, host="127.0.0.1"))
 gw.close()

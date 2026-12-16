@@ -112,11 +112,18 @@ relay and from any address you name. Restart it after an edit. After one in
 
 Use a live host only for what the rig leaves out:
 
-- Docker: the manifest, the `build` unit, ports, users and memory limits, and
-  telling a LAN visitor from the internet by the container's network
-- Let's Encrypt, and the DNS and CAA records of a real domain
-- `kelso gateway` against a running gateway, and kelsod's sign-in to apps
+- Docker: the manifest, the `build` unit, ports, users and memory limits,
+  telling a LAN visitor from the internet by the container's network, and an app
+  on loopback reached as `host.docker.internal`
+- Let's Encrypt, and a real domain's address and CAA records
+- `bouncer relay` and `bouncer agent` as commands: finding its own address
+  without `-public-ip`, and port 80's redirect to HTTPS
+- A real Cloudflare Tunnel: its Origin Server Name and `CF-Connecting-IP`
+- `kelso gateway` against a running gateway, and kelsod's sockets: signing in to
+  apps, and the Status page's charts and app icons
 - Upgrading a gateway that already has data
+- A browser on an app's own address: its cookies, going to `home` to sign in and
+  back, the `/.kelso/open` handoff, websockets and event streams
 - IPv6 visitors, NAT and real network delays
 
 ## Live tests

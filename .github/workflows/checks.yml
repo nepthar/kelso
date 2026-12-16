@@ -22,34 +22,27 @@ jobs:
         with:
           enable-cache: true
 
-      - name: Shared files are in sync
-        run: python3 shared-ui/sync.py --check
-
-      - name: Lint
-        run: |
-          uv run ruff check kelso tests
-          uv run ruff format --check kelso tests
+      - name: Lint, and shared files are in sync
+        run: ./check.sh lint
 
       - name: kelso tests
-        run: uv run pytest -q -n auto
+        run: ./check.sh kelso
 
       - name: kelso-ui tests
-        working-directory: apps/net.klso.kelso-ui.klso/ui
-        run: uv run pytest -q
+        run: ./check.sh ui
 
       - name: kelso-gw tests
-        working-directory: apps/net.klso.kelso-gw.klso/gw
-        run: uv run pytest -q -n auto
+        run: ./check.sh gw
 
   go:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       matrix:
-        module: [bouncer, kproxy, apps/net.klso.kelso-gw.klso/fe]
-    defaults:
-      run:
-        working-directory: ${{ matrix.module }}
+        include:
+          - { check: bouncer, module: bouncer }
+          - { check: kproxy, module: kproxy }
+          - { check: fe, module: apps/net.klso.kelso-gw.klso/fe }
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v6
@@ -58,10 +51,9 @@ jobs:
           cache-dependency-path: ${{ matrix.module }}/go.sum
       # fe's tests run the gateway's controller too.
       - uses: astral-sh/setup-uv@v10.4.2
-        if: matrix.module == 'apps/net.klso.kelso-gw.klso/fe'
+        if: matrix.check == 'fe'
+        with:
+          enable-cache: true
 
-      - name: Vet
-        run: go vet ./...
-
-      - name: Tests
-        run: go test -race ./...
+      - name: Vet and tests
+        run: ./check.sh ${{ matrix.check }}

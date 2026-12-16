@@ -1,12 +1,21 @@
 #!/usr/bin/env bash
 # Runs what GitHub checks on a pull request, all at once, and shows the output
-# of what failed. Go skips packages whose files have not changed.
+# of what failed. Go skips packages whose files have not changed. GitHub runs
+# this too, one NAME to a step.
 #
 #   ./check.sh           everything
 #   ./check.sh NAME...   only some: lint kelso ui gw fe bouncer kproxy
 set -uo pipefail
 cd "$(dirname "$0")"
 gateway=apps/net.klso.kelso-gw.klso
+ui=apps/net.klso.kelso-ui.klso
+
+# As dev.sh does: an environment inside a bundle would stop it from loading.
+bundle_env() {
+  local checkout
+  checkout=$(printf %s "$PWD/$1" | cksum | cut -d' ' -f1)
+  export UV_PROJECT_ENVIRONMENT=${UV_PROJECT_ENVIRONMENT:-${XDG_CACHE_HOME:-$HOME/.cache}/kelso-gw/venv-$checkout}
+}
 
 run() {
   case $1 in
@@ -15,12 +24,13 @@ run() {
         uv run ruff check kelso tests && uv run ruff format --check kelso tests
       ;;
     kelso) uv run pytest -q -n auto ;;
-    ui) cd apps/net.klso.kelso-ui.klso/ui && uv run pytest -q ;;
-    gw) cd "$gateway/gw" && uv run pytest -q -n auto ;;
-    # The second run is for changes in gw/, which Go does not see.
+    ui) bundle_env $ui && cd $ui/ui && uv run pytest -q ;;
+    gw) bundle_env $gateway && cd $gateway/gw && uv run pytest -q -n auto ;;
+    # TestBothHalves apart, and never cached: it runs gw/, which Go does not see.
     fe)
-      cd "$gateway/fe" && go vet ./... && go test -race ./... &&
-        go test -race -count=1 -run TestBothHalves .
+      bundle_env $gateway && cd $gateway/fe && go vet ./... &&
+        go test -race -skip '^TestBothHalves$' ./... &&
+        go test -race -count=1 -run '^TestBothHalves$' .
       ;;
     bouncer | kproxy) cd "$1" && go vet ./... && go test -race ./... ;;
   esac
@@ -31,7 +41,7 @@ for name; do
   case $name in
     lint | kelso | ui | gw | fe | bouncer | kproxy) ;;
     *)
-      sed -n '5,6s/^# *//p' check.sh >&2
+      sed -n '6,7s/^# *//p' check.sh >&2
       exit 2
       ;;
   esac
@@ -39,8 +49,12 @@ done
 
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
-# Else each `uv run` in this folder would set it up at the same time.
-uv sync --quiet || exit 1
+# Else two checks that use one environment would set it up at the same time.
+case " $* " in *" lint "* | *" kelso "*) uv sync --quiet || exit 1 ;; esac
+case " $* " in *" gw "* | *" fe "*)
+  (bundle_env $gateway && cd $gateway/gw && uv sync --quiet) || exit 1
+  ;;
+esac
 for name; do
   (
     start=$SECONDS
