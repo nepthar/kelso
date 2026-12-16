@@ -168,18 +168,6 @@ class Store:
     self.q("INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)", name, value)
     self.settings[name] = value
 
-  def set_relay(self, address, pin):
-    with self._tx():
-      self.q(
-        "INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?), (?, ?)",
-        "relay_address",
-        address,
-        "relay_pin",
-        pin,
-      )
-    self.settings["relay_address"] = address
-    self.settings["relay_pin"] = pin
-
   def routes(self):
     return self.q("SELECT * FROM routes ORDER BY subdomain")
 

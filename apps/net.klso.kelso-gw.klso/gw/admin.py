@@ -890,7 +890,8 @@ def build_admin(gw) -> FastAPI:
     except ValueError as e:
       form = {"address": address, "pin": pin}
       return _settings_page(request, str(e), 400, relay=form)
-    store.set_relay(address, pin)
+    store.set_setting("relay_address", address)
+    store.set_setting("relay_pin", pin)
     log.info("relay set address=%s", address or "-")
     return await _pushed(request, "/admin/settings", _settings_page)
 
