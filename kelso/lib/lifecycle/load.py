@@ -7,7 +7,12 @@ from kelso.lib import kproxy
 from kelso.lib.app_config import ConfigSource, resolve_value
 from kelso.lib.app_inventory import no_bundle_message
 from kelso.lib.apps import AppID, record_app_action
-from kelso.lib.bundle import app_id_from_path, is_pathlike, load_bundle
+from kelso.lib.bundle import (
+  app_id_from_path,
+  check_bundle_links,
+  is_pathlike,
+  load_bundle,
+)
 from kelso.lib.config import (
   NONE_GATEWAY_PROVIDER_TAG,
   parse_gateway_providers,
@@ -289,7 +294,7 @@ def materialize(spec: AppSpec, ctx: KelsoCtx) -> AppRunData:
   _clear_and_reallocate_ports(spec, ctx)
   _allocate_subnet(spec, ctx)
 
-  run_data = load_run_data(spec, ctx)
+  run_data = load_run_data(spec, ctx, check_build_links=True)
   if run_data.load_blockers:
     raise ValueError(
       "\n".join(
@@ -554,11 +559,15 @@ def load(
     run_path.mkdir(parents=True, exist_ok=True)
     run_path.chmod(0o700)
     try:
+      if bundle.is_dir():
+        # Check build folders and bundle links before copying so escaping or
+        # cyclic symlinks fail loudly before copytree dereferences them.
+        build_contexts(AppSpec.from_file(bundle / "manifest.toml", app), bundle)
+        check_bundle_links(bundle)
       incoming = _load_incoming(bundle, run_path, dev=dev)
       spec = AppSpec.from_file(incoming / "manifest.toml", app)
-      # The copy follows links, so only the bundle itself shows one leading out.
-      if bundle.is_dir():
-        build_contexts(spec, bundle)
+      if not bundle.is_dir():
+        build_contexts(spec, incoming)
       if not version_change:
         _refuse_version_change(previous, spec)
     except Exception:

@@ -91,7 +91,12 @@ def _build_images(spec: AppSpec, source: Path, ctx: KelsoCtx) -> None:
       load_bundle(source).extract_to(Path(tmp))
       for name, context in build_contexts(spec, Path(tmp)).items():
         logger.info("Building %s's %s image", spec.app, name)
-        build_image(build_tag(spec.app, name, context), context)
+        platform = spec.run_units[name].compose_extra.get("platform")
+        tag = build_tag(spec.app, name, context)
+        if platform:
+          build_image(tag, context, platform=platform)
+        else:
+          build_image(tag, context)
   except ValueError as e:
     raise ValueError(f"Nothing changed: {e}") from e
 

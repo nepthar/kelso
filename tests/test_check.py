@@ -149,3 +149,16 @@ def test_a_build_folder_without_a_dockerfile_is_a_problem(kelso_env, markdown):
   else:
     (bundle / "app" / "Dockerfile").write_text(dockerfile)
   assert _check(kelso_env, bundle) == (0, {"problems": [], "warnings": []})
+
+
+def test_self_linking_bundle_fails_check_and_load_cleanly(kelso_env):
+  bundle = _bundle(kelso_env.root, MANIFEST)
+  (bundle / "loop").symlink_to(".")
+  code, found = _check(kelso_env, bundle)
+  assert code == 1
+  assert "loops back inside the bundle" in found["problems"][0]["message"]
+
+  loaded = kelso_env.run("load", str(bundle))
+  assert loaded.returncode == 1
+  assert "loops back inside the bundle" in loaded.stderr
+  assert "Traceback" not in loaded.stderr

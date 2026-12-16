@@ -343,6 +343,79 @@ def test_a_build_folder_kelso_cannot_use_is_refused(kelso_env, kind, breaks, say
   assert says in refused.stderr
 
 
+def test_build_context_escapes_dollar_and_rejects_pull_policy(kelso_env):
+  from kelso.lib.lifecycle.run import blank_env
+
+  manifest = """
+[app]
+version = "1.0.0"
+network_mode = "open"
+
+[run.main]
+build = "${A:-..}"
+"""
+  bundle = _write_bundle(kelso_env, "dollar", manifest)
+  ctx_dir = bundle / "${A:-..}"
+  ctx_dir.mkdir()
+  (ctx_dir / "Dockerfile").write_text("FROM alpine:3\n")
+  loaded = kelso_env.run("load", str(bundle))
+  assert loaded.returncode == 0, loaded.stderr
+  service = _compose(kelso_env, "dollar")["services"]["main"]
+  assert service["build"]["context"] == "./app_bundle/$${A:-..}"
+
+  # blank_env also blanks unbraced $VAR references.
+  run_dir = kelso_env.root / "var" / "run" / "dollar"
+  (run_dir / "compose.yml").write_text("x: $HOST_SECRET\ny: ${OTHER_VAR}\nz: $$SAFE\n")
+  assert blank_env(run_dir) == {"HOST_SECRET": "", "OTHER_VAR": ""}
+
+  # pull_policy on a build unit is refused.
+  bad_manifest = """
+[app]
+version = "1.0.0"
+network_mode = "open"
+
+[run.main]
+build = "web"
+compose = { pull_policy = "always" }
+"""
+  bad_bundle = _write_bundle(kelso_env, "badpull", bad_manifest)
+  (bad_bundle / "web").mkdir()
+  (bad_bundle / "web" / "Dockerfile").write_text("FROM alpine:3\n")
+  refused = kelso_env.run("load", str(bad_bundle))
+  assert refused.returncode == 1
+  assert "pull_policy" in refused.stderr
+
+
+def test_klso_md_missing_dockerfile_does_not_overwrite_loaded_app(kelso_env):
+  bundle = kelso_env.root / "mdbuild.klso.md"
+  good = (
+    '```toml klso_path="manifest.toml"\n'
+    '[app]\nversion = "1.0.0"\nnetwork_mode = "open"\n'
+    '[run.main]\nbuild = "web"\n```\n'
+    '```docker klso_path="web/Dockerfile"\nFROM alpine:3\n```\n'
+  )
+  bundle.write_text(good)
+  assert kelso_env.run("load", str(bundle)).returncode == 0
+  before = (
+    kelso_env.root / "var" / "run" / "mdbuild" / "app_bundle" / "web" / "Dockerfile"
+  ).read_text()
+
+  broken = (
+    '```toml klso_path="manifest.toml"\n'
+    '[app]\nversion = "1.0.0"\nnetwork_mode = "open"\n'
+    '[run.main]\nbuild = "web"\n```\n'
+    '```txt klso_path="web/note.txt"\nhello\n```\n'
+  )
+  bundle.write_text(broken)
+  failed = kelso_env.run("load", str(bundle))
+  assert failed.returncode == 1
+  assert "has no Dockerfile" in failed.stderr
+  after = (
+    kelso_env.root / "var" / "run" / "mdbuild" / "app_bundle" / "web" / "Dockerfile"
+  ).read_text()
+  assert after == before
+
+
 def test_app_volumes_are_mounted_read_only(kelso_env):
   assert kelso_env.run("load", BASIC).returncode == 0
   mounts = _compose(kelso_env, BASIC)["services"]["main"]["volumes"]

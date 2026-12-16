@@ -1,6 +1,8 @@
 import tomllib
 from pathlib import Path
 
+import pytest
+
 from kelso.lib.access import access_card, format_access_card
 from kelso.lib.apps import AppID
 from kelso.lib.config import load_config_file
@@ -100,7 +102,7 @@ build = "web"
       "caution",
       "Build",
       "web: builds its image here from its own source in web; the build can "
-      "download from the internet",
+      "reach any internet or LAN host, unlogged",
     ),
     ("caution", "Inbound", "stun: main:3478/udp on host port 3478"),
     ("caution", "Inbound", "sync: main:8384/tcp"),
@@ -299,3 +301,20 @@ build = "web"
     ("run", "main", "ports", "dns"),
     ("run", "web", "build"),
   }
+
+
+@pytest.mark.parametrize("mode", ["restrict", "ask"])
+def test_build_under_confined_mode_is_danger(tmp_path, mode):
+  spec = _spec(
+    tmp_path,
+    f"""
+[app]
+version = "1.0"
+network_mode = "{mode}"
+
+[run.main]
+build = "web"
+""",
+  )
+  builds = [item for item in access_card(spec) if item.category == "Build"]
+  assert len(builds) == 1 and builds[0].level == "danger"

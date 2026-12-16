@@ -154,8 +154,12 @@ def pull_image(image: str) -> None:
   docker_run_command(["pull", image], json_output=False)
 
 
-def build_image(tag: str, context: Path) -> None:
-  docker_run_command(["build", "--pull", "-t", tag, str(context)], json_output=False)
+def build_image(tag: str, context: Path, *, platform: str | None = None) -> None:
+  cmd = ["build", "--pull"]
+  if platform:
+    cmd += ["--platform", platform]
+  cmd += ["-t", tag, str(context)]
+  docker_run_command(cmd, json_output=False)
 
 
 def local_digests(image: str) -> set[str]:

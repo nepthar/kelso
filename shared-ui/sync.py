@@ -34,19 +34,40 @@ SHARES = (
     HERE / "files",
     (ROOT / "apps/net.klso.kelso-ui.klso/ui", ROOT / "apps/net.klso.kelso-gw.klso/gw"),
     lambda path: True,
+    False,
   ),
-  (ROOT / "bouncer", (ROOT / "apps/net.klso.kelso-gw.klso/fe/bouncer",), _go_source),
+  (
+    ROOT / "bouncer",
+    (ROOT / "apps/net.klso.kelso-gw.klso/fe/bouncer",),
+    _go_source,
+    True,
+  ),
 )
 
 
 def _copies():
-  for originals, bundles, wanted in SHARES:
+  for originals, bundles, wanted, _ in SHARES:
     for source in sorted(originals.rglob("*")):
       path = source.relative_to(originals)
       stray = any(part.startswith(".") or part == "__pycache__" for part in path.parts)
       if source.is_file() and not stray and wanted(path):
         for bundle in bundles:
           yield source, bundle / path
+
+
+def extra() -> list[Path]:
+  expected = {copy for _, copy in _copies()}
+  found = []
+  for _, bundles, _, mirror in SHARES:
+    if not mirror:
+      continue
+    for bundle in bundles:
+      if not bundle.is_dir():
+        continue
+      for path in sorted(bundle.rglob("*")):
+        if path.is_file() and path not in expected:
+          found.append(path)
+  return found
 
 
 def stale() -> list[tuple[Path, Path]]:
@@ -57,20 +78,32 @@ def stale() -> list[tuple[Path, Path]]:
   ]
 
 
-def sync() -> list[tuple[Path, Path]]:
+def sync() -> list[Path]:
   pairs = stale()
   for source, copy in pairs:
     copy.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, copy)
-  return pairs
+  removed = extra()
+  for path in removed:
+    path.unlink()
+  for _, bundles, _, mirror in SHARES:
+    if not mirror:
+      continue
+    for bundle in bundles:
+      if not bundle.is_dir():
+        continue
+      for folder in sorted(bundle.rglob("*"), reverse=True):
+        if folder.is_dir() and not any(folder.iterdir()):
+          folder.rmdir()
+  return [copy for _, copy in pairs] + removed
 
 
 if __name__ == "__main__":
   check = sys.argv[1:] == ["--check"]
   if sys.argv[1:] and not check:
     sys.exit(__doc__)
-  changed = stale() if check else sync()
-  for _, copy in changed:
+  changed = [copy for _, copy in stale()] + extra() if check else sync()
+  for copy in changed:
     print(copy.relative_to(ROOT))
   if check and changed:
     sys.exit("These differ from their originals. Run: shared-ui/sync.py")

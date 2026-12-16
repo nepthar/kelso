@@ -283,6 +283,8 @@ class RunEntry(BaseModel):
   @model_validator(mode="after")
   def check_compose_keys(self) -> Self:
     clashes = _COMPOSE_MANAGED_KEYS & self.compose.keys()
+    if self.build is not None and "pull_policy" in self.compose:
+      clashes = clashes | {"pull_policy"}
     if clashes:
       raise ValueError(
         "compose: kelso manages these service keys, set them via the "

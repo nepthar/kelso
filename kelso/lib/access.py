@@ -56,7 +56,7 @@ def access_card(spec: AppSpec, ctx: KelsoCtx | None = None) -> tuple[AccessItem,
   items = [
     *_host_access(spec, store),
     *_outbound(spec, mode, store),
-    *_builds(spec),
+    *_builds(spec, mode),
     *_inbound(spec, mode, assigned),
     *_sign_in(spec),
   ]
@@ -185,14 +185,16 @@ def _outbound(spec: AppSpec, mode: str, store: AppStore | None) -> list[AccessIt
 
 
 # The build runs the bundle's own steps under docker's default network, which
-# kproxy does not see: an app set to restrict still builds with the internet.
-def _builds(spec: AppSpec) -> list[AccessItem]:
+# kproxy does not see: an app set to restrict or ask still builds with full LAN
+# and internet access, unlogged.
+def _builds(spec: AppSpec, mode: str) -> list[AccessItem]:
+  level: Level = "danger" if mode in ("restrict", "ask") else "caution"
   return [
     AccessItem(
       "Build",
-      "caution",
+      level,
       f"{name}: builds its image here from its own source in {unit.build}; "
-      "the build can download from the internet",
+      "the build can reach any internet or LAN host, unlogged",
       ("Its network mode does not cover the build.",),
       ("run", name, "build"),
     )

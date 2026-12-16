@@ -53,7 +53,10 @@ Kelso shows you what an app asks for before it loads.
   it reach only the destinations its manifest lists. `ask` holds anything
   unlisted until you decide, and `watch` allows everything and logs each host.
   These need docker 27 or newer. Some apps misbehave when confined; see
-  [the manifest reference](manifest.md).
+  [the manifest reference](manifest.md). A unit built on the host (`build =`)
+  still runs its `Dockerfile` under docker's default network (reaching any
+  internet or LAN host, unlogged); the access card warns about this and marks
+  it `[DANGER]` when the app is in `restrict` or `ask` mode.
 - **Apps are kept apart, as far as docker keeps them apart.** Each app has its
   own private network and its own folders. That is docker's isolation and no
   more. Most containers run as root inside, and a flaw in docker or the kernel

@@ -261,3 +261,22 @@ def test_loading_a_bundle_with_a_link_to_nothing_says_which(kelso_env, remote):
   assert loaded.returncode != 0
   assert f"{link} is a link to /nowhere/python3" in loaded.stderr
   assert "Traceback" not in loaded.stderr
+
+
+def test_deploy_files_include_build_folders(tmp_path):
+  from kelso.cli.deploy import _files
+  from kelso.lib.bundle import load_bundle
+
+  bundle = tmp_path / "net.klso.built.klso"
+  bundle.mkdir()
+  (bundle / "manifest.toml").write_text(
+    '[app]\nversion = "1.0"\nnetwork_mode = "open"\n'
+    '[volumes]\ngw = { kind = "app" }\n'
+    '[run.main]\nimage = "alpine:3"\n'
+    '[run.proxy]\nbuild = "fe"\n'
+  )
+  (bundle / "gw").mkdir()
+  (bundle / "fe").mkdir()
+  (bundle / "fe" / "Dockerfile").write_text("FROM alpine:3\n")
+  spec = load_bundle(bundle).app_spec()
+  assert _files(bundle, spec) == ["manifest.toml", "gw", "fe"]
