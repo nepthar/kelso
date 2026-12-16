@@ -999,6 +999,11 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend):
   asyncio.run(gateway.sync_frontend())
   page = admin.get("/admin/settings").text
   assert "connected" in page and "2026-12-15T09:58:00Z" not in page
+  fake_frontend.relay |= {"connected": False, "error": ""}
+  asyncio.run(gateway.sync_frontend())
+  page = admin.get("/admin/settings").text
+  assert '<span class="mark"></span>connecting</span>' in page
+  assert "not connected" not in page
   fake_frontend.relay |= {"connected": False, "error": "no app has it on", "names": []}
   asyncio.run(gateway.sync_frontend())
   page = admin.get("/admin/settings").text

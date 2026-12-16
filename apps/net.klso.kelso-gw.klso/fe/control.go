@@ -105,7 +105,7 @@ func (f *Frontend) compile(doc []byte) (*routing, error) {
 	if err := dec.Decode(&c); err != nil {
 		return nil, fmt.Errorf("the config is not a document this frontend reads: %v", err)
 	}
-	if dec.More() {
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
 		return nil, errors.New("the config has more than one JSON document")
 	}
 	if c.Revision == nil || *c.Revision < 0 {
@@ -313,8 +313,9 @@ func (f *Frontend) putConfig(w http.ResponseWriter, r *http.Request) {
 }
 
 func (f *Frontend) getStatus(w http.ResponseWriter, _ *http.Request) {
+	rt := f.routing.Load()
 	var revision *int64
-	if rt := f.routing.Load(); rt != nil {
+	if rt != nil {
 		revision = &rt.revision
 	}
 	account, list := f.certs.status()
@@ -329,8 +330,8 @@ func (f *Frontend) getStatus(w http.ResponseWriter, _ *http.Request) {
 		"acme_account": account,
 		"certificates": list,
 		"caa_record":   caaRecord,
-		"relay":        f.tunnels.status(f.routing.Load()),
-		"rules":        f.tunnels.ruleStatuses(f.routing.Load()),
+		"relay":        f.tunnels.status(rt),
+		"rules":        f.tunnels.ruleStatuses(rt),
 	})
 }
 

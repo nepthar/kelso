@@ -58,7 +58,7 @@
 <div class="card-buttons"><button class="default">Save</button></div>
 </form>
 {% if relay_status and relay_status.names %}
-<p class="card-body">{% if relay_status.connected %}{{ status("connected", "ok") }} <span class="muted" title="{{ relay_since | when }}">to {{ relay_status.address }}, {{ relay_since | ago }}</span>{% else %}{{ status("not connected", "danger") }}{% endif %}{% if relay_status.error %} <span class="sub">{{ relay_status.error }}</span>{% endif %}</p>
+<p class="card-body">{% if relay_status.connected %}{{ status("connected", "ok") }} <span class="muted" title="{{ relay_since | when }}">to {{ relay_status.address }}, {{ relay_since | ago }}</span>{% elif relay_status.error %}{{ status("not connected", "danger") }}{% else %}{{ status("connecting", "attention") }}{% endif %}{% if relay_status.error %} <span class="sub">{{ relay_status.error }}</span>{% endif %}</p>
 <div class="scroll"><table>
   <thead><tr><th>Name</th><th>Certificate</th><th>CAA record</th><th>Relay</th></tr></thead>
   <tbody>

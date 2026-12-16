@@ -145,15 +145,44 @@ func (f *Frontend) serve(ls listeners) func(context.Context) {
 		defer cancel()
 		var wg sync.WaitGroup
 		for _, s := range []*http.Server{visitors, redirect, admin, relayed} {
-			wg.Go(func() { s.Shutdown(requests) })
+			wg.Go(func() {
+				if err := s.Shutdown(requests); err != nil {
+					_ = s.Close()
+				}
+			})
 		}
 		wg.Wait()
+		f.endVisits(ctx)
 		f.totals.settle(ctx)
 		if f.tunnels.open() {
 			time.Sleep(tunnelLinger)
 		}
 		stopTunnels()
 		control.Shutdown(ctx)
+	}
+}
+
+// endVisits ends the visitor requests still open and waits until each has
+// counted itself, or ctx ends. Close leaves websockets running, and a request
+// it ends counts itself only once its handler returns.
+func (f *Frontend) endVisits(ctx context.Context) {
+	f.openMu.Lock()
+	for _, stop := range f.open {
+		stop()
+	}
+	f.openMu.Unlock()
+	for {
+		f.openMu.Lock()
+		n := len(f.open)
+		f.openMu.Unlock()
+		if n == 0 {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 }
 
