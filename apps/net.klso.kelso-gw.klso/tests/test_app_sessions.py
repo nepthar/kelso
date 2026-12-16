@@ -191,6 +191,28 @@ def test_a_grant_changed_while_the_app_answers_is_not_linked(gateway, visitor, k
   assert gateway.store.q("SELECT * FROM host_links") == []
 
 
+def test_a_session_ended_while_the_app_answers_is_not_linked_by_the_next_with_its_id(
+  gateway, visitor, kelsod
+):
+  aid = add_johnny(gateway)
+  asked = gateway.kelsod._ask
+
+  def replace_session(request, address=""):
+    if request["do"] == "start":
+      [sid] = [r["id"] for r in gateway.store.q("SELECT id FROM visitor_sessions")]
+      gateway.store.end_visitor_session(sid)
+      _, reused = gateway.store.new_visitor_session("10.0.0.5", "Other", aid)
+      assert reused == sid
+    return asked(request, address)
+
+  gateway.kelsod._ask = replace_session
+  callback = link(visitor)
+
+  assert callback.headers["location"].startswith(f"{AUTH}/sign-in?")
+  assert HOST_COOKIE not in callback.cookies
+  assert gateway.store.q("SELECT * FROM host_links") == []
+
+
 def test_open_links_the_browser_again(gateway, visitor, kelsod):
   add_johnny(gateway)
   cookie = f"{HOST_COOKIE}={link(visitor).cookies[HOST_COOKIE]}"

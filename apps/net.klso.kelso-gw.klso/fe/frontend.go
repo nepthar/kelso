@@ -205,16 +205,15 @@ func (l *relayListener) Addr() net.Addr { return &net.TCPAddr{} }
 
 // visit is what the frontend decides about a request before routing it.
 type visit struct {
-	via        string
-	origin     string
-	peer       netip.Addr // the client: the TCP peer, or who the relay or web gateway reports
-	host       string
-	sni        string
-	strip      map[string]bool // front-proxy headers, by headerID
-	req        *request        // what rules match; nil when no rule may apply
-	entry      *entry
-	toUpstream atomic.Bool
-	authed     atomic.Bool
+	via    string
+	origin string
+	peer   netip.Addr // the client: the TCP peer, or who the relay or web gateway reports
+	host   string
+	sni    string
+	strip  map[string]bool // front-proxy headers, by headerID
+	req    *request        // what rules match; nil when no rule may apply
+	entry  *entry
+	to     *route // the route it was passed to its app by; nil until then. Guarded by openMu
 }
 
 func (f *Frontend) serveVisitor(w http.ResponseWriter, r *http.Request) {
@@ -283,7 +282,7 @@ func (rt *routing) keeps(v *visit, now time.Time) bool {
 	if rte == nil {
 		return false
 	}
-	if v.toUpstream.Load() && (rte.paused || rte.auth && !v.authed.Load()) {
+	if v.to != nil && (rte.app != v.to.app || rte.paused || rte.auth && !v.to.auth) {
 		return false
 	}
 	return true
@@ -457,8 +456,7 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 		h.auth, h.supply = rte.auth, supply
 	}
 	f.openMu.Lock()
-	v.authed.Store(rte.auth)
-	v.toUpstream.Store(true)
+	v.to = rte
 	if cur := f.routing.Load(); cur != nil && cur != rt && !cur.keeps(v, time.Now()) {
 		if cancel := f.open[v]; cancel != nil {
 			cancel()

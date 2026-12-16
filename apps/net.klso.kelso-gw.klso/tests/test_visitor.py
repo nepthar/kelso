@@ -173,6 +173,44 @@ def test_route_put_again_during_the_passcode_check(gateway, visitor):
   assert sent.headers["location"].startswith(f"https://{MEALIE_HOST}/.kelso/callback?")
 
 
+def test_a_session_ended_during_the_passcode_check_signs_in_nobody_else(
+  gateway, visitor
+):
+  setup_mealie(gateway)
+  sign_in(visitor)
+  [sid] = [r["id"] for r in gateway.store.q("SELECT id FROM visitor_sessions")]
+  match = gateway.store.match_passcode
+
+  def replace_session(app, passcode):
+    gateway.store.end_visitor_session(sid)
+    _, reused = gateway.store.new_visitor_session("10.0.0.5", "Other")
+    assert reused == sid
+    return match(app, passcode)
+
+  gateway.store.match_passcode = replace_session
+  sent = post_passcode(visitor, forward_auth(visitor, MEALIE_HOST), "123456")
+
+  assert sent.status_code == 303
+  assert gateway.store.session_sign_ins(sid) == []
+
+
+def test_cookies_sent_on_several_lines_are_all_read(gateway, visitor):
+  setup_mealie(gateway)
+  token, _ = sign_in(visitor)
+  response = visitor.get(
+    "http://main:8000/forward-auth",
+    headers=[
+      ("x-forwarded-host", MEALIE_HOST),
+      ("x-forwarded-uri", "/"),
+      ("x-kelso-gw-origin", "lan"),
+      ("cookie", "app=1"),
+      ("cookie", f"__Host-kelso_gw_host={token}"),
+    ],
+  )
+  assert response.status_code == 200
+  assert response.headers["cookie"] == "app=1"
+
+
 def test_api_request_gets_401(gateway, visitor):
   setup_mealie(gateway)
   response = forward_auth(visitor, MEALIE_HOST, accept="application/json")
