@@ -130,10 +130,10 @@ addresses and how much traffic, never what is in it.
    other. Whoever controls the machine public DNS points at could otherwise
    get a certificate for your names; with the record, only this gateway's ACME
    account can. In Cloudflare's DNS form, enter the domain as Name, pick
-   `Only allow specific hostnames` (`issue`), and paste the value inside the
-   quotes (without the quotes). The gateway never writes this record, only shows
-   it, and offers the relay no name until it is in place. Until then it checks
-   every minute, and afterwards every hour.
+   `Only allow specific hostnames` (`issue`), and paste the text inside the
+   quotes, without them, as CA domain name. The gateway never writes this
+   record, only shows it, and offers the relay no name until it is in place.
+   Until then it checks every minute, and afterwards every hour.
 4. In Cloudflare, under SSL/TLS, Edge Certificates, turn **Universal SSL** off
    for the domain. While it is on, Cloudflare answers with CAA records of its
    own beside yours, and every name is refused.
