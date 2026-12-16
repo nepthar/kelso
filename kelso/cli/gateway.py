@@ -179,6 +179,8 @@ def _requests_table(entries: list[dict[str, Any]]) -> str:
 
 
 def run_requests(args: argparse.Namespace, ctx: KelsoCtx) -> None:
+  if args.limit is not None and not 1 <= args.limit <= 1000:
+    raise Refused("--limit must be between 1 and 1000.")
   data = _provider(ctx, args.provider).recent_requests(
     host=args.host,
     address=args.address,

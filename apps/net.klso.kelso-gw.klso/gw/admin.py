@@ -352,7 +352,7 @@ def build_admin(gw) -> FastAPI:
       status,
       title="Rules",
       here="/admin/rules",
-      error=error,
+      error=error or gw.frontend.error,
       active=[r for r in shown if r["state"] == "active"],
       ended=[r for r in shown if r["state"] != "active"][:50],
       block=block,

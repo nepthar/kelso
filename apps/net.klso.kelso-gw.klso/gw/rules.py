@@ -12,6 +12,8 @@ import time
 
 import frontend
 
+import apps
+
 MOST_ACTIVE = 200
 KEEP_ENDED = 500
 LONGEST = 200
@@ -83,6 +85,15 @@ def normalise(when) -> dict:
   if path:
     if not path.startswith("/") or any(c.isspace() for c in path):
       raise ValueError("A path starts with / and has no spaces, such as /wp-login.php.")
+    if "?" in path:
+      raise ValueError("A path has no query (?...): rules do not match the query.")
+    # The frontend decodes a path once; what it then means must be what it says.
+    if apps.unclear(path):
+      raise ValueError(
+        f"{path} can be read as more than one path. Write it as an app reads it,"
+        " without //, ;, \\, . or .. parts or needless escapes such as %2e, or"
+        " block the address instead."
+      )
     if path_is not in ("", "prefix", "exact"):
       raise ValueError("path_is is prefix or exact.")
     found |= {"path": path, "path_is": path_is or "prefix"}

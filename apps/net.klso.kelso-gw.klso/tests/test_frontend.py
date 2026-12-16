@@ -98,7 +98,8 @@ def test_a_refusal_is_shown_where_the_change_was_made_and_not_resent(
   assert "mealie.example.com is not under example.com" in refused.text
   assert not gateway.store.access("net.klso.mealie").auth
   assert hosts(fake_frontend)["mealie.example.com"]["auth"]
-  assert "keeps what it had" in admin.get("/admin/status").text
+  for page in ("/admin/status", "/admin/rules"):
+    assert "keeps what it had" in admin.get(page).text
 
   puts = fake_frontend.calls.count(("PUT", "/config"))
   asyncio.run(gateway.sync_frontend())
@@ -110,6 +111,7 @@ def test_a_refusal_is_shown_where_the_change_was_made_and_not_resent(
   fake_frontend.down = False
   asyncio.run(gateway.sync_frontend())
   assert not hosts(fake_frontend)["mealie.example.com"]["auth"]
+  assert "keeps what it had" not in admin.get("/admin/rules").text
 
   fake_frontend.restart()
   asyncio.run(gateway.sync_frontend())

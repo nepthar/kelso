@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -26,6 +27,7 @@ const (
 	homeConditions  = "it has conditions the relay cannot check"
 	homeFilterLimit = "the relay takes at most 64 rules"
 	homeCIDRLimit   = "the relay takes at most 1024 addresses"
+	homeSizeLimit   = "the relay's 64 KiB message limit is full"
 )
 
 type ruleDoc struct {
@@ -244,6 +246,9 @@ type relayPlan struct {
 func planRelay(rules []*rule, names []string, now time.Time) relayPlan {
 	p := relayPlan{home: map[string]string{}}
 	cidrs := 0
+	base, _ := json.Marshal(tunnel.Registration{Revision: ^uint64(0), Names: names})
+	// Reserve room for the "filters":[...] wrapper and trailing newline.
+	usedBytes := len(base) + len(`,"filters":[]`) + 64
 	for _, r := range rules {
 		// The relay counts whole seconds; a rule ending within one stays home.
 		if !r.live(now.Add(time.Second)) {
@@ -256,6 +261,12 @@ func planRelay(rules []*rule, names []string, now time.Time) relayPlan {
 				continue
 			}
 		}
+		probe := f
+		if !r.expires.IsZero() {
+			probe.ExpiresIn = 3153600000
+		}
+		fb, _ := json.Marshal(probe)
+		filterBytes := len(fb) + 1
 		switch {
 		case !r.when.relayable():
 			p.home[r.id] = homeConditions
@@ -263,8 +274,11 @@ func planRelay(rules []*rule, names []string, now time.Time) relayPlan {
 			p.home[r.id] = homeFilterLimit
 		case cidrs+len(f.CIDRs) > tunnel.MaxCIDRs:
 			p.home[r.id] = homeCIDRLimit
+		case usedBytes+filterBytes >= tunnel.MaxMessageSize:
+			p.home[r.id] = homeSizeLimit
 		default:
 			cidrs += len(f.CIDRs)
+			usedBytes += filterBytes
 			p.filters = append(p.filters, f)
 			p.deadlines = append(p.deadlines, r.expires)
 		}
@@ -398,7 +412,7 @@ func (f *Frontend) postPreview(w http.ResponseWriter, r *http.Request) {
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil || req.When == nil {
+	if err := dec.Decode(&req); err != nil || req.When == nil || dec.Decode(&struct{}{}) != io.EOF {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": `a preview needs {"when": {...}}, with only the fields a rule has`})
 		return
 	}
