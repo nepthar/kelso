@@ -3,7 +3,6 @@ import json
 import os
 import signal
 import threading
-import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import frontend
@@ -315,29 +314,3 @@ def test_config_from_env_normalizes_auth_subdomain(monkeypatch):
   monkeypatch.setenv("GW_AUTH_SUBDOMAIN", " Home ")
   cfg = server.Config.from_env()
   assert cfg.auth_host == "home.example.com"
-
-
-def test_shutdown_flushes_metrics_even_when_frontend_hangs(
-  gateway, fake_frontend, monkeypatch
-):
-  row = {"client": "192.0.2.7", "host": "a.example.com", "app": "", "class": "2xx"}
-  gateway.metrics.count([row | {"count": 7}], time.time())
-
-  real = gateway.frontend._transport
-
-  def hang_on_drain(method, path, payload):
-    if path == "/drain":
-      time.sleep(5)
-    return real(method, path, payload)
-
-  async def run():
-    serving = asyncio.create_task(server.serve(gateway, ports=(0, 0, 0)))
-    while not fake_frontend.config:
-      await asyncio.sleep(0.01)
-    gateway.frontend._transport = hang_on_drain
-    os.kill(os.getpid(), signal.SIGTERM)
-    await asyncio.wait_for(serving, 6)
-
-  asyncio.run(run())
-  assert sum(requests for requests, _ in gateway.metrics.traffic.values()) == 0
-  assert gateway.metrics.requests[("-", "2xx")] == 7

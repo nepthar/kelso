@@ -226,12 +226,8 @@ async def serve(gw: Gateway, ports=(8000, 8001, 8002)) -> None:
     await asyncio.gather(*(server.serve() for server in servers))
     for job in background:
       job.cancel()
-  try:
-    await asyncio.wait_for(gw.drain_frontend(), timeout=2)
-  except TimeoutError:
-    log.warning("timed out draining final counts from the frontend")
-  finally:
-    await gw.metrics.flush(time.time())
+  await gw.drain_frontend()
+  await gw.metrics.flush(time.time())
 
 
 async def main() -> None:
