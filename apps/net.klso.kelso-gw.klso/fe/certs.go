@@ -34,8 +34,6 @@ import (
 type certs struct {
 	admin tls.Certificate
 
-	manageMu sync.Mutex
-
 	mu      sync.Mutex
 	ctx     context.Context
 	magic   *certmagic.Config
@@ -189,9 +187,6 @@ func certLogger() *zap.Logger {
 // manage keeps the domain's names and these issued and renewed, and stops
 // renewing any other.
 func (c *certs) manage(names []string) {
-	c.manageMu.Lock()
-	defer c.manageMu.Unlock()
-
 	c.mu.Lock()
 	magic, ctx, cache := c.magic, c.ctx, c.cache
 	if magic == nil {
@@ -234,8 +229,6 @@ func (c *certs) manage(names []string) {
 	if len(gone) > 0 {
 		cache.RemoveManaged(gone)
 	}
-	// Unlocked: certmagic reports a certificate it loads from storage to
-	// onEvent before ManageAsync returns.
 	for _, a := range fresh {
 		_ = magic.ManageAsync(a.ctx, []string{a.name})
 	}

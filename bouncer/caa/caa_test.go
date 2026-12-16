@@ -144,7 +144,7 @@ func TestCheck(t *testing.T) {
 		{"*.wild.test", "letsencrypt.org", acct, ""},
 		{"a.wild.test", "letsencrypt.org", acct, "does not let letsencrypt.org issue"},
 		{"*.wildbad.test", "letsencrypt.org", acct, `change wildbad.test. CAA 0 issuewild "letsencrypt.org"`},
-		{"a.wildbad.test", "letsencrypt.org", acct, `change wildbad.test. CAA 0 issuewild "letsencrypt.org"`},
+		{"a.wildbad.test", "letsencrypt.org", acct, ""},
 		{"*.wildopenissue.test", "letsencrypt.org", acct, "lets pki.goog issue"},
 		{"*.wildnoissuer.test", "letsencrypt.org", acct, `add wildnoissuer.test. CAA 0 issuewild`},
 		{"a.wildnoissuer.test", "letsencrypt.org", acct, ""},

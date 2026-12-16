@@ -80,8 +80,8 @@ func Check(ctx context.Context, r *Resolver, name, issuer, accountURI string) er
 	if err := c.check("issue", issue, !wildcard || len(issuewild) == 0); err != nil {
 		return err
 	}
-	if len(issuewild) > 0 {
-		return c.check("issuewild", issuewild, wildcard)
+	if wildcard && len(issuewild) > 0 {
+		return c.check("issuewild", issuewild, true)
 	}
 	return nil
 }

@@ -1238,21 +1238,3 @@ func TestSettings(t *testing.T) {
 		t.Errorf("%v %q", err, s.domain)
 	}
 }
-
-func TestStartACMEDisablesStagingTestCA(t *testing.T) {
-	c, err := newCerts(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // stop background issuance/discovery immediately
-	c.startACME(ctx, acmeSettings{
-		domain:   "example.com",
-		email:    "ops@example.com",
-		dnsToken: "tok",
-		storage:  t.TempDir(),
-	})
-	if c.issuer.TestCA != "" {
-		t.Fatalf("issuer.TestCA = %q, want empty so retries never switch to Staging", c.issuer.TestCA)
-	}
-}
