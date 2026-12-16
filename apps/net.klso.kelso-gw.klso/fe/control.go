@@ -306,11 +306,9 @@ func (f *Frontend) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	f.configMu.Lock()
 	f.swap(rt)
 	f.certs.manage(rt.certNames)
 	f.tunnels.kick()
-	f.configMu.Unlock()
 	writeJSON(w, http.StatusOK, map[string]int64{"revision": rt.revision})
 }
 
