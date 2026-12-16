@@ -6,6 +6,7 @@ import pytest
 
 import kelso.cli.deploy
 import kelso.cli.remote
+from kelso.lib.bundle import load_bundle
 from kelso.lib.configflow import (
   ConfigField,
   ConfigRequest,
@@ -277,9 +278,6 @@ def test_loading_a_bundle_with_a_link_it_cannot_copy_says_which(
 
 
 def test_deploy_files_include_build_folders(tmp_path):
-  from kelso.cli.deploy import _files
-  from kelso.lib.bundle import load_bundle
-
   bundle = tmp_path / "net.klso.built.klso"
   bundle.mkdir()
   (bundle / "manifest.toml").write_text(
@@ -292,4 +290,4 @@ def test_deploy_files_include_build_folders(tmp_path):
   (bundle / "fe").mkdir()
   (bundle / "fe" / "Dockerfile").write_text("FROM alpine:3\n")
   spec = load_bundle(bundle).app_spec()
-  assert _files(bundle, spec) == ["manifest.toml", "gw", "fe"]
+  assert kelso.cli.deploy._files(bundle, spec) == ["manifest.toml", "gw", "fe"]
