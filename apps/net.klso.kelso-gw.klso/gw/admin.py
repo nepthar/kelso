@@ -840,7 +840,7 @@ def build_admin(gw) -> FastAPI:
       relay_since=_timestamp((relay_status or {}).get("since")),
       caa_record=known.get("caa_record", ""),
       connectors=store.connectors(),
-      origin_service=f"https://{_url_host(request.url.hostname or '')}:443",
+      origin_service=f"https://{_url_host(request.url.hostname)}:443",
       frontend=gw.frontend,
     )
 
