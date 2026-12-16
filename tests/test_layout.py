@@ -306,16 +306,27 @@ def test_any_change_docker_would_see_changes_the_tag(tmp_path, change):
   assert build_tag("demo", "main", web) != before
 
 
-@pytest.mark.parametrize("kind", ["folder", "dev"])
 @pytest.mark.parametrize(
-  ("breaks", "says"),
+  ("kind", "breaks", "says"),
   [
-    ("no folder", "web is not a folder. Add it, or fix build."),
-    ("no Dockerfile", "web has no Dockerfile. Add one, or fix build."),
-    ("folder", "outside the bundle. Copy what it builds from into the bundle"),
-    ("Dockerfile", "outside the bundle. Copy what it builds from into the bundle"),
-    ("file in it", "outside the bundle. Copy what it builds from into the bundle"),
-    ("linked folder", "outside the bundle. Copy what it builds from into the bundle"),
+    (
+      kind,
+      "no folder",
+      "[run.main] build: {web} is not a folder. Add it, or fix build.",
+    )
+    for kind in ("folder", "dev")
+  ]
+  + [
+    (kind, "no Dockerfile", "[run.main] build: {web} has no Dockerfile. Add one")
+    for kind in ("folder", "dev")
+  ]
+  + [
+    ("folder", breaks, "outside the bundle. Remove the link, or copy what it")
+    for breaks in ("folder", "Dockerfile", "file in it", "linked folder")
+  ]
+  + [
+    ("dev", breaks, "outside the bundle. Copy what it builds from into the bundle")
+    for breaks in ("folder", "Dockerfile", "file in it", "linked folder")
   ],
 )
 def test_a_build_folder_kelso_cannot_use_is_refused(kelso_env, kind, breaks, says):
@@ -340,8 +351,8 @@ def test_a_build_folder_kelso_cannot_use_is_refused(kelso_env, kind, breaks, say
 
   refused = _load_built(kelso_env, kind, web.parent)
   assert refused.returncode == 1
-  assert f"[run.main] build: {web}" in refused.stderr
-  assert says in refused.stderr
+  assert says.format(web=web) in refused.stderr
+  assert not (kelso_env.run_root / BUILT).exists()
 
 
 @pytest.mark.parametrize(

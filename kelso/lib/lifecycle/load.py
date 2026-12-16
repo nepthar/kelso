@@ -7,12 +7,7 @@ from kelso.lib import kproxy
 from kelso.lib.app_config import ConfigSource, resolve_value
 from kelso.lib.app_inventory import no_bundle_message
 from kelso.lib.apps import AppID, record_app_action
-from kelso.lib.bundle import (
-  app_id_from_path,
-  check_bundle_links,
-  is_pathlike,
-  load_bundle,
-)
+from kelso.lib.bundle import app_id_from_path, is_pathlike, load_bundle
 from kelso.lib.config import (
   NONE_GATEWAY_PROVIDER_TAG,
   parse_gateway_providers,
@@ -559,15 +554,9 @@ def load(
     run_path.mkdir(parents=True, exist_ok=True)
     run_path.chmod(0o700)
     try:
-      if bundle.is_dir():
-        # Check build folders and bundle links before copying so escaping or
-        # cyclic symlinks fail loudly before copytree dereferences them.
-        build_contexts(AppSpec.from_file(bundle / "manifest.toml", app), bundle)
-        check_bundle_links(bundle)
       incoming = _load_incoming(bundle, run_path, dev=dev)
       spec = AppSpec.from_file(incoming / "manifest.toml", app)
-      if not bundle.is_dir():
-        build_contexts(spec, incoming)
+      build_contexts(spec, bundle if bundle.is_dir() else incoming)
       if not version_change:
         _refuse_version_change(previous, spec)
     except Exception:

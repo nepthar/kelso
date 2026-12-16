@@ -48,8 +48,8 @@ def check_bundle_links(root: Path) -> None:
         target = path.resolve()
         if not target.is_relative_to(root_resolved):
           raise ValueError(
-            f"{path} links to {target}, outside the bundle. Copy what "
-            "it uses into the bundle instead."
+            f"{path} links to {target}, outside the bundle. Remove the "
+            "link, or copy what it points to into the bundle."
           )
         if target.is_dir():
           if target in ancestors:

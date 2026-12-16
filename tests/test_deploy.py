@@ -254,13 +254,26 @@ def test_status_says_what_an_app_name_resolves_to(kelso_env):
   assert {p["category"] for p in access} == {"Host access", "Outbound", "Inbound"}
 
 
-def test_loading_a_bundle_with_a_link_to_nothing_says_which(kelso_env, remote):
+@pytest.mark.parametrize(
+  ("target", "says"),
+  [
+    ("/nowhere/python3", "{link} is a link to /nowhere/python3, which is not there"),
+    ("secret", "{link} links to {target}, outside the bundle. Remove the link"),
+  ],
+)
+def test_loading_a_bundle_with_a_link_it_cannot_copy_says_which(
+  kelso_env, remote, target, says
+):
+  if target == "secret":
+    target = kelso_env.root / "host-secret"
+    target.write_text("host secret")
   link = remote.bundle / "src" / "python3"
-  link.symlink_to("/nowhere/python3")
+  link.symlink_to(target)
   loaded = kelso_env.run("load", str(remote.bundle))
   assert loaded.returncode != 0
-  assert f"{link} is a link to /nowhere/python3" in loaded.stderr
+  assert says.format(link=link, target=target) in loaded.stderr
   assert "Traceback" not in loaded.stderr
+  assert not (kelso_env.run_root / APP).exists()
 
 
 def test_deploy_files_include_build_folders(tmp_path):
