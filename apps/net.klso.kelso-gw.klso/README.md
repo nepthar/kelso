@@ -123,12 +123,14 @@ to this gateway through a tunnel the gateway dials out. No port is opened at
 home, it works behind CGNAT, and HTTPS still ends here: the relay sees names,
 addresses and how much traffic, never what is in it.
 
-1. Run `bouncer relay` on the public machine, as [its
-   README](../../bouncer/README.md#running-the-relay) shows, with
-   `-allow-suffix <domain>` and the machine's addresses in `-public-ip`. Allow
-   TCP 80, TCP 443 and UDP 4443 in the machine's firewall.
-2. On Settings, under Relay, enter its address, with the port after `quic=` in
-   its "relay listening" log line, and the pin from the same line.
+1. On Settings, under Relay, open "Set up the relay machine" and run the
+   command it shows on the public machine, which needs Docker. The command holds
+   a key this gateway made: the relay takes only a gateway that has it, and the
+   gateway only a relay that has it. Allow TCP 80, TCP 443 and UDP 4443 in the
+   machine's firewall. [Bouncer's
+   README](../../bouncer/README.md#running-the-relay) shows how to run it without
+   Docker.
+2. Enter the machine's address there, with port 4443, and Save.
 3. Add the CAA record Settings then shows to the domain's DNS, and remove any
    other. Whoever controls the machine public DNS points at could otherwise
    get a certificate for your names; with the record, only this gateway's ACME
@@ -145,6 +147,11 @@ addresses and how much traffic, never what is in it.
    DNS](#at-home-dns-picks-the-way-in) answering with this host's address.
 6. On Routes, turn on **Internet** for each app to publish. Nothing is offered
    to the relay before that.
+
+**New key** replaces the key, for instance if the command was seen by someone it
+should not have been. Run the new command on the relay machine after it: until
+then the two refuse each other and no visitor gets through. The key alone
+publishes nothing: the relay also asks for a certificate for each name.
 
 Settings shows, for each name, whether its certificate, its CAA record and the
 relay are ready, and what to fix. Turning an app's Internet switch off

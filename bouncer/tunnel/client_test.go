@@ -11,24 +11,30 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"path/filepath"
 	"runtime/debug"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/nepthar/kelso/bouncer/caa"
 	"github.com/nepthar/kelso/bouncer/relay"
 	"github.com/nepthar/kelso/bouncer/testkit"
 	"github.com/nepthar/kelso/bouncer/tunnel"
+	"github.com/quic-go/quic-go"
 )
 
 type testRelay struct {
 	*relay.Relay
-	stop func()
+	lines *testkit.Lines
+	stop  func()
 }
 
+var here = netip.MustParseAddr("203.0.113.10")
+
 // startRelay runs a relay on loopback; cfg fields left empty get test values.
+// With AllowSuffixes, every name points here and has a good CAA record
+// unless cfg says otherwise.
 func startRelay(t *testing.T, cfg relay.Config) *testRelay {
 	t.Helper()
 	if cfg.TLSAddr == "" {
@@ -37,11 +43,19 @@ func startRelay(t *testing.T, cfg relay.Config) *testRelay {
 	if cfg.QUICAddr == "" {
 		cfg.QUICAddr = cfg.TLSAddr
 	}
-	if cfg.KeyPath == "" {
-		cfg.KeyPath = filepath.Join(t.TempDir(), "relay.key")
+	if cfg.Key == "" {
+		cfg.Key = testkit.Key
+	}
+	if len(cfg.AllowSuffixes) > 0 {
+		cfg.PublicIPs = []netip.Addr{here}
+		if cfg.LookupIP == nil {
+			cfg.LookupIP = func(context.Context, string) ([]netip.Addr, error) { return []netip.Addr{here}, nil }
+		}
+		cfg.CAAResolver = &caa.Resolver{Servers: []string{testkit.ServeGoodCAA(t)}}
 	}
 	cfg.CounterInterval = 20 * time.Millisecond
-	cfg.Logger, _ = testkit.Logger(t, "relay: ")
+	var lines *testkit.Lines
+	cfg.Logger, lines = testkit.Logger(t, "relay: ")
 	r, err := relay.New(cfg)
 	if err != nil {
 		t.Fatal(err)
@@ -52,12 +66,13 @@ func startRelay(t *testing.T, cfg relay.Config) *testRelay {
 		_ = r.Run(ctx)
 		close(done)
 	}()
-	tr := &testRelay{Relay: r, stop: func() { cancel(); <-done }}
+	tr := &testRelay{Relay: r, lines: lines, stop: func() { cancel(); <-done }}
 	t.Cleanup(tr.stop)
 	return tr
 }
 
 type clientOpts struct {
+	key      string // testkit.Key if empty
 	names    []string
 	filters  []tunnel.Filter
 	checkCAA func(context.Context, string) error
@@ -65,13 +80,21 @@ type clientOpts struct {
 
 func startClient(t *testing.T, r *testRelay, cert *atomic.Pointer[tls.Certificate], o clientOpts) *tunnel.Client {
 	t.Helper()
+	return startClientTo(t, r.QUICAddr(), cert, o)
+}
+
+func startClientTo(t *testing.T, relayAddr string, cert *atomic.Pointer[tls.Certificate], o clientOpts) *tunnel.Client {
+	t.Helper()
 	if o.checkCAA == nil {
 		o.checkCAA = func(context.Context, string) error { return nil }
 	}
+	if o.key == "" {
+		o.key = testkit.Key
+	}
 	logger, _ := testkit.Logger(t, "client: ")
 	c, err := tunnel.New(tunnel.Config{
-		Relay:       r.QUICAddr(),
-		RelayPin:    "sha256:" + r.Pin(),
+		Relay:       relayAddr,
+		Key:         o.key,
 		Certificate: func(context.Context) (*tls.Certificate, error) { return cert.Load(), nil },
 		Names:       o.names,
 		Filters:     o.filters,
@@ -305,8 +328,7 @@ func TestUpdatesDoNotRedial(t *testing.T) {
 func TestRelayRestartRebuildsNamesAndFilters(t *testing.T) {
 	pki := testkit.New(t)
 	cert := pki.Issue(t, "*.example.test")
-	key := filepath.Join(t.TempDir(), "relay.key")
-	first := startRelay(t, relay.Config{Roots: pki.Roots, KeyPath: key})
+	first := startRelay(t, relay.Config{})
 	addr := first.TLSAddr()
 	c := startClient(t, first, certPtr(cert), clientOpts{
 		names:   []string{"a.example.test", "b.example.test"},
@@ -317,7 +339,7 @@ func TestRelayRestartRebuildsNamesAndFilters(t *testing.T) {
 
 	first.stop()
 	testkit.Eventually(t, "the client to notice", func() bool { return !c.Status().Connected })
-	second := startRelay(t, relay.Config{Roots: pki.Roots, KeyPath: key, TLSAddr: addr, QUICAddr: first.QUICAddr()})
+	second := startRelay(t, relay.Config{TLSAddr: addr, QUICAddr: first.QUICAddr()})
 
 	testkit.Eventually(t, "the second relay's route", func() bool { return second.HasRoute("b.example.test") })
 	if reply, _, err := visit(addr, "b.example.test", pki.Roots); err != nil || !strings.HasPrefix(reply, "home|") {
@@ -359,7 +381,7 @@ func TestRefusedNames(t *testing.T) {
 	cert := pki.Issue(t, "a.example.test", "caa.example.test")
 	r := startRelay(t, relay.Config{Roots: pki.Roots, AllowSuffixes: []string{"example.test"}})
 	c := startClient(t, r, certPtr(cert), clientOpts{
-		names: []string{"a.example.test", "uncovered.example.test", "caa.example.test"},
+		names: []string{"a.example.test", "uncovered.example.test", "caa.example.test", "other.test"},
 		checkCAA: func(_ context.Context, name string) error {
 			if name == "caa.example.test" {
 				return errors.New("no CAA record")
@@ -372,6 +394,7 @@ func TestRefusedNames(t *testing.T) {
 	want := map[string]string{
 		"uncovered.example.test": "does not cover uncovered.example.test",
 		"caa.example.test":       "no CAA record",
+		"other.test":             "does not cover other.test",
 	}
 	for name, reason := range want {
 		if ns := nameState(c, name); ns.State != tunnel.Refused || !strings.Contains(ns.Reason, reason) {
@@ -387,11 +410,10 @@ func TestRefusedNames(t *testing.T) {
 // tunnel; it must come back without a redial once DNS recovers.
 func TestRelayRefusalsAreCheckedAgain(t *testing.T) {
 	tunnel.SetCAARecheck(t, 100*time.Millisecond)
-	here := netip.MustParseAddr("203.0.113.10")
 	var dnsDown atomic.Bool
 	pki := testkit.New(t)
 	cert := certPtr(pki.Issue(t, "a.example.test", "b.example.test"))
-	r := startRelay(t, relay.Config{Roots: pki.Roots, VerifyDNS: true, PublicIPs: []netip.Addr{here},
+	r := startRelay(t, relay.Config{Roots: pki.Roots, AllowSuffixes: []string{"example.test"},
 		LookupIP: func(_ context.Context, host string) ([]netip.Addr, error) {
 			if host == "b.example.test" && dnsDown.Load() {
 				return nil, errors.New("SERVFAIL")
@@ -580,8 +602,8 @@ func TestCAAChecksRunBeforeDialing(t *testing.T) {
 	var early atomic.Bool
 	logger, _ := testkit.Logger(t, "client: ")
 	c, err := tunnel.New(tunnel.Config{
-		Relay:    r.QUICAddr(),
-		RelayPin: "sha256:" + r.Pin(),
+		Relay: r.QUICAddr(),
+		Key:   testkit.Key,
 		Certificate: func(context.Context) (*tls.Certificate, error) {
 			if checked.Load() < int64(len(names)) {
 				early.Store(true)
@@ -628,12 +650,14 @@ func TestCAAChecksRunBeforeDialing(t *testing.T) {
 	}
 }
 
+// The relay closes a tunnel that registers nothing, which here a relay
+// restart stands in for, so it ends before the session's own recheck.
 func TestCAARefusalsAreCheckedAgainOnANewTunnel(t *testing.T) {
 	pki := testkit.New(t)
 	cert := pki.Issue(t, "caa.example.test")
-	r := startRelay(t, relay.Config{Roots: pki.Roots})
+	first := startRelay(t, relay.Config{})
 	var checks atomic.Int64
-	startClient(t, r, certPtr(cert), clientOpts{
+	c := startClient(t, first, certPtr(cert), clientOpts{
 		names: []string{"caa.example.test"},
 		checkCAA: func(context.Context, string) error {
 			if checks.Add(1) == 1 {
@@ -642,15 +666,11 @@ func TestCAARefusalsAreCheckedAgainOnANewTunnel(t *testing.T) {
 			return nil
 		},
 	})
-	// The relay closes a tunnel that registers nothing after 10 s, so this
-	// waits past testkit.Eventually's limit.
-	deadline := time.Now().Add(30 * time.Second)
-	for !r.HasRoute("caa.example.test") {
-		if time.Now().After(deadline) {
-			t.Fatalf("after %d CAA checks the record is fixed but the name is still not routed", checks.Load())
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	testkit.Eventually(t, "the refusal", func() bool { return c.Status().Connected && checks.Load() == 1 })
+	first.stop()
+	testkit.Eventually(t, "the client to notice", func() bool { return !c.Status().Connected })
+	second := startRelay(t, relay.Config{TLSAddr: first.TLSAddr(), QUICAddr: first.QUICAddr()})
+	testkit.Eventually(t, "the fixed name's route", func() bool { return second.HasRoute("caa.example.test") })
 }
 
 func TestCAARecheckDoesNotAdvanceRevision(t *testing.T) {
@@ -693,9 +713,9 @@ func TestEndedAndRefusedTunnelsCloseTheirSockets(t *testing.T) {
 	cert := pki.Issue(t, "*.example.test")
 	r := startRelay(t, relay.Config{Roots: pki.Roots})
 	logger, _ := testkit.Logger(t, "client: ")
-	run := func(pin string, ended func(tunnel.Status) bool) {
+	run := func(key string, ended func(tunnel.Status) bool) {
 		c, err := tunnel.New(tunnel.Config{
-			Relay: r.QUICAddr(), RelayPin: pin, Names: []string{"a.example.test"}, Logger: logger,
+			Relay: r.QUICAddr(), Key: key, Names: []string{"a.example.test"}, Logger: logger,
 			Certificate: func(context.Context) (*tls.Certificate, error) { return cert, nil },
 			CheckCAA:    func(context.Context, string) error { return nil },
 		})
@@ -710,11 +730,11 @@ func TestEndedAndRefusedTunnelsCloseTheirSockets(t *testing.T) {
 	}
 	connected := func(s tunnel.Status) bool { return s.Connected }
 	refused := func(s tunnel.Status) bool { return s.Error != "" }
-	run("sha256:"+r.Pin(), connected)
+	run(testkit.Key, connected)
 	before := open()
 	for range 5 {
-		run("sha256:"+r.Pin(), connected)
-		run("sha256:"+strings.Repeat("0", 64), refused)
+		run(testkit.Key, connected)
+		run(strings.Repeat("0", 64), refused)
 	}
 	testkit.Eventually(t, "the sockets of 10 tunnels to close", func() bool { return open() <= before+2 })
 }
@@ -772,4 +792,112 @@ func TestRegistrationRejectsOverflowExpiresIn(t *testing.T) {
 	if err := reg.Validate(); err == nil {
 		t.Fatal("expected huge ExpiresIn to be rejected")
 	}
+}
+
+// fakeRelay accepts tunnels and hands each one's control stream to serve.
+func fakeRelay(t *testing.T, serve func(conn *quic.Conn, control *quic.Stream)) string {
+	t.Helper()
+	ln, err := quic.ListenAddr("127.0.0.1:0", &tls.Config{
+		Certificates: []tls.Certificate{*testkit.New(t).Issue(t, "relay.test")},
+		NextProtos:   []string{tunnel.ALPN},
+	}, tunnel.QUICConfig(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept(context.Background())
+			if err != nil {
+				return
+			}
+			go func() {
+				control, err := conn.AcceptStream(context.Background())
+				if err != nil {
+					return
+				}
+				serve(conn, control)
+			}()
+		}
+	}()
+	return ln.Addr().String()
+}
+
+func TestWrongKey(t *testing.T) {
+	pki := testkit.New(t)
+	cert := certPtr(pki.Issue(t, "app.example.test"))
+	opts := clientOpts{names: []string{"app.example.test"}}
+
+	t.Run("the relay refuses the home", func(t *testing.T) {
+		r := startRelay(t, relay.Config{})
+		wrong := "wrong-key-" + strings.Repeat("w", 32)
+		c := startClientTo(t, r.QUICAddr(), cert, clientOpts{key: wrong, names: opts.names})
+		testkit.Eventually(t, "the refusal", func() bool { return strings.Contains(c.Status().Error, "the relay refused the key") })
+		testkit.Eventually(t, "the relay's log", func() bool { return r.lines.Contains(": the key did not match") })
+		if r.HasRoute("app.example.test") || c.Status().Connected {
+			t.Fatal("a home with the wrong key registered a name")
+		}
+		if r.lines.Contains(wrong) || r.lines.Contains(testkit.Key) {
+			t.Fatal("the relay logged a key")
+		}
+	})
+
+	t.Run("the relay cannot prove the key", func(t *testing.T) {
+		var got atomic.Int64
+		addr := fakeRelay(t, func(conn *quic.Conn, control *quic.Stream) {
+			n, _ := io.ReadFull(control, make([]byte, tunnel.ProofSize))
+			got.Add(int64(n))
+			proof, _ := tunnel.Proof("another-key-"+strings.Repeat("a", 32), tunnel.RelaySide, conn.ConnectionState().TLS)
+			_, _ = control.Write(proof)
+			rest, _ := io.Copy(io.Discard, control)
+			got.Add(rest)
+		})
+		c := startClientTo(t, addr, cert, opts)
+		testkit.Eventually(t, "the refusal", func() bool {
+			return strings.Contains(c.Status().Error, "the relay could not prove it knows the key")
+		})
+		time.Sleep(100 * time.Millisecond)
+		if n := got.Load(); n != tunnel.ProofSize {
+			t.Fatalf("the home sent %d bytes to a relay without the key, not only its %d byte proof", n, tunnel.ProofSize)
+		}
+	})
+
+	// A man in the middle who terminates TLS with each side and passes the
+	// proofs on: the proofs are bound to the TLS session they were made in.
+	t.Run("a man in the middle", func(t *testing.T) {
+		r := startRelay(t, relay.Config{})
+		addr := fakeRelay(t, func(conn *quic.Conn, control *quic.Stream) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			udp, err := net.ListenPacket("udp4", "127.0.0.1:0") // as in relay's dialUnproven
+			if err != nil {
+				_ = conn.CloseWithError(1, err.Error())
+				return
+			}
+			defer udp.Close()
+			to, _ := net.ResolveUDPAddr("udp4", r.QUICAddr())
+			up, err := quic.Dial(ctx, udp, to, &tls.Config{InsecureSkipVerify: true, NextProtos: []string{tunnel.ALPN}}, nil)
+			if err != nil {
+				_ = conn.CloseWithError(1, err.Error())
+				return
+			}
+			upControl, err := up.OpenStreamSync(ctx)
+			if err != nil {
+				_ = conn.CloseWithError(1, err.Error())
+				return
+			}
+			go func() { _, _ = io.Copy(upControl, control) }()
+			_, err = io.Copy(control, upControl)
+			var app *quic.ApplicationError
+			if errors.As(err, &app) {
+				_ = conn.CloseWithError(app.ErrorCode, app.ErrorMessage)
+			}
+		})
+		c := startClientTo(t, addr, cert, opts)
+		testkit.Eventually(t, "the relay to refuse the relayed proof", func() bool { return r.lines.Contains(": the key did not match") })
+		testkit.Eventually(t, "the home to hear", func() bool { return strings.Contains(c.Status().Error, "the relay refused the key") })
+		if r.HasRoute("app.example.test") || c.Status().Connected {
+			t.Fatal("a man in the middle passed the proofs on")
+		}
+	})
 }

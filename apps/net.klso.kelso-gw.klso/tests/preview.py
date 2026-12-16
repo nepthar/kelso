@@ -142,7 +142,6 @@ asyncio.run(
 )
 store.set_host_token("preview-token")
 store.set_setting("relay_address", "relay.example.net:4443")
-store.set_setting("relay_pin", "sha256:" + "5e" * 32)
 store.add_connector("cloudflare")
 
 asyncio.run(store.add_domain_account("johnny", "Johnny Parker", "preview-password"))

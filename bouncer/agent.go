@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -29,21 +28,22 @@ Give the account URI your certificates are issued under, for example:
 or pass -skip-caa to start without checking CAA records`
 
 func runAgent(ctx context.Context, args []string, logger *log.Logger) error {
+	key := takeKey()
 	fs := flag.NewFlagSet("agent", flag.ContinueOnError)
 	relayAddr := fs.String("relay", "", "relay QUIC address, e.g. relay.example.com:4443 (required)")
 	certPath := fs.String("cert", "", "PEM certificate chain for the names to register (required)")
 	keyPath := fs.String("key", "", "PEM private key for -cert (required)")
 	backend := fs.String("backend", "", "local TLS server, e.g. 127.0.0.1:8443 (required)")
 	proxyProtocol := fs.Bool("proxy-protocol", true, "send a PROXY v2 header with the visitor's address to -backend")
-	relayPin := fs.String("relay-pin", "", "relay public key pin (sha256:<hex>) from its log, for a self-signed relay")
-	relayCA := fs.String("relay-ca", "", "PEM file of CAs for a relay with a CA-signed certificate")
-	insecureRelay := fs.Bool("insecure-relay", false, "do not verify the relay (anyone between you and it can impersonate visitors)")
 	idle := fs.Duration("idle", relay.DefaultIdleTimeout, "close a connection after this long with no bytes either way (0 disables)")
 	acmeAccount := fs.String("acme-account", "", "ACME account URI the certificate was issued under; CAA must name it")
 	caaIssuer := fs.String("caa-issuer", "letsencrypt.org", "the only CA domain CAA may allow to issue; it must enforce validationmethods and accounturi")
 	caaResolvers := fs.String("caa-resolvers", strings.Join(caa.Public.Servers, ","), "comma-separated DNS servers (host:port) for CAA lookups")
 	skipCAA := fs.Bool("skip-caa", false, "register names without checking their CAA records")
 	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if err := checkKey(key); err != nil {
 		return err
 	}
 	switch {
@@ -66,21 +66,13 @@ func runAgent(ctx context.Context, args []string, logger *log.Logger) error {
 			return caa.Check(ctx, resolver, name, *caaIssuer, *acmeAccount)
 		}
 	}
-	var roots *x509.CertPool
-	if *relayCA != "" {
-		if roots, err = loadRoots(*relayCA); err != nil {
-			return err
-		}
-	}
 	client, err := tunnel.New(tunnel.Config{
-		Relay:         *relayAddr,
-		RelayPin:      *relayPin,
-		RelayRoots:    roots,
-		InsecureRelay: *insecureRelay,
-		Certificate:   func(context.Context) (*tls.Certificate, error) { return loadCert(*certPath, *keyPath) },
-		Names:         certNames(cert),
-		CheckCAA:      checkCAA,
-		Logger:        logger,
+		Relay:       *relayAddr,
+		Key:         key,
+		Certificate: func(context.Context) (*tls.Certificate, error) { return loadCert(*certPath, *keyPath) },
+		Names:       certNames(cert),
+		CheckCAA:    checkCAA,
+		Logger:      logger,
 	})
 	if err != nil {
 		return err

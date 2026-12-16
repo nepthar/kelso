@@ -436,9 +436,8 @@ def test_settings_are_kept_and_take_effect(gateway, admin, fake_frontend):
   }
   welcome = {"welcome": " The Parkers' apps "}
   assert admin.post("/admin/settings", data=data | welcome).status_code == 303
-  assert gateway.store.settings == {k: int(v) for k, v in data.items()} | {
-    "welcome": "The Parkers' apps"
-  }
+  kept = {k: v for k, v in gateway.store.settings.items() if k != "relay_key"}
+  assert kept == {k: int(v) for k, v in data.items()} | {"welcome": "The Parkers' apps"}
   gateway.store.connect()
   assert gateway.store.settings["session_days"] == 3
   assert gateway.store.settings["welcome"] == "The Parkers' apps"
@@ -849,46 +848,61 @@ def test_the_route_api_refuses_a_check_header_the_gateway_sends(api):
   assert refused.status_code == 400 and "gateway sends" in refused.json()["error"]
 
 
-PIN = "sha256:" + "ab" * 32
-
-
 @pytest.mark.parametrize(
-  "address, pin, kept",
+  "address, kept",
   [
-    (" Relay.Example.net:4443 ", PIN.upper(), ("relay.example.net:4443", PIN)),
-    ("[2001:db8::1]:4443", "ab" * 32, ("[2001:db8::1]:4443", PIN)),
-    ("203.0.113.7:443", PIN, ("203.0.113.7:443", PIN)),
-    ("", "", ("", "")),
-    ("relay.example.net", PIN, "A relay address"),
-    ("relay.example.net:0", PIN, "A relay address"),
-    ("relay.example.net:70000", PIN, "A relay address"),
-    ("::1:4443", PIN, "A relay address"),
-    ("[2001:zz::1]:4443", PIN, "A relay address"),
-    ('"><script>x</script>:1', PIN, "A relay address"),
-    ("relay.example.net:4443", "", "A relay pin"),
-    ("relay.example.net:4443", "sha256:abc", "A relay pin"),
+    (" Relay.Example.net:4443 ", "relay.example.net:4443"),
+    ("[2001:db8::1]:4443", "[2001:db8::1]:4443"),
+    ("203.0.113.7:443", "203.0.113.7:443"),
+    ("", ""),
+    ("relay.example.net", None),
+    ("relay.example.net:0", None),
+    ("relay.example.net:70000", None),
+    ("::1:4443", None),
+    ("[2001:zz::1]:4443", None),
+    ('"><script>x</script>:1', None),
   ],
 )
-def test_the_relay_is_set_only_with_an_address_and_pin(
-  gateway, admin, fake_frontend, address, pin, kept
-):
+def test_the_relay_is_set_by_its_address(gateway, admin, fake_frontend, address, kept):
   fake_frontend.caa_record = 'example.com. CAA 0 issue "letsencrypt.org"'
   asyncio.run(gateway.sync_frontend())
   fake_frontend.config = None
-  sent = admin.post("/admin/settings/relay", data={"address": address, "pin": pin})
-  stored = (
-    gateway.store.settings.get("relay_address"),
-    gateway.store.settings.get("relay_pin"),
-  )
-  if isinstance(kept, tuple):
-    assert sent.status_code == 303 and stored == kept
-    relay = kept[0] and {"address": kept[0], "pin": kept[1]}
-    assert fake_frontend.config["relay"] == (relay or None)
+  sent = admin.post("/admin/settings/relay", data={"address": address})
+  assert gateway.store.settings.get("relay_address") == kept
+  if kept is not None:
+    key = gateway.store.settings["relay_key"]
+    relay = {"address": kept, "key": key} if kept else None
+    assert sent.status_code == 303 and fake_frontend.config["relay"] == relay
     return
-  assert sent.status_code == 400 and kept in sent.text
-  assert stored == (None, None) and fake_frontend.config is None
+  assert sent.status_code == 400 and "A relay address" in sent.text
+  assert fake_frontend.config is None
   assert "<script>x" not in sent.text
   assert "letsencrypt.org" not in sent.text and "has not said" not in sent.text
+
+
+def test_the_relay_command_holds_a_key_that_can_be_replaced(
+  gateway, admin, fake_frontend, caplog
+):
+  admin.post("/admin/settings/relay", data={"address": "r.test:4443"})
+  first = gateway.store.settings["relay_key"]
+  assert re.fullmatch(r"[0-9a-f]{64}", first)
+  page = check_page(admin, "/admin/settings").text
+  assert (
+    f"BOUNCER_KEY={first} \\\n  bouncer relay -allow-suffix example.com</pre>" in page
+  )
+  with caplog.at_level("INFO"):
+    assert admin.post("/admin/settings/relay-key").is_redirect
+  second = gateway.store.settings["relay_key"]
+  assert second != first and fake_frontend.config["relay"]["key"] == second
+  assert second not in caplog.text and "relay key replaced" in caplog.text
+  page = admin.get("/admin/settings").text
+  assert second in page and first not in page and "self-signed" not in page
+
+  fake_frontend.self_signed = True
+  asyncio.run(gateway.sync_frontend())
+  page = check_page(admin, "/admin/settings").text
+  assert f"BOUNCER_KEY={second} \\\n  bouncer relay</pre>" in page
+  assert "certificates are self-signed" in page and "CAA record" not in page
 
 
 def test_a_web_gateway_gets_a_server_name_no_route_can_take(
@@ -941,7 +955,7 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend):
   fake_frontend.caa_record = 'example.com. CAA 0 issue "letsencrypt.org; x=<y>"'
   asyncio.run(gateway.sync_frontend())
   assert "x=&lt;y&gt;" not in admin.get("/admin/settings").text
-  admin.post("/admin/settings/relay", data={"address": "r.test:4443", "pin": PIN})
+  admin.post("/admin/settings/relay", data={"address": "r.test:4443"})
   admin.post("/admin/web-gateways", data={"name": "cloudflare"})
   fake_frontend.relay = {
     "address": "r.test:4443",
@@ -1012,7 +1026,7 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend):
 
   fake_frontend.caa_record = ""
   fake_frontend.relay |= {
-    "error": "wrong relay pin",
+    "error": "wrong relay key",
     "names": [
       {
         "name": "mealie.example.com",
@@ -1027,12 +1041,12 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend):
     "Waiting for the gateway&#39;s ACME account" in admin.get("/admin/settings").text
   )
   routes = admin.get("/admin/routes").text
-  assert "mealie.example.com: not connected: wrong relay pin" in routes
+  assert "mealie.example.com: not connected: wrong relay key" in routes
   fake_frontend.relay["address"] = "old.test:4443"
   asyncio.run(gateway.sync_frontend())
   page = admin.get("/admin/settings").text
-  assert "wrong relay pin" not in page and "has not said how the relay" in page
-  admin.post("/admin/settings/relay", data={"address": "", "pin": ""})
+  assert "wrong relay key" not in page and "has not said how the relay" in page
+  admin.post("/admin/settings/relay", data={"address": ""})
   page = admin.get("/admin/settings").text
   assert "has not said" not in page and "ACME account" not in page
 

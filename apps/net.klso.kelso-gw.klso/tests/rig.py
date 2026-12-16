@@ -52,7 +52,7 @@ for name, auth, internet in (
   gw.store.set_internet(app, internet, False)
 asyncio.run(gw.store.add_passcode("net.klso.gated", "rig", rig["RIG_PASSWORD"], None))
 gw.store.set_setting("relay_address", rig["RIG_RELAY"])
-gw.store.set_setting("relay_pin", rig["RIG_PIN"])
+gw.store.set_setting("relay_key", rig["RIG_RELAY_KEY"])
 gw.store.q(
   "INSERT INTO connectors (name, label, created) VALUES ('rig', ?, ?)",
   rig["RIG_WEB_LABEL"],

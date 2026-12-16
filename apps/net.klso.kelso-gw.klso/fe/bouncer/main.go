@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -19,6 +18,7 @@ import (
 
 	"github.com/nepthar/kelso/bouncer/caa"
 	"github.com/nepthar/kelso/bouncer/relay"
+	"github.com/nepthar/kelso/bouncer/tunnel"
 )
 
 const usage = `usage: bouncer <relay|agent> [flags]
@@ -78,18 +78,33 @@ func parse(fs *flag.FlagSet, args []string) error {
 	return nil
 }
 
+const keyEnv = "BOUNCER_KEY"
+
+// takeKey reads the shared key and removes it from the environment.
+func takeKey() string {
+	key := os.Getenv(keyEnv)
+	_ = os.Unsetenv(keyEnv)
+	return key
+}
+
+func checkKey(key string) error {
+	if key == "" {
+		return refuse(errors.New(keyEnv + " is not set; make a key with: openssl rand -hex 32, and give the relay and each home the same one"))
+	}
+	if err := tunnel.CheckKey(key); err != nil {
+		return refuse(fmt.Errorf("%s: %w", keyEnv, err))
+	}
+	return nil
+}
+
 func runRelay(ctx context.Context, args []string, logger *log.Logger) error {
+	key := takeKey()
 	fs := flag.NewFlagSet("relay", flag.ContinueOnError)
 	tlsAddr := fs.String("tls", ":443", "TCP address for visitors' TLS connections")
 	quicAddr := fs.String("quic", ":4443", "UDP address for homes' QUIC tunnels")
 	httpAddr := fs.String("http", ":80", "TCP address for HTTP to HTTPS redirects (empty disables)")
-	certPath := fs.String("cert", "", "optional CA-signed certificate for the QUIC listener (self-signed from -key if omitted)")
-	keyPath := fs.String("key", "relay.key", "private key for the QUIC listener; created if missing when -cert is omitted")
-	rootsPath := fs.String("roots", "", "PEM file of CAs to verify home certificates (system roots if omitted)")
-	allowSuffix := fs.String("allow-suffix", "", "comma-separated domains homes may register names under, e.g. example.com")
-	verifyDNS := fs.Bool("verify-dns", true, "refuse names whose DNS does not point to this host")
-	publicIP := fs.String("public-ip", "", "comma-separated public addresses for -verify-dns (detected if empty)")
-	verifyCAA := fs.Bool("verify-caa", true, "refuse names whose CAA records let a CA issue without dns-01")
+	allowSuffix := fs.String("allow-suffix", "", "comma-separated domains homes may register names under, e.g. example.com; they then also need a certificate, DNS and CAA for each name")
+	publicIP := fs.String("public-ip", "", "comma-separated public addresses DNS must point to, with -allow-suffix (detected if empty)")
 	caaResolvers := fs.String("caa-resolvers", strings.Join(caa.Public.Servers, ","), "comma-separated DNS servers (host:port) for CAA lookups")
 	sniTimeout := fs.Duration("sni-timeout", 5*time.Second, "time a visitor has to send its TLS ClientHello")
 	idle := fs.Duration("idle", relay.DefaultIdleTimeout, "close a visitor connection after this long with no bytes either way (0 disables)")
@@ -101,10 +116,19 @@ func runRelay(ctx context.Context, args []string, logger *log.Logger) error {
 	if err := parse(fs, args); err != nil {
 		return err
 	}
-
-	suffixes, err := relay.ParseSuffixes(*allowSuffix)
-	if err != nil {
-		return refuse(err)
+	if err := checkKey(key); err != nil {
+		return err
+	}
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	var suffixes []string
+	if set["allow-suffix"] {
+		var err error
+		if suffixes, err = relay.ParseSuffixes(*allowSuffix); err != nil {
+			return refuse(err)
+		}
+	} else if set["public-ip"] || set["caa-resolvers"] {
+		return refuse(errors.New("-public-ip and -caa-resolvers only apply with -allow-suffix"))
 	}
 	var publicIPs []netip.Addr
 	for s := range strings.SplitSeq(*publicIP, ",") {
@@ -117,23 +141,13 @@ func runRelay(ctx context.Context, args []string, logger *log.Logger) error {
 		}
 		publicIPs = append(publicIPs, ip)
 	}
-	var roots *x509.CertPool
-	if *rootsPath != "" {
-		if roots, err = loadRoots(*rootsPath); err != nil {
-			return err
-		}
-	}
 	r, err := relay.New(relay.Config{
 		TLSAddr:         *tlsAddr,
 		QUICAddr:        *quicAddr,
 		HTTPAddr:        *httpAddr,
-		CertPath:        *certPath,
-		KeyPath:         *keyPath,
-		Roots:           roots,
+		Key:             key,
 		AllowSuffixes:   suffixes,
-		VerifyDNS:       *verifyDNS,
 		PublicIPs:       publicIPs,
-		VerifyCAA:       *verifyCAA,
 		CAAResolver:     &caa.Resolver{Servers: splitList(*caaResolvers)},
 		SNITimeout:      *sniTimeout,
 		IdleTimeout:     *idle,
@@ -158,16 +172,4 @@ func splitList(s string) []string {
 		}
 	}
 	return out
-}
-
-func loadRoots(path string) (*x509.CertPool, error) {
-	pemBytes, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(pemBytes) {
-		return nil, fmt.Errorf("%s has no PEM certificates", path)
-	}
-	return pool, nil
 }

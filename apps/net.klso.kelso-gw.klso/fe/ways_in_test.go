@@ -34,6 +34,7 @@ const (
 	serverName  = "k3xq7mzv2dwp8tq4nb6yhc5rja.example.com"
 	testIssuer  = "test-ca.example"
 	testAccount = "https://ca.example/acme/acct/7"
+	relayKey    = "test-relay-key-0123456789abcdef0123"
 	goodCAA     = testIssuer + "; validationmethods=dns-01; accounturi=" + testAccount
 )
 
@@ -44,7 +45,6 @@ type ways struct {
 	pki      *testkit.PKI
 	ctx      context.Context
 	resolver *caa.Resolver
-	relayKey string
 	quic     string
 	relay    *relay.Relay
 	relayLog *testkit.Lines
@@ -57,7 +57,7 @@ type ways struct {
 func newWays(t *testing.T, records map[string][]string, change ...func(*Frontend)) *ways {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	w := &ways{pki: testkit.New(t), ctx: ctx, caa: records, relayKey: filepath.Join(t.TempDir(), "relay.key")}
+	w := &ways{pki: testkit.New(t), ctx: ctx, caa: records}
 	w.resolver = w.serveCAA(t)
 	ca := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/directory" {
@@ -79,7 +79,7 @@ func newWays(t *testing.T, records map[string][]string, change ...func(*Frontend
 	w.harness = newHarness(t, append([]func(*Frontend){func(f *Frontend) {
 		f.tunnels.resolver, f.tunnels.every = w.resolver, 20*time.Millisecond
 		f.tunnels.log, _ = testkit.Logger(t, "relay client: ")
-		f.certs.startACME(ctx, acmeSettings{domain: "example.com", email: "ops@example.com", ca: ca.URL + "/directory", dnsToken: "test-token", storage: storage})
+		f.certs.start(ctx, acmeSettings{domain: "example.com", email: "ops@example.com", ca: ca.URL + "/directory", dnsToken: "test-token", storage: storage})
 	}}, change...)...)
 	for _, name := range []string{"example.com", "*.example.com", "*.b.example.com"} {
 		w.issue(time.Now().Add(24*time.Hour), name)
@@ -125,21 +125,25 @@ func (w *ways) serveCAA(t *testing.T) *caa.Resolver {
 	return &caa.Resolver{Servers: []string{pc.LocalAddr().String()}, Timeout: time.Second}
 }
 
-// startRelay runs a relay that checks DNS and CAA as in production, with the
-// same key, so the same pin, every time.
-func (w *ways) startRelay(quic string) {
+// startRelay runs a relay that checks certificates, DNS and CAA as in
+// production, unless a change says otherwise.
+func (w *ways) startRelay(quic string, change ...func(*relay.Config)) {
 	w.t.Helper()
 	logger, lines := testkit.Logger(w.t, "relay: ")
-	r, err := relay.New(relay.Config{
-		TLSAddr: "127.0.0.1:0", QUICAddr: quic, KeyPath: w.relayKey, Roots: w.pki.Roots,
+	cfg := relay.Config{
+		TLSAddr: "127.0.0.1:0", QUICAddr: quic, Key: relayKey, Roots: w.pki.Roots,
 		AllowSuffixes: []string{"example.com"},
-		VerifyDNS:     true, PublicIPs: []netip.Addr{netip.MustParseAddr("127.0.0.1")},
+		PublicIPs:     []netip.Addr{netip.MustParseAddr("127.0.0.1")},
 		LookupIP: func(context.Context, string) ([]netip.Addr, error) {
 			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
 		},
-		VerifyCAA: true, CAAResolver: w.resolver,
+		CAAResolver:     w.resolver,
 		CounterInterval: 20 * time.Millisecond, Logger: logger,
-	})
+	}
+	for _, ch := range change {
+		ch(&cfg)
+	}
+	r, err := relay.New(cfg)
 	if err != nil {
 		w.t.Fatal(err)
 	}
@@ -158,7 +162,7 @@ func (w *ways) startRelay(quic string) {
 func (w *ways) doc(hosts ...string) configDoc {
 	doc := w.baseline(hostDoc{Host: "example.com", App: "apex", Upstream: w.echo.url.String()},
 		hostDoc{Host: "a.b.example.com", App: "nested", Upstream: w.echo.url.String()})
-	doc.Relay = &relayDoc{Address: w.quic, Pin: "sha256:" + w.relay.Pin()}
+	doc.Relay = &relayDoc{Address: w.quic, Key: relayKey}
 	for i := range doc.Hosts {
 		doc.Hosts[i].Internet = slices.Contains(hosts, doc.Hosts[i].Host)
 	}
@@ -420,6 +424,63 @@ func TestRelayCertificates(t *testing.T) {
 	}
 	if !w.relay.HasRoute("open.example.com") || w.relayNames()["open.example.com"]["relay"] != "accepted" {
 		t.Errorf("after renewal: %v", w.relayNames())
+	}
+}
+
+// A gateway without a real domain makes its own certificates. A relay that goes
+// by the key alone takes it, and one that wants certificates does not.
+func TestSelfSigned(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	w := &ways{pki: testkit.New(t), ctx: ctx}
+	w.resolver = w.serveCAA(t)
+	storage := t.TempDir()
+	var f *Frontend
+	start := func(f *Frontend) {
+		f.tunnels.every = 20 * time.Millisecond
+		f.tunnels.log, _ = testkit.Logger(t, "relay client: ")
+		if err := f.certs.start(ctx, acmeSettings{domain: "example.com", selfSigned: true, storage: storage}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.harness = newHarness(t, func(fe *Frontend) { f = fe; start(fe) })
+	w.startRelay("127.0.0.1:0", func(c *relay.Config) { c.AllowSuffixes = nil })
+	names := []string{"example.com", "open.example.com", "a.b.example.com"}
+	w.mustPush(w.doc(names...))
+	for _, name := range names {
+		testkit.Eventually(t, name+" at the relay", func() bool { return w.relayNames()[name]["relay"] == "accepted" })
+		c := w.throughRelay(false, "")
+		c.Transport.(*http.Transport).TLSClientConfig.InsecureSkipVerify = true
+		resp, _, err := w.getVia(c, "https://"+name+"/")
+		if err != nil || resp.StatusCode != 200 {
+			t.Fatalf("%s: %v %v", name, resp, err)
+		}
+		if err := resp.TLS.PeerCertificates[0].VerifyHostname(name); err != nil {
+			t.Error(err)
+		}
+	}
+	status := w.status()
+	if status["self_signed"] != true || status["acme_account"] != "" || status["caa_record"] != "" {
+		t.Errorf("status: %v", status)
+	}
+
+	// Kept across a restart, or every browser would warn again.
+	before, _ := f.certs.get("*.example.com")
+	newHarness(t, func(fe *Frontend) { f = fe; start(fe) })
+	testkit.Eventually(t, "the stored certificate", func() bool { _, ok := f.certs.get("*.example.com"); return ok })
+	if after, _ := f.certs.get("*.example.com"); after.Leaf.SerialNumber.Cmp(before.Leaf.SerialNumber) != 0 {
+		t.Error("a restart made a new certificate")
+	}
+
+	w.stopRay()
+	w.startRelay("127.0.0.1:0")
+	w.mustPush(w.doc(names...))
+	testkit.Eventually(t, "the refusal", func() bool {
+		rs, _ := w.status()["relay"].(map[string]any)
+		return rs["connected"] == false && strings.Contains(fmt.Sprint(rs["error"]), "certificate")
+	})
+	if w.relay.HasRoute("open.example.com") {
+		t.Error("a relay with -allow-suffix took a self-signed gateway")
 	}
 }
 

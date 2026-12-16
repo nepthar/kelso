@@ -6,8 +6,9 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"log"
 	"net"
-	"path/filepath"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -58,8 +59,8 @@ func TestAgentAndClientShareRelay(t *testing.T) {
 			defer cancel()
 			pki := testkit.New(t)
 
-			relayLog, _ := testkit.Logger(t, "relay: ")
-			r, err := relay.New(relay.Config{TLSAddr: addr, QUICAddr: addr, KeyPath: filepath.Join(t.TempDir(), "relay.key"), Roots: pki.Roots, Logger: relayLog})
+			relayLog, relayLines := testkit.Logger(t, "relay: ")
+			r, err := relay.New(relay.Config{TLSAddr: addr, QUICAddr: addr, Key: testkit.Key, Logger: relayLog})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -88,21 +89,22 @@ func TestAgentAndClientShareRelay(t *testing.T) {
 				}
 			}()
 			certPath, keyPath := testkit.WriteFiles(t, t.TempDir(), agentCert)
-			agentLog, _ := testkit.Logger(t, "agent: ")
+			agentLog, agentLines := testkit.Logger(t, "agent: ")
 			agentDone := make(chan error, 1)
+			t.Setenv(keyEnv, testkit.Key)
 			go func() {
 				agentDone <- runAgent(ctx, []string{
-					"-relay", r.QUICAddr(), "-relay-pin", "sha256:" + r.Pin(),
+					"-relay", r.QUICAddr(),
 					"-cert", certPath, "-key", keyPath, "-backend", backend.Addr().String(), "-skip-caa",
 				}, agentLog)
 			}()
 			defer func() { cancel(); <-agentDone }()
 
 			clientCert := pki.Issue(t, "client.example.test")
-			clientLog, _ := testkit.Logger(t, "client: ")
+			clientLog, clientLines := testkit.Logger(t, "client: ")
 			client, err := tunnel.New(tunnel.Config{
 				Relay:       r.QUICAddr(),
-				RelayPin:    r.Pin(),
+				Key:         testkit.Key,
 				Certificate: func(context.Context) (*tls.Certificate, error) { return clientCert, nil },
 				Names:       []string{"client.example.test"},
 				CheckCAA:    func(context.Context, string) error { return nil },
@@ -131,11 +133,70 @@ func TestAgentAndClientShareRelay(t *testing.T) {
 					t.Errorf("got %q, want %q", reply, want)
 				}
 			}
+			if _, set := os.LookupEnv(keyEnv); set {
+				t.Error("the agent left " + keyEnv + " in its environment")
+			}
+			for _, lines := range []*testkit.Lines{relayLines, agentLines, clientLines} {
+				if lines.Contains(testkit.Key) {
+					t.Errorf("the key was logged: %s", lines)
+				}
+			}
 		})
 	}
 }
 
+func TestStartupRefusals(t *testing.T) {
+	pki := testkit.New(t)
+	certPath, keyPath := testkit.WriteFiles(t, t.TempDir(), pki.Issue(t, "a.example.test"))
+	agent := []string{"-relay", "127.0.0.1:4443", "-cert", certPath, "-key", keyPath, "-backend", "127.0.0.1:8443", "-skip-caa"}
+	loopback := []string{"-tls", "127.0.0.1:0", "-quic", "127.0.0.1:0", "-http", ""}
+	const short = "short-secret-value"
+	cases := []struct {
+		name string
+		key  string // unset if empty
+		run  func(context.Context, []string, *log.Logger) error
+		args []string
+		want string
+	}{
+		{"relay without a key", "", runRelay, loopback, "BOUNCER_KEY is not set; make a key with: openssl rand -hex 32"},
+		{"relay with a short key", short, runRelay, loopback, "BOUNCER_KEY: the key must be at least 32 characters; make one with: openssl rand -hex 32"},
+		{"agent without a key", "", runAgent, agent, "BOUNCER_KEY is not set"},
+		{"agent with a short key", short, runAgent, agent, "at least 32 characters"},
+		{"a blank suffix", testkit.Key, runRelay, append([]string{"-allow-suffix", ""}, loopback...), "holds no domain"},
+		{"a suffix of commas", testkit.Key, runRelay, append([]string{"-allow-suffix", ","}, loopback...), "holds no domain"},
+		{"-public-ip without a suffix", testkit.Key, runRelay, append([]string{"-public-ip", "203.0.113.10"}, loopback...), "only apply with -allow-suffix"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.key != "" {
+				t.Setenv(keyEnv, tc.key)
+			} else {
+				t.Setenv(keyEnv, "")
+				_ = os.Unsetenv(keyEnv)
+			}
+			err := tc.run(context.Background(), tc.args, nil)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || !errors.As(err, new(*refusal)) {
+				t.Fatalf("got %v, want a refusal containing %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), short) {
+				t.Fatal("the refusal repeats the key")
+			}
+			if _, set := os.LookupEnv(keyEnv); set {
+				t.Fatal(keyEnv + " was left in the environment")
+			}
+		})
+	}
+	if _, err := relay.New(relay.Config{Key: short}); err == nil || strings.Contains(err.Error(), short) {
+		t.Errorf("relay.New with a short key: %v", err)
+	}
+	if _, err := tunnel.New(tunnel.Config{Relay: "relay.test:4443", Key: short, Certificate: func(context.Context) (*tls.Certificate, error) { return nil, nil },
+		CheckCAA: func(context.Context, string) error { return nil }}); err == nil || strings.Contains(err.Error(), short) {
+		t.Errorf("tunnel.New with a short key: %v", err)
+	}
+}
+
 func TestAgentRefusesToStartWithoutAccount(t *testing.T) {
+	t.Setenv(keyEnv, testkit.Key)
 	pki := testkit.New(t)
 	certPath, keyPath := testkit.WriteFiles(t, t.TempDir(), pki.Issue(t, "a.example.test"))
 	err := runAgent(context.Background(), []string{

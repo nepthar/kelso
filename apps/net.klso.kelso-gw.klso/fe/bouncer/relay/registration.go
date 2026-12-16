@@ -2,10 +2,12 @@ package relay
 
 import (
 	"context"
+	"crypto/hmac"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/netip"
 	"os"
 	"slices"
@@ -23,7 +25,7 @@ import (
 // A registration is one home's tunnel: the names and filters it last sent.
 type registration struct {
 	seq       uint64
-	key       string // the home certificate's SPKI pin
+	certKey   string // the home certificate's public key; empty without one
 	conn      *quic.Conn
 	remote    string
 	certNames []string
@@ -79,32 +81,110 @@ func (r *Relay) acceptTunnels(ctx context.Context) {
 			r.log.Printf("QUIC accept: %v", err)
 			continue
 		}
-		r.spawn(func() { r.handleTunnel(ctx, conn) })
+		from := visitorKey(conn.RemoteAddr().(*net.UDPAddr).AddrPort().Addr())
+		if !r.admitUnproven(from) {
+			r.verbosef("refusing a tunnel from %s: too many connections are waiting to prove the key", conn.RemoteAddr())
+			_ = conn.CloseWithError(1, "the relay is busy; try again later")
+			continue
+		}
+		r.spawn(func() { r.handleTunnel(ctx, conn, from) })
 	}
 }
 
-func (r *Relay) handleTunnel(ctx context.Context, conn *quic.Conn) {
-	var raw [][]byte
-	for _, c := range conn.ConnectionState().TLS.PeerCertificates {
-		raw = append(raw, c.Raw)
+func (r *Relay) admitUnproven(from netip.Prefix) bool {
+	r.unprovenMu.Lock()
+	defer r.unprovenMu.Unlock()
+	total := 0
+	for _, n := range r.unproven {
+		total += n
 	}
-	certNames, expiry, err := verifyHomeCert(raw, r.cfg.Roots, r.cfg.AllowSuffixes)
+	if total >= maxUnproven || r.unproven[from] >= maxUnprovenPerAddr {
+		return false
+	}
+	r.unproven[from]++
+	return true
+}
+
+func (r *Relay) proven(from netip.Prefix) {
+	r.unprovenMu.Lock()
+	defer r.unprovenMu.Unlock()
+	if r.unproven[from]--; r.unproven[from] == 0 {
+		delete(r.unproven, from)
+	}
+}
+
+// authenticate checks the home's key proof and only then answers with the
+// relay's. It returns the control stream, on which nothing has been read
+// past the proof.
+func (r *Relay) authenticate(ctx context.Context, conn *quic.Conn) (*quic.Stream, error) {
+	deadline := time.Now().Add(authWait)
+	actx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	control, err := conn.AcceptStream(actx)
 	if err != nil {
-		_ = conn.CloseWithError(1, "certificate refused: "+err.Error())
+		return nil, fmt.Errorf("no key proof within %s", authWait)
+	}
+	_ = control.SetDeadline(deadline)
+	defer func() { _ = control.SetDeadline(time.Time{}) }()
+	got := make([]byte, tunnel.ProofSize)
+	if _, err := io.ReadFull(control, got); err != nil {
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return nil, fmt.Errorf("no key proof within %s", authWait)
+		}
+		return nil, fmt.Errorf("no key proof: %w", err)
+	}
+	state := conn.ConnectionState().TLS
+	want, err := tunnel.Proof(r.cfg.Key, tunnel.HomeSide, state)
+	if err != nil {
+		return nil, err
+	}
+	if !hmac.Equal(got, want) {
+		_ = conn.CloseWithError(tunnel.KeyRefused, "key refused")
+		return nil, errors.New("the key did not match")
+	}
+	answer, err := tunnel.Proof(r.cfg.Key, tunnel.RelaySide, state)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := control.Write(answer); err != nil {
+		return nil, fmt.Errorf("could not answer the key proof: %w", err)
+	}
+	return control, nil
+}
+
+func (r *Relay) handleTunnel(ctx context.Context, conn *quic.Conn, from netip.Prefix) {
+	remote := conn.RemoteAddr().String()
+	control, err := r.authenticate(ctx, conn)
+	r.proven(from)
+	if err != nil {
+		r.log.Printf("refused a tunnel from %s: %v", remote, err)
+		_ = conn.CloseWithError(1, err.Error()) // no-op if already closed with KeyRefused
 		return
 	}
 	reg := &registration{
-		key:       tunnel.SPKIPin(conn.ConnectionState().TLS.PeerCertificates[0]),
-		conn:      conn,
-		remote:    conn.RemoteAddr().String(),
-		certNames: certNames,
-		notify:    make(chan struct{}, 1),
+		conn:    conn,
+		remote:  remote,
+		control: control,
+		notify:  make(chan struct{}, 1),
+	}
+	var expiry time.Time
+	if r.checksNames() {
+		var raw [][]byte
+		for _, c := range conn.ConnectionState().TLS.PeerCertificates {
+			raw = append(raw, c.Raw)
+		}
+		if reg.certNames, expiry, err = verifyHomeCert(raw, r.cfg.Roots, r.cfg.AllowSuffixes); err != nil {
+			r.log.Printf("refused a tunnel from %s: certificate refused: %v", remote, err)
+			_ = conn.CloseWithError(1, "certificate refused: "+err.Error())
+			return
+		}
+		reg.certKey = string(conn.ConnectionState().TLS.PeerCertificates[0].RawSubjectPublicKeyInfo)
 	}
 
 	r.mu.Lock()
 	sameKey := 0
 	for o := range r.regs {
-		if o.key == reg.key {
+		if reg.certKey != "" && o.certKey == reg.certKey {
 			sameKey++
 		}
 	}
@@ -126,29 +206,30 @@ func (r *Relay) handleTunnel(ctx context.Context, conn *quic.Conn) {
 	r.mu.Unlock()
 	defer r.unregister(reg)
 
-	r.log.Printf("home %s connected with a certificate for %s", reg.remote, strings.Join(certNames, ", "))
+	if r.checksNames() {
+		r.log.Printf("home %s connected with a certificate for %s", reg.remote, strings.Join(reg.certNames, ", "))
+	} else {
+		r.log.Printf("home %s connected", reg.remote)
+	}
 	defer func() { r.log.Printf("home %s disconnected", reg.remote) }()
 
 	go func() {
-		timer := time.NewTimer(time.Until(expiry))
-		defer timer.Stop()
+		var expired <-chan time.Time
+		if !expiry.IsZero() {
+			timer := time.NewTimer(time.Until(expiry))
+			defer timer.Stop()
+			expired = timer.C
+		}
 		select {
 		case <-conn.Context().Done():
 		case <-ctx.Done():
 			_ = conn.CloseWithError(0, "relay shutting down")
-		case <-timer.C:
+		case <-expired:
 			r.log.Printf("home %s: certificate expired", reg.remote)
 			_ = conn.CloseWithError(1, "certificate expired")
 		}
 	}()
 
-	acceptCtx, cancel := context.WithTimeout(ctx, firstMessageWait)
-	reg.control, err = conn.AcceptStream(acceptCtx)
-	cancel()
-	if err != nil {
-		_ = conn.CloseWithError(1, "no control stream")
-		return
-	}
 	go r.writeLoop(reg)
 
 	// A tunnel holds a -max-tunnels slot, so it must serve a name soon.
@@ -331,13 +412,16 @@ func (r *Relay) checkNames(ctx context.Context, reg *registration, names []strin
 }
 
 func (r *Relay) checkName(ctx context.Context, reg *registration, name string) string {
+	if !r.checksNames() {
+		return ""
+	}
 	if !covers(reg.certNames, name) {
 		return "the certificate this tunnel presented does not cover " + name
 	}
 	if !allowed(name, r.cfg.AllowSuffixes) {
 		return "this relay only accepts names under " + strings.Join(r.cfg.AllowSuffixes, ", ")
 	}
-	if r.cfg.VerifyDNS && !r.pointsHere(ctx, name) {
+	if !r.pointsHere(ctx, name) {
 		if a := reg.applied.Load(); a == nil || a.refused[name] == "" {
 			r.log.Printf("a client at %s representing %s was refused because the dns entries for %s do not point to this host", reg.remote, name, name)
 		}
@@ -347,12 +431,10 @@ func (r *Relay) checkName(ctx context.Context, reg *registration, name string) s
 		}
 		return fmt.Sprintf("DNS for %s does not point to this relay; add an A or AAAA record with the relay's public address", hint)
 	}
-	if r.cfg.VerifyCAA {
-		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		if err := caa.Check(cctx, r.cfg.CAAResolver, name, "", ""); err != nil {
-			return err.Error()
-		}
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if err := caa.Check(cctx, r.cfg.CAAResolver, name, "", ""); err != nil {
+		return err.Error()
 	}
 	return ""
 }

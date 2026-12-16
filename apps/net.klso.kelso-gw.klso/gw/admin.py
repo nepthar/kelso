@@ -29,7 +29,7 @@ log = logging.getLogger("kelso.gw")
 USERNAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 TOKEN_NAME = re.compile(r"[A-Za-z0-9._-]{1,40}")
 RELAY_ADDRESS = re.compile(r"(\[[0-9a-f:.]+\]|[a-z0-9][a-z0-9.-]*):([0-9]{1,5})")
-RELAY_PIN = re.compile(r"(?:sha256:)?([0-9a-f]{64})")
+BOUNCER_SOURCE = "https://github.com/nepthar/kelso.git#latest:bouncer"
 VIA = {"direct": "direct", "relay": "relay", "web": "web gateway"}
 ACCOUNTS = "/admin/domain-accounts"
 LISTS = ("addresses", "hosts", "methods")
@@ -72,22 +72,30 @@ def _check_passcode(value: str) -> None:
     raise ValueError("A passcode needs at least 6 printable characters.")
 
 
-def _relay(address: str, pin: str) -> tuple[str, str]:
-  address, pin = address.strip().lower(), pin.strip().lower()
+def _relay_address(address: str) -> str:
+  address = address.strip().lower()
   if not address:
-    return "", ""
+    return ""
   found = RELAY_ADDRESS.fullmatch(address)
   if not found or not 0 < int(found[2]) < 65536 or not _ip_ok(found[1]):
     raise ValueError(
       "A relay address is its host name or IP address and port, such as "
       "relay.example.net:4443."
     )
-  if not (pinned := RELAY_PIN.fullmatch(pin)):
-    raise ValueError(
-      "A relay pin is sha256: and 64 hex characters: copy it from the relay's "
-      '"relay listening" log line.'
-    )
-  return address, f"sha256:{pinned[1]}"
+  return address
+
+
+# Host networking, so the relay sees each visitor's own address and finds this
+# machine's. Binding ports under 1024 there takes root with that one capability.
+def _relay_command(key: str, domain: str) -> str:
+  suffix = f" -allow-suffix {domain}" if domain else ""
+  return (
+    f'docker build -t bouncer "{BOUNCER_SOURCE}" &&\n'
+    "{ docker rm -f bouncer-relay 2>/dev/null || true; } &&\n"
+    "docker run -d --name bouncer-relay --restart unless-stopped --network host \\\n"
+    "  --user 0:0 --cap-drop ALL --cap-add NET_BIND_SERVICE --read-only \\\n"
+    f"  -e BOUNCER_KEY={key} \\\n  bouncer relay{suffix}"
+  )
 
 
 def _ip_ok(host: str) -> bool:
@@ -803,8 +811,9 @@ def build_admin(gw) -> FastAPI:
     store.end_passcode_sign_ins(pid)
     return _done("/admin/passcodes")
 
-  def _settings_page(request, error="", status=200, new_key="", relay=None):
+  def _settings_page(request, error="", status=200, new_key="", relay_address=None):
     known = gw.frontend.status or {}
+    self_signed = bool(known.get("self_signed"))
     saved_relay = store.settings.get("relay_address", "")
     raw_relay_status = known.get("relay")
     relay_status = (
@@ -831,11 +840,12 @@ def build_admin(gw) -> FastAPI:
       acme_account=known.get("acme_account", ""),
       direct_internet=bool(store.settings.get("direct_internet")),
       relay_set=bool(saved_relay),
-      relay=relay
-      or {
-        "address": saved_relay,
-        "pin": store.settings.get("relay_pin", ""),
-      },
+      relay_address=saved_relay if relay_address is None else relay_address,
+      # Without a real certificate the relay can only go by the key.
+      relay_command=_relay_command(
+        store.settings["relay_key"], "" if self_signed else cfg.domain
+      ),
+      self_signed=self_signed,
       relay_status=relay_status,
       relay_since=_timestamp((relay_status or {}).get("since")),
       caa_record=known.get("caa_record", ""),
@@ -884,15 +894,19 @@ def build_admin(gw) -> FastAPI:
     return await _pushed(request, "/admin/settings", _settings_page)
 
   @admin.post("/admin/settings/relay")
-  async def set_relay(request: Request, address: str = Form(""), pin: str = Form("")):
+  async def set_relay(request: Request, address: str = Form("")):
     try:
-      address, pin = _relay(address, pin)
+      address = _relay_address(address)
     except ValueError as e:
-      form = {"address": address, "pin": pin}
-      return _settings_page(request, str(e), 400, relay=form)
+      return _settings_page(request, str(e), 400, relay_address=address)
     store.set_setting("relay_address", address)
-    store.set_setting("relay_pin", pin)
     log.info("relay set address=%s", address or "-")
+    return await _pushed(request, "/admin/settings", _settings_page)
+
+  @admin.post("/admin/settings/relay-key")
+  async def new_relay_key(request: Request):
+    store.new_relay_key()
+    log.info("relay key replaced")
     return await _pushed(request, "/admin/settings", _settings_page)
 
   @admin.post("/admin/web-gateways")

@@ -58,7 +58,7 @@ func newRig(t *testing.T) *rig {
 	c.Env = append(os.Environ(),
 		"RIG_DATA="+t.TempDir(), "RIG_CONTROL="+r.control, "RIG_APP="+r.echo.url.Host,
 		"RIG_PORTS="+strings.Join(ports, ","),
-		"RIG_RELAY="+r.quic, "RIG_PIN=sha256:"+r.relay.Pin(),
+		"RIG_RELAY="+r.quic, "RIG_RELAY_KEY="+relayKey,
 		"RIG_WEB_LABEL="+strings.TrimSuffix(serverName, ".example.com"),
 		"RIG_LINK_KEY="+testKey, "RIG_PASSWORD="+rigPassword, "RIG_API_TOKEN="+rigToken)
 	if os.Getenv("UV_PROJECT_ENVIRONMENT") == "" {

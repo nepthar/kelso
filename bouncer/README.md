@@ -10,13 +10,16 @@ visitor ──TLS──▶ bouncer relay (VPS) ◀══ QUIC tunnel, dialed fro
                  never decrypts
 ```
 
-- **`bouncer relay`** runs on a public host. A home proves control of its names
-  with an ordinary web server certificate; the relay then forwards visitors
-  whose TLS server name (SNI) matches, without terminating TLS. It keeps
-  nothing on disk except its identity key, `relay.key`.
+- **`bouncer relay`** runs on a public host. Homes prove they know its key;
+  the relay then forwards visitors whose TLS server name (SNI) matches one a
+  home registered, without terminating TLS. It keeps nothing on disk.
 - **`bouncer agent`** runs at home in front of an existing TLS server (Caddy,
   nginx, Traefik). It dials the relay, registers the names on its certificate,
   and forwards each visitor to `-backend`, with or without a PROXY v2 header.
+
+The relay and its homes share one key, `BOUNCER_KEY`, read from the
+environment. Make one with `openssl rand -hex 32`. With `-allow-suffix`, a home
+also needs a certificate from a public CA for each name it registers.
 
 Go programs can embed the home side directly: `tunnel.Client` is a
 `net.Listener` whose connections carry the visitor's address. The agent is a
@@ -33,8 +36,15 @@ sudo install bouncer /usr/local/bin/
 
 Point DNS for each published name at the relay. In the relay host's firewall,
 open TCP `443` for visitors, UDP `4443` for homes' QUIC tunnels, and TCP `80`
-for redirects to HTTPS. Give the relay a home for its key. A systemd unit,
-`/etc/systemd/system/bouncer-relay.service`:
+for redirects to HTTPS.
+
+Put the key in a file only root can read:
+
+```sh
+sudo sh -c 'umask 077 && mkdir -p /etc/bouncer && echo "BOUNCER_KEY=$(openssl rand -hex 32)" > /etc/bouncer/relay.env'
+```
+
+A systemd unit, `/etc/systemd/system/bouncer-relay.service`:
 
 ```ini
 [Unit]
@@ -43,12 +53,12 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=/usr/local/bin/bouncer relay -allow-suffix example.com -public-ip 203.0.113.10
+EnvironmentFile=/etc/bouncer/relay.env
+ExecStart=/usr/local/bin/bouncer relay -allow-suffix example.com
 DynamicUser=yes
-StateDirectory=bouncer
-WorkingDirectory=/var/lib/bouncer
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 Restart=always
+RestartPreventExitStatus=2
 MemoryMax=128M
 Environment=GOMEMLIMIT=80MiB
 
@@ -58,17 +68,28 @@ WantedBy=multi-user.target
 
 ```sh
 sudo systemctl enable --now bouncer-relay
-journalctl -u bouncer-relay | grep pin=
-# relay listening: tls=:443 quic=:4443 http=:80 pin=sha256:...
 ```
 
-The pin stays the same as long as `relay.key` does. For high QUIC throughput
-on Linux, raise UDP buffers: `sysctl -w net.core.rmem_max=7500000 net.core.wmem_max=7500000`.
+systemd reads `relay.env` as root before starting the relay as its own user.
+Without a leading `-` on `EnvironmentFile=`, a missing file stops the service
+rather than starting it without a key. Never put the key in an `Environment=`
+line: any user can read those. Bouncer exits with 2 when it refuses its
+settings, and `RestartPreventExitStatus=2` makes that a plain failure rather
+than a restart loop; `journalctl -u bouncer-relay` says what to fix.
+
+The relay detects its public addresses from its network interfaces. Behind
+1:1 NAT, where the public address is on no interface, pass it with
+`-public-ip 203.0.113.10`. Leave out `-allow-suffix` to let any home with the
+key register any name, for a relay only you use, or a test on one machine.
+For high QUIC throughput on Linux, raise UDP buffers:
+`sysctl -w net.core.rmem_max=7500000 net.core.wmem_max=7500000`.
 
 ## Running the agent
 
-The agent needs the certificate and key your TLS server uses, the relay's
-pin, and the ACME account the certificate was issued under:
+The agent needs the relay's key, the certificate and key your TLS server uses,
+and the ACME account the certificate was issued under. Copy the relay's
+`relay.env` line into `/etc/bouncer/agent.env`, owned by root with mode
+`0600`, then:
 
 ```ini
 [Unit]
@@ -77,13 +98,15 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
+EnvironmentFile=/etc/bouncer/agent.env
 ExecStart=/usr/local/bin/bouncer agent \
-  -relay relay.example.com:4443 -relay-pin sha256:<pin> \
+  -relay relay.example.com:4443 \
   -cert /etc/letsencrypt/live/example.com/fullchain.pem \
   -key /etc/letsencrypt/live/example.com/privkey.pem \
   -backend 127.0.0.1:8443 \
   -acme-account https://acme-v02.api.letsencrypt.org/acme/acct/<id>
 Restart=always
+RestartPreventExitStatus=2
 
 [Install]
 WantedBy=multi-user.target
@@ -93,24 +116,31 @@ It registers every name on the certificate and logs, per name, whether the
 relay accepted it and why not. When the certificate files change it opens a
 new tunnel with the renewed certificate; connections on the old tunnel carry
 on until they finish. Pass `-proxy-protocol=false` if the backend does not
-read PROXY v2 headers.
+read PROXY v2 headers. A wrong key shows as `the relay refused the key`, and
+the agent keeps retrying.
 
 ## Running with Docker
 
-The image runs as `65532:65532` with `/data` as its working directory, so
-mount a volume there to keep `relay.key`. For `bouncer agent` in Docker, ensure
-UID `65532` can read the mounted certificate and private key (or pass `--user`):
+```sh
+docker build -t bouncer "https://github.com/nepthar/kelso.git#latest:bouncer"
+
+docker run -d --name bouncer-relay --restart unless-stopped --network host --user 0:0 --cap-drop ALL --cap-add NET_BIND_SERVICE --read-only -e BOUNCER_KEY=<key> bouncer relay -allow-suffix example.com
+```
+
+The relay uses the host's network: with `-p` port mappings it would see
+Docker's addresses in place of visitors' and of its own public ones. It runs
+as root with only the capability to bind ports 80 and 443, since on the
+host's network no other user can. The key shows in `docker inspect`, to
+anyone who can run docker and so is root already. Behind 1:1 NAT, add
+`-public-ip`.
+
+For the agent, ensure UID `65532` can read the mounted certificate and private
+key (or pass `--user`):
 
 ```sh
-docker build -t bouncer .
-
-docker run -d --name bouncer-relay --restart unless-stopped \
-  -p 80:80/tcp -p 443:443/tcp -p 4443:4443/udp -v bouncer-data:/data \
-  bouncer relay -allow-suffix example.com -public-ip 203.0.113.10
-
 docker run -d --name bouncer-agent --restart unless-stopped --network host \
-  -v /etc/letsencrypt:/certs:ro \
-  bouncer agent -relay relay.example.com:4443 -relay-pin sha256:<pin> \
+  -e BOUNCER_KEY=<key> -v /etc/letsencrypt:/certs:ro \
+  bouncer agent -relay relay.example.com:4443 \
     -cert /certs/live/example.com/fullchain.pem -key /certs/live/example.com/privkey.pem \
     -backend 127.0.0.1:8443 \
     -acme-account https://acme-v02.api.letsencrypt.org/acme/acct/<id>
@@ -120,17 +150,38 @@ docker run -d --name bouncer-agent --restart unless-stopped --network host \
 
 - **The relay never sees plaintext.** TLS runs end to end between the visitor
   and home. The relay sees server names, addresses and traffic volume.
-- **A home proves its names with a certificate.** The relay verifies the
-  chain for server authentication (the usual web certificate, no client EKU
-  needed) against system roots or `-roots`, and TLS 1.3 proves the home holds
-  the key. A name is served only if the certificate covers it, it is under
-  `-allow-suffix`, its DNS points at the relay (`-verify-dns`) and its CAA
-  records pass (`-verify-caa`). The tunnel closes when the certificate
-  expires.
+- **The key proves each side to the other.** After the QUIC handshake, the
+  home sends an HMAC of that TLS session's exported keying material under the
+  key; the relay answers with its own only if the home's was right. The key
+  is never sent, and a proof is good for that one session, so no one between
+  home and relay can pass it on. The relay's certificate is a throwaway made
+  at each start: the key, not the certificate, is what the home trusts.
+  Without the key, someone between home and relay can learn neither names nor
+  visitors, nor invent visitor addresses.
+- **The home proves first**, so a stranger gets nothing to guess the key
+  from offline. A wrong key is logged with the address it came from. Use a
+  key from `openssl rand -hex 32`; shorter than 32 characters is refused.
+- **`-allow-suffix` adds certificates.** A home must then also present a
+  certificate for each name, chaining to a system CA, for server
+  authentication (the usual web certificate). TLS 1.3 proves the home holds
+  its private key. Each name must be under the suffix, its DNS must point at
+  the relay, and its CAA records must allow only `dns-01`. The tunnel closes
+  when the certificate expires. The key is checked first: a stranger learns
+  nothing about which certificates the relay accepts.
+- **Someone with a leaked key** can, without `-allow-suffix`, claim any name.
+  The newest claim wins, so they then receive that name's visitors, though
+  not their plaintext, since they hold no certificate a visitor trusts. A CA
+  that validates over the network (HTTP-01, TLS-ALPN-01) would reach them too,
+  and could issue them one. The CAA record below stops that. With
+  `-allow-suffix` they also need a certificate for the name, so they can
+  claim only names they could already get certificates for. In either mode
+  they can pose as the relay to a home whose traffic they can intercept. Make
+  a new key and give it to the relay and every home.
 - **Lock certificate issuance with CAA.** DNS for a published name points at
-  the relay, so whoever controls the relay could pass an HTTP-01 or
-  TLS-ALPN-01 challenge and get a certificate of their own. A CAA record that
-  allows only `dns-01`, from your ACME account, stops that:
+  the relay, so whoever controls the relay, or holds the key of a relay
+  without `-allow-suffix`, could pass an HTTP-01 or TLS-ALPN-01 challenge and
+  get a certificate of their own. A CAA record that allows only `dns-01`,
+  from your ACME account, stops that:
 
   ```text
   example.com. CAA 0 issue "letsencrypt.org; validationmethods=dns-01; accounturi=https://acme-v02.api.letsencrypt.org/acme/acct/<id>"
@@ -143,17 +194,14 @@ docker run -d --name bouncer-agent --restart unless-stopped --network host \
   `dns-01` or for another account. Parameter names must be lowercase and
   appear once. The error names the record to add, change or remove. The
   agent will not start without `-acme-account` unless you pass `-skip-caa`.
-  The relay checks the same records, but it cannot know which CA or account
-  is yours, so it only catches records that allow other validation methods
-  or no CAA at all; the agent's check is the one that protects you from a
-  compromised relay.
+  A relay with `-allow-suffix` checks the same records, but it cannot know
+  which CA or account is yours, so it only catches records that allow other
+  validation methods or no CAA at all; the agent's check is the one that
+  protects you from a compromised relay.
 - **CAA lookups go to public resolvers** (`-caa-resolvers`, by default
   Cloudflare, Google and Quad9), because a home's split DNS may answer
   differently from what a CA sees. A lookup that fails, times out or returns
   SERVFAIL refuses the name.
-- **Pin the relay.** `-relay-pin` stops anyone between home and relay from
-  impersonating it and inventing visitor addresses. `-relay-ca` is the
-  alternative for a relay with a CA-signed `-cert`.
 - **The visitor address is what the relay observed.** Trust it as far as you
   trust the relay, and never treat a relayed visitor as local because the
   address looks local: behind CGNAT, strangers share your public address.
@@ -175,9 +223,14 @@ from its own dead tunnel at once. An exact name wins over a wildcard.
 
 The relay bounds what a home can make it hold: 100 names, 64 filters and 1024
 CIDRs per tunnel, 64 KiB per control message, one control stream per tunnel,
-four tunnels per certificate key, `-max-tunnels` tunnels and `-max-conns`
-visitor connections, `-max-conns-per-address` from one address. A tunnel that
-has no name accepted within 10 seconds is closed.
+four tunnels per certificate key with `-allow-suffix`, `-max-tunnels` tunnels
+and `-max-conns` visitor connections, `-max-conns-per-address` from one
+address. A tunnel that has no name accepted within 10 seconds is closed.
+
+A connection that has not yet proved the key takes no `-max-tunnels` slot. It
+has 5 seconds to do so, and the relay lets 32 wait at once, 4 from one
+address (or IPv6 /64); a stranger can therefore delay new tunnels, but not
+take over or close existing ones.
 
 Visitors that stop reading can make the relay hold up to 32 MiB for each
 tunnel. With the default limits and one tunnel, the relay stays under 128 MB
@@ -198,14 +251,9 @@ line for every visitor, with their address.
 | `-tls` | `:443` | TCP address for visitors' TLS connections |
 | `-quic` | `:4443` | UDP address for homes' QUIC tunnels |
 | `-http` | `:80` | TCP address for HTTP to HTTPS redirects (`""` disables) |
-| `-key` | `relay.key` | identity key, created if missing; the pin comes from it |
-| `-cert` | | optional CA-signed certificate for `-key`, instead of a self-signed one |
-| `-roots` | system | PEM file of CAs that home certificates must chain to |
-| `-allow-suffix` | | comma-separated domains homes may register names under |
-| `-verify-dns` | `true` | refuse names whose DNS does not point here (a wildcard checks `_bouncer-check.<domain>` or `<domain>`) |
-| `-public-ip` | detected | comma-separated public addresses for `-verify-dns` |
-| `-verify-caa` | `true` | refuse names whose CAA records allow issuance without `dns-01` |
-| `-caa-resolvers` | public | comma-separated DNS servers for CAA lookups |
+| `-allow-suffix` | | comma-separated domains homes may register names under; each name then also needs a certificate, DNS pointing here (a wildcard checks `_bouncer-check.<domain>` or `<domain>`) and CAA allowing only `dns-01` |
+| `-public-ip` | detected | comma-separated public addresses DNS must point to, with `-allow-suffix` |
+| `-caa-resolvers` | public | comma-separated DNS servers for CAA lookups, with `-allow-suffix` |
 | `-sni-timeout` | `5s` | time a visitor has to send its ClientHello |
 | `-idle` | `2m` | close a visitor connection idle this long (`0` disables) |
 | `-stats-interval` | `1h` | log traffic stats this often, when there were any visitors (`0` disables) |
@@ -223,17 +271,14 @@ line for every visitor, with their address.
 | `-key` | required | PEM private key for `-cert` |
 | `-backend` | required | local TLS server, e.g. `127.0.0.1:8443` |
 | `-proxy-protocol` | `true` | send a PROXY v2 header to `-backend` |
-| `-relay-pin` | | relay pin (`sha256:<hex>`) from its log |
-| `-relay-ca` | | PEM file of CAs for a relay with a CA-signed certificate |
-| `-insecure-relay` | `false` | do not verify the relay |
 | `-acme-account` | required | ACME account URI that CAA must name |
 | `-caa-issuer` | `letsencrypt.org` | the only CA that CAA may allow to issue; it must enforce `validationmethods` and `accounturi` |
 | `-caa-resolvers` | public | comma-separated DNS servers for CAA lookups |
 | `-skip-caa` | `false` | register names without checking CAA |
 | `-idle` | `2m` | close a connection idle this long (`0` disables) |
 
-With none of `-relay-pin`, `-relay-ca` and `-insecure-relay`, the relay needs
-a certificate from a system CA for the host in `-relay`.
+Both read `BOUNCER_KEY` from the environment and remove it; there is no flag
+for it.
 
 ## Development
 
