@@ -6,9 +6,9 @@
 #   ./dev.sh preview admin [PORT]     serve the admin page with made-up data
 #   ./dev.sh start                    load and start this folder as a dev app
 #
-# gw/ is the app's `app` volume: deploy copies it to the host and the app
-# mounts it read-only. Anything a tool writes there travels with it, so the
-# virtualenv lives outside the bundle.
+# gw/ and fe/ are the app's `app` volumes: deploy copies them to the host and
+# the app mounts them read-only. Anything a tool writes there travels with them,
+# so the virtualenv lives outside the bundle.
 set -eu
 
 bundle=$(cd "$(dirname "$0")" && pwd)

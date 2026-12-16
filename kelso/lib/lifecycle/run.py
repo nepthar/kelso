@@ -100,7 +100,7 @@ def start(
 
     if not paths.compose_path.is_file():
       raise ValueError(f"App {app} is not loaded; run `kelso load {app}` first")
-    compose = write_compose(spec, run_data, ctx)
+    write_compose(spec, run_data, ctx)
 
     store = ctx.app_store(app)
     store.clear_flags(ROUTES_UNPUBLISHED)
@@ -117,16 +117,13 @@ def start(
     # loading does not touch these -- takes effect now.
     link_host_volumes(spec, run_data)
     write_kproxy_rules(run_data)
-    for name, service in compose["services"].items():
-      if "build" not in service or image_exists(service["image"]):
-        continue
-      if name == kproxy.KPROXY_SERVICE:
-        logger.info(
-          "Building kproxy, the proxy apps behind kproxy reach the network "
-          "through. This happens once per kelso version and takes about a minute."
-        )
-      else:
-        logger.info("Building %s's %s image from its source in the bundle.", app, name)
+    if run_data.restricted is not None and not image_exists(
+      kproxy.image_tag(run_data.restricted.source)
+    ):
+      logger.info(
+        "Building kproxy, the proxy apps behind kproxy reach the network through. "
+        "This happens once per kelso version and takes about a minute."
+      )
 
     try:
       docker_run_command(
@@ -138,7 +135,7 @@ def start(
       )
     except DockerError as e:
       _start_failed(app, ctx)
-      raise ValueError(str(e)) from e
+      raise ValueError(f"{e}\nCheck `kelso logs {app}`.") from e
 
     try:
       if unreachable is None:
@@ -194,7 +191,8 @@ def compose_env(app_id: AppID, ctx: KelsoCtx) -> dict[str, str]:
 
 WATCH_SECONDS = 5 * 60
 
-_PLACEHOLDER = re.compile(r"(?<!\$)\$\{([A-Za-z_][A-Za-z0-9_]*)")
+# `$$` is compose's literal dollar, so pairs are consumed left to right.
+_PLACEHOLDER = re.compile(r"\$(?:\$|\{?([A-Za-z_][A-Za-z0-9_]*))")
 
 
 def blank_env(run_path: Path) -> dict[str, str]:
@@ -202,7 +200,7 @@ def blank_env(run_path: Path) -> dict[str, str]:
     text = (run_path / "compose.yml").read_text()
   except FileNotFoundError:
     return {}
-  return dict.fromkeys(_PLACEHOLDER.findall(text), "")
+  return dict.fromkeys(filter(None, _PLACEHOLDER.findall(text)), "")
 
 
 def logs(app_id: AppID, extra_args: list[str], ctx: KelsoCtx) -> None:

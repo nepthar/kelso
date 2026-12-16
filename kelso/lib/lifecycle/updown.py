@@ -6,6 +6,7 @@ from kelso.lib.apps import AppID
 from kelso.lib.docker import KelsoRunUnitStatus, load_kelso_run_unit_status
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.run import start, stop
+from kelso.lib.observations import finished_one_shots
 from kelso.lib.options import (
   ALWAYS,
   APP_RUN_GROUPS,
@@ -122,7 +123,10 @@ def _up(ctx: KelsoCtx, run_groups: tuple[str, ...], wait: float | None) -> list[
       # docker leaves a unit it stopped cleanly at shutdown down, so some
       # units running does not mean the app is.
       units = ctx.run_state(app).containers
-      if units and all(unit.state.lower() == "running" for unit in units):
+      done = finished_one_shots(units, ctx.require_loaded_spec(app).one_shots)
+      if _running(units) and all(
+        unit.state.lower() == "running" or unit.run_unit in done for unit in units
+      ):
         logger.info("  %s: already running", app)
         return True
       if load_run_data(ctx.require_loaded_spec(app), ctx).start_blockers:
@@ -209,15 +213,15 @@ def ensure_ready(
     ", ".join(f"{u.run_unit}: {u.status or u.state}" for u in units)
     or "no containers running"
   )
-  back = (
-    f" To go back, run `kelso stop {app} && kelso restore {app} {backup}`."
-    if backup
-    else ""
-  )
+  back = f" {go_back(app, backup)}" if backup else ""
   logs_hint = logs_cmd or f"kelso logs {app}"
   raise RuntimeError(
     f"{app} did not become healthy ({detail}). Check `{logs_hint}`.{back}"
   )
+
+
+def go_back(app: AppID, backup: str) -> str:
+  return f"To go back, run `kelso stop {app} && kelso restore {app} {backup}`."
 
 
 def _ready(units: tuple[KelsoRunUnitStatus, ...], settled: bool) -> bool:

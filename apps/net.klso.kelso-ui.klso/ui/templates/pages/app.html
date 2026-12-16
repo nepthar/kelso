@@ -200,7 +200,7 @@
 {% set state = unit.get('state') %}
 <div role="tabpanel" id="unit-{{ loop.index }}" aria-labelledby="tab-unit-{{ loop.index }}" tabindex="0"{% if not loop.first %} hidden{% endif %}>
   <div class="card-body">
-    <div class="row">{{ status(state or 'not created', 'ok' if state in ('running', 'finished') else ('warning' if state in ('restarting', 'unhealthy', 'dead') else '')) }}<span class="muted mono">{{ unit.image or 'built from ' ~ unit.build ~ '/' }}</span></div>
+    <div class="row">{{ status(state or 'not created', 'ok' if state in ('running', 'finished') else ('warning' if state in ('restarting', 'unhealthy', 'dead') else '')) }}<span class="muted mono">{{ unit.image }}</span></div>
     {% if unit.get('command') %}<div class="muted mono">$ {{ unit.command|join(' ') }}</div>{% endif %}
   </div>
   {% if unit.get('environment') %}

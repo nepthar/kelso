@@ -1,8 +1,6 @@
 import json
 from pathlib import Path
 
-import pytest
-
 MANIFEST = """\
 [app]
 version = "1.0"
@@ -122,30 +120,14 @@ def test_a_markdown_bundle_is_checked_the_same_way(kelso_env):
   assert _check(kelso_env, bundle) == (0, {"problems": [], "warnings": []})
 
 
-@pytest.mark.parametrize("markdown", [False, True])
-def test_a_build_folder_without_a_dockerfile_is_a_problem(kelso_env, markdown):
-  manifest = MANIFEST.replace('image = "python:3.12-alpine"', 'build = "app"')
-  if markdown:
-    bundle = kelso_env.root / "checked.klso.md"
-    bundle.write_text(
-      f'```toml klso_path="manifest.toml"\n{manifest}```\n\n'
-      f'```sh klso_path="app/start.sh:+x"\n{START}```\n'
-    )
-    fix = "Add a file block for app/Dockerfile, or fix build."
-  else:
-    bundle = _bundle(kelso_env.root, manifest)
-    fix = "has no Dockerfile. Add one, or fix build."
-
+def test_self_linking_bundle_fails_check_and_load_cleanly(kelso_env):
+  bundle = _bundle(kelso_env.root, MANIFEST)
+  (bundle / "loop").symlink_to(".")
   code, found = _check(kelso_env, bundle)
   assert code == 1
-  assert found["problems"][0]["subject"] == "[run.main]"
-  assert fix in found["problems"][0]["message"]
+  assert "loops back inside the bundle" in found["problems"][0]["message"]
 
-  dockerfile = "FROM python:3.12-alpine\nCOPY . /app\n"
-  if markdown:
-    bundle.write_text(
-      f'{bundle.read_text()}\n```docker klso_path="app/Dockerfile"\n{dockerfile}```\n'
-    )
-  else:
-    (bundle / "app" / "Dockerfile").write_text(dockerfile)
-  assert _check(kelso_env, bundle) == (0, {"problems": [], "warnings": []})
+  loaded = kelso_env.run("load", str(bundle))
+  assert loaded.returncode == 1
+  assert "loops back inside the bundle" in loaded.stderr
+  assert "Traceback" not in loaded.stderr

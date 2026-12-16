@@ -5,6 +5,12 @@ kelso knows about an app; the compose file, run directory and volume links are
 generated from it. For a manifest built from nothing, read the
 [case study](case_study.md).
 
+Loading copies a bundle folder under `app_bundle/`, and the copy follows links.
+So `kelso load` refuses a bundle with a link that leads out of it, points at
+nothing, or loops back into itself. Remove the link, or copy what it points to
+into the bundle. A `--dev` app is not copied, so its folder may hold such links,
+such as a `.venv`.
+
 It is TOML. Unknown sections and keys are refused, so a typo fails at load.
 
 ---
@@ -40,8 +46,7 @@ reach each other by unit name as hostname, on a private network kelso creates.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `image` | string | `image` or `build` | Pin a tag. With `latest`, kelsod checks daily for a newer build, `kelso ps` shows `(newer image)`, and `kelso update` pulls it. |
-| `build` | string | `image` or `build` | A folder in the bundle holding a `Dockerfile`, as in `"web"`, to build the image from instead. See [Building an image](#building-an-image). |
+| `image` | string | **required** | Pin a tag. With `latest`, kelsod checks daily for a newer build, `kelso ps` shows `(newer image)`, and `kelso update` pulls it. |
 | `cmd` | list of strings | image default | Overrides the image's command. Passed as written: a `$VAR` is the container's to expand, not kelso's or compose's. |
 | `volumes` | `{ <volume> = "<path in container>" }` | `{}` | Every name must be declared in `[volumes]`. Nothing may go under `/kelso` (reserved). |
 | `env` | `{ KEY = "value" }` | `{}` | `${…}` placeholders are substituted; see [Substitution in `env`](#substitution-in-env). |
@@ -66,26 +71,38 @@ image   = "docker.io/mongo:8.0.11"
 volumes = { db_data = "/data/db" }
 ```
 
-### Building an image
+### Compiling the app's own source
 
-`build = "web"` builds the unit's image on the host, with docker, from the
-bundle's `web/` folder. The folder must be inside the bundle: no `..`, no
-leading `/`, and no link out of it. `kelso load` refuses one without a
-`Dockerfile`. A `.klso.md` bundle holds the folder as text blocks under it, as
-in `klso_path="web/Dockerfile"`; a binary file needs a bundle folder.
+An app compiles its own source with a one-shot unit that runs before the
+others. Here `build` compiles the Go source the bundle ships in `src/` into a
+`data` volume, which is backed up, and `main` runs the result:
 
-The image is named `kelso-<app>-<unit>:<digest>` with every dot as `-`, such as
-`kelso-net-klso-photos-web:3f0bc59452e5`. The digest is taken over every
-file in the folder: its name, bytes and mode. The first start builds it, and a
-start reuses it until the folder changes. A loaded app builds from its copy
-under `app_bundle/`; a `--dev` app builds from the bundle folder itself, so an
-edit followed by `kelso restart` builds again. `kelso update` builds before it
-stops the app, with `--pull` for a newer base image, so a failed build leaves
-the app running. `kelso cleanup` keeps each loaded app's current build and
-lists older ones.
+```toml
+[volumes]
+src = { kind = "app" }
+bin = { kind = "data" }
+go_cache = { kind = "temp" }
 
-The build runs the Dockerfile's steps on the host, and they can download from
-the internet whatever the app's network mode. The access card says so.
+[run.build]
+image   = "golang:1.27.3-alpine"
+cmd     = ["/src/build.sh"]
+restart = "no"
+volumes = { src = "/src", bin = "/out", go_cache = "/cache" }
+env     = { GOCACHE = "/cache/build", GOMODCACHE = "/cache/mod" }
+
+[run.main]
+image   = "docker.io/library/alpine:3.25.1"
+cmd     = ["/app/server"]
+volumes = { bin = "/app" }
+compose = { depends_on = { build = { condition = "service_completed_successfully" } } }
+```
+
+`build.sh` hashes the source, `uname -m` and `go version`, and exits at once
+when the hash matches the one it wrote beside the program last time, so only a
+start after a change compiles. `main` starts only after `build` exits
+successfully, so `kelso start` returns once the compile has finished and `main`
+has started. [kelso-gw](../apps/net.klso.kelso-gw.klso/manifest.toml) does
+this, with `fe/build.sh`.
 
 ## `[volumes]`
 
@@ -788,7 +805,7 @@ soft = 10032
 hard = 10032
 ```
 
-**Keys kelso generates are refused:** `image`, `build`, `volumes`, `ports`, `labels`,
+**Keys kelso generates are refused:** `image`, `volumes`, `ports`, `labels`,
 `environment`, `command`, `hostname`, `restart`, `network_mode`,
 `healthcheck`, `mem_limit`, `cpus`, and `dns` and `networks` (kproxy needs
 them). Use the manifest fields instead.
@@ -845,10 +862,11 @@ kelso load <app>         # parse errors, one list, with the key that caused each
 
 `kelso check` reads a bundle folder or `.klso.md` file and lists its problems
 together: a manifest kelso would refuse, an `app` volume whose files are
-missing, a start script missing or not executable. It exits 1 when there are
-any. Warnings are guesses and exit 0: an image with no version, a server that
-seems to listen on loopback, a route on a port nothing in the bundle mentions.
-`--json` prints both lists as `{subject, message}` records.
+missing, a link that loading would refuse, a start script missing or not
+executable. It exits 1 when there are any. Warnings are guesses and exit 0: an
+image with no version, a server that seems to listen on loopback, a route on a
+port nothing in the bundle mentions. `--json` prints both lists as
+`{subject, message}` records.
 
 `kelso status APP` on an unloaded app reads the manifest it *would* load from:
 the fastest way to see whether an edit did what you meant.

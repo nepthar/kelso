@@ -81,9 +81,6 @@ volumes = { media = "/media", drop = "/drop" }
 routes = { admin = { port = "8443", scheme = "https", admin = true } }
 ports = { stun = { port = "3478:3478/udp" }, sync = { port = "8384" } }
 compose = { privileged = true }
-
-[run.web]
-build = "web"
 """,
   )
 
@@ -96,12 +93,6 @@ build = "web"
     ),
     ("caution", "Host access", "drop: not bound yet (read/write)"),
     ("caution", "Outbound", "open — reaches any internet or LAN host, unlogged"),
-    (
-      "caution",
-      "Build",
-      "web: builds its image here from its own source in web; the build can "
-      "download from the internet",
-    ),
     ("caution", "Inbound", "stun: main:3478/udp on host port 3478"),
     ("caution", "Inbound", "sync: main:8384/tcp"),
     ("info", "Host access", "media: not bound yet (read-only)"),
@@ -276,9 +267,6 @@ volumes = { media = "/media" }
 connections = ["admin"]
 compose = { privileged = true }
 ports = { dns = { port = "53/udp" } }
-
-[run.web]
-build = "web"
 """
   host = '[app]\nversion = "1.0"\nnetwork_mode = "host"\n[run.main]\nimage = "alpine"\n'
   found = set()
@@ -297,5 +285,4 @@ build = "web"
     ("connections", "lan"),
     ("run", "main", "compose", "privileged"),
     ("run", "main", "ports", "dns"),
-    ("run", "web", "build"),
   }

@@ -20,7 +20,6 @@ from kelso.lib.lifecycle.rootfs import ROOTFS_IMAGE, run_as_root
 from kelso.lib.metric import record_app_volume_sizes
 from kelso.lib.observations import AppObservation, observe
 from kelso.lib.restic import RESTIC_IMAGE
-from kelso.lib.run_layout import build_repo, build_tag
 
 Kind = Literal["incomplete restore", "image", "temp and logs", "routes"]
 
@@ -185,25 +184,14 @@ def _unused_images(ctx: KelsoCtx) -> list[DockerImage]:
   named = {_normal(ROOTFS_IMAGE), _normal(RESTIC_IMAGE.partition("@")[0])}
   if (source := kproxy.source_dir()) is not None:
     named.add(_normal(kproxy.image_tag(source)))
-  # Any tag of these is kept.
-  repos = set()
   for raw_id in ctx.config.run_root.iterdir() if ctx.config.run_root.is_dir() else ():
     spec = ctx.loaded_spec(raw_id.name)
-    if spec is None:
-      continue
-    root = ctx.dev_source(spec.app) or ctx.loaded_paths(spec.app).bundle_path_in_run
-    for name, unit in spec.run_units.items():
-      if unit.image is not None:
-        named.add(_normal(unit.image))
-        continue
-      try:
-        named.add(build_tag(spec.app, name, root / str(unit.build)))
-      except ValueError:
-        repos.add(build_repo(spec.app, name))
+    if spec is not None:
+      named |= {_normal(unit.image) for unit in spec.run_units.values()}
   used = container_images()
   keep = named | {_normal(ref) for ref in used}
   # A reference pinned by digest keeps every tag of its repository.
-  pinned = repos | {ref.split("@")[0] for ref in keep if "@" in ref}
+  pinned = {ref.split("@")[0] for ref in keep if "@" in ref}
 
   unused = []
   for image in list_images():

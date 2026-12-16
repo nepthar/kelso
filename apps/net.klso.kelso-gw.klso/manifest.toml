@@ -29,6 +29,9 @@ venv       = { kind = "temp", desc = "virtual env, dependencies" }
 data       = { kind = "data", desc = "gateway.db: routes, passcodes and sessions" }
 acme       = { kind = "data", desc = "The domain's certificates and their Let's Encrypt account" }
 admin_cert = { kind = "temp", desc = "The admin page's self-signed certificate" }
+fe         = { kind = "app", src = "fe", desc = "The frontend's Go source" }
+fe_bin     = { kind = "data", desc = "The frontend, compiled from fe, and a hash of what it was compiled from" }
+go_cache   = { kind = "temp", desc = "Go's module and build caches, and its scratch files while compiling" }
 
 [connections]
 sign_in = { kind = "kelso.sign_in", desc = "Starts app sign-ins for apps whose bundle declares [sign_in.<route>]" }
@@ -52,6 +55,7 @@ extra_hosts = ["host.docker.internal:host-gateway"]
 user        = "65534:1000"
 read_only   = true
 cap_drop    = ["ALL"]
+depends_on  = { build = { condition = "service_completed_successfully" } }
 tmpfs       = ["/tmp"]
 
 [run.main.env]
@@ -73,13 +77,29 @@ UV_NO_CACHE            = "1"
 [run.main.ports]
 metrics = { port = "8002", type = "prometheus", desc = "Request and sign-in counts, collected by kelso" }
 
+# Compiles the frontend into fe_bin, or does nothing if it is up to date.
+[run.build]
+image   = "golang:1.27.3-alpine"
+cmd     = ["/src/build.sh"]
+restart = "no"
+volumes = { fe = "/src", fe_bin = "/out", go_cache = "/cache" }
+env     = { GOCACHE = "/cache/build", GOMODCACHE = "/cache/mod" }
+
+[run.build.compose]
+# Root, so the frontend it leaves in fe_bin is one proxy, as 65534, can run but
+# not replace.
+user      = "0:0"
+read_only = true
+cap_drop  = ["ALL"]
+
 [run.proxy]
-build = "fe"
+image = "docker.io/library/alpine:3.25.1"
+cmd   = ["/fe/bin/frontend"]
 mem_limit = "192m"
-volumes = { acme = "/acme", admin_cert = "/admin-cert" }
+volumes = { acme = "/acme", admin_cert = "/admin-cert", fe_bin = "/fe" }
 # The frontend serves it with the self-signed certificate it keeps in admin_cert.
 routes  = { main = { port = "8443", scheme = "https", admin = true, desc = "The admin page" } }
-healthcheck = ["/frontend", "healthcheck"]
+healthcheck = ["/fe/bin/frontend", "healthcheck"]
 
 [run.proxy.env]
 GW_LINK_KEY       = "${link_key}"
@@ -105,3 +125,4 @@ extra_hosts = ["host.docker.internal:host-gateway"]
 user        = "65534:65534"
 read_only   = true
 cap_drop    = ["ALL"]
+depends_on  = { build = { condition = "service_completed_successfully" } }
