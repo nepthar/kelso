@@ -351,6 +351,16 @@ func TestRulesAtTheRelay(t *testing.T) {
 		_, _, err := w.getVia(w.throughRelay(false, ""), "https://open.example.com/")
 		return err != nil // the frontend would answer 403
 	})
+	// The tunnel protocol takes no expiry this far off.
+	doc.Rules = []ruleDoc{{ID: "r-far", When: whenDoc{Hosts: []string{"tlsapp.example.com"}}, ExpiresAt: new(time.Now().AddDate(200, 0, 0))}}
+	w.mustPush(doc)
+	testkit.Eventually(t, "the tunnel open without the refused filter", func() bool {
+		resp, _, err := w.getVia(w.throughRelay(false, ""), "https://open.example.com/")
+		return err == nil && resp.StatusCode == 200
+	})
+	if resp, _, err := w.getVia(w.throughRelay(false, ""), "https://tlsapp.example.com/"); err != nil || resp.StatusCode != 403 {
+		t.Errorf("the frontend enforcing the refused filter's rule: %v %v", resp, err)
+	}
 	if resp, _ := w.get("https://tlsapp.example.com/lan"); resp.StatusCode != 200 {
 		t.Errorf("a LAN visitor: %d", resp.StatusCode)
 	}

@@ -64,7 +64,8 @@ type Config struct {
 
 	// Dropped, if set, is told how many more visitors a filter has dropped,
 	// each time the relay reports. Unlike Status.Counters, which start again
-	// with each tunnel, these add up.
+	// with each tunnel, these add up. Calls can overlap while a renewal runs
+	// two tunnels.
 	Dropped func(filterID string, n uint64)
 
 	Logger *log.Logger

@@ -62,6 +62,11 @@ def _token(gateway, scope):
       " for visitors from the internet",
     ),
     (
+      {"addresses": ["::ffff:203.0.113.7/128", "203.0.113.7", "::ffff:10.0.0.0/104"]},
+      {"addresses": ["203.0.113.7/32", "10.0.0.0/8"]},
+      "Block requests from 203.0.113.7/32 or 10.0.0.0/8, for visitors from the internet",
+    ),
+    (
       {"methods": ["put", "delete"], "user_agent": "sqlmap", "hosts": []},
       {"methods": ["PUT", "DELETE"], "user_agent": "sqlmap"},
       'Block PUT or DELETE requests with a user agent containing "sqlmap",'
@@ -91,6 +96,8 @@ def test_a_rule_is_normalised_and_said_in_one_sentence(when, normalised, summary
     ({"methods": [], "path": ""}, "at least one condition"),
     ({"query": "x"}, "no condition query"),
     ({"addresses": ["203.0.113.300"]}, "203.0.113.300 is not an address"),
+    ({"addresses": ["fe80::1%eth0"]}, "not an address"),
+    ({"addresses": ["fe80::1%eth0/128"]}, "not an address"),
     ({"addresses": [f"10.0.{i // 256}.{i % 256}" for i in range(257)]}, "256"),
     ({"hosts": ["a b"]}, "not a host name"),
     ({"methods": ["GET;"]}, "not a method"),

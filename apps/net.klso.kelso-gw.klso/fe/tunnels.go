@@ -50,6 +50,20 @@ func registered(names []string, p relayPlan) string {
 	return fmt.Sprint(names, p.filters, p.deadlines)
 }
 
+// register gives c its names and rules. Filters c refuses are left out: the
+// frontend enforces every rule, so they must not take apps offline.
+func (t *tunnels) register(c *tunnel.Client, names []string, p relayPlan, now time.Time) error {
+	err := c.Set(names, p.timed(now))
+	if err == nil {
+		return nil
+	}
+	if bare := c.Set(names, nil); bare != nil {
+		return bare
+	}
+	t.log.Printf("the relay applies no rules for %s: %v", strings.Join(names, ", "), err)
+	return nil
+}
+
 func newTunnels(domain string, c *certs) *tunnels {
 	return &tunnels{
 		domain:   domain,
@@ -132,7 +146,7 @@ func (t *tunnels) follow(ctx context.Context, rt *routing) {
 		}
 		p := planRelay(rules, want[certName], now)
 		if next := registered(want[certName], p); next != tc.sent {
-			if err := tc.Set(want[certName], p.timed(now)); err != nil {
+			if err := t.register(tc.Client, want[certName], p, now); err != nil {
 				t.log.Printf("closing the tunnel for %s: %v", certName, err)
 				t.drop(certName)
 				continue
@@ -163,11 +177,13 @@ func (t *tunnels) follow(ctx context.Context, rt *routing) {
 				return nil, errors.New("the certificate for " + certName + " is not valid now")
 			},
 			Names:    names,
-			Filters:  p.timed(now),
 			CheckCAA: t.checkCAA,
 			Dropped:  t.dropped,
 			Logger:   t.log,
 		})
+		if err == nil {
+			err = t.register(client, names, p, now)
+		}
 		if err != nil {
 			t.log.Printf("cannot open a tunnel for %s: %v", strings.Join(names, ", "), err)
 			continue

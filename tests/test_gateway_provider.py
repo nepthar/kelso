@@ -86,7 +86,7 @@ class _FakeKelsoGw:
     token = (headers or {}).get("Authorization", "")
     self.calls.append((method, path, json if params is None else params, token))
     if path.startswith(("/api/requests", "/api/rules")):
-      return self._live(method, path, json)
+      return self._live(method, path, json, params)
     if method == "GET" and path == "/api/routes":
       return _resp(
         200,
@@ -125,8 +125,10 @@ class _FakeKelsoGw:
         return _resp(200, {"ok": True})
     return _resp(404, {"error": "not found"})
 
-  def _live(self, method: str, path: str, body: dict | None):
+  def _live(self, method: str, path: str, body: dict | None, params: dict | None):
     if path == "/api/requests":
+      if (params or {}).get("address") == "nope":
+        return _resp(400, {"error": "nope is not an address or a range."})
       return _resp(200, {"cursor": "7", "requests": [REQUEST]})
     if path == "/api/rules":
       if method == "GET":
@@ -402,17 +404,24 @@ def test_gateway_block_previews_and_asks_before_adding_a_rule(host, monkeypatch)
   assert "not sent" in _ok(host, "gateway", "rules")
 
 
-@pytest.mark.parametrize("command", ["preview", "block"])
-def test_gateway_exits_2_when_the_gateway_refuses_a_condition(
-  host, monkeypatch, command
+@pytest.mark.parametrize(
+  "argv, problem",
+  [
+    (["preview", "--path", "/a//b"], "more than one path"),
+    (["block", "--path", "/a//b"], "more than one path"),
+    (["requests", "--address", "nope"], "nope is not an address"),
+  ],
+)
+def test_gateway_exits_2_when_the_gateway_refuses_the_input(
+  host, monkeypatch, argv, problem
 ):
   fake = _fake_gw(monkeypatch)
   _ok(host, "load", GATEWAY_APP)
 
-  refused = host.run("gateway", command, "--path", "/a//b")
+  refused = host.run("gateway", *argv)
 
   assert refused.returncode == 2
-  assert "more than one path" in refused.stderr
+  assert problem in refused.stderr
   assert not fake.rules
 
 

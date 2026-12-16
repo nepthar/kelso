@@ -75,8 +75,14 @@ def normalise(when) -> dict:
     nets = []
     for address in addresses:
       try:
+        if "%" in address:
+          raise ValueError
         key = throttle.address_key(address)
-        nets.append(str(ipaddress.ip_network(key, strict=False)))
+        net = ipaddress.ip_network(key, strict=False)
+        mapped = getattr(net.network_address, "ipv4_mapped", None)
+        if mapped and net.prefixlen >= 96:
+          net = ipaddress.ip_network((mapped, net.prefixlen - 96))
+        nets.append(str(net))
       except ValueError:
         raise ValueError(
           f"{address} is not an address or a range such as 203.0.113.0/24."

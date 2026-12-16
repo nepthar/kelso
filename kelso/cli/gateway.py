@@ -180,6 +180,16 @@ def _requests_table(entries: list[dict[str, Any]]) -> str:
   return tabulate(rows, headers=headers, tablefmt="simple")
 
 
+# Input the gateway refuses exits 2, as one refused here does.
+@contextmanager
+def _refusals():
+  try:
+    yield
+  except GatewayProviderRefused as e:
+    raise Refused(str(e)) from e
+
+
+@_refusals()
 def run_requests(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if args.limit is not None and not 1 <= args.limit <= 1000:
     raise Refused("--limit must be between 1 and 1000.")
@@ -241,15 +251,6 @@ def _describe_preview(preview: dict[str, Any], *, file=None) -> None:
   )
   if preview["sample"]:
     print(_requests_table(preview["sample"]), file=file)
-
-
-# A condition the gateway refuses exits 2, as one refused here does.
-@contextmanager
-def _refusals():
-  try:
-    yield
-  except GatewayProviderRefused as e:
-    raise Refused(str(e)) from e
 
 
 @_refusals()
