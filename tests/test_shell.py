@@ -1,6 +1,8 @@
+import asyncio
 import json
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
@@ -255,3 +257,42 @@ def test_leaving_ends_a_shell_that_is_still_writing(running, client, monkeypatch
       return
     time.sleep(0.1)
   pytest.fail(f"shell {pid} is still there, stuck exiting")
+
+
+def test_stopping_while_every_thread_is_busy_still_ends_the_shell(tmp_path):
+  closed = []
+
+  class Browser:
+    out = b""
+
+    async def accept(self):
+      pass
+
+    async def send_bytes(self, data):
+      self.out += data
+      await asyncio.sleep(0)
+
+    async def receive(self):
+      await asyncio.Event().wait()
+
+  class Record:
+    def close(self, ending, *, ok):
+      closed.append((ending, ok))
+
+  async def stop_while_busy() -> int:
+    loop = asyncio.get_running_loop()
+    loop.set_default_executor(ThreadPoolExecutor(1))
+    argv, ws = ["/bin/sh", "-c", "echo pid:$$; exec yes"], Browser()
+    session = asyncio.create_task(
+      shell._session(ws, Record(), argv, cwd=tmp_path, env={}, hangup=None)
+    )
+    while b"pid:" not in ws.out or b"\n" not in ws.out.split(b"pid:")[1]:
+      await asyncio.sleep(0.01)
+    loop.run_in_executor(None, time.sleep, 0.3)
+    session.cancel()
+    return int(ws.out.split(b"pid:")[1].split(b"\n")[0])
+
+  pid = asyncio.run(asyncio.wait_for(stop_while_busy(), 10))
+  with pytest.raises(ProcessLookupError):
+    os.kill(pid, 0)
+  assert closed == [("disconnected", True)]
