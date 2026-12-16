@@ -102,7 +102,13 @@ func Pipe(ctx context.Context, a, b net.Conn, idle time.Duration, count func(aTo
 			n, err := src.Read(buf)
 			if n > 0 {
 				touch()
+				if idle > 0 {
+					_ = dst.SetWriteDeadline(time.Now().Add(idle))
+				}
 				w, werr := dst.Write(buf[:n])
+				if idle > 0 {
+					_ = dst.SetWriteDeadline(time.Time{})
+				}
 				*total += int64(w)
 				if count != nil && w > 0 {
 					count(forward, w)

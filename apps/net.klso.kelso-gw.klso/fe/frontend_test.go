@@ -146,6 +146,8 @@ func (s *rawServer) handle(c net.Conn) {
 			time.Sleep(s.tick)
 		}
 		io.WriteString(c, "0\r\n\r\n")
+	case strings.Contains(path, "/hang"):
+		io.Copy(io.Discard, br)
 	case strings.Contains(path, "/trailers"):
 		send("200 OK", []string{"Content-Type: application/grpc", "Transfer-Encoding: chunked", "Trailer: Grpc-Status, Grpc-Message"}, "")
 		io.WriteString(c, "5\r\nhello\r\n0\r\nGrpc-Status: 0\r\nGrpc-Message: ok\r\n\r\n")
@@ -407,6 +409,7 @@ func TestOrigin(t *testing.T) {
 		{"169.254.3.4", gateways, "", "lan"},
 		{"fd00::5", gateways, "", "lan"},
 		{"fe80::1", gateways, "", "lan"},
+		{"fe80::2%eth0", map[netip.Addr]bool{netip.MustParseAddr("fe80::2"): true}, "", "internet"},
 		{"::1", gateways, "", "lan"},
 		{"::ffff:192.168.1.20", gateways, "", "lan"},
 		{"203.0.113.9", gateways, "", "internet"},
@@ -442,11 +445,12 @@ func TestOrigin(t *testing.T) {
 	}{
 		{"203.0.113.9", gateways, true},
 		{"172.17.0.1", gateways, false},
+		{"fe80::2%eth0", map[netip.Addr]bool{netip.MustParseAddr("fe80::2"): true}, false},
 		{"203.0.113.9", nil, true},
 		{"192.168.1.20", nil, false},
 	} {
 		f := &Frontend{gateways: c.gateways}
-		if got := f.attributable(netip.MustParseAddr(c.peer)); got != c.want {
+		if got := f.attributable(peerAddr(netip.AddrPortFrom(netip.MustParseAddr(c.peer), 1).String())); got != c.want {
 			t.Errorf("attributable(%s): %v, want %v", c.peer, got, c.want)
 		}
 	}
@@ -592,7 +596,7 @@ func TestCookieByAuthAnswer(t *testing.T) {
 		{"mealie", "ok-nocookie", "", "X-Forwarded-User", ""},
 		{"mealie", "ok-identity", "app_session=from-auth", "X-Forwarded-User", "visitor@example.com"},
 	} {
-		resp, _ := h.get("https://"+c.host+".example.com/fa/"+c.mode+"/p", "Cookie", "__Host-kelso_gw_host=tok; app_session=orig", c.name, "mallory")
+		resp, _ := h.get("https://"+c.host+".example.com/fa/"+c.mode+"/p", "Cookie", "__Host-kelso_gw_admin=secret; __Host-kelso_gw_host=tok; app_session=orig", c.name, "mallory")
 		h.main.take()
 		app := one(t, h.echo)
 		if resp.StatusCode != 200 || strings.Join(headerOf(app, "Cookie"), ";") != c.cookie || strings.Join(headerOf(app, c.name), ",") != c.user {
@@ -831,6 +835,7 @@ func TestConfigValidation(t *testing.T) {
 		{`{"revision": 2, "domain": "example.com", "auth_host": "home.example.com", "hosts": [{"host": "a.example.com", "app": "a", "upstream": "http://x:1", "extra": 1}]}`, `unknown field "extra"`},
 		{`{"domain": "example.com", "auth_host": "home.example.com", "hosts": []}`, "revision"},
 		{`{"revision": 2} {}`, "more than one"},
+		{`{"revision": 2}}`, "more than one"},
 		{`not json`, "not a document"},
 		{edit(func(c *configDoc) { c.Domain = "other.com" }), `GW_DOMAIN`},
 		{edit(func(c *configDoc) { c.AuthHost = "home.other.com" }), "not under example.com"},
@@ -1069,9 +1074,21 @@ func TestDrain(t *testing.T) {
 		t.Errorf("drain without ack: %d", code)
 	}
 
+	// A request still waiting on its app when stopping starts is ended after
+	// 3 s, and counted before the frontend stops.
+	hung := make(chan struct{})
+	go func() {
+		defer close(hung)
+		if resp, err := h.client(false).Get("https://open.example.com/hang"); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	for !slices.ContainsFunc(h.echo.take(), func(r rec) bool { return strings.Contains(r.RequestLine, "/hang") }) {
+		time.Sleep(10 * time.Millisecond)
+	}
 	stopped := make(chan struct{})
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
 		h.stop(ctx)
 		close(stopped)
@@ -1085,6 +1102,13 @@ func TestDrain(t *testing.T) {
 	if code, out := h.controlCall("POST", "/drain", map[string]any{"ack": out["batch"]}); code != 200 || out["batch"] != "" {
 		t.Errorf("drain while stopping: %d %v", code, out)
 	}
+	<-hung
+	time.Sleep(100 * time.Millisecond)
+	code, out = h.controlCall("POST", "/drain", map[string]any{"ack": ""})
+	if b, _ := json.Marshal(out["rows"]); code != 200 || !strings.Contains(string(b), `"app":"open","class":"5xx"`) {
+		t.Errorf("drain after the hung request ended: %d %s", code, b)
+	}
+	h.controlCall("POST", "/drain", map[string]any{"ack": out["batch"]})
 	select {
 	case <-stopped:
 	case <-time.After(time.Second):
@@ -1217,7 +1241,7 @@ func TestSettings(t *testing.T) {
 		{"CF_DNS_API_TOKEN", "", "", "dns_api_token is not set\nSet it with"},
 		{"GW_DNS_PROVIDER", "", "", "dns_provider is not set\nSet it with"},
 		{"", "GW_DNS_PROVIDER", "route53", `dns_provider "route53" is not one kelso-gw knows; it knows: cloudflare` + "\nSet it with"},
-		{"", "GW_DOMAIN", "exa mple.com/x", `domain "example.com/x" is not a domain name`},
+		{"", "GW_DOMAIN", "exa mple.com/x", `domain "exa mple.com/x" is not a domain name`},
 		{"GW_LINK_KEY", "", "", "link_key is not set\nSet it with"},
 		{"GW_CONTROLLER", "", "", "GW_CONTROLLER must be an http URL"},
 	} {

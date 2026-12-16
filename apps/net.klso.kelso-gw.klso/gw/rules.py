@@ -241,7 +241,7 @@ async def add(gw, when, note: str, lasts: str, by: str) -> tuple[dict, str]:
     None if seconds is None else now + seconds,
   )
   _prune(store, now)
-  problem = await _push(gw)
+  problem = await gw.push()
   return _one(gw, rid) | {"preview": seen}, problem
 
 
@@ -261,20 +261,8 @@ async def end(gw, rid: str, by: str) -> tuple[dict, str]:
   now = time.time()
   gw.store.q("UPDATE rules SET ended_at = ?, ended_by = ? WHERE id = ?", now, by, rid)
   _prune(gw.store, now)
-  problem = await _push(gw)
+  problem = await gw.push()
   return _one(gw, rid), problem
-
-
-# Reads the frontend's status again once it took the rules, so a rule it has
-# is never shown as not sent.
-async def _push(gw) -> str:
-  if problem := await gw.push():
-    return problem
-  try:
-    gw.frontend.status = await asyncio.to_thread(gw.frontend.call, "GET", "/status")
-  except (frontend.Unreachable, frontend.Refused):
-    pass
-  return ""
 
 
 def _from(client: str, net) -> bool:

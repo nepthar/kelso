@@ -273,7 +273,7 @@ func TestUpdatesDoNotRedial(t *testing.T) {
 	r := startRelay(t, relay.Config{Roots: pki.Roots})
 	c := startClient(t, r, certPtr(cert), clientOpts{names: []string{"a.example.test"}})
 	serveEcho(t, c, "home", cert)
-	testkit.Eventually(t, "a", func() bool { return nameState(c, "a.example.test").State == tunnel.Accepted })
+	testkit.Eventually(t, "a", func() bool { return c.Status().Connected && nameState(c, "a.example.test").State == tunnel.Accepted })
 	since := c.Status().ConnectedSince
 
 	if err := c.SetNames([]string{"a.example.test", "B.example.test."}); err != nil {
@@ -380,6 +380,43 @@ func TestRefusedNames(t *testing.T) {
 		if r.HasRoute(name) {
 			t.Errorf("%s was registered", name)
 		}
+	}
+}
+
+// A renewal during a passing DNS failure leaves one name refused on the new
+// tunnel; it must come back without a redial once DNS recovers.
+func TestRelayRefusalsAreCheckedAgain(t *testing.T) {
+	tunnel.SetCAARecheck(t, 100*time.Millisecond)
+	here := netip.MustParseAddr("203.0.113.10")
+	var dnsDown atomic.Bool
+	pki := testkit.New(t)
+	cert := certPtr(pki.Issue(t, "a.example.test", "b.example.test"))
+	r := startRelay(t, relay.Config{Roots: pki.Roots, VerifyDNS: true, PublicIPs: []netip.Addr{here},
+		LookupIP: func(_ context.Context, host string) ([]netip.Addr, error) {
+			if host == "b.example.test" && dnsDown.Load() {
+				return nil, errors.New("SERVFAIL")
+			}
+			return []netip.Addr{here}, nil
+		}})
+	c := startClient(t, r, cert, clientOpts{names: []string{"a.example.test", "b.example.test"}})
+	testkit.Eventually(t, "both names", func() bool {
+		return c.Status().Connected && nameState(c, "a.example.test").State == tunnel.Accepted && nameState(c, "b.example.test").State == tunnel.Accepted
+	})
+
+	since := c.Status().ConnectedSince
+	dnsDown.Store(true)
+	cert.Store(pki.Issue(t, "a.example.test", "b.example.test"))
+	c.CertificateChanged()
+	testkit.Eventually(t, "b refused on the new tunnel", func() bool {
+		return c.Status().ConnectedSince.After(since) && nameState(c, "b.example.test").State == tunnel.Refused
+	})
+
+	since = c.Status().ConnectedSince
+	dnsDown.Store(false)
+	testkit.Eventually(t, "b back", func() bool { return nameState(c, "b.example.test").State == tunnel.Accepted })
+	testkit.Eventually(t, "the revisions to settle", func() bool { s := c.Status(); return s.AppliedRevision == s.Revision })
+	if s := c.Status(); !s.ConnectedSince.Equal(since) || nameState(c, "a.example.test").State != tunnel.Accepted {
+		t.Fatalf("after DNS recovered: %+v", s)
 	}
 }
 
@@ -680,4 +717,59 @@ func TestEndedAndRefusedTunnelsCloseTheirSockets(t *testing.T) {
 		run("sha256:"+strings.Repeat("0", 64), refused)
 	}
 	testkit.Eventually(t, "the sockets of 10 tunnels to close", func() bool { return open() <= before+2 })
+}
+
+func TestPipeWriteDeadlineStopsReverseTrickling(t *testing.T) {
+	a1, a2 := net.Pipe()
+	b1, b2 := net.Pipe()
+	defer a2.Close()
+	defer b2.Close()
+
+	done := make(chan struct{})
+	go func() {
+		tunnel.Pipe(context.Background(), a1, b1, 150*time.Millisecond, nil)
+		close(done)
+	}()
+
+	// Write a chunk from a2 -> b2 without reading on b2 (stalls b1.Write).
+	go func() { _, _ = a2.Write([]byte("stalled payload")) }()
+	// Continuously trickle bytes in the reverse direction b2 -> a2 (reading on a2).
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		buf := make([]byte, 16)
+		for {
+			if _, err := a2.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+	go func() {
+		tk := time.NewTicker(30 * time.Millisecond)
+		defer tk.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-tk.C:
+				_, _ = b2.Write([]byte("x"))
+			}
+		}
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Pipe stayed open despite stalled write direction")
+	}
+}
+
+func TestRegistrationRejectsOverflowExpiresIn(t *testing.T) {
+	reg := tunnel.Registration{
+		Revision: 1,
+		Filters:  []tunnel.Filter{{ID: "f1", ExpiresIn: 1 << 60}},
+	}
+	if err := reg.Validate(); err == nil {
+		t.Fatal("expected huge ExpiresIn to be rejected")
+	}
 }

@@ -31,8 +31,10 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bouncer .
 sudo install bouncer /usr/local/bin/
 ```
 
-Point DNS for each published name at the relay, and give the relay a home for
-its key. A systemd unit, `/etc/systemd/system/bouncer-relay.service`:
+Point DNS for each published name at the relay. In the relay host's firewall,
+open TCP `443` for visitors, UDP `4443` for homes' QUIC tunnels, and TCP `80`
+for redirects to HTTPS. Give the relay a home for its key. A systemd unit,
+`/etc/systemd/system/bouncer-relay.service`:
 
 ```ini
 [Unit]
@@ -96,7 +98,8 @@ read PROXY v2 headers.
 ## Running with Docker
 
 The image runs as `65532:65532` with `/data` as its working directory, so
-mount a volume there to keep `relay.key`:
+mount a volume there to keep `relay.key`. For `bouncer agent` in Docker, ensure
+UID `65532` can read the mounted certificate and private key (or pass `--user`):
 
 ```sh
 docker build -t bouncer .

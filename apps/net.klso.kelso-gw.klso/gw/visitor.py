@@ -122,14 +122,15 @@ def build_visitor(gw) -> FastAPI:
     web.set_cookie(response, app_web.state_cookie, state, web.STATE_SECONDS)
     return response
 
-  def _send_to_app(sid: int, app: apps.App, ret: str, state: str) -> RedirectResponse:
+  def _send_to_app(session, app: apps.App, ret: str, state: str) -> RedirectResponse:
     now = time.time()
     for code in [c for c, entry in codes.items() if entry["expires"] < now]:
       del codes[code]
     host = _return_host(app, ret)
     code = secrets.token_urlsafe(24)
     codes[code] = {
-      "session": sid,
+      "session": session["id"],
+      "cookie_hash": session["cookie_hash"],
       "app": app.id,
       "host": host,
       "state": state,
@@ -166,6 +167,10 @@ def build_visitor(gw) -> FastAPI:
       return _not_on_internet(request, app, navigating)
     if not lan and (left := lockdowns.left(app.id)):
       return _locked_down(request, app.name, left, navigating)
+    if access.paused:
+      if not navigating:
+        return Response(status_code=503)
+      return app_web.message(request, f"{app.name} is paused.", 503)
     uri = h.get("x-forwarded-uri") or "/"
     if apps.unclear(uri):
       if not navigating:
@@ -181,7 +186,7 @@ def build_visitor(gw) -> FastAPI:
         return _too_many(app.name, wait)
       return Response(status_code=200)
     token, stripped = web.parse_cookies(
-      h.get("cookie", ""), app_web.host_cookie, app_web.our_cookies
+      "; ".join(h.getlist("cookie")), app_web.host_cookie, app_web.our_cookies
     )
     auth = store.auth_lookup(token, app.id, host, navigating=navigating)
     if not auth:
@@ -347,7 +352,7 @@ def build_visitor(gw) -> FastAPI:
       return _locked_down(request, found.name, left)
     session = _visitor_session(request)
     if session and store.sign_in_for(session, found.id):
-      return _send_to_app(session["id"], found, ret, state)
+      return _send_to_app(session, found, ret, state)
     if session and session["domain_account_id"]:
       return _unauthorized(request, found, session)
     return _app_sign_in_page(request, found, ret, state)
@@ -397,14 +402,18 @@ def build_visitor(gw) -> FastAPI:
       return _app_sign_in_page(request, found, ret, state, "Wrong passcode.", 401)
     log.info(attempt, "ok", app, address, row["name"])
     gw.metrics.attempt("passcode", "ok", address, app, row["name"])
+    session = _visitor_session(request)
+    if session and session["domain_account_id"]:
+      return _unauthorized(request, found, session)
     token = None
     if session:
       sid = session["id"]
     else:
       agent = request.headers.get("user-agent", "")
       token, sid = store.new_visitor_session(address, agent)
+      session = store.visitor_session_by_id(sid)
     store.sign_in(sid, app, row["id"])
-    response = _send_to_app(sid, found, ret, state)
+    response = _send_to_app(session, found, ret, state)
     if token:
       web.set_cookie(response, app_web.visitor_cookie, token)
     return response
@@ -431,13 +440,19 @@ def build_visitor(gw) -> FastAPI:
     )
     # The session can end between the sign-in and this request.
     session = good and store.visitor_session_by_id(entry["session"])
+    if session and not hmac.compare_digest(
+      session["cookie_hash"], entry["cookie_hash"]
+    ):
+      session = None
     mapping = session and store.sign_in_for(session, app.id)
     if not mapping:
       back = ret if _return_host(app, ret) == host else f"{apps.origin(host)}/"
       return _to_sign_in(request, app, back)
     if _return_host(app, ret) != host:
       return app_web.message(request, "This sign-in link is not valid.", 400)
-    outcome = await sessions.link(app, host, session["id"], mapping, ret)
+    outcome = await sessions.link(
+      app, host, session["id"], session["cookie_hash"], mapping, ret
+    )
     if outcome.kind is Link.REFUSED:
       return app_web.message(
         request, f"{app.name} will not let you in: {outcome.detail}", 403
@@ -476,11 +491,7 @@ def build_visitor(gw) -> FastAPI:
     link, app = _own_link(request)
     if not app:
       return Response(status_code=404)
-    data = (
-      sessions.take_handoff(link["session_id"], link["app"], link["host"])
-      if link
-      else None
-    )
+    data = sessions.take_handoff(link["cookie_hash"]) if link else None
     if not data:
       return RedirectResponse("/", status_code=302)
     return app_web.page(request, "handoff.html", app=app, data=data)
@@ -547,7 +558,9 @@ def build_visitor(gw) -> FastAPI:
 
   @visitor.get("/settings")
   async def own_settings(request: Request):
-    session = _visitor_session(request) if _is_auth_host(request) else None
+    if not _is_auth_host(request):
+      return Response(status_code=404)
+    session = _visitor_session(request)
     if not (session and session["domain_account_id"]):
       return RedirectResponse("/", status_code=303)
     return _own_page(request, session, settings=True)
@@ -615,7 +628,7 @@ def build_visitor(gw) -> FastAPI:
     if not found:
       response = RedirectResponse("/", status_code=303)
     elif store.sign_in_for(session, found.id):
-      response = _send_to_app(sid, found, ret, state)
+      response = _send_to_app(session, found, ret, state)
     else:
       response = _unauthorized(request, found, session)
     web.set_cookie(response, app_web.visitor_cookie, token)

@@ -4,6 +4,7 @@
 package tunnel
 
 import (
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"crypto/tls"
@@ -14,7 +15,9 @@ import (
 	"maps"
 	"math/rand/v2"
 	"net"
+	"net/netip"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -453,12 +456,16 @@ func (c *Client) registration() (reg Registration, filterGen uint64, unchecked b
 func (c *Client) applyReply(s *session, r Reply) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if s.id < c.current || s.id > c.current && r.Type != ReplyStatus {
+	if s.id < c.current || s.id > c.current && r.Type != ReplyStatus && r.Type != ReplyRefused {
 		return
 	}
 	if s.id > c.current {
 		c.current = s.id
 		c.status.Revision = s.sent
+		if r.Type == ReplyRefused {
+			c.status.AppliedRevision = 0
+			c.status.AppliedFilters = 0
+		}
 	}
 	switch r.Type {
 	case ReplyStatus:
@@ -513,6 +520,7 @@ type session struct {
 	closeOnce sync.Once
 	err       error
 	active    atomic.Int64
+	refused   atomic.Bool // the relay's last status refuses a name sent
 }
 
 func (c *Client) connect(ctx context.Context) (*session, error) {
@@ -560,13 +568,19 @@ func (c *Client) connect(ctx context.Context) (*session, error) {
 	c.mu.Lock()
 	c.status.Connected = true
 	c.status.ConnectedSince = s.since
-	c.status.Error = ""
 	c.mu.Unlock()
 	return s, nil
 }
 
 func (c *Client) dial(ctx context.Context, cert *tls.Certificate) (*quic.Conn, *quic.Transport, error) {
-	host, _, _ := net.SplitHostPort(c.cfg.Relay)
+	host, portStr, err := net.SplitHostPort(c.cfg.Relay)
+	if err != nil {
+		return nil, nil, fmt.Errorf("invalid relay address %s: %w", c.cfg.Relay, err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		return nil, nil, fmt.Errorf("invalid relay port %s: %w", c.cfg.Relay, err)
+	}
 	tlsConf := &tls.Config{
 		MinVersion:   tls.VersionTLS13,
 		NextProtos:   []string{ALPN},
@@ -594,27 +608,45 @@ func (c *Client) dial(ctx context.Context, cert *tls.Certificate) (*quic.Conn, *
 		tlsConf.InsecureSkipVerify = true
 	}
 
-	udpAddr, err := net.ResolveUDPAddr("udp", c.cfg.Relay)
-	if err != nil {
+	lookupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ips, err := net.DefaultResolver.LookupNetIP(lookupCtx, "ip", host)
+	cancel()
+	if err != nil || len(ips) == 0 {
+		if err == nil {
+			err = errors.New("no addresses returned")
+		}
 		return nil, nil, fmt.Errorf("cannot resolve relay %s: %w", c.cfg.Relay, err)
 	}
-	network := "udp4"
-	if udpAddr.IP.To4() == nil {
-		network = "udp6"
-	}
-	udp, err := net.ListenUDP(network, nil)
-	if err != nil {
-		return nil, nil, err
-	}
-	tr := &quic.Transport{Conn: udp}
-	dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	conn, err := tr.Dial(dialCtx, udpAddr, tlsConf, QUICConfig(maxVisitors))
-	if err != nil {
+	// IPv4 first: a home whose IPv6 is broken may still sort IPv6 first, and a
+	// silent address costs a whole handshake timeout.
+	slices.SortStableFunc(ips, func(a, b netip.Addr) int { return cmp.Compare(a.Unmap().BitLen(), b.Unmap().BitLen()) })
+	var lastErr error
+	for _, ip := range ips {
+		ip = ip.Unmap()
+		network := "udp4"
+		if ip.Is6() {
+			network = "udp6"
+		}
+		udp, err := net.ListenUDP(network, nil)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		tr := &quic.Transport{Conn: udp}
+		udpAddr := &net.UDPAddr{IP: ip.AsSlice(), Port: port, Zone: ip.Zone()}
+		dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		conn, err := tr.Dial(dialCtx, udpAddr, tlsConf, QUICConfig(maxVisitors))
+		cancel()
+		if err == nil {
+			return conn, tr, nil
+		}
 		closeTransport(tr)
-		return nil, nil, err
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+		lastErr = err
 	}
-	return conn, tr, nil
+	return nil, nil, lastErr
 }
 
 // QUICConfig is how both ends of a tunnel run it, accepting up to streams
@@ -688,6 +720,7 @@ func (s *session) drain(ctx context.Context) {
 func (s *session) writeLoop(ctx context.Context) {
 	var sentNames []string
 	var sentGen uint64
+	retry := false // the relay checks a name only when it is sent
 	recheck := time.NewTicker(caaRecheck)
 	defer recheck.Stop()
 	for first := true; ; first = false {
@@ -695,11 +728,11 @@ func (s *session) writeLoop(ctx context.Context) {
 			s.c.checkCAA(ctx)
 		}
 		reg, gen, unchecked, changed := s.c.registration()
-		if first || gen != sentGen || !slices.Equal(reg.Names, sentNames) {
+		if first || retry || gen != sentGen || !slices.Equal(reg.Names, sentNames) {
 			if !s.send(reg, gen) {
 				return
 			}
-			sentNames, sentGen = reg.Names, gen
+			sentNames, sentGen, retry = reg.Names, gen, false
 		}
 		if unchecked {
 			continue
@@ -712,6 +745,7 @@ func (s *session) writeLoop(ctx context.Context) {
 		case <-changed:
 		case <-recheck.C:
 			s.c.forgetCAA()
+			retry = s.refused.Load()
 		}
 	}
 }
@@ -748,10 +782,13 @@ func (s *session) readLoop() {
 			s.close(describe(err))
 			return
 		}
+		if rep.Type == ReplyStatus {
+			s.refused.Store(slices.ContainsFunc(rep.Names, func(ns NameState) bool { return ns.State == Refused }))
+		}
+		s.c.applyReply(s, rep)
 		if rep.Type == ReplyStatus || rep.Type == ReplyRefused {
 			s.readyOnce.Do(func() { close(s.ready) })
 		}
-		s.c.applyReply(s, rep)
 	}
 }
 

@@ -405,7 +405,11 @@ def build_admin(gw) -> FastAPI:
       row = (app, store.access(app.id), counts.get(app.id, 0))
       by_maker.setdefault(app.makers, []).append(row)
     groups = []
-    addresses = {token["name"]: token["address"] for token in store.tokens()}
+    addresses = {
+      token["name"]: token["address"]
+      for token in store.tokens()
+      if token["scope"] in ("routes", "all")
+    }
     for name in sorted(
       set(addresses) | set(by_maker) - {"admin"}, key=lambda n: (n != "kelso", n)
     ):
@@ -436,7 +440,13 @@ def build_admin(gw) -> FastAPI:
   # the others from it.
   def _ways_in(loaded_apps) -> dict[str, tuple[list[str], list[str]]]:
     relay = (gw.frontend.status or {}).get("relay") or {}
-    offered = {n["name"]: _relay_problem(n) for n in relay.get("names") or []}
+    relay_err = "" if relay.get("connected") else (relay.get("error") or "")
+    offered = {}
+    for n in relay.get("names") or []:
+      problem = _relay_problem(n)
+      if problem == "pending" and relay_err:
+        problem = f"not connected: {relay_err}"
+      offered[n["name"]] = problem
     gateways = [f"web gateway {c['name']}" for c in store.connectors()]
     found = {}
     for app in loaded_apps.values():
@@ -466,7 +476,7 @@ def build_admin(gw) -> FastAPI:
       status,
       title="Routes",
       here="/admin/routes",
-      error=error,
+      error=error or gw.frontend.error,
       groups=_route_groups(loaded_apps, counts),
       routed=len(loaded_apps),
       left=sorted((set(store.all_access()) | set(counts)) - set(loaded_apps)),
@@ -795,13 +805,22 @@ def build_admin(gw) -> FastAPI:
 
   def _settings_page(request, error="", status=200, new_key="", relay=None):
     known = gw.frontend.status or {}
+    saved_relay = store.settings.get("relay_address", "")
+    raw_relay_status = known.get("relay")
+    relay_status = (
+      raw_relay_status
+      if saved_relay
+      and raw_relay_status
+      and raw_relay_status.get("address") == saved_relay
+      else None
+    )
     return _admin_page(
       request,
       "settings.html",
       status,
       title="Settings",
       here="/admin/settings",
-      error=error,
+      error=error or gw.frontend.error,
       settings=store.settings,
       auth_host=cfg.auth_host,
       tokens=store.tokens(),
@@ -811,16 +830,18 @@ def build_admin(gw) -> FastAPI:
       admin_url=f"https://{request.url.netloc}",
       acme_account=known.get("acme_account", ""),
       direct_internet=bool(store.settings.get("direct_internet")),
+      relay_set=bool(saved_relay),
       relay=relay
       or {
-        "address": store.settings.get("relay_address", ""),
+        "address": saved_relay,
         "pin": store.settings.get("relay_pin", ""),
       },
-      relay_status=known.get("relay"),
-      relay_since=_timestamp((known.get("relay") or {}).get("since")),
+      relay_status=relay_status,
+      relay_since=_timestamp((relay_status or {}).get("since")),
       caa_record=known.get("caa_record", ""),
       connectors=store.connectors(),
       origin_service=f"https://{_url_host(request.url.hostname)}:443",
+      frontend=gw.frontend,
     )
 
   @admin.get("/admin/settings")

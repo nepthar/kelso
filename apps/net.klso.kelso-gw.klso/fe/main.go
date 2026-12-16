@@ -43,7 +43,7 @@ func (r refusal) Error() string {
 func settingsFrom(getenv func(string) string) (settings, error) {
 	s := settings{
 		linkKey:  getenv("GW_LINK_KEY"),
-		domain:   strings.ToLower(strings.Join(strings.Fields(getenv("GW_DOMAIN")), "")),
+		domain:   strings.ToLower(strings.TrimSpace(getenv("GW_DOMAIN"))),
 		email:    getenv("GW_ACME_EMAIL"),
 		ca:       getenv("GW_ACME_CA"),
 		dnsToken: getenv("CF_DNS_API_TOKEN"),
@@ -118,8 +118,6 @@ func run(ctx context.Context, s settings) error {
 	if f.gateways == nil {
 		log.Print("kelso-gw: cannot read this container's routes, so no visitor counts as on the LAN")
 	}
-	c.startACME(ctx, acmeSettings{domain: s.domain, email: s.email, ca: s.ca, dnsToken: s.dnsToken, storage: acmeStorage})
-
 	var ls listeners
 	for _, l := range []struct {
 		ln   *net.Listener
@@ -129,6 +127,7 @@ func run(ctx context.Context, s settings) error {
 			return err
 		}
 	}
+	c.startACME(ctx, acmeSettings{domain: s.domain, email: s.email, ca: s.ca, dnsToken: s.dnsToken, storage: acmeStorage})
 	log.Printf("kelso-gw: serving %s; waiting for routes from the controller", s.domain)
 	shutdown := f.serve(ls)
 	<-ctx.Done()

@@ -58,7 +58,7 @@
 <div class="card-buttons"><button class="default">Save</button></div>
 </form>
 {% if relay_status and relay_status.names %}
-<p class="card-body">{% if relay_status.connected %}{{ status("connected", "ok") }} <span class="muted" title="{{ relay_since | when }}">to {{ relay_status.address }}, {{ relay_since | ago }}</span>{% else %}{{ status("not connected", "danger") }}{% endif %}{% if relay_status.error %} <span class="sub">{{ relay_status.error }}</span>{% endif %}</p>
+<p class="card-body">{% if relay_status.connected %}{{ status("connected", "ok") }} <span class="muted" title="{{ relay_since | when }}">to {{ relay_status.address }}, {{ relay_since | ago }}</span>{% elif relay_status.error %}{{ status("not connected", "danger") }}{% else %}{{ status("connecting", "attention") }}{% endif %}{% if relay_status.error %} <span class="sub">{{ relay_status.error }}</span>{% endif %}</p>
 <div class="scroll"><table>
   <thead><tr><th>Name</th><th>Certificate</th><th>CAA record</th><th>Relay</th></tr></thead>
   <tbody>
@@ -68,17 +68,23 @@
   </tbody>
 </table></div>
 <p class="card-body muted">Public DNS must send each of these names, or *.{{ domain }}, to the relay's public address. At home, your own DNS can answer with this host's address instead, so visits from your network stay on it.</p>
+{% if frontend.unreachable %}<p class="card-body muted">As of its last answer: {{ frontend.unreachable }}</p>{% endif %}
 {% elif relay_status %}
 {{ empty("Nothing is offered to the relay: no app has its Internet switch on.") }}
-{% elif relay.address %}
-{{ empty("The frontend has not said how the relay is doing yet.") }}
+{% if frontend.unreachable %}<p class="card-body muted">As of its last answer: {{ frontend.unreachable }}</p>{% endif %}
+{% elif relay_set %}
+{{ empty(frontend.unreachable or "The frontend has not said how the relay is doing yet.") }}
 {% endif %}
 {% endcall %}
 
-{% if caa_record and relay.address %}
+{% if relay_set %}
 {% call card("CAA record", note="Add it to " ~ domain ~ "'s DNS before using the relay") %}
+{% if caa_record %}
 <p class="card-body mono select-all">{{ caa_record }}</p>
 <p class="card-body muted">Public DNS sends visitors to the relay, so whoever runs it could get a certificate for your names. This record lets only this gateway's ACME account get one, by DNS-01. Until it is in place, no name is offered to the relay. Turn Universal SSL off for this domain in Cloudflare (SSL/TLS, Edge Certificates): while it is on, Cloudflare adds CAA records of its own that let other CAs issue, and no name passes. That also means one domain cannot use both a relay and names Cloudflare proxies, a Cloudflare Tunnel's included.</p>
+{% else %}
+{{ empty("Waiting for the gateway's ACME account and CA before the CAA record can be shown. Check Status if certificates failed.") }}
+{% endif %}
 {% endcall %}
 {% endif %}
 

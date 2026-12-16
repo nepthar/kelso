@@ -158,7 +158,9 @@ still answered through kelso-gw on that host.
   headers, so the app must check those requests itself, such as by a token in
   `Authorization`. The gateway counts requests to login paths per address and
   refuses past the limit, but cannot tell a wrong password from a right one;
-  visitors behind one address, such as a tunnel's, share its limit. Many
+  visitors behind one address (such as a household router or an unconfigured
+  tunnel) share its limit, while a configured Cloudflare Tunnel carries each
+  visitor's address in `CF-Connecting-IP`. Many
   addresses together trip the app's lockdown instead. An app login endpoint listed in `open_paths` instead has no limit
   at all. Paths are matched in lower case, so on an app that tells `/API`
   from `/api`, opening `/api` opens both. The gateway refuses a path the app
