@@ -146,6 +146,8 @@ func (s *rawServer) handle(c net.Conn) {
 			time.Sleep(s.tick)
 		}
 		io.WriteString(c, "0\r\n\r\n")
+	case strings.Contains(path, "/hang"):
+		io.Copy(io.Discard, br)
 	case strings.Contains(path, "/trailers"):
 		send("200 OK", []string{"Content-Type: application/grpc", "Transfer-Encoding: chunked", "Trailer: Grpc-Status, Grpc-Message"}, "")
 		io.WriteString(c, "5\r\nhello\r\n0\r\nGrpc-Status: 0\r\nGrpc-Message: ok\r\n\r\n")
@@ -1072,9 +1074,21 @@ func TestDrain(t *testing.T) {
 		t.Errorf("drain without ack: %d", code)
 	}
 
+	// A request still waiting on its app when stopping starts is ended after
+	// 3 s, and counted before the frontend stops.
+	hung := make(chan struct{})
+	go func() {
+		defer close(hung)
+		if resp, err := h.client(false).Get("https://open.example.com/hang"); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	for !slices.ContainsFunc(h.echo.take(), func(r rec) bool { return strings.Contains(r.RequestLine, "/hang") }) {
+		time.Sleep(10 * time.Millisecond)
+	}
 	stopped := make(chan struct{})
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
 		h.stop(ctx)
 		close(stopped)
@@ -1088,6 +1102,13 @@ func TestDrain(t *testing.T) {
 	if code, out := h.controlCall("POST", "/drain", map[string]any{"ack": out["batch"]}); code != 200 || out["batch"] != "" {
 		t.Errorf("drain while stopping: %d %v", code, out)
 	}
+	<-hung
+	time.Sleep(100 * time.Millisecond)
+	code, out = h.controlCall("POST", "/drain", map[string]any{"ack": ""})
+	if b, _ := json.Marshal(out["rows"]); code != 200 || !strings.Contains(string(b), `"app":"open","class":"5xx"`) {
+		t.Errorf("drain after the hung request ended: %d %s", code, b)
+	}
+	h.controlCall("POST", "/drain", map[string]any{"ack": out["batch"]})
 	select {
 	case <-stopped:
 	case <-time.After(time.Second):
