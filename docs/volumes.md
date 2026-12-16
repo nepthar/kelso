@@ -34,7 +34,8 @@ backup stops the app while it reads it, then starts it again: a database read
 mid-write can come back corrupt.
 
 Keep `data` on your fastest, most reliable disk. The default, inside the kelso
-root, is usually right.
+root, is usually right. Some apps, such as kelso-gw, run a program they
+compiled into `data`, so don't put it on a filesystem mounted `noexec`.
 
 ### `bulk`
 
