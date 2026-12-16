@@ -48,9 +48,12 @@ the shared `centered.html`. A page that can be popped out into a bare
 browser window writes `{% extends layout %}` and its
 handler passes `poppable=True`; `?pop=1` then draws it on `solo.html`.
 
-**Components are macros.** `templates/macros.html` holds them, and
-`templates/configform.html` the config form. Reach for one before writing the
-markup again, and add one when a second page needs the same thing.
+**Components are macros.** `templates/macros.html` holds the console's own,
+`templates/configform.html` the config form, and `templates/shared.html` the ones
+kelso-gw draws with too: `card`, `card_head`, `status`, `notice`, `command`,
+`icon_button` and `empty`. `shared.html` is a synced copy, so edit it in
+`shared-ui/files/` (below). Reach for one before writing the markup again, and
+add one when a second page needs the same thing.
 
 | Macro | Draws |
 |---|---|
@@ -122,9 +125,10 @@ kelsod endpoint gets a fixture in `fakekelsod.py`.
 
 ## Working on it
 
-Run it against your real kelso rather than guessing — it takes two commands
-and it is the only way to see whether a change landed. kelsod serves TCP when
-that root's `config.toml` has `port = 9797` under `[kelsod]`:
+Run it against your real kelso rather than guessing; it takes two commands.
+With no kelso running, `tests/preview.py` serves the pages over the fake
+kelsod. The real one serves TCP when that root's `config.toml` has
+`port = 9797` under `[kelsod]`:
 
 ```
 KELSO_ROOT=$HOME/kelso uv run kelsod
@@ -138,8 +142,9 @@ without typing a password. Without it, `ADMIN_PASSWORD` is required —
 Plain http is fine here: the session cookie only asks to be `Secure` when the
 request that minted it arrived over TLS, which in the container it does.
 
-Run the tests, then look at every page you touched against the checklist that
-ends `visual-direction.md`: one job dialog, one confirmation, the theme
-switch, and phone width, where the sidebar is one line that opens into a menu and a wide
-table scrolls inside its card. Layout regressions here are invisible in a diff
-and obvious on screen.
+Run this app's tests (an exception to the root file's token-budget rule), then
+look at every page you touched against the checklist that ends
+`visual-direction.md`. Then try what that checklist leaves out: one job dialog,
+one confirmation, the theme switch, and phone width, where the sidebar is one
+line that opens into a menu and a wide table scrolls inside its card. Layout
+regressions here are invisible in a diff and obvious on screen.

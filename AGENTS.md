@@ -131,9 +131,9 @@ For the README, docs and UI.
 - **Errors** are `ValueError` / `RuntimeError` in plain English, for a person or
   agent to act on. When the fix is obvious, name it, as a command where there
   is one; a message clear on its own (`"a b" is not a valid app id`) needs
-  nothing added. No error codes. Diagnostic views (`doctor`, `problems`,
-  `ConfigIssue`) are flat `{subject, problem, fix}` records, as text or
-  `--json`.
+  nothing added. No error codes. Diagnostics are flat records, as text
+  or `--json`: `doctor` and `check` give `{subject, message}`, with any fix named
+  in the message; a `ConfigIssue` gives `{problem, fix}`.
 - **Output.** A command's result (table, value, receipt) is `print()`ed to
   stdout. Narration goes through `logging` (`getLogger("kelso.…")`): stderr in
   the CLI, the activity log in a job. `kelso/lib` never prints. Prompts are
