@@ -1141,9 +1141,10 @@ def test_forward_auth_hardening_paused_admin_cookie_trailing_dot_and_fragment(
   assert forward_auth(visitor, MEALIE_HOST, cookie=cookie).status_code == 503
   gateway.store.set_paused("net.klso.mealie", False)
 
-  # Fragment / encoded fragment / encoded query are refused as unclear paths.
-  for bad in ("/api/login#x", "/api/login%23x", "/api/login%3fx"):
-    assert ask_for(visitor, bad, cookie=cookie).status_code == 400
+  # Some apps read /api/login#x as /api/login. Encoded, # and ? are part of a name.
+  assert ask_for(visitor, "/api/login#x", cookie=cookie).status_code == 400
+  for name in ("/files/C%23%20notes.pdf", "/files/Who%3F.jpg"):
+    assert ask_for(visitor, name, cookie=cookie).status_code == 200
 
   # /settings on a non-auth host returns 404.
   assert (

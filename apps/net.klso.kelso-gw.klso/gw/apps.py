@@ -29,7 +29,7 @@ OUR_COOKIE_PREFIX = "__Host-kelso_gw"
 EXPIRES_IN = (60, 400 * 86400)
 # Paths an app might resolve somewhere other than how they read.
 UNCLEAR_PATH = re.compile(
-  r"//|\\|;|#|(^|/)\.\.?(/|$)|%(?![0-9a-f]{2})|%(2e|2f|5c|25|3b|23|3f|[01][0-9a-f]|7f)",
+  r"//|\\|;|#|(^|/)\.\.?(/|$)|%(?![0-9a-f]{2})|%(2e|2f|5c|25|3b|[01][0-9a-f]|7f)",
   re.IGNORECASE,
 )
 # An app decodes %XX of these as if plain.

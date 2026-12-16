@@ -238,8 +238,8 @@ Seven pages:
   token is real; each token the app refuses is counted like a login path request. Paths are matched in lower case. A path the app might
   read as another, such as `/api/../admin` or `/api/logi%6E`, is refused with
   `400` whoever asks, except on an app with its sign-in off, on the internet
-  and with no login paths, which skips the gateway service. Pause stops anyone reaching an app until you resume it;
-  visitors see that it is paused.
+  and with no login paths, which skips the gateway service. Pause stops anyone reaching an app until you resume it,
+  and ends the connections it has open; visitors see that it is paused.
 - **Internet**, on Routes: off, the default, a visitor from the internet is
   refused before any sign-in page. On, a request carrying a token the app
   accepts on its `check` passes from the internet as from the LAN. For an app

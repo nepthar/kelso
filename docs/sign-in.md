@@ -221,12 +221,13 @@ for one whole segment, whatever it holds: `/items/*/images` covers
 
 A path the app might read as a different one is unclear, and the gateway
 refuses it with `400` whoever asks, signed in or not, with any sign-in
-setting: a `//`, `\`, `;`, or `.` or `..` segment; a percent-encoded `.`,
+setting: a `//`, `\`, `;`, `#`, or `.` or `..` segment; a percent-encoded `.`,
 `/`, `\`, `%`, `;` or control character; a percent-encoded letter, digit,
 `-`, `_` or `~` (such as `%6E` for `n`), which needs no encoding; a `%` not
 followed by two hex digits; and anything that does not decode to UTF-8
 (which rules out overlong forms such as `%c0%ae`). A browser gets a page
-saying so, anything else no body. Only an Internet-off refusal comes first.
+saying so, anything else no body. Only the refusals for an app
+that is off the internet, locked down or paused come first.
 An app with its sign-in off, on the internet and with no login paths does
 not pass through the gateway service, so its paths get no such check.
 
