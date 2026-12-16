@@ -1111,3 +1111,42 @@ def test_a_check_waiting_its_turn_meets_a_lockdown_reached_meanwhile():
 
   first, second = asyncio.run(both())
   assert first == (0, None) and isinstance(second, limits.LockedDown)
+
+
+def test_forward_auth_hardening_paused_admin_cookie_trailing_dot_and_fragment(
+  gateway, visitor
+):
+  setup_mealie(gateway)
+  token, _ = sign_in(visitor)
+  cookie = f"__Host-kelso_gw_host={token}"
+
+  # Admin session cookie is stripped even when present alongside a valid host cookie.
+  res = visitor.get(
+    "http://main:8000/forward-auth",
+    headers={
+      "x-forwarded-host": f"{MEALIE_HOST}.",
+      "x-forwarded-uri": "/",
+      "x-kelso-gw-origin": "lan",
+      "cookie": f"{cookie}; __Host-kelso_gw_admin=topsecret; app=1",
+    },
+  )
+  assert res.status_code == 200
+  assert res.headers["cookie"] == "app=1"
+
+  # Paused apps are refused directly in /forward-auth even before the frontend swaps.
+  gateway.store.set_paused("net.klso.mealie", True)
+  assert (
+    forward_auth(visitor, MEALIE_HOST, cookie=cookie, accept="*/*").status_code == 503
+  )
+  assert forward_auth(visitor, MEALIE_HOST, cookie=cookie).status_code == 503
+  gateway.store.set_paused("net.klso.mealie", False)
+
+  # Fragment / encoded fragment / encoded query are refused as unclear paths.
+  for bad in ("/api/login#x", "/api/login%23x", "/api/login%3fx"):
+    assert ask_for(visitor, bad, cookie=cookie).status_code == 400
+
+  # /settings on a non-auth host returns 404.
+  assert (
+    visitor.get(f"https://{MEALIE_HOST}/settings", headers=sent_from(LAN)).status_code
+    == 404
+  )

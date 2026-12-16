@@ -669,6 +669,31 @@ func TestSwitchingOffEndsOpenConnections(t *testing.T) {
 		t.Errorf("a websocket through the web gateway after Internet went off: %v", err)
 	}
 	alive("a LAN websocket after Internet went off", lan)
+
+	// Pausing an app, turning sign-in on, or removing its route ends open LAN sockets too.
+	doc.Hosts[1].Paused = true
+	h.mustPush(doc)
+	if _, err := lan.ReadByte(); err != io.EOF {
+		t.Errorf("a LAN websocket after pausing the app: %v", err)
+	}
+
+	doc.Hosts[1].Paused = false
+	h.mustPush(doc)
+	lan = websocket("open.example.com", "")
+	doc.Hosts[1].Ask, doc.Hosts[1].Auth = true, true
+	h.mustPush(doc)
+	if _, err := lan.ReadByte(); err != io.EOF {
+		t.Errorf("a LAN websocket after turning sign-in on: %v", err)
+	}
+
+	doc.Hosts[1].Ask, doc.Hosts[1].Auth = false, false
+	h.mustPush(doc)
+	lan = websocket("open.example.com", "")
+	doc.Hosts = append(doc.Hosts[:1], doc.Hosts[2:]...)
+	h.mustPush(doc)
+	if _, err := lan.ReadByte(); err != io.EOF {
+		t.Errorf("a LAN websocket after removing the route: %v", err)
+	}
 }
 
 func TestSwitchingOffEndsDirectInternetConnections(t *testing.T) {
