@@ -5,6 +5,12 @@ kelso knows about an app; the compose file, run directory and volume links are
 generated from it. For a manifest built from nothing, read the
 [case study](case_study.md).
 
+Loading copies a bundle folder under `app_bundle/`, and the copy follows links.
+So `kelso load` refuses a bundle with a link that leads out of it, points at
+nothing, or loops back into itself. Remove the link, or copy what it points to
+into the bundle. A `--dev` app is not copied, so its folder may hold such links,
+such as a `.venv`.
+
 It is TOML. Unknown sections and keys are refused, so a typo fails at load.
 
 ---
@@ -70,24 +76,26 @@ volumes = { db_data = "/data/db" }
 
 `build = "web"` builds the unit's image on the host, with docker, from the
 bundle's `web/` folder. The folder must be inside the bundle: no `..`, no
-leading `/`, and no link out of it. `kelso load` refuses one without a
-`Dockerfile`. A `.klso.md` bundle holds the folder as text blocks under it, as
-in `klso_path="web/Dockerfile"`; a binary file needs a bundle folder.
+leading `/`, and no link out of it. Its folder names may use only letters,
+digits, `.`, `_` and `-`. `kelso load` refuses one without a `Dockerfile`. A
+`.klso.md` bundle holds the folder as text blocks under it, as in
+`klso_path="web/Dockerfile"`; a binary file needs a bundle folder.
 
-The image is named `kelso-<app>-<unit>:<digest>` (lowercased, with non-alphanumeric
-runs as `-`), such as `kelso-net-klso-photos-web:3f0bc59452e5`. The digest covers
-every entry in the folder (its name, bytes, mode, or link target). The first start
-builds it, and a start reuses it until the folder changes. A loaded app builds from
-its copy under `app_bundle/`; a `--dev` app builds from the bundle folder itself, so
-an edit followed by `kelso restart` builds again. `kelso update` builds before it
-stops the app, with `--pull` for a newer base image, so a failed build leaves the
-app running. `kelso cleanup` keeps each loaded app's current build and lists older
-ones.
+The image is named `kelso-<app>-<unit>:<digest>`, lowercased, with each run of
+other characters as `-`, such as `kelso-net-klso-photos-web:3f0bc59452e5`. The
+digest is taken over every file in the folder: its name, bytes and mode, or
+where it links. The first start builds it, and a
+start reuses it until the folder changes. A loaded app builds from its copy
+under `app_bundle/`; a `--dev` app builds from the bundle folder itself, so an
+edit followed by `kelso restart` builds again. `kelso update` builds before it
+stops the app, with `--pull` for a newer base image, so a failed build leaves
+the app running. `kelso cleanup` keeps each loaded app's current build and
+lists older ones.
 
-The build runs the Dockerfile's steps on the host under Docker's default network,
-so it can reach any internet or LAN host, unlogged, whatever the app's network mode.
-The access card says so (and marks it `[DANGER]` when the app is in `restrict` or
-`ask` mode).
+The build runs the Dockerfile's steps on the host under docker's default
+network, so it can reach any internet or LAN host, unlogged, whatever the app's
+network mode. The access card says so, and marks it DANGER when the app is in
+`restrict` or `ask` mode.
 
 ## `[volumes]`
 
@@ -847,8 +855,8 @@ kelso load <app>         # parse errors, one list, with the key that caused each
 
 `kelso check` reads a bundle folder or `.klso.md` file and lists its problems
 together: a manifest kelso would refuse, an `app` volume whose files are
-missing, a `build =` folder missing its `Dockerfile` or linking outside the
-bundle, a start script missing or not executable. It exits 1 when there are
+missing, a `build =` folder missing its `Dockerfile`, a link that loading would
+refuse, a start script missing or not executable. It exits 1 when there are
 any. Warnings are guesses and exit 0: an image with no version, a server that
 seems to listen on loopback, a route on a port nothing in the bundle mentions.
 `--json` prints both lists as `{subject, message}` records.
