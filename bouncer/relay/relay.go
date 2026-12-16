@@ -29,7 +29,7 @@ import (
 const (
 	DefaultIdleTimeout     = 2 * time.Minute
 	DefaultStatsInterval   = time.Hour
-	DefaultMaxConns        = 1024
+	DefaultMaxConns        = 512
 	DefaultMaxConnsPerAddr = 48
 	DefaultCounterInterval = 5 * time.Second
 	dnsTimeout             = 3 * time.Second
@@ -183,7 +183,9 @@ func New(cfg Config) (*Relay, error) {
 		r.closeQUIC()
 		return nil, fmt.Errorf("listen QUIC %s: %w", cfg.QUICAddr, err)
 	}
-	if r.tcp, err = net.Listen("tcp", cfg.TLSAddr); err != nil {
+	visitors := net.ListenConfig{Control: limitUnsent}
+	visitors.SetMultipathTCP(false) // its connections do not inherit limitUnsent's option
+	if r.tcp, err = visitors.Listen(context.Background(), "tcp", cfg.TLSAddr); err != nil {
 		r.closeQUIC()
 		return nil, fmt.Errorf("listen TLS %s: %w", cfg.TLSAddr, err)
 	}
