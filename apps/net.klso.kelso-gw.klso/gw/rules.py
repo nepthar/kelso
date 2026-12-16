@@ -151,10 +151,11 @@ def _shown(row, now: float, live: dict) -> dict:
     "ended_at": rfc3339(row["ended_at"]),
     "ended_by": row["ended_by"],
     "state": state,
-    "hits": here.get("hits", 0),
+    # The frontend counts only the rules it has.
+    "hits": here.get("hits", 0) if state == "active" else None,
     "last": here.get("last"),
     "relay": here.get("relay", "not sent") if state == "active" else "",
-    "relay_drops": here.get("relay_drops", 0),
+    "relay_drops": here.get("relay_drops", 0) if state == "active" else None,
   }
 
 
