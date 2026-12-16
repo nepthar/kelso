@@ -388,24 +388,6 @@ def test_compose_variables_are_blanked_but_literal_dollars_are_not(
   assert blank_env(tmp_path) == dict.fromkeys(blanked, "")
 
 
-def test_pull_policy_on_a_build_unit_is_refused(kelso_env):
-  bad_manifest = """
-[app]
-version = "1.0.0"
-network_mode = "open"
-
-[run.main]
-build = "web"
-compose = { pull_policy = "always" }
-"""
-  bad_bundle = _write_bundle(kelso_env, "badpull", bad_manifest)
-  (bad_bundle / "web").mkdir()
-  (bad_bundle / "web" / "Dockerfile").write_text("FROM alpine:3\n")
-  refused = kelso_env.run("load", str(bad_bundle))
-  assert refused.returncode == 1
-  assert "pull_policy" in refused.stderr
-
-
 def test_klso_md_missing_dockerfile_does_not_overwrite_loaded_app(kelso_env):
   bundle = kelso_env.root / "mdbuild.klso.md"
   good = (

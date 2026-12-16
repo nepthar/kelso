@@ -792,8 +792,8 @@ hard = 10032
 
 **Keys kelso generates are refused:** `image`, `build`, `volumes`, `ports`, `labels`,
 `environment`, `command`, `hostname`, `restart`, `network_mode`,
-`healthcheck`, `mem_limit`, `cpus`, `pull_policy` on a `build =` unit, and
-`dns` and `networks` (kproxy needs them). Use the manifest fields instead.
+`healthcheck`, `mem_limit`, `cpus`, and `dns` and `networks` (kproxy needs
+them). Use the manifest fields instead.
 
 **Keys kelso does not recognise are announced.** An allowlist covers options
 that shape how a container runs without reaching outside it (`depends_on`,
