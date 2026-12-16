@@ -71,7 +71,7 @@ func Check(ctx context.Context, r *Resolver, name, issuer, accountURI string) er
 	}
 	if blockedBy != "" {
 		if issuer == "" {
-			return nil
+			return fmt.Errorf("CAA at %s has the unknown critical property %q; remove it", node, blockedBy)
 		}
 		return fmt.Errorf("CAA at %s has the unknown critical property %q, which stops every CA including %s; remove it", node, blockedBy, issuer)
 	}
@@ -80,8 +80,8 @@ func Check(ctx context.Context, r *Resolver, name, issuer, accountURI string) er
 	if err := c.check("issue", issue, !wildcard || len(issuewild) == 0); err != nil {
 		return err
 	}
-	if wildcard && len(issuewild) > 0 {
-		return c.check("issuewild", issuewild, true)
+	if len(issuewild) > 0 {
+		return c.check("issuewild", issuewild, wildcard)
 	}
 	return nil
 }
@@ -154,7 +154,7 @@ func onlyDNS01(methods string) bool {
 		return false
 	}
 	for m := range strings.SplitSeq(methods, ",") {
-		if strings.TrimSpace(m) != "dns-01" {
+		if m != "dns-01" {
 			return false
 		}
 	}
@@ -216,17 +216,25 @@ func (r *Resolver) lookup(ctx context.Context, node string) ([]*dns.CAA, error) 
 			problems = append(problems, fmt.Sprintf("%s: %v", server, err))
 			continue
 		}
+		qname := dns.Fqdn(node)
 		switch resp.Rcode {
-		case dns.RcodeSuccess:
+		case dns.RcodeSuccess, dns.RcodeNameError:
 			var out []*dns.CAA
 			for _, rr := range resp.Answer {
-				if caa, ok := rr.(*dns.CAA); ok {
-					out = append(out, caa)
+				switch r := rr.(type) {
+				case *dns.CNAME:
+					target := strings.TrimSuffix(r.Target, ".")
+					return nil, fmt.Errorf("%s is a CNAME to %s, so whoever controls %s can override its CAA records; use an A or AAAA record instead", node, target, target)
+				case *dns.DNAME:
+					target := strings.TrimSuffix(r.Target, ".")
+					return nil, fmt.Errorf("%s is under a DNAME to %s, so whoever controls %s can override its CAA records; use an A or AAAA record instead", node, target, target)
+				case *dns.CAA:
+					if resp.Rcode == dns.RcodeSuccess && strings.EqualFold(r.Hdr.Name, qname) {
+						out = append(out, r)
+					}
 				}
 			}
 			return out, nil
-		case dns.RcodeNameError:
-			return nil, nil
 		default:
 			problems = append(problems, fmt.Sprintf("%s answered %s", server, dns.RcodeToString[resp.Rcode]))
 		}

@@ -17,6 +17,7 @@ type zone map[string]answer
 type answer struct {
 	rcode     int
 	records   []string // "0 issue \"...\""
+	raw       []string // full zone RRs (CNAME, DNAME, mismatched CAA owner)
 	truncated bool     // over UDP
 }
 
@@ -38,6 +39,13 @@ func serveZone(t *testing.T, z zone, withTCP bool) *Resolver {
 				rr, err := dns.NewRR(q.Name + " 300 IN CAA " + rec)
 				if err != nil {
 					t.Errorf("bad test record %q: %v", rec, err)
+				}
+				m.Answer = append(m.Answer, rr)
+			}
+			for _, rec := range a.raw {
+				rr, err := dns.NewRR(rec)
+				if err != nil {
+					t.Errorf("bad raw test record %q: %v", rec, err)
 				}
 				m.Answer = append(m.Answer, rr)
 			}
@@ -100,6 +108,11 @@ func TestCheck(t *testing.T) {
 		"truncatedbad.test":      {truncated: true, records: []string{`0 issue "letsencrypt.org"`}},
 		"sub.servfailclimb.test": {},
 		"servfailclimb.test":     {rcode: dns.RcodeServerFailure},
+		"cname.ok.test":          {raw: []string{"cname.ok.test. 300 IN CNAME relay.evil.test."}},
+		"dangling.ok.test":       {rcode: dns.RcodeNameError, raw: []string{"dangling.ok.test. 300 IN CNAME missing.evil.test."}},
+		"dname.ok.test":          {raw: []string{"dname.ok.test. 300 IN DNAME evil.test."}},
+		"wrongowner.test":        {raw: []string{"other.test. 300 IN CAA 0 issue " + good()}},
+		"space-method.test":      {records: []string{`0 issue "letsencrypt.org; validationmethods=dns-01, dns-01; accounturi=` + acct + `"`}},
 	}
 	r := serveZone(t, z, true)
 
@@ -131,12 +144,19 @@ func TestCheck(t *testing.T) {
 		{"*.wild.test", "letsencrypt.org", acct, ""},
 		{"a.wild.test", "letsencrypt.org", acct, "does not let letsencrypt.org issue"},
 		{"*.wildbad.test", "letsencrypt.org", acct, `change wildbad.test. CAA 0 issuewild "letsencrypt.org"`},
+		{"a.wildbad.test", "letsencrypt.org", acct, `change wildbad.test. CAA 0 issuewild "letsencrypt.org"`},
 		{"*.wildopenissue.test", "letsencrypt.org", acct, "lets pki.goog issue"},
 		{"*.wildnoissuer.test", "letsencrypt.org", acct, `add wildnoissuer.test. CAA 0 issuewild`},
+		{"a.wildnoissuer.test", "letsencrypt.org", acct, ""},
 		{"servfail.test", "letsencrypt.org", acct, "answered SERVFAIL"},
 		{"sub.servfailclimb.test", "letsencrypt.org", acct, "answered SERVFAIL"},
 		{"critical.test", "letsencrypt.org", acct, "unknown critical property"},
-		{"critical.test", "", "", ""},
+		{"critical.test", "", "", "unknown critical property"},
+		{"cname.ok.test", "letsencrypt.org", acct, "is a CNAME to relay.evil.test"},
+		{"dangling.ok.test", "letsencrypt.org", acct, "is a CNAME to missing.evil.test"},
+		{"dname.ok.test", "letsencrypt.org", acct, "is under a DNAME to evil.test"},
+		{"wrongowner.test", "letsencrypt.org", acct, "has no CAA record"},
+		{"space-method.test", "letsencrypt.org", acct, "without dns-01"},
 		{"malformed.test", "letsencrypt.org", acct, "cannot read"},
 		{"truncated.test", "letsencrypt.org", acct, ""},
 		{"truncatedbad.test", "letsencrypt.org", acct, "without dns-01"},

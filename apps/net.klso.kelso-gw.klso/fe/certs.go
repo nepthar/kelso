@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"maps"
 	"math/big"
 	"net/http"
@@ -35,16 +34,18 @@ import (
 type certs struct {
 	admin tls.Certificate
 
+	manageMu sync.Mutex
+
 	mu      sync.Mutex
 	ctx     context.Context
 	magic   *certmagic.Config
 	cache   *certmagic.Cache
 	issuer  *certmagic.ACMEIssuer
 	storage string
-	base    []string          // the domain and its wildcard, always kept
-	errs    map[string]string // every name kept, with its last error
-	managed map[string]bool   // the names certmagic took
-	caaName string            // the CA's identity in CAA records, once read
+	base    []string                      // the domain and its wildcard, always kept
+	errs    map[string]string             // every name kept, with its last error
+	managed map[string]context.CancelFunc // the names certmagic took
+	caaName string                        // the CA's identity in CAA records, once read
 }
 
 type acmeSettings struct {
@@ -64,7 +65,7 @@ func newCerts(dir string) (*certs, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &certs{admin: admin, errs: map[string]string{}, managed: map[string]bool{}}, nil
+	return &certs{admin: admin, errs: map[string]string{}, managed: map[string]context.CancelFunc{}}, nil
 }
 
 // adminCertificate loads the self-signed certificate kept in dir, or makes one.
@@ -146,6 +147,9 @@ func (c *certs) startACME(ctx context.Context, s acmeSettings) {
 			DNSManager: certmagic.DNSManager{DNSProvider: &cloudflare.Provider{APIToken: s.dnsToken}},
 		},
 	})
+	// NewACMEIssuer defaults TestCA to Let's Encrypt Staging when CA is
+	// Production; Staging fails accounturi-pinned CAA records on every retry.
+	issuer.TestCA = ""
 	magic.Issuers = []certmagic.Issuer{issuer}
 	go func() {
 		<-ctx.Done()
@@ -157,7 +161,22 @@ func (c *certs) startACME(ctx context.Context, s acmeSettings) {
 	c.base = []string{s.domain, "*." + s.domain}
 	c.mu.Unlock()
 	c.manage(nil)
-	go c.caaIssuer(ctx)
+	go c.discoverCAAIssuer(ctx)
+}
+
+func (c *certs) discoverCAAIssuer(ctx context.Context) {
+	wait := 5 * time.Second
+	for {
+		if _, err := c.caaIssuer(ctx); err == nil || ctx.Err() != nil {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+			wait = min(wait*2, time.Minute)
+		}
+	}
 }
 
 // certLogger writes readable times: certmagic's own are seconds since 1970.
@@ -168,8 +187,11 @@ func certLogger() *zap.Logger {
 }
 
 // manage keeps the domain's names and these issued and renewed, and stops
-// renewing any other. A name certmagic refused is tried again next time.
+// renewing any other.
 func (c *certs) manage(names []string) {
+	c.manageMu.Lock()
+	defer c.manageMu.Unlock()
+
 	c.mu.Lock()
 	magic, ctx, cache := c.magic, c.ctx, c.cache
 	if magic == nil {
@@ -180,40 +202,42 @@ func (c *certs) manage(names []string) {
 	for _, n := range append(slices.Clone(c.base), names...) {
 		want[n] = true
 	}
-	var fresh []string
+	type added struct {
+		name string
+		ctx  context.Context
+	}
+	var fresh []added
 	var gone []certmagic.SubjectIssuer
+	var cancels []context.CancelFunc
 	for n := range c.errs {
 		if !want[n] {
 			delete(c.errs, n)
+			if stop := c.managed[n]; stop != nil {
+				cancels = append(cancels, stop)
+			}
 			delete(c.managed, n)
 			gone = append(gone, certmagic.SubjectIssuer{Subject: n})
 		}
 	}
 	for n := range want {
-		if !c.managed[n] {
-			c.managed[n] = true
+		if c.managed[n] == nil {
+			nctx, stop := context.WithCancel(ctx)
+			c.managed[n] = stop
 			c.errs[n] = ""
-			fresh = append(fresh, n)
+			fresh = append(fresh, added{name: n, ctx: nctx})
 		}
 	}
 	c.mu.Unlock()
+	for _, stop := range cancels {
+		stop()
+	}
 	if len(gone) > 0 {
 		cache.RemoveManaged(gone)
 	}
-	if len(fresh) == 0 {
-		return
-	}
 	// Unlocked: certmagic reports a certificate it loads from storage to
 	// onEvent before ManageAsync returns.
-	if err := magic.ManageAsync(ctx, fresh); err != nil {
-		log.Printf("kelso-gw: certificates for %s: %v", strings.Join(fresh, ", "), err)
-		c.mu.Lock()
-		for _, n := range fresh {
-			if c.managed[n] {
-				c.errs[n], c.managed[n] = err.Error(), false
-			}
-		}
-		c.mu.Unlock()
+	for _, a := range fresh {
+		_ = magic.ManageAsync(a.ctx, []string{a.name})
 	}
 }
 
@@ -283,15 +307,19 @@ func current(certs []certmagic.Certificate, name string) (certmagic.Certificate,
 
 func (c *certs) status() (string, []certStatus) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	out := []certStatus{}
 	if c.magic == nil {
-		return "", out
+		c.mu.Unlock()
+		return "", []certStatus{}
 	}
-	account := c.readAccount()
-	for _, name := range slices.Sorted(maps.Keys(c.errs)) {
-		s := certStatus{Name: name, Error: c.errs[name]}
-		if cert, ok := current(c.cache.AllMatchingCertificates(name), name); ok {
+	storage, issuer, cache := c.storage, c.issuer, c.cache
+	errs := maps.Clone(c.errs)
+	c.mu.Unlock()
+
+	account := readAccount(storage, issuer)
+	out := make([]certStatus, 0, len(errs))
+	for _, name := range slices.Sorted(maps.Keys(errs)) {
+		s := certStatus{Name: name, Error: errs[name]}
+		if cert, ok := current(cache.AllMatchingCertificates(name), name); ok {
 			s.Ready, s.Issuer = true, cert.Leaf.Issuer.CommonName
 			s.NotAfter = cert.Leaf.NotAfter.UTC().Format(time.RFC3339)
 		}
@@ -302,19 +330,21 @@ func (c *certs) status() (string, []certStatus) {
 
 func (c *certs) acmeAccount() string {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.magic == nil {
+		c.mu.Unlock()
 		return ""
 	}
-	return c.readAccount()
+	storage, issuer := c.storage, c.issuer
+	c.mu.Unlock()
+	return readAccount(storage, issuer)
 }
 
 // readAccount is the URL of the ACME account certmagic stored for this email.
 // It is read each time: certmagic replaces an account the CA has forgotten,
 // and other emails' accounts stay in storage.
-func (c *certs) readAccount() string {
+func readAccount(storage string, issuer *certmagic.ACMEIssuer) string {
 	safe := certmagic.StorageKeys.Safe
-	pattern := filepath.Join(c.storage, "acme", safe(c.issuer.IssuerKey()), "users", safe(c.issuer.Email), "*.json")
+	pattern := filepath.Join(storage, "acme", safe(issuer.IssuerKey()), "users", safe(issuer.Email), "*.json")
 	files, _ := filepath.Glob(pattern)
 	for _, f := range files {
 		var reg struct {
@@ -368,11 +398,12 @@ func (c *certs) caaIssuer(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("cannot read the CA's CAA name from its ACME directory %s: %w", directory, err)
 	}
-	if len(dir.Meta.CAAIdentities) == 0 {
+	if len(dir.Meta.CAAIdentities) == 0 || strings.TrimSpace(dir.Meta.CAAIdentities[0]) == "" {
 		return "", fmt.Errorf("the ACME directory %s names no CAA identity, so the gateway cannot check CAA records for it; use a CA whose directory does", directory)
 	}
+	id := strings.TrimSpace(dir.Meta.CAAIdentities[0])
 	c.mu.Lock()
-	c.caaName = dir.Meta.CAAIdentities[0]
+	c.caaName = id
 	c.mu.Unlock()
-	return dir.Meta.CAAIdentities[0], nil
+	return id, nil
 }
