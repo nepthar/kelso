@@ -1,0 +1,65 @@
+"""The real controller for fe/rig_test.go, which runs the real frontend and relay.
+It stops when its stdin closes, so it never outlives them.
+"""
+
+import asyncio
+import contextlib
+import io
+import os
+import signal
+import sys
+import threading
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent / "gw"))
+
+import db  # noqa: E402
+import frontend  # noqa: E402
+import server  # noqa: E402
+
+import apps  # noqa: E402
+
+# Nothing here runs in Docker, so loopback is where the app is.
+apps.LOOPBACK = ()
+rig = os.environ
+control_host, control_port = rig["RIG_CONTROL"].split(":")
+frontend.CONTROL = (control_host, int(control_port))
+cfg = server.Config(
+  data_dir=Path(rig["RIG_DATA"]),
+  domain="example.com",
+  api_token=rig["RIG_API_TOKEN"],
+  admin_password=rig["RIG_PASSWORD"],
+  link_key=rig["RIG_LINK_KEY"],
+)
+# It prints an empty table for every migration.
+with contextlib.redirect_stdout(io.StringIO()):
+  db.migrate(cfg.db_path)
+gw = server.Gateway(cfg)
+gw.store.set_host_token(cfg.api_token)
+app_host, app_port = rig["RIG_APP"].split(":")
+for name, auth, internet in (
+  ("open", False, True),
+  ("gated", True, True),
+  ("lan", False, False),
+):
+  app = f"net.klso.{name}"
+  gw.store.put_route(
+    name, app, cfg.domain, app_host, int(app_port), "http", None, "kelso"
+  )
+  gw.store.set_auth(app, auth)
+  gw.store.set_internet(app, internet, False)
+asyncio.run(gw.store.add_passcode("net.klso.gated", "rig", rig["RIG_PASSWORD"], None))
+gw.store.set_setting("relay_address", rig["RIG_RELAY"])
+gw.store.set_setting("relay_pin", rig["RIG_PIN"])
+gw.store.q("INSERT INTO connectors VALUES ('rig', ?, 0)", rig["RIG_WEB_LABEL"])
+
+
+def stop_with_stdin():
+  sys.stdin.read()
+  os.kill(os.getpid(), signal.SIGTERM)
+
+
+threading.Thread(target=stop_with_stdin, daemon=True).start()
+ports = tuple(int(p) for p in rig["RIG_PORTS"].split(","))
+asyncio.run(server.serve(gw, ports, host="127.0.0.1"))
+gw.close()

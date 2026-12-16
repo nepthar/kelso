@@ -197,12 +197,14 @@ class Server(uvicorn.Server):
 STOP_SECONDS = 3
 
 
-async def serve(gw: Gateway, ports=(8000, 8001, 8002)) -> None:
+async def serve(
+  gw: Gateway, ports=(8000, 8001, 8002), host: str = "0.0.0.0"
+) -> None:
   servers = [
     Server(
       uvicorn.Config(
         app,
-        host="0.0.0.0",
+        host=host,
         port=port,
         log_level="warning",
         timeout_graceful_shutdown=STOP_SECONDS,

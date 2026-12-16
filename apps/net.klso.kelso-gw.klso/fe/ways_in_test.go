@@ -54,7 +54,7 @@ type ways struct {
 	caa map[string][]string // CAA issue values by name
 }
 
-func newWays(t *testing.T, records map[string][]string) *ways {
+func newWays(t *testing.T, records map[string][]string, change ...func(*Frontend)) *ways {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	w := &ways{pki: testkit.New(t), ctx: ctx, caa: records, relayKey: filepath.Join(t.TempDir(), "relay.key")}
@@ -75,11 +75,11 @@ func newWays(t *testing.T, records map[string][]string) *ways {
 	before := filepath.Join(filepath.Dir(users), "before@example.com") // the email it had earlier
 	os.MkdirAll(before, 0o700)
 	os.WriteFile(filepath.Join(before, "before.json"), []byte(`{"location": "https://ca.example/acme/acct/1"}`), 0o600)
-	w.harness = newHarness(t, func(f *Frontend) {
+	w.harness = newHarness(t, append(change, func(f *Frontend) {
 		f.tunnels.resolver, f.tunnels.every = w.resolver, 20*time.Millisecond
 		f.tunnels.log, _ = testkit.Logger(t, "relay client: ")
 		f.certs.startACME(ctx, acmeSettings{domain: "example.com", email: "ops@example.com", ca: ca.URL + "/directory", dnsToken: "test-token", storage: storage})
-	})
+	})...)
 	for _, name := range []string{"example.com", "*.example.com", "*.b.example.com"} {
 		w.issue(time.Now().Add(24*time.Hour), name)
 	}

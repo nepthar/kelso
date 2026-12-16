@@ -1,13 +1,19 @@
 # Testing
 
 ```bash
-uv run pytest
+./check.sh       # all that GitHub checks, at once; prints only failures
+uv run pytest    # kelso's own tests
 ```
 
-Around 1,200 tests in ~20s, in one process. `-n auto` runs one worker per
-core, so a test must not count on another having run, or on a fixed port or
-path outside its `tmp_path`. `--durations=20` lists the slowest; if per-test
-cost climbs, a rule below has been broken.
+`./check.sh gw fe` runs only those; `./check.sh help` lists the names. It takes
+under a minute, or about 20s when no Go code changed. Don't add `-count=1` to
+`go test` without a reason: Go skips packages whose files have not changed.
+
+Kelso's own tests, described below, are around 1,400 and take ~25s in one
+process. `-n auto` runs one worker per core, so a test must not count on
+another having run, or on a fixed port or path outside its `tmp_path`.
+`--durations=20` lists the slowest; if per-test cost climbs, a rule below has
+been broken.
 
 ## How it works
 
@@ -83,6 +89,35 @@ to 0, so a held lock is refused at once.
 takes manifest TOML through the real parse-and-validate path to an `AppSpec`.
 Try it before writing a CLI test: most questions about what a manifest
 *means* are answered in a hundredth of the time.
+
+## Trying the gateway and Bouncer
+
+Each half of kelso-gw has tests that fake the other: `gw/` in Python and `fe/`
+in Go. `TestBothHalves` in `fe/rig_test.go` runs the real controller, frontend
+and relay together. A change to what the halves send each other needs a case
+there.
+
+To try something by hand, run the same thing with curl commands to visit it:
+
+```bash
+cd apps/net.klso.kelso-gw.klso && ./dev.sh rig
+```
+
+It starts in seconds, prints how to use it and needs no Docker, domain, real
+certificate or internet. Ports and folders are its own, so several can run at
+once. It has a signed-in admin, an API token, and visitors at home, through the
+relay and from any address you name. Restart it after an edit. After one in
+`bouncer/`, run `python3 shared-ui/sync.py` first: the rig uses the copy in
+`fe/bouncer/`.
+
+Use a live host only for what the rig leaves out:
+
+- Docker: the manifest, the `build` unit, ports, users and memory limits, and
+  telling a LAN visitor from the internet by the container's network
+- Let's Encrypt, and the DNS and CAA records of a real domain
+- `kelso gateway` against a running gateway, and kelsod's sign-in to apps
+- Upgrading a gateway that already has data
+- IPv6 visitors, NAT and real network delays
 
 ## Live tests
 

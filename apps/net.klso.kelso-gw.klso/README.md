@@ -443,4 +443,5 @@ gateway service's tests, then the frontend's with Go:
 apps/net.klso.kelso-gw.klso/dev.sh test
 apps/net.klso.kelso-gw.klso/dev.sh preview visitor   # pages with made-up data, over plain http
 apps/net.klso.kelso-gw.klso/dev.sh preview admin
+apps/net.klso.kelso-gw.klso/dev.sh rig               # the whole gateway and a relay, to visit with curl
 ```
