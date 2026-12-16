@@ -59,7 +59,7 @@ class Config:
     return cls(
       data_dir=Path(os.environ.get("GW_DATA", "/data")),
       domain=os.environ.get("GW_DOMAIN", "").strip().lower(),
-      auth_label=os.environ.get("GW_AUTH_SUBDOMAIN") or "home",
+      auth_label=os.environ.get("GW_AUTH_SUBDOMAIN", "").strip().lower() or "home",
       api_token=os.environ.get("GW_API_TOKEN", ""),
       admin_password=os.environ.get("GW_ADMIN_PASSWORD", ""),
       link_key=os.environ.get("GW_LINK_KEY", ""),
@@ -131,29 +131,33 @@ class Gateway:
     async with self._icon_slots:
       return await asyncio.to_thread(self.app_icon, app_id)
 
+  async def _push_locked(self, resync: bool = False) -> str:
+    desired = frontend.config_document(
+      self.routes.loaded(),
+      self.store.access,
+      self.config.domain,
+      self.config.auth_host,
+      self.store.settings,
+      self.store.connectors(),
+      rules.active(self.store),
+    )
+    before = self.frontend.error
+    problem = await asyncio.to_thread(self.frontend.push, desired, resync)
+    # The page shown next reads the status: let it show what was just taken.
+    if not problem and not resync:
+      await asyncio.to_thread(self.frontend.refresh_status)
+    if problem and problem != before:
+      log.warning("%s", problem)
+    return problem
+
   # Empty when the frontend took it; else what to show the operator. Either
   # way the change is kept, and follow_frontend sends it again.
   async def push(self, resync: bool = False) -> str:
     # The document is built under the lock, so the last one sent is the newest.
     async with self._pushing:
-      desired = frontend.config_document(
-        self.routes.loaded(),
-        self.store.access,
-        self.config.domain,
-        self.config.auth_host,
-        self.store.settings,
-        self.store.connectors(),
-        rules.active(self.store),
-      )
-      before = self.frontend.error
-      problem = await asyncio.to_thread(self.frontend.push, desired, resync)
-    if problem and problem != before:
-      log.warning("%s", problem)
-    return problem
+      return await self._push_locked(resync)
 
-  async def sync_frontend(self) -> None:
-    if await asyncio.to_thread(self.frontend.stale):
-      await self.push(resync=True)
+  async def drain_frontend(self) -> None:
     # The second drain acknowledges the first at once: a stopping frontend
     # waits for that before it exits.
     for _ in range(2):
@@ -167,6 +171,12 @@ class Gateway:
       self.frontend.ack = drained["batch"]
       if not drained["rows"]:
         return
+
+  async def sync_frontend(self) -> None:
+    async with self._pushing:
+      if await asyncio.to_thread(self.frontend.stale):
+        await self._push_locked(resync=True)
+    await self.drain_frontend()
 
   async def follow_frontend(self) -> None:
     while True:
@@ -216,7 +226,7 @@ async def serve(gw: Gateway, ports=(8000, 8001, 8002)) -> None:
     await asyncio.gather(*(server.serve() for server in servers))
     for job in background:
       job.cancel()
-  await gw.sync_frontend()
+  await gw.drain_frontend()
   await gw.metrics.flush(time.time())
 
 

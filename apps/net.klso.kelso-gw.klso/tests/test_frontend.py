@@ -105,7 +105,12 @@ def test_a_refusal_is_shown_where_the_change_was_made_and_not_resent(
   asyncio.run(gateway.sync_frontend())
   assert fake_frontend.calls.count(("PUT", "/config")) == puts
 
-  fake_frontend.refusal = ""
+  fake_frontend.refusal, fake_frontend.down = "", True
+  assert "did not answer" in asyncio.run(gateway.push())
+  fake_frontend.down = False
+  asyncio.run(gateway.sync_frontend())
+  assert not hosts(fake_frontend)["mealie.example.com"]["auth"]
+
   fake_frontend.restart()
   asyncio.run(gateway.sync_frontend())
   assert not hosts(fake_frontend)["mealie.example.com"]["auth"]
@@ -302,3 +307,10 @@ def test_a_background_job_that_fails_ends_the_controller(gateway):
   with pytest.raises(ExceptionGroup) as failed:
     asyncio.run(server.serve(gateway, ports=(0, 0, 0)))
   assert failed.group_contains(RuntimeError, match="broken job")
+
+
+def test_config_from_env_normalizes_auth_subdomain(monkeypatch):
+  monkeypatch.setenv("GW_DOMAIN", " Example.COM ")
+  monkeypatch.setenv("GW_AUTH_SUBDOMAIN", " Home ")
+  cfg = server.Config.from_env()
+  assert cfg.auth_host == "home.example.com"
