@@ -221,18 +221,44 @@ def test_boot_brings_back_everything_but_what_was_stopped(kelso_env):
   assert "routes-demo" not in started
 
 
-def test_up_starts_an_app_with_a_unit_down(kelso_env):
-  _load(kelso_env, "ports-demo")
-  assert kelso_env.run("start", "ports-demo").returncode == 0
-  containers = json.loads(kelso_env.docker_state.read_text())
-  down = {**containers[0], "run_unit": "db", "id": "db", "state": "exited"}
-  kelso_env.set_containers([*containers, down])
+UP = ("running", "Up 1 minute")
+DONE = ("exited", "Exited (0) 1 minute ago")
+FAILED = ("exited", "Exited (1) 1 minute ago")
+
+
+@pytest.mark.parametrize(
+  ("one_shot_only", "units", "starts"),
+  [
+    (False, {"main": UP, "build": DONE}, False),
+    (False, {"main": UP, "build": FAILED}, True),
+    (False, {"main": UP, "build": DONE, "db": DONE}, True),
+    (False, {"main": UP, "build": DONE, "kproxy": DONE}, True),
+    (True, {"main": DONE, "build": DONE}, True),
+  ],
+)
+def test_up_starts_an_app_unless_it_is_running(kelso_env, one_shot_only, units, starts):
+  bundle = kelso_env.local_repo / "built.klso"
+  bundle.mkdir()
+  once = 'restart = "no"\n'
+  (bundle / "manifest.toml").write_text(
+    '[app]\nversion = "1"\nnetwork_mode = "open"\n'
+    f'[run.main]\nimage = "alpine"\n{once if one_shot_only else ""}'
+    f'[run.build]\nimage = "alpine"\n{once}'
+  )
+  assert kelso_env.run("start", "built").returncode == 0
+  [started] = json.loads(kelso_env.docker_state.read_text())
+  kelso_env.set_containers(
+    [
+      {**started, "run_unit": unit, "id": unit, "state": state, "status": status}
+      for unit, (state, status) in units.items()
+    ]
+  )
   ctx = KelsoCtx(load_config_file(kelso_env.config))
   before = len(_compose(kelso_env, "up"))
 
-  assert updown.up(ctx) == []
+  assert updown.up(ctx, wait=None) == []
 
-  assert _compose(kelso_env, "up")[before:] == ["ports-demo"]
+  assert _compose(kelso_env, "up")[before:] == (["built"] if starts else [])
 
 
 def test_an_app_that_cannot_start_does_not_keep_the_rest_down(kelso_env, monkeypatch):

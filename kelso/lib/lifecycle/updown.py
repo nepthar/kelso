@@ -6,6 +6,7 @@ from kelso.lib.apps import AppID
 from kelso.lib.docker import KelsoRunUnitStatus, load_kelso_run_unit_status
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.run import start, stop
+from kelso.lib.observations import finished_one_shots
 from kelso.lib.options import (
   ALWAYS,
   APP_RUN_GROUPS,
@@ -122,7 +123,10 @@ def _up(ctx: KelsoCtx, run_groups: tuple[str, ...], wait: float | None) -> list[
       # docker leaves a unit it stopped cleanly at shutdown down, so some
       # units running does not mean the app is.
       units = ctx.run_state(app).containers
-      if units and all(unit.state.lower() == "running" for unit in units):
+      done = finished_one_shots(units, ctx.require_loaded_spec(app).one_shots)
+      if _running(units) and all(
+        unit.state.lower() == "running" or unit.run_unit in done for unit in units
+      ):
         logger.info("  %s: already running", app)
         return True
       if load_run_data(ctx.require_loaded_spec(app), ctx).start_blockers:
