@@ -60,7 +60,7 @@ def config_document(
     "hosts": sorted(hosts, key=lambda h: h["host"]),
     "relay": (
       {"address": settings["relay_address"], "pin": settings["relay_pin"]}
-      if settings.get("relay_address") and settings.get("relay_pin")
+      if settings.get("relay_address")
       else None
     ),
     "connectors": [
