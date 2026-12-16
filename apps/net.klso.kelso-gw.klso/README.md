@@ -364,6 +364,10 @@ counted in 4,096 bins for each kind, so some share one and are limited
 together, and visitors behind one address share its limits. An address on the
 LAN and the same address reported from the internet are counted apart.
 
+The gateway decides when a request arrives. Signing out, deleting a passcode,
+changing a grant and a lockdown refuse the next request, and leave open a
+websocket or stream that is already running. To end those too, pause the app.
+
 A **lockdown** stops many addresses. Failures from the internet that get
 past those limits count against the app they were for, or against domain
 account sign-in: 100 in ten minutes lock it down for 5 minutes. A locked-down
