@@ -903,10 +903,6 @@ def build_admin(gw) -> FastAPI:
         raise ValueError(
           "A web gateway's name is up to 40 letters, digits, dots, dashes or _."
         )
-      if len(cfg.domain) > 219:
-        raise ValueError(
-          f"{cfg.domain} is too long to hold a web gateway's origin server name."
-        )
       store.add_connector(name)
     except ValueError as e:
       return _settings_page(request, str(e), 400)
