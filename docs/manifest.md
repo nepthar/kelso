@@ -84,14 +84,14 @@ bin = { kind = "data" }
 go_cache = { kind = "temp" }
 
 [run.build]
-image   = "golang:1.27.3-alpine@sha256:fa3d596898d9f126af7c01d14ee7597bab3f39cccf392ef36b69fe77cd681f18"
+image   = "golang:1.27.3-alpine"
 cmd     = ["/src/build.sh"]
 restart = "no"
 volumes = { src = "/src", bin = "/out", go_cache = "/cache" }
 env     = { GOCACHE = "/cache/build", GOMODCACHE = "/cache/mod" }
 
 [run.main]
-image   = "docker.io/library/alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
+image   = "docker.io/library/alpine:3.25.1"
 cmd     = ["/app/server"]
 volumes = { bin = "/app" }
 compose = { depends_on = { build = { condition = "service_completed_successfully" } } }

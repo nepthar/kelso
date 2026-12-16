@@ -79,7 +79,7 @@ metrics = { port = "8002", type = "prometheus", desc = "Request and sign-in coun
 
 # Compiles the frontend into fe_bin, or does nothing if it is up to date.
 [run.build]
-image   = "golang:1.27.3-alpine@sha256:fa3d596898d9f126af7c01d14ee7597bab3f39cccf392ef36b69fe77cd681f18"
+image   = "golang:1.27.3-alpine"
 cmd     = ["/src/build.sh"]
 restart = "no"
 volumes = { fe = "/src", fe_bin = "/out", go_cache = "/cache" }
@@ -93,7 +93,7 @@ read_only = true
 cap_drop  = ["ALL"]
 
 [run.proxy]
-image = "docker.io/library/alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
+image = "docker.io/library/alpine:3.25.1"
 cmd   = ["/fe/bin/frontend"]
 mem_limit = "192m"
 volumes = { acme = "/acme", admin_cert = "/admin-cert", fe_bin = "/fe" }

@@ -416,8 +416,8 @@ or reach it only over a VPN.
   here short enough to guess. Expire a passcode after a time set by its
   length: the shorter, the sooner.
 - **A way to get security updates.** The frontend is compiled with a Go image
-  pinned by digest, from modules pinned in `fe/go.sum`, and runs on an Alpine
-  image pinned by digest; nothing says when they need newer ones.
+  pinned by version, from modules pinned in `fe/go.sum`, and runs on an Alpine
+  image pinned by version; nothing says when they need newer ones.
 
 ### Still to verify
 
