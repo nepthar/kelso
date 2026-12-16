@@ -51,8 +51,14 @@ def _token(gateway, scope):
     ),
     (
       {"addresses": ["203.0.113.7", " 2001:db8::1 ", "198.51.100.9/24", "203.0.113.7"]},
-      {"addresses": ["203.0.113.7/32", "2001:db8::1/128", "198.51.100.0/24"]},
-      "Block requests from 203.0.113.7/32, 2001:db8::1/128 or 198.51.100.0/24,"
+      {"addresses": ["203.0.113.7/32", "2001:db8::/64", "198.51.100.0/24"]},
+      "Block requests from 203.0.113.7/32, 2001:db8::/64 or 198.51.100.0/24,"
+      " for visitors from the internet",
+    ),
+    (
+      {"addresses": ["2001:db8::1/128", "2001:db8::/32", "::ffff:203.0.113.7"]},
+      {"addresses": ["2001:db8::1/128", "2001:db8::/32", "203.0.113.7/32"]},
+      "Block requests from 2001:db8::1/128, 2001:db8::/32 or 203.0.113.7/32,"
       " for visitors from the internet",
     ),
     (
@@ -89,6 +95,8 @@ def test_a_rule_is_normalised_and_said_in_one_sentence(when, normalised, summary
     ({"hosts": ["a b"]}, "not a host name"),
     ({"methods": ["GET;"]}, "not a method"),
     ({"path": "wp-login"}, "starts with /"),
+    ({"path": "/x\x01"}, "control characters"),
+    ({"path": "/x\x7f"}, "control characters"),
     ({"path": "/" + "a" * 200}, "at most 200"),
     ({"path": "/wp-login.php?action=register"}, "no query"),
     ({"path": "/admin#x"}, "more than one path"),
@@ -125,6 +133,7 @@ def test_a_rule_is_previewed_added_sent_and_ended(gateway, api, traffic):
     "hosts": {"a.example.com": 2},
     "sample": None,
     "summary": rules.summary(rules.normalise(WP)),
+    "hint": "",
   }
   assert [r["id"] for r in seen["sample"]] == [2, 1]
   assert gateway.store.q("SELECT * FROM rules") == []
@@ -141,12 +150,10 @@ def test_a_rule_is_previewed_added_sent_and_ended(gateway, api, traffic):
     {"id": rule["id"], "when": rules.normalise(WP), "expires_at": rule["expires_at"]}
   ]
 
-  traffic.rules = [
-    {"id": rule["id"], "hits": 4, "last": "2026-12-15T10:01:00Z", "relay": "pending"}
-  ]
+  traffic.rules = [{"id": rule["id"], "hits": 4, "last": "2026-12-15T10:01:00Z"}]
   gateway.frontend.stale()
   [listed] = api.get("/api/rules").json()["rules"]
-  assert (listed["hits"], listed["relay"], listed["relay_drops"]) == (4, "pending", 0)
+  assert (listed["hits"], listed["taken"]) == (4, True)
 
   ended = api.post(f"/api/rules/{rule['id']}/end")
   assert ended.status_code == 200
@@ -156,6 +163,24 @@ def test_a_rule_is_previewed_added_sent_and_ended(gateway, api, traffic):
   again = api.post(f"/api/rules/{rule['id']}/end")
   assert again.status_code == 409 and "already ended" in again.json()["error"]
   assert api.post("/api/rules/r-nope/end").status_code == 404
+
+
+@pytest.mark.parametrize(
+  "address, explained",
+  [
+    ("2001:db8::1", True),
+    ("2001:db8::/64", True),
+    ("2001:db8::1/128", False),
+    ("203.0.113.7", False),
+  ],
+)
+def test_a_preview_explains_a_64(api, traffic, address, explained):
+  when = {"addresses": [address]}
+  for seen in (
+    api.post("/api/rules/preview", json={"when": when}).json(),
+    api.post("/api/rules", json={"when": when}).json()["preview"],
+  ):
+    assert ("/128" in seen["hint"]) == explained
 
 
 def test_a_rule_the_frontend_refuses_or_cannot_check_is_not_stored(
@@ -180,11 +205,11 @@ def test_a_rule_stored_but_not_taken_says_so(gateway, api, fake_frontend):
   assert added.status_code == 201
   rule = added.json()
   assert rule["id"].startswith("r-") and "limit of 200" in rule["problem"]
-  assert rule["relay"] == "not sent"
+  assert rule["taken"] is False
   fake_frontend.config_refusal = ""
   gateway.frontend.stale()
   taken = api.post("/api/rules", json={"when": WP}).json()
-  assert "problem" not in taken and taken["relay"] == "off"
+  assert "problem" not in taken and taken["taken"] is True
   fake_frontend.down = True
   ended = api.post(f"/api/rules/{taken['id']}/end")
   assert ended.status_code == 200 and "did not answer" in ended.json()["problem"]

@@ -299,11 +299,12 @@ func TestUpdatesDoNotRedial(t *testing.T) {
 	testkit.Eventually(t, "a", func() bool { return c.Status().Connected && nameState(c, "a.example.test").State == tunnel.Accepted })
 	since := c.Status().ConnectedSince
 
-	if err := c.SetNames([]string{"a.example.test", "B.example.test."}); err != nil {
+	if err := c.Set([]string{"a.example.test", "B.example.test."}, nil); err != nil {
 		t.Fatal(err)
 	}
 	testkit.Eventually(t, "b", func() bool { return r.HasRoute("b.example.test") })
-	if err := c.SetFilters([]tunnel.Filter{{ID: "all-b", Names: []string{"b.example.test"}}}); err != nil {
+	both := []string{"a.example.test", "b.example.test"}
+	if err := c.Set(both, []tunnel.Filter{{ID: "all-b", Names: []string{"b.example.test"}}}); err != nil {
 		t.Fatal(err)
 	}
 	testkit.Eventually(t, "the filter revision", func() bool {
@@ -320,7 +321,7 @@ func TestUpdatesDoNotRedial(t *testing.T) {
 		t.Fatalf("the client redialed: connected since %v, then %v", since, got)
 	}
 
-	if err := c.SetFilters([]tunnel.Filter{{ID: "bad", Names: []string{"not a name"}}}); err == nil {
+	if err := c.Set(both, []tunnel.Filter{{ID: "bad", Names: []string{"not a name"}}}); err == nil {
 		t.Fatal("an invalid filter was accepted")
 	}
 }
@@ -502,18 +503,14 @@ func TestUpdatesDuringRenewalReachTheNewTunnel(t *testing.T) {
 		if i%2 == 1 {
 			filters = nil
 		}
-		if err := c.SetFilters(filters); err != nil {
+		if err := c.Set([]string{"app.example.test"}, filters); err != nil {
 			t.Fatal(err)
 		}
 		testkit.Eventually(t, "the new tunnel", func() bool { return c.Status().ConnectedSince.After(since) })
 		testkit.Eventually(t, "the update applied", func() bool {
-			s := c.Status()
-			return s.AppliedFilters == s.Filters && nameState(c, "app.example.test").State == tunnel.Accepted
+			_, _, err := visit(r.TLSAddr(), "app.example.test", pki.Roots)
+			return (err != nil) == (filters != nil) && nameState(c, "app.example.test").State == tunnel.Accepted
 		})
-		_, _, err := visit(r.TLSAddr(), "app.example.test", pki.Roots)
-		if blocked := err != nil; blocked != (filters != nil) {
-			t.Fatalf("renewal %d: blocked=%v with filters %v; status %+v", i, blocked, filters, c.Status())
-		}
 	}
 }
 
@@ -634,16 +631,12 @@ func TestCAAChecksRunBeforeDialing(t *testing.T) {
 		t.Fatalf("three 300ms CAA checks took %s; they should run at once", took)
 	}
 
-	before := c.Status().Filters
-	if err := c.SetFilters([]tunnel.Filter{{ID: "x", Names: []string{"a.example.test"}}}); err != nil {
+	if err := c.Set(names, []tunnel.Filter{{ID: "x", Names: []string{"a.example.test"}}}); err != nil {
 		t.Fatal(err)
-	}
-	if s := c.Status(); s.Filters != before+1 {
-		t.Fatalf("filters %d after %d and one SetFilters", s.Filters, before)
 	}
 	testkit.Eventually(t, "the filter", func() bool {
 		s := c.Status()
-		return s.AppliedRevision == s.Revision && s.AppliedFilters == before+1 && s.Counters.Filtered != nil
+		return s.AppliedRevision == s.Revision && s.Counters.Filtered != nil
 	})
 	if got := checked.Load(); got != int64(len(names)) {
 		t.Fatalf("%d CAA checks; a filter update must not recheck names", got)

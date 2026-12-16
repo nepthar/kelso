@@ -328,7 +328,7 @@ func (f *Frontend) getStatus(w http.ResponseWriter, _ *http.Request) {
 		"self_signed":  f.certs.selfIssued(),
 		"caa_record":   caaRecord,
 		"relay":        f.tunnels.status(rt),
-		"rules":        f.tunnels.ruleStatuses(rt),
+		"rules":        rt.ruleStatuses(),
 	})
 }
 

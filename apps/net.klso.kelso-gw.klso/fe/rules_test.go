@@ -120,13 +120,9 @@ func TestPlanRelay(t *testing.T) {
 	if f := p.timed(now)[1]; f.ID != "hour" || f.ExpiresIn != 3600 || fmt.Sprint(f.CIDRs) != "[203.0.113.7/32]" {
 		t.Errorf("second filter %+v", f)
 	}
-	want := map[string]string{"path": homeConditions, "no room": homeCIDRLimit, "n69": homeFilterLimit}
-	if fmt.Sprint(p.home) != fmt.Sprint(want) {
-		t.Errorf("home only %v, want %v", p.home, want)
-	}
-	for _, id := range []string{"elsewhere", "expired", "ending"} {
-		if slices.ContainsFunc(p.filters, func(f tunnel.Filter) bool { return f.ID == id }) {
-			t.Errorf("%s went to the relay", id)
+	for id, want := range map[string]bool{"elsewhere": false, "path": false, "expired": false, "ending": false, "no room": false, "fits": true, "n68": true, "n69": false} {
+		if got := slices.ContainsFunc(p.filters, func(f tunnel.Filter) bool { return f.ID == id }); got != want {
+			t.Errorf("%s went to the relay: %v, want %v", id, got, want)
 		}
 	}
 }
@@ -173,7 +169,7 @@ func TestRulesBlockOnlyInternetVisitors(t *testing.T) {
 	if e := h.recentFor("/blocked"); e["rule"] != "r-net" || e["status"] != 403.0 {
 		t.Errorf("recorded as %v", e)
 	}
-	if s := h.ruleStatus("r-net"); s["hits"] != 1.0 || s["last"] == nil || s["relay"] != "off" {
+	if s := h.ruleStatus("r-net"); s["hits"] != 1.0 || s["last"] == nil {
 		t.Errorf("status %v", s)
 	}
 	if s := h.ruleStatus("r-all"); s["hits"] != 0.0 || s["last"] != nil {
@@ -338,30 +334,23 @@ func TestRulesAtTheRelay(t *testing.T) {
 		{ID: "r-lan-only", When: whenDoc{Hosts: []string{"lanonly.example.com"}}},
 	}
 	w.mustPush(doc)
-	testkit.Eventually(t, "the filter active", func() bool {
-		return w.ruleStatus("r-relayed")["relay"] == "active" && w.relay.HasRoute("tlsapp.example.com")
-	})
+	testkit.Eventually(t, "the route", func() bool { return w.relay.HasRoute("tlsapp.example.com") })
 	if _, _, err := w.getVia(w.throughRelay(false, ""), "https://tlsapp.example.com/"); err == nil {
 		t.Error("the relay passed on a visitor its filter drops")
 	}
-	testkit.Eventually(t, "the relay counting the drop", func() bool { return w.ruleStatus("r-relayed")["relay_drops"] == 1.0 })
-	doc.Rules = append(doc.Rules, ruleDoc{ID: "r-later", When: whenDoc{Addresses: []string{"198.51.100.9"}}})
-	w.mustPush(doc)
-	testkit.Eventually(t, "a rule added to an open tunnel active", func() bool { return w.ruleStatus("r-later")["relay"] == "active" })
+	testkit.Eventually(t, "the relay counting the drop", func() bool { return w.ruleStatus("r-relayed")["hits"] == 1.0 })
 	if resp, _, err := w.getVia(w.throughRelay(false, ""), "https://open.example.com/wp-admin"); err != nil || resp.StatusCode != 403 {
 		t.Errorf("a rule kept home, through the relay: %v %v", resp, err)
-	}
-	for id, want := range map[string]string{"r-relayed": "active", "r-path": "home only: " + homeConditions, "r-lan-only": "off"} {
-		if s := w.ruleStatus(id); s["relay"] != want {
-			t.Errorf("%s: %v, want %q", id, s, want)
-		}
 	}
 	if s := w.ruleStatus("r-path"); s["hits"] != 1.0 {
 		t.Errorf("r-path %v", s)
 	}
-	if s := w.ruleStatus("r-relayed"); s["hits"] != 0.0 {
-		t.Errorf("the frontend saw what the relay dropped: %v", s)
-	}
+	doc.Rules = append(doc.Rules, ruleDoc{ID: "r-later", When: whenDoc{Hosts: []string{"open.example.com"}}})
+	w.mustPush(doc)
+	testkit.Eventually(t, "a rule added to an open tunnel", func() bool {
+		_, _, err := w.getVia(w.throughRelay(false, ""), "https://open.example.com/")
+		return err != nil // the frontend would answer 403
+	})
 	if resp, _ := w.get("https://tlsapp.example.com/lan"); resp.StatusCode != 200 {
 		t.Errorf("a LAN visitor: %d", resp.StatusCode)
 	}
@@ -385,12 +374,7 @@ func TestPlanRelayRespectsMaxMessageSize(t *testing.T) {
 	now := time.Now()
 	p := planRelay(rules, names, now)
 	if len(p.filters) == 0 || len(p.filters) >= 64 {
-		t.Fatalf("expected some filters kept home due to 64 KiB limit, got %d filters, %d home", len(p.filters), len(p.home))
-	}
-	for id, why := range p.home {
-		if why != homeSizeLimit {
-			t.Errorf("%s: %q, want %q", id, why, homeSizeLimit)
-		}
+		t.Fatalf("expected some filters kept home due to 64 KiB limit, got %d filters", len(p.filters))
 	}
 	var buf strings.Builder
 	reg := tunnel.Registration{Revision: 1, Names: names, Filters: p.timed(now)}

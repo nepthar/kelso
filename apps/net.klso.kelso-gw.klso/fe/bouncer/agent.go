@@ -139,7 +139,7 @@ func watchCert(ctx context.Context, client *tunnel.Client, certPath, keyPath str
 				continue
 			}
 			last = now
-			if err := client.SetNames(certNames(cert)); err != nil {
+			if err := client.Set(certNames(cert), nil); err != nil {
 				logger.Printf("renewed certificate: %v", err)
 			}
 			client.CertificateChanged()

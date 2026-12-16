@@ -62,6 +62,11 @@ type Config struct {
 	// refused. Use caa.Check, or a function returning nil to opt out.
 	CheckCAA func(ctx context.Context, name string) error
 
+	// Dropped, if set, is told how many more visitors a filter has dropped,
+	// each time the relay reports. Unlike Status.Counters, which start again
+	// with each tunnel, these add up.
+	Dropped func(filterID string, n uint64)
+
 	Logger *log.Logger
 }
 
@@ -72,8 +77,6 @@ type Status struct {
 	Error           string // the last problem, in plain English; empty when healthy
 	Revision        uint64 // the latest names and filters sent
 	AppliedRevision uint64 // the latest the relay applied
-	Filters         uint64 // counts SetFilters calls
-	AppliedFilters  uint64 // the Filters count the relay last applied
 	Names           []NameState
 	Counters        Counters
 }
@@ -143,25 +146,34 @@ func New(cfg Config) (*Client, error) {
 	if c.log == nil {
 		c.log = log.Default()
 	}
-	if err := c.SetNames(cfg.Names); err != nil {
-		return nil, err
-	}
-	if err := c.SetFilters(cfg.Filters); err != nil {
+	if err := c.Set(cfg.Names, cfg.Filters); err != nil {
 		return nil, err
 	}
 	return c, nil
 }
 
-// SetNames replaces the names to register, without redialing.
-func (c *Client) SetNames(names []string) error {
+// Set replaces the names to register and the filters, without redialing.
+// ExpiresIn counts from now; after a reconnect the relay gets the time that
+// remains.
+func (c *Client) Set(names []string, filters []Filter) error {
 	norm := make([]string, 0, len(names))
 	for _, n := range names {
 		if n = sni.Normalize(n); !slices.Contains(norm, n) {
 			norm = append(norm, n)
 		}
 	}
-	if err := (&Registration{Names: norm}).Validate(); err != nil {
+	if err := (&Registration{Names: norm, Filters: filters}).Validate(); err != nil {
 		return err
+	}
+	now := time.Now()
+	timed := make([]timedFilter, len(filters))
+	for i, f := range filters {
+		f.CIDRs = slices.Clone(f.CIDRs)
+		f.Names = slices.Clone(f.Names)
+		timed[i] = timedFilter{Filter: f}
+		if f.ExpiresIn > 0 {
+			timed[i].deadline = now.Add(time.Duration(f.ExpiresIn) * time.Second)
+		}
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -179,31 +191,8 @@ func (c *Client) SetNames(names []string) error {
 		}
 		c.status.Names = append(c.status.Names, ns)
 	}
-	c.changedLocked()
-	return nil
-}
-
-// SetFilters replaces the filters, without redialing. ExpiresIn counts from
-// now; after a reconnect the relay gets the time that remains.
-func (c *Client) SetFilters(filters []Filter) error {
-	if err := (&Registration{Filters: filters}).Validate(); err != nil {
-		return err
-	}
-	now := time.Now()
-	timed := make([]timedFilter, len(filters))
-	for i, f := range filters {
-		f.CIDRs = slices.Clone(f.CIDRs)
-		f.Names = slices.Clone(f.Names)
-		timed[i] = timedFilter{Filter: f}
-		if f.ExpiresIn > 0 {
-			timed[i].deadline = now.Add(time.Duration(f.ExpiresIn) * time.Second)
-		}
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.filters = timed
 	c.filterGen++
-	c.status.Filters = c.filterGen
 	c.changedLocked()
 	return nil
 }
@@ -447,18 +436,11 @@ func (c *Client) applyReply(s *session, r Reply) {
 		c.status.Revision = s.sent
 		if r.Type == ReplyRefused {
 			c.status.AppliedRevision = 0
-			c.status.AppliedFilters = 0
 		}
 	}
 	switch r.Type {
 	case ReplyStatus:
 		c.status.AppliedRevision = r.Revision
-		i := 0
-		for i < len(s.gens) && s.gens[i].revision <= r.Revision {
-			c.status.AppliedFilters = s.gens[i].filters
-			i++
-		}
-		s.gens = s.gens[i:]
 		c.status.Error = ""
 		for _, ns := range r.Names {
 			c.setNameLocked(ns)
@@ -488,8 +470,8 @@ func suffix(reason string) string {
 type session struct {
 	c       *Client
 	id      uint64
-	sent    uint64    // the last revision written, guarded by c.mu
-	gens    []sentGen // revisions written and not yet applied, guarded by c.mu
+	sent    uint64            // the last revision written, guarded by c.mu
+	dropped map[string]uint64 // by filter, as last reported; readLoop's
 	conn    *quic.Conn
 	tr      *quic.Transport
 	control *quic.Stream
@@ -743,7 +725,7 @@ func (s *session) writeLoop(ctx context.Context) {
 		}
 		reg, gen, unchecked, changed := s.c.registration()
 		if first || retry || gen != sentGen || !slices.Equal(reg.Names, sentNames) {
-			if !s.send(reg, gen) {
+			if !s.send(reg) {
 				return
 			}
 			sentNames, sentGen, retry = reg.Names, gen, false
@@ -764,13 +746,10 @@ func (s *session) writeLoop(ctx context.Context) {
 	}
 }
 
-type sentGen struct{ revision, filters uint64 }
-
-func (s *session) send(reg Registration, filterGen uint64) bool {
+func (s *session) send(reg Registration) bool {
 	s.c.mu.Lock()
 	reg.Revision = s.c.revision.Add(1)
 	s.sent = reg.Revision
-	s.gens = append(s.gens, sentGen{reg.Revision, filterGen})
 	if s.id == s.c.current {
 		s.c.status.Revision = reg.Revision
 	}
@@ -799,11 +778,27 @@ func (s *session) readLoop() {
 		if rep.Type == ReplyStatus {
 			s.refused.Store(slices.ContainsFunc(rep.Names, func(ns NameState) bool { return ns.State == Refused }))
 		}
+		if rep.Type == ReplyCounters && rep.Counters != nil {
+			s.countDropped(rep.Counters.Filtered)
+		}
 		s.c.applyReply(s, rep)
 		if rep.Type == ReplyStatus || rep.Type == ReplyRefused {
 			s.readyOnce.Do(func() { close(s.ready) })
 		}
 	}
+}
+
+func (s *session) countDropped(now map[string]uint64) {
+	for id, n := range now {
+		last := s.dropped[id]
+		if n < last {
+			last = 0 // the filter was withdrawn and sent again
+		}
+		if n > last && s.c.cfg.Dropped != nil {
+			s.c.cfg.Dropped(id, n-last)
+		}
+	}
+	s.dropped = now
 }
 
 func (s *session) acceptLoop() {

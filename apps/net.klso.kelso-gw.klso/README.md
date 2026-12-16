@@ -229,17 +229,21 @@ Seven pages:
 - **Live**: the last 100 requests through the frontend, and the rule that
   blocked any of them. Clicking one from the internet opens the block dialog
   with its address and path ticked.
-- **Rules**: each rule as one sentence, until when, how many requests it
-  blocked here and connections at the relay, and End; then the recently ended,
-  with who ended them. A rule blocks matching requests from the internet with
+- **Rules**: each rule as one sentence, until when, how much it blocked, and
+  End; then the recently ended, with who ended them. A rule blocks matching requests from the internet with
   `403`, for an hour unless you choose 24 hours, 7 days or until ended. It
   never applies to a visitor on the LAN or to this admin page. Its conditions
   are addresses or ranges, hosts, methods, a path or path prefix, and text in
-  the user agent; all given must hold. A path is compared as an app reads it:
+  the user agent; all given must hold. An IPv6 address stands for its whole
+  `/64`, since one visitor can usually pick any address in it; write `/128`
+  after it to block it alone. A path is compared as an app reads it:
   decoded, with `.` and `..` resolved, in any case. The dialog shows what the
   rule would have matched among the frontend's last 1000 requests before Block
-  works. A rule of only addresses and hosts also goes to the relay, which
-  drops those connections before they reach home. Where Docker's port mapping
+  works. The gateway enforces every rule itself. Rules of only addresses and
+  hosts also go to the relay, as many as it has room for, so that those
+  connections are dropped before they reach home. The count adds both: requests
+  blocked here and connections the relay dropped, which it reports every few
+  seconds. Where Docker's port mapping
   shows every direct visitor as the container's gateway, the LAN cannot be
   told from the internet, and no rule applies to direct visitors; Live shows
   them as "LAN or internet".

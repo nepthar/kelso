@@ -135,6 +135,8 @@ class _FakeKelsoGw:
       self.rules[rule["id"]] = rule
       return _resp(201, rule | ({"problem": self.problem} if self.problem else {}))
     if path == "/api/rules/preview":
+      if body["when"].get("path") == "/a//b":
+        return _resp(400, {"error": "/a//b can be read as more than one path"})
       return _resp(200, PREVIEW)
     rule = self.rules[path.split("/")[3]]
     if rule["state"] == "ended":
@@ -165,6 +167,7 @@ PREVIEW = {
   "hosts": {"photos.home.example": 3},
   "sample": [REQUEST],
   "summary": SUMMARY,
+  "hint": "",
 }
 RULE = {
   "id": "r-1a2b3c4d",
@@ -173,9 +176,8 @@ RULE = {
   "expires_at": "2026-12-15T11:00:00Z",
   "ended_at": None,
   "ended_by": None,
+  "taken": True,
   "hits": 3,
-  "relay": "off",
-  "relay_drops": 0,
 }
 WHEN = {"addresses": ["203.0.113.0/24"], "path": "/wp-", "path_is": "prefix"}
 
@@ -395,6 +397,23 @@ def test_gateway_block_previews_and_asks_before_adding_a_rule(host, monkeypatch)
   assert stored.returncode == 1
   assert f"Blocked as {RULE['id']}" in stored.stdout
   assert f"stored {RULE['id']}, but it blocks nothing yet" in stored.stderr
+
+  fake.rules[RULE["id"]]["taken"] = False
+  assert "not sent" in _ok(host, "gateway", "rules")
+
+
+@pytest.mark.parametrize("command", ["preview", "block"])
+def test_gateway_exits_2_when_the_gateway_refuses_a_condition(
+  host, monkeypatch, command
+):
+  fake = _fake_gw(monkeypatch)
+  _ok(host, "load", GATEWAY_APP)
+
+  refused = host.run("gateway", command, "--path", "/a//b")
+
+  assert refused.returncode == 2
+  assert "more than one path" in refused.stderr
+  assert not fake.rules
 
 
 def test_gateway_tables_escape_what_a_visitor_sent(host, monkeypatch):
