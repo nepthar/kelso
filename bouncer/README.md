@@ -96,7 +96,10 @@ read PROXY v2 headers.
 ## Running with Docker
 
 The image runs as `65532:65532` with `/data` as its working directory, so
-mount a volume there to keep `relay.key`:
+mount a volume there to keep `relay.key`. Open TCP `80`, TCP `443` and UDP
+`4443` in the relay host's firewall (QUIC uses UDP `4443`). For `bouncer agent`
+in Docker, ensure UID `65532` can read the mounted certificate and private key
+(or pass `--user`):
 
 ```sh
 docker build -t bouncer .

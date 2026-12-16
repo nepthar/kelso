@@ -1008,3 +1008,79 @@ def test_a_relayed_name_says_what_keeps_it_from_visitors(
 ):
   name = {"name": "a", "certificate": certificate, "caa": caa, "relay": relay}
   assert gw_admin._relay_problem(name) == problem
+
+
+def test_chunk4_status_renewal_error_stale_relay_and_pending_disconnect(
+  gateway, admin, fake_frontend
+):
+  add_mealie(gateway)
+  gateway.store.set_internet("net.klso.mealie", True, False)
+
+  # Certificate renewal failure is shown even when the current cert is still ready.
+  fake_frontend.certificates = [
+    {
+      "name": "*.example.com",
+      "ready": True,
+      "issuer": "Let's Encrypt",
+      "not_after": "2027-01-01T00:00:00Z",
+      "error": "cloudflare token expired",
+    }
+  ]
+  asyncio.run(gateway.sync_frontend())
+  status_page = admin.get("/admin/status").text
+  assert (
+    "ready" in status_page and "renewal failed: cloudflare token expired" in status_page
+  )
+
+  # Invalid unsaved relay form must not render the CAA card or relay status.
+  bad = admin.post(
+    "/admin/settings/relay", data={"address": "relay.example.net:4443", "pin": ""}
+  )
+  assert bad.status_code == 400
+  assert "CAA record" not in bad.text
+  assert "has not said how the relay is doing yet" not in bad.text
+
+  # Saved relay with no caa_record yet shows the waiting explanation.
+  pin = "sha256:" + "a" * 64
+  fake_frontend.caa_record = ""
+  saved = admin.post(
+    "/admin/settings/relay", data={"address": "relay.example.net:4443", "pin": pin}
+  )
+  assert saved.status_code == 303
+  settings = admin.get("/admin/settings").text
+  assert "Waiting for the gateway&#39;s ACME account" in settings
+
+  # Disconnected relay with pending name surfaces the connection error on Routes.
+  fake_frontend.relay = {
+    "address": "relay.example.net:4443",
+    "connected": False,
+    "since": None,
+    "error": "wrong relay pin",
+    "names": [
+      {
+        "name": "mealie.example.com",
+        "certificate": "ready",
+        "caa": "ok",
+        "relay": "pending",
+      }
+    ],
+  }
+  asyncio.run(gateway.sync_frontend())
+  routes_page = admin.get("/admin/routes").text
+  assert (
+    "the relay, for mealie.example.com: not connected: wrong relay pin" in routes_page
+  )
+
+  # Turning the relay off hides stale status from the old relay immediately.
+  off = admin.post("/admin/settings/relay", data={"address": "", "pin": ""})
+  assert off.status_code == 303
+  settings_off = admin.get("/admin/settings").text
+  assert "wrong relay pin" not in settings_off
+  assert "mealie.example.com" not in settings_off
+  assert "CAA record" not in settings_off
+
+  # Non-route tokens (look/rules) do not show empty route groups on /admin/routes.
+  gateway.store.add_token("watcher", "", "look")
+  gateway.store.add_token("blocker", "", "rules")
+  routes_after = admin.get("/admin/routes").text
+  assert "watcher" not in routes_after and "blocker" not in routes_after

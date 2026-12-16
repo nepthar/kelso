@@ -242,8 +242,9 @@ app. The gateway cannot see the app's answer, so a sign-in that works counts
 too. Over 20 a minute, it answers `429` with no body and a `Retry-After`,
 and the app never sees the request. An IPv6 address counts by its `/64`, which one visitor
 usually holds whole. Visitors behind one address share it: a household behind
-one router, or everyone who comes through a tunnel such as Cloudflare's,
-which arrives from one address.
+one router, or everyone who comes through a front proxy or unconfigured tunnel
+that arrives from one address. A Cloudflare Tunnel configured under Web
+gateways passes each visitor's own address in `CF-Connecting-IP`.
 
 A login path request from the internet that gets past that limit also counts
 toward the app's lockdown, right or wrong, with its other failures from the
@@ -326,10 +327,11 @@ private (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`), loopback or
 link-local, IPv4 or IPv4-mapped IPv6, and nothing shows it came through a
 front proxy: no `X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `Via`,
 `CF-Connecting-IP`, `CF-Ray`, `CDN-Loop` or `True-Client-IP` header, in any
-case and with `_` for `-`. Anything else is the internet. A Cloudflare Tunnel
-connects from the host itself, so its headers are what mark its visitors.
-Tailscale's `100.64/10` addresses are not private, so a visitor over
-Tailscale is from the internet.
+case and with `_` for `-`. Anything else is the internet. A visitor through a
+Bouncer relay or a configured Cloudflare Tunnel (matched by its secret Origin
+Server Name) is always from the internet, and carries the visitor's own address
+rather than the host's. Tailscale's `100.64/10` addresses are not private, so a
+visitor over Tailscale is from the internet.
 
 The address of the gateway's own Docker network is never the LAN. Docker's
 userland proxy, which carries a connection Docker cannot pass on directly
@@ -339,14 +341,19 @@ it starts; if it cannot, nothing is the LAN. So a request from the kelso host
 itself is from the internet, and on Docker Desktop, where every visitor
 arrives from that address, everything is.
 
-**Direct internet**, on the gateway's Settings page, comes first. Off, the
-default, a request from the internet gets `403` from the frontend, for every
-name, the sign-in host included. On, the switches below decide.
+**Direct internet**, on the gateway's Settings page, applies to direct
+connections from outside your network (such as a forwarded router port). Off,
+the default, a direct request from the internet gets `403` from the frontend,
+for every name, the sign-in host included. Visitors through a Bouncer relay or
+a configured Cloudflare Tunnel do not need Direct internet on; the switches
+below decide for them.
 
 Each app has two switches on the gateway's Routes page, both off at first:
 
-- **Internet**: off, a request from the internet is refused with `403`
-  before any sign-in page. This holds for an app with its sign-in off too.
+- **Internet**: off, a direct internet request (when Direct internet is on) is
+  refused with `403` before any sign-in page, and a request through a relay or
+  web gateway gets `404` so LAN-only names are not revealed. This holds for an
+  app with its sign-in off too.
 - **Open and login paths too**: off, a visitor from the internet meets the
   gateway's sign-in on every path of the app, open and login paths included,
   unless it carries a token the app vouches for. On, they are open to the
