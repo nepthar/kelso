@@ -1,69 +1,20 @@
 import asyncio
-import json
 import time
 
-import metrics
 from starlette.testclient import TestClient
 from test_visitor import MEALIE_HOST, forward_auth, post_passcode, setup_mealie
 
 
-def line(host="mealie.example.com", status=200, address="10.0.0.9", entry="websecure"):
-  return json.dumps(
-    {
-      "entryPointName": entry,
-      "RequestHost": host,
-      "ClientHost": address,
-      "DownstreamStatus": status,
-    }
-  )
-
-
-def test_follower_reads_each_line_once_and_trims_a_long_log(tmp_path):
-  log = tmp_path / "access.log"
-  log.write_text("old\n")
-  follower = metrics.AccessLog(log)
-  assert follower.read() == []
-
-  with log.open("a") as f:
-    f.write("a\nb")
-  assert follower.read() == [b"a"]
-  with log.open("a") as f:
-    f.write("c\nd\n")
-  assert follower.read() == [b"bc", b"d"]
-  assert follower.read() == []
-
-  follower.max_bytes = 1
-  with log.open("a") as f:
-    f.write("e\nf\n")
-  assert follower.read() == [b"e", b"f"]
-  assert log.read_text() == "" and (tmp_path / "access.log.1").read_text().endswith(
-    "f\n"
-  )
-  with log.open("a") as f:
-    f.write("g\n")
-  assert follower.read() == [b"g"]
-
-
-def test_follower_reads_a_log_made_after_it_started_from_its_first_line(tmp_path):
-  log = tmp_path / "access.log"
-  follower = metrics.AccessLog(log)
-  assert follower.read() == []
-  log.write_text("a\n")
-  assert follower.read() == [b"a"]
+def row(app="net.klso.mealie", cls="2xx", client="10.0.0.9", count=1, host=""):
+  host = host or ("mealie.example.com" if app else "nowhere.example.com")
+  return {"client": client, "host": host, "app": app, "class": cls, "count": count}
 
 
 def test_metrics_text_counts_requests_and_sign_ins(gateway, admin, visitor):
   setup_mealie(gateway)
-  m = gateway.metrics
-  for text in (
-    line(),
-    line(status=302),
-    line(status=503),
-    line(host="nowhere.example.com", status=404),
-    line(entry="admin"),
-    "not json",
-  ):
-    m.take(text.encode(), time.time())
+  gateway.metrics.count(
+    [row(), row(cls="3xx"), row(cls="5xx"), row(app="", cls="4xx")], time.time()
+  )
   admin.post("/admin/sign-in", data={"password": "wrong"})
   start = forward_auth(visitor, MEALIE_HOST)
   for _ in range(4):
@@ -103,11 +54,9 @@ def test_attempts_and_traffic_are_written_and_trimmed_at_30_days(gateway, admin)
 
   now = time.time()
   m = gateway.metrics
-  for status in (200, 200, 502):
-    m.take(line(status=status).encode(), now)
-  m.take(line(address="10.0.0.7").encode(), now)
+  m.count([row(count=2), row(cls="5xx"), row(client="10.0.0.7")], now)
   asyncio.run(m.flush(now))
-  m.take(line().encode(), now)
+  m.count([row()], now)
   asyncio.run(m.flush(now))
   assert m.traffic == {}
   hour = int(now) // 3600 * 3600
@@ -153,7 +102,7 @@ HISTORY = {
 
 def test_status_page_with_and_without_kelsod_history(gateway, admin, visitor):
   setup_mealie(gateway)
-  gateway.metrics.take(line(status=500).encode(), time.time())
+  gateway.metrics.count([row(cls="5xx")], time.time())
   asyncio.run(gateway.metrics.flush(time.time()))
   post_passcode(visitor, forward_auth(visitor, MEALIE_HOST), "000000")
 
@@ -194,7 +143,7 @@ def test_a_failed_traffic_write_keeps_the_counts(gateway, monkeypatch):
   import asyncio
 
   m = gateway.metrics
-  m.take(line().encode(), time.time())
+  m.count([row()], time.time())
   pending = dict(m.traffic)
 
   def full_disk(counts, now):

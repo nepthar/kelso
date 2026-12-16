@@ -1,31 +1,61 @@
-import json
 import time
 
 
-def line(path, entry="websecure", **more):
-  entry = {"entryPointName": entry, "RequestPath": path, "RequestHost": "a.example.com"}
-  return json.dumps(entry | {"DownstreamStatus": 200, "Duration": 2_000_000} | more)
+def recent(n, path):
+  return {
+    "id": n,
+    "time": "2026-12-15T10:00:00Z",
+    "client": "10.0.0.9",
+    "origin": "lan",
+    "via": "direct",
+    "host": "a.example.com",
+    "app": "net.klso.a",
+    "method": "GET",
+    "path": path,
+    "query_names": ["code"],
+    "status": 200,
+    "ms": 2.4,
+    "bytes": 10,
+    "user_agent": "curl/8",
+  }
 
 
-def test_status_shows_new_requests_from_traefiks_access_log(gateway, admin):
-  log = gateway.config.access_log
-  assert admin.get("/admin/status/requests").json() == {"rows": [], "next": 0}
+def test_status_shows_new_requests_from_the_frontend(gateway, admin, fake_frontend):
+  def poll(after=""):
+    found = admin.get("/admin/status/requests", params={"after": after}).json()
+    return [r["path"] for r in found["rows"]], found["next"]
 
-  late = line("/late")
-  log.write_text(
-    line("/recipes?code=secret") + "\n" + line("/admin", "admin") + "\n" + late[:9]
-  )
+  assert poll() == ([], "first:0")
+
+  fake_frontend.requests = [recent(1, "/recipes"), recent(2, "/late")]
   first = admin.get("/admin/status/requests").json()
-  assert [(r["path"], r["ms"]) for r in first["rows"]] == [("/recipes", 2)]
+  assert first["next"] == "first:2"
+  assert first["rows"][0] == {
+    "time": "2026-12-15T10:00:00Z",
+    "address": "10.0.0.9",
+    "host": "a.example.com",
+    "method": "GET",
+    "path": "/recipes",
+    "status": 200,
+    "ms": 2,
+  }
 
-  with log.open("a") as f:
-    f.write(late[9:] + "\n" + line("/next") + "\n")
-  after = admin.get(f"/admin/status/requests?after={first['next']}").json()
-  assert [r["path"] for r in after["rows"]] == ["/late", "/next"]
+  fake_frontend.requests.append(recent(3, "/next"))
+  assert poll("first:2") == (["/next"], "first:3")
+  assert poll("first:3") == ([], "first:3")
 
-  log.write_text(line("/emptied") + "\n")
-  again = admin.get(f"/admin/status/requests?after={after['next']}").json()
-  assert [r["path"] for r in again["rows"]] == ["/emptied"]
+  # A restarted frontend with nothing yet must not keep the old cursor.
+  fake_frontend.restart()
+  fake_frontend.requests = []
+  assert poll("first:3") == ([], "second:0")
+  fake_frontend.requests = [recent(1, "/again")]
+  assert poll("second:0") == (["/again"], "second:1")
+  # A second tab still on the old instance gets everything once.
+  assert poll("first:3") == (["/again"], "second:1")
+
+  fake_frontend.down = True
+  down = admin.get("/admin/status/requests?after=first:3")
+  assert down.status_code == 502 and "did not answer" in down.json()["error"]
 
 
 def test_asking_for_requests_is_not_the_admin_using_the_page(gateway, admin):
@@ -35,29 +65,8 @@ def test_asking_for_requests_is_not_the_admin_using_the_page(gateway, admin):
   assert (
     gateway.store.one("SELECT last_seen FROM admin_sessions")["last_seen"] == before
   )
-  assert admin.get("/admin/status/requests?after=-5").status_code == 422
+  assert admin.get("/admin/status/requests?after=5").status_code == 422
 
   admin.post("/admin/sign-out")
   signed_out = admin.get("/admin/status/requests", follow_redirects=False)
   assert signed_out.status_code == 401 and signed_out.json() == {"error": "Signed out"}
-
-
-def test_access_log_rotates_with_copy_truncate(tmp_path):
-  import metrics
-
-  log = tmp_path / "access.log"
-  assert not metrics.rotate_access_log(log, max_bytes=10, keep=2)
-
-  log.write_text("short")
-  assert not metrics.rotate_access_log(log, max_bytes=10, keep=2)
-  assert log.read_text() == "short"
-
-  for batch in ("first-batch-1", "second-batch-2", "third-batch-3"):
-    log.write_text(batch)
-    assert metrics.rotate_access_log(log, max_bytes=10, keep=2)
-    assert log.read_text() == ""
-
-  assert (tmp_path / "access.log.1").read_text() == "third-batch-3"
-  assert (tmp_path / "access.log.2").read_text() == "second-batch-2"
-  assert not (tmp_path / "access.log.3").exists()
-  assert not (tmp_path / ".access.log.1.tmp").exists()

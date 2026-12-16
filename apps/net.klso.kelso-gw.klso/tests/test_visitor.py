@@ -1,5 +1,4 @@
 import asyncio
-import ipaddress
 import re
 import threading
 import time
@@ -12,12 +11,12 @@ import pytest
 import throttle as limits
 import web
 from conftest import (
-  DOCKER_GATEWAY,
   LAN,
   MEALIE_SIGN_IN,
   add_mealie,
   add_wiki,
   assert_our_cookie,
+  sent_from,
 )
 from page_checks import check_page
 from starlette.requests import Request
@@ -29,8 +28,7 @@ AUTH = "https://home.example.com"
 MEALIE_HOST = "mealie.example.com"
 WIKI_HOST = "wiki.example.com"
 STATE = "__Host-kelso_gw_state"
-INTERNET = {"x-forwarded-for": "203.0.113.7"}
-GATEWAYS = frozenset(map(ipaddress.ip_address, (DOCKER_GATEWAY, "fe80::1")))
+INTERNET = sent_from("203.0.113.7")
 
 
 def setup_mealie(gw, account="family"):
@@ -62,7 +60,7 @@ def asked(start):
 
 def post_passcode(client, start, passcode, origin=AUTH, address="10.0.0.9"):
   data = asked(start) | {"passcode": passcode}
-  headers = {"origin": origin, "x-forwarded-for": address}
+  headers = {"origin": origin} | sent_from(address)
   return client.post(f"{AUTH}/sign-in", data=data, headers=headers)
 
 
@@ -614,75 +612,15 @@ def _request(headers):
 @pytest.mark.parametrize(
   "headers, lan",
   [
-    ([("x-forwarded-for", "10.0.0.9")], True),
-    ([("x-forwarded-for", "172.31.255.1")], True),
-    ([("x-forwarded-for", "192.168.1.20")], True),
-    ([("x-forwarded-for", "127.0.0.1")], True),
-    ([("x-forwarded-for", "169.254.3.4")], True),
-    ([("x-forwarded-for", "::1")], True),
-    ([("x-forwarded-for", "fd12::5")], True),
-    ([("x-forwarded-for", "fe80::2%eth0")], True),
-    ([("x-forwarded-for", "::ffff:192.168.1.20")], True),
-    ([("x-forwarded-for", "10.0.0.9"), ("x-real-ip", "10.0.0.9")], True),
-    ([("x-forwarded-for", "203.0.113.7")], False),
-    ([("x-forwarded-for", "172.32.0.1")], False),
-    ([("x-forwarded-for", "100.64.0.1")], False),
-    ([("x-forwarded-for", "2001:db8::1")], False),
-    ([("x-forwarded-for", "::ffff:203.0.113.7")], False),
-    ([("x-forwarded-for", "not an address")], False),
+    ([("x-kelso-gw-origin", "lan")], True),
+    ([("x-kelso-gw-origin", "internet")], False),
+    ([("x-kelso-gw-origin", "LAN")], False),
+    ([("x-forwarded-for", LAN)], False),
     ([], False),
-    ([("x-forwarded-for", "203.0.113.7, 10.0.0.9")], False),
-    ([("x-forwarded-for", "10.0.0.9"), ("x-forwarded-for", "10.0.0.9")], False),
-    ([("x-forwarded-for", "10.0.0.9"), ("x-real-ip", "203.0.113.7")], False),
-    ([("x-forwarded-for", "10.0.0.9"), ("cf-connecting-ip", "203.0.113.7")], False),
-    ([("x-forwarded-for", "10.0.0.9"), ("cf-ray", "8f-AMS")], False),
-    ([("x-forwarded-for", "10.0.0.9"), ("cdn-loop", "cloudflare")], False),
-    ([("x-forwarded-for", DOCKER_GATEWAY)], False),
-    ([("x-forwarded-for", "::ffff:" + DOCKER_GATEWAY)], False),
-    ([("x-forwarded-for", "fe80::1%eth0")], False),
-    ([("x-forwarded-for", "10.0.0.9"), ("true-client-ip", "203.0.113.7")], False),
-    ([("x-forwarded-for", "10.0.0.9"), ("forwarded", "for=203.0.113.7")], False),
-    ([("x-forwarded-for", "10.0.0.9"), ("via", "1.1 proxy")], False),
   ],
 )
-def test_a_request_is_from_the_lan_only_from_a_private_address_and_no_proxy(
-  headers, lan
-):
-  assert web.from_lan(_request(headers), GATEWAYS) is lan
-
-
-def test_nothing_is_the_lan_while_the_docker_gateway_is_unknown():
-  assert not web.from_lan(_request([("x-forwarded-for", LAN)]), None)
-
-
-ROUTE = """\
-Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask
-eth0\t00000000\t010012AC\t0003\t0\t0\t0\t00000000
-eth0\t000012AC\t00000000\t0001\t0\t0\t0\t0000FFFF
-"""
-IPV6_ROUTE = (
-  "00000000000000000000000000000000 00 00000000000000000000000000000000 00 "
-  "fe800000000000000000000000000001 00000400 00000001 00000000 00000003 eth0\n"
-  "fd000000000000000000000000000000 40 00000000000000000000000000000000 00 "
-  "00000000000000000000000000000000 00000100 00000001 00000000 00000001 eth0\n"
-)
-
-
-@pytest.mark.parametrize(
-  "route, ipv6_route, found",
-  [
-    (ROUTE, IPV6_ROUTE, {"172.18.0.1", "fe80::1"}),
-    (ROUTE, "", {"172.18.0.1"}),
-    (ROUTE.splitlines()[0] + "\n", IPV6_ROUTE, None),
-    (None, "", None),
-  ],
-)
-def test_the_docker_gateways_are_the_default_routes(tmp_path, route, ipv6_route, found):
-  if route is not None:
-    (tmp_path / "route").write_text(route)
-  (tmp_path / "ipv6_route").write_text(ipv6_route)
-  gateways = web.network_gateways(tmp_path)
-  assert gateways == (found and {ipaddress.ip_address(a) for a in found})
+def test_a_request_is_from_the_lan_only_when_the_frontend_says_so(headers, lan):
+  assert web.from_lan(_request(headers)) is lan
 
 
 def test_an_app_off_the_internet_is_refused_there_before_any_sign_in(gateway, visitor):
@@ -695,8 +633,9 @@ def test_an_app_off_the_internet_is_refused_there_before_any_sign_in(gateway, vi
   assert api.status_code == 403 and api.content == b""
   assert ask_for(visitor, "/auth/login", **INTERNET).status_code == 403
   assert ask_for(visitor, "/", host=WIKI_HOST, **INTERNET).status_code == 403
-  docker = {"x-forwarded-for": DOCKER_GATEWAY}
-  assert ask_for(visitor, "/", host=WIKI_HOST, **docker).status_code == 403
+  # No origin header: the internet.
+  unsaid = TestClient(gateway.visitor, headers={"x-forwarded-for": LAN})
+  assert ask_for(unsaid, "/", host=WIKI_HOST).status_code == 403
   assert ask_for(visitor, "/", host=WIKI_HOST).status_code == 200
   assert ask_for(visitor, "/api/x").status_code == 200
 
@@ -1127,10 +1066,10 @@ def test_only_a_token_the_app_refuses_counts_toward_its_lockdown(gateway, visito
   gateway.store.set_internet("net.klso.mealie", True, False)
   gateway.store.settings["lockdown_failures"] = 2
   for n, token in enumerate(("down", "broken", "down", "guess")):
-    sent = {"x-token": token, "x-forwarded-for": f"203.0.113.{n}"}
+    sent = {"x-token": token} | sent_from(f"203.0.113.{n}")
     assert ask_for(visitor, "/items", **sent).status_code in (401, 502)
   assert gateway.lockdowns.locked() == {}
-  sent = {"x-token": "guess2", "x-forwarded-for": "203.0.113.9"}
+  sent = {"x-token": "guess2"} | sent_from("203.0.113.9")
   assert ask_for(visitor, "/items", **sent).status_code == 401
   assert gateway.lockdowns.locked() == {"net.klso.mealie": 300}
 

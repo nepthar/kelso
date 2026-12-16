@@ -319,23 +319,29 @@ path:
 ## The LAN and the internet
 
 kelso-gw sorts every request into the LAN or the internet, and the app never
-knows which. A request is from the LAN only when the address Traefik saw is
+knows which. Its frontend decides once per request, from the connection, and
+tells the gateway service in `X-Kelso-Gw-Origin`; a visitor's own copy is
+removed. A request is from the LAN only when the connection's address is
 private (`10/8`, `172.16/12`, `192.168/16`, `fc00::/7`), loopback or
 link-local, IPv4 or IPv4-mapped IPv6, and nothing shows it came through a
-front proxy: no `CF-Connecting-IP`, `CF-Ray`, `CDN-Loop`, `True-Client-IP`,
-`Forwarded` or `Via` header, and no `X-Forwarded-For` or `X-Real-IP` other
-than the address Traefik saw. Anything else is the internet. A Cloudflare
-Tunnel connects from the host itself, so its headers are what mark its
-visitors. Tailscale's `100.64/10` addresses are not private, so a visitor over
+front proxy: no `X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `Via`,
+`CF-Connecting-IP`, `CF-Ray`, `CDN-Loop` or `True-Client-IP` header, in any
+case and with `_` for `-`. Anything else is the internet. A Cloudflare Tunnel
+connects from the host itself, so its headers are what mark its visitors.
+Tailscale's `100.64/10` addresses are not private, so a visitor over
 Tailscale is from the internet.
 
 The address of the gateway's own Docker network is never the LAN. Docker's
 userland proxy, which carries a connection Docker cannot pass on directly
 (such as one over IPv6 to a network without it), and anything else forwarding
-on the host arrive from it. The gateway reads that address from its default
-route when it starts; if it cannot, nothing is the LAN. So a request from the
-kelso host itself is from the internet, and on Docker Desktop, where every
-visitor arrives from that address, everything is.
+on the host arrive from it. The frontend reads that address from its default route when
+it starts; if it cannot, nothing is the LAN. So a request from the kelso host
+itself is from the internet, and on Docker Desktop, where every visitor
+arrives from that address, everything is.
+
+**Direct internet**, on the gateway's Settings page, comes first. Off, the
+default, a request from the internet gets `403` from the frontend, for every
+name, the sign-in host included. On, the switches below decide.
 
 Each app has two switches on the gateway's Routes page, both off at first:
 

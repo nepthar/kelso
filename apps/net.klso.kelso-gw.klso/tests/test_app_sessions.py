@@ -3,7 +3,6 @@ import json
 import time
 
 import pytest
-import yaml
 from conftest import new_visitor
 from test_domain_accounts import HEADERS, PASSWORD, post
 from test_visitor import AUTH, asked, forward_auth, state_cookie
@@ -36,7 +35,6 @@ def add_johnny(gw):
   )
   aid = asyncio.run(gw.store.add_domain_account("johnny", "Johnny", PASSWORD))
   gw.store.put_grant(aid, STORAGE, "alice")
-  gw.write_traefik()
   return aid
 
 
@@ -447,14 +445,13 @@ def test_an_unrouted_apps_session_is_ended_or_goes_with_the_app(
   assert gateway.store.q("SELECT * FROM app_sessions") == []
 
 
-def test_a_session_level_app_gets_no_auth_response_headers_but_cookie(gateway):
+def test_a_session_level_app_gets_no_identity_headers_but_cookie(
+  gateway, fake_frontend
+):
   add_johnny(gateway)
-  http = yaml.safe_load((gateway.config.traefik_dir / "dynamic.yml").read_text())[
-    "http"
-  ]
-
-  auth = http["middlewares"]["net-klso-demo-login-storage-0-auth"]["forwardAuth"]
-  assert auth["authResponseHeaders"] == ["Cookie"]
+  asyncio.run(gateway.push())
+  [host] = fake_frontend.config["hosts"]
+  assert (host["ask"], host["auth"], host["take"]) == (True, True, [])
 
 
 def test_a_result_past_its_time_is_started_again_when_a_page_opens(

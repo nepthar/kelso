@@ -160,7 +160,7 @@ def build_visitor(gw) -> FastAPI:
     if not app:
       return Response("This host has no gateway access.", status_code=401)
     access = store.access(app.id)
-    lan = web.from_lan(request, cfg.docker_gateways)
+    lan = web.from_lan(request)
     navigating = _navigating(request)
     if not lan and not access.internet:
       return _not_on_internet(request, app, navigating)
@@ -190,7 +190,7 @@ def build_visitor(gw) -> FastAPI:
       if kind is apps.PathKind.LOGIN and (wait := _count_login(request, app)):
         return _too_many(app.name, wait)
       if kind is not apps.PathKind.SIGN_IN:
-        # Empty, so Traefik passes none of the app's cookies: one can outlive
+        # Empty, so the frontend passes none of the app's cookies: one can outlive
         # the gateway sign-in that gave it.
         return Response(status_code=200, headers={"Cookie": ""})
       if sign_in.check and (carried := check.tokens_of(sign_in.check, h, uri)):
@@ -257,11 +257,11 @@ def build_visitor(gw) -> FastAPI:
     return 0
 
   def _failed(request, key: str) -> None:
-    if not web.from_lan(request, cfg.docker_gateways):
+    if not web.from_lan(request):
       lockdowns.fail(key)
 
   def _lockdown_left(request, key: str) -> int:
-    if web.from_lan(request, cfg.docker_gateways):
+    if web.from_lan(request):
       return 0
     return lockdowns.left(key)
 
@@ -293,7 +293,7 @@ def build_visitor(gw) -> FastAPI:
     return Response(status_code=429, headers={"Retry-After": str(wait)})
 
   def _closed(request, app) -> bool:
-    lan = web.from_lan(request, cfg.docker_gateways)
+    lan = web.from_lan(request)
     return not lan and not store.access(app.id).internet
 
   def _not_on_internet(request, app, navigating):

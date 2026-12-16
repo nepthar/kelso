@@ -1,21 +1,18 @@
 import asyncio
 import hmac
-import json
 import logging
 import math
-import os
 import re
 import secrets
 import time
-from pathlib import Path
 from typing import NamedTuple
 
 import api
 import db
+import frontend
 import metrics
 import themes
 import throttle
-import traefik
 import web
 from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
@@ -27,13 +24,9 @@ import apps
 
 log = logging.getLogger("kelso.gw")
 USERNAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
-SUBDOMAIN = re.compile(
-  r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*"
-)
 ADDRESS = re.compile(r"[A-Za-z0-9.:-]+")
 TOKEN_NAME = re.compile(r"[A-Za-z0-9._-]{1,40}")
 ACCOUNTS = "/admin/domain-accounts"
-ACCESS_LOG_TAIL = 64 * 1024
 
 
 class RouteRow(NamedTuple):
@@ -68,44 +61,19 @@ def _check_passcode(value: str) -> None:
     raise ValueError("A passcode needs at least 6 printable characters.")
 
 
-def _requests(access_log: Path, after: int | None):
-  try:
-    with access_log.open("rb") as f:
-      size = os.fstat(f.fileno()).st_size
-      # after > size: the log was truncated since.
-      fresh = after is None or after > size
-      start = max(0, size - ACCESS_LOG_TAIL) if fresh else after
-      f.seek(start)
-      data = f.read(ACCESS_LOG_TAIL)
-  except OSError:
-    return [], 0
-  if fresh and start:
-    cut = data.find(b"\n") + 1
-    data, start = data[cut:], start + cut
-  # A line longer than one read is skipped, or the reader would stall on it.
-  whole = data.rfind(b"\n") + 1 or (len(data) if len(data) == ACCESS_LOG_TAIL else 0)
-  rows = []
-  for line in data[:whole].splitlines():
-    try:
-      entry = json.loads(line)
-    except ValueError:
-      continue
-    # Else the page's own polling fills the log it shows.
-    if entry.get("entryPointName") == "admin":
-      continue
-    rows.append(
-      {
-        "time": entry.get("StartUTC", ""),
-        "address": entry.get("ClientHost", ""),
-        "host": entry.get("RequestHost", ""),
-        "method": entry.get("RequestMethod", ""),
-        # A query can carry a sign-in code.
-        "path": str(entry.get("RequestPath", "")).split("?")[0],
-        "status": entry.get("DownstreamStatus", 0),
-        "ms": round(entry.get("Duration", 0) / 1e6),
-      }
-    )
-  return rows, start + whole
+def _requests(found: list[dict]) -> list[dict]:
+  return [
+    {
+      "time": r["time"],
+      "address": r["client"],
+      "host": r["host"],
+      "method": r["method"],
+      "path": r["path"],
+      "status": r["status"],
+      "ms": round(r["ms"]),
+    }
+    for r in found
+  ]
 
 
 def build_admin(gw) -> FastAPI:
@@ -123,9 +91,12 @@ def build_admin(gw) -> FastAPI:
 
   @admin.middleware("http")
   async def admin_guard(request: Request, call_next):
-    key = request.headers.get(traefik.ADMIN_HEADER, "")
-    by_admin_port = hmac.compare_digest(key.encode(), gw.admin_key.encode())
-    if not by_admin_port or traefik.PUBLIC_HEADER in request.headers:
+    key = request.headers.get(frontend.ADMIN_HEADER, "")
+    # An empty link key must never match.
+    by_admin_port = bool(cfg.link_key) and hmac.compare_digest(
+      key.encode(), cfg.link_key.encode()
+    )
+    if not by_admin_port or frontend.PUBLIC_HEADER in request.headers:
       return Response(status_code=404)
     path = request.url.path
     if path.startswith("/api/"):
@@ -138,7 +109,7 @@ def build_admin(gw) -> FastAPI:
     if path.startswith("/static/") or path == "/stripes.css":
       return await call_next(request)
     if request.method == "POST":
-      # Always https: Traefik ends TLS in front of this listener.
+      # Always https: the frontend ends TLS in front of this listener.
       if not app_web.same_origin(request, f"https://{request.headers.get('host')}"):
         return app_web.message(request, "This form was sent from another site.", 403)
     # The Status page polls this itself; that is not the admin being active.
@@ -159,6 +130,12 @@ def build_admin(gw) -> FastAPI:
       here=context.pop("here", request.url.path),
       **context,
     )
+
+  # The change is kept either way; a page that could not hand it on says so.
+  async def _pushed(request, where: str, page=None):
+    if not (problem := await gw.push()):
+      return _done(where)
+    return (page or _routes_page)(request, problem, 502)
 
   def _show_once(request, where: str, secret: str) -> RedirectResponse:
     shown_once[(request.cookies.get(app_web.admin_cookie, ""), where)] = secret
@@ -223,21 +200,6 @@ def build_admin(gw) -> FastAPI:
   async def admin_root():
     return RedirectResponse("/admin/status", status_code=303)
 
-  def _certificates(loaded_apps):
-    nested = sorted(
-      {
-        f"*.{parent}"
-        for app in loaded_apps.values()
-        for host in app.hosts
-        if (parent := host.split(".", 1)[1]) != cfg.domain
-      }
-    )
-    return [
-      ([cfg.domain, f"*.{cfg.domain}"], cfg.issuer),
-      *(([name], cfg.issuer) for name in nested),
-      (["this admin page"], "Traefik, self-signed"),
-    ]
-
   def _route_rows(loaded_apps):
     rows = [
       RouteRow(route.host, app, store.access(app.id), route.upstream)
@@ -255,10 +217,10 @@ def build_admin(gw) -> FastAPI:
       status,
       title="Status",
       here="/admin/status",
-      error=error,
+      error=error or gw.frontend.error,
       routes=_route_rows(loaded_apps),
       auth_host=cfg.auth_host,
-      certificates=_certificates(loaded_apps),
+      frontend=gw.frontend,
       sessions=store.visitor_sessions(),
       checked=[
         (c, app) for c in gw.checks.clients() if (app := routes.by_host(c.host))
@@ -275,9 +237,12 @@ def build_admin(gw) -> FastAPI:
     return _status_page(request, await asyncio.to_thread(gw.metrics.history))
 
   @admin.get("/admin/status/requests")
-  async def admin_requests(after: int | None = Query(None, ge=0)):
-    rows, at = _requests(cfg.access_log, after)
-    return {"rows": rows, "next": at}
+  async def admin_requests(after: str = Query("", pattern=r"^([^:]*:[0-9]+)?$")):
+    try:
+      found, cursor = await asyncio.to_thread(gw.frontend.recent, after)
+    except (frontend.Unreachable, frontend.Refused) as e:
+      return JSONResponse({"error": str(e)}, status_code=502)
+    return {"rows": _requests(found), "next": cursor}
 
   @admin.post("/admin/sessions/{sid}/end")
   async def end_session(sid: int):
@@ -379,16 +344,14 @@ def build_admin(gw) -> FastAPI:
     if app not in routes.loaded():
       return _routes_page(request, f"{app} is not routed through this gateway.", 400)
     store.set_auth(app, bool(on))
-    gw.write_traefik()
-    return _done("/admin/routes")
+    return await _pushed(request, "/admin/routes")
 
   @admin.post("/admin/routes/paused")
   async def set_paused(request: Request, app: str = Form(), paused: int = Form()):
     if app not in routes.loaded():
       return _routes_page(request, f"{app} is not routed through this gateway.", 400)
     store.set_paused(app, bool(paused))
-    gw.write_traefik()
-    return _done("/admin/routes")
+    return await _pushed(request, "/admin/routes")
 
   @admin.post("/admin/routes/internet")
   async def set_internet(
@@ -405,14 +368,13 @@ def build_admin(gw) -> FastAPI:
     store.set_internet(
       app, bool(internet), bool(internet and internet_open and takes_effect)
     )
-    gw.write_traefik()
-    return _done("/admin/routes")
+    return await _pushed(request, "/admin/routes")
 
   @admin.post("/admin/apps/delete")
-  async def forget_app(app: str = Form()):
+  async def forget_app(request: Request, app: str = Form()):
     if app not in routes.loaded():
       store.forget_app(app)
-      gw.write_traefik()
+      return await _pushed(request, "/admin/routes")
     return _done("/admin/routes")
 
   @admin.post("/admin/routes")
@@ -425,7 +387,7 @@ def build_admin(gw) -> FastAPI:
   ):
     sub, address = subdomain.strip().lower(), address.strip().strip("[]")
     try:
-      if not SUBDOMAIN.fullmatch(sub):
+      if not apps.SUBDOMAIN.fullmatch(sub):
         raise ValueError(
           "A name is letters, digits and dashes, such as nas or tv.media."
         )
@@ -452,18 +414,16 @@ def build_admin(gw) -> FastAPI:
     store.put_route(
       sub, apps.OWN + sub, cfg.domain, address, port, scheme, None, "admin"
     )
-    gw.write_traefik()
-    return _done("/admin/routes")
+    return await _pushed(request, "/admin/routes")
 
   @admin.post("/admin/routes/delete")
-  async def delete_routes(app: str = Form()):
+  async def delete_routes(request: Request, app: str = Form()):
     for row in store.app_routes(app):
       store.delete_route(row["subdomain"])
     if app.startswith(apps.OWN):
       store.forget_app(app)
     kelsod.clear_cache(app)
-    gw.write_traefik()
-    return _done("/admin/routes")
+    return await _pushed(request, "/admin/routes")
 
   def _domain_accounts_page(request, error="", status=200, add=None):
     return _admin_page(
@@ -674,8 +634,10 @@ def build_admin(gw) -> FastAPI:
       auth_host=cfg.auth_host,
       tokens=store.tokens(),
       new_key=new_key,
-      # Traefik ends TLS on the admin entry point and passes plain HTTP on.
+      # The frontend ends TLS on the admin listener and passes plain HTTP on.
       admin_url=f"https://{request.url.netloc}",
+      acme_account=(gw.frontend.status or {}).get("acme_account", ""),
+      direct_internet=bool(store.settings.get("direct_internet")),
     )
 
   @admin.get("/admin/settings")
@@ -702,6 +664,11 @@ def build_admin(gw) -> FastAPI:
   async def delete_token(tid: str):
     store.delete_token(tid)
     return _done("/admin/settings")
+
+  @admin.post("/admin/settings/direct-internet")
+  async def set_direct_internet(request: Request, on: int = Form()):
+    store.set_setting("direct_internet", int(bool(on)))
+    return await _pushed(request, "/admin/settings", _settings_page)
 
   @admin.post("/admin/settings")
   async def set_settings(request: Request):

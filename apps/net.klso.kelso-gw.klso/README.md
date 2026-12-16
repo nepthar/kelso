@@ -6,11 +6,15 @@ visitors for a passcode before they reach an app. A kelso gateway provider
 `https://<name>.<domain>`, with one wildcard certificate from Let's Encrypt by
 DNS-01.
 
-Two containers. `proxy` is stock Traefik. `main` is the gateway service in
-`gw/`: it receives routes from kelso over its admin API, writes Traefik's
-config, serves the sign-in host and the admin page, and tells Traefik whether
-a request may go through to apps behind sign-in. Its state is one SQLite
-database, `gateway.db`, in the `data` volume.
+Two containers. `proxy` is the frontend, a small Go program in `fe/`: it
+holds the certificates, tells the LAN from the internet, and passes requests
+on to apps. kelso builds its image on the host the first time kelso-gw
+starts, so that start needs the internet and takes longer. `main` is the
+gateway service in `gw/`: it receives routes from kelso over its admin API,
+sends the frontend every route, serves the sign-in host and the admin page,
+and tells the frontend whether a request may go through to apps behind
+sign-in. Its state is one SQLite database, `gateway.db`, in the `data`
+volume. The two trust each other by `link_key`, which kelso makes.
 
 ## Set it up
 
@@ -40,6 +44,9 @@ lets it ask kelsod to start app sign-ins for apps whose bundle declares
 On Docker Desktop a socket cannot be mounted into a container. Set
 `sign_in_port = 9801` under `[kelsod]` in `config.toml`, restart kelsod, and
 `kelso config kelso-gw sign_in_api_address=host.docker.internal:9801`.
+Every visitor there arrives from Docker's own address, so every visitor,
+yours included, is from the internet: turn on Direct internet under Settings,
+and each app's Internet switch on Routes.
 
 The admin page can also route to something kelso does not run, such as
 another machine: a name, an address, a port and http or https. Over https the
@@ -48,7 +55,7 @@ destination's certificate is not checked. A name may be nested, such as
 
 ### A DNS token for one zone
 
-`dns_api_token` is a Cloudflare API token. Traefik uses it to look up the
+`dns_api_token` is a Cloudflare API token. The frontend uses it to look up the
 zone's id and to write a `_acme-challenge` TXT record whenever it gets or
 renews the certificate, about every 60 days. Make one that reaches only the
 zone holding `<domain>`: for `apps.example.com` that is `example.com`, so the
@@ -65,17 +72,17 @@ from the "Edit zone DNS" template or from scratch, and give it:
   fail without one.
 
 Cloudflare shows the token once. Paste it into `kelso config kelso-gw
---edit`. Traefik's DNS library suggests a token for all zones, so that it can
-find the zone's id; kelso-gw has not yet been tried with one limited to a
-single zone. If the certificate fails with an error about finding the zone,
-`kelso logs kelso-gw` says so.
+--edit`. kelso-gw has not yet been tried with a token limited to a single
+zone. If the certificate fails, the Status page and `kelso logs kelso-gw`
+say why.
 
 ### Your own network
 
 To use the domain on your own network, point `<domain>` and `*.<domain>` at
-the kelso host's LAN address, in public DNS or your network's own DNS. Some
-routers refuse public names that resolve to private addresses ("DNS rebinding
-protection"); their DNS settings have an exception list for that.
+the kelso host's LAN address, in public DNS or your network's own DNS (see
+[split DNS](#at-home-dns-picks-the-way-in)). Some routers refuse public names
+that resolve to private addresses ("DNS rebinding protection"); their DNS
+settings have an exception list for that.
 
 ## A link everyone at home can open
 
@@ -89,11 +96,52 @@ certificate is accepted and that you reach the page you intended. These
 settings apply to this gateway. The app's own host port and any other
 gateway provider are separate ways to reach it.
 
+## The LAN and the internet
+
+The frontend sorts every request by how it arrived, never by what it claims.
+A request is from the LAN when it came straight from a private, loopback or
+link-local address that is not the Docker network's own gateway, and carries
+no header a proxy adds (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `Via`,
+`CF-Connecting-IP`, `CF-Ray`, `CDN-Loop` or `True-Client-IP`, in any
+spelling). Anything else is the internet. [The sign-in
+protocol](../../docs/sign-in.md#the-lan-and-the-internet) has the details.
+
+**Direct internet**, under Settings, is off at first. Off, a visitor from the
+internet who connects straight to this host's ports 80 and 443, as through a
+forwarded router port, gets a page saying the gateway serves only its own
+network this way, sign-in host included. On, each app's Internet switch
+decides. On Docker Desktop every visitor looks like this.
+
+## At home, DNS picks the way in
+
+A device at home goes wherever DNS sends it. If public DNS points the
+domain's names somewhere other than the kelso host, such as a web gateway in
+front of it, a phone at home follows it out and back, counts as a visitor
+from the internet, and loses the app when the home's internet connection is
+down. With split DNS, your network's own resolver answers with the kelso
+host's LAN address instead, so devices at home connect straight to it and
+count as the LAN, while the rest of the world keeps the public answer. Kelso
+runs no DNS server; use your router's or AdGuard Home.
+
+- **A router** with local DNS records (often "host overrides", "local DNS" or
+  "static DNS"): add `<domain>` and a wildcard for `*.<domain>`, both to the
+  kelso host's LAN address. Where it takes dnsmasq options, as OpenWrt does,
+  `address=/apps.example.com/192.168.1.10` covers the name and every name
+  under it.
+- **AdGuard Home**: under Filters, DNS rewrites, add `apps.example.com` and
+  `*.apps.example.com`, each answering `192.168.1.10`. Point the router's
+  DHCP at AdGuard Home as the network's DNS server, so every device asks it.
+
+Check from a phone on Wi-Fi: the admin page's Status lists its requests from
+its LAN address. A device or browser set to its own encrypted DNS skips your
+resolver and takes the public way.
+
 ## The admin page
 
 The gateway's `main` route, on HTTPS with a self-signed certificate made at
-first start and kept in the `traefik` temp volume, so the browser's warning
-exception lasts until that volume is cleared. It asks for `admin_password`
+first start and kept in the `admin_cert` temp volume, so the browser's warning
+exception lasts until that volume is cleared. It answers before the domain's
+certificate arrives, and when getting one fails. It asks for `admin_password`
 (`kelso config kelso-gw --edit`). It answers only a request that came in
 through its own port, and never one that came in on port 443, even through a
 route whose address is the gateway itself. A
@@ -108,9 +156,9 @@ Five pages:
 - **Status**: requests, errors, failed sign-ins and lockouts in the last hour
   and day; the top addresses by requests and the latest failed sign-ins; 24
   hours of history from kelso; every route, the certificates and their
-  issuers, every visitor session (with a button to end it), the clients an
-  app vouched for by its `check` in the last hour, and live requests through
-  Traefik.
+  state and issuers, every visitor session (with a button to end it), the
+  clients an app vouched for by its `check` in the last hour, and live
+  requests through the frontend.
 - **Routes**: every app routed here, with its icon (for an app on this host),
   its auth gateway and Internet switches, and who made its route: `kelso`,
   `you` (added on this page), or a token's name. Any route can be removed;
@@ -140,7 +188,8 @@ Five pages:
   password is made the same way.
 - **Passcodes**: every passcode, its app and the account it signs in as.
 - **Settings**: the welcome message, how long a visitor stays signed in, when
-  a lockdown starts and how long it lasts, and tokens.
+  a lockdown starts and how long it lasts, tokens, the Direct internet
+  switch, and the ACME account the certificates are issued to.
 
 kelso collects the gateway's counts from `http://<main>:8002/metrics`. The
 Status page graphs the last 24 hours of them: requests, sign-in attempts, and
@@ -260,7 +309,7 @@ The 14 days, the lockdown's 100 and its 5 minutes are set under Settings.
 ## Before you put it on the internet
 
 kelso-gw has not had a security review. Until the two lists below are done,
-forward ports 80 and 443 to it from the internet at your own risk: a domain
+turn on Direct internet and forward ports 80 and 443 to it at your own risk: a domain
 account signs in from the internet with a password alone. The goal:
 a stranger can reach only the gateway's sign-in pages and the apps whose auth
 gateway you turned off.
@@ -281,17 +330,15 @@ or keep the ports closed and reach it over a VPN.
 - **Passcodes that expire.** The minimum is six characters, the one secret
   here short enough to guess. Expire a passcode after a time set by its
   length: the shorter, the sooner.
-- **A way to get security updates.** Traefik's image is pinned by digest;
-  nothing says when it needs a newer one.
+- **A way to get security updates.** The frontend is built from a Go image
+  pinned by digest and modules pinned in `fe/go.sum`; nothing says when they
+  need newer ones.
 
 ### Still to verify
 
-- **The LAN and the internet:** what Traefik v3 passes to the gateway's
-  forward-auth check (which forwarded headers it replaces, and which reach it
-  untouched), that a Cloudflare Tunnel's requests carry its headers, that a
-  connection through Docker's userland proxy arrives from the network
-  gateway the service reads from its default route, and that Traefik refuses
-  a request when the forward-auth check cannot be reached.
+- **The LAN and the internet:** that a Cloudflare Tunnel's requests carry
+  its headers, and that a connection through Docker's userland proxy arrives
+  from the network gateway the frontend reads from its default route.
 - **Browser hardening:** HSTS and the usual response headers.
 
 ## Working on it
@@ -304,7 +351,8 @@ copies each file to the same path under `gw/` and kelso-ui's `ui/`.
 Gateway pages load their own browser modules from `static/js/`.
 `gw.css` holds only what the gateway adds.
 
-Use `dev.sh`, which keeps the virtualenv out of `gw/`:
+Use `dev.sh`, which keeps the virtualenv out of `gw/`. Its `test` runs the
+gateway service's tests, then the frontend's with Go:
 
 ```bash
 apps/net.klso.kelso-gw.klso/dev.sh test

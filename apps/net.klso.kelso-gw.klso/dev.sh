@@ -1,7 +1,7 @@
 #!/bin/sh
 # Commands for working on kelso-gw from its bundle folder.
 #
-#   ./dev.sh test [PYTEST_ARGS...]    run the tests
+#   ./dev.sh test [PYTEST_ARGS...]    run gw's tests, then fe's
 #   ./dev.sh preview visitor [PORT]   serve the sign-in pages with made-up data
 #   ./dev.sh preview admin [PORT]     serve the admin page with made-up data
 #   ./dev.sh start                    load and start this folder as a dev app
@@ -18,7 +18,9 @@ cd "$bundle/gw"
 case "${1:-}" in
   test)
     shift
-    exec uv run pytest "$@"
+    uv run pytest "$@"
+    cd "$bundle/fe"
+    exec go test ./...
     ;;
   preview)
     which=${2:?visitor or admin}

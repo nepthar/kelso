@@ -46,7 +46,7 @@ jobs:
     timeout-minutes: 15
     strategy:
       matrix:
-        module: [bouncer, kproxy]
+        module: [bouncer, kproxy, apps/net.klso.kelso-gw.klso/fe]
     defaults:
       run:
         working-directory: ${{ matrix.module }}

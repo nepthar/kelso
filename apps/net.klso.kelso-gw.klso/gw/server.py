@@ -1,11 +1,11 @@
-"""Only Traefik reaches :8000 (visitor/ForwardAuth) and :8001 (admin/route API);
-kelso collects :8002/metrics.
+"""Only the frontend reaches :8000 (visitor/forward-auth) and :8001 (admin/route
+API); kelso collects :8002/metrics.
 """
 
 import asyncio
 import logging
 import os
-import secrets
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,9 +13,9 @@ import admin
 import app_sessions
 import check
 import db
+import frontend
 import metrics
 import throttle
-import traefik
 import uvicorn
 import uvloop
 import visitor
@@ -26,6 +26,7 @@ from shared import Shared
 
 import apps
 
+log = logging.getLogger("kelso.gw")
 DRAWN_ICON = ("image/svg+xml", (STATIC / "icons" / "app.svg").read_bytes())
 # Icons come from apps but are served from this origin: they must not run anything.
 ICON_HEADERS = {
@@ -38,42 +39,32 @@ ICON_HEADERS = {
 @dataclass
 class Config:
   data_dir: Path
-  traefik_dir: Path
   domain: str
   auth_label: str = "home"
   api_token: str = ""
   admin_password: str = ""
+  link_key: str = ""
   socket_path: str = ""
   sign_in_api: str = ""
-  access_log: Path = Path("/log/access.log")
   instance_id: str = ""
-  acme_ca: str = ""
-  dns_provider: str = ""
   app_socket: str = ""
   app_id: str = ""
   dev_mode: bool = False
-  # Its Docker network's gateways; None, unknown, sorts every visitor as internet.
-  docker_gateways: frozenset | None = None
 
   @classmethod
   def from_env(cls) -> "Config":
     return cls(
       data_dir=Path(os.environ.get("GW_DATA", "/data")),
-      traefik_dir=Path(os.environ.get("GW_TRAEFIK", "/traefik")),
       domain=os.environ.get("GW_DOMAIN", "").strip().lower(),
       auth_label=os.environ.get("GW_AUTH_SUBDOMAIN") or "home",
       api_token=os.environ.get("GW_API_TOKEN", ""),
       admin_password=os.environ.get("GW_ADMIN_PASSWORD", ""),
+      link_key=os.environ.get("GW_LINK_KEY", ""),
       socket_path=os.environ.get("KELSO_GATEWAY_SOCKET", ""),
       sign_in_api=os.environ.get("KELSO_GATEWAY_API", "").strip(),
-      access_log=Path(os.environ.get("GW_ACCESS_LOG", "/log/access.log")),
       instance_id=os.environ.get("GW_ID", "").strip(),
-      acme_ca=os.environ.get("GW_ACME_CA", "").strip(),
-      dns_provider=os.environ.get("GW_DNS_PROVIDER", "").strip(),
       app_socket=os.environ.get("KELSO_APP_SOCKET", ""),
       app_id=os.environ.get("KLSO_ID", ""),
-      # main and proxy share the app's one network, so they agree on these.
-      docker_gateways=web.network_gateways(),
     )
 
   @property
@@ -84,14 +75,9 @@ class Config:
   def auth_host(self) -> str:
     return f"{self.auth_label}.{self.domain}"
 
-  @property
-  def issuer(self) -> str:
-    ca = self.acme_ca or "Let's Encrypt"
-    return f"{ca}, by DNS-01 at {self.dns_provider}"
-
 
 class Gateway:
-  def __init__(self, config: Config, *, kelsod_transport=None):
+  def __init__(self, config: Config, *, kelsod_transport=None, frontend_transport=None):
     self.config = config
     self.store = db.Store(config.db_path)
     self.routes = apps.RouteCache(self.store, config.domain)
@@ -120,8 +106,9 @@ class Gateway:
       dev_mode=config.dev_mode,
       theme=lambda: self.store.settings.get("theme"),
     )
+    self.frontend = frontend.Frontend(config.link_key, transport=frontend_transport)
+    self._pushing = asyncio.Lock()
     self.visitor = visitor.build_visitor(self)
-    self.admin_key = secrets.token_urlsafe(24)
     self.admin = admin.build_admin(self)
     self.metrics_app = metrics.build_metrics(self)
     self._icon_slots = asyncio.Semaphore(2)
@@ -141,15 +128,45 @@ class Gateway:
     async with self._icon_slots:
       return await asyncio.to_thread(self.app_icon, app_id)
 
-  def write_traefik(self) -> None:
-    traefik.write_traefik(
-      self.config.traefik_dir,
-      self.routes.loaded(),
-      self.store.access,
-      self.config.domain,
-      self.config.auth_host,
-      self.admin_key,
-    )
+  # Empty when the frontend took it; else what to show the operator. Either
+  # way the change is kept, and follow_frontend sends it again.
+  async def push(self, resync: bool = False) -> str:
+    # The document is built under the lock, so the last one sent is the newest.
+    async with self._pushing:
+      desired = frontend.config_document(
+        self.routes.loaded(),
+        self.store.access,
+        self.config.domain,
+        self.config.auth_host,
+        bool(self.store.settings.get("direct_internet")),
+      )
+      before = self.frontend.error
+      problem = await asyncio.to_thread(self.frontend.push, desired, resync)
+    if problem and problem != before:
+      log.warning("%s", problem)
+    return problem
+
+  async def sync_frontend(self) -> None:
+    if await asyncio.to_thread(self.frontend.stale):
+      await self.push(resync=True)
+    # The second drain acknowledges the first at once: a stopping frontend
+    # waits for that before it exits.
+    for _ in range(2):
+      try:
+        drained = await asyncio.to_thread(self.frontend.drain)
+      except (frontend.Unreachable, frontend.Refused) as e:
+        if not self.frontend.unreachable:
+          log.warning("no counts from the frontend: %s", e)
+        return
+      self.metrics.count(drained["rows"], time.time())
+      self.frontend.ack = drained["batch"]
+      if not drained["rows"]:
+        return
+
+  async def follow_frontend(self) -> None:
+    while True:
+      await self.sync_frontend()
+      await asyncio.sleep(2)
 
   def close(self) -> None:
     self.store.close()
@@ -161,7 +178,6 @@ async def main() -> None:
   gw = Gateway(cfg)
   gw.store.set_host_token(cfg.api_token)
   gw.store.end_admin_sessions()
-  gw.write_traefik()
   plain = uvicorn.Config(gw.visitor, host="0.0.0.0", port=8000, log_level="warning")
   behind = uvicorn.Config(gw.admin, host="0.0.0.0", port=8001, log_level="warning")
   counts = uvicorn.Config(
@@ -172,7 +188,8 @@ async def main() -> None:
       uvicorn.Server(plain).serve(),
       uvicorn.Server(behind).serve(),
       uvicorn.Server(counts).serve(),
-      gw.metrics.run(cfg.access_log),
+      gw.follow_frontend(),
+      gw.metrics.run(),
       gw.sessions.run(),
     )
   finally:

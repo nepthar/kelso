@@ -2,7 +2,7 @@ import asyncio
 import re
 
 import pytest
-from conftest import add_mealie, add_wiki
+from conftest import add_mealie, add_wiki, sent_from
 from fastapi.testclient import TestClient
 from page_checks import check_page
 from test_visitor import AUTH, INTERNET, MEALIE_HOST, asked, forward_auth, state_cookie
@@ -304,7 +304,7 @@ def test_wrong_passwords_from_the_internet_lock_domain_sign_in_down(gateway, vis
 
   def sign_in_from(address, password=PASSWORD):
     data = {"username": "johnny", "password": password}
-    headers = HEADERS | {"x-forwarded-for": address}
+    headers = HEADERS | sent_from(address)
     return visitor.post(f"{AUTH}/domain-sign-in", data=data, headers=headers)
 
   for address in ("203.0.113.1", "203.0.113.2"):

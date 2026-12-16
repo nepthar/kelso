@@ -1,0 +1,281 @@
+package main
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"log"
+	"maps"
+	"math/big"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/caddyserver/certmagic"
+	"github.com/libdns/cloudflare"
+)
+
+// certs answers every TLS handshake: an ACME certificate when one covers the
+// name, else the admin page's self-signed one.
+type certs struct {
+	admin tls.Certificate
+
+	mu      sync.Mutex
+	ctx     context.Context
+	magic   *certmagic.Config
+	cache   *certmagic.Cache
+	issuer  *certmagic.ACMEIssuer
+	storage string
+	base    []string          // the domain and its wildcard, always kept
+	errs    map[string]string // every name kept, with its last error
+	managed map[string]bool   // the names certmagic took
+	account string
+}
+
+type acmeSettings struct {
+	domain, email, ca, dnsToken, storage string
+}
+
+type certStatus struct {
+	Name     string `json:"name"`
+	Ready    bool   `json:"ready"`
+	Issuer   string `json:"issuer"`
+	NotAfter string `json:"not_after"`
+	Error    string `json:"error"`
+}
+
+func newCerts(dir string) (*certs, error) {
+	admin, err := adminCertificate(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &certs{admin: admin, errs: map[string]string{}, managed: map[string]bool{}}, nil
+}
+
+// adminCertificate loads the self-signed certificate kept in dir, or makes one.
+func adminCertificate(dir string) (tls.Certificate, error) {
+	certFile, keyFile := filepath.Join(dir, "admin.crt"), filepath.Join(dir, "admin.key")
+	if c, err := tls.LoadX509KeyPair(certFile, keyFile); err == nil && c.Leaf != nil && time.Now().Before(c.Leaf.NotAfter) {
+		return c, nil
+	}
+	certPEM, keyPEM, err := selfSigned("Kelso Gateway admin")
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	if err := os.WriteFile(keyFile, keyPEM, 0o600); err != nil {
+		return tls.Certificate{}, fmt.Errorf("cannot keep the admin page's certificate: %w", err)
+	}
+	if err := os.WriteFile(certFile, certPEM, 0o644); err != nil {
+		return tls.Certificate{}, fmt.Errorf("cannot keep the admin page's certificate: %w", err)
+	}
+	return tls.X509KeyPair(certPEM, keyPEM)
+}
+
+func selfSigned(cn string) (certPEM, keyPEM []byte, err error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, err
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
+	if err != nil {
+		return nil, nil, err
+	}
+	now := time.Now()
+	tmpl := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: cn},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.AddDate(10, 0, 0),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		return nil, nil, err
+	}
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		return nil, nil, err
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), nil
+}
+
+// startACME begins getting certificates for the domain and its wildcard in the
+// background. It never blocks: a name without a certificate yet gets the
+// admin one, and certmagic keeps retrying.
+func (c *certs) startACME(ctx context.Context, s acmeSettings) {
+	ca := s.ca
+	if ca == "" {
+		ca = certmagic.LetsEncryptProductionCA
+	}
+	var magic *certmagic.Config
+	cache := certmagic.NewCache(certmagic.CacheOptions{
+		GetConfigForCert: func(certmagic.Certificate) (*certmagic.Config, error) { return magic, nil },
+	})
+	magic = certmagic.New(cache, certmagic.Config{
+		Storage: &certmagic.FileStorage{Path: s.storage},
+		OnEvent: c.onEvent,
+	})
+	issuer := certmagic.NewACMEIssuer(magic, certmagic.ACMEIssuer{
+		CA:                      ca,
+		Email:                   s.email,
+		Agreed:                  true,
+		DisableHTTPChallenge:    true,
+		DisableTLSALPNChallenge: true,
+		DNS01Solver: &certmagic.DNS01Solver{
+			DNSManager: certmagic.DNSManager{DNSProvider: &cloudflare.Provider{APIToken: s.dnsToken}},
+		},
+	})
+	magic.Issuers = []certmagic.Issuer{issuer}
+	go func() {
+		<-ctx.Done()
+		cache.Stop()
+	}()
+
+	c.mu.Lock()
+	c.ctx, c.magic, c.cache, c.issuer, c.storage = ctx, magic, cache, issuer, s.storage
+	c.base = []string{s.domain, "*." + s.domain}
+	c.mu.Unlock()
+	c.manage(nil)
+}
+
+// manage keeps the domain's names and these issued and renewed, and stops
+// renewing any other. A name certmagic refused is tried again next time.
+func (c *certs) manage(names []string) {
+	c.mu.Lock()
+	magic, ctx, cache := c.magic, c.ctx, c.cache
+	if magic == nil {
+		c.mu.Unlock()
+		return
+	}
+	want := map[string]bool{}
+	for _, n := range append(slices.Clone(c.base), names...) {
+		want[n] = true
+	}
+	var fresh []string
+	var gone []certmagic.SubjectIssuer
+	for n := range c.errs {
+		if !want[n] {
+			delete(c.errs, n)
+			delete(c.managed, n)
+			gone = append(gone, certmagic.SubjectIssuer{Subject: n})
+		}
+	}
+	for n := range want {
+		if !c.managed[n] {
+			c.managed[n] = true
+			c.errs[n] = ""
+			fresh = append(fresh, n)
+		}
+	}
+	c.mu.Unlock()
+	if len(gone) > 0 {
+		cache.RemoveManaged(gone)
+	}
+	if len(fresh) == 0 {
+		return
+	}
+	// Unlocked: certmagic reports a certificate it loads from storage to
+	// onEvent before ManageAsync returns.
+	if err := magic.ManageAsync(ctx, fresh); err != nil {
+		log.Printf("kelso-gw: certificates for %s: %v", strings.Join(fresh, ", "), err)
+		c.mu.Lock()
+		for _, n := range fresh {
+			if c.managed[n] {
+				c.errs[n], c.managed[n] = err.Error(), false
+			}
+		}
+		c.mu.Unlock()
+	}
+}
+
+func (c *certs) onEvent(_ context.Context, event string, data map[string]any) error {
+	name, _ := data["identifier"].(string)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, kept := c.errs[name]; !kept {
+		return nil
+	}
+	switch event {
+	case "cert_failed":
+		if err, ok := data["error"].(error); ok {
+			c.errs[name] = err.Error()
+		}
+	case "cert_obtained":
+		c.errs[name] = ""
+	}
+	return nil
+}
+
+func (c *certs) forHello(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+	c.mu.Lock()
+	cache := c.cache
+	c.mu.Unlock()
+	if cache != nil && hello.ServerName != "" {
+		if cert, ok := current(cache.AllMatchingCertificates(normalizeHost(hello.ServerName)), ""); ok {
+			return &cert.Certificate, nil
+		}
+	}
+	return &c.admin, nil
+}
+
+// current picks a certificate valid now, for exactly name when it is given.
+func current(certs []certmagic.Certificate, name string) (certmagic.Certificate, bool) {
+	now := time.Now()
+	for _, cert := range certs {
+		if cert.Leaf == nil || now.Before(cert.Leaf.NotBefore) || now.After(cert.Leaf.NotAfter) {
+			continue
+		}
+		if name == "" || slices.Contains(cert.Names, name) {
+			return cert, true
+		}
+	}
+	return certmagic.Certificate{}, false
+}
+
+func (c *certs) status() (string, []certStatus) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := []certStatus{}
+	if c.magic == nil {
+		return "", out
+	}
+	if c.account == "" {
+		c.account = c.readAccount()
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.errs)) {
+		s := certStatus{Name: name, Error: c.errs[name]}
+		if cert, ok := current(c.cache.AllMatchingCertificates(name), name); ok {
+			s.Ready, s.Issuer = true, cert.Leaf.Issuer.CommonName
+			s.NotAfter = cert.Leaf.NotAfter.UTC().Format(time.RFC3339)
+		}
+		out = append(out, s)
+	}
+	return c.account, out
+}
+
+// readAccount finds the ACME account's URL where certmagic stored it.
+func (c *certs) readAccount() string {
+	pattern := filepath.Join(c.storage, "acme", certmagic.StorageKeys.Safe(c.issuer.IssuerKey()), "users", "*", "*.json")
+	files, _ := filepath.Glob(pattern)
+	for _, f := range files {
+		var reg struct {
+			Location string `json:"location"`
+		}
+		if b, err := os.ReadFile(f); err == nil && json.Unmarshal(b, &reg) == nil && reg.Location != "" {
+			return reg.Location
+		}
+	}
+	return ""
+}

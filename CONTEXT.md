@@ -138,6 +138,14 @@ switches are on. A route's **check** follows Internet itself. **Paused**
 closes the app at the gateway.
 _Avoid_: auth mode, protection
 
+**Origin**:
+Whether a request came from the **LAN** or the **internet**. The gateway's
+frontend decides it from the connection, never from what the request claims:
+a private address with no proxy's headers is the LAN. **Direct internet**, on
+Settings, admits internet visitors who connect straight to the host; off, the
+default, they are refused before any app's Access applies.
+_Avoid_: local, remote, public
+
 **Sign-in method**:
 A way a visitor proves something to the gateway: a passcode or a domain
 account.

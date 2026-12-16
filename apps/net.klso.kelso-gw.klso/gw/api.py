@@ -40,6 +40,12 @@ class RoutePayload(BaseModel):
   sign_in: SignInPayload | None = None
 
 
+async def _pushed(gw):
+  if problem := await gw.push():
+    return JSONResponse({"error": problem}, status_code=502)
+  return {"ok": True}
+
+
 def build_api_router(gw) -> APIRouter:
   store = gw.store
   routes = gw.routes
@@ -81,6 +87,15 @@ def build_api_router(gw) -> APIRouter:
         {"error": f"This gateway serves {cfg.domain!r}, not {dom!r}"},
         status_code=400,
       )
+    if not apps.SUBDOMAIN.fullmatch(sub) or len(f"{sub}.{dom}") > 253:
+      return JSONResponse(
+        {
+          "error": f"{sub}.{dom} is not a host name: use lower-case letters, "
+          "digits and -, with no - at the start or end of a part and at most "
+          "63 characters a part"
+        },
+        status_code=400,
+      )
     if sub == cfg.auth_label:
       return JSONResponse(
         {
@@ -106,6 +121,10 @@ def build_api_router(gw) -> APIRouter:
           status_code=400,
         )
     sent = body.sign_in.header_names if body.sign_in else []
+    if problem := next(filter(None, map(apps.take_problem, sent)), ""):
+      return JSONResponse(
+        {"error": f"sign_in.header_names: {problem}"}, status_code=400
+      )
     if check and not apps.check_ok(check.path, check.headers, check.query, sent):
       return JSONResponse(
         {
@@ -139,8 +158,7 @@ def build_api_router(gw) -> APIRouter:
       name=body.name,
     )
     kelsod.clear_cache(app)
-    gw.write_traefik()
-    return {"ok": True}
+    return await _pushed(gw)
 
   @router.delete("/routes/{subdomain}")
   async def api_delete_route(request: Request, subdomain: str):
@@ -155,7 +173,6 @@ def build_api_router(gw) -> APIRouter:
     store.delete_route(sub)
     if existing:
       kelsod.clear_cache(existing["app"])
-    gw.write_traefik()
-    return {"ok": True}
+    return await _pushed(gw)
 
   return router

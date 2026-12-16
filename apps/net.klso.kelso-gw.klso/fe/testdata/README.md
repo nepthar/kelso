@@ -6,19 +6,16 @@ four timeout probes. It is the parity baseline for the proxy that replaces it.
 
 ## How it was made
 
-`baseline/run.sh <ssh-host>` rewrites `traefik_baseline.json`. It needs `uv`
-and `openssl` here, and Docker, `python3`, `openssl` and `curl` on a
-disposable host. In `baseline/`, `gen.py` writes the dynamic config,
-`servers.py` runs echo and main, `probe.py` sends the cases and `normalise.py`
-names the addresses. This copy was made on a Linux x86_64 host on 2026-12-15:
+This is a frozen recording: Traefik and the harness that drove it are gone,
+so it cannot be made again. It was made on a Linux x86_64 host on 2026-12-15:
 
-- **Proxy:** the pinned image with the static flags from `gw/proxy.sh`,
+- **Proxy:** the pinned image with the gateway's static flags,
   without ACME. `--entrypoints.websecure.http.tls=true` stands in for the
   certificate resolver, so every TLS connection gets the default
   certificate (a self-signed one, as `start.sh` makes). Ports: 18000 for
   80, 14430 for 443, 18443 for 8443. It ran as uid 1000, read-only, with
   every capability dropped.
-- **Dynamic config:** written by the real `traefik_config()` for domain
+- **Dynamic config:** written by the gateway's own Traefik config for domain
   `example.com`, auth host `home.example.com` and admin key
   `test-admin-key`, with these apps:
 
@@ -61,7 +58,7 @@ proxy's hostname, dates and durations are replaced by `<…>` names, and the
 | `X-Forwarded-For` and `X-Real-Ip` are replaced by the peer's address: one value, whatever the client sent, duplicates included | `spoof-*` |
 | `X-Forwarded-Host`, `-Proto`, `-Port`, `-Server` are set by the proxy. Port comes from the Host header's port, else 443. Proto is `wss` to the app on a websocket upgrade and `https` to auth | `spoof-*`, `host-*`, `websocket-*` |
 | A client's `X-Forwarded-Uri`, `-Method` and `-Prefix` are removed: the app gets none, auth gets the proxy's own `-Uri` and `-Method` | `spoof-*` |
-| `X-Kelso-Gw-Public: 1` replaces any client value on 443. Admin's `X-Kelso-Gw-Admin` replaces any client value on 8443 | `spoof-*`, `spoof-admin` |
+| `X-Kelso-Gw-Public: 1` replaces any client value on 443. Admin's `X-Kelso-Gw-Admin` replaces any client value on 8443, and `X-Kelso-Gw-Public` reaches the admin service: it is what stops a route to 8443 from publishing the admin page | `spoof-*`, `spoof-admin` |
 | A header spelled with `_` is dropped, whichever header it aliases | `spoof-underscores-*` |
 | Headers named in `Connection` are dropped before any middleware, `Cookie` and identity headers included. The marker is set after, so it survives | `spoof-named-in-connection-*` |
 | `Forwarded`, `CF-Connecting-IP` and other unknown headers pass to app and auth unchanged | `spoof-plain-*` |
@@ -96,7 +93,7 @@ proxy's hostname, dates and durations are replaced by `<…>` names, and the
 | An app that does not answer gets no timeout: after 200 s the client gave up with nothing received | `timeouts.upstream-hangs` |
 | A websocket is logged with status 0 | `websocket-gated`, `websocket-open` |
 | Port 80 redirects are never logged (internal service), nor are requests the parser rejects: a bad escape, `#`, a space, no Host, two Hosts | `redirect-*`, `path-*-/a%zz`, `host-two` |
-| A client's `X-Kelso-Gw-Admin` reaches apps on 443, and its `X-Kelso-Gw-Public` reaches the admin service on 8443 | `spoof-plain-open`, `spoof-admin` |
+| A client's `X-Kelso-Gw-Admin` reaches apps on 443 | `spoof-plain-open` |
 | An absolute-form target overrides Host: `GET https://open.example.com/…` with Host `gated` is routed to `open` | `path-gated-https://…` |
 | Every upstream and auth request gets `Accept-Encoding: gzip`, whatever the client sent | every case |
 | Header names are canonicalised and arrival order is lost. Upstreams get `Host`, then `User-Agent`, then `Content-Length` or `Transfer-Encoding`, then the rest sorted (duplicates keep their order), then the added `Accept-Encoding` | `spoof-mixed-case-*`, `auth-call-*` |

@@ -69,15 +69,23 @@
 {% endif %}
 {% endcall %}
 
-{% call card("Certificates") %}
+{% call card("Certificates", note="Kept by the frontend, from Let's Encrypt or acme_ca by DNS-01") %}
+{% if frontend.status %}
 <div class="scroll"><table>
-  <thead><tr><th>Certificate</th><th>Provider</th></tr></thead>
+  <thead><tr><th>Certificate</th><th>State</th><th>Issuer</th><th>Until</th></tr></thead>
   <tbody>
-  {% for names, issuer in certificates %}
-  <tr><td class="name">{{ names | join(", ") }}</td><td>{{ issuer }}</td></tr>
+  {% for c in frontend.status.certificates %}
+  <tr><td class="name">{{ c.name }}</td>
+    <td>{% if c.ready %}{{ status("ready", "ok") }}{% elif c.error %}{{ status("failed", "danger") }} <span class="sub">{{ c.error }}</span>{% else %}{{ status("waiting", "attention") }}{% endif %}</td>
+    <td>{{ c.issuer }}</td><td class="mono muted">{{ c.not_after }}</td></tr>
   {% endfor %}
+  <tr><td class="name">this admin page</td><td>{{ status("ready", "ok") }}</td><td>the frontend, self-signed</td><td></td></tr>
   </tbody>
 </table></div>
+{% if frontend.unreachable %}<p class="card-body muted">As of its last answer: {{ frontend.unreachable }}</p>{% endif %}
+{% else %}
+{{ empty(frontend.unreachable or "The frontend has not answered yet.") }}
+{% endif %}
 {% endcall %}
 
 {% call card("Visitor sessions", note="Browsers signed in with a passcode or a domain account. Ending one signs that browser out of every app.") %}
@@ -123,7 +131,7 @@
 {% endif %}
 {% endcall %}
 
-{% call card("Requests", note="The last 50, live from Traefik's access log, newest first. The admin page's own requests are left out.") %}
+{% call card("Requests", note="The last 50, live from the frontend, newest first. The admin page's own requests are left out.") %}
 <p class="card-body muted" id="requests-stamp">Connecting…</p>
 <div class="scroll"><table id="requests" data-from="/admin/status/requests" hidden>
   <thead><tr><th>Time</th><th>Address</th><th>Host</th><th>Request</th><th>Status</th><th>Took</th></tr></thead>

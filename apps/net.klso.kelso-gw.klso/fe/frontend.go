@@ -1,0 +1,543 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/hex"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/netip"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	authBodyLimit = 64 << 10
+	startingPage  = "This gateway is starting. Try again in a moment."
+	directPage    = "This gateway answers direct connections only from its own network.\n" +
+		"Its operator can allow visitors from the internet this way with the \"Direct internet\" switch on the admin page's Settings."
+)
+
+type Frontend struct {
+	domain     string
+	linkKey    string
+	controller *url.URL
+	admin      *url.URL
+	certs      *certs
+	instance   string
+	startedAt  time.Time
+	routing    atomic.Pointer[routing] // nil until the first config arrives
+	// gateways holds the addresses of the container's default gateways. Nil
+	// means none could be read, and then no visitor is on the LAN.
+	gateways map[netip.Addr]bool
+	recent   ring
+	totals   totals
+	auth     *http.Client
+	visitors *httputil.ReverseProxy
+	admins   *httputil.ReverseProxy
+}
+
+func newFrontend(domain, linkKey string, controller, admin *url.URL, c *certs) *Frontend {
+	f := &Frontend{
+		domain:     domain,
+		linkKey:    linkKey,
+		controller: controller,
+		admin:      admin,
+		certs:      c,
+		instance:   randomID(),
+		startedAt:  time.Now().UTC(),
+		totals:     totals{limit: 5000},
+	}
+	upstreams := &http.Transport{
+		DialContext:         (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true},
+		TLSNextProto:        map[string]func(string, *tls.Conn) http.RoundTripper{},
+		MaxIdleConns:        256,
+		MaxIdleConnsPerHost: 32,
+		IdleConnTimeout:     90 * time.Second,
+		DisableCompression:  true,
+	}
+	f.auth = &http.Client{
+		Transport: &http.Transport{
+			DialContext:         (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+			MaxIdleConns:        64,
+			MaxIdleConnsPerHost: 64,
+			IdleConnTimeout:     90 * time.Second,
+			DisableCompression:  true,
+		},
+		Timeout:       30 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	errorLog := log.New(os.Stderr, "kelso-gw: ", 0)
+	f.visitors = &httputil.ReverseProxy{Transport: upstreams, Rewrite: f.rewriteVisitor, ErrorHandler: f.unreachable, ErrorLog: errorLog}
+	f.admins = &httputil.ReverseProxy{Transport: upstreams, Rewrite: f.rewriteAdmin, ErrorHandler: f.unreachable, ErrorLog: errorLog}
+	return f
+}
+
+func randomID() string {
+	b := make([]byte, 12)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+type listeners struct {
+	redirect, visitors, admin, control net.Listener
+}
+
+// serve answers on all four listeners until the returned function stops them.
+// Stopping keeps the control API up until the controller has stored the counts.
+func (f *Frontend) serve(ls listeners) func(context.Context) {
+	visitorTLS := &tls.Config{
+		MinVersion:     tls.VersionTLS12,
+		GetCertificate: f.certs.forHello,
+		NextProtos:     []string{"h2", "http/1.1"},
+	}
+	adminTLS := &tls.Config{
+		MinVersion:   tls.VersionTLS12,
+		Certificates: []tls.Certificate{f.certs.admin},
+		NextProtos:   []string{"h2", "http/1.1"},
+	}
+	visitors := &http.Server{
+		Handler:           http.HandlerFunc(f.serveVisitor),
+		ReadHeaderTimeout: 60 * time.Second,
+		IdleTimeout:       180 * time.Second,
+	}
+	redirect := &http.Server{Handler: http.HandlerFunc(f.redirect), ReadHeaderTimeout: 60 * time.Second, IdleTimeout: 180 * time.Second}
+	admin := &http.Server{Handler: f.admins, ReadHeaderTimeout: 60 * time.Second, IdleTimeout: 180 * time.Second}
+	control := &http.Server{Handler: f.controlHandler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 180 * time.Second}
+
+	go visitors.Serve(tls.NewListener(ls.visitors, visitorTLS))
+	go redirect.Serve(ls.redirect)
+	go admin.Serve(tls.NewListener(ls.admin, adminTLS))
+	go control.Serve(ls.control)
+	return func(ctx context.Context) {
+		requests, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		var wg sync.WaitGroup
+		for _, s := range []*http.Server{visitors, redirect, admin} {
+			wg.Go(func() { s.Shutdown(requests) })
+		}
+		wg.Wait()
+		f.totals.settle(ctx)
+		control.Shutdown(ctx)
+	}
+}
+
+// visit is what the frontend decides about a request before routing it.
+type visit struct {
+	via    string
+	origin string
+	peer   netip.Addr
+	host   string
+	entry  *entry
+}
+
+func (f *Frontend) serveVisitor(w http.ResponseWriter, r *http.Request) {
+	v := f.newVisit(r)
+	t := &tracker{ResponseWriter: w, f: f, e: v.entry}
+	defer t.finish()
+	f.route(t, r, v)
+}
+
+func (f *Frontend) newVisit(r *http.Request) *visit {
+	peer := peerAddr(r.RemoteAddr)
+	v := &visit{via: "direct", peer: peer, host: normalizeHost(r.Host)}
+	v.origin = f.origin(peer, r.Header)
+	path, query, _ := strings.Cut(requestTarget(r), "?")
+	if strings.HasPrefix(path, "/.kelso/") {
+		path = "/.kelso/"
+	}
+	v.entry = &entry{
+		Time:       time.Now().UTC(),
+		Client:     peer.String(),
+		Origin:     v.origin,
+		Via:        v.via,
+		Host:       clip(v.host, 253),
+		Method:     clip(r.Method, 20),
+		Path:       clip(path, 1000),
+		QueryNames: queryNames(query),
+		UserAgent:  clip(r.UserAgent(), 200),
+	}
+	return v
+}
+
+func peerAddr(remote string) netip.Addr {
+	ap, err := netip.ParseAddrPort(remote)
+	if err != nil {
+		return netip.Addr{}
+	}
+	return ap.Addr().Unmap()
+}
+
+var frontProxyHeaders = map[string]bool{
+	"cf-connecting-ip": true, "cf-ray": true, "cdn-loop": true, "true-client-ip": true,
+	"forwarded": true, "via": true, "x-forwarded-for": true, "x-real-ip": true,
+}
+
+// origin is "lan" only for a connection from a private, loopback or
+// link-local address that is not the container's gateway (where Docker's port
+// mapping makes every visitor appear) and that carries no sign of a proxy.
+func (f *Frontend) origin(peer netip.Addr, h http.Header) string {
+	if f.gateways == nil || f.gateways[peer] {
+		return "internet"
+	}
+	if !peer.IsPrivate() && !peer.IsLoopback() && !peer.IsLinkLocalUnicast() {
+		return "internet"
+	}
+	for k := range h {
+		if frontProxyHeaders[headerID(k)] {
+			return "internet"
+		}
+	}
+	return "lan"
+}
+
+func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit) {
+	if t := requestTarget(r); strings.HasPrefix(t, "//") && t != r.URL.RequestURI() {
+		http.Error(w, "Bad Request: a path starting with // cannot be passed on as sent", http.StatusBadRequest)
+		return
+	}
+	rt := f.routing.Load()
+	if rt == nil {
+		w.Header().Set("Retry-After", "5")
+		http.Error(w, startingPage, http.StatusServiceUnavailable)
+		return
+	}
+	if v.origin != "lan" && !rt.directInternet {
+		http.Error(w, directPage, http.StatusForbidden)
+		return
+	}
+	if v.host == rt.authHost {
+		v.entry.routed = true
+		f.visitors.ServeHTTP(w, withHop(r, &hop{target: f.controller, v: v, controller: true}))
+		return
+	}
+	rte := rt.hosts[v.host]
+	if rte == nil {
+		http.NotFound(w, r)
+		return
+	}
+	v.entry.routed, v.entry.App = true, rte.app
+	if rte.paused || rte.auth && strings.HasPrefix(requestTarget(r), "/.kelso/") {
+		f.visitors.ServeHTTP(w, withHop(r, &hop{target: f.controller, v: v, take: rte.take, controller: true}))
+		return
+	}
+	h := &hop{target: rte.upstream, v: v, take: rte.take}
+	if rte.ask {
+		supply, ok := f.askAuth(w, r, v, rte)
+		if !ok {
+			return
+		}
+		h.auth, h.supply = rte.auth, supply
+	}
+	f.visitors.ServeHTTP(w, withHop(r, h))
+}
+
+// hop is where a visitor's request goes and what it carries there.
+type hop struct {
+	target     *url.URL
+	v          *visit
+	take       map[string]bool
+	controller bool
+	auth       bool        // replace Cookie and take headers with supply
+	supply     http.Header // from /forward-auth
+}
+
+type hopKey struct{}
+
+func withHop(r *http.Request, h *hop) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), hopKey{}, h))
+}
+
+func (f *Frontend) rewriteVisitor(pr *httputil.ProxyRequest) {
+	h := pr.In.Context().Value(hopKey{}).(*hop)
+	out := pr.Out
+	retarget(pr, h.target)
+	stripVisitor(out.Header, h.take)
+	f.setForwarded(out.Header, h.v.peer, pr.In.Host)
+	out.Header.Set("X-Kelso-Gw-Public", "1")
+	if h.controller {
+		setOrigin(out.Header, h.v)
+	}
+	if h.auth {
+		out.Header.Del("Cookie")
+		for k, vs := range h.supply {
+			out.Header[k] = vs
+		}
+	}
+}
+
+func (f *Frontend) rewriteAdmin(pr *httputil.ProxyRequest) {
+	retarget(pr, f.admin)
+	public := false
+	for k := range pr.In.Header {
+		public = public || headerID(k) == "x-kelso-gw-public"
+	}
+	stripVisitor(pr.Out.Header, nil)
+	// The marker is how the admin service refuses a request that came through
+	// 443, from a route whose upstream is this listener.
+	if public {
+		pr.Out.Header.Set("X-Kelso-Gw-Public", "1")
+	}
+	f.setForwarded(pr.Out.Header, peerAddr(pr.In.RemoteAddr), pr.In.Host)
+	pr.Out.Header.Set("X-Kelso-Gw-Admin", f.linkKey)
+}
+
+// retarget sends the request to target with the visitor's Host, path and
+// query as they came. Request trailers are dropped: they would get past the
+// header scrubbing.
+func retarget(pr *httputil.ProxyRequest, target *url.URL) {
+	pr.Out.URL.Scheme, pr.Out.URL.Host = target.Scheme, target.Host
+	// Opaque is written as is; a path starting with // would read as a host.
+	if path, _, _ := strings.Cut(requestTarget(pr.In), "?"); strings.HasPrefix(path, "/") && !strings.HasPrefix(path, "//") {
+		pr.Out.URL.Opaque = path
+	}
+	pr.Out.URL.RawQuery = pr.In.URL.RawQuery
+	pr.Out.Trailer = nil
+}
+
+func (f *Frontend) unreachable(w http.ResponseWriter, r *http.Request, err error) {
+	if r.Context().Err() == nil {
+		log.Printf("kelso-gw: %s for %s is unreachable: %v", r.URL.Host, r.Host, err)
+	}
+	http.Error(w, "Bad Gateway", http.StatusBadGateway)
+}
+
+// headerID names a header family: lower case, with _ read as -.
+func headerID(name string) string {
+	return strings.ReplaceAll(strings.ToLower(name), "_", "-")
+}
+
+// stripVisitor removes a visitor's own copies of what the frontend sets or
+// /forward-auth supplies, in any spelling.
+func stripVisitor(h http.Header, take map[string]bool) {
+	for k := range h {
+		id := headerID(k)
+		if strings.HasPrefix(id, "x-forwarded-") || id == "x-real-ip" || id == "forwarded" ||
+			strings.HasPrefix(id, "x-kelso-gw-") || take[id] {
+			delete(h, k)
+		}
+	}
+}
+
+// forwarded holds what setForwarded sets, by headerID.
+var forwarded = map[string]bool{
+	"x-forwarded-for": true, "x-real-ip": true, "x-forwarded-host": true, "x-forwarded-proto": true, "x-forwarded-port": true,
+}
+
+func (f *Frontend) setForwarded(h http.Header, peer netip.Addr, host string) {
+	h.Set("X-Forwarded-For", peer.String())
+	h.Set("X-Real-Ip", peer.String())
+	h.Set("X-Forwarded-Host", host)
+	h.Set("X-Forwarded-Proto", "https")
+	h.Set("X-Forwarded-Port", "443")
+}
+
+func setOrigin(h http.Header, v *visit) {
+	h.Set("X-Kelso-Gw-Origin", v.origin)
+	h.Set("X-Kelso-Gw-Via", v.via)
+}
+
+var hopByHop = []string{"Connection", "Proxy-Connection", "Keep-Alive", "Proxy-Authenticate",
+	"Proxy-Authorization", "Te", "Trailer", "Transfer-Encoding", "Upgrade"}
+
+func removeHopByHop(h http.Header) {
+	for _, field := range h["Connection"] {
+		for name := range strings.SplitSeq(field, ",") {
+			h.Del(strings.TrimSpace(name))
+		}
+	}
+	for _, name := range hopByHop {
+		h.Del(name)
+	}
+}
+
+// askAuth calls /forward-auth. On a 2xx it returns what the app should get in
+// place of the visitor's Cookie and take headers; otherwise it has answered
+// the visitor.
+func (f *Frontend) askAuth(w http.ResponseWriter, r *http.Request, v *visit, rte *route) (http.Header, bool) {
+	u := *f.controller
+	u.Path, u.RawPath, u.RawQuery = "/forward-auth", "", ""
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, u.String(), nil)
+	if err != nil {
+		http.Error(w, "Bad Gateway", http.StatusBadGateway)
+		return nil, false
+	}
+	h := r.Header.Clone()
+	removeHopByHop(h)
+	stripVisitor(h, rte.take)
+	h.Del("Content-Length")
+	h.Del("Expect")
+	f.setForwarded(h, v.peer, r.Host)
+	h.Set("X-Forwarded-Method", r.Method)
+	h.Set("X-Forwarded-Uri", requestTarget(r))
+	h.Set("X-Kelso-Gw-Public", "1")
+	setOrigin(h, v)
+	if _, ok := h["User-Agent"]; !ok {
+		h["User-Agent"] = []string{""}
+	}
+	req.Header, req.Host = h, "main"
+
+	resp, err := f.auth.Do(req)
+	if err != nil {
+		if r.Context().Err() == nil {
+			log.Printf("kelso-gw: /forward-auth did not answer for %s: %v", v.host, err)
+		}
+		http.Error(w, "Bad Gateway", http.StatusBadGateway)
+		return nil, false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 == 2 {
+		io.Copy(io.Discard, io.LimitReader(resp.Body, authBodyLimit))
+		if !rte.auth {
+			return nil, true
+		}
+		supply := http.Header{}
+		for _, name := range append([]string{"Cookie"}, rte.takeNames...) {
+			for _, val := range resp.Header.Values(name) {
+				if val != "" {
+					supply.Add(name, val)
+				}
+			}
+		}
+		return supply, true
+	}
+	removeHopByHop(resp.Header)
+	for k, vs := range resp.Header {
+		id := headerID(k)
+		if id == "cookie" || id == "content-length" || rte.take[id] {
+			continue
+		}
+		w.Header()[k] = vs
+	}
+	if _, ok := w.Header()["Content-Type"]; !ok {
+		w.Header()["Content-Type"] = nil // stops Go guessing one
+	}
+	w.WriteHeader(resp.StatusCode)
+	io.Copy(w, io.LimitReader(resp.Body, authBodyLimit))
+	return nil, false
+}
+
+// redirect answers port 80: names in the domain go to https, others get 404.
+func (f *Frontend) redirect(w http.ResponseWriter, r *http.Request) {
+	host := stripPort(r.Host)
+	name := normalizeHost(host)
+	if name != f.domain && !strings.HasSuffix(name, "."+f.domain) {
+		http.NotFound(w, r)
+		return
+	}
+	target := requestTarget(r)
+	if !strings.HasPrefix(target, "/") {
+		target = "/"
+	}
+	code := http.StatusTemporaryRedirect
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		code = http.StatusFound
+	}
+	w.Header().Set("Location", "https://"+host+target)
+	w.WriteHeader(code)
+}
+
+// requestTarget is the path and query as the visitor sent them.
+func requestTarget(r *http.Request) string {
+	if strings.HasPrefix(r.RequestURI, "/") || r.RequestURI == "*" {
+		return r.RequestURI
+	}
+	return r.URL.RequestURI()
+}
+
+func stripPort(hostport string) string {
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		return h
+	}
+	return hostport
+}
+
+func normalizeHost(hostport string) string {
+	return strings.TrimSuffix(strings.ToLower(stripPort(hostport)), ".")
+}
+
+// tracker records a visitor's request in the ring and the totals: when it
+// ends, or when it starts streaming or becomes a websocket.
+type tracker struct {
+	http.ResponseWriter
+	f         *Frontend
+	e         *entry
+	status    int
+	published bool
+}
+
+func (t *tracker) WriteHeader(code int) {
+	if t.status == 0 && code >= 200 {
+		t.status = code
+	}
+	t.ResponseWriter.WriteHeader(code)
+}
+
+func (t *tracker) Write(p []byte) (int, error) {
+	if t.status == 0 {
+		t.status = http.StatusOK
+	}
+	n, err := t.ResponseWriter.Write(p)
+	t.e.bytes.Add(int64(n))
+	return n, err
+}
+
+func (t *tracker) Flush() {
+	if t.status == 0 {
+		t.status = http.StatusOK
+	}
+	t.publish()
+	http.NewResponseController(t.ResponseWriter).Flush()
+}
+
+func (t *tracker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	c, brw, err := http.NewResponseController(t.ResponseWriter).Hijack()
+	if err != nil {
+		return nil, nil, err
+	}
+	t.status = http.StatusSwitchingProtocols
+	t.publish()
+	return &countingConn{Conn: c, n: &t.e.bytes}, brw, nil
+}
+
+func (t *tracker) Unwrap() http.ResponseWriter { return t.ResponseWriter }
+
+func (t *tracker) publish() {
+	if t.published {
+		return
+	}
+	t.published = true
+	t.e.Status = t.status
+	if t.e.Status == 0 {
+		t.e.Status = http.StatusOK
+	}
+	t.e.micros.Store(time.Since(t.e.Time).Microseconds())
+	t.f.recent.add(t.e)
+	t.f.totals.add(t.e)
+}
+
+func (t *tracker) finish() {
+	t.publish()
+	t.e.micros.Store(time.Since(t.e.Time).Microseconds())
+}
+
+type countingConn struct {
+	net.Conn
+	n *atomic.Int64
+}
+
+func (c *countingConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	c.n.Add(int64(n))
+	return n, err
+}

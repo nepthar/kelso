@@ -1,4 +1,3 @@
-import ipaddress
 import sys
 from pathlib import Path
 
@@ -8,14 +7,14 @@ sys.path.append(str(Path(__file__).resolve().parents[3] / "shared-ui"))
 sys.path.insert(0, str(Path(__file__).parent.parent / "gw"))
 
 import db  # noqa: E402
-import traefik  # noqa: E402
+import frontend  # noqa: E402
 from server import Config, Gateway  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
 from throttle import Kind  # noqa: E402
 
 ADMIN_PASSWORD = "correct horse battery"
 LAN = "10.0.0.9"
-DOCKER_GATEWAY = "172.18.0.1"
+LINK_KEY = "test-link-key"
 MEALIE_SIGN_IN = {
   "level": "header",
   "header_names": ["X-Forwarded-User", "X-Mealie-Reverse-Proxy-Secret"],
@@ -33,20 +32,76 @@ def default_kelsod(method, path, payload=None, timeout=5):
   }
 
 
+class FakeFrontend:
+  """The frontend's control API, as the contract describes it."""
+
+  def __init__(self):
+    self.instance = "first"
+    self.config: dict | None = None
+    self.refusal = ""
+    self.down = False
+    self.certificates: list[dict] = []
+    self.acme_account = ""
+    self.requests: list[dict] = []
+    # Counts not yet acknowledged; the first `sent` went out in `batch`.
+    self.rows: list[dict] = []
+    self.batch, self.sent, self.batches = "", 0, 0
+    # Loses the next ack of a batch that holds rows.
+    self.lose_ack = False
+    self.calls: list[tuple[str, str]] = []
+
+  def restart(self) -> None:
+    self.instance, self.config, self.rows, self.sent = "second", None, [], 0
+
+  def __call__(self, method, path, payload):
+    if self.down:
+      raise ConnectionRefusedError(111, "Connection refused")
+    self.calls.append((method, path))
+    if (method, path) == ("PUT", "/config"):
+      if self.refusal:
+        return 400, {"error": self.refusal}
+      self.config = payload
+      return 200, {"revision": payload["revision"]}
+    if (method, path) == ("GET", "/status"):
+      return 200, {
+        "instance": self.instance,
+        "revision": self.config and self.config["revision"],
+        "started_at": "2026-12-15T10:00:00Z",
+        "acme_account": self.acme_account,
+        "certificates": self.certificates,
+      }
+    if (method, path) == ("POST", "/drain"):
+      acked = payload["ack"] == self.batch and self.sent
+      if acked and self.lose_ack:
+        self.lose_ack = False
+      elif acked:
+        del self.rows[: self.sent]
+      self.batches += 1
+      self.batch, self.sent = f"batch-{self.batches}", len(self.rows)
+      return 200, {"batch": self.batch, "rows": list(self.rows)}
+    if method == "GET" and path.startswith("/recent"):
+      after = int(path.partition("after=")[2] or -1)
+      found = [r for r in self.requests if r["id"] > after]
+      return 200, {"instance": self.instance, "requests": found}
+    return 404, {"error": "not found"}
+
+
 @pytest.fixture
-def gateway(tmp_path):
-  (tmp_path / "traefik").mkdir()
+def fake_frontend():
+  return FakeFrontend()
+
+
+@pytest.fixture
+def gateway(tmp_path, fake_frontend):
   cfg = Config(
     data_dir=tmp_path,
-    traefik_dir=tmp_path / "traefik",
     domain="example.com",
     api_token="test-api-token",
     admin_password=ADMIN_PASSWORD,
-    access_log=tmp_path / "access.log",
-    docker_gateways=frozenset({ipaddress.ip_address(DOCKER_GATEWAY)}),
+    link_key=LINK_KEY,
   )
   db.migrate(cfg.db_path)
-  gw = Gateway(cfg, kelsod_transport=default_kelsod)
+  gw = Gateway(cfg, kelsod_transport=default_kelsod, frontend_transport=fake_frontend)
   gw.store.set_host_token(cfg.api_token)
   gw.throttle.limits = dict.fromkeys(Kind, 3)
   # A random salt would put two of a test's visitors in one bin now and then.
@@ -68,7 +123,6 @@ def add_mealie(gw: Gateway, auth: bool = True):
   )
   if not auth:
     gw.store.set_auth("net.klso.mealie", False)
-  gw.write_traefik()
 
 
 def add_wiki(gw: Gateway, auth: bool = True):
@@ -77,7 +131,6 @@ def add_wiki(gw: Gateway, auth: bool = True):
   )
   if not auth:
     gw.store.set_auth("net.klso.wiki", False)
-  gw.write_traefik()
 
 
 def assert_our_cookie(response, name: str) -> None:
@@ -87,16 +140,21 @@ def assert_our_cookie(response, name: str) -> None:
   assert not any(flag.startswith("domain") for flag in flags)
 
 
-# What Traefik's admin entry point adds; the admin service answers nothing
+# What the frontend's admin listener adds; the admin service answers nothing
 # without it.
 def by_admin_port(gw: Gateway) -> dict:
-  return {traefik.ADMIN_HEADER: gw.admin_key}
+  return {frontend.ADMIN_HEADER: gw.config.link_key}
+
+
+# What the frontend says of a visitor at `address`: these tests put the
+# internet in 203.0.113.0/24 and the LAN anywhere else.
+def sent_from(address: str) -> dict:
+  origin = "internet" if address.startswith("203.0.113.") else "lan"
+  return {"x-forwarded-for": address, frontend.ORIGIN_HEADER: origin}
 
 
 def new_visitor(gw: Gateway) -> TestClient:
-  return TestClient(
-    gw.visitor, follow_redirects=False, headers={"x-forwarded-for": LAN}
-  )
+  return TestClient(gw.visitor, follow_redirects=False, headers=sent_from(LAN))
 
 
 @pytest.fixture

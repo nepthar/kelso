@@ -1,0 +1,473 @@
+package main
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"maps"
+	"net/http"
+	"net/netip"
+	"net/textproto"
+	"net/url"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// configDoc is the whole desired state, as the controller sends it.
+type configDoc struct {
+	Revision       *int64    `json:"revision"`
+	Domain         string    `json:"domain"`
+	AuthHost       string    `json:"auth_host"`
+	DirectInternet bool      `json:"direct_internet"`
+	Hosts          []hostDoc `json:"hosts"`
+}
+
+type hostDoc struct {
+	Host     string   `json:"host"`
+	App      string   `json:"app"`
+	Paused   bool     `json:"paused"`
+	Upstream string   `json:"upstream"`
+	Ask      bool     `json:"ask"`
+	Auth     bool     `json:"auth"`
+	Take     []string `json:"take"`
+}
+
+// routing is a validated config, swapped in whole.
+type routing struct {
+	revision       int64
+	authHost       string
+	directInternet bool
+	hosts          map[string]*route
+	certNames      []string
+}
+
+type route struct {
+	app       string
+	paused    bool
+	ask       bool
+	auth      bool
+	upstream  *url.URL
+	take      map[string]bool // by headerID
+	takeNames []string
+}
+
+func (f *Frontend) compile(doc []byte) (*routing, error) {
+	var c configDoc
+	dec := json.NewDecoder(bytes.NewReader(doc))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		return nil, fmt.Errorf("the config is not a document this frontend reads: %v", err)
+	}
+	if dec.More() {
+		return nil, errors.New("the config has more than one JSON document")
+	}
+	if c.Revision == nil || *c.Revision < 0 {
+		return nil, errors.New("the config needs a revision of 0 or more")
+	}
+	if c.Domain != f.domain {
+		return nil, fmt.Errorf("the config is for domain %q, but this frontend serves %q (GW_DOMAIN)", c.Domain, f.domain)
+	}
+	rt := &routing{revision: *c.Revision, authHost: c.AuthHost, directInternet: c.DirectInternet, hosts: map[string]*route{}}
+	if err := f.checkHost(c.AuthHost); err != nil {
+		return nil, fmt.Errorf("auth_host: %w", err)
+	}
+	names := map[string]bool{}
+	f.addCertName(names, c.AuthHost)
+	for _, h := range c.Hosts {
+		if err := f.checkHost(h.Host); err != nil {
+			return nil, err
+		}
+		if h.Host == c.AuthHost || rt.hosts[h.Host] != nil {
+			return nil, fmt.Errorf("host %q appears more than once", h.Host)
+		}
+		if h.App == "" {
+			return nil, fmt.Errorf("host %q has no app", h.Host)
+		}
+		r := &route{app: h.App, paused: h.Paused, ask: h.Ask, auth: h.Auth, take: map[string]bool{}}
+		if h.Upstream != "" || !h.Paused {
+			u, err := url.Parse(h.Upstream)
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
+				(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.User != nil {
+				return nil, fmt.Errorf("host %q: upstream %q must be an http or https address with no path, such as http://host.docker.internal:41001", h.Host, h.Upstream)
+			}
+			r.upstream = u
+		}
+		for _, name := range h.Take {
+			if err := checkTake(name); err != nil {
+				return nil, fmt.Errorf("host %q: %w", h.Host, err)
+			}
+			r.take[headerID(name)] = true
+			r.takeNames = append(r.takeNames, textproto.CanonicalMIMEHeaderKey(name))
+		}
+		rt.hosts[h.Host] = r
+		f.addCertName(names, h.Host)
+	}
+	rt.certNames = slices.Sorted(maps.Keys(names))
+	return rt, nil
+}
+
+func (f *Frontend) checkHost(h string) error {
+	if !validHostname(h) || h != strings.ToLower(h) {
+		return fmt.Errorf("%q is not a lower-case host name", h)
+	}
+	if h != f.domain && !strings.HasSuffix(h, "."+f.domain) {
+		return fmt.Errorf("host %q is not under %s", h, f.domain)
+	}
+	return nil
+}
+
+// addCertName records the wildcard a host nested deeper than one label under
+// the domain needs; the domain's own wildcard is managed from the start.
+func (f *Frontend) addCertName(names map[string]bool, host string) {
+	_, parent, _ := strings.Cut(host, ".")
+	if host != f.domain && parent != f.domain {
+		names["*."+parent] = true
+	}
+}
+
+func checkTake(name string) error {
+	id := headerID(name)
+	if name == "" || strings.ContainsFunc(name, func(r rune) bool {
+		return !(r == '-' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z')
+	}) {
+		return fmt.Errorf("take %q is not a header name", name)
+	}
+	if forwarded[id] || strings.HasPrefix(id, "x-kelso-gw-") ||
+		id == "forwarded" || id == "cookie" || id == "host" || slices.ContainsFunc(hopByHop, func(h string) bool { return headerID(h) == id }) {
+		return fmt.Errorf("take %q is a header the frontend sets itself", name)
+	}
+	return nil
+}
+
+func validHostname(h string) bool {
+	if len(h) == 0 || len(h) > 253 {
+		return false
+	}
+	for label := range strings.SplitSeq(h, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, c := range []byte(label) {
+			if !(c == '-' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (f *Frontend) controlHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("PUT /config", f.putConfig)
+	mux.HandleFunc("GET /status", f.getStatus)
+	mux.HandleFunc("GET /recent", f.getRecent)
+	mux.HandleFunc("POST /drain", f.postDrain)
+	want := sha256.Sum256([]byte("Bearer " + f.linkKey))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got := sha256.Sum256([]byte(r.Header.Get("Authorization")))
+		if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "the control API needs Authorization: Bearer <link key>"})
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+func (f *Frontend) putConfig(w http.ResponseWriter, r *http.Request) {
+	doc, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<20))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "the config could not be read: " + err.Error()})
+		return
+	}
+	rt, err := f.compile(doc)
+	if err != nil {
+		log.Printf("kelso-gw: refused a config: %v", err)
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	f.routing.Store(rt)
+	f.certs.manage(rt.certNames)
+	writeJSON(w, http.StatusOK, map[string]int64{"revision": rt.revision})
+}
+
+func (f *Frontend) getStatus(w http.ResponseWriter, _ *http.Request) {
+	var revision *int64
+	if rt := f.routing.Load(); rt != nil {
+		revision = &rt.revision
+	}
+	account, list := f.certs.status()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"instance":     f.instance,
+		"revision":     revision,
+		"started_at":   f.startedAt.Format(time.RFC3339),
+		"acme_account": account,
+		"certificates": list,
+	})
+}
+
+func (f *Frontend) getRecent(w http.ResponseWriter, r *http.Request) {
+	var after uint64
+	if s := r.URL.Query().Get("after"); s != "" {
+		n, err := strconv.ParseUint(s, 10, 64)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("after %q is not a request id", s)})
+			return
+		}
+		after = n
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"instance": f.instance, "requests": f.recent.since(after)})
+}
+
+func (f *Frontend) postDrain(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Ack *string `json:"ack"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil || req.Ack == nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": `drain needs {"ack": "<last batch stored, or empty>"}`})
+		return
+	}
+	batch, rows := f.totals.drain(*req.Ack, f.instance)
+	writeJSON(w, http.StatusOK, map[string]any{"batch": batch, "rows": rows})
+}
+
+// entry is one visitor request in the ring. Status and the fields above it
+// are fixed before it is added; micros and bytes grow while it streams.
+type entry struct {
+	ID         uint64
+	Time       time.Time
+	Client     string
+	Origin     string
+	Via        string
+	Host       string
+	App        string
+	Method     string
+	Path       string
+	QueryNames []string
+	UserAgent  string
+	Status     int
+	routed     bool
+	micros     atomic.Int64
+	bytes      atomic.Int64
+}
+
+func (e *entry) MarshalJSON() ([]byte, error) {
+	return json.Marshal(map[string]any{
+		"id": e.ID, "time": e.Time.Format(time.RFC3339Nano), "client": e.Client, "origin": e.Origin,
+		"via": e.Via, "host": e.Host, "app": e.App, "method": e.Method, "path": e.Path,
+		"query_names": e.QueryNames, "status": e.Status, "ms": float64(e.micros.Load()) / 1000,
+		"bytes": e.bytes.Load(), "user_agent": e.UserAgent,
+	})
+}
+
+const ringSize = 1000
+
+type ring struct {
+	mu   sync.Mutex
+	last uint64
+	buf  [ringSize]*entry
+}
+
+func (r *ring) add(e *entry) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.last++
+	e.ID = r.last
+	r.buf[(r.last-1)%ringSize] = e
+}
+
+func (r *ring) since(after uint64) []*entry {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	first := max(after+1, r.last+1-min(r.last, ringSize))
+	out := []*entry{}
+	for id := first; id <= r.last; id++ {
+		out = append(out, r.buf[(id-1)%ringSize])
+	}
+	return out
+}
+
+// clip keeps at most n characters of s.
+func clip(s string, n int) string {
+	i := 0
+	for j := range s {
+		if i == n {
+			return s[:j]
+		}
+		i++
+	}
+	return s
+}
+
+// queryNames keeps the names in a raw query and never its values.
+func queryNames(query string) []string {
+	names := []string{}
+	for part := range strings.FieldsFuncSeq(query, func(r rune) bool { return r == '&' || r == ';' }) {
+		name, _, _ := strings.Cut(part, "=")
+		name = clip(name, 64)
+		if !slices.Contains(names, name) {
+			names = append(names, name)
+		}
+		if len(names) == 20 {
+			break
+		}
+	}
+	return names
+}
+
+type countKey struct {
+	client, host, app, class string
+}
+
+type countRow struct {
+	Client string `json:"client"`
+	Host   string `json:"host"`
+	App    string `json:"app"`
+	Class  string `json:"class"`
+	Count  int64  `json:"count"`
+}
+
+// totals counts requests until the controller acknowledges storing them.
+// Past limit distinct keys, new clients fold into "other", so a flood of
+// addresses costs counts their own row, never the count itself.
+type totals struct {
+	mu      sync.Mutex
+	limit   int
+	current map[countKey]int64
+	pending map[countKey]int64 // sent as batch, not yet acknowledged
+	batch   string
+	seq     int
+	drained time.Time
+}
+
+// controllerGone is how long without a drain before stopping no longer waits
+// for one; the controller drains every 2 seconds.
+const controllerGone = 5 * time.Second
+
+// settle waits until the controller has stored every count, or ctx ends.
+func (t *totals) settle(ctx context.Context) {
+	for {
+		t.mu.Lock()
+		done := len(t.current) == 0 && t.pending == nil || time.Since(t.drained) > controllerGone
+		t.mu.Unlock()
+		if done {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+func (t *totals) add(e *entry) {
+	k := countKey{client: e.Client, class: strconv.Itoa(e.Status/100) + "xx"}
+	if e.routed {
+		k.host, k.app = e.Host, e.App
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.current == nil {
+		t.current = map[countKey]int64{}
+	}
+	_, inCurrent := t.current[k]
+	_, inPending := t.pending[k]
+	if !inCurrent && !inPending && len(t.current)+len(t.pending) >= t.limit {
+		k.client = "other"
+	}
+	t.current[k]++
+}
+
+// drain returns everything counted and not yet acknowledged. ack is the last
+// batch the controller stored.
+func (t *totals) drain(ack, instance string) (string, []countRow) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.drained = time.Now()
+	if ack != "" && ack == t.batch {
+		t.pending, t.batch = nil, ""
+	}
+	if len(t.current) > 0 {
+		if t.pending == nil {
+			t.pending = map[countKey]int64{}
+		}
+		for k, n := range t.current {
+			t.pending[k] += n
+		}
+		t.current = nil
+		t.seq++
+		t.batch = instance + "-" + strconv.Itoa(t.seq)
+	}
+	rows := []countRow{}
+	for k, n := range t.pending {
+		rows = append(rows, countRow{Client: k.client, Host: k.host, App: k.app, Class: k.class, Count: n})
+	}
+	slices.SortFunc(rows, func(a, b countRow) int {
+		return cmp.Or(cmp.Compare(a.Host, b.Host), cmp.Compare(a.Client, b.Client), cmp.Compare(a.Class, b.Class))
+	})
+	return t.batch, rows
+}
+
+// dockerGateways reads the container's default gateways from /proc, or
+// returns nil when it cannot or finds no IPv4 one.
+func dockerGateways() map[netip.Addr]bool {
+	v4, err := os.ReadFile("/proc/net/route")
+	if err != nil {
+		return nil
+	}
+	v6, _ := os.ReadFile("/proc/net/ipv6_route")
+	return parseGateways(string(v4), string(v6))
+}
+
+func parseGateways(v4, v6 string) map[netip.Addr]bool {
+	out := map[netip.Addr]bool{}
+	for line := range strings.Lines(v4) {
+		f := strings.Fields(line)
+		if len(f) < 8 || f[1] != "00000000" || f[7] != "00000000" || f[2] == "00000000" {
+			continue
+		}
+		b, err := hex.DecodeString(f[2])
+		if err != nil || len(b) != 4 {
+			continue
+		}
+		out[netip.AddrFrom4([4]byte{b[3], b[2], b[1], b[0]})] = true
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	for line := range strings.Lines(v6) {
+		f := strings.Fields(line)
+		if len(f) < 5 || f[1] != "00" {
+			continue
+		}
+		b, err := hex.DecodeString(f[4])
+		if err != nil || len(b) != 16 {
+			continue
+		}
+		if a := netip.AddrFrom16([16]byte(b)); !a.IsUnspecified() {
+			out[a] = true
+		}
+	}
+	return out
+}

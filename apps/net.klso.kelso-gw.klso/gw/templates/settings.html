@@ -36,6 +36,22 @@
 </form>
 {% endcall %}
 
+{% call card("Direct internet", note="Off by default") %}
+<div class="scroll"><table class="kv"><tbody>
+  <tr><td class="field"><form method="post" action="/admin/settings/direct-internet"{% if not direct_internet %} data-action="Turn on direct internet" data-confirm="Serve visitors from the internet who connect straight to this host's ports 80 and 443? Each app's own internet switch still applies."{% endif %}>
+    <input type="hidden" name="on" value="{{ 0 if direct_internet else 1 }}">
+    <button class="switch" role="switch" aria-checked="{{ 'true' if direct_internet else 'false' }}" aria-label="Direct internet" title="{{ 'Turn off' if direct_internet else 'Turn on' }}"></button>
+  </form></td>
+    <td class="muted wrap">Visitors from outside your network who connect straight to this host, as through a forwarded router port. Off, they get a page saying this gateway serves only its own network this way, and each app's internet switch is for other ways in. On Docker Desktop every visitor looks like this, the LAN included.</td></tr>
+</tbody></table></div>
+{% endcall %}
+
+{% if acme_account %}
+{% call card("ACME account", note="The account the frontend's certificates are issued to, for acme_email") %}
+<p class="card-body mono select-all">{{ acme_account }}</p>
+{% endcall %}
+{% endif %}
+
 {% call card("Set with kelso config", note="Change these with kelso config kelso-gw --edit, then kelso restart kelso-gw") %}
 <div class="scroll"><table class="kv"><tbody>
   <tr><td class="key">domain</td><td class="mono">{{ domain }}</td></tr>

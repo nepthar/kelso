@@ -4,7 +4,7 @@ page signs in with a passcode or signs out.
 """
 
 import asyncio
-import json
+import itertools
 import math
 import sys
 import tempfile
@@ -17,8 +17,10 @@ data = Path(tempfile.mkdtemp(prefix="kelso-gw-preview-"))
 sys.path.insert(0, str(Path(__file__).parent.parent / "gw"))
 
 import db  # noqa: E402
+import frontend  # noqa: E402
 import uvicorn  # noqa: E402
 import web  # noqa: E402
+from conftest import FakeFrontend  # noqa: E402
 from fastapi import Request  # noqa: E402
 from fastapi.responses import RedirectResponse  # noqa: E402
 from server import Config, Gateway  # noqa: E402
@@ -32,17 +34,40 @@ ANDROID = "Mozilla/5.0 (Linux; Android 14) Chrome/131.0 Mobile"
 
 cfg = Config(
   data_dir=data,
-  traefik_dir=data,
   domain="example.com",
   admin_password="preview-password",
+  link_key="preview-link-key",
   instance_id="beef",
-  dns_provider="cloudflare",
   app_id="net.klso.kelso-gw",
-  access_log=data / "access.log",
   dev_mode=True,
 )
 db.migrate(cfg.db_path)
-gw = Gateway(cfg)
+fake = FakeFrontend()
+fake.acme_account = "https://acme-v02.api.letsencrypt.org/acme/acct/123456"
+fake.certificates = [
+  {
+    "name": "example.com",
+    "ready": True,
+    "issuer": "Let's Encrypt R11",
+    "not_after": "2027-03-01T00:00:00Z",
+    "error": "",
+  },
+  {
+    "name": "*.example.com",
+    "ready": True,
+    "issuer": "Let's Encrypt R11",
+    "not_after": "2027-03-01T00:00:00Z",
+    "error": "",
+  },
+  {
+    "name": "*.media.example.com",
+    "ready": False,
+    "issuer": "",
+    "not_after": "",
+    "error": "",
+  },
+]
+gw = Gateway(cfg, frontend_transport=fake)
 store = gw.store
 
 
@@ -69,7 +94,7 @@ route("tv.media", "route:tv.media", made_by="admin", address="10.0.0.20")
 for app in ("sh.parker.notes", "route:tv.media"):
   store.set_auth(app, False)
 store.set_paused("sh.parker.notes", True)
-# The preview has no Traefik, so every visitor is from the internet.
+# No frontend says where a visitor is, so every one is from the internet.
 store.set_internet("net.klso.mealie", True, False)
 store.set_internet("net.klso.jellyfin", True, True)
 store.set_internet("net.klso.immich", True, False)
@@ -131,6 +156,7 @@ for ago, kind, address, app, outcome in [
     int(now - ago),
   )
 gw.metrics.lockout()
+asyncio.run(gw.sync_frontend())
 
 
 def history():
@@ -176,27 +202,30 @@ async def sign_in_as(request: Request, call_next):
 
 def traffic():
   paths = ["/", "/recipes", "/api/users/self", "/web/index.html", "/missing"]
-  n = 0
-  while True:
-    n += 1
-    entry = {
-      "StartUTC": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-      "ClientHost": f"192.168.1.{40 + n % 3}",
-      "RequestHost": ["mealie", "jellyfin", "home"][n % 3] + ".example.com",
-      "RequestMethod": "GET",
-      "RequestPath": paths[n % 5],
-      "DownstreamStatus": 404 if n % 5 == 4 else 200,
-      "Duration": 3_000_000 * (1 + n % 4),
-      "entryPointName": "websecure",
-    }
-    with cfg.access_log.open("a") as f:
-      f.write(json.dumps(entry) + "\n")
+  for n in itertools.count(1):
+    fake.requests.append(
+      {
+        "id": n,
+        "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "client": f"192.168.1.{40 + n % 3}",
+        "host": ["mealie", "jellyfin", "home"][n % 3] + ".example.com",
+        "method": "GET",
+        "path": paths[n % 5],
+        "status": 404 if n % 5 == 4 else 200,
+        "ms": 3 * (1 + n % 4),
+      }
+    )
     time.sleep(3)
+
+
+async def by_admin_port(scope, receive, send):
+  if scope["type"] == "http":
+    key = (frontend.ADMIN_HEADER.lower().encode(), cfg.link_key.encode())
+    scope["headers"] = [*scope["headers"], key]
+  await gw.admin(scope, receive, send)
 
 
 if which == "admin":
   threading.Thread(target=traffic, daemon=True).start()
-# No Traefik here to add the admin entry point's key.
-gw.admin_key = ""
-app = gw.visitor if which == "visitor" else gw.admin
+app = gw.visitor if which == "visitor" else by_admin_port
 uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")

@@ -117,14 +117,16 @@ still answered through kelso-gw on that host.
 
 ## Putting an app on the internet
 
-- **kelso-gw has not had a security review.** Forward ports 80 and 443 to it
-  at your own risk. Its README lists
+- **kelso-gw has not had a security review.** Turn on its Direct internet
+  switch and forward ports 80 and 443 to it at your own risk. Its README lists
   [what is still to be done](../apps/net.klso.kelso-gw.klso/README.md#before-you-put-it-on-the-internet).
 - **A new route is behind the gateway's sign-in.** Its app's auth gateway
   starts on, so routing an app publishes nothing: until you make a passcode
   or a grant, no one gets in, from the LAN or the internet. An app routed
   before this default keeps its auth gateway off.
-- **The gateway serves no app to the internet until you say so.** Each app
+- **The gateway serves no app to the internet until you say so.** A visitor
+  from the internet who connects straight to the host gets `403` from every
+  name until you turn on Direct internet on the Settings page. Each app also
   has an Internet switch on the gateway's Routes page, off at first, also on
   a gateway that served the app to the internet before this switch existed.
   Turn it on, and visitors from the internet meet the same gateway sign-in as
@@ -135,18 +137,19 @@ still answered through kelso-gw on that host.
   That holds for an app with its sign-in off too, and for any app with login
   paths. The service sees those requests' headers, cookies included, though
   it keeps none of them, except, for a client an app vouched for, its address
-  and the first word of its User-Agent, in memory for an hour. If it is down, Traefik refuses the request rather
-  than passing it on, so such an app is unreachable, from the LAN as well.
-- **The gateway decides the LAN from the connection.** A private address with
-  no front proxy's headers is the LAN; [the sign-in
+  and the first word of its User-Agent, in memory for an hour. If it is down,
+  the frontend answers `502` rather than passing the request on, so such an
+  app is unreachable, from the LAN as well.
+- **The gateway decides the LAN from the connection.** Its frontend decides,
+  and a visitor cannot claim it. A private address with no front proxy's
+  headers is the LAN; [the sign-in
   protocol](sign-in.md#the-lan-and-the-internet) lists the rule. The address
   of the gateway's own Docker network never counts, so a connection Docker's
   userland proxy or a forwarder on the host carries is from the internet. On
   Docker Desktop that is every visitor. One thing it cannot see: a front proxy
-  on your network that sends none of those headers, such as nginx or Caddy
-  adding only `X-Forwarded-For`, makes every visitor look like the LAN,
-  because Traefik replaces that header. None of this has been checked on a
-  live host.
+  on your network that adds none of those headers, such as one passing TCP
+  straight through, makes every visitor look like the LAN. None of this has
+  been checked on a live host.
 - **An app's `open_paths` and `login_paths` skip the gateway's sign-in.** Its
   bundle lists them in `[sign_in.<route>]`, for API clients, `/.well-known/` files and
   the app's own login, and the app's access card shows them before it loads.
@@ -183,7 +186,7 @@ still answered through kelso-gw on that host.
   shrug off the scanning every public address gets. For more than that, put a
   service such as Cloudflare in front, or keep the ports closed and use a VPN.
 - **Both gateway containers run without root.** Read-only, with no
-  capabilities, as uid 65534, so a flaw in Traefik or the gateway service can
+  capabilities, as uid 65534, so a flaw in the frontend or the gateway service can
   write only the gateway's own volumes. The gateway service can still open
   kelso's sign-in socket, and so start a sign-in to any app as any of its
   accounts.

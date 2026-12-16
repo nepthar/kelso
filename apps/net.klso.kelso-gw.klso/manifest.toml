@@ -21,14 +21,14 @@ api_token      = { secret = true, default = "auto", desc = "Used by kelso to man
 # host.docker.internal:N. Empty, the app uses the socket.
 sign_in_api_address = { default = "", desc = "host:port of kelsod's sign-in API, instead of its socket" }
 acme_ca       = { default = "", desc = "Another ACME directory URL, such as Let's Encrypt's staging one, for testing" }
+link_key      = { secret = true, default = "auto", desc = "Lets the gateway's two units trust each other" }
 
 [volumes]
-gw      = { kind = "app", src = "gw", desc = "The gateway service" }
-venv    = { kind = "temp", desc = "virtual env, dependencies" }
-data    = { kind = "data", desc = "gateway.db: routes, passcodes and sessions" }
-traefik = { kind = "temp", desc = "Traefik's config and the admin page's certificate, written by the gateway service" }
-log     = { kind = "logs", desc = "Traefik's access log, shown on the Status page" }
-acme    = { kind = "data", desc = "The domain's certificate and its Let's Encrypt account" }
+gw         = { kind = "app", src = "gw", desc = "The gateway service" }
+venv       = { kind = "temp", desc = "virtual env, dependencies" }
+data       = { kind = "data", desc = "gateway.db: routes, passcodes and sessions" }
+acme       = { kind = "data", desc = "The domain's certificates and their Let's Encrypt account" }
+admin_cert = { kind = "temp", desc = "The admin page's self-signed certificate" }
 
 [connections]
 sign_in = { kind = "kelso.sign_in", desc = "Starts app sign-ins for apps whose bundle declares [sign_in.<route>]" }
@@ -40,7 +40,7 @@ cmd     = ["/app/start.sh"]
 # Small enough for a Raspberry Pi. It idles near 80 MB; each password check
 # takes 16 MB while it runs.
 mem_limit = "256m"
-volumes = { gw = "/app", venv = "/venv", data = "/data", traefik = "/traefik", log = "/log" }
+volumes = { gw = "/app", venv = "/venv", data = "/data" }
 healthcheck = ["python", "-c", "import socket; socket.create_connection(('localhost', 8000), 3)"]
 
 [run.main.compose]
@@ -61,12 +61,10 @@ KELSO_APP_SOCKET       = "${conn.app.socket}"
 GW_DOMAIN              = "${domain}"
 GW_AUTH_SUBDOMAIN      = "${auth_subdomain}"
 GW_ADMIN_PASSWORD      = "${admin_password}"
+GW_LINK_KEY            = "${link_key}"
 GW_ID                  = "${klso.kelso_id}"
-GW_DNS_PROVIDER        = "${dns_provider}"
-GW_ACME_CA             = "${acme_ca}"
 GW_API_TOKEN           = "${api_token}"
 GW_DATA                = "/data"
-GW_TRAEFIK             = "/traefik"
 PYTHONUNBUFFERED       = "1"
 UV_PROJECT_ENVIRONMENT = "/venv"
 UV_NO_MANAGED_PYTHON   = "1"
@@ -76,32 +74,34 @@ UV_NO_CACHE            = "1"
 metrics = { port = "8002", type = "prometheus", desc = "Request and sign-in counts, collected by kelso" }
 
 [run.proxy]
-image = "traefik:v3.8@sha256:00c9734983e74ae35a1fc18eaee9e9da13f3dde95c4e45b3b8c3b60e0dbd2d17"
-cmd = ["/app/proxy.sh"]
+build = "fe"
 mem_limit = "192m"
-volumes = { gw = "/app", traefik = "/traefik", acme = "/acme", log = "/log" }
-# Traefik serves it with the self-signed certificate start.sh makes.
+volumes = { acme = "/acme", admin_cert = "/admin-cert" }
+# The frontend serves it with the self-signed certificate it keeps in admin_cert.
 routes  = { main = { port = "8443", scheme = "https", admin = true, desc = "The admin page" } }
-healthcheck = ["traefik", "healthcheck", "--ping"]
+healthcheck = ["/frontend", "healthcheck"]
 
 [run.proxy.env]
-GW_DOMAIN        = "${domain}"
-GW_ACME_EMAIL    = "${acme_email}"
-GW_DNS_PROVIDER  = "${dns_provider}"
-GW_DNS_API_TOKEN = "${dns_api_token}"
-GW_ACME_CA       = "${acme_ca}"
-# Go collects garbage harder as it nears this, so Traefik stays under mem_limit.
-GOMEMLIMIT       = "160MiB"
+GW_LINK_KEY       = "${link_key}"
+GW_DOMAIN         = "${domain}"
+GW_ACME_EMAIL     = "${acme_email}"
+GW_ACME_CA        = "${acme_ca}"
+GW_DNS_PROVIDER   = "${dns_provider}"
+CF_DNS_API_TOKEN  = "${dns_api_token}"
+GW_CONTROLLER     = "http://main:8000"
+GW_ADMIN          = "http://main:8001"
+# Go collects garbage harder as it nears this, so the frontend stays under
+# mem_limit.
+GOMEMLIMIT        = "160MiB"
 
 [run.proxy.ports]
-# Ports over 1024 inside, so Traefik binds them without a capability.
+# Ports over 1024 inside, so the frontend binds them without a capability.
 http  = { port = "80:8000", desc = "Redirects HTTP to HTTPS" }
 https = { port = "443:4443", desc = "Every route on this gateway, over HTTPS" }
 
 [run.proxy.compose]
 # Reaches an app whose route_address is loopback, as on Docker Desktop.
 extra_hosts = ["host.docker.internal:host-gateway"]
-# main's uid: it reads the admin page's key main writes.
 user        = "65534:65534"
 read_only   = true
 cap_drop    = ["ALL"]

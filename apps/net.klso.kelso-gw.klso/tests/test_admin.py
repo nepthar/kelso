@@ -14,7 +14,6 @@ from conftest import (
 )
 from page_checks import check_page
 from starlette.testclient import TestClient
-from test_traefik import config as written_http
 from test_visitor import MEALIE_HOST, forward_auth, setup_open_mealie, sign_in
 from throttle import Kind
 from yoyo import get_backend, read_migrations
@@ -89,15 +88,44 @@ def test_admin_sign_in_is_limited_and_never_takes_an_empty_password(gateway):
   assert elsewhere("") == 401
 
 
-def test_status_lists_domains_and_ends_a_visitor_session(gateway, admin, visitor):
+def test_status_lists_domains_and_ends_a_visitor_session(
+  gateway, admin, visitor, fake_frontend
+):
   add_mealie(gateway)
   data = {"app": "net.klso.mealie", "name": "k", "passcode": "123456", "account": ""}
   admin.post("/admin/passcodes", data=data)
   sign_in(visitor)
+  assert "The frontend has not answered yet." in admin.get("/admin/status").text
+  fake_frontend.certificates = [
+    {
+      "name": "example.com",
+      "ready": True,
+      "issuer": "Let's Encrypt",
+      "not_after": "2027-03-01T00:00:00Z",
+      "error": "",
+    },
+    {
+      "name": "*.example.com",
+      "ready": True,
+      "issuer": "Let's Encrypt",
+      "not_after": "2027-03-01T00:00:00Z",
+      "error": "",
+    },
+    {
+      "name": "*.media.example.com",
+      "ready": False,
+      "issuer": "",
+      "not_after": "",
+      "error": "the DNS provider refused the token",
+    },
+  ]
+  asyncio.run(gateway.sync_frontend())
   page = check_page(admin, "/admin/status").text
   assert "*.example.com" in page and "mealie.example.com" in page
   assert "home.example.com" in page and "with k" in page
-  assert "Let&#39;s Encrypt, by DNS-01" in page and "Traefik, self-signed" in page
+  assert "Let&#39;s Encrypt" in page and "2027-03-01T00:00:00Z" in page
+  assert "the DNS provider refused the token" in page
+  assert "the frontend, self-signed" in page
   ((session, _),) = gateway.store.visitor_sessions()
   assert admin.post(f"/admin/sessions/{session['id']}/end").status_code == 303
   assert gateway.store.visitor_sessions() == []
@@ -280,6 +308,23 @@ def test_route_api_auth_crud_and_conflicts(gateway, api):
   assert (
     api.put("/api/routes/mealie", json=payload | {"scheme": "ftp"}).status_code == 422
   )
+  for name, problem in (
+    ("X-Forwarded-Host", "'X-Forwarded-Host' is a header the gateway sets itself"),
+    ("x-kelso-gw-origin", "'x-kelso-gw-origin' is a header the gateway sets itself"),
+    ("Cookie", "'Cookie' is a header the gateway sets itself"),
+    ("Remote User", "'Remote User' is not a header name"),
+  ):
+    taken = MEALIE_SIGN_IN | {"header_names": [name]}
+    refused = api.put("/api/routes/other", json=payload | {"sign_in": taken})
+    assert refused.status_code == 400 and gateway.store.route("other") is None
+    assert refused.json()["error"] == f"sign_in.header_names: {problem}"
+  # The frontend would refuse the whole config for one of these.
+  sent = gateway.frontend.revision
+  for sub in ("my_app", "-app", "app-", "a" * 64, "admin-my_route-x", "a..b"):
+    refused = api.put(f"/api/routes/{sub}", json=payload)
+    assert refused.status_code == 400 and "is not a host name" in refused.text
+    assert gateway.store.route(sub) is None
+  assert gateway.frontend.revision == sent
 
   gateway.kelsod.sign_in_cache[("net.klso.mealie", "main", "family")] = {
     "headers": {},
@@ -294,7 +339,9 @@ def test_route_api_auth_crud_and_conflicts(gateway, api):
   assert api.get("/api/routes").json()["routes"] == []
 
 
-def test_admin_adds_and_deletes_a_route_to_another_host(gateway, admin, api):
+def test_admin_adds_and_deletes_a_route_to_another_host(
+  gateway, admin, api, fake_frontend
+):
   data = {
     "subdomain": "TV.media",
     "address": "10.0.0.20",
@@ -308,17 +355,17 @@ def test_admin_adds_and_deletes_a_route_to_another_host(gateway, admin, api):
     "10.0.0.20",
     5001,
   )
-  http = written_http(gateway)
-  assert http["services"]["route-tv-media-0"]["loadBalancer"] == {
-    "servers": [{"url": "https://10.0.0.20:5001"}],
-    "serversTransport": "gw-any-cert",
+  [host] = fake_frontend.config["hosts"]
+  assert host == {
+    "host": "tv.media.example.com",
+    "app": "route:tv.media",
+    "paused": False,
+    "upstream": "https://10.0.0.20:5001",
+    "ask": True,
+    "auth": True,
+    "take": [],
   }
   assert gateway.store.access("route:tv.media").auth
-  assert "route-tv-media-0-kelso" in http["routers"]
-  assert http["routers"]["route-tv-media-0"]["tls"] == {
-    "certResolver": "dns",
-    "domains": [{"main": "*.media.example.com"}],
-  }
   assert "https://10.0.0.20:5001" in admin.get("/admin/routes").text
 
   assert admin.post("/admin/routes", data=data).status_code == 400
@@ -339,6 +386,7 @@ def test_admin_adds_and_deletes_a_route_to_another_host(gateway, admin, api):
     == 303
   )
   assert gateway.store.route("tv.media") is None
+  assert fake_frontend.config["hosts"] == []
   assert gateway.store.all_access() == {}
 
 
@@ -352,14 +400,13 @@ def test_admin_refuses_a_bad_route_and_removes_a_kelso_route(gateway, admin):
     {"subdomain": "nas", "address": "10.0.0.20", "port": "70000"},
   ):
     assert admin.post("/admin/routes", data=bad).status_code == 400
-  assert "tls" not in written_http(gateway)["routers"]["net-klso-mealie-0"]
   asyncio.run(gateway.store.add_passcode("net.klso.mealie", "k", "123456", None))
   admin.post("/admin/routes/delete", data={"app": "net.klso.mealie"})
   assert gateway.store.route("mealie") is None
   assert gateway.store.access("net.klso.mealie").auth and gateway.store.passcodes()
 
 
-def test_settings_are_kept_and_take_effect(gateway, admin):
+def test_settings_are_kept_and_take_effect(gateway, admin, fake_frontend):
   data = {
     "session_days": "3",
     "lockdown_failures": "9",
@@ -380,6 +427,17 @@ def test_settings_are_kept_and_take_effect(gateway, admin):
     admin.post("/admin/settings", data=data | {"session_days": "0"}).status_code == 400
   )
   assert gateway.store.settings["session_days"] == 3
+
+  assert 'aria-label="Direct internet"' in page.text and "ACME account" not in page.text
+  assert asyncio.run(gateway.push()) == ""
+  assert fake_frontend.config["direct_internet"] is False
+  on = admin.post("/admin/settings/direct-internet", data={"on": 1})
+  assert on.status_code == 303 and fake_frontend.config["direct_internet"] is True
+  fake_frontend.acme_account = "https://acme.test/acct/7"
+  asyncio.run(gateway.sync_frontend())
+  page = check_page(admin, "/admin/settings").text
+  assert 'aria-checked="true" aria-label="Direct internet"' in page
+  assert "https://acme.test/acct/7" in page
 
 
 def _new_token(admin, name):

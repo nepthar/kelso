@@ -1,12 +1,9 @@
 import asyncio
 import json
 import logging
-import os
 import re
-import shutil
 import time
 from collections import Counter, deque
-from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import quote
 
@@ -18,8 +15,6 @@ import apps
 log = logging.getLogger("kelso.gw")
 HOUR = 3600
 DAY = 86400
-ACCESS_LOG_BYTES = 32 * 1024 * 1024
-ACCESS_LOG_KEEP = 3
 FLUSH_SECONDS = 60
 GRAPH_WIDTH, GRAPH_HEIGHT = 1000, 100
 CLASSES = ("2xx", "3xx", "4xx", "5xx")
@@ -27,61 +22,6 @@ KINDS = ("admin", "domain_account", "passcode")
 OUTCOMES = ("ok", "refused", "wrong")
 # Throttled sign-ins that belong to no app.
 ADMIN, DOMAIN_SIGN_IN = "admin", "domain sign-in"
-
-
-# Parsed instead of using Traefik's metrics endpoint, which lacks client addresses.
-class AccessLog:
-  def __init__(self, path: Path, max_bytes: int = ACCESS_LOG_BYTES):
-    self.path = path
-    self.max_bytes = max_bytes
-    self._file = None
-    self._part = b""
-    # The last start already counted what is logged so far.
-    self._skip = True
-
-  def read(self) -> list[bytes]:
-    if self._file is None:
-      try:
-        self._file = self.path.open("rb")
-      except OSError:
-        # Not made yet: when Traefik makes it, all of it is new.
-        self._skip = False
-        return []
-      if self._skip:
-        self._file.seek(0, os.SEEK_END)
-    *lines, self._part = (self._part + self._file.read()).split(b"\n")
-    if rotate_access_log(self.path, max_bytes=self.max_bytes):
-      self._file.seek(0)
-      self._part = b""
-    return lines
-
-
-# Copy-then-truncate: Traefik holds the file open in another container and
-# can't be signalled to reopen it.
-def rotate_access_log(
-  access_log: Path, *, max_bytes: int = ACCESS_LOG_BYTES, keep: int = ACCESS_LOG_KEEP
-) -> bool:
-  tmp = access_log.with_name(f".{access_log.name}.1.tmp")
-  try:
-    if access_log.stat().st_size <= max_bytes:
-      return False
-    if keep > 0:
-      shutil.copyfile(access_log, tmp)
-      for i in range(keep, 1, -1):
-        older = access_log.with_name(f"{access_log.name}.{i - 1}")
-        if older.exists():
-          os.replace(older, access_log.with_name(f"{access_log.name}.{i}"))
-      os.replace(tmp, access_log.with_name(f"{access_log.name}.1"))
-    os.truncate(access_log, 0)
-    return True
-  except OSError:
-    tmp.unlink(missing_ok=True)
-    return False
-
-
-def status_class(status) -> str:
-  code = status if isinstance(status, int) else 0
-  return f"{min(max(code // 100, 2), 5)}xx"
 
 
 def _label(value: str) -> str:
@@ -128,21 +68,16 @@ class Metrics:
     self.traffic: dict[tuple[int, str, str], list[int]] = {}
     self.fetch = self._ask_kelsod
 
-  def take(self, line: bytes, now: float) -> None:
-    try:
-      entry = json.loads(line)
-    except ValueError:
-      return
-    if not isinstance(entry, dict) or entry.get("entryPointName") == "admin":
-      return
-    host = str(entry.get("RequestHost", ""))
-    status = entry.get("DownstreamStatus", 0)
-    app = self._routes.by_host(host)
-    self.requests[(app.name if app else "-", status_class(status))] += 1
-    key = (int(now) // HOUR * HOUR, str(entry.get("ClientHost", "")), host)
-    counts = self.traffic.setdefault(key, [0, 0])
-    counts[0] += 1
-    counts[1] += isinstance(status, int) and status >= 500
+  # Rows the frontend drained: counts by client, host, app and status class.
+  def count(self, rows: list[dict], now: float) -> None:
+    hour = int(now) // HOUR * HOUR
+    for row in rows:
+      n, cls = row["count"], row["class"]
+      app = apps.app_name(row["app"]) if row["app"] else "-"
+      self.requests[(app, cls if cls in CLASSES else "2xx")] += n
+      counts = self.traffic.setdefault((hour, row["client"], row["host"]), [0, 0])
+      counts[0] += n
+      counts[1] += n if cls == "5xx" else 0
 
   def attempt(self, kind, outcome, address, app=None, account=None) -> None:
     self.attempts[(kind, outcome)] += 1
@@ -176,18 +111,10 @@ class Metrics:
         pending[0] += requests
         pending[1] += errors
 
-  async def run(self, access_log: Path) -> None:
-    follower = AccessLog(access_log)
-    flushed = time.time()
+  async def run(self) -> None:
     while True:
-      lines = await asyncio.to_thread(follower.read)
-      now = time.time()
-      for line in lines:
-        self.take(line, now)
-      if now - flushed >= FLUSH_SECONDS:
-        await self.flush(now)
-        flushed = now
-      await asyncio.sleep(1)
+      await asyncio.sleep(FLUSH_SECONDS)
+      await self.flush(time.time())
 
   # Every series starts at 0: kelso reads a rate from two readings, so a series
   # first seen at 5 would lose the 5.

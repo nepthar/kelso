@@ -202,10 +202,46 @@ CHECK_PATH = re.compile(r"/[\x21\x22\x24-\x7e]*")
 CHECK_NAME = re.compile(r"[A-Za-z0-9._-]+")
 # A browser's Cookie holds the gateway's own cookies; Host is the probe's own.
 NOT_A_TOKEN = ("cookie", "host")
+HEADER_NAME = re.compile(r"[A-Za-z0-9-]+")
+# The frontend sets these itself and refuses a whole config that lets an app
+# take one: fe/control.go checkTake.
+FRONTEND_SETS = {
+  "x-forwarded-for",
+  "x-forwarded-host",
+  "x-forwarded-proto",
+  "x-forwarded-port",
+  "x-real-ip",
+  "forwarded",
+  "cookie",
+  "host",
+  "connection",
+  "proxy-connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+}
 
 
-# `sent` are the headers the gateway itself sends the app: Traefik strips those
-# from a request before the gateway sees it.
+def take_problem(name: str) -> str:
+  low = name.lower()
+  if HEADER_NAME.fullmatch(name) is None:
+    return f"{name!r} is not a header name"
+  if low in FRONTEND_SETS or low.startswith("x-kelso-gw-"):
+    return f"{name!r} is a header the gateway sets itself"
+  return ""
+
+
+# DNS labels, as the frontend takes host names: fe/control.go validHostname.
+_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+SUBDOMAIN = re.compile(rf"{_LABEL}(?:\.{_LABEL})*")
+
+
+# `sent` are the headers the gateway itself sends the app: the frontend strips
+# those from a request before the gateway sees it.
 def check_ok(path: str, headers: list[str], query: list[str], sent=()) -> bool:
   names = [*headers, *query]
   not_a_token = {*NOT_A_TOKEN, *(name.lower() for name in sent)}
