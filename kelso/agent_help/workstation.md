@@ -8,7 +8,8 @@ preview without the host's address, an account on it or anyone's SSH key.
 Check `kelso --version` first. If installed, run `kelso agent-help` and
 skip the installation. Otherwise check for Git, uv and Docker with Compose.
 On a Mac, start Docker Desktop first. On Ubuntu, follow the prerequisites
-in the [install guide](../../docs/install.md). The host installer sets up
+in `kelso agent-help install`, or in `docs/install.md` of the Kelso repository
+if kelso is not installed yet. The host installer sets up
 hosting services. On a workstation install the CLI directly.
 
 Use the same release as the host where possible. Substitute `@latest` for
