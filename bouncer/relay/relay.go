@@ -28,7 +28,9 @@ import (
 
 const (
 	DefaultIdleTimeout     = 2 * time.Minute
-	DefaultStatsInterval   = 10 * time.Minute
+	DefaultStatsInterval   = time.Hour
+	DefaultMaxConns        = 1024
+	DefaultMaxConnsPerAddr = 48
 	DefaultCounterInterval = 5 * time.Second
 	dnsTimeout             = 3 * time.Second
 	streamOpenWait         = 5 * time.Second
@@ -61,8 +63,10 @@ type Config struct {
 	StatsInterval   time.Duration
 	CounterInterval time.Duration
 	MaxConns        int
+	MaxConnsPerAddr int // an IPv6 address counts as its /64
 	MaxTunnels      int
 	Logger          *log.Logger
+	Verbose         bool // log every visitor, not only homes, names and stats
 }
 
 type Relay struct {
@@ -78,6 +82,9 @@ type Relay struct {
 	log        *log.Logger
 	stats      stats
 	wg         sync.WaitGroup
+
+	visitorsMu sync.Mutex
+	visitors   map[netip.Prefix]int // open connections
 
 	mu     sync.RWMutex
 	seq    uint64
@@ -98,12 +105,15 @@ func New(cfg Config) (*Relay, error) {
 		cfg.CounterInterval = DefaultCounterInterval
 	}
 	if cfg.MaxConns == 0 {
-		cfg.MaxConns = 1024
+		cfg.MaxConns = DefaultMaxConns
+	}
+	if cfg.MaxConnsPerAddr == 0 {
+		cfg.MaxConnsPerAddr = DefaultMaxConnsPerAddr
 	}
 	if cfg.MaxTunnels == 0 {
 		cfg.MaxTunnels = 256
 	}
-	if cfg.SNITimeout < 0 || cfg.IdleTimeout < 0 || cfg.StatsInterval < 0 || cfg.CounterInterval < 0 || cfg.MaxConns < 0 || cfg.MaxTunnels < 0 {
+	if cfg.SNITimeout < 0 || cfg.IdleTimeout < 0 || cfg.StatsInterval < 0 || cfg.CounterInterval < 0 || cfg.MaxConns < 0 || cfg.MaxConnsPerAddr < 0 || cfg.MaxTunnels < 0 {
 		return nil, errors.New("timeouts, intervals and limits must not be negative")
 	}
 	if cfg.KeyPath == "" {
@@ -122,11 +132,13 @@ func New(cfg Config) (*Relay, error) {
 	}
 
 	r := &Relay{
-		cfg:    cfg,
-		slots:  make(chan struct{}, cfg.MaxConns),
-		log:    cfg.Logger,
-		regs:   map[*registration]bool{},
-		claims: map[string][]*registration{},
+		cfg:   cfg,
+		slots: make(chan struct{}, cfg.MaxConns),
+		log:   cfg.Logger,
+
+		visitors: map[netip.Prefix]int{},
+		regs:     map[*registration]bool{},
+		claims:   map[string][]*registration{},
 	}
 	if cfg.VerifyDNS {
 		ips := cfg.PublicIPs
@@ -166,12 +178,7 @@ func New(cfg Config) (*Relay, error) {
 			_, _, err := verifyHomeCert(raw, cfg.Roots, cfg.AllowSuffixes)
 			return err
 		},
-	}, &quic.Config{
-		KeepAlivePeriod:       tunnel.KeepAlive,
-		MaxIdleTimeout:        tunnel.MaxIdle,
-		MaxIncomingStreams:    1, // the control stream
-		MaxIncomingUniStreams: -1,
-	})
+	}, tunnel.QUICConfig(1)) // the control stream
 	if err != nil {
 		r.closeQUIC()
 		return nil, fmt.Errorf("listen QUIC %s: %w", cfg.QUICAddr, err)
@@ -284,7 +291,7 @@ func (r *Relay) spawn(f func()) {
 func (r *Relay) logStats(ctx context.Context) {
 	t := time.NewTicker(r.cfg.StatsInterval)
 	defer t.Stop()
-	var prev [5]int64
+	var prev [6]int64
 	for {
 		select {
 		case <-ctx.Done():
@@ -292,9 +299,12 @@ func (r *Relay) logStats(ctx context.Context) {
 		case <-t.C:
 		}
 		s := &r.stats
-		cur := [5]int64{s.total.Load(), s.refused.Load(), s.filtered.Load(), s.bytesIn.Load(), s.bytesOut.Load()}
+		cur := [6]int64{s.total.Load(), s.refused.Load(), s.filtered.Load(), s.bytesIn.Load(), s.bytesOut.Load(), s.active.Load()}
+		if cur == prev {
+			continue
+		}
 		r.log.Printf("stats: active=%d total_conns=%d (+%d) refused=%d (+%d) filtered=%d (+%d) in=%d (+%d) out=%d (+%d)",
-			s.active.Load(), cur[0], cur[0]-prev[0], cur[1], cur[1]-prev[1], cur[2], cur[2]-prev[2], cur[3], cur[3]-prev[3], cur[4], cur[4]-prev[4])
+			cur[5], cur[0], cur[0]-prev[0], cur[1], cur[1]-prev[1], cur[2], cur[2]-prev[2], cur[3], cur[3]-prev[3], cur[4], cur[4]-prev[4])
 		prev = cur
 	}
 }
@@ -329,28 +339,71 @@ func (r *Relay) acceptVisitors(ctx context.Context) {
 				return
 			}
 			r.log.Printf("TLS accept: %v", err)
+			time.Sleep(time.Second) // out of files or memory: let some visitors leave
+			continue
+		}
+		from := visitorKey(conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr())
+		if !r.admit(from) {
+			r.stats.refused.Add(1)
+			r.verbosef("dropping %s: -max-conns-per-address reached", conn.RemoteAddr())
+			_ = conn.Close()
 			continue
 		}
 		select {
 		case r.slots <- struct{}{}:
 			r.spawn(func() {
-				defer func() { <-r.slots }()
+				defer func() { r.leave(from); <-r.slots }()
 				r.handleVisitor(ctx, conn)
 			})
 		default:
+			r.leave(from)
 			r.stats.refused.Add(1)
-			r.log.Printf("dropping %s: -max-conns reached", conn.RemoteAddr())
+			r.verbosef("dropping %s: -max-conns reached", conn.RemoteAddr())
 			_ = conn.Close()
 		}
+	}
+}
+
+// visitorKey is what one visitor can be told apart by: an IPv6 host can pick
+// any address in its /64.
+func visitorKey(a netip.Addr) netip.Prefix {
+	a = a.Unmap()
+	bits := a.BitLen()
+	if a.Is6() {
+		bits = 64
+	}
+	p, _ := a.Prefix(bits)
+	return p
+}
+
+func (r *Relay) admit(from netip.Prefix) bool {
+	r.visitorsMu.Lock()
+	defer r.visitorsMu.Unlock()
+	if r.visitors[from] >= r.cfg.MaxConnsPerAddr {
+		return false
+	}
+	r.visitors[from]++
+	return true
+}
+
+func (r *Relay) leave(from netip.Prefix) {
+	r.visitorsMu.Lock()
+	defer r.visitorsMu.Unlock()
+	if r.visitors[from]--; r.visitors[from] == 0 {
+		delete(r.visitors, from)
+	}
+}
+
+func (r *Relay) verbosef(format string, args ...any) {
+	if r.cfg.Verbose {
+		r.log.Printf(format, args...)
 	}
 }
 
 func (r *Relay) handleVisitor(ctx context.Context, visitor net.Conn) {
 	refuse := func(format string, args ...any) {
 		r.stats.refused.Add(1)
-		if format != "" {
-			r.log.Printf("visitor %s: "+format, append([]any{visitor.RemoteAddr()}, args...)...)
-		}
+		r.verbosef("visitor %s: "+format, append([]any{visitor.RemoteAddr()}, args...)...)
 		_ = visitor.Close()
 	}
 	_ = visitor.SetReadDeadline(time.Now().Add(r.cfg.SNITimeout))
@@ -403,7 +456,7 @@ func (r *Relay) handleVisitor(ctx context.Context, visitor net.Conn) {
 	reg.bytesIn.Add(uint64(len(hello)))
 	r.stats.bytesIn.Add(int64(len(hello)))
 	start := time.Now()
-	r.log.Printf("visitor %s -> %s connected", src, host)
+	r.verbosef("visitor %s -> %s connected", src, host)
 	in, out := tunnel.Pipe(ctx, visitor, home, r.cfg.IdleTimeout, func(toHome bool, n int) {
 		if toHome {
 			reg.bytesIn.Add(uint64(n))
@@ -415,5 +468,5 @@ func (r *Relay) handleVisitor(ctx context.Context, visitor net.Conn) {
 	})
 	reg.active.Add(-1)
 	r.stats.active.Add(-1)
-	r.log.Printf("visitor %s -> %s disconnected in=%d out=%d dur=%s", src, host, int64(len(hello))+in, out, time.Since(start).Round(time.Millisecond))
+	r.verbosef("visitor %s -> %s disconnected in=%d out=%d dur=%s", src, host, int64(len(hello))+in, out, time.Since(start).Round(time.Millisecond))
 }

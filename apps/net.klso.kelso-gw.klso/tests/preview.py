@@ -67,6 +67,43 @@ fake.certificates = [
     "error": "",
   },
 ]
+fake.caa_record = (
+  'example.com. CAA 0 issue "letsencrypt.org; validationmethods=dns-01; '
+  'accounturi=https://acme-v02.api.letsencrypt.org/acme/acct/123456"'
+)
+fake.relay = {
+  "address": "relay.example.net:4443",
+  "connected": True,
+  "since": "2026-12-15T09:58:00Z",
+  "error": "",
+  "names": [
+    {
+      "name": "home.example.com",
+      "certificate": "ready",
+      "caa": "ok",
+      "relay": "accepted",
+    },
+    {
+      "name": "jellyfin.example.com",
+      "certificate": "ready",
+      "caa": "ok",
+      "relay": "accepted",
+    },
+    {
+      "name": "mealie.example.com",
+      "certificate": "ready",
+      "caa": "ok",
+      "relay": "pending",
+    },
+    {
+      "name": "photos.example.com",
+      "certificate": "ready",
+      "caa": 'CAA at example.com has no "issue" property, so any CA may issue '
+      "for photos.example.com with any validation method; add the record above",
+      "relay": "not sent until its CAA check passes",
+    },
+  ],
+}
 gw = Gateway(cfg, frontend_transport=fake)
 store = gw.store
 
@@ -103,6 +140,9 @@ asyncio.run(
   store.add_passcode("net.klso.jellyfin", "living-room", "tv-pass-1", "family")
 )
 store.set_host_token("preview-token")
+store.set_setting("relay_address", "relay.example.net:4443")
+store.set_setting("relay_pin", "sha256:" + "5e" * 32)
+store.add_connector("cloudflare")
 
 asyncio.run(store.add_domain_account("johnny", "Johnny Parker", "preview-password"))
 asyncio.run(store.add_domain_account("maria", "", "preview-password"))
@@ -207,7 +247,9 @@ def traffic():
       {
         "id": n,
         "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "client": f"192.168.1.{40 + n % 3}",
+        "client": f"192.168.1.{40 + n % 3}" if n % 4 else "198.51.100.23",
+        "origin": "lan" if n % 4 else "internet",
+        "via": "direct" if n % 4 else ["relay", "web"][n // 4 % 2],
         "host": ["mealie", "jellyfin", "home"][n % 3] + ".example.com",
         "method": "GET",
         "path": paths[n % 5],

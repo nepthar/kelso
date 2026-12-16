@@ -93,8 +93,10 @@ func runRelay(ctx context.Context, args []string, logger *log.Logger) error {
 	caaResolvers := fs.String("caa-resolvers", strings.Join(caa.Public.Servers, ","), "comma-separated DNS servers (host:port) for CAA lookups")
 	sniTimeout := fs.Duration("sni-timeout", 5*time.Second, "time a visitor has to send its TLS ClientHello")
 	idle := fs.Duration("idle", relay.DefaultIdleTimeout, "close a visitor connection after this long with no bytes either way (0 disables)")
-	statsInterval := fs.Duration("stats-interval", relay.DefaultStatsInterval, "log traffic stats this often (0 disables)")
-	maxConns := fs.Int("max-conns", 1024, "maximum concurrent visitor connections")
+	statsInterval := fs.Duration("stats-interval", relay.DefaultStatsInterval, "log traffic stats this often, when there were any visitors (0 disables)")
+	verbose := fs.Bool("verbose", false, "log every visitor connection")
+	maxConns := fs.Int("max-conns", relay.DefaultMaxConns, "maximum concurrent visitor connections")
+	maxConnsPerAddr := fs.Int("max-conns-per-address", relay.DefaultMaxConnsPerAddr, "maximum concurrent connections from one visitor address, or one IPv6 /64")
 	maxTunnels := fs.Int("max-tunnels", 256, "maximum concurrent home tunnels")
 	if err := parse(fs, args); err != nil {
 		return err
@@ -122,23 +124,25 @@ func runRelay(ctx context.Context, args []string, logger *log.Logger) error {
 		}
 	}
 	r, err := relay.New(relay.Config{
-		TLSAddr:       *tlsAddr,
-		QUICAddr:      *quicAddr,
-		HTTPAddr:      *httpAddr,
-		CertPath:      *certPath,
-		KeyPath:       *keyPath,
-		Roots:         roots,
-		AllowSuffixes: suffixes,
-		VerifyDNS:     *verifyDNS,
-		PublicIPs:     publicIPs,
-		VerifyCAA:     *verifyCAA,
-		CAAResolver:   &caa.Resolver{Servers: splitList(*caaResolvers)},
-		SNITimeout:    *sniTimeout,
-		IdleTimeout:   *idle,
-		StatsInterval: *statsInterval,
-		MaxConns:      *maxConns,
-		MaxTunnels:    *maxTunnels,
-		Logger:        logger,
+		TLSAddr:         *tlsAddr,
+		QUICAddr:        *quicAddr,
+		HTTPAddr:        *httpAddr,
+		CertPath:        *certPath,
+		KeyPath:         *keyPath,
+		Roots:           roots,
+		AllowSuffixes:   suffixes,
+		VerifyDNS:       *verifyDNS,
+		PublicIPs:       publicIPs,
+		VerifyCAA:       *verifyCAA,
+		CAAResolver:     &caa.Resolver{Servers: splitList(*caaResolvers)},
+		SNITimeout:      *sniTimeout,
+		IdleTimeout:     *idle,
+		StatsInterval:   *statsInterval,
+		MaxConns:        *maxConns,
+		MaxConnsPerAddr: *maxConnsPerAddr,
+		Verbose:         *verbose,
+		MaxTunnels:      *maxTunnels,
+		Logger:          logger,
 	})
 	if err != nil {
 		return err

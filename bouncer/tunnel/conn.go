@@ -18,19 +18,33 @@ type StreamConn struct {
 	local, remote net.Addr
 	onClose       func()
 	closeOnce     sync.Once
+	writing       sync.Mutex
 }
 
 func NewStreamConn(s *quic.Stream, local, remote net.Addr) *StreamConn {
 	return &StreamConn{stream: s, local: local, remote: remote}
 }
 
-func (c *StreamConn) Read(p []byte) (int, error)  { return c.stream.Read(p) }
-func (c *StreamConn) Write(p []byte) (int, error) { return c.stream.Write(p) }
-func (c *StreamConn) CloseWrite() error           { return c.stream.Close() }
+func (c *StreamConn) Read(p []byte) (int, error) { return c.stream.Read(p) }
+func (c *StreamConn) Write(p []byte) (int, error) {
+	c.writing.Lock()
+	defer c.writing.Unlock()
+	return c.stream.Write(p)
+}
+func (c *StreamConn) CloseWrite() error { return c.stream.Close() }
+
+// Close still delivers what was written, as closing a TCP connection does. It
+// cuts off a Write in progress, which may be waiting on a peer that stopped
+// reading.
 func (c *StreamConn) Close() error {
 	c.closeOnce.Do(func() {
 		c.stream.CancelRead(0)
-		c.stream.CancelWrite(0)
+		if c.writing.TryLock() {
+			_ = c.stream.Close()
+			c.writing.Unlock()
+		} else {
+			c.stream.CancelWrite(0)
+		}
 		if c.onClose != nil {
 			c.onClose()
 		}

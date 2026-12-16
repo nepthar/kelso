@@ -318,6 +318,8 @@ func expectHeaders(c *baselineCase, server string, client []string, take map[str
 			continue // Traefik's own; the frontend does not set it
 		case id == "forwarded":
 			continue // a visitor's Forwarded is removed
+		case server != "admin" && frontProxyHeaders[id] && id != "x-forwarded-for" && id != "x-real-ip":
+			continue // so are its CF-Connecting-IP, Via and such, except for the admin page
 		case id == "trailer":
 			continue // request trailers are dropped, and so is their announcement
 		case id == "x-kelso-gw-public" && server == "admin":
@@ -362,7 +364,8 @@ func expectHeaders(c *baselineCase, server string, client []string, take map[str
 	for _, l := range client {
 		name, _, _ := strings.Cut(l, ":")
 		id := headerID(name)
-		if strings.Contains(name, "_") && !take[id] && !strings.HasPrefix(id, "x-forwarded-") && !strings.HasPrefix(id, "x-kelso-gw-") && id != "x-real-ip" {
+		if strings.Contains(name, "_") && !take[id] && !strings.HasPrefix(id, "x-forwarded-") && !strings.HasPrefix(id, "x-kelso-gw-") &&
+			id != "x-real-ip" && (server == "admin" || !frontProxyHeaders[id]) {
 			out = append(out, l)
 		}
 	}

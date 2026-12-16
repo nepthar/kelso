@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/nepthar/kelso/bouncer/caa"
-	"github.com/nepthar/kelso/bouncer/internal/testkit"
+	"github.com/nepthar/kelso/bouncer/testkit"
 	"github.com/nepthar/kelso/bouncer/tunnel"
 	"github.com/quic-go/quic-go"
 )
@@ -314,6 +314,42 @@ func TestIdleVisitorIsClosed(t *testing.T) {
 		t.Fatalf("the idle visitor was closed after %s", took)
 	}
 	testkit.Eventually(t, "the stats line", func() bool { return lines.Contains("stats: active=0 total_conns=1") })
+	stats := strings.Count(lines.String(), "stats:")
+	time.Sleep(200 * time.Millisecond)
+	if n := strings.Count(lines.String(), "stats:"); n != stats {
+		t.Errorf("%d more stats lines with no visitors", n-stats)
+	}
+	if lines.Contains("visitor ") {
+		t.Error("a visitor was logged without -verbose")
+	}
+}
+
+func TestConnectionsPerAddress(t *testing.T) {
+	r, lines := startRelay(t, Config{MaxConnsPerAddr: 2, SNITimeout: time.Minute, Verbose: true})
+	dial := func(from string) net.Conn {
+		conn, err := (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(from)}}).Dial("tcp", r.TLSAddr())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		return conn
+	}
+	closed := func(c net.Conn) bool {
+		_ = c.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+		_, err := c.Read(make([]byte, 1))
+		return err != nil && !errors.Is(err, os.ErrDeadlineExceeded)
+	}
+	first, second, third := dial("127.0.0.1"), dial("127.0.0.1"), dial("127.0.0.1")
+	if closed(first) || closed(second) || !closed(third) || !lines.Contains("-max-conns-per-address reached") {
+		t.Fatal("want two connections kept and the third closed")
+	}
+	first.Close()
+	testkit.Eventually(t, "room for another", func() bool { return !closed(dial("127.0.0.1")) })
+	for addr, want := range map[string]string{"203.0.113.7": "203.0.113.7/32", "::ffff:203.0.113.7": "203.0.113.7/32", "2001:db8:1:2:3::4": "2001:db8:1:2::/64"} {
+		if got := visitorKey(netip.MustParseAddr(addr)).String(); got != want {
+			t.Errorf("%s counts as %s, want %s", addr, got, want)
+		}
+	}
 }
 
 func TestPersistentKey(t *testing.T) {

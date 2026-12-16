@@ -1,10 +1,12 @@
 import asyncio
 import hmac
+import ipaddress
 import logging
 import math
 import re
 import secrets
 import time
+from datetime import datetime
 from typing import NamedTuple
 
 import api
@@ -26,6 +28,9 @@ log = logging.getLogger("kelso.gw")
 USERNAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 ADDRESS = re.compile(r"[A-Za-z0-9.:-]+")
 TOKEN_NAME = re.compile(r"[A-Za-z0-9._-]{1,40}")
+RELAY_ADDRESS = re.compile(r"(\[[0-9a-f:.]+\]|[a-z0-9][a-z0-9.-]*):([0-9]{1,5})")
+RELAY_PIN = re.compile(r"(?:sha256:)?([0-9a-f]{64})")
+VIA = {"direct": "direct", "relay": "relay", "web": "web gateway"}
 ACCOUNTS = "/admin/domain-accounts"
 
 
@@ -61,11 +66,63 @@ def _check_passcode(value: str) -> None:
     raise ValueError("A passcode needs at least 6 printable characters.")
 
 
+def _relay(address: str, pin: str) -> tuple[str, str]:
+  address, pin = address.strip().lower(), pin.strip().lower()
+  if not address:
+    return "", ""
+  found = RELAY_ADDRESS.fullmatch(address)
+  if not found or not 0 < int(found[2]) < 65536 or not _ip_ok(found[1]):
+    raise ValueError(
+      "A relay address is its host name or IP address and port, such as "
+      "relay.example.net:4443."
+    )
+  if not (pinned := RELAY_PIN.fullmatch(pin)):
+    raise ValueError(
+      "A relay pin is sha256: and 64 hex characters: copy it from the relay's "
+      '"relay listening" log line.'
+    )
+  return address, f"sha256:{pinned[1]}"
+
+
+def _ip_ok(host: str) -> bool:
+  if not host.startswith("["):
+    return True
+  try:
+    ipaddress.IPv6Address(host[1:-1])
+  except ValueError:
+    return False
+  return True
+
+
+def _timestamp(rfc3339: str | None) -> float | None:
+  return datetime.fromisoformat(rfc3339).timestamp() if rfc3339 else None
+
+
+def _url_host(hostname: str) -> str:
+  return f"[{hostname}]" if ":" in hostname else hostname
+
+
+# The first of a relayed name's facts that keeps it from visitors, in words.
+def _relay_problem(name: dict) -> str:
+  if name["certificate"] == "waiting":
+    return "waiting for its certificate"
+  if name["certificate"] != "ready":
+    return f"no certificate: {name['certificate']}"
+  if name["caa"] == "not checked yet":
+    return "its CAA record is not checked yet"
+  if name["caa"] != "ok":
+    return name["caa"]
+  return "" if name["relay"] == "accepted" else name["relay"]
+
+
 def _requests(found: list[dict]) -> list[dict]:
   return [
     {
       "time": r["time"],
       "address": r["client"],
+      "from": "LAN"
+      if r["origin"] == "lan"
+      else f"internet, {VIA.get(r['via'], r['via'])}",
       "host": r["host"],
       "method": r["method"],
       "path": r["path"],
@@ -165,7 +222,9 @@ def build_admin(gw) -> FastAPI:
         password.encode(), cfg.admin_password.encode()
       )
 
-    wait, right = await gw.throttle.check(throttle.Kind.ADMIN, address, matches)
+    wait, right = await gw.throttle.check(
+      throttle.Kind.ADMIN, web.throttle_key(request), matches
+    )
     if wait:
       log.info("admin sign-in refused address=%s", address)
       gw.metrics.attempt("admin", "refused", address)
@@ -282,6 +341,28 @@ def build_admin(gw) -> FastAPI:
     )
     return groups
 
+  # For each app on the internet: the ways in open to it, and what keeps
+  # the others from it.
+  def _ways_in(loaded_apps) -> dict[str, tuple[list[str], list[str]]]:
+    relay = (gw.frontend.status or {}).get("relay") or {}
+    offered = {n["name"]: _relay_problem(n) for n in relay.get("names") or []}
+    gateways = [f"web gateway {c['name']}" for c in store.connectors()]
+    found = {}
+    for app in loaded_apps.values():
+      access = store.access(app.id)
+      if not access.internet:
+        continue
+      reached = ["direct connections"] if store.settings.get("direct_internet") else []
+      problems = []
+      if store.settings.get("relay_address"):
+        for host in [*app.hosts, *([cfg.auth_host] if access.auth else [])]:
+          if problem := offered.get(host, "not offered yet"):
+            problems.append(f"the relay, for {host}: {problem}")
+        if not problems:
+          reached.append("the relay")
+      found[app.id] = (reached + gateways, problems)
+    return found
+
   def _routes_page(request, error="", status=200):
     loaded_apps = routes.loaded()
     passcodes, grants = store.passcode_counts(), store.grant_counts()
@@ -299,6 +380,7 @@ def build_admin(gw) -> FastAPI:
       routed=len(loaded_apps),
       left=sorted((set(store.all_access()) | set(counts)) - set(loaded_apps)),
       auth_host=cfg.auth_host,
+      ways_in=_ways_in(loaded_apps),
       lockdowns=[
         (key, _lockdown_name(key, loaded_apps), math.ceil(left / 60))
         for key, left in gw.lockdowns.locked().items()
@@ -393,6 +475,8 @@ def build_admin(gw) -> FastAPI:
         )
       if sub == cfg.auth_label:
         raise ValueError(f"{sub}.{cfg.domain} is the sign-in host.")
+      if store.is_connector(sub):
+        raise ValueError(f"{sub}.{cfg.domain} is a web gateway's server name.")
       if existing := store.route(sub):
         raise ValueError(f"{sub}.{cfg.domain} already goes to {existing['app']}.")
       if not ADDRESS.fullmatch(address):
@@ -622,7 +706,8 @@ def build_admin(gw) -> FastAPI:
     store.end_passcode_sign_ins(pid)
     return _done("/admin/passcodes")
 
-  def _settings_page(request, error="", status=200, new_key=""):
+  def _settings_page(request, error="", status=200, new_key="", relay=None):
+    known = gw.frontend.status or {}
     return _admin_page(
       request,
       "settings.html",
@@ -636,8 +721,18 @@ def build_admin(gw) -> FastAPI:
       new_key=new_key,
       # The frontend ends TLS on the admin listener and passes plain HTTP on.
       admin_url=f"https://{request.url.netloc}",
-      acme_account=(gw.frontend.status or {}).get("acme_account", ""),
+      acme_account=known.get("acme_account", ""),
       direct_internet=bool(store.settings.get("direct_internet")),
+      relay=relay
+      or {
+        "address": store.settings.get("relay_address", ""),
+        "pin": store.settings.get("relay_pin", ""),
+      },
+      relay_status=known.get("relay"),
+      relay_since=_timestamp((known.get("relay") or {}).get("since")),
+      caa_record=known.get("caa_record", ""),
+      connectors=store.connectors(),
+      origin_service=f"https://{_url_host(request.url.hostname)}:443",
     )
 
   @admin.get("/admin/settings")
@@ -668,6 +763,38 @@ def build_admin(gw) -> FastAPI:
   @admin.post("/admin/settings/direct-internet")
   async def set_direct_internet(request: Request, on: int = Form()):
     store.set_setting("direct_internet", int(bool(on)))
+    return await _pushed(request, "/admin/settings", _settings_page)
+
+  @admin.post("/admin/settings/relay")
+  async def set_relay(request: Request, address: str = Form(""), pin: str = Form("")):
+    try:
+      address, pin = _relay(address, pin)
+    except ValueError as e:
+      form = {"address": address, "pin": pin}
+      return _settings_page(request, str(e), 400, relay=form)
+    store.set_setting("relay_address", address)
+    store.set_setting("relay_pin", pin)
+    log.info("relay set address=%s", address or "-")
+    return await _pushed(request, "/admin/settings", _settings_page)
+
+  @admin.post("/admin/web-gateways")
+  async def add_web_gateway(request: Request, name: str = Form("")):
+    name = name.strip()
+    try:
+      if not TOKEN_NAME.fullmatch(name):
+        raise ValueError(
+          "A web gateway's name is up to 40 letters, digits, dots, dashes or _."
+        )
+      store.add_connector(name)
+    except ValueError as e:
+      return _settings_page(request, str(e), 400)
+    log.info("web gateway added name=%s", name)
+    return await _pushed(request, "/admin/settings", _settings_page)
+
+  @admin.post("/admin/web-gateways/delete")
+  async def delete_web_gateway(request: Request, name: str = Form()):
+    store.delete_connector(name)
+    log.info("web gateway removed name=%s", name)
     return await _pushed(request, "/admin/settings", _settings_page)
 
   @admin.post("/admin/settings")

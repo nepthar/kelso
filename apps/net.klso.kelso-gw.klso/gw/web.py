@@ -4,6 +4,7 @@ import time
 import frontend
 import stripes
 import themes
+import throttle
 from fastapi.responses import Response
 from fastapi.templating import Jinja2Templates
 from presentation import environment
@@ -70,6 +71,13 @@ def client_address(request) -> str:
 
 def from_lan(request) -> bool:
   return request.headers.get(frontend.ORIGIN_HEADER) == "lan"
+
+
+# The internet's addresses are apart from the LAN's: a relay or web gateway
+# reports any address it likes, the LAN's own included.
+def throttle_key(request) -> str:
+  place = "lan" if from_lan(request) else "internet"
+  return f"{place} {throttle.address_key(client_address(request))}"
 
 
 def set_cookie(response, name: str, token: str, max_age: int = COOKIE_MAX_AGE) -> None:

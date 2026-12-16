@@ -23,7 +23,7 @@ if (requests) {
       if (r.status >= 400) status.classList.add(r.status >= 500 ? "bad" : "muted");
       tr.append(
         cell(r.time ? new Date(r.time).toLocaleTimeString() : "", "mono muted"), cell(r.address, "mono"),
-        cell(r.host, "name"), cell(`${r.method} ${r.path}`, "mono path"), status, cell(`${r.ms} ms`, "mono muted"),
+        cell(r.from, "muted"), cell(r.host, "name"), cell(`${r.method} ${r.path}`, "mono path"), status, cell(`${r.ms} ms`, "mono muted"),
       );
       body.prepend(tr);
     }

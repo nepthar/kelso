@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nepthar/kelso/bouncer/internal/testkit"
 	"github.com/nepthar/kelso/bouncer/proxyproto"
 	"github.com/nepthar/kelso/bouncer/relay"
+	"github.com/nepthar/kelso/bouncer/testkit"
 	"github.com/nepthar/kelso/bouncer/tunnel"
 )
 

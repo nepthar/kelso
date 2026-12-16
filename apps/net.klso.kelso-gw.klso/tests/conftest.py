@@ -42,6 +42,8 @@ class FakeFrontend:
     self.down = False
     self.certificates: list[dict] = []
     self.acme_account = ""
+    self.caa_record = ""
+    self.relay: dict | None = None
     self.requests: list[dict] = []
     # Counts not yet acknowledged; the first `sent` went out in `batch`.
     self.rows: list[dict] = []
@@ -69,6 +71,8 @@ class FakeFrontend:
         "started_at": "2026-12-15T10:00:00Z",
         "acme_account": self.acme_account,
         "certificates": self.certificates,
+        "caa_record": self.caa_record,
+        "relay": self.relay,
       }
     if (method, path) == ("POST", "/drain"):
       acked = payload["ack"] == self.batch and self.sent

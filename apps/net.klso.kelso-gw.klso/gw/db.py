@@ -694,6 +694,21 @@ class Store:
     row = self.one("SELECT name FROM tokens WHERE key_hash = ?", digest(key))
     return row["name"] if row else None
 
+  def connectors(self):
+    return self.q("SELECT * FROM connectors ORDER BY name")
+
+  def is_connector(self, label) -> bool:
+    return bool(self.one("SELECT 1 FROM connectors WHERE label = ?", label))
+
+  def add_connector(self, name):
+    if self.one("SELECT 1 FROM connectors WHERE name = ?", name):
+      raise ValueError(f"There is already a web gateway named {name}.")
+    label = "k" + secrets.token_hex(16)
+    self.q("INSERT INTO connectors VALUES (?, ?, ?)", name, label, time.time())
+
+  def delete_connector(self, name):
+    self.q("DELETE FROM connectors WHERE name = ?", name)
+
   def new_admin_session(self):
     session = secrets.token_urlsafe(32)
     self.q("INSERT INTO admin_sessions VALUES (?, ?)", digest(session), time.time())

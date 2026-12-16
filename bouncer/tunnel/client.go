@@ -33,8 +33,13 @@ const (
 	caaChecks   = 8 // concurrent CAA checks
 )
 
-// caaRecheck is how often CheckCAA retries refused names. Tests shorten it.
-var caaRecheck = time.Minute
+// A refused name is checked again every caaRecheck, so a fixed record takes
+// effect soon. A name that passed is checked again after caaPassed: rarely, as
+// a failed lookup refuses it. Tests shorten both.
+var (
+	caaRecheck = time.Minute
+	caaPassed  = time.Hour
+)
 
 // Config describes one tunnel. Set at most one of RelayPin, RelayRoots and
 // InsecureRelay; with none, the relay needs a certificate from a system CA.
@@ -51,9 +56,10 @@ type Config struct {
 	Names   []string
 	Filters []Filter
 
-	// CheckCAA runs once for each new name before it is registered, and again
-	// every minute while it refuses; a name it refuses is not sent. Use
-	// caa.Check, or a function returning nil to opt out.
+	// CheckCAA runs for each new name before it is registered. A name it
+	// refuses is not sent, and is checked again before each dial and every
+	// minute; one that passed is checked again every hour, and withdrawn if
+	// refused. Use caa.Check, or a function returning nil to opt out.
 	CheckCAA func(ctx context.Context, name string) error
 
 	Logger *log.Logger
@@ -92,9 +98,14 @@ type Client struct {
 	names     []string
 	filters   []timedFilter
 	filterGen uint64
-	caa       map[string]string // name to CheckCAA's refusal, "" if it passed
-	current   uint64            // the session whose replies Status shows
+	caa       map[string]caaResult
+	current   uint64 // the session whose replies Status shows
 	status    Status
+}
+
+type caaResult struct {
+	refusal string // "" if the name passed
+	at      time.Time
 }
 
 type timedFilter struct {
@@ -132,7 +143,7 @@ func New(cfg Config) (*Client, error) {
 		closed:      make(chan struct{}),
 		certChanged: make(chan struct{}, 1),
 		changed:     make(chan struct{}),
-		caa:         map[string]string{},
+		caa:         map[string]caaResult{},
 	}
 	if c.log == nil {
 		c.log = log.Default()
@@ -167,7 +178,7 @@ func (c *Client) SetNames(names []string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.names = norm
-	maps.DeleteFunc(c.caa, func(n, _ string) bool { return !slices.Contains(norm, n) })
+	maps.DeleteFunc(c.caa, func(n string, _ caaResult) bool { return !slices.Contains(norm, n) })
 	prev := map[string]NameState{}
 	for _, ns := range c.status.Names {
 		prev[ns.Name] = ns
@@ -339,10 +350,12 @@ func (c *Client) disconnected(err error, delay time.Duration) {
 }
 
 func (c *Client) setError(msg string) {
-	c.log.Print(msg)
 	c.mu.Lock()
+	defer c.mu.Unlock()
+	if msg != c.status.Error { // a relay away for days is one line, not one per try
+		c.log.Print(msg)
+	}
 	c.status.Error = msg
-	c.mu.Unlock()
 }
 
 // checkCAA runs CheckCAA for names without a result yet.
@@ -378,18 +391,18 @@ func (c *Client) checkCAA(ctx context.Context) {
 		if !slices.Contains(c.names, n) {
 			continue
 		}
-		c.caa[n] = results[i]
+		c.caa[n] = caaResult{refusal: results[i], at: time.Now()}
 		if results[i] != "" {
 			c.setNameLocked(NameState{Name: n, State: Refused, Reason: results[i]})
 		}
 	}
 }
 
-// forgetCAARefusals makes the next checkCAA try refused names again.
-func (c *Client) forgetCAARefusals() {
+// forgetCAA makes the next checkCAA check refused names and old passes again.
+func (c *Client) forgetCAA() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	maps.DeleteFunc(c.caa, func(_, reason string) bool { return reason != "" })
+	maps.DeleteFunc(c.caa, func(_ string, r caaResult) bool { return r.refusal != "" || time.Since(r.at) >= caaPassed })
 }
 
 func (c *Client) setNameLocked(ns NameState) {
@@ -410,10 +423,10 @@ func (c *Client) registration() (reg Registration, filterGen uint64, unchecked b
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, n := range c.names {
-		switch reason, ok := c.caa[n]; {
+		switch checked, ok := c.caa[n]; {
 		case !ok:
 			unchecked = true
-		case reason == "":
+		case checked.refusal == "":
 			reg.Names = append(reg.Names, n)
 		}
 	}
@@ -451,9 +464,9 @@ func (c *Client) applyReply(s *session, r Reply) {
 		for _, ns := range r.Names {
 			c.setNameLocked(ns)
 		}
-		for n, reason := range c.caa {
-			if reason != "" {
-				c.setNameLocked(NameState{Name: n, State: Refused, Reason: reason})
+		for n, checked := range c.caa {
+			if checked.refusal != "" {
+				c.setNameLocked(NameState{Name: n, State: Refused, Reason: checked.refusal})
 			}
 		}
 	case ReplyRefused:
@@ -493,7 +506,9 @@ type session struct {
 }
 
 func (c *Client) connect(ctx context.Context) (*session, error) {
-	// Before dialing: the relay closes a tunnel that registers nothing soon.
+	// Before dialing: the relay closes a tunnel that registers nothing soon,
+	// so a tunnel with only refused names never lives to the session's recheck.
+	c.forgetCAA()
 	c.checkCAA(ctx)
 	cert, err := c.cfg.Certificate(ctx)
 	if err != nil {
@@ -584,17 +599,29 @@ func (c *Client) dial(ctx context.Context, cert *tls.Certificate) (*quic.Conn, *
 	tr := &quic.Transport{Conn: udp}
 	dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	conn, err := tr.Dial(dialCtx, udpAddr, tlsConf, &quic.Config{
-		KeepAlivePeriod:       KeepAlive,
-		MaxIdleTimeout:        MaxIdle,
-		MaxIncomingStreams:    maxVisitors,
-		MaxIncomingUniStreams: -1,
-	})
+	conn, err := tr.Dial(dialCtx, udpAddr, tlsConf, QUICConfig(maxVisitors))
 	if err != nil {
 		_ = tr.Close()
 		return nil, nil, err
 	}
 	return conn, tr, nil
+}
+
+// QUICConfig is how both ends of a tunnel run it, accepting up to streams
+// streams. A visitor that stops reading leaves its stream's window unread and
+// counted against the connection's, so the connection's window holds 64
+// streams' worth: more than the relay lets one address open. It is also the
+// most memory such visitors can make the relay hold for one tunnel.
+func QUICConfig(streams int64) *quic.Config {
+	return &quic.Config{
+		KeepAlivePeriod:                KeepAlive,
+		MaxIdleTimeout:                 MaxIdle,
+		MaxIncomingStreams:             streams,
+		MaxIncomingUniStreams:          -1,
+		MaxStreamReceiveWindow:         512 << 10,
+		InitialConnectionReceiveWindow: 32 << 20,
+		MaxConnectionReceiveWindow:     32 << 20,
+	}
 }
 
 // describe turns QUIC errors into what an operator can act on.
@@ -668,7 +695,7 @@ func (s *session) writeLoop(ctx context.Context) {
 			return
 		case <-changed:
 		case <-recheck.C:
-			s.c.forgetCAARefusals()
+			s.c.forgetCAA()
 		}
 	}
 }

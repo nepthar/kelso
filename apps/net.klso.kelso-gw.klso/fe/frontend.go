@@ -14,6 +14,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,8 @@ const (
 	startingPage  = "This gateway is starting. Try again in a moment."
 	directPage    = "This gateway answers direct connections only from its own network.\n" +
 		"Its operator can allow visitors from the internet this way with the \"Direct internet\" switch on the admin page's Settings."
+	cloudflarePage = directPage + "\n" +
+		"This came through Cloudflare without a web gateway's Origin Server Name. For a Cloudflare Tunnel, set it in the tunnel's TLS settings as Settings shows under Web gateways."
 )
 
 type Frontend struct {
@@ -36,11 +39,14 @@ type Frontend struct {
 	instance   string
 	startedAt  time.Time
 	routing    atomic.Pointer[routing] // nil until the first config arrives
+	openMu     sync.Mutex
+	open       map[*visit]context.CancelFunc // visitor requests in progress
 	// gateways holds the addresses of the container's default gateways. Nil
 	// means none could be read, and then no visitor is on the LAN.
 	gateways map[netip.Addr]bool
 	recent   ring
 	totals   totals
+	tunnels  *tunnels
 	auth     *http.Client
 	visitors *httputil.ReverseProxy
 	admins   *httputil.ReverseProxy
@@ -56,7 +62,9 @@ func newFrontend(domain, linkKey string, controller, admin *url.URL, c *certs) *
 		instance:   randomID(),
 		startedAt:  time.Now().UTC(),
 		totals:     totals{limit: 5000},
+		open:       map[*visit]context.CancelFunc{},
 	}
+	f.tunnels = newTunnels(domain, c)
 	upstreams := &http.Transport{
 		DialContext:         (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
 		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true},
@@ -114,7 +122,20 @@ func (f *Frontend) serve(ls listeners) func(context.Context) {
 	redirect := &http.Server{Handler: http.HandlerFunc(f.redirect), ReadHeaderTimeout: 60 * time.Second, IdleTimeout: 180 * time.Second}
 	admin := &http.Server{Handler: f.admins, ReadHeaderTimeout: 60 * time.Second, IdleTimeout: 180 * time.Second}
 	control := &http.Server{Handler: f.controlHandler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 180 * time.Second}
+	relayed := &http.Server{
+		Handler:           http.HandlerFunc(f.serveVisitor),
+		ReadHeaderTimeout: 60 * time.Second,
+		IdleTimeout:       180 * time.Second,
+		ConnContext: func(ctx context.Context, _ net.Conn) context.Context {
+			return context.WithValue(ctx, relayedKey{}, true)
+		},
+	}
+	tunnelsCtx, stopTunnels := context.WithCancel(context.Background())
+	fromRelay := &relayListener{conns: make(chan net.Conn), closed: make(chan struct{})}
+	f.tunnels.serve = fromRelay.take
+	go f.tunnels.run(tunnelsCtx, &f.routing)
 
+	go relayed.Serve(tls.NewListener(fromRelay, visitorTLS))
 	go visitors.Serve(tls.NewListener(ls.visitors, visitorTLS))
 	go redirect.Serve(ls.redirect)
 	go admin.Serve(tls.NewListener(ls.admin, adminTLS))
@@ -123,51 +144,175 @@ func (f *Frontend) serve(ls listeners) func(context.Context) {
 		requests, cancel := context.WithTimeout(ctx, 3*time.Second)
 		defer cancel()
 		var wg sync.WaitGroup
-		for _, s := range []*http.Server{visitors, redirect, admin} {
+		for _, s := range []*http.Server{visitors, redirect, admin, relayed} {
 			wg.Go(func() { s.Shutdown(requests) })
 		}
 		wg.Wait()
 		f.totals.settle(ctx)
+		if f.tunnels.open() {
+			time.Sleep(tunnelLinger)
+		}
+		stopTunnels()
 		control.Shutdown(ctx)
 	}
 }
+
+// Closing a tunnel drops the last bytes of answers still on their way to the
+// relay, so stopping leaves them this long.
+const tunnelLinger = 300 * time.Millisecond
+
+type relayedKey struct{}
+
+// relayListener offers the visitors of every tunnel as one listener. Closing
+// it refuses new visitors and leaves the tunnels open: Shutdown closes its
+// listeners before it waits for requests, and those requests are in the tunnels.
+type relayListener struct {
+	conns  chan net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+// take passes on a tunnel's visitors until that tunnel closes.
+func (l *relayListener) take(tunnel net.Listener) {
+	for {
+		c, err := tunnel.Accept()
+		if err != nil {
+			return
+		}
+		select {
+		case l.conns <- c:
+		case <-l.closed:
+			c.Close()
+		}
+	}
+}
+
+func (l *relayListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.conns:
+		return c, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *relayListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *relayListener) Addr() net.Addr { return &net.TCPAddr{} }
 
 // visit is what the frontend decides about a request before routing it.
 type visit struct {
 	via    string
 	origin string
-	peer   netip.Addr
+	peer   netip.Addr // the client: the TCP peer, or who the relay or web gateway reports
 	host   string
+	sni    string
+	strip  map[string]bool // front-proxy headers, by headerID
 	entry  *entry
 }
 
 func (f *Frontend) serveVisitor(w http.ResponseWriter, r *http.Request) {
-	v := f.newVisit(r)
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	f.openMu.Lock()
+	rt := f.routing.Load()
+	v := f.newVisit(r, rt)
+	f.open[v] = cancel
+	f.openMu.Unlock()
+	defer func() {
+		f.openMu.Lock()
+		delete(f.open, v)
+		f.openMu.Unlock()
+	}()
 	t := &tracker{ResponseWriter: w, f: f, e: v.entry}
 	defer t.finish()
-	f.route(t, r, v)
+	f.route(t, r.WithContext(ctx), v, rt)
 }
 
-func (f *Frontend) newVisit(r *http.Request) *visit {
-	peer := peerAddr(r.RemoteAddr)
-	v := &visit{via: "direct", peer: peer, host: normalizeHost(r.Host)}
-	v.origin = f.origin(peer, r.Header)
+// swap makes rt the routing and ends the requests it no longer admits, such
+// as websockets and streams to an app whose Internet switch went off.
+func (f *Frontend) swap(rt *routing) {
+	f.openMu.Lock()
+	defer f.openMu.Unlock()
+	f.routing.Store(rt)
+	for v, cancel := range f.open {
+		if !rt.admits(v) {
+			cancel()
+		}
+	}
+}
+
+func (rt *routing) admits(v *visit) bool {
+	switch {
+	case v.via == "direct":
+		return v.origin == "lan" || rt.directInternet
+	case v.via == "web" && rt.connectors[v.sni] == nil:
+		return false
+	}
+	return rt.offered[v.host]
+}
+
+func (f *Frontend) newVisit(r *http.Request, rt *routing) *visit {
+	v := &visit{via: "direct", origin: "internet", peer: peerAddr(r.RemoteAddr), host: normalizeHost(r.Host), strip: frontProxyHeaders}
+	if r.TLS != nil {
+		v.sni = normalizeHost(r.TLS.ServerName)
+	}
+	var c *connector
+	if rt != nil {
+		c = rt.connectors[v.sni]
+	}
+	switch {
+	case r.Context().Value(relayedKey{}) != nil:
+		v.via = "relay"
+	case c != nil:
+		v.via, v.strip = "web", c.strip
+		if vs := r.Header[c.addressHeader]; len(vs) == 1 {
+			if a, err := netip.ParseAddr(strings.TrimSpace(vs[0])); err == nil && a.Zone() == "" {
+				v.peer = a.Unmap()
+			}
+		}
+	default:
+		v.origin = f.origin(v.peer, r.Header)
+	}
+	recorded := v.host
+	if rt != nil && rt.connectors[v.host] != nil {
+		recorded = "" // a server name is never shown
+	}
 	path, query, _ := strings.Cut(requestTarget(r), "?")
 	if strings.HasPrefix(path, "/.kelso/") {
 		path = "/.kelso/"
 	}
 	v.entry = &entry{
 		Time:       time.Now().UTC(),
-		Client:     peer.String(),
+		Client:     v.peer.String(),
 		Origin:     v.origin,
 		Via:        v.via,
-		Host:       clip(v.host, 253),
+		Host:       clip(recorded, 253),
 		Method:     clip(r.Method, 20),
 		Path:       clip(path, 1000),
 		QueryNames: queryNames(query),
 		UserAgent:  clip(r.UserAgent(), 200),
 	}
 	return v
+}
+
+// unknownClient is what apps and the controller are told when a relay or web
+// gateway reports an address of a private network: an app may trust those as
+// its own LAN. RFC 7600's dummy address is never a real host's.
+var unknownClient = netip.AddrFrom4([4]byte{192, 0, 0, 8})
+
+var sharedAddresses = netip.MustParsePrefix("100.64.0.0/10")
+
+// client is the address to pass on for v. The request log keeps the one
+// reported.
+func (v *visit) client() netip.Addr {
+	if v.via != "direct" && (!v.peer.IsGlobalUnicast() || v.peer.IsPrivate() || sharedAddresses.Contains(v.peer)) {
+		return unknownClient
+	}
+	return v.peer
 }
 
 func peerAddr(remote string) netip.Addr {
@@ -201,18 +346,27 @@ func (f *Frontend) origin(peer netip.Addr, h http.Header) string {
 	return "lan"
 }
 
-func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit) {
+func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *routing) {
 	if t := requestTarget(r); strings.HasPrefix(t, "//") && t != r.URL.RequestURI() {
 		http.Error(w, "Bad Request: a path starting with // cannot be passed on as sent", http.StatusBadRequest)
 		return
 	}
-	rt := f.routing.Load()
 	if rt == nil {
 		w.Header().Set("Retry-After", "5")
 		http.Error(w, startingPage, http.StatusServiceUnavailable)
 		return
 	}
-	if v.origin != "lan" && !rt.directInternet {
+	switch {
+	case v.via == "relay" && v.host != v.sni:
+		http.Error(w, "Misdirected Request", http.StatusMisdirectedRequest)
+		return
+	case v.via != "direct" && !rt.admits(v):
+		http.NotFound(w, r)
+		return
+	case !rt.admits(v) && r.Header.Get("Cf-Ray") != "":
+		http.Error(w, cloudflarePage, http.StatusForbidden)
+		return
+	case !rt.admits(v):
 		http.Error(w, directPage, http.StatusForbidden)
 		return
 	}
@@ -262,8 +416,8 @@ func (f *Frontend) rewriteVisitor(pr *httputil.ProxyRequest) {
 	h := pr.In.Context().Value(hopKey{}).(*hop)
 	out := pr.Out
 	retarget(pr, h.target)
-	stripVisitor(out.Header, h.take)
-	f.setForwarded(out.Header, h.v.peer, pr.In.Host)
+	stripVisitor(out.Header, h.take, h.v.strip)
+	f.setForwarded(out.Header, h.v.client(), pr.In.Host)
 	out.Header.Set("X-Kelso-Gw-Public", "1")
 	if h.controller {
 		setOrigin(out.Header, h.v)
@@ -282,7 +436,7 @@ func (f *Frontend) rewriteAdmin(pr *httputil.ProxyRequest) {
 	for k := range pr.In.Header {
 		public = public || headerID(k) == "x-kelso-gw-public"
 	}
-	stripVisitor(pr.Out.Header, nil)
+	stripVisitor(pr.Out.Header)
 	// The marker is how the admin service refuses a request that came through
 	// 443, from a route whose upstream is this listener.
 	if public {
@@ -317,13 +471,13 @@ func headerID(name string) string {
 	return strings.ReplaceAll(strings.ToLower(name), "_", "-")
 }
 
-// stripVisitor removes a visitor's own copies of what the frontend sets or
-// /forward-auth supplies, in any spelling.
-func stripVisitor(h http.Header, take map[string]bool) {
+// stripVisitor removes a visitor's own copies of what the frontend sets, and
+// of the headers in also, by headerID, in any spelling.
+func stripVisitor(h http.Header, also ...map[string]bool) {
 	for k := range h {
 		id := headerID(k)
 		if strings.HasPrefix(id, "x-forwarded-") || id == "x-real-ip" || id == "forwarded" ||
-			strings.HasPrefix(id, "x-kelso-gw-") || take[id] {
+			strings.HasPrefix(id, "x-kelso-gw-") || slices.ContainsFunc(also, func(m map[string]bool) bool { return m[id] }) {
 			delete(h, k)
 		}
 	}
@@ -374,10 +528,10 @@ func (f *Frontend) askAuth(w http.ResponseWriter, r *http.Request, v *visit, rte
 	}
 	h := r.Header.Clone()
 	removeHopByHop(h)
-	stripVisitor(h, rte.take)
+	stripVisitor(h, rte.take, v.strip)
 	h.Del("Content-Length")
 	h.Del("Expect")
-	f.setForwarded(h, v.peer, r.Host)
+	f.setForwarded(h, v.client(), r.Host)
 	h.Set("X-Forwarded-Method", r.Method)
 	h.Set("X-Forwarded-Uri", requestTarget(r))
 	h.Set("X-Kelso-Gw-Public", "1")

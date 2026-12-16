@@ -112,11 +112,60 @@ forwarded router port, gets a page saying the gateway serves only its own
 network this way, sign-in host included. On, each app's Internet switch
 decides. On Docker Desktop every visitor looks like this.
 
+### Through a Bouncer relay
+
+A relay is a small public machine, such as a cheap VPS, that passes visitors
+to this gateway through a tunnel the gateway dials out. No port is opened at
+home, it works behind CGNAT, and HTTPS still ends here: the relay sees names,
+addresses and how much traffic, never what is in it.
+
+1. Run `bouncer relay` on the public machine, as [its
+   README](../../bouncer/README.md#running-the-relay) shows, with
+   `-allow-suffix <domain>` and the machine's addresses in `-public-ip`.
+2. On Settings, under Relay, enter its address, with the port after `quic=` in
+   its "relay listening" log line, and the pin from the same line.
+3. Add the CAA record Settings then shows to the domain's DNS, and remove any
+   other. Whoever controls the machine public DNS points at could otherwise
+   get a certificate for your names; with the record, only this gateway's ACME
+   account can. The gateway never writes this record, only shows it, and offers
+   the relay no name until it is in place. It checks again every hour.
+4. In Cloudflare, under SSL/TLS, Edge Certificates, turn **Universal SSL** off
+   for the domain. While it is on, Cloudflare answers with CAA records of its
+   own beside yours, and every name is refused.
+5. Point public DNS at the relay: `*.<domain>` as an A record, and AAAA if it
+   has IPv6, both "DNS only", not proxied. Keep [your own network's
+   DNS](#at-home-dns-picks-the-way-in) answering with this host's address.
+6. On Routes, turn on **Internet** for each app to publish. Nothing is offered
+   to the relay before that.
+
+Settings shows, for each name, whether its certificate, its CAA record and the
+relay are ready, and what to fix. Turning an app's Internet switch off
+withdraws its name and ends the connections it has open from the internet.
+
+A visitor through a relay is always from the internet, whatever address the
+relay reports. An address of a private network is passed to apps as
+`192.0.0.8`, which belongs to no one, so an app that trusts its own network
+does not trust a relay's word for it.
+
+### Through a Cloudflare Tunnel
+
+New web gateway, on Settings, makes a name that identifies your tunnel, and
+shows what to type into Cloudflare: the service, and an **Origin Server Name**
+under the tunnel's TLS settings. Give the tunnel a public hostname for each app
+with its Internet switch on, and one for the sign-in host. Connecting it
+publishes nothing by itself. Treat the Origin Server Name as a secret: a
+visitor who knows it can claim any address from the internet, never the LAN.
+
+Cloudflare ends HTTPS on this path, so it can read what passes through. Its
+proxied names need certificates from Cloudflare's own CAs, which the relay's
+CAA record forbids, so one domain can use a relay or a Cloudflare Tunnel, not
+both.
+
 ## At home, DNS picks the way in
 
 A device at home goes wherever DNS sends it. If public DNS points the
-domain's names somewhere other than the kelso host, such as a web gateway in
-front of it, a phone at home follows it out and back, counts as a visitor
+domain's names somewhere other than the kelso host, such as a relay or a web
+gateway, a phone at home follows it out and back, counts as a visitor
 from the internet, and loses the app when the home's internet connection is
 down. With split DNS, your network's own resolver answers with the kelso
 host's LAN address instead, so devices at home connect straight to it and
@@ -189,7 +238,8 @@ Five pages:
 - **Passcodes**: every passcode, its app and the account it signs in as.
 - **Settings**: the welcome message, how long a visitor stays signed in, when
   a lockdown starts and how long it lasts, tokens, the Direct internet
-  switch, and the ACME account the certificates are issued to.
+  switch, the relay and its CAA record, web gateways, and the ACME account the
+  certificates are issued to.
 
 kelso collects the gateway's counts from `http://<main>:8002/metrics`. The
 Status page graphs the last 24 hours of them: requests, sign-in attempts, and
@@ -290,8 +340,8 @@ requests to login paths and tokens an app's `check` refuses, together. While
 an address is over a limit, even its right answer of that kind is refused; on
 a login path or a check the answer is `429` with no body. Addresses are
 counted in 4,096 bins for each kind, so some share one and are limited
-together, and visitors behind one address, such as everyone through a
-tunnel, share its limits.
+together, and visitors behind one address share its limits. An address on the
+LAN and the same address reported from the internet are counted apart.
 
 A **lockdown** stops many addresses. Failures from the internet that get
 past those limits count against the app they were for, or against domain
@@ -309,7 +359,7 @@ The 14 days, the lockdown's 100 and its 5 minutes are set under Settings.
 ## Before you put it on the internet
 
 kelso-gw has not had a security review. Until the two lists below are done,
-turn on Direct internet and forward ports 80 and 443 to it at your own risk: a domain
+open it to the internet at your own risk, by any of the ways above: a domain
 account signs in from the internet with a password alone. The goal:
 a stranger can reach only the gateway's sign-in pages and the apps whose auth
 gateway you turned off.
@@ -318,7 +368,7 @@ That is about who gets in, not staying up. The gateway should shrug off the
 scans every public address gets and come back unharmed after a flood, but it
 will not stay up through a flood aimed at it, least of all on a small
 machine. If you need that, put a service such as Cloudflare in front of it,
-or keep the ports closed and reach it over a VPN.
+or reach it only over a VPN.
 
 ### Design changes still to make
 

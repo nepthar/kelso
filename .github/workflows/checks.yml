@@ -22,7 +22,7 @@ jobs:
         with:
           enable-cache: true
 
-      - name: Shared UI files are in sync
+      - name: Shared files are in sync
         run: python3 shared-ui/sync.py --check
 
       - name: Lint

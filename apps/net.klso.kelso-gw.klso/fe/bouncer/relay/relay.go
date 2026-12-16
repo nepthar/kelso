@@ -1,0 +1,472 @@
+// Package relay is Bouncer's public side: it accepts QUIC tunnels from homes
+// that prove control of their names with a certificate, and routes visitors'
+// TLS connections to them by server name without terminating TLS. All state
+// apart from the relay key lives in memory and is rebuilt when homes reconnect.
+package relay
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"net/netip"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/nepthar/kelso/bouncer/caa"
+	"github.com/nepthar/kelso/bouncer/proxyproto"
+	"github.com/nepthar/kelso/bouncer/sni"
+	"github.com/nepthar/kelso/bouncer/tunnel"
+	"github.com/quic-go/quic-go"
+)
+
+const (
+	DefaultIdleTimeout     = 2 * time.Minute
+	DefaultStatsInterval   = time.Hour
+	DefaultMaxConns        = 1024
+	DefaultMaxConnsPerAddr = 48
+	DefaultCounterInterval = 5 * time.Second
+	dnsTimeout             = 3 * time.Second
+	streamOpenWait         = 5 * time.Second
+	nameChecks             = 8 // concurrent DNS/CAA checks per registration
+	// A renewal overlaps two tunnels, and a dead one lingers until MaxIdle.
+	maxTunnelsPerKey = 4
+)
+
+// firstMessageWait is how long a tunnel has to open its control stream, and
+// then to have a name accepted. Tests shorten it.
+var firstMessageWait = 10 * time.Second
+
+type Config struct {
+	TLSAddr  string // visitors' TLS, e.g. :443
+	QUICAddr string // homes' tunnels, e.g. :4443
+	HTTPAddr string // HTTP to HTTPS redirects; empty disables
+	CertPath string // optional CA-signed certificate for QUICAddr
+	KeyPath  string // its key, or the self-signed identity key, created if missing
+	Roots    *x509.CertPool
+
+	AllowSuffixes []string
+	VerifyDNS     bool
+	PublicIPs     []netip.Addr
+	LookupIP      func(ctx context.Context, host string) ([]netip.Addr, error)
+	VerifyCAA     bool
+	CAAResolver   *caa.Resolver
+
+	SNITimeout      time.Duration
+	IdleTimeout     time.Duration
+	StatsInterval   time.Duration
+	CounterInterval time.Duration
+	MaxConns        int
+	MaxConnsPerAddr int // an IPv6 address counts as its /64
+	MaxTunnels      int
+	Logger          *log.Logger
+	Verbose         bool // log every visitor, not only homes, names and stats
+}
+
+type Relay struct {
+	cfg        Config
+	pin        string
+	publicIPs  map[netip.Addr]bool
+	tcp        net.Listener
+	transport  *quic.Transport
+	quic       *quic.Listener
+	http       net.Listener
+	httpServer *http.Server
+	slots      chan struct{}
+	log        *log.Logger
+	stats      stats
+	wg         sync.WaitGroup
+
+	visitorsMu sync.Mutex
+	visitors   map[netip.Prefix]int // open connections
+
+	mu     sync.RWMutex
+	seq    uint64
+	regs   map[*registration]bool
+	claims map[string][]*registration
+}
+
+type stats struct {
+	bytesIn, bytesOut, total, refused, filtered atomic.Int64
+	active                                      atomic.Int64
+}
+
+func New(cfg Config) (*Relay, error) {
+	if cfg.SNITimeout == 0 {
+		cfg.SNITimeout = 5 * time.Second
+	}
+	if cfg.CounterInterval == 0 {
+		cfg.CounterInterval = DefaultCounterInterval
+	}
+	if cfg.MaxConns == 0 {
+		cfg.MaxConns = DefaultMaxConns
+	}
+	if cfg.MaxConnsPerAddr == 0 {
+		cfg.MaxConnsPerAddr = DefaultMaxConnsPerAddr
+	}
+	if cfg.MaxTunnels == 0 {
+		cfg.MaxTunnels = 256
+	}
+	if cfg.SNITimeout < 0 || cfg.IdleTimeout < 0 || cfg.StatsInterval < 0 || cfg.CounterInterval < 0 || cfg.MaxConns < 0 || cfg.MaxConnsPerAddr < 0 || cfg.MaxTunnels < 0 {
+		return nil, errors.New("timeouts, intervals and limits must not be negative")
+	}
+	if cfg.KeyPath == "" {
+		return nil, errors.New("-key is required: the relay keeps its identity key there")
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = log.Default()
+	}
+	if cfg.CAAResolver == nil {
+		cfg.CAAResolver = caa.Public
+	}
+	if cfg.LookupIP == nil {
+		cfg.LookupIP = func(ctx context.Context, host string) ([]netip.Addr, error) {
+			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		}
+	}
+
+	r := &Relay{
+		cfg:   cfg,
+		slots: make(chan struct{}, cfg.MaxConns),
+		log:   cfg.Logger,
+
+		visitors: map[netip.Prefix]int{},
+		regs:     map[*registration]bool{},
+		claims:   map[string][]*registration{},
+	}
+	if cfg.VerifyDNS {
+		ips := cfg.PublicIPs
+		if len(ips) == 0 {
+			var err error
+			if ips, err = localIPs(); err != nil {
+				return nil, fmt.Errorf("detect public IPs: %w", err)
+			}
+		}
+		r.publicIPs = map[netip.Addr]bool{}
+		for _, ip := range ips {
+			r.publicIPs[ip.Unmap()] = true
+		}
+		if len(r.publicIPs) == 0 {
+			return nil, errors.New("-verify-dns needs this host's public addresses and none were found; pass -public-ip")
+		}
+	}
+
+	cert, pin, err := loadIdentity(cfg.CertPath, cfg.KeyPath)
+	if err != nil {
+		return nil, fmt.Errorf("relay identity: %w", err)
+	}
+	r.pin = pin
+
+	udp, err := net.ListenPacket("udp", cfg.QUICAddr)
+	if err != nil {
+		return nil, fmt.Errorf("listen QUIC %s: %w", cfg.QUICAddr, err)
+	}
+	r.transport = &quic.Transport{Conn: udp}
+	r.quic, err = r.transport.Listen(&tls.Config{
+		MinVersion:             tls.VersionTLS13,
+		SessionTicketsDisabled: true,
+		Certificates:           []tls.Certificate{cert},
+		NextProtos:             []string{tunnel.ALPN},
+		ClientAuth:             tls.RequireAnyClientCert,
+		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+			_, _, err := verifyHomeCert(raw, cfg.Roots, cfg.AllowSuffixes)
+			return err
+		},
+	}, tunnel.QUICConfig(1)) // the control stream
+	if err != nil {
+		r.closeQUIC()
+		return nil, fmt.Errorf("listen QUIC %s: %w", cfg.QUICAddr, err)
+	}
+	if r.tcp, err = net.Listen("tcp", cfg.TLSAddr); err != nil {
+		r.closeQUIC()
+		return nil, fmt.Errorf("listen TLS %s: %w", cfg.TLSAddr, err)
+	}
+	if cfg.HTTPAddr != "" {
+		if r.http, err = net.Listen("tcp", cfg.HTTPAddr); err != nil {
+			r.closeQUIC()
+			_ = r.tcp.Close()
+			return nil, fmt.Errorf("listen HTTP %s: %w", cfg.HTTPAddr, err)
+		}
+		r.httpServer = &http.Server{
+			Handler:           http.HandlerFunc(r.redirect),
+			ReadHeaderTimeout: 5 * time.Second,
+			WriteTimeout:      5 * time.Second,
+			IdleTimeout:       5 * time.Second,
+		}
+	}
+	return r, nil
+}
+
+func localIPs() ([]netip.Addr, error) {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
+	var out []netip.Addr
+	for _, a := range addrs {
+		p, err := netip.ParsePrefix(a.String())
+		if err != nil {
+			continue
+		}
+		ip := p.Addr().Unmap()
+		if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsMulticast() || ip.IsUnspecified() {
+			continue
+		}
+		out = append(out, ip)
+	}
+	return out, nil
+}
+
+func (r *Relay) TLSAddr() string  { return r.tcp.Addr().String() }
+func (r *Relay) QUICAddr() string { return r.quic.Addr().String() }
+func (r *Relay) Pin() string      { return r.pin }
+func (r *Relay) HTTPAddr() string {
+	if r.http == nil {
+		return ""
+	}
+	return r.http.Addr().String()
+}
+
+// HasRoute reports whether a visitor for host would be forwarded to a home.
+func (r *Relay) HasRoute(host string) bool {
+	reg, _ := r.lookup(host)
+	return reg != nil
+}
+
+// Run serves until ctx ends, then closes every listener and tunnel.
+func (r *Relay) Run(ctx context.Context) error {
+	r.log.Printf("relay listening: tls=%s quic=%s http=%s pin=sha256:%s", r.TLSAddr(), r.QUICAddr(), r.HTTPAddr(), r.pin)
+	r.spawn(func() { r.acceptTunnels(ctx) })
+	r.spawn(func() { r.acceptVisitors(ctx) })
+	if r.httpServer != nil {
+		r.spawn(func() {
+			if err := r.httpServer.Serve(r.http); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				r.log.Printf("HTTP redirects: %v", err)
+			}
+		})
+	}
+	if r.cfg.StatsInterval > 0 {
+		r.spawn(func() { r.logStats(ctx) })
+	}
+
+	<-ctx.Done()
+	if r.httpServer != nil {
+		_ = r.httpServer.Close()
+	}
+	_ = r.tcp.Close()
+	r.mu.RLock()
+	for reg := range r.regs {
+		_ = reg.conn.CloseWithError(0, "relay shutting down")
+	}
+	r.mu.RUnlock()
+	r.closeQUIC()
+	r.wg.Wait()
+	return nil
+}
+
+// closeQUIC frees the UDP port at once; closing only the listener leaves it
+// bound until every connection has gone.
+func (r *Relay) closeQUIC() {
+	if r.quic != nil {
+		_ = r.quic.Close()
+	}
+	_ = r.transport.Close()
+	_ = r.transport.Conn.Close()
+}
+
+func (r *Relay) spawn(f func()) {
+	r.wg.Add(1)
+	go func() {
+		defer r.wg.Done()
+		f()
+	}()
+}
+
+func (r *Relay) logStats(ctx context.Context) {
+	t := time.NewTicker(r.cfg.StatsInterval)
+	defer t.Stop()
+	var prev [6]int64
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		s := &r.stats
+		cur := [6]int64{s.total.Load(), s.refused.Load(), s.filtered.Load(), s.bytesIn.Load(), s.bytesOut.Load(), s.active.Load()}
+		if cur == prev {
+			continue
+		}
+		r.log.Printf("stats: active=%d total_conns=%d (+%d) refused=%d (+%d) filtered=%d (+%d) in=%d (+%d) out=%d (+%d)",
+			cur[5], cur[0], cur[0]-prev[0], cur[1], cur[1]-prev[1], cur[2], cur[2]-prev[2], cur[3], cur[3]-prev[3], cur[4], cur[4]-prev[4])
+		prev = cur
+	}
+}
+
+func (r *Relay) redirect(w http.ResponseWriter, req *http.Request) {
+	host := req.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = sni.Normalize(host)
+	if !sni.ValidHostname(host) {
+		http.Error(w, "bad host", http.StatusBadRequest)
+		return
+	}
+	if len(r.cfg.AllowSuffixes) > 0 && !allowed(host, r.cfg.AllowSuffixes) || len(r.cfg.AllowSuffixes) == 0 && !r.HasRoute(host) {
+		http.NotFound(w, req)
+		return
+	}
+	uri := req.URL.RequestURI()
+	if !strings.HasPrefix(uri, "/") {
+		http.Error(w, "bad request URI", http.StatusBadRequest)
+		return
+	}
+	http.Redirect(w, req, "https://"+host+uri, http.StatusMovedPermanently)
+}
+
+func (r *Relay) acceptVisitors(ctx context.Context) {
+	for {
+		conn, err := r.tcp.Accept()
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
+				return
+			}
+			r.log.Printf("TLS accept: %v", err)
+			time.Sleep(time.Second) // out of files or memory: let some visitors leave
+			continue
+		}
+		from := visitorKey(conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr())
+		if !r.admit(from) {
+			r.stats.refused.Add(1)
+			r.verbosef("dropping %s: -max-conns-per-address reached", conn.RemoteAddr())
+			_ = conn.Close()
+			continue
+		}
+		select {
+		case r.slots <- struct{}{}:
+			r.spawn(func() {
+				defer func() { r.leave(from); <-r.slots }()
+				r.handleVisitor(ctx, conn)
+			})
+		default:
+			r.leave(from)
+			r.stats.refused.Add(1)
+			r.verbosef("dropping %s: -max-conns reached", conn.RemoteAddr())
+			_ = conn.Close()
+		}
+	}
+}
+
+// visitorKey is what one visitor can be told apart by: an IPv6 host can pick
+// any address in its /64.
+func visitorKey(a netip.Addr) netip.Prefix {
+	a = a.Unmap()
+	bits := a.BitLen()
+	if a.Is6() {
+		bits = 64
+	}
+	p, _ := a.Prefix(bits)
+	return p
+}
+
+func (r *Relay) admit(from netip.Prefix) bool {
+	r.visitorsMu.Lock()
+	defer r.visitorsMu.Unlock()
+	if r.visitors[from] >= r.cfg.MaxConnsPerAddr {
+		return false
+	}
+	r.visitors[from]++
+	return true
+}
+
+func (r *Relay) leave(from netip.Prefix) {
+	r.visitorsMu.Lock()
+	defer r.visitorsMu.Unlock()
+	if r.visitors[from]--; r.visitors[from] == 0 {
+		delete(r.visitors, from)
+	}
+}
+
+func (r *Relay) verbosef(format string, args ...any) {
+	if r.cfg.Verbose {
+		r.log.Printf(format, args...)
+	}
+}
+
+func (r *Relay) handleVisitor(ctx context.Context, visitor net.Conn) {
+	refuse := func(format string, args ...any) {
+		r.stats.refused.Add(1)
+		r.verbosef("visitor %s: "+format, append([]any{visitor.RemoteAddr()}, args...)...)
+		_ = visitor.Close()
+	}
+	_ = visitor.SetReadDeadline(time.Now().Add(r.cfg.SNITimeout))
+	host, hello, err := sni.Peek(visitor, sni.MaxRecordLen)
+	_ = visitor.SetReadDeadline(time.Time{})
+	if err != nil {
+		refuse("%v", err)
+		return
+	}
+	reg, a := r.lookup(host)
+	if reg == nil {
+		refuse("no home for %q", host)
+		return
+	}
+	src := visitor.RemoteAddr().(*net.TCPAddr).AddrPort()
+	dst := visitor.LocalAddr().(*net.TCPAddr).AddrPort()
+	if f := a.match(src.Addr().Unmap(), host, time.Now()); f != nil {
+		f.dropped.Add(1)
+		r.stats.filtered.Add(1)
+		_ = visitor.Close()
+		return
+	}
+	header, err := proxyproto.Encode(src, dst)
+	if err != nil {
+		refuse("%v", err)
+		return
+	}
+
+	openCtx, cancel := context.WithTimeout(ctx, streamOpenWait)
+	stream, err := reg.conn.OpenStreamSync(openCtx)
+	cancel()
+	if err != nil {
+		refuse("open stream to %s: %v", host, err)
+		return
+	}
+	_ = stream.SetWriteDeadline(time.Now().Add(streamOpenWait))
+	_, err = stream.Write(append(header, hello...))
+	_ = stream.SetWriteDeadline(time.Time{})
+	home := tunnel.NewStreamConn(stream, nil, nil)
+	if err != nil {
+		_ = home.Close()
+		refuse("write to %s: %v", host, err)
+		return
+	}
+
+	reg.connections.Add(1)
+	reg.active.Add(1)
+	r.stats.total.Add(1)
+	r.stats.active.Add(1)
+	reg.bytesIn.Add(uint64(len(hello)))
+	r.stats.bytesIn.Add(int64(len(hello)))
+	start := time.Now()
+	r.verbosef("visitor %s -> %s connected", src, host)
+	in, out := tunnel.Pipe(ctx, visitor, home, r.cfg.IdleTimeout, func(toHome bool, n int) {
+		if toHome {
+			reg.bytesIn.Add(uint64(n))
+			r.stats.bytesIn.Add(int64(n))
+		} else {
+			reg.bytesOut.Add(uint64(n))
+			r.stats.bytesOut.Add(int64(n))
+		}
+	})
+	reg.active.Add(-1)
+	r.stats.active.Add(-1)
+	r.verbosef("visitor %s -> %s disconnected in=%d out=%d dur=%s", src, host, int64(len(hello))+in, out, time.Since(start).Round(time.Millisecond))
+}

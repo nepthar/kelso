@@ -1,7 +1,7 @@
 {% extends "frame.html" %}
-{% from "macros.html" import command_dialog %}
-{% from "shared.html" import card, icon_button %}
-{% block toolbar %}{{ command_dialog("New token", "token-dialog", "plus-box-outline") }}{% endblock %}
+{% from "macros.html" import command_dialog, fact %}
+{% from "shared.html" import card, empty, icon_button, status %}
+{% block toolbar %}{{ command_dialog("New token", "token-dialog", "plus-box-outline") }}{{ command_dialog("New web gateway", "web-gateway-dialog", "plus-box-outline") }}{% endblock %}
 {% block content %}
 {% if new_key %}
 <div class="notice"><b>Copy this key now: it is not shown again.</b> <code class="select-all">{{ new_key }}</code><br>It is for this gateway's admin URL, <code class="select-all">{{ admin_url }}</code></div>
@@ -46,6 +46,60 @@
 </tbody></table></div>
 {% endcall %}
 
+{% call card("Relay", note="A Bouncer relay carries visitors from the internet here. HTTPS still ends on this host.") %}
+<form method="post" action="/admin/settings/relay">
+<div class="scroll"><table class="kv"><tbody>
+  <tr><td class="field"><input name="address" aria-label="Relay address" value="{{ relay.address }}" placeholder="relay.example.net:4443" spellcheck="false"></td>
+    <td class="muted wrap">The relay's address, and the port after quic= in its "relay listening" log line. Empty turns the relay off.</td></tr>
+  <tr><td class="field"><input name="pin" aria-label="Relay pin" value="{{ relay.pin }}" placeholder="sha256:…" spellcheck="false"></td>
+    <td class="muted wrap">The pin from the relay's "relay listening" log line</td></tr>
+</tbody></table></div>
+<div class="card-buttons"><button class="default">Save</button></div>
+</form>
+{% if relay_status and relay_status.names %}
+<p class="card-body">{% if relay_status.connected %}{{ status("connected", "ok") }} <span class="muted" title="{{ relay_since | when }}">to {{ relay_status.address }}, {{ relay_since | ago }}</span>{% else %}{{ status("not connected", "danger") }}{% endif %}{% if relay_status.error %} <span class="sub">{{ relay_status.error }}</span>{% endif %}</p>
+<div class="scroll"><table>
+  <thead><tr><th>Name</th><th>Certificate</th><th>CAA record</th><th>Relay</th></tr></thead>
+  <tbody>
+  {% for n in relay_status.names %}
+  <tr><td class="name">{{ n.name }}</td><td>{{ fact(n.certificate, "ready", ["waiting"], "failed") }}</td><td>{{ fact(n.caa, "ok", ["not checked yet"], "refused") }}</td><td>{{ fact(n.relay, "accepted", ["pending", "not sent until its certificate is ready", "not sent until its CAA check passes"], "refused") }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+<p class="card-body muted">Public DNS must send each of these names, or *.{{ domain }}, to the relay's public address. At home, your own DNS can answer with this host's address instead, so visits from your network stay on it.</p>
+{% elif relay_status %}
+{{ empty("Nothing is offered to the relay: no app has its Internet switch on.") }}
+{% elif relay.address %}
+{{ empty("The frontend has not said how the relay is doing yet.") }}
+{% endif %}
+{% endcall %}
+
+{% if caa_record and relay.address %}
+{% call card("CAA record", note="Add it to " ~ domain ~ "'s DNS before using the relay") %}
+<p class="card-body mono select-all">{{ caa_record }}</p>
+<p class="card-body muted">Public DNS sends visitors to the relay, so whoever runs it could get a certificate for your names. This record lets only this gateway's ACME account get one, by DNS-01. Until it is in place, no name is offered to the relay. Turn Universal SSL off for this domain in Cloudflare (SSL/TLS, Edge Certificates): while it is on, Cloudflare adds CAA records of its own that let other CAs issue, and no name passes. That also means one domain cannot use both a relay and names Cloudflare proxies, a Cloudflare Tunnel's included.</p>
+{% endcall %}
+{% endif %}
+
+{% call card("Web gateways", note="Connecting one publishes nothing: each app's Internet switch does") %}
+{% if connectors %}
+<div class="scroll"><table>
+  <thead><tr><th>Name</th><th>Cloudflare Tunnel settings</th><th>Added</th><th class="act"></th></tr></thead>
+  <tbody>
+  {% for c in connectors %}
+  <tr><td class="name">{{ c.name }}</td>
+    <td><div>Service <code class="select-all">{{ origin_service }}</code></div><div>Origin Server Name <code class="select-all">{{ c.label }}.{{ domain }}</code></div></td>
+    <td class="mono muted" title="{{ c.created | when }}">{{ c.created | ago }}</td>
+    <td class="act"><form method="post" action="/admin/web-gateways/delete" data-confirm="Remove the web gateway {{ c.name }}? Visitors through it are then direct visitors from the internet, refused unless Direct internet is on."><input type="hidden" name="name" value="{{ c.name }}">{{ icon_button("Remove web gateway", "delete-outline", danger=true, submit=true) }}</form></td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+<p class="card-body muted">Give the tunnel a public hostname for each app with its Internet switch on, and for {{ auth_host }}, or one for *.{{ domain }}. Under its TLS settings, set Origin Server Name: that name is how this gateway knows the tunnel. If cloudflared runs on another machine or in a container, change Service to the address it reaches this host by.</p>
+{% else %}
+{{ empty("None yet. New web gateway connects a Cloudflare Tunnel.") }}
+{% endif %}
+{% endcall %}
+
 {% if acme_account %}
 {% call card("ACME account", note="The account the frontend's certificates are issued to, for acme_email") %}
 <p class="card-body mono select-all">{{ acme_account }}</p>
@@ -61,6 +115,17 @@
 {% endblock %}
 
 {% block dialogs %}
+<dialog id="web-gateway-dialog" class="modal" aria-labelledby="web-gateway-title">
+  <header class="card-head"><h2 id="web-gateway-title">New web gateway</h2></header>
+  <form method="post" action="/admin/web-gateways">
+  <div class="modal-body fields">
+    <div class="field-row-stacked"><label for="web-gateway-name">Name</label>
+      <input id="web-gateway-name" name="name" placeholder="cloudflare" required autofocus>
+      <span class="sub">A Cloudflare Tunnel you run with cloudflared. Settings then shows what to type into it.</span></div>
+  </div>
+  <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default">Add</button></div>
+  </form>
+</dialog>
 <dialog id="token-dialog" class="modal" aria-labelledby="token-title">
   <header class="card-head"><h2 id="token-title">New token</h2></header>
   <form method="post" action="/admin/tokens">

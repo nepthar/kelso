@@ -109,3 +109,9 @@
   {% if c.others %}<div class="app-others">{% for link in c.others %}{{ out(link.url, link.route) }}{% endfor %}</div>{% endif %}
 </div>
 {%- endmacro %}
+
+{#- One fact the frontend reports in words: `good` and those in `waiting` are
+  its words for those, anything else is the reason it failed. -#}
+{% macro fact(value, good, waiting, bad) -%}
+{% if value == good %}{{ status(good, "ok") }}{% elif value in waiting %}{{ status(value, "attention") }}{% else %}{{ status(bad, "danger") }} <span class="sub">{{ value }}</span>{% endif %}
+{%- endmacro %}

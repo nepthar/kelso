@@ -171,8 +171,13 @@ from its own dead tunnel at once. An exact name wins over a wildcard.
 The relay bounds what a home can make it hold: 100 names, 64 filters and 1024
 CIDRs per tunnel, 64 KiB per control message, one control stream per tunnel,
 four tunnels per certificate key, `-max-tunnels` tunnels and `-max-conns`
-visitor connections. A tunnel that has no name accepted within 10 seconds is
-closed.
+visitor connections, `-max-conns-per-address` from one address. A tunnel that
+has no name accepted within 10 seconds is closed. Visitors that stop reading
+can make the relay hold up to 32 MiB for each tunnel.
+
+The relay logs its start, homes coming and going, the names each serves or is
+refused, and a stats line for each interval with visitors. `-verbose` adds a
+line for every visitor, with their address.
 
 ## Flags
 
@@ -193,8 +198,10 @@ closed.
 | `-caa-resolvers` | public | comma-separated DNS servers for CAA lookups |
 | `-sni-timeout` | `5s` | time a visitor has to send its ClientHello |
 | `-idle` | `2m` | close a visitor connection idle this long (`0` disables) |
-| `-stats-interval` | `10m` | log traffic stats this often (`0` disables) |
+| `-stats-interval` | `1h` | log traffic stats this often, when there were any visitors (`0` disables) |
+| `-verbose` | `false` | log every visitor connection |
 | `-max-conns` | `1024` | concurrent visitor connections |
+| `-max-conns-per-address` | `48` | concurrent connections from one visitor address, or one IPv6 /64 |
 | `-max-tunnels` | `256` | concurrent home tunnels |
 
 ### `bouncer agent`
@@ -223,3 +230,6 @@ a certificate from a system CA for the host in `-relay`.
 ```sh
 go vet ./... && go test -race ./...
 ```
+
+The Kelso Gateway's frontend builds from a copy of this module in its bundle.
+After changing it, run `shared-ui/sync.py` from the repository root.

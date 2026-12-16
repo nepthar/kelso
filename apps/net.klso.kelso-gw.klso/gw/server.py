@@ -3,8 +3,10 @@ API); kelso collects :8002/metrics.
 """
 
 import asyncio
+import contextlib
 import logging
 import os
+import signal
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -138,7 +140,8 @@ class Gateway:
         self.store.access,
         self.config.domain,
         self.config.auth_host,
-        bool(self.store.settings.get("direct_internet")),
+        self.store.settings,
+        self.store.connectors(),
       )
       before = self.frontend.error
       problem = await asyncio.to_thread(self.frontend.push, desired, resync)
@@ -172,26 +175,57 @@ class Gateway:
     self.store.close()
 
 
+# uvicorn's own signal handling stops one server and knows nothing of the rest.
+class Server(uvicorn.Server):
+  def capture_signals(self):
+    return contextlib.nullcontext()
+
+
+# Docker kills the process 10 seconds after asking it to stop.
+STOP_SECONDS = 3
+
+
+async def serve(gw: Gateway, ports=(8000, 8001, 8002)) -> None:
+  servers = [
+    Server(
+      uvicorn.Config(
+        app,
+        host="0.0.0.0",
+        port=port,
+        log_level="warning",
+        timeout_graceful_shutdown=STOP_SECONDS,
+      )
+    )
+    for app, port in zip((gw.visitor, gw.admin, gw.metrics_app), ports, strict=True)
+  ]
+
+  def stop() -> None:
+    for server in servers:
+      server.should_exit = True
+
+  loop = asyncio.get_running_loop()
+  for sig in (signal.SIGTERM, signal.SIGINT):
+    loop.add_signal_handler(sig, stop)
+  async with asyncio.TaskGroup() as tasks:
+    background = [
+      tasks.create_task(job)
+      for job in (gw.follow_frontend(), gw.metrics.run(), gw.sessions.run())
+    ]
+    await asyncio.gather(*(server.serve() for server in servers))
+    for job in background:
+      job.cancel()
+  await gw.sync_frontend()
+  await gw.metrics.flush(time.time())
+
+
 async def main() -> None:
   logging.basicConfig(level=logging.INFO, format="%(message)s")
   cfg = Config.from_env()
   gw = Gateway(cfg)
   gw.store.set_host_token(cfg.api_token)
   gw.store.end_admin_sessions()
-  plain = uvicorn.Config(gw.visitor, host="0.0.0.0", port=8000, log_level="warning")
-  behind = uvicorn.Config(gw.admin, host="0.0.0.0", port=8001, log_level="warning")
-  counts = uvicorn.Config(
-    gw.metrics_app, host="0.0.0.0", port=8002, log_level="warning"
-  )
   try:
-    await asyncio.gather(
-      uvicorn.Server(plain).serve(),
-      uvicorn.Server(behind).serve(),
-      uvicorn.Server(counts).serve(),
-      gw.follow_frontend(),
-      gw.metrics.run(),
-      gw.sessions.run(),
-    )
+    await serve(gw)
   finally:
     gw.close()
 

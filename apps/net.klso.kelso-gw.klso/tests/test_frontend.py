@@ -1,10 +1,13 @@
 import asyncio
 import json
+import os
+import signal
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import frontend
 import pytest
+import server
 from conftest import LINK_KEY, FakeFrontend, add_mealie, add_wiki
 from starlette.testclient import TestClient
 
@@ -23,6 +26,8 @@ def test_startup_with_no_apps_sends_the_sign_in_host_and_direct_internet_off(
     "auth_host": "home.example.com",
     "direct_internet": False,
     "hosts": [],
+    "relay": None,
+    "connectors": [],
   }
 
 
@@ -38,6 +43,7 @@ def test_an_open_app_on_the_internet_is_not_asked_about(gateway, fake_frontend):
     "ask": False,
     "auth": False,
     "take": [],
+    "internet": True,
   }
 
 
@@ -107,7 +113,8 @@ def test_a_refusal_is_shown_where_the_change_was_made_and_not_resent(
 
   fake_frontend.down = True
   deleted = api.delete("/api/routes/mealie")
-  assert deleted.status_code == 502 and "did not answer" in deleted.json()["error"]
+  assert deleted.status_code == 200
+  assert "did not answer" in gateway.frontend.error
   assert gateway.store.route("mealie") is None
   asyncio.run(gateway.sync_frontend())
   fake_frontend.down = False
@@ -266,3 +273,31 @@ def test_the_admin_service_answers_only_with_the_link_key(gateway):
   assert asked("guess").status_code == 404
   gateway.config.link_key = ""
   assert asked("").status_code == 404
+
+
+def test_asked_to_stop_it_stores_the_last_counts_and_ends(gateway, fake_frontend):
+  row = {"client": "192.0.2.7", "host": "a.example.com", "app": "", "class": "2xx"}
+
+  async def run():
+    serving = asyncio.create_task(server.serve(gateway, ports=(0, 0, 0)))
+    while not fake_frontend.config:
+      await asyncio.sleep(0.01)
+    await asyncio.sleep(0.2)
+    fake_frontend.rows.append(row | {"count": 4})
+    os.kill(os.getpid(), signal.SIGTERM)
+    await asyncio.wait_for(serving, 3)
+
+  asyncio.run(run())
+  assert sum(requests for requests, _ in gateway.metrics.traffic.values()) == 0
+  assert gateway.metrics.requests[("-", "2xx")] == 4
+  assert not fake_frontend.rows
+
+
+def test_a_background_job_that_fails_ends_the_controller(gateway):
+  async def broken():
+    raise RuntimeError("broken job")
+
+  gateway.metrics.run = broken
+  with pytest.raises(ExceptionGroup) as failed:
+    asyncio.run(server.serve(gateway, ports=(0, 0, 0)))
+  assert failed.group_contains(RuntimeError, match="broken job")

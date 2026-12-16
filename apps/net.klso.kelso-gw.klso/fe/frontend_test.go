@@ -458,9 +458,12 @@ func TestInternetVisitorsRefused(t *testing.T) {
 	h.mustPush(doc)
 	for _, host := range []string{"open.example.com", "home.example.com"} {
 		resp, body := h.get("https://" + host + "/")
-		if resp.StatusCode != 403 || !strings.Contains(body, `"Direct internet" switch`) {
+		if resp.StatusCode != 403 || !strings.Contains(body, `"Direct internet" switch`) || strings.Contains(body, "Cloudflare") {
 			t.Errorf("%s: %d %q", host, resp.StatusCode, body)
 		}
+	}
+	if resp, body := h.get("https://open.example.com/", "CF-Ray", "8f00-AMS"); resp.StatusCode != 403 || !strings.Contains(body, "Origin Server Name") {
+		t.Errorf("through Cloudflare without the server name: %d %q", resp.StatusCode, body)
 	}
 	if n := len(h.echo.take()) + len(h.main.take()); n != 0 {
 		t.Errorf("%d requests went past the refusal", n)
@@ -490,11 +493,12 @@ func TestVisitorCopiesRemoved(t *testing.T) {
 		"X-Forwarded-For", "x-forwarded-for", "X_Forwarded_For", "x_FORWARDED_host", "X-Forwarded-Proto",
 		"X-Real-Ip", "x_real_ip", "Forwarded", "X-Kelso-Gw-Origin", "x_kelso_gw_via", "X-Kelso-Gw-Admin",
 		"X-KELSO-GW-PUBLIC", "Remote-User", "remote_user", "REMOTE_EMAIL",
+		"CF-Connecting-IP", "cf_connecting_ip", "True-Client-IP", "CF-Ray", "CDN-Loop", "Via",
 	}
 	var raw strings.Builder
 	raw.WriteString("GET /fa/ok-identity/x HTTP/1.1\r\nHost: gated.example.com\r\n")
 	for _, s := range spoofs {
-		raw.WriteString(s + ": spoof\r\nCF_Connecting_IP: kept\r\n")
+		raw.WriteString(s + ": spoof\r\nX_App_Header: kept\r\n")
 	}
 	raw.WriteString("Connection: close\r\n\r\n")
 	sni := "gated.example.com"
@@ -507,7 +511,7 @@ func TestVisitorCopiesRemoved(t *testing.T) {
 				t.Errorf("%s got %q", r.Server, l)
 			}
 		}
-		if len(headerOf(r, "CF_Connecting_IP")) == 0 {
+		if len(headerOf(r, "X_App_Header")) == 0 {
 			t.Errorf("%s lost an underscored header outside the stripped families", r.Server)
 		}
 		for name, want := range map[string]string{"X-Forwarded-For": "127.0.0.1", "X-Real-Ip": "127.0.0.1", "X-Forwarded-Host": "gated.example.com",
@@ -812,6 +816,26 @@ func TestConfigValidation(t *testing.T) {
 		{edit(func(c *configDoc) { c.Hosts[0].Take = []string{"X-Forwarded-Host"} }), "sets itself"},
 		{edit(func(c *configDoc) { c.Hosts[0].Take = []string{"Cookie"} }), "sets itself"},
 		{edit(func(c *configDoc) { c.Hosts[0].Take = []string{"Remote User"} }), "not a header name"},
+		{edit(func(c *configDoc) {
+			c.Relay = &relayDoc{Address: "relay.example.net", Pin: "sha256:" + strings.Repeat("ab", 32)}
+		}), "not host:port"},
+		{edit(func(c *configDoc) { c.Relay = &relayDoc{Address: "relay.example.net:4443", Pin: "sha256:abc"} }), "relay pin"},
+		{edit(func(c *configDoc) {
+			c.Connectors = []connectorDoc{{Name: "cf", ServerName: "short.example.com", AddressHeader: "CF-Connecting-IP"}}
+		}), "one random label"},
+		{edit(func(c *configDoc) {
+			c.Connectors = []connectorDoc{{Name: "cf", ServerName: "a." + serverName, AddressHeader: "CF-Connecting-IP"}}
+		}), "one random label"},
+		{edit(func(c *configDoc) {
+			c.Hosts[1].Host = serverName
+			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, AddressHeader: "CF-Connecting-IP"}}
+		}), "used by a route"},
+		{edit(func(c *configDoc) {
+			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, AddressHeader: "CF-Connecting-IP"}, {Name: "cf", ServerName: "x" + serverName, AddressHeader: "CF-Connecting-IP"}}
+		}), "more than once"},
+		{edit(func(c *configDoc) {
+			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, AddressHeader: "CF Connecting IP"}}
+		}), "not a header name"},
 	} {
 		code, body := h.push(c.doc)
 		if msg, _ := body["error"].(string); code != 400 || !strings.Contains(msg, c.want) {
@@ -821,8 +845,12 @@ func TestConfigValidation(t *testing.T) {
 	if _, status := h.controlCall("GET", "/status", nil); status["revision"] != 1.0 {
 		t.Errorf("a refused config replaced revision 1: %v", status["revision"])
 	}
-	if code, body := h.push(edit(func(c *configDoc) { c.Hosts[3].Upstream = "" })); code != 200 || body["revision"] != 2.0 {
-		t.Errorf("a paused host without an upstream: %d %v", code, body)
+	if code, body := h.push(edit(func(c *configDoc) {
+		c.Hosts[3].Upstream = ""
+		c.Relay = &relayDoc{Address: "relay.example.net:4443", Pin: strings.Repeat("AB", 32)}
+		c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, AddressHeader: "CF-Connecting-IP"}}
+	})); code != 200 || body["revision"] != 2.0 {
+		t.Errorf("a paused host without an upstream, a relay and a connector: %d %v", code, body)
 	}
 }
 

@@ -152,6 +152,17 @@ func TestCheck(t *testing.T) {
 	}
 }
 
+func TestRecordPasses(t *testing.T) {
+	rec := Record("example.test", "letsencrypt.org", acct)
+	value := strings.TrimPrefix(rec, "example.test. CAA ")
+	r := serveZone(t, zone{"example.test": {records: []string{value}}}, false)
+	for _, name := range []string{"example.test", "*.example.test", "a.b.example.test"} {
+		if err := Check(context.Background(), r, name, "letsencrypt.org", acct); err != nil {
+			t.Errorf("%s with %s: %v", name, rec, err)
+		}
+	}
+}
+
 func TestCheckFailsClosed(t *testing.T) {
 	udpOnly := serveZone(t, zone{"truncated.test": {truncated: true, records: []string{"0 issue " + good()}}}, false)
 	if err := Check(context.Background(), udpOnly, "truncated.test", "letsencrypt.org", acct); err == nil || !strings.Contains(err.Error(), "truncated and TCP failed") {

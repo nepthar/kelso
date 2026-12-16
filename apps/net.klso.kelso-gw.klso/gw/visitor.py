@@ -221,14 +221,14 @@ def build_visitor(gw) -> FastAPI:
     if valid is None:
       # Only a token the app does not accept counts, like a wrong passcode: a
       # client's own token must never lock it out.
-      address = web.client_address(request)
+      key = web.throttle_key(request)
 
       def wait() -> int:
-        return throttle.wait(Kind.LOGIN, address) or _lockdown_left(request, app.id)
+        return throttle.wait(Kind.LOGIN, key) or _lockdown_left(request, app.id)
 
       # An app that is down must not lock itself down.
       def fail(refused: bool) -> None:
-        throttle.fail(Kind.LOGIN, address)
+        throttle.fail(Kind.LOGIN, key)
         if refused:
           _failed(request, app.id)
 
@@ -251,7 +251,7 @@ def build_visitor(gw) -> FastAPI:
     return Response(status_code=200, headers={"Cookie": ""})
 
   def _count_login(request, app) -> int:
-    if wait := throttle.count(Kind.LOGIN, web.client_address(request)):
+    if wait := throttle.count(Kind.LOGIN, web.throttle_key(request)):
       return wait
     _failed(request, app.id)
     return 0
@@ -378,7 +378,7 @@ def build_visitor(gw) -> FastAPI:
     try:
       wait, row = await throttle.check(
         Kind.PASSCODE,
-        address,
+        web.throttle_key(request),
         lambda: store.match_passcode(app, passcode),
         before=lambda: _guard(request, (app, found.name)),
       )
@@ -589,7 +589,7 @@ def build_visitor(gw) -> FastAPI:
     try:
       wait, domain_account = await throttle.check(
         Kind.PASSWORD,
-        address,
+        web.throttle_key(request),
         lambda: store.check_domain_account(name, password),
         before=lambda: _guard(request, *locks),
       )
@@ -656,7 +656,7 @@ def build_visitor(gw) -> FastAPI:
     try:
       wait, right = await throttle.check(
         Kind.PASSWORD,
-        address,
+        web.throttle_key(request),
         lambda: store.check_domain_account(name, current),
         before=lambda: _guard(request, (SIGN_IN, DOMAIN_SIGN_IN)),
       )

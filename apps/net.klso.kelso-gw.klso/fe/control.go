@@ -13,6 +13,7 @@ import (
 	"io"
 	"log"
 	"maps"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/textproto"
@@ -24,15 +25,33 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/nepthar/kelso/bouncer/caa"
+	"github.com/nepthar/kelso/bouncer/tunnel"
 )
 
 // configDoc is the whole desired state, as the controller sends it.
 type configDoc struct {
-	Revision       *int64    `json:"revision"`
-	Domain         string    `json:"domain"`
-	AuthHost       string    `json:"auth_host"`
-	DirectInternet bool      `json:"direct_internet"`
-	Hosts          []hostDoc `json:"hosts"`
+	Revision       *int64         `json:"revision"`
+	Domain         string         `json:"domain"`
+	AuthHost       string         `json:"auth_host"`
+	DirectInternet bool           `json:"direct_internet"`
+	Hosts          []hostDoc      `json:"hosts"`
+	Relay          *relayDoc      `json:"relay"`
+	Connectors     []connectorDoc `json:"connectors"`
+}
+
+type relayDoc struct {
+	Address string `json:"address"`
+	Pin     string `json:"pin"`
+}
+
+// connectorDoc is a web gateway, such as a Cloudflare Tunnel, known by the
+// TLS server name it is told to send.
+type connectorDoc struct {
+	Name          string `json:"name"`
+	ServerName    string `json:"server_name"`
+	AddressHeader string `json:"address_header"`
 }
 
 type hostDoc struct {
@@ -43,6 +62,7 @@ type hostDoc struct {
 	Ask      bool     `json:"ask"`
 	Auth     bool     `json:"auth"`
 	Take     []string `json:"take"`
+	Internet bool     `json:"internet"`
 }
 
 // routing is a validated config, swapped in whole.
@@ -52,6 +72,18 @@ type routing struct {
 	directInternet bool
 	hosts          map[string]*route
 	certNames      []string
+	// offered holds the names served to the internet through the relay or a
+	// web gateway: hosts whose app has Internet on, and the sign-in host when
+	// one of them uses it.
+	offered    map[string]bool
+	relay      *relayDoc
+	connectors map[string]*connector // by server name
+}
+
+type connector struct {
+	name          string
+	addressHeader string // canonical
+	strip         map[string]bool
 }
 
 type route struct {
@@ -80,12 +112,12 @@ func (f *Frontend) compile(doc []byte) (*routing, error) {
 	if c.Domain != f.domain {
 		return nil, fmt.Errorf("the config is for domain %q, but this frontend serves %q (GW_DOMAIN)", c.Domain, f.domain)
 	}
-	rt := &routing{revision: *c.Revision, authHost: c.AuthHost, directInternet: c.DirectInternet, hosts: map[string]*route{}}
+	rt := &routing{revision: *c.Revision, authHost: c.AuthHost, directInternet: c.DirectInternet, hosts: map[string]*route{},
+		offered: map[string]bool{}, connectors: map[string]*connector{}}
 	if err := f.checkHost(c.AuthHost); err != nil {
 		return nil, fmt.Errorf("auth_host: %w", err)
 	}
-	names := map[string]bool{}
-	f.addCertName(names, c.AuthHost)
+	names := map[string]bool{coveringCert(f.domain, c.AuthHost): true}
 	for _, h := range c.Hosts {
 		if err := f.checkHost(h.Host); err != nil {
 			return nil, err
@@ -113,10 +145,68 @@ func (f *Frontend) compile(doc []byte) (*routing, error) {
 			r.takeNames = append(r.takeNames, textproto.CanonicalMIMEHeaderKey(name))
 		}
 		rt.hosts[h.Host] = r
-		f.addCertName(names, h.Host)
+		names[coveringCert(f.domain, h.Host)] = true
+		if h.Internet {
+			rt.offered[h.Host] = true
+			if h.Auth {
+				rt.offered[c.AuthHost] = true
+			}
+		}
 	}
 	rt.certNames = slices.Sorted(maps.Keys(names))
+	if c.Relay != nil {
+		relay, err := checkRelay(*c.Relay)
+		if err != nil {
+			return nil, err
+		}
+		rt.relay = &relay
+	}
+	for _, cd := range c.Connectors {
+		if err := f.addConnector(rt, cd); err != nil {
+			return nil, err
+		}
+	}
 	return rt, nil
+}
+
+func checkRelay(r relayDoc) (relayDoc, error) {
+	host, port, err := net.SplitHostPort(r.Address)
+	if n, perr := strconv.Atoi(port); err != nil || host == "" || perr != nil || n < 1 || n > 65535 {
+		return r, fmt.Errorf("relay address %q is not host:port, such as relay.example.net:4443", r.Address)
+	}
+	pin, err := tunnel.ParsePin(r.Pin)
+	if err != nil {
+		return r, err
+	}
+	return relayDoc{Address: r.Address, Pin: "sha256:" + pin}, nil
+}
+
+// minServerLabel is 128 random bits in base32.
+const minServerLabel = 26
+
+func (f *Frontend) addConnector(rt *routing, cd connectorDoc) error {
+	for _, c := range rt.connectors {
+		if c.name == cd.Name {
+			return fmt.Errorf("connector %q appears more than once", cd.Name)
+		}
+	}
+	if cd.Name == "" {
+		return errors.New("a connector has no name")
+	}
+	label, under := strings.CutSuffix(cd.ServerName, "."+f.domain)
+	if !under || strings.Contains(label, ".") || len(label) < minServerLabel || f.checkHost(cd.ServerName) != nil {
+		return fmt.Errorf("connector %q: its server name must be one random label of at least %d characters under %s", cd.Name, minServerLabel, f.domain)
+	}
+	if rt.hosts[cd.ServerName] != nil || cd.ServerName == rt.authHost || rt.connectors[cd.ServerName] != nil {
+		return fmt.Errorf("connector %q: its server name is used by a route or another connector", cd.Name)
+	}
+	if !validHeaderName(cd.AddressHeader) {
+		return fmt.Errorf("connector %q: address_header %q is not a header name", cd.Name, cd.AddressHeader)
+	}
+	strip := maps.Clone(frontProxyHeaders)
+	strip[headerID(cd.AddressHeader)] = true
+	rt.connectors[cd.ServerName] = &connector{name: cd.Name, addressHeader: textproto.CanonicalMIMEHeaderKey(cd.AddressHeader), strip: strip}
+	return nil
 }
 
 func (f *Frontend) checkHost(h string) error {
@@ -129,20 +219,25 @@ func (f *Frontend) checkHost(h string) error {
 	return nil
 }
 
-// addCertName records the wildcard a host nested deeper than one label under
-// the domain needs; the domain's own wildcard is managed from the start.
-func (f *Frontend) addCertName(names map[string]bool, host string) {
-	_, parent, _ := strings.Cut(host, ".")
-	if host != f.domain && parent != f.domain {
-		names["*."+parent] = true
+// coveringCert is the name of the certificate the frontend keeps for host:
+// the domain's own, or the wildcard one label up.
+func coveringCert(domain, host string) string {
+	if host == domain {
+		return domain
 	}
+	_, parent, _ := strings.Cut(host, ".")
+	return "*." + parent
+}
+
+func validHeaderName(name string) bool {
+	return name != "" && !strings.ContainsFunc(name, func(r rune) bool {
+		return !(r == '-' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z')
+	})
 }
 
 func checkTake(name string) error {
 	id := headerID(name)
-	if name == "" || strings.ContainsFunc(name, func(r rune) bool {
-		return !(r == '-' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z')
-	}) {
+	if !validHeaderName(name) {
 		return fmt.Errorf("take %q is not a header name", name)
 	}
 	if forwarded[id] || strings.HasPrefix(id, "x-kelso-gw-") ||
@@ -204,8 +299,9 @@ func (f *Frontend) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	f.routing.Store(rt)
+	f.swap(rt)
 	f.certs.manage(rt.certNames)
+	f.tunnels.kick()
 	writeJSON(w, http.StatusOK, map[string]int64{"revision": rt.revision})
 }
 
@@ -215,12 +311,18 @@ func (f *Frontend) getStatus(w http.ResponseWriter, _ *http.Request) {
 		revision = &rt.revision
 	}
 	account, list := f.certs.status()
+	caaRecord := ""
+	if issuer := f.certs.knownIssuer(); account != "" && issuer != "" {
+		caaRecord = caa.Record(f.domain, issuer, account)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"instance":     f.instance,
 		"revision":     revision,
 		"started_at":   f.startedAt.Format(time.RFC3339),
 		"acme_account": account,
 		"certificates": list,
+		"caa_record":   caaRecord,
+		"relay":        f.tunnels.status(f.routing.Load()),
 	})
 }
 

@@ -129,6 +129,12 @@ func (c checker) check(tag string, values []string, mustAllowIssuer bool) error 
 	return nil
 }
 
+// Record is the zone-file record that lets only issuer issue for node and the
+// names under it, by dns-01, to account.
+func Record(node, issuer, account string) string {
+	return record(node, "issue", suggest(issuer, account))
+}
+
 func record(node, tag, value string) string {
 	return fmt.Sprintf("%s. CAA 0 %s %q", node, tag, value)
 }

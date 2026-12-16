@@ -65,20 +65,20 @@ class Throttle:
     # first fails, and scrypt's 16 MB each stays bounded.
     self._checking = asyncio.Semaphore(max_concurrent)
 
-  def _bin(self, kind: Kind, address: str) -> list:
-    key = address_key(address).encode()
-    digest = hashlib.blake2b(key, key=self.salt, digest_size=8).digest()
+  # key is web.throttle_key's: the visitor's address_key and where it came from.
+  def _bin(self, kind: Kind, key: str) -> list:
+    digest = hashlib.blake2b(key.encode(), key=self.salt, digest_size=8).digest()
     return self.bins[kind][int.from_bytes(digest) % BINS]
 
-  def wait(self, kind: Kind, address: str) -> int:
-    count, start = self._bin(kind, address)
+  def wait(self, kind: Kind, key: str) -> int:
+    count, start = self._bin(kind, key)
     left = WINDOW - (time.monotonic() - start)
     if left <= 0 or count < self.limits[kind]:
       return 0
     return math.ceil(left)
 
-  def fail(self, kind: Kind, address: str) -> None:
-    entry = self._bin(kind, address)
+  def fail(self, kind: Kind, key: str) -> None:
+    entry = self._bin(kind, key)
     now = time.monotonic()
     if now - entry[1] >= WINDOW:
       entry[:] = [0, now]
@@ -87,30 +87,30 @@ class Throttle:
       log.warning(
         "lockout kind=%s address=%s count=%d window=%ds",
         kind.name.lower(),
-        address_key(address),
+        key,
         entry[0],
         WINDOW,
       )
       if self._on_lockout:
         self._on_lockout()
 
-  def count(self, kind: Kind, address: str) -> int:
-    if wait := self.wait(kind, address):
+  def count(self, kind: Kind, key: str) -> int:
+    if wait := self.wait(kind, key):
       return wait
-    self.fail(kind, address)
+    self.fail(kind, key)
     return 0
 
   # `before` runs when a check's turn comes, so a lockdown reached while it
   # waited refuses it by raising LockedDown.
-  async def check(self, kind: Kind, address: str, verify, *, before=None):
+  async def check(self, kind: Kind, key: str, verify, *, before=None):
     async with self._checking:
       if before:
         before()
-      if wait := self.wait(kind, address):
+      if wait := self.wait(kind, key):
         return wait, None
       found = await verify()
       if not found:
-        self.fail(kind, address)
+        self.fail(kind, key)
       return 0, found
 
 

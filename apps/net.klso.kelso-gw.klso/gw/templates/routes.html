@@ -52,6 +52,12 @@
         <span class="muted">open and login paths too</span>
       </form></div>
       {% endif %}
+      {% if app.id in ways_in %}
+      {% set reached, problems = ways_in[app.id] %}
+      {% if reached %}<div class="flag muted">open to {{ reached | join(", ") }}</div>{% endif %}
+      {% for problem in problems %}<div class="flag"><a class="warnish" href="/admin/settings">{{ problem }}</a></div>{% endfor %}
+      {% if not reached and not problems %}<div class="flag"><a class="warnish" href="/admin/settings">nothing reaches it from the internet yet: connect a relay or web gateway in Settings</a></div>{% endif %}
+      {% endif %}
     </td>
     <td class="hosts">{% for host in app.hosts %}<div>{{ out("https://" ~ host ~ "/", host) }}</div>{% endfor %}</td>
     <td class="mono muted">{{ app.routes.values() | map(attribute="upstream") | join(", ") }}</td>

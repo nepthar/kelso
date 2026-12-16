@@ -10,10 +10,13 @@ import (
 	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
+	"io"
 	"log"
 	"maps"
 	"math/big"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,6 +26,8 @@ import (
 
 	"github.com/caddyserver/certmagic"
 	"github.com/libdns/cloudflare"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
 )
 
 // certs answers every TLS handshake: an ACME certificate when one covers the
@@ -40,6 +45,7 @@ type certs struct {
 	errs    map[string]string // every name kept, with its last error
 	managed map[string]bool   // the names certmagic took
 	account string
+	caaName string // the CA's identity in CAA records, once read
 }
 
 type acmeSettings struct {
@@ -119,13 +125,16 @@ func (c *certs) startACME(ctx context.Context, s acmeSettings) {
 	if ca == "" {
 		ca = certmagic.LetsEncryptProductionCA
 	}
+	logger := certLogger()
 	var magic *certmagic.Config
 	cache := certmagic.NewCache(certmagic.CacheOptions{
+		Logger:           logger,
 		GetConfigForCert: func(certmagic.Certificate) (*certmagic.Config, error) { return magic, nil },
 	})
 	magic = certmagic.New(cache, certmagic.Config{
 		Storage: &certmagic.FileStorage{Path: s.storage},
 		OnEvent: c.onEvent,
+		Logger:  logger,
 	})
 	issuer := certmagic.NewACMEIssuer(magic, certmagic.ACMEIssuer{
 		CA:                      ca,
@@ -133,6 +142,7 @@ func (c *certs) startACME(ctx context.Context, s acmeSettings) {
 		Agreed:                  true,
 		DisableHTTPChallenge:    true,
 		DisableTLSALPNChallenge: true,
+		Logger:                  logger,
 		DNS01Solver: &certmagic.DNS01Solver{
 			DNSManager: certmagic.DNSManager{DNSProvider: &cloudflare.Provider{APIToken: s.dnsToken}},
 		},
@@ -148,6 +158,14 @@ func (c *certs) startACME(ctx context.Context, s acmeSettings) {
 	c.base = []string{s.domain, "*." + s.domain}
 	c.mu.Unlock()
 	c.manage(nil)
+	go c.caaIssuer(ctx)
+}
+
+// certLogger writes readable times: certmagic's own are seconds since 1970.
+func certLogger() *zap.Logger {
+	conf := zap.NewProductionEncoderConfig()
+	conf.EncodeTime = zapcore.RFC3339TimeEncoder
+	return zap.New(zapcore.NewCore(zapcore.NewConsoleEncoder(conf), zapcore.Lock(os.Stderr), zap.InfoLevel))
 }
 
 // manage keeps the domain's names and these issued and renewed, and stops
@@ -218,6 +236,24 @@ func (c *certs) onEvent(_ context.Context, event string, data map[string]any) er
 	return nil
 }
 
+// get returns the certificate kept for exactly name, when one is valid now.
+func (c *certs) get(name string) (certmagic.Certificate, bool) {
+	c.mu.Lock()
+	cache := c.cache
+	c.mu.Unlock()
+	if cache == nil {
+		return certmagic.Certificate{}, false
+	}
+	return current(cache.AllMatchingCertificates(name), name)
+}
+
+// problem is the last error getting the certificate for name, if any.
+func (c *certs) problem(name string) string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.errs[name]
+}
+
 func (c *certs) forHello(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 	c.mu.Lock()
 	cache := c.cache
@@ -230,18 +266,20 @@ func (c *certs) forHello(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 	return &c.admin, nil
 }
 
-// current picks a certificate valid now, for exactly name when it is given.
+// current picks the certificate valid now that lasts longest, for exactly
+// name when it is given.
 func current(certs []certmagic.Certificate, name string) (certmagic.Certificate, bool) {
 	now := time.Now()
+	var best certmagic.Certificate
 	for _, cert := range certs {
 		if cert.Leaf == nil || now.Before(cert.Leaf.NotBefore) || now.After(cert.Leaf.NotAfter) {
 			continue
 		}
-		if name == "" || slices.Contains(cert.Names, name) {
-			return cert, true
+		if (name == "" || slices.Contains(cert.Names, name)) && (best.Leaf == nil || cert.Leaf.NotAfter.After(best.Leaf.NotAfter)) {
+			best = cert
 		}
 	}
-	return certmagic.Certificate{}, false
+	return best, best.Leaf != nil
 }
 
 func (c *certs) status() (string, []certStatus) {
@@ -251,9 +289,7 @@ func (c *certs) status() (string, []certStatus) {
 	if c.magic == nil {
 		return "", out
 	}
-	if c.account == "" {
-		c.account = c.readAccount()
-	}
+	c.readAccount()
 	for _, name := range slices.Sorted(maps.Keys(c.errs)) {
 		s := certStatus{Name: name, Error: c.errs[name]}
 		if cert, ok := current(c.cache.AllMatchingCertificates(name), name); ok {
@@ -265,8 +301,21 @@ func (c *certs) status() (string, []certStatus) {
 	return c.account, out
 }
 
+func (c *certs) acmeAccount() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.magic == nil {
+		return ""
+	}
+	c.readAccount()
+	return c.account
+}
+
 // readAccount finds the ACME account's URL where certmagic stored it.
-func (c *certs) readAccount() string {
+func (c *certs) readAccount() {
+	if c.account != "" {
+		return
+	}
 	pattern := filepath.Join(c.storage, "acme", certmagic.StorageKeys.Safe(c.issuer.IssuerKey()), "users", "*", "*.json")
 	files, _ := filepath.Glob(pattern)
 	for _, f := range files {
@@ -274,8 +323,58 @@ func (c *certs) readAccount() string {
 			Location string `json:"location"`
 		}
 		if b, err := os.ReadFile(f); err == nil && json.Unmarshal(b, &reg) == nil && reg.Location != "" {
-			return reg.Location
+			c.account = reg.Location
+			return
 		}
 	}
-	return ""
+}
+
+func (c *certs) knownIssuer() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.caaName
+}
+
+// caaIssuer reads the name CAA records use for the CA from its ACME
+// directory, once.
+func (c *certs) caaIssuer(ctx context.Context) (string, error) {
+	c.mu.Lock()
+	name, directory := c.caaName, ""
+	if c.issuer != nil {
+		directory = c.issuer.CA
+	}
+	c.mu.Unlock()
+	if name != "" {
+		return name, nil
+	}
+	if directory == "" {
+		return "", errors.New("the gateway has not started getting certificates yet")
+	}
+	var dir struct {
+		Meta struct {
+			CAAIdentities []string `json:"caaIdentities"`
+		} `json:"meta"`
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, directory, nil)
+	if err == nil {
+		var resp *http.Response
+		if resp, err = (&http.Client{Timeout: 30 * time.Second}).Do(req); err == nil {
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				err = errors.New(resp.Status)
+			} else {
+				err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&dir)
+			}
+		}
+	}
+	if err != nil {
+		return "", fmt.Errorf("cannot read the CA's CAA name from its ACME directory %s: %w", directory, err)
+	}
+	if len(dir.Meta.CAAIdentities) == 0 {
+		return "", fmt.Errorf("the ACME directory %s names no CAA identity, so the gateway cannot check CAA records for it; use a CA whose directory does", directory)
+	}
+	c.mu.Lock()
+	c.caaName = dir.Meta.CAAIdentities[0]
+	c.mu.Unlock()
+	return dir.Meta.CAAIdentities[0], nil
 }

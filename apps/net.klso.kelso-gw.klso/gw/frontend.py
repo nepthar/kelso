@@ -14,6 +14,8 @@ PUBLIC_HEADER = "X-Kelso-Gw-Public"
 ADMIN_HEADER = "X-Kelso-Gw-Admin"
 # lan or internet, decided by the frontend on every request it sends here.
 ORIGIN_HEADER = "X-Kelso-Gw-Origin"
+# Where Cloudflare Tunnel puts the visitor's address.
+CONNECTOR_ADDRESS = "CF-Connecting-IP"
 
 
 class Unreachable(RuntimeError): ...
@@ -23,7 +25,7 @@ class Refused(RuntimeError): ...
 
 
 def config_document(
-  loaded_apps, access, domain: str, auth_host: str, direct_internet: bool
+  loaded_apps, access, domain: str, auth_host: str, settings: dict, connectors
 ) -> dict:
   hosts = []
   for app in loaded_apps.values():
@@ -42,13 +44,27 @@ def config_document(
           "ask": allowed.auth or not allowed.internet or bool(sign_in.login_paths),
           "auth": allowed.auth,
           "take": list(sign_in.header_names),
+          "internet": allowed.internet,
         }
       )
   return {
     "domain": domain,
     "auth_host": auth_host,
-    "direct_internet": direct_internet,
+    "direct_internet": bool(settings.get("direct_internet")),
     "hosts": sorted(hosts, key=lambda h: h["host"]),
+    "relay": (
+      {"address": settings["relay_address"], "pin": settings["relay_pin"]}
+      if settings.get("relay_address")
+      else None
+    ),
+    "connectors": [
+      {
+        "name": c["name"],
+        "server_name": f"{c['label']}.{domain}",
+        "address_header": CONNECTOR_ADDRESS,
+      }
+      for c in connectors
+    ],
   }
 
 

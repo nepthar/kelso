@@ -3,12 +3,14 @@ import re
 import sqlite3
 import time
 
+import admin as gw_admin
 import db
 import pytest
 from conftest import (
   ADMIN_PASSWORD,
   MEALIE_SIGN_IN,
   add_mealie,
+  add_wiki,
   assert_our_cookie,
   by_admin_port,
 )
@@ -173,7 +175,7 @@ def test_admin_post_checks_origin(gateway, admin):
 
 
 def test_admin_serves_an_app_to_the_internet_with_or_without_its_open_paths(
-  gateway, admin
+  gateway, admin, fake_frontend
 ):
   setup_open_mealie(gateway)
   assert "open and login paths too" not in admin.get("/admin/routes").text
@@ -185,6 +187,8 @@ def test_admin_serves_an_app_to_the_internet_with_or_without_its_open_paths(
     )
     assert sent.status_code == 303
     access = gateway.store.access("net.klso.mealie")
+    [sent] = fake_frontend.config["hosts"]
+    assert sent["internet"] == access.internet
     return access.internet, access.internet_open
 
   assert switch(1, 0) == (True, False)
@@ -364,6 +368,7 @@ def test_admin_adds_and_deletes_a_route_to_another_host(
     "ask": True,
     "auth": True,
     "take": [],
+    "internet": False,
   }
   assert gateway.store.access("route:tv.media").auth
   assert "https://10.0.0.20:5001" in admin.get("/admin/routes").text
@@ -823,3 +828,174 @@ def test_the_route_api_refuses_a_check_header_the_gateway_sends(api):
 
   refused = api.put("/api/routes/mealie", json=payload)
   assert refused.status_code == 400 and "gateway sends" in refused.json()["error"]
+
+
+PIN = "sha256:" + "ab" * 32
+
+
+@pytest.mark.parametrize(
+  "address, pin, kept",
+  [
+    (" Relay.Example.net:4443 ", PIN.upper(), ("relay.example.net:4443", PIN)),
+    ("[2001:db8::1]:4443", "ab" * 32, ("[2001:db8::1]:4443", PIN)),
+    ("203.0.113.7:443", PIN, ("203.0.113.7:443", PIN)),
+    ("", "", ("", "")),
+    ("relay.example.net", PIN, "A relay address"),
+    ("relay.example.net:0", PIN, "A relay address"),
+    ("relay.example.net:70000", PIN, "A relay address"),
+    ("::1:4443", PIN, "A relay address"),
+    ("[2001:zz::1]:4443", PIN, "A relay address"),
+    ('"><script>x</script>:1', PIN, "A relay address"),
+    ("relay.example.net:4443", "", "A relay pin"),
+    ("relay.example.net:4443", "sha256:abc", "A relay pin"),
+  ],
+)
+def test_the_relay_is_set_only_with_an_address_and_pin(
+  gateway, admin, fake_frontend, address, pin, kept
+):
+  sent = admin.post("/admin/settings/relay", data={"address": address, "pin": pin})
+  stored = (
+    gateway.store.settings.get("relay_address"),
+    gateway.store.settings.get("relay_pin"),
+  )
+  if isinstance(kept, tuple):
+    assert sent.status_code == 303 and stored == kept
+    relay = kept[0] and {"address": kept[0], "pin": kept[1]}
+    assert fake_frontend.config["relay"] == (relay or None)
+    return
+  assert sent.status_code == 400 and kept in sent.text
+  assert stored == (None, None) and fake_frontend.config is None
+  assert "<script>x" not in sent.text
+
+
+def test_a_web_gateway_gets_a_server_name_no_route_can_take(
+  gateway, admin, api, fake_frontend, caplog
+):
+  for name in ("a b", "", "x" * 41):
+    assert admin.post("/admin/web-gateways", data={"name": name}).status_code == 400
+  with caplog.at_level("INFO"):
+    assert admin.post("/admin/web-gateways", data={"name": "cloudflare"}).is_redirect
+  again = admin.post("/admin/web-gateways", data={"name": "cloudflare"})
+  assert again.status_code == 400 and "already a web gateway" in again.text
+  [row] = gateway.store.connectors()
+  label = row["label"]
+  assert re.fullmatch(r"k[0-9a-f]{32}", label)
+  assert label not in caplog.text and "name=cloudflare" in caplog.text
+  assert fake_frontend.config["connectors"] == [
+    {
+      "name": "cloudflare",
+      "server_name": f"{label}.example.com",
+      "address_header": "CF-Connecting-IP",
+    }
+  ]
+  page = check_page(admin, "/admin/settings").text
+  assert f"{label}.example.com" in page and "https://gw.test:443" in page
+  assert gw_admin._url_host("fd00::5") == "[fd00::5]"
+
+  form = {"subdomain": label, "address": "10.0.0.20", "port": "80"}
+  refused = admin.post("/admin/routes", data=form)
+  assert refused.status_code == 400 and "web gateway" in refused.text
+  payload = {"app": "net.klso.x", "domain": "example.com", "address": "x", "port": 1}
+  taken = api.put(f"/api/routes/{label.upper()}", json=payload)
+  assert taken.status_code == 409 and taken.json()["owner"] == "net.klso.kelso-gw"
+  assert gateway.store.routes() == []
+
+  removed = admin.post("/admin/web-gateways/delete", data={"name": "cloudflare"})
+  assert removed.is_redirect and fake_frontend.config["connectors"] == []
+  assert label not in admin.get("/admin/settings").text
+  assert admin.post("/admin/routes", data=form).is_redirect
+
+
+def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend):
+  add_mealie(gateway)
+  add_wiki(gateway)
+  gateway.store.set_internet("net.klso.mealie", True, False)
+  gateway.store.set_internet("net.klso.wiki", True, False)
+  gateway.store.set_auth("net.klso.mealie", False)
+  routes = admin.get("/admin/routes").text
+  assert routes.count("nothing reaches it from the internet yet") == 2
+
+  fake_frontend.caa_record = 'example.com. CAA 0 issue "letsencrypt.org; x=<y>"'
+  asyncio.run(gateway.sync_frontend())
+  assert "x=&lt;y&gt;" not in admin.get("/admin/settings").text
+  admin.post("/admin/settings/relay", data={"address": "r.test:4443", "pin": PIN})
+  admin.post("/admin/web-gateways", data={"name": "cloudflare"})
+  fake_frontend.relay = {
+    "address": "r.test:4443",
+    "connected": False,
+    "since": "",
+    "error": "the relay refused <b>us</b>",
+    "names": [
+      {
+        "name": "mealie.example.com",
+        "certificate": "ready",
+        "caa": "ok",
+        "relay": "accepted",
+      },
+      {
+        "name": "wiki.example.com",
+        "certificate": "ready",
+        "caa": "wiki.example.com has no CAA record; add <it>",
+        "relay": "pending",
+      },
+      {
+        "name": "home.example.com",
+        "certificate": "waiting",
+        "caa": "not checked yet",
+        "relay": "not sent until its certificate is ready",
+      },
+      {
+        "name": "x.example.com",
+        "certificate": "ready",
+        "caa": "CAA lookup for x.example.com failed",
+        "relay": "not sent until its CAA check passes",
+      },
+    ],
+  }
+  asyncio.run(gateway.sync_frontend())
+  page = check_page(admin, "/admin/settings").text
+  assert "not connected" in page and "the relay refused &lt;b&gt;us&lt;/b&gt;" in page
+  assert "has no CAA record; add &lt;it&gt;" in page and "<it>" not in page
+  assert "x=&lt;y&gt;" in page and "only this gateway's ACME account" in page
+  waiting = [
+    "not checked yet",
+    "not sent until its certificate is ready",
+    "not sent until its CAA check passes",
+  ]
+  for word in ["ready", "waiting", "accepted", "pending", "refused", *waiting]:
+    assert f'<span class="mark"></span>{word}</span>' in page
+
+  routes = admin.get("/admin/routes").text
+  assert "open to the relay, web gateway cloudflare" in routes
+  assert "open to web gateway cloudflare" in routes
+  assert "the relay, for wiki.example.com: wiki.example.com has no CAA" in routes
+  assert "the relay, for home.example.com: waiting for its certificate" in routes
+  assert "nothing reaches it" not in routes
+
+  fake_frontend.relay |= {"connected": True, "since": "2026-12-15T09:58:00Z"}
+  asyncio.run(gateway.sync_frontend())
+  page = admin.get("/admin/settings").text
+  assert "connected" in page and "2026-12-15T09:58:00Z" not in page
+  fake_frontend.relay |= {"connected": False, "error": "no app has it on", "names": []}
+  asyncio.run(gateway.sync_frontend())
+  page = admin.get("/admin/settings").text
+  assert "Nothing is offered to the relay" in page
+  assert "not connected" not in page and "no app has it on" not in page
+
+
+@pytest.mark.parametrize(
+  "certificate, caa, relay, problem",
+  [
+    ("ready", "ok", "accepted", ""),
+    ("waiting", "ok", "pending", "waiting for its certificate"),
+    ("rate limited", "ok", "pending", "no certificate: rate limited"),
+    ("ready", "not checked yet", "pending", "its CAA record is not checked yet"),
+    ("ready", "add a CAA record", "pending", "add a CAA record"),
+    ("ready", "ok", "not in the relay's domains", "not in the relay's domains"),
+  ],
+)
+def test_a_relayed_name_says_what_keeps_it_from_visitors(
+  certificate, caa, relay, problem
+):
+  name = {"name": "a", "certificate": certificate, "caa": caa, "relay": relay}
+  assert gw_admin._relay_problem(name) == problem

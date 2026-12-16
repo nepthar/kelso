@@ -40,8 +40,10 @@ class RoutePayload(BaseModel):
   sign_in: SignInPayload | None = None
 
 
+# A frontend that is restarting gets the route within seconds of answering
+# again, so kelso's start of an app does not fail over it.
 async def _pushed(gw):
-  if problem := await gw.push():
+  if (problem := await gw.push()) and not gw.frontend.undelivered:
     return JSONResponse({"error": problem}, status_code=502)
   return {"ok": True}
 
@@ -96,10 +98,11 @@ def build_api_router(gw) -> APIRouter:
         },
         status_code=400,
       )
-    if sub == cfg.auth_label:
+    if sub == cfg.auth_label or store.is_connector(sub):
+      what = "the sign-in host" if sub == cfg.auth_label else "a web gateway"
       return JSONResponse(
         {
-          "error": f"{sub}.{dom} is reserved for the sign-in host",
+          "error": f"{sub}.{dom} is reserved for {what}",
           "host": f"{sub}.{dom}",
           "owner": "net.klso.kelso-gw",
         },

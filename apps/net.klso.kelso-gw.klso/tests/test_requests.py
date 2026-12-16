@@ -1,13 +1,15 @@
 import time
 
+import pytest
 
-def recent(n, path):
+
+def recent(n, path, origin="lan", via="direct"):
   return {
     "id": n,
     "time": "2026-12-15T10:00:00Z",
     "client": "10.0.0.9",
-    "origin": "lan",
-    "via": "direct",
+    "origin": origin,
+    "via": via,
     "host": "a.example.com",
     "app": "net.klso.a",
     "method": "GET",
@@ -33,6 +35,7 @@ def test_status_shows_new_requests_from_the_frontend(gateway, admin, fake_fronte
   assert first["rows"][0] == {
     "time": "2026-12-15T10:00:00Z",
     "address": "10.0.0.9",
+    "from": "LAN",
     "host": "a.example.com",
     "method": "GET",
     "path": "/recipes",
@@ -70,3 +73,20 @@ def test_asking_for_requests_is_not_the_admin_using_the_page(gateway, admin):
   admin.post("/admin/sign-out")
   signed_out = admin.get("/admin/status/requests", follow_redirects=False)
   assert signed_out.status_code == 401 and signed_out.json() == {"error": "Signed out"}
+
+
+@pytest.mark.parametrize(
+  "origin, via, shown",
+  [
+    ("lan", "direct", "LAN"),
+    ("internet", "direct", "internet, direct"),
+    ("internet", "relay", "internet, relay"),
+    ("internet", "web", "internet, web gateway"),
+  ],
+)
+def test_a_request_says_where_it_came_from(
+  gateway, admin, fake_frontend, origin, via, shown
+):
+  fake_frontend.requests = [recent(1, "/", origin, via)]
+  [row] = admin.get("/admin/status/requests").json()["rows"]
+  assert row["from"] == shown

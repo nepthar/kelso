@@ -500,6 +500,20 @@ def test_an_ipv6_visitor_is_limited_by_its_64(address, key):
   assert limits.address_key(address) == key
 
 
+@pytest.mark.parametrize(
+  "origin, key", [("lan", "lan 192.168.1.20"), (None, "internet 192.168.1.20")]
+)
+def test_a_relayed_visitor_never_shares_a_lan_visitors_bin(origin, key):
+  headers = sent_from("192.168.1.20")
+  headers[web.frontend.ORIGIN_HEADER] = origin
+  scope = {
+    "type": "http",
+    "headers": [(k.lower().encode(), v.encode()) for k, v in headers.items() if v],
+    "client": ("172.17.0.1", 1),
+  }
+  assert web.throttle_key(Request(scope)) == key
+
+
 def test_a_bin_counts_one_kind_for_one_window_and_each_throttle_has_its_salt(
   monkeypatch,
 ):
