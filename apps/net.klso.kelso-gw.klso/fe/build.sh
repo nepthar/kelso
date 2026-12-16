@@ -17,8 +17,12 @@ if [ -x /out/bin/frontend ] && [ "$(cat /out/bin/frontend.hash 2>/dev/null)" = "
   exit 0
 fi
 echo "Compiling the frontend. On a Raspberry Pi this can take a few minutes."
+# Go writes about 150 MB of scratch files while compiling; kept off /tmp, which
+# would hold them in memory.
+rm -rf /cache/tmp
+mkdir /cache/tmp
 # Low parallelism leaves memory for the other apps on a small host.
-CGO_ENABLED=0 GOTOOLCHAIN=local GOMAXPROCS=2 \
+GOTMPDIR=/cache/tmp CGO_ENABLED=0 GOTOOLCHAIN=local GOMAXPROCS=2 \
   go build -p 1 -trimpath -ldflags="-s -w" -o /out/bin/frontend.new .
 chmod 0755 /out/bin/frontend.new
 mv -f /out/bin/frontend.new /out/bin/frontend
