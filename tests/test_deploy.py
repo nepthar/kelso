@@ -6,7 +6,6 @@ import pytest
 
 import kelso.cli.deploy
 import kelso.cli.remote
-from kelso.lib.bundle import load_bundle
 from kelso.lib.configflow import (
   ConfigField,
   ConfigRequest,
@@ -275,19 +274,3 @@ def test_loading_a_bundle_with_a_link_it_cannot_copy_says_which(
   assert says.format(link=link, target=target) in loaded.stderr
   assert "Traceback" not in loaded.stderr
   assert not (kelso_env.run_root / APP).exists()
-
-
-def test_deploy_files_include_build_folders(tmp_path):
-  bundle = tmp_path / "net.klso.built.klso"
-  bundle.mkdir()
-  (bundle / "manifest.toml").write_text(
-    '[app]\nversion = "1.0"\nnetwork_mode = "open"\n'
-    '[volumes]\ngw = { kind = "app" }\n'
-    '[run.main]\nimage = "alpine:3"\n'
-    '[run.proxy]\nbuild = "fe"\n'
-  )
-  (bundle / "gw").mkdir()
-  (bundle / "fe").mkdir()
-  (bundle / "fe" / "Dockerfile").write_text("FROM alpine:3\n")
-  spec = load_bundle(bundle).app_spec()
-  assert kelso.cli.deploy._files(bundle, spec) == ["manifest.toml", "gw", "fe"]

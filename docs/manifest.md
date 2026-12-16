@@ -46,8 +46,7 @@ reach each other by unit name as hostname, on a private network kelso creates.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `image` | string | `image` or `build` | Pin a tag. With `latest`, kelsod checks daily for a newer build, `kelso ps` shows `(newer image)`, and `kelso update` pulls it. |
-| `build` | string | `image` or `build` | A folder in the bundle holding a `Dockerfile`, as in `"web"`, to build the image from instead. See [Building an image](#building-an-image). |
+| `image` | string | **required** | Pin a tag. With `latest`, kelsod checks daily for a newer build, `kelso ps` shows `(newer image)`, and `kelso update` pulls it. |
 | `cmd` | list of strings | image default | Overrides the image's command. Passed as written: a `$VAR` is the container's to expand, not kelso's or compose's. |
 | `volumes` | `{ <volume> = "<path in container>" }` | `{}` | Every name must be declared in `[volumes]`. Nothing may go under `/kelso` (reserved). |
 | `env` | `{ KEY = "value" }` | `{}` | `${…}` placeholders are substituted; see [Substitution in `env`](#substitution-in-env). |
@@ -71,31 +70,6 @@ env     = { MONGO_HOST = "unifi-db", MONGO_PASS = "${mongo_pass}" }
 image   = "docker.io/mongo:8.0.11"
 volumes = { db_data = "/data/db" }
 ```
-
-### Building an image
-
-`build = "web"` builds the unit's image on the host, with docker, from the
-bundle's `web/` folder. The folder must be inside the bundle: no `..`, no
-leading `/`, and no link out of it. Its folder names may use only letters,
-digits, `.`, `_` and `-`. `kelso load` refuses one without a `Dockerfile`. A
-`.klso.md` bundle holds the folder as text blocks under it, as in
-`klso_path="web/Dockerfile"`; a binary file needs a bundle folder.
-
-The image is named `kelso-<app>-<unit>:<digest>`, lowercased, with each run of
-other characters as `-`, such as `kelso-net-klso-photos-web:3f0bc59452e5`. The
-digest is taken over every file in the folder: its name, bytes and mode, or
-where it links. The first start builds it, and a
-start reuses it until the folder changes. A loaded app builds from its copy
-under `app_bundle/`; a `--dev` app builds from the bundle folder itself, so an
-edit followed by `kelso restart` builds again. `kelso update` builds before it
-stops the app, with `--pull` for a newer base image, so a failed build leaves
-the app running. `kelso cleanup` keeps each loaded app's current build and
-lists older ones.
-
-The build runs the Dockerfile's steps on the host under docker's default
-network, so it can reach any internet or LAN host, unlogged, whatever the app's
-network mode. The access card says so, and marks it DANGER when the app is in
-`restrict` or `ask` mode.
 
 ## `[volumes]`
 
@@ -798,7 +772,7 @@ soft = 10032
 hard = 10032
 ```
 
-**Keys kelso generates are refused:** `image`, `build`, `volumes`, `ports`, `labels`,
+**Keys kelso generates are refused:** `image`, `volumes`, `ports`, `labels`,
 `environment`, `command`, `hostname`, `restart`, `network_mode`,
 `healthcheck`, `mem_limit`, `cpus`, and `dns` and `networks` (kproxy needs
 them). Use the manifest fields instead.
@@ -855,9 +829,8 @@ kelso load <app>         # parse errors, one list, with the key that caused each
 
 `kelso check` reads a bundle folder or `.klso.md` file and lists its problems
 together: a manifest kelso would refuse, an `app` volume whose files are
-missing, a `build =` folder missing its `Dockerfile`, a link that loading would
-refuse, a start script missing or not executable. It exits 1 when there are
-any. Warnings are guesses and exit 0: an image with no version, a server that
+missing, a link that loading would refuse, a start script missing or not
+executable. It exits 1 when there are any. Warnings are guesses and exit 0: an image with no version, a server that
 seems to listen on loopback, a route on a port nothing in the bundle mentions.
 `--json` prints both lists as `{subject, message}` records.
 

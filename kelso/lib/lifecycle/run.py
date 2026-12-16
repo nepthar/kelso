@@ -100,7 +100,7 @@ def start(
 
     if not paths.compose_path.is_file():
       raise ValueError(f"App {app} is not loaded; run `kelso load {app}` first")
-    compose = write_compose(spec, run_data, ctx)
+    write_compose(spec, run_data, ctx)
 
     store = ctx.app_store(app)
     store.clear_flags(ROUTES_UNPUBLISHED)
@@ -117,16 +117,13 @@ def start(
     # loading does not touch these -- takes effect now.
     link_host_volumes(spec, run_data)
     write_kproxy_rules(run_data)
-    for name, service in compose["services"].items():
-      if "build" not in service or image_exists(service["image"]):
-        continue
-      if name == kproxy.KPROXY_SERVICE:
-        logger.info(
-          "Building kproxy, the proxy apps behind kproxy reach the network "
-          "through. This happens once per kelso version and takes about a minute."
-        )
-      else:
-        logger.info("Building %s's %s image from its source in the bundle.", app, name)
+    if run_data.restricted is not None and not image_exists(
+      kproxy.image_tag(run_data.restricted.source)
+    ):
+      logger.info(
+        "Building kproxy, the proxy apps behind kproxy reach the network through. "
+        "This happens once per kelso version and takes about a minute."
+      )
 
     try:
       docker_run_command(

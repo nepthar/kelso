@@ -128,9 +128,7 @@ class AppPort:
 @dataclass(frozen=True)
 class AppRunUnit:
   hostname: str
-  image: str | None
-  # A folder in the bundle, as the manifest wrote it; set exactly when image is not.
-  build: str | None
+  image: str
   command: tuple[str, ...] | None
   environment: Mapping[str, str]
   volumes: Mapping[str, BoundVolume]
@@ -311,7 +309,6 @@ def _resolve_run_units(
     run_units[run_unit_name] = AppRunUnit(
       hostname=run_unit_name,
       image=run_entry.image,
-      build=run_entry.build,
       command=tuple(run_entry.cmd) if run_entry.cmd else None,
       environment=run_env,
       volumes={

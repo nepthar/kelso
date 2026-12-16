@@ -29,7 +29,7 @@ def check_images(ctx: KelsoCtx) -> dict[AppID, list[str]]:
       logger.warning("Skipped %s: %s", app, e)
       continue
     if spec is not None:
-      by_app[app] = {u.image for u in spec.run_units.values() if u.image}
+      by_app[app] = {unit.image for unit in spec.run_units.values()}
 
   newer: dict[str, bool | None] = {}
   for image in sorted(set().union(*by_app.values())):

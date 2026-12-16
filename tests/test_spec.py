@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from kelso.lib.manifest import ConfigError, RunEntry, VolumeEntry
+from kelso.lib.manifest import ConfigError, VolumeEntry
 from kelso.lib.options import APP_OPTIONS
 from kelso.lib.spec import (
   KELSO_APP_ID_LABEL,
@@ -463,27 +463,9 @@ run_unit = "missing"
 @pytest.mark.parametrize(
   "src", ["/etc", "../x", "a/../../x", "a/../b", "./a", "a//b", "a/", "", "a\\..\\b"]
 )
-@pytest.mark.parametrize(
-  "entry",
-  [lambda src: VolumeEntry(kind="app", src=src), lambda src: RunEntry(build=src)],
-)
-def test_a_path_outside_the_bundle_is_refused(src, entry):
+def test_app_volume_src_outside_the_bundle_is_refused(src):
   with pytest.raises(ValidationError, match="inside the bundle"):
-    entry(src)
-
-
-@pytest.mark.parametrize(
-  "build", ["${A:-..}", "%{if true}..%{endif}", "web/${X}", "my web", "web:1"]
-)
-def test_a_build_folder_name_compose_would_expand_is_refused(build):
-  with pytest.raises(ValidationError, match="only letters, digits"):
-    RunEntry(build=build)
-
-
-@pytest.mark.parametrize("given", [{}, {"image": "alpine:3", "build": "web"}])
-def test_a_run_unit_gives_an_image_or_a_build_folder(given):
-  with pytest.raises(ValidationError, match='image = .* or build = "<folder>"'):
-    RunEntry(**given)
+    VolumeEntry(kind="app", src=src)
 
 
 def test_app_volume_src_may_be_a_nested_path():

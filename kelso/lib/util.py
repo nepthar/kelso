@@ -1,9 +1,6 @@
-import hashlib
 import os
 import re
-import stat
 import string
-from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
@@ -98,30 +95,3 @@ def path_size(path: Path) -> int:
   if path.is_file():
     return path.stat().st_size
   return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
-
-
-def _raise(error: OSError) -> None:
-  raise error
-
-
-# Changes whenever what `docker build` would be sent changes: names, bytes and
-# modes. Links count as their text, since docker sends them unfollowed.
-def folder_digest(source: Path, keep: Callable[[Path], bool] = lambda _: True) -> str:
-  entries = []
-  for top, dirs, files in os.walk(source, onerror=_raise):
-    entries += [Path(top, name) for name in dirs + files]
-  digest = hashlib.sha256()
-  for path in sorted(entries):
-    rel = path.relative_to(source)
-    if not keep(rel):
-      continue
-    info = path.lstat()
-    if stat.S_ISLNK(info.st_mode):
-      data = os.readlink(path).encode()
-    elif stat.S_ISREG(info.st_mode):
-      with path.open("rb") as f:
-        data = hashlib.file_digest(f, "sha256").digest()
-    else:
-      data = b""
-    digest.update(f"{rel}\0{info.st_mode:o}\0".encode() + data + b"\0")
-  return digest.hexdigest()[:12]

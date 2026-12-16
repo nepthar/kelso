@@ -182,7 +182,7 @@ def _container_lines(
     if doing is not None:
       line += f": {doing.get(name, 'not running')}"
     if images:
-      line += f", image={unit.image}" if unit.image else f", build={unit.build}"
+      line += f", image={unit.image}"
     lines.append(line)
   return lines
 

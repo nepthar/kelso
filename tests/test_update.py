@@ -3,7 +3,6 @@ import shlex
 import shutil
 
 import pytest
-import yaml
 
 APP = "upd-app"
 
@@ -18,21 +17,10 @@ cmd   = ["sleep", "infinity"]
 """
 
 
-def write_bundle(
-  kelso_env, version: str, tag: str = "latest", app: str = APP, *, build: bool = False
-) -> None:
+def write_bundle(kelso_env, version: str, tag: str = "latest", app: str = APP) -> None:
   bundle = kelso_env.local_repo / f"{app}.klso"
   bundle.mkdir(exist_ok=True)
-  manifest = MANIFEST.format(version=version, tag=tag)
-  if build:
-    manifest = manifest.replace(f'image = "alpine:{tag}"', 'build = "web"')
-    (bundle / "web").mkdir(exist_ok=True)
-    (bundle / "web" / "Dockerfile").write_text(f"FROM alpine:{tag}\n")
-  (bundle / "manifest.toml").write_text(manifest)
-
-
-def _compose(kelso_env) -> dict:
-  return yaml.safe_load((kelso_env.run_root / APP / "compose.yml").read_text())
+  (bundle / "manifest.toml").write_text(MANIFEST.format(version=version, tag=tag))
 
 
 def docker_calls(kelso_env) -> list[list[str]]:
@@ -40,11 +28,10 @@ def docker_calls(kelso_env) -> list[list[str]]:
   return [json.loads(line)["args"] for line in lines]
 
 
-@pytest.mark.parametrize("build", [False, True])
-def test_update_fetches_first_then_backs_up_and_restarts(kelso_env, build):
-  write_bundle(kelso_env, "1.0", build=build)
+def test_update_pulls_first_then_backs_up_and_restarts(kelso_env):
+  write_bundle(kelso_env, "1.0")
   assert kelso_env.run("start", APP).returncode == 0
-  write_bundle(kelso_env, "1.1", tag="3.20", build=build)
+  write_bundle(kelso_env, "1.1", tag="3.20")
   assert "1.0 (1.1 available)" in kelso_env.run("ps").stdout
 
   updated = kelso_env.run("update", APP)
@@ -53,11 +40,9 @@ def test_update_fetches_first_then_backs_up_and_restarts(kelso_env, build):
   assert "Restarted upd-app" in updated.stdout
 
   calls = docker_calls(kelso_env)
-  image = _compose(kelso_env)["services"]["main"]["image"]
-  fetched = ["build", "--pull", "-t", image] if build else ["pull", "alpine:3.20"]
-  fetch = next(i for i, c in enumerate(calls) if c[:4] == fetched[:4])
+  pull = calls.index(["pull", "alpine:3.20"])
   down = next(i for i, c in enumerate(calls) if c[:2] == ["compose", "down"])
-  assert fetch < down
+  assert pull < down
   compose = [c for c in calls if c[0] == "compose"]
   assert compose[-1][:3] == ["compose", "up", "-d"]
 
@@ -199,41 +184,6 @@ def test_update_refuses_a_source_that_no_longer_parses(kelso_env):
   assert not (kelso_env.root / "backups" / "config").exists()
   assert not any(c[:2] == ["compose", "down"] for c in docker_calls(kelso_env))
   assert "invalid" in kelso_env.run("repo", "list").stdout
-
-
-@pytest.mark.parametrize(
-  ("breaks", "says"),
-  [
-    ("rm", "has no Dockerfile. Add one, or fix build."),
-    ("docker", "docker build failed"),
-  ],
-)
-def test_a_build_that_fails_leaves_the_app_running(
-  kelso_env, monkeypatch, breaks, says
-):
-  import importlib
-
-  from kelso.lib.docker import DockerError
-
-  update = importlib.import_module("kelso.lib.lifecycle.update")
-  write_bundle(kelso_env, "1.0", build=True)
-  assert kelso_env.run("start", APP).returncode == 0
-  write_bundle(kelso_env, "1.1", tag="3.20", build=True)
-  if breaks == "rm":
-    (kelso_env.local_repo / f"{APP}.klso" / "web" / "Dockerfile").unlink()
-  else:
-
-    def failing(tag, context, platform):
-      raise DockerError(["build"], 1, "")
-
-    monkeypatch.setattr(update, "build_image", failing)
-
-  refused = kelso_env.run("update", APP)
-  assert refused.returncode == 1
-  assert says in refused.stderr
-  assert not any(c[:2] == ["compose", "down"] for c in docker_calls(kelso_env))
-  assert not (kelso_env.root / "backups" / "config").exists()
-  assert "running" in kelso_env.run("ps").stdout
 
 
 def test_an_update_to_the_same_version_says_it_reloaded(kelso_env):

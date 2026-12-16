@@ -12,7 +12,6 @@ from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle import load
 from kelso.lib.lifecycle.run import blank_env
-from kelso.lib.run_layout import build_tag
 
 BASIC = "net.klso.basic-features"
 
@@ -230,141 +229,48 @@ def test_a_dangling_volume_kind_link_blocks_load(kelso_env):
   assert not missing.exists()
 
 
-BUILT = "built"
-BUILT_MANIFEST = """\
+LINKED = "linked"
+LINKED_MANIFEST = """\
 [app]
 version = "1"
 network_mode = "open"
 
 [run.main]
-build = "web"
+image = "alpine:3"
 """
 
 
-def _write_built(kelso_env, kind: str, text: str = "one") -> Path:
-  if kind == "md":
-    bundle = kelso_env.local_repo / f"{BUILT}.klso.md"
-    bundle.write_text(
-      f'```toml klso_path="manifest.toml"\n{BUILT_MANIFEST}```\n\n'
-      '```docker klso_path="web/Dockerfile"\nFROM alpine:3\n```\n\n'
-      f'```text klso_path="web/app.txt"\n{text}\n```\n'
-    )
-    return bundle
-  bundle = _write_bundle(kelso_env, BUILT, BUILT_MANIFEST)
-  (bundle / "web").mkdir(exist_ok=True)
-  (bundle / "web" / "Dockerfile").write_text("FROM alpine:3\n")
-  (bundle / "web" / "app.txt").write_text(text)
-  return bundle
-
-
-def _load_built(kelso_env, kind: str, bundle: Path):
-  if kind == "dev":
+def _load_linked(kelso_env, link: str, *, dev: bool):
+  bundle = _write_bundle(kelso_env, LINKED, LINKED_MANIFEST)
+  outside = kelso_env.root / "elsewhere"
+  outside.mkdir()
+  (outside / "leak").write_text("host secret")
+  if link == "web/lib":
+    (bundle / "shared").mkdir()
+    (bundle / "shared" / "leak").symlink_to(outside / "leak")
+    (bundle / "web").mkdir()
+    (bundle / "web" / "lib").symlink_to("../shared")
+  else:
+    (bundle / link).parent.mkdir(parents=True, exist_ok=True)
+    (bundle / link).symlink_to(outside / "leak")
+  if dev:
     kelso_env.config.write_text("dev_mode = true\n" + kelso_env.config.read_text())
     return kelso_env.run("load", "--dev", str(bundle))
   return kelso_env.run("load", str(bundle))
 
 
-@pytest.mark.parametrize("kind", ["folder", "md", "dev"])
-def test_a_built_unit_builds_from_its_bundle_and_a_dev_edit_rebuilds(kelso_env, kind):
-  bundle = _write_built(kelso_env, kind)
-  loaded = _load_built(kelso_env, kind, bundle)
-  assert loaded.returncode == 0, loaded.stderr
-  started = kelso_env.run("start", BUILT)
-  assert "main, build=web" in started.stdout
-
-  service = _compose(kelso_env, BUILT)["services"]["main"]
-  context = str(bundle / "web") if kind == "dev" else "./app_bundle/web"
-  assert service["build"] == {"context": context}
-  assert service["pull_policy"] == "never"
-  assert service["image"].startswith("kelso-built-main:")
-
-  _write_built(kelso_env, kind, text="two")
-  assert kelso_env.run("restart", BUILT).returncode == 0
-  rebuilt = _compose(kelso_env, BUILT)["services"]["main"]["image"]
-  assert (rebuilt != service["image"]) == (kind == "dev")
-
-
-@pytest.mark.parametrize(
-  "change",
-  [
-    lambda web: (web / "app.txt").write_text("two"),
-    lambda web: (web / "app.txt").rename(web / "other.txt"),
-    lambda web: (web / "app.txt").chmod(0o755),
-    lambda web: (web / "empty").mkdir(),
-    lambda web: (web / "link").unlink() or (web / "link").symlink_to("Dockerfile"),
-  ],
-)
-def test_any_change_docker_would_see_changes_the_tag(tmp_path, change):
-  web = tmp_path / "web"
-  web.mkdir()
-  (web / "Dockerfile").write_text("FROM alpine:3\n")
-  (web / "app.txt").write_text("one")
-  (web / "link").symlink_to("app.txt")
-  before = build_tag("demo", "main", web)
-
-  change(web)
-  assert build_tag("demo", "main", web) != before
-
-
-@pytest.mark.parametrize(
-  ("kind", "breaks", "says"),
-  [
-    (
-      kind,
-      "no folder",
-      "[run.main] build: {web} is not a folder. Add it, or fix build.",
-    )
-    for kind in ("folder", "dev")
-  ]
-  + [
-    (kind, "no Dockerfile", "[run.main] build: {web} has no Dockerfile. Add one")
-    for kind in ("folder", "dev")
-  ]
-  + [
-    ("folder", breaks, "outside the bundle. Remove the link, or copy what it")
-    for breaks in ("folder", "Dockerfile", "file in it", "linked folder")
-  ]
-  + [
-    ("dev", breaks, "outside the bundle. Copy what it builds from into the bundle")
-    for breaks in ("folder", "Dockerfile")
-  ],
-)
-def test_a_build_folder_kelso_cannot_use_is_refused(kelso_env, kind, breaks, says):
-  web = _write_built(kelso_env, kind) / "web"
-  outside = kelso_env.root / "elsewhere"
-  if breaks == "no folder":
-    shutil.rmtree(web)
-  elif breaks == "no Dockerfile":
-    (web / "Dockerfile").unlink()
-  elif breaks == "file in it":
-    outside.write_text("host secret")
-    (web / "leak").symlink_to(outside)
-  elif breaks == "linked folder":
-    outside.write_text("host secret")
-    (web.parent / "shared").mkdir()
-    (web.parent / "shared" / "leak").symlink_to(outside)
-    (web / "lib").symlink_to("../shared")
-  else:
-    moved = web if breaks == "folder" else web / "Dockerfile"
-    moved.rename(outside)
-    moved.symlink_to(outside)
-
-  refused = _load_built(kelso_env, kind, web.parent)
+@pytest.mark.parametrize("link", ["web/leak", "web/lib"])
+def test_a_link_out_of_the_bundle_is_refused(kelso_env, link):
+  refused = _load_linked(kelso_env, link, dev=False)
   assert refused.returncode == 1
-  assert says.format(web=web) in refused.stderr
-  assert not (kelso_env.run_root / BUILT).exists()
+  assert "outside the bundle. Remove the link, or copy what it" in refused.stderr
+  assert not (kelso_env.run_root / LINKED).exists()
 
 
-# docker build copies a link as a link, so only a copy kelso makes can leak.
+# A --dev load copies only the manifest, so links in the bundle leak nothing.
 @pytest.mark.parametrize("link", [".venv/bin/python", "web/leak", "web/lib"])
 def test_a_dev_bundle_may_link_out(kelso_env, link):
-  bundle = _write_built(kelso_env, "dev")
-  outside = kelso_env.root / "elsewhere"
-  outside.mkdir()
-  (outside / "leak").write_text("host secret")
-  (bundle / link).parent.mkdir(parents=True, exist_ok=True)
-  (bundle / link).symlink_to(outside if link == "web/lib" else outside / "leak")
-  loaded = _load_built(kelso_env, "dev", bundle)
+  loaded = _load_linked(kelso_env, link, dev=True)
   assert loaded.returncode == 0, loaded.stderr
 
 
@@ -386,36 +292,6 @@ def test_compose_variables_are_blanked_but_literal_dollars_are_not(
 ):
   (tmp_path / "compose.yml").write_text(f"x: {text}\n")
   assert blank_env(tmp_path) == dict.fromkeys(blanked, "")
-
-
-def test_klso_md_missing_dockerfile_does_not_overwrite_loaded_app(kelso_env):
-  bundle = kelso_env.root / "mdbuild.klso.md"
-  good = (
-    '```toml klso_path="manifest.toml"\n'
-    '[app]\nversion = "1.0.0"\nnetwork_mode = "open"\n'
-    '[run.main]\nbuild = "web"\n```\n'
-    '```docker klso_path="web/Dockerfile"\nFROM alpine:3\n```\n'
-  )
-  bundle.write_text(good)
-  assert kelso_env.run("load", str(bundle)).returncode == 0
-  before = (
-    kelso_env.root / "var" / "run" / "mdbuild" / "app_bundle" / "web" / "Dockerfile"
-  ).read_text()
-
-  broken = (
-    '```toml klso_path="manifest.toml"\n'
-    '[app]\nversion = "1.0.0"\nnetwork_mode = "open"\n'
-    '[run.main]\nbuild = "web"\n```\n'
-    '```txt klso_path="web/note.txt"\nhello\n```\n'
-  )
-  bundle.write_text(broken)
-  failed = kelso_env.run("load", str(bundle))
-  assert failed.returncode == 1
-  assert "has no Dockerfile" in failed.stderr
-  after = (
-    kelso_env.root / "var" / "run" / "mdbuild" / "app_bundle" / "web" / "Dockerfile"
-  ).read_text()
-  assert after == before
 
 
 def test_app_volumes_are_mounted_read_only(kelso_env):

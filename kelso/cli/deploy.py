@@ -15,7 +15,6 @@ from kelso.lib.config import REPOS_DIR
 from kelso.lib.configflow import ConfigRequest, request_from_view
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.repo import LOCAL_REPO
-from kelso.lib.run_layout import build_contexts
 from kelso.lib.spec import AppSpec
 
 logger = logging.getLogger("kelso.cli")
@@ -172,15 +171,7 @@ def _files(source: Path, spec: AppSpec) -> list[str]:
         f"[volumes.{name}] names {src}, which is not in {source}. "
         f"Nothing was copied; add it or fix the volume's src."
       )
-    if src not in files:
-      files.append(src)
-  try:
-    build_contexts(spec, source)
-  except ValueError as e:
-    raise Refused(f"{e}\nNothing was copied.") from e
-  for unit in spec.run_units.values():
-    if unit.build is not None and unit.build not in files:
-      files.append(unit.build)
+    files.append(src)
   return files
 
 

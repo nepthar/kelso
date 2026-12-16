@@ -538,7 +538,6 @@ def _units(
       {
         "name": name,
         "image": unit.image,
-        "build": unit.build,
         "restart": unit.restart,
         "state": _unit_state(container),
         "container_name": container.name if container else None,

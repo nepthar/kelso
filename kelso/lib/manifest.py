@@ -71,14 +71,6 @@ class AppSection(BaseModel):
     return value
 
 
-def _check_in_bundle(key: str, path: str, example: str) -> None:
-  if "\\" in path or any(part in ("", ".", "..") for part in path.split("/")):
-    raise ValueError(
-      f"{key}: {path!r} must be a path inside the bundle, like {example}: no "
-      "leading or trailing /, and no . or .. parts"
-    )
-
-
 class VolumeEntry(BaseModel):
   model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
@@ -92,7 +84,12 @@ class VolumeEntry(BaseModel):
     if self.src and self.kind != "app":
       raise ValueError("src: can only be set for app volumes")
     if self.src is not None:
-      _check_in_bundle("src", self.src, '"ui" or "conf/app.toml"')
+      parts = self.src.split("/")
+      if "\\" in self.src or any(part in ("", ".", "..") for part in parts):
+        raise ValueError(
+          f"src: {self.src!r} must be a path inside the bundle, like "
+          '"ui" or "conf/app.toml": no leading or trailing /, and no . or .. parts'
+        )
     return self
 
 
@@ -189,7 +186,6 @@ class PortEntry(BaseModel):
 _COMPOSE_MANAGED_KEYS = frozenset(
   {
     "image",
-    "build",
     "hostname",
     "command",
     "environment",
@@ -253,8 +249,7 @@ _MEM_LIMIT = r"^[1-9][0-9]*(b|k|m|g|kb|mb|gb)$"
 class RunEntry(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
-  image: str | None = None
-  build: str | None = None
+  image: str
   cmd: list[str] | None = None
   volumes: dict[Identifier, str] = Field(default_factory=dict)
   env: dict[Identifier, str] = Field(default_factory=dict)
@@ -268,23 +263,6 @@ class RunEntry(BaseModel):
   mem_limit: str | None = Field(default=None, pattern=_MEM_LIMIT)
   cpus: float | None = Field(default=None, gt=0)
   compose: dict[str, Any] = Field(default_factory=dict)
-
-  @model_validator(mode="after")
-  def check_image_or_build(self) -> Self:
-    if (self.image is None) == (self.build is None):
-      raise ValueError(
-        'give either image = "<image:tag>" or build = "<folder>", a folder in '
-        "the bundle holding a Dockerfile"
-      )
-    if self.build is not None:
-      _check_in_bundle("build", self.build, '"web" or "src/server"')
-      # Compose, then buildx bake, expand templates in a build path.
-      if not re.fullmatch(r"[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*", self.build):
-        raise ValueError(
-          f"build: {self.build!r} may use only letters, digits, ., _ and - "
-          "in each folder name"
-        )
-    return self
 
   @model_validator(mode="after")
   def check_compose_keys(self) -> Self:
