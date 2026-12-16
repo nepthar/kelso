@@ -79,12 +79,11 @@ metrics = { port = "8002", type = "prometheus", desc = "Request and sign-in coun
 
 # Compiles the frontend into fe_bin, or does nothing if it is up to date.
 [run.build]
-image     = "golang:1.27.3-alpine@sha256:fa3d596898d9f126af7c01d14ee7597bab3f39cccf392ef36b69fe77cd681f18"
-cmd       = ["/src/build.sh"]
-restart   = "no"
-mem_limit = "512m"
-volumes   = { fe = "/src", fe_bin = "/out", go_cache = "/cache" }
-env       = { GOCACHE = "/cache/build", GOMODCACHE = "/cache/mod" }
+image   = "golang:1.27.3-alpine@sha256:fa3d596898d9f126af7c01d14ee7597bab3f39cccf392ef36b69fe77cd681f18"
+cmd     = ["/src/build.sh"]
+restart = "no"
+volumes = { fe = "/src", fe_bin = "/out", go_cache = "/cache" }
+env     = { GOCACHE = "/cache/build", GOMODCACHE = "/cache/mod" }
 
 [run.build.compose]
 # Root, so the frontend it leaves in fe_bin's sticky folder is one proxy, as

@@ -13,7 +13,7 @@ if [ -f /out/frontend ] && [ "$(cat /out/frontend.hash 2>/dev/null)" = "$hash" ]
   exit 0
 fi
 echo "Compiling the frontend. On a Raspberry Pi this can take a few minutes."
-# Low parallelism keeps the compile under the unit's mem_limit.
+# Low parallelism leaves memory for the other apps on a small host.
 CGO_ENABLED=0 GOTOOLCHAIN=local GOMAXPROCS=2 \
   go build -p 1 -trimpath -ldflags="-s -w" -o /out/frontend.new .
 chmod 0755 /out/frontend.new
