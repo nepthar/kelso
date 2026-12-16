@@ -39,6 +39,7 @@ func TestRuleMatching(t *testing.T) {
 		{whenDoc{Path: "/WP-", PathIs: "prefix"}, true},
 		{whenDoc{Path: "/%77p-login.php", PathIs: "exact"}, true},
 		{whenDoc{Path: "/wp-login.php/", PathIs: "exact"}, false},
+		{whenDoc{Path: "/wp-login.php?action=x", PathIs: "exact"}, false},
 		{whenDoc{UserAgent: "SQLMap"}, true},
 		{whenDoc{UserAgent: "curl"}, false},
 		{whenDoc{Addresses: []string{"203.0.113.0/24"}, Hosts: []string{"photos.example.com"}, Methods: []string{"POST"}, Path: "/wp-", PathIs: "prefix", UserAgent: "sqlmap"}, true},
@@ -395,13 +396,5 @@ func TestPlanRelayRespectsMaxMessageSize(t *testing.T) {
 	reg := tunnel.Registration{Revision: 1, Names: names, Filters: p.timed(now)}
 	if err := tunnel.WriteMessage(&buf, reg); err != nil {
 		t.Fatalf("planned registration exceeded WriteMessage limit: %v", err)
-	}
-}
-
-func TestCompileWhenRejectsQueryAndFragment(t *testing.T) {
-	for _, bad := range []string{"/wp-login.php?action=register", "/page#frag"} {
-		if _, err := compileWhen(whenDoc{Path: bad, PathIs: "exact"}); err == nil {
-			t.Errorf("compileWhen(%q): expected error", bad)
-		}
 	}
 }

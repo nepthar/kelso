@@ -178,8 +178,6 @@ func compileWhen(d whenDoc) (*when, error) {
 		return nil, errors.New("path_is needs a path")
 	case d.Path != "" && !strings.HasPrefix(d.Path, "/"):
 		return nil, fmt.Errorf("path %q does not start with /", d.Path)
-	case strings.ContainsAny(d.Path, "?#"):
-		return nil, fmt.Errorf("path %q must not include a query (?...) or fragment (#...): rules do not match the query", d.Path)
 	case d.Path != "" && d.PathIs != "prefix" && d.PathIs != "exact":
 		return nil, fmt.Errorf("path_is %q must be \"prefix\" or \"exact\"", d.PathIs)
 	case len([]rune(d.Path)) > maxRuleText:
