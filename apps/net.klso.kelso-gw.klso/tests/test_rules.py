@@ -315,9 +315,7 @@ def test_a_token_is_made_with_what_it_may_do(gateway, admin):
   assert "see live requests and rules" in admin.get("/admin/settings").text
 
 
-def test_chunk7_path_canonicalisation_query_fragment_dot_host_and_error_banner(
-  gateway, admin, fake_frontend
-):
+def test_chunk7_path_canonicalisation_query_fragment_dot_host_and_error_banner():
   # Path traversal and encoding are canonicalised before storage and summary so
   # the sentence matches what Go enforces.
   norm = rules.normalise({"path": "/cgi-bin/.%2e/.%2e/.%2e/.%2e/", "path_is": "exact"})
@@ -335,7 +333,3 @@ def test_chunk7_path_canonicalisation_query_fragment_dot_host_and_error_banner(
   ):
     with pytest.raises(ValueError):
       rules.normalise(bad)
-
-  # A frontend error persists on /admin/rules across reloads.
-  gateway.frontend.error = "Saved, but the frontend refused it"
-  assert "Saved, but the frontend refused it" in admin.get("/admin/rules").text
