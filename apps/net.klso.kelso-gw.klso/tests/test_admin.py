@@ -327,6 +327,8 @@ def test_route_api_auth_crud_and_conflicts(gateway, api):
   for sub in ("my_app", "-app", "app-", "a" * 64, "admin-my_route-x", "a..b"):
     refused = api.put(f"/api/routes/{sub}", json=payload)
     assert refused.status_code == 400 and "is not a host name" in refused.text
+  refused = api.put("/api/routes/other", json=payload | {"app": " "})
+  assert refused.status_code == 403 and "cannot be empty" in refused.text
   for bad in (
     *({"address": a} for a in ("nas/x", "a b", "u@h", "h?x", "", "a:b", "fe80::1%en0")),
     *({"port": p} for p in (-1, 0, 65536)),
@@ -405,6 +407,7 @@ def test_admin_refuses_a_bad_route_and_removes_a_kelso_route(gateway, admin):
   add_mealie(gateway)
   for bad in (
     {"subdomain": "a b", "address": "10.0.0.20", "port": "80"},
+    {"subdomain": ".".join(["a" * 60] * 4), "address": "10.0.0.20", "port": "80"},
     {"subdomain": "home", "address": "10.0.0.20", "port": "80"},
     {"subdomain": "mealie", "address": "10.0.0.20", "port": "80"},
     {"subdomain": "nas", "address": "http://x/", "port": "80"},

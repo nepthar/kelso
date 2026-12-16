@@ -101,8 +101,8 @@ def build_api_router(gw) -> APIRouter:
   # A token sets `sign_in` only with an address: otherwise this host's kelsod
   # would hand its own app's sign-in to the token's route.
   def _token_refusal(who: str, body: RoutePayload) -> str | None:
-    if "@" in body.app:
-      return "An app id cannot hold @."
+    if "@" in body.app or not body.app.strip():
+      return "An app id cannot be empty or hold @."
     if body.sign_in and not store.token_address(who):
       return "A token sets sign_in only when it has a kelso host's address."
     if body.app.startswith(apps.OWN):
@@ -132,7 +132,7 @@ def build_api_router(gw) -> APIRouter:
         {"error": f"This gateway serves {cfg.domain!r}, not {dom!r}"},
         status_code=400,
       )
-    if not apps.SUBDOMAIN.fullmatch(sub) or len(f"{sub}.{dom}") > 253:
+    if not apps.host_ok(sub, dom):
       return JSONResponse(
         {
           "error": f"{sub}.{dom} is not a host name: use lower-case letters, "

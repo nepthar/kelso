@@ -268,7 +268,7 @@ func (rt *routing) admits(v *visit) bool {
 // keeps is whether v's open request may go on. A new direct request from the
 // internet to an app that is off is /forward-auth's to refuse, with the reason.
 func (rt *routing) keeps(v *visit, now time.Time) bool {
-	return rt.admits(v) && (v.origin == "lan" || rt.offered[v.host]) && rt.blockedBy(v, now) == nil
+	return rt.admits(v) && (v.origin == "lan" || v.host == rt.authHost || rt.offered[v.host]) && rt.blockedBy(v, now) == nil
 }
 
 func (f *Frontend) newVisit(r *http.Request, rt *routing) *visit {

@@ -560,7 +560,7 @@ def build_admin(gw) -> FastAPI:
   ):
     sub, address = subdomain.strip().lower(), address.strip().strip("[]")
     try:
-      if not apps.SUBDOMAIN.fullmatch(sub):
+      if not apps.host_ok(sub, cfg.domain):
         raise ValueError(
           "A name is letters, digits and dashes, such as nas or tv.media."
         )

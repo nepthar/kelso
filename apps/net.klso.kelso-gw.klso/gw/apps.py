@@ -278,7 +278,11 @@ def app_name(app_id: str) -> str:
   return App(app_id).name
 
 
-# The frontend refuses its whole config over one upstream it cannot read.
+# The frontend refuses its whole config over one host or upstream it cannot read.
+def host_ok(sub: str, domain: str) -> bool:
+  return bool(SUBDOMAIN.fullmatch(sub)) and len(f"{sub}.{domain}") <= 253
+
+
 def upstream_problem(address: str, port: int) -> str:
   try:
     known = not ipaddress.ip_address(address).is_unspecified and "%" not in address

@@ -682,8 +682,17 @@ func TestSwitchingOffEndsDirectInternetConnections(t *testing.T) {
 	if resp.StatusCode != 101 {
 		t.Fatalf("websocket: %d", resp.StatusCode)
 	}
+	h.main.tick = 300 * time.Millisecond
+	signIn, err := h.client(false).Get("https://home.example.com/slow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer signIn.Body.Close()
 	doc.Hosts[1].Internet, doc.Hosts[1].Ask = false, true
 	h.mustPush(doc)
+	if body, err := io.ReadAll(signIn.Body); err != nil || !strings.HasSuffix(string(body), "piece 2\n") {
+		t.Errorf("a request to the sign-in host, cut by a push: %q %v", body, err)
+	}
 	c.SetDeadline(time.Now().Add(3 * time.Second))
 	if _, err := br.ReadByte(); err != io.EOF {
 		t.Errorf("a direct internet websocket after Internet went off: %v", err)

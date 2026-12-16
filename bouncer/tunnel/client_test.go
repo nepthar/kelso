@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -643,6 +644,7 @@ func TestCAARecheckDoesNotAdvanceRevision(t *testing.T) {
 
 // quic-go leaves a socket it was given to whoever made it.
 func TestEndedAndRefusedTunnelsCloseTheirSockets(t *testing.T) {
+	defer debug.SetGCPercent(debug.SetGCPercent(-1)) // a collection would close them
 	open := func() int {
 		fds, err := os.ReadDir("/dev/fd")
 		if err != nil {
