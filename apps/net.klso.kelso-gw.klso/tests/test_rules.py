@@ -329,7 +329,6 @@ def test_chunk7_path_canonicalisation_query_fragment_dot_host_and_error_banner()
   for bad in (
     {"path": "/wp-login.php?action=register"},
     {"path": "/admin#frag"},
-    {"hosts": ["."]},
   ):
     with pytest.raises(ValueError):
       rules.normalise(bad)

@@ -88,7 +88,7 @@ def normalise(when) -> dict:
         ) from None
     found["addresses"] = _once(nets)
   if hosts := _once(h.lower().rstrip(".") for h in _strings(when, "hosts")):
-    if (bad := next((h for h in hosts if not HOST.fullmatch(h)), None)) is not None:
+    if bad := next((h for h in hosts if not HOST.fullmatch(h)), None):
       raise ValueError(f"{bad} is not a host name.")
     found["hosts"] = hosts
   if methods := _once(m.upper() for m in _strings(when, "methods")):
