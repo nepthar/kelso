@@ -37,9 +37,10 @@ gateway: no one gets in until you make it a passcode or grant it to a domain
 account on the admin page, or turn its auth gateway off. An app routed here
 before the auth gateway was on by default keeps it off.
 
-kelso-gw's access card shows one DANGER item: it holds `kelso.sign_in`, which
-lets it ask kelsod to start app sign-ins for apps whose bundle declares
-`[sign_in.<route>]`. It never holds the admin socket.
+kelso-gw's access card shows two DANGER items. `kelso.sign_in` lets it ask
+kelsod to start app sign-ins for apps whose bundle declares
+`[sign_in.<route>]`. `kelso.app` lets it read recorded metrics and app icons.
+It never holds the admin socket.
 
 On Docker Desktop a socket cannot be mounted into a container. Set
 `sign_in_port = 9801` under `[kelsod]` in `config.toml`, restart kelsod, and
