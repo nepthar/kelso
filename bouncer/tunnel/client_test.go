@@ -383,6 +383,43 @@ func TestRefusedNames(t *testing.T) {
 	}
 }
 
+// A renewal during a passing DNS failure leaves one name refused on the new
+// tunnel; it must come back without a redial once DNS recovers.
+func TestRelayRefusalsAreCheckedAgain(t *testing.T) {
+	tunnel.SetCAARecheck(t, 100*time.Millisecond)
+	here := netip.MustParseAddr("203.0.113.10")
+	var dnsDown atomic.Bool
+	pki := testkit.New(t)
+	cert := certPtr(pki.Issue(t, "a.example.test", "b.example.test"))
+	r := startRelay(t, relay.Config{Roots: pki.Roots, VerifyDNS: true, PublicIPs: []netip.Addr{here},
+		LookupIP: func(_ context.Context, host string) ([]netip.Addr, error) {
+			if host == "b.example.test" && dnsDown.Load() {
+				return nil, errors.New("SERVFAIL")
+			}
+			return []netip.Addr{here}, nil
+		}})
+	c := startClient(t, r, cert, clientOpts{names: []string{"a.example.test", "b.example.test"}})
+	testkit.Eventually(t, "both names", func() bool {
+		return c.Status().Connected && nameState(c, "a.example.test").State == tunnel.Accepted && nameState(c, "b.example.test").State == tunnel.Accepted
+	})
+
+	since := c.Status().ConnectedSince
+	dnsDown.Store(true)
+	cert.Store(pki.Issue(t, "a.example.test", "b.example.test"))
+	c.CertificateChanged()
+	testkit.Eventually(t, "b refused on the new tunnel", func() bool {
+		return c.Status().ConnectedSince.After(since) && nameState(c, "b.example.test").State == tunnel.Refused
+	})
+
+	since = c.Status().ConnectedSince
+	dnsDown.Store(false)
+	testkit.Eventually(t, "b back", func() bool { return nameState(c, "b.example.test").State == tunnel.Accepted })
+	testkit.Eventually(t, "the revisions to settle", func() bool { s := c.Status(); return s.AppliedRevision == s.Revision })
+	if s := c.Status(); !s.ConnectedSince.Equal(since) || nameState(c, "a.example.test").State != tunnel.Accepted {
+		t.Fatalf("after DNS recovered: %+v", s)
+	}
+}
+
 func TestRenewedCertificateKeepsVisitors(t *testing.T) {
 	pki := testkit.New(t)
 	cert := certPtr(pki.Issue(t, "app.example.test"))

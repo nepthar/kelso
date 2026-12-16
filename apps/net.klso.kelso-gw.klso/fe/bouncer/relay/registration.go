@@ -296,7 +296,10 @@ func (r *Relay) apply(ctx context.Context, reg *registration, msg tunnel.Registr
 	}
 	r.mu.Unlock()
 
-	r.log.Printf("home %s: revision %d serves %s; %d filters", reg.remote, msg.Revision, strings.Join(next.names, ", "), len(next.filters))
+	// A home sends refused names again every minute; log only what changed.
+	if prev == nil || !slices.Equal(next.names, prev.names) || !slices.EqualFunc(next.filters, prev.filters, func(a, b *filter) bool { return a.id == b.id }) {
+		r.log.Printf("home %s: revision %d serves %s; %d filters", reg.remote, msg.Revision, strings.Join(next.names, ", "), len(next.filters))
+	}
 	for t := range touched {
 		select {
 		case t.notify <- struct{}{}:
@@ -335,7 +338,9 @@ func (r *Relay) checkName(ctx context.Context, reg *registration, name string) s
 		return "this relay only accepts names under " + strings.Join(r.cfg.AllowSuffixes, ", ")
 	}
 	if r.cfg.VerifyDNS && !r.pointsHere(ctx, name) {
-		r.log.Printf("a client at %s representing %s was refused because the dns entries for %s do not point to this host", reg.remote, name, name)
+		if a := reg.applied.Load(); a == nil || a.refused[name] == "" {
+			r.log.Printf("a client at %s representing %s was refused because the dns entries for %s do not point to this host", reg.remote, name, name)
+		}
 		hint := name
 		if base, ok := strings.CutPrefix(name, "*."); ok {
 			hint = "_bouncer-check." + base + " or " + base

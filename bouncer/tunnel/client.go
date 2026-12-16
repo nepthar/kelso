@@ -520,6 +520,7 @@ type session struct {
 	closeOnce sync.Once
 	err       error
 	active    atomic.Int64
+	refused   atomic.Bool // the relay's last status refuses a name sent
 }
 
 func (c *Client) connect(ctx context.Context) (*session, error) {
@@ -719,6 +720,7 @@ func (s *session) drain(ctx context.Context) {
 func (s *session) writeLoop(ctx context.Context) {
 	var sentNames []string
 	var sentGen uint64
+	retry := false // the relay checks a name only when it is sent
 	recheck := time.NewTicker(caaRecheck)
 	defer recheck.Stop()
 	for first := true; ; first = false {
@@ -726,11 +728,11 @@ func (s *session) writeLoop(ctx context.Context) {
 			s.c.checkCAA(ctx)
 		}
 		reg, gen, unchecked, changed := s.c.registration()
-		if first || gen != sentGen || !slices.Equal(reg.Names, sentNames) {
+		if first || retry || gen != sentGen || !slices.Equal(reg.Names, sentNames) {
 			if !s.send(reg, gen) {
 				return
 			}
-			sentNames, sentGen = reg.Names, gen
+			sentNames, sentGen, retry = reg.Names, gen, false
 		}
 		if unchecked {
 			continue
@@ -743,6 +745,7 @@ func (s *session) writeLoop(ctx context.Context) {
 		case <-changed:
 		case <-recheck.C:
 			s.c.forgetCAA()
+			retry = s.refused.Load()
 		}
 	}
 }
@@ -778,6 +781,9 @@ func (s *session) readLoop() {
 			}
 			s.close(describe(err))
 			return
+		}
+		if rep.Type == ReplyStatus {
+			s.refused.Store(slices.ContainsFunc(rep.Names, func(ns NameState) bool { return ns.State == Refused }))
 		}
 		s.c.applyReply(s, rep)
 		if rep.Type == ReplyStatus || rep.Type == ReplyRefused {
