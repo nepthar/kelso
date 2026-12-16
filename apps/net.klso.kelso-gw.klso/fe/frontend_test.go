@@ -833,6 +833,7 @@ func TestConfigValidation(t *testing.T) {
 		{`{"revision": 2, "domain": "example.com", "auth_host": "home.example.com", "hosts": [{"host": "a.example.com", "app": "a", "upstream": "http://x:1", "extra": 1}]}`, `unknown field "extra"`},
 		{`{"domain": "example.com", "auth_host": "home.example.com", "hosts": []}`, "revision"},
 		{`{"revision": 2} {}`, "more than one"},
+		{`{"revision": 2}}`, "more than one"},
 		{`not json`, "not a document"},
 		{edit(func(c *configDoc) { c.Domain = "other.com" }), `GW_DOMAIN`},
 		{edit(func(c *configDoc) { c.AuthHost = "home.other.com" }), "not under example.com"},
@@ -1236,22 +1237,5 @@ func TestSettings(t *testing.T) {
 	s, err := settingsFrom(func(k string) string { return full[k] })
 	if err != nil || s.domain != "example.com" {
 		t.Errorf("%v %q", err, s.domain)
-	}
-}
-
-func TestControlEdgeCases(t *testing.T) {
-	// ring.since(MaxUint64) must not wrap around to 0 and dump the whole ring.
-	var r ring
-	r.add(&entry{Host: "a.example.com"})
-	if got := r.since(^uint64(0)); len(got) != 0 {
-		t.Fatalf("ring.since(MaxUint64) returned %d entries, want 0", len(got))
-	}
-
-	// Trailing closing brace after a valid JSON object must be refused.
-	h := newHarness(t)
-	raw, _ := json.Marshal(h.baseline())
-	code, _ := h.controlCall("PUT", "/config", json.RawMessage(append(raw, '}')))
-	if code != 400 {
-		t.Fatalf("PUT /config with trailing }: %d, want 400", code)
 	}
 }

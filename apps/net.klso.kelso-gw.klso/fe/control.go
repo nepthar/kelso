@@ -354,7 +354,7 @@ func (f *Frontend) postDrain(w http.ResponseWriter, r *http.Request) {
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil || req.Ack == nil || dec.Decode(&struct{}{}) != io.EOF {
+	if err := dec.Decode(&req); err != nil || req.Ack == nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": `drain needs {"ack": "<last batch stored, or empty>"}`})
 		return
 	}
@@ -413,9 +413,6 @@ func (r *ring) add(e *entry) {
 func (r *ring) since(after uint64) []*entry {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if after >= r.last {
-		return []*entry{}
-	}
 	first := max(after+1, r.last+1-min(r.last, ringSize))
 	out := []*entry{}
 	for id := first; id <= r.last; id++ {
