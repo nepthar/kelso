@@ -44,8 +44,7 @@ type certs struct {
 	base    []string          // the domain and its wildcard, always kept
 	errs    map[string]string // every name kept, with its last error
 	managed map[string]bool   // the names certmagic took
-	account string
-	caaName string // the CA's identity in CAA records, once read
+	caaName string            // the CA's identity in CAA records, once read
 }
 
 type acmeSettings struct {
@@ -289,7 +288,7 @@ func (c *certs) status() (string, []certStatus) {
 	if c.magic == nil {
 		return "", out
 	}
-	c.readAccount()
+	account := c.readAccount()
 	for _, name := range slices.Sorted(maps.Keys(c.errs)) {
 		s := certStatus{Name: name, Error: c.errs[name]}
 		if cert, ok := current(c.cache.AllMatchingCertificates(name), name); ok {
@@ -298,7 +297,7 @@ func (c *certs) status() (string, []certStatus) {
 		}
 		out = append(out, s)
 	}
-	return c.account, out
+	return account, out
 }
 
 func (c *certs) acmeAccount() string {
@@ -307,26 +306,25 @@ func (c *certs) acmeAccount() string {
 	if c.magic == nil {
 		return ""
 	}
-	c.readAccount()
-	return c.account
+	return c.readAccount()
 }
 
-// readAccount finds the ACME account's URL where certmagic stored it.
-func (c *certs) readAccount() {
-	if c.account != "" {
-		return
-	}
-	pattern := filepath.Join(c.storage, "acme", certmagic.StorageKeys.Safe(c.issuer.IssuerKey()), "users", "*", "*.json")
+// readAccount is the URL of the ACME account certmagic stored for this email.
+// It is read each time: certmagic replaces an account the CA has forgotten,
+// and other emails' accounts stay in storage.
+func (c *certs) readAccount() string {
+	safe := certmagic.StorageKeys.Safe
+	pattern := filepath.Join(c.storage, "acme", safe(c.issuer.IssuerKey()), "users", safe(c.issuer.Email), "*.json")
 	files, _ := filepath.Glob(pattern)
 	for _, f := range files {
 		var reg struct {
 			Location string `json:"location"`
 		}
 		if b, err := os.ReadFile(f); err == nil && json.Unmarshal(b, &reg) == nil && reg.Location != "" {
-			c.account = reg.Location
-			return
+			return reg.Location
 		}
 	}
+	return ""
 }
 
 func (c *certs) knownIssuer() string {

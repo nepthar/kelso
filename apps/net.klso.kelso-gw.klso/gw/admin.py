@@ -27,7 +27,6 @@ import apps
 
 log = logging.getLogger("kelso.gw")
 USERNAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
-ADDRESS = re.compile(r"[A-Za-z0-9.:-]+")
 TOKEN_NAME = re.compile(r"[A-Za-z0-9._-]{1,40}")
 RELAY_ADDRESS = re.compile(r"(\[[0-9a-f:.]+\]|[a-z0-9][a-z0-9.-]*):([0-9]{1,5})")
 RELAY_PIN = re.compile(r"(?:sha256:)?([0-9a-f]{64})")
@@ -571,12 +570,8 @@ def build_admin(gw) -> FastAPI:
         raise ValueError(f"{sub}.{cfg.domain} is a web gateway's server name.")
       if existing := store.route(sub):
         raise ValueError(f"{sub}.{cfg.domain} already goes to {existing['app']}.")
-      if not ADDRESS.fullmatch(address):
-        raise ValueError(
-          "An address is a host name or an IP address, such as 10.0.0.20."
-        )
-      if not 0 < port < 65536:
-        raise ValueError("A port is a number from 1 to 65535.")
+      if problem := apps.upstream_problem(address, port):
+        raise ValueError(problem)
       if scheme not in ("http", "https"):
         raise ValueError("A scheme is http or https.")
     except ValueError as e:

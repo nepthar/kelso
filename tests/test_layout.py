@@ -314,6 +314,7 @@ def test_any_change_docker_would_see_changes_the_tag(tmp_path, change):
     ("folder", "outside the bundle. Copy what it builds from into the bundle"),
     ("Dockerfile", "outside the bundle. Copy what it builds from into the bundle"),
     ("file in it", "outside the bundle. Copy what it builds from into the bundle"),
+    ("linked folder", "outside the bundle. Copy what it builds from into the bundle"),
   ],
 )
 def test_a_build_folder_kelso_cannot_use_is_refused(kelso_env, kind, breaks, says):
@@ -326,6 +327,11 @@ def test_a_build_folder_kelso_cannot_use_is_refused(kelso_env, kind, breaks, say
   elif breaks == "file in it":
     outside.write_text("host secret")
     (web / "leak").symlink_to(outside)
+  elif breaks == "linked folder":
+    outside.write_text("host secret")
+    (web.parent / "shared").mkdir()
+    (web.parent / "shared" / "leak").symlink_to(outside)
+    (web / "lib").symlink_to("../shared")
   else:
     moved = web if breaks == "folder" else web / "Dockerfile"
     moved.rename(outside)

@@ -151,6 +151,8 @@ def build_api_router(gw) -> APIRouter:
         },
         status_code=409,
       )
+    if problem := apps.upstream_problem(body.address, body.port):
+      return JSONResponse({"error": problem}, status_code=400)
     if reason := _token_refusal(who, body):
       return JSONResponse({"error": reason}, status_code=403)
     check = body.sign_in.check if body.sign_in else None

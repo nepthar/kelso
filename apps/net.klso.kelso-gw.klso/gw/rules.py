@@ -33,11 +33,15 @@ def rfc3339(t: float | None) -> str | None:
   return None if t is None else time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
 
 
+def _once(items) -> list[str]:
+  return list(dict.fromkeys(items))
+
+
 def _strings(when: dict, key: str) -> list[str]:
   found = when.get(key) or []
   if not isinstance(found, list) or not all(isinstance(v, str) for v in found):
     raise ValueError(f"{key} is a list of text.")
-  return list(dict.fromkeys(v.strip() for v in found if v.strip()))
+  return [v.strip() for v in found if v.strip()]
 
 
 def _text(when: dict, key: str) -> str:
@@ -66,12 +70,12 @@ def normalise(when) -> dict:
         raise ValueError(
           f"{address} is not an address or a range such as 203.0.113.0/24."
         ) from None
-    found["addresses"] = list(dict.fromkeys(nets))
-  if hosts := [h.lower().rstrip(".") for h in _strings(when, "hosts")]:
+    found["addresses"] = _once(nets)
+  if hosts := _once(h.lower().rstrip(".") for h in _strings(when, "hosts")):
     if bad := next((h for h in hosts if not HOST.fullmatch(h)), None):
       raise ValueError(f"{bad} is not a host name.")
     found["hosts"] = hosts
-  if methods := [m.upper() for m in _strings(when, "methods")]:
+  if methods := _once(m.upper() for m in _strings(when, "methods")):
     if bad := next((m for m in methods if not METHOD.fullmatch(m)), None):
       raise ValueError(f"{bad} is not a method such as GET or POST.")
     found["methods"] = methods

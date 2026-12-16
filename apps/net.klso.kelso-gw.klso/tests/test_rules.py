@@ -44,7 +44,7 @@ def _token(gateway, scope):
   "when, normalised, summary",
   [
     (
-      WP | {"hosts": ["Photos.Example.com"], "path_is": ""},
+      WP | {"hosts": ["Photos.Example.com", "photos.example.com."], "path_is": ""},
       WP | {"hosts": ["photos.example.com"], "path_is": "prefix"},
       "Block POST to paths starting /wp- on photos.example.com from 203.0.113.0/24,"
       " for visitors from the internet",

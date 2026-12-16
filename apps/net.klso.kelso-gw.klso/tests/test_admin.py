@@ -327,6 +327,12 @@ def test_route_api_auth_crud_and_conflicts(gateway, api):
   for sub in ("my_app", "-app", "app-", "a" * 64, "admin-my_route-x", "a..b"):
     refused = api.put(f"/api/routes/{sub}", json=payload)
     assert refused.status_code == 400 and "is not a host name" in refused.text
+  for bad in (
+    *({"address": a} for a in ("nas/x", "a b", "u@h", "h?x", "", "a:b", "fe80::1%en0")),
+    *({"port": p} for p in (-1, 0, 65536)),
+  ):
+    refused = api.put("/api/routes/other", json=payload | bad)
+    assert refused.status_code == 400 and gateway.store.route("other") is None
     assert gateway.store.route(sub) is None
   assert gateway.frontend.revision == sent
 

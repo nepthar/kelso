@@ -611,7 +611,7 @@ func (c *Client) dial(ctx context.Context, cert *tls.Certificate) (*quic.Conn, *
 	defer cancel()
 	conn, err := tr.Dial(dialCtx, udpAddr, tlsConf, QUICConfig(maxVisitors))
 	if err != nil {
-		_ = tr.Close()
+		closeTransport(tr)
 		return nil, nil, err
 	}
 	return conn, tr, nil
@@ -651,11 +651,17 @@ func describe(err error) error {
 	return err
 }
 
+// closeTransport also closes the socket, which quic-go leaves to whoever made it.
+func closeTransport(tr *quic.Transport) {
+	_ = tr.Close()
+	_ = tr.Conn.Close()
+}
+
 func (s *session) close(err error) {
 	s.closeOnce.Do(func() {
 		s.err = err
 		_ = s.conn.CloseWithError(0, "home closed the tunnel")
-		_ = s.tr.Close()
+		closeTransport(s.tr)
 		close(s.done)
 	})
 }

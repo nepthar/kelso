@@ -4,6 +4,7 @@ disk or logged.
 
 import asyncio
 import http.client
+import ipaddress
 import json
 import re
 import socket
@@ -16,6 +17,7 @@ import db
 from shared import Shared
 
 LOOPBACK = {"127.0.0.1", "::1", "localhost"}
+HOST_NAME = re.compile(r"[A-Za-z0-9_]([A-Za-z0-9._-]{0,252})")
 # A kelso app id cannot hold a colon, so these never collide with one.
 OWN = "route:"
 
@@ -274,6 +276,19 @@ def _plain(part: str) -> bool:
 
 def app_name(app_id: str) -> str:
   return App(app_id).name
+
+
+# The frontend refuses its whole config over one upstream it cannot read.
+def upstream_problem(address: str, port: int) -> str:
+  try:
+    known = not ipaddress.ip_address(address).is_unspecified and "%" not in address
+  except ValueError:
+    known = HOST_NAME.fullmatch(address)
+  if not known:
+    return "An address is a host name or an IP address, such as 10.0.0.20."
+  if not 0 < port < 65536:
+    return "A port is a number from 1 to 65535."
+  return ""
 
 
 def _upstream(row) -> str:

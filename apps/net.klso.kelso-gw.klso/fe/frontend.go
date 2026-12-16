@@ -249,7 +249,7 @@ func (f *Frontend) swap(rt *routing) {
 	f.routing.Store(rt)
 	now := time.Now()
 	for v, cancel := range f.open {
-		if !rt.admits(v) || rt.blockedBy(v, now) != nil {
+		if !rt.keeps(v, now) {
 			cancel()
 		}
 	}
@@ -263,6 +263,12 @@ func (rt *routing) admits(v *visit) bool {
 		return false
 	}
 	return rt.offered[v.host]
+}
+
+// keeps is whether v's open request may go on. A new direct request from the
+// internet to an app that is off is /forward-auth's to refuse, with the reason.
+func (rt *routing) keeps(v *visit, now time.Time) bool {
+	return rt.admits(v) && (v.origin == "lan" || rt.offered[v.host]) && rt.blockedBy(v, now) == nil
 }
 
 func (f *Frontend) newVisit(r *http.Request, rt *routing) *visit {
@@ -403,6 +409,12 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 		http.Error(w, directPage, http.StatusForbidden)
 		return
 	}
+	// An app that switched to any other protocol would read more requests from
+	// the connection, past sign-in and with headers nobody stripped.
+	if !strings.EqualFold(strings.Join(r.Header.Values("Upgrade"), ","), "websocket") {
+		r.Header.Del("Upgrade")
+	}
+	r.Header.Del("Http2-Settings")
 	if v.host == rt.authHost {
 		v.entry.routed = true
 		f.visitors.ServeHTTP(w, withHop(r, &hop{target: f.controller, v: v, controller: true}))

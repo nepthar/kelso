@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -447,7 +448,7 @@ func TestUpdatesDuringRenewalReachTheNewTunnel(t *testing.T) {
 		testkit.Eventually(t, "the new tunnel", func() bool { return c.Status().ConnectedSince.After(since) })
 		testkit.Eventually(t, "the update applied", func() bool {
 			s := c.Status()
-			return s.AppliedRevision == s.Revision && nameState(c, "app.example.test").State == tunnel.Accepted
+			return s.AppliedFilters == s.Filters && nameState(c, "app.example.test").State == tunnel.Accepted
 		})
 		_, _, err := visit(r.TLSAddr(), "app.example.test", pki.Roots)
 		if blocked := err != nil; blocked != (filters != nil) {
@@ -638,4 +639,43 @@ func TestCAARecheckDoesNotAdvanceRevision(t *testing.T) {
 	if ns := nameState(c, "caa.example.test"); ns.State != tunnel.Refused {
 		t.Fatalf("caa.example.test: %+v", ns)
 	}
+}
+
+// quic-go leaves a socket it was given to whoever made it.
+func TestEndedAndRefusedTunnelsCloseTheirSockets(t *testing.T) {
+	open := func() int {
+		fds, err := os.ReadDir("/dev/fd")
+		if err != nil {
+			t.Skip(err)
+		}
+		return len(fds)
+	}
+	pki := testkit.New(t)
+	cert := pki.Issue(t, "*.example.test")
+	r := startRelay(t, relay.Config{Roots: pki.Roots})
+	logger, _ := testkit.Logger(t, "client: ")
+	run := func(pin string, ended func(tunnel.Status) bool) {
+		c, err := tunnel.New(tunnel.Config{
+			Relay: r.QUICAddr(), RelayPin: pin, Names: []string{"a.example.test"}, Logger: logger,
+			Certificate: func(context.Context) (*tls.Certificate, error) { return cert, nil },
+			CheckCAA:    func(context.Context, string) error { return nil },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan struct{})
+		go func() { _ = c.Run(context.Background()); close(done) }()
+		testkit.Eventually(t, "the tunnel's outcome", func() bool { return ended(c.Status()) })
+		_ = c.Close()
+		<-done
+	}
+	connected := func(s tunnel.Status) bool { return s.Connected }
+	refused := func(s tunnel.Status) bool { return s.Error != "" }
+	run("sha256:"+r.Pin(), connected)
+	before := open()
+	for range 5 {
+		run("sha256:"+r.Pin(), connected)
+		run("sha256:"+strings.Repeat("0", 64), refused)
+	}
+	testkit.Eventually(t, "the sockets of 10 tunnels to close", func() bool { return open() <= before+2 })
 }

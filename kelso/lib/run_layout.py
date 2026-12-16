@@ -1,6 +1,6 @@
 import re
 import socket
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from logging import getLogger
 from pathlib import Path
@@ -416,13 +416,25 @@ def build_context(root: Path, folder: str) -> Path:
     raise ValueError(f"build: {context} is not a folder. Add it, or fix build.")
   if not dockerfile.is_file():
     raise ValueError(f"build: {context} has no Dockerfile. Add one, or fix build.")
-  for path in (context, dockerfile, *context.rglob("*")):
+  for path in (context, *_linked_files(context)):
     if not path.resolve().is_relative_to(root.resolve()):
       raise ValueError(
         f"build: {path} links to {path.resolve()}, outside the bundle. Copy what "
         "it builds from into the bundle instead."
       )
   return context
+
+
+def _linked_files(folder: Path) -> Iterator[Path]:
+  """Everything under folder, through links to folders too, as a copy of the
+  bundle holds it. Each folder is yielded before it is entered."""
+  seen = set()
+  for here, folders, files in folder.walk(follow_symlinks=True):
+    if (real := here.resolve()) in seen:
+      folders.clear()
+      continue
+    seen.add(real)
+    yield from (here / name for name in (*folders, *files))
 
 
 def build_contexts(spec: AppSpec, root: Path) -> dict[str, Path]:

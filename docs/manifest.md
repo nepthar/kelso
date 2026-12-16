@@ -74,7 +74,8 @@ leading `/`, and no link out of it. `kelso load` refuses one without a
 `Dockerfile`. A `.klso.md` bundle holds the folder as text blocks under it, as
 in `klso_path="web/Dockerfile"`; a binary file needs a bundle folder.
 
-The image is named `kelso-<app>-<unit>:<digest>`, the digest taken over every
+The image is named `kelso-<app>-<unit>:<digest>` with every dot as `-`, such as
+`kelso-net-klso-photos-web:3f0bc59452e5`. The digest is taken over every
 file in the folder: its name, bytes and mode. The first start builds it, and a
 start reuses it until the folder changes. A loaded app builds from its copy
 under `app_bundle/`; a `--dev` app builds from the bundle folder itself, so an

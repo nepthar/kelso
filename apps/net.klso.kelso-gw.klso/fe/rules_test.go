@@ -65,6 +65,10 @@ func TestRuleMatching(t *testing.T) {
 			t.Errorf("%s matched /wp-", target)
 		}
 	}
+	post, _ := compileWhen(whenDoc{Methods: []string{"POST"}})
+	if !post.matches(newRequest(req.addr, req.host, "Post", "/", "")) {
+		t.Error("Post got past a rule on POST")
+	}
 	cafe, _ := compileWhen(whenDoc{Path: "/café/", PathIs: "exact"})
 	if !cafe.matches(newRequest(req.addr, req.host, "GET", "/caf%C3%A9/", "")) {
 		t.Error("an encoded path missed its rule")
@@ -87,7 +91,7 @@ func TestPlanRelay(t *testing.T) {
 		return out
 	}
 	docs := []ruleDoc{
-		{ID: "cut", When: whenDoc{Hosts: []string{"open.example.com", "lanonly.example.com"}}},
+		{ID: "cut", When: whenDoc{Hosts: []string{"open.example.com", "lanonly.example.com", "open.example.com"}}},
 		{ID: "elsewhere", When: whenDoc{Hosts: []string{"lanonly.example.com"}}},
 		{ID: "path", When: whenDoc{Hosts: []string{"open.example.com"}, Path: "/wp-", PathIs: "prefix"}},
 		{ID: "expired", When: whenDoc{Addresses: []string{"203.0.113.7"}}, ExpiresAt: new(now.Add(-time.Second))},

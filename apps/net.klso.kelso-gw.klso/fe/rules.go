@@ -65,7 +65,8 @@ type request struct {
 func newRequest(addr netip.Addr, host, method, target, userAgent string) *request {
 	// A rule's path and user agent are at most maxRuleText characters, so
 	// these decide every match; the user agent's limit is for memory.
-	return &request{addr: addr, host: host, method: method,
+	// Some apps read post as POST.
+	return &request{addr: addr, host: host, method: strings.ToUpper(method),
 		path: clip(canonicalPath(target), maxRuleText+1), userAgent: clip(userAgent, 1000)}
 }
 
@@ -160,7 +161,9 @@ func compileWhen(d whenDoc) (*when, error) {
 		if !validHostname(h) || h != strings.ToLower(h) {
 			return nil, fmt.Errorf("host %q is not a lower-case host name", h)
 		}
-		w.hosts = append(w.hosts, h)
+		if !slices.Contains(w.hosts, h) { // the relay refuses a name listed twice
+			w.hosts = append(w.hosts, h)
+		}
 	}
 	for _, m := range d.Methods {
 		if m == "" || len(m) > 20 || strings.ContainsFunc(m, func(r rune) bool { return r < 'A' || r > 'Z' }) {

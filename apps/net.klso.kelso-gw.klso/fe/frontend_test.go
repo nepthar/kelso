@@ -563,6 +563,20 @@ func TestConnectionCannotRemoveOurs(t *testing.T) {
 	}
 }
 
+func TestOnlyWebsocketsSwitchProtocols(t *testing.T) {
+	h := newHarness(t)
+	h.mustPush(h.baseline())
+	sni := "open.example.com"
+	for _, upgrade := range []string{"h2c", "websocket, h2c", "TLS/1.2"} {
+		resp, _, _, _ := h.exchange("visitors", &sni, "GET / HTTP/1.1\r\nHost: open.example.com\r\nConnection: Upgrade\r\n"+
+			"Upgrade: "+upgrade+"\r\nHTTP2-Settings: AAMAAABkAAQAoAAAAAIAAAAA\r\n\r\n")
+		got := one(t, h.echo)
+		if resp.StatusCode != 200 || headerOf(got, "Upgrade") != nil || headerOf(got, "Connection") != nil || headerOf(got, "HTTP2-Settings") != nil {
+			t.Errorf("%s: %d, and the app got %v", upgrade, resp.StatusCode, got.Headers)
+		}
+	}
+}
+
 func TestCookieByAuthAnswer(t *testing.T) {
 	h := newHarness(t)
 	// Mealie's bundle names X-Forwarded-User, a header the frontend does not set.

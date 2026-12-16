@@ -71,6 +71,9 @@ func newWays(t *testing.T, records map[string][]string) *ways {
 	users := filepath.Join(storage, "acme", certmagic.StorageKeys.Safe(issuer), "users", "ops@example.com")
 	os.MkdirAll(users, 0o700)
 	os.WriteFile(filepath.Join(users, "ops.json"), []byte(`{"location": "`+testAccount+`"}`), 0o600)
+	before := filepath.Join(filepath.Dir(users), "before@example.com") // the email it had earlier
+	os.MkdirAll(before, 0o700)
+	os.WriteFile(filepath.Join(before, "before.json"), []byte(`{"location": "https://ca.example/acme/acct/1"}`), 0o600)
 	w.harness = newHarness(t, func(f *Frontend) {
 		f.tunnels.resolver, f.tunnels.every = w.resolver, 20*time.Millisecond
 		f.tunnels.log, _ = testkit.Logger(t, "relay client: ")
@@ -454,6 +457,12 @@ func TestRelayNeedsCAA(t *testing.T) {
 	if got := w.status()["caa_record"]; got != fix {
 		t.Errorf("caa_record %q, want %q", got, fix)
 	}
+	// certmagic registers again when the CA has forgotten the account.
+	account, _ := filepath.Glob(filepath.Join(w.f.certs.storage, "acme", "*", "users", "ops@example.com", "ops.json"))
+	os.WriteFile(account[0], []byte(`{"location": "https://ca.example/acme/acct/8"}`), 0o600)
+	if got := w.status()["caa_record"]; got != strings.Replace(fix, "acct/7", "acct/8", 1) {
+		t.Errorf("caa_record with a new account: %q", got)
+	}
 }
 
 func TestRelayGoneAndBack(t *testing.T) {
@@ -660,6 +669,25 @@ func TestSwitchingOffEndsOpenConnections(t *testing.T) {
 		t.Errorf("a websocket through the web gateway after Internet went off: %v", err)
 	}
 	alive("a LAN websocket after Internet went off", lan)
+}
+
+func TestSwitchingOffEndsDirectInternetConnections(t *testing.T) {
+	h := newHarness(t, func(f *Frontend) { f.gateways = map[netip.Addr]bool{netip.MustParseAddr("127.0.0.1"): true} })
+	doc := h.baseline()
+	doc.DirectInternet, doc.Hosts[1].Internet = true, true
+	h.mustPush(doc)
+	sni := "open.example.com"
+	resp, _, c, br := h.exchange("visitors", &sni, "GET /ws HTTP/1.1\r\nHost: open.example.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"+
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+	if resp.StatusCode != 101 {
+		t.Fatalf("websocket: %d", resp.StatusCode)
+	}
+	doc.Hosts[1].Internet, doc.Hosts[1].Ask = false, true
+	h.mustPush(doc)
+	c.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := br.ReadByte(); err != io.EOF {
+		t.Errorf("a direct internet websocket after Internet went off: %v", err)
+	}
 }
 
 func TestStoppingFinishesRelayedRequests(t *testing.T) {
