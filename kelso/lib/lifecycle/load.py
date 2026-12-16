@@ -289,7 +289,7 @@ def materialize(spec: AppSpec, ctx: KelsoCtx) -> AppRunData:
   _clear_and_reallocate_ports(spec, ctx)
   _allocate_subnet(spec, ctx)
 
-  run_data = load_run_data(spec, ctx, check_build_links=True)
+  run_data = load_run_data(spec, ctx)
   if run_data.load_blockers:
     raise ValueError(
       "\n".join(

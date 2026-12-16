@@ -326,7 +326,7 @@ def test_any_change_docker_would_see_changes_the_tag(tmp_path, change):
   ]
   + [
     ("dev", breaks, "outside the bundle. Copy what it builds from into the bundle")
-    for breaks in ("folder", "Dockerfile", "file in it", "linked folder")
+    for breaks in ("folder", "Dockerfile")
   ],
 )
 def test_a_build_folder_kelso_cannot_use_is_refused(kelso_env, kind, breaks, says):
@@ -353,6 +353,19 @@ def test_a_build_folder_kelso_cannot_use_is_refused(kelso_env, kind, breaks, say
   assert refused.returncode == 1
   assert says.format(web=web) in refused.stderr
   assert not (kelso_env.run_root / BUILT).exists()
+
+
+# docker build copies a link as a link, so only a copy kelso makes can leak.
+@pytest.mark.parametrize("link", [".venv/bin/python", "web/leak", "web/lib"])
+def test_a_dev_bundle_may_link_out(kelso_env, link):
+  bundle = _write_built(kelso_env, "dev")
+  outside = kelso_env.root / "elsewhere"
+  outside.mkdir()
+  (outside / "leak").write_text("host secret")
+  (bundle / link).parent.mkdir(parents=True, exist_ok=True)
+  (bundle / link).symlink_to(outside if link == "web/lib" else outside / "leak")
+  loaded = _load_built(kelso_env, "dev", bundle)
+  assert loaded.returncode == 0, loaded.stderr
 
 
 @pytest.mark.parametrize(

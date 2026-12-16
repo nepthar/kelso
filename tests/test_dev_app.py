@@ -1,5 +1,4 @@
 import json
-import sys
 from pathlib import Path
 
 BASIC = "net.klso.basic-features"
@@ -45,13 +44,6 @@ def test_dev_load_links_app_folders_to_the_bundle_and_copies_only_the_manifest(
 
   (source / "bin" / "new.sh").write_text("echo new\n")
   assert (run_dir / "volumes" / "app" / "bin" / "new.sh").is_file()
-
-
-def test_dev_load_accepts_a_link_out_of_the_bundle(kelso_env):
-  venv = _source(kelso_env) / ".venv" / "bin"
-  venv.mkdir(parents=True)
-  (venv / "python").symlink_to(sys.executable)
-  _load_dev(kelso_env)
 
 
 def test_dev_load_takes_a_bundle_folder_by_path(kelso_env):

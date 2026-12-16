@@ -1,6 +1,6 @@
 import re
 import socket
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from logging import getLogger
 from pathlib import Path
@@ -409,46 +409,30 @@ def volume_links(
   return links
 
 
-def build_context(root: Path, folder: str, *, check_links: bool = True) -> Path:
+def build_context(root: Path, folder: str) -> Path:
   context = root / folder
   dockerfile = context / "Dockerfile"
   if not context.is_dir():
     raise ValueError(f"build: {context} is not a folder. Add it, or fix build.")
   if not dockerfile.is_file():
     raise ValueError(f"build: {context} has no Dockerfile. Add one, or fix build.")
-  if check_links:
-    root_resolved = root.resolve()
-    for path in (context, *_linked_files(context)):
-      if not path.resolve().is_relative_to(root_resolved):
-        raise ValueError(
-          f"build: {path} links to {path.resolve()}, outside the bundle. Copy what "
-          "it builds from into the bundle instead."
-        )
+  for path in (context, dockerfile):
+    if not path.resolve().is_relative_to(root.resolve()):
+      raise ValueError(
+        f"build: {path} links to {path.resolve()}, outside the bundle. Copy what "
+        "it builds from into the bundle instead."
+      )
   return context
 
 
-def _linked_files(folder: Path) -> Iterator[Path]:
-  """Everything under folder, through links to folders too, as a copy of the
-  bundle holds it. Each folder is yielded before it is entered."""
-  seen = set()
-  for here, folders, files in folder.walk(follow_symlinks=True):
-    if (real := here.resolve()) in seen:
-      folders.clear()
-      continue
-    seen.add(real)
-    yield from (here / name for name in (*folders, *files))
-
-
-def build_contexts(
-  spec: AppSpec, root: Path, *, check_links: bool = True
-) -> dict[str, Path]:
+def build_contexts(spec: AppSpec, root: Path) -> dict[str, Path]:
   contexts: dict[str, Path] = {}
   problems = []
   for name, unit in spec.run_units.items():
     if unit.build is None:
       continue
     try:
-      contexts[name] = build_context(root, unit.build, check_links=check_links)
+      contexts[name] = build_context(root, unit.build)
     except ValueError as e:
       problems.append(f"[run.{name}] {e}")
   if problems:
@@ -965,9 +949,7 @@ def build_run_data(
   )
 
 
-def load_run_data(
-  spec: AppSpec, ctx: KelsoCtx, *, check_build_links: bool = False
-) -> AppRunData:
+def load_run_data(spec: AppSpec, ctx: KelsoCtx) -> AppRunData:
   issues: list[ConfigIssue] = []
   routes = _load_routes(spec, issues, ctx)
   ports = _load_ports(spec, issues, ctx)
@@ -984,11 +966,7 @@ def load_run_data(
   route_binds = _route_binds(ctx.config.route_address, issues) if routes else ()
   paths = ctx.loaded_paths(spec.app)
   try:
-    builds = build_contexts(
-      spec,
-      ctx.dev_source(spec.app) or paths.bundle_path_in_run,
-      check_links=check_build_links,
-    )
+    builds = build_contexts(spec, ctx.dev_source(spec.app) or paths.bundle_path_in_run)
   except ValueError as e:
     builds = {}
     issues.append(ConfigIssue(str(e), None, load_blocking=True))
