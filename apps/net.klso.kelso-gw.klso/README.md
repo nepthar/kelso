@@ -245,8 +245,9 @@ Seven pages:
   token is real; each token the app refuses is counted like a login path request. Paths are matched in lower case. A path the app might
   read as another, such as `/api/../admin` or `/api/logi%6E`, is refused with
   `400` whoever asks, except on an app with its sign-in off, on the internet
-  and with no login paths, which skips the gateway service. Pause stops anyone reaching an app until you resume it;
-  visitors see that it is paused.
+  and with no login paths, which skips the gateway service. Pause stops anyone reaching an app until you resume it,
+  and visitors see that it is paused. Pausing an app and turning its auth gateway
+  on each end the connections it has open.
 - **Internet**, on Routes: off, the default, a visitor from the internet is
   refused before any sign-in page. On, a request carrying a token the app
   accepts on its `check` passes from the internet as from the LAN. For an app
@@ -382,6 +383,10 @@ lifts them all too. This is not meant to outlast an attack, only to stop
 guessing: anyone who keeps sending failures keeps the app closed to the
 internet. Every attempt and lockdown is one line in `kelso logs kelso-gw`.
 The 14 days, the lockdown's 100 and its 5 minutes are set under Settings.
+
+The gateway decides when a request arrives. Signing out, deleting a passcode,
+changing a grant and a lockdown refuse the next request, and leave open a
+websocket or stream that is already running. To end those too, pause the app.
 
 ## Before you put it on the internet
 

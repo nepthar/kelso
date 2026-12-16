@@ -213,6 +213,7 @@ type visit struct {
 	strip  map[string]bool // front-proxy headers, by headerID
 	req    *request        // what rules match; nil when no rule may apply
 	entry  *entry
+	to     *route // the route it was passed to its app by; nil until then. Guarded by openMu
 }
 
 func (f *Frontend) serveVisitor(w http.ResponseWriter, r *http.Request) {
@@ -268,7 +269,23 @@ func (rt *routing) admits(v *visit) bool {
 // keeps is whether v's open request may go on. A new direct request from the
 // internet to an app that is off is /forward-auth's to refuse, with the reason.
 func (rt *routing) keeps(v *visit, now time.Time) bool {
-	return rt.admits(v) && (v.origin == "lan" || v.host == rt.authHost || rt.offered[v.host]) && rt.blockedBy(v, now) == nil
+	if !rt.admits(v) || rt.blockedBy(v, now) != nil {
+		return false
+	}
+	if v.host == rt.authHost {
+		return true
+	}
+	if v.origin != "lan" && !rt.offered[v.host] {
+		return false
+	}
+	rte := rt.hosts[v.host]
+	if rte == nil {
+		return false
+	}
+	if v.to != nil && (rte.app != v.to.app || rte.paused || rte.auth && !v.to.auth) {
+		return false
+	}
+	return true
 }
 
 func (f *Frontend) newVisit(r *http.Request, rt *routing) *visit {
@@ -341,7 +358,7 @@ func peerAddr(remote string) netip.Addr {
 	if err != nil {
 		return netip.Addr{}
 	}
-	return ap.Addr().Unmap()
+	return ap.Addr().Unmap().WithZone("")
 }
 
 var frontProxyHeaders = map[string]bool{
@@ -438,6 +455,14 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 		}
 		h.auth, h.supply = rte.auth, supply
 	}
+	f.openMu.Lock()
+	v.to = rte
+	if cur := f.routing.Load(); cur != nil && cur != rt && !cur.keeps(v, time.Now()) {
+		if cancel := f.open[v]; cancel != nil {
+			cancel()
+		}
+	}
+	f.openMu.Unlock()
 	f.visitors.ServeHTTP(w, withHop(r, h))
 }
 
@@ -472,6 +497,41 @@ func (f *Frontend) rewriteVisitor(pr *httputil.ProxyRequest) {
 		for k, vs := range h.supply {
 			out.Header[k] = vs
 		}
+	} else if !h.controller {
+		stripCookie(out.Header, adminCookieName)
+	}
+}
+
+const adminCookieName = "__Host-kelso_gw_admin"
+
+func stripCookie(h http.Header, drop string) {
+	vals := h["Cookie"]
+	if len(vals) == 0 {
+		return
+	}
+	var kept []string
+	dropped := false
+	for _, line := range vals {
+		for part := range strings.SplitSeq(line, ";") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			name, _, _ := strings.Cut(part, "=")
+			if strings.TrimSpace(name) == drop {
+				dropped = true
+				continue
+			}
+			kept = append(kept, part)
+		}
+	}
+	if !dropped {
+		return
+	}
+	if len(kept) == 0 {
+		h.Del("Cookie")
+	} else {
+		h["Cookie"] = []string{strings.Join(kept, "; ")}
 	}
 }
 

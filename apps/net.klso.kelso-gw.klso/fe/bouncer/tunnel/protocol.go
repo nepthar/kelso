@@ -25,6 +25,7 @@ const (
 	MaxFilters     = 64
 	MaxCIDRs       = 1024 // across all filters of a registration
 	maxFilterID    = 64
+	maxExpiresIn   = 100 * 365 * 24 * 3600 // prevents int64 time.Duration overflow
 )
 
 // Registration replaces a home's names and filters as a whole. Revision must
@@ -106,6 +107,9 @@ func (r *Registration) Validate() error {
 		ids[f.ID] = true
 		if f.ExpiresIn < 0 {
 			return fmt.Errorf("filter %q: expires_in must not be negative", f.ID)
+		}
+		if f.ExpiresIn > maxExpiresIn {
+			return fmt.Errorf("filter %q: expires_in %d is over the limit of %d", f.ID, f.ExpiresIn, maxExpiresIn)
 		}
 		if len(f.Names) > MaxNames {
 			return fmt.Errorf("filter %q: %d names is more than the limit of %d", f.ID, len(f.Names), MaxNames)

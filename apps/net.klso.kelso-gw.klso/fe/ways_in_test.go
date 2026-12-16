@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -669,6 +670,68 @@ func TestSwitchingOffEndsOpenConnections(t *testing.T) {
 		t.Errorf("a websocket through the web gateway after Internet went off: %v", err)
 	}
 	alive("a LAN websocket after Internet went off", lan)
+
+	// Pausing an app, turning sign-in on, or removing its route ends open LAN sockets too.
+	doc.Hosts[1].Paused = true
+	h.mustPush(doc)
+	if _, err := lan.ReadByte(); err != io.EOF {
+		t.Errorf("a LAN websocket after pausing the app: %v", err)
+	}
+
+	doc.Hosts[1].Paused = false
+	h.mustPush(doc)
+	lan = websocket("open.example.com", "")
+	doc.Hosts[1].Ask, doc.Hosts[1].Auth = true, true
+	h.mustPush(doc)
+	if _, err := lan.ReadByte(); err != io.EOF {
+		t.Errorf("a LAN websocket after turning sign-in on: %v", err)
+	}
+
+	doc.Hosts[1].Ask, doc.Hosts[1].Auth = false, false
+	h.mustPush(doc)
+	lan = websocket("open.example.com", "")
+	doc.Hosts = append(doc.Hosts[:1], doc.Hosts[2:]...)
+	h.mustPush(doc)
+	if _, err := lan.ReadByte(); err != io.EOF {
+		t.Errorf("a LAN websocket after removing the route: %v", err)
+	}
+
+	doc = h.baseline()
+	h.mustPush(doc)
+	lan = websocket("open.example.com", "")
+	doc.DirectInternet = !doc.DirectInternet
+	h.mustPush(doc)
+	alive("a LAN websocket after an unrelated change", lan)
+	doc.Hosts[1].App = "another"
+	h.mustPush(doc)
+	if _, err := lan.ReadByte(); err != io.EOF {
+		t.Errorf("a LAN websocket after its host went to another app: %v", err)
+	}
+}
+
+func TestPausingDuringForwardAuthOpensNothing(t *testing.T) {
+	h := newHarness(t)
+	doc := h.baseline()
+	h.mustPush(doc)
+	asked, answer := make(chan struct{}), make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(asked)
+		<-answer
+	}))
+	defer slow.Close()
+	h.f.controller, _ = url.Parse(slow.URL)
+	go func() {
+		defer close(answer)
+		<-asked
+		doc.Hosts[2].Paused = true
+		h.mustPush(doc)
+	}()
+	sni := "lanonly.example.com"
+	resp, _, _, _ := h.exchange("visitors", &sni, "GET /ws HTTP/1.1\r\nHost: lanonly.example.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"+
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+	if resp.StatusCode == 101 {
+		t.Error("a websocket opened to an app paused while the controller was asked")
+	}
 }
 
 func TestSwitchingOffEndsDirectInternetConnections(t *testing.T) {

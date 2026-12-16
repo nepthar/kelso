@@ -134,6 +134,47 @@ def test_the_next_visitor_session_never_gets_an_ended_ones_app_session(
   assert [e["session_id"] for e in ends(kelsod)] == [first["session_id"]]
 
 
+def test_reused_session_id_cannot_redeem_prior_callback_code_or_handoff(
+  gateway, visitor, kelsod
+):
+  aid = add_johnny(gateway)
+  asyncio.run(gateway.store.add_passcode(STORAGE, "guest", "111111", "bob"))
+  # Passcode user starts sign-in, gets a callback code, then signs out.
+  start = forward_auth(visitor, HOST)
+  cb_redirect = visitor.post(
+    f"{AUTH}/sign-in",
+    data=asked(start) | {"passcode": "111111"},
+    headers=HEADERS,
+  )
+  assert cb_redirect.status_code == 303
+  stale_callback = cb_redirect.headers["location"]
+  [sid] = [row["id"] for row in gateway.store.q("SELECT id FROM visitor_sessions")]
+  gateway.store.end_visitor_session(sid)
+
+  # A new domain-account user signs in and SQLite reuses the ended session id.
+  _, new_sid = gateway.store.new_visitor_session("10.0.0.5", "Other", aid)
+  assert new_sid == sid
+
+  # Redeeming the first user's callback code must not attach to the new user's session.
+  redeem = visitor.get(stale_callback, headers={"cookie": state_cookie(start)})
+  assert redeem.status_code == 302
+  assert redeem.headers["location"].startswith(f"{AUTH}/sign-in?")
+  assert HOST_COOKIE not in redeem.cookies
+
+  # An unclaimed local_storage handoff is bound to its host link, not the numeric sid.
+  kelsod["start"] = {"local_storage": {"token": "admin-tok"}, "session": True}
+  first_link = link(visitor)
+  assert first_link.headers["location"] == f"https://{HOST}/.kelso/handoff"
+  kelsod["start"] = {"session": True}
+  second_link = link(visitor)
+  assert second_link.headers["location"] == f"https://{HOST}/recipes?x=1"
+  steal = visitor.get(
+    f"https://{HOST}/.kelso/handoff",
+    headers={"cookie": f"{HOST_COOKIE}={second_link.cookies[HOST_COOKIE]}"},
+  )
+  assert steal.status_code == 302 and steal.headers["location"] == "/"
+
+
 def test_a_grant_changed_while_the_app_answers_is_not_linked(gateway, visitor, kelsod):
   aid = add_johnny(gateway)
   asked = gateway.kelsod._ask
@@ -143,6 +184,28 @@ def test_a_grant_changed_while_the_app_answers_is_not_linked(gateway, visitor, k
     return asked(request, address)
 
   gateway.kelsod._ask = regrant
+  callback = link(visitor)
+
+  assert callback.headers["location"].startswith(f"{AUTH}/sign-in?")
+  assert HOST_COOKIE not in callback.cookies
+  assert gateway.store.q("SELECT * FROM host_links") == []
+
+
+def test_a_session_ended_while_the_app_answers_is_not_linked_by_the_next_with_its_id(
+  gateway, visitor, kelsod
+):
+  aid = add_johnny(gateway)
+  asked = gateway.kelsod._ask
+
+  def replace_session(request, address=""):
+    if request["do"] == "start":
+      [sid] = [r["id"] for r in gateway.store.q("SELECT id FROM visitor_sessions")]
+      gateway.store.end_visitor_session(sid)
+      _, reused = gateway.store.new_visitor_session("10.0.0.5", "Other", aid)
+      assert reused == sid
+    return asked(request, address)
+
+  gateway.kelsod._ask = replace_session
   callback = link(visitor)
 
   assert callback.headers["location"].startswith(f"{AUTH}/sign-in?")
