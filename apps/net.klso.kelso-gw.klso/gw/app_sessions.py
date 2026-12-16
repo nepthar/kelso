@@ -58,7 +58,8 @@ class AppSessions:
     self._kelsod = kelsod
     self._locks: dict[str, asyncio.Lock] = {}
     self._ended = asyncio.Event()
-    self._end_failed: set[str] = set()
+    # When each last failed to end.
+    self._end_failed: dict[str, float] = {}
     self._handoffs: dict[str, dict] = {}
 
   def _lock(self, app_id: str) -> asyncio.Lock:
@@ -118,7 +119,8 @@ class AppSessions:
     if session and not hmac.compare_digest(session["cookie_hash"], cookie_hash):
       session = None
     current = session and self._store.sign_in_for(session, app.id)
-    if not current or _account(sign_in, current) != account:
+    detached = asid and self._store.app_session(sid, app.id, host) != asid
+    if not current or _account(sign_in, current) != account or detached:
       return LinkResult(Link.SIGN_IN_AGAIN)
     # An app session this link does not carry on is the sweep's to end.
     if not started.get("session"):
@@ -151,7 +153,9 @@ class AppSessions:
     return {"storage": entry["storage"], "landing": entry["landing"]}
 
   async def _sweep_app(self, app_id: str, rows: list) -> None:
-    for row in rows:
+    # Stopping at a failure spares an app that is down. The latest to fail
+    # goes last, so one that never ends cannot keep the others from their turn.
+    for row in sorted(rows, key=lambda row: self._end_failed.get(row["id"], 0)):
       asid = row["id"]
       async with self._lock(app_id):
         if not self._store.unlinked_app_session(asid):
@@ -162,16 +166,16 @@ class AppSessions:
         except RuntimeError as e:
           if asid not in self._end_failed:
             log.warning("Could not end an app session of %s yet: %s", app_id, e)
-          self._end_failed.add(asid)
+          self._end_failed[asid] = time.monotonic()
           break
-        self._end_failed.discard(asid)
+        self._end_failed.pop(asid, None)
         self._store.delete_app_session(asid)
 
   async def sweep(self) -> None:
     self._store.end_dead_visitor_sessions()
     rows = self._store.unlinked_app_sessions()
     live_ids = {row["id"] for row in rows}
-    self._end_failed &= live_ids
+    self._end_failed = {k: t for k, t in self._end_failed.items() if k in live_ids}
     by_app: dict[str, list] = {}
     for row in rows:
       by_app.setdefault(row["app"], []).append(row)

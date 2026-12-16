@@ -105,12 +105,13 @@ who looks signed out with nothing saying why.
 ### `session_id`
 
 The gateway makes it up, sends the same one every time it repeats a request,
-and makes a new one after an `end`.
+and makes a new one after an `end` or when the visitor's sign-in changes, such
+as to another account.
 
 - Letters, digits, `-` and `_`, at most 64, so it can go into a header or a
   URL as it is.
-- A second `start` with an id already seen gives that app session again or
-  replaces it. It never leaves two.
+- A second `start` with an id already seen replaces that app session, or gives
+  it again if it is for the same account. It never leaves two.
 - Not a secret, and never the visitor's cookie. An app may show it to its
   admin.
 
@@ -173,7 +174,7 @@ What kelsod, or `kelso sign-in answer`, does with a `start`:
 | Has no such route, or the route is not on a gateway provider that signs visitors in | refused |
 | Request has no `account` | `{}` |
 | The route has no sign-in level: no `[sign_in.<route>]` section, or one with no `level` | refused |
-| `account` is not one the manifest's `accounts` allows | refused |
+| `account` is not one the manifest's `accounts` allows, or not one a header can carry at the `header` level (printable Latin-1) | refused |
 | `level = "header"` | `headers` built from the manifest, and its `entry_path`. An error if `accepts` lacks `headers`. |
 | `level = "session"` | What the bundle's command prints, checked against this page. An error if the app is not running, or the request has no `session_id`. |
 

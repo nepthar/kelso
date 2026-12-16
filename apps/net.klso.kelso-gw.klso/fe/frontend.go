@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/hex"
+	"errors"
 	"io"
 	"log"
 	"net"
@@ -120,7 +121,7 @@ func (f *Frontend) serve(ls listeners) func(context.Context) {
 		IdleTimeout:       180 * time.Second,
 	}
 	redirect := &http.Server{Handler: http.HandlerFunc(f.redirect), ReadHeaderTimeout: 60 * time.Second, IdleTimeout: 180 * time.Second}
-	admin := &http.Server{Handler: f.admins, ReadHeaderTimeout: 60 * time.Second, IdleTimeout: 180 * time.Second}
+	admin := &http.Server{Handler: http.HandlerFunc(f.serveAdmin), ReadHeaderTimeout: 60 * time.Second, IdleTimeout: 180 * time.Second}
 	control := &http.Server{Handler: f.controlHandler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 180 * time.Second}
 	relayed := &http.Server{
 		Handler:           http.HandlerFunc(f.serveVisitor),
@@ -463,7 +464,7 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 	r.Header.Del("Http2-Settings")
 	if v.host == rt.authHost {
 		v.entry.routed = true
-		f.visitors.ServeHTTP(w, withHop(r, &hop{target: f.controller, v: v, controller: true}))
+		f.toController(w, r, &hop{target: f.controller, v: v, controller: true})
 		return
 	}
 	rte := rt.hosts[v.host]
@@ -473,7 +474,7 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 	}
 	v.entry.routed, v.entry.App = true, rte.app
 	if rte.paused || rte.auth && strings.HasPrefix(requestTarget(r), "/.kelso/") {
-		f.visitors.ServeHTTP(w, withHop(r, &hop{target: f.controller, v: v, take: rte.take, controller: true}))
+		f.toController(w, r, &hop{target: f.controller, v: v, take: rte.take, controller: true})
 		return
 	}
 	h := &hop{target: rte.upstream, v: v, take: rte.take}
@@ -493,6 +494,35 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 	}
 	f.openMu.Unlock()
 	f.visitors.ServeHTTP(w, withHop(r, h))
+}
+
+// controllerBodyLimit holds any form or API call the controller takes. It keeps
+// a body in memory or in /tmp, which is memory too, before it checks who sent it.
+const controllerBodyLimit = 64 << 10
+
+func limitBody(w http.ResponseWriter, r *http.Request) bool {
+	if r.ContentLength > controllerBodyLimit {
+		tooLarge(w)
+		return false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, controllerBodyLimit)
+	return true
+}
+
+func tooLarge(w http.ResponseWriter) {
+	http.Error(w, "Request Entity Too Large", http.StatusRequestEntityTooLarge)
+}
+
+func (f *Frontend) toController(w http.ResponseWriter, r *http.Request, h *hop) {
+	if limitBody(w, r) {
+		f.visitors.ServeHTTP(w, withHop(r, h))
+	}
+}
+
+func (f *Frontend) serveAdmin(w http.ResponseWriter, r *http.Request) {
+	if limitBody(w, r) {
+		f.admins.ServeHTTP(w, r)
+	}
 }
 
 // hop is where a visitor's request goes and what it carries there.
@@ -594,6 +624,10 @@ func retarget(pr *httputil.ProxyRequest, target *url.URL) {
 }
 
 func (f *Frontend) unreachable(w http.ResponseWriter, r *http.Request, err error) {
+	if big := (*http.MaxBytesError)(nil); errors.As(err, &big) {
+		tooLarge(w)
+		return
+	}
 	if r.Context().Err() == nil {
 		log.Printf("kelso-gw: %s for %s is unreachable: %v", r.URL.Host, r.Host, err)
 	}

@@ -382,6 +382,14 @@ def app_icon(socket_path: str, app_id: str) -> tuple[str, bytes] | None:
   return (kind, body) if response.status == 200 and kind.startswith("image/") else None
 
 
+def _latin1(value: str) -> bool:
+  try:
+    value.encode("latin-1")
+  except UnicodeEncodeError:
+    return False
+  return True
+
+
 def _checked(result: dict, accepts: list[str]) -> dict:
   for part in ("headers", "cookies", "local_storage"):
     held = result.get(part, {})
@@ -391,6 +399,9 @@ def _checked(result: dict, accepts: list[str]) -> dict:
       raise RuntimeError(f"its {part} is not names and text values")
     if held and part not in accepts:
       raise RuntimeError(f"it gave {part}, which this sign-in does not accept")
+  for name, value in result.get("headers", {}).items():
+    if not value.isprintable() or not _latin1(value):
+      raise RuntimeError(f"the header {name} has a value no header can carry")
   for name, value in result.get("cookies", {}).items():
     if not COOKIE_NAME.fullmatch(name) or name.lower().startswith(
       OUR_COOKIE_PREFIX.lower()

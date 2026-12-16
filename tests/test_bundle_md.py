@@ -195,6 +195,7 @@ def test_the_immich_bundle_leaves_its_api_open():
 
   assert sign_in.level is None
   assert sign_in.open_paths == ["/api/", "/.well-known/immich"]
+  assert sign_in.login_paths == ["/api/auth/login"]
 
 
 def test_the_jellyfin_bundle_leaves_its_client_sign_in_open():

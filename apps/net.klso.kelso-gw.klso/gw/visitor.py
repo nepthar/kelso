@@ -112,6 +112,8 @@ def build_visitor(gw) -> FastAPI:
     parts = urlsplit(ret)
     host = parts.netloc.lower()
     ok = host in app.hosts and parts.scheme == "https" and parts.path.startswith("/")
+    # An app's login page may follow it, and read //x as another site.
+    ok = ok and not apps.unclear(parts.path)
     return host if ok and store.access(app.id).auth else None
 
   def _to_sign_in(request: Request, app: apps.App, ret: str) -> RedirectResponse:

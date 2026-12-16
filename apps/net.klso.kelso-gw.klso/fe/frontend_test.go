@@ -982,6 +982,42 @@ func TestBeforeConfig(t *testing.T) {
 
 // A route whose upstream is the admin listener must not publish the admin
 // page: the admin service refuses anything carrying the 443 marker.
+func TestControllerBodiesAreBounded(t *testing.T) {
+	h := newHarness(t)
+	h.mustPush(h.baseline())
+	for _, c := range []struct {
+		url  string
+		size int
+		sent bool // with a Content-Length
+		want int
+	}{
+		{"https://home.example.com/sign-in", controllerBodyLimit, true, 200},
+		{"https://home.example.com/sign-in", controllerBodyLimit + 1, true, 413},
+		{"https://home.example.com/sign-in", 4 << 20, false, 413},
+		{"https://gated.example.com/.kelso/x", controllerBodyLimit + 1, true, 413},
+		{"https://paused.example.com/up", controllerBodyLimit + 1, true, 413},
+		{"https://open.example.com/up", 4 << 20, true, 200},
+	} {
+		var body io.Reader = bytes.NewReader(make([]byte, c.size))
+		if !c.sent {
+			body = io.MultiReader(body)
+		}
+		resp, err := h.client(false).Post(c.url, "application/octet-stream", body)
+		if err != nil {
+			t.Errorf("%s with %d bytes: %v", c.url, c.size, err)
+			continue
+		}
+		resp.Body.Close()
+		if resp.StatusCode != c.want {
+			t.Errorf("%s with %d bytes: status %d, want %d", c.url, c.size, resp.StatusCode, c.want)
+		}
+	}
+	raw := fmt.Sprintf("POST /admin/sign-in HTTP/1.1\r\nHost: proxy:8443\r\nContent-Length: %d\r\nConnection: close\r\n\r\n", controllerBodyLimit+1)
+	if resp, _, _, _ := h.exchange("admin", nil, raw); resp.StatusCode != 413 {
+		t.Errorf("the admin listener: status %d, want 413", resp.StatusCode)
+	}
+}
+
 func TestRouteToTheAdminListenerKeepsTheMarker(t *testing.T) {
 	h := newHarness(t)
 	h.mustPush(h.baseline(hostDoc{Host: "gwadmin.example.com", App: "net.klso.kelso-gw", Upstream: "https://" + h.admin}))

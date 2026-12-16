@@ -570,3 +570,77 @@ def test_an_app_session_follows_its_routes_new_name(gateway):
 
   assert first == again
   assert [row["route"] for row in store.q("SELECT route FROM app_sessions")] == ["web"]
+
+
+def test_an_end_that_never_works_does_not_hold_up_the_others(gateway, kelsod):
+  for asid in ("a-bad", "b", "c"):
+    gateway.store.q(
+      "INSERT INTO app_sessions (id, session_id, app, host) VALUES (?, NULL, ?, ?)",
+      asid,
+      STORAGE,
+      HOST,
+    )
+  down = {"a-bad", "b", "c"}
+
+  def answer(method, path, payload=None, timeout=5):
+    if payload["session_id"] in down:
+      raise RuntimeError("exit 1")
+    return {}
+
+  gateway.kelsod._transport = answer
+  for _ in range(4):
+    asyncio.run(gateway.sessions.sweep())
+  down -= {"b", "c"}
+  for _ in range(2):
+    asyncio.run(gateway.sessions.sweep())
+
+  assert [r["id"] for r in gateway.store.q("SELECT id FROM app_sessions")] == ["a-bad"]
+
+
+def test_another_account_gets_an_app_session_of_its_own(gateway, visitor, kelsod):
+  aid = add_johnny(gateway)
+  link(visitor)
+  gateway.store.put_grant(aid, STORAGE, "bob")
+  relink(visitor, forward_auth(visitor, HOST))
+  asyncio.run(gateway.sessions.sweep())
+
+  first, second = starts(kelsod)
+  assert (first["account"], second["account"]) == ("alice", "bob")
+  assert first["session_id"] != second["session_id"]
+  assert [e["session_id"] for e in ends(kelsod)] == [first["session_id"]]
+
+
+def test_another_passcode_ends_the_first_ones_app_session(gateway):
+  store = gateway.store
+  for name, value, account in (("a", "111111", "alice"), ("b", "222222", "bob")):
+    asyncio.run(store.add_passcode(STORAGE, name, value, account))
+  one, two = (row["id"] for row in store.app_passcodes(STORAGE))
+  _, sid = store.new_visitor_session("10.0.0.9", "agent")
+  store.sign_in(sid, STORAGE, one)
+  first = store.make_app_session(sid, STORAGE, HOST, "main")
+  store.link_host(sid, STORAGE, HOST)
+
+  store.sign_in(sid, STORAGE, one)
+  assert store.unlinked_app_sessions() == []
+
+  store.sign_in(sid, STORAGE, two)
+  assert [row["id"] for row in store.unlinked_app_sessions()] == [first]
+  assert store.make_app_session(sid, STORAGE, HOST, "main") != first
+
+
+def test_a_grant_put_again_while_the_app_answers_is_not_linked(
+  gateway, visitor, kelsod
+):
+  aid = add_johnny(gateway)
+  answer = gateway.kelsod._transport
+
+  def grant_again(method, path, payload=None, timeout=5):
+    if payload["do"] == "start":
+      gateway.store.put_grant(aid, STORAGE, "alice")
+    return answer(method, path, payload, timeout)
+
+  gateway.kelsod._transport = grant_again
+  callback = link(visitor)
+
+  assert "/sign-in?" in callback.headers["location"]
+  assert HOST_COOKIE not in callback.cookies

@@ -59,6 +59,11 @@ def sign_in(spec: AppSpec, route: str, account: str, ctx: KelsoCtx) -> SignIn:
   for header, template in entry.headers.items():
     parsed = EnvTemplate(template)
     headers[header] = parsed.substitute(values)
+    if not _fits_header(headers[header]):
+      raise ValueError(
+        f"{spec.app}: [sign_in.{route}] header {header} has a value no header can "
+        "carry; check its config for line breaks and letters outside Latin-1"
+      )
     if any(spec.config[ref].secret for ref in parsed.get_identifiers()):
       secret.add(header)
   return HeaderSignIn(headers, frozenset(secret), entry.entry_path)
@@ -102,13 +107,28 @@ def on_sign_in_gateway(spec: AppSpec, ctx: KelsoCtx, route: str | None = None) -
 
 
 def _check_account(spec: AppSpec, entry: SignInEntry, account: str) -> None:
-  if not isinstance(account, str) or not account or "\r" in account or "\n" in account:
-    raise ValueError(f"{spec.app}: app account cannot be empty or contain newlines")
+  if not isinstance(account, str) or not account or not account.isprintable():
+    raise ValueError(
+      f"{spec.app}: app account cannot be empty or contain unprintable characters"
+    )
+  # A gateway shows this to the visitor, so it names no other account.
   if entry.accounts and account not in entry.accounts:
     raise ValueError(
-      f"{spec.app} has no app account {account!r}; its manifest lists "
-      + ", ".join(entry.accounts)
+      f"{spec.app} has no app account {account!r} in its manifest's accounts"
     )
+  if entry.level == "header" and not _fits_header(account):
+    raise ValueError(
+      f"{spec.app} is told its app account in a header, which cannot carry "
+      f"{account!r}: use Latin-1 letters only"
+    )
+
+
+def _fits_header(value: str) -> bool:
+  try:
+    value.encode("latin-1")
+  except UnicodeEncodeError:
+    return False
+  return value.isprintable()
 
 
 def _config_values(

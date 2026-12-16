@@ -249,6 +249,25 @@ def test_sign_in_test_refuses_an_account_the_manifest_does_not_list(kelso_env):
 
   assert result.returncode != 0
   assert "no app account 'family'" in result.stderr
+  assert "admin" not in result.stderr
+
+
+@pytest.mark.parametrize("account", ["", "a\nb", "a\x0bb", "Łukasz"])
+def test_an_account_a_header_cannot_carry_is_refused(kelso_env, account):
+  _load(kelso_env, HEADER)
+
+  result = kelso_env.run("sign-in", "test", APP, account)
+
+  assert result.returncode != 0
+  assert "app account" in result.stderr
+
+
+def test_an_account_may_have_latin_1_letters(kelso_env):
+  _load(kelso_env, HEADER)
+
+  result = kelso_env.run("sign-in", "test", APP, "José")
+
+  assert "X-Forwarded-User: José" in result.stdout
 
 
 def test_an_empty_default_secret_stays_unset_and_does_not_block(kelso_env):

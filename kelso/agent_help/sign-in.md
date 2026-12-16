@@ -75,7 +75,7 @@ the TV signed in. Manage that device in Jellyfin.
   leave it out rather than open the whole app, and give the route a `check`
   if the app has a path that answers 2xx for a real token and `401` or `403`
   otherwise. An app with no sign-in level
-  can still have them: `[sign_in.<route>]` with `open_paths` alone, as
+  can still have them: `[sign_in.<route>]` without a `level`, as
   `apps/net.klso.immich.klso.md` does. Those requests arrive with no
   cookies and no account headers, so the app must check a token of its own.
   For CalDAV or CardDAV, `/.well-known/` is not enough: it redirects to the
@@ -85,9 +85,9 @@ the TV signed in. Manage that device in Jellyfin.
   `apps/net.klso.jellyfin.klso.md` does. They are open too, and the gateway
   counts each request to them against the visitor's address and the app. A gateway
   refuses with `400` a path the app might read as another, such as
-  `/api/../x` or `/api/logi%6E`, whoever asks. A login under
-  an `open_paths` prefix gets no such limit; say so in the bundle's notes, as
-  Immich's do.
+  `/api/../x` or `/api/logi%6E`, whoever asks. List a login under an
+  `open_paths` prefix too, as `apps/net.klso.immich.klso.md` does: without
+  that it gets no such limit.
 - Never say who may reach a path: the gateway's operator decides what the
   internet reaches, and the bundle stays the same on every host.
 - The gateway never creates accounts. A passcode mapped to an account the app

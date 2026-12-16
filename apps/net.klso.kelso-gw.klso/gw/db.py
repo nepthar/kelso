@@ -260,7 +260,12 @@ class Store:
     return self.q("SELECT * FROM passcodes WHERE app = ? ORDER BY id", app)
 
   async def match_passcode(self, app, value):
-    return await asyncio.to_thread(match_passcode_rows, self.app_passcodes(app), value)
+    rows = self.app_passcodes(app)
+    found = await asyncio.to_thread(match_passcode_rows, rows, value)
+    # It can be changed or deleted while its hash is worked out.
+    return found and self.one(
+      "SELECT * FROM passcodes WHERE id = ? AND hash = ?", found["id"], found["hash"]
+    )
 
   async def add_passcode(self, app, name, value, account):
     if await self.match_passcode(app, value):
@@ -303,17 +308,16 @@ class Store:
 
   def end_passcode_sign_ins(self, pid):
     with self._tx():
-      self.q(
-        "DELETE FROM host_links WHERE (session_id, app) IN"
-        " (SELECT session_id, app FROM sign_ins WHERE passcode_id = ?)",
-        pid,
-      )
+      for row in self.q(
+        "SELECT session_id, app FROM sign_ins WHERE passcode_id = ?", pid
+      ):
+        self._unlink(row["app"], "SELECT ?", row["session_id"])
       self.q("DELETE FROM sign_ins WHERE passcode_id = ?", pid)
     self._notify_ended()
 
   def end_app_sign_ins(self, app):
     with self._tx():
-      self.q("DELETE FROM host_links WHERE app = ?", app)
+      self._unlink(app, "SELECT id FROM visitor_sessions")
       self.q("DELETE FROM sign_ins WHERE app = ?", app)
     self._notify_ended()
 
@@ -358,8 +362,14 @@ class Store:
     row = self.one("SELECT * FROM domain_accounts WHERE username = ?", username)
     salt = row["salt"] if row else b"no such name 16b"
     hashed = await asyncio.to_thread(_scrypt, password, salt)
-    right = row and hmac.compare_digest(hashed, row["hash"])
-    return row if right and row["active"] else None
+    if not row or not hmac.compare_digest(hashed, row["hash"]):
+      return None
+    # The password can change, or the account end, while the hash is worked out.
+    return self.one(
+      "SELECT * FROM domain_accounts WHERE id = ? AND hash = ? AND active = 1",
+      row["id"],
+      row["hash"],
+    )
 
   def set_profile(self, aid, name, email):
     self.q(
@@ -394,18 +404,28 @@ class Store:
   def grants_of(self, aid):
     return self.q("SELECT * FROM grants WHERE domain_account_id = ? ORDER BY app", aid)
 
-  def _unlink(self, aid, app):
+  # The app sessions are let go of too: the next sign-in may be as another
+  # account, and must not carry on one of these.
+  def _unlink(self, app, sessions, *args):
     self.q(
-      "DELETE FROM host_links WHERE app = ? AND session_id IN"
-      " (SELECT id FROM visitor_sessions WHERE domain_account_id = ?)",
+      f"DELETE FROM host_links WHERE app = ? AND session_id IN ({sessions})", app, *args
+    )
+    self.q(
+      "UPDATE app_sessions SET session_id = NULL"
+      f" WHERE app = ? AND session_id IN ({sessions})",
       app,
-      aid,
+      *args,
     )
     self._notify_ended()
 
+  def _unlink_domain_account(self, aid, app):
+    self._unlink(
+      app, "SELECT id FROM visitor_sessions WHERE domain_account_id = ?", aid
+    )
+
   def put_grant(self, aid, app, account):
     with self._tx():
-      self._unlink(aid, app)
+      self._unlink_domain_account(aid, app)
       self.q(
         "INSERT OR REPLACE INTO grants (domain_account_id, app, account)"
         " VALUES (?, ?, ?)",
@@ -416,7 +436,7 @@ class Store:
 
   def delete_grant(self, aid, app):
     with self._tx():
-      self._unlink(aid, app)
+      self._unlink_domain_account(aid, app)
       self.q("DELETE FROM grants WHERE domain_account_id = ? AND app = ?", aid, app)
 
   def new_visitor_session(self, address, user_agent, domain_account_id=None):
@@ -560,14 +580,22 @@ class Store:
     return {row["passcode_id"]: row["n"] for row in rows}
 
   def sign_in(self, sid, app, pid):
-    self.q(
-      "INSERT OR REPLACE INTO sign_ins (session_id, app, passcode_id, created)"
-      " VALUES (?, ?, ?, ?)",
-      sid,
-      app,
-      pid,
-      time.time(),
-    )
+    with self._tx():
+      if self.one(
+        "SELECT 1 FROM sign_ins WHERE session_id = ? AND app = ? AND passcode_id != ?",
+        sid,
+        app,
+        pid,
+      ):
+        self._unlink(app, "SELECT ?", sid)
+      self.q(
+        "INSERT OR REPLACE INTO sign_ins (session_id, app, passcode_id, created)"
+        " VALUES (?, ?, ?, ?)",
+        sid,
+        app,
+        pid,
+        time.time(),
+      )
 
   def sign_in_for(self, session, app):
     if aid := session["domain_account_id"]:

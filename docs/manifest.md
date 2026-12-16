@@ -659,7 +659,8 @@ cannot answer a passcode page:
 
 ```toml
 [sign_in.main]
-open_paths = ["/api/", "/.well-known/immich"]
+open_paths  = ["/api/", "/.well-known/immich"]
+login_paths = ["/api/auth/login"]
 ```
 
 ### `check`

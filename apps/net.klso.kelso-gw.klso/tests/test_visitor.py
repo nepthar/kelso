@@ -150,6 +150,9 @@ def test_replayed_code_is_refused(gateway, visitor):
     f"https://{MEALIE_HOST}\\@evil.example.com/",
     f"https://{MEALIE_HOST}.evil.example.com/",
     f"https://{MEALIE_HOST}/\r\nSet-Cookie: x=1",
+    f"https://{MEALIE_HOST}//evil.example.com/",
+    f"https://{MEALIE_HOST}/\\evil.example.com/",
+    f"https://{MEALIE_HOST}/\t/evil.example.com/",
   ],
 )
 def test_a_return_address_off_the_apps_own_https_host_is_refused(gateway, visitor, ret):
@@ -1189,3 +1192,68 @@ def test_forward_auth_hardening_paused_admin_cookie_trailing_dot_and_fragment(
     visitor.get(f"https://{MEALIE_HOST}/settings", headers=sent_from(LAN)).status_code
     == 404
   )
+
+
+def _changed_meanwhile(monkeypatch, change, check, *args):
+  hashed = db._scrypt
+
+  async def run():
+    loop = asyncio.get_running_loop()
+    changed = []
+
+    def then_change(value, salt):
+      done = hashed(value, salt)
+      if not changed:
+        changed.append(True)
+        asyncio.run_coroutine_threadsafe(change(), loop).result(10)
+      return done
+
+    monkeypatch.setattr(db, "_scrypt", then_change)
+    return await check(*args)
+
+  return asyncio.run(run())
+
+
+@pytest.mark.parametrize("change", ["password", "active", "deleted"])
+def test_a_domain_account_changed_during_its_check_is_refused(
+  gateway, monkeypatch, change
+):
+  store = gateway.store
+  aid = asyncio.run(store.add_domain_account("jo", "Jo", "old password"))
+
+  async def meanwhile():
+    if change == "password":
+      await store.set_password(aid, "new password")
+    elif change == "active":
+      store.set_active(aid, False)
+    else:
+      store.delete_domain_account(aid)
+
+  asked = (store.check_domain_account, "jo", "old password")
+  assert _changed_meanwhile(monkeypatch, meanwhile, *asked) is None
+
+
+@pytest.mark.parametrize("change", ["value", "deleted"])
+def test_a_passcode_changed_during_its_check_is_refused(gateway, monkeypatch, change):
+  store = gateway.store
+  asyncio.run(store.add_passcode("net.klso.mealie", "kitchen", "123456", None))
+
+  async def meanwhile():
+    if change == "value":
+      await store.change_passcode(1, "654321")
+    else:
+      store.delete_passcode(1)
+
+  asked = (store.match_passcode, "net.klso.mealie", "123456")
+  assert _changed_meanwhile(monkeypatch, meanwhile, *asked) is None
+
+
+def test_a_header_value_no_header_can_carry_does_not_link(gateway, visitor):
+  setup_mealie(gateway)
+  gateway.kelsod._transport = lambda *a: {"headers": {"X-Forwarded-User": "Łukasz"}}
+  start = forward_auth(visitor, MEALIE_HOST)
+  sent = post_passcode(visitor, start, "123456")
+  callback = visitor.get(
+    sent.headers["location"], headers={"cookie": state_cookie(start)}
+  )
+  assert callback.status_code == 502
