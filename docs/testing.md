@@ -1,7 +1,7 @@
 # Testing
 
 ```bash
-./check.sh       # all that GitHub checks, at once; prints only failures
+./check.sh       # every suite, at once; prints only failures
 uv run pytest    # kelso's own tests
 ```
 
@@ -104,6 +104,7 @@ and relay together. A change to what the halves send each other needs a case
 there.
 
 `./check.sh docker` runs tests in real containers, without kelso's own install.
+GitHub does not run it, so run it here before a pull request.
 `tests/test_gateway_containers.py` starts kelso-gw's units as its manifest
 gives them, and the relay with the command Settings shows. One visitor is at home
 and one on a separate "internet" network. It covers the build unit, users and

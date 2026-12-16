@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Runs what GitHub checks on a pull request, all at once, and shows the output
-# of what failed. Go skips packages whose files have not changed. GitHub runs
-# this too, one NAME to a step.
+# Runs every test suite at once and shows the output of what failed. Go skips
+# packages whose files have not changed. GitHub runs this on a pull request too,
+# one NAME to a step, except `docker`.
 #
 #   ./check.sh           everything; `docker` only if Docker is running
 #   ./check.sh NAME...   only some: lint kelso ui gw fe bouncer kproxy docker

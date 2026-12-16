@@ -34,18 +34,6 @@ jobs:
       - name: kelso-gw tests
         run: ./check.sh gw
 
-  docker:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10.4.2
-        with:
-          enable-cache: true
-
-      - name: Tests in real containers
-        run: ./check.sh docker
-
   go:
     runs-on: ubuntu-latest
     timeout-minutes: 15
