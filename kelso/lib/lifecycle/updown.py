@@ -213,15 +213,15 @@ def ensure_ready(
     ", ".join(f"{u.run_unit}: {u.status or u.state}" for u in units)
     or "no containers running"
   )
-  back = (
-    f" To go back, run `kelso stop {app} && kelso restore {app} {backup}`."
-    if backup
-    else ""
-  )
+  back = f" {go_back(app, backup)}" if backup else ""
   logs_hint = logs_cmd or f"kelso logs {app}"
   raise RuntimeError(
     f"{app} did not become healthy ({detail}). Check `{logs_hint}`.{back}"
   )
+
+
+def go_back(app: AppID, backup: str) -> str:
+  return f"To go back, run `kelso stop {app} && kelso restore {app} {backup}`."
 
 
 def _ready(units: tuple[KelsoRunUnitStatus, ...], settled: bool) -> bool:

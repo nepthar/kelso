@@ -135,7 +135,7 @@ def start(
       )
     except DockerError as e:
       _start_failed(app, ctx)
-      raise ValueError(str(e)) from e
+      raise ValueError(f"{e}\nCheck `kelso logs {app}`.") from e
 
     try:
       if unreachable is None:

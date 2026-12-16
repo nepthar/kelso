@@ -11,7 +11,7 @@ from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle._common import logger
 from kelso.lib.lifecycle.load import load
 from kelso.lib.lifecycle.run import start, stop
-from kelso.lib.lifecycle.updown import DEFAULT_WAIT, ensure_ready
+from kelso.lib.lifecycle.updown import DEFAULT_WAIT, ensure_ready, go_back
 from kelso.lib.observations import NEWER_IMAGES
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import FAILURE, STOPPED_BY_OPERATOR
@@ -142,7 +142,12 @@ def update(
       if store.get_meta(NEWER_IMAGES):
         store.set_meta(NEWER_IMAGES, None)
       if should_start:
-        start(app, ctx)
+        try:
+          start(app, ctx)
+        except (ValueError, RuntimeError) as e:
+          if name is None:
+            raise
+          raise RuntimeError(f"{e}\n{go_back(app, name)}") from e
     if should_start:
       ensure_ready(app, wait=wait, backup=name)
   return UpdateResult(previous, spec.version, name, running, should_start)

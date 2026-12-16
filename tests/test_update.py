@@ -4,6 +4,8 @@ import shutil
 
 import pytest
 
+from tests.test_lists import _fail_compose_up
+
 APP = "upd-app"
 
 MANIFEST = """\
@@ -292,3 +294,28 @@ def test_an_update_that_fails_to_load_leaves_the_app_for_the_operator(
   assert "Skipped 1 stopped app: upd-app" in up.stderr
   assert kelso_env.run("list", "failed").stdout.split() == [APP]
   assert " failed " in kelso_env.run("ps").stdout
+
+
+def test_an_update_whose_start_fails_says_how_to_go_back_and_up_retries(
+  kelso_env, monkeypatch
+):
+  write_bundle(kelso_env, "1.0")
+  assert kelso_env.run("start", APP).returncode == 0
+  write_bundle(kelso_env, "1.1", tag="3.20")
+
+  with monkeypatch.context() as patch:
+    _fail_compose_up(patch)
+    failed = kelso_env.run("update", APP)
+
+  assert failed.returncode == 1
+  [name] = [
+    line.split()[0]
+    for line in kelso_env.run("backup", "list", APP).stdout.splitlines()[2:]
+  ]
+  assert "no such image\nCheck `kelso logs upd-app`.\n" in failed.stderr
+  assert f"To go back, run `kelso stop {APP} && kelso restore {APP} {name}`." in (
+    failed.stderr
+  )
+  before = docker_calls(kelso_env)
+  assert kelso_env.run("up").returncode == 0
+  assert ["compose", "up", "-d"] in docker_calls(kelso_env)[len(before) :]
