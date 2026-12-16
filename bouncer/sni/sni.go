@@ -102,6 +102,8 @@ func parseClientHello(b []byte) (string, error) {
 		return "", errors.New("truncated ClientHello extensions")
 	}
 	exts := b[2 : 2+extTotal]
+	var host string
+	found := false
 	for len(exts) >= 4 {
 		extType := binary.BigEndian.Uint16(exts[:2])
 		extLen := int(binary.BigEndian.Uint16(exts[2:4]))
@@ -111,10 +113,21 @@ func parseClientHello(b []byte) (string, error) {
 		data := exts[4 : 4+extLen]
 		exts = exts[4+extLen:]
 		if extType == extServerName {
-			return parseServerName(data)
+			if found {
+				return "", errors.New("duplicate server name extension")
+			}
+			var err error
+			host, err = parseServerName(data)
+			if err != nil {
+				return "", err
+			}
+			found = true
 		}
 	}
-	return "", errors.New("ClientHello has no server name")
+	if !found {
+		return "", errors.New("ClientHello has no server name")
+	}
+	return host, nil
 }
 
 func parseServerName(b []byte) (string, error) {
@@ -126,6 +139,7 @@ func parseServerName(b []byte) (string, error) {
 		return "", errors.New("truncated server name list")
 	}
 	list := b[2 : 2+listLen]
+	var host string
 	for len(list) >= 3 {
 		nameType := list[0]
 		nameLen := int(binary.BigEndian.Uint16(list[1:3]))
@@ -135,14 +149,20 @@ func parseServerName(b []byte) (string, error) {
 		name := list[3 : 3+nameLen]
 		list = list[3+nameLen:]
 		if nameType == 0 && len(name) > 0 {
-			host := strings.TrimSuffix(strings.ToLower(string(name)), ".")
-			if !ValidHostname(host) {
+			if host != "" {
+				return "", errors.New("duplicate host name in server name extension")
+			}
+			h := strings.TrimSuffix(strings.ToLower(string(name)), ".")
+			if !ValidHostname(h) {
 				return "", fmt.Errorf("invalid server name %q", string(name))
 			}
-			return host, nil
+			host = h
 		}
 	}
-	return "", errors.New("server name extension has no host name")
+	if host == "" {
+		return "", errors.New("server name extension has no host name")
+	}
+	return host, nil
 }
 
 // Normalize lowercases a name and drops surrounding space and a trailing dot.

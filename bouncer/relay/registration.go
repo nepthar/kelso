@@ -154,6 +154,8 @@ func (r *Relay) handleTunnel(ctx context.Context, conn *quic.Conn) {
 	// A tunnel holds a -max-tunnels slot, so it must serve a name soon.
 	_ = reg.control.SetReadDeadline(time.Now().Add(firstMessageWait))
 	serving := false
+	tokens := 20.0
+	lastRefill := time.Now()
 	msgs := tunnel.NewMessageReader(reg.control)
 	for {
 		var msg tunnel.Registration
@@ -164,7 +166,7 @@ func (r *Relay) handleTunnel(ctx context.Context, conn *quic.Conn) {
 			_ = conn.CloseWithError(1, fmt.Sprintf("no name was accepted within %s", firstMessageWait))
 			return
 		case errors.As(err, &bad):
-			reg.send(tunnel.Reply{Type: tunnel.ReplyRefused, Error: err.Error()})
+			r.send(reg, tunnel.Reply{Type: tunnel.ReplyRefused, Error: err.Error()})
 			continue
 		case errors.Is(err, io.EOF):
 			_ = conn.CloseWithError(0, "control stream closed")
@@ -173,9 +175,24 @@ func (r *Relay) handleTunnel(ctx context.Context, conn *quic.Conn) {
 			_ = conn.CloseWithError(1, err.Error())
 			return
 		}
+		now := time.Now()
+		tokens = min(20.0, tokens+now.Sub(lastRefill).Seconds()*2.0)
+		lastRefill = now
+		if tokens < 1.0 {
+			wait := time.Duration((1.0 - tokens) / 2.0 * float64(time.Second))
+			select {
+			case <-time.After(wait):
+				tokens = 0
+				lastRefill = time.Now()
+			case <-conn.Context().Done():
+				return
+			}
+		} else {
+			tokens--
+		}
 		if err := r.apply(conn.Context(), reg, msg); err != nil {
 			r.log.Printf("home %s: refused revision %d: %v", reg.remote, msg.Revision, err)
-			reg.send(tunnel.Reply{Type: tunnel.ReplyRefused, Revision: msg.Revision, Error: err.Error()})
+			r.send(reg, tunnel.Reply{Type: tunnel.ReplyRefused, Revision: msg.Revision, Error: err.Error()})
 		}
 		if a := reg.applied.Load(); !serving && a != nil && len(a.names) > 0 {
 			serving = true
@@ -184,11 +201,12 @@ func (r *Relay) handleTunnel(ctx context.Context, conn *quic.Conn) {
 	}
 }
 
-func (reg *registration) send(rep tunnel.Reply) {
+func (r *Relay) send(reg *registration, rep tunnel.Reply) {
 	reg.writeMu.Lock()
 	defer reg.writeMu.Unlock()
 	_ = reg.control.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	if err := tunnel.WriteMessage(reg.control, rep); err != nil {
+		r.log.Printf("home %s: control stream write failed: %v", reg.remote, err)
 		_ = reg.conn.CloseWithError(1, "control stream write failed")
 	}
 }
@@ -278,7 +296,10 @@ func (r *Relay) apply(ctx context.Context, reg *registration, msg tunnel.Registr
 	}
 	r.mu.Unlock()
 
-	r.log.Printf("home %s: revision %d serves %s; %d filters", reg.remote, msg.Revision, strings.Join(next.names, ", "), len(next.filters))
+	// A home sends refused names again every minute; log only what changed.
+	if prev == nil || !slices.Equal(next.names, prev.names) || !slices.EqualFunc(next.filters, prev.filters, func(a, b *filter) bool { return a.id == b.id }) {
+		r.log.Printf("home %s: revision %d serves %s; %d filters", reg.remote, msg.Revision, strings.Join(next.names, ", "), len(next.filters))
+	}
 	for t := range touched {
 		select {
 		case t.notify <- struct{}{}:
@@ -317,7 +338,9 @@ func (r *Relay) checkName(ctx context.Context, reg *registration, name string) s
 		return "this relay only accepts names under " + strings.Join(r.cfg.AllowSuffixes, ", ")
 	}
 	if r.cfg.VerifyDNS && !r.pointsHere(ctx, name) {
-		r.log.Printf("a client at %s representing %s was refused because the dns entries for %s do not point to this host", reg.remote, name, name)
+		if a := reg.applied.Load(); a == nil || a.refused[name] == "" {
+			r.log.Printf("a client at %s representing %s was refused because the dns entries for %s do not point to this host", reg.remote, name, name)
+		}
 		hint := name
 		if base, ok := strings.CutPrefix(name, "*."); ok {
 			hint = "_bouncer-check." + base + " or " + base
@@ -418,7 +441,7 @@ func (r *Relay) status(reg *registration, a *applied) []tunnel.NameState {
 	for _, n := range a.order {
 		switch reason, bad := a.refused[n]; {
 		case bad:
-			out = append(out, tunnel.NameState{Name: n, State: tunnel.Refused, Reason: reason})
+			out = append(out, tunnel.NameState{Name: n, State: tunnel.Refused, Reason: clipReason(reason, 400)})
 		case r.owner(n) == reg:
 			out = append(out, tunnel.NameState{Name: n, State: tunnel.Accepted})
 		default:
@@ -426,6 +449,13 @@ func (r *Relay) status(reg *registration, a *applied) []tunnel.NameState {
 		}
 	}
 	return out
+}
+
+func clipReason(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	return s[:maxBytes-3] + "..."
 }
 
 func (reg *registration) counters(a *applied) tunnel.Counters {
@@ -463,14 +493,14 @@ func (r *Relay) writeLoop(reg *registration) {
 			}
 			st := r.status(reg, a)
 			if a.revision != lastRev || !slices.Equal(st, lastStatus) {
-				reg.send(tunnel.Reply{Type: tunnel.ReplyStatus, Revision: a.revision, Names: st})
+				r.send(reg, tunnel.Reply{Type: tunnel.ReplyStatus, Revision: a.revision, Names: st})
 				lastRev, lastStatus = a.revision, st
 			}
 		case <-t.C:
 			c := reg.counters(reg.applied.Load())
 			if c.Connections != lastCounters.Connections || c.Active != lastCounters.Active ||
 				c.BytesIn != lastCounters.BytesIn || c.BytesOut != lastCounters.BytesOut || !maps.Equal(c.Filtered, lastCounters.Filtered) {
-				reg.send(tunnel.Reply{Type: tunnel.ReplyCounters, Counters: &c})
+				r.send(reg, tunnel.Reply{Type: tunnel.ReplyCounters, Counters: &c})
 				lastCounters = c
 			}
 		}
