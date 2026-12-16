@@ -166,8 +166,8 @@ func (t *tunnels) follow(ctx context.Context, rt *routing) {
 			continue
 		}
 		client, err := tunnel.New(tunnel.Config{
-			Relay:    relay.Address,
-			RelayPin: relay.Pin,
+			Relay: relay.Address,
+			Key:   relay.Key,
 			Certificate: func(context.Context) (*tls.Certificate, error) {
 				if c, ok := t.certs.get(certName); ok {
 					return &c.Certificate, nil
@@ -213,6 +213,9 @@ func (t *tunnels) checkCAA(ctx context.Context, name string) error {
 }
 
 func (t *tunnels) caaProblem(ctx context.Context, name string) error {
+	if t.certs.selfIssued() {
+		return nil
+	}
 	account := t.certs.acmeAccount()
 	if account == "" {
 		return errors.New("the gateway's ACME account is not known yet, so its CAA record cannot be checked; it is known once a certificate has been issued")

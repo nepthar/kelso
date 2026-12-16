@@ -44,7 +44,7 @@ type configDoc struct {
 
 type relayDoc struct {
 	Address string `json:"address"`
-	Pin     string `json:"pin"`
+	Key     string `json:"key"`
 }
 
 // connectorDoc is a web gateway, such as a Cloudflare Tunnel, known by the
@@ -180,11 +180,7 @@ func checkRelay(r relayDoc) (relayDoc, error) {
 	if n, perr := strconv.Atoi(port); err != nil || host == "" || perr != nil || n < 1 || n > 65535 {
 		return r, fmt.Errorf("relay address %q is not host:port, such as relay.example.net:4443", r.Address)
 	}
-	pin, err := tunnel.ParsePin(r.Pin)
-	if err != nil {
-		return r, err
-	}
-	return relayDoc{Address: r.Address, Pin: "sha256:" + pin}, nil
+	return r, tunnel.CheckKey(r.Key)
 }
 
 // minServerLabel is 128 random bits in base32.
@@ -329,6 +325,7 @@ func (f *Frontend) getStatus(w http.ResponseWriter, _ *http.Request) {
 		"started_at":   f.startedAt.Format(time.RFC3339),
 		"acme_account": account,
 		"certificates": list,
+		"self_signed":  f.certs.selfIssued(),
 		"caa_record":   caaRecord,
 		"relay":        f.tunnels.status(rt),
 		"rules":        f.tunnels.ruleStatuses(rt),

@@ -168,6 +168,9 @@ class Store:
     self.q("INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)", name, value)
     self.settings[name] = value
 
+  def new_relay_key(self):
+    self.set_setting("relay_key", secrets.token_hex(32))
+
   def routes(self):
     return self.q("SELECT * FROM routes ORDER BY subdomain")
 

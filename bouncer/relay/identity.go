@@ -7,17 +7,14 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"math/big"
-	"os"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/nepthar/kelso/bouncer/sni"
-	"github.com/nepthar/kelso/bouncer/tunnel"
 )
 
 // verifyHomeCert checks a home's certificate for ServerAuth rather than
@@ -99,7 +96,8 @@ func covers(certNames []string, name string) bool {
 	return false
 }
 
-// ParseSuffixes reads comma-separated suffixes such as ".example.com".
+// ParseSuffixes reads comma-separated suffixes such as ".example.com". It
+// refuses a list with no domain, which would otherwise mean any name.
 func ParseSuffixes(raw string) ([]string, error) {
 	var out []string
 	for part := range strings.SplitSeq(raw, ",") {
@@ -112,23 +110,17 @@ func ParseSuffixes(raw string) ([]string, error) {
 		}
 		out = append(out, s)
 	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("-allow-suffix %q holds no domain; give one, such as example.com, or leave the flag out to let homes with the key register any name", raw)
+	}
 	return out, nil
 }
 
-// loadIdentity returns the relay's QUIC certificate: certPath and keyPath when
-// a certificate is given, else a self-signed one from the key at keyPath,
-// created if missing, so the pin survives restarts.
-func loadIdentity(certPath, keyPath string) (tls.Certificate, string, error) {
-	if certPath != "" {
-		cert, err := tls.LoadX509KeyPair(certPath, keyPath)
-		if err != nil {
-			return tls.Certificate{}, "", err
-		}
-		return cert, tunnel.SPKIPin(cert.Leaf), nil
-	}
-	key, err := loadOrCreateKey(keyPath)
+// selfSigned makes the relay a throwaway certificate: homes know it by the key.
+func selfSigned() (tls.Certificate, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return tls.Certificate{}, "", err
+		return tls.Certificate{}, err
 	}
 	now := time.Now()
 	tmpl := &x509.Certificate{
@@ -141,58 +133,7 @@ func loadIdentity(certPath, keyPath string) (tls.Certificate, string, error) {
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
-		return tls.Certificate{}, "", err
+		return tls.Certificate{}, err
 	}
-	leaf, err := x509.ParseCertificate(der)
-	if err != nil {
-		return tls.Certificate{}, "", err
-	}
-	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf}, tunnel.SPKIPin(leaf), nil
-}
-
-func loadOrCreateKey(path string) (*ecdsa.PrivateKey, error) {
-	data, err := os.ReadFile(path)
-	if err == nil {
-		block, _ := pem.Decode(data)
-		if block == nil {
-			return nil, fmt.Errorf("%s has no PEM key", path)
-		}
-		if k, err := x509.ParseECPrivateKey(block.Bytes); err == nil {
-			return k, nil
-		}
-		anyKey, err := x509.ParsePKCS8PrivateKey(block.Bytes)
-		if err != nil {
-			return nil, fmt.Errorf("read key %s: %w", path, err)
-		}
-		k, ok := anyKey.(*ecdsa.PrivateKey)
-		if !ok {
-			return nil, fmt.Errorf("%s is not an ECDSA key", path)
-		}
-		return k, nil
-	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return nil, err
-	}
-	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return nil, err
-	}
-	der, err := x509.MarshalECPrivateKey(key)
-	if err != nil {
-		return nil, err
-	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("create %s: %w", path, err)
-	}
-	if err := pem.Encode(f, &pem.Block{Type: "EC PRIVATE KEY", Bytes: der}); err != nil {
-		_ = f.Close()
-		_ = os.Remove(path)
-		return nil, fmt.Errorf("write %s: %w", path, err)
-	}
-	if err := f.Close(); err != nil {
-		_ = os.Remove(path)
-		return nil, err
-	}
-	return key, nil
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
 }

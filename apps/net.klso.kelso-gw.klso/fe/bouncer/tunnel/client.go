@@ -6,11 +6,11 @@ package tunnel
 import (
 	"cmp"
 	"context"
-	"crypto/subtle"
+	"crypto/hmac"
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"maps"
 	"math/rand/v2"
@@ -44,13 +44,10 @@ var (
 	caaPassed  = time.Hour
 )
 
-// Config describes one tunnel. Set at most one of RelayPin, RelayRoots and
-// InsecureRelay; with none, the relay needs a certificate from a system CA.
+// Config describes one tunnel.
 type Config struct {
-	Relay         string         // host:port of the relay's QUIC listener
-	RelayPin      string         // sha256:<hex> the relay logs at start
-	RelayRoots    *x509.CertPool // CAs for the relay's own certificate
-	InsecureRelay bool
+	Relay string // host:port of the relay's QUIC listener
+	Key   string // shared with the relay; see CheckKey
 
 	// Certificate is called on every dial, so a renewed certificate is used.
 	// Call CertificateChanged after renewing.
@@ -87,7 +84,6 @@ type Status struct {
 // a relayed visitor is never local even when the address looks so.
 type Client struct {
 	cfg  Config
-	pin  string
 	log  *log.Logger
 	addr net.Addr
 
@@ -131,14 +127,8 @@ func New(cfg Config) (*Client, error) {
 	if cfg.CheckCAA == nil {
 		return nil, errors.New("a CheckCAA function is required; pass one returning nil to skip CAA checks")
 	}
-	modes := 0
-	for _, set := range []bool{cfg.RelayPin != "", cfg.RelayRoots != nil, cfg.InsecureRelay} {
-		if set {
-			modes++
-		}
-	}
-	if modes > 1 {
-		return nil, errors.New("use only one of a relay pin, relay CA roots or insecure relay")
+	if err := CheckKey(cfg.Key); err != nil {
+		return nil, err
 	}
 	c := &Client{
 		cfg:         cfg,
@@ -152,13 +142,6 @@ func New(cfg Config) (*Client, error) {
 	}
 	if c.log == nil {
 		c.log = log.Default()
-	}
-	if cfg.RelayPin != "" {
-		pin, err := ParsePin(cfg.RelayPin)
-		if err != nil {
-			return nil, err
-		}
-		c.pin = pin
 	}
 	if err := c.SetNames(cfg.Names); err != nil {
 		return nil, err
@@ -547,6 +530,10 @@ func (c *Client) connect(ctx context.Context) (*session, error) {
 		s.close(err)
 		return nil, fmt.Errorf("could not open the control stream: %w", describe(err))
 	}
+	if err := s.authenticate(); err != nil {
+		s.close(err)
+		return nil, err
+	}
 	go s.readLoop()
 	go s.writeLoop(ctx)
 	go s.acceptLoop()
@@ -585,27 +572,8 @@ func (c *Client) dial(ctx context.Context, cert *tls.Certificate) (*quic.Conn, *
 		MinVersion:   tls.VersionTLS13,
 		NextProtos:   []string{ALPN},
 		Certificates: []tls.Certificate{*cert},
-		ServerName:   host,
-		RootCAs:      c.cfg.RelayRoots,
-	}
-	switch {
-	case c.pin != "":
-		tlsConf.InsecureSkipVerify = true
-		tlsConf.VerifyPeerCertificate = func(raw [][]byte, _ [][]*x509.Certificate) error {
-			if len(raw) == 0 {
-				return errors.New("relay presented no certificate")
-			}
-			leaf, err := x509.ParseCertificate(raw[0])
-			if err != nil {
-				return fmt.Errorf("parse relay certificate: %w", err)
-			}
-			if got := SPKIPin(leaf); subtle.ConstantTimeCompare([]byte(got), []byte(c.pin)) != 1 {
-				return fmt.Errorf("relay pin is sha256:%s, expected sha256:%s", got, c.pin)
-			}
-			return nil
-		}
-	case c.cfg.InsecureRelay:
-		tlsConf.InsecureSkipVerify = true
+		// The relay proves itself with the key instead; see authenticate.
+		InsecureSkipVerify: true,
 	}
 
 	lookupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
@@ -666,6 +634,14 @@ func QUICConfig(streams int64) *quic.Config {
 	}
 }
 
+var (
+	errKeyRefused = errors.New("the relay refused the key; check that this home and the relay use the same key")
+	errRelayProof = errors.New("the relay could not prove it knows the key; check that this home and the relay use the same key")
+)
+
+// alertNoApplicationProtocol is TLS alert 120 as a QUIC crypto error.
+const alertNoApplicationProtocol quic.TransportErrorCode = 0x100 + 120
+
 // describe turns QUIC errors into what an operator can act on.
 func describe(err error) error {
 	var app *quic.ApplicationError
@@ -673,14 +649,52 @@ func describe(err error) error {
 	var hs *quic.HandshakeTimeoutError
 	var te *quic.TransportError
 	switch {
+	case errors.As(err, &app) && app.Remote && app.ErrorCode == KeyRefused:
+		return errKeyRefused
 	case errors.As(err, &app) && app.Remote:
 		return fmt.Errorf("the relay closed the tunnel: %s", app.ErrorMessage)
 	case errors.As(err, &idle), errors.As(err, &hs):
 		return errors.New("the relay stopped answering")
+	case errors.As(err, &te) && te.ErrorCode == alertNoApplicationProtocol:
+		return fmt.Errorf("the relay does not speak %s; run the same version of Bouncer at both ends", ALPN)
 	case errors.As(err, &te) && te.ErrorCode.IsCryptoError():
-		return fmt.Errorf("the TLS handshake with the relay failed (%v); check the relay pin, and that the certificate is valid and has a name the relay accepts", err)
+		return fmt.Errorf("the TLS handshake with the relay failed: %v", err)
 	}
 	return err
+}
+
+// authenticate sends the home's proof and checks the relay's answer. Nothing
+// else may be written before the answer checks out.
+func (s *session) authenticate() error {
+	state := s.conn.ConnectionState().TLS
+	proof, err := Proof(s.c.cfg.Key, HomeSide, state)
+	if err != nil {
+		return err
+	}
+	want, err := Proof(s.c.cfg.Key, RelaySide, state)
+	if err != nil {
+		return err
+	}
+	_ = s.control.SetDeadline(time.Now().Add(10 * time.Second))
+	defer func() { _ = s.control.SetDeadline(time.Time{}) }()
+	if _, err := s.control.Write(proof); err != nil {
+		return fmt.Errorf("could not send the key proof: %w", describe(err))
+	}
+	got := make([]byte, ProofSize)
+	if _, err := io.ReadFull(s.control, got); err != nil {
+		// A refusal sent right after the proof, such as of the certificate,
+		// can overtake it.
+		var app *quic.ApplicationError
+		if errors.As(err, &app) && app.Remote {
+			return describe(err)
+		}
+		return fmt.Errorf("the relay did not answer the key proof: %w", describe(err))
+	}
+	if !hmac.Equal(got, want) {
+		_ = s.conn.CloseWithError(KeyRefused, "key refused")
+		return errRelayProof
+	}
+	return nil
 }
 
 // closeTransport also closes the socket, which quic-go leaves to whoever made it.

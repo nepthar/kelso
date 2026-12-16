@@ -38,7 +38,7 @@ type certs struct {
 	ctx     context.Context
 	magic   *certmagic.Config
 	cache   *certmagic.Cache
-	issuer  *certmagic.ACMEIssuer
+	issuer  *certmagic.ACMEIssuer // nil when self-signed
 	storage string
 	base    []string                      // the domain and its wildcard, always kept
 	errs    map[string]string             // every name kept, with its last error
@@ -48,6 +48,7 @@ type certs struct {
 
 type acmeSettings struct {
 	domain, email, ca, dnsToken, storage string
+	selfSigned                           bool
 }
 
 type certStatus struct {
@@ -115,10 +116,10 @@ func selfSigned(cn string) (certPEM, keyPEM []byte, err error) {
 		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), nil
 }
 
-// startACME begins getting certificates for the domain and its wildcard in the
+// start begins getting certificates for the domain and its wildcard in the
 // background. It never blocks: a name without a certificate yet gets the
 // admin one, and certmagic keeps retrying.
-func (c *certs) startACME(ctx context.Context, s acmeSettings) {
+func (c *certs) start(ctx context.Context, s acmeSettings) error {
 	ca := s.ca
 	if ca == "" {
 		ca = certmagic.LetsEncryptProductionCA
@@ -134,21 +135,30 @@ func (c *certs) startACME(ctx context.Context, s acmeSettings) {
 		OnEvent: c.onEvent,
 		Logger:  logger,
 	})
-	issuer := certmagic.NewACMEIssuer(magic, certmagic.ACMEIssuer{
-		CA:                      ca,
-		Email:                   s.email,
-		Agreed:                  true,
-		DisableHTTPChallenge:    true,
-		DisableTLSALPNChallenge: true,
-		Logger:                  logger,
-		DNS01Solver: &certmagic.DNS01Solver{
-			DNSManager: certmagic.DNSManager{DNSProvider: &cloudflare.Provider{APIToken: s.dnsToken}},
-		},
-	})
-	// NewACMEIssuer defaults TestCA to Let's Encrypt Staging when CA is
-	// Production; Staging fails accounturi-pinned CAA records on every retry.
-	issuer.TestCA = ""
-	magic.Issuers = []certmagic.Issuer{issuer}
+	var issuer *certmagic.ACMEIssuer
+	if s.selfSigned {
+		self, err := newSelfIssuer()
+		if err != nil {
+			return err
+		}
+		magic.Issuers = []certmagic.Issuer{self}
+	} else {
+		issuer = certmagic.NewACMEIssuer(magic, certmagic.ACMEIssuer{
+			CA:                      ca,
+			Email:                   s.email,
+			Agreed:                  true,
+			DisableHTTPChallenge:    true,
+			DisableTLSALPNChallenge: true,
+			Logger:                  logger,
+			DNS01Solver: &certmagic.DNS01Solver{
+				DNSManager: certmagic.DNSManager{DNSProvider: &cloudflare.Provider{APIToken: s.dnsToken}},
+			},
+		})
+		// NewACMEIssuer defaults TestCA to Let's Encrypt Staging when CA is
+		// Production; Staging fails accounturi-pinned CAA records on every retry.
+		issuer.TestCA = ""
+		magic.Issuers = []certmagic.Issuer{issuer}
+	}
 	go func() {
 		<-ctx.Done()
 		cache.Stop()
@@ -159,7 +169,18 @@ func (c *certs) startACME(ctx context.Context, s acmeSettings) {
 	c.base = []string{s.domain, "*." + s.domain}
 	c.mu.Unlock()
 	c.manage(nil)
-	go c.discoverCAAIssuer(ctx)
+	if issuer != nil {
+		go c.discoverCAAIssuer(ctx)
+	}
+	return nil
+}
+
+// selfIssued is whether the gateway issues its own certificates. Then there is
+// no CA for a CAA record to name.
+func (c *certs) selfIssued() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.magic != nil && c.issuer == nil
 }
 
 func (c *certs) discoverCAAIssuer(ctx context.Context) {
@@ -336,6 +357,9 @@ func (c *certs) acmeAccount() string {
 // It is read each time: certmagic replaces an account the CA has forgotten,
 // and other emails' accounts stay in storage.
 func readAccount(storage string, issuer *certmagic.ACMEIssuer) string {
+	if issuer == nil {
+		return ""
+	}
 	safe := certmagic.StorageKeys.Safe
 	pattern := filepath.Join(storage, "acme", safe(issuer.IssuerKey()), "users", safe(issuer.Email), "*.json")
 	files, _ := filepath.Glob(pattern)

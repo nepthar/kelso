@@ -113,6 +113,7 @@ main = {{ port = "{port}:80" }}
   config.write_text(
     """\
 port_base = 41000
+route_address = "127.0.0.1"
 """
   )
   env = {**os.environ, "KELSO_ROOT": str(root)}

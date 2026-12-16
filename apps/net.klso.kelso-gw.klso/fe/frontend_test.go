@@ -851,9 +851,9 @@ func TestConfigValidation(t *testing.T) {
 		{edit(func(c *configDoc) { c.Hosts[0].Take = []string{"Cookie"} }), "sets itself"},
 		{edit(func(c *configDoc) { c.Hosts[0].Take = []string{"Remote User"} }), "not a header name"},
 		{edit(func(c *configDoc) {
-			c.Relay = &relayDoc{Address: "relay.example.net", Pin: "sha256:" + strings.Repeat("ab", 32)}
+			c.Relay = &relayDoc{Address: "relay.example.net", Key: relayKey}
 		}), "not host:port"},
-		{edit(func(c *configDoc) { c.Relay = &relayDoc{Address: "relay.example.net:4443", Pin: "sha256:abc"} }), "relay pin"},
+		{edit(func(c *configDoc) { c.Relay = &relayDoc{Address: "relay.example.net:4443", Key: "short"} }), "32 characters"},
 		{edit(func(c *configDoc) {
 			c.Connectors = []connectorDoc{{Name: "cf", ServerName: "short.example.com", AddressHeader: "CF-Connecting-IP"}}
 		}), "one random label"},
@@ -901,7 +901,7 @@ func TestConfigValidation(t *testing.T) {
 	}
 	if code, body := h.push(edit(func(c *configDoc) {
 		c.Hosts[3].Upstream = ""
-		c.Relay = &relayDoc{Address: "relay.example.net:4443", Pin: strings.Repeat("AB", 32)}
+		c.Relay = &relayDoc{Address: "relay.example.net:4443", Key: relayKey}
 		c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, AddressHeader: "CF-Connecting-IP"}}
 		c.Rules = []ruleDoc{{ID: "r-1", When: whenDoc{Addresses: []string{"203.0.113.7", "2001:db8::/32"}}, ExpiresAt: new(time.Now().Add(-time.Hour))}}
 	})); code != 200 || body["revision"] != 2.0 {
@@ -1176,7 +1176,7 @@ func TestCertificates(t *testing.T) {
 		}
 	}
 	h := newHarness(t, func(f *Frontend) {
-		f.certs.startACME(ctx, acmeSettings{domain: "example.com", email: "ops@example.com", ca: ca.URL + "/directory", dnsToken: "test-token", storage: storage})
+		f.certs.start(ctx, acmeSettings{domain: "example.com", email: "ops@example.com", ca: ca.URL + "/directory", dnsToken: "test-token", storage: storage})
 	})
 	h.mustPush(h.baseline(hostDoc{Host: "a.b.example.com", App: "nested", Upstream: h.echo.url.String()}, hostDoc{Host: "c.b.example.com", App: "nested2", Upstream: h.echo.url.String()}))
 
@@ -1256,7 +1256,11 @@ func TestSettings(t *testing.T) {
 		}
 	}
 	s, err := settingsFrom(func(k string) string { return full[k] })
-	if err != nil || s.domain != "example.com" {
-		t.Errorf("%v %q", err, s.domain)
+	if err != nil || s.domain != "example.com" || s.selfSigned {
+		t.Errorf("%v %+v", err, s)
+	}
+	bare := map[string]string{"GW_SELF_SIGNED": "1", "GW_DOMAIN": "example.com", "GW_LINK_KEY": "k", "GW_CONTROLLER": "http://main:8000", "GW_ADMIN": "http://main:8001"}
+	if s, err = settingsFrom(func(k string) string { return bare[k] }); err != nil || !s.selfSigned {
+		t.Errorf("self-signed needs no CA or DNS settings: %v %+v", err, s)
 	}
 }

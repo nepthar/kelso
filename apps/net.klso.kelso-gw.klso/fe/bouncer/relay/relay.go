@@ -1,7 +1,8 @@
 // Package relay is Bouncer's public side: it accepts QUIC tunnels from homes
-// that prove control of their names with a certificate, and routes visitors'
-// TLS connections to them by server name without terminating TLS. All state
-// apart from the relay key lives in memory and is rebuilt when homes reconnect.
+// that know its key, and routes visitors' TLS connections to them by server
+// name without terminating TLS. With AllowSuffixes, a home must also prove
+// control of its names with a certificate. All state lives in memory and is
+// rebuilt when homes reconnect.
 package relay
 
 import (
@@ -37,25 +38,33 @@ const (
 	nameChecks             = 8 // concurrent DNS/CAA checks per registration
 	// A renewal overlaps two tunnels, and a dead one lingers until MaxIdle.
 	maxTunnelsPerKey = 4
+	// Connections that have not yet proved the key. They hold no -max-tunnels
+	// slot, so these bound what strangers can make the relay hold.
+	maxUnproven        = 32
+	maxUnprovenPerAddr = 4
 )
 
-// firstMessageWait is how long a tunnel has to open its control stream, and
-// then to have a name accepted. Tests shorten it.
-var firstMessageWait = 10 * time.Second
+// authWait is how long a new connection has to prove the key. firstMessageWait
+// is how long a tunnel then has to have a name accepted. Tests shorten them.
+var (
+	authWait         = 5 * time.Second
+	firstMessageWait = 10 * time.Second
+)
 
 type Config struct {
 	TLSAddr  string // visitors' TLS, e.g. :443
 	QUICAddr string // homes' tunnels, e.g. :4443
 	HTTPAddr string // HTTP to HTTPS redirects; empty disables
-	CertPath string // optional CA-signed certificate for QUICAddr
-	KeyPath  string // its key, or the self-signed identity key, created if missing
-	Roots    *x509.CertPool
+	Key      string // shared with every home; see tunnel.CheckKey
 
+	// With AllowSuffixes, a home also needs a certificate from Roots (nil:
+	// the system's) for each name, under a suffix, with DNS pointing at
+	// PublicIPs (empty: detected) and CAA allowing only dns-01. Without it,
+	// a home with the key may register any name.
 	AllowSuffixes []string
-	VerifyDNS     bool
+	Roots         *x509.CertPool
 	PublicIPs     []netip.Addr
 	LookupIP      func(ctx context.Context, host string) ([]netip.Addr, error)
-	VerifyCAA     bool
 	CAAResolver   *caa.Resolver
 
 	SNITimeout      time.Duration
@@ -71,7 +80,6 @@ type Config struct {
 
 type Relay struct {
 	cfg        Config
-	pin        string
 	publicIPs  map[netip.Addr]bool
 	tcp        net.Listener
 	transport  *quic.Transport
@@ -85,6 +93,9 @@ type Relay struct {
 
 	visitorsMu sync.Mutex
 	visitors   map[netip.Prefix]int // open connections
+
+	unprovenMu sync.Mutex
+	unproven   map[netip.Prefix]int // connections that have not proved the key
 
 	mu     sync.RWMutex
 	seq    uint64
@@ -116,8 +127,13 @@ func New(cfg Config) (*Relay, error) {
 	if cfg.SNITimeout < 0 || cfg.IdleTimeout < 0 || cfg.StatsInterval < 0 || cfg.CounterInterval < 0 || cfg.MaxConns < 0 || cfg.MaxConnsPerAddr < 0 || cfg.MaxTunnels < 0 {
 		return nil, errors.New("timeouts, intervals and limits must not be negative")
 	}
-	if cfg.KeyPath == "" {
-		return nil, errors.New("-key is required: the relay keeps its identity key there")
+	if err := tunnel.CheckKey(cfg.Key); err != nil {
+		return nil, err
+	}
+	for _, s := range cfg.AllowSuffixes {
+		if !sni.ValidHostname(s) {
+			return nil, fmt.Errorf("allowed suffix %q is not a domain", s)
+		}
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = log.Default()
@@ -137,10 +153,11 @@ func New(cfg Config) (*Relay, error) {
 		log:   cfg.Logger,
 
 		visitors: map[netip.Prefix]int{},
+		unproven: map[netip.Prefix]int{},
 		regs:     map[*registration]bool{},
 		claims:   map[string][]*registration{},
 	}
-	if cfg.VerifyDNS {
+	if r.checksNames() {
 		ips := cfg.PublicIPs
 		if len(ips) == 0 {
 			var err error
@@ -153,15 +170,18 @@ func New(cfg Config) (*Relay, error) {
 			r.publicIPs[ip.Unmap()] = true
 		}
 		if len(r.publicIPs) == 0 {
-			return nil, errors.New("-verify-dns needs this host's public addresses and none were found; pass -public-ip")
+			return nil, errors.New("-allow-suffix checks that DNS points here, but this host has no public address on its interfaces; pass -public-ip")
 		}
 	}
 
-	cert, pin, err := loadIdentity(cfg.CertPath, cfg.KeyPath)
+	cert, err := selfSigned()
 	if err != nil {
-		return nil, fmt.Errorf("relay identity: %w", err)
+		return nil, fmt.Errorf("relay certificate: %w", err)
 	}
-	r.pin = pin
+	clientAuth := tls.NoClientCert
+	if r.checksNames() {
+		clientAuth = tls.RequestClientCert // verified once the key is proved
+	}
 
 	udp, err := net.ListenPacket("udp", cfg.QUICAddr)
 	if err != nil {
@@ -173,11 +193,7 @@ func New(cfg Config) (*Relay, error) {
 		SessionTicketsDisabled: true,
 		Certificates:           []tls.Certificate{cert},
 		NextProtos:             []string{tunnel.ALPN},
-		ClientAuth:             tls.RequireAnyClientCert,
-		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
-			_, _, err := verifyHomeCert(raw, cfg.Roots, cfg.AllowSuffixes)
-			return err
-		},
+		ClientAuth:             clientAuth,
 	}, tunnel.QUICConfig(1)) // the control stream
 	if err != nil {
 		r.closeQUIC()
@@ -228,9 +244,11 @@ func localIPs() ([]netip.Addr, error) {
 	return out, nil
 }
 
+// checksNames is whether homes need certificates, DNS and CAA for their names.
+func (r *Relay) checksNames() bool { return len(r.cfg.AllowSuffixes) > 0 }
+
 func (r *Relay) TLSAddr() string  { return r.tcp.Addr().String() }
 func (r *Relay) QUICAddr() string { return r.quic.Addr().String() }
-func (r *Relay) Pin() string      { return r.pin }
 func (r *Relay) HTTPAddr() string {
 	if r.http == nil {
 		return ""
@@ -246,7 +264,11 @@ func (r *Relay) HasRoute(host string) bool {
 
 // Run serves until ctx ends, then closes every listener and tunnel.
 func (r *Relay) Run(ctx context.Context) error {
-	r.log.Printf("relay listening: tls=%s quic=%s http=%s pin=sha256:%s", r.TLSAddr(), r.QUICAddr(), r.HTTPAddr(), r.pin)
+	names := "any name"
+	if r.checksNames() {
+		names = "names under " + strings.Join(r.cfg.AllowSuffixes, ", ")
+	}
+	r.log.Printf("relay listening: tls=%s quic=%s http=%s; homes with the key may register %s", r.TLSAddr(), r.QUICAddr(), r.HTTPAddr(), names)
 	r.spawn(func() { r.acceptTunnels(ctx) })
 	r.spawn(func() { r.acceptVisitors(ctx) })
 	if r.httpServer != nil {
@@ -329,7 +351,7 @@ func (r *Relay) redirect(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, "bad host", http.StatusBadRequest)
 		return
 	}
-	if len(r.cfg.AllowSuffixes) > 0 && !allowed(host, r.cfg.AllowSuffixes) || len(r.cfg.AllowSuffixes) == 0 && !r.HasRoute(host) {
+	if r.checksNames() && !allowed(host, r.cfg.AllowSuffixes) || !r.checksNames() && !r.HasRoute(host) {
 		http.NotFound(w, req)
 		return
 	}

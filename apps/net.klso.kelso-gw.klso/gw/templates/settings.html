@@ -6,6 +6,9 @@
 {% if new_key %}
 <div class="notice"><b>Copy this key now: it is not shown again.</b> <code class="select-all">{{ new_key }}</code><br>It is for this gateway's admin URL, <code class="select-all">{{ admin_url }}</code></div>
 {% endif %}
+{% if self_signed %}
+<div class="notice"><b>This gateway's certificates are self-signed.</b> It is running with <code>GW_SELF_SIGNED</code>, which is only for testing.</div>
+{% endif %}
 {% call card("Tokens", note="What a program sends to this gateway's API: Authorization: Bearer <key>") %}
 <div class="scroll"><table>
   <thead><tr><th>Name</th><th>ID</th><th>May</th><th>Address</th><th>Created</th><th class="act"></th></tr></thead>
@@ -50,20 +53,24 @@
 {% call card("Relay", note="A Bouncer relay carries visitors from the internet here. HTTPS still ends on this host.") %}
 <form method="post" action="/admin/settings/relay">
 <div class="scroll"><table class="kv"><tbody>
-  <tr><td class="field"><input name="address" aria-label="Relay address" value="{{ relay.address }}" placeholder="relay.example.net:4443" spellcheck="false"></td>
-    <td class="muted wrap">The relay's address, and the port after quic= in its "relay listening" log line. Empty turns the relay off.</td></tr>
-  <tr><td class="field"><input name="pin" aria-label="Relay pin" value="{{ relay.pin }}" placeholder="sha256:…" spellcheck="false"></td>
-    <td class="muted wrap">The pin from the relay's "relay listening" log line</td></tr>
+  <tr><td class="field"><input name="address" aria-label="Relay address" value="{{ relay_address }}" placeholder="relay.example.net:4443" spellcheck="false"></td>
+    <td class="muted wrap">The relay machine's address, with port 4443. Empty turns the relay off.</td></tr>
 </tbody></table></div>
 <div class="card-buttons"><button class="default">Save</button></div>
 </form>
+<details class="card-body fold"{{ " open" if not relay_set }}><summary>Set up the relay machine</summary>
+<p>On a public machine with Docker, such as a small VPS, allow TCP 80, TCP 443 and UDP 4443 in. Run this there, then save the machine's address above.</p>
+<pre class="select-all">{{ relay_command }}</pre>
+<p class="muted">{% if self_signed %}This gateway's certificates are self-signed, so the key is all the relay goes by: whoever has it can publish any name there. {% else %}The relay then takes only this key, and only names under {{ domain }} that this gateway has a certificate for. {% endif %}The command holds the key, so treat it like a password.{% if not self_signed %} Where the machine's public address is not its own, as on some clouds, add -public-ip and that address at the end.{% endif %}</p>
+<form method="post" action="/admin/settings/relay-key" data-confirm="Make a new relay key? The relay stops carrying visitors until you run the new command on it."><button>New key</button></form>
+</details>
 {% if relay_status and relay_status.names %}
 <p class="card-body">{% if relay_status.connected %}{{ status("connected", "ok") }} <span class="muted" title="{{ relay_since | when }}">to {{ relay_status.address }}, {{ relay_since | ago }}</span>{% elif relay_status.error %}{{ status("not connected", "danger") }}{% else %}{{ status("connecting", "attention") }}{% endif %}{% if relay_status.error %} <span class="sub">{{ relay_status.error }}</span>{% endif %}</p>
 <div class="scroll"><table>
-  <thead><tr><th>Name</th><th>Certificate</th><th>CAA record</th><th>Relay</th></tr></thead>
+  <thead><tr><th>Name</th><th>Certificate</th>{% if not self_signed %}<th>CAA record</th>{% endif %}<th>Relay</th></tr></thead>
   <tbody>
   {% for n in relay_status.names %}
-  <tr><td class="name">{{ n.name }}</td><td>{{ fact(n.certificate, "ready", ["waiting"], "failed") }}</td><td>{{ fact(n.caa, "ok", ["not checked yet"], "refused") }}</td><td>{{ fact(n.relay, "accepted", ["pending", "not sent until its certificate is ready", "not sent until its CAA check passes"], "refused") }}</td></tr>
+  <tr><td class="name">{{ n.name }}</td><td>{{ fact(n.certificate, "ready", ["waiting"], "failed") }}</td>{% if not self_signed %}<td>{{ fact(n.caa, "ok", ["not checked yet"], "refused") }}</td>{% endif %}<td>{{ fact(n.relay, "accepted", ["pending", "not sent until its certificate is ready", "not sent until its CAA check passes"], "refused") }}</td></tr>
   {% endfor %}
   </tbody>
 </table></div>
@@ -77,7 +84,7 @@
 {% endif %}
 {% endcall %}
 
-{% if relay_set %}
+{% if relay_set and not self_signed %}
 {% call card("CAA record", note="Add it to " ~ domain ~ "'s DNS before using the relay") %}
 {% if caa_record %}
 <p class="card-body mono select-all">{{ caa_record }}</p>

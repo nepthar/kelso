@@ -12,11 +12,12 @@ import (
 )
 
 // ALPN identifies this wire protocol. After the QUIC handshake the home opens
-// one bidirectional control stream carrying newline-delimited JSON: it sends
-// Registration messages and the relay answers with Reply messages. Every other
-// stream is opened by the relay for one visitor and starts with a PROXY v2
-// header followed by the visitor's TLS bytes.
-const ALPN = "bouncer/2"
+// one bidirectional control stream. The two sides exchange key proofs on it
+// (see Proof), then newline-delimited JSON: the home sends Registration
+// messages and the relay answers with Reply messages. Every other stream is
+// opened by the relay for one visitor and starts with a PROXY v2 header
+// followed by the visitor's TLS bytes.
+const ALPN = "bouncer/3"
 
 // Limits on what one registration can make the relay hold.
 const (

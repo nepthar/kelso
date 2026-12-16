@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+	"github.com/nepthar/kelso/bouncer/testkit"
 )
 
 const acct = "https://acme-v02.api.letsencrypt.org/acme/acct/42"
@@ -53,26 +54,7 @@ func serveZone(t *testing.T, z zone, withTCP bool) *Resolver {
 		_ = w.WriteMsg(m)
 	})
 
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	servers := []*dns.Server{{PacketConn: pc, Handler: handler}}
-	if withTCP {
-		l, err := net.Listen("tcp", pc.LocalAddr().String())
-		if err != nil {
-			t.Fatal(err)
-		}
-		servers = append(servers, &dns.Server{Listener: l, Handler: handler})
-	}
-	for _, s := range servers {
-		started := make(chan struct{})
-		s.NotifyStartedFunc = func() { close(started) }
-		go func() { _ = s.ActivateAndServe() }()
-		<-started
-		t.Cleanup(func() { _ = s.Shutdown() })
-	}
-	return &Resolver{Servers: []string{pc.LocalAddr().String()}, Timeout: time.Second}
+	return &Resolver{Servers: []string{testkit.ServeDNS(t, handler, withTCP)}, Timeout: time.Second}
 }
 
 func good(extra ...string) string {

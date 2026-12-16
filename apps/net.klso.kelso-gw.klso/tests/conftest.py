@@ -62,6 +62,7 @@ class FakeFrontend:
     self.certificates: list[dict] = []
     self.acme_account = ""
     self.caa_record = ""
+    self.self_signed = False
     self.relay: dict | None = None
     # What /status says of each rule: hits, last, relay, relay_drops.
     self.rules: list[dict] = []
@@ -93,6 +94,7 @@ class FakeFrontend:
         "acme_account": self.acme_account,
         "certificates": self.certificates,
         "caa_record": self.caa_record,
+        "self_signed": self.self_signed,
         "relay": self.relay,
         "rules": self.rules
         or [

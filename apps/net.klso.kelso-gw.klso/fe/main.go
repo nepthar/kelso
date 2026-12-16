@@ -29,6 +29,7 @@ type settings struct {
 	email      string
 	ca         string
 	dnsToken   string
+	selfSigned bool
 	controller *url.URL
 	admin      *url.URL
 }
@@ -47,20 +48,23 @@ func settingsFrom(getenv func(string) string) (settings, error) {
 		email:    getenv("GW_ACME_EMAIL"),
 		ca:       getenv("GW_ACME_CA"),
 		dnsToken: getenv("CF_DNS_API_TOKEN"),
+		// For tests only, and in no manifest: see selfIssuer.
+		selfSigned: getenv("GW_SELF_SIGNED") == "1",
 	}
 	switch {
 	case s.domain == "":
 		return s, refusal("domain is not set")
 	case !validHostname(s.domain):
 		return s, refusal(fmt.Sprintf("domain %q is not a domain name", s.domain))
+	case s.selfSigned:
 	case s.email == "":
 		return s, refusal("acme_email is not set")
 	case s.dnsToken == "":
 		return s, refusal("dns_api_token is not set")
 	}
-	switch provider := getenv("GW_DNS_PROVIDER"); provider {
-	case "cloudflare":
-	case "":
+	switch provider := getenv("GW_DNS_PROVIDER"); {
+	case s.selfSigned || provider == "cloudflare":
+	case provider == "":
 		return s, refusal("dns_provider is not set")
 	default:
 		return s, refusal(fmt.Sprintf("dns_provider %q is not one kelso-gw knows; it knows: cloudflare", provider))
@@ -127,7 +131,9 @@ func run(ctx context.Context, s settings) error {
 			return err
 		}
 	}
-	c.startACME(ctx, acmeSettings{domain: s.domain, email: s.email, ca: s.ca, dnsToken: s.dnsToken, storage: acmeStorage})
+	if err := c.start(ctx, acmeSettings{domain: s.domain, email: s.email, ca: s.ca, dnsToken: s.dnsToken, storage: acmeStorage, selfSigned: s.selfSigned}); err != nil {
+		return err
+	}
 	log.Printf("kelso-gw: serving %s; waiting for routes from the controller", s.domain)
 	shutdown := f.serve(ls)
 	<-ctx.Done()

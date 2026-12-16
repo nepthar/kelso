@@ -83,6 +83,8 @@ class Gateway:
   def __init__(self, config: Config, *, kelsod_transport=None, frontend_transport=None):
     self.config = config
     self.store = db.Store(config.db_path)
+    if not self.store.settings.get("relay_key"):
+      self.store.new_relay_key()
     self.routes = apps.RouteCache(self.store, config.domain)
     self.kelsod = apps.Kelsod(
       self.store,
@@ -197,12 +199,12 @@ class Server(uvicorn.Server):
 STOP_SECONDS = 3
 
 
-async def serve(gw: Gateway, ports=(8000, 8001, 8002)) -> None:
+async def serve(gw: Gateway, ports=(8000, 8001, 8002), host: str = "0.0.0.0") -> None:
   servers = [
     Server(
       uvicorn.Config(
         app,
-        host="0.0.0.0",
+        host=host,
         port=port,
         log_level="warning",
         timeout_graceful_shutdown=STOP_SECONDS,

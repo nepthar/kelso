@@ -1,13 +1,24 @@
 # Testing
 
 ```bash
-uv run pytest
+./check.sh       # every suite, at once; prints only failures
+uv run pytest    # kelso's own tests
 ```
 
-Around 1,200 tests in ~20s, in one process. `-n auto` runs one worker per
-core, so a test must not count on another having run, or on a fixed port or
-path outside its `tmp_path`. `--durations=20` lists the slowest; if per-test
-cost climbs, a rule below has been broken.
+**This is what "test it" means.** A pass is enough to call a change tested,
+unless it touches something under [Use a live host](#trying-the-gateway-and-bouncer)
+or [Live tests](#live-tests). Then say which part a live host should check, and
+ask before going there.
+
+`./check.sh gw fe` runs only those; `./check.sh help` lists the names. It takes
+about a minute, or half that when no Go code changed. Don't add `-count=1` to
+`go test` without a reason: Go skips packages whose files have not changed.
+
+Kelso's own tests, described below, are around 1,400 and take ~25s in one
+process. `-n auto` runs one worker per core, so a test must not count on
+another having run, or on a fixed port or path outside its `tmp_path`.
+`--durations=20` lists the slowest; if per-test cost climbs, a rule below has
+been broken.
 
 ## How it works
 
@@ -71,6 +82,7 @@ to 0, so a held lock is refused at once.
 | `test_backup.py` | Backups and restore, against a fake restic that keeps plain files (`fakerestic.py`) |
 | `test_restic.py` | Restic in its pinned container; the round trip is `docker`-marked |
 | `test_docker.py` | That the docker guard actually fails a stray call |
+| `test_gateway_containers.py` | kelso-gw and a Bouncer relay in real containers; `docker`-marked |
 | `test_config_edit.py` | Editing config.toml: comments kept, invalid results refused |
 | `test_api.py` | kelsod's routes, its refusals, and jobs run to completion |
 | `test_jobs.py` | Job: parse first, then file a run log, then do the work |
@@ -83,6 +95,51 @@ to 0, so a held lock is refused at once.
 takes manifest TOML through the real parse-and-validate path to an `AppSpec`.
 Try it before writing a CLI test: most questions about what a manifest
 *means* are answered in a hundredth of the time.
+
+## Trying the gateway and Bouncer
+
+Each half of kelso-gw has tests that fake the other: `gw/` in Python and `fe/`
+in Go. `TestBothHalves` in `fe/rig_test.go` runs the real controller, frontend
+and relay together. A change to what the halves send each other needs a case
+there.
+
+`./check.sh docker` runs tests in real containers, without kelso's own install.
+GitHub does not run it, so run it here before a pull request.
+`tests/test_gateway_containers.py` starts kelso-gw's units as its manifest
+gives them, and the relay with the command Settings shows. One visitor is at home
+and one on a separate "internet" network. It covers the build unit, users and
+read-only mounts, both commands' flags, kelso's own gateway client, the Internet
+switch, rules at home and at the relay, replacing the key and a restart. The
+gateway has `GW_SELF_SIGNED=1`, which makes its own certificates and needs no
+domain or CA; the manifest leaves it out on purpose.
+
+To try something by hand, run the same thing with curl commands to visit it:
+
+```bash
+cd apps/net.klso.kelso-gw.klso && ./dev.sh rig
+```
+
+It starts in seconds, prints how to use it and needs no Docker, domain, real
+certificate or internet. Ports and folders are its own, so several can run at
+once. It has a signed-in admin, an API token, and visitors at home, through the
+relay and from any address you name. Restart it after an edit. After one in
+`bouncer/`, run `python3 shared-ui/sync.py` first: the rig uses the copy in
+`fe/bouncer/`.
+
+Use a live host only for what these leave out:
+
+- Ports on the host's own network: telling a LAN visitor from the internet by
+  the container's network, and an app on loopback reached as
+  `host.docker.internal`
+- Let's Encrypt, and a real domain's address and CAA records
+- A relay started with `-allow-suffix` on a public machine: finding its own
+  address without `-public-ip`
+- A real Cloudflare Tunnel: its Origin Server Name and `CF-Connecting-IP`
+- kelsod's sockets: signing in to apps, and the Status page's charts and app icons
+- Upgrading a gateway that already has data
+- A browser on an app's own address: its cookies, going to `home` to sign in and
+  back, the `/.kelso/open` handoff, websockets and event streams
+- IPv6 visitors, NAT and real network delays
 
 ## Live tests
 

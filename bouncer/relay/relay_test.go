@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/netip"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -22,11 +21,26 @@ import (
 	"github.com/quic-go/quic-go"
 )
 
+var here = netip.MustParseAddr("203.0.113.10")
+
+// startRelay runs a relay on loopback. With AllowSuffixes, every name points
+// here and has a good CAA record unless cfg says otherwise.
 func startRelay(t *testing.T, cfg Config) (*Relay, *testkit.Lines) {
 	t.Helper()
 	cfg.TLSAddr, cfg.QUICAddr = "127.0.0.1:0", "127.0.0.1:0"
-	if cfg.KeyPath == "" {
-		cfg.KeyPath = filepath.Join(t.TempDir(), "relay.key")
+	if cfg.Key == "" {
+		cfg.Key = testkit.Key
+	}
+	if len(cfg.AllowSuffixes) > 0 {
+		if cfg.PublicIPs == nil {
+			cfg.PublicIPs = []netip.Addr{here}
+		}
+		if cfg.LookupIP == nil {
+			cfg.LookupIP = func(context.Context, string) ([]netip.Addr, error) { return []netip.Addr{here}, nil }
+		}
+		if cfg.CAAResolver == nil {
+			cfg.CAAResolver = &caa.Resolver{Servers: []string{testkit.ServeGoodCAA(t)}}
+		}
 	}
 	cfg.CounterInterval = 20 * time.Millisecond
 	var lines *testkit.Lines
@@ -52,11 +66,44 @@ type home struct {
 	replies *tunnel.MessageReader
 }
 
+// dialHome opens a tunnel and proves the test key, then checks the relay's
+// answer. A relay that refuses the key, or does not answer, is an error.
 func dialHome(t *testing.T, r *Relay, cert *tls.Certificate) (*home, error) {
+	t.Helper()
+	h, err := dialUnproven(t, r, cert)
+	if err != nil {
+		return nil, err
+	}
+	state := h.conn.ConnectionState().TLS
+	proof, _ := tunnel.Proof(testkit.Key, tunnel.HomeSide, state)
+	want, _ := tunnel.Proof(testkit.Key, tunnel.RelaySide, state)
+	if _, err := h.control.Write(proof); err != nil {
+		return nil, err
+	}
+	got := make([]byte, tunnel.ProofSize)
+	_ = h.control.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.ReadFull(h.control, got); err != nil {
+		return h, err // closedWith has the reason, if the relay closed it
+	}
+	if string(got) != string(want) {
+		t.Fatal("the relay's proof is wrong")
+	}
+	return h, nil
+}
+
+// dialUnproven opens a tunnel and its control stream and sends nothing.
+func dialUnproven(t *testing.T, r *Relay, cert *tls.Certificate) (*home, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	conn, err := quic.DialAddr(ctx, r.QUICAddr(), &tls.Config{
+	// Bound to IPv4: on macOS, a program with the same port there would get the
+	// replies to the socket quic.DialAddr makes.
+	udp, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	t.Cleanup(func() { _ = udp.Close() })
+	conn, err := quic.Dial(ctx, udp, r.quic.Addr(), &tls.Config{
 		Certificates:       []tls.Certificate{*cert},
 		InsecureSkipVerify: true,
 		NextProtos:         []string{tunnel.ALPN},
@@ -70,6 +117,21 @@ func dialHome(t *testing.T, r *Relay, cert *tls.Certificate) (*home, error) {
 		return nil, err
 	}
 	return &home{conn, control, tunnel.NewMessageReader(control)}, nil
+}
+
+// closedWith waits for the relay to close h and returns its reason.
+func (h *home) closedWith(t *testing.T) *quic.ApplicationError {
+	t.Helper()
+	select {
+	case <-h.conn.Context().Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the relay kept the tunnel open")
+	}
+	var app *quic.ApplicationError
+	if !errors.As(context.Cause(h.conn.Context()), &app) || !app.Remote {
+		t.Fatalf("closed by %v, not by the relay", context.Cause(h.conn.Context()))
+	}
+	return app
 }
 
 func (h *home) send(t *testing.T, msg any) {
@@ -163,47 +225,108 @@ func TestControlProtocol(t *testing.T) {
 	}
 }
 
+// With -allow-suffix the key is checked before the certificate, so a
+// stranger learns nothing about what the relay accepts.
 func TestCertificateChecks(t *testing.T) {
 	trusted, rogue := testkit.New(t), testkit.New(t)
-	r, _ := startRelay(t, Config{Roots: trusted.Roots, AllowSuffixes: []string{"example.test"}})
+	r, lines := startRelay(t, Config{Roots: trusted.Roots, AllowSuffixes: []string{"example.test"}})
 	refused := map[string]*tls.Certificate{
 		"untrusted CA":     rogue.Issue(t, "a.example.test"),
 		"lookalike suffix": trusted.Issue(t, "evilexample.test"),
 	}
 	for name, cert := range refused {
 		h, err := dialHome(t, r, cert)
-		if err == nil {
-			h.send(t, tunnel.Registration{Revision: 1, Names: []string{"a.example.test"}})
-			select {
-			case <-h.conn.Context().Done():
-			case <-time.After(5 * time.Second):
-				t.Errorf("%s: tunnel stayed open", name)
-			}
+		if h == nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if app := h.closedWith(t); !strings.HasPrefix(app.ErrorMessage, "certificate refused: ") {
+			t.Errorf("%s: closed with %q", name, app.ErrorMessage)
 		}
 		if r.HasRoute("a.example.test") || r.HasRoute("evilexample.test") {
 			t.Errorf("%s: a route was registered", name)
 		}
 	}
+	if !lines.Contains("certificate refused: certificate has no name this relay accepts") {
+		t.Error("a refused certificate was not logged")
+	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	client, err := tunnel.New(tunnel.Config{
-		Relay:       r.QUICAddr(),
-		RelayPin:    "sha256:" + strings.Repeat("0", 64),
-		Certificate: func(context.Context) (*tls.Certificate, error) { return trusted.Issue(t, "a.example.test"), nil },
-		CheckCAA:    func(context.Context, string) error { return nil },
-		Names:       []string{"a.example.test"},
-	})
+	// A wrong key is refused before the relay looks at the certificate.
+	h, err := dialUnproven(t, r, rogue.Issue(t, "a.example.test"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	go func() { _ = client.Run(ctx) }()
-	testkit.Eventually(t, "a pin mismatch", func() bool { return strings.Contains(client.Status().Error, "relay pin is sha256:"+r.Pin()) })
+	if _, err := h.control.Write(make([]byte, tunnel.ProofSize)); err != nil {
+		t.Fatal(err)
+	}
+	if app := h.closedWith(t); app.ErrorCode != tunnel.KeyRefused {
+		t.Fatalf("a wrong key was closed with %v", app)
+	}
+	port := h.conn.LocalAddr().(*net.UDPAddr).Port
+	if !lines.Contains(fmt.Sprintf("refused a tunnel from 127.0.0.1:%d: the key did not match", port)) {
+		t.Fatal("the wrong key was not logged with the home's address")
+	}
+}
+
+// A connection that has not proved the key holds no -max-tunnels slot, sends
+// nothing that the relay acts on, and is closed at its deadline.
+func TestUnprovenConnections(t *testing.T) {
+	old := authWait
+	authWait = time.Second
+	t.Cleanup(func() { authWait = old }) // after the relay stops
+	pki := testkit.New(t)
+	cert := pki.Issue(t, "a.example.test")
+	r, lines := startRelay(t, Config{MaxTunnels: 1})
+
+	var silent []*home
+	for range maxUnprovenPerAddr - 1 {
+		h, err := dialUnproven(t, r, cert)
+		if err != nil {
+			t.Fatal(err)
+		}
+		silent = append(silent, h)
+	}
+	h, err := dialHome(t, r, cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.send(t, tunnel.Registration{Revision: 1, Names: []string{"a.example.test"}})
+	if rep := h.reply(t); rep.Type != tunnel.ReplyStatus || rep.Names[0].State != tunnel.Accepted {
+		t.Fatalf("a home that proved the key while others wait: %+v", rep)
+	}
+
+	early, err := dialUnproven(t, r, cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	early.send(t, tunnel.Registration{Revision: 1, Names: []string{"b.example.test"}})
+	if app := early.closedWith(t); app.ErrorCode != tunnel.KeyRefused || r.HasRoute("b.example.test") {
+		t.Fatalf("a registration sent before the key proof: closed with %v", app)
+	}
+
+	last, err := dialUnproven(t, r, cert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	silent = append(silent, last)
+	if busy, err := dialUnproven(t, r, cert); err == nil {
+		if app := busy.closedWith(t); !strings.Contains(app.ErrorMessage, "busy") {
+			t.Fatalf("one too many waiting connections from an address: closed with %q", app.ErrorMessage)
+		}
+	}
+
+	for _, h := range silent {
+		if app := h.closedWith(t); app.ErrorMessage != "no key proof within 1s" {
+			t.Fatalf("a silent connection was closed with %q", app.ErrorMessage)
+		}
+	}
+	if !lines.Contains(": no key proof within 1s") {
+		t.Fatal("the silent connections were not logged")
+	}
 }
 
 func TestCertificateExpiryClosesTunnel(t *testing.T) {
 	pki := testkit.New(t)
-	r, lines := startRelay(t, Config{Roots: pki.Roots})
+	r, lines := startRelay(t, Config{Roots: pki.Roots, AllowSuffixes: []string{"example.test"}})
 	h, err := dialHome(t, r, pki.IssueUntil(t, time.Now().Add(1500*time.Millisecond), "short.example.test"))
 	if err != nil {
 		t.Fatal(err)
@@ -225,7 +348,7 @@ func TestCertificateExpiryClosesTunnel(t *testing.T) {
 }
 
 func TestNameVerification(t *testing.T) {
-	here, elsewhere := netip.MustParseAddr("203.0.113.10"), netip.MustParseAddr("198.51.100.99")
+	elsewhere := netip.MustParseAddr("198.51.100.99")
 	records := map[string][]netip.Addr{
 		"good.example.test":           {here},
 		"wrong.example.test":          {elsewhere},
@@ -243,9 +366,9 @@ func TestNameVerification(t *testing.T) {
 
 	pki := testkit.New(t)
 	cases := []struct {
-		name      string
-		verifyCAA bool
-		want      string // reason substring; empty means accepted
+		name     string
+		caaFails bool
+		want     string // reason substring; empty means accepted
 	}{
 		{"good.example.test", false, ""},
 		{"*.wild.test", false, ""},
@@ -256,19 +379,20 @@ func TestNameVerification(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			r, lines := startRelay(t, Config{
-				Roots:       pki.Roots,
-				VerifyDNS:   true,
-				PublicIPs:   []netip.Addr{here},
-				VerifyCAA:   tc.verifyCAA,
-				CAAResolver: &caa.Resolver{Servers: []string{silent.LocalAddr().String()}, Timeout: 50 * time.Millisecond},
+			cfg := Config{
+				Roots:         pki.Roots,
+				AllowSuffixes: []string{"example.test", "wild.test", "apexwild.test", "badwild.test"},
 				LookupIP: func(_ context.Context, host string) ([]netip.Addr, error) {
 					if ips, ok := records[host]; ok {
 						return ips, nil
 					}
 					return nil, errors.New("no such host")
 				},
-			})
+			}
+			if tc.caaFails {
+				cfg.CAAResolver = &caa.Resolver{Servers: []string{silent.LocalAddr().String()}, Timeout: 50 * time.Millisecond}
+			}
+			r, lines := startRelay(t, cfg)
 			h, err := dialHome(t, r, pki.Issue(t, tc.name))
 			if err != nil {
 				t.Fatal(err)
@@ -352,26 +476,6 @@ func TestConnectionsPerAddress(t *testing.T) {
 	}
 }
 
-func TestPersistentKey(t *testing.T) {
-	key := filepath.Join(t.TempDir(), "relay.key")
-	var pins []string
-	for range 2 {
-		r, err := New(Config{TLSAddr: "127.0.0.1:0", QUICAddr: "127.0.0.1:0", KeyPath: key})
-		if err != nil {
-			t.Fatal(err)
-		}
-		pins = append(pins, r.Pin())
-		_ = r.tcp.Close()
-		r.closeQUIC()
-	}
-	if pins[0] != pins[1] {
-		t.Fatalf("the pin changed across restarts: %v", pins)
-	}
-	if info, err := os.Stat(key); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("relay.key: %v, %v", info, err)
-	}
-}
-
 func TestHTTPRedirect(t *testing.T) {
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	get := func(r *Relay, host string) *http.Response {
@@ -437,7 +541,7 @@ func TestTunnelMustServeANameSoon(t *testing.T) {
 
 func TestTunnelsPerCertificateKey(t *testing.T) {
 	pki := testkit.New(t)
-	r, _ := startRelay(t, Config{Roots: pki.Roots})
+	r, _ := startRelay(t, Config{Roots: pki.Roots, AllowSuffixes: []string{"example.test"}})
 	cert := pki.Issue(t, "a.example.test")
 	for i := range maxTunnelsPerKey {
 		h, err := dialHome(t, r, cert)
@@ -468,11 +572,10 @@ func TestTunnelsPerCertificateKey(t *testing.T) {
 }
 
 func TestUpdateKeepsServedNamesWithoutRechecking(t *testing.T) {
-	here := netip.MustParseAddr("203.0.113.10")
 	var lookups atomic.Int64
 	var dnsDown atomic.Bool
 	pki := testkit.New(t)
-	r, _ := startRelay(t, Config{Roots: pki.Roots, VerifyDNS: true, PublicIPs: []netip.Addr{here},
+	r, _ := startRelay(t, Config{Roots: pki.Roots, AllowSuffixes: []string{"example.test"},
 		LookupIP: func(context.Context, string) ([]netip.Addr, error) {
 			lookups.Add(1)
 			if dnsDown.Load() {
