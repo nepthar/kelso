@@ -71,6 +71,38 @@ image   = "docker.io/mongo:8.0.11"
 volumes = { db_data = "/data/db" }
 ```
 
+### Compiling the app's own source
+
+An app compiles its own source with a one-shot unit that runs before the
+others. Here `build` compiles the Go source the bundle ships in `src/` into a
+`data` volume, which is backed up, and `main` runs the result:
+
+```toml
+[volumes]
+src = { kind = "app" }
+bin = { kind = "data" }
+go_cache = { kind = "temp" }
+
+[run.build]
+image   = "golang:1.27.3-alpine@sha256:fa3d596898d9f126af7c01d14ee7597bab3f39cccf392ef36b69fe77cd681f18"
+cmd     = ["/src/build.sh"]
+restart = "no"
+volumes = { src = "/src", bin = "/out", go_cache = "/cache" }
+env     = { GOCACHE = "/cache/build", GOMODCACHE = "/cache/mod" }
+
+[run.main]
+image   = "docker.io/library/alpine:3.25.1@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e"
+cmd     = ["/app/server"]
+volumes = { bin = "/app" }
+compose = { depends_on = { build = { condition = "service_completed_successfully" } } }
+```
+
+`build.sh` hashes the source, `uname -m` and `go version`, and exits at once
+when the hash matches the one it wrote beside the program last time, so only a
+start after a change compiles. `main` waits for it, and `kelso start` returns
+when both have. [kelso-gw](../apps/net.klso.kelso-gw.klso/manifest.toml) does
+this, with `fe/build.sh`.
+
 ## `[volumes]`
 
 What the app needs to keep, and of what kind. The manifest names only the kind;
