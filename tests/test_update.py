@@ -223,7 +223,7 @@ def test_a_build_that_fails_leaves_the_app_running(
     (kelso_env.local_repo / f"{APP}.klso" / "web" / "Dockerfile").unlink()
   else:
 
-    def failing(tag, context):
+    def failing(tag, context, platform):
       raise DockerError(["build"], 1, "")
 
     monkeypatch.setattr(update, "build_image", failing)
