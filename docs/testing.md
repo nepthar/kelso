@@ -5,8 +5,13 @@
 uv run pytest    # kelso's own tests
 ```
 
+**This is what "test it" means.** A pass is enough to call a change tested,
+unless it touches something under [Use a live host](#trying-the-gateway-and-bouncer)
+or [Live tests](#live-tests). Then say which part a live host should check, and
+ask before going there.
+
 `./check.sh gw fe` runs only those; `./check.sh help` lists the names. It takes
-under a minute, or about 20s when no Go code changed. Don't add `-count=1` to
+about a minute, or half that when no Go code changed. Don't add `-count=1` to
 `go test` without a reason: Go skips packages whose files have not changed.
 
 Kelso's own tests, described below, are around 1,400 and take ~25s in one
@@ -77,6 +82,7 @@ to 0, so a held lock is refused at once.
 | `test_backup.py` | Backups and restore, against a fake restic that keeps plain files (`fakerestic.py`) |
 | `test_restic.py` | Restic in its pinned container; the round trip is `docker`-marked |
 | `test_docker.py` | That the docker guard actually fails a stray call |
+| `test_gateway_containers.py` | kelso-gw and a Bouncer relay in real containers; `docker`-marked |
 | `test_config_edit.py` | Editing config.toml: comments kept, invalid results refused |
 | `test_api.py` | kelsod's routes, its refusals, and jobs run to completion |
 | `test_jobs.py` | Job: parse first, then file a run log, then do the work |
@@ -97,6 +103,15 @@ in Go. `TestBothHalves` in `fe/rig_test.go` runs the real controller, frontend
 and relay together. A change to what the halves send each other needs a case
 there.
 
+`./check.sh docker` runs tests in real containers, without kelso's own install.
+`tests/test_gateway_containers.py` starts kelso-gw's units as its manifest
+gives them, and the relay with the command Settings shows. One visitor is at home
+and one on a separate "internet" network. It covers the build unit, users and
+read-only mounts, both commands' flags, kelso's own gateway client, the Internet
+switch, rules at home and at the relay, replacing the key and a restart. The
+gateway has `GW_SELF_SIGNED=1`, which makes its own certificates and needs no
+domain or CA; the manifest leaves it out on purpose.
+
 To try something by hand, run the same thing with curl commands to visit it:
 
 ```bash
@@ -110,17 +125,16 @@ relay and from any address you name. Restart it after an edit. After one in
 `bouncer/`, run `python3 shared-ui/sync.py` first: the rig uses the copy in
 `fe/bouncer/`.
 
-Use a live host only for what the rig leaves out:
+Use a live host only for what these leave out:
 
-- Docker: the manifest, the `build` unit, ports, users and memory limits,
-  telling a LAN visitor from the internet by the container's network, and an app
-  on loopback reached as `host.docker.internal`
+- Ports on the host's own network: telling a LAN visitor from the internet by
+  the container's network, and an app on loopback reached as
+  `host.docker.internal`
 - Let's Encrypt, and a real domain's address and CAA records
-- `bouncer relay` and `bouncer agent` as commands: finding its own address
-  without `-public-ip`, and port 80's redirect to HTTPS
+- A relay started with `-allow-suffix` on a public machine: finding its own
+  address without `-public-ip`
 - A real Cloudflare Tunnel: its Origin Server Name and `CF-Connecting-IP`
-- `kelso gateway` against a running gateway, and kelsod's sockets: signing in to
-  apps, and the Status page's charts and app icons
+- kelsod's sockets: signing in to apps, and the Status page's charts and app icons
 - Upgrading a gateway that already has data
 - A browser on an app's own address: its cookies, going to `home` to sign in and
   back, the `/.kelso/open` handoff, websockets and event streams

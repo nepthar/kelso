@@ -104,11 +104,10 @@ For the README, docs and UI.
   subagent a document gets a document's worth of code.
 - **Tests cost my token budget.** Don't run the full suite unless asked. Run
   one test or file when you need it to trust a change; none for cosmetic ones.
-  `./check.sh` is the full suite: all that GitHub checks, in under a minute,
-  printing only failures.
-- **Try it on this machine first.** Most of the gateway and Bouncer runs here in
-  seconds; a live host is for what cannot. Read [Trying the gateway and
-  Bouncer](docs/testing.md#trying-the-gateway-and-bouncer) before using one.
+- **"Test it" means `./check.sh`.** It runs every suite in about a minute, with
+  kelso-gw and a Bouncer relay in real containers, and prints only failures.
+  Don't go to a live host unless asked, or unless the change touches what
+  `docs/testing.md` says only a live host shows. Then name that part and ask.
 
 ## Conventions
 
@@ -149,7 +148,7 @@ For the README, docs and UI.
   A new case for tested behavior joins the existing test's `parametrize`; it
   doesn't get a new function. The suite runs in-process in ~20s: read
   `docs/testing.md` before adding a subprocess or a timeout. What needs a real
-  daemon is a live test, listed there.
+  daemon is `docker`-marked and runs in `./check.sh docker`.
 - **Docker Desktop loses recreated folders.** On macOS, a bound folder that is
   deleted and remade, or renamed over, can fail the next start with `bind
   source path does not exist: /host_mnt/...` for up to an hour. After remaking

@@ -3,8 +3,8 @@
 # of what failed. Go skips packages whose files have not changed. GitHub runs
 # this too, one NAME to a step.
 #
-#   ./check.sh           everything
-#   ./check.sh NAME...   only some: lint kelso ui gw fe bouncer kproxy
+#   ./check.sh           everything; `docker` only if Docker is running
+#   ./check.sh NAME...   only some: lint kelso ui gw fe bouncer kproxy docker
 set -uo pipefail
 cd "$(dirname "$0")"
 gateway=apps/net.klso.kelso-gw.klso
@@ -33,13 +33,22 @@ run() {
         go test -race -count=1 -run '^TestBothHalves$' .
       ;;
     bouncer | kproxy) cd "$1" && go vet ./... && go test -race ./... ;;
+    # What needs real containers, kelso-gw with a Bouncer relay among it.
+    docker) docker info >/dev/null && uv run pytest -q -m docker -n 3 ;;
   esac
 }
 
-[ $# -gt 0 ] || set -- lint kelso ui gw fe bouncer kproxy
+if [ $# -eq 0 ]; then
+  set -- lint kelso ui gw fe bouncer kproxy
+  if docker info >/dev/null 2>&1; then
+    set -- "$@" docker
+  else
+    echo "docker   skipped: Docker is not running here"
+  fi
+fi
 for name; do
   case $name in
-    lint | kelso | ui | gw | fe | bouncer | kproxy) ;;
+    lint | kelso | ui | gw | fe | bouncer | kproxy | docker) ;;
     *)
       sed -n '6,7s/^# *//p' check.sh >&2
       exit 2
@@ -50,7 +59,7 @@ done
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
 # Else two checks that use one environment would set it up at the same time.
-case " $* " in *" lint "* | *" kelso "*) uv sync --quiet || exit 1 ;; esac
+case " $* " in *" lint "* | *" kelso "* | *" docker "*) uv sync --quiet || exit 1 ;; esac
 case " $* " in *" gw "* | *" fe "*)
   (bundle_env $gateway && cd $gateway/gw && uv sync --quiet) || exit 1
   ;;
