@@ -152,11 +152,8 @@ func (r *Relay) handleTunnel(ctx context.Context, conn *quic.Conn) {
 	go r.writeLoop(reg)
 
 	// A tunnel holds a -max-tunnels slot, so it must serve a name soon.
-	deadline := time.Now().Add(firstMessageWait)
-	_ = reg.control.SetReadDeadline(deadline)
+	_ = reg.control.SetReadDeadline(time.Now().Add(firstMessageWait))
 	serving := false
-	badCount := 0
-	const maxBadMessages = 10
 	tokens := 20.0
 	lastRefill := time.Now()
 	msgs := tunnel.NewMessageReader(reg.control)
@@ -165,16 +162,11 @@ func (r *Relay) handleTunnel(ctx context.Context, conn *quic.Conn) {
 		err := msgs.Read(&msg)
 		var bad *tunnel.MalformedError
 		switch {
-		case !serving && (errors.Is(err, os.ErrDeadlineExceeded) || time.Now().After(deadline)):
+		case !serving && errors.Is(err, os.ErrDeadlineExceeded):
 			_ = conn.CloseWithError(1, fmt.Sprintf("no name was accepted within %s", firstMessageWait))
 			return
 		case errors.As(err, &bad):
-			badCount++
 			r.send(reg, tunnel.Reply{Type: tunnel.ReplyRefused, Error: err.Error()})
-			if badCount >= maxBadMessages {
-				_ = conn.CloseWithError(1, "too many refused control messages")
-				return
-			}
 			continue
 		case errors.Is(err, io.EOF):
 			_ = conn.CloseWithError(0, "control stream closed")
@@ -198,47 +190,13 @@ func (r *Relay) handleTunnel(ctx context.Context, conn *quic.Conn) {
 		} else {
 			tokens--
 		}
-		applyCtx := conn.Context()
-		var applyCancel context.CancelFunc
-		if !serving {
-			if time.Now().After(deadline) {
-				_ = conn.CloseWithError(1, fmt.Sprintf("no name was accepted within %s", firstMessageWait))
-				return
-			}
-			applyCtx, applyCancel = context.WithDeadline(applyCtx, deadline)
+		if err := r.apply(conn.Context(), reg, msg); err != nil {
+			r.log.Printf("home %s: refused revision %d: %v", reg.remote, msg.Revision, err)
+			r.send(reg, tunnel.Reply{Type: tunnel.ReplyRefused, Revision: msg.Revision, Error: err.Error()})
 		}
-		applyErr := r.apply(applyCtx, reg, msg)
-		if applyCancel != nil {
-			applyCancel()
-		}
-		if applyErr != nil {
-			if !serving && time.Now().After(deadline) {
-				_ = conn.CloseWithError(1, fmt.Sprintf("no name was accepted within %s", firstMessageWait))
-				return
-			}
-			badCount++
-			r.log.Printf("home %s: refused revision %d: %v", reg.remote, msg.Revision, applyErr)
-			r.send(reg, tunnel.Reply{Type: tunnel.ReplyRefused, Revision: msg.Revision, Error: applyErr.Error()})
-			if badCount >= maxBadMessages {
-				_ = conn.CloseWithError(1, "too many refused control messages")
-				return
-			}
-			continue
-		}
-		badCount = 0
-		a := reg.applied.Load()
-		hasNames := a != nil && len(a.names) > 0
-		switch {
-		case !serving && hasNames:
+		if a := reg.applied.Load(); !serving && a != nil && len(a.names) > 0 {
 			serving = true
 			_ = reg.control.SetReadDeadline(time.Time{})
-		case serving && !hasNames:
-			serving = false
-			deadline = time.Now().Add(firstMessageWait)
-			_ = reg.control.SetReadDeadline(deadline)
-		case !serving && time.Now().After(deadline):
-			_ = conn.CloseWithError(1, fmt.Sprintf("no name was accepted within %s", firstMessageWait))
-			return
 		}
 	}
 }

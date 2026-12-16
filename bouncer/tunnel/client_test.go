@@ -273,7 +273,7 @@ func TestUpdatesDoNotRedial(t *testing.T) {
 	r := startRelay(t, relay.Config{Roots: pki.Roots})
 	c := startClient(t, r, certPtr(cert), clientOpts{names: []string{"a.example.test"}})
 	serveEcho(t, c, "home", cert)
-	testkit.Eventually(t, "a", func() bool { return nameState(c, "a.example.test").State == tunnel.Accepted })
+	testkit.Eventually(t, "a", func() bool { return c.Status().Connected && nameState(c, "a.example.test").State == tunnel.Accepted })
 	since := c.Status().ConnectedSince
 
 	if err := c.SetNames([]string{"a.example.test", "B.example.test."}); err != nil {

@@ -4,6 +4,7 @@
 package tunnel
 
 import (
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"crypto/tls"
@@ -14,6 +15,7 @@ import (
 	"maps"
 	"math/rand/v2"
 	"net"
+	"net/netip"
 	"slices"
 	"strconv"
 	"sync"
@@ -30,9 +32,8 @@ const (
 	MaxIdle     = 30 * time.Second
 	maxVisitors = 1024 // streams in flight per tunnel
 	maxBackoff  = 30 * time.Second
-	answerWait   = 2 * time.Minute
-	drainTimeout = 5 * time.Minute
-	caaChecks    = 8 // concurrent CAA checks
+	answerWait  = 2 * time.Minute
+	caaChecks   = 8 // concurrent CAA checks
 )
 
 // A refused name is checked again every caaRecheck, so a fixed record takes
@@ -606,15 +607,18 @@ func (c *Client) dial(ctx context.Context, cert *tls.Certificate) (*quic.Conn, *
 		tlsConf.InsecureSkipVerify = true
 	}
 
-	dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	ips, err := net.DefaultResolver.LookupNetIP(dialCtx, "ip", host)
+	lookupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ips, err := net.DefaultResolver.LookupNetIP(lookupCtx, "ip", host)
+	cancel()
 	if err != nil || len(ips) == 0 {
 		if err == nil {
 			err = errors.New("no addresses returned")
 		}
 		return nil, nil, fmt.Errorf("cannot resolve relay %s: %w", c.cfg.Relay, err)
 	}
+	// IPv4 first: a home whose IPv6 is broken may still sort IPv6 first, and a
+	// silent address costs a whole handshake timeout.
+	slices.SortStableFunc(ips, func(a, b netip.Addr) int { return cmp.Compare(a.Unmap().BitLen(), b.Unmap().BitLen()) })
 	var lastErr error
 	for _, ip := range ips {
 		ip = ip.Unmap()
@@ -629,13 +633,17 @@ func (c *Client) dial(ctx context.Context, cert *tls.Certificate) (*quic.Conn, *
 		}
 		tr := &quic.Transport{Conn: udp}
 		udpAddr := &net.UDPAddr{IP: ip.AsSlice(), Port: port, Zone: ip.Zone()}
+		dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		conn, err := tr.Dial(dialCtx, udpAddr, tlsConf, QUICConfig(maxVisitors))
-		if err != nil {
-			closeTransport(tr)
-			lastErr = err
-			continue
+		cancel()
+		if err == nil {
+			return conn, tr, nil
 		}
-		return conn, tr, nil
+		closeTransport(tr)
+		if ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
+		lastErr = err
 	}
 	return nil, nil, lastErr
 }
@@ -693,8 +701,6 @@ func (s *session) close(err error) {
 // have gone.
 func (s *session) drain(ctx context.Context) {
 	s.drainOnce.Do(func() { close(s.draining) })
-	limit := time.NewTimer(drainTimeout)
-	defer limit.Stop()
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
 	for s.active.Load() > 0 {
@@ -703,9 +709,6 @@ func (s *session) drain(ctx context.Context) {
 			s.close(ctx.Err())
 			return
 		case <-s.done:
-			return
-		case <-limit.C:
-			s.close(errors.New("replaced tunnel did not drain in time"))
 			return
 		case <-t.C:
 		}
@@ -765,25 +768,17 @@ func (s *session) send(reg Registration, filterGen uint64) bool {
 
 func (s *session) readLoop() {
 	r := NewMessageReader(s.control)
-	badCount := 0
-	const maxBadReplies = 5
 	for {
 		var rep Reply
 		if err := r.Read(&rep); err != nil {
 			var bad *MalformedError
 			if errors.As(err, &bad) {
-				badCount++
 				s.c.log.Printf("ignoring a message from the relay: %v", err)
-				if badCount >= maxBadReplies {
-					s.close(errors.New("too many unreadable messages from the relay"))
-					return
-				}
 				continue
 			}
 			s.close(describe(err))
 			return
 		}
-		badCount = 0
 		s.c.applyReply(s, rep)
 		if rep.Type == ReplyStatus || rep.Type == ReplyRefused {
 			s.readyOnce.Do(func() { close(s.ready) })
@@ -797,13 +792,6 @@ func (s *session) acceptLoop() {
 		if err != nil {
 			s.close(describe(err))
 			return
-		}
-		select {
-		case <-s.draining:
-			stream.CancelRead(0)
-			stream.CancelWrite(0)
-			continue
-		default:
 		}
 		s.active.Add(1)
 		go s.deliver(stream)
