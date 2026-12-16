@@ -143,6 +143,7 @@ class Gateway:
     )
     before = self.frontend.error
     problem = await asyncio.to_thread(self.frontend.push, desired, resync)
+    # The page shown next reads the status: let it show what was just taken.
     if not problem and not resync:
       await asyncio.to_thread(self.frontend.refresh_status)
     if problem and problem != before:

@@ -146,26 +146,21 @@ class Frontend:
       self.undelivered, self.refused_by = False, None
     return self.error
 
-  def refresh_status(self) -> None:
-    try:
-      status = self.call("GET", "/status")
-    except (Unreachable, Refused):
-      return
-    self.status, self.unreachable = status, ""
-    self.revision = max(self.revision, status.get("revision") or 0)
-    self.instance = status.get("instance") or self.instance
-
-  def stale(self) -> bool:
+  def refresh_status(self) -> dict | None:
     try:
       status = self.call("GET", "/status")
     except (Unreachable, Refused) as e:
       self.unreachable = str(e)
-      return False
+      return None
     self.status, self.unreachable = status, ""
     # The frontend outlives a restart of this unit: never send it a revision
     # it has seen.
     self.revision = max(self.revision, status.get("revision") or 0)
-    if status.get("instance") == self.refused_by:
+    return status
+
+  def stale(self) -> bool:
+    status = self.refresh_status()
+    if status is None or status.get("instance") == self.refused_by:
       return False
     if (
       self.undelivered or self.applied is None or status.get("revision") != self.applied
