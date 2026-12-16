@@ -903,6 +903,7 @@ def test_the_relay_command_holds_a_key_that_can_be_replaced(
   page = check_page(admin, "/admin/settings").text
   assert f"BOUNCER_KEY={second} \\\n  bouncer relay</pre>" in page
   assert "certificates are self-signed" in page and "CAA record" not in page
+  assert "-public-ip" not in page  # which a relay refuses without -allow-suffix
 
 
 def test_a_web_gateway_gets_a_server_name_no_route_can_take(

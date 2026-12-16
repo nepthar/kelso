@@ -91,8 +91,8 @@ def compose_file(cache: str) -> dict:
     volume = manifest["volumes"][name]
     if volume["kind"] == "app":
       return f"{BUNDLE / volume['src']}:{target}:ro"
-    volumes[name] = {"name": f"{cache}-{name}", "external": True}
-    volumes[name] = volumes[name] if name in CACHES else {}
+    kept = {"name": f"{cache}-{name}", "external": True}
+    volumes[name] = kept if name in CACHES else {}
     return f"{name}:{target}"
 
   services = {}
@@ -176,8 +176,12 @@ class World:
   def compose(self, *args) -> str:
     return docker("compose", "-p", self.project, "-f", str(self.file), *args)
 
-  def down(self) -> None:
+  def remove_relay(self) -> None:
+    # Not docker(): older versions fail when there is none.
     subprocess.run(["docker", "rm", "-f", self.relay], capture_output=True)
+
+  def down(self) -> None:
+    self.remove_relay()
     self.compose("down", "-v", "--remove-orphans", "--timeout", "1")
 
   def post(self, path, **form):
@@ -209,7 +213,7 @@ class World:
     ):
       args[args.index(flag) + 1] = value
     args[args.index("bouncer")] = self.relay
-    docker("rm", "-f", self.relay)
+    self.remove_relay()
     docker(*args)
     return next(a for a in args if a.startswith("BOUNCER_KEY=")).split("=")[1]
 

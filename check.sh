@@ -14,7 +14,7 @@ ui=apps/net.klso.kelso-ui.klso
 bundle_env() {
   local checkout
   checkout=$(printf %s "$PWD/$1" | cksum | cut -d' ' -f1)
-  export UV_PROJECT_ENVIRONMENT=${UV_PROJECT_ENVIRONMENT:-${XDG_CACHE_HOME:-$HOME/.cache}/kelso-gw/venv-$checkout}
+  export UV_PROJECT_ENVIRONMENT=${XDG_CACHE_HOME:-$HOME/.cache}/kelso-gw/venv-$checkout
 }
 
 run() {
