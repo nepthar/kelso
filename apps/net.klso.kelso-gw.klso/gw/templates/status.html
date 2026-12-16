@@ -76,7 +76,7 @@
   <tbody>
   {% for c in frontend.status.certificates %}
   <tr><td class="name">{{ c.name }}</td>
-    <td>{% if c.ready %}{{ status("ready", "ok") }}{% elif c.error %}{{ status("failed", "danger") }} <span class="sub">{{ c.error }}</span>{% else %}{{ status("waiting", "attention") }}{% endif %}</td>
+    <td>{% if c.ready %}{{ status("ready", "ok") }}{% if c.error %} <span class="sub">renewal failed: {{ c.error }}</span>{% endif %}{% elif c.error %}{{ status("failed", "danger") }} <span class="sub">{{ c.error }}</span>{% else %}{{ status("waiting", "attention") }}{% endif %}</td>
     <td>{{ c.issuer }}</td><td class="mono muted">{{ c.not_after }}</td></tr>
   {% endfor %}
   <tr><td class="name">this admin page</td><td>{{ status("ready", "ok") }}</td><td>the frontend, self-signed</td><td></td></tr>

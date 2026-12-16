@@ -12,6 +12,7 @@ import termios
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 from starlette.websockets import WebSocket
@@ -117,7 +118,7 @@ async def _session(
     await ws.accept()
     await _relay(ws, argv, cwd=cwd, env=env, hangup=hangup, ending=ending)
   finally:
-    await asyncio.shield(asyncio.to_thread(record.close, ending.text, ok=ending.ok))
+    await _finish(partial(record.close, ending.text, ok=ending.ok))
 
 
 # Set before closing: a cancelled handler loses its return value.
@@ -151,6 +152,12 @@ def _end(
     proc.wait()
   if pid is not None and hangup is not None:
     hangup(pid)
+
+
+async def _finish(call: Callable[[], None]) -> None:
+  # Not to_thread: that is a task, which kelsod stopping cancels along with the
+  # handler, and a call no thread had picked up yet would never run.
+  await asyncio.shield(asyncio.get_running_loop().run_in_executor(None, call))
 
 
 async def _ready(add, remove, fd: int) -> None:
@@ -254,6 +261,5 @@ async def _relay(
   finally:
     for task in tasks:
       task.cancel()
-    # One blocking call, shielded: a cancelled handler (kelsod stopping) re-raises
-    # at every await, and must still not leave a shell running.
-    await asyncio.shield(asyncio.to_thread(_end, proc, master, pid, hangup))
+    # One blocking call: a cancelled handler re-raises at every await.
+    await _finish(partial(_end, proc, master, pid, hangup))
