@@ -4,14 +4,16 @@
 - `files/<path>` belongs at `<path>` in kelso-ui's and kelso-gw's app folders.
 - The `bouncer/` module's Go source and go.mod/go.sum, without tests, belong
   in kelso-gw's `fe/bouncer/`, so its frontend builds from its own folder.
+  That folder holds nothing else: a file there with no original is deleted.
 
 Edit the original and run this; a bundle holds copies so it stays a whole folder
 on its own.
 
   shared-ui/sync.py           copy
-  shared-ui/sync.py --check   list the copies that differ, and exit 1 if any do
+  shared-ui/sync.py --check   list copies that differ or lack an original, and
+                              exit 1 if any do
 
-A file deleted from an original is not deleted from the bundles.
+A file deleted from `files/` is not deleted from the app folders.
 Share a file only when it means the same in both apps.
 """
 
@@ -45,12 +47,15 @@ SHARES = (
 )
 
 
+def _stray(path: Path) -> bool:
+  return any(part.startswith(".") or part == "__pycache__" for part in path.parts)
+
+
 def _copies():
   for originals, bundles, wanted, _ in SHARES:
     for source in sorted(originals.rglob("*")):
       path = source.relative_to(originals)
-      stray = any(part.startswith(".") or part == "__pycache__" for part in path.parts)
-      if source.is_file() and not stray and wanted(path):
+      if source.is_file() and not _stray(path) and wanted(path):
         for bundle in bundles:
           yield source, bundle / path
 
@@ -65,7 +70,8 @@ def extra() -> list[Path]:
       if not bundle.is_dir():
         continue
       for path in sorted(bundle.rglob("*")):
-        if path.is_file() and path not in expected:
+        stray = _stray(path.relative_to(bundle))
+        if path.is_file() and not stray and path not in expected:
           found.append(path)
   return found
 
@@ -86,15 +92,6 @@ def sync() -> list[Path]:
   removed = extra()
   for path in removed:
     path.unlink()
-  for _, bundles, _, mirror in SHARES:
-    if not mirror:
-      continue
-    for bundle in bundles:
-      if not bundle.is_dir():
-        continue
-      for folder in sorted(bundle.rglob("*"), reverse=True):
-        if folder.is_dir() and not any(folder.iterdir()):
-          folder.rmdir()
   return [copy for _, copy in pairs] + removed
 
 
