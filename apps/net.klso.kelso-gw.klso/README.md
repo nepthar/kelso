@@ -122,15 +122,18 @@ addresses and how much traffic, never what is in it.
 
 1. Run `bouncer relay` on the public machine, as [its
    README](../../bouncer/README.md#running-the-relay) shows, with
-   `-allow-suffix <domain>` and the machine's addresses in `-public-ip`.
+   `-allow-suffix <domain>` and the machine's addresses in `-public-ip`. Allow
+   TCP 80, TCP 443 and UDP 4443 in the machine's firewall.
 2. On Settings, under Relay, enter its address, with the port after `quic=` in
    its "relay listening" log line, and the pin from the same line.
 3. Add the CAA record Settings then shows to the domain's DNS, and remove any
    other. Whoever controls the machine public DNS points at could otherwise
    get a certificate for your names; with the record, only this gateway's ACME
-   account can. The gateway never writes this record, only shows it, and offers
-   the relay no name until it is in place. Until then it checks every minute,
-   and afterwards every hour.
+   account can. In Cloudflare's DNS form, enter the domain as Name, pick
+   `Only allow specific hostnames` (`issue`), and paste the text inside the
+   quotes, without them, as CA domain name. The gateway never writes this
+   record, only shows it, and offers the relay no name until it is in place.
+   Until then it checks every minute, and afterwards every hour.
 4. In Cloudflare, under SSL/TLS, Edge Certificates, turn **Universal SSL** off
    for the domain. While it is on, Cloudflare answers with CAA records of its
    own beside yours, and every name is refused.
@@ -157,6 +160,10 @@ under the tunnel's TLS settings. Give the tunnel a public hostname for each app
 with its Internet switch on, and one for the sign-in host. Connecting it
 publishes nothing by itself. Treat the Origin Server Name as a secret: a
 visitor who knows it can claim any address from the internet, never the LAN.
+After connecting it, open an app through Cloudflare and check **Live** on the
+admin page: the request should show `internet, web gateway` with the visitor's
+own address (especially if Direct internet is on, where a missing Origin Server
+Name otherwise falls through as a direct connection).
 
 Cloudflare ends HTTPS on this path, so it can read what passes through. Its
 proxied names need certificates from Cloudflare's own CAs, which the relay's
@@ -183,7 +190,7 @@ runs no DNS server; use your router's or AdGuard Home.
   `*.apps.example.com`, each answering `192.168.1.10`. Point the router's
   DHCP at AdGuard Home as the network's DNS server, so every device asks it.
 
-Check from a phone on Wi-Fi: the admin page's Status lists its requests from
+Check from a phone on Wi-Fi: the admin page's Live lists its requests from
 its LAN address. A device or browser set to its own encrypted DNS skips your
 resolver and takes the public way.
 
@@ -228,7 +235,7 @@ Seven pages:
   them as "LAN or internet".
 - **Routes**: every app routed here, with its icon (for an app on this host),
   its auth gateway and Internet switches, and who made its route: `kelso`,
-  `you` (added on this page), or a token's name. Any route can be removed;
+  `Added here` (added on this page), or a token's name. Any route can be removed;
   kelso puts its own back the next time the app is loaded or restarted.
   Turning an app's auth gateway off signs out its visitors. An app's open and
   login paths (its bundle's `[sign_in.<route>] open_paths` and `login_paths`)
