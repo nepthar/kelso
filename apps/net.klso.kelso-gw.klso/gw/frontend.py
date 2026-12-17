@@ -32,6 +32,7 @@ def config_document(
   settings: dict,
   connectors,
   rules: list[dict],
+  lockdowns: dict[str, str],
 ) -> dict:
   hosts = []
   for app in loaded_apps.values():
@@ -72,6 +73,7 @@ def config_document(
       for c in connectors
     ],
     "rules": rules,
+    "lockdowns": lockdowns,
   }
 
 

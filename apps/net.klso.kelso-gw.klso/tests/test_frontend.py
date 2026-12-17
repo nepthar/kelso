@@ -29,6 +29,7 @@ def test_startup_with_no_apps_sends_the_sign_in_host_and_direct_internet_off(
     "relay": None,
     "connectors": [],
     "rules": [],
+    "lockdowns": {},
   }
 
 

@@ -729,6 +729,16 @@ func TestSwitchingOffEndsOpenConnections(t *testing.T) {
 	alive("a websocket from another address after a rule", web)
 	alive("a LAN websocket after a rule", lan)
 
+	doc.Lockdowns = map[string]time.Time{"open": time.Now().Add(time.Minute)}
+	h.mustPush(doc)
+	if _, err := web.ReadByte(); err != io.EOF {
+		t.Errorf("a web socket after lockdown: %v", err)
+	}
+	alive("a LAN websocket during lockdown", lan)
+	doc.Lockdowns["open"] = time.Now().Add(-time.Second)
+	h.mustPush(doc)
+	web = websocket(serverName, "203.0.113.8")
+
 	doc.Hosts[1].Internet = false
 	h.mustPush(doc)
 	if _, err := web.ReadByte(); err != io.EOF {

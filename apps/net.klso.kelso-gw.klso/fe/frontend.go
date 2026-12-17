@@ -296,6 +296,10 @@ func (rt *routing) admits(v *visit) bool {
 	return rt.offered[v.host]
 }
 
+func (r *route) locked(v *visit, now time.Time) bool {
+	return v.origin != "lan" && now.Before(r.lockedUntil)
+}
+
 // keeps is whether v's open request may go on. A new direct request from the
 // internet to an app that is off is /forward-auth's to refuse, with the reason.
 func (rt *routing) keeps(v *visit, now time.Time) bool {
@@ -309,7 +313,7 @@ func (rt *routing) keeps(v *visit, now time.Time) bool {
 		return false
 	}
 	rte := rt.hosts[v.host]
-	if rte == nil {
+	if rte == nil || rte.locked(v, now) {
 		return false
 	}
 	if v.to != nil && (rte.app != v.to.app || rte.paused || rte.auth && !v.to.auth) {
@@ -477,7 +481,7 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 		return
 	}
 	h := &hop{target: rte.upstream, v: v, take: rte.take}
-	if rte.ask {
+	if rte.ask || rte.locked(v, now) {
 		supply, ok := f.askAuth(w, r, v, rte)
 		if !ok {
 			return

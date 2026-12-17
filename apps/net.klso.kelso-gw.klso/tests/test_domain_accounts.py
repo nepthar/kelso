@@ -299,7 +299,9 @@ def test_an_app_off_the_internet_takes_no_sign_in_or_link_from_there(gateway, vi
   assert visitor.get(callback, headers=cookie).status_code == 302
 
 
-def test_wrong_passwords_from_the_internet_lock_domain_sign_in_down(gateway, visitor):
+def test_wrong_passwords_from_the_internet_lock_domain_sign_in_down(
+  gateway, visitor, fake_frontend
+):
   add_johnny(gateway)
   gateway.store.settings["lockdown_failures"] = 2
 
@@ -315,6 +317,8 @@ def test_wrong_passwords_from_the_internet_lock_domain_sign_in_down(gateway, vis
   metrics = TestClient(gateway.metrics_app).get("/metrics").text.splitlines()
   assert 'gw_throttled_total{app="domain sign-in"} 1' in metrics
   assert sign_in_from("10.0.0.10").status_code == 303
+  asyncio.run(gateway.push())
+  assert fake_frontend.config["lockdowns"] == {}
 
 
 @pytest.mark.parametrize(

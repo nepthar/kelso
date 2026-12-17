@@ -32,14 +32,15 @@ import (
 
 // configDoc is the whole desired state, as the controller sends it.
 type configDoc struct {
-	Revision       *int64         `json:"revision"`
-	Domain         string         `json:"domain"`
-	AuthHost       string         `json:"auth_host"`
-	DirectInternet bool           `json:"direct_internet"`
-	Hosts          []hostDoc      `json:"hosts"`
-	Relay          *relayDoc      `json:"relay"`
-	Connectors     []connectorDoc `json:"connectors"`
-	Rules          []ruleDoc      `json:"rules"`
+	Revision       *int64               `json:"revision"`
+	Domain         string               `json:"domain"`
+	AuthHost       string               `json:"auth_host"`
+	DirectInternet bool                 `json:"direct_internet"`
+	Hosts          []hostDoc            `json:"hosts"`
+	Relay          *relayDoc            `json:"relay"`
+	Connectors     []connectorDoc       `json:"connectors"`
+	Rules          []ruleDoc            `json:"rules"`
+	Lockdowns      map[string]time.Time `json:"lockdowns"`
 }
 
 type relayDoc struct {
@@ -80,6 +81,7 @@ type routing struct {
 	relay      *relayDoc
 	connectors map[string]*connector // by server name
 	rules      []*rule
+	relayRules []*rule
 }
 
 type connector struct {
@@ -89,13 +91,14 @@ type connector struct {
 }
 
 type route struct {
-	app       string
-	paused    bool
-	ask       bool
-	auth      bool
-	upstream  *url.URL
-	take      map[string]bool // by headerID
-	takeNames []string
+	app         string
+	lockedUntil time.Time
+	paused      bool
+	ask         bool
+	auth        bool
+	upstream    *url.URL
+	take        map[string]bool // by headerID
+	takeNames   []string
 }
 
 func (f *Frontend) compile(doc []byte) (*routing, error) {
@@ -120,6 +123,7 @@ func (f *Frontend) compile(doc []byte) (*routing, error) {
 		return nil, fmt.Errorf("auth_host: %w", err)
 	}
 	names := map[string]bool{coveringCert(f.domain, c.AuthHost): true}
+	locks := map[string]*rule{}
 	for _, h := range c.Hosts {
 		if err := f.checkHost(h.Host); err != nil {
 			return nil, err
@@ -150,6 +154,16 @@ func (f *Frontend) compile(doc []byte) (*routing, error) {
 		names[coveringCert(f.domain, h.Host)] = true
 		if h.Internet {
 			rt.offered[h.Host] = true
+			if until := c.Lockdowns[h.App]; !until.IsZero() {
+				r.lockedUntil = until
+				lock := locks[h.App]
+				if lock == nil {
+					lock = &rule{id: lockdownPrefix + strconv.Itoa(len(locks)), when: &when{}, expires: until}
+					locks[h.App] = lock
+					rt.relayRules = append(rt.relayRules, lock)
+				}
+				lock.when.hosts = append(lock.when.hosts, h.Host)
+			}
 			if h.Auth {
 				rt.offered[c.AuthHost] = true
 			}
@@ -172,6 +186,8 @@ func (f *Frontend) compile(doc []byte) (*routing, error) {
 	if rt.rules, err = compileRules(c.Rules); err != nil {
 		return nil, err
 	}
+	// Give lockdowns first claim on the relay's limited filter slots.
+	rt.relayRules = append(rt.relayRules, rt.rules...)
 	return rt, nil
 }
 

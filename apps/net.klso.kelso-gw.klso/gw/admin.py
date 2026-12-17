@@ -512,8 +512,10 @@ def build_admin(gw) -> FastAPI:
     return found.name if found else key
 
   @admin.post("/admin/lockdowns/lift")
-  async def lift_lockdown(key: str = Form()):
+  async def lift_lockdown(request: Request, key: str = Form()):
     gw.lockdowns.lift(key)
+    if key != throttle.SIGN_IN:
+      return await _pushed(request, "/admin/routes")
     return _done("/admin/routes")
 
   @admin.get("/admin/routes")

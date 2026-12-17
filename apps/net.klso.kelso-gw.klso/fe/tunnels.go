@@ -127,7 +127,7 @@ func (t *tunnels) follow(ctx context.Context, rt *routing) {
 	var relay relayDoc
 	var rules []*rule
 	if rt != nil && rt.relay != nil {
-		relay, rules = *rt.relay, rt.rules
+		relay, rules = *rt.relay, rt.relayRules
 	}
 	now := time.Now()
 	t.mu.Lock()
