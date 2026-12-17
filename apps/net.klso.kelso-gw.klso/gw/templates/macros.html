@@ -98,7 +98,7 @@
 {% macro block_dialog(block=none, error="", show="all") -%}
 <dialog id="block-dialog" class="modal" aria-labelledby="block-title"{% if block is not none %} data-open-now{% endif %}>
   <header class="card-head"><h2 id="block-title">Block requests</h2></header>
-  <form method="post" action="/admin/rules" data-preview="/admin/rules/preview?show={{ show }}" data-kind="{{ show if show != "all" }}">
+  <form method="post" action="/admin/rules" data-edit="{{ block.get('edit_id', '') if block else '' }}" data-preview="/admin/rules/preview?show={{ show }}" data-kind="{{ show if show != "all" }}">
   <div class="modal-body fields">
     {% if error and block is not none %}{{ notice(error, kind="error") }}{% endif %}
     <p class="muted">Only from the internet: a rule never applies to your network or to this admin page. A request is blocked when it matches every condition ticked.</p>
@@ -108,7 +108,7 @@
     {{ condition(block, "methods", "Method", "Such as POST, or GET HEAD", "POST") }}
     {{ condition(block, "user_agent", "User agent contains", "In any case", "sqlmap") }}
     <div class="field-row-stacked"><label for="block-lasts">For</label>
-      <select id="block-lasts" name="lasts">{% for value, text in [("1h", "one hour"), ("24h", "a day"), ("7d", "a week"), ("forever", "until I end it")] %}<option value="{{ value }}"{{ " selected" if block and block.get("lasts") == value }}>{{ text }}</option>{% endfor %}</select></div>
+      <select id="block-lasts" name="lasts"><option value="keep" hidden disabled>Keep current expiration</option>{% for value, text in duration_labels.items() %}<option value="{{ value }}"{{ " selected" if block and block.get("lasts") == value }}>{{ text }}</option>{% endfor %}</select></div>
     <div class="field-row-stacked"><label for="block-note">Note</label>
       <input id="block-note" name="note" value="{{ block.get('note', '') if block else '' }}" maxlength="200" placeholder="Why, for whoever reads Rules later" autocomplete="off"></div>
     <div class="preview" id="block-preview" aria-live="polite"><p class="muted">Tick a condition to see what it would have blocked.</p></div>

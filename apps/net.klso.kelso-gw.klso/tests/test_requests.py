@@ -30,6 +30,17 @@ def test_live_shows_new_requests_from_the_frontend(gateway, admin, fake_frontend
     return [r["path"] for r in found["rows"]], found["next"]
 
   assert poll() == ([], "first:0")
+  fake_frontend.host_bytes["home.example.com"] = 120
+  sample = admin.get("/admin/live/requests").json()
+  assert sample["routes"] == [
+    {
+      "app": "Sign-in host",
+      "host": "home.example.com",
+      "bytes": 120,
+      "destination": "This gateway",
+    }
+  ]
+  assert sample["elapsed_ms"] > 0
 
   fake_frontend.requests = [recent(1, "/recipes"), recent(2, "/late")]
   first = admin.get("/admin/live/requests").json()

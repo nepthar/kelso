@@ -81,6 +81,7 @@ def register_app_routes(run_data: AppRunData, ctx: KelsoCtx) -> None:
 
     provider = get_gateway_provider(ctx, tag)
     domain = ctx.config.provider_domain(tag)
+    spec = run_data.route_specs.get(route_name)
     provider.register_route(
       RouteSpec(
         app=run_data.app,
@@ -89,7 +90,8 @@ def register_app_routes(run_data: AppRunData, ctx: KelsoCtx) -> None:
         subdomain=route.subdomain,
         domain=domain,
         scheme=route.scheme,
-        sign_in=run_data.sign_ins.get(route_name),
+        desc=spec.desc if spec else "",
+        sign_in=spec.sign_in if spec else None,
       )
     )
     logger.info(

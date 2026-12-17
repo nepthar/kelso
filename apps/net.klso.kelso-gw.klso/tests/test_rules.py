@@ -168,7 +168,8 @@ def test_a_rule_is_previewed_added_sent_and_ended(gateway, api, traffic):
   ended = api.post(f"/api/rules/{rule['id']}/end")
   assert ended.status_code == 200
   assert ended.json()["state"] == "ended" and ended.json()["ended_by"] == "kelso"
-  assert ended.json()["hits"] is None
+  assert ended.json()["hits"] == 4
+  assert ended.json()["last"] == "2026-12-15T10:01:00Z"
   assert traffic.config["rules"] == []
   again = api.post(f"/api/rules/{rule['id']}/end")
   assert again.status_code == 409 and "already ended" in again.json()["error"]
@@ -364,3 +365,103 @@ def test_a_token_is_made_with_what_it_may_do(gateway, admin):
   far = {"name": "c", "scope": "rules", "address": "kelso@host.example.com"}
   assert admin.post("/admin/tokens", data=far).status_code == 400
   assert "see live requests and rules" in admin.get("/admin/settings").text
+
+
+@pytest.mark.parametrize("lasts", rules.LASTS)
+def test_admin_edits_and_reapplies_rules(gateway, admin, traffic, lasts):
+  form = {"path": "/old", "path_is": "exact", "lasts": lasts, "note": "original"}
+  assert admin.post("/admin/rules", data=form).status_code == 303
+  [original] = rules.listed(gateway)
+  url = "/admin/rules/" + original["id"]
+  assert admin.post(url + "/reapply").status_code == 409
+  assert (
+    admin.post(url + "/edit", data={"path": "bad", "lasts": "keep"}).status_code == 400
+  )
+  assert rules.listed(gateway)[0]["when"] == original["when"]
+  changed = {
+    "hosts": "a.example.com, b.example.com",
+    "methods": "get",
+    "lasts": "keep",
+    "note": "updated",
+  }
+  assert (
+    admin.post(
+      url + "/edit", data={"path": "/old", "path_is": "exact", "note": "label"}
+    ).status_code
+    == 303
+  )
+  [same] = rules.listed(gateway)
+  assert same["id"] == original["id"] and same["expires_at"] == original["expires_at"]
+  assert admin.post(url + "/edit", data=changed).status_code == 303
+  [edited, saved] = rules.listed(gateway)
+  assert saved["id"] == original["id"] and saved["state"] == "ended"
+  assert edited["id"] != original["id"]
+  url = "/admin/rules/" + edited["id"]
+  assert edited["expires_at"] == original["expires_at"]
+  assert edited["when"] == {
+    "hosts": ["a.example.com", "b.example.com"],
+    "methods": ["GET"],
+  }
+  assert traffic.config["rules"][0]["when"] == edited["when"]
+  if lasts == "24h":
+    gateway.store.q(
+      "UPDATE rules SET expires_at = ? WHERE id = ?", time.time() - 1, edited["id"]
+    )
+  else:
+    assert admin.post(url + "/end").status_code == 303
+  assert admin.post(url + "/edit", data=changed).status_code == 409
+  assert admin.post(url + "/reapply").status_code == 303
+  assert admin.post(url + "/reapply").status_code == 409
+  new, *ended = rules.listed(gateway)
+  [previous] = [r for r in ended if r["id"] == edited["id"]]
+  assert previous["state"] != "active"
+  assert new["id"] != previous["id"] and new["state"] == "active"
+  assert new["when"] == edited["when"] and new["note"] == "updated"
+  [row] = gateway.store.q("SELECT * FROM rules WHERE id = ?", new["id"])
+  if lasts == "forever":
+    assert row["expires_at"] is None
+  else:
+    assert row["expires_at"] - row["created"] == pytest.approx(rules.LASTS[lasts])
+  assert (
+    admin.post(
+      "/admin/rules/" + new["id"] + "/edit", data=changed | {"lasts": "7d"}
+    ).status_code
+    == 303
+  )
+  assert rules.listed(gateway)[0]["lasts"] == "7d"
+
+
+def test_edit_preserves_history_and_checks_state_before_preview(
+  gateway, admin, api, traffic
+):
+  original = api.post("/api/rules", json={"when": WP, "lasts": "forever"}).json()
+  rid = original["id"]
+  traffic.rules = [{"id": rid, "hits": 8, "last": "2026-12-15T10:01:00Z"}]
+  gateway.frontend.refresh_status()
+  url = f"/admin/rules/{rid}/edit"
+  form = {"path": "/new"}
+  traffic.down = True
+  assert admin.post("/admin/rules/missing/edit", data=form).status_code == 404
+  assert "The rule was not changed" in admin.post(url, data=form).text
+  traffic.down = False
+  assert admin.post(url, data=form).status_code == 303
+  new, old = rules.listed(gateway)
+  assert (
+    old["created_by"] == "kelso" and old["ended_by"] == "admin" and old["hits"] == 8
+  )
+  assert new["created_by"] == "admin" and new["hits"] == 0 and new["expires_at"] is None
+  assert new["id"] != rid and old["id"] == rid
+  traffic.down = True
+  assert admin.post(url, data=form).status_code == 409
+
+
+def test_edit_during_expiry_does_not_replace_rule(gateway, admin, traffic):
+  assert admin.post("/admin/rules", data={"path": "/here"}).status_code == 303
+  [r] = rules.listed(gateway)
+  gateway.store.q("UPDATE rules SET expires_at = ?", time.time() + 0.5)
+  assert (
+    admin.post(f"/admin/rules/{r['id']}/edit", data={"path": "/there"}).status_code
+    == 409
+  )
+  [left] = rules.listed(gateway)
+  assert left["when"] == r["when"]

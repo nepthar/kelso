@@ -50,7 +50,7 @@ On Docker Desktop a socket cannot be mounted into a container. Set
 `kelso config kelso-gw sign_in_api_address=host.docker.internal:9801`.
 Every visitor there arrives from Docker's own address, so every visitor,
 yours included, is from the internet: turn on Direct internet under Settings,
-and each app's Internet switch on Routes.
+and each route's Internet switch on Web Routes.
 
 The admin page can also route to something kelso does not run, such as
 another machine: a name, an address, a port and http or https. Over https the
@@ -91,9 +91,9 @@ settings have an exception list for that.
 ## A link everyone at home can open
 
 Use the DNS and certificate setup above even if you only serve the LAN.
-On Routes, leave **Internet** off. New apps start with **Auth gateway**
+On Web Routes, leave **Internet** off. New routes start with **Auth gateway**
 on. For a shared page anyone at home can open, turn **Auth gateway** off
-for that app. An app can still ask for its own login.
+for that route on Local Routes. An app can still ask for its own login.
 
 Try the HTTPS name from a second device on your network. Check that the
 certificate is accepted and that you reach the page you intended. These
@@ -113,7 +113,7 @@ protocol](../../docs/sign-in.md#the-lan-and-the-internet) has the details.
 **Direct internet**, under Settings, is off at first. Off, a visitor from the
 internet who connects straight to this host's ports 80 and 443, as through a
 forwarded router port, gets a page saying the gateway serves only its own
-network this way, sign-in host included. On, each app's Internet switch
+network this way, sign-in host included. On, each route's Internet switch
 decides. On Docker Desktop every visitor looks like this.
 
 ### Through a Bouncer relay
@@ -154,7 +154,7 @@ before raising the limit.
 5. Point public DNS at the relay: `*.<domain>` as an A record, and AAAA if it
    has IPv6, both "DNS only", not proxied. Keep [your own network's
    DNS](#at-home-dns-picks-the-way-in) answering with this host's address.
-6. On Routes, turn on **Internet** for each app to publish. Nothing is offered
+6. On Web Routes, turn on **Internet** for each route to publish. Nothing is offered
    to the relay before that.
 
 **New key** replaces the key, for instance if the command was seen by someone it
@@ -164,7 +164,7 @@ publishes nothing: the relay also asks for a certificate for each name.
 
 Settings summarizes certificates, CAA and the relay for the domain. Only
 names that need attention appear underneath, each with a reason. Turning
-an app's Internet switch off
+a route's Internet switch off
 withdraws its name and ends the connections it has open from the internet.
 
 A visitor through a relay is always from the internet, whatever address the
@@ -176,7 +176,7 @@ does not trust a relay's word for it.
 
 New web gateway, on Settings, makes a name that identifies your tunnel, and
 shows what to type into Cloudflare: the service, and an **Origin Server Name**
-under the tunnel's TLS settings. Give the tunnel a public hostname for each app
+under the tunnel's TLS settings. Give the tunnel a public hostname for each route
 with its Internet switch on, and one for the sign-in host. Connecting it
 publishes nothing by itself. Treat the Origin Server Name as a secret: a
 visitor who knows it can claim any address from the internet, never the LAN.
@@ -229,23 +229,32 @@ kelso-gw signs everyone out, so a changed password takes effect.
 The sidebar's Light or Dark button sets the theme for every page the gateway
 draws, the sign-in host's too.
 
-Six pages:
+Seven pages
 
-- **Status**: requests, errors, failed sign-ins and lockouts in the last hour
-  and day; the top addresses by requests and the latest failed sign-ins; 24
-  hours of history from kelso; every route, the certificates and their
-  state and issuers, every visitor session (with a button to end it), and the
-  clients an app vouched for by its `check` in the last hour.
-- **Live**: the last 100 requests through the frontend, and the rule that
-  blocked any of them. Clicking one from the internet opens the block dialog
-  with its address and path ticked. All, Allowed and Denied filter them.
+- **Status** shows requests per second, throttled requests and server errors
+  over the last minute. It refreshes every five seconds. Check the relay's
+  accepted hosts and active connections through this gateway over five minutes.
+  The relay does not report its shared connection limit. Visitor sessions and
+  the 20 latest sign-in results follow. Expand certificates, app sessions or
+  24-hour history for details.
+- **Live** sorts routes by outgoing response bytes per second, including
+  streams and WebSockets. Click a column heading to change the sort order.
+  A dash means no rate is available yet. Live also shows
+  the busiest addresses and the last 100 requests with any rule that blocked
+  them. Click a request from the internet to block similar requests.
+  All, Allowed and Denied filter requests.
   Denied means the gateway turned the request away, or the app answered `401`,
   `403`, `421` or `429`. Denied also shows requests from the internet to login
   paths, which count toward a lockdown whatever the app answers. The frontend
   keeps the last 1000 allowed and the last 1000 denied, so a busy app does not push
   out what led to a lockdown. `GET /api/requests?show=denied` reads them all.
-- **Rules**: each rule as one sentence, until when, how much it blocked, and
-  End; then the recently ended, with who ended them. A rule blocks matching requests from the internet with
+- **Rules** shows active and recently ended rules. Click an active rule to
+  edit it. Saving keeps its expiration unless you choose another duration.
+  A change to the conditions ends the original and starts a new rule with
+  its own ID and counts. The original retains the last reported counts.
+  Editing just the note or duration keeps the current rule.
+  Reapply starts a new rule with the same conditions, note and full duration.
+  A rule blocks matching requests from the internet with
   `403`, for an hour unless you choose 24 hours, 7 days or until ended. It
   never applies to a visitor on the LAN or to this admin page. Its conditions
   are addresses or ranges, hosts, methods, a path or path prefix, and text in
@@ -262,29 +271,32 @@ Six pages:
   shows every direct visitor as the container's gateway, the LAN cannot be
   told from the internet, and no rule applies to direct visitors; Live shows
   them as "LAN or internet".
-- **Routes**: every app routed here, with its icon (for an app on this host),
-  its auth gateway and Internet switches, and who made its route: `kelso`,
-  `Added here` (added on this page), or a token's name. Any route can be removed;
-  kelso puts its own back the next time the app is loaded or restarted.
-  Turning an app's auth gateway off signs out its visitors. An app's open and
-  login paths (its bundle's `[sign_in.<route>] open_paths` and `login_paths`)
-  are counted under its switch, with the paths in a tooltip: requests there
+- **Local Routes** lists each hostname, route name and description, grouped
+  by app. Pause and authentication apply to the selected hostname on both
+  networks. Turning off the auth gateway ends sign-ins on that hostname
+  and clears its **Public & login** setting. Pausing keeps sign-ins.
+  Kelso manages its own routes. Remove individual manual or token-created routes here.
+  A route's open and login paths (its bundle's `[sign_in.<route>] open_paths` and `login_paths`)
+  appear in the route status dialog. Requests there
   skip sign-in, and requests to login paths are counted. Where a route's bundle has a `check`, a request
   carrying the app's own token also skips sign-in once the app has said the
   token is real; each token the app refuses is counted like a login path request. Paths are matched in lower case. A path the app might
   read as another, such as `/api/../admin` or `/api/logi%6E`, is refused with
   `400` whoever asks, except on an app with its sign-in off
-  and no login paths, which skips the gateway service. Pause stops anyone reaching an app until you resume it,
-  and visitors see that it is paused. Pausing an app and turning its auth gateway
-  on each end the connections it has open.
-- **Internet**, on Routes: off, the default, a visitor from the internet is
-  refused before any sign-in page. On, a request carrying a token the app
-  accepts on its `check` passes from the internet as from the LAN. For an app
-  with its auth gateway on and open or login paths, a second switch, "open and
-  login paths too", decides whether the internet gets them or meets the sign-in
-  there. A visitor from the LAN always gets them. [The sign-in protocol](../../docs/sign-in.md#the-lan-and-the-internet)
-  says how a request is sorted. An app served to the internet before this
-  switch existed is not served there until you turn it on.
+  and no login paths, which skips the gateway service. Pausing a route or
+  turning its auth gateway on ends its open connections.
+- **Web Routes** controls internet access by hostname. For example, publish
+  `mealie.example.com` and keep `kiosk-mealie.example.com` on the LAN.
+  With **Internet** off, the gateway refuses internet requests before sign-in.
+  With it on, a token the app accepts on its `check` passes as on the LAN.
+  For protected routes, **Public & login** lets internet visitors reach the
+  route's declared public and login paths without gateway sign-in. LAN
+  visitors always get those paths. See [the sign-in protocol](../../docs/sign-in.md#the-lan-and-the-internet).
+
+  Upgrading copies the app's settings to each registered hostname. Settings
+  survive restarts for the same app and hostname. A new hostname or a new
+  owner starts protected, unpaused and LAN-only. Grants and app lockdowns
+  still cover the whole app.
 - **Domain accounts**: every one, with deactivate and delete. A
   deactivated one is signed out everywhere and cannot sign in; its grants are
   kept. An account's own page has its owner, a button that makes a new
@@ -300,8 +312,15 @@ Status page graphs the last 24 hours of them: requests, sign-in attempts, and
 throttled requests by app, meaning every `429` from a per-address limit or a
 sign-in refused for a lockdown, with
 an app left out until it has been throttled. The frontend answers for a
-locked-down app, and for an address it is turning away, without counting those. Each address's requests by hour,
-and every sign-in attempt, stay in `gateway.db` for 30 days.
+locked-down app, and for an address it is turning away, without counting those.
+Each address's requests by hour,
+and successful and failed sign-ins stay in `gateway.db` for 30 days.
+The Auth Log shows the latest 20 attempts, including requests to declared
+app login paths. Successful GETs and GET redirects are omitted because they
+can simply load a form. App login results are HTTP responses. Accepted means a 2xx
+response, which can also start a multi-step login such as Quick Connect.
+The gateway records the client address, app, hostname and status without inspecting
+credentials. Gateway-blocked and throttled sign-ins appear in the Auth Log only until they roll off or the gateway restarts.
 
 A token lets a program use the gateway's API under `/api` with
 `Authorization: Bearer <key>`. The key is shown once, when the token is made,
@@ -332,7 +351,7 @@ kelso route add-provider den --kind kelso_gw_remote
 kelsod here reaches the other host as the user it runs as, with that user's
 ssh key, which the other host must accept.
 
-Each app's **auth gateway** switch, on for a new route:
+Each route's **auth gateway** switch, on for a new route:
 
 - **off**: visitors pass straight to the app, and to its own sign-in if it
   has one.
@@ -426,7 +445,7 @@ applies, the relay drops connections before they reach the gateway, so the
 browser gets a failed connection instead.
 
 A domain account sign-in lockdown stays at the gateway and refuses domain
-account sign-ins from the internet. The Routes page lists each lockdown with a
+account sign-ins from the internet. Web Routes lists each lockdown with a
 Lift button. Anyone who keeps guessing from enough networks keeps the app closed
 to the internet.
 

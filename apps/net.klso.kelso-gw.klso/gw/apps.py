@@ -115,6 +115,7 @@ class Route:
   host: str
   # Its name in the app's manifest.
   name: str
+  desc: str
   upstream: str
   made_by: str
   sign_in: SignIn
@@ -125,9 +126,6 @@ class App:
   id: str
   # By host.
   routes: dict[str, Route] = field(default_factory=dict)
-
-  def _all(self, key: str) -> list[str]:
-    return sorted({x for r in self.routes.values() for x in getattr(r.sign_in, key)})
 
   @property
   def signs_in_as_account(self):
@@ -145,25 +143,12 @@ class App:
     return sorted(set().union(*listed)) if all(listed) else []
 
   @property
-  def open_paths(self):
-    return self._all("open_paths")
-
-  @property
-  def login_paths(self):
-    return self._all("login_paths")
-
-  @property
-  def check_paths(self):
-    checks = (r.sign_in.check for r in self.routes.values())
-    return sorted({check.path for check in checks if check})
-
-  @property
   def makers(self):
     return ", ".join(sorted({r.made_by for r in self.routes.values()}))
 
   @property
   def name(self):
-    return self.own_subdomain or self.id.rsplit(".", 1)[-1]
+    return app_name(self.id)
 
   @property
   def own_subdomain(self):
@@ -287,7 +272,9 @@ def _plain(part: str) -> bool:
 
 
 def app_name(app_id: str) -> str:
-  return App(app_id).name
+  return (
+    app_id.removeprefix(OWN) if app_id.startswith(OWN) else app_id.rsplit(".", 1)[-1]
+  )
 
 
 # The frontend refuses its whole config over one host or upstream it cannot read.
@@ -338,6 +325,7 @@ class RouteCache:
       app.routes[host] = Route(
         host,
         row["name"],
+        row["desc"],
         _upstream(row),
         row["made_by"],
         SignIn.stored(json.loads(row["sign_in"])),

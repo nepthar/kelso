@@ -20,6 +20,26 @@ table.rows tr[data-href]:hover td { background: var(--strip); }
 td > form:has(button.switch) { display: inline-flex; vertical-align: middle; margin-right: 8px; }
 .toolbar form { display: contents; }
 
+:is(.web-routes, .local-routes) :is(td.name, td.hosts, td.mono) { white-space: normal; overflow-wrap: anywhere; }
+.web-routes :is(th:nth-child(n+2):nth-child(-n+5), td:not(.name, .hosts)) { width: 1%; text-align: center; }
+.local-routes td.name.wrap { min-width: 11ch; }
+/* The app name spans its routes. */
+.local-routes td.name.wrap:first-child,
+.web-routes td.route-health:first-child { padding-left: 8px; }
+@media (min-width: 1150px) { .local-routes td.mono { min-width: calc(33ch + 16px); } }
+.local-routes :is(th:nth-child(3), th:nth-child(4), .route-health, .route-auth) { width: 1%; text-align: center; }
+.web-routes th:first-child { width: 35%; }
+.web-routes th:nth-child(2) { min-width: 74px; }
+:is(.web-routes, .local-routes) td > form:has(button.switch) { margin: 0; }
+#route-details { overflow-wrap: anywhere; }
+.route-info { display: contents; }
+button.link.route-status { text-decoration: none; padding: 3px 0; }
+.route-status .status { font-size: 11px; gap: 4px; }
+.route-status:hover .status { text-decoration: underline; }
+.protection .line-icon { width: 17px; height: 17px; vertical-align: middle; stroke-width: 2.2; }
+.protection.locked { color: var(--ok); }
+.protection.unlocked { color: var(--attention); }
+
 /* --- forms and dialogs ---------------------------------------------------- */
 .fields { display: flex; flex-direction: column; gap: 6px; }
 .fields > .field-row-stacked { margin: 0; }
@@ -81,3 +101,33 @@ dialog .condition .field-row select { flex: none; width: auto; }
 [data-short] { white-space: nowrap; user-select: all; }
 [data-short] > span { font-size: 0; }
 [data-short]::after { content: attr(data-short); }
+
+/* Gateway overview and live traffic */
+#status-now { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 10px; }
+.vitals, .relay-summary { display: flex; align-items: center; gap: 12px; margin: 0; padding: 10px 12px; }
+.vitals div { flex: 1; }
+.vitals dt, .connections, .vitals small { font-size: 12px; color: var(--ink-3); }
+.vitals dd { margin: 2px 0 0; font: 500 22px var(--mono); }
+.vitals small { margin-left: 6px; }
+.vitals .caution { color: var(--warning); }
+.vitals .bad { color: var(--danger); }
+.relay-summary { justify-content: space-between; flex-wrap: wrap; }
+.relay-summary .sub { margin-top: 5px; font-size: 12px; }
+.connections { flex: 1; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 3px; }
+.connections b { color: var(--ink); font: 500 16px var(--mono); }
+.connections svg { width: 100%; height: 27px; overflow: visible; }
+.connections polyline { fill: none; stroke: var(--link); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.more > summary { cursor: pointer; padding: 4px 0; color: var(--ink-2); }
+.auth-log { max-height: 18rem; }
+.auth-log th { position: sticky; top: 0; z-index: 1; background: var(--strip); }
+#route-traffic .rate { text-align: right; }
+#route-traffic td:is(.name, .muted:not(.rate)) { white-space: normal; overflow-wrap: anywhere; }
+
+#route-traffic th button.link { font: inherit; color: inherit; text-decoration: none; }
+#route-traffic th button:hover { text-decoration: underline; }
+#route-traffic th button::after { content: " ↕"; color: var(--ink-3); }
+#route-traffic [aria-sort="ascending"] button::after { content: " ↑"; color: var(--link); }
+#route-traffic [aria-sort="descending"] button::after { content: " ↓"; color: var(--link); }
+#active-rules .edit-rule { display: block; color: inherit; text-align: left; font: inherit; white-space: normal; text-decoration: none; }
+#active-rules .pick:hover .edit-rule { color: var(--link); text-decoration: underline; }

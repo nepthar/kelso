@@ -669,6 +669,34 @@ func TestAuthUnreachable(t *testing.T) {
 	}
 }
 
+func TestRecentAcrossRouteRestart(t *testing.T) {
+	h := newHarness(t)
+	doc := h.baseline()
+	h.mustPush(doc)
+	h.get("https://open.example.com/")
+	sent := func() any {
+		_, snapshot := h.controlCall("GET", "/recent", nil)
+		return snapshot["sent"].(map[string]any)["open.example.com"]
+	}
+	before := sent()
+	if before.(float64) <= 0 {
+		t.Fatal("no bytes sent")
+	}
+	hosts := doc.Hosts
+	doc.Hosts = nil
+	*doc.Revision++
+	h.mustPush(doc)
+	if sent() != nil {
+		t.Error("removed route still visible")
+	}
+	doc.Hosts = hosts
+	*doc.Revision++
+	h.mustPush(doc)
+	if sent() != before {
+		t.Error("restart reset the byte counter")
+	}
+}
+
 func TestStreamsThroughAuth(t *testing.T) {
 	h := newHarness(t)
 	h.echo.tick = 300 * time.Millisecond
@@ -699,12 +727,19 @@ func TestStreamsThroughAuth(t *testing.T) {
 	events := bufio.NewReader(resp.Body)
 	start := time.Now()
 	var arrivals []time.Duration
+	var previous float64
 	for range 3 {
 		if _, err := events.ReadString('\n'); err != nil {
 			t.Fatal(err)
 		}
 		events.ReadString('\n')
 		arrivals = append(arrivals, time.Since(start))
+		_, snapshot := h.controlCall("GET", "/recent", nil)
+		sent := snapshot["sent"].(map[string]any)[sni].(float64)
+		if sent <= previous {
+			t.Errorf("stream byte counter did not advance: %v to %v", previous, sent)
+		}
+		previous = sent
 		if len(arrivals) == 1 && h.recentFor("/fa/ok-identity/sse") == nil {
 			t.Error("a stream is not in /recent while it runs")
 		}
@@ -1075,6 +1110,24 @@ func TestControlNeedsTheLinkKey(t *testing.T) {
 	}
 }
 
+func TestLoginDrain(t *testing.T) {
+	tot := totals{limit: 3}
+	e := entry{Time: time.Unix(123, 0), Client: "192.0.2.1", App: "app", Host: "admin.example.com", Method: "POST", Status: 401, routed: true}
+	tot.add(&e)
+	e.login = true
+	tot.add(&e)
+	batch, _, attempts := tot.drain("", "i")
+	if len(attempts) != 1 || attempts[0] != (appLogin{123, "192.0.2.1", "app", "admin.example.com", 401, false}) {
+		t.Fatalf("blocked login: %v", attempts)
+	}
+	e.toApp, e.Status = true, 200
+	tot.add(&e)
+	_, _, attempts = tot.drain(batch, "i")
+	if len(attempts) != 1 || !attempts[0].ToApp || attempts[0].Status != 200 {
+		t.Fatalf("app login: %v", attempts)
+	}
+}
+
 func TestDrain(t *testing.T) {
 	tot := totals{limit: 3}
 	add := func(client, class string, n int) {
@@ -1090,20 +1143,20 @@ func TestDrain(t *testing.T) {
 		return out
 	}
 	add("10.0.0.1", "2xx", 2)
-	b1, rows := tot.drain("", "i")
+	b1, rows, _ := tot.drain("", "i")
 	if fmt.Sprint(sum(rows)) != "map[10.0.0.1 2xx:2]" {
 		t.Errorf("first batch %v", rows)
 	}
 	add("10.0.0.1", "2xx", 1)
-	b2, rows := tot.drain("", "i")
+	b2, rows, _ := tot.drain("", "i")
 	if b2 == b1 || fmt.Sprint(sum(rows)) != "map[10.0.0.1 2xx:3]" {
 		t.Errorf("an unacknowledged batch did not come back: %s %v", b2, rows)
 	}
-	b3, rows := tot.drain(b1, "i")
+	b3, rows, _ := tot.drain(b1, "i")
 	if b3 != b2 || fmt.Sprint(sum(rows)) != "map[10.0.0.1 2xx:3]" {
 		t.Errorf("a stale ack dropped counts: %s %v", b3, rows)
 	}
-	if b4, rows := tot.drain(b2, "i"); b4 != "" || len(rows) != 0 {
+	if b4, rows, _ := tot.drain(b2, "i"); b4 != "" || len(rows) != 0 {
 		t.Errorf("after ack: %q %v", b4, rows)
 	}
 	add("10.0.0.1", "2xx", 1)
@@ -1111,7 +1164,7 @@ func TestDrain(t *testing.T) {
 	add("10.0.0.3", "2xx", 1)
 	add("10.0.0.4", "2xx", 2)
 	add("10.0.0.5", "4xx", 1)
-	_, rows = tot.drain("", "i")
+	_, rows, _ = tot.drain("", "i")
 	if fmt.Sprint(sum(rows)) != "map[10.0.0.1 2xx:1 10.0.0.2 4xx:1 10.0.0.3 2xx:1 other 2xx:2 other 4xx:1]" {
 		t.Errorf("past the cap: %v", sum(rows))
 	}
@@ -1317,5 +1370,37 @@ func TestSettings(t *testing.T) {
 	bare := map[string]string{"GW_SELF_SIGNED": "1", "GW_DOMAIN": "example.com", "GW_LINK_KEY": "k", "GW_CONTROLLER": "http://main:8000", "GW_ADMIN": "http://main:8001"}
 	if s, err = settingsFrom(func(k string) string { return bare[k] }); err != nil || !s.selfSigned {
 		t.Errorf("self-signed needs no CA or DNS settings: %v %+v", err, s)
+	}
+}
+
+func TestLoginSnapshotAndFormLoads(t *testing.T) {
+	tot := totals{limit: 3}
+	e := entry{Method: "GET", Status: 200, login: true, toApp: true}
+	tot.add(&e)
+	e.Status = 302
+	tot.add(&e)
+	e.Status = 401
+	tot.add(&e)
+	_, _, first := tot.drain("", "i")
+	if len(first) != 1 || first[0].Status != 401 {
+		t.Fatalf("GET results: %v", first)
+	}
+	e.Method = "POST"
+	e.Status = 200
+	for range ringSize {
+		tot.add(&e)
+	}
+	batch, _, second := tot.drain("", "i")
+	if len(second) != ringSize || second[0].Status != 200 || first[0].Status != 401 {
+		t.Fatal("login snapshot changed or overflowed")
+	}
+	second[0].Status = 0
+	_, _, again := tot.drain("", "i")
+	if again[0].Status != 200 {
+		t.Fatal("shared login storage")
+	}
+	_, _, empty := tot.drain(batch, "i")
+	if empty == nil || len(empty) != 0 {
+		t.Fatal("expected empty list")
 	}
 }

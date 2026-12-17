@@ -94,7 +94,7 @@ class Store:
     # RouteCache compares this; bump it on any route or app change.
     self.routes_version = 0
     self.settings: dict = dict(DEFAULTS)
-    self._access: dict[str, Access] = {}
+    self._access: dict[tuple[str, str], Access] = {}
     self._written: dict[int, float] = {}
     self.connect()
 
@@ -120,7 +120,7 @@ class Store:
       {row["name"]: row["value"] for row in self.q("SELECT * FROM settings")}
     )
     self._access = {
-      row["app"]: Access(
+      (row["app"], row["host"]): Access(
         bool(row["auth"]),
         bool(row["paused"]),
         bool(row["internet"]),
@@ -168,17 +168,24 @@ class Store:
   def route(self, subdomain):
     return self.one("SELECT * FROM routes WHERE subdomain = ?", subdomain)
 
-  def app_routes(self, app):
-    return self.q("SELECT * FROM routes WHERE app = ? ORDER BY subdomain", app)
-
   def put_route(
-    self, subdomain, app, domain, address, port, scheme, sign_in, made_by, name="main"
+    self,
+    subdomain,
+    app,
+    domain,
+    address,
+    port,
+    scheme,
+    sign_in,
+    made_by,
+    name="main",
+    desc="",
   ):
     self.routes_version += 1
     self.q(
       "INSERT OR REPLACE INTO routes"
-      " (subdomain, app, domain, address, port, scheme, made_by, name, sign_in)"
-      " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      " (subdomain, app, domain, address, port, scheme, made_by, name, sign_in, desc)"
+      " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       subdomain,
       app,
       domain,
@@ -188,6 +195,7 @@ class Store:
       made_by,
       name,
       json.dumps(sign_in or {}),
+      desc,
     )
 
   def delete_route(self, subdomain):
@@ -210,36 +218,49 @@ class Store:
     self._notify_ended()
     return removed
 
-  def all_access(self):
-    return dict(self._access)
+  def apps_with_access(self):
+    return {app for app, host in self._access}
 
-  def access(self, app) -> Access:
-    return self._access.get(app, Access())
+  def access(self, app, host) -> Access:
+    return self._access.get((app, host), Access())
 
-  def _set_access(self, app, access: Access):
+  def _set_access(self, app, host, access: Access):
     self.q(
-      "INSERT OR REPLACE INTO access (app, auth, paused, internet, internet_open)"
-      " VALUES (?, ?, ?, ?, ?)",
+      "INSERT OR REPLACE INTO access (app, host, auth, paused, internet, internet_open)"
+      " VALUES (?, ?, ?, ?, ?, ?)",
       app,
+      host,
       *map(int, access),
     )
-    self._access[app] = access
+    self._access[app, host] = access
 
-  def set_auth(self, app, on: bool):
+  def set_auth(self, app, host, on: bool):
     with self._tx():
-      access = self.access(app)._replace(auth=on)
-      self._set_access(app, access if on else access._replace(internet_open=False))
+      access = self.access(app, host)._replace(auth=on)
+      self._set_access(
+        app, host, access if on else access._replace(internet_open=False)
+      )
       if not on:
-        self.end_app_sign_ins(app)
+        self.q("DELETE FROM host_links WHERE app = ? AND host = ?", app, host)
+        self.q(
+          "UPDATE app_sessions SET visitor_session_id = NULL WHERE app = ? AND host = ?",
+          app,
+          host,
+        )
+        self._notify_ended()
 
-  def set_paused(self, app, paused: bool):
-    with self._tx():
-      self._set_access(app, self.access(app)._replace(paused=paused))
+  def set_paused(self, app, host, paused: bool):
+    self._set_access(app, host, self.access(app, host)._replace(paused=paused))
 
-  def set_internet(self, app, internet: bool, internet_open: bool):
-    with self._tx():
-      access = self.access(app)._replace(internet=internet, internet_open=internet_open)
-      self._set_access(app, access)
+  def set_internet(self, app, host, internet: bool, internet_open: bool):
+    access = self.access(app, host)
+    self._set_access(
+      app,
+      host,
+      access._replace(
+        internet=internet, internet_open=internet and access.auth and internet_open
+      ),
+    )
 
   def end_app_sign_ins(self, app):
     with self._tx():
@@ -251,7 +272,9 @@ class Store:
       self.q("DELETE FROM grants WHERE app = ?", app)
       self.q("DELETE FROM access WHERE app = ?", app)
       self.q("DELETE FROM app_sessions WHERE app = ?", app)
-      self._access.pop(app, None)
+      for key in list(self._access):
+        if key[0] == app:
+          del self._access[key]
 
   def domain_accounts(self):
     return self.q(
@@ -635,11 +658,15 @@ class Store:
     if not token:
       return False
     now = time.time()
-    self.q("DELETE FROM admin_sessions WHERE last_seen < ?", now - ADMIN_SECONDS)
     if not slide:
       return bool(
-        self.one("SELECT 1 FROM admin_sessions WHERE cookie_hash = ?", digest(token))
+        self.one(
+          "SELECT 1 FROM admin_sessions WHERE cookie_hash = ? AND last_seen >= ?",
+          digest(token),
+          now - ADMIN_SECONDS,
+        )
       )
+    self.q("DELETE FROM admin_sessions WHERE last_seen < ?", now - ADMIN_SECONDS)
     cur = self._conn.execute(
       "UPDATE admin_sessions SET last_seen = ? WHERE cookie_hash = ?",
       (now, digest(token)),
@@ -652,16 +679,20 @@ class Store:
       self._oldest_live(),
     )["n"]
 
-  def add_sign_in_attempt(self, kind, address, app, name, outcome):
+  def add_sign_in_attempt(
+    self, kind, address, app, name, outcome, *, t=None, http_status=None, host=None
+  ):
     self.q(
-      "INSERT INTO sign_in_attempts (t, kind, address, app, name, outcome)"
-      " VALUES (?, ?, ?, ?, ?, ?)",
-      int(time.time()),
+      "INSERT INTO sign_in_attempts (t, kind, address, app, name, outcome, http_status, host)"
+      " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      int(time.time()) if t is None else t,
       kind,
       address,
       app,
       name,
       outcome,
+      http_status,
+      host,
     )
 
   # Called off the event loop, so it opens its own connection.
@@ -681,20 +712,6 @@ class Store:
     finally:
       conn.close()
 
-  def traffic_totals(self, since):
-    row = self.one(
-      "SELECT coalesce(sum(requests), 0) AS r, coalesce(sum(errors), 0) AS e"
-      " FROM traffic WHERE hour >= ?",
-      since,
-    )
-    return row["r"], row["e"]
-
-  def failed_sign_in_count(self, since):
-    return self.one(
-      "SELECT count(*) AS n FROM sign_in_attempts WHERE t >= ? AND outcome != 'ok'",
-      since,
-    )["n"]
-
   def top_addresses(self, since, limit=10):
     return self.q(
       "SELECT address, sum(requests) AS requests, sum(errors) AS errors"
@@ -704,12 +721,9 @@ class Store:
       limit,
     )
 
-  def failed_sign_ins(self, since, limit=20):
+  def recent_sign_ins(self, limit=20):
     return self.q(
-      "SELECT * FROM sign_in_attempts WHERE t >= ? AND outcome != 'ok'"
-      " ORDER BY t DESC, rowid DESC LIMIT ?",
-      since,
-      limit,
+      "SELECT * FROM sign_in_attempts ORDER BY t DESC, rowid DESC LIMIT ?", limit
     )
 
 

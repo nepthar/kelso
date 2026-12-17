@@ -237,6 +237,7 @@ func (t *tunnels) caaProblem(ctx context.Context, name string) error {
 }
 
 type relayStatus struct {
+	Active    int64             `json:"active"`
 	Address   string            `json:"address"`
 	Connected bool              `json:"connected"`
 	Since     *time.Time        `json:"since"`
@@ -284,6 +285,9 @@ func (t *tunnels) status(rt *routing) *relayStatus {
 			continue
 		}
 		ts := tc.Status()
+		if ts.Connected {
+			s.Active += ts.Counters.Active
+		}
 		s.Connected = s.Connected && ts.Connected
 		if since := ts.ConnectedSince.UTC().Truncate(time.Second); ts.Connected && (s.Since == nil || since.After(*s.Since)) {
 			s.Since = &since

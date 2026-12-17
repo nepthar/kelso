@@ -67,6 +67,7 @@ if (dialog) {
     go.disabled = false;
   }
   function soon() {
+    asked++;
     go.disabled = true;
     clearTimeout(timer);
     timer = setTimeout(preview, 300);
@@ -80,8 +81,45 @@ if (dialog) {
   form.addEventListener("input", soon);
   form.addEventListener("change", soon);
   dialog.addEventListener("close", () => { asked++; clearTimeout(timer); });
-  for (const opener of document.querySelectorAll('[data-open="block-dialog"]')) opener.addEventListener("click", preview);
-  if (dialog.hasAttribute("data-open-now")) preview();
+  function mode(id) {
+    const keep = form.elements.lasts.querySelector('[value="keep"]');
+    keep.hidden = keep.disabled = !id;
+    const until = id && document.getElementById(id)?.dataset.until;
+    keep.textContent = until ? "Keep current expiration (" + until + ")" : "Keep current expiration";
+    form.action = id ? "/admin/rules/" + encodeURIComponent(id) + "/edit" : "/admin/rules";
+    document.getElementById("block-title").textContent = id ? "Edit rule " + id : "Block requests";
+    go.textContent = id ? "Save changes" : "Block";
+  }
+  function fill(id, when, note) {
+    mode(id);
+    dialog.querySelector(".notice")?.remove();
+    for (const box of boxes) {
+      const field = document.getElementById(box.dataset.use);
+      const value = when[field.name];
+      box.checked = Boolean(value);
+      field.value = Array.isArray(value) ? value.join(", ") : value || "";
+      for (const input of fields(box)) input.disabled = !box.checked;
+    }
+    form.elements.path_is.value = when.path_is || "exact";
+    form.elements.lasts.value = id ? "keep" : "1h";
+    form.elements.note.value = note;
+    preview();
+  }
+  for (const opener of document.querySelectorAll('[data-open="block-dialog"]')) {
+    opener.addEventListener("click", () => fill("", {}, ""));
+  }
+  for (const row of document.querySelectorAll("#active-rules tr[data-when]")) {
+    row.addEventListener("click", event => {
+      if (event.target.closest(".act") || !window.getSelection().isCollapsed) return;
+      fill(row.id, JSON.parse(row.dataset.when), row.dataset.note);
+      dialog.showModal();
+    });
+  }
+  if (dialog.hasAttribute("data-open-now")) {
+    mode(form.dataset.edit);
+    if (form.dataset.edit && !form.elements.lasts.querySelector("[selected]")) form.elements.lasts.value = "keep";
+    preview();
+  }
 
   // A request on Live: its address and path ticked, the rest filled in but not.
   document.addEventListener("block-like", ({ detail: r }) => {

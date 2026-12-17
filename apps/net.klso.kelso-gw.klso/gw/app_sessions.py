@@ -121,7 +121,12 @@ class AppSessions:
       session = None
     current = session and self._store.grant_for(session, app.id)
     detached = asid and self._store.app_session(sid, app.id, host) != asid
-    if not current or _app_account(sign_in, current) != app_account or detached:
+    if (
+      not current
+      or _app_account(sign_in, current) != app_account
+      or detached
+      or not self._store.access(app.id, host).auth
+    ):
       return LinkResult(Link.SIGN_IN_AGAIN)
     # An app session this link does not carry on is the sweep's to end.
     if not started.get("session"):

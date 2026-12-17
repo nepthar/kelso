@@ -23,7 +23,7 @@ def test_metrics_text_counts_requests_and_sign_ins(gateway, admin, visitor):
   got = TestClient(gateway.metrics_app).get("/metrics")
   assert got.headers["content-type"].startswith("text/plain")
   lines = got.text.splitlines()
-  assert got.text.endswith("\n") and len(lines) == 4 + 2 * 4 + 2 * 3 + 1 + 3 + 2 + 2
+  assert got.text.endswith("\n") and len(lines) == 4 + 2 * 4 + 2 * 3 + 6 + 1 + 3 + 2 + 2
   assert 'gw_requests_total{app="-",class="4xx"} 1' in lines
   assert 'gw_requests_total{app="-",class="2xx"} 0' in lines
   assert 'gw_requests_total{app="mealie",class="2xx"} 1' in lines
@@ -108,7 +108,8 @@ def test_status_page_with_and_without_kelsod_history(gateway, admin, visitor):
 
   page = admin.get("/admin/status").text
   assert "History needs kelsod." in page
-  assert "10.0.0.9" in page and "100.0%" in page
+  assert "10.0.0.9" in admin.get("/admin/live").text and "100.0%" in page
+  assert "Auth Log" in page and "Failed" in page
   assert "domain account" in page and "mealie" in page
 
   gateway.metrics._app_id = "net.klso.kelso-gw"
@@ -152,3 +153,96 @@ def test_a_failed_traffic_write_keeps_the_counts(gateway, monkeypatch):
   monkeypatch.setattr(gateway.store, "record_traffic", full_disk)
   asyncio.run(m.flush(time.time()))
   assert m.traffic == pending
+
+
+def test_status_minute_and_latest_auth_results(gateway, admin):
+  m = gateway.metrics
+  now = time.time()
+  m.count([row(count=900)], now - 61)
+  m.count([row(count=59), row(cls="5xx")], now)
+  m.throttle("mealie")
+  assert m.minute(now) == (60, 1, 1)
+  assert m.minute(now + 61) == (0, 0, 0)
+  for i in range(25):
+    m.attempt("admin", "wrong", f"192.0.2.{i}")
+  m.attempt("domain_account", "ok", "192.0.2.30", name="alice")
+  m.attempt("admin", "refused", "192.0.2.31")
+  page = admin.get("/admin/status/now").text
+  assert page.count(">Failed</span>") == 18
+  assert "Success" in page and "alice" in page and ">Throttled</span>" in page
+  assert "192.0.2.0<" not in page
+
+
+def test_relay_history_survives_a_missed_poll(gateway, fake_frontend):
+  fake_frontend.relay = {"active": 7}
+  asyncio.run(gateway.sync_frontend())
+  fake_frontend.down = True
+  asyncio.run(gateway.sync_frontend())
+  assert gateway.metrics.relay_graph(time.time()).peak == 7
+  fake_frontend.down = False
+  fake_frontend.relay = None
+  asyncio.run(gateway.sync_frontend())
+  assert gateway.metrics.relay_graph(time.time()).peak == 0
+
+
+def test_app_login_results_share_the_auth_log(gateway, admin, fake_frontend):
+  now = int(time.time())
+  fake_frontend.rows = [row(count=5)]
+  fake_frontend.logins = [
+    dict(
+      time=now - 5 + i,
+      client="192.0.2.9",
+      app="net.klso.jellyfin@dev1",
+      host="admin-jellyfin.example.com",
+      status=status,
+      to_app=sent,
+    )
+    for i, (status, sent) in enumerate(
+      [(401, False), (401, True), (429, False), (502, True), (200, True)]
+    )
+  ]
+  asyncio.run(gateway.sync_frontend())
+  log = gateway.metrics.auth_log()
+  assert [a["outcome"] for a in log] == [
+    "ok",
+    "ok",
+    "error",
+    "refused",
+    "wrong",
+    "blocked",
+  ]
+  assert log[0]["kind"] == "admin"
+  page = admin.get("/admin/status/now").text
+  assert page.count("App login") == 5
+  assert page.count("admin-jellyfin.example.com") == 5
+  assert "Gateway blocked" in page and "Accepted" in page and "Failed" in page
+  assert "192.0.2.9" in page and "jellyfin@dev1" in page and ">502<" in page
+  saved = [r for r in gateway.store.recent_sign_ins() if r["kind"] == "app"]
+  assert [(r["t"], r["http_status"]) for r in saved] == [
+    (now - 1, 200),
+    (now - 2, 502),
+    (now - 4, 401),
+  ]
+  assert all(
+    r["name"] is None and r["host"] == "admin-jellyfin.example.com" for r in saved
+  )
+
+
+def test_login_burst_uses_one_transaction_and_keeps_newest_twenty(gateway):
+  sql = []
+  store = gateway.store
+  store._conn.set_trace_callback(sql.append)
+  try:
+    gateway.metrics.app_logins(
+      [
+        dict(time=123, client=str(i), app="a", to_app=True, status=401)
+        for i in range(1000)
+      ]
+    )
+  finally:
+    store._conn.set_trace_callback(None)
+  assert sql.count("COMMIT") == 1
+  assert [r["address"] for r in gateway.metrics.auth_log()] == [
+    str(i) for i in range(999, 979, -1)
+  ]
+  assert gateway.metrics.attempts["app", "wrong"] == 1000

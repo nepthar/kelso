@@ -154,6 +154,9 @@ STROKED = {
 LINE = {
   "apps": "M4 4h7v7H4z M13 4h7v7h-7z M4 13h7v7H4z M13 13h7v7h-7z",
   "repos": "M21 8l-9-5-9 5v8l9 5 9-5z M3 8l9 5 9-5 M12 13v8",
+  "locked": "M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 15v2",
+  "unlocked": "M4 10h14v11H4z M14 10V7a4 4 0 0 1 8 0v1 M11 15v2",
+  "lan": "M9 3h6v5H9z M12 8v4 M5 16v-4h14v4 M2 16h6v5H2z M16 16h6v5h-6z",
   "routes": (
     "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18z M3 12h18 "
     "M12 3c3 3 3 15 0 18 M12 3c-3 3-3 15 0 18"

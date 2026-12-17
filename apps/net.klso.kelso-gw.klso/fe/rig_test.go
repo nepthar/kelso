@@ -238,6 +238,20 @@ func TestBothHalves(t *testing.T) {
 	if resp := signIn(rigPassword); resp.StatusCode != 200 || resp.Request.URL.String() != gated+"x" {
 		t.Errorf("signing in through the relay ended at %s with %d", resp.Request.URL, resp.StatusCode)
 	}
+	login, err := r.throughRelay(false, "").Post(gated+"login", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	login.Body.Close()
+	if login.StatusCode != http.StatusOK {
+		t.Fatalf("native app login through relay: %d", login.StatusCode)
+	}
+	admin := r.client(false)
+	admin.Transport.(*http.Transport).DialContext = nil
+	testkit.Eventually(t, "the login result in the Auth Log", func() bool {
+		_, body, err := r.getVia(admin, "https://"+r.admin+"/admin/status/now", "Cookie", r.cookie)
+		return err == nil && strings.Contains(body, "App login") && strings.Contains(body, ">gated.example.com<") && strings.Contains(body, "Accepted") && strings.Contains(body, ">200<")
+	})
 	// One network adds 20 at most, however many it sends.
 	lockedDown := func() bool {
 		return r.web("203.0.113.10", "gated.example.com", "GET", "/", "").StatusCode == http.StatusTooManyRequests

@@ -4,6 +4,8 @@ whole desired state and reads back its status, recent requests and counts.
 
 import http.client
 import json
+import select
+import threading
 
 CONTROL = ("proxy", 8003)
 # The frontend sets it on every request through 443. A route whose upstream is
@@ -17,6 +19,7 @@ ORIGIN_HEADER = "X-Kelso-Gw-Origin"
 # On an answer to the frontend, which takes it off. "1": this may be a guess, so
 # it counts toward a lockdown: a login path, a wrong password or a token the app
 # refuses. "0": a lockdown refused it, so it counts nowhere.
+LOGIN_HEADER = "X-Kelso-Gw-Login"
 COUNT_HEADER = "X-Kelso-Gw-Count"
 # Where Cloudflare Tunnel puts the visitor's address.
 CONNECTOR_ADDRESS = "CF-Connecting-IP"
@@ -40,11 +43,11 @@ def config_document(
 ) -> dict:
   hosts = []
   for app in loaded_apps.values():
-    allowed = access(app.id)
     for route in app.routes.values():
       # Stored before the sign-in host took this name: the sign-in host wins.
       if route.host == auth_host:
         continue
+      allowed = access(app.id, route.host)
       sign_in = route.sign_in
       hosts.append(
         {
@@ -81,26 +84,12 @@ def config_document(
   }
 
 
-def _http(link_key: str, method: str, path: str, payload) -> tuple[int, dict]:
-  conn = http.client.HTTPConnection(*CONTROL, timeout=5)
-  headers = {"Authorization": f"Bearer {link_key}"}
-  body = None
-  if payload is not None:
-    body = json.dumps(payload).encode()
-    headers["Content-Type"] = "application/json"
-  try:
-    conn.request(method, path, body=body, headers=headers)
-    response = conn.getresponse()
-    return response.status, json.loads(response.read() or b"{}")
-  finally:
-    conn.close()
-
-
 class Frontend:
   """Blocking: call from a worker thread, and `push` from one at a time."""
 
   def __init__(self, link_key: str, *, transport=None):
     self._link_key = link_key
+    self._worker = threading.local()
     self._transport = transport
     self.revision = 0
     # The revision it took last, and its instance then; None until known.
@@ -116,12 +105,44 @@ class Frontend:
     self.unreachable = ""
     self.ack = ""
 
+  def _http(self, method, path, payload):
+    # Workers run concurrently. Each can reuse its own keep-alive connection.
+    headers = {"Authorization": f"Bearer {self._link_key}"}
+    body = None
+    if payload is not None:
+      body = json.dumps(payload).encode()
+      headers["Content-Type"] = "application/json"
+    conn = getattr(self._worker, "conn", None)
+    if conn is None:
+      conn = self._worker.conn = http.client.HTTPConnection(*CONTROL, timeout=5)
+    # No response is outstanding. Readability here usually means idle EOF.
+    if conn.sock is not None and select.select([conn.sock], [], [], 0)[0]:
+      conn.close()
+    # A peer can still close between the check and the write. Never replay
+    # /drain: denial counts are consumed even if the response is lost.
+    retry = conn.sock is not None and (
+      method in ("GET", "PUT") or (method, path) == ("POST", "/rules/preview")
+    )
+    while True:
+      try:
+        conn.request(method, path, body=body, headers=headers)
+        response = conn.getresponse()
+        return response.status, json.loads(response.read() or b"{}")
+      except (BrokenPipeError, ConnectionResetError, http.client.RemoteDisconnected):
+        conn.close()
+        if not retry:
+          raise
+        retry = False
+      except (OSError, http.client.HTTPException, ValueError):
+        conn.close()
+        raise
+
   def call(self, method: str, path: str, payload=None) -> dict:
     try:
       if self._transport is not None:
         status, body = self._transport(method, path, payload)
       else:
-        status, body = _http(self._link_key, method, path, payload)
+        status, body = self._http(method, path, payload)
     except (OSError, http.client.HTTPException, ValueError) as e:
       raise Unreachable(f"the frontend did not answer: {e}") from e
     if status == 401:
@@ -180,7 +201,7 @@ class Frontend:
 
   # A cursor is "" or the one the last call returned. It names the instance:
   # a restarted frontend numbers its requests from 1 again.
-  def recent(self, cursor: str, show: str = "all") -> tuple[list[dict], str]:
+  def recent(self, cursor: str, show: str = "all") -> tuple[dict, str]:
     instance, _, after = cursor.partition(":")
     found = self.call("GET", f"/recent?show={show}&after={after or 0}")
     if found["instance"] != instance:
@@ -188,4 +209,4 @@ class Frontend:
         found = self.call("GET", f"/recent?show={show}&after=0")
       after = 0
     last = max((r["id"] for r in found["requests"]), default=int(after or 0))
-    return found["requests"], f"{found['instance']}:{last}"
+    return found, f"{found['instance']}:{last}"

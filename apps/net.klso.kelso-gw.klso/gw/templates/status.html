@@ -1,49 +1,10 @@
 {% extends "frame.html" %}
-{% from "macros.html" import count, graph %}
-{% from "shared.html" import card, empty, icon_button, out, status %}
-{% block headnote %}{{ count(routes | length, "route") }} · {{ count(sessions | length, "visitor session") }}{% endblock %}
+{% from "macros.html" import graph %}
+{% from "shared.html" import card, empty %}
+{% block headnote %}<span id="refresh-stamp">Updates every 5 seconds</span>{% endblock %}
 {% block content %}
-{% call card("Activity", note=count(live_sessions, "live visitor session")) %}
-<div class="scroll"><table>
-  <thead><tr><th></th><th>Requests</th><th>Error rate</th><th>Failed sign-ins</th><th>Lockouts</th></tr></thead>
-  <tbody>
-  {% for w in windows %}
-  <tr><td>{{ w.label }}</td><td class="mono">{{ w.requests }}</td><td class="mono">{{ "%.1f%%" | format(100 * w.errors / w.requests) if w.requests else "-" }}</td><td class="mono">{{ w.failed_sign_ins }}</td><td class="mono">{{ w.lockouts }}</td></tr>
-  {% endfor %}
-  </tbody>
-</table></div>
-{% endcall %}
-
-{% call card("Top addresses, last 24 hours", note="The 10 that made the most requests. Errors are responses of 500 or more.") %}
-{% if top_addresses %}
-<div class="scroll"><table>
-  <thead><tr><th>Address</th><th>Requests</th><th>Errors</th></tr></thead>
-  <tbody>
-  {% for a in top_addresses %}
-  <tr><td class="name" data-address>{{ a.address }}</td><td class="mono">{{ a.requests }}</td><td class="mono">{{ a.errors }}</td></tr>
-  {% endfor %}
-  </tbody>
-</table></div>
-{% else %}
-{{ empty("No requests yet.") }}
-{% endif %}
-{% endcall %}
-
-{% call card("Sign-in attempts, last 24 hours", note="The 20 newest that failed") %}
-{% if failed_sign_ins %}
-<div class="scroll"><table>
-  <thead><tr><th>Time</th><th>Kind</th><th>Address</th><th>App</th></tr></thead>
-  <tbody>
-  {% for a in failed_sign_ins %}
-  <tr><td class="mono muted" title="{{ a.t | when }}">{{ a.t | ago }}</td><td>{{ a.kind | replace("_", " ") }}</td><td class="mono" data-address>{{ a.address }}</td><td>{{ app_name(a.app) if a.app }}</td></tr>
-  {% endfor %}
-  </tbody>
-</table></div>
-{% else %}
-{{ empty("None failed.") }}
-{% endif %}
-{% endcall %}
-
+<div id="status-now">{% include "status_now.html" %}</div>
+<details class="more"><summary>History · last 24 hours</summary>
 {% call card("History", note="The last 24 hours, as kelso collected them") %}
 {% if history %}
 <div class="graphs" data-since="{{ history.since }}" data-until="{{ history.until }}">{% for g in history.graphs %}{{ graph(g) }}{% endfor %}</div>
@@ -52,87 +13,12 @@
 {% endif %}
 {% endcall %}
 
-{% call card("Routes", note="Every host this gateway answers") %}
-{% if routes %}
-<div class="scroll"><table>
-  <thead><tr><th>Host</th><th>App</th><th>Auth gateway</th><th>Destination</th><th>Made by</th></tr></thead>
-  <tbody>
-  <tr><td class="name">{{ out("https://" ~ auth_host ~ "/", auth_host) }}</td><td>sign-in host</td><td></td><td class="mono muted">this gateway</td><td></td></tr>
-  {% for r in routes %}
-  <tr><td class="name">{{ out("https://" ~ r.host ~ "/", r.host) }}</td><td>{{ r.app.name }}</td>
-    <td>{% if r.access.paused %}{{ status("paused", "attention") }}{% elif r.access.auth %}{{ status("on", "ok") }}{% endif %}</td><td class="mono muted">{{ r.upstream }}</td><td>{{ "you" if r.app.routes[r.host].made_by == "admin" else r.app.routes[r.host].made_by }}</td></tr>
-  {% endfor %}
-  </tbody>
-</table></div>
-{% else %}
-{{ empty("No routes yet.") }}
-{% endif %}
-{% endcall %}
-
-{% call card("Certificates", note="Kept by the frontend, from Let's Encrypt or acme_ca by DNS-01") %}
-{% if frontend.status %}
-<div class="scroll"><table>
-  <thead><tr><th>Certificate</th><th>State</th><th>Issuer</th><th>Until</th></tr></thead>
-  <tbody>
-  {% for c in frontend.status.certificates %}
-  <tr><td class="name">{{ c.name }}</td>
-    <td>{% if c.ready %}{{ status("ready", "ok") }}{% if c.error %} <span class="sub">renewal failed: {{ c.error }}</span>{% endif %}{% elif c.error %}{{ status("failed", "danger") }} <span class="sub">{{ c.error }}</span>{% else %}{{ status("waiting", "attention") }}{% endif %}</td>
-    <td>{{ c.issuer }}</td><td class="mono muted">{{ c.not_after }}</td></tr>
-  {% endfor %}
-  <tr><td class="name">this admin page</td><td>{{ status("ready", "ok") }}</td><td>the frontend, self-signed</td><td></td></tr>
-  </tbody>
-</table></div>
-{% if frontend.unreachable %}<p class="card-body muted">As of its last answer: {{ frontend.unreachable }}</p>{% endif %}
-{% else %}
-{{ empty(frontend.unreachable or "The frontend has not answered yet.") }}
-{% endif %}
-{% endcall %}
-
-{% call card("Visitor sessions", note="Browsers signed in with a domain account. Ending one signs that browser out of every app.") %}
-{% if sessions %}
-<div class="scroll"><table>
-  <thead><tr><th>Browser</th><th>Address</th><th>Domain account</th><th>Last seen</th><th>Started</th><th class="act"></th></tr></thead>
-  <tbody>
-  {% for session in sessions %}
-  <tr>
-    <td class="name" title="{{ session.user_agent }}">{{ session.user_agent | browser }}</td>
-    <td class="mono" data-address>{{ session.address }}</td>
-    <td><b>{{ session.username }}</b></td>
-    <td class="mono muted" title="{{ session.last_seen | when }}">{{ session.last_seen | ago }}</td>
-    <td class="mono muted" title="{{ session.created | when }}">{{ session.created | ago }}</td>
-    <td class="act"><form method="post" action="/admin/sessions/{{ session.id }}/end" data-confirm="End this session? {{ session.user_agent | browser }} at {{ session.address }} is signed out of every app.">{{ icon_button("End session", "delete-outline", danger=true, submit=true) }}</form></td>
-  </tr>
-  {% endfor %}
-  </tbody>
-</table></div>
-{% else %}
-{{ empty("No one is signed in.") }}
-{% endif %}
-{% endcall %}
-
-{% call card("App sessions by token", note="Phone and TV apps the gateway let through because the app accepted their token, in the last hour. The gateway cannot end one: revoke the device in the app.") %}
-{% if checked %}
-<div class="scroll"><table>
-  <thead><tr><th>Session</th><th>Address</th><th>Client</th><th>Last seen</th><th>First seen</th></tr></thead>
-  <tbody>
-  {% for c, app in checked %}
-  <tr>
-    <td class="name">{{ app.name }} session</td>
-    <td class="mono" data-address>{{ c.address }}</td>
-    <td>{{ c.agents | join(", ") }}</td>
-    <td class="mono muted" title="{{ c.last_seen | when }}">{{ c.last_seen | ago }}</td>
-    <td class="mono muted" title="{{ c.first_seen | when }}">{{ c.first_seen | ago }}</td>
-  </tr>
-  {% endfor %}
-  </tbody>
-</table></div>
-{% else %}
-{{ empty("No app has vouched for a client in the last hour.") }}
-{% endif %}
-{% endcall %}
+</details>
+<form id="end-session" method="post" data-confirm="" data-action="End session" hidden></form>
 {% endblock %}
-
 {% block scripts %}
+<script type="module" src="{{ asset('js/poll.js') }}"></script>
+<script type="module" src="{{ asset('js/status.js') }}"></script>
 <script type="module" src="{{ asset('js/graphs.js') }}"></script>
 <script type="module" src="{{ asset('js/history.js') }}"></script>
 {% endblock %}

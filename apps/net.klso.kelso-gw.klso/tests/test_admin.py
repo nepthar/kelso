@@ -50,7 +50,7 @@ def test_admin_signs_in_with_the_password_and_out(gateway):
   pages = ("status", "live", "rules", "routes", "routes/new", "domain-accounts")
   for page in (*pages, "settings"):
     html = check_page(client, f"/admin/{page}").text
-    assert ("js/poll.js" in html) == (page == "live")
+    assert ("js/poll.js" in html) == (page in ("status", "live"))
   assert client.post("/admin/sign-out").status_code == 303
   assert client.get("/admin/status").status_code == 303
 
@@ -134,8 +134,12 @@ def test_status_lists_domains_and_ends_a_visitor_session(
   ]
   asyncio.run(gateway.sync_frontend())
   page = check_page(admin, "/admin/status").text
-  assert "*.example.com" in page and "mealie.example.com" in page
-  assert "home.example.com" in page and "<b>kitchen</b>" in page
+  assert "*.example.com" in page and "<b>kitchen</b>" in page
+  assert "Route traffic" not in page and "Top addresses" not in page
+  live = admin.get("/admin/live").text
+  assert "Route traffic" in live and "Top addresses" in live
+  hosts = {r["host"] for r in admin.get("/admin/live/requests").json()["routes"]}
+  assert {"home.example.com", "mealie.example.com"} <= hosts
   assert "Let&#39;s Encrypt" in page and "2027-03-01T00:00:00Z" in page
   assert "the DNS provider refused the token" in page
   assert "renewal failed: the token expired" in page
@@ -162,12 +166,12 @@ def test_a_request_that_came_through_443_never_reaches_the_admin_page(
 
 def test_admin_post_checks_origin(gateway, admin):
   add_mealie(gateway)
-  data = {"app": "net.klso.mealie", "on": 0}
+  data = {"app": "net.klso.mealie", "host": "mealie.example.com", "on": 0}
   bad = admin.post("/admin/routes/auth", data=data, headers={"origin": "https://evil"})
   assert bad.status_code == 403
-  assert gateway.store.access("net.klso.mealie").auth
+  assert gateway.store.access("net.klso.mealie", "mealie.example.com").auth
   assert admin.post("/admin/routes/auth", data=data).status_code == 303
-  assert not gateway.store.access("net.klso.mealie").auth
+  assert not gateway.store.access("net.klso.mealie", "mealie.example.com").auth
   forms = [r.path for r in gateway.admin.routes if "POST" in getattr(r, "methods", ())]
   no_origin = TestClient(
     gateway.admin,
@@ -190,26 +194,39 @@ def test_admin_serves_an_app_to_the_internet_with_or_without_its_open_paths(
   gateway, admin, fake_frontend
 ):
   setup_open_mealie(gateway)
-  assert "open and login paths too" not in admin.get("/admin/routes").text
+  web = check_page(admin, "/admin/web-routes").text
+  local = check_page(admin, "/admin/routes").text
+  for page in (web, local):
+    assert "mealie.example.com" in page
+    assert "Web Routes" in page and "Local Routes" in page
+  assert "/admin/routes/auth" in local and "/admin/routes/auth" not in web
+  assert "/admin/routes/internet" in web and "/admin/routes/internet" not in local
+  assert "<th>Internet</th><th>Public &amp; login</th>" in web
+  assert "Public &amp; login</th>" not in local
+  assert 'aria-label="Open and login paths of ' not in web
 
   def switch(internet, internet_open):
-    data = {"app": "net.klso.mealie", "internet": internet}
+    data = {
+      "app": "net.klso.mealie",
+      "host": "mealie.example.com",
+      "internet": internet,
+    }
     sent = admin.post(
       "/admin/routes/internet", data=data | {"internet_open": internet_open}
     )
-    assert sent.status_code == 303
-    access = gateway.store.access("net.klso.mealie")
+    assert sent.headers["location"] == "/admin/web-routes"
+    access = gateway.store.access("net.klso.mealie", "mealie.example.com")
     [sent] = fake_frontend.config["hosts"]
     assert sent["internet"] == access.internet
     return access.internet, access.internet_open
 
   assert switch(1, 0) == (True, False)
-  assert "open and login paths too" in admin.get("/admin/routes").text
+  assert 'aria-label="Open and login paths of ' in admin.get("/admin/web-routes").text
   assert switch(1, 1) == (True, True)
   assert switch(0, 1) == (False, False)
   assert switch(1, 1) == (True, True)
-  gateway.store.set_auth("net.klso.mealie", False)
-  assert not gateway.store.access("net.klso.mealie").internet_open
+  gateway.store.set_auth("net.klso.mealie", "mealie.example.com", False)
+  assert not gateway.store.access("net.klso.mealie", "mealie.example.com").internet_open
   assert switch(1, 1) == (True, False)
   refused = {"app": "nope", "internet": 1}
   assert admin.post("/admin/routes/internet", data=refused).status_code == 400
@@ -224,7 +241,10 @@ def test_a_grant_shows_whether_it_is_in_use_and_unloaded_apps_are_refused(
     return check_page(admin, f"/admin/domain-accounts/{uid}").text
 
   assert "unused" not in page()
-  admin.post("/admin/routes/auth", data={"app": "net.klso.mealie", "on": 0})
+  admin.post(
+    "/admin/routes/auth",
+    data={"app": "net.klso.mealie", "host": "mealie.example.com", "on": 0},
+  )
   assert "unused" in page() and "auth gateway is off" in page()
   gateway.store.delete_route("mealie")
   assert "app no longer routed" in page()
@@ -236,7 +256,7 @@ def test_a_grant_shows_whether_it_is_in_use_and_unloaded_apps_are_refused(
   )
 
 
-def test_route_api_auth_crud_and_conflicts(gateway, api):
+def test_route_api_auth_crud_and_conflicts(gateway, api, admin):
   unauth = TestClient(
     gateway.admin, base_url="https://gw.test", headers=by_admin_port(gateway)
   )
@@ -251,9 +271,13 @@ def test_route_api_auth_crud_and_conflicts(gateway, api):
     "port": 41003,
     "scheme": "http",
     "sign_in": MEALIE_SIGN_IN,
+    "name": "recipes",
+    "desc": "Meals & plans",
   }
   assert api.put("/api/routes/mealie", json=payload).status_code == 200
-  assert gateway.store.access("net.klso.mealie").auth
+  local = admin.get("/admin/routes").text
+  assert 'recipes<span class="sub">Meals &amp; plans</span>' in local
+  assert gateway.store.access("net.klso.mealie", "mealie.example.com").auth
   listed = api.get("/api/routes").json()
   assert listed["domain"] == "example.com"
   assert listed["auth_subdomain"] == "home"
@@ -301,10 +325,10 @@ def test_route_api_auth_crud_and_conflicts(gateway, api):
     "headers": {},
     "entry_path": "",
   }
-  gateway.store.set_auth("net.klso.mealie", False)
+  gateway.store.set_auth("net.klso.mealie", "mealie.example.com", False)
   assert api.put("/api/routes/mealie", json=payload).status_code == 200
   assert gateway.kelsod.sign_in_cache == {}
-  assert not gateway.store.access("net.klso.mealie").auth
+  assert not gateway.store.access("net.klso.mealie", "mealie.example.com").auth
 
   assert api.delete("/api/routes/mealie").status_code == 200
   assert api.get("/api/routes").json()["routes"] == []
@@ -337,7 +361,7 @@ def test_admin_adds_and_deletes_a_route_to_another_host(
     "take": [],
     "internet": False,
   }
-  assert gateway.store.access("route:tv.media").auth
+  assert gateway.store.access("route:tv.media", "tv.media.example.com").auth
   assert "https://10.0.0.20:5001" in admin.get("/admin/routes").text
 
   assert admin.post("/admin/routes", data=data).status_code == 400
@@ -352,17 +376,89 @@ def test_admin_adds_and_deletes_a_route_to_another_host(
   )
   assert taken.status_code == 409
 
-  gateway.store.set_auth("route:tv.media", False)
+  gateway.store.set_auth("route:tv.media", "tv.media.example.com", False)
   assert (
-    admin.post("/admin/routes/delete", data={"app": "route:tv.media"}).status_code
+    admin.post(
+      "/admin/routes/delete",
+      data={"app": "route:tv.media", "host": "tv.media.example.com"},
+    ).status_code
     == 303
   )
   assert gateway.store.route("tv.media") is None
   assert fake_frontend.config["hosts"] == []
-  assert gateway.store.all_access() == {}
+  assert not gateway.store.apps_with_access()
 
 
-def test_admin_refuses_a_bad_route_and_removes_a_kelso_route(gateway, admin):
+def test_distinct_hosts_have_independent_controls(gateway, admin, fake_frontend):
+  add_mealie(gateway)
+  gateway.store.put_route(
+    "kiosk-mealie",
+    "net.klso.mealie",
+    "example.com",
+    "127.0.0.1",
+    41004,
+    "http",
+    None,
+    "kelso",
+    "kiosk",
+    "Serve kiosk mode",
+  )
+  local = check_page(admin, "/admin/routes").text
+  assert local.count('action="/admin/routes/auth"') == 2
+  assert local.count('action="/admin/routes/paused"') == 2
+  assert local.count('rowspan="2"') == 1
+  assert "Serve kiosk mode" in local and "/admin/routes/delete" not in local
+  main = {"app": "net.klso.mealie", "host": "mealie.example.com"}
+  kiosk = main | {"host": "kiosk-mealie.example.com"}
+  assert (
+    admin.post("/admin/routes/internet", data=main | {"internet": 1}).status_code == 303
+  )
+  assert admin.post("/admin/routes/auth", data=kiosk | {"on": 0}).status_code == 303
+  assert (
+    admin.post("/admin/routes/paused", data=kiosk | {"paused": 1}).status_code == 303
+  )
+  for bad in (
+    {"app": main["app"]},
+    main | {"app": "other"},
+    main | {"host": "missing.example.com"},
+  ):
+    assert admin.post("/admin/routes/auth", data=bad | {"on": 0}).status_code == 400
+  sent = {r["host"]: r for r in fake_frontend.config["hosts"]}
+  for key, expected in [
+    ("auth", [True, False]),
+    ("paused", [False, True]),
+    ("internet", [True, False]),
+  ]:
+    assert [sent[r["host"]][key] for r in (main, kiosk)] == expected
+  web = check_page(admin, "/admin/web-routes").text
+  assert web.count('action="/admin/routes/internet"') == 2
+  assert (
+    web.count('class="protection locked"')
+    == web.count('class="protection unlocked"')
+    == 1
+  )
+  assert local.count('id="route-details"') == 1
+  live = admin.get("/admin/live/requests").json()["routes"]
+  assert {r["host"] for r in live if r["app"] == "mealie"} == {
+    "mealie.example.com",
+    "kiosk-mealie.example.com",
+  }
+
+
+def test_background_polls_are_read_only_and_reject_expired_sessions(gateway, admin):
+  store = gateway.store
+  paths = ("/admin/live/requests", "/admin/status/now")
+  for code in (200, 401):
+    store.q("PRAGMA query_only = ON")
+    try:
+      for path in paths:
+        assert admin.get(path).status_code == code
+    finally:
+      store.q("PRAGMA query_only = OFF")
+    store.q("UPDATE admin_sessions SET last_seen = 0")
+
+
+def test_admin_refuses_a_bad_route_and_keeps_kelso_routes(gateway, admin):
   add_mealie(gateway)
   for bad in (
     {"subdomain": "a b", "address": "10.0.0.20", "port": "80"},
@@ -375,9 +471,24 @@ def test_admin_refuses_a_bad_route_and_removes_a_kelso_route(gateway, admin):
     assert admin.post("/admin/routes", data=bad).status_code == 400
   uid = asyncio.run(gateway.store.add_domain_account("jo", "Jo", "long enough"))
   gateway.store.put_grant(uid, "net.klso.mealie", None)
-  admin.post("/admin/routes/delete", data={"app": "net.klso.mealie"})
-  assert gateway.store.route("mealie") is None
-  assert gateway.store.access("net.klso.mealie").auth
+  page = admin.get("/admin/routes").text
+  assert "/admin/routes/delete" not in page
+  assert "/admin/routes/paused" in page
+  app = {"app": "net.klso.mealie"}
+  assert (
+    admin.post(
+      "/admin/routes/paused", data=app | {"host": "mealie.example.com", "paused": 1}
+    ).status_code
+    == 303
+  )
+  assert gateway.store.access("net.klso.mealie", "mealie.example.com").paused
+  assert 'aria-label="mealie.example.com: paused"' in admin.get("/admin/routes").text
+  assert (
+    admin.post("/admin/routes/delete", data=app | {"host": MEALIE_HOST}).status_code
+    == 400
+  )
+  assert gateway.store.route("mealie") is not None
+  assert gateway.store.access("net.klso.mealie", "mealie.example.com").auth
   assert gateway.store.grant_counts() == {"net.klso.mealie": 1}
 
 
@@ -668,9 +779,22 @@ def test_an_answer_asked_for_before_a_route_changed_is_not_kept(gateway):
 def test_the_routes_page_shows_each_apps_icon_from_kelsod(gateway, admin):
   add_mealie(gateway)
   asked = []
+  gateway.store.put_route(
+    "recipes", "net.klso.mealie", "example.com", "10.0.0.2", 9000, "http", None, "kelso"
+  )
   gateway.app_icon = lambda app_id: asked.append(app_id) or ("image/png", b"png")
   page = admin.get("/admin/routes").text
   assert '<img class="app-icon" src="/admin/icons/net.klso.mealie" alt="">' in page
+  rows = [row for row in page.split("</tr>") if 'class="hosts"' in row]
+  assert len(rows) == 2
+  assert any(
+    ">mealie.example.com<" in r and "host.docker.internal:41003" in r for r in rows
+  )
+  assert any(">recipes.example.com<" in r and "10.0.0.2:9000" in r for r in rows)
+  web = admin.get("/admin/web-routes").text
+  assert web.count('class="hosts"') == 2
+  assert web.count("/admin/icons/net.klso.mealie") == 1
+  assert ">mealie.example.com<" in web and ">recipes.example.com<" in web
   icon = admin.get("/admin/icons/net.klso.mealie")
   assert icon.content == b"png" and icon.headers["content-type"] == "image/png"
   assert icon.headers["content-security-policy"].startswith("sandbox;")
@@ -777,8 +901,11 @@ def test_migrating_moves_sign_ins_onto_routes_and_keeps_each_apps_auth(tmp_path)
   assert loaded["b"].routes["b.example.com"].sign_in == apps.SignIn()
   assert {r.name for app in loaded.values() for r in app.routes.values()} == {"main"}
   assert store.unlinked_app_sessions()[0]["route"] == "main"
-  assert (store.access("a").auth, store.access("b").auth) == (False, True)
-  assert store.access("c").auth
+  assert (
+    store.access("a", "a.example.com").auth,
+    store.access("b", "b.example.com").auth,
+  ) == (False, True)
+  assert store.access("c", "c.example.com").auth
   store.close()
 
 
@@ -945,11 +1072,14 @@ def test_a_web_gateway_gets_a_server_name_no_route_can_take(
 def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend):
   add_mealie(gateway)
   add_wiki(gateway)
-  gateway.store.set_internet("net.klso.mealie", True, False)
-  gateway.store.set_internet("net.klso.wiki", True, False)
-  gateway.store.set_auth("net.klso.mealie", False)
-  routes = admin.get("/admin/routes").text
-  assert routes.count("nothing reaches it from the internet yet") == 2
+  gateway.store.set_internet("net.klso.mealie", "mealie.example.com", True, False)
+  gateway.store.set_internet("net.klso.wiki", "wiki.example.com", True, False)
+  gateway.store.set_auth("net.klso.mealie", "mealie.example.com", False)
+  routes = admin.get("/admin/web-routes").text
+  assert routes.count("<p>nothing reaches it from the internet yet") == 2
+  assert 'aria-label="mealie.example.com: warning"' in routes
+  assert 'class="protection unlocked"' in routes
+  assert 'class="protection locked"' in routes
 
   fake_frontend.caa_record = 'example.com. CAA 0 issue "letsencrypt.org; x=<y>"'
   asyncio.run(gateway.sync_frontend())
@@ -997,7 +1127,7 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend):
   assert "home.example.com</b> — waiting for its certificate" in page
   assert "mealie.example.com</b>" not in page
 
-  routes = admin.get("/admin/routes").text
+  routes = admin.get("/admin/web-routes").text
   assert "open to the relay, web gateway cloudflare" in routes
   assert "open to web gateway cloudflare" in routes
   assert "the relay, for wiki.example.com: wiki.example.com has no CAA" in routes
@@ -1040,7 +1170,7 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend):
   assert (
     "Waiting for the gateway&#39;s ACME account" in admin.get("/admin/settings").text
   )
-  routes = admin.get("/admin/routes").text
+  routes = admin.get("/admin/web-routes").text
   assert "mealie.example.com: not connected: wrong relay key" in routes
   fake_frontend.relay["address"] = "old.test:4443"
   asyncio.run(gateway.sync_frontend())
@@ -1067,3 +1197,80 @@ def test_a_relayed_name_says_what_keeps_it_from_visitors(
 ):
   name = {"name": "a", "certificate": certificate, "caa": caa, "relay": relay}
   assert gw_admin._relay_problem(name) == problem
+
+
+def test_route_access_upgrade_and_restart(tmp_path):
+  path = tmp_path / "gw.db"
+  backend = get_backend(f"sqlite:///{path}")
+  before = read_migrations(str(db.MIGRATIONS)).filter(lambda m: m.id < "0019")
+  with backend.lock():
+    backend.apply_migrations(backend.to_apply(before))
+  app = "net.klso.mealie"
+  with sqlite3.connect(path) as conn:
+    for sub in ("mealie", "kiosk-mealie"):
+      conn.execute(
+        "INSERT INTO routes(subdomain,app,domain,address,port,scheme) VALUES (?,?, 'example.com','127.0.0.1',41003,'http')",
+        (sub, app),
+      )
+    conn.execute(
+      "INSERT INTO access(app,auth,paused,internet,internet_open) VALUES (?,1,1,1,1)",
+      (app,),
+    )
+  db.migrate(path)
+  store = db.Store(path)
+  kiosk = "kiosk-mealie.example.com"
+  original = db.Access(True, True, True, True)
+  assert store.access(app, MEALIE_HOST) == store.access(app, kiosk) == original
+  store.set_paused(app, kiosk, False)
+  store.delete_route("kiosk-mealie")
+  store.connect()
+  assert store.access(app, MEALIE_HOST) == original
+  assert store.access(app, kiosk) == original._replace(paused=False)
+  assert store.access("another.app", kiosk) == db.Access()
+  assert store.access(app, "new-mealie.example.com") == db.Access()
+
+
+def test_disabling_protection_only_ends_that_hosts_sign_ins(gateway):
+  uid = setup_mealie(gateway)
+  store = gateway.store
+  app = "net.klso.mealie"
+  kiosk = "kiosk-mealie.example.com"
+  _, sid = store.new_visitor_session("10.0.0.9", "", uid)
+  links = {}
+  for host, route in [(MEALIE_HOST, "main"), (kiosk, "kiosk")]:
+    store.set_internet(app, host, True, True)
+    links[host] = store.link_host(sid, app, host)
+    store.make_app_session(sid, app, host, route)
+  store.set_auth(app, kiosk, False)
+  assert store.host_link(links[kiosk]) is None
+  assert store.app_session(sid, app, kiosk) is None
+  assert not store.access(app, kiosk).internet_open
+  assert store.host_link(links[MEALIE_HOST])
+  assert store.app_session(sid, app, MEALIE_HOST)
+  assert store.access(app, MEALIE_HOST).internet_open
+  assert store.grants_of(uid)
+
+
+def test_remove_one_token_route_keeps_siblings_and_grants(gateway, admin):
+  store = gateway.store
+  uid = setup_mealie(gateway)
+  app = "net.klso.mealie"
+  for sub in ("kiosk", "staff"):
+    store.put_route(
+      sub, app, "example.com", "10.0.0.2", 8080, "http", None, "external", sub
+    )
+  page = admin.get("/admin/routes").text
+  assert page.count("/admin/routes/delete") == 2
+  url = "/admin/routes/delete"
+  for data in (
+    {"app": app},
+    {"app": "other", "host": "staff.example.com"},
+    {"app": app, "host": MEALIE_HOST},
+  ):
+    assert admin.post(url, data=data).status_code == 400
+  assert (
+    admin.post(url, data={"app": app, "host": "staff.example.com"}).status_code == 303
+  )
+  assert store.route("staff") is None
+  assert store.route("mealie") and store.route("kiosk")
+  assert store.grants_of(uid)

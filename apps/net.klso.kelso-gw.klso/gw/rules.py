@@ -24,6 +24,12 @@ MOST_ADDRESSES = 256
 # As Live filters. The frontend keeps the last 1000 allowed and the last 1000 denied.
 Show = Literal["all", "allowed", "denied"]
 LASTS = {"1h": 3600, "24h": 86400, "7d": 7 * 86400, "forever": None}
+DURATION_LABELS = {
+  "1h": "one hour",
+  "24h": "24 hours",
+  "7d": "7 days",
+  "forever": "until ended",
+}
 CONDITIONS = ("addresses", "hosts", "methods", "path", "path_is", "user_agent")
 METHOD = re.compile(r"[A-Z]{1,20}")
 HOST = re.compile(r"[a-z0-9.-]{1,253}")
@@ -168,19 +174,24 @@ def active(store) -> list[dict]:
   ]
 
 
-def _shown(row, now: float, live: dict) -> dict:
-  when = json.loads(row["when"])
-  state = (
+def _state(row, now):
+  return (
     "ended"
     if row["ended_at"] is not None
     else "expired"
     if row["expires_at"] is not None and row["expires_at"] <= now
     else "active"
   )
+
+
+def _shown(row, now: float, live: dict) -> dict:
+  when = json.loads(row["when"])
+  state = _state(row, now)
   here = live.get(row["id"], {}) if state == "active" else {}
   return {
     "id": row["id"],
     "note": row["note"],
+    "lasts": row["lasts"],
     "when": when,
     "summary": summary(when),
     "created": rfc3339(row["created"]),
@@ -191,14 +202,18 @@ def _shown(row, now: float, live: dict) -> dict:
     "state": state,
     # Whether the frontend has it: until then it blocks nothing.
     "taken": row["id"] in live if state == "active" else None,
-    "hits": here.get("hits", 0) if state == "active" else None,
-    "last": here.get("last"),
+    "hits": here.get("hits", 0) if state == "active" else row["previous_hits"],
+    "last": here.get("last", row["previous_last"]),
   }
+
+
+def _live(gw):
+  return {r["id"]: r for r in (gw.frontend.status or {}).get("rules") or []}
 
 
 def listed(gw) -> list[dict]:
   now = time.time()
-  live = {r["id"]: r for r in (gw.frontend.status or {}).get("rules") or []}
+  live = _live(gw)
   rows = gw.store.q(
     f"SELECT *, {ACTIVE} AS on_now FROM rules"
     " ORDER BY on_now DESC,"
@@ -209,10 +224,14 @@ def listed(gw) -> list[dict]:
 
 
 def _one(gw, rid: str) -> dict:
-  found = next((r for r in listed(gw) if r["id"] == rid), None)
-  if not found:
+  return _shown(_row(gw.store, rid), time.time(), _live(gw))
+
+
+def _row(store, rid):
+  row = store.one("SELECT * FROM rules WHERE id = ?", rid)
+  if not row:
     raise NotFound(f"There is no rule {rid}.")
-  return found
+  return row
 
 
 # `show` is which recent requests to look at, as on Live.
@@ -228,36 +247,132 @@ async def preview(gw, when, show: Show = "all") -> dict:
   return found | {"summary": summary(when), "hint": WHY_64 if has_64 else ""}
 
 
-# Returns the rule and, when the frontend did not take it, why.
-async def add(gw, when, note: str, lasts: str, by: str) -> tuple[dict, str]:
-  when, note = normalise(when), note.strip()
-  if len(note) > LONGEST:
-    raise ValueError(f"A note is at most {LONGEST} characters.")
-  if lasts not in LASTS:
-    raise ValueError(f"lasts is {', '.join(LASTS)}.")
-  try:
-    seen = await preview(gw, when)
-  except frontend.Unreachable as e:
-    raise RuntimeError(f"Nothing was blocked: {e}.") from e
-  # No await from the count to the insert, so two adds cannot both pass.
-  store, now = gw.store, time.time()
-  if store.one(f"SELECT count(*) FROM rules WHERE {ACTIVE}", now)[0] >= MOST_ACTIVE:
-    raise ValueError(f"There are {MOST_ACTIVE} active rules: end one first.")
+def _editable(store, rid, now):
+  row = _row(store, rid)
+  if _state(row, now) != "active":
+    raise Conflict(f"The rule {rid} is no longer active.")
+  return row
+
+
+def _same_conditions(left, right):
+  # Reordering alternatives in a form does not change what the rule matches.
+  return left.keys() == right.keys() and all(
+    set(v) == set(right[k]) if isinstance(v, list) else v == right[k]
+    for k, v in left.items()
+  )
+
+
+def _insert(store, now, by, when, note, lasts, expires, source=None):
   rid = "r-" + secrets.token_hex(4)
-  seconds = LASTS[lasts]
   store.q(
-    'INSERT INTO rules (id, note, "when", created, created_by, expires_at)'
-    " VALUES (?, ?, ?, ?, ?, ?)",
+    'INSERT INTO rules (id, note, "when", created, created_by, expires_at, lasts, reapplied_from)'
+    " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
     rid,
     note,
     json.dumps(when),
     now,
     by,
-    None if seconds is None else now + seconds,
+    expires,
+    lasts,
+    source,
   )
-  _prune(store, now)
+  return rid
+
+
+def _check_limit(store, now):
+  if store.one(f"SELECT count(*) FROM rules WHERE {ACTIVE}", now)[0] >= MOST_ACTIVE:
+    raise ValueError(f"There are {MOST_ACTIVE} active rules: end one first.")
+
+
+def _expiry(lasts, now):
+  if lasts not in LASTS:
+    raise ValueError(f"lasts is {', '.join(LASTS)}.")
+  seconds = LASTS[lasts]
+  return None if seconds is None else now + seconds
+
+
+# Returns the rule and, when the frontend did not take it, why.
+async def add(
+  gw, when, note: str, lasts: str, by: str, *, edit_id: str = ""
+) -> tuple[dict, str]:
+  store = gw.store
+  if edit_id:
+    _editable(store, edit_id, time.time())
+  when, note = normalise(when), note.strip()
+  if len(note) > LONGEST:
+    raise ValueError(f"A note is at most {LONGEST} characters.")
+  if lasts not in LASTS and not (edit_id and lasts == "keep"):
+    raise ValueError(f"lasts is {', '.join(LASTS)}.")
+  try:
+    seen = await preview(gw, when)
+  except frontend.Unreachable as e:
+    action = "The rule was not changed" if edit_id else "Nothing was blocked"
+    raise RuntimeError(f"{action}: {e}.") from e
+
+  # Another request may have ended the rule during preview. Publish only
+  # after the original and its replacement are committed together.
+  now = time.time()
+  with store._tx():
+    current = _editable(store, edit_id, now) if edit_id else None
+    if lasts == "keep":
+      lasts, expires = current["lasts"], current["expires_at"]
+      # The proxy receives whole seconds.
+      if expires is not None and expires - now < 1:
+        raise Conflict(
+          "This rule is expiring. Choose a new duration or reapply it after it expires."
+        )
+    else:
+      expires = _expiry(lasts, now)
+    if current and _same_conditions(json.loads(current["when"]), when):
+      rid = edit_id
+      store.q(
+        "UPDATE rules SET note = ?, lasts = ?, expires_at = ? WHERE id = ?",
+        note,
+        lasts,
+        expires,
+        rid,
+      )
+    else:
+      if current:
+        _mark_ended(gw, edit_id, now, by)
+      else:
+        _check_limit(store, now)
+      rid = _insert(store, now, by, when, note, lasts, expires)
+    _prune(store, now)
   problem = await gw.push()
-  return _one(gw, rid) | {"preview": seen}, problem
+  saved = _one(gw, rid)
+  if edit_id and saved["state"] != "active":
+    raise Conflict(f"Rule {rid} ended while the change was being sent.")
+  return saved | {"preview": seen}, problem
+
+
+async def reapply(gw, rid: str, by: str) -> tuple[dict, str]:
+  store, now = gw.store, time.time()
+  # This exact condition set was already validated. No preview or await
+  # between checking for a double submission and recording the new rule.
+  with store._tx():
+    previous = _row(store, rid)
+    if _state(previous, now) == "active":
+      raise Conflict(f"The rule {rid} is still active.")
+    if store.one(
+      f"SELECT 1 FROM rules WHERE reapplied_from = ? AND {ACTIVE}", rid, now
+    ):
+      raise Conflict(f"The rule {rid} has already been reapplied.")
+    _check_limit(store, now)
+    lasts = previous["lasts"]
+    new_id = _insert(
+      store,
+      now,
+      by,
+      json.loads(previous["when"]),
+      previous["note"],
+      lasts,
+      _expiry(lasts, now),
+      rid,
+    )
+    _prune(store, now)
+  problem = await gw.push()
+  return _one(gw, new_id), problem
 
 
 def _prune(store, now: float) -> None:
@@ -269,12 +384,24 @@ def _prune(store, now: float) -> None:
   )
 
 
+def _mark_ended(gw, rid, now, by):
+  last = _live(gw).get(rid, {})
+  gw.store.q(
+    "UPDATE rules SET ended_at = ?, ended_by = ?, previous_hits = ?, previous_last = ? WHERE id = ?",
+    now,
+    by,
+    last.get("hits"),
+    last.get("last"),
+    rid,
+  )
+
+
 async def end(gw, rid: str, by: str) -> tuple[dict, str]:
   found = _one(gw, rid)
   if found["state"] != "active":
     raise Conflict(f"The rule {rid} has already {found['state']}.")
   now = time.time()
-  gw.store.q("UPDATE rules SET ended_at = ?, ended_by = ? WHERE id = ?", now, by, rid)
+  _mark_ended(gw, rid, now, by)
   _prune(gw.store, now)
   problem = await gw.push()
   return _one(gw, rid), problem
@@ -300,7 +427,7 @@ async def requests(
   host = host.strip().lower()
   kept = [
     r
-    for r in found
+    for r in found["requests"]
     if (not host or r["host"] == host)
     and (not blocked or r.get("rule"))
     and (net is None or _from(r["client"], net))

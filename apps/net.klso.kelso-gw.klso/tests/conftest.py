@@ -1,5 +1,6 @@
 import ipaddress
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -71,7 +72,9 @@ class FakeFrontend:
     # What /status says of each rule: hits and last.
     self.rules: list[dict] = []
     self.requests: list[dict] = []
+    self.host_bytes: dict[str, int] = {}
     # Counts not yet acknowledged; the first `sent` went out in `batch`.
+    self.logins: list[dict] = []
     self.rows: list[dict] = []
     self.batch, self.sent, self.batches = "", 0, 0
     # What counted toward each app's lockdown since the last drain.
@@ -128,15 +131,26 @@ class FakeFrontend:
         self.lose_ack = False
       elif acked:
         del self.rows[: self.sent]
+        self.logins.clear()
       self.batches += 1
       self.batch, self.sent = f"batch-{self.batches}", len(self.rows)
       denied, self.denied = self.denied, {}
-      return 200, {"batch": self.batch, "rows": list(self.rows), "denied": denied}
+      return 200, {
+        "batch": self.batch,
+        "rows": list(self.rows),
+        "denied": denied,
+        "logins": list(self.logins),
+      }
     if method == "GET" and path.startswith("/recent"):
       after = int(path.partition("after=")[2] or -1)
       show = path.partition("show=")[2].partition("&")[0]
       found = [r for r in self.requests if r["id"] > after and shows(show, r)]
-      return 200, {"instance": self.instance, "requests": found}
+      return 200, {
+        "instance": self.instance,
+        "requests": found,
+        "sent": dict(self.host_bytes),
+        "elapsed_ms": int(time.monotonic() * 1000),
+      }
     return 404, {"error": "not found"}
 
 
@@ -176,7 +190,7 @@ def add_mealie(gw: Gateway, auth: bool = True):
     "kelso",
   )
   if not auth:
-    gw.store.set_auth("net.klso.mealie", False)
+    gw.store.set_auth("net.klso.mealie", "mealie.example.com", False)
 
 
 def add_wiki(gw: Gateway, auth: bool = True):
@@ -184,7 +198,7 @@ def add_wiki(gw: Gateway, auth: bool = True):
     "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", None, "kelso"
   )
   if not auth:
-    gw.store.set_auth("net.klso.wiki", False)
+    gw.store.set_auth("net.klso.wiki", "wiki.example.com", False)
 
 
 def assert_our_cookie(response, name: str) -> None:

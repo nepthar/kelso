@@ -27,6 +27,7 @@ class RouteSpec:
   scheme: Scheme = Scheme.HTTP
   name: str = PRIMARY_ROUTE_NAME
   sign_in: SignInEntry | None = None
+  desc: str = ""
 
 
 @dataclass(frozen=True)

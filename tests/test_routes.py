@@ -31,7 +31,11 @@ from kelso.lib.gateways import (
   get_gateway_provider,
 )
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.routes import assigned_routes, preflight_app_routes
+from kelso.lib.lifecycle.routes import (
+  assigned_routes,
+  preflight_app_routes,
+  register_app_routes,
+)
 from kelso.lib.manifest import ConfigError, Manifest, Scheme, _validate_routes
 from kelso.lib.recovery import master_key_from
 from kelso.lib.run_layout import (
@@ -1112,6 +1116,18 @@ def _preflight_with(provider, spec):
   )
   with patch("kelso.lib.lifecycle.routes.get_gateway_provider", return_value=provider):
     preflight_app_routes(_run_data(spec), ctx)
+
+
+def test_register_with_no_route_metadata():
+  run_data = _run_data(_web_spec("net.klso.photos", "photos"))
+  ctx = Mock()
+  with (
+    patch("kelso.lib.lifecycle.routes.get_gateway_provider") as provider,
+    patch("kelso.lib.lifecycle.routes.route_ip", return_value="127.0.0.1"),
+  ):
+    register_app_routes(run_data, ctx)
+  spec = provider.return_value.register_route.call_args.args[0]
+  assert spec.desc == "" and spec.sign_in is None
 
 
 def test_preflight_allows_free_and_own_routes():

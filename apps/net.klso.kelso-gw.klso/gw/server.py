@@ -172,6 +172,8 @@ class Gateway:
           log.warning("no counts from the frontend: %s", e)
         return locked
       self.metrics.count(drained["rows"], time.time())
+      if logins := drained.get("logins"):
+        self.metrics.app_logins(logins)
       self.frontend.ack = drained["batch"]
       for key, times in drained["denied"].items():
         if self.lockdowns.count(key, times):
@@ -186,6 +188,8 @@ class Gateway:
     async with self._pushing:
       if await asyncio.to_thread(self.frontend.stale) or locked:
         await self._push_locked(resync=True)
+    if not self.frontend.unreachable:
+      self.metrics.sample_relay(time.time(), (self.frontend.status or {}).get("relay"))
 
   async def follow_frontend(self) -> None:
     while True:

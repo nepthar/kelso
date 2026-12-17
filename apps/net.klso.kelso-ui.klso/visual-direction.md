@@ -124,7 +124,7 @@ At phone width (720px and under) the sidebar is one line across the top of
 the page: a menu button, the kelso mark, the host's name and the status
 square. The button opens `kelso <version>` (or "kelsod unreachable"), the
 sections and the foot under it, pushing the page down.
-The racing stripes move to the top-right corner, mirrored.
+The racing stripes stay in the top-left corner, scaled down to fit beside the menu button.
 
 ### Racing stripes
 

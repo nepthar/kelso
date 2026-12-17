@@ -376,7 +376,7 @@ func TestRelayedVisitorAddresses(t *testing.T) {
 	testkit.Eventually(t, "the relay accepting open", func() bool { return w.relay.HasRoute("open.example.com") })
 	for _, h2 := range []bool{false, true} {
 		resp, body, err := w.getVia(w.throughRelay(h2, "open.example.com"), "https://gated.example.com/")
-		if err != nil || resp.StatusCode != 421 || resp.ProtoMajor != map[bool]int{false: 1, true: 2}[h2] {
+		if err != nil || resp.StatusCode != 421 || resp.ProtoMajor != 1 || resp.TLS.NegotiatedProtocol == "h2" {
 			t.Errorf("h2=%v: Host other than the server name: %v %q %v", h2, resp, body, err)
 		}
 	}
@@ -904,7 +904,7 @@ func TestSwapsUnderLoadOnEveryWayIn(t *testing.T) {
 
 	web := w.client(false)
 	web.Transport.(*http.Transport).TLSClientConfig.ServerName = serverName
-	clients := map[string]*http.Client{"direct": w.client(false), "relay": w.throughRelay(false, ""), "relay h2": w.throughRelay(true, ""), "web": web}
+	clients := map[string]*http.Client{"direct": w.client(false), "relay": w.throughRelay(false, ""), "relay offering h2": w.throughRelay(true, ""), "web": web}
 	var failures sync.Map
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()

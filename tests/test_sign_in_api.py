@@ -99,8 +99,8 @@ def test_an_app_off_the_gateway_is_refused(host):
 def test_a_start_is_for_one_route_on_the_gateway(host):
   two = (
     RECIPES_MANIFEST.replace(
-      'routes = { main = { port = "9000" } }',
-      'routes = { main = { port = "9000" }, admin = { port = "9001" } }',
+      "routes = { main =",
+      'routes = { admin = { port = "9001" }, main =',
     )
     + '\n[sign_in.admin]\nkind = "header"\nuser_header = "X-Admin"\n'
   )
