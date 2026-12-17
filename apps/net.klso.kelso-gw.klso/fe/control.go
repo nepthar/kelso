@@ -361,7 +361,12 @@ func (f *Frontend) getRecent(w http.ResponseWriter, r *http.Request) {
 		}
 		after = n
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"instance": f.instance, "requests": f.recent.since(after)})
+	show := cmp.Or(r.URL.Query().Get("show"), showAll)
+	if err := checkShow(show); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"instance": f.instance, "requests": f.recent.since(after, show)})
 }
 
 func (f *Frontend) postDrain(w http.ResponseWriter, r *http.Request) {
@@ -375,7 +380,7 @@ func (f *Frontend) postDrain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	batch, rows := f.totals.drain(*req.Ack, f.instance)
-	writeJSON(w, http.StatusOK, map[string]any{"batch": batch, "rows": rows})
+	writeJSON(w, http.StatusOK, map[string]any{"batch": batch, "rows": rows, "denied": f.denials.take()})
 }
 
 // entry is one visitor request in the ring. Status and the fields above it
@@ -397,6 +402,10 @@ type entry struct {
 	Blockable  bool   // whether a rule may apply to it
 	req        *request
 	routed     bool
+	bucket     string // whose lockdown it can count toward: an app's, or signInBucket's
+	toApp      bool   // the app was asked, so a refusal is the app's own
+	guess      bool   // the controller says it counts, whatever the answer
+	locked     bool   // refused for a lockdown, so it counts nowhere
 	micros     atomic.Int64
 	bytes      atomic.Int64
 }
@@ -410,12 +419,47 @@ func (e *entry) MarshalJSON() ([]byte, error) {
 	})
 }
 
-const ringSize = 1000
+// denied is whether the gateway turned the request away, or the app answered
+// that it would not have it. An answer of 5xx is trouble, not a refusal.
+func (e *entry) denied() bool {
+	switch e.Status {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusMisdirectedRequest, http.StatusTooManyRequests:
+		return true
+	}
+	return !e.routed && e.Status >= 400 && e.Status < 500
+}
 
+// guessed is whether the request may have been a guess at a way in: the
+// controller says so, or the app itself refused it.
+func (e *entry) guessed() bool {
+	if e.req == nil || e.locked {
+		return false
+	}
+	refused := e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden || e.Status == http.StatusTooManyRequests
+	return e.guess || e.toApp && refused
+}
+
+const (
+	ringSize    = 1000
+	showAll     = "all"
+	showAllowed = "allowed"
+	showDenied  = "denied"
+)
+
+func checkShow(show string) error {
+	if show != showAll && show != showAllowed && show != showDenied {
+		return fmt.Errorf("show %q is not all, allowed or denied", show)
+	}
+	return nil
+}
+
+// ring keeps the newest ringSize of each kind, so that a busy app cannot push
+// out the requests that led to a lockdown, nor a flood everything else. One that
+// counted toward a lockdown and was let through, as to a login path, is in both.
 type ring struct {
-	mu   sync.Mutex
-	last uint64
-	buf  [ringSize]*entry
+	mu              sync.Mutex
+	last            uint64
+	allowed, denied []*entry
 }
 
 func (r *ring) add(e *entry) {
@@ -423,18 +467,168 @@ func (r *ring) add(e *entry) {
 	defer r.mu.Unlock()
 	r.last++
 	e.ID = r.last
-	r.buf[(r.last-1)%ringSize] = e
+	if !e.denied() {
+		r.allowed = keep(r.allowed, e)
+	}
+	if e.denied() || e.guessed() {
+		r.denied = keep(r.denied, e)
+	}
 }
 
-func (r *ring) since(after uint64) []*entry {
+func keep(kept []*entry, e *entry) []*entry {
+	if len(kept) == ringSize {
+		kept = slices.Delete(kept, 0, 1)
+	}
+	return append(kept, e)
+}
+
+func (r *ring) since(after uint64, show string) []*entry {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	first := max(after+1, r.last+1-min(r.last, ringSize))
 	out := []*entry{}
-	for id := first; id <= r.last; id++ {
-		out = append(out, r.buf[(id-1)%ringSize])
+	if show != showDenied {
+		out = append(out, r.allowed...)
 	}
-	return out
+	if show != showAllowed {
+		out = append(out, r.denied...)
+	}
+	slices.SortFunc(out, func(a, b *entry) int { return cmp.Compare(a.ID, b.ID) })
+	out = slices.Compact(out)
+	// Older than this, one kind may have gaps the other does not.
+	out = out[max(0, len(out)-ringSize):]
+	return slices.DeleteFunc(out, func(e *entry) bool { return e.ID <= after })
+}
+
+// signInBucket is where denied requests to the sign-in host count, beside apps.
+const signInBucket = "sign-in"
+
+// denials counts each request from the internet that was turned away, once. A
+// possible guess counts toward a lockdown of the app it was for, or of domain
+// sign-in, until its network has had its share of those. Everything else counts
+// against its address and network, which are turned away for a while at shedAt.
+// So one network cannot lock an app down, and it takes many to.
+type denials struct {
+	mu     sync.Mutex
+	start  time.Time
+	shares map[netip.Prefix]int // by network, since start
+	toward map[string]int       // what the controller has not taken yet
+	minute time.Time
+	own    map[netip.Prefix]int // by address and by network, since minute
+	shed   map[netip.Prefix]time.Time
+}
+
+const (
+	shareWindow = 10 * time.Minute // as long as the controller's LOCKDOWN_WINDOW
+	netShare    = 20
+	// High enough that an app whose sign-in ran out does not reach it: one page
+	// of photos can be a hundred requests.
+	shedAt  = 250 // in a minute
+	shedFor = time.Minute
+	// maxAddrs bounds each map, so a flood of addresses cannot fill memory.
+	maxAddrs = 1 << 14
+)
+
+func (d *denials) add(e *entry, now time.Time) {
+	// What a rule blocks, or a lockdown refuses, is already dealt with.
+	if e.req == nil || e.Rule != "" || e.locked || !e.denied() && !e.guessed() {
+		return
+	}
+	host, network := visitorKeys(e.req.addr)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if e.guessed() && d.share(network, now) {
+		if d.toward == nil {
+			d.toward = map[string]int{}
+		}
+		d.toward[e.bucket]++
+		return
+	}
+	if !sheddable(e.Via, e.req.addr) {
+		return
+	}
+	if d.own == nil || now.Sub(d.minute) >= time.Minute {
+		d.minute, d.own = now, map[netip.Prefix]int{}
+		maps.DeleteFunc(d.shed, func(_ netip.Prefix, until time.Time) bool { return !now.Before(until) })
+	}
+	// An address adds at most shedAt to its network, so one alone cannot take
+	// its neighbours with it.
+	if n := d.own[host]; n >= shedAt || n == 0 && len(d.own) >= maxAddrs {
+		return
+	}
+	d.own[host]++
+	d.own[network]++
+	if d.own[host] == shedAt {
+		d.turnAway(host, now)
+	}
+	if d.own[network] == 2*shedAt {
+		d.turnAway(network, now)
+	}
+}
+
+// share takes one of network's share of requests that count toward a lockdown.
+func (d *denials) share(network netip.Prefix, now time.Time) bool {
+	if d.shares == nil || now.Sub(d.start) >= shareWindow {
+		d.start, d.shares = now, map[netip.Prefix]int{}
+	}
+	n := d.shares[network]
+	if n >= netShare || n == 0 && len(d.shares) >= maxAddrs {
+		return false
+	}
+	d.shares[network]++
+	return true
+}
+
+func (d *denials) turnAway(p netip.Prefix, now time.Time) {
+	if d.shed == nil {
+		d.shed = map[netip.Prefix]time.Time{}
+	}
+	d.shed[p] = now.Add(shedFor)
+	log.Printf("kelso-gw: turning away %s for %s: %d denied requests in a minute", p, shedFor, d.own[p])
+}
+
+// shedUntil is when a visitor from a is let in again; zero if it is not shed.
+func (d *denials) shedUntil(a netip.Addr, now time.Time) time.Time {
+	host, network := visitorKeys(a)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, p := range []netip.Prefix{network, host} {
+		if until := d.shed[p]; now.Before(until) {
+			return until
+		}
+	}
+	return time.Time{}
+}
+
+// take returns what was counted toward each lockdown since the last call.
+func (d *denials) take() map[string]int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	toward := d.toward
+	if toward == nil {
+		toward = map[string]int{}
+	}
+	d.toward = nil
+	return toward
+}
+
+// sheddable is whether a stands for its own visitors. Any other way in than the
+// relay, an address that is not public is more likely a proxy the gateway was not
+// told of, with everyone behind it.
+func sheddable(via string, a netip.Addr) bool {
+	return via == "relay" || a.IsGlobalUnicast() && !a.IsPrivate() && !sharedAddresses.Contains(a)
+}
+
+// visitorKeys are what one visitor can be told apart by, as an IPv6 host can
+// pick any address in its /64, and the network one subscriber or server
+// customer may hold all of.
+func visitorKeys(a netip.Addr) (host, network netip.Prefix) {
+	bits, wide := 32, 24
+	if a.Is6() {
+		bits, wide = 64, 56
+	}
+	host, _ = a.Prefix(bits)
+	network, _ = a.Prefix(wide)
+	return host, network
 }
 
 // clip keeps at most n characters of s.

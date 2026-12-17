@@ -555,8 +555,12 @@ def test_an_app_with_its_sign_in_off_still_counts_its_logins(gateway, visitor):
   for uri in ("/Users/Login", "/users/login", "/users/login/x"):
     answer = ask_for(visitor, uri, host=WIKI_HOST, **INTERNET)
     assert answer.status_code == 200 and "cookie" not in answer.headers
-  assert ask_for(visitor, "/USERS/LOGIN", host=WIKI_HOST, **INTERNET).status_code == 429
+    # The frontend counts it toward a lockdown whatever the app answers.
+    assert answer.headers["x-kelso-gw-count"] == "1"
+  refused = ask_for(visitor, "/USERS/LOGIN", host=WIKI_HOST, **INTERNET)
+  assert refused.status_code == 429 and "x-kelso-gw-count" not in refused.headers
   assert ask_for(visitor, "/photos", host=WIKI_HOST).status_code == 200
+  assert "x-kelso-gw-count" not in ask_for(visitor, "/photos", host=WIKI_HOST).headers
 
 
 @pytest.mark.parametrize(
@@ -988,7 +992,7 @@ def test_a_burst_of_refused_tokens_stops_at_the_limit_whoever_hangs_up(gateway):
         "/me",
         (),
         wait=lambda: 7 if len(failed) >= 6 else 0,
-        fail=lambda refused: failed.append(n),
+        fail=lambda: failed.append(n),
       )
 
     asks = [asyncio.ensure_future(ask(n)) for n in range(20)]
@@ -1032,20 +1036,19 @@ def test_a_token_too_long_to_be_one_is_not_asked_about(gateway, visitor):
 def test_a_lockdown_lasts_its_minutes_unless_lifted(monkeypatch, caplog):
   now = [1000.0]
   monkeypatch.setattr(limits.time, "monotonic", lambda: now[0])
-  settings = {"lockdown_failures": 2, "lockdown_minutes": 5}
-  lockdowns = limits.Lockdowns(lambda: settings)
-  lockdowns.fail("a")
+  lockdowns = limits.Lockdowns(lambda: {"lockdown_minutes": 5})
+  almost = limits.LOCKDOWN_AT - 1
+  assert not lockdowns.count("a", almost)
   now[0] += limits.LOCKDOWN_WINDOW
-  lockdowns.fail("a")
+  assert not lockdowns.count("a", almost)
   assert lockdowns.locked() == {}
-  lockdowns.fail("a")
+  assert lockdowns.count("a", 1) and not lockdowns.count("a", almost + 1)
   assert lockdowns.locked() == {"a": 300}
   now[0] += 299
   assert lockdowns.left("a") == 1 and lockdowns.left("b") == 0
   now[0] += 1
   assert lockdowns.locked() == {}
-  lockdowns.fail("a")
-  lockdowns.fail("a")
+  assert lockdowns.count("a", almost + 1)
   caplog.set_level("INFO", logger="kelso.gw")
   lockdowns.lift("a")
   lockdowns.lift("b")
@@ -1058,16 +1061,15 @@ def test_an_app_locked_down_stays_closed_to_the_internet_until_lifted(
 ):
   setup_mealie(gateway)
   gateway.store.set_internet("net.klso.mealie", True, False)
-  gateway.store.settings["lockdown_failures"] = 3
   start = forward_auth(visitor, MEALIE_HOST)
-  for _ in range(2):
-    gateway.lockdowns.fail("net.klso.mealie")
-  assert ask_for(visitor, "/", **INTERNET).status_code == 401
-  gateway.lockdowns.fail("net.klso.mealie")
-
-  fake_frontend.calls.clear()
+  fake_frontend.denied = {"net.klso.mealie": limits.LOCKDOWN_AT - 1, "sign-in": 1}
   asyncio.run(gateway.sync_frontend())
-  assert fake_frontend.calls[0] == ("PUT", "/config")
+  assert ask_for(visitor, "/", **INTERNET).status_code == 401
+  puts = fake_frontend.calls.count(("PUT", "/config"))
+  fake_frontend.denied = {"net.klso.mealie": 1}
+  asyncio.run(gateway.sync_frontend())
+  # In the same pass, as the app stays open until the frontend hears.
+  assert fake_frontend.calls.count(("PUT", "/config")) == puts + 1
   deadline = fake_frontend.config["lockdowns"]["net.klso.mealie"]
   asyncio.run(gateway.push())
   assert fake_frontend.config["lockdowns"]["net.klso.mealie"] == deadline
@@ -1082,6 +1084,7 @@ def test_an_app_locked_down_stays_closed_to_the_internet_until_lifted(
   assert 'gw_throttled_total{app="mealie"} 3' in metrics.splitlines()
   refused = ask_for(visitor, "/", **INTERNET)
   assert refused.status_code == 429 and refused.content == b""
+  assert refused.headers["x-kelso-gw-count"] == "0"
   assert int(refused.headers["retry-after"]) == 300
   assert post_password(visitor, start, PASSWORD, address="10.0.0.10").status_code == 303
   page = admin.get("/admin/routes").text
@@ -1094,17 +1097,42 @@ def test_an_app_locked_down_stays_closed_to_the_internet_until_lifted(
   assert "Locked down" not in admin.get("/admin/routes").text
 
 
-def test_only_a_token_the_app_refuses_counts_toward_its_lockdown(gateway, visitor):
+def test_only_what_may_be_a_guess_counts_toward_a_lockdown(gateway, visitor):
   setup_checked_mealie(gateway)
   gateway.store.set_internet("net.klso.mealie", True, False)
-  gateway.store.settings["lockdown_failures"] = 2
-  for n, token in enumerate(("down", "broken", "down", "guess")):
-    sent = {"x-token": token} | sent_from(f"203.0.113.{n}")
-    assert ask_for(visitor, "/items", **sent).status_code in (401, 502)
-  assert gateway.lockdowns.locked() == {}
-  sent = {"x-token": "guess2"} | sent_from("203.0.113.9")
-  assert ask_for(visitor, "/items", **sent).status_code == 401
-  assert gateway.lockdowns.locked() == {"net.klso.mealie": 300}
+  for sent, status, counts in (
+    ({"x-token": "guess"}, 401, "1"),
+    ({}, 401, None),
+    ({"x-token": "good"}, 200, None),
+  ):
+    answer = ask_for(visitor, "/items", **sent, **INTERNET)
+    assert (answer.status_code, answer.headers.get("x-kelso-gw-count")) == (
+      status,
+      counts,
+    )
+
+
+def test_an_app_that_is_down_throttles_no_one(gateway, visitor):
+  setup_checked_mealie(gateway)
+  gateway.store.set_internet("net.klso.mealie", True, False)
+  for n in range(limits.LIMITS[limits.Kind.LOGIN] + 5):
+    sent = {"x-token": "down" if n % 2 else "broken"}
+    answer = ask_for(visitor, "/items", **sent, **INTERNET)
+    assert answer.status_code == 502 and "x-kelso-gw-count" not in answer.headers
+
+
+def test_only_a_password_check_takes_its_time(gateway, visitor, monkeypatch):
+  waited = []
+
+  async def steady(started):
+    waited.append(started)
+
+  monkeypatch.setattr(web, "steady", steady)
+  setup_mealie(gateway)
+  start = forward_auth(visitor, MEALIE_HOST)
+  for _ in range(limits.LIMITS[limits.Kind.PASSWORD] + 3):
+    post_password(visitor, start, "wrong")
+  assert len(waited) == gateway.throttle.limits[limits.Kind.PASSWORD]
 
 
 def test_a_check_waiting_its_turn_meets_a_lockdown_reached_meanwhile():

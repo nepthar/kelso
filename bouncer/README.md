@@ -231,6 +231,13 @@ four tunnels per certificate key with `-allow-suffix`, `-max-tunnels` tunnels
 and `-max-conns` visitor connections, `-max-conns-per-address` from one
 address. A tunnel that has no name accepted within 10 seconds is closed.
 
+A visitor takes a `-max-conns` slot only once it has said which home it wants.
+It has 3 seconds to (`-sni-timeout`), and the relay lets 256 wait at once, 16
+from one address. So connections that say nothing can delay new visitors, but not
+take the place of open ones. Every visitor the relay turns away gets a
+reset, so a flood leaves nothing behind in the kernel. They count as `refused` or
+`filtered` in the logged stats.
+
 A connection that has not yet proved the key takes no `-max-tunnels` slot. It
 has 5 seconds to do so, and the relay lets 32 wait at once, 4 from one
 address (or IPv6 /64); a stranger can therefore delay new tunnels, but not
@@ -287,7 +294,7 @@ socket buffers and other tunnels.
 | `-allow-suffix` | | comma-separated domains homes may register names under; each name then also needs a certificate, DNS pointing here (a wildcard checks `_bouncer-check.<domain>` or `<domain>`) and CAA allowing only `dns-01` |
 | `-public-ip` | detected | comma-separated public addresses DNS must point to, with `-allow-suffix` |
 | `-caa-resolvers` | public | comma-separated DNS servers for CAA lookups, with `-allow-suffix` |
-| `-sni-timeout` | `5s` | time a visitor has to send its ClientHello |
+| `-sni-timeout` | `3s` | time a visitor has to send its ClientHello |
 | `-idle` | `2m` | close a visitor connection idle or stuck this long (`0` disables) |
 | `-stats-interval` | `1h` | log traffic stats this often, when there were any visitors (`0` disables) |
 | `-verbose` | `false` | log every visitor connection |

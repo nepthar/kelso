@@ -143,6 +143,9 @@ def test_a_rule_is_previewed_added_sent_and_ended(gateway, api, traffic):
     "hint": "",
   }
   assert [r["id"] for r in seen["sample"]] == [2, 1]
+  traffic.requests[0]["status"] = 403
+  denied = api.post("/api/rules/preview", json={"when": WP, "show": "denied"}).json()
+  assert (denied["examined"], denied["matched"]) == (1, 1)
   assert gateway.store.q("SELECT * FROM rules") == []
 
   added = api.post("/api/rules", json={"when": WP, "note": " scanner "})

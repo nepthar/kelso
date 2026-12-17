@@ -21,7 +21,6 @@ PATH = Path(os.environ.get("GW_DATA", "/data")) / "gateway.db"
 MIGRATIONS = Path(__file__).parent / "migrations"
 DEFAULTS = {
   "session_days": 14,
-  "lockdown_failures": 100,
   "lockdown_minutes": 5,
   "welcome": "",
 }

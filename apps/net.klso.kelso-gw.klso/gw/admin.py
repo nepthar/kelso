@@ -352,13 +352,15 @@ def build_admin(gw) -> FastAPI:
     return _status_page(request, await asyncio.to_thread(gw.metrics.history))
 
   @admin.get("/admin/live")
-  async def admin_live(request: Request):
-    return _admin_page(request, "live.html", title="Live", block=None)
+  async def admin_live(request: Request, show: rules.Show = "all"):
+    return _admin_page(request, "live.html", title="Live", block=None, show=show)
 
   @admin.get("/admin/live/requests")
-  async def admin_requests(after: str = Query("", pattern=r"^([^:]*:[0-9]+)?$")):
+  async def admin_requests(
+    after: str = Query("", pattern=r"^([^:]*:[0-9]+)?$"), show: rules.Show = "all"
+  ):
     try:
-      found = await rules.requests(gw, after)
+      found = await rules.requests(gw, after, show=show)
     except RuntimeError as e:
       return JSONResponse({"error": str(e)}, status_code=502)
     return {"rows": _requests(found["requests"]), "next": found["cursor"]}
@@ -382,9 +384,9 @@ def build_admin(gw) -> FastAPI:
     return _rules_page(request)
 
   @admin.post("/admin/rules/preview")
-  async def admin_preview_rule(request: Request):
+  async def admin_preview_rule(request: Request, show: rules.Show = "all"):
     try:
-      return await rules.preview(gw, _when_from_form(await request.form()))
+      return await rules.preview(gw, _when_from_form(await request.form()), show)
     except (ValueError, RuntimeError) as e:
       return api.refusal(e)
 

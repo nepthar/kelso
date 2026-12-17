@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -472,6 +473,66 @@ func TestConnectionsPerAddress(t *testing.T) {
 	for addr, want := range map[string]string{"203.0.113.7": "203.0.113.7/32", "::ffff:203.0.113.7": "203.0.113.7/32", "2001:db8:1:2:3::4": "2001:db8:1:2::/64"} {
 		if got := visitorKey(netip.MustParseAddr(addr)).String(); got != want {
 			t.Errorf("%s counts as %s, want %s", addr, got, want)
+		}
+	}
+}
+
+func TestSilentConnectionsTakeNoVisitorSlots(t *testing.T) {
+	r, lines := startRelay(t, Config{MaxConns: 1, SNITimeout: time.Minute, Verbose: true})
+	dial := func() net.Conn {
+		conn, err := net.Dial("tcp", r.TLSAddr())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close() })
+		return conn
+	}
+	waiting := func() int {
+		r.visitorsMu.Lock()
+		defer r.visitorsMu.Unlock()
+		return r.peeking
+	}
+	var silent []net.Conn
+	for range maxPeekingPerAddr {
+		silent = append(silent, dial())
+	}
+	testkit.Eventually(t, "every silent connection to wait", func() bool { return waiting() == maxPeekingPerAddr })
+	if len(r.slots) != 0 {
+		t.Errorf("silent connections hold %d visitor slots", len(r.slots))
+	}
+	_ = silent[0].SetReadDeadline(time.Now().Add(100 * time.Millisecond))
+	if _, err := silent[0].Read(make([]byte, 1)); !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Errorf("a waiting connection: %v", err)
+	}
+
+	extra := dial()
+	_ = extra.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := extra.Read(make([]byte, 1)); !errors.Is(err, syscall.ECONNRESET) {
+		t.Errorf("one too many silent connections: %v, want a reset", err)
+	}
+	if !lines.Contains("have not sent a ClientHello") {
+		t.Error("the drop was not logged")
+	}
+	for _, c := range silent {
+		c.Close()
+	}
+	testkit.Eventually(t, "their places to free up", func() bool { return waiting() == 0 })
+
+	full := make([]*addressUsage, maxPeeking/maxPeekingPerAddr)
+	for i := range full {
+		full[i] = &addressUsage{}
+		for range maxPeekingPerAddr {
+			if !r.startPeek(full[i]) {
+				t.Fatal("refused below both limits")
+			}
+		}
+	}
+	if r.startPeek(&addressUsage{}) {
+		t.Error("another address got in past the total")
+	}
+	for _, u := range full {
+		for range maxPeekingPerAddr {
+			r.endPeek(u)
 		}
 	}
 }

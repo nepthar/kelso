@@ -14,6 +14,10 @@ PUBLIC_HEADER = "X-Kelso-Gw-Public"
 ADMIN_HEADER = "X-Kelso-Gw-Admin"
 # lan or internet, decided by the frontend on every request it sends here.
 ORIGIN_HEADER = "X-Kelso-Gw-Origin"
+# On an answer to the frontend, which takes it off. "1": this may be a guess, so
+# it counts toward a lockdown: a login path, a wrong password or a token the app
+# refuses. "0": a lockdown refused it, so it counts nowhere.
+COUNT_HEADER = "X-Kelso-Gw-Count"
 # Where Cloudflare Tunnel puts the visitor's address.
 CONNECTOR_ADDRESS = "CF-Connecting-IP"
 
@@ -48,7 +52,7 @@ def config_document(
           "app": app.id,
           "paused": allowed.paused,
           "upstream": route.upstream,
-          "ask": allowed.auth or not allowed.internet or bool(sign_in.login_paths),
+          "ask": allowed.auth or bool(sign_in.login_paths),
           "auth": allowed.auth,
           "take": list(sign_in.header_names),
           "internet": allowed.internet,
@@ -176,12 +180,12 @@ class Frontend:
 
   # A cursor is "" or the one the last call returned. It names the instance:
   # a restarted frontend numbers its requests from 1 again.
-  def recent(self, cursor: str) -> tuple[list[dict], str]:
+  def recent(self, cursor: str, show: str = "all") -> tuple[list[dict], str]:
     instance, _, after = cursor.partition(":")
-    found = self.call("GET", f"/recent?after={after or 0}")
+    found = self.call("GET", f"/recent?show={show}&after={after or 0}")
     if found["instance"] != instance:
       if int(after or 0):
-        found = self.call("GET", "/recent")
+        found = self.call("GET", f"/recent?show={show}&after=0")
       after = 0
     last = max((r["id"] for r in found["requests"]), default=int(after or 0))
     return found["requests"], f"{found['instance']}:{last}"

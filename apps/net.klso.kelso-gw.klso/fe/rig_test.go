@@ -186,7 +186,10 @@ Stop it with Ctrl-C, or by killing process %[4]d.
 func TestBothHalves(t *testing.T) {
 	r := newRig(t)
 	relayed := func(url string) int {
-		resp, _, err := r.getVia(r.throughRelay(false, ""), url)
+		c := r.throughRelay(false, "")
+		// Left open, they would reach the relay's limit for one address.
+		defer c.CloseIdleConnections()
+		resp, _, err := r.getVia(c, url)
 		if err != nil {
 			return 0 // the relay dropped the connection
 		}
@@ -235,12 +238,22 @@ func TestBothHalves(t *testing.T) {
 	if resp := signIn(rigPassword); resp.StatusCode != 200 || resp.Request.URL.String() != gated+"x" {
 		t.Errorf("signing in through the relay ended at %s with %d", resp.Request.URL, resp.StatusCode)
 	}
-	if resp, body := r.adminPost("/admin/settings", "session_days", "14", "lockdown_failures", "1", "lockdown_minutes", "5"); resp.StatusCode != 303 {
-		t.Fatalf("lockdown settings: %d %s", resp.StatusCode, body)
+	// One network adds 20 at most, however many it sends.
+	lockedDown := func() bool {
+		return r.web("203.0.113.10", "gated.example.com", "GET", "/", "").StatusCode == http.StatusTooManyRequests
 	}
-	if got := relayed(gated + "login"); got != 200 {
-		t.Fatalf("a login path through the relay: %d", got)
+	for range 25 {
+		r.web("203.0.113.9", "gated.example.com", "GET", "/login", "")
 	}
+	for n := range 40 {
+		if n > 14 && lockedDown() {
+			break
+		}
+		for range 20 {
+			r.web(fmt.Sprintf("198.51.%d.9", n), "gated.example.com", "GET", "/login", "")
+		}
+	}
+	testkit.Eventually(t, "lockdown at the gateway", lockedDown)
 	testkit.Eventually(t, "lockdown at relay", func() bool { return relayed(gated) == 0 })
 	expect("lockdown on another app", open+"/", 200)
 	if got := r.web("203.0.113.10", "gated.example.com", "GET", "/", "").StatusCode; got != 429 {
@@ -278,4 +291,20 @@ func TestBothHalves(t *testing.T) {
 		r.adminPost("/admin/rules/" + rule.(map[string]any)["id"].(string) + "/end")
 	}
 	testkit.Eventually(t, "the ended rules to stop", func() bool { return relayed(open+"/wp-login.php") == 200 })
+
+	// Last, as it turns the relay's visitor away for a minute.
+	hammer := r.throughRelay(false, "")
+	for range shedAt {
+		if resp, _, err := r.getVia(hammer, gated); err != nil || resp.StatusCode == 429 {
+			break
+		}
+	}
+	expect("an address that hammers one app, on another", open+"/", 429)
+	expect("and on the sign-in page", "https://home.example.com/", 429)
+	if got := fromWeb("203.0.113.11"); got != 200 {
+		t.Errorf("another address meanwhile: %d", got)
+	}
+	if resp, _ := r.get(open + "/"); resp.StatusCode != 200 {
+		t.Errorf("the LAN meanwhile: %d", resp.StatusCode)
+	}
 }
