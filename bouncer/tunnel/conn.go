@@ -57,81 +57,78 @@ func (c *StreamConn) SetDeadline(t time.Time) error      { return c.stream.SetDe
 func (c *StreamConn) SetReadDeadline(t time.Time) error  { return c.stream.SetReadDeadline(t) }
 func (c *StreamConn) SetWriteDeadline(t time.Time) error { return c.stream.SetWriteDeadline(t) }
 
-// Pipe copies between a and b until both directions finish, ctx ends, or
-// neither side sends anything for idle (0: no limit). It closes both and
-// returns the bytes copied each way. count, if set, sees every chunk.
-func Pipe(ctx context.Context, a, b net.Conn, idle time.Duration, count func(aToB bool, n int)) (aToB, bToA int64) {
-	defer a.Close()
-	defer b.Close()
+// PipeObserver sees the start and completion of each write, including partial writes.
+type PipeObserver interface {
+	Writing(aToB bool)
+	Written(aToB bool, n int)
+}
+
+// Pipe copies until both directions finish, ctx ends, or the optional idle
+// limit is reached. EOF still allows a reply in the other direction.
+func Pipe(ctx context.Context, a, b net.Conn, idle time.Duration, observer PipeObserver) {
+	closeBoth := func() { _ = a.Close(); _ = b.Close() }
+	defer closeBoth()
+	stop := context.AfterFunc(ctx, closeBoth)
+	defer stop()
 
 	var lastActive atomic.Int64
-	touch := func() { lastActive.Store(time.Now().UnixNano()) }
-	touch()
-
-	stop := make(chan struct{})
-	defer close(stop)
-	go func() {
-		var tick <-chan time.Time
-		if idle > 0 {
+	if idle > 0 {
+		lastActive.Store(time.Now().UnixNano())
+		done := make(chan struct{})
+		defer close(done)
+		go func() {
 			t := time.NewTicker(min(idle/4+time.Millisecond, time.Second))
 			defer t.Stop()
-			tick = t.C
-		}
-		for {
-			select {
-			case <-stop:
-				return
-			case <-ctx.Done():
-			case <-tick:
-				if time.Since(time.Unix(0, lastActive.Load())) < idle {
-					continue
+			for {
+				select {
+				case <-done:
+					return
+				case <-t.C:
+					if time.Since(time.Unix(0, lastActive.Load())) >= idle {
+						closeBoth()
+						return
+					}
 				}
 			}
-			_ = a.Close()
-			_ = b.Close()
-			return
-		}
-	}()
-
+		}()
+	}
 	var wg sync.WaitGroup
-	wg.Add(2)
-	half := func(dst, src net.Conn, forward bool, total *int64) {
-		defer wg.Done()
+	half := func(dst, src net.Conn, forward bool) {
 		buf := make([]byte, 32*1024)
 		for {
 			n, err := src.Read(buf)
 			if n > 0 {
-				touch()
+				if observer != nil {
+					observer.Writing(forward)
+				}
 				if idle > 0 {
-					_ = dst.SetWriteDeadline(time.Now().Add(idle))
+					now := time.Now()
+					lastActive.Store(now.UnixNano())
+					_ = dst.SetWriteDeadline(now.Add(idle))
 				}
 				w, werr := dst.Write(buf[:n])
 				if idle > 0 {
 					_ = dst.SetWriteDeadline(time.Time{})
+					lastActive.Store(time.Now().UnixNano())
 				}
-				*total += int64(w)
-				if count != nil && w > 0 {
-					count(forward, w)
+				if observer != nil {
+					observer.Written(forward, w)
 				}
-				touch()
 				if werr != nil {
 					err = werr
 				}
 			}
 			if err != nil {
-				// Ending only our own half keeps a reply in flight the other way.
 				if cw, ok := dst.(interface{ CloseWrite() error }); ok && err == io.EOF {
 					_ = cw.CloseWrite()
 				} else {
-					_ = dst.Close()
-					_ = src.Close()
+					closeBoth()
 				}
 				return
 			}
 		}
 	}
-	go half(b, a, true, &aToB)
-	go half(a, b, false, &bToA)
+	wg.Go(func() { half(b, a, true) })
+	half(a, b, false)
 	wg.Wait()
-	return aToB, bToA
 }

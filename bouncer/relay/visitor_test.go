@@ -1,0 +1,79 @@
+package relay
+
+import (
+	"net/netip"
+	"testing"
+	"time"
+)
+
+func TestToClose(t *testing.T) {
+	now := time.Unix(500, 0)
+	old := now.Add(-time.Minute)
+	v := &visitor{addr: netip.MustParseAddrPort("192.0.2.1:1234"), host: "app.example.test"}
+	block := &filter{names: []string{v.host}, deadline: now.Add(time.Second)}
+	expired := &filter{deadline: now}
+	for _, tc := range []struct {
+		name     string
+		activity activity
+		rule     *filter
+		want     string
+	}{
+		{"idle", activity{last: old}, expired, "idle"},
+		{"expired", activity{last: now}, expired, ""},
+		{"wrong host", activity{last: now}, &filter{names: []string{"other.example.test"}}, ""},
+		{"blocked while idle", activity{last: old}, block, "filtered"},
+		{"stuck download", activity{last: now, writingVisitor: old}, expired, "stuck"},
+		{"stuck upload", activity{last: now, writingHome: old}, expired, "stuck"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			all := []snapshot{{v, tc.activity}}
+			rules := ruleset{v.reg: {filters: []*filter{tc.rule}}}
+			got := toClose(all, rules, now, time.Minute)
+			if tc.want == "" && len(got) == 0 {
+				return
+			}
+			if len(got) != 1 || got[0].reason != tc.want || got[0].v != v || (tc.want == "filtered" && got[0].filter != block) {
+				t.Fatalf("got %+v, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPressureClosesLongestStallsPerTunnel(t *testing.T) {
+	now := time.Unix(500, 0)
+	a, b := new(registration), new(registration)
+	var all []snapshot
+	add := func(reg *registration, activity activity) *visitor {
+		v := &visitor{reg: reg}
+		all = append(all, snapshot{v, activity})
+		return v
+	}
+	oldest := add(a, activity{writingVisitor: now.Add(-time.Hour)})
+	add(b, activity{writingVisitor: now.Add(-time.Hour)})
+	add(a, activity{writingHome: now.Add(-time.Hour)})
+	add(a, activity{writingVisitor: now.Add(-time.Millisecond)})
+	for range 56 {
+		add(a, activity{writingVisitor: now.Add(-time.Second)})
+	}
+	second := add(a, activity{writingVisitor: now.Add(-time.Minute)})
+	got := toClose(all, ruleset{a: {}, b: {}}, now, 0)
+	if len(got) != 2 || got[0].v != oldest || got[1].v != second {
+		t.Fatalf("want only the two longest stalls on a, got %+v", got)
+	}
+}
+
+func TestSweepUsesRulesAtStart(t *testing.T) {
+	reg := new(registration)
+	reg.applied.Store(&applied{})
+	v := &visitor{reg: reg}
+	r := &Relay{visitors: map[*visitor]bool{v: true}}
+	all, rules, now := r.snapshot()
+	reg.applied.Store(&applied{filters: []*filter{{id: "new"}}})
+	if got := toClose(all, rules, now, 0); len(got) != 0 {
+		t.Fatal("a later rule changed this pass")
+	}
+	all, rules, now = r.snapshot()
+	if got := toClose(all, rules, now, 0); len(got) != 1 || got[0].reason != "filtered" {
+		t.Fatal("the next pass missed the new rule")
+	}
+}
