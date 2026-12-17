@@ -225,7 +225,10 @@ The relay bounds what a home can make it hold: 100 names, 64 filters and 1024
 CIDRs per tunnel, 64 KiB per control message, one control stream per tunnel,
 four tunnels per certificate key with `-allow-suffix`, `-max-tunnels` tunnels
 and `-max-conns` visitor connections, `-max-conns-per-address` from one
-address. A tunnel that has no name accepted within 10 seconds is closed.
+address. The relay accepts up to 512 simultaneous TLS visitors by default.
+For example, `bouncer relay -max-conns 800` raises that limit across all homes.
+Each tunnel also accepts at most 1,024 visitor streams at once. A tunnel
+that has no name accepted within 10 seconds is closed.
 
 A connection that has not yet proved the key takes no `-max-tunnels` slot. It
 has 5 seconds to do so, and the relay lets 32 wait at once, 4 from one
