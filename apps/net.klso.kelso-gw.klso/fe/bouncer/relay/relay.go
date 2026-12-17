@@ -464,10 +464,16 @@ func (r *Relay) handleVisitor(ctx context.Context, conn net.Conn, usage *address
 	}
 	src := conn.RemoteAddr().(*net.TCPAddr).AddrPort()
 	dst := conn.LocalAddr().(*net.TCPAddr).AddrPort()
-	if f := a.match(src.Addr().Unmap(), host, time.Now()); f != nil {
-		f.dropped.Add(1)
-		r.stats.filtered.Add(1)
-		_ = conn.Close()
+	allowed := func(a *applied) bool {
+		if f := a.match(src.Addr().Unmap(), host, time.Now()); f != nil {
+			f.dropped.Add(1)
+			r.stats.filtered.Add(1)
+			_ = conn.Close()
+			return false
+		}
+		return true
+	}
+	if !allowed(a) {
 		return
 	}
 	header, err := proxyproto.Encode(src, dst)
@@ -478,6 +484,21 @@ func (r *Relay) handleVisitor(ctx context.Context, conn net.Conn, usage *address
 
 	v := &visitor{addr: src, host: host, reg: reg, conn: conn, usage: usage, stats: &r.stats, start: time.Now()}
 	v.Writing(ctx, true, len(hello))
+	stillAllowed := func() bool {
+		if ctx.Err() != nil {
+			_ = conn.Close()
+			return false
+		}
+		current, rules := r.lookup(host)
+		if current != reg {
+			refuse("home changed for %q", host)
+			return false
+		}
+		return rules == a || allowed(rules)
+	}
+	if usage.mbps > 0 && !stillAllowed() {
+		return
+	}
 	openCtx, cancel := context.WithTimeout(ctx, streamOpenWait)
 	stream, err := reg.conn.OpenStreamSync(openCtx)
 	cancel()
@@ -485,10 +506,14 @@ func (r *Relay) handleVisitor(ctx context.Context, conn net.Conn, usage *address
 		refuse("open stream to %s: %v", host, err)
 		return
 	}
+	home := tunnel.NewStreamConn(stream, nil, nil)
+	if !stillAllowed() {
+		_ = home.Close()
+		return
+	}
 	_ = stream.SetWriteDeadline(time.Now().Add(streamOpenWait))
 	_, err = stream.Write(append(header, hello...))
 	_ = stream.SetWriteDeadline(time.Time{})
-	home := tunnel.NewStreamConn(stream, nil, nil)
 	if err != nil {
 		_ = home.Close()
 		refuse("write to %s: %v", host, err)

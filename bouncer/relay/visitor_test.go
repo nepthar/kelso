@@ -1,7 +1,10 @@
 package relay
 
 import (
+	"crypto/tls"
+	"net"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -56,7 +59,7 @@ func TestPressureClosesLongestStallsPerTunnel(t *testing.T) {
 	for range 56 {
 		add(a, activity{writingVisitor: now.Add(-time.Second)})
 	}
-	second := add(a, activity{writingVisitor: now.Add(-time.Minute)})
+	second := add(a, activity{pacing: true, pacingVisitor: now.Add(-time.Minute)})
 	got := toClose(all, ruleset{a: {}, b: {}}, now, 0)
 	if len(got) != 2 || got[0].v != oldest || got[1].v != second {
 		t.Fatalf("want only the two longest stalls on a, got %+v", got)
@@ -103,7 +106,7 @@ func TestVisitorPacing(t *testing.T) {
 		}
 		synctest.Wait()
 		all, rules, now := r.snapshot()
-		if got := toClose(all, rules, now.Add(2*time.Second), time.Minute); len(got) > 0 {
+		if got := toClose(all, rules, now, time.Minute); len(got) > 0 {
 			t.Fatalf("paced downloads closed as stalled: %v", got)
 		}
 		time.Sleep(262144 * time.Microsecond)
@@ -115,6 +118,14 @@ func TestVisitorPacing(t *testing.T) {
 		if sent != 32768 {
 			t.Fatalf("sent %d bytes after one chunk interval", sent)
 		}
+		time.Sleep(time.Second - 262144*time.Microsecond)
+		synctest.Wait()
+		all, rules, now = r.snapshot()
+		// Three of the 60 downloads have drained their first chunk.
+		got := toClose(all, rules, now, time.Second)
+		if len(got) != 1 || got[0].reason != "tunnel pressure" {
+			t.Fatalf("want one pressure close, got %+v", got)
+		}
 		time.Sleep(time.Minute)
 		synctest.Wait()
 		for range 60 {
@@ -122,6 +133,38 @@ func TestVisitorPacing(t *testing.T) {
 		}
 		if len(r.byAddress) != 0 {
 			t.Fatal("kept replenished visitor")
+		}
+	})
+}
+
+type visitorPipe struct{ net.Conn }
+
+func (visitorPipe) RemoteAddr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv4(192, 0, 2, 1), Port: 10000}
+}
+func (visitorPipe) LocalAddr() net.Addr { return &net.TCPAddr{IP: net.IPv4(192, 0, 2, 2), Port: 443} }
+
+func TestFilterDuringPacedHello(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const host = "app.example.test"
+		reg := new(registration)
+		reg.applied.Store(&applied{})
+		r := &Relay{cfg: Config{SNITimeout: time.Second}, claims: map[string][]*registration{host: {reg}}}
+		client, server := net.Pipe()
+		defer client.Close()
+		usage := &addressUsage{mbps: 1, upload: time.Now().Add(time.Second)}
+		go tls.Client(client, &tls.Config{ServerName: host}).Handshake()
+		go r.handleVisitor(t.Context(), visitorPipe{server}, usage)
+		synctest.Wait()
+		if !usage.upload.After(time.Now().Add(time.Second)) {
+			t.Fatal("hello was not queued")
+		}
+		f := &filter{dropped: new(atomic.Uint64)}
+		reg.applied.Store(&applied{filters: []*filter{f}})
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		if f.dropped.Load() != 1 || r.stats.filtered.Load() != 1 {
+			t.Fatal("new filter missed the queued hello")
 		}
 	})
 }

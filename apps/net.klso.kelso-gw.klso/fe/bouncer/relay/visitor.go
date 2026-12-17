@@ -67,10 +67,12 @@ type traffic struct {
 	bytes   atomic.Int64
 	last    atomic.Int64 // nanoseconds since the visitor connected
 	writing atomic.Bool
+	pacing  atomic.Bool
 }
 
 type activity struct {
-	last, writingHome, writingVisitor time.Time
+	last, writingHome, writingVisitor, pacingVisitor time.Time
+	pacing                                           bool
 }
 
 func (v *visitor) direction(toHome bool) *traffic {
@@ -86,7 +88,9 @@ func (v *visitor) Writing(ctx context.Context, toHome bool, n int) {
 		until := v.usage.reserve(time.Now(), toHome, n)
 		// Pacing is neither idle time nor a blocked socket write.
 		if wait := time.Until(until); wait > 0 {
-			d.last.Store(int64(until.Sub(v.start)))
+			d.last.Store(int64(time.Since(v.start)))
+			d.pacing.Store(true)
+			defer d.pacing.Store(false)
 			select {
 			case <-ctx.Done():
 				return
@@ -114,9 +118,13 @@ func (v *visitor) Written(toHome bool, n int) {
 }
 
 func (v *visitor) activity() activity {
+	upload, download := v.toHome.pacing.Load(), v.toVisitor.pacing.Load()
 	home, visitor := v.toHome.writing.Load(), v.toVisitor.writing.Load()
 	in, out := time.Duration(v.toHome.last.Load()), time.Duration(v.toVisitor.last.Load())
-	a := activity{last: v.start.Add(max(in, out))}
+	a := activity{last: v.start.Add(max(in, out)), pacing: upload || download}
+	if download {
+		a.pacingVisitor = v.start.Add(out)
+	}
 	if home {
 		a.writingHome = v.start.Add(in)
 	}
@@ -124,6 +132,14 @@ func (v *visitor) activity() activity {
 		a.writingVisitor = v.start.Add(out)
 	}
 	return a
+}
+
+// Both waits stop us draining the tunnel, but only a socket write can be stuck.
+func (a activity) downstreamWait() time.Time {
+	if !a.pacingVisitor.IsZero() {
+		return a.pacingVisitor
+	}
+	return a.writingVisitor
 }
 
 type snapshot struct {
@@ -172,9 +188,9 @@ func toClose(all []snapshot, rules ruleset, now time.Time, idle time.Duration) [
 			closeList = append(closeList, decision{s.v, "filtered", f})
 		case overdue(s.writingVisitor) || overdue(s.writingHome):
 			closeList = append(closeList, decision{s.v, "stuck", nil})
-		case overdue(s.last):
+		case !s.pacing && overdue(s.last):
 			closeList = append(closeList, decision{s.v, "idle", nil})
-		case !s.writingVisitor.IsZero() && now.Sub(s.writingVisitor) >= reapInterval:
+		case !s.downstreamWait().IsZero() && now.Sub(s.downstreamWait()) >= reapInterval:
 			stalled[s.v.reg] = append(stalled[s.v.reg], s)
 		}
 	}
@@ -186,7 +202,7 @@ func toClose(all []snapshot, rules ruleset, now time.Time, idle time.Duration) [
 		if len(group) <= keep {
 			continue
 		}
-		slices.SortFunc(group, func(a, b snapshot) int { return a.writingVisitor.Compare(b.writingVisitor) })
+		slices.SortFunc(group, func(a, b snapshot) int { return a.downstreamWait().Compare(b.downstreamWait()) })
 		for _, s := range group[:len(group)-keep] {
 			closeList = append(closeList, decision{s.v, "tunnel pressure", nil})
 		}
@@ -227,8 +243,8 @@ func (r *Relay) closeVisitor(d decision) {
 		d.filter.dropped.Add(1)
 		r.stats.filtered.Add(1)
 	}
-	v.cancel()
 	_ = v.conn.Close()
 	_ = v.home.Close()
+	v.cancel()
 	r.verbosef("visitor %s -> %s closed: %s", v.addr, v.host, d.reason)
 }

@@ -64,10 +64,11 @@ type PipeObserver interface {
 
 // Pipe copies until both directions finish or ctx ends.
 // EOF still allows a reply in the other direction.
-func Pipe(ctx context.Context, a, b net.Conn, observer PipeObserver) {
-	closeBoth := func() { _ = a.Close(); _ = b.Close() }
+func Pipe(parent context.Context, a, b net.Conn, observer PipeObserver) {
+	ctx, cancel := context.WithCancel(parent)
+	closeBoth := func() { cancel(); _ = a.Close(); _ = b.Close() }
 	defer closeBoth()
-	stop := context.AfterFunc(ctx, closeBoth)
+	stop := context.AfterFunc(parent, closeBoth)
 	defer stop()
 
 	var wg sync.WaitGroup
@@ -78,6 +79,9 @@ func Pipe(ctx context.Context, a, b net.Conn, observer PipeObserver) {
 			if n > 0 {
 				if observer != nil {
 					observer.Writing(ctx, forward, n)
+				}
+				if ctx.Err() != nil {
+					return
 				}
 				w, werr := dst.Write(buf[:n])
 				if observer != nil {

@@ -238,10 +238,13 @@ take over or close existing ones.
 
 Each tunnel has a shared 32 MiB QUIC receive window.
 Once a second the relay closes idle connections and those with a write
-stuck in either direction for `-idle`. It also estimates how much of each
-tunnel's receive window stalled visitors could be using. It counts a write
-to a visitor blocked for at least a second as a full 512 KiB stream, even
-if less is queued. Above 56 such visitors it closes the longest-stalled
+stuck in either direction for `-idle`. Time spent waiting for bandwidth
+doesn't count toward that timeout.
+
+A blocked write to a visitor and a download waiting for bandwidth both
+stop the relay reading from the tunnel. After a second of either wait,
+the relay counts a full 512 KiB stream against the shared window, even if
+less is queued. Above 56 such streams it closes those waiting longest
 first until 56 remain, leaving an estimated 4 MiB for other traffic.
 This check and filters still apply with `-idle 0`.
 
