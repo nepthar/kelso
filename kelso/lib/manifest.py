@@ -256,6 +256,7 @@ class RunEntry(BaseModel):
   routes: dict[Identifier, RouteEntry] = Field(default_factory=dict)
   ports: dict[Identifier, PortEntry] = Field(default_factory=dict)
   restart: Literal["yes", "no"] = "yes"
+  startup_await: bool = False
   shell: list[str] = Field(default_factory=lambda: ["/bin/sh", "-c"], min_length=1)
   # Unset, the image's own healthcheck applies.
   healthcheck: str | list[str] | None = Field(default=None, min_length=1)
@@ -271,6 +272,19 @@ class RunEntry(BaseModel):
       raise ValueError(
         "compose: kelso manages these service keys, set them via the "
         f"manifest fields instead: {', '.join(sorted(clashes))}"
+      )
+    return self
+
+  @model_validator(mode="after")
+  def check_startup_await(self) -> Self:
+    if (
+      self.startup_await
+      and self.restart == "yes"
+      and "restart" in self.model_fields_set
+    ):
+      raise ValueError(
+        "startup_await: the unit runs once each start and is never restarted; "
+        'remove restart = "yes"'
       )
     return self
 
@@ -439,6 +453,18 @@ def _validate_manifest(app: AppID, manifest: Manifest) -> list[str]:
   ]
   if len(metrics_ports) > 1:
     errors.append(f"{', '.join(metrics_ports)}: an app has one prometheus port at most")
+
+  awaited = [unit for unit, entry in manifest.run.items() if entry.startup_await]
+  if len(awaited) > 1:
+    errors.append(
+      f"{', '.join(f'[run.{unit}]' for unit in awaited)}: an app awaits one unit "
+      "at most; set startup_await = true on only one"
+    )
+  if main_run_unit in awaited:
+    errors.append(
+      f"[run.{main_run_unit}]: startup_await is for a unit that runs before the "
+      f"main unit ({main_run_unit}), not the main unit itself"
+    )
 
   errors.extend(_validate_config(manifest))
   errors.extend(_validate_volumes(manifest))

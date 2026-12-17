@@ -269,6 +269,8 @@ def test_a_subprocess_streams_each_line_as_it_comes(ctx):
 def test_docker_can_be_left_uncaptured(ctx):
   with activity.Activity(ctx, "start", capture_docker=False, started_by="test"):
     assert kelso.lib.docker._output_sink.get() is None
+    with activity.capture_docker_output():
+      assert kelso.lib.docker._output_sink.get() is not None
   with activity.Activity(ctx, "start", started_by="test"):
     assert kelso.lib.docker._output_sink.get() is not None
 

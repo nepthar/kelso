@@ -185,6 +185,18 @@ class _Sink(io.TextIOBase):
       self._echo.flush()
 
 
+# For output the activity log must keep even where the CLI leaves docker's own
+# output on the terminal.
+@contextmanager
+def capture_docker_output() -> Iterator[None]:
+  running = _running.get()
+  if running is None or running._sink is None or running.capture_docker:
+    yield
+    return
+  with sink_output(running._sink):
+    yield
+
+
 class Detached(RuntimeError):
   pass
 

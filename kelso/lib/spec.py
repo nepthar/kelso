@@ -136,6 +136,7 @@ class AppRunUnit:
   ports: Mapping[str, AppPort]
   labels: Mapping[str, str]
   restart: str
+  startup_await: bool
   shell: tuple[str, ...]
   healthcheck: tuple[str, ...] | None
   # A mounted kind is mounted only into these units; a network kind is app-wide.
@@ -186,6 +187,10 @@ class AppSpec:
   @property
   def one_shots(self) -> frozenset[str]:
     return frozenset(n for n, unit in self.run_units.items() if unit.restart == "no")
+
+  @property
+  def awaited_unit(self) -> str | None:
+    return next((n for n, unit in self.run_units.items() if unit.startup_await), None)
 
   @property
   def compose_warnings(self) -> tuple[ComposeWarning, ...]:
@@ -345,7 +350,8 @@ def _resolve_run_units(
         KELSO_VERSION_LABEL: manifest.app.version,
         KELSO_RUN_UNIT_LABEL: run_unit_name,
       },
-      restart=run_entry.restart,
+      restart="no" if run_entry.startup_await else run_entry.restart,
+      startup_await=run_entry.startup_await,
       shell=tuple(run_entry.shell),
       healthcheck=_healthcheck_argv(run_entry),
       connections=unit_connections(manifest, run_entry),

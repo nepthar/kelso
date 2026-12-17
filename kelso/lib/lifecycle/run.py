@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kelso.lib import kproxy
-from kelso.lib.activity import Detached
+from kelso.lib.activity import Detached, capture_docker_output
 from kelso.lib.app_inventory import no_bundle_message
 from kelso.lib.apps import AppID, record_app_action
 from kelso.lib.docker import (
@@ -125,13 +125,18 @@ def start(
         "This happens once per kelso version and takes about a minute."
       )
 
+    env = {**blank_env(paths.run_path), **run_data.config_env()}
+    awaited = spec.awaited_unit
+    if awaited is not None:
+      _run_awaited(app, awaited, paths.run_path, env, ctx)
+    others = [unit for unit in spec.run_units if unit != awaited]
     try:
       docker_run_command(
-        ["compose", "up", "-d"],
+        ["compose", "up", "-d", *(others if awaited else ())],
         cwd=paths.run_path,
         json_output=False,
         check=True,
-        env={**blank_env(paths.run_path), **run_data.config_env()},
+        env=env,
       )
     except DockerError as e:
       _start_failed(app, ctx)
@@ -163,6 +168,28 @@ def start(
     store.clear_flags(STOPPED_BY_OPERATOR, FAILURE)
     record_app_action("started", app, ctx)
     return result
+
+
+# Attached, so its output reaches the console and the activity log as it runs.
+# Its finished container stays, which `kelso ps` counts as a done one-shot.
+def _run_awaited(
+  app: AppID, unit: str, run_path: Path, env: dict[str, str], ctx: KelsoCtx
+) -> None:
+  logger.info("Running %s before the rest of %s", unit, app)
+  with capture_docker_output():
+    result = docker_run_command(
+      ["compose", "up", "--exit-code-from", unit, "--no-log-prefix", unit],
+      cwd=run_path,
+      json_output=False,
+      check=False,
+      env=env,
+    )
+  if result.returncode != 0:
+    _start_failed(app, ctx)
+    raise ValueError(
+      f"{unit} exited with code {result.returncode}, so the rest of {app} was "
+      f"not started. Its output is above and in `kelso logs {app} {unit}`."
+    )
 
 
 def refuse_restart(app: AppID, ctx: KelsoCtx) -> None:

@@ -55,7 +55,6 @@ extra_hosts = ["host.docker.internal:host-gateway"]
 user        = "65534:1000"
 read_only   = true
 cap_drop    = ["ALL"]
-depends_on  = { build = { condition = "service_completed_successfully" } }
 tmpfs       = ["/tmp"]
 
 [run.main.env]
@@ -81,7 +80,7 @@ metrics = { port = "8002", type = "prometheus", desc = "Request and sign-in coun
 [run.build]
 image   = "golang:1.27.3-alpine"
 cmd     = ["/src/build.sh"]
-restart = "no"
+startup_await = true
 volumes = { fe = "/src", fe_bin = "/out", go_cache = "/cache" }
 env     = { GOCACHE = "/cache/build", GOMODCACHE = "/cache/mod" }
 
@@ -125,4 +124,3 @@ extra_hosts = ["host.docker.internal:host-gateway"]
 user        = "65534:65534"
 read_only   = true
 cap_drop    = ["ALL"]
-depends_on  = { build = { condition = "service_completed_successfully" } }

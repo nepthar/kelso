@@ -106,7 +106,9 @@ def compose_file(cache: str) -> dict:
       "command": unit["cmd"],
       "environment": env,
       "volumes": [mount(*v) for v in unit.get("volumes", {}).items()],
-      "restart": unit.get("restart", "unless-stopped"),
+      "restart": "no"
+      if unit.get("startup_await")
+      else unit.get("restart", "unless-stopped"),
       **({"mem_limit": unit["mem_limit"]} if "mem_limit" in unit else {}),
       **unit["compose"],
     }
@@ -124,7 +126,7 @@ def compose_file(cache: str) -> dict:
     "volumes": [f"{name}:/v/{name}" for name in own],
   }
   for name in ("main", "proxy"):
-    services[name]["depends_on"] = services[name]["depends_on"] | {
+    services[name]["depends_on"] = services[name].get("depends_on", {}) | {
       "own": {"condition": "service_completed_successfully"}
     }
   services["proxy"]["environment"]["GW_SELF_SIGNED"] = "1"
@@ -155,6 +157,7 @@ class World:
     docker("build", "-q", "-t", self.relay, str(REPO / "bouncer"))
     up = ["up", "-d", "--wait", "--wait-timeout", "240", "main", "proxy"]
     try:
+      self.compose("up", "--exit-code-from", "build", "build")
       self.compose(*up, "app", "laptop", "stranger")
     except AssertionError as e:
       raise AssertionError(f"{e}\n{self.compose('logs', '--tail', '40')}") from None

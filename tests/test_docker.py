@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -106,6 +107,11 @@ image = "nginx:alpine"
 
 [run.main.routes]
 main = {{ port = "{port}:80" }}
+
+[run.build]
+image = "alpine:3"
+cmd = ["echo", "compiled"]
+startup_await = true
 """
   )
   write_test_seed(root / "conf" / "master.key")
@@ -129,6 +135,8 @@ route_address = "127.0.0.1"
   try:
     started = kelso("start", "docker-smoke")
     assert started.returncode == 0, started.stderr
+    assert "compiled" in started.stderr
+    assert re.search(r"docker-smoke +running", kelso("ps").stdout)
 
     containers = subprocess.run(
       [

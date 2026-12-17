@@ -2563,3 +2563,44 @@ def test_init_human_yes_is_only_for_the_web_ui(kelso_env, fresh):
   assert result.returncode == 1
   assert "--human-yes answers for the web UI" in result.stderr
   assert not fresh.exists()
+
+
+AWAIT_MANIFEST = """\
+[app]
+version = "1.0"
+network_mode = "open"
+
+[run.main]
+image = "alpine:3"
+
+[run.build]
+image = "alpine:3"
+startup_await = true
+
+[run.side]
+image = "alpine:3"
+"""
+
+
+@pytest.mark.parametrize("exit_code", [0, 3])
+def test_start_runs_the_awaited_unit_first_and_shows_its_output(kelso_env, exit_code):
+  bundle = kelso_env.local_repo / "await-app.klso"
+  bundle.mkdir()
+  (bundle / "manifest.toml").write_text(AWAIT_MANIFEST)
+  kelso_env.docker_state.with_name("fake-await-exit").write_text(str(exit_code))
+
+  started = kelso_env.run("start", "await-app")
+
+  ups = [c for c in _docker_calls(kelso_env) if c[:2] == ["compose", "up"]]
+  awaited = ["compose", "up", "--exit-code-from", "build", "--no-log-prefix", "build"]
+  (run,) = _runs(kelso_env)
+  log = (kelso_env.root / "var" / "logs" / run["log"]).read_text()
+  assert "build says hello" in started.stderr
+  assert "build says hello" in log
+  if exit_code == 0:
+    assert started.returncode == 0, started.stderr
+    assert ups == [awaited, ["compose", "up", "-d", "main", "side"]]
+  else:
+    assert started.returncode == 1
+    assert "build exited with code 3" in started.stderr
+    assert ups == [awaited]
