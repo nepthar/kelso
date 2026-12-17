@@ -103,13 +103,15 @@ start after a change compiles. With `startup_await`, `kelso start` runs `build`
 first and shows the compiler's output as it goes. `main` starts only if `build`
 exits 0; if it fails, the error is already on screen and in the activity log.
 `build`'s finished container stays, and `kelso ps` counts it as done, not
-missing.
+missing. [kelso-gw](../apps/net.klso.kelso-gw.klso/manifest.toml) does
+this, with `fe/build.sh`.
 
 Since this happens on app startup, the app is transitioning between two
 states. This means that kelso holds the lock the entire time your awaited
 container runs: another kelso command that needs the lock gives up after 5
-seconds until `build` finishes. [kelso-gw](../apps/net.klso.kelso-gw.klso/manifest.toml) does
-this, with `fe/build.sh`.
+seconds until `build` finishes. That includes `kelso net` and the web UI's
+network page, so in `ask` mode a domain the unit needs can't be approved while
+it waits: list it in `[connections]` or allow it before the start.
 
 ## `[volumes]`
 

@@ -275,19 +275,6 @@ class RunEntry(BaseModel):
       )
     return self
 
-  @model_validator(mode="after")
-  def check_startup_await(self) -> Self:
-    if (
-      self.startup_await
-      and self.restart == "yes"
-      and "restart" in self.model_fields_set
-    ):
-      raise ValueError(
-        "startup_await: the unit runs once each start and is never restarted; "
-        'remove restart = "yes"'
-      )
-    return self
-
 
 class CommandEntry(BaseModel):
   model_config = ConfigDict(extra="forbid")
@@ -460,6 +447,13 @@ def _validate_manifest(app: AppID, manifest: Manifest) -> list[str]:
       f"{', '.join(f'[run.{unit}]' for unit in awaited)}: an app awaits one unit "
       "at most; set startup_await = true on only one"
     )
+  errors.extend(
+    f"[run.{unit}]: a startup_await unit runs once each start and is never "
+    'restarted; remove restart = "yes"'
+    for unit in awaited
+    if manifest.run[unit].restart == "yes"
+    and "restart" in manifest.run[unit].model_fields_set
+  )
   if main_run_unit in awaited:
     errors.append(
       f"[run.{main_run_unit}]: startup_await is for a unit that runs before the "

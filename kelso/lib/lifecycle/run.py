@@ -128,7 +128,8 @@ def start(
     env = {**blank_env(paths.run_path), **run_data.config_env()}
     awaited = spec.awaited_unit
     if awaited is not None:
-      _run_awaited(app, awaited, paths.run_path, env, ctx)
+      was_running = bool(ctx.run_state(app).running_count)
+      _run_awaited(app, awaited, paths.run_path, env, ctx, was_running=was_running)
     others = [unit for unit in spec.run_units if unit != awaited]
     try:
       docker_run_command(
@@ -173,7 +174,13 @@ def start(
 # Attached, so its output reaches the console and the activity log as it runs.
 # Its finished container stays, which `kelso ps` counts as a done one-shot.
 def _run_awaited(
-  app: AppID, unit: str, run_path: Path, env: dict[str, str], ctx: KelsoCtx
+  app: AppID,
+  unit: str,
+  run_path: Path,
+  env: dict[str, str],
+  ctx: KelsoCtx,
+  *,
+  was_running: bool,
 ) -> None:
   logger.info("Running %s before the rest of %s", unit, app)
   with capture_docker_output():
@@ -185,6 +192,13 @@ def _run_awaited(
       env=env,
     )
   if result.returncode != 0:
+    # Up started what the unit depends on, kproxy included, which has no kelso
+    # label: kelso would not see it to stop it. `stop` keeps the failed
+    # container for `kelso logs`.
+    if not was_running:
+      docker_run_command(
+        ["compose", "stop"], cwd=run_path, json_output=False, check=False, env=env
+      )
     _start_failed(app, ctx)
     raise ValueError(
       f"{unit} exited with code {result.returncode}, so the rest of {app} was "
