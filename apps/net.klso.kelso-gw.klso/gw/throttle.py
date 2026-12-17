@@ -1,8 +1,8 @@
 """Two guards against guessing. Each kind of attempt is limited per address; a
 visitor picks its address, so each kind's addresses share a fixed number of
-bins, hashed with a salt made at start. Failures from the internet that get
-past those limits count toward a lockdown, which closes one app to the internet.
-Requests the frontend refused count toward one that closes everything to it.
+bins, hashed with a salt made at start. Apart from those, the frontend counts
+each denied request from the internet once, toward a lockdown, which closes one
+app to the internet, or toward a ban of its address.
 """
 
 import asyncio
@@ -22,8 +22,6 @@ BINS = 4096
 LOCKDOWN_WINDOW = 600
 # What a lockdown of the gateway's own sign-in is kept under, beside app ids.
 SIGN_IN = "sign-in"
-# And what a lockdown of everything from the internet is kept under.
-INTERNET = "internet"
 
 
 class Kind(Enum):
@@ -123,13 +121,12 @@ class _Deadline(NamedTuple):
   utc: str
 
 
-# In memory only: a restart lifts every lockdown.
-class Lockdowns:
-  def __init__(self, settings, *, on_lockdown=None):
+# In memory only: a restart ends them all.
+class Closures:
+  def __init__(self, what: str, settings, *, on_close=None):
+    self._what = what
     self._settings = settings
-    self._on_lockdown = on_lockdown
-    # By app id, SIGN_IN or INTERNET; each is [count, window start].
-    self._failures: dict[str, list] = {}
+    self._on_close = on_close
     self._until: dict[str, _Deadline] = {}
 
   def left(self, key: str) -> int:
@@ -142,45 +139,51 @@ class Lockdowns:
       return 0
     return math.ceil(left)
 
+  def close(self, key: str, why: str = "") -> None:
+    if self.left(key):
+      return
+    minutes = self._settings()["lockdown_minutes"]
+    # A changing expiry makes the frontend re-register unchanged relay filters.
+    self._until[key] = _Deadline(
+      time.monotonic() + minutes * 60,
+      datetime.fromtimestamp(time.time() + minutes * 60, UTC).isoformat(),
+    )
+    log.warning("%s %s minutes=%d%s", self._what, key, minutes, why)
+    if self._on_close:
+      self._on_close(key)
+
+  def lift(self, key: str) -> None:
+    if self._until.pop(key, None) is not None:
+      log.info("%s lifted %s", self._what, key)
+
+  def current(self) -> dict[str, int]:
+    return {key: left for key in list(self._until) if (left := self.left(key))}
+
+  def deadlines(self) -> dict[str, str]:
+    return {key: self._until[key].utc for key in self.current()}
+
+
+# By app id or SIGN_IN.
+class Lockdowns(Closures):
+  def __init__(self, settings, *, on_close=None):
+    super().__init__("lockdown", settings, on_close=on_close)
+    # Each is [count, window start].
+    self._failures: dict[str, list] = {}
+
+  # The frontend decides what counts, and that one address adds only a share.
   def fail(self, key: str, times: int = 1) -> None:
-    if not times or self.left(key):
+    if self.left(key):
       return
     entry = self._failures.setdefault(key, [0, -math.inf])
     now = time.monotonic()
     if now - entry[1] >= LOCKDOWN_WINDOW:
       entry[:] = [0, now]
     entry[0] += times
-    limit = "lockdown_refusals" if key == INTERNET else "lockdown_failures"
-    if entry[0] < self._settings()[limit]:
+    if entry[0] < self._settings()["lockdown_failures"]:
       return
-    minutes = self._settings()["lockdown_minutes"]
     del self._failures[key]
-    # A changing expiry makes the frontend re-register unchanged relay filters.
-    self._until[key] = _Deadline(
-      now + minutes * 60,
-      datetime.fromtimestamp(time.time() + minutes * 60, UTC).isoformat(),
-    )
-    log.warning(
-      "lockdown %s failures=%d window=%ds minutes=%d",
-      key,
-      entry[0],
-      LOCKDOWN_WINDOW,
-      minutes,
-    )
-    if self._on_lockdown:
-      self._on_lockdown(key)
+    self.close(key, f" denied={entry[0]} window={LOCKDOWN_WINDOW}s")
 
   def lift(self, key: str) -> None:
     self._failures.pop(key, None)
-    if self._until.pop(key, None) is not None:
-      log.info("lockdown lifted %s", key)
-
-  def locked(self) -> dict[str, int]:
-    return {key: left for key in list(self._until) if (left := self.left(key))}
-
-  def app_deadlines(self) -> dict[str, str]:
-    ours = (SIGN_IN, INTERNET)
-    return {key: self._until[key].utc for key in self.locked() if key not in ours}
-
-  def closed_until(self) -> str | None:
-    return self._until[INTERNET].utc if self.left(INTERNET) else None
+    super().lift(key)

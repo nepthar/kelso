@@ -100,9 +100,15 @@ class Gateway:
     )
 
     self.throttle = throttle.Throttle(on_lockout=self.metrics.lockout)
-    self._new_lockdown = asyncio.Event()
+    self._newly_closed = asyncio.Event()
     self.lockdowns = throttle.Lockdowns(
-      lambda: self.store.settings, on_lockdown=self._locked_down
+      lambda: self.store.settings, on_close=self._locked_down
+    )
+    # By address, or /64 for IPv6, as the frontend names them.
+    self.bans = throttle.Closures(
+      "ban",
+      lambda: self.store.settings,
+      on_close=lambda _: self._newly_closed.set(),
     )
     self.checks = check.Checks()
     self.sessions = app_sessions.AppSessions(self.store, self.kelsod)
@@ -137,10 +143,10 @@ class Gateway:
   def _locked_down(self, key: str) -> None:
     self.metrics.lockdown()
     if key != throttle.SIGN_IN:
-      self._new_lockdown.set()
+      self._newly_closed.set()
 
   async def _push_locked(self, resync: bool = False) -> str:
-    self._new_lockdown.clear()
+    self._newly_closed.clear()
     desired = frontend.config_document(
       self.routes.loaded(),
       self.store.access,
@@ -149,8 +155,12 @@ class Gateway:
       self.store.settings,
       self.store.connectors(),
       rules.active(self.store),
-      self.lockdowns.app_deadlines(),
-      self.lockdowns.closed_until(),
+      {
+        app: until
+        for app, until in self.lockdowns.deadlines().items()
+        if app != throttle.SIGN_IN
+      },
+      self.bans.deadlines(),
     )
     before = self.frontend.error
     problem = await asyncio.to_thread(self.frontend.push, desired, resync)
@@ -180,13 +190,16 @@ class Gateway:
         return
       self.metrics.count(drained["rows"], time.time())
       self.frontend.ack = drained["batch"]
-      self.lockdowns.fail(throttle.INTERNET, drained["refused"])
+      for key, times in drained["denied"].items():
+        self.lockdowns.fail(key, times)
+      for address in drained["ban"]:
+        self.bans.close(address)
       if not drained["rows"]:
         return
 
   async def sync_frontend(self) -> None:
     async with self._pushing:
-      if self._new_lockdown.is_set() or await asyncio.to_thread(self.frontend.stale):
+      if self._newly_closed.is_set() or await asyncio.to_thread(self.frontend.stale):
         await self._push_locked(resync=True)
     await self.drain_frontend()
 
@@ -194,7 +207,7 @@ class Gateway:
     while True:
       await self.sync_frontend()
       with contextlib.suppress(TimeoutError):
-        await asyncio.wait_for(self._new_lockdown.wait(), 2)
+        await asyncio.wait_for(self._newly_closed.wait(), 2)
 
   def close(self) -> None:
     self.store.close()

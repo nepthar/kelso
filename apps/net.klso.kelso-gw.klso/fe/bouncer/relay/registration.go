@@ -557,13 +557,15 @@ func (reg *registration) counters(a *applied) tunnel.Counters {
 }
 
 // writeLoop sends a status when the registration or its names' ownership
-// changes, and counters when they have changed, at most every CounterInterval.
+// changes, and every CounterInterval at most, counters that have changed and
+// whether the relay has closed to new visitors.
 func (r *Relay) writeLoop(reg *registration) {
 	t := time.NewTicker(r.cfg.CounterInterval)
 	defer t.Stop()
 	var lastRev uint64
 	var lastStatus []tunnel.NameState
 	var lastCounters tunnel.Counters
+	var lastClosed time.Time
 	for {
 		select {
 		case <-reg.conn.Context().Done():
@@ -584,6 +586,12 @@ func (r *Relay) writeLoop(reg *registration) {
 				c.BytesIn != lastCounters.BytesIn || c.BytesOut != lastCounters.BytesOut || !maps.Equal(c.Filtered, lastCounters.Filtered) {
 				r.send(reg, tunnel.Reply{Type: tunnel.ReplyCounters, Counters: &c})
 				lastCounters = c
+			}
+			// A home takes nothing before its first status.
+			until := r.breaker.closedUntil()
+			if left := time.Until(until); left > 0 && lastRev > 0 && until != lastClosed {
+				r.send(reg, tunnel.Reply{Type: tunnel.ReplyClosed, ClosedFor: int64((left + time.Second - 1) / time.Second)})
+				lastClosed = until
 			}
 		}
 	}

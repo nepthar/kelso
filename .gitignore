@@ -5,3 +5,6 @@ __pycache__/
 .DS_Store
 .env
 
+
+# What `go build` leaves there.
+/apps/net.klso.kelso-gw.klso/fe/fe

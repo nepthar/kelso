@@ -235,6 +235,11 @@ def build_admin(gw) -> FastAPI:
       return JSONResponse({"error": "Signed out"}, status_code=401)
     return RedirectResponse("/admin/sign-in", status_code=303)
 
+  def _relay_closed_minutes() -> int:
+    relay = (gw.frontend.status or {}).get("relay") or {}
+    until = _timestamp(relay.get("closed_until"))
+    return max(0, math.ceil((until - time.time()) / 60)) if until else 0
+
   def _admin_page(request, name, status=200, **context):
     return app_web.page(
       request,
@@ -242,7 +247,7 @@ def build_admin(gw) -> FastAPI:
       status,
       domain=cfg.domain,
       here=context.pop("here", request.url.path),
-      closed_minutes=math.ceil(gw.lockdowns.left(throttle.INTERNET) / 60),
+      relay_closed_minutes=_relay_closed_minutes(),
       **context,
     )
 
@@ -377,6 +382,7 @@ def build_admin(gw) -> FastAPI:
       here="/admin/rules",
       error=error or gw.frontend.error,
       active=[r for r in shown if r["state"] == "active"],
+      bans=[(a, math.ceil(left / 60)) for a, left in gw.bans.current().items()],
       ended=[r for r in shown if r["state"] != "active"][:50],
       block=block,
     )
@@ -504,8 +510,7 @@ def build_admin(gw) -> FastAPI:
       ways_in=_ways_in(loaded_apps),
       lockdowns=[
         (key, _lockdown_name(key, loaded_apps), math.ceil(left / 60))
-        for key, left in gw.lockdowns.locked().items()
-        if key != throttle.INTERNET
+        for key, left in gw.lockdowns.current().items()
       ],
     )
 
@@ -514,6 +519,11 @@ def build_admin(gw) -> FastAPI:
       return "Domain account sign-in"
     found = loaded_apps.get(key)
     return found.name if found else key
+
+  @admin.post("/admin/bans/lift")
+  async def lift_ban(request: Request, address: str = Form()):
+    gw.bans.lift(address)
+    return await _pushed(request, "/admin/rules", _rules_page)
 
   @admin.post("/admin/lockdowns/lift")
   async def lift_lockdown(request: Request, key: str = Form()):

@@ -90,6 +90,7 @@ type Relay struct {
 	slots      chan struct{}
 	log        *log.Logger
 	stats      stats
+	breaker    breaker
 	wg         sync.WaitGroup
 
 	visitorsMu sync.Mutex
@@ -378,6 +379,9 @@ func (r *Relay) acceptVisitors(ctx context.Context) {
 			time.Sleep(time.Second) // out of files or memory: let some visitors leave
 			continue
 		}
+		if r.closedTo(conn) {
+			continue
+		}
 		from := visitorKey(conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr())
 		usage := r.admit(from)
 		if usage == nil {
@@ -397,6 +401,9 @@ func (r *Relay) acceptVisitors(ctx context.Context) {
 			r.stats.refused.Add(1)
 			r.verbosef("dropping %s: -max-conns reached", conn.RemoteAddr())
 			_ = conn.Close()
+			if r.breaker.turnedAway(time.Now()) {
+				r.log.Printf("flooded: closed to new visitors for %s, after turning away %d in %s for want of room; open ones carry on", breakerCloses, breakerTrips, breakerWindow)
+			}
 		}
 	}
 }
@@ -550,6 +557,9 @@ func (l *httpLimitListener) Accept() (net.Conn, error) {
 		c, err := l.Listener.Accept()
 		if err != nil {
 			return nil, err
+		}
+		if l.relay.closedTo(c) {
+			continue
 		}
 		var from netip.Prefix
 		if ta, ok := c.RemoteAddr().(*net.TCPAddr); ok {

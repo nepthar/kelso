@@ -8,6 +8,7 @@ from urllib.parse import urlencode, urlsplit
 
 import check
 import db
+import frontend
 import metrics
 import web
 from app_sessions import Link
@@ -188,9 +189,11 @@ def build_visitor(gw) -> FastAPI:
     sign_in = route.sign_in
     kind = sign_in.path_kind(uri)
     if not access.auth:
-      if kind is apps.PathKind.LOGIN and (wait := _count_login(request, app)):
+      if kind is not apps.PathKind.LOGIN:
+        return Response(status_code=200)
+      if wait := _count_login(request):
         return _too_many(app.name, wait)
-      return Response(status_code=200)
+      return Response(status_code=200, headers={frontend.LOGIN_HEADER: "1"})
     token, stripped = web.parse_cookies(
       "; ".join(h.getlist("cookie")), app_web.host_cookie, app_web.our_cookies
     )
@@ -198,12 +201,15 @@ def build_visitor(gw) -> FastAPI:
     if not auth:
       if not (lan or access.internet_open):
         kind = apps.PathKind.SIGN_IN
-      if kind is apps.PathKind.LOGIN and (wait := _count_login(request, app)):
+      if kind is apps.PathKind.LOGIN and (wait := _count_login(request)):
         return _too_many(app.name, wait)
       if kind is not apps.PathKind.SIGN_IN:
         # Empty, so the frontend passes none of the app's cookies: one can outlive
         # the gateway sign-in that gave it.
-        return Response(status_code=200, headers={"Cookie": ""})
+        headers = {"Cookie": ""}
+        if kind is apps.PathKind.LOGIN:
+          headers[frontend.LOGIN_HEADER] = "1"
+        return Response(status_code=200, headers=headers)
       if sign_in.check and (carried := check.tokens_of(sign_in.check, h, uri)):
         return await _checked(request, app, route, carried)
       if navigating:
@@ -230,18 +236,15 @@ def build_visitor(gw) -> FastAPI:
     key = checks.key(*asked)
     valid = checks.known(key)
     if valid is None:
-      # Only a token the app does not accept counts, like a wrong password: a
-      # client's own token must never lock it out.
+      # Only a token the app does not accept counts: a client's own token must
+      # never lock it out.
       key = web.throttle_key(request)
 
       def wait() -> int:
         return throttle.wait(Kind.LOGIN, key) or _lockdown_left(request, app.id)
 
-      # An app that is down must not lock itself down.
-      def fail(refused: bool) -> None:
+      def fail() -> None:
         throttle.fail(Kind.LOGIN, key)
-        if refused:
-          _failed(request, app.id)
 
       if left := wait():
         return _too_many(app.name, left)
@@ -261,15 +264,8 @@ def build_visitor(gw) -> FastAPI:
     # Empty, as on an open path: the app knows this client by its token alone.
     return Response(status_code=200, headers={"Cookie": ""})
 
-  def _count_login(request, app) -> int:
-    if wait := throttle.count(Kind.LOGIN, web.throttle_key(request)):
-      return wait
-    _failed(request, app.id)
-    return 0
-
-  def _failed(request, key: str) -> None:
-    if not web.from_lan(request):
-      lockdowns.fail(key)
+  def _count_login(request) -> int:
+    return throttle.count(Kind.LOGIN, web.throttle_key(request))
 
   def _lockdown_left(request, key: str) -> int:
     if web.from_lan(request):
@@ -288,7 +284,7 @@ def build_visitor(gw) -> FastAPI:
       return Response(status_code=429, headers=headers)
     minutes = math.ceil(left / 60)
     text = (
-      f"{name} is locked down: too many failed sign-ins from the internet. "
+      f"{name} is locked down: too many denied requests from the internet. "
       f"Try again in {minutes} minute{'' if minutes == 1 else 's'}."
     )
     response = app_web.message(request, text, 429)
@@ -554,7 +550,6 @@ def build_visitor(gw) -> FastAPI:
     if not domain_account:
       log.info(attempt, "wrong", address, "-")
       gw.metrics.attempt("domain_account", "wrong", address, app or None)
-      _failed(request, SIGN_IN)
       return again("Wrong username or password.", 401)
     log.info(attempt, "ok", address, name)
     gw.metrics.attempt("domain_account", "ok", address, app or None, name)
@@ -618,7 +613,6 @@ def build_visitor(gw) -> FastAPI:
       error = f"Too many wrong attempts. Try again in {wait} seconds."
       return _own_settings(request, session, error, 429)
     if not right:
-      _failed(request, SIGN_IN)
       return _own_settings(request, session, "Wrong current password.", 401)
     if len(password) < web.PASSWORD_LENGTH:
       error = f"A password needs at least {web.PASSWORD_LENGTH} characters."

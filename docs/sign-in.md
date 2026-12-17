@@ -248,9 +248,10 @@ one router, or everyone who comes through a front proxy or unconfigured tunnel
 that arrives from one address. A Cloudflare Tunnel configured under Web
 gateways passes each visitor's own address in `CF-Connecting-IP`.
 
-A login path request from the internet that gets past that limit also counts
-toward the app's lockdown, right or wrong, with its other failures from the
-internet. 100 in ten minutes (under Settings) close the app to the internet
+A login path request from the internet also counts
+toward the app's lockdown, right or wrong, with the app's denied requests from
+the internet. One address adds at most 20 in ten minutes; what it sends past that
+counts toward a ban of the address. 300 in ten minutes (under Settings) close the app to the internet
 for 5 minutes, signed-in visitors and app tokens included. Open internet
 requests end. Bouncer drops connections matching the lockdown filter.
 Requests reaching the gateway get `429` with a `Retry-After`, and a browser
@@ -304,8 +305,8 @@ path:
   check path and what was sent, so the gateway holds no token and an answer
   never outlives a change to any of them.
 - A no, or a question the app could not answer, counts as one login path
-  request against the address. Only a no from the internet counts toward the
-  app's lockdown, so an app that is down does not lock itself down.
+  request against the address. Only a no from the internet counts toward a
+  lockdown or ban, so an app that is down does not lock itself down.
   A yes never counts, so a
   client's own token cannot lock it out. Over a limit the answer is `429` and
   the app is not asked. Requests carrying the same values at once share one

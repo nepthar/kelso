@@ -2,6 +2,7 @@ import asyncio
 import re
 import threading
 import time
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlsplit
 
@@ -555,8 +556,11 @@ def test_an_app_with_its_sign_in_off_still_counts_its_logins(gateway, visitor):
   for uri in ("/Users/Login", "/users/login", "/users/login/x"):
     answer = ask_for(visitor, uri, host=WIKI_HOST, **INTERNET)
     assert answer.status_code == 200 and "cookie" not in answer.headers
+    # The frontend counts it toward a lockdown whatever the app answers.
+    assert answer.headers["x-kelso-gw-login"] == "1"
   assert ask_for(visitor, "/USERS/LOGIN", host=WIKI_HOST, **INTERNET).status_code == 429
   assert ask_for(visitor, "/photos", host=WIKI_HOST).status_code == 200
+  assert "x-kelso-gw-login" not in ask_for(visitor, "/photos", host=WIKI_HOST).headers
 
 
 @pytest.mark.parametrize(
@@ -988,7 +992,7 @@ def test_a_burst_of_refused_tokens_stops_at_the_limit_whoever_hangs_up(gateway):
         "/me",
         (),
         wait=lambda: 7 if len(failed) >= 6 else 0,
-        fail=lambda refused: failed.append(n),
+        fail=lambda: failed.append(n),
       )
 
     asks = [asyncio.ensure_future(ask(n)) for n in range(20)]
@@ -1037,13 +1041,13 @@ def test_a_lockdown_lasts_its_minutes_unless_lifted(monkeypatch, caplog):
   lockdowns.fail("a")
   now[0] += limits.LOCKDOWN_WINDOW
   lockdowns.fail("a")
-  assert lockdowns.locked() == {}
+  assert lockdowns.current() == {}
   lockdowns.fail("a")
-  assert lockdowns.locked() == {"a": 300}
+  assert lockdowns.current() == {"a": 300}
   now[0] += 299
   assert lockdowns.left("a") == 1 and lockdowns.left("b") == 0
   now[0] += 1
-  assert lockdowns.locked() == {}
+  assert lockdowns.current() == {}
   lockdowns.fail("a")
   lockdowns.fail("a")
   caplog.set_level("INFO", logger="kelso.gw")
@@ -1094,43 +1098,47 @@ def test_an_app_locked_down_stays_closed_to_the_internet_until_lifted(
   assert "Locked down" not in admin.get("/admin/routes").text
 
 
-def test_denied_requests_close_everything_to_the_internet_until_lifted(
+def test_denied_requests_the_frontend_counts_lock_an_app_down(
   gateway, admin, fake_frontend
 ):
-  def sync(refused):
-    fake_frontend.refused = refused
+  gateway.store.settings["lockdown_failures"] = 5
+  for denied, closed in (({"a": 4, "sign-in": 1}, {}), ({"a": 1}, {"a": 300})):
+    fake_frontend.denied = denied
     asyncio.run(gateway.sync_frontend())
+    assert gateway.lockdowns.current() == closed
+
+
+def test_a_banned_address_stays_out_until_lifted(gateway, admin, fake_frontend):
+  assert "Banned addresses" not in admin.get("/admin/rules").text
+  fake_frontend.ban = ["203.0.113.7/32", "2001:db8::/64"]
+  asyncio.run(gateway.sync_frontend())
+  asyncio.run(gateway.sync_frontend())
+  assert set(fake_frontend.config["bans"]) == {"203.0.113.7/32", "2001:db8::/64"}
+  page = admin.get("/admin/rules").text
+  assert "Banned addresses" in page and "5 more minutes" in page
+  assert "203.0.113.7</td>" in page and "2001:db8::/64</td>" in page
+  lift = {"address": "203.0.113.7/32"}
+  assert admin.post("/admin/bans/lift", data=lift).status_code == 303
+  assert set(fake_frontend.config["bans"]) == {"2001:db8::/64"}
+
+
+def test_every_page_says_the_relay_is_flooded(gateway, admin, fake_frontend):
+  def shown(seconds):
+    until = datetime.fromtimestamp(time.time() + seconds, UTC).isoformat()
+    fake_frontend.relay = {
+      "address": "relay.example.net:43010",
+      "connected": True,
+      "since": None,
+      "error": "",
+      "names": [],
+      "closed_until": until,
+    }
     asyncio.run(gateway.sync_frontend())
-    return fake_frontend.config["closed_until"]
+    return [admin.get(f"/admin/{p}").text for p in ("status", "live", "routes")]
 
-  gateway.store.settings["lockdown_refusals"] = 5
-  assert sync(4) is None
-  assert "Closed to the internet" not in admin.get("/admin/status").text
-  deadline = sync(1)
-  assert deadline and sync(9) == deadline
-  assert fake_frontend.config["lockdowns"] == {}
-  for path in ("/admin/status", "/admin/routes", "/admin/live"):
-    page = admin.get(path).text
-    assert "Closed to the internet" in page and "5 more minutes" in page
-    assert "/admin/live?show=denied" in page and "Locked down" not in page
-
-  lift = {"key": "internet"}
-  assert admin.post("/admin/lockdowns/lift", data=lift).status_code == 303
-  assert fake_frontend.config["closed_until"] is None
-  assert sync(4) is None
-
-
-def test_only_a_token_the_app_refuses_counts_toward_its_lockdown(gateway, visitor):
-  setup_checked_mealie(gateway)
-  gateway.store.set_internet("net.klso.mealie", True, False)
-  gateway.store.settings["lockdown_failures"] = 2
-  for n, token in enumerate(("down", "broken", "down", "guess")):
-    sent = {"x-token": token} | sent_from(f"203.0.113.{n}")
-    assert ask_for(visitor, "/items", **sent).status_code in (401, 502)
-  assert gateway.lockdowns.locked() == {}
-  sent = {"x-token": "guess2"} | sent_from("203.0.113.9")
-  assert ask_for(visitor, "/items", **sent).status_code == 401
-  assert gateway.lockdowns.locked() == {"net.klso.mealie": 300}
+  assert all("Relay closed to new visitors" in page for page in shown(200))
+  assert all("4 more minutes" in page for page in shown(200))
+  assert not any("Relay closed" in page for page in shown(-1))
 
 
 def test_a_check_waiting_its_turn_meets_a_lockdown_reached_meanwhile():

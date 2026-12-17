@@ -231,6 +231,17 @@ four tunnels per certificate key with `-allow-suffix`, `-max-tunnels` tunnels
 and `-max-conns` visitor connections, `-max-conns-per-address` from one
 address. A tunnel that has no name accepted within 10 seconds is closed.
 
+### When the relay is flooded
+
+At `-max-conns` the relay closes each new visitor at once. After closing 100 that
+way in 10 seconds it takes no new visitors for 5 minutes, on either port. It
+resets them without reading anything, for every home, and tells each home.
+Streams already open carry on. A visitor turned away for its own
+`-max-conns-per-address` does not count, so one address cannot close the relay:
+at the defaults it takes 11. Restart the relay to open it sooner.
+
+### Connections without the key
+
 A connection that has not yet proved the key takes no `-max-tunnels` slot. It
 has 5 seconds to do so, and the relay lets 32 wait at once, 4 from one
 address (or IPv6 /64); a stranger can therefore delay new tunnels, but not

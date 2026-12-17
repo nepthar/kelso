@@ -304,6 +304,8 @@ def test_wrong_passwords_from_the_internet_lock_domain_sign_in_down(
 
   for address in ("203.0.113.1", "203.0.113.2"):
     assert sign_in_from(address, "wrong").status_code == 401
+  fake_frontend.denied = {"sign-in": 2}
+  asyncio.run(gateway.sync_frontend())
   locked = sign_in_from("203.0.113.3")
   assert locked.status_code == 429 and "locked down" in locked.text
   metrics = TestClient(gateway.metrics_app).get("/metrics").text.splitlines()

@@ -238,18 +238,22 @@ func TestBothHalves(t *testing.T) {
 	if resp := signIn(rigPassword); resp.StatusCode != 200 || resp.Request.URL.String() != gated+"x" {
 		t.Errorf("signing in through the relay ended at %s with %d", resp.Request.URL, resp.StatusCode)
 	}
-	limits := func(failures, refusals string) {
+	limit := func(failures string) {
 		t.Helper()
-		if resp, body := r.adminPost("/admin/settings", "session_days", "14", "lockdown_failures", failures, "lockdown_refusals", refusals, "lockdown_minutes", "5"); resp.StatusCode != 303 {
+		if resp, body := r.adminPost("/admin/settings", "session_days", "14", "lockdown_failures", failures, "lockdown_minutes", "5"); resp.StatusCode != 303 {
 			t.Fatalf("lockdown settings: %d %s", resp.StatusCode, body)
 		}
 	}
-	limits("1", "500")
+	limit("1")
 	// The lockdown this sets off ends open requests, sometimes this one too.
 	if got := relayed(gated + "login"); got != 200 && got != http.StatusBadGateway {
 		t.Fatalf("a login path through the relay: %d", got)
 	}
-	testkit.Eventually(t, "lockdown at relay", func() bool { return relayed(gated) == 0 })
+	// Slowly: each is denied, and enough in a minute would ban 127.0.0.1.
+	slowly := func(cond func() bool) func() bool {
+		return func() bool { time.Sleep(200 * time.Millisecond); return cond() }
+	}
+	testkit.Eventually(t, "lockdown at relay", slowly(func() bool { return relayed(gated) == 0 }))
 	expect("lockdown on another app", open+"/", 200)
 	if got := r.web("203.0.113.10", "gated.example.com", "GET", "/", "").StatusCode; got != 429 {
 		t.Errorf("web gateway during lockdown: %d", got)
@@ -260,18 +264,17 @@ func TestBothHalves(t *testing.T) {
 	r.adminPost("/admin/lockdowns/lift", "key", "net.klso.gated")
 	testkit.Eventually(t, "lockdown lifted at relay", func() bool { return relayed(gated) == 401 })
 
-	limits("100", "1")
-	// Polling has used up what 127.0.0.1 may add.
-	if got := r.web("203.0.113.11", "gated.example.com", "GET", "/", "").StatusCode; got != 401 {
-		t.Errorf("web gateway before a lockdown of everything: %d", got)
+	limit("300")
+	testkit.Eventually(t, "a ban of one address at the relay", func() bool { return relayed(gated) == 0 })
+	expect("a banned address on another app", open+"/", 0)
+	if got := fromWeb("203.0.113.11"); got != 200 {
+		t.Errorf("another address during a ban: %d", got)
 	}
-	testkit.Eventually(t, "a lockdown of everything at the relay", func() bool { return relayed(open+"/") == 0 })
 	if resp, _ := r.get(open + "/"); resp.StatusCode != 200 {
-		t.Errorf("LAN during a lockdown of everything: %d", resp.StatusCode)
+		t.Errorf("LAN during a ban of 127.0.0.1: %d", resp.StatusCode)
 	}
-	limits("100", "500")
-	r.adminPost("/admin/lockdowns/lift", "key", "internet")
-	testkit.Eventually(t, "everything open again", func() bool { return relayed(open+"/") == 200 })
+	r.adminPost("/admin/bans/lift", "address", "127.0.0.1/32")
+	testkit.Eventually(t, "the ban lifted", func() bool { return relayed(open+"/") == 200 })
 
 	// Whatever the controller stores the frontend must take, or no later
 	// change reaches it.

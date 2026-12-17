@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -281,6 +282,30 @@ func planRelay(rules []*rule, names []string, now time.Time) relayPlan {
 		p.deadlines = append(p.deadlines, r.expires)
 	}
 	return p
+}
+
+// maxRelayBans leaves the relay's CIDR limit room for rules.
+const maxRelayBans = tunnel.MaxCIDRs / 2
+
+// forRelay is every rule the relay may apply, most urgent first. All bans share
+// one filter, as a tunnel takes few; it changes as each ends.
+func (rt *routing) forRelay(now time.Time) []*rule {
+	live := []netip.Prefix{}
+	for p, until := range rt.bans {
+		if now.Add(time.Second).Before(until) {
+			live = append(live, p)
+		}
+	}
+	if len(live) == 0 {
+		return rt.relayRules
+	}
+	slices.SortFunc(live, func(a, b netip.Prefix) int {
+		return cmp.Or(rt.bans[b].Compare(rt.bans[a]), a.Addr().Compare(b.Addr()))
+	})
+	last := rt.bans[live[0]]
+	live = live[:min(len(live), maxRelayBans)]
+	bans := &rule{id: lockdownPrefix + "bans", when: &when{prefixes: live}, expires: last}
+	return append([]*rule{bans}, rt.relayRules...)
 }
 
 func (p relayPlan) timed(now time.Time) []tunnel.Filter {

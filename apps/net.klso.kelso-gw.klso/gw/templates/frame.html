@@ -17,9 +17,8 @@
   </div>
 {% endblock %}
 {% block notices %}
-  {% if closed_minutes %}
-  <div class="notice error"><b>Closed to the internet</b> for {{ closed_minutes }} more minute{{ "" if closed_minutes == 1 else "s" }}, after too many <a href="/admin/live?show=denied">denied requests</a>. The LAN is not affected.
-    <form method="post" action="/admin/lockdowns/lift"><input type="hidden" name="key" value="internet"><button>Lift</button></form></div>
+  {% if relay_closed_minutes %}
+  <div class="notice error"><b>Relay closed to new visitors</b> for {{ relay_closed_minutes }} more minute{{ "" if relay_closed_minutes == 1 else "s" }}: it was flooded with connections. Open ones carry on, and the LAN is not affected.</div>
   {% endif %}
   {% if error is defined and error %}{{ notice(error, kind="error") }}{% endif %}
 {% endblock %}

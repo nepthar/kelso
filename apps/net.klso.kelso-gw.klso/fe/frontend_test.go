@@ -172,6 +172,8 @@ func forwardAuth(c net.Conn, uri string) {
 	switch mode {
 	case "ok-nocookie":
 		send("200 OK", nil, "")
+	case "login":
+		send("200 OK", []string{"Cookie: ", "X-Kelso-Gw-Login: 1"}, "")
 	case "ok-emptycookie":
 		send("200 OK", []string{"Cookie: "}, "")
 	case "ok-identity":

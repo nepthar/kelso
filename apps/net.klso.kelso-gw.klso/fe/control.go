@@ -41,9 +41,8 @@ type configDoc struct {
 	Connectors     []connectorDoc       `json:"connectors"`
 	Rules          []ruleDoc            `json:"rules"`
 	Lockdowns      map[string]time.Time `json:"lockdowns"`
-	// ClosedUntil is the lockdown of everything: nothing from the internet is
-	// answered before it.
-	ClosedUntil time.Time `json:"closed_until"`
+	// Bans are addresses, or IPv6 /64s, and when each ban ends.
+	Bans map[string]time.Time `json:"bans"`
 }
 
 type relayDoc struct {
@@ -85,8 +84,7 @@ type routing struct {
 	connectors map[string]*connector // by server name
 	rules      []*rule
 	relayRules []*rule
-	// closedUntil is when a lockdown of everything ends.
-	closedUntil time.Time
+	bans       map[netip.Prefix]time.Time // by visitorKey
 }
 
 type connector struct {
@@ -123,9 +121,13 @@ func (f *Frontend) compile(doc []byte) (*routing, error) {
 		return nil, fmt.Errorf("the config is for domain %q, but this frontend serves %q (GW_DOMAIN)", c.Domain, f.domain)
 	}
 	rt := &routing{revision: *c.Revision, authHost: c.AuthHost, directInternet: c.DirectInternet, hosts: map[string]*route{},
-		offered: map[string]bool{}, connectors: map[string]*connector{}, closedUntil: c.ClosedUntil}
-	if !c.ClosedUntil.IsZero() {
-		rt.relayRules = append(rt.relayRules, &rule{id: lockdownPrefix + "all", when: &when{}, expires: c.ClosedUntil})
+		offered: map[string]bool{}, connectors: map[string]*connector{}, bans: map[netip.Prefix]time.Time{}}
+	for s, until := range c.Bans {
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			return nil, fmt.Errorf("ban %q is not an address range", s)
+		}
+		rt.bans[p] = until
 	}
 	if err := f.checkHost(c.AuthHost); err != nil {
 		return nil, fmt.Errorf("auth_host: %w", err)
@@ -388,7 +390,8 @@ func (f *Frontend) postDrain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	batch, rows := f.totals.drain(*req.Ack, f.instance)
-	writeJSON(w, http.StatusOK, map[string]any{"batch": batch, "rows": rows, "refused": f.refusals.take()})
+	toward, ban := f.denials.take()
+	writeJSON(w, http.StatusOK, map[string]any{"batch": batch, "rows": rows, "denied": toward, "ban": ban})
 }
 
 // entry is one visitor request in the ring. Status and the fields above it
@@ -410,7 +413,9 @@ type entry struct {
 	Blockable  bool   // whether a rule may apply to it
 	req        *request
 	routed     bool
-	locked     bool // its app was locked down
+	bucket     string // what it counts toward if denied: an app on the internet, or signInBucket
+	locked     bool   // its app was locked down
+	login      bool   // to a login path: the app's answer does not say whether it was denied
 	micros     atomic.Int64
 	bytes      atomic.Int64
 }
@@ -480,56 +485,101 @@ func (r *ring) since(after uint64, show string) []*entry {
 	return slices.DeleteFunc(out, func(e *entry) bool { return e.ID <= after })
 }
 
-// refusals counts requests from the internet that were denied, until the
-// controller takes the count toward a lockdown of everything. An address adds
-// at most refusalsEach in a window, so that it takes many to close the gateway.
-type refusals struct {
-	mu    sync.Mutex
-	start time.Time
-	by    map[netip.Prefix]int
-	n     int
+// signInBucket is where denied requests to the sign-in host count, beside apps.
+const signInBucket = "sign-in"
+
+// denials counts each denied request from the internet once: toward a lockdown
+// of the app it was for, or of domain sign-in, until its address has had its
+// share of those; from then on toward a ban of that address alone. So one
+// address cannot lock an app down, and it takes many to.
+type denials struct {
+	mu     sync.Mutex
+	start  time.Time
+	shares map[netip.Prefix]int // toward apps, since start
+	minute time.Time
+	own    map[netip.Prefix]int // toward a ban, since minute
+	// What the controller has not taken yet.
+	toward map[string]int
+	ban    map[netip.Prefix]bool
 }
 
 const (
-	refusalWindow = 10 * time.Minute
-	refusalsEach  = 20
-	maxRefused    = 4096 // addresses remembered; past it every refusal counts
+	shareWindow = 10 * time.Minute // as long as the controller's LOCKDOWN_WINDOW
+	addrShare   = 20
+	banAt       = 100 // in a minute
+	// maxAddrs bounds each map, so a flood of addresses cannot fill memory.
+	maxAddrs = 1 << 14
 )
 
-func (r *refusals) add(addr netip.Addr, now time.Time) {
-	bits := addr.BitLen()
-	if addr.Is6() {
-		bits = 64 // one visitor usually holds a whole /64
-	}
-	key, err := addr.Prefix(bits)
-	if err != nil {
+func (d *denials) add(e *entry, now time.Time) {
+	// What a rule blocks, or an app locked down refuses, is already dealt with.
+	if e.req == nil || e.Rule != "" || e.locked || !e.denied() && !e.login {
 		return
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.by == nil || now.Sub(r.start) >= refusalWindow {
-		r.by, r.start = map[netip.Prefix]int{}, now
+	from := visitorKey(e.req.addr)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.shares == nil || now.Sub(d.start) >= shareWindow {
+		d.start, d.shares = now, map[netip.Prefix]int{}
 	}
-	if seen := r.by[key]; seen >= refusalsEach {
+	if n := d.shares[from]; e.bucket != "" && n < addrShare {
+		if n > 0 || len(d.shares) < maxAddrs {
+			d.shares[from]++
+		}
+		if d.toward == nil {
+			d.toward = map[string]int{}
+		}
+		d.toward[e.bucket]++
 		return
-	} else if seen > 0 || len(r.by) < maxRefused {
-		r.by[key]++
 	}
-	r.n++
+	// A private address here is a proxy the gateway was not told of: a ban
+	// would shut out everyone behind it.
+	if e.Via == "direct" && e.req.addr.IsPrivate() {
+		return
+	}
+	if d.own == nil || now.Sub(d.minute) >= time.Minute {
+		d.minute, d.own = now, map[netip.Prefix]int{}
+	}
+	if d.own[from] == 0 && len(d.own) >= maxAddrs {
+		return
+	}
+	if d.own[from]++; d.own[from] < banAt {
+		return
+	}
+	delete(d.own, from)
+	if d.ban == nil {
+		d.ban = map[netip.Prefix]bool{}
+	}
+	if len(d.ban) < maxAddrs {
+		d.ban[from] = true
+	}
 }
 
-func (r *refusals) take() int {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	n := r.n
-	r.n = 0
-	return n
+// take returns what was counted toward each app and the addresses to ban.
+func (d *denials) take() (map[string]int, []string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	toward, ban := d.toward, []string{}
+	if toward == nil {
+		toward = map[string]int{}
+	}
+	for p := range d.ban {
+		ban = append(ban, p.String())
+	}
+	slices.Sort(ban)
+	d.toward, d.ban = nil, nil
+	return toward, ban
 }
 
-func (r *refusals) reset() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.by, r.n = nil, 0
+// visitorKey is what one visitor can be told apart by: an IPv6 host can pick
+// any address in its /64.
+func visitorKey(a netip.Addr) netip.Prefix {
+	bits := a.BitLen()
+	if a.Is6() {
+		bits = 64
+	}
+	p, _ := a.Prefix(bits)
+	return p
 }
 
 // clip keeps at most n characters of s.

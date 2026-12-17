@@ -13,7 +13,6 @@ code.select-all { user-select: all; }
 /* A card's buttons, under its table. */
 .card-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 7px 12px; border-top: 1px solid var(--strip); }
 .card-buttons form { display: inline-flex; }
-.notice form { display: inline-flex; margin-left: 8px; }
 table.kv td.field input { width: 16em; max-width: 100%; }
 td :is(input, select) { height: 22px; }
 table.rows tr[data-href] { cursor: pointer; }
