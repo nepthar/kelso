@@ -834,6 +834,7 @@ def build_admin(gw) -> FastAPI:
       and raw_relay_status.get("address") == saved_relay
       else None
     )
+    names = (relay_status or {}).get("names") or []
     return _admin_page(
       request,
       "settings.html",
@@ -858,6 +859,11 @@ def build_admin(gw) -> FastAPI:
       ),
       self_signed=self_signed,
       relay_status=relay_status,
+      certificates_ready=all(n["certificate"] == "ready" for n in names),
+      caa_ready=all(n["caa"] == "ok" for n in names),
+      relay_problems=[
+        (n["name"], problem) for n in names if (problem := _relay_problem(n))
+      ],
       relay_since=_timestamp((relay_status or {}).get("since")),
       caa_record=known.get("caa_record", ""),
       connectors=store.connectors(),

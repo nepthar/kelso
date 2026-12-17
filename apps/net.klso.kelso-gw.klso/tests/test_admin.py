@@ -1000,13 +1000,9 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend):
   assert "not connected" in page and "the relay refused &lt;b&gt;us&lt;/b&gt;" in page
   assert "has no CAA record; add &lt;it&gt;" in page and "<it>" not in page
   assert "x=&lt;y&gt;" in page and "only this gateway's ACME account" in page
-  waiting = [
-    "not checked yet",
-    "not sent until its certificate is ready",
-    "not sent until its CAA check passes",
-  ]
-  for word in ["ready", "waiting", "accepted", "pending", "refused", *waiting]:
-    assert f'<span class="mark"></span>{word}</span>' in page
+  assert "certificate needed" in page and "check CAA" in page
+  assert "home.example.com</b> — waiting for its certificate" in page
+  assert "mealie.example.com</b>" not in page
 
   routes = admin.get("/admin/routes").text
   assert "open to the relay, web gateway cloudflare" in routes
@@ -1019,6 +1015,11 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend):
   asyncio.run(gateway.sync_frontend())
   page = admin.get("/admin/settings").text
   assert "connected" in page and "2026-12-15T09:58:00Z" not in page
+  fake_frontend.relay["names"] = fake_frontend.relay["names"][:1]
+  asyncio.run(gateway.sync_frontend())
+  page = admin.get("/admin/settings").text
+  assert "certificate ready" in page and "CAA record ready" in page
+  assert "relay connected" in page and "mealie.example.com</b>" not in page
   fake_frontend.relay |= {"connected": False, "error": ""}
   asyncio.run(gateway.sync_frontend())
   page = admin.get("/admin/settings").text

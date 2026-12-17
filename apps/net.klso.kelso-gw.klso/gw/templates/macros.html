@@ -110,12 +110,6 @@
 </div>
 {%- endmacro %}
 
-{#- One fact the frontend reports in words: `good` and those in `waiting` are
-  its words for those, anything else is the reason it failed. -#}
-{% macro fact(value, good, waiting, bad) -%}
-{% if value == good %}{{ status(good, "ok") }}{% elif value in waiting %}{{ status(value, "attention") }}{% else %}{{ status(bad, "danger") }} <span class="sub">{{ value }}</span>{% endif %}
-{%- endmacro %}
-
 {#- One condition of the block dialog: unticked, its fields are disabled and
   not sent. `block` is the form to show again, or none. -#}
 {% macro condition(block, key, label, note, placeholder) -%}

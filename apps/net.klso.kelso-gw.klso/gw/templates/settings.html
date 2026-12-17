@@ -1,5 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import command_dialog, fact %}
+{% from "macros.html" import command_dialog %}
 {% from "shared.html" import card, empty, icon_button, status %}
 {% block toolbar %}{{ command_dialog("New token", "token-dialog", "plus-box-outline") }}{{ command_dialog("New web gateway", "web-gateway-dialog", "plus-box-outline") }}{% endblock %}
 {% block content %}
@@ -65,15 +65,13 @@
 <form method="post" action="/admin/settings/relay-key" data-confirm="Make a new relay key? The relay stops carrying visitors until you run the new command on it."><button>New key</button></form>
 </details>
 {% if relay_status and relay_status.names %}
-<p class="card-body">{% if relay_status.connected %}{{ status("connected", "ok") }} <span class="muted" title="{{ relay_since | when }}">to {{ relay_status.address }}, {{ relay_since | ago }}</span>{% elif relay_status.error %}{{ status("not connected", "danger") }}{% else %}{{ status("connecting", "attention") }}{% endif %}{% if relay_status.error %} <span class="sub">{{ relay_status.error }}</span>{% endif %}</p>
-<div class="scroll"><table>
-  <thead><tr><th>Name</th><th>Certificate</th>{% if not self_signed %}<th>CAA record</th>{% endif %}<th>Relay</th></tr></thead>
-  <tbody>
-  {% for n in relay_status.names %}
-  <tr><td class="name">{{ n.name }}</td><td>{{ fact(n.certificate, "ready", ["waiting"], "failed") }}</td>{% if not self_signed %}<td>{{ fact(n.caa, "ok", ["not checked yet"], "refused") }}</td>{% endif %}<td>{{ fact(n.relay, "accepted", ["pending", "not sent until its certificate is ready", "not sent until its CAA check passes"], "refused") }}</td></tr>
-  {% endfor %}
-  </tbody>
-</table></div>
+<div class="card-body">
+  <strong>{{ domain }}</strong> · {{ status("certificate ready", "ok") if certificates_ready else status("certificate needed", "attention") }}
+  {% if not self_signed %}· {{ status("CAA record ready", "ok") if caa_ready else status("check CAA", "attention") }}{% endif %}
+  · {% if relay_status.connected %}<span title="Connected to {{ relay_status.address }} since {{ relay_since | when }}">{{ status("relay connected", "attention" if relay_problems else "ok") }}</span>{% elif relay_status.error %}{{ status("not connected", "danger") }}{% else %}{{ status("connecting", "attention") }}{% endif %}
+  {% if relay_status.error %}<div class="sub">{{ relay_status.error }}</div>{% endif %}
+  {% for name, problem in relay_problems %}<div class="sub"><b>{{ name }}</b> — {{ problem }}</div>{% endfor %}
+</div>
 <p class="card-body muted">Public DNS must send each of these names, or *.{{ domain }}, to the relay's public address. At home, your own DNS can answer with this host's address instead, so visits from your network stay on it.</p>
 {% if frontend.unreachable %}<p class="card-body muted">As of its last answer: {{ frontend.unreachable }}</p>{% endif %}
 {% elif relay_status %}
