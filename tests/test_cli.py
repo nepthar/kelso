@@ -2565,25 +2565,38 @@ def test_init_human_yes_is_only_for_the_web_ui(kelso_env, fresh):
   assert not fresh.exists()
 
 
-@pytest.mark.parametrize("exit_code", [0, 3])
-def test_start_runs_the_awaited_unit_first_and_shows_its_output(kelso_env, exit_code):
+@pytest.mark.parametrize(
+  "exit_code, running, rest",
+  [(0, False, None), (3, False, "not started"), (3, True, "left running as it was")],
+  ids=["exits 0", "fails", "fails while running"],
+)
+def test_start_runs_the_awaited_unit_first_and_shows_its_output(
+  kelso_env, exit_code, running, rest
+):
   await_unit = '[run.build]\nimage = "alpine:3"\nstartup_await = true\n'
   _bundle(kelso_env, "await-app", rest=await_unit + '[run.side]\nimage = "alpine:3"\n')
+  assert kelso_env.run("load", "await-app").returncode == 0
+  if running:
+    kelso_env.set_containers(
+      [{"app_id": "await-app", "run_unit": "main", "id": "c1", "state": "running"}]
+    )
   kelso_env.docker_state.with_name("fake-await-exit").write_text(str(exit_code))
 
   started = kelso_env.run("start", "await-app")
 
-  ups = [c for c in _docker_calls(kelso_env) if c[:2] == ["compose", "up"]]
+  calls = _docker_calls(kelso_env)
+  ups = [c for c in calls if c[:2] == ["compose", "up"]]
   awaited = ["compose", "up", "--exit-code-from", "build", "--no-log-prefix", "build"]
-  (run,) = _runs(kelso_env)
-  log = (kelso_env.root / "var" / "logs" / run["log"]).read_text()
+  log = (kelso_env.root / "var" / "logs" / _runs(kelso_env)[0]["log"]).read_text()
   assert "build says hello" in started.stderr
   assert "build says hello" in log
-  if exit_code == 0:
+  if rest is None:
     assert started.returncode == 0, started.stderr
     assert ups == [awaited, ["compose", "up", "-d", "main", "side"]]
   else:
     assert started.returncode == 1
-    assert "build exited with code 3" in started.stderr
+    assert f"build exited with code 3, so the rest of await-app was {rest}" in (
+      started.stderr
+    )
     assert ups == [awaited]
-    assert ["compose", "stop"] in _docker_calls(kelso_env)
+    assert (["compose", "stop"] in calls) is not running

@@ -44,7 +44,7 @@ from kelso.lib.run_layout import (
 )
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import FAILURE, ROUTES_UNPUBLISHED, STOPPED_BY_OPERATOR
-from kelso.lib.util import now_ts
+from kelso.lib.util import now_ts, strip_terminal_codes
 
 
 def recovery_lines(app_id: AppID, issues: tuple[ConfigIssue, ...]) -> list[str]:
@@ -200,9 +200,10 @@ def _run_awaited(
         ["compose", "stop"], cwd=run_path, json_output=False, check=False, env=env
       )
     _start_failed(app, ctx)
+    rest = "left running as it was" if was_running else "not started"
     raise ValueError(
       f"{unit} exited with code {result.returncode}, so the rest of {app} was "
-      f"not started. Its output is above and in `kelso logs {app} {unit}`."
+      f"{rest}. Its output is above and in `kelso logs {app} {unit}`."
     )
 
 
@@ -272,11 +273,10 @@ def logs_text(app_id: AppID, ctx: KelsoCtx, *, tail: int) -> str:
       check=False,
       env=compose_env(app_id, ctx),
     )
-  return in_time_order(_ANSI_COLOR.sub("", captured.getvalue()))
+  # `--no-color` covers compose's own prefixes, not what a container printed.
+  return in_time_order(strip_terminal_codes(captured.getvalue()))
 
 
-# `--no-color` covers compose's own prefixes, not what a container printed.
-_ANSI_COLOR = re.compile(r"\x1b\[[0-9;]*m")
 _LOG_LINE = re.compile(r"(?P<unit>\S+\s+\| )(?P<at>\d{4}-\d\d-\d\dT\S+Z) ?")
 
 

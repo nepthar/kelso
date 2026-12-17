@@ -273,10 +273,10 @@ def test_docker_left_uncaptured_can_be_captured_for_a_block(ctx):
   ) as act:
     assert kelso.lib.docker._output_sink.get() is None
     with activity.capture_docker_output():
-      kelso.lib.docker._output_sink.get().write("compiled\n")
+      kelso.lib.docker._output_sink.get().write("\x1b[Kcompiled\x1b[0m\n")
     assert kelso.lib.docker._output_sink.get() is None
-  assert echo.getvalue() == "compiled\n"
-  assert "compiled\n" in (ctx.config.activity_root / act.log).read_text()
+  assert echo.getvalue() == "\x1b[Kcompiled\x1b[0m\n"
+  assert "\ncompiled\n" in (ctx.config.activity_root / act.log).read_text()
   with activity.Activity(ctx, "start", started_by="test"):
     assert kelso.lib.docker._output_sink.get() is not None
 
