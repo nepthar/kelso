@@ -44,7 +44,7 @@ class RouteGroup(NamedTuple):
   title: str
   note: str
   empty: str
-  apps: list[tuple[apps.App, db.Access, int]]
+  apps: list[tuple[apps.App, int]]
 
 
 def _done(to: str) -> RedirectResponse:
@@ -362,10 +362,10 @@ def build_admin(gw) -> FastAPI:
       }
     ]
     for app in routes.loaded().values():
-      access = store.access(app.id)
       for host, route in app.routes.items():
         if host == cfg.auth_host:
           continue
+        access = store.access(app.id, host)
         hosts.append(
           {
             "host": host,
@@ -460,7 +460,7 @@ def build_admin(gw) -> FastAPI:
   def _route_groups(loaded_apps, counts, tokens) -> list[RouteGroup]:
     by_maker: dict[str, list] = {}
     for app in sorted(loaded_apps.values(), key=lambda a: a.name):
-      row = (app, store.access(app.id), counts.get(app.id, 0))
+      row = (app, counts.get(app.id, 0))
       by_maker.setdefault(app.makers, []).append(row)
     groups = []
     addresses = {
@@ -494,7 +494,7 @@ def build_admin(gw) -> FastAPI:
     )
     return groups
 
-  # For each app on the internet: the ways in open to it, and what keeps
+  # For each host on the internet: the ways in open to it, and what keeps
   # the others from it.
   def _ways_in(loaded_apps) -> dict[str, tuple[list[str], list[str]]]:
     relay = (gw.frontend.status or {}).get("relay") or {}
@@ -508,18 +508,21 @@ def build_admin(gw) -> FastAPI:
     gateways = [f"web gateway {c['name']}" for c in store.connectors()]
     found = {}
     for app in loaded_apps.values():
-      access = store.access(app.id)
-      if not access.internet:
-        continue
-      reached = ["direct connections"] if store.settings.get("direct_internet") else []
-      problems = []
-      if store.settings.get("relay_address"):
-        for host in [*app.hosts, *([cfg.auth_host] if access.auth else [])]:
-          if problem := offered.get(host, "not offered yet"):
-            problems.append(f"the relay, for {host}: {problem}")
-        if not problems:
-          reached.append("the relay")
-      found[app.id] = (reached + gateways, problems)
+      for host in app.routes:
+        access = store.access(app.id, host)
+        if not access.internet:
+          continue
+        reached = (
+          ["direct connections"] if store.settings.get("direct_internet") else []
+        )
+        problems = []
+        if store.settings.get("relay_address"):
+          for name in [host, cfg.auth_host] if access.auth else [host]:
+            if problem := offered.get(name, "not offered yet"):
+              problems.append(f"the relay, for {name}: {problem}")
+          if not problems:
+            reached.append("the relay")
+        found[host] = (reached + gateways, problems)
     return found
 
   def _kelso_makers(tokens):
@@ -539,12 +542,11 @@ def build_admin(gw) -> FastAPI:
       error=error or gw.frontend.error,
       groups=_route_groups(loaded_apps, counts, tokens),
       kelso_makers=set() if web else _kelso_makers(tokens),
-      routed=len(loaded_apps)
-      if web
-      else sum(len(a.routes) for a in loaded_apps.values()),
+      route_access=store.access,
+      routed=sum(len(a.routes) for a in loaded_apps.values()),
       left=[]
       if web
-      else sorted((set(store.all_access()) | set(counts)) - set(loaded_apps)),
+      else sorted((store.apps_with_access() | set(counts)) - set(loaded_apps)),
       auth_host=cfg.auth_host,
       ways_in=_ways_in(loaded_apps) if web else {},
       lockdowns={
@@ -597,36 +599,48 @@ def build_admin(gw) -> FastAPI:
   async def admin_new_route(request: Request):
     return _new_route_page(request)
 
+  def _registered(app, host):
+    # A stale form must not act on a new owner of the same hostname.
+    found = routes.loaded().get(app)
+    return found and host != cfg.auth_host and found.routes.get(host)
+
   @admin.post("/admin/routes/auth")
-  async def set_auth(request: Request, app: str = Form(), on: int = Form()):
-    if app not in routes.loaded():
-      return _routes_page(request, f"{app} is not routed through this gateway.", 400)
-    store.set_auth(app, bool(on))
+  async def set_auth(
+    request: Request, app: str = Form(), host: str = Form(""), on: int = Form()
+  ):
+    if not _registered(app, host):
+      return _routes_page(request, "This route has changed. Reload Local Routes.", 400)
+    store.set_auth(app, host, bool(on))
     return await _pushed(request, "/admin/routes")
 
   @admin.post("/admin/routes/paused")
-  async def set_paused(request: Request, app: str = Form(), paused: int = Form()):
-    if app not in routes.loaded():
-      return _routes_page(request, f"{app} is not routed through this gateway.", 400)
-    store.set_paused(app, bool(paused))
+  async def set_paused(
+    request: Request, app: str = Form(), host: str = Form(""), paused: int = Form()
+  ):
+    if not _registered(app, host):
+      return _routes_page(request, "This route has changed. Reload Local Routes.", 400)
+    store.set_paused(app, host, bool(paused))
     return await _pushed(request, "/admin/routes")
 
   @admin.post("/admin/routes/internet")
   async def set_internet(
     request: Request,
     app: str = Form(),
+    host: str = Form(""),
     internet: int = Form(),
     internet_open: int = Form(0),
   ):
-    found = routes.loaded().get(app)
-    if not found:
+    route = _registered(app, host)
+    if not route:
       return _web_routes_page(
-        request, f"{app} is not routed through this gateway.", 400
+        request, "This route has changed. Reload Web Routes.", 400
       )
-    opens = found.open_paths or found.login_paths
-    takes_effect = store.access(app).auth and opens
+    paths = route.sign_in
     store.set_internet(
-      app, bool(internet), bool(internet and internet_open and takes_effect)
+      app,
+      host,
+      bool(internet),
+      bool(internet_open and (paths.open_paths or paths.login_paths)),
     )
     return await _pushed(request, "/admin/web-routes", _web_routes_page)
 
@@ -717,6 +731,13 @@ def build_admin(gw) -> FastAPI:
     loaded_apps = routes.loaded()
     grants = store.grants_of(aid)
     have = {g["app"] for g in grants}
+    grant_rows = []
+    for grant in grants:
+      app = loaded_apps.get(grant["app"])
+      protected = (
+        [host for host in app.routes if store.access(app.id, host).auth] if app else []
+      )
+      grant_rows.append((grant, app, protected))
     return _admin_page(
       request,
       "domain_account.html",
@@ -726,7 +747,7 @@ def build_admin(gw) -> FastAPI:
       back=ACCOUNTS,
       error=error,
       domain_account=domain_account,
-      grants=[(g, loaded_apps.get(g["app"]), store.access(g["app"])) for g in grants],
+      grants=grant_rows,
       ungranted=sorted(
         (a for a in loaded_apps.values() if a.id not in have), key=lambda a: a.name
       ),

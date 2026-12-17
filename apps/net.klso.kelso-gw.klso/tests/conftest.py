@@ -190,7 +190,7 @@ def add_mealie(gw: Gateway, auth: bool = True):
     "kelso",
   )
   if not auth:
-    gw.store.set_auth("net.klso.mealie", False)
+    gw.store.set_auth("net.klso.mealie", "mealie.example.com", False)
 
 
 def add_wiki(gw: Gateway, auth: bool = True):
@@ -198,7 +198,7 @@ def add_wiki(gw: Gateway, auth: bool = True):
     "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", None, "kelso"
   )
   if not auth:
-    gw.store.set_auth("net.klso.wiki", False)
+    gw.store.set_auth("net.klso.wiki", "wiki.example.com", False)
 
 
 def assert_our_cookie(response, name: str) -> None:

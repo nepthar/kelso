@@ -42,17 +42,26 @@ class AppCard(NamedTuple):
   others: list[AppLink]
 
 
-def app_card(app: apps.App, access: db.Access, app_account: str | None) -> AppCard:
-  app_account = app_account if access.auth else None
+def app_card(
+  app: apps.App, access, app_account: str | None, *, lan=True
+) -> AppCard | None:
+  visible = False
   links = []
   for route in app.routes.values():
-    if not route.sign_in.takes(app_account):
+    policy = access(app.id, route.host)
+    if not lan and not policy.internet:
       continue
-    signs_in_as = app_account if route.sign_in.signs_in_as_account else None
+    visible = True
+    account = app_account if policy.auth else None
+    if not route.sign_in.takes(account):
+      continue
+    signs_in_as = account if route.sign_in.signs_in_as_account else None
     # /.kelso/open signs them in afresh, so it also works after signing out
     # inside the app.
     url = f"{apps.origin(route.host)}/{'.kelso/open' if signs_in_as else ''}"
     links.append(AppLink(route.name, route.host, url, signs_in_as))
+  if not visible:
+    return None
   only = links[0] if len(links) == 1 else None
   opens = next((link for link in links if link.route == "main"), only)
   return AppCard(app, opens, [link for link in links if link is not opens])
@@ -85,15 +94,16 @@ def build_visitor(gw) -> FastAPI:
   # paused app's whole host.
   @visitor.middleware("http")
   async def closed_or_paused(request: Request, call_next):
-    app = routes.by_host(apps.norm_host(request.url.hostname))
+    host = apps.norm_host(request.url.hostname)
+    app = routes.by_host(host)
     page = request.url.path != "/stripes.css" and not request.url.path.startswith(
       "/static/"
     )
-    if app and page and _closed(request, app):
+    if app and page and _closed(request, app, host):
       return _not_on_internet(request, app, True)
     if app and page and (left := _lockdown_left(request, app.id)):
       return _locked_down(request, app.name, left)
-    if app and page and store.access(app.id).paused:
+    if app and page and store.access(app.id, host).paused:
       return app_web.message(request, f"{app.name} is paused.", 503)
     return await call_next(request)
 
@@ -116,7 +126,7 @@ def build_visitor(gw) -> FastAPI:
     ok = host in app.hosts and parts.scheme == "https" and parts.path.startswith("/")
     # An app's login page may follow it, and read //x as another site.
     ok = ok and not apps.unclear(parts.path)
-    return host if ok and store.access(app.id).auth else None
+    return host if ok and store.access(app.id, host).auth else None
 
   def _to_sign_in(request: Request, app: apps.App, ret: str) -> RedirectResponse:
     state = request.cookies.get(app_web.state_cookie) or secrets.token_urlsafe(24)
@@ -128,8 +138,8 @@ def build_visitor(gw) -> FastAPI:
 
   def _send_to_app(request: Request, session, app: apps.App, ret: str, state: str):
     host = _return_host(app, ret)
-    if not host:
-      # The app's sign-in was turned off while a password was checked.
+    if not host or _closed(request, app, host) or store.access(app.id, host).paused:
+      # The route may have changed while a password was checked.
       return app_web.message(request, "This sign-in link is not valid.", 400)
     now = time.time()
     for code in [c for c, entry in codes.items() if entry["expires"] < now]:
@@ -167,7 +177,7 @@ def build_visitor(gw) -> FastAPI:
     app = routes.by_host(host)
     if not app:
       return Response("This host has no gateway access.", status_code=401)
-    access = store.access(app.id)
+    access = store.access(app.id, host)
     lan = web.from_lan(request)
     navigating = _navigating(request)
     if not lan and not access.internet:
@@ -316,9 +326,9 @@ def build_visitor(gw) -> FastAPI:
     # No body: some TV apps crash on one where they expect the app's.
     return Response(status_code=429, headers={"Retry-After": str(wait)})
 
-  def _closed(request, app) -> bool:
+  def _closed(request, app, host) -> bool:
     lan = web.from_lan(request)
-    return not lan and not store.access(app.id).internet
+    return not lan and not store.access(app.id, host).internet
 
   def _not_on_internet(request, app, navigating):
     if not navigating:
@@ -359,9 +369,9 @@ def build_visitor(gw) -> FastAPI:
     if not _is_auth_host(request):
       return Response(status_code=404)
     found = routes.loaded().get(app)
-    if not found or not _return_host(found, ret):
+    if not found or not (host := _return_host(found, ret)):
       return app_web.message(request, "This sign-in link is not valid.", 400)
-    if _closed(request, found):
+    if _closed(request, found, host):
       return _not_on_internet(request, found, True)
     if left := _lockdown_left(request, found.id):
       return _locked_down(request, found.name, left)
@@ -436,7 +446,7 @@ def build_visitor(gw) -> FastAPI:
   async def open_app(request: Request):
     host = apps.norm_host(request.url.hostname)
     app = routes.by_host(host)
-    if not app or not store.access(app.id).auth:
+    if not app or not store.access(app.id, host).auth:
       return Response(status_code=404)
     return _to_sign_in(request, app, f"{apps.origin(host)}/")
 
@@ -465,13 +475,13 @@ def build_visitor(gw) -> FastAPI:
       return Response(status_code=404)
     return await gw.icon_response(app_id)
 
-  def _app_cards(grants) -> list[AppCard]:
+  def _app_cards(grants, lan) -> list[AppCard]:
     loaded_apps = routes.loaded()
-    cards = [
-      app_card(loaded_apps[row["app"]], store.access(row["app"]), row["app_account"])
-      for row in grants
-      if row["app"] in loaded_apps
-    ]
+    cards = []
+    for row in grants:
+      app = loaded_apps.get(row["app"])
+      if app and (card := app_card(app, store.access, row["app_account"], lan=lan)):
+        cards.append(card)
     return sorted(cards, key=lambda c: (c.app.name, c.app.id))
 
   def _home(request, error="", status=200):
@@ -496,7 +506,7 @@ def build_visitor(gw) -> FastAPI:
       settings=settings,
       domain_account=store.domain_account(aid),
       domain=cfg.domain,
-      cards=_app_cards(store.grants_of(aid)),
+      cards=_app_cards(store.grants_of(aid), web.from_lan(request)),
       sessions=store.domain_account_sessions(aid),
       this_session=session["id"],
       error=error,
@@ -530,9 +540,10 @@ def build_visitor(gw) -> FastAPI:
     if refusal := _not_our_form(request):
       return refusal
     found = routes.loaded().get(app) if app else None
-    if app and not (found and _return_host(found, ret)):
+    host = found and _return_host(found, ret)
+    if app and not host:
       return app_web.message(request, "This sign-in link is not valid.", 400)
-    if found and _closed(request, found):
+    if found and _closed(request, found, host):
       return _not_on_internet(request, found, True)
     locks = [(found.id, found.name)] if found else []
     locks.append((SIGN_IN, DOMAIN_SIGN_IN))

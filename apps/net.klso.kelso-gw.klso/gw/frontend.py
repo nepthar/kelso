@@ -42,11 +42,11 @@ def config_document(
 ) -> dict:
   hosts = []
   for app in loaded_apps.values():
-    allowed = access(app.id)
     for route in app.routes.values():
       # Stored before the sign-in host took this name: the sign-in host wins.
       if route.host == auth_host:
         continue
+      allowed = access(app.id, route.host)
       sign_in = route.sign_in
       hosts.append(
         {

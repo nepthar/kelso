@@ -321,7 +321,7 @@ path:
 - A request the app said yes to reaches it with no cookies and no account
   headers, as on an open path.
 - The check is offered to whoever reaches the app: the LAN, and the
-  internet when the app's Internet switch is on.
+  internet when the route's Internet switch is on.
 
 ## The LAN and the internet
 
@@ -356,14 +356,15 @@ for every name, the sign-in host included. Visitors through a Bouncer relay or
 a configured Cloudflare Tunnel do not need Direct internet on; the switches
 below decide for them.
 
-Each app has two switches on the gateway's Routes page, both off at first:
+Each hostname has two switches on Web Routes. Both start off. Routes of the
+same app share grants and lockdowns, but each has its own access settings.
 
 - **Internet**: off, a direct internet request (when Direct internet is on) is
   refused with `403` before any sign-in page, and a request through a web
-  gateway gets `404`. The relay is never offered the app's names, so it refuses
+  gateway gets `404`. The relay is never offered that hostname, so it refuses
   the connection. This holds for an app with its sign-in off too.
-- **Open and login paths too**: off, a visitor from the internet meets the
-  gateway's sign-in on every path of the app, open and login paths included,
+- **Public & login**: off, a visitor from the internet meets the
+  gateway's sign-in on every path of the route, open and login paths included,
   unless it carries a token the app vouches for. On, they are open to the
   internet as to the LAN, and login paths are still counted.
 

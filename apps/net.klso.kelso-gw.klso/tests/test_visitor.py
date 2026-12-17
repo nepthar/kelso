@@ -189,7 +189,7 @@ def test_a_sign_in_turned_off_during_the_password_check_leads_nowhere(gateway, v
 
   async def turn_off(name, password):
     found = await check(name, password)
-    gateway.store.set_auth("net.klso.mealie", False)
+    gateway.store.set_auth("net.klso.mealie", "mealie.example.com", False)
     return found
 
   gateway.store.check_domain_account = turn_off
@@ -356,7 +356,7 @@ def test_uppercase_host_with_port_and_clean_throttle(gateway, visitor):
 
 def test_a_paused_app_answers_that_it_is_paused_and_keeps_its_auth(gateway, visitor):
   setup_mealie(gateway)
-  gateway.store.set_paused("net.klso.mealie", True)
+  gateway.store.set_paused("net.klso.mealie", "mealie.example.com", True)
   for path in ("/", "/recipes", "/.kelso/open"):
     paused = visitor.get(f"https://{MEALIE_HOST}{path}")
     assert paused.status_code == 503 and "mealie is paused" in paused.text
@@ -365,8 +365,10 @@ def test_a_paused_app_answers_that_it_is_paused_and_keeps_its_auth(gateway, visi
   assert visitor.get(f"https://{MEALIE_HOST}/static/gw.css").status_code == 200
   assert visitor.get(f"{AUTH}/").status_code == 200
 
-  gateway.store.set_paused("net.klso.mealie", False)
-  assert gateway.store.access("net.klso.mealie") == db.Access(auth=True)
+  gateway.store.set_paused("net.klso.mealie", "mealie.example.com", False)
+  assert gateway.store.access("net.klso.mealie", "mealie.example.com") == db.Access(
+    auth=True
+  )
   assert visitor.get(f"https://{MEALIE_HOST}/.kelso/open").status_code == 302
 
 
@@ -475,7 +477,7 @@ def test_an_unclear_path_is_refused_whoever_asks(gateway, visitor):
     assert refused.status_code == 400 and refused.content == b""
   page = ask_for(visitor, "/api/../admin", accept="text/html")
   assert page.status_code == 400 and "gateway refuses" in page.text
-  gateway.store.set_auth("net.klso.mealie", False)
+  gateway.store.set_auth("net.klso.mealie", "mealie.example.com", False)
   assert ask_for(visitor, "/x/../admin").status_code == 400
 
 
@@ -549,8 +551,8 @@ def test_an_app_with_its_sign_in_off_still_counts_its_logins(gateway, visitor):
   gateway.store.put_route(
     "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", sign_in, "kelso"
   )
-  gateway.store.set_auth("net.klso.wiki", False)
-  gateway.store.set_internet("net.klso.wiki", True, False)
+  gateway.store.set_auth("net.klso.wiki", "wiki.example.com", False)
+  gateway.store.set_internet("net.klso.wiki", "wiki.example.com", True, False)
 
   for uri in ("/Users/Login", "/users/login", "/users/login/x"):
     answer = ask_for(visitor, uri, host=WIKI_HOST, **INTERNET)
@@ -611,10 +613,12 @@ def test_a_route_puts_only_plain_open_paths(gateway, api, admin, key, shown):
     refused = api.put("/api/routes/mealie", json=payload | {"sign_in": sign_in})
     assert refused.status_code == 422
   assert api.put("/api/routes/mealie", json=payload).status_code == 200
-  assert getattr(gateway.routes.by_host(MEALIE_HOST), key) == ["/api"]
+  assert getattr(
+    gateway.routes.by_host(MEALIE_HOST).routes[MEALIE_HOST].sign_in, key
+  ) == ("/api",)
 
   assert shown in admin.get("/admin/routes").text
-  gateway.store.set_auth("net.klso.mealie", False)
+  gateway.store.set_auth("net.klso.mealie", "mealie.example.com", False)
   assert shown not in admin.get("/admin/routes").text
 
 
@@ -691,7 +695,9 @@ def test_the_internet_gets_open_and_login_paths_only_when_the_operator_says(
   gateway, visitor, internet_open, open_path, login_path
 ):
   setup_open_mealie(gateway)
-  gateway.store.set_internet("net.klso.mealie", True, internet_open)
+  gateway.store.set_internet(
+    "net.klso.mealie", "mealie.example.com", True, internet_open
+  )
 
   discovery = ask_for(visitor, "/api/x", **INTERNET)
   assert discovery.status_code == open_path
@@ -834,9 +840,9 @@ def test_a_token_is_checked_wherever_the_app_is_served_and_only_a_refused_one_co
 
   page = admin.get("/admin/routes").text
   assert "the app's own tokens" in page.replace("&#39;", "'") and "/users/me" in page
-  switch = {"app": "net.klso.mealie", "internet": 1}
+  switch = {"app": "net.klso.mealie", "host": "mealie.example.com", "internet": 1}
   assert admin.post("/admin/routes/internet", data=switch).status_code == 303
-  assert not gateway.store.access("net.klso.mealie").internet_open
+  assert not gateway.store.access("net.klso.mealie", "mealie.example.com").internet_open
   assert (
     'aria-label="Open and login paths of ' not in admin.get("/admin/web-routes").text
   )
@@ -898,7 +904,7 @@ def test_each_route_of_an_app_has_its_own_sign_in(gateway, visitor):
   assert ask_for(visitor, "/health", host=admin_host).status_code == 200
   assert ask_for(visitor, "/api/x", host=admin_host).status_code == 401
   assert app.routes[admin_host].name == "admin"
-  assert app.open_paths == ["/.well-known", "/api", "/health"]
+  assert app.routes[admin_host].sign_in.open_paths == ("/health",)
   # The admin route takes any account, so the main route's list limits no one.
   assert app.accounts == []
 
@@ -1066,7 +1072,7 @@ def test_an_app_locked_down_stays_closed_to_the_internet_until_lifted(
   gateway, visitor, admin, fake_frontend
 ):
   setup_mealie(gateway)
-  gateway.store.set_internet("net.klso.mealie", True, False)
+  gateway.store.set_internet("net.klso.mealie", "mealie.example.com", True, False)
   start = forward_auth(visitor, MEALIE_HOST)
   fake_frontend.denied = {"net.klso.mealie": limits.LOCKDOWN_AT - 1, "sign-in": 1}
   asyncio.run(gateway.sync_frontend())
@@ -1095,7 +1101,7 @@ def test_an_app_locked_down_stays_closed_to_the_internet_until_lifted(
   assert post_password(visitor, start, PASSWORD, address="10.0.0.10").status_code == 303
   page = admin.get("/admin/web-routes").text
   assert "Locked down" in page and "5 more minutes" in page
-  assert 'aria-label="mealie: alert"' in page
+  assert 'aria-label="mealie.example.com: alert"' in page
 
   lift = {"key": "net.klso.mealie"}
   assert admin.post("/admin/lockdowns/lift", data=lift).status_code == 303
@@ -1106,7 +1112,7 @@ def test_an_app_locked_down_stays_closed_to_the_internet_until_lifted(
 
 def test_only_what_may_be_a_guess_counts_toward_a_lockdown(gateway, visitor):
   setup_checked_mealie(gateway)
-  gateway.store.set_internet("net.klso.mealie", True, False)
+  gateway.store.set_internet("net.klso.mealie", "mealie.example.com", True, False)
   for sent, status, counts in (
     ({"x-token": "guess"}, 401, "1"),
     ({}, 401, None),
@@ -1121,7 +1127,7 @@ def test_only_what_may_be_a_guess_counts_toward_a_lockdown(gateway, visitor):
 
 def test_an_app_that_is_down_throttles_no_one(gateway, visitor):
   setup_checked_mealie(gateway)
-  gateway.store.set_internet("net.klso.mealie", True, False)
+  gateway.store.set_internet("net.klso.mealie", "mealie.example.com", True, False)
   for n in range(limits.LIMITS[limits.Kind.LOGIN] + 5):
     sent = {"x-token": "down" if n % 2 else "broken"}
     answer = ask_for(visitor, "/items", **sent, **INTERNET)
@@ -1188,12 +1194,12 @@ def test_forward_auth_hardening_paused_admin_cookie_trailing_dot_and_fragment(
   assert res.headers["cookie"] == "app=1"
 
   # Paused apps are refused directly in /forward-auth even before the frontend swaps.
-  gateway.store.set_paused("net.klso.mealie", True)
+  gateway.store.set_paused("net.klso.mealie", "mealie.example.com", True)
   assert (
     forward_auth(visitor, MEALIE_HOST, cookie=cookie, accept="*/*").status_code == 503
   )
   assert forward_auth(visitor, MEALIE_HOST, cookie=cookie).status_code == 503
-  gateway.store.set_paused("net.klso.mealie", False)
+  gateway.store.set_paused("net.klso.mealie", "mealie.example.com", False)
 
   # Some apps read /api/login#x as /api/login. Encoded, # and ? are part of a name.
   assert ask_for(visitor, "/api/login#x", cookie=cookie).status_code == 400
@@ -1259,3 +1265,32 @@ def test_a_header_the_gateway_cannot_send_does_not_link(gateway, visitor, header
     sent.headers["location"], headers={"cookie": state_cookie(start)}
   )
   assert callback.status_code == 502
+
+
+def test_sibling_routes_enforce_separate_access(gateway, visitor):
+  setup_open_mealie(gateway)
+  store = gateway.store
+  app = "net.klso.mealie"
+  kiosk = "kiosk-mealie.example.com"
+  store.put_route(
+    "kiosk-mealie",
+    app,
+    "example.com",
+    "127.0.0.1",
+    41009,
+    "http",
+    MEALIE_SIGN_IN | {"login_paths": ["/auth/login"]},
+    "kelso",
+    "kiosk",
+  )
+  store.set_internet(app, MEALIE_HOST, True, True)
+  assert ask_for(visitor, "/auth/login", host=kiosk, **INTERNET).status_code == 403
+  assert ask_for(visitor, "/auth/login", host=kiosk).status_code == 200
+  start = forward_auth(visitor, kiosk)
+  assert visitor.get(start.headers["location"], headers=INTERNET).status_code == 403
+  store.set_internet(app, kiosk, True, False)
+  assert ask_for(visitor, "/auth/login", host=kiosk, **INTERNET).status_code == 401
+  assert ask_for(visitor, "/auth/login", **INTERNET).status_code == 200
+  store.set_paused(app, kiosk, True)
+  assert ask_for(visitor, "/auth/login", host=kiosk).status_code == 503
+  assert ask_for(visitor, "/auth/login").status_code == 200

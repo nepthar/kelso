@@ -232,11 +232,21 @@ def test_a_gateway_and_relay_serve_home_and_the_internet(tmp_path, request):
     )
   assert [r.subdomain for r in w.kelso.published_routes()] == ["gated", "lan", "open"]
   for app in ("open", "lan"):
-    w.post("/admin/routes/auth", app=f"net.klso.{app}", on=0)
+    w.post("/admin/routes/auth", app=f"net.klso.{app}", host=f"{app}.example.com", on=0)
   for app in ("open", "gated"):
-    w.post("/admin/routes/internet", app=f"net.klso.{app}", internet=1)
+    w.post(
+      "/admin/routes/internet",
+      app=f"net.klso.{app}",
+      host=f"{app}.example.com",
+      internet=1,
+    )
 
+  w.kelso.register_route(
+    RouteSpec(AppID("net.klso.open"), 8080, "kiosk-open", "example.com", name="kiosk")
+  )
   # At home, before there is a relay.
+  assert w.status("laptop", "kiosk-open.example.com") in (302, 401)
+  assert w.status("laptop", "open.example.com") == 200
   code, _, body = w.visit("laptop", "lan.example.com", "/x%20y?q=1")
   assert code == 200, body
   assert json.loads(body)["path"] == "/x%20y?q=1"
@@ -252,6 +262,7 @@ def test_a_gateway_and_relay_serve_home_and_the_internet(tmp_path, request):
     return w.status("stranger", "open.example.com") == 200
 
   eventually("the relay", reachable)
+  assert w.status("stranger", "kiosk-open.example.com") == 0
   code, _, body = w.visit("stranger", "open.example.com")
   # A private address from the relay never reaches an app, which might trust it.
   assert json.loads(body)["headers"]["X-Forwarded-For"] == "192.0.0.8"

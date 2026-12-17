@@ -354,7 +354,7 @@ def test_an_app_card_opens_main_or_the_only_route_the_account_can_use(
       sub, "a.b.notes", "example.com", "10.0.0.5", 80, "http", sign_in, "kelso", name
     )
   app = gateway.routes.loaded()["a.b.notes"]
-  card = app_card(app, gateway.store.access(app.id), app_account)
+  card = app_card(app, gateway.store.access, app_account)
 
   def url(path):
     return "https://" + path.replace("/", ".example.com/", 1)
@@ -377,7 +377,7 @@ def test_an_app_card_opens_main_or_the_only_route_the_account_can_use(
 def test_an_app_account_is_not_sent_when_the_auth_gateway_is_off(gateway):
   add_mealie(gateway, auth=False)
   app = gateway.routes.loaded()[MEALIE]
-  card = app_card(app, gateway.store.access(MEALIE), "nobody")
+  card = app_card(app, gateway.store.access, "nobody")
   assert card.opens.url == f"https://{MEALIE_HOST}/" and card.opens.app_account is None
 
 
@@ -441,3 +441,18 @@ def test_admin_takes_only_an_account_the_app_can_be_told(
   uid = asyncio.run(gateway.store.add_domain_account("jo", "Jo", PASSWORD))
   form = {"domain_account": uid, "app": "net.klso.a", "app_account": app_account}
   assert admin.post("/admin/grants", data=form).status_code == status
+
+
+def test_visitor_cards_only_link_to_published_hosts_on_the_internet(gateway):
+  store = gateway.store
+  for sub, name in [("notes", "main"), ("admin-notes", "admin")]:
+    store.put_route(
+      sub, "a.b.notes", "example.com", "10.0.0.5", 80, "http", None, "kelso", name
+    )
+  app = gateway.routes.loaded()["a.b.notes"]
+  assert app_card(app, store.access, None, lan=False) is None
+  store.set_internet(app.id, "notes.example.com", True, False)
+  card = app_card(app, store.access, None, lan=False)
+  assert card.opens.host == "notes.example.com"
+  assert not card.others
+  assert app_card(app, store.access, None).others[0].host == "admin-notes.example.com"

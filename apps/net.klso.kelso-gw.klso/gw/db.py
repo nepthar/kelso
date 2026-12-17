@@ -94,7 +94,7 @@ class Store:
     # RouteCache compares this; bump it on any route or app change.
     self.routes_version = 0
     self.settings: dict = dict(DEFAULTS)
-    self._access: dict[str, Access] = {}
+    self._access: dict[tuple[str, str], Access] = {}
     self._written: dict[int, float] = {}
     self.connect()
 
@@ -120,7 +120,7 @@ class Store:
       {row["name"]: row["value"] for row in self.q("SELECT * FROM settings")}
     )
     self._access = {
-      row["app"]: Access(
+      (row["app"], row["host"]): Access(
         bool(row["auth"]),
         bool(row["paused"]),
         bool(row["internet"]),
@@ -221,36 +221,49 @@ class Store:
     self._notify_ended()
     return removed
 
-  def all_access(self):
-    return dict(self._access)
+  def apps_with_access(self):
+    return {app for app, host in self._access}
 
-  def access(self, app) -> Access:
-    return self._access.get(app, Access())
+  def access(self, app, host) -> Access:
+    return self._access.get((app, host), Access())
 
-  def _set_access(self, app, access: Access):
+  def _set_access(self, app, host, access: Access):
     self.q(
-      "INSERT OR REPLACE INTO access (app, auth, paused, internet, internet_open)"
-      " VALUES (?, ?, ?, ?, ?)",
+      "INSERT OR REPLACE INTO access (app, host, auth, paused, internet, internet_open)"
+      " VALUES (?, ?, ?, ?, ?, ?)",
       app,
+      host,
       *map(int, access),
     )
-    self._access[app] = access
+    self._access[app, host] = access
 
-  def set_auth(self, app, on: bool):
+  def set_auth(self, app, host, on: bool):
     with self._tx():
-      access = self.access(app)._replace(auth=on)
-      self._set_access(app, access if on else access._replace(internet_open=False))
+      access = self.access(app, host)._replace(auth=on)
+      self._set_access(
+        app, host, access if on else access._replace(internet_open=False)
+      )
       if not on:
-        self.end_app_sign_ins(app)
+        self.q("DELETE FROM host_links WHERE app = ? AND host = ?", app, host)
+        self.q(
+          "UPDATE app_sessions SET visitor_session_id = NULL WHERE app = ? AND host = ?",
+          app,
+          host,
+        )
+        self._notify_ended()
 
-  def set_paused(self, app, paused: bool):
-    with self._tx():
-      self._set_access(app, self.access(app)._replace(paused=paused))
+  def set_paused(self, app, host, paused: bool):
+    self._set_access(app, host, self.access(app, host)._replace(paused=paused))
 
-  def set_internet(self, app, internet: bool, internet_open: bool):
-    with self._tx():
-      access = self.access(app)._replace(internet=internet, internet_open=internet_open)
-      self._set_access(app, access)
+  def set_internet(self, app, host, internet: bool, internet_open: bool):
+    access = self.access(app, host)
+    self._set_access(
+      app,
+      host,
+      access._replace(
+        internet=internet, internet_open=internet and access.auth and internet_open
+      ),
+    )
 
   def end_app_sign_ins(self, app):
     with self._tx():
@@ -262,7 +275,9 @@ class Store:
       self.q("DELETE FROM grants WHERE app = ?", app)
       self.q("DELETE FROM access WHERE app = ?", app)
       self.q("DELETE FROM app_sessions WHERE app = ?", app)
-      self._access.pop(app, None)
+      for key in list(self._access):
+        if key[0] == app:
+          del self._access[key]
 
   def domain_accounts(self):
     return self.q(

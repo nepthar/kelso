@@ -35,7 +35,7 @@ def test_startup_with_no_apps_sends_the_sign_in_host_and_direct_internet_off(
 
 def test_an_open_app_on_the_internet_is_not_asked_about(gateway, fake_frontend):
   add_wiki(gateway, auth=False)
-  gateway.store.set_internet("net.klso.wiki", True, False)
+  gateway.store.set_internet("net.klso.wiki", "wiki.example.com", True, False)
   asyncio.run(gateway.push())
   assert hosts(fake_frontend)["wiki.example.com"] == {
     "host": "wiki.example.com",
@@ -60,8 +60,8 @@ def test_an_open_app_is_asked_about_only_for_its_logins(
   gateway.store.put_route(
     "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", sign_in, "kelso"
   )
-  gateway.store.set_auth("net.klso.wiki", False)
-  gateway.store.set_internet("net.klso.wiki", internet, False)
+  gateway.store.set_auth("net.klso.wiki", "wiki.example.com", False)
+  gateway.store.set_internet("net.klso.wiki", "wiki.example.com", internet, False)
   asyncio.run(gateway.push())
   wiki = hosts(fake_frontend)["wiki.example.com"]
   assert (wiki["ask"], wiki["auth"], wiki["take"]) == (ask, False, [])
@@ -72,7 +72,7 @@ def test_an_app_takes_its_sign_in_headers_only_from_the_gateway(
   gateway, fake_frontend, auth
 ):
   add_mealie(gateway, auth=auth)
-  gateway.store.set_internet("net.klso.mealie", True, False)
+  gateway.store.set_internet("net.klso.mealie", "mealie.example.com", True, False)
   asyncio.run(gateway.push())
   mealie = hosts(fake_frontend)["mealie.example.com"]
   assert mealie["upstream"] == "http://host.docker.internal:41003"
@@ -82,7 +82,7 @@ def test_an_app_takes_its_sign_in_headers_only_from_the_gateway(
 
 def test_a_paused_app_is_marked_paused(gateway, fake_frontend):
   add_mealie(gateway)
-  gateway.store.set_paused("net.klso.mealie", True)
+  gateway.store.set_paused("net.klso.mealie", "mealie.example.com", True)
   asyncio.run(gateway.push())
   assert hosts(fake_frontend)["mealie.example.com"]["paused"]
 
@@ -93,12 +93,12 @@ def test_a_refusal_is_shown_where_the_change_was_made_and_not_resent(
   add_mealie(gateway)
   asyncio.run(gateway.push())
   fake_frontend.refusal = "mealie.example.com is not under example.com"
-  data = {"app": "net.klso.mealie", "on": 0}
+  data = {"app": "net.klso.mealie", "host": "mealie.example.com", "on": 0}
   refused = admin.post("/admin/routes/auth", data=data)
   assert refused.status_code == 502
   assert "the frontend refused it and keeps what it had" in refused.text
   assert "mealie.example.com is not under example.com" in refused.text
-  assert not gateway.store.access("net.klso.mealie").auth
+  assert not gateway.store.access("net.klso.mealie", "mealie.example.com").auth
   assert hosts(fake_frontend)["mealie.example.com"]["auth"]
   for page in ("/admin/status", "/admin/rules"):
     assert "keeps what it had" in admin.get(page).text

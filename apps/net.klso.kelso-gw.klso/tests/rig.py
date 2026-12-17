@@ -49,8 +49,8 @@ for name, auth, internet, sign_in in (
   gw.store.put_route(
     name, app, cfg.domain, app_host, int(app_port), "http", sign_in, "kelso"
   )
-  gw.store.set_auth(app, auth)
-  gw.store.set_internet(app, internet, auth)
+  gw.store.set_auth(app, f"{name}.{cfg.domain}", auth)
+  gw.store.set_internet(app, f"{name}.{cfg.domain}", internet, auth)
 rig_account = asyncio.run(
   gw.store.add_domain_account("rig", "Rig", rig["RIG_PASSWORD"])
 )

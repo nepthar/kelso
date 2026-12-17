@@ -50,7 +50,7 @@ On Docker Desktop a socket cannot be mounted into a container. Set
 `kelso config kelso-gw sign_in_api_address=host.docker.internal:9801`.
 Every visitor there arrives from Docker's own address, so every visitor,
 yours included, is from the internet: turn on Direct internet under Settings,
-and each app's Internet switch on Web Routes.
+and each route's Internet switch on Web Routes.
 
 The admin page can also route to something kelso does not run, such as
 another machine: a name, an address, a port and http or https. Over https the
@@ -91,9 +91,9 @@ settings have an exception list for that.
 ## A link everyone at home can open
 
 Use the DNS and certificate setup above even if you only serve the LAN.
-On Web Routes, leave **Internet** off. New apps start with **Auth gateway**
+On Web Routes, leave **Internet** off. New routes start with **Auth gateway**
 on. For a shared page anyone at home can open, turn **Auth gateway** off
-for that app on Local Routes. An app can still ask for its own login.
+for that route on Local Routes. An app can still ask for its own login.
 
 Try the HTTPS name from a second device on your network. Check that the
 certificate is accepted and that you reach the page you intended. These
@@ -113,7 +113,7 @@ protocol](../../docs/sign-in.md#the-lan-and-the-internet) has the details.
 **Direct internet**, under Settings, is off at first. Off, a visitor from the
 internet who connects straight to this host's ports 80 and 443, as through a
 forwarded router port, gets a page saying the gateway serves only its own
-network this way, sign-in host included. On, each app's Internet switch
+network this way, sign-in host included. On, each route's Internet switch
 decides. On Docker Desktop every visitor looks like this.
 
 ### Through a Bouncer relay
@@ -154,7 +154,7 @@ before raising the limit.
 5. Point public DNS at the relay: `*.<domain>` as an A record, and AAAA if it
    has IPv6, both "DNS only", not proxied. Keep [your own network's
    DNS](#at-home-dns-picks-the-way-in) answering with this host's address.
-6. On Web Routes, turn on **Internet** for each app to publish. Nothing is offered
+6. On Web Routes, turn on **Internet** for each route to publish. Nothing is offered
    to the relay before that.
 
 **New key** replaces the key, for instance if the command was seen by someone it
@@ -164,7 +164,7 @@ publishes nothing: the relay also asks for a certificate for each name.
 
 Settings summarizes certificates, CAA and the relay for the domain. Only
 names that need attention appear underneath, each with a reason. Turning
-an app's Internet switch off
+a route's Internet switch off
 withdraws its name and ends the connections it has open from the internet.
 
 A visitor through a relay is always from the internet, whatever address the
@@ -176,7 +176,7 @@ does not trust a relay's word for it.
 
 New web gateway, on Settings, makes a name that identifies your tunnel, and
 shows what to type into Cloudflare: the service, and an **Origin Server Name**
-under the tunnel's TLS settings. Give the tunnel a public hostname for each app
+under the tunnel's TLS settings. Give the tunnel a public hostname for each route
 with its Internet switch on, and one for the sign-in host. Connecting it
 publishes nothing by itself. Treat the Origin Server Name as a secret: a
 visitor who knows it can claim any address from the internet, never the LAN.
@@ -272,26 +272,31 @@ Seven pages
   told from the internet, and no rule applies to direct visitors; Live shows
   them as "LAN or internet".
 - **Local Routes** lists each hostname, route name and description, grouped
-  by who added it. Pause and authentication apply to the whole app. Remove
-  manually added routes here. Kelso manages its own routes.
-  Turning an app's auth gateway off signs out its visitors. An app's open and
-  login paths (its bundle's `[sign_in.<route>] open_paths` and `login_paths`)
+  by app. Pause and authentication apply to the selected hostname on both
+  networks. Turning off the auth gateway ends sign-ins on that hostname
+  and clears its **Public & login** setting. Pausing keeps sign-ins.
+  Kelso manages its own routes. Remove manually added routes here.
+  A route's open and login paths (its bundle's `[sign_in.<route>] open_paths` and `login_paths`)
   appear in the route status dialog. Requests there
   skip sign-in, and requests to login paths are counted. Where a route's bundle has a `check`, a request
   carrying the app's own token also skips sign-in once the app has said the
   token is real; each token the app refuses is counted like a login path request. Paths are matched in lower case. A path the app might
   read as another, such as `/api/../admin` or `/api/logi%6E`, is refused with
   `400` whoever asks, except on an app with its sign-in off
-  and no login paths, which skips the gateway service. Pause stops anyone reaching an app until you resume it,
-  and visitors see that it is paused. Pausing an app and turning its auth gateway
-  on each end the connections it has open.
-- **Web Routes** controls internet access per app. By default a visitor from the internet is
-  refused before any sign-in page. On, a request carrying a token the app
-  accepts on its `check` passes from the internet as from the LAN. For an app
-  with its auth gateway on and open or login paths, a second switch, "Public & login", decides whether the internet gets them or meets the sign-in
-  there. A visitor from the LAN always gets them. [The sign-in protocol](../../docs/sign-in.md#the-lan-and-the-internet)
-  says how a request is sorted. An app served to the internet before this
-  switch existed is not served there until you turn it on.
+  and no login paths, which skips the gateway service. Pausing a route or
+  turning its auth gateway on ends its open connections.
+- **Web Routes** controls internet access by hostname. For example, publish
+  `mealie.example.com` and keep `kiosk-mealie.example.com` on the LAN.
+  With **Internet** off, the gateway refuses internet requests before sign-in.
+  With it on, a token the app accepts on its `check` passes as on the LAN.
+  For protected routes, **Public & login** lets internet visitors reach the
+  route's declared public and login paths without gateway sign-in. LAN
+  visitors always get those paths. See [the sign-in protocol](../../docs/sign-in.md#the-lan-and-the-internet).
+
+  Upgrading copies the app's settings to each registered hostname. Settings
+  survive restarts for the same app and hostname. A new hostname or a new
+  owner starts protected, unpaused and LAN-only. Grants and app lockdowns
+  still cover the whole app.
 - **Domain accounts**: every one, with deactivate and delete. A
   deactivated one is signed out everywhere and cannot sign in; its grants are
   kept. An account's own page has its owner, a button that makes a new
@@ -345,7 +350,7 @@ kelso route add-provider den --kind kelso_gw_remote
 kelsod here reaches the other host as the user it runs as, with that user's
 ssh key, which the other host must accept.
 
-Each app's **auth gateway** switch, on for a new route:
+Each route's **auth gateway** switch, on for a new route:
 
 - **off**: visitors pass straight to the app, and to its own sign-in if it
   has one.

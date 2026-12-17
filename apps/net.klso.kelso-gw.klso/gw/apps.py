@@ -127,9 +127,6 @@ class App:
   # By host.
   routes: dict[str, Route] = field(default_factory=dict)
 
-  def _all(self, key: str) -> list[str]:
-    return sorted({x for r in self.routes.values() for x in getattr(r.sign_in, key)})
-
   @property
   def signs_in_as_account(self):
     return any(r.sign_in.signs_in_as_account for r in self.routes.values())
@@ -144,19 +141,6 @@ class App:
     signed_in = [r.sign_in for r in self.routes.values()]
     listed = [s.accounts for s in signed_in if s.signs_in_as_account]
     return sorted(set().union(*listed)) if all(listed) else []
-
-  @property
-  def open_paths(self):
-    return self._all("open_paths")
-
-  @property
-  def login_paths(self):
-    return self._all("login_paths")
-
-  @property
-  def check_paths(self):
-    checks = (r.sign_in.check for r in self.routes.values())
-    return sorted({check.path for check in checks if check})
 
   @property
   def makers(self):
