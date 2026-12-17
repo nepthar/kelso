@@ -829,7 +829,9 @@ def test_a_token_is_checked_wherever_the_app_is_served_and_only_a_refused_one_co
   switch = {"app": "net.klso.mealie", "internet": 1}
   assert admin.post("/admin/routes/internet", data=switch).status_code == 303
   assert not gateway.store.access("net.klso.mealie").internet_open
-  assert "open and login paths too" not in admin.get("/admin/routes").text
+  assert (
+    'aria-label="Open and login paths of ' not in admin.get("/admin/web-routes").text
+  )
 
   assert ask_for(visitor, "/items", **INTERNET, **good).status_code == 200
   for n in range(6):
@@ -1084,14 +1086,15 @@ def test_an_app_locked_down_stays_closed_to_the_internet_until_lifted(
   assert refused.status_code == 429 and refused.content == b""
   assert int(refused.headers["retry-after"]) == 300
   assert post_password(visitor, start, PASSWORD, address="10.0.0.10").status_code == 303
-  page = admin.get("/admin/routes").text
+  page = admin.get("/admin/web-routes").text
   assert "Locked down" in page and "5 more minutes" in page
+  assert 'aria-label="mealie: alert"' in page
 
   lift = {"key": "net.klso.mealie"}
   assert admin.post("/admin/lockdowns/lift", data=lift).status_code == 303
   assert fake_frontend.config["lockdowns"] == {}
   assert ask_for(visitor, "/", **INTERNET).status_code == 401
-  assert "Locked down" not in admin.get("/admin/routes").text
+  assert "Locked down" not in admin.get("/admin/web-routes").text
 
 
 def test_only_a_token_the_app_refuses_counts_toward_its_lockdown(gateway, visitor):

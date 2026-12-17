@@ -14,7 +14,6 @@ import apps
 
 log = logging.getLogger("kelso.gw")
 HOUR = 3600
-DAY = 86400
 FLUSH_SECONDS = 60
 GRAPH_WIDTH, GRAPH_HEIGHT = 1000, 100
 CLASSES = ("2xx", "3xx", "4xx", "5xx")
@@ -28,12 +27,10 @@ def _label(value: str) -> str:
   return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
 
 
-class Window(NamedTuple):
-  label: str
+class Minute(NamedTuple):
   requests: int
   errors: int
-  failed_sign_ins: int
-  lockouts: int
+  throttled: int
 
 
 # Under two readings there is no `line`; `only` holds the one reading, if any.
@@ -64,15 +61,47 @@ class Metrics:
     self.throttled: Counter = Counter()
     self.lockouts = 0
     self.lockdowns = 0
-    self._lockout_times: deque = deque()
+    self._seconds: deque = deque(maxlen=60)
+    self._connections: deque = deque(maxlen=301)
+    self._auth_log: deque | None = None
     self.traffic: dict[tuple[int, str, str], list[int]] = {}
     self.fetch = self._ask_kelsod
+
+  def _bucket(self, now):
+    second = int(now)
+    if not self._seconds or self._seconds[-1][0] != second:
+      self._seconds.append((second, Counter()))
+    return self._seconds[-1][1]
+
+  def minute(self, now):
+    totals = Counter()
+    for second, counts in self._seconds:
+      if second > int(now) - 60:
+        totals.update(counts)
+    return Minute(totals["requests"], totals["errors"], totals["throttled"])
+
+  def sample_relay(self, now, relay):
+    if not relay or "active" not in relay:
+      self._connections.clear()
+      return
+    point = (int(now), relay["active"])
+    if self._connections and self._connections[-1][0] == point[0]:
+      self._connections.pop()
+    self._connections.append(point)
+
+  def relay_graph(self, now):
+    points = [(t, n) for t, n in self._connections if t >= now - 300]
+    return _graph("Relay connections", points, now - 300, now)
 
   # Rows the frontend drained: counts by client, host, app and status class.
   def count(self, rows: list[dict], now: float) -> None:
     hour = int(now) // HOUR * HOUR
+    bucket = self._bucket(now)
     for row in rows:
       n, cls = row["count"], row["class"]
+      bucket["requests"] += n
+      if cls == "5xx":
+        bucket["errors"] += n
       app = apps.app_name(row["app"]) if row["app"] else "-"
       self.requests[(app, cls if cls in CLASSES else "2xx")] += n
       counts = self.traffic.setdefault((hour, row["client"], row["host"]), [0, 0])
@@ -81,23 +110,36 @@ class Metrics:
 
   def attempt(self, kind, outcome, address, app=None, name=None) -> None:
     self.attempts[(kind, outcome)] += 1
-    # Refused attempts get no row: nothing limits how many a locked-out address sends.
+    # Preserve order even when several attempts arrive in the same second.
+    # Keep throttled attempts in memory only: a locked-out client can flood them.
+    self.auth_log().appendleft(
+      dict(
+        t=int(time.time()),
+        kind=kind,
+        address=address,
+        app=app,
+        name=name,
+        outcome=outcome,
+      )
+    )
     if outcome != "refused":
       self._store.add_sign_in_attempt(kind, address, app, name, outcome)
+
+  def auth_log(self):
+    if self._auth_log is None:
+      self._auth_log = deque(self._store.recent_sign_ins(), maxlen=20)
+    return self._auth_log
 
   # Every 429 the gateway answers itself, by app name, ADMIN or DOMAIN_SIGN_IN.
   def throttle(self, app: str) -> None:
     self.throttled[app] += 1
+    self._bucket(time.time())["throttled"] += 1
 
   def lockdown(self) -> None:
     self.lockdowns += 1
 
   def lockout(self) -> None:
-    now = time.time()
     self.lockouts += 1
-    self._lockout_times.append(now)
-    while self._lockout_times[0] < now - DAY:
-      self._lockout_times.popleft()
 
   async def flush(self, now: float) -> None:
     counts, self.traffic = self.traffic, {}
@@ -146,21 +188,6 @@ class Metrics:
       f"gw_visitor_sessions {self._store.live_visitor_session_count()}",
     ]
     return "\n".join(out) + "\n"
-
-  def windows(self, now: float) -> list[Window]:
-    found = []
-    for label, span in (("Last hour", HOUR), ("Last 24 hours", DAY)):
-      requests, errors = self._store.traffic_totals(int(now - span) // HOUR * HOUR)
-      found.append(
-        Window(
-          label,
-          requests,
-          errors,
-          self._store.failed_sign_in_count(now - span),
-          sum(t >= now - span for t in self._lockout_times),
-        )
-      )
-    return found
 
   def _ask_kelsod(self) -> dict:
     if not self._socket:

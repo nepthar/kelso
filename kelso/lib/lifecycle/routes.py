@@ -89,7 +89,8 @@ def register_app_routes(run_data: AppRunData, ctx: KelsoCtx) -> None:
         subdomain=route.subdomain,
         domain=domain,
         scheme=route.scheme,
-        sign_in=run_data.sign_ins.get(route_name),
+        desc=run_data.route_specs[route_name].desc,
+        sign_in=run_data.route_specs[route_name].sign_in,
       )
     )
     logger.info(

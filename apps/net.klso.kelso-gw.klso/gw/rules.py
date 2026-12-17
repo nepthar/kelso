@@ -178,6 +178,7 @@ def _shown(row, now: float, live: dict) -> dict:
   return {
     "id": row["id"],
     "note": row["note"],
+    "lasts": row["lasts"],
     "when": when,
     "summary": summary(when),
     "created": rfc3339(row["created"]),
@@ -225,35 +226,68 @@ async def preview(gw, when) -> dict:
 
 
 # Returns the rule and, when the frontend did not take it, why.
-async def add(gw, when, note: str, lasts: str, by: str) -> tuple[dict, str]:
+async def add(
+  gw, when, note: str, lasts: str, by: str, *, edit_id: str = ""
+) -> tuple[dict, str]:
   when, note = normalise(when), note.strip()
   if len(note) > LONGEST:
     raise ValueError(f"A note is at most {LONGEST} characters.")
-  if lasts not in LASTS:
+  if lasts not in LASTS and not (edit_id and lasts == "keep"):
     raise ValueError(f"lasts is {', '.join(LASTS)}.")
   try:
     seen = await preview(gw, when)
   except frontend.Unreachable as e:
     raise RuntimeError(f"Nothing was blocked: {e}.") from e
-  # No await from the count to the insert, so two adds cannot both pass.
+  # Check the state after preview. No await between the check and the write.
   store, now = gw.store, time.time()
-  if store.one(f"SELECT count(*) FROM rules WHERE {ACTIVE}", now)[0] >= MOST_ACTIVE:
+  if edit_id:
+    current = store.one("SELECT * FROM rules WHERE id = ?", edit_id)
+    if not current:
+      raise NotFound(f"There is no rule {edit_id}.")
+    if current["ended_at"] is not None or (
+      current["expires_at"] is not None and current["expires_at"] <= now
+    ):
+      raise Conflict(f"The rule {edit_id} is no longer active.")
+  elif store.one(f"SELECT count(*) FROM rules WHERE {ACTIVE}", now)[0] >= MOST_ACTIVE:
     raise ValueError(f"There are {MOST_ACTIVE} active rules: end one first.")
-  rid = "r-" + secrets.token_hex(4)
-  seconds = LASTS[lasts]
-  store.q(
-    'INSERT INTO rules (id, note, "when", created, created_by, expires_at)'
-    " VALUES (?, ?, ?, ?, ?, ?)",
-    rid,
-    note,
-    json.dumps(when),
-    now,
-    by,
-    None if seconds is None else now + seconds,
-  )
+  if lasts == "keep":
+    lasts, expires = current["lasts"], current["expires_at"]
+  else:
+    seconds = LASTS[lasts]
+    expires = None if seconds is None else now + seconds
+  if edit_id:
+    rid = edit_id
+    store.q(
+      'UPDATE rules SET note = ?, "when" = ?, lasts = ?, expires_at = ? WHERE id = ?',
+      note,
+      json.dumps(when),
+      lasts,
+      expires,
+      rid,
+    )
+  else:
+    rid = "r-" + secrets.token_hex(4)
+    store.q(
+      'INSERT INTO rules (id, note, "when", created, created_by, expires_at, lasts)'
+      " VALUES (?, ?, ?, ?, ?, ?, ?)",
+      rid,
+      note,
+      json.dumps(when),
+      now,
+      by,
+      expires,
+      lasts,
+    )
   _prune(store, now)
   problem = await gw.push()
   return _one(gw, rid) | {"preview": seen}, problem
+
+
+async def reapply(gw, rid: str, by: str) -> tuple[dict, str]:
+  previous = _one(gw, rid)
+  if previous["state"] == "active":
+    raise Conflict(f"The rule {rid} is still active.")
+  return await add(gw, previous["when"], previous["note"], previous["lasts"], by)
 
 
 def _prune(store, now: float) -> None:
@@ -296,7 +330,7 @@ async def requests(
   host = host.strip().lower()
   kept = [
     r
-    for r in found
+    for r in found["requests"]
     if (not host or r["host"] == host)
     and (not blocked or r.get("rule"))
     and (net is None or _from(r["client"], net))

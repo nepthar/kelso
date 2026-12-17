@@ -115,6 +115,7 @@ class Route:
   host: str
   # Its name in the app's manifest.
   name: str
+  desc: str
   upstream: str
   made_by: str
   sign_in: SignIn
@@ -338,6 +339,7 @@ class RouteCache:
       app.routes[host] = Route(
         host,
         row["name"],
+        row["desc"],
         _upstream(row),
         row["made_by"],
         SignIn.stored(json.loads(row["sign_in"])),

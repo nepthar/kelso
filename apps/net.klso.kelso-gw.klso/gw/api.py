@@ -76,6 +76,7 @@ class RulePayload(PreviewPayload):
 class RoutePayload(BaseModel):
   app: str
   name: str = "main"
+  desc: str = ""
   domain: str
   address: str
   port: int
@@ -204,6 +205,7 @@ def build_api_router(gw) -> APIRouter:
       body.sign_in.model_dump() if body.sign_in else None,
       made_by=who,
       name=body.name,
+      desc=body.desc,
     )
     kelsod.clear_cache(app)
     return await _pushed(gw)

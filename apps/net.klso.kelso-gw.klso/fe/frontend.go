@@ -260,6 +260,9 @@ func (f *Frontend) serveVisitor(w http.ResponseWriter, r *http.Request) {
 		f.openMu.Unlock()
 	}()
 	t := &tracker{ResponseWriter: w, f: f, e: v.entry}
+	if rt != nil {
+		t.sent = rt.sent[v.host]
+	}
 	defer t.finish()
 	f.route(t, r.WithContext(ctx), v, rt)
 }
@@ -276,6 +279,21 @@ func (f *Frontend) swap(rt *routing) {
 				r.count = old.rules[i].count
 			}
 		}
+	}
+	// Carry counters across configuration changes, including writes from
+	// streams that started with the previous routing.
+	old := f.routing.Load()
+	rt.sent = make(map[string]*atomic.Int64, len(rt.hosts)+1)
+	track := func(host string) {
+		if old != nil && old.sent[host] != nil {
+			rt.sent[host] = old.sent[host]
+		} else {
+			rt.sent[host] = new(atomic.Int64)
+		}
+	}
+	track(rt.authHost)
+	for host := range rt.hosts {
+		track(host)
 	}
 	f.routing.Store(rt)
 	now := time.Now()
@@ -799,6 +817,7 @@ type tracker struct {
 	e         *entry
 	status    int
 	published bool
+	sent      *atomic.Int64
 }
 
 func (t *tracker) WriteHeader(code int) {
@@ -813,8 +832,15 @@ func (t *tracker) Write(p []byte) (int, error) {
 		t.status = http.StatusOK
 	}
 	n, err := t.ResponseWriter.Write(p)
-	t.e.bytes.Add(int64(n))
+	t.wrote(n)
 	return n, err
+}
+
+func (t *tracker) wrote(n int) {
+	t.e.bytes.Add(int64(n))
+	if t.sent != nil {
+		t.sent.Add(int64(n))
+	}
 }
 
 func (t *tracker) Flush() {
@@ -832,7 +858,7 @@ func (t *tracker) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	}
 	t.status = http.StatusSwitchingProtocols
 	t.publish()
-	return &countingConn{Conn: c, n: &t.e.bytes}, brw, nil
+	return &countingConn{Conn: c, tracker: t}, brw, nil
 }
 
 func (t *tracker) Unwrap() http.ResponseWriter { return t.ResponseWriter }
@@ -858,11 +884,11 @@ func (t *tracker) finish() {
 
 type countingConn struct {
 	net.Conn
-	n *atomic.Int64
+	tracker *tracker
 }
 
 func (c *countingConn) Write(p []byte) (int, error) {
 	n, err := c.Conn.Write(p)
-	c.n.Add(int64(n))
+	c.tracker.wrote(n)
 	return n, err
 }

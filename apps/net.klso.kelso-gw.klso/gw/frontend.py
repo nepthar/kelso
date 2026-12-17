@@ -176,7 +176,7 @@ class Frontend:
 
   # A cursor is "" or the one the last call returned. It names the instance:
   # a restarted frontend numbers its requests from 1 again.
-  def recent(self, cursor: str) -> tuple[list[dict], str]:
+  def recent(self, cursor: str) -> tuple[dict, str]:
     instance, _, after = cursor.partition(":")
     found = self.call("GET", f"/recent?after={after or 0}")
     if found["instance"] != instance:
@@ -184,4 +184,4 @@ class Frontend:
         found = self.call("GET", "/recent")
       after = 0
     last = max((r["id"] for r in found["requests"]), default=int(after or 0))
-    return found["requests"], f"{found['instance']}:{last}"
+    return found, f"{found['instance']}:{last}"

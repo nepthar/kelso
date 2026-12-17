@@ -683,12 +683,19 @@ func TestStreamsThroughAuth(t *testing.T) {
 	events := bufio.NewReader(resp.Body)
 	start := time.Now()
 	var arrivals []time.Duration
+	var previous float64
 	for range 3 {
 		if _, err := events.ReadString('\n'); err != nil {
 			t.Fatal(err)
 		}
 		events.ReadString('\n')
 		arrivals = append(arrivals, time.Since(start))
+		_, snapshot := h.controlCall("GET", "/recent", nil)
+		sent := snapshot["sent"].(map[string]any)[sni].(float64)
+		if sent <= previous {
+			t.Errorf("stream byte counter did not advance: %v to %v", previous, sent)
+		}
+		previous = sent
 		if len(arrivals) == 1 && h.recentFor("/fa/ok-identity/sse") == nil {
 			t.Error("a stream is not in /recent while it runs")
 		}

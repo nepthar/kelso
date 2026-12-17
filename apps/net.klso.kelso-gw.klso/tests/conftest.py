@@ -1,5 +1,6 @@
 import ipaddress
 import sys
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -67,6 +68,7 @@ class FakeFrontend:
     # What /status says of each rule: hits and last.
     self.rules: list[dict] = []
     self.requests: list[dict] = []
+    self.host_bytes: dict[str, int] = {}
     # Counts not yet acknowledged; the first `sent` went out in `batch`.
     self.rows: list[dict] = []
     self.batch, self.sent, self.batches = "", 0, 0
@@ -128,7 +130,12 @@ class FakeFrontend:
     if method == "GET" and path.startswith("/recent"):
       after = int(path.partition("after=")[2] or -1)
       found = [r for r in self.requests if r["id"] > after]
-      return 200, {"instance": self.instance, "requests": found}
+      return 200, {
+        "instance": self.instance,
+        "requests": found,
+        "sent": dict(self.host_bytes),
+        "elapsed_ms": int(time.monotonic() * 1000),
+      }
     return 404, {"error": "not found"}
 
 

@@ -361,3 +361,55 @@ def test_a_token_is_made_with_what_it_may_do(gateway, admin):
   far = {"name": "c", "scope": "rules", "address": "kelso@host.example.com"}
   assert admin.post("/admin/tokens", data=far).status_code == 400
   assert "see live requests and rules" in admin.get("/admin/settings").text
+
+
+@pytest.mark.parametrize("lasts", rules.LASTS)
+def test_admin_edits_and_reapplies_rules(gateway, admin, traffic, lasts):
+  form = {"path": "/old", "path_is": "exact", "lasts": lasts, "note": "original"}
+  assert admin.post("/admin/rules", data=form).status_code == 303
+  [original] = rules.listed(gateway)
+  url = "/admin/rules/" + original["id"]
+  assert admin.post(url + "/reapply").status_code == 409
+  assert (
+    admin.post(url + "/edit", data={"path": "bad", "lasts": "keep"}).status_code == 400
+  )
+  assert rules.listed(gateway)[0]["when"] == original["when"]
+  changed = {
+    "hosts": "a.example.com, b.example.com",
+    "methods": "get",
+    "lasts": "keep",
+    "note": "updated",
+  }
+  assert admin.post(url + "/edit", data=changed).status_code == 303
+  [edited] = rules.listed(gateway)
+  assert edited["id"] == original["id"]
+  assert edited["expires_at"] == original["expires_at"]
+  assert edited["when"] == {
+    "hosts": ["a.example.com", "b.example.com"],
+    "methods": ["GET"],
+  }
+  assert traffic.config["rules"][0]["when"] == edited["when"]
+  if lasts == "24h":
+    gateway.store.q(
+      "UPDATE rules SET expires_at = ? WHERE id = ?", time.time() - 1, edited["id"]
+    )
+  else:
+    assert admin.post(url + "/end").status_code == 303
+  assert admin.post(url + "/edit", data=changed).status_code == 409
+  assert admin.post(url + "/reapply").status_code == 303
+  [new, previous] = rules.listed(gateway)
+  assert previous["id"] == original["id"] and previous["state"] != "active"
+  assert new["id"] != previous["id"] and new["state"] == "active"
+  assert new["when"] == edited["when"] and new["note"] == "updated"
+  [row] = gateway.store.q("SELECT * FROM rules WHERE id = ?", new["id"])
+  if lasts == "forever":
+    assert row["expires_at"] is None
+  else:
+    assert row["expires_at"] - row["created"] == pytest.approx(rules.LASTS[lasts])
+  assert (
+    admin.post(
+      "/admin/rules/" + new["id"] + "/edit", data=changed | {"lasts": "7d"}
+    ).status_code
+    == 303
+  )
+  assert rules.listed(gateway)[0]["lasts"] == "7d"

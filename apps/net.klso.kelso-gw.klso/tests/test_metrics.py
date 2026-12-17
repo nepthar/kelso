@@ -108,7 +108,8 @@ def test_status_page_with_and_without_kelsod_history(gateway, admin, visitor):
 
   page = admin.get("/admin/status").text
   assert "History needs kelsod." in page
-  assert "10.0.0.9" in page and "100.0%" in page
+  assert "10.0.0.9" in admin.get("/admin/live").text and "100.0%" in page
+  assert "Auth Log" in page and "Failed" in page
   assert "domain account" in page and "mealie" in page
 
   gateway.metrics._app_id = "net.klso.kelso-gw"
@@ -152,3 +153,21 @@ def test_a_failed_traffic_write_keeps_the_counts(gateway, monkeypatch):
   monkeypatch.setattr(gateway.store, "record_traffic", full_disk)
   asyncio.run(m.flush(time.time()))
   assert m.traffic == pending
+
+
+def test_status_minute_and_latest_auth_results(gateway, admin):
+  m = gateway.metrics
+  now = time.time()
+  m.count([row(count=900)], now - 61)
+  m.count([row(count=59), row(cls="5xx")], now)
+  m.throttle("mealie")
+  assert m.minute(now) == (60, 1, 1)
+  assert m.minute(now + 61) == (0, 0, 0)
+  for i in range(25):
+    m.attempt("admin", "wrong", f"192.0.2.{i}")
+  m.attempt("domain_account", "ok", "192.0.2.30", name="alice")
+  m.attempt("admin", "refused", "192.0.2.31")
+  page = admin.get("/admin/status/now").text
+  assert page.count(">Failed</span>") == 18
+  assert "Success" in page and "alice" in page and ">Throttled</span>" in page
+  assert "192.0.2.0<" not in page

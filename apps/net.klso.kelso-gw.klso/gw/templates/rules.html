@@ -6,12 +6,12 @@
 {% block content %}
 {% call card("Active", note="A rule blocks visitors from the internet with 403. It never applies to your network or to this admin page.") %}
 {% if active %}
-<div class="scroll"><table>
+<div class="scroll"><table class="rows" id="active-rules">
   <thead><tr><th>Rule</th><th>Until</th><th>Blocked</th><th class="act"></th></tr></thead>
   <tbody>
   {% for r in active %}
-  <tr id="{{ r.id }}">
-    <td class="wrap"><div>{{ r.summary }}</div><div class="sub">{{ r.id }} · by {{ r.created_by }}, <span title="{{ r.t_created | when }}">{{ r.t_created | ago }}</span>{% if r.note %} · {{ r.note }}{% endif %}</div></td>
+  <tr id="{{ r.id }}" class="pick" data-when='{{ r.when | tojson }}' data-note="{{ r.note }}">
+    <td class="wrap"><button type="button" class="link edit-rule" aria-label="Edit {{ r.id }}: {{ r.summary }}">{{ r.summary }}</button><div class="sub">{{ r.id }} · by {{ r.created_by }}, <span title="{{ r.t_created | when }}">{{ r.t_created | ago }}</span>{% if r.note %} · {{ r.note }}{% endif %}</div></td>
     <td class="mono muted">{{ r.t_expires_at | when if r.t_expires_at else "you end it" }}</td>
     <td>{% if r.taken %}{{ r.hits }}{% if r.t_last %} <span class="sub" title="{{ r.t_last | when }}">last {{ r.t_last | ago }}</span>{% endif %}
       {%- else %}{{ status("not sent", "attention", title="The frontend has not taken this rule, so it blocks nothing yet") }}{% endif %}</td>
@@ -28,7 +28,7 @@
 {% call card("Recently ended", note="The newest 50 of the 500 kept, as the record of who blocked what") %}
 {% if ended %}
 <div class="scroll"><table>
-  <thead><tr><th>Rule</th><th>Ended</th><th>By</th></tr></thead>
+  <thead><tr><th>Rule</th><th>Ended</th><th>By</th><th class="act"></th></tr></thead>
   <tbody>
   {% for r in ended %}
   {% set t = r.t_ended_at or r.t_expires_at %}
@@ -36,6 +36,10 @@
     <td class="wrap"><div>{{ r.summary }}</div><div class="sub">{{ r.id }} · by {{ r.created_by }}, <span title="{{ r.t_created | when }}">{{ r.t_created | ago }}</span>{% if r.note %} · {{ r.note }}{% endif %}</div></td>
     <td class="mono muted" title="{{ t | when }}">{{ t | ago }}</td>
     <td>{{ r.ended_by if r.state == "ended" else "expired" }}</td>
+    {% set term = {"1h":"one hour", "24h":"24 hours", "7d":"7 days", "forever":"until ended"}[r.lasts] %}
+    <td class="act"><form method="post" action="/admin/rules/{{ r.id }}/reapply">
+      <button title="Reapply · {{ term }}">Reapply</button>
+    </form></td>
   </tr>
   {% endfor %}
   </tbody>

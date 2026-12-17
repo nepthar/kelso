@@ -11,12 +11,65 @@ if (requests) {
     if (cls) td.className = cls;
     return td;
   }
+  const traffic = document.getElementById("route-traffic").tBodies[0];
+  const number = new Intl.NumberFormat();
+  let previous, latest = [], key = "rate", direction = -1;
+  const compare = new Intl.Collator(undefined, {numeric: true});
+  for (const button of document.querySelectorAll("#route-traffic [data-sort]")) {
+    button.addEventListener("click", () => {
+      const next = button.dataset.sort;
+      direction = key === next ? -direction : next === "rate" ? -1 : 1;
+      key = next;
+      traffic.closest("table").querySelector("[aria-sort]").removeAttribute("aria-sort");
+      button.parentElement.setAttribute("aria-sort", direction === 1 ? "ascending" : "descending");
+      renderTraffic();
+    });
+  }
+  function order(a, b) {
+    // Keep missing samples last. A hostname identifies one route across polls.
+    if ((a[key] == null) !== (b[key] == null)) return a[key] == null ? 1 : -1;
+    const primary = key === "rate" ? a.rate - b.rate : compare.compare(a[key], b[key]);
+    return direction * primary || compare.compare(a.host, b.host);
+  }
+  function updateTraffic({routes, elapsed_ms, next}) {
+    const instance = next.split(":")[0];
+    const seconds = previous && instance === previous.instance ? (elapsed_ms - previous.time) / 1000 : 0;
+    const totals = new Map();
+    for (const r of routes) {
+      totals.set(r.host, r.bytes);
+      const before = previous?.totals.get(r.host);
+      r.rate = seconds > 0 && before != null && r.bytes != null && r.bytes >= before
+        ? Math.round((r.bytes - before) / seconds) : null;
+    }
+    previous = {instance, time: elapsed_ms, totals};
+    latest = routes;
+    renderTraffic();
+  }
+  function renderTraffic() {
+    latest.sort(order);
+    traffic.replaceChildren(...latest.map(r => {
+      const tr = document.createElement("tr");
+      const link = document.createElement("a");
+      link.href = "https://" + r.host + "/";
+      link.textContent = r.host;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      const host = cell("", "name");
+      host.append(link);
+      const rate = cell(r.rate == null ? "—" : number.format(r.rate), "mono rate");
+      if (!r.rate) rate.classList.add("muted");
+      tr.append(host, rate, cell(r.app), cell(r.state || "—"), cell(r.destination, "mono muted"), cell(r.maker || "—"));
+      return tr;
+    }));
+  }
   async function more(signal) {
     const url = requests.dataset.from + (after === null ? "" : `?after=${after}`);
     const response = await fetch(url, { signal });
     if (response.status === 401) { location.reload(); return; }
     if (!response.ok) throw new Error(response.statusText);
-    const { rows, next } = await response.json();
+    const sample = await response.json();
+    updateTraffic(sample);
+    const { rows, next } = sample;
     after = next;
     for (const r of rows.slice(-KEEP)) {
       const tr = document.createElement("tr");
@@ -53,11 +106,16 @@ if (requests) {
     stamp.textContent = "Updated " + new Date().toLocaleTimeString();
   }
   window.poll(async (signal) => {
-    if (document.hidden) return;
+    if (document.hidden) { previous = null; return; }
     try {
       await more(signal);
     } catch {
-      if (!signal.aborted) stamp.textContent = "Unable to refresh requests. Retrying…";
+      previous = null;
+      if (!signal.aborted) {
+        stamp.textContent = "Unable to refresh traffic. Retrying…";
+        for (const r of latest) r.rate = null;
+        renderTraffic();
+      }
     }
-  }, 2000);
+  }, 1000);
 }

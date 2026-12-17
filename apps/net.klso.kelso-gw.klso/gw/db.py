@@ -173,13 +173,23 @@ class Store:
     return self.q("SELECT * FROM routes WHERE app = ? ORDER BY subdomain", app)
 
   def put_route(
-    self, subdomain, app, domain, address, port, scheme, sign_in, made_by, name="main"
+    self,
+    subdomain,
+    app,
+    domain,
+    address,
+    port,
+    scheme,
+    sign_in,
+    made_by,
+    name="main",
+    desc="",
   ):
     self.routes_version += 1
     self.q(
       "INSERT OR REPLACE INTO routes"
-      " (subdomain, app, domain, address, port, scheme, made_by, name, sign_in)"
-      " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      " (subdomain, app, domain, address, port, scheme, made_by, name, sign_in, desc)"
+      " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       subdomain,
       app,
       domain,
@@ -189,6 +199,7 @@ class Store:
       made_by,
       name,
       json.dumps(sign_in or {}),
+      desc,
     )
 
   def delete_route(self, subdomain):
@@ -682,20 +693,6 @@ class Store:
     finally:
       conn.close()
 
-  def traffic_totals(self, since):
-    row = self.one(
-      "SELECT coalesce(sum(requests), 0) AS r, coalesce(sum(errors), 0) AS e"
-      " FROM traffic WHERE hour >= ?",
-      since,
-    )
-    return row["r"], row["e"]
-
-  def failed_sign_in_count(self, since):
-    return self.one(
-      "SELECT count(*) AS n FROM sign_in_attempts WHERE t >= ? AND outcome != 'ok'",
-      since,
-    )["n"]
-
   def top_addresses(self, since, limit=10):
     return self.q(
       "SELECT address, sum(requests) AS requests, sum(errors) AS errors"
@@ -705,12 +702,9 @@ class Store:
       limit,
     )
 
-  def failed_sign_ins(self, since, limit=20):
+  def recent_sign_ins(self, limit=20):
     return self.q(
-      "SELECT * FROM sign_in_attempts WHERE t >= ? AND outcome != 'ok'"
-      " ORDER BY t DESC, rowid DESC LIMIT ?",
-      since,
-      limit,
+      "SELECT * FROM sign_in_attempts ORDER BY t DESC, rowid DESC LIMIT ?", limit
     )
 
 

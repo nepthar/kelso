@@ -159,6 +159,7 @@ class KelsoGatewayProvider(GatewayProvider):
     payload = {
       "app": str(route.app),
       "name": route.name,
+      "desc": route.desc,
       "domain": route.domain,
       "address": self.route_address,
       "port": route.port,

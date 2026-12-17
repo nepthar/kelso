@@ -37,7 +37,7 @@ proxy_secret = { secret = true, default = "auto" }
 
 [run.main]
 image = "alpine:latest"
-routes = { main = { port = "9000" } }
+routes = { main = { port = "9000", desc = "Recipe library" } }
 
 [sign_in.main]
 kind = "header"
@@ -234,6 +234,7 @@ def test_start_pushes_route_with_sign_in_metadata_and_no_secrets(host, monkeypat
   assert put[2] == {
     "app": RECIPES,
     "name": "main",
+    "desc": "Recipe library",
     "domain": "home.example",
     "address": "127.0.0.1",
     "port": run_data.routes["main"].host_port,

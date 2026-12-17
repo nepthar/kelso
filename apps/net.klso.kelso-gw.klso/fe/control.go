@@ -73,6 +73,7 @@ type routing struct {
 	authHost       string
 	directInternet bool
 	hosts          map[string]*route
+	sent           map[string]*atomic.Int64 // response bytes, including open streams
 	certNames      []string
 	// offered holds the names served to the internet through the relay or a
 	// web gateway: hosts whose app has Internet on, and the sign-in host when
@@ -361,7 +362,13 @@ func (f *Frontend) getRecent(w http.ResponseWriter, r *http.Request) {
 		}
 		after = n
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"instance": f.instance, "requests": f.recent.since(after)})
+	sent := map[string]int64{}
+	if rt := f.routing.Load(); rt != nil {
+		for host, counter := range rt.sent {
+			sent[host] = counter.Load()
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"instance": f.instance, "requests": f.recent.since(after), "sent": sent, "elapsed_ms": time.Since(f.startedAt).Milliseconds()})
 }
 
 func (f *Frontend) postDrain(w http.ResponseWriter, r *http.Request) {

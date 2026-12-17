@@ -229,16 +229,18 @@ kelso-gw signs everyone out, so a changed password takes effect.
 The sidebar's Light or Dark button sets the theme for every page the gateway
 draws, the sign-in host's too.
 
-Six pages:
+Seven pages
 
-- **Status**: requests, errors, failed sign-ins and lockouts in the last hour
-  and day; the top addresses by requests and the latest failed sign-ins; 24
-  hours of history from kelso; every route, the certificates and their
-  state and issuers, every visitor session (with a button to end it), and the
-  clients an app vouched for by its `check` in the last hour.
-- **Live**: the last 100 requests through the frontend, and the rule that
-  blocked any of them. Clicking one from the internet opens the block dialog
-  with its address and path ticked.
+- **Status** shows requests per second, throttled requests and server errors
+  over the last minute. It refreshes every five seconds. Check the relay's
+  accepted hosts and active connections through this gateway over five minutes.
+  The relay does not report its shared connection limit. Visitor sessions and
+  the 20 latest sign-in results follow. Expand certificates, app sessions or
+  24-hour history for details.
+- **Live** sorts routes by outgoing response bytes per second, including
+  streams and WebSockets. A dash means no rate is available yet. It also shows
+  the busiest addresses and the last 100 requests with any rule that blocked
+  them. Click a request from the internet to block similar requests.
 - **Rules**: each rule as one sentence, until when, how much it blocked, and
   End; then the recently ended, with who ended them. A rule blocks matching requests from the internet with
   `403`, for an hour unless you choose 24 hours, 7 days or until ended. It
@@ -257,13 +259,12 @@ Six pages:
   shows every direct visitor as the container's gateway, the LAN cannot be
   told from the internet, and no rule applies to direct visitors; Live shows
   them as "LAN or internet".
-- **Routes**: every app routed here, with its icon (for an app on this host),
-  its auth gateway and Internet switches, and who made its route: `kelso`,
-  `Added here` (added on this page), or a token's name. Any route can be removed;
-  kelso puts its own back the next time the app is loaded or restarted.
+- **Local Routes** lists each hostname, route name and description, grouped
+  by who added it. Pause and authentication apply to the whole app. Remove
+  manually added routes here. Kelso manages its own routes.
   Turning an app's auth gateway off signs out its visitors. An app's open and
   login paths (its bundle's `[sign_in.<route>] open_paths` and `login_paths`)
-  are counted under its switch, with the paths in a tooltip: requests there
+  appear in the route status dialog. Requests there
   skip sign-in, and requests to login paths are counted. Where a route's bundle has a `check`, a request
   carrying the app's own token also skips sign-in once the app has said the
   token is real; each token the app refuses is counted like a login path request. Paths are matched in lower case. A path the app might
@@ -272,11 +273,10 @@ Six pages:
   and with no login paths, which skips the gateway service. Pause stops anyone reaching an app until you resume it,
   and visitors see that it is paused. Pausing an app and turning its auth gateway
   on each end the connections it has open.
-- **Internet**, on Routes: off, the default, a visitor from the internet is
+- **Web Routes** controls internet access per app. By default a visitor from the internet is
   refused before any sign-in page. On, a request carrying a token the app
   accepts on its `check` passes from the internet as from the LAN. For an app
-  with its auth gateway on and open or login paths, a second switch, "open and
-  login paths too", decides whether the internet gets them or meets the sign-in
+  with its auth gateway on and open or login paths, a second switch, "Login paths", decides whether the internet gets them or meets the sign-in
   there. A visitor from the LAN always gets them. [The sign-in protocol](../../docs/sign-in.md#the-lan-and-the-internet)
   says how a request is sorted. An app served to the internet before this
   switch existed is not served there until you turn it on.
@@ -294,7 +294,8 @@ kelso collects the gateway's counts from `http://<main>:8002/metrics`. The
 Status page graphs the last 24 hours of them: requests, sign-in attempts, and
 throttled requests by app, meaning every `429` the gateway answers itself, with
 an app left out until it has been throttled. Each address's requests by hour,
-and every sign-in attempt, stay in `gateway.db` for 30 days.
+and successful and failed sign-ins stay in `gateway.db` for 30 days.
+Throttled sign-ins appear in the Auth Log only until they roll off or the gateway restarts.
 
 A token lets a program use the gateway's API under `/api` with
 `Authorization: Bearer <key>`. The key is shown once, when the token is made,

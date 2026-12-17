@@ -75,6 +75,7 @@ fake.caa_record = (
 fake.relay = {
   "address": "relay.example.net:4443",
   "connected": True,
+  "active": 6,
   "since": "2026-12-15T09:58:00Z",
   "error": "",
   "names": [
@@ -109,13 +110,20 @@ gw = Gateway(cfg, frontend_transport=fake)
 store = gw.store
 
 
-def route(sub, app, sign_in=None, made_by="kelso", address="127.0.0.1", name="main"):
+def route(
+  sub, app, sign_in=None, made_by="kelso", address="127.0.0.1", name="main", desc=""
+):
   store.put_route(
-    sub, app, "example.com", address, 41000, "http", sign_in, made_by, name
+    sub, app, "example.com", address, 41000, "http", sign_in, made_by, name, desc
   )
 
 
-route("mealie", "net.klso.mealie", MEALIE | {"accounts": ["admin", "family", "steve"]})
+route(
+  "mealie",
+  "net.klso.mealie",
+  MEALIE | {"accounts": ["admin", "family", "steve"]},
+  desc="Recipes and meal plans",
+)
 JELLYFIN = {
   "accounts": ["family", "kids"],
   "open_paths": ["/system/info/public"],
@@ -123,10 +131,10 @@ JELLYFIN = {
 }
 route("jellyfin", "net.klso.jellyfin", MEALIE | JELLYFIN)
 route("photos", "net.klso.immich")
-route("notes", "sh.parker.notes")
-route("admin-notes", "sh.parker.notes", name="admin")
-route("tv", "net.klso.demo-media", name="tv")
-route("music", "net.klso.demo-media", name="music")
+route("notes", "sh.parker.notes", desc="Read and write notes")
+route("admin-notes", "sh.parker.notes", name="admin", desc="Manage users and settings")
+route("tv", "net.klso.demo-media", name="tv", desc="TV shows and movies")
+route("music", "net.klso.demo-media", name="music", desc="Music library")
 route("paperless", "net.klso.paperless", MEALIE | {"accounts": ["admin"]})
 route("tv.media", "route:tv.media", made_by="admin", address="10.0.0.20")
 for app in ("sh.parker.notes", "route:tv.media"):
@@ -161,7 +169,10 @@ store.put_grant(maria, "net.klso.mealie", "family")
 store.put_grant(maria, "sh.parker.notes", None)
 _, phone = store.new_visitor_session("203.0.113.9", ANDROID, johnny)
 store.q(
-  "UPDATE visitor_sessions SET last_seen = ? WHERE id = ?", time.time() - 7200, phone
+  "UPDATE visitor_sessions SET created = ?, last_seen = ? WHERE id = ?",
+  time.time() - 86400,
+  time.time() - 7200,
+  phone,
 )
 store.new_visitor_session("192.168.1.40", SAFARI, maria)
 
@@ -178,13 +189,16 @@ store.record_traffic(
   now,
 )
 for ago, kind, address, app, outcome in [
+  (30, "domain_account", "192.168.1.40", "net.klso.mealie", "ok"),
   (40, "domain_account", "198.51.100.23", "net.klso.mealie", "wrong"),
   (55, "domain_account", "198.51.100.23", "net.klso.mealie", "refused"),
   (900, "domain_account", "203.0.113.9", "net.klso.jellyfin", "wrong"),
   (5400, "admin", "192.168.1.40", None, "wrong"),
   (30000, "domain_account", "198.51.100.23", None, "wrong"),
 ]:
-  store.add_sign_in_attempt(kind, address, app, None, outcome)
+  store.add_sign_in_attempt(
+    kind, address, app, "maria" if outcome == "ok" else None, outcome
+  )
   store.q(
     "UPDATE sign_in_attempts SET t = ? WHERE rowid = last_insert_rowid()",
     int(now - ago),
@@ -260,9 +274,39 @@ async def sign_in_as(request: Request, call_next):
   return response
 
 
+def sample(t):
+  fake.relay["active"] = round(6 + 3 * math.sin(t / 17) + 2 * math.sin(t / 5))
+  gw.metrics.sample_relay(t, fake.relay)
+  gw.metrics.count(
+    [
+      {
+        "class": "2xx",
+        "client": "192.168.1.40",
+        "host": "mealie.example.com",
+        "app": "net.klso.mealie",
+        "count": int(3 + 2 * math.sin(t / 11)),
+      }
+    ],
+    t,
+  )
+
+
+fake.host_bytes = {host: 0 for app in gw.routes.loaded().values() for host in app.hosts}
+fake.host_bytes[cfg.auth_host] = 0
+
+
 def traffic():
+  for t in range(int(now) - 300, int(now)):
+    sample(t)
   paths = ["/", "/recipes", "/api/users/self", "/web/index.html", "/missing"]
   for n in itertools.count(1):
+    sample(time.time())
+    for i, sub in enumerate(["jellyfin", "photos", "mealie", "music"]):
+      fake.host_bytes[sub + ".example.com"] += round(
+        180000 * (1 + math.sin(n / 3 + i * 1.7)) ** 3
+      )
+    if n % 41 == 1:
+      gw.metrics.throttle("mealie")
     fake.requests.append(
       {
         "id": n,
@@ -282,7 +326,7 @@ def traffic():
         "blockable": not n % 4,
       }
     )
-    time.sleep(3)
+    time.sleep(1)
 
 
 async def by_admin_port(scope, receive, send):

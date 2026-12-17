@@ -1,14 +1,50 @@
 {% extends "frame.html" %}
 {% from "macros.html" import count %}
 {% from "shared.html" import card, empty, command, icon_button, out, status %}
-{% block headnote %}{{ count(routed, "app") }} · sign-in host <span class="mono">{{ auth_host }}</span>{% endblock %}
-{% block toolbar %}{{ command("Add route", "/admin/routes/new", icon="plus-box-outline") }}{% endblock %}
+{% macro route_status(app, route, access, grants) %}
+  {% set subject = app.name if web else route.host %}
+  {% set paths = app if web else route.sign_in %}
+  {% set checks = app.check_paths if web else ([paths.check.path] if paths.check else []) %}
+  {% set reached, problems = ways_in.get(app.id, ([], [])) %}
+  {% set warnings = problems | list %}
+  {% set alerts = [] %}
+  {% if web and app.id in lockdowns %}{% set _ = alerts.append("Locked down for " ~ lockdowns[app.id][1] ~ " more min.") %}{% endif %}
+  {% if web and access.auth and access.internet and sign_in_key in lockdowns %}{% set _ = alerts.append("Domain account sign-in is locked down.") %}{% endif %}
+  {% if access.paused %}{% set _ = warnings.append("This app is paused.") %}{% endif %}
+  {% if access.auth and not grants %}{% set _ = warnings.append("No grants: no one can get in.") %}{% endif %}
+  {% if web and access.internet and not reached and not problems %}
+    {% set _ = warnings.append("nothing reaches it from the internet yet: connect a relay or web gateway in Settings") %}
+  {% endif %}
+  {% set label, tone = ("alert", "danger") if alerts else (("warning", "warning") if warnings else ("active", "ok")) %}
+  {% if not web and access.paused %}{% set label, tone = "paused", "attention" %}{% endif %}
+  {% set details = "route-status-" ~ (app.id if web else route.host) %}
+  <button type="button" class="link route-status" data-open="{{ details }}" aria-haspopup="dialog" aria-label="{{ subject }}: {{ label }}" title="{{ (alerts + warnings) | join('\n') if alerts or warnings else 'View route details' }}">{{ status(label, tone) }}</button>
+  <dialog class="modal" id="{{ details }}" aria-label="{{ subject }} route status">
+    <header class="card-head"><h2>{{ subject }}</h2>{{ status(label, tone) }}</header>
+    <div class="modal-body">
+      {% for message in alerts %}<p>{{ message }}</p>{% endfor %}
+      {% for message in warnings %}<p>{{ message }}</p>{% endfor %}
+      {% if not web and access.internet %}<p>Internet access is enabled.</p>{% elif reached %}<p>open to {{ reached | join(", ") }}</p>{% elif not access.internet %}<p>Internet access is off.</p>{% endif %}
+      {% if access.auth %}
+      {% if paths.open_paths %}<p>{{ paths.open_paths | length }} public endpoint{{ "" if paths.open_paths | length == 1 else "s" }}: {{ paths.open_paths | join(", ") }}</p>{% endif %}
+      {% if paths.login_paths %}<p>{{ paths.login_paths | length }} sign-in endpoint{{ "" if paths.login_paths | length == 1 else "s" }}: {{ paths.login_paths | join(", ") }}</p>{% endif %}
+      {% if checks %}<p>Accepts the app's own tokens via {{ checks | join(", ") }}</p>{% endif %}
+      {% if not grants %}<a href="/admin/domain-accounts">Domain accounts</a>{% endif %}
+      {% endif %}
+      {% if web and access.internet and (problems or not reached) %}<a href="/admin/settings">Gateway settings</a>{% endif %}
+      {% if web and access.paused %}<a href="/admin/routes">Local Routes</a>{% endif %}
+    </div>
+    <div class="modal-foot"><button type="button" data-close autofocus>Close</button></div>
+  </dialog>
+{% endmacro %}
+{% block headnote %}{{ count(routed, "app" if web else "route") }} · {% if web %}Manage sign-in and destinations on <a href="/admin/routes">Local Routes</a>.{% else %}Sign-in, pause and removal affect all routes for an app on both networks.{% endif %} · sign-in host <span class="mono">{{ auth_host }}</span>{% endblock %}
+{% block toolbar %}{% if not web %}{{ command("Add route", "/admin/routes/new", icon="plus-box-outline") }}{% endif %}{% endblock %}
 {% block content %}
-{% if lockdowns %}
+{% if web and lockdowns %}
 {% call card("Locked down", note="Closed to the internet after too many failed sign-ins from it. The LAN is not affected.") %}
 <div class="scroll"><table>
   <tbody>
-  {% for key, name, minutes in lockdowns %}
+  {% for key, (name, minutes) in lockdowns.items() %}
   <tr><td class="name">{{ name }}</td><td class="muted">{{ minutes }} more minute{{ "" if minutes == 1 else "s" }}</td>
     <td class="act"><form method="post" action="/admin/lockdowns/lift"><input type="hidden" name="key" value="{{ key }}"><button>Lift</button></form></td></tr>
   {% endfor %}
@@ -19,55 +55,69 @@
 {% for group in groups %}
 {% call card(group.title, note=group.note) %}
 {% if group.apps %}
-<div class="scroll"><table>
-  <thead><tr><th>App</th><th>Auth gateway</th><th>Internet</th><th>Hosts</th><th>Destination</th><th class="act"></th></tr></thead>
+<div class="scroll"><table class="{{ 'web-routes' if web else 'local-routes' }}">
+  <thead><tr>
+    <th>App</th>
+    {% if web %}
+    <th>Status</th><th>Protected</th><th>Internet</th><th>Login paths</th><th>Hosts</th>
+    {% else %}
+    <th>Route</th><th>Status</th><th>Auth gateway</th><th>Host</th><th>Destination</th><th class="act"></th>
+    {% endif %}
+  </tr></thead>
   <tbody>
   {% for app, access, n in group.apps %}
+  {% for route in ([none] if web else app.routes.values()) %}
   <tr>
     <td class="name"><img class="app-icon" src="/admin/icons/{{ app.id | urlencode }}" alt="">{{ app.name }}{% if not app.own_subdomain %}<span class="sub">{{ app.id }}</span>{% endif %}</td>
+    {% if not web %}
+    <td class="name wrap">{{ route.name }}{% if route.desc %}<span class="sub">{{ route.desc }}</span>{% endif %}</td>
+    {% endif %}
+    <td>{{ route_status(app, route, access, n) }}</td>
+    {% if web %}
     <td>
-      <form method="post" action="/admin/routes/auth"{% if access.auth %} data-action="Turn off auth gateway" data-confirm="Turn the auth gateway off for {{ app.name }}? Anyone can then reach it, and the browsers signed in to it here are signed out."{% endif %}>
+      {% set protection = "Protected" if access.auth else "Open" %}
+      <span class="protection {{ 'locked' if access.auth else 'unlocked' }}" role="img" aria-label="{{ protection }}" title="{{ protection }}">{{ line_icon("locked" if access.auth else "unlocked") }}</span>
+    </td>
+    {% else %}
+    <td>
+      <form method="post" action="/admin/routes/auth"{% if access.auth %} data-action="Turn off auth gateway" data-confirm="Turn the auth gateway off for {{ app.name }}? Anyone{% if access.internet %} on the internet{% endif %} can then reach it, and the browsers signed in to it here are signed out."{% endif %}>
         <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="on" value="{{ 0 if access.auth else 1 }}">
         <button class="switch" role="switch" aria-checked="{{ 'true' if access.auth else 'false' }}" aria-label="Auth gateway for {{ app.name }}" title="{{ 'Turn off' if access.auth else 'Turn on' }}"></button>
       </form>
-      {% if access.paused %}{{ status("paused", "attention") }}{% endif %}
-      {% if access.auth and (app.open_paths or app.login_paths or app.check_paths) %}
-      {% set skips = [] %}
-      {% if app.open_paths %}{% set _ = skips.append(app.open_paths | length ~ " public endpoint" ~ ("" if app.open_paths | length == 1 else "s")) %}{% endif %}
-      {% if app.login_paths %}{% set _ = skips.append(app.login_paths | length ~ " sign-in endpoint" ~ ("" if app.login_paths | length == 1 else "s")) %}{% endif %}
-      {% if app.check_paths %}{% set _ = skips.append("the app's own tokens") %}{% endif %}
-      <div class="flag muted" title="{{ (app.open_paths + app.login_paths) | join(", ") }}{% if app.check_paths %}{{ "; " if app.open_paths or app.login_paths }}check: {{ app.check_paths | join(", ") }}{% endif %}">{{ skips | join(", ") }}</div>
-      {% endif %}
-      {% if access.auth and not n %}<div class="flag"><a class="warnish" href="/admin/domain-accounts">no grants: no one can get in</a></div>{% endif %}
     </td>
+    {% endif %}
+    {% if web %}
     <td>
       <form method="post" action="/admin/routes/internet"{% if not access.internet %} data-action="Serve to internet" data-confirm="Serve {{ app.name }} to the internet? Visitors from outside your network can then reach it{% if not access.auth %}, with no sign-in{% elif app.check_paths %}, and every path with a token {{ app.name }} accepts{% endif %}."{% endif %}>
         <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="internet" value="{{ 0 if access.internet else 1 }}"><input type="hidden" name="internet_open" value="{{ 1 if access.internet_open else 0 }}">
         <button class="switch" role="switch" aria-checked="{{ 'true' if access.internet else 'false' }}" aria-label="Serve {{ app.name }} to the internet" title="{{ 'Turn off' if access.internet else 'Turn on' }}"></button>
       </form>
+    </td>
+    <td>
       {% if access.internet and access.auth and (app.open_paths or app.login_paths) %}
-      <div class="flag"><form method="post" action="/admin/routes/internet"{% if not access.internet_open %} data-action="Open paths" data-confirm="Open {{ app.name }}'s open and login paths to the internet? Visitors from outside your network then reach them with no sign-in here."{% endif %}>
+      <form method="post" action="/admin/routes/internet"{% if not access.internet_open %} data-action="Open paths" data-confirm="Open {{ app.name }}'s open and login paths to the internet? Visitors from outside your network then reach them with no sign-in here."{% endif %}>
         <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="internet" value="1"><input type="hidden" name="internet_open" value="{{ 0 if access.internet_open else 1 }}">
-        <button class="switch" role="switch" aria-checked="{{ 'true' if access.internet_open else 'false' }}" aria-label="Open and login paths of {{ app.name }} from the internet" title="{{ 'Turn off' if access.internet_open else 'Turn on' }}"></button>
-        <span class="muted">open and login paths too</span>
-      </form></div>
-      {% endif %}
-      {% if app.id in ways_in %}
-      {% set reached, problems = ways_in[app.id] %}
-      {% if reached %}<div class="flag muted">open to {{ reached | join(", ") }}</div>{% endif %}
-      {% for problem in problems %}<div class="flag"><a class="warnish" href="/admin/settings">{{ problem }}</a></div>{% endfor %}
-      {% if not reached and not problems %}<div class="flag"><a class="warnish" href="/admin/settings">nothing reaches it from the internet yet: connect a relay or web gateway in Settings</a></div>{% endif %}
+        <button class="switch" role="switch" aria-checked="{{ 'true' if access.internet_open else 'false' }}" aria-label="Open and login paths of {{ app.name }} from the internet" title="{{ 'Turn off' if access.internet_open else 'Turn on' }} public and login paths"></button>
+      </form>
+      {% else %}
+      <span class="muted">—</span>
       {% endif %}
     </td>
     <td class="hosts">{% for host in app.hosts %}<div>{{ out("https://" ~ host ~ "/", host) }}</div>{% endfor %}</td>
-    <td class="mono muted">{{ app.routes.values() | map(attribute="upstream") | join(", ") }}</td>
+    {% else %}
+    <td class="hosts">{{ out("https://" ~ route.host ~ "/", route.host) }}</td>
+    <td class="mono muted">{{ route.upstream }}</td>
     <td class="act">
       <form method="post" action="/admin/routes/paused"{% if not access.paused %} data-confirm="Pause {{ app.name }}? No one reaches it until you resume it. Sign-ins are kept."{% endif %}>
         <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="paused" value="{{ 0 if access.paused else 1 }}">{{ icon_button("Resume" if access.paused else "Pause", "play" if access.paused else "pause", submit=true) }}</form>
-      <form method="post" action="/admin/routes/delete" data-confirm="{% if app.own_subdomain %}Remove {{ app.hosts[0] }}? Its grants and sign-ins go with it.{% elif app.makers == 'kelso' %}Remove {{ app.hosts | join(', ') }}? kelso puts it back the next time {{ app.name }} is loaded or restarted.{% else %}Remove {{ app.hosts | join(', ') }}? {{ app.makers }} made it and may put it back.{% endif %}">
-        <input type="hidden" name="app" value="{{ app.id }}">{{ icon_button("Remove route", "delete-outline", danger=true, submit=true) }}</form>
+      {% if route.made_by not in kelso_makers %}
+      <form method="post" action="/admin/routes/delete" data-confirm="{% if app.own_subdomain %}Remove {{ app.hosts[0] }}? Its grants and sign-ins go with it.{% else %}Remove {{ app.hosts | join(', ') }}? {{ app.makers }} made it and may put it back.{% endif %}">
+        <input type="hidden" name="app" value="{{ app.id }}">{{ icon_button("Remove all routes for " ~ app.name if app.routes | length > 1 else "Remove route", "delete-outline", danger=true, submit=true) }}</form>
+      {% endif %}
     </td>
+    {% endif %}
   </tr>
+  {% endfor %}
   {% endfor %}
   </tbody>
 </table></div>
@@ -77,7 +127,7 @@
 {% endcall %}
 {% endfor %}
 
-{% if left %}
+{% if not web and left %}
 {% call card("No longer routed", note="kelso removed these apps' routes. Their settings here and grants are kept until you remove them.") %}
 <div class="scroll"><table><tbody>
   {% for app_id in left %}
