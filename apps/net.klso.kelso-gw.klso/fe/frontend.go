@@ -142,7 +142,12 @@ func (f *Frontend) serve(ls listeners) func(context.Context) {
 	f.tunnels.serve, f.tunnels.dropped = fromRelay.take, f.relayDropped
 	go f.tunnels.run(tunnelsCtx, &f.routing)
 
-	go relayed.Serve(tls.NewListener(fromRelay, visitorTLS))
+	// The relay routes each connection by SNI. With a wildcard certificate,
+	// browsers can reuse an HTTP/2 connection across the app and sign-in
+	// hosts, and some do not retry the resulting 421 on a new connection.
+	relayTLS := visitorTLS.Clone()
+	relayTLS.NextProtos = []string{"http/1.1"}
+	go relayed.Serve(tls.NewListener(fromRelay, relayTLS))
 	go visitors.Serve(tls.NewListener(ls.visitors, visitorTLS))
 	go redirect.Serve(ls.redirect)
 	go admin.Serve(tls.NewListener(ls.admin, adminTLS))
