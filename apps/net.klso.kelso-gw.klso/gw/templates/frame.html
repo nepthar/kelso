@@ -20,5 +20,6 @@
   {% if error is defined and error %}{{ notice(error, kind="error") }}{% endif %}
 {% endblock %}
 {% block frame_scripts %}
+<script type="module" src="{{ asset('js/addresses.js') }}"></script>
 <script type="module" src="{{ asset('js/dialogs.js') }}"></script>
 {% endblock %}

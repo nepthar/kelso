@@ -20,7 +20,7 @@
   <thead><tr><th>Address</th><th>Requests</th><th>Errors</th></tr></thead>
   <tbody>
   {% for a in top_addresses %}
-  <tr><td class="name">{{ a.address }}</td><td class="mono">{{ a.requests }}</td><td class="mono">{{ a.errors }}</td></tr>
+  <tr><td class="name" data-address>{{ a.address }}</td><td class="mono">{{ a.requests }}</td><td class="mono">{{ a.errors }}</td></tr>
   {% endfor %}
   </tbody>
 </table></div>
@@ -35,7 +35,7 @@
   <thead><tr><th>Time</th><th>Kind</th><th>Address</th><th>App</th></tr></thead>
   <tbody>
   {% for a in failed_sign_ins %}
-  <tr><td class="mono muted" title="{{ a.t | when }}">{{ a.t | ago }}</td><td>{{ a.kind | replace("_", " ") }}</td><td class="mono">{{ a.address }}</td><td>{{ app_name(a.app) if a.app }}</td></tr>
+  <tr><td class="mono muted" title="{{ a.t | when }}">{{ a.t | ago }}</td><td>{{ a.kind | replace("_", " ") }}</td><td class="mono" data-address>{{ a.address }}</td><td>{{ app_name(a.app) if a.app }}</td></tr>
   {% endfor %}
   </tbody>
 </table></div>
@@ -96,7 +96,7 @@
   {% for session, sign_ins in sessions %}
   <tr>
     <td class="name" title="{{ session.user_agent }}">{{ session.user_agent | browser }}</td>
-    <td class="mono">{{ session.address }}</td>
+    <td class="mono" data-address>{{ session.address }}</td>
     <td>{% if session.username %}<div>domain account <b>{{ session.username }}</b></div>{% endif %}{% for s in sign_ins %}<div>{{ app_name(s.app) }} <span class="muted">with {{ s.passcode }}</span></div>{% endfor %}</td>
     <td class="mono muted" title="{{ session.last_seen | when }}">{{ session.last_seen | ago }}</td>
     <td class="mono muted" title="{{ session.created | when }}">{{ session.created | ago }}</td>
@@ -118,7 +118,7 @@
   {% for c, app in checked %}
   <tr>
     <td class="name">{{ app.name }} session</td>
-    <td class="mono">{{ c.address }}</td>
+    <td class="mono" data-address>{{ c.address }}</td>
     <td>{{ c.agents | join(", ") }}</td>
     <td class="mono muted" title="{{ c.last_seen | when }}">{{ c.last_seen | ago }}</td>
     <td class="mono muted" title="{{ c.first_seen | when }}">{{ c.first_seen | ago }}</td>

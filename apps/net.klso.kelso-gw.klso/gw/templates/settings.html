@@ -16,7 +16,7 @@
   {% for token in tokens %}
   <tr><td class="name">{{ token.name }}</td><td class="mono">{{ token.id }}</td>
     <td>{{ scopes.get(token.scope, "do everything") }}</td>
-    <td class="mono">{{ token.address }}</td>
+    <td class="mono" data-address>{{ token.address }}</td>
     <td class="mono muted" title="{{ token.created | when }}">{{ token.created | ago }}</td>
     <td class="act">{% if token.name == "kelso" %}<span class="muted">kelso-gw's <code>api_token</code> config</span>{% else %}<form method="post" action="/admin/tokens/{{ token.id }}/delete" data-confirm="Delete the token {{ token.name }}? Whatever uses it can no longer reach this gateway's API. Routes it made stay.">{{ icon_button("Delete token", "delete-outline", danger=true, submit=true) }}</form>{% endif %}</td></tr>
   {% endfor %}

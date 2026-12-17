@@ -85,3 +85,7 @@ dialog .condition .field-row select { flex: none; width: auto; }
 .condition .field-row input { flex: 1; }
 .preview { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px solid var(--strip); overflow-wrap: anywhere; }
 .preview .sample { margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--ink-2); }
+
+[data-short] { white-space: nowrap; user-select: all; }
+[data-short] > span { font-size: 0; }
+[data-short]::after { content: attr(data-short); }

@@ -23,8 +23,10 @@ if (requests) {
       const status = cell(r.status, "mono");
       if (r.status >= 400) status.classList.add(r.status >= 500 ? "bad" : "muted");
       tr.title = r.user_agent;
+      const address = cell(r.address, "mono");
+      window.shortenAddress(address);
       tr.append(
-        cell(r.time ? new Date(r.time).toLocaleTimeString() : "", "mono muted"), cell(r.address, "mono"),
+        cell(r.time ? new Date(r.time).toLocaleTimeString() : "", "mono muted"), address,
         cell(r.from, "muted"), cell(r.host, "name"), cell(`${r.method} ${r.path}`, "mono path"), status, cell(`${r.ms} ms`, "mono muted"),
         cell(r.rule, "mono bad"),
       );
