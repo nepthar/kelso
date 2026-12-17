@@ -33,7 +33,7 @@
   {% for g, app, access in grants %}
   <tr>
     <td class="name">{{ app.name if app else g.app }}</td>
-    <td>{% if g.account %}<span class="mono">{{ g.account }}</span>{% else %}<span class="muted">no one: the app's own sign-in</span>{% endif %}</td>
+    <td>{% if g.app_account %}<span class="mono">{{ g.app_account }}</span>{% else %}<span class="muted">no one: the app's own sign-in</span>{% endif %}</td>
     <td>{{ mapping_status(app, access) }}</td>
     <td class="act"><form method="post" action="/admin/grants/delete" data-confirm="Take {{ app.name if app else g.app }} away from {{ d.username }}?">
       <input type="hidden" name="domain_account" value="{{ d.id }}"><input type="hidden" name="app" value="{{ g.app }}">{{ icon_button("Remove grant", "delete-outline", danger=true, submit=true) }}</form></td>

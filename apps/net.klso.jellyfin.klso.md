@@ -84,7 +84,7 @@ run_unit = "sign-in"
 desc     = "Answers a gateway's sign-in request, JSON on stdin"
 
 [sign_in.main]
-level   = "session"
+kind    = "session"
 command = "sign-in"
 open_paths = [
   "/system/info/public",
@@ -147,7 +147,7 @@ def end(device):
 
 
 def start(asked):
-  device, name = asked["session_id"], asked["account"]
+  device, name = asked["app_session_id"], asked["app_account"]
   users = [u for u in call("GET", "/Users") if u["Name"].lower() == name.lower()]
   if not users:
     return {"refused": f"Jellyfin has no user named {name}"}
@@ -180,7 +180,7 @@ if not KEY:
 if asked["do"] == "start":
   print(json.dumps(start(asked)))
 else:
-  end(asked["session_id"])
+  end(asked["app_session_id"])
   print("{}")
 ```
 
@@ -207,7 +207,7 @@ refuses to start it.
 ## Signing in through the gateway
 
 Behind kelso-gw with passcode access, a passcode or a grant can sign a
-visitor in to Jellyfin as one of its users, at the `session` level: the
+visitor in to Jellyfin as one of its users, with kind `session`: the
 gateway runs `sign_in.py`, which starts a Quick Connect sign-in as a new
 device named by the gateway's session id, approves it for the user with an
 API key, and gives the browser what Jellyfin's web client keeps after a

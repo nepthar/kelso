@@ -50,7 +50,7 @@ def test_an_open_app_on_the_internet_is_not_asked_about(gateway, fake_frontend):
 
 @pytest.mark.parametrize(
   "sign_in, internet",
-  [(None, False), ({"level": None, "login_paths": ["/login"]}, True)],
+  [(None, False), ({"kind": None, "login_paths": ["/login"]}, True)],
 )
 def test_an_open_app_off_the_internet_or_with_logins_is_asked_about(
   gateway, fake_frontend, sign_in, internet

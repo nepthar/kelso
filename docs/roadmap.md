@@ -123,7 +123,7 @@ Parked post-0.6 reminders, not committed specs.
   to learn that the frontend's Go image or modules need updating.
 - **`[sign_in.<route>] refuse_paths`.** Paths a gateway always refuses, whoever
   asks, such as an app's admin API that should never leave the host.
-- **Kelso auth, the rest.** `headers` in a session-level result, and bundle
+- **Kelso auth, the rest.** `headers` in a `session` result, and bundle
   commands that create and remove app accounts.
 - **Published bundles.** A bundle as one file an author publishes and anyone
   can verify. Roughly in order:

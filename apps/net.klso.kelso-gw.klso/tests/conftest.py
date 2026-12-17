@@ -18,7 +18,7 @@ ADMIN_PASSWORD = "correct horse battery"
 LAN = "10.0.0.9"
 LINK_KEY = "test-link-key"
 MEALIE_SIGN_IN = {
-  "level": "header",
+  "kind": "header",
   "header_names": ["X-Forwarded-User", "X-Mealie-Reverse-Proxy-Secret"],
   "accounts": ["admin", "family", "steve"],
 }
@@ -27,7 +27,7 @@ MEALIE_SIGN_IN = {
 def default_kelsod(method, path, payload=None, timeout=5):
   return {
     "headers": {
-      "X-Forwarded-User": payload["account"],
+      "X-Forwarded-User": payload["app_account"],
       "X-Mealie-Reverse-Proxy-Secret": "s3",
     },
     "entry_path": "",

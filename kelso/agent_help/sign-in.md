@@ -25,7 +25,7 @@ has its own login, visitors can still use it.
    PROXY_SECRET = "${proxy_secret}"
 
    [sign_in.main]
-   level       = "header"
+   kind        = "header"
    user_header = "Remote-User"
    headers     = { X-Proxy-Secret = "${proxy_secret}" }
    ```
@@ -60,10 +60,10 @@ the TV signed in. Manage that device in Jellyfin.
 - An app may read the header on one page only and show a signed-out page
   everywhere else (Mealie reads it on `/login`). Set `entry_path` to that page;
   `${return_path}` carries the path the visitor asked for, if the page takes one.
-- At the header level the app's own sign-out button does nothing: the next
+- With kind `header` the app's own sign-out button does nothing: the next
   request carries the header again. A visitor signs out on the gateway's
   sign-in host.
-- At the session level it ends the app session, and the visitor sees the
+- With kind `session` it ends the app session, and the visitor sees the
   app's own login. Opening the app from the gateway's sign-in host, or
   `https://<app host>/.kelso/open`, signs them in again.
 - A phone or TV app, or a server fetching `/.well-known/`, cannot follow a
@@ -74,8 +74,8 @@ the TV signed in. Manage that device in Jellyfin.
   API has no prefix of its own (Jellyfin's sits at the root) cannot have one:
   leave it out rather than open the whole app, and give the route a `check`
   if the app has a path that answers 2xx for a real token and `401` or `403`
-  otherwise. An app with no sign-in level
-  can still have them: `[sign_in.<route>]` without a `level`, as
+  otherwise. An app with no sign-in kind
+  can still have them: `[sign_in.<route>]` without a `kind`, as
   `apps/net.klso.immich.klso.md` does. Those requests arrive with no
   cookies and no account headers, so the app must check a token of its own.
   For CalDAV or CardDAV, `/.well-known/` is not enough: it redirects to the
@@ -104,13 +104,13 @@ For an app whose web client keeps its sign-in in cookies or browser storage
 that reads one JSON request on stdin and prints one JSON result
 (`kelso agent-help manifest`, `[sign_in.<route>]`, has the shape):
 
-- `start`: sign in to the app over its own API as `account`, as a new app
-  session named by `session_id`, replacing any app session already under
+- `start`: sign in to the app over its own API as `app_account`, as a new app
+  session named by `app_session_id`, replacing any app session already under
   that id. Print the cookies or `local_storage` keys the app's web client
   would have written, and `"session": true`.
-- `end`: end the app session with that `session_id`, and print `{}`.
+- `end`: end the app session with that `app_session_id`, and print `{}`.
 
-Then `[sign_in.<route>] level = "session"`, `command = "<its [commands] name>"`.
+Then `[sign_in.<route>] kind = "session"`, `command = "<its [commands] name>"`.
 Find the storage keys by signing in normally in a browser and reading its
 storage. The command runs in the app's container, so use what the image has.
 Never store an account's password; use an admin API key the operator sets as

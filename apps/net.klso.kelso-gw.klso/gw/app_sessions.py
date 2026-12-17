@@ -37,8 +37,8 @@ class LinkResult(NamedTuple):
   detail: str = ""
 
 
-def _account(sign_in: apps.SignIn, mapping) -> str | None:
-  return mapping["account"] if sign_in.signs_in_as_account else None
+def _app_account(sign_in: apps.SignIn, mapping) -> str | None:
+  return mapping["app_account"] if sign_in.signs_in_as_account else None
 
 
 def _landing(entry_path: str | None, ret: str) -> str:
@@ -72,9 +72,9 @@ class AppSessions:
   async def link(
     self, app: apps.App, host: str, sid: int, cookie_hash: str, mapping, ret: str
   ) -> LinkResult:
-    account = _account(app.routes[host].sign_in, mapping)
+    app_account = _app_account(app.routes[host].sign_in, mapping)
     async with self._lock(app.id):
-      return await self._link_locked(app, host, sid, cookie_hash, account, ret)
+      return await self._link_locked(app, host, sid, cookie_hash, app_account, ret)
 
   async def _link_locked(
     self,
@@ -82,7 +82,7 @@ class AppSessions:
     host: str,
     sid: int,
     cookie_hash: str,
-    account: str | None,
+    app_account: str | None,
     ret: str,
   ) -> LinkResult:
     route = app.routes[host]
@@ -91,7 +91,7 @@ class AppSessions:
     asid = ""
     existed = bool(self._store.app_session(sid, app.id, host))
     try:
-      if account:
+      if app_account:
         # Asked on every link so a changed sign-in is picked up; the same id
         # replaces an existing app session.
         asid = (
@@ -100,7 +100,7 @@ class AppSessions:
           else ""
         )
         started = await self._kelsod.start_sign_in(
-          app.id, route.name, account, origin=apps.origin(host), session_id=asid
+          app.id, route.name, app_account, origin=apps.origin(host), app_session_id=asid
         )
       landing = _landing(started.get("entry_path"), ret)
     except apps.Refused as e:
@@ -121,7 +121,7 @@ class AppSessions:
       session = None
     current = session and self._store.sign_in_for(session, app.id)
     detached = asid and self._store.app_session(sid, app.id, host) != asid
-    if not current or _account(sign_in, current) != account or detached:
+    if not current or _app_account(sign_in, current) != app_account or detached:
       return LinkResult(Link.SIGN_IN_AGAIN)
     # An app session this link does not carry on is the sweep's to end.
     if not started.get("session"):

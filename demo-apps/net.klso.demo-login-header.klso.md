@@ -41,7 +41,7 @@ healthcheck = "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"
 main = { port = "8080" }
 
 [sign_in.main]
-level       = "header"
+kind        = "header"
 user_header = "Remote-User"
 headers     = { X-Demo-Proxy-Secret = "${proxy_secret}" }
 open_paths  = ["/api/"]

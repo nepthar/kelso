@@ -7,14 +7,14 @@
 {% call card("Passcodes", note="A passcode lets a browser into one app, as one of its accounts or just through the door") %}
 {% if rows %}
 <div class="scroll"><table>
-  <thead><tr><th>Name</th><th>Status</th><th>App</th><th>Account</th><th>Signed in</th><th class="act"></th></tr></thead>
+  <thead><tr><th>Name</th><th>Status</th><th>App</th><th>App account</th><th>Signed in</th><th class="act"></th></tr></thead>
   <tbody>
   {% for p, app, access, n in rows %}
   <tr>
     <td class="name">{{ p.name }}</td>
     <td>{{ mapping_status(app, access) }}</td>
     <td>{{ app.name if app else p.app }}</td>
-    <td class="mono">{{ p.account or "" }}</td>
+    <td class="mono">{{ p.app_account or "" }}</td>
     <td>{{ count(n, "browser") }}</td>
     <td class="act">
       <button type="button" class="icon" title="Change passcode" aria-label="Change passcode" data-change="{{ p.id }}" data-name="{{ p.name }}" data-count="{{ per_app.get(p.app, 1) }}">{{ mdi("pencil-outline") }}</button>

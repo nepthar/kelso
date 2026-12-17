@@ -16,7 +16,7 @@ gateway in a browser leaves the TV alone.
 
 For pass through, kelso-gw handles admission locally. It skips `start`
 when there is no app account to supply. The protocol also accepts a
-request without `account` for callers that send one.
+request without `app_account` for callers that send one.
 
 See [Fitting an app to a gateway's sign-in](../kelso/agent_help/sign-in.md)
 for a walkthrough and [the manifest reference](manifest.md#sign_inroute)
@@ -40,8 +40,8 @@ control of kelso.
   "do": "start",
   "app": "net.klso.jellyfin",
   "route": "main",
-  "account": "family",
-  "session_id": "k3Jx0pQ9vTz1",
+  "app_account": "family",
+  "app_session_id": "k3Jx0pQ9vTz1",
   "origin": "https://jellyfin.example.com",
   "accepts": ["cookies", "local_storage"]
 }
@@ -51,8 +51,8 @@ control of kelso.
 | --- | --- |
 | `app` | The app id of a loaded app. |
 | `route` | The name of the app's route the visitor is on, as its manifest has it. Required. |
-| `account` | The app account to sign the visitor in as. Left out, it asks for a visitor who is no one in the app: pass through. |
-| `session_id` | The gateway's name for one visitor's sign-in to one app. See below. Required for an app at the `session` level. |
+| `app_account` | The app account to sign the visitor in as. Left out, it asks for a visitor who is no one in the app: pass through. |
+| `app_session_id` | The gateway's name for one visitor's sign-in to one app. See below. Required for an app of kind `session`. |
 | `origin` | `https://<host>` or `http://<host>`: the address the visitor's browser uses for the app. Optional. |
 | `accepts` | The parts of a result the gateway can apply: any of `headers`, `cookies`, `local_storage`. |
 
@@ -102,7 +102,7 @@ A result that needs a part the request's `accepts` does not list is an error,
 never a smaller result: dropping `local_storage`, say, would leave a visitor
 who looks signed out with nothing saying why.
 
-### `session_id`
+### `app_session_id`
 
 The gateway makes it up, sends the same one every time it repeats a request,
 and makes a new one after an `end` or when the visitor's sign-in changes, such
@@ -121,7 +121,7 @@ Jellyfin's command uses it as the device id.
 ## Ending a sign-in
 
 ```json
-{"do": "end", "app": "net.klso.jellyfin", "route": "main", "session_id": "k3Jx0pQ9vTz1"}
+{"do": "end", "app": "net.klso.jellyfin", "route": "main", "app_session_id": "k3Jx0pQ9vTz1"}
 ```
 
 The result is `{}`, also for an id with no app session.
@@ -172,11 +172,11 @@ What kelsod, or `kelso sign-in answer`, does with a `start`:
 | --- | --- |
 | Is not loaded | error |
 | Has no such route, or the route is not on a gateway provider that signs visitors in | refused |
-| Request has no `account` | `{}` |
-| The route has no sign-in level: no `[sign_in.<route>]` section, or one with no `level` | refused |
-| `account` is not one the manifest's `accounts` allows, or not one a header can carry at the `header` level (printable Latin-1) | refused |
-| `level = "header"` | `headers` built from the manifest, and its `entry_path`. An error if `accepts` lacks `headers`. |
-| `level = "session"` | What the bundle's command prints, checked against this page. An error if the app is not running, or the request has no `session_id`. |
+| Request has no `app_account` | `{}` |
+| The route has no sign-in kind: no `[sign_in.<route>]` section, or one with no `kind` | refused |
+| `app_account` is not one the manifest's `accounts` allows, or not one a header can carry when the kind is `header` (printable Latin-1) | refused |
+| `kind = "header"` | `headers` built from the manifest, and its `entry_path`. An error if `accepts` lacks `headers`. |
+| `kind = "session"` | What the bundle's command prints, checked against this page. An error if the app is not running, or the request has no `app_session_id`. |
 
 A bundle's command has 15 seconds to print its result. kelso checks it before
 passing it on: no unknown keys, each part an object of strings,
@@ -188,14 +188,14 @@ An unloaded app or a route without that integration answers `{}`. In those
 cases the gateway stops asking, even if the app retained a session in its data.
 
 `kelso sign-in test <app> <account>` prints the headers a gateway would send
-for a `header` level app, with secrets hidden (`--route <name>` when the app
+for an app of kind `header`, with secrets hidden (`--route <name>` when the app
 signs in on several routes). It does not run a `session`
-level app's command.
+app's command.
 
 ## What kelso-gw does with a result
 
-- It sends `start` with a `session_id` each time it links a browser to a
-  `session` level app, sets the result's cookies, and writes its
+- It sends `start` with an `app_session_id` each time it links a browser to a
+  `session` app, sets the result's cookies, and writes its
   `local_storage` from a page of its own.
 - It sends `end` within a minute of the browser's sign-in ending.
 - After `expires_in` it sends `start` again the next time the browser opens a
@@ -206,7 +206,7 @@ level app's command.
 
 A route carries its own `open_paths` and `login_paths` from
 [`[sign_in.<route>]`](manifest.md#sign_inroute) when kelso puts it, with a sign-in
-level or none: an app behind passcodes alone can have them too. A request
+kind or none: an app behind passcodes alone can have them too. A request
 under one of them reaches the app without a sign-in. The gateway matches the
 path as it arrived, before the app decodes it, with its ASCII letters in lower
 case; the app gets the path unchanged. On an app that tells `/API` from
@@ -271,10 +271,10 @@ for a client to the gateway.
 ```text
 [sign_in.<route>]
 ├── Web sign-in (pick 0 or 1):
-│   ├── level = "header"   -> user_header (req), headers, entry_path, accounts
-│   └── level = "session"  -> command (req), accounts
+│   ├── kind = "header"   -> user_header (req), headers, entry_path, accounts
+│   └── kind = "session"  -> command (req), accounts
 │
-└── Client / public access (any combination, with or without level):
+└── Client / public access (any combination, with or without kind):
     ├── open_paths
     ├── login_paths
     └── [sign_in.<route>.check] -> path (req), headers, query (at least one)
@@ -368,7 +368,7 @@ them.
 
 ## Not built yet
 
-- **`headers` in a `session` level result** is an error: the gateway keeps
+- **`headers` in a `session` result** is an error: the gateway keeps
   no headers per visitor.
 - **`accounts`, `add_account` and `remove_account`** are names kept for
   listing, making and removing app accounts. They have no shape yet, and a

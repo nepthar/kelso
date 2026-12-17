@@ -326,7 +326,7 @@ class CronEntry(BaseModel):
   args: str = ""
 
 
-SignInLevel = Literal["header", "session"]
+SignInKind = Literal["header", "session"]
 _HEADER_NAME = r"^[A-Za-z0-9][A-Za-z0-9-]*$"
 HeaderName = Annotated[str, Field(pattern=_HEADER_NAME)]
 
@@ -343,7 +343,7 @@ class SignInEntry(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
   # None still leaves `open_paths`, `login_paths` and `check`.
-  level: SignInLevel | None = None
+  kind: SignInKind | None = None
   user_header: HeaderName | None = None
   command: Identifier | None = None
   # Values may reference secrets.
@@ -574,26 +574,26 @@ def _validate_sign_in(manifest: Manifest) -> list[str]:
 
 def _sign_in_errors(sign_in: SignInEntry, manifest: Manifest) -> list[str]:
   errors: list[str] = []
-  if sign_in.level is None:
+  if sign_in.kind is None:
     if not sign_in.open_paths and not sign_in.login_paths and sign_in.check is None:
-      errors.append("needs a level, open_paths, login_paths or check")
+      errors.append("needs a kind, open_paths, login_paths or check")
     errors.extend(
-      f"{name} needs a level"
+      f"{name} needs a kind"
       for name in ("user_header", "headers", "entry_path", "command", "accounts")
       if getattr(sign_in, name)
     )
-  elif sign_in.level == "header":
+  elif sign_in.kind == "header":
     if sign_in.user_header is None:
-      errors.append('level "header" needs user_header')
+      errors.append('kind "header" needs user_header')
     if sign_in.command is not None:
-      errors.append('command is only for level "session"')
+      errors.append('command is only for kind "session"')
   else:
     if sign_in.command is None:
-      errors.append('level "session" needs command, a [commands] entry')
+      errors.append('kind "session" needs command, a [commands] entry')
     elif sign_in.command not in manifest.commands:
       errors.append(f"command {sign_in.command!r} is not declared in [commands]")
     errors.extend(
-      f'{name} is only for level "header"'
+      f'{name} is only for kind "header"'
       for name in ("user_header", "headers", "entry_path")
       if getattr(sign_in, name)
     )

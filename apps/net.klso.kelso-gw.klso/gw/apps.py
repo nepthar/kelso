@@ -62,7 +62,7 @@ class Check:
 
 @dataclass(frozen=True, slots=True)
 class SignIn:
-  level: str | None = None
+  kind: str | None = None
   header_names: tuple[str, ...] = ()
   accounts: tuple[str, ...] = ()
   # No trailing /.
@@ -74,7 +74,7 @@ class SignIn:
   def stored(cls, kept: dict) -> "SignIn":
     check = kept.get("check")
     return cls(
-      level=kept.get("level"),
+      kind=kept.get("kind"),
       header_names=tuple(kept.get("header_names", ())),
       accounts=tuple(kept.get("accounts", ())),
       open_paths=tuple(p.rstrip("/") for p in kept.get("open_paths", ())),
@@ -86,20 +86,20 @@ class SignIn:
 
   @property
   def signs_in_as_account(self):
-    return self.level in ("header", "session")
+    return self.kind in ("header", "session")
 
   @property
   def starts_app_sessions(self):
-    return self.level == "session"
+    return self.kind == "session"
 
   @property
   def sends_headers(self):
-    return self.level == "header"
+    return self.kind == "header"
 
-  def takes(self, account: str | None) -> bool:
-    if not account or not self.signs_in_as_account or not self.accounts:
+  def takes(self, app_account: str | None) -> bool:
+    if not app_account or not self.signs_in_as_account or not self.accounts:
       return True
-    return account in self.accounts
+    return app_account in self.accounts
 
   def path_kind(self, uri: str) -> PathKind:
     path = uri.split("?", 1)[0].translate(ASCII_LOWER).split("/")
@@ -491,8 +491,8 @@ class Kelsod:
       )
     return name, address
 
-  def cached_sign_in(self, app_id: str, route: str, account: str) -> dict | None:
-    return self.sign_in_cache.get((app_id, route, account))
+  def cached_sign_in(self, app_id: str, route: str, app_account: str) -> dict | None:
+    return self.sign_in_cache.get((app_id, route, app_account))
 
   def clear_cache(self, app_id: str) -> None:
     for key in [k for k in self.sign_in_cache if k[0] == app_id]:
@@ -508,24 +508,24 @@ class Kelsod:
     self,
     app_id: str,
     route: str,
-    account: str,
+    app_account: str,
     *,
     origin: str = "",
-    session_id: str = "",
+    app_session_id: str = "",
   ) -> dict:
-    key = (app_id, route, account)
+    key = (app_id, route, app_account)
     if not origin:
       if kept := self.sign_in_cache.get(key):
         return kept
       return await self._fills.ask(
-        key, lambda: self._start_uncached(key, origin="", session_id="")
+        key, lambda: self._start_uncached(key, origin="", app_session_id="")
       )
-    return await self._start_uncached(key, origin=origin, session_id=session_id)
+    return await self._start_uncached(key, origin=origin, app_session_id=app_session_id)
 
-  async def _start_uncached(self, key, *, origin: str, session_id: str) -> dict:
-    app_id, route, account = key
+  async def _start_uncached(self, key, *, origin: str, app_session_id: str) -> dict:
+    app_id, route, app_account = key
     name, address = self._where(app_id)
-    if session_id:
+    if app_session_id:
       accepts = ["cookies", "local_storage"]
     elif origin:
       accepts = ["headers", "cookies", "local_storage"]
@@ -535,13 +535,13 @@ class Kelsod:
       "do": "start",
       "app": name,
       "route": route,
-      "account": account,
+      "app_account": app_account,
       "accepts": accepts,
     }
     if origin:
       request["origin"] = origin
-    if session_id:
-      request["session_id"] = session_id
+    if app_session_id:
+      request["app_session_id"] = app_session_id
     cleared = self._cleared
     result = await asyncio.to_thread(self._ask, request, address)
     if "refused" in result:
@@ -551,7 +551,12 @@ class Kelsod:
       self.sign_in_cache[key] = result
     return result
 
-  async def end_sign_in(self, app_id: str, route: str, session_id: str) -> None:
+  async def end_sign_in(self, app_id: str, route: str, app_session_id: str) -> None:
     name, address = self._where(app_id)
-    request = {"do": "end", "app": name, "route": route, "session_id": session_id}
+    request = {
+      "do": "end",
+      "app": name,
+      "route": route,
+      "app_session_id": app_session_id,
+    }
     await asyncio.to_thread(self._ask, request, address)

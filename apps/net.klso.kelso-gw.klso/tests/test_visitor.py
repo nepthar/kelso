@@ -31,9 +31,11 @@ STATE = "__Host-kelso_gw_state"
 INTERNET = sent_from("203.0.113.7")
 
 
-def setup_mealie(gw, account="family"):
+def setup_mealie(gw, app_account="family"):
   add_mealie(gw)
-  asyncio.run(gw.store.add_passcode("net.klso.mealie", "kitchen", "123456", account))
+  asyncio.run(
+    gw.store.add_passcode("net.klso.mealie", "kitchen", "123456", app_account)
+  )
 
 
 def forward_auth(client, host, cookie="", accept="text/html"):
@@ -105,7 +107,7 @@ def test_sign_in_as_account(gateway, visitor):
 
 
 def test_pass_through_sends_only_cookies(gateway, visitor):
-  setup_mealie(gateway, account=None)
+  setup_mealie(gateway, app_account=None)
   token, _ = sign_in(visitor)
   allowed = forward_auth(visitor, MEALIE_HOST, f"__Host-kelso_gw_host={token}")
   assert allowed.status_code == 200
@@ -317,7 +319,7 @@ def test_sign_out(gateway, visitor):
 def test_entry_path_landing_and_loop_guard(gateway, visitor):
   gateway.kelsod._transport = lambda method, path, payload=None, timeout=5: {
     "headers": {
-      "X-Forwarded-User": payload["account"],
+      "X-Forwarded-User": payload["app_account"],
       "X-Mealie-Reverse-Proxy-Secret": "s3",
     },
     "entry_path": "/login?redirect=${return_path}",
@@ -597,7 +599,7 @@ def test_a_bin_counts_one_kind_for_one_window_and_each_throttle_has_its_salt(
 
 
 def test_an_app_with_its_sign_in_off_still_counts_its_logins(gateway, visitor):
-  sign_in = {"level": None, "login_paths": ["/users/login"]}
+  sign_in = {"kind": None, "login_paths": ["/users/login"]}
   gateway.store.put_route(
     "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", sign_in, "kelso"
   )
@@ -667,7 +669,7 @@ def test_a_route_puts_only_plain_open_paths(gateway, api, admin, key, shown):
 
 
 def test_a_passcode_only_app_leaves_its_open_paths_open(gateway, visitor):
-  sign_in = {"level": None, "header_names": [], "accounts": [], "open_paths": ["/api/"]}
+  sign_in = {"kind": None, "header_names": [], "accounts": [], "open_paths": ["/api/"]}
   gateway.store.put_route(
     "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", sign_in, "kelso"
   )
@@ -926,7 +928,7 @@ def test_each_route_of_an_app_has_its_own_sign_in(gateway, visitor):
     "127.0.0.1",
     41009,
     "http",
-    {"level": "header", "header_names": ["X-User"], "open_paths": ["/health"]},
+    {"kind": "header", "header_names": ["X-User"], "open_paths": ["/health"]},
     "kelso",
     name="admin",
   )

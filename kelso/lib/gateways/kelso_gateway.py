@@ -149,7 +149,7 @@ class KelsoGatewayProvider(GatewayProvider):
       user = route.sign_in.user_header
       names = list(dict.fromkeys([user, *route.sign_in.headers])) if user else []
       sign_in = {
-        "level": route.sign_in.level,
+        "kind": route.sign_in.kind,
         "header_names": names,
         "accounts": list(route.sign_in.accounts),
         "open_paths": list(route.sign_in.open_paths),

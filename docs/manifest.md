@@ -534,30 +534,30 @@ An operator can require a gateway sign-in even if the app has no accounts.
 When an app needs more, keep the facts for one route together. `<route>`
 is the name in `[run.<unit>.routes]`. A route can use either direction or both.
 
-- **The gateway vouches for a visitor.** Use `level = "header"` for an app
-  that accepts an account name from a trusted gateway. Use `level = "session"`
+- **The gateway vouches for a visitor.** Use `kind = "header"` for an app
+  that accepts an account name from a trusted gateway. Use `kind = "session"`
   when a command has to sign the browser in to the app.
 - **The app vouches for a client.** A phone or TV can sign in directly to
   the app. Describe its discovery and login paths and, where supported,
-  the app's token check here. These work without `level`.
+  the app's token check here. These work without `kind`.
 
 The operator decides who may reach the route. The bundle describes how
 the app works on any host.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `level` | string | none | `header`: the app trusts a header naming the account. `session`: a command starts an app session. Without it, the section holds `open_paths`, `login_paths` and `check` and nothing else. |
-| `user_header` | string | **required** at `header` | The request header the app reads the account's name from. |
-| `headers` | table | `{}` | `header` level. Headers sent on every signed-in request. Values may reference config, secrets included: `"${proxy_secret}"`. |
-| `entry_path` | string | none | `header` level. Where a browser is sent right after its host cookie is linked, for an app that reads its sign-in on one page only. `${return_path}` is the path the visitor asked for. |
-| `command` | string | **required** at `session` | The `[commands]` entry that starts and ends app sessions. |
+| `kind` | string | none | `header`: the app trusts a header naming the account. `session`: a command starts an app session. Without it, the section holds `open_paths`, `login_paths` and `check` and nothing else. |
+| `user_header` | string | **required** for `header` | The request header the app reads the account's name from. |
+| `headers` | table | `{}` | `header` only. Headers sent on every signed-in request. Values may reference config, secrets included: `"${proxy_secret}"`. |
+| `entry_path` | string | none | `header` only. Where a browser is sent right after its host cookie is linked, for an app that reads its sign-in on one page only. `${return_path}` is the path the visitor asked for. |
+| `command` | string | **required** for `session` | The `[commands]` entry that starts and ends app sessions. |
 | `accounts` | list | `[]` | The app's account names, when fixed. A gateway then offers only these. |
-| `open_paths` | list | `[]` | Paths a gateway passes to the app without asking anyone to sign in, such as `"/api/"`. At either level, or with none. |
-| `login_paths` | list | `[]` | The app's own sign-in paths, such as `"/users/authenticatebyname"`. Open like `open_paths`, and a gateway counts each request to them as a sign-in attempt. At either level, or with none. |
-| `check` | table | none | Where the app says whether a client's own token is real; see [below](#check). At either level, or with none. |
+| `open_paths` | list | `[]` | Paths a gateway passes to the app without asking anyone to sign in, such as `"/api/"`. With either kind, or none. |
+| `login_paths` | list | `[]` | The app's own sign-in paths, such as `"/users/authenticatebyname"`. Open like `open_paths`, and a gateway counts each request to them as a sign-in attempt. With either kind, or none. |
+| `check` | table | none | Where the app says whether a client's own token is real; see [below](#check). With either kind, or none. |
 
-Without a `level`, any other key is refused, and so is a section with none of
-`level`, `open_paths`, `login_paths` and `check`.
+Without a `kind`, any other key is refused, and so is a section with none of
+`kind`, `open_paths`, `login_paths` and `check`.
 
 ```toml
 [adv_config]
@@ -567,13 +567,13 @@ proxy_secret = { secret = true, default = "auto" }
 REVERSE_PROXY_AUTH_SECRET = "${proxy_secret}"
 
 [sign_in.main]
-level       = "header"
+kind        = "header"
 user_header = "X-Forwarded-User"
 headers     = { X-Mealie-Reverse-Proxy-Secret = "${proxy_secret}" }
 entry_path  = "/login?redirect=${return_path}"
 ```
 
-At the `header` level the app must not trust `user_header` from just anyone.
+With `header`, the app must not trust `user_header` from just anyone.
 Its own host port stays reachable on the network, so it must require something
 only the gateway sends: a secret header, as above, or a check on the sender's
 address.
@@ -583,17 +583,17 @@ for that account, secret values hidden, and refuses if a config they reference
 is unset. It sends no request. An app that signs visitors in on several routes
 needs `--route <name>`.
 
-At the `session` level a gateway asks kelso to run `command` each time it links
+With `session`, a gateway asks kelso to run `command` each time it links
 a browser to the app, and again when the visitor signs out. The command runs in
 its `run_unit`, which must be running.
 
 - **Input:** one JSON request on stdin. `do` is `start` or `end`, with `app`,
-  `route`, `session_id`, and for `start` also `account`, `origin` (`https://<host>`) and
+  `route`, `app_session_id`, and for `start` also `app_account`, `origin` (`https://<host>`) and
   `accepts`.
 - **Output:** one JSON result on stdout, exit 0, within 15 seconds. A `start`
   prints what the browser needs, such as
   `{"local_storage": {"key": "value"}, "session": true}`, and starts a new app
-  session or replaces the one with that `session_id`; an `end` ends it and
+  session or replaces the one with that `app_session_id`; an `end` ends it and
   prints `{}`.
 - **Failure:** exit non-zero; the last line of stderr says why. That line
   reaches the gateway's log, so keep tokens and passwords out of it.
@@ -605,7 +605,7 @@ its `run_unit`, which must be running.
 cmd = "python3 /app/sign_in.py"
 
 [sign_in.main]
-level   = "session"
+kind    = "session"
 command = "sign-in"
 ```
 
@@ -642,10 +642,10 @@ These rules hold for both lists:
 - A path in both lists is a login path.
 
 A gateway cannot see whether a sign-in worked, so it counts every request to a
-login path from a visitor it has not signed in, against that visitor's address
-and against the app. Over the limit the answer is `429` with no body, and the
-app never sees the request. kelso-gw allows 20 a minute per address and 200 a
-minute per app by default; visitors behind one address share its 20. See
+login path from a visitor it has not signed in against that visitor's address.
+Over the limit the answer is `429` with no body, and the app never sees the
+request. kelso-gw allows 20 a minute per address, which visitors behind one
+address share. Requests from the internet also count toward the app's lockdown. See
 [the sign-in protocol](sign-in.md#paths-kelso-gw-leaves-open).
 
 The app never says where a visitor may come from. Which apps the internet

@@ -31,7 +31,7 @@ class AppLink(NamedTuple):
   route: str
   host: str
   url: str
-  account: str | None
+  app_account: str | None
 
 
 class AppCard(NamedTuple):
@@ -41,13 +41,13 @@ class AppCard(NamedTuple):
   others: list[AppLink]
 
 
-def app_card(app: apps.App, access: db.Access, account: str | None) -> AppCard:
-  account = account if access.auth else None
+def app_card(app: apps.App, access: db.Access, app_account: str | None) -> AppCard:
+  app_account = app_account if access.auth else None
   links = []
   for route in app.routes.values():
-    if not route.sign_in.takes(account):
+    if not route.sign_in.takes(app_account):
       continue
-    signs_in_as = account if route.sign_in.signs_in_as_account else None
+    signs_in_as = app_account if route.sign_in.signs_in_as_account else None
     # /.kelso/open signs them in afresh, so it also works after signing out
     # inside the app.
     url = f"{apps.origin(route.host)}/{'.kelso/open' if signs_in_as else ''}"
@@ -214,11 +214,11 @@ def build_visitor(gw) -> FastAPI:
     out = {}
     if stripped:
       out["Cookie"] = stripped
-    if auth.account and sign_in.sends_headers:
-      started = kelsod.cached_sign_in(app.id, route.name, auth.account)
+    if auth.app_account and sign_in.sends_headers:
+      started = kelsod.cached_sign_in(app.id, route.name, auth.app_account)
       if started is None:
         try:
-          started = await kelsod.start_sign_in(app.id, route.name, auth.account)
+          started = await kelsod.start_sign_in(app.id, route.name, auth.app_account)
         except RuntimeError as e:
           log.error("Could not sign a visitor in to %s: %s", app.id, e)
           return Response("Could not sign you in.", status_code=502)
@@ -520,7 +520,7 @@ def build_visitor(gw) -> FastAPI:
   def _app_cards(sign_ins) -> list[AppCard]:
     loaded_apps = routes.loaded()
     cards = [
-      app_card(loaded_apps[row["app"]], store.access(row["app"]), row["account"])
+      app_card(loaded_apps[row["app"]], store.access(row["app"]), row["app_account"])
       for row in sign_ins
       if row["app"] in loaded_apps
     ]

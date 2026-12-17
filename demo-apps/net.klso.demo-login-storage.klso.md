@@ -8,11 +8,11 @@ later requests as `Authorization: Bearer <token>`. `/api/me` names the account
 for a good token and answers 401 otherwise. A reload stays signed in only
 because of `localStorage`. Jellyfin's web client signs in this way.
 
-A gateway signs a visitor in at the `session` level: its `sign-in` command,
+A gateway signs a visitor in with kind `session`: its `sign-in` command,
 `sign_in.py`, posts the account's name and password to `/api/login` and
 prints the answer as the `local_storage` key `demo_login_credentials`, which
 the gateway writes into the visitor's browser. It remembers each token by the
-gateway's `session_id` in the container's `/tmp`, so a second `start` logs the
+gateway's `app_session_id` in the container's `/tmp`, so a second `start` logs the
 old token out first and an `end` logs it out. A restart forgets every token,
 as it does for the page's own sign-ins.
 
@@ -41,7 +41,7 @@ cmd  = "python /demo/sign_in.py"
 desc = "Answers a gateway's sign-in request, JSON on stdin"
 
 [sign_in.main]
-level    = "session"
+kind     = "session"
 command  = "sign-in"
 accounts = ["alice", "bob", "family"]
 ```
@@ -73,11 +73,11 @@ def log_out(saved):
 
 asked = json.load(sys.stdin)
 TOKENS.mkdir(exist_ok=True)
-saved = TOKENS / asked["session_id"]
+saved = TOKENS / asked["app_session_id"]
 log_out(saved)
 result = {}
 if asked["do"] == "start":
-  name = asked["account"]
+  name = asked["app_account"]
   answer = post("/api/login", {"Username": name, "Pw": f"{name}-pa55word"})
   saved.write_text(json.loads(answer)["AccessToken"])
   storage = {"demo_login_credentials": answer.decode()}

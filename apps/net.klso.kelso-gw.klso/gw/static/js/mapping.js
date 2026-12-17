@@ -1,5 +1,5 @@
 for (const form of document.querySelectorAll("form[data-mapping]")) {
-  const app = form.querySelector("select[name=app]"), account = form.querySelector("input[name=account]");
+  const app = form.querySelector("select[name=app]"), account = form.querySelector("input[name=app_account]");
   const accounts = form.querySelector("datalist"), note = form.querySelector(".account-note");
   function showAccounts() {
     const chosen = app.selectedOptions[0], names = chosen.dataset.accounts;

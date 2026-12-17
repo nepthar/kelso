@@ -228,15 +228,15 @@ def _sign_in(spec: AppSpec) -> list[AccessItem]:
       source = ("sign_in", name, *key)
       return AccessItem("Sign-in", level, prefix + summary, source=source)
 
-    if sign_in.level == "session":
+    if sign_in.kind == "session":
       summary = (
-        f"session level — a gateway runs the command {sign_in.command} to start "
+        f"kind session — a gateway runs the command {sign_in.command} to start "
         "and end app sessions"
       )
       items.append(item("info", summary))
-    elif sign_in.level == "header":
+    elif sign_in.kind == "header":
       summary = (
-        f"header level — a gateway names the app account in {sign_in.user_header}"
+        f"kind header — a gateway names the app account in {sign_in.user_header}"
       )
       items.append(item("info", summary))
     for key, says in (

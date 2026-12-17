@@ -9,7 +9,7 @@ so it has to be told the address it answers on. `${routes.main}` is that
 address: the URL kelso publishes the `main` route at, which is only knowable
 once the app is loaded and the route is allocated.
 
-A gateway can sign visitors in as a Mealie account (`[sign_in.main]`, header level):
+A gateway can sign visitors in as a Mealie account (`[sign_in.main]`, kind `header`):
 it names the account in `X-Forwarded-User`, which Mealie matches against a
 user's username or email. Mealie believes that header only when it comes with
 `proxy_secret`, so a browser that reaches Mealie's own port gets the normal
@@ -48,7 +48,7 @@ REVERSE_PROXY_AUTH_SIGNUP_ENABLED = "false"
 REVERSE_PROXY_AUTH_SECRET         = "${proxy_secret}"
 
 [sign_in.main]
-level       = "header"
+kind        = "header"
 user_header = "X-Forwarded-User"
 headers     = { X-Mealie-Reverse-Proxy-Secret = "${proxy_secret}" }
 # Mealie reads the header on its login page only; anywhere else a signed-out

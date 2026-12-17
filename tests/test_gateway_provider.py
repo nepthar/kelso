@@ -40,7 +40,7 @@ image = "alpine:latest"
 routes = { main = { port = "9000" } }
 
 [sign_in.main]
-level = "header"
+kind = "header"
 user_header = "X-Forwarded-User"
 headers = { X-Proxy-Secret = "${proxy_secret}" }
 entry_path = "/login?redirect=${return_path}"
@@ -239,7 +239,7 @@ def test_start_pushes_route_with_sign_in_metadata_and_no_secrets(host, monkeypat
     "port": run_data.routes["main"].host_port,
     "scheme": "http",
     "sign_in": {
-      "level": "header",
+      "kind": "header",
       "header_names": ["X-Forwarded-User", "X-Proxy-Secret"],
       "accounts": [],
       "open_paths": ["/api/", "/.well-known"],

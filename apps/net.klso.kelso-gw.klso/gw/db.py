@@ -63,7 +63,7 @@ class Access(NamedTuple):
 
 
 class AuthResult(NamedTuple):
-  account: str | None
+  app_account: str | None
 
 
 def migrate(path=PATH):
@@ -251,10 +251,12 @@ class Store:
       self._set_access(app, access)
 
   def passcodes(self):
-    return self.q("SELECT id, app, name, account FROM passcodes ORDER BY app, name")
+    return self.q("SELECT id, app, name, app_account FROM passcodes ORDER BY app, name")
 
   def passcode(self, pid):
-    return self.one("SELECT id, app, name, account FROM passcodes WHERE id = ?", pid)
+    return self.one(
+      "SELECT id, app, name, app_account FROM passcodes WHERE id = ?", pid
+    )
 
   def app_passcodes(self, app):
     return self.q("SELECT * FROM passcodes WHERE app = ? ORDER BY id", app)
@@ -267,20 +269,20 @@ class Store:
       "SELECT * FROM passcodes WHERE id = ? AND hash = ?", found["id"], found["hash"]
     )
 
-  async def add_passcode(self, app, name, value, account):
+  async def add_passcode(self, app, name, value, app_account):
     if await self.match_passcode(app, value):
       raise ValueError(f"Another passcode on {app} already has that value")
     salt, hashed = await _hash(value)
     if self.one("SELECT 1 FROM passcodes WHERE app = ? AND name = ?", app, name):
       raise ValueError(f"{app} already has a passcode named {name}")
     self.q(
-      "INSERT INTO passcodes (app, name, salt, hash, account, created)"
+      "INSERT INTO passcodes (app, name, salt, hash, app_account, created)"
       " VALUES (?, ?, ?, ?, ?, ?)",
       app,
       name,
       salt,
       hashed,
-      account,
+      app_account,
       time.time(),
     )
 
@@ -430,15 +432,15 @@ class Store:
       app, "SELECT id FROM visitor_sessions WHERE domain_account_id = ?", aid
     )
 
-  def put_grant(self, aid, app, account):
+  def put_grant(self, aid, app, app_account):
     with self._tx():
       self._end_domain_account_links(aid, app)
       self.q(
-        "INSERT OR REPLACE INTO grants (domain_account_id, app, account)"
+        "INSERT OR REPLACE INTO grants (domain_account_id, app, app_account)"
         " VALUES (?, ?, ?)",
         aid,
         app,
-        account,
+        app_account,
       )
 
   def delete_grant(self, aid, app):
@@ -495,8 +497,8 @@ class Store:
       return None
     row = self.one(
       "SELECT h.visitor_session_id, h.expires, v.last_seen, v.domain_account_id,"
-      " g.app AS grant_app, g.account AS grant_account,"
-      " s.app AS sign_in_app, p.account AS passcode_account"
+      " g.app AS grant_app, g.app_account AS grant_app_account,"
+      " s.app AS sign_in_app, p.app_account AS passcode_app_account"
       " FROM host_links h"
       " JOIN visitor_sessions v ON v.id = h.visitor_session_id"
       " LEFT JOIN grants g"
@@ -520,9 +522,13 @@ class Store:
       return None
     self.touch_if_stale(row["visitor_session_id"], now)
     if row["domain_account_id"] is not None:
-      return AuthResult(row["grant_account"]) if row["grant_app"] is not None else None
+      return (
+        AuthResult(row["grant_app_account"]) if row["grant_app"] is not None else None
+      )
     return (
-      AuthResult(row["passcode_account"]) if row["sign_in_app"] is not None else None
+      AuthResult(row["passcode_app_account"])
+      if row["sign_in_app"] is not None
+      else None
     )
 
   # Every way a visitor session ends comes here. Its app sessions are unlinked
@@ -560,7 +566,7 @@ class Store:
 
   def session_sign_ins(self, sid):
     return self.q(
-      "SELECT s.app, p.name AS passcode, p.account FROM sign_ins s"
+      "SELECT s.app, p.name AS passcode, p.app_account FROM sign_ins s"
       " JOIN passcodes p ON p.id = s.passcode_id"
       " WHERE s.visitor_session_id = ? ORDER BY s.app",
       sid,
@@ -607,10 +613,12 @@ class Store:
   def sign_in_for(self, session, app):
     if aid := session["domain_account_id"]:
       return self.one(
-        "SELECT account FROM grants WHERE domain_account_id = ? AND app = ?", aid, app
+        "SELECT app_account FROM grants WHERE domain_account_id = ? AND app = ?",
+        aid,
+        app,
       )
     return self.one(
-      "SELECT p.account FROM sign_ins s JOIN passcodes p ON p.id = s.passcode_id"
+      "SELECT p.app_account FROM sign_ins s JOIN passcodes p ON p.id = s.passcode_id"
       " WHERE s.visitor_session_id = ? AND s.app = ?",
       session["id"],
       app,
@@ -780,15 +788,15 @@ class Store:
       self._oldest_live(),
     )["n"]
 
-  def add_sign_in_attempt(self, kind, address, app, account, outcome):
+  def add_sign_in_attempt(self, kind, address, app, name, outcome):
     self.q(
-      "INSERT INTO sign_in_attempts (t, kind, address, app, account, outcome)"
+      "INSERT INTO sign_in_attempts (t, kind, address, app, name, outcome)"
       " VALUES (?, ?, ?, ?, ?, ?)",
       int(time.time()),
       kind,
       address,
       app,
-      account,
+      name,
       outcome,
     )
 
