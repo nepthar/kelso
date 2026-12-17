@@ -31,9 +31,11 @@ STATE = "__Host-kelso_gw_state"
 INTERNET = sent_from("203.0.113.7")
 
 
-def setup_mealie(gw, account="family"):
+def setup_mealie(gw, app_account="family"):
   add_mealie(gw)
-  asyncio.run(gw.store.add_passcode("net.klso.mealie", "kitchen", "123456", account))
+  asyncio.run(
+    gw.store.add_passcode("net.klso.mealie", "kitchen", "123456", app_account)
+  )
 
 
 def forward_auth(client, host, cookie="", accept="text/html"):
@@ -105,7 +107,7 @@ def test_sign_in_as_account(gateway, visitor):
 
 
 def test_pass_through_sends_only_cookies(gateway, visitor):
-  setup_mealie(gateway, account=None)
+  setup_mealie(gateway, app_account=None)
   token, _ = sign_in(visitor)
   allowed = forward_auth(visitor, MEALIE_HOST, f"__Host-kelso_gw_host={token}")
   assert allowed.status_code == 200
@@ -150,6 +152,14 @@ def test_replayed_code_is_refused(gateway, visitor):
     f"https://{MEALIE_HOST}\\@evil.example.com/",
     f"https://{MEALIE_HOST}.evil.example.com/",
     f"https://{MEALIE_HOST}/\r\nSet-Cookie: x=1",
+    f"https://{MEALIE_HOST}//evil.example.com/",
+    f"https://{MEALIE_HOST}/\\evil.example.com/",
+    f"https://{MEALIE_HOST}/\t/evil.example.com/",
+    f"https://{MEALIE_HOST}/\x0b/evil.example.com/",
+    f"https://{MEALIE_HOST}/foo\tbar",
+    f"https://{MEALIE_HOST}/?x=\x00",
+    f" https://{MEALIE_HOST}/",
+    f"\x00https://{MEALIE_HOST}/",
   ],
 )
 def test_a_return_address_off_the_apps_own_https_host_is_refused(gateway, visitor, ret):
@@ -171,6 +181,21 @@ def test_route_put_again_during_the_passcode_check(gateway, visitor):
 
   assert sent.status_code == 303
   assert sent.headers["location"].startswith(f"https://{MEALIE_HOST}/.kelso/callback?")
+
+
+def test_a_sign_in_turned_off_during_the_passcode_check_leads_nowhere(gateway, visitor):
+  setup_mealie(gateway)
+  match = gateway.store.match_passcode
+
+  async def turn_off(app, passcode):
+    found = await match(app, passcode)
+    gateway.store.set_auth(app, False)
+    return found
+
+  gateway.store.match_passcode = turn_off
+  sent = post_passcode(visitor, forward_auth(visitor, MEALIE_HOST), "123456")
+
+  assert sent.status_code == 400 and "location" not in sent.headers
 
 
 def test_a_session_ended_during_the_passcode_check_signs_in_nobody_else(
@@ -294,7 +319,7 @@ def test_sign_out(gateway, visitor):
 def test_entry_path_landing_and_loop_guard(gateway, visitor):
   gateway.kelsod._transport = lambda method, path, payload=None, timeout=5: {
     "headers": {
-      "X-Forwarded-User": payload["account"],
+      "X-Forwarded-User": payload["app_account"],
       "X-Mealie-Reverse-Proxy-Secret": "s3",
     },
     "entry_path": "/login?redirect=${return_path}",
@@ -471,6 +496,8 @@ def test_a_path_that_only_looks_open_needs_sign_in(gateway, visitor, uri):
     ("/api/..;/admin", True),
     ("/api/x%00", True),
     ("/api/x%7f", True),
+    ("/api/\x0b/x", True),
+    ("/api/x\x7f", True),
     ("/api/%c0%ae%c0%ae/admin", True),
     ("/api/%C3", True),
     ("/api/%ff", True),
@@ -572,7 +599,7 @@ def test_a_bin_counts_one_kind_for_one_window_and_each_throttle_has_its_salt(
 
 
 def test_an_app_with_its_sign_in_off_still_counts_its_logins(gateway, visitor):
-  sign_in = {"level": None, "login_paths": ["/users/login"]}
+  sign_in = {"kind": None, "login_paths": ["/users/login"]}
   gateway.store.put_route(
     "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", sign_in, "kelso"
   )
@@ -642,7 +669,7 @@ def test_a_route_puts_only_plain_open_paths(gateway, api, admin, key, shown):
 
 
 def test_a_passcode_only_app_leaves_its_open_paths_open(gateway, visitor):
-  sign_in = {"level": None, "header_names": [], "accounts": [], "open_paths": ["/api/"]}
+  sign_in = {"kind": None, "header_names": [], "accounts": [], "open_paths": ["/api/"]}
   gateway.store.put_route(
     "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", sign_in, "kelso"
   )
@@ -901,7 +928,7 @@ def test_each_route_of_an_app_has_its_own_sign_in(gateway, visitor):
     "127.0.0.1",
     41009,
     "http",
-    {"level": "header", "header_names": ["X-User"], "open_paths": ["/health"]},
+    {"kind": "header", "header_names": ["X-User"], "open_paths": ["/health"]},
     "kelso",
     name="admin",
   )
@@ -1189,3 +1216,72 @@ def test_forward_auth_hardening_paused_admin_cookie_trailing_dot_and_fragment(
     visitor.get(f"https://{MEALIE_HOST}/settings", headers=sent_from(LAN)).status_code
     == 404
   )
+
+
+def _changed_meanwhile(monkeypatch, change, check, *args):
+  hashed = db._scrypt
+
+  async def run():
+    loop = asyncio.get_running_loop()
+    changed = []
+
+    def then_change(value, salt):
+      done = hashed(value, salt)
+      if not changed:
+        changed.append(True)
+        asyncio.run_coroutine_threadsafe(change(), loop).result(10)
+      return done
+
+    monkeypatch.setattr(db, "_scrypt", then_change)
+    return await check(*args)
+
+  return asyncio.run(run())
+
+
+@pytest.mark.parametrize("change", ["password", "active", "deleted"])
+def test_a_domain_account_changed_during_its_check_is_refused(
+  gateway, monkeypatch, change
+):
+  store = gateway.store
+  aid = asyncio.run(store.add_domain_account("jo", "Jo", "old password"))
+
+  async def meanwhile():
+    if change == "password":
+      await store.set_password(aid, "new password")
+    elif change == "active":
+      store.set_active(aid, False)
+    else:
+      store.delete_domain_account(aid)
+
+  asked = (store.check_domain_account, "jo", "old password")
+  assert _changed_meanwhile(monkeypatch, meanwhile, *asked) is None
+
+
+@pytest.mark.parametrize("change", ["value", "deleted"])
+def test_a_passcode_changed_during_its_check_is_refused(gateway, monkeypatch, change):
+  store = gateway.store
+  asyncio.run(store.add_passcode("net.klso.mealie", "kitchen", "123456", None))
+
+  async def meanwhile():
+    if change == "value":
+      await store.change_passcode(1, "654321")
+    else:
+      store.delete_passcode(1)
+
+  asked = (store.match_passcode, "net.klso.mealie", "123456")
+  assert _changed_meanwhile(monkeypatch, meanwhile, *asked) is None
+
+
+@pytest.mark.parametrize(
+  "headers",
+  [{"X-Forwarded-User": "Łukasz"}, {"Cookie": "a=b"}, {"X User": "a"}],
+)
+def test_a_header_the_gateway_cannot_send_does_not_link(gateway, visitor, headers):
+  setup_mealie(gateway)
+  gateway.kelsod._transport = lambda *a: {"headers": headers}
+  start = forward_auth(visitor, MEALIE_HOST)
+  sent = post_passcode(visitor, start, "123456")
+  callback = visitor.get(
+    sent.headers["location"], headers={"cookie": state_cookie(start)}
+  )
+  assert callback.status_code == 502

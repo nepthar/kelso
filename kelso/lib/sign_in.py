@@ -43,22 +43,27 @@ class NoSignIn:
 SignIn = HeaderSignIn | SessionSignIn | NoSignIn
 
 
-def sign_in(spec: AppSpec, route: str, account: str, ctx: KelsoCtx) -> SignIn:
+def sign_in(spec: AppSpec, route: str, app_account: str, ctx: KelsoCtx) -> SignIn:
   if reason := _no_sign_in(spec, route):
     return NoSignIn(reason)
   entry = spec.routes[route].sign_in
   assert entry is not None
-  _check_account(spec, entry, account)
-  if entry.level == "session":
+  _check_app_account(spec, entry, app_account)
+  if entry.kind == "session":
     assert entry.command is not None
     return SessionSignIn(entry.command)
   assert entry.user_header is not None
   values = _config_values(spec, route, entry, ctx)
-  headers = {entry.user_header: account}
+  headers = {entry.user_header: app_account}
   secret: set[str] = set()
   for header, template in entry.headers.items():
     parsed = EnvTemplate(template)
     headers[header] = parsed.substitute(values)
+    if not _fits_header(headers[header]):
+      raise ValueError(
+        f"{spec.app}: [sign_in.{route}] header {header} has a value no header can "
+        "carry; check its config for line breaks and characters outside Latin-1"
+      )
     if any(spec.config[ref].secret for ref in parsed.get_identifiers()):
       secret.add(header)
   return HeaderSignIn(headers, frozenset(secret), entry.entry_path)
@@ -70,17 +75,17 @@ def _no_sign_in(spec: AppSpec, route: str) -> str | None:
   entry = spec.routes[route].sign_in
   if entry is None:
     return f"{spec.app}'s manifest has no [sign_in.{route}] section"
-  if entry.level is None:
-    return f"{spec.app}'s [sign_in.{route}] has no level"
+  if entry.kind is None:
+    return f"{spec.app}'s [sign_in.{route}] has no kind"
   return None
 
 
 def sign_in_route(spec: AppSpec) -> str:
   routes = [
-    name for name, route in spec.routes.items() if route.sign_in and route.sign_in.level
+    name for name, route in spec.routes.items() if route.sign_in and route.sign_in.kind
   ]
   if not routes:
-    raise ValueError(f"{spec.app}'s manifest has no [sign_in.<route>] with a level")
+    raise ValueError(f"{spec.app}'s manifest has no [sign_in.<route>] with a kind")
   if len(routes) > 1:
     raise ValueError(
       f"{spec.app} signs visitors in on several routes; pick one with --route: "
@@ -101,14 +106,31 @@ def on_sign_in_gateway(spec: AppSpec, ctx: KelsoCtx, route: str | None = None) -
   )
 
 
-def _check_account(spec: AppSpec, entry: SignInEntry, account: str) -> None:
-  if not isinstance(account, str) or not account or "\r" in account or "\n" in account:
-    raise ValueError(f"{spec.app}: app account cannot be empty or contain newlines")
-  if entry.accounts and account not in entry.accounts:
+def _check_app_account(spec: AppSpec, entry: SignInEntry, app_account: str) -> None:
+  if (
+    not isinstance(app_account, str) or not app_account or not app_account.isprintable()
+  ):
     raise ValueError(
-      f"{spec.app} has no app account {account!r}; its manifest lists "
-      + ", ".join(entry.accounts)
+      f"{spec.app}: app account cannot be empty or contain unprintable characters"
     )
+  # A gateway shows this to the visitor, so it names no other account.
+  if entry.accounts and app_account not in entry.accounts:
+    raise ValueError(
+      f"{spec.app} has no app account {app_account!r} in its manifest's accounts"
+    )
+  if entry.kind == "header" and not _fits_header(app_account):
+    raise ValueError(
+      f"{spec.app} is told its app account in a header, which cannot carry "
+      f"{app_account!r}: use Latin-1 characters only"
+    )
+
+
+def _fits_header(value: str) -> bool:
+  try:
+    value.encode("latin-1")
+  except UnicodeEncodeError:
+    return False
+  return value.isprintable()
 
 
 def _config_values(
@@ -131,7 +153,7 @@ def _config_values(
 
 _HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}")
 _USER = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,31}")
-_SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_APP_SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 # sshd's shell runs no profile, so the PATH lacks ~/.local/bin; see cli/remote.py.
 _ANSWER_COMMAND = "PATH=~/.local/bin:$PATH; kelso sign-in answer"
 
@@ -170,14 +192,14 @@ def answer(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
       return {}
     route = spec.routes.get(_route(request))
     entry = route.sign_in if route else None
-    if entry is None or entry.level != "session":
+    if entry is None or entry.kind != "session":
       return {}
     # Skips on_sign_in_gateway so a gateway can still end sessions after unrouting an app.
     payload = {
       "do": "end",
       "app": str(spec.app),
       "route": route.route_name,
-      "session_id": request.get("session_id"),
+      "app_session_id": request.get("app_session_id"),
     }
     return _run_command(spec, entry, payload, ctx)
   raise ValueError(f"kelso does not know the request {do!r}")
@@ -211,11 +233,11 @@ def _origin(request: dict[str, Any]) -> str | None:
 
 
 def _loaded_app(request: dict[str, Any], ctx: KelsoCtx) -> AppSpec | None:
-  session_id = request.get("session_id")
-  if session_id is not None and not (
-    isinstance(session_id, str) and _SESSION_ID.fullmatch(session_id)
+  app_session_id = request.get("app_session_id")
+  if app_session_id is not None and not (
+    isinstance(app_session_id, str) and _APP_SESSION_ID.fullmatch(app_session_id)
   ):
-    raise ValueError("session_id is up to 64 letters, digits, - or _")
+    raise ValueError("app_session_id is up to 64 letters, digits, - or _")
   app = request.get("app")
   if not isinstance(app, str):
     raise ValueError("A sign-in request names the app")
@@ -237,27 +259,27 @@ def _start(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
       "refused": f"{spec.app}'s route {route} is not on a gateway provider that "
       "signs visitors in"
     }
-  account = request.get("account")
-  if account is None:
+  app_account = request.get("app_account")
+  if app_account is None:
     return {}
   if reason := _no_sign_in(spec, route):
     return {"refused": reason}
   entry = spec.routes[route].sign_in
   assert entry is not None
   try:
-    _check_account(spec, entry, account)
+    _check_app_account(spec, entry, app_account)
   except ValueError as e:
     return {"refused": str(e)}
   accepts = _accepts(request)
   origin = _origin(request)
-  found = sign_in(spec, route, account, ctx)
+  found = sign_in(spec, route, app_account, ctx)
   if isinstance(found, SessionSignIn):
     payload: dict[str, Any] = {
       "do": "start",
       "app": str(spec.app),
       "route": route,
-      "account": account,
-      "session_id": request.get("session_id"),
+      "app_account": app_account,
+      "app_session_id": request.get("app_session_id"),
       "accepts": accepts,
     }
     if origin is not None:
@@ -285,8 +307,8 @@ def _run_command(
   spec: AppSpec, entry: SignInEntry, request: dict[str, Any], ctx: KelsoCtx
 ) -> dict:
   # Its output holds secrets: never log it.
-  if not request.get("session_id"):
-    raise ValueError(f"{spec.app} starts an app session, which needs a session_id")
+  if not request.get("app_session_id"):
+    raise ValueError(f"{spec.app} starts an app session, which needs an app_session_id")
   assert entry.command is not None
   command = spec.commands[entry.command]
   state = ctx.run_state(spec.app)

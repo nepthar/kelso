@@ -270,7 +270,7 @@ Seven pages:
   there. A visitor from the LAN always gets them. [The sign-in protocol](../../docs/sign-in.md#the-lan-and-the-internet)
   says how a request is sorted. An app served to the internet before this
   switch existed is not served there until you turn it on.
-- **Accounts**: every domain account, with deactivate and delete. A
+- **Domain accounts**: every one, with deactivate and delete. A
   deactivated one is signed out everywhere and cannot sign in; its grants are
   kept. An account's own page has its owner, a button that makes a new
   password and shows it once, and its grants. A new domain account's first
@@ -331,12 +331,12 @@ sign-in. Grants only matter where the auth gateway is on; a domain account
 with no grant for such an app is told it is unauthorized.
 
 A passcode has a name and one meaning: **sign in as** an account in the app
-(apps whose bundle has a `[sign_in.<route>]` level), or **pass through** to the app's own
+(apps whose bundle has a `[sign_in.<route>]` `kind`), or **pass through** to the app's own
 login. Deleting a passcode or changing its value signs out everyone who used
 it.
 
-At the `header` level the gateway sends the app's headers on every request.
-At the `session` level it asks the app's host to start an app session for
+With kind `header` the gateway sends the app's headers on every request.
+With kind `session` it asks the app's host to start an app session for
 each browser it links to the app, gives the browser the result's cookies, and
 writes its browser storage from `/.kelso/handoff` on the app's own host. When
 that browser's sign-in ends (sign-out, ended session, changed grant or
@@ -423,6 +423,12 @@ or reach it only over a VPN.
 - **Lockdowns a stranger can cause.** Anyone who sends enough failures
   keeps an app, or domain account sign-in, closed to the internet. The LAN
   still gets in.
+- **Ending connections that should not stay open.** A Bouncer relay checks its
+  filters only when a visitor connects, and about 64 stalled visitors can hold
+  up a home's others until they time out. Have the relay keep what it knows
+  about each visitor in one place, and check them all every second: close any
+  that are idle, stuck, or blocked since they connected. A lockdown should end
+  an app's open internet connections too, at the relay and at the gateway.
 - **Passcodes that expire.** The minimum is six characters, the one secret
   here short enough to guess. Expire a passcode after a time set by its
   length: the shorter, the sooner.

@@ -26,7 +26,7 @@ from fastapi import Request  # noqa: E402
 from fastapi.responses import RedirectResponse  # noqa: E402
 from server import Config, Gateway  # noqa: E402
 
-MEALIE = {"level": "header", "header_names": ["X-Forwarded-User"]}
+MEALIE = {"kind": "header", "header_names": ["X-Forwarded-User"]}
 SAFARI = (
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
   "(KHTML, like Gecko) Version/18.0 Safari/605.1.15"

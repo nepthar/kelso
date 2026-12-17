@@ -58,13 +58,20 @@ def _done(to: str) -> RedirectResponse:
   return RedirectResponse(to, status_code=303)
 
 
-def _check_app_account(app: apps.App, account: str | None) -> None:
-  if account and not app.signs_in_as_account:
+def _check_app_account(app: apps.App, app_account: str | None) -> None:
+  if app_account and not app.signs_in_as_account:
     raise ValueError(
       f"{app.name} cannot sign anyone in as an account, only pass through."
     )
-  if account and app.accounts and account not in app.accounts:
-    raise ValueError(f"{app.name} has no account named {account}.")
+  if app_account and app.accounts and app_account not in app.accounts:
+    raise ValueError(f"{app.name} has no account named {app_account}.")
+  if app_account and not app_account.isprintable():
+    raise ValueError("An account name has only printable characters.")
+  if app_account and app.sends_headers and not apps.fits_header(app_account):
+    raise ValueError(
+      f"{app.name} is told its account in a header, which cannot carry {app_account}:"
+      " use Latin-1 characters only."
+    )
 
 
 def _check_passcode(value: str) -> None:
@@ -621,7 +628,7 @@ def build_admin(gw) -> FastAPI:
       request,
       "domain_accounts.html",
       status,
-      title="Accounts",
+      title="Domain accounts",
       here=ACCOUNTS,
       error=error,
       rows=store.domain_accounts(),
@@ -717,20 +724,20 @@ def build_admin(gw) -> FastAPI:
     request: Request,
     domain_account: int = Form(),
     app: str = Form(""),
-    account: str = Form(""),
+    app_account: str = Form(""),
   ):
     found = routes.loaded().get(app)
-    account = account.strip() or None
+    app_account = app_account.strip() or None
     try:
       if not store.domain_account(domain_account):
         raise ValueError("That domain account no longer exists.")
       if not found:
         raise ValueError(f"{app} is not routed through this gateway.")
-      _check_app_account(found, account)
+      _check_app_account(found, app_account)
     except ValueError as e:
       return _domain_account_page(request, domain_account, str(e), 400)
-    store.put_grant(domain_account, app, account)
-    _did("granted", domain_account, f"app={app}", f"account={account or '-'}")
+    store.put_grant(domain_account, app, app_account)
+    _did("granted", domain_account, f"app={app}", f"app_account={app_account or '-'}")
     return _done(f"{ACCOUNTS}/{domain_account}")
 
   @admin.post("/admin/grants/delete")
@@ -777,20 +784,20 @@ def build_admin(gw) -> FastAPI:
     app: str = Form(),
     name: str = Form(""),
     passcode: str = Form(""),
-    account: str = Form(""),
+    app_account: str = Form(""),
   ):
     found = routes.loaded().get(app)
-    account = account.strip() or None
+    app_account = app_account.strip() or None
     try:
       if not found:
         raise ValueError(f"{app} is not routed through this gateway.")
       if not name.strip():
         raise ValueError("A passcode needs a name.")
       _check_passcode(passcode)
-      _check_app_account(found, account)
-      await store.add_passcode(app, name.strip(), passcode, account)
+      _check_app_account(found, app_account)
+      await store.add_passcode(app, name.strip(), passcode, app_account)
     except ValueError as e:
-      form = {"app": app, "name": name, "account": account or ""}
+      form = {"app": app, "name": name, "app_account": app_account or ""}
       return _passcodes_page(request, str(e), 400, add=form)
     return _done("/admin/passcodes")
 

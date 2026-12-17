@@ -79,11 +79,11 @@ class Metrics:
       counts[0] += n
       counts[1] += n if cls == "5xx" else 0
 
-  def attempt(self, kind, outcome, address, app=None, account=None) -> None:
+  def attempt(self, kind, outcome, address, app=None, name=None) -> None:
     self.attempts[(kind, outcome)] += 1
     # Refused attempts get no row: nothing limits how many a locked-out address sends.
     if outcome != "refused":
-      self._store.add_sign_in_attempt(kind, address, app, account, outcome)
+      self._store.add_sign_in_attempt(kind, address, app, name, outcome)
 
   # Every 429 the gateway answers itself, by app name, ADMIN or DOMAIN_SIGN_IN.
   def throttle(self, app: str) -> None:

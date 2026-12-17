@@ -46,7 +46,7 @@ def test_metrics_text_counts_requests_and_sign_ins(gateway, admin, visitor):
 def test_attempts_and_traffic_are_written_and_trimmed_at_30_days(gateway, admin):
   store = gateway.store
   admin.post("/admin/sign-in", data={"password": "wrong"})
-  rows = store.q("SELECT kind, address, app, account, outcome FROM sign_in_attempts")
+  rows = store.q("SELECT kind, address, app, name, outcome FROM sign_in_attempts")
   assert [tuple(r) for r in rows] == [
     ("admin", "testclient", None, None, "ok"),
     ("admin", "testclient", None, None, "wrong"),

@@ -54,7 +54,7 @@ class CheckPayload(BaseModel):
 class SignInPayload(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
-  level: Literal["header", "session"] | None = None
+  kind: Literal["header", "session"] | None = None
   header_names: list[str] = []
   accounts: list[str] = []
   open_paths: list[str] = []

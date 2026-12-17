@@ -94,7 +94,12 @@ def test_status_lists_domains_and_ends_a_visitor_session(
   gateway, admin, visitor, fake_frontend
 ):
   add_mealie(gateway)
-  data = {"app": "net.klso.mealie", "name": "k", "passcode": "123456", "account": ""}
+  data = {
+    "app": "net.klso.mealie",
+    "name": "k",
+    "passcode": "123456",
+    "app_account": "",
+  }
   admin.post("/admin/passcodes", data=data)
   sign_in(visitor)
   assert "The frontend has not answered yet." in admin.get("/admin/status").text
@@ -213,12 +218,12 @@ def test_admin_serves_an_app_to_the_internet_with_or_without_its_open_paths(
 
 def test_admin_adds_and_deletes_passcode(gateway, admin, visitor):
   add_mealie(gateway)
-  short = {"app": "net.klso.mealie", "name": "k", "passcode": "123", "account": ""}
+  short = {"app": "net.klso.mealie", "name": "k", "passcode": "123", "app_account": ""}
   refused = admin.post("/admin/passcodes", data=short)
   assert refused.status_code == 400 and "data-open-now" in refused.text
-  data = short | {"passcode": "123456", "account": "family"}
+  data = short | {"passcode": "123456", "app_account": "family"}
   assert admin.post("/admin/passcodes", data=data).status_code == 303
-  assert gateway.store.passcodes()[0]["account"] == "family"
+  assert gateway.store.passcodes()[0]["app_account"] == "family"
 
   token, _ = sign_in(visitor)
   gateway.store.set_auth("net.klso.gone", False)
@@ -247,7 +252,7 @@ def test_admin_change_passcode_and_unloaded_app_refusal(gateway, admin):
       "app": "net.klso.mealie",
       "name": "k1",
       "passcode": "123456",
-      "account": "family",
+      "app_account": "family",
     },
   )
   admin.post(
@@ -256,7 +261,7 @@ def test_admin_change_passcode_and_unloaded_app_refusal(gateway, admin):
       "app": "net.klso.mealie",
       "name": "k2",
       "passcode": "654321",
-      "account": "admin",
+      "app_account": "admin",
     },
   )
   p1, _ = gateway.store.passcodes()
@@ -535,9 +540,9 @@ def test_a_tokens_app_is_signed_in_to_at_the_tokens_address(gateway, admin):
     asked.append(payload)
     if payload["do"] == "apps":
       return {"apps": []}
-    if payload["account"] == "nobody":
+    if payload["app_account"] == "nobody":
       return {"refused": "no such account"}
-    return {"headers": {"X-Forwarded-User": payload["account"]}}
+    return {"headers": {"X-Forwarded-User": payload["app_account"]}}
 
   gateway.kelsod._transport = kelsod
   client = TestClient(
@@ -571,7 +576,7 @@ def test_a_tokens_app_is_signed_in_to_at_the_tokens_address(gateway, admin):
     "do": "start",
     "app": "net.klso.far",
     "route": "main",
-    "account": "family",
+    "app_account": "family",
     "accepts": ["headers"],
     "host": "harbor.local",
     "user": "kelso",
@@ -672,16 +677,16 @@ def test_requests_at_once_share_one_ask_for_headers(gateway):
   def slow(method, path, payload=None, timeout=5):
     asks.append(payload)
     time.sleep(0.05)
-    if payload["account"] == "nobody":
+    if payload["app_account"] == "nobody":
       raise RuntimeError("no such account")
-    return {"headers": {"X-Forwarded-User": payload["account"]}}
+    return {"headers": {"X-Forwarded-User": payload["app_account"]}}
 
   gateway.kelsod._transport = slow
 
-  async def three(account):
+  async def three(app_account):
     ask = gateway.kelsod.start_sign_in
     return await asyncio.gather(
-      *(ask("net.klso.mealie", "main", account) for _ in range(3)),
+      *(ask("net.klso.mealie", "main", app_account) for _ in range(3)),
       return_exceptions=True,
     )
 
@@ -832,7 +837,7 @@ def test_migrating_moves_sign_ins_onto_routes_and_keeps_each_apps_auth(tmp_path)
 
 def test_the_route_api_refuses_a_check_header_the_gateway_sends(api):
   sign_in = {
-    "level": "header",
+    "kind": "header",
     "header_names": ["X-Forwarded-User"],
     "check": {"path": "/me", "headers": ["x-forwarded-user"], "query": []},
   }

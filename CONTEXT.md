@@ -180,7 +180,7 @@ _Avoid_: refused, denied
 
 **Signing in to an app**:
 The gateway vouches for the visitor to the app. A route's manifest key
-`level` selects how. With `header` the app trusts a header naming the account.
+`kind` selects how. With `header` the app trusts a header naming the account.
 With `session` a bundle command starts an app session for the browser. The
 gateway can also admit visitors without naming an account. That needs no
 `[sign_in.<route>]` at all.

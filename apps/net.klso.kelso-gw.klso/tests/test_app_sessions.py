@@ -29,7 +29,7 @@ def kelsod(gateway):
 
 
 def add_johnny(gw):
-  sign_in = {"level": "session", "header_names": [], "accounts": ["alice", "bob"]}
+  sign_in = {"kind": "session", "header_names": [], "accounts": ["alice", "bob"]}
   gw.store.put_route(
     "storage", STORAGE, "example.com", "127.0.0.1", 41006, "http", sign_in, "kelso"
   )
@@ -80,7 +80,7 @@ def test_a_session_level_app_hands_its_storage_to_the_linked_browser_once(
   assert callback.headers["location"] == f"https://{HOST}/.kelso/handoff"
   assert callback.headers["clear-site-data"] == '"storage"'
   [request] = starts(kelsod)
-  assert request["account"] == "alice" and request["origin"] == f"https://{HOST}"
+  assert request["app_account"] == "alice" and request["origin"] == f"https://{HOST}"
   assert request["accepts"] == ["cookies", "local_storage"]
 
   token = callback.cookies[HOST_COOKIE]
@@ -111,7 +111,7 @@ def test_linking_again_reuses_the_app_session_id(gateway, visitor, kelsod):
   relink(visitor, forward_auth(visitor, HOST))
 
   first, second = starts(kelsod)
-  assert first["session_id"] == second["session_id"]
+  assert first["app_session_id"] == second["app_session_id"]
   assert len(gateway.store.q("SELECT * FROM app_sessions")) == 1
 
 
@@ -130,8 +130,8 @@ def test_the_next_visitor_session_never_gets_an_ended_ones_app_session(
     sid
   ]
   first, second = starts(kelsod)
-  assert first["session_id"] != second["session_id"]
-  assert [e["session_id"] for e in ends(kelsod)] == [first["session_id"]]
+  assert first["app_session_id"] != second["app_session_id"]
+  assert [e["app_session_id"] for e in ends(kelsod)] == [first["app_session_id"]]
 
 
 def test_reused_session_id_cannot_redeem_prior_callback_code_or_handoff(
@@ -416,25 +416,25 @@ def test_expired_visitor_session_on_read_wakes_sweep(gateway, visitor, kelsod):
 def test_sweep_skips_failing_app_and_still_ends_others(gateway, visitor, kelsod):
   aid = add_johnny(gateway)
   other_app = "net.klso.other"
-  sign_in = {"level": "session", "header_names": [], "accounts": ["alice"]}
+  sign_in = {"kind": "session", "header_names": [], "accounts": ["alice"]}
   gateway.store.put_route(
     "other", other_app, "example.com", "127.0.0.1", 41007, "http", sign_in, "kelso"
   )
   gateway.store.put_grant(aid, other_app, "alice")
   gateway.store.q(
-    "INSERT INTO app_sessions (id, session_id, app, host) VALUES (?, NULL, ?, ?)",
+    "INSERT INTO app_sessions (id, visitor_session_id, app, host) VALUES (?, NULL, ?, ?)",
     "fail-1",
     STORAGE,
     HOST,
   )
   gateway.store.q(
-    "INSERT INTO app_sessions (id, session_id, app, host) VALUES (?, NULL, ?, ?)",
+    "INSERT INTO app_sessions (id, visitor_session_id, app, host) VALUES (?, NULL, ?, ?)",
     "fail-2",
     STORAGE,
     HOST,
   )
   gateway.store.q(
-    "INSERT INTO app_sessions (id, session_id, app, host) VALUES (?, NULL, ?, ?)",
+    "INSERT INTO app_sessions (id, visitor_session_id, app, host) VALUES (?, NULL, ?, ?)",
     "ok-1",
     other_app,
     "other.example.com",
@@ -450,7 +450,7 @@ def test_sweep_skips_failing_app_and_still_ends_others(gateway, visitor, kelsod)
   asyncio.run(gateway.sessions.sweep())
 
   ended = ends(kelsod)
-  assert [e["session_id"] for e in ended if e["app"] == other_app] == ["ok-1"]
+  assert [e["app_session_id"] for e in ended if e["app"] == other_app] == ["ok-1"]
   # A pass stops at an app's first failure.
   assert len([e for e in ended if e["app"] == STORAGE]) == 1
   assert [
@@ -469,7 +469,12 @@ def test_signing_out_ends_the_app_session(gateway, visitor, kelsod):
   asyncio.run(gateway.sessions.sweep())
 
   assert ends(kelsod) == [
-    {"do": "end", "app": STORAGE, "route": "main", "session_id": started["session_id"]}
+    {
+      "do": "end",
+      "app": STORAGE,
+      "route": "main",
+      "app_session_id": started["app_session_id"],
+    }
   ]
   assert gateway.store.q("SELECT * FROM app_sessions") == []
 
@@ -547,7 +552,7 @@ def test_a_result_past_its_time_is_started_again_when_a_page_opens(
   )
   assert linked.headers["location"] == f"https://{HOST}/.kelso/handoff"
   first, second = starts(kelsod)
-  assert first["session_id"] == second["session_id"]
+  assert first["app_session_id"] == second["app_session_id"]
 
 
 def test_an_end_that_keeps_failing_is_said_once(gateway, visitor, kelsod, caplog):
@@ -570,3 +575,77 @@ def test_an_app_session_follows_its_routes_new_name(gateway):
 
   assert first == again
   assert [row["route"] for row in store.q("SELECT route FROM app_sessions")] == ["web"]
+
+
+def test_an_end_that_never_works_does_not_hold_up_the_others(gateway, kelsod):
+  for asid in ("a-bad", "b", "c"):
+    gateway.store.q(
+      "INSERT INTO app_sessions (id, visitor_session_id, app, host) VALUES (?, NULL, ?, ?)",
+      asid,
+      STORAGE,
+      HOST,
+    )
+  down = {"a-bad", "b", "c"}
+
+  def answer(method, path, payload=None, timeout=5):
+    if payload["app_session_id"] in down:
+      raise RuntimeError("exit 1")
+    return {}
+
+  gateway.kelsod._transport = answer
+  for _ in range(4):
+    asyncio.run(gateway.sessions.sweep())
+  down -= {"b", "c"}
+  for _ in range(2):
+    asyncio.run(gateway.sessions.sweep())
+
+  assert [r["id"] for r in gateway.store.q("SELECT id FROM app_sessions")] == ["a-bad"]
+
+
+def test_another_account_gets_an_app_session_of_its_own(gateway, visitor, kelsod):
+  aid = add_johnny(gateway)
+  link(visitor)
+  gateway.store.put_grant(aid, STORAGE, "bob")
+  relink(visitor, forward_auth(visitor, HOST))
+  asyncio.run(gateway.sessions.sweep())
+
+  first, second = starts(kelsod)
+  assert (first["app_account"], second["app_account"]) == ("alice", "bob")
+  assert first["app_session_id"] != second["app_session_id"]
+  assert [e["app_session_id"] for e in ends(kelsod)] == [first["app_session_id"]]
+
+
+def test_another_passcode_ends_the_first_ones_app_session(gateway):
+  store = gateway.store
+  for name, value, app_account in (("a", "111111", "alice"), ("b", "222222", "bob")):
+    asyncio.run(store.add_passcode(STORAGE, name, value, app_account))
+  one, two = (row["id"] for row in store.app_passcodes(STORAGE))
+  _, sid = store.new_visitor_session("10.0.0.9", "agent")
+  store.sign_in(sid, STORAGE, one)
+  first = store.make_app_session(sid, STORAGE, HOST, "main")
+  store.link_host(sid, STORAGE, HOST)
+
+  store.sign_in(sid, STORAGE, one)
+  assert store.unlinked_app_sessions() == []
+
+  store.sign_in(sid, STORAGE, two)
+  assert [row["id"] for row in store.unlinked_app_sessions()] == [first]
+  assert store.make_app_session(sid, STORAGE, HOST, "main") != first
+
+
+def test_a_grant_put_again_while_the_app_answers_is_not_linked(
+  gateway, visitor, kelsod
+):
+  aid = add_johnny(gateway)
+  answer = gateway.kelsod._transport
+
+  def grant_again(method, path, payload=None, timeout=5):
+    if payload["do"] == "start":
+      gateway.store.put_grant(aid, STORAGE, "alice")
+    return answer(method, path, payload, timeout)
+
+  gateway.kelsod._transport = grant_again
+  callback = link(visitor)
+
+  assert "/sign-in?" in callback.headers["location"]
+  assert HOST_COOKIE not in callback.cookies

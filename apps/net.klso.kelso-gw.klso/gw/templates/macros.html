@@ -62,8 +62,8 @@
   <option value="{{ app.id }}"{% if counts is not none %} data-count="{{ counts.get(app.id, 0) + 1 }}"{% endif %} data-accounts="{{ app.accounts | join(',') if app.signs_in_as_account else '-' }}"{{ " selected" if chosen and chosen.app == app.id }}>{{ app.name }}</option>
   {% endfor %}
   </select></div>
-<div class="field-row-stacked"><label for="{{ prefix }}-account">Account</label>
-  <input id="{{ prefix }}-account" name="account" value="{{ chosen.account if chosen else '' }}" list="{{ prefix }}-accounts" autocomplete="off"><datalist id="{{ prefix }}-accounts"></datalist>
+<div class="field-row-stacked"><label for="{{ prefix }}-account">App account</label>
+  <input id="{{ prefix }}-account" name="app_account" value="{{ chosen.app_account if chosen else '' }}" list="{{ prefix }}-accounts" autocomplete="off"><datalist id="{{ prefix }}-accounts"></datalist>
   <span class="sub account-note"></span></div>
 {%- endmacro %}
 
@@ -103,7 +103,7 @@
     <img class="app-icon" src="/icons/{{ c.app.id | urlencode }}" alt="">
     <span><b>{{ c.app.name }}</b>
     {% if c.opens %}<span class="mono">{{ c.opens.host }}</span>
-    <span class="muted">{{ "as " ~ c.opens.account if c.opens.account else "its own sign-in" }}</span>
+    <span class="muted">{{ "as " ~ c.opens.app_account if c.opens.app_account else "its own sign-in" }}</span>
     {% elif not c.others %}<span class="muted">No address here takes your account. Ask whoever runs this gateway.</span>{% endif %}</span>
   </{{ tag }}>
   {% if c.others %}<div class="app-others">{% for link in c.others %}{{ out(link.url, link.route) }}{% endfor %}</div>{% endif %}

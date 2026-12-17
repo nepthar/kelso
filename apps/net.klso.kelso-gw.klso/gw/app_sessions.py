@@ -5,6 +5,7 @@ handoffs) lives here; no caller manages locks directly.
 import asyncio
 import hmac
 import logging
+import math
 import string
 import time
 from enum import Enum
@@ -36,8 +37,8 @@ class LinkResult(NamedTuple):
   detail: str = ""
 
 
-def _account(sign_in: apps.SignIn, mapping) -> str | None:
-  return mapping["account"] if sign_in.signs_in_as_account else None
+def _app_account(sign_in: apps.SignIn, mapping) -> str | None:
+  return mapping["app_account"] if sign_in.signs_in_as_account else None
 
 
 def _landing(entry_path: str | None, ret: str) -> str:
@@ -58,7 +59,8 @@ class AppSessions:
     self._kelsod = kelsod
     self._locks: dict[str, asyncio.Lock] = {}
     self._ended = asyncio.Event()
-    self._end_failed: set[str] = set()
+    # When each last failed to end.
+    self._end_failed: dict[str, float] = {}
     self._handoffs: dict[str, dict] = {}
 
   def _lock(self, app_id: str) -> asyncio.Lock:
@@ -70,9 +72,9 @@ class AppSessions:
   async def link(
     self, app: apps.App, host: str, sid: int, cookie_hash: str, mapping, ret: str
   ) -> LinkResult:
-    account = _account(app.routes[host].sign_in, mapping)
+    app_account = _app_account(app.routes[host].sign_in, mapping)
     async with self._lock(app.id):
-      return await self._link_locked(app, host, sid, cookie_hash, account, ret)
+      return await self._link_locked(app, host, sid, cookie_hash, app_account, ret)
 
   async def _link_locked(
     self,
@@ -80,7 +82,7 @@ class AppSessions:
     host: str,
     sid: int,
     cookie_hash: str,
-    account: str | None,
+    app_account: str | None,
     ret: str,
   ) -> LinkResult:
     route = app.routes[host]
@@ -89,7 +91,7 @@ class AppSessions:
     asid = ""
     existed = bool(self._store.app_session(sid, app.id, host))
     try:
-      if account:
+      if app_account:
         # Asked on every link so a changed sign-in is picked up; the same id
         # replaces an existing app session.
         asid = (
@@ -98,7 +100,7 @@ class AppSessions:
           else ""
         )
         started = await self._kelsod.start_sign_in(
-          app.id, route.name, account, origin=apps.origin(host), session_id=asid
+          app.id, route.name, app_account, origin=apps.origin(host), app_session_id=asid
         )
       landing = _landing(started.get("entry_path"), ret)
     except apps.Refused as e:
@@ -118,7 +120,8 @@ class AppSessions:
     if session and not hmac.compare_digest(session["cookie_hash"], cookie_hash):
       session = None
     current = session and self._store.sign_in_for(session, app.id)
-    if not current or _account(sign_in, current) != account:
+    detached = asid and self._store.app_session(sid, app.id, host) != asid
+    if not current or _app_account(sign_in, current) != app_account or detached:
       return LinkResult(Link.SIGN_IN_AGAIN)
     # An app session this link does not carry on is the sweep's to end.
     if not started.get("session"):
@@ -151,7 +154,9 @@ class AppSessions:
     return {"storage": entry["storage"], "landing": entry["landing"]}
 
   async def _sweep_app(self, app_id: str, rows: list) -> None:
-    for row in rows:
+    # Stopping at a failure spares an app that is down. The latest to fail
+    # goes last, so one that never ends cannot keep the others from their turn.
+    for row in sorted(rows, key=lambda row: self._end_failed.get(row["id"], -math.inf)):
       asid = row["id"]
       async with self._lock(app_id):
         if not self._store.unlinked_app_session(asid):
@@ -162,16 +167,16 @@ class AppSessions:
         except RuntimeError as e:
           if asid not in self._end_failed:
             log.warning("Could not end an app session of %s yet: %s", app_id, e)
-          self._end_failed.add(asid)
+          self._end_failed[asid] = time.monotonic()
           break
-        self._end_failed.discard(asid)
+        self._end_failed.pop(asid, None)
         self._store.delete_app_session(asid)
 
   async def sweep(self) -> None:
     self._store.end_dead_visitor_sessions()
     rows = self._store.unlinked_app_sessions()
     live_ids = {row["id"] for row in rows}
-    self._end_failed &= live_ids
+    self._end_failed = {k: t for k, t in self._end_failed.items() if k in live_ids}
     by_app: dict[str, list] = {}
     for row in rows:
       by_app.setdefault(row["app"], []).append(row)

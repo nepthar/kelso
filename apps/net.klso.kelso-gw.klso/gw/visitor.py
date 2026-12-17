@@ -31,7 +31,7 @@ class AppLink(NamedTuple):
   route: str
   host: str
   url: str
-  account: str | None
+  app_account: str | None
 
 
 class AppCard(NamedTuple):
@@ -41,13 +41,13 @@ class AppCard(NamedTuple):
   others: list[AppLink]
 
 
-def app_card(app: apps.App, access: db.Access, account: str | None) -> AppCard:
-  account = account if access.auth else None
+def app_card(app: apps.App, access: db.Access, app_account: str | None) -> AppCard:
+  app_account = app_account if access.auth else None
   links = []
   for route in app.routes.values():
-    if not route.sign_in.takes(account):
+    if not route.sign_in.takes(app_account):
       continue
-    signs_in_as = account if route.sign_in.signs_in_as_account else None
+    signs_in_as = app_account if route.sign_in.signs_in_as_account else None
     # /.kelso/open signs them in afresh, so it also works after signing out
     # inside the app.
     url = f"{apps.origin(route.host)}/{'.kelso/open' if signs_in_as else ''}"
@@ -107,11 +107,14 @@ def build_visitor(gw) -> FastAPI:
     return None
 
   def _return_host(app: apps.App, ret: str) -> str | None:
-    if "\r" in ret or "\n" in ret:
+    # urlsplit drops some of these without a word; the browser gets ret as it is.
+    if not ret.isprintable() or ret != ret.strip():
       return None
     parts = urlsplit(ret)
     host = parts.netloc.lower()
     ok = host in app.hosts and parts.scheme == "https" and parts.path.startswith("/")
+    # An app's login page may follow it, and read //x as another site.
+    ok = ok and not apps.unclear(parts.path)
     return host if ok and store.access(app.id).auth else None
 
   def _to_sign_in(request: Request, app: apps.App, ret: str) -> RedirectResponse:
@@ -122,11 +125,14 @@ def build_visitor(gw) -> FastAPI:
     web.set_cookie(response, app_web.state_cookie, state, web.STATE_SECONDS)
     return response
 
-  def _send_to_app(session, app: apps.App, ret: str, state: str) -> RedirectResponse:
+  def _send_to_app(request: Request, session, app: apps.App, ret: str, state: str):
+    host = _return_host(app, ret)
+    if not host:
+      # The app's sign-in was turned off while a password was checked.
+      return app_web.message(request, "This sign-in link is not valid.", 400)
     now = time.time()
     for code in [c for c, entry in codes.items() if entry["expires"] < now]:
       del codes[code]
-    host = _return_host(app, ret)
     code = secrets.token_urlsafe(24)
     codes[code] = {
       "session": session["id"],
@@ -208,11 +214,11 @@ def build_visitor(gw) -> FastAPI:
     out = {}
     if stripped:
       out["Cookie"] = stripped
-    if auth.account and sign_in.sends_headers:
-      started = kelsod.cached_sign_in(app.id, route.name, auth.account)
+    if auth.app_account and sign_in.sends_headers:
+      started = kelsod.cached_sign_in(app.id, route.name, auth.app_account)
       if started is None:
         try:
-          started = await kelsod.start_sign_in(app.id, route.name, auth.account)
+          started = await kelsod.start_sign_in(app.id, route.name, auth.app_account)
         except RuntimeError as e:
           log.error("Could not sign a visitor in to %s: %s", app.id, e)
           return Response("Could not sign you in.", status_code=502)
@@ -352,7 +358,7 @@ def build_visitor(gw) -> FastAPI:
       return _locked_down(request, found.name, left)
     session = _visitor_session(request)
     if session and store.sign_in_for(session, found.id):
-      return _send_to_app(session, found, ret, state)
+      return _send_to_app(request, session, found, ret, state)
     if session and session["domain_account_id"]:
       return _unauthorized(request, found, session)
     return _app_sign_in_page(request, found, ret, state)
@@ -413,7 +419,7 @@ def build_visitor(gw) -> FastAPI:
       token, sid = store.new_visitor_session(address, agent)
       session = store.visitor_session_by_id(sid)
     store.sign_in(sid, app, row["id"])
-    response = _send_to_app(session, found, ret, state)
+    response = _send_to_app(request, session, found, ret, state)
     if token:
       web.set_cookie(response, app_web.visitor_cookie, token)
     return response
@@ -514,7 +520,7 @@ def build_visitor(gw) -> FastAPI:
   def _app_cards(sign_ins) -> list[AppCard]:
     loaded_apps = routes.loaded()
     cards = [
-      app_card(loaded_apps[row["app"]], store.access(row["app"]), row["account"])
+      app_card(loaded_apps[row["app"]], store.access(row["app"]), row["app_account"])
       for row in sign_ins
       if row["app"] in loaded_apps
     ]
@@ -628,7 +634,7 @@ def build_visitor(gw) -> FastAPI:
     if not found:
       response = RedirectResponse("/", status_code=303)
     elif store.sign_in_for(session, found.id):
-      response = _send_to_app(session, found, ret, state)
+      response = _send_to_app(request, session, found, ret, state)
     else:
       response = _unauthorized(request, found, session)
     web.set_cookie(response, app_web.visitor_cookie, token)
@@ -686,7 +692,8 @@ def build_visitor(gw) -> FastAPI:
       error = f"A password needs at least {web.PASSWORD_LENGTH} characters."
       return _own_settings(request, session, error, 400)
     aid = session["domain_account_id"]
-    await store.set_password(aid, password, session["id"])
+    if not await store.set_password(aid, password, keep=session):
+      return _sign_out(None)
     log.info(
       "domain account password changed domain_account=%s address=%s", name, address
     )
