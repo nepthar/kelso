@@ -21,6 +21,7 @@ if (dialog) {
   }
   function show(found) {
     const parts = [line(found.summary + ".")];
+    if (found.hint) parts.push(line(found.hint, "sub"));
     const since = found.oldest ? ` since ${new Date(found.oldest).toLocaleTimeString()}` : "";
     parts.push(line(`It matches ${found.matched} of the last ${plural(found.examined, "request")} from the internet${since}, ` +
       `from ${plural(found.addresses, "address", "addresses")}; ${found.answered} of them were answered.`));
@@ -82,7 +83,7 @@ if (dialog) {
 
   // A request on Live: its address and path ticked, the rest filled in but not.
   document.addEventListener("block-like", ({ detail: r }) => {
-    const values = { addresses: r.address, path: r.path, hosts: r.host, methods: r.method, user_agent: r.user_agent };
+    const values = { addresses: r.block, path: r.path, hosts: r.host, methods: r.method, user_agent: r.user_agent };
     for (const box of boxes) {
       const key = box.dataset.use.replace("block-", "");
       box.checked = key === "addresses" || key === "path";

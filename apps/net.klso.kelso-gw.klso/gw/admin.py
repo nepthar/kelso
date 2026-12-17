@@ -134,6 +134,8 @@ def _requests(found: list[dict]) -> list[dict]:
     {
       "time": r["time"],
       "address": r["client"],
+      # What a rule on this visitor should name.
+      "block": throttle.address_key(r["client"]),
       "blockable": r["blockable"],
       "from": "LAN"
       if r["origin"] == "lan"

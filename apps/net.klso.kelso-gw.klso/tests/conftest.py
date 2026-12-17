@@ -64,7 +64,7 @@ class FakeFrontend:
     self.caa_record = ""
     self.self_signed = False
     self.relay: dict | None = None
-    # What /status says of each rule: hits, last, relay, relay_drops.
+    # What /status says of each rule: hits and last.
     self.rules: list[dict] = []
     self.requests: list[dict] = []
     # Counts not yet acknowledged; the first `sent` went out in `batch`.
@@ -98,7 +98,7 @@ class FakeFrontend:
         "relay": self.relay,
         "rules": self.rules
         or [
-          {"id": r["id"], "hits": 0, "last": None, "relay": "off", "relay_drops": 0}
+          {"id": r["id"], "hits": 0, "last": None}
           for r in (self.config or {}).get("rules", [])
         ],
       }

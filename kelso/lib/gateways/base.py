@@ -44,6 +44,11 @@ class GatewayProviderUnreachable(GatewayProviderError):
   pass
 
 
+# The gateway found the request itself wrong and changed nothing.
+class GatewayProviderRefused(GatewayProviderError):
+  pass
+
+
 def refuse_foreign_route(domain_name: str, owner: str | None) -> GatewayProviderError:
   owner_desc = f"app {owner!r}" if owner else "a non-Kelso proxy host"
   return GatewayProviderError(

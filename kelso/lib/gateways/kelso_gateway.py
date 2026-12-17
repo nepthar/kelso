@@ -19,6 +19,7 @@ from kelso.lib.configflow import ConfigField
 from .base import (
   GatewayProvider,
   GatewayProviderError,
+  GatewayProviderRefused,
   GatewayProviderUnreachable,
   PublishedRoute,
   RouteSpec,
@@ -137,7 +138,9 @@ class KelsoGatewayProvider(GatewayProvider):
       )
     if resp.status_code >= 400:
       detail = body.get("error") or resp.text or f"HTTP {resp.status_code}"
-      raise GatewayProviderError(f"{self.app}: {detail}")
+      refused = resp.status_code == 400
+      kind = GatewayProviderRefused if refused else GatewayProviderError
+      raise kind(f"{self.app}: {detail}")
     return body
 
   def register_route(self, route: RouteSpec):

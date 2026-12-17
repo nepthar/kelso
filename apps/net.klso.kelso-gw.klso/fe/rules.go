@@ -18,16 +18,12 @@ import (
 )
 
 const (
-	maxRules        = 200
-	maxRuleAddrs    = 256
-	maxRuleText     = 200
-	maxRuleID       = 64
-	blockedPage     = "This gateway is not accepting this request."
-	previewSample   = 20
-	homeConditions  = "it has conditions the relay cannot check"
-	homeFilterLimit = "the relay takes at most 64 rules"
-	homeCIDRLimit   = "the relay takes at most 1024 addresses"
-	homeSizeLimit   = "the relay's 64 KiB message limit is full"
+	maxRules      = 200
+	maxRuleAddrs  = 256
+	maxRuleText   = 200
+	maxRuleID     = 64
+	blockedPage   = "This gateway is not accepting this request."
+	previewSample = 20
 )
 
 type ruleDoc struct {
@@ -113,9 +109,15 @@ type rule struct {
 	count   *ruleCount
 }
 
+// ruleCount is the requests blocked here and the connections the relay dropped.
 type ruleCount struct {
 	hits atomic.Int64
 	last atomic.Int64 // unix nanoseconds
+}
+
+func (c *ruleCount) add(n int64, at time.Time) {
+	c.hits.Add(n)
+	c.last.Store(at.UnixNano())
 }
 
 func (r *rule) live(now time.Time) bool {
@@ -235,23 +237,22 @@ func compileRules(docs []ruleDoc) ([]*rule, error) {
 }
 
 // relayPlan is what of the rules one tunnel applies at the relay, in order and
-// within the protocol's limits, and why each other rule that concerns its
-// names stays home.
+// within the protocol's limits. Every rule is enforced here too, so one left
+// out only lets its visitors come this far.
 type relayPlan struct {
 	filters   []tunnel.Filter // ExpiresIn is set by timed
 	deadlines []time.Time
-	home      map[string]string
 }
 
 func planRelay(rules []*rule, names []string, now time.Time) relayPlan {
-	p := relayPlan{home: map[string]string{}}
+	var p relayPlan
 	cidrs := 0
 	base, _ := json.Marshal(tunnel.Registration{Revision: ^uint64(0), Names: names})
 	// Reserve room for the "filters":[...] wrapper and trailing newline.
 	usedBytes := len(base) + len(`,"filters":[]`) + 64
 	for _, r := range rules {
 		// The relay counts whole seconds; a rule ending within one stays home.
-		if !r.live(now.Add(time.Second)) {
+		if !r.when.relayable() || !r.live(now.Add(time.Second)) {
 			continue
 		}
 		f := tunnel.Filter{ID: r.id, CIDRs: r.when.prefixes}
@@ -267,26 +268,16 @@ func planRelay(rules []*rule, names []string, now time.Time) relayPlan {
 		}
 		fb, _ := json.Marshal(probe)
 		filterBytes := len(fb) + 1
-		switch {
-		case !r.when.relayable():
-			p.home[r.id] = homeConditions
-		case len(p.filters) == tunnel.MaxFilters:
-			p.home[r.id] = homeFilterLimit
-		case cidrs+len(f.CIDRs) > tunnel.MaxCIDRs:
-			p.home[r.id] = homeCIDRLimit
-		case usedBytes+filterBytes >= tunnel.MaxMessageSize:
-			p.home[r.id] = homeSizeLimit
-		default:
-			cidrs += len(f.CIDRs)
-			usedBytes += filterBytes
-			p.filters = append(p.filters, f)
-			p.deadlines = append(p.deadlines, r.expires)
+		if len(p.filters) == tunnel.MaxFilters || cidrs+len(f.CIDRs) > tunnel.MaxCIDRs || usedBytes+filterBytes >= tunnel.MaxMessageSize {
+			continue
 		}
+		cidrs += len(f.CIDRs)
+		usedBytes += filterBytes
+		p.filters = append(p.filters, f)
+		p.deadlines = append(p.deadlines, r.expires)
 	}
 	return p
 }
-
-func (p relayPlan) key() string { return fmt.Sprint(p.filters, p.deadlines) }
 
 func (p relayPlan) timed(now time.Time) []tunnel.Filter {
 	out := slices.Clone(p.filters)
@@ -299,73 +290,33 @@ func (p relayPlan) timed(now time.Time) []tunnel.Filter {
 }
 
 type ruleStatus struct {
-	ID         string     `json:"id"`
-	Hits       int64      `json:"hits"`
-	Last       *time.Time `json:"last"`
-	Relay      string     `json:"relay"`
-	RelayDrops uint64     `json:"relay_drops"`
+	ID   string     `json:"id"`
+	Hits int64      `json:"hits"`
+	Last *time.Time `json:"last"`
 }
 
-// ruleStatuses reports each rule's blocks here and its state at the relay.
-func (t *tunnels) ruleStatuses(rt *routing) []ruleStatus {
+func (rt *routing) ruleStatuses() []ruleStatus {
 	out := []ruleStatus{}
 	if rt == nil {
 		return out
 	}
-	now := time.Now()
-	want := t.wanted(rt)
-	plans := map[string]relayPlan{}
-	for certName, names := range want {
-		plans[certName] = planRelay(rt.rules, names, now)
-	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	statuses := map[string]tunnel.Status{}
-	for certName := range want {
-		if tc := t.clients[certName]; tc != nil {
-			statuses[certName] = tc.Status()
-		}
-	}
 	for _, r := range rt.rules {
-		s := ruleStatus{ID: r.id, Hits: r.count.hits.Load(), Relay: "off"}
+		s := ruleStatus{ID: r.id, Hits: r.count.hits.Load()}
 		if last := r.count.last.Load(); last != 0 {
 			at := time.Unix(0, last).UTC().Truncate(time.Second)
 			s.Last = &at
-		}
-		for certName, p := range plans {
-			state := "pending"
-			if why, home := p.home[r.id]; home {
-				state = "home only: " + why
-			} else if !slices.ContainsFunc(p.filters, func(f tunnel.Filter) bool { return f.ID == r.id }) {
-				continue
-			}
-			if ts, ok := statuses[certName]; ok {
-				s.RelayDrops += ts.Counters.Filtered[r.id]
-				if state == "pending" && t.clients[certName].filterIDs[r.id] && ts.Connected && ts.AppliedFilters == ts.Filters {
-					state = "active"
-				}
-			}
-			if relaySeverity(state) > relaySeverity(s.Relay) {
-				s.Relay = state
-			}
 		}
 		out = append(out, s)
 	}
 	return out
 }
 
-// relaySeverity orders a rule's state at each tunnel: held home at any of them
-// makes it "home only", still on its way to any makes it "pending".
-func relaySeverity(state string) int {
-	switch state {
-	case "off":
-		return 0
-	case "active":
-		return 1
-	case "pending":
-		return 2
+// relayDropped counts connections the relay dropped for a rule.
+func (f *Frontend) relayDropped(id string, n uint64) {
+	rt := f.routing.Load()
+	if i := slices.IndexFunc(rt.rules, func(r *rule) bool { return r.id == id }); i >= 0 {
+		rt.rules[i].count.add(int64(n), time.Now())
 	}
-	return 3
 }
 
 type previewAnswer struct {

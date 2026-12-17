@@ -215,15 +215,11 @@ fake.rules = [
     "id": wp,
     "hits": 112,
     "last": "2026-12-15T09:58:12Z",
-    "relay": "active",
-    "relay_drops": 40,
   },
   {
     "id": agent,
     "hits": 3,
     "last": None,
-    "relay": "home only: it has conditions the relay cannot check",
-    "relay_drops": 0,
   },
 ]
 asyncio.run(gw.sync_frontend())
@@ -277,7 +273,9 @@ def traffic():
       {
         "id": n,
         "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "client": f"192.168.1.{40 + n % 3}" if n % 4 else "198.51.100.23",
+        "client": f"192.168.1.{40 + n % 3}"
+        if n % 4
+        else ["2600:100e:b03f:4298::b599", "198.51.100.23"][n // 4 % 2],
         "origin": "lan" if n % 4 else "internet",
         "via": "direct" if n % 4 else ["relay", "web"][n // 4 % 2],
         "host": ["mealie", "jellyfin", "home"][n % 3] + ".example.com",
