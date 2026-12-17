@@ -15,6 +15,7 @@ import (
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -130,7 +131,14 @@ func (s *rawServer) handle(c net.Conn) {
 	send := func(status string, headers []string, body string) {
 		fmt.Fprintf(c, "HTTP/1.1 %s\r\n%s\r\n%s", status, strings.Join(append(headers, ""), "\r\n"), body)
 	}
+	answer := regexp.MustCompile(`/answer/(\d+)/(\d*)`).FindStringSubmatch(path)
 	switch {
+	case answer != nil:
+		headers := []string{"Content-Length: 0", "Connection: close"}
+		if answer[2] != "" {
+			headers = append(headers, "X-Kelso-Gw-Count: "+answer[2])
+		}
+		send(answer[1]+" Answer", headers, "")
 	case strings.EqualFold(low["upgrade"], "websocket"):
 		send("101 Switching Protocols", []string{"Upgrade: websocket", "Connection: Upgrade", "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo="}, "")
 		io.Copy(c, br)
@@ -173,7 +181,7 @@ func forwardAuth(c net.Conn, uri string) {
 	case "ok-nocookie":
 		send("200 OK", nil, "")
 	case "login":
-		send("200 OK", []string{"Cookie: ", "X-Kelso-Gw-Login: 1"}, "")
+		send("200 OK", []string{"Cookie: ", "X-Kelso-Gw-Count: 1"}, "")
 	case "ok-emptycookie":
 		send("200 OK", []string{"Cookie: "}, "")
 	case "ok-identity":
@@ -184,6 +192,10 @@ func forwardAuth(c net.Conn, uri string) {
 			"Cookie: app_session=from-auth", "Remote-User: visitor@example.com", "X-Not-Listed: from-auth", "Content-Type: text/plain"}, "go sign in")
 	case "401":
 		send("401 Unauthorized", []string{`Www-Authenticate: Basic realm="x"`, "Set-Cookie: c=3; Path=/", "X-Not-Listed: from-auth", "Content-Type: text/plain"}, "not signed in")
+	case "refused-token":
+		send("401 Unauthorized", []string{"X-Kelso-Gw-Count: 1"}, "")
+	case "lockdown":
+		send("429 Too Many Requests", []string{"X-Kelso-Gw-Count: 0"}, "")
 	case "429":
 		send("429 Too Many Requests", []string{"Retry-After: 7"}, "")
 	case "503":
@@ -490,6 +502,7 @@ func TestInternetVisitorsRefused(t *testing.T) {
 		t.Errorf("%d requests went past the refusal", n)
 	}
 	doc.DirectInternet = true
+	doc.Hosts[1].Internet = true
 	h.mustPush(doc)
 	if resp, _ := h.get("https://open.example.com/"); resp.StatusCode != 200 {
 		t.Errorf("with direct_internet: %d", resp.StatusCode)
@@ -509,6 +522,7 @@ func TestVisitorCopiesRemoved(t *testing.T) {
 	h := newHarness(t)
 	doc := h.baseline()
 	doc.DirectInternet = true
+	doc.Hosts[0].Internet = true
 	h.mustPush(doc)
 	spoofs := []string{
 		"X-Forwarded-For", "x-forwarded-for", "X_Forwarded_For", "x_FORWARDED_host", "X-Forwarded-Proto",

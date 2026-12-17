@@ -564,39 +564,6 @@ func TestStalledVisitorsDoNotStopOthers(t *testing.T) {
 	}
 }
 
-func TestFloodClosesTheRelayToNewVisitors(t *testing.T) {
-	pki := testkit.New(t)
-	cert := pki.Issue(t, "flood.example.test")
-	r := startRelay(t, relay.Config{Roots: pki.Roots, MaxConns: 1})
-	c := startClient(t, r, certPtr(cert), clientOpts{names: []string{"flood.example.test"}})
-	serveEcho(t, c, "home", cert)
-	testkit.Eventually(t, "the route", func() bool { return r.HasRoute("flood.example.test") })
-	open, err := dialVisitor(r.TLSAddr(), "flood.example.test", pki.Roots)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !c.Status().ClosedUntil.IsZero() {
-		t.Error("closed before the flood")
-	}
-	testkit.Eventually(t, "the home to hear of it", func() bool {
-		if _, _, err := visit(r.TLSAddr(), "flood.example.test", pki.Roots); err == nil {
-			t.Error("a second visitor got in")
-		}
-		return !c.Status().ClosedUntil.IsZero()
-	})
-	if left := time.Until(c.Status().ClosedUntil); left < 4*time.Minute || left > 5*time.Minute+time.Second {
-		t.Errorf("closed for %s", left)
-	}
-	if got, err := open.say("still here"); err != nil || !strings.Contains(got, "still here") {
-		t.Errorf("the open visitor got %q, %v", got, err)
-	}
-	open.conn.Close()
-	time.Sleep(100 * time.Millisecond)
-	if _, _, err := visit(r.TLSAddr(), "flood.example.test", pki.Roots); err == nil {
-		t.Error("a new visitor got in once there was room")
-	}
-}
-
 func TestClosingDeliversWhatWasWritten(t *testing.T) {
 	pki := testkit.New(t)
 	cert := pki.Issue(t, "close.example.test")

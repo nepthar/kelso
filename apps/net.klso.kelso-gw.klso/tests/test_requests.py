@@ -71,13 +71,16 @@ def test_live_shows_new_requests_from_the_frontend(gateway, admin, fake_frontend
   "show, paths",
   [("all", ["/in", "/out"]), ("allowed", ["/in"]), ("denied", ["/out"])],
 )
-def test_live_shows_all_allowed_or_denied(admin, fake_frontend, show, paths):
+def test_live_shows_all_allowed_or_denied(admin, api, fake_frontend, show, paths):
   fake_frontend.requests = [recent(1, "/in"), recent(2, "/out", status=401)]
   found = admin.get(f"/admin/live/requests?show={show}&after=gone:7").json()
   assert [r["path"] for r in found["rows"]] == paths
   page = admin.get(f"/admin/live?show={show}").text
   assert f'data-from="/admin/live/requests?show={show}"' in page
+  assert f'/admin/rules/preview?show={show}"' in page
   assert admin.get("/admin/live?show=some").status_code == 422
+  found = api.get(f"/api/requests?show={show}").json()
+  assert [r["path"] for r in found["requests"]] == paths
 
 
 def test_blocking_an_ipv6_visitor_starts_from_its_64(admin, fake_frontend):

@@ -31,10 +31,8 @@
     <td class="muted wrap">Welcome message above the sign-in form</td></tr>
   <tr><td class="field"><input name="session_days" aria-label="Session days" type="number" min="1" value="{{ settings.session_days }}" required></td>
     <td class="muted wrap">Days without a visit before a browser is signed out</td></tr>
-  <tr><td class="field"><input name="lockdown_failures" aria-label="Denied requests before a lockdown" type="number" min="1" value="{{ settings.lockdown_failures }}" required></td>
-    <td class="muted wrap">Denied requests from the internet in ten minutes before an app, or domain account sign-in, is locked down: closed to the internet, the LAN not affected. Every login path request counts too. One address adds at most 20</td></tr>
   <tr><td class="field"><input name="lockdown_minutes" aria-label="Lockdown minutes" type="number" min="1" value="{{ settings.lockdown_minutes }}" required></td>
-    <td class="muted wrap">Minutes a lockdown or the ban of an address lasts, unless you lift it</td></tr>
+    <td class="muted wrap">Minutes an app, or domain account sign-in, stays locked down after too many possible guesses from the internet, unless you lift it on Routes. The LAN is not affected</td></tr>
 </tbody></table></div>
 <div class="card-buttons"><button class="default">Save</button></div>
 </form>

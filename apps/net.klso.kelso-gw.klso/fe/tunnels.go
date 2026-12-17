@@ -133,12 +133,12 @@ func (t *tunnels) follow(ctx context.Context, rt *routing) {
 		rt = nil
 	}
 	want := t.wanted(rt)
-	now := time.Now()
 	var relay relayDoc
 	var rules []*rule
 	if rt != nil && rt.relay != nil {
-		relay, rules = *rt.relay, rt.forRelay(now)
+		relay, rules = *rt.relay, rt.relayRules
 	}
+	now := time.Now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if relay != t.relay {
@@ -242,8 +242,6 @@ type relayStatus struct {
 	Since     *time.Time        `json:"since"`
 	Error     string            `json:"error"`
 	Names     []relayNameStatus `json:"names"`
-	// ClosedUntil is set while the relay is flooded and takes no new visitors.
-	ClosedUntil *time.Time `json:"closed_until"`
 }
 
 // relayNameStatus keeps apart the three facts that must all hold before the
@@ -289,9 +287,6 @@ func (t *tunnels) status(rt *routing) *relayStatus {
 		s.Connected = s.Connected && ts.Connected
 		if since := ts.ConnectedSince.UTC().Truncate(time.Second); ts.Connected && (s.Since == nil || since.After(*s.Since)) {
 			s.Since = &since
-		}
-		if until := ts.ClosedUntil.UTC(); until.After(time.Now()) && (s.ClosedUntil == nil || until.After(*s.ClosedUntil)) {
-			s.ClosedUntil = &until
 		}
 		if ts.Error != "" && !slices.Contains(errs, ts.Error) {
 			errs = append(errs, ts.Error)

@@ -284,30 +284,6 @@ func planRelay(rules []*rule, names []string, now time.Time) relayPlan {
 	return p
 }
 
-// maxRelayBans leaves the relay's CIDR limit room for rules.
-const maxRelayBans = tunnel.MaxCIDRs / 2
-
-// forRelay is every rule the relay may apply, most urgent first. All bans share
-// one filter, as a tunnel takes few; it changes as each ends.
-func (rt *routing) forRelay(now time.Time) []*rule {
-	live := []netip.Prefix{}
-	for p, until := range rt.bans {
-		if now.Add(time.Second).Before(until) {
-			live = append(live, p)
-		}
-	}
-	if len(live) == 0 {
-		return rt.relayRules
-	}
-	slices.SortFunc(live, func(a, b netip.Prefix) int {
-		return cmp.Or(rt.bans[b].Compare(rt.bans[a]), a.Addr().Compare(b.Addr()))
-	})
-	last := rt.bans[live[0]]
-	live = live[:min(len(live), maxRelayBans)]
-	bans := &rule{id: lockdownPrefix + "bans", when: &when{prefixes: live}, expires: last}
-	return append([]*rule{bans}, rt.relayRules...)
-}
-
 func (p relayPlan) timed(now time.Time) []tunnel.Filter {
 	out := slices.Clone(p.filters)
 	for i, d := range p.deadlines {
@@ -358,11 +334,12 @@ type previewAnswer struct {
 	Sample    []*entry       `json:"sample"`
 }
 
-// preview applies w to the internet requests in the ring, as enforcing would.
-func (f *Frontend) preview(w *when) previewAnswer {
+// preview applies w to the internet requests in the ring, of the kind show
+// names, as enforcing would.
+func (f *Frontend) preview(w *when, show string) previewAnswer {
 	a := previewAnswer{Hosts: map[string]int{}, Sample: []*entry{}}
 	addrs := map[string]bool{}
-	entries := f.recent.since(0, showAll)
+	entries := f.recent.since(0, show)
 	for _, e := range slices.Backward(entries) {
 		if e.req == nil {
 			continue
@@ -389,17 +366,22 @@ func (f *Frontend) preview(w *when) previewAnswer {
 func (f *Frontend) postPreview(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		When *whenDoc `json:"when"`
+		Show string   `json:"show"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil || req.When == nil || dec.Decode(&struct{}{}) != io.EOF {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": `a preview needs {"when": {...}}, with only the fields a rule has`})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": `a preview needs {"when": {...}}, with only the fields a rule has, and may have "show"`})
 		return
 	}
+	show := cmp.Or(req.Show, showAll)
 	wh, err := compileWhen(*req.When)
+	if err == nil {
+		err = checkShow(show)
+	}
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, f.preview(wh))
+	writeJSON(w, http.StatusOK, f.preview(wh, show))
 }

@@ -52,7 +52,6 @@ const (
 	ReplyStatus   = "status"   // Revision was applied; Names has a state for each
 	ReplyRefused  = "refused"  // Revision was invalid; the previous one stays active
 	ReplyCounters = "counters" // Counters for this registration
-	ReplyClosed   = "closed"   // the relay takes no new visitors, for any home, for ClosedFor
 )
 
 type Reply struct {
@@ -61,8 +60,6 @@ type Reply struct {
 	Error    string      `json:"error,omitempty"`
 	Names    []NameState `json:"names,omitempty"`
 	Counters *Counters   `json:"counters,omitempty"`
-	// ClosedFor is in seconds.
-	ClosedFor int64 `json:"closed_for,omitempty"`
 }
 
 // Name states.

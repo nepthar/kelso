@@ -5,6 +5,8 @@ if (dialog) {
   const form = dialog.querySelector("form"), go = document.getElementById("block-go");
   const shown = document.getElementById("block-preview");
   const boxes = [...form.querySelectorAll("input[data-use]")];
+  // On Live, the preview looks at the same requests as the page.
+  const kind = form.dataset.kind ? form.dataset.kind + " " : "";
   let timer, asked = 0;
 
   function fields(box) {
@@ -23,7 +25,7 @@ if (dialog) {
     const parts = [line(found.summary + ".")];
     if (found.hint) parts.push(line(found.hint, "sub"));
     const since = found.oldest ? ` since ${new Date(found.oldest).toLocaleTimeString()}` : "";
-    parts.push(line(`It matches ${found.matched} of the last ${plural(found.examined, "request")} from the internet${since}, ` +
+    parts.push(line(`It matches ${found.matched} of the last ${plural(found.examined, kind + "request")} from the internet${since}, ` +
       `from ${plural(found.addresses, "address", "addresses")}; ${found.answered} of them were answered.`));
     const hosts = Object.entries(found.hosts).map(([host, n]) => `${host} ${n}`).join(", ");
     if (hosts) parts.push(line(hosts, "sub"));

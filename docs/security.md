@@ -177,19 +177,17 @@ still answered through kelso-gw on that host.
   the internet too once its Internet switch is on, can make the gateway ask
   the app about a token they made up: 20 a minute per address, with login
   paths, and the app's lockdown past that.
-- **Guessing from the internet ends in a ban or a lockdown, not a fight.** An
-  address denied over and over is closed out for 5 minutes, with everyone behind
-  it. 300 denied requests from the internet in ten minutes, at most 20 of them
-  from one address, close the app, or domain account sign-in, to the internet for
-  5 minutes. Anyone with enough addresses can keep it closed, and real visitors
-  from the internet with it; the LAN is never banned or locked down, and the
-  gateway's admin page lifts both.
+- **Guessing from the internet ends in a lockdown, not a fight.** 300 possible
+  guesses in ten minutes, at most 20 of them from one network (a `/24`, or a
+  `/56` for IPv6), close the app, or domain account sign-in, to the internet for 5
+  minutes. Anyone with enough networks can keep it closed, and real visitors from
+  the internet with it; the LAN is never locked down, and the gateway's Routes
+  page lifts a lockdown. An address refused 250 times in a minute is turned away
+  for a minute, with everyone behind it.
 - **A domain account is a password and nothing else.** No second factor:
   someone who learns the password is in.
 - **The gateway will not stay up through a flood aimed at it.** It is meant to
-  shrug off the scanning every public address gets. A relay that is full and
-  turning visitors away takes no new ones for 5 minutes, for every gateway on it;
-  open streams and the LAN carry on. For more than that, put a
+  shrug off the scanning every public address gets. For more than that, put a
   service such as Cloudflare in front, or keep the ports closed and use a VPN.
 - **Both gateway containers run without root.** Read-only, with no
   capabilities, as uid 65534, so a flaw in the frontend or the gateway service can

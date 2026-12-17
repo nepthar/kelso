@@ -66,9 +66,13 @@ class PreviewPayload(BaseModel):
   model_config = ConfigDict(extra="forbid")
 
   when: dict
+  show: rules.Show = "all"
 
 
-class RulePayload(PreviewPayload):
+class RulePayload(BaseModel):
+  model_config = ConfigDict(extra="forbid")
+
+  when: dict
   note: str = ""
   lasts: str = "1h"
 
@@ -230,9 +234,10 @@ def build_api_router(gw) -> APIRouter:
     address: str = "",
     blocked: bool = False,
     limit: int = Query(100, ge=1, le=1000),
+    show: rules.Show = "all",
   ):
     try:
-      return await rules.requests(gw, after, host, address, blocked, limit)
+      return await rules.requests(gw, after, host, address, blocked, limit, show)
     except (ValueError, RuntimeError) as e:
       return refusal(e)
 
@@ -243,7 +248,7 @@ def build_api_router(gw) -> APIRouter:
   @router.post("/rules/preview")
   async def api_preview(body: PreviewPayload):
     try:
-      return await rules.preview(gw, body.when)
+      return await rules.preview(gw, body.when, body.show)
     except (ValueError, RuntimeError) as e:
       return refusal(e)
 

@@ -240,8 +240,10 @@ Six pages:
   blocked any of them. Clicking one from the internet opens the block dialog
   with its address and path ticked. All, Allowed and Denied filter them.
   Denied means the gateway turned the request away, or the app answered `401`,
-  `403`, `421` or `429`. The frontend keeps the last 1000 of each kind, so a busy
-  app does not push out the requests that led to a ban or lockdown.
+  `403`, `421` or `429`. Denied also shows requests from the internet to login
+  paths, which count toward a lockdown whatever the app answers. The frontend
+  keeps the last 1000 allowed and the last 1000 denied, so a busy app does not push
+  out what led to a lockdown. `GET /api/requests?show=denied` reads them all.
 - **Rules**: each rule as one sentence, until when, how much it blocked, and
   End; then the recently ended, with who ended them. A rule blocks matching requests from the internet with
   `403`, for an hour unless you choose 24 hours, 7 days or until ended. It
@@ -251,8 +253,8 @@ Six pages:
   `/64`, since one visitor can usually pick any address in it; write `/128`
   after it to block it alone. A path is compared as an app reads it:
   decoded, with `.` and `..` resolved, in any case. The dialog shows what the
-  rule would have matched among the frontend's last 1000 requests before Block
-  works. The gateway enforces every rule itself. Rules of only addresses and
+  rule would have matched among the frontend's last 1000 requests, or the last
+  1000 denied when opened from there, before Block works. The gateway enforces every rule itself. Rules of only addresses and
   hosts also go to the relay, as many as it has room for, so that those
   connections are dropped before they reach home. The count adds both: requests
   blocked here and connections the relay dropped, which it reports every few
@@ -288,15 +290,17 @@ Six pages:
   kept. An account's own page has its owner, a button that makes a new
   password and shows it once, and its grants. A new domain account's first
   password is made the same way.
-- **Settings**: the welcome message, how long a visitor stays signed in, when
-  a lockdown starts and how long it and a ban last, tokens, the Direct internet
+- **Settings**: the welcome message, how long a visitor stays signed in, how
+  long a lockdown lasts, tokens, the Direct internet
   switch, the relay and its CAA record, web gateways, and the ACME account the
   certificates are issued to.
 
 kelso collects the gateway's counts from `http://<main>:8002/metrics`. The
 Status page graphs the last 24 hours of them: requests, sign-in attempts, and
-throttled requests by app, meaning every `429` the gateway answers itself, with
-an app left out until it has been throttled. Each address's requests by hour,
+throttled requests by app, meaning every `429` from a per-address limit or a
+sign-in refused for a lockdown, with
+an app left out until it has been throttled. The frontend answers for a
+locked-down app, and for an address it is turning away, without counting those. Each address's requests by hour,
 and every sign-in attempt, stay in `gateway.db` for 30 days.
 
 A token lets a program use the gateway's API under `/api` with
@@ -389,54 +393,48 @@ counted in 4,096 bins for each kind, so some share one and are limited
 together, and visitors behind one address share its limits. An address on the
 LAN and the same address reported from the internet are counted apart.
 
-Past those, three things close, each for its own kind of trouble:
+Past those, the gateway counts what it or an app turns away from the internet.
+Each request counts once at most:
 
-| What happens | What closes, for 5 minutes |
+| What happens | What closes |
 | --- | --- |
-| One address is denied over and over | That address, for every app |
-| Many addresses are denied by one app | That app, or domain account sign-in |
-| The relay is full and more keep coming | The relay, to new visitors |
+| One address is refused 250 times in a minute | That address, for a minute |
+| Many networks may be guessing at one app | That app, or domain account sign-in, for 5 minutes |
 
-The gateway does the first two. It counts each denied request from the internet
-once. An address's first 20 in ten minutes count against the app they were for,
-or against domain account sign-in. The rest, and any for a host no app serves,
-count against the address alone. So one address cannot lock an app down. What a
-rule blocks, and requests to an app already locked down, do not count. Every
-request to a login path does, whatever the app answers.
+**An address that hammers** gets `429` with a `Retry-After` from every app and
+the sign-in host for a minute, with a line saying why. This starts at once, costs
+the gateway little, and shows in `kelso logs kelso-gw` but not on Live. Any
+refusal counts: no sign-in, a wrong password, a host no app serves. A whole `/24`,
+or `/56` for IPv6, is turned away at 500, which takes at least two of its
+addresses. Connections already open carry on. Everyone behind the address is
+out with it, such as a whole household. No one is turned away where the gateway
+cannot tell visitors apart: through Docker's port mapping, or from a proxy on
+this host or a private network.
 
-A **ban** starts at 100 of an address's own in a minute. The gateway closes its
-connections without an answer and does not record them on Live, and the relay
-drops them before they reach home, for up to 512 banned addresses at once.
-Everyone behind a banned address is out, such as a whole household. Through
-Docker's port mapping, which hides a direct visitor's address, and from an
-address on a private network, such as a proxy the gateway was not told of, no
-one is banned. The Rules page lists bans, each with a Lift button.
+**A lockdown** starts at 300 possible guesses in ten minutes. Those are wrong
+domain account passwords, tokens an app's `check` refuses, every request to a
+login path, and a `401`, `403` or `429` from the app itself. A network adds 20
+at most, so it takes at least 15; the rest of what it sends counts against its
+addresses. Requests that only lack a sign-in never count, so the internet's usual
+scans do not lock an app down.
 
-A **lockdown** starts at 300 denied requests in ten minutes, so it takes at least
-15 addresses. A locked-down
-app is closed to the internet, signed-in visitors and vouched-for tokens
-included. The gateway ends open internet requests, including websockets and
-streams. New requests get `429` with a `Retry-After` and a page for browsers.
-Bouncer gets a temporary filter for the app's names. When the filter applies,
-the relay drops connections before they reach the gateway, so the browser
-gets a failed connection instead of the page.
+A locked-down app is closed to the internet, signed-in visitors and vouched-for
+tokens included. The gateway ends open internet requests, including websockets
+and streams. New requests get `429` with a `Retry-After`, and browsers a line of
+text. Bouncer gets a temporary filter for the app's names. When the filter
+applies, the relay drops connections before they reach the gateway, so the
+browser gets a failed connection instead.
 
 A domain account sign-in lockdown stays at the gateway and refuses domain
 account sign-ins from the internet. The Routes page lists each lockdown with a
-Lift button. Anyone who keeps sending failures from enough addresses keeps the
-app closed to the internet.
+Lift button. Anyone who keeps guessing from enough networks keeps the app closed
+to the internet.
 
-The **relay** closes to new visitors when it is flooded, for every gateway that
-uses it; [Bouncer's README](../../bouncer/README.md#when-the-relay-is-flooded)
-says when. Streams already open carry on. Every admin page says so while it
-lasts. It has no Lift button: wait, or restart the relay. What it turns away
-never reaches the gateway, so Live does not show it. Visitors who come through a
-web gateway or straight to this host are not affected.
-
-The LAN is never banned or locked down, and nothing it sends counts. Restarting
-the gateway lifts every ban and lockdown. Every attempt, ban and lockdown is one
-line in `kelso logs kelso-gw`.
-The 14 days, the lockdown's 300 and the 5 minutes are set under Settings.
+What a rule blocks, or a lockdown refuses, counts nowhere. The LAN is never
+turned away or locked down, and nothing it sends counts. Restarting the gateway
+lifts every lockdown. Every attempt and lockdown is one line in
+`kelso logs kelso-gw`. The 14 days and a lockdown's 5 minutes are set under
+Settings.
 
 Signing out or changing a grant affects the next
 request. To end running websockets and streams too, pause the app.
@@ -452,9 +450,9 @@ gateway you turned off.
 That is about who gets in, not staying up. The gateway should shrug off the
 scans every public address gets and come back unharmed after a flood, but it
 will not stay up through a flood aimed at it, least of all on a small
-machine: apps, or the whole relay, close to the internet, and the LAN keeps
-working. Anyone with enough addresses can cause that. If you need more, put a service such as Cloudflare in front of it,
-or reach it only over a VPN.
+machine: apps close to the internet, and the LAN keeps working. Anyone with
+enough addresses can cause that. If you need more, put a service such as
+Cloudflare in front of it, or reach it only over a VPN.
 
 ### Design changes still to make
 

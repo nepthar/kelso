@@ -33,6 +33,7 @@ const (
 	DefaultMaxConns        = 512
 	DefaultMaxConnsPerAddr = 48
 	DefaultCounterInterval = 5 * time.Second
+	DefaultSNITimeout      = 3 * time.Second
 	dnsTimeout             = 3 * time.Second
 	streamOpenWait         = 5 * time.Second
 	nameChecks             = 8 // concurrent DNS/CAA checks per registration
@@ -42,6 +43,10 @@ const (
 	// slot, so these bound what strangers can make the relay hold.
 	maxUnproven        = 32
 	maxUnprovenPerAddr = 4
+	// Visitors that have not yet said which home they want. They hold no
+	// -max-conns slot, so connections that say nothing cannot fill the relay.
+	maxPeeking        = 256
+	maxPeekingPerAddr = 16
 )
 
 // authWait is how long a new connection has to prove the key. firstMessageWait
@@ -90,11 +95,11 @@ type Relay struct {
 	slots      chan struct{}
 	log        *log.Logger
 	stats      stats
-	breaker    breaker
 	wg         sync.WaitGroup
 
 	visitorsMu sync.Mutex
 	byAddress  map[netip.Prefix]*addressUsage // includes setup and HTTP redirects
+	peeking    int
 	visitors   map[*visitor]bool
 
 	unprovenMu sync.Mutex
@@ -113,7 +118,7 @@ type stats struct {
 
 func New(cfg Config) (*Relay, error) {
 	if cfg.SNITimeout == 0 {
-		cfg.SNITimeout = 5 * time.Second
+		cfg.SNITimeout = DefaultSNITimeout
 	}
 	if cfg.CounterInterval == 0 {
 		cfg.CounterInterval = DefaultCounterInterval
@@ -379,33 +384,34 @@ func (r *Relay) acceptVisitors(ctx context.Context) {
 			time.Sleep(time.Second) // out of files or memory: let some visitors leave
 			continue
 		}
-		if r.closedTo(conn) {
-			continue
-		}
 		from := visitorKey(conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr())
 		usage := r.admit(from)
 		if usage == nil {
 			r.stats.refused.Add(1)
 			r.verbosef("dropping %s: -max-conns-per-address reached", conn.RemoteAddr())
-			_ = conn.Close()
+			drop(conn)
 			continue
 		}
-		select {
-		case r.slots <- struct{}{}:
-			r.spawn(func() {
-				defer func() { r.leave(from); <-r.slots }()
-				r.handleVisitor(ctx, conn, usage)
-			})
-		default:
+		if !r.startPeek(usage) {
 			r.leave(from)
 			r.stats.refused.Add(1)
-			r.verbosef("dropping %s: -max-conns reached", conn.RemoteAddr())
-			_ = conn.Close()
-			if r.breaker.turnedAway(time.Now()) {
-				r.log.Printf("flooded: closed to new visitors for %s, after turning away %d in %s for want of room; open ones carry on", breakerCloses, breakerTrips, breakerWindow)
-			}
+			r.verbosef("dropping %s: too many connections have not sent a ClientHello", conn.RemoteAddr())
+			drop(conn)
+			continue
 		}
+		r.spawn(func() {
+			defer r.leave(from)
+			r.handleVisitor(ctx, conn, usage)
+		})
 	}
+}
+
+// drop resets c, which leaves nothing behind in the kernel for a flood to fill.
+func drop(c net.Conn) {
+	if tc, ok := c.(*net.TCPConn); ok {
+		_ = tc.SetLinger(0)
+	}
+	_ = c.Close()
 }
 
 // visitorKey is what one visitor can be told apart by: an IPv6 host can pick
@@ -445,21 +451,41 @@ func (r *Relay) leave(from netip.Prefix) {
 	}
 }
 
+func (r *Relay) startPeek(u *addressUsage) bool {
+	r.visitorsMu.Lock()
+	defer r.visitorsMu.Unlock()
+	if r.peeking >= maxPeeking || u.peeking >= maxPeekingPerAddr {
+		return false
+	}
+	r.peeking++
+	u.peeking++
+	return true
+}
+
+func (r *Relay) endPeek(u *addressUsage) {
+	r.visitorsMu.Lock()
+	defer r.visitorsMu.Unlock()
+	r.peeking--
+	u.peeking--
+}
+
 func (r *Relay) verbosef(format string, args ...any) {
 	if r.cfg.Verbose {
 		r.log.Printf(format, args...)
 	}
 }
 
+// handleVisitor serves conn, which holds a place from startPeek.
 func (r *Relay) handleVisitor(ctx context.Context, conn net.Conn, usage *addressUsage) {
 	refuse := func(format string, args ...any) {
 		r.stats.refused.Add(1)
 		r.verbosef("visitor %s: "+format, append([]any{conn.RemoteAddr()}, args...)...)
-		_ = conn.Close()
+		drop(conn)
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(r.cfg.SNITimeout))
 	host, hello, err := sni.Peek(conn, sni.MaxRecordLen)
 	_ = conn.SetReadDeadline(time.Time{})
+	r.endPeek(usage)
 	if err != nil {
 		refuse("%v", err)
 		return
@@ -475,12 +501,19 @@ func (r *Relay) handleVisitor(ctx context.Context, conn net.Conn, usage *address
 		if f := a.match(src.Addr().Unmap(), host, time.Now()); f != nil {
 			f.dropped.Add(1)
 			r.stats.filtered.Add(1)
-			_ = conn.Close()
+			drop(conn)
 			return false
 		}
 		return true
 	}
 	if !allowed(a) {
+		return
+	}
+	select {
+	case r.slots <- struct{}{}:
+		defer func() { <-r.slots }()
+	default:
+		refuse("-max-conns reached")
 		return
 	}
 	header, err := proxyproto.Encode(src, dst)
@@ -558,16 +591,13 @@ func (l *httpLimitListener) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		if l.relay.closedTo(c) {
-			continue
-		}
 		var from netip.Prefix
 		if ta, ok := c.RemoteAddr().(*net.TCPAddr); ok {
 			from = visitorKey(ta.AddrPort().Addr())
 		}
 		if from.IsValid() && l.relay.admit(from) == nil {
 			l.relay.stats.refused.Add(1)
-			_ = c.Close()
+			drop(c)
 			continue
 		}
 		select {
@@ -583,7 +613,7 @@ func (l *httpLimitListener) Accept() (net.Conn, error) {
 				l.relay.leave(from)
 			}
 			l.relay.stats.refused.Add(1)
-			_ = c.Close()
+			drop(c)
 		}
 	}
 }

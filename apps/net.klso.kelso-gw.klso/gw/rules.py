@@ -10,6 +10,7 @@ import re
 import secrets
 import time
 import unicodedata
+from typing import Literal
 
 import frontend
 import throttle
@@ -20,6 +21,8 @@ MOST_ACTIVE = 200
 KEEP_ENDED = 500
 LONGEST = 200
 MOST_ADDRESSES = 256
+# As Live filters. The frontend keeps the last 1000 allowed and the last 1000 denied.
+Show = Literal["all", "allowed", "denied"]
 LASTS = {"1h": 3600, "24h": 86400, "7d": 7 * 86400, "forever": None}
 CONDITIONS = ("addresses", "hosts", "methods", "path", "path_is", "user_agent")
 METHOD = re.compile(r"[A-Z]{1,20}")
@@ -212,12 +215,13 @@ def _one(gw, rid: str) -> dict:
   return found
 
 
-async def preview(gw, when) -> dict:
+# `show` is which recent requests to look at, as on Live.
+async def preview(gw, when, show: Show = "all") -> dict:
   when = normalise(when)
   has_64 = any(a.endswith("/64") for a in when.get("addresses", ()))
   try:
     found = await asyncio.to_thread(
-      gw.frontend.call, "POST", "/rules/preview", {"when": when}
+      gw.frontend.call, "POST", "/rules/preview", {"when": when, "show": show}
     )
   except frontend.Refused as e:
     raise ValueError(str(e)) from e
@@ -284,7 +288,7 @@ def _from(client: str, net) -> bool:
 
 
 async def requests(
-  gw, cursor: str, host="", address="", blocked=False, limit=1000, show="all"
+  gw, cursor: str, host="", address="", blocked=False, limit=1000, show: Show = "all"
 ) -> dict:
   net = None
   if address:

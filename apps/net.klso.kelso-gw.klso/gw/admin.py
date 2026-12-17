@@ -7,7 +7,7 @@ import re
 import secrets
 import time
 from datetime import datetime
-from typing import Literal, NamedTuple
+from typing import NamedTuple
 
 import api
 import db
@@ -32,7 +32,6 @@ RELAY_ADDRESS = re.compile(r"(\[[0-9a-f:.]+\]|[a-z0-9][a-z0-9.-]*):([0-9]{1,5})"
 BOUNCER_SOURCE = "https://github.com/nepthar/kelso.git#latest:bouncer"
 VIA = {"direct": "direct", "relay": "relay", "web": "web gateway"}
 ACCOUNTS = "/admin/domain-accounts"
-Show = Literal["all", "allowed", "denied"]
 LISTS = ("addresses", "hosts", "methods")
 SCOPES = {
   "routes": "add and remove routes",
@@ -235,11 +234,6 @@ def build_admin(gw) -> FastAPI:
       return JSONResponse({"error": "Signed out"}, status_code=401)
     return RedirectResponse("/admin/sign-in", status_code=303)
 
-  def _relay_closed_minutes() -> int:
-    relay = (gw.frontend.status or {}).get("relay") or {}
-    until = _timestamp(relay.get("closed_until"))
-    return max(0, math.ceil((until - time.time()) / 60)) if until else 0
-
   def _admin_page(request, name, status=200, **context):
     return app_web.page(
       request,
@@ -247,7 +241,6 @@ def build_admin(gw) -> FastAPI:
       status,
       domain=cfg.domain,
       here=context.pop("here", request.url.path),
-      relay_closed_minutes=_relay_closed_minutes(),
       **context,
     )
 
@@ -359,12 +352,12 @@ def build_admin(gw) -> FastAPI:
     return _status_page(request, await asyncio.to_thread(gw.metrics.history))
 
   @admin.get("/admin/live")
-  async def admin_live(request: Request, show: Show = "all"):
+  async def admin_live(request: Request, show: rules.Show = "all"):
     return _admin_page(request, "live.html", title="Live", block=None, show=show)
 
   @admin.get("/admin/live/requests")
   async def admin_requests(
-    after: str = Query("", pattern=r"^([^:]*:[0-9]+)?$"), show: Show = "all"
+    after: str = Query("", pattern=r"^([^:]*:[0-9]+)?$"), show: rules.Show = "all"
   ):
     try:
       found = await rules.requests(gw, after, show=show)
@@ -382,7 +375,6 @@ def build_admin(gw) -> FastAPI:
       here="/admin/rules",
       error=error or gw.frontend.error,
       active=[r for r in shown if r["state"] == "active"],
-      bans=[(a, math.ceil(left / 60)) for a, left in gw.bans.current().items()],
       ended=[r for r in shown if r["state"] != "active"][:50],
       block=block,
     )
@@ -392,9 +384,9 @@ def build_admin(gw) -> FastAPI:
     return _rules_page(request)
 
   @admin.post("/admin/rules/preview")
-  async def admin_preview_rule(request: Request):
+  async def admin_preview_rule(request: Request, show: rules.Show = "all"):
     try:
-      return await rules.preview(gw, _when_from_form(await request.form()))
+      return await rules.preview(gw, _when_from_form(await request.form()), show)
     except (ValueError, RuntimeError) as e:
       return api.refusal(e)
 
@@ -510,7 +502,7 @@ def build_admin(gw) -> FastAPI:
       ways_in=_ways_in(loaded_apps),
       lockdowns=[
         (key, _lockdown_name(key, loaded_apps), math.ceil(left / 60))
-        for key, left in gw.lockdowns.current().items()
+        for key, left in gw.lockdowns.locked().items()
       ],
     )
 
@@ -519,11 +511,6 @@ def build_admin(gw) -> FastAPI:
       return "Domain account sign-in"
     found = loaded_apps.get(key)
     return found.name if found else key
-
-  @admin.post("/admin/bans/lift")
-  async def lift_ban(request: Request, address: str = Form()):
-    gw.bans.lift(address)
-    return await _pushed(request, "/admin/rules", _rules_page)
 
   @admin.post("/admin/lockdowns/lift")
   async def lift_lockdown(request: Request, key: str = Form()):

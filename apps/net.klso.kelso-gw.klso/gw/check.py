@@ -133,7 +133,8 @@ class Checks:
 
   # `wait` and `fail` are the asker's throttle. They run inside the shared
   # question, which outlives a client that hangs up: a burst is refused once
-  # the first few fail, and a refusal counts whoever is still listening.
+  # the first few fail, and a refusal counts whoever is still listening. An app
+  # that is down fails no one: only AT_ONCE and WAITING hold its askers back.
   async def ask(
     self, upstream, host, path, tokens: tuple[Token, ...], *, wait, fail
   ) -> bool:
@@ -151,7 +152,6 @@ class Checks:
       try:
         status = await asyncio.to_thread(self._probe, *probe)
       except (OSError, http.client.HTTPException) as e:
-        fail()
         raise RuntimeError(f"its check path did not answer: {e}") from e
     if 200 <= status < 300:
       valid = True
@@ -159,7 +159,6 @@ class Checks:
       valid = False
       fail()
     else:
-      fail()
       raise RuntimeError(f"its check path answered {status}")
     now = time.monotonic()
     if len(self._kept) >= KEPT:

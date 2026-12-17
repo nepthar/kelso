@@ -1,13 +1,10 @@
 package main
 
 import (
-	"crypto/tls"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/netip"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -157,9 +154,9 @@ func TestAppLockdown(t *testing.T) {
 			t.Fatalf("filter %d: got %s, want %s", i+1, f.ID, doc.Rules[i].ID)
 		}
 	}
-	resp := h.web("203.0.113.7", names[0], "GET", "/fa/429/x", "")
-	if calls := h.main.take(); resp.StatusCode != 429 || len(calls) != 1 || calls[0].Server != "auth" || len(h.echo.take()) != 0 {
-		t.Fatalf("locked open route: got %d, want a refusal from /forward-auth", resp.StatusCode)
+	resp := h.web("203.0.113.7", names[0], "GET", "/", "")
+	if n := len(h.main.take()) + len(h.echo.take()); resp.StatusCode != 429 || resp.Header.Get("Retry-After") == "" || n != 0 {
+		t.Fatalf("locked open route: got %d, and %d requests passed on", resp.StatusCode, n)
 	}
 	v := &visit{via: "direct", origin: "internet", host: names[0]}
 	after := planRelay(rt.relayRules, names, until).filters
@@ -360,6 +357,7 @@ func TestPreviewAgreesWithEnforcement(t *testing.T) {
 		map[string]any{"when": whenDoc{}},
 		map[string]any{"when": map[string]any{"hosts": []string{}}},
 		map[string]any{"when": map[string]any{"regex": ".*"}},
+		map[string]any{"when": whenDoc{Path: "/", PathIs: "prefix"}, "show": "some"},
 		map[string]any{},
 		"not json",
 	} {
@@ -437,132 +435,198 @@ func TestPlanRelayRespectsMaxMessageSize(t *testing.T) {
 	}
 }
 
-func TestBans(t *testing.T) {
+// internetDoc serves every way in to the internet, with guarded apps offered.
+func (h *harness) internetDoc(rules ...ruleDoc) configDoc {
+	doc := h.webDoc(rules...)
+	doc.DirectInternet = true
+	doc.Hosts[0].Internet = true // and with it the sign-in host
+	return doc
+}
+
+func TestWhatCountsTowardALockdown(t *testing.T) {
 	h := newHarness(t)
-	doc := h.webDoc(ruleDoc{ID: "r-1", When: whenDoc{Addresses: []string{"192.0.2.1"}}})
+	doc := h.internetDoc(ruleDoc{ID: "r-1", When: whenDoc{Path: "/blocked", PathIs: "prefix"}})
+	doc.Lockdowns = map[string]time.Time{"lanonly": time.Now().Add(time.Minute)}
 	h.mustPush(doc)
-	fetch := func(client, path string) string {
-		c, err := tls.Dial("tcp", h.visitors, &tls.Config{InsecureSkipVerify: true, ServerName: serverName})
-		if err != nil {
-			t.Fatal(err)
+	const none = "map[]"
+	for i, c := range []struct {
+		what, host, path, want string
+		own                    int
+	}{
+		{"an answer", "open.example.com", "/", none, 0},
+		{"the app's 401", "open.example.com", "/answer/401/", "map[open:1]", 0},
+		{"the app's 403", "open.example.com", "/answer/403/", "map[open:1]", 0},
+		{"the app's 429", "open.example.com", "/answer/429/", "map[open:1]", 0},
+		{"the app's 404", "open.example.com", "/answer/404/", none, 0},
+		{"an app sending the header", "open.example.com", "/answer/200/1", none, 0},
+		{"an app saying not to count", "open.example.com", "/answer/401/0", "map[open:1]", 0},
+		{"no cookie", "gated.example.com", "/fa/401/x", none, 1},
+		{"over a login limit", "gated.example.com", "/fa/429/x", none, 1},
+		{"a token the app refuses", "gated.example.com", "/fa/refused-token/x", "map[gated:1]", 0},
+		{"a login path", "gated.example.com", "/fa/login/x", "map[gated:1]", 0},
+		{"a login path the app refuses", "gated.example.com", "/fa/login/answer/401/", "map[gated:1]", 0},
+		{"a lockdown the frontend has not heard of", "gated.example.com", "/fa/lockdown/x", none, 0},
+		{"a wrong password", "home.example.com", "/answer/401/1", "map[sign-in:1]", 0},
+		{"a form from another site", "home.example.com", "/answer/403/", none, 1},
+		{"sign-in locked down", "home.example.com", "/answer/429/0", none, 0},
+		{"what a rule blocks", "open.example.com", "/blocked", none, 0},
+		{"an app locked down", "lanonly.example.com", "/", none, 0},
+		{"a host not served", "nope.example.com", "/", none, 1},
+	} {
+		addr := netip.AddrFrom4([4]byte{203, 0, byte(i), 1})
+		resp := h.web(addr.String(), c.host, "GET", c.path, "")
+		if c.host != "open.example.com" && resp.Header.Get(countHeader) != "" {
+			t.Errorf("%s: the visitor saw the controller's verdict", c.what)
 		}
-		defer c.Close()
-		c.SetDeadline(time.Now().Add(10 * time.Second))
-		fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: open.example.com\r\nCF-Connecting-IP: %s\r\nConnection: close\r\n\r\n", path, client)
-		got, err := io.ReadAll(c)
-		if errors.Is(err, os.ErrDeadlineExceeded) {
-			t.Errorf("%s was left waiting", client)
+		_, out := h.controlCall("POST", "/drain", map[string]string{"ack": ""})
+		if got := fmt.Sprint(out["denied"]); got != c.want {
+			t.Errorf("%s counted %s toward lockdowns, want %s", c.what, got, c.want)
 		}
-		return string(got)
+		h.f.denials.mu.Lock()
+		if got := h.f.denials.own[netip.PrefixFrom(addr, 32)]; got != c.own {
+			t.Errorf("%s counted %d against its address, want %d", c.what, got, c.own)
+		}
+		h.f.denials.mu.Unlock()
 	}
-	fetch("203.0.113.7", "/before")
+	h.get("https://open.example.com/answer/401/")
+	if _, out := h.controlCall("POST", "/drain", map[string]string{"ack": ""}); fmt.Sprint(out["denied"]) != none {
+		t.Errorf("the LAN counted %v", out["denied"])
+	}
 
-	now := time.Now()
-	soon, later := now.Add(time.Minute), now.Add(2*time.Minute)
-	doc.Bans = map[string]time.Time{"203.0.113.7/32": soon, "2001:db8:0:1::/64": later}
-	h.mustPush(doc)
-	for _, client := range []string{"203.0.113.7", "2001:db8:0:1::99"} {
-		if got := fetch(client, "/during"); got != "" {
-			t.Errorf("%s got %q", client, got)
+	_, recent := h.controlCall("GET", "/recent?show=denied", nil)
+	logins := 0
+	for _, e := range recent["requests"].([]any) {
+		if e := e.(map[string]any); e["path"] == "/fa/login/x" && e["status"] == 200.0 {
+			logins++
 		}
 	}
-	for _, client := range []string{"203.0.113.8", "2001:db8:0:2::99"} {
-		if got := fetch(client, "/other"); !strings.HasPrefix(got, "HTTP/1.1 200") {
-			t.Errorf("%s got %q", client, got)
-		}
-	}
-	if h.recentFor("/before") == nil || h.recentFor("/during") != nil {
-		t.Error("the requests before a ban should be kept, and those during it left out")
-	}
-
-	rt := h.f.routing.Load()
-	for at, want := range map[time.Time]int{now: 2, soon: 1, later: 0} {
-		f := planRelay(rt.forRelay(at), []string{"open.example.com"}, at).timed(at)
-		if want == 0 {
-			if len(f) != 1 || f[0].ID != "r-1" {
-				t.Errorf("after the bans: %+v", f)
-			}
-			continue
-		}
-		if len(f) != 2 || len(f[0].CIDRs) != want || len(f[0].Names) != 0 || f[0].ExpiresIn != int64(later.Sub(at)/time.Second) {
-			t.Errorf("want one filter first with %d bans, got %+v", want, f)
-		}
-	}
-	v := &visit{via: "web", sni: serverName, origin: "internet", host: "open.example.com", req: &request{addr: netip.MustParseAddr("203.0.113.7")}}
-	if rt.keeps(v, now) || !rt.keeps(v, soon) {
-		t.Error("a banned address's open requests should end")
-	}
-	for i := range maxRelayBans + 5 {
-		rt.bans[netip.PrefixFrom(netip.AddrFrom4([4]byte{198, 51, byte(i >> 8), byte(i)}), 32)] = soon
-	}
-	if f := planRelay(rt.forRelay(now), []string{"open.example.com"}, now).filters; len(f) != 2 || len(f[0].CIDRs) != maxRelayBans {
-		t.Errorf("many bans should leave room for rules, got %d filters", len(f))
-	}
-	if code, _ := h.push(configDoc{Revision: doc.Revision, Domain: doc.Domain, AuthHost: doc.AuthHost, Bans: map[string]time.Time{"nope": soon}}); code != 400 {
-		t.Errorf("a ban of no address: %d", code)
+	if logins != 1 {
+		t.Errorf("a login request that counted is in Denied %d times", logins)
 	}
 }
 
 func TestDeniedRequestsCountOnce(t *testing.T) {
-	h := newHarness(t)
-	doc := h.webDoc(ruleDoc{ID: "r-1", When: whenDoc{Path: "/blocked", PathIs: "prefix"}})
-	doc.Hosts[0].Internet = true // and with it the sign-in host
-	doc.Lockdowns = map[string]time.Time{"lanonly": time.Now().Add(time.Minute)}
-	h.mustPush(doc)
-	for _, c := range []struct{ what, host, path, want string }{
-		{"an answer", "open.example.com", "/", "map[]"},
-		{"a refusal", "gated.example.com", "/fa/401/x", "map[gated:1]"},
-		{"a login path", "gated.example.com", "/fa/login/x", "map[gated:1]"},
-		{"what a rule blocks", "open.example.com", "/blocked", "map[]"},
-		{"an app locked down", "lanonly.example.com", "/fa/429/x", "map[]"},
-		{"a host not served", "nope.example.com", "/", "map[]"},
-	} {
-		h.web("203.0.113.1", c.host, "GET", c.path, "")
-		_, out := h.controlCall("POST", "/drain", map[string]string{"ack": ""})
-		if got := fmt.Sprint(out["denied"]); got != c.want || fmt.Sprint(out["ban"]) != "[]" {
-			t.Errorf("%s counted %s and banned %v, want %s", c.what, got, out["ban"], c.want)
-		}
-	}
-	if resp, _ := h.get("https://nope.example.com/"); resp.StatusCode != 404 {
-		t.Errorf("the LAN: %d", resp.StatusCode)
-	}
-
 	now := time.Now()
 	var d denials
-	deny := func(n int, client, bucket string) {
+	add := func(n int, client, bucket, via string) {
 		for range n {
-			d.add(&entry{Status: 401, routed: true, Via: "relay", bucket: bucket, req: &request{addr: netip.MustParseAddr(client)}}, now)
+			d.add(&entry{Status: 401, routed: true, Via: via, bucket: bucket, toApp: bucket != "", req: &request{addr: netip.MustParseAddr(client)}}, now)
 		}
 	}
-	expect := func(what, toward, ban string) {
+	toward := func(what, want string) {
 		t.Helper()
-		gotToward, gotBan := d.take()
-		if fmt.Sprint(gotToward) != toward || fmt.Sprint(gotBan) != ban {
-			t.Errorf("%s: %v and %v, want %s and %s", what, gotToward, gotBan, toward, ban)
+		if got := fmt.Sprint(d.take()); got != want {
+			t.Errorf("%s: %s, want %s", what, got, want)
 		}
 	}
-	deny(15, "203.0.113.1", "a")
-	deny(15, "203.0.113.1", "b")
-	deny(5, "203.0.113.2", "a")
-	expect("an address has one share", "map[a:20 b:5]", "[]")
-	deny(banAt-11, "203.0.113.1", "a")
-	expect("the rest is its own", "map[]", "[]")
-	deny(1, "203.0.113.1", "a")
-	expect("enough of those", "map[]", "[203.0.113.1/32]")
-	deny(banAt/2, "2001:db8::1", "")
-	deny(banAt/2, "2001:db8::2", "")
-	expect("no app to count toward, from one /64", "map[]", "[2001:db8::/64]")
-	deny(banAt-1, "203.0.113.3", "")
-	now = now.Add(time.Minute)
-	deny(1, "203.0.113.3", "")
-	expect("slower than a ban", "map[]", "[]")
-	now = now.Add(shareWindow)
-	deny(1, "203.0.113.1", "a")
-	expect("a new share", "map[a:1]", "[]")
-	for range addrShare + banAt {
-		d.add(&entry{Status: 401, routed: true, Via: "direct", bucket: "a", req: &request{addr: netip.MustParseAddr("10.0.0.5")}}, now)
+	shed := func(client string, want bool) {
+		t.Helper()
+		if got := !d.shedUntil(netip.MustParseAddr(client), now).IsZero(); got != want {
+			t.Errorf("%s turned away: %v, want %v", client, got, want)
+		}
 	}
-	expect("a proxy the gateway was not told of", "map[a:20]", "[]")
+
+	add(15, "203.0.113.1", "a", "relay")
+	add(15, "203.0.113.2", "b", "relay")
+	add(5, "198.51.100.1", "a", "relay")
+	toward("a /24 has one share", "map[a:20 b:5]")
+	for i := range 30 {
+		add(1, fmt.Sprintf("2001:db8:0:%x::1", i), "a", "relay")
+	}
+	toward("so has a /56", "map[a:20]")
+
+	now = now.Add(shareWindow)
+	add(netShare+shedAt-1, "203.0.113.1", "a", "relay")
+	toward("a new share, and the rest its own", "map[a:20]")
+	shed("203.0.113.1", false)
+	add(1, "203.0.113.1", "a", "relay")
+	shed("203.0.113.1", true)
+	add(10*shedAt, "203.0.113.1", "", "relay") // already on their way
+	shed("203.0.113.2", false)
+	now = now.Add(shedFor)
+	shed("203.0.113.1", false)
+
+	add(shedAt-1, "203.0.113.3", "", "relay")
+	now = now.Add(time.Minute)
+	add(1, "203.0.113.3", "", "relay")
+	shed("203.0.113.3", false)
+
+	now = now.Add(time.Minute)
+	add(shedAt/2, "2001:db8:1::1", "", "relay")
+	add(shedAt/2, "2001:db8:1::2", "", "relay")
+	shed("2001:db8:1::3", true) // one /64
+	shed("2001:db8:1:1::1", false)
+	for i := range 2 * shedAt / 5 {
+		add(5, fmt.Sprintf("198.51.100.%d", i), "", "relay")
+		add(5, fmt.Sprintf("2001:db8:2:%x::1", i), "", "relay")
+	}
+	shed("198.51.100.250", true)
+	shed("198.51.101.1", false)
+	shed("2001:db8:2:ff::1", true)
+	shed("2001:db8:2:100::1", false)
+
+	for _, proxy := range []string{"10.0.0.5", "127.0.0.1", "::1", "fe80::1", "fd00::1"} {
+		add(2*shedAt, proxy, "", "direct")
+		add(2*shedAt, proxy, "", "web")
+		shed(proxy, false)
+	}
+	add(shedAt, "127.0.0.1", "", "relay")
+	shed("127.0.0.1", true)
+
+	d.take()
+	now = now.Add(shareWindow)
+	for i := range maxAddrs + 5 {
+		add(1, netip.AddrFrom4([4]byte{byte(1 + i>>16), byte(i >> 8), byte(i), 1}).String(), "a", "relay")
+	}
+	toward("more networks than it keeps", fmt.Sprintf("map[a:%d]", maxAddrs))
+}
+
+func TestAnAddressIsTurnedAway(t *testing.T) {
+	h := newHarness(t)
+	h.mustPush(h.internetDoc())
+	h.web("203.0.113.7", "open.example.com", "GET", "/before", "")
+	for range shedAt {
+		h.f.denials.add(&entry{Status: 401, Via: "web", req: &request{addr: netip.MustParseAddr("203.0.113.7")}}, time.Now())
+	}
+	h.echo.take()
+	h.main.take()
+	for _, host := range []string{"open.example.com", "gated.example.com", "home.example.com"} {
+		resp := h.web("203.0.113.7", host, "GET", "/during", "")
+		if after, _ := strconv.Atoi(resp.Header.Get("Retry-After")); resp.StatusCode != 429 || after < 1 || after > 60 {
+			t.Errorf("%s: %d, Retry-After %q", host, resp.StatusCode, resp.Header.Get("Retry-After"))
+		}
+	}
+	if n := len(h.echo.take()) + len(h.main.take()); n != 0 {
+		t.Errorf("%d of its requests got past the frontend", n)
+	}
+	if h.recentFor("/before") == nil || h.recentFor("/during") != nil {
+		t.Error("the requests before should be kept, and those turned away left out")
+	}
+	if resp := h.web("203.0.113.8", "open.example.com", "GET", "/", ""); resp.StatusCode != 200 {
+		t.Errorf("a neighbour: %d", resp.StatusCode)
+	}
+	if resp, _ := h.get("https://open.example.com/"); resp.StatusCode != 200 {
+		t.Errorf("the LAN: %d", resp.StatusCode)
+	}
+}
+
+func TestInternetOffIsRefusedHere(t *testing.T) {
+	h := newHarness(t, func(f *Frontend) { f.gateways = map[netip.Addr]bool{netip.MustParseAddr("127.0.0.1"): true} })
+	doc := h.baseline()
+	doc.DirectInternet = true
+	h.mustPush(doc)
+	for _, c := range []struct{ host, accept, want string }{
+		{"lanonly.example.com", "", ""},
+		{"lanonly.example.com", "text/html", notPublicPage + "\n"},
+		{"paused.example.com", "text/html", notPublicPage + "\n"},
+	} {
+		if resp, body := h.get("https://"+c.host+"/", "Accept", c.accept); resp.StatusCode != 403 || body != c.want {
+			t.Errorf("%s accepting %q: %d %q", c.host, c.accept, resp.StatusCode, body)
+		}
+	}
+	if n := len(h.main.take()) + len(h.echo.take()); n != 0 {
+		t.Errorf("%d requests reached the controller or an app", n)
+	}
 }
 
 func TestRecentKeepsDeniedApart(t *testing.T) {
@@ -595,12 +659,27 @@ func TestRecentKeepsDeniedApart(t *testing.T) {
 			t.Errorf("an app's %d: denied is %v", status, !want)
 		}
 	}
-	if !(&entry{Status: 404}).denied() {
-		t.Error("a host the gateway does not serve is denied")
+	if !(&entry{Status: 404}).denied() || (&entry{Status: 503}).denied() {
+		t.Error("a host the gateway does not serve is denied, and starting up is not")
+	}
+	r = ring{}
+	r.add(&entry{Status: 200, routed: true, guess: true, req: &request{}})
+	for _, show := range []string{showAll, showAllowed, showDenied} {
+		if n := len(r.since(0, show)); n != 1 {
+			t.Errorf("%s has a login request that counted %d times", show, n)
+		}
 	}
 
 	h := newHarness(t)
 	if code, _ := h.controlCall("GET", "/recent?show=some", nil); code != 400 {
 		t.Errorf("an unknown filter: %d", code)
+	}
+	h.mustPush(h.webDoc())
+	h.web("203.0.113.1", "open.example.com", "GET", "/", "")
+	h.web("203.0.113.1", "nope.example.com", "GET", "/", "")
+	for show, want := range map[string]float64{"": 2, showAll: 2, showDenied: 1} {
+		if _, p := h.controlCall("POST", "/rules/preview", map[string]any{"when": whenDoc{Path: "/", PathIs: "prefix"}, "show": show}); p["examined"] != want {
+			t.Errorf("a preview of %q examined %v, want %v", show, p["examined"], want)
+		}
 	}
 }

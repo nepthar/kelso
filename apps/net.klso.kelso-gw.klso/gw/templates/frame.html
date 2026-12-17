@@ -17,9 +17,6 @@
   </div>
 {% endblock %}
 {% block notices %}
-  {% if relay_closed_minutes %}
-  <div class="notice error"><b>Relay closed to new visitors</b> for {{ relay_closed_minutes }} more minute{{ "" if relay_closed_minutes == 1 else "s" }}: it was flooded with connections. Open ones carry on, and the LAN is not affected.</div>
-  {% endif %}
   {% if error is defined and error %}{{ notice(error, kind="error") }}{% endif %}
 {% endblock %}
 {% block frame_scripts %}

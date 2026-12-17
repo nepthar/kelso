@@ -149,11 +149,12 @@ func TestFilterDuringPacedHello(t *testing.T) {
 		const host = "app.example.test"
 		reg := new(registration)
 		reg.applied.Store(&applied{})
-		r := &Relay{cfg: Config{SNITimeout: time.Second}, claims: map[string][]*registration{host: {reg}}}
+		r := &Relay{cfg: Config{SNITimeout: time.Second}, claims: map[string][]*registration{host: {reg}}, slots: make(chan struct{}, 1)}
 		client, server := net.Pipe()
 		defer client.Close()
 		usage := &addressUsage{mbps: 1, upload: time.Now().Add(time.Second)}
 		go tls.Client(client, &tls.Config{ServerName: host}).Handshake()
+		r.startPeek(usage)
 		go r.handleVisitor(t.Context(), visitorPipe{server}, usage)
 		synctest.Wait()
 		if !usage.upload.After(time.Now().Add(time.Second)) {

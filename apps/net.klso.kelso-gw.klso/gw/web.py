@@ -106,10 +106,16 @@ def parse_cookies(
   return token, "; ".join(kept)
 
 
+# Waits until SIGN_IN_SECONDS after a password check started, so that how long it
+# took says nothing about the account.
+async def steady(started: float) -> None:
+  await asyncio.sleep(max(0, SIGN_IN_SECONDS - (time.monotonic() - started)))
+
+
 async def steadily(checking):
   started = time.monotonic()
   response = await checking
-  await asyncio.sleep(max(0, SIGN_IN_SECONDS - (time.monotonic() - started)))
+  await steady(started)
   return response
 
 

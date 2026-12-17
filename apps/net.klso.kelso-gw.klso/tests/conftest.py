@@ -50,6 +50,10 @@ def matches(when: dict, r: dict) -> bool:
   )
 
 
+def shows(show: str, r: dict) -> bool:
+  return show == "all" or (r["status"] in (401, 403, 421, 429)) == (show == "denied")
+
+
 class FakeFrontend:
   """The frontend's control API, as the contract describes it."""
 
@@ -70,9 +74,8 @@ class FakeFrontend:
     # Counts not yet acknowledged; the first `sent` went out in `batch`.
     self.rows: list[dict] = []
     self.batch, self.sent, self.batches = "", 0, 0
-    # What denied requests counted toward, by app, and the addresses to ban.
+    # What counted toward each app's lockdown since the last drain.
     self.denied: dict[str, int] = {}
-    self.ban: list[str] = []
     # Loses the next ack of a batch that holds rows.
     self.lose_ack = False
     self.calls: list[tuple[str, str]] = []
@@ -108,7 +111,7 @@ class FakeFrontend:
     if (method, path) == ("POST", "/rules/preview"):
       if self.refusal:
         return 400, {"error": self.refusal}
-      seen = [r for r in self.requests if r["blockable"]]
+      seen = [r for r in self.requests if r["blockable"] and shows(payload["show"], r)]
       hit = [r for r in seen if matches(payload["when"], r)]
       return 200, {
         "examined": len(seen),
@@ -128,18 +131,11 @@ class FakeFrontend:
       self.batches += 1
       self.batch, self.sent = f"batch-{self.batches}", len(self.rows)
       denied, self.denied = self.denied, {}
-      ban, self.ban = self.ban, []
-      drained = {"batch": self.batch, "rows": list(self.rows)}
-      return 200, drained | {"denied": denied, "ban": ban}
+      return 200, {"batch": self.batch, "rows": list(self.rows), "denied": denied}
     if method == "GET" and path.startswith("/recent"):
       after = int(path.partition("after=")[2] or -1)
       show = path.partition("show=")[2].partition("&")[0]
-      denied = {"all": (True, False), "allowed": (False,), "denied": (True,)}[show]
-      found = [
-        r
-        for r in self.requests
-        if r["id"] > after and (r["status"] in (401, 403, 421, 429)) in denied
-      ]
+      found = [r for r in self.requests if r["id"] > after and shows(show, r)]
       return 200, {"instance": self.instance, "requests": found}
     return 404, {"error": "not found"}
 

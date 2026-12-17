@@ -7,6 +7,7 @@ from conftest import add_mealie, add_wiki, sent_from
 from fastapi.testclient import TestClient
 from page_checks import check_page
 from test_visitor import AUTH, INTERNET, MEALIE_HOST, asked, forward_auth, state_cookie
+from throttle import LOCKDOWN_AT
 from visitor import app_card
 
 MEALIE = "net.klso.mealie"
@@ -295,7 +296,6 @@ def test_wrong_passwords_from_the_internet_lock_domain_sign_in_down(
   gateway, visitor, fake_frontend
 ):
   add_johnny(gateway)
-  gateway.store.settings["lockdown_failures"] = 2
 
   def sign_in_from(address, password=PASSWORD):
     data = {"username": "johnny", "password": password}
@@ -303,11 +303,16 @@ def test_wrong_passwords_from_the_internet_lock_domain_sign_in_down(
     return visitor.post(f"{AUTH}/domain-sign-in", data=data, headers=headers)
 
   for address in ("203.0.113.1", "203.0.113.2"):
-    assert sign_in_from(address, "wrong").status_code == 401
-  fake_frontend.denied = {"sign-in": 2}
+    wrong = sign_in_from(address, "wrong")
+    assert wrong.status_code == 401 and wrong.headers["x-kelso-gw-count"] == "1"
+  elsewhere = {"origin": "https://evil.example"} | sent_from("203.0.113.2")
+  form = visitor.post(f"{AUTH}/domain-sign-in", data={}, headers=elsewhere)
+  assert form.status_code == 403 and "x-kelso-gw-count" not in form.headers
+  fake_frontend.denied = {"sign-in": LOCKDOWN_AT}
   asyncio.run(gateway.sync_frontend())
   locked = sign_in_from("203.0.113.3")
   assert locked.status_code == 429 and "locked down" in locked.text
+  assert locked.headers["x-kelso-gw-count"] == "0"
   metrics = TestClient(gateway.metrics_app).get("/metrics").text.splitlines()
   assert 'gw_throttled_total{app="domain sign-in"} 1' in metrics
   assert sign_in_from("10.0.0.10").status_code == 303

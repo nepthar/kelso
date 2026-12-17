@@ -14,9 +14,10 @@ PUBLIC_HEADER = "X-Kelso-Gw-Public"
 ADMIN_HEADER = "X-Kelso-Gw-Admin"
 # lan or internet, decided by the frontend on every request it sends here.
 ORIGIN_HEADER = "X-Kelso-Gw-Origin"
-# On /forward-auth's answer: the request is to a login path, so it counts toward
-# a lockdown whatever the app answers.
-LOGIN_HEADER = "X-Kelso-Gw-Login"
+# On an answer to the frontend, which takes it off. "1": this may be a guess, so
+# it counts toward a lockdown: a login path, a wrong password or a token the app
+# refuses. "0": a lockdown refused it, so it counts nowhere.
+COUNT_HEADER = "X-Kelso-Gw-Count"
 # Where Cloudflare Tunnel puts the visitor's address.
 CONNECTOR_ADDRESS = "CF-Connecting-IP"
 
@@ -36,7 +37,6 @@ def config_document(
   connectors,
   rules: list[dict],
   lockdowns: dict[str, str],
-  bans: dict[str, str],
 ) -> dict:
   hosts = []
   for app in loaded_apps.values():
@@ -78,7 +78,6 @@ def config_document(
     ],
     "rules": rules,
     "lockdowns": lockdowns,
-    "bans": bans,
   }
 
 

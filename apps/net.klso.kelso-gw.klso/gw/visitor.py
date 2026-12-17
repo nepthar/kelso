@@ -193,7 +193,7 @@ def build_visitor(gw) -> FastAPI:
         return Response(status_code=200)
       if wait := _count_login(request):
         return _too_many(app.name, wait)
-      return Response(status_code=200, headers={frontend.LOGIN_HEADER: "1"})
+      return _guess(Response(status_code=200))
     token, stripped = web.parse_cookies(
       "; ".join(h.getlist("cookie")), app_web.host_cookie, app_web.our_cookies
     )
@@ -206,10 +206,8 @@ def build_visitor(gw) -> FastAPI:
       if kind is not apps.PathKind.SIGN_IN:
         # Empty, so the frontend passes none of the app's cookies: one can outlive
         # the gateway sign-in that gave it.
-        headers = {"Cookie": ""}
-        if kind is apps.PathKind.LOGIN:
-          headers[frontend.LOGIN_HEADER] = "1"
-        return Response(status_code=200, headers=headers)
+        response = Response(status_code=200, headers={"Cookie": ""})
+        return _guess(response) if kind is apps.PathKind.LOGIN else response
       if sign_in.check and (carried := check.tokens_of(sign_in.check, h, uri)):
         return await _checked(request, app, route, carried)
       if navigating:
@@ -258,11 +256,15 @@ def build_visitor(gw) -> FastAPI:
         log.warning("Could not check a token with %s: %s", app.id, e)
         return Response(status_code=502)
     if not valid:
-      return Response(status_code=401)
+      return _guess(Response(status_code=401))
     agent = request.headers.get("user-agent", "")
     checks.passed(route.host, web.client_address(request), agent)
     # Empty, as on an open path: the app knows this client by its token alone.
     return Response(status_code=200, headers={"Cookie": ""})
+
+  def _guess(response: Response) -> Response:
+    response.headers[frontend.COUNT_HEADER] = "1"
+    return response
 
   def _count_login(request) -> int:
     return throttle.count(Kind.LOGIN, web.throttle_key(request))
@@ -279,7 +281,7 @@ def build_visitor(gw) -> FastAPI:
 
   def _locked_down(request, name: str, left: int, navigating: bool = True):
     _throttled(name)
-    headers = {"Retry-After": str(left)}
+    headers = {"Retry-After": str(left), frontend.COUNT_HEADER: "0"}
     if not navigating:
       return Response(status_code=429, headers=headers)
     minutes = math.ceil(left / 60)
@@ -510,11 +512,6 @@ def build_visitor(gw) -> FastAPI:
     ret: str = Form("", alias="return"),
     state: str = Form(""),
   ):
-    return await web.steadily(
-      _check_domain_sign_in(request, username, password, app, ret, state)
-    )
-
-  async def _check_domain_sign_in(request, username, password, app, ret, state):
     if refusal := _not_our_form(request):
       return refusal
     found = routes.loaded().get(app) if app else None
@@ -533,6 +530,7 @@ def build_visitor(gw) -> FastAPI:
     address = web.client_address(request)
     name = username.strip().lower().removesuffix("@" + cfg.domain)
     attempt = "domain sign-in %s address=%s domain_account=%s"
+    started = time.monotonic()
     try:
       wait, domain_account = await throttle.check(
         Kind.PASSWORD,
@@ -547,10 +545,11 @@ def build_visitor(gw) -> FastAPI:
       gw.metrics.attempt("domain_account", "refused", address, app or None)
       _throttled(DOMAIN_SIGN_IN)
       return again(f"Too many wrong attempts. Try again in {wait} seconds.", 429)
+    await web.steady(started)
     if not domain_account:
       log.info(attempt, "wrong", address, "-")
       gw.metrics.attempt("domain_account", "wrong", address, app or None)
-      return again("Wrong username or password.", 401)
+      return _guess(again("Wrong username or password.", 401))
     log.info(attempt, "ok", address, name)
     gw.metrics.attempt("domain_account", "ok", address, app or None, name)
     if old := _visitor_session(request):
@@ -613,7 +612,7 @@ def build_visitor(gw) -> FastAPI:
       error = f"Too many wrong attempts. Try again in {wait} seconds."
       return _own_settings(request, session, error, 429)
     if not right:
-      return _own_settings(request, session, "Wrong current password.", 401)
+      return _guess(_own_settings(request, session, "Wrong current password.", 401))
     if len(password) < web.PASSWORD_LENGTH:
       error = f"A password needs at least {web.PASSWORD_LENGTH} characters."
       return _own_settings(request, session, error, 400)

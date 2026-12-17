@@ -249,13 +249,13 @@ that arrives from one address. A Cloudflare Tunnel configured under Web
 gateways passes each visitor's own address in `CF-Connecting-IP`.
 
 A login path request from the internet also counts
-toward the app's lockdown, right or wrong, with the app's denied requests from
-the internet. One address adds at most 20 in ten minutes; what it sends past that
-counts toward a ban of the address. 300 in ten minutes (under Settings) close the app to the internet
+toward the app's lockdown, right or wrong, with tokens the app refuses and its
+own answers of `401`, `403` and `429`. One network, a `/24` or an IPv6 `/56`,
+adds at most 20 in ten minutes. 300 in ten minutes close the app to the internet
 for 5 minutes, signed-in visitors and app tokens included. Open internet
 requests end. Bouncer drops connections matching the lockdown filter.
 Requests reaching the gateway get `429` with a `Retry-After`, and a browser
-gets a page saying so. The LAN is unaffected. The gateway's Routes page
+gets a line saying so. The LAN is unaffected. The gateway's Routes page
 lifts a lockdown.
 
 The gateway counts addresses in 4,096 bins, so some visitors share one and
@@ -304,9 +304,10 @@ path:
 - An answer is kept in memory under a hash of the upstream, the host, the
   check path and what was sent, so the gateway holds no token and an answer
   never outlives a change to any of them.
-- A no, or a question the app could not answer, counts as one login path
-  request against the address. Only a no from the internet counts toward a
-  lockdown or ban, so an app that is down does not lock itself down.
+- A no counts as one login path request against the address and, from the
+  internet, toward the app's lockdown. A question the app could not answer counts
+  nowhere, so an app that is down neither throttles its clients nor locks itself
+  down.
   A yes never counts, so a
   client's own token cannot lock it out. Over a limit the answer is `429` and
   the app is not asked. Requests carrying the same values at once share one

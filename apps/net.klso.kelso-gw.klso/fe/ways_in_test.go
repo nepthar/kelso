@@ -973,27 +973,3 @@ func TestRelayDomain(t *testing.T) {
 		t.Fatalf("relay addresses %v: %v", ips, err)
 	}
 }
-
-func TestStatusSaysTheRelayIsFlooded(t *testing.T) {
-	w := newWays(t, map[string][]string{"example.com": {goodCAA}})
-	w.stopRay()
-	w.startRelay(w.quic, func(c *relay.Config) { c.MaxConns = 1 })
-	doc := w.baseline()
-	doc.Hosts[1].Internet = true
-	doc.Relay = &relayDoc{Address: w.quic, Key: relayKey}
-	w.mustPush(doc)
-	relayed := func() map[string]any { s, _ := w.status()["relay"].(map[string]any); return s }
-	testkit.Eventually(t, "the tunnel", func() bool { return relayed()["connected"] == true })
-	if got := relayed()["closed_until"]; got != nil {
-		t.Errorf("closed until %v before the flood", got)
-	}
-	// One that says nothing keeps the only place for 5 seconds.
-	testkit.Eventually(t, "the status to say so", func() bool {
-		if c, err := net.Dial("tcp", w.relay.TLSAddr()); err == nil {
-			t.Cleanup(func() { c.Close() })
-		}
-		until, _ := relayed()["closed_until"].(string)
-		at, err := time.Parse(time.RFC3339Nano, until)
-		return err == nil && time.Until(at) > 4*time.Minute
-	})
-}

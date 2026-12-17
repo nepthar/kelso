@@ -83,7 +83,6 @@ type Status struct {
 	AppliedRevision uint64 // the latest the relay applied
 	Names           []NameState
 	Counters        Counters
-	ClosedUntil     time.Time // the relay is flooded and takes no new visitors until then
 }
 
 // Client is a net.Listener for visitor connections arriving through a relay.
@@ -439,7 +438,6 @@ func (c *Client) applyReply(s *session, r Reply) {
 	if s.id > c.current {
 		c.current = s.id
 		c.status.Revision = s.sent
-		c.status.ClosedUntil = time.Time{}
 		if r.Type == ReplyRefused {
 			c.status.AppliedRevision = 0
 		}
@@ -463,9 +461,6 @@ func (c *Client) applyReply(s *session, r Reply) {
 		if r.Counters != nil {
 			c.status.Counters = *r.Counters
 		}
-	case ReplyClosed:
-		c.status.ClosedUntil = time.Now().Add(time.Duration(r.ClosedFor) * time.Second)
-		c.log.Printf("the relay is flooded and takes no new visitors for %d seconds", r.ClosedFor)
 	}
 }
 
