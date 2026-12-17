@@ -154,7 +154,7 @@ class Lockdowns:
       minutes,
     )
     if self._on_lockdown:
-      self._on_lockdown()
+      self._on_lockdown(key)
 
   def lift(self, key: str) -> None:
     self._failures.pop(key, None)

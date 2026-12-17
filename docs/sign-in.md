@@ -251,9 +251,11 @@ gateways passes each visitor's own address in `CF-Connecting-IP`.
 A login path request from the internet that gets past that limit also counts
 toward the app's lockdown, right or wrong, with its other failures from the
 internet. 100 in ten minutes (under Settings) close the app to the internet
-for 5 minutes, signed-in visitors and app tokens included: each request is
-answered `429` with a `Retry-After`, and a browser gets a page saying so. The
-LAN is not affected, and the gateway's Routes page lifts a lockdown.
+for 5 minutes, signed-in visitors and app tokens included. Open internet
+requests end. Bouncer drops connections matching the lockdown filter.
+Requests reaching the gateway get `429` with a `Retry-After`, and a browser
+gets a page saying so. The LAN is unaffected. The gateway's Routes page
+lifts a lockdown.
 
 The gateway counts addresses in 4,096 bins, so some visitors share one and
 are limited together.

@@ -210,22 +210,46 @@ func TestBothHalves(t *testing.T) {
 		return r.fromConnector(serverName, "GET / HTTP/1.1\r\nHost: open.example.com\r\nCF-Connecting-IP: "+address+"\r\nConnection: close\r\n\r\n").StatusCode
 	}
 
-	browser := r.throughRelay(false, "")
-	browser.Jar, _ = cookiejar.New(nil)
-	if resp, _, err := r.getVia(browser, "https://gated.example.com/x", "Accept", "text/html"); err != nil {
-		t.Error(err)
-	} else {
-		form := resp.Request.URL.Query() // where it was sent to sign in
-		form.Set("passcode", rigPassword)
+	const gated = "https://gated.example.com/"
+	signIn := func(passcode string) *http.Response {
+		t.Helper()
+		browser := r.throughRelay(false, "")
+		browser.Jar, _ = cookiejar.New(nil)
+		resp, _, err := r.getVia(browser, gated+"x", "Accept", "text/html")
+		if err != nil {
+			t.Fatal(err)
+		}
+		form := resp.Request.URL.Query()
+		form.Set("passcode", passcode)
 		req, _ := http.NewRequest("POST", "https://home.example.com/sign-in", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Origin", "https://home.example.com")
-		if resp, err = browser.Do(req); err != nil {
-			t.Error(err)
-		} else if resp.Body.Close(); resp.StatusCode != 200 || resp.Request.URL.String() != "https://gated.example.com/x" {
-			t.Errorf("signing in through the relay ended at %s with %d", resp.Request.URL, resp.StatusCode)
+		resp, err = browser.Do(req)
+		if err != nil {
+			t.Fatal(err)
 		}
+		resp.Body.Close()
+		return resp
 	}
+	if resp := signIn(rigPassword); resp.StatusCode != 200 || resp.Request.URL.String() != gated+"x" {
+		t.Errorf("signing in through the relay ended at %s with %d", resp.Request.URL, resp.StatusCode)
+	}
+	if resp, body := r.adminPost("/admin/settings", "session_days", "14", "lockdown_failures", "1", "lockdown_minutes", "5"); resp.StatusCode != 303 {
+		t.Fatalf("lockdown settings: %d %s", resp.StatusCode, body)
+	}
+	if resp := signIn("wrong"); resp.StatusCode != 401 {
+		t.Fatalf("wrong passcode: %d", resp.StatusCode)
+	}
+	testkit.Eventually(t, "lockdown at relay", func() bool { return relayed(gated) == 0 })
+	expect("lockdown on another app", open+"/", 200)
+	if got := r.web("203.0.113.10", "gated.example.com", "GET", "/", "").StatusCode; got != 429 {
+		t.Errorf("web gateway during lockdown: %d", got)
+	}
+	if resp, _ := r.get(gated); resp.StatusCode != 401 {
+		t.Errorf("LAN during lockdown: %d", resp.StatusCode)
+	}
+	r.adminPost("/admin/lockdowns/lift", "key", "net.klso.gated")
+	testkit.Eventually(t, "lockdown lifted at relay", func() bool { return relayed(gated) == 401 })
 
 	// Whatever the controller stores the frontend must take, or no later
 	// change reaches it.

@@ -127,6 +127,28 @@ func TestPlanRelay(t *testing.T) {
 	}
 }
 
+func TestAppLockdown(t *testing.T) {
+	h := newHarness(t)
+	doc := h.webDoc()
+	doc.DirectInternet = true
+	doc.Hosts[2].App = "open"
+	doc.Hosts[3].App = "open" // not offered
+	now := time.Now().UTC()
+	until := now.Add(time.Minute)
+	doc.Lockdowns = map[string]time.Time{"open": until}
+	h.mustPush(doc)
+	rt := h.f.routing.Load()
+	names := []string{"open.example.com", "lanonly.example.com", "paused.example.com"}
+	filters := planRelay(rt.relayRules, names, now).timed(now)
+	if len(filters) != 1 || !slices.Equal(filters[0].Names, names[:2]) || filters[0].ExpiresIn != 60 || len(filters[0].CIDRs) != 0 {
+		t.Fatalf("expected one temporary filter for both public names: %+v", filters)
+	}
+	v := &visit{via: "direct", origin: "internet", host: names[0]}
+	if rt.keeps(v, now) || !rt.keeps(v, until) || len(planRelay(rt.relayRules, names, until).filters) != 0 {
+		t.Fatal("the gateway and relay should enforce the same deadline")
+	}
+}
+
 // web sends one request for host through the web gateway from client.
 func (h *harness) web(client, host, method, path, userAgent string) *http.Response {
 	h.t.Helper()

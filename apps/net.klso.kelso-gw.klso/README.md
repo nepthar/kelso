@@ -389,18 +389,22 @@ A **lockdown** stops many addresses. Failures from the internet that get
 past those limits count against the app they were for, or against domain
 account sign-in: 100 in ten minutes lock it down for 5 minutes. A locked-down
 app is closed to the internet, signed-in visitors and vouched-for tokens
-included, with `429` and a `Retry-After`, and a page saying so to a browser;
-a locked-down domain account sign-in refuses every domain account sign-in from
-the internet. The LAN is never locked down, and nothing it sends counts. The
-Routes page lists each lockdown with a Lift button; a restart of the gateway
-lifts them all too. This is not meant to outlast an attack, only to stop
-guessing: anyone who keeps sending failures keeps the app closed to the
-internet. Every attempt and lockdown is one line in `kelso logs kelso-gw`.
+included. The gateway ends open internet requests, including websockets and
+streams. New requests get `429` with a `Retry-After` and a page for browsers.
+Bouncer gets a temporary filter for the app's names. When the filter applies,
+the relay drops connections before they reach the gateway, so the browser
+gets a failed connection instead of the page.
+
+A domain account sign-in lockdown stays at the gateway and refuses domain
+account sign-ins from the internet. The LAN is never locked down, and
+nothing it sends counts. The Routes page lists each lockdown with a Lift
+button. Restarting the gateway lifts them all too. Anyone who keeps sending
+failures keeps the app closed to the internet. Every attempt and lockdown
+is one line in `kelso logs kelso-gw`.
 The 14 days, the lockdown's 100 and its 5 minutes are set under Settings.
 
-The gateway decides when a request arrives. Signing out, deleting a passcode,
-changing a grant and a lockdown refuse the next request, and leave open a
-websocket or stream that is already running. To end those too, pause the app.
+Signing out, deleting a passcode or changing a grant affects the next
+request. To end running websockets and streams too, pause the app.
 
 ## Before you put it on the internet
 
@@ -423,9 +427,6 @@ or reach it only over a VPN.
 - **Lockdowns a stranger can cause.** Anyone who sends enough failures
   keeps an app, or domain account sign-in, closed to the internet. The LAN
   still gets in.
-- **Ending connections on lockdown.** Bouncer checks open connections against
-  its filters every second. The gateway still needs to send app lockdowns
-  to Bouncer and end the app's open internet requests locally.
 - **Passcodes that expire.** The minimum is six characters, the one secret
   here short enough to guess. Expire a passcode after a time set by its
   length: the shorter, the sooner.
