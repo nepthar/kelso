@@ -65,6 +65,13 @@ def _check_app_account(app: apps.App, account: str | None) -> None:
     )
   if account and app.accounts and account not in app.accounts:
     raise ValueError(f"{app.name} has no account named {account}.")
+  if account and not account.isprintable():
+    raise ValueError("An account name has only printable characters.")
+  if account and app.sends_headers and not apps.fits_header(account):
+    raise ValueError(
+      f"{app.name} is told its account in a header, which cannot carry {account}:"
+      " use Latin-1 characters only."
+    )
 
 
 def _check_passcode(value: str) -> None:

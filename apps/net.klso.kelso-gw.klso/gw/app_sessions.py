@@ -5,6 +5,7 @@ handoffs) lives here; no caller manages locks directly.
 import asyncio
 import hmac
 import logging
+import math
 import string
 import time
 from enum import Enum
@@ -155,7 +156,7 @@ class AppSessions:
   async def _sweep_app(self, app_id: str, rows: list) -> None:
     # Stopping at a failure spares an app that is down. The latest to fail
     # goes last, so one that never ends cannot keep the others from their turn.
-    for row in sorted(rows, key=lambda row: self._end_failed.get(row["id"], 0)):
+    for row in sorted(rows, key=lambda row: self._end_failed.get(row["id"], -math.inf)):
       asid = row["id"]
       async with self._lock(app_id):
         if not self._store.unlinked_app_session(asid):

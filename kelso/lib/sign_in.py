@@ -62,7 +62,7 @@ def sign_in(spec: AppSpec, route: str, account: str, ctx: KelsoCtx) -> SignIn:
     if not _fits_header(headers[header]):
       raise ValueError(
         f"{spec.app}: [sign_in.{route}] header {header} has a value no header can "
-        "carry; check its config for line breaks and letters outside Latin-1"
+        "carry; check its config for line breaks and characters outside Latin-1"
       )
     if any(spec.config[ref].secret for ref in parsed.get_identifiers()):
       secret.add(header)
@@ -119,7 +119,7 @@ def _check_account(spec: AppSpec, entry: SignInEntry, account: str) -> None:
   if entry.level == "header" and not _fits_header(account):
     raise ValueError(
       f"{spec.app} is told its app account in a header, which cannot carry "
-      f"{account!r}: use Latin-1 letters only"
+      f"{account!r}: use Latin-1 characters only"
     )
 
 

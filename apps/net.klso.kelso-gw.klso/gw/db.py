@@ -311,15 +311,13 @@ class Store:
       for row in self.q(
         "SELECT session_id, app FROM sign_ins WHERE passcode_id = ?", pid
       ):
-        self._unlink(row["app"], "SELECT ?", row["session_id"])
+        self._end_app_links(row["app"], "SELECT ?", row["session_id"])
       self.q("DELETE FROM sign_ins WHERE passcode_id = ?", pid)
-    self._notify_ended()
 
   def end_app_sign_ins(self, app):
     with self._tx():
-      self._unlink(app, "SELECT id FROM visitor_sessions")
+      self._end_app_links(app, "SELECT id FROM visitor_sessions")
       self.q("DELETE FROM sign_ins WHERE app = ?", app)
-    self._notify_ended()
 
   def forget_app(self, app):
     with self._tx():
@@ -376,13 +374,20 @@ class Store:
       "UPDATE domain_accounts SET name = ?, email = ? WHERE id = ?", name, email, aid
     )
 
-  async def set_password(self, aid, password, keep=None):
+  # `keep` is the session of a visitor changing their own password. False, with
+  # nothing changed, if it ended meanwhile, as an admin's reset ends it.
+  async def set_password(self, aid, password, keep=None) -> bool:
     salt, hashed = await _hash(password)
     with self._tx():
+      if keep and not self.one(
+        "SELECT 1 FROM visitor_sessions WHERE cookie_hash = ?", keep["cookie_hash"]
+      ):
+        return False
       self.q(
         "UPDATE domain_accounts SET salt = ?, hash = ? WHERE id = ?", salt, hashed, aid
       )
-      self.end_domain_account_sessions(aid, keep)
+      self.end_domain_account_sessions(aid, keep and keep["id"])
+    return True
 
   def set_active(self, aid, active):
     with self._tx():
@@ -404,9 +409,9 @@ class Store:
   def grants_of(self, aid):
     return self.q("SELECT * FROM grants WHERE domain_account_id = ? ORDER BY app", aid)
 
-  # The app sessions are let go of too: the next sign-in may be as another
-  # account, and must not carry on one of these.
-  def _unlink(self, app, sessions, *args):
+  # Unlike unlink_host_for, lets go of the app sessions too: the next sign-in
+  # may be as another account, and must not carry on one of these.
+  def _end_app_links(self, app, sessions, *args):
     self.q(
       f"DELETE FROM host_links WHERE app = ? AND session_id IN ({sessions})", app, *args
     )
@@ -418,14 +423,14 @@ class Store:
     )
     self._notify_ended()
 
-  def _unlink_domain_account(self, aid, app):
-    self._unlink(
+  def _end_domain_account_links(self, aid, app):
+    self._end_app_links(
       app, "SELECT id FROM visitor_sessions WHERE domain_account_id = ?", aid
     )
 
   def put_grant(self, aid, app, account):
     with self._tx():
-      self._unlink_domain_account(aid, app)
+      self._end_domain_account_links(aid, app)
       self.q(
         "INSERT OR REPLACE INTO grants (domain_account_id, app, account)"
         " VALUES (?, ?, ?)",
@@ -436,7 +441,7 @@ class Store:
 
   def delete_grant(self, aid, app):
     with self._tx():
-      self._unlink_domain_account(aid, app)
+      self._end_domain_account_links(aid, app)
       self.q("DELETE FROM grants WHERE domain_account_id = ? AND app = ?", aid, app)
 
   def new_visitor_session(self, address, user_agent, domain_account_id=None):
@@ -587,7 +592,7 @@ class Store:
         app,
         pid,
       ):
-        self._unlink(app, "SELECT ?", sid)
+        self._end_app_links(app, "SELECT ?", sid)
       self.q(
         "INSERT OR REPLACE INTO sign_ins (session_id, app, passcode_id, created)"
         " VALUES (?, ?, ?, ?)",

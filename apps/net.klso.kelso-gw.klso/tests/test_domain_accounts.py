@@ -1,6 +1,7 @@
 import asyncio
 import re
 
+import db
 import pytest
 from conftest import add_mealie, add_wiki, sent_from
 from fastapi.testclient import TestClient
@@ -401,3 +402,46 @@ def test_icons_are_only_for_apps_the_visitor_may_use(gateway, visitor, by_passco
   assert icon(MEALIE).headers["content-security-policy"].startswith("sandbox;")
   assert icon("net.klso.wiki").status_code == 404
   assert icon(MEALIE, f"https://{MEALIE_HOST}").status_code == 404
+
+
+def test_an_admins_reset_outlives_a_change_the_visitor_had_begun(
+  gateway, visitor, monkeypatch
+):
+  store = gateway.store
+  aid = asyncio.run(store.add_domain_account("jo", "Jo", PASSWORD))
+  assert post(visitor, "/domain-sign-in", username="jo", password=PASSWORD).is_redirect
+  hashed, reset = db._hash, []
+
+  async def reset_meanwhile(value):
+    done = await hashed(value)
+    if not reset:
+      reset.append(True)
+      await store.set_password(aid, "the admin's own")
+    return done
+
+  monkeypatch.setattr(db, "_hash", reset_meanwhile)
+  sent = post(visitor, "/own/password", current=PASSWORD, password="the visitor's")
+
+  assert sent.headers["location"] == "/"
+  assert asyncio.run(store.check_domain_account("jo", "the admin's own"))
+  assert not asyncio.run(store.check_domain_account("jo", "the visitor's"))
+
+
+@pytest.mark.parametrize(
+  "level, account, status",
+  [
+    ("header", "Łukasz", 400),
+    ("header", "José", 303),
+    ("session", "Łukasz", 303),
+    ("session", "a\x0bb", 400),
+  ],
+)
+def test_admin_takes_only_an_account_the_app_can_be_told(
+  gateway, admin, level, account, status
+):
+  sign_in = {"level": level, "header_names": [], "accounts": []}
+  gateway.store.put_route(
+    "a", "net.klso.a", "example.com", "127.0.0.1", 41003, "http", sign_in, "kelso"
+  )
+  form = {"app": "net.klso.a", "name": "k", "passcode": "123456", "account": account}
+  assert admin.post("/admin/passcodes", data=form).status_code == status

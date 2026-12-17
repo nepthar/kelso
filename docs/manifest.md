@@ -660,7 +660,7 @@ cannot answer a passcode page:
 ```toml
 [sign_in.main]
 open_paths  = ["/api/", "/.well-known/immich"]
-login_paths = ["/api/auth/login"]
+login_paths = ["/api/auth/login", "/api/shared-links/login"]
 ```
 
 ### `check`

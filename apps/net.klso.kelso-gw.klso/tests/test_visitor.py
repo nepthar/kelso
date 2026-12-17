@@ -153,6 +153,11 @@ def test_replayed_code_is_refused(gateway, visitor):
     f"https://{MEALIE_HOST}//evil.example.com/",
     f"https://{MEALIE_HOST}/\\evil.example.com/",
     f"https://{MEALIE_HOST}/\t/evil.example.com/",
+    f"https://{MEALIE_HOST}/\x0b/evil.example.com/",
+    f"https://{MEALIE_HOST}/foo\tbar",
+    f"https://{MEALIE_HOST}/?x=\x00",
+    f" https://{MEALIE_HOST}/",
+    f"\x00https://{MEALIE_HOST}/",
   ],
 )
 def test_a_return_address_off_the_apps_own_https_host_is_refused(gateway, visitor, ret):
@@ -174,6 +179,21 @@ def test_route_put_again_during_the_passcode_check(gateway, visitor):
 
   assert sent.status_code == 303
   assert sent.headers["location"].startswith(f"https://{MEALIE_HOST}/.kelso/callback?")
+
+
+def test_a_sign_in_turned_off_during_the_passcode_check_leads_nowhere(gateway, visitor):
+  setup_mealie(gateway)
+  match = gateway.store.match_passcode
+
+  async def turn_off(app, passcode):
+    found = await match(app, passcode)
+    gateway.store.set_auth(app, False)
+    return found
+
+  gateway.store.match_passcode = turn_off
+  sent = post_passcode(visitor, forward_auth(visitor, MEALIE_HOST), "123456")
+
+  assert sent.status_code == 400 and "location" not in sent.headers
 
 
 def test_a_session_ended_during_the_passcode_check_signs_in_nobody_else(
@@ -474,6 +494,8 @@ def test_a_path_that_only_looks_open_needs_sign_in(gateway, visitor, uri):
     ("/api/..;/admin", True),
     ("/api/x%00", True),
     ("/api/x%7f", True),
+    ("/api/\x0b/x", True),
+    ("/api/x\x7f", True),
     ("/api/%c0%ae%c0%ae/admin", True),
     ("/api/%C3", True),
     ("/api/%ff", True),
@@ -1248,9 +1270,13 @@ def test_a_passcode_changed_during_its_check_is_refused(gateway, monkeypatch, ch
   assert _changed_meanwhile(monkeypatch, meanwhile, *asked) is None
 
 
-def test_a_header_value_no_header_can_carry_does_not_link(gateway, visitor):
+@pytest.mark.parametrize(
+  "headers",
+  [{"X-Forwarded-User": "Łukasz"}, {"Cookie": "a=b"}, {"X User": "a"}],
+)
+def test_a_header_the_gateway_cannot_send_does_not_link(gateway, visitor, headers):
   setup_mealie(gateway)
-  gateway.kelsod._transport = lambda *a: {"headers": {"X-Forwarded-User": "Łukasz"}}
+  gateway.kelsod._transport = lambda *a: {"headers": headers}
   start = forward_auth(visitor, MEALIE_HOST)
   sent = post_passcode(visitor, start, "123456")
   callback = visitor.get(

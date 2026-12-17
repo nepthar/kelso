@@ -107,7 +107,8 @@ def build_visitor(gw) -> FastAPI:
     return None
 
   def _return_host(app: apps.App, ret: str) -> str | None:
-    if "\r" in ret or "\n" in ret:
+    # urlsplit drops some of these without a word; the browser gets ret as it is.
+    if not ret.isprintable() or ret != ret.strip():
       return None
     parts = urlsplit(ret)
     host = parts.netloc.lower()
@@ -124,11 +125,14 @@ def build_visitor(gw) -> FastAPI:
     web.set_cookie(response, app_web.state_cookie, state, web.STATE_SECONDS)
     return response
 
-  def _send_to_app(session, app: apps.App, ret: str, state: str) -> RedirectResponse:
+  def _send_to_app(request: Request, session, app: apps.App, ret: str, state: str):
+    host = _return_host(app, ret)
+    if not host:
+      # The app's sign-in was turned off while a password was checked.
+      return app_web.message(request, "This sign-in link is not valid.", 400)
     now = time.time()
     for code in [c for c, entry in codes.items() if entry["expires"] < now]:
       del codes[code]
-    host = _return_host(app, ret)
     code = secrets.token_urlsafe(24)
     codes[code] = {
       "session": session["id"],
@@ -354,7 +358,7 @@ def build_visitor(gw) -> FastAPI:
       return _locked_down(request, found.name, left)
     session = _visitor_session(request)
     if session and store.sign_in_for(session, found.id):
-      return _send_to_app(session, found, ret, state)
+      return _send_to_app(request, session, found, ret, state)
     if session and session["domain_account_id"]:
       return _unauthorized(request, found, session)
     return _app_sign_in_page(request, found, ret, state)
@@ -415,7 +419,7 @@ def build_visitor(gw) -> FastAPI:
       token, sid = store.new_visitor_session(address, agent)
       session = store.visitor_session_by_id(sid)
     store.sign_in(sid, app, row["id"])
-    response = _send_to_app(session, found, ret, state)
+    response = _send_to_app(request, session, found, ret, state)
     if token:
       web.set_cookie(response, app_web.visitor_cookie, token)
     return response
@@ -630,7 +634,7 @@ def build_visitor(gw) -> FastAPI:
     if not found:
       response = RedirectResponse("/", status_code=303)
     elif store.sign_in_for(session, found.id):
-      response = _send_to_app(session, found, ret, state)
+      response = _send_to_app(request, session, found, ret, state)
     else:
       response = _unauthorized(request, found, session)
     web.set_cookie(response, app_web.visitor_cookie, token)
@@ -688,7 +692,8 @@ def build_visitor(gw) -> FastAPI:
       error = f"A password needs at least {web.PASSWORD_LENGTH} characters."
       return _own_settings(request, session, error, 400)
     aid = session["domain_account_id"]
-    await store.set_password(aid, password, session["id"])
+    if not await store.set_password(aid, password, keep=session):
+      return _sign_out(None)
     log.info(
       "domain account password changed domain_account=%s address=%s", name, address
     )

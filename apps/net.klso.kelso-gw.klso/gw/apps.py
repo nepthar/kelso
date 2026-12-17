@@ -29,7 +29,7 @@ OUR_COOKIE_PREFIX = "__Host-kelso_gw"
 EXPIRES_IN = (60, 400 * 86400)
 # Paths an app might resolve somewhere other than how they read.
 UNCLEAR_PATH = re.compile(
-  r"//|\\|;|#|(^|/)\.\.?(/|$)|%(?![0-9a-f]{2})|%(2e|2f|5c|25|3b|[01][0-9a-f]|7f)",
+  r"[\x00-\x1f\x7f]|//|\\|;|#|(^|/)\.\.?(/|$)|%(?![0-9a-f]{2})|%(2e|2f|5c|25|3b|[01][0-9a-f]|7f)",
   re.IGNORECASE,
 )
 # An app decodes %XX of these as if plain.
@@ -133,6 +133,10 @@ class App:
   def signs_in_as_account(self):
     return any(r.sign_in.signs_in_as_account for r in self.routes.values())
 
+  @property
+  def sends_headers(self):
+    return any(r.sign_in.sends_headers for r in self.routes.values())
+
   # Empty when any route takes every account.
   @property
   def accounts(self):
@@ -235,6 +239,14 @@ def take_problem(name: str) -> str:
   if low in FRONTEND_SETS or low.startswith("x-kelso-gw-"):
     return f"{name!r} is a header the gateway sets itself"
   return ""
+
+
+def fits_header(value: str) -> bool:
+  try:
+    value.encode("latin-1")
+  except UnicodeEncodeError:
+    return False
+  return value.isprintable()
 
 
 # DNS labels, as the frontend takes host names: fe/control.go validHostname.
@@ -382,14 +394,6 @@ def app_icon(socket_path: str, app_id: str) -> tuple[str, bytes] | None:
   return (kind, body) if response.status == 200 and kind.startswith("image/") else None
 
 
-def _latin1(value: str) -> bool:
-  try:
-    value.encode("latin-1")
-  except UnicodeEncodeError:
-    return False
-  return True
-
-
 def _checked(result: dict, accepts: list[str]) -> dict:
   for part in ("headers", "cookies", "local_storage"):
     held = result.get(part, {})
@@ -400,7 +404,9 @@ def _checked(result: dict, accepts: list[str]) -> dict:
     if held and part not in accepts:
       raise RuntimeError(f"it gave {part}, which this sign-in does not accept")
   for name, value in result.get("headers", {}).items():
-    if not value.isprintable() or not _latin1(value):
+    if problem := take_problem(name):
+      raise RuntimeError(f"it gave a header it cannot: {problem}")
+    if not fits_header(value):
       raise RuntimeError(f"the header {name} has a value no header can carry")
   for name, value in result.get("cookies", {}).items():
     if not COOKIE_NAME.fullmatch(name) or name.lower().startswith(

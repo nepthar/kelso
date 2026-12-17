@@ -222,7 +222,7 @@ for one whole segment, whatever it holds: `/items/*/images` covers
 
 A path the app might read as a different one is unclear, and the gateway
 refuses it with `400` whoever asks, signed in or not, with any sign-in
-setting: a `//`, `\`, `;`, `#`, or `.` or `..` segment; a percent-encoded `.`,
+setting: a `//`, `\`, `;`, `#`, control character, or `.` or `..` segment; a percent-encoded `.`,
 `/`, `\`, `%`, `;` or control character; a percent-encoded letter, digit,
 `-`, `_` or `~` (such as `%6E` for `n`), which needs no encoding; a `%` not
 followed by two hex digits; and anything that does not decode to UTF-8
