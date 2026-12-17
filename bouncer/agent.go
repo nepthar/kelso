@@ -30,7 +30,7 @@ or pass -skip-caa to start without checking CAA records`
 func runAgent(ctx context.Context, args []string, logger *log.Logger) error {
 	key := takeKey()
 	fs := flag.NewFlagSet("agent", flag.ContinueOnError)
-	relayAddr := fs.String("relay", "", "relay QUIC address, e.g. relay.example.com:4443 (required)")
+	relayAddr := fs.String("relay", "", "relay QUIC address, e.g. relay.example.com:43010 (required)")
 	certPath := fs.String("cert", "", "PEM certificate chain for the names to register (required)")
 	keyPath := fs.String("key", "", "PEM private key for -cert (required)")
 	backend := fs.String("backend", "", "local TLS server, e.g. 127.0.0.1:8443 (required)")

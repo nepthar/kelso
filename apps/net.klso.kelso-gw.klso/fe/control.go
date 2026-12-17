@@ -171,7 +171,7 @@ func (f *Frontend) compile(doc []byte) (*routing, error) {
 	}
 	rt.certNames = slices.Sorted(maps.Keys(names))
 	if c.Relay != nil {
-		relay, err := checkRelay(*c.Relay)
+		relay, err := checkRelay(*c.Relay, f.domain)
 		if err != nil {
 			return nil, err
 		}
@@ -191,10 +191,13 @@ func (f *Frontend) compile(doc []byte) (*routing, error) {
 	return rt, nil
 }
 
-func checkRelay(r relayDoc) (relayDoc, error) {
+func checkRelay(r relayDoc, domain string) (relayDoc, error) {
+	if r.Address == domain {
+		return r, tunnel.CheckKey(r.Key)
+	}
 	host, port, err := net.SplitHostPort(r.Address)
 	if n, perr := strconv.Atoi(port); err != nil || host == "" || perr != nil || n < 1 || n > 65535 {
-		return r, fmt.Errorf("relay address %q is not host:port, such as relay.example.net:4443", r.Address)
+		return r, fmt.Errorf("relay address %q is not host:port or the gateway domain", r.Address)
 	}
 	return r, tunnel.CheckKey(r.Key)
 }

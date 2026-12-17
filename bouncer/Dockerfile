@@ -10,5 +10,5 @@ FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /bouncer /bouncer
 USER 65532:65532
-EXPOSE 80/tcp 443/tcp 4443/udp
+EXPOSE 80/tcp 443/tcp 43010/udp
 ENTRYPOINT ["/bouncer"]

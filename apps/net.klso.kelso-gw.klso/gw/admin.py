@@ -79,15 +79,22 @@ def _check_passcode(value: str) -> None:
     raise ValueError("A passcode needs at least 6 printable characters.")
 
 
-def _relay_address(address: str) -> str:
+def _relay_address(address: str, domain: str) -> str:
   address = address.strip().lower()
   if not address:
     return ""
+  if address == domain:
+    return domain
+  if ":" not in address:
+    raise ValueError(
+      f"A relay address without a port must be this gateway’s domain, {domain}. "
+      "Changing the domain in kelso config kelso-gw changes every app’s address."
+    )
   found = RELAY_ADDRESS.fullmatch(address)
   if not found or not 0 < int(found[2]) < 65536 or not _ip_ok(found[1]):
     raise ValueError(
       "A relay address is its host name or IP address and port, such as "
-      "relay.example.net:4443."
+      "relay.example.net:43010."
     )
   return address
 
@@ -913,7 +920,7 @@ def build_admin(gw) -> FastAPI:
   @admin.post("/admin/settings/relay")
   async def set_relay(request: Request, address: str = Form("")):
     try:
-      address = _relay_address(address)
+      address = _relay_address(address, cfg.domain)
     except ValueError as e:
       return _settings_page(request, str(e), 400, relay_address=address)
     store.set_setting("relay_address", address)

@@ -53,7 +53,7 @@ var (
 
 type Config struct {
 	TLSAddr  string // visitors' TLS, e.g. :443
-	QUICAddr string // homes' tunnels, e.g. :4443
+	QUICAddr string // homes' tunnels, e.g. :43010
 	HTTPAddr string // HTTP to HTTPS redirects; empty disables
 	Key      string // shared with every home; see tunnel.CheckKey
 

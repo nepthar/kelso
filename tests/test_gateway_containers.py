@@ -241,7 +241,7 @@ def test_a_gateway_and_relay_serve_home_and_the_internet(tmp_path, request):
   assert w.status("laptop", "gated.example.com") in (302, 401)
 
   first = w.run_relay()
-  w.post("/admin/settings/relay", address=f"{w.relay}:4443")
+  w.post("/admin/settings/relay", address=f"{w.relay}:43010")
 
   def reachable():
     return w.status("stranger", "open.example.com") == 200

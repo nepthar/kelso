@@ -101,7 +101,7 @@ func runRelay(ctx context.Context, args []string, logger *log.Logger) error {
 	key := takeKey()
 	fs := flag.NewFlagSet("relay", flag.ContinueOnError)
 	tlsAddr := fs.String("tls", ":443", "TCP address for visitors' TLS connections")
-	quicAddr := fs.String("quic", ":4443", "UDP address for homes' QUIC tunnels")
+	quicAddr := fs.String("quic", ":"+tunnel.DefaultPort, "UDP address for homes' QUIC tunnels")
 	httpAddr := fs.String("http", ":80", "TCP address for HTTP to HTTPS redirects (empty disables)")
 	allowSuffix := fs.String("allow-suffix", "", "comma-separated domains homes may register names under, e.g. example.com; they then also need a certificate, DNS and CAA for each name")
 	publicIP := fs.String("public-ip", "", "comma-separated public addresses DNS must point to, with -allow-suffix (detected if empty)")

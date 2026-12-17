@@ -119,6 +119,15 @@ func (t *tunnels) wanted(rt *routing) map[string][]string {
 	return want
 }
 
+func (t *tunnels) relayConfig(relay relayDoc) tunnel.Config {
+	cfg := tunnel.Config{Relay: relay.Address, Key: relay.Key}
+	if relay.Address == t.domain {
+		cfg.Relay = net.JoinHostPort("_bouncer-check."+t.domain, tunnel.DefaultPort)
+		cfg.LookupIP = t.resolver.LookupIP
+	}
+	return cfg
+}
+
 func (t *tunnels) follow(ctx context.Context, rt *routing) {
 	if ctx.Err() != nil {
 		rt = nil
@@ -167,20 +176,18 @@ func (t *tunnels) follow(ctx context.Context, rt *routing) {
 			continue
 		}
 		p := planRelay(rules, names, now)
-		client, err := tunnel.New(tunnel.Config{
-			Relay: relay.Address,
-			Key:   relay.Key,
-			Certificate: func(context.Context) (*tls.Certificate, error) {
-				if c, ok := t.certs.get(certName); ok {
-					return &c.Certificate, nil
-				}
-				return nil, errors.New("the certificate for " + certName + " is not valid now")
-			},
-			Names:    names,
-			CheckCAA: t.checkCAA,
-			Dropped:  t.dropped,
-			Logger:   t.log,
-		})
+		cfg := t.relayConfig(relay)
+		cfg.Certificate = func(context.Context) (*tls.Certificate, error) {
+			if c, ok := t.certs.get(certName); ok {
+				return &c.Certificate, nil
+			}
+			return nil, errors.New("the certificate for " + certName + " is not valid now")
+		}
+		cfg.Names = names
+		cfg.CheckCAA = t.checkCAA
+		cfg.Dropped = t.dropped
+		cfg.Logger = t.log
+		client, err := tunnel.New(cfg)
 		if err == nil {
 			err = t.register(client, names, p, now)
 		}

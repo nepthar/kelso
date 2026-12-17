@@ -39,7 +39,7 @@ sudo install bouncer /usr/local/bin/
 ```
 
 Point DNS for each published name at the relay. In the relay host's firewall,
-open TCP `443` for visitors, UDP `4443` for homes' QUIC tunnels, and TCP `80`
+open TCP `443` for visitors, UDP `43010` for homes' QUIC tunnels, and TCP `80`
 for redirects to HTTPS.
 
 Put the key in a file only root can read:
@@ -104,7 +104,7 @@ Wants=network-online.target
 [Service]
 EnvironmentFile=/etc/bouncer/agent.env
 ExecStart=/usr/local/bin/bouncer agent \
-  -relay relay.example.com:4443 \
+  -relay relay.example.com:43010 \
   -cert /etc/letsencrypt/live/example.com/fullchain.pem \
   -key /etc/letsencrypt/live/example.com/privkey.pem \
   -backend 127.0.0.1:8443 \
@@ -144,7 +144,7 @@ key (or pass `--user`):
 ```sh
 docker run -d --name bouncer-agent --restart unless-stopped --network host \
   -e BOUNCER_KEY=<key> -v /etc/letsencrypt:/certs:ro \
-  bouncer agent -relay relay.example.com:4443 \
+  bouncer agent -relay relay.example.com:43010 \
     -cert /certs/live/example.com/fullchain.pem -key /certs/live/example.com/privkey.pem \
     -backend 127.0.0.1:8443 \
     -acme-account https://acme-v02.api.letsencrypt.org/acme/acct/<id>
@@ -279,7 +279,7 @@ socket buffers and other tunnels.
 | Flag | Default | Description |
 |---|---|---|
 | `-tls` | `:443` | TCP address for visitors' TLS connections |
-| `-quic` | `:4443` | UDP address for homes' QUIC tunnels |
+| `-quic` | `:43010` | UDP address for homes' QUIC tunnels |
 | `-http` | `:80` | TCP address for HTTP to HTTPS redirects (`""` disables) |
 | `-allow-suffix` | | comma-separated domains homes may register names under; each name then also needs a certificate, DNS pointing here (a wildcard checks `_bouncer-check.<domain>` or `<domain>`) and CAA allowing only `dns-01` |
 | `-public-ip` | detected | comma-separated public addresses DNS must point to, with `-allow-suffix` |
@@ -297,7 +297,7 @@ socket buffers and other tunnels.
 
 | Flag | Default | Description |
 |---|---|---|
-| `-relay` | required | relay QUIC address, e.g. `relay.example.com:4443` |
+| `-relay` | required | relay QUIC address, e.g. `relay.example.com:43010` |
 | `-cert` | required | PEM certificate chain; its names are registered |
 | `-key` | required | PEM private key for `-cert` |
 | `-backend` | required | local TLS server, e.g. `127.0.0.1:8443` |

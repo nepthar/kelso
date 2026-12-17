@@ -856,6 +856,7 @@ def test_the_route_api_refuses_a_check_header_the_gateway_sends(api):
 @pytest.mark.parametrize(
   "address, kept",
   [
+    (" Example.COM ", "example.com"),
     (" Relay.Example.net:4443 ", "relay.example.net:4443"),
     ("[2001:db8::1]:4443", "[2001:db8::1]:4443"),
     ("203.0.113.7:443", "203.0.113.7:443"),

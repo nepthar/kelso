@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -192,12 +193,71 @@ func parseIssueValue(v string) (string, map[string]string, error) {
 }
 
 func (r *Resolver) lookup(ctx context.Context, node string) ([]*dns.CAA, error) {
+	answer, err := r.query(ctx, node, dns.TypeCAA)
+	if err != nil {
+		return nil, err
+	}
+	qname := dns.Fqdn(node)
+	var out []*dns.CAA
+	for _, rr := range answer.Answer {
+		switch r := rr.(type) {
+		case *dns.CNAME:
+			target := strings.TrimSuffix(r.Target, ".")
+			return nil, fmt.Errorf("%s is a CNAME to %s, so whoever controls %s can override its CAA records; use an A or AAAA record instead", node, target, target)
+		case *dns.DNAME:
+			target := strings.TrimSuffix(r.Target, ".")
+			return nil, fmt.Errorf("%s is under a DNAME to %s, so whoever controls %s can override its CAA records; use an A or AAAA record instead", node, target, target)
+		case *dns.CAA:
+			if answer.Rcode == dns.RcodeSuccess && strings.EqualFold(r.Hdr.Name, qname) {
+				out = append(out, r)
+			}
+		}
+	}
+	return out, nil
+}
+
+// LookupIP asks the same public servers as the CAA checks, even on a split-DNS LAN.
+func (r *Resolver) LookupIP(ctx context.Context, host string) ([]netip.Addr, error) {
+	var ips []netip.Addr
+	var problems []error
+	for _, kind := range []uint16{dns.TypeA, dns.TypeAAAA} {
+		records, err := r.query(ctx, host, kind)
+		if err != nil {
+			problems = append(problems, err)
+			continue
+		}
+		if records.Rcode != dns.RcodeSuccess {
+			continue
+		}
+		for _, rr := range records.Answer {
+			if rr.Header().Rrtype != kind || !strings.EqualFold(rr.Header().Name, dns.Fqdn(host)) {
+				continue
+			}
+			var raw []byte
+			switch v := rr.(type) {
+			case *dns.A:
+				raw = v.A
+			case *dns.AAAA:
+				raw = v.AAAA
+			}
+			if ip, ok := netip.AddrFromSlice(raw); ok {
+				ips = append(ips, ip.Unmap())
+			}
+		}
+	}
+	if len(ips) == 0 {
+		return nil, errors.Join(problems...)
+	}
+	return ips, nil
+}
+
+func (r *Resolver) query(ctx context.Context, node string, kind uint16) (*dns.Msg, error) {
 	timeout := r.Timeout
 	if timeout == 0 {
 		timeout = defaultTimeout
 	}
 	m := new(dns.Msg)
-	m.SetQuestion(dns.Fqdn(node), dns.TypeCAA)
+	m.SetQuestion(dns.Fqdn(node), kind)
 	m.SetEdns0(1232, false)
 
 	if len(r.Servers) == 0 {
@@ -216,25 +276,10 @@ func (r *Resolver) lookup(ctx context.Context, node string) ([]*dns.CAA, error) 
 			problems = append(problems, fmt.Sprintf("%s: %v", server, err))
 			continue
 		}
-		qname := dns.Fqdn(node)
+
 		switch resp.Rcode {
-		case dns.RcodeSuccess, dns.RcodeNameError:
-			var out []*dns.CAA
-			for _, rr := range resp.Answer {
-				switch r := rr.(type) {
-				case *dns.CNAME:
-					target := strings.TrimSuffix(r.Target, ".")
-					return nil, fmt.Errorf("%s is a CNAME to %s, so whoever controls %s can override its CAA records; use an A or AAAA record instead", node, target, target)
-				case *dns.DNAME:
-					target := strings.TrimSuffix(r.Target, ".")
-					return nil, fmt.Errorf("%s is under a DNAME to %s, so whoever controls %s can override its CAA records; use an A or AAAA record instead", node, target, target)
-				case *dns.CAA:
-					if resp.Rcode == dns.RcodeSuccess && strings.EqualFold(r.Hdr.Name, qname) {
-						out = append(out, r)
-					}
-				}
-			}
-			return out, nil
+		case dns.RcodeNameError, dns.RcodeSuccess:
+			return resp, nil
 		default:
 			problems = append(problems, fmt.Sprintf("%s answered %s", server, dns.RcodeToString[resp.Rcode]))
 		}
