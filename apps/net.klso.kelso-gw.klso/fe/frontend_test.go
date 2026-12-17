@@ -870,6 +870,9 @@ func TestConfigValidation(t *testing.T) {
 		{edit(func(c *configDoc) {
 			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, AddressHeader: "CF Connecting IP"}}
 		}), "not a header name"},
+		{edit(func(c *configDoc) {
+			c.Rules = []ruleDoc{{ID: "lockdown-0", When: whenDoc{Hosts: []string{"open.example.com"}}}}
+		}), "reserved for lockdowns"},
 		{edit(func(c *configDoc) { c.Rules = []ruleDoc{{ID: "r-1"}} }), `rule "r-1": a rule needs at least one condition`},
 		{edit(func(c *configDoc) {
 			c.Rules = []ruleDoc{{ID: "r-1", When: whenDoc{Addresses: []string{"203.0.113.300"}}}}

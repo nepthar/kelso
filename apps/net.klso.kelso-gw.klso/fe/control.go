@@ -158,7 +158,7 @@ func (f *Frontend) compile(doc []byte) (*routing, error) {
 				r.lockedUntil = until
 				lock := locks[h.App]
 				if lock == nil {
-					lock = &rule{id: fmt.Sprintf("lockdown-%d", len(locks)), when: &when{}, expires: until}
+					lock = &rule{id: lockdownPrefix + strconv.Itoa(len(locks)), when: &when{}, expires: until}
 					locks[h.App] = lock
 					rt.relayRules = append(rt.relayRules, lock)
 				}

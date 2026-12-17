@@ -136,16 +136,35 @@ func TestAppLockdown(t *testing.T) {
 	now := time.Now().UTC()
 	until := now.Add(time.Minute)
 	doc.Lockdowns = map[string]time.Time{"open": until}
+	for i := range tunnel.MaxFilters {
+		doc.Rules = append(doc.Rules, ruleDoc{ID: fmt.Sprintf("r-%d", i), When: whenDoc{Addresses: []string{"192.0.2.1"}}})
+	}
 	h.mustPush(doc)
 	rt := h.f.routing.Load()
 	names := []string{"open.example.com", "lanonly.example.com", "paused.example.com"}
 	filters := planRelay(rt.relayRules, names, now).timed(now)
-	if len(filters) != 1 || !slices.Equal(filters[0].Names, names[:2]) || filters[0].ExpiresIn != 60 || len(filters[0].CIDRs) != 0 {
-		t.Fatalf("expected one temporary filter for both public names: %+v", filters)
+	if len(filters) != tunnel.MaxFilters {
+		t.Fatalf("got %d filters, want %d", len(filters), tunnel.MaxFilters)
+	}
+	if f := filters[0]; !slices.Equal(f.Names, names[:2]) || f.ExpiresIn != 60 || len(f.CIDRs) != 0 {
+		t.Fatalf("expected the lockdown first, got %+v", f)
+	}
+	for i, f := range filters[1:] {
+		if f.ID != doc.Rules[i].ID {
+			t.Fatalf("filter %d: got %s, want %s", i+1, f.ID, doc.Rules[i].ID)
+		}
+	}
+	resp := h.web("203.0.113.7", names[0], "GET", "/fa/429/x", "")
+	if calls := h.main.take(); resp.StatusCode != 429 || len(calls) != 1 || calls[0].Server != "auth" || len(h.echo.take()) != 0 {
+		t.Fatalf("locked open route: got %d, want a refusal from /forward-auth", resp.StatusCode)
 	}
 	v := &visit{via: "direct", origin: "internet", host: names[0]}
-	if rt.keeps(v, now) || !rt.keeps(v, until) || len(planRelay(rt.relayRules, names, until).filters) != 0 {
-		t.Fatal("the gateway and relay should enforce the same deadline")
+	after := planRelay(rt.relayRules, names, until).filters
+	if rt.keeps(v, now) || !rt.keeps(v, until) {
+		t.Fatal("the gateway should allow the request only after the lockdown expires")
+	}
+	if len(after) != len(doc.Rules) || after[len(after)-1].ID != doc.Rules[len(doc.Rules)-1].ID {
+		t.Fatal("the last ordinary filter should return when the lockdown expires")
 	}
 }
 

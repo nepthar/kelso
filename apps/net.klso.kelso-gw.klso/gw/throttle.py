@@ -11,7 +11,9 @@ import logging
 import math
 import secrets
 import time
+from datetime import UTC, datetime
 from enum import Enum, auto
+from typing import NamedTuple
 
 log = logging.getLogger("kelso.gw")
 WINDOW = 60
@@ -114,6 +116,11 @@ class Throttle:
       return 0, found
 
 
+class _Deadline(NamedTuple):
+  monotonic: float
+  utc: str
+
+
 # In memory only: a restart lifts every lockdown.
 class Lockdowns:
   def __init__(self, settings, *, on_lockdown=None):
@@ -121,13 +128,13 @@ class Lockdowns:
     self._on_lockdown = on_lockdown
     # By app id or SIGN_IN; each is [count, window start].
     self._failures: dict[str, list] = {}
-    self._until: dict[str, float] = {}
+    self._until: dict[str, _Deadline] = {}
 
   def left(self, key: str) -> int:
     until = self._until.get(key)
     if until is None:
       return 0
-    left = until - time.monotonic()
+    left = until.monotonic - time.monotonic()
     if left <= 0:
       del self._until[key]
       return 0
@@ -145,7 +152,11 @@ class Lockdowns:
       return
     minutes = self._settings()["lockdown_minutes"]
     del self._failures[key]
-    self._until[key] = now + minutes * 60
+    # A changing expiry makes the frontend re-register unchanged relay filters.
+    self._until[key] = _Deadline(
+      now + minutes * 60,
+      datetime.fromtimestamp(time.time() + minutes * 60, UTC).isoformat(),
+    )
     log.warning(
       "lockdown %s failures=%d window=%ds minutes=%d",
       key,
@@ -163,3 +174,6 @@ class Lockdowns:
 
   def locked(self) -> dict[str, int]:
     return {key: left for key in list(self._until) if (left := self.left(key))}
+
+  def app_deadlines(self) -> dict[str, str]:
+    return {key: self._until[key].utc for key in self.locked() if key != SIGN_IN}

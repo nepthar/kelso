@@ -1106,7 +1106,7 @@ def test_a_lockdown_lasts_its_minutes_unless_lifted(monkeypatch, caplog):
 
 
 def test_wrong_passcodes_from_the_internet_lock_an_app_down_until_lifted(
-  gateway, visitor, admin
+  gateway, visitor, admin, fake_frontend
 ):
   setup_mealie(gateway)
   gateway.store.set_internet("net.klso.mealie", True, False)
@@ -1118,6 +1118,13 @@ def test_wrong_passcodes_from_the_internet_lock_an_app_down_until_lifted(
   assert (
     post_passcode(visitor, start, "000000", address="203.0.113.3").status_code == 401
   )
+
+  fake_frontend.calls.clear()
+  asyncio.run(gateway.sync_frontend())
+  assert fake_frontend.calls[0] == ("PUT", "/config")
+  deadline = fake_frontend.config["lockdowns"]["net.klso.mealie"]
+  asyncio.run(gateway.push())
+  assert fake_frontend.config["lockdowns"]["net.klso.mealie"] == deadline
 
   locked = post_passcode(visitor, start, "123456", address="203.0.113.4")
   assert locked.status_code == 429 and "locked down" in locked.text
@@ -1136,6 +1143,7 @@ def test_wrong_passcodes_from_the_internet_lock_an_app_down_until_lifted(
 
   lift = {"key": "net.klso.mealie"}
   assert admin.post("/admin/lockdowns/lift", data=lift).status_code == 303
+  assert fake_frontend.config["lockdowns"] == {}
   assert ask_for(visitor, "/", **INTERNET).status_code == 401
   assert "Locked down" not in admin.get("/admin/routes").text
 

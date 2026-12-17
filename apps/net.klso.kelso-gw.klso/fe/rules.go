@@ -18,12 +18,13 @@ import (
 )
 
 const (
-	maxRules      = 200
-	maxRuleAddrs  = 256
-	maxRuleText   = 200
-	maxRuleID     = 64
-	blockedPage   = "This gateway is not accepting this request."
-	previewSample = 20
+	maxRules       = 200
+	maxRuleAddrs   = 256
+	maxRuleText    = 200
+	maxRuleID      = 64
+	lockdownPrefix = "lockdown-"
+	blockedPage    = "This gateway is not accepting this request."
+	previewSample  = 20
 )
 
 type ruleDoc struct {
@@ -218,6 +219,9 @@ func compileRules(docs []ruleDoc) ([]*rule, error) {
 	for _, d := range docs {
 		if d.ID == "" || len(d.ID) > maxRuleID {
 			return nil, fmt.Errorf("rule id %q must be 1 to %d characters", d.ID, maxRuleID)
+		}
+		if strings.HasPrefix(d.ID, lockdownPrefix) {
+			return nil, fmt.Errorf("rule id %q starts with %q, which is reserved for lockdowns", d.ID, lockdownPrefix)
 		}
 		if seen[d.ID] {
 			return nil, fmt.Errorf("rule %q appears more than once", d.ID)

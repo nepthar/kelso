@@ -9,7 +9,6 @@ import os
 import signal
 import time
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 
 import admin
@@ -142,7 +141,6 @@ class Gateway:
 
   async def _push_locked(self, resync: bool = False) -> str:
     self._new_lockdown.clear()
-    now = time.time()
     desired = frontend.config_document(
       self.routes.loaded(),
       self.store.access,
@@ -151,11 +149,7 @@ class Gateway:
       self.store.settings,
       self.store.connectors(),
       rules.active(self.store),
-      {
-        key: datetime.fromtimestamp(now + left, UTC).isoformat()
-        for key, left in self.lockdowns.locked().items()
-        if key != throttle.SIGN_IN
-      },
+      self.lockdowns.app_deadlines(),
     )
     before = self.frontend.error
     problem = await asyncio.to_thread(self.frontend.push, desired, resync)
@@ -190,7 +184,7 @@ class Gateway:
 
   async def sync_frontend(self) -> None:
     async with self._pushing:
-      if await asyncio.to_thread(self.frontend.stale) or self._new_lockdown.is_set():
+      if self._new_lockdown.is_set() or await asyncio.to_thread(self.frontend.stale):
         await self._push_locked(resync=True)
     await self.drain_frontend()
 
