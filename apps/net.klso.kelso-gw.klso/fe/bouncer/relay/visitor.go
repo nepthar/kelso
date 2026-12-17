@@ -5,7 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nepthar/kelso/bouncer/tunnel"
@@ -21,41 +21,57 @@ type visitor struct {
 	conn, home net.Conn
 	stats      *stats
 
-	mu sync.Mutex
-	activity
+	toHome, toVisitor traffic
+}
+
+type traffic struct {
+	bytes   atomic.Int64
+	last    atomic.Int64 // nanoseconds since the visitor connected
+	writing atomic.Bool
 }
 
 type activity struct {
 	last, writingHome, writingVisitor time.Time
-	in, out                           int64
+}
+
+func (v *visitor) direction(toHome bool) *traffic {
+	if toHome {
+		return &v.toHome
+	}
+	return &v.toVisitor
 }
 
 func (v *visitor) Writing(toHome bool) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.last = time.Now()
-	if toHome {
-		v.writingHome = v.last
-	} else {
-		v.writingVisitor = v.last
-	}
+	d := v.direction(toHome)
+	d.last.Store(int64(time.Since(v.start)))
+	d.writing.Store(true)
 }
 
 func (v *visitor) Written(toHome bool, n int) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.last = time.Now()
+	d := v.direction(toHome)
+	d.last.Store(int64(time.Since(v.start)))
+	d.writing.Store(false)
+	d.bytes.Add(int64(n))
 	if toHome {
-		v.writingHome = time.Time{}
-		v.in += int64(n)
 		v.reg.bytesIn.Add(uint64(n))
 		v.stats.bytesIn.Add(int64(n))
 	} else {
-		v.writingVisitor = time.Time{}
-		v.out += int64(n)
 		v.reg.bytesOut.Add(uint64(n))
 		v.stats.bytesOut.Add(int64(n))
 	}
+}
+
+func (v *visitor) activity() activity {
+	home, visitor := v.toHome.writing.Load(), v.toVisitor.writing.Load()
+	in, out := time.Duration(v.toHome.last.Load()), time.Duration(v.toVisitor.last.Load())
+	a := activity{last: v.start.Add(max(in, out))}
+	if home {
+		a.writingHome = v.start.Add(in)
+	}
+	if visitor {
+		a.writingVisitor = v.start.Add(out)
+	}
+	return a
 }
 
 type snapshot struct {
@@ -77,9 +93,7 @@ func (r *Relay) snapshot() ([]snapshot, ruleset, time.Time) {
 		if _, ok := rules[v.reg]; !ok {
 			rules[v.reg] = v.reg.applied.Load()
 		}
-		v.mu.Lock()
-		all = append(all, snapshot{v, v.activity})
-		v.mu.Unlock()
+		all = append(all, snapshot{v, v.activity()})
 	}
 	return all, rules, now
 }

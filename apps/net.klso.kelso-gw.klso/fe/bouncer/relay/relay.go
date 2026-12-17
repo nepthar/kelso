@@ -498,7 +498,7 @@ func (r *Relay) handleVisitor(ctx context.Context, conn net.Conn) {
 	r.untrack(v)
 	reg.active.Add(-1)
 	r.stats.active.Add(-1)
-	r.verbosef("visitor %s -> %s disconnected in=%d out=%d dur=%s", src, host, v.in, v.out, time.Since(v.start).Round(time.Millisecond))
+	r.verbosef("visitor %s -> %s disconnected in=%d out=%d dur=%s", src, host, v.toHome.bytes.Load(), v.toVisitor.bytes.Load(), time.Since(v.start).Round(time.Millisecond))
 }
 
 type httpLimitListener struct {
