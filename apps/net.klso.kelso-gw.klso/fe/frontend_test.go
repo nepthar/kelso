@@ -1082,6 +1082,24 @@ func TestControlNeedsTheLinkKey(t *testing.T) {
 	}
 }
 
+func TestLoginDrain(t *testing.T) {
+	tot := totals{limit: 3}
+	e := entry{Time: time.Unix(123, 0), Client: "192.0.2.1", App: "app", Status: 401, routed: true}
+	tot.add(&e)
+	e.login = true
+	tot.add(&e)
+	batch, _, attempts := tot.drain("", "i")
+	if len(attempts) != 1 || attempts[0] != (appLogin{123, "192.0.2.1", "app", 401, false}) {
+		t.Fatalf("blocked login: %v", attempts)
+	}
+	e.toApp, e.Status = true, 200
+	tot.add(&e)
+	_, _, attempts = tot.drain(batch, "i")
+	if len(attempts) != 1 || !attempts[0].ToApp || attempts[0].Status != 200 {
+		t.Fatalf("app login: %v", attempts)
+	}
+}
+
 func TestDrain(t *testing.T) {
 	tot := totals{limit: 3}
 	add := func(client, class string, n int) {
@@ -1097,20 +1115,20 @@ func TestDrain(t *testing.T) {
 		return out
 	}
 	add("10.0.0.1", "2xx", 2)
-	b1, rows := tot.drain("", "i")
+	b1, rows, _ := tot.drain("", "i")
 	if fmt.Sprint(sum(rows)) != "map[10.0.0.1 2xx:2]" {
 		t.Errorf("first batch %v", rows)
 	}
 	add("10.0.0.1", "2xx", 1)
-	b2, rows := tot.drain("", "i")
+	b2, rows, _ := tot.drain("", "i")
 	if b2 == b1 || fmt.Sprint(sum(rows)) != "map[10.0.0.1 2xx:3]" {
 		t.Errorf("an unacknowledged batch did not come back: %s %v", b2, rows)
 	}
-	b3, rows := tot.drain(b1, "i")
+	b3, rows, _ := tot.drain(b1, "i")
 	if b3 != b2 || fmt.Sprint(sum(rows)) != "map[10.0.0.1 2xx:3]" {
 		t.Errorf("a stale ack dropped counts: %s %v", b3, rows)
 	}
-	if b4, rows := tot.drain(b2, "i"); b4 != "" || len(rows) != 0 {
+	if b4, rows, _ := tot.drain(b2, "i"); b4 != "" || len(rows) != 0 {
 		t.Errorf("after ack: %q %v", b4, rows)
 	}
 	add("10.0.0.1", "2xx", 1)
@@ -1118,7 +1136,7 @@ func TestDrain(t *testing.T) {
 	add("10.0.0.3", "2xx", 1)
 	add("10.0.0.4", "2xx", 2)
 	add("10.0.0.5", "4xx", 1)
-	_, rows = tot.drain("", "i")
+	_, rows, _ = tot.drain("", "i")
 	if fmt.Sprint(sum(rows)) != "map[10.0.0.1 2xx:1 10.0.0.2 4xx:1 10.0.0.3 2xx:1 other 2xx:2 other 4xx:1]" {
 		t.Errorf("past the cap: %v", sum(rows))
 	}

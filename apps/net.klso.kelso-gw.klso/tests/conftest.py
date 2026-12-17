@@ -74,6 +74,7 @@ class FakeFrontend:
     self.requests: list[dict] = []
     self.host_bytes: dict[str, int] = {}
     # Counts not yet acknowledged; the first `sent` went out in `batch`.
+    self.logins: list[dict] = []
     self.rows: list[dict] = []
     self.batch, self.sent, self.batches = "", 0, 0
     # What counted toward each app's lockdown since the last drain.
@@ -130,10 +131,16 @@ class FakeFrontend:
         self.lose_ack = False
       elif acked:
         del self.rows[: self.sent]
+        self.logins.clear()
       self.batches += 1
       self.batch, self.sent = f"batch-{self.batches}", len(self.rows)
       denied, self.denied = self.denied, {}
-      return 200, {"batch": self.batch, "rows": list(self.rows), "denied": denied}
+      return 200, {
+        "batch": self.batch,
+        "rows": list(self.rows),
+        "denied": denied,
+        "logins": list(self.logins),
+      }
     if method == "GET" and path.startswith("/recent"):
       after = int(path.partition("after=")[2] or -1)
       show = path.partition("show=")[2].partition("&")[0]

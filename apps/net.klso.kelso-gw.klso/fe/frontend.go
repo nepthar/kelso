@@ -819,6 +819,9 @@ func (f *Frontend) askAuth(w http.ResponseWriter, r *http.Request, v *visit, rte
 	}
 	defer resp.Body.Close()
 	v.entry.verdict(resp.Header)
+	const loginHeader = "X-Kelso-Gw-Login"
+	v.entry.login = resp.Header.Get(loginHeader) == "1"
+	resp.Header.Del(loginHeader)
 	if resp.StatusCode/100 == 2 {
 		io.Copy(io.Discard, io.LimitReader(resp.Body, authBodyLimit))
 		if !rte.auth {

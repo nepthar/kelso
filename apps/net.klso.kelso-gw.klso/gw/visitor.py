@@ -186,8 +186,21 @@ def build_visitor(gw) -> FastAPI:
         request, "This address is written in a way the gateway refuses.", 400
       )
     route = app.routes[host]
+    kind = route.sign_in.path_kind(uri)
+    response = await _authorize(request, app, route, access, kind, lan)
+    # Only the proxy knows the final status. Mark the original path even if
+    # the internet switch below requires a gateway session.
+    if kind is apps.PathKind.LOGIN and h.get("x-forwarded-method") not in (
+      "OPTIONS",
+      "HEAD",
+    ):
+      response.headers[frontend.LOGIN_HEADER] = "1"
+    return response
+
+  async def _authorize(request, app, route, access, kind, lan):
+    h = request.headers
+    host = route.host
     sign_in = route.sign_in
-    kind = sign_in.path_kind(uri)
     if not access.auth:
       if kind is not apps.PathKind.LOGIN:
         return Response(status_code=200)
@@ -197,6 +210,7 @@ def build_visitor(gw) -> FastAPI:
     token, stripped = web.parse_cookies(
       "; ".join(h.getlist("cookie")), app_web.host_cookie, app_web.our_cookies
     )
+    navigating = _navigating(request)
     auth = store.auth_lookup(token, app.id, host, navigating=navigating)
     if not auth:
       if not (lan or access.internet_open):
@@ -208,6 +222,7 @@ def build_visitor(gw) -> FastAPI:
         # the gateway sign-in that gave it.
         response = Response(status_code=200, headers={"Cookie": ""})
         return _guess(response) if kind is apps.PathKind.LOGIN else response
+      uri = h.get("x-forwarded-uri") or "/"
       if sign_in.check and (carried := check.tokens_of(sign_in.check, h, uri)):
         return await _checked(request, app, route, carried)
       if navigating:

@@ -693,8 +693,12 @@ def test_the_internet_gets_open_and_login_paths_only_when_the_operator_says(
   setup_open_mealie(gateway)
   gateway.store.set_internet("net.klso.mealie", True, internet_open)
 
-  assert ask_for(visitor, "/api/x", **INTERNET).status_code == open_path
-  assert ask_for(visitor, "/auth/login", **INTERNET).status_code == login_path
+  discovery = ask_for(visitor, "/api/x", **INTERNET)
+  assert discovery.status_code == open_path
+  assert "x-kelso-gw-login" not in discovery.headers
+  login = ask_for(visitor, "/auth/login", **INTERNET)
+  assert login.status_code == login_path
+  assert login.headers["x-kelso-gw-login"] == "1"
   assert forward_auth(visitor, MEALIE_HOST).status_code == 302
   token, _ = sign_in(visitor)
   cookie = f"__Host-kelso_gw_host={token}"

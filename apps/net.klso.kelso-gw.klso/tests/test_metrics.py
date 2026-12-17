@@ -23,7 +23,7 @@ def test_metrics_text_counts_requests_and_sign_ins(gateway, admin, visitor):
   got = TestClient(gateway.metrics_app).get("/metrics")
   assert got.headers["content-type"].startswith("text/plain")
   lines = got.text.splitlines()
-  assert got.text.endswith("\n") and len(lines) == 4 + 2 * 4 + 2 * 3 + 1 + 3 + 2 + 2
+  assert got.text.endswith("\n") and len(lines) == 4 + 2 * 4 + 2 * 3 + 6 + 1 + 3 + 2 + 2
   assert 'gw_requests_total{app="-",class="4xx"} 1' in lines
   assert 'gw_requests_total{app="-",class="2xx"} 0' in lines
   assert 'gw_requests_total{app="mealie",class="2xx"} 1' in lines
@@ -171,3 +171,42 @@ def test_status_minute_and_latest_auth_results(gateway, admin):
   assert page.count(">Failed</span>") == 18
   assert "Success" in page and "alice" in page and ">Throttled</span>" in page
   assert "192.0.2.0<" not in page
+
+
+def test_app_login_results_share_the_auth_log(gateway, admin, fake_frontend):
+  now = int(time.time())
+  fake_frontend.rows = [row(count=5)]
+  fake_frontend.logins = [
+    dict(
+      time=now - 5 + i,
+      client="192.0.2.9",
+      app="net.klso.jellyfin@dev1",
+      status=status,
+      to_app=sent,
+    )
+    for i, (status, sent) in enumerate(
+      [(401, False), (401, True), (429, False), (502, True), (200, True)]
+    )
+  ]
+  asyncio.run(gateway.sync_frontend())
+  log = gateway.metrics.auth_log()
+  assert [a["outcome"] for a in log] == [
+    "ok",
+    "ok",
+    "error",
+    "refused",
+    "wrong",
+    "blocked",
+  ]
+  assert log[0]["kind"] == "admin"
+  page = admin.get("/admin/status/now").text
+  assert page.count("App login") == 5
+  assert "Gateway blocked" in page and "Accepted" in page and "Failed" in page
+  assert "192.0.2.9" in page and "jellyfin@dev1" in page and ">502<" in page
+  saved = [r for r in gateway.store.recent_sign_ins() if r["kind"] == "app"]
+  assert [(r["t"], r["http_status"]) for r in saved] == [
+    (now - 1, 200),
+    (now - 2, 502),
+    (now - 4, 401),
+  ]
+  assert all(r["name"] is None for r in saved)

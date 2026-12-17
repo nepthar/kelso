@@ -73,13 +73,21 @@
 {% call card("Auth Log", note="Latest 20 sign-in attempts") %}
 {% if auth_log %}
 <div class="scroll auth-log"><table>
-  <thead><tr><th>Time</th><th>Result</th><th>Account</th><th>Address</th><th>App</th></tr></thead>
+  <thead><tr><th>Time</th><th>Result</th><th>Account or source</th><th>Address</th><th>App</th></tr></thead>
   <tbody>
   {% for a in auth_log %}
   <tr>
     <td class="mono muted" title="{{ a.t | when }}">{{ a.t | ago }}</td>
-    <td>{% if a.outcome == "ok" %}{{ status("Success", "ok") }}{% elif a.outcome == "refused" %}{{ status("Throttled", "warning") }}{% else %}{{ status("Failed", "danger") }}{% endif %}</td>
-    <td>{{ a.name or a.kind | replace("_", " ") }}</td>
+    <td>
+      {% if a.outcome == "ok" %}{{ status("Accepted" if a.kind == "app" else "Success", "ok") }}
+      {% elif a.outcome == "refused" %}{{ status("Throttled", "warning") }}
+      {% elif a.outcome == "blocked" %}{{ status("Gateway blocked", "warning") }}
+      {% elif a.outcome == "redirect" %}{{ status("Redirected", "warning") }}
+      {% elif a.outcome == "error" %}{{ status("Error", "danger") }}
+      {% else %}{{ status("Failed", "danger") }}{% endif %}
+      {% if a.http_status %}<span class="mono muted">{{ a.http_status }}</span>{% endif %}
+    </td>
+    <td>{{ "App login" if a.kind == "app" else a.name or a.kind | replace("_", " ") }}</td>
     <td class="mono" data-address>{{ a.address }}</td>
     <td>{{ app_name(a.app) if a.app else "—" }}</td>
   </tr>

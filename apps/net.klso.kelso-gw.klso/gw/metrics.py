@@ -17,7 +17,7 @@ HOUR = 3600
 FLUSH_SECONDS = 60
 GRAPH_WIDTH, GRAPH_HEIGHT = 1000, 100
 CLASSES = ("2xx", "3xx", "4xx", "5xx")
-KINDS = ("admin", "domain_account")
+KINDS = ("admin", "domain_account", "app")
 OUTCOMES = ("ok", "refused", "wrong")
 # Throttled sign-ins that belong to no app.
 ADMIN, DOMAIN_SIGN_IN = "admin", "domain sign-in"
@@ -63,7 +63,7 @@ class Metrics:
     self.lockdowns = 0
     self._seconds: deque = deque(maxlen=60)
     self._connections: deque = deque(maxlen=301)
-    self._auth_log: deque | None = None
+    self._auth_log: list | None = None
     self.traffic: dict[tuple[int, str, str], list[int]] = {}
     self.fetch = self._ask_kelsod
 
@@ -108,26 +108,49 @@ class Metrics:
       counts[0] += n
       counts[1] += n if cls == "5xx" else 0
 
-  def attempt(self, kind, outcome, address, app=None, name=None) -> None:
-    self.attempts[(kind, outcome)] += 1
-    # Preserve order even when several attempts arrive in the same second.
-    # Keep throttled attempts in memory only: a locked-out client can flood them.
-    self.auth_log().appendleft(
-      dict(
-        t=int(time.time()),
-        kind=kind,
-        address=address,
-        app=app,
-        name=name,
-        outcome=outcome,
-      )
+  def app_login(self, login):
+    status = login["status"]
+    if status == 429:
+      outcome = "refused"
+    elif status >= 500:
+      outcome = "error"
+    elif not login["to_app"]:
+      outcome = "blocked"
+    elif 200 <= status < 300:
+      outcome = "ok"
+    elif 300 <= status < 400:
+      outcome = "redirect"
+    else:
+      outcome = "wrong"
+    self.attempt(
+      "app", outcome, login["client"], login["app"], t=login["time"], http_status=status
     )
-    if outcome != "refused":
-      self._store.add_sign_in_attempt(kind, address, app, name, outcome)
+
+  def attempt(
+    self, kind, outcome, address, app=None, name=None, *, t=None, http_status=None
+  ) -> None:
+    self.attempts[(kind, outcome)] += 1
+    row = dict(
+      t=int(time.time()) if t is None else t,
+      kind=kind,
+      address=address,
+      app=app,
+      name=name,
+      outcome=outcome,
+      http_status=http_status,
+    )
+    # App results arrive in batches after other sign-ins may have been recorded.
+    log = self.auth_log()
+    log.insert(0, row)
+    log.sort(key=lambda r: r["t"], reverse=True)
+    del log[20:]
+    # A blocked or throttled client can flood these, so keep them in memory only.
+    if outcome not in ("refused", "blocked"):
+      self._store.add_sign_in_attempt(**row)
 
   def auth_log(self):
     if self._auth_log is None:
-      self._auth_log = deque(self._store.recent_sign_ins(), maxlen=20)
+      self._auth_log = list(self._store.recent_sign_ins())
     return self._auth_log
 
   # Every 429 the gateway answers itself, by app name, ADMIN or DOMAIN_SIGN_IN.
@@ -170,7 +193,10 @@ class Metrics:
         out.append(f'gw_requests_total{{app="{_label(app)}",class="{cls}"}} {n}')
     out.append("# TYPE gw_sign_in_attempts_total counter")
     for kind in KINDS:
-      for outcome in OUTCOMES:
+      outcomes = (
+        OUTCOMES + ("blocked", "error", "redirect") if kind == "app" else OUTCOMES
+      )
+      for outcome in outcomes:
         n = self.attempts[(kind, outcome)]
         out.append(
           f'gw_sign_in_attempts_total{{kind="{kind}",outcome="{outcome}"}} {n}'

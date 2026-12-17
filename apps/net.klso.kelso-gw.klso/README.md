@@ -307,7 +307,11 @@ an app left out until it has been throttled. The frontend answers for a
 locked-down app, and for an address it is turning away, without counting those.
 Each address's requests by hour,
 and successful and failed sign-ins stay in `gateway.db` for 30 days.
-Throttled sign-ins appear in the Auth Log only until they roll off or the gateway restarts.
+The Auth Log shows the latest 20 attempts, including requests to declared
+app login paths. App login results are HTTP responses. Accepted means a 2xx
+response, which can also start a multi-step login such as Quick Connect.
+The gateway records the client address, app and status without inspecting
+credentials. Gateway-blocked and throttled sign-ins appear in the Auth Log only until they roll off or the gateway restarts.
 
 A token lets a program use the gateway's API under `/api` with
 `Authorization: Bearer <key>`. The key is shown once, when the token is made,

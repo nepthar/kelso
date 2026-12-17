@@ -386,8 +386,8 @@ func (f *Frontend) postDrain(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": `drain needs {"ack": "<last batch stored, or empty>"}`})
 		return
 	}
-	batch, rows := f.totals.drain(*req.Ack, f.instance)
-	writeJSON(w, http.StatusOK, map[string]any{"batch": batch, "rows": rows, "denied": f.denials.take()})
+	batch, rows, logins := f.totals.drain(*req.Ack, f.instance)
+	writeJSON(w, http.StatusOK, map[string]any{"batch": batch, "rows": rows, "logins": logins, "denied": f.denials.take()})
 }
 
 // entry is one visitor request in the ring. Status and the fields above it
@@ -410,6 +410,7 @@ type entry struct {
 	req        *request
 	routed     bool
 	bucket     string // whose lockdown it can count toward: an app's, or signInBucket's
+	login      bool   // the controller identified a declared app login path
 	toApp      bool   // the app was asked, so a refusal is the app's own
 	guess      bool   // the controller says it counts, whatever the answer
 	locked     bool   // refused for a lockdown, so it counts nowhere
@@ -678,17 +679,27 @@ type countRow struct {
 	Count  int64  `json:"count"`
 }
 
+// No credentials, URI or request headers travel with a login result.
+type appLogin struct {
+	Time   int64  `json:"time"`
+	Client string `json:"client"`
+	App    string `json:"app"`
+	Status int    `json:"status"`
+	ToApp  bool   `json:"to_app"`
+}
+
 // totals counts requests until the controller acknowledges storing them.
 // Past limit distinct keys, new clients fold into "other", so a flood of
 // addresses costs counts their own row, never the count itself.
 type totals struct {
-	mu      sync.Mutex
-	limit   int
-	current map[countKey]int64
-	pending map[countKey]int64 // sent as batch, not yet acknowledged
-	batch   string
-	seq     int
-	drained time.Time
+	mu                    sync.Mutex
+	limit                 int
+	current               map[countKey]int64
+	logins, pendingLogins []appLogin
+	pending               map[countKey]int64 // sent as batch, not yet acknowledged
+	batch                 string
+	seq                   int
+	drained               time.Time
 }
 
 // controllerGone is how long without a drain before stopping no longer waits
@@ -728,16 +739,23 @@ func (t *totals) add(e *entry) {
 		k.client = "other"
 	}
 	t.current[k]++
+	if e.login {
+		t.logins = append(t.logins, appLogin{e.Time.Unix(), e.Client, e.App, e.Status, e.toApp})
+		// Bound memory even when the controller stops draining.
+		if len(t.logins) > ringSize {
+			t.logins = t.logins[1:]
+		}
+	}
 }
 
 // drain returns everything counted and not yet acknowledged. ack is the last
 // batch the controller stored.
-func (t *totals) drain(ack, instance string) (string, []countRow) {
+func (t *totals) drain(ack, instance string) (string, []countRow, []appLogin) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.drained = time.Now()
 	if ack != "" && ack == t.batch {
-		t.pending, t.batch = nil, ""
+		t.pending, t.batch, t.pendingLogins = nil, "", nil
 	}
 	if len(t.current) > 0 {
 		if t.pending == nil {
@@ -747,6 +765,11 @@ func (t *totals) drain(ack, instance string) (string, []countRow) {
 			t.pending[k] += n
 		}
 		t.current = nil
+		t.pendingLogins = append(t.pendingLogins, t.logins...)
+		if n := len(t.pendingLogins) - ringSize; n > 0 {
+			t.pendingLogins = t.pendingLogins[n:]
+		}
+		t.logins = nil
 		t.seq++
 		t.batch = instance + "-" + strconv.Itoa(t.seq)
 	}
@@ -757,7 +780,7 @@ func (t *totals) drain(ack, instance string) (string, []countRow) {
 	slices.SortFunc(rows, func(a, b countRow) int {
 		return cmp.Or(cmp.Compare(a.Host, b.Host), cmp.Compare(a.Client, b.Client), cmp.Compare(a.Class, b.Class))
 	})
-	return t.batch, rows
+	return t.batch, rows, t.pendingLogins
 }
 
 // dockerGateways reads the container's default gateways from /proc, or

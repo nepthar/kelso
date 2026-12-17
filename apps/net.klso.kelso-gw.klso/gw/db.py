@@ -663,16 +663,19 @@ class Store:
       self._oldest_live(),
     )["n"]
 
-  def add_sign_in_attempt(self, kind, address, app, name, outcome):
+  def add_sign_in_attempt(
+    self, kind, address, app, name, outcome, *, t=None, http_status=None
+  ):
     self.q(
-      "INSERT INTO sign_in_attempts (t, kind, address, app, name, outcome)"
-      " VALUES (?, ?, ?, ?, ?, ?)",
-      int(time.time()),
+      "INSERT INTO sign_in_attempts (t, kind, address, app, name, outcome, http_status)"
+      " VALUES (?, ?, ?, ?, ?, ?, ?)",
+      int(time.time()) if t is None else t,
       kind,
       address,
       app,
       name,
       outcome,
+      http_status,
     )
 
   # Called off the event loop, so it opens its own connection.

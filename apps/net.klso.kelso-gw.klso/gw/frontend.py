@@ -17,6 +17,7 @@ ORIGIN_HEADER = "X-Kelso-Gw-Origin"
 # On an answer to the frontend, which takes it off. "1": this may be a guess, so
 # it counts toward a lockdown: a login path, a wrong password or a token the app
 # refuses. "0": a lockdown refused it, so it counts nowhere.
+LOGIN_HEADER = "X-Kelso-Gw-Login"
 COUNT_HEADER = "X-Kelso-Gw-Count"
 # Where Cloudflare Tunnel puts the visitor's address.
 CONNECTOR_ADDRESS = "CF-Connecting-IP"
