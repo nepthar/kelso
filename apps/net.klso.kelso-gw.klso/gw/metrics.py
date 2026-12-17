@@ -18,7 +18,7 @@ DAY = 86400
 FLUSH_SECONDS = 60
 GRAPH_WIDTH, GRAPH_HEIGHT = 1000, 100
 CLASSES = ("2xx", "3xx", "4xx", "5xx")
-KINDS = ("admin", "domain_account", "passcode")
+KINDS = ("admin", "domain_account")
 OUTCOMES = ("ok", "refused", "wrong")
 # Throttled sign-ins that belong to no app.
 ADMIN, DOMAIN_SIGN_IN = "admin", "domain sign-in"

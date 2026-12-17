@@ -26,7 +26,7 @@ link_key      = { secret = true, default = "auto", desc = "Lets the gateway's tw
 [volumes]
 gw         = { kind = "app", src = "gw", desc = "The gateway service" }
 venv       = { kind = "temp", desc = "virtual env, dependencies" }
-data       = { kind = "data", desc = "gateway.db: routes, passcodes and sessions" }
+data       = { kind = "data", desc = "gateway.db: routes, accounts and sessions" }
 acme       = { kind = "data", desc = "The domain's certificates and their Let's Encrypt account" }
 admin_cert = { kind = "temp", desc = "The admin page's self-signed certificate" }
 fe         = { kind = "app", src = "fe", desc = "The frontend's Go source" }

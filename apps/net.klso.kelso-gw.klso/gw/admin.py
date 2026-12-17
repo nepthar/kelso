@@ -74,11 +74,6 @@ def _check_app_account(app: apps.App, app_account: str | None) -> None:
     )
 
 
-def _check_passcode(value: str) -> None:
-  if len(value) < 6 or not value.isprintable():
-    raise ValueError("A passcode needs at least 6 printable characters.")
-
-
 def _relay_address(address: str, domain: str) -> str:
   address = address.strip().lower()
   if not address:
@@ -490,10 +485,7 @@ def build_admin(gw) -> FastAPI:
 
   def _routes_page(request, error="", status=200):
     loaded_apps = routes.loaded()
-    passcodes, grants = store.passcode_counts(), store.grant_counts()
-    counts = {
-      app: passcodes.get(app, 0) + grants.get(app, 0) for app in passcodes | grants
-    }
+    counts = store.grant_counts()
     return _admin_page(
       request,
       "routes.html",
@@ -754,80 +746,6 @@ def build_admin(gw) -> FastAPI:
     store.delete_grant(domain_account, app)
     _did("took a grant from", domain_account, f"app={app}")
     return _done(f"{ACCOUNTS}/{domain_account}")
-
-  def _passcodes_page(request, error="", status=200, add=None):
-    loaded_apps = routes.loaded()
-    counts = store.passcode_sign_in_counts()
-    passcodes = store.passcodes()
-    rows = [
-      (
-        row,
-        loaded_apps.get(row["app"]),
-        store.access(row["app"]),
-        counts.get(row["id"], 0),
-      )
-      for row in passcodes
-    ]
-    rows.sort(key=lambda r: (r[1].name if r[1] else r[0]["app"], r[0]["name"]))
-    return _admin_page(
-      request,
-      "passcodes.html",
-      status,
-      title="Passcodes",
-      here="/admin/passcodes",
-      error=error,
-      rows=rows,
-      apps=sorted(loaded_apps.values(), key=lambda a: a.name),
-      per_app=store.passcode_counts(),
-      rate=throttle.LIMITS[throttle.Kind.PASSCODE],
-      add=add,
-    )
-
-  @admin.get("/admin/passcodes")
-  async def admin_passcodes(request: Request, add: str | None = None):
-    return _passcodes_page(request, add=None if add is None else {"app": add})
-
-  @admin.post("/admin/passcodes")
-  async def add_passcode(
-    request: Request,
-    app: str = Form(),
-    name: str = Form(""),
-    passcode: str = Form(""),
-    app_account: str = Form(""),
-  ):
-    found = routes.loaded().get(app)
-    app_account = app_account.strip() or None
-    try:
-      if not found:
-        raise ValueError(f"{app} is not routed through this gateway.")
-      if not name.strip():
-        raise ValueError("A passcode needs a name.")
-      _check_passcode(passcode)
-      _check_app_account(found, app_account)
-      await store.add_passcode(app, name.strip(), passcode, app_account)
-    except ValueError as e:
-      form = {"app": app, "name": name, "app_account": app_account or ""}
-      return _passcodes_page(request, str(e), 400, add=form)
-    return _done("/admin/passcodes")
-
-  @admin.post("/admin/passcodes/{pid}/change")
-  async def change_passcode(request: Request, pid: int, passcode: str = Form("")):
-    try:
-      _check_passcode(passcode)
-      await store.change_passcode(pid, passcode)
-    except ValueError as e:
-      return _passcodes_page(request, str(e), 400)
-    return _done("/admin/passcodes")
-
-  @admin.post("/admin/passcodes/{pid}/delete")
-  async def delete_passcode(pid: int):
-    store.delete_passcode(pid)
-    return _done("/admin/passcodes")
-
-  @admin.post("/admin/passcodes/{pid}/end")
-  async def end_passcode_sign_ins(pid: int):
-    store.end_passcode_sign_ins(pid)
-    return _done("/admin/passcodes")
 
   def _settings_page(request, error="", status=200, new_key="", relay_address=None):
     known = gw.frontend.status or {}

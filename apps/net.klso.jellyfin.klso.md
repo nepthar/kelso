@@ -10,7 +10,7 @@ place metadata.
 
 ## Behind a gateway
 
-A TV or phone app cannot answer a gateway's passcode page, so `[sign_in.main]`
+A TV or phone app cannot answer a gateway's sign-in page, so `[sign_in.main]`
 leaves open the paths these apps use to find the server and sign in: its
 public info, the public user list and its pictures, branding, Quick Connect
 and the password login. The password login and starting or using a Quick Connect code are login
@@ -206,7 +206,7 @@ refuses to start it.
 
 ## Signing in through the gateway
 
-Behind kelso-gw with passcode access, a passcode or a grant can sign a
+Behind kelso-gw with its auth gateway on, a grant can sign a
 visitor in to Jellyfin as one of its users, with kind `session`: the
 gateway runs `sign_in.py`, which starts a Quick Connect sign-in as a new
 device named by the gateway's session id, approves it for the user with an
@@ -217,8 +217,8 @@ session. No password is stored.
 1. In Jellyfin's dashboard, check that Quick Connect is on (General), and make
    an API key (API Keys).
 2. `kelso config jellyfin api_key=-` and paste it, then `kelso restart jellyfin`.
-3. On the gateway's admin page, grant a domain account or add a passcode with
-   the Jellyfin user's name as the account. A name Jellyfin does not have is
+3. On the gateway's admin page, grant a domain account Jellyfin, with
+   the Jellyfin user's name as the app account. A name Jellyfin does not have is
    refused when the visitor signs in.
 
 Only the web client is signed in this way; Jellyfin's apps on TVs and phones

@@ -119,7 +119,7 @@ Parked post-0.6 reminders, not committed specs.
 
 - **Gateway sign-in, hardened.** The rest of kelso-gw's "Before you put it on
   the internet" list: a second factor for domain accounts, limits on guessing
-  from many addresses, passcode expiry if we keep passcodes, and a way
+  from many addresses, and a way
   to learn that the frontend's Go image or modules need updating.
 - **`[sign_in.<route>] refuse_paths`.** Paths a gateway always refuses, whoever
   asks, such as an app's admin API that should never leave the host.

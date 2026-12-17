@@ -35,14 +35,6 @@
 <button class="ribbon{{ ' danger' if danger }}">{{ glyph(icon) }}<span>{{ label }}</span></button>
 {%- endmacro %}
 
-{% macro strength() -%}
-<div class="strength">
-<table><caption>Passcode Strength</caption><thead><tr><th>Characters</th><th>Passcodes on app</th><th>Time to guess</th><th>Unit</th></tr></thead>
-<tbody><tr><td class="mono" data-k="chars">-</td><td class="mono" data-k="count">-</td><td data-k="size">-</td><td data-k="unit">-</td></tr></tbody></table>
-<p class="sub">From one address. Less if it is weak, like abc123, or guessed from many addresses.</p>
-</div>
-{%- endmacro %}
-
 {#- How an account mapping stands: in use, or why it is not. -#}
 {% macro mapping_status(app, access) -%}
 {% if app and access and access.auth %}{{ status("ok", "ok") }}
@@ -52,18 +44,16 @@
 <a class="sub" href="/admin/routes">auth gateway is off: anyone gets in</a>{% endif %}
 {%- endmacro %}
 
-{#- The app and app account fields of an account mapping, for a passcode or a
-  grant. `prefix` keeps ids apart; `chosen` is the form to show again;
-  `counts` gives each app's passcode count, for the passcode strength table. -#}
-{% macro mapping_fields(apps, prefix, chosen=none, counts=none) -%}
+{#- The app and app account fields of a grant. `prefix` keeps ids apart. -#}
+{% macro mapping_fields(apps, prefix) -%}
 <div class="field-row-stacked"><label for="{{ prefix }}-app">App</label>
   <select id="{{ prefix }}-app" name="app" required>
   {% for app in apps %}
-  <option value="{{ app.id }}"{% if counts is not none %} data-count="{{ counts.get(app.id, 0) + 1 }}"{% endif %} data-accounts="{{ app.accounts | join(',') if app.signs_in_as_account else '-' }}"{{ " selected" if chosen and chosen.app == app.id }}>{{ app.name }}</option>
+  <option value="{{ app.id }}" data-accounts="{{ app.accounts | join(',') if app.signs_in_as_account else '-' }}">{{ app.name }}</option>
   {% endfor %}
   </select></div>
 <div class="field-row-stacked"><label for="{{ prefix }}-account">App account</label>
-  <input id="{{ prefix }}-account" name="app_account" value="{{ chosen.app_account if chosen else '' }}" list="{{ prefix }}-accounts" autocomplete="off"><datalist id="{{ prefix }}-accounts"></datalist>
+  <input id="{{ prefix }}-account" name="app_account" list="{{ prefix }}-accounts" autocomplete="off"><datalist id="{{ prefix }}-accounts"></datalist>
   <span class="sub account-note"></span></div>
 {%- endmacro %}
 
@@ -84,14 +74,14 @@
 {%- endmacro %}
 
 {#- The username and password form of the sign-in host. `app`, `ret` and `state`
-  send the browser on to an app afterwards; `only` says no other form shares the page. -#}
-{% macro domain_sign_in_form(error="", app=none, ret="", state="", only=false) -%}
+  send the browser on to an app afterwards. -#}
+{% macro domain_sign_in_form(error="", app=none, ret="", state="") -%}
 {% if error %}{{ notice(error, kind="error") }}{% endif %}
 <form method="post" action="/domain-sign-in">
   {% if app %}<input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="return" value="{{ ret }}"><input type="hidden" name="state" value="{{ state }}">{% endif %}
-  <label>Username <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required{{ " autofocus" if not app or error }}></label>
+  <label>Username <input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus></label>
   <label>Password <input type="password" name="password" autocomplete="current-password" required></label>
-  <button{{ ' class="default"' | safe if not app or only }}>Sign in</button>
+  <button class="default">Sign in</button>
 </form>
 {%- endmacro %}
 

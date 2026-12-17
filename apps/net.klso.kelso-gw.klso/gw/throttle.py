@@ -24,7 +24,6 @@ SIGN_IN = "sign-in"
 
 
 class Kind(Enum):
-  PASSCODE = auto()
   PASSWORD = auto()
   ADMIN = auto()
   # Requests to login paths, and tokens an app's check refuses.
@@ -32,7 +31,7 @@ class Kind(Enum):
 
 
 # Per address, each minute.
-LIMITS = {Kind.PASSCODE: 20, Kind.PASSWORD: 5, Kind.ADMIN: 5, Kind.LOGIN: 20}
+LIMITS = {Kind.PASSWORD: 5, Kind.ADMIN: 5, Kind.LOGIN: 20}
 
 
 class LockedDown(Exception):

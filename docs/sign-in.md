@@ -206,7 +206,7 @@ app's command.
 
 A route carries its own `open_paths` and `login_paths` from
 [`[sign_in.<route>]`](manifest.md#sign_inroute) when kelso puts it, with a sign-in
-kind or none: an app behind passcodes alone can have them too. A request
+kind or none: an app that signs no one in as an account can have them too. A request
 under one of them reaches the app without a sign-in. The gateway matches the
 path as it arrived, before the app decodes it, with its ASCII letters in lower
 case; the app gets the path unchanged. On an app that tells `/API` from
