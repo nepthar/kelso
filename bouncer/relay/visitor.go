@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -12,8 +13,46 @@ import (
 )
 
 const reapInterval = time.Second
+const burstBytes = 32 << 10
+
+type addressUsage struct {
+	connections      int
+	mbps             int
+	mu               sync.Mutex
+	upload, download time.Time
+}
+
+func (u *addressUsage) cost(n int) time.Duration {
+	return time.Duration(n) * 8 * time.Microsecond / time.Duration(u.mbps)
+}
+
+// Only called after the last connection leaves. Reconnecting must not refill the burst.
+func (u *addressUsage) replenished(now time.Time) bool {
+	if u.mbps == 0 {
+		return true
+	}
+	cutoff := now.Add(-u.cost(burstBytes))
+	return !u.upload.After(cutoff) && !u.download.After(cutoff)
+}
+
+func (u *addressUsage) reserve(now time.Time, toHome bool, n int) time.Time {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	next := &u.download
+	if toHome {
+		next = &u.upload
+	}
+
+	if earliest := now.Add(-u.cost(burstBytes)); next.Before(earliest) {
+		*next = earliest
+	}
+	*next = next.Add(u.cost(n))
+	return *next
+}
 
 type visitor struct {
+	usage      *addressUsage
+	cancel     context.CancelFunc
 	addr       netip.AddrPort
 	host       string
 	start      time.Time
@@ -28,10 +67,12 @@ type traffic struct {
 	bytes   atomic.Int64
 	last    atomic.Int64 // nanoseconds since the visitor connected
 	writing atomic.Bool
+	pacing  atomic.Bool
 }
 
 type activity struct {
-	last, writingHome, writingVisitor time.Time
+	last, writingHome, writingVisitor, pacingVisitor time.Time
+	pacing                                           bool
 }
 
 func (v *visitor) direction(toHome bool) *traffic {
@@ -41,8 +82,22 @@ func (v *visitor) direction(toHome bool) *traffic {
 	return &v.toVisitor
 }
 
-func (v *visitor) Writing(toHome bool) {
+func (v *visitor) Writing(ctx context.Context, toHome bool, n int) {
 	d := v.direction(toHome)
+	if v.usage.mbps > 0 {
+		until := v.usage.reserve(time.Now(), toHome, n)
+		// Pacing is neither idle time nor a blocked socket write.
+		if wait := time.Until(until); wait > 0 {
+			d.last.Store(int64(time.Since(v.start)))
+			d.pacing.Store(true)
+			defer d.pacing.Store(false)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+		}
+	}
 	// Store last before writing=true and load it after writing in activity, or a new write can look stuck.
 	d.last.Store(int64(time.Since(v.start)))
 	d.writing.Store(true)
@@ -63,9 +118,13 @@ func (v *visitor) Written(toHome bool, n int) {
 }
 
 func (v *visitor) activity() activity {
+	upload, download := v.toHome.pacing.Load(), v.toVisitor.pacing.Load()
 	home, visitor := v.toHome.writing.Load(), v.toVisitor.writing.Load()
 	in, out := time.Duration(v.toHome.last.Load()), time.Duration(v.toVisitor.last.Load())
-	a := activity{last: v.start.Add(max(in, out))}
+	a := activity{last: v.start.Add(max(in, out)), pacing: upload || download}
+	if download {
+		a.pacingVisitor = v.start.Add(out)
+	}
 	if home {
 		a.writingHome = v.start.Add(in)
 	}
@@ -73,6 +132,14 @@ func (v *visitor) activity() activity {
 		a.writingVisitor = v.start.Add(out)
 	}
 	return a
+}
+
+// Both waits stop us draining the tunnel, but only a socket write can be stuck.
+func (a activity) downstreamWait() time.Time {
+	if !a.pacingVisitor.IsZero() {
+		return a.pacingVisitor
+	}
+	return a.writingVisitor
 }
 
 type snapshot struct {
@@ -86,6 +153,11 @@ func (r *Relay) snapshot() ([]snapshot, ruleset, time.Time) {
 	r.visitorsMu.Lock()
 	defer r.visitorsMu.Unlock()
 	now := time.Now()
+	for key, u := range r.byAddress {
+		if u.connections == 0 && u.replenished(now) {
+			delete(r.byAddress, key)
+		}
+	}
 	rules := make(ruleset)
 	all := make([]snapshot, 0, len(r.visitors))
 	for v := range r.visitors {
@@ -116,9 +188,9 @@ func toClose(all []snapshot, rules ruleset, now time.Time, idle time.Duration) [
 			closeList = append(closeList, decision{s.v, "filtered", f})
 		case overdue(s.writingVisitor) || overdue(s.writingHome):
 			closeList = append(closeList, decision{s.v, "stuck", nil})
-		case overdue(s.last):
+		case !s.pacing && overdue(s.last):
 			closeList = append(closeList, decision{s.v, "idle", nil})
-		case !s.writingVisitor.IsZero() && now.Sub(s.writingVisitor) >= reapInterval:
+		case !s.downstreamWait().IsZero() && now.Sub(s.downstreamWait()) >= reapInterval:
 			stalled[s.v.reg] = append(stalled[s.v.reg], s)
 		}
 	}
@@ -130,7 +202,7 @@ func toClose(all []snapshot, rules ruleset, now time.Time, idle time.Duration) [
 		if len(group) <= keep {
 			continue
 		}
-		slices.SortFunc(group, func(a, b snapshot) int { return a.writingVisitor.Compare(b.writingVisitor) })
+		slices.SortFunc(group, func(a, b snapshot) int { return a.downstreamWait().Compare(b.downstreamWait()) })
 		for _, s := range group[:len(group)-keep] {
 			closeList = append(closeList, decision{s.v, "tunnel pressure", nil})
 		}
@@ -173,5 +245,6 @@ func (r *Relay) closeVisitor(d decision) {
 	}
 	_ = v.conn.Close()
 	_ = v.home.Close()
+	v.cancel()
 	r.verbosef("visitor %s -> %s closed: %s", v.addr, v.host, d.reason)
 }

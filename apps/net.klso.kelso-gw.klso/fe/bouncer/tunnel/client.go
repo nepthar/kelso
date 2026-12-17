@@ -44,10 +44,13 @@ var (
 	caaPassed  = time.Hour
 )
 
+const DefaultPort = "43010"
+
 // Config describes one tunnel.
 type Config struct {
-	Relay string // host:port of the relay's QUIC listener
-	Key   string // shared with the relay; see CheckKey
+	Relay    string                                              // host:port of the relay's QUIC listener
+	LookupIP func(context.Context, string) ([]netip.Addr, error) // nil uses the system resolver
+	Key      string                                              // shared with the relay; see CheckKey
 
 	// Certificate is called on every dial, so a renewed certificate is used.
 	// Call CertificateChanged after renewing.
@@ -560,7 +563,12 @@ func (c *Client) dial(ctx context.Context, cert *tls.Certificate) (*quic.Conn, *
 	}
 
 	lookupCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	ips, err := net.DefaultResolver.LookupNetIP(lookupCtx, "ip", host)
+	var ips []netip.Addr
+	if c.cfg.LookupIP != nil {
+		ips, err = c.cfg.LookupIP(lookupCtx, host)
+	} else {
+		ips, err = net.DefaultResolver.LookupNetIP(lookupCtx, "ip", host)
+	}
 	cancel()
 	if err != nil || len(ips) == 0 {
 		if err == nil {

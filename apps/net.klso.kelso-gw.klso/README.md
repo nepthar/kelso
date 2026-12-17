@@ -130,11 +130,16 @@ before raising the limit.
 1. On Settings, under Relay, open "Set up the relay machine" and run the
    command it shows on the public machine, which needs Docker. The command holds
    a key this gateway made: the relay takes only a gateway that has it, and the
-   gateway only a relay that has it. Allow TCP 80, TCP 443 and UDP 4443 in the
+   gateway only a relay that has it. Allow TCP 80, TCP 443 and UDP 43010 in the
    machine's firewall. [Bouncer's
    README](../../bouncer/README.md#running-the-relay) shows how to run it without
    Docker.
-2. Enter the machine's address there, with port 4443, and Save.
+2. Enter the gateway domain there and Save. On each connection the gateway
+   looks up `_bouncer-check.<domain>` through the public DNS servers it uses
+   for CAA and connects on UDP 43010. To dial a specific machine
+   instead, enter `host:port` (for example, `203.0.113.7:43010`).
+   To share 10 Mbps per visitor in each direction on a 20 Mbps uplink, append
+   `-mbps-per-address 10` to the relay command. The default is unlimited.
 3. Add the CAA record Settings then shows to the domain's DNS, and remove any
    other. Whoever controls the machine public DNS points at could otherwise
    get a certificate for your names; with the record, only this gateway's ACME
@@ -157,8 +162,9 @@ should not have been. Run the new command on the relay machine after it: until
 then the two refuse each other and no visitor gets through. The key alone
 publishes nothing: the relay also asks for a certificate for each name.
 
-Settings shows, for each name, whether its certificate, its CAA record and the
-relay are ready, and what to fix. Turning an app's Internet switch off
+Settings summarizes certificates, CAA and the relay for the domain. Only
+names that need attention appear underneath, each with a reason. Turning
+an app's Internet switch off
 withdraws its name and ends the connections it has open from the internet.
 
 A visitor through a relay is always from the internet, whatever address the

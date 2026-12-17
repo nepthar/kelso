@@ -101,7 +101,7 @@ func runRelay(ctx context.Context, args []string, logger *log.Logger) error {
 	key := takeKey()
 	fs := flag.NewFlagSet("relay", flag.ContinueOnError)
 	tlsAddr := fs.String("tls", ":443", "TCP address for visitors' TLS connections")
-	quicAddr := fs.String("quic", ":4443", "UDP address for homes' QUIC tunnels")
+	quicAddr := fs.String("quic", ":"+tunnel.DefaultPort, "UDP address for homes' QUIC tunnels")
 	httpAddr := fs.String("http", ":80", "TCP address for HTTP to HTTPS redirects (empty disables)")
 	allowSuffix := fs.String("allow-suffix", "", "comma-separated domains homes may register names under, e.g. example.com; they then also need a certificate, DNS and CAA for each name")
 	publicIP := fs.String("public-ip", "", "comma-separated public addresses DNS must point to, with -allow-suffix (detected if empty)")
@@ -111,6 +111,7 @@ func runRelay(ctx context.Context, args []string, logger *log.Logger) error {
 	statsInterval := fs.Duration("stats-interval", relay.DefaultStatsInterval, "log traffic stats this often, when there were any visitors (0 disables)")
 	verbose := fs.Bool("verbose", false, "log every visitor connection")
 	maxConns := fs.Int("max-conns", relay.DefaultMaxConns, "maximum concurrent visitor connections")
+	mbps := fs.Int("mbps-per-address", 0, "Mbps per IPv4 address or IPv6 /64 in each direction (0 unlimited)")
 	maxConnsPerAddr := fs.Int("max-conns-per-address", relay.DefaultMaxConnsPerAddr, "maximum concurrent connections from one visitor address, or one IPv6 /64")
 	maxTunnels := fs.Int("max-tunnels", 256, "maximum concurrent home tunnels")
 	if err := parse(fs, args); err != nil {
@@ -154,6 +155,7 @@ func runRelay(ctx context.Context, args []string, logger *log.Logger) error {
 		StatsInterval:   *statsInterval,
 		MaxConns:        *maxConns,
 		MaxConnsPerAddr: *maxConnsPerAddr,
+		MbpsPerAddr:     *mbps,
 		Verbose:         *verbose,
 		MaxTunnels:      *maxTunnels,
 		Logger:          logger,

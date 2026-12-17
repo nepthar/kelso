@@ -53,7 +53,7 @@ var (
 
 type Config struct {
 	TLSAddr  string // visitors' TLS, e.g. :443
-	QUICAddr string // homes' tunnels, e.g. :4443
+	QUICAddr string // homes' tunnels, e.g. :43010
 	HTTPAddr string // HTTP to HTTPS redirects; empty disables
 	Key      string // shared with every home; see tunnel.CheckKey
 
@@ -72,6 +72,7 @@ type Config struct {
 	StatsInterval   time.Duration
 	CounterInterval time.Duration
 	MaxConns        int
+	MbpsPerAddr     int
 	MaxConnsPerAddr int // an IPv6 address counts as its /64
 	MaxTunnels      int
 	Logger          *log.Logger
@@ -92,7 +93,7 @@ type Relay struct {
 	wg         sync.WaitGroup
 
 	visitorsMu sync.Mutex
-	byAddress  map[netip.Prefix]int // includes setup and HTTP redirects
+	byAddress  map[netip.Prefix]*addressUsage // includes setup and HTTP redirects
 	visitors   map[*visitor]bool
 
 	unprovenMu sync.Mutex
@@ -125,7 +126,7 @@ func New(cfg Config) (*Relay, error) {
 	if cfg.MaxTunnels == 0 {
 		cfg.MaxTunnels = 256
 	}
-	if cfg.SNITimeout < 0 || cfg.IdleTimeout < 0 || cfg.StatsInterval < 0 || cfg.CounterInterval < 0 || cfg.MaxConns < 0 || cfg.MaxConnsPerAddr < 0 || cfg.MaxTunnels < 0 {
+	if cfg.SNITimeout < 0 || cfg.IdleTimeout < 0 || cfg.StatsInterval < 0 || cfg.CounterInterval < 0 || cfg.MbpsPerAddr < 0 || cfg.MaxConns < 0 || cfg.MaxConnsPerAddr < 0 || cfg.MaxTunnels < 0 {
 		return nil, errors.New("timeouts, intervals and limits must not be negative")
 	}
 	if err := tunnel.CheckKey(cfg.Key); err != nil {
@@ -153,7 +154,7 @@ func New(cfg Config) (*Relay, error) {
 		slots: make(chan struct{}, cfg.MaxConns),
 		log:   cfg.Logger,
 
-		byAddress: map[netip.Prefix]int{},
+		byAddress: map[netip.Prefix]*addressUsage{},
 		visitors:  map[*visitor]bool{},
 		unproven:  map[netip.Prefix]int{},
 		regs:      map[*registration]bool{},
@@ -378,7 +379,8 @@ func (r *Relay) acceptVisitors(ctx context.Context) {
 			continue
 		}
 		from := visitorKey(conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr())
-		if !r.admit(from) {
+		usage := r.admit(from)
+		if usage == nil {
 			r.stats.refused.Add(1)
 			r.verbosef("dropping %s: -max-conns-per-address reached", conn.RemoteAddr())
 			_ = conn.Close()
@@ -388,7 +390,7 @@ func (r *Relay) acceptVisitors(ctx context.Context) {
 		case r.slots <- struct{}{}:
 			r.spawn(func() {
 				defer func() { r.leave(from); <-r.slots }()
-				r.handleVisitor(ctx, conn)
+				r.handleVisitor(ctx, conn, usage)
 			})
 		default:
 			r.leave(from)
@@ -411,20 +413,27 @@ func visitorKey(a netip.Addr) netip.Prefix {
 	return p
 }
 
-func (r *Relay) admit(from netip.Prefix) bool {
+func (r *Relay) admit(from netip.Prefix) *addressUsage {
 	r.visitorsMu.Lock()
 	defer r.visitorsMu.Unlock()
-	if r.byAddress[from] >= r.cfg.MaxConnsPerAddr {
-		return false
+	u := r.byAddress[from]
+	if u == nil {
+		u = &addressUsage{mbps: r.cfg.MbpsPerAddr}
+		r.byAddress[from] = u
 	}
-	r.byAddress[from]++
-	return true
+	if u.connections >= r.cfg.MaxConnsPerAddr {
+		return nil
+	}
+	u.connections++
+	return u
 }
 
 func (r *Relay) leave(from netip.Prefix) {
 	r.visitorsMu.Lock()
 	defer r.visitorsMu.Unlock()
-	if r.byAddress[from]--; r.byAddress[from] == 0 {
+	u := r.byAddress[from]
+	u.connections--
+	if u.connections == 0 && u.replenished(time.Now()) {
 		delete(r.byAddress, from)
 	}
 }
@@ -435,7 +444,7 @@ func (r *Relay) verbosef(format string, args ...any) {
 	}
 }
 
-func (r *Relay) handleVisitor(ctx context.Context, conn net.Conn) {
+func (r *Relay) handleVisitor(ctx context.Context, conn net.Conn, usage *addressUsage) {
 	refuse := func(format string, args ...any) {
 		r.stats.refused.Add(1)
 		r.verbosef("visitor %s: "+format, append([]any{conn.RemoteAddr()}, args...)...)
@@ -455,10 +464,16 @@ func (r *Relay) handleVisitor(ctx context.Context, conn net.Conn) {
 	}
 	src := conn.RemoteAddr().(*net.TCPAddr).AddrPort()
 	dst := conn.LocalAddr().(*net.TCPAddr).AddrPort()
-	if f := a.match(src.Addr().Unmap(), host, time.Now()); f != nil {
-		f.dropped.Add(1)
-		r.stats.filtered.Add(1)
-		_ = conn.Close()
+	allowed := func(a *applied) bool {
+		if f := a.match(src.Addr().Unmap(), host, time.Now()); f != nil {
+			f.dropped.Add(1)
+			r.stats.filtered.Add(1)
+			_ = conn.Close()
+			return false
+		}
+		return true
+	}
+	if !allowed(a) {
 		return
 	}
 	header, err := proxyproto.Encode(src, dst)
@@ -467,6 +482,23 @@ func (r *Relay) handleVisitor(ctx context.Context, conn net.Conn) {
 		return
 	}
 
+	v := &visitor{addr: src, host: host, reg: reg, conn: conn, usage: usage, stats: &r.stats, start: time.Now()}
+	v.Writing(ctx, true, len(hello))
+	stillAllowed := func() bool {
+		if ctx.Err() != nil {
+			_ = conn.Close()
+			return false
+		}
+		current, rules := r.lookup(host)
+		if current != reg {
+			refuse("home changed for %q", host)
+			return false
+		}
+		return rules == a || allowed(rules)
+	}
+	if usage.mbps > 0 && !stillAllowed() {
+		return
+	}
 	openCtx, cancel := context.WithTimeout(ctx, streamOpenWait)
 	stream, err := reg.conn.OpenStreamSync(openCtx)
 	cancel()
@@ -474,17 +506,23 @@ func (r *Relay) handleVisitor(ctx context.Context, conn net.Conn) {
 		refuse("open stream to %s: %v", host, err)
 		return
 	}
+	home := tunnel.NewStreamConn(stream, nil, nil)
+	if !stillAllowed() {
+		_ = home.Close()
+		return
+	}
 	_ = stream.SetWriteDeadline(time.Now().Add(streamOpenWait))
 	_, err = stream.Write(append(header, hello...))
 	_ = stream.SetWriteDeadline(time.Time{})
-	home := tunnel.NewStreamConn(stream, nil, nil)
 	if err != nil {
 		_ = home.Close()
 		refuse("write to %s: %v", host, err)
 		return
 	}
 
-	v := &visitor{addr: src, host: host, reg: reg, conn: conn, home: home, stats: &r.stats, start: time.Now()}
+	v.home = home
+	ctx, v.cancel = context.WithCancel(ctx)
+	defer v.cancel()
 	v.Written(true, len(hello))
 	reg.connections.Add(1)
 	reg.active.Add(1)
@@ -517,7 +555,7 @@ func (l *httpLimitListener) Accept() (net.Conn, error) {
 		if ta, ok := c.RemoteAddr().(*net.TCPAddr); ok {
 			from = visitorKey(ta.AddrPort().Addr())
 		}
-		if from.IsValid() && !l.relay.admit(from) {
+		if from.IsValid() && l.relay.admit(from) == nil {
 			l.relay.stats.refused.Add(1)
 			_ = c.Close()
 			continue

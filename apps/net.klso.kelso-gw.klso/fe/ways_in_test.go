@@ -938,3 +938,38 @@ func TestSwapsUnderLoadOnEveryWayIn(t *testing.T) {
 		t.Errorf("requests did not reach both revisions' upstreams, or the tunnel redialled: %s", w.relayLog)
 	}
 }
+
+func TestRelayDomain(t *testing.T) {
+	const domain = "home.example.com"
+	doc, err := checkRelay(relayDoc{Address: domain, Key: relayKey}, domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := testkit.ServeDNS(t, dns.HandlerFunc(func(w dns.ResponseWriter, req *dns.Msg) {
+		q := req.Question[0]
+		m := new(dns.Msg).SetReply(req)
+		if q.Name != "_bouncer-check.home.example.com." {
+			t.Errorf("lookup for %s", q.Name)
+		}
+		record := "A 192.0.2.1"
+		if q.Qtype == dns.TypeAAAA {
+			record = "AAAA 2001:db8::1"
+		}
+		rr, err := dns.NewRR(q.Name + " 60 IN " + record)
+		if err != nil {
+			t.Error(err)
+		}
+		m.Answer = []dns.RR{rr}
+		_ = w.WriteMsg(m)
+	}), false)
+	ts := &tunnels{domain: domain, resolver: &caa.Resolver{Servers: []string{server}}}
+	cfg := ts.relayConfig(doc)
+	host, port, err := net.SplitHostPort(cfg.Relay)
+	if err != nil || port != "43010" || cfg.LookupIP == nil {
+		t.Fatalf("cannot discover relay at %q", cfg.Relay)
+	}
+	ips, err := cfg.LookupIP(t.Context(), host)
+	if err != nil || fmt.Sprint(ips) != "[192.0.2.1 2001:db8::1]" {
+		t.Fatalf("relay addresses %v: %v", ips, err)
+	}
+}

@@ -181,3 +181,16 @@ func TestCheckFailsClosed(t *testing.T) {
 		t.Errorf("timeout: got %v", err)
 	}
 }
+
+func TestLookupIP(t *testing.T) {
+	r := serveZone(t, zone{
+		"alias.test": {raw: []string{"alias.test. 60 IN CNAME relay.test.", "relay.test. 60 IN A 192.0.2.1"}},
+		"relay.test": {raw: []string{"relay.test. 60 IN A 192.0.2.1", "other.test. 60 IN A 192.0.2.2", "relay.test. 60 IN AAAA 2001:db8::1"}},
+	}, false)
+	if ips, err := r.LookupIP(t.Context(), "alias.test"); len(ips) != 0 || err == nil || !strings.Contains(err.Error(), "alias.test is a CNAME to relay.test") {
+		t.Fatalf("alias: %v, %v", ips, err)
+	}
+	if ips, err := r.LookupIP(t.Context(), "relay.test"); err != nil || len(ips) != 2 || ips[0].String() != "192.0.2.1" || ips[1].String() != "2001:db8::1" {
+		t.Fatalf("addresses: %v, %v", ips, err)
+	}
+}

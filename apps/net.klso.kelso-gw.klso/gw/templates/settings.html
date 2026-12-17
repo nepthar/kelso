@@ -1,5 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import command_dialog, fact %}
+{% from "macros.html" import command_dialog %}
 {% from "shared.html" import card, empty, icon_button, status %}
 {% block toolbar %}{{ command_dialog("New token", "token-dialog", "plus-box-outline") }}{{ command_dialog("New web gateway", "web-gateway-dialog", "plus-box-outline") }}{% endblock %}
 {% block content %}
@@ -16,7 +16,7 @@
   {% for token in tokens %}
   <tr><td class="name">{{ token.name }}</td><td class="mono">{{ token.id }}</td>
     <td>{{ scopes.get(token.scope, "do everything") }}</td>
-    <td class="mono">{{ token.address }}</td>
+    <td class="mono" data-address>{{ token.address }}</td>
     <td class="mono muted" title="{{ token.created | when }}">{{ token.created | ago }}</td>
     <td class="act">{% if token.name == "kelso" %}<span class="muted">kelso-gw's <code>api_token</code> config</span>{% else %}<form method="post" action="/admin/tokens/{{ token.id }}/delete" data-confirm="Delete the token {{ token.name }}? Whatever uses it can no longer reach this gateway's API. Routes it made stay.">{{ icon_button("Delete token", "delete-outline", danger=true, submit=true) }}</form>{% endif %}</td></tr>
   {% endfor %}
@@ -53,28 +53,26 @@
 {% call card("Relay", note="A Bouncer relay carries visitors from the internet here. HTTPS still ends on this host.") %}
 <form method="post" action="/admin/settings/relay">
 <div class="scroll"><table class="kv"><tbody>
-  <tr><td class="field"><input name="address" aria-label="Relay address" value="{{ relay_address }}" placeholder="relay.example.net:4443" spellcheck="false"></td>
-    <td class="muted wrap">The relay machine's address, with port 4443. Empty turns the relay off.</td></tr>
+  <tr><td class="field"><input name="address" aria-label="Relay address" value="{{ relay_address }}" placeholder="{{ domain }}" spellcheck="false"></td>
+    <td class="muted wrap">Enter <code>{{ domain }}</code> to find the relay through public DNS on UDP 43010, or enter a host and port such as <code>relay.example.net:43010</code>. Leave empty to turn it off.</td></tr>
 </tbody></table></div>
 <div class="card-buttons"><button class="default">Save</button></div>
 </form>
 <details class="card-body fold"{{ " open" if not relay_set }}><summary>Set up the relay machine</summary>
-<p>On a public machine with Docker, such as a small VPS, allow TCP 80, TCP 443 and UDP 4443 in. Run this there, then save the machine's address above.</p>
+<p>On a public machine with Docker, such as a small VPS, allow TCP 80, TCP 443 and UDP 43010 in. Run this there, then save <code>{{ domain }}</code> above. {% if not self_signed %}Add the CAA record below before pointing{% else %}Point{% endif %} <code>*.{{ domain }}</code> at the machine in public DNS. Your own network’s DNS can still point it here.</p>
 <pre class="select-all">{{ relay_command }}</pre>
+<p>To limit each visitor to 10 Mbps in each direction, add <code>-mbps-per-address 10</code> at the end. The default is unlimited.</p>
 <p class="muted">{% if self_signed %}This gateway's certificates are self-signed, so the key is all the relay goes by: whoever has it can publish any name there. {% else %}The relay then takes only this key, and only names under {{ domain }} that this gateway has a certificate for. {% endif %}The command holds the key, so treat it like a password.{% if not self_signed %} Where the machine's public address is not its own, as on some clouds, add -public-ip and that address at the end.{% endif %}</p>
 <form method="post" action="/admin/settings/relay-key" data-confirm="Make a new relay key? The relay stops carrying visitors until you run the new command on it."><button>New key</button></form>
 </details>
 {% if relay_status and relay_status.names %}
-<p class="card-body">{% if relay_status.connected %}{{ status("connected", "ok") }} <span class="muted" title="{{ relay_since | when }}">to {{ relay_status.address }}, {{ relay_since | ago }}</span>{% elif relay_status.error %}{{ status("not connected", "danger") }}{% else %}{{ status("connecting", "attention") }}{% endif %}{% if relay_status.error %} <span class="sub">{{ relay_status.error }}</span>{% endif %}</p>
-<div class="scroll"><table>
-  <thead><tr><th>Name</th><th>Certificate</th>{% if not self_signed %}<th>CAA record</th>{% endif %}<th>Relay</th></tr></thead>
-  <tbody>
-  {% for n in relay_status.names %}
-  <tr><td class="name">{{ n.name }}</td><td>{{ fact(n.certificate, "ready", ["waiting"], "failed") }}</td>{% if not self_signed %}<td>{{ fact(n.caa, "ok", ["not checked yet"], "refused") }}</td>{% endif %}<td>{{ fact(n.relay, "accepted", ["pending", "not sent until its certificate is ready", "not sent until its CAA check passes"], "refused") }}</td></tr>
-  {% endfor %}
-  </tbody>
-</table></div>
-<p class="card-body muted">Public DNS must send each of these names, or *.{{ domain }}, to the relay's public address. At home, your own DNS can answer with this host's address instead, so visits from your network stay on it.</p>
+<div class="card-body">
+  <strong>{{ domain }}</strong> · {{ status("certificate ready", "ok") if certificates_ready else status("certificate needed", "attention") }}
+  {% if not self_signed %}· {{ status("CAA record ready", "ok") if caa_ready else status("check CAA", "attention") }}{% endif %}
+  · {% if relay_status.connected %}<span title="Connected to {{ relay_status.address }} since {{ relay_since | when }}">{{ status("relay connected", "attention" if relay_problems else "ok") }}</span>{% elif relay_status.error %}{{ status("not connected", "danger") }}{% else %}{{ status("connecting", "attention") }}{% endif %}
+  {% if relay_status.error %}<div class="sub">{{ relay_status.error }}</div>{% endif %}
+  {% for name, problem in relay_problems %}<div class="sub"><b>{{ name }}</b> — {{ problem }}</div>{% endfor %}
+</div>
 {% if frontend.unreachable %}<p class="card-body muted">As of its last answer: {{ frontend.unreachable }}</p>{% endif %}
 {% elif relay_status %}
 {{ empty("Nothing is offered to the relay: no app has its Internet switch on.") }}

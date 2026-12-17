@@ -58,16 +58,17 @@ func (c *StreamConn) SetWriteDeadline(t time.Time) error { return c.stream.SetWr
 
 // PipeObserver sees the start and completion of each write, including partial writes.
 type PipeObserver interface {
-	Writing(aToB bool)
+	Writing(ctx context.Context, aToB bool, n int)
 	Written(aToB bool, n int)
 }
 
 // Pipe copies until both directions finish or ctx ends.
 // EOF still allows a reply in the other direction.
-func Pipe(ctx context.Context, a, b net.Conn, observer PipeObserver) {
-	closeBoth := func() { _ = a.Close(); _ = b.Close() }
+func Pipe(parent context.Context, a, b net.Conn, observer PipeObserver) {
+	ctx, cancel := context.WithCancel(parent)
+	closeBoth := func() { cancel(); _ = a.Close(); _ = b.Close() }
 	defer closeBoth()
-	stop := context.AfterFunc(ctx, closeBoth)
+	stop := context.AfterFunc(parent, closeBoth)
 	defer stop()
 
 	var wg sync.WaitGroup
@@ -77,7 +78,10 @@ func Pipe(ctx context.Context, a, b net.Conn, observer PipeObserver) {
 			n, err := src.Read(buf)
 			if n > 0 {
 				if observer != nil {
-					observer.Writing(forward)
+					observer.Writing(ctx, forward, n)
+				}
+				if ctx.Err() != nil {
+					return
 				}
 				w, werr := dst.Write(buf[:n])
 				if observer != nil {
