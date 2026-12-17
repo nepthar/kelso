@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -207,5 +208,41 @@ func TestAgentRefusesToStartWithoutAccount(t *testing.T) {
 	}
 	if !errors.As(err, new(*refusal)) {
 		t.Fatal("a missing -acme-account must exit 2, as a refusal before changing anything")
+	}
+}
+
+func TestAgentTimeout(t *testing.T) {
+	for _, condition := range []string{"idle", "stalled write with reverse traffic"} {
+		t.Run(condition, func(t *testing.T) {
+			visitor, client := net.Pipe()
+			backend, server := net.Pipe()
+			defer client.Close()
+			defer server.Close()
+
+			done := make(chan struct{})
+			go func() {
+				pipeToBackend(context.Background(), visitor, backend, 150*time.Millisecond)
+				close(done)
+			}()
+			if condition != "idle" {
+				// The server sends data but never reads the client's write.
+				go func() { _, _ = client.Write([]byte("stalled payload")) }()
+				go func() { _, _ = io.Copy(io.Discard, client) }()
+				go func() {
+					tick := time.NewTicker(30 * time.Millisecond)
+					defer tick.Stop()
+					for range tick.C {
+						if _, err := server.Write([]byte("x")); err != nil {
+							return
+						}
+					}
+				}()
+			}
+			select {
+			case <-done:
+			case <-time.After(2 * time.Second):
+				t.Fatal("agent kept the connection open")
+			}
+		})
 	}
 }

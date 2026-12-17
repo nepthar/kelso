@@ -37,9 +37,9 @@ type Registration struct {
 	Filters  []Filter `json:"filters,omitempty"`
 }
 
-// Filter drops a new visitor connection whose address is in CIDRs (empty: any)
-// and whose server name matches Names (empty: any name of the registration),
-// before anything reaches home. ExpiresIn is in seconds; 0 never expires.
+// Filter drops new and open visitor connections whose address is in CIDRs (empty: any)
+// and whose server name matches Names (empty: any name of the registration).
+// ExpiresIn is in seconds; 0 never expires.
 type Filter struct {
 	ID        string         `json:"id"`
 	CIDRs     []netip.Prefix `json:"cidrs,omitempty"`

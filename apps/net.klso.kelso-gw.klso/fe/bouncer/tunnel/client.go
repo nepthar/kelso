@@ -600,6 +600,12 @@ func (c *Client) dial(ctx context.Context, cert *tls.Certificate) (*quic.Conn, *
 	return nil, nil, lastErr
 }
 
+const (
+	streamWindow     = 512 << 10
+	StreamsPerWindow = 64
+	connectionWindow = StreamsPerWindow * streamWindow
+)
+
 // QUICConfig is how both ends of a tunnel run it, accepting up to streams
 // streams. A visitor that stops reading leaves its stream's window unread and
 // counted against the connection's, so the connection's window holds 64
@@ -611,9 +617,9 @@ func QUICConfig(streams int64) *quic.Config {
 		MaxIdleTimeout:                 MaxIdle,
 		MaxIncomingStreams:             streams,
 		MaxIncomingUniStreams:          -1,
-		MaxStreamReceiveWindow:         512 << 10,
-		InitialConnectionReceiveWindow: 32 << 20,
-		MaxConnectionReceiveWindow:     32 << 20,
+		MaxStreamReceiveWindow:         streamWindow,
+		InitialConnectionReceiveWindow: connectionWindow,
+		MaxConnectionReceiveWindow:     connectionWindow,
 	}
 }
 
@@ -695,8 +701,7 @@ func (s *session) close(err error) {
 	})
 }
 
-// drain stops using s for registrations and closes it once its visitors
-// have gone.
+// A draining tunnel still needs filter updates for its open visitors.
 func (s *session) drain(ctx context.Context) {
 	s.drainOnce.Do(func() { close(s.draining) })
 	t := time.NewTicker(time.Second)
@@ -718,13 +723,18 @@ func (s *session) writeLoop(ctx context.Context) {
 	var sentNames []string
 	var sentGen uint64
 	retry := false // the relay checks a name only when it is sent
+	draining := s.draining
 	recheck := time.NewTicker(caaRecheck)
 	defer recheck.Stop()
 	for first := true; ; first = false {
-		if !first {
+		if !first && draining != nil {
 			s.c.checkCAA(ctx)
 		}
 		reg, gen, unchecked, changed := s.c.registration()
+		if draining == nil {
+			reg.Names = nil
+			unchecked = false
+		}
 		if first || retry || gen != sentGen || !slices.Equal(reg.Names, sentNames) {
 			if !s.send(reg) {
 				return
@@ -737,8 +747,9 @@ func (s *session) writeLoop(ctx context.Context) {
 		select {
 		case <-s.done:
 			return
-		case <-s.draining:
-			return
+		case <-draining:
+			draining = nil
+			recheck.Stop()
 		case <-changed:
 		case <-recheck.C:
 			s.c.forgetCAA()

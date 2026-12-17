@@ -35,7 +35,7 @@ func runAgent(ctx context.Context, args []string, logger *log.Logger) error {
 	keyPath := fs.String("key", "", "PEM private key for -cert (required)")
 	backend := fs.String("backend", "", "local TLS server, e.g. 127.0.0.1:8443 (required)")
 	proxyProtocol := fs.Bool("proxy-protocol", true, "send a PROXY v2 header with the visitor's address to -backend")
-	idle := fs.Duration("idle", relay.DefaultIdleTimeout, "close a connection after this long with no bytes either way (0 disables)")
+	idle := fs.Duration("idle", relay.DefaultIdleTimeout, "close a visitor connection idle or stuck this long (0 disables)")
 	acmeAccount := fs.String("acme-account", "", "ACME account URI the certificate was issued under; CAA must name it")
 	caaIssuer := fs.String("caa-issuer", "letsencrypt.org", "the only CA domain CAA may allow to issue; it must enforce validationmethods and accounturi")
 	caaResolvers := fs.String("caa-resolvers", strings.Join(caa.Public.Servers, ","), "comma-separated DNS servers (host:port) for CAA lookups")
@@ -168,5 +168,37 @@ func forward(ctx context.Context, visitor net.Conn, backend string, proxyProtoco
 			return
 		}
 	}
-	tunnel.Pipe(ctx, visitor, conn, idle, nil)
+	pipeToBackend(ctx, visitor, conn, idle)
+}
+
+func pipeToBackend(ctx context.Context, visitor, backend net.Conn, idle time.Duration) {
+	if idle == 0 {
+		tunnel.Pipe(ctx, visitor, backend, nil)
+		return
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	timer := time.AfterFunc(idle, cancel)
+	defer timer.Stop()
+	tunnel.Pipe(ctx, visitor, backend, &agentTimeout{visitor, backend, idle, timer})
+}
+
+type agentTimeout struct {
+	visitor, backend net.Conn
+	idle             time.Duration
+	timer            *time.Timer
+}
+
+func (a *agentTimeout) Writing(toBackend bool) {
+	a.timer.Reset(a.idle)
+	dst := a.visitor
+	if toBackend {
+		dst = a.backend
+	}
+	// Traffic the other way can keep resetting the idle timer during a blocked write.
+	_ = dst.SetWriteDeadline(time.Now().Add(a.idle))
+}
+
+func (a *agentTimeout) Written(_ bool, _ int) {
+	a.timer.Reset(a.idle)
 }

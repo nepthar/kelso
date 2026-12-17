@@ -136,6 +136,9 @@ func serveEcho(t *testing.T, ln net.Listener, label string, cert *tls.Certificat
 				lines := bufio.NewScanner(tc)
 				for lines.Scan() {
 					reply := fmt.Sprintf("%s|%s|%s\n", label, conn.RemoteAddr(), lines.Text())
+					if lines.Text() == "flood" {
+						reply = strings.Repeat(reply, 512)
+					}
 					for first := true; first || lines.Text() == "flood"; first = false {
 						if _, err := io.WriteString(tc, reply); err != nil {
 							return
@@ -175,6 +178,14 @@ func (v *visitor) say(msg string) (string, error) {
 		return "", errors.Join(errors.New("no reply"), v.lines.Err())
 	}
 	return v.lines.Text(), nil
+}
+
+func (v *visitor) expectClosed(t *testing.T) {
+	t.Helper()
+	_ = v.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := v.conn.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("expected relay to close the open connection, got %v", err)
+	}
 }
 
 // visit makes one round trip and returns the reply and the visitor's address.
@@ -303,6 +314,11 @@ func TestUpdatesDoNotRedial(t *testing.T) {
 		t.Fatal(err)
 	}
 	testkit.Eventually(t, "b", func() bool { return r.HasRoute("b.example.test") })
+	v, err := dialVisitor(r.TLSAddr(), "b.example.test", pki.Roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.conn.Close()
 	both := []string{"a.example.test", "b.example.test"}
 	if err := c.Set(both, []tunnel.Filter{{ID: "all-b", Names: []string{"b.example.test"}}}); err != nil {
 		t.Fatal(err)
@@ -317,6 +333,8 @@ func TestUpdatesDoNotRedial(t *testing.T) {
 	if _, _, err := visit(r.TLSAddr(), "a.example.test", pki.Roots); err != nil {
 		t.Fatalf("a filter for b affected a: %v", err)
 	}
+	v.expectClosed(t)
+	testkit.Eventually(t, "both filter drops", func() bool { return c.Status().Counters.Filtered["all-b"] == 2 })
 	if got := c.Status().ConnectedSince; !got.Equal(since) {
 		t.Fatalf("the client redialed: connected since %v, then %v", since, got)
 	}
@@ -483,6 +501,10 @@ func TestRenewedCertificateKeepsVisitors(t *testing.T) {
 			t.Fatalf("after a renewal: %+v", ns)
 		}
 	}
+	if err := c.Set([]string{"app.example.test"}, []tunnel.Filter{{ID: "block"}}); err != nil {
+		t.Fatal(err)
+	}
+	v.expectClosed(t)
 }
 
 func TestUpdatesDuringRenewalReachTheNewTunnel(t *testing.T) {
@@ -517,21 +539,28 @@ func TestUpdatesDuringRenewalReachTheNewTunnel(t *testing.T) {
 func TestStalledVisitorsDoNotStopOthers(t *testing.T) {
 	pki := testkit.New(t)
 	cert := pki.Issue(t, "stall.example.test")
-	r := startRelay(t, relay.Config{Roots: pki.Roots})
+	const stalls = 60
+	r := startRelay(t, relay.Config{Roots: pki.Roots, MaxConnsPerAddr: stalls + 1})
 	c := startClient(t, r, certPtr(cert), clientOpts{names: []string{"stall.example.test"}})
 	serveEcho(t, c, "home", cert)
 	testkit.Eventually(t, "the route", func() bool { return r.HasRoute("stall.example.test") })
-	for range relay.DefaultMaxConnsPerAddr - 1 {
+	for range stalls {
 		v, err := dialVisitor(r.TLSAddr(), "stall.example.test", pki.Roots)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer v.conn.Close()
+		if err := v.conn.NetConn().(*net.TCPConn).SetReadBuffer(16 << 10); err != nil {
+			t.Fatal(err)
+		}
 		fmt.Fprintln(v.conn, "flood") // and never read
 	}
-	time.Sleep(500 * time.Millisecond)
+	testkit.Eventually(t, "the reaper to relieve tunnel pressure", func() bool {
+		counts := c.Status().Counters
+		return counts.Connections == stalls && counts.Active == 56
+	})
 	if reply, _, err := visit(r.TLSAddr(), "stall.example.test", pki.Roots); err != nil || !strings.HasSuffix(reply, "|hello") {
-		t.Fatalf("a visitor got %q, %v while every other connection its address may open stopped reading", reply, err)
+		t.Fatalf("a visitor got %q, %v while other visitors stopped reading", reply, err)
 	}
 }
 
@@ -730,51 +759,6 @@ func TestEndedAndRefusedTunnelsCloseTheirSockets(t *testing.T) {
 		run(strings.Repeat("0", 64), refused)
 	}
 	testkit.Eventually(t, "the sockets of 10 tunnels to close", func() bool { return open() <= before+2 })
-}
-
-func TestPipeWriteDeadlineStopsReverseTrickling(t *testing.T) {
-	a1, a2 := net.Pipe()
-	b1, b2 := net.Pipe()
-	defer a2.Close()
-	defer b2.Close()
-
-	done := make(chan struct{})
-	go func() {
-		tunnel.Pipe(context.Background(), a1, b1, 150*time.Millisecond, nil)
-		close(done)
-	}()
-
-	// Write a chunk from a2 -> b2 without reading on b2 (stalls b1.Write).
-	go func() { _, _ = a2.Write([]byte("stalled payload")) }()
-	// Continuously trickle bytes in the reverse direction b2 -> a2 (reading on a2).
-	stop := make(chan struct{})
-	defer close(stop)
-	go func() {
-		buf := make([]byte, 16)
-		for {
-			if _, err := a2.Read(buf); err != nil {
-				return
-			}
-		}
-	}()
-	go func() {
-		tk := time.NewTicker(30 * time.Millisecond)
-		defer tk.Stop()
-		for {
-			select {
-			case <-stop:
-				return
-			case <-tk.C:
-				_, _ = b2.Write([]byte("x"))
-			}
-		}
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("Pipe stayed open despite stalled write direction")
-	}
 }
 
 func TestRegistrationRejectsOverflowExpiresIn(t *testing.T) {

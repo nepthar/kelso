@@ -92,7 +92,8 @@ type Relay struct {
 	wg         sync.WaitGroup
 
 	visitorsMu sync.Mutex
-	visitors   map[netip.Prefix]int // open connections
+	byAddress  map[netip.Prefix]int // includes setup and HTTP redirects
+	visitors   map[*visitor]bool
 
 	unprovenMu sync.Mutex
 	unproven   map[netip.Prefix]int // connections that have not proved the key
@@ -152,10 +153,11 @@ func New(cfg Config) (*Relay, error) {
 		slots: make(chan struct{}, cfg.MaxConns),
 		log:   cfg.Logger,
 
-		visitors: map[netip.Prefix]int{},
-		unproven: map[netip.Prefix]int{},
-		regs:     map[*registration]bool{},
-		claims:   map[string][]*registration{},
+		byAddress: map[netip.Prefix]int{},
+		visitors:  map[*visitor]bool{},
+		unproven:  map[netip.Prefix]int{},
+		regs:      map[*registration]bool{},
+		claims:    map[string][]*registration{},
 	}
 	if r.checksNames() {
 		ips := cfg.PublicIPs
@@ -271,6 +273,7 @@ func (r *Relay) Run(ctx context.Context) error {
 	r.log.Printf("relay listening: tls=%s quic=%s http=%s; homes with the key may register %s", r.TLSAddr(), r.QUICAddr(), r.HTTPAddr(), names)
 	r.spawn(func() { r.acceptTunnels(ctx) })
 	r.spawn(func() { r.acceptVisitors(ctx) })
+	r.spawn(func() { r.reap(ctx) })
 	if r.httpServer != nil {
 		r.spawn(func() {
 			l := &httpLimitListener{
@@ -411,18 +414,18 @@ func visitorKey(a netip.Addr) netip.Prefix {
 func (r *Relay) admit(from netip.Prefix) bool {
 	r.visitorsMu.Lock()
 	defer r.visitorsMu.Unlock()
-	if r.visitors[from] >= r.cfg.MaxConnsPerAddr {
+	if r.byAddress[from] >= r.cfg.MaxConnsPerAddr {
 		return false
 	}
-	r.visitors[from]++
+	r.byAddress[from]++
 	return true
 }
 
 func (r *Relay) leave(from netip.Prefix) {
 	r.visitorsMu.Lock()
 	defer r.visitorsMu.Unlock()
-	if r.visitors[from]--; r.visitors[from] == 0 {
-		delete(r.visitors, from)
+	if r.byAddress[from]--; r.byAddress[from] == 0 {
+		delete(r.byAddress, from)
 	}
 }
 
@@ -432,15 +435,15 @@ func (r *Relay) verbosef(format string, args ...any) {
 	}
 }
 
-func (r *Relay) handleVisitor(ctx context.Context, visitor net.Conn) {
+func (r *Relay) handleVisitor(ctx context.Context, conn net.Conn) {
 	refuse := func(format string, args ...any) {
 		r.stats.refused.Add(1)
-		r.verbosef("visitor %s: "+format, append([]any{visitor.RemoteAddr()}, args...)...)
-		_ = visitor.Close()
+		r.verbosef("visitor %s: "+format, append([]any{conn.RemoteAddr()}, args...)...)
+		_ = conn.Close()
 	}
-	_ = visitor.SetReadDeadline(time.Now().Add(r.cfg.SNITimeout))
-	host, hello, err := sni.Peek(visitor, sni.MaxRecordLen)
-	_ = visitor.SetReadDeadline(time.Time{})
+	_ = conn.SetReadDeadline(time.Now().Add(r.cfg.SNITimeout))
+	host, hello, err := sni.Peek(conn, sni.MaxRecordLen)
+	_ = conn.SetReadDeadline(time.Time{})
 	if err != nil {
 		refuse("%v", err)
 		return
@@ -450,12 +453,12 @@ func (r *Relay) handleVisitor(ctx context.Context, visitor net.Conn) {
 		refuse("no home for %q", host)
 		return
 	}
-	src := visitor.RemoteAddr().(*net.TCPAddr).AddrPort()
-	dst := visitor.LocalAddr().(*net.TCPAddr).AddrPort()
+	src := conn.RemoteAddr().(*net.TCPAddr).AddrPort()
+	dst := conn.LocalAddr().(*net.TCPAddr).AddrPort()
 	if f := a.match(src.Addr().Unmap(), host, time.Now()); f != nil {
 		f.dropped.Add(1)
 		r.stats.filtered.Add(1)
-		_ = visitor.Close()
+		_ = conn.Close()
 		return
 	}
 	header, err := proxyproto.Encode(src, dst)
@@ -481,26 +484,21 @@ func (r *Relay) handleVisitor(ctx context.Context, visitor net.Conn) {
 		return
 	}
 
+	v := &visitor{addr: src, host: host, reg: reg, conn: conn, home: home, stats: &r.stats, start: time.Now()}
+	v.Written(true, len(hello))
 	reg.connections.Add(1)
 	reg.active.Add(1)
 	r.stats.total.Add(1)
 	r.stats.active.Add(1)
-	reg.bytesIn.Add(uint64(len(hello)))
-	r.stats.bytesIn.Add(int64(len(hello)))
-	start := time.Now()
+	r.visitorsMu.Lock()
+	r.visitors[v] = true
+	r.visitorsMu.Unlock()
 	r.verbosef("visitor %s -> %s connected", src, host)
-	in, out := tunnel.Pipe(ctx, visitor, home, r.cfg.IdleTimeout, func(toHome bool, n int) {
-		if toHome {
-			reg.bytesIn.Add(uint64(n))
-			r.stats.bytesIn.Add(int64(n))
-		} else {
-			reg.bytesOut.Add(uint64(n))
-			r.stats.bytesOut.Add(int64(n))
-		}
-	})
+	tunnel.Pipe(ctx, conn, home, v)
+	r.untrack(v)
 	reg.active.Add(-1)
 	r.stats.active.Add(-1)
-	r.verbosef("visitor %s -> %s disconnected in=%d out=%d dur=%s", src, host, int64(len(hello))+in, out, time.Since(start).Round(time.Millisecond))
+	r.verbosef("visitor %s -> %s disconnected in=%d out=%d dur=%s", src, host, v.toHome.bytes.Load(), v.toVisitor.bytes.Load(), time.Since(v.start).Round(time.Millisecond))
 }
 
 type httpLimitListener struct {

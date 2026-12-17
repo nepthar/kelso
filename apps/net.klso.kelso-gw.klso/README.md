@@ -423,12 +423,9 @@ or reach it only over a VPN.
 - **Lockdowns a stranger can cause.** Anyone who sends enough failures
   keeps an app, or domain account sign-in, closed to the internet. The LAN
   still gets in.
-- **Ending connections that should not stay open.** A Bouncer relay checks its
-  filters only when a visitor connects, and about 64 stalled visitors can hold
-  up a home's others until they time out. Have the relay keep what it knows
-  about each visitor in one place, and check them all every second: close any
-  that are idle, stuck, or blocked since they connected. A lockdown should end
-  an app's open internet connections too, at the relay and at the gateway.
+- **Ending connections on lockdown.** Bouncer checks open connections against
+  its filters every second. The gateway still needs to send app lockdowns
+  to Bouncer and end the app's open internet requests locally.
 - **Passcodes that expire.** The minimum is six characters, the one secret
   here short enough to guess. Expire a passcode after a time set by its
   length: the shorter, the sooner.

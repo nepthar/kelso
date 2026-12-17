@@ -210,11 +210,11 @@ docker run -d --name bouncer-agent --restart unless-stopped --network host \
 
 ### Filters and limits
 
-A home can send filters with its names: each drops new visitor connections
-from a set of CIDRs (or any address) for some or all of its names, optionally
-for a number of seconds, before anything reaches home. Filters only ever
-apply to the names of the tunnel that sent them, and the relay reports how
-many connections each one dropped. The relay keeps names and filters in
+A home can send filters with its names. Each filter covers a set of CIDRs
+(or any address) and some or all of the tunnel's names. It can expire after
+a number of seconds. The relay checks new visitors before forwarding them
+and checks open connections once a second. It reports both kinds of drops
+in the filter's count. The relay keeps names and filters in
 memory; after a relay restart, homes reconnect and send them again.
 
 When two tunnels claim the same name the newer one gets it, the older one is
@@ -235,8 +235,15 @@ take over or close existing ones.
 Visitors that stop reading can make the relay hold up to 32 MiB for each
 tunnel. With the default limits and one tunnel, the relay stays under 128 MB
 with every connection taken by such visitors; allow more memory if you raise
-`-max-conns`. Around 64 of them, from at least two addresses, can hold up that
-tunnel's other visitors until `-idle` closes them.
+`-max-conns`.
+
+Once a second the relay closes idle connections and those with a write
+stuck in either direction for `-idle`. It also estimates how much of each
+tunnel's receive window stalled visitors could be using. It counts a write
+to a visitor blocked for at least a second as a full 512 KiB stream, even
+if less is queued. Above 56 such visitors it closes the longest-stalled
+first until 56 remain, leaving an estimated 4 MiB for other traffic.
+This check and filters still apply with `-idle 0`.
 
 The relay logs its start, homes coming and going, the names each serves or is
 refused, and a stats line for each interval with visitors. `-verbose` adds a
@@ -255,7 +262,7 @@ line for every visitor, with their address.
 | `-public-ip` | detected | comma-separated public addresses DNS must point to, with `-allow-suffix` |
 | `-caa-resolvers` | public | comma-separated DNS servers for CAA lookups, with `-allow-suffix` |
 | `-sni-timeout` | `5s` | time a visitor has to send its ClientHello |
-| `-idle` | `2m` | close a visitor connection idle this long (`0` disables) |
+| `-idle` | `2m` | close a visitor connection idle or stuck this long (`0` disables) |
 | `-stats-interval` | `1h` | log traffic stats this often, when there were any visitors (`0` disables) |
 | `-verbose` | `false` | log every visitor connection |
 | `-max-conns` | `512` | concurrent visitor connections |
@@ -275,7 +282,7 @@ line for every visitor, with their address.
 | `-caa-issuer` | `letsencrypt.org` | the only CA that CAA may allow to issue; it must enforce `validationmethods` and `accounturi` |
 | `-caa-resolvers` | public | comma-separated DNS servers for CAA lookups |
 | `-skip-caa` | `false` | register names without checking CAA |
-| `-idle` | `2m` | close a connection idle this long (`0` disables) |
+| `-idle` | `2m` | close a visitor connection idle or stuck this long (`0` disables) |
 
 Both read `BOUNCER_KEY` from the environment and remove it; there is no flag
 for it.
