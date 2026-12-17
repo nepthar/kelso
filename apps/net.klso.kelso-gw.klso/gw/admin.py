@@ -628,7 +628,7 @@ def build_admin(gw) -> FastAPI:
       request,
       "domain_accounts.html",
       status,
-      title="Accounts",
+      title="Domain accounts",
       here=ACCOUNTS,
       error=error,
       rows=store.domain_accounts(),

@@ -270,7 +270,7 @@ Seven pages:
   there. A visitor from the LAN always gets them. [The sign-in protocol](../../docs/sign-in.md#the-lan-and-the-internet)
   says how a request is sorted. An app served to the internet before this
   switch existed is not served there until you turn it on.
-- **Accounts**: every domain account, with deactivate and delete. A
+- **Domain accounts**: every one, with deactivate and delete. A
   deactivated one is signed out everywhere and cannot sign in; its grants are
   kept. An account's own page has its owner, a button that makes a new
   password and shows it once, and its grants. A new domain account's first

@@ -422,19 +422,19 @@ def test_sweep_skips_failing_app_and_still_ends_others(gateway, visitor, kelsod)
   )
   gateway.store.put_grant(aid, other_app, "alice")
   gateway.store.q(
-    "INSERT INTO app_sessions (id, session_id, app, host) VALUES (?, NULL, ?, ?)",
+    "INSERT INTO app_sessions (id, visitor_session_id, app, host) VALUES (?, NULL, ?, ?)",
     "fail-1",
     STORAGE,
     HOST,
   )
   gateway.store.q(
-    "INSERT INTO app_sessions (id, session_id, app, host) VALUES (?, NULL, ?, ?)",
+    "INSERT INTO app_sessions (id, visitor_session_id, app, host) VALUES (?, NULL, ?, ?)",
     "fail-2",
     STORAGE,
     HOST,
   )
   gateway.store.q(
-    "INSERT INTO app_sessions (id, session_id, app, host) VALUES (?, NULL, ?, ?)",
+    "INSERT INTO app_sessions (id, visitor_session_id, app, host) VALUES (?, NULL, ?, ?)",
     "ok-1",
     other_app,
     "other.example.com",
@@ -575,7 +575,7 @@ def test_an_app_session_follows_its_routes_new_name(gateway):
 def test_an_end_that_never_works_does_not_hold_up_the_others(gateway, kelsod):
   for asid in ("a-bad", "b", "c"):
     gateway.store.q(
-      "INSERT INTO app_sessions (id, session_id, app, host) VALUES (?, NULL, ?, ?)",
+      "INSERT INTO app_sessions (id, visitor_session_id, app, host) VALUES (?, NULL, ?, ?)",
       asid,
       STORAGE,
       HOST,
