@@ -86,7 +86,7 @@ class _FakeKelsoGw:
     token = (headers or {}).get("Authorization", "")
     self.calls.append((method, path, json if params is None else params, token))
     if path.startswith(("/api/requests", "/api/rules")):
-      return self._live(method, path, json)
+      return self._live(method, path, json, params)
     if method == "GET" and path == "/api/routes":
       return _resp(
         200,
@@ -125,8 +125,10 @@ class _FakeKelsoGw:
         return _resp(200, {"ok": True})
     return _resp(404, {"error": "not found"})
 
-  def _live(self, method: str, path: str, body: dict | None):
+  def _live(self, method: str, path: str, body: dict | None, params: dict | None):
     if path == "/api/requests":
+      if (params or {}).get("address") == "nope":
+        return _resp(400, {"error": "nope is not an address or a range."})
       return _resp(200, {"cursor": "7", "requests": [REQUEST]})
     if path == "/api/rules":
       if method == "GET":
@@ -135,6 +137,8 @@ class _FakeKelsoGw:
       self.rules[rule["id"]] = rule
       return _resp(201, rule | ({"problem": self.problem} if self.problem else {}))
     if path == "/api/rules/preview":
+      if body["when"].get("path") == "/a//b":
+        return _resp(400, {"error": "/a//b can be read as more than one path"})
       return _resp(200, PREVIEW)
     rule = self.rules[path.split("/")[3]]
     if rule["state"] == "ended":
@@ -165,6 +169,7 @@ PREVIEW = {
   "hosts": {"photos.home.example": 3},
   "sample": [REQUEST],
   "summary": SUMMARY,
+  "hint": "",
 }
 RULE = {
   "id": "r-1a2b3c4d",
@@ -173,9 +178,8 @@ RULE = {
   "expires_at": "2026-12-15T11:00:00Z",
   "ended_at": None,
   "ended_by": None,
+  "taken": True,
   "hits": 3,
-  "relay": "off",
-  "relay_drops": 0,
 }
 WHEN = {"addresses": ["203.0.113.0/24"], "path": "/wp-", "path_is": "prefix"}
 
@@ -395,6 +399,30 @@ def test_gateway_block_previews_and_asks_before_adding_a_rule(host, monkeypatch)
   assert stored.returncode == 1
   assert f"Blocked as {RULE['id']}" in stored.stdout
   assert f"stored {RULE['id']}, but it blocks nothing yet" in stored.stderr
+
+  fake.rules[RULE["id"]]["taken"] = False
+  assert "not sent" in _ok(host, "gateway", "rules")
+
+
+@pytest.mark.parametrize(
+  "argv, problem",
+  [
+    (["preview", "--path", "/a//b"], "more than one path"),
+    (["block", "--path", "/a//b"], "more than one path"),
+    (["requests", "--address", "nope"], "nope is not an address"),
+  ],
+)
+def test_gateway_exits_2_when_the_gateway_refuses_the_input(
+  host, monkeypatch, argv, problem
+):
+  fake = _fake_gw(monkeypatch)
+  _ok(host, "load", GATEWAY_APP)
+
+  refused = host.run("gateway", *argv)
+
+  assert refused.returncode == 2
+  assert problem in refused.stderr
+  assert not fake.rules
 
 
 def test_gateway_tables_escape_what_a_visitor_sent(host, monkeypatch):

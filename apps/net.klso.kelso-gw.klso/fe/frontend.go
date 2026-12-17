@@ -132,7 +132,7 @@ func (f *Frontend) serve(ls listeners) func(context.Context) {
 	}
 	tunnelsCtx, stopTunnels := context.WithCancel(context.Background())
 	fromRelay := &relayListener{conns: make(chan net.Conn), closed: make(chan struct{})}
-	f.tunnels.serve = fromRelay.take
+	f.tunnels.serve, f.tunnels.dropped = fromRelay.take, f.relayDropped
 	go f.tunnels.run(tunnelsCtx, &f.routing)
 
 	go relayed.Serve(tls.NewListener(fromRelay, visitorTLS))
@@ -435,8 +435,7 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 	}
 	now := time.Now()
 	if rl := rt.blockedBy(v, now); rl != nil {
-		rl.count.hits.Add(1)
-		rl.count.last.Store(now.UnixNano())
+		rl.count.add(1, now)
 		v.entry.Rule = rl.id
 		http.Error(w, blockedPage, http.StatusForbidden)
 		return

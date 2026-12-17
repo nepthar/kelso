@@ -9,8 +9,10 @@ import json
 import re
 import secrets
 import time
+import unicodedata
 
 import frontend
+import throttle
 
 import apps
 
@@ -29,6 +31,12 @@ class NotFound(LookupError): ...
 
 
 class Conflict(Exception): ...
+
+
+WHY_64 = (
+  "An IPv6 address is blocked with its whole /64, since one visitor can usually "
+  "pick any address in it. To block one address alone, write it with /128."
+)
 
 
 def rfc3339(t: float | None) -> str | None:
@@ -67,7 +75,14 @@ def normalise(when) -> dict:
     nets = []
     for address in addresses:
       try:
-        nets.append(str(ipaddress.ip_network(address, strict=False)))
+        if "%" in address:
+          raise ValueError
+        key = throttle.address_key(address)
+        net = ipaddress.ip_network(key, strict=False)
+        mapped = getattr(net.network_address, "ipv4_mapped", None)
+        if mapped and net.prefixlen >= 96:
+          net = ipaddress.ip_network((mapped, net.prefixlen - 96))
+        nets.append(str(net))
       except ValueError:
         raise ValueError(
           f"{address} is not an address or a range such as 203.0.113.0/24."
@@ -83,8 +98,13 @@ def normalise(when) -> dict:
     found["methods"] = methods
   path, path_is = _text(when, "path"), _text(when, "path_is")
   if path:
-    if not path.startswith("/") or any(c.isspace() for c in path):
-      raise ValueError("A path starts with / and has no spaces, such as /wp-login.php.")
+    if not path.startswith("/") or any(
+      c.isspace() or unicodedata.category(c) == "Cc" for c in path
+    ):
+      raise ValueError(
+        "A path starts with / and has no spaces or control characters, such as"
+        " /wp-login.php."
+      )
     if "?" in path:
       raise ValueError("A path has no query (?...): rules do not match the query.")
     # The frontend decodes a path once; what it then means must be what it says.
@@ -166,11 +186,10 @@ def _shown(row, now: float, live: dict) -> dict:
     "ended_at": rfc3339(row["ended_at"]),
     "ended_by": row["ended_by"],
     "state": state,
-    # The frontend counts only the rules it has.
+    # Whether the frontend has it: until then it blocks nothing.
+    "taken": row["id"] in live if state == "active" else None,
     "hits": here.get("hits", 0) if state == "active" else None,
     "last": here.get("last"),
-    "relay": here.get("relay", "not sent") if state == "active" else "",
-    "relay_drops": here.get("relay_drops", 0) if state == "active" else None,
   }
 
 
@@ -195,13 +214,14 @@ def _one(gw, rid: str) -> dict:
 
 async def preview(gw, when) -> dict:
   when = normalise(when)
+  has_64 = any(a.endswith("/64") for a in when.get("addresses", ()))
   try:
     found = await asyncio.to_thread(
       gw.frontend.call, "POST", "/rules/preview", {"when": when}
     )
   except frontend.Refused as e:
     raise ValueError(str(e)) from e
-  return found | {"summary": summary(when)}
+  return found | {"summary": summary(when), "hint": WHY_64 if has_64 else ""}
 
 
 # Returns the rule and, when the frontend did not take it, why.

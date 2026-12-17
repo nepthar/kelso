@@ -530,12 +530,18 @@ func TestRelayNeedsCAA(t *testing.T) {
 
 func TestRelayGoneAndBack(t *testing.T) {
 	w := newWays(t, map[string][]string{"example.com": {goodCAA}})
-	doc := w.doc("open.example.com")
-	doc.Rules = []ruleDoc{{ID: "r-1", When: whenDoc{Addresses: []string{"198.51.100.0/24"}}}}
+	doc := w.doc("open.example.com", "tlsapp.example.com")
+	doc.Rules = []ruleDoc{{ID: "r-1", When: whenDoc{Hosts: []string{"tlsapp.example.com"}}}}
 	w.mustPush(doc)
-	testkit.Eventually(t, "the relay accepting open and the rule", func() bool {
-		return w.relay.HasRoute("open.example.com") && w.ruleStatus("r-1")["relay"] == "active"
-	})
+	dropped := func(total float64) {
+		t.Helper()
+		testkit.Eventually(t, "the routes", func() bool { return w.relay.HasRoute("open.example.com") && w.relay.HasRoute("tlsapp.example.com") })
+		if _, _, err := w.getVia(w.throughRelay(false, ""), "https://tlsapp.example.com/"); err == nil {
+			t.Error("the relay passed on a visitor its filter drops")
+		}
+		testkit.Eventually(t, "the drop counted", func() bool { return w.ruleStatus("r-1")["hits"] == total })
+	}
+	dropped(1)
 
 	var lanFailures, lanRequests atomic.Int64
 	ctx, cancel := context.WithCancel(context.Background())
@@ -561,14 +567,11 @@ func TestRelayGoneAndBack(t *testing.T) {
 		rs := w.status()["relay"].(map[string]any)
 		return rs["connected"] == false && rs["error"] != ""
 	})
-	if s := w.ruleStatus("r-1"); s["relay"] != "pending" {
-		t.Errorf("a rule while the relay is away: %v", s)
-	}
 	w.startRelay(w.quic)
-	testkit.Eventually(t, "the tunnel and the rule back, with no push", func() bool {
-		return w.relay.HasRoute("open.example.com") && w.status()["relay"].(map[string]any)["connected"] == true &&
-			w.ruleStatus("r-1")["relay"] == "active"
+	testkit.Eventually(t, "the tunnel back, with no push", func() bool {
+		return w.relay.HasRoute("open.example.com") && w.status()["relay"].(map[string]any)["connected"] == true
 	})
+	dropped(2)
 	if resp, _, err := w.getVia(w.throughRelay(false, ""), "https://open.example.com/back"); err != nil || resp.StatusCode != 200 {
 		t.Errorf("through the relay again: %v %v", resp, err)
 	}

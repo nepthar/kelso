@@ -2,12 +2,14 @@ import argparse
 import json
 import sys
 import unicodedata
+from contextlib import contextmanager
 from typing import Any
 
 from tabulate import tabulate
 
 from kelso.cli.confirm import Refused, confirm
 from kelso.lib.gateways import KelsoGatewayProvider, get_gateway_provider
+from kelso.lib.gateways.base import GatewayProviderRefused
 from kelso.lib.kelso import KelsoCtx
 
 LASTS = ("1h", "24h", "7d", "forever")
@@ -178,6 +180,16 @@ def _requests_table(entries: list[dict[str, Any]]) -> str:
   return tabulate(rows, headers=headers, tablefmt="simple")
 
 
+# Input the gateway refuses exits 2, as one refused here does.
+@contextmanager
+def _refusals():
+  try:
+    yield
+  except GatewayProviderRefused as e:
+    raise Refused(str(e)) from e
+
+
+@_refusals()
 def run_requests(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if args.limit is not None and not 1 <= args.limit <= 1000:
     raise Refused("--limit must be between 1 and 1000.")
@@ -210,13 +222,11 @@ def run_rules(args: argparse.Namespace, ctx: KelsoCtx) -> None:
       r["id"],
       _plain(r["summary"]),
       _until(r),
-      r["hits"],
-      r["relay_drops"],
-      r["relay"],
+      "not sent" if r["taken"] is False else r["hits"],
     )
     for r in rules
   ]
-  headers = ["ID", "RULE", "UNTIL", "BLOCKED", "AT RELAY", "RELAY"]
+  headers = ["ID", "RULE", "UNTIL", "BLOCKED"]
   print(tabulate(rows, headers=headers, tablefmt="simple"))
 
 
@@ -230,6 +240,8 @@ def _until(rule: dict[str, Any]) -> str:
 
 def _describe_preview(preview: dict[str, Any], *, file=None) -> None:
   print(_plain(preview["summary"]), file=file)
+  if preview["hint"]:
+    print(_plain(preview["hint"]), file=file)
   since = f" since {_time(preview['oldest'])}" if preview["oldest"] else ""
   print(
     f"Of {preview['examined']} recent requests from the internet{since}, it "
@@ -241,6 +253,7 @@ def _describe_preview(preview: dict[str, Any], *, file=None) -> None:
     print(_requests_table(preview["sample"]), file=file)
 
 
+@_refusals()
 def run_preview(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   preview = _provider(ctx, args.provider).preview_rule(_when(args))
   if args.json:
@@ -249,6 +262,7 @@ def run_preview(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     _describe_preview(preview)
 
 
+@_refusals()
 def run_block(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   when = _when(args)
   provider = _provider(ctx, args.provider)

@@ -37,6 +37,7 @@ def test_live_shows_new_requests_from_the_frontend(gateway, admin, fake_frontend
   assert first["rows"][0] == {
     "time": "2026-12-15T10:00:00Z",
     "address": "10.0.0.9",
+    "block": "10.0.0.9",
     "blockable": False,
     "from": "LAN",
     "host": "a.example.com",
@@ -64,6 +65,13 @@ def test_live_shows_new_requests_from_the_frontend(gateway, admin, fake_frontend
   fake_frontend.down = True
   down = admin.get("/admin/live/requests?after=first:3")
   assert down.status_code == 502 and "did not answer" in down.json()["error"]
+
+
+def test_blocking_an_ipv6_visitor_starts_from_its_64(admin, fake_frontend):
+  client = "2600:100e:b03f:4298::b599"
+  fake_frontend.requests = [recent(1, "/", "internet", "relay", client)]
+  [row] = admin.get("/admin/live/requests").json()["rows"]
+  assert (row["address"], row["block"]) == (client, "2600:100e:b03f:4298::/64")
 
 
 def test_asking_for_requests_is_not_the_admin_using_the_page(gateway, admin):
