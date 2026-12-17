@@ -13,8 +13,7 @@ panel.addEventListener("click", event => {
 
 function busy() {
   return document.hidden || document.querySelector("dialog[open]") ||
-    panel.querySelector(":focus-visible") || !window.getSelection().isCollapsed ||
-    panel.querySelector("details[open]");
+    panel.querySelector(":focus-visible:not(summary)") || !window.getSelection().isCollapsed;
 }
 window.poll(async signal => {
   if (busy()) return;
@@ -24,12 +23,19 @@ window.poll(async signal => {
     if (!response.ok) throw new Error(response.statusText);
     const html = await response.text();
     if (busy()) return;
-    const scroll = Array.from(panel.querySelectorAll(".scroll"), el => [el.scrollLeft, el.scrollTop]);
+    const scroll = new Map(Array.from(panel.querySelectorAll(".scroll"), el => [el.id, [el.scrollLeft, el.scrollTop]]));
+    const open = Array.from(panel.querySelectorAll("details[open]"), el => el.id);
+    const focused = panel.querySelector("summary:focus")?.parentElement.id;
     panel.innerHTML = html;
     panel.querySelectorAll("[data-address]").forEach(window.shortenAddress);
-    panel.querySelectorAll(".scroll").forEach((el, i) => { if (scroll[i]) el.scrollTo(...scroll[i]); });
+    for (const id of open) {
+      const section = document.getElementById(id);
+      if (section) section.open = true;
+    }
+    if (focused) document.getElementById(focused)?.querySelector("summary").focus({preventScroll: true});
+    for (const [id, position] of scroll) document.getElementById(id)?.scrollTo(...position);
     stamp.textContent = "Updated " + new Date().toLocaleTimeString();
   } catch {
-    stamp.textContent = "Unable to update. Retrying…";
+    if (!signal.aborted) stamp.textContent = "Unable to update. Retrying…";
   }
 }, 5000, false);

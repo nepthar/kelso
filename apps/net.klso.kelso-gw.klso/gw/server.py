@@ -188,12 +188,8 @@ class Gateway:
     async with self._pushing:
       if await asyncio.to_thread(self.frontend.stale) or locked:
         await self._push_locked(resync=True)
-    self.metrics.sample_relay(
-      time.time(),
-      (self.frontend.status or {}).get("relay")
-      if not self.frontend.unreachable
-      else None,
-    )
+    if not self.frontend.unreachable:
+      self.metrics.sample_relay(time.time(), (self.frontend.status or {}).get("relay"))
 
   async def follow_frontend(self) -> None:
     while True:

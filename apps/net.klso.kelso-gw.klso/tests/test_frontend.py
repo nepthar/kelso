@@ -3,7 +3,7 @@ import json
 import os
 import signal
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import frontend
 import pytest
@@ -167,13 +167,17 @@ def test_a_resync_the_frontend_missed_is_no_saved_change(gateway, fake_frontend)
   assert fake_frontend.config["hosts"] == []
 
 
-def test_a_route_stored_under_the_sign_in_name_is_left_out(gateway, fake_frontend):
+def test_a_route_stored_under_the_sign_in_name_is_left_out(
+  gateway, fake_frontend, admin
+):
   gateway.store.put_route(
     "home", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", None, "kelso"
   )
   add_mealie(gateway)
   asyncio.run(gateway.push())
   assert set(hosts(fake_frontend)) == {"mealie.example.com"}
+  rows = admin.get("/admin/live/requests").json()["routes"]
+  assert [r["host"] for r in rows] == ["home.example.com", "mealie.example.com"]
 
 
 def test_a_restarted_frontend_is_sent_the_config_again(gateway, fake_frontend):
@@ -230,10 +234,13 @@ def test_drained_counts_are_counted_once_and_again_when_the_ack_is_lost(
 
 
 class _Control(BaseHTTPRequestHandler):
+  protocol_version = "HTTP/1.1"
+  ports: list
   fake: FakeFrontend
   keys: list
 
   def _answer(self):
+    self.ports.append(self.client_address[1])
     self.keys.append(self.headers.get("Authorization"))
     length = int(self.headers.get("Content-Length") or 0)
     payload = json.loads(self.rfile.read(length)) if length else None
@@ -253,9 +260,9 @@ class _Control(BaseHTTPRequestHandler):
 
 
 def test_the_link_key_goes_with_every_call_over_http(monkeypatch):
-  fake, keys = FakeFrontend(), []
-  handler = type("Handler", (_Control,), {"fake": fake, "keys": keys})
-  server = HTTPServer(("127.0.0.1", 0), handler)
+  fake, keys, ports = FakeFrontend(), [], []
+  handler = type("Handler", (_Control,), {"fake": fake, "keys": keys, "ports": ports})
+  server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
   threading.Thread(target=server.serve_forever, daemon=True).start()
   monkeypatch.setattr(frontend, "CONTROL", server.server_address)
   try:
@@ -264,6 +271,7 @@ def test_the_link_key_goes_with_every_call_over_http(monkeypatch):
     assert ours.stale() is False and ours.status["instance"] == "first"
     assert ours.drain()["batch"] == "batch-1"
     assert keys == [f"Bearer {LINK_KEY}"] * 3
+    assert len(set(ports)) == 1
 
     other = frontend.Frontend("not-the-key")
     assert "link key" in other.push({"hosts": []})

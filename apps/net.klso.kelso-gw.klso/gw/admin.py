@@ -174,6 +174,7 @@ def _rule_row(rule: dict) -> dict:
 
 def build_admin(gw) -> FastAPI:
   app_web = gw.web
+  app_web.templates.env.globals["duration_labels"] = rules.DURATION_LABELS
   store = gw.store
   routes = gw.routes
   kelsod = gw.kelsod
@@ -363,6 +364,8 @@ def build_admin(gw) -> FastAPI:
     for app in routes.loaded().values():
       access = store.access(app.id)
       for host, route in app.routes.items():
+        if host == cfg.auth_host:
+          continue
         hosts.append(
           {
             "host": host,
@@ -418,7 +421,7 @@ def build_admin(gw) -> FastAPI:
         gw,
         _when_from_form(form),
         str(form.get("note") or ""),
-        str(form.get("lasts") or "1h"),
+        str(form.get("lasts") or ("keep" if rid else "1h")),
         "admin",
         edit_id=rid,
       )
@@ -454,7 +457,7 @@ def build_admin(gw) -> FastAPI:
     store.end_visitor_session(sid)
     return _done("/admin/status")
 
-  def _route_groups(loaded_apps, counts) -> list[RouteGroup]:
+  def _route_groups(loaded_apps, counts, tokens) -> list[RouteGroup]:
     by_maker: dict[str, list] = {}
     for app in sorted(loaded_apps.values(), key=lambda a: a.name):
       row = (app, store.access(app.id), counts.get(app.id, 0))
@@ -462,7 +465,7 @@ def build_admin(gw) -> FastAPI:
     groups = []
     addresses = {
       token["name"]: token["address"]
-      for token in store.tokens()
+      for token in tokens
       if token["scope"] in ("routes", "all")
     }
     for name in sorted(
@@ -519,12 +522,13 @@ def build_admin(gw) -> FastAPI:
       found[app.id] = (reached + gateways, problems)
     return found
 
-  def _kelso_makers():
-    return {"kelso"} | {t["name"] for t in store.tokens() if t["address"]}
+  def _kelso_makers(tokens):
+    return {"kelso"} | {t["name"] for t in tokens if t["address"]}
 
   def _routes_page(request, error="", status=200, *, web=False):
     loaded_apps = routes.loaded()
     counts = store.grant_counts()
+    tokens = store.tokens()
     return _admin_page(
       request,
       "routes.html",
@@ -533,12 +537,14 @@ def build_admin(gw) -> FastAPI:
       here="/admin/web-routes" if web else "/admin/routes",
       web=web,
       error=error or gw.frontend.error,
-      groups=_route_groups(loaded_apps, counts),
-      kelso_makers=_kelso_makers(),
+      groups=_route_groups(loaded_apps, counts, tokens),
+      kelso_makers=set() if web else _kelso_makers(tokens),
       routed=len(loaded_apps)
       if web
       else sum(len(a.routes) for a in loaded_apps.values()),
-      left=sorted((set(store.all_access()) | set(counts)) - set(loaded_apps)),
+      left=[]
+      if web
+      else sorted((set(store.all_access()) | set(counts)) - set(loaded_apps)),
       auth_host=cfg.auth_host,
       ways_in=_ways_in(loaded_apps) if web else {},
       lockdowns={
@@ -671,10 +677,13 @@ def build_admin(gw) -> FastAPI:
   @admin.post("/admin/routes/delete")
   async def delete_routes(request: Request, app: str = Form()):
     rows = list(store.app_routes(app))
-    managed = _kelso_makers()
+    managed = _kelso_makers(store.tokens())
     if any(row["made_by"] in managed for row in rows):
       return _routes_page(
-        request, "Kelso manages these routes. You can pause them here.", 400
+        request,
+        "Kelso manages these routes. You can pause them here. "
+        "For a stale route, run `kelso route remove <subdomain> --provider <tag>` on the host that registered it.",
+        400,
       )
     for row in rows:
       store.delete_route(row["subdomain"])

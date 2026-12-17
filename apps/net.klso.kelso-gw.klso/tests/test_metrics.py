@@ -173,6 +173,18 @@ def test_status_minute_and_latest_auth_results(gateway, admin):
   assert "192.0.2.0<" not in page
 
 
+def test_relay_history_survives_a_missed_poll(gateway, fake_frontend):
+  fake_frontend.relay = {"active": 7}
+  asyncio.run(gateway.sync_frontend())
+  fake_frontend.down = True
+  asyncio.run(gateway.sync_frontend())
+  assert gateway.metrics.relay_graph(time.time()).peak == 7
+  fake_frontend.down = False
+  fake_frontend.relay = None
+  asyncio.run(gateway.sync_frontend())
+  assert gateway.metrics.relay_graph(time.time()).peak == 0
+
+
 def test_app_login_results_share_the_auth_log(gateway, admin, fake_frontend):
   now = int(time.time())
   fake_frontend.rows = [row(count=5)]

@@ -164,7 +164,7 @@ class App:
 
   @property
   def name(self):
-    return self.own_subdomain or self.id.rsplit(".", 1)[-1]
+    return app_name(self.id)
 
   @property
   def own_subdomain(self):
@@ -288,7 +288,9 @@ def _plain(part: str) -> bool:
 
 
 def app_name(app_id: str) -> str:
-  return App(app_id).name
+  return (
+    app_id.removeprefix(OWN) if app_id.startswith(OWN) else app_id.rsplit(".", 1)[-1]
+  )
 
 
 # The frontend refuses its whole config over one host or upstream it cannot read.

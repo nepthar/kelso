@@ -84,6 +84,8 @@ if (dialog) {
   function mode(id) {
     const keep = form.elements.lasts.querySelector('[value="keep"]');
     keep.hidden = keep.disabled = !id;
+    const until = id && document.getElementById(id)?.dataset.until;
+    keep.textContent = until ? "Keep current expiration (" + until + ")" : "Keep current expiration";
     form.action = id ? "/admin/rules/" + encodeURIComponent(id) + "/edit" : "/admin/rules";
     document.getElementById("block-title").textContent = id ? "Edit rule " + id : "Block requests";
     go.textContent = id ? "Save changes" : "Block";

@@ -45,22 +45,46 @@ if (requests) {
     latest = routes;
     renderTraffic();
   }
+  const byHost = new Map();
+  function routeRow(host) {
+    const tr = document.createElement("tr");
+    const link = document.createElement("a");
+    link.href = "https://" + host + "/";
+    link.textContent = host;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    const name = cell("", "name");
+    name.append(link);
+    tr.append(name, cell("", "mono rate"), cell(""), cell(""), cell("", "mono muted"), cell(""));
+    byHost.set(host, tr);
+    return tr;
+  }
   function renderTraffic() {
     latest.sort(order);
-    traffic.replaceChildren(...latest.map(r => {
-      const tr = document.createElement("tr");
-      const link = document.createElement("a");
-      link.href = "https://" + r.host + "/";
-      link.textContent = r.host;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      const host = cell("", "name");
-      host.append(link);
-      const rate = cell(r.rate == null ? "—" : number.format(r.rate), "mono rate");
-      if (!r.rate) rate.classList.add("muted");
-      tr.append(host, rate, cell(r.app), cell(r.state || "—"), cell(r.destination, "mono muted"), cell(r.maker || "—"));
-      return tr;
-    }));
+    const hosts = new Set(latest.map(r => r.host));
+    for (const [host, tr] of byHost) {
+      if (hosts.has(host)) continue;
+      tr.remove();
+      byHost.delete(host);
+    }
+    // Keep links and selections intact while someone uses the table.
+    const selection = window.getSelection();
+    const interacting = traffic.matches(":focus-within, :active") ||
+      (!selection.isCollapsed && traffic.contains(selection.anchorNode));
+    latest.forEach((r, i) => {
+      const tr = byHost.get(r.host) || routeRow(r.host);
+      const values = [r.rate == null ? "—" : number.format(r.rate), r.app, r.state || "—", r.destination, r.maker || "—"];
+      values.forEach((text, j) => {
+        const td = tr.cells[j + 1];
+        if (td.textContent !== text) td.textContent = text;
+      });
+      tr.cells[1].classList.toggle("muted", !r.rate);
+      if (interacting) {
+        if (!tr.isConnected) traffic.append(tr);
+      } else if (traffic.rows[i] !== tr) {
+        traffic.insertBefore(tr, traffic.rows[i] || null);
+      }
+    });
   }
   async function more(signal) {
     const url = requests.dataset.from + (after === null ? "" : `&after=${after}`);

@@ -646,11 +646,15 @@ class Store:
     if not token:
       return False
     now = time.time()
-    self.q("DELETE FROM admin_sessions WHERE last_seen < ?", now - ADMIN_SECONDS)
     if not slide:
       return bool(
-        self.one("SELECT 1 FROM admin_sessions WHERE cookie_hash = ?", digest(token))
+        self.one(
+          "SELECT 1 FROM admin_sessions WHERE cookie_hash = ? AND last_seen >= ?",
+          digest(token),
+          now - ADMIN_SECONDS,
+        )
       )
+    self.q("DELETE FROM admin_sessions WHERE last_seen < ?", now - ADMIN_SECONDS)
     cur = self._conn.execute(
       "UPDATE admin_sessions SET last_seen = ? WHERE cookie_hash = ?",
       (now, digest(token)),

@@ -201,8 +201,8 @@ def test_admin_serves_an_app_to_the_internet_with_or_without_its_open_paths(
     assert "Web Routes" in page and "Local Routes" in page
   assert "/admin/routes/auth" in local and "/admin/routes/auth" not in web
   assert "/admin/routes/internet" in web and "/admin/routes/internet" not in local
-  assert "<th>Internet</th><th>Login paths</th>" in web
-  assert "Login paths</th>" not in local
+  assert "<th>Internet</th><th>Public &amp; login</th>" in web
+  assert "Public &amp; login</th>" not in local
   assert 'aria-label="Open and login paths of ' not in web
 
   def switch(internet, internet_open):
@@ -377,6 +377,56 @@ def test_admin_adds_and_deletes_a_route_to_another_host(
   assert gateway.store.route("tv.media") is None
   assert fake_frontend.config["hosts"] == []
   assert gateway.store.all_access() == {}
+
+
+def test_distinct_hosts_share_app_controls(gateway, admin):
+  add_mealie(gateway)
+  gateway.store.put_route(
+    "kiosk-mealie",
+    "net.klso.mealie",
+    "example.com",
+    "127.0.0.1",
+    41004,
+    "http",
+    None,
+    "kelso",
+    "kiosk",
+    "Serve kiosk mode",
+  )
+  local = check_page(admin, "/admin/routes").text
+  assert local.count('action="/admin/routes/auth"') == 1
+  assert local.count('action="/admin/routes/paused"') == 1
+  assert local.count('rowspan="2"') == 3
+  assert "Serve kiosk mode" in local and "/admin/routes/delete" not in local
+  prompts = re.findall('data-confirm="([^"]+)"', local)
+  assert (
+    sum(
+      "all routes for mealie" in prompt
+      and "kiosk-mealie.example.com" in prompt
+      and "mealie.example.com" in prompt.replace("kiosk-mealie.example.com", "")
+      for prompt in prompts
+    )
+    == 2
+  )
+  assert local.count('id="route-details"') == 1
+  live = admin.get("/admin/live/requests").json()["routes"]
+  assert {r["host"] for r in live if r["app"] == "mealie"} == {
+    "mealie.example.com",
+    "kiosk-mealie.example.com",
+  }
+
+
+def test_background_polls_are_read_only_and_reject_expired_sessions(gateway, admin):
+  store = gateway.store
+  paths = ("/admin/live/requests", "/admin/status/now")
+  for code in (200, 401):
+    store.q("PRAGMA query_only = ON")
+    try:
+      for path in paths:
+        assert admin.get(path).status_code == code
+    finally:
+      store.q("PRAGMA query_only = OFF")
+    store.q("UPDATE admin_sessions SET last_seen = 0")
 
 
 def test_admin_refuses_a_bad_route_and_keeps_kelso_routes(gateway, admin):

@@ -20,14 +20,19 @@ table.rows tr[data-href]:hover td { background: var(--strip); }
 td > form:has(button.switch) { display: inline-flex; vertical-align: middle; margin-right: 8px; }
 .toolbar form { display: contents; }
 
-:is(.web-routes, .local-routes) :is(td.name, td.hosts, dialog, td.mono) { white-space: normal; overflow-wrap: anywhere; }
+:is(.web-routes, .local-routes) :is(td.name, td.hosts, td.mono) { white-space: normal; overflow-wrap: anywhere; }
 .web-routes :is(th, td):nth-child(n+2):nth-child(-n+5) { width: 1%; text-align: center; }
 .local-routes td.name.wrap { min-width: 11ch; }
-.local-routes :is(th, td):is(:nth-child(3), :nth-child(4)) { width: 1%; text-align: center; }
+/* A sibling row starts at Route and ends at Destination between shared cells. */
+.local-routes td.name.wrap:first-child { padding-left: 8px; }
+.local-routes td.mono:last-child { padding-right: 8px; }
+@media (min-width: 1150px) { .local-routes td.mono { min-width: calc(33ch + 16px); } }
+.local-routes :is(th:nth-child(3), th:nth-child(4), .route-health, .route-auth) { width: 1%; text-align: center; }
 .web-routes th:first-child { width: 35%; }
 .web-routes th:nth-child(2) { min-width: 74px; }
 :is(.web-routes, .local-routes) td > form:has(button.switch) { margin: 0; }
-:is(.web-routes, .local-routes) dialog { text-align: left; }
+#route-details { overflow-wrap: anywhere; }
+.route-info { display: contents; }
 button.link.route-status { text-decoration: none; padding: 3px 0; }
 .route-status .status { font-size: 11px; gap: 4px; }
 .route-status:hover .status { text-decoration: underline; }

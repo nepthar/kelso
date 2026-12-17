@@ -4,6 +4,7 @@ whole desired state and reads back its status, recent requests and counts.
 
 import http.client
 import json
+import threading
 
 CONTROL = ("proxy", 8003)
 # The frontend sets it on every request through 443. A route whose upstream is
@@ -82,26 +83,12 @@ def config_document(
   }
 
 
-def _http(link_key: str, method: str, path: str, payload) -> tuple[int, dict]:
-  conn = http.client.HTTPConnection(*CONTROL, timeout=5)
-  headers = {"Authorization": f"Bearer {link_key}"}
-  body = None
-  if payload is not None:
-    body = json.dumps(payload).encode()
-    headers["Content-Type"] = "application/json"
-  try:
-    conn.request(method, path, body=body, headers=headers)
-    response = conn.getresponse()
-    return response.status, json.loads(response.read() or b"{}")
-  finally:
-    conn.close()
-
-
 class Frontend:
   """Blocking: call from a worker thread, and `push` from one at a time."""
 
   def __init__(self, link_key: str, *, transport=None):
     self._link_key = link_key
+    self._worker = threading.local()
     self._transport = transport
     self.revision = 0
     # The revision it took last, and its instance then; None until known.
@@ -117,12 +104,31 @@ class Frontend:
     self.unreachable = ""
     self.ack = ""
 
+  def _http(self, method, path, payload):
+    # Workers run concurrently. Each can reuse its own keep-alive connection.
+    headers = {"Authorization": f"Bearer {self._link_key}"}
+    body = None
+    if payload is not None:
+      body = json.dumps(payload).encode()
+      headers["Content-Type"] = "application/json"
+    conn = getattr(self._worker, "conn", None)
+    if conn is None:
+      conn = self._worker.conn = http.client.HTTPConnection(*CONTROL, timeout=5)
+    try:
+      conn.request(method, path, body=body, headers=headers)
+      response = conn.getresponse()
+      return response.status, json.loads(response.read() or b"{}")
+    except (OSError, http.client.HTTPException, ValueError):
+      # Reconnect on the next call, never replay a POST with an unknown outcome.
+      conn.close()
+      raise
+
   def call(self, method: str, path: str, payload=None) -> dict:
     try:
       if self._transport is not None:
         status, body = self._transport(method, path, payload)
       else:
-        status, body = _http(self._link_key, method, path, payload)
+        status, body = self._http(method, path, payload)
     except (OSError, http.client.HTTPException, ValueError) as e:
       raise Unreachable(f"the frontend did not answer: {e}") from e
     if status == 401:

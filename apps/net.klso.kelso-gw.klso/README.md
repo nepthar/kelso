@@ -250,6 +250,9 @@ Seven pages
   out what led to a lockdown. `GET /api/requests?show=denied` reads them all.
 - **Rules** shows active and recently ended rules. Click an active rule to
   edit it. Saving keeps its expiration unless you choose another duration.
+  A change to the conditions ends the original and starts a new rule with
+  its own ID and counts. The original retains the last reported counts.
+  Editing just the note or duration keeps the current rule.
   Reapply starts a new rule with the same conditions, note and full duration.
   A rule blocks matching requests from the internet with
   `403`, for an hour unless you choose 24 hours, 7 days or until ended. It
@@ -285,7 +288,7 @@ Seven pages
 - **Web Routes** controls internet access per app. By default a visitor from the internet is
   refused before any sign-in page. On, a request carrying a token the app
   accepts on its `check` passes from the internet as from the LAN. For an app
-  with its auth gateway on and open or login paths, a second switch, "Login paths", decides whether the internet gets them or meets the sign-in
+  with its auth gateway on and open or login paths, a second switch, "Public & login", decides whether the internet gets them or meets the sign-in
   there. A visitor from the LAN always gets them. [The sign-in protocol](../../docs/sign-in.md#the-lan-and-the-internet)
   says how a request is sorted. An app served to the internet before this
   switch existed is not served there until you turn it on.

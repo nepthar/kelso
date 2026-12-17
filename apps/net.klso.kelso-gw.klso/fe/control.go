@@ -342,7 +342,7 @@ func (f *Frontend) getStatus(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"instance":     f.instance,
 		"revision":     revision,
-		"started_at":   f.startedAt.Format(time.RFC3339),
+		"started_at":   f.startedAt.UTC().Format(time.RFC3339),
 		"acme_account": account,
 		"certificates": list,
 		"self_signed":  f.certs.selfIssued(),
@@ -493,18 +493,37 @@ func keep(kept []*entry, e *entry) []*entry {
 func (r *ring) since(after uint64, show string) []*entry {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if after >= r.last {
+		return []*entry{}
+	}
+	// Walk backwards from the newest ID, merging the two sorted tails.
+	// A login that was allowed and counted appears in both.
+	a, d := r.allowed, r.denied
+	if show == showDenied {
+		a = nil
+	}
+	if show == showAllowed {
+		d = nil
+	}
 	out := []*entry{}
-	if show != showDenied {
-		out = append(out, r.allowed...)
+	for len(out) < ringSize && (len(a) > 0 || len(d) > 0) {
+		var e *entry
+		if len(d) == 0 || len(a) > 0 && a[len(a)-1].ID >= d[len(d)-1].ID {
+			e = a[len(a)-1]
+			a = a[:len(a)-1]
+		} else {
+			e = d[len(d)-1]
+		}
+		if e.ID <= after {
+			break
+		}
+		if len(d) > 0 && d[len(d)-1] == e {
+			d = d[:len(d)-1]
+		}
+		out = append(out, e)
 	}
-	if show != showAllowed {
-		out = append(out, r.denied...)
-	}
-	slices.SortFunc(out, func(a, b *entry) int { return cmp.Compare(a.ID, b.ID) })
-	out = slices.Compact(out)
-	// Older than this, one kind may have gaps the other does not.
-	out = out[max(0, len(out)-ringSize):]
-	return slices.DeleteFunc(out, func(e *entry) bool { return e.ID <= after })
+	slices.Reverse(out)
+	return out
 }
 
 // signInBucket is where denied requests to the sign-in host count, beside apps.

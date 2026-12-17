@@ -73,7 +73,7 @@ fake.caa_record = (
   'accounturi=https://acme-v02.api.letsencrypt.org/acme/acct/123456"'
 )
 fake.relay = {
-  "address": "relay.example.net:4443",
+  "address": "relay.example.net:43010",
   "connected": True,
   "active": 6,
   "since": "2026-12-15T09:58:00Z",
@@ -133,8 +133,8 @@ route("jellyfin", "net.klso.jellyfin", MEALIE | JELLYFIN)
 route("photos", "net.klso.immich")
 route("notes", "sh.parker.notes", desc="Read and write notes")
 route("admin-notes", "sh.parker.notes", name="admin", desc="Manage users and settings")
-route("tv", "net.klso.demo-media", name="tv", desc="TV shows and movies")
-route("music", "net.klso.demo-media", name="music", desc="Music library")
+route("media", "net.klso.demo-media", name="main", desc="TV shows and movies")
+route("music-media", "net.klso.demo-media", name="music", desc="Music library")
 route("paperless", "net.klso.paperless", MEALIE | {"accounts": ["admin"]})
 route("tv.media", "route:tv.media", made_by="admin", address="10.0.0.20")
 for app in ("sh.parker.notes", "route:tv.media"):
@@ -145,7 +145,7 @@ store.set_internet("net.klso.mealie", True, False)
 store.set_internet("net.klso.jellyfin", True, True)
 store.set_internet("net.klso.immich", True, False)
 store.set_host_token("preview-token")
-store.set_setting("relay_address", "relay.example.net:4443")
+store.set_setting("relay_address", "relay.example.net:43010")
 store.add_connector("cloudflare")
 
 asyncio.run(store.add_domain_account("johnny", "Johnny Parker", "preview-password"))
@@ -301,7 +301,7 @@ def traffic():
   paths = ["/", "/recipes", "/api/users/self", "/web/index.html", "/missing"]
   for n in itertools.count(1):
     sample(time.time())
-    for i, sub in enumerate(["jellyfin", "photos", "mealie", "music"]):
+    for i, sub in enumerate(["jellyfin", "photos", "mealie", "music-media"]):
       fake.host_bytes[sub + ".example.com"] += round(
         180000 * (1 + math.sin(n / 3 + i * 1.7)) ** 3
       )

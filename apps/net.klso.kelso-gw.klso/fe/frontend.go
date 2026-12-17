@@ -37,16 +37,17 @@ const (
 )
 
 type Frontend struct {
-	domain     string
-	linkKey    string
-	controller *url.URL
-	admin      *url.URL
-	certs      *certs
-	instance   string
-	startedAt  time.Time
-	routing    atomic.Pointer[routing] // nil until the first config arrives
-	openMu     sync.Mutex
-	open       map[*visit]context.CancelFunc // visitor requests in progress
+	domain       string
+	linkKey      string
+	controller   *url.URL
+	admin        *url.URL
+	certs        *certs
+	instance     string
+	startedAt    time.Time
+	routing      atomic.Pointer[routing] // nil until the first config arrives
+	openMu       sync.Mutex
+	previousSent map[string]*atomic.Int64      // previous routing's counters, guarded by openMu
+	open         map[*visit]context.CancelFunc // visitor requests in progress
 	// gateways holds the addresses of the container's default gateways. Nil
 	// means none could be read, and then no visitor is on the LAN.
 	gateways map[netip.Addr]bool
@@ -67,7 +68,7 @@ func newFrontend(domain, linkKey string, controller, admin *url.URL, c *certs) *
 		admin:      admin,
 		certs:      c,
 		instance:   randomID(),
-		startedAt:  time.Now().UTC(),
+		startedAt:  time.Now(),
 		totals:     totals{limit: 5000},
 		open:       map[*visit]context.CancelFunc{},
 	}
@@ -298,7 +299,8 @@ func (f *Frontend) serveVisitor(w http.ResponseWriter, r *http.Request) {
 func (f *Frontend) swap(rt *routing) {
 	f.openMu.Lock()
 	defer f.openMu.Unlock()
-	if old := f.routing.Load(); old != nil {
+	old := f.routing.Load()
+	if old != nil {
 		for _, r := range rt.rules {
 			if i := slices.IndexFunc(old.rules, func(o *rule) bool { return o.id == r.id }); i >= 0 {
 				r.count = old.rules[i].count
@@ -307,11 +309,14 @@ func (f *Frontend) swap(rt *routing) {
 	}
 	// Carry counters across configuration changes, including writes from
 	// streams that started with the previous routing.
-	old := f.routing.Load()
+	// A restart can unregister and register a hostname between Live polls.
+	// Retain one generation of removed hosts, never every host ever seen.
 	rt.sent = make(map[string]*atomic.Int64, len(rt.hosts)+1)
 	track := func(host string) {
 		if old != nil && old.sent[host] != nil {
 			rt.sent[host] = old.sent[host]
+		} else if f.previousSent[host] != nil {
+			rt.sent[host] = f.previousSent[host]
 		} else {
 			rt.sent[host] = new(atomic.Int64)
 		}
@@ -319,6 +324,9 @@ func (f *Frontend) swap(rt *routing) {
 	track(rt.authHost)
 	for host := range rt.hosts {
 		track(host)
+	}
+	if old != nil {
+		f.previousSent = old.sent
 	}
 	f.routing.Store(rt)
 	now := time.Now()

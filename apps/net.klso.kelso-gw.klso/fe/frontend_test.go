@@ -669,6 +669,34 @@ func TestAuthUnreachable(t *testing.T) {
 	}
 }
 
+func TestRecentAcrossRouteRestart(t *testing.T) {
+	h := newHarness(t)
+	doc := h.baseline()
+	h.mustPush(doc)
+	h.get("https://open.example.com/")
+	sent := func() any {
+		_, snapshot := h.controlCall("GET", "/recent", nil)
+		return snapshot["sent"].(map[string]any)["open.example.com"]
+	}
+	before := sent()
+	if before.(float64) <= 0 {
+		t.Fatal("no bytes sent")
+	}
+	hosts := doc.Hosts
+	doc.Hosts = nil
+	*doc.Revision++
+	h.mustPush(doc)
+	if sent() != nil {
+		t.Error("removed route still visible")
+	}
+	doc.Hosts = hosts
+	*doc.Revision++
+	h.mustPush(doc)
+	if sent() != before {
+		t.Error("restart reset the byte counter")
+	}
+}
+
 func TestStreamsThroughAuth(t *testing.T) {
 	h := newHarness(t)
 	h.echo.tick = 300 * time.Millisecond

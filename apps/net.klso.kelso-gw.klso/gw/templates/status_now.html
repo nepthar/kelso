@@ -20,7 +20,7 @@
   <div>{{ status("Connected", "ok") if relay.connected else status("Disconnected", "danger") }}
   <a class="sub" href="/admin/web-routes">{{ accepted }} of {{ relay.names | length }} hosts accepted</a></div>
   {% if relay.active is defined %}
-  <div class="connections"><span><b>{{ relay.active }}</b> active connection{{ "" if relay.active == 1 else "s" }}</span><span>5 min · peak {{ relay_graph.peak }}</span>
+  <div class="connections"><span><b>{{ relay.active }}</b> active connection{{ "" if relay.active == 1 else "s" }}</span><span>5 min · peak {{ relay_graph.peak | int }}</span>
   {% if relay_graph.line %}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Active relay connections over the last five minutes"><polyline points="{{ relay_graph.line }}"/></svg>{% endif %}</div>
   {% endif %}
 </div>
@@ -30,7 +30,7 @@
 </div>
 {% call card("Visitor sessions", note=count(sessions | length, "browser")) %}
 {% if sessions %}
-<div class="scroll"><table>
+<div id="scroll-visitors" class="scroll"><table>
   <thead><tr><th>Browser</th><th>Address</th><th>Domain account</th><th>Last seen</th><th>Started</th><th class="act"></th></tr></thead>
   <tbody>
   {% for session in sessions %}
@@ -51,9 +51,9 @@
 {% endcall %}
 
 {% if checked %}
-<details class="more"><summary>App sessions by token · {{ checked | length }}</summary>
+<details class="more" id="token-sessions"><summary>App sessions by token · {{ checked | length }}</summary>
 {% call card("App sessions by token", note="Phone and TV apps the gateway let through because the app accepted their token, in the last hour. The gateway cannot end one: revoke the device in the app.") %}
-<div class="scroll"><table>
+<div id="scroll-tokens" class="scroll"><table>
   <thead><tr><th>Session</th><th>Address</th><th>Client</th><th>Last seen</th><th>First seen</th></tr></thead>
   <tbody>
   {% for c, app in checked %}
@@ -72,7 +72,7 @@
 {% endif %}
 {% call card("Auth Log", note="Latest 20 sign-in attempts") %}
 {% if auth_log %}
-<div class="scroll auth-log"><table>
+<div id="scroll-auth" class="scroll auth-log"><table>
   <thead><tr><th>Time</th><th>Result</th><th>Account or source</th><th>Address</th><th>App</th></tr></thead>
   <tbody>
   {% for a in auth_log %}
@@ -99,7 +99,7 @@
 <details class="more" id="certificates"><summary>Certificates · {{ certs | length }} managed</summary>
 {% call card("Certificates", note="Kept by the frontend, from Let's Encrypt or acme_ca by DNS-01") %}
 {% if frontend.status %}
-<div class="scroll"><table>
+<div id="scroll-certs" class="scroll"><table>
   <thead><tr><th>Certificate</th><th>State</th><th>Issuer</th><th>Until</th></tr></thead>
   <tbody>
   {% for c in frontend.status.certificates %}
