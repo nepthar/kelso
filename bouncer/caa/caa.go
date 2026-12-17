@@ -197,20 +197,14 @@ func (r *Resolver) lookup(ctx context.Context, node string) ([]*dns.CAA, error) 
 	if err != nil {
 		return nil, err
 	}
+	if err := rejectAliases(node, answer); err != nil {
+		return nil, err
+	}
 	qname := dns.Fqdn(node)
 	var out []*dns.CAA
 	for _, rr := range answer.Answer {
-		switch r := rr.(type) {
-		case *dns.CNAME:
-			target := strings.TrimSuffix(r.Target, ".")
-			return nil, fmt.Errorf("%s is a CNAME to %s, so whoever controls %s can override its CAA records; use an A or AAAA record instead", node, target, target)
-		case *dns.DNAME:
-			target := strings.TrimSuffix(r.Target, ".")
-			return nil, fmt.Errorf("%s is under a DNAME to %s, so whoever controls %s can override its CAA records; use an A or AAAA record instead", node, target, target)
-		case *dns.CAA:
-			if answer.Rcode == dns.RcodeSuccess && strings.EqualFold(r.Hdr.Name, qname) {
-				out = append(out, r)
-			}
+		if r, ok := rr.(*dns.CAA); ok && answer.Rcode == dns.RcodeSuccess && strings.EqualFold(r.Hdr.Name, qname) {
+			out = append(out, r)
 		}
 	}
 	return out, nil
@@ -226,8 +220,11 @@ func (r *Resolver) LookupIP(ctx context.Context, host string) ([]netip.Addr, err
 			problems = append(problems, err)
 			continue
 		}
-		if records.Rcode != dns.RcodeSuccess {
-			continue
+		if err := rejectAliases(host, records); err != nil {
+			return nil, err
+		}
+		if records.Rcode == dns.RcodeNameError {
+			break
 		}
 		for _, rr := range records.Answer {
 			if rr.Header().Rrtype != kind || !strings.EqualFold(rr.Header().Name, dns.Fqdn(host)) {
@@ -285,4 +282,22 @@ func (r *Resolver) query(ctx context.Context, node string, kind uint16) (*dns.Ms
 		}
 	}
 	return nil, errors.New(strings.Join(problems, "; "))
+}
+
+// A dangling alias can be present even in an NXDOMAIN answer.
+func rejectAliases(node string, answer *dns.Msg) error {
+	for _, rr := range answer.Answer {
+		var relation, target string
+		switch v := rr.(type) {
+		case *dns.CNAME:
+			relation, target = "a CNAME to", v.Target
+		case *dns.DNAME:
+			relation, target = "under a DNAME to", v.Target
+		default:
+			continue
+		}
+		target = strings.TrimSuffix(target, ".")
+		return fmt.Errorf("%s is %s %s, so whoever controls %s can override its CAA records; use an A or AAAA record instead", node, relation, target, target)
+	}
+	return nil
 }
