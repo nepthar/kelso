@@ -43,6 +43,7 @@ func (v *visitor) direction(toHome bool) *traffic {
 
 func (v *visitor) Writing(toHome bool) {
 	d := v.direction(toHome)
+	// Store last before writing=true and load it after writing in activity, or a new write can look stuck.
 	d.last.Store(int64(time.Since(v.start)))
 	d.writing.Store(true)
 }
@@ -82,8 +83,6 @@ type snapshot struct {
 type ruleset map[*registration]*applied
 
 func (r *Relay) snapshot() ([]snapshot, ruleset, time.Time) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
 	r.visitorsMu.Lock()
 	defer r.visitorsMu.Unlock()
 	now := time.Now()

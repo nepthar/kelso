@@ -35,7 +35,7 @@ func runAgent(ctx context.Context, args []string, logger *log.Logger) error {
 	keyPath := fs.String("key", "", "PEM private key for -cert (required)")
 	backend := fs.String("backend", "", "local TLS server, e.g. 127.0.0.1:8443 (required)")
 	proxyProtocol := fs.Bool("proxy-protocol", true, "send a PROXY v2 header with the visitor's address to -backend")
-	idle := fs.Duration("idle", relay.DefaultIdleTimeout, "close a connection after this long with no bytes either way (0 disables)")
+	idle := fs.Duration("idle", relay.DefaultIdleTimeout, "close a visitor connection idle or stuck this long (0 disables)")
 	acmeAccount := fs.String("acme-account", "", "ACME account URI the certificate was issued under; CAA must name it")
 	caaIssuer := fs.String("caa-issuer", "letsencrypt.org", "the only CA domain CAA may allow to issue; it must enforce validationmethods and accounturi")
 	caaResolvers := fs.String("caa-resolvers", strings.Join(caa.Public.Servers, ","), "comma-separated DNS servers (host:port) for CAA lookups")

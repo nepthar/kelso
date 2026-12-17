@@ -32,7 +32,7 @@ type registration struct {
 	control   *quic.Stream
 	writeMu   sync.Mutex
 	notify    chan struct{}
-	applied   atomic.Pointer[applied] // publish under Relay.mu so a sweep sees one consistent set of rules
+	applied   atomic.Pointer[applied]
 
 	connections, bytesIn, bytesOut atomic.Uint64
 	active                         atomic.Int64
@@ -326,9 +326,7 @@ func (r *Relay) apply(ctx context.Context, reg *registration, msg tunnel.Registr
 	if prev != nil {
 		early := *prev
 		early.filters = filters
-		r.mu.Lock()
 		reg.applied.Store(&early)
-		r.mu.Unlock()
 	}
 
 	// A name already served keeps its result: rechecking it on every message

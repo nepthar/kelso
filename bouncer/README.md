@@ -282,7 +282,7 @@ line for every visitor, with their address.
 | `-caa-issuer` | `letsencrypt.org` | the only CA that CAA may allow to issue; it must enforce `validationmethods` and `accounturi` |
 | `-caa-resolvers` | public | comma-separated DNS servers for CAA lookups |
 | `-skip-caa` | `false` | register names without checking CAA |
-| `-idle` | `2m` | close a connection idle this long (`0` disables) |
+| `-idle` | `2m` | close a visitor connection idle or stuck this long (`0` disables) |
 
 Both read `BOUNCER_KEY` from the environment and remove it; there is no flag
 for it.
