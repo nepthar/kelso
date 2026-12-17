@@ -1,4 +1,5 @@
-for (const form of document.querySelectorAll("form[data-mapping]")) {
+const form = document.querySelector("#grant-dialog form");
+if (form) {
   const app = form.querySelector("select[name=app]"), account = form.querySelector("input[name=app_account]");
   const accounts = form.querySelector("datalist"), note = form.querySelector(".account-note");
   function showAccounts() {
@@ -6,8 +7,8 @@ for (const form of document.querySelectorAll("form[data-mapping]")) {
     account.disabled = names === "-";
     if (account.disabled) account.value = "";
     note.textContent = account.disabled
-      ? `${chosen.text} cannot sign anyone in as an account. The ${form.dataset.mapping} just lets them in.`
-      : `Empty, the ${form.dataset.mapping} just lets them in, on to the app's own sign-in.`;
+      ? `${chosen.text} cannot sign anyone in as an account. The grant just lets them in.`
+      : "Empty, the grant just lets them in, on to the app's own sign-in.";
     accounts.replaceChildren(...(account.disabled ? [] : names.split(",").filter(Boolean)).map((n) => new Option(n)));
   }
   app.addEventListener("change", showAccounts);

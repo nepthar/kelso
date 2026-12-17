@@ -229,7 +229,7 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
     {"domain_account_id": uid, "app": MEALIE, "app_account": "family"}
   ]
   page = check_page(admin, f"/admin/domain-accounts/{uid}").text
-  assert "js/mapping.js" in page
+  assert "js/grant.js" in page
   assert "auth gateway is off" in page and "new-password" not in page
 
   sign_in(visitor, password=first)

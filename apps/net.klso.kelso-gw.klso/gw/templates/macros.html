@@ -35,28 +35,6 @@
 <button class="ribbon{{ ' danger' if danger }}">{{ glyph(icon) }}<span>{{ label }}</span></button>
 {%- endmacro %}
 
-{#- How an account mapping stands: in use, or why it is not. -#}
-{% macro mapping_status(app, access) -%}
-{% if app and access and access.auth %}{{ status("ok", "ok") }}
-{% elif not app %}{{ status("unused", "danger") }}
-<a class="sub" href="/admin/routes">app no longer routed</a>
-{% else %}{{ status("unused", "attention") }}
-<a class="sub" href="/admin/routes">auth gateway is off: anyone gets in</a>{% endif %}
-{%- endmacro %}
-
-{#- The app and app account fields of a grant. `prefix` keeps ids apart. -#}
-{% macro mapping_fields(apps, prefix) -%}
-<div class="field-row-stacked"><label for="{{ prefix }}-app">App</label>
-  <select id="{{ prefix }}-app" name="app" required>
-  {% for app in apps %}
-  <option value="{{ app.id }}" data-accounts="{{ app.accounts | join(',') if app.signs_in_as_account else '-' }}">{{ app.name }}</option>
-  {% endfor %}
-  </select></div>
-<div class="field-row-stacked"><label for="{{ prefix }}-account">App account</label>
-  <input id="{{ prefix }}-account" name="app_account" list="{{ prefix }}-accounts" autocomplete="off"><datalist id="{{ prefix }}-accounts"></datalist>
-  <span class="sub account-note"></span></div>
-{%- endmacro %}
-
 {#- Deactivates or activates a domain account. `back` is the page to return to;
   `ribbon` draws it for the toolbar. -#}
 {% macro active_form(d, back="", ribbon=false) -%}

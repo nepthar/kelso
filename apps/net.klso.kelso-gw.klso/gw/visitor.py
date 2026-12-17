@@ -313,7 +313,7 @@ def build_visitor(gw) -> FastAPI:
     return app_web.message(request, f"{app.name} is not open to the internet.", 403)
 
   def _app_sign_in_page(request, app, ret, state, status=200, error=""):
-    if not store.has_way_in(app.id):
+    if not store.has_grants(app.id):
       text = (
         f"No one can sign in to {app.name} yet. Whoever runs this gateway can"
         " grant it to a user."
@@ -355,7 +355,7 @@ def build_visitor(gw) -> FastAPI:
     session = _visitor_session(request)
     if not session:
       return _app_sign_in_page(request, found, ret, state)
-    if store.sign_in_for(session, found.id):
+    if store.grant_for(session, found.id):
       return _send_to_app(request, session, found, ret, state)
     return _unauthorized(request, found, session)
 
@@ -385,14 +385,14 @@ def build_visitor(gw) -> FastAPI:
       session["cookie_hash"], entry["cookie_hash"]
     ):
       session = None
-    mapping = session and store.sign_in_for(session, app.id)
-    if not mapping:
+    grant = session and store.grant_for(session, app.id)
+    if not grant:
       back = ret if _return_host(app, ret) == host else f"{apps.origin(host)}/"
       return _to_sign_in(request, app, back)
     if _return_host(app, ret) != host:
       return app_web.message(request, "This sign-in link is not valid.", 400)
     outcome = await sessions.link(
-      app, host, session["id"], session["cookie_hash"], mapping, ret
+      app, host, session["id"], session["cookie_hash"], grant, ret
     )
     if outcome.kind is Link.REFUSED:
       return app_web.message(
@@ -447,16 +447,16 @@ def build_visitor(gw) -> FastAPI:
     if (
       not session
       or app_id not in routes.loaded()
-      or not store.sign_in_for(session, app_id)
+      or not store.grant_for(session, app_id)
     ):
       return Response(status_code=404)
     return await gw.icon_response(app_id)
 
-  def _app_cards(sign_ins) -> list[AppCard]:
+  def _app_cards(grants) -> list[AppCard]:
     loaded_apps = routes.loaded()
     cards = [
       app_card(loaded_apps[row["app"]], store.access(row["app"]), row["app_account"])
-      for row in sign_ins
+      for row in grants
       if row["app"] in loaded_apps
     ]
     return sorted(cards, key=lambda c: (c.app.name, c.app.id))
@@ -565,7 +565,7 @@ def build_visitor(gw) -> FastAPI:
     session = store.visitor_session_by_id(sid)
     if not found:
       response = RedirectResponse("/", status_code=303)
-    elif store.sign_in_for(session, found.id):
+    elif store.grant_for(session, found.id):
       response = _send_to_app(request, session, found, ret, state)
     else:
       response = _unauthorized(request, found, session)

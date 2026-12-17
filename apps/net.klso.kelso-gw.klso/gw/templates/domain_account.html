@@ -1,5 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import command_dialog, count, active_form, delete_form, mapping_status, mapping_fields %}
+{% from "macros.html" import command_dialog, count, active_form, delete_form %}
 {% from "shared.html" import card, empty, icon_button, status %}
 {% set d = domain_account %}
 {% block headnote %}{{ d.name }}{% endblock %}
@@ -34,7 +34,9 @@
   <tr>
     <td class="name">{{ app.name if app else g.app }}</td>
     <td>{% if g.app_account %}<span class="mono">{{ g.app_account }}</span>{% else %}<span class="muted">no one: the app's own sign-in</span>{% endif %}</td>
-    <td>{{ mapping_status(app, access) }}</td>
+    <td>{% if app and access and access.auth %}{{ status("ok", "ok") }}
+      {% elif not app %}{{ status("unused", "danger") }} <a class="sub" href="/admin/routes">app no longer routed</a>
+      {% else %}{{ status("unused", "attention") }} <a class="sub" href="/admin/routes">auth gateway is off: anyone gets in</a>{% endif %}</td>
     <td class="act"><form method="post" action="/admin/grants/delete" data-confirm="Take {{ app.name if app else g.app }} away from {{ d.username }}?">
       <input type="hidden" name="domain_account" value="{{ d.id }}"><input type="hidden" name="app" value="{{ g.app }}">{{ icon_button("Remove grant", "delete-outline", danger=true, submit=true) }}</form></td>
   </tr>
@@ -51,9 +53,19 @@
 {% if ungranted %}
 <dialog id="grant-dialog" class="modal" aria-labelledby="grant-title">
   <header class="card-head"><h2 id="grant-title">Grant {{ d.username }} access</h2></header>
-  <form method="post" action="/admin/grants" data-mapping="grant">
+  <form method="post" action="/admin/grants">
   <input type="hidden" name="domain_account" value="{{ d.id }}">
-  <div class="modal-body fields">{{ mapping_fields(ungranted, "grant") }}</div>
+  <div class="modal-body fields">
+    <div class="field-row-stacked"><label for="grant-app">App</label>
+      <select id="grant-app" name="app" required>
+      {% for app in ungranted %}
+      <option value="{{ app.id }}" data-accounts="{{ app.accounts | join(',') if app.signs_in_as_account else '-' }}">{{ app.name }}</option>
+      {% endfor %}
+      </select></div>
+    <div class="field-row-stacked"><label for="grant-account">App account</label>
+      <input id="grant-account" name="app_account" list="grant-accounts" autocomplete="off"><datalist id="grant-accounts"></datalist>
+      <span class="sub account-note"></span></div>
+  </div>
   <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default">Grant</button></div>
   </form>
 </dialog>
@@ -71,5 +83,5 @@
 {% endblock %}
 
 {% block scripts %}
-<script type="module" src="{{ asset('js/mapping.js') }}"></script>
+<script type="module" src="{{ asset('js/grant.js') }}"></script>
 {% endblock %}

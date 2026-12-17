@@ -42,7 +42,7 @@ PRAGMA temp_store = MEMORY;
 
 SESSIONS = (
   "SELECT v.*, d.username FROM visitor_sessions v"
-  " LEFT JOIN domain_accounts d ON d.id = v.domain_account_id"
+  " JOIN domain_accounts d ON d.id = v.domain_account_id"
 )
 
 UNLINKED = (
@@ -372,7 +372,7 @@ class Store:
       self._end_domain_account_links(aid, app)
       self.q("DELETE FROM grants WHERE domain_account_id = ? AND app = ?", aid, app)
 
-  def new_visitor_session(self, address, user_agent, domain_account_id=None):
+  def new_visitor_session(self, address, user_agent, domain_account_id: int):
     token, now = secrets.token_urlsafe(32), time.time()
     cur = self._conn.execute(
       "INSERT INTO visitor_sessions"
@@ -475,14 +475,14 @@ class Store:
     rows = self.q(SESSIONS + " ORDER BY v.last_seen DESC")
     return [row for row in rows if self._live(row)]
 
-  def has_way_in(self, app) -> bool:
+  def has_grants(self, app) -> bool:
     return bool(self.one("SELECT 1 FROM grants WHERE app = ?", app))
 
   def grant_counts(self):
     rows = self.q("SELECT app, count(*) AS n FROM grants GROUP BY app")
     return {row["app"]: row["n"] for row in rows}
 
-  def sign_in_for(self, session, app):
+  def grant_for(self, session, app):
     return self.one(
       "SELECT app_account FROM grants WHERE domain_account_id = ? AND app = ?",
       session["domain_account_id"],

@@ -135,7 +135,7 @@ def test_status_lists_domains_and_ends_a_visitor_session(
   asyncio.run(gateway.sync_frontend())
   page = check_page(admin, "/admin/status").text
   assert "*.example.com" in page and "mealie.example.com" in page
-  assert "home.example.com" in page and "domain account <b>kitchen</b>" in page
+  assert "home.example.com" in page and "<b>kitchen</b>" in page
   assert "Let&#39;s Encrypt" in page and "2027-03-01T00:00:00Z" in page
   assert "the DNS provider refused the token" in page
   assert "renewal failed: the token expired" in page
@@ -781,6 +781,51 @@ def test_migrating_moves_sign_ins_onto_routes_and_keeps_each_apps_auth(tmp_path)
   assert (store.access("a").auth, store.access("b").auth) == (False, True)
   assert store.access("c").auth
   store.close()
+
+
+def test_migrating_away_passcodes_ends_their_sessions_and_keeps_the_rest(tmp_path):
+  path = tmp_path / "gateway.db"
+  backend = get_backend(f"sqlite:///{path}")
+  before = read_migrations(str(db.MIGRATIONS)).filter(lambda m: m.id < "0013")
+  with backend.lock():
+    backend.apply_migrations(backend.to_apply(before))
+  old = sqlite3.connect(path)
+  old.executescript("""
+    INSERT INTO domain_accounts (id, username, salt, hash, created)
+      VALUES (1, 'jo', x'00', x'00', 0);
+    INSERT INTO passcodes (id, app, name, salt, hash, app_account, created)
+      VALUES (1, 'a', 'door', x'00', x'00', NULL, 0);
+    INSERT INTO visitor_sessions
+      (id, cookie_hash, created, last_seen, address, user_agent, domain_account_id)
+      VALUES (1, 'guest', 0, 0, '10.0.0.9', '', NULL),
+             (2, 'jo', 0, 0, '10.0.0.9', '', 1);
+    INSERT INTO sign_ins VALUES (1, 'a', 1, 0);
+    INSERT INTO host_links (cookie_hash, visitor_session_id, app, host)
+      VALUES ('g', 1, 'a', 'a.example.com'), ('j', 2, 'a', 'a.example.com');
+    INSERT INTO app_sessions (id, visitor_session_id, app, host)
+      VALUES ('s1', 1, 'a', 'a.example.com'), ('s2', 2, 'a', 'a.example.com');
+    INSERT INTO sign_in_attempts (t, kind, address, outcome)
+      VALUES (0, 'passcode', '10.0.0.9', 'ok'),
+             (0, 'domain_account', '10.0.0.9', 'ok');
+  """)
+  old.commit()
+  old.close()
+
+  db.migrate(path)
+
+  new = sqlite3.connect(path)
+  tables = {r[0] for r in new.execute("SELECT name FROM sqlite_master")}
+  assert not tables & {"passcodes", "sign_ins"}
+  assert new.execute("SELECT id FROM visitor_sessions").fetchall() == [(2,)]
+  assert new.execute("SELECT cookie_hash FROM host_links").fetchall() == [("j",)]
+  assert new.execute(
+    "SELECT id, visitor_session_id FROM app_sessions ORDER BY id"
+  ).fetchall() == [("s1", None), ("s2", 2)]
+  assert new.execute("SELECT kind FROM sign_in_attempts").fetchall() == [
+    ("domain_account",)
+  ]
+  assert new.execute("PRAGMA foreign_key_check").fetchall() == []
+  new.close()
 
 
 def test_the_route_api_refuses_a_check_header_the_gateway_sends(api):

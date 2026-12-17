@@ -91,13 +91,13 @@
 {% call card("Visitor sessions", note="Browsers signed in with a domain account. Ending one signs that browser out of every app.") %}
 {% if sessions %}
 <div class="scroll"><table>
-  <thead><tr><th>Browser</th><th>Address</th><th>Signed in to</th><th>Last seen</th><th>Started</th><th class="act"></th></tr></thead>
+  <thead><tr><th>Browser</th><th>Address</th><th>Domain account</th><th>Last seen</th><th>Started</th><th class="act"></th></tr></thead>
   <tbody>
   {% for session in sessions %}
   <tr>
     <td class="name" title="{{ session.user_agent }}">{{ session.user_agent | browser }}</td>
     <td class="mono" data-address>{{ session.address }}</td>
-    <td>domain account <b>{{ session.username }}</b></td>
+    <td><b>{{ session.username }}</b></td>
     <td class="mono muted" title="{{ session.last_seen | when }}">{{ session.last_seen | ago }}</td>
     <td class="mono muted" title="{{ session.created | when }}">{{ session.created | ago }}</td>
     <td class="act"><form method="post" action="/admin/sessions/{{ session.id }}/end" data-confirm="End this session? {{ session.user_agent | browser }} at {{ session.address }} is signed out of every app.">{{ icon_button("End session", "delete-outline", danger=true, submit=true) }}</form></td>

@@ -229,7 +229,7 @@ kelso-gw signs everyone out, so a changed password takes effect.
 The sidebar's Light or Dark button sets the theme for every page the gateway
 draws, the sign-in host's too.
 
-Seven pages:
+Six pages:
 
 - **Status**: requests, errors, failed sign-ins and lockouts in the last hour
   and day; the top addresses by requests and the latest failed sign-ins; 24

@@ -558,7 +558,8 @@ def test_an_end_that_keeps_failing_is_said_once(gateway, visitor, kelsod, caplog
 
 def test_an_app_session_follows_its_routes_new_name(gateway):
   store = gateway.store
-  _, sid = store.new_visitor_session("10.0.0.9", "agent")
+  aid = asyncio.run(store.add_domain_account("jo", "Jo", PASSWORD))
+  _, sid = store.new_visitor_session("10.0.0.9", "agent", aid)
 
   first = store.make_app_session(sid, "net.klso.a", "a.example.com", "main")
   again = store.make_app_session(sid, "net.klso.a", "a.example.com", "web")

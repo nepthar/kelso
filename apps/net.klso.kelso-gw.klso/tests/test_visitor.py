@@ -168,6 +168,36 @@ def test_a_return_address_off_the_apps_own_https_host_is_refused(gateway, visito
   assert visitor.get(f"{AUTH}/sign-in", params=query).status_code == 400
 
 
+def test_route_put_again_during_the_password_check(gateway, visitor):
+  setup_mealie(gateway)
+  check = gateway.store.check_domain_account
+
+  async def check_while_kelso_puts_the_route(name, password):
+    add_mealie(gateway)
+    return await check(name, password)
+
+  gateway.store.check_domain_account = check_while_kelso_puts_the_route
+  sent = post_password(visitor, forward_auth(visitor, MEALIE_HOST), PASSWORD)
+
+  assert sent.status_code == 303
+  assert sent.headers["location"].startswith(f"https://{MEALIE_HOST}/.kelso/callback?")
+
+
+def test_a_sign_in_turned_off_during_the_password_check_leads_nowhere(gateway, visitor):
+  setup_mealie(gateway)
+  check = gateway.store.check_domain_account
+
+  async def turn_off(name, password):
+    found = await check(name, password)
+    gateway.store.set_auth("net.klso.mealie", False)
+    return found
+
+  gateway.store.check_domain_account = turn_off
+  sent = post_password(visitor, forward_auth(visitor, MEALIE_HOST), PASSWORD)
+
+  assert sent.status_code == 400 and "location" not in sent.headers
+
+
 def test_cookies_sent_on_several_lines_are_all_read(gateway, visitor):
   setup_mealie(gateway)
   token, _ = sign_in(visitor)
