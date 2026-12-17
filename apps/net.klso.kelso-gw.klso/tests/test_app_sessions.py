@@ -138,12 +138,13 @@ def test_reused_session_id_cannot_redeem_prior_callback_code_or_handoff(
   gateway, visitor, kelsod
 ):
   aid = add_johnny(gateway)
-  asyncio.run(gateway.store.add_passcode(STORAGE, "guest", "111111", "bob"))
-  # Passcode user starts sign-in, gets a callback code, then signs out.
+  jane = asyncio.run(gateway.store.add_domain_account("jane", "Jane", PASSWORD))
+  gateway.store.put_grant(jane, STORAGE, "bob")
+  # Jane starts sign-in, gets a callback code, then signs out.
   start = forward_auth(visitor, HOST)
   cb_redirect = visitor.post(
-    f"{AUTH}/sign-in",
-    data=asked(start) | {"passcode": "111111"},
+    f"{AUTH}/domain-sign-in",
+    data=asked(start) | {"username": "jane", "password": PASSWORD},
     headers=HEADERS,
   )
   assert cb_redirect.status_code == 303
@@ -151,7 +152,7 @@ def test_reused_session_id_cannot_redeem_prior_callback_code_or_handoff(
   [sid] = [row["id"] for row in gateway.store.q("SELECT id FROM visitor_sessions")]
   gateway.store.end_visitor_session(sid)
 
-  # A new domain-account user signs in and SQLite reuses the ended session id.
+  # Johnny signs in and SQLite reuses the ended session id.
   _, new_sid = gateway.store.new_visitor_session("10.0.0.5", "Other", aid)
   assert new_sid == sid
 
@@ -232,17 +233,6 @@ def test_pass_through_links_to_root_not_open(gateway, visitor, kelsod):
   gateway.store.put_grant(aid, STORAGE, None)
   link(visitor)
   assert f'href="https://{HOST}/"' in visitor.get(f"{AUTH}/").text
-
-  other = new_visitor(gateway)
-  asyncio.run(gateway.store.add_passcode(STORAGE, "door", "secret12", None))
-  start = forward_auth(other, HOST)
-  sent = other.post(
-    f"{AUTH}/sign-in",
-    data=asked(start) | {"passcode": "secret12"},
-    headers=HEADERS,
-  )
-  assert sent.status_code == 303
-  assert f'href="https://{HOST}/"' in other.get(f"{AUTH}/").text
 
 
 def test_passing_through_leaves_an_old_app_session_to_the_sweep(
@@ -568,7 +558,8 @@ def test_an_end_that_keeps_failing_is_said_once(gateway, visitor, kelsod, caplog
 
 def test_an_app_session_follows_its_routes_new_name(gateway):
   store = gateway.store
-  _, sid = store.new_visitor_session("10.0.0.9", "agent")
+  aid = asyncio.run(store.add_domain_account("jo", "Jo", PASSWORD))
+  _, sid = store.new_visitor_session("10.0.0.9", "agent", aid)
 
   first = store.make_app_session(sid, "net.klso.a", "a.example.com", "main")
   again = store.make_app_session(sid, "net.klso.a", "a.example.com", "web")
@@ -613,24 +604,6 @@ def test_another_account_gets_an_app_session_of_its_own(gateway, visitor, kelsod
   assert (first["app_account"], second["app_account"]) == ("alice", "bob")
   assert first["app_session_id"] != second["app_session_id"]
   assert [e["app_session_id"] for e in ends(kelsod)] == [first["app_session_id"]]
-
-
-def test_another_passcode_ends_the_first_ones_app_session(gateway):
-  store = gateway.store
-  for name, value, app_account in (("a", "111111", "alice"), ("b", "222222", "bob")):
-    asyncio.run(store.add_passcode(STORAGE, name, value, app_account))
-  one, two = (row["id"] for row in store.app_passcodes(STORAGE))
-  _, sid = store.new_visitor_session("10.0.0.9", "agent")
-  store.sign_in(sid, STORAGE, one)
-  first = store.make_app_session(sid, STORAGE, HOST, "main")
-  store.link_host(sid, STORAGE, HOST)
-
-  store.sign_in(sid, STORAGE, one)
-  assert store.unlinked_app_sessions() == []
-
-  store.sign_in(sid, STORAGE, two)
-  assert [row["id"] for row in store.unlinked_app_sessions()] == [first]
-  assert store.make_app_session(sid, STORAGE, HOST, "main") != first
 
 
 def test_a_grant_put_again_while_the_app_answers_is_not_linked(

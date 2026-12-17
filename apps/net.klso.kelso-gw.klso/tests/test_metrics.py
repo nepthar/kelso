@@ -2,7 +2,7 @@ import asyncio
 import time
 
 from starlette.testclient import TestClient
-from test_visitor import MEALIE_HOST, forward_auth, post_passcode, setup_mealie
+from test_visitor import MEALIE_HOST, forward_auth, post_password, setup_mealie
 
 
 def row(app="net.klso.mealie", cls="2xx", client="10.0.0.9", count=1, host=""):
@@ -18,12 +18,12 @@ def test_metrics_text_counts_requests_and_sign_ins(gateway, admin, visitor):
   admin.post("/admin/sign-in", data={"password": "wrong"})
   start = forward_auth(visitor, MEALIE_HOST)
   for _ in range(4):
-    post_passcode(visitor, start, "000000")
+    post_password(visitor, start, "wrong")
 
   got = TestClient(gateway.metrics_app).get("/metrics")
   assert got.headers["content-type"].startswith("text/plain")
   lines = got.text.splitlines()
-  assert got.text.endswith("\n") and len(lines) == 4 + 2 * 4 + 3 * 3 + 1 + 3 + 2 + 2
+  assert got.text.endswith("\n") and len(lines) == 4 + 2 * 4 + 2 * 3 + 1 + 3 + 2 + 2
   assert 'gw_requests_total{app="-",class="4xx"} 1' in lines
   assert 'gw_requests_total{app="-",class="2xx"} 0' in lines
   assert 'gw_requests_total{app="mealie",class="2xx"} 1' in lines
@@ -32,12 +32,12 @@ def test_metrics_text_counts_requests_and_sign_ins(gateway, admin, visitor):
   assert 'gw_requests_total{app="mealie",class="5xx"} 1' in lines
   assert 'gw_sign_in_attempts_total{kind="admin",outcome="ok"} 1' in lines
   assert 'gw_sign_in_attempts_total{kind="admin",outcome="wrong"} 1' in lines
-  assert 'gw_sign_in_attempts_total{kind="passcode",outcome="refused"} 1' in lines
-  assert 'gw_sign_in_attempts_total{kind="passcode",outcome="wrong"} 3' in lines
+  assert 'gw_sign_in_attempts_total{kind="domain_account",outcome="refused"} 1' in lines
+  assert 'gw_sign_in_attempts_total{kind="domain_account",outcome="wrong"} 3' in lines
   assert 'gw_sign_in_attempts_total{kind="domain_account",outcome="ok"} 0' in lines
-  assert 'gw_throttled_total{app="mealie"} 1' in lines
+  assert 'gw_throttled_total{app="mealie"} 0' in lines
   assert 'gw_throttled_total{app="admin"} 0' in lines
-  assert 'gw_throttled_total{app="domain sign-in"} 0' in lines
+  assert 'gw_throttled_total{app="domain sign-in"} 1' in lines
   assert "gw_lockouts_total 1" in lines and "gw_lockdowns_total 0" in lines
   assert "gw_visitor_sessions 0" in lines
   assert TestClient(gateway.metrics_app).get("/admin/status").status_code == 404
@@ -104,12 +104,12 @@ def test_status_page_with_and_without_kelsod_history(gateway, admin, visitor):
   setup_mealie(gateway)
   gateway.metrics.count([row(cls="5xx")], time.time())
   asyncio.run(gateway.metrics.flush(time.time()))
-  post_passcode(visitor, forward_auth(visitor, MEALIE_HOST), "000000")
+  post_password(visitor, forward_auth(visitor, MEALIE_HOST), "wrong")
 
   page = admin.get("/admin/status").text
   assert "History needs kelsod." in page
   assert "10.0.0.9" in page and "100.0%" in page
-  assert "passcode" in page and "mealie" in page
+  assert "domain account" in page and "mealie" in page
 
   gateway.metrics._app_id = "net.klso.kelso-gw"
   gateway.metrics.fetch = lambda: HISTORY

@@ -38,7 +38,7 @@
       {% if app.check_paths %}{% set _ = skips.append("the app's own tokens") %}{% endif %}
       <div class="flag muted" title="{{ (app.open_paths + app.login_paths) | join(", ") }}{% if app.check_paths %}{{ "; " if app.open_paths or app.login_paths }}check: {{ app.check_paths | join(", ") }}{% endif %}">{{ skips | join(", ") }}</div>
       {% endif %}
-      {% if access.auth and not n %}<div class="flag"><a class="warnish" href="/admin/passcodes?add={{ app.id | urlencode }}">no passcodes or grants: no one can get in</a></div>{% endif %}
+      {% if access.auth and not n %}<div class="flag"><a class="warnish" href="/admin/domain-accounts">no grants: no one can get in</a></div>{% endif %}
     </td>
     <td>
       <form method="post" action="/admin/routes/internet"{% if not access.internet %} data-action="Serve to internet" data-confirm="Serve {{ app.name }} to the internet? Visitors from outside your network can then reach it{% if not access.auth %}, with no sign-in{% elif app.check_paths %}, and every path with a token {{ app.name }} accepts{% endif %}."{% endif %}>
@@ -64,7 +64,7 @@
     <td class="act">
       <form method="post" action="/admin/routes/paused"{% if not access.paused %} data-confirm="Pause {{ app.name }}? No one reaches it until you resume it. Sign-ins are kept."{% endif %}>
         <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="paused" value="{{ 0 if access.paused else 1 }}">{{ icon_button("Resume" if access.paused else "Pause", "play" if access.paused else "pause", submit=true) }}</form>
-      <form method="post" action="/admin/routes/delete" data-confirm="{% if app.own_subdomain %}Remove {{ app.hosts[0] }}? Its passcodes and sign-ins go with it.{% elif app.makers == 'kelso' %}Remove {{ app.hosts | join(', ') }}? kelso puts it back the next time {{ app.name }} is loaded or restarted.{% else %}Remove {{ app.hosts | join(', ') }}? {{ app.makers }} made it and may put it back.{% endif %}">
+      <form method="post" action="/admin/routes/delete" data-confirm="{% if app.own_subdomain %}Remove {{ app.hosts[0] }}? Its grants and sign-ins go with it.{% elif app.makers == 'kelso' %}Remove {{ app.hosts | join(', ') }}? kelso puts it back the next time {{ app.name }} is loaded or restarted.{% else %}Remove {{ app.hosts | join(', ') }}? {{ app.makers }} made it and may put it back.{% endif %}">
         <input type="hidden" name="app" value="{{ app.id }}">{{ icon_button("Remove route", "delete-outline", danger=true, submit=true) }}</form>
     </td>
   </tr>
@@ -78,11 +78,11 @@
 {% endfor %}
 
 {% if left %}
-{% call card("No longer routed", note="kelso removed these apps' routes. Their settings here, passcodes and grants are kept until you remove them.") %}
+{% call card("No longer routed", note="kelso removed these apps' routes. Their settings here and grants are kept until you remove them.") %}
 <div class="scroll"><table><tbody>
   {% for app_id in left %}
   <tr><td class="name">{{ app_id }}</td>
-    <td class="act"><form method="post" action="/admin/apps/delete" data-confirm="Remove {{ app_id }}'s settings here, passcodes and grants?"><input type="hidden" name="app" value="{{ app_id }}">{{ icon_button("Remove settings and passcodes", "delete-outline", danger=true, submit=true) }}</form></td></tr>
+    <td class="act"><form method="post" action="/admin/apps/delete" data-confirm="Remove {{ app_id }}'s settings here and grants?"><input type="hidden" name="app" value="{{ app_id }}">{{ icon_button("Remove settings and grants", "delete-outline", danger=true, submit=true) }}</form></td></tr>
   {% endfor %}
 </tbody></table></div>
 {% endcall %}

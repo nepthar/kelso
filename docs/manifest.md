@@ -655,7 +655,7 @@ operator's choice.
 An app the gateway cannot sign anyone in to can still have open and login paths
 (`[sign_in.<route>]` with `open_paths` or `login_paths` alone). Immich's
 phone app finds its server by `/.well-known/immich`, then talks to `/api/`, and
-cannot answer a passcode page:
+cannot answer a gateway's sign-in page:
 
 ```toml
 [sign_in.main]

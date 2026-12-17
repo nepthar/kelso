@@ -1,7 +1,7 @@
 # Kelso Gateway (kelso-gw)
 
 One HTTPS proxy for every app's routes, on ports 80 and 443, that can ask
-visitors for a passcode before they reach an app. A kelso gateway provider
+visitors to sign in before they reach an app. A kelso gateway provider
 (`kind = "kelso_gw"`): assign an app's route to it and the app answers at
 `https://<name>.<domain>`, with one wildcard certificate from Let's Encrypt by
 DNS-01.
@@ -36,7 +36,7 @@ kelso restart <app>
 ```
 
 The app is now at `https://<its subdomain>.<domain>`, behind its auth
-gateway: no one gets in until you make it a passcode or grant it to a domain
+gateway: no one gets in until you grant it to a domain
 account on the admin page, or turn its auth gateway off. An app routed here
 before the auth gateway was on by default keeps it off.
 
@@ -229,7 +229,7 @@ kelso-gw signs everyone out, so a changed password takes effect.
 The sidebar's Light or Dark button sets the theme for every page the gateway
 draws, the sign-in host's too.
 
-Seven pages:
+Six pages:
 
 - **Status**: requests, errors, failed sign-ins and lockouts in the last hour
   and day; the top addresses by requests and the latest failed sign-ins; 24
@@ -285,7 +285,6 @@ Seven pages:
   kept. An account's own page has its owner, a button that makes a new
   password and shows it once, and its grants. A new domain account's first
   password is made the same way.
-- **Passcodes**: every passcode, its app and the account it signs in as.
 - **Settings**: the welcome message, how long a visitor stays signed in, when
   a lockdown starts and how long it lasts, tokens, the Direct internet
   switch, the relay and its CAA record, web gateways, and the ACME account the
@@ -330,27 +329,23 @@ Each app's **auth gateway** switch, on for a new route:
 
 - **off**: visitors pass straight to the app, and to its own sign-in if it
   has one.
-- **on**: a visitor must type one of the app's passcodes, or sign in with a
-  domain account granted the app.
+- **on**: a visitor must sign in with a domain account granted the app.
 
 A domain account is a username and password for the whole domain, with a
 **grant** for each app it may open: "grant johnny access to jellyfin as
 family". One domain account can be `steve` in one app and `family` in
 another. A grant with no account lets the visitor through to the app's own
 sign-in. Grants only matter where the auth gateway is on; a domain account
-with no grant for such an app is told it is unauthorized.
-
-A passcode has a name and one meaning: **sign in as** an account in the app
-(apps whose bundle has a `[sign_in.<route>]` `kind`), or **pass through** to the app's own
-login. Deleting a passcode or changing its value signs out everyone who used
-it.
+with no grant for such an app is told it is unauthorized. A grant with an
+account signs in as it only in apps whose bundle has a `[sign_in.<route>]`
+`kind`.
 
 With kind `header` the gateway sends the app's headers on every request.
 With kind `session` it asks the app's host to start an app session for
 each browser it links to the app, gives the browser the result's cookies, and
 writes its browser storage from `/.kelso/handoff` on the app's own host. When
-that browser's sign-in ends (sign-out, ended session, changed grant or
-passcode, auth gateway turned off, removed route), the gateway asks for the
+that browser's sign-in ends (sign-out, ended session, changed grant,
+auth gateway turned off, removed route), the gateway asks for the
 app session to be ended, within a minute, and keeps asking until it is. A
 visitor who signs out inside such an app sees the app's own login; opening
 the app from the sign-in host signs them in again.
@@ -358,16 +353,14 @@ the app from the sign-in host signs them in again.
 ## What a visitor sees
 
 A visitor to an app whose auth gateway is on is sent to `https://home.<domain>`,
-types a passcode or signs in with a domain account, and lands in the app. A
-sign-in ends after 14 days without a visit. An app with no passcode and no
-grant says that no one can sign in to it yet.
+signs in with a domain account, and lands in the app. A sign-in ends after
+14 days without a visit. An app with no grant says that no one can sign in to it yet.
 
 The sign-in host's front page shows:
 
 - **Signed out**: "Welcome to `<domain>`" (changed under Settings) and the
   username and password form.
-- **Signed in with a passcode**: a card for the app it opens, and Sign out.
-- **Signed in with a domain account**: a card for each granted app. Settings,
+- **Signed in**: a card for each granted app. Settings,
   beside Sign out, has its name, email and password, and every browser it is
   signed in from.
 
@@ -381,13 +374,11 @@ know which routes are for admins, so every visitor with a grant sees them.
 The sign-in host says "username" and "user" to visitors; everywhere else it is
 a domain account.
 
-Signing out there signs that browser out of every app on the domain. A
-visitor signed in with a domain account that has no grant for an app cannot
-use a passcode for it without signing out.
+Signing out there signs that browser out of every app on the domain.
 
 Two guards stop guessing. **Per-address limits**, fixed in the code, slow one
-noisy client (an IPv6 address counts by its `/64`), each minute: 20 wrong
-passcodes, 5 wrong domain account passwords, 5 wrong admin passwords, and 20
+noisy client (an IPv6 address counts by its `/64`), each minute: 5 wrong
+domain account passwords, 5 wrong admin passwords, and 20
 requests to login paths and tokens an app's `check` refuses, together. While
 an address is over a limit, even its right answer of that kind is refused; on
 a login path or a check the answer is `429` with no body. Addresses are
@@ -413,7 +404,7 @@ failures keeps the app closed to the internet. Every attempt and lockdown
 is one line in `kelso logs kelso-gw`.
 The 14 days, the lockdown's 100 and its 5 minutes are set under Settings.
 
-Signing out, deleting a passcode or changing a grant affects the next
+Signing out or changing a grant affects the next
 request. To end running websockets and streams too, pause the app.
 
 ## Before you put it on the internet
@@ -437,9 +428,6 @@ or reach it only over a VPN.
 - **Lockdowns a stranger can cause.** Anyone who sends enough failures
   keeps an app, or domain account sign-in, closed to the internet. The LAN
   still gets in.
-- **Passcodes that expire.** The minimum is six characters, the one secret
-  here short enough to guess. Expire a passcode after a time set by its
-  length: the shorter, the sooner.
 - **A way to get security updates.** The frontend is compiled with a Go image
   pinned by version, from modules pinned in `fe/go.sum`, and runs on an Alpine
   image pinned by version; nothing says when they need newer ones.

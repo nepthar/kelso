@@ -132,7 +132,7 @@ _Avoid_: user, guest
 What the gateway lets a visitor reach through its names. The operator sets
 access per app on Routes. **Internet** admits traffic from outside the LAN
 and starts off. **Auth gateway** starts on for new apps and asks for a
-passcode or a domain account with a grant. **Open and login paths too**
+domain account with a grant. **Open and login paths too**
 extends the route's open and login paths to internet clients when both
 switches are on. A route's **check** follows Internet itself. **Paused**
 closes the app at the gateway.
@@ -145,14 +145,6 @@ a private address with no proxy's headers is the LAN. **Direct internet**, on
 Settings, admits internet visitors who connect straight to the host; off, the
 default, they are refused before any app's Access applies.
 _Avoid_: local, remote, public
-
-**Sign-in method**:
-A way a visitor proves something to the gateway: a passcode or a domain
-account.
-
-**Passcode**:
-A named secret that belongs to one app and has exactly one account mapping.
-_Avoid_: PIN, share code
 
 **Domain account**:
 A username and password valid on the gateway's domain, with at
@@ -206,13 +198,13 @@ A path of a route the gateway asks whether a client's own app token is real,
 so the app vouches for the client where the gateway cannot sign it in.
 
 **Sign-in host**:
-The gateway's `home.<domain>`. Visitors sign in here with a domain account
-or passcode, see the apps they can open, and sign out.
+The gateway's `home.<domain>`. Visitors sign in here with a domain account,
+see the apps they can open, and sign out.
 _Avoid_: login page, portal
 
 **Visitor session**:
 The gateway's record of one browser on one domain. It holds one domain
-sign-in or a set of passcode sign-ins, one per app. Ending it signs the
+account's sign-in. Ending it signs the
 browser out at the gateway across that domain. A phone or TV signed in
 directly to an app stays signed in there.
 _Avoid_: gateway session, login session

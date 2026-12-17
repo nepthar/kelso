@@ -21,7 +21,7 @@ kelso start immich
 
 ## Behind a gateway
 
-Immich's phone app cannot answer a gateway's passcode page, so `[sign_in.main]`
+Immich's phone app cannot answer a gateway's sign-in page, so `[sign_in.main]`
 leaves `/api/` and `/.well-known/immich` open: the app finds the server by
 `/.well-known/immich`, then talks to `/api/`. A gateway cannot sign anyone in
 to Immich as an account. Immich's own login is what guards `/api/`. That and

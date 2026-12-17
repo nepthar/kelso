@@ -39,18 +39,22 @@ with contextlib.redirect_stdout(io.StringIO()):
 gw = server.Gateway(cfg)
 gw.store.set_host_token(cfg.api_token)
 app_host, app_port = rig["RIG_APP"].split(":")
-for name, auth, internet in (
-  ("open", False, True),
-  ("gated", True, True),
-  ("lan", False, False),
+gated = {"kind": None, "header_names": [], "accounts": [], "login_paths": ["/login"]}
+for name, auth, internet, sign_in in (
+  ("open", False, True, None),
+  ("gated", True, True, gated),
+  ("lan", False, False, None),
 ):
   app = f"net.klso.{name}"
   gw.store.put_route(
-    name, app, cfg.domain, app_host, int(app_port), "http", None, "kelso"
+    name, app, cfg.domain, app_host, int(app_port), "http", sign_in, "kelso"
   )
   gw.store.set_auth(app, auth)
-  gw.store.set_internet(app, internet, False)
-asyncio.run(gw.store.add_passcode("net.klso.gated", "rig", rig["RIG_PASSWORD"], None))
+  gw.store.set_internet(app, internet, auth)
+rig_account = asyncio.run(
+  gw.store.add_domain_account("rig", "Rig", rig["RIG_PASSWORD"])
+)
+gw.store.put_grant(rig_account, "net.klso.gated", None)
 gw.store.set_setting("relay_address", rig["RIG_RELAY"])
 gw.store.set_setting("relay_key", rig["RIG_RELAY_KEY"])
 gw.store.q(

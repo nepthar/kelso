@@ -230,7 +230,7 @@ def build_visitor(gw) -> FastAPI:
     key = checks.key(*asked)
     valid = checks.known(key)
     if valid is None:
-      # Only a token the app does not accept counts, like a wrong passcode: a
+      # Only a token the app does not accept counts, like a wrong password: a
       # client's own token must never lock it out.
       key = web.throttle_key(request)
 
@@ -312,13 +312,11 @@ def build_visitor(gw) -> FastAPI:
       return Response(status_code=403)
     return app_web.message(request, f"{app.name} is not open to the internet.", 403)
 
-  def _app_sign_in_page(
-    request, app, ret, state, error="", status=200, domain_error=""
-  ):
-    if not store.has_way_in(app.id):
+  def _app_sign_in_page(request, app, ret, state, status=200, error=""):
+    if not store.has_grants(app.id):
       text = (
         f"No one can sign in to {app.name} yet. Whoever runs this gateway can"
-        " make a passcode for it or grant it to a user."
+        " grant it to a user."
       )
       return app_web.message(request, text, 403)
     return app_web.page(
@@ -330,8 +328,6 @@ def build_visitor(gw) -> FastAPI:
       ret=ret,
       state=state,
       error=error,
-      domain_error=domain_error,
-      passcodes=bool(store.app_passcodes(app.id)),
       domain=cfg.domain,
     )
 
@@ -357,72 +353,11 @@ def build_visitor(gw) -> FastAPI:
     if left := _lockdown_left(request, found.id):
       return _locked_down(request, found.name, left)
     session = _visitor_session(request)
-    if session and store.sign_in_for(session, found.id):
+    if not session:
+      return _app_sign_in_page(request, found, ret, state)
+    if store.grant_for(session, found.id):
       return _send_to_app(request, session, found, ret, state)
-    if session and session["domain_account_id"]:
-      return _unauthorized(request, found, session)
-    return _app_sign_in_page(request, found, ret, state)
-
-  @visitor.post("/sign-in")
-  async def sign_in(
-    request: Request,
-    app: str = Form(""),
-    passcode: str = Form(""),
-    ret: str = Form("", alias="return"),
-    state: str = Form(""),
-  ):
-    return await web.steadily(_check_sign_in(request, app, passcode, ret, state))
-
-  async def _check_sign_in(request, app, passcode, ret, state):
-    if refusal := _not_our_form(request):
-      return refusal
-    found = routes.loaded().get(app)
-    if not found or not _return_host(found, ret):
-      return app_web.message(request, "This sign-in link is not valid.", 400)
-    if _closed(request, found):
-      return _not_on_internet(request, found, True)
-    session = _visitor_session(request)
-    if session and session["domain_account_id"]:
-      return _unauthorized(request, found, session)
-    address = web.client_address(request)
-    attempt = "sign-in %s app=%s address=%s passcode=%s"
-    try:
-      wait, row = await throttle.check(
-        Kind.PASSCODE,
-        web.throttle_key(request),
-        lambda: store.match_passcode(app, passcode),
-        before=lambda: _guard(request, (app, found.name)),
-      )
-    except LockedDown as e:
-      return _locked_down(request, e.name, e.left)
-    if wait:
-      log.info(attempt, "refused", app, address, "-")
-      gw.metrics.attempt("passcode", "refused", address, app)
-      _throttled(found.name)
-      error = f"Too many wrong attempts. Try again in {wait} seconds."
-      return _app_sign_in_page(request, found, ret, state, error, 429)
-    if not row:
-      log.info(attempt, "wrong", app, address, "-")
-      gw.metrics.attempt("passcode", "wrong", address, app)
-      _failed(request, app)
-      return _app_sign_in_page(request, found, ret, state, "Wrong passcode.", 401)
-    log.info(attempt, "ok", app, address, row["name"])
-    gw.metrics.attempt("passcode", "ok", address, app, row["name"])
-    session = _visitor_session(request)
-    if session and session["domain_account_id"]:
-      return _unauthorized(request, found, session)
-    token = None
-    if session:
-      sid = session["id"]
-    else:
-      agent = request.headers.get("user-agent", "")
-      token, sid = store.new_visitor_session(address, agent)
-      session = store.visitor_session_by_id(sid)
-    store.sign_in(sid, app, row["id"])
-    response = _send_to_app(request, session, found, ret, state)
-    if token:
-      web.set_cookie(response, app_web.visitor_cookie, token)
-    return response
+    return _unauthorized(request, found, session)
 
   @visitor.get("/.kelso/callback")
   async def callback(
@@ -450,14 +385,14 @@ def build_visitor(gw) -> FastAPI:
       session["cookie_hash"], entry["cookie_hash"]
     ):
       session = None
-    mapping = session and store.sign_in_for(session, app.id)
-    if not mapping:
+    grant = session and store.grant_for(session, app.id)
+    if not grant:
       back = ret if _return_host(app, ret) == host else f"{apps.origin(host)}/"
       return _to_sign_in(request, app, back)
     if _return_host(app, ret) != host:
       return app_web.message(request, "This sign-in link is not valid.", 400)
     outcome = await sessions.link(
-      app, host, session["id"], session["cookie_hash"], mapping, ret
+      app, host, session["id"], session["cookie_hash"], grant, ret
     )
     if outcome.kind is Link.REFUSED:
       return app_web.message(
@@ -512,29 +447,28 @@ def build_visitor(gw) -> FastAPI:
     if (
       not session
       or app_id not in routes.loaded()
-      or not store.sign_in_for(session, app_id)
+      or not store.grant_for(session, app_id)
     ):
       return Response(status_code=404)
     return await gw.icon_response(app_id)
 
-  def _app_cards(sign_ins) -> list[AppCard]:
+  def _app_cards(grants) -> list[AppCard]:
     loaded_apps = routes.loaded()
     cards = [
       app_card(loaded_apps[row["app"]], store.access(row["app"]), row["app_account"])
-      for row in sign_ins
+      for row in grants
       if row["app"] in loaded_apps
     ]
     return sorted(cards, key=lambda c: (c.app.name, c.app.id))
 
   def _home(request, error="", status=200):
     session = _visitor_session(request)
-    if session and session["domain_account_id"]:
+    if session:
       return _own_page(request, session, error, status)
     return app_web.page(
       request,
       "home.html",
       status,
-      cards=_app_cards(store.session_sign_ins(session["id"]) if session else []),
       domain=cfg.domain,
       welcome=store.settings["welcome"],
       error=error,
@@ -567,7 +501,7 @@ def build_visitor(gw) -> FastAPI:
     if not _is_auth_host(request):
       return Response(status_code=404)
     session = _visitor_session(request)
-    if not (session and session["domain_account_id"]):
+    if not session:
       return RedirectResponse("/", status_code=303)
     return _own_page(request, session, settings=True)
 
@@ -597,9 +531,7 @@ def build_visitor(gw) -> FastAPI:
 
     def again(error, status):
       if found:
-        return _app_sign_in_page(
-          request, found, ret, state, status=status, domain_error=error
-        )
+        return _app_sign_in_page(request, found, ret, state, status, error)
       return _home(request, error, status)
 
     address = web.client_address(request)
@@ -633,7 +565,7 @@ def build_visitor(gw) -> FastAPI:
     session = store.visitor_session_by_id(sid)
     if not found:
       response = RedirectResponse("/", status_code=303)
-    elif store.sign_in_for(session, found.id):
+    elif store.grant_for(session, found.id):
       response = _send_to_app(request, session, found, ret, state)
     else:
       response = _unauthorized(request, found, session)
@@ -647,7 +579,7 @@ def build_visitor(gw) -> FastAPI:
     if refusal := _not_our_form(request):
       return None, refusal
     session = _visitor_session(request)
-    if not (session and session["domain_account_id"]):
+    if not session:
       return None, RedirectResponse("/", status_code=303)
     return session, None
 

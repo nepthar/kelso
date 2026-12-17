@@ -90,7 +90,7 @@ the TV signed in. Manage that device in Jellyfin.
   that it gets no such limit.
 - Never say who may reach a path: the gateway's operator decides what the
   internet reaches, and the bundle stays the same on every host.
-- The gateway never creates accounts. A passcode mapped to an account the app
+- The gateway never creates accounts. A grant mapped to an account the app
   does not have gets whatever the app does with an unknown name.
 - A secret only the app can issue is `default = ""`, so the app starts without
   it and the operator sets it later.

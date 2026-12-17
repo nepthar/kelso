@@ -165,7 +165,7 @@ api()   { api_path=$1; shift; curl -sk -H 'Authorization: Bearer %[5]s' -H 'Cont
 		t.Fatal(err)
 	}
 	fmt.Printf(`
-The gateway is up. Apps: open, gated (passcode %[1]s) and lan (Internet off), under example.com.
+The gateway is up. Apps: open, gated (domain account rig, password %[1]s) and lan (Internet off), under example.com.
 Admin page: https://%[2]s/admin (password %[1]s)
 
 In another shell: . %[3]s
@@ -211,7 +211,7 @@ func TestBothHalves(t *testing.T) {
 	}
 
 	const gated = "https://gated.example.com/"
-	signIn := func(passcode string) *http.Response {
+	signIn := func(password string) *http.Response {
 		t.Helper()
 		browser := r.throughRelay(false, "")
 		browser.Jar, _ = cookiejar.New(nil)
@@ -220,8 +220,9 @@ func TestBothHalves(t *testing.T) {
 			t.Fatal(err)
 		}
 		form := resp.Request.URL.Query()
-		form.Set("passcode", passcode)
-		req, _ := http.NewRequest("POST", "https://home.example.com/sign-in", strings.NewReader(form.Encode()))
+		form.Set("username", "rig")
+		form.Set("password", password)
+		req, _ := http.NewRequest("POST", "https://home.example.com/domain-sign-in", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("Origin", "https://home.example.com")
 		resp, err = browser.Do(req)
@@ -237,8 +238,8 @@ func TestBothHalves(t *testing.T) {
 	if resp, body := r.adminPost("/admin/settings", "session_days", "14", "lockdown_failures", "1", "lockdown_minutes", "5"); resp.StatusCode != 303 {
 		t.Fatalf("lockdown settings: %d %s", resp.StatusCode, body)
 	}
-	if resp := signIn("wrong"); resp.StatusCode != 401 {
-		t.Fatalf("wrong passcode: %d", resp.StatusCode)
+	if got := relayed(gated + "login"); got != 200 {
+		t.Fatalf("a login path through the relay: %d", got)
 	}
 	testkit.Eventually(t, "lockdown at relay", func() bool { return relayed(gated) == 0 })
 	expect("lockdown on another app", open+"/", 200)

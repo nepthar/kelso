@@ -16,7 +16,13 @@ from conftest import (
 )
 from page_checks import check_page
 from starlette.testclient import TestClient
-from test_visitor import MEALIE_HOST, forward_auth, setup_open_mealie, sign_in
+from test_visitor import (
+  MEALIE_HOST,
+  forward_auth,
+  setup_mealie,
+  setup_open_mealie,
+  sign_in,
+)
 from throttle import Kind
 from yoyo import get_backend, read_migrations
 
@@ -42,7 +48,7 @@ def test_admin_signs_in_with_the_password_and_out(gateway):
   assert signed.status_code == 303
   assert_our_cookie(signed, "__Host-kelso_gw_admin=")
   pages = ("status", "live", "rules", "routes", "routes/new", "domain-accounts")
-  for page in (*pages, "passcodes", "settings"):
+  for page in (*pages, "settings"):
     html = check_page(client, f"/admin/{page}").text
     assert ("js/poll.js" in html) == (page == "live")
   assert client.post("/admin/sign-out").status_code == 303
@@ -93,14 +99,7 @@ def test_admin_sign_in_is_limited_and_never_takes_an_empty_password(gateway):
 def test_status_lists_domains_and_ends_a_visitor_session(
   gateway, admin, visitor, fake_frontend
 ):
-  add_mealie(gateway)
-  data = {
-    "app": "net.klso.mealie",
-    "name": "k",
-    "passcode": "123456",
-    "app_account": "",
-  }
-  admin.post("/admin/passcodes", data=data)
+  setup_mealie(gateway, app_account=None)
   sign_in(visitor)
   assert "The frontend has not answered yet." in admin.get("/admin/status").text
   fake_frontend.certificates = [
@@ -136,12 +135,12 @@ def test_status_lists_domains_and_ends_a_visitor_session(
   asyncio.run(gateway.sync_frontend())
   page = check_page(admin, "/admin/status").text
   assert "*.example.com" in page and "mealie.example.com" in page
-  assert "home.example.com" in page and "with k" in page
+  assert "home.example.com" in page and "<b>kitchen</b>" in page
   assert "Let&#39;s Encrypt" in page and "2027-03-01T00:00:00Z" in page
   assert "the DNS provider refused the token" in page
   assert "renewal failed: the token expired" in page
   assert "the frontend, self-signed" in page
-  ((session, _),) = gateway.store.visitor_sessions()
+  (session,) = gateway.store.visitor_sessions()
   assert admin.post(f"/admin/sessions/{session['id']}/end").status_code == 303
   assert gateway.store.visitor_sessions() == []
 
@@ -216,72 +215,19 @@ def test_admin_serves_an_app_to_the_internet_with_or_without_its_open_paths(
   assert admin.post("/admin/routes/internet", data=refused).status_code == 400
 
 
-def test_admin_adds_and_deletes_passcode(gateway, admin, visitor):
-  add_mealie(gateway)
-  short = {"app": "net.klso.mealie", "name": "k", "passcode": "123", "app_account": ""}
-  refused = admin.post("/admin/passcodes", data=short)
-  assert refused.status_code == 400 and "data-open-now" in refused.text
-  data = short | {"passcode": "123456", "app_account": "family"}
-  assert admin.post("/admin/passcodes", data=data).status_code == 303
-  assert gateway.store.passcodes()[0]["app_account"] == "family"
+def test_a_grant_shows_whether_it_is_in_use_and_unloaded_apps_are_refused(
+  gateway, admin
+):
+  uid = setup_mealie(gateway)
 
-  token, _ = sign_in(visitor)
-  gateway.store.set_auth("net.klso.gone", False)
-  assert "net.klso.gone" in admin.get("/admin/routes").text
-  assert "unused" not in admin.get("/admin/passcodes").text
-  assert list(gateway.store.passcode_sign_in_counts().values()) == [1]
-  pid = gateway.store.passcodes()[0]["id"]
-  assert admin.post(f"/admin/passcodes/{pid}/delete").status_code == 303
-  assert (
-    forward_auth(visitor, MEALIE_HOST, f"__Host-kelso_gw_host={token}").status_code
-    == 302
-  )
-  admin.post("/admin/passcodes", data=data)
+  def page():
+    return check_page(admin, f"/admin/domain-accounts/{uid}").text
+
+  assert "unused" not in page()
   admin.post("/admin/routes/auth", data={"app": "net.klso.mealie", "on": 0})
-  page = check_page(admin, "/admin/passcodes").text
-  assert "unused" in page and "auth gateway is off" in page
+  assert "unused" in page() and "auth gateway is off" in page()
   gateway.store.delete_route("mealie")
-  assert "app no longer routed" in admin.get("/admin/passcodes").text
-
-
-def test_admin_change_passcode_and_unloaded_app_refusal(gateway, admin):
-  add_mealie(gateway)
-  admin.post(
-    "/admin/passcodes",
-    data={
-      "app": "net.klso.mealie",
-      "name": "k1",
-      "passcode": "123456",
-      "app_account": "family",
-    },
-  )
-  admin.post(
-    "/admin/passcodes",
-    data={
-      "app": "net.klso.mealie",
-      "name": "k2",
-      "passcode": "654321",
-      "app_account": "admin",
-    },
-  )
-  p1, _ = gateway.store.passcodes()
-
-  assert (
-    admin.post("/admin/passcodes/9999/change", data={"passcode": "abcdef"}).status_code
-    == 400
-  )
-  assert (
-    admin.post(
-      f"/admin/passcodes/{p1['id']}/change", data={"passcode": "654321"}
-    ).status_code
-    == 400
-  )
-  assert (
-    admin.post(
-      f"/admin/passcodes/{p1['id']}/change", data={"passcode": "123456"}
-    ).status_code
-    == 303
-  )
+  assert "app no longer routed" in page()
   assert (
     admin.post(
       "/admin/routes/auth", data={"app": "net.klso.unknown", "on": 1}
@@ -427,10 +373,12 @@ def test_admin_refuses_a_bad_route_and_removes_a_kelso_route(gateway, admin):
     {"subdomain": "nas", "address": "10.0.0.20", "port": "70000"},
   ):
     assert admin.post("/admin/routes", data=bad).status_code == 400
-  asyncio.run(gateway.store.add_passcode("net.klso.mealie", "k", "123456", None))
+  uid = asyncio.run(gateway.store.add_domain_account("jo", "Jo", "long enough"))
+  gateway.store.put_grant(uid, "net.klso.mealie", None)
   admin.post("/admin/routes/delete", data={"app": "net.klso.mealie"})
   assert gateway.store.route("mealie") is None
-  assert gateway.store.access("net.klso.mealie").auth and gateway.store.passcodes()
+  assert gateway.store.access("net.klso.mealie").auth
+  assert gateway.store.grant_counts() == {"net.klso.mealie": 1}
 
 
 def test_settings_are_kept_and_take_effect(gateway, admin, fake_frontend):
@@ -833,6 +781,51 @@ def test_migrating_moves_sign_ins_onto_routes_and_keeps_each_apps_auth(tmp_path)
   assert (store.access("a").auth, store.access("b").auth) == (False, True)
   assert store.access("c").auth
   store.close()
+
+
+def test_migrating_away_passcodes_ends_their_sessions_and_keeps_the_rest(tmp_path):
+  path = tmp_path / "gateway.db"
+  backend = get_backend(f"sqlite:///{path}")
+  before = read_migrations(str(db.MIGRATIONS)).filter(lambda m: m.id < "0013")
+  with backend.lock():
+    backend.apply_migrations(backend.to_apply(before))
+  old = sqlite3.connect(path)
+  old.executescript("""
+    INSERT INTO domain_accounts (id, username, salt, hash, created)
+      VALUES (1, 'jo', x'00', x'00', 0);
+    INSERT INTO passcodes (id, app, name, salt, hash, app_account, created)
+      VALUES (1, 'a', 'door', x'00', x'00', NULL, 0);
+    INSERT INTO visitor_sessions
+      (id, cookie_hash, created, last_seen, address, user_agent, domain_account_id)
+      VALUES (1, 'guest', 0, 0, '10.0.0.9', '', NULL),
+             (2, 'jo', 0, 0, '10.0.0.9', '', 1);
+    INSERT INTO sign_ins VALUES (1, 'a', 1, 0);
+    INSERT INTO host_links (cookie_hash, visitor_session_id, app, host)
+      VALUES ('g', 1, 'a', 'a.example.com'), ('j', 2, 'a', 'a.example.com');
+    INSERT INTO app_sessions (id, visitor_session_id, app, host)
+      VALUES ('s1', 1, 'a', 'a.example.com'), ('s2', 2, 'a', 'a.example.com');
+    INSERT INTO sign_in_attempts (t, kind, address, outcome)
+      VALUES (0, 'passcode', '10.0.0.9', 'ok'),
+             (0, 'domain_account', '10.0.0.9', 'ok');
+  """)
+  old.commit()
+  old.close()
+
+  db.migrate(path)
+
+  new = sqlite3.connect(path)
+  tables = {r[0] for r in new.execute("SELECT name FROM sqlite_master")}
+  assert not tables & {"passcodes", "sign_ins"}
+  assert new.execute("SELECT id FROM visitor_sessions").fetchall() == [(2,)]
+  assert new.execute("SELECT cookie_hash FROM host_links").fetchall() == [("j",)]
+  assert new.execute(
+    "SELECT id, visitor_session_id FROM app_sessions ORDER BY id"
+  ).fetchall() == [("s1", None), ("s2", 2)]
+  assert new.execute("SELECT kind FROM sign_in_attempts").fetchall() == [
+    ("domain_account",)
+  ]
+  assert new.execute("PRAGMA foreign_key_check").fetchall() == []
+  new.close()
 
 
 def test_the_route_api_refuses_a_check_header_the_gateway_sends(api):

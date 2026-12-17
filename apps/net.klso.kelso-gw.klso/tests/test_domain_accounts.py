@@ -87,20 +87,12 @@ def test_a_grant_signs_the_visitor_in_to_the_app_as_its_account(gateway, visitor
   assert visitor.get(location).status_code == 403
 
 
-def test_without_a_grant_a_domain_sign_in_is_unauthorized_and_no_passcode_is_tried(
-  gateway, visitor, caplog
-):
+def test_without_a_grant_a_domain_sign_in_is_unauthorized(gateway, visitor):
   add_johnny(gateway, app_account=False)
-  asyncio.run(gateway.store.add_passcode(MEALIE, "kitchen", "123456", "family"))
   ret = f"https://{MEALIE_HOST}/"
   refused = sign_in(visitor, app=MEALIE, **{"return": ret})
   assert refused.status_code == 403
   assert "has not been granted access" in refused.text
-  caplog.set_level("INFO", logger="kelso.gw")
-  caplog.clear()
-  data = {"app": MEALIE, "return": ret, "passcode": "123456"}
-  assert visitor.post(f"{AUTH}/sign-in", data=data, headers=HEADERS).status_code == 403
-  assert "sign-in" not in caplog.text
 
 
 def test_wrong_passwords_are_limited(gateway, visitor):
@@ -237,7 +229,7 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
     {"domain_account_id": uid, "app": MEALIE, "app_account": "family"}
   ]
   page = check_page(admin, f"/admin/domain-accounts/{uid}").text
-  assert "js/mapping.js" in page
+  assert "js/grant.js" in page
   assert "auth gateway is off" in page and "new-password" not in page
 
   sign_in(visitor, password=first)
@@ -366,17 +358,13 @@ def test_an_app_card_opens_main_or_the_only_route_the_account_can_use(
   uid = add_johnny(gateway, app_account=False)
   store = gateway.store
   store.put_grant(uid, app.id, app_account)
-  asyncio.run(store.add_passcode(app.id, "door", "secret12", app_account))
-  granted, _ = store.new_visitor_session("10.0.0.9", "", uid)
-  guest, sid = store.new_visitor_session("10.0.0.9", "")
-  store.sign_in(sid, app.id, store.passcodes()[0]["id"])
-  for token in (granted, guest):
-    cookie = {"cookie": f"{gateway.web.visitor_cookie}={token}"}
-    page = visitor.get(f"{AUTH}/", headers=cookie).text
-    assert re.findall(r'class="(?:app-main|out)" href="(.*?)"', page) == [
-      link.url for link in (card.opens, *card.others) if link
-    ]
-    assert ("Ask whoever runs" in page) == (not opens and not others)
+  token, _ = store.new_visitor_session("10.0.0.9", "", uid)
+  cookie = {"cookie": f"{gateway.web.visitor_cookie}={token}"}
+  page = visitor.get(f"{AUTH}/", headers=cookie).text
+  assert re.findall(r'class="(?:app-main|out)" href="(.*?)"', page) == [
+    link.url for link in (card.opens, *card.others) if link
+  ]
+  assert ("Ask whoever runs" in page) == (not opens and not others)
 
 
 def test_an_app_account_is_not_sent_when_the_auth_gateway_is_off(gateway):
@@ -386,17 +374,13 @@ def test_an_app_account_is_not_sent_when_the_auth_gateway_is_off(gateway):
   assert card.opens.url == f"https://{MEALIE_HOST}/" and card.opens.app_account is None
 
 
-@pytest.mark.parametrize("by_passcode", [False, True])
-def test_icons_are_only_for_apps_the_visitor_may_use(gateway, visitor, by_passcode):
+def test_icons_are_only_for_apps_the_visitor_may_use(gateway, visitor):
   uid = add_johnny(gateway)
   store = gateway.store
   add_wiki(gateway)
   gateway.app_icon = lambda app_id: ("image/png", b"png")
   assert visitor.get(f"{AUTH}/icons/{MEALIE}").status_code == 404
-  token, sid = store.new_visitor_session("10.0.0.9", "", None if by_passcode else uid)
-  if by_passcode:
-    asyncio.run(store.add_passcode(MEALIE, "door", "secret12", None))
-    store.sign_in(sid, MEALIE, store.passcodes()[0]["id"])
+  token, _ = store.new_visitor_session("10.0.0.9", "", uid)
   cookie = {"cookie": f"{gateway.web.visitor_cookie}={token}"}
 
   def icon(app, host=AUTH):
@@ -447,10 +431,6 @@ def test_admin_takes_only_an_account_the_app_can_be_told(
   gateway.store.put_route(
     "a", "net.klso.a", "example.com", "127.0.0.1", 41003, "http", sign_in, "kelso"
   )
-  form = {
-    "app": "net.klso.a",
-    "name": "k",
-    "passcode": "123456",
-    "app_account": app_account,
-  }
-  assert admin.post("/admin/passcodes", data=form).status_code == status
+  uid = asyncio.run(gateway.store.add_domain_account("jo", "Jo", PASSWORD))
+  form = {"domain_account": uid, "app": "net.klso.a", "app_account": app_account}
+  assert admin.post("/admin/grants", data=form).status_code == status

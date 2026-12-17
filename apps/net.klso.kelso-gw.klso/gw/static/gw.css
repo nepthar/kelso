@@ -26,9 +26,6 @@ td > form:has(button.switch) { display: inline-flex; vertical-align: middle; mar
 .suffix { display: flex; align-items: center; gap: 4px; font: 12px var(--mono); color: var(--ink-3); }
 .suffix input { flex: 1; }
 dialog.modal > form { display: flex; flex-direction: column; min-height: 0; }
-.strength table { border: 1px solid var(--line); border-radius: 3px; }
-.strength caption { text-align: left; font-weight: 600; padding-bottom: 3px; }
-.strength .sub { margin-top: 3px; }
 
 /* --- the box: sign-in, and messages ---------------------------------------- */
 .box label { flex-direction: column; align-items: flex-start; width: 100%; }
@@ -36,10 +33,6 @@ dialog.modal > form { display: flex; flex-direction: column; min-height: 0; }
 .box code { white-space: nowrap; }
 .box td form { display: inline-flex; }
 .box .form-buttons { align-items: center; }
-/* The second way in, folded away under the first. */
-.other { padding-top: 6px; border-top: 1px solid var(--strip); }
-.other summary { color: var(--ink-2); cursor: default; }
-.other[open] summary { margin-bottom: 6px; }
 .welcome { display: flex; flex-direction: column; align-items: center; gap: 8px; padding-bottom: 6px; text-align: center; font-size: 17px; font-weight: 600; }
 .welcome .mdi { width: 44px; height: 44px; }
 
@@ -50,7 +43,6 @@ main.solo.top:has(> .box) { justify-content: flex-start; }
 .who-actions { display: flex; align-items: center; gap: 6px; }
 .box.wide form.fields { align-items: stretch; max-width: 22rem; }
 .app-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: 8px; padding: 10px 12px; }
-.box:not(.wide) .app-cards { padding: 0; }
 .app-card { display: flex; flex-direction: column; border: 1px solid var(--line-strong); border-radius: 3px; overflow: hidden; overflow-wrap: anywhere; }
 .app-main, .app-main:visited { display: flex; flex: 1; align-items: flex-start; gap: 8px; padding: 8px 10px; color: var(--ink); text-decoration: none; }
 a.app-main:hover { background: var(--strip); }

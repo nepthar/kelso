@@ -1,6 +1,6 @@
 """Domain accounts johnny and maria (grandpa deactivated) and the admin share the
-password "preview-password". `?as=passcode` or `?as=nobody` on the visitor's front
-page signs in with a passcode or signs out.
+password "preview-password". `?as=johnny` or `?as=nobody` on the visitor's front
+page signs in as johnny or signs out.
 """
 
 import asyncio
@@ -136,10 +136,6 @@ store.set_paused("sh.parker.notes", True)
 store.set_internet("net.klso.mealie", True, False)
 store.set_internet("net.klso.jellyfin", True, True)
 store.set_internet("net.klso.immich", True, False)
-asyncio.run(store.add_passcode("net.klso.mealie", "guests", "guest-pass", None))
-asyncio.run(
-  store.add_passcode("net.klso.jellyfin", "living-room", "tv-pass-1", "family")
-)
 store.set_host_token("preview-token")
 store.set_setting("relay_address", "relay.example.net:4443")
 store.add_connector("cloudflare")
@@ -168,8 +164,6 @@ store.q(
   "UPDATE visitor_sessions SET last_seen = ? WHERE id = ?", time.time() - 7200, phone
 )
 store.new_visitor_session("192.168.1.40", SAFARI, maria)
-_, guest = store.new_visitor_session("192.168.1.77", SAFARI)
-store.sign_in(guest, "net.klso.mealie", store.passcodes()[1]["id"])
 
 now = time.time()
 hour = int(now) // 3600 * 3600
@@ -184,8 +178,8 @@ store.record_traffic(
   now,
 )
 for ago, kind, address, app, outcome in [
-  (40, "passcode", "198.51.100.23", "net.klso.mealie", "wrong"),
-  (55, "passcode", "198.51.100.23", "net.klso.mealie", "refused"),
+  (40, "domain_account", "198.51.100.23", "net.klso.mealie", "wrong"),
+  (55, "domain_account", "198.51.100.23", "net.klso.mealie", "refused"),
   (900, "domain_account", "203.0.113.9", "net.klso.jellyfin", "wrong"),
   (5400, "admin", "192.168.1.40", None, "wrong"),
   (30000, "domain_account", "198.51.100.23", None, "wrong"),
@@ -241,7 +235,7 @@ def history():
       key + 'gw_requests_total{app="jellyfin",class="2xx"}': [
         {"t": t, "v": 0.2 + 0.1 * w} for t, w in wave
       ],
-      key + 'gw_sign_in_attempts_total{kind="passcode",outcome="wrong"}': [
+      key + 'gw_sign_in_attempts_total{kind="domain_account",outcome="wrong"}': [
         {"t": t, "v": 0.01 * (t // 300 % 7 == 0)} for t, _ in wave
       ],
     },
@@ -259,9 +253,9 @@ async def sign_in_as(request: Request, call_next):
     return await call_next(request)
   response = RedirectResponse("/", status_code=303)
   response.delete_cookie(gw.web.visitor_cookie)
-  if kind == "passcode":
-    token, sid = store.new_visitor_session("127.0.0.1", request.headers["user-agent"])
-    store.sign_in(sid, "net.klso.mealie", store.passcodes()[1]["id"])
+  if kind == "johnny":
+    agent = request.headers["user-agent"]
+    token, _ = store.new_visitor_session("127.0.0.1", agent, johnny)
     web.set_cookie(response, gw.web.visitor_cookie, token)
   return response
 
