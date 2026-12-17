@@ -50,7 +50,7 @@ On Docker Desktop a socket cannot be mounted into a container. Set
 `kelso config kelso-gw sign_in_api_address=host.docker.internal:9801`.
 Every visitor there arrives from Docker's own address, so every visitor,
 yours included, is from the internet: turn on Direct internet under Settings,
-and each app's Internet switch on Routes.
+and each app's Internet switch on Web Routes.
 
 The admin page can also route to something kelso does not run, such as
 another machine: a name, an address, a port and http or https. Over https the
@@ -91,9 +91,9 @@ settings have an exception list for that.
 ## A link everyone at home can open
 
 Use the DNS and certificate setup above even if you only serve the LAN.
-On Routes, leave **Internet** off. New apps start with **Auth gateway**
+On Web Routes, leave **Internet** off. New apps start with **Auth gateway**
 on. For a shared page anyone at home can open, turn **Auth gateway** off
-for that app. An app can still ask for its own login.
+for that app on Local Routes. An app can still ask for its own login.
 
 Try the HTTPS name from a second device on your network. Check that the
 certificate is accepted and that you reach the page you intended. These
@@ -154,7 +154,7 @@ before raising the limit.
 5. Point public DNS at the relay: `*.<domain>` as an A record, and AAAA if it
    has IPv6, both "DNS only", not proxied. Keep [your own network's
    DNS](#at-home-dns-picks-the-way-in) answering with this host's address.
-6. On Routes, turn on **Internet** for each app to publish. Nothing is offered
+6. On Web Routes, turn on **Internet** for each app to publish. Nothing is offered
    to the relay before that.
 
 **New key** replaces the key, for instance if the command was seen by someone it
@@ -238,11 +238,20 @@ Seven pages
   the 20 latest sign-in results follow. Expand certificates, app sessions or
   24-hour history for details.
 - **Live** sorts routes by outgoing response bytes per second, including
-  streams and WebSockets. A dash means no rate is available yet. It also shows
+  streams and WebSockets. Click a column heading to change the sort order.
+  A dash means no rate is available yet. Live also shows
   the busiest addresses and the last 100 requests with any rule that blocked
   them. Click a request from the internet to block similar requests.
-- **Rules**: each rule as one sentence, until when, how much it blocked, and
-  End; then the recently ended, with who ended them. A rule blocks matching requests from the internet with
+  All, Allowed and Denied filter requests.
+  Denied means the gateway turned the request away, or the app answered `401`,
+  `403`, `421` or `429`. Denied also shows requests from the internet to login
+  paths, which count toward a lockdown whatever the app answers. The frontend
+  keeps the last 1000 allowed and the last 1000 denied, so a busy app does not push
+  out what led to a lockdown. `GET /api/requests?show=denied` reads them all.
+- **Rules** shows active and recently ended rules. Click an active rule to
+  edit it. Saving keeps its expiration unless you choose another duration.
+  Reapply starts a new rule with the same conditions, note and full duration.
+  A rule blocks matching requests from the internet with
   `403`, for an hour unless you choose 24 hours, 7 days or until ended. It
   never applies to a visitor on the LAN or to this admin page. Its conditions
   are addresses or ranges, hosts, methods, a path or path prefix, and text in
@@ -250,8 +259,8 @@ Seven pages
   `/64`, since one visitor can usually pick any address in it; write `/128`
   after it to block it alone. A path is compared as an app reads it:
   decoded, with `.` and `..` resolved, in any case. The dialog shows what the
-  rule would have matched among the frontend's last 1000 requests before Block
-  works. The gateway enforces every rule itself. Rules of only addresses and
+  rule would have matched among the frontend's last 1000 requests, or the last
+  1000 denied when opened from there, before Block works. The gateway enforces every rule itself. Rules of only addresses and
   hosts also go to the relay, as many as it has room for, so that those
   connections are dropped before they reach home. The count adds both: requests
   blocked here and connections the relay dropped, which it reports every few
@@ -269,8 +278,8 @@ Seven pages
   carrying the app's own token also skips sign-in once the app has said the
   token is real; each token the app refuses is counted like a login path request. Paths are matched in lower case. A path the app might
   read as another, such as `/api/../admin` or `/api/logi%6E`, is refused with
-  `400` whoever asks, except on an app with its sign-in off, on the internet
-  and with no login paths, which skips the gateway service. Pause stops anyone reaching an app until you resume it,
+  `400` whoever asks, except on an app with its sign-in off
+  and no login paths, which skips the gateway service. Pause stops anyone reaching an app until you resume it,
   and visitors see that it is paused. Pausing an app and turning its auth gateway
   on each end the connections it has open.
 - **Web Routes** controls internet access per app. By default a visitor from the internet is
@@ -285,15 +294,18 @@ Seven pages
   kept. An account's own page has its owner, a button that makes a new
   password and shows it once, and its grants. A new domain account's first
   password is made the same way.
-- **Settings**: the welcome message, how long a visitor stays signed in, when
-  a lockdown starts and how long it lasts, tokens, the Direct internet
+- **Settings**: the welcome message, how long a visitor stays signed in, how
+  long a lockdown lasts, tokens, the Direct internet
   switch, the relay and its CAA record, web gateways, and the ACME account the
   certificates are issued to.
 
 kelso collects the gateway's counts from `http://<main>:8002/metrics`. The
 Status page graphs the last 24 hours of them: requests, sign-in attempts, and
-throttled requests by app, meaning every `429` the gateway answers itself, with
-an app left out until it has been throttled. Each address's requests by hour,
+throttled requests by app, meaning every `429` from a per-address limit or a
+sign-in refused for a lockdown, with
+an app left out until it has been throttled. The frontend answers for a
+locked-down app, and for an address it is turning away, without counting those.
+Each address's requests by hour,
 and successful and failed sign-ins stay in `gateway.db` for 30 days.
 Throttled sign-ins appear in the Auth Log only until they roll off or the gateway restarts.
 
@@ -377,8 +389,8 @@ a domain account.
 
 Signing out there signs that browser out of every app on the domain.
 
-Two guards stop guessing. **Per-address limits**, fixed in the code, slow one
-noisy client (an IPv6 address counts by its `/64`), each minute: 5 wrong
+**Per-address limits**, fixed in the code, slow one noisy client (an IPv6
+address counts by its `/64`), each minute: 5 wrong
 domain account passwords, 5 wrong admin passwords, and 20
 requests to login paths and tokens an app's `check` refuses, together. While
 an address is over a limit, even its right answer of that kind is refused; on
@@ -387,23 +399,48 @@ counted in 4,096 bins for each kind, so some share one and are limited
 together, and visitors behind one address share its limits. An address on the
 LAN and the same address reported from the internet are counted apart.
 
-A **lockdown** stops many addresses. Failures from the internet that get
-past those limits count against the app they were for, or against domain
-account sign-in: 100 in ten minutes lock it down for 5 minutes. A locked-down
-app is closed to the internet, signed-in visitors and vouched-for tokens
-included. The gateway ends open internet requests, including websockets and
-streams. New requests get `429` with a `Retry-After` and a page for browsers.
-Bouncer gets a temporary filter for the app's names. When the filter applies,
-the relay drops connections before they reach the gateway, so the browser
-gets a failed connection instead of the page.
+Past those, the gateway counts what it or an app turns away from the internet.
+Each request counts once at most:
+
+| What happens | What closes |
+| --- | --- |
+| One address is refused 250 times in a minute | That address, for a minute |
+| Many networks may be guessing at one app | That app, or domain account sign-in, for 5 minutes |
+
+**An address that hammers** gets `429` with a `Retry-After` from every app and
+the sign-in host for a minute, and a browser a line saying why. This starts at once, costs
+the gateway little, and shows in `kelso logs kelso-gw` but not on Live. Any
+refusal counts: no sign-in, a wrong password, a host no app serves. A whole `/24`,
+or `/56` for IPv6, is turned away at 500, which takes at least two of its
+addresses. Connections already open carry on. Everyone behind the address is
+out with it, such as a whole household. No one is turned away where the gateway
+cannot tell visitors apart: through Docker's port mapping, or from a proxy on
+this host or a private network.
+
+**A lockdown** starts at 300 possible guesses in ten minutes. Those are wrong
+domain account passwords, tokens an app's `check` refuses, every request to a
+login path, and a `401`, `403` or `429` from the app itself. A network adds 20
+at most, so it takes at least 15; the rest of what it sends counts against its
+addresses. Requests that only lack a sign-in never count, so the internet's usual
+scans do not lock an app down.
+
+A locked-down app is closed to the internet, signed-in visitors and vouched-for
+tokens included. The gateway ends open internet requests, including websockets
+and streams. New requests get `429` with a `Retry-After`, and browsers a line of
+text. Bouncer gets a temporary filter for the app's names. When the filter
+applies, the relay drops connections before they reach the gateway, so the
+browser gets a failed connection instead.
 
 A domain account sign-in lockdown stays at the gateway and refuses domain
-account sign-ins from the internet. The LAN is never locked down, and
-nothing it sends counts. The Routes page lists each lockdown with a Lift
-button. Restarting the gateway lifts them all too. Anyone who keeps sending
-failures keeps the app closed to the internet. Every attempt and lockdown
-is one line in `kelso logs kelso-gw`.
-The 14 days, the lockdown's 100 and its 5 minutes are set under Settings.
+account sign-ins from the internet. Web Routes lists each lockdown with a
+Lift button. Anyone who keeps guessing from enough networks keeps the app closed
+to the internet.
+
+What a rule blocks, or a lockdown refuses, counts nowhere. The LAN is never
+turned away or locked down, and nothing it sends counts. Restarting the gateway
+lifts every lockdown. Every attempt and lockdown is one line in
+`kelso logs kelso-gw`. The 14 days and a lockdown's 5 minutes are set under
+Settings.
 
 Signing out or changing a grant affects the next
 request. To end running websockets and streams too, pause the app.
@@ -419,16 +456,14 @@ gateway you turned off.
 That is about who gets in, not staying up. The gateway should shrug off the
 scans every public address gets and come back unharmed after a flood, but it
 will not stay up through a flood aimed at it, least of all on a small
-machine. If you need that, put a service such as Cloudflare in front of it,
-or reach it only over a VPN.
+machine: apps close to the internet, and the LAN keeps working. Anyone with
+enough addresses can cause that. If you need more, put a service such as
+Cloudflare in front of it, or reach it only over a VPN.
 
 ### Design changes still to make
 
 - **A second factor for domain accounts.** A password alone is the weakest
   part of signing in from the internet.
-- **Lockdowns a stranger can cause.** Anyone who sends enough failures
-  keeps an app, or domain account sign-in, closed to the internet. The LAN
-  still gets in.
 - **A way to get security updates.** The frontend is compiled with a Go image
   pinned by version, from modules pinned in `fe/go.sum`, and runs on an Alpine
   image pinned by version; nothing says when they need newer ones.

@@ -165,7 +165,7 @@ still answered through kelso-gw on that host.
   at all. Paths are matched in lower case, so on an app that tells `/API`
   from `/api`, opening `/api` opens both. The gateway refuses a path the app
   might read as another, such as `/api/../admin` or `/api/logi%6E`, with
-  `400` for everyone; an app with its sign-in off, on the internet and with
+  `400` for everyone; an app with its sign-in off and
   no login paths skips the gateway service and that check. The gateway's
   Routes page counts both for each app, with the paths in a tooltip. Details are in
   [the sign-in protocol](sign-in.md#paths-kelso-gw-leaves-open).
@@ -177,11 +177,13 @@ still answered through kelso-gw on that host.
   the internet too once its Internet switch is on, can make the gateway ask
   the app about a token they made up: 20 a minute per address, with login
   paths, and the app's lockdown past that.
-- **Guessing from the internet ends in a lockdown, not a fight.** Past
-  per-address limits, 100 failures from the internet in ten minutes close the
-  app, or domain account sign-in, to the internet for 5 minutes. Anyone who
-  keeps failing keeps it closed, and real visitors from the internet with it;
-  the LAN is never locked down, and the Routes page lifts a lockdown.
+- **Guessing from the internet ends in a lockdown, not a fight.** 300 possible
+  guesses in ten minutes, at most 20 of them from one network (a `/24`, or a
+  `/56` for IPv6), close the app, or domain account sign-in, to the internet for 5
+  minutes. Anyone with enough networks can keep it closed, and real visitors from
+  the internet with it; the LAN is never locked down, and the gateway's Routes
+  page lifts a lockdown. An address refused 250 times in a minute is turned away
+  for a minute, with everyone behind it.
 - **A domain account is a password and nothing else.** No second factor:
   someone who learns the password is in.
 - **The gateway will not stay up through a flood aimed at it.** It is meant to

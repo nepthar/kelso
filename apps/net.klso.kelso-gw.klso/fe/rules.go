@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -333,11 +334,12 @@ type previewAnswer struct {
 	Sample    []*entry       `json:"sample"`
 }
 
-// preview applies w to the internet requests in the ring, as enforcing would.
-func (f *Frontend) preview(w *when) previewAnswer {
+// preview applies w to the internet requests in the ring, of the kind show
+// names, as enforcing would.
+func (f *Frontend) preview(w *when, show string) previewAnswer {
 	a := previewAnswer{Hosts: map[string]int{}, Sample: []*entry{}}
 	addrs := map[string]bool{}
-	entries := f.recent.since(0)
+	entries := f.recent.since(0, show)
 	for _, e := range slices.Backward(entries) {
 		if e.req == nil {
 			continue
@@ -364,17 +366,22 @@ func (f *Frontend) preview(w *when) previewAnswer {
 func (f *Frontend) postPreview(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		When *whenDoc `json:"when"`
+		Show string   `json:"show"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil || req.When == nil || dec.Decode(&struct{}{}) != io.EOF {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": `a preview needs {"when": {...}}, with only the fields a rule has`})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": `a preview needs {"when": {...}}, with only the fields a rule has, and may have "show"`})
 		return
 	}
+	show := cmp.Or(req.Show, showAll)
 	wh, err := compileWhen(*req.When)
+	if err == nil {
+		err = checkShow(show)
+	}
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, f.preview(wh))
+	writeJSON(w, http.StatusOK, f.preview(wh, show))
 }

@@ -333,19 +333,22 @@ def build_admin(gw) -> FastAPI:
     )
 
   @admin.get("/admin/live")
-  async def admin_live(request: Request):
+  async def admin_live(request: Request, show: rules.Show = "all"):
     return _admin_page(
       request,
       "live.html",
       title="Live",
       block=None,
+      show=show,
       top_addresses=store.top_addresses(int(time.time() - 86400) // 3600 * 3600),
     )
 
   @admin.get("/admin/live/requests")
-  async def admin_requests(after: str = Query("", pattern=r"^([^:]*:[0-9]+)?$")):
+  async def admin_requests(
+    after: str = Query("", pattern=r"^([^:]*:[0-9]+)?$"), show: rules.Show = "all"
+  ):
     try:
-      found, cursor = await asyncio.to_thread(gw.frontend.recent, after)
+      found, cursor = await asyncio.to_thread(gw.frontend.recent, after, show)
     except RuntimeError as e:
       return JSONResponse({"error": str(e)}, status_code=502)
     sent = found["sent"]
@@ -400,9 +403,9 @@ def build_admin(gw) -> FastAPI:
     return _rules_page(request)
 
   @admin.post("/admin/rules/preview")
-  async def admin_preview_rule(request: Request):
+  async def admin_preview_rule(request: Request, show: rules.Show = "all"):
     try:
-      return await rules.preview(gw, _when_from_form(await request.form()))
+      return await rules.preview(gw, _when_from_form(await request.form()), show)
     except (ValueError, RuntimeError) as e:
       return api.refusal(e)
 

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -16,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +29,9 @@ const (
 	startingPage  = "This gateway is starting. Try again in a moment."
 	directPage    = "This gateway answers direct connections only from its own network.\n" +
 		"Its operator can allow visitors from the internet this way with the \"Direct internet\" switch on the admin page's Settings."
+	shedPage       = "This gateway is turning this address away for a minute: too many of its requests were refused."
+	notPublicPage  = "This app is not open to the internet."
+	lockedPage     = "This app is locked down: too many refused requests from the internet. Try again in a few minutes."
 	cloudflarePage = directPage + "\n" +
 		"This came through Cloudflare without a web gateway's Origin Server Name. For a Cloudflare Tunnel, set it in the tunnel's TLS settings as Settings shows under Web gateways."
 )
@@ -47,6 +52,7 @@ type Frontend struct {
 	gateways map[netip.Addr]bool
 	recent   ring
 	totals   totals
+	denials  denials
 	tunnels  *tunnels
 	auth     *http.Client
 	visitors *httputil.ReverseProxy
@@ -87,7 +93,7 @@ func newFrontend(domain, linkKey string, controller, admin *url.URL, c *certs) *
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	errorLog := log.New(os.Stderr, "kelso-gw: ", 0)
-	f.visitors = &httputil.ReverseProxy{Transport: upstreams, Rewrite: f.rewriteVisitor, ErrorHandler: f.unreachable, ErrorLog: errorLog}
+	f.visitors = &httputil.ReverseProxy{Transport: upstreams, Rewrite: f.rewriteVisitor, ModifyResponse: takeVerdict, ErrorHandler: f.unreachable, ErrorLog: errorLog}
 	f.admins = &httputil.ReverseProxy{Transport: upstreams, Rewrite: f.rewriteAdmin, ErrorHandler: f.unreachable, ErrorLog: errorLog}
 	return f
 }
@@ -241,17 +247,31 @@ type visit struct {
 	host   string
 	sni    string
 	strip  map[string]bool // front-proxy headers, by headerID
+	known  bool            // peer is one client on the internet, which a rule may name
 	req    *request        // what rules match; nil when no rule may apply
 	entry  *entry
 	to     *route // the route it was passed to its app by; nil until then. Guarded by openMu
 }
 
 func (f *Frontend) serveVisitor(w http.ResponseWriter, r *http.Request) {
+	rt := f.routing.Load()
+	v := f.newVisit(r, rt)
+	// First, and not recorded: it costs little, and does not push the requests
+	// that led to it out of the ring.
+	if now := time.Now(); v.known && sheddable(v.via, v.peer) {
+		if until := f.denials.shedUntil(v.peer, now); !until.IsZero() {
+			retryAt(w, until, now)
+			refuse(w, r, shedPage, http.StatusTooManyRequests)
+			return
+		}
+	}
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	f.openMu.Lock()
-	rt := f.routing.Load()
-	v := f.newVisit(r, rt)
+	if cur := f.routing.Load(); cur != rt {
+		rt, v = cur, f.newVisit(r, cur)
+	}
+	v.record(r, rt)
 	f.open[v] = cancel
 	f.openMu.Unlock()
 	defer func() {
@@ -318,8 +338,8 @@ func (r *route) locked(v *visit, now time.Time) bool {
 	return v.origin != "lan" && now.Before(r.lockedUntil)
 }
 
-// keeps is whether v's open request may go on. A new direct request from the
-// internet to an app that is off is /forward-auth's to refuse, with the reason.
+// keeps is whether v's open request may go on. route refuses a new one, with
+// the reason.
 func (rt *routing) keeps(v *visit, now time.Time) bool {
 	if !rt.admits(v) || rt.blockedBy(v, now) != nil {
 		return false
@@ -340,6 +360,7 @@ func (rt *routing) keeps(v *visit, now time.Time) bool {
 	return true
 }
 
+// newVisit is who r came from and by which way in; record adds the rest.
 func (f *Frontend) newVisit(r *http.Request, rt *routing) *visit {
 	v := &visit{via: "direct", origin: "internet", peer: peerAddr(r.RemoteAddr), host: normalizeHost(r.Host), strip: frontProxyHeaders}
 	if r.TLS != nil {
@@ -362,12 +383,17 @@ func (f *Frontend) newVisit(r *http.Request, rt *routing) *visit {
 	default:
 		v.origin = f.origin(v.peer, r.Header)
 	}
+	v.known = v.origin == "internet" && (v.via != "direct" || f.attributable(v.peer))
+	return v
+}
+
+func (v *visit) record(r *http.Request, rt *routing) {
 	recorded := v.host
 	if rt != nil && rt.connectors[v.host] != nil {
 		recorded = "" // a server name is never shown
 	}
 	path, query, _ := strings.Cut(requestTarget(r), "?")
-	if v.origin == "internet" && (v.via != "direct" || f.attributable(v.peer)) {
+	if v.known {
 		v.req = newRequest(v.peer, v.host, r.Method, path, r.UserAgent())
 	}
 	if strings.HasPrefix(path, "/.kelso/") {
@@ -386,7 +412,6 @@ func (f *Frontend) newVisit(r *http.Request, rt *routing) *visit {
 		Blockable:  v.req != nil,
 		req:        v.req,
 	}
-	return v
 }
 
 // unknownClient is what apps and the controller are told when a relay or web
@@ -484,7 +509,7 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 	}
 	r.Header.Del("Http2-Settings")
 	if v.host == rt.authHost {
-		v.entry.routed = true
+		v.entry.routed, v.entry.bucket = true, signInBucket
 		f.toController(w, r, &hop{target: f.controller, v: v, controller: true})
 		return
 	}
@@ -493,13 +518,24 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 		http.NotFound(w, r)
 		return
 	}
-	v.entry.routed, v.entry.App = true, rte.app
+	v.entry.routed, v.entry.App, v.entry.bucket = true, rte.app, rte.app
+	// The controller refuses both too, but a flood of these must not reach it.
+	if v.origin != "lan" && !rt.offered[v.host] {
+		refuse(w, r, notPublicPage, http.StatusForbidden)
+		return
+	}
+	if rte.locked(v, now) {
+		v.entry.locked = true
+		retryAt(w, rte.lockedUntil, now)
+		refuse(w, r, lockedPage, http.StatusTooManyRequests)
+		return
+	}
 	if rte.paused || rte.auth && strings.HasPrefix(requestTarget(r), "/.kelso/") {
 		f.toController(w, r, &hop{target: f.controller, v: v, take: rte.take, controller: true})
 		return
 	}
 	h := &hop{target: rte.upstream, v: v, take: rte.take}
-	if rte.ask || rte.locked(v, now) {
+	if rte.ask {
 		supply, ok := f.askAuth(w, r, v, rte)
 		if !ok {
 			return
@@ -514,7 +550,45 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 		}
 	}
 	f.openMu.Unlock()
+	v.entry.toApp = true
 	f.visitors.ServeHTTP(w, withHop(r, h))
+}
+
+// refuse answers a browser with text, and anything else with nothing: some TV
+// apps crash on a body where they expect the app's.
+func refuse(w http.ResponseWriter, r *http.Request, text string, status int) {
+	browsing := strings.Contains(r.Header.Get("Accept"), "text/html") || r.Header.Get("Sec-Fetch-Mode") == "navigate"
+	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && browsing {
+		http.Error(w, text, status)
+		return
+	}
+	w.WriteHeader(status)
+}
+
+func retryAt(w http.ResponseWriter, until, now time.Time) {
+	w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(until.Sub(now).Seconds()))))
+}
+
+// countHeader is how the controller says what a request counts as: "1" for a
+// possible guess, "0" for one a lockdown refused. Visitors never see it.
+const countHeader = "X-Kelso-Gw-Count"
+
+func (e *entry) verdict(h http.Header) {
+	switch h.Get(countHeader) {
+	case "1":
+		e.guess = true
+	case "0":
+		e.locked = true
+	}
+	h.Del(countHeader)
+}
+
+// takeVerdict believes only the controller: an app may send the header too.
+func takeVerdict(resp *http.Response) error {
+	if h := resp.Request.Context().Value(hopKey{}).(*hop); h.controller {
+		h.v.entry.verdict(resp.Header)
+	}
+	return nil
 }
 
 // controllerBodyLimit holds any form or API call the controller takes. It keeps
@@ -739,6 +813,7 @@ func (f *Frontend) askAuth(w http.ResponseWriter, r *http.Request, v *visit, rte
 		return nil, false
 	}
 	defer resp.Body.Close()
+	v.entry.verdict(resp.Header)
 	if resp.StatusCode/100 == 2 {
 		io.Copy(io.Discard, io.LimitReader(resp.Body, authBodyLimit))
 		if !rte.auth {
@@ -875,6 +950,7 @@ func (t *tracker) publish() {
 	t.e.micros.Store(time.Since(t.e.Time).Microseconds())
 	t.f.recent.add(t.e)
 	t.f.totals.add(t.e)
+	t.f.denials.add(t.e, time.Now())
 }
 
 func (t *tracker) finish() {

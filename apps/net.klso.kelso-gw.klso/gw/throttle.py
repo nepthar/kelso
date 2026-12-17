@@ -1,7 +1,8 @@
 """Two guards against guessing. Each kind of attempt is limited per address; a
 visitor picks its address, so each kind's addresses share a fixed number of
-bins, hashed with a salt made at start. Failures from the internet that get
-past those limits count toward a lockdown, which closes one app to the internet.
+bins, hashed with a salt made at start. Apart from those, the frontend counts
+what may be guesses from the internet toward a lockdown, which closes one app, or
+domain sign-in, to the internet.
 """
 
 import asyncio
@@ -19,6 +20,8 @@ log = logging.getLogger("kelso.gw")
 WINDOW = 60
 BINS = 4096
 LOCKDOWN_WINDOW = 600
+# One network adds at most 20 (netShare in fe/control.go), so it takes 15.
+LOCKDOWN_AT = 300
 # What a lockdown of the gateway's own sign-in is kept under, beside app ids.
 SIGN_IN = "sign-in"
 
@@ -120,13 +123,13 @@ class _Deadline(NamedTuple):
   utc: str
 
 
-# In memory only: a restart lifts every lockdown.
+# By app id or SIGN_IN, in memory only: a restart ends them all. The frontend
+# decides what counts, and that one network adds only a share.
 class Lockdowns:
-  def __init__(self, settings, *, on_lockdown=None):
+  def __init__(self, settings):
     self._settings = settings
-    self._on_lockdown = on_lockdown
-    # By app id or SIGN_IN; each is [count, window start].
-    self._failures: dict[str, list] = {}
+    # Each is [count, window start].
+    self._denied: dict[str, list] = {}
     self._until: dict[str, _Deadline] = {}
 
   def left(self, key: str) -> int:
@@ -139,35 +142,35 @@ class Lockdowns:
       return 0
     return math.ceil(left)
 
-  def fail(self, key: str) -> None:
+  # Whether these locked it down.
+  def count(self, key: str, times: int) -> bool:
     if self.left(key):
-      return
-    entry = self._failures.setdefault(key, [0, -math.inf])
+      return False
+    entry = self._denied.setdefault(key, [0, -math.inf])
     now = time.monotonic()
     if now - entry[1] >= LOCKDOWN_WINDOW:
       entry[:] = [0, now]
-    entry[0] += 1
-    if entry[0] < self._settings()["lockdown_failures"]:
-      return
+    entry[0] += times
+    if entry[0] < LOCKDOWN_AT:
+      return False
     minutes = self._settings()["lockdown_minutes"]
-    del self._failures[key]
+    del self._denied[key]
     # A changing expiry makes the frontend re-register unchanged relay filters.
     self._until[key] = _Deadline(
       now + minutes * 60,
       datetime.fromtimestamp(time.time() + minutes * 60, UTC).isoformat(),
     )
     log.warning(
-      "lockdown %s failures=%d window=%ds minutes=%d",
+      "lockdown %s denied=%d window=%ds minutes=%d",
       key,
       entry[0],
       LOCKDOWN_WINDOW,
       minutes,
     )
-    if self._on_lockdown:
-      self._on_lockdown(key)
+    return True
 
   def lift(self, key: str) -> None:
-    self._failures.pop(key, None)
+    self._denied.pop(key, None)
     if self._until.pop(key, None) is not None:
       log.info("lockdown lifted %s", key)
 

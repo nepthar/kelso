@@ -41,7 +41,7 @@
 {% block toolbar %}{% if not web %}{{ command("Add route", "/admin/routes/new", icon="plus-box-outline") }}{% endif %}{% endblock %}
 {% block content %}
 {% if web and lockdowns %}
-{% call card("Locked down", note="Closed to the internet after too many failed sign-ins from it. The LAN is not affected.") %}
+{% call card("Locked down", note="Closed to the internet after too many possible guesses from it. The LAN is not affected.") %}
 <div class="scroll"><table>
   <tbody>
   {% for key, (name, minutes) in lockdowns.items() %}
@@ -50,6 +50,7 @@
   {% endfor %}
   </tbody>
 </table></div>
+<div class="card-buttons"><a href="/admin/live?show=denied">See the denied requests</a></div>
 {% endcall %}
 {% endif %}
 {% for group in groups %}

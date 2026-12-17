@@ -77,6 +77,9 @@ func TestTraefikBaseline(t *testing.T) {
 	h := newHarness(t)
 	doc := h.baseline()
 	doc.DirectInternet = true // spoofed front-proxy headers make a visitor internet
+	for i := range doc.Hosts {
+		doc.Hosts[i].Internet = true
+	}
 	h.mustPush(doc)
 	replayed := 0
 	for _, c := range baseline.Cases {

@@ -240,7 +240,9 @@ def test_a_gateway_and_relay_serve_home_and_the_internet(tmp_path, request):
   code, _, body = w.visit("laptop", "lan.example.com", "/x%20y?q=1")
   assert code == 200, body
   assert json.loads(body)["path"] == "/x%20y?q=1"
-  assert w.status("laptop", "lan.example.com", "/x%2Fy") == 400  # reads two ways
+  # A path that reads two ways could get past a sign-in; "lan" has none.
+  assert w.status("laptop", "gated.example.com", "/x%2Fy") == 400
+  assert w.status("laptop", "lan.example.com", "/x%2Fy") == 200
   assert w.status("laptop", "gated.example.com") in (302, 401)
 
   first = w.run_relay()

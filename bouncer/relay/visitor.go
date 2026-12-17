@@ -17,6 +17,7 @@ const burstBytes = 32 << 10
 
 type addressUsage struct {
 	connections      int
+	peeking          int // of those, without a ClientHello yet
 	mbps             int
 	mu               sync.Mutex
 	upload, download time.Time

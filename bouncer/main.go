@@ -14,7 +14,6 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
-	"time"
 
 	"github.com/nepthar/kelso/bouncer/caa"
 	"github.com/nepthar/kelso/bouncer/relay"
@@ -106,7 +105,7 @@ func runRelay(ctx context.Context, args []string, logger *log.Logger) error {
 	allowSuffix := fs.String("allow-suffix", "", "comma-separated domains homes may register names under, e.g. example.com; they then also need a certificate, DNS and CAA for each name")
 	publicIP := fs.String("public-ip", "", "comma-separated public addresses DNS must point to, with -allow-suffix (detected if empty)")
 	caaResolvers := fs.String("caa-resolvers", strings.Join(caa.Public.Servers, ","), "comma-separated DNS servers (host:port) for CAA lookups")
-	sniTimeout := fs.Duration("sni-timeout", 5*time.Second, "time a visitor has to send its TLS ClientHello")
+	sniTimeout := fs.Duration("sni-timeout", relay.DefaultSNITimeout, "time a visitor has to send its TLS ClientHello")
 	idle := fs.Duration("idle", relay.DefaultIdleTimeout, "close a visitor connection idle or stuck this long (0 disables)")
 	statsInterval := fs.Duration("stats-interval", relay.DefaultStatsInterval, "log traffic stats this often, when there were any visitors (0 disables)")
 	verbose := fs.Bool("verbose", false, "log every visitor connection")
