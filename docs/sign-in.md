@@ -229,7 +229,7 @@ followed by two hex digits; and anything that does not decode to UTF-8
 (which rules out overlong forms such as `%c0%ae`). A browser gets a page
 saying so, anything else no body. Only the refusals for an app
 that is off the internet, locked down or paused come first.
-An app with its sign-in off, on the internet and with no login paths does
+An app with its sign-in off and no login paths does
 not pass through the gateway service, so its paths get no such check.
 
 A visitor without a gateway sign-in reaches an open path with no cookies (one

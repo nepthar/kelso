@@ -50,11 +50,12 @@ def test_an_open_app_on_the_internet_is_not_asked_about(gateway, fake_frontend):
 
 
 @pytest.mark.parametrize(
-  "sign_in, internet",
+  "sign_in, ask",
   [(None, False), ({"kind": None, "login_paths": ["/login"]}, True)],
 )
-def test_an_open_app_off_the_internet_or_with_logins_is_asked_about(
-  gateway, fake_frontend, sign_in, internet
+@pytest.mark.parametrize("internet", [True, False])
+def test_an_open_app_is_asked_about_only_for_its_logins(
+  gateway, fake_frontend, sign_in, ask, internet
 ):
   gateway.store.put_route(
     "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", sign_in, "kelso"
@@ -63,7 +64,7 @@ def test_an_open_app_off_the_internet_or_with_logins_is_asked_about(
   gateway.store.set_internet("net.klso.wiki", internet, False)
   asyncio.run(gateway.push())
   wiki = hosts(fake_frontend)["wiki.example.com"]
-  assert (wiki["ask"], wiki["auth"], wiki["take"]) == (True, False, [])
+  assert (wiki["ask"], wiki["auth"], wiki["take"]) == (ask, False, [])
 
 
 @pytest.mark.parametrize("auth", [True, False])

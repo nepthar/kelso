@@ -273,8 +273,8 @@ Six pages:
   carrying the app's own token also skips sign-in once the app has said the
   token is real; each token the app refuses is counted like a login path request. Paths are matched in lower case. A path the app might
   read as another, such as `/api/../admin` or `/api/logi%6E`, is refused with
-  `400` whoever asks, except on an app with its sign-in off, on the internet
-  and with no login paths, which skips the gateway service. Pause stops anyone reaching an app until you resume it,
+  `400` whoever asks, except on an app with its sign-in off
+  and no login paths, which skips the gateway service. Pause stops anyone reaching an app until you resume it,
   and visitors see that it is paused. Pausing an app and turning its auth gateway
   on each end the connections it has open.
 - **Internet**, on Routes: off, the default, a visitor from the internet is
@@ -402,7 +402,7 @@ Each request counts once at most:
 | Many networks may be guessing at one app | That app, or domain account sign-in, for 5 minutes |
 
 **An address that hammers** gets `429` with a `Retry-After` from every app and
-the sign-in host for a minute, with a line saying why. This starts at once, costs
+the sign-in host for a minute, and a browser a line saying why. This starts at once, costs
 the gateway little, and shows in `kelso logs kelso-gw` but not on Live. Any
 refusal counts: no sign-in, a wrong password, a host no app serves. A whole `/24`,
 or `/56` for IPv6, is turned away at 500, which takes at least two of its

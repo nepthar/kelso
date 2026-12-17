@@ -165,7 +165,7 @@ still answered through kelso-gw on that host.
   at all. Paths are matched in lower case, so on an app that tells `/API`
   from `/api`, opening `/api` opens both. The gateway refuses a path the app
   might read as another, such as `/api/../admin` or `/api/logi%6E`, with
-  `400` for everyone; an app with its sign-in off, on the internet and with
+  `400` for everyone; an app with its sign-in off and
   no login paths skips the gateway service and that check. The gateway's
   Routes page counts both for each app, with the paths in a tooltip. Details are in
   [the sign-in protocol](sign-in.md#paths-kelso-gw-leaves-open).

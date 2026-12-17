@@ -52,7 +52,7 @@ def config_document(
           "app": app.id,
           "paused": allowed.paused,
           "upstream": route.upstream,
-          "ask": allowed.auth or not allowed.internet or bool(sign_in.login_paths),
+          "ask": allowed.auth or bool(sign_in.login_paths),
           "auth": allowed.auth,
           "take": list(sign_in.header_names),
           "internet": allowed.internet,

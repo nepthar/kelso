@@ -261,7 +261,7 @@ func (f *Frontend) serveVisitor(w http.ResponseWriter, r *http.Request) {
 	if now := time.Now(); v.known && sheddable(v.via, v.peer) {
 		if until := f.denials.shedUntil(v.peer, now); !until.IsZero() {
 			retryAt(w, until, now)
-			http.Error(w, shedPage, http.StatusTooManyRequests)
+			refuse(w, r, shedPage, http.StatusTooManyRequests)
 			return
 		}
 	}
@@ -320,8 +320,8 @@ func (r *route) locked(v *visit, now time.Time) bool {
 	return v.origin != "lan" && now.Before(r.lockedUntil)
 }
 
-// keeps is whether v's open request may go on. A new direct request from the
-// internet to an app that is off is /forward-auth's to refuse, with the reason.
+// keeps is whether v's open request may go on. route refuses a new one, with
+// the reason.
 func (rt *routing) keeps(v *visit, now time.Time) bool {
 	if !rt.admits(v) || rt.blockedBy(v, now) != nil {
 		return false

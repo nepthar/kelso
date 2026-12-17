@@ -565,7 +565,7 @@ func TestDeniedRequestsCountOnce(t *testing.T) {
 	shed("2001:db8:2:ff::1", true)
 	shed("2001:db8:2:100::1", false)
 
-	for _, proxy := range []string{"10.0.0.5", "127.0.0.1", "::1", "fe80::1", "fd00::1"} {
+	for _, proxy := range []string{"10.0.0.5", "127.0.0.1", "::1", "fe80::1", "fd00::1", "100.64.0.5"} {
 		add(2*shedAt, proxy, "", "direct")
 		add(2*shedAt, proxy, "", "web")
 		shed(proxy, false)
@@ -594,6 +594,13 @@ func TestAnAddressIsTurnedAway(t *testing.T) {
 		resp := h.web("203.0.113.7", host, "GET", "/during", "")
 		if after, _ := strconv.Atoi(resp.Header.Get("Retry-After")); resp.StatusCode != 429 || after < 1 || after > 60 {
 			t.Errorf("%s: %d, Retry-After %q", host, resp.StatusCode, resp.Header.Get("Retry-After"))
+		}
+	}
+	sni := serverName
+	for accept, want := range map[string]string{"text/html": shedPage + "\n", "*/*": ""} {
+		resp, _, _, _ := h.exchange("visitors", &sni, "GET / HTTP/1.1\r\nHost: open.example.com\r\nCF-Connecting-IP: 203.0.113.7\r\nAccept: "+accept+"\r\nConnection: close\r\n\r\n")
+		if body, _ := io.ReadAll(resp.Body); string(body) != want {
+			t.Errorf("accepting %s: %q, want %q", accept, body, want)
 		}
 	}
 	if n := len(h.echo.take()) + len(h.main.take()); n != 0 {

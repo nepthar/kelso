@@ -615,7 +615,7 @@ func (d *denials) take() map[string]int {
 // relay, an address that is not public is more likely a proxy the gateway was not
 // told of, with everyone behind it.
 func sheddable(via string, a netip.Addr) bool {
-	return via == "relay" || a.IsGlobalUnicast() && !a.IsPrivate()
+	return via == "relay" || a.IsGlobalUnicast() && !a.IsPrivate() && !sharedAddresses.Contains(a)
 }
 
 // visitorKeys are what one visitor can be told apart by, as an IPv6 host can
