@@ -12,7 +12,7 @@ if (requests) {
     return td;
   }
   async function more(signal) {
-    const url = requests.dataset.from + (after === null ? "" : `?after=${after}`);
+    const url = requests.dataset.from + (after === null ? "" : `&after=${after}`);
     const response = await fetch(url, { signal });
     if (response.status === 401) { location.reload(); return; }
     if (!response.ok) throw new Error(response.statusText);

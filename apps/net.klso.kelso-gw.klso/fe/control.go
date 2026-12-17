@@ -41,6 +41,9 @@ type configDoc struct {
 	Connectors     []connectorDoc       `json:"connectors"`
 	Rules          []ruleDoc            `json:"rules"`
 	Lockdowns      map[string]time.Time `json:"lockdowns"`
+	// ClosedUntil is the lockdown of everything: nothing from the internet is
+	// answered before it.
+	ClosedUntil time.Time `json:"closed_until"`
 }
 
 type relayDoc struct {
@@ -82,6 +85,8 @@ type routing struct {
 	connectors map[string]*connector // by server name
 	rules      []*rule
 	relayRules []*rule
+	// closedUntil is when a lockdown of everything ends.
+	closedUntil time.Time
 }
 
 type connector struct {
@@ -118,7 +123,10 @@ func (f *Frontend) compile(doc []byte) (*routing, error) {
 		return nil, fmt.Errorf("the config is for domain %q, but this frontend serves %q (GW_DOMAIN)", c.Domain, f.domain)
 	}
 	rt := &routing{revision: *c.Revision, authHost: c.AuthHost, directInternet: c.DirectInternet, hosts: map[string]*route{},
-		offered: map[string]bool{}, connectors: map[string]*connector{}}
+		offered: map[string]bool{}, connectors: map[string]*connector{}, closedUntil: c.ClosedUntil}
+	if !c.ClosedUntil.IsZero() {
+		rt.relayRules = append(rt.relayRules, &rule{id: lockdownPrefix + "all", when: &when{}, expires: c.ClosedUntil})
+	}
 	if err := f.checkHost(c.AuthHost); err != nil {
 		return nil, fmt.Errorf("auth_host: %w", err)
 	}
@@ -361,7 +369,12 @@ func (f *Frontend) getRecent(w http.ResponseWriter, r *http.Request) {
 		}
 		after = n
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"instance": f.instance, "requests": f.recent.since(after)})
+	show := cmp.Or(r.URL.Query().Get("show"), showAll)
+	if show != showAll && show != showAllowed && show != showDenied {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("show %q is not all, allowed or denied", show)})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"instance": f.instance, "requests": f.recent.since(after, show)})
 }
 
 func (f *Frontend) postDrain(w http.ResponseWriter, r *http.Request) {
@@ -375,7 +388,7 @@ func (f *Frontend) postDrain(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	batch, rows := f.totals.drain(*req.Ack, f.instance)
-	writeJSON(w, http.StatusOK, map[string]any{"batch": batch, "rows": rows})
+	writeJSON(w, http.StatusOK, map[string]any{"batch": batch, "rows": rows, "refused": f.refusals.take()})
 }
 
 // entry is one visitor request in the ring. Status and the fields above it
@@ -397,6 +410,7 @@ type entry struct {
 	Blockable  bool   // whether a rule may apply to it
 	req        *request
 	routed     bool
+	locked     bool // its app was locked down
 	micros     atomic.Int64
 	bytes      atomic.Int64
 }
@@ -410,12 +424,29 @@ func (e *entry) MarshalJSON() ([]byte, error) {
 	})
 }
 
-const ringSize = 1000
+// denied is whether the gateway turned the request away, or the app answered
+// that it would not have it.
+func (e *entry) denied() bool {
+	switch e.Status {
+	case http.StatusUnauthorized, http.StatusForbidden, http.StatusMisdirectedRequest, http.StatusTooManyRequests:
+		return true
+	}
+	return !e.routed && e.Status >= 400
+}
 
+const (
+	ringSize    = 1000
+	showAll     = "all"
+	showAllowed = "allowed"
+	showDenied  = "denied"
+)
+
+// ring keeps the newest ringSize of each kind, so that a busy app cannot push
+// out the requests that led to a lockdown, nor a flood everything else.
 type ring struct {
-	mu   sync.Mutex
-	last uint64
-	buf  [ringSize]*entry
+	mu              sync.Mutex
+	last            uint64
+	allowed, denied []*entry
 }
 
 func (r *ring) add(e *entry) {
@@ -423,18 +454,82 @@ func (r *ring) add(e *entry) {
 	defer r.mu.Unlock()
 	r.last++
 	e.ID = r.last
-	r.buf[(r.last-1)%ringSize] = e
+	kept := &r.allowed
+	if e.denied() {
+		kept = &r.denied
+	}
+	if len(*kept) == ringSize {
+		*kept = slices.Delete(*kept, 0, 1)
+	}
+	*kept = append(*kept, e)
 }
 
-func (r *ring) since(after uint64) []*entry {
+func (r *ring) since(after uint64, show string) []*entry {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	first := max(after+1, r.last+1-min(r.last, ringSize))
 	out := []*entry{}
-	for id := first; id <= r.last; id++ {
-		out = append(out, r.buf[(id-1)%ringSize])
+	if show != showDenied {
+		out = append(out, r.allowed...)
 	}
-	return out
+	if show != showAllowed {
+		out = append(out, r.denied...)
+	}
+	slices.SortFunc(out, func(a, b *entry) int { return cmp.Compare(a.ID, b.ID) })
+	// Older than this, one kind may have gaps the other does not.
+	out = out[max(0, len(out)-ringSize):]
+	return slices.DeleteFunc(out, func(e *entry) bool { return e.ID <= after })
+}
+
+// refusals counts requests from the internet that were denied, until the
+// controller takes the count toward a lockdown of everything. An address adds
+// at most refusalsEach in a window, so that it takes many to close the gateway.
+type refusals struct {
+	mu    sync.Mutex
+	start time.Time
+	by    map[netip.Prefix]int
+	n     int
+}
+
+const (
+	refusalWindow = 10 * time.Minute
+	refusalsEach  = 20
+	maxRefused    = 4096 // addresses remembered; past it every refusal counts
+)
+
+func (r *refusals) add(addr netip.Addr, now time.Time) {
+	bits := addr.BitLen()
+	if addr.Is6() {
+		bits = 64 // one visitor usually holds a whole /64
+	}
+	key, err := addr.Prefix(bits)
+	if err != nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.by == nil || now.Sub(r.start) >= refusalWindow {
+		r.by, r.start = map[netip.Prefix]int{}, now
+	}
+	if seen := r.by[key]; seen >= refusalsEach {
+		return
+	} else if seen > 0 || len(r.by) < maxRefused {
+		r.by[key]++
+	}
+	r.n++
+}
+
+func (r *refusals) take() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := r.n
+	r.n = 0
+	return n
+}
+
+func (r *refusals) reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.by, r.n = nil, 0
 }
 
 // clip keeps at most n characters of s.

@@ -150,6 +150,7 @@ class Gateway:
       self.store.connectors(),
       rules.active(self.store),
       self.lockdowns.app_deadlines(),
+      self.lockdowns.closed_until(),
     )
     before = self.frontend.error
     problem = await asyncio.to_thread(self.frontend.push, desired, resync)
@@ -179,6 +180,7 @@ class Gateway:
         return
       self.metrics.count(drained["rows"], time.time())
       self.frontend.ack = drained["batch"]
+      self.lockdowns.fail(throttle.INTERNET, drained["refused"])
       if not drained["rows"]:
         return
 

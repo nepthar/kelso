@@ -337,7 +337,7 @@ type previewAnswer struct {
 func (f *Frontend) preview(w *when) previewAnswer {
 	a := previewAnswer{Hosts: map[string]int{}, Sample: []*entry{}}
 	addrs := map[string]bool{}
-	entries := f.recent.since(0)
+	entries := f.recent.since(0, showAll)
 	for _, e := range slices.Backward(entries) {
 		if e.req == nil {
 			continue

@@ -238,7 +238,10 @@ Six pages:
   clients an app vouched for by its `check` in the last hour.
 - **Live**: the last 100 requests through the frontend, and the rule that
   blocked any of them. Clicking one from the internet opens the block dialog
-  with its address and path ticked.
+  with its address and path ticked. All, Allowed and Denied filter them.
+  Denied means the gateway turned the request away, or the app answered `401`,
+  `403`, `421` or `429`. The frontend keeps the last 1000 of each kind, so a busy
+  app does not push out the requests that led to a lockdown.
 - **Rules**: each rule as one sentence, until when, how much it blocked, and
   End; then the recently ended, with who ended them. A rule blocks matching requests from the internet with
   `403`, for an hour unless you choose 24 hours, 7 days or until ended. It
@@ -402,7 +405,21 @@ nothing it sends counts. The Routes page lists each lockdown with a Lift
 button. Restarting the gateway lifts them all too. Anyone who keeps sending
 failures keeps the app closed to the internet. Every attempt and lockdown
 is one line in `kelso logs kelso-gw`.
-The 14 days, the lockdown's 100 and its 5 minutes are set under Settings.
+
+A **lockdown of everything** is for a flood. 500 denied requests from the
+internet in ten minutes, to any host, close the whole gateway to the internet
+for 5 minutes, the sign-in host included. The relay drops every connection for
+this gateway, and the gateway ends open requests and closes new ones without an
+answer. One address adds at most 20 in ten minutes, so it takes at least 25
+(an IPv6 address counts by its `/64`). What a rule blocks, and requests to an
+app already locked down, do not count. Neither do direct visitors whose address
+Docker's port mapping hides. Every admin page then shows a banner with
+a Lift button and a link to the denied requests. The gateway does not record
+the requests it drops meanwhile, so those that led there stay in the list.
+A flood of requests the gateway allows, such as page loads of an app with its
+auth gateway off, does not set it off.
+
+The 14 days, the lockdowns' 100, 500 and 5 minutes are set under Settings.
 
 Signing out or changing a grant affects the next
 request. To end running websockets and streams too, pause the app.
@@ -418,16 +435,14 @@ gateway you turned off.
 That is about who gets in, not staying up. The gateway should shrug off the
 scans every public address gets and come back unharmed after a flood, but it
 will not stay up through a flood aimed at it, least of all on a small
-machine. If you need that, put a service such as Cloudflare in front of it,
+machine: it closes to the internet, and the LAN keeps working. Anyone who sends
+enough failures can cause that, for one app or all of them. If you need more, put a service such as Cloudflare in front of it,
 or reach it only over a VPN.
 
 ### Design changes still to make
 
 - **A second factor for domain accounts.** A password alone is the weakest
   part of signing in from the internet.
-- **Lockdowns a stranger can cause.** Anyone who sends enough failures
-  keeps an app, or domain account sign-in, closed to the internet. The LAN
-  still gets in.
 - **A way to get security updates.** The frontend is compiled with a Go image
   pinned by version, from modules pinned in `fe/go.sum`, and runs on an Alpine
   image pinned by version; nothing says when they need newer ones.

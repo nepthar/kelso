@@ -33,6 +33,7 @@ def config_document(
   connectors,
   rules: list[dict],
   lockdowns: dict[str, str],
+  closed_until: str | None,
 ) -> dict:
   hosts = []
   for app in loaded_apps.values():
@@ -74,6 +75,7 @@ def config_document(
     ],
     "rules": rules,
     "lockdowns": lockdowns,
+    "closed_until": closed_until,
   }
 
 
@@ -176,12 +178,12 @@ class Frontend:
 
   # A cursor is "" or the one the last call returned. It names the instance:
   # a restarted frontend numbers its requests from 1 again.
-  def recent(self, cursor: str) -> tuple[list[dict], str]:
+  def recent(self, cursor: str, show: str = "all") -> tuple[list[dict], str]:
     instance, _, after = cursor.partition(":")
-    found = self.call("GET", f"/recent?after={after or 0}")
+    found = self.call("GET", f"/recent?show={show}&after={after or 0}")
     if found["instance"] != instance:
       if int(after or 0):
-        found = self.call("GET", "/recent")
+        found = self.call("GET", f"/recent?show={show}&after=0")
       after = 0
     last = max((r["id"] for r in found["requests"]), default=int(after or 0))
     return found["requests"], f"{found['instance']}:{last}"

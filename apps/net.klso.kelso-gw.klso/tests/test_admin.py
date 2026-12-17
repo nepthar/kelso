@@ -385,6 +385,7 @@ def test_settings_are_kept_and_take_effect(gateway, admin, fake_frontend):
   data = {
     "session_days": "3",
     "lockdown_failures": "9",
+    "lockdown_refusals": "40",
     "lockdown_minutes": "2",
   }
   welcome = {"welcome": " The Parkers' apps "}

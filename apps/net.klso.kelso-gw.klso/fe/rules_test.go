@@ -1,10 +1,13 @@
 package main
 
 import (
+	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/netip"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -431,5 +434,135 @@ func TestPlanRelayRespectsMaxMessageSize(t *testing.T) {
 	reg := tunnel.Registration{Revision: 1, Names: names, Filters: p.timed(now)}
 	if err := tunnel.WriteMessage(&buf, reg); err != nil {
 		t.Fatalf("planned registration exceeded WriteMessage limit: %v", err)
+	}
+}
+
+func TestLockdownOfEverything(t *testing.T) {
+	h := newHarness(t)
+	doc := h.webDoc(ruleDoc{ID: "r-1", When: whenDoc{Addresses: []string{"192.0.2.1"}}})
+	doc.Hosts[0].Internet = true // and with it the sign-in host
+	h.mustPush(doc)
+	h.web("203.0.113.7", "open.example.com", "GET", "/before", "")
+
+	until := time.Now().Add(time.Minute)
+	doc.ClosedUntil = until
+	h.mustPush(doc)
+	rt := h.f.routing.Load()
+	if f := planRelay(rt.relayRules, []string{"open.example.com"}, time.Now()).filters; len(f) != 2 || len(f[0].Names) != 0 || len(f[0].CIDRs) != 0 {
+		t.Fatalf("expected a filter for every name and address first, got %+v", f)
+	}
+	for _, host := range []string{"open.example.com", "home.example.com", "nope.example.com"} {
+		c, err := tls.Dial("tcp", h.visitors, &tls.Config{InsecureSkipVerify: true, ServerName: serverName})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.SetDeadline(time.Now().Add(10 * time.Second))
+		fmt.Fprintf(c, "GET /during HTTP/1.1\r\nHost: %s\r\nCF-Connecting-IP: 203.0.113.7\r\n\r\n", host)
+		if got, err := io.ReadAll(c); len(got) != 0 || errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Errorf("%s answered %q, %v", host, got, err)
+		}
+		c.Close()
+	}
+	if resp, _ := h.get("https://open.example.com/lan"); resp.StatusCode != 200 {
+		t.Errorf("a LAN visitor: %d", resp.StatusCode)
+	}
+	if h.recentFor("/before") == nil || h.recentFor("/during") != nil {
+		t.Error("the requests before the lockdown should be kept, and those during it left out")
+	}
+	for _, host := range []string{"open.example.com", rt.authHost} {
+		v := &visit{via: "web", sni: serverName, origin: "internet", host: host}
+		if rt.keeps(v, time.Now()) || !rt.keeps(v, until) {
+			t.Errorf("an open request to %s should end until the lockdown does", host)
+		}
+	}
+
+	doc.ClosedUntil = time.Time{}
+	h.mustPush(doc)
+	if resp := h.web("203.0.113.7", "open.example.com", "GET", "/", ""); resp.StatusCode != 200 {
+		t.Errorf("once lifted: %d", resp.StatusCode)
+	}
+}
+
+func TestRefusalsCountTowardALockdownOfEverything(t *testing.T) {
+	h := newHarness(t)
+	doc := h.webDoc(ruleDoc{ID: "r-1", When: whenDoc{Path: "/blocked", PathIs: "prefix"}})
+	doc.Lockdowns = map[string]time.Time{"lanonly": time.Now().Add(time.Minute)}
+	h.mustPush(doc)
+	refused := func() any {
+		_, out := h.controlCall("POST", "/drain", map[string]string{"ack": ""})
+		return out["refused"]
+	}
+	for _, c := range []struct {
+		what, client, host, path string
+		want                     float64
+	}{
+		{"an answer", "203.0.113.1", "open.example.com", "/", 0},
+		{"an unknown host", "203.0.113.1", "nope.example.com", "/", 1},
+		{"what a rule blocks", "203.0.113.1", "open.example.com", "/blocked", 0},
+		{"an app locked down", "203.0.113.1", "lanonly.example.com", "/fa/429/x", 0},
+	} {
+		h.web(c.client, c.host, "GET", c.path, "")
+		if got := refused(); got != c.want {
+			t.Errorf("%s counted %v, want %v", c.what, got, c.want)
+		}
+	}
+	h.get("https://nope.example.com/")
+	if got := refused(); got != 0.0 {
+		t.Errorf("the LAN counted %v", got)
+	}
+
+	var r refusals
+	now := time.Now()
+	for range refusalsEach + 5 {
+		r.add(netip.MustParseAddr("203.0.113.1"), now)
+		r.add(netip.MustParseAddr("2001:db8::1"), now)
+		r.add(netip.MustParseAddr("2001:db8::2"), now)
+	}
+	if n := r.take(); n != 2*refusalsEach || r.take() != 0 {
+		t.Errorf("two visitors counted %d, want %d", n, 2*refusalsEach)
+	}
+	r.add(netip.MustParseAddr("203.0.113.1"), now.Add(refusalWindow))
+	if n := r.take(); n != 1 {
+		t.Errorf("a new window counted %d, want 1", n)
+	}
+}
+
+func TestRecentKeepsDeniedApart(t *testing.T) {
+	var r ring
+	for i := range 2*ringSize + 10 {
+		e := &entry{Status: 200, routed: true}
+		if i < 10 {
+			e.Status = 401
+		}
+		r.add(e)
+	}
+	for _, c := range []struct {
+		show        string
+		after       uint64
+		n           int
+		first, last uint64
+	}{
+		{showAll, 0, ringSize, ringSize + 11, 2*ringSize + 10},
+		{showAllowed, 0, ringSize, ringSize + 11, 2*ringSize + 10},
+		{showDenied, 0, 10, 1, 10},
+		{showDenied, 7, 3, 8, 10},
+	} {
+		got := r.since(c.after, c.show)
+		if len(got) != c.n || got[0].ID != c.first || got[len(got)-1].ID != c.last {
+			t.Errorf("%s after %d: %d requests, want %d from %d to %d", c.show, c.after, len(got), c.n, c.first, c.last)
+		}
+	}
+	for status, want := range map[int]bool{200: false, 302: false, 401: true, 403: true, 404: false, 429: true, 502: false} {
+		if e := (&entry{Status: status, routed: true}); e.denied() != want {
+			t.Errorf("an app's %d: denied is %v", status, !want)
+		}
+	}
+	if !(&entry{Status: 404}).denied() {
+		t.Error("a host the gateway does not serve is denied")
+	}
+
+	h := newHarness(t)
+	if code, _ := h.controlCall("GET", "/recent?show=some", nil); code != 400 {
+		t.Errorf("an unknown filter: %d", code)
 	}
 }

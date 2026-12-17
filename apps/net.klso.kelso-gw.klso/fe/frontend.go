@@ -47,6 +47,7 @@ type Frontend struct {
 	gateways map[netip.Addr]bool
 	recent   ring
 	totals   totals
+	refusals refusals
 	tunnels  *tunnels
 	auth     *http.Client
 	visitors *httputil.ReverseProxy
@@ -259,6 +260,10 @@ func (f *Frontend) serveVisitor(w http.ResponseWriter, r *http.Request) {
 		delete(f.open, v)
 		f.openMu.Unlock()
 	}()
+	if rt.closed(v.origin, time.Now()) {
+		// Not recorded: it would push out the requests that led here.
+		panic(http.ErrAbortHandler)
+	}
 	t := &tracker{ResponseWriter: w, f: f, e: v.entry}
 	defer t.finish()
 	f.route(t, r.WithContext(ctx), v, rt)
@@ -279,6 +284,9 @@ func (f *Frontend) swap(rt *routing) {
 	}
 	f.routing.Store(rt)
 	now := time.Now()
+	if now.Before(rt.closedUntil) {
+		f.refusals.reset()
+	}
 	for v, cancel := range f.open {
 		if !rt.keeps(v, now) {
 			cancel()
@@ -296,6 +304,10 @@ func (rt *routing) admits(v *visit) bool {
 	return rt.offered[v.host]
 }
 
+func (rt *routing) closed(origin string, now time.Time) bool {
+	return rt != nil && origin != "lan" && now.Before(rt.closedUntil)
+}
+
 func (r *route) locked(v *visit, now time.Time) bool {
 	return v.origin != "lan" && now.Before(r.lockedUntil)
 }
@@ -303,7 +315,7 @@ func (r *route) locked(v *visit, now time.Time) bool {
 // keeps is whether v's open request may go on. A new direct request from the
 // internet to an app that is off is /forward-auth's to refuse, with the reason.
 func (rt *routing) keeps(v *visit, now time.Time) bool {
-	if !rt.admits(v) || rt.blockedBy(v, now) != nil {
+	if rt.closed(v.origin, now) || !rt.admits(v) || rt.blockedBy(v, now) != nil {
 		return false
 	}
 	if v.host == rt.authHost {
@@ -475,13 +487,13 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 		http.NotFound(w, r)
 		return
 	}
-	v.entry.routed, v.entry.App = true, rte.app
+	v.entry.routed, v.entry.App, v.entry.locked = true, rte.app, rte.locked(v, now)
 	if rte.paused || rte.auth && strings.HasPrefix(requestTarget(r), "/.kelso/") {
 		f.toController(w, r, &hop{target: f.controller, v: v, take: rte.take, controller: true})
 		return
 	}
 	h := &hop{target: rte.upstream, v: v, take: rte.take}
-	if rte.ask || rte.locked(v, now) {
+	if rte.ask || v.entry.locked {
 		supply, ok := f.askAuth(w, r, v, rte)
 		if !ok {
 			return
@@ -754,6 +766,9 @@ func (f *Frontend) askAuth(w http.ResponseWriter, r *http.Request, v *visit, rte
 
 // redirect answers port 80: names in the domain go to https, others get 404.
 func (f *Frontend) redirect(w http.ResponseWriter, r *http.Request) {
+	if f.routing.Load().closed(f.origin(peerAddr(r.RemoteAddr), r.Header), time.Now()) {
+		panic(http.ErrAbortHandler)
+	}
 	host := stripPort(r.Host)
 	name := normalizeHost(host)
 	if name != f.domain && !strings.HasSuffix(name, "."+f.domain) {
@@ -849,6 +864,10 @@ func (t *tracker) publish() {
 	t.e.micros.Store(time.Since(t.e.Time).Microseconds())
 	t.f.recent.add(t.e)
 	t.f.totals.add(t.e)
+	// What a rule blocks, or a locked down app refuses, is already dealt with.
+	if t.e.req != nil && t.e.Rule == "" && !t.e.locked && t.e.denied() {
+		t.f.refusals.add(t.e.req.addr, time.Now())
+	}
 }
 
 func (t *tracker) finish() {

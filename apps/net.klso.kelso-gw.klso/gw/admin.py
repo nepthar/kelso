@@ -7,7 +7,7 @@ import re
 import secrets
 import time
 from datetime import datetime
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 import api
 import db
@@ -32,6 +32,7 @@ RELAY_ADDRESS = re.compile(r"(\[[0-9a-f:.]+\]|[a-z0-9][a-z0-9.-]*):([0-9]{1,5})"
 BOUNCER_SOURCE = "https://github.com/nepthar/kelso.git#latest:bouncer"
 VIA = {"direct": "direct", "relay": "relay", "web": "web gateway"}
 ACCOUNTS = "/admin/domain-accounts"
+Show = Literal["all", "allowed", "denied"]
 LISTS = ("addresses", "hosts", "methods")
 SCOPES = {
   "routes": "add and remove routes",
@@ -241,6 +242,7 @@ def build_admin(gw) -> FastAPI:
       status,
       domain=cfg.domain,
       here=context.pop("here", request.url.path),
+      closed_minutes=math.ceil(gw.lockdowns.left(throttle.INTERNET) / 60),
       **context,
     )
 
@@ -352,13 +354,15 @@ def build_admin(gw) -> FastAPI:
     return _status_page(request, await asyncio.to_thread(gw.metrics.history))
 
   @admin.get("/admin/live")
-  async def admin_live(request: Request):
-    return _admin_page(request, "live.html", title="Live", block=None)
+  async def admin_live(request: Request, show: Show = "all"):
+    return _admin_page(request, "live.html", title="Live", block=None, show=show)
 
   @admin.get("/admin/live/requests")
-  async def admin_requests(after: str = Query("", pattern=r"^([^:]*:[0-9]+)?$")):
+  async def admin_requests(
+    after: str = Query("", pattern=r"^([^:]*:[0-9]+)?$"), show: Show = "all"
+  ):
     try:
-      found = await rules.requests(gw, after)
+      found = await rules.requests(gw, after, show=show)
     except RuntimeError as e:
       return JSONResponse({"error": str(e)}, status_code=502)
     return {"rows": _requests(found["requests"]), "next": found["cursor"]}
@@ -501,6 +505,7 @@ def build_admin(gw) -> FastAPI:
       lockdowns=[
         (key, _lockdown_name(key, loaded_apps), math.ceil(left / 60))
         for key, left in gw.lockdowns.locked().items()
+        if key != throttle.INTERNET
       ],
     )
 

@@ -2,6 +2,7 @@
 visitor picks its address, so each kind's addresses share a fixed number of
 bins, hashed with a salt made at start. Failures from the internet that get
 past those limits count toward a lockdown, which closes one app to the internet.
+Requests the frontend refused count toward one that closes everything to it.
 """
 
 import asyncio
@@ -21,6 +22,8 @@ BINS = 4096
 LOCKDOWN_WINDOW = 600
 # What a lockdown of the gateway's own sign-in is kept under, beside app ids.
 SIGN_IN = "sign-in"
+# And what a lockdown of everything from the internet is kept under.
+INTERNET = "internet"
 
 
 class Kind(Enum):
@@ -125,7 +128,7 @@ class Lockdowns:
   def __init__(self, settings, *, on_lockdown=None):
     self._settings = settings
     self._on_lockdown = on_lockdown
-    # By app id or SIGN_IN; each is [count, window start].
+    # By app id, SIGN_IN or INTERNET; each is [count, window start].
     self._failures: dict[str, list] = {}
     self._until: dict[str, _Deadline] = {}
 
@@ -139,15 +142,16 @@ class Lockdowns:
       return 0
     return math.ceil(left)
 
-  def fail(self, key: str) -> None:
-    if self.left(key):
+  def fail(self, key: str, times: int = 1) -> None:
+    if not times or self.left(key):
       return
     entry = self._failures.setdefault(key, [0, -math.inf])
     now = time.monotonic()
     if now - entry[1] >= LOCKDOWN_WINDOW:
       entry[:] = [0, now]
-    entry[0] += 1
-    if entry[0] < self._settings()["lockdown_failures"]:
+    entry[0] += times
+    limit = "lockdown_refusals" if key == INTERNET else "lockdown_failures"
+    if entry[0] < self._settings()[limit]:
       return
     minutes = self._settings()["lockdown_minutes"]
     del self._failures[key]
@@ -175,4 +179,8 @@ class Lockdowns:
     return {key: left for key in list(self._until) if (left := self.left(key))}
 
   def app_deadlines(self) -> dict[str, str]:
-    return {key: self._until[key].utc for key in self.locked() if key != SIGN_IN}
+    ours = (SIGN_IN, INTERNET)
+    return {key: self._until[key].utc for key in self.locked() if key not in ours}
+
+  def closed_until(self) -> str | None:
+    return self._until[INTERNET].utc if self.left(INTERNET) else None

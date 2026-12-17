@@ -186,7 +186,10 @@ Stop it with Ctrl-C, or by killing process %[4]d.
 func TestBothHalves(t *testing.T) {
 	r := newRig(t)
 	relayed := func(url string) int {
-		resp, _, err := r.getVia(r.throughRelay(false, ""), url)
+		c := r.throughRelay(false, "")
+		// Left open, they would reach the relay's limit for one address.
+		defer c.CloseIdleConnections()
+		resp, _, err := r.getVia(c, url)
 		if err != nil {
 			return 0 // the relay dropped the connection
 		}
@@ -235,10 +238,15 @@ func TestBothHalves(t *testing.T) {
 	if resp := signIn(rigPassword); resp.StatusCode != 200 || resp.Request.URL.String() != gated+"x" {
 		t.Errorf("signing in through the relay ended at %s with %d", resp.Request.URL, resp.StatusCode)
 	}
-	if resp, body := r.adminPost("/admin/settings", "session_days", "14", "lockdown_failures", "1", "lockdown_minutes", "5"); resp.StatusCode != 303 {
-		t.Fatalf("lockdown settings: %d %s", resp.StatusCode, body)
+	limits := func(failures, refusals string) {
+		t.Helper()
+		if resp, body := r.adminPost("/admin/settings", "session_days", "14", "lockdown_failures", failures, "lockdown_refusals", refusals, "lockdown_minutes", "5"); resp.StatusCode != 303 {
+			t.Fatalf("lockdown settings: %d %s", resp.StatusCode, body)
+		}
 	}
-	if got := relayed(gated + "login"); got != 200 {
+	limits("1", "500")
+	// The lockdown this sets off ends open requests, sometimes this one too.
+	if got := relayed(gated + "login"); got != 200 && got != http.StatusBadGateway {
 		t.Fatalf("a login path through the relay: %d", got)
 	}
 	testkit.Eventually(t, "lockdown at relay", func() bool { return relayed(gated) == 0 })
@@ -251,6 +259,19 @@ func TestBothHalves(t *testing.T) {
 	}
 	r.adminPost("/admin/lockdowns/lift", "key", "net.klso.gated")
 	testkit.Eventually(t, "lockdown lifted at relay", func() bool { return relayed(gated) == 401 })
+
+	limits("100", "1")
+	// Polling has used up what 127.0.0.1 may add.
+	if got := r.web("203.0.113.11", "gated.example.com", "GET", "/", "").StatusCode; got != 401 {
+		t.Errorf("web gateway before a lockdown of everything: %d", got)
+	}
+	testkit.Eventually(t, "a lockdown of everything at the relay", func() bool { return relayed(open+"/") == 0 })
+	if resp, _ := r.get(open + "/"); resp.StatusCode != 200 {
+		t.Errorf("LAN during a lockdown of everything: %d", resp.StatusCode)
+	}
+	limits("100", "500")
+	r.adminPost("/admin/lockdowns/lift", "key", "internet")
+	testkit.Eventually(t, "everything open again", func() bool { return relayed(open+"/") == 200 })
 
 	// Whatever the controller stores the frontend must take, or no later
 	// change reaches it.

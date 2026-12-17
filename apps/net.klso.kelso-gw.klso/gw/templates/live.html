@@ -1,14 +1,15 @@
 {% extends "frame.html" %}
 {% from "macros.html" import block_dialog %}
-{% from "shared.html" import card %}
+{% from "shared.html" import card, command %}
+{% block toolbar %}{% for value, label in [("all", "All"), ("allowed", "Allowed"), ("denied", "Denied")] %}{{ command(label, "/admin/live?show=" ~ value, default=show == value) }}{% endfor %}{% endblock %}
 {% block content %}
-{% call card("Requests", note="The last 100, live from the frontend, newest first. Click one from the internet to block requests like it. The admin page's own requests are left out.") %}
+{% call card("Requests", note="The last 100, live from the frontend, newest first. Click one from the internet to block requests like it. Denied: the gateway turned it away, or the app answered 401, 403, 421 or 429. The admin page's own requests are left out.") %}
 <p class="card-body muted" id="requests-stamp">Connecting…</p>
-<div class="scroll"><table id="requests" class="rows" data-from="/admin/live/requests" hidden>
+<div class="scroll"><table id="requests" class="rows" data-from="/admin/live/requests?show={{ show }}" hidden>
   <thead><tr><th>Time</th><th>Address</th><th>From</th><th>Host</th><th>Request</th><th>Status</th><th>Took</th><th>Blocked by</th></tr></thead>
   <tbody></tbody>
 </table></div>
-<p class="empty" id="requests-empty">Waiting for a request.</p>
+<p class="empty" id="requests-empty">{{ "Waiting for a request." if show == "all" else "No " ~ show ~ " requests yet." }}</p>
 {% endcall %}
 {% endblock %}
 

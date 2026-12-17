@@ -70,6 +70,8 @@ class FakeFrontend:
     # Counts not yet acknowledged; the first `sent` went out in `batch`.
     self.rows: list[dict] = []
     self.batch, self.sent, self.batches = "", 0, 0
+    # Denied requests from the internet not yet drained.
+    self.refused = 0
     # Loses the next ack of a batch that holds rows.
     self.lose_ack = False
     self.calls: list[tuple[str, str]] = []
@@ -124,10 +126,17 @@ class FakeFrontend:
         del self.rows[: self.sent]
       self.batches += 1
       self.batch, self.sent = f"batch-{self.batches}", len(self.rows)
-      return 200, {"batch": self.batch, "rows": list(self.rows)}
+      refused, self.refused = self.refused, 0
+      return 200, {"batch": self.batch, "rows": list(self.rows), "refused": refused}
     if method == "GET" and path.startswith("/recent"):
       after = int(path.partition("after=")[2] or -1)
-      found = [r for r in self.requests if r["id"] > after]
+      show = path.partition("show=")[2].partition("&")[0]
+      denied = {"all": (True, False), "allowed": (False,), "denied": (True,)}[show]
+      found = [
+        r
+        for r in self.requests
+        if r["id"] > after and (r["status"] in (401, 403, 421, 429)) in denied
+      ]
       return 200, {"instance": self.instance, "requests": found}
     return 404, {"error": "not found"}
 

@@ -185,7 +185,10 @@ still answered through kelso-gw on that host.
 - **A domain account is a password and nothing else.** No second factor:
   someone who learns the password is in.
 - **The gateway will not stay up through a flood aimed at it.** It is meant to
-  shrug off the scanning every public address gets. For more than that, put a
+  shrug off the scanning every public address gets. 500 denied requests in ten
+  minutes, at most 20 of them from one address, close everything to the internet
+  for 5 minutes: the relay and the gateway drop every connection from it without
+  an answer, and the LAN keeps working. For more than that, put a
   service such as Cloudflare in front, or keep the ports closed and use a VPN.
 - **Both gateway containers run without root.** Read-only, with no
   capabilities, as uid 65534, so a flaw in the frontend or the gateway service can

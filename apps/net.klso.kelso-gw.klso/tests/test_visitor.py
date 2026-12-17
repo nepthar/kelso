@@ -1094,6 +1094,32 @@ def test_an_app_locked_down_stays_closed_to_the_internet_until_lifted(
   assert "Locked down" not in admin.get("/admin/routes").text
 
 
+def test_denied_requests_close_everything_to_the_internet_until_lifted(
+  gateway, admin, fake_frontend
+):
+  def sync(refused):
+    fake_frontend.refused = refused
+    asyncio.run(gateway.sync_frontend())
+    asyncio.run(gateway.sync_frontend())
+    return fake_frontend.config["closed_until"]
+
+  gateway.store.settings["lockdown_refusals"] = 5
+  assert sync(4) is None
+  assert "Closed to the internet" not in admin.get("/admin/status").text
+  deadline = sync(1)
+  assert deadline and sync(9) == deadline
+  assert fake_frontend.config["lockdowns"] == {}
+  for path in ("/admin/status", "/admin/routes", "/admin/live"):
+    page = admin.get(path).text
+    assert "Closed to the internet" in page and "5 more minutes" in page
+    assert "/admin/live?show=denied" in page and "Locked down" not in page
+
+  lift = {"key": "internet"}
+  assert admin.post("/admin/lockdowns/lift", data=lift).status_code == 303
+  assert fake_frontend.config["closed_until"] is None
+  assert sync(4) is None
+
+
 def test_only_a_token_the_app_refuses_counts_toward_its_lockdown(gateway, visitor):
   setup_checked_mealie(gateway)
   gateway.store.set_internet("net.klso.mealie", True, False)
