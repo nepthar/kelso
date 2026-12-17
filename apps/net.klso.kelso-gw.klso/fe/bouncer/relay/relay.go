@@ -494,7 +494,7 @@ func (r *Relay) handleVisitor(ctx context.Context, conn net.Conn) {
 	r.visitors[v] = true
 	r.visitorsMu.Unlock()
 	r.verbosef("visitor %s -> %s connected", src, host)
-	tunnel.Pipe(ctx, conn, home, 0, v)
+	tunnel.Pipe(ctx, conn, home, v)
 	r.untrack(v)
 	reg.active.Add(-1)
 	r.stats.active.Add(-1)

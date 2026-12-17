@@ -168,5 +168,37 @@ func forward(ctx context.Context, visitor net.Conn, backend string, proxyProtoco
 			return
 		}
 	}
-	tunnel.Pipe(ctx, visitor, conn, idle, nil)
+	pipeToBackend(ctx, visitor, conn, idle)
+}
+
+func pipeToBackend(ctx context.Context, visitor, backend net.Conn, idle time.Duration) {
+	if idle == 0 {
+		tunnel.Pipe(ctx, visitor, backend, nil)
+		return
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	timer := time.AfterFunc(idle, cancel)
+	defer timer.Stop()
+	tunnel.Pipe(ctx, visitor, backend, &agentTimeout{visitor, backend, idle, timer})
+}
+
+type agentTimeout struct {
+	visitor, backend net.Conn
+	idle             time.Duration
+	timer            *time.Timer
+}
+
+func (a *agentTimeout) Writing(toBackend bool) {
+	a.timer.Reset(a.idle)
+	dst := a.visitor
+	if toBackend {
+		dst = a.backend
+	}
+	// Traffic the other way can keep resetting the idle timer during a blocked write.
+	_ = dst.SetWriteDeadline(time.Now().Add(a.idle))
+}
+
+func (a *agentTimeout) Written(_ bool, _ int) {
+	a.timer.Reset(a.idle)
 }
