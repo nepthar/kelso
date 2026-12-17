@@ -85,8 +85,7 @@ func TestVisitorPacing(t *testing.T) {
 		reg.applied.Store(&applied{})
 		r := &Relay{cfg: Config{MbpsPerAddr: 1, MaxConnsPerAddr: 100}, byAddress: map[netip.Prefix]*addressUsage{}, visitors: map[*visitor]bool{}}
 		key := visitorKey(netip.MustParseAddr("2001:db8::1"))
-		r.admit(key)
-		u := r.byAddress[key]
+		u := r.admit(key)
 		start := time.Now()
 		for _, upload := range []bool{true, false} {
 			if got := u.reserve(start, upload, 32768); !got.Equal(start) {
@@ -95,8 +94,7 @@ func TestVisitorPacing(t *testing.T) {
 		}
 		r.leave(key)
 		for range 60 {
-			r.admit(key)
-			v := &visitor{usage: r.byAddress[key], start: start, reg: reg, stats: &r.stats}
+			v := &visitor{usage: r.admit(key), start: start, reg: reg, stats: &r.stats}
 			r.visitors[v] = true
 			go func() {
 				v.Writing(t.Context(), false, 32768)

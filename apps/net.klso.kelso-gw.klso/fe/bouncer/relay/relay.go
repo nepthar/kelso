@@ -379,7 +379,8 @@ func (r *Relay) acceptVisitors(ctx context.Context) {
 			continue
 		}
 		from := visitorKey(conn.RemoteAddr().(*net.TCPAddr).AddrPort().Addr())
-		if !r.admit(from) {
+		usage := r.admit(from)
+		if usage == nil {
 			r.stats.refused.Add(1)
 			r.verbosef("dropping %s: -max-conns-per-address reached", conn.RemoteAddr())
 			_ = conn.Close()
@@ -389,7 +390,7 @@ func (r *Relay) acceptVisitors(ctx context.Context) {
 		case r.slots <- struct{}{}:
 			r.spawn(func() {
 				defer func() { r.leave(from); <-r.slots }()
-				r.handleVisitor(ctx, conn)
+				r.handleVisitor(ctx, conn, usage)
 			})
 		default:
 			r.leave(from)
@@ -412,7 +413,7 @@ func visitorKey(a netip.Addr) netip.Prefix {
 	return p
 }
 
-func (r *Relay) admit(from netip.Prefix) bool {
+func (r *Relay) admit(from netip.Prefix) *addressUsage {
 	r.visitorsMu.Lock()
 	defer r.visitorsMu.Unlock()
 	u := r.byAddress[from]
@@ -421,10 +422,10 @@ func (r *Relay) admit(from netip.Prefix) bool {
 		r.byAddress[from] = u
 	}
 	if u.connections >= r.cfg.MaxConnsPerAddr {
-		return false
+		return nil
 	}
 	u.connections++
-	return true
+	return u
 }
 
 func (r *Relay) leave(from netip.Prefix) {
@@ -443,7 +444,7 @@ func (r *Relay) verbosef(format string, args ...any) {
 	}
 }
 
-func (r *Relay) handleVisitor(ctx context.Context, conn net.Conn) {
+func (r *Relay) handleVisitor(ctx context.Context, conn net.Conn, usage *addressUsage) {
 	refuse := func(format string, args ...any) {
 		r.stats.refused.Add(1)
 		r.verbosef("visitor %s: "+format, append([]any{conn.RemoteAddr()}, args...)...)
@@ -475,6 +476,8 @@ func (r *Relay) handleVisitor(ctx context.Context, conn net.Conn) {
 		return
 	}
 
+	v := &visitor{addr: src, host: host, reg: reg, conn: conn, usage: usage, stats: &r.stats, start: time.Now()}
+	v.Writing(ctx, true, len(hello))
 	openCtx, cancel := context.WithTimeout(ctx, streamOpenWait)
 	stream, err := reg.conn.OpenStreamSync(openCtx)
 	cancel()
@@ -492,7 +495,7 @@ func (r *Relay) handleVisitor(ctx context.Context, conn net.Conn) {
 		return
 	}
 
-	v := &visitor{addr: src, host: host, reg: reg, conn: conn, home: home, stats: &r.stats, start: time.Now()}
+	v.home = home
 	ctx, v.cancel = context.WithCancel(ctx)
 	defer v.cancel()
 	v.Written(true, len(hello))
@@ -501,7 +504,6 @@ func (r *Relay) handleVisitor(ctx context.Context, conn net.Conn) {
 	r.stats.total.Add(1)
 	r.stats.active.Add(1)
 	r.visitorsMu.Lock()
-	v.usage = r.byAddress[visitorKey(src.Addr())]
 	r.visitors[v] = true
 	r.visitorsMu.Unlock()
 	r.verbosef("visitor %s -> %s connected", src, host)
@@ -528,7 +530,7 @@ func (l *httpLimitListener) Accept() (net.Conn, error) {
 		if ta, ok := c.RemoteAddr().(*net.TCPAddr); ok {
 			from = visitorKey(ta.AddrPort().Addr())
 		}
-		if from.IsValid() && !l.relay.admit(from) {
+		if from.IsValid() && l.relay.admit(from) == nil {
 			l.relay.stats.refused.Add(1)
 			_ = c.Close()
 			continue
