@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kelso.lib import kproxy
-from kelso.lib.activity import Detached
+from kelso.lib.activity import Detached, capture_docker_output
 from kelso.lib.app_inventory import no_bundle_message
 from kelso.lib.apps import AppID, record_app_action
 from kelso.lib.docker import (
@@ -44,7 +44,7 @@ from kelso.lib.run_layout import (
 )
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import FAILURE, ROUTES_UNPUBLISHED, STOPPED_BY_OPERATOR
-from kelso.lib.util import now_ts
+from kelso.lib.util import now_ts, strip_terminal_codes
 
 
 def recovery_lines(app_id: AppID, issues: tuple[ConfigIssue, ...]) -> list[str]:
@@ -125,13 +125,19 @@ def start(
         "This happens once per kelso version and takes about a minute."
       )
 
+    env = {**blank_env(paths.run_path), **run_data.config_env()}
+    awaited = spec.awaited_unit
+    if awaited is not None:
+      was_running = bool(ctx.run_state(app).running_count)
+      _run_awaited(app, awaited, paths.run_path, env, ctx, was_running=was_running)
+    others = [unit for unit in spec.run_units if unit != awaited]
     try:
       docker_run_command(
-        ["compose", "up", "-d"],
+        ["compose", "up", "-d", *(others if awaited else ())],
         cwd=paths.run_path,
         json_output=False,
         check=True,
-        env={**blank_env(paths.run_path), **run_data.config_env()},
+        env=env,
       )
     except DockerError as e:
       _start_failed(app, ctx)
@@ -163,6 +169,42 @@ def start(
     store.clear_flags(STOPPED_BY_OPERATOR, FAILURE)
     record_app_action("started", app, ctx)
     return result
+
+
+# Attached, so its output reaches the console and the activity log as it runs.
+# Its finished container stays, which `kelso ps` counts as a done one-shot.
+def _run_awaited(
+  app: AppID,
+  unit: str,
+  run_path: Path,
+  env: dict[str, str],
+  ctx: KelsoCtx,
+  *,
+  was_running: bool,
+) -> None:
+  logger.info("Running %s before the rest of %s", unit, app)
+  with capture_docker_output():
+    result = docker_run_command(
+      ["compose", "up", "--exit-code-from", unit, "--no-log-prefix", unit],
+      cwd=run_path,
+      json_output=False,
+      check=False,
+      env=env,
+    )
+  if result.returncode != 0:
+    # Up started what the unit depends on, kproxy included, which has no kelso
+    # label: kelso would not see it to stop it. `stop` keeps the failed
+    # container for `kelso logs`.
+    if not was_running:
+      docker_run_command(
+        ["compose", "stop"], cwd=run_path, json_output=False, check=False, env=env
+      )
+    _start_failed(app, ctx)
+    rest = "left running as it was" if was_running else "not started"
+    raise ValueError(
+      f"{unit} exited with code {result.returncode}, so the rest of {app} was "
+      f"{rest}. Its output is above and in `kelso logs {app} {unit}`."
+    )
 
 
 def refuse_restart(app: AppID, ctx: KelsoCtx) -> None:
@@ -231,11 +273,10 @@ def logs_text(app_id: AppID, ctx: KelsoCtx, *, tail: int) -> str:
       check=False,
       env=compose_env(app_id, ctx),
     )
-  return in_time_order(_ANSI_COLOR.sub("", captured.getvalue()))
+  # `--no-color` covers compose's own prefixes, not what a container printed.
+  return in_time_order(strip_terminal_codes(captured.getvalue()))
 
 
-# `--no-color` covers compose's own prefixes, not what a container printed.
-_ANSI_COLOR = re.compile(r"\x1b\[[0-9;]*m")
 _LOG_LINE = re.compile(r"(?P<unit>\S+\s+\| )(?P<at>\d{4}-\d\d-\d\dT\S+Z) ?")
 
 

@@ -18,6 +18,7 @@ import psutil
 
 from kelso.lib.apps import AppID
 from kelso.lib.docker import sink_output
+from kelso.lib.util import strip_terminal_codes
 
 if TYPE_CHECKING:
   from kelso.lib.kelso import KelsoCtx
@@ -172,7 +173,7 @@ class _Sink(io.TextIOBase):
     self._echo = echo
 
   def write(self, s: str) -> int:
-    self._log.write(s)
+    self._log.write(strip_terminal_codes(s))
     self._log.flush()
     if self._echo is not None:
       self._echo.write(s)
@@ -183,6 +184,18 @@ class _Sink(io.TextIOBase):
     self._log.flush()
     if self._echo is not None:
       self._echo.flush()
+
+
+# For output the activity log must keep even where the CLI leaves docker's own
+# output on the terminal.
+@contextmanager
+def capture_docker_output() -> Iterator[None]:
+  running = _running.get()
+  if running is None or running._sink is None or running.capture_docker:
+    yield
+    return
+  with sink_output(running._sink):
+    yield
 
 
 class Detached(RuntimeError):

@@ -507,3 +507,30 @@ def test_an_app_has_one_prometheus_port_at_most(tmp_path):
   )
   with pytest.raises(ConfigError, match="one prometheus port at most"):
     spec_of(tmp_path, two)
+
+
+_MAIN = '[run.main]\nimage = "alpine"\n'
+_BUILD = '[run.build]\nimage = "alpine"\nstartup_await = true\n'
+
+
+@pytest.mark.parametrize(
+  "units, error",
+  [
+    (_MAIN + _BUILD, None),
+    (_MAIN + _BUILD + 'restart = "no"\n', None),
+    (_MAIN + _BUILD + 'restart = "yes"\n', 'remove restart = "yes"'),
+    (_MAIN + _BUILD + _BUILD.replace("build", "b"), "an app awaits one unit at most"),
+    (_MAIN + "startup_await = true\n", "not the main unit itself"),
+  ],
+  ids=["await", "restart no", "restart yes", "two", "main"],
+)
+def test_one_unit_other_than_main_may_be_awaited(tmp_path, units, error):
+  text = '[app]\nversion = "1"\nnetwork_mode = "open"\n\n' + units
+  if error is None:
+    spec = spec_of(tmp_path, text)
+    assert spec.awaited_unit == "build"
+    assert spec.run_units["build"].restart == "no"
+    assert "build" in spec.one_shots
+  else:
+    with pytest.raises(ConfigError, match=error):
+      spec_of(tmp_path, text)

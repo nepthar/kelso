@@ -53,6 +53,7 @@ reach each other by unit name as hostname, on a private network kelso creates.
 | `routes` | table of `[run.<unit>.routes.<name>]` | `{}` | HTTP or HTTPS services a gateway provider can publish. |
 | `ports` | table of `[run.<unit>.ports.<name>]` | `{}` | Raw TCP or UDP ports, reachable on the host's address only. |
 | `restart` | `"yes"` \| `"no"` | `"yes"` | `"yes"` restarts a crashed container up to five times since the app was last started, then it stays down and the app shows as failed. `"no"` leaves it stopped, for one-shot commands. Neither brings it back at boot (kelsod starts apps then, by `run_group`), except `"yes"` in run_group `always`, written as `unless-stopped` so docker starts it as soon as docker is up. |
+| `startup_await` | boolean | `false` | Runs this unit by itself, to completion, each time the app starts, before any other unit. Its output goes to the console and the activity log. If it exits non-zero, nothing else starts. It never restarts, so it needs no `restart`. One unit at most, and not `main`. See [Compiling the app's own source](#compiling-the-apps-own-source). |
 | `shell` | list of strings | `["/bin/sh", "-c"]` | How kelso runs anything in this unit: its commands and its shell. Must exist in the image, or they fail with docker's "not found". |
 | `connections` | list of strings | `[]` | [Connections](#connectionsname) to give this unit even though its `env` references none of their properties. |
 | `healthcheck` | string or list of strings | the image's own | Exits 0 when healthy. A list runs as is; a string runs in `shell`. See [Healthchecks](#healthchecks). |
@@ -86,7 +87,7 @@ go_cache = { kind = "temp" }
 [run.build]
 image   = "golang:1.27.3-alpine"
 cmd     = ["/src/build.sh"]
-restart = "no"
+startup_await = true
 volumes = { src = "/src", bin = "/out", go_cache = "/cache" }
 env     = { GOCACHE = "/cache/build", GOMODCACHE = "/cache/mod" }
 
@@ -94,15 +95,23 @@ env     = { GOCACHE = "/cache/build", GOMODCACHE = "/cache/mod" }
 image   = "docker.io/library/alpine:3.25.1"
 cmd     = ["/app/server"]
 volumes = { bin = "/app" }
-compose = { depends_on = { build = { condition = "service_completed_successfully" } } }
 ```
 
 `build.sh` hashes the source, `uname -m` and `go version`, and exits at once
 when the hash matches the one it wrote beside the program last time, so only a
-start after a change compiles. `main` starts only after `build` exits
-successfully, so `kelso start` returns once the compile has finished and `main`
-has started. [kelso-gw](../apps/net.klso.kelso-gw.klso/manifest.toml) does
+start after a change compiles. With `startup_await`, `kelso start` runs `build`
+first and shows the compiler's output as it goes. `main` starts only if `build`
+exits 0; if it fails, the error is already on screen and in the activity log.
+`build`'s finished container stays, and `kelso ps` counts it as done, not
+missing. [kelso-gw](../apps/net.klso.kelso-gw.klso/manifest.toml) does
 this, with `fe/build.sh`.
+
+Since this happens on app startup, the app is transitioning between two
+states. This means that kelso holds the lock the entire time your awaited
+container runs: another kelso command that needs the lock gives up after 5
+seconds until `build` finishes. That includes `kelso net` and the web UI's
+network page, so in `ask` mode a domain the unit needs can't be approved while
+it waits: list it in `[connections]` or allow it before the start.
 
 ## `[volumes]`
 

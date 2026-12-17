@@ -16,6 +16,12 @@ _GITHUB_USER_RE = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9._-]*[a-zA-Z0-9])?\Z")
 _GITHUB_REPO_RE = re.compile(r"[a-zA-Z0-9._-]+\Z")
 _GITHUB_SEGMENT_MAX_LEN = 100
 
+_TERMINAL_CODE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def strip_terminal_codes(text: str) -> str:
+  return _TERMINAL_CODE.sub("", text)
+
 
 def now_ts() -> str:
   return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
