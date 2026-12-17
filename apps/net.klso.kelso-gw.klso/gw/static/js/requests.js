@@ -32,8 +32,17 @@ if (requests) {
       );
       if (r.blockable) {
         tr.classList.add("pick");
-        tr.addEventListener("click", () => {
-          if (!window.getSelection().toString()) document.dispatchEvent(new CustomEvent("block-like", { detail: r }));
+        // A shortened address selects itself even on a single click.
+        let down;
+        if (address.dataset.short) address.addEventListener("pointerdown", e => { down = e; });
+        tr.addEventListener("click", e => {
+          const selection = window.getSelection();
+          if (selection.toString()) {
+            if (!down || !address.contains(e.target) ||
+                Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) > 4) return;
+            selection.removeAllRanges();
+          }
+          document.dispatchEvent(new CustomEvent("block-like", { detail: r }));
         });
       }
       body.prepend(tr);
