@@ -689,20 +689,21 @@ def build_admin(gw) -> FastAPI:
     return await _pushed(request, "/admin/routes")
 
   @admin.post("/admin/routes/delete")
-  async def delete_routes(request: Request, app: str = Form()):
-    rows = list(store.app_routes(app))
-    managed = _kelso_makers(store.tokens())
-    if any(row["made_by"] in managed for row in rows):
+  async def delete_route(request: Request, app: str = Form(), host: str = Form("")):
+    route = _registered(app, host)
+    if not route:
+      return _routes_page(request, "This route has changed. Reload Local Routes.", 400)
+    if route.made_by in _kelso_makers(store.tokens()):
       return _routes_page(
         request,
         "Kelso manages these routes. You can pause them here. "
         "For a stale route, run `kelso route remove <subdomain> --provider <tag>` on the host that registered it.",
         400,
       )
-    for row in rows:
-      store.delete_route(row["subdomain"])
-    if app.startswith(apps.OWN):
-      store.forget_app(app)
+    with store._tx():
+      removed = store.delete_route(host.removesuffix("." + cfg.domain))
+      if removed and app.startswith(apps.OWN):
+        store.forget_app(app)
     kelsod.clear_cache(app)
     return await _pushed(request, "/admin/routes")
 

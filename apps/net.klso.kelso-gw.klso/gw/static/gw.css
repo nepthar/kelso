@@ -24,7 +24,8 @@ td > form:has(button.switch) { display: inline-flex; vertical-align: middle; mar
 .web-routes :is(th:nth-child(n+2):nth-child(-n+5), td:not(.name, .hosts)) { width: 1%; text-align: center; }
 .local-routes td.name.wrap { min-width: 11ch; }
 /* The app name spans its routes. */
-.local-routes td.name.wrap:first-child { padding-left: 8px; }
+.local-routes td.name.wrap:first-child,
+.web-routes td.route-health:first-child { padding-left: 8px; }
 @media (min-width: 1150px) { .local-routes td.mono { min-width: calc(33ch + 16px); } }
 .local-routes :is(th:nth-child(3), th:nth-child(4), .route-health, .route-auth) { width: 1%; text-align: center; }
 .web-routes th:first-child { width: 35%; }

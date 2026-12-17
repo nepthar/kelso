@@ -4,6 +4,7 @@ whole desired state and reads back its status, recent requests and counts.
 
 import http.client
 import json
+import select
 import threading
 
 CONTROL = ("proxy", 8003)
@@ -114,14 +115,27 @@ class Frontend:
     conn = getattr(self._worker, "conn", None)
     if conn is None:
       conn = self._worker.conn = http.client.HTTPConnection(*CONTROL, timeout=5)
-    try:
-      conn.request(method, path, body=body, headers=headers)
-      response = conn.getresponse()
-      return response.status, json.loads(response.read() or b"{}")
-    except (OSError, http.client.HTTPException, ValueError):
-      # Reconnect on the next call, never replay a POST with an unknown outcome.
+    # No response is outstanding. Readability here usually means idle EOF.
+    if conn.sock is not None and select.select([conn.sock], [], [], 0)[0]:
       conn.close()
-      raise
+    # A peer can still close between the check and the write. Never replay
+    # /drain: denial counts are consumed even if the response is lost.
+    retry = conn.sock is not None and (
+      method in ("GET", "PUT") or (method, path) == ("POST", "/rules/preview")
+    )
+    while True:
+      try:
+        conn.request(method, path, body=body, headers=headers)
+        response = conn.getresponse()
+        return response.status, json.loads(response.read() or b"{}")
+      except (BrokenPipeError, ConnectionResetError, http.client.RemoteDisconnected):
+        conn.close()
+        if not retry:
+          raise
+        retry = False
+      except (OSError, http.client.HTTPException, ValueError):
+        conn.close()
+        raise
 
   def call(self, method: str, path: str, payload=None) -> dict:
     try:

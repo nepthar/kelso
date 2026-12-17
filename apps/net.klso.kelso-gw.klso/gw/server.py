@@ -172,8 +172,8 @@ class Gateway:
           log.warning("no counts from the frontend: %s", e)
         return locked
       self.metrics.count(drained["rows"], time.time())
-      for login in drained.get("logins") or ():
-        self.metrics.app_login(login)
+      if logins := drained.get("logins"):
+        self.metrics.app_logins(logins)
       self.frontend.ack = drained["batch"]
       for key, times in drained["denied"].items():
         if self.lockdowns.count(key, times):

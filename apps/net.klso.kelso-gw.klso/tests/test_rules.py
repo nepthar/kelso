@@ -168,7 +168,8 @@ def test_a_rule_is_previewed_added_sent_and_ended(gateway, api, traffic):
   ended = api.post(f"/api/rules/{rule['id']}/end")
   assert ended.status_code == 200
   assert ended.json()["state"] == "ended" and ended.json()["ended_by"] == "kelso"
-  assert ended.json()["hits"] is None
+  assert ended.json()["hits"] == 4
+  assert ended.json()["last"] == "2026-12-15T10:01:00Z"
   assert traffic.config["rules"] == []
   again = api.post(f"/api/rules/{rule['id']}/end")
   assert again.status_code == 409 and "already ended" in again.json()["error"]

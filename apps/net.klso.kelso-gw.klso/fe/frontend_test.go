@@ -1112,12 +1112,12 @@ func TestControlNeedsTheLinkKey(t *testing.T) {
 
 func TestLoginDrain(t *testing.T) {
 	tot := totals{limit: 3}
-	e := entry{Time: time.Unix(123, 0), Client: "192.0.2.1", App: "app", Status: 401, routed: true}
+	e := entry{Time: time.Unix(123, 0), Client: "192.0.2.1", App: "app", Host: "admin.example.com", Method: "POST", Status: 401, routed: true}
 	tot.add(&e)
 	e.login = true
 	tot.add(&e)
 	batch, _, attempts := tot.drain("", "i")
-	if len(attempts) != 1 || attempts[0] != (appLogin{123, "192.0.2.1", "app", 401, false}) {
+	if len(attempts) != 1 || attempts[0] != (appLogin{123, "192.0.2.1", "app", "admin.example.com", 401, false}) {
 		t.Fatalf("blocked login: %v", attempts)
 	}
 	e.toApp, e.Status = true, 200
@@ -1370,5 +1370,37 @@ func TestSettings(t *testing.T) {
 	bare := map[string]string{"GW_SELF_SIGNED": "1", "GW_DOMAIN": "example.com", "GW_LINK_KEY": "k", "GW_CONTROLLER": "http://main:8000", "GW_ADMIN": "http://main:8001"}
 	if s, err = settingsFrom(func(k string) string { return bare[k] }); err != nil || !s.selfSigned {
 		t.Errorf("self-signed needs no CA or DNS settings: %v %+v", err, s)
+	}
+}
+
+func TestLoginSnapshotAndFormLoads(t *testing.T) {
+	tot := totals{limit: 3}
+	e := entry{Method: "GET", Status: 200, login: true, toApp: true}
+	tot.add(&e)
+	e.Status = 302
+	tot.add(&e)
+	e.Status = 401
+	tot.add(&e)
+	_, _, first := tot.drain("", "i")
+	if len(first) != 1 || first[0].Status != 401 {
+		t.Fatalf("GET results: %v", first)
+	}
+	e.Method = "POST"
+	e.Status = 200
+	for range ringSize {
+		tot.add(&e)
+	}
+	batch, _, second := tot.drain("", "i")
+	if len(second) != ringSize || second[0].Status != 200 || first[0].Status != 401 {
+		t.Fatal("login snapshot changed or overflowed")
+	}
+	second[0].Status = 0
+	_, _, again := tot.drain("", "i")
+	if again[0].Status != 200 {
+		t.Fatal("shared login storage")
+	}
+	_, _, empty := tot.drain(batch, "i")
+	if empty == nil || len(empty) != 0 {
+		t.Fatal("expected empty list")
 	}
 }

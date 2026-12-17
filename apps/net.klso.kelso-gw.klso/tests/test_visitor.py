@@ -359,7 +359,7 @@ def test_a_paused_app_answers_that_it_is_paused_and_keeps_its_auth(gateway, visi
   gateway.store.set_paused("net.klso.mealie", "mealie.example.com", True)
   for path in ("/", "/recipes", "/.kelso/open"):
     paused = visitor.get(f"https://{MEALIE_HOST}{path}")
-    assert paused.status_code == 503 and "mealie is paused" in paused.text
+    assert paused.status_code == 503 and "mealie.example.com is paused" in paused.text
     closed = visitor.get(f"https://{MEALIE_HOST}{path}", headers=INTERNET)
     assert closed.status_code == 403 and "not open to the internet" in closed.text
   assert visitor.get(f"https://{MEALIE_HOST}/static/gw.css").status_code == 200

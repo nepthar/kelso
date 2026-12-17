@@ -378,7 +378,10 @@ def test_admin_adds_and_deletes_a_route_to_another_host(
 
   gateway.store.set_auth("route:tv.media", "tv.media.example.com", False)
   assert (
-    admin.post("/admin/routes/delete", data={"app": "route:tv.media"}).status_code
+    admin.post(
+      "/admin/routes/delete",
+      data={"app": "route:tv.media", "host": "tv.media.example.com"},
+    ).status_code
     == 303
   )
   assert gateway.store.route("tv.media") is None
@@ -480,7 +483,10 @@ def test_admin_refuses_a_bad_route_and_keeps_kelso_routes(gateway, admin):
   )
   assert gateway.store.access("net.klso.mealie", "mealie.example.com").paused
   assert 'aria-label="mealie.example.com: paused"' in admin.get("/admin/routes").text
-  assert admin.post("/admin/routes/delete", data=app).status_code == 400
+  assert (
+    admin.post("/admin/routes/delete", data=app | {"host": MEALIE_HOST}).status_code
+    == 400
+  )
   assert gateway.store.route("mealie") is not None
   assert gateway.store.access("net.klso.mealie", "mealie.example.com").auth
   assert gateway.store.grant_counts() == {"net.klso.mealie": 1}
@@ -1242,4 +1248,29 @@ def test_disabling_protection_only_ends_that_hosts_sign_ins(gateway):
   assert store.host_link(links[MEALIE_HOST])
   assert store.app_session(sid, app, MEALIE_HOST)
   assert store.access(app, MEALIE_HOST).internet_open
+  assert store.grants_of(uid)
+
+
+def test_remove_one_token_route_keeps_siblings_and_grants(gateway, admin):
+  store = gateway.store
+  uid = setup_mealie(gateway)
+  app = "net.klso.mealie"
+  for sub in ("kiosk", "staff"):
+    store.put_route(
+      sub, app, "example.com", "10.0.0.2", 8080, "http", None, "external", sub
+    )
+  page = admin.get("/admin/routes").text
+  assert page.count("/admin/routes/delete") == 2
+  url = "/admin/routes/delete"
+  for data in (
+    {"app": app},
+    {"app": "other", "host": "staff.example.com"},
+    {"app": app, "host": MEALIE_HOST},
+  ):
+    assert admin.post(url, data=data).status_code == 400
+  assert (
+    admin.post(url, data={"app": app, "host": "staff.example.com"}).status_code == 303
+  )
+  assert store.route("staff") is None
+  assert store.route("mealie") and store.route("kiosk")
   assert store.grants_of(uid)

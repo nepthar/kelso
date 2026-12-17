@@ -703,6 +703,7 @@ type appLogin struct {
 	Time   int64  `json:"time"`
 	Client string `json:"client"`
 	App    string `json:"app"`
+	Host   string `json:"host"`
 	Status int    `json:"status"`
 	ToApp  bool   `json:"to_app"`
 }
@@ -758,10 +759,13 @@ func (t *totals) add(e *entry) {
 		k.client = "other"
 	}
 	t.current[k]++
-	if e.login {
-		t.logins = append(t.logins, appLogin{e.Time.Unix(), e.Client, e.App, e.Status, e.toApp})
+	// Fetching a sign-in form is not a successful login. Keep GET failures
+	// visible without changing throttling or lockdown accounting.
+	if e.login && (e.Method != "GET" || e.Status >= 400) {
+		t.logins = append(t.logins, appLogin{e.Time.Unix(), e.Client, e.App, e.Host, e.Status, e.toApp})
 		// Bound memory even when the controller stops draining.
 		if len(t.logins) > ringSize {
+			clear(t.logins[:1])
 			t.logins = t.logins[1:]
 		}
 	}
@@ -786,7 +790,7 @@ func (t *totals) drain(ack, instance string) (string, []countRow, []appLogin) {
 		t.current = nil
 		t.pendingLogins = append(t.pendingLogins, t.logins...)
 		if n := len(t.pendingLogins) - ringSize; n > 0 {
-			t.pendingLogins = t.pendingLogins[n:]
+			t.pendingLogins = slices.Delete(t.pendingLogins, 0, n)
 		}
 		t.logins = nil
 		t.seq++
@@ -799,7 +803,8 @@ func (t *totals) drain(ack, instance string) (string, []countRow, []appLogin) {
 	slices.SortFunc(rows, func(a, b countRow) int {
 		return cmp.Or(cmp.Compare(a.Host, b.Host), cmp.Compare(a.Client, b.Client), cmp.Compare(a.Class, b.Class))
 	})
-	return t.batch, rows, t.pendingLogins
+	// The handler encodes the snapshot after we release the mutex.
+	return t.batch, rows, append([]appLogin{}, t.pendingLogins...)
 }
 
 // dockerGateways reads the container's default gateways from /proc, or

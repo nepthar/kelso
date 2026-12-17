@@ -188,6 +188,16 @@ store.record_traffic(
   },
   now,
 )
+store.add_sign_in_attempt(
+  "app",
+  "198.51.100.23",
+  "net.klso.jellyfin",
+  None,
+  "ok",
+  t=int(now - 15),
+  host="jellyfin.example.com",
+  http_status=200,
+)
 for ago, kind, address, app, outcome in [
   (30, "domain_account", "192.168.1.40", "net.klso.mealie", "ok"),
   (40, "domain_account", "198.51.100.23", "net.klso.mealie", "wrong"),

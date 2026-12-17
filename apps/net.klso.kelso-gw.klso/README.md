@@ -275,7 +275,7 @@ Seven pages
   by app. Pause and authentication apply to the selected hostname on both
   networks. Turning off the auth gateway ends sign-ins on that hostname
   and clears its **Public & login** setting. Pausing keeps sign-ins.
-  Kelso manages its own routes. Remove manually added routes here.
+  Kelso manages its own routes. Remove individual manual or token-created routes here.
   A route's open and login paths (its bundle's `[sign_in.<route>] open_paths` and `login_paths`)
   appear in the route status dialog. Requests there
   skip sign-in, and requests to login paths are counted. Where a route's bundle has a `check`, a request
@@ -316,9 +316,10 @@ locked-down app, and for an address it is turning away, without counting those.
 Each address's requests by hour,
 and successful and failed sign-ins stay in `gateway.db` for 30 days.
 The Auth Log shows the latest 20 attempts, including requests to declared
-app login paths. App login results are HTTP responses. Accepted means a 2xx
+app login paths. Successful GETs and GET redirects are omitted because they
+can simply load a form. App login results are HTTP responses. Accepted means a 2xx
 response, which can also start a multi-step login such as Quick Connect.
-The gateway records the client address, app and status without inspecting
+The gateway records the client address, app, hostname and status without inspecting
 credentials. Gateway-blocked and throttled sign-ins appear in the Auth Log only until they roll off or the gateway restarts.
 
 A token lets a program use the gateway's API under `/api` with

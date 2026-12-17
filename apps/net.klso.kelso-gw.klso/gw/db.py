@@ -168,9 +168,6 @@ class Store:
   def route(self, subdomain):
     return self.one("SELECT * FROM routes WHERE subdomain = ?", subdomain)
 
-  def app_routes(self, app):
-    return self.q("SELECT * FROM routes WHERE app = ? ORDER BY subdomain", app)
-
   def put_route(
     self,
     subdomain,
@@ -683,11 +680,11 @@ class Store:
     )["n"]
 
   def add_sign_in_attempt(
-    self, kind, address, app, name, outcome, *, t=None, http_status=None
+    self, kind, address, app, name, outcome, *, t=None, http_status=None, host=None
   ):
     self.q(
-      "INSERT INTO sign_in_attempts (t, kind, address, app, name, outcome, http_status)"
-      " VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO sign_in_attempts (t, kind, address, app, name, outcome, http_status, host)"
+      " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
       int(time.time()) if t is None else t,
       kind,
       address,
@@ -695,6 +692,7 @@ class Store:
       name,
       outcome,
       http_status,
+      host,
     )
 
   # Called off the event loop, so it opens its own connection.

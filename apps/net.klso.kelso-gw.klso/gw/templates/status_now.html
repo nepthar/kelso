@@ -89,7 +89,7 @@
     </td>
     <td>{{ "App login" if a.kind == "app" else a.name or a.kind | replace("_", " ") }}</td>
     <td class="mono" data-address>{{ a.address }}</td>
-    <td>{{ app_name(a.app) if a.app else "—" }}</td>
+    <td>{{ app_name(a.app) if a.app else "—" }}{% if a.host %}<div class="sub">{{ a.host }}</div>{% endif %}</td>
   </tr>
   {% endfor %}
   </tbody>

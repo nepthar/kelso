@@ -326,3 +326,47 @@ def test_config_from_env_normalizes_auth_subdomain(monkeypatch):
   monkeypatch.setenv("GW_AUTH_SUBDOMAIN", " Home ")
   cfg = server.Config.from_env()
   assert cfg.auth_host == "home.example.com"
+
+
+@pytest.mark.parametrize(
+  ("method", "path", "calls"),
+  [
+    ("GET", "/status", 2),
+    ("PUT", "/config", 2),
+    ("POST", "/rules/preview", 2),
+    ("POST", "/drain", 1),
+  ],
+)
+def test_retry_only_safe_requests_on_reused_connections(
+  monkeypatch, method, path, calls
+):
+  seen = []
+
+  class Handler(_Control):
+    def answer(self):
+      self.rfile.read(int(self.headers.get("Content-Length") or 0))
+      seen.append(self.path)
+      if len(seen) == 2:
+        self.close_connection = True
+        return
+      self.send_response(200)
+      self.send_header("Content-Length", "0")
+      self.end_headers()
+
+    do_GET = do_PUT = do_POST = answer
+
+  with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as control:
+    threading.Thread(target=control.serve_forever, daemon=True).start()
+    monkeypatch.setattr(frontend, "CONTROL", control.server_address)
+    ours = frontend.Frontend(LINK_KEY)
+    try:
+      ours.call("GET", "/status")
+      if calls == 1:
+        with pytest.raises(frontend.Unreachable):
+          ours.call(method, path, {})
+      else:
+        assert ours.call(method, path, {}) == {}
+      assert seen == ["/status"] + [path] * calls
+    finally:
+      ours._worker.conn.close()
+      control.shutdown()

@@ -65,7 +65,6 @@
   </tr></thead>
   <tbody>
   {% for app, n in group.apps %}
-  {% set removable = not web and not (app.routes.values() | selectattr("made_by", "in", kelso_makers) | list) %}
   {% for route in app.routes.values() %}
   {% set access = route_access(app.id, route.host) %}
   {% set target = route.host %}
@@ -113,9 +112,9 @@
     <td class="act">
       <form method="post" action="/admin/routes/paused"{% if not access.paused %} data-confirm="Pause {{ target }}? Only this host will stop serving requests. Sign-ins are kept."{% endif %}>
         <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="host" value="{{ route.host }}"><input type="hidden" name="paused" value="{{ 0 if access.paused else 1 }}">{{ icon_button(("Resume" if access.paused else "Pause") ~ " " ~ target, "play" if access.paused else "pause", submit=true) }}</form>
-      {% if removable and loop.first %}
-      <form method="post" action="/admin/routes/delete" data-confirm="{% if app.own_subdomain %}Remove {{ app.hosts[0] }}? Its grants and sign-ins go with it.{% else %}Remove {{ app.hosts | join(', ') }}? {{ app.makers }} made it and may put it back.{% endif %}">
-        <input type="hidden" name="app" value="{{ app.id }}">{{ icon_button("Remove all routes for " ~ app.name if app.routes | length > 1 else "Remove route", "delete-outline", danger=true, submit=true) }}</form>
+      {% if route.made_by not in kelso_makers %}
+      <form method="post" action="/admin/routes/delete" data-confirm="Remove {{ target }}? {% if app.own_subdomain %}Its grants and sign-ins go with it.{% else %}{{ route.made_by }} made it and may put it back.{% endif %}">
+        <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="host" value="{{ target }}">{{ icon_button("Remove " ~ target, "delete-outline", danger=true, submit=true) }}</form>
       {% endif %}
     </td>
     {% endif %}

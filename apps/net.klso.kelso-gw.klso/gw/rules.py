@@ -334,15 +334,7 @@ async def add(
       )
     else:
       if current:
-        last = _live(gw).get(edit_id, {})
-        store.q(
-          "UPDATE rules SET ended_at = ?, ended_by = ?, previous_hits = ?, previous_last = ? WHERE id = ?",
-          now,
-          by,
-          last.get("hits"),
-          last.get("last"),
-          edit_id,
-        )
+        _mark_ended(gw, edit_id, now, by)
       else:
         _check_limit(store, now)
       rid = _insert(store, now, by, when, note, lasts, expires)
@@ -392,12 +384,24 @@ def _prune(store, now: float) -> None:
   )
 
 
+def _mark_ended(gw, rid, now, by):
+  last = _live(gw).get(rid, {})
+  gw.store.q(
+    "UPDATE rules SET ended_at = ?, ended_by = ?, previous_hits = ?, previous_last = ? WHERE id = ?",
+    now,
+    by,
+    last.get("hits"),
+    last.get("last"),
+    rid,
+  )
+
+
 async def end(gw, rid: str, by: str) -> tuple[dict, str]:
   found = _one(gw, rid)
   if found["state"] != "active":
     raise Conflict(f"The rule {rid} has already {found['state']}.")
   now = time.time()
-  gw.store.q("UPDATE rules SET ended_at = ?, ended_by = ? WHERE id = ?", now, by, rid)
+  _mark_ended(gw, rid, now, by)
   _prune(gw.store, now)
   problem = await gw.push()
   return _one(gw, rid), problem

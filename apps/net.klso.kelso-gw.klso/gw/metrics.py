@@ -108,7 +108,8 @@ class Metrics:
       counts[0] += n
       counts[1] += n if cls == "5xx" else 0
 
-  def app_login(self, login):
+  @staticmethod
+  def _app_login(login):
     status = login["status"]
     if status == 429:
       outcome = "refused"
@@ -122,31 +123,49 @@ class Metrics:
       outcome = "redirect"
     else:
       outcome = "wrong"
-    self.attempt(
-      "app", outcome, login["client"], login["app"], t=login["time"], http_status=status
+    return dict(
+      kind="app",
+      outcome=outcome,
+      address=login["client"],
+      app=login["app"],
+      host=login.get("host"),
+      name=None,
+      t=login["time"],
+      http_status=status,
     )
 
-  def attempt(
-    self, kind, outcome, address, app=None, name=None, *, t=None, http_status=None
-  ) -> None:
-    self.attempts[(kind, outcome)] += 1
-    row = dict(
-      t=int(time.time()) if t is None else t,
-      kind=kind,
-      address=address,
-      app=app,
-      name=name,
-      outcome=outcome,
-      http_status=http_status,
+  def app_logins(self, logins):
+    self._record([self._app_login(login) for login in logins])
+
+  def attempt(self, kind, outcome, address, app=None, name=None) -> None:
+    self._record(
+      [
+        dict(
+          t=int(time.time()),
+          kind=kind,
+          address=address,
+          app=app,
+          name=name,
+          outcome=outcome,
+          http_status=None,
+          host=None,
+        )
+      ]
     )
-    # App results arrive in batches after other sign-ins may have been recorded.
+
+  def _record(self, rows):
     log = self.auth_log()
-    log.insert(0, row)
+    # A blocked or throttled client can flood these, so keep them in memory only.
+    saved = [r for r in rows if r["outcome"] not in ("refused", "blocked")]
+    if saved:
+      with self._store._tx():
+        for row in saved:
+          self._store.add_sign_in_attempt(**row)
+    self.attempts.update((r["kind"], r["outcome"]) for r in rows)
+    # Newest first within the same second, like recent_sign_ins in SQLite.
+    log[:0] = reversed(rows)
     log.sort(key=lambda r: r["t"], reverse=True)
     del log[20:]
-    # A blocked or throttled client can flood these, so keep them in memory only.
-    if outcome not in ("refused", "blocked"):
-      self._store.add_sign_in_attempt(**row)
 
   def auth_log(self):
     if self._auth_log is None:

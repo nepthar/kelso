@@ -104,7 +104,7 @@ def build_visitor(gw) -> FastAPI:
     if app and page and (left := _lockdown_left(request, app.id)):
       return _locked_down(request, app.name, left)
     if app and page and store.access(app.id, host).paused:
-      return app_web.message(request, f"{app.name} is paused.", 503)
+      return app_web.message(request, f"{host} is paused.", 503)
     return await call_next(request)
 
   def _is_auth_host(request: Request) -> bool:
@@ -187,7 +187,7 @@ def build_visitor(gw) -> FastAPI:
     if access.paused:
       if not navigating:
         return Response(status_code=503)
-      return app_web.message(request, f"{app.name} is paused.", 503)
+      return app_web.message(request, f"{host} is paused.", 503)
     uri = h.get("x-forwarded-uri") or "/"
     if apps.unclear(uri):
       if not navigating:
