@@ -123,6 +123,10 @@ to this gateway through a tunnel the gateway dials out. No port is opened at
 home, it works behind CGNAT, and HTTPS still ends here: the relay sees names,
 addresses and how much traffic, never what is in it.
 
+We recommend a dedicated VPS with **512 MiB of RAM** for the default
+512 simultaneous visitor connections. See [Bouncer's memory measurements](../../bouncer/README.md#relay-memory-and-capacity)
+before raising the limit.
+
 1. On Settings, under Relay, open "Set up the relay machine" and run the
    command it shows on the public machine, which needs Docker. The command holds
    a key this gateway made: the relay takes only a gateway that has it, and the

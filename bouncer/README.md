@@ -27,6 +27,10 @@ thin wrapper around it.
 
 ## Running the relay
 
+We recommend a dedicated VPS with **512 MiB of RAM**. Start with the
+default limit of **512 simultaneous visitor connections**. See
+[Relay memory and capacity](#relay-memory-and-capacity) before raising it.
+
 Build a static binary (Go 1.27 or newer):
 
 ```sh
@@ -225,21 +229,14 @@ The relay bounds what a home can make it hold: 100 names, 64 filters and 1024
 CIDRs per tunnel, 64 KiB per control message, one control stream per tunnel,
 four tunnels per certificate key with `-allow-suffix`, `-max-tunnels` tunnels
 and `-max-conns` visitor connections, `-max-conns-per-address` from one
-address. The relay accepts up to 512 simultaneous TLS visitors by default.
-For example, `bouncer relay -max-conns 800` raises that limit across all homes.
-Each tunnel also accepts at most 1,024 visitor streams at once. A tunnel
-that has no name accepted within 10 seconds is closed.
+address. A tunnel that has no name accepted within 10 seconds is closed.
 
 A connection that has not yet proved the key takes no `-max-tunnels` slot. It
 has 5 seconds to do so, and the relay lets 32 wait at once, 4 from one
 address (or IPv6 /64); a stranger can therefore delay new tunnels, but not
 take over or close existing ones.
 
-Visitors that stop reading can make the relay hold up to 32 MiB for each
-tunnel. With the default limits and one tunnel, the relay stays under 128 MB
-with every connection taken by such visitors; allow more memory if you raise
-`-max-conns`.
-
+Each tunnel has a shared 32 MiB QUIC receive window.
 Once a second the relay closes idle connections and those with a write
 stuck in either direction for `-idle`. It also estimates how much of each
 tunnel's receive window stalled visitors could be using. It counts a write
@@ -251,6 +248,29 @@ This check and filters still apply with `-idle 0`.
 The relay logs its start, homes coming and going, the names each serves or is
 refused, and a stats line for each interval with visitors. `-verbose` adds a
 line for every visitor, with their address.
+
+### Relay memory and capacity
+
+We chose 512 connections to keep the relay itself within a 128 MiB memory
+budget on one tunnel. Each established connection uses two 32 KiB copy
+buffers, even when quiet. Doubling the limit with `-max-conns 1024` doubles
+the space those buffers use at capacity. Each tunnel can carry at most
+1,024 connections, even if you raise the relay-wide limit further.
+
+We ran a short local test in a Linux container with one CPU and one tunnel.
+After each TLS connection received 32 KiB, we stopped all visitors from
+reading while the home kept sending.
+
+| Simultaneous connections | Copy buffers (included) | Quiet relay | Peak during stalls | Peak TCP send queues (separate) |
+|---:|---:|---:|---:|---:|
+| 512 | 32 MiB | 45 MiB | 105 MiB | 42 MiB |
+| 1,024 | 64 MiB | 68 MiB | 141 MiB | 81 MiB |
+
+The container reported no socket memory, so we measured queued TCP data
+separately. The peaks occurred at different times. At 512 connections,
+the relay alone peaked just 23 MiB below its budget. At 1,024 it exceeded
+that budget. We recommend **512 MiB for the VPS** to leave room for Linux,
+socket buffers and other tunnels.
 
 ## Flags
 
