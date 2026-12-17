@@ -72,6 +72,7 @@ type Config struct {
 	StatsInterval   time.Duration
 	CounterInterval time.Duration
 	MaxConns        int
+	MbpsPerAddr     int
 	MaxConnsPerAddr int // an IPv6 address counts as its /64
 	MaxTunnels      int
 	Logger          *log.Logger
@@ -92,7 +93,7 @@ type Relay struct {
 	wg         sync.WaitGroup
 
 	visitorsMu sync.Mutex
-	byAddress  map[netip.Prefix]int // includes setup and HTTP redirects
+	byAddress  map[netip.Prefix]*addressUsage // includes setup and HTTP redirects
 	visitors   map[*visitor]bool
 
 	unprovenMu sync.Mutex
@@ -125,7 +126,7 @@ func New(cfg Config) (*Relay, error) {
 	if cfg.MaxTunnels == 0 {
 		cfg.MaxTunnels = 256
 	}
-	if cfg.SNITimeout < 0 || cfg.IdleTimeout < 0 || cfg.StatsInterval < 0 || cfg.CounterInterval < 0 || cfg.MaxConns < 0 || cfg.MaxConnsPerAddr < 0 || cfg.MaxTunnels < 0 {
+	if cfg.SNITimeout < 0 || cfg.IdleTimeout < 0 || cfg.StatsInterval < 0 || cfg.CounterInterval < 0 || cfg.MbpsPerAddr < 0 || cfg.MaxConns < 0 || cfg.MaxConnsPerAddr < 0 || cfg.MaxTunnels < 0 {
 		return nil, errors.New("timeouts, intervals and limits must not be negative")
 	}
 	if err := tunnel.CheckKey(cfg.Key); err != nil {
@@ -153,7 +154,7 @@ func New(cfg Config) (*Relay, error) {
 		slots: make(chan struct{}, cfg.MaxConns),
 		log:   cfg.Logger,
 
-		byAddress: map[netip.Prefix]int{},
+		byAddress: map[netip.Prefix]*addressUsage{},
 		visitors:  map[*visitor]bool{},
 		unproven:  map[netip.Prefix]int{},
 		regs:      map[*registration]bool{},
@@ -414,17 +415,24 @@ func visitorKey(a netip.Addr) netip.Prefix {
 func (r *Relay) admit(from netip.Prefix) bool {
 	r.visitorsMu.Lock()
 	defer r.visitorsMu.Unlock()
-	if r.byAddress[from] >= r.cfg.MaxConnsPerAddr {
+	u := r.byAddress[from]
+	if u == nil {
+		u = &addressUsage{mbps: r.cfg.MbpsPerAddr}
+		r.byAddress[from] = u
+	}
+	if u.connections >= r.cfg.MaxConnsPerAddr {
 		return false
 	}
-	r.byAddress[from]++
+	u.connections++
 	return true
 }
 
 func (r *Relay) leave(from netip.Prefix) {
 	r.visitorsMu.Lock()
 	defer r.visitorsMu.Unlock()
-	if r.byAddress[from]--; r.byAddress[from] == 0 {
+	u := r.byAddress[from]
+	u.connections--
+	if u.connections == 0 && u.replenished(time.Now()) {
 		delete(r.byAddress, from)
 	}
 }
@@ -485,12 +493,15 @@ func (r *Relay) handleVisitor(ctx context.Context, conn net.Conn) {
 	}
 
 	v := &visitor{addr: src, host: host, reg: reg, conn: conn, home: home, stats: &r.stats, start: time.Now()}
+	ctx, v.cancel = context.WithCancel(ctx)
+	defer v.cancel()
 	v.Written(true, len(hello))
 	reg.connections.Add(1)
 	reg.active.Add(1)
 	r.stats.total.Add(1)
 	r.stats.active.Add(1)
 	r.visitorsMu.Lock()
+	v.usage = r.byAddress[visitorKey(src.Addr())]
 	r.visitors[v] = true
 	r.visitorsMu.Unlock()
 	r.verbosef("visitor %s -> %s connected", src, host)

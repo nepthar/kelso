@@ -289,6 +289,7 @@ socket buffers and other tunnels.
 | `-stats-interval` | `1h` | log traffic stats this often, when there were any visitors (`0` disables) |
 | `-verbose` | `false` | log every visitor connection |
 | `-max-conns` | `512` | concurrent visitor connections |
+| `-mbps-per-address` | `0` | Mbps shared by all streams from one IPv4 address or IPv6 /64, separately in each direction with a 32 KiB burst. Zero is unlimited. |
 | `-max-conns-per-address` | `48` | concurrent connections from one visitor address, or one IPv6 /64 |
 | `-max-tunnels` | `256` | concurrent home tunnels |
 

@@ -58,7 +58,7 @@ func (c *StreamConn) SetWriteDeadline(t time.Time) error { return c.stream.SetWr
 
 // PipeObserver sees the start and completion of each write, including partial writes.
 type PipeObserver interface {
-	Writing(aToB bool)
+	Writing(ctx context.Context, aToB bool, n int)
 	Written(aToB bool, n int)
 }
 
@@ -77,7 +77,7 @@ func Pipe(ctx context.Context, a, b net.Conn, observer PipeObserver) {
 			n, err := src.Read(buf)
 			if n > 0 {
 				if observer != nil {
-					observer.Writing(forward)
+					observer.Writing(ctx, forward, n)
 				}
 				w, werr := dst.Write(buf[:n])
 				if observer != nil {

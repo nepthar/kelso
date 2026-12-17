@@ -189,7 +189,7 @@ type agentTimeout struct {
 	timer            *time.Timer
 }
 
-func (a *agentTimeout) Writing(toBackend bool) {
+func (a *agentTimeout) Writing(_ context.Context, toBackend bool, _ int) {
 	a.timer.Reset(a.idle)
 	dst := a.visitor
 	if toBackend {

@@ -3,6 +3,7 @@ package relay
 import (
 	"net/netip"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -76,4 +77,53 @@ func TestSweepUsesRulesAtStart(t *testing.T) {
 	if got := toClose(all, rules, now, 0); len(got) != 1 || got[0].reason != "filtered" {
 		t.Fatal("the next pass missed the new rule")
 	}
+}
+
+func TestVisitorPacing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		reg := new(registration)
+		reg.applied.Store(&applied{})
+		r := &Relay{cfg: Config{MbpsPerAddr: 1, MaxConnsPerAddr: 100}, byAddress: map[netip.Prefix]*addressUsage{}, visitors: map[*visitor]bool{}}
+		key := visitorKey(netip.MustParseAddr("2001:db8::1"))
+		r.admit(key)
+		u := r.byAddress[key]
+		start := time.Now()
+		for _, upload := range []bool{true, false} {
+			if got := u.reserve(start, upload, 32768); !got.Equal(start) {
+				t.Fatalf("first burst delayed until %v", got)
+			}
+		}
+		r.leave(key)
+		for range 60 {
+			r.admit(key)
+			v := &visitor{usage: r.byAddress[key], start: start, reg: reg, stats: &r.stats}
+			r.visitors[v] = true
+			go func() {
+				v.Writing(t.Context(), false, 32768)
+				v.Written(false, 32768)
+			}()
+		}
+		synctest.Wait()
+		all, rules, now := r.snapshot()
+		if got := toClose(all, rules, now.Add(2*time.Second), time.Minute); len(got) > 0 {
+			t.Fatalf("paced downloads closed as stalled: %v", got)
+		}
+		time.Sleep(262144 * time.Microsecond)
+		synctest.Wait()
+		var sent int64
+		for v := range r.visitors {
+			sent += v.toVisitor.bytes.Load()
+		}
+		if sent != 32768 {
+			t.Fatalf("sent %d bytes after one chunk interval", sent)
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		for range 60 {
+			r.leave(key)
+		}
+		if len(r.byAddress) != 0 {
+			t.Fatal("kept replenished visitor")
+		}
+	})
 }

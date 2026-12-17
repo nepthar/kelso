@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -12,8 +13,46 @@ import (
 )
 
 const reapInterval = time.Second
+const burstBytes = 32 << 10
+
+type addressUsage struct {
+	connections      int
+	mbps             int
+	mu               sync.Mutex
+	upload, download time.Time
+}
+
+func (u *addressUsage) cost(n int) time.Duration {
+	return time.Duration(n) * 8 * time.Microsecond / time.Duration(u.mbps)
+}
+
+// Only called after the last connection leaves. Reconnecting must not refill the burst.
+func (u *addressUsage) replenished(now time.Time) bool {
+	if u.mbps == 0 {
+		return true
+	}
+	cutoff := now.Add(-u.cost(burstBytes))
+	return !u.upload.After(cutoff) && !u.download.After(cutoff)
+}
+
+func (u *addressUsage) reserve(now time.Time, toHome bool, n int) time.Time {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	next := &u.download
+	if toHome {
+		next = &u.upload
+	}
+
+	if earliest := now.Add(-u.cost(burstBytes)); next.Before(earliest) {
+		*next = earliest
+	}
+	*next = next.Add(u.cost(n))
+	return *next
+}
 
 type visitor struct {
+	usage      *addressUsage
+	cancel     context.CancelFunc
 	addr       netip.AddrPort
 	host       string
 	start      time.Time
@@ -41,8 +80,20 @@ func (v *visitor) direction(toHome bool) *traffic {
 	return &v.toVisitor
 }
 
-func (v *visitor) Writing(toHome bool) {
+func (v *visitor) Writing(ctx context.Context, toHome bool, n int) {
 	d := v.direction(toHome)
+	if v.usage.mbps > 0 {
+		until := v.usage.reserve(time.Now(), toHome, n)
+		// Pacing is neither idle time nor a blocked socket write.
+		if wait := time.Until(until); wait > 0 {
+			d.last.Store(int64(until.Sub(v.start)))
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+		}
+	}
 	// Store last before writing=true and load it after writing in activity, or a new write can look stuck.
 	d.last.Store(int64(time.Since(v.start)))
 	d.writing.Store(true)
@@ -86,6 +137,11 @@ func (r *Relay) snapshot() ([]snapshot, ruleset, time.Time) {
 	r.visitorsMu.Lock()
 	defer r.visitorsMu.Unlock()
 	now := time.Now()
+	for key, u := range r.byAddress {
+		if u.connections == 0 && u.replenished(now) {
+			delete(r.byAddress, key)
+		}
+	}
 	rules := make(ruleset)
 	all := make([]snapshot, 0, len(r.visitors))
 	for v := range r.visitors {
@@ -171,6 +227,7 @@ func (r *Relay) closeVisitor(d decision) {
 		d.filter.dropped.Add(1)
 		r.stats.filtered.Add(1)
 	}
+	v.cancel()
 	_ = v.conn.Close()
 	_ = v.home.Close()
 	r.verbosef("visitor %s -> %s closed: %s", v.addr, v.host, d.reason)
