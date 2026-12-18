@@ -363,7 +363,7 @@ def test_the_admin_blocks_from_a_request_and_ends_it_on_the_pages(
 
   tried = admin.post("/admin/rules/test", data={"addresses": "203.0.113.7"}).json()
   assert tried["ready"] and tried["examined"] == len(tried["rows"])
-  assert tried["matched"] == sum(r["match"] for r in tried["rows"])
+  assert tried["matched"] == sum(r["match"] for r in tried["rows"]) > 0
   assert all(r["met"] == ["addresses"] for r in tried["rows"] if r["match"])
   half = admin.post("/admin/rules/test", data={"addresses": "203.0."}).json()
   assert not half["ready"] and "not an address" in half["error"]
