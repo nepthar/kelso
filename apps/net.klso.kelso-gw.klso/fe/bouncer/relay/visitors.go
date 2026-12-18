@@ -50,12 +50,14 @@ func (r *Relay) add(c net.Conn) *visitor {
 		}
 	}
 	why := visit.Add(u)
-	r.visitors[v] = true
-	r.mu.Unlock()
 	if why != (visit.Reason{}) {
-		r.finish(v, why)
+		r.countLocked(why)
+		r.mu.Unlock()
+		r.closeVisitor(v, why)
 		return nil
 	}
+	r.visitors[v] = true
+	r.mu.Unlock()
 	return v
 }
 
@@ -89,12 +91,20 @@ func (r *Relay) finish(v *visitor, why visit.Reason) {
 			why = visit.NoHome
 		}
 	}
+	r.countLocked(why)
+	r.mu.Unlock()
+	r.closeVisitor(v, why)
+}
+
+func (r *Relay) countLocked(why visit.Reason) {
 	if why.Filter != "" {
 		r.pending.Dropped[why.Filter]++
 	} else if why.Closed != "" {
 		r.pending.Closed[why.Closed]++
 	}
-	r.mu.Unlock()
+}
+
+func (r *Relay) closeVisitor(v *visitor, why visit.Reason) {
 	if v.stop != nil {
 		v.stop()
 	}

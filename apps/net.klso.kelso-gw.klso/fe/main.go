@@ -15,6 +15,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/nepthar/kelso/bouncer/tunnel"
 )
 
 const (
@@ -54,7 +56,7 @@ func settingsFrom(getenv func(string) string) (settings, error) {
 	switch {
 	case s.domain == "":
 		return s, refusal("domain is not set")
-	case !validHostname(s.domain):
+	case !tunnel.ValidHostname(s.domain):
 		return s, refusal(fmt.Sprintf("domain %q is not a domain name", s.domain))
 	case s.selfSigned:
 	case s.email == "":

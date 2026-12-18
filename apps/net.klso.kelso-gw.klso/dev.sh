@@ -1,7 +1,7 @@
 #!/bin/sh
 # Commands for working on kelso-gw from its bundle folder.
 #
-#   ./dev.sh test [PYTEST_ARGS...]    run gw's tests, then fe's
+#   ./dev.sh test [PYTEST_ARGS...]    run gw's tests, then bouncer and fe tests
 #   ./dev.sh preview visitor [PORT]   serve the sign-in pages with made-up data
 #   ./dev.sh preview admin [PORT]     serve the admin page with made-up data
 #   ./dev.sh start                    load and start this folder as a dev app
@@ -23,6 +23,7 @@ case "${1:-}" in
     shift
     uv run pytest "$@"
     cd "$bundle/fe"
+    (cd bouncer && go test ./...)
     go test -skip '^TestBothHalves$' ./...
     # Apart, and never cached: it runs gw/, which Go does not see.
     exec go test -count=1 -run '^TestBothHalves$' .

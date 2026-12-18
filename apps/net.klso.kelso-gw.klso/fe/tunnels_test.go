@@ -1,6 +1,9 @@
 package main
 
 import (
+	"net"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -61,4 +64,24 @@ func TestExpiryRemovesRelayBlock(t *testing.T) {
 		t.Fatal("rule did not apply")
 	}
 	testkit.Eventually(t, "relay rule expiry without another push", visit)
+}
+
+func TestTunnelStartRecovery(t *testing.T) {
+	supervisor := newTunnels("example.com", &certs{})
+	supervisor.serve = func(net.Listener) {}
+	var routes atomic.Pointer[routing]
+	configure := func(key string, open bool) {
+		rt := &routing{relay: &relayDoc{Address: "127.0.0.1:43010", Key: key}}
+		routes.Store(rt)
+		supervisor.kick()
+		testkit.Eventually(t, "tunnel configuration", func() bool { return supervisor.open() == open })
+		status := supervisor.status(rt)
+		if status.Closed == nil || status.Dropped == nil {
+			t.Fatal(status)
+		}
+	}
+	go supervisor.run(t.Context(), &routes)
+	configure(strings.Repeat("a", 32), true)
+	configure("short", false)
+	configure(strings.Repeat("b", 32), true)
 }

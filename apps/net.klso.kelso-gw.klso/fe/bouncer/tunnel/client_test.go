@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net"
 	"net/netip"
 	"strings"
 	"testing"
@@ -15,6 +16,15 @@ import (
 )
 
 func TestRetry(t *testing.T) {
+	dns := &net.DNSError{Err: "timeout", Name: "relay.example.com", IsTimeout: true}
+	if _, msg := retry(dns, 0); msg != dns.Error() {
+		t.Fatal(msg)
+	}
+	for _, err := range []error{&quic.IdleTimeoutError{}, &quic.HandshakeTimeoutError{}} {
+		if _, msg := retry(err, 0); !strings.Contains(msg, "UDP") {
+			t.Fatal(msg)
+		}
+	}
 	for _, tc := range []struct {
 		code           quic.ApplicationErrorCode
 		previous, want time.Duration
@@ -24,6 +34,7 @@ func TestRetry(t *testing.T) {
 		{0, 16 * time.Second, 30 * time.Second, ""},
 		{KeyRefused, time.Second, 2 * time.Second, "key"},
 		{TakenOver, 0, 5 * time.Minute, "took over"},
+		{0, 5 * time.Minute, time.Second, ""},
 		{InvalidState, 0, time.Second, "bad filter"},
 	} {
 		wait, msg := retry(&quic.ApplicationError{ErrorCode: tc.code, ErrorMessage: "bad filter"}, tc.previous)

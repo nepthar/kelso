@@ -17,7 +17,11 @@ import (
 	"github.com/quic-go/quic-go"
 )
 
-const DefaultSlots = 256
+const (
+	DefaultSlots  = 256
+	maxProofs     = 32
+	sweepInterval = time.Second
+)
 
 type Config struct {
 	TLSAddr, HTTPAddr, QUICAddr, Key string
@@ -39,7 +43,7 @@ type Relay struct {
 	visitors  map[*visitor]bool
 	active    int
 	pending   tunnel.Report
-	owed      int
+	applying  bool // A periodic Report must not sample a partially swept State.
 }
 
 func New(cfg Config) (*Relay, error) {
@@ -89,23 +93,27 @@ func (r *Relay) HTTPAddr() string { return r.http.Addr().String() }
 
 func (r *Relay) QUICAddr() string { return r.quic.Addr().String() }
 
-func (r *Relay) HasRoute(name string) bool {
+func (r *Relay) currentState() *tunnel.State {
 	r.mu.Lock()
-	state := r.state
-	r.mu.Unlock()
+	defer r.mu.Unlock()
+	return r.state
+}
+
+func (r *Relay) HasRoute(name string) bool {
+	state := r.currentState()
 	return state != nil && slices.Contains(state.Names, name)
 }
 
 func (r *Relay) Run(parent context.Context) error {
-	ctx, cancel := context.WithCancel(parent)
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(parent)
+	defer cancel(nil)
 	defer r.udp.Close()
-	var wg sync.WaitGroup
+	var accepts, wg sync.WaitGroup
 	serve := func(l net.Listener, handle func(*visitor)) {
 		for {
 			c, err := l.Accept()
 			if err != nil {
-				cancel()
+				cancel(err)
 				return
 			}
 			if v := r.add(c); v != nil {
@@ -113,16 +121,16 @@ func (r *Relay) Run(parent context.Context) error {
 			}
 		}
 	}
-	wg.Go(func() { serve(r.tcp, r.forward) })
-	wg.Go(func() { serve(r.http, r.redirect) })
+	accepts.Go(func() { serve(r.tcp, r.forward) })
+	accepts.Go(func() { serve(r.http, r.redirect) })
+	sweeps := time.NewTicker(sweepInterval)
+	defer sweeps.Stop()
 	wg.Go(func() {
-		tick := time.NewTicker(time.Second)
-		defer tick.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
-			case now := <-tick.C:
+			case now := <-sweeps.C:
 				r.sweep(now)
 			}
 		}
@@ -130,10 +138,11 @@ func (r *Relay) Run(parent context.Context) error {
 	for {
 		q, err := r.quic.Accept(ctx)
 		if err != nil {
-			cancel()
+			cancel(err)
 			r.tcp.Close()
 			r.http.Close()
 			r.quic.Close()
+			accepts.Wait()
 			r.mu.Lock()
 			var all []*visitor
 			for v := range r.visitors {
@@ -147,25 +156,25 @@ func (r *Relay) Run(parent context.Context) error {
 			if parent.Err() != nil {
 				return nil
 			}
-			return err
+			return context.Cause(ctx)
 		}
 		addr := visit.Address(q.RemoteAddr().(*net.UDPAddr).AddrPort().Addr())
 		r.mu.Lock()
-		ok := r.proofs < 32 && r.proving[addr] < 4
+		ok := r.proofs < maxProofs && r.proving[addr] < 4
 		if ok {
 			r.proofs++
 			r.proving[addr]++
 		}
 		r.mu.Unlock()
 		if !ok {
-			q.CloseWithError(tunnel.KeyRefused, "")
+			q.CloseWithError(0, "relay busy")
 			continue
 		}
-		wg.Go(func() { r.control(ctx, q, addr) })
+		wg.Go(func() { r.control(ctx, q, addr, sweeps) })
 	}
 }
 
-func (r *Relay) control(ctx context.Context, q *quic.Conn, addr netip.Prefix) {
+func (r *Relay) control(ctx context.Context, q *quic.Conn, addr netip.Prefix, sweeps *time.Ticker) {
 	stop := context.AfterFunc(ctx, func() { q.CloseWithError(0, "") })
 	defer stop()
 	proof, cancel := context.WithTimeout(ctx, tunnel.StreamWait)
@@ -189,10 +198,12 @@ func (r *Relay) control(ctx context.Context, q *quic.Conn, addr netip.Prefix) {
 	}
 	r.replace(nil, q)
 	defer r.replace(q, nil)
-	s.SetDeadline(time.Now().Add(10 * time.Second))
+	s.SetReadDeadline(time.Now().Add(10 * time.Second))
 	reader := tunnel.NewMessageReader(s)
 	updates := make(chan struct{}, 1)
-	go r.reports(q, s, updates)
+	var writer sync.WaitGroup
+	writer.Go(func() { r.reports(q, s, updates) })
+	defer writer.Wait()
 	for {
 		var state tunnel.State
 		err := reader.Read(&state)
@@ -209,9 +220,18 @@ func (r *Relay) control(ctx context.Context, q *quic.Conn, addr netip.Prefix) {
 			return
 		}
 		r.state = &state
-		r.owed++
+		r.applying = true
 		r.mu.Unlock()
 		s.SetReadDeadline(time.Time{})
+		r.sweep(time.Now())
+		sweeps.Reset(sweepInterval)
+		r.mu.Lock()
+		if r.home != q {
+			r.mu.Unlock()
+			return
+		}
+		r.applying = false
+		r.mu.Unlock()
 		select {
 		case updates <- struct{}{}:
 		default:
@@ -229,7 +249,7 @@ func (r *Relay) replace(leaving, next *quic.Conn) {
 	}
 	old := r.home
 	r.home, r.state = next, nil
-	r.owed = 0
+	r.applying = false
 	lost := r.activeVisitorsLocked()
 	r.mu.Unlock()
 	for _, v := range lost {
@@ -250,15 +270,17 @@ func emptyReport() tunnel.Report {
 	return tunnel.Report{Version: tunnel.Version, Closed: map[string]uint64{}, Dropped: map[string]uint64{}}
 }
 
-func (r *Relay) reports(q *quic.Conn, s *quic.Stream, updates chan struct{}) {
+func (r *Relay) reports(q *quic.Conn, s *quic.Stream, updates <-chan struct{}) {
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
 	last := -1
 	for {
+		var updated bool
 		select {
 		case <-q.Context().Done():
 			return
 		case <-updates:
+			updated = true
 		case <-tick.C:
 		}
 		r.mu.Lock()
@@ -267,23 +289,13 @@ func (r *Relay) reports(q *quic.Conn, s *quic.Stream, updates chan struct{}) {
 			return
 		}
 		p := r.pending
-		if r.state == nil || r.owed == 0 && last == r.active && len(p.Closed)+len(p.Dropped) == 0 {
+		if r.state == nil || r.applying || !updated && last == r.active && len(p.Closed)+len(p.Dropped) == 0 {
 			r.mu.Unlock()
 			continue
 		}
-		if r.owed > 0 {
-			r.owed--
-		}
-		more := r.owed > 0
 		p.Slots, p.Visitors = r.cfg.Slots, r.active
 		r.pending = emptyReport()
 		r.mu.Unlock()
-		if more {
-			select {
-			case updates <- struct{}{}:
-			default:
-			}
-		}
 		last = p.Visitors
 		s.SetWriteDeadline(time.Now().Add(5 * time.Second))
 		if err := tunnel.WriteMessage(s, p); err != nil {

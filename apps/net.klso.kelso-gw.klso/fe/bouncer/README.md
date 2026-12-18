@@ -25,7 +25,8 @@ Start with a row in [the gate tests](internal/visit/gates_test.go).
 `Add` sees usage, `Route` sees a visitor, the published State and whether
 the relay is full, and `ToClose` sees a visitor, State and elapsed idle time.
 Keep sockets, timers and locks in [relay](relay/visitors.go). Only
-`finish` removes a visitor and counts the reason. Home applies the same
+`finish` removes a registered visitor. Admission refusals are counted before
+registration. Home applies the same
 split in [publish](../tunnels.go) and [planRelay](../rules.go).
 
 Run `go test ./internal/visit` for decisions alone or `go test -race ./...`

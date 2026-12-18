@@ -164,7 +164,7 @@ func compileWhen(d whenDoc) (*when, error) {
 		}
 	}
 	for _, h := range d.Hosts {
-		if !validHostname(h) || h != strings.ToLower(h) {
+		if !tunnel.ValidHostname(h) || h != strings.ToLower(h) {
 			return nil, fmt.Errorf("host %q is not a lower-case host name", h)
 		}
 		if !slices.Contains(w.hosts, h) { // the relay refuses a name listed twice

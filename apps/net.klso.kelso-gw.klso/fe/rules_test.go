@@ -408,15 +408,13 @@ func TestRulesAtTheRelay(t *testing.T) {
 	}
 }
 
-func TestPlanRelayRespectsMaxMessageSize(t *testing.T) {
-	// 64 valid rules each naming 30 long offered hosts would exceed 64 KiB if
-	// planRelay checked only MaxFilters and MaxCIDRs.
+func TestPlanRelayFitsAllFilters(t *testing.T) {
 	var names []string
 	for i := range 30 {
 		names = append(names, fmt.Sprintf("service-%02d-long-subdomain.example.com", i))
 	}
 	var rules []*rule
-	for i := range 64 {
+	for i := range tunnel.MaxFilters {
 		w, err := compileWhen(whenDoc{Hosts: names})
 		if err != nil {
 			t.Fatal(err)
@@ -425,7 +423,7 @@ func TestPlanRelayRespectsMaxMessageSize(t *testing.T) {
 	}
 	now := time.Now()
 	p := planRelay(rules, names, now)
-	if len(p.filters) != 64 {
+	if len(p.filters) != tunnel.MaxFilters {
 		t.Fatalf("expected all filters to fit, got %d filters", len(p.filters))
 	}
 	var buf strings.Builder

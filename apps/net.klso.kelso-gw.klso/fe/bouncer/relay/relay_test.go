@@ -1,11 +1,13 @@
 package relay
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -89,7 +91,7 @@ func TestPublication(t *testing.T) {
 	}
 	check(404)
 	c := home(t, r.QUICAddr(), tunnel.State{})
-	if c.Status().Closed["unknown-name"] != 1 {
+	if c.Status().Closed["no-home"] != 1 {
 		t.Fatal(c.Status())
 	}
 	check(404)
@@ -104,6 +106,22 @@ func TestPublication(t *testing.T) {
 	}
 	wait(t, func() bool { return r.HasRoute("example.com") })
 	check(308)
+	for _, request := range []string{"GET x:@evil.com", "GET x:.evil.com/p", "OPTIONS *"} {
+		conn, err := net.Dial("tcp", r.HTTPAddr())
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Fprintf(conn, "%s HTTP/1.1\r\nHost: example.com\r\n\r\n", request)
+		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+		conn.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if got := resp.Header.Get("Location"); got != "https://example.com/" {
+			t.Errorf("%s redirected to %q", request, got)
+		}
+	}
 	accepted := make(chan net.Addr, 1)
 	go func() {
 		v, err := c.Accept()
@@ -153,13 +171,66 @@ func TestPublication(t *testing.T) {
 		t.Fatal("filter did not end visitor", err)
 	}
 	wait(t, func() bool { return c.Status().Dropped["block"] == 1 })
-	if c.Status().Closed["unknown-name"] != 3 {
+	if c.Status().Closed["unknown-name"] != 2 {
 		t.Fatal(c.Status())
 	}
+	check(404)
 	other := home(t, r.QUICAddr(), tunnel.State{})
 	wait(t, func() bool { return strings.Contains(c.Status().Error, "took over") })
 	if r.HasRoute("example.com") || other.Status().Slots != 256 {
 		t.Fatal("old state survived takeover")
+	}
+}
+
+func controlStream(t *testing.T, r *Relay) *quic.Stream {
+	t.Helper()
+	q, err := quic.DialAddr(t.Context(), r.QUICAddr(), &tls.Config{InsecureSkipVerify: true, NextProtos: []string{tunnel.ALPN}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { q.CloseWithError(0, "") })
+	ctrl, err := q.OpenStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctrl.SetDeadline(time.Now().Add(12 * time.Second))
+	if err := tunnel.Authenticate(q, ctrl, key, tunnel.HomeSide); err != nil {
+		t.Fatal(err)
+	}
+
+	return ctrl
+}
+
+func TestReportAfterEviction(t *testing.T) {
+	t.Parallel()
+	r, _ := start(t, local, key, DefaultSlots)
+	ctrl := controlStream(t, r)
+	reader := tunnel.NewMessageReader(ctrl)
+	publish := func(state tunnel.State) tunnel.Report {
+		t.Helper()
+		if err := tunnel.WriteMessage(ctrl, state); err != nil {
+			t.Fatal(err)
+		}
+		var report tunnel.Report
+		if err := reader.Read(&report); err != nil {
+			t.Fatal(err)
+		}
+		return report
+	}
+	state := tunnel.State{Names: []string{site}}
+	publish(state)
+	a, b := net.Pipe()
+	defer b.Close()
+	v := &visitor{Conn: a}
+	r.mu.Lock()
+	r.visitors[v] = true
+	r.mu.Unlock()
+	if q, why := r.route(v, site); q == nil {
+		t.Fatal(why)
+	}
+	state.Filters = []tunnel.Filter{{ID: "lock"}}
+	if report := publish(state); report.Visitors != 0 || report.Dropped["lock"] != 1 {
+		t.Fatal(report)
 	}
 }
 
@@ -168,19 +239,7 @@ func TestControl(t *testing.T) {
 		t.Run(state, func(t *testing.T) {
 			t.Parallel()
 			r, _ := start(t, local, key, DefaultSlots)
-			q, err := quic.DialAddr(t.Context(), r.QUICAddr(), &tls.Config{InsecureSkipVerify: true, NextProtos: []string{tunnel.ALPN}}, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer q.CloseWithError(0, "")
-			ctrl, err := q.OpenStream()
-			if err != nil {
-				t.Fatal(err)
-			}
-			ctrl.SetDeadline(time.Now().Add(12 * time.Second))
-			if err := tunnel.Authenticate(q, ctrl, key, tunnel.HomeSide); err != nil {
-				t.Fatal(err)
-			}
+			ctrl := controlStream(t, r)
 			if state != "" {
 				io.WriteString(ctrl, state)
 			}
@@ -189,5 +248,32 @@ func TestControl(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestListenerFailure(t *testing.T) {
+	r, err := New(Config{TLSAddr: local, HTTPAddr: local, QUICAddr: local, Key: key, Slots: DefaultSlots})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.tcp.Close()
+	if err := r.Run(t.Context()); !errors.Is(err, net.ErrClosed) {
+		t.Fatal(err)
+	}
+}
+
+func TestProofLimit(t *testing.T) {
+	r, _ := start(t, local, key, DefaultSlots)
+	r.mu.Lock()
+	r.proofs = maxProofs
+	r.mu.Unlock()
+	q, err := quic.DialAddr(t.Context(), r.QUICAddr(), &tls.Config{InsecureSkipVerify: true, NextProtos: []string{tunnel.ALPN}}, nil)
+	if err == nil {
+		defer q.CloseWithError(0, "")
+		_, err = q.AcceptStream(t.Context())
+	}
+	var app *quic.ApplicationError
+	if !errors.As(err, &app) || app.ErrorCode != 0 || app.ErrorMessage != "relay busy" {
+		t.Fatal(err)
 	}
 }

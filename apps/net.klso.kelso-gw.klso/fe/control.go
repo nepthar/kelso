@@ -233,7 +233,7 @@ func (f *Frontend) addConnector(rt *routing, cd connectorDoc) error {
 }
 
 func (f *Frontend) checkHost(h string) error {
-	if !validHostname(h) || h != strings.ToLower(h) {
+	if !tunnel.ValidHostname(h) || h != strings.ToLower(h) {
 		return fmt.Errorf("%q is not a lower-case host name", h)
 	}
 	if h != f.domain && !strings.HasSuffix(h, "."+f.domain) {
@@ -268,23 +268,6 @@ func checkTake(name string) error {
 		return fmt.Errorf("take %q is a header the frontend sets itself", name)
 	}
 	return nil
-}
-
-func validHostname(h string) bool {
-	if len(h) == 0 || len(h) > 253 {
-		return false
-	}
-	for label := range strings.SplitSeq(h, ".") {
-		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
-			return false
-		}
-		for _, c := range []byte(label) {
-			if !(c == '-' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func (f *Frontend) controlHandler() http.Handler {

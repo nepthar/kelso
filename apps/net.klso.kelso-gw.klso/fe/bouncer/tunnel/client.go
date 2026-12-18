@@ -113,22 +113,28 @@ func (a relayAddr) String() string { return string(a) }
 
 func (c *Client) Addr() net.Addr { return relayAddr(c.cfg.Relay) }
 
+const takeoverWait = 5 * time.Minute
+
 func retry(err error, previous time.Duration) (time.Duration, string) {
+	if previous == takeoverWait {
+		previous = 0
+	}
 	delay := min(30*time.Second, max(time.Second, previous*2))
 	var app *quic.ApplicationError
 	var te *quic.TransportError
-	var timeout net.Error
+	var idle *quic.IdleTimeoutError
+	var handshake *quic.HandshakeTimeoutError
 	switch {
 	case errors.As(err, &app):
 		switch app.ErrorCode {
 		case KeyRefused:
 			return delay, errKeyRefused.Error()
 		case TakenOver:
-			return 5 * time.Minute, "another gateway took over this relay"
+			return takeoverWait, "another gateway took over this relay"
 		case InvalidState:
 			return delay, app.ErrorMessage
 		}
-	case errors.As(err, &timeout) && timeout.Timeout():
+	case errors.As(err, &idle) || errors.As(err, &handshake):
 		return delay, "the relay stopped answering, check the UDP port and firewall"
 	case errors.As(err, &te) && te.ErrorCode == 0x100+120:
 		return delay, "relay protocol changed, run the setup command again"

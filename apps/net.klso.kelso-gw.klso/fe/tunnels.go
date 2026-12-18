@@ -111,9 +111,9 @@ func (t *tunnels) run(ctx context.Context, routing *atomic.Pointer[routing]) {
 				client, err = tunnel.Start(ctx, cfg)
 				if err != nil {
 					t.log.Print(err)
-					return
+				} else {
+					go t.serve(client)
 				}
-				go t.serve(client)
 			}
 		}
 		var rows []publication
@@ -261,7 +261,7 @@ func (t *tunnels) status(rt *routing) *relayStatus {
 	if rt == nil || rt.relay == nil {
 		return nil
 	}
-	out := &relayStatus{Address: rt.relay.Address, Names: []relayNameStatus{}}
+	out := &relayStatus{Address: rt.relay.Address, Names: []relayNameStatus{}, Closed: map[string]uint64{}, Dropped: map[string]uint64{}}
 	current := t.current.Load()
 	if current == nil || current.relay != *rt.relay {
 		return out

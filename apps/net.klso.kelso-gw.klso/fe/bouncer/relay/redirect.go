@@ -24,11 +24,16 @@ func (r *Relay) redirect(v *visitor) {
 		host = h
 	}
 	host = strings.ToLower(host)
-	if !r.HasRoute(host) {
+	why := visit.Route(visit.Visitor{IP: v.IP, Name: host}, r.currentState(), false)
+	if why != (visit.Reason{}) {
 		fmt.Fprint(v, "HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n")
-		r.finish(v, visit.Unknown)
+		r.finish(v, why)
 		return
 	}
-	fmt.Fprintf(v, "HTTP/1.1 308 Permanent Redirect\r\nLocation: https://%s%s\r\nConnection: close\r\n\r\n", host, req.URL.RequestURI())
+	target := req.URL.RequestURI()
+	if !strings.HasPrefix(target, "/") {
+		target = "/"
+	}
+	fmt.Fprintf(v, "HTTP/1.1 308 Permanent Redirect\r\nLocation: https://%s%s\r\nConnection: close\r\n\r\n", host, target)
 	r.finish(v, visit.Reason{})
 }
