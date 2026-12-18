@@ -90,8 +90,8 @@ func TestPublication(t *testing.T) {
 		}
 	}
 	check(404)
-	c := home(t, r.QUICAddr(), tunnel.State{})
-	if c.Status().Closed["no-home"] != 1 {
+	c := home(t, r.QUICAddr(), tunnel.State{Limit: tunnel.MaxSlots})
+	if c.Status().Closed["closed"] != 1 {
 		t.Fatal(c.Status())
 	}
 	check(404)
@@ -100,7 +100,7 @@ func TestPublication(t *testing.T) {
 		v.Close()
 		t.Fatal("empty state served a visitor")
 	}
-	s := tunnel.State{Names: []string{"example.com"}}
+	s := tunnel.State{Limit: tunnel.MaxSlots, Names: []string{"example.com"}}
 	if err := c.Set(s); err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +175,7 @@ func TestPublication(t *testing.T) {
 		t.Fatal(c.Status())
 	}
 	check(404)
-	other := home(t, r.QUICAddr(), tunnel.State{})
+	other := home(t, r.QUICAddr(), tunnel.State{Limit: tunnel.MaxSlots})
 	wait(t, func() bool { return strings.Contains(c.Status().Error, "took over") })
 	if r.HasRoute("example.com") || other.Status().Slots != 256 {
 		t.Fatal("old state survived takeover")
@@ -217,7 +217,7 @@ func TestReportAfterEviction(t *testing.T) {
 		}
 		return report
 	}
-	state := tunnel.State{Names: []string{site}}
+	state := tunnel.State{Limit: tunnel.MaxSlots, Names: []string{site}}
 	publish(state)
 	a, b := net.Pipe()
 	defer b.Close()

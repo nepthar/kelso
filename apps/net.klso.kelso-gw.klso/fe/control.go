@@ -36,7 +36,7 @@ type configDoc struct {
 	AuthHost       string               `json:"auth_host"`
 	DirectInternet bool                 `json:"direct_internet"`
 	Hosts          []hostDoc            `json:"hosts"`
-	Relay          *relayDoc            `json:"relay"`
+	Relay          *relayConfig         `json:"relay"`
 	Connectors     []connectorDoc       `json:"connectors"`
 	Rules          []ruleDoc            `json:"rules"`
 	Lockdowns      map[string]time.Time `json:"lockdowns"`
@@ -45,6 +45,13 @@ type configDoc struct {
 type relayDoc struct {
 	Address string `json:"address"`
 	Key     string `json:"key"`
+}
+
+// relayConfig adds the operator's limit on relayed visitors at once. Without
+// one the relay's own slots are the limit. 0 lets the open ones finish.
+type relayConfig struct {
+	relayDoc
+	Limit *int `json:"limit"`
 }
 
 // connectorDoc is a web gateway, such as a Cloudflare Tunnel, known by the
@@ -79,8 +86,10 @@ type routing struct {
 	// one of them uses it.
 	offered    map[string]bool
 	relay      *relayDoc
+	relayLimit int
 	connectors map[string]*connector // by server name
 	rules      []*rule
+	retired    []*rule // left the config lately, still counting
 	relayRules []*rule
 }
 
@@ -174,11 +183,17 @@ func (f *Frontend) compile(doc []byte) (*routing, error) {
 		if len(rt.offered) > tunnel.MaxNames {
 			return nil, fmt.Errorf("the relay serves at most %d names, turn off Internet for some routes", tunnel.MaxNames)
 		}
-		relay, err := checkRelay(*c.Relay, f.domain)
+		relay, err := checkRelay(c.Relay.relayDoc, f.domain)
 		if err != nil {
 			return nil, err
 		}
-		rt.relay = &relay
+		rt.relay, rt.relayLimit = &relay, tunnel.MaxSlots
+		if limit := c.Relay.Limit; limit != nil {
+			if *limit < 0 || *limit > tunnel.MaxSlots {
+				return nil, fmt.Errorf("relay limit %d must be 0 to %d", *limit, tunnel.MaxSlots)
+			}
+			rt.relayLimit = *limit
+		}
 	}
 	for _, cd := range c.Connectors {
 		if err := f.addConnector(rt, cd); err != nil {

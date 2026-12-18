@@ -42,6 +42,26 @@ func TestRetry(t *testing.T) {
 			t.Error(tc, wait, msg)
 		}
 	}
+	if _, msg := retry(&quic.ApplicationError{Remote: true}, 0); !strings.Contains(msg, "may be restarting") {
+		t.Error(msg)
+	}
+	if _, msg := retry(&quic.ApplicationError{Remote: true, ErrorMessage: "going away"}, 0); msg != "going away" {
+		t.Error(msg)
+	}
+}
+
+func TestStartIsClosedUntilSet(t *testing.T) {
+	c, err := Start(t.Context(), Config{Relay: "down.test:43010", Key: strings.Repeat("a", 32), LookupIP: func(ctx context.Context, name string) ([]netip.Addr, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if s := c.state.Load(); s.Validate() != nil || !s.Close {
+		t.Fatal("the State sent before the first Set must be valid and closed")
+	}
 }
 
 func TestSetDuringOutage(t *testing.T) {
@@ -65,6 +85,7 @@ func TestSetDuringOutage(t *testing.T) {
 		defer c.Close()
 		synctest.Wait()
 		for _, s := range []State{{Names: []string{"x"}}, {Filters: []Filter{{ID: "stop"}}}, {}} {
+			s.Limit = 1
 			if err := c.Set(s); err != nil {
 				t.Fatal(err)
 			}

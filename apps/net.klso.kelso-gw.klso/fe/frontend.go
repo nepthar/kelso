@@ -300,13 +300,7 @@ func (f *Frontend) swap(rt *routing) {
 	f.openMu.Lock()
 	defer f.openMu.Unlock()
 	old := f.routing.Load()
-	if old != nil {
-		for _, r := range rt.rules {
-			if i := slices.IndexFunc(old.rules, func(o *rule) bool { return o.id == r.id }); i >= 0 {
-				r.count = old.rules[i].count
-			}
-		}
-	}
+	rt.carry(old, time.Now())
 	// Carry counters across configuration changes, including writes from
 	// streams that started with the previous routing.
 	// A restart can unregister and register a hostname between Live polls.

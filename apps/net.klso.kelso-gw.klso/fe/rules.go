@@ -109,6 +109,7 @@ type rule struct {
 	when    *when
 	expires time.Time // zero: until ended
 	count   *ruleCount
+	left    time.Time // when it left the config: only its count is kept
 }
 
 // ruleCount is the requests blocked here and the connections the relay dropped.
@@ -281,25 +282,62 @@ type ruleStatus struct {
 
 func (rt *routing) ruleStatuses() []ruleStatus {
 	out := []ruleStatus{}
-	if rt == nil {
-		return out
-	}
-	for _, r := range rt.rules {
-		s := ruleStatus{ID: r.id, Hits: r.count.hits.Load()}
-		if last := r.count.last.Load(); last != 0 {
-			at := time.Unix(0, last).UTC().Truncate(time.Second)
-			s.Last = &at
-		}
-		out = append(out, s)
+	for _, r := range rt.counting(time.Now()) {
+		out = append(out, r.count.status(r.id))
 	}
 	return out
 }
 
+func (c *ruleCount) status(id string) ruleStatus {
+	s := ruleStatus{ID: id, Hits: c.hits.Load()}
+	if last := c.last.Load(); last != 0 {
+		at := time.Unix(0, last).UTC().Truncate(time.Second)
+		s.Last = &at
+	}
+	return s
+}
+
 // relayDropped counts connections the relay dropped for a rule.
 func (f *Frontend) relayDropped(id string, n uint64) {
-	rt := f.routing.Load()
-	if i := slices.IndexFunc(rt.rules, func(r *rule) bool { return r.id == id }); i >= 0 {
-		rt.rules[i].count.add(int64(n), time.Now())
+	now := time.Now()
+	for _, r := range f.routing.Load().counting(now) {
+		if r.id == id {
+			r.count.add(int64(n), now)
+			return
+		}
+	}
+}
+
+// The relay reports its last drops for a rule up to five seconds after the
+// rule is gone, so a rule that left the config keeps counting for a while,
+// and the controller reads its final count from the status.
+const retiredFor = 2 * time.Minute
+
+// counting is the rules in force and the ones that just left.
+func (rt *routing) counting(now time.Time) []*rule {
+	if rt == nil {
+		return nil
+	}
+	out := slices.Clone(rt.rules)
+	for _, r := range rt.retired {
+		if now.Sub(r.left) <= retiredFor {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// carry hands each rule the count it had under old, and retires the rest.
+func (rt *routing) carry(old *routing, now time.Time) {
+	for _, o := range old.counting(now) {
+		if i := slices.IndexFunc(rt.rules, func(r *rule) bool { return r.id == o.id }); i >= 0 {
+			rt.rules[i].count = o.count
+			continue
+		}
+		if o.left.IsZero() {
+			o = &rule{id: o.id, count: o.count, left: now}
+		}
+		rt.retired = append(rt.retired, o)
 	}
 }
 

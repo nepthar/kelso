@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nepthar/kelso/bouncer/internal/visit"
 	"github.com/nepthar/kelso/bouncer/tunnel"
 )
 
@@ -69,7 +70,7 @@ func TestFullRelay(t *testing.T) {
 	t.Parallel()
 	const slots = 32
 	r, _ := start(t, local, key, slots)
-	state := tunnel.State{Names: []string{site, "other.example.com"}}
+	state := tunnel.State{Limit: tunnel.MaxSlots, Names: []string{site, "other.example.com"}}
 	c := home(t, r.QUICAddr(), state)
 	echoHome(t, c)
 	_, config := certificates(t)
@@ -103,13 +104,13 @@ func TestFullRelay(t *testing.T) {
 	}
 
 	// Block while full, then remove the block without reconnecting.
-	if err := c.Set(tunnel.State{Names: state.Names, Filters: []tunnel.Filter{{ID: "lock", Names: []string{site}}}}); err != nil {
+	if err := c.Set(tunnel.State{Limit: tunnel.MaxSlots, Names: state.Names, Filters: []tunnel.Filter{{ID: "lock", Names: []string{site}}}}); err != nil {
 		t.Fatal(err)
 	}
 	expectClosed(t, vs[0])
 	wait(t, func() bool { return active(r) == 0 })
 	other := open("other.example.com")
-	if err := c.Set(tunnel.State{Names: []string{site}}); err != nil {
+	if err := c.Set(tunnel.State{Limit: tunnel.MaxSlots, Names: []string{site}}); err != nil {
 		t.Fatal(err)
 	}
 	wait(t, func() bool { return !r.HasRoute("other.example.com") && c.Status().Dropped["lock"] == slots })
@@ -128,6 +129,79 @@ func TestFullRelay(t *testing.T) {
 	replacement := home(t, r.QUICAddr(), state)
 	echoHome(t, replacement)
 	if err := exchange(open(site), []byte("back")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Home decides who gets in: a lower limit keeps who is there, Limit(0)
+// drains, Close ends everyone, and the control tunnel stays up throughout.
+func TestAdmission(t *testing.T) {
+	t.Parallel()
+	const slots = 32
+	r, _ := start(t, local, key, slots)
+	c := home(t, r.QUICAddr(), tunnel.State{Names: []string{site}, Limit: 4})
+	echoHome(t, c)
+	_, config := certificates(t)
+	open := func() *tls.Conn {
+		t.Helper()
+		v, err := connectVisitor(r.TLSAddr(), config, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	refused := func(what string) {
+		t.Helper()
+		if v, err := connectVisitor(r.TLSAddr(), config, nil); err == nil {
+			v.Close()
+			t.Fatal("admitted a visitor", what)
+		}
+	}
+	set := func(s tunnel.State, limit int) {
+		t.Helper()
+		s.Names = []string{site}
+		if err := c.Set(s); err != nil {
+			t.Fatal(err)
+		}
+		wait(t, func() bool { return c.Status().Limit == limit && visit.Limit(r.currentState(), slots) == limit })
+	}
+	wait(t, func() bool { return c.Status().Limit == 4 })
+	vs := []*tls.Conn{open(), open(), open(), open()}
+	refused("over the limit")
+
+	set(tunnel.State{Limit: 2}, 2)
+	for i, v := range vs {
+		if err := exchange(v, []byte("kept")); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	vs[0].Close()
+	vs[1].Close()
+	wait(t, func() bool { return active(r) == 2 })
+	refused("at the lowered limit")
+	vs[2].Close()
+	wait(t, func() bool { return active(r) == 1 })
+	vs[2] = open()
+
+	set(tunnel.State{Limit: 99999}, slots)
+	vs[0] = open()
+	set(tunnel.State{Limit: 0}, 0)
+	refused("while draining")
+	if err := exchange(vs[3], []byte("draining")); err != nil {
+		t.Fatal(err)
+	}
+
+	set(tunnel.State{Close: true}, 0)
+	for _, v := range []*tls.Conn{vs[0], vs[2], vs[3]} {
+		expectClosed(t, v)
+	}
+	refused("while closed")
+	wait(t, func() bool { return active(r) == 0 && c.Status().Closed["closed"] == 4 })
+	if c.Status().Since.IsZero() || !r.HasRoute(site) {
+		t.Fatal("Close took the control tunnel or the names down")
+	}
+	set(tunnel.State{Limit: 4}, 4)
+	if err := exchange(open(), []byte("back")); err != nil {
 		t.Fatal(err)
 	}
 }

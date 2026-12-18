@@ -62,7 +62,7 @@ func Start(parent context.Context, cfg Config) (*Client, error) {
 	}
 	ctx, cancel := context.WithCancel(parent)
 	c := &Client{cfg: cfg, cancel: cancel, done: ctx.Done(), conns: make(chan net.Conn), changed: make(chan struct{}, 1)}
-	c.state.Store(&State{})
+	c.state.Store(&State{Close: true}) // until the first Set
 	c.status.Closed = map[string]uint64{}
 	c.status.Dropped = map[string]uint64{}
 	go c.run(ctx)
@@ -134,6 +134,9 @@ func retry(err error, previous time.Duration) (time.Duration, string) {
 		case InvalidState:
 			return delay, app.ErrorMessage
 		}
+		if app.Remote {
+			return delay, cmp.Or(app.ErrorMessage, "the relay closed the tunnel, it may be restarting")
+		}
 	case errors.As(err, &idle) || errors.As(err, &handshake):
 		return delay, "the relay stopped answering, check the UDP port and firewall"
 	case errors.As(err, &te) && te.ErrorCode == 0x100+120:
@@ -158,7 +161,7 @@ func (c *Client) run(ctx context.Context) {
 		c.status.Error = msg
 		c.status.Since = time.Time{}
 		c.status.Sent = nil
-		c.status.Visitors = 0
+		c.status.Visitors, c.status.Limit = 0, 0
 		c.mu.Unlock()
 		if changed && c.cfg.Logger != nil {
 			c.cfg.Logger.Print(msg)
@@ -258,11 +261,12 @@ func (c *Client) send(q *quic.Conn, s *quic.Stream) {
 func (c *Client) record(r Report) {
 	c.mu.Lock()
 	s := &c.status
-	if s.Since.IsZero() {
+	connected := s.Since.IsZero()
+	if connected {
 		s.Since = time.Now()
 		s.Error = ""
 	}
-	s.Version, s.Slots, s.Visitors = r.Version, r.Slots, r.Visitors
+	s.Version, s.Slots, s.Limit, s.Visitors = r.Version, r.Slots, r.Limit, r.Visitors
 	for k, n := range r.Closed {
 		s.Closed[k] += n
 	}
@@ -270,6 +274,9 @@ func (c *Client) record(r Report) {
 		s.Dropped[k] += n
 	}
 	c.mu.Unlock()
+	if connected && c.cfg.Logger != nil {
+		c.cfg.Logger.Print("connected")
+	}
 	if c.cfg.Dropped != nil {
 		for id, n := range r.Dropped {
 			c.cfg.Dropped(id, n)

@@ -138,7 +138,7 @@ func (w *ways) startRelay(quic string) {
 func (w *ways) doc(hosts ...string) configDoc {
 	doc := w.baseline(hostDoc{Host: "example.com", App: "apex", Upstream: w.echo.url.String()},
 		hostDoc{Host: "a.b.example.com", App: "nested", Upstream: w.echo.url.String()})
-	doc.Relay = &relayDoc{Address: w.quic, Key: relayKey}
+	doc.Relay = &relayConfig{relayDoc: relayDoc{Address: w.quic, Key: relayKey}}
 	for i := range doc.Hosts {
 		doc.Hosts[i].Internet = slices.Contains(hosts, doc.Hosts[i].Host)
 	}

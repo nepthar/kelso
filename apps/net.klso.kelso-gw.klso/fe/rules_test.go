@@ -111,7 +111,7 @@ func TestPlanRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := planRelay(rules, []string{"open.example.com", "tlsapp.example.com"}, now)
-	if err := (&tunnel.State{Filters: p.filters}).Validate(); err != nil || len(p.filters) != tunnel.MaxFilters {
+	if err := (&tunnel.State{Filters: p.filters, Limit: 1}).Validate(); err != nil || len(p.filters) != tunnel.MaxFilters {
 		t.Fatalf("%d filters: %v", len(p.filters), err)
 	}
 	if f := p.filters[0]; f.ID != "cut" || fmt.Sprint(f.Names) != "[open.example.com]" || f.CIDRs != nil {
@@ -247,8 +247,9 @@ func TestRulesBlockOnlyInternetVisitors(t *testing.T) {
 	testkit.Eventually(t, "the rule expiring without a push", func() bool {
 		return h.web("198.51.100.4", "open.example.com", "GET", "/soon", "").StatusCode == 200
 	})
-	if s := h.ruleStatus("r-net"); s != nil {
-		t.Errorf("an ended rule is still listed: %v", s)
+	// A rule that left keeps reporting its count for a while.
+	if s := h.ruleStatus("r-net"); s == nil {
+		t.Error("an ended rule lost its count at once")
 	}
 }
 
@@ -427,7 +428,7 @@ func TestPlanRelayFitsAllFilters(t *testing.T) {
 		t.Fatalf("expected all filters to fit, got %d filters", len(p.filters))
 	}
 	var buf strings.Builder
-	reg := tunnel.State{Names: names, Filters: p.filters}
+	reg := tunnel.State{Names: names, Filters: p.filters, Limit: 1}
 	if err := tunnel.WriteMessage(&buf, reg); err != nil {
 		t.Fatalf("planned registration exceeded WriteMessage limit: %v", err)
 	}
@@ -686,5 +687,43 @@ func TestRecentKeepsDeniedApart(t *testing.T) {
 		if _, p := h.controlCall("POST", "/rules/preview", map[string]any{"when": whenDoc{Path: "/", PathIs: "prefix"}, "show": show}); p["examined"] != want {
 			t.Errorf("a preview of %q examined %v, want %v", show, p["examined"], want)
 		}
+	}
+}
+
+// The relay's last drops for a rule arrive after the rule has left the config.
+func TestRetiredRuleKeepsCounting(t *testing.T) {
+	now := time.Now()
+	hits := func(rt *routing, at time.Time) map[string]int64 {
+		out := map[string]int64{}
+		for _, r := range rt.counting(at) {
+			out[r.id] = r.count.hits.Load()
+		}
+		return out
+	}
+	first := &routing{rules: []*rule{{id: "a", count: &ruleCount{}}}}
+	first.rules[0].count.add(3, now)
+	gone := &routing{}
+	gone.carry(first, now)
+	f := &Frontend{}
+	f.routing.Store(gone)
+	f.relayDropped("a", 2)
+	f.relayDropped("never", 1)
+	if got := hits(gone, now); len(got) != 1 || got["a"] != 5 {
+		t.Fatal(got)
+	}
+	// It stops counting on time, with no further config.
+	if got := hits(gone, now.Add(retiredFor+time.Second)); len(got) != 0 {
+		t.Fatal("kept a retired rule for good", got)
+	}
+	back := &routing{rules: []*rule{{id: "a", count: &ruleCount{}}}}
+	back.carry(gone, now.Add(time.Minute))
+	if got := hits(back, now); len(back.retired) != 0 || got["a"] != 5 {
+		t.Fatal("a returning rule lost its count", got)
+	}
+	// A retired rule keeps the time it left across further configs.
+	later := &routing{}
+	later.carry(gone, now.Add(time.Minute))
+	if len(later.retired) != 1 || !later.retired[0].left.Equal(gone.retired[0].left) {
+		t.Fatal("a later config renewed a retired rule")
 	}
 }

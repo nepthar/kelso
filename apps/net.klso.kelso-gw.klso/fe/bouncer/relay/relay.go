@@ -150,7 +150,7 @@ func (r *Relay) Run(parent context.Context) error {
 			}
 			r.mu.Unlock()
 			for _, v := range all {
-				r.finish(v, visit.NoHome)
+				r.finish(v, visit.Closed)
 			}
 			wg.Wait()
 			if parent.Err() != nil {
@@ -236,7 +236,7 @@ func (r *Relay) control(ctx context.Context, q *quic.Conn, addr netip.Prefix, sw
 		case updates <- struct{}{}:
 		default:
 		}
-		r.cfg.Logger.Printf("serving %d names with %d filters", len(state.Names), len(state.Filters))
+		r.cfg.Logger.Printf("serving %d names with %d filters, limit %d, close %t", len(state.Names), len(state.Filters), visit.Limit(&state, r.cfg.Slots), state.Close)
 	}
 }
 
@@ -253,7 +253,7 @@ func (r *Relay) replace(leaving, next *quic.Conn) {
 	lost := r.activeVisitorsLocked()
 	r.mu.Unlock()
 	for _, v := range lost {
-		r.finish(v, visit.NoHome)
+		r.finish(v, visit.Closed)
 	}
 	if old != nil {
 		if next != nil {
@@ -293,7 +293,7 @@ func (r *Relay) reports(q *quic.Conn, s *quic.Stream, updates <-chan struct{}) {
 			r.mu.Unlock()
 			continue
 		}
-		p.Slots, p.Visitors = r.cfg.Slots, r.active
+		p.Slots, p.Limit, p.Visitors = r.cfg.Slots, visit.Limit(r.state, r.cfg.Slots), r.active
 		r.pending = emptyReport()
 		r.mu.Unlock()
 		last = p.Visitors

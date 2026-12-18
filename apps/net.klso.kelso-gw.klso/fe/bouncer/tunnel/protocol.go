@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	ALPN           = "bouncer/4"
-	Version        = 1
+	ALPN           = "bouncer/5"
+	Version        = 2
 	DefaultPort    = "43010"
 	MaxSlots       = 1024
 	TakenOver      = 3
@@ -31,13 +31,20 @@ const (
 
 	streamReceiveWindow  = 256 << 10
 	connectionWindowUnit = 4 << 20
-	tunnelIdleTimeout    = 30 * time.Second
-	homeKeepAlivePeriod  = 10 * time.Second
+	// A silent cut is noticed after the idle timeout. Until then the relay
+	// still sends visitors into the dead tunnel.
+	tunnelIdleTimeout   = 15 * time.Second
+	homeKeepAlivePeriod = 5 * time.Second
 )
 
 type State struct {
 	Names   []string `json:"names"`
 	Filters []Filter `json:"filters"`
+	// Limit admits visitors while fewer are active and keeps the ones above
+	// a lowered limit, so 0 drains. Close also ends the active ones. A State
+	// that leaves both out admits nobody.
+	Limit int  `json:"limit"`
+	Close bool `json:"close"`
 }
 
 type Filter struct {
@@ -50,6 +57,7 @@ type Report struct {
 	Version  int               `json:"version"`
 	Visitors int               `json:"visitors"`
 	Slots    int               `json:"slots"`
+	Limit    int               `json:"limit"` // what home asked for, at most Slots
 	Closed   map[string]uint64 `json:"closed"`
 	Dropped  map[string]uint64 `json:"dropped"`
 }
@@ -76,6 +84,9 @@ func QUICConfig(slots int, home bool) *quic.Config {
 }
 
 func (r State) Validate() error {
+	if r.Limit < 0 || r.Close && r.Limit != 0 {
+		return errors.New("a State has a limit of 0 or more, or close and no limit")
+	}
 	if len(r.Names) > MaxNames {
 		return fmt.Errorf("%d names is more than the limit of %d", len(r.Names), MaxNames)
 	}

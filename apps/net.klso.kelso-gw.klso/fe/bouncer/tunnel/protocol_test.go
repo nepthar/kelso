@@ -20,12 +20,14 @@ func TestState(t *testing.T) {
 		{Filters: []Filter{{}}},
 		{Filters: []Filter{{ID: "a"}, {ID: "a"}}},
 		{Filters: []Filter{{ID: "a", CIDRs: []netip.Prefix{{}}}}},
+		{Limit: -1},
+		{Limit: 1, Close: true},
 	} {
 		if s.Validate() == nil {
 			t.Errorf("accepted %+v", s)
 		}
 	}
-	var s State
+	s := State{Limit: 256}
 	for i := range MaxNames {
 		s.Names = append(s.Names, fmt.Sprintf("%02d%s", i, strings.Repeat("a", 61)+strings.Repeat("."+strings.Repeat("b", 62), 3)+"c"))
 	}
@@ -51,6 +53,35 @@ func TestState(t *testing.T) {
 	for _, bad := range []string{`{"revision":1}`, "{} {}", "null", strings.Repeat(" ", MaxMessageSize) + "{}"} {
 		if NewMessageReader(strings.NewReader(bad+"\n")).Read(&got) == nil {
 			t.Error("accepted malformed state")
+		}
+	}
+}
+
+// Nothing reads as open by default: a State that says nothing admits nobody.
+func TestAdmission(t *testing.T) {
+	read := func(admission string) (State, error) {
+		var s State
+		err := NewMessageReader(strings.NewReader(`{"names":[],"filters":[]` + admission + "}\n")).Read(&s)
+		if err == nil {
+			err = s.Validate()
+		}
+		return s, err
+	}
+	for _, bad := range []string{`,"limit":-1`, `,"limit":1.5`, `,"limit":"1"`, `,"limit":1,"close":true`,
+		`,"close":"yes"`, `,"open":true`, `,"admission":{"limit":1}`} {
+		if _, err := read(bad); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	for text, want := range map[string]State{
+		``:               {},
+		`,"limit":0`:     {},
+		`,"limit":256`:   {Limit: 256},
+		`,"limit":99999`: {Limit: 99999},
+		`,"close":true`:  {Close: true},
+	} {
+		if got, err := read(text); err != nil || got.Limit != want.Limit || got.Close != want.Close {
+			t.Errorf("%q became %+v, %v", text, got, err)
 		}
 	}
 }

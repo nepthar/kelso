@@ -1,13 +1,16 @@
 package main
 
 import (
+	"errors"
 	"net"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nepthar/kelso/apps/kelso-gw/fe/testkit"
+	"github.com/nepthar/kelso/bouncer/tunnel"
 )
 
 func TestPublication(t *testing.T) {
@@ -84,4 +87,92 @@ func TestTunnelStartRecovery(t *testing.T) {
 	configure(strings.Repeat("a", 32), true)
 	configure("short", false)
 	configure(strings.Repeat("b", 32), true)
+}
+
+// Home applies its own decision to relayed connections, whatever the relay does.
+func TestRelayGate(t *testing.T) {
+	var g relayGate
+	admit := func() (net.Conn, net.Conn) {
+		here, there := net.Pipe()
+		t.Cleanup(func() { there.Close() })
+		return g.admit(here), there
+	}
+	ended := func(there net.Conn) bool {
+		there.SetReadDeadline(time.Now().Add(time.Second))
+		_, err := there.Read(make([]byte, 1))
+		return err != nil && !errors.Is(err, os.ErrDeadlineExceeded)
+	}
+	if v, there := admit(); v != nil || !ended(there) {
+		t.Fatal("admitted before a decision")
+	}
+	g.set(admission{Limit: 2})
+	first, _ := admit()
+	second, kept := admit()
+	if v, there := admit(); first == nil || second == nil || v != nil || !ended(there) {
+		t.Fatal("limit of 2 not applied")
+	}
+	first.Close()
+	first.Close()
+	third, last := admit()
+	if third == nil {
+		t.Fatal("a closed visitor kept its place")
+	}
+	g.set(admission{})
+	if v, _ := admit(); v != nil || len(g.open) != 2 {
+		t.Fatal("draining admitted someone or ended someone", len(g.open))
+	}
+	g.set(admission{Close: true})
+	if !ended(kept) || !ended(last) || len(g.open) != 0 {
+		t.Fatal("Close left visitors connected")
+	}
+	if v, _ := admit(); v != nil {
+		t.Fatal("admitted while closed")
+	}
+}
+
+func TestAdmissionFollowsTheConfig(t *testing.T) {
+	w := newWays(t, map[string][]string{"example.com": {goodCAA}})
+	relayed := func() map[string]any {
+		rs, _ := w.status()["relay"].(map[string]any)
+		return rs
+	}
+	asked := func(key string, want any) func() bool {
+		return func() bool {
+			a, _ := relayed()["admission"].(map[string]any)
+			return a[key] == want
+		}
+	}
+	visit := func() bool {
+		resp, _, err := w.getVia(w.throughRelay(false, ""), "https://open.example.com/")
+		return err == nil && resp.StatusCode == 200
+	}
+	doc := w.doc("open.example.com")
+	w.mustPush(doc)
+	testkit.Eventually(t, "the relay's own slots as the limit", func() bool {
+		return asked("limit", float64(tunnel.MaxSlots))() && relayed()["limit"] == float64(256) && visit()
+	})
+
+	doc.Relay.Limit = new(0)
+	w.mustPush(doc)
+	testkit.Eventually(t, "draining", func() bool {
+		return asked("limit", float64(0))() && relayed()["limit"] == float64(0) && w.relay.HasRoute("open.example.com")
+	})
+	if visit() {
+		t.Fatal("admitted a visitor while draining")
+	}
+
+	// Internet off everywhere: Close, and no names.
+	w.mustPush(w.doc())
+	testkit.Eventually(t, "closed", func() bool { return asked("close", true)() && !w.relay.HasRoute("open.example.com") })
+	if visit() || relayed()["connected"] != true {
+		t.Fatal("Close let a visitor in, or took the control tunnel down")
+	}
+
+	doc.Relay.Limit = new(tunnel.MaxSlots + 1)
+	if status, _ := w.push(doc); status == 200 {
+		t.Fatal("accepted a limit over the protocol's maximum")
+	}
+	doc.Relay.Limit = nil
+	w.mustPush(doc)
+	testkit.Eventually(t, "open again", visit)
 }

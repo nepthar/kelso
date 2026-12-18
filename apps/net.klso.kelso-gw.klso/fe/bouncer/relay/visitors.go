@@ -65,10 +65,10 @@ func (r *Relay) route(v *visitor, name string) (*quic.Conn, visit.Reason) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !r.visitors[v] {
-		return nil, visit.NoHome
+		return nil, visit.Closed
 	}
 	v.Name = name
-	if why := visit.Route(v.Visitor, r.state, r.active >= r.cfg.Slots); why != (visit.Reason{}) {
+	if why := visit.Route(v.Visitor, r.state, r.active >= visit.Limit(r.state, r.cfg.Slots)); why != (visit.Reason{}) {
 		return nil, why
 	}
 	v.ctx, v.stop = context.WithCancel(r.home.Context())
@@ -88,7 +88,7 @@ func (r *Relay) finish(v *visitor, why visit.Reason) {
 	if !v.started.IsZero() {
 		r.active--
 		if why == (visit.Reason{}) && (v.ctx.Err() != nil || r.state == nil) {
-			why = visit.NoHome
+			why = visit.Closed
 		}
 	}
 	r.countLocked(why)
@@ -131,7 +131,7 @@ func (r *Relay) sweep(now time.Time) {
 	r.mu.Unlock()
 
 	for _, v := range active {
-		why := visit.NoHome
+		why := visit.Closed
 		if state != nil {
 			idle := now.Sub(v.started) - time.Duration(v.last.Load())
 			why = visit.ToClose(v.Visitor, *state, idle)
@@ -159,7 +159,7 @@ func (r *Relay) forward(v *visitor) {
 	defer cancel()
 	s, err := q.OpenStreamSync(ctx)
 	if err != nil {
-		r.finish(v, visit.NoHome)
+		r.finish(v, visit.Closed)
 		return
 	}
 	deadline, _ := ctx.Deadline()
@@ -171,7 +171,7 @@ func (r *Relay) forward(v *visitor) {
 	if err != nil {
 		s.CancelRead(1)
 		s.CancelWrite(1)
-		r.finish(v, visit.NoHome)
+		r.finish(v, visit.Closed)
 		return
 	}
 	s.SetWriteDeadline(time.Time{})
