@@ -13,7 +13,6 @@ import (
 	"io"
 	"log"
 	"maps"
-	"net"
 	"net/http"
 	"net/netip"
 	"net/textproto"
@@ -26,7 +25,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/nepthar/kelso/bouncer/caa"
+	"github.com/nepthar/kelso/apps/kelso-gw/fe/caa"
 	"github.com/nepthar/kelso/bouncer/tunnel"
 )
 
@@ -172,6 +171,9 @@ func (f *Frontend) compile(doc []byte) (*routing, error) {
 	}
 	rt.certNames = slices.Sorted(maps.Keys(names))
 	if c.Relay != nil {
+		if len(rt.offered) > tunnel.MaxNames {
+			return nil, fmt.Errorf("the relay serves at most %d names, turn off Internet for some routes", tunnel.MaxNames)
+		}
 		relay, err := checkRelay(*c.Relay, f.domain)
 		if err != nil {
 			return nil, err
@@ -196,8 +198,7 @@ func checkRelay(r relayDoc, domain string) (relayDoc, error) {
 	if r.Address == domain {
 		return r, tunnel.CheckKey(r.Key)
 	}
-	host, port, err := net.SplitHostPort(r.Address)
-	if n, perr := strconv.Atoi(port); err != nil || host == "" || perr != nil || n < 1 || n > 65535 {
+	if tunnel.CheckAddress(r.Address) != nil {
 		return r, fmt.Errorf("relay address %q is not host:port or the gateway domain", r.Address)
 	}
 	return r, tunnel.CheckKey(r.Key)

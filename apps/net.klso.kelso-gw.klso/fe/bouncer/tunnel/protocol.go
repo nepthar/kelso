@@ -2,91 +2,75 @@ package tunnel
 
 import (
 	"bufio"
+	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/netip"
+	"strings"
+	"time"
 
-	"github.com/nepthar/kelso/bouncer/sni"
+	"github.com/quic-go/quic-go"
 )
 
-// ALPN identifies this wire protocol. After the QUIC handshake the home opens
-// one bidirectional control stream. The two sides exchange key proofs on it
-// (see Proof), then newline-delimited JSON: the home sends Registration
-// messages and the relay answers with Reply messages. Every other stream is
-// opened by the relay for one visitor and starts with a PROXY v2 header
-// followed by the visitor's TLS bytes.
-const ALPN = "bouncer/3"
-
-// Limits on what one registration can make the relay hold.
 const (
-	MaxMessageSize = 64 << 10
+	ALPN           = "bouncer/4"
+	Version        = 1
+	DefaultPort    = "43010"
+	MaxSlots       = 1024
+	TakenOver      = 3
+	InvalidState   = 4
+	StreamWait     = 5 * time.Second
+	MaxMessageSize = 2 << 20
 	MaxNames       = 100
 	MaxFilters     = 64
-	MaxCIDRs       = 1024 // across all filters of a registration
+	MaxCIDRs       = 1024 // across all filters of a State
 	maxFilterID    = 64
-	maxExpiresIn   = 100 * 365 * 24 * 3600 // prevents int64 time.Duration overflow
 )
 
-// Registration replaces a home's names and filters as a whole. Revision must
-// grow with each message on a connection.
-type Registration struct {
-	Revision uint64   `json:"revision"`
-	Names    []string `json:"names"`
-	Filters  []Filter `json:"filters,omitempty"`
+type State struct {
+	Names   []string `json:"names"`
+	Filters []Filter `json:"filters"`
 }
 
-// Filter drops new and open visitor connections whose address is in CIDRs (empty: any)
-// and whose server name matches Names (empty: any name of the registration).
-// ExpiresIn is in seconds; 0 never expires.
 type Filter struct {
-	ID        string         `json:"id"`
-	CIDRs     []netip.Prefix `json:"cidrs,omitempty"`
-	Names     []string       `json:"names,omitempty"`
-	ExpiresIn int64          `json:"expires_in,omitempty"`
+	ID    string         `json:"id"`
+	CIDRs []netip.Prefix `json:"cidrs,omitempty"`
+	Names []string       `json:"names,omitempty"`
 }
 
-// Reply types sent by the relay.
-const (
-	ReplyStatus   = "status"   // Revision was applied; Names has a state for each
-	ReplyRefused  = "refused"  // Revision was invalid; the previous one stays active
-	ReplyCounters = "counters" // Counters for this registration
-)
-
-type Reply struct {
-	Type     string      `json:"type"`
-	Revision uint64      `json:"revision,omitempty"`
-	Error    string      `json:"error,omitempty"`
-	Names    []NameState `json:"names,omitempty"`
-	Counters *Counters   `json:"counters,omitempty"`
+type Report struct {
+	Version  int               `json:"version"`
+	Visitors int               `json:"visitors"`
+	Slots    int               `json:"slots"`
+	Closed   map[string]uint64 `json:"closed"`
+	Dropped  map[string]uint64 `json:"dropped"`
 }
 
-// Name states.
-const (
-	Pending  = "pending"  // sent, not yet answered
-	Accepted = "accepted" // the relay forwards visitors for it here
-	Refused  = "refused"  // Reason says why and how to fix it
-	Taken    = "taken"    // a newer connection registered it
-)
-
-type NameState struct {
-	Name   string `json:"name"`
-	State  string `json:"state"`
-	Reason string `json:"reason,omitempty"`
+func QUICConfig(slots int, home bool) *quic.Config {
+	const window = 256 << 10
+	const unit = 4 << 20
+	// quic-go grants another connection window after a quarter is read.
+	total := uint64((slots*window*4+3*unit-1)/(3*unit)) * unit
+	c := &quic.Config{
+		MaxIncomingStreams:             1,
+		MaxIncomingUniStreams:          -1,
+		MaxIdleTimeout:                 30 * time.Second,
+		InitialStreamReceiveWindow:     window,
+		MaxStreamReceiveWindow:         window,
+		InitialConnectionReceiveWindow: total,
+		MaxConnectionReceiveWindow:     total,
+	}
+	if home {
+		c.KeepAlivePeriod = 10 * time.Second
+		c.MaxIncomingStreams = MaxSlots
+	}
+	return c
 }
 
-type Counters struct {
-	Connections uint64            `json:"connections"`
-	Active      int64             `json:"active"`
-	BytesIn     uint64            `json:"bytes_in"`  // visitors to home
-	BytesOut    uint64            `json:"bytes_out"` // home to visitors
-	Filtered    map[string]uint64 `json:"filtered,omitempty"`
-}
-
-// Validate checks a registration's shape and limits, not whether the relay
-// will accept its names.
-func (r *Registration) Validate() error {
+func (r State) Validate() error {
 	if len(r.Names) > MaxNames {
 		return fmt.Errorf("%d names is more than the limit of %d", len(r.Names), MaxNames)
 	}
@@ -106,12 +90,6 @@ func (r *Registration) Validate() error {
 			return fmt.Errorf("filter id %q is used twice", f.ID)
 		}
 		ids[f.ID] = true
-		if f.ExpiresIn < 0 {
-			return fmt.Errorf("filter %q: expires_in must not be negative", f.ID)
-		}
-		if f.ExpiresIn > maxExpiresIn {
-			return fmt.Errorf("filter %q: expires_in %d is over the limit of %d", f.ID, f.ExpiresIn, maxExpiresIn)
-		}
 		if len(f.Names) > MaxNames {
 			return fmt.Errorf("filter %q: %d names is more than the limit of %d", f.ID, len(f.Names), MaxNames)
 		}
@@ -134,8 +112,8 @@ func (r *Registration) Validate() error {
 func validNames(names []string) error {
 	seen := map[string]bool{}
 	for _, n := range names {
-		if n != sni.Normalize(n) || !sni.ValidName(n) {
-			return fmt.Errorf("%q is not a lowercase hostname or *.wildcard", n)
+		if n != strings.ToLower(n) || !ValidHostname(n) {
+			return fmt.Errorf("%q is not a lowercase hostname", n)
 		}
 		if seen[n] {
 			return fmt.Errorf("%q is listed twice", n)
@@ -168,8 +146,6 @@ func NewMessageReader(r io.Reader) *MessageReader {
 	return &MessageReader{s}
 }
 
-// Read decodes the next message into v. A malformed message is an error the
-// reader can continue past; io.EOF and oversized messages end the stream.
 func (m *MessageReader) Read(v any) error {
 	if !m.s.Scan() {
 		if err := m.s.Err(); err != nil {
@@ -180,13 +156,61 @@ func (m *MessageReader) Read(v any) error {
 		}
 		return io.EOF
 	}
-	if err := json.Unmarshal(m.s.Bytes(), v); err != nil {
-		return &MalformedError{err}
+
+	line := bytes.TrimSpace(m.s.Bytes())
+	if len(line) == 0 || line[0] != '{' || !json.Valid(line) {
+		return errors.New("expected one JSON object")
 	}
-	return nil
+	d := json.NewDecoder(bytes.NewReader(line))
+	d.DisallowUnknownFields()
+	return d.Decode(v)
 }
 
-// MalformedError is a message that was not valid JSON for its type.
-type MalformedError struct{ Err error }
+func WriteAddress(w io.Writer, a netip.AddrPort) error {
+	ip := a.Addr().Unmap()
+	kind := byte(4)
+	if ip.Is6() {
+		kind = 6
+	}
+	b := append([]byte{kind}, ip.AsSlice()...)
+	_, err := w.Write(binary.BigEndian.AppendUint16(b, a.Port()))
+	return err
+}
 
-func (e *MalformedError) Error() string { return "malformed message: " + e.Err.Error() }
+func readAddress(r io.Reader) (netip.AddrPort, error) {
+	var b [18]byte
+	if _, err := io.ReadFull(r, b[:1]); err != nil {
+		return netip.AddrPort{}, err
+	}
+	n := 4
+	switch b[0] {
+	case 4:
+	case 6:
+		n = 16
+	default:
+		return netip.AddrPort{}, errors.New("invalid address family")
+	}
+	if _, err := io.ReadFull(r, b[:n+2]); err != nil {
+		return netip.AddrPort{}, err
+	}
+	ip, _ := netip.AddrFromSlice(b[:n])
+	return netip.AddrPortFrom(ip, binary.BigEndian.Uint16(b[n:])), nil
+}
+
+func ValidHostname(host string) bool {
+	if len(host) == 0 || len(host) > 253 {
+		return false
+	}
+	for label := range strings.SplitSeq(host, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}

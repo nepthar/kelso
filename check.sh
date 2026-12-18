@@ -32,7 +32,11 @@ run() {
         go test -race -skip '^TestBothHalves$' ./... &&
         go test -race -count=1 -run '^TestBothHalves$' .
       ;;
-    bouncer | kproxy) cd "$1" && go vet ./... && go test -race ./... ;;
+    bouncer | kproxy)
+      local module=$1
+      if [[ $1 == bouncer ]]; then module=$gateway/fe/bouncer; fi
+      cd "$module" && go vet ./... && go test -race ./...
+      ;;
     # What needs real containers, kelso-gw with a Bouncer relay among it.
     docker) docker info >/dev/null && uv run pytest -q -m docker -n 3 ;;
   esac

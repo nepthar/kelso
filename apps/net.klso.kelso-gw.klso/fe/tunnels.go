@@ -1,67 +1,52 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
 	"context"
-	"crypto/tls"
 	"errors"
-	"fmt"
 	"log"
 	"maps"
 	"net"
 	"os"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/nepthar/kelso/bouncer/caa"
+	"github.com/nepthar/kelso/apps/kelso-gw/fe/caa"
 	"github.com/nepthar/kelso/bouncer/tunnel"
 )
 
-// tunnels keeps one tunnel to the relay for each certificate that covers an
-// offered name, registering exactly the offered names it covers.
 type tunnels struct {
 	domain   string
 	certs    *certs
 	resolver *caa.Resolver
-	every    time.Duration // how often certificates are looked at again
+	every    time.Duration
 	log      *log.Logger
 	kicks    chan struct{}
-	serve    func(net.Listener) // answers the visitors a tunnel carries
-	dropped  func(ruleID string, n uint64)
+	serve    func(net.Listener)
+	dropped  func(string, uint64)
 
-	mu      sync.Mutex
-	relay   relayDoc
-	clients map[string]*tunnelClient // by certificate name
-	caa     map[string]string        // by name: "ok" or why it is kept home
+	mu     sync.Mutex
+	client *tunnel.Client
+	relay  relayDoc
+	names  []publication
 }
 
-type tunnelClient struct {
-	*tunnel.Client
-	stop context.CancelFunc
-	sent string // the names and rules last given to it, by registered
-	leaf []byte // the certificate last announced
+type publication struct {
+	row          relayNameStatus
+	send, lookup bool
 }
 
-func registered(names []string, p relayPlan) string {
-	return fmt.Sprint(names, p.filters, p.deadlines)
+type check struct {
+	result  string
+	next    time.Time
+	running bool
 }
 
-// register gives c its names and rules. Filters c refuses are left out: the
-// frontend enforces every rule, so they must not take apps offline.
-func (t *tunnels) register(c *tunnel.Client, names []string, p relayPlan, now time.Time) error {
-	err := c.Set(names, p.timed(now))
-	if err == nil {
-		return nil
-	}
-	if bare := c.Set(names, nil); bare != nil {
-		return bare
-	}
-	t.log.Printf("the relay applies no rules for %s: %v", strings.Join(names, ", "), err)
-	return nil
+type checked struct {
+	check  *check
+	result string
 }
 
 func newTunnels(domain string, c *certs) *tunnels {
@@ -72,8 +57,6 @@ func newTunnels(domain string, c *certs) *tunnels {
 		every:    5 * time.Second,
 		log:      log.New(os.Stderr, "kelso-gw: relay: ", 0),
 		kicks:    make(chan struct{}, 1),
-		clients:  map[string]*tunnelClient{},
-		caa:      map[string]string{},
 	}
 }
 
@@ -82,41 +65,6 @@ func (t *tunnels) kick() {
 	case t.kicks <- struct{}{}:
 	default:
 	}
-}
-
-// run follows the routing until ctx ends.
-func (t *tunnels) run(ctx context.Context, routing *atomic.Pointer[routing]) {
-	tick := time.NewTicker(t.every)
-	defer tick.Stop()
-	for {
-		t.follow(ctx, routing.Load())
-		select {
-		case <-ctx.Done():
-			t.follow(ctx, nil)
-			return
-		case <-tick.C:
-		case <-t.kicks:
-		}
-	}
-}
-
-func (t *tunnels) open() bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return len(t.clients) > 0
-}
-
-// wanted is the offered names by the certificate that covers them, when a
-// relay is set.
-func (t *tunnels) wanted(rt *routing) map[string][]string {
-	want := map[string][]string{}
-	if rt != nil && rt.relay != nil {
-		for _, name := range slices.Sorted(maps.Keys(rt.offered)) {
-			cert := coveringCert(t.domain, name)
-			want[cert] = append(want[cert], name)
-		}
-	}
-	return want
 }
 
 func (t *tunnels) relayConfig(relay relayDoc) tunnel.Config {
@@ -128,97 +76,146 @@ func (t *tunnels) relayConfig(relay relayDoc) tunnel.Config {
 	return cfg
 }
 
-func (t *tunnels) follow(ctx context.Context, rt *routing) {
-	if ctx.Err() != nil {
-		rt = nil
-	}
-	want := t.wanted(rt)
+func (t *tunnels) open() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.client != nil
+}
+
+func (t *tunnels) run(ctx context.Context, routing *atomic.Pointer[routing]) {
+	results := make(chan checked)
+	checks := map[string]*check{}
+	tick := time.NewTicker(t.every)
+	defer tick.Stop()
+	var client *tunnel.Client
 	var relay relayDoc
-	var rules []*rule
-	if rt != nil && rt.relay != nil {
-		relay, rules = *rt.relay, rt.relayRules
-	}
-	now := time.Now()
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if relay != t.relay {
-		for name := range t.clients {
-			t.drop(name)
+	var account string
+	var since time.Time
+	for ctx.Err() == nil {
+		rt := routing.Load()
+		var target relayDoc
+		if rt != nil && rt.relay != nil {
+			target = *rt.relay
 		}
-		t.relay = relay
-	}
-	maps.DeleteFunc(t.caa, func(name, _ string) bool { return !slices.Contains(want[coveringCert(t.domain, name)], name) })
-	for certName, tc := range t.clients {
-		if _, ok := t.certs.get(certName); !ok || want[certName] == nil {
-			t.drop(certName)
-			continue
-		}
-		p := planRelay(rules, want[certName], now)
-		if next := registered(want[certName], p); next != tc.sent {
-			if err := t.register(tc.Client, want[certName], p, now); err != nil {
-				t.log.Printf("closing the tunnel for %s: %v", certName, err)
-				t.drop(certName)
-				continue
+		if target != relay {
+			if client != nil {
+				client.Close()
+				client = nil
 			}
-			tc.sent = next
-		}
-	}
-	for certName, names := range want {
-		cert, ok := t.certs.get(certName)
-		if !ok {
-			continue
-		}
-		if tc := t.clients[certName]; tc != nil {
-			if !bytes.Equal(tc.leaf, cert.Leaf.Raw) {
-				tc.leaf = cert.Leaf.Raw
-				tc.CertificateChanged()
+			relay = target
+			clear(checks)
+			if target.Address != "" {
+				cfg := t.relayConfig(target)
+				cfg.Logger, cfg.Dropped = t.log, t.dropped
+				var err error
+				client, err = tunnel.Start(ctx, cfg)
+				if err != nil {
+					t.log.Print(err)
+					return
+				}
+				go t.serve(client)
 			}
-			continue
 		}
-		p := planRelay(rules, names, now)
-		cfg := t.relayConfig(relay)
-		cfg.Certificate = func(context.Context) (*tls.Certificate, error) {
-			if c, ok := t.certs.get(certName); ok {
-				return &c.Certificate, nil
+		var rows []publication
+		var expiry <-chan time.Time
+		if client != nil {
+			if current := t.certs.acmeAccount(); current != account {
+				clear(checks)
+				account = current
 			}
-			return nil, errors.New("the certificate for " + certName + " is not valid now")
+			status := client.Status()
+			reconnect := !status.Since.IsZero() && status.Since != since
+			since = status.Since
+			now := time.Now()
+			var ready []string
+			rows, ready = t.publications(ctx, rt, checks, results, now, reconnect)
+			plan := planRelay(rt.relayRules, ready, now)
+			if err := client.Set(tunnel.State{Names: ready, Filters: plan.filters}); err != nil {
+				t.log.Print(err)
+				client.Set(tunnel.State{})
+			}
+			if !plan.next.IsZero() {
+				expiry = time.After(time.Until(plan.next))
+			}
 		}
-		cfg.Names = names
-		cfg.CheckCAA = t.checkCAA
-		cfg.Dropped = t.dropped
-		cfg.Logger = t.log
-		client, err := tunnel.New(cfg)
-		if err == nil {
-			err = t.register(client, names, p, now)
+		t.mu.Lock()
+		t.relay, t.client, t.names = relay, client, rows
+		t.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		case <-expiry:
+		case <-t.kicks:
+		case done := <-results:
+			done.check.record(done.result, time.Now())
 		}
-		if err != nil {
-			t.log.Printf("cannot open a tunnel for %s: %v", strings.Join(names, ", "), err)
-			continue
-		}
-		cctx, stop := context.WithCancel(ctx)
-		t.clients[certName] = &tunnelClient{Client: client, stop: stop, sent: registered(names, p), leaf: cert.Leaf.Raw}
-		go client.Run(cctx)
-		go t.serve(client)
 	}
 }
 
-func (t *tunnels) drop(certName string) {
-	t.clients[certName].stop()
-	delete(t.clients, certName)
+func (t *tunnels) publications(ctx context.Context, rt *routing, checks map[string]*check, results chan<- checked, now time.Time, reconnect bool) ([]publication, []string) {
+	maps.DeleteFunc(checks, func(name string, _ *check) bool { return !rt.offered[name] })
+	var rows []publication
+	var ready []string
+	for _, name := range slices.Sorted(maps.Keys(rt.offered)) {
+		c := checks[name]
+		if c == nil {
+			c = &check{}
+			checks[name] = c
+		}
+		decision := publish(name, t.certProblem(name), *c, now, reconnect)
+		if decision.lookup {
+			c.running = true
+			go t.lookup(ctx, name, c, results)
+		}
+		rows = append(rows, decision)
+		if decision.send {
+			ready = append(ready, name)
+		}
+	}
+	return rows, ready
 }
 
-func (t *tunnels) checkCAA(ctx context.Context, name string) error {
-	err := t.caaProblem(ctx, name)
-	if errors.Is(ctx.Err(), context.Canceled) {
-		return err
+func (t *tunnels) certProblem(name string) string {
+	cert := coveringCert(t.domain, name)
+	if _, ok := t.certs.get(cert); ok {
+		return ""
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.caa[name] = "ok"
-	if err != nil {
-		t.caa[name] = err.Error()
+	return cmp.Or(t.certs.problem(cert), "waiting")
+}
+
+func (t *tunnels) lookup(ctx context.Context, name string, c *check, results chan<- checked) {
+	result := "ok"
+	if err := t.caaProblem(ctx, name); err != nil {
+		result = err.Error()
 	}
-	return err
+	select {
+	case results <- checked{c, result}:
+	case <-ctx.Done():
+	}
+}
+
+func (c *check) record(result string, now time.Time) {
+	c.running = false
+	c.result = result
+	c.next = now.Add(time.Minute)
+	if result == "ok" {
+		c.next = now.Add(time.Hour)
+	}
+}
+
+func publish(name, problem string, c check, now time.Time, reconnect bool) publication {
+	row := relayNameStatus{Name: name, Certificate: cmp.Or(problem, "ready"), CAA: cmp.Or(c.result, "not checked yet"), Relay: "pending"}
+	if problem != "" {
+		row.Relay = "not sent until its certificate is ready"
+		return publication{row: row}
+	}
+	passed := c.result == "ok"
+	if !passed && c.result != "" {
+		row.Relay = "not sent until its CAA check passes"
+	}
+	due := !now.Before(c.next) || reconnect && !passed
+	return publication{row: row, send: passed, lookup: due && !c.running}
 }
 
 func (t *tunnels) caaProblem(ctx context.Context, name string) error {
@@ -237,7 +234,11 @@ func (t *tunnels) caaProblem(ctx context.Context, name string) error {
 }
 
 type relayStatus struct {
-	Active    int64             `json:"active"`
+	Slots     int               `json:"slots"`
+	Version   int               `json:"version"`
+	Closed    map[string]uint64 `json:"closed"`
+	Dropped   map[string]uint64 `json:"dropped"`
+	Active    int               `json:"active"`
 	Address   string            `json:"address"`
 	Connected bool              `json:"connected"`
 	Since     *time.Time        `json:"since"`
@@ -258,69 +259,27 @@ func (t *tunnels) status(rt *routing) *relayStatus {
 	if rt == nil || rt.relay == nil {
 		return nil
 	}
-	s := &relayStatus{Address: rt.relay.Address, Names: []relayNameStatus{}}
-	if len(rt.offered) == 0 {
-		s.Error = "no app has its Internet switch on, so the gateway does not connect to the relay"
-		return s
-	}
-	names := slices.Sorted(maps.Keys(rt.offered))
-	certNames := map[string]bool{}
-	for _, name := range names {
-		certNames[coveringCert(t.domain, name)] = true
-	}
+	out := &relayStatus{Address: rt.relay.Address, Names: []relayNameStatus{}}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	states := map[string]tunnel.NameState{}
-	var errs []string
-	s.Connected = true
-	for _, certName := range slices.Sorted(maps.Keys(certNames)) {
-		tc := t.clients[certName]
-		if tc == nil {
-			s.Connected = false
-			if _, ok := t.certs.get(certName); ok {
-				errs = append(errs, "connecting with the certificate for "+certName)
-			} else {
-				errs = append(errs, "waiting for the certificate for "+certName)
-			}
-			continue
-		}
-		ts := tc.Status()
-		if ts.Connected {
-			s.Active += ts.Counters.Active
-		}
-		s.Connected = s.Connected && ts.Connected
-		if since := ts.ConnectedSince.UTC().Truncate(time.Second); ts.Connected && (s.Since == nil || since.After(*s.Since)) {
-			s.Since = &since
-		}
-		if ts.Error != "" && !slices.Contains(errs, ts.Error) {
-			errs = append(errs, ts.Error)
-		}
-		for _, ns := range ts.Names {
-			states[ns.Name] = ns
-		}
+	if t.client == nil || t.relay != *rt.relay {
+		return out
 	}
-	if !s.Connected {
-		s.Since = nil
+	s := t.client.Status()
+	out.Error = s.Error
+	out.Version, out.Slots, out.Closed, out.Dropped = s.Version, s.Slots, s.Closed, s.Dropped
+	if !s.Since.IsZero() {
+		at := s.Since.UTC().Truncate(time.Second)
+		out.Since = &at
+		out.Connected = true
+		out.Active = s.Visitors
 	}
-	s.Error = strings.Join(errs, "; ")
-	for _, name := range names {
-		checked := t.caa[name]
-		ns := relayNameStatus{Name: name, Certificate: "ready", CAA: cmp.Or(checked, "not checked yet"), Relay: "pending"}
-		certName := coveringCert(t.domain, name)
-		if _, ok := t.certs.get(certName); !ok {
-			ns.Certificate = cmp.Or(t.certs.problem(certName), "waiting")
+	for _, p := range t.names {
+		row := p.row
+		if p.send && out.Connected && slices.Contains(s.Sent, row.Name) {
+			row.Relay = "accepted"
 		}
-		switch state := states[name]; {
-		case ns.Certificate != "ready":
-			ns.Relay = "not sent until its certificate is ready"
-		case checked != "" && checked != "ok":
-			ns.Relay = "not sent until its CAA check passes"
-		case state.State == tunnel.Accepted:
-			ns.Relay = "accepted"
-		case state.State != tunnel.Pending && state.Reason != "":
-			ns.Relay = state.Reason
-		}
-		s.Names = append(s.Names, ns)
+		out.Names = append(out.Names, row)
 	}
-	return s
+	return out
 }

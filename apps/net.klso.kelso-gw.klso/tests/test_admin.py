@@ -1013,7 +1013,7 @@ def test_the_relay_command_holds_a_key_that_can_be_replaced(
   assert re.fullmatch(r"[0-9a-f]{64}", first)
   page = check_page(admin, "/admin/settings").text
   assert (
-    f"BOUNCER_KEY={first} \\\n  bouncer relay -allow-suffix example.com</pre>" in page
+    f"BOUNCER_KEY={first} \\\n  bouncer</pre>" in page
   )
   with caplog.at_level("INFO"):
     assert admin.post("/admin/settings/relay-key").is_redirect
@@ -1026,9 +1026,9 @@ def test_the_relay_command_holds_a_key_that_can_be_replaced(
   fake_frontend.self_signed = True
   asyncio.run(gateway.sync_frontend())
   page = check_page(admin, "/admin/settings").text
-  assert f"BOUNCER_KEY={second} \\\n  bouncer relay</pre>" in page
+  assert f"BOUNCER_KEY={second} \\\n  bouncer</pre>" in page
   assert "certificates are self-signed" in page and "CAA record" not in page
-  assert "-public-ip" not in page  # which a relay refuses without -allow-suffix
+  assert all(flag not in page for flag in ("-public-ip", "-allow-suffix", "-mbps-per-address"))
 
 
 def test_a_web_gateway_gets_a_server_name_no_route_can_take(

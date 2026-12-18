@@ -59,8 +59,7 @@
 <details class="card-body fold"{{ " open" if not relay_set }}><summary>Set up the relay machine</summary>
 <p>On a public machine with Docker, such as a small VPS, allow TCP 80, TCP 443 and UDP 43010 in. Run this there, then save <code>{{ domain }}</code> above. {% if not self_signed %}Add the CAA record below before pointing{% else %}Point{% endif %} <code>*.{{ domain }}</code> at the machine in public DNS. Your own network’s DNS can still point it here.</p>
 <pre class="select-all">{{ relay_command }}</pre>
-<p>To limit each visitor to 10 Mbps in each direction, add <code>-mbps-per-address 10</code> at the end. The default is unlimited.</p>
-<p class="muted">{% if self_signed %}This gateway's certificates are self-signed, so the key is all the relay goes by: whoever has it can publish any name there. {% else %}The relay then takes only this key, and only names under {{ domain }} that this gateway has a certificate for. {% endif %}The command holds the key, so treat it like a password.{% if not self_signed %} Where the machine's public address is not its own, as on some clouds, add -public-ip and that address at the end.{% endif %}</p>
+<p class="muted">{% if self_signed %}This gateway's certificates are self-signed. {% endif %}Treat the command like a password. Anyone with the key can take over this relay and publish any name until you replace the key.</p>
 <form method="post" action="/admin/settings/relay-key" data-confirm="Make a new relay key? The relay stops carrying visitors until you run the new command on it."><button>New key</button></form>
 </details>
 {% if relay_status and relay_status.names %}

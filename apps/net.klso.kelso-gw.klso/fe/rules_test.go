@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nepthar/kelso/bouncer/testkit"
+	"github.com/nepthar/kelso/apps/kelso-gw/fe/testkit"
 	"github.com/nepthar/kelso/bouncer/tunnel"
 )
 
@@ -102,7 +102,7 @@ func TestPlanRelay(t *testing.T) {
 	for i := range 4 {
 		docs = append(docs, ruleDoc{ID: "big" + strconv.Itoa(i), When: whenDoc{Addresses: addrs(256 - i)}})
 	}
-	docs = append(docs, ruleDoc{ID: "no room", When: whenDoc{Addresses: addrs(6)}}, ruleDoc{ID: "fits", When: whenDoc{Addresses: addrs(5)}})
+	docs = append(docs, ruleDoc{ID: "no room", When: whenDoc{Addresses: addrs(6)}}, ruleDoc{ID: "fits", When: whenDoc{Addresses: addrs(4)}})
 	for i := len(docs); i < 70; i++ {
 		docs = append(docs, ruleDoc{ID: "n" + strconv.Itoa(i), When: whenDoc{Hosts: []string{"open.example.com"}}})
 	}
@@ -111,16 +111,16 @@ func TestPlanRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := planRelay(rules, []string{"open.example.com", "tlsapp.example.com"}, now)
-	if err := (&tunnel.Registration{Filters: p.timed(now)}).Validate(); err != nil || len(p.filters) != tunnel.MaxFilters {
+	if err := (&tunnel.State{Filters: p.filters}).Validate(); err != nil || len(p.filters) != tunnel.MaxFilters {
 		t.Fatalf("%d filters: %v", len(p.filters), err)
 	}
 	if f := p.filters[0]; f.ID != "cut" || fmt.Sprint(f.Names) != "[open.example.com]" || f.CIDRs != nil {
 		t.Errorf("first filter %+v", f)
 	}
-	if f := p.timed(now)[1]; f.ID != "hour" || f.ExpiresIn != 3600 || fmt.Sprint(f.CIDRs) != "[203.0.113.7/32]" {
-		t.Errorf("second filter %+v", f)
+	if f := p.filters[1]; f.ID != "ending" || p.next != now.Add(500*time.Millisecond) || fmt.Sprint(f.CIDRs) != "[203.0.113.7/32]" {
+		t.Errorf("next expiring filter %+v", f)
 	}
-	for id, want := range map[string]bool{"elsewhere": false, "path": false, "expired": false, "ending": false, "no room": false, "fits": true, "n68": true, "n69": false} {
+	for id, want := range map[string]bool{"elsewhere": false, "path": false, "expired": false, "ending": true, "no room": false, "fits": true, "n68": false, "n69": false} {
 		if got := slices.ContainsFunc(p.filters, func(f tunnel.Filter) bool { return f.ID == id }); got != want {
 			t.Errorf("%s went to the relay: %v, want %v", id, got, want)
 		}
@@ -142,11 +142,11 @@ func TestAppLockdown(t *testing.T) {
 	h.mustPush(doc)
 	rt := h.f.routing.Load()
 	names := []string{"open.example.com", "lanonly.example.com", "paused.example.com"}
-	filters := planRelay(rt.relayRules, names, now).timed(now)
+	filters := planRelay(rt.relayRules, names, now).filters
 	if len(filters) != tunnel.MaxFilters {
 		t.Fatalf("got %d filters, want %d", len(filters), tunnel.MaxFilters)
 	}
-	if f := filters[0]; !slices.Equal(f.Names, names[:2]) || f.ExpiresIn != 60 || len(f.CIDRs) != 0 {
+	if f := filters[0]; !slices.Equal(f.Names, names[:2]) || len(f.CIDRs) != 0 {
 		t.Fatalf("expected the lockdown first, got %+v", f)
 	}
 	for i, f := range filters[1:] {
@@ -393,15 +393,15 @@ func TestRulesAtTheRelay(t *testing.T) {
 		_, _, err := w.getVia(w.throughRelay(false, ""), "https://open.example.com/")
 		return err != nil // the frontend would answer 403
 	})
-	// The tunnel protocol takes no expiry this far off.
+	// Only home handles expiry.
 	doc.Rules = []ruleDoc{{ID: "r-far", When: whenDoc{Hosts: []string{"tlsapp.example.com"}}, ExpiresAt: new(time.Now().AddDate(200, 0, 0))}}
 	w.mustPush(doc)
-	testkit.Eventually(t, "the tunnel open without the refused filter", func() bool {
+	testkit.Eventually(t, "the replacement state", func() bool {
 		resp, _, err := w.getVia(w.throughRelay(false, ""), "https://open.example.com/")
 		return err == nil && resp.StatusCode == 200
 	})
-	if resp, _, err := w.getVia(w.throughRelay(false, ""), "https://tlsapp.example.com/"); err != nil || resp.StatusCode != 403 {
-		t.Errorf("the frontend enforcing the refused filter's rule: %v %v", resp, err)
+	if resp, _, err := w.getVia(w.throughRelay(false, ""), "https://tlsapp.example.com/"); err == nil {
+		t.Errorf("the relay should enforce even a long-lived filter: %v %v", resp, err)
 	}
 	if resp, _ := w.get("https://tlsapp.example.com/lan"); resp.StatusCode != 200 {
 		t.Errorf("a LAN visitor: %d", resp.StatusCode)
@@ -425,11 +425,11 @@ func TestPlanRelayRespectsMaxMessageSize(t *testing.T) {
 	}
 	now := time.Now()
 	p := planRelay(rules, names, now)
-	if len(p.filters) == 0 || len(p.filters) >= 64 {
-		t.Fatalf("expected some filters kept home due to 64 KiB limit, got %d filters", len(p.filters))
+	if len(p.filters) != 64 {
+		t.Fatalf("expected all filters to fit, got %d filters", len(p.filters))
 	}
 	var buf strings.Builder
-	reg := tunnel.Registration{Revision: 1, Names: names, Filters: p.timed(now)}
+	reg := tunnel.State{Names: names, Filters: p.filters}
 	if err := tunnel.WriteMessage(&buf, reg); err != nil {
 		t.Fatalf("planned registration exceeded WriteMessage limit: %v", err)
 	}

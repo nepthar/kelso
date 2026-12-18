@@ -241,23 +241,16 @@ func compileRules(docs []ruleDoc) ([]*rule, error) {
 	return out, nil
 }
 
-// relayPlan is what of the rules one tunnel applies at the relay, in order and
-// within the protocol's limits. Every rule is enforced here too, so one left
-// out only lets its visitors come this far.
 type relayPlan struct {
-	filters   []tunnel.Filter // ExpiresIn is set by timed
-	deadlines []time.Time
+	filters []tunnel.Filter
+	next    time.Time
 }
 
 func planRelay(rules []*rule, names []string, now time.Time) relayPlan {
 	var p relayPlan
 	cidrs := 0
-	base, _ := json.Marshal(tunnel.Registration{Revision: ^uint64(0), Names: names})
-	// Reserve room for the "filters":[...] wrapper and trailing newline.
-	usedBytes := len(base) + len(`,"filters":[]`) + 64
 	for _, r := range rules {
-		// The relay counts whole seconds; a rule ending within one stays home.
-		if !r.when.relayable() || !r.live(now.Add(time.Second)) {
+		if !r.when.relayable() || !r.live(now) {
 			continue
 		}
 		f := tunnel.Filter{ID: r.id, CIDRs: r.when.prefixes}
@@ -267,31 +260,17 @@ func planRelay(rules []*rule, names []string, now time.Time) relayPlan {
 				continue
 			}
 		}
-		probe := f
-		if !r.expires.IsZero() {
-			probe.ExpiresIn = 3153600000
-		}
-		fb, _ := json.Marshal(probe)
-		filterBytes := len(fb) + 1
-		if len(p.filters) == tunnel.MaxFilters || cidrs+len(f.CIDRs) > tunnel.MaxCIDRs || usedBytes+filterBytes >= tunnel.MaxMessageSize {
+
+		if len(p.filters) == tunnel.MaxFilters || cidrs+len(f.CIDRs) > tunnel.MaxCIDRs {
 			continue
 		}
+		if !r.expires.IsZero() && (p.next.IsZero() || r.expires.Before(p.next)) {
+			p.next = r.expires
+		}
 		cidrs += len(f.CIDRs)
-		usedBytes += filterBytes
 		p.filters = append(p.filters, f)
-		p.deadlines = append(p.deadlines, r.expires)
 	}
 	return p
-}
-
-func (p relayPlan) timed(now time.Time) []tunnel.Filter {
-	out := slices.Clone(p.filters)
-	for i, d := range p.deadlines {
-		if !d.IsZero() {
-			out[i].ExpiresIn = int64(d.Sub(now) / time.Second)
-		}
-	}
-	return out
 }
 
 type ruleStatus struct {

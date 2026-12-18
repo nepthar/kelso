@@ -40,7 +40,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - { check: bouncer, module: bouncer }
+          - { check: bouncer, module: apps/net.klso.kelso-gw.klso/fe/bouncer }
           - { check: kproxy, module: kproxy }
           - { check: fe, module: apps/net.klso.kelso-gw.klso/fe }
     steps:

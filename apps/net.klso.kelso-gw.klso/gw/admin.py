@@ -29,7 +29,9 @@ log = logging.getLogger("kelso.gw")
 USERNAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 TOKEN_NAME = re.compile(r"[A-Za-z0-9._-]{1,40}")
 RELAY_ADDRESS = re.compile(r"(\[[0-9a-f:.]+\]|[a-z0-9][a-z0-9.-]*):([0-9]{1,5})")
-BOUNCER_SOURCE = "https://github.com/nepthar/kelso.git#latest:bouncer"
+BOUNCER_SOURCE = (
+  "https://github.com/nepthar/kelso.git#latest:apps/net.klso.kelso-gw.klso/fe/bouncer"
+)
 VIA = {"direct": "direct", "relay": "relay", "web": "web gateway"}
 ACCOUNTS = "/admin/domain-accounts"
 LISTS = ("addresses", "hosts", "methods")
@@ -87,16 +89,15 @@ def _relay_address(address: str, domain: str) -> str:
   return address
 
 
-# Host networking, so the relay sees each visitor's own address and finds this
-# machine's. Binding ports under 1024 there takes root with that one capability.
-def _relay_command(key: str, domain: str) -> str:
-  suffix = f" -allow-suffix {domain}" if domain else ""
+# Host networking, so the relay sees each visitor's own address.
+# Binding ports under 1024 needs NET_BIND_SERVICE.
+def _relay_command(key: str) -> str:
   return (
     f'docker build -t bouncer "{BOUNCER_SOURCE}" &&\n'
     "{ docker rm -f bouncer-relay 2>/dev/null || true; } &&\n"
     "docker run -d --name bouncer-relay --restart unless-stopped --network host \\\n"
     "  --user 0:0 --cap-drop ALL --cap-add NET_BIND_SERVICE --read-only \\\n"
-    f"  -e BOUNCER_KEY={key} \\\n  bouncer relay{suffix}"
+    f"  -e BOUNCER_KEY={key} \\\n  bouncer"
   )
 
 
@@ -868,10 +869,7 @@ def build_admin(gw) -> FastAPI:
       direct_internet=bool(store.settings.get("direct_internet")),
       relay_set=bool(saved_relay),
       relay_address=saved_relay if relay_address is None else relay_address,
-      # Without a real certificate the relay can only go by the key.
-      relay_command=_relay_command(
-        store.settings["relay_key"], "" if self_signed else cfg.domain
-      ),
+      relay_command=_relay_command(store.settings["relay_key"]),
       self_signed=self_signed,
       relay_status=relay_status,
       certificates_ready=all(n["certificate"] == "ready" for n in names),
