@@ -1294,7 +1294,7 @@ def test_internet_off_closes_every_way_in_and_says_so(gateway, admin, fake_front
   # The sign-in host is direct too: nothing is left open.
   assert not fake_frontend.config["direct_internet"]
   assert not any(h["internet"] for h in fake_frontend.config["hosts"])
-  assert "Turn internet on" in off.text and "not offered yet" not in off.text
+  assert "Enable access from Internet" in off.text and "not offered yet" not in off.text
   assert "turned off for the whole gateway" in off.text
   assert gateway.store.access("net.klso.mealie", "mealie.example.com").internet
 
@@ -1331,5 +1331,5 @@ def test_a_rule_being_written_does_not_keep_the_admin_signed_in(gateway, admin):
 def test_the_manual_names_the_buttons_that_exist(admin):
   manual = check_page(admin, "/admin/manual").text
   routes = admin.get("/admin/web-routes").text
-  assert "Turn internet off" in manual and "Turn internet off" in routes
+  assert "Disable access from Internet" in manual and "Disable access from Internet" in routes
   assert "Take connections again" not in manual and "press New rule" not in manual

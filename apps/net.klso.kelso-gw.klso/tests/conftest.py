@@ -139,7 +139,7 @@ class FakeFrontend:
       if rows:
         assert type(rows) is int and 0 < rows <= 1000
         found["rows"] = [
-          r | {"met": met(when, r), "match": r in hit} for r in seen[::-1][:rows]
+          r | {"met": met(when, r), "match": r in hit} for r in seen[::-1]
         ]
       return 200, found
     if (method, path) == ("POST", "/drain"):

@@ -37,9 +37,9 @@
 {% endmacro %}
 {% block headnote %}{{ count(routed, "route") }} · {% if web %}Manage sign-in and destinations on <a href="/admin/routes">Local Routes</a>.{% else %}Sign-in and pause apply to each host on both networks.{% endif %} · sign-in host <span class="mono">{{ auth_host }}</span>{% endblock %}
 {% block toolbar %}{% if not web %}{{ command("Add route", "/admin/routes/new", icon="plus-box-outline") }}{% else %}
-<form method="post" action="/admin/internet/off"{% if not internet_off %} data-action="Turn internet off" data-confirm="This will cut off anyone (including current users) from accessing your gateway through the internet right away. Are you sure?"{% endif %}>
+<form method="post" action="/admin/internet/off"{% if not internet_off %} data-action="Disable access from Internet" data-confirm="This will cut off anyone (including current users) from accessing your gateway through the internet right away. Are you sure?"{% endif %}>
   <input type="hidden" name="off" value="{{ 0 if internet_off else 1 }}">
-  {% if internet_off %}{{ glyph_button("Turn internet on", "play") }}{% else %}{{ glyph_button("Turn internet off", "stop", danger=true) }}{% endif %}
+  {% if internet_off %}{{ glyph_button("Enable access from Internet", "play") }}{% else %}{{ glyph_button("Disable access from Internet", "stop", danger=true) }}{% endif %}
 </form>{% endif %}{% endblock %}
 {% block content %}
 {% if web and internet_off %}<div class="notice error"><b>Internet access is off.</b> No one outside your network can reach this gateway. Your network is not affected, and the switches below are kept for when you turn it back on.</div>{% endif %}

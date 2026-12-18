@@ -206,15 +206,13 @@ TURNED_AWAY = {
 STALLED = ("Stalled, or cut off", "Connected, then sent nothing in time.")
 
 
-def _internet(
-  relay: dict | None, settings: dict, rules_now: list[dict], graph, started,
-  day=None, active_rules=0, blocked=0,
-) -> dict | None:
-  """What Internet Routes and Status say of visitors from the internet, from the
-  relay's part of the frontend's status. None when no relay is set."""
+def _internet(known: dict, settings: dict, graph, day, active_rules) -> dict | None:
+  """What Internet Routes and Status say of visitors from the internet, from
+  `known`, the frontend's status, or {} when it has not answered. `day` is
+  metrics.day. None when no relay is set."""
   if not settings.get("relay_address"):
     return None
-  relay = relay or {}
+  relay = known.get("relay") or {}
   names = relay.get("names") or []
   slots = relay.get("slots") or 0
   ceiling = int(settings.get("relay_limit") or 0) or slots
@@ -239,28 +237,27 @@ def _internet(
   for reason, n in (day[1] if day else relay.get("closed") or {}).items():
     label, hint = TURNED_AWAY.get(reason, STALLED)
     away.setdefault(label, [0, hint])[0] += n
-  hits = [r for r in rules_now if r.get("hits")]
   return {
     "state": state,
     "tone": tone,
     "why": why,
-    "off": off,
     "connected": bool(relay.get("connected")) and not off,
     "address": relay.get("address") or settings["relay_address"],
     # Where the relay sees this gateway connect from.
     "seen_from": relay.get("seen_from") or "",
     "since": _timestamp(relay.get("since")),
-    "version": relay.get("version"),
     "active": relay.get("active", 0),
     "ceiling": ceiling,
     "served": sum(n["relay"] == "accepted" for n in names),
     "offered": len(names),
     "rules": active_rules,
-    "blocked": day[0] if day else blocked,
+    "blocked": day[0] if day else known.get("blocked", 0),
     "day": bool(day),
-    "last_blocked": max((_timestamp(r.get("last")) or 0 for r in hits), default=0),
+    "last_blocked": max(
+      (_timestamp(r.get("last")) or 0 for r in known.get("rules") or []), default=0
+    ),
     "away": [(label, n, hint) for label, (n, hint) in away.items()],
-    "started": started,
+    "started": _timestamp(known.get("started_at")),
     "graph": graph,
   }
 
@@ -488,16 +485,12 @@ def build_admin(gw) -> FastAPI:
     }
 
   def _internet_now(now):
-    known = gw.frontend.status or {}
     return _internet(
-      None if gw.frontend.unreachable else known.get("relay"),
+      {} if gw.frontend.unreachable else gw.frontend.status or {},
       store.settings,
-      known.get("rules") or [],
       gw.metrics.relay_graph(now),
-      _timestamp(known.get("started_at")),
       gw.metrics.day,
       len(rules.active(store)),
-      known.get("blocked", 0),
     )
 
   def _rules_page(request, error="", status=200, block=None):

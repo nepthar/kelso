@@ -302,21 +302,17 @@ class Metrics:
       prefix = f"app/{self._app_id}/"
       since, until = reply["since"], reply["until"]
       metrics = reply["metrics"]
-      def by_label(name, label):
-        found = _by_label(metrics, prefix, name, label)
-        # A kind is a word such as domain_account; an app's name is shown as it is.
-        return {k.replace("_", " "): b for k, b in found.items()} if label == "kind" else found
-
+      by = lambda name, label: _by_label(metrics, prefix, name, label)
+      # Sign-in attempts are not counted by app: by what was signed in to, a
+      # word such as domain_account.
+      kinds = by("gw_sign_in_attempts_total", "kind")
+      kinds = {k.replace("_", " "): b for k, b in kinds.items()}
       graphs = [
-        _graph_stacked(title, by_label(name, label), since, until)
-        for title, name, label in (
-          ("Requests a second", "gw_requests_total", "app"),
-          # Sign-in attempts are not counted by app: by what was signed in to.
-          ("Sign-in attempts a second", "gw_sign_in_attempts_total", "kind"),
-          ("Throttled a second", "gw_throttled_total", "app"),
-        )
+        _graph_stacked("Requests a second", by("gw_requests_total", "app"), since, until),
+        _graph_stacked("Sign-in attempts a second", kinds, since, until),
+        _graph_stacked("Throttled a second", by("gw_throttled_total", "app"), since, until),
       ]
-      by = _by_label(metrics, prefix, "gw_relay_bytes_total", "direction")
+      bytes_by = by("gw_relay_bytes_total", "direction")
       relay = _graph_lines(
         "From the internet, through the relay",
         {
@@ -324,8 +320,8 @@ class Metrics:
           "addresses": _sum(metrics, prefix, "gw_relay_addresses"),
           "turned away /s": _sum(metrics, prefix, "gw_relay_refused_total"),
           "blocked /s": _sum(metrics, prefix, "gw_blocked_total"),
-          "bytes in /s": sorted(by.get("in", {}).items()),
-          "bytes out /s": sorted(by.get("out", {}).items()),
+          "bytes in /s": sorted(bytes_by.get("in", {}).items()),
+          "bytes out /s": sorted(bytes_by.get("out", {}).items()),
         },
         since,
         until,
