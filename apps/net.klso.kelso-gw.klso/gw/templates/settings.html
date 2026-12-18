@@ -32,7 +32,7 @@
   <tr><td class="field"><input name="session_days" aria-label="Session days" type="number" min="1" value="{{ settings.session_days }}" required></td>
     <td class="muted wrap">Days without a visit before a browser is signed out</td></tr>
   <tr><td class="field"><input name="lockdown_minutes" aria-label="Lockdown minutes" type="number" min="1" value="{{ settings.lockdown_minutes }}" required></td>
-    <td class="muted wrap">Minutes an app, or domain account sign-in, stays locked down after too many possible guesses from the internet, unless you lift it on Web Routes. The LAN is not affected</td></tr>
+    <td class="muted wrap">Minutes an app, or domain account sign-in, stays locked down after too many possible guesses from the internet, unless you lift it on Internet Routes. The LAN is not affected</td></tr>
 </tbody></table></div>
 <div class="card-buttons"><button class="default">Save</button></div>
 </form>
@@ -48,11 +48,13 @@
 </tbody></table></div>
 {% endcall %}
 
-{% call card("Relay", note="A Bouncer relay carries visitors from the internet here. HTTPS still ends on this host.") %}
+{% call card("Relay", id="relay", note="A Bouncer relay carries visitors from the internet here. HTTPS still ends on this host.") %}
 <form method="post" action="/admin/settings/relay">
 <div class="scroll"><table class="kv"><tbody>
   <tr><td class="field"><input name="address" aria-label="Relay address" value="{{ relay_address }}" placeholder="{{ domain }}" spellcheck="false"></td>
     <td class="muted wrap">Enter <code>{{ domain }}</code> to find the relay through public DNS on UDP 43010, or enter a host and port such as <code>relay.example.net:43010</code>. Leave empty to turn it off.</td></tr>
+  <tr><td class="field"><input name="limit" type="number" min="1" max="{{ relay_slots }}" value="{{ settings.get('relay_limit', '') }}" placeholder="{{ relay_slots }}" aria-label="Connections at once"></td>
+    <td class="muted wrap">The most connections from the internet open at once, up to {{ relay_slots }}. Leave empty for all of them. <a href="/admin/manual#limit">How the limit works</a></td></tr>
 </tbody></table></div>
 <div class="card-buttons"><button class="default">Save</button></div>
 </form>

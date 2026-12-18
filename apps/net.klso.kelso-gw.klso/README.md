@@ -50,7 +50,7 @@ On Docker Desktop a socket cannot be mounted into a container. Set
 `kelso config kelso-gw sign_in_api_address=host.docker.internal:9801`.
 Every visitor there arrives from Docker's own address, so every visitor,
 yours included, is from the internet: turn on Direct internet under Settings,
-and each route's Internet switch on Web Routes.
+and each route's Internet switch on Internet Routes.
 
 The admin page can also route to something kelso does not run, such as
 another machine: a name, an address, a port and http or https. Over https the
@@ -91,7 +91,7 @@ settings have an exception list for that.
 ## A link everyone at home can open
 
 Use the DNS and certificate setup above even if you only serve the LAN.
-On Web Routes, leave **Internet** off. New routes start with **Auth gateway**
+On Internet Routes, leave **Internet** off. New routes start with **Auth gateway**
 on. For a shared page anyone at home can open, turn **Auth gateway** off
 for that route on Local Routes. An app can still ask for its own login.
 
@@ -152,7 +152,7 @@ before raising the limit.
 5. Point public DNS at the relay: `*.<domain>` as an A record, and AAAA if it
    has IPv6, both "DNS only", not proxied. Keep [your own network's
    DNS](#at-home-dns-picks-the-way-in) answering with this host's address.
-6. On Web Routes, turn on **Internet** for each route to publish. Nothing is offered
+6. On Internet Routes, turn on **Internet** for each route to publish. Nothing is offered
    to the relay before that.
 
 **New key** replaces the key if someone else saw it or the Docker command.
@@ -284,7 +284,7 @@ Seven pages
   `400` whoever asks, except on an app with its sign-in off
   and no login paths, which skips the gateway service. Pausing a route or
   turning its auth gateway on ends its open connections.
-- **Web Routes** controls internet access by hostname. For example, publish
+- **Internet Routes** controls internet access by hostname. For example, publish
   `mealie.example.com` and keep `kiosk-mealie.example.com` on the LAN.
   With **Internet** off, the gateway refuses internet requests before sign-in.
   With it on, a token the app accepts on its `check` passes as on the LAN.
@@ -444,7 +444,7 @@ applies, the relay drops connections before they reach the gateway, so the
 browser gets a failed connection instead.
 
 A domain account sign-in lockdown stays at the gateway and refuses domain
-account sign-ins from the internet. Web Routes lists each lockdown with a
+account sign-ins from the internet. Internet Routes lists each lockdown with a
 Lift button. Anyone who keeps guessing from enough networks keeps the app closed
 to the internet.
 

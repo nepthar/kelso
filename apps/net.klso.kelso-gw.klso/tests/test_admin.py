@@ -198,7 +198,7 @@ def test_admin_serves_an_app_to_the_internet_with_or_without_its_open_paths(
   local = check_page(admin, "/admin/routes").text
   for page in (web, local):
     assert "mealie.example.com" in page
-    assert "Web Routes" in page and "Local Routes" in page
+    assert "Internet Routes" in page and "Local Routes" in page
   assert "/admin/routes/auth" in local and "/admin/routes/auth" not in web
   assert "/admin/routes/internet" in web and "/admin/routes/internet" not in local
   assert "<th>Internet</th><th>Public &amp; login</th>" in web

@@ -188,7 +188,7 @@ TURNED_AWAY = {
 
 
 def _internet(relay: dict | None, settings: dict, blocked: int, graph) -> dict | None:
-  """What Web Routes and Status say of visitors from the internet, from the
+  """What Internet Routes and Status say of visitors from the internet, from the
   relay's part of the frontend's status. None when no relay is set."""
   if not settings.get("relay_address"):
     return None
@@ -609,7 +609,7 @@ def build_admin(gw) -> FastAPI:
       request,
       "routes.html",
       status,
-      title="Web Routes" if web else "Local Routes",
+      title="Internet Routes" if web else "Local Routes",
       here="/admin/web-routes" if web else "/admin/routes",
       web=web,
       error=error or gw.frontend.error,
@@ -647,19 +647,6 @@ def build_admin(gw) -> FastAPI:
     if key != throttle.SIGN_IN:
       return await _pushed(request, "/admin/web-routes", _web_routes_page)
     return _done("/admin/web-routes")
-
-  @admin.post("/admin/internet/limit")
-  async def set_internet_limit(request: Request, limit: str = Form("")):
-    most = ((gw.frontend.status or {}).get("relay") or {}).get("slots") or 1024
-    if limit.strip() and not (limit.strip().isdecimal() and 1 <= int(limit) <= most):
-      return _web_routes_page(
-        request,
-        f"Connections at once is a number from 1 to {most}, or empty for all {most}.",
-        400,
-      )
-    store.set_setting("relay_limit", limit.strip())
-    log.info("internet limit set limit=%s", limit.strip() or "-")
-    return await _pushed(request, "/admin/web-routes", _web_routes_page)
 
   @admin.post("/admin/internet/hold")
   async def hold_internet(request: Request, on: int = Form()):
@@ -728,7 +715,7 @@ def build_admin(gw) -> FastAPI:
     route = _registered(app, host)
     if not route:
       return _web_routes_page(
-        request, "This route has changed. Reload Web Routes.", 400
+        request, "This route has changed. Reload Internet Routes.", 400
       )
     paths = route.sign_in
     store.set_internet(
@@ -932,6 +919,9 @@ def build_admin(gw) -> FastAPI:
     _did("took a grant from", domain_account, f"app={app}")
     return _done(f"{ACCOUNTS}/{domain_account}")
 
+  def _relay_slots() -> int:
+    return ((gw.frontend.status or {}).get("relay") or {}).get("slots") or 1024
+
   def _settings_page(request, error="", status=200, new_key="", relay_address=None):
     known = gw.frontend.status or {}
     self_signed = bool(known.get("self_signed"))
@@ -962,6 +952,7 @@ def build_admin(gw) -> FastAPI:
       acme_account=known.get("acme_account", ""),
       direct_internet=bool(store.settings.get("direct_internet")),
       relay_set=bool(saved_relay),
+      relay_slots=_relay_slots(),
       relay_address=saved_relay if relay_address is None else relay_address,
       relay_key=store.settings["relay_key"],
       relay_command=_relay_command(store.settings["relay_key"]),
@@ -1023,13 +1014,22 @@ def build_admin(gw) -> FastAPI:
     return await _pushed(request, "/admin/settings", _settings_page)
 
   @admin.post("/admin/settings/relay")
-  async def set_relay(request: Request, address: str = Form("")):
+  async def set_relay(
+    request: Request, address: str = Form(""), limit: str = Form("")
+  ):
+    limit = limit.strip()
+    most = _relay_slots()
     try:
       address = _relay_address(address, cfg.domain)
+      if limit and not (limit.isdecimal() and 1 <= int(limit) <= most):
+        raise ValueError(
+          f"Connections at once is a number from 1 to {most}, or empty for all {most}."
+        )
     except ValueError as e:
       return _settings_page(request, str(e), 400, relay_address=address)
     store.set_setting("relay_address", address)
-    log.info("relay set address=%s", address or "-")
+    store.set_setting("relay_limit", limit)
+    log.info("relay set address=%s limit=%s", address or "-", limit or "-")
     return await _pushed(request, "/admin/settings", _settings_page)
 
   @admin.post("/admin/settings/relay-key")

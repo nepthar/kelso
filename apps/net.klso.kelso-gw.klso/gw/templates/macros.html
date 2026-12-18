@@ -3,7 +3,7 @@
 {% from "shared.html" import card, empty, icon_button, status, notice, out %}
 
 {#- Visitors from the internet, from admin._internet: `i` is none with no relay.
-  `full` adds what was turned away and the operator's controls, for Web Routes. -#}
+  `full` adds what was turned away and the operator's controls, for Internet Routes. -#}
 {% macro internet_card(i, full=false, web_gateways=[], direct=false) -%}
 {% call card("Internet", note="Visitors from outside your network" if full else "") %}
 {% if i %}
@@ -33,15 +33,11 @@
 </div>
 {% if full %}
 <div class="card-buttons internet-controls">
-  <form method="post" action="/admin/internet/limit">
-    <label>At most <input name="limit" type="number" min="1" max="{{ i.slots or 1024 }}" value="{{ i.limit }}" placeholder="{{ i.slots or 'all' }}" aria-label="Connections at once"> connections at once</label>
-    <button>Save</button>
-  </form>
   <form method="post" action="/admin/internet/hold"{% if not i.held %} data-action="Stop new connections" data-confirm="Stop taking new connections from the internet? {% if i.active %}The {{ i.active }} open now carry on until they finish. {% endif %}Your own network is not affected, and every switch below stays as it is."{% endif %}>
     <input type="hidden" name="on" value="{{ 0 if i.held else 1 }}">
     <button{% if i.held %} class="default"{% endif %}>{{ "Take connections again" if i.held else "Stop new connections" }}</button>
   </form>
-  <span class="muted internet-also">{% if web_gateways %}Web gateway {{ web_gateways | join(", ") }} is not counted. {% endif %}{% if direct %}Direct connections are not counted. {% endif %}<a href="/admin/manual#limit">How the limit works</a></span>
+  <span class="muted internet-also">{% if web_gateways %}Web gateway {{ web_gateways | join(", ") }} is not counted. {% endif %}{% if direct %}Direct connections are not counted. {% endif %}<a href="/admin/settings#relay">Change the limit</a></span>
 </div>
 {% endif %}
 {% else %}

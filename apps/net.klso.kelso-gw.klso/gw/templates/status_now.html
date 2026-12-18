@@ -2,7 +2,7 @@
 {% from "shared.html" import card, empty, notice, status %}
 {% if frontend.error %}{{ notice(frontend.error, kind="error") }}{% endif %}
 {% if frontend.unreachable or not frontend.status %}{{ notice(frontend.unreachable or "The frontend has not answered yet.", kind="error") }}{% endif %}
-{% if lockdowns %}<div class="notice">{{ status(count(lockdowns, "lockdown"), "danger") }} <a href="/admin/web-routes">Review Web Routes</a></div>{% endif %}
+{% if lockdowns %}<div class="notice">{{ status(count(lockdowns, "lockdown"), "danger") }} <a href="/admin/web-routes">Review Internet Routes</a></div>{% endif %}
 {% set certs = frontend.status.certificates if frontend.status else [] %}
 {% set issues = (certs | rejectattr("ready") | list | length) + (certs | selectattr("ready") | selectattr("error") | list | length) %}
 {% if issues %}<a class="notice" href="#certificates">{{ count(issues, "certificate") }} needing attention</a>{% endif %}

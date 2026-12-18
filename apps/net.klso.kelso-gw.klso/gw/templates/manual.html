@@ -7,8 +7,8 @@
 <div class="card-body">
 <p>Your own network keeps working through every step here. Start at the top and stop when things are quiet.</p>
 <ol>
-  <li><b>Stop the flow.</b> On <a href="/admin/web-routes">Web Routes</a>, press <b>Stop new connections</b>. No one new gets in from the internet; connections already open carry on.</li>
-  <li><b>Cut off one app at once.</b> Turn its <b>Internet</b> switch off on <a href="/admin/web-routes">Web Routes</a>. That ends its open internet connections immediately. Its address on your network is not affected.</li>
+  <li><b>Stop the flow.</b> On <a href="/admin/web-routes">Internet Routes</a>, press <b>Stop new connections</b>. No one new gets in from the internet; connections already open carry on.</li>
+  <li><b>Cut off one app at once.</b> Turn its <b>Internet</b> switch off on <a href="/admin/web-routes">Internet Routes</a>. That ends its open internet connections immediately. Its address on your network is not affected.</li>
   <li><b>See who it is.</b> <a href="/admin/live?show=denied">Live, Denied</a> lists the requests being turned away, and <a href="/admin/status">Status</a> lists the latest sign-in attempts.</li>
   <li><b>Block them.</b> Click a request on Live, or press New rule on <a href="/admin/rules">Rules</a>, and block the address. A block for 24 hours is usually enough.</li>
   <li><b>If someone may have got in.</b> On <a href="/admin/status">Status</a>, end any visitor session you do not recognise. On <a href="/admin/domain-accounts">Domain accounts</a>, deactivate the account or change its password.</li>
@@ -33,7 +33,7 @@
 
 {% call card("Connections at once", id="limit") %}
 <div class="card-body">
-<p>Web Routes shows how many connections from the internet are open through the relay, and the most you allow at once. One person usually holds several: a browser opens a few, and a video player a few more. A household sharing photos and video rarely needs more than a few dozen.</p>
+<p>Internet Routes shows how many connections from the internet are open through the relay, and the most you allow at once. Set that number in <a href="/admin/settings#relay">Settings</a>, under Relay. One person usually holds several: a browser opens a few, and a video player a few more. A household sharing photos and video rarely needs more than a few dozen.</p>
 <p>Past the limit, new connections are refused until one closes, and <b>over your limit</b> counts them. If that number grows while people you know are complaining, raise the limit. If it grows and no one you know is using anything, someone is knocking: look at Live.</p>
 <p>Lowering the limit does not cut anyone off: open connections finish first. The limit counts connections, not speed, so it does not cap how much of your upload a visitor can use. Web gateways and direct connections are not counted.</p>
 </div>
@@ -48,7 +48,7 @@
 
 {% call card("Lockdowns", id="lockdowns") %}
 <div class="card-body">
-<p>After too many possible password guesses from the internet, the gateway closes that app, or domain account sign-in, to the internet for a while. Your network is not affected. Web Routes shows what is locked down and lets you lift it early; the length is in Settings.</p>
+<p>After too many possible password guesses from the internet, the gateway closes that app, or domain account sign-in, to the internet for a while. Your network is not affected. Internet Routes shows what is locked down and lets you lift it early; the length is in Settings.</p>
 </div>
 {% endcall %}
 
@@ -61,7 +61,7 @@
   <li><b>The key is the whole trust.</b> Anyone holding the relay key can take your place on that machine until you make a new key in Settings. Keep the key and the setup command private.</li>
   <li><b>Never tell a visitor to click through a certificate warning.</b> A warning on one of your names means something between them and this host is wrong.</li>
 </ul>
-<p class="muted">The numbers on Web Routes come partly from the relay, so read them as a guide, not a record.</p>
+<p class="muted">The numbers on Internet Routes come partly from the relay, so read them as a guide, not a record.</p>
 </div>
 {% endcall %}
 
