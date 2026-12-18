@@ -408,15 +408,19 @@ def settle(gw) -> None:
   if not live:
     return
   rows = gw.store.q(
-    f"SELECT id, previous_hits FROM rules WHERE NOT ({ACTIVE})", time.time()
+    "SELECT id, previous_hits FROM rules"
+    f" WHERE id IN ({', '.join('?' * len(live))}) AND NOT ({ACTIVE})",
+    *live,
+    time.time(),
   )
   for row in rows:
-    here = live.get(row["id"])
-    if here and here.get("hits", 0) > (row["previous_hits"] or 0):
+    hits, had = live[row["id"]].get("hits"), row["previous_hits"]
+    # A rule that expired unused has no count yet, and 0 is its count.
+    if hits is not None and (had is None or hits > had):
       gw.store.q(
         "UPDATE rules SET previous_hits = ?, previous_last = ? WHERE id = ?",
-        here["hits"],
-        here.get("last"),
+        hits,
+        live[row["id"]].get("last"),
         row["id"],
       )
 

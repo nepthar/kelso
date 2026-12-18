@@ -76,8 +76,8 @@ func (g *relayGate) set(a *tunnel.Admission) {
 
 func (g *relayGate) admit(c net.Conn) net.Conn {
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	if len(g.open) >= g.limit {
+		g.mu.Unlock()
 		c.Close()
 		return nil
 	}
@@ -86,6 +86,7 @@ func (g *relayGate) admit(c net.Conn) net.Conn {
 	}
 	v := &gatedConn{c, g}
 	g.open[v] = struct{}{}
+	g.mu.Unlock()
 	return v
 }
 
@@ -181,6 +182,8 @@ func (t *tunnels) run(ctx context.Context, routing *atomic.Pointer[routing]) {
 				client.Close()
 				client = nil
 			}
+			// A new relay starts closed, whatever the last one was allowed.
+			t.gate.set(tunnel.Close())
 			relay = target
 			clear(checks)
 			if target.Address != "" {

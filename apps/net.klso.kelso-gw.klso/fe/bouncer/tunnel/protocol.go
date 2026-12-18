@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/netip"
 	"strings"
 	"time"
@@ -88,7 +89,8 @@ func (a *Admission) UnmarshalJSON(b []byte) error {
 	if raw, ok := doc["limit"]; !ok || string(raw) == "null" || json.Unmarshal(raw, &n) != nil {
 		return errors.New(`admission must be {"limit": n} or {"close": true}`)
 	}
-	*a = Admission{limit: int(n)}
+	// No relay has this many slots, and it keeps a 32-bit int positive.
+	*a = Admission{limit: int(min(n, math.MaxInt32))}
 	return nil
 }
 

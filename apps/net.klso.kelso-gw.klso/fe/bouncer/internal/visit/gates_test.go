@@ -63,6 +63,8 @@ func TestGates(t *testing.T) {
 		{published, true, Full},
 		{published, false, Reason{}},
 		{unrelated, false, Reason{}},
+		{&tunnel.State{Admission: tunnel.Close(), Names: published.Names}, false, Shut},
+		{&tunnel.State{Admission: tunnel.Close()}, false, Unknown},
 	} {
 		if got := Route(v, tc.s, tc.full); got != tc.want {
 			t.Errorf("route %+v: %v", tc, got)

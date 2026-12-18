@@ -187,6 +187,18 @@ def test_a_rule_is_previewed_added_sent_and_ended(gateway, api, traffic):
   assert api.post("/api/rules/r-nope/end").status_code == 404
 
 
+def test_a_rule_that_expires_unused_keeps_a_count_of_zero(gateway, api, traffic):
+  rule = api.post("/api/rules", json={"when": WP}).json()
+  gateway.store.q(
+    "UPDATE rules SET expires_at = ? WHERE id = ?", time.time() - 5, rule["id"]
+  )
+  traffic.rules = [{"id": rule["id"], "hits": 0, "last": None}]
+  gateway.frontend.stale()
+  rules.settle(gateway)
+  [row] = gateway.store.q("SELECT previous_hits FROM rules WHERE id = ?", rule["id"])
+  assert row["previous_hits"] == 0
+
+
 @pytest.mark.parametrize(
   "address, explained",
   [

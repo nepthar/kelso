@@ -75,6 +75,9 @@ func Route(v Visitor, s *tunnel.State, full bool) Reason {
 	if !slices.Contains(s.Names, v.Name) {
 		return Unknown
 	}
+	if s.Admission.Closed() {
+		return Shut
+	}
 	if why := v.blocked(s.Filters); why.Filter != "" {
 		return why
 	}

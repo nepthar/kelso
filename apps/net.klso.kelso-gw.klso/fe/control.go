@@ -348,7 +348,7 @@ func (f *Frontend) getStatus(w http.ResponseWriter, _ *http.Request) {
 		"relay":        f.tunnels.status(rt),
 		"rules":        rt.ruleStatuses(),
 		// Rules that just left the config, with their final counts.
-		"retired_rules": f.retired.statuses(),
+		"retired_rules": f.retired.statuses(time.Now()),
 	})
 }
 

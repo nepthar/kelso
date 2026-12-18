@@ -220,8 +220,8 @@ func (r *Relay) control(ctx context.Context, q *quic.Conn, addr netip.Prefix, sw
 			r.mu.Unlock()
 			return
 		}
-		r.state = &state
-		r.limit = visit.Limit(&state, r.cfg.Slots)
+		limit := visit.Limit(&state, r.cfg.Slots)
+		r.state, r.limit = &state, limit
 		r.applying = true
 		r.mu.Unlock()
 		s.SetReadDeadline(time.Time{})
@@ -238,7 +238,7 @@ func (r *Relay) control(ctx context.Context, q *quic.Conn, addr netip.Prefix, sw
 		case updates <- struct{}{}:
 		default:
 		}
-		r.cfg.Logger.Printf("serving %d names with %d filters, %s", len(state.Names), len(state.Filters), admitting(state.Admission))
+		r.cfg.Logger.Printf("serving %d names with %d filters, %s", len(state.Names), len(state.Filters), admitting(state.Admission, limit))
 	}
 }
 
@@ -268,11 +268,11 @@ func (r *Relay) replace(leaving, next *quic.Conn) {
 	}
 }
 
-func admitting(a *tunnel.Admission) string {
+func admitting(a *tunnel.Admission, limit int) string {
 	if a.Closed() {
 		return "closed by home"
 	}
-	return fmt.Sprintf("limit %d", a.Max())
+	return fmt.Sprintf("limit %d", limit)
 }
 
 func emptyReport() tunnel.Report {

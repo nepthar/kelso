@@ -696,19 +696,21 @@ func TestRetiredRuleKeepsCounting(t *testing.T) {
 	a := &rule{id: "a", count: &ruleCount{}}
 	a.count.add(3, now)
 	rr.swap([]*rule{a}, nil, now)
-	rr.add("a", 2)
-	rr.add("never", 1)
-	if s := rr.statuses(); len(s) != 1 || s[0].ID != "a" || s[0].Hits != 5 {
+	rr.add("a", 2, now)
+	rr.add("never", 1, now)
+	if s := rr.statuses(now); len(s) != 1 || s[0].ID != "a" || s[0].Hits != 5 {
 		t.Fatal(s)
 	}
 	back := &rule{id: "a", count: &ruleCount{}}
 	rr.swap(nil, []*rule{back}, now.Add(time.Minute))
-	if back.count != a.count || len(rr.statuses()) != 0 {
+	if back.count != a.count || len(rr.statuses(now)) != 0 {
 		t.Fatal("a returning rule lost its count")
 	}
+	// It goes on time with no further config, and stops counting.
 	rr.swap([]*rule{back}, nil, now)
-	rr.swap(nil, nil, now.Add(retiredFor+time.Second))
-	if len(rr.statuses()) != 0 {
+	late := now.Add(retiredFor + time.Second)
+	rr.add("a", 1, late)
+	if len(rr.statuses(late)) != 0 || back.count.status("a").Hits != 5 {
 		t.Fatal("kept a retired rule for good")
 	}
 }

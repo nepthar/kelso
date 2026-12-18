@@ -308,7 +308,7 @@ func (f *Frontend) relayDropped(id string, n uint64) {
 		rt.rules[i].count.add(int64(n), time.Now())
 		return
 	}
-	f.retired.add(id, n)
+	f.retired.add(id, n, time.Now())
 }
 
 // retiredRules keeps the counts of rules that just left the config. The
@@ -343,6 +343,11 @@ func (rr *retiredRules) swap(old, next []*rule, now time.Time) {
 			delete(rr.rules, r.id)
 		}
 	}
+	rr.expire(now)
+}
+
+// expire runs on every use, so a retired rule goes without another config.
+func (rr *retiredRules) expire(now time.Time) {
 	for id, r := range rr.rules {
 		if now.Sub(r.at) > retiredFor {
 			delete(rr.rules, id)
@@ -350,17 +355,19 @@ func (rr *retiredRules) swap(old, next []*rule, now time.Time) {
 	}
 }
 
-func (rr *retiredRules) add(id string, n uint64) {
+func (rr *retiredRules) add(id string, n uint64, now time.Time) {
 	rr.mu.Lock()
 	defer rr.mu.Unlock()
+	rr.expire(now)
 	if r, ok := rr.rules[id]; ok {
-		r.count.add(int64(n), time.Now())
+		r.count.add(int64(n), now)
 	}
 }
 
-func (rr *retiredRules) statuses() []ruleStatus {
+func (rr *retiredRules) statuses(now time.Time) []ruleStatus {
 	rr.mu.Lock()
 	defer rr.mu.Unlock()
+	rr.expire(now)
 	out := []ruleStatus{}
 	for _, id := range slices.Sorted(maps.Keys(rr.rules)) {
 		out = append(out, rr.rules[id].count.status(id))
