@@ -406,7 +406,7 @@ def test_distinct_hosts_have_independent_controls(gateway, admin, fake_frontend)
   local = check_page(admin, "/admin/routes").text
   assert local.count('action="/admin/routes/auth"') == 2
   assert local.count('action="/admin/routes/paused"') == 2
-  assert local.count('rowspan="2"') == 1
+  assert "rowspan" not in local and local.count('class="app-icon"') == 2
   assert "Serve kiosk mode" in local and "/admin/routes/delete" not in local
   main = {"app": "net.klso.mealie", "host": "mealie.example.com"}
   kiosk = main | {"host": "kiosk-mealie.example.com"}
@@ -793,7 +793,7 @@ def test_the_routes_page_shows_each_apps_icon_from_kelsod(gateway, admin):
   assert any(">recipes.example.com<" in r and "10.0.0.2:9000" in r for r in rows)
   web = admin.get("/admin/web-routes").text
   assert web.count('class="hosts"') == 2
-  assert web.count("/admin/icons/net.klso.mealie") == 1
+  assert web.count("/admin/icons/net.klso.mealie") == 2
   assert ">mealie.example.com<" in web and ">recipes.example.com<" in web
   icon = admin.get("/admin/icons/net.klso.mealie")
   assert icon.content == b"png" and icon.headers["content-type"] == "image/png"

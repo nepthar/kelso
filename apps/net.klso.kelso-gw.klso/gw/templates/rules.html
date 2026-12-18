@@ -1,5 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import rule_card, count %}
+{% from "macros.html" import rule_card, note_dialog, count %}
 {% from "shared.html" import card, empty, icon_button, status %}
 {% block headnote %}{{ count(active | length, "active rule") }}{% if active %} · <span class="mono">{{ active | sum(attribute="hits") }}</span> blocked{% endif %}{% endblock %}
 {% block content %}
@@ -41,6 +41,8 @@
 {% endif %}
 {% endcall %}
 {% endblock %}
+
+{% block dialogs %}{{ note_dialog() }}{% endblock %}
 
 {% block scripts %}
 <script type="module" src="{{ asset('js/poll.js') }}"></script>

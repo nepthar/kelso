@@ -136,17 +136,31 @@
   <label>Address <input name="addresses" value="{{ b.get('addresses', '') }}" placeholder="203.0.113.7 or 203.0.113.0/24" spellcheck="false" autocomplete="off"></label>
   <label>Host <input name="hosts" value="{{ b.get('hosts', '') }}" placeholder="photos.example.com" spellcheck="false" autocomplete="off"></label>
   <label>Path <span class="field-row"><select name="path_is" aria-label="Path is">{% for value, text in [("exact", "is"), ("prefix", "starts with")] %}<option value="{{ value }}"{{ " selected" if b.get("path_is") == value }}>{{ text }}</option>{% endfor %}</select><input name="path" value="{{ b.get('path', '') }}" placeholder="/wp-login.php" spellcheck="false" autocomplete="off" aria-label="Path"></span></label>
-  <label>Method <input name="methods" value="{{ b.get('methods', '') }}" placeholder="POST" spellcheck="false" autocomplete="off"></label>
+  <label>Verb <input name="methods" value="{{ b.get('methods', '') }}" placeholder="POST" spellcheck="false" autocomplete="off"></label>
   <label>User agent contains <input name="user_agent" value="{{ b.get('user_agent', '') }}" placeholder="sqlmap" spellcheck="false" autocomplete="off"></label>
   <label>For <select name="lasts"><option value="keep" hidden disabled>Keep current expiration</option>{% for value, text in duration_labels.items() %}<option value="{{ value }}"{{ " selected" if b.get("lasts") == value }}>{{ text }}</option>{% endfor %}</select></label>
-  <label class="wide">Note <input name="note" value="{{ b.get('note', '') }}" maxlength="200" placeholder="Why, for whoever reads Rules later" autocomplete="off"></label>
 </div>
-<div class="card-buttons rule-foot"><span id="rule-says" class="muted" aria-live="polite">Fill in a condition to see what it would block.</span><button type="button" id="rule-clear">Clear</button><button class="default" id="rule-go" disabled>Block</button></div>
+<div class="card-buttons rule-foot"><span id="rule-says" class="muted" aria-live="polite">Fill in a condition to see what it would block.</span><button type="button" id="rule-clear">Clear</button><input type="hidden" name="note" value="{{ b.get('note', '') }}"><button class="default" id="rule-go" disabled>Save &amp; Block</button></div>
 </form>
 <div class="scroll rule-traffic"><table id="rule-traffic" class="rows">
-  <thead><tr><th>Time</th><th>Address</th><th>Host</th><th>Request</th><th>Status</th><th>Blocked by</th></tr></thead>
+  <thead><tr><th>Time</th><th>Address</th><th>Host</th><th>Request</th><th>Status</th><th>Blocked by</th><th>This rule?</th></tr></thead>
   <tbody></tbody>
 </table></div>
 <p class="empty" id="rule-traffic-empty">Waiting for a request from the internet.</p>
 {% endcall %}
+{%- endmacro %}
+
+{#- Asked on Save & Block: why, for whoever reads Rules later. -#}
+{% macro note_dialog() -%}
+<dialog id="note-dialog" class="modal" aria-labelledby="note-title">
+  <header class="card-head"><h2 id="note-title">Save this rule</h2></header>
+  <form method="dialog">
+  <div class="modal-body fields">
+    <p id="note-says"></p>
+    <div class="field-row-stacked"><label for="note-text">Note, for whoever reads Rules later</label>
+      <input id="note-text" maxlength="200" autocomplete="off"></div>
+  </div>
+  <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default" value="go" id="note-go">Save &amp; Block</button></div>
+  </form>
+</dialog>
 {%- endmacro %}

@@ -32,9 +32,9 @@ if (form) {
       host.classList.toggle("met", met.has("hosts"));
       request.classList.toggle("met", met.has("path") || met.has("methods"));
       tr.title = r.user_agent;
-      const by = [r.rule, r.match && (r.rule ? "and this rule" : "this rule")].filter(Boolean).join(" ");
-      const blocked = cell(by, "mono");
-      if (met.has("user_agent")) blocked.title = "Its user agent matches: " + r.user_agent;
+      const blocked = cell(r.rule, "mono");
+      const mine = cell(r.match ? "yes" : "", "yes");
+      if (met.has("user_agent")) mine.title = "Its user agent matches: " + r.user_agent;
       tr.classList.toggle("would", r.match);
       tr.classList.toggle("already", Boolean(r.rule));
       tr.classList.add("pick");
@@ -42,7 +42,7 @@ if (form) {
         if (window.getSelection().toString()) return;
         like(r);
       });
-      tr.append(cell(r.time ? new Date(r.time).toLocaleTimeString() : "", "mono muted"), address, host, request, status, blocked);
+      tr.append(cell(r.time ? new Date(r.time).toLocaleTimeString() : "", "mono muted"), address, host, request, status, blocked, mine);
       return tr;
     });
     body.replaceChildren(...rows);
@@ -82,6 +82,7 @@ if (form) {
     const text = JSON.stringify(found.rows);
     if (text !== drawn) { drawn = text; draw(found); }
     say(found);
+    summary = found.summary || "";
     go.disabled = !found.ready;
   }
   function soon() {
@@ -101,7 +102,7 @@ if (form) {
     keep.textContent = until ? "Keep current expiration (" + until + ")" : "Keep current expiration";
     form.action = id ? "/admin/rules/" + encodeURIComponent(id) + "/edit" : "/admin/rules";
     document.querySelector("#new-rule h2").textContent = id ? "Change rule " + id : "New rule";
-    go.textContent = id ? "Save changes" : "Block";
+    go.textContent = id ? "Save changes" : "Save & Block";
     for (const row of document.querySelectorAll("#active-rules tr.editing")) row.classList.remove("editing");
     if (id) document.getElementById(id)?.classList.add("editing");
   }
@@ -122,6 +123,25 @@ if (form) {
     fill("", { addresses: r.block, path: r.path, path_is: r.path === "/.kelso/" ? "prefix" : "exact" }, "");
     form.scrollIntoView({ block: "nearest" });
   }
+  // Saving asks for the note, with one written already.
+  const ask = document.getElementById("note-dialog"), text = document.getElementById("note-text");
+  let summary = "";
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const now = new Date();
+    text.value = form.elements.note.value ||
+      `Block rule set up on ${now.toLocaleDateString()} ${now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+    document.getElementById("note-says").textContent = summary ? summary + "." : "";
+    document.getElementById("note-go").textContent = go.textContent;
+    ask.returnValue = "";
+    ask.showModal();
+    text.select();
+  });
+  ask.addEventListener("close", () => {
+    if (ask.returnValue !== "go") return;
+    form.elements.note.value = text.value.trim();
+    form.submit();
+  });
   document.getElementById("rule-clear").addEventListener("click", () => fill("", {}, ""));
   for (const row of document.querySelectorAll("#active-rules tr[data-when]")) {
     row.addEventListener("click", event => {
