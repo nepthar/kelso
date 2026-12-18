@@ -302,8 +302,13 @@ class Metrics:
       prefix = f"app/{self._app_id}/"
       since, until = reply["since"], reply["until"]
       metrics = reply["metrics"]
+      def by_label(name, label):
+        found = _by_label(metrics, prefix, name, label)
+        # A kind is a word such as domain_account; an app's name is shown as it is.
+        return {k.replace("_", " "): b for k, b in found.items()} if label == "kind" else found
+
       graphs = [
-        _graph_stacked(title, _by_label(metrics, prefix, name, label), since, until)
+        _graph_stacked(title, by_label(name, label), since, until)
         for title, name, label in (
           ("Requests a second", "gw_requests_total", "app"),
           # Sign-in attempts are not counted by app: by what was signed in to.
@@ -356,7 +361,7 @@ def _by_label(metrics: dict, prefix: str, name: str, label: str) -> dict[str, di
 # One filled band for each series that was ever above zero, each on top of the
 # ones before it, so the top edge is the total.
 def _graph_stacked(title, by: dict[str, dict], since, until) -> Graph:
-  shown = {name.replace("_", " "): b for name, b in sorted(by.items()) if any(b.values())}
+  shown = {name: b for name, b in sorted(by.items()) if any(b.values())}
   times = sorted({t for b in shown.values() for t in b})
   if len(times) < 2:
     return Graph(title, "", 0.0, series=[], stacked=True)

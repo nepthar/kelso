@@ -125,7 +125,7 @@ class FakeFrontend:
         return 400, {"error": "a rule needs at least one condition"}
       seen = [
         r for r in self.requests if r["blockable"] and shows(payload.get("show", "all"), r)
-      ][-1000:]
+      ][-(rows or 1000) :]
       hit = [r for r in seen if when and matches(when, r)]
       found = {
         "examined": len(seen),
@@ -137,7 +137,10 @@ class FakeFrontend:
         "sample": hit[::-1][:20],
       }
       if rows:
-        found["rows"] = [r | {"met": met(when, r), "match": r in hit} for r in seen[::-1]]
+        assert type(rows) is int and 0 < rows <= 1000
+        found["rows"] = [
+          r | {"met": met(when, r), "match": r in hit} for r in seen[::-1][:rows]
+        ]
       return 200, found
     if (method, path) == ("POST", "/drain"):
       acked = payload["ack"] == self.batch and self.sent

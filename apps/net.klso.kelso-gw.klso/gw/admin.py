@@ -206,12 +206,9 @@ TURNED_AWAY = {
 STALLED = ("Stalled, or cut off", "Connected, then sent nothing in time.")
 
 
-RULE_ROWS = 100
-
-
 def _internet(
   relay: dict | None, settings: dict, rules_now: list[dict], graph, started,
-  day=None, active_rules=0,
+  day=None, active_rules=0, blocked=0,
 ) -> dict | None:
   """What Internet Routes and Status say of visitors from the internet, from the
   relay's part of the frontend's status. None when no relay is set."""
@@ -259,7 +256,7 @@ def _internet(
     "served": sum(n["relay"] == "accepted" for n in names),
     "offered": len(names),
     "rules": active_rules,
-    "blocked": day[0] if day else sum(r["hits"] for r in hits),
+    "blocked": day[0] if day else blocked,
     "day": bool(day),
     "last_blocked": max((_timestamp(r.get("last")) or 0 for r in hits), default=0),
     "away": [(label, n, hint) for label, (n, hint) in away.items()],
@@ -500,6 +497,7 @@ def build_admin(gw) -> FastAPI:
       _timestamp(known.get("started_at")),
       gw.metrics.day,
       len(rules.active(store)),
+      known.get("blocked", 0),
     )
 
   def _rules_page(request, error="", status=200, block=None):
@@ -526,28 +524,21 @@ def build_admin(gw) -> FastAPI:
     when = _when_from_form(await request.form())
     error = ""
     try:
-      found = await rules.test(gw, when)
+      found = await rules.preview(gw, when, rows=100)
     except ValueError as e:
       # Half typed: the list stays live, with nothing marked.
       error = str(e)
       try:
-        found = await rules.test(gw, {})
+        found = await rules.preview(gw, {}, rows=100)
       except (ValueError, RuntimeError) as e:
         return api.refusal(e)
     except RuntimeError as e:
       return api.refusal(e)
-    # The page lists and counts the newest of what the frontend examined.
-    rows = found["rows"][:RULE_ROWS]
-    hit = [r for r in rows if r["match"]]
+    rows = found.get("rows") or []
     return {
       "error": error,
       "ready": bool(when) and not error,
-      "summary": found["summary"],
-      "hint": found["hint"],
-      "examined": len(rows),
-      "matched": len(hit),
-      "answered": sum(r["status"] < 400 for r in hit),
-      "addresses": len({r["client"] for r in hit}),
+      **{k: found[k] for k in ("summary", "hint", "examined", "matched", "answered", "addresses")},
       "rows": [
         shown | {"met": r["met"], "match": r["match"]}
         for shown, r in zip(_requests(rows), rows)

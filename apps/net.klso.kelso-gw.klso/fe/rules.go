@@ -376,7 +376,8 @@ type previewAnswer struct {
 
 // preview applies w to the internet requests in the ring, of the kind show
 // names, as enforcing would. A nil w has no conditions yet and matches none.
-func (f *Frontend) preview(w *when, show string, rows bool) previewAnswer {
+// With rows it examines only that many, the newest, and returns each.
+func (f *Frontend) preview(w *when, show string, rows int) previewAnswer {
 	a := previewAnswer{Hosts: map[string]int{}, Sample: []*entry{}}
 	addrs := map[string]bool{}
 	entries := f.recent.since(0, show)
@@ -384,10 +385,13 @@ func (f *Frontend) preview(w *when, show string, rows bool) previewAnswer {
 		if e.req == nil {
 			continue
 		}
+		if rows > 0 && a.Examined == rows {
+			break
+		}
 		a.Examined++
 		a.Oldest = &e.Time
 		match := w != nil && w.matches(e.req)
-		if rows {
+		if rows > 0 {
 			row := e.fields()
 			row["met"], row["match"] = []string{}, match
 			if w != nil {
@@ -416,7 +420,7 @@ func (f *Frontend) postPreview(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		When *whenDoc `json:"when"`
 		Show string   `json:"show"`
-		Rows bool     `json:"rows"`
+		Rows int      `json:"rows"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	dec.DisallowUnknownFields()
@@ -426,8 +430,11 @@ func (f *Frontend) postPreview(w http.ResponseWriter, r *http.Request) {
 	}
 	show := cmp.Or(req.Show, showAll)
 	wh, err := compileWhen(*req.When)
-	if req.Rows && err == errNoCondition {
+	if req.Rows > 0 && err == errNoCondition {
 		err = nil
+	}
+	if err == nil && (req.Rows < 0 || req.Rows > ringSize) {
+		err = fmt.Errorf("rows is a number from 0 to %d", ringSize)
 	}
 	if err == nil {
 		err = checkShow(show)

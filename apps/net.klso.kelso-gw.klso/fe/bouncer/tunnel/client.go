@@ -161,7 +161,7 @@ func (c *Client) run(ctx context.Context) {
 		c.status.Error = msg
 		c.status.Since = time.Time{}
 		c.status.Sent = nil
-		c.status.Visitors, c.status.Limit = 0, 0
+		c.status.Visitors, c.status.Limit, c.status.Home = 0, 0, netip.Addr{}
 		c.mu.Unlock()
 		if changed && c.cfg.Logger != nil {
 			c.cfg.Logger.Print(msg)

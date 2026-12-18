@@ -325,7 +325,7 @@ func TestPreviewAgreesWithEnforcement(t *testing.T) {
 		}
 		// With rows, every request examined comes back with what it met, and
 		// the ones marked are the ones counted.
-		_, withRows := h.controlCall("POST", "/rules/preview", map[string]any{"when": when, "rows": true})
+		_, withRows := h.controlCall("POST", "/rules/preview", map[string]any{"when": when, "rows": 1000})
 		rows, _ := withRows["rows"].([]any)
 		marked, given := 0, 0
 		for _, set := range []bool{len(when.Addresses) > 0, len(when.Hosts) > 0, len(when.Methods) > 0, when.Path != "", when.UserAgent != ""} {
@@ -344,6 +344,17 @@ func TestPreviewAgreesWithEnforcement(t *testing.T) {
 		}
 		if len(rows) != len(visits) || float64(marked) != p["matched"] || withRows["matched"] != p["matched"] {
 			t.Errorf("%+v: %d rows with %d marked, for %v matched of %d", when, len(rows), marked, p["matched"], len(visits))
+		}
+		// Asked for fewer, only the newest are examined and counted.
+		_, few := h.controlCall("POST", "/rules/preview", map[string]any{"when": when, "rows": 3})
+		newest := 0
+		for _, row := range rows[:3] {
+			if row.(map[string]any)["match"] == true {
+				newest++
+			}
+		}
+		if got, _ := few["rows"].([]any); fmt.Sprint(got) != fmt.Sprint(rows[:3]) || few["examined"] != 3.0 || few["matched"] != float64(newest) {
+			t.Errorf("%+v: rows 3 gave %d rows, %v matched of %v", when, len(got), few["matched"], few["examined"])
 		}
 		id := "r-" + strconv.Itoa(i)
 		h.mustPush(h.webDoc(ruleDoc{ID: id, When: when}))
@@ -378,13 +389,17 @@ func TestPreviewAgreesWithEnforcement(t *testing.T) {
 	h.mustPush(h.webDoc())
 	// No condition yet: the rows alone, with nothing marked.
 	h.web("203.0.113.7", "open.example.com", "GET", "/", "curl/8")
-	code, none := h.controlCall("POST", "/rules/preview", map[string]any{"when": whenDoc{}, "rows": true})
+	code, none := h.controlCall("POST", "/rules/preview", map[string]any{"when": whenDoc{}, "rows": 1})
 	if rows, _ := none["rows"].([]any); code != 200 || len(rows) != 1 || none["matched"] != 0.0 || rows[0].(map[string]any)["match"] != false {
 		t.Errorf("rows with no condition: %d %v", code, none)
 	}
 	for _, body := range []any{
 		map[string]any{"when": whenDoc{}},
-		map[string]any{"when": map[string]any{"regex": ".*"}, "rows": true},
+		map[string]any{"when": map[string]any{"regex": ".*"}, "rows": 5},
+		map[string]any{"when": whenDoc{Path: "/", PathIs: "prefix"}, "rows": 1001},
+		map[string]any{"when": whenDoc{Path: "/", PathIs: "prefix"}, "rows": -1},
+		map[string]any{"when": whenDoc{Path: "/", PathIs: "prefix"}, "rows": true},
+		map[string]any{"when": whenDoc{}, "rows": 0},
 		map[string]any{"when": map[string]any{"hosts": []string{}}},
 		map[string]any{"when": map[string]any{"regex": ".*"}},
 		map[string]any{"when": whenDoc{Path: "/", PathIs: "prefix"}, "show": "some"},

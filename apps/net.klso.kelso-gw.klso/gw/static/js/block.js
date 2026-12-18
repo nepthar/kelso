@@ -71,13 +71,14 @@ if (form) {
   function soon() {
     go.disabled = true;
     clearTimeout(timer);
-    timer = setTimeout(test, 200);
+    timer = setTimeout(() => { timer = null; test(); }, 200);
   }
   window.pickRows(body, r => like(r));
   form.addEventListener("input", soon);
   form.addEventListener("change", soon);
   // The list is live: new requests show up marked the same way.
-  window.poll(signal => document.hidden ? undefined : test(signal), 2000);
+  // Not while a change waits to be sent: its answer would be of half a word.
+  window.poll(signal => document.hidden || timer ? undefined : test(signal), 2000);
 
   function mode(id) {
     const keep = form.elements.lasts.querySelector('[value="keep"]');
