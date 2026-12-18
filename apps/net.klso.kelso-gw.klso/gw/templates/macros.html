@@ -1,6 +1,54 @@
 {#- A table goes in `div.scroll` to run to the card's edges; anything else in
   `div.card-body`. -#}
-{% from "shared.html" import icon_button, status, notice, out %}
+{% from "shared.html" import card, empty, icon_button, status, notice, out %}
+
+{#- Visitors from the internet, from admin._internet: `i` is none with no relay.
+  `full` adds what was turned away and the operator's controls, for Web Routes. -#}
+{% macro internet_card(i, full=false, web_gateways=[], direct=false) -%}
+{% call card("Internet", note="Visitors from outside your network" if full else "") %}
+{% if i %}
+<div class="internet">
+  <div class="internet-state">
+    <span title="Through {{ i.address }}{% if i.since %}, connected {{ i.since | ago }}{% endif %}{% if i.version %} · protocol {{ i.version }}{% endif %}">{{ status(i.state, i.tone) }}</span>
+    {% if i.why %}<div class="sub">{{ i.why }}</div>{% endif %}
+    {% if i.offered %}<div class="sub">{% if full %}{{ i.served }} of {{ i.offered }} hosts served{% if i.served < i.offered %} {{ status((i.offered - i.served) ~ " need attention", "warning") }}{% endif %}{% else %}<a class="sub" href="/admin/web-routes">{{ i.served }} of {{ i.offered }} hosts served</a>{% endif %}</div>{% endif %}
+  </div>
+  {% if i.connected %}
+  <div class="connections">
+    {% set of = i.ceiling and not i.held %}
+    <span><b>{{ i.active }}</b>{% if of %} of {{ i.ceiling }}{% endif %} connection{{ "" if i.active == 1 and not of else "s" }}{{ " still open" if i.held }}</span><span>5 min · peak {{ i.graph.peak | int }}</span>
+    {% if of %}<progress max="{{ i.ceiling }}" value="{{ [i.active, i.ceiling] | min }}" aria-label="Connections in use"></progress>{% endif %}
+    {% if i.graph.line %}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Connections from the internet over the last five minutes"><polyline points="{{ i.graph.line }}"/></svg>{% endif %}
+  </div>
+  {% endif %}
+  {% if full %}
+  <dl class="tally" title="Counted since the gateway last started">
+    <div class="tally-head"><dt>Turned away</dt><dd></dd></div>
+    <div><dt><a href="/admin/rules">blocked by a rule</a></dt><dd>{{ i.blocked }}</dd></div>
+    {% set over = i.away | selectattr(0, "equalto", "over your limit") | list %}
+    {% if not over %}<div><dt>over your limit</dt><dd>0</dd></div>{% endif %}
+    {% for label, n, hint in i.away %}<div{% if hint %} title="{{ hint }}"{% endif %}><dt>{{ label }}</dt><dd{% if label == "over your limit" %} class="caution"{% endif %}>{{ n }}</dd></div>{% endfor %}
+  </dl>
+  {% endif %}
+</div>
+{% if full %}
+<div class="card-buttons internet-controls">
+  <form method="post" action="/admin/internet/limit">
+    <label>At most <input name="limit" type="number" min="1" max="{{ i.slots or 1024 }}" value="{{ i.limit }}" placeholder="{{ i.slots or 'all' }}" aria-label="Connections at once"> connections at once</label>
+    <button>Save</button>
+  </form>
+  <form method="post" action="/admin/internet/hold"{% if not i.held %} data-action="Stop new connections" data-confirm="Stop taking new connections from the internet? {% if i.active %}The {{ i.active }} open now carry on until they finish. {% endif %}Your own network is not affected, and every switch below stays as it is."{% endif %}>
+    <input type="hidden" name="on" value="{{ 0 if i.held else 1 }}">
+    <button{% if i.held %} class="default"{% endif %}>{{ "Take connections again" if i.held else "Stop new connections" }}</button>
+  </form>
+  <span class="muted internet-also">{% if web_gateways %}Web gateway {{ web_gateways | join(", ") }} is not counted. {% endif %}{% if direct %}Direct connections are not counted. {% endif %}<a href="/admin/manual#limit">How the limit works</a></span>
+</div>
+{% endif %}
+{% else %}
+<p class="card-body muted">{% if web_gateways %}Visitors come in through web gateway {{ web_gateways | join(", ") }}. A relay adds a limit and counts here.{% elif direct %}Visitors connect straight to this host. A relay adds a limit and counts here.{% else %}Nothing brings visitors from the internet here yet.{% endif %} <a href="/admin/settings">Settings</a></p>
+{% endif %}
+{% endcall %}
+{%- endmacro %}
 
 {#- A History graph from metrics.Graph: time runs left to right, peak at the top. -#}
 {% macro graph(g) -%}
@@ -103,15 +151,17 @@
     {% if error and block is not none %}{{ notice(error, kind="error") }}{% endif %}
     <p class="muted">Only from the internet: a rule never applies to your network or to this admin page. A request is blocked when it matches every condition ticked.</p>
     {{ condition(block, "addresses", "Address", "Addresses or ranges, such as 203.0.113.0/24", "203.0.113.7") }}
+    <details class="fold" id="block-more"><summary>More conditions</summary><div class="fields">
     {{ condition(block, "path", "Path", "Without the query, in any case", "/wp-login.php") }}
     {{ condition(block, "hosts", "Host", "Host names, as visitors type them", "photos.example.com") }}
     {{ condition(block, "methods", "Method", "Such as POST, or GET HEAD", "POST") }}
     {{ condition(block, "user_agent", "User agent contains", "In any case", "sqlmap") }}
+    </div></details>
     <div class="field-row-stacked"><label for="block-lasts">For</label>
       <select id="block-lasts" name="lasts"><option value="keep" hidden disabled>Keep current expiration</option>{% for value, text in duration_labels.items() %}<option value="{{ value }}"{{ " selected" if block and block.get("lasts") == value }}>{{ text }}</option>{% endfor %}</select></div>
     <div class="field-row-stacked"><label for="block-note">Note</label>
       <input id="block-note" name="note" value="{{ block.get('note', '') if block else '' }}" maxlength="200" placeholder="Why, for whoever reads Rules later" autocomplete="off"></div>
-    <div class="preview" id="block-preview" aria-live="polite"><p class="muted">Tick a condition to see what it would have blocked.</p></div>
+    <div class="preview" id="block-preview" aria-live="polite"><p class="muted">Give an address, or another condition, to see what it would have blocked.</p></div>
   </div>
   <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default" id="block-go" disabled>Block</button></div>
   </form>

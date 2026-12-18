@@ -76,6 +76,12 @@ fake.relay = {
   "address": "relay.example.net:43010",
   "connected": True,
   "active": 6,
+  "slots": 256,
+  "limit": 256,
+  "admission": {"limit": 1024, "close": False},
+  "version": 5,
+  "closed": {"full": 0, "address-limit": 14, "unknown-name": 61, "stalled": 3},
+  "dropped": {},
   "since": "2026-12-15T09:58:00Z",
   "error": "",
   "names": [
@@ -284,8 +290,19 @@ async def sign_in_as(request: Request, call_next):
   return response
 
 
+# The relay as the operator's limit would leave it: over it, connections
+# are turned away, and at 0 the open ones finish one by one.
 def sample(t):
-  fake.relay["active"] = round(6 + 3 * math.sin(t / 17) + 2 * math.sin(t / 5))
+  asked = ((fake.config or {}).get("relay") or {}).get("limit")
+  limit = 256 if asked is None else min(asked, 256)
+  wants = round(6 + 3 * math.sin(t / 17) + 2 * math.sin(t / 5))
+  if limit == 0:
+    wants = max(0, fake.relay["active"] - (int(t) % 4 == 0))
+  elif wants > limit:
+    fake.relay["closed"]["full"] += wants - limit
+  fake.relay["active"] = min(wants, limit) if limit else wants
+  fake.relay["limit"] = limit
+  fake.relay["admission"] = {"limit": 1024 if asked is None else asked, "close": False}
   gw.metrics.sample_relay(t, fake.relay)
   gw.metrics.count(
     [

@@ -170,7 +170,73 @@ def _when_from_form(form) -> dict:
 # A rule as the Rules page shows it: its times as Unix seconds.
 def _rule_row(rule: dict) -> dict:
   times = ("created", "expires_at", "ended_at", "last")
-  return rule | {f"t_{key}": _timestamp(rule[key]) for key in times}
+  short = rule["summary"].removesuffix(", for visitors from the internet")
+  return rule | {"short": short} | {f"t_{key}": _timestamp(rule[key]) for key in times}
+
+
+# Why the relay turned a connection away, in the operator's words. Reasons not
+# named here are counted together.
+TURNED_AWAY = {
+  "full": ("over your limit", "Every connection you allow at once was in use."),
+  "address-limit": (
+    "too many from one address",
+    "One address had 48 connections open, or 16 still starting.",
+  ),
+  "unknown-name": ("for a name not served here", ""),
+  "no-hostname": ("for a name not served here", ""),
+}
+
+
+def _internet(relay: dict | None, settings: dict, blocked: int, graph) -> dict | None:
+  """What Web Routes and Status say of visitors from the internet, from the
+  relay's part of the frontend's status. None when no relay is set."""
+  if not settings.get("relay_address"):
+    return None
+  relay = relay or {}
+  names = relay.get("names") or []
+  slots = relay.get("slots") or 0
+  ceiling = int(settings.get("relay_limit") or 0) or slots
+  # A relay with fewer slots than the saved limit applies its own.
+  if slots:
+    ceiling = min(ceiling, slots)
+  held = bool(settings.get("relay_hold"))
+  closing = (relay.get("admission") or {}).get("close", False)
+  active = relay.get("active", 0)
+  if not relay:
+    state, tone, why = "Unknown", "attention", "The frontend has not answered yet."
+  elif not relay.get("connected"):
+    state, tone = ("Not connected", "danger") if relay.get("error") else ("Connecting", "attention")
+    why = relay.get("error") or ""
+  elif held:
+    state, tone = ("Finishing", "attention") if active else ("Stopped", "attention")
+    why = "No new connection is taken." + (" The open ones carry on." if active else "")
+  elif closing:
+    state, tone, why = "Closed", "attention", "No host has its Internet switch on."
+  else:
+    state, tone, why = "Open", "ok", ""
+  away: dict[str, list] = {}
+  for reason, n in (relay.get("closed") or {}).items():
+    label, hint = TURNED_AWAY.get(reason, ("stalled, or cut off", ""))
+    away.setdefault(label, [0, hint])[0] += n
+  return {
+    "state": state,
+    "tone": tone,
+    "why": why,
+    "held": held,
+    "connected": bool(relay.get("connected")),
+    "address": relay.get("address") or settings["relay_address"],
+    "since": _timestamp(relay.get("since")),
+    "version": relay.get("version"),
+    "active": active,
+    "ceiling": ceiling,
+    "slots": slots,
+    "limit": settings.get("relay_limit") or "",
+    "served": sum(n["relay"] == "accepted" for n in names),
+    "offered": len(names),
+    "blocked": blocked,
+    "away": [(label, n, hint) for label, (n, hint) in away.items() if n],
+    "graph": graph,
+  }
 
 
 def build_admin(gw) -> FastAPI:
@@ -315,15 +381,12 @@ def build_admin(gw) -> FastAPI:
   async def admin_status(request: Request):
     partial = request.url.path.endswith("/now")
     now = time.time()
-    relay = (gw.frontend.status or {}).get("relay")
     return _admin_page(
       request,
       "status_now.html" if partial else "status.html",
       title="Status",
       frontend=gw.frontend,
-      relay=relay,
-      accepted=sum(n["relay"] == "accepted" for n in (relay or {}).get("names", [])),
-      relay_graph=gw.metrics.relay_graph(now),
+      internet=_internet_now(now),
       lockdowns=len(gw.lockdowns.locked()),
       sessions=store.visitor_sessions(),
       checked=[
@@ -387,6 +450,15 @@ def build_admin(gw) -> FastAPI:
       "routes": hosts,
       "elapsed_ms": found["elapsed_ms"],
     }
+
+  def _internet_now(now):
+    known = gw.frontend.status or {}
+    return _internet(
+      None if gw.frontend.unreachable else known.get("relay"),
+      store.settings,
+      sum(r.get("hits") or 0 for r in known.get("rules") or []),
+      gw.metrics.relay_graph(now),
+    )
 
   def _rules_page(request, error="", status=200, block=None):
     shown = [_rule_row(r) for r in rules.listed(gw)]
@@ -550,6 +622,9 @@ def build_admin(gw) -> FastAPI:
       else sorted((store.apps_with_access() | set(counts)) - set(loaded_apps)),
       auth_host=cfg.auth_host,
       ways_in=_ways_in(loaded_apps) if web else {},
+      internet=_internet_now(time.time()) if web else None,
+      web_gateways=[c["name"] for c in store.connectors()] if web else [],
+      direct_internet=bool(store.settings.get("direct_internet")),
       lockdowns={
         key: (_lockdown_name(key, loaded_apps), math.ceil(left / 60))
         for key, left in gw.lockdowns.locked().items()
@@ -572,6 +647,25 @@ def build_admin(gw) -> FastAPI:
     if key != throttle.SIGN_IN:
       return await _pushed(request, "/admin/web-routes", _web_routes_page)
     return _done("/admin/web-routes")
+
+  @admin.post("/admin/internet/limit")
+  async def set_internet_limit(request: Request, limit: str = Form("")):
+    most = ((gw.frontend.status or {}).get("relay") or {}).get("slots") or 1024
+    if limit.strip() and not (limit.strip().isdecimal() and 1 <= int(limit) <= most):
+      return _web_routes_page(
+        request,
+        f"Connections at once is a number from 1 to {most}, or empty for all {most}.",
+        400,
+      )
+    store.set_setting("relay_limit", limit.strip())
+    log.info("internet limit set limit=%s", limit.strip() or "-")
+    return await _pushed(request, "/admin/web-routes", _web_routes_page)
+
+  @admin.post("/admin/internet/hold")
+  async def hold_internet(request: Request, on: int = Form()):
+    store.set_setting("relay_hold", "1" if on else "")
+    log.info("internet hold=%s", bool(on))
+    return await _pushed(request, "/admin/web-routes", _web_routes_page)
 
   @admin.get("/admin/web-routes")
   async def admin_web_routes(request: Request):
@@ -884,6 +978,10 @@ def build_admin(gw) -> FastAPI:
       origin_service=f"https://{_url_host(request.url.hostname)}:443",
       frontend=gw.frontend,
     )
+
+  @admin.get("/admin/manual")
+  async def admin_manual(request: Request):
+    return _admin_page(request, "manual.html", title="Manual")
 
   @admin.get("/admin/settings")
   async def admin_settings(request: Request):

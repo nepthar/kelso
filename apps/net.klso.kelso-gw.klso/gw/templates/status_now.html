@@ -1,4 +1,4 @@
-{% from "macros.html" import count %}
+{% from "macros.html" import count, internet_card %}
 {% from "shared.html" import card, empty, notice, status %}
 {% if frontend.error %}{{ notice(frontend.error, kind="error") }}{% endif %}
 {% if frontend.unreachable or not frontend.status %}{{ notice(frontend.unreachable or "The frontend has not answered yet.", kind="error") }}{% endif %}
@@ -14,19 +14,7 @@
   <div><dt>5xx errors</dt><dd{% if minute.errors %} class="bad"{% endif %}>{{ minute.errors }}{% if minute.errors %} <small>{{ "%.1f%%" | format(100 * minute.errors / minute.requests) }}</small>{% endif %}</dd></div>
 </dl>
 {% endcall %}
-{% call card("Relay", note=relay.address if relay else "") %}
-{% if relay and not frontend.unreachable %}
-<div class="relay-summary">
-  <div>{{ status("Connected", "ok") if relay.connected else status("Disconnected", "danger") }}
-  <a class="sub" href="/admin/web-routes">{{ accepted }} of {{ relay.names | length }} hosts accepted</a></div>
-  {% if relay.active is defined %}
-  <div class="connections"><span><b>{{ relay.active }}</b> active connection{{ "" if relay.active == 1 else "s" }}</span><span>5 min · peak {{ relay_graph.peak | int }}</span>
-  {% if relay_graph.line %}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Active relay connections over the last five minutes"><polyline points="{{ relay_graph.line }}"/></svg>{% endif %}</div>
-  {% endif %}
-</div>
-{% if relay.error %}<div class="card-body">{{ relay.error }} <a href="/admin/settings">Settings</a></div>{% endif %}
-{% else %}<p class="card-body muted">{{ "Status unavailable" if frontend.unreachable or not frontend.status else "No relay configured" }} · <a href="/admin/settings">Settings</a></p>{% endif %}
-{% endcall %}
+{{ internet_card(None if frontend.unreachable or not frontend.status else internet) }}
 </div>
 {% call card("Visitor sessions", note=count(sessions | length, "browser")) %}
 {% if sessions %}

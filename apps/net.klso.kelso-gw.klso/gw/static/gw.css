@@ -131,3 +131,32 @@ dialog .condition .field-row select { flex: none; width: auto; }
 #route-traffic [aria-sort="descending"] button::after { content: " ↓"; color: var(--link); }
 #active-rules .edit-rule { display: block; color: inherit; text-align: left; font: inherit; white-space: normal; text-decoration: none; }
 #active-rules .pick:hover .edit-rule { color: var(--link); text-decoration: underline; }
+
+/* --- Internet: who comes in from outside, and how many at once -------------- */
+.internet { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 28px; padding: 10px 12px; }
+.internet-state { flex: 1 1 11rem; }
+.internet-state > span > .status { font-size: 14px; }
+.internet-state .sub .status { font-size: 12px; margin-left: 2px; }
+.internet-state .sub { margin-top: 5px; font-size: 12px; }
+.internet .connections { flex: 2 1 15rem; }
+.internet progress { height: 6px; }
+.tally { flex: 1 1 14rem; margin: 0; font-size: 12px; }
+.tally div { display: flex; justify-content: space-between; gap: 12px; padding: 1px 0; }
+.tally dt { color: var(--ink-2); }
+.tally dd { margin: 0; font-family: var(--mono); }
+.tally-head dt { color: var(--ink-3); }
+.tally .caution { color: var(--warning); }
+.internet-controls label { display: inline-flex; align-items: center; gap: 6px; }
+.internet-controls input[type=number] { width: 5.5em; height: 22px; }
+.internet-controls form { align-items: center; gap: 6px; }
+.internet-also { margin-left: auto; font-size: 12px; }
+:is(th, td).num { text-align: right; }
+#active-rules th.num, #active-rules td.num { width: 1%; padding-right: 16px; }
+
+/* --- Manual: prose, at a reading width -------------------------------------- */
+.manual { display: grid; gap: 10px; max-width: 46rem; }
+.manual .card-body { font-size: 14px; line-height: 1.5; }
+.manual :is(ol, ul) { margin: 6px 0; padding-left: 1.4em; }
+.manual li { margin: 4px 0; }
+.manual .urgent .card-head { border-left: 3px solid var(--danger); }
+.how { font-size: 12px; }

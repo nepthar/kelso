@@ -7,6 +7,7 @@ if (dialog) {
   const boxes = [...form.querySelectorAll("input[data-use]")];
   // On Live, the preview looks at the same requests as the page.
   const kind = form.dataset.kind ? form.dataset.kind + " " : "";
+  const more = document.getElementById("block-more");
   let timer, asked = 0;
 
   function fields(box) {
@@ -45,8 +46,9 @@ if (dialog) {
   async function preview() {
     const mine = ++asked;
     go.disabled = true;
-    if (!boxes.some((box) => box.checked)) {
-      shown.replaceChildren(line("Tick a condition to see what it would have blocked.", "muted"));
+    const filled = (box) => box.checked && document.getElementById(box.dataset.use).value.trim();
+    if (!boxes.some(filled)) {
+      shown.replaceChildren(line("Give an address, or another condition, to see what it would have blocked.", "muted"));
       return;
     }
     shown.replaceChildren(line("Looking at recent requests…", "muted"));
@@ -103,10 +105,22 @@ if (dialog) {
     form.elements.path_is.value = when.path_is || "exact";
     form.elements.lasts.value = id ? "keep" : "1h";
     form.elements.note.value = note;
+    if (!id && !Object.keys(when).length) {
+      const address = boxes.find((box) => box.dataset.use === "block-addresses");
+      address.checked = true;
+      for (const input of fields(address)) input.disabled = false;
+    }
+    unfold();
     preview();
   }
+  function unfold() {
+    more.open = boxes.some((box) => box.checked && more.contains(box));
+  }
   for (const opener of document.querySelectorAll('[data-open="block-dialog"]')) {
-    opener.addEventListener("click", () => fill("", {}, ""));
+    opener.addEventListener("click", () => {
+      fill("", {}, "");
+      setTimeout(() => document.getElementById("block-addresses").focus());
+    });
   }
   for (const row of document.querySelectorAll("#active-rules tr[data-when]")) {
     row.addEventListener("click", event => {
@@ -117,6 +131,7 @@ if (dialog) {
   }
   if (dialog.hasAttribute("data-open-now")) {
     mode(form.dataset.edit);
+    unfold();
     if (form.dataset.edit && !form.elements.lasts.querySelector("[selected]")) form.elements.lasts.value = "keep";
     preview();
   }
@@ -134,6 +149,7 @@ if (dialog) {
     form.elements.path_is.value = r.path === "/.kelso/" ? "prefix" : "exact";
     form.elements.lasts.value = "1h";
     form.elements.note.value = "";
+    unfold();
     dialog.showModal();
     preview();
   });

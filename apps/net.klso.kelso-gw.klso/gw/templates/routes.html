@@ -1,5 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import count %}
+{% from "macros.html" import count, internet_card %}
 {% from "shared.html" import card, empty, command, icon_button, out, status %}
 {% macro route_status(app, route, access, grants) %}
   {% set subject = route.host %}
@@ -38,6 +38,7 @@
 {% block headnote %}{{ count(routed, "route") }} · {% if web %}Manage sign-in and destinations on <a href="/admin/routes">Local Routes</a>.{% else %}Sign-in and pause apply to each host on both networks.{% endif %} · sign-in host <span class="mono">{{ auth_host }}</span>{% endblock %}
 {% block toolbar %}{% if not web %}{{ command("Add route", "/admin/routes/new", icon="plus-box-outline") }}{% endif %}{% endblock %}
 {% block content %}
+{% if web %}{{ internet_card(internet, full=true, web_gateways=web_gateways, direct=direct_internet) }}{% endif %}
 {% if web and lockdowns %}
 {% call card("Locked down", note="Closed to the internet after too many possible guesses from it. The LAN is not affected.") %}
 <div class="scroll"><table>

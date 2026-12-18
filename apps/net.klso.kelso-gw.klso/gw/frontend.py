@@ -66,11 +66,7 @@ def config_document(
     "auth_host": auth_host,
     "direct_internet": bool(settings.get("direct_internet")),
     "hosts": sorted(hosts, key=lambda h: h["host"]),
-    "relay": (
-      {"address": settings["relay_address"], "key": settings["relay_key"]}
-      if settings.get("relay_address")
-      else None
-    ),
+    "relay": relay_document(settings),
     "connectors": [
       {
         "name": c["name"],
@@ -82,6 +78,18 @@ def config_document(
     "rules": rules,
     "lockdowns": lockdowns,
   }
+
+
+def relay_document(settings: dict) -> dict | None:
+  if not settings.get("relay_address"):
+    return None
+  relay = {"address": settings["relay_address"], "key": settings["relay_key"]}
+  # 0 lets the open connections finish and takes no new one.
+  if settings.get("relay_hold"):
+    relay["limit"] = 0
+  elif settings.get("relay_limit"):
+    relay["limit"] = int(settings["relay_limit"])
+  return relay
 
 
 class Frontend:
