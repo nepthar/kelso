@@ -9,7 +9,6 @@ import (
 	"net"
 	"os"
 	"slices"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -27,7 +26,10 @@ type tunnels struct {
 	serve    func(net.Listener)
 	dropped  func(string, uint64)
 
-	mu     sync.Mutex
+	current atomic.Pointer[tunnelSnapshot]
+}
+
+type tunnelSnapshot struct {
 	client *tunnel.Client
 	relay  relayDoc
 	names  []publication
@@ -77,9 +79,7 @@ func (t *tunnels) relayConfig(relay relayDoc) tunnel.Config {
 }
 
 func (t *tunnels) open() bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.client != nil
+	return t.current.Load() != nil
 }
 
 func (t *tunnels) run(ctx context.Context, routing *atomic.Pointer[routing]) {
@@ -138,9 +138,11 @@ func (t *tunnels) run(ctx context.Context, routing *atomic.Pointer[routing]) {
 				expiry = time.After(time.Until(plan.next))
 			}
 		}
-		t.mu.Lock()
-		t.relay, t.client, t.names = relay, client, rows
-		t.mu.Unlock()
+		if client == nil {
+			t.current.Store(nil)
+		} else {
+			t.current.Store(&tunnelSnapshot{client: client, relay: relay, names: rows})
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -260,12 +262,11 @@ func (t *tunnels) status(rt *routing) *relayStatus {
 		return nil
 	}
 	out := &relayStatus{Address: rt.relay.Address, Names: []relayNameStatus{}}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.client == nil || t.relay != *rt.relay {
+	current := t.current.Load()
+	if current == nil || current.relay != *rt.relay {
 		return out
 	}
-	s := t.client.Status()
+	s := current.client.Status()
 	out.Error = s.Error
 	out.Version, out.Slots, out.Closed, out.Dropped = s.Version, s.Slots, s.Closed, s.Dropped
 	if !s.Since.IsZero() {
@@ -274,7 +275,7 @@ func (t *tunnels) status(rt *routing) *relayStatus {
 		out.Connected = true
 		out.Active = s.Visitors
 	}
-	for _, p := range t.names {
+	for _, p := range current.names {
 		row := p.row
 		if p.send && out.Connected && slices.Contains(s.Sent, row.Name) {
 			row.Relay = "accepted"

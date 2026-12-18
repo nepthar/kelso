@@ -229,7 +229,7 @@ func (r *Relay) replace(leaving, next *quic.Conn) {
 	r.owed = 0
 	var lost []*visitor
 	for v := range r.visitors {
-		if !v.last.IsZero() {
+		if !v.started.IsZero() {
 			lost = append(lost, v)
 		}
 	}

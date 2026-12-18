@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/nepthar/kelso/bouncer/internal/visit"
@@ -40,10 +41,10 @@ func TestSweep(t *testing.T) {
 	for _, name := range []string{"active", "idle", "gone"} {
 		a, b := net.Pipe()
 		defer b.Close()
-		v := &visitor{Conn: a, Visitor: visit.Visitor{Name: name}, last: now}
+		v := &visitor{Conn: a, Visitor: visit.Visitor{Name: name}, started: now}
 		v.ctx, v.stop = context.WithCancel(t.Context())
 		if name == "idle" {
-			v.last = now.Add(-2 * time.Minute)
+			v.started = now.Add(-2 * time.Minute)
 		}
 		r.visitors[v] = true
 		r.active++
@@ -56,4 +57,28 @@ func TestSweep(t *testing.T) {
 	if r.active != 0 || r.pending.Closed["no-home"] != 1 {
 		t.Fatal(r.pending)
 	}
+}
+
+func TestVisitorActivity(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a, b := net.Pipe()
+		defer b.Close()
+		v := &visitor{Conn: a, Visitor: visit.Visitor{Name: "x"}, started: time.Now()}
+		v.ctx, v.stop = context.WithCancel(t.Context())
+		r := Relay{state: &tunnel.State{Names: []string{"x"}}, visitors: map[*visitor]bool{v: true}, active: 1, pending: emptyReport()}
+		time.Sleep(time.Minute)
+		go v.progress()
+		go v.progress()
+		synctest.Wait()
+		time.Sleep(time.Minute)
+		r.sweep(time.Now())
+		if r.active != 1 {
+			t.Fatal("visitor expired despite progress")
+		}
+		time.Sleep(time.Minute)
+		r.sweep(time.Now())
+		if r.pending.Closed["stalled"] != 1 {
+			t.Fatal("visitor did not expire after two idle minutes")
+		}
+	})
 }

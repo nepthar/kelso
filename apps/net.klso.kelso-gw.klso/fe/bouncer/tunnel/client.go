@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/quic-go/quic-go"
@@ -39,8 +40,8 @@ type Client struct {
 	done    <-chan struct{}
 	conns   chan net.Conn
 	changed chan struct{}
+	state   atomic.Pointer[State]
 	mu      sync.Mutex
-	state   State
 	status  Status
 }
 
@@ -61,6 +62,7 @@ func Start(parent context.Context, cfg Config) (*Client, error) {
 	}
 	ctx, cancel := context.WithCancel(parent)
 	c := &Client{cfg: cfg, cancel: cancel, done: ctx.Done(), conns: make(chan net.Conn), changed: make(chan struct{}, 1)}
+	c.state.Store(&State{})
 	c.status.Closed = map[string]uint64{}
 	c.status.Dropped = map[string]uint64{}
 	go c.run(ctx)
@@ -72,10 +74,8 @@ func (c *Client) Set(s State) error {
 	if err := s.Validate(); err != nil {
 		return err
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !reflect.DeepEqual(c.state, s) {
-		c.state = s
+	if !reflect.DeepEqual(*c.state.Load(), s) {
+		c.state.Store(&s)
 		select {
 		case c.changed <- struct{}{}:
 		default:
@@ -227,22 +227,20 @@ func (c *Client) connect(ctx context.Context) error {
 }
 
 func (c *Client) send(q *quic.Conn, s *quic.Stream) {
+	var sent *State
 	for {
-		c.mu.Lock()
-		select {
-		case <-c.changed:
-		default:
+		state := c.state.Load()
+		if state != sent {
+			s.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if err := WriteMessage(s, state); err != nil {
+				q.CloseWithError(0, "cannot send state")
+				return
+			}
+			c.mu.Lock()
+			c.status.Sent = state.Names
+			c.mu.Unlock()
+			sent = state
 		}
-		state := c.state
-		c.mu.Unlock()
-		s.SetWriteDeadline(time.Now().Add(10 * time.Second))
-		if err := WriteMessage(s, state); err != nil {
-			q.CloseWithError(0, "cannot send state")
-			return
-		}
-		c.mu.Lock()
-		c.status.Sent = state.Names
-		c.mu.Unlock()
 		select {
 		case <-q.Context().Done():
 			return

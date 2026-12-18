@@ -3,6 +3,7 @@ package relay
 import (
 	"context"
 	"net"
+	"sync/atomic"
 	"time"
 
 	"github.com/nepthar/kelso/bouncer/internal/visit"
@@ -13,9 +14,21 @@ import (
 type visitor struct {
 	net.Conn
 	visit.Visitor
-	last time.Time
-	ctx  context.Context
-	stop context.CancelFunc
+	started time.Time
+	last    atomic.Int64 // nanoseconds since started
+	ctx     context.Context
+	stop    context.CancelFunc
+}
+
+func (v *visitor) progress() {
+	// The two copy directions can finish in either order.
+	now := time.Since(v.started).Nanoseconds()
+	for {
+		last := v.last.Load()
+		if now <= last || v.last.CompareAndSwap(last, now) {
+			return
+		}
+	}
 }
 
 func (r *Relay) add(c net.Conn) *visitor {
@@ -57,7 +70,7 @@ func (r *Relay) route(v *visitor, name string) (*quic.Conn, visit.Reason) {
 	}
 	v.ctx, v.stop = context.WithCancel(r.home.Context())
 	r.active++
-	v.last = time.Now()
+	v.started = time.Now()
 	return r.home, visit.Reason{}
 }
 
@@ -69,7 +82,7 @@ func (r *Relay) finish(v *visitor, why visit.Reason) {
 		return
 	}
 	delete(r.visitors, v)
-	if !v.last.IsZero() {
+	if !v.started.IsZero() {
 		r.active--
 		if why == (visit.Reason{}) && (v.ctx.Err() != nil || r.state == nil) {
 			why = visit.NoHome
@@ -94,12 +107,12 @@ func (r *Relay) sweep(now time.Time) {
 	r.mu.Lock()
 	closeList := map[*visitor]visit.Reason{}
 	for v := range r.visitors {
-		if v.last.IsZero() {
+		if v.started.IsZero() {
 			continue
 		}
 		why := visit.NoHome
 		if r.state != nil {
-			why = visit.ToClose(v.Visitor, *r.state, now.Sub(v.last))
+			why = visit.ToClose(v.Visitor, *r.state, now.Sub(v.started)-time.Duration(v.last.Load()))
 		}
 		if why != (visit.Reason{}) {
 			closeList[v] = why
@@ -146,6 +159,6 @@ func (r *Relay) forward(v *visitor) {
 	s.SetWriteDeadline(time.Time{})
 	cancel()
 	stream := tunnel.NewStreamConn(s, q.LocalAddr(), q.RemoteAddr())
-	tunnel.Pipe(v.ctx, v.Conn, stream, func() { r.mu.Lock(); v.last = time.Now(); r.mu.Unlock() })
+	tunnel.Pipe(v.ctx, v.Conn, stream, v.progress)
 	r.finish(v, visit.Reason{})
 }
