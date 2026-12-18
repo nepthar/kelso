@@ -267,6 +267,15 @@ def history():
       key + 'gw_requests_total{app="jellyfin",class="2xx"}': [
         {"t": t, "v": 0.2 + 0.1 * w} for t, w in wave
       ],
+      key + 'gw_requests_total{app="immich",class="2xx"}': [
+        {"t": t, "v": 0.15 * (2 - w)} for t, w in wave
+      ],
+      key + 'gw_throttled_total{app="mealie"}': [
+        {"t": t, "v": 0.02 * (t // 300 % 11 == 0)} for t, _ in wave
+      ],
+      key + 'gw_sign_in_attempts_total{kind="app",outcome="ok"}': [
+        {"t": t, "v": 0.005 * (t // 300 % 5 == 0)} for t, _ in wave
+      ],
       key + 'gw_sign_in_attempts_total{kind="domain_account",outcome="wrong"}': [
         {"t": t, "v": 0.01 * (t // 300 % 7 == 0)} for t, _ in wave
       ],

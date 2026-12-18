@@ -100,31 +100,34 @@ HISTORY = {
 }
 
 
-def test_status_page_with_and_without_kelsod_history(gateway, admin, visitor):
+def test_live_page_with_and_without_kelsod_history(gateway, admin, visitor):
   setup_mealie(gateway)
   gateway.metrics.count([row(cls="5xx")], time.time())
   asyncio.run(gateway.metrics.flush(time.time()))
   post_password(visitor, forward_auth(visitor, MEALIE_HOST), "wrong")
 
   page = admin.get("/admin/status").text
-  assert "History needs kelsod." in page
-  assert "10.0.0.9" in admin.get("/admin/live").text and "100.0%" in page
+  live = admin.get("/admin/live").text
+  assert "History needs kelsod." in live and "History" not in page
+  assert "10.0.0.9" in live and "100.0%" in page
   assert "Auth Log" in page and "Failed" in page
   assert "domain account" in page and "mealie" in page
 
   gateway.metrics._app_id = "net.klso.kelso-gw"
   gateway.metrics.fetch = lambda: HISTORY
-  page = admin.get("/admin/status").text
-  assert "History needs kelsod." not in page
-  assert 'points="0.0,75.0 3.5,0.0"' in page
-  assert 'data-since="1000" data-until="87400"' in page
-  assert "peak 4" in page
-  assert "Throttled a second" in page and "peak 0.5" in page
-  assert '<polyline class="s0" points="0.0,100.0 3.5,0.0"/>' in page
-  assert '<span class="s0">mealie</span>' in page and ">wiki<" not in page
+  live = admin.get("/admin/live").text
+  assert "History needs kelsod." not in live
+  # Stacked: mealie's band sits on the unrouted requests' one.
+  assert '<polygon class="s0" points="0.0,100.0 3.5,50.0 3.5,100.0 0.0,100.0"/>' in live
+  assert '<polygon class="s1" points="0.0,75.0 3.5,0.0 3.5,50.0 0.0,100.0"/>' in live
+  assert 'data-since="1000" data-until="87400"' in live
+  assert "peak 4" in live
+  assert "Throttled a second" in live and "peak 0.5" in live
+  assert '<polygon class="s0" points="0.0,100.0 3.5,0.0 3.5,100.0 0.0,100.0"/>' in live
+  assert '<span class="s1">mealie</span>' in live and ">wiki<" not in live
 
   gateway.metrics.fetch = lambda: {**HISTORY, "metrics": {}}
-  assert "None throttled" in admin.get("/admin/status").text
+  assert "None throttled" in admin.get("/admin/live").text
 
 
 def test_a_graph_with_one_reading_shows_its_number():

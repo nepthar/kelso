@@ -1,10 +1,12 @@
 {% extends "frame.html" %}
+{% from "macros.html" import graph %}
 {% from "shared.html" import card, empty, command %}
 {% block toolbar %}{% for value, label in [("all", "All"), ("allowed", "Allowed"), ("denied", "Denied")] %}{{ command(label, "/admin/live?show=" ~ value, default=show == value) }}{% endfor %}{% endblock %}
 {% block content %}
-<div class="pair">
+<div class="live-top">
+<div class="stack">
 {% call card("Route traffic", note="Response bytes per second") %}
-<div class="scroll"><table id="route-traffic">
+<div class="scroll rows-8"><table id="route-traffic">
   <thead><tr>
   {% for key, label in [("host", "Host"), ("rate", "Bytes/sec"), ("app", "App"), ("state", "Access")] %}
     <th{% if key == "rate" %} class="rate" aria-sort="descending"{% endif %}><button type="button" class="link" data-sort="{{ key }}">{{ label }}</button></th>
@@ -15,7 +17,7 @@
 {% endcall %}
 {% call card("Top addresses", note="Most requests, last 24 hours. Errors are 500 or more.") %}
 {% if top_addresses %}
-<div class="scroll"><table>
+<div class="scroll rows-8"><table>
   <thead><tr><th>Address</th><th class="num">Requests</th><th class="num">Errors</th></tr></thead>
   <tbody>
   {% for a in top_addresses %}
@@ -25,6 +27,14 @@
 </table></div>
 {% else %}
 {{ empty("No requests yet.") }}
+{% endif %}
+{% endcall %}
+</div>
+{% call card("History", note="The last 24 hours, by app") %}
+{% if history %}
+<div class="graphs tall" data-since="{{ history.since }}" data-until="{{ history.until }}">{% for g in history.graphs %}{{ graph(g) }}{% endfor %}</div>
+{% else %}
+{{ empty("History needs kelsod.") }}
 {% endif %}
 {% endcall %}
 </div>
@@ -41,4 +51,6 @@
 {% block scripts %}
 <script type="module" src="{{ asset('js/poll.js') }}"></script>
 <script type="module" src="{{ asset('js/requests.js') }}"></script>
+<script type="module" src="{{ asset('js/graphs.js') }}"></script>
+<script type="module" src="{{ asset('js/history.js') }}"></script>
 {% endblock %}

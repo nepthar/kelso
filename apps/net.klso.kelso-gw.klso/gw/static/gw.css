@@ -190,3 +190,21 @@ table.rows tr.pick:hover td { background: var(--strip); }
 #rule-traffic td:last-child { white-space: nowrap; }
 #route-traffic :is(th, td):not(:first-child) { width: 1%; }
 #rule-traffic td.path { word-break: normal; overflow-wrap: anywhere; min-width: 26ch; }
+
+/* --- Live: tables on the left, a day of history on the right ---------------- */
+.live-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 10px; align-items: start; }
+.stack { display: grid; gap: 10px; min-width: 0; }
+/* Eight rows and the heading; the rest scroll. */
+.rows-8 { max-height: 236px; overflow-y: auto; }
+.rows-8 th { position: sticky; top: 0; z-index: 1; background: var(--panel); }
+.graphs.tall { grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 10px 12px; }
+.graphs.tall .graph-plot { height: 96px; }
+.graph-plot polygon { fill: var(--ink); stroke: none; opacity: .8; }
+.graph-plot polygon.s1 { fill: var(--danger); }
+.graph-plot polygon.s2 { fill: var(--warning); }
+.graph-plot polygon.s3 { fill: var(--ok); }
+.graph-plot polygon.s4 { fill: var(--attention); }
+.graph-plot polygon.s5 { fill: var(--off); }
+.graph-key span::before { height: 8px; }
+#route-traffic td.name { width: auto; max-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rows-8 td { height: 26px; }

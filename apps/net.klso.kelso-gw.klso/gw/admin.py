@@ -417,7 +417,6 @@ def build_admin(gw) -> FastAPI:
       ],
       minute=gw.metrics.minute(now),
       auth_log=list(gw.metrics.auth_log()),
-      history=None if partial else await asyncio.to_thread(gw.metrics.history),
     )
 
   @admin.get("/admin/live")
@@ -429,6 +428,7 @@ def build_admin(gw) -> FastAPI:
       block=None,
       show=show,
       top_addresses=store.top_addresses(int(time.time() - 86400) // 3600 * 3600),
+      history=await asyncio.to_thread(gw.metrics.history),
     )
 
   @admin.get("/admin/live/requests")

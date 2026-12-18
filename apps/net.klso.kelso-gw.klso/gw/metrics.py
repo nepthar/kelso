@@ -34,14 +34,15 @@ class Minute(NamedTuple):
 
 
 # Under two readings there is no `line`; `only` holds the one reading, if any.
-# A graph by app has `series` instead: (app, line) for each app that was ever
-# above zero, against one shared peak.
+# A stacked graph has `series` instead: (name, band) for each that was ever
+# above zero, the bands adding up to one shared peak.
 class Graph(NamedTuple):
   title: str
   line: str
   peak: float
   only: float | None = None
   series: list[tuple[str, str]] | None = None
+  stacked: bool = False
 
 
 class History(NamedTuple):
@@ -256,14 +257,14 @@ class Metrics:
       since, until = reply["since"], reply["until"]
       metrics = reply["metrics"]
       graphs = [
-        _graph(title, _sum(metrics, prefix, name), since, until)
-        for title, name in (
-          ("Requests a second", "gw_requests_total"),
-          ("Sign-in attempts a second", "gw_sign_in_attempts_total"),
+        _graph_stacked(title, _by_label(metrics, prefix, name, label), since, until)
+        for title, name, label in (
+          ("Requests a second", "gw_requests_total", "app"),
+          # Sign-in attempts are not counted by app: by what was signed in to.
+          ("Sign-in attempts a second", "gw_sign_in_attempts_total", "kind"),
+          ("Throttled a second", "gw_throttled_total", "app"),
         )
       ]
-      by_app = _by_app(metrics, prefix, "gw_throttled_total")
-      graphs.append(_graph_by("Throttled a second", by_app, since, until))
       return History(since, until, graphs)
     except Exception as e:
       log.info("no history from kelsod: %s", e)
@@ -280,25 +281,35 @@ def _sum(metrics: dict, prefix: str, name: str) -> list[tuple[int, float]]:
   return sorted(buckets.items())
 
 
-def _by_app(metrics: dict, prefix: str, name: str) -> dict[str, list]:
-  found: dict[str, list] = {}
+def _by_label(metrics: dict, prefix: str, name: str, label: str) -> dict[str, dict]:
+  found: dict[str, dict[int, float]] = {}
   for key, points in metrics.items():
     series, _, labels = key.removeprefix(prefix).partition("{")
-    if series != name or not (app := re.search(r'app="([^"]*)"', labels)):
+    if series != name or not (value := re.search(label + r'="([^"]*)"', labels)):
       continue
-    found.setdefault(app[1], []).extend((p["t"], p["v"]) for p in points)
-  return {app: sorted(points) for app, points in found.items()}
+    buckets = found.setdefault(value[1].replace("_", " "), {})
+    for p in points:
+      buckets[p["t"]] = buckets.get(p["t"], 0.0) + p["v"]
+  return found
 
 
-def _graph_by(title, by_app: dict[str, list], since, until) -> Graph:
-  shown = {
-    app: points
-    for app, points in sorted(by_app.items())
-    if len(points) > 1 and any(v for _, v in points)
-  }
-  peak = max((v for points in shown.values() for _, v in points), default=0.0)
-  series = [(app, _line(points, peak, since, until)) for app, points in shown.items()]
-  return Graph(title, "", peak, series=series)
+# One filled band for each series that was ever above zero, each on top of the
+# ones before it, so the top edge is the total.
+def _graph_stacked(title, by: dict[str, dict], since, until) -> Graph:
+  shown = {name: b for name, b in sorted(by.items()) if any(b.values())}
+  times = sorted({t for b in shown.values() for t in b})
+  if len(times) < 2:
+    return Graph(title, "", 0.0, series=[], stacked=True)
+  peak = max(sum(b.get(t, 0.0) for b in shown.values()) for t in times)
+  floor = [0.0] * len(times)
+  series = []
+  for name, b in shown.items():
+    top = [low + b.get(t, 0.0) for low, t in zip(floor, times)]
+    up = _line(list(zip(times, top)), peak, since, until)
+    down = _line(list(zip(times, floor))[::-1], peak, since, until)
+    series.append((name, f"{up} {down}"))
+    floor = top
+  return Graph(title, "", peak, series=series, stacked=True)
 
 
 def _line(points, peak, since, until) -> str:

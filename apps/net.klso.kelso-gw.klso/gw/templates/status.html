@@ -1,24 +1,11 @@
 {% extends "frame.html" %}
-{% from "macros.html" import graph %}
 {% from "shared.html" import card, empty %}
 {% block headnote %}<span id="refresh-stamp">Updates every 5 seconds</span>{% endblock %}
 {% block content %}
 <div id="status-now">{% include "status_now.html" %}</div>
-<details class="more"><summary>History · last 24 hours</summary>
-{% call card("History", note="The last 24 hours, as kelso collected them") %}
-{% if history %}
-<div class="graphs" data-since="{{ history.since }}" data-until="{{ history.until }}">{% for g in history.graphs %}{{ graph(g) }}{% endfor %}</div>
-{% else %}
-{{ empty("History needs kelsod.") }}
-{% endif %}
-{% endcall %}
-
-</details>
 <form id="end-session" method="post" data-confirm="" data-action="End session" hidden></form>
 {% endblock %}
 {% block scripts %}
 <script type="module" src="{{ asset('js/poll.js') }}"></script>
 <script type="module" src="{{ asset('js/status.js') }}"></script>
-<script type="module" src="{{ asset('js/graphs.js') }}"></script>
-<script type="module" src="{{ asset('js/history.js') }}"></script>
 {% endblock %}

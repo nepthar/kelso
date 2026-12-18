@@ -55,11 +55,11 @@
 {% if g.series is not none -%}
 <figcaption><span>{{ g.title }}</span>{% if g.series %}<span class="mono muted">peak {{ "%.3g" | format(g.peak) }}</span>{% endif %}</figcaption>
 {% if g.series -%}
-<div class="track-plot graph-plot"><svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">{% for app, line in g.series %}<polyline class="s{{ loop.index0 % 6 }}" points="{{ line }}"/>{% endfor %}</svg><span class="cursor"></span></div>
-<div class="graph-axis"><span>24 hours ago</span><span>now</span></div>
-<div class="graph-key">{% for app, line in g.series %}<span class="s{{ loop.index0 % 6 }}">{{ app }}</span>{% endfor %}</div>
+<div class="track-plot graph-plot"><svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">{% for name, band in g.series %}<polygon class="s{{ loop.index0 % 6 }}" points="{{ band }}"/>{% endfor %}</svg><span class="cursor"></span></div>
+<div class="graph-axis"><span>24 hours ago</span><span class="graph-when"></span><span>now</span></div>
+<div class="graph-key">{% for name, band in g.series %}<span class="s{{ loop.index0 % 6 }}">{{ name }}</span>{% endfor %}</div>
 {%- else -%}
-<div class="graph-plot graph-lone"><span class="muted">None throttled</span></div>
+<div class="graph-plot graph-lone"><span class="muted">{{ "None throttled" if "Throttled" in g.title else "None yet" }}</span></div>
 {%- endif %}
 {%- elif g.line -%}
 <figcaption><span>{{ g.title }}</span><span class="mono muted">peak {{ "%.3g" | format(g.peak) }}</span></figcaption>
