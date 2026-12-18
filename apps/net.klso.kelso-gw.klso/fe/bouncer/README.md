@@ -7,18 +7,39 @@ redirects only published names.
 
 ## Running the relay
 
-Settings builds the relay from the `latest` release. When testing an unreleased
-gateway, build the matching relay here with `docker build -t bouncer .` and use
-the run portion of the Settings command. To build without Docker, run
-`go build -o bouncer .` here. Give the executable permission to bind ports
-80 and 443 and supply the gateway's key in `BOUNCER_KEY`. Run `./bouncer`.
-Use `-slots` to change capacity, `-quic :43011` to listen on another UDP port,
-or `-verbose` to log each visitor.
+On a dedicated Linux VPS with systemd 250 or newer, use the systemd command
+under **Settings → Relay**. It builds the `latest` release with Git and Go
+and installs `bouncer.service` using sudo. Allow TCP 80 and 443 and UDP 43010.
+Stop any other relay on those ports first.
 
-Anyone with the key can replace the connected gateway. Change the key in
-Settings and rerun the setup command if it leaks. A replacement takes over
-immediately. The displaced gateway waits five minutes before reconnecting.
-Update both ends together. The wire protocol is `bouncer/5`.
+For an unreleased gateway, run these commands in this directory from the
+matching checkout. Go 1.21 or newer can download the toolchain in `go.mod`.
+On a small VPS you can also build on another machine for the target Linux
+architecture and copy `bouncer`, `bouncer.service` and `install.sh` together.
+
+```sh
+CGO_ENABLED=0 go build -p 1 -trimpath -ldflags="-s -w" -o bouncer .
+./install.sh
+```
+
+Paste the relay key from Settings when prompted. The installer encrypts it
+with this machine's host key in `/etc/credstore.encrypted/bouncer-key`.
+systemd supplies the credential at startup. The relay runs under a dynamic
+UID with only the capability to bind low ports. The service has a 128 MiB
+memory limit and no swap allowance for the default 256 slots. Raise the
+memory limit too if you increase `-slots`. Check the service and its logs with
+`systemctl status bouncer` and `sudo journalctl -u bouncer`.
+
+To upgrade without changing the key, build the new binary and run
+`./install.sh --keep-key`. To rotate, choose **New key** in Settings and run
+`./install.sh` again. Anyone with the key can replace the connected gateway.
+A replacement takes over immediately. The displaced gateway waits five minutes
+before reconnecting. Update both ends together. The wire protocol is `bouncer/5`.
+
+Settings also offers Docker. For an unreleased gateway, build the matching
+image with `docker build -t bouncer .` and use the run portion of the Docker
+command. Outside systemd, supply `BOUNCER_KEY` and permission to bind low
+ports. Use `-quic :43011` to change the UDP port or `-verbose` to log each visitor.
 
 ## Who gets in
 

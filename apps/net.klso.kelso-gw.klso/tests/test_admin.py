@@ -1012,6 +1012,9 @@ def test_the_relay_command_holds_a_key_that_can_be_replaced(
   first = gateway.store.settings["relay_key"]
   assert re.fullmatch(r"[0-9a-f]{64}", first)
   page = check_page(admin, "/admin/settings").text
+  setup = page.split('id="relay-systemd">')[1].split("</pre>")[0]
+  assert "./install.sh" in setup and first not in setup
+  assert f'Relay key <code class="select-all">{first}</code>' in page
   assert (
     f"BOUNCER_KEY={first} \\\n  bouncer</pre>" in page
   )
@@ -1021,7 +1024,8 @@ def test_the_relay_command_holds_a_key_that_can_be_replaced(
   assert second != first and fake_frontend.config["relay"]["key"] == second
   assert second not in caplog.text and "relay key replaced" in caplog.text
   page = admin.get("/admin/settings").text
-  assert second in page and first not in page and "self-signed" not in page
+  assert f'Relay key <code class="select-all">{second}</code>' in page
+  assert first not in page and "self-signed" not in page
 
   fake_frontend.self_signed = True
   asyncio.run(gateway.sync_frontend())

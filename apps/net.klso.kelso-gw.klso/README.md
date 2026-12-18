@@ -127,13 +127,13 @@ We recommend a dedicated VPS with **512 MiB of RAM** for the default
 256 simultaneous visitor connections. See [Bouncer's memory measurements](fe/bouncer/README.md#relay-memory-and-capacity)
 before raising the limit.
 
-1. On Settings, under Relay, open "Set up the relay machine" and run the
-   command it shows on the public machine, which needs Docker. The command holds
-   a key this gateway made: the relay takes only a gateway that has it, and the
-   gateway only a relay that has it. Allow TCP 80, TCP 443 and UDP 43010 in the
-   machine's firewall. [Bouncer's
-   README](fe/bouncer/README.md#running-the-relay) shows how to run it without
-   Docker.
+1. On Settings, under Relay, open "Set up the relay machine". On the VPS
+   allow TCP 80, TCP 443 and UDP 43010. We recommend Linux with systemd 250
+   or newer, sudo, Git and Go 1.21 or newer with toolchain downloads enabled.
+   Run the systemd command and paste the key at the prompt. The command builds
+   the latest release and installs a non-root service. Settings also has a
+   Docker alternative. Use only one. For an unreleased gateway, build the
+   matching checkout as described in [Bouncer's README](fe/bouncer/README.md#running-the-relay).
 2. Enter the gateway domain there and Save. On each connection the gateway
    looks up `_bouncer-check.<domain>` through the public DNS servers it uses
    for CAA and connects on UDP 43010. To dial a specific machine
@@ -155,9 +155,9 @@ before raising the limit.
 6. On Web Routes, turn on **Internet** for each route to publish. Nothing is offered
    to the relay before that.
 
-**New key** replaces the key, for instance if the command was seen by someone it
-should not have been. Run the new command on the relay machine after it: until
-then the two refuse each other and no visitor gets through. Anyone with the key can take
+**New key** replaces the key if someone else saw it or the Docker command.
+Repeat setup with the new key. Until then the two ends refuse each other and
+no relay visitor gets through. Anyone with the key can take
 over the relay and publish any name. The gateway checks certificates and CAA
 before it sends names to the relay.
 
