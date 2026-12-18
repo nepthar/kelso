@@ -28,6 +28,11 @@ const (
 	MaxFilters     = 64
 	MaxCIDRs       = 1024 // across all filters of a State
 	maxFilterID    = 64
+
+	streamReceiveWindow  = 256 << 10
+	connectionWindowUnit = 4 << 20
+	tunnelIdleTimeout    = 30 * time.Second
+	homeKeepAlivePeriod  = 10 * time.Second
 )
 
 type State struct {
@@ -50,21 +55,21 @@ type Report struct {
 }
 
 func QUICConfig(slots int, home bool) *quic.Config {
-	const window = 256 << 10
-	const unit = 4 << 20
 	// quic-go grants another connection window after a quarter is read.
-	total := uint64((slots*window*4+3*unit-1)/(3*unit)) * unit
+	usablePerUnit := connectionWindowUnit * 3 / 4
+	units := (slots*streamReceiveWindow + usablePerUnit - 1) / usablePerUnit
+	total := uint64(units) * connectionWindowUnit
 	c := &quic.Config{
 		MaxIncomingStreams:             1,
 		MaxIncomingUniStreams:          -1,
-		MaxIdleTimeout:                 30 * time.Second,
-		InitialStreamReceiveWindow:     window,
-		MaxStreamReceiveWindow:         window,
+		MaxIdleTimeout:                 tunnelIdleTimeout,
+		InitialStreamReceiveWindow:     streamReceiveWindow,
+		MaxStreamReceiveWindow:         streamReceiveWindow,
 		InitialConnectionReceiveWindow: total,
 		MaxConnectionReceiveWindow:     total,
 	}
 	if home {
-		c.KeepAlivePeriod = 10 * time.Second
+		c.KeepAlivePeriod = homeKeepAlivePeriod
 		c.MaxIncomingStreams = MaxSlots
 	}
 	return c
