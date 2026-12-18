@@ -89,8 +89,9 @@ func (r *Relay) QUICAddr() string { return r.quic.Addr().String() }
 
 func (r *Relay) HasRoute(name string) bool {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.state != nil && slices.Contains(r.state.Names, name)
+	state := r.state
+	r.mu.Unlock()
+	return state != nil && slices.Contains(state.Names, name)
 }
 
 func (r *Relay) Run(parent context.Context) error {
@@ -227,12 +228,7 @@ func (r *Relay) replace(leaving, next *quic.Conn) {
 	old := r.home
 	r.home, r.state = next, nil
 	r.owed = 0
-	var lost []*visitor
-	for v := range r.visitors {
-		if !v.started.IsZero() {
-			lost = append(lost, v)
-		}
-	}
+	lost := r.activeVisitorsLocked()
 	r.mu.Unlock()
 	for _, v := range lost {
 		r.finish(v, visit.NoHome)
@@ -276,15 +272,16 @@ func (r *Relay) reports(q *quic.Conn, s *quic.Stream, updates chan struct{}) {
 		if r.owed > 0 {
 			r.owed--
 		}
-		if r.owed > 0 {
+		more := r.owed > 0
+		p.Slots, p.Visitors = r.cfg.Slots, r.active
+		r.pending = emptyReport()
+		r.mu.Unlock()
+		if more {
 			select {
 			case updates <- struct{}{}:
 			default:
 			}
 		}
-		p.Slots, p.Visitors = r.cfg.Slots, r.active
-		r.pending = emptyReport()
-		r.mu.Unlock()
 		last = p.Visitors
 		s.SetWriteDeadline(time.Now().Add(5 * time.Second))
 		if err := tunnel.WriteMessage(s, p); err != nil {

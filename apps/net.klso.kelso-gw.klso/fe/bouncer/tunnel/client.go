@@ -86,10 +86,10 @@ func (c *Client) Set(s State) error {
 
 func (c *Client) Status() Status {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	s := c.status
 	s.Closed = maps.Clone(s.Closed)
 	s.Dropped = maps.Clone(s.Dropped)
+	c.mu.Unlock()
 	s.Sent = slices.Clone(s.Sent)
 	return s
 }

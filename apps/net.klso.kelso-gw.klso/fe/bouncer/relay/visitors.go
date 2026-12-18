@@ -34,10 +34,11 @@ func (v *visitor) progress() {
 func (r *Relay) add(c net.Conn) *visitor {
 	v := &visitor{Conn: c}
 	v.IP = c.RemoteAddr().(*net.TCPAddr).AddrPort().Addr().Unmap()
-	r.mu.Lock()
+	address := visit.Address(v.IP)
 	var u visit.Usage
+	r.mu.Lock()
 	for other := range r.visitors {
-		same := visit.Address(v.IP).Contains(other.IP)
+		same := address.Contains(other.IP)
 		if same {
 			u.Open++
 		}
@@ -103,24 +104,31 @@ func (r *Relay) finish(v *visitor, why visit.Reason) {
 	}
 }
 
-func (r *Relay) sweep(now time.Time) {
-	r.mu.Lock()
-	closeList := map[*visitor]visit.Reason{}
+// Once routed, only the atomic activity timestamp changes.
+func (r *Relay) activeVisitorsLocked() []*visitor {
+	active := make([]*visitor, 0, r.active)
 	for v := range r.visitors {
-		if v.started.IsZero() {
-			continue
-		}
-		why := visit.NoHome
-		if r.state != nil {
-			why = visit.ToClose(v.Visitor, *r.state, now.Sub(v.started)-time.Duration(v.last.Load()))
-		}
-		if why != (visit.Reason{}) {
-			closeList[v] = why
+		if !v.started.IsZero() {
+			active = append(active, v)
 		}
 	}
+	return active
+}
+
+func (r *Relay) sweep(now time.Time) {
+	r.mu.Lock()
+	state, active := r.state, r.activeVisitorsLocked()
 	r.mu.Unlock()
-	for v, why := range closeList {
-		r.finish(v, why)
+
+	for _, v := range active {
+		why := visit.NoHome
+		if state != nil {
+			idle := now.Sub(v.started) - time.Duration(v.last.Load())
+			why = visit.ToClose(v.Visitor, *state, idle)
+		}
+		if why != (visit.Reason{}) {
+			r.finish(v, why)
+		}
 	}
 }
 
