@@ -57,10 +57,24 @@
 <div class="card-buttons"><button class="default">Save</button></div>
 </form>
 <details class="card-body fold"{{ " open" if not relay_set }}><summary>Set up the relay machine</summary>
-<p>On a public machine with Docker, such as a small VPS, allow TCP 80, TCP 443 and UDP 43010 in. Run this there, then save <code>{{ domain }}</code> above. {% if not self_signed %}Add the CAA record below before pointing{% else %}Point{% endif %} <code>*.{{ domain }}</code> at the machine in public DNS. Your own network’s DNS can still point it here.</p>
+<p>On a dedicated Linux VPS, allow TCP 80, TCP 443 and UDP 43010 in. Choose one setup below. Stop any previous relay using these ports before switching.</p>
+<p><b>systemd 250 or newer</b> (recommended). Install Git, Go 1.21 or newer and sudo. Run this on the VPS to build the latest release. Paste the relay key when asked.</p>
+<pre class="select-all" id="relay-systemd">(
+  set -e
+  src=$(mktemp -d)
+  trap 'rm -rf "$src"' EXIT
+  git clone --depth 1 --branch latest https://github.com/nepthar/kelso.git "$src"
+  cd "$src/apps/net.klso.kelso-gw.klso/fe/bouncer"
+  CGO_ENABLED=0 go build -p 1 -trimpath -ldflags="-s -w" -o bouncer .
+  ./install.sh
+)</pre>
+<p>Relay key <code class="select-all">{{ relay_key }}</code></p>
+<details><summary>Use Docker instead</summary>
 <pre class="select-all">{{ relay_command }}</pre>
-<p class="muted">{% if self_signed %}This gateway's certificates are self-signed. {% endif %}Treat the command like a password. Anyone with the key can take over this relay and publish any name until you replace the key.</p>
-<form method="post" action="/admin/settings/relay-key" data-confirm="Make a new relay key? The relay stops carrying visitors until you run the new command on it."><button>New key</button></form>
+</details>
+<p>Save <code>{{ domain }}</code> above. {% if not self_signed %}Add the CAA record below before pointing{% else %}Point{% endif %} <code>*.{{ domain }}</code> at the machine in public DNS. Your own network’s DNS can still point it here.</p>
+<p class="muted">{% if self_signed %}This gateway's certificates are self-signed. {% endif %}Keep the relay key and Docker command private. Anyone with the key can take over this relay and publish any name until you replace the key.</p>
+<form method="post" action="/admin/settings/relay-key" data-confirm="Make a new relay key? The relay stops carrying visitors until you repeat setup with the new key."><button>New key</button></form>
 </details>
 {% if relay_status and relay_status.names %}
 <div class="card-body">

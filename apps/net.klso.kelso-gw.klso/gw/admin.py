@@ -869,6 +869,7 @@ def build_admin(gw) -> FastAPI:
       direct_internet=bool(store.settings.get("direct_internet")),
       relay_set=bool(saved_relay),
       relay_address=saved_relay if relay_address is None else relay_address,
+      relay_key=store.settings["relay_key"],
       relay_command=_relay_command(store.settings["relay_key"]),
       self_signed=self_signed,
       relay_status=relay_status,
