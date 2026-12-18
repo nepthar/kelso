@@ -7,8 +7,8 @@
 <div class="card-body">
 <p>Your own network keeps working through every step here. Start at the top and stop when things are quiet.</p>
 <ol>
-  <li><b>Stop the flow.</b> On <a href="/admin/web-routes">Internet Routes</a>, press <b>Stop new connections</b>. No one new gets in from the internet; connections already open carry on.</li>
-  <li><b>Cut off one app at once.</b> Turn its <b>Internet</b> switch off on <a href="/admin/web-routes">Internet Routes</a>. That ends its open internet connections immediately. Its address on your network is not affected.</li>
+  <li><b>Turn the internet off.</b> On <a href="/admin/web-routes">Internet Routes</a>, press <b>Turn internet off</b>. Everyone coming in from the internet is cut off at once, people you know included, through every way in. Each app's Internet switch is kept for when you turn it back on.</li>
+  <li><b>Or cut off one app.</b> Turn its <b>Internet</b> switch off on <a href="/admin/web-routes">Internet Routes</a>. That ends its open internet connections immediately. Its address on your network is not affected.</li>
   <li><b>See who it is.</b> <a href="/admin/live?show=denied">Live, Denied</a> lists the requests being turned away, and <a href="/admin/status">Status</a> lists the latest sign-in attempts.</li>
   <li><b>Block them.</b> Click a request on Live, or press New rule on <a href="/admin/rules">Rules</a>, and block the address. A block for 24 hours is usually enough.</li>
   <li><b>If someone may have got in.</b> On <a href="/admin/status">Status</a>, end any visitor session you do not recognise. On <a href="/admin/domain-accounts">Domain accounts</a>, deactivate the account or change its password.</li>
@@ -68,9 +68,9 @@
 {% call card("What stopping does not do", id="stopping") %}
 <div class="card-body">
 <ul>
-  <li>Stop new connections and the Internet switches do not sign anyone out. Sign-ins resume when you open things again; end sessions on Status to remove them.</li>
+  <li>Turning the internet off, or an Internet switch off, does not sign anyone out. Sign-ins resume when you open things again; end sessions on Status to remove them.</li>
   <li>They do not revoke an app's own tokens on a phone or TV.</li>
-  <li>Stop new connections and the limit act on the relay only. A web gateway or direct connections stay as they are: use the app's Internet switch to close every way in.</li>
+  <li>The limit acts on the relay only. A web gateway or direct connections are not counted or limited: turning the internet off closes every way in.</li>
   <li><code>kelso stop</code> on an app removes its routes and can end its gateway sign-ins. Pausing a host on Local Routes keeps them.</li>
 </ul>
 </div>

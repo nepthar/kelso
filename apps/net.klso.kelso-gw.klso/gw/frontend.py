@@ -58,7 +58,8 @@ def config_document(
           "ask": allowed.auth or bool(sign_in.login_paths),
           "auth": allowed.auth,
           "take": list(sign_in.header_names),
-          "internet": allowed.internet,
+          # The operator's one switch for the whole internet overrides each host's.
+          "internet": allowed.internet and not settings.get("internet_off"),
         }
       )
   return {
@@ -84,10 +85,7 @@ def relay_document(settings: dict) -> dict | None:
   if not settings.get("relay_address"):
     return None
   relay = {"address": settings["relay_address"], "key": settings["relay_key"]}
-  # 0 lets the open connections finish and takes no new one.
-  if settings.get("relay_hold"):
-    relay["limit"] = 0
-  elif settings.get("relay_limit"):
+  if settings.get("relay_limit"):
     relay["limit"] = int(settings["relay_limit"])
   return relay
 

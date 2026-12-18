@@ -55,7 +55,7 @@ if (requests) {
     link.rel = "noopener noreferrer";
     const name = cell("", "name");
     name.append(link);
-    tr.append(name, cell("", "mono rate"), cell(""), cell(""), cell("", "mono muted"), cell(""));
+    tr.append(name, cell("", "mono rate"), cell(""), cell(""));
     byHost.set(host, tr);
     return tr;
   }
@@ -73,7 +73,7 @@ if (requests) {
       (!selection.isCollapsed && traffic.contains(selection.anchorNode));
     latest.forEach((r, i) => {
       const tr = byHost.get(r.host) || routeRow(r.host);
-      const values = [r.rate == null ? "—" : number.format(r.rate), r.app, r.state || "—", r.destination, r.maker || "—"];
+      const values = [r.rate == null ? "—" : number.format(r.rate), r.app, r.state || "—"];
       values.forEach((text, j) => {
         const td = tr.cells[j + 1];
         if (td.textContent !== text) td.textContent = text;
@@ -119,7 +119,9 @@ if (requests) {
                 Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) > 4) return;
             selection.removeAllRanges();
           }
-          document.dispatchEvent(new CustomEvent("block-like", { detail: r }));
+          // Rules picks this up and starts a rule from it.
+          sessionStorage.setItem("rule-like", JSON.stringify(r));
+          location.href = "/admin/rules";
         });
       }
       body.prepend(tr);
@@ -127,7 +129,7 @@ if (requests) {
     while (body.rows.length > KEEP) body.deleteRow(-1);
     requests.hidden = !body.rows.length;
     empty.hidden = !requests.hidden;
-    stamp.textContent = "Updated " + new Date().toLocaleTimeString();
+    stamp.hidden = true;
   }
   window.poll(async (signal) => {
     if (document.hidden) { previous = null; return; }
@@ -137,6 +139,7 @@ if (requests) {
       previous = null;
       if (!signal.aborted) {
         stamp.textContent = "Unable to refresh traffic. Retrying…";
+        stamp.hidden = false;
         for (const r of latest) r.rate = null;
         renderTraffic();
       }

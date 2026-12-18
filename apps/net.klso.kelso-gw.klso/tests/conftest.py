@@ -51,6 +51,11 @@ def matches(when: dict, r: dict) -> bool:
   )
 
 
+# The conditions of `when` that r meets, by name.
+def met(when: dict, r: dict) -> list[str]:
+  return [key for key in when if key != "path_is" and matches({key: when[key], "path_is": when.get("path_is")}, r)]
+
+
 def shows(show: str, r: dict) -> bool:
   return show == "all" or (r["status"] in (401, 403, 421, 429)) == (show == "denied")
 
@@ -124,6 +129,17 @@ class FakeFrontend:
         "addresses": len({r["client"] for r in hit}),
         "hosts": dict(Counter(r["host"] for r in hit)),
         "sample": hit[::-1][:20],
+      }
+    if (method, path) == ("POST", "/rules/test"):
+      if self.refusal:
+        return 400, {"error": self.refusal}
+      when = payload["when"]
+      seen = [r for r in self.requests if r["blockable"]][-1000:]
+      return 200, {
+        "requests": [
+          r | {"met": met(when, r), "match": bool(when) and matches(when, r)}
+          for r in seen
+        ]
       }
     if (method, path) == ("POST", "/drain"):
       acked = payload["ack"] == self.batch and self.sent

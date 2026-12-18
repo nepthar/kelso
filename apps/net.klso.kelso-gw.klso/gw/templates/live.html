@@ -1,26 +1,25 @@
 {% extends "frame.html" %}
-{% from "macros.html" import block_dialog %}
 {% from "shared.html" import card, empty, command %}
 {% block toolbar %}{% for value, label in [("all", "All"), ("allowed", "Allowed"), ("denied", "Denied")] %}{{ command(label, "/admin/live?show=" ~ value, default=show == value) }}{% endfor %}{% endblock %}
 {% block content %}
-{% call card("Route traffic", note="Response bytes per second · updates every second") %}
+<div class="pair">
+{% call card("Route traffic", note="Response bytes per second") %}
 <div class="scroll"><table id="route-traffic">
   <thead><tr>
-  {% for key, label in [("host", "Host"), ("rate", "Bytes/sec"), ("app", "App"), ("state", "Access"), ("destination", "Destination"), ("maker", "Made by")] %}
+  {% for key, label in [("host", "Host"), ("rate", "Bytes/sec"), ("app", "App"), ("state", "Access")] %}
     <th{% if key == "rate" %} class="rate" aria-sort="descending"{% endif %}><button type="button" class="link" data-sort="{{ key }}">{{ label }}</button></th>
   {% endfor %}
   </tr></thead>
   <tbody></tbody>
 </table></div>
 {% endcall %}
-<details class="more"><summary>Top addresses · last 24 hours</summary>
-{% call card("Top addresses, last 24 hours", note="The 10 that made the most requests. Errors are responses of 500 or more.") %}
+{% call card("Top addresses", note="Most requests, last 24 hours. Errors are 500 or more.") %}
 {% if top_addresses %}
 <div class="scroll"><table>
-  <thead><tr><th>Address</th><th>Requests</th><th>Errors</th></tr></thead>
+  <thead><tr><th>Address</th><th class="num">Requests</th><th class="num">Errors</th></tr></thead>
   <tbody>
   {% for a in top_addresses %}
-  <tr><td class="name" data-address>{{ a.address }}</td><td class="mono">{{ a.requests }}</td><td class="mono">{{ a.errors }}</td></tr>
+  <tr><td class="name" data-address>{{ a.address }}</td><td class="mono num">{{ a.requests }}</td><td class="mono num">{{ a.errors }}</td></tr>
   {% endfor %}
   </tbody>
 </table></div>
@@ -28,9 +27,9 @@
 {{ empty("No requests yet.") }}
 {% endif %}
 {% endcall %}
-</details>
-{% call card("Requests", note="The last 100, live from the frontend, newest first. Click one from the internet to block requests like it. Denied: the gateway turned it away, the app answered 401, 403, 421 or 429, or it was to a login path. The admin page's own requests are left out.") %}
-<p class="card-body muted" id="requests-stamp">Connecting…</p>
+</div>
+{% call card("Requests", note="The last 100, live from the frontend, newest first. Click one from the internet to start a rule from it. Denied: the gateway turned it away, the app answered 401, 403, 421 or 429, or it was to a login path. The admin page's own requests are left out.") %}
+<p class="card-body muted" id="requests-stamp" hidden></p>
 <div class="scroll"><table id="requests" class="rows" data-from="/admin/live/requests?show={{ show }}" hidden>
   <thead><tr><th>Time</th><th>Address</th><th>From</th><th>Host</th><th>Request</th><th>Status</th><th>Took</th><th>Blocked by</th></tr></thead>
   <tbody></tbody>
@@ -39,10 +38,7 @@
 {% endcall %}
 {% endblock %}
 
-{% block dialogs %}{{ block_dialog(block, show=show) }}{% endblock %}
-
 {% block scripts %}
 <script type="module" src="{{ asset('js/poll.js') }}"></script>
-<script type="module" src="{{ asset('js/block.js') }}"></script>
 <script type="module" src="{{ asset('js/requests.js') }}"></script>
 {% endblock %}

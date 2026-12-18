@@ -21,15 +21,22 @@ td > form:has(button.switch) { display: inline-flex; vertical-align: middle; mar
 .toolbar form { display: contents; }
 
 :is(.web-routes, .local-routes) :is(td.name, td.hosts, td.mono) { white-space: normal; overflow-wrap: anywhere; }
-.web-routes :is(th:nth-child(n+2):nth-child(-n+5), td:not(.name, .hosts)) { width: 1%; text-align: center; }
+/* An app's name spans its routes, so rows are not striped: a line parts the apps. */
+:is(.web-routes, .local-routes) tbody tr { background: none; }
+:is(.web-routes, .local-routes) tbody td { border-bottom: 0; }
+:is(.web-routes, .local-routes) tbody tr.app-first:not(:first-child) td { border-top: 1px solid var(--line); }
+:is(.web-routes, .local-routes) td.name:has(> .app-icon) { vertical-align: top; padding-top: 6px; }
+:is(.web-routes, .local-routes) td > .app-icon { top: 4px; margin-top: 0; }
+/* App and host take the room; the four narrow columns are one width each. */
+.web-routes { table-layout: fixed; }
+.web-routes th:first-child { width: 30%; }
+.web-routes th:nth-child(n+3) { width: 92px; }
+.web-routes :is(th:nth-child(n+3), td:not(.name, .hosts)) { text-align: center; }
 .local-routes td.name.wrap { min-width: 11ch; }
-/* The app name spans its routes. */
 .local-routes td.name.wrap:first-child,
-.web-routes td.route-health:first-child { padding-left: 8px; }
+.web-routes td.hosts:first-child { padding-left: 8px; }
 @media (min-width: 1150px) { .local-routes td.mono { min-width: calc(33ch + 16px); } }
 .local-routes :is(th:nth-child(3), th:nth-child(4), .route-health, .route-auth) { width: 1%; text-align: center; }
-.web-routes th:first-child { width: 35%; }
-.web-routes th:nth-child(2) { min-width: 74px; }
 :is(.web-routes, .local-routes) td > form:has(button.switch) { margin: 0; }
 #route-details { overflow-wrap: anywhere; }
 .route-info { display: contents; }
@@ -91,13 +98,6 @@ a.app-main:hover { background: var(--strip); }
 table.rows tr.pick { cursor: pointer; }
 table.rows tr.pick:hover td { background: var(--strip); }
 
-/* --- the block dialog ------------------------------------------------------ */
-.condition > label { display: flex; align-items: center; gap: 6px; }
-dialog .condition .field-row select { flex: none; width: auto; }
-.condition .field-row input { flex: 1; }
-.preview { display: flex; flex-direction: column; gap: 4px; padding-top: 6px; border-top: 1px solid var(--strip); overflow-wrap: anywhere; }
-.preview .sample { margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--ink-2); }
-
 [data-short] { white-space: nowrap; user-select: all; }
 [data-short] > span { font-size: 0; }
 [data-short]::after { content: attr(data-short); }
@@ -133,25 +133,51 @@ dialog .condition .field-row select { flex: none; width: auto; }
 #active-rules .pick:hover .edit-rule { color: var(--link); text-decoration: underline; }
 
 /* --- Internet: who comes in from outside, and how many at once -------------- */
-.internet { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 28px; padding: 10px 12px; }
-.internet-state { flex: 1 1 11rem; }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 10px; align-items: start; }
+.internet { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 24px; padding: 10px 12px; }
+.internet-state { flex: 1 1 9rem; }
 .internet-state > span > .status { font-size: 14px; }
 .internet-state .sub .status { font-size: 12px; margin-left: 2px; }
 .internet-state .sub { margin-top: 5px; font-size: 12px; }
-.internet .connections { flex: 2 1 15rem; }
+.internet .connections { flex: 1 1 100%; }
 .internet progress { height: 6px; }
-.tally { flex: 1 1 14rem; margin: 0; font-size: 12px; }
+.tally { flex: 1 1 13rem; margin: 0; font-size: 12px; }
 .tally div { display: flex; justify-content: space-between; gap: 12px; padding: 1px 0; }
 .tally dt { color: var(--ink-2); }
-.tally dd { margin: 0; font-family: var(--mono); }
-.tally-head dt { color: var(--ink-3); }
+.tally dd { margin: 0; font-family: var(--mono); white-space: nowrap; text-align: right; }
+.tally.where dd { white-space: normal; overflow-wrap: anywhere; }
 .tally .caution { color: var(--warning); }
-.internet-controls label { display: inline-flex; align-items: center; gap: 6px; }
-.internet-controls input[type=number] { width: 5.5em; height: 22px; }
-.internet-controls form { align-items: center; gap: 6px; }
+.tally.where dt { color: var(--ink-3); }
+.tally.reasons { padding: 6px 12px; font-size: 13px; }
+.tally.reasons div { padding: 5px 0; border-bottom: 1px solid var(--strip); }
+.tally.reasons div:last-child { border-bottom: 0; }
+.tally.reasons dt { color: var(--ink); }
+.tally.reasons .sub { display: block; font-size: 12px; color: var(--ink-3); }
+.tally.reasons dd { font-size: 15px; }
 .internet-also { margin-left: auto; font-size: 12px; }
 :is(th, td).num { text-align: right; }
 #active-rules th.num, #active-rules td.num { width: 1%; padding-right: 16px; }
+#active-rules tr.ended td { color: var(--ink-3); }
+#active-rules tr.editing td { background: var(--strip); }
+#active-rules td .sub { display: inline; }
+
+/* --- Rules: the rule being written, over live requests --------------------- */
+.rule-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 8px 12px; padding: 10px 12px; }
+.rule-fields label { display: flex; flex-direction: column; align-items: stretch; gap: 2px; font-size: 12px; color: var(--ink-2); }
+.rule-fields .wide { grid-column: span 2; }
+.rule-fields :is(input, select) { width: 100%; }
+.rule-fields .field-row { display: flex; gap: 4px; margin: 0; }
+.rule-fields .field-row select { flex: none; width: auto; }
+.rule-foot > span { flex: 1; min-width: 12rem; font-size: 12px; }
+.rule-foot .bad { color: var(--danger); }
+.rule-traffic { max-height: 24rem; overflow-y: auto; border-top: 1px solid var(--strip); }
+.rule-traffic th { position: sticky; top: 0; z-index: 1; background: var(--panel); }
+/* What the rule would block: the row, and more strongly the parts it caught. */
+#rule-traffic tr.would td { background: color-mix(in srgb, var(--danger) 13%, transparent); }
+#rule-traffic td.met { color: var(--danger); }
+#rule-traffic tr.would td.met { font-weight: 600; }
+#rule-traffic tr.would td:first-child { box-shadow: inset 3px 0 var(--danger); }
+#rule-traffic tr.would td:last-child { color: var(--danger); }
 
 /* --- Manual: prose, at a reading width -------------------------------------- */
 .manual { display: grid; gap: 10px; max-width: 46rem; }
@@ -160,3 +186,7 @@ dialog .condition .field-row select { flex: none; width: auto; }
 .manual li { margin: 4px 0; }
 .manual .urgent .card-head { border-left: 3px solid var(--danger); }
 .how { font-size: 12px; }
+#rule-traffic td.path { width: 40%; }
+#rule-traffic td:last-child { white-space: nowrap; }
+#route-traffic :is(th, td):not(:first-child) { width: 1%; }
+#rule-traffic td.path { word-break: normal; overflow-wrap: anywhere; min-width: 26ch; }

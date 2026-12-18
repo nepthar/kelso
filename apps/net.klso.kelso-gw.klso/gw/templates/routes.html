@@ -1,5 +1,5 @@
 {% extends "frame.html" %}
-{% from "macros.html" import count, internet_card %}
+{% from "macros.html" import count, glyph_button, internet_card, turned_away_card %}
 {% from "shared.html" import card, empty, command, icon_button, out, status %}
 {% macro route_status(app, route, access, grants) %}
   {% set subject = route.host %}
@@ -36,9 +36,14 @@
   </template>
 {% endmacro %}
 {% block headnote %}{{ count(routed, "route") }} · {% if web %}Manage sign-in and destinations on <a href="/admin/routes">Local Routes</a>.{% else %}Sign-in and pause apply to each host on both networks.{% endif %} · sign-in host <span class="mono">{{ auth_host }}</span>{% endblock %}
-{% block toolbar %}{% if not web %}{{ command("Add route", "/admin/routes/new", icon="plus-box-outline") }}{% endif %}{% endblock %}
+{% block toolbar %}{% if not web %}{{ command("Add route", "/admin/routes/new", icon="plus-box-outline") }}{% else %}
+<form method="post" action="/admin/internet/off"{% if not internet_off %} data-action="Turn internet off" data-confirm="This will cut off anyone (including current users) from accessing your gateway through the internet right away. Are you sure?"{% endif %}>
+  <input type="hidden" name="off" value="{{ 0 if internet_off else 1 }}">
+  {% if internet_off %}{{ glyph_button("Turn internet on", "play") }}{% else %}{{ glyph_button("Turn internet off", "stop", danger=true) }}{% endif %}
+</form>{% endif %}{% endblock %}
 {% block content %}
-{% if web %}{{ internet_card(internet, full=true, web_gateways=web_gateways, direct=direct_internet) }}{% endif %}
+{% if web and internet_off %}<div class="notice error"><b>Internet access is off.</b> No one outside your network can reach this gateway. Your network is not affected, and the switches below are kept for when you turn it back on.</div>{% endif %}
+{% if web %}{% if internet %}<div class="pair">{{ internet_card(internet, full=true, web_gateways=web_gateways, direct=direct_internet) }}{{ turned_away_card(internet) }}</div>{% else %}{{ internet_card(internet, full=true, web_gateways=web_gateways, direct=direct_internet) }}{% endif %}{% endif %}
 {% if web and lockdowns %}
 {% call card("Locked down", note="Closed to the internet after too many possible guesses from it. The LAN is not affected.") %}
 <div class="scroll"><table>
@@ -59,7 +64,7 @@
   <thead><tr>
     <th>App</th>
     {% if web %}
-    <th>Status</th><th>Protected</th><th>Internet</th><th>Public &amp; login</th><th>Host</th>
+    <th>Host</th><th>Status</th><th>Protected</th><th>Internet</th><th>Public &amp; login</th>
     {% else %}
     <th>Route</th><th>Status</th><th>Auth gateway</th><th>Host</th><th>Destination</th><th class="act"></th>
     {% endif %}
@@ -70,11 +75,12 @@
   {% set access = route_access(app.id, route.host) %}
   {% set target = route.host %}
   {% set paths = route.sign_in %}
-  <tr>
+  <tr{% if loop.first %} class="app-first"{% endif %}>
     {% if loop.first %}<td rowspan="{{ loop.length }}" class="name"><img class="app-icon" src="/admin/icons/{{ app.id | urlencode }}" alt="">{{ app.name }}{% if not app.own_subdomain %}<span class="sub">{{ app.id }}</span>{% endif %}</td>{% endif %}
     {% if not web %}
     <td class="name wrap">{{ route.name }}{% if route.desc %}<span class="sub">{{ route.desc }}</span>{% endif %}</td>
     {% endif %}
+    {% if web %}<td class="hosts">{{ out("https://" ~ route.host ~ "/", route.host) }}</td>{% endif %}
     <td class="route-health">{{ route_status(app, route, access, n) }}</td>
     {% if web %}
     <td>
@@ -107,8 +113,8 @@
       {% endif %}
     </td>
     {% endif %}
-    <td class="hosts">{{ out("https://" ~ route.host ~ "/", route.host) }}</td>
     {% if not web %}
+    <td class="hosts">{{ out("https://" ~ route.host ~ "/", route.host) }}</td>
     <td class="mono muted">{{ route.upstream }}</td>
     <td class="act">
       <form method="post" action="/admin/routes/paused"{% if not access.paused %} data-confirm="Pause {{ target }}? Only this host will stop serving requests. Sign-ins are kept."{% endif %}>

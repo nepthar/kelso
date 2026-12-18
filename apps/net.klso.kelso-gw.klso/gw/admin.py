@@ -158,10 +158,18 @@ def _requests(found: list[dict]) -> list[dict]:
   ]
 
 
-# The block dialog sends only the conditions that are ticked.
+# An empty field of the rule form is no condition.
 def _when_from_form(form) -> dict:
-  when = {key: re.split(r"[\s,]+", str(form[key])) for key in LISTS if key in form}
-  when |= {key: str(form[key]) for key in ("path", "user_agent") if key in form}
+  when = {
+    key: re.split(r"[\s,]+", str(form[key]).strip())
+    for key in LISTS
+    if str(form.get(key) or "").strip()
+  }
+  when |= {
+    key: str(form[key])
+    for key in ("path", "user_agent")
+    if str(form.get(key) or "").strip()
+  }
   if when.get("path"):
     when["path_is"] = str(form.get("path_is") or "")
   return when
@@ -177,17 +185,30 @@ def _rule_row(rule: dict) -> dict:
 # Why the relay turned a connection away, in the operator's words. Reasons not
 # named here are counted together.
 TURNED_AWAY = {
-  "full": ("over your limit", "Every connection you allow at once was in use."),
-  "address-limit": (
-    "too many from one address",
-    "One address had 48 connections open, or 16 still starting.",
+  "full": (
+    "Over your limit",
+    "Every connection you allow at once was in use. Raise the limit if these"
+    " were people you know.",
   ),
-  "unknown-name": ("for a name not served here", ""),
-  "no-hostname": ("for a name not served here", ""),
+  "address-limit": (
+    "Too many from one address",
+    "One address held 48 connections, or had 16 still starting.",
+  ),
+  "unknown-name": (
+    "Asked for a name not served here",
+    "Usually scanners trying this address under other names.",
+  ),
+  "no-hostname": (
+    "Asked for a name not served here",
+    "Usually scanners trying this address under other names.",
+  ),
 }
+STALLED = ("Stalled, or cut off", "Connected, then sent nothing in time.")
 
 
-def _internet(relay: dict | None, settings: dict, blocked: int, graph) -> dict | None:
+def _internet(
+  relay: dict | None, settings: dict, rules_now: list[dict], graph, started
+) -> dict | None:
   """What Internet Routes and Status say of visitors from the internet, from the
   relay's part of the frontend's status. None when no relay is set."""
   if not settings.get("relay_address"):
@@ -199,42 +220,44 @@ def _internet(relay: dict | None, settings: dict, blocked: int, graph) -> dict |
   # A relay with fewer slots than the saved limit applies its own.
   if slots:
     ceiling = min(ceiling, slots)
-  held = bool(settings.get("relay_hold"))
+  off = bool(settings.get("internet_off"))
   closing = (relay.get("admission") or {}).get("close", False)
-  active = relay.get("active", 0)
-  if not relay:
+  if off:
+    state, tone, why = "Off", "danger", "You turned internet access off."
+  elif not relay:
     state, tone, why = "Unknown", "attention", "The frontend has not answered yet."
   elif not relay.get("connected"):
     state, tone = ("Not connected", "danger") if relay.get("error") else ("Connecting", "attention")
     why = relay.get("error") or ""
-  elif held:
-    state, tone = ("Finishing", "attention") if active else ("Stopped", "attention")
-    why = "No new connection is taken." + (" The open ones carry on." if active else "")
   elif closing:
     state, tone, why = "Closed", "attention", "No host has its Internet switch on."
   else:
     state, tone, why = "Open", "ok", ""
-  away: dict[str, list] = {}
+  away = {label: [0, hint] for label, hint in (TURNED_AWAY["full"], STALLED)}
   for reason, n in (relay.get("closed") or {}).items():
-    label, hint = TURNED_AWAY.get(reason, ("stalled, or cut off", ""))
+    label, hint = TURNED_AWAY.get(reason, STALLED)
     away.setdefault(label, [0, hint])[0] += n
+  hits = [r for r in rules_now if r.get("hits")]
   return {
     "state": state,
     "tone": tone,
     "why": why,
-    "held": held,
-    "connected": bool(relay.get("connected")),
+    "off": off,
+    "connected": bool(relay.get("connected")) and not off,
     "address": relay.get("address") or settings["relay_address"],
+    # Where the relay sees this gateway connect from.
+    "seen_from": relay.get("seen_from") or "",
     "since": _timestamp(relay.get("since")),
     "version": relay.get("version"),
-    "active": active,
+    "active": relay.get("active", 0),
     "ceiling": ceiling,
-    "slots": slots,
-    "limit": settings.get("relay_limit") or "",
     "served": sum(n["relay"] == "accepted" for n in names),
     "offered": len(names),
-    "blocked": blocked,
-    "away": [(label, n, hint) for label, (n, hint) in away.items() if n],
+    "rules": len(rules_now),
+    "blocked": sum(r["hits"] for r in hits),
+    "last_blocked": max((_timestamp(r.get("last")) or 0 for r in hits), default=0),
+    "away": [(label, n, hint) for label, (n, hint) in away.items()],
+    "started": started,
     "graph": graph,
   }
 
@@ -456,8 +479,9 @@ def build_admin(gw) -> FastAPI:
     return _internet(
       None if gw.frontend.unreachable else known.get("relay"),
       store.settings,
-      sum(r.get("hits") or 0 for r in known.get("rules") or []),
+      known.get("rules") or [],
       gw.metrics.relay_graph(now),
+      _timestamp(known.get("started_at")),
     )
 
   def _rules_page(request, error="", status=200, block=None):
@@ -471,6 +495,7 @@ def build_admin(gw) -> FastAPI:
       error=error or gw.frontend.error,
       active=[r for r in shown if r["state"] == "active"],
       ended=[r for r in shown if r["state"] != "active"][:50],
+      started=_timestamp((gw.frontend.status or {}).get("started_at")),
       block=block,
     )
 
@@ -484,6 +509,39 @@ def build_admin(gw) -> FastAPI:
       return await rules.preview(gw, _when_from_form(await request.form()), show)
     except (ValueError, RuntimeError) as e:
       return api.refusal(e)
+
+  @admin.post("/admin/rules/test")
+  async def admin_test_rule(request: Request):
+    when = _when_from_form(await request.form())
+    error = ""
+    try:
+      found = await rules.test(gw, when)
+    except ValueError as e:
+      # Half typed: the list stays live, with nothing marked.
+      error = str(e)
+      try:
+        found = await rules.test(gw, {})
+      except (ValueError, RuntimeError) as e:
+        return api.refusal(e)
+    except RuntimeError as e:
+      return api.refusal(e)
+    rows = found["requests"]
+    hit = [r for r in rows if r["match"]]
+    return {
+      "error": error,
+      "ready": bool(when) and not error,
+      "summary": found["summary"],
+      "hint": found["hint"],
+      "examined": len(rows),
+      "oldest": rows[0]["time"] if rows else None,
+      "matched": len(hit),
+      "answered": sum(r["status"] < 400 for r in hit),
+      "addresses": len({r["client"] for r in hit}),
+      "rows": [
+        shown | {"met": r["met"], "match": r["match"]}
+        for shown, r in zip(_requests(rows), rows)
+      ][::-1],
+    }
 
   @admin.post("/admin/rules")
   @admin.post("/admin/rules/{rid}/edit")
@@ -625,6 +683,7 @@ def build_admin(gw) -> FastAPI:
       internet=_internet_now(time.time()) if web else None,
       web_gateways=[c["name"] for c in store.connectors()] if web else [],
       direct_internet=bool(store.settings.get("direct_internet")),
+      internet_off=bool(store.settings.get("internet_off")),
       lockdowns={
         key: (_lockdown_name(key, loaded_apps), math.ceil(left / 60))
         for key, left in gw.lockdowns.locked().items()
@@ -648,10 +707,10 @@ def build_admin(gw) -> FastAPI:
       return await _pushed(request, "/admin/web-routes", _web_routes_page)
     return _done("/admin/web-routes")
 
-  @admin.post("/admin/internet/hold")
-  async def hold_internet(request: Request, on: int = Form()):
-    store.set_setting("relay_hold", "1" if on else "")
-    log.info("internet hold=%s", bool(on))
+  @admin.post("/admin/internet/off")
+  async def set_internet_off(request: Request, off: int = Form()):
+    store.set_setting("internet_off", "1" if off else "")
+    log.info("internet access off=%s", bool(off))
     return await _pushed(request, "/admin/web-routes", _web_routes_page)
 
   @admin.get("/admin/web-routes")

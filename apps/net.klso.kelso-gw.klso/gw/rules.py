@@ -247,6 +247,24 @@ async def preview(gw, when, show: Show = "all") -> dict:
   return found | {"summary": summary(when), "hint": WHY_64 if has_64 else ""}
 
 
+# The latest requests from the internet, each with the conditions of `when` it
+# meets and whether a rule of them would block it. The frontend does the
+# matching, so this page and what is blocked cannot disagree.
+async def test(gw, when) -> dict:
+  when = normalise(when) if when else {}
+  try:
+    found = await asyncio.to_thread(
+      gw.frontend.call, "POST", "/rules/test", {"when": when}
+    )
+  except frontend.Refused as e:
+    raise ValueError(str(e)) from e
+  has_64 = any(a.endswith("/64") for a in when.get("addresses", ()))
+  return found | {
+    "summary": summary(when) if when else "",
+    "hint": WHY_64 if has_64 else "",
+  }
+
+
 def _editable(store, rid, now):
   row = _row(store, rid)
   if _state(row, now) != "active":

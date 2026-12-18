@@ -74,6 +74,8 @@ fake.caa_record = (
 )
 fake.relay = {
   "address": "relay.example.net:43010",
+  # Not in the frontend's status yet: where the relay sees the gateway from.
+  "seen_from": "203.0.113.80",
   "connected": True,
   "active": 6,
   "slots": 256,
@@ -326,7 +328,28 @@ def traffic():
   for t in range(int(now) - 300, int(now)):
     sample(t)
   paths = ["/", "/recipes", "/api/users/self", "/web/index.html", "/missing"]
-  for n in itertools.count(1):
+  # Visitors from the internet before the page opened, for a rule to be tried on.
+  scans = ["/wp-login.php", "/.env", "/", "/recipes", "/api/users/self", "/xmlrpc.php"]
+  for n in range(1, 301):
+    scanner = n % 3 == 0
+    fake.requests.append(
+      {
+        "id": n,
+        "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 2 * (301 - n))),
+        "client": f"198.51.100.{20 + n % 5}" if scanner else ["2600:100e:b03f:4298::b599", "203.0.113.9", "192.0.2.44"][n % 3 - 1 + n % 2],
+        "origin": "internet",
+        "via": "relay",
+        "host": ["mealie", "jellyfin", "photos"][n % 3 if not scanner else n % 2] + ".example.com",
+        "method": "POST" if scanner and n % 2 else "GET",
+        "path": scans[n % 6 if scanner else 2 + n % 3],
+        "status": 403 if n % 9 == 0 else 404 if scanner else 200,
+        "ms": 3 * (1 + n % 4),
+        "user_agent": "<b>sqlmap</b>/1.8" if n % 9 == 0 else SAFARI,
+        "rule": agent if n % 9 == 0 else "",
+        "blockable": True,
+      }
+    )
+  for n in itertools.count(301):
     sample(time.time())
     for i, sub in enumerate(["jellyfin", "photos", "mealie", "music-media"]):
       fake.host_bytes[sub + ".example.com"] += round(
