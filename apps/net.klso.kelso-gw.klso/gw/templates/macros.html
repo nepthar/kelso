@@ -135,8 +135,8 @@
 <div class="rule-fields">
   <label>Address <input name="addresses" value="{{ b.get('addresses', '') }}" placeholder="203.0.113.7 or 203.0.113.0/24" spellcheck="false" autocomplete="off"></label>
   <label>Host <input name="hosts" value="{{ b.get('hosts', '') }}" placeholder="photos.example.com" spellcheck="false" autocomplete="off"></label>
-  <label>Path <span class="field-row"><select name="path_is" aria-label="Path is">{% for value, text in [("exact", "is"), ("prefix", "starts with")] %}<option value="{{ value }}"{{ " selected" if b.get("path_is") == value }}>{{ text }}</option>{% endfor %}</select><input name="path" value="{{ b.get('path', '') }}" placeholder="/wp-login.php" spellcheck="false" autocomplete="off" aria-label="Path"></span></label>
   <label>Verb <input name="methods" value="{{ b.get('methods', '') }}" placeholder="POST" spellcheck="false" autocomplete="off"></label>
+  <label>Path <span class="field-row"><select name="path_is" aria-label="Path is">{% for value, text in [("exact", "is"), ("prefix", "starts with")] %}<option value="{{ value }}"{{ " selected" if b.get("path_is") == value }}>{{ text }}</option>{% endfor %}</select><input name="path" value="{{ b.get('path', '') }}" placeholder="/wp-login.php" spellcheck="false" autocomplete="off" aria-label="Path"></span></label>
   <label>User agent contains <input name="user_agent" value="{{ b.get('user_agent', '') }}" placeholder="sqlmap" spellcheck="false" autocomplete="off"></label>
   <label>For <select name="lasts"><option value="keep" hidden disabled>Keep current expiration</option>{% for value, text in duration_labels.items() %}<option value="{{ value }}"{{ " selected" if b.get("lasts") == value }}>{{ text }}</option>{% endfor %}</select></label>
 </div>
