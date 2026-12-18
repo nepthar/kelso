@@ -52,3 +52,37 @@ building the binary. Repeat the test after changing QUIC versions or buffers.
 
 The relay holds counters in memory while home is away. Reports contain deltas.
 A disconnect after a successful write can lose a Report before home reads it.
+
+## Full relay and home network tests
+
+The regular suite runs `TestFullRelay` on loopback with 32 slots. It checks
+refusals, slot reuse, existing streams, filter changes, name withdrawal and
+gateway replacement. Run it alone with `go test -race -run '^TestFullRelay$' ./relay`.
+
+Run `./live.sh` to rehearse the longer test in an isolated Linux container.
+It holds all 256 default slots for 10 seconds, then tests restart and silent
+packet loss on real clocks. Allow just over a minute for the whole run.
+
+For a real home-to-VPS run, use a Linux amd64 or arm64 SSH host with an
+executable /tmp and a spare UDP port reachable from home. Substitute its
+SSH alias and public IPv4 address below. Leave the production port alone.
+
+```sh
+./live.sh my-vps 192.0.2.10:43011 30m
+BOUNCER_OUTAGE=1h ./live.sh my-vps 192.0.2.10:43011 30m
+```
+
+The script copies a temporary test binary over SSH and sends a disposable
+key over stdin. Keep SSH connected. Only QUIC crosses the network under
+test. The VPS generates TLS visitors on loopback and home runs the tunnel
+client with a TLS echo server. The worker logs combined visitor and relay
+heap usage. Use `capacity.sh` for the relay's separate memory budget.
+
+The test rejects visitor 257, blocks one address, refills and exchanges data
+on every stream throughout the hold (default 30 minutes), dropping every
+50th outbound UDP packet. It then restarts the relay at capacity, refills
+and silently cuts both directions of the test tunnel. Home sends keepalives
+every 10 seconds. With a 30-second QUIC idle timeout we observed about
+40 seconds to detect the cut. BOUNCER_OUTAGE sets a minimum cut duration.
+On recovery the test checks the latest State, fills all slots again,
+checks traffic and counters, then drains the relay.

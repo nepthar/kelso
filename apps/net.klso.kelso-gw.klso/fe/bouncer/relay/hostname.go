@@ -17,22 +17,27 @@ const helloLimit = 16 << 10
 type helloReader struct {
 	net.Conn
 	input io.Reader
+	name  string
 }
 
-func (h helloReader) Read(b []byte) (int, error) { return h.input.Read(b) }
+func (h *helloReader) Read(b []byte) (int, error) { return h.input.Read(b) }
 
-func (helloReader) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+func (*helloReader) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+var stopAfterHello = errors.New("stop after ClientHello")
+
+var helloConfig = &tls.Config{
+	GetConfigForClient: func(info *tls.ClientHelloInfo) (*tls.Config, error) {
+		if tunnel.ValidHostname(info.ServerName) {
+			info.Conn.(*helloReader).name = strings.ToLower(info.ServerName)
+		}
+		return nil, stopAfterHello
+	},
+}
 
 func hostname(r io.Reader) (string, []byte) {
 	var hello bytes.Buffer
-	var name string
-	h := helloReader{input: io.TeeReader(io.LimitReader(r, helloLimit), &hello)}
-	server := tls.Server(h, &tls.Config{GetConfigForClient: func(info *tls.ClientHelloInfo) (*tls.Config, error) {
-		if tunnel.ValidHostname(info.ServerName) {
-			name = strings.ToLower(info.ServerName)
-		}
-		return nil, errors.New("stop after ClientHello")
-	}})
-	_ = server.Handshake()
-	return name, hello.Bytes()
+	h := &helloReader{input: io.TeeReader(io.LimitReader(r, helloLimit), &hello)}
+	_ = tls.Server(h, helloConfig).Handshake()
+	return h.name, hello.Bytes()
 }

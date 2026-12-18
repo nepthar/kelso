@@ -14,7 +14,7 @@ import (
 
 func main() {
 	cfg := relay.Config{TLSAddr: ":443", HTTPAddr: ":80", QUICAddr: ":" + tunnel.DefaultPort, Key: os.Getenv("BOUNCER_KEY")}
-	flag.IntVar(&cfg.Slots, "slots", 256, "maximum visitors (32 to 1024)")
+	flag.IntVar(&cfg.Slots, "slots", relay.DefaultSlots, "maximum visitors (32 to 1024)")
 	flag.BoolVar(&cfg.Verbose, "verbose", false, "log each visitor")
 	flag.Parse()
 	if flag.NArg() != 0 {

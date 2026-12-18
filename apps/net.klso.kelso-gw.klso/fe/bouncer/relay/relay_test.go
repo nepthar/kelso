@@ -2,6 +2,7 @@ package relay
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -21,19 +22,22 @@ import (
 const key = "loopback-test-only-0123456789abcdef"
 const local = "127.0.0.1:0"
 
-func start(t *testing.T) *Relay {
-	r, err := New(Config{TLSAddr: local, HTTPAddr: local, QUICAddr: local, Key: key, Slots: 256})
+func start(t *testing.T, addr, secret string, slots int) (*Relay, func()) {
+	r, err := New(Config{TLSAddr: local, HTTPAddr: local, QUICAddr: addr, Key: secret, Slots: slots})
 	if err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- r.Run(t.Context()) }()
-	t.Cleanup(func() {
+	ctx, stop := context.WithCancel(t.Context())
+	go func() { done <- r.Run(ctx); close(done) }()
+	shutdown := func() {
+		stop()
 		if err := <-done; err != nil {
 			t.Error(err)
 		}
-	})
-	return r
+	}
+	t.Cleanup(shutdown)
+	return r, shutdown
 }
 
 func wait(t *testing.T, ok func() bool) {
@@ -70,7 +74,7 @@ func certificates(t *testing.T) (server, client *tls.Config) {
 
 func TestPublication(t *testing.T) {
 	t.Parallel()
-	r := start(t)
+	r, _ := start(t, local, key, DefaultSlots)
 	check := func(code int) {
 		req, _ := http.NewRequest("GET", "http://"+r.HTTPAddr()+"/a?q=1", nil)
 		req.Host = "example.com:80"
@@ -163,7 +167,7 @@ func TestControl(t *testing.T) {
 	for _, state := range []string{"{\"names\":[\"*.invalid\"]}\n", "{\"revision\":1}\n", ""} {
 		t.Run(state, func(t *testing.T) {
 			t.Parallel()
-			r := start(t)
+			r, _ := start(t, local, key, DefaultSlots)
 			q, err := quic.DialAddr(t.Context(), r.QUICAddr(), &tls.Config{InsecureSkipVerify: true, NextProtos: []string{tunnel.ALPN}}, nil)
 			if err != nil {
 				t.Fatal(err)

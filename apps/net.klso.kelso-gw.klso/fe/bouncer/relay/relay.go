@@ -17,6 +17,8 @@ import (
 	"github.com/quic-go/quic-go"
 )
 
+const DefaultSlots = 256
+
 type Config struct {
 	TLSAddr, HTTPAddr, QUICAddr, Key string
 	Slots                            int
