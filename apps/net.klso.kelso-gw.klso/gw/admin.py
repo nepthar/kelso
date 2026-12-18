@@ -206,6 +206,9 @@ TURNED_AWAY = {
 STALLED = ("Stalled, or cut off", "Connected, then sent nothing in time.")
 
 
+RULE_ROWS = 100
+
+
 def _internet(
   relay: dict | None, settings: dict, rules_now: list[dict], graph, started,
   day=None, active_rules=0,
@@ -533,11 +536,18 @@ def build_admin(gw) -> FastAPI:
         return api.refusal(e)
     except RuntimeError as e:
       return api.refusal(e)
-    rows = found["rows"]
+    # The page lists and counts the newest of what the frontend examined.
+    rows = found["rows"][:RULE_ROWS]
+    hit = [r for r in rows if r["match"]]
     return {
       "error": error,
       "ready": bool(when) and not error,
-      **{k: found[k] for k in ("summary", "hint", "examined", "oldest", "matched", "answered", "addresses")},
+      "summary": found["summary"],
+      "hint": found["hint"],
+      "examined": len(rows),
+      "matched": len(hit),
+      "answered": sum(r["status"] < 400 for r in hit),
+      "addresses": len({r["client"] for r in hit}),
       "rows": [
         shown | {"met": r["met"], "match": r["match"]}
         for shown, r in zip(_requests(rows), rows)

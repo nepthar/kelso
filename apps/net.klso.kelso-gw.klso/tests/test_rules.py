@@ -369,6 +369,11 @@ def test_the_admin_blocks_from_a_request_and_ends_it_on_the_pages(
   assert not half["ready"] and "not an address" in half["error"]
   assert len(half["rows"]) == tried["examined"] and not half["matched"]
   assert not admin.post("/admin/rules/test", data={}).json()["ready"]
+  # Only the newest hundred are listed, and the counts are of those.
+  traffic.requests *= 60
+  many = admin.post("/admin/rules/test", data={"addresses": "203.0.113.7"}).json()
+  assert many["examined"] == len(many["rows"]) == 100
+  assert many["matched"] == sum(r["match"] for r in many["rows"])
 
   bad = admin.post("/admin/rules", data={"methods": "GET;", "note": "x"})
   assert bad.status_code == 400 and "not a method" in bad.text
