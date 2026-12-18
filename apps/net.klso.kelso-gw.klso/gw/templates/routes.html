@@ -12,7 +12,7 @@
   {% if web and access.auth and access.internet and sign_in_key in lockdowns %}{% set _ = alerts.append("Domain account sign-in is locked down.") %}{% endif %}
   {% if access.paused %}{% set _ = warnings.append("This route is paused.") %}{% endif %}
   {% if access.auth and not grants %}{% set _ = warnings.append("No grants: no one can get in with a domain account.") %}{% endif %}
-  {% if web and access.internet and not reached and not problems %}
+  {% if web and access.internet and not internet_off and not reached and not problems %}
     {% set _ = warnings.append("nothing reaches it from the internet yet: connect a relay or web gateway in Settings") %}
   {% endif %}
   {% set label, tone = ("alert", "danger") if alerts else (("warning", "warning") if warnings else ("active", "ok")) %}
@@ -23,7 +23,7 @@
     <div class="modal-body">
       {% for message in alerts %}<p>{{ message }}</p>{% endfor %}
       {% for message in warnings %}<p>{{ message }}</p>{% endfor %}
-      {% if not web and access.internet %}<p>Internet access is enabled.</p>{% elif reached %}<p>open to {{ reached | join(", ") }}</p>{% elif not access.internet %}<p>Internet access is off.</p>{% endif %}
+      {% if not web and access.internet %}<p>Internet access is enabled.</p>{% elif internet_off and access.internet %}<p>Internet access is turned off for the whole gateway.</p>{% elif reached %}<p>open to {{ reached | join(", ") }}</p>{% elif not access.internet %}<p>Internet access is off.</p>{% endif %}
       {% if access.auth %}
       {% if paths.open_paths %}<p>{{ paths.open_paths | length }} public endpoint{{ "" if paths.open_paths | length == 1 else "s" }}: {{ paths.open_paths | join(", ") }}</p>{% endif %}
       {% if paths.login_paths %}<p>{{ paths.login_paths | length }} sign-in endpoint{{ "" if paths.login_paths | length == 1 else "s" }}: {{ paths.login_paths | join(", ") }}</p>{% endif %}

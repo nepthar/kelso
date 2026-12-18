@@ -346,10 +346,10 @@ def test_the_admin_blocks_from_a_request_and_ends_it_on_the_pages(
 ):
   hostile = "/<script>alert(1)</script>"
   form = {"addresses": "203.0.113.7, 203.0.113.8", "path": hostile, "path_is": "exact"}
-  found = admin.post("/admin/rules/preview", data=form)
+  found = admin.post("/admin/rules/test", data=form)
   assert found.status_code == 200 and found.json()["matched"] == 0
-  refused = admin.post("/admin/rules/preview", data={"path": "nope"})
-  assert refused.status_code == 400 and "starts with /" in refused.json()["error"]
+  refused = admin.post("/admin/rules/test", data={"path": "nope"}).json()
+  assert "starts with /" in refused["error"] and not refused["ready"]
 
   added = admin.post("/admin/rules", data=form | {"note": "<b>bots</b>", "lasts": "7d"})
   assert added.status_code == 303 and added.headers["location"] == "/admin/rules"

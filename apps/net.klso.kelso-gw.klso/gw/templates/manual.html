@@ -10,12 +10,12 @@
   <li><b>Turn the internet off.</b> On <a href="/admin/web-routes">Internet Routes</a>, press <b>Turn internet off</b>. Everyone coming in from the internet is cut off at once, people you know included, through every way in. Each app's Internet switch is kept for when you turn it back on.</li>
   <li><b>Or cut off one app.</b> Turn its <b>Internet</b> switch off on <a href="/admin/web-routes">Internet Routes</a>. That ends its open internet connections immediately. Its address on your network is not affected.</li>
   <li><b>See who it is.</b> <a href="/admin/live?show=denied">Live, Denied</a> lists the requests being turned away, and <a href="/admin/status">Status</a> lists the latest sign-in attempts.</li>
-  <li><b>Block them.</b> Click a request on Live, or press New rule on <a href="/admin/rules">Rules</a>, and block the address. A block for 24 hours is usually enough.</li>
+  <li><b>Block them.</b> Click a request on Live, or fill in New rule on <a href="/admin/rules">Rules</a>, and block the address. A block for 24 hours is usually enough.</li>
   <li><b>If someone may have got in.</b> On <a href="/admin/status">Status</a>, end any visitor session you do not recognise. On <a href="/admin/domain-accounts">Domain accounts</a>, deactivate the account or change its password.</li>
   <li><b>Phones and TVs.</b> An app such as a TV client signs in with the app's own token. The gateway cannot end one: revoke the device inside the app.</li>
   <li><b>If the relay machine itself may be compromised.</b> In <a href="/admin/settings">Settings</a>, clear the relay address to disconnect it, then make a new key and set the machine up again.</li>
 </ol>
-<p class="muted">When it is over, press <b>Take connections again</b>. Rules end on their own at the time shown on Rules.</p>
+<p class="muted">When it is over, press <b>Turn internet on</b>. Rules end on their own at the time shown on Rules.</p>
 </div>
 {% endcall %}
 

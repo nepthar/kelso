@@ -110,6 +110,7 @@ class FakeFrontend:
         "caa_record": self.caa_record,
         "self_signed": self.self_signed,
         "relay": self.relay,
+        "blocked": sum(r.get("hits") or 0 for r in self.rules),
         "rules": self.rules
         or [
           {"id": r["id"], "hits": 0, "last": None}
@@ -119,9 +120,14 @@ class FakeFrontend:
     if (method, path) == ("POST", "/rules/preview"):
       if self.refusal:
         return 400, {"error": self.refusal}
-      seen = [r for r in self.requests if r["blockable"] and shows(payload["show"], r)]
-      hit = [r for r in seen if matches(payload["when"], r)]
-      return 200, {
+      when, rows = payload["when"], payload.get("rows")
+      if not when and not rows:
+        return 400, {"error": "a rule needs at least one condition"}
+      seen = [
+        r for r in self.requests if r["blockable"] and shows(payload.get("show", "all"), r)
+      ][-1000:]
+      hit = [r for r in seen if when and matches(when, r)]
+      found = {
         "examined": len(seen),
         "oldest": seen[0]["time"] if seen else None,
         "matched": len(hit),
@@ -130,17 +136,9 @@ class FakeFrontend:
         "hosts": dict(Counter(r["host"] for r in hit)),
         "sample": hit[::-1][:20],
       }
-    if (method, path) == ("POST", "/rules/test"):
-      if self.refusal:
-        return 400, {"error": self.refusal}
-      when = payload["when"]
-      seen = [r for r in self.requests if r["blockable"]][-1000:]
-      return 200, {
-        "requests": [
-          r | {"met": met(when, r), "match": bool(when) and matches(when, r)}
-          for r in seen
-        ]
-      }
+      if rows:
+        found["rows"] = [r | {"met": met(when, r), "match": r in hit} for r in seen[::-1]]
+      return 200, found
     if (method, path) == ("POST", "/drain"):
       acked = payload["ack"] == self.batch and self.sent
       if acked and self.lose_ack:

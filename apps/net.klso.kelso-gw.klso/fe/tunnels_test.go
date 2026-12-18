@@ -2,7 +2,9 @@ package main
 
 import (
 	"errors"
+	"io"
 	"net"
+	"net/netip"
 	"os"
 	"strings"
 	"sync/atomic"
@@ -130,6 +132,47 @@ func TestRelayGate(t *testing.T) {
 	}
 }
 
+type fromAddr struct {
+	net.Conn
+	from string
+}
+
+func (c fromAddr) RemoteAddr() net.Addr {
+	return net.TCPAddrFromAddrPort(netip.MustParseAddrPort(c.from))
+}
+
+func TestRelayGateCounts(t *testing.T) {
+	var g relayGate
+	g.set(admission{Limit: 4})
+	var v, there net.Conn
+	for _, from := range []string{"203.0.113.7:1", "203.0.113.7:2", "[::ffff:203.0.113.7]:3", "[2001:db8::1]:4"} {
+		var here net.Conn
+		here, there = net.Pipe()
+		t.Cleanup(func() { there.Close() })
+		if v = g.admit(fromAddr{here, from}); v == nil {
+			t.Fatal("not admitted")
+		}
+	}
+	if n := g.addresses(); n != 2 {
+		t.Fatal("distinct addresses:", n)
+	}
+	go there.Write([]byte("abc"))
+	if _, err := io.ReadFull(v, make([]byte, 3)); err != nil {
+		t.Fatal(err)
+	}
+	go io.ReadFull(there, make([]byte, 5))
+	v.Write([]byte("hello"))
+	there.Close()
+	v.Read(make([]byte, 1)) // an error adds nothing
+	if in, out := g.in.Load(), g.out.Load(); in != 3 || out != 5 {
+		t.Fatal("bytes in and out:", in, out)
+	}
+	g.set(admission{Close: true})
+	if n := g.addresses(); n != 0 {
+		t.Fatal("addresses after Close:", n)
+	}
+}
+
 func TestAdmissionFollowsTheConfig(t *testing.T) {
 	w := newWays(t, map[string][]string{"example.com": {goodCAA}})
 	relayed := func() map[string]any {
@@ -151,6 +194,9 @@ func TestAdmissionFollowsTheConfig(t *testing.T) {
 	testkit.Eventually(t, "the relay's own slots as the limit", func() bool {
 		return asked("limit", float64(tunnel.MaxSlots))() && relayed()["limit"] == float64(256) && visit()
 	})
+	if rs := relayed(); rs["seen_from"] != "127.0.0.1" || rs["bytes_in"].(float64) <= 0 || rs["bytes_out"].(float64) <= rs["bytes_in"].(float64)/100 {
+		t.Fatal("after a visit, the relay's view of home and the bytes carried:", rs["seen_from"], rs["bytes_in"], rs["bytes_out"])
+	}
 
 	doc.Relay.Limit = new(0)
 	w.mustPush(doc)

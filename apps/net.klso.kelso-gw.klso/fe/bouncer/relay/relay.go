@@ -294,6 +294,7 @@ func (r *Relay) reports(q *quic.Conn, s *quic.Stream, updates <-chan struct{}) {
 			continue
 		}
 		p.Slots, p.Limit, p.Visitors = r.cfg.Slots, visit.Limit(r.state, r.cfg.Slots), r.active
+		p.Home = q.RemoteAddr().(*net.UDPAddr).AddrPort().Addr().Unmap()
 		r.pending = emptyReport()
 		r.mu.Unlock()
 		last = p.Visitors

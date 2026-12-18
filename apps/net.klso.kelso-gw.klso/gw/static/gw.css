@@ -71,22 +71,23 @@ a.app-main:hover { background: var(--strip); }
 /* In line with the name, past the icon. */
 .app-others { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 0 10px 8px 42px; }
 
-/* --- Status: History and the live request log ------------------------------ */
+/* --- Live: History and the request log -------------------------------------- */
 /* kelso-ui's graph leaves a gutter for its scale; these have none. */
 .graphs { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: 10px; padding: 7px 12px; --gutter: 0px; --at: 0; }
 .graph { margin: 0; }
 .graph figcaption { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--ink-2); }
 .graph-lone { display: flex; align-items: baseline; justify-content: center; gap: 8px; padding-top: 16px; font-size: 12px; }
-.graph-lone b { font-size: 22px; font-weight: 600; }
 /* One color an app, by its place in the key; a seventh app repeats the first. */
-.graph-plot polyline.s1, .graph-key .s1::before { stroke: var(--danger); background: var(--danger); }
-.graph-plot polyline.s2, .graph-key .s2::before { stroke: var(--warning); background: var(--warning); }
-.graph-plot polyline.s3, .graph-key .s3::before { stroke: var(--ok); background: var(--ok); }
-.graph-plot polyline.s4, .graph-key .s4::before { stroke: var(--attention); background: var(--attention); }
-.graph-plot polyline.s5, .graph-key .s5::before { stroke: var(--off); background: var(--off); }
+.graph .s1 { --c: var(--danger); }
+.graph .s2 { --c: var(--warning); }
+.graph .s3 { --c: var(--ok); }
+.graph .s4 { --c: var(--attention); }
+.graph .s5 { --c: var(--off); }
+.graph-plot polyline:not(.s0) { stroke: var(--c); }
+.graph-plot polygon { fill: var(--c, var(--ink)); stroke: none; opacity: .8; }
 .graph-key { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 12px; color: var(--ink-2); }
-.graph-key span::before { content: ""; display: inline-block; width: 10px; height: 2px; margin-right: 4px; vertical-align: middle; background: var(--ink); }
-#requests td.bad, .preview .bad { color: var(--danger); }
+.graph-key span::before { content: ""; display: inline-block; width: 10px; height: 8px; margin-right: 4px; vertical-align: middle; background: var(--c, var(--ink)); }
+#requests td.bad { color: var(--danger); }
 table.rows tr.pick { cursor: pointer; }
 table.rows tr.pick:hover td { background: var(--strip); }
 
@@ -97,15 +98,13 @@ table.rows tr.pick:hover td { background: var(--strip); }
 /* Gateway overview and live traffic */
 #status-now { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
 .overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 10px; }
-.vitals, .relay-summary { display: flex; align-items: center; gap: 12px; margin: 0; padding: 10px 12px; }
+.vitals { display: flex; align-items: center; gap: 12px; margin: 0; padding: 10px 12px; }
 .vitals div { flex: 1; }
 .vitals dt, .connections, .vitals small { font-size: 12px; color: var(--ink-3); }
 .vitals dd { margin: 2px 0 0; font: 500 22px var(--mono); }
 .vitals small { margin-left: 6px; }
 .vitals .caution { color: var(--warning); }
 .vitals .bad { color: var(--danger); }
-.relay-summary { justify-content: space-between; flex-wrap: wrap; }
-.relay-summary .sub { margin-top: 5px; font-size: 12px; }
 .connections { flex: 1; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 3px; }
 .connections b { color: var(--ink); font: 500 16px var(--mono); }
 .connections svg { width: 100%; height: 27px; overflow: visible; }
@@ -120,6 +119,8 @@ table.rows tr.pick:hover td { background: var(--strip); }
 #route-traffic th button::after { content: " ↕"; color: var(--ink-3); }
 #route-traffic [aria-sort="ascending"] button::after { content: " ↑"; color: var(--link); }
 #route-traffic [aria-sort="descending"] button::after { content: " ↓"; color: var(--link); }
+/* Other columns keep their words; a long host name gives way. */
+#route-traffic td.name { max-width: 8.5rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #active-rules .edit-rule { display: block; color: inherit; text-align: left; font: inherit; white-space: normal; text-decoration: none; }
 #active-rules .pick:hover .edit-rule { color: var(--link); text-decoration: underline; }
 
@@ -155,7 +156,6 @@ table.rows tr.pick:hover td { background: var(--strip); }
 /* --- Rules: the rule being written, over live requests --------------------- */
 .rule-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 8px 12px; padding: 10px 12px; }
 .rule-fields label { display: flex; flex-direction: column; align-items: stretch; gap: 2px; font-size: 12px; color: var(--ink-2); }
-.rule-fields .wide { grid-column: span 2; }
 .rule-fields :is(input, select) { width: 100%; }
 .rule-fields .field-row { display: flex; gap: 4px; margin: 0; }
 .rule-fields .field-row select { flex: none; width: auto; }
@@ -168,6 +168,10 @@ table.rows tr.pick:hover td { background: var(--strip); }
 #rule-traffic td.met { color: var(--danger); }
 #rule-traffic tr.would td.met { font-weight: 600; }
 #rule-traffic tr.would td:first-child { box-shadow: inset 3px 0 var(--danger); }
+#rule-traffic td:last-child { white-space: nowrap; }
+#rule-traffic td.path { word-break: normal; overflow-wrap: anywhere; min-width: 18ch; }
+#rule-traffic :is(th, td):last-child { width: 1%; text-align: center; }
+#rule-traffic td.yes { color: var(--danger); font-weight: 600; }
 
 /* --- Manual: prose, at a reading width -------------------------------------- */
 .manual { display: grid; gap: 10px; max-width: 46rem; }
@@ -175,10 +179,6 @@ table.rows tr.pick:hover td { background: var(--strip); }
 .manual :is(ol, ul) { margin: 6px 0; padding-left: 1.4em; }
 .manual li { margin: 4px 0; }
 .manual .urgent .card-head { border-left: 3px solid var(--danger); }
-.how { font-size: 12px; }
-#rule-traffic td:last-child { white-space: nowrap; }
-#rule-traffic td.path { word-break: normal; overflow-wrap: anywhere; min-width: 18ch; }
-#rule-traffic :is(th, td):last-child { width: 1%; text-align: center; }
 
 /* --- Live: tables on the left, a day of history on the right ---------------- */
 .live-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 10px; align-items: start; }
@@ -186,19 +186,9 @@ table.rows tr.pick:hover td { background: var(--strip); }
 /* Five rows and the heading; the rest scroll. */
 .rows-5 { max-height: 158px; overflow-y: auto; }
 .rows-5 th { position: sticky; top: 0; z-index: 1; background: var(--panel); }
+.rows-5 td { height: 26px; }
 .graphs.tall { grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 10px 12px; }
 .graphs.tall .graph-plot { height: 96px; }
-.graph-plot polygon { fill: var(--ink); stroke: none; opacity: .8; }
-.graph-plot polygon.s1 { fill: var(--danger); }
-.graph-plot polygon.s2 { fill: var(--warning); }
-.graph-plot polygon.s3 { fill: var(--ok); }
-.graph-plot polygon.s4 { fill: var(--attention); }
-.graph-plot polygon.s5 { fill: var(--off); }
-.graph-key span::before { height: 8px; }
-/* Other columns keep their words; a long host name gives way. */
-#route-traffic td.name { max-width: 8.5rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rows-5 td { height: 26px; }
-#rule-traffic td.yes { color: var(--danger); font-weight: 600; }
 #note-dialog input { width: 100%; }
 /* A number is typed: the stepper arrows crowd a small field. */
 input[type=number] { appearance: textfield; -moz-appearance: textfield; }

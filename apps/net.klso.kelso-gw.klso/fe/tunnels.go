@@ -7,6 +7,7 @@ import (
 	"log"
 	"maps"
 	"net"
+	"net/netip"
 	"os"
 	"slices"
 	"sync"
@@ -66,13 +67,17 @@ type relayGate struct {
 
 func (c *gatedConn) Read(p []byte) (int, error) {
 	n, err := c.Conn.Read(p)
-	c.gate.in.Add(uint64(n))
+	if n > 0 {
+		c.gate.in.Add(uint64(n))
+	}
 	return n, err
 }
 
 func (c *gatedConn) Write(p []byte) (int, error) {
 	n, err := c.Conn.Write(p)
-	c.gate.out.Add(uint64(n))
+	if n > 0 {
+		c.gate.out.Add(uint64(n))
+	}
 	return n, err
 }
 
@@ -80,10 +85,11 @@ func (c *gatedConn) Write(p []byte) (int, error) {
 func (g *relayGate) addresses() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	seen := map[string]struct{}{}
+	seen := map[netip.Addr]struct{}{}
 	for c := range g.open {
-		host, _, _ := net.SplitHostPort(c.RemoteAddr().String())
-		seen[host] = struct{}{}
+		if a := peerAddr(c.RemoteAddr().String()); a.IsValid() {
+			seen[a] = struct{}{}
+		}
 	}
 	return len(seen)
 }
@@ -369,6 +375,7 @@ type relayStatus struct {
 	BytesIn   uint64            `json:"bytes_in"`  // from visitors, since this frontend started
 	BytesOut  uint64            `json:"bytes_out"` // to visitors
 	Address   string            `json:"address"`
+	SeenFrom  string            `json:"seen_from"` // this gateway's address, as the relay sees it
 	Connected bool              `json:"connected"`
 	Since     *time.Time        `json:"since"`
 	Error     string            `json:"error"`
@@ -403,6 +410,9 @@ func (t *tunnels) status(rt *routing) *relayStatus {
 		out.Since = &at
 		out.Connected = true
 		out.Active = s.Visitors
+		if s.Home.IsValid() {
+			out.SeenFrom = s.Home.String()
+		}
 		out.Addresses = t.gate.addresses()
 	}
 	for _, p := range current.names {

@@ -65,7 +65,8 @@ def config_document(
   return {
     "domain": domain,
     "auth_host": auth_host,
-    "direct_internet": bool(settings.get("direct_internet")),
+    "direct_internet": bool(settings.get("direct_internet"))
+    and not settings.get("internet_off"),
     "hosts": sorted(hosts, key=lambda h: h["host"]),
     "relay": relay_document(settings),
     "connectors": [

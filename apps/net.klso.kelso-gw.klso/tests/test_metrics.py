@@ -132,19 +132,6 @@ def test_live_page_with_and_without_kelsod_history(gateway, admin, visitor):
   assert "None throttled" in admin.get("/admin/live").text
 
 
-def test_a_graph_with_one_reading_shows_its_number():
-  from metrics import _graph
-
-  assert _graph("Requests a second", [(50, 1.77)], 0, 100)[:4] == (
-    "Requests a second",
-    "",
-    1.77,
-    1.77,
-  )
-  assert _graph("Requests a second", [], 0, 100).only is None
-  assert _graph("Requests a second", [(0, 1.0), (100, 2.0)], 0, 100).line
-
-
 def test_a_failed_traffic_write_keeps_the_counts(gateway, monkeypatch):
   import asyncio
 
@@ -251,3 +238,34 @@ def test_login_burst_uses_one_transaction_and_keeps_newest_twenty(gateway):
     str(i) for i in range(999, 979, -1)
   ]
   assert gateway.metrics.attempts["app", "wrong"] == 1000
+
+
+def test_turned_away_counts_the_last_day_from_kelsods_rates(gateway, admin, fake_frontend):
+  key = "app/net.klso.kelso-gw/"
+  gateway.metrics.fetch = lambda: {
+    **HISTORY,
+    "metrics": {
+      key + "gw_blocked_total": [{"t": 1000, "v": 0.01}, {"t": 1300, "v": 0.02}],
+      key + 'gw_relay_refused_total{reason="address-limit"}': [{"t": 1000, "v": 0.1}],
+      key + 'gw_relay_refused_total{reason="full"}': [{"t": 1000, "v": 0.0}],
+    },
+  }
+  gateway.metrics._app_id = "net.klso.kelso-gw"
+  gateway.metrics.read_day()
+  assert gateway.metrics.day == (9, {"address-limit": 30, "full": 0})
+  gateway.store.settings["relay_address"] = "r.test:4443"
+  fake_frontend.relay = {"address": "r.test:4443", "connected": True, "names": [], "closed": {"full": 500}}
+  fake_frontend.rules = [{"id": "r-1", "hits": 4, "last": None}]
+  asyncio.run(gateway.sync_frontend())
+  # The running total is the frontend's own, not a sum that falls when a rule goes.
+  assert "gw_blocked_total 4\n" in gateway.metrics.text()
+  routes = admin.get("/admin/web-routes").text
+  assert "in the last 24 hours" in routes and ">30<" in routes and ">500<" not in routes
+
+  def down():
+    raise OSError("no kelsod")
+
+  gateway.metrics.fetch = down
+  gateway.metrics.read_day()
+  assert gateway.metrics.day is None
+  assert ">500<" in admin.get("/admin/web-routes").text

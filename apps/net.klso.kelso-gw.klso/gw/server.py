@@ -191,8 +191,7 @@ class Gateway:
     if not self.frontend.unreachable:
       rules.settle(self)
       known = self.frontend.status or {}
-      blocked = sum(r.get("hits") or 0 for r in known.get("rules") or [])
-      self.metrics.sample_relay(time.time(), known.get("relay"), blocked)
+      self.metrics.sample_relay(time.time(), known.get("relay"), known.get("blocked", 0))
 
   async def follow_frontend(self) -> None:
     while True:

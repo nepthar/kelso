@@ -323,6 +323,28 @@ func TestPreviewAgreesWithEnforcement(t *testing.T) {
 		if code != 200 || p["examined"] != float64(len(visits)) || p["oldest"] == nil {
 			t.Fatalf("%+v: %d %v", when, code, p)
 		}
+		// With rows, every request examined comes back with what it met, and
+		// the ones marked are the ones counted.
+		_, withRows := h.controlCall("POST", "/rules/preview", map[string]any{"when": when, "rows": true})
+		rows, _ := withRows["rows"].([]any)
+		marked, given := 0, 0
+		for _, set := range []bool{len(when.Addresses) > 0, len(when.Hosts) > 0, len(when.Methods) > 0, when.Path != "", when.UserAgent != ""} {
+			if set {
+				given++
+			}
+		}
+		for _, row := range rows {
+			row := row.(map[string]any)
+			if met := len(row["met"].([]any)); (met == given) != row["match"].(bool) {
+				t.Errorf("%+v: met %v of %d but match is %v", when, row["met"], given, row["match"])
+			}
+			if row["match"] == true {
+				marked++
+			}
+		}
+		if len(rows) != len(visits) || float64(marked) != p["matched"] || withRows["matched"] != p["matched"] {
+			t.Errorf("%+v: %d rows with %d marked, for %v matched of %d", when, len(rows), marked, p["matched"], len(visits))
+		}
 		id := "r-" + strconv.Itoa(i)
 		h.mustPush(h.webDoc(ruleDoc{ID: id, When: when}))
 		blocked, addrs, hosts := 0, map[any]bool{}, map[string]any{}
@@ -354,8 +376,15 @@ func TestPreviewAgreesWithEnforcement(t *testing.T) {
 	}
 	h := newHarness(t)
 	h.mustPush(h.webDoc())
+	// No condition yet: the rows alone, with nothing marked.
+	h.web("203.0.113.7", "open.example.com", "GET", "/", "curl/8")
+	code, none := h.controlCall("POST", "/rules/preview", map[string]any{"when": whenDoc{}, "rows": true})
+	if rows, _ := none["rows"].([]any); code != 200 || len(rows) != 1 || none["matched"] != 0.0 || rows[0].(map[string]any)["match"] != false {
+		t.Errorf("rows with no condition: %d %v", code, none)
+	}
 	for _, body := range []any{
 		map[string]any{"when": whenDoc{}},
+		map[string]any{"when": map[string]any{"regex": ".*"}, "rows": true},
 		map[string]any{"when": map[string]any{"hosts": []string{}}},
 		map[string]any{"when": map[string]any{"regex": ".*"}},
 		map[string]any{"when": whenDoc{Path: "/", PathIs: "prefix"}, "show": "some"},
@@ -708,7 +737,7 @@ func TestRetiredRuleKeepsCounting(t *testing.T) {
 	f.routing.Store(gone)
 	f.relayDropped("a", 2)
 	f.relayDropped("never", 1)
-	if got := hits(gone, now); len(got) != 1 || got["a"] != 5 {
+	if got := hits(gone, now); len(got) != 1 || got["a"] != 5 || f.blocked.Load() != 2 {
 		t.Fatal(got)
 	}
 	// It stops counting on time, with no further config.

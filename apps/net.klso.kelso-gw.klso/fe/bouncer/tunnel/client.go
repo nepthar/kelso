@@ -266,7 +266,7 @@ func (c *Client) record(r Report) {
 		s.Since = time.Now()
 		s.Error = ""
 	}
-	s.Version, s.Slots, s.Limit, s.Visitors = r.Version, r.Slots, r.Limit, r.Visitors
+	s.Version, s.Slots, s.Limit, s.Visitors, s.Home = r.Version, r.Slots, r.Limit, r.Visitors, r.Home
 	for k, n := range r.Closed {
 		s.Closed[k] += n
 	}

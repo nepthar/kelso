@@ -7,42 +7,25 @@ if (form) {
   const body = document.getElementById("rule-traffic").tBodies[0];
   const none = document.getElementById("rule-traffic-empty");
   const CONDITIONS = ["addresses", "hosts", "path", "methods", "user_agent"];
+  const { cell, requestCells, pickable } = window;
   let timer, asked = 0, drawn = "";
 
-  function cell(text, cls) {
-    const td = document.createElement("td");
-    td.textContent = text;
-    if (cls) td.className = cls;
-    return td;
-  }
   function plural(n, one, many = one + "s") {
     return `${n} ${n === 1 ? one : many}`;
   }
   function draw(found) {
     const rows = found.rows.map(r => {
-      const tr = document.createElement("tr");
-      const met = new Set(r.met);
-      const address = cell(r.address, "mono"), host = cell(r.host, "name");
-      const request = cell(`${r.method} ${r.path}`, "mono path");
-      const status = cell(r.status, "mono");
-      if (r.status >= 400) status.classList.add(r.status >= 500 ? "bad" : "muted");
-      window.shortenAddress?.(address);
+      const tr = document.createElement("tr"), met = new Set(r.met), c = requestCells(r);
       // The part of the request each filled condition caught.
-      address.classList.toggle("met", met.has("addresses"));
-      host.classList.toggle("met", met.has("hosts"));
-      request.classList.toggle("met", met.has("path") || met.has("methods"));
+      c.address.classList.toggle("met", met.has("addresses"));
+      c.host.classList.toggle("met", met.has("hosts"));
+      c.request.classList.toggle("met", met.has("path") || met.has("methods"));
       tr.title = r.user_agent;
-      const blocked = cell(r.rule, "mono");
       const mine = cell(r.match ? "yes" : "", "yes");
       if (met.has("user_agent")) mine.title = "Its user agent matches: " + r.user_agent;
       tr.classList.toggle("would", r.match);
-      tr.classList.toggle("already", Boolean(r.rule));
-      tr.classList.add("pick");
-      tr.addEventListener("click", () => {
-        if (window.getSelection().toString()) return;
-        like(r);
-      });
-      tr.append(cell(r.time ? new Date(r.time).toLocaleTimeString() : "", "mono muted"), address, host, request, status, blocked, mine);
+      pickable(tr, r);
+      tr.append(c.time, c.address, c.host, c.request, c.status, cell(r.rule, "mono"), mine);
       return tr;
     });
     body.replaceChildren(...rows);
@@ -90,6 +73,7 @@ if (form) {
     clearTimeout(timer);
     timer = setTimeout(test, 200);
   }
+  window.pickRows(body, r => like(r));
   form.addEventListener("input", soon);
   form.addEventListener("change", soon);
   // The list is live: new requests show up marked the same way.

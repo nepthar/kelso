@@ -1278,3 +1278,58 @@ def test_remove_one_token_route_keeps_siblings_and_grants(gateway, admin):
   assert store.route("staff") is None
   assert store.route("mealie") and store.route("kiosk")
   assert store.grants_of(uid)
+
+
+def test_internet_off_closes_every_way_in_and_says_so(gateway, admin, fake_frontend):
+  add_mealie(gateway)
+  gateway.store.set_internet("net.klso.mealie", "mealie.example.com", True, False)
+  admin.post("/admin/settings/direct-internet", data={"on": "1"})
+  admin.post("/admin/settings/relay", data={"address": "r.test:4443"})
+  assert fake_frontend.config["direct_internet"]
+  assert any(h["internet"] for h in fake_frontend.config["hosts"])
+
+  assert admin.post("/admin/internet/off", data={"off": "1"}).status_code == 303
+  off = admin.get("/admin/web-routes")
+  assert "Internet access is off." in off.text
+  # The sign-in host is direct too: nothing is left open.
+  assert not fake_frontend.config["direct_internet"]
+  assert not any(h["internet"] for h in fake_frontend.config["hosts"])
+  assert "Turn internet on" in off.text and "not offered yet" not in off.text
+  assert "turned off for the whole gateway" in off.text
+  assert gateway.store.access("net.klso.mealie", "mealie.example.com").internet
+
+  admin.post("/admin/internet/off", data={"off": "0"})
+  assert "Internet access is off." not in admin.get("/admin/web-routes").text
+  assert fake_frontend.config["direct_internet"]
+  assert any(h["internet"] for h in fake_frontend.config["hosts"])
+
+
+def test_the_connection_limit_is_set_with_the_relay(gateway, admin, fake_frontend):
+  set_to = lambda limit: admin.post(
+    "/admin/settings/relay", data={"address": "r.test:4443", "limit": limit}
+  )
+  assert set_to("40").status_code == 303
+  assert fake_frontend.config["relay"]["limit"] == 40
+  for bad in ("0", "-1", "many", "100000"):
+    assert set_to(bad).status_code == 400
+    assert fake_frontend.config["relay"]["limit"] == 40
+  assert set_to("").status_code == 303 and "limit" not in fake_frontend.config["relay"]
+
+
+def test_a_rule_being_written_does_not_keep_the_admin_signed_in(gateway, admin):
+  session = lambda: gateway.store.q("SELECT last_seen FROM admin_sessions")[0][0]
+  gateway.store.q("UPDATE admin_sessions SET last_seen = last_seen - 3600")
+  before = session()
+  assert admin.post("/admin/rules/test", data={}).status_code == 200
+  assert session() == before
+  admin.get("/admin/rules")
+  assert session() > before
+  gateway.store.end_admin_sessions()
+  assert admin.post("/admin/rules/test", data={}).status_code == 401
+
+
+def test_the_manual_names_the_buttons_that_exist(admin):
+  manual = check_page(admin, "/admin/manual").text
+  routes = admin.get("/admin/web-routes").text
+  assert "Turn internet off" in manual and "Turn internet off" in routes
+  assert "Take connections again" not in manual and "press New rule" not in manual

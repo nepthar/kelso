@@ -1,11 +1,11 @@
 // One ruler for every graph on the page: pointing at one marks the same moment
 // on the others.
 const roots = [...document.querySelectorAll("[data-since]")];
+function whens(text) {
+  for (const el of document.querySelectorAll(".graph-when")) el.textContent = text;
+}
 for (const root of roots) {
   const since = Number(root.dataset.since), until = Number(root.dataset.until);
-  function whens(text) {
-    for (const el of document.querySelectorAll(".graph-when")) el.textContent = text;
-  }
   window.scrubGraphs(
     root,
     (at) => {

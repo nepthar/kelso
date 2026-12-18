@@ -44,7 +44,6 @@ class Graph(NamedTuple):
   title: str
   line: str
   peak: float
-  only: float | None = None
   series: list[tuple[str, str]] | None = None
   stacked: bool = False
 
@@ -71,7 +70,7 @@ class Metrics:
     self._connections: deque = deque(maxlen=301)
     # The relay's part of the frontend's status, and all rules' hits, as last read.
     self.relay: dict = {}
-    self._day: tuple = (0.0, None)
+    self.day: tuple[int, dict[str, int]] | None = None
     self.blocked = 0
     self._auth_log: list | None = None
     self.traffic: dict[tuple[int, str, str], list[int]] = {}
@@ -100,25 +99,23 @@ class Metrics:
       self._connections.pop()
     self._connections.append(point)
 
-  def turned_away(self, now) -> tuple[int, dict[str, int]] | None:
-    """Requests rules blocked and connections the relay refused, by reason, in
-    the last 24 hours as kelso collected them. None without kelso's history."""
-    if now - self._day[0] > 60:
-      try:
-        reply = self.fetch()
-        prefix, step = f"app/{self._app_id}/", reply["step"]
-        by = _by_label(reply["metrics"], prefix, "gw_relay_refused_total", "reason")
-        blocked = _sum(reply["metrics"], prefix, "gw_relay_blocked_total")
-        # kelso keeps a rate for each step: the count is its sum over them.
-        found = (
-          round(sum(v for _, v in blocked) * step),
-          {reason.replace(" ", "_"): round(sum(b.values()) * step) for reason, b in by.items()},
-        )
-      except Exception as e:
-        log.info("no history from kelsod: %s", e)
-        found = None
-      self._day = (now, found)
-    return self._day[1]
+  def read_day(self) -> None:
+    """Sets `day`: requests rules blocked and connections the relay refused, by
+    reason, in the last 24 hours as kelso collected them. None without kelso's
+    history. This waits on kelsod, so never call it on the event loop."""
+    try:
+      reply = self.fetch()
+      prefix, step = f"app/{self._app_id}/", reply["step"]
+      by = _by_label(reply["metrics"], prefix, "gw_relay_refused_total", "reason")
+      blocked = _sum(reply["metrics"], prefix, "gw_blocked_total")
+      # kelso keeps a rate for each step: the count is its sum over them.
+      self.day = (
+        round(sum(v for _, v in blocked) * step),
+        {reason: round(sum(b.values()) * step) for reason, b in by.items()},
+      )
+    except Exception as e:
+      log.info("no history from kelsod: %s", e)
+      self.day = None
 
   def relay_graph(self, now):
     points = [(t, n) for t, n in self._connections if t >= now - 300]
@@ -228,6 +225,7 @@ class Metrics:
 
   async def run(self) -> None:
     while True:
+      await asyncio.to_thread(self.read_day)
       await asyncio.sleep(FLUSH_SECONDS)
       await self.flush(time.time())
 
@@ -263,22 +261,24 @@ class Metrics:
       "# TYPE gw_visitor_sessions gauge",
       f"gw_visitor_sessions {self._store.live_visitor_session_count()}",
     ]
-    # kelso reads every few minutes: the most open at once since, not the
-    # number at that instant.
     r = self.relay
-    for kind, name, n in (
-      ("gauge", "gw_relay_connections", max((n for _, n in self._connections), default=0)),
-      ("gauge", "gw_relay_addresses", r.get("addresses", 0)),
-      *(
-        ("counter", f'gw_relay_refused_total{{reason="{_label(reason)}"}}', n)
-        for reason, n in ({k: 0 for k in REFUSALS} | (r.get("closed") or {})).items()
-      ),
-      ("counter", "gw_relay_blocked_total", self.blocked),
-      ("counter", 'gw_relay_bytes_total{direction="in"}', r.get("bytes_in", 0)),
-      ("counter", 'gw_relay_bytes_total{direction="out"}', r.get("bytes_out", 0)),
-    ):
-      head = f"# TYPE {name.partition('{')[0]} {kind}"
-      out += [f"{name} {n}"] if head in out else [head, f"{name} {n}"]
+    refused = {k: 0 for k in REFUSALS} | (r.get("closed") or {})
+    out += [
+      # kelso reads every few minutes: the most open at once since, not the
+      # number at that instant.
+      "# TYPE gw_relay_connections gauge",
+      f"gw_relay_connections {max((n for _, n in self._connections), default=0)}",
+      "# TYPE gw_relay_addresses gauge",
+      f"gw_relay_addresses {r.get('addresses', 0)}",
+      "# TYPE gw_relay_refused_total counter",
+      *(f'gw_relay_refused_total{{reason="{_label(k)}"}} {n}' for k, n in refused.items()),
+      "# TYPE gw_relay_bytes_total counter",
+      f'gw_relay_bytes_total{{direction="in"}} {r.get("bytes_in", 0)}',
+      f'gw_relay_bytes_total{{direction="out"}} {r.get("bytes_out", 0)}',
+      # Every request and relayed connection a rule turned away.
+      "# TYPE gw_blocked_total counter",
+      f"gw_blocked_total {self.blocked}",
+    ]
     return "\n".join(out) + "\n"
 
   def _ask_kelsod(self) -> dict:
@@ -318,7 +318,7 @@ class Metrics:
           "connections open": _sum(metrics, prefix, "gw_relay_connections"),
           "addresses": _sum(metrics, prefix, "gw_relay_addresses"),
           "turned away /s": _sum(metrics, prefix, "gw_relay_refused_total"),
-          "blocked /s": _sum(metrics, prefix, "gw_relay_blocked_total"),
+          "blocked /s": _sum(metrics, prefix, "gw_blocked_total"),
           "bytes in /s": sorted(by.get("in", {}).items()),
           "bytes out /s": sorted(by.get("out", {}).items()),
         },
@@ -347,7 +347,7 @@ def _by_label(metrics: dict, prefix: str, name: str, label: str) -> dict[str, di
     series, _, labels = key.removeprefix(prefix).partition("{")
     if series != name or not (value := re.search(label + r'="([^"]*)"', labels)):
       continue
-    buckets = found.setdefault(value[1].replace("_", " "), {})
+    buckets = found.setdefault(value[1], {})
     for p in points:
       buckets[p["t"]] = buckets.get(p["t"], 0.0) + p["v"]
   return found
@@ -356,7 +356,7 @@ def _by_label(metrics: dict, prefix: str, name: str, label: str) -> dict[str, di
 # One filled band for each series that was ever above zero, each on top of the
 # ones before it, so the top edge is the total.
 def _graph_stacked(title, by: dict[str, dict], since, until) -> Graph:
-  shown = {name: b for name, b in sorted(by.items()) if any(b.values())}
+  shown = {name.replace("_", " "): b for name, b in sorted(by.items()) if any(b.values())}
   times = sorted({t for b in shown.values() for t in b})
   if len(times) < 2:
     return Graph(title, "", 0.0, series=[], stacked=True)
@@ -374,7 +374,7 @@ def _graph_stacked(title, by: dict[str, dict], since, until) -> Graph:
 
 def _short(v: float) -> str:
   for unit in ("", "k", "M", "G"):
-    if v < 1000:
+    if v < 1000 or unit == "G":
       break
     v /= 1000
   return f"{v:.3g}{unit}"
@@ -404,9 +404,7 @@ def _line(points, peak, since, until) -> str:
 
 def _graph(title, points, since, until) -> Graph:
   peak = max((v for _, v in points), default=0.0)
-  if len(points) < 2:
-    return Graph(title, "", peak, points[0][1] if points else None)
-  return Graph(title, _line(points, peak, since, until), peak)
+  return Graph(title, _line(points, peak, since, until) if len(points) > 1 else "", peak)
 
 
 def build_metrics(gw) -> FastAPI:

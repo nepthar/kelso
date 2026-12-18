@@ -44,6 +44,7 @@ type Frontend struct {
 	certs        *certs
 	instance     string
 	startedAt    time.Time
+	blocked      atomic.Uint64           // every request and relayed connection a rule turned away
 	routing      atomic.Pointer[routing] // nil until the first config arrives
 	openMu       sync.Mutex
 	previousSent map[string]*atomic.Int64      // previous routing's counters, guarded by openMu
@@ -491,6 +492,7 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 	now := time.Now()
 	if rl := rt.blockedBy(v, now); rl != nil {
 		rl.count.add(1, now)
+		f.blocked.Add(1)
 		v.entry.Rule = rl.id
 		http.Error(w, blockedPage, http.StatusForbidden)
 		return

@@ -207,7 +207,8 @@ STALLED = ("Stalled, or cut off", "Connected, then sent nothing in time.")
 
 
 def _internet(
-  relay: dict | None, settings: dict, rules_now: list[dict], graph, started, day=None
+  relay: dict | None, settings: dict, rules_now: list[dict], graph, started,
+  day=None, active_rules=0,
 ) -> dict | None:
   """What Internet Routes and Status say of visitors from the internet, from the
   relay's part of the frontend's status. None when no relay is set."""
@@ -254,7 +255,7 @@ def _internet(
     "ceiling": ceiling,
     "served": sum(n["relay"] == "accepted" for n in names),
     "offered": len(names),
-    "rules": len(rules_now),
+    "rules": active_rules,
     "blocked": day[0] if day else sum(r["hits"] for r in hits),
     "day": bool(day),
     "last_blocked": max((_timestamp(r.get("last")) or 0 for r in hits), default=0),
@@ -312,7 +313,7 @@ def build_admin(gw) -> FastAPI:
       if not app_web.same_origin(request, f"https://{request.headers.get('host')}"):
         return app_web.message(request, "This form was sent from another site.", 403)
     # Background refreshes must not keep the admin signed in.
-    polling = path in ("/admin/live/requests", "/admin/status/now")
+    polling = path in ("/admin/live/requests", "/admin/status/now", "/admin/rules/test")
     cookie = request.cookies.get(app_web.admin_cookie)
     if path == "/admin/sign-in" or store.admin_session(cookie, slide=not polling):
       return await call_next(request)
@@ -478,7 +479,7 @@ def build_admin(gw) -> FastAPI:
         [
           r
           for r in found["requests"]
-          if only in ("", r["host"]) and (not origin or (r["origin"] == "lan") == (origin == "lan"))
+          if only in ("", r["host"]) and origin in ("", r["origin"])
         ][-100:]
       ),
       "next": cursor,
@@ -494,7 +495,8 @@ def build_admin(gw) -> FastAPI:
       known.get("rules") or [],
       gw.metrics.relay_graph(now),
       _timestamp(known.get("started_at")),
-      gw.metrics.turned_away(now),
+      gw.metrics.day,
+      len(rules.active(store)),
     )
 
   def _rules_page(request, error="", status=200, block=None):
@@ -516,13 +518,6 @@ def build_admin(gw) -> FastAPI:
   async def admin_rules(request: Request):
     return _rules_page(request)
 
-  @admin.post("/admin/rules/preview")
-  async def admin_preview_rule(request: Request, show: rules.Show = "all"):
-    try:
-      return await rules.preview(gw, _when_from_form(await request.form()), show)
-    except (ValueError, RuntimeError) as e:
-      return api.refusal(e)
-
   @admin.post("/admin/rules/test")
   async def admin_test_rule(request: Request):
     when = _when_from_form(await request.form())
@@ -538,22 +533,15 @@ def build_admin(gw) -> FastAPI:
         return api.refusal(e)
     except RuntimeError as e:
       return api.refusal(e)
-    rows = found["requests"]
-    hit = [r for r in rows if r["match"]]
+    rows = found["rows"]
     return {
       "error": error,
       "ready": bool(when) and not error,
-      "summary": found["summary"],
-      "hint": found["hint"],
-      "examined": len(rows),
-      "oldest": rows[0]["time"] if rows else None,
-      "matched": len(hit),
-      "answered": sum(r["status"] < 400 for r in hit),
-      "addresses": len({r["client"] for r in hit}),
+      **{k: found[k] for k in ("summary", "hint", "examined", "oldest", "matched", "answered", "addresses")},
       "rows": [
         shown | {"met": r["met"], "match": r["match"]}
         for shown, r in zip(_requests(rows), rows)
-      ][::-1],
+      ],
     }
 
   @admin.post("/admin/rules")
@@ -641,6 +629,8 @@ def build_admin(gw) -> FastAPI:
   # For each host on the internet: the ways in open to it, and what keeps
   # the others from it.
   def _ways_in(loaded_apps) -> dict[str, tuple[list[str], list[str]]]:
+    if store.settings.get("internet_off"):
+      return {}
     relay = (gw.frontend.status or {}).get("relay") or {}
     relay_err = "" if relay.get("connected") else (relay.get("error") or "")
     offered = {}

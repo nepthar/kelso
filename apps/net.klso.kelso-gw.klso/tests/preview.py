@@ -281,7 +281,7 @@ def history():
       key + 'gw_relay_refused_total{reason="address-limit"}': [
         {"t": t, "v": 0.01 * (i % 20 == 0)} for i, (t, _) in enumerate(wave)
       ],
-      key + "gw_relay_blocked_total": [
+      key + "gw_blocked_total": [
         {"t": t, "v": 0.05 * (i % 9 == 0) + 0.2 * (40 < i < 52)}
         for i, (t, _) in enumerate(wave)
       ],
@@ -306,6 +306,7 @@ def history():
 
 
 gw.metrics.fetch = history
+gw.metrics.read_day()
 
 
 @gw.visitor.middleware("http")

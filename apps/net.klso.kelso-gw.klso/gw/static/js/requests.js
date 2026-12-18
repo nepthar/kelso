@@ -4,13 +4,13 @@ if (requests) {
   const body = requests.tBodies[0], empty = document.getElementById("requests-empty");
   const stamp = document.getElementById("requests-stamp");
   const KEEP = 100;
+  const { cell, requestCells, pickable } = window;
   let after = null;
-  function cell(text, cls) {
-    const td = document.createElement("td");
-    td.textContent = text;
-    if (cls) td.className = cls;
-    return td;
-  }
+  // Rules picks this up and starts a rule from it.
+  window.pickRows(body, r => {
+    sessionStorage.setItem("rule-like", JSON.stringify(r));
+    location.href = "/admin/rules";
+  });
   const traffic = document.getElementById("route-traffic").tBodies[0];
   const number = new Intl.NumberFormat();
   let previous, latest = [], key = "rate", direction = -1;
@@ -110,35 +110,11 @@ if (requests) {
     const { rows, next } = sample;
     after = next;
     for (const r of rows.slice(-KEEP)) {
-      const tr = document.createElement("tr");
-      const status = cell(r.status, "mono");
-      if (r.status >= 400) status.classList.add(r.status >= 500 ? "bad" : "muted");
+      const tr = document.createElement("tr"), c = requestCells(r);
       tr.title = r.user_agent;
       tr.classList.toggle("blocked", Boolean(r.rule));
-      const address = cell(r.address, "mono");
-      window.shortenAddress(address);
-      tr.append(
-        cell(r.time ? new Date(r.time).toLocaleTimeString() : "", "mono muted"), address,
-        cell(r.from, "muted"), cell(r.host, "name"), cell(`${r.method} ${r.path}`, "mono path"), status, cell(`${r.ms} ms`, "mono muted"),
-        cell(r.rule, "mono bad"),
-      );
-      if (r.blockable) {
-        tr.classList.add("pick");
-        // A shortened address selects itself even on a single click.
-        let down;
-        if (address.dataset.short) address.addEventListener("pointerdown", e => { down = e; });
-        tr.addEventListener("click", e => {
-          const selection = window.getSelection();
-          if (selection.toString()) {
-            if (!down || !address.contains(e.target) ||
-                Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) > 4) return;
-            selection.removeAllRanges();
-          }
-          // Rules picks this up and starts a rule from it.
-          sessionStorage.setItem("rule-like", JSON.stringify(r));
-          location.href = "/admin/rules";
-        });
-      }
+      tr.append(c.time, c.address, cell(r.from, "muted"), c.host, c.request, c.status, cell(`${r.ms} ms`, "mono muted"), cell(r.rule, "mono bad"));
+      if (r.blockable) pickable(tr, r);
       body.prepend(tr);
     }
     while (body.rows.length > KEEP) body.deleteRow(-1);
