@@ -196,7 +196,7 @@ func TestAdmission(t *testing.T) {
 		expectClosed(t, v)
 	}
 	refused("while closed")
-	wait(t, func() bool { return active(r) == 0 && c.Status().Closed["closed"] >= 3 })
+	wait(t, func() bool { return active(r) == 0 && c.Status().Closed["closed"] == 4 })
 	if c.Status().Since.IsZero() || !r.HasRoute(site) {
 		t.Fatal("Close took the control tunnel or the names down")
 	}

@@ -252,7 +252,7 @@ def test_start_pushes_route_with_sign_in_metadata_and_no_secrets(host, monkeypat
   assert run_data.route_urls["main"] == "https://recipes.home.example"
 
 
-def test_stopping_the_app_deletes_its_route_until_the_next_start(host, monkeypatch):
+def test_stopping_or_unloading_the_app_deletes_its_route(host, monkeypatch):
   fake = _fake_gw(monkeypatch)
   _ok(host, "load", GATEWAY_APP)
   _ok(host, "load", RECIPES)
@@ -266,17 +266,8 @@ def test_stopping_the_app_deletes_its_route_until_the_next_start(host, monkeypat
   _ok(host, "start", RECIPES)
   assert "recipes" in fake.routes
 
-
-def test_unloading_a_running_app_deletes_its_route(host, monkeypatch):
-  fake = _fake_gw(monkeypatch)
-  _ok(host, "load", GATEWAY_APP)
-  _ok(host, "load", RECIPES)
-  _ok(host, "config", RECIPES, "route.main=home")
-  _ok(host, "start", RECIPES)
-  assert "recipes" in fake.routes
-
+  # Unload takes a running app's route with it.
   _ok(host, "unload", "--yes", RECIPES)
-
   assert "recipes" not in fake.routes
 
 

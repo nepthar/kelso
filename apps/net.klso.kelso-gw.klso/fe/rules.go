@@ -282,9 +282,6 @@ type ruleStatus struct {
 
 func (rt *routing) ruleStatuses() []ruleStatus {
 	out := []ruleStatus{}
-	if rt == nil {
-		return out
-	}
 	for _, r := range rt.counting(time.Now()) {
 		out = append(out, r.count.status(r.id))
 	}
@@ -306,6 +303,7 @@ func (f *Frontend) relayDropped(id string, n uint64) {
 	for _, r := range f.routing.Load().counting(now) {
 		if r.id == id {
 			r.count.add(int64(n), now)
+			return
 		}
 	}
 }
@@ -317,6 +315,9 @@ const retiredFor = 2 * time.Minute
 
 // counting is the rules in force and the ones that just left.
 func (rt *routing) counting(now time.Time) []*rule {
+	if rt == nil {
+		return nil
+	}
 	out := slices.Clone(rt.rules)
 	for _, r := range rt.retired {
 		if now.Sub(r.left) <= retiredFor {

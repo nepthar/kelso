@@ -72,6 +72,7 @@ func (g *relayGate) set(a admission) {
 	g.limit = a.Limit
 	var end []*gatedConn
 	if a.Close {
+		g.limit = 0
 		end = slices.Collect(maps.Keys(g.open))
 	}
 	g.mu.Unlock()
@@ -358,7 +359,7 @@ func (t *tunnels) status(rt *routing) *relayStatus {
 	if rt == nil || rt.relay == nil {
 		return nil
 	}
-	out := &relayStatus{Address: rt.relay.Address, Names: []relayNameStatus{}, Closed: map[string]uint64{}, Dropped: map[string]uint64{}}
+	out := &relayStatus{Address: rt.relay.Address, Admission: admission{Close: true}, Names: []relayNameStatus{}, Closed: map[string]uint64{}, Dropped: map[string]uint64{}}
 	current := t.current.Load()
 	if current == nil || current.relay != *rt.relay {
 		return out

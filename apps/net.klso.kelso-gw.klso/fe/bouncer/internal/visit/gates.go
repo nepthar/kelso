@@ -61,7 +61,7 @@ func (v Visitor) blocked(filters []tunnel.Filter) Reason {
 // Limit is how many visitors may be active: what home asked for, at most
 // the relay's slots, and none until home has said.
 func Limit(s *tunnel.State, slots int) int {
-	if s == nil {
+	if s == nil || s.Close {
 		return 0
 	}
 	return min(s.Limit, slots)
