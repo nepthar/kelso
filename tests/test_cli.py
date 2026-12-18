@@ -1561,10 +1561,25 @@ ROUTES_DEMO_PUBLISHED = [
 ]
 
 
-def test_stop_leaves_routes_published(kelso_env, monkeypatch, stub_provider):
+def test_a_stop_before_a_start_leaves_routes_published(
+  kelso_env, monkeypatch, stub_provider
+):
   provider, app = _started_routes_demo(monkeypatch, kelso_env, stub_provider)
   lifecycle.stop(app, KelsoCtx(load_config_file(kelso_env.config)))
   assert provider.unregistered == []
+
+
+def test_an_operator_stop_unpublishes_routes_until_the_next_start(
+  kelso_env, monkeypatch, stub_provider
+):
+  provider, app = _started_routes_demo(monkeypatch, kelso_env, stub_provider)
+  provider.registered.clear()
+  ctx = KelsoCtx(load_config_file(kelso_env.config))
+  lifecycle.stop(app, ctx, keep_stopped=True)
+  assert provider.unregistered == ROUTES_DEMO_PUBLISHED
+
+  lifecycle.start(app, KelsoCtx(load_config_file(kelso_env.config)))
+  assert [r[2] for r in provider.registered] == ["photos", "api-photos"]
 
 
 def test_reload_takes_routes_down_then_publishes_them_again(

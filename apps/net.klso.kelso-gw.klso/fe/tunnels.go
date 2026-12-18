@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -25,14 +26,92 @@ type tunnels struct {
 	kicks    chan struct{}
 	serve    func(net.Listener)
 	dropped  func(string, uint64)
+	gate     relayGate
 
 	current atomic.Pointer[tunnelSnapshot]
 }
 
 type tunnelSnapshot struct {
-	client *tunnel.Client
-	relay  relayDoc
-	names  []publication
+	client    *tunnel.Client
+	relay     relayDoc
+	names     []publication
+	admission *tunnel.Admission
+}
+
+// admission is the decision sent with every State. With nothing offered to
+// the internet, relayed visitors are closed, never merely left without a name.
+func admission(rt *routing) *tunnel.Admission {
+	if len(rt.offered) == 0 {
+		return tunnel.Close()
+	}
+	return tunnel.Limit(rt.relayLimit)
+}
+
+// relayGate applies the admission decision here too: the relay saves work,
+// and home never depends on it. It counts a visitor from the tunnel's Accept
+// until its connection closes, the TLS handshake included.
+type relayGate struct {
+	mu    sync.Mutex
+	limit int
+	open  map[*gatedConn]struct{}
+}
+
+type gatedConn struct {
+	net.Conn
+	gate *relayGate
+}
+
+func (g *relayGate) set(a *tunnel.Admission) {
+	g.mu.Lock()
+	g.limit = a.Max()
+	var end []*gatedConn
+	if a.Closed() {
+		end = slices.Collect(maps.Keys(g.open))
+	}
+	g.mu.Unlock()
+	for _, c := range end {
+		c.Close()
+	}
+}
+
+func (g *relayGate) admit(c net.Conn) net.Conn {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if len(g.open) >= g.limit {
+		c.Close()
+		return nil
+	}
+	if g.open == nil {
+		g.open = map[*gatedConn]struct{}{}
+	}
+	v := &gatedConn{c, g}
+	g.open[v] = struct{}{}
+	return v
+}
+
+func (c *gatedConn) Close() error {
+	c.gate.mu.Lock()
+	delete(c.gate.open, c)
+	c.gate.mu.Unlock()
+	return c.Conn.Close()
+}
+
+// gated is a tunnel's visitors, less the ones home does not admit.
+type gated struct {
+	net.Listener
+	gate *relayGate
+}
+
+func (l gated) Accept() (net.Conn, error) {
+	for {
+		c, err := l.Listener.Accept()
+		if err != nil {
+			return nil, err
+		}
+		if v := l.gate.admit(c); v != nil {
+			return v, nil
+		}
+	}
 }
 
 type publication struct {
@@ -112,12 +191,13 @@ func (t *tunnels) run(ctx context.Context, routing *atomic.Pointer[routing]) {
 				if err != nil {
 					t.log.Print(err)
 				} else {
-					go t.serve(client)
+					go t.serve(gated{client, &t.gate})
 				}
 			}
 		}
 		var rows []publication
 		var expiry <-chan time.Time
+		var decided *tunnel.Admission
 		if client != nil {
 			if current := t.certs.acmeAccount(); current != account {
 				clear(checks)
@@ -130,9 +210,14 @@ func (t *tunnels) run(ctx context.Context, routing *atomic.Pointer[routing]) {
 			var ready []string
 			rows, ready = t.publications(ctx, rt, checks, results, now, reconnect)
 			plan := planRelay(rt.relayRules, ready, now)
-			if err := client.Set(tunnel.State{Names: ready, Filters: plan.filters}); err != nil {
+			decided = admission(rt)
+			// Home first: nothing here waits for the relay to act or report.
+			t.gate.set(decided)
+			if err := client.Set(tunnel.State{Names: ready, Filters: plan.filters, Admission: decided}); err != nil {
 				t.log.Print(err)
-				client.Set(tunnel.State{})
+				decided = tunnel.Close()
+				t.gate.set(decided)
+				client.Set(tunnel.State{Admission: decided})
 			}
 			if !plan.next.IsZero() {
 				expiry = time.After(time.Until(plan.next))
@@ -141,7 +226,7 @@ func (t *tunnels) run(ctx context.Context, routing *atomic.Pointer[routing]) {
 		if client == nil {
 			t.current.Store(nil)
 		} else {
-			t.current.Store(&tunnelSnapshot{client: client, relay: relay, names: rows})
+			t.current.Store(&tunnelSnapshot{client: client, relay: relay, names: rows, admission: decided})
 		}
 		select {
 		case <-ctx.Done():
@@ -237,6 +322,8 @@ func (t *tunnels) caaProblem(ctx context.Context, name string) error {
 
 type relayStatus struct {
 	Slots     int               `json:"slots"`
+	Limit     int               `json:"limit"`     // what the relay reports it applies
+	Admission *tunnel.Admission `json:"admission"` // what this frontend asked for
 	Version   int               `json:"version"`
 	Closed    map[string]uint64 `json:"closed"`
 	Dropped   map[string]uint64 `json:"dropped"`
@@ -268,7 +355,8 @@ func (t *tunnels) status(rt *routing) *relayStatus {
 	}
 	s := current.client.Status()
 	out.Error = s.Error
-	out.Version, out.Slots, out.Closed, out.Dropped = s.Version, s.Slots, s.Closed, s.Dropped
+	out.Version, out.Slots, out.Limit, out.Closed, out.Dropped = s.Version, s.Slots, s.Limit, s.Closed, s.Dropped
+	out.Admission = current.admission
 	if !s.Since.IsZero() {
 		at := s.Since.UTC().Truncate(time.Second)
 		out.Since = &at

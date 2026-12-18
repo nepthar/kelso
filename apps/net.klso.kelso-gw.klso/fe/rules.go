@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"path"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -285,14 +287,18 @@ func (rt *routing) ruleStatuses() []ruleStatus {
 		return out
 	}
 	for _, r := range rt.rules {
-		s := ruleStatus{ID: r.id, Hits: r.count.hits.Load()}
-		if last := r.count.last.Load(); last != 0 {
-			at := time.Unix(0, last).UTC().Truncate(time.Second)
-			s.Last = &at
-		}
-		out = append(out, s)
+		out = append(out, r.count.status(r.id))
 	}
 	return out
+}
+
+func (c *ruleCount) status(id string) ruleStatus {
+	s := ruleStatus{ID: id, Hits: c.hits.Load()}
+	if last := c.last.Load(); last != 0 {
+		at := time.Unix(0, last).UTC().Truncate(time.Second)
+		s.Last = &at
+	}
+	return s
 }
 
 // relayDropped counts connections the relay dropped for a rule.
@@ -300,7 +306,66 @@ func (f *Frontend) relayDropped(id string, n uint64) {
 	rt := f.routing.Load()
 	if i := slices.IndexFunc(rt.rules, func(r *rule) bool { return r.id == id }); i >= 0 {
 		rt.rules[i].count.add(int64(n), time.Now())
+		return
 	}
+	f.retired.add(id, n)
+}
+
+// retiredRules keeps the counts of rules that just left the config. The
+// relay reports its last drops for a rule up to five seconds after the rule
+// is gone, and the controller reads the final count from the next status.
+type retiredRules struct {
+	mu    sync.Mutex
+	rules map[string]retiredRule
+}
+
+type retiredRule struct {
+	count *ruleCount
+	at    time.Time
+}
+
+const retiredFor = 2 * time.Minute
+
+// swap hands each rule in next the count it had, and keeps the counts of
+// the rules that left for retiredFor.
+func (rr *retiredRules) swap(old, next []*rule, now time.Time) {
+	rr.mu.Lock()
+	defer rr.mu.Unlock()
+	if rr.rules == nil {
+		rr.rules = map[string]retiredRule{}
+	}
+	for _, r := range old {
+		rr.rules[r.id] = retiredRule{r.count, now}
+	}
+	for _, r := range next {
+		if kept, ok := rr.rules[r.id]; ok {
+			r.count = kept.count
+			delete(rr.rules, r.id)
+		}
+	}
+	for id, r := range rr.rules {
+		if now.Sub(r.at) > retiredFor {
+			delete(rr.rules, id)
+		}
+	}
+}
+
+func (rr *retiredRules) add(id string, n uint64) {
+	rr.mu.Lock()
+	defer rr.mu.Unlock()
+	if r, ok := rr.rules[id]; ok {
+		r.count.add(int64(n), time.Now())
+	}
+}
+
+func (rr *retiredRules) statuses() []ruleStatus {
+	rr.mu.Lock()
+	defer rr.mu.Unlock()
+	out := []ruleStatus{}
+	for _, id := range slices.Sorted(maps.Keys(rr.rules)) {
+		out = append(out, rr.rules[id].count.status(id))
+	}
+	return out
 }
 
 type previewAnswer struct {

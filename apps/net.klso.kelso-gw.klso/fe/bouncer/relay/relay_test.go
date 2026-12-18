@@ -53,6 +53,9 @@ func wait(t *testing.T, ok func() bool) {
 	}
 }
 
+// anyone admits up to whatever the relay has.
+var anyone = tunnel.Limit(tunnel.MaxSlots)
+
 func home(t *testing.T, addr string, s tunnel.State) *tunnel.Client {
 	t.Helper()
 	c, err := tunnel.Start(t.Context(), tunnel.Config{Relay: addr, Key: key})
@@ -90,7 +93,7 @@ func TestPublication(t *testing.T) {
 		}
 	}
 	check(404)
-	c := home(t, r.QUICAddr(), tunnel.State{})
+	c := home(t, r.QUICAddr(), tunnel.State{Admission: anyone})
 	if c.Status().Closed["no-home"] != 1 {
 		t.Fatal(c.Status())
 	}
@@ -100,7 +103,7 @@ func TestPublication(t *testing.T) {
 		v.Close()
 		t.Fatal("empty state served a visitor")
 	}
-	s := tunnel.State{Names: []string{"example.com"}}
+	s := tunnel.State{Admission: anyone, Names: []string{"example.com"}}
 	if err := c.Set(s); err != nil {
 		t.Fatal(err)
 	}
@@ -175,7 +178,7 @@ func TestPublication(t *testing.T) {
 		t.Fatal(c.Status())
 	}
 	check(404)
-	other := home(t, r.QUICAddr(), tunnel.State{})
+	other := home(t, r.QUICAddr(), tunnel.State{Admission: anyone})
 	wait(t, func() bool { return strings.Contains(c.Status().Error, "took over") })
 	if r.HasRoute("example.com") || other.Status().Slots != 256 {
 		t.Fatal("old state survived takeover")
@@ -217,7 +220,7 @@ func TestReportAfterEviction(t *testing.T) {
 		}
 		return report
 	}
-	state := tunnel.State{Names: []string{site}}
+	state := tunnel.State{Admission: anyone, Names: []string{site}}
 	publish(state)
 	a, b := net.Pipe()
 	defer b.Close()

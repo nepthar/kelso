@@ -40,6 +40,7 @@ type Relay struct {
 	proofs    int
 	home      *quic.Conn
 	state     *tunnel.State
+	limit     int // visit.Limit of state, kept for route
 	visitors  map[*visitor]bool
 	active    int
 	pending   tunnel.Report
@@ -220,6 +221,7 @@ func (r *Relay) control(ctx context.Context, q *quic.Conn, addr netip.Prefix, sw
 			return
 		}
 		r.state = &state
+		r.limit = visit.Limit(&state, r.cfg.Slots)
 		r.applying = true
 		r.mu.Unlock()
 		s.SetReadDeadline(time.Time{})
@@ -236,7 +238,7 @@ func (r *Relay) control(ctx context.Context, q *quic.Conn, addr netip.Prefix, sw
 		case updates <- struct{}{}:
 		default:
 		}
-		r.cfg.Logger.Printf("serving %d names with %d filters", len(state.Names), len(state.Filters))
+		r.cfg.Logger.Printf("serving %d names with %d filters, %s", len(state.Names), len(state.Filters), admitting(state.Admission))
 	}
 }
 
@@ -248,7 +250,7 @@ func (r *Relay) replace(leaving, next *quic.Conn) {
 		return
 	}
 	old := r.home
-	r.home, r.state = next, nil
+	r.home, r.state, r.limit = next, nil, 0
 	r.applying = false
 	lost := r.activeVisitorsLocked()
 	r.mu.Unlock()
@@ -264,6 +266,13 @@ func (r *Relay) replace(leaving, next *quic.Conn) {
 	if next != nil {
 		r.cfg.Logger.Print("home connected")
 	}
+}
+
+func admitting(a *tunnel.Admission) string {
+	if a.Closed() {
+		return "closed by home"
+	}
+	return fmt.Sprintf("limit %d", a.Max())
 }
 
 func emptyReport() tunnel.Report {
@@ -293,7 +302,7 @@ func (r *Relay) reports(q *quic.Conn, s *quic.Stream, updates <-chan struct{}) {
 			r.mu.Unlock()
 			continue
 		}
-		p.Slots, p.Visitors = r.cfg.Slots, r.active
+		p.Slots, p.Limit, p.Visitors = r.cfg.Slots, r.limit, r.active
 		r.pending = emptyReport()
 		r.mu.Unlock()
 		last = p.Visitors

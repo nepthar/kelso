@@ -396,6 +396,31 @@ def _mark_ended(gw, rid, now, by):
   )
 
 
+def settle(gw) -> None:
+  """Keep the frontend's final count for a rule that ended or expired.
+
+  The relay reports its last drops for a rule up to five seconds after the rule
+  is gone, and the frontend lists such a rule for a couple of minutes.
+  """
+  status = gw.frontend.status or {}
+  # An expired rule stays in the frontend's config until the next push.
+  live = {r["id"]: r for r in status.get("retired_rules") or []} | _live(gw)
+  if not live:
+    return
+  rows = gw.store.q(
+    f"SELECT id, previous_hits FROM rules WHERE NOT ({ACTIVE})", time.time()
+  )
+  for row in rows:
+    here = live.get(row["id"])
+    if here and here.get("hits", 0) > (row["previous_hits"] or 0):
+      gw.store.q(
+        "UPDATE rules SET previous_hits = ?, previous_last = ? WHERE id = ?",
+        here["hits"],
+        here.get("last"),
+        row["id"],
+      )
+
+
 async def end(gw, rid: str, by: str) -> tuple[dict, str]:
   found = _one(gw, rid)
   if found["state"] != "active":

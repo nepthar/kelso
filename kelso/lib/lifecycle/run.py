@@ -395,6 +395,11 @@ def stop(
 ) -> None:
   with ctx.locked(f"stop {app_id}", app_id):
     state = stoppable(app_id, ctx)
+    # An app the operator stopped is unpublished, first, so that visitors
+    # stop arriving: its names leave the gateway and any relay behind it.
+    # A stop that a start follows (restart, update, backup) keeps its routes.
+    if keep_stopped:
+      take_down_routes(app_id, ctx)
 
     try:
       docker_run_command(

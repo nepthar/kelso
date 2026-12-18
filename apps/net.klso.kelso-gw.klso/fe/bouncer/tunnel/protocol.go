@@ -16,8 +16,8 @@ import (
 )
 
 const (
-	ALPN           = "bouncer/4"
-	Version        = 1
+	ALPN           = "bouncer/5"
+	Version        = 2
 	DefaultPort    = "43010"
 	MaxSlots       = 1024
 	TakenOver      = 3
@@ -31,13 +31,65 @@ const (
 
 	streamReceiveWindow  = 256 << 10
 	connectionWindowUnit = 4 << 20
-	tunnelIdleTimeout    = 30 * time.Second
-	homeKeepAlivePeriod  = 10 * time.Second
+	// A silent cut is noticed after the idle timeout. Until then the relay
+	// still sends visitors into the dead tunnel.
+	tunnelIdleTimeout   = 15 * time.Second
+	homeKeepAlivePeriod = 5 * time.Second
 )
 
 type State struct {
 	Names   []string `json:"names"`
 	Filters []Filter `json:"filters"`
+	// Home decides in every State. A State without a decision is invalid.
+	Admission *Admission `json:"admission"`
+}
+
+// Admission is Limit(n) or Close. Limit admits visitors while fewer than n
+// are active and keeps the ones above a lowered n. Limit(0) drains. Close
+// also ends the active ones.
+type Admission struct {
+	limit int
+	close bool
+}
+
+func Limit(n int) *Admission { return &Admission{limit: n} }
+
+func Close() *Admission { return &Admission{close: true} }
+
+func (a *Admission) Closed() bool { return a != nil && a.close }
+
+// Max is how many visitors may be active: zero when closed.
+func (a *Admission) Max() int {
+	if a == nil {
+		return 0
+	}
+	return a.limit
+}
+
+func (a Admission) MarshalJSON() ([]byte, error) {
+	if a.close {
+		return []byte(`{"close":true}`), nil
+	}
+	return fmt.Appendf(nil, `{"limit":%d}`, a.limit), nil
+}
+
+// Exactly one of {"limit": n} and {"close": true}, so that nothing reads
+// as open by default.
+func (a *Admission) UnmarshalJSON(b []byte) error {
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal(b, &doc); err != nil || len(doc) != 1 {
+		return errors.New(`admission must be {"limit": n} or {"close": true}`)
+	}
+	if raw, ok := doc["close"]; ok && string(raw) == "true" {
+		*a = Admission{close: true}
+		return nil
+	}
+	var n uint32
+	if raw, ok := doc["limit"]; !ok || string(raw) == "null" || json.Unmarshal(raw, &n) != nil {
+		return errors.New(`admission must be {"limit": n} or {"close": true}`)
+	}
+	*a = Admission{limit: int(n)}
+	return nil
 }
 
 type Filter struct {
@@ -50,6 +102,7 @@ type Report struct {
 	Version  int               `json:"version"`
 	Visitors int               `json:"visitors"`
 	Slots    int               `json:"slots"`
+	Limit    int               `json:"limit"` // what home asked for, at most Slots
 	Closed   map[string]uint64 `json:"closed"`
 	Dropped  map[string]uint64 `json:"dropped"`
 }
@@ -76,6 +129,9 @@ func QUICConfig(slots int, home bool) *quic.Config {
 }
 
 func (r State) Validate() error {
+	if r.Admission == nil || r.Admission.limit < 0 {
+		return errors.New(`a State needs an admission of {"limit": n} or {"close": true}`)
+	}
 	if len(r.Names) > MaxNames {
 		return fmt.Errorf("%d names is more than the limit of %d", len(r.Names), MaxNames)
 	}

@@ -68,7 +68,7 @@ func (r *Relay) route(v *visitor, name string) (*quic.Conn, visit.Reason) {
 		return nil, visit.NoHome
 	}
 	v.Name = name
-	if why := visit.Route(v.Visitor, r.state, r.active >= r.cfg.Slots); why != (visit.Reason{}) {
+	if why := visit.Route(v.Visitor, r.state, r.active >= r.limit); why != (visit.Reason{}) {
 		return nil, why
 	}
 	v.ctx, v.stop = context.WithCancel(r.home.Context())

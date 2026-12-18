@@ -24,6 +24,9 @@ func (r *Relay) redirect(v *visitor) {
 		host = h
 	}
 	host = strings.ToLower(host)
+	r.mu.Lock()
+	v.Name = host // for the log; add reads names under the lock
+	r.mu.Unlock()
 	why := visit.Route(visit.Visitor{IP: v.IP, Name: host}, r.currentState(), false)
 	if why != (visit.Reason{}) {
 		fmt.Fprint(v, "HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n")

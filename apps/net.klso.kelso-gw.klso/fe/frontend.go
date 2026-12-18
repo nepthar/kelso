@@ -46,7 +46,8 @@ type Frontend struct {
 	startedAt    time.Time
 	routing      atomic.Pointer[routing] // nil until the first config arrives
 	openMu       sync.Mutex
-	previousSent map[string]*atomic.Int64      // previous routing's counters, guarded by openMu
+	previousSent map[string]*atomic.Int64 // previous routing's counters, guarded by openMu
+	retired      retiredRules
 	open         map[*visit]context.CancelFunc // visitor requests in progress
 	// gateways holds the addresses of the container's default gateways. Nil
 	// means none could be read, and then no visitor is on the LAN.
@@ -301,11 +302,7 @@ func (f *Frontend) swap(rt *routing) {
 	defer f.openMu.Unlock()
 	old := f.routing.Load()
 	if old != nil {
-		for _, r := range rt.rules {
-			if i := slices.IndexFunc(old.rules, func(o *rule) bool { return o.id == r.id }); i >= 0 {
-				r.count = old.rules[i].count
-			}
-		}
+		f.retired.swap(old.rules, rt.rules, time.Now())
 	}
 	// Carry counters across configuration changes, including writes from
 	// streams that started with the previous routing.

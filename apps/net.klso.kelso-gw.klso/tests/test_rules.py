@@ -171,6 +171,17 @@ def test_a_rule_is_previewed_added_sent_and_ended(gateway, api, traffic):
   assert ended.json()["hits"] == 4
   assert ended.json()["last"] == "2026-12-15T10:01:00Z"
   assert traffic.config["rules"] == []
+  # The relay's last drops arrive once the rule is gone, and the frontend
+  # still lists it for a while.
+  traffic.rules = []
+  traffic.retired_rules = [
+    {"id": rule["id"], "hits": 6, "last": "2026-12-15T10:02:00Z"}
+  ]
+  gateway.frontend.stale()
+  rules.settle(gateway)
+  [listed] = api.get("/api/rules").json()["rules"]
+  assert (listed["state"], listed["hits"]) == ("ended", 6)
+  assert listed["last"] == "2026-12-15T10:02:00Z"
   again = api.post(f"/api/rules/{rule['id']}/end")
   assert again.status_code == 409 and "already ended" in again.json()["error"]
   assert api.post("/api/rules/r-nope/end").status_code == 404

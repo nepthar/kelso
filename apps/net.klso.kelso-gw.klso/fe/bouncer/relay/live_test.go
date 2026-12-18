@@ -79,7 +79,7 @@ func TestLiveHome(t *testing.T) {
 	var client *tunnel.Client
 	var link network
 	addr := link.start(t, target)
-	state := tunnel.State{Names: []string{site}}
+	state := tunnel.State{Admission: anyone, Names: []string{site}}
 	set := func(s tunnel.State) {
 		if err := client.Set(s); err != nil {
 			t.Fatal(err)
@@ -100,7 +100,7 @@ func TestLiveHome(t *testing.T) {
 			set(state)
 		case "block":
 			wait(t, func() bool { return client.Status().Closed["full"] == 1 })
-			set(tunnel.State{Names: state.Names, Filters: []tunnel.Filter{{ID: "one", CIDRs: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}}}})
+			set(tunnel.State{Admission: anyone, Names: state.Names, Filters: []tunnel.Filter{{ID: "one", CIDRs: []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")}}}})
 		case "unblock":
 			wait(t, func() bool { return client.Status().Dropped["one"] == 16 })
 			set(state)
@@ -126,7 +126,7 @@ func TestLiveHome(t *testing.T) {
 			}
 			t.Logf("home noticed silent loss after %s", time.Since(start))
 			for _, name := range []string{"stale.example.com", afterOutage} {
-				set(tunnel.State{Names: []string{name}})
+				set(tunnel.State{Admission: anyone, Names: []string{name}})
 			}
 			time.Sleep(max(0, outage-time.Since(start)))
 			if _, err := fmt.Fprintln(in, "down"); err != nil {

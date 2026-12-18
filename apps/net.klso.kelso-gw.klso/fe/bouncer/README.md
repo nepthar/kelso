@@ -12,12 +12,29 @@ gateway, build the matching relay here with `docker build -t bouncer .` and use
 the run portion of the Settings command. To build without Docker, run
 `go build -o bouncer .` here. Give the executable permission to bind ports
 80 and 443 and supply the gateway's key in `BOUNCER_KEY`. Run `./bouncer`.
-Use `-slots` to change capacity or `-verbose` to log each visitor.
+Use `-slots` to change capacity, `-quic :43011` to listen on another UDP port,
+or `-verbose` to log each visitor.
 
 Anyone with the key can replace the connected gateway. Change the key in
 Settings and rerun the setup command if it leaks. A replacement takes over
 immediately. The displaced gateway waits five minutes before reconnecting.
-Update both ends together. The wire protocol is `bouncer/4`.
+Update both ends together. The wire protocol is `bouncer/5`.
+
+## Who gets in
+
+Home decides, in every State it sends: `{"limit": n}` or `{"close": true}`.
+A State without exactly one of them is refused, so nothing is open by default.
+
+| Decision | New visitors | Visitors already connected |
+| --- | --- | --- |
+| `{"limit": 256}` | Admitted while fewer than the limit are active | Kept |
+| `{"limit": 0}` | Refused | Kept until they finish |
+| `{"close": true}` | Refused | Ended at once, counted as `closed-by-home` |
+
+The relay applies the smaller of the limit and its `-slots`, and reports it as
+`limit` beside `slots`. Lowering the limit below the number connected ends
+nobody. The gateway sends Close when no route has Internet on, and applies the
+same decision itself to the connections the relay hands it.
 
 ## Changing a decision
 
@@ -83,7 +100,9 @@ The test rejects visitor 257, blocks one address, refills and exchanges data
 on every stream throughout the hold (default 30 minutes), dropping every
 50th outbound UDP packet. It then restarts the relay at capacity, refills
 and silently cuts both directions of the test tunnel. Home sends keepalives
-every 10 seconds. With a 30-second QUIC idle timeout we observed about
-40 seconds to detect the cut. BOUNCER_OUTAGE sets a minimum cut duration.
+every 5 seconds. With a 15-second QUIC idle timeout the relay notices a cut
+after 15 seconds and the local rehearsal's home after about 20. Until the
+relay notices, it still sends new visitors into the dead tunnel. A run from
+home to a VPS with the earlier 10 and 30 seconds took 40. BOUNCER_OUTAGE sets a minimum cut duration.
 On recovery the test checks the latest State, fills all slots again,
 checks traffic and counters, then drains the relay.

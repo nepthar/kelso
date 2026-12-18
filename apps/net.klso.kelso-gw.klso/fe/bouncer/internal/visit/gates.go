@@ -19,6 +19,7 @@ var (
 	Unknown      = Reason{Closed: "unknown-name"}
 	Full         = Reason{Closed: "full"}
 	Stalled      = Reason{Closed: "stalled"}
+	Shut         = Reason{Closed: "closed-by-home"}
 )
 
 type Usage struct{ Open, Pending, AllPending int }
@@ -58,6 +59,15 @@ func (v Visitor) blocked(filters []tunnel.Filter) Reason {
 	return Reason{}
 }
 
+// Limit is how many visitors may be active: what home asked for, at most
+// the relay's slots, and none until home has said.
+func Limit(s *tunnel.State, slots int) int {
+	if s == nil {
+		return 0
+	}
+	return min(s.Admission.Max(), slots)
+}
+
 func Route(v Visitor, s *tunnel.State, full bool) Reason {
 	if s == nil {
 		return NoHome
@@ -75,6 +85,9 @@ func Route(v Visitor, s *tunnel.State, full bool) Reason {
 }
 
 func ToClose(v Visitor, s tunnel.State, idle time.Duration) Reason {
+	if s.Admission.Closed() {
+		return Shut
+	}
 	if why := v.blocked(s.Filters); why.Filter != "" {
 		return why
 	}

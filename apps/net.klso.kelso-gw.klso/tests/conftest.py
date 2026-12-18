@@ -71,6 +71,7 @@ class FakeFrontend:
     self.relay: dict | None = None
     # What /status says of each rule: hits and last.
     self.rules: list[dict] = []
+    self.retired_rules: list[dict] = []
     self.requests: list[dict] = []
     self.host_bytes: dict[str, int] = {}
     # Counts not yet acknowledged; the first `sent` went out in `batch`.
@@ -110,6 +111,7 @@ class FakeFrontend:
           {"id": r["id"], "hits": 0, "last": None}
           for r in (self.config or {}).get("rules", [])
         ],
+        "retired_rules": self.retired_rules,
       }
     if (method, path) == ("POST", "/rules/preview"):
       if self.refusal:

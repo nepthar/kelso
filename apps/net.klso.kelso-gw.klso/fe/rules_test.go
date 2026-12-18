@@ -111,7 +111,7 @@ func TestPlanRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := planRelay(rules, []string{"open.example.com", "tlsapp.example.com"}, now)
-	if err := (&tunnel.State{Filters: p.filters}).Validate(); err != nil || len(p.filters) != tunnel.MaxFilters {
+	if err := (&tunnel.State{Filters: p.filters, Admission: tunnel.Limit(1)}).Validate(); err != nil || len(p.filters) != tunnel.MaxFilters {
 		t.Fatalf("%d filters: %v", len(p.filters), err)
 	}
 	if f := p.filters[0]; f.ID != "cut" || fmt.Sprint(f.Names) != "[open.example.com]" || f.CIDRs != nil {
@@ -427,7 +427,7 @@ func TestPlanRelayFitsAllFilters(t *testing.T) {
 		t.Fatalf("expected all filters to fit, got %d filters", len(p.filters))
 	}
 	var buf strings.Builder
-	reg := tunnel.State{Names: names, Filters: p.filters}
+	reg := tunnel.State{Names: names, Filters: p.filters, Admission: tunnel.Limit(1)}
 	if err := tunnel.WriteMessage(&buf, reg); err != nil {
 		t.Fatalf("planned registration exceeded WriteMessage limit: %v", err)
 	}
@@ -686,5 +686,29 @@ func TestRecentKeepsDeniedApart(t *testing.T) {
 		if _, p := h.controlCall("POST", "/rules/preview", map[string]any{"when": whenDoc{Path: "/", PathIs: "prefix"}, "show": show}); p["examined"] != want {
 			t.Errorf("a preview of %q examined %v, want %v", show, p["examined"], want)
 		}
+	}
+}
+
+// The relay's last drops for a rule arrive after the rule has left the config.
+func TestRetiredRuleKeepsCounting(t *testing.T) {
+	var rr retiredRules
+	now := time.Unix(1000, 0)
+	a := &rule{id: "a", count: &ruleCount{}}
+	a.count.add(3, now)
+	rr.swap([]*rule{a}, nil, now)
+	rr.add("a", 2)
+	rr.add("never", 1)
+	if s := rr.statuses(); len(s) != 1 || s[0].ID != "a" || s[0].Hits != 5 {
+		t.Fatal(s)
+	}
+	back := &rule{id: "a", count: &ruleCount{}}
+	rr.swap(nil, []*rule{back}, now.Add(time.Minute))
+	if back.count != a.count || len(rr.statuses()) != 0 {
+		t.Fatal("a returning rule lost its count")
+	}
+	rr.swap([]*rule{back}, nil, now)
+	rr.swap(nil, nil, now.Add(retiredFor+time.Second))
+	if len(rr.statuses()) != 0 {
+		t.Fatal("kept a retired rule for good")
 	}
 }

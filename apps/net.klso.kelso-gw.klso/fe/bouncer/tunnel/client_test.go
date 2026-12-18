@@ -65,6 +65,7 @@ func TestSetDuringOutage(t *testing.T) {
 		defer c.Close()
 		synctest.Wait()
 		for _, s := range []State{{Names: []string{"x"}}, {Filters: []Filter{{ID: "stop"}}}, {}} {
+			s.Admission = Limit(1)
 			if err := c.Set(s); err != nil {
 				t.Fatal(err)
 			}

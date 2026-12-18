@@ -37,7 +37,7 @@ func TestOnlyFirstCloseCounts(t *testing.T) {
 
 func TestSweep(t *testing.T) {
 	now := time.Unix(300, 0)
-	r := Relay{state: &tunnel.State{Names: []string{"active", "idle"}}, visitors: map[*visitor]bool{}, pending: emptyReport()}
+	r := Relay{state: &tunnel.State{Admission: anyone, Names: []string{"active", "idle"}}, limit: 3, visitors: map[*visitor]bool{}, pending: emptyReport()}
 	for _, name := range []string{"active", "idle", "gone"} {
 		a, b := net.Pipe()
 		defer b.Close()
@@ -65,7 +65,7 @@ func TestVisitorActivity(t *testing.T) {
 		defer b.Close()
 		v := &visitor{Conn: a, Visitor: visit.Visitor{Name: "x"}, started: time.Now()}
 		v.ctx, v.stop = context.WithCancel(t.Context())
-		r := Relay{state: &tunnel.State{Names: []string{"x"}}, visitors: map[*visitor]bool{v: true}, active: 1, pending: emptyReport()}
+		r := Relay{state: &tunnel.State{Admission: anyone, Names: []string{"x"}}, visitors: map[*visitor]bool{v: true}, active: 1, pending: emptyReport()}
 		time.Sleep(time.Minute)
 		go v.progress()
 		go v.progress()
