@@ -100,6 +100,7 @@ if (requests) {
       const status = cell(r.status, "mono");
       if (r.status >= 400) status.classList.add(r.status >= 500 ? "bad" : "muted");
       tr.title = r.user_agent;
+      tr.classList.toggle("blocked", Boolean(r.rule));
       const address = cell(r.address, "mono");
       window.shortenAddress(address);
       tr.append(

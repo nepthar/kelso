@@ -203,3 +203,5 @@ table.rows tr.pick:hover td { background: var(--strip); }
 /* A number is typed: the stepper arrows crowd a small field. */
 input[type=number] { appearance: textfield; -moz-appearance: textfield; }
 input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+/* A request a rule blocked, on Live. */
+#requests tr.blocked td, #requests tr.blocked.pick:hover td { background: color-mix(in srgb, var(--danger) 13%, transparent); }
