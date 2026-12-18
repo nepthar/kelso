@@ -86,13 +86,27 @@ if (requests) {
       }
     });
   }
+  // Which requests to list; changing one starts the list again.
+  const filters = document.getElementById("requests-filters");
+  function query() {
+    return new URLSearchParams([...filters.querySelectorAll("select")].map(s => [s.name, s.value])).toString();
+  }
+  filters.addEventListener("change", () => {
+    after = null;
+    body.replaceChildren();
+    requests.hidden = true;
+    empty.hidden = false;
+    empty.textContent = "No request like that yet.";
+  });
   async function more(signal) {
-    const url = requests.dataset.from + (after === null ? "" : `&after=${after}`);
+    const mine = query();
+    const url = `${requests.dataset.from}?${mine}` + (after === null ? "" : `&after=${after}`);
     const response = await fetch(url, { signal });
     if (response.status === 401) { location.reload(); return; }
     if (!response.ok) throw new Error(response.statusText);
     const sample = await response.json();
     updateTraffic(sample);
+    if (mine !== query()) return;
     const { rows, next } = sample;
     after = next;
     for (const r of rows.slice(-KEEP)) {

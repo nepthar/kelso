@@ -7,7 +7,7 @@ import re
 import secrets
 import time
 from datetime import datetime
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 import api
 import db
@@ -425,8 +425,8 @@ def build_admin(gw) -> FastAPI:
       request,
       "live.html",
       title="Live",
-      block=None,
       show=show,
+      hosts=sorted({cfg.auth_host} | {h for a in routes.loaded().values() for h in a.routes}),
       top_addresses=store.top_addresses(int(time.time() - 86400) // 3600 * 3600),
       history=await asyncio.to_thread(gw.metrics.history),
       relay_set=bool(store.settings.get("relay_address")),
@@ -434,7 +434,10 @@ def build_admin(gw) -> FastAPI:
 
   @admin.get("/admin/live/requests")
   async def admin_requests(
-    after: str = Query("", pattern=r"^([^:]*:[0-9]+)?$"), show: rules.Show = "all"
+    after: str = Query("", pattern=r"^([^:]*:[0-9]+)?$"),
+    show: rules.Show = "all",
+    only: str = Query("", alias="host"),
+    origin: Literal["", "lan", "internet"] = Query("", alias="from"),
   ):
     try:
       found, cursor = await asyncio.to_thread(gw.frontend.recent, after, show)
@@ -469,7 +472,13 @@ def build_admin(gw) -> FastAPI:
           }
         )
     return {
-      "rows": _requests(found["requests"][-100:]),
+      "rows": _requests(
+        [
+          r
+          for r in found["requests"]
+          if only in ("", r["host"]) and (not origin or (r["origin"] == "lan") == (origin == "lan"))
+        ][-100:]
+      ),
       "next": cursor,
       "routes": hosts,
       "elapsed_ms": found["elapsed_ms"],

@@ -1,7 +1,6 @@
 {% extends "frame.html" %}
 {% from "macros.html" import graph %}
-{% from "shared.html" import card, empty, command %}
-{% block toolbar %}{% for value, label in [("all", "All"), ("allowed", "Allowed"), ("denied", "Denied")] %}{{ command(label, "/admin/live?show=" ~ value, default=show == value) }}{% endfor %}{% endblock %}
+{% from "shared.html" import card, empty %}
 {% block content %}
 <div class="live-top">
 <div class="stack">
@@ -44,12 +43,17 @@
 {% endcall %}
 </div>
 {% call card("Requests", note="The last 100, live from the frontend, newest first. Click one from the internet to start a rule from it. Denied: the gateway turned it away, the app answered 401, 403, 421 or 429, or it was to a login path. The admin page's own requests are left out.") %}
+<div class="card-buttons filters" id="requests-filters">
+  <label>Show <select name="show">{% for value, label in [("all", "all"), ("allowed", "allowed"), ("denied", "denied")] %}<option value="{{ value }}"{{ " selected" if show == value }}>{{ label }}</option>{% endfor %}</select></label>
+  <label>Host <select name="host"><option value="">all</option>{% for h in hosts %}<option>{{ h }}</option>{% endfor %}</select></label>
+  <label>From <select name="from"><option value="">all</option><option value="lan">LAN</option><option value="internet">internet</option></select></label>
+</div>
 <p class="card-body muted" id="requests-stamp" hidden></p>
-<div class="scroll"><table id="requests" class="rows" data-from="/admin/live/requests?show={{ show }}" hidden>
+<div class="scroll"><table id="requests" class="rows" data-from="/admin/live/requests" hidden>
   <thead><tr><th>Time</th><th>Address</th><th>From</th><th>Host</th><th>Request</th><th>Status</th><th>Took</th><th>Blocked by</th></tr></thead>
   <tbody></tbody>
 </table></div>
-<p class="empty" id="requests-empty">{{ "Waiting for a request." if show == "all" else "No " ~ show ~ " requests yet." }}</p>
+<p class="empty" id="requests-empty">Waiting for a request.</p>
 {% endcall %}
 {% endblock %}
 

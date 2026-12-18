@@ -60,7 +60,14 @@ def test_live_shows_new_requests_from_the_frontend(gateway, admin, fake_frontend
     "rule": "",
   }
 
-  fake_frontend.requests.append(recent(3, "/next"))
+  fake_frontend.requests.append(recent(3, "/next", "internet", host="b.example.com"))
+
+  def only(**params):
+    return [r["path"] for r in admin.get("/admin/live/requests", params=params).json()["rows"]]
+
+  assert only(**{"from": "internet"}) == ["/next"] == only(host="b.example.com")
+  assert only(**{"from": "lan"}) == ["/recipes", "/late"] == only(host="a.example.com")
+  assert only(host="a.example.com", **{"from": "internet"}) == []
   assert poll("first:2") == (["/next"], "first:3")
   assert poll("first:3") == ([], "first:3")
 
@@ -87,8 +94,7 @@ def test_live_shows_all_allowed_or_denied(admin, api, fake_frontend, show, paths
   found = admin.get(f"/admin/live/requests?show={show}&after=gone:7").json()
   assert [r["path"] for r in found["rows"]] == paths
   page = admin.get(f"/admin/live?show={show}").text
-  assert f'data-from="/admin/live/requests?show={show}"' in page
-  assert f'/admin/rules/preview?show={show}"' in page
+  assert f'<option value="{show}" selected>' in page
   assert admin.get("/admin/live?show=some").status_code == 422
   found = api.get(f"/api/requests?show={show}").json()
   assert [r["path"] for r in found["requests"]] == paths

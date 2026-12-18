@@ -207,3 +207,5 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
 #requests tr.blocked td, #requests tr.blocked.pick:hover td { background: color-mix(in srgb, var(--danger) 13%, transparent); }
 .relay-graph { --gutter: 0px; --at: 0; }
 .relay-graph .graph-plot { height: 110px; }
+.filters { border-top: 0; border-bottom: 1px solid var(--strip); gap: 6px 16px; }
+.filters label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); }
