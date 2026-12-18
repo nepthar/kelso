@@ -20,17 +20,14 @@ func TestState(t *testing.T) {
 		{Filters: []Filter{{}}},
 		{Filters: []Filter{{ID: "a"}, {ID: "a"}}},
 		{Filters: []Filter{{ID: "a", CIDRs: []netip.Prefix{{}}}}},
-		{Admission: Limit(-1)},
-		{},
+		{Limit: -1},
+		{Limit: 1, Close: true},
 	} {
-		if s.Admission == nil && (s.Names != nil || s.Filters != nil) {
-			s.Admission = Limit(1) // each case fails for its own reason
-		}
 		if s.Validate() == nil {
 			t.Errorf("accepted %+v", s)
 		}
 	}
-	s := State{Admission: Limit(256)}
+	s := State{Limit: 256}
 	for i := range MaxNames {
 		s.Names = append(s.Names, fmt.Sprintf("%02d%s", i, strings.Repeat("a", 61)+strings.Repeat("."+strings.Repeat("b", 62), 3)+"c"))
 	}
@@ -60,7 +57,7 @@ func TestState(t *testing.T) {
 	}
 }
 
-// Nothing reads as open by default: one decision, spelled exactly.
+// Nothing reads as open by default: a State that says nothing admits nobody.
 func TestAdmission(t *testing.T) {
 	read := func(admission string) (State, error) {
 		var s State
@@ -70,22 +67,21 @@ func TestAdmission(t *testing.T) {
 		}
 		return s, err
 	}
-	for _, bad := range []string{``, `,"admission":null`, `,"admission":{}`, `,"admission":{"limit":-1}`,
-		`,"admission":{"limit":1.5}`, `,"admission":{"limit":"1"}`, `,"admission":{"limit":null}`,
-		`,"admission":{"limit":1,"close":true}`, `,"admission":{"close":false}`, `,"admission":{"open":true}`,
-		`,"admission":true`, `,"admission":256`} {
+	for _, bad := range []string{`,"limit":-1`, `,"limit":1.5`, `,"limit":"1"`, `,"limit":1,"close":true`,
+		`,"close":"yes"`, `,"open":true`, `,"admission":{"limit":1}`} {
 		if _, err := read(bad); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
 	}
-	for _, a := range []*Admission{Limit(0), Limit(256), Limit(99999), Close()} {
-		var buf bytes.Buffer
-		if err := WriteMessage(&buf, State{Admission: a}); err != nil {
-			t.Fatal(err)
-		}
-		var got State
-		if err := NewMessageReader(&buf).Read(&got); err != nil || got.Validate() != nil || *got.Admission != *a {
-			t.Errorf("%+v became %+v", a, got.Admission)
+	for text, want := range map[string]State{
+		``:               {},
+		`,"limit":0`:     {},
+		`,"limit":256`:   {Limit: 256},
+		`,"limit":99999`: {Limit: 99999},
+		`,"close":true`:  {Close: true},
+	} {
+		if got, err := read(text); err != nil || got.Limit != want.Limit || got.Close != want.Close {
+			t.Errorf("%q became %+v, %v", text, got, err)
 		}
 	}
 }

@@ -22,14 +22,14 @@ Update both ends together. The wire protocol is `bouncer/5`.
 
 ## Who gets in
 
-Home decides, in every State it sends: `{"limit": n}` or `{"close": true}`.
-A State without exactly one of them is refused, so nothing is open by default.
+Home decides, in every State it sends, with `limit` and `close`. A State
+that leaves both out admits nobody, so nothing is open by default.
 
 | Decision | New visitors | Visitors already connected |
 | --- | --- | --- |
-| `{"limit": 256}` | Admitted while fewer than the limit are active | Kept |
-| `{"limit": 0}` | Refused | Kept until they finish |
-| `{"close": true}` | Refused | Ended at once, counted as `closed-by-home` |
+| `"limit": 256` | Admitted while fewer than the limit are active | Kept |
+| `"limit": 0` | Refused | Kept until they finish |
+| `"close": true` | Refused | Ended at once, counted as `closed` |
 
 The relay applies the smaller of the limit and its `-slots`, and reports it as
 `limit` beside `slots`. Lowering the limit below the number connected ends

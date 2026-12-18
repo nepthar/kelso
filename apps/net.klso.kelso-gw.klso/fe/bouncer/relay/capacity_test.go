@@ -23,7 +23,7 @@ func TestCapacity(t *testing.T) {
 	if err != nil {
 		t.Skip("run ./capacity.sh")
 	}
-	s := tunnel.State{Admission: anyone}
+	s := tunnel.State{Limit: tunnel.MaxSlots}
 	for i := 0; i < tunnel.MaxNames; i++ {
 		s.Names = append(s.Names, fmt.Sprintf("%02d%s", i, strings.Repeat("a", 61)+strings.Repeat("."+strings.Repeat("b", 62), 3)+"c"))
 	}

@@ -173,10 +173,7 @@ def test_a_rule_is_previewed_added_sent_and_ended(gateway, api, traffic):
   assert traffic.config["rules"] == []
   # The relay's last drops arrive once the rule is gone, and the frontend
   # still lists it for a while.
-  traffic.rules = []
-  traffic.retired_rules = [
-    {"id": rule["id"], "hits": 6, "last": "2026-12-15T10:02:00Z"}
-  ]
+  traffic.rules = [{"id": rule["id"], "hits": 6, "last": "2026-12-15T10:02:00Z"}]
   gateway.frontend.stale()
   rules.settle(gateway)
   [listed] = api.get("/api/rules").json()["rules"]

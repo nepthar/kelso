@@ -59,7 +59,7 @@ func TestStartIsClosedUntilSet(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	if s := c.state.Load(); s.Validate() != nil || !s.Admission.Closed() {
+	if s := c.state.Load(); s.Validate() != nil || !s.Close {
 		t.Fatal("the State sent before the first Set must be valid and closed")
 	}
 }
@@ -85,7 +85,7 @@ func TestSetDuringOutage(t *testing.T) {
 		defer c.Close()
 		synctest.Wait()
 		for _, s := range []State{{Names: []string{"x"}}, {Filters: []Filter{{ID: "stop"}}}, {}} {
-			s.Admission = Limit(1)
+			s.Limit = 1
 			if err := c.Set(s); err != nil {
 				t.Fatal(err)
 			}

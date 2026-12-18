@@ -40,7 +40,6 @@ type Relay struct {
 	proofs    int
 	home      *quic.Conn
 	state     *tunnel.State
-	limit     int // visit.Limit of state, kept for route
 	visitors  map[*visitor]bool
 	active    int
 	pending   tunnel.Report
@@ -151,7 +150,7 @@ func (r *Relay) Run(parent context.Context) error {
 			}
 			r.mu.Unlock()
 			for _, v := range all {
-				r.finish(v, visit.NoHome)
+				r.finish(v, visit.Closed)
 			}
 			wg.Wait()
 			if parent.Err() != nil {
@@ -220,8 +219,7 @@ func (r *Relay) control(ctx context.Context, q *quic.Conn, addr netip.Prefix, sw
 			r.mu.Unlock()
 			return
 		}
-		limit := visit.Limit(&state, r.cfg.Slots)
-		r.state, r.limit = &state, limit
+		r.state = &state
 		r.applying = true
 		r.mu.Unlock()
 		s.SetReadDeadline(time.Time{})
@@ -238,7 +236,7 @@ func (r *Relay) control(ctx context.Context, q *quic.Conn, addr netip.Prefix, sw
 		case updates <- struct{}{}:
 		default:
 		}
-		r.cfg.Logger.Printf("serving %d names with %d filters, %s", len(state.Names), len(state.Filters), admitting(state.Admission, limit))
+		r.cfg.Logger.Printf("serving %d names with %d filters, limit %d, close %t", len(state.Names), len(state.Filters), visit.Limit(&state, r.cfg.Slots), state.Close)
 	}
 }
 
@@ -250,12 +248,12 @@ func (r *Relay) replace(leaving, next *quic.Conn) {
 		return
 	}
 	old := r.home
-	r.home, r.state, r.limit = next, nil, 0
+	r.home, r.state = next, nil
 	r.applying = false
 	lost := r.activeVisitorsLocked()
 	r.mu.Unlock()
 	for _, v := range lost {
-		r.finish(v, visit.NoHome)
+		r.finish(v, visit.Closed)
 	}
 	if old != nil {
 		if next != nil {
@@ -266,13 +264,6 @@ func (r *Relay) replace(leaving, next *quic.Conn) {
 	if next != nil {
 		r.cfg.Logger.Print("home connected")
 	}
-}
-
-func admitting(a *tunnel.Admission, limit int) string {
-	if a.Closed() {
-		return "closed by home"
-	}
-	return fmt.Sprintf("limit %d", limit)
 }
 
 func emptyReport() tunnel.Report {
@@ -302,7 +293,7 @@ func (r *Relay) reports(q *quic.Conn, s *quic.Stream, updates <-chan struct{}) {
 			r.mu.Unlock()
 			continue
 		}
-		p.Slots, p.Limit, p.Visitors = r.cfg.Slots, r.limit, r.active
+		p.Slots, p.Limit, p.Visitors = r.cfg.Slots, visit.Limit(r.state, r.cfg.Slots), r.active
 		r.pending = emptyReport()
 		r.mu.Unlock()
 		last = p.Visitors

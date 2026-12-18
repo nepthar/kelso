@@ -400,11 +400,9 @@ def settle(gw) -> None:
   """Keep the frontend's final count for a rule that ended or expired.
 
   The relay reports its last drops for a rule up to five seconds after the rule
-  is gone, and the frontend lists such a rule for a couple of minutes.
+  is gone, and the frontend lists a rule for a couple of minutes after it left.
   """
-  status = gw.frontend.status or {}
-  # An expired rule stays in the frontend's config until the next push.
-  live = {r["id"]: r for r in status.get("retired_rules") or []} | _live(gw)
+  live = _live(gw)
   if not live:
     return
   rows = gw.store.q(

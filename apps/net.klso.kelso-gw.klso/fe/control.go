@@ -89,6 +89,7 @@ type routing struct {
 	relayLimit int
 	connectors map[string]*connector // by server name
 	rules      []*rule
+	retired    []*rule // left the config lately, still counting
 	relayRules []*rule
 }
 
@@ -347,8 +348,6 @@ func (f *Frontend) getStatus(w http.ResponseWriter, _ *http.Request) {
 		"caa_record":   caaRecord,
 		"relay":        f.tunnels.status(rt),
 		"rules":        rt.ruleStatuses(),
-		// Rules that just left the config, with their final counts.
-		"retired_rules": f.retired.statuses(time.Now()),
 	})
 }
 

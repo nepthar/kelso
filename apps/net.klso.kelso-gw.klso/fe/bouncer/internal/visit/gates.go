@@ -15,11 +15,10 @@ var (
 	AddressLimit = Reason{Closed: "address-limit"}
 	Busy         = Reason{Closed: "busy"}
 	NoHostname   = Reason{Closed: "no-hostname"}
-	NoHome       = Reason{Closed: "no-home"}
+	Closed       = Reason{Closed: "closed"}
 	Unknown      = Reason{Closed: "unknown-name"}
 	Full         = Reason{Closed: "full"}
 	Stalled      = Reason{Closed: "stalled"}
-	Shut         = Reason{Closed: "closed-by-home"}
 )
 
 type Usage struct{ Open, Pending, AllPending int }
@@ -65,18 +64,16 @@ func Limit(s *tunnel.State, slots int) int {
 	if s == nil {
 		return 0
 	}
-	return min(s.Admission.Max(), slots)
+	return min(s.Limit, slots)
 }
 
 func Route(v Visitor, s *tunnel.State, full bool) Reason {
-	if s == nil {
-		return NoHome
+	// Closed by home is refused as it is before home connects.
+	if s == nil || s.Close {
+		return Closed
 	}
 	if !slices.Contains(s.Names, v.Name) {
 		return Unknown
-	}
-	if s.Admission.Closed() {
-		return Shut
 	}
 	if why := v.blocked(s.Filters); why.Filter != "" {
 		return why
@@ -88,8 +85,8 @@ func Route(v Visitor, s *tunnel.State, full bool) Reason {
 }
 
 func ToClose(v Visitor, s tunnel.State, idle time.Duration) Reason {
-	if s.Admission.Closed() {
-		return Shut
+	if s.Close {
+		return Closed
 	}
 	if why := v.blocked(s.Filters); why.Filter != "" {
 		return why

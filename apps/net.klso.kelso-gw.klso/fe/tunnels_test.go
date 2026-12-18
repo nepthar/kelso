@@ -105,7 +105,7 @@ func TestRelayGate(t *testing.T) {
 	if v, there := admit(); v != nil || !ended(there) {
 		t.Fatal("admitted before a decision")
 	}
-	g.set(tunnel.Limit(2))
+	g.set(admission{Limit: 2})
 	first, _ := admit()
 	second, kept := admit()
 	if v, there := admit(); first == nil || second == nil || v != nil || !ended(there) {
@@ -117,11 +117,11 @@ func TestRelayGate(t *testing.T) {
 	if third == nil {
 		t.Fatal("a closed visitor kept its place")
 	}
-	g.set(tunnel.Limit(0))
+	g.set(admission{})
 	if v, _ := admit(); v != nil || len(g.open) != 2 {
 		t.Fatal("draining admitted someone or ended someone", len(g.open))
 	}
-	g.set(tunnel.Close())
+	g.set(admission{Close: true})
 	if !ended(kept) || !ended(last) || len(g.open) != 0 {
 		t.Fatal("Close left visitors connected")
 	}

@@ -62,8 +62,7 @@ func Start(parent context.Context, cfg Config) (*Client, error) {
 	}
 	ctx, cancel := context.WithCancel(parent)
 	c := &Client{cfg: cfg, cancel: cancel, done: ctx.Done(), conns: make(chan net.Conn), changed: make(chan struct{}, 1)}
-	// Closed until the first Set: the relay refuses a State with no admission.
-	c.state.Store(&State{Admission: Close()})
+	c.state.Store(&State{Close: true}) // until the first Set
 	c.status.Closed = map[string]uint64{}
 	c.status.Dropped = map[string]uint64{}
 	go c.run(ctx)

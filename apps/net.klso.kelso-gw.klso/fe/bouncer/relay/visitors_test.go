@@ -14,13 +14,13 @@ import (
 
 func TestOnlyFirstCloseCounts(t *testing.T) {
 	for _, why := range []visit.Reason{
-		visit.AddressLimit, visit.Busy, visit.NoHostname, visit.NoHome, visit.Unknown, visit.Full, visit.Stalled, {Filter: "block"}, {},
+		visit.AddressLimit, visit.Busy, visit.NoHostname, visit.Closed, visit.Unknown, visit.Full, visit.Stalled, {Filter: "block"}, {},
 	} {
 		a, b := net.Pipe()
 		v := &visitor{Conn: a}
 		r := Relay{visitors: map[*visitor]bool{v: true}, pending: emptyReport()}
 		r.finish(v, why)
-		r.finish(v, visit.NoHome)
+		r.finish(v, visit.Closed)
 		b.Close()
 		want := emptyReport()
 		if why.Closed != "" {
@@ -37,7 +37,7 @@ func TestOnlyFirstCloseCounts(t *testing.T) {
 
 func TestSweep(t *testing.T) {
 	now := time.Unix(300, 0)
-	r := Relay{state: &tunnel.State{Admission: anyone, Names: []string{"active", "idle"}}, limit: 3, visitors: map[*visitor]bool{}, pending: emptyReport()}
+	r := Relay{state: &tunnel.State{Limit: tunnel.MaxSlots, Names: []string{"active", "idle"}}, visitors: map[*visitor]bool{}, pending: emptyReport()}
 	for _, name := range []string{"active", "idle", "gone"} {
 		a, b := net.Pipe()
 		defer b.Close()
@@ -54,7 +54,7 @@ func TestSweep(t *testing.T) {
 		t.Fatal(r.pending)
 	}
 	r.replace(nil, nil)
-	if r.active != 0 || r.pending.Closed["no-home"] != 1 {
+	if r.active != 0 || r.pending.Closed["closed"] != 1 {
 		t.Fatal(r.pending)
 	}
 }
@@ -65,7 +65,7 @@ func TestVisitorActivity(t *testing.T) {
 		defer b.Close()
 		v := &visitor{Conn: a, Visitor: visit.Visitor{Name: "x"}, started: time.Now()}
 		v.ctx, v.stop = context.WithCancel(t.Context())
-		r := Relay{state: &tunnel.State{Admission: anyone, Names: []string{"x"}}, visitors: map[*visitor]bool{v: true}, active: 1, pending: emptyReport()}
+		r := Relay{state: &tunnel.State{Limit: tunnel.MaxSlots, Names: []string{"x"}}, visitors: map[*visitor]bool{v: true}, active: 1, pending: emptyReport()}
 		time.Sleep(time.Minute)
 		go v.progress()
 		go v.progress()

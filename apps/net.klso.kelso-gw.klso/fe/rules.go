@@ -6,14 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"path"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -111,6 +109,7 @@ type rule struct {
 	when    *when
 	expires time.Time // zero: until ended
 	count   *ruleCount
+	left    time.Time // when it left the config: only its count is kept
 }
 
 // ruleCount is the requests blocked here and the connections the relay dropped.
@@ -286,7 +285,7 @@ func (rt *routing) ruleStatuses() []ruleStatus {
 	if rt == nil {
 		return out
 	}
-	for _, r := range rt.rules {
+	for _, r := range rt.counting(time.Now()) {
 		out = append(out, r.count.status(r.id))
 	}
 	return out
@@ -303,76 +302,42 @@ func (c *ruleCount) status(id string) ruleStatus {
 
 // relayDropped counts connections the relay dropped for a rule.
 func (f *Frontend) relayDropped(id string, n uint64) {
-	rt := f.routing.Load()
-	if i := slices.IndexFunc(rt.rules, func(r *rule) bool { return r.id == id }); i >= 0 {
-		rt.rules[i].count.add(int64(n), time.Now())
-		return
+	now := time.Now()
+	for _, r := range f.routing.Load().counting(now) {
+		if r.id == id {
+			r.count.add(int64(n), now)
+		}
 	}
-	f.retired.add(id, n, time.Now())
 }
 
-// retiredRules keeps the counts of rules that just left the config. The
-// relay reports its last drops for a rule up to five seconds after the rule
-// is gone, and the controller reads the final count from the next status.
-type retiredRules struct {
-	mu    sync.Mutex
-	rules map[string]retiredRule
-}
-
-type retiredRule struct {
-	count *ruleCount
-	at    time.Time
-}
-
+// The relay reports its last drops for a rule up to five seconds after the
+// rule is gone, so a rule that left the config keeps counting for a while,
+// and the controller reads its final count from the status.
 const retiredFor = 2 * time.Minute
 
-// swap hands each rule in next the count it had, and keeps the counts of
-// the rules that left for retiredFor.
-func (rr *retiredRules) swap(old, next []*rule, now time.Time) {
-	rr.mu.Lock()
-	defer rr.mu.Unlock()
-	if rr.rules == nil {
-		rr.rules = map[string]retiredRule{}
-	}
-	for _, r := range old {
-		rr.rules[r.id] = retiredRule{r.count, now}
-	}
-	for _, r := range next {
-		if kept, ok := rr.rules[r.id]; ok {
-			r.count = kept.count
-			delete(rr.rules, r.id)
+// counting is the rules in force and the ones that just left.
+func (rt *routing) counting(now time.Time) []*rule {
+	out := slices.Clone(rt.rules)
+	for _, r := range rt.retired {
+		if now.Sub(r.left) <= retiredFor {
+			out = append(out, r)
 		}
-	}
-	rr.expire(now)
-}
-
-// expire runs on every use, so a retired rule goes without another config.
-func (rr *retiredRules) expire(now time.Time) {
-	for id, r := range rr.rules {
-		if now.Sub(r.at) > retiredFor {
-			delete(rr.rules, id)
-		}
-	}
-}
-
-func (rr *retiredRules) add(id string, n uint64, now time.Time) {
-	rr.mu.Lock()
-	defer rr.mu.Unlock()
-	rr.expire(now)
-	if r, ok := rr.rules[id]; ok {
-		r.count.add(int64(n), now)
-	}
-}
-
-func (rr *retiredRules) statuses(now time.Time) []ruleStatus {
-	rr.mu.Lock()
-	defer rr.mu.Unlock()
-	rr.expire(now)
-	out := []ruleStatus{}
-	for _, id := range slices.Sorted(maps.Keys(rr.rules)) {
-		out = append(out, rr.rules[id].count.status(id))
 	}
 	return out
+}
+
+// carry hands each rule the count it had under old, and retires the rest.
+func (rt *routing) carry(old *routing, now time.Time) {
+	for _, o := range old.counting(now) {
+		if i := slices.IndexFunc(rt.rules, func(r *rule) bool { return r.id == o.id }); i >= 0 {
+			rt.rules[i].count = o.count
+			continue
+		}
+		if o.left.IsZero() {
+			o = &rule{id: o.id, count: o.count, left: now}
+		}
+		rt.retired = append(rt.retired, o)
+	}
 }
 
 type previewAnswer struct {

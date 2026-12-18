@@ -35,16 +35,22 @@ type tunnelSnapshot struct {
 	client    *tunnel.Client
 	relay     relayDoc
 	names     []publication
-	admission *tunnel.Admission
+	admission admission
 }
 
-// admission is the decision sent with every State. With nothing offered to
-// the internet, relayed visitors are closed, never merely left without a name.
-func admission(rt *routing) *tunnel.Admission {
+// admission is the decision sent with every State, and applied here first.
+type admission struct {
+	Limit int  `json:"limit"`
+	Close bool `json:"close"`
+}
+
+// With nothing offered to the internet, relayed visitors are closed, never
+// merely left without a name.
+func admit(rt *routing) admission {
 	if len(rt.offered) == 0 {
-		return tunnel.Close()
+		return admission{Close: true}
 	}
-	return tunnel.Limit(rt.relayLimit)
+	return admission{Limit: rt.relayLimit}
 }
 
 // relayGate applies the admission decision here too: the relay saves work,
@@ -61,11 +67,11 @@ type gatedConn struct {
 	gate *relayGate
 }
 
-func (g *relayGate) set(a *tunnel.Admission) {
+func (g *relayGate) set(a admission) {
 	g.mu.Lock()
-	g.limit = a.Max()
+	g.limit = a.Limit
 	var end []*gatedConn
-	if a.Closed() {
+	if a.Close {
 		end = slices.Collect(maps.Keys(g.open))
 	}
 	g.mu.Unlock()
@@ -183,7 +189,7 @@ func (t *tunnels) run(ctx context.Context, routing *atomic.Pointer[routing]) {
 				client = nil
 			}
 			// A new relay starts closed, whatever the last one was allowed.
-			t.gate.set(tunnel.Close())
+			t.gate.set(admission{Close: true})
 			relay = target
 			clear(checks)
 			if target.Address != "" {
@@ -200,7 +206,7 @@ func (t *tunnels) run(ctx context.Context, routing *atomic.Pointer[routing]) {
 		}
 		var rows []publication
 		var expiry <-chan time.Time
-		var decided *tunnel.Admission
+		var decided admission
 		if client != nil {
 			if current := t.certs.acmeAccount(); current != account {
 				clear(checks)
@@ -213,15 +219,16 @@ func (t *tunnels) run(ctx context.Context, routing *atomic.Pointer[routing]) {
 			var ready []string
 			rows, ready = t.publications(ctx, rt, checks, results, now, reconnect)
 			plan := planRelay(rt.relayRules, ready, now)
-			decided = admission(rt)
+			decided = admit(rt)
+			state := tunnel.State{Names: ready, Filters: plan.filters, Limit: decided.Limit, Close: decided.Close}
+			if err := state.Validate(); err != nil {
+				t.log.Print(err)
+				decided = admission{Close: true}
+				state = tunnel.State{Close: true}
+			}
 			// Home first: nothing here waits for the relay to act or report.
 			t.gate.set(decided)
-			if err := client.Set(tunnel.State{Names: ready, Filters: plan.filters, Admission: decided}); err != nil {
-				t.log.Print(err)
-				decided = tunnel.Close()
-				t.gate.set(decided)
-				client.Set(tunnel.State{Admission: decided})
-			}
+			client.Set(state)
 			if !plan.next.IsZero() {
 				expiry = time.After(time.Until(plan.next))
 			}
@@ -326,7 +333,7 @@ func (t *tunnels) caaProblem(ctx context.Context, name string) error {
 type relayStatus struct {
 	Slots     int               `json:"slots"`
 	Limit     int               `json:"limit"`     // what the relay reports it applies
-	Admission *tunnel.Admission `json:"admission"` // what this frontend asked for
+	Admission admission         `json:"admission"` // what this frontend asked for
 	Version   int               `json:"version"`
 	Closed    map[string]uint64 `json:"closed"`
 	Dropped   map[string]uint64 `json:"dropped"`
