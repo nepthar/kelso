@@ -154,7 +154,7 @@ class World:
       docker("volume", "create", f"{self.project}-{name}")
     self.down()
     request.addfinalizer(self.down)
-    docker("build", "-q", "-t", self.relay, str(REPO / "bouncer"))
+    docker("build", "-q", "-t", self.relay, str(BUNDLE / "fe/bouncer"))
     up = ["up", "-d", "--wait", "--wait-timeout", "240", "main", "proxy"]
     try:
       self.compose("up", "--exit-code-from", "build", "build")

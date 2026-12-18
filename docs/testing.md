@@ -122,9 +122,11 @@ cd apps/net.klso.kelso-gw.klso && ./dev.sh rig
 It starts in seconds, prints how to use it and needs no Docker, domain, real
 certificate or internet. Ports and folders are its own, so several can run at
 once. It has a signed-in admin, an API token, and visitors at home, through the
-relay and from any address you name. Restart it after an edit. After one in
-`bouncer/`, run `python3 shared-ui/sync.py` first: the rig uses the copy in
-`fe/bouncer/`.
+relay and from any address you name. Restart it after an edit.
+
+For the three admission and eviction decisions, run `go test ./internal/visit`
+from `apps/net.klso.kelso-gw.klso/fe/bouncer`. Run `./capacity.sh` in the same
+folder for the [stalled download test](../apps/net.klso.kelso-gw.klso/fe/bouncer/README.md#relay-memory-and-capacity).
 
 Use a live host only for what these leave out:
 
@@ -132,8 +134,6 @@ Use a live host only for what these leave out:
   the container's network, and an app on loopback reached as
   `host.docker.internal`
 - Let's Encrypt, and a real domain's address and CAA records
-- A relay started with `-allow-suffix` on a public machine: finding its own
-  address without `-public-ip`
 - A real Cloudflare Tunnel: its Origin Server Name and `CF-Connecting-IP`
 - kelsod's sockets: signing in to apps, and the Status page's charts and app icons
 - Upgrading a gateway that already has data

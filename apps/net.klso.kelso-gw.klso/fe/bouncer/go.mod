@@ -3,7 +3,6 @@ module github.com/nepthar/kelso/bouncer
 go 1.27.3
 
 require (
-	github.com/miekg/dns v1.1.73
 	github.com/quic-go/quic-go v0.66.0
 	golang.org/x/sys v0.47.0
 )

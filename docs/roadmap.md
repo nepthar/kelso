@@ -117,6 +117,9 @@ Timing is open.
 
 Parked post-0.6 reminders, not committed specs.
 
+- **Standalone Bouncer agent.** Bring back a tunnel client for homes without
+  Kelso if someone needs one.
+
 - **Gateway sign-in, hardened.** The rest of kelso-gw's "Before you put it on
   the internet" list: a second factor for domain accounts, limits on guessing
   from many addresses, and a way

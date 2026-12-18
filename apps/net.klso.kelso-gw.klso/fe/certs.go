@@ -208,14 +208,18 @@ func certLogger() *zap.Logger {
 // manage keeps the domain's names and these issued and renewed, and stops
 // renewing any other.
 func (c *certs) manage(names []string) {
+	want := make(map[string]bool, len(names)+2)
+	for _, n := range names {
+		want[n] = true
+	}
+
 	c.mu.Lock()
 	magic, ctx, cache := c.magic, c.ctx, c.cache
 	if magic == nil {
 		c.mu.Unlock()
 		return
 	}
-	want := map[string]bool{}
-	for _, n := range append(slices.Clone(c.base), names...) {
+	for _, n := range c.base {
 		want[n] = true
 	}
 	type added struct {

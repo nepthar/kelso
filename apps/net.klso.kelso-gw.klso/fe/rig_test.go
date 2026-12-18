@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nepthar/kelso/bouncer/testkit"
+	"github.com/nepthar/kelso/apps/kelso-gw/fe/testkit"
 )
 
 const (

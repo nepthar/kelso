@@ -25,9 +25,9 @@ import (
 
 	"github.com/caddyserver/certmagic"
 	"github.com/miekg/dns"
-	"github.com/nepthar/kelso/bouncer/caa"
+	"github.com/nepthar/kelso/apps/kelso-gw/fe/caa"
+	"github.com/nepthar/kelso/apps/kelso-gw/fe/testkit"
 	"github.com/nepthar/kelso/bouncer/relay"
-	"github.com/nepthar/kelso/bouncer/testkit"
 )
 
 const (
@@ -112,37 +112,13 @@ func (w *ways) serveCAA(t *testing.T) *caa.Resolver {
 		}
 		rw.WriteMsg(m)
 	})
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	s := &dns.Server{PacketConn: pc, Handler: handler}
-	started := make(chan struct{})
-	s.NotifyStartedFunc = func() { close(started) }
-	go s.ActivateAndServe()
-	<-started
-	t.Cleanup(func() { s.Shutdown() })
-	return &caa.Resolver{Servers: []string{pc.LocalAddr().String()}, Timeout: time.Second}
+	return &caa.Resolver{Servers: []string{testkit.ServeDNS(t, handler, false)}, Timeout: time.Second}
 }
 
-// startRelay runs a relay that checks certificates, DNS and CAA as in
-// production, unless a change says otherwise.
-func (w *ways) startRelay(quic string, change ...func(*relay.Config)) {
+func (w *ways) startRelay(quic string) {
 	w.t.Helper()
 	logger, lines := testkit.Logger(w.t, "relay: ")
-	cfg := relay.Config{
-		TLSAddr: "127.0.0.1:0", QUICAddr: quic, Key: relayKey, Roots: w.pki.Roots,
-		AllowSuffixes: []string{"example.com"},
-		PublicIPs:     []netip.Addr{netip.MustParseAddr("127.0.0.1")},
-		LookupIP: func(context.Context, string) ([]netip.Addr, error) {
-			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
-		},
-		CAAResolver:     w.resolver,
-		CounterInterval: 20 * time.Millisecond, Logger: logger,
-	}
-	for _, ch := range change {
-		ch(&cfg)
-	}
+	cfg := relay.Config{TLSAddr: "127.0.0.1:0", HTTPAddr: "127.0.0.1:0", QUICAddr: quic, Key: relayKey, Slots: 256, Logger: logger}
 	r, err := relay.New(cfg)
 	if err != nil {
 		w.t.Fatal(err)
@@ -219,7 +195,7 @@ func (w *ways) relayNames() map[string]map[string]any {
 }
 
 func (w *ways) tunnelsUp() int {
-	return strings.Count(w.relayLog.String(), "connected with a certificate")
+	return strings.Count(w.relayLog.String(), "home connected")
 }
 
 // lyingRelay hands the frontend's relayed listener connections from any
@@ -285,7 +261,7 @@ func TestRelayOffersOnlyInternetApps(t *testing.T) {
 			t.Errorf("%s was offered with its Internet switch off", host)
 		}
 	}
-	if !w.relayLog.Contains("connected with a certificate for *.example.com") || w.tunnelsUp() != 1 {
+	if w.tunnelsUp() != 1 {
 		t.Errorf("tunnels: %s", w.relayLog)
 	}
 
@@ -330,7 +306,7 @@ func TestRelayOffersOnlyInternetApps(t *testing.T) {
 	w.mustPush(w.doc())
 	testkit.Eventually(t, "every name withdrawn", func() bool { return !w.relay.HasRoute("tlsapp.example.com") })
 	rs := w.status()["relay"].(map[string]any)
-	if rs["connected"] != false || !strings.Contains(rs["error"].(string), "no app has its Internet switch on") || len(rs["names"].([]any)) != 0 {
+	if rs["connected"] != true || len(rs["names"].([]any)) != 0 {
 		t.Errorf("with nothing offered: %v", rs)
 	}
 	doc := w.doc("tlsapp.example.com")
@@ -389,13 +365,11 @@ func TestRelayCertificates(t *testing.T) {
 	w := newWays(t, map[string][]string{"example.com": {goodCAA}})
 	names := []string{"example.com", "open.example.com", "a.b.example.com"}
 	w.mustPush(w.doc(names...))
-	testkit.Eventually(t, "each name on its certificate's tunnel", func() bool {
+	testkit.Eventually(t, "one tunnel for all certificates", func() bool {
 		return w.relay.HasRoute("example.com") && w.relay.HasRoute("open.example.com") && w.relay.HasRoute("a.b.example.com")
 	})
-	for _, cert := range []string{"example.com", "*.example.com", "*.b.example.com"} {
-		if !w.relayLog.Contains("connected with a certificate for " + cert + "\n") {
-			t.Errorf("no tunnel presented the certificate for %s: %s", cert, w.relayLog)
-		}
+	if w.tunnelsUp() != 1 {
+		t.Fatal(w.relayLog)
 	}
 	serial := func(host string) string {
 		resp, _, err := w.getVia(w.throughRelay(false, ""), "https://"+host+"/")
@@ -416,9 +390,9 @@ func TestRelayCertificates(t *testing.T) {
 
 	before := serial("open.example.com")
 	w.issue(time.Now().Add(48*time.Hour), "*.example.com")
-	testkit.Eventually(t, "a tunnel with the renewed certificate", func() bool {
-		return strings.Count(w.relayLog.String(), "connected with a certificate for *.example.com\n") == 2
-	})
+	if w.tunnelsUp() != 1 {
+		t.Fatal("renewal replaced tunnel")
+	}
 	if serial("open.example.com") == before {
 		t.Error("visitors still get the old certificate")
 	}
@@ -427,8 +401,6 @@ func TestRelayCertificates(t *testing.T) {
 	}
 }
 
-// A gateway without a real domain makes its own certificates. A relay that goes
-// by the key alone takes it, and one that wants certificates does not.
 func TestSelfSigned(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -444,7 +416,7 @@ func TestSelfSigned(t *testing.T) {
 		}
 	}
 	w.harness = newHarness(t, func(fe *Frontend) { f = fe; start(fe) })
-	w.startRelay("127.0.0.1:0", func(c *relay.Config) { c.AllowSuffixes = nil })
+	w.startRelay("127.0.0.1:0")
 	names := []string{"example.com", "open.example.com", "a.b.example.com"}
 	w.mustPush(w.doc(names...))
 	for _, name := range names {
@@ -472,16 +444,6 @@ func TestSelfSigned(t *testing.T) {
 		t.Error("a restart made a new certificate")
 	}
 
-	w.stopRay()
-	w.startRelay("127.0.0.1:0")
-	w.mustPush(w.doc(names...))
-	testkit.Eventually(t, "the refusal", func() bool {
-		rs, _ := w.status()["relay"].(map[string]any)
-		return rs["connected"] == false && strings.Contains(fmt.Sprint(rs["error"]), "certificate")
-	})
-	if w.relay.HasRoute("open.example.com") {
-		t.Error("a relay with -allow-suffix took a self-signed gateway")
-	}
 }
 
 func TestRelayNeedsCAA(t *testing.T) {
@@ -514,7 +476,7 @@ func TestRelayNeedsCAA(t *testing.T) {
 	if nc := n["c.d.example.com"]; nc["certificate"] == "ready" || nc["relay"] != "not sent until its certificate is ready" || w.relay.HasRoute("c.d.example.com") {
 		t.Errorf("a name without its certificate: %v", nc)
 	}
-	if rs := w.status()["relay"].(map[string]any); rs["connected"] != false || !strings.Contains(rs["error"].(string), "waiting for the certificate for *.d.example.com") {
+	if rs := w.status()["relay"].(map[string]any); rs["connected"] != true || rs["error"] != "" {
 		t.Errorf("connected with a certificate missing: %v", rs)
 	}
 	if got := w.status()["caa_record"]; got != fix {
@@ -971,5 +933,45 @@ func TestRelayDomain(t *testing.T) {
 	ips, err := cfg.LookupIP(t.Context(), host)
 	if err != nil || fmt.Sprint(ips) != "[192.0.2.1 2001:db8::1]" {
 		t.Fatalf("relay addresses %v: %v", ips, err)
+	}
+}
+
+func TestWithdrawalDuringCAA(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	server := testkit.ServeDNS(t, dns.HandlerFunc(func(rw dns.ResponseWriter, req *dns.Msg) {
+		q := req.Question[0]
+		if q.Name == "tlsapp.example.com." {
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			<-release
+		}
+		m := new(dns.Msg)
+		m.SetReply(req)
+		rr, err := dns.NewRR(q.Name + " 300 IN CAA 0 issue " + strconv.Quote(goodCAA))
+		if err != nil {
+			t.Error(err)
+		}
+		m.Answer = []dns.RR{rr}
+		rw.WriteMsg(m)
+	}), false)
+	w := newWays(t, nil, func(f *Frontend) {
+		f.tunnels.resolver = &caa.Resolver{Servers: []string{server}, Timeout: 30 * time.Second}
+	})
+	defer close(release)
+	w.mustPush(w.doc("open.example.com"))
+	testkit.Eventually(t, "original name", func() bool { return w.relay.HasRoute("open.example.com") })
+	w.mustPush(w.doc("open.example.com", "tlsapp.example.com"))
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("lookup did not start")
+	}
+	w.mustPush(w.doc("tlsapp.example.com"))
+	testkit.Eventually(t, "withdrawal while DNS is blocked", func() bool { return !w.relay.HasRoute("open.example.com") })
+	if w.relay.HasRoute("tlsapp.example.com") {
+		t.Fatal("sent unchecked name")
 	}
 }

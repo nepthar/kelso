@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"errors"
+	"io"
 
 	"github.com/quic-go/quic-go"
 )
@@ -49,3 +50,39 @@ func Proof(key, side string, state tls.ConnectionState) ([]byte, error) {
 	m.Write(ekm)
 	return m.Sum(nil), nil
 }
+
+func Authenticate(q *quic.Conn, s *quic.Stream, key, side string) error {
+	state := q.ConnectionState().TLS
+	send := func() error {
+		b, err := Proof(key, side, state)
+		if err != nil {
+			return err
+		}
+		_, err = s.Write(b)
+		return err
+	}
+	peer := HomeSide
+	if side == HomeSide {
+		peer = RelaySide
+		if err := send(); err != nil {
+			return err
+		}
+	}
+	want, err := Proof(key, peer, state)
+	if err != nil {
+		return err
+	}
+	var got [ProofSize]byte
+	if _, err := io.ReadFull(s, got[:]); err != nil {
+		return err
+	}
+	if !hmac.Equal(got[:], want) {
+		return errKeyRefused
+	}
+	if side == RelaySide {
+		return send()
+	}
+	return nil
+}
+
+var errKeyRefused = errors.New("the relay refused the key, check that both keys match")

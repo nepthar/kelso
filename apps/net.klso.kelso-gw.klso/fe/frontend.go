@@ -205,8 +205,8 @@ const tunnelLinger = 300 * time.Millisecond
 
 type relayedKey struct{}
 
-// relayListener offers the visitors of every tunnel as one listener. Closing
-// it refuses new visitors and leaves the tunnels open: Shutdown closes its
+// relayListener keeps HTTP shutdown separate from tunnel shutdown. Closing
+// it refuses new visitors and leaves the tunnel open: Shutdown closes its
 // listeners before it waits for requests, and those requests are in the tunnels.
 type relayListener struct {
 	conns  chan net.Conn
