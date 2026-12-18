@@ -31,7 +31,7 @@
 {% endcall %}
 {% if history and relay_set %}
 {% call card("Relay", note="The last 24 hours") %}
-<div class="card-body relay-graph">{{ graph(history.relay) }}</div>
+<div class="card-body relay-graph" data-since="{{ history.since }}" data-until="{{ history.until }}">{{ graph(history.relay) }}</div>
 {% endcall %}
 {% endif %}
 </div>
