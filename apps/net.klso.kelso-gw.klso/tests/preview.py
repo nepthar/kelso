@@ -275,8 +275,11 @@ def history():
       ],
       key + "gw_relay_connections": [{"t": t, "v": round(4 + 3 * w)} for t, w in wave],
       key + "gw_relay_addresses": [{"t": t, "v": round(2 + w)} for t, w in wave],
-      key + "gw_relay_refused_total": [
+      key + 'gw_relay_refused_total{reason="unknown-name"}': [
         {"t": t, "v": 0.3 * (40 < i < 52)} for i, (t, _) in enumerate(wave)
+      ],
+      key + 'gw_relay_refused_total{reason="address-limit"}': [
+        {"t": t, "v": 0.01 * (i % 20 == 0)} for i, (t, _) in enumerate(wave)
       ],
       key + "gw_relay_blocked_total": [
         {"t": t, "v": 0.05 * (i % 9 == 0) + 0.2 * (40 < i < 52)}

@@ -36,6 +36,10 @@ class Minute(NamedTuple):
 # Under two readings there is no `line`; `only` holds the one reading, if any.
 # A stacked graph has `series` instead: (name, band) for each that was ever
 # above zero, the bands adding up to one shared peak.
+# Why the relay refuses a connection: each is published from 0.
+REFUSALS = ("full", "address-limit", "unknown-name", "no-hostname", "busy", "closed", "stalled")
+
+
 class Graph(NamedTuple):
   title: str
   line: str
@@ -67,6 +71,7 @@ class Metrics:
     self._connections: deque = deque(maxlen=301)
     # The relay's part of the frontend's status, and all rules' hits, as last read.
     self.relay: dict = {}
+    self._day: tuple = (0.0, None)
     self.blocked = 0
     self._auth_log: list | None = None
     self.traffic: dict[tuple[int, str, str], list[int]] = {}
@@ -94,6 +99,26 @@ class Metrics:
     if self._connections and self._connections[-1][0] == point[0]:
       self._connections.pop()
     self._connections.append(point)
+
+  def turned_away(self, now) -> tuple[int, dict[str, int]] | None:
+    """Requests rules blocked and connections the relay refused, by reason, in
+    the last 24 hours as kelso collected them. None without kelso's history."""
+    if now - self._day[0] > 60:
+      try:
+        reply = self.fetch()
+        prefix, step = f"app/{self._app_id}/", reply["step"]
+        by = _by_label(reply["metrics"], prefix, "gw_relay_refused_total", "reason")
+        blocked = _sum(reply["metrics"], prefix, "gw_relay_blocked_total")
+        # kelso keeps a rate for each step: the count is its sum over them.
+        found = (
+          round(sum(v for _, v in blocked) * step),
+          {reason.replace(" ", "_"): round(sum(b.values()) * step) for reason, b in by.items()},
+        )
+      except Exception as e:
+        log.info("no history from kelsod: %s", e)
+        found = None
+      self._day = (now, found)
+    return self._day[1]
 
   def relay_graph(self, now):
     points = [(t, n) for t, n in self._connections if t >= now - 300]
@@ -244,7 +269,10 @@ class Metrics:
     for kind, name, n in (
       ("gauge", "gw_relay_connections", max((n for _, n in self._connections), default=0)),
       ("gauge", "gw_relay_addresses", r.get("addresses", 0)),
-      ("counter", "gw_relay_refused_total", sum((r.get("closed") or {}).values())),
+      *(
+        ("counter", f'gw_relay_refused_total{{reason="{_label(reason)}"}}', n)
+        for reason, n in ({k: 0 for k in REFUSALS} | (r.get("closed") or {})).items()
+      ),
       ("counter", "gw_relay_blocked_total", self.blocked),
       ("counter", 'gw_relay_bytes_total{direction="in"}', r.get("bytes_in", 0)),
       ("counter", 'gw_relay_bytes_total{direction="out"}', r.get("bytes_out", 0)),

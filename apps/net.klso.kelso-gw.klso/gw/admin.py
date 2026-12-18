@@ -207,7 +207,7 @@ STALLED = ("Stalled, or cut off", "Connected, then sent nothing in time.")
 
 
 def _internet(
-  relay: dict | None, settings: dict, rules_now: list[dict], graph, started
+  relay: dict | None, settings: dict, rules_now: list[dict], graph, started, day=None
 ) -> dict | None:
   """What Internet Routes and Status say of visitors from the internet, from the
   relay's part of the frontend's status. None when no relay is set."""
@@ -234,7 +234,8 @@ def _internet(
   else:
     state, tone, why = "Open", "ok", ""
   away = {label: [0, hint] for label, hint in (TURNED_AWAY["full"], STALLED)}
-  for reason, n in (relay.get("closed") or {}).items():
+  # `day` is the last 24 hours, from kelso; without it, since the frontend started.
+  for reason, n in (day[1] if day else relay.get("closed") or {}).items():
     label, hint = TURNED_AWAY.get(reason, STALLED)
     away.setdefault(label, [0, hint])[0] += n
   hits = [r for r in rules_now if r.get("hits")]
@@ -254,7 +255,8 @@ def _internet(
     "served": sum(n["relay"] == "accepted" for n in names),
     "offered": len(names),
     "rules": len(rules_now),
-    "blocked": sum(r["hits"] for r in hits),
+    "blocked": day[0] if day else sum(r["hits"] for r in hits),
+    "day": bool(day),
     "last_blocked": max((_timestamp(r.get("last")) or 0 for r in hits), default=0),
     "away": [(label, n, hint) for label, (n, hint) in away.items()],
     "started": started,
@@ -492,6 +494,7 @@ def build_admin(gw) -> FastAPI:
       known.get("rules") or [],
       gw.metrics.relay_graph(now),
       _timestamp(known.get("started_at")),
+      gw.metrics.turned_away(now),
     )
 
   def _rules_page(request, error="", status=200, block=None):
