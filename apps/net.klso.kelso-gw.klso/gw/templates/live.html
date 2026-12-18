@@ -6,7 +6,7 @@
 <div class="live-top">
 <div class="stack">
 {% call card("Route traffic", note="Response bytes per second") %}
-<div class="scroll rows-8"><table id="route-traffic">
+<div class="scroll rows-5"><table id="route-traffic">
   <thead><tr>
   {% for key, label in [("host", "Host"), ("rate", "Bytes/sec"), ("app", "App"), ("state", "Access")] %}
     <th{% if key == "rate" %} class="rate" aria-sort="descending"{% endif %}><button type="button" class="link" data-sort="{{ key }}">{{ label }}</button></th>
@@ -17,7 +17,7 @@
 {% endcall %}
 {% call card("Top addresses", note="Most requests, last 24 hours. Errors are 500 or more.") %}
 {% if top_addresses %}
-<div class="scroll rows-8"><table>
+<div class="scroll rows-5"><table>
   <thead><tr><th>Address</th><th class="num">Requests</th><th class="num">Errors</th></tr></thead>
   <tbody>
   {% for a in top_addresses %}
@@ -29,6 +29,11 @@
 {{ empty("No requests yet.") }}
 {% endif %}
 {% endcall %}
+{% if relay_graph %}
+{% call card("Relay", note="Connections open from the internet, last 5 minutes") %}
+<div class="card-body relay-graph">{{ graph(relay_graph, ago="5 minutes ago") }}</div>
+{% endcall %}
+{% endif %}
 </div>
 {% call card("History", note="The last 24 hours, by app") %}
 {% if history %}

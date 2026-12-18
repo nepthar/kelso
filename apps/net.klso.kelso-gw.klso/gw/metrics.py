@@ -92,7 +92,7 @@ class Metrics:
 
   def relay_graph(self, now):
     points = [(t, n) for t, n in self._connections if t >= now - 300]
-    return _graph("Relay connections", points, now - 300, now)
+    return _graph("Connections open", points, now - 300, now)
 
   # Rows the frontend drained: counts by client, host, app and status class.
   def count(self, rows: list[dict], now: float) -> None:

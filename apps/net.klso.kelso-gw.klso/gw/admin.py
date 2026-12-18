@@ -429,6 +429,9 @@ def build_admin(gw) -> FastAPI:
       show=show,
       top_addresses=store.top_addresses(int(time.time() - 86400) // 3600 * 3600),
       history=await asyncio.to_thread(gw.metrics.history),
+      relay_graph=gw.metrics.relay_graph(time.time())
+      if store.settings.get("relay_address")
+      else None,
     )
 
   @admin.get("/admin/live/requests")

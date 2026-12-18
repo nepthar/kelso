@@ -183,9 +183,9 @@ table.rows tr.pick:hover td { background: var(--strip); }
 /* --- Live: tables on the left, a day of history on the right ---------------- */
 .live-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 10px; align-items: start; }
 .stack { display: grid; gap: 10px; min-width: 0; }
-/* Eight rows and the heading; the rest scroll. */
-.rows-8 { max-height: 236px; overflow-y: auto; }
-.rows-8 th { position: sticky; top: 0; z-index: 1; background: var(--panel); }
+/* Five rows and the heading; the rest scroll. */
+.rows-5 { max-height: 158px; overflow-y: auto; }
+.rows-5 th { position: sticky; top: 0; z-index: 1; background: var(--panel); }
 .graphs.tall { grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 10px 12px; }
 .graphs.tall .graph-plot { height: 96px; }
 .graph-plot polygon { fill: var(--ink); stroke: none; opacity: .8; }
@@ -197,7 +197,7 @@ table.rows tr.pick:hover td { background: var(--strip); }
 .graph-key span::before { height: 8px; }
 /* Other columns keep their words; a long host name gives way. */
 #route-traffic td.name { max-width: 8.5rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rows-8 td { height: 26px; }
+.rows-5 td { height: 26px; }
 #rule-traffic td.yes { color: var(--danger); font-weight: 600; }
 #note-dialog input { width: 100%; }
 /* A number is typed: the stepper arrows crowd a small field. */
@@ -205,3 +205,5 @@ input[type=number] { appearance: textfield; -moz-appearance: textfield; }
 input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 /* A request a rule blocked, on Live. */
 #requests tr.blocked td, #requests tr.blocked.pick:hover td { background: color-mix(in srgb, var(--danger) 13%, transparent); }
+.relay-graph { --gutter: 0px; --at: 0; }
+.relay-graph .graph-plot { height: 72px; }

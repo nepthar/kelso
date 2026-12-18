@@ -22,9 +22,8 @@
   {% endif %}
   {% if i.connected %}
   <div class="connections">
-    <span><b>{{ i.active }}</b>{% if i.ceiling %} of {{ i.ceiling }}{% endif %} connection{{ "" if i.active == 1 and not i.ceiling else "s" }} open</span><span>5 min · peak {{ i.graph.peak | int }}</span>
+    <span><b>{{ i.active }}</b>{% if i.ceiling %} of {{ i.ceiling }}{% endif %} connection{{ "" if i.active == 1 and not i.ceiling else "s" }} open</span>
     {% if i.ceiling %}<progress max="{{ i.ceiling }}" value="{{ [i.active, i.ceiling] | min }}" aria-label="Connections in use"></progress>{% endif %}
-    {% if i.graph.line %}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Connections from the internet over the last five minutes"><polyline points="{{ i.graph.line }}"/></svg>{% endif %}
   </div>
   {% endif %}
 </div>
@@ -50,13 +49,13 @@
 {%- endmacro %}
 
 {#- A History graph from metrics.Graph: time runs left to right, peak at the top. -#}
-{% macro graph(g) -%}
+{% macro graph(g, ago="24 hours ago") -%}
 <figure class="graph">
 {% if g.series is not none -%}
 <figcaption><span>{{ g.title }}</span>{% if g.series %}<span class="mono muted">peak {{ "%.3g" | format(g.peak) }}</span>{% endif %}</figcaption>
 {% if g.series -%}
 <div class="track-plot graph-plot"><svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">{% for name, band in g.series %}<polygon class="s{{ loop.index0 % 6 }}" points="{{ band }}"/>{% endfor %}</svg><span class="cursor"></span></div>
-<div class="graph-axis"><span>24 hours ago</span><span class="graph-when"></span><span>now</span></div>
+<div class="graph-axis"><span>{{ ago }}</span><span class="graph-when"></span><span>now</span></div>
 <div class="graph-key">{% for name, band in g.series %}<span class="s{{ loop.index0 % 6 }}">{{ name }}</span>{% endfor %}</div>
 {%- else -%}
 <div class="graph-plot graph-lone"><span class="muted">{{ "None throttled" if "Throttled" in g.title else "None yet" }}</span></div>
@@ -64,7 +63,7 @@
 {%- elif g.line -%}
 <figcaption><span>{{ g.title }}</span><span class="mono muted">peak {{ "%.3g" | format(g.peak) }}</span></figcaption>
 <div class="track-plot graph-plot"><svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true" data-top="{{ g.peak }}"><polyline points="{{ g.line }}"/></svg><span class="cursor"></span><span class="graph-at"></span></div>
-<div class="graph-axis"><span>24 hours ago</span><span class="graph-when"></span><span>now</span></div>
+<div class="graph-axis"><span>{{ ago }}</span><span class="graph-when"></span><span>now</span></div>
 {%- else -%}
 <figcaption><span>{{ g.title }}</span></figcaption>
 <div class="graph-plot graph-lone">{% if g.only is none %}<span class="muted">No readings yet</span>{% else %}<b class="mono">{{ "%.3g" | format(g.only) }}</b><span class="muted">one reading so far</span>{% endif %}</div>
