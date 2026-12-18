@@ -60,6 +60,32 @@ type relayGate struct {
 	mu    sync.Mutex
 	limit int
 	open  map[*gatedConn]struct{}
+	// Bytes on the tunnel, TLS included: in from visitors, out to them.
+	in, out atomic.Uint64
+}
+
+func (c *gatedConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.gate.in.Add(uint64(n))
+	return n, err
+}
+
+func (c *gatedConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	c.gate.out.Add(uint64(n))
+	return n, err
+}
+
+// addresses is how many distinct visitor addresses hold a connection now.
+func (g *relayGate) addresses() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	seen := map[string]struct{}{}
+	for c := range g.open {
+		host, _, _ := net.SplitHostPort(c.RemoteAddr().String())
+		seen[host] = struct{}{}
+	}
+	return len(seen)
 }
 
 type gatedConn struct {
@@ -339,6 +365,9 @@ type relayStatus struct {
 	Closed    map[string]uint64 `json:"closed"`
 	Dropped   map[string]uint64 `json:"dropped"`
 	Active    int               `json:"active"`
+	Addresses int               `json:"addresses"` // distinct, with a connection open
+	BytesIn   uint64            `json:"bytes_in"`  // from visitors, since this frontend started
+	BytesOut  uint64            `json:"bytes_out"` // to visitors
 	Address   string            `json:"address"`
 	Connected bool              `json:"connected"`
 	Since     *time.Time        `json:"since"`
@@ -366,6 +395,7 @@ func (t *tunnels) status(rt *routing) *relayStatus {
 	}
 	s := current.client.Status()
 	out.Error = s.Error
+	out.BytesIn, out.BytesOut = t.gate.in.Load(), t.gate.out.Load()
 	out.Version, out.Slots, out.Limit, out.Closed, out.Dropped = s.Version, s.Slots, s.Limit, s.Closed, s.Dropped
 	out.Admission = current.admission
 	if !s.Since.IsZero() {
@@ -373,6 +403,7 @@ func (t *tunnels) status(rt *routing) *relayStatus {
 		out.Since = &at
 		out.Connected = true
 		out.Active = s.Visitors
+		out.Addresses = t.gate.addresses()
 	}
 	for _, p := range current.names {
 		row := p.row

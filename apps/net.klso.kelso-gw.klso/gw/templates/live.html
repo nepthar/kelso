@@ -29,9 +29,9 @@
 {{ empty("No requests yet.") }}
 {% endif %}
 {% endcall %}
-{% if relay_graph %}
-{% call card("Relay", note="Connections open from the internet, last 5 minutes") %}
-<div class="card-body relay-graph">{{ graph(relay_graph, ago="5 minutes ago") }}</div>
+{% if history and relay_set %}
+{% call card("Relay", note="The last 24 hours") %}
+<div class="card-body relay-graph">{{ graph(history.relay) }}</div>
 {% endcall %}
 {% endif %}
 </div>

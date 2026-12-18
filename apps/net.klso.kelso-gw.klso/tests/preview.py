@@ -77,6 +77,9 @@ fake.relay = {
   # Not in the frontend's status yet: where the relay sees the gateway from.
   "seen_from": "203.0.113.80",
   "connected": True,
+  "addresses": 3,
+  "bytes_in": 0,
+  "bytes_out": 0,
   "active": 6,
   "slots": 256,
   "limit": 256,
@@ -269,6 +272,21 @@ def history():
       ],
       key + 'gw_requests_total{app="immich",class="2xx"}': [
         {"t": t, "v": 0.15 * (2 - w)} for t, w in wave
+      ],
+      key + "gw_relay_connections": [{"t": t, "v": round(4 + 3 * w)} for t, w in wave],
+      key + "gw_relay_addresses": [{"t": t, "v": round(2 + w)} for t, w in wave],
+      key + "gw_relay_refused_total": [
+        {"t": t, "v": 0.3 * (40 < i < 52)} for i, (t, _) in enumerate(wave)
+      ],
+      key + "gw_relay_blocked_total": [
+        {"t": t, "v": 0.05 * (i % 9 == 0) + 0.2 * (40 < i < 52)}
+        for i, (t, _) in enumerate(wave)
+      ],
+      key + 'gw_relay_bytes_total{direction="in"}': [
+        {"t": t, "v": 4000 * w} for t, w in wave
+      ],
+      key + 'gw_relay_bytes_total{direction="out"}': [
+        {"t": t, "v": 900000 * (2 - w)} for t, w in wave
       ],
       key + 'gw_throttled_total{app="mealie"}': [
         {"t": t, "v": 0.02 * (t // 300 % 11 == 0)} for t, _ in wave

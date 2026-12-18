@@ -24,6 +24,7 @@
   <div class="connections">
     <span><b>{{ i.active }}</b>{% if i.ceiling %} of {{ i.ceiling }}{% endif %} connection{{ "" if i.active == 1 and not i.ceiling else "s" }} open</span>
     {% if i.ceiling %}<progress max="{{ i.ceiling }}" value="{{ [i.active, i.ceiling] | min }}" aria-label="Connections in use"></progress>{% endif %}
+    {% if full and i.graph.line %}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Connections open over the last five minutes"><polyline points="{{ i.graph.line }}"/></svg><span>5 minutes ago</span><span>now · peak {{ i.graph.peak | int }}</span>{% endif %}
   </div>
   {% endif %}
 </div>
@@ -52,9 +53,9 @@
 {% macro graph(g, ago="24 hours ago") -%}
 <figure class="graph">
 {% if g.series is not none -%}
-<figcaption><span>{{ g.title }}</span>{% if g.series %}<span class="mono muted">peak {{ "%.3g" | format(g.peak) }}</span>{% endif %}</figcaption>
+<figcaption><span>{{ g.title }}</span>{% if g.series and g.stacked %}<span class="mono muted">peak {{ "%.3g" | format(g.peak) }}</span>{% endif %}</figcaption>
 {% if g.series -%}
-<div class="track-plot graph-plot"><svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">{% for name, band in g.series %}<polygon class="s{{ loop.index0 % 6 }}" points="{{ band }}"/>{% endfor %}</svg><span class="cursor"></span></div>
+<div class="track-plot graph-plot"><svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">{% for name, band in g.series %}<{{ "polygon" if g.stacked else "polyline" }} class="s{{ loop.index0 % 6 }}" points="{{ band }}"/>{% endfor %}</svg><span class="cursor"></span></div>
 <div class="graph-axis"><span>{{ ago }}</span><span class="graph-when"></span><span>now</span></div>
 <div class="graph-key">{% for name, band in g.series %}<span class="s{{ loop.index0 % 6 }}">{{ name }}</span>{% endfor %}</div>
 {%- else -%}

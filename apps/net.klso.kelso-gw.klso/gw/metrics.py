@@ -49,6 +49,7 @@ class History(NamedTuple):
   since: int
   until: int
   graphs: list[Graph]
+  relay: Graph | None = None
 
 
 class Metrics:
@@ -64,6 +65,9 @@ class Metrics:
     self.lockdowns = 0
     self._seconds: deque = deque(maxlen=60)
     self._connections: deque = deque(maxlen=301)
+    # The relay's part of the frontend's status, and all rules' hits, as last read.
+    self.relay: dict = {}
+    self.blocked = 0
     self._auth_log: list | None = None
     self.traffic: dict[tuple[int, str, str], list[int]] = {}
     self.fetch = self._ask_kelsod
@@ -81,7 +85,8 @@ class Metrics:
         totals.update(counts)
     return Minute(totals["requests"], totals["errors"], totals["throttled"])
 
-  def sample_relay(self, now, relay):
+  def sample_relay(self, now, relay, blocked=0):
+    self.relay, self.blocked = relay or {}, blocked
     if not relay or "active" not in relay:
       self._connections.clear()
       return
@@ -233,6 +238,19 @@ class Metrics:
       "# TYPE gw_visitor_sessions gauge",
       f"gw_visitor_sessions {self._store.live_visitor_session_count()}",
     ]
+    # kelso reads every few minutes: the most open at once since, not the
+    # number at that instant.
+    r = self.relay
+    for kind, name, n in (
+      ("gauge", "gw_relay_connections", max((n for _, n in self._connections), default=0)),
+      ("gauge", "gw_relay_addresses", r.get("addresses", 0)),
+      ("counter", "gw_relay_refused_total", sum((r.get("closed") or {}).values())),
+      ("counter", "gw_relay_blocked_total", self.blocked),
+      ("counter", 'gw_relay_bytes_total{direction="in"}', r.get("bytes_in", 0)),
+      ("counter", 'gw_relay_bytes_total{direction="out"}', r.get("bytes_out", 0)),
+    ):
+      head = f"# TYPE {name.partition('{')[0]} {kind}"
+      out += [f"{name} {n}"] if head in out else [head, f"{name} {n}"]
     return "\n".join(out) + "\n"
 
   def _ask_kelsod(self) -> dict:
@@ -265,7 +283,21 @@ class Metrics:
           ("Throttled a second", "gw_throttled_total", "app"),
         )
       ]
-      return History(since, until, graphs)
+      by = _by_label(metrics, prefix, "gw_relay_bytes_total", "direction")
+      relay = _graph_lines(
+        "From the internet, through the relay",
+        {
+          "connections open": _sum(metrics, prefix, "gw_relay_connections"),
+          "addresses": _sum(metrics, prefix, "gw_relay_addresses"),
+          "turned away /s": _sum(metrics, prefix, "gw_relay_refused_total"),
+          "blocked /s": _sum(metrics, prefix, "gw_relay_blocked_total"),
+          "bytes in /s": sorted(by.get("in", {}).items()),
+          "bytes out /s": sorted(by.get("out", {}).items()),
+        },
+        since,
+        until,
+      )
+      return History(since, until, graphs, relay)
     except Exception as e:
       log.info("no history from kelsod: %s", e)
       return None
@@ -310,6 +342,25 @@ def _graph_stacked(title, by: dict[str, dict], since, until) -> Graph:
     series.append((name, f"{up} {down}"))
     floor = top
   return Graph(title, "", peak, series=series, stacked=True)
+
+
+def _short(v: float) -> str:
+  for unit in ("", "k", "M", "G"):
+    if v < 1000:
+      break
+    v /= 1000
+  return f"{v:.3g}{unit}"
+
+
+# Unlike things on one plot: each line is drawn against its own peak, which
+# its name gives.
+def _graph_lines(title, by: dict[str, list], since, until) -> Graph:
+  series = [
+    (f"{name}, peak {_short(peak)}", _line(points, peak, since, until))
+    for name, points in by.items()
+    if len(points) > 1 and (peak := max(v for _, v in points))
+  ]
+  return Graph(title, "", 0.0, series=series)
 
 
 def _line(points, peak, since, until) -> str:

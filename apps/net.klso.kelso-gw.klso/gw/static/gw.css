@@ -206,4 +206,5 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
 /* A request a rule blocked, on Live. */
 #requests tr.blocked td, #requests tr.blocked.pick:hover td { background: color-mix(in srgb, var(--danger) 13%, transparent); }
 .relay-graph { --gutter: 0px; --at: 0; }
-.relay-graph .graph-plot { height: 72px; }
+.relay-graph .graph-plot { height: 110px; }
+.relay-graph .graph-key { flex-direction: column; }
