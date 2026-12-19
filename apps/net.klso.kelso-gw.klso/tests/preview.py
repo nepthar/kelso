@@ -74,8 +74,19 @@ fake.caa_record = (
 )
 fake.relay = {
   "address": "relay.example.net:43010",
+  # Not in the frontend's status yet: where the relay sees the gateway from.
+  "seen_from": "203.0.113.80",
   "connected": True,
+  "addresses": 3,
+  "bytes_in": 0,
+  "bytes_out": 0,
   "active": 6,
+  "slots": 256,
+  "limit": 256,
+  "admission": {"limit": 1024, "close": False},
+  "version": 5,
+  "closed": {"full": 0, "address-limit": 14, "unknown-name": 61, "stalled": 3},
+  "dropped": {},
   "since": "2026-12-15T09:58:00Z",
   "error": "",
   "names": [
@@ -259,6 +270,33 @@ def history():
       key + 'gw_requests_total{app="jellyfin",class="2xx"}': [
         {"t": t, "v": 0.2 + 0.1 * w} for t, w in wave
       ],
+      key + 'gw_requests_total{app="immich",class="2xx"}': [
+        {"t": t, "v": 0.15 * (2 - w)} for t, w in wave
+      ],
+      key + "gw_relay_connections": [{"t": t, "v": round(4 + 3 * w)} for t, w in wave],
+      key + "gw_relay_addresses": [{"t": t, "v": round(2 + w)} for t, w in wave],
+      key + 'gw_relay_refused_total{reason="unknown-name"}': [
+        {"t": t, "v": 0.3 * (40 < i < 52)} for i, (t, _) in enumerate(wave)
+      ],
+      key + 'gw_relay_refused_total{reason="address-limit"}': [
+        {"t": t, "v": 0.01 * (i % 20 == 0)} for i, (t, _) in enumerate(wave)
+      ],
+      key + "gw_blocked_total": [
+        {"t": t, "v": 0.05 * (i % 9 == 0) + 0.2 * (40 < i < 52)}
+        for i, (t, _) in enumerate(wave)
+      ],
+      key + 'gw_relay_bytes_total{direction="in"}': [
+        {"t": t, "v": 4000 * w} for t, w in wave
+      ],
+      key + 'gw_relay_bytes_total{direction="out"}': [
+        {"t": t, "v": 900000 * (2 - w)} for t, w in wave
+      ],
+      key + 'gw_throttled_total{app="mealie"}': [
+        {"t": t, "v": 0.02 * (t // 300 % 11 == 0)} for t, _ in wave
+      ],
+      key + 'gw_sign_in_attempts_total{kind="app",outcome="ok"}': [
+        {"t": t, "v": 0.005 * (t // 300 % 5 == 0)} for t, _ in wave
+      ],
       key + 'gw_sign_in_attempts_total{kind="domain_account",outcome="wrong"}': [
         {"t": t, "v": 0.01 * (t // 300 % 7 == 0)} for t, _ in wave
       ],
@@ -268,6 +306,7 @@ def history():
 
 
 gw.metrics.fetch = history
+gw.metrics.read_day()
 
 
 @gw.visitor.middleware("http")
@@ -284,8 +323,19 @@ async def sign_in_as(request: Request, call_next):
   return response
 
 
+# The relay as the operator's limit would leave it: over it, connections
+# are turned away, and at 0 the open ones finish one by one.
 def sample(t):
-  fake.relay["active"] = round(6 + 3 * math.sin(t / 17) + 2 * math.sin(t / 5))
+  asked = ((fake.config or {}).get("relay") or {}).get("limit")
+  limit = 256 if asked is None else min(asked, 256)
+  wants = round(6 + 3 * math.sin(t / 17) + 2 * math.sin(t / 5))
+  if limit == 0:
+    wants = max(0, fake.relay["active"] - (int(t) % 4 == 0))
+  elif wants > limit:
+    fake.relay["closed"]["full"] += wants - limit
+  fake.relay["active"] = min(wants, limit) if limit else wants
+  fake.relay["limit"] = limit
+  fake.relay["admission"] = {"limit": 1024 if asked is None else asked, "close": False}
   gw.metrics.sample_relay(t, fake.relay)
   gw.metrics.count(
     [
@@ -309,7 +359,28 @@ def traffic():
   for t in range(int(now) - 300, int(now)):
     sample(t)
   paths = ["/", "/recipes", "/api/users/self", "/web/index.html", "/missing"]
-  for n in itertools.count(1):
+  # Visitors from the internet before the page opened, for a rule to be tried on.
+  scans = ["/wp-login.php", "/.env", "/", "/recipes", "/api/users/self", "/xmlrpc.php"]
+  for n in range(1, 301):
+    scanner = n % 3 == 0
+    fake.requests.append(
+      {
+        "id": n,
+        "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 2 * (301 - n))),
+        "client": f"198.51.100.{20 + n % 5}" if scanner else ["2600:100e:b03f:4298::b599", "203.0.113.9", "192.0.2.44"][n % 3 - 1 + n % 2],
+        "origin": "internet",
+        "via": "relay",
+        "host": ["mealie", "jellyfin", "photos"][n % 3 if not scanner else n % 2] + ".example.com",
+        "method": "POST" if scanner and n % 2 else "GET",
+        "path": scans[n % 6 if scanner else 2 + n % 3],
+        "status": 403 if n % 9 == 0 else 404 if scanner else 200,
+        "ms": 3 * (1 + n % 4),
+        "user_agent": "<b>sqlmap</b>/1.8" if n % 9 == 0 else SAFARI,
+        "rule": agent if n % 9 == 0 else "",
+        "blockable": True,
+      }
+    )
+  for n in itertools.count(301):
     sample(time.time())
     for i, sub in enumerate(["jellyfin", "photos", "mealie", "music-media"]):
       fake.host_bytes[sub + ".example.com"] += round(

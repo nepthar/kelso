@@ -1,57 +1,51 @@
 {% extends "frame.html" %}
-{% from "macros.html" import block_dialog, command_dialog, count %}
+{% from "macros.html" import rule_card, note_dialog, count %}
 {% from "shared.html" import card, empty, icon_button, status %}
-{% block headnote %}{{ count(active | length, "active rule") }}{% endblock %}
-{% block toolbar %}{{ command_dialog("New rule", "block-dialog", "plus-box-outline") }}{% endblock %}
+{% block headnote %}{{ count(active | length, "active rule") }}{% if active %} · <span class="mono">{{ active | sum(attribute="hits") }}</span> blocked{% endif %}{% endblock %}
 {% block content %}
-{% call card("Active", note="A rule blocks visitors from the internet with 403. It never applies to your network or to this admin page.") %}
-{% if active %}
+{{ rule_card(block) }}
+
+{% call card("Rules", note="Click an active rule to change it. Ended rules stay at the bottom: the newest 50 of the 500 kept.") %}
+{% if active or ended %}
 <div class="scroll"><table class="rows" id="active-rules">
-  <thead><tr><th>Rule</th><th>Until</th><th>Blocked</th><th class="act"></th></tr></thead>
+  <thead><tr><th>Blocks requests</th><th class="num">Blocked</th><th>Last</th><th>Until</th><th class="act"></th></tr></thead>
   <tbody>
   {% for r in active %}
   <tr id="{{ r.id }}" class="pick" data-until="{{ r.t_expires_at | when if r.t_expires_at else 'never expires' }}" data-when='{{ r.when | tojson }}' data-note="{{ r.note }}">
-    <td class="wrap"><button type="button" class="link edit-rule" aria-label="Edit {{ r.id }}: {{ r.summary }}">{{ r.summary }}</button><div class="sub">{{ r.id }} · by {{ r.created_by }}, <span title="{{ r.t_created | when }}">{{ r.t_created | ago }}</span>{% if r.note %} · {{ r.note }}{% endif %}</div></td>
+    <td class="wrap"><button type="button" class="link edit-rule" aria-label="Edit {{ r.id }}: {{ r.summary }}">{{ r.short | replace("Block requests ", "", 1) | replace("Block ", "", 1) }}</button><div class="sub">{% if r.note %}{{ r.note }} · {% endif %}by {{ r.created_by }}, <span title="{{ r.t_created | when }}">{{ r.t_created | ago }}</span> · {{ r.id }}</div></td>
+    {% if r.taken %}
+    <td class="num mono" title="Since this rule was made, {{ r.t_created | ago }}">{{ r.hits }}</td>
+    <td class="mono muted"{% if r.t_last %} title="{{ r.t_last | when }}"{% endif %}>{{ r.t_last | ago if r.t_last else "never" }}</td>
+    {% else %}
+    <td colspan="2">{{ status("not sent", "attention", title="The frontend has not taken this rule, so it blocks nothing yet") }}</td>
+    {% endif %}
     <td class="mono muted">{{ r.t_expires_at | when if r.t_expires_at else "you end it" }}</td>
-    <td>{% if r.taken %}{{ r.hits }}{% if r.t_last %} <span class="sub" title="{{ r.t_last | when }}">last {{ r.t_last | ago }}</span>{% endif %}
-      {%- else %}{{ status("not sent", "attention", title="The frontend has not taken this rule, so it blocks nothing yet") }}{% endif %}</td>
     <td class="act"><form method="post" action="/admin/rules/{{ r.id }}/end" data-action="End rule" data-confirm="End this rule? {{ r.summary }}.">{{ icon_button("End rule", "stop", danger=true, submit=true) }}</form></td>
   </tr>
   {% endfor %}
-  </tbody>
-</table></div>
-{% else %}
-{{ empty("No rule blocks anything. Click a request on Live, or New rule, to add one.") }}
-{% endif %}
-{% endcall %}
-
-{% call card("Recently ended", note="The newest 50 of the 500 kept, as the record of who blocked what") %}
-{% if ended %}
-<div class="scroll"><table>
-  <thead><tr><th>Rule</th><th>Ended</th><th>By</th><th class="act"></th></tr></thead>
-  <tbody>
   {% for r in ended %}
   {% set t = r.t_ended_at or r.t_expires_at %}
-  <tr>
-    <td class="wrap"><div>{{ r.summary }}</div><div class="sub">{{ r.id }} · by {{ r.created_by }}, <span title="{{ r.t_created | when }}">{{ r.t_created | ago }}</span>{% if r.note %} · {{ r.note }}{% endif %}</div></td>
-    <td class="mono muted" title="{{ t | when }}">{{ t | ago }}{% if r.hits is not none %}<span class="sub">Last reported: {{ r.hits }} blocked{% if r.t_last %}, last {{ r.t_last | ago }}{% endif %}</span>{% endif %}</td>
-    <td>{{ r.ended_by if r.state == "ended" else "expired" }}</td>
-    {% set term = duration_labels.get(r.lasts, r.lasts or "unknown duration") %}
-    <td class="act"><form method="post" action="/admin/rules/{{ r.id }}/reapply">
-      <button title="Reapply · {{ term }}">Reapply</button>
-    </form></td>
+  {% set term = duration_labels.get(r.lasts, r.lasts or "unknown duration") %}
+  <tr class="ended">
+    <td class="wrap"><div>{{ r.short | replace("Block requests ", "", 1) | replace("Block ", "", 1) }}</div><div class="sub">{% if r.note %}{{ r.note }} · {% endif %}by {{ r.created_by }}, <span title="{{ r.t_created | when }}">{{ r.t_created | ago }}</span> · {{ r.id }}</div></td>
+    <td class="num mono">{{ r.hits if r.hits is not none else "—" }}</td>
+    <td class="mono muted"{% if r.t_last %} title="{{ r.t_last | when }}"{% endif %}>{{ r.t_last | ago if r.t_last else "never" }}</td>
+    <td class="mono muted" title="{{ 'Ended by ' ~ r.ended_by if r.state == 'ended' else 'Expired' }}, {{ t | when }}">ended <span class="sub">{{ t | ago }}{{ ", by " ~ r.ended_by if r.state == "ended" else ", expired" }}</span></td>
+    <td class="act"><form method="post" action="/admin/rules/{{ r.id }}/reapply">{{ icon_button("Apply again · " ~ term, "reload", submit=true) }}</form></td>
   </tr>
   {% endfor %}
   </tbody>
 </table></div>
 {% else %}
-{{ empty("None yet.") }}
+{{ empty("No rule yet. Fill in a condition above, or click a request on Live.") }}
 {% endif %}
 {% endcall %}
 {% endblock %}
 
-{% block dialogs %}{{ block_dialog(block, error) }}{% endblock %}
+{% block dialogs %}{{ note_dialog() }}{% endblock %}
 
 {% block scripts %}
+<script type="module" src="{{ asset('js/poll.js') }}"></script>
+<script type="module" src="{{ asset('js/rows.js') }}"></script>
 <script type="module" src="{{ asset('js/block.js') }}"></script>
 {% endblock %}

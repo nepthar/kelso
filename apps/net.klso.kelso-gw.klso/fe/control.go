@@ -348,6 +348,7 @@ func (f *Frontend) getStatus(w http.ResponseWriter, _ *http.Request) {
 		"caa_record":   caaRecord,
 		"relay":        f.tunnels.status(rt),
 		"rules":        rt.ruleStatuses(),
+		"blocked":      f.blocked.Load(),
 	})
 }
 
@@ -417,13 +418,15 @@ type entry struct {
 	bytes      atomic.Int64
 }
 
-func (e *entry) MarshalJSON() ([]byte, error) {
-	return json.Marshal(map[string]any{
+func (e *entry) MarshalJSON() ([]byte, error) { return json.Marshal(e.fields()) }
+
+func (e *entry) fields() map[string]any {
+	return map[string]any{
 		"id": e.ID, "time": e.Time.Format(time.RFC3339Nano), "client": e.Client, "origin": e.Origin,
 		"via": e.Via, "host": e.Host, "app": e.App, "method": e.Method, "path": e.Path,
 		"query_names": e.QueryNames, "status": e.Status, "ms": float64(e.micros.Load()) / 1000,
 		"bytes": e.bytes.Load(), "user_agent": e.UserAgent, "rule": e.Rule, "blockable": e.Blockable,
-	})
+	}
 }
 
 // denied is whether the gateway turned the request away, or the app answered

@@ -346,10 +346,10 @@ def test_the_admin_blocks_from_a_request_and_ends_it_on_the_pages(
 ):
   hostile = "/<script>alert(1)</script>"
   form = {"addresses": "203.0.113.7, 203.0.113.8", "path": hostile, "path_is": "exact"}
-  found = admin.post("/admin/rules/preview", data=form)
+  found = admin.post("/admin/rules/test", data=form)
   assert found.status_code == 200 and found.json()["matched"] == 0
-  refused = admin.post("/admin/rules/preview", data={"path": "nope"})
-  assert refused.status_code == 400 and "starts with /" in refused.json()["error"]
+  refused = admin.post("/admin/rules/test", data={"path": "nope"}).json()
+  assert "starts with /" in refused["error"] and not refused["ready"]
 
   added = admin.post("/admin/rules", data=form | {"note": "<b>bots</b>", "lasts": "7d"})
   assert added.status_code == 303 and added.headers["location"] == "/admin/rules"
@@ -359,16 +359,30 @@ def test_the_admin_blocks_from_a_request_and_ends_it_on_the_pages(
   page = check_page(admin, "/admin/rules").text
   assert hostile not in page and "&lt;script&gt;" in page
   assert "<b>bots</b>" not in page and "&lt;b&gt;bots&lt;/b&gt;" in page
-  assert "data-open-now" not in page
+  assert 'id="rule-form"' in page and 'name="methods" value=""' in page
+
+  tried = admin.post("/admin/rules/test", data={"addresses": "203.0.113.7"}).json()
+  assert tried["ready"] and tried["examined"] == len(tried["rows"])
+  assert tried["matched"] == sum(r["match"] for r in tried["rows"]) > 0
+  assert all(r["met"] == ["addresses"] for r in tried["rows"] if r["match"])
+  half = admin.post("/admin/rules/test", data={"addresses": "203.0."}).json()
+  assert not half["ready"] and "not an address" in half["error"]
+  assert len(half["rows"]) == tried["examined"] and not half["matched"]
+  assert not admin.post("/admin/rules/test", data={}).json()["ready"]
+  # Only the newest hundred are listed, and the counts are of those.
+  traffic.requests *= 60
+  many = admin.post("/admin/rules/test", data={"addresses": "203.0.113.7"}).json()
+  assert many["examined"] == len(many["rows"]) == 100
+  assert many["matched"] == sum(r["match"] for r in many["rows"])
 
   bad = admin.post("/admin/rules", data={"methods": "GET;", "note": "x"})
   assert bad.status_code == 400 and "not a method" in bad.text
-  assert "data-open-now" in bad.text and 'name="methods" value="GET;"' in bad.text
+  assert 'name="methods" value="GET;"' in bad.text
 
   assert admin.post(f"/admin/rules/{rule['id']}/end").status_code == 303
   assert admin.post(f"/admin/rules/{rule['id']}/end").status_code == 409
   page = check_page(admin, "/admin/rules").text
-  assert "No rule blocks anything" in page and rule["id"] in page
+  assert '<tr class="ended">' in page and rule["id"] in page
 
 
 def test_a_token_is_made_with_what_it_may_do(gateway, admin):

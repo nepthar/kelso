@@ -1,0 +1,79 @@
+{% extends "frame.html" %}
+{% from "shared.html" import card %}
+{% block headnote %}How this gateway works, and what to do when something looks wrong{% endblock %}
+{% block content %}
+<div class="manual">
+{% call card("If you think you are under attack", id="attack", cls="urgent") %}
+<div class="card-body">
+<p>Your own network keeps working through every step here. Start at the top and stop when things are quiet.</p>
+<ol>
+  <li><b>Turn the internet off.</b> On <a href="/admin/web-routes">Internet Routes</a>, press <b>Disable access from Internet</b>. Everyone coming in from the internet is cut off at once, people you know included, through every way in. Each app's Internet switch is kept for when you turn it back on.</li>
+  <li><b>Or cut off one app.</b> Turn its <b>Internet</b> switch off on <a href="/admin/web-routes">Internet Routes</a>. That ends its open internet connections immediately. Its address on your network is not affected.</li>
+  <li><b>See who it is.</b> <a href="/admin/live?show=denied">Live, Denied</a> lists the requests being turned away, and <a href="/admin/status">Status</a> lists the latest sign-in attempts.</li>
+  <li><b>Block them.</b> Click a request on Live, or fill in New rule on <a href="/admin/rules">Rules</a>, and block the address. A block for 24 hours is usually enough.</li>
+  <li><b>If someone may have got in.</b> On <a href="/admin/status">Status</a>, end any visitor session you do not recognise. On <a href="/admin/domain-accounts">Domain accounts</a>, deactivate the account or change its password.</li>
+  <li><b>Phones and TVs.</b> An app such as a TV client signs in with the app's own token. The gateway cannot end one: revoke the device inside the app.</li>
+  <li><b>If the relay machine itself may be compromised.</b> In <a href="/admin/settings">Settings</a>, clear the relay address to disconnect it, then make a new key and set the machine up again.</li>
+</ol>
+<p class="muted">When it is over, press <b>Enable access from Internet</b>. Rules end on their own at the time shown on Rules.</p>
+</div>
+{% endcall %}
+
+{% call card("Your network and the internet", id="internet") %}
+<div class="card-body">
+<p>The gateway decides for every request whether it came from <b>your network</b> or from <b>the internet</b>. Rules, limits, lockdowns and the Internet switches apply only to the internet. Nothing on these pages can lock your household, or you, out at home.</p>
+<p>A visitor from the internet reaches an app only when that app's Internet switch is on, and only through a way in that you set up in Settings:</p>
+<ul>
+  <li><b>A relay</b>: a small machine you rent with a public address. It passes connections here still encrypted.</li>
+  <li><b>A web gateway</b>: a Cloudflare Tunnel.</li>
+  <li><b>Direct connections</b>: a port forwarded on your router. Off unless you turn it on.</li>
+</ul>
+</div>
+{% endcall %}
+
+{% call card("Connections at once", id="limit") %}
+<div class="card-body">
+<p>Internet Routes shows how many connections from the internet are open through the relay, and the most you allow at once. Set that number in <a href="/admin/settings#relay">Settings</a>, under Relay. One person usually holds several: a browser opens a few, and a video player a few more. A household sharing photos and video rarely needs more than a few dozen.</p>
+<p>Past the limit, new connections are refused until one closes, and <b>over your limit</b> counts them. If that number grows while people you know are complaining, raise the limit. If it grows and no one you know is using anything, someone is knocking: look at Live.</p>
+<p>Lowering the limit does not cut anyone off: open connections finish first. The limit counts connections, not speed, so it does not cap how much of your upload a visitor can use. Web gateways and direct connections are not counted.</p>
+</div>
+{% endcall %}
+
+{% call card("Rules", id="rules") %}
+<div class="card-body">
+<p>A rule blocks requests from the internet that match everything it lists: an address or range, and optionally a host, path, method or user agent. The visitor gets a short refusal and nothing reaches the app.</p>
+<p><b>Blocked</b> is how many times a rule turned something away, wherever that happened. A rule at zero for a long time is doing nothing: end it. Rules that name only an address or a host are also applied before the connection reaches your home, which saves your line.</p>
+</div>
+{% endcall %}
+
+{% call card("Lockdowns", id="lockdowns") %}
+<div class="card-body">
+<p>After too many possible password guesses from the internet, the gateway closes that app, or domain account sign-in, to the internet for a while. Your network is not affected. Internet Routes shows what is locked down and lets you lift it early; the length is in Settings.</p>
+</div>
+{% endcall %}
+
+{% call card("What the relay machine can and cannot do", id="relay") %}
+<div class="card-body">
+<p>Treat the rented machine as something that can fail, or be taken over, without your data going with it.</p>
+<ul>
+  <li><b>It can</b> see which of your names are visited, from which addresses, when and how much. It can drop connections and report wrong numbers.</li>
+  <li><b>It cannot</b> read what passes through: HTTPS ends on this host, and the certificates' keys never leave it. It cannot make a visitor count as being on your network, choose which app a request goes to, or sign anyone in.</li>
+  <li><b>The key is the whole trust.</b> Anyone holding the relay key can take your place on that machine until you make a new key in Settings. Keep the key and the setup command private.</li>
+  <li><b>Never tell a visitor to click through a certificate warning.</b> A warning on one of your names means something between them and this host is wrong.</li>
+</ul>
+<p class="muted">The numbers on Internet Routes come partly from the relay, so read them as a guide, not a record.</p>
+</div>
+{% endcall %}
+
+{% call card("What stopping does not do", id="stopping") %}
+<div class="card-body">
+<ul>
+  <li>Turning the internet off, or an Internet switch off, does not sign anyone out. Sign-ins resume when you open things again; end sessions on Status to remove them.</li>
+  <li>They do not revoke an app's own tokens on a phone or TV.</li>
+  <li>The limit acts on the relay only. A web gateway or direct connections are not counted or limited: turning the internet off closes every way in.</li>
+  <li><code>kelso stop</code> on an app removes its routes and can end its gateway sign-ins. Pausing a host on Local Routes keeps them.</li>
+</ul>
+</div>
+{% endcall %}
+</div>
+{% endblock %}

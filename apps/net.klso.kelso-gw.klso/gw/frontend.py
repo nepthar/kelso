@@ -58,19 +58,17 @@ def config_document(
           "ask": allowed.auth or bool(sign_in.login_paths),
           "auth": allowed.auth,
           "take": list(sign_in.header_names),
-          "internet": allowed.internet,
+          # The operator's one switch for the whole internet overrides each host's.
+          "internet": allowed.internet and not settings.get("internet_off"),
         }
       )
   return {
     "domain": domain,
     "auth_host": auth_host,
-    "direct_internet": bool(settings.get("direct_internet")),
+    "direct_internet": bool(settings.get("direct_internet"))
+    and not settings.get("internet_off"),
     "hosts": sorted(hosts, key=lambda h: h["host"]),
-    "relay": (
-      {"address": settings["relay_address"], "key": settings["relay_key"]}
-      if settings.get("relay_address")
-      else None
-    ),
+    "relay": relay_document(settings),
     "connectors": [
       {
         "name": c["name"],
@@ -82,6 +80,15 @@ def config_document(
     "rules": rules,
     "lockdowns": lockdowns,
   }
+
+
+def relay_document(settings: dict) -> dict | None:
+  if not settings.get("relay_address"):
+    return None
+  relay = {"address": settings["relay_address"], "key": settings["relay_key"]}
+  if settings.get("relay_limit"):
+    relay["limit"] = int(settings["relay_limit"])
+  return relay
 
 
 class Frontend:

@@ -28,6 +28,8 @@ const (
 	previewSample  = 20
 )
 
+var errNoCondition = errors.New("a rule needs at least one condition")
+
 type ruleDoc struct {
 	ID        string     `json:"id"`
 	When      whenDoc    `json:"when"`
@@ -98,6 +100,24 @@ func (w *when) matches(r *request) bool {
 	return false
 }
 
+// met is the conditions of w that r meets, by their names in a rule. Each is
+// w cut down to that one condition and put to matches, so a preview's rows
+// and a block are decided by the same code.
+func (w *when) met(r *request) []string {
+	out := []string{}
+	one := func(name string, given bool, only when) {
+		if given && only.matches(r) {
+			out = append(out, name)
+		}
+	}
+	one("addresses", w.prefixes != nil, when{prefixes: w.prefixes, single: w.single, ranges: w.ranges})
+	one("hosts", w.hosts != nil, when{hosts: w.hosts})
+	one("methods", w.methods != nil, when{methods: w.methods})
+	one("path", w.path != "", when{path: w.path, exact: w.exact})
+	one("user_agent", w.userAgent != "", when{userAgent: w.userAgent})
+	return out
+}
+
 // relayable is whether the relay can apply w exactly: it sees only the
 // address and the server name, which on a relayed connection is the Host.
 func (w *when) relayable() bool {
@@ -144,7 +164,7 @@ func (rt *routing) blockedBy(v *visit, now time.Time) *rule {
 func compileWhen(d whenDoc) (*when, error) {
 	w := &when{exact: d.PathIs == "exact", userAgent: strings.ToLower(d.UserAgent)}
 	if len(d.Addresses) == 0 && len(d.Hosts) == 0 && len(d.Methods) == 0 && d.Path == "" && d.UserAgent == "" {
-		return nil, errors.New("a rule needs at least one condition")
+		return nil, errNoCondition
 	}
 	if len(d.Addresses) > maxRuleAddrs {
 		return nil, fmt.Errorf("%d addresses is more than the limit of %d", len(d.Addresses), maxRuleAddrs)
@@ -303,6 +323,7 @@ func (f *Frontend) relayDropped(id string, n uint64) {
 	for _, r := range f.routing.Load().counting(now) {
 		if r.id == id {
 			r.count.add(int64(n), now)
+			f.blocked.Add(n)
 			return
 		}
 	}
@@ -349,11 +370,14 @@ type previewAnswer struct {
 	Addresses int            `json:"addresses"`
 	Hosts     map[string]int `json:"hosts"`
 	Sample    []*entry       `json:"sample"`
+	// Every request examined, newest first, with the conditions it meets.
+	Rows []map[string]any `json:"rows,omitempty"`
 }
 
 // preview applies w to the internet requests in the ring, of the kind show
-// names, as enforcing would.
-func (f *Frontend) preview(w *when, show string) previewAnswer {
+// names, as enforcing would. A nil w has no conditions yet and matches none.
+// With rows it examines only that many, the newest, and returns each.
+func (f *Frontend) preview(w *when, show string, rows int) previewAnswer {
 	a := previewAnswer{Hosts: map[string]int{}, Sample: []*entry{}}
 	addrs := map[string]bool{}
 	entries := f.recent.since(0, show)
@@ -361,9 +385,21 @@ func (f *Frontend) preview(w *when, show string) previewAnswer {
 		if e.req == nil {
 			continue
 		}
+		if rows > 0 && a.Examined == rows {
+			break
+		}
 		a.Examined++
 		a.Oldest = &e.Time
-		if !w.matches(e.req) {
+		match := w != nil && w.matches(e.req)
+		if rows > 0 {
+			row := e.fields()
+			row["met"], row["match"] = []string{}, match
+			if w != nil {
+				row["met"] = w.met(e.req)
+			}
+			a.Rows = append(a.Rows, row)
+		}
+		if !match {
 			continue
 		}
 		a.Matched++
@@ -384,15 +420,22 @@ func (f *Frontend) postPreview(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		When *whenDoc `json:"when"`
 		Show string   `json:"show"`
+		Rows int      `json:"rows"`
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil || req.When == nil || dec.Decode(&struct{}{}) != io.EOF {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": `a preview needs {"when": {...}}, with only the fields a rule has, and may have "show"`})
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": `a preview needs {"when": {...}}, with only the fields a rule has, and may have "show" and "rows"`})
 		return
 	}
 	show := cmp.Or(req.Show, showAll)
 	wh, err := compileWhen(*req.When)
+	if req.Rows > 0 && err == errNoCondition {
+		err = nil
+	}
+	if err == nil && (req.Rows < 0 || req.Rows > ringSize) {
+		err = fmt.Errorf("rows is a number from 0 to %d", ringSize)
+	}
 	if err == nil {
 		err = checkShow(show)
 	}
@@ -400,5 +443,5 @@ func (f *Frontend) postPreview(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, f.preview(wh, show))
+	writeJSON(w, http.StatusOK, f.preview(wh, show, req.Rows))
 }

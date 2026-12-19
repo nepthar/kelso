@@ -1,26 +1,64 @@
 {#- A table goes in `div.scroll` to run to the card's edges; anything else in
   `div.card-body`. -#}
-{% from "shared.html" import icon_button, status, notice, out %}
+{% from "shared.html" import card, empty, icon_button, status, notice, out %}
+
+{#- Visitors from the internet, from admin._internet: `i` is none with no relay.
+  `full` is Internet Routes' card; Status gets the short one. -#}
+{% macro internet_card(i, full=false, web_gateways=[], direct=false) -%}
+{% call card("Internet", note="Visitors from outside your network" if full else "") %}
+{% if i %}
+<div class="internet">
+  <div class="internet-state">
+    <span>{{ status(i.state, i.tone) }}</span>
+    {% if i.why %}<div class="sub">{{ i.why }}</div>{% endif %}
+    {% if i.offered %}<div class="sub">{% if full %}{{ i.served }} of {{ i.offered }} hosts served{% if i.served < i.offered %} {{ status((i.offered - i.served) ~ " need attention", "warning") }}{% endif %}{% else %}<a class="sub" href="/admin/web-routes">{{ i.served }} of {{ i.offered }} hosts served</a>{% endif %}</div>{% endif %}
+  </div>
+  {% if full %}
+  <dl class="tally where">
+    <div><dt>Relay address</dt><dd>{{ i.address }}</dd></div>
+    <div title="Where the relay sees this gateway connect from"><dt>Your address</dt><dd>{{ i.seen_from or "not reported" }}</dd></div>
+    {% if i.connected and i.since %}<div><dt>Connected</dt><dd title="{{ i.since | when }}">{{ i.since | ago }}</dd></div>{% endif %}
+  </dl>
+  {% endif %}
+  {% if i.connected %}
+  <div class="connections">
+    <span><b>{{ i.active }}</b>{% if i.ceiling %} of {{ i.ceiling }}{% endif %} connection{{ "" if i.active == 1 and not i.ceiling else "s" }} open</span>
+    {% if i.ceiling %}<progress max="{{ i.ceiling }}" value="{{ [i.active, i.ceiling] | min }}" aria-label="Connections in use"></progress>{% endif %}
+    {% if full and i.graph.line %}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Connections open over the last five minutes"><polyline points="{{ i.graph.line }}"/></svg><span>5 minutes ago</span><span>now · peak {{ i.graph.peak | int }}</span>{% endif %}
+  </div>
+  {% endif %}
+</div>
+{% if full %}
+<div class="card-buttons"><span class="muted internet-also">{% if web_gateways %}Web gateway {{ web_gateways | join(", ") }} is not counted. {% endif %}{% if direct %}Direct connections are not counted. {% endif %}<a href="/admin/settings#relay">Change the limit</a></span></div>
+{% endif %}
+{% else %}
+<p class="card-body muted">{% if web_gateways %}Visitors come in through web gateway {{ web_gateways | join(", ") }}. A relay adds a limit and counts here.{% elif direct %}Visitors connect straight to this host. A relay adds a limit and counts here.{% else %}Nothing brings visitors from the internet here yet.{% endif %} <a href="/admin/settings">Settings</a></p>
+{% endif %}
+{% endcall %}
+{%- endmacro %}
+
+{#- What was refused from the internet, and why, since the frontend started. -#}
+{% macro turned_away_card(i) -%}
+{% call card("Turned away", note="From the internet, in the last 24 hours" if i.day else "From the internet" ~ (", since the gateway started " ~ (i.started | ago) if i.started else "")) %}
+<dl class="tally reasons">
+  <div><dt><a href="/admin/rules">Blocked by your rules</a><span class="sub">{{ i.rules }} active rule{{ "" if i.rules == 1 else "s" }}{% if i.last_blocked %}. Last one {{ i.last_blocked | ago }}{% endif %}.</span></dt><dd>{{ i.blocked }}</dd></div>
+  {% for label, n, hint in i.away %}
+  <div><dt>{{ label }}{% if hint %}<span class="sub">{{ hint }}</span>{% endif %}</dt><dd{% if n and label == "Over your limit" %} class="caution"{% endif %}>{{ n }}</dd></div>
+  {% endfor %}
+</dl>
+{% endcall %}
+{%- endmacro %}
 
 {#- A History graph from metrics.Graph: time runs left to right, peak at the top. -#}
 {% macro graph(g) -%}
 <figure class="graph">
-{% if g.series is not none -%}
-<figcaption><span>{{ g.title }}</span>{% if g.series %}<span class="mono muted">peak {{ "%.3g" | format(g.peak) }}</span>{% endif %}</figcaption>
+<figcaption><span>{{ g.title }}</span>{% if g.series and g.stacked %}<span class="mono muted">peak {{ "%.3g" | format(g.peak) }}</span>{% endif %}</figcaption>
 {% if g.series -%}
-<div class="track-plot graph-plot"><svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">{% for app, line in g.series %}<polyline class="s{{ loop.index0 % 6 }}" points="{{ line }}"/>{% endfor %}</svg><span class="cursor"></span></div>
-<div class="graph-axis"><span>24 hours ago</span><span>now</span></div>
-<div class="graph-key">{% for app, line in g.series %}<span class="s{{ loop.index0 % 6 }}">{{ app }}</span>{% endfor %}</div>
-{%- else -%}
-<div class="graph-plot graph-lone"><span class="muted">None throttled</span></div>
-{%- endif %}
-{%- elif g.line -%}
-<figcaption><span>{{ g.title }}</span><span class="mono muted">peak {{ "%.3g" | format(g.peak) }}</span></figcaption>
-<div class="track-plot graph-plot"><svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true" data-top="{{ g.peak }}"><polyline points="{{ g.line }}"/></svg><span class="cursor"></span><span class="graph-at"></span></div>
+<div class="track-plot graph-plot"><svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">{% for name, band in g.series %}<{{ "polygon" if g.stacked else "polyline" }} class="s{{ loop.index0 % 6 }}" points="{{ band }}"/>{% endfor %}</svg><span class="cursor"></span></div>
 <div class="graph-axis"><span>24 hours ago</span><span class="graph-when"></span><span>now</span></div>
+<div class="graph-key">{% for name, band in g.series %}<span class="s{{ loop.index0 % 6 }}">{{ name }}</span>{% endfor %}</div>
 {%- else -%}
-<figcaption><span>{{ g.title }}</span></figcaption>
-<div class="graph-plot graph-lone">{% if g.only is none %}<span class="muted">No readings yet</span>{% else %}<b class="mono">{{ "%.3g" | format(g.only) }}</b><span class="muted">one reading so far</span>{% endif %}</div>
+<div class="graph-plot graph-lone"><span class="muted">{{ "None throttled" if "Throttled" in g.title else "None yet" }}</span></div>
 {%- endif %}
 </figure>
 {%- endmacro %}
@@ -78,42 +116,42 @@
 </div>
 {%- endmacro %}
 
-{#- One condition of the block dialog: unticked, its fields are disabled and
-  not sent. `block` is the form to show again, or none. -#}
-{% macro condition(block, key, label, note, placeholder) -%}
-{% set on = block is not none and key in block %}
-<div class="field-row-stacked condition">
-  <label><input type="checkbox" data-use="block-{{ key }}"{{ " checked" if on }}> {{ label }}</label>
-  {% if key == "path" %}<div class="field-row">
-    <select id="block-path_is" name="path_is" aria-label="Path is"{{ " disabled" if not on }}>{% for value, text in [("exact", "is"), ("prefix", "starts with")] %}<option value="{{ value }}"{{ " selected" if on and block.get("path_is") == value }}>{{ text }}</option>{% endfor %}</select>
-  {% endif %}
-  <input id="block-{{ key }}" name="{{ key }}" value="{{ block[key] if on else '' }}" placeholder="{{ placeholder }}" spellcheck="false" autocomplete="off" aria-label="{{ label }}"{{ " disabled" if not on }}>
-  {% if key == "path" %}</div>{% endif %}
-  <span class="sub">{{ note }}</span>
+{#- The rule being written, over the latest requests from the internet: the
+  ones it would block are marked as its fields change. `block` is a refused
+  form to show again, or none. -#}
+{% macro rule_card(block=none) -%}
+{% set b = block or {} %}
+{% call card("New rule", id="new-rule", note="Blocks requests from the internet that meet every condition you fill in. Never your network or this admin page.") %}
+<form id="rule-form" method="post" action="/admin/rules" data-test="/admin/rules/test" data-edit="{{ b.get('edit_id', '') }}">
+<div class="rule-fields">
+  <label>Address <input name="addresses" value="{{ b.get('addresses', '') }}" placeholder="203.0.113.7 or 203.0.113.0/24" spellcheck="false" autocomplete="off"></label>
+  <label>Host <input name="hosts" value="{{ b.get('hosts', '') }}" placeholder="photos.example.com" spellcheck="false" autocomplete="off"></label>
+  <label>Verb <input name="methods" value="{{ b.get('methods', '') }}" placeholder="POST" spellcheck="false" autocomplete="off"></label>
+  <label>Path <span class="field-row"><select name="path_is" aria-label="Path is">{% for value, text in [("exact", "is"), ("prefix", "starts with")] %}<option value="{{ value }}"{{ " selected" if b.get("path_is") == value }}>{{ text }}</option>{% endfor %}</select><input name="path" value="{{ b.get('path', '') }}" placeholder="/wp-login.php" spellcheck="false" autocomplete="off" aria-label="Path"></span></label>
+  <label>User agent contains <input name="user_agent" value="{{ b.get('user_agent', '') }}" placeholder="sqlmap" spellcheck="false" autocomplete="off"></label>
+  <label>For <select name="lasts"><option value="keep" hidden disabled>Keep current expiration</option>{% for value, text in duration_labels.items() %}<option value="{{ value }}"{{ " selected" if b.get("lasts") == value }}>{{ text }}</option>{% endfor %}</select></label>
 </div>
+<div class="card-buttons rule-foot"><span id="rule-says" class="muted" aria-live="polite">Fill in a condition to see what it would block.</span><button type="button" id="rule-clear">Clear</button><input type="hidden" name="note" value="{{ b.get('note', '') }}"><button class="default" id="rule-go" disabled>Save &amp; Block</button></div>
+</form>
+<div class="scroll rule-traffic"><table id="rule-traffic" class="rows">
+  <thead><tr><th>Time</th><th>Address</th><th>Host</th><th>Request</th><th>Status</th><th>Blocked by</th><th>This rule?</th></tr></thead>
+  <tbody></tbody>
+</table></div>
+<p class="empty" id="rule-traffic-empty">Waiting for a request from the internet.</p>
+{% endcall %}
 {%- endmacro %}
 
-{#- Blocks requests from the internet like one on Live, or as typed. Its Block
-  button waits for a preview of what the rule would have matched. -#}
-{% macro block_dialog(block=none, error="", show="all") -%}
-<dialog id="block-dialog" class="modal" aria-labelledby="block-title"{% if block is not none %} data-open-now{% endif %}>
-  <header class="card-head"><h2 id="block-title">Block requests</h2></header>
-  <form method="post" action="/admin/rules" data-edit="{{ block.get('edit_id', '') if block else '' }}" data-preview="/admin/rules/preview?show={{ show }}" data-kind="{{ show if show != "all" }}">
+{#- Asked on Save & Block: why, for whoever reads Rules later. -#}
+{% macro note_dialog() -%}
+<dialog id="note-dialog" class="modal" aria-labelledby="note-title">
+  <header class="card-head"><h2 id="note-title">Save this rule</h2></header>
+  <form method="dialog">
   <div class="modal-body fields">
-    {% if error and block is not none %}{{ notice(error, kind="error") }}{% endif %}
-    <p class="muted">Only from the internet: a rule never applies to your network or to this admin page. A request is blocked when it matches every condition ticked.</p>
-    {{ condition(block, "addresses", "Address", "Addresses or ranges, such as 203.0.113.0/24", "203.0.113.7") }}
-    {{ condition(block, "path", "Path", "Without the query, in any case", "/wp-login.php") }}
-    {{ condition(block, "hosts", "Host", "Host names, as visitors type them", "photos.example.com") }}
-    {{ condition(block, "methods", "Method", "Such as POST, or GET HEAD", "POST") }}
-    {{ condition(block, "user_agent", "User agent contains", "In any case", "sqlmap") }}
-    <div class="field-row-stacked"><label for="block-lasts">For</label>
-      <select id="block-lasts" name="lasts"><option value="keep" hidden disabled>Keep current expiration</option>{% for value, text in duration_labels.items() %}<option value="{{ value }}"{{ " selected" if block and block.get("lasts") == value }}>{{ text }}</option>{% endfor %}</select></div>
-    <div class="field-row-stacked"><label for="block-note">Note</label>
-      <input id="block-note" name="note" value="{{ block.get('note', '') if block else '' }}" maxlength="200" placeholder="Why, for whoever reads Rules later" autocomplete="off"></div>
-    <div class="preview" id="block-preview" aria-live="polite"><p class="muted">Tick a condition to see what it would have blocked.</p></div>
+    <p id="note-says"></p>
+    <div class="field-row-stacked"><label for="note-text">Note, for whoever reads Rules later</label>
+      <input id="note-text" maxlength="200" autocomplete="off"></div>
   </div>
-  <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default" id="block-go" disabled>Block</button></div>
+  <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default" value="go" id="note-go">Save &amp; Block</button></div>
   </form>
 </dialog>
 {%- endmacro %}

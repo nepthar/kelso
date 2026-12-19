@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	ALPN           = "bouncer/5"
+	ALPN           = "bouncer/6"
 	Version        = 2
 	DefaultPort    = "43010"
 	MaxSlots       = 1024
@@ -58,6 +58,7 @@ type Report struct {
 	Visitors int               `json:"visitors"`
 	Slots    int               `json:"slots"`
 	Limit    int               `json:"limit"` // what home asked for, at most Slots
+	Home     netip.Addr        `json:"home"`  // where the relay sees home connecting from
 	Closed   map[string]uint64 `json:"closed"`
 	Dropped  map[string]uint64 `json:"dropped"`
 }

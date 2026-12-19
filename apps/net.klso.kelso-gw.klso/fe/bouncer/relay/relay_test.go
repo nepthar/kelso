@@ -63,6 +63,9 @@ func home(t *testing.T, addr string, s tunnel.State) *tunnel.Client {
 		t.Fatal(err)
 	}
 	wait(t, func() bool { return !c.Status().Since.IsZero() })
+	if from := c.Status().Home; !from.IsLoopback() {
+		t.Fatal("the relay reported home at", from)
+	}
 	return c
 }
 

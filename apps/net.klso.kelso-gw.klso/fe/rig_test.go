@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -201,9 +202,36 @@ func TestBothHalves(t *testing.T) {
 			t.Errorf("%s: %s through the relay is %d, want %d", when, url, got, want)
 		}
 	}
+	// The Rules page's test, from the gateway through the frontend's preview.
+	tested := func(form ...string) (found struct {
+		Ready             bool
+		Examined, Matched int
+		Rows              []struct {
+			Host  string
+			Met   []string
+			Match bool
+		}
+	}) {
+		t.Helper()
+		resp, body := r.adminPost("/admin/rules/test", form...)
+		if err := json.Unmarshal([]byte(body), &found); err != nil || resp.StatusCode != 200 {
+			t.Fatalf("the rule test: %d %s", resp.StatusCode, body)
+		}
+		return found
+	}
+	if got := tested(); got.Ready || got.Examined != 0 || len(got.Rows) != 0 {
+		t.Errorf("the rule test before any request: %+v", got)
+	}
 	const open = "https://open.example.com"
 	expect("no rules", open+"/", 200)
 	expect("no sign-in", "https://gated.example.com/", 401)
+	if got := tested("path", "/", "path_is", "exact", "hosts", "open.example.com"); !got.Ready || got.Examined != 2 || got.Matched != 1 || len(got.Rows) != 2 ||
+		got.Rows[0].Host != "gated.example.com" || got.Rows[0].Match || fmt.Sprint(got.Rows[0].Met) != "[path]" || !got.Rows[1].Match || len(got.Rows[1].Met) != 2 {
+		t.Errorf("the rule test after two requests: %+v", got)
+	}
+	if got := tested(); got.Ready || got.Examined != 2 || got.Matched != 0 || len(got.Rows) != 2 {
+		t.Errorf("the rule test with no condition: %+v", got)
+	}
 	expect("Internet off", "https://lan.example.com/", 0)
 	if resp, _ := r.get("https://lan.example.com/"); resp.StatusCode != 200 {
 		t.Errorf("a LAN visitor to the LAN app: %d", resp.StatusCode)

@@ -190,7 +190,8 @@ class Gateway:
         await self._push_locked(resync=True)
     if not self.frontend.unreachable:
       rules.settle(self)
-      self.metrics.sample_relay(time.time(), (self.frontend.status or {}).get("relay"))
+      known = self.frontend.status or {}
+      self.metrics.sample_relay(time.time(), known.get("relay"), known.get("blocked", 0))
 
   async def follow_frontend(self) -> None:
     while True:

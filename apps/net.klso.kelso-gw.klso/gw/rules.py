@@ -234,17 +234,27 @@ def _row(store, rid):
   return row
 
 
-# `show` is which recent requests to look at, as on Live.
-async def preview(gw, when, show: Show = "all") -> dict:
-  when = normalise(when)
+# `show` is which recent requests to look at, as on Live. With `rows` the
+# frontend examines only that many, the newest, and returns each with the
+# conditions of `when` it meets and whether a rule of them would block it. The
+# frontend does the matching, so a page and what is blocked cannot disagree.
+# With rows, no conditions yet is the rows alone.
+async def preview(gw, when, show: Show = "all", *, rows=0) -> dict:
+  when = normalise(when) if when or not rows else {}
   has_64 = any(a.endswith("/64") for a in when.get("addresses", ()))
   try:
     found = await asyncio.to_thread(
-      gw.frontend.call, "POST", "/rules/preview", {"when": when, "show": show}
+      gw.frontend.call,
+      "POST",
+      "/rules/preview",
+      {"when": when, "show": show} | ({"rows": rows} if rows else {}),
     )
   except frontend.Refused as e:
     raise ValueError(str(e)) from e
-  return found | {"summary": summary(when), "hint": WHY_64 if has_64 else ""}
+  return found | {
+    "summary": summary(when) if when else "",
+    "hint": WHY_64 if has_64 else "",
+  }
 
 
 def _editable(store, rid, now):

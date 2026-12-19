@@ -34,20 +34,25 @@ class Minute(NamedTuple):
 
 
 # Under two readings there is no `line`; `only` holds the one reading, if any.
-# A graph by app has `series` instead: (app, line) for each app that was ever
-# above zero, against one shared peak.
+# A stacked graph has `series` instead: (name, band) for each that was ever
+# above zero, the bands adding up to one shared peak.
+# Why the relay refuses a connection: each is published from 0.
+REFUSALS = ("full", "address-limit", "unknown-name", "no-hostname", "busy", "closed", "stalled")
+
+
 class Graph(NamedTuple):
   title: str
   line: str
   peak: float
-  only: float | None = None
   series: list[tuple[str, str]] | None = None
+  stacked: bool = False
 
 
 class History(NamedTuple):
   since: int
   until: int
   graphs: list[Graph]
+  relay: Graph | None = None
 
 
 class Metrics:
@@ -63,6 +68,10 @@ class Metrics:
     self.lockdowns = 0
     self._seconds: deque = deque(maxlen=60)
     self._connections: deque = deque(maxlen=301)
+    # The relay's part of the frontend's status, and all rules' hits, as last read.
+    self.relay: dict = {}
+    self.day: tuple[int, dict[str, int]] | None = None
+    self.blocked = 0
     self._auth_log: list | None = None
     self.traffic: dict[tuple[int, str, str], list[int]] = {}
     self.fetch = self._ask_kelsod
@@ -80,7 +89,8 @@ class Metrics:
         totals.update(counts)
     return Minute(totals["requests"], totals["errors"], totals["throttled"])
 
-  def sample_relay(self, now, relay):
+  def sample_relay(self, now, relay, blocked=0):
+    self.relay, self.blocked = relay or {}, blocked
     if not relay or "active" not in relay:
       self._connections.clear()
       return
@@ -89,9 +99,27 @@ class Metrics:
       self._connections.pop()
     self._connections.append(point)
 
+  def read_day(self) -> None:
+    """Sets `day`: requests rules blocked and connections the relay refused, by
+    reason, in the last 24 hours as kelso collected them. None without kelso's
+    history. This waits on kelsod, so never call it on the event loop."""
+    try:
+      reply = self.fetch()
+      prefix, step = f"app/{self._app_id}/", reply["step"]
+      by = _by_label(reply["metrics"], prefix, "gw_relay_refused_total", "reason")
+      blocked = _sum(reply["metrics"], prefix, "gw_blocked_total")
+      # kelso keeps a rate for each step: the count is its sum over them.
+      self.day = (
+        round(sum(v for _, v in blocked) * step),
+        {reason: round(sum(b.values()) * step) for reason, b in by.items()},
+      )
+    except Exception as e:
+      log.info("no history from kelsod: %s", e)
+      self.day = None
+
   def relay_graph(self, now):
     points = [(t, n) for t, n in self._connections if t >= now - 300]
-    return _graph("Relay connections", points, now - 300, now)
+    return _graph("Connections open", points, now - 300, now)
 
   # Rows the frontend drained: counts by client, host, app and status class.
   def count(self, rows: list[dict], now: float) -> None:
@@ -197,6 +225,7 @@ class Metrics:
 
   async def run(self) -> None:
     while True:
+      await asyncio.to_thread(self.read_day)
       await asyncio.sleep(FLUSH_SECONDS)
       await self.flush(time.time())
 
@@ -232,6 +261,24 @@ class Metrics:
       "# TYPE gw_visitor_sessions gauge",
       f"gw_visitor_sessions {self._store.live_visitor_session_count()}",
     ]
+    r = self.relay
+    refused = {k: 0 for k in REFUSALS} | (r.get("closed") or {})
+    out += [
+      # kelso reads every few minutes: the most open at once since, not the
+      # number at that instant.
+      "# TYPE gw_relay_connections gauge",
+      f"gw_relay_connections {max((n for _, n in self._connections), default=0)}",
+      "# TYPE gw_relay_addresses gauge",
+      f"gw_relay_addresses {r.get('addresses', 0)}",
+      "# TYPE gw_relay_refused_total counter",
+      *(f'gw_relay_refused_total{{reason="{_label(k)}"}} {n}' for k, n in refused.items()),
+      "# TYPE gw_relay_bytes_total counter",
+      f'gw_relay_bytes_total{{direction="in"}} {r.get("bytes_in", 0)}',
+      f'gw_relay_bytes_total{{direction="out"}} {r.get("bytes_out", 0)}',
+      # Every request and relayed connection a rule turned away.
+      "# TYPE gw_blocked_total counter",
+      f"gw_blocked_total {self.blocked}",
+    ]
     return "\n".join(out) + "\n"
 
   def _ask_kelsod(self) -> dict:
@@ -255,16 +302,31 @@ class Metrics:
       prefix = f"app/{self._app_id}/"
       since, until = reply["since"], reply["until"]
       metrics = reply["metrics"]
+      by = lambda name, label: _by_label(metrics, prefix, name, label)
+      # Sign-in attempts are not counted by app: by what was signed in to, a
+      # word such as domain_account.
+      kinds = by("gw_sign_in_attempts_total", "kind")
+      kinds = {k.replace("_", " "): b for k, b in kinds.items()}
       graphs = [
-        _graph(title, _sum(metrics, prefix, name), since, until)
-        for title, name in (
-          ("Requests a second", "gw_requests_total"),
-          ("Sign-in attempts a second", "gw_sign_in_attempts_total"),
-        )
+        _graph_stacked("Requests a second", by("gw_requests_total", "app"), since, until),
+        _graph_stacked("Sign-in attempts a second", kinds, since, until),
+        _graph_stacked("Throttled a second", by("gw_throttled_total", "app"), since, until),
       ]
-      by_app = _by_app(metrics, prefix, "gw_throttled_total")
-      graphs.append(_graph_by("Throttled a second", by_app, since, until))
-      return History(since, until, graphs)
+      bytes_by = by("gw_relay_bytes_total", "direction")
+      relay = _graph_lines(
+        "From the internet, through the relay",
+        {
+          "connections open": _sum(metrics, prefix, "gw_relay_connections"),
+          "addresses": _sum(metrics, prefix, "gw_relay_addresses"),
+          "turned away /s": _sum(metrics, prefix, "gw_relay_refused_total"),
+          "blocked /s": _sum(metrics, prefix, "gw_blocked_total"),
+          "bytes in /s": sorted(bytes_by.get("in", {}).items()),
+          "bytes out /s": sorted(bytes_by.get("out", {}).items()),
+        },
+        since,
+        until,
+      )
+      return History(since, until, graphs, relay)
     except Exception as e:
       log.info("no history from kelsod: %s", e)
       return None
@@ -280,25 +342,54 @@ def _sum(metrics: dict, prefix: str, name: str) -> list[tuple[int, float]]:
   return sorted(buckets.items())
 
 
-def _by_app(metrics: dict, prefix: str, name: str) -> dict[str, list]:
-  found: dict[str, list] = {}
+def _by_label(metrics: dict, prefix: str, name: str, label: str) -> dict[str, dict]:
+  found: dict[str, dict[int, float]] = {}
   for key, points in metrics.items():
     series, _, labels = key.removeprefix(prefix).partition("{")
-    if series != name or not (app := re.search(r'app="([^"]*)"', labels)):
+    if series != name or not (value := re.search(label + r'="([^"]*)"', labels)):
       continue
-    found.setdefault(app[1], []).extend((p["t"], p["v"]) for p in points)
-  return {app: sorted(points) for app, points in found.items()}
+    buckets = found.setdefault(value[1], {})
+    for p in points:
+      buckets[p["t"]] = buckets.get(p["t"], 0.0) + p["v"]
+  return found
 
 
-def _graph_by(title, by_app: dict[str, list], since, until) -> Graph:
-  shown = {
-    app: points
-    for app, points in sorted(by_app.items())
-    if len(points) > 1 and any(v for _, v in points)
-  }
-  peak = max((v for points in shown.values() for _, v in points), default=0.0)
-  series = [(app, _line(points, peak, since, until)) for app, points in shown.items()]
-  return Graph(title, "", peak, series=series)
+# One filled band for each series that was ever above zero, each on top of the
+# ones before it, so the top edge is the total.
+def _graph_stacked(title, by: dict[str, dict], since, until) -> Graph:
+  shown = {name: b for name, b in sorted(by.items()) if any(b.values())}
+  times = sorted({t for b in shown.values() for t in b})
+  if len(times) < 2:
+    return Graph(title, "", 0.0, series=[], stacked=True)
+  peak = max(sum(b.get(t, 0.0) for b in shown.values()) for t in times)
+  floor = [0.0] * len(times)
+  series = []
+  for name, b in shown.items():
+    top = [low + b.get(t, 0.0) for low, t in zip(floor, times)]
+    up = _line(list(zip(times, top)), peak, since, until)
+    down = _line(list(zip(times, floor))[::-1], peak, since, until)
+    series.append((name, f"{up} {down}"))
+    floor = top
+  return Graph(title, "", peak, series=series, stacked=True)
+
+
+def _short(v: float) -> str:
+  for unit in ("", "k", "M", "G"):
+    if v < 1000 or unit == "G":
+      break
+    v /= 1000
+  return f"{v:.3g}{unit}"
+
+
+# Unlike things on one plot: each line is drawn against its own peak, which
+# its name gives.
+def _graph_lines(title, by: dict[str, list], since, until) -> Graph:
+  series = [
+    (f"{name}, peak {_short(peak)}", _line(points, peak, since, until))
+    for name, points in by.items()
+    if len(points) > 1 and (peak := max(v for _, v in points))
+  ]
+  return Graph(title, "", 0.0, series=series)
 
 
 def _line(points, peak, since, until) -> str:
@@ -314,9 +405,7 @@ def _line(points, peak, since, until) -> str:
 
 def _graph(title, points, since, until) -> Graph:
   peak = max((v for _, v in points), default=0.0)
-  if len(points) < 2:
-    return Graph(title, "", peak, points[0][1] if points else None)
-  return Graph(title, _line(points, peak, since, until), peak)
+  return Graph(title, _line(points, peak, since, until) if len(points) > 1 else "", peak)
 
 
 def build_metrics(gw) -> FastAPI:

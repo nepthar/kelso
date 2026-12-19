@@ -50,7 +50,7 @@ def test_admin_signs_in_with_the_password_and_out(gateway):
   pages = ("status", "live", "rules", "routes", "routes/new", "domain-accounts")
   for page in (*pages, "settings"):
     html = check_page(client, f"/admin/{page}").text
-    assert ("js/poll.js" in html) == (page in ("status", "live"))
+    assert ("js/poll.js" in html) == (page in ("status", "live", "rules"))
   assert client.post("/admin/sign-out").status_code == 303
   assert client.get("/admin/status").status_code == 303
 
@@ -198,7 +198,7 @@ def test_admin_serves_an_app_to_the_internet_with_or_without_its_open_paths(
   local = check_page(admin, "/admin/routes").text
   for page in (web, local):
     assert "mealie.example.com" in page
-    assert "Web Routes" in page and "Local Routes" in page
+    assert "Internet Routes" in page and "Local Routes" in page
   assert "/admin/routes/auth" in local and "/admin/routes/auth" not in web
   assert "/admin/routes/internet" in web and "/admin/routes/internet" not in local
   assert "<th>Internet</th><th>Public &amp; login</th>" in web
@@ -406,7 +406,7 @@ def test_distinct_hosts_have_independent_controls(gateway, admin, fake_frontend)
   local = check_page(admin, "/admin/routes").text
   assert local.count('action="/admin/routes/auth"') == 2
   assert local.count('action="/admin/routes/paused"') == 2
-  assert local.count('rowspan="2"') == 1
+  assert "rowspan" not in local and local.count('class="app-icon"') == 2
   assert "Serve kiosk mode" in local and "/admin/routes/delete" not in local
   main = {"app": "net.klso.mealie", "host": "mealie.example.com"}
   kiosk = main | {"host": "kiosk-mealie.example.com"}
@@ -793,7 +793,7 @@ def test_the_routes_page_shows_each_apps_icon_from_kelsod(gateway, admin):
   assert any(">recipes.example.com<" in r and "10.0.0.2:9000" in r for r in rows)
   web = admin.get("/admin/web-routes").text
   assert web.count('class="hosts"') == 2
-  assert web.count("/admin/icons/net.klso.mealie") == 1
+  assert web.count("/admin/icons/net.klso.mealie") == 2
   assert ">mealie.example.com<" in web and ">recipes.example.com<" in web
   icon = admin.get("/admin/icons/net.klso.mealie")
   assert icon.content == b"png" and icon.headers["content-type"] == "image/png"
@@ -1278,3 +1278,58 @@ def test_remove_one_token_route_keeps_siblings_and_grants(gateway, admin):
   assert store.route("staff") is None
   assert store.route("mealie") and store.route("kiosk")
   assert store.grants_of(uid)
+
+
+def test_internet_off_closes_every_way_in_and_says_so(gateway, admin, fake_frontend):
+  add_mealie(gateway)
+  gateway.store.set_internet("net.klso.mealie", "mealie.example.com", True, False)
+  admin.post("/admin/settings/direct-internet", data={"on": "1"})
+  admin.post("/admin/settings/relay", data={"address": "r.test:4443"})
+  assert fake_frontend.config["direct_internet"]
+  assert any(h["internet"] for h in fake_frontend.config["hosts"])
+
+  assert admin.post("/admin/internet/off", data={"off": "1"}).status_code == 303
+  off = admin.get("/admin/web-routes")
+  assert "Internet access is off." in off.text
+  # The sign-in host is direct too: nothing is left open.
+  assert not fake_frontend.config["direct_internet"]
+  assert not any(h["internet"] for h in fake_frontend.config["hosts"])
+  assert "Enable access from Internet" in off.text and "not offered yet" not in off.text
+  assert "turned off for the whole gateway" in off.text
+  assert gateway.store.access("net.klso.mealie", "mealie.example.com").internet
+
+  admin.post("/admin/internet/off", data={"off": "0"})
+  assert "Internet access is off." not in admin.get("/admin/web-routes").text
+  assert fake_frontend.config["direct_internet"]
+  assert any(h["internet"] for h in fake_frontend.config["hosts"])
+
+
+def test_the_connection_limit_is_set_with_the_relay(gateway, admin, fake_frontend):
+  set_to = lambda limit: admin.post(
+    "/admin/settings/relay", data={"address": "r.test:4443", "limit": limit}
+  )
+  assert set_to("40").status_code == 303
+  assert fake_frontend.config["relay"]["limit"] == 40
+  for bad in ("0", "-1", "many", "100000"):
+    assert set_to(bad).status_code == 400
+    assert fake_frontend.config["relay"]["limit"] == 40
+  assert set_to("").status_code == 303 and "limit" not in fake_frontend.config["relay"]
+
+
+def test_a_rule_being_written_does_not_keep_the_admin_signed_in(gateway, admin):
+  session = lambda: gateway.store.q("SELECT last_seen FROM admin_sessions")[0][0]
+  gateway.store.q("UPDATE admin_sessions SET last_seen = last_seen - 3600")
+  before = session()
+  assert admin.post("/admin/rules/test", data={}).status_code == 200
+  assert session() == before
+  admin.get("/admin/rules")
+  assert session() > before
+  gateway.store.end_admin_sessions()
+  assert admin.post("/admin/rules/test", data={}).status_code == 401
+
+
+def test_the_manual_names_the_buttons_that_exist(admin):
+  manual = check_page(admin, "/admin/manual").text
+  routes = admin.get("/admin/web-routes").text
+  assert "Disable access from Internet" in manual and "Disable access from Internet" in routes
+  assert "Take connections again" not in manual and "press New rule" not in manual

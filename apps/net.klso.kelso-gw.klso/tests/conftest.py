@@ -51,6 +51,11 @@ def matches(when: dict, r: dict) -> bool:
   )
 
 
+# The conditions of `when` that r meets, by name.
+def met(when: dict, r: dict) -> list[str]:
+  return [key for key in when if key != "path_is" and matches({key: when[key], "path_is": when.get("path_is")}, r)]
+
+
 def shows(show: str, r: dict) -> bool:
   return show == "all" or (r["status"] in (401, 403, 421, 429)) == (show == "denied")
 
@@ -105,6 +110,7 @@ class FakeFrontend:
         "caa_record": self.caa_record,
         "self_signed": self.self_signed,
         "relay": self.relay,
+        "blocked": sum(r.get("hits") or 0 for r in self.rules),
         "rules": self.rules
         or [
           {"id": r["id"], "hits": 0, "last": None}
@@ -114,9 +120,14 @@ class FakeFrontend:
     if (method, path) == ("POST", "/rules/preview"):
       if self.refusal:
         return 400, {"error": self.refusal}
-      seen = [r for r in self.requests if r["blockable"] and shows(payload["show"], r)]
-      hit = [r for r in seen if matches(payload["when"], r)]
-      return 200, {
+      when, rows = payload["when"], payload.get("rows")
+      if not when and not rows:
+        return 400, {"error": "a rule needs at least one condition"}
+      seen = [
+        r for r in self.requests if r["blockable"] and shows(payload.get("show", "all"), r)
+      ][-(rows or 1000) :]
+      hit = [r for r in seen if when and matches(when, r)]
+      found = {
         "examined": len(seen),
         "oldest": seen[0]["time"] if seen else None,
         "matched": len(hit),
@@ -125,6 +136,12 @@ class FakeFrontend:
         "hosts": dict(Counter(r["host"] for r in hit)),
         "sample": hit[::-1][:20],
       }
+      if rows:
+        assert type(rows) is int and 0 < rows <= 1000
+        found["rows"] = [
+          r | {"met": met(when, r), "match": r in hit} for r in seen[::-1]
+        ]
+      return 200, found
     if (method, path) == ("POST", "/drain"):
       acked = payload["ack"] == self.batch and self.sent
       if acked and self.lose_ack:

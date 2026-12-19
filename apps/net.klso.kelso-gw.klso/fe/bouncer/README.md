@@ -34,7 +34,7 @@ To upgrade without changing the key, build the new binary and run
 `./install.sh --keep-key`. To rotate, choose **New key** in Settings and run
 `./install.sh` again. Anyone with the key can replace the connected gateway.
 A replacement takes over immediately. The displaced gateway waits five minutes
-before reconnecting. Update both ends together. The wire protocol is `bouncer/5`.
+before reconnecting. Update both ends together. The wire protocol is `bouncer/6`.
 
 Settings also offers Docker. For an unreleased gateway, build the matching
 image with `docker build -t bouncer .` and use the run portion of the Docker
