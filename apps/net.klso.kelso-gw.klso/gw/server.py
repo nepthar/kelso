@@ -218,7 +218,7 @@ class Gateway:
         # certificate is the frontend's to report, once it has the name.
         held = {
           "certificate": "ready",
-          "relay": "not sent to the frontend yet"
+          "relay": "being sent to the relay"
           if text == "ok"
           else "not sent until its CAA check passes",
         }
