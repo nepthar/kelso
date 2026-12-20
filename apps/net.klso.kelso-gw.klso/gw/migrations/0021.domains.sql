@@ -8,8 +8,10 @@ CREATE TABLE domains (
 ) STRICT;
 
 -- Two domains can both have a name such as jrnl, so a route is known by its
--- whole host name.
-CREATE TABLE routes_by_host (
+-- whole host name. Routes from before start over: kelso sends each app's
+-- again when the app restarts.
+DROP TABLE routes;
+CREATE TABLE routes (
   host TEXT PRIMARY KEY,
   app TEXT NOT NULL,
   domain TEXT NOT NULL,
@@ -21,9 +23,3 @@ CREATE TABLE routes_by_host (
   sign_in TEXT NOT NULL DEFAULT '{}',
   desc TEXT NOT NULL DEFAULT ''
 ) STRICT;
-INSERT INTO routes_by_host
-SELECT subdomain || '.' || domain, app, domain, address, port, scheme, made_by,
-       name, sign_in, desc
-FROM routes;
-DROP TABLE routes;
-ALTER TABLE routes_by_host RENAME TO routes;

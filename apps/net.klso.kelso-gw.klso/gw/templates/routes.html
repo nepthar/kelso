@@ -140,16 +140,6 @@
 {% endcall %}
 {% endfor %}
 
-{% if not web and waiting %}
-{% call card("Waiting for a domain", note="These routes and their settings are kept. They are served again once their domain is added on Settings.") %}
-<div class="scroll"><table><tbody>
-  {% for app_id, hosts in waiting | dictsort %}
-  <tr><td class="name">{{ app_id }}</td><td class="mono muted wrap">{{ hosts | join(", ") }}</td></tr>
-  {% endfor %}
-</tbody></table></div>
-{% endcall %}
-{% endif %}
-
 {% if not web and left %}
 {% call card("No longer routed", note="kelso removed these apps' routes. Their settings here and grants are kept until you remove them.") %}
 <div class="scroll"><table><tbody>

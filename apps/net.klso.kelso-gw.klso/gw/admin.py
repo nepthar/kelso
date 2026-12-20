@@ -687,16 +687,6 @@ def build_admin(gw) -> FastAPI:
         found[host] = (reached + gateways, problems)
     return found
 
-  # Apps whose routes are kept for a domain that is not added: after an
-  # upgrade, until its domain is added again. They are not gone, so what is
-  # kept for them must not be offered for removal.
-  def _waiting() -> dict[str, list[str]]:
-    found = collections.defaultdict(list)
-    for row in store.routes():
-      if not store.domain_of(row["host"]):
-        found[row["app"]].append(row["host"])
-    return found
-
   def _kelso_makers(tokens):
     return {"kelso"} | {t["name"] for t in tokens if t["address"]}
 
@@ -704,7 +694,6 @@ def build_admin(gw) -> FastAPI:
     loaded_apps = routes.loaded()
     counts = store.grant_counts()
     tokens = store.tokens()
-    waiting = _waiting()
     return _admin_page(
       request,
       "routes.html",
@@ -720,9 +709,8 @@ def build_admin(gw) -> FastAPI:
       left=[]
       if web
       else sorted(
-        (store.apps_with_access() | set(counts)) - set(loaded_apps) - set(waiting)
+        (store.apps_with_access() | set(counts)) - set(loaded_apps)
       ),
-      waiting=waiting,
       auth_host=gw.auth_host,
       signs_in=store.signs_in,
       ways_in=_ways_in(loaded_apps) if web else {},
@@ -843,7 +831,7 @@ def build_admin(gw) -> FastAPI:
 
   @admin.post("/admin/apps/delete")
   async def forget_app(request: Request, app: str = Form()):
-    if app not in routes.loaded() and app not in _waiting():
+    if app not in routes.loaded():
       store.forget_app(app)
       return await _pushed(request, "/admin/routes")
     return _done("/admin/routes")

@@ -953,7 +953,7 @@ def test_the_route_api_takes_a_routes_name_and_refuses_a_bad_check(
     assert check.path == "/users/me" and check.query == ("api_key",)
 
 
-def test_migrating_moves_sign_ins_onto_routes_and_keeps_each_apps_auth(tmp_path):
+def test_migrating_keeps_each_apps_auth_and_drops_its_routes(tmp_path):
   path = tmp_path / "gateway.db"
   backend = get_backend(f"sqlite:///{path}")
   before = read_migrations(str(db.MIGRATIONS)).filter(lambda m: m.id < "0006")
@@ -978,11 +978,8 @@ def test_migrating_moves_sign_ins_onto_routes_and_keeps_each_apps_auth(tmp_path)
 
   store = db.Store(path)
   store.put_domain("example.com", "")
-  loaded = apps.RouteCache(store).loaded()
-  moved = apps.SignIn("header", ("X-User",), ("bo",), ("/api",), ("/login",))
-  assert [r.sign_in for r in loaded["a"].routes.values()] == [moved, moved]
-  assert loaded["b"].routes["b.example.com"].sign_in == apps.SignIn()
-  assert {r.name for app in loaded.values() for r in app.routes.values()} == {"main"}
+  # Routes start over at 0021: kelso sends them again.
+  assert not apps.RouteCache(store).loaded()
   assert store.unlinked_app_sessions()[0]["route"] == "main"
   assert (
     store.access("a", "a.example.com").auth,
@@ -1620,35 +1617,10 @@ def test_no_change_of_domains_opens_a_protected_host_to_the_internet(
     == (_hosts(fake_frontend)[MEALIE_HOST])
   )
 
-  # A gateway upgraded from one domain has its routes and no domain. Adding
-  # another domain first makes that one the sign-in domain.
-  store.delete_domain("example.com")
-  page = check_page(admin, "/admin/routes").text
-  assert "Waiting for a domain" in page and "No longer routed" not in page
-  admin.post("/admin/apps/delete", data={"app": app})
-  assert store.access(app, MEALIE_HOST).internet is False and (app, MEALIE_HOST) in (
-    store._access
-  )
-  assert admin.post(
-    "/admin/domains", data={"name": "other.org", "token": "t"}
-  ).is_redirect
-  assert admin.post(
-    "/admin/domains", data={"name": "example.com", "token": "t"}
-  ).is_redirect
-  assert store.sign_in_domain == "other.org"
-  host = _hosts(fake_frontend)[MEALIE_HOST]
-  assert not host["auth"] and not host["internet"]
-  assert store.access(app, MEALIE_HOST) == db.Access(auth=False)
-  # What was kept is as it was, so the right sign-in domain brings it back.
-  assert admin.post(
-    "/admin/settings/sign-in-domain", data={"name": "example.com"}
-  ).is_redirect
-  host = _hosts(fake_frontend)[MEALIE_HOST]
-  assert host["auth"] and host["internet"]
-
   # The sign-in domain changes while the app is stopped: kelso took its route
   # away, and what was kept for it stays.
   store.delete_route(MEALIE_HOST)
+  store.put_domain("other.org", "t")
   assert admin.post(
     "/admin/settings/sign-in-domain", data={"name": "other.org"}
   ).is_redirect
@@ -1747,24 +1719,6 @@ def test_a_new_sign_in_domain_signs_every_browser_out(gateway, admin):
   store.put_domain("example.com", "t")
   assert store.sign_in_domain == "example.com"
   assert store.visitor_session(token) is None
-
-
-def test_a_relay_found_through_a_domain_waits_for_that_domain(
-  gateway, admin, fake_frontend
-):
-  store = gateway.store
-  admin.post("/admin/settings/relay", data={"address": "example.com"})
-  assert fake_frontend.config["relay"]["address"] == "example.com"
-  # As after an upgrade: the address is kept and the domain is not added yet.
-  store.delete_domain("example.com")
-  asyncio.run(gateway.push())
-  assert fake_frontend.config["relay"] is None and not gateway.frontend.error
-  admin.post("/admin/domains", data={"name": "example.com", "token": "t"})
-  assert fake_frontend.config["relay"]["address"] == "example.com"
-  store.set_setting("relay_address", "relay.example.net:43010")
-  store.delete_domain("example.com")
-  asyncio.run(gateway.push())
-  assert fake_frontend.config["relay"]["address"] == "relay.example.net:43010"
 
 
 def test_pages_name_the_sign_in_domain_not_every_domain(gateway, admin, visitor):
