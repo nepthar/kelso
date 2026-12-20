@@ -19,7 +19,6 @@ import (
 )
 
 type tunnels struct {
-	domain   string
 	certs    *certs
 	resolver *caa.Resolver
 	every    time.Duration
@@ -170,9 +169,8 @@ type checked struct {
 	result string
 }
 
-func newTunnels(domain string, c *certs) *tunnels {
+func newTunnels(c *certs) *tunnels {
 	return &tunnels{
-		domain:   domain,
 		certs:    c,
 		resolver: caa.Public,
 		every:    5 * time.Second,
@@ -190,8 +188,9 @@ func (t *tunnels) kick() {
 
 func (t *tunnels) relayConfig(relay relayDoc) tunnel.Config {
 	cfg := tunnel.Config{Relay: relay.Address, Key: relay.Key}
-	if relay.Address == t.domain {
-		cfg.Relay = net.JoinHostPort("_bouncer-check."+t.domain, tunnel.DefaultPort)
+	// An address with no port is one of the gateway's domains.
+	if tunnel.CheckAddress(relay.Address) != nil {
+		cfg.Relay = net.JoinHostPort("_bouncer-check."+relay.Address, tunnel.DefaultPort)
 		cfg.LookupIP = t.resolver.LookupIP
 	}
 	return cfg
@@ -293,7 +292,7 @@ func (t *tunnels) publications(ctx context.Context, rt *routing, checks map[stri
 			c = &check{}
 			checks[name] = c
 		}
-		decision := publish(name, t.certProblem(name), *c, now, reconnect)
+		decision := publish(name, t.certProblem(rt, name), *c, now, reconnect)
 		if decision.lookup {
 			c.running = true
 			go t.lookup(ctx, name, c, results)
@@ -306,8 +305,8 @@ func (t *tunnels) publications(ctx context.Context, rt *routing, checks map[stri
 	return rows, ready
 }
 
-func (t *tunnels) certProblem(name string) string {
-	cert := coveringCert(t.domain, name)
+func (t *tunnels) certProblem(rt *routing, name string) string {
+	cert := coveringCert(rt.domains, name)
 	if _, ok := t.certs.get(cert); ok {
 		return ""
 	}

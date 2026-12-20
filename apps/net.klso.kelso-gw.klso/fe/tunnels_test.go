@@ -72,7 +72,7 @@ func TestExpiryRemovesRelayBlock(t *testing.T) {
 }
 
 func TestTunnelStartRecovery(t *testing.T) {
-	supervisor := newTunnels("example.com", &certs{})
+	supervisor := newTunnels(&certs{})
 	supervisor.serve = func(net.Listener) {}
 	var routes atomic.Pointer[routing]
 	configure := func(key string, open bool) {

@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/caddyserver/certmagic"
+	"github.com/libdns/libdns"
 )
 
 const testKey = "test-link-key"
@@ -241,7 +242,7 @@ func newHarness(t *testing.T, change ...func(*Frontend)) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h.f = newFrontend("example.com", testKey, h.main.url, h.adminSrv.url, c)
+	h.f = newFrontend(testKey, h.main.url, h.adminSrv.url, c)
 	h.f.gateways = map[netip.Addr]bool{}
 	for _, ch := range change {
 		ch(h.f)
@@ -276,7 +277,7 @@ func (h *harness) baseline(extra ...hostDoc) configDoc {
 	rev := int64(1)
 	echo := h.echo.url.String()
 	return configDoc{
-		Revision: &rev, Domain: "example.com", AuthHost: "home.example.com",
+		Revision: &rev, Domains: []domainDoc{{Name: "example.com", DNSToken: "test-token"}}, AuthHost: "home.example.com",
 		Hosts: append([]hostDoc{
 			{Host: "gated.example.com", App: "gated", Upstream: echo, Ask: true, Auth: true, Take: []string{"Remote-User", "Remote-Email"}},
 			{Host: "open.example.com", App: "open", Upstream: echo},
@@ -882,14 +883,22 @@ func TestConfigValidation(t *testing.T) {
 		doc  any
 		want string
 	}{
-		{`{"revision": 2, "domain": "example.com", "auth_host": "home.example.com", "hosts": [], "relays": []}`, `unknown field "relays"`},
-		{`{"revision": 2, "domain": "example.com", "auth_host": "home.example.com", "hosts": [{"host": "a.example.com", "app": "a", "upstream": "http://x:1", "extra": 1}]}`, `unknown field "extra"`},
-		{`{"domain": "example.com", "auth_host": "home.example.com", "hosts": []}`, "revision"},
+		{`{"revision": 2, "domains": [{"name": "example.com", "dns_token": "t"}], "auth_host": "home.example.com", "hosts": [], "relays": []}`, `unknown field "relays"`},
+		{`{"revision": 2, "domains": [{"name": "example.com", "dns_token": "t"}], "auth_host": "home.example.com", "hosts": [{"host": "a.example.com", "app": "a", "upstream": "http://x:1", "extra": 1}]}`, `unknown field "extra"`},
+		{`{"domains": [{"name": "example.com", "dns_token": "t"}], "auth_host": "home.example.com", "hosts": []}`, "revision"},
 		{`{"revision": 2} {}`, "more than one"},
 		{`{"revision": 2}}`, "more than one"},
 		{`not json`, "not a document"},
-		{edit(func(c *configDoc) { c.Domain = "other.com" }), `GW_DOMAIN`},
-		{edit(func(c *configDoc) { c.AuthHost = "home.other.com" }), "not under example.com"},
+		{edit(func(c *configDoc) { c.Domains[0].Name = "other.com" }), "not under a domain of this gateway"},
+		{edit(func(c *configDoc) { c.Domains = append(c.Domains, c.Domains[0]) }), "more than once"},
+		{edit(func(c *configDoc) { c.Domains[0].Name = "Example.com" }), "lower-case domain name"},
+		{edit(func(c *configDoc) { c.Domains[0].DNSToken = "" }), "no DNS token"},
+		{edit(func(c *configDoc) { c.AuthHost = "home.other.com" }), "not under a domain of this gateway"},
+		{edit(func(c *configDoc) {
+			c.Domains = append(c.Domains, domainDoc{Name: "other.com", DNSToken: "t"})
+			c.Hosts[0].Host = "gated.other.com"
+		}), "not in the sign-in host's domain"},
+		{edit(func(c *configDoc) { c.AuthHost = "" }), "not in the sign-in host's domain"},
 		{edit(func(c *configDoc) { c.Hosts[0].Host = "Gated.example.com" }), "lower-case"},
 		{edit(func(c *configDoc) { c.Hosts[0].Host = "a..example.com" }), "lower-case"},
 		{edit(func(c *configDoc) { c.Hosts[1].Host = c.Hosts[0].Host }), "more than once"},
@@ -944,8 +953,8 @@ func TestConfigValidation(t *testing.T) {
 			c.Rules = []ruleDoc{{ID: "r-1", When: whenDoc{UserAgent: "x"}}, {ID: "r-1", When: whenDoc{UserAgent: "y"}}}
 		}), `rule "r-1" appears more than once`},
 		{edit(func(c *configDoc) { c.Rules = slices.Repeat([]ruleDoc{{When: whenDoc{UserAgent: "x"}}}, 201) }), "limit of 200"},
-		{`{"revision": 2, "domain": "example.com", "auth_host": "home.example.com", "hosts": [], "rules": [{"id": "r-1", "when": {"headers": ["X"]}}]}`, `unknown field "headers"`},
-		{`{"revision": 2, "domain": "example.com", "auth_host": "home.example.com", "hosts": [], "rules": [{"id": "r-1", "note": "", "when": {"user_agent": "x"}}]}`, `unknown field "note"`},
+		{`{"revision": 2, "domains": [{"name": "example.com", "dns_token": "t"}], "auth_host": "home.example.com", "hosts": [], "rules": [{"id": "r-1", "when": {"headers": ["X"]}}]}`, `unknown field "headers"`},
+		{`{"revision": 2, "domains": [{"name": "example.com", "dns_token": "t"}], "auth_host": "home.example.com", "hosts": [], "rules": [{"id": "r-1", "note": "", "when": {"user_agent": "x"}}]}`, `unknown field "note"`},
 	} {
 		code, body := h.push(c.doc)
 		if msg, _ := body["error"].(string); code != 400 || !strings.Contains(msg, c.want) {
@@ -1027,8 +1036,8 @@ func TestBeforeConfig(t *testing.T) {
 		}
 	}
 	adminWorks("before any config")
-	if code, _ := h.push(`{"revision": 0, "domain": "nope.com"}`); code != 400 {
-		t.Errorf("a config for another domain: %d", code)
+	if code, _ := h.push(`{"revision": 0, "auth_host": "home.nope.com"}`); code != 400 {
+		t.Errorf("a config with a name under no domain: %d", code)
 	}
 	adminWorks("after a refused config")
 	if resp, _ := h.get("https://open.example.com/"); resp.StatusCode != 503 {
@@ -1286,7 +1295,7 @@ func TestCertificates(t *testing.T) {
 		}
 	}
 	h := newHarness(t, func(f *Frontend) {
-		f.certs.start(ctx, acmeSettings{domain: "example.com", email: "ops@example.com", ca: ca.URL + "/directory", dnsToken: "test-token", storage: storage})
+		f.certs.start(ctx, acmeSettings{email: "ops@example.com", ca: ca.URL + "/directory", storage: storage})
 	})
 	h.mustPush(h.baseline(hostDoc{Host: "a.b.example.com", App: "nested", Upstream: h.echo.url.String()}, hostDoc{Host: "c.b.example.com", App: "nested2", Upstream: h.echo.url.String()}))
 
@@ -1340,18 +1349,15 @@ func certNames(t *testing.T, certs []any) []string {
 
 func TestSettings(t *testing.T) {
 	full := map[string]string{
-		"GW_LINK_KEY": "k", "GW_DOMAIN": " Example.COM ", "GW_ACME_EMAIL": "ops@example.com", "GW_DNS_PROVIDER": "cloudflare",
-		"CF_DNS_API_TOKEN": "test-token", "GW_CONTROLLER": "http://main:8000", "GW_ADMIN": "http://main:8001",
+		"GW_LINK_KEY": "k", "GW_ACME_EMAIL": "ops@example.com", "GW_DNS_PROVIDER": "cloudflare",
+		"GW_CONTROLLER": "http://main:8000", "GW_ADMIN": "http://main:8001",
 	}
 	for _, c := range []struct {
 		unset, set, value, want string
 	}{
-		{"GW_DOMAIN", "", "", "kelso-gw cannot start: domain is not set\nSet it with `kelso config kelso-gw --edit`."},
-		{"GW_ACME_EMAIL", "", "", "acme_email is not set\nSet it with"},
-		{"CF_DNS_API_TOKEN", "", "", "dns_api_token is not set\nSet it with"},
+		{"GW_ACME_EMAIL", "", "", "kelso-gw cannot start: acme_email is not set\nSet it with `kelso config kelso-gw --edit`."},
 		{"GW_DNS_PROVIDER", "", "", "dns_provider is not set\nSet it with"},
 		{"", "GW_DNS_PROVIDER", "route53", `dns_provider "route53" is not one kelso-gw knows; it knows: cloudflare` + "\nSet it with"},
-		{"", "GW_DOMAIN", "exa mple.com/x", `domain "exa mple.com/x" is not a domain name`},
 		{"GW_LINK_KEY", "", "", "link_key is not set\nSet it with"},
 		{"GW_CONTROLLER", "", "", "GW_CONTROLLER must be an http URL"},
 	} {
@@ -1366,10 +1372,10 @@ func TestSettings(t *testing.T) {
 		}
 	}
 	s, err := settingsFrom(func(k string) string { return full[k] })
-	if err != nil || s.domain != "example.com" || s.selfSigned {
+	if err != nil || s.selfSigned {
 		t.Errorf("%v %+v", err, s)
 	}
-	bare := map[string]string{"GW_SELF_SIGNED": "1", "GW_DOMAIN": "example.com", "GW_LINK_KEY": "k", "GW_CONTROLLER": "http://main:8000", "GW_ADMIN": "http://main:8001"}
+	bare := map[string]string{"GW_SELF_SIGNED": "1", "GW_LINK_KEY": "k", "GW_CONTROLLER": "http://main:8000", "GW_ADMIN": "http://main:8001"}
 	if s, err = settingsFrom(func(k string) string { return bare[k] }); err != nil || !s.selfSigned {
 		t.Errorf("self-signed needs no CA or DNS settings: %v %+v", err, s)
 	}
@@ -1404,5 +1410,61 @@ func TestLoginSnapshotAndFormLoads(t *testing.T) {
 	_, _, empty := tot.drain(batch, "i")
 	if empty == nil || len(empty) != 0 {
 		t.Fatal("expected empty list")
+	}
+}
+
+func TestSeveralDomains(t *testing.T) {
+	h := newHarness(t)
+	redirected := func(host string) int {
+		resp, _, conn, _ := h.exchange("redirect", nil, "GET / HTTP/1.1\r\nHost: "+host+"\r\n\r\n")
+		conn.Close()
+		return resp.StatusCode
+	}
+	if code := redirected("jrnl.other.org"); code != 404 {
+		t.Errorf("port 80 before any config: %d", code)
+	}
+	doc := h.baseline(hostDoc{Host: "jrnl.other.org", App: "jrnl", Upstream: h.echo.url.String()})
+	doc.Domains = append(doc.Domains, domainDoc{Name: "other.org", DNSToken: "other-token"})
+	h.mustPush(doc)
+	for _, host := range []string{"jrnl.other.org", "open.example.com"} {
+		if resp, _ := h.get("https://" + host + "/"); resp.StatusCode != 200 {
+			t.Errorf("%s: %d", host, resp.StatusCode)
+		}
+		if code := redirected(host); code != 302 {
+			t.Errorf("port 80 for %s: %d", host, code)
+		}
+	}
+	if code := redirected("jrnl.elsewhere.net"); code != 404 {
+		t.Errorf("port 80 for a name under no domain: %d", code)
+	}
+	rt := h.f.routing.Load()
+	if want := []string{"*.example.com", "*.other.org", "example.com", "other.org"}; !slices.Equal(rt.certNames, want) {
+		t.Errorf("certificates kept: %v", rt.certNames)
+	}
+	_, status := h.controlCall("GET", "/status", nil)
+	var names []string
+	for _, d := range status["domains"].([]any) {
+		names = append(names, d.(map[string]any)["name"].(string))
+	}
+	if !slices.Equal(names, []string{"example.com", "other.org"}) {
+		t.Errorf("status domains: %v", names)
+	}
+	if got := rt.probe("other.org") + " " + rt.probe("example.com"); got != "jrnl.other.org home.example.com" {
+		t.Errorf("names looked up: %s", got)
+	}
+
+	// Each DNS-01 record is written with its own domain's token, the nearest
+	// domain's when one is under another.
+	dns := dnsByDomain{tokens: map[string]string{"example.com": "a", "lab.example.com": "b", "other.org": "c"}}
+	for name, want := range map[string]string{
+		"_acme-challenge": "a", "_acme-challenge.media": "a", "_acme-challenge.lab": "b", "_acme-challenge.x.lab": "b",
+	} {
+		p, err := dns.provider("example.com.", []libdns.Record{libdns.TXT{Name: name}})
+		if err != nil || p.APIToken != want {
+			t.Errorf("%s: %v %v", name, p, err)
+		}
+	}
+	if _, err := dns.provider("elsewhere.net.", []libdns.Record{libdns.TXT{Name: "_acme-challenge"}}); err == nil {
+		t.Error("a record under no domain got a token")
 	}
 }

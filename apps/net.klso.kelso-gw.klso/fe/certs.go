@@ -25,6 +25,7 @@ import (
 
 	"github.com/caddyserver/certmagic"
 	"github.com/libdns/cloudflare"
+	"github.com/libdns/libdns"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
@@ -40,15 +41,57 @@ type certs struct {
 	cache   *certmagic.Cache
 	issuer  *certmagic.ACMEIssuer // nil when self-signed
 	storage string
-	base    []string                      // the domain and its wildcard, always kept
+	dns     dnsByDomain
 	errs    map[string]string             // every name kept, with its last error
 	managed map[string]context.CancelFunc // the names certmagic took
 	caaName string                        // the CA's identity in CAA records, once read
 }
 
 type acmeSettings struct {
-	domain, email, ca, dnsToken, storage string
-	selfSigned                           bool
+	email, ca, storage string
+	selfSigned         bool
+}
+
+// dnsByDomain writes each DNS-01 record with the token of the domain it is for.
+type dnsByDomain struct {
+	mu     sync.Mutex
+	tokens map[string]string // by domain
+}
+
+func (d *dnsByDomain) set(tokens map[string]string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.tokens = tokens
+}
+
+func (d *dnsByDomain) provider(zone string, recs []libdns.Record) (*cloudflare.Provider, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	domains := slices.Collect(maps.Keys(d.tokens))
+	for _, rec := range recs {
+		name := strings.TrimSuffix(libdns.AbsoluteName(rec.RR().Name, zone), ".")
+		if domain := domainOf(domains, strings.TrimPrefix(name, "_acme-challenge.")); domain != "" {
+			return &cloudflare.Provider{APIToken: d.tokens[domain]}, nil
+		}
+		return nil, fmt.Errorf("%s is under none of the gateway's domains, so there is no DNS token to write it with", name)
+	}
+	return nil, errors.New("no DNS record to write")
+}
+
+func (d *dnsByDomain) AppendRecords(ctx context.Context, zone string, recs []libdns.Record) ([]libdns.Record, error) {
+	p, err := d.provider(zone, recs)
+	if err != nil {
+		return nil, err
+	}
+	return p.AppendRecords(ctx, zone, recs)
+}
+
+func (d *dnsByDomain) DeleteRecords(ctx context.Context, zone string, recs []libdns.Record) ([]libdns.Record, error) {
+	p, err := d.provider(zone, recs)
+	if err != nil {
+		return nil, err
+	}
+	return p.DeleteRecords(ctx, zone, recs)
 }
 
 type certStatus struct {
@@ -116,9 +159,8 @@ func selfSigned(cn string) (certPEM, keyPEM []byte, err error) {
 		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), nil
 }
 
-// start begins getting certificates for the domain and its wildcard in the
-// background. It never blocks: a name without a certificate yet gets the
-// admin one, and certmagic keeps retrying.
+// start makes ready to get certificates, for the names manage is given. A name
+// without a certificate yet gets the admin one, and certmagic keeps retrying.
 func (c *certs) start(ctx context.Context, s acmeSettings) error {
 	ca := s.ca
 	if ca == "" {
@@ -151,7 +193,7 @@ func (c *certs) start(ctx context.Context, s acmeSettings) error {
 			DisableTLSALPNChallenge: true,
 			Logger:                  logger,
 			DNS01Solver: &certmagic.DNS01Solver{
-				DNSManager: certmagic.DNSManager{DNSProvider: &cloudflare.Provider{APIToken: s.dnsToken}},
+				DNSManager: certmagic.DNSManager{DNSProvider: &c.dns},
 			},
 		})
 		// NewACMEIssuer defaults TestCA to Let's Encrypt Staging when CA is
@@ -166,9 +208,7 @@ func (c *certs) start(ctx context.Context, s acmeSettings) error {
 
 	c.mu.Lock()
 	c.ctx, c.magic, c.cache, c.issuer, c.storage = ctx, magic, cache, issuer, s.storage
-	c.base = []string{s.domain, "*." + s.domain}
 	c.mu.Unlock()
-	c.manage(nil)
 	if issuer != nil {
 		go c.discoverCAAIssuer(ctx)
 	}
@@ -205,10 +245,10 @@ func certLogger() *zap.Logger {
 	return zap.New(zapcore.NewCore(zapcore.NewConsoleEncoder(conf), zapcore.Lock(os.Stderr), zap.InfoLevel))
 }
 
-// manage keeps the domain's names and these issued and renewed, and stops
-// renewing any other.
-func (c *certs) manage(names []string) {
-	want := make(map[string]bool, len(names)+2)
+// manage keeps these names issued and renewed, and stops renewing any other.
+func (c *certs) manage(names []string, dnsTokens map[string]string) {
+	c.dns.set(dnsTokens)
+	want := make(map[string]bool, len(names))
 	for _, n := range names {
 		want[n] = true
 	}
@@ -218,9 +258,6 @@ func (c *certs) manage(names []string) {
 	if magic == nil {
 		c.mu.Unlock()
 		return
-	}
-	for _, n := range c.base {
-		want[n] = true
 	}
 	type added struct {
 		name string

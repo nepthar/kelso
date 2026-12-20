@@ -37,7 +37,6 @@ const (
 )
 
 type Frontend struct {
-	domain       string
 	linkKey      string
 	controller   *url.URL
 	admin        *url.URL
@@ -56,14 +55,14 @@ type Frontend struct {
 	totals   totals
 	denials  denials
 	tunnels  *tunnels
+	domains  *domainWatch
 	auth     *http.Client
 	visitors *httputil.ReverseProxy
 	admins   *httputil.ReverseProxy
 }
 
-func newFrontend(domain, linkKey string, controller, admin *url.URL, c *certs) *Frontend {
+func newFrontend(linkKey string, controller, admin *url.URL, c *certs) *Frontend {
 	f := &Frontend{
-		domain:     domain,
 		linkKey:    linkKey,
 		controller: controller,
 		admin:      admin,
@@ -73,7 +72,8 @@ func newFrontend(domain, linkKey string, controller, admin *url.URL, c *certs) *
 		totals:     totals{limit: 5000},
 		open:       map[*visit]context.CancelFunc{},
 	}
-	f.tunnels = newTunnels(domain, c)
+	f.tunnels = newTunnels(c)
+	f.domains = newDomainWatch(f.tunnels)
 	upstreams := &http.Transport{
 		DialContext:         (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
 		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true},
@@ -857,11 +857,11 @@ func (f *Frontend) askAuth(w http.ResponseWriter, r *http.Request, v *visit, rte
 	return nil, false
 }
 
-// redirect answers port 80: names in the domain go to https, others get 404.
+// redirect answers port 80: names in a domain go to https, others get 404.
 func (f *Frontend) redirect(w http.ResponseWriter, r *http.Request) {
 	host := stripPort(r.Host)
-	name := normalizeHost(host)
-	if name != f.domain && !strings.HasSuffix(name, "."+f.domain) {
+	rt := f.routing.Load()
+	if rt == nil || domainOf(rt.domains, normalizeHost(host)) == "" {
 		http.NotFound(w, r)
 		return
 	}

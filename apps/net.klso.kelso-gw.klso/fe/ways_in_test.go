@@ -79,13 +79,18 @@ func newWays(t *testing.T, records map[string][]string, change ...func(*Frontend
 	w.harness = newHarness(t, append([]func(*Frontend){func(f *Frontend) {
 		f.tunnels.resolver, f.tunnels.every = w.resolver, 20*time.Millisecond
 		f.tunnels.log, _ = testkit.Logger(t, "relay client: ")
-		f.certs.start(ctx, acmeSettings{domain: "example.com", email: "ops@example.com", ca: ca.URL + "/directory", dnsToken: "test-token", storage: storage})
+		f.certs.start(ctx, acmeSettings{email: "ops@example.com", ca: ca.URL + "/directory", storage: storage})
 	}}, change...)...)
 	for _, name := range []string{"example.com", "*.example.com", "*.b.example.com"} {
 		w.issue(time.Now().Add(24*time.Hour), name)
 	}
 	w.startRelay("127.0.0.1:0")
 	return w
+}
+
+func (w *ways) caaRecord() string {
+	w.t.Helper()
+	return w.status()["domains"].([]any)[0].(map[string]any)["caa_record"].(string)
 }
 
 func (w *ways) issue(notAfter time.Time, name string) {
@@ -411,7 +416,7 @@ func TestSelfSigned(t *testing.T) {
 	start := func(f *Frontend) {
 		f.tunnels.every = 20 * time.Millisecond
 		f.tunnels.log, _ = testkit.Logger(t, "relay client: ")
-		if err := f.certs.start(ctx, acmeSettings{domain: "example.com", selfSigned: true, storage: storage}); err != nil {
+		if err := f.certs.start(ctx, acmeSettings{selfSigned: true, storage: storage}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -432,13 +437,13 @@ func TestSelfSigned(t *testing.T) {
 		}
 	}
 	status := w.status()
-	if status["self_signed"] != true || status["acme_account"] != "" || status["caa_record"] != "" {
+	if status["self_signed"] != true || status["acme_account"] != "" || w.caaRecord() != "" {
 		t.Errorf("status: %v", status)
 	}
 
 	// Kept across a restart, or every browser would warn again.
 	before, _ := f.certs.get("*.example.com")
-	newHarness(t, func(fe *Frontend) { f = fe; start(fe) })
+	newHarness(t, func(fe *Frontend) { f = fe; start(fe) }).mustPush(w.doc(names...))
 	testkit.Eventually(t, "the stored certificate", func() bool { _, ok := f.certs.get("*.example.com"); return ok })
 	if after, _ := f.certs.get("*.example.com"); after.Leaf.SerialNumber.Cmp(before.Leaf.SerialNumber) != 0 {
 		t.Error("a restart made a new certificate")
@@ -479,13 +484,13 @@ func TestRelayNeedsCAA(t *testing.T) {
 	if rs := w.status()["relay"].(map[string]any); rs["connected"] != true || rs["error"] != "" {
 		t.Errorf("connected with a certificate missing: %v", rs)
 	}
-	if got := w.status()["caa_record"]; got != fix {
+	if got := w.caaRecord(); got != fix {
 		t.Errorf("caa_record %q, want %q", got, fix)
 	}
 	// certmagic registers again when the CA has forgotten the account.
 	account, _ := filepath.Glob(filepath.Join(w.f.certs.storage, "acme", "*", "users", "ops@example.com", "ops.json"))
 	os.WriteFile(account[0], []byte(`{"location": "https://ca.example/acme/acct/8"}`), 0o600)
-	if got := w.status()["caa_record"]; got != strings.Replace(fix, "acct/7", "acct/8", 1) {
+	if got := w.caaRecord(); got != strings.Replace(fix, "acct/7", "acct/8", 1) {
 		t.Errorf("caa_record with a new account: %q", got)
 	}
 }
@@ -903,7 +908,7 @@ func TestSwapsUnderLoadOnEveryWayIn(t *testing.T) {
 
 func TestRelayDomain(t *testing.T) {
 	const domain = "home.example.com"
-	doc, err := checkRelay(relayDoc{Address: domain, Key: relayKey}, domain)
+	doc, err := checkRelay(relayDoc{Address: domain, Key: relayKey}, []string{domain})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -924,7 +929,7 @@ func TestRelayDomain(t *testing.T) {
 		m.Answer = []dns.RR{rr}
 		_ = w.WriteMsg(m)
 	}), false)
-	ts := &tunnels{domain: domain, resolver: &caa.Resolver{Servers: []string{server}}}
+	ts := &tunnels{resolver: &caa.Resolver{Servers: []string{server}}}
 	cfg := ts.relayConfig(doc)
 	host, port, err := net.SplitHostPort(cfg.Relay)
 	if err != nil || port != "43010" || cfg.LookupIP == nil {
