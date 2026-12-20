@@ -18,16 +18,31 @@ import (
 )
 
 type tunnels struct {
-	certs   *certs
-	lookup  func(context.Context, string) ([]netip.Addr, error)
-	every   time.Duration
-	log     *log.Logger
-	kicks   chan struct{}
-	serve   func(net.Listener)
-	dropped func(string, uint64)
-	gate    relayGate
+	certs  *certs
+	lookup func(context.Context, string) ([]netip.Addr, error)
+	every  time.Duration
+	log    *log.Logger
+	kicks  chan struct{}
+	serve  func(net.Listener)
+	report func(tunnel.Report)
+	gate   relayGate
 
 	current atomic.Pointer[tunnelSnapshot]
+}
+
+func (f *Frontend) relayReport(report tunnel.Report) {
+	for id, n := range report.Dropped {
+		f.relayDropped(id, n)
+	}
+	for _, r := range report.Refusals {
+		if !r.IP.IsValid() || r.Reason == "" {
+			continue
+		}
+		f.recent.add(&entry{
+			Time: r.Time, Client: r.IP.String(), Origin: "internet", Via: "relay",
+			Host: r.Name, Refusal: r.Reason, Rule: r.Rule,
+		})
+	}
 }
 
 type tunnelSnapshot struct {
@@ -226,7 +241,7 @@ func (t *tunnels) run(ctx context.Context, routing *atomic.Pointer[routing]) {
 			relay = target
 			if target.Address != "" {
 				cfg := t.relayConfig(target)
-				cfg.Logger, cfg.Dropped = t.log, t.dropped
+				cfg.Logger, cfg.OnReport = t.log, t.report
 				var err error
 				client, err = tunnel.Start(ctx, cfg)
 				if err != nil {

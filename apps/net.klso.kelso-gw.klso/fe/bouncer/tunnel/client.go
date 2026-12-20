@@ -24,7 +24,7 @@ type Config struct {
 	Relay, Key string
 	LookupIP   func(context.Context, string) ([]netip.Addr, error)
 	Logger     *log.Logger
-	Dropped    func(string, uint64)
+	OnReport   func(Report)
 }
 
 type Status struct {
@@ -277,10 +277,8 @@ func (c *Client) record(r Report) {
 	if connected && c.cfg.Logger != nil {
 		c.cfg.Logger.Print("connected")
 	}
-	if c.cfg.Dropped != nil {
-		for id, n := range r.Dropped {
-			c.cfg.Dropped(id, n)
-		}
+	if c.cfg.OnReport != nil {
+		c.cfg.OnReport(r)
 	}
 }
 

@@ -393,14 +393,14 @@ func (f *Frontend) getStatus(w http.ResponseWriter, _ *http.Request) {
 }
 
 func (f *Frontend) getRecent(w http.ResponseWriter, r *http.Request) {
-	var after uint64
-	if s := r.URL.Query().Get("after"); s != "" {
-		n, err := strconv.ParseUint(s, 10, 64)
-		if err != nil {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": fmt.Sprintf("after %q is not a request id", s)})
+	limit := 2 * ringSize
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "limit must be a positive integer"})
 			return
 		}
-		after = n
+		limit = n
 	}
 	show := cmp.Or(r.URL.Query().Get("show"), showAll)
 	if err := checkShow(show); err != nil {
@@ -413,7 +413,7 @@ func (f *Frontend) getRecent(w http.ResponseWriter, r *http.Request) {
 			sent[host] = counter.Load()
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"instance": f.instance, "requests": f.recent.since(after, show), "sent": sent, "elapsed_ms": time.Since(f.startedAt).Milliseconds()})
+	writeJSON(w, http.StatusOK, map[string]any{"instance": f.instance, "requests": f.recent.snapshot(show, limit), "sent": sent, "elapsed_ms": time.Since(f.startedAt).Milliseconds()})
 }
 
 func (f *Frontend) postDrain(w http.ResponseWriter, r *http.Request) {
@@ -433,7 +433,6 @@ func (f *Frontend) postDrain(w http.ResponseWriter, r *http.Request) {
 // entry is one visitor request in the ring. Status and the fields above it
 // are fixed before it is added; micros and bytes grow while it streams.
 type entry struct {
-	ID         uint64
 	Time       time.Time
 	Client     string
 	Origin     string
@@ -445,6 +444,7 @@ type entry struct {
 	QueryNames []string
 	UserAgent  string
 	Status     int
+	Refusal    string
 	Rule       string // the id of the rule that blocked it
 	Blockable  bool   // whether a rule may apply to it
 	req        *request
@@ -462,16 +462,19 @@ func (e *entry) MarshalJSON() ([]byte, error) { return json.Marshal(e.fields()) 
 
 func (e *entry) fields() map[string]any {
 	return map[string]any{
-		"id": e.ID, "time": e.Time.Format(time.RFC3339Nano), "client": e.Client, "origin": e.Origin,
+		"time": e.Time.Format(time.RFC3339Nano), "client": e.Client, "origin": e.Origin,
 		"via": e.Via, "host": e.Host, "app": e.App, "method": e.Method, "path": e.Path,
 		"query_names": e.QueryNames, "status": e.Status, "ms": float64(e.micros.Load()) / 1000,
-		"bytes": e.bytes.Load(), "user_agent": e.UserAgent, "rule": e.Rule, "blockable": e.Blockable,
+		"refusal": e.Refusal, "bytes": e.bytes.Load(), "user_agent": e.UserAgent, "rule": e.Rule, "blockable": e.Blockable,
 	}
 }
 
 // denied is whether the gateway turned the request away, or the app answered
 // that it would not have it. An answer of 5xx is trouble, not a refusal.
 func (e *entry) denied() bool {
+	if e.Refusal != "" {
+		return true
+	}
 	switch e.Status {
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusMisdirectedRequest, http.StatusTooManyRequests:
 		return true
@@ -508,15 +511,12 @@ func checkShow(show string) error {
 // counted toward a lockdown and was let through, as to a login path, is in both.
 type ring struct {
 	mu              sync.Mutex
-	last            uint64
 	allowed, denied []*entry
 }
 
 func (r *ring) add(e *entry) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.last++
-	e.ID = r.last
 	if !e.denied() {
 		r.allowed = keep(r.allowed, e)
 	}
@@ -532,40 +532,29 @@ func keep(kept []*entry, e *entry) []*entry {
 	return append(kept, e)
 }
 
-func (r *ring) since(after uint64, show string) []*entry {
+func (r *ring) snapshot(show string, limit int) []*entry {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if after >= r.last {
-		return []*entry{}
-	}
-	// Walk backwards from the newest ID, merging the two sorted tails.
-	// A login that was allowed and counted appears in both.
-	a, d := r.allowed, r.denied
-	if show == showDenied {
-		a = nil
-	}
-	if show == showAllowed {
-		d = nil
-	}
 	out := []*entry{}
-	for len(out) < ringSize && (len(a) > 0 || len(d) > 0) {
-		var e *entry
-		if len(d) == 0 || len(a) > 0 && a[len(a)-1].ID >= d[len(d)-1].ID {
-			e = a[len(a)-1]
-			a = a[:len(a)-1]
-		} else {
-			e = d[len(d)-1]
-		}
-		if e.ID <= after {
-			break
-		}
-		if len(d) > 0 && d[len(d)-1] == e {
-			d = d[:len(d)-1]
-		}
-		out = append(out, e)
+	if show != showDenied {
+		out = append(out, r.allowed...)
 	}
-	slices.Reverse(out)
-	return out
+	if show != showAllowed {
+		out = append(out, r.denied...)
+	}
+	r.mu.Unlock()
+
+	// A login can be in both rings. Distinct visits can have identical timestamps.
+	if show == showAll {
+		seen := make(map[*entry]bool, len(out))
+		out = slices.DeleteFunc(out, func(e *entry) bool {
+			duplicate := seen[e]
+			seen[e] = true
+			return duplicate
+		})
+	}
+	// Bouncer sends refusals in batches, so arrival order can differ from event time.
+	slices.SortStableFunc(out, func(a, b *entry) int { return a.Time.Compare(b.Time) })
+	return out[max(0, len(out)-limit):]
 }
 
 // signInBucket is where denied requests to the sign-in host count, beside apps.

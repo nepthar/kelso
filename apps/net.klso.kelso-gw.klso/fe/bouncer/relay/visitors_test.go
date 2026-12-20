@@ -35,9 +35,30 @@ func TestOnlyFirstCloseCounts(t *testing.T) {
 	}
 }
 
+func TestRefusalLimit(t *testing.T) {
+	for _, limit := range []int{0, 1, 2} {
+		r := Relay{cfg: Config{Refusals: limit}, pending: emptyReport()}
+		v := &visitor{}
+		r.countLocked(v, visit.NoHostname)
+		v.Name = "app.example.com"
+		r.countLocked(v, visit.Reason{Filter: "block"})
+		r.countLocked(v, visit.Full)
+		got := r.pending.Refusals
+		if len(got) != limit || r.pending.Closed["no-hostname"] != 1 || r.pending.Dropped["block"] != 1 || r.pending.Closed["full"] != 1 {
+			t.Fatalf("limit %d: %+v", limit, r.pending)
+		}
+		if limit > 0 && (got[0].Name != "" || got[0].Reason != "no-hostname" || got[0].Time.IsZero()) {
+			t.Fatal(got)
+		}
+		if limit == 2 && (got[1].Name != v.Name || got[1].Reason != "blocked" || got[1].Rule != "block") {
+			t.Fatal(got)
+		}
+	}
+}
+
 func TestSweep(t *testing.T) {
 	now := time.Unix(300, 0)
-	r := Relay{state: &tunnel.State{Limit: tunnel.MaxSlots, Names: []string{"active", "idle"}}, visitors: map[*visitor]bool{}, pending: emptyReport()}
+	r := Relay{cfg: Config{Refusals: 64}, state: &tunnel.State{Limit: tunnel.MaxSlots, Names: []string{"active", "idle"}}, visitors: map[*visitor]bool{}, pending: emptyReport()}
 	for _, name := range []string{"active", "idle", "gone"} {
 		a, b := net.Pipe()
 		defer b.Close()
@@ -54,7 +75,7 @@ func TestSweep(t *testing.T) {
 		t.Fatal(r.pending)
 	}
 	r.replace(nil, nil)
-	if r.active != 0 || r.pending.Closed["closed"] != 1 {
+	if len(r.pending.Refusals) != 0 || r.active != 0 || r.pending.Closed["closed"] != 1 {
 		t.Fatal(r.pending)
 	}
 }

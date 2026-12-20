@@ -5,6 +5,7 @@ import sys
 import time
 from collections import Counter
 from pathlib import Path
+from urllib.parse import parse_qs
 
 import pytest
 
@@ -66,7 +67,8 @@ def met(when: dict, r: dict) -> list[str]:
 
 
 def shows(show: str, r: dict) -> bool:
-  return show == "all" or (r["status"] in (401, 403, 421, 429)) == (show == "denied")
+  denied = bool(r.get("refusal")) or r["status"] in (401, 403, 421, 429)
+  return show == "all" or denied == (show == "denied")
 
 
 ACME_DIRECTORY = "https://acme.test/directory"
@@ -215,9 +217,11 @@ class FakeFrontend:
         "logins": list(self.logins),
       }
     if method == "GET" and path.startswith("/recent"):
-      after = int(path.partition("after=")[2] or -1)
-      show = path.partition("show=")[2].partition("&")[0]
-      found = [r for r in self.requests if r["id"] > after and shows(show, r)]
+      query = parse_qs(path.partition("?")[2])
+      show = query["show"][0]
+      found = [r for r in self.requests if shows(show, r)]
+      if "limit" in query:
+        found = found[-int(query["limit"][0]):]
       return 200, {
         "instance": self.instance,
         "requests": found,

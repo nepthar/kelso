@@ -171,7 +171,7 @@ def _requests_table(entries: list[dict[str, Any]]) -> str:
       _plain(e["host"]),
       _plain(e["method"]),
       _plain(e["path"]),
-      e["status"],
+      _plain(e.get("refusal") or e["status"]),
       e.get("rule") or "",
     )
     for e in entries

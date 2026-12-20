@@ -155,6 +155,17 @@ def _relay_problem(name: dict) -> str:
   return "" if name["relay"] == "accepted" else name["relay"]
 
 
+REFUSAL_STATUS = {
+  "blocked": "Blocked",
+  "full": "At capacity",
+  "address-limit": "Address limit",
+  "busy": "Relay busy",
+  "closed": "Relay closed",
+  "unknown-name": "Unknown host",
+  "no-hostname": "No valid hostname",
+}
+
+
 def _requests(found: list[dict]) -> list[dict]:
   return [
     {
@@ -167,13 +178,13 @@ def _requests(found: list[dict]) -> list[dict]:
       if r["origin"] == "lan"
       # Docker's port mapping: the household and the internet share its address.
       else "LAN or internet, direct"
-      if not r["blockable"]
+      if r["via"] == "direct" and not r["blockable"]
       else f"internet, {VIA.get(r['via'], r['via'])}",
       "host": r["host"],
       "method": r["method"],
       "path": r["path"],
-      "status": r["status"],
-      "ms": round(r["ms"]),
+      "status": REFUSAL_STATUS.get(r["refusal"], "Refused") if r.get("refusal") else r["status"],
+      "ms": None if r.get("refusal") else round(r["ms"]),
       "user_agent": r["user_agent"],
       "rule": r["rule"],
     }
@@ -463,13 +474,12 @@ def build_admin(gw) -> FastAPI:
 
   @admin.get("/admin/live/requests")
   async def admin_requests(
-    after: str = Query("", pattern=r"^([^:]*:[0-9]+)?$"),
     show: rules.Show = "all",
     only: str = Query("", alias="host"),
     origin: Literal["", "lan", "internet"] = Query("", alias="from"),
   ):
     try:
-      found, cursor = await asyncio.to_thread(gw.frontend.recent, after, show)
+      found = await asyncio.to_thread(gw.frontend.recent, show, None if only or origin else 100)
     except RuntimeError as e:
       return JSONResponse({"error": str(e)}, status_code=502)
     sent = found["sent"]
@@ -510,7 +520,7 @@ def build_admin(gw) -> FastAPI:
           if only in ("", r["host"]) and origin in ("", r["origin"])
         ][-100:]
       ),
-      "next": cursor,
+      "instance": found["instance"],
       "routes": hosts,
       "elapsed_ms": found["elapsed_ms"],
     }

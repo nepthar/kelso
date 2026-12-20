@@ -139,7 +139,7 @@ func (f *Frontend) serve(ls listeners) func(context.Context) {
 	}
 	tunnelsCtx, stopTunnels := context.WithCancel(context.Background())
 	fromRelay := &relayListener{conns: make(chan net.Conn), closed: make(chan struct{})}
-	f.tunnels.serve, f.tunnels.dropped = fromRelay.take, f.relayDropped
+	f.tunnels.serve, f.tunnels.report = fromRelay.take, f.relayReport
 	go f.tunnels.run(tunnelsCtx, &f.routing)
 
 	// The relay routes each connection by SNI. With a wildcard certificate,

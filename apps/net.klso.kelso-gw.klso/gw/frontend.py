@@ -226,14 +226,8 @@ class Frontend:
   def drain(self) -> dict:
     return self.call("POST", "/drain", {"ack": self.ack})
 
-  # A cursor is "" or the one the last call returned. It names the instance:
-  # a restarted frontend numbers its requests from 1 again.
-  def recent(self, cursor: str, show: str = "all") -> tuple[dict, str]:
-    instance, _, after = cursor.partition(":")
-    found = self.call("GET", f"/recent?show={show}&after={after or 0}")
-    if found["instance"] != instance:
-      if int(after or 0):
-        found = self.call("GET", f"/recent?show={show}&after=0")
-      after = 0
-    last = max((r["id"] for r in found["requests"]), default=int(after or 0))
-    return found, f"{found['instance']}:{last}"
+  def recent(self, show: str, limit: int | None = None) -> dict:
+    query = f"show={show}"
+    if limit is not None:
+      query += f"&limit={limit}"
+    return self.call("GET", f"/recent?{query}")

@@ -34,12 +34,18 @@ To upgrade without changing the key, build the new binary and run
 `./install.sh --keep-key`. To rotate, choose **New key** in Settings and run
 `./install.sh` again. Anyone with the key can replace the connected gateway.
 A replacement takes over immediately. The displaced gateway waits five minutes
-before reconnecting. Update both ends together. The wire protocol is `bouncer/6`.
+before reconnecting. Update the gateway first, then Bouncer. The wire protocol is `bouncer/6`.
 
 Settings also offers Docker. For an unreleased gateway, build the matching
 image with `docker build -t bouncer .` and use the run portion of the Docker
 command. Outside systemd, supply `BOUNCER_KEY` and permission to bind low
 ports. Use `-quic :43011` to change the UDP port or `-verbose` to log each visitor.
+
+Each report includes the first 64 admission refusals since the previous report
+for Live, with the visitor address and the TLS name when available. Reports
+normally go out every five seconds when there is activity. Use `-refusals N`
+(0 to 1024) to change the sample limit. Zero sends only counters. The counters
+include every refusal even when the sample fills or a report fails.
 
 ## Who gets in
 

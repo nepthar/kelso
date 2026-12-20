@@ -53,7 +53,16 @@ type Filter struct {
 	Names []string       `json:"names,omitempty"`
 }
 
+type Refusal struct {
+	Time   time.Time  `json:"time"`
+	IP     netip.Addr `json:"ip"`
+	Name   string     `json:"name,omitempty"`
+	Reason string     `json:"reason"`
+	Rule   string     `json:"rule,omitempty"`
+}
+
 type Report struct {
+	Refusals []Refusal         `json:"refusals,omitempty"`
 	Version  int               `json:"version"`
 	Visitors int               `json:"visitors"`
 	Slots    int               `json:"slots"`

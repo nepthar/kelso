@@ -371,7 +371,6 @@ def traffic():
     scanner = n % 3 == 0
     fake.requests.append(
       {
-        "id": n,
         "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 2 * (301 - n))),
         "client": f"198.51.100.{20 + n % 5}"
         if scanner
@@ -401,7 +400,6 @@ def traffic():
       gw.metrics.throttle("mealie")
     fake.requests.append(
       {
-        "id": n,
         "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "client": f"192.168.1.{40 + n % 3}"
         if n % 4

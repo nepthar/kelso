@@ -452,7 +452,7 @@ def _from(client: str, net) -> bool:
 
 
 async def requests(
-  gw, cursor: str, host="", address="", blocked=False, limit=1000, show: Show = "all"
+  gw, host="", address="", blocked=False, limit=1000, show: Show = "all"
 ) -> dict:
   net = None
   if address:
@@ -460,7 +460,9 @@ async def requests(
       net = ipaddress.ip_network(address.strip(), strict=False)
     except ValueError:
       raise ValueError(f"{address} is not an address or a range.") from None
-  found, cursor = await asyncio.to_thread(gw.frontend.recent, cursor, show)
+  found = await asyncio.to_thread(
+    gw.frontend.recent, show, None if host or address or blocked else limit
+  )
   host = host.strip().lower()
   kept = [
     r
@@ -469,4 +471,4 @@ async def requests(
     and (not blocked or r.get("rule"))
     and (net is None or _from(r["client"], net))
   ]
-  return {"cursor": cursor, "requests": kept[-limit:]}
+  return {"requests": kept[-limit:]}

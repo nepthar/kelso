@@ -248,7 +248,6 @@ def build_api_router(gw) -> APIRouter:
 
   @router.get("/requests")
   async def api_requests(
-    after: str = Query("", pattern=r"^([^:]*:[0-9]+)?$"),
     host: str = "",
     address: str = "",
     blocked: bool = False,
@@ -256,7 +255,7 @@ def build_api_router(gw) -> APIRouter:
     show: rules.Show = "all",
   ):
     try:
-      return await rules.requests(gw, after, host, address, blocked, limit, show)
+      return await rules.requests(gw, host, address, blocked, limit, show)
     except (ValueError, RuntimeError) as e:
       return refusal(e)
 
