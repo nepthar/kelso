@@ -35,7 +35,7 @@
     </div>
   </template>
 {% endmacro %}
-{% block headnote %}{{ count(routed, "route") }} · {% if web %}Manage sign-in and destinations on <a href="/admin/routes">Local Routes</a>.{% else %}Sign-in and pause apply to each host on both networks.{% endif %} · sign-in host <span class="mono">{{ auth_host }}</span>{% endblock %}
+{% block headnote %}{{ count(routed, "route") }} · {% if web %}Manage sign-in and destinations on <a href="/admin/routes">Local Routes</a>.{% else %}Sign-in and pause apply to each host on both networks.{% endif %}{% if auth_host %} · sign-in host <span class="mono">{{ auth_host }}</span>{% endif %}{% endblock %}
 {% block toolbar %}{% if not web %}{{ command("Add route", "/admin/routes/new", icon="plus-box-outline") }}{% else %}
 <form method="post" action="/admin/internet/off"{% if not internet_off %} data-action="Disable access from Internet" data-confirm="This will cut off anyone (including current users) from accessing your gateway through the internet right away. Are you sure?"{% endif %}>
   <input type="hidden" name="off" value="{{ 0 if internet_off else 1 }}">
@@ -139,6 +139,16 @@
 {% endif %}
 {% endcall %}
 {% endfor %}
+
+{% if not web and waiting %}
+{% call card("Waiting for a domain", note="These routes and their settings are kept. They are served again once their domain is added on Settings.") %}
+<div class="scroll"><table><tbody>
+  {% for app_id, hosts in waiting | dictsort %}
+  <tr><td class="name">{{ app_id }}</td><td class="mono muted wrap">{{ hosts | join(", ") }}</td></tr>
+  {% endfor %}
+</tbody></table></div>
+{% endcall %}
+{% endif %}
 
 {% if not web and left %}
 {% call card("No longer routed", note="kelso removed these apps' routes. Their settings here and grants are kept until you remove them.") %}

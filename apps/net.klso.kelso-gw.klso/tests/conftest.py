@@ -78,6 +78,7 @@ class FakeFrontend:
     self.caa_record = ""
     # What /status says of every domain: its CAA check and where DNS points.
     self.caa = ""
+    self.caa_problem = ""
     self.web_dns: list[str] = []
     self.lan_dns: list[str] = []
     self.self_signed = False
@@ -119,6 +120,7 @@ class FakeFrontend:
           {
             "name": d["name"],
             "caa": self.caa,
+            "caa_problem": self.caa_problem,
             "caa_record": self.caa_record,
             "web_dns": {
               "name": f"home.{d['name']}",

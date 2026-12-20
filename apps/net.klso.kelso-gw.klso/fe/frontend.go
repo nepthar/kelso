@@ -73,7 +73,7 @@ func newFrontend(linkKey string, controller, admin *url.URL, c *certs) *Frontend
 		open:       map[*visit]context.CancelFunc{},
 	}
 	f.tunnels = newTunnels(c)
-	f.domains = newDomainWatch(f.tunnels)
+	f.domains = newDomainWatch(c)
 	upstreams := &http.Transport{
 		DialContext:         (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
 		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true},
@@ -143,6 +143,7 @@ func (f *Frontend) serve(ls listeners) func(context.Context) {
 	fromRelay := &relayListener{conns: make(chan net.Conn), closed: make(chan struct{})}
 	f.tunnels.serve, f.tunnels.dropped = fromRelay.take, f.relayDropped
 	go f.tunnels.run(tunnelsCtx, &f.routing)
+	go f.domains.run(tunnelsCtx, &f.routing)
 
 	// The relay routes each connection by SNI. With a wildcard certificate,
 	// browsers can reuse an HTTP/2 connection across the app and sign-in
@@ -316,7 +317,9 @@ func (f *Frontend) swap(rt *routing) {
 			rt.sent[host] = new(atomic.Int64)
 		}
 	}
-	track(rt.authHost)
+	if rt.authHost != "" {
+		track(rt.authHost)
+	}
 	for host := range rt.hosts {
 		track(host)
 	}
@@ -352,7 +355,7 @@ func (rt *routing) keeps(v *visit, now time.Time) bool {
 	if !rt.admits(v) || rt.blockedBy(v, now) != nil {
 		return false
 	}
-	if v.host == rt.authHost {
+	if rt.isAuthHost(v.host) {
 		return true
 	}
 	if v.origin != "lan" && !rt.offered[v.host] {
@@ -517,7 +520,7 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 		r.Header.Del("Upgrade")
 	}
 	r.Header.Del("Http2-Settings")
-	if v.host == rt.authHost {
+	if rt.isAuthHost(v.host) {
 		v.entry.routed, v.entry.bucket = true, signInBucket
 		f.toController(w, r, &hop{target: f.controller, v: v, controller: true})
 		return

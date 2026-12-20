@@ -58,24 +58,42 @@ type dnsByDomain struct {
 	tokens map[string]string // by domain
 }
 
-func (d *dnsByDomain) set(tokens map[string]string) {
+// set returns the domains that had another token before.
+func (d *dnsByDomain) set(tokens map[string]string) []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	var changed []string
+	for domain, token := range tokens {
+		if old, had := d.tokens[domain]; had && old != token {
+			changed = append(changed, domain)
+		}
+	}
 	d.tokens = tokens
+	return changed
 }
 
+// provider writes with the token of the one domain every record is under.
 func (d *dnsByDomain) provider(zone string, recs []libdns.Record) (*cloudflare.Provider, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	domains := slices.Collect(maps.Keys(d.tokens))
-	for _, rec := range recs {
-		name := strings.TrimSuffix(libdns.AbsoluteName(rec.RR().Name, zone), ".")
-		if domain := domainOf(domains, strings.TrimPrefix(name, "_acme-challenge.")); domain != "" {
-			return &cloudflare.Provider{APIToken: d.tokens[domain]}, nil
-		}
-		return nil, fmt.Errorf("%s is under none of the gateway's domains, so there is no DNS token to write it with", name)
+	if len(recs) == 0 {
+		return nil, errors.New("no DNS record to write")
 	}
-	return nil, errors.New("no DNS record to write")
+	domains := slices.Collect(maps.Keys(d.tokens))
+	var domain string
+	for i, rec := range recs {
+		// A resolver may answer with the zone's name in another case.
+		name := strings.ToLower(strings.TrimSuffix(libdns.AbsoluteName(rec.RR().Name, zone), "."))
+		found := domainOf(domains, strings.TrimPrefix(name, "_acme-challenge."))
+		if found == "" {
+			return nil, fmt.Errorf("%s is under none of the gateway's domains, so there is no DNS token to write it with", name)
+		}
+		if i > 0 && found != domain {
+			return nil, fmt.Errorf("%s is under %s and another record under %s: they are written with different DNS tokens", name, found, domain)
+		}
+		domain = found
+	}
+	return &cloudflare.Provider{APIToken: d.tokens[domain]}, nil
 }
 
 func (d *dnsByDomain) AppendRecords(ctx context.Context, zone string, recs []libdns.Record) ([]libdns.Record, error) {
@@ -246,8 +264,11 @@ func certLogger() *zap.Logger {
 }
 
 // manage keeps these names issued and renewed, and stops renewing any other.
+// A name still without a certificate, or whose renewal failed, starts over
+// when its domain's token changes: certmagic may be hours from its next try.
 func (c *certs) manage(names []string, dnsTokens map[string]string) {
-	c.dns.set(dnsTokens)
+	retoken := c.dns.set(dnsTokens)
+	domains := slices.Collect(maps.Keys(dnsTokens))
 	want := make(map[string]bool, len(names))
 	for _, n := range names {
 		want[n] = true
@@ -277,6 +298,12 @@ func (c *certs) manage(names []string, dnsTokens map[string]string) {
 		}
 	}
 	for n := range want {
+		if stop := c.managed[n]; stop != nil && slices.Contains(retoken, domainOf(domains, strings.TrimPrefix(n, "*."))) {
+			if _, ready := current(cache.AllMatchingCertificates(n), n); !ready || c.errs[n] != "" {
+				cancels = append(cancels, stop)
+				delete(c.managed, n)
+			}
+		}
 		if c.managed[n] == nil {
 			nctx, stop := context.WithCancel(ctx)
 			c.managed[n] = stop

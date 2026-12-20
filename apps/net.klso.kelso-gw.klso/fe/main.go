@@ -122,7 +122,6 @@ func run(ctx context.Context, s settings) error {
 		return err
 	}
 	log.Print("kelso-gw: waiting for domains and routes from the controller")
-	go f.domains.run(ctx, &f.routing)
 	shutdown := f.serve(ls)
 	<-ctx.Done()
 	// Docker kills the process 10 seconds after asking it to stop.

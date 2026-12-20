@@ -220,6 +220,14 @@ type harness struct {
 	visitors, redirect, admin, control string
 	echo, echoTLS, main, adminSrv      *rawServer
 	stop                               func(context.Context)
+	lookups                            atomic.Int64 // by the domain watch
+}
+
+func fixedDNS(count *atomic.Int64, ip string) lookupIP {
+	return func(context.Context, string) ([]netip.Addr, error) {
+		count.Add(1)
+		return []netip.Addr{netip.MustParseAddr(ip)}, nil
+	}
 }
 
 // newHarness runs a frontend on loopback, with no config yet. Visitors from
@@ -244,6 +252,10 @@ func newHarness(t *testing.T, change ...func(*Frontend)) *harness {
 	}
 	h.f = newFrontend(testKey, h.main.url, h.adminSrv.url, c)
 	h.f.gateways = map[netip.Addr]bool{}
+	// No test asks real DNS about its domains.
+	h.f.domains.caa = func(context.Context, string) error { return nil }
+	h.f.domains.web = fixedDNS(&h.lookups, "192.0.2.7")
+	h.f.domains.lan = fixedDNS(&h.lookups, "10.0.0.7")
 	for _, ch := range change {
 		ch(h.f)
 	}
@@ -1466,5 +1478,18 @@ func TestSeveralDomains(t *testing.T) {
 	}
 	if _, err := dns.provider("elsewhere.net.", []libdns.Record{libdns.TXT{Name: "_acme-challenge"}}); err == nil {
 		t.Error("a record under no domain got a token")
+	}
+	if p, err := dns.provider("Example.COM.", []libdns.Record{libdns.TXT{Name: "_acme-challenge.Lab"}}); err != nil || p.APIToken != "b" {
+		t.Errorf("a zone named in another case: %v %v", p, err)
+	}
+	mixed := []libdns.Record{libdns.TXT{Name: "_acme-challenge"}, libdns.TXT{Name: "_acme-challenge.lab"}}
+	if _, err := dns.provider("example.com.", mixed); err == nil {
+		t.Error("records under two domains were written with one token")
+	}
+	if _, err := dns.provider("example.com.", nil); err == nil {
+		t.Error("no record got a token")
+	}
+	if changed := dns.set(map[string]string{"example.com": "a", "lab.example.com": "new", "added.net": "d"}); !slices.Equal(changed, []string{"lab.example.com"}) {
+		t.Errorf("domains with another token: %v", changed)
 	}
 }

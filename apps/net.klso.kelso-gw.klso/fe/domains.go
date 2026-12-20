@@ -47,39 +47,73 @@ type dnsAnswer struct {
 }
 
 type domainStatus struct {
-	Name      string `json:"name"`
-	CAA       string `json:"caa"` // "ok", the problem, or "" while not checked
-	CAARecord string `json:"caa_record"`
+	Name string `json:"name"`
+	// "ok"; "wrong", with the record to change; "unknown" when it could not
+	// be read; "" when not checked, as with no relay to need it.
+	CAA        string `json:"caa"`
+	CAAProblem string `json:"caa_problem"`
+	CAARecord  string `json:"caa_record"`
 	// Where one of the domain's names points: for the internet, and for this
 	// container's own resolver, which may not be the one the household uses.
 	WebDNS dnsAnswer `json:"web_dns"`
 	LANDNS dnsAnswer `json:"lan_dns"`
 }
 
-// domainWatch looks each domain up now and then, for the operator to read.
-// Nothing is served or refused by what it finds.
+func (s domainStatus) settled() bool {
+	return (s.CAA == "" || s.CAA == "ok") && s.WebDNS.Error == "" && s.LANDNS.Error == ""
+}
+
+// question is what is looked up for one domain.
+type question struct {
+	domain, probe string
+	caa           bool // only a relay needs the record
+}
+
+func (rt *routing) questions() []question {
+	if rt == nil {
+		return nil
+	}
+	var qs []question
+	for _, d := range rt.domains {
+		qs = append(qs, question{d, rt.probe(d), rt.relay != nil})
+	}
+	return qs
+}
+
+type lookupIP func(context.Context, string) ([]netip.Addr, error)
+
+// domainWatch looks each domain up for the operator to read. Nothing is
+// served or refused by what it finds.
 type domainWatch struct {
-	tunnels *tunnels
-	lan     func(context.Context, string) ([]netip.Addr, error)
-	every   time.Duration
-	kicks   chan struct{}
+	caa      func(ctx context.Context, domain string) error
+	web, lan lookupIP
+	kicks    chan struct{}
 
 	mu    sync.Mutex
 	found map[string]domainStatus
 }
 
-func newDomainWatch(t *tunnels) *domainWatch {
+const (
+	// Public DNS gets longer than the home's own resolver, which answers
+	// at once when it is there at all.
+	webTimeout, lanTimeout = 10 * time.Second, 3 * time.Second
+	domainsUnsettled       = time.Minute
+	domainsSettled         = time.Hour
+)
+
+func newDomainWatch(c *certs) *domainWatch {
 	return &domainWatch{
-		tunnels: t,
+		caa: func(ctx context.Context, domain string) error { return caaProblem(ctx, c, caa.Public, domain) },
+		web: caa.Public.Addresses,
 		lan: func(ctx context.Context, name string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", name)
 		},
-		every: time.Minute,
 		kicks: make(chan struct{}, 1),
 		found: map[string]domainStatus{},
 	}
 }
 
+// kick says the config changed. Only a change in what is asked looks again.
 func (w *domainWatch) kick() {
 	select {
 	case w.kicks <- struct{}{}:
@@ -88,50 +122,87 @@ func (w *domainWatch) kick() {
 }
 
 func (w *domainWatch) run(ctx context.Context, routing *atomic.Pointer[routing]) {
-	tick := time.NewTicker(w.every)
-	defer tick.Stop()
-	for ctx.Err() == nil {
-		if rt := routing.Load(); rt != nil {
-			w.look(ctx, rt)
-		}
+	var asked []question
+	next := time.NewTimer(0)
+	defer next.Stop()
+	for {
+		due := false
 		select {
 		case <-ctx.Done():
-		case <-tick.C:
+			return
+		case <-next.C:
+			due = true
 		case <-w.kicks:
 		}
+		qs := routing.Load().questions()
+		if !due && slices.Equal(qs, asked) {
+			continue
+		}
+		asked = qs
+		wait := domainsSettled
+		if !w.look(ctx, qs) {
+			wait = domainsUnsettled
+		}
+		next.Reset(wait)
 	}
 }
 
-func (w *domainWatch) look(ctx context.Context, rt *routing) {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	found := make([]domainStatus, len(rt.domains))
+// look reports whether every answer came and no record needs a change.
+func (w *domainWatch) look(ctx context.Context, qs []question) bool {
+	found := make([]domainStatus, len(qs))
 	var wg sync.WaitGroup
-	for i, domain := range rt.domains {
-		wg.Go(func() { found[i] = w.lookOne(ctx, domain, rt.probe(domain)) })
+	for i, q := range qs {
+		wg.Go(func() { found[i] = w.lookOne(ctx, q) })
 	}
 	wg.Wait()
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	clear(w.found)
-	for _, s := range found {
-		w.found[s.Name] = s
+	// Stopping ends every lookup with an error that says nothing of DNS.
+	if ctx.Err() != nil {
+		return false
 	}
+	settled := true
+	byName := make(map[string]domainStatus, len(found))
+	for _, s := range found {
+		byName[s.Name] = s
+		settled = settled && s.settled()
+	}
+	w.mu.Lock()
+	w.found = byName
+	w.mu.Unlock()
+	return settled
 }
 
-func (w *domainWatch) lookOne(ctx context.Context, domain, probe string) domainStatus {
-	s := domainStatus{Name: domain, CAA: "ok"}
-	if err := w.tunnels.caaProblem(ctx, domain); err != nil {
-		s.CAA = err.Error()
+// lookOne asks all three at once, each with its own time: with the internet
+// down the public lookups must not use up the LAN's.
+func (w *domainWatch) lookOne(ctx context.Context, q question) domainStatus {
+	s := domainStatus{Name: q.domain}
+	var wg sync.WaitGroup
+	if q.caa {
+		wg.Go(func() { s.CAA, s.CAAProblem = w.checkCAA(ctx, q.domain) })
 	}
-	s.WebDNS = answer(probe, func() ([]netip.Addr, error) { return w.tunnels.resolver.LookupIP(ctx, probe) })
-	s.LANDNS = answer(probe, func() ([]netip.Addr, error) { return w.lan(ctx, probe) })
+	wg.Go(func() { s.WebDNS = answer(ctx, webTimeout, q.probe, w.web) })
+	wg.Go(func() { s.LANDNS = answer(ctx, lanTimeout, q.probe, w.lan) })
+	wg.Wait()
 	return s
 }
 
-func answer(name string, lookup func() ([]netip.Addr, error)) dnsAnswer {
+func (w *domainWatch) checkCAA(ctx context.Context, domain string) (state, problem string) {
+	ctx, cancel := context.WithTimeout(ctx, webTimeout)
+	defer cancel()
+	switch err := w.caa(ctx, domain); {
+	case err == nil:
+		return "ok", ""
+	case errors.Is(err, errNoAccount) || caa.Unknown(err) || ctx.Err() != nil:
+		return "unknown", err.Error()
+	default:
+		return "wrong", err.Error()
+	}
+}
+
+func answer(ctx context.Context, timeout time.Duration, name string, lookup lookupIP) dnsAnswer {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	a := dnsAnswer{Name: name, Addresses: []string{}}
-	ips, err := lookup()
+	ips, err := lookup(ctx, name)
 	var none *net.DNSError
 	if err != nil && !(errors.As(err, &none) && none.IsNotFound) {
 		a.Error = err.Error()

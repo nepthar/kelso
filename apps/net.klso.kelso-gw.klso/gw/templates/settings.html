@@ -42,16 +42,18 @@
   {% for d in domains %}
   <tr><td class="name">{{ d.name }}{% if d.name == sign_in_domain %}<span class="sub">Sign-in domain</span>{% endif %}</td>
     <td class="wrap">
-      {% set failed = d.certificates | selectattr("error") | list %}
-      {% if d.certificates | selectattr("ready") | list | length == 2 %}{{ status("Ready", "ok", "Until " ~ d.certificates[0].not_after) }}
-      {% elif failed %}{{ status("Failed", "danger") }}{% for c in failed %}<span class="sub">{{ c.name }}: {{ c.error }}</span>{% endfor %}
-      {% else %}{{ status("Waiting", "attention") }}<span class="sub">For {% for c in d.certificates if not c.ready %}{{ c.name }}{{ " and " if not loop.last }}{% endfor %}</span>{% endif %}
+      {% set c = d.certificate %}
+      {% if c.state == "ready" %}{{ status("Ready", "ok", "Until " ~ c.until) }}
+      {% elif c.state == "failed" %}{{ status("Failed", "danger") }}
+      {% else %}{{ status("Waiting", "attention") }}<span class="sub">For {{ c.waiting | join(", ") }}</span>{% endif %}
+      {% for name, problem in c.problems %}<span class="sub">{{ name }}: {{ problem }}</span>{% endfor %}
     </td>
     <td class="wrap">
       {% if self_signed %}<span class="muted">Not needed</span>
+      {% elif not relay_set %}<span class="muted">Not checked</span><span class="sub">Needed only with a relay</span>
       {% elif d.caa == "ok" %}{{ status("Present", "ok") }}
-      {% elif d.caa and relay_set %}{{ status("Missing", "danger") }}<span class="sub">{{ d.caa }}</span>
-      {% elif d.caa %}<span class="muted">Not set</span><span class="sub">Needed only with a relay</span>
+      {% elif d.caa == "wrong" %}{{ status("Not in place", "danger") }}<span class="sub">{{ d.caa_problem }}</span>
+      {% elif d.caa == "unknown" %}{{ status("Could not check", "attention") }}<span class="sub">{{ d.caa_problem }}</span>
       {% else %}<span class="muted">Not checked yet</span>{% endif %}
     </td>
     {% for dns in (d.web_dns, d.lan_dns) %}
@@ -74,7 +76,7 @@
   {% endfor %}
   </tbody>
 </table></div>
-<p class="card-body muted">Web DNS is what public DNS answers for the name shown, and LAN DNS what this gateway's own resolver answers, which may not be the one your devices use. A domain that still has routes cannot be removed.</p>
+<p class="card-body muted">Web DNS is what public DNS answers for the name shown, and LAN DNS what this gateway's own resolver answers, which may not be the one your devices use. Both are looked up again each hour once they answer, and when a domain or its routes change. A domain that still has routes cannot be removed.</p>
 {% else %}
 {{ empty("No domain yet, so nothing is served. Add domain starts with a name such as example.com and a Cloudflare API token for it.") }}
 {% endif %}
@@ -145,7 +147,7 @@
   <tbody>
   {% for c in connectors %}
   <tr><td class="name">{{ c.name }}</td>
-    <td><div>Service <code class="select-all">{{ origin_service }}</code></div><div>Origin Server Name <code class="select-all">{{ c.label }}.{{ sign_in_domain }}</code></div></td>
+    <td><div>Service <code class="select-all">{{ origin_service }}</code></div><div>Origin Server Name {% if sign_in_domain %}<code class="select-all">{{ c.label }}.{{ sign_in_domain }}</code>{% else %}<span class="muted">none until a domain is added</span>{% endif %}</div></td>
     <td class="mono muted" title="{{ c.created | when }}">{{ c.created | ago }}</td>
     <td class="act"><form method="post" action="/admin/web-gateways/delete" data-confirm="Remove the web gateway {{ c.name }}? Visitors through it are then direct visitors from the internet, refused unless Direct internet is on."><input type="hidden" name="name" value="{{ c.name }}">{{ icon_button("Remove web gateway", "delete-outline", danger=true, submit=true) }}</form></td></tr>
   {% endfor %}

@@ -11,7 +11,7 @@
 {% block content %}
 {% call card("Domain account") %}
 <div class="scroll"><table class="kv"><tbody>
-  <tr><td class="key">Username</td><td class="mono">{{ d.username }}<span class="muted">@{{ domain }}</span></td></tr>
+  <tr><td class="key">Username</td><td class="mono">{{ d.username }}{% if sign_in_domain %}<span class="muted">@{{ sign_in_domain }}</span>{% endif %}</td></tr>
   <tr><td class="key">Name</td><td>{{ d.name }}</td></tr>
   <tr><td class="key">Email</td><td>{{ d.email }}</td></tr>
   <tr><td class="key">Status</td><td>{% if d.active %}{{ status("active", "ok") }}

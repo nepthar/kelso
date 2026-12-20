@@ -156,6 +156,14 @@ def build_api_router(gw) -> APIRouter:
         },
         status_code=400,
       )
+    if (nearest := store.domain_of(host)) != dom:
+      return JSONResponse(
+        {
+          "error": f"{host} is under {nearest}, another of this gateway's "
+          "domains: register it with a provider for that domain."
+        },
+        status_code=400,
+      )
     if what := gw.reserved(host):
       return JSONResponse(
         {
@@ -228,6 +236,16 @@ def build_api_router(gw) -> APIRouter:
     who = request.state.made_by
     host = host.strip().lower()
     existing = store.route(host)
+    # A kelso from before several domains sends the subdomain alone, and
+    # must not be told that removed a route.
+    if "." not in host:
+      return JSONResponse(
+        {
+          "error": f"{host} is not a whole host name, which is how this "
+          "gateway knows a route: update kelso on the host that sent this."
+        },
+        status_code=400,
+      )
     if existing and existing["made_by"] != who:
       return JSONResponse(
         {"error": f"{host} was made by {existing['made_by']}, not {who}."},

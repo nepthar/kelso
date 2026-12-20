@@ -315,7 +315,7 @@ class RouteCache:
     by_host: dict[str, App] = {}
     for row in self._store.routes():
       # Kept from before its domain was removed, or not yet added again.
-      if row["domain"] not in self._store.domains:
+      if not self._store.domain_of(row["host"]):
         continue
       app_id = row["app"]
       app = by_id.get(app_id)

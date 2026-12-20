@@ -35,6 +35,7 @@ def config_document(
   loaded_apps,
   access,
   domains: dict[str, str],
+  sign_in_domain: str,
   auth_host: str,
   settings: dict,
   connectors,
@@ -62,7 +63,6 @@ def config_document(
           "internet": allowed.internet and not settings.get("internet_off"),
         }
       )
-  sign_in_domain = auth_host.partition(".")[2]
   return {
     "domains": [
       {"name": name, "dns_token": token} for name, token in sorted(domains.items())
@@ -71,7 +71,7 @@ def config_document(
     "direct_internet": bool(settings.get("direct_internet"))
     and not settings.get("internet_off"),
     "hosts": sorted(hosts, key=lambda h: h["host"]),
-    "relay": relay_document(settings),
+    "relay": relay_document(settings, domains),
     "connectors": [
       {
         "name": c["name"],
@@ -86,10 +86,13 @@ def config_document(
   }
 
 
-def relay_document(settings: dict) -> dict | None:
-  if not settings.get("relay_address"):
+# An address with no port is one of the gateway's domains. Until that domain
+# is added, again after an upgrade say, there is no relay to find.
+def relay_document(settings: dict, domains) -> dict | None:
+  address = settings.get("relay_address")
+  if not address or (":" not in address and address not in domains):
     return None
-  relay = {"address": settings["relay_address"], "key": settings["relay_key"]}
+  relay = {"address": address, "key": settings["relay_key"]}
   if settings.get("relay_limit"):
     relay["limit"] = int(settings["relay_limit"])
   return relay

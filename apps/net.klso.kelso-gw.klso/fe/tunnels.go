@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -188,8 +189,9 @@ func (t *tunnels) kick() {
 
 func (t *tunnels) relayConfig(relay relayDoc) tunnel.Config {
 	cfg := tunnel.Config{Relay: relay.Address, Key: relay.Key}
-	// An address with no port is one of the gateway's domains.
-	if tunnel.CheckAddress(relay.Address) != nil {
+	// An address with no port is one of the gateway's domains: compile let
+	// through nothing else.
+	if !strings.Contains(relay.Address, ":") {
 		cfg.Relay = net.JoinHostPort("_bouncer-check."+relay.Address, tunnel.DefaultPort)
 		cfg.LookupIP = t.resolver.LookupIP
 	}
@@ -315,7 +317,7 @@ func (t *tunnels) certProblem(rt *routing, name string) string {
 
 func (t *tunnels) lookup(ctx context.Context, name string, c *check, results chan<- checked) {
 	result := "ok"
-	if err := t.caaProblem(ctx, name); err != nil {
+	if err := caaProblem(ctx, t.certs, t.resolver, name); err != nil {
 		result = err.Error()
 	}
 	select {
@@ -347,19 +349,23 @@ func publish(name, problem string, c check, now time.Time, reconnect bool) publi
 	return publication{row: row, send: passed, lookup: due && !c.running}
 }
 
-func (t *tunnels) caaProblem(ctx context.Context, name string) error {
-	if t.certs.selfIssued() {
+var errNoAccount = errors.New("the gateway's ACME account is not known yet, so its CAA record cannot be checked; it is known once a certificate has been issued")
+
+// caaProblem is why name's CAA records do not keep its certificates to this
+// gateway's ACME account, or nil.
+func caaProblem(ctx context.Context, c *certs, r *caa.Resolver, name string) error {
+	if c.selfIssued() {
 		return nil
 	}
-	account := t.certs.acmeAccount()
+	account := c.acmeAccount()
 	if account == "" {
-		return errors.New("the gateway's ACME account is not known yet, so its CAA record cannot be checked; it is known once a certificate has been issued")
+		return errNoAccount
 	}
-	issuer, err := t.certs.caaIssuer(ctx)
+	issuer, err := c.caaIssuer(ctx)
 	if err != nil {
 		return err
 	}
-	return caa.Check(ctx, t.resolver, name, issuer, account)
+	return caa.Check(ctx, r, name, issuer, account)
 }
 
 type relayStatus struct {

@@ -90,12 +90,25 @@ domain, and assign routes to whichever you mean.
   same on every domain.
 - **Changing the sign-in domain** signs every visitor out, takes the auth
   gateway from names under the old one and changes each web gateway's Origin
-  Server Name. It is refused while a name with both Auth gateway and Internet
-  on would be left open to the internet.
+  Server Name. It is refused while a name has both Auth gateway and Internet
+  on.
+- **No change of domains opens a protected name to the internet.** A name
+  kept with its Auth gateway on, and now outside the sign-in domain, is on
+  your network only until you turn its Internet switch on again, which then
+  says it has no sign-in.
+- **A domain under another one**, such as `lab.example.com` beside
+  `example.com`, takes the names under it: they get its certificate and
+  token, and are outside the sign-in domain if the other one is it. It
+  cannot be added while such a name is already routed under the other
+  domain. Remove that route first, then add it under the new domain.
 - **A domain is removed only when no route uses it.** Remove its routes first.
 - **Upgrading from a gateway whose domain was in `kelso config`:** add that
-  domain again with Add domain. Nothing is served until you do. Its routes,
-  their settings and its stored certificates are kept and come back with it.
+  domain again with Add domain, before any other, so that it is the sign-in
+  domain. Nothing is served until you do. Its routes, their settings and its
+  stored certificates are kept and come back with it; until then Local
+  Routes lists them under Waiting for a domain. Update kelso at the same
+  time on every host that sends this gateway routes, a `kelso_gw_remote`
+  host included: an older kelso cannot add or remove a route here.
 
 ### A DNS token for one zone
 
@@ -209,7 +222,9 @@ The Domains card on Settings has a row for each domain: whether its
 certificate is ready, whether its CAA record is in public DNS, where public
 DNS and this gateway's own resolver point one of its names, and whether the
 relay carries any of them. The resolver the gateway asks may not be the one
-your devices use, so check LAN DNS from a device when it matters. Under Relay,
+your devices use, so check LAN DNS from a device when it matters. The card is
+not live: the gateway looks again when a domain or its routes change, each
+minute while a lookup fails or a record needs changing, and each hour after. Under Relay,
 only names that need attention appear, each with a reason. Turning
 a route's Internet switch off
 withdraws its name and ends the connections it has open from the internet.

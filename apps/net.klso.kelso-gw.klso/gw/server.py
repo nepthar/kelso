@@ -120,6 +120,8 @@ class Gateway:
 
   # What the gateway keeps a host name for, if anything.
   def reserved(self, host: str) -> str:
+    if not self.store.sign_in_domain:
+      return ""
     if host == self.auth_host:
       return "the sign-in host"
     label, _, domain = host.partition(".")
@@ -145,6 +147,7 @@ class Gateway:
       self.routes.loaded(),
       self.store.access,
       self.store.domains,
+      self.store.sign_in_domain,
       self.auth_host,
       self.store.settings,
       self.store.connectors(),

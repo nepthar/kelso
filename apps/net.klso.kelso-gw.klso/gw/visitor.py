@@ -108,7 +108,9 @@ def build_visitor(gw) -> FastAPI:
     return await call_next(request)
 
   def _is_auth_host(request: Request) -> bool:
-    return app_web.dev_mode or apps.norm_host(request.url.hostname) == gw.auth_host
+    return app_web.dev_mode or (
+      bool(gw.auth_host) and apps.norm_host(request.url.hostname) == gw.auth_host
+    )
 
   def _not_our_form(request: Request):
     if not _is_auth_host(request):

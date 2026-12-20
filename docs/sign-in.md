@@ -334,6 +334,11 @@ any other domain has no auth gateway: kelso-gw starts no sign-in for it and
 sends the app no identity header, whatever its `[sign_in.<route>]` says. Its
 `login_paths` still count toward a lockdown.
 
+A route kept with its auth gateway on never reaches the internet without it.
+If a change of domains leaves it outside the sign-in domain, kelso-gw also
+takes it off the internet, until its operator turns Internet on for it as it
+is. Changing the sign-in domain ends every browser's sign-in.
+
 ## The LAN and the internet
 
 kelso-gw sorts every request into the LAN or the internet, and the app never

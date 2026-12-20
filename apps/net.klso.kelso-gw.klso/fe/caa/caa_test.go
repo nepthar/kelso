@@ -177,8 +177,13 @@ func TestCheckFailsClosed(t *testing.T) {
 	}
 	defer pc.Close()
 	silent := &Resolver{Servers: []string{pc.LocalAddr().String()}, Timeout: 100 * time.Millisecond}
-	if err := Check(context.Background(), silent, "timeout.test", "letsencrypt.org", acct); err == nil || !strings.Contains(err.Error(), "CAA lookup for timeout.test failed") {
+	err = Check(context.Background(), silent, "timeout.test", "letsencrypt.org", acct)
+	if err == nil || !strings.Contains(err.Error(), "CAA lookup for timeout.test failed") || !Unknown(err) {
 		t.Errorf("timeout: got %v", err)
+	}
+	none := serveZone(t, zone{}, false)
+	if err := Check(context.Background(), none, "bare.test", "letsencrypt.org", acct); err == nil || Unknown(err) {
+		t.Errorf("no record is a wrong answer, not an unknown one: %v", err)
 	}
 }
 
@@ -192,5 +197,9 @@ func TestLookupIP(t *testing.T) {
 	}
 	if ips, err := r.LookupIP(t.Context(), "relay.test"); err != nil || len(ips) != 2 || ips[0].String() != "192.0.2.1" || ips[1].String() != "2001:db8::1" {
 		t.Fatalf("addresses: %v, %v", ips, err)
+	}
+	// What is shown to the operator follows an alias, as a visitor would.
+	if ips, err := r.Addresses(t.Context(), "alias.test"); err != nil || len(ips) == 0 || ips[0].String() != "192.0.2.1" {
+		t.Fatalf("alias, for showing: %v, %v", ips, err)
 	}
 }

@@ -44,7 +44,7 @@ func Check(ctx context.Context, r *Resolver, name, issuer, accountURI string) er
 	for {
 		rrs, err := r.lookup(ctx, node)
 		if err != nil {
-			return fmt.Errorf("CAA lookup for %s failed, so %s is refused: %w", node, name, err)
+			return lookupError{fmt.Errorf("CAA lookup for %s failed, so %s is refused: %w", node, name, err)}
 		}
 		if len(rrs) > 0 {
 			records = rrs
@@ -85,6 +85,15 @@ func Check(ctx context.Context, r *Resolver, name, issuer, accountURI string) er
 		return c.check("issuewild", issuewild, true)
 	}
 	return nil
+}
+
+type lookupError struct{ error }
+
+// Unknown is whether err from Check says the records could not be read,
+// not that they are wrong.
+func Unknown(err error) bool {
+	var l lookupError
+	return errors.As(err, &l)
 }
 
 type checker struct {
@@ -212,6 +221,16 @@ func (r *Resolver) lookup(ctx context.Context, node string) ([]*dns.CAA, error) 
 
 // LookupIP asks the same public servers as the CAA checks, even on a split-DNS LAN.
 func (r *Resolver) LookupIP(ctx context.Context, host string) ([]netip.Addr, error) {
+	return r.lookupIP(ctx, host, false)
+}
+
+// Addresses is where host points for the internet, through any alias. It is
+// for showing someone, never for a decision LookupIP should make.
+func (r *Resolver) Addresses(ctx context.Context, host string) ([]netip.Addr, error) {
+	return r.lookupIP(ctx, host, true)
+}
+
+func (r *Resolver) lookupIP(ctx context.Context, host string, aliases bool) ([]netip.Addr, error) {
 	var ips []netip.Addr
 	var problems []error
 	for _, kind := range []uint16{dns.TypeA, dns.TypeAAAA} {
@@ -220,14 +239,17 @@ func (r *Resolver) LookupIP(ctx context.Context, host string) ([]netip.Addr, err
 			problems = append(problems, err)
 			continue
 		}
-		if err := rejectAliases(host, records); err != nil {
-			return nil, err
+		if !aliases {
+			if err := rejectAliases(host, records); err != nil {
+				return nil, err
+			}
 		}
 		if records.Rcode == dns.RcodeNameError {
 			break
 		}
 		for _, rr := range records.Answer {
-			if rr.Header().Rrtype != kind || !strings.EqualFold(rr.Header().Name, dns.Fqdn(host)) {
+			// An alias's addresses come under the name it leads to.
+			if rr.Header().Rrtype != kind || !aliases && !strings.EqualFold(rr.Header().Name, dns.Fqdn(host)) {
 				continue
 			}
 			var raw []byte

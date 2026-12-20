@@ -176,11 +176,25 @@ class Store:
   def sign_in_domain(self) -> str:
     return self.settings.get("sign_in_domain", "")
 
-  # The added domain a host name is under: the longest, when one is under
-  # another.
-  def domain_of(self, host: str) -> str:
-    under = [d for d in self._domains if host.endswith("." + d)]
+  # The added domain a host name is, or is under: the longest, when one is
+  # under another. The frontend's domainOf answers the same.
+  def domain_of(self, host: str, domains=None) -> str:
+    under = [
+      d
+      for d in (self._domains if domains is None else domains)
+      if host == d or host.endswith("." + d)
+    ]
     return max(under, key=len, default="")
+
+  # Stored routes that adding `name` would take from the domain they were
+  # registered under.
+  def routes_taken_by(self, name: str) -> list[str]:
+    after = [*self._domains, name]
+    return [
+      row["host"]
+      for row in self.routes()
+      if row["domain"] != name and self.domain_of(row["host"], after) == name
+    ]
 
   def signs_in(self, host: str) -> bool:
     return bool(self.sign_in_domain) and self.domain_of(host) == self.sign_in_domain
@@ -197,7 +211,7 @@ class Store:
       )
       self._domains[name] = dns_token
       if not self.sign_in_domain:
-        self.set_setting("sign_in_domain", name)
+        self.set_sign_in_domain(name)
 
   def delete_domain(self, name):
     with self._tx():
@@ -205,7 +219,14 @@ class Store:
       self.q("DELETE FROM domains WHERE name = ?", name)
       self._domains.pop(name, None)
       if self.sign_in_domain == name:
-        self.set_setting("sign_in_domain", "")
+        self.set_sign_in_domain("")
+
+  # Every browser signs in again: its cookie was for the old sign-in host,
+  # and must not work again if that host comes back.
+  def set_sign_in_domain(self, name):
+    with self._tx():
+      self.set_setting("sign_in_domain", name)
+      self._end_visitor_sessions("1 = 1")
 
   def routes(self):
     return self.q("SELECT * FROM routes ORDER BY host")
@@ -266,11 +287,13 @@ class Store:
     return self._access.get((app, host), Access())
 
   # The sign-in cookie is set for the sign-in domain alone, so a host on any
-  # other domain has no sign-in at the gateway, whatever is kept for it.
+  # other domain has no sign-in at the gateway. One kept with sign-in on is
+  # then off the internet too, until the operator turns Internet on for it
+  # as it is: no change of domains opens a protected host to the internet.
   def access(self, app, host) -> Access:
     access = self._kept_access(app, host)
     if access.auth and not self.signs_in(host):
-      return access._replace(auth=False, internet_open=False)
+      return access._replace(auth=False, internet=False, internet_open=False)
     return access
 
   def _set_access(self, app, host, access: Access):
@@ -301,13 +324,16 @@ class Store:
   def set_paused(self, app, host, paused: bool):
     self._set_access(app, host, self._kept_access(app, host)._replace(paused=paused))
 
+  # Turning it on keeps whether the host has sign-in now: on another domain
+  # than the sign-in one, that is the operator opening it with none.
   def set_internet(self, app, host, internet: bool, internet_open: bool):
+    kept = self._kept_access(app, host)
+    auth = self.access(app, host).auth if internet else kept.auth
     self._set_access(
       app,
       host,
-      self._kept_access(app, host)._replace(
-        internet=internet,
-        internet_open=internet and self.access(app, host).auth and internet_open,
+      kept._replace(
+        auth=auth, internet=internet, internet_open=internet and auth and internet_open
       ),
     )
 

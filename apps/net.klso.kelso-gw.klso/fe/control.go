@@ -83,8 +83,7 @@ type hostDoc struct {
 type routing struct {
 	revision       int64
 	domains        []string
-	dnsTokens      map[string]string // by domain
-	authHost       string            // "" when no domain provides sign-in
+	authHost       string // "" when no domain provides sign-in
 	directInternet bool
 	hosts          map[string]*route
 	sent           map[string]*atomic.Int64 // response bytes, including open streams
@@ -118,7 +117,14 @@ type route struct {
 	takeNames   []string
 }
 
-func (f *Frontend) compile(doc []byte) (*routing, error) {
+// compiled is a config's routing, and each domain's DNS token apart from it:
+// a routing is read on every request, and only certs has a use for a secret.
+type compiled struct {
+	rt        *routing
+	dnsTokens map[string]string // by domain
+}
+
+func (f *Frontend) compile(doc []byte) (*compiled, error) {
 	var c configDoc
 	dec := json.NewDecoder(bytes.NewReader(doc))
 	dec.DisallowUnknownFields()
@@ -132,20 +138,21 @@ func (f *Frontend) compile(doc []byte) (*routing, error) {
 		return nil, errors.New("the config needs a revision of 0 or more")
 	}
 	rt := &routing{revision: *c.Revision, authHost: c.AuthHost, directInternet: c.DirectInternet, hosts: map[string]*route{},
-		dnsTokens: map[string]string{}, offered: map[string]bool{}, connectors: map[string]*connector{}}
+		offered: map[string]bool{}, connectors: map[string]*connector{}}
+	tokens := map[string]string{}
 	names := map[string]bool{}
 	for _, d := range c.Domains {
-		if !tunnel.ValidHostname(d.Name) || d.Name != strings.ToLower(d.Name) {
-			return nil, fmt.Errorf("domain %q is not a lower-case domain name", d.Name)
+		if !validLowerHost(d.Name) || !strings.Contains(d.Name, ".") {
+			return nil, fmt.Errorf("domain %q is not a lower-case domain name such as example.com", d.Name)
 		}
-		if _, twice := rt.dnsTokens[d.Name]; twice {
+		if _, twice := tokens[d.Name]; twice {
 			return nil, fmt.Errorf("domain %q appears more than once", d.Name)
 		}
 		if d.DNSToken == "" && !f.certs.selfIssued() {
 			return nil, fmt.Errorf("domain %q has no DNS token, so no certificate can be issued for it", d.Name)
 		}
 		rt.domains = append(rt.domains, d.Name)
-		rt.dnsTokens[d.Name] = d.DNSToken
+		tokens[d.Name] = d.DNSToken
 		names[d.Name], names["*."+d.Name] = true, true
 	}
 	slices.Sort(rt.domains)
@@ -233,7 +240,18 @@ func (f *Frontend) compile(doc []byte) (*routing, error) {
 	}
 	// Give lockdowns first claim on the relay's limited filter slots.
 	rt.relayRules = append(rt.relayRules, rt.rules...)
-	return rt, nil
+	return &compiled{rt, tokens}, nil
+}
+
+// validLowerHost is how every host name in a config must be written.
+func validLowerHost(h string) bool {
+	return tunnel.ValidHostname(h) && h == strings.ToLower(h)
+}
+
+// isAuthHost is false for every host while no domain provides sign-in: a
+// request with no Host header must not match the missing sign-in host.
+func (rt *routing) isAuthHost(host string) bool {
+	return rt.authHost != "" && host == rt.authHost
 }
 
 func checkRelay(r relayDoc, domains []string) (relayDoc, error) {
@@ -272,7 +290,7 @@ func (rt *routing) addConnector(cd connectorDoc) error {
 }
 
 func (rt *routing) checkHost(h string) error {
-	if !tunnel.ValidHostname(h) || h != strings.ToLower(h) {
+	if !validLowerHost(h) {
 		return fmt.Errorf("%q is not a lower-case host name", h)
 	}
 	if domainOf(rt.domains, h) == "" {
@@ -329,14 +347,15 @@ func (f *Frontend) putConfig(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "the config could not be read: " + err.Error()})
 		return
 	}
-	rt, err := f.compile(doc)
+	c, err := f.compile(doc)
 	if err != nil {
 		log.Printf("kelso-gw: refused a config: %v", err)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	rt := c.rt
 	f.swap(rt)
-	f.certs.manage(rt.certNames, rt.dnsTokens)
+	f.certs.manage(rt.certNames, c.dnsTokens)
 	f.tunnels.kick()
 	f.domains.kick()
 	writeJSON(w, http.StatusOK, map[string]int64{"revision": rt.revision})
