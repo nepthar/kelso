@@ -114,6 +114,7 @@ class Gateway:
     self.frontend = frontend.Frontend(config.link_key, transport=frontend_transport)
     self.lookups = lookups.Lookups(**(lookups_with or {}))
     self._pushing = asyncio.Lock()
+    self._looking = asyncio.Lock()
     # The names the relay was last told it may carry.
     self._carried: list[str] | None = None
     self.visitor = visitor.build_visitor(self)
@@ -181,11 +182,12 @@ class Gateway:
     return probes, names, bool(desired["relay"])
 
   async def look_up(self) -> None:
-    # Twice: the CA's name is one answer, and its records are asked with it.
-    for _ in range(2):
-      status = self.frontend.status or {}
-      asked = self.lookups.questions(status, *self._asked(self._desired()))
-      await self.lookups.look(asked)
+    async with self._looking:
+      # Twice: the CA's name is one answer, and its records are asked with it.
+      for _ in range(2):
+        status = self.frontend.status or {}
+        asked = self.lookups.questions(status, *self._asked(self._desired()))
+        await self.lookups.look(asked)
     # Against what was sent, not what was found before: a new ACME account
     # in the frontend's status changes the answer with nothing looked up.
     if (self._desired()["relay"] or {}).get("names") != self._carried:
@@ -212,10 +214,13 @@ class Gateway:
       for name in names:
         caa = self.lookups.caa(status, name)
         text = "ok" if caa["state"] == "ok" else caa["problem"] or "not checked yet"
-        # A name the frontend has not been given yet, or is not to have.
+        # A name the frontend has not been given yet, or is not to have. Its
+        # certificate is the frontend's to report, once it has the name.
         held = {
           "certificate": "ready",
-          "relay": "pending" if text == "ok" else "not sent until its CAA check passes",
+          "relay": "not sent to the frontend yet"
+          if text == "ok"
+          else "not sent until its CAA check passes",
         }
         rows.append({"name": name} | held | sent.get(name, {}) | {"caa": text})
       status["relay"] = status["relay"] | {"names": rows}

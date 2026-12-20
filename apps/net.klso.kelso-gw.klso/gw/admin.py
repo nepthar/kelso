@@ -1226,6 +1226,11 @@ def build_admin(gw) -> FastAPI:
           f"The sign-in host would be {host}, which is one of this gateway's "
           "domains. Remove that domain first."
         )
+      if name != store.sign_in_domain and (app := routes.by_host(host)):
+        raise ValueError(
+          f"The sign-in host would be {host}, which is routed to {app.name}. "
+          "Remove that route first."
+        )
     except ValueError as e:
       return _settings_page(request, str(e), 400)
     if name != store.sign_in_domain:

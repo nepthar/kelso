@@ -460,6 +460,16 @@ func TestRelayCarriesOnlyNamedNames(t *testing.T) {
 	if !w.f.routing.Load().offered["held.example.com"] {
 		t.Error("a held name is no longer offered")
 	}
+	// A relay that sends a held name anyway is not believed.
+	rt := w.f.routing.Load()
+	if rt.admits(&visit{via: "relay", host: "held.example.com"}) || !rt.admits(&visit{via: "relay", host: "open.example.com"}) {
+		t.Error("relayed visitors are not admitted by the names the relay may carry")
+	}
+	doc.Relay.Names = nil
+	w.mustPush(doc)
+	if !admit(w.f.routing.Load()).Close {
+		t.Error("the relay gate is open with no name for the relay to carry")
+	}
 	doc.Relay.Names = []string{"elsewhere.example.com"}
 	if code, body := w.push(doc); code != 400 || !strings.Contains(fmt.Sprint(body), "not a name offered to the internet") {
 		t.Errorf("a relay name that is not offered: %d %v", code, body)

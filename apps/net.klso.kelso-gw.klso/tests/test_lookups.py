@@ -177,7 +177,9 @@ def test_a_record_that_cannot_be_read_is_unknown_not_wrong():
     asyncio.run(found.look([question]))
     return found._found[question]["state"]
 
-  assert state("servfail.test") == "unknown" and state("cname.ok.test") == "unknown"
+  assert state("servfail.test") == "unknown"
+  # An alias is the operator's to change, as a missing record is.
+  assert state("cname.ok.test") == "wrong"
   assert state("none.test") == "wrong" and state("ok.test") == "ok"
 
 
@@ -287,7 +289,10 @@ def test_what_is_asked_follows_the_relay_the_ca_and_the_account():
   assert found.questions({"self_signed": True}, probes, [], True) == dns_only
   asked = found.questions(status, probes, ["a.example.com"], True)
   assert asked == [*dns_only, ("issuer", ACME_DIRECTORY)]
-  assert found.caa(status, "a.example.com")["state"] == "unknown"
+  # The CA's name is only not looked up yet: nothing is wrong.
+  assert found.caa(status, "a.example.com") == {"state": "", "problem": ""}
+  row = found.domain(status, "example.com", "home.example.com", True)
+  assert row["caa_record"] == "" and row["web_dns"]["name"] == ""
   asyncio.run(found.look(asked))
   asked = found.questions(status, probes, ["a.example.com"], True)
   assert asked[3:] == [

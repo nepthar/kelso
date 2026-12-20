@@ -389,17 +389,6 @@ func (c *certs) status() (string, []certStatus) {
 	return account, out
 }
 
-func (c *certs) acmeAccount() string {
-	c.mu.Lock()
-	if c.magic == nil {
-		c.mu.Unlock()
-		return ""
-	}
-	storage, issuer := c.storage, c.issuer
-	c.mu.Unlock()
-	return readAccount(storage, issuer)
-}
-
 // readAccount is the URL of the ACME account certmagic stored for this email.
 // It is read each time: certmagic replaces an account the CA has forgotten,
 // and other emails' accounts stay in storage.

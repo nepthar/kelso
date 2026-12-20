@@ -43,10 +43,10 @@ type admission struct {
 	Close bool `json:"close"`
 }
 
-// With nothing offered to the internet, relayed visitors are closed, never
+// With no name for the relay to carry, relayed visitors are closed, never
 // merely left without a name.
 func admit(rt *routing) admission {
-	if len(rt.offered) == 0 {
+	if len(rt.relayNames) == 0 {
 		return admission{Close: true}
 	}
 	return admission{Limit: rt.relayLimit}

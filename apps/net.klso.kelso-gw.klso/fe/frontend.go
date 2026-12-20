@@ -336,10 +336,12 @@ func (rt *routing) admits(v *visit) bool {
 	switch {
 	case v.via == "direct":
 		return v.origin == "lan" || rt.directInternet
-	case v.via == "web" && rt.connectors[v.sni] == nil:
-		return false
+	case v.via == "web":
+		return rt.connectors[v.sni] != nil && rt.offered[v.host]
 	}
-	return rt.offered[v.host]
+	// Offered is not enough: the relay carries only the names it was given.
+	_, carried := slices.BinarySearch(rt.relayNames, v.host)
+	return carried
 }
 
 func (r *route) locked(v *visit, now time.Time) bool {

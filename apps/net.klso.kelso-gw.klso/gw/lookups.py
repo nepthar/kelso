@@ -78,7 +78,7 @@ async def lan_addresses(name: str) -> list[str]:
 
 def caa_identity(directory: str) -> str:
   """The name CAA records use for the CA, from its ACME directory."""
-  with urllib.request.urlopen(directory, timeout=30) as response:
+  with urllib.request.urlopen(directory, timeout=ANSWER_SECONDS) as response:
     meta = json.loads(response.read(1 << 20)).get("meta") or {}
   identities = meta.get("caaIdentities") or [""]
   return identities[0].strip()
@@ -209,7 +209,7 @@ async def check_caa(ask, name: str, issuer: str, account: str) -> None:
     except Unread as e:
       raise Unread(f"CAA lookup for {node} failed, so {name} is refused: {e}") from e
     if alias := _alias(node, answer):
-      raise Unread(f"CAA lookup for {node} failed, so {name} is refused: {alias}")
+      raise Wrong(f"CAA lookup for {node} failed, so {name} is refused: {alias}")
     records = [
       rdata
       for rrset in answer.answer
@@ -228,11 +228,11 @@ async def check_caa(ask, name: str, issuer: str, account: str) -> None:
       )
   issue, issuewild = [], []
   for rdata in records:
-    tag = rdata.tag.decode().lower()
+    tag = rdata.tag.decode(errors="replace").lower()
     if tag == "issue":
-      issue.append(rdata.value.decode())
+      issue.append(rdata.value.decode(errors="replace"))
     elif tag == "issuewild":
-      issuewild.append(rdata.value.decode())
+      issuewild.append(rdata.value.decode(errors="replace"))
     elif rdata.flags & 128 and tag != "iodef":
       raise Wrong(
         f"CAA at {node} has the unknown critical property {_quoted(tag)}, which "
@@ -281,11 +281,12 @@ class Lookups:
     self._due: dict[tuple, float] = {}
 
   def _ca(self, status: dict) -> tuple[str, str, str]:
-    """The CA's CAA name and the gateway's account with it, or why not."""
+    """The CA's CAA name and the gateway's account with it, or why not. With
+    no name and no problem, the CA's name is not looked up yet."""
     account, directory = status.get("acme_account"), status.get("acme_directory")
     if not account or not directory:
       return "", "", NO_ACCOUNT
-    issuer = self._found.get(("issuer", directory), {"problem": NO_ACCOUNT})
+    issuer = self._found.get(("issuer", directory), {})
     return issuer.get("name", ""), account, issuer.get("problem", "")
 
   def caa(self, status: dict, name: str) -> dict:
@@ -311,7 +312,7 @@ class Lookups:
       return asked
     asked.append(("issuer", directory))
     issuer, account, problem = self._ca(status)
-    if not problem:
+    if issuer:
       asked += [("caa", name, issuer, account) for name in sorted({*domains, *offered})]
     return asked
 
@@ -363,11 +364,11 @@ class Lookups:
     """What Settings shows for one domain."""
     caa = self.caa(status, name) if relay else {"state": "", "problem": ""}
     issuer, account, problem = self._ca(status)
-    blank = {"name": probe, "addresses": [], "error": ""}
+    blank = {"name": "", "addresses": [], "error": ""}
     return {
       "caa": caa["state"],
       "caa_problem": caa["problem"],
-      "caa_record": "" if problem else record(name, issuer, account),
+      "caa_record": record(name, issuer, account) if issuer else "",
       "web_dns": self._found.get(("web", probe), blank),
       "lan_dns": self._found.get(("lan", probe), blank),
     }

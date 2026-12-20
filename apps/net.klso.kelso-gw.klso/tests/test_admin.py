@@ -1682,6 +1682,29 @@ def test_a_domain_under_another_takes_no_route_from_it(
   assert refused.status_code == 400 and "sign-in host would be home.other.org" in (
     refused.text
   )
+  # Or a name already routed to an app, which would answer in its place.
+  store.delete_domain("home.other.org")
+  assert put("home.other.org", "other.org").status_code == 200
+  refused = admin.post("/admin/settings/sign-in-domain", data={"name": "other.org"})
+  assert refused.status_code == 400 and "which is routed to" in refused.text
+  assert store.sign_in_domain == "example.com"
+
+
+def test_a_new_domain_is_looked_up_once_and_says_so_until_then(
+  gateway, admin, fake_dns
+):
+  admin.post("/admin/domains", data={"name": "other.org", "token": "t"})
+  page = admin.get("/admin/settings").text
+  assert "Not looked up yet" in page and "No address" not in page
+  fake_dns.asked.clear()
+
+  async def both():
+    await asyncio.gather(gateway.look_up(), gateway.look_up())
+
+  # The gateway's two loops both look as it starts.
+  asyncio.run(both())
+  assert len(fake_dns.asked) == len(set(fake_dns.asked))
+  assert "No address" in admin.get("/admin/settings").text
 
 
 def test_a_new_sign_in_domain_signs_every_browser_out(gateway, admin):
