@@ -7,14 +7,12 @@ network_mode = "open"
 run_group    = "network"
 
 [config]
-domain        = { desc = "Your domain, such as apps.example.com" }
 acme_email    = { desc = "Let's Encrypt writes here before a certificate expires" }
-dns_provider  = { default = "cloudflare", desc = "Who hosts the domain's DNS. Known: cloudflare" }
-dns_api_token = { secret = true, desc = "A token from the DNS provider that may edit the domain's records" }
+dns_provider  = { default = "cloudflare", desc = "Who hosts your domains' DNS. Known: cloudflare" }
 admin_password = { secret = true, desc = "The password for the admin page" }
 
 [adv_config]
-auth_subdomain = { default = "home", desc = "Where visitors sign in and find their apps: home.<domain>" }
+auth_subdomain = { default = "home", desc = "Where visitors sign in and find their apps: home.<sign-in domain>" }
 api_token      = { secret = true, default = "auto", desc = "Used by kelso to manage routes on this gateway" }
 # Docker Desktop on macOS cannot carry a socket into a container: set
 # `sign_in_port = N` under [kelsod] in config.toml and this to
@@ -26,8 +24,8 @@ link_key      = { secret = true, default = "auto", desc = "Lets the gateway's tw
 [volumes]
 gw         = { kind = "app", src = "gw", desc = "The gateway service" }
 venv       = { kind = "temp", desc = "virtual env, dependencies" }
-data       = { kind = "data", desc = "gateway.db: routes, accounts and sessions" }
-acme       = { kind = "data", desc = "The domain's certificates and their Let's Encrypt account" }
+data       = { kind = "data", desc = "gateway.db: domains and their DNS tokens, routes, accounts and sessions" }
+acme       = { kind = "data", desc = "Each domain's certificates and their Let's Encrypt account" }
 admin_cert = { kind = "temp", desc = "The admin page's self-signed certificate" }
 fe         = { kind = "app", src = "fe", desc = "The frontend's Go source" }
 fe_bin     = { kind = "data", desc = "The frontend, compiled from fe, and a hash of what it was compiled from" }
@@ -61,7 +59,6 @@ tmpfs       = ["/tmp"]
 KELSO_GATEWAY_SOCKET   = "${conn.sign_in.socket}"
 KELSO_GATEWAY_API      = "${sign_in_api_address}"
 KELSO_APP_SOCKET       = "${conn.app.socket}"
-GW_DOMAIN              = "${domain}"
 GW_AUTH_SUBDOMAIN      = "${auth_subdomain}"
 GW_ADMIN_PASSWORD      = "${admin_password}"
 GW_LINK_KEY            = "${link_key}"
@@ -102,11 +99,9 @@ healthcheck = ["/fe/bin/frontend", "healthcheck"]
 
 [run.proxy.env]
 GW_LINK_KEY       = "${link_key}"
-GW_DOMAIN         = "${domain}"
 GW_ACME_EMAIL     = "${acme_email}"
 GW_ACME_CA        = "${acme_ca}"
 GW_DNS_PROVIDER   = "${dns_provider}"
-CF_DNS_API_TOKEN  = "${dns_api_token}"
 GW_CONTROLLER     = "http://main:8000"
 GW_ADMIN          = "http://main:8001"
 # Go collects garbage harder as it nears this, so the frontend stays under

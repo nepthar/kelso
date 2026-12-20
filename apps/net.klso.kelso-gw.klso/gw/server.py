@@ -42,7 +42,6 @@ ICON_HEADERS = {
 @dataclass
 class Config:
   data_dir: Path
-  domain: str
   auth_label: str = "home"
   api_token: str = ""
   admin_password: str = ""
@@ -58,7 +57,6 @@ class Config:
   def from_env(cls) -> "Config":
     return cls(
       data_dir=Path(os.environ.get("GW_DATA", "/data")),
-      domain=os.environ.get("GW_DOMAIN", "").strip().lower(),
       auth_label=os.environ.get("GW_AUTH_SUBDOMAIN", "").strip().lower() or "home",
       api_token=os.environ.get("GW_API_TOKEN", ""),
       admin_password=os.environ.get("GW_ADMIN_PASSWORD", ""),
@@ -74,10 +72,6 @@ class Config:
   def db_path(self) -> Path:
     return self.data_dir / "gateway.db"
 
-  @property
-  def auth_host(self) -> str:
-    return f"{self.auth_label}.{self.domain}"
-
 
 class Gateway:
   def __init__(self, config: Config, *, kelsod_transport=None, frontend_transport=None):
@@ -85,7 +79,7 @@ class Gateway:
     self.store = db.Store(config.db_path)
     if not self.store.settings.get("relay_key"):
       self.store.new_relay_key()
-    self.routes = apps.RouteCache(self.store, config.domain)
+    self.routes = apps.RouteCache(self.store)
     self.kelsod = apps.Kelsod(
       self.store,
       socket_path=config.socket_path,
@@ -118,6 +112,21 @@ class Gateway:
     self._icon_fills = Shared()
     self.app_icon = lambda app_id: apps.app_icon(config.app_socket, app_id)
 
+  # Empty until a domain is added: then nothing signs in at the gateway.
+  @property
+  def auth_host(self) -> str:
+    domain = self.store.sign_in_domain
+    return f"{self.config.auth_label}.{domain}" if domain else ""
+
+  # What the gateway keeps a host name for, if anything.
+  def reserved(self, host: str) -> str:
+    if host == self.auth_host:
+      return "the sign-in host"
+    label, _, domain = host.partition(".")
+    if domain == self.store.sign_in_domain and self.store.is_connector(label):
+      return "a web gateway"
+    return ""
+
   async def icon_response(self, app_id: str) -> Response:
     found = None
     # This host's kelsod only knows its own apps.
@@ -135,8 +144,8 @@ class Gateway:
     desired = frontend.config_document(
       self.routes.loaded(),
       self.store.access,
-      self.config.domain,
-      self.config.auth_host,
+      self.store.domains,
+      self.auth_host,
       self.store.settings,
       self.store.connectors(),
       rules.active(self.store),
@@ -191,7 +200,9 @@ class Gateway:
     if not self.frontend.unreachable:
       rules.settle(self)
       known = self.frontend.status or {}
-      self.metrics.sample_relay(time.time(), known.get("relay"), known.get("blocked", 0))
+      self.metrics.sample_relay(
+        time.time(), known.get("relay"), known.get("blocked", 0)
+      )
 
   async def follow_frontend(self) -> None:
     while True:

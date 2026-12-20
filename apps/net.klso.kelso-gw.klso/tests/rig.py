@@ -28,7 +28,6 @@ control_host, control_port = rig["RIG_CONTROL"].split(":")
 frontend.CONTROL = (control_host, int(control_port))
 cfg = server.Config(
   data_dir=Path(rig["RIG_DATA"]),
-  domain="example.com",
   api_token=rig["RIG_API_TOKEN"],
   admin_password=rig["RIG_PASSWORD"],
   link_key=rig["RIG_LINK_KEY"],
@@ -37,6 +36,7 @@ cfg = server.Config(
 with contextlib.redirect_stdout(io.StringIO()):
   db.migrate(cfg.db_path)
 gw = server.Gateway(cfg)
+gw.store.put_domain("example.com", "rig-dns-token")
 gw.store.set_host_token(cfg.api_token)
 app_host, app_port = rig["RIG_APP"].split(":")
 gated = {"kind": None, "header_names": [], "accounts": [], "login_paths": ["/login"]}
@@ -47,10 +47,17 @@ for name, auth, internet, sign_in in (
 ):
   app = f"net.klso.{name}"
   gw.store.put_route(
-    name, app, cfg.domain, app_host, int(app_port), "http", sign_in, "kelso"
+    f"{name}.example.com",
+    app,
+    "example.com",
+    app_host,
+    int(app_port),
+    "http",
+    sign_in,
+    "kelso",
   )
-  gw.store.set_auth(app, f"{name}.{cfg.domain}", auth)
-  gw.store.set_internet(app, f"{name}.{cfg.domain}", internet, auth)
+  gw.store.set_auth(app, f"{name}.example.com", auth)
+  gw.store.set_internet(app, f"{name}.example.com", internet, auth)
 rig_account = asyncio.run(
   gw.store.add_domain_account("rig", "Rig", rig["RIG_PASSWORD"])
 )

@@ -53,7 +53,11 @@ def matches(when: dict, r: dict) -> bool:
 
 # The conditions of `when` that r meets, by name.
 def met(when: dict, r: dict) -> list[str]:
-  return [key for key in when if key != "path_is" and matches({key: when[key], "path_is": when.get("path_is")}, r)]
+  return [
+    key
+    for key in when
+    if key != "path_is" and matches({key: when[key], "path_is": when.get("path_is")}, r)
+  ]
 
 
 def shows(show: str, r: dict) -> bool:
@@ -72,6 +76,10 @@ class FakeFrontend:
     self.certificates: list[dict] = []
     self.acme_account = ""
     self.caa_record = ""
+    # What /status says of every domain: its CAA check and where DNS points.
+    self.caa = ""
+    self.web_dns: list[str] = []
+    self.lan_dns: list[str] = []
     self.self_signed = False
     self.relay: dict | None = None
     # What /status says of each rule: hits and last.
@@ -107,7 +115,24 @@ class FakeFrontend:
         "started_at": "2026-12-15T10:00:00Z",
         "acme_account": self.acme_account,
         "certificates": self.certificates,
-        "caa_record": self.caa_record,
+        "domains": [
+          {
+            "name": d["name"],
+            "caa": self.caa,
+            "caa_record": self.caa_record,
+            "web_dns": {
+              "name": f"home.{d['name']}",
+              "addresses": self.web_dns,
+              "error": "",
+            },
+            "lan_dns": {
+              "name": f"home.{d['name']}",
+              "addresses": self.lan_dns,
+              "error": "",
+            },
+          }
+          for d in (self.config or {}).get("domains", [])
+        ],
         "self_signed": self.self_signed,
         "relay": self.relay,
         "blocked": sum(r.get("hits") or 0 for r in self.rules),
@@ -124,7 +149,9 @@ class FakeFrontend:
       if not when and not rows:
         return 400, {"error": "a rule needs at least one condition"}
       seen = [
-        r for r in self.requests if r["blockable"] and shows(payload.get("show", "all"), r)
+        r
+        for r in self.requests
+        if r["blockable"] and shows(payload.get("show", "all"), r)
       ][-(rows or 1000) :]
       hit = [r for r in seen if when and matches(when, r)]
       found = {
@@ -171,6 +198,9 @@ class FakeFrontend:
     return 404, {"error": "not found"}
 
 
+DNS_TOKEN = "test-dns-token"
+
+
 @pytest.fixture
 def fake_frontend():
   return FakeFrontend()
@@ -180,13 +210,13 @@ def fake_frontend():
 def gateway(tmp_path, fake_frontend):
   cfg = Config(
     data_dir=tmp_path,
-    domain="example.com",
     api_token="test-api-token",
     admin_password=ADMIN_PASSWORD,
     link_key=LINK_KEY,
   )
   db.migrate(cfg.db_path)
   gw = Gateway(cfg, kelsod_transport=default_kelsod, frontend_transport=fake_frontend)
+  gw.store.put_domain("example.com", DNS_TOKEN)
   gw.store.set_host_token(cfg.api_token)
   gw.throttle.limits = dict.fromkeys(Kind, 3)
   # A random salt would put two of a test's visitors in one bin now and then.
@@ -197,7 +227,7 @@ def gateway(tmp_path, fake_frontend):
 
 def add_mealie(gw: Gateway, auth: bool = True):
   gw.store.put_route(
-    "mealie",
+    "mealie.example.com",
     "net.klso.mealie",
     "example.com",
     "127.0.0.1",
@@ -212,7 +242,14 @@ def add_mealie(gw: Gateway, auth: bool = True):
 
 def add_wiki(gw: Gateway, auth: bool = True):
   gw.store.put_route(
-    "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", None, "kelso"
+    "wiki.example.com",
+    "net.klso.wiki",
+    "example.com",
+    "10.0.0.5",
+    41004,
+    "http",
+    None,
+    "kelso",
   )
   if not auth:
     gw.store.set_auth("net.klso.wiki", "wiki.example.com", False)

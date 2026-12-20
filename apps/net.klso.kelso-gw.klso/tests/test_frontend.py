@@ -22,7 +22,7 @@ def test_startup_with_no_apps_sends_the_sign_in_host_and_direct_internet_off(
   asyncio.run(gateway.sync_frontend())
   assert fake_frontend.config == {
     "revision": 1,
-    "domain": "example.com",
+    "domains": [{"name": "example.com", "dns_token": "test-dns-token"}],
     "auth_host": "home.example.com",
     "direct_internet": False,
     "hosts": [],
@@ -58,7 +58,14 @@ def test_an_open_app_is_asked_about_only_for_its_logins(
   gateway, fake_frontend, sign_in, ask, internet
 ):
   gateway.store.put_route(
-    "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", sign_in, "kelso"
+    "wiki.example.com",
+    "net.klso.wiki",
+    "example.com",
+    "10.0.0.5",
+    41004,
+    "http",
+    sign_in,
+    "kelso",
   )
   gateway.store.set_auth("net.klso.wiki", "wiki.example.com", False)
   gateway.store.set_internet("net.klso.wiki", "wiki.example.com", internet, False)
@@ -122,10 +129,10 @@ def test_a_refusal_is_shown_where_the_change_was_made_and_not_resent(
   assert "keeps what it had" not in admin.get("/admin/status").text
 
   fake_frontend.down = True
-  deleted = api.delete("/api/routes/mealie")
+  deleted = api.delete("/api/routes/mealie.example.com")
   assert deleted.status_code == 200
   assert "did not answer" in gateway.frontend.error
-  assert gateway.store.route("mealie") is None
+  assert gateway.store.route("mealie.example.com") is None
   asyncio.run(gateway.sync_frontend())
   fake_frontend.down = False
   asyncio.run(gateway.sync_frontend())
@@ -171,7 +178,14 @@ def test_a_route_stored_under_the_sign_in_name_is_left_out(
   gateway, fake_frontend, admin
 ):
   gateway.store.put_route(
-    "home", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", None, "kelso"
+    "home.example.com",
+    "net.klso.wiki",
+    "example.com",
+    "10.0.0.5",
+    41004,
+    "http",
+    None,
+    "kelso",
   )
   add_mealie(gateway)
   asyncio.run(gateway.push())
@@ -322,10 +336,8 @@ def test_a_background_job_that_fails_ends_the_controller(gateway):
 
 
 def test_config_from_env_normalizes_auth_subdomain(monkeypatch):
-  monkeypatch.setenv("GW_DOMAIN", " Example.COM ")
   monkeypatch.setenv("GW_AUTH_SUBDOMAIN", " Home ")
-  cfg = server.Config.from_env()
-  assert cfg.auth_host == "home.example.com"
+  assert server.Config.from_env().auth_label == "home"
 
 
 @pytest.mark.parametrize(

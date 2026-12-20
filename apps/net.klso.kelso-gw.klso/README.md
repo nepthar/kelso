@@ -3,8 +3,8 @@
 One HTTPS proxy for every app's routes, on ports 80 and 443, that can ask
 visitors to sign in before they reach an app. A kelso gateway provider
 (`kind = "kelso_gw"`): assign an app's route to it and the app answers at
-`https://<name>.<domain>`, with one wildcard certificate from Let's Encrypt by
-DNS-01.
+`https://<name>.<domain>`, with a wildcard certificate for each of your
+domains from Let's Encrypt by DNS-01.
 
 Two containers, and a one-shot. `proxy` is the frontend, a small Go program
 in `fe/`: it holds the certificates, tells the LAN from the internet, and
@@ -21,16 +21,25 @@ volume. The two trust each other by `link_key`, which kelso makes.
 
 ## Set it up
 
-DNS-01 proves you control the domain by writing a DNS record, so no port has
+DNS-01 proves you control a domain by writing a DNS record, so no port has
 to be open to the internet and the domain can be one you use only on your own
 network. The certificate covers `<domain>` and `*.<domain>`. The domain's DNS
 must be hosted at Cloudflare, the only provider kelso-gw knows.
 
 ```bash
 kelso load kelso-gw
-kelso config kelso-gw --edit     # domain, acme_email, dns_provider, dns_api_token, admin_password
+kelso config kelso-gw --edit     # acme_email, dns_provider, admin_password
 kelso start kelso-gw
-kelso route add-provider home --kind kelso_gw   # domain: yours
+```
+
+The gateway starts with no domain and serves only its admin page. Open it
+(`kelso routes kelso-gw` shows where), and on Settings choose **Add domain**:
+the domain's name and [a Cloudflare token for its zone](#a-dns-token-for-one-zone).
+The Domains card then shows its certificate arriving. Then tell kelso to send
+routes there:
+
+```bash
+kelso route add-provider home --kind kelso_gw   # domain: the one you added
 kelso config <app> route.main=home
 kelso restart <app>
 ```
@@ -57,13 +66,49 @@ another machine: a name, an address, a port and http or https. Over https the
 destination's certificate is not checked. A name may be nested, such as
 `tv.media`; kelso-gw gets a `*.media.<domain>` certificate for it.
 
+### Several domains
+
+Add domain again for each further domain, each with its own token. Every
+domain gets its own certificates, and a name under any of them can have
+routes. For kelso's apps, add one gateway provider per domain, all to this
+gateway: `kelso route add-provider journal --kind kelso_gw` with the second
+domain, and assign routes to whichever you mean.
+
+- **One domain provides sign-in.** The first you add, or the one chosen as
+  **Sign-in domain** on Settings. Visitors sign in at `home.<that domain>`,
+  and only names under it can have the auth gateway. A browser keeps a sign-in
+  for one domain only, so the gateway cannot carry it to another.
+- **Names under any other domain are open.** The gateway forwards their
+  requests and shows them on Live, and that is all: anyone who can reach the
+  name reaches the app. Local Routes says so in place of the Auth gateway
+  switch. Such a route starts on your network only, like every route. Its
+  **Internet** switch is then the one control the gateway has over it, so
+  turn that on only for an app with a sign-in of its own, or none to need.
+- **An app's `[sign_in.<route>]` does nothing there.** The gateway signs no
+  one in to it and passes it no identity header. Its login paths still count
+  toward a lockdown, and rules, lockdowns and the relay's filters work the
+  same on every domain.
+- **Changing the sign-in domain** signs every visitor out, takes the auth
+  gateway from names under the old one and changes each web gateway's Origin
+  Server Name. It is refused while a name with both Auth gateway and Internet
+  on would be left open to the internet.
+- **A domain is removed only when no route uses it.** Remove its routes first.
+- **Upgrading from a gateway whose domain was in `kelso config`:** add that
+  domain again with Add domain. Nothing is served until you do. Its routes,
+  their settings and its stored certificates are kept and come back with it.
+
 ### A DNS token for one zone
 
-`dns_api_token` is a Cloudflare API token. The frontend uses it to look up the
-zone's id and to write a `_acme-challenge` TXT record whenever it gets or
-renews the certificate, about every 60 days. Make one that reaches only the
-zone holding `<domain>`: for `apps.example.com` that is `example.com`, so the
-token can change every record in `example.com`.
+Each domain has a Cloudflare API token, entered with Add domain. The frontend
+uses it to look up the zone's id and to write a `_acme-challenge` TXT record
+whenever it gets or renews the certificate, about every 60 days. Make one that
+reaches only the zone holding the domain: for `apps.example.com` that is
+`example.com`, so the token can change every record in `example.com`.
+
+The token is kept in `gateway.db`, in the gateway's `data` volume, as the relay
+key is: not in kelso's encrypted config, so a backup of that volume holds it,
+and whoever has the admin password can replace it but never read it back.
+Entering a domain that is already there, with a new token, replaces its token.
 
 In Cloudflare's dashboard, under My Profile, API Tokens, Create Token, start
 from the "Edit zone DNS" template or from scratch, and give it:
@@ -75,14 +120,12 @@ from the "Edit zone DNS" template or from scratch, and give it:
 - **TTL:** none, or remember to make a new token before it ends: renewals
   fail without one.
 
-Cloudflare shows the token once. Paste it into `kelso config kelso-gw
---edit`. kelso-gw has not yet been tried with a token limited to a single
-zone. If the certificate fails, the Status page and `kelso logs kelso-gw`
-say why.
+Cloudflare shows the token once. Paste it into Add domain. If the certificate
+fails, the Domains card on Settings and `kelso logs kelso-gw` say why.
 
 ### Your own network
 
-To use the domain on your own network, point `<domain>` and `*.<domain>` at
+To use a domain on your own network, point `<domain>` and `*.<domain>` at
 the kelso host's LAN address, in public DNS or your network's own DNS (see
 [split DNS](#at-home-dns-picks-the-way-in)). Some routers refuse public names
 that resolve to private addresses ("DNS rebinding protection"); their DNS
@@ -134,12 +177,13 @@ before raising the limit.
    the latest release and installs a non-root service. Settings also has a
    Docker alternative. Use only one. For an unreleased gateway, build the
    matching checkout as described in [Bouncer's README](fe/bouncer/README.md#running-the-relay).
-2. Enter the gateway domain there and Save. On each connection the gateway
-   looks up `_bouncer-check.<domain>` through the public DNS servers it uses
-   for CAA and connects on UDP 43010. To dial a specific machine
-   instead, enter `host:port` (for example, `203.0.113.7:43010`).
-3. Add the CAA record Settings then shows to the domain's DNS, and remove any
-   other. Whoever controls the machine public DNS points at could otherwise
+2. Enter one of the gateway's domains there and Save. On each connection the
+   gateway looks up `_bouncer-check.<that domain>` through the public DNS
+   servers it uses for CAA and connects on UDP 43010. To dial a specific
+   machine instead, enter `host:port` (for example, `203.0.113.7:43010`).
+   One relay carries every domain: it routes by name.
+3. For each domain with a name to publish, add the CAA record Settings shows
+   under Certificates to that domain's DNS, and remove any other. Whoever controls the machine public DNS points at could otherwise
    get a certificate for your names; with the record, only this gateway's ACME
    account can. In Cloudflare's DNS form, enter the domain as Name, pick
    `Only allow specific hostnames` (`issue`), and paste the text inside the
@@ -149,8 +193,8 @@ before raising the limit.
 4. In Cloudflare, under SSL/TLS, Edge Certificates, turn **Universal SSL** off
    for the domain. While it is on, Cloudflare answers with CAA records of its
    own beside yours, and every name is refused.
-5. Point public DNS at the relay: `*.<domain>` as an A record, and AAAA if it
-   has IPv6, both "DNS only", not proxied. Keep [your own network's
+5. Point public DNS at the relay: `*.<domain>` for each such domain as an A
+   record, and AAAA if it has IPv6, both "DNS only", not proxied. Keep [your own network's
    DNS](#at-home-dns-picks-the-way-in) answering with this host's address.
 6. On Internet Routes, turn on **Internet** for each route to publish. Nothing is offered
    to the relay before that.
@@ -161,8 +205,12 @@ no relay visitor gets through. Anyone with the key can take
 over the relay and publish any name. The gateway checks certificates and CAA
 before it sends names to the relay.
 
-Settings summarizes certificates, CAA and the relay for the domain. Only
-names that need attention appear underneath, each with a reason. Turning
+The Domains card on Settings has a row for each domain: whether its
+certificate is ready, whether its CAA record is in public DNS, where public
+DNS and this gateway's own resolver point one of its names, and whether the
+relay carries any of them. The resolver the gateway asks may not be the one
+your devices use, so check LAN DNS from a device when it matters. Under Relay,
+only names that need attention appear, each with a reason. Turning
 a route's Internet switch off
 withdraws its name and ends the connections it has open from the internet.
 
@@ -175,7 +223,7 @@ does not trust a relay's word for it.
 
 New web gateway, on Settings, makes a name that identifies your tunnel, and
 shows what to type into Cloudflare: the service, and an **Origin Server Name**
-under the tunnel's TLS settings. Give the tunnel a public hostname for each route
+under the tunnel's TLS settings, a name under the sign-in domain. Give the tunnel a public hostname for each route
 with its Internet switch on, and one for the sign-in host. Connecting it
 publishes nothing by itself. Treat the Origin Server Name as a secret: a
 visitor who knows it can claim any address from the internet, never the LAN.
@@ -356,7 +404,10 @@ Each route's **auth gateway** switch, on for a new route:
   has one.
 - **on**: a visitor must sign in with a domain account granted the app.
 
-A domain account is a username and password for the whole domain, with a
+Only a route under the [sign-in domain](#several-domains) has the switch. A
+route under any other domain is always open.
+
+A domain account is a username and password for the whole sign-in domain, with a
 **grant** for each app it may open: "grant johnny access to jellyfin as
 family". One domain account can be `steve` in one app and `family` in
 another. A grant with no account lets the visitor through to the app's own
@@ -377,13 +428,13 @@ the app from the sign-in host signs them in again.
 
 ## What a visitor sees
 
-A visitor to an app whose auth gateway is on is sent to `https://home.<domain>`,
+A visitor to an app whose auth gateway is on is sent to `https://home.<sign-in domain>`,
 signs in with a domain account, and lands in the app. A sign-in ends after
 14 days without a visit. An app with no grant says that no one can sign in to it yet.
 
 The sign-in host's front page shows:
 
-- **Signed out**: "Welcome to `<domain>`" (changed under Settings) and the
+- **Signed out**: "Welcome to `<sign-in domain>`" (changed under Settings) and the
   username and password form.
 - **Signed in**: a card for each granted app. Settings,
   beside Sign out, has its name, email and password, and every browser it is

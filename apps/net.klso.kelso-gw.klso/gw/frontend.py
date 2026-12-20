@@ -34,7 +34,7 @@ class Refused(RuntimeError): ...
 def config_document(
   loaded_apps,
   access,
-  domain: str,
+  domains: dict[str, str],
   auth_host: str,
   settings: dict,
   connectors,
@@ -62,8 +62,11 @@ def config_document(
           "internet": allowed.internet and not settings.get("internet_off"),
         }
       )
+  sign_in_domain = auth_host.partition(".")[2]
   return {
-    "domain": domain,
+    "domains": [
+      {"name": name, "dns_token": token} for name, token in sorted(domains.items())
+    ],
     "auth_host": auth_host,
     "direct_internet": bool(settings.get("direct_internet"))
     and not settings.get("internet_off"),
@@ -72,10 +75,11 @@ def config_document(
     "connectors": [
       {
         "name": c["name"],
-        "server_name": f"{c['label']}.{domain}",
+        "server_name": f"{c['label']}.{sign_in_domain}",
         "address_header": CONNECTOR_ADDRESS,
       }
       for c in connectors
+      if sign_in_domain
     ],
     "rules": rules,
     "lockdowns": lockdowns,

@@ -91,13 +91,14 @@ class _FakeKelsoGw:
       return _resp(
         200,
         {
-          "domain": self.domain,
+          "domains": [self.domain],
+          "sign_in_domain": self.domain,
           "auth_subdomain": self.auth_subdomain,
           "routes": list(self.routes.values()),
         },
       )
     if path.startswith("/api/routes/"):
-      sub = path.removeprefix("/api/routes/")
+      sub = path.removeprefix("/api/routes/").removesuffix("." + self.domain)
       if method == "PUT":
         if sub == self.auth_subdomain:
           return _resp(
@@ -229,7 +230,7 @@ def test_start_pushes_route_with_sign_in_metadata_and_no_secrets(host, monkeypat
   token = _ok(host, "secret", "reveal", GATEWAY_APP, "api_token").strip()
   put = next(c for c in fake.calls if c[0] == "PUT")
 
-  assert put[1] == "/api/routes/recipes"
+  assert put[1] == "/api/routes/recipes.home.example"
   assert put[3] == f"Bearer {token}"
   assert put[2] == {
     "app": RECIPES,
@@ -316,9 +317,10 @@ def test_validate_reports_domain_mismatch(host, monkeypatch):
 
   errors = get_gateway_provider(_ctx(host), "home").validate()
 
-  assert len(errors) == 1
-  assert "other.example" in errors[0]
-  assert "home.example" in errors[0]
+  assert errors == [
+    f"{GATEWAY_APP} does not serve 'home.example'; add the domain on its admin "
+    "page, under Settings"
+  ]
 
 
 def test_start_publishes_an_assigned_route_whose_record_names_no_provider(
@@ -338,7 +340,7 @@ def test_start_publishes_an_assigned_route_whose_record_names_no_provider(
   _ok(host, "restart", RECIPES)
 
   assert [path for method, path, *_ in fake.calls if method == "PUT"] == [
-    "/api/routes/recipes"
+    "/api/routes/recipes.home.example"
   ]
 
 

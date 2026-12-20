@@ -108,12 +108,12 @@ def build_visitor(gw) -> FastAPI:
     return await call_next(request)
 
   def _is_auth_host(request: Request) -> bool:
-    return app_web.dev_mode or apps.norm_host(request.url.hostname) == cfg.auth_host
+    return app_web.dev_mode or apps.norm_host(request.url.hostname) == gw.auth_host
 
   def _not_our_form(request: Request):
     if not _is_auth_host(request):
       return Response(status_code=404)
-    if not app_web.same_origin(request, apps.origin(cfg.auth_host)):
+    if not app_web.same_origin(request, apps.origin(gw.auth_host)):
       return app_web.message(request, "This form was sent from another site.", 403)
     return None
 
@@ -131,7 +131,7 @@ def build_visitor(gw) -> FastAPI:
   def _to_sign_in(request: Request, app: apps.App, ret: str) -> RedirectResponse:
     state = request.cookies.get(app_web.state_cookie) or secrets.token_urlsafe(24)
     query = urlencode({"app": app.id, "return": ret, "state": db.digest(state)})
-    url = f"{apps.origin(cfg.auth_host)}/sign-in?{query}"
+    url = f"{apps.origin(gw.auth_host)}/sign-in?{query}"
     response = RedirectResponse(url, status_code=302)
     web.set_cookie(response, app_web.state_cookie, state, web.STATE_SECONDS)
     return response
@@ -351,7 +351,7 @@ def build_visitor(gw) -> FastAPI:
       ret=ret,
       state=state,
       error=error,
-      domain=cfg.domain,
+      domain=store.sign_in_domain,
     )
 
   def _unauthorized(request, app, session):
@@ -492,7 +492,7 @@ def build_visitor(gw) -> FastAPI:
       request,
       "home.html",
       status,
-      domain=cfg.domain,
+      domain=store.sign_in_domain,
       welcome=store.settings["welcome"],
       error=error,
     )
@@ -505,7 +505,7 @@ def build_visitor(gw) -> FastAPI:
       status,
       settings=settings,
       domain_account=store.domain_account(aid),
-      domain=cfg.domain,
+      domain=store.sign_in_domain,
       cards=_app_cards(store.grants_of(aid), web.from_lan(request)),
       sessions=store.domain_account_sessions(aid),
       this_session=session["id"],
@@ -554,7 +554,7 @@ def build_visitor(gw) -> FastAPI:
       return _home(request, error, status)
 
     address = web.client_address(request)
-    name = username.strip().lower().removesuffix("@" + cfg.domain)
+    name = username.strip().lower().removesuffix("@" + store.sign_in_domain)
     attempt = "domain sign-in %s address=%s domain_account=%s"
     started = time.monotonic()
     try:
