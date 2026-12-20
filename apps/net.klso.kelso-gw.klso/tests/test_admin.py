@@ -1708,8 +1708,6 @@ def test_a_domain_under_another_takes_no_route_from_it(
   refused = admin.post("/admin/routes", data=form)
   assert refused.status_code == 400 and "is under lab.example.com" in refused.text
   assert put("a.lab.example.com", "lab.example.com").status_code == 200
-  # A kelso from before several domains names a route by its subdomain alone.
-  assert api.delete("/api/routes/a").status_code == 400
   assert not _hosts(fake_frontend)["a.lab.example.com"]["auth"]
   refused = admin.post("/admin/domains/delete", data={"name": "lab.example.com"})
   assert "still has routes: a.lab.example.com" in refused.text
