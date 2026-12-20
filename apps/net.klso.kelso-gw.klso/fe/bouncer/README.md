@@ -5,6 +5,9 @@ hostname from a visitor's TLS hello on TCP 443 and forwards the original bytes
 to the gateway. The gateway holds the certificates and checks CAA. TCP 80
 redirects only published names.
 
+For DNS, CAA and publishing a route, start with the [gateway's setup guide](../../README.md#through-a-bouncer-relay).
+This page covers the VPS and the tests you can run on it.
+
 ## Running the relay
 
 On a dedicated Linux VPS with systemd 250 or newer, use the systemd command
@@ -27,8 +30,7 @@ with this machine's host key in `/etc/credstore.encrypted/bouncer-key`.
 systemd supplies the credential at startup. The relay runs under a dynamic
 UID with only the capability to bind low ports. The service has a 128 MiB
 memory limit and no swap allowance for the default 256 slots. Raise the
-memory limit too if you increase `-slots`. Check the service and its logs with
-`systemctl status bouncer` and `sudo journalctl -u bouncer`.
+memory limit too if you increase `-slots`. Then [check the service](#checking-the-service).
 
 To upgrade without changing the key, build the new binary and run
 `./install.sh --keep-key`. To rotate, choose **New key** in Settings and run
@@ -47,6 +49,27 @@ normally go out every five seconds when there is activity. Use `-refusals N`
 (0 to 1024) to change the sample limit. Zero sends only counters. The counters
 include every refusal even when the sample fills or a report fails.
 
+### Checking the service
+
+```sh
+systemctl is-enabled bouncer
+systemctl is-active bouncer
+systemctl show bouncer -p DynamicUser -p CapabilityBoundingSet -p MemoryMax -p MemorySwapMax
+sudo ss -lntup | grep bouncer
+sudo journalctl -u bouncer -n 20
+```
+
+Expect the bind capability alone, TCP 80 and 443, UDP 43010 unless changed,
+128 MiB and zero swap. A listening process shows only that the service
+started. Check the tunnel under **Settings → Relay**, then open a published
+app from outside your LAN to test the whole path. A name the gateway says
+the relay carries has been sent to the connected relay. That does not show
+that public DNS or the VPS's firewall lets a visitor reach it.
+
+On a replacement VPS, run setup again with the gateway's key: the encrypted
+credential on disk works only on the machine that made it. If the key may
+have leaked, choose **New key** first. Keep the Docker command private too.
+
 ## Who gets in
 
 Home decides, in every State it sends, with `limit` and `close`. A State
@@ -62,6 +85,18 @@ The relay applies the smaller of the limit and its `-slots`, and reports it as
 `limit` beside `slots`. Lowering the limit below the number connected ends
 nobody. The gateway sends Close when no route has Internet on, and applies the
 same decision itself to the connections the relay hands it.
+
+Set the limit under **Settings → Relay**. With none set, the gateway asks for
+1,024 and the relay clamps that to its slots. A connection kept after the
+limit drops can carry more requests until it closes. Close also stops the
+redirects on TCP 80. A limit of 0 and a full relay still redirect published
+names.
+
+The relay applies address and hostname filters early. The gateway enforces
+every rule again itself, including those too many or too specific to send,
+and admits a visitor from the relay only for a name it told the relay to
+carry. A visitor on this path always counts as from the internet. A relay can
+report a wrong address or wrong counters. It cannot sign anyone in.
 
 ## Changing a decision
 

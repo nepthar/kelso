@@ -106,7 +106,9 @@ there.
 `./check.sh docker` runs tests in real containers, without kelso's own install.
 GitHub does not run it, so run it here before a pull request.
 `tests/test_gateway_containers.py` starts kelso-gw's units as its manifest
-gives them, and the relay with the command Settings shows. One visitor is at home
+gives them, and the relay with the Docker command Settings shows. For the
+recommended systemd service, follow the [VPS checks](../apps/net.klso.kelso-gw.klso/fe/bouncer/README.md#checking-the-service)
+separately. One visitor is at home
 and one on a separate "internet" network. It covers the build unit, users and
 read-only mounts, both commands' flags, kelso's own gateway client, the Internet
 switch, rules at home and at the relay, replacing the key and a restart. The

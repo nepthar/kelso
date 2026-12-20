@@ -44,10 +44,11 @@ kelso config <app> route.main=home
 kelso restart <app>
 ```
 
-The app is now at `https://<its subdomain>.<domain>`, behind its auth
-gateway: no one gets in until you grant it to a domain
-account on the admin page, or turn its auth gateway off. An app routed here
-before the auth gateway was on by default keeps it off.
+The app now answers at `https://<its subdomain>.<domain>`. A new hostname
+under the sign-in domain starts with its auth gateway on and Internet off: no
+one gets in until you grant it to a domain account on the admin page, or turn
+its auth gateway off. A port the app publishes separately still has only the
+app's own security.
 
 kelso-gw's access card shows two DANGER items. `kelso.sign_in` lets it ask
 kelsod to start app sign-ins for apps whose bundle declares
@@ -177,7 +178,9 @@ decides. On Docker Desktop every visitor looks like this.
 A relay is a small public machine, such as a cheap VPS, that passes visitors
 to this gateway through a tunnel the gateway dials out. No port is opened at
 home, it works behind CGNAT, and HTTPS still ends here: the relay sees names,
-addresses and how much traffic, never what is in it.
+addresses and how much traffic, never what is in it. Its port 80 only
+redirects to HTTPS. While the relay is down, the household still reaches apps
+directly, as long as your own network's DNS points at this host.
 
 We recommend a dedicated VPS with **512 MiB of RAM** for the default
 256 simultaneous visitor connections. See [Bouncer's memory measurements](fe/bouncer/README.md#relay-memory-and-capacity)
@@ -228,6 +231,9 @@ record needs changing, and each hour after. Under Relay,
 only names that need attention appear, each with a reason. Turning
 a route's Internet switch off
 withdraws its name and ends the connections it has open from the internet.
+A name the relay carries has been sent to the connected relay, which does
+not show that a visitor can reach it: open the app from outside your network
+before sharing its link.
 
 A visitor through a relay is always from the internet, whatever address the
 relay reports. An address of a private network is passed to apps as
@@ -419,7 +425,9 @@ Each route's **auth gateway** switch, on for a new route:
 
 - **off**: visitors pass straight to the app, and to its own sign-in if it
   has one.
-- **on**: a visitor must sign in with a domain account granted the app.
+- **on**: a visitor's browser must sign in with a domain account granted the
+  app. The route's **Public & login** paths and an app's own token checks
+  still let requests through without it.
 
 Only a route under the [sign-in domain](#several-domains) has the switch. A
 route under any other domain is always open.
