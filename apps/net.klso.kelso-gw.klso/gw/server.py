@@ -16,6 +16,7 @@ import app_sessions
 import check
 import db
 import frontend
+import lookups
 import metrics
 import rules
 import throttle
@@ -74,7 +75,14 @@ class Config:
 
 
 class Gateway:
-  def __init__(self, config: Config, *, kelsod_transport=None, frontend_transport=None):
+  def __init__(
+    self,
+    config: Config,
+    *,
+    kelsod_transport=None,
+    frontend_transport=None,
+    lookups_with=None,
+  ):
     self.config = config
     self.store = db.Store(config.db_path)
     if not self.store.settings.get("relay_key"):
@@ -104,7 +112,10 @@ class Gateway:
       theme=lambda: self.store.settings.get("theme"),
     )
     self.frontend = frontend.Frontend(config.link_key, transport=frontend_transport)
+    self.lookups = lookups.Lookups(**(lookups_with or {}))
     self._pushing = asyncio.Lock()
+    # The names the relay was last told it may carry.
+    self._carried: list[str] | None = None
     self.visitor = visitor.build_visitor(self)
     self.admin = admin.build_admin(self)
     self.metrics_app = metrics.build_metrics(self)
@@ -142,8 +153,9 @@ class Gateway:
     async with self._icon_slots:
       return await asyncio.to_thread(self.app_icon, app_id)
 
-  async def _push_locked(self, resync: bool = False) -> str:
-    desired = frontend.config_document(
+  def _desired(self) -> dict:
+    status = self.frontend.status or {}
+    return frontend.config_document(
       self.routes.loaded(),
       self.store.access,
       self.store.domains,
@@ -153,7 +165,65 @@ class Gateway:
       self.store.connectors(),
       rules.active(self.store),
       self.lockdowns.app_deadlines(),
+      carried=lambda name: self.lookups.caa(status, name)["state"] == "ok",
     )
+
+  def _asked(self, desired: dict) -> tuple[dict[str, str], list[str], bool]:
+    """What lookups is asked about: each domain with the name looked up for
+    it, the names offered to the internet, and whether a relay is set."""
+    hosts = [h["host"] for h in desired["hosts"]]
+    probes = {}
+    for domain in self.store.domains:
+      probes[domain] = lookups.probe(domain, hosts, self.store.domain_of)
+      if self.store.signs_in(self.auth_host) and domain == self.store.sign_in_domain:
+        probes[domain] = self.auth_host
+    names = frontend.offered(desired["hosts"], desired["auth_host"])
+    return probes, names, bool(desired["relay"])
+
+  async def look_up(self) -> None:
+    # Twice: the CA's name is one answer, and its records are asked with it.
+    for _ in range(2):
+      status = self.frontend.status or {}
+      asked = self.lookups.questions(status, *self._asked(self._desired()))
+      await self.lookups.look(asked)
+    # Against what was sent, not what was found before: a new ACME account
+    # in the frontend's status changes the answer with nothing looked up.
+    if (self._desired()["relay"] or {}).get("names") != self._carried:
+      await self.push()
+
+  async def follow_lookups(self) -> None:
+    while True:
+      await self.look_up()
+      await asyncio.sleep(5)
+
+  def known(self) -> dict:
+    """The frontend's status, with what lookups found: the frontend knows
+    nothing of DNS, nor of a name the relay is not to carry."""
+    status = dict(self.frontend.status or {})
+    desired = self._desired()
+    probes, names, relay = self._asked(desired)
+    status["domains"] = [
+      {"name": d} | self.lookups.domain(status, d, probes[d], relay)
+      for d in sorted(probes)
+    ]
+    if status.get("relay"):
+      sent = {n["name"]: n for n in status["relay"].get("names") or []}
+      rows = []
+      for name in names:
+        caa = self.lookups.caa(status, name)
+        text = "ok" if caa["state"] == "ok" else caa["problem"] or "not checked yet"
+        # A name the frontend has not been given yet, or is not to have.
+        held = {
+          "certificate": "ready",
+          "relay": "pending" if text == "ok" else "not sent until its CAA check passes",
+        }
+        rows.append({"name": name} | held | sent.get(name, {}) | {"caa": text})
+      status["relay"] = status["relay"] | {"names": rows}
+    return status
+
+  async def _push_locked(self, resync: bool = False) -> str:
+    desired = self._desired()
+    self._carried = (desired["relay"] or {}).get("names")
     before = self.frontend.error
     problem = await asyncio.to_thread(self.frontend.push, desired, resync)
     # The page shown next reads the status: let it show what was just taken.
@@ -208,6 +278,9 @@ class Gateway:
       )
 
   async def follow_frontend(self) -> None:
+    # So that the first config sent names what the relay may carry.
+    await asyncio.to_thread(self.frontend.refresh_status)
+    await self.look_up()
     while True:
       await self.sync_frontend()
       await asyncio.sleep(2)
@@ -250,7 +323,12 @@ async def serve(gw: Gateway, ports=(8000, 8001, 8002), host: str = "0.0.0.0") ->
   async with asyncio.TaskGroup() as tasks:
     background = [
       tasks.create_task(job)
-      for job in (gw.follow_frontend(), gw.metrics.run(), gw.sessions.run())
+      for job in (
+        gw.follow_frontend(),
+        gw.follow_lookups(),
+        gw.metrics.run(),
+        gw.sessions.run(),
+      )
     ]
     await asyncio.gather(*(server.serve() for server in servers))
     for job in background:

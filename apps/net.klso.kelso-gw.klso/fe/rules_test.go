@@ -413,7 +413,7 @@ func TestPreviewAgreesWithEnforcement(t *testing.T) {
 }
 
 func TestRulesAtTheRelay(t *testing.T) {
-	w := newWays(t, map[string][]string{"example.com": {goodCAA}})
+	w := newWays(t)
 	doc := w.doc("open.example.com", "tlsapp.example.com")
 	doc.Rules = []ruleDoc{
 		{ID: "r-relayed", When: whenDoc{Addresses: []string{"127.0.0.1"}, Hosts: []string{"tlsapp.example.com", "lanonly.example.com"}}},

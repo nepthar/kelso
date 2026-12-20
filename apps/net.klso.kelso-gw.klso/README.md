@@ -102,13 +102,13 @@ domain, and assign routes to whichever you mean.
   cannot be added while such a name is already routed under the other
   domain. Remove that route first, then add it under the new domain.
 - **A domain is removed only when no route uses it.** Remove its routes first.
-- **Upgrading from a gateway whose domain was in `kelso config`:** add that
-  domain again with Add domain, before any other, so that it is the sign-in
-  domain. Nothing is served until you do. Its routes, their settings and its
-  stored certificates are kept and come back with it; until then Local
-  Routes lists them under Waiting for a domain. Update kelso at the same
-  time on every host that sends this gateway routes, a `kelso_gw_remote`
-  host included: an older kelso cannot add or remove a route here.
+- **Upgrading from a gateway whose domain was in `kelso config`** is done by
+  hand, and its routes start over. Update kelso on every host that sends this
+  gateway routes, a `kelso_gw_remote` host included. Add the domain again
+  with Add domain, before any other, so that it is the sign-in domain: its
+  stored certificates are used. Restart each app so kelso sends its routes
+  again, and add manual routes again. Each route's switches come back with
+  its name.
 
 ### A DNS token for one zone
 
@@ -223,8 +223,8 @@ certificate is ready, whether its CAA record is in public DNS, where public
 DNS and this gateway's own resolver point one of its names, and whether the
 relay carries any of them. The resolver the gateway asks may not be the one
 your devices use, so check LAN DNS from a device when it matters. The card is
-not live: the gateway looks again when a domain or its routes change, each
-minute while a lookup fails or a record needs changing, and each hour after. Under Relay,
+not live: the gateway looks again each minute while a lookup fails or a
+record needs changing, and each hour after. Under Relay,
 only names that need attention appear, each with a reason. Turning
 a route's Internet switch off
 withdraws its name and ends the connections it has open from the internet.
@@ -554,6 +554,27 @@ Cloudflare in front of it, or reach it only over a VPN.
 - **Browser hardening:** HSTS and the usual response headers.
 
 ## Working on it
+
+### What the frontend does, and what the gateway does
+
+The gateway is two programs. The frontend (`fe/`, Go) is everything a
+connection passes through, and is kept small so it can be read whole. The
+gateway service (`gw/`, Python) decides, remembers and shows.
+
+- **The frontend** ends TLS, routes by host name, asks the gateway service
+  whether a visitor is signed in, applies rules, turns visitors away under
+  load, carries the relay's tunnel and counts what it served. It also gets
+  and renews the certificates, because it holds their keys. It keeps nothing
+  between restarts but those certificates, and looks up one thing in DNS:
+  where the relay is.
+- **The gateway service** holds every setting, serves the admin and sign-in
+  pages, and sends the frontend its whole configuration. Anything that asks
+  the outside world a question on a timer is its job: it checks each name's
+  CAA record and tells the frontend which names the relay may carry, and it
+  looks up where each domain's names point for the Domains card.
+
+When adding something, put it in the gateway service unless it must happen
+on every connection or needs a certificate's key.
 
 The gateway and kelso-ui share the Jinja setup, document, frame, centered
 card, component macros, styles, icons, themes, fonts and scripts for

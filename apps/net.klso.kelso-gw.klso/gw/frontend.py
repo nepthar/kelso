@@ -41,7 +41,9 @@ def config_document(
   connectors,
   rules: list[dict],
   lockdowns: dict[str, str],
+  carried=lambda name: False,
 ) -> dict:
+  """`carried` is whether the relay may be sent a name: lookups decides."""
   hosts = []
   for app in loaded_apps.values():
     for route in app.routes.values():
@@ -63,6 +65,10 @@ def config_document(
           "internet": allowed.internet and not settings.get("internet_off"),
         }
       )
+  hosts.sort(key=lambda h: h["host"])
+  relay = relay_document(settings)
+  if relay:
+    relay["names"] = [name for name in offered(hosts, auth_host) if carried(name)]
   return {
     "domains": [
       {"name": name, "dns_token": token} for name, token in sorted(domains.items())
@@ -70,8 +76,8 @@ def config_document(
     "auth_host": auth_host,
     "direct_internet": bool(settings.get("direct_internet"))
     and not settings.get("internet_off"),
-    "hosts": sorted(hosts, key=lambda h: h["host"]),
-    "relay": relay_document(settings),
+    "hosts": hosts,
+    "relay": relay,
     "connectors": [
       {
         "name": c["name"],
@@ -84,6 +90,15 @@ def config_document(
     "rules": rules,
     "lockdowns": lockdowns,
   }
+
+
+def offered(hosts: list[dict], auth_host: str) -> list[str]:
+  """The names served to the internet: hosts with Internet on, and the
+  sign-in host when one of them uses it."""
+  names = {h["host"] for h in hosts if h["internet"]}
+  if any(h["internet"] and h["auth"] for h in hosts):
+    names.add(auth_host)
+  return sorted(names)
 
 
 def relay_document(settings: dict) -> dict | None:

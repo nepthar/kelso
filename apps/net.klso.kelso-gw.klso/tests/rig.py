@@ -15,6 +15,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.parent / "gw"))
 
 import db  # noqa: E402
+import dns.message  # noqa: E402
+import dns.rrset  # noqa: E402
 import frontend  # noqa: E402
 import server  # noqa: E402
 import uvloop  # noqa: E402
@@ -35,7 +37,25 @@ cfg = server.Config(
 # It prints an empty table for every migration.
 with contextlib.redirect_stdout(io.StringIO()):
   db.migrate(cfg.db_path)
-gw = server.Gateway(cfg)
+
+
+# Public DNS for the rig: example.com's CAA record, and no addresses.
+async def ask(node, kind):
+  answer = dns.message.make_response(dns.message.make_query(node, kind))
+  if (node, kind) == ("example.com", "CAA"):
+    answer.answer.append(
+      dns.rrset.from_text(
+        "example.com.", 300, "IN", "CAA", f'0 issue "{rig["RIG_CAA"]}"'
+      )
+    )
+  return answer
+
+
+async def lan(name):
+  return []
+
+
+gw = server.Gateway(cfg, lookups_with={"ask": ask, "lan": lan})
 gw.store.put_domain("example.com", "rig-dns-token")
 gw.store.set_host_token(cfg.api_token)
 app_host, app_port = rig["RIG_APP"].split(":")

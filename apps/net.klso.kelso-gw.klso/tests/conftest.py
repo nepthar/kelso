@@ -1,4 +1,6 @@
+import asyncio
 import ipaddress
+import json
 import sys
 import time
 from collections import Counter
@@ -10,7 +12,10 @@ sys.path.append(str(Path(__file__).resolve().parents[3] / "shared-ui"))
 sys.path.insert(0, str(Path(__file__).parent.parent / "gw"))
 
 import db  # noqa: E402
+import dns.message  # noqa: E402
+import dns.rrset  # noqa: E402
 import frontend  # noqa: E402
+import lookups  # noqa: E402
 from server import Config, Gateway  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
 from throttle import Kind  # noqa: E402
@@ -64,6 +69,52 @@ def shows(show: str, r: dict) -> bool:
   return show == "all" or (r["status"] in (401, 403, 421, 429)) == (show == "denied")
 
 
+ACME_DIRECTORY = "https://acme.test/directory"
+ACME_ACCOUNT = "https://acme.test/acct/7"
+CA = "letsencrypt.org"
+GOOD_CAA = f"{CA}; validationmethods=dns-01; accounturi={ACME_ACCOUNT}"
+
+
+class FakeDNS:
+  """Public DNS and the home's own resolver, as lookups asks them."""
+
+  def __init__(self):
+    # Issue values by name; a string is why that name's servers do not answer.
+    self.caa: dict[str, list[str] | str] = {}
+    self.web: dict[str, list[str]] = {}
+    self.lan: dict[str, list[str]] = {}
+    self.asked: list[tuple[str, str]] = []
+
+  async def ask(self, node, kind):
+    self.asked.append((node, kind))
+    answer = dns.message.make_response(dns.message.make_query(node, kind))
+    if kind == "CAA":
+      found = self.caa.get(node, [])
+      if isinstance(found, str):
+        raise lookups.Unread(found)
+      records = [f"0 issue {json.dumps(value)}" for value in found]
+    else:
+      records = [a for a in self.web.get(node, []) if (":" in a) == (kind == "AAAA")]
+    if records:
+      answer.answer.append(dns.rrset.from_text(f"{node}.", 300, "IN", kind, *records))
+    return answer
+
+  async def lan_addresses(self, name):
+    self.asked.append((name, "lan"))
+    return self.lan.get(name, [])
+
+  def with_(self) -> dict:
+    return {"ask": self.ask, "lan": self.lan_addresses, "identity": lambda _: CA}
+
+
+def look(gw) -> None:
+  """Reads the frontend's status and asks DNS afresh, as the gateway's loops
+  would in time."""
+  gw.lookups._due.clear()
+  asyncio.run(gw.sync_frontend())
+  asyncio.run(gw.look_up())
+
+
 class FakeFrontend:
   """The frontend's control API, as the contract describes it."""
 
@@ -75,12 +126,6 @@ class FakeFrontend:
     self.down = False
     self.certificates: list[dict] = []
     self.acme_account = ""
-    self.caa_record = ""
-    # What /status says of every domain: its CAA check and where DNS points.
-    self.caa = ""
-    self.caa_problem = ""
-    self.web_dns: list[str] = []
-    self.lan_dns: list[str] = []
     self.self_signed = False
     self.relay: dict | None = None
     # What /status says of each rule: hits and last.
@@ -116,25 +161,7 @@ class FakeFrontend:
         "started_at": "2026-12-15T10:00:00Z",
         "acme_account": self.acme_account,
         "certificates": self.certificates,
-        "domains": [
-          {
-            "name": d["name"],
-            "caa": self.caa,
-            "caa_problem": self.caa_problem,
-            "caa_record": self.caa_record,
-            "web_dns": {
-              "name": f"home.{d['name']}",
-              "addresses": self.web_dns,
-              "error": "",
-            },
-            "lan_dns": {
-              "name": f"home.{d['name']}",
-              "addresses": self.lan_dns,
-              "error": "",
-            },
-          }
-          for d in (self.config or {}).get("domains", [])
-        ],
+        "acme_directory": "" if self.self_signed else ACME_DIRECTORY,
         "self_signed": self.self_signed,
         "relay": self.relay,
         "blocked": sum(r.get("hits") or 0 for r in self.rules),
@@ -209,7 +236,12 @@ def fake_frontend():
 
 
 @pytest.fixture
-def gateway(tmp_path, fake_frontend):
+def fake_dns():
+  return FakeDNS()
+
+
+@pytest.fixture
+def gateway(tmp_path, fake_frontend, fake_dns):
   cfg = Config(
     data_dir=tmp_path,
     api_token="test-api-token",
@@ -217,7 +249,12 @@ def gateway(tmp_path, fake_frontend):
     link_key=LINK_KEY,
   )
   db.migrate(cfg.db_path)
-  gw = Gateway(cfg, kelsod_transport=default_kelsod, frontend_transport=fake_frontend)
+  gw = Gateway(
+    cfg,
+    kelsod_transport=default_kelsod,
+    frontend_transport=fake_frontend,
+    lookups_with=fake_dns.with_(),
+  )
   gw.store.put_domain("example.com", DNS_TOKEN)
   gw.store.set_host_token(cfg.api_token)
   gw.throttle.limits = dict.fromkeys(Kind, 3)

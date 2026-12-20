@@ -144,14 +144,14 @@ def _url_host(hostname: str) -> str:
 
 # The first of a relayed name's facts that keeps it from visitors, in words.
 def _relay_problem(name: dict) -> str:
-  if name["certificate"] == "waiting":
-    return "waiting for its certificate"
-  if name["certificate"] != "ready":
-    return f"no certificate: {name['certificate']}"
   if name["caa"] == "not checked yet":
     return "its CAA record is not checked yet"
   if name["caa"] != "ok":
     return name["caa"]
+  if name["certificate"] == "waiting":
+    return "waiting for its certificate"
+  if name["certificate"] != "ready":
+    return f"no certificate: {name['certificate']}"
   return "" if name["relay"] == "accepted" else name["relay"]
 
 
@@ -517,7 +517,7 @@ def build_admin(gw) -> FastAPI:
 
   def _internet_now(now):
     return _internet(
-      {} if gw.frontend.unreachable else gw.frontend.status or {},
+      {} if gw.frontend.unreachable else gw.known(),
       store.settings,
       gw.metrics.relay_graph(now),
       gw.metrics.day,
@@ -659,7 +659,7 @@ def build_admin(gw) -> FastAPI:
   def _ways_in(loaded_apps) -> dict[str, tuple[list[str], list[str]]]:
     if store.settings.get("internet_off"):
       return {}
-    relay = (gw.frontend.status or {}).get("relay") or {}
+    relay = gw.known().get("relay") or {}
     relay_err = "" if relay.get("connected") else (relay.get("error") or "")
     offered = {}
     for n in relay.get("names") or []:
@@ -708,9 +708,7 @@ def build_admin(gw) -> FastAPI:
       routed=sum(len(a.routes) for a in loaded_apps.values()),
       left=[]
       if web
-      else sorted(
-        (store.apps_with_access() | set(counts)) - set(loaded_apps)
-      ),
+      else sorted((store.apps_with_access() | set(counts)) - set(loaded_apps)),
       auth_host=gw.auth_host,
       signs_in=store.signs_in,
       ways_in=_ways_in(loaded_apps) if web else {},
@@ -1032,7 +1030,7 @@ def build_admin(gw) -> FastAPI:
     return ((gw.frontend.status or {}).get("relay") or {}).get("slots") or 1024
 
   def _settings_page(request, error="", status=200, new_key="", relay_address=None):
-    known = gw.frontend.status or {}
+    known = gw.known()
     self_signed = bool(known.get("self_signed"))
     saved_relay = store.settings.get("relay_address", "")
     raw_relay_status = known.get("relay")

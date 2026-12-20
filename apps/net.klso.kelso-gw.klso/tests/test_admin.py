@@ -8,12 +8,15 @@ import db
 import frontend
 import pytest
 from conftest import (
+  ACME_ACCOUNT,
   ADMIN_PASSWORD,
+  GOOD_CAA,
   MEALIE_SIGN_IN,
   add_mealie,
   add_wiki,
   assert_our_cookie,
   by_admin_port,
+  look,
 )
 from page_checks import check_page
 from starlette.testclient import TestClient
@@ -1069,14 +1072,12 @@ def test_the_route_api_refuses_a_check_header_the_gateway_sends(api):
   ],
 )
 def test_the_relay_is_set_by_its_address(gateway, admin, fake_frontend, address, kept):
-  fake_frontend.caa_record = 'example.com. CAA 0 issue "letsencrypt.org"'
-  asyncio.run(gateway.sync_frontend())
   fake_frontend.config = None
   sent = admin.post("/admin/settings/relay", data={"address": address})
   assert gateway.store.settings.get("relay_address") == kept
   if kept is not None:
     key = gateway.store.settings["relay_key"]
-    relay = {"address": kept, "key": key} if kept else None
+    relay = {"address": kept, "key": key, "names": []} if kept else None
     assert sent.status_code == 303 and fake_frontend.config["relay"] == relay
     return
   assert sent.status_code == 400 and "A relay address" in sent.text
@@ -1159,7 +1160,7 @@ def test_a_web_gateway_gets_a_server_name_no_route_can_take(
   assert admin.post("/admin/routes", data=form).is_redirect
 
 
-def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend):
+def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend, fake_dns):
   add_mealie(gateway)
   add_wiki(gateway)
   gateway.store.set_internet("net.klso.mealie", "mealie.example.com", True, False)
@@ -1171,53 +1172,42 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend):
   assert 'class="protection unlocked"' in routes
   assert 'class="protection locked"' in routes
 
-  fake_frontend.caa_record = 'example.com. CAA 0 issue "letsencrypt.org; x=<y>"'
-  asyncio.run(gateway.sync_frontend())
-  assert "x=&lt;y&gt;" not in admin.get("/admin/settings").text
+  account = "https://acme.test/acct/<7>"
+  good = GOOD_CAA.replace(ACME_ACCOUNT, account)
+  fake_frontend.acme_account = account
+  look(gateway)
+  assert "acct/&lt;7&gt;; " not in admin.get("/admin/settings").text
   admin.post("/admin/settings/relay", data={"address": "r.test:4443"})
   admin.post("/admin/web-gateways", data={"name": "cloudflare"})
+  # Only the names the gateway lets the relay carry are the frontend's to
+  # report on: wiki's CAA record keeps it back.
+  fake_dns.caa = {"mealie.example.com": [good], "home.example.com": [good]}
   fake_frontend.relay = {
     "address": "r.test:4443",
     "connected": False,
     "since": "",
     "error": "the relay refused <b>us</b>",
     "names": [
-      {
-        "name": "mealie.example.com",
-        "certificate": "ready",
-        "caa": "ok",
-        "relay": "accepted",
-      },
-      {
-        "name": "wiki.example.com",
-        "certificate": "ready",
-        "caa": "wiki.example.com has no CAA record; add <it>",
-        "relay": "pending",
-      },
+      {"name": "mealie.example.com", "certificate": "ready", "relay": "accepted"},
       {
         "name": "home.example.com",
         "certificate": "waiting",
-        "caa": "not checked yet",
         "relay": "not sent until its certificate is ready",
-      },
-      {
-        "name": "x.example.com",
-        "certificate": "ready",
-        "caa": "CAA lookup for x.example.com failed",
-        "relay": "not sent until its CAA check passes",
       },
     ],
   }
-  fake_frontend.caa = "wrong"
-  fake_frontend.caa_problem = "example.com has no CAA record; add <rec>"
-  asyncio.run(gateway.sync_frontend())
+  look(gateway)
+  assert fake_frontend.config["relay"]["names"] == [
+    "home.example.com",
+    "mealie.example.com",
+  ]
   page = check_page(admin, "/admin/settings").text
   assert "not connected" in page and "the relay refused &lt;b&gt;us&lt;/b&gt;" in page
-  assert "has no CAA record; add &lt;it&gt;" in page and "<it>" not in page
-  assert "x=&lt;y&gt;" in page and "only this gateway's ACME account" in page
+  assert "wiki.example.com has no CAA record" in page
+  assert "acct/&lt;7&gt;" in page and "only this gateway's ACME account" in page
   assert 'status attention"><span class="mark"></span>Waiting' in page
   assert 'status danger"><span class="mark"></span>Not in place' in page
-  assert "add &lt;rec&gt;" in page and "1</span> name carried" in page
+  assert "add example.com. CAA 0 issue" in page and "1</span> name carried" in page
   assert "home.example.com</b> — waiting for its certificate" in page
   assert "mealie.example.com</b>" not in page
 
@@ -1233,12 +1223,14 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend):
   page = admin.get("/admin/settings").text
   assert "connected" in page and "2026-12-15T09:58:00Z" not in page
   fake_frontend.relay["names"] = fake_frontend.relay["names"][:1]
-  fake_frontend.caa, fake_frontend.web_dns = "ok", ["203.0.113.7"]
+  fake_dns.caa = {"example.com": [good]}
+  fake_dns.web = {"home.example.com": ["203.0.113.7"]}
   fake_frontend.certificates = [
     {"name": n, "ready": True, "issuer": "CA", "not_after": "2027-03-01", "error": ""}
     for n in ("example.com", "*.example.com")
   ]
-  asyncio.run(gateway.sync_frontend())
+  look(gateway)
+  assert len(fake_frontend.config["relay"]["names"]) == 3
   page = admin.get("/admin/settings").text
   assert 'status ok" title="Until 2027-03-01"><span class="mark"></span>Ready' in page
   assert 'status ok"><span class="mark"></span>Present' in page
@@ -1250,37 +1242,37 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend):
   page = admin.get("/admin/settings").text
   assert '<span class="mark"></span>connecting</span>' in page
   assert "not connected" not in page
-  fake_frontend.relay |= {"connected": False, "error": "no app has it on", "names": []}
-  asyncio.run(gateway.sync_frontend())
-  page = admin.get("/admin/settings").text
-  assert "Nothing is offered to the relay" in page
-  assert "not connected" in page and "No hostname has Internet on" in page
 
-  fake_frontend.caa_record = ""
-  fake_frontend.relay |= {
-    "error": "wrong relay key",
-    "names": [
-      {
-        "name": "mealie.example.com",
-        "certificate": "ready",
-        "caa": "ok",
-        "relay": "pending",
-      }
-    ],
-  }
-  asyncio.run(gateway.sync_frontend())
-  assert (
-    "Waiting for the gateway&#39;s ACME account" in admin.get("/admin/settings").text
-  )
+  # No account yet: no record to show, and no name the relay may carry.
+  fake_frontend.acme_account = ""
+  fake_frontend.relay |= {"error": "wrong relay key", "names": []}
+  look(gateway)
+  assert fake_frontend.config["relay"]["names"] == []
+  page = admin.get("/admin/settings").text
+  assert "Waiting for the gateway&#39;s ACME account" in page
+  assert "mealie.example.com</b> — the gateway&#39;s ACME account is not known" in page
+  fake_frontend.acme_account = account
+  fake_frontend.relay["names"] = [
+    {"name": "mealie.example.com", "certificate": "ready", "relay": "pending"}
+  ]
+  look(gateway)
   routes = admin.get("/admin/web-routes").text
   assert "mealie.example.com: not connected: wrong relay key" in routes
   fake_frontend.relay["address"] = "old.test:4443"
   asyncio.run(gateway.sync_frontend())
   page = admin.get("/admin/settings").text
   assert "wrong relay key" not in page and "has not said how the relay" in page
+
+  fake_frontend.relay |= {"address": "r.test:4443", "error": "no app has it on"}
+  for app in ("mealie", "wiki"):
+    gateway.store.set_internet(f"net.klso.{app}", f"{app}.example.com", False, False)
+  look(gateway)
+  page = admin.get("/admin/settings").text
+  assert "Nothing is offered to the relay" in page
+  assert "not connected" in page and "No hostname has Internet on" in page
   admin.post("/admin/settings/relay", data={"address": ""})
   page = admin.get("/admin/settings").text
-  assert "has not said" not in page and "ACME account" not in page
+  assert "has not said" not in page
 
 
 @pytest.mark.parametrize(

@@ -58,6 +58,9 @@ type relayDoc struct {
 type relayConfig struct {
 	relayDoc
 	Limit *int `json:"limit"`
+	// Names are the offered names the relay may carry: the controller leaves
+	// out any whose CAA records would let the relay get a certificate.
+	Names []string `json:"names"`
 }
 
 // connectorDoc is a web gateway, such as a Cloudflare Tunnel, known by the
@@ -92,6 +95,7 @@ type routing struct {
 	// web gateway: hosts whose app has Internet on, and the sign-in host when
 	// one of them uses it.
 	offered    map[string]bool
+	relayNames []string
 	relay      *relayDoc
 	relayLimit int
 	connectors map[string]*connector // by server name
@@ -221,6 +225,12 @@ func (f *Frontend) compile(doc []byte) (*compiled, error) {
 		if err != nil {
 			return nil, err
 		}
+		for _, name := range c.Relay.Names {
+			if !rt.offered[name] {
+				return nil, fmt.Errorf("relay name %q is not a name offered to the internet", name)
+			}
+		}
+		rt.relayNames = slices.Compact(slices.Sorted(slices.Values(c.Relay.Names)))
 		rt.relay, rt.relayLimit = &relay, tunnel.MaxSlots
 		if limit := c.Relay.Limit; limit != nil {
 			if *limit < 0 || *limit > tunnel.MaxSlots {
@@ -357,7 +367,6 @@ func (f *Frontend) putConfig(w http.ResponseWriter, r *http.Request) {
 	f.swap(rt)
 	f.certs.manage(rt.certNames, c.dnsTokens)
 	f.tunnels.kick()
-	f.domains.kick()
 	writeJSON(w, http.StatusOK, map[string]int64{"revision": rt.revision})
 }
 
@@ -373,12 +382,13 @@ func (f *Frontend) getStatus(w http.ResponseWriter, _ *http.Request) {
 		"revision":     revision,
 		"started_at":   f.startedAt.UTC().Format(time.RFC3339),
 		"acme_account": account,
-		"certificates": list,
-		"self_signed":  f.certs.selfIssued(),
-		"domains":      f.domains.status(rt, account, f.certs.knownIssuer()),
-		"relay":        f.tunnels.status(rt),
-		"rules":        rt.ruleStatuses(),
-		"blocked":      f.blocked.Load(),
+		// With the account, all the controller needs to check CAA records.
+		"acme_directory": f.certs.directory(),
+		"certificates":   list,
+		"self_signed":    f.certs.selfIssued(),
+		"relay":          f.tunnels.status(rt),
+		"rules":          rt.ruleStatuses(),
+		"blocked":        f.blocked.Load(),
 	})
 }
 

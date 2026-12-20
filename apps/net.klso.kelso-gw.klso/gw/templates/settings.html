@@ -76,7 +76,7 @@
   {% endfor %}
   </tbody>
 </table></div>
-<p class="card-body muted">Web DNS is what public DNS answers for the name shown, and LAN DNS what this gateway's own resolver answers, which may not be the one your devices use. Both are looked up again each hour once they answer, and when a domain or its routes change. A domain that still has routes cannot be removed.</p>
+<p class="card-body muted">Web DNS is what public DNS answers for the name shown, and LAN DNS what this gateway's own resolver answers, which may not be the one your devices use. Both are looked up again each hour once they answer. A domain that still has routes cannot be removed.</p>
 {% else %}
 {{ empty("No domain yet, so nothing is served. Add domain starts with a name such as example.com and a Cloudflare API token for it.") }}
 {% endif %}

@@ -3,7 +3,6 @@ package main
 import (
 	"cmp"
 	"context"
-	"errors"
 	"log"
 	"maps"
 	"net"
@@ -15,19 +14,18 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/nepthar/kelso/apps/kelso-gw/fe/caa"
 	"github.com/nepthar/kelso/bouncer/tunnel"
 )
 
 type tunnels struct {
-	certs    *certs
-	resolver *caa.Resolver
-	every    time.Duration
-	log      *log.Logger
-	kicks    chan struct{}
-	serve    func(net.Listener)
-	dropped  func(string, uint64)
-	gate     relayGate
+	certs   *certs
+	lookup  func(context.Context, string) ([]netip.Addr, error)
+	every   time.Duration
+	log     *log.Logger
+	kicks   chan struct{}
+	serve   func(net.Listener)
+	dropped func(string, uint64)
+	gate    relayGate
 
 	current atomic.Pointer[tunnelSnapshot]
 }
@@ -155,28 +153,33 @@ func (l gated) Accept() (net.Conn, error) {
 }
 
 type publication struct {
-	row          relayNameStatus
-	send, lookup bool
+	row  relayNameStatus
+	send bool
 }
 
-type check struct {
-	result  string
-	next    time.Time
-	running bool
-}
+// The relay is found through public resolvers: on a split-DNS LAN the home's
+// own would answer with the gateway itself.
+var publicDNS = []string{"1.1.1.1:53", "8.8.8.8:53", "9.9.9.9:53"}
 
-type checked struct {
-	check  *check
-	result string
+func publicLookup() func(context.Context, string) ([]netip.Addr, error) {
+	var turn atomic.Uint32
+	r := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		// Each try asks the next server.
+		server := publicDNS[int(turn.Add(1))%len(publicDNS)]
+		return (&net.Dialer{}).DialContext(ctx, network, server)
+	}}
+	return func(ctx context.Context, host string) ([]netip.Addr, error) {
+		return r.LookupNetIP(ctx, "ip", host+".")
+	}
 }
 
 func newTunnels(c *certs) *tunnels {
 	return &tunnels{
-		certs:    c,
-		resolver: caa.Public,
-		every:    5 * time.Second,
-		log:      log.New(os.Stderr, "kelso-gw: relay: ", 0),
-		kicks:    make(chan struct{}, 1),
+		certs:  c,
+		lookup: publicLookup(),
+		every:  5 * time.Second,
+		log:    log.New(os.Stderr, "kelso-gw: relay: ", 0),
+		kicks:  make(chan struct{}, 1),
 	}
 }
 
@@ -193,7 +196,7 @@ func (t *tunnels) relayConfig(relay relayDoc) tunnel.Config {
 	// through nothing else.
 	if !strings.Contains(relay.Address, ":") {
 		cfg.Relay = net.JoinHostPort("_bouncer-check."+relay.Address, tunnel.DefaultPort)
-		cfg.LookupIP = t.resolver.LookupIP
+		cfg.LookupIP = t.lookup
 	}
 	return cfg
 }
@@ -203,14 +206,10 @@ func (t *tunnels) open() bool {
 }
 
 func (t *tunnels) run(ctx context.Context, routing *atomic.Pointer[routing]) {
-	results := make(chan checked)
-	checks := map[string]*check{}
 	tick := time.NewTicker(t.every)
 	defer tick.Stop()
 	var client *tunnel.Client
 	var relay relayDoc
-	var account string
-	var since time.Time
 	for ctx.Err() == nil {
 		rt := routing.Load()
 		var target relayDoc
@@ -225,7 +224,6 @@ func (t *tunnels) run(ctx context.Context, routing *atomic.Pointer[routing]) {
 			// A new relay starts closed, whatever the last one was allowed.
 			t.gate.set(admission{Close: true})
 			relay = target
-			clear(checks)
 			if target.Address != "" {
 				cfg := t.relayConfig(target)
 				cfg.Logger, cfg.Dropped = t.log, t.dropped
@@ -242,17 +240,9 @@ func (t *tunnels) run(ctx context.Context, routing *atomic.Pointer[routing]) {
 		var expiry <-chan time.Time
 		var decided admission
 		if client != nil {
-			if current := t.certs.acmeAccount(); current != account {
-				clear(checks)
-				account = current
-			}
-			status := client.Status()
-			reconnect := !status.Since.IsZero() && status.Since != since
-			since = status.Since
-			now := time.Now()
 			var ready []string
-			rows, ready = t.publications(ctx, rt, checks, results, now, reconnect)
-			plan := planRelay(rt.relayRules, ready, now)
+			rows, ready = t.publications(rt)
+			plan := planRelay(rt.relayRules, ready, time.Now())
 			decided = admit(rt)
 			state := tunnel.State{Names: ready, Filters: plan.filters, Limit: decided.Limit, Close: decided.Close}
 			if err := state.Validate(); err != nil {
@@ -278,31 +268,24 @@ func (t *tunnels) run(ctx context.Context, routing *atomic.Pointer[routing]) {
 		case <-tick.C:
 		case <-expiry:
 		case <-t.kicks:
-		case done := <-results:
-			done.check.record(done.result, time.Now())
 		}
 	}
 }
 
-func (t *tunnels) publications(ctx context.Context, rt *routing, checks map[string]*check, results chan<- checked, now time.Time, reconnect bool) ([]publication, []string) {
-	maps.DeleteFunc(checks, func(name string, _ *check) bool { return !rt.offered[name] })
+// publications is each name the controller lets the relay carry. One is
+// sent once its certificate can answer for it.
+func (t *tunnels) publications(rt *routing) ([]publication, []string) {
 	var rows []publication
 	var ready []string
-	for _, name := range slices.Sorted(maps.Keys(rt.offered)) {
-		c := checks[name]
-		if c == nil {
-			c = &check{}
-			checks[name] = c
-		}
-		decision := publish(name, t.certProblem(rt, name), *c, now, reconnect)
-		if decision.lookup {
-			c.running = true
-			go t.lookup(ctx, name, c, results)
-		}
-		rows = append(rows, decision)
-		if decision.send {
+	for _, name := range rt.relayNames {
+		row := relayNameStatus{Name: name, Certificate: "ready", Relay: "pending"}
+		problem := t.certProblem(rt, name)
+		if problem != "" {
+			row.Certificate, row.Relay = problem, "not sent until its certificate is ready"
+		} else {
 			ready = append(ready, name)
 		}
+		rows = append(rows, publication{row, problem == ""})
 	}
 	return rows, ready
 }
@@ -313,59 +296,6 @@ func (t *tunnels) certProblem(rt *routing, name string) string {
 		return ""
 	}
 	return cmp.Or(t.certs.problem(cert), "waiting")
-}
-
-func (t *tunnels) lookup(ctx context.Context, name string, c *check, results chan<- checked) {
-	result := "ok"
-	if err := caaProblem(ctx, t.certs, t.resolver, name); err != nil {
-		result = err.Error()
-	}
-	select {
-	case results <- checked{c, result}:
-	case <-ctx.Done():
-	}
-}
-
-func (c *check) record(result string, now time.Time) {
-	c.running = false
-	c.result = result
-	c.next = now.Add(time.Minute)
-	if result == "ok" {
-		c.next = now.Add(time.Hour)
-	}
-}
-
-func publish(name, problem string, c check, now time.Time, reconnect bool) publication {
-	row := relayNameStatus{Name: name, Certificate: cmp.Or(problem, "ready"), CAA: cmp.Or(c.result, "not checked yet"), Relay: "pending"}
-	if problem != "" {
-		row.Relay = "not sent until its certificate is ready"
-		return publication{row: row}
-	}
-	passed := c.result == "ok"
-	if !passed && c.result != "" {
-		row.Relay = "not sent until its CAA check passes"
-	}
-	due := !now.Before(c.next) || reconnect && !passed
-	return publication{row: row, send: passed, lookup: due && !c.running}
-}
-
-var errNoAccount = errors.New("the gateway's ACME account is not known yet, so its CAA record cannot be checked; it is known once a certificate has been issued")
-
-// caaProblem is why name's CAA records do not keep its certificates to this
-// gateway's ACME account, or nil.
-func caaProblem(ctx context.Context, c *certs, r *caa.Resolver, name string) error {
-	if c.selfIssued() {
-		return nil
-	}
-	account := c.acmeAccount()
-	if account == "" {
-		return errNoAccount
-	}
-	issuer, err := c.caaIssuer(ctx)
-	if err != nil {
-		return err
-	}
-	return caa.Check(ctx, r, name, issuer, account)
 }
 
 type relayStatus struct {
@@ -387,12 +317,11 @@ type relayStatus struct {
 	Names     []relayNameStatus `json:"names"`
 }
 
-// relayNameStatus keeps apart the three facts that must all hold before the
+// relayNameStatus keeps apart the two facts that must both hold before the
 // relay sends visitors for a name.
 type relayNameStatus struct {
 	Name        string `json:"name"`
 	Certificate string `json:"certificate"`
-	CAA         string `json:"caa"`
 	Relay       string `json:"relay"`
 }
 

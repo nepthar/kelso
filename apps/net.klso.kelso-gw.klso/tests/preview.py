@@ -21,7 +21,7 @@ import frontend  # noqa: E402
 import rules  # noqa: E402
 import uvicorn  # noqa: E402
 import web  # noqa: E402
-from conftest import FakeFrontend  # noqa: E402
+from conftest import FakeDNS, FakeFrontend, look  # noqa: E402
 from fastapi import Request  # noqa: E402
 from fastapi.responses import RedirectResponse  # noqa: E402
 from server import Config, Gateway  # noqa: E402
@@ -67,10 +67,6 @@ fake.certificates = [
     "error": "",
   },
 ]
-fake.caa_record = (
-  'example.com. CAA 0 issue "letsencrypt.org; validationmethods=dns-01; '
-  'accounturi=https://acme-v02.api.letsencrypt.org/acme/acct/123456"'
-)
 fake.relay = {
   "address": "relay.example.net:43010",
   # Not in the frontend's status yet: where the relay sees the gateway from.
@@ -92,32 +88,31 @@ fake.relay = {
     {
       "name": "home.example.com",
       "certificate": "ready",
-      "caa": "ok",
       "relay": "accepted",
     },
     {
       "name": "jellyfin.example.com",
       "certificate": "ready",
-      "caa": "ok",
       "relay": "accepted",
     },
     {
       "name": "mealie.example.com",
       "certificate": "ready",
-      "caa": "ok",
       "relay": "pending",
-    },
-    {
-      "name": "photos.example.com",
-      "certificate": "ready",
-      "caa": 'CAA at example.com has no "issue" property, so any CA may issue '
-      "for photos.example.com with any validation method; add the record above",
-      "relay": "not sent until its CAA check passes",
     },
   ],
 }
-fake.caa, fake.web_dns, fake.lan_dns = "ok", ["203.0.113.80"], ["192.168.1.10"]
-gw = Gateway(cfg, frontend_transport=fake)
+good = f"letsencrypt.org; validationmethods=dns-01; accounturi={fake.acme_account}"
+names = FakeDNS()
+# photos has a record of its own, which keeps it from the relay.
+names.caa = {
+  "example.com": [good],
+  "parker.example": [good],
+  "photos.example.com": ["letsencrypt.org"],
+}
+names.web = {"home.example.com": ["203.0.113.80"]}
+names.lan = {"home.example.com": ["192.168.1.10"]}
+gw = Gateway(cfg, frontend_transport=fake, lookups_with=names.with_())
 store = gw.store
 for name in ("example.com", "parker.example"):
   store.put_domain(name, "preview-dns-token")
@@ -262,7 +257,7 @@ fake.rules = [
     "last": None,
   },
 ]
-asyncio.run(gw.sync_frontend())
+look(gw)
 
 
 def history():

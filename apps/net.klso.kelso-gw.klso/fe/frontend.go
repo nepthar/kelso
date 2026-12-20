@@ -55,7 +55,6 @@ type Frontend struct {
 	totals   totals
 	denials  denials
 	tunnels  *tunnels
-	domains  *domainWatch
 	auth     *http.Client
 	visitors *httputil.ReverseProxy
 	admins   *httputil.ReverseProxy
@@ -73,7 +72,6 @@ func newFrontend(linkKey string, controller, admin *url.URL, c *certs) *Frontend
 		open:       map[*visit]context.CancelFunc{},
 	}
 	f.tunnels = newTunnels(c)
-	f.domains = newDomainWatch(c)
 	upstreams := &http.Transport{
 		DialContext:         (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
 		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true},
@@ -143,7 +141,6 @@ func (f *Frontend) serve(ls listeners) func(context.Context) {
 	fromRelay := &relayListener{conns: make(chan net.Conn), closed: make(chan struct{})}
 	f.tunnels.serve, f.tunnels.dropped = fromRelay.take, f.relayDropped
 	go f.tunnels.run(tunnelsCtx, &f.routing)
-	go f.domains.run(tunnelsCtx, &f.routing)
 
 	// The relay routes each connection by SNI. With a wildcard certificate,
 	// browsers can reuse an HTTP/2 connection across the app and sign-in

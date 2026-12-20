@@ -12,10 +12,8 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"math/big"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -44,7 +42,6 @@ type certs struct {
 	dns     dnsByDomain
 	errs    map[string]string             // every name kept, with its last error
 	managed map[string]context.CancelFunc // the names certmagic took
-	caaName string                        // the CA's identity in CAA records, once read
 }
 
 type acmeSettings struct {
@@ -227,9 +224,6 @@ func (c *certs) start(ctx context.Context, s acmeSettings) error {
 	c.mu.Lock()
 	c.ctx, c.magic, c.cache, c.issuer, c.storage = ctx, magic, cache, issuer, s.storage
 	c.mu.Unlock()
-	if issuer != nil {
-		go c.discoverCAAIssuer(ctx)
-	}
 	return nil
 }
 
@@ -239,21 +233,6 @@ func (c *certs) selfIssued() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.magic != nil && c.issuer == nil
-}
-
-func (c *certs) discoverCAAIssuer(ctx context.Context) {
-	wait := 5 * time.Second
-	for {
-		if _, err := c.caaIssuer(ctx); err == nil || ctx.Err() != nil {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(wait):
-			wait = min(wait*2, time.Minute)
-		}
-	}
 }
 
 // certLogger writes readable times: certmagic's own are seconds since 1970.
@@ -442,53 +421,12 @@ func readAccount(storage string, issuer *certmagic.ACMEIssuer) string {
 	return ""
 }
 
-func (c *certs) knownIssuer() string {
+// directory is the CA's ACME directory, which names it for CAA records.
+func (c *certs) directory() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.caaName
-}
-
-// caaIssuer reads the name CAA records use for the CA from its ACME
-// directory, once.
-func (c *certs) caaIssuer(ctx context.Context) (string, error) {
-	c.mu.Lock()
-	name, directory := c.caaName, ""
-	if c.issuer != nil {
-		directory = c.issuer.CA
+	if c.issuer == nil {
+		return ""
 	}
-	c.mu.Unlock()
-	if name != "" {
-		return name, nil
-	}
-	if directory == "" {
-		return "", errors.New("the gateway has not started getting certificates yet")
-	}
-	var dir struct {
-		Meta struct {
-			CAAIdentities []string `json:"caaIdentities"`
-		} `json:"meta"`
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, directory, nil)
-	if err == nil {
-		var resp *http.Response
-		if resp, err = (&http.Client{Timeout: 30 * time.Second}).Do(req); err == nil {
-			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
-				err = errors.New(resp.Status)
-			} else {
-				err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&dir)
-			}
-		}
-	}
-	if err != nil {
-		return "", fmt.Errorf("cannot read the CA's CAA name from its ACME directory %s: %w", directory, err)
-	}
-	if len(dir.Meta.CAAIdentities) == 0 || strings.TrimSpace(dir.Meta.CAAIdentities[0]) == "" {
-		return "", fmt.Errorf("the ACME directory %s names no CAA identity, so the gateway cannot check CAA records for it; use a CA whose directory does", directory)
-	}
-	id := strings.TrimSpace(dir.Meta.CAAIdentities[0])
-	c.mu.Lock()
-	c.caaName = id
-	c.mu.Unlock()
-	return id, nil
+	return c.issuer.CA
 }
