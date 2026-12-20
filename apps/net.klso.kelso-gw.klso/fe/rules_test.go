@@ -683,7 +683,9 @@ func TestRecentKeepsDeniedApart(t *testing.T) {
 	var r ring
 	for i := range 2*ringSize + 10 {
 		e := &entry{Status: 200, routed: true}
-		if i < 10 {
+		if i == 0 {
+			e = &entry{Refusal: "full"}
+		} else if i < 10 {
 			e.Status = 401
 		}
 		r.add(e)

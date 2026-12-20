@@ -445,6 +445,7 @@ type entry struct {
 	QueryNames []string
 	UserAgent  string
 	Status     int
+	Refusal    string
 	Rule       string // the id of the rule that blocked it
 	Blockable  bool   // whether a rule may apply to it
 	req        *request
@@ -465,13 +466,16 @@ func (e *entry) fields() map[string]any {
 		"id": e.ID, "time": e.Time.Format(time.RFC3339Nano), "client": e.Client, "origin": e.Origin,
 		"via": e.Via, "host": e.Host, "app": e.App, "method": e.Method, "path": e.Path,
 		"query_names": e.QueryNames, "status": e.Status, "ms": float64(e.micros.Load()) / 1000,
-		"bytes": e.bytes.Load(), "user_agent": e.UserAgent, "rule": e.Rule, "blockable": e.Blockable,
+		"refusal": e.Refusal, "bytes": e.bytes.Load(), "user_agent": e.UserAgent, "rule": e.Rule, "blockable": e.Blockable,
 	}
 }
 
 // denied is whether the gateway turned the request away, or the app answered
 // that it would not have it. An answer of 5xx is trouble, not a refusal.
 func (e *entry) denied() bool {
+	if e.Refusal != "" {
+		return true
+	}
 	switch e.Status {
 	case http.StatusUnauthorized, http.StatusForbidden, http.StatusMisdirectedRequest, http.StatusTooManyRequests:
 		return true

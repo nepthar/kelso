@@ -113,7 +113,7 @@ if (requests) {
       const tr = document.createElement("tr"), c = requestCells(r);
       tr.title = r.user_agent;
       tr.classList.toggle("blocked", Boolean(r.rule));
-      tr.append(c.time, c.address, cell(r.from, "muted"), c.host, c.request, c.status, cell(`${r.ms} ms`, "mono muted"), cell(r.rule, "mono bad"));
+      tr.append(c.time, c.address, cell(r.from, "muted"), c.host, c.request, c.status, cell(r.ms === null ? "" : `${r.ms} ms`, "mono muted"), cell(r.rule, "mono bad"));
       if (r.blockable) pickable(tr, r);
       body.prepend(tr);
     }

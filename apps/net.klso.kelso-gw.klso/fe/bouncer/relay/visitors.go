@@ -51,7 +51,7 @@ func (r *Relay) add(c net.Conn) *visitor {
 	}
 	why := visit.Add(u)
 	if why != (visit.Reason{}) {
-		r.countLocked(why)
+		r.countLocked(v, why)
 		r.mu.Unlock()
 		r.closeVisitor(v, why)
 		return nil
@@ -91,16 +91,25 @@ func (r *Relay) finish(v *visitor, why visit.Reason) {
 			why = visit.Closed
 		}
 	}
-	r.countLocked(why)
+	r.countLocked(v, why)
 	r.mu.Unlock()
 	r.closeVisitor(v, why)
 }
 
-func (r *Relay) countLocked(why visit.Reason) {
+func (r *Relay) countLocked(v *visitor, why visit.Reason) {
+	reason := why.Closed
 	if why.Filter != "" {
 		r.pending.Dropped[why.Filter]++
+		reason = "blocked"
 	} else if why.Closed != "" {
 		r.pending.Closed[why.Closed]++
+	} else {
+		return
+	}
+	if v.started.IsZero() && len(r.pending.Refusals) < r.cfg.Refusals {
+		r.pending.Refusals = append(r.pending.Refusals, tunnel.Refusal{
+			Time: time.Now().UTC(), IP: v.IP, Name: v.Name, Reason: reason, Rule: why.Filter,
+		})
 	}
 }
 

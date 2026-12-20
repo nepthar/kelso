@@ -25,7 +25,7 @@ const (
 
 type Config struct {
 	TLSAddr, HTTPAddr, QUICAddr, Key string
-	Slots                            int
+	Slots, Refusals                  int
 	Verbose                          bool
 	Logger                           *log.Logger
 }
@@ -52,6 +52,9 @@ func New(cfg Config) (*Relay, error) {
 	}
 	if cfg.Slots < 32 || cfg.Slots > tunnel.MaxSlots {
 		return nil, errors.New("slots must be between 32 and 1024")
+	}
+	if cfg.Refusals < 0 || cfg.Refusals > 1024 {
+		return nil, errors.New("refusals must be between 0 and 1024")
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = log.Default()

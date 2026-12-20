@@ -92,7 +92,7 @@ func (w *ways) issue(notAfter time.Time, name string) {
 func (w *ways) startRelay(quic string) {
 	w.t.Helper()
 	logger, lines := testkit.Logger(w.t, "relay: ")
-	cfg := relay.Config{TLSAddr: "127.0.0.1:0", HTTPAddr: "127.0.0.1:0", QUICAddr: quic, Key: relayKey, Slots: 256, Logger: logger}
+	cfg := relay.Config{TLSAddr: "127.0.0.1:0", HTTPAddr: "127.0.0.1:0", QUICAddr: quic, Key: relayKey, Slots: 256, Refusals: 64, Logger: logger}
 	r, err := relay.New(cfg)
 	if err != nil {
 		w.t.Fatal(err)
@@ -285,6 +285,10 @@ func TestRelayOffersOnlyInternetApps(t *testing.T) {
 	w.mustPush(w.doc("tlsapp.example.com", "gated.example.com"))
 	testkit.Eventually(t, "open withdrawn and gated with its sign-in host offered", func() bool {
 		return !w.relay.HasRoute("open.example.com") && w.relay.HasRoute("gated.example.com") && w.relay.HasRoute("home.example.com")
+	})
+	testkit.Eventually(t, "refusal in Live after the name change report", func() bool {
+		e := w.recentFor("")
+		return e["refusal"] == "unknown-name" && e["host"] == "lanonly.example.com" && e["client"] == "127.0.0.1" && e["via"] == "relay"
 	})
 	if rs := w.status()["relay"].(map[string]any); rs["since"] != since || rs["connected"] != true || w.tunnelsUp() != 1 {
 		t.Errorf("changing the names redialled: %v then %v", since, rs)

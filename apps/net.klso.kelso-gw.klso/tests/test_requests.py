@@ -100,6 +100,15 @@ def test_live_shows_all_allowed_or_denied(admin, api, fake_frontend, show, paths
   assert [r["path"] for r in found["requests"]] == paths
 
 
+def test_live_relay_refusal_has_no_http_response(admin, fake_frontend):
+  fake_frontend.requests = [
+    recent(1, "", "internet", "relay", method="", status=0, ms=0, blockable=False, refusal="unknown-name")
+  ]
+  [row] = admin.get("/admin/live/requests?from=internet").json()["rows"]
+  assert (row["from"], row["status"], row["ms"]) == ("internet, relay", "Unknown host", None)
+  assert not row["blockable"]
+
+
 def test_blocking_an_ipv6_visitor_starts_from_its_64(admin, fake_frontend):
   client = "2600:100e:b03f:4298::b599"
   fake_frontend.requests = [recent(1, "/", "internet", "relay", client)]
