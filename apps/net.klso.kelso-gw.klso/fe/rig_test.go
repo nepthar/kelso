@@ -50,7 +50,7 @@ func newRig(t *testing.T) *rig {
 		_, port, _ := net.SplitHostPort(ln.Addr().String())
 		held, addrs, ports = append(held, ln), append(addrs, ln.Addr().String()), append(ports, port)
 	}
-	r := &rig{ways: newWays(t, map[string][]string{"example.com": {goodCAA}}, func(f *Frontend) {
+	r := &rig{ways: newWays(t, func(f *Frontend) {
 		f.controller, f.admin = &url.URL{Scheme: "http", Host: addrs[0]}, &url.URL{Scheme: "http", Host: addrs[1]}
 	})}
 	logger, lines := testkit.Logger(t, "controller: ")
@@ -60,6 +60,7 @@ func newRig(t *testing.T) *rig {
 		"RIG_DATA="+t.TempDir(), "RIG_CONTROL="+r.control, "RIG_APP="+r.echo.url.Host,
 		"RIG_PORTS="+strings.Join(ports, ","),
 		"RIG_RELAY="+r.quic, "RIG_RELAY_KEY="+relayKey,
+		"RIG_CAA="+goodCAA,
 		"RIG_WEB_LABEL="+strings.TrimSuffix(serverName, ".example.com"),
 		"RIG_LINK_KEY="+testKey, "RIG_PASSWORD="+rigPassword, "RIG_API_TOKEN="+rigToken)
 	if os.Getenv("UV_PROJECT_ENVIRONMENT") == "" {

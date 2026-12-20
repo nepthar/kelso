@@ -245,7 +245,7 @@ def test_origin_check(gateway, visitor):
 def test_deleting_route_ends_sign_ins(gateway, visitor, api):
   setup_mealie(gateway)
   token, _ = sign_in(visitor)
-  assert api.delete("/api/routes/mealie").status_code == 200
+  assert api.delete("/api/routes/mealie.example.com").status_code == 200
   assert gateway.store.q("SELECT * FROM host_links") == []
   assert gateway.store.grant_counts() == {"net.klso.mealie": 1}
 
@@ -379,7 +379,7 @@ def setup_open_mealie(gw):
     "login_paths": ["/auth/login"],
   }
   gw.store.put_route(
-    "mealie",
+    "mealie.example.com",
     "net.klso.mealie",
     "example.com",
     "127.0.0.1",
@@ -549,7 +549,14 @@ def test_a_bin_counts_one_kind_for_one_window_and_each_throttle_has_its_salt(
 def test_an_app_with_its_sign_in_off_still_counts_its_logins(gateway, visitor):
   sign_in = {"kind": None, "login_paths": ["/users/login"]}
   gateway.store.put_route(
-    "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", sign_in, "kelso"
+    "wiki.example.com",
+    "net.klso.wiki",
+    "example.com",
+    "10.0.0.5",
+    41004,
+    "http",
+    sign_in,
+    "kelso",
   )
   gateway.store.set_auth("net.klso.wiki", "wiki.example.com", False)
   gateway.store.set_internet("net.klso.wiki", "wiki.example.com", True, False)
@@ -606,13 +613,17 @@ def test_a_route_puts_only_plain_open_paths(gateway, api, admin, key, shown):
   unplain = (["/a/*"], ["/*/a"], ["/a/**/b"], ["/a/x*/b"])
   for bad in (["/"], ["/api/../x"], ["/a%2e"], ["/Api"], ["/a+b"], *unplain):
     sign_in = MEALIE_SIGN_IN | {key: bad}
-    refused = api.put("/api/routes/mealie", json=payload | {"sign_in": sign_in})
+    refused = api.put(
+      "/api/routes/mealie.example.com", json=payload | {"sign_in": sign_in}
+    )
     assert refused.status_code == 400 and key in refused.json()["error"]
   for bad in ("/api/", [1], None):
     sign_in = MEALIE_SIGN_IN | {key: bad}
-    refused = api.put("/api/routes/mealie", json=payload | {"sign_in": sign_in})
+    refused = api.put(
+      "/api/routes/mealie.example.com", json=payload | {"sign_in": sign_in}
+    )
     assert refused.status_code == 422
-  assert api.put("/api/routes/mealie", json=payload).status_code == 200
+  assert api.put("/api/routes/mealie.example.com", json=payload).status_code == 200
   assert getattr(
     gateway.routes.by_host(MEALIE_HOST).routes[MEALIE_HOST].sign_in, key
   ) == ("/api",)
@@ -627,7 +638,14 @@ def test_an_app_that_signs_in_as_no_account_leaves_its_open_paths_open(
 ):
   sign_in = {"kind": None, "header_names": [], "accounts": [], "open_paths": ["/api/"]}
   gateway.store.put_route(
-    "wiki", "net.klso.wiki", "example.com", "10.0.0.5", 41004, "http", sign_in, "kelso"
+    "wiki.example.com",
+    "net.klso.wiki",
+    "example.com",
+    "10.0.0.5",
+    41004,
+    "http",
+    sign_in,
+    "kelso",
   )
   ask = {"x-forwarded-host": WIKI_HOST, "accept": "application/json"}
 
@@ -721,7 +739,7 @@ UPSTREAM = "http://host.docker.internal:41003"
 
 def put_checked_mealie(gw, asks=CHECK):
   gw.store.put_route(
-    "mealie",
+    "mealie.example.com",
     "net.klso.mealie",
     "example.com",
     "127.0.0.1",
@@ -886,7 +904,7 @@ def test_checks_at_once_share_one_question_and_few_run_together(gateway):
 def test_each_route_of_an_app_has_its_own_sign_in(gateway, visitor):
   setup_open_mealie(gateway)
   gateway.store.put_route(
-    "mealie-admin",
+    "mealie-admin.example.com",
     "net.klso.mealie",
     "example.com",
     "127.0.0.1",
@@ -1273,7 +1291,7 @@ def test_sibling_routes_enforce_separate_access(gateway, visitor):
   app = "net.klso.mealie"
   kiosk = "kiosk-mealie.example.com"
   store.put_route(
-    "kiosk-mealie",
+    "kiosk-mealie.example.com",
     app,
     "example.com",
     "127.0.0.1",

@@ -36,7 +36,14 @@ def post(client, path, **data):
 def test_a_domain_account_signs_in_and_sees_its_apps(gateway, visitor):
   uid = add_johnny(gateway)
   gateway.store.put_route(
-    "bread", "sh.parker.bread", "example.com", "10.0.0.5", 80, "http", None, "kelso"
+    "bread.example.com",
+    "sh.parker.bread",
+    "example.com",
+    "10.0.0.5",
+    80,
+    "http",
+    None,
+    "kelso",
   )
   gateway.store.put_grant(uid, "sh.parker.bread", None)
   signed_out = visitor.get(f"{AUTH}/")
@@ -351,7 +358,15 @@ def test_an_app_card_opens_main_or_the_only_route_the_account_can_use(
   for sub, (name, accounts) in routes.items():
     sign_in = None if accounts is None else {"kind": "header", "accounts": accounts}
     gateway.store.put_route(
-      sub, "a.b.notes", "example.com", "10.0.0.5", 80, "http", sign_in, "kelso", name
+      f"{sub}.example.com",
+      "a.b.notes",
+      "example.com",
+      "10.0.0.5",
+      80,
+      "http",
+      sign_in,
+      "kelso",
+      name,
     )
   app = gateway.routes.loaded()["a.b.notes"]
   card = app_card(app, gateway.store.access, app_account)
@@ -436,7 +451,14 @@ def test_admin_takes_only_an_account_the_app_can_be_told(
 ):
   sign_in = {"kind": kind, "header_names": [], "accounts": []}
   gateway.store.put_route(
-    "a", "net.klso.a", "example.com", "127.0.0.1", 41003, "http", sign_in, "kelso"
+    "a.example.com",
+    "net.klso.a",
+    "example.com",
+    "127.0.0.1",
+    41003,
+    "http",
+    sign_in,
+    "kelso",
   )
   uid = asyncio.run(gateway.store.add_domain_account("jo", "Jo", PASSWORD))
   form = {"domain_account": uid, "app": "net.klso.a", "app_account": app_account}
@@ -447,7 +469,15 @@ def test_visitor_cards_only_link_to_published_hosts_on_the_internet(gateway):
   store = gateway.store
   for sub, name in [("notes", "main"), ("admin-notes", "admin")]:
     store.put_route(
-      sub, "a.b.notes", "example.com", "10.0.0.5", 80, "http", None, "kelso", name
+      f"{sub}.example.com",
+      "a.b.notes",
+      "example.com",
+      "10.0.0.5",
+      80,
+      "http",
+      None,
+      "kelso",
+      name,
     )
   app = gateway.routes.loaded()["a.b.notes"]
   assert app_card(app, store.access, None, lan=False) is None

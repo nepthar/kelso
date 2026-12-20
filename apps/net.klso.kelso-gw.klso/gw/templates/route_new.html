@@ -2,10 +2,14 @@
 {% from "shared.html" import card %}
 {% block content %}
 {% call card("Route", note="To something kelso does not run: another machine, or a service on this one") %}
+{% if not domains %}
+<p class="empty">This gateway has no domain yet. <a href="/admin/settings">Add one on Settings</a> first.</p>
+{% else %}
 <div class="card-body narrow">
 <form method="post" action="/admin/routes" class="fields">
   <div class="field-row-stacked"><label for="subdomain">Name</label>
-    <span class="suffix"><input id="subdomain" name="subdomain" value="{{ form.get("subdomain", "") }}" placeholder="nas" required autofocus>.{{ domain }}</span></div>
+    <span class="suffix"><input id="subdomain" name="subdomain" value="{{ form.get("subdomain", "") }}" placeholder="nas" required autofocus>.<select name="domain" aria-label="Domain">{% for d in domains %}<option{{ " selected" if d == (form.get("domain") or sign_in_domain) }}>{{ d }}</option>{% endfor %}</select></span>
+    {% if domains | length > 1 %}<span class="sub">Only names under {{ sign_in_domain }} can have the auth gateway. A name under another domain is open to whoever can reach it.</span>{% endif %}</div>
   <div class="field-row-stacked"><label for="address">Address</label>
     <input id="address" name="address" value="{{ form.get("address", "") }}" placeholder="10.0.0.20" required></div>
   <div class="field-row-stacked"><label for="port">Port</label>
@@ -16,5 +20,6 @@
   <div class="form-buttons"><button class="default">Add route</button><a class="btn" href="/admin/routes">Cancel</a></div>
 </form>
 </div>
+{% endif %}
 {% endcall %}
 {% endblock %}

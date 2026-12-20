@@ -95,6 +95,7 @@ class Store:
     self.routes_version = 0
     self.settings: dict = dict(DEFAULTS)
     self._access: dict[tuple[str, str], Access] = {}
+    self._domains: dict[str, str] = {}
     self._written: dict[int, float] = {}
     self.connect()
 
@@ -127,6 +128,9 @@ class Store:
         bool(row["internet_open"]),
       )
       for row in self.q("SELECT * FROM access")
+    }
+    self._domains = {
+      row["name"]: row["dns_token"] for row in self.q("SELECT * FROM domains")
     }
     self._written.clear()
 
@@ -162,15 +166,77 @@ class Store:
   def new_relay_key(self):
     self.set_setting("relay_key", secrets.token_hex(32))
 
-  def routes(self):
-    return self.q("SELECT * FROM routes ORDER BY subdomain")
+  # By name, each with its DNS token.
+  @property
+  def domains(self) -> dict[str, str]:
+    return self._domains
 
-  def route(self, subdomain):
-    return self.one("SELECT * FROM routes WHERE subdomain = ?", subdomain)
+  # The one whose accounts and sign-in host the gateway's sign-in uses.
+  @property
+  def sign_in_domain(self) -> str:
+    return self.settings.get("sign_in_domain", "")
+
+  # The added domain a host name is, or is under: the longest, when one is
+  # under another. The frontend's domainOf answers the same.
+  def domain_of(self, host: str, domains=None) -> str:
+    under = [
+      d
+      for d in (self._domains if domains is None else domains)
+      if host == d or host.endswith("." + d)
+    ]
+    return max(under, key=len, default="")
+
+  # Stored routes that adding `name` would take from the domain they were
+  # registered under.
+  def routes_taken_by(self, name: str) -> list[str]:
+    after = [*self._domains, name]
+    return [
+      row["host"]
+      for row in self.routes()
+      if row["domain"] != name and self.domain_of(row["host"], after) == name
+    ]
+
+  def signs_in(self, host: str) -> bool:
+    return bool(self.sign_in_domain) and self.domain_of(host) == self.sign_in_domain
+
+  def put_domain(self, name, dns_token):
+    with self._tx():
+      self.routes_version += 1
+      self.q(
+        "INSERT INTO domains (name, dns_token, added) VALUES (?, ?, ?)"
+        " ON CONFLICT (name) DO UPDATE SET dns_token = excluded.dns_token",
+        name,
+        dns_token,
+        time.time(),
+      )
+      self._domains[name] = dns_token
+      if not self.sign_in_domain:
+        self.set_sign_in_domain(name)
+
+  def delete_domain(self, name):
+    with self._tx():
+      self.routes_version += 1
+      self.q("DELETE FROM domains WHERE name = ?", name)
+      self._domains.pop(name, None)
+      if self.sign_in_domain == name:
+        self.set_sign_in_domain("")
+
+  # Every browser signs in again: its cookie was for the old sign-in host,
+  # and must not work again if that host comes back.
+  def set_sign_in_domain(self, name):
+    with self._tx():
+      self.set_setting("sign_in_domain", name)
+      self._end_visitor_sessions("1 = 1")
+
+  def routes(self):
+    return self.q("SELECT * FROM routes ORDER BY host")
+
+  def route(self, host):
+    return self.one("SELECT * FROM routes WHERE host = ?", host)
 
   def put_route(
     self,
-    subdomain,
+    host,
     app,
     domain,
     address,
@@ -184,9 +250,9 @@ class Store:
     self.routes_version += 1
     self.q(
       "INSERT OR REPLACE INTO routes"
-      " (subdomain, app, domain, address, port, scheme, made_by, name, sign_in, desc)"
+      " (host, app, domain, address, port, scheme, made_by, name, sign_in, desc)"
       " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      subdomain,
+      host,
       app,
       domain,
       address,
@@ -198,20 +264,16 @@ class Store:
       desc,
     )
 
-  def delete_route(self, subdomain):
+  def delete_route(self, host):
     self.routes_version += 1
     removed = None
     with self._tx():
-      row = self.route(subdomain)
+      row = self.route(host)
       if not row:
         return None
       app = row["app"]
-      self.q("DELETE FROM routes WHERE subdomain = ?", subdomain)
-      self.q(
-        "DELETE FROM host_links WHERE app = ? AND host = ?",
-        app,
-        f"{subdomain}.{row['domain']}",
-      )
+      self.q("DELETE FROM routes WHERE host = ?", host)
+      self.q("DELETE FROM host_links WHERE app = ? AND host = ?", app, host)
       if not self.one("SELECT 1 FROM routes WHERE app = ?", app):
         self.end_app_sign_ins(app)
         removed = app
@@ -221,8 +283,18 @@ class Store:
   def apps_with_access(self):
     return {app for app, host in self._access}
 
-  def access(self, app, host) -> Access:
+  def _kept_access(self, app, host) -> Access:
     return self._access.get((app, host), Access())
+
+  # The sign-in cookie is set for the sign-in domain alone, so a host on any
+  # other domain has no sign-in at the gateway. One kept with sign-in on is
+  # then off the internet too, until the operator turns Internet on for it
+  # as it is: no change of domains opens a protected host to the internet.
+  def access(self, app, host) -> Access:
+    access = self._kept_access(app, host)
+    if access.auth and not self.signs_in(host):
+      return access._replace(auth=False, internet=False, internet_open=False)
+    return access
 
   def _set_access(self, app, host, access: Access):
     self.q(
@@ -236,7 +308,7 @@ class Store:
 
   def set_auth(self, app, host, on: bool):
     with self._tx():
-      access = self.access(app, host)._replace(auth=on)
+      access = self._kept_access(app, host)._replace(auth=on)
       self._set_access(
         app, host, access if on else access._replace(internet_open=False)
       )
@@ -250,15 +322,18 @@ class Store:
         self._notify_ended()
 
   def set_paused(self, app, host, paused: bool):
-    self._set_access(app, host, self.access(app, host)._replace(paused=paused))
+    self._set_access(app, host, self._kept_access(app, host)._replace(paused=paused))
 
+  # Turning it on keeps whether the host has sign-in now: on another domain
+  # than the sign-in one, that is the operator opening it with none.
   def set_internet(self, app, host, internet: bool, internet_open: bool):
-    access = self.access(app, host)
+    kept = self._kept_access(app, host)
+    auth = self.access(app, host).auth if internet else kept.auth
     self._set_access(
       app,
       host,
-      access._replace(
-        internet=internet, internet_open=internet and access.auth and internet_open
+      kept._replace(
+        auth=auth, internet=internet, internet_open=internet and auth and internet_open
       ),
     )
 

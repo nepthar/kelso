@@ -35,7 +35,7 @@
     </div>
   </template>
 {% endmacro %}
-{% block headnote %}{{ count(routed, "route") }} · {% if web %}Manage sign-in and destinations on <a href="/admin/routes">Local Routes</a>.{% else %}Sign-in and pause apply to each host on both networks.{% endif %} · sign-in host <span class="mono">{{ auth_host }}</span>{% endblock %}
+{% block headnote %}{{ count(routed, "route") }} · {% if web %}Manage sign-in and destinations on <a href="/admin/routes">Local Routes</a>.{% else %}Sign-in and pause apply to each host on both networks.{% endif %}{% if auth_host %} · sign-in host <span class="mono">{{ auth_host }}</span>{% endif %}{% endblock %}
 {% block toolbar %}{% if not web %}{{ command("Add route", "/admin/routes/new", icon="plus-box-outline") }}{% else %}
 <form method="post" action="/admin/internet/off"{% if not internet_off %} data-action="Disable access from Internet" data-confirm="This will cut off anyone (including current users) from accessing your gateway through the internet right away. Are you sure?"{% endif %}>
   <input type="hidden" name="off" value="{{ 0 if internet_off else 1 }}">
@@ -89,10 +89,14 @@
     </td>
     {% else %}
     <td class="route-auth">
+      {% if not signs_in(route.host) %}
+      <span class="muted" title="A browser keeps its sign-in for one domain only, so only names under the sign-in domain, {{ sign_in_domain }}, can have the auth gateway.">Open: not on {{ sign_in_domain }}</span>
+      {% else %}
       <form method="post" action="/admin/routes/auth"{% if access.auth %} data-action="Turn off auth gateway" data-confirm="Turn the auth gateway off for {{ target }}? Anyone{% if access.internet %} on the internet{% endif %} can then reach it, and the browsers signed in to it here are signed out."{% endif %}>
         <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="host" value="{{ route.host }}"><input type="hidden" name="on" value="{{ 0 if access.auth else 1 }}">
         <button class="switch" role="switch" aria-checked="{{ 'true' if access.auth else 'false' }}" aria-label="Auth gateway for {{ target }}" title="{{ 'Turn off' if access.auth else 'Turn on' }} auth gateway for {{ target }}"></button>
       </form>
+      {% endif %}
     </td>
     {% endif %}
     {% if web %}

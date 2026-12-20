@@ -12,11 +12,8 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
-
-	"github.com/nepthar/kelso/bouncer/tunnel"
 )
 
 const (
@@ -27,10 +24,8 @@ const (
 
 type settings struct {
 	linkKey    string
-	domain     string
 	email      string
 	ca         string
-	dnsToken   string
 	selfSigned bool
 	controller *url.URL
 	admin      *url.URL
@@ -45,24 +40,14 @@ func (r refusal) Error() string {
 
 func settingsFrom(getenv func(string) string) (settings, error) {
 	s := settings{
-		linkKey:  getenv("GW_LINK_KEY"),
-		domain:   strings.ToLower(strings.TrimSpace(getenv("GW_DOMAIN"))),
-		email:    getenv("GW_ACME_EMAIL"),
-		ca:       getenv("GW_ACME_CA"),
-		dnsToken: getenv("CF_DNS_API_TOKEN"),
+		linkKey: getenv("GW_LINK_KEY"),
+		email:   getenv("GW_ACME_EMAIL"),
+		ca:      getenv("GW_ACME_CA"),
 		// For tests only, and in no manifest: see selfIssuer.
 		selfSigned: getenv("GW_SELF_SIGNED") == "1",
 	}
-	switch {
-	case s.domain == "":
-		return s, refusal("domain is not set")
-	case !tunnel.ValidHostname(s.domain):
-		return s, refusal(fmt.Sprintf("domain %q is not a domain name", s.domain))
-	case s.selfSigned:
-	case s.email == "":
+	if !s.selfSigned && s.email == "" {
 		return s, refusal("acme_email is not set")
-	case s.dnsToken == "":
-		return s, refusal("dns_api_token is not set")
 	}
 	switch provider := getenv("GW_DNS_PROVIDER"); {
 	case s.selfSigned || provider == "cloudflare":
@@ -119,7 +104,7 @@ func run(ctx context.Context, s settings) error {
 	if err != nil {
 		return err
 	}
-	f := newFrontend(s.domain, s.linkKey, s.controller, s.admin, c)
+	f := newFrontend(s.linkKey, s.controller, s.admin, c)
 	f.gateways = dockerGateways()
 	if f.gateways == nil {
 		log.Print("kelso-gw: cannot read this container's routes, so no visitor counts as on the LAN")
@@ -133,10 +118,10 @@ func run(ctx context.Context, s settings) error {
 			return err
 		}
 	}
-	if err := c.start(ctx, acmeSettings{domain: s.domain, email: s.email, ca: s.ca, dnsToken: s.dnsToken, storage: acmeStorage, selfSigned: s.selfSigned}); err != nil {
+	if err := c.start(ctx, acmeSettings{email: s.email, ca: s.ca, storage: acmeStorage, selfSigned: s.selfSigned}); err != nil {
 		return err
 	}
-	log.Printf("kelso-gw: serving %s; waiting for routes from the controller", s.domain)
+	log.Print("kelso-gw: waiting for domains and routes from the controller")
 	shutdown := f.serve(ls)
 	<-ctx.Done()
 	// Docker kills the process 10 seconds after asking it to stop.

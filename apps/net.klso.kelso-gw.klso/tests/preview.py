@@ -21,7 +21,7 @@ import frontend  # noqa: E402
 import rules  # noqa: E402
 import uvicorn  # noqa: E402
 import web  # noqa: E402
-from conftest import FakeFrontend  # noqa: E402
+from conftest import FakeDNS, FakeFrontend, look  # noqa: E402
 from fastapi import Request  # noqa: E402
 from fastapi.responses import RedirectResponse  # noqa: E402
 from server import Config, Gateway  # noqa: E402
@@ -35,7 +35,6 @@ ANDROID = "Mozilla/5.0 (Linux; Android 14) Chrome/131.0 Mobile"
 
 cfg = Config(
   data_dir=data,
-  domain="example.com",
   admin_password="preview-password",
   link_key="preview-link-key",
   instance_id="beef",
@@ -68,10 +67,6 @@ fake.certificates = [
     "error": "",
   },
 ]
-fake.caa_record = (
-  'example.com. CAA 0 issue "letsencrypt.org; validationmethods=dns-01; '
-  'accounturi=https://acme-v02.api.letsencrypt.org/acme/acct/123456"'
-)
 fake.relay = {
   "address": "relay.example.net:43010",
   # Not in the frontend's status yet: where the relay sees the gateway from.
@@ -93,39 +88,49 @@ fake.relay = {
     {
       "name": "home.example.com",
       "certificate": "ready",
-      "caa": "ok",
       "relay": "accepted",
     },
     {
       "name": "jellyfin.example.com",
       "certificate": "ready",
-      "caa": "ok",
       "relay": "accepted",
     },
     {
       "name": "mealie.example.com",
       "certificate": "ready",
-      "caa": "ok",
       "relay": "pending",
-    },
-    {
-      "name": "photos.example.com",
-      "certificate": "ready",
-      "caa": 'CAA at example.com has no "issue" property, so any CA may issue '
-      "for photos.example.com with any validation method; add the record above",
-      "relay": "not sent until its CAA check passes",
     },
   ],
 }
-gw = Gateway(cfg, frontend_transport=fake)
+good = f"letsencrypt.org; validationmethods=dns-01; accounturi={fake.acme_account}"
+names = FakeDNS()
+# photos has a record of its own, which keeps it from the relay.
+names.caa = {
+  "example.com": [good],
+  "parker.example": [good],
+  "photos.example.com": ["letsencrypt.org"],
+}
+names.web = {"home.example.com": ["203.0.113.80"]}
+names.lan = {"home.example.com": ["192.168.1.10"]}
+gw = Gateway(cfg, frontend_transport=fake, lookups_with=names.with_())
 store = gw.store
+for name in ("example.com", "parker.example"):
+  store.put_domain(name, "preview-dns-token")
 
 
 def route(
-  sub, app, sign_in=None, made_by="kelso", address="127.0.0.1", name="main", desc=""
+  sub,
+  app,
+  sign_in=None,
+  made_by="kelso",
+  address="127.0.0.1",
+  name="main",
+  desc="",
+  domain="example.com",
 ):
+  host = f"{sub}.{domain}"
   store.put_route(
-    sub, app, "example.com", address, 41000, "http", sign_in, made_by, name, desc
+    host, app, domain, address, 41000, "http", sign_in, made_by, name, desc
   )
 
 
@@ -142,6 +147,7 @@ JELLYFIN = {
 }
 route("jellyfin", "net.klso.jellyfin", MEALIE | JELLYFIN)
 route("photos", "net.klso.immich")
+route("jrnl", "sh.parker.jrnl", desc="A journal", domain="parker.example")
 route("notes", "sh.parker.notes", desc="Read and write notes")
 route("admin-notes", "sh.parker.notes", name="admin", desc="Manage users and settings")
 route("media", "net.klso.demo-media", name="main", desc="TV shows and movies")
@@ -251,7 +257,7 @@ fake.rules = [
     "last": None,
   },
 ]
-asyncio.run(gw.sync_frontend())
+look(gw)
 
 
 def history():
@@ -352,7 +358,7 @@ def sample(t):
 
 
 fake.host_bytes = {host: 0 for app in gw.routes.loaded().values() for host in app.hosts}
-fake.host_bytes[cfg.auth_host] = 0
+fake.host_bytes[gw.auth_host] = 0
 
 
 def traffic():
@@ -367,10 +373,15 @@ def traffic():
       {
         "id": n,
         "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 2 * (301 - n))),
-        "client": f"198.51.100.{20 + n % 5}" if scanner else ["2600:100e:b03f:4298::b599", "203.0.113.9", "192.0.2.44"][n % 3 - 1 + n % 2],
+        "client": f"198.51.100.{20 + n % 5}"
+        if scanner
+        else ["2600:100e:b03f:4298::b599", "203.0.113.9", "192.0.2.44"][
+          n % 3 - 1 + n % 2
+        ],
         "origin": "internet",
         "via": "relay",
-        "host": ["mealie", "jellyfin", "photos"][n % 3 if not scanner else n % 2] + ".example.com",
+        "host": ["mealie", "jellyfin", "photos"][n % 3 if not scanner else n % 2]
+        + ".example.com",
         "method": "POST" if scanner and n % 2 else "GET",
         "path": scans[n % 6 if scanner else 2 + n % 3],
         "status": 403 if n % 9 == 0 else 404 if scanner else 200,

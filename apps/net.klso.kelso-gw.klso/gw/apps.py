@@ -302,9 +302,8 @@ def _upstream(row) -> str:
 
 
 class RouteCache:
-  def __init__(self, store: db.Store, domain: str):
+  def __init__(self, store: db.Store):
     self._store = store
-    self._domain = domain
     self._version = -1
     self._by_id: dict[str, App] = {}
     self._by_host: dict[str, App] = {}
@@ -315,13 +314,11 @@ class RouteCache:
     by_id: dict[str, App] = {}
     by_host: dict[str, App] = {}
     for row in self._store.routes():
-      if row["domain"] != self._domain:
-        continue
       app_id = row["app"]
       app = by_id.get(app_id)
       if app is None:
         app = by_id[app_id] = App(id=app_id)
-      host = f"{row['subdomain']}.{row['domain']}"
+      host = row["host"]
       app.routes[host] = Route(
         host,
         row["name"],

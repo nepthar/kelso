@@ -37,7 +37,6 @@ const (
 )
 
 type Frontend struct {
-	domain       string
 	linkKey      string
 	controller   *url.URL
 	admin        *url.URL
@@ -61,9 +60,8 @@ type Frontend struct {
 	admins   *httputil.ReverseProxy
 }
 
-func newFrontend(domain, linkKey string, controller, admin *url.URL, c *certs) *Frontend {
+func newFrontend(linkKey string, controller, admin *url.URL, c *certs) *Frontend {
 	f := &Frontend{
-		domain:     domain,
 		linkKey:    linkKey,
 		controller: controller,
 		admin:      admin,
@@ -73,7 +71,7 @@ func newFrontend(domain, linkKey string, controller, admin *url.URL, c *certs) *
 		totals:     totals{limit: 5000},
 		open:       map[*visit]context.CancelFunc{},
 	}
-	f.tunnels = newTunnels(domain, c)
+	f.tunnels = newTunnels(c)
 	upstreams := &http.Transport{
 		DialContext:         (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
 		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true},
@@ -316,7 +314,9 @@ func (f *Frontend) swap(rt *routing) {
 			rt.sent[host] = new(atomic.Int64)
 		}
 	}
-	track(rt.authHost)
+	if rt.authHost != "" {
+		track(rt.authHost)
+	}
 	for host := range rt.hosts {
 		track(host)
 	}
@@ -336,10 +336,12 @@ func (rt *routing) admits(v *visit) bool {
 	switch {
 	case v.via == "direct":
 		return v.origin == "lan" || rt.directInternet
-	case v.via == "web" && rt.connectors[v.sni] == nil:
-		return false
+	case v.via == "web":
+		return rt.connectors[v.sni] != nil && rt.offered[v.host]
 	}
-	return rt.offered[v.host]
+	// Offered is not enough: the relay carries only the names it was given.
+	_, carried := slices.BinarySearch(rt.relayNames, v.host)
+	return carried
 }
 
 func (r *route) locked(v *visit, now time.Time) bool {
@@ -352,7 +354,7 @@ func (rt *routing) keeps(v *visit, now time.Time) bool {
 	if !rt.admits(v) || rt.blockedBy(v, now) != nil {
 		return false
 	}
-	if v.host == rt.authHost {
+	if rt.isAuthHost(v.host) {
 		return true
 	}
 	if v.origin != "lan" && !rt.offered[v.host] {
@@ -517,7 +519,7 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 		r.Header.Del("Upgrade")
 	}
 	r.Header.Del("Http2-Settings")
-	if v.host == rt.authHost {
+	if rt.isAuthHost(v.host) {
 		v.entry.routed, v.entry.bucket = true, signInBucket
 		f.toController(w, r, &hop{target: f.controller, v: v, controller: true})
 		return
@@ -857,11 +859,11 @@ func (f *Frontend) askAuth(w http.ResponseWriter, r *http.Request, v *visit, rte
 	return nil, false
 }
 
-// redirect answers port 80: names in the domain go to https, others get 404.
+// redirect answers port 80: names in a domain go to https, others get 404.
 func (f *Frontend) redirect(w http.ResponseWriter, r *http.Request) {
 	host := stripPort(r.Host)
-	name := normalizeHost(host)
-	if name != f.domain && !strings.HasSuffix(name, "."+f.domain) {
+	rt := f.routing.Load()
+	if rt == nil || domainOf(rt.domains, normalizeHost(host)) == "" {
 		http.NotFound(w, r)
 		return
 	}

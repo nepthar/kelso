@@ -120,38 +120,55 @@ def build_api_router(gw) -> APIRouter:
     # A caller sees its own apps by the ids it sent, others' by this gateway's.
     mine = "@" + who
     return {
-      "domain": cfg.domain,
+      "domains": sorted(store.domains),
+      "sign_in_domain": store.sign_in_domain,
       "auth_subdomain": cfg.auth_label,
       "routes": [
-        dict(row) | {"app": row["app"].removesuffix(mine)} for row in store.routes()
+        dict(row)
+        | {
+          "app": row["app"].removesuffix(mine),
+          "subdomain": row["host"].removesuffix("." + row["domain"]),
+        }
+        for row in store.routes()
       ],
     }
 
-  @router.put("/routes/{subdomain}")
-  async def api_put_route(request: Request, subdomain: str, body: RoutePayload):
+  @router.put("/routes/{host}")
+  async def api_put_route(request: Request, host: str, body: RoutePayload):
     who = request.state.made_by
-    sub = subdomain.strip().lower()
+    host = host.strip().lower()
     dom = body.domain.strip().lower()
-    if dom != cfg.domain:
-      return JSONResponse(
-        {"error": f"This gateway serves {cfg.domain!r}, not {dom!r}"},
-        status_code=400,
-      )
-    if not apps.host_ok(sub, dom):
+    if dom not in store.domains:
       return JSONResponse(
         {
-          "error": f"{sub}.{dom} is not a host name: use lower-case letters, "
-          "digits and -, with no - at the start or end of a part and at most "
-          "63 characters a part"
+          "error": f"This gateway does not serve {dom!r}. Add it on the "
+          "gateway's Settings page, under Domains."
         },
         status_code=400,
       )
-    if sub == cfg.auth_label or store.is_connector(sub):
-      what = "the sign-in host" if sub == cfg.auth_label else "a web gateway"
+    sub = host.removesuffix("." + dom)
+    if sub == host or not apps.host_ok(sub, dom):
       return JSONResponse(
         {
-          "error": f"{sub}.{dom} is reserved for {what}",
-          "host": f"{sub}.{dom}",
+          "error": f"{host} is not a host name under {dom}: use lower-case "
+          "letters, digits and -, with no - at the start or end of a part and "
+          "at most 63 characters a part"
+        },
+        status_code=400,
+      )
+    if (nearest := store.domain_of(host)) != dom:
+      return JSONResponse(
+        {
+          "error": f"{host} is under {nearest}, another of this gateway's "
+          "domains: register it with a provider for that domain."
+        },
+        status_code=400,
+      )
+    if what := gw.reserved(host):
+      return JSONResponse(
+        {
+          "error": f"{host} is reserved for {what}",
+          "host": host,
           "owner": "net.klso.kelso-gw",
         },
         status_code=409,
@@ -189,18 +206,18 @@ def build_api_router(gw) -> APIRouter:
       )
     # The token's name in the key stops a token replacing others' routes.
     app = routes.app_key(body.app, who)
-    existing = store.route(sub)
+    existing = store.route(host)
     if existing and existing["app"] != app:
       return JSONResponse(
         {
-          "error": f"{sub}.{dom} is owned by {existing['app']}",
-          "host": f"{sub}.{dom}",
+          "error": f"{host} is owned by {existing['app']}",
+          "host": host,
           "owner": existing["app"],
         },
         status_code=409,
       )
     store.put_route(
-      sub,
+      host,
       app,
       dom,
       body.address,
@@ -214,17 +231,17 @@ def build_api_router(gw) -> APIRouter:
     kelsod.clear_cache(app)
     return await _pushed(gw)
 
-  @router.delete("/routes/{subdomain}")
-  async def api_delete_route(request: Request, subdomain: str):
+  @router.delete("/routes/{host}")
+  async def api_delete_route(request: Request, host: str):
     who = request.state.made_by
-    sub = subdomain.strip().lower()
-    existing = store.route(sub)
+    host = host.strip().lower()
+    existing = store.route(host)
     if existing and existing["made_by"] != who:
       return JSONResponse(
-        {"error": f"{sub} was made by {existing['made_by']}, not {who}."},
+        {"error": f"{host} was made by {existing['made_by']}, not {who}."},
         status_code=403,
       )
-    store.delete_route(sub)
+    store.delete_route(host)
     if existing:
       kelsod.clear_cache(existing["app"])
     return await _pushed(gw)

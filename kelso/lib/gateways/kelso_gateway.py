@@ -166,10 +166,14 @@ class KelsoGatewayProvider(GatewayProvider):
       "scheme": route.scheme,
       "sign_in": sign_in,
     }
-    self._request("PUT", f"/api/routes/{quote(route.subdomain, safe='')}", json=payload)
+    self._request("PUT", self._route_path(route.subdomain, route.domain), json=payload)
 
   def unregister_route(self, subdomain: str, domain: str):
-    self._request("DELETE", f"/api/routes/{quote(subdomain, safe='')}")
+    self._request("DELETE", self._route_path(subdomain, domain))
+
+  # A gateway can serve several domains, so it knows a route by its host name.
+  def _route_path(self, subdomain: str, domain: str) -> str:
+    return f"/api/routes/{quote(f'{subdomain}.{domain}', safe='')}"
 
   def _state(self) -> dict[str, Any]:
     return self._request("GET", "/api/routes")
@@ -187,7 +191,8 @@ class KelsoGatewayProvider(GatewayProvider):
   def route_owners(self) -> dict[str, str | None]:
     data = self._state()
     owners = {r["subdomain"]: r["app"] for r in self._routes(data)}
-    if auth := data.get("auth_subdomain"):
+    auth = data.get("auth_subdomain")
+    if auth and data.get("sign_in_domain") == self.domain:
       owners[auth] = self.app
     return owners
 
@@ -213,11 +218,10 @@ class KelsoGatewayProvider(GatewayProvider):
       data = self._state()
     except GatewayProviderError as e:
       return [str(e)]
-    gw_domain = data.get("domain", "")
-    if gw_domain != self.domain:
+    if self.domain not in data.get("domains", []):
       return [
-        f"{self.app} is configured for domain {gw_domain!r}, not {self.domain!r}; "
-        f"set it with `kelso config {self.app} domain={self.domain}`"
+        f"{self.app} does not serve {self.domain!r}; add the domain on its admin "
+        "page, under Settings"
       ]
     return []
 

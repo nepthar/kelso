@@ -31,7 +31,14 @@ def kelsod(gateway):
 def add_johnny(gw):
   sign_in = {"kind": "session", "header_names": [], "accounts": ["alice", "bob"]}
   gw.store.put_route(
-    "storage", STORAGE, "example.com", "127.0.0.1", 41006, "http", sign_in, "kelso"
+    "storage.example.com",
+    STORAGE,
+    "example.com",
+    "127.0.0.1",
+    41006,
+    "http",
+    sign_in,
+    "kelso",
   )
   aid = asyncio.run(gw.store.add_domain_account("johnny", "Johnny", PASSWORD))
   gw.store.put_grant(aid, STORAGE, "alice")
@@ -408,7 +415,14 @@ def test_sweep_skips_failing_app_and_still_ends_others(gateway, visitor, kelsod)
   other_app = "net.klso.other"
   sign_in = {"kind": "session", "header_names": [], "accounts": ["alice"]}
   gateway.store.put_route(
-    "other", other_app, "example.com", "127.0.0.1", 41007, "http", sign_in, "kelso"
+    "other.example.com",
+    other_app,
+    "example.com",
+    "127.0.0.1",
+    41007,
+    "http",
+    sign_in,
+    "kelso",
   )
   gateway.store.put_grant(aid, other_app, "alice")
   gateway.store.q(
@@ -492,7 +506,7 @@ def test_an_unrouted_apps_session_is_ended_or_goes_with_the_app(
 ):
   add_johnny(gateway)
   link(visitor)
-  gateway.store.delete_route("storage")
+  gateway.store.delete_route("storage.example.com")
   kelsod["end_fails"] = True
 
   asyncio.run(gateway.sessions.sweep())

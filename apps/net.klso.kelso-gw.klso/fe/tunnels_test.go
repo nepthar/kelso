@@ -15,48 +15,8 @@ import (
 	"github.com/nepthar/kelso/bouncer/tunnel"
 )
 
-func TestPublication(t *testing.T) {
-	now := time.Unix(100, 0)
-	for _, tc := range []struct {
-		problem, caa string
-		send, lookup bool
-		status       string
-	}{
-		{"expired", "ok", false, false, "not sent until its certificate is ready"},
-		{"expired", "wrong", false, false, "not sent until its certificate is ready"},
-		{"", "", false, true, "pending"},
-		{"", "wrong", false, true, "not sent until its CAA check passes"},
-		{"", "ok", true, true, "pending"},
-	} {
-		c := check{result: tc.caa, next: now}
-		p := publish("example.com", tc.problem, c, now, false)
-		if p.send != tc.send || p.lookup != tc.lookup || p.row.Relay != tc.status {
-			t.Errorf("%+v gave %+v, send %v, lookup %v", tc, p.row, p.send, p.lookup)
-		}
-	}
-	for _, ok := range []bool{true, false} {
-		c := check{}
-		result := "failed"
-		delay := time.Minute
-		if ok {
-			result = "ok"
-			delay = time.Hour
-		}
-		c.record(result, now)
-		if c.next != now.Add(delay) {
-			t.Error("recheck", c)
-		}
-		due := publish("example.com", "", c, now, false).lookup
-		if publish("example.com", "", c, now, true).lookup == ok {
-			t.Error("only refusals rechecked on reconnect")
-		}
-		if due {
-			t.Error("rechecked early")
-		}
-	}
-}
 func TestExpiryRemovesRelayBlock(t *testing.T) {
-	w := newWays(t, map[string][]string{"example.com": {goodCAA}})
+	w := newWays(t)
 	doc := w.doc("open.example.com")
 	doc.Rules = []ruleDoc{{ID: "short", When: whenDoc{Hosts: []string{"open.example.com"}}, ExpiresAt: new(time.Now().Add(2 * time.Second))}}
 	w.mustPush(doc)
@@ -72,7 +32,7 @@ func TestExpiryRemovesRelayBlock(t *testing.T) {
 }
 
 func TestTunnelStartRecovery(t *testing.T) {
-	supervisor := newTunnels("example.com", &certs{})
+	supervisor := newTunnels(&certs{})
 	supervisor.serve = func(net.Listener) {}
 	var routes atomic.Pointer[routing]
 	configure := func(key string, open bool) {
@@ -174,7 +134,7 @@ func TestRelayGateCounts(t *testing.T) {
 }
 
 func TestAdmissionFollowsTheConfig(t *testing.T) {
-	w := newWays(t, map[string][]string{"example.com": {goodCAA}})
+	w := newWays(t)
 	relayed := func() map[string]any {
 		rs, _ := w.status()["relay"].(map[string]any)
 		return rs

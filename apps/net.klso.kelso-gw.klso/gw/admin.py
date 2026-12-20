@@ -1,4 +1,5 @@
 import asyncio
+import collections
 import hmac
 import ipaddress
 import logging
@@ -69,16 +70,38 @@ def _check_app_account(app: apps.App, app_account: str | None) -> None:
     )
 
 
-def _relay_address(address: str, domain: str) -> str:
+# One answer for a domain's certificates, its own two and any for names further
+# under it: ready only when all are, with every failure named.
+def _certificate_summary(certificates: dict[str, dict]) -> dict:
+  waiting, problems, until = [], [], []
+  failed = False
+  for name, c in sorted(certificates.items()):
+    error = c.get("error", "")
+    if c.get("ready"):
+      until.append(c.get("not_after", ""))
+      if error:
+        problems.append((name, f"renewal failed: {error}"))
+    elif error:
+      failed = True
+      problems.append((name, error))
+    else:
+      waiting.append(name)
+  return {
+    "state": "failed" if failed else "waiting" if waiting else "ready",
+    "waiting": waiting,
+    "problems": problems,
+    "until": min(until, default=""),
+  }
+
+
+def _relay_address(address: str, domains) -> str:
   address = address.strip().lower()
-  if not address:
-    return ""
-  if address == domain:
-    return domain
+  if not address or address in domains:
+    return address
   if ":" not in address:
     raise ValueError(
-      f"A relay address without a port must be this gateway’s domain, {domain}. "
-      "Changing the domain in kelso config kelso-gw changes every app’s address."
+      "A relay address without a port must be one of this gateway’s domains"
+      + (f": {', '.join(sorted(domains))}." if domains else ", and it has none yet.")
     )
   found = RELAY_ADDRESS.fullmatch(address)
   if not found or not 0 < int(found[2]) < 65536 or not _ip_ok(found[1]):
@@ -121,14 +144,14 @@ def _url_host(hostname: str) -> str:
 
 # The first of a relayed name's facts that keeps it from visitors, in words.
 def _relay_problem(name: dict) -> str:
-  if name["certificate"] == "waiting":
-    return "waiting for its certificate"
-  if name["certificate"] != "ready":
-    return f"no certificate: {name['certificate']}"
   if name["caa"] == "not checked yet":
     return "its CAA record is not checked yet"
   if name["caa"] != "ok":
     return name["caa"]
+  if name["certificate"] == "waiting":
+    return "waiting for its certificate"
+  if name["certificate"] != "ready":
+    return f"no certificate: {name['certificate']}"
   return "" if name["relay"] == "accepted" else name["relay"]
 
 
@@ -226,7 +249,9 @@ def _internet(known: dict, settings: dict, graph, day, active_rules) -> dict | N
   elif not relay:
     state, tone, why = "Unknown", "attention", "The frontend has not answered yet."
   elif not relay.get("connected"):
-    state, tone = ("Not connected", "danger") if relay.get("error") else ("Connecting", "attention")
+    state, tone = (
+      ("Not connected", "danger") if relay.get("error") else ("Connecting", "attention")
+    )
     why = relay.get("error") or ""
   elif closing:
     state, tone, why = "Closed", "attention", "No host has its Internet switch on."
@@ -323,7 +348,8 @@ def build_admin(gw) -> FastAPI:
       request,
       name,
       status,
-      domain=cfg.domain,
+      domain=", ".join(sorted(store.domains)) or "No domain yet",
+      sign_in_domain=store.sign_in_domain,
       here=context.pop("here", request.url.path),
       **context,
     )
@@ -426,7 +452,10 @@ def build_admin(gw) -> FastAPI:
       "live.html",
       title="Live",
       show=show,
-      hosts=sorted({cfg.auth_host} | {h for a in routes.loaded().values() for h in a.routes}),
+      hosts=sorted(
+        ({gw.auth_host} if gw.auth_host else set())
+        | {h for a in routes.loaded().values() for h in a.routes}
+      ),
       top_addresses=store.top_addresses(int(time.time() - 86400) // 3600 * 3600),
       history=await asyncio.to_thread(gw.metrics.history),
       relay_set=bool(store.settings.get("relay_address")),
@@ -444,17 +473,19 @@ def build_admin(gw) -> FastAPI:
     except RuntimeError as e:
       return JSONResponse({"error": str(e)}, status_code=502)
     sent = found["sent"]
-    hosts = [
-      {
-        "host": cfg.auth_host,
-        "app": "Sign-in host",
-        "bytes": sent.get(cfg.auth_host),
-        "destination": "This gateway",
-      }
-    ]
+    hosts = []
+    if gw.auth_host:
+      hosts.append(
+        {
+          "host": gw.auth_host,
+          "app": "Sign-in host",
+          "bytes": sent.get(gw.auth_host),
+          "destination": "This gateway",
+        }
+      )
     for app in routes.loaded().values():
       for host, route in app.routes.items():
-        if host == cfg.auth_host:
+        if host == gw.auth_host:
           continue
         access = store.access(app.id, host)
         hosts.append(
@@ -486,7 +517,7 @@ def build_admin(gw) -> FastAPI:
 
   def _internet_now(now):
     return _internet(
-      {} if gw.frontend.unreachable else gw.frontend.status or {},
+      {} if gw.frontend.unreachable else gw.known(),
       store.settings,
       gw.metrics.relay_graph(now),
       gw.metrics.day,
@@ -531,7 +562,10 @@ def build_admin(gw) -> FastAPI:
     return {
       "error": error,
       "ready": bool(when) and not error,
-      **{k: found[k] for k in ("summary", "hint", "examined", "matched", "answered", "addresses")},
+      **{
+        k: found[k]
+        for k in ("summary", "hint", "examined", "matched", "answered", "addresses")
+      },
       "rows": [
         shown | {"met": r["met"], "match": r["match"]}
         for shown, r in zip(_requests(rows), rows)
@@ -625,7 +659,7 @@ def build_admin(gw) -> FastAPI:
   def _ways_in(loaded_apps) -> dict[str, tuple[list[str], list[str]]]:
     if store.settings.get("internet_off"):
       return {}
-    relay = (gw.frontend.status or {}).get("relay") or {}
+    relay = gw.known().get("relay") or {}
     relay_err = "" if relay.get("connected") else (relay.get("error") or "")
     offered = {}
     for n in relay.get("names") or []:
@@ -645,7 +679,7 @@ def build_admin(gw) -> FastAPI:
         )
         problems = []
         if store.settings.get("relay_address"):
-          for name in [host, cfg.auth_host] if access.auth else [host]:
+          for name in [host, gw.auth_host] if access.auth else [host]:
             if problem := offered.get(name, "not offered yet"):
               problems.append(f"the relay, for {name}: {problem}")
           if not problems:
@@ -675,7 +709,8 @@ def build_admin(gw) -> FastAPI:
       left=[]
       if web
       else sorted((store.apps_with_access() | set(counts)) - set(loaded_apps)),
-      auth_host=cfg.auth_host,
+      auth_host=gw.auth_host,
+      signs_in=store.signs_in,
       ways_in=_ways_in(loaded_apps) if web else {},
       internet=_internet_now(time.time()) if web else None,
       web_gateways=[c["name"] for c in store.connectors()] if web else [],
@@ -727,6 +762,7 @@ def build_admin(gw) -> FastAPI:
       back="/admin/routes",
       error=error,
       form=form or {},
+      domains=sorted(store.domains),
     )
 
   @admin.get("/admin/icons/{app_id}")
@@ -737,10 +773,17 @@ def build_admin(gw) -> FastAPI:
   async def admin_new_route(request: Request):
     return _new_route_page(request)
 
+  def _no_sign_in(host) -> str:
+    return (
+      f"{host} is not on the sign-in domain, {store.sign_in_domain}. A browser "
+      "keeps its sign-in for one domain only, so the gateway cannot ask this "
+      "host's visitors to sign in."
+    )
+
   def _registered(app, host):
     # A stale form must not act on a new owner of the same hostname.
     found = routes.loaded().get(app)
-    return found and host != cfg.auth_host and found.routes.get(host)
+    return found and host != gw.auth_host and found.routes.get(host)
 
   @admin.post("/admin/routes/auth")
   async def set_auth(
@@ -748,6 +791,8 @@ def build_admin(gw) -> FastAPI:
   ):
     if not _registered(app, host):
       return _routes_page(request, "This route has changed. Reload Local Routes.", 400)
+    if on and not store.signs_in(host):
+      return _routes_page(request, _no_sign_in(host), 400)
     store.set_auth(app, host, bool(on))
     return await _pushed(request, "/admin/routes")
 
@@ -793,22 +838,29 @@ def build_admin(gw) -> FastAPI:
   async def add_route(
     request: Request,
     subdomain: str = Form(""),
+    domain: str = Form(""),
     address: str = Form(""),
     port: int = Form(0),
     scheme: str = Form("http"),
   ):
     sub, address = subdomain.strip().lower(), address.strip().strip("[]")
+    host = f"{sub}.{domain}"
     try:
-      if not apps.host_ok(sub, cfg.domain):
+      if domain not in store.domains:
+        raise ValueError("Choose one of this gateway's domains.")
+      if not apps.host_ok(sub, domain):
         raise ValueError(
           "A name is letters, digits and dashes, such as nas or tv.media."
         )
-      if sub == cfg.auth_label:
-        raise ValueError(f"{sub}.{cfg.domain} is the sign-in host.")
-      if store.is_connector(sub):
-        raise ValueError(f"{sub}.{cfg.domain} is a web gateway's server name.")
-      if existing := store.route(sub):
-        raise ValueError(f"{sub}.{cfg.domain} already goes to {existing['app']}.")
+      if (nearest := store.domain_of(host)) != domain:
+        raise ValueError(
+          f"{host} is under {nearest}, another of this gateway's domains. "
+          "Add the route under that one."
+        )
+      if what := gw.reserved(host):
+        raise ValueError(f"{host} is {what}'s name.")
+      if existing := store.route(host):
+        raise ValueError(f"{host} already goes to {existing['app']}.")
       if problem := apps.upstream_problem(address, port):
         raise ValueError(problem)
       if scheme not in ("http", "https"):
@@ -816,14 +868,13 @@ def build_admin(gw) -> FastAPI:
     except ValueError as e:
       form = {
         "subdomain": subdomain,
+        "domain": domain,
         "address": address,
         "port": port,
         "scheme": scheme,
       }
       return _new_route_page(request, str(e), 400, form)
-    store.put_route(
-      sub, apps.OWN + sub, cfg.domain, address, port, scheme, None, "admin"
-    )
+    store.put_route(host, apps.OWN + sub, domain, address, port, scheme, None, "admin")
     return await _pushed(request, "/admin/routes")
 
   @admin.post("/admin/routes/delete")
@@ -839,7 +890,7 @@ def build_admin(gw) -> FastAPI:
         400,
       )
     with store._tx():
-      removed = store.delete_route(host.removesuffix("." + cfg.domain))
+      removed = store.delete_route(host)
       if removed and app.startswith(apps.OWN):
         store.forget_app(app)
     kelsod.clear_cache(app)
@@ -979,7 +1030,7 @@ def build_admin(gw) -> FastAPI:
     return ((gw.frontend.status or {}).get("relay") or {}).get("slots") or 1024
 
   def _settings_page(request, error="", status=200, new_key="", relay_address=None):
-    known = gw.frontend.status or {}
+    known = gw.known()
     self_signed = bool(known.get("self_signed"))
     saved_relay = store.settings.get("relay_address", "")
     raw_relay_status = known.get("relay")
@@ -991,6 +1042,36 @@ def build_admin(gw) -> FastAPI:
       else None
     )
     names = (relay_status or {}).get("names") or []
+    accepted = [n["name"] for n in names if n["relay"] == "accepted"]
+    certificates = {c["name"]: c for c in known.get("certificates") or []}
+    looked_up = {d["name"]: d for d in known.get("domains") or []}
+    routed = collections.Counter(store.domain_of(row["host"]) for row in store.routes())
+    domains = []
+    for name in sorted(store.domains):
+      found = looked_up.get(name, {})
+      offered = [n for n in names if store.domain_of(n["name"]) == name]
+      domains.append(
+        {
+          "name": name,
+          "certificate": _certificate_summary(
+            # Its own two, and any for names further under it.
+            {n: certificates.get(n, {}) for n in (name, f"*.{name}")}
+            | {
+              n: c
+              for n, c in certificates.items()
+              if store.domain_of(n.removeprefix("*.")) == name
+            }
+          ),
+          "caa": found.get("caa", ""),
+          "caa_problem": found.get("caa_problem", ""),
+          "caa_record": found.get("caa_record", ""),
+          "web_dns": found.get("web_dns"),
+          "lan_dns": found.get("lan_dns"),
+          "offered": len(offered),
+          "carried": sum(n["name"] in accepted for n in offered),
+          "routes": routed[name],
+        }
+      )
     return _admin_page(
       request,
       "settings.html",
@@ -999,7 +1080,9 @@ def build_admin(gw) -> FastAPI:
       here="/admin/settings",
       error=error or gw.frontend.error,
       settings=store.settings,
-      auth_host=cfg.auth_host,
+      auth_host=gw.auth_host,
+      auth_label=cfg.auth_label,
+      domains=domains,
       tokens=store.tokens(),
       new_key=new_key,
       scopes=SCOPES,
@@ -1014,13 +1097,10 @@ def build_admin(gw) -> FastAPI:
       relay_command=_relay_command(store.settings["relay_key"]),
       self_signed=self_signed,
       relay_status=relay_status,
-      certificates_ready=all(n["certificate"] == "ready" for n in names),
-      caa_ready=all(n["caa"] == "ok" for n in names),
       relay_problems=[
         (n["name"], problem) for n in names if (problem := _relay_problem(n))
       ],
       relay_since=_timestamp((relay_status or {}).get("since")),
-      caa_record=known.get("caa_record", ""),
       connectors=store.connectors(),
       origin_service=f"https://{_url_host(request.url.hostname)}:443",
       frontend=gw.frontend,
@@ -1064,19 +1144,111 @@ def build_admin(gw) -> FastAPI:
     store.delete_token(tid)
     return _done("/admin/settings")
 
+  @admin.post("/admin/domains")
+  async def add_domain(request: Request, name: str = Form(""), token: str = Form("")):
+    name, token = name.strip().lower().rstrip("."), token.strip()
+    self_signed = bool((gw.frontend.status or {}).get("self_signed"))
+    try:
+      if "." not in name or not apps.SUBDOMAIN.fullmatch(name) or len(name) > 240:
+        raise ValueError("A domain is a name such as example.com or apps.example.com.")
+      if not token and not self_signed:
+        raise ValueError(
+          "A domain needs a Cloudflare API token that may edit its DNS records: "
+          "the gateway proves it holds the domain with one to get its certificate."
+        )
+      if what := gw.reserved(name):
+        raise ValueError(f"{name} is {what}'s name, so it cannot be a domain.")
+      # The route would change domain under its app: lose or gain sign-in, and
+      # no longer be the route kelso registered.
+      if taken := store.routes_taken_by(name):
+        raise ValueError(
+          f"{', '.join(taken)} {'is' if len(taken) == 1 else 'are'} already "
+          f"routed under another domain. Remove {'it' if len(taken) == 1 else 'them'}"
+          f" first, then add {'it' if len(taken) == 1 else 'them'} under {name}."
+        )
+    except ValueError as e:
+      return _settings_page(request, str(e), 400)
+    store.put_domain(name, token)
+    log.info("domain set name=%s", name)
+    return await _pushed(request, "/admin/settings", _settings_page)
+
+  @admin.post("/admin/domains/delete")
+  async def delete_domain(request: Request, name: str = Form()):
+    hosts = [
+      row["host"] for row in store.routes() if store.domain_of(row["host"]) == name
+    ]
+    others = len(store.domains) > 1
+    try:
+      if hosts:
+        raise ValueError(
+          f"{name} still has routes: {', '.join(hosts)}. Remove them first, on "
+          "Local Routes or with `kelso unload` for an app kelso runs."
+        )
+      if store.settings.get("relay_address") == name:
+        raise ValueError(
+          f"The relay is found through {name}. Change the relay address first."
+        )
+      if name == store.sign_in_domain and (others or store.connectors()):
+        raise ValueError(
+          f"{name} is the sign-in domain. "
+          + (
+            "Choose another one first."
+            if others
+            else "Remove the web gateways first: their server names are under it."
+          )
+        )
+    except ValueError as e:
+      return _settings_page(request, str(e), 400)
+    store.delete_domain(name)
+    log.info("domain removed name=%s", name)
+    return await _pushed(request, "/admin/settings", _settings_page)
+
+  @admin.post("/admin/settings/sign-in-domain")
+  async def set_sign_in_domain(request: Request, name: str = Form()):
+    # Their sign-in would be off from then on, and they would be open to anyone.
+    exposed = [
+      host
+      for app in routes.loaded().values()
+      for host in app.routes
+      if (access := store.access(app.id, host)).auth and access.internet
+    ]
+    try:
+      if name not in store.domains:
+        raise ValueError("Choose one of this gateway's domains.")
+      if name != store.sign_in_domain and exposed:
+        raise ValueError(
+          f"{', '.join(sorted(exposed))} would lose sign-in while on the "
+          "internet: only names under the sign-in domain have it. Turn off "
+          "their Internet switch first, on Internet Routes."
+        )
+      if (host := f"{cfg.auth_label}.{name}") in store.domains:
+        raise ValueError(
+          f"The sign-in host would be {host}, which is one of this gateway's "
+          "domains. Remove that domain first."
+        )
+      if name != store.sign_in_domain and (app := routes.by_host(host)):
+        raise ValueError(
+          f"The sign-in host would be {host}, which is routed to {app.name}. "
+          "Remove that route first."
+        )
+    except ValueError as e:
+      return _settings_page(request, str(e), 400)
+    if name != store.sign_in_domain:
+      store.set_sign_in_domain(name)
+      log.info("sign-in domain set name=%s", name)
+    return await _pushed(request, "/admin/settings", _settings_page)
+
   @admin.post("/admin/settings/direct-internet")
   async def set_direct_internet(request: Request, on: int = Form()):
     store.set_setting("direct_internet", int(bool(on)))
     return await _pushed(request, "/admin/settings", _settings_page)
 
   @admin.post("/admin/settings/relay")
-  async def set_relay(
-    request: Request, address: str = Form(""), limit: str = Form("")
-  ):
+  async def set_relay(request: Request, address: str = Form(""), limit: str = Form("")):
     limit = limit.strip()
     most = _relay_slots()
     try:
-      address = _relay_address(address, cfg.domain)
+      address = _relay_address(address, store.domains)
       if limit and not (limit.isdecimal() and 1 <= int(limit) <= most):
         raise ValueError(
           f"Connections at once is a number from 1 to {most}, or empty for all {most}."
@@ -1101,6 +1273,11 @@ def build_admin(gw) -> FastAPI:
       if not TOKEN_NAME.fullmatch(name):
         raise ValueError(
           "A web gateway's name is up to 40 letters, digits, dots, dashes or _."
+        )
+      if not store.sign_in_domain:
+        raise ValueError(
+          "Add a domain first: a web gateway's Origin Server Name is under the "
+          "sign-in domain."
         )
       store.add_connector(name)
     except ValueError as e:

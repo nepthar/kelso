@@ -12,10 +12,8 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"math/big"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,6 +23,7 @@ import (
 
 	"github.com/caddyserver/certmagic"
 	"github.com/libdns/cloudflare"
+	"github.com/libdns/libdns"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
@@ -40,15 +39,74 @@ type certs struct {
 	cache   *certmagic.Cache
 	issuer  *certmagic.ACMEIssuer // nil when self-signed
 	storage string
-	base    []string                      // the domain and its wildcard, always kept
+	dns     dnsByDomain
 	errs    map[string]string             // every name kept, with its last error
 	managed map[string]context.CancelFunc // the names certmagic took
-	caaName string                        // the CA's identity in CAA records, once read
 }
 
 type acmeSettings struct {
-	domain, email, ca, dnsToken, storage string
-	selfSigned                           bool
+	email, ca, storage string
+	selfSigned         bool
+}
+
+// dnsByDomain writes each DNS-01 record with the token of the domain it is for.
+type dnsByDomain struct {
+	mu     sync.Mutex
+	tokens map[string]string // by domain
+}
+
+// set returns the domains that had another token before.
+func (d *dnsByDomain) set(tokens map[string]string) []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var changed []string
+	for domain, token := range tokens {
+		if old, had := d.tokens[domain]; had && old != token {
+			changed = append(changed, domain)
+		}
+	}
+	d.tokens = tokens
+	return changed
+}
+
+// provider writes with the token of the one domain every record is under.
+func (d *dnsByDomain) provider(zone string, recs []libdns.Record) (*cloudflare.Provider, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(recs) == 0 {
+		return nil, errors.New("no DNS record to write")
+	}
+	domains := slices.Collect(maps.Keys(d.tokens))
+	var domain string
+	for i, rec := range recs {
+		// A resolver may answer with the zone's name in another case.
+		name := strings.ToLower(strings.TrimSuffix(libdns.AbsoluteName(rec.RR().Name, zone), "."))
+		found := domainOf(domains, strings.TrimPrefix(name, "_acme-challenge."))
+		if found == "" {
+			return nil, fmt.Errorf("%s is under none of the gateway's domains, so there is no DNS token to write it with", name)
+		}
+		if i > 0 && found != domain {
+			return nil, fmt.Errorf("%s is under %s and another record under %s: they are written with different DNS tokens", name, found, domain)
+		}
+		domain = found
+	}
+	return &cloudflare.Provider{APIToken: d.tokens[domain]}, nil
+}
+
+func (d *dnsByDomain) AppendRecords(ctx context.Context, zone string, recs []libdns.Record) ([]libdns.Record, error) {
+	p, err := d.provider(zone, recs)
+	if err != nil {
+		return nil, err
+	}
+	return p.AppendRecords(ctx, zone, recs)
+}
+
+func (d *dnsByDomain) DeleteRecords(ctx context.Context, zone string, recs []libdns.Record) ([]libdns.Record, error) {
+	p, err := d.provider(zone, recs)
+	if err != nil {
+		return nil, err
+	}
+	return p.DeleteRecords(ctx, zone, recs)
 }
 
 type certStatus struct {
@@ -116,9 +174,8 @@ func selfSigned(cn string) (certPEM, keyPEM []byte, err error) {
 		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), nil
 }
 
-// start begins getting certificates for the domain and its wildcard in the
-// background. It never blocks: a name without a certificate yet gets the
-// admin one, and certmagic keeps retrying.
+// start makes ready to get certificates, for the names manage is given. A name
+// without a certificate yet gets the admin one, and certmagic keeps retrying.
 func (c *certs) start(ctx context.Context, s acmeSettings) error {
 	ca := s.ca
 	if ca == "" {
@@ -151,7 +208,7 @@ func (c *certs) start(ctx context.Context, s acmeSettings) error {
 			DisableTLSALPNChallenge: true,
 			Logger:                  logger,
 			DNS01Solver: &certmagic.DNS01Solver{
-				DNSManager: certmagic.DNSManager{DNSProvider: &cloudflare.Provider{APIToken: s.dnsToken}},
+				DNSManager: certmagic.DNSManager{DNSProvider: &c.dns},
 			},
 		})
 		// NewACMEIssuer defaults TestCA to Let's Encrypt Staging when CA is
@@ -166,12 +223,7 @@ func (c *certs) start(ctx context.Context, s acmeSettings) error {
 
 	c.mu.Lock()
 	c.ctx, c.magic, c.cache, c.issuer, c.storage = ctx, magic, cache, issuer, s.storage
-	c.base = []string{s.domain, "*." + s.domain}
 	c.mu.Unlock()
-	c.manage(nil)
-	if issuer != nil {
-		go c.discoverCAAIssuer(ctx)
-	}
 	return nil
 }
 
@@ -183,21 +235,6 @@ func (c *certs) selfIssued() bool {
 	return c.magic != nil && c.issuer == nil
 }
 
-func (c *certs) discoverCAAIssuer(ctx context.Context) {
-	wait := 5 * time.Second
-	for {
-		if _, err := c.caaIssuer(ctx); err == nil || ctx.Err() != nil {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(wait):
-			wait = min(wait*2, time.Minute)
-		}
-	}
-}
-
 // certLogger writes readable times: certmagic's own are seconds since 1970.
 func certLogger() *zap.Logger {
 	conf := zap.NewProductionEncoderConfig()
@@ -205,10 +242,13 @@ func certLogger() *zap.Logger {
 	return zap.New(zapcore.NewCore(zapcore.NewConsoleEncoder(conf), zapcore.Lock(os.Stderr), zap.InfoLevel))
 }
 
-// manage keeps the domain's names and these issued and renewed, and stops
-// renewing any other.
-func (c *certs) manage(names []string) {
-	want := make(map[string]bool, len(names)+2)
+// manage keeps these names issued and renewed, and stops renewing any other.
+// A name still without a certificate, or whose renewal failed, starts over
+// when its domain's token changes: certmagic may be hours from its next try.
+func (c *certs) manage(names []string, dnsTokens map[string]string) {
+	retoken := c.dns.set(dnsTokens)
+	domains := slices.Collect(maps.Keys(dnsTokens))
+	want := make(map[string]bool, len(names))
 	for _, n := range names {
 		want[n] = true
 	}
@@ -218,9 +258,6 @@ func (c *certs) manage(names []string) {
 	if magic == nil {
 		c.mu.Unlock()
 		return
-	}
-	for _, n := range c.base {
-		want[n] = true
 	}
 	type added struct {
 		name string
@@ -240,6 +277,12 @@ func (c *certs) manage(names []string) {
 		}
 	}
 	for n := range want {
+		if stop := c.managed[n]; stop != nil && slices.Contains(retoken, domainOf(domains, strings.TrimPrefix(n, "*."))) {
+			if _, ready := current(cache.AllMatchingCertificates(n), n); !ready || c.errs[n] != "" {
+				cancels = append(cancels, stop)
+				delete(c.managed, n)
+			}
+		}
 		if c.managed[n] == nil {
 			nctx, stop := context.WithCancel(ctx)
 			c.managed[n] = stop
@@ -346,17 +389,6 @@ func (c *certs) status() (string, []certStatus) {
 	return account, out
 }
 
-func (c *certs) acmeAccount() string {
-	c.mu.Lock()
-	if c.magic == nil {
-		c.mu.Unlock()
-		return ""
-	}
-	storage, issuer := c.storage, c.issuer
-	c.mu.Unlock()
-	return readAccount(storage, issuer)
-}
-
 // readAccount is the URL of the ACME account certmagic stored for this email.
 // It is read each time: certmagic replaces an account the CA has forgotten,
 // and other emails' accounts stay in storage.
@@ -378,53 +410,12 @@ func readAccount(storage string, issuer *certmagic.ACMEIssuer) string {
 	return ""
 }
 
-func (c *certs) knownIssuer() string {
+// directory is the CA's ACME directory, which names it for CAA records.
+func (c *certs) directory() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.caaName
-}
-
-// caaIssuer reads the name CAA records use for the CA from its ACME
-// directory, once.
-func (c *certs) caaIssuer(ctx context.Context) (string, error) {
-	c.mu.Lock()
-	name, directory := c.caaName, ""
-	if c.issuer != nil {
-		directory = c.issuer.CA
+	if c.issuer == nil {
+		return ""
 	}
-	c.mu.Unlock()
-	if name != "" {
-		return name, nil
-	}
-	if directory == "" {
-		return "", errors.New("the gateway has not started getting certificates yet")
-	}
-	var dir struct {
-		Meta struct {
-			CAAIdentities []string `json:"caaIdentities"`
-		} `json:"meta"`
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, directory, nil)
-	if err == nil {
-		var resp *http.Response
-		if resp, err = (&http.Client{Timeout: 30 * time.Second}).Do(req); err == nil {
-			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
-				err = errors.New(resp.Status)
-			} else {
-				err = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&dir)
-			}
-		}
-	}
-	if err != nil {
-		return "", fmt.Errorf("cannot read the CA's CAA name from its ACME directory %s: %w", directory, err)
-	}
-	if len(dir.Meta.CAAIdentities) == 0 || strings.TrimSpace(dir.Meta.CAAIdentities[0]) == "" {
-		return "", fmt.Errorf("the ACME directory %s names no CAA identity, so the gateway cannot check CAA records for it; use a CA whose directory does", directory)
-	}
-	id := strings.TrimSpace(dir.Meta.CAAIdentities[0])
-	c.mu.Lock()
-	c.caaName = id
-	c.mu.Unlock()
-	return id, nil
+	return c.issuer.CA
 }

@@ -24,7 +24,6 @@ REPO = Path(__file__).parent.parent
 BUNDLE = REPO / "apps/net.klso.kelso-gw.klso"
 PYTHON = "ghcr.io/astral-sh/uv:0.9.30-python3.12-bookworm-slim"
 CONFIG = {
-  "domain": "example.com",
   "link_key": "link-key",
   "api_token": "api-token",
   "admin_password": "admin-password",
@@ -32,7 +31,6 @@ CONFIG = {
   "dns_provider": "cloudflare",
   "acme_email": "",
   "acme_ca": "",
-  "dns_api_token": "",
   "sign_in_api_address": "",
   "conn.sign_in.socket": "",
   "conn.app.socket": "",
@@ -162,19 +160,25 @@ class World:
     except AssertionError as e:
       raise AssertionError(f"{e}\n{self.compose('logs', '--tail', '40')}") from None
     self.admin_url = f"https://{self.compose('port', 'proxy', '8443')}"
-    self.kelso = KelsoGatewayProvider(
-      tag="gw",
-      domain="example.com",
+    self.kelso = self.provider("example.com")
+    self.admin = requests.Session()
+    self.admin.verify = False
+    self.admin.headers["Origin"] = self.admin_url
+    self.post("/admin/sign-in", password=CONFIG["admin_password"])
+    # The first domain added is the sign-in domain.
+    for domain in ("example.com", "other.org"):
+      self.post("/admin/domains", name=domain, token="unused-when-self-signed")
+
+  def provider(self, domain: str) -> KelsoGatewayProvider:
+    return KelsoGatewayProvider(
+      tag=domain,
+      domain=domain,
       app=AppID("net.klso.kelso-gw"),
       loaded=True,
       endpoint=self.admin_url,
       token=CONFIG["api_token"],
       route_address="app",
     )
-    self.admin = requests.Session()
-    self.admin.verify = False
-    self.admin.headers["Origin"] = self.admin_url
-    self.post("/admin/sign-in", password=CONFIG["admin_password"])
 
   def compose(self, *args) -> str:
     return docker("compose", "-p", self.project, "-f", str(self.file), *args)
@@ -230,7 +234,19 @@ def test_a_gateway_and_relay_serve_home_and_the_internet(tmp_path, request):
     w.kelso.register_route(
       RouteSpec(AppID(f"net.klso.{app}"), 8080, app, "example.com")
     )
+  # A second provider, for another domain on the same gateway.
+  other = w.provider("other.org")
+  assert other.validate() == w.kelso.validate() == []
+  other.register_route(RouteSpec(AppID("net.klso.lan"), 8080, "lan", "other.org"))
+  assert [r.subdomain for r in other.published_routes()] == ["lan"]
   assert [r.subdomain for r in w.kelso.published_routes()] == ["gated", "lan", "open"]
+  # No sign-in anywhere but on the sign-in domain: its cookie cannot cross.
+  assert w.status("laptop", "lan.other.org") == 200
+  refused = w.admin.post(
+    f"{w.admin_url}/admin/routes/auth",
+    data={"app": "net.klso.lan", "host": "lan.other.org", "on": 1},
+  )
+  assert refused.status_code == 400 and "not on the sign-in domain" in refused.text
   for app in ("open", "lan"):
     w.post("/admin/routes/auth", app=f"net.klso.{app}", host=f"{app}.example.com", on=0)
   for app in ("open", "gated"):
