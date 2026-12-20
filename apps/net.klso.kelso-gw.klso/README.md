@@ -32,8 +32,8 @@ kelso config kelso-gw --edit     # acme_email, dns_provider, admin_password
 kelso start kelso-gw
 ```
 
-The gateway starts with no domain and serves only its admin page. Open it
-(`kelso routes kelso-gw` shows where), and on Settings choose **Add domain**:
+The gateway starts with no domain and serves only its admin page. Open [it](#the-admin-page),
+the app's `main` route, and on Settings choose **Add domain**:
 the domain's name and [a Cloudflare token for its zone](#a-dns-token-for-one-zone).
 The Domains card then shows its certificate arriving. Then tell kelso to send
 routes there:
