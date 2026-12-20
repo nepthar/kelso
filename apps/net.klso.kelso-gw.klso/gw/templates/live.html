@@ -42,7 +42,7 @@
 {% endif %}
 {% endcall %}
 </div>
-{% call card("Requests", note="The last 100 entries, newest arrivals first. Click an internet request to start a rule. Denied includes a sample of connections refused by the relay, requests the gateway turned away, app responses of 401, 403, 421 or 429, and login paths. The admin page's own requests are left out.") %}
+{% call card("Requests", note="The last 100 entries, newest first. Click an internet request to start a rule. Denied includes a sample of connections refused by the relay, requests the gateway turned away, app responses of 401, 403, 421 or 429, and login paths. The admin page's own requests are left out.") %}
 <div class="card-buttons filters" id="requests-filters">
   <label>Show <select name="show">{% for value, label in [("all", "all"), ("allowed", "allowed"), ("denied", "denied")] %}<option value="{{ value }}"{{ " selected" if show == value }}>{{ label }}</option>{% endfor %}</select></label>
   <label>Host <select name="host"><option value="">all</option>{% for h in hosts %}<option>{{ h }}</option>{% endfor %}</select></label>

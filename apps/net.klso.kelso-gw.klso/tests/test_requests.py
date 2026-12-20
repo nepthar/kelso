@@ -3,10 +3,9 @@ import time
 import pytest
 
 
-def recent(n, path, origin="lan", via="direct", client="10.0.0.9", rule="", **more):
+def recent(path, origin="lan", via="direct", client="10.0.0.9", rule="", **more):
   return {
     "blockable": origin == "internet",
-    "id": n,
     "time": "2026-12-15T10:00:00Z",
     "client": client,
     "origin": origin,
@@ -25,11 +24,10 @@ def recent(n, path, origin="lan", via="direct", client="10.0.0.9", rule="", **mo
 
 
 def test_live_shows_new_requests_from_the_frontend(gateway, admin, fake_frontend):
-  def poll(after=""):
-    found = admin.get("/admin/live/requests", params={"after": after}).json()
-    return [r["path"] for r in found["rows"]], found["next"]
+  def only(**params):
+    return [r["path"] for r in admin.get("/admin/live/requests", params=params).json()["rows"]]
 
-  assert poll() == ([], "first:0")
+  assert only() == []
   fake_frontend.host_bytes["home.example.com"] = 120
   sample = admin.get("/admin/live/requests").json()
   assert sample["routes"] == [
@@ -42,9 +40,9 @@ def test_live_shows_new_requests_from_the_frontend(gateway, admin, fake_frontend
   ]
   assert sample["elapsed_ms"] > 0
 
-  fake_frontend.requests = [recent(1, "/recipes"), recent(2, "/late")]
+  fake_frontend.requests = [recent("/recipes"), recent("/late")]
   first = admin.get("/admin/live/requests").json()
-  assert first["next"] == "first:2"
+  assert first["instance"] == "first"
   assert first["rows"][0] == {
     "time": "2026-12-15T10:00:00Z",
     "address": "10.0.0.9",
@@ -60,28 +58,22 @@ def test_live_shows_new_requests_from_the_frontend(gateway, admin, fake_frontend
     "rule": "",
   }
 
-  fake_frontend.requests.append(recent(3, "/next", "internet", host="b.example.com"))
-
-  def only(**params):
-    return [r["path"] for r in admin.get("/admin/live/requests", params=params).json()["rows"]]
+  fake_frontend.requests.append(recent("/next", "internet", host="b.example.com"))
 
   assert only(**{"from": "internet"}) == ["/next"] == only(host="b.example.com")
   assert only(**{"from": "lan"}) == ["/recipes", "/late"] == only(host="a.example.com")
   assert only(host="a.example.com", **{"from": "internet"}) == []
-  assert poll("first:2") == (["/next"], "first:3")
-  assert poll("first:3") == ([], "first:3")
+  assert only() == ["/recipes", "/late", "/next"]
+  fake_frontend.requests.extend(recent("/busy", host="b.example.com") for _ in range(101))
+  assert only() == ["/busy"] * 100
+  assert only(host="a.example.com") == ["/recipes", "/late"]
+  assert only(**{"from": "internet"}) == ["/next"]
 
-  # A restarted frontend with nothing yet must not keep the old cursor.
   fake_frontend.restart()
   fake_frontend.requests = []
-  assert poll("first:3") == ([], "second:0")
-  fake_frontend.requests = [recent(1, "/again")]
-  assert poll("second:0") == (["/again"], "second:1")
-  # A second tab still on the old instance gets everything once.
-  assert poll("first:3") == (["/again"], "second:1")
-
+  assert only() == []
   fake_frontend.down = True
-  down = admin.get("/admin/live/requests?after=first:3")
+  down = admin.get("/admin/live/requests")
   assert down.status_code == 502 and "did not answer" in down.json()["error"]
 
 
@@ -90,8 +82,8 @@ def test_live_shows_new_requests_from_the_frontend(gateway, admin, fake_frontend
   [("all", ["/in", "/out"]), ("allowed", ["/in"]), ("denied", ["/out"])],
 )
 def test_live_shows_all_allowed_or_denied(admin, api, fake_frontend, show, paths):
-  fake_frontend.requests = [recent(1, "/in"), recent(2, "/out", status=401)]
-  found = admin.get(f"/admin/live/requests?show={show}&after=gone:7").json()
+  fake_frontend.requests = [recent("/in"), recent("/out", status=401)]
+  found = admin.get(f"/admin/live/requests?show={show}").json()
   assert [r["path"] for r in found["rows"]] == paths
   page = admin.get(f"/admin/live?show={show}").text
   assert f'<option value="{show}" selected>' in page
@@ -102,7 +94,7 @@ def test_live_shows_all_allowed_or_denied(admin, api, fake_frontend, show, paths
 
 def test_live_relay_refusal_has_no_http_response(admin, fake_frontend):
   fake_frontend.requests = [
-    recent(1, "", "internet", "relay", method="", status=0, ms=0, blockable=False, refusal="unknown-name")
+    recent("", "internet", "relay", method="", status=0, ms=0, blockable=False, refusal="unknown-name")
   ]
   [row] = admin.get("/admin/live/requests?from=internet").json()["rows"]
   assert (row["from"], row["status"], row["ms"]) == ("internet, relay", "Unknown host", None)
@@ -111,7 +103,7 @@ def test_live_relay_refusal_has_no_http_response(admin, fake_frontend):
 
 def test_blocking_an_ipv6_visitor_starts_from_its_64(admin, fake_frontend):
   client = "2600:100e:b03f:4298::b599"
-  fake_frontend.requests = [recent(1, "/", "internet", "relay", client)]
+  fake_frontend.requests = [recent("/", "internet", "relay", client)]
   [row] = admin.get("/admin/live/requests").json()["rows"]
   assert (row["address"], row["block"]) == (client, "2600:100e:b03f:4298::/64")
 
@@ -123,7 +115,6 @@ def test_asking_for_requests_is_not_the_admin_using_the_page(gateway, admin):
   assert (
     gateway.store.one("SELECT last_seen FROM admin_sessions")["last_seen"] == before
   )
-  assert admin.get("/admin/live/requests?after=5").status_code == 422
 
   admin.post("/admin/sign-out")
   signed_out = admin.get("/admin/live/requests", follow_redirects=False)
@@ -143,6 +134,6 @@ def test_asking_for_requests_is_not_the_admin_using_the_page(gateway, admin):
 def test_a_request_says_where_it_came_from(
   gateway, admin, fake_frontend, origin, via, shown, more
 ):
-  fake_frontend.requests = [recent(1, "/", origin, via, **more)]
+  fake_frontend.requests = [recent("/", origin, via, **more)]
   [row] = admin.get("/admin/live/requests").json()["rows"]
   assert (row["from"], row["blockable"]) == (shown, origin == "internet" and not more)

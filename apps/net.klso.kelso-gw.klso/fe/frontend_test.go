@@ -1262,10 +1262,12 @@ func TestRecentHoldsNoQueryValues(t *testing.T) {
 	if n := len(reqs[len(reqs)-1].(map[string]any)["query_names"].([]any)); n != 20 {
 		t.Errorf("%d query names kept", n)
 	}
-	id := reqs[0].(map[string]any)["id"].(float64)
-	_, out = h.controlCall("GET", fmt.Sprintf("/recent?after=%d", int(id)), nil)
-	if n := len(out["requests"].([]any)); n != len(reqs)-1 {
-		t.Errorf("after=%v gave %d entries", id, n)
+	if _, ok := first["id"]; ok {
+		t.Error("unexpected request ID")
+	}
+	_, out = h.controlCall("GET", "/recent?limit=1", nil)
+	if got := out["requests"].([]any); len(got) != 1 || got[0].(map[string]any)["path"] != "/many" {
+		t.Errorf("latest request: %v", got)
 	}
 }
 

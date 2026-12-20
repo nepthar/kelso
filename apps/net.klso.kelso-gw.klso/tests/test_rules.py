@@ -11,8 +11,8 @@ from test_requests import recent
 WP = {"addresses": ["203.0.113.0/24"], "path": "/wp-", "methods": ["POST"]}
 
 
-def internet(n, path, client="203.0.113.7", status=404, method="GET"):
-  return recent(n, path, "internet", "relay", client) | {
+def internet(path, client="203.0.113.7", status=404, method="GET"):
+  return recent(path, "internet", "relay", client) | {
     "status": status,
     "method": method,
     "user_agent": "Mozilla/5.0 sqlmap",
@@ -22,10 +22,10 @@ def internet(n, path, client="203.0.113.7", status=404, method="GET"):
 @pytest.fixture
 def traffic(fake_frontend):
   fake_frontend.requests = [
-    internet(1, "/wp-login.php", method="POST"),
-    internet(2, "/wp-admin/", "203.0.113.8", 200, "POST"),
-    internet(3, "/recipes", status=200),
-    recent(4, "/wp-login.php"),
+    internet("/wp-login.php", method="POST"),
+    internet("/wp-admin/", "203.0.113.8", 200, "POST"),
+    internet("/recipes", status=200),
+    recent("/wp-login.php"),
   ]
   return fake_frontend
 
@@ -142,7 +142,7 @@ def test_a_rule_is_previewed_added_sent_and_ended(gateway, api, traffic):
     "summary": rules.summary(rules.normalise(WP)),
     "hint": "",
   }
-  assert [r["id"] for r in seen["sample"]] == [2, 1]
+  assert [r["path"] for r in seen["sample"]] == ["/wp-admin/", "/wp-login.php"]
   traffic.requests[0]["status"] = 403
   denied = api.post("/api/rules/preview", json={"when": WP, "show": "denied"}).json()
   assert (denied["examined"], denied["matched"]) == (1, 1)
@@ -323,20 +323,22 @@ def test_a_token_does_only_what_its_scope_allows(gateway, traffic, scope, allowe
       assert "scope" in answer.json()["error"]
 
 
-def test_requests_are_filtered_and_follow_a_cursor(gateway, api, traffic):
+def test_requests_are_filtered_before_limiting(gateway, api, traffic):
   traffic.requests[1]["rule"] = "r-1"
 
   def ask(**params):
     found = api.get("/api/requests", params=params).json()
-    return [r["id"] for r in found["requests"]], found["cursor"]
+    assert set(found) == {"requests"}
+    return found["requests"]
 
-  assert ask() == ([1, 2, 3, 4], "first:4")
-  assert ask(after="first:2") == ([3, 4], "first:4")
-  assert ask(host="A.example.com", limit=2) == ([3, 4], "first:4")
-  assert ask(address="203.0.113.0/24")[0] == [1, 2, 3]
-  assert ask(address="203.0.113.8")[0] == [2]
-  assert ask(blocked=1)[0] == [2]
-  assert ask(host="b.example.com")[0] == []
+  rows = traffic.requests
+  assert ask() == rows
+  assert ask(limit=2) == rows[-2:]
+  assert ask(host="A.example.com", limit=2) == rows[-2:]
+  assert ask(address="203.0.113.0/24") == rows[:3]
+  assert ask(address="203.0.113.8", limit=1) == [rows[1]]
+  assert ask(blocked=1, limit=1) == [rows[1]]
+  assert ask(host="b.example.com") == []
   assert api.get("/api/requests", params={"address": "nope"}).status_code == 400
   assert api.get("/api/requests", params={"limit": 0}).status_code == 422
 

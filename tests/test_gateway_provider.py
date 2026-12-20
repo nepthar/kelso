@@ -130,10 +130,8 @@ class _FakeKelsoGw:
     if path == "/api/requests":
       if (params or {}).get("address") == "nope":
         return _resp(400, {"error": "nope is not an address or a range."})
-      refused = dict(
-        REQUEST, id=6, method="", path="", status=0, refusal="unknown-name"
-      )
-      return _resp(200, {"cursor": "7", "requests": [refused, REQUEST]})
+      refused = dict(REQUEST, method="", path="", status=0, refusal="unknown-name")
+      return _resp(200, {"requests": [refused, REQUEST]})
     if path == "/api/rules":
       if method == "GET":
         return _resp(200, {"rules": list(self.rules.values())})
@@ -152,7 +150,6 @@ class _FakeKelsoGw:
 
 
 REQUEST = {
-  "id": 7,
   "time": "2026-12-15T10:00:00.123Z",
   "client": "203.0.113.7",
   "host": "photos.home.example",

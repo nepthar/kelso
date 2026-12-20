@@ -302,14 +302,16 @@ Seven pages
 - **Live** sorts routes by outgoing response bytes per second, including
   streams and WebSockets. Click a column heading to change the sort order.
   A dash means no rate is available yet. Live also shows
-  the busiest addresses and the last 100 requests with any rule that blocked
-  them. Click a request from the internet to block similar requests.
+  the busiest addresses and the latest 100 matching entries by event time.
+  Relay refusals arrive in batches and appear at the time they happened.
+  Click an internet request to block similar requests.
   All, Allowed and Denied filter requests.
-  Denied means the gateway turned the request away, or the app answered `401`,
+  Denied includes sampled relay refusals, requests the gateway turned away and app responses of `401`,
   `403`, `421` or `429`. Denied also shows requests from the internet to login
   paths, which count toward a lockdown whatever the app answers. The frontend
   keeps the last 1000 allowed and the last 1000 denied, so a busy app does not push
-  out what led to a lockdown. `GET /api/requests?show=denied` reads them all.
+  out what led to a lockdown. `GET /api/requests?show=denied&limit=1000` reads
+  the retained denied entries, oldest first. The API defaults to 100 entries.
 - **Rules** shows active and recently ended rules. Click an active rule to
   edit it. Saving keeps its expiration unless you choose another duration.
   A change to the conditions ends the original and starts a new rule with

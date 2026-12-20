@@ -679,31 +679,49 @@ func TestInternetOffIsRefusedHere(t *testing.T) {
 	}
 }
 
+func TestRecentLateRefusals(t *testing.T) {
+	var r ring
+	first := &entry{Time: time.Unix(1, 0), Status: 200}
+	latest := &entry{Time: time.Unix(3, 0), Status: 403}
+	late := &entry{Time: time.Unix(2, 0), Refusal: "full"}
+	same := &entry{Time: late.Time, Refusal: "full"}
+	for _, e := range []*entry{first, latest, late, same} {
+		r.add(e)
+	}
+	for _, show := range []string{showAll, showDenied} {
+		got := r.snapshot(show, 3)
+		if len(got) != 3 || got[0] != late || got[1] != same || got[2] != latest {
+			t.Fatalf("%s: %v", show, got)
+		}
+	}
+	if got := r.snapshot(showAllowed, 3); len(got) != 1 || got[0] != first {
+		t.Fatal(got)
+	}
+}
+
 func TestRecentKeepsDeniedApart(t *testing.T) {
 	var r ring
 	for i := range 2*ringSize + 10 {
-		e := &entry{Status: 200, routed: true}
-		if i == 0 {
-			e = &entry{Refusal: "full"}
-		} else if i < 10 {
+		e := &entry{Time: time.Unix(int64(i+1), 0), Status: 200, routed: true}
+		if i < 10 {
 			e.Status = 401
 		}
 		r.add(e)
 	}
 	for _, c := range []struct {
 		show        string
-		after       uint64
-		n           int
-		first, last uint64
+		limit, n    int
+		first, last int64
 	}{
-		{showAll, 0, ringSize, ringSize + 11, 2*ringSize + 10},
-		{showAllowed, 0, ringSize, ringSize + 11, 2*ringSize + 10},
-		{showDenied, 0, 10, 1, 10},
-		{showDenied, 7, 3, 8, 10},
+		{showAll, ringSize, ringSize, ringSize + 11, 2*ringSize + 10},
+		{showAllowed, ringSize, ringSize, ringSize + 11, 2*ringSize + 10},
+		{showDenied, ringSize, 10, 1, 10},
+		{showDenied, 3, 3, 8, 10},
+		{showAll, 2 * ringSize, ringSize + 10, 1, 2*ringSize + 10},
 	} {
-		got := r.since(c.after, c.show)
-		if len(got) != c.n || got[0].ID != c.first || got[len(got)-1].ID != c.last {
-			t.Errorf("%s after %d: %d requests, want %d from %d to %d", c.show, c.after, len(got), c.n, c.first, c.last)
+		got := r.snapshot(c.show, c.limit)
+		if len(got) != c.n || got[0].Time.Unix() != c.first || got[len(got)-1].Time.Unix() != c.last {
+			t.Errorf("%s limit %d: %d requests, want %d from %d to %d", c.show, c.limit, len(got), c.n, c.first, c.last)
 		}
 	}
 	for status, want := range map[int]bool{200: false, 302: false, 401: true, 403: true, 404: false, 429: true, 502: false} {
@@ -717,14 +735,16 @@ func TestRecentKeepsDeniedApart(t *testing.T) {
 	r = ring{}
 	r.add(&entry{Status: 200, routed: true, guess: true, req: &request{}})
 	for _, show := range []string{showAll, showAllowed, showDenied} {
-		if n := len(r.since(0, show)); n != 1 {
+		if n := len(r.snapshot(show, ringSize)); n != 1 {
 			t.Errorf("%s has a login request that counted %d times", show, n)
 		}
 	}
 
 	h := newHarness(t)
-	if code, _ := h.controlCall("GET", "/recent?show=some", nil); code != 400 {
-		t.Errorf("an unknown filter: %d", code)
+	for _, query := range []string{"show=some", "limit=0", "limit=-1", "limit=x"} {
+		if code, _ := h.controlCall("GET", "/recent?"+query, nil); code != 400 {
+			t.Errorf("%s: %d", query, code)
+		}
 	}
 	h.mustPush(h.webDoc())
 	h.web("203.0.113.1", "open.example.com", "GET", "/", "")

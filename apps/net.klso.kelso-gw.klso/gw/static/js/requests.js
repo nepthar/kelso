@@ -3,9 +3,8 @@ const requests = document.getElementById("requests");
 if (requests) {
   const body = requests.tBodies[0], empty = document.getElementById("requests-empty");
   const stamp = document.getElementById("requests-stamp");
-  const KEEP = 100;
   const { cell, requestCells, pickable } = window;
-  let after = null;
+  let displayed;
   // Rules picks this up and starts a rule from it.
   window.pickRows(body, r => {
     sessionStorage.setItem("rule-like", JSON.stringify(r));
@@ -31,8 +30,7 @@ if (requests) {
     const primary = key === "rate" ? a.rate - b.rate : compare.compare(a[key], b[key]);
     return direction * primary || compare.compare(a.host, b.host);
   }
-  function updateTraffic({routes, elapsed_ms, next}) {
-    const instance = next.split(":")[0];
+  function updateTraffic({routes, elapsed_ms, instance}) {
     const seconds = previous && instance === previous.instance ? (elapsed_ms - previous.time) / 1000 : 0;
     const totals = new Map();
     for (const r of routes) {
@@ -92,40 +90,43 @@ if (requests) {
     return new URLSearchParams([...filters.querySelectorAll("select")].map(s => [s.name, s.value])).toString();
   }
   filters.addEventListener("change", () => {
-    after = null;
+    displayed = null;
     body.replaceChildren();
     requests.hidden = true;
     empty.hidden = false;
     empty.textContent = "No request like that yet.";
   });
-  async function more(signal) {
+  async function refresh(signal) {
     const mine = query();
-    const url = `${requests.dataset.from}?${mine}` + (after === null ? "" : `&after=${after}`);
+    const url = `${requests.dataset.from}?${mine}`;
     const response = await fetch(url, { signal });
     if (response.status === 401) { location.reload(); return; }
     if (!response.ok) throw new Error(response.statusText);
     const sample = await response.json();
     updateTraffic(sample);
     if (mine !== query()) return;
-    const { rows, next } = sample;
-    after = next;
-    for (const r of rows.slice(-KEEP)) {
+    stamp.hidden = true;
+    const snapshot = JSON.stringify(sample.rows);
+    if (snapshot === displayed) return;
+    const selection = window.getSelection();
+    if (body.matches(":active") || (!selection.isCollapsed && body.contains(selection.anchorNode))) return;
+    const rows = sample.rows.reverse().map(r => {
       const tr = document.createElement("tr"), c = requestCells(r);
       tr.title = r.user_agent;
       tr.classList.toggle("blocked", Boolean(r.rule));
       tr.append(c.time, c.address, cell(r.from, "muted"), c.host, c.request, c.status, cell(r.ms === null ? "" : `${r.ms} ms`, "mono muted"), cell(r.rule, "mono bad"));
       if (r.blockable) pickable(tr, r);
-      body.prepend(tr);
-    }
-    while (body.rows.length > KEEP) body.deleteRow(-1);
+      return tr;
+    });
+    body.replaceChildren(...rows);
+    displayed = snapshot;
     requests.hidden = !body.rows.length;
     empty.hidden = !requests.hidden;
-    stamp.hidden = true;
   }
   window.poll(async (signal) => {
     if (document.hidden) { previous = null; return; }
     try {
-      await more(signal);
+      await refresh(signal);
     } catch {
       previous = null;
       if (!signal.aborted) {
