@@ -236,6 +236,7 @@ def test_start_pushes_route_with_sign_in_metadata_and_no_secrets(host, monkeypat
     "app": RECIPES,
     "name": "main",
     "desc": "Recipe library",
+    "initial_lan_passthrough": True,
     "domain": "home.example",
     "address": "127.0.0.1",
     "port": run_data.routes["main"].host_port,
@@ -251,6 +252,33 @@ def test_start_pushes_route_with_sign_in_metadata_and_no_secrets(host, monkeypat
   }
   assert run_data.config_values["proxy_secret"].value not in json.dumps(put[2])
   assert run_data.route_urls["main"] == "https://recipes.home.example"
+
+
+def test_initial_lan_access_follows_route_metadata(host, monkeypatch):
+  fake = _fake_gw(monkeypatch)
+  host.config.write_text(
+    host.config.read_text().replace(
+      'default_gateway_provider = "web"', 'default_gateway_provider = "home"'
+    )
+  )
+  app = "net.test.library"
+  _bundle(
+    host,
+    app,
+    GATEWAY.replace(
+      'routes = { main = { port = "8443", scheme = "https", admin = true } }',
+      '[run.main.routes]\nmain = { port = "9000" }\nmetrics = { port = "9001", admin = true }',
+    ),
+  )
+  _ok(host, "load", GATEWAY_APP)
+  _ok(host, "load", app)
+  _ok(host, "config", app, "route.metrics=home")
+  _ok(host, "start", app)
+  assert {
+    body["name"]: body["initial_lan_passthrough"]
+    for method, _, body, _ in fake.calls
+    if method == "PUT"
+  } == {"main": True, "metrics": False}
 
 
 def test_stopping_or_unloading_the_app_deletes_its_route(host, monkeypatch):

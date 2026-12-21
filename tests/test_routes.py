@@ -1128,6 +1128,7 @@ def test_register_with_no_route_metadata():
     register_app_routes(run_data, ctx)
   spec = provider.return_value.register_route.call_args.args[0]
   assert spec.desc == "" and spec.sign_in is None
+  assert not spec.initial_lan_passthrough
 
 
 def test_preflight_allows_free_and_own_routes():

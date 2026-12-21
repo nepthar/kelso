@@ -12,6 +12,7 @@ import sqlite3
 import time
 import uuid
 from contextlib import contextmanager
+from enum import StrEnum
 from pathlib import Path
 from typing import NamedTuple
 
@@ -54,11 +55,16 @@ RESERVED_TOKEN_NAMES = {"kelso", "admin"}
 THIS_HOST = "this host"
 
 
+class NetworkGrant(StrEnum):
+  PASS = "pass"
+
+
 class Access(NamedTuple):
   auth: bool = True
   paused: bool = False
   internet: bool = False
   internet_open: bool = False
+  lan_grant: NetworkGrant | None = None
 
 
 class AuthResult(NamedTuple):
@@ -126,6 +132,7 @@ class Store:
         bool(row["paused"]),
         bool(row["internet"]),
         bool(row["internet_open"]),
+        NetworkGrant(row["lan_grant"]) if row["lan_grant"] else None,
       )
       for row in self.q("SELECT * FROM access")
     }
@@ -246,23 +253,38 @@ class Store:
     made_by,
     name="main",
     desc="",
+    *,
+    initial_lan_passthrough=False,
   ):
+    with self._tx():
+      # The access row survives unregistration, even after the last grant goes.
+      first = (app, host) not in self._access
+      seed = (
+        first
+        and initial_lan_passthrough
+        and self.signs_in(host)
+        and not self.route(host)
+      )
+      self.q(
+        "INSERT OR REPLACE INTO routes"
+        " (host, app, domain, address, port, scheme, made_by, name, sign_in, desc)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        host,
+        app,
+        domain,
+        address,
+        port,
+        scheme,
+        made_by,
+        name,
+        json.dumps(sign_in or {}),
+        desc,
+      )
+      if first:
+        self._set_access(
+          app, host, Access(lan_grant=NetworkGrant.PASS if seed else None)
+        )
     self.routes_version += 1
-    self.q(
-      "INSERT OR REPLACE INTO routes"
-      " (host, app, domain, address, port, scheme, made_by, name, sign_in, desc)"
-      " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-      host,
-      app,
-      domain,
-      address,
-      port,
-      scheme,
-      made_by,
-      name,
-      json.dumps(sign_in or {}),
-      desc,
-    )
 
   def delete_route(self, host):
     self.routes_version += 1
@@ -298,11 +320,12 @@ class Store:
 
   def _set_access(self, app, host, access: Access):
     self.q(
-      "INSERT OR REPLACE INTO access (app, host, auth, paused, internet, internet_open)"
-      " VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT OR REPLACE INTO access"
+      " (app, host, auth, paused, internet, internet_open, lan_grant)"
+      " VALUES (?, ?, ?, ?, ?, ?, ?)",
       app,
       host,
-      *map(int, access),
+      *access,
     )
     self._access[app, host] = access
 

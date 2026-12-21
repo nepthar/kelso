@@ -91,6 +91,7 @@ def register_app_routes(run_data: AppRunData, ctx: KelsoCtx) -> None:
         domain=domain,
         scheme=route.scheme,
         desc=spec.desc if spec else "",
+        initial_lan_passthrough=spec is not None and not spec.admin,
         sign_in=spec.sign_in if spec else None,
       )
     )
