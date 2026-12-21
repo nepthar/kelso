@@ -229,7 +229,7 @@ def build_visitor(gw) -> FastAPI:
     return (link if ok else None), app
 
   def _evaluate(req: ForwardRequest) -> Evaluated | Closed:
-    """Always use fresh route, browser link and policy facts, including after I/O."""
+    """Decide from the current route, browser link and policy."""
     hp = policy.host(req.host, req.network)
     if hp.unavailable == Closed.UNKNOWN_HOST:
       return Closed.UNKNOWN_HOST
@@ -317,12 +317,12 @@ def build_visitor(gw) -> FastAPI:
       case Pass():
         return await _admit_pass(req, before)
 
-  async def _admit_token(req, before):
-    failed = await _check_token(req.request, before.app, before.route, before.carried)
-    if _evaluate(req) != before:
-      return _failed(before.app, Failed.CHANGED)
+  async def _admit_token(req, decision):
+    failed = await _check_token(
+      req.request, decision.app, decision.route, decision.carried
+    )
     if failed:
-      return _failed(before.app, *failed)
+      return _failed(decision.app, *failed)
     checks.passed(
       req.host,
       web.client_address(req.request),

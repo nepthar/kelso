@@ -1392,7 +1392,7 @@ def test_alias_never_uses_the_primary_browser_identity(gateway, visitor, origin)
   assert gateway._desired()["hosts"][0]["blocked"]
 
 
-def test_token_check_cannot_outlive_its_grant(gateway, visitor):
+def test_grant_revoked_during_token_check_applies_to_next_request(gateway, visitor):
   setup_checked_mealie(gateway)
 
   async def revoke(*args, **kwargs):
@@ -1401,7 +1401,8 @@ def test_token_check_cannot_outlive_its_grant(gateway, visitor):
 
   gateway.checks.ask = revoke
   result = ask_for(visitor, "/items", **{"x-token": "good"})
-  assert result.status_code == 403 and "x-kelso-gw-count" not in result.headers
+  assert result.status_code == 200 and "x-kelso-gw-count" not in result.headers
+  assert ask_for(visitor, "/items", **{"x-token": "good"}).status_code == 401
 
 
 def test_private_jellyfin_login_requires_a_grant_even_on_a_throttled_path(
