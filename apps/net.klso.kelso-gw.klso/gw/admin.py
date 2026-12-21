@@ -22,7 +22,7 @@ from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from paths import local_path
-from policy import DenyAdmissionResult, DenyReason, Network, PassAdmissionResult
+from policy import Network
 from presentation import STATIC
 
 import apps
@@ -933,24 +933,23 @@ def build_admin(gw) -> FastAPI:
     table = gw.policy.table
 
     # What a browser signed in as this account gets on one network, in words.
-    def reach(g, lan):
-      locked = not lan and bool(gw.lockdowns.left(g["app"]))
-      result = gw.policy.admission(
-        g["app"], g["host"], lan=lan, account=aid, locked_down=locked
-      )
-      match result:
-        case PassAdmissionResult():
-          return "Allowed"
-        case DenyAdmissionResult(DenyReason.NO_GRANT):
-          return "No browser access"
-        case DenyAdmissionResult(reason):
-          return reason.value
+    def reach(g, network):
+      locked = network is Network.INTERNET and bool(gw.lockdowns.left(g["app"]))
+      if why := gw.policy.access(g["app"], g["host"], network, locked):
+        return why.value
+      if gw.policy.browses(
+        g["app"], g["host"], lan=network is Network.LAN, account=aid
+      ):
+        return "Allowed"
+      return "No browser access"
 
     def notes(g):
       keys = ((g["host"], aid), (g["host"], Network.LAN))
       return [table.warnings[key] for key in keys if key in table.warnings]
 
-    grant_rows = [(g, reach(g, True), reach(g, False), notes(g)) for g in grants]
+    grant_rows = [
+      (g, reach(g, Network.LAN), reach(g, Network.INTERNET), notes(g)) for g in grants
+    ]
     return _admin_page(
       request,
       "domain_account.html",

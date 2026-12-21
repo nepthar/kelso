@@ -7,7 +7,7 @@ import json
 import select
 import threading
 
-from policy import DenyReason, Network
+from policy import Closed, Network
 
 CONTROL = ("proxy", 8003)
 # The frontend sets it on every request through 443. A route whose upstream is
@@ -86,7 +86,7 @@ def config_document(
         "ask": True,
         "auth": False,
         "blocked": policy.table.closed.get((host, Network.LAN))
-        not in (None, DenyReason.PAUSED),
+        not in (None, Closed.PAUSED),
         "take": list(route.sign_in.header_names) if route else [],
         "internet": access.internet and not settings.get("internet_off"),
         "revision": policy.store.revisions.get(host, "")

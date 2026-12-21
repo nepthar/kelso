@@ -1,9 +1,12 @@
-"""Hostname access as (host, principal) -> grant. No database or request I/O.
+"""Hostname access, decided in two separate steps. No database or request I/O.
 
 build(facts) runs once per change and settles everything that cascades: switches,
-lost capabilities, inactive accounts and aliases. One request is then
-admit(table, request), which answers with one of three results and never builds
-a response. The caller forwards a pass and hands every denial to one refuse().
+lost capabilities, inactive accounts and aliases. One request then asks twice:
+
+  access(table, host, network)      is this host open on this network at all?
+  authorize(table, host, visitor)   may this visitor in: pass, sign in, or deny?
+
+Neither builds a response.
 """
 
 from dataclasses import dataclass, field
@@ -31,8 +34,9 @@ class Network(Enum):
 Principal = Network | int
 
 
-class DenyReason(StrEnum):
-  # The host is closed on this network, whoever asks.
+class Closed(StrEnum):
+  """Why a host is shut on a network, whoever asks."""
+
   UNKNOWN_HOST = "unknown host"
   MISSING_OWNER = "missing route or owner"
   SECONDARY = "secondary domain requires an alias"
@@ -42,16 +46,6 @@ class DenyReason(StrEnum):
   INTERNET_OFF = "internet off"
   ROUTE_OFF = "route internet off"
   LOCKDOWN = "lockdown"
-  # This visitor has too little here for this request.
-  NO_GRANT = "no grant"
-  BAD_TOKEN = "bad token"
-  # Found only while checking a token or forwarding.
-  TOO_MANY = "too many attempts"
-  APP_BUSY = "app busy"
-  APP_UNREACHABLE = "app unreachable"
-  SIGN_IN_FAILED = "app sign-in failed"
-  FOREIGN_CREDENTIALS = "another browser's credentials"
-  CHANGED = "access changed"
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,21 +106,15 @@ class Served(NamedTuple):
 class Table:
   # Every name served, aliases included.
   hosts: dict[str, Served]
+  # Step two.
   grants: dict[tuple[str, Principal], Grant]
-  # Visitor-independent. Lockdown runs on a clock, so admit takes it live.
-  closed: dict[tuple[str, Network], DenyReason]
+  # Step one. Lockdown runs on a clock, so access takes it live.
+  closed: dict[tuple[str, Network], Closed]
   accounts: frozenset[int]
   # Hosts where some domain account has a grant.
   sign_in_helps: frozenset[str]
   # A saved grant that gives less than it says, by the grant's own key.
   warnings: dict[tuple[str, Principal], str]
-
-  def access(self, host: str, network: Network, account: int | None) -> Grant:
-    # Most specific first: max() keeps the first of equals, so a visitor's own
-    # grant, and its app account, wins a tie with the network's.
-    held = (account, network)
-    found = (self.grants.get((host, p), Grant()) for p in held)
-    return max(found, key=lambda g: g.level)
 
 
 def supports_api(sign_in):
@@ -148,7 +136,7 @@ def account_problem(sign_in, name):
 def build(f: Facts) -> Table:
   hosts: dict[str, Served] = {}
   grants: dict[tuple[str, Principal], Grant] = {}
-  closed: dict[tuple[str, Network], DenyReason] = {}
+  closed: dict[tuple[str, Network], Closed] = {}
   warnings: dict[tuple[str, Principal], str] = {}
   # An alias takes its name from any route stored under it.
   routes = {name: host for name, host in f.hosts.items() if name not in f.aliases}
@@ -156,14 +144,14 @@ def build(f: Facts) -> Table:
   for name, host in routes.items():
     hosts[name] = Served(host.app, name)
     if not host.primary:
-      closed[name, Network.LAN] = closed[name, Network.INTERNET] = DenyReason.SECONDARY
+      closed[name, Network.LAN] = closed[name, Network.INTERNET] = Closed.SECONDARY
       continue
     if host.access.paused:
-      closed[name, Network.LAN] = closed[name, Network.INTERNET] = DenyReason.PAUSED
+      closed[name, Network.LAN] = closed[name, Network.INTERNET] = Closed.PAUSED
     if f.internet_off:
-      closed[name, Network.INTERNET] = DenyReason.INTERNET_OFF
+      closed[name, Network.INTERNET] = Closed.INTERNET_OFF
     elif not host.access.internet:
-      closed[name, Network.INTERNET] = DenyReason.ROUTE_OFF
+      closed[name, Network.INTERNET] = Closed.ROUTE_OFF
 
     saved = {
       Network.LAN: host.access.lan_grant,
@@ -202,13 +190,13 @@ def build(f: Facts) -> Table:
     public = grants.get((alias.target, Network.INTERNET), Grant()).level is Level.PASS
     why = None
     if not alias.usable:
-      why = DenyReason.INACTIVE_ALIAS
+      why = Closed.INACTIVE_ALIAS
     elif not target or target.app != alias.app:
-      why = DenyReason.MISSING_OWNER
+      why = Closed.MISSING_OWNER
     elif not target.primary:
-      why = DenyReason.SECONDARY
+      why = Closed.SECONDARY
     elif not public:
-      why = DenyReason.PRIVATE_TARGET
+      why = Closed.PRIVATE_TARGET
     for network in Network:
       if reason := why or closed.get((alias.target, network)):
         closed[name, network] = reason
@@ -218,25 +206,36 @@ def build(f: Facts) -> Table:
   return Table(hosts, grants, closed, frozenset(f.accounts), sign_in_helps, warnings)
 
 
-# ---- One request -------------------------------------------------------------
+# ---- Step one: is the host open on this network? ------------------------------
+
+
+def access(
+  table: Table, host: str, network: Network, locked_down: bool = False
+) -> Closed | None:
+  """None when open. Nothing about the visitor."""
+  if host not in table.hosts:
+    return Closed.UNKNOWN_HOST
+  if why := table.closed.get((host, network)):
+    return why
+  if locked_down and network is Network.INTERNET:
+    return Closed.LOCKDOWN
+  return None
+
+
+# ---- Step two: may this visitor in? ------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
-class Request:
-  host: str
+class Visitor:
   network: Network
+  # Signed in at the gateway as this active domain account.
   account: int | None = None
-  # An open or login path the route declares.
-  open_path: bool = False
   # Carries an app token the route knows how to check.
   token: bool = False
-  # A browser loading a page. Only refusals read it.
-  web_navigating: bool = False
-  locked_down: bool = False
 
 
 @dataclass(frozen=True, slots=True)
-class PassAdmissionResult:
+class Pass:
   # Sign the visitor in to the app as this.
   app_account: str | None = None
   # False for app API access: none of the browser's cookies go along.
@@ -244,42 +243,39 @@ class PassAdmissionResult:
 
 
 @dataclass(frozen=True, slots=True)
-class TokenAdmissionResult:
+class PassIfTokenValid:
   """Pass if the app accepts the token carried. Only the app can say."""
 
 
 @dataclass(frozen=True, slots=True)
-class DenyAdmissionResult:
-  reason: DenyReason
-  # Signing in at the gateway could change the answer.
-  auth_redirect: bool = False
-  retry_after: int = 0
+class SignIn:
+  """Denied, but signing in at the gateway could change that."""
 
 
-AdmissionResult = PassAdmissionResult | TokenAdmissionResult | DenyAdmissionResult
+@dataclass(frozen=True, slots=True)
+class Deny:
+  pass
 
 
-def closed(table: Table, r: Request) -> DenyAdmissionResult | None:
-  """Whether the host is shut on this network. Nothing about the visitor."""
-  if r.host not in table.hosts:
-    return DenyAdmissionResult(DenyReason.UNKNOWN_HOST)
-  if reason := table.closed.get((r.host, r.network)):
-    return DenyAdmissionResult(reason)
-  if r.locked_down and r.network is Network.INTERNET:
-    return DenyAdmissionResult(DenyReason.LOCKDOWN)
-  return None
+Authorization = Pass | PassIfTokenValid | SignIn | Deny
 
 
-def admit(table: Table, r: Request) -> AdmissionResult:
-  """Policy only. Never builds a response."""
-  Pass, Deny = PassAdmissionResult, DenyAdmissionResult
-  if denied := closed(table, r):
-    return denied
+def held(table: Table, host: str, visitor: Visitor) -> Grant:
+  """The most a visitor holds on a host: their own grant or their network's."""
+  # Most specific first: max() keeps the first of equals, so a visitor's own
+  # grant, and its app account, wins a tie with the network's.
+  principals = (visitor.account, visitor.network)
+  found = (table.grants.get((host, p), Grant()) for p in principals)
+  return max(found, key=lambda g: g.level)
 
-  # What this visitor has here, against what this request is.
-  grant = table.access(r.host, r.network, r.account)
+
+def authorize(
+  table: Table, host: str, visitor: Visitor, open_path: bool = False
+) -> Authorization:
+  """For a host that is open. open_path: an open or login path the route declares."""
+  grant = held(table, host, visitor)
   # fmt: off
-  match grant.level, r.open_path, r.token:
+  match grant.level, open_path, visitor.token:
     #    level       open path  token
     case Level.PASS, _,         False:
       return Pass(grant.app_account)
@@ -288,7 +284,9 @@ def admit(table: Table, r: Request) -> AdmissionResult:
     case Level.API,  True,      _:
       return Pass(browser=False)
     case Level.API,  False,     True:
-      return TokenAdmissionResult()
-    case _:
-      return Deny(DenyReason.NO_GRANT, auth_redirect=r.host in table.sign_in_helps)
+      return PassIfTokenValid()
   # fmt: on
+  # Sign-in helps only someone signed out, where some account has a grant.
+  if visitor.account is None and host in table.sign_in_helps:
+    return SignIn()
+  return Deny()

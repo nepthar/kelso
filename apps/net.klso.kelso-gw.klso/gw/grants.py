@@ -3,18 +3,18 @@
 from db import NetworkGrant
 from policy import (
   AccountGrant,
-  AdmissionResult,
   AliasFacts,
-  DenyAdmissionResult,
-  DenyReason,
+  Authorization,
+  Closed,
   Facts,
   HostFacts,
   Network,
-  PassAdmissionResult,
-  Request,
+  Pass,
   Table,
+  Visitor,
+  access,
   account_problem,
-  admit,
+  authorize,
   build,
   supports_api,
 )
@@ -100,29 +100,31 @@ class Policy:
     self._refresh()
     return self._aliases.get(host)
 
-  def admission(
-    self, app, host, *, lan, account=None, locked_down=False, **request
-  ) -> AdmissionResult:
-    """For a saved app and hostname pair, which may no longer be the owner."""
-    table = self.table
-    served = table.hosts.get(host)
+  # Step one, for a saved app and hostname pair, which may no longer be the owner.
+  def access(self, app, host, network: Network, locked_down=False) -> Closed | None:
+    served = self.table.hosts.get(host)
     if not served or served.app != app:
-      return DenyAdmissionResult(DenyReason.MISSING_OWNER)
-    return admit(
-      table,
-      Request(
-        host,
-        Network.LAN if lan else Network.INTERNET,
-        account if account in table.accounts else None,
-        locked_down=locked_down,
-        **request,
-      ),
-    )
+      return Closed.MISSING_OWNER
+    return access(self.table, host, network, locked_down)
 
-  def browses(self, app, host, **who) -> PassAdmissionResult | None:
-    """The pass a browser gets on an ordinary page, if it gets one."""
-    result = self.admission(app, host, **who)
-    return result if isinstance(result, PassAdmissionResult) else None
+  def visitor(self, network: Network, account=None, token=False) -> Visitor:
+    """An account no longer active counts as signed out."""
+    known = account if account in self.table.accounts else None
+    return Visitor(network, known, token)
+
+  # Step two.
+  def authorize(self, host, visitor: Visitor, open_path=False) -> Authorization:
+    return authorize(self.table, host, visitor, open_path)
+
+  def browses(
+    self, app, host, *, lan, account=None, locked_down=False, open_path=False
+  ) -> Pass | None:
+    """The pass a browser gets on a page, if it gets one: both steps."""
+    network = Network.LAN if lan else Network.INTERNET
+    if self.access(app, host, network, locked_down):
+      return None
+    found = self.authorize(host, self.visitor(network, account), open_path)
+    return found if isinstance(found, Pass) else None
 
   def _write(self, sql, *args):
     rows = self.store.q(sql, *args)
