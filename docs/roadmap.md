@@ -39,8 +39,6 @@ an agent can walk them through it.
   get a certificate with a token limited to one zone. The note in kelso-gw's README stays until the rest of
   that list is done (see Future ideas), and says 0.6 signs domain accounts in
   from the internet with a password alone.
-  See the [hostname grants and groups PR plan](../apps/net.klso.kelso-gw.klso/README.md#plan-for-hostname-grants-and-groups)
-  for the proposed changes to registration defaults, sign-in and access per hostname.
 - **Cloudflare Tunnel in front of kelso-gw.** A tested, documented path to the
   gateway through a tunnel instead of forwarded ports.
   - *Visitor address.* A setting names the header carrying a visitor's
