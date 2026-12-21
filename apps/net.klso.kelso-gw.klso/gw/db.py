@@ -342,14 +342,9 @@ class Store:
       host,
       *access,
     )
-    old = self._access.get((app, host))
     self._access[app, host] = access
-    if (
-      old is None
-      or old.lan_grant != access.lan_grant
-      or old.internet_grant != access.internet_grant
-    ):
-      self.grants_version += 1
+    # Pause and Internet are compiled into the policy table with the grants.
+    self.grants_version += 1
 
   def set_network_grant(self, app, host, *, lan, grant):
     access = self._access.get((app, host))

@@ -19,25 +19,6 @@ SELECT a.app, coalesce(r.subdomain || '.' || r.domain, ''),
 FROM app_access a LEFT JOIN routes r ON r.app = a.app;
 DROP TABLE app_access;
 
-CREATE TABLE access_groups (
-  id INTEGER PRIMARY KEY,
-  name TEXT NOT NULL UNIQUE COLLATE NOCASE
-) STRICT;
-
-CREATE TABLE group_members (
-  group_id INTEGER NOT NULL REFERENCES access_groups ON DELETE CASCADE,
-  account INTEGER NOT NULL REFERENCES domain_accounts ON DELETE CASCADE,
-  PRIMARY KEY (group_id, account)
-) STRICT;
-
-CREATE TABLE group_grants (
-  app TEXT NOT NULL,
-  host TEXT NOT NULL,
-  group_id INTEGER NOT NULL REFERENCES access_groups ON DELETE CASCADE,
-  PRIMARY KEY (app, host, group_id),
-  FOREIGN KEY (app, host) REFERENCES access ON DELETE CASCADE
-) STRICT;
-
 CREATE TABLE account_grants (
   app TEXT NOT NULL,
   host TEXT NOT NULL,

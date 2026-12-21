@@ -96,7 +96,7 @@ class AppSessions:
       session is not None and owners == {self._store.app_session(session, app, host)}
     )
 
-  async def link(self, app, host, session, permissions, ret, current) -> LinkResult:
+  async def link(self, app, host, session, admitted, ret, current) -> LinkResult:
     sid = session["id"]
 
     def still_allowed():
@@ -105,14 +105,14 @@ class AppSessions:
         live["cookie_hash"], session["cookie_hash"]
       ):
         return False
-      now = current()
-      return now and now.browser and now.app_account == permissions.app_account
+      # The pass this link was started under, with the same app account.
+      return current() == admitted
 
     async with self._lock(app.id):
       if not still_allowed():
         return LinkResult(Link.SIGN_IN_AGAIN)
       return await self._link_locked(
-        app, host, sid, permissions.app_account, ret, still_allowed
+        app, host, sid, admitted.app_account, ret, still_allowed
       )
 
   async def _link_locked(

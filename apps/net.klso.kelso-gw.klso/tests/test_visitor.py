@@ -121,6 +121,11 @@ def test_second_app_needs_its_own_grant(gateway, visitor):
   setup_mealie(gateway)
   add_wiki(gateway)
   token, _ = sign_in(visitor)
+  # No account has the wiki at all, so there is no sign-in to send them to.
+  page = forward_auth(visitor, WIKI_HOST, f"__Host-kelso_gw_host={token}")
+  assert page.status_code == 403 and "No one can sign in to wiki yet" in page.text
+  other = asyncio.run(gateway.store.add_domain_account("maria", "", "long enough"))
+  gateway.policy.grant_account("net.klso.wiki", WIKI_HOST, other, None)
   start = forward_auth(visitor, WIKI_HOST, f"__Host-kelso_gw_host={token}")
   assert start.status_code == 302
   page = visitor.get(start.headers["location"])
@@ -1336,32 +1341,13 @@ def test_sibling_routes_enforce_separate_access(gateway, visitor):
   store.set_internet(app, MEALIE_HOST, True)
   assert ask_for(visitor, "/auth/login", host=kiosk, **INTERNET).status_code == 403
   assert ask_for(visitor, "/auth/login", host=kiosk).status_code == 200
-  start = forward_auth(visitor, kiosk)
-  assert visitor.get(start.headers["location"], headers=INTERNET).status_code == 403
+  assert forward_auth(visitor, kiosk).status_code == 403
   store.set_internet(app, kiosk, True)
   assert ask_for(visitor, "/auth/login", host=kiosk, **INTERNET).status_code == 401
   assert ask_for(visitor, "/auth/login", **INTERNET).status_code == 200
   store.set_paused(app, kiosk, True)
   assert ask_for(visitor, "/auth/login", host=kiosk).status_code == 503
   assert ask_for(visitor, "/auth/login").status_code == 200
-
-
-def test_home_and_forwarding_follow_family_membership(gateway, visitor):
-  account = setup_mealie(gateway)
-  app = "net.klso.mealie"
-  policy = gateway.policy
-  policy.revoke_account(app, MEALIE_HOST, account)
-  family = policy.add_group("Family")
-  policy.set_member(family, account, True)
-  policy.set_group_grant(app, MEALIE_HOST, family, True)
-  token, _ = sign_in(visitor)
-  cookie = f"__Host-kelso_gw_host={token}"
-  assert MEALIE_HOST in visitor.get(AUTH + "/").text
-  allowed = forward_auth(visitor, MEALIE_HOST, cookie)
-  assert allowed.status_code == 200 and "x-forwarded-user" not in allowed.headers
-  policy.set_member(family, account, False)
-  assert MEALIE_HOST not in visitor.get(AUTH + "/").text
-  assert forward_auth(visitor, MEALIE_HOST, cookie).status_code == 403
 
 
 @pytest.mark.parametrize("origin", [{}, INTERNET])

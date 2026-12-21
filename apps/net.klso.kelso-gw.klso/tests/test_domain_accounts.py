@@ -91,7 +91,8 @@ def test_a_grant_signs_the_visitor_in_to_the_app_as_its_account(gateway, visitor
   assert again.status_code == 303 and "/.kelso/callback" in again.headers["location"]
 
   gateway.policy.revoke_account(MEALIE, "mealie.example.com", uid)
-  assert forward_auth(visitor, MEALIE_HOST, cookie).status_code == 302
+  # The last account's grant is gone, so there is no sign-in to send them to.
+  assert forward_auth(visitor, MEALIE_HOST, cookie).status_code == 403
   assert visitor.get(location).status_code == 403
 
 
@@ -388,7 +389,7 @@ def test_an_app_card_opens_main_or_the_only_route_the_account_can_use(
         app.id, host, uid, app_account if route.sign_in.signs_in_as_account else None
       )
   card = app_card(
-    app, lambda app, host: gateway.policy.permissions(app, host, lan=True, account=uid)
+    app, lambda app, host: gateway.policy.browses(app, host, lan=True, account=uid)
   )
   if not opens and not others:
     assert card is None
@@ -413,7 +414,7 @@ def test_an_app_account_is_not_sent_when_the_auth_gateway_is_off(gateway):
   add_mealie(gateway, auth=False)
   app = gateway.routes.loaded()[MEALIE]
   card = app_card(
-    app, lambda app, host: gateway.policy.permissions(app, host, lan=True)
+    app, lambda app, host: gateway.policy.browses(app, host, lan=True)
   )
   assert card.opens.url == f"https://{MEALIE_HOST}/" and card.opens.app_account is None
 
@@ -509,7 +510,7 @@ def test_visitor_cards_only_link_to_published_hosts_on_the_internet(gateway):
 
   def card_for(lan):
     return app_card(
-      app, lambda app, host: gateway.policy.permissions(app, host, lan=lan)
+      app, lambda app, host: gateway.policy.browses(app, host, lan=lan)
     )
 
   for host in app.routes:

@@ -223,7 +223,7 @@ def test_internet_and_network_grants_are_independent(gateway, admin):
   assert (
     admin.post("/admin/routes/internet", data=form | {"internet": 1}).status_code == 303
   )
-  assert not gateway.policy.permissions(form["app"], MEALIE_HOST, lan=False).browser
+  assert not gateway.policy.browses(form["app"], MEALIE_HOST, lan=False)
 
 
 def test_grant_status_tracks_the_hostname(gateway, admin):
@@ -845,13 +845,12 @@ def test_starting_signs_every_admin_out(gateway, admin):
 def test_an_app_with_no_way_in_says_so_on_both_pages(gateway, admin, visitor):
   add_mealie(gateway)
   assert "no one can get in" in admin.get("/admin/routes").text
-  sign_in_page = forward_auth(visitor, MEALIE_HOST).headers["location"]
-  page = visitor.get(sign_in_page)
+  page = forward_auth(visitor, MEALIE_HOST)
   assert page.status_code == 403 and "No one can sign in to mealie yet" in page.text
   aid = asyncio.run(gateway.store.add_domain_account("johnny", "", "long enough"))
   gateway.policy.grant_account("net.klso.mealie", "mealie.example.com", aid, None)
   assert "no one can get in" not in admin.get("/admin/routes").text
-  page = visitor.get(sign_in_page)
+  page = visitor.get(forward_auth(visitor, MEALIE_HOST).headers["location"])
   assert page.status_code == 200 and 'name="username"' in page.text
   gateway.store.delete_route("mealie.example.com")
   assert "No longer routed" in admin.get("/admin/routes").text
@@ -1644,8 +1643,8 @@ def test_no_change_of_domains_opens_a_protected_host_to_the_internet(
   host = _hosts(fake_frontend)[MEALIE_HOST]
   assert not host["auth"] and not host["internet"]
 
-  assert not gateway.policy.permissions(app, MEALIE_HOST, lan=True).browser
-  assert not gateway.policy.permissions(app, MEALIE_HOST, lan=False).browser
+  assert not gateway.policy.browses(app, MEALIE_HOST, lan=True)
+  assert not gateway.policy.browses(app, MEALIE_HOST, lan=False)
 
 
 def test_a_domain_under_another_takes_no_route_from_it(

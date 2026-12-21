@@ -326,7 +326,7 @@ Seven pages
   networks. A network grant of **Pass through** leaves sign-in to the app.
   **App API only** allows the declared public and login paths and clients
   whose tokens the app validates. Removing the network grant leaves access
-  through personal and group grants.
+  through personal grants.
 - **Internet Routes** controls Internet access by hostname. Turning Internet
   off preserves grants. The hostname and full app ID must both match for
   those grants to apply after a restart. See [how requests are checked](../../docs/sign-in.md#the-lan-and-the-internet).
@@ -387,8 +387,8 @@ ssh key, which the other host must accept.
 A domain account can have a different grant for each hostname. A grant
 can let Johnny through to Jellyfin's own sign-in or automatically sign him
 in as the app account `family`. If that app account becomes unavailable,
-Johnny still has pass through. Named groups can only grant pass through.
-Personal and group grants apply on either network where the route is enabled.
+Johnny still has pass through. Personal grants apply on either network
+where the route is enabled.
 
 With kind `header` the gateway sends the app's headers on every request.
 With kind `session` it asks the app's host to start an app session for

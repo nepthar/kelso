@@ -380,7 +380,7 @@ hostname Internet switches to allow it. These switches preserve the grants.
 
 Grants belong to a hostname and its owning app ID. Each network can have
 no grant, API only (declared open and login paths plus checked clients), or
-pass through (the app handles access). Personal and group grants work on
+pass through (the app handles access). Personal grants work on
 either network when the hostname is available. Only a personal grant can
 sign the visitor in as an app account. If the app stops offering that
 account, the grant still allows pass through. A separate port published by

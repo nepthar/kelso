@@ -74,8 +74,7 @@
   {% for route in app.routes.values() %}
   {% set access = route_access(app.id, route.host) %}
   {% set target = route.host %}
-  {% set sources = route_grants(app.id, target) %}
-  {% set grant = sources.internet if web else sources.lan %}
+  {% set grant = access.internet_grant if web else access.lan_grant %}
   {% set paths = route.sign_in %}
   <tr>
     <td class="name"><img class="app-icon" src="/admin/icons/{{ app.id | urlencode }}" alt="">{{ app.name }}{% if not app.own_subdomain %}<span class="sub">{{ app.id }}</span>{% endif %}</td>
@@ -83,7 +82,7 @@
     <td class="name wrap">{{ route.name }}{% if route.desc %}<span class="sub">{{ route.desc }}</span>{% endif %}</td>
     {% endif %}
     {% if web %}<td class="hosts">{{ out("https://" ~ route.host ~ "/", route.host) }}</td>{% endif %}
-    <td class="route-health">{{ route_status(app, route, access, sources.accounts or sources.groups or grant) }}</td>
+    <td class="route-health">{{ route_status(app, route, access, target in sign_in_helps or grant) }}</td>
     <td>
       {% if signs_in(target) %}
       <form method="post" action="/admin/routes/network">

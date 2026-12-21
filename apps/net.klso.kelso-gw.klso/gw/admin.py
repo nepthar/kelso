@@ -22,6 +22,7 @@ from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from paths import local_path
+from policy import DenyAdmissionResult, DenyReason, Network, PassAdmissionResult
 from presentation import STATIC
 
 import apps
@@ -703,7 +704,7 @@ def build_admin(gw) -> FastAPI:
       groups=_route_groups(loaded_apps, counts, tokens),
       kelso_makers=set() if web else _kelso_makers(tokens),
       route_access=store.access,
-      route_grants=gw.policy.grants,
+      sign_in_helps=gw.policy.table.sign_in_helps,
       routed=sum(len(a.routes) for a in loaded_apps.values()),
       left=[]
       if web
@@ -929,20 +930,27 @@ def build_admin(gw) -> FastAPI:
     loaded_apps = routes.loaded()
     grants = store.grants_of(aid)
     have = {(g["app"], g["host"]) for g in grants}
-    grant_rows = [
-      (
-        g,
-        gw.policy.permissions(g["app"], g["host"], lan=True, account=aid),
-        gw.policy.permissions(
-          g["app"],
-          g["host"],
-          lan=False,
-          account=aid,
-          locked_down=bool(gw.lockdowns.left(g["app"])),
-        ),
+    table = gw.policy.table
+
+    # What a browser signed in as this account gets on one network, in words.
+    def reach(g, lan):
+      locked = not lan and bool(gw.lockdowns.left(g["app"]))
+      result = gw.policy.admission(
+        g["app"], g["host"], lan=lan, account=aid, locked_down=locked
       )
-      for g in grants
-    ]
+      match result:
+        case PassAdmissionResult():
+          return "Allowed"
+        case DenyAdmissionResult(DenyReason.NO_GRANT):
+          return "No browser access"
+        case DenyAdmissionResult(reason):
+          return reason.value
+
+    def notes(g):
+      keys = ((g["host"], aid), (g["host"], Network.LAN))
+      return [table.warnings[key] for key in keys if key in table.warnings]
+
+    grant_rows = [(g, reach(g, True), reach(g, False), notes(g)) for g in grants]
     return _admin_page(
       request,
       "domain_account.html",

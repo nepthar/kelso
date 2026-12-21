@@ -1,14 +1,39 @@
-"""Resolve hostname access from in-memory facts. No database or request I/O."""
+"""Hostname access as (host, principal) -> grant. No database or request I/O.
+
+build(facts) runs once per change and settles everything that cascades: switches,
+lost capabilities, inactive accounts and aliases. One request is then
+admit(table, request), which answers with one of three results and never builds
+a response. The caller forwards a pass and hands every denial to one refuse().
+"""
 
 from dataclasses import dataclass, field
-from enum import StrEnum
+from enum import Enum, IntEnum, StrEnum
+from typing import NamedTuple
 
-from db import NetworkGrant
+from db import Access, NetworkGrant
 
 import apps
 
 
-class Block(StrEnum):
+class Level(IntEnum):
+  NONE = 0
+  API = 1  # open and login paths, plus requests carrying a token the app accepts
+  PASS = 2  # pass through
+
+
+class Network(Enum):
+  LAN = "LAN"
+  INTERNET = "the internet"
+
+
+# What a grant names: a network, or a domain account by id. A request holds its
+# network and, signed in, its account.
+Principal = Network | int
+
+
+class DenyReason(StrEnum):
+  # The host is closed on this network, whoever asks.
+  UNKNOWN_HOST = "unknown host"
   MISSING_OWNER = "missing route or owner"
   SECONDARY = "secondary domain requires an alias"
   INACTIVE_ALIAS = "inactive alias"
@@ -17,111 +42,91 @@ class Block(StrEnum):
   INTERNET_OFF = "internet off"
   ROUTE_OFF = "route internet off"
   LOCKDOWN = "lockdown"
+  # This visitor has too little here for this request.
+  NO_GRANT = "no grant"
+  BAD_TOKEN = "bad token"
+  # Found only while checking a token or forwarding.
+  TOO_MANY = "too many attempts"
+  APP_BUSY = "app busy"
+  APP_UNREACHABLE = "app unreachable"
+  SIGN_IN_FAILED = "app sign-in failed"
+  FOREIGN_CREDENTIALS = "another browser's credentials"
+  CHANGED = "access changed"
 
 
 @dataclass(frozen=True, slots=True)
-class HostStatus:
-  """Why each network is blocked, independent of the visitor."""
-
-  lan: Block | None = None
-  internet: Block | None = None
-  sign_in: apps.SignIn | None = apps.SignIn()
-
-  @classmethod
-  def unavailable(cls, reason: Block):
-    return cls(lan=reason, internet=reason, sign_in=None)
+class Grant:
+  level: Level = Level.NONE
+  # Only ever on an account's own grant.
+  app_account: str | None = None
+  # For the admin pages.
+  via: str = ""
 
 
-def route_status(sign_in, access, *, internet_off, locked_down) -> HostStatus:
-  lan = Block.PAUSED if access.paused else None
-  internet = lan
-  if internet_off:
-    internet = Block.INTERNET_OFF
-  elif not access.internet:
-    internet = Block.ROUTE_OFF
-  elif locked_down:
-    internet = Block.LOCKDOWN
-  return HostStatus(lan, internet, sign_in)
+# ---- What the table is built from -------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class HostFacts:
+  app: str
+  sign_in: apps.SignIn
+  # On the sign-in domain.
+  primary: bool
+  access: Access
+
+
+class AccountGrant(NamedTuple):
+  app: str
+  host: str
+  account: int
+  app_account: str | None
+
+
+class AliasFacts(NamedTuple):
+  app: str
+  target: str
+  # An unused name on a secondary domain.
+  usable: bool
 
 
 @dataclass(slots=True)
-class Grants:
-  """All sources on one hostname, with group membership already expanded."""
-
-  lan: NetworkGrant | None = None
-  internet: NetworkGrant | None = None
-  # A present key with no app account means personal pass through.
-  accounts: dict[int, str | None] = field(default_factory=dict)
-  groups: dict[int, list[str]] = field(default_factory=dict)
-
-
-@dataclass(frozen=True, slots=True)
-class Visitor:
-  lan: bool
-  account: int | None = None
+class Facts:
+  hosts: dict[str, HostFacts]
+  # Active domain accounts.
+  accounts: set[int] = field(default_factory=set)
+  account_grants: list[AccountGrant] = field(default_factory=list)
+  aliases: dict[str, AliasFacts] = field(default_factory=dict)
+  internet_off: bool = False
 
 
-class Token(StrEnum):
-  ABSENT = "absent"
-  UNCHECKED = "unchecked"
-  VALID = "valid"
-  INVALID = "invalid"
+# ---- The table ---------------------------------------------------------------
 
 
-class Action(StrEnum):
-  CHECK_TOKEN = "check token"
-  PASS = "pass"
-  APP_ACCOUNT = "app account"
-  SIGN_IN = "sign in"
-  UNAUTHORIZED = "unauthorized"
-  FORBIDDEN = "forbidden"
-  PAUSED = "paused"
+class Served(NamedTuple):
+  app: str
+  # The route that answers: an alias names its target's.
+  target: str
 
 
 @dataclass(frozen=True, slots=True)
-class Permissions:
-  signed_in: bool = False
-  personal: bool = False
-  groups: tuple[str, ...] = ()
-  network: NetworkGrant | None = None
-  app_account: str | None = None
-  fallbacks: tuple[str, ...] = ()
-  blocked: Block | None = None
-  checks_tokens: bool = False
+class Table:
+  # Every name served, aliases included.
+  hosts: dict[str, Served]
+  grants: dict[tuple[str, Principal], Grant]
+  # Visitor-independent. Lockdown runs on a clock, so admit takes it live.
+  closed: dict[tuple[str, Network], DenyReason]
+  accounts: frozenset[int]
+  # Hosts where some domain account has a grant.
+  sign_in_helps: frozenset[str]
+  # A saved grant that gives less than it says, by the grant's own key.
+  warnings: dict[tuple[str, Principal], str]
 
-  @property
-  def browser(self):
-    return not self.blocked and (
-      self.personal or bool(self.groups) or self.network == NetworkGrant.PASS
-    )
-
-  @property
-  def api(self):
-    return self.browser or (not self.blocked and self.network == NetworkGrant.API)
-
-  def request(
-    self, kind: apps.PathKind, *, navigating=False, token=Token.ABSENT
-  ) -> Action:
-    """Call again with the verdict only when CHECK_TOKEN is returned."""
-    if self.blocked:
-      return Action.PAUSED if self.blocked == Block.PAUSED else Action.FORBIDDEN
-    if self.browser:
-      # A client carrying its own credentials never inherits a browser identity.
-      if self.app_account and token == Token.ABSENT:
-        return Action.APP_ACCOUNT
-      return Action.PASS
-    if self.api and kind in (apps.PathKind.OPEN, apps.PathKind.LOGIN):
-      return Action.PASS
-    if token != Token.ABSENT:
-      if self.api and self.checks_tokens:
-        if token == Token.UNCHECKED:
-          return Action.CHECK_TOKEN
-        if token == Token.VALID:
-          return Action.PASS
-      return Action.UNAUTHORIZED
-    if self.signed_in:
-      return Action.FORBIDDEN
-    return Action.SIGN_IN if navigating else Action.UNAUTHORIZED
+  def access(self, host: str, network: Network, account: int | None) -> Grant:
+    # Most specific first: max() keeps the first of equals, so a visitor's own
+    # grant, and its app account, wins a tie with the network's.
+    held = (account, network)
+    found = (self.grants.get((host, p), Grant()) for p in held)
+    return max(found, key=lambda g: g.level)
 
 
 def supports_api(sign_in):
@@ -140,31 +145,150 @@ def account_problem(sign_in, name):
   return ""
 
 
-def resolve(status: HostStatus, grants: Grants, visitor: Visitor) -> Permissions:
-  """Keep matching grants visible even when a switch blocks access."""
-  blocked = status.lan if visitor.lan else status.internet
-  if status.sign_in is None:
-    # No current route to compare against the saved grants.
-    return Permissions(blocked=blocked)
-  network = grants.lan if visitor.lan else grants.internet
-  account = visitor.account
-  app_account = grants.accounts.get(account)
-  fallbacks = ()
-  if network == NetworkGrant.API and not supports_api(status.sign_in):
-    network = None
-    fallbacks = ("This route no longer declares an API.",)
-  if app_account is not None and (
-    problem := account_problem(status.sign_in, app_account)
-  ):
-    app_account = None
-    fallbacks += (problem,)
-  return Permissions(
-    blocked=blocked,
-    signed_in=account is not None,
-    network=network,
-    personal=account in grants.accounts,
-    groups=tuple(grants.groups.get(account, ())),
-    app_account=app_account,
-    fallbacks=fallbacks,
-    checks_tokens=status.sign_in.check is not None,
-  )
+def build(f: Facts) -> Table:
+  hosts: dict[str, Served] = {}
+  grants: dict[tuple[str, Principal], Grant] = {}
+  closed: dict[tuple[str, Network], DenyReason] = {}
+  warnings: dict[tuple[str, Principal], str] = {}
+  # An alias takes its name from any route stored under it.
+  routes = {name: host for name, host in f.hosts.items() if name not in f.aliases}
+
+  for name, host in routes.items():
+    hosts[name] = Served(host.app, name)
+    if not host.primary:
+      closed[name, Network.LAN] = closed[name, Network.INTERNET] = DenyReason.SECONDARY
+      continue
+    if host.access.paused:
+      closed[name, Network.LAN] = closed[name, Network.INTERNET] = DenyReason.PAUSED
+    if f.internet_off:
+      closed[name, Network.INTERNET] = DenyReason.INTERNET_OFF
+    elif not host.access.internet:
+      closed[name, Network.INTERNET] = DenyReason.ROUTE_OFF
+
+    saved = {
+      Network.LAN: host.access.lan_grant,
+      Network.INTERNET: host.access.internet_grant,
+    }
+    for network, grant in saved.items():
+      if grant == NetworkGrant.API and not supports_api(host.sign_in):
+        warnings[name, network] = "This route no longer declares an API."
+      elif grant is not None:
+        level = Level.PASS if grant == NetworkGrant.PASS else Level.API
+        grants[name, network] = Grant(level, via=f"Everyone on {network.value}")
+
+  for g in f.account_grants:
+    host = routes.get(g.host)
+    # Saved for a route that is gone, or now another app's: inactive.
+    if not host or host.app != g.app or not host.primary:
+      continue
+    if g.account not in f.accounts:
+      continue
+    app_account = g.app_account
+    if app_account is not None and (
+      problem := account_problem(host.sign_in, app_account)
+    ):
+      # Pass through stays. Only the identity is lost.
+      warnings[g.host, g.account] = problem
+      app_account = None
+    grants[g.host, g.account] = Grant(Level.PASS, app_account, via="personal")
+
+  sign_in_helps = frozenset(name for name, p in grants if isinstance(p, int))
+
+  # An alias is its target's public site on both networks, or nothing. It never
+  # carries an account's grant.
+  for name, alias in f.aliases.items():
+    hosts[name] = Served(alias.app, alias.target)
+    target = routes.get(alias.target)
+    public = grants.get((alias.target, Network.INTERNET), Grant()).level is Level.PASS
+    why = None
+    if not alias.usable:
+      why = DenyReason.INACTIVE_ALIAS
+    elif not target or target.app != alias.app:
+      why = DenyReason.MISSING_OWNER
+    elif not target.primary:
+      why = DenyReason.SECONDARY
+    elif not public:
+      why = DenyReason.PRIVATE_TARGET
+    for network in Network:
+      if reason := why or closed.get((alias.target, network)):
+        closed[name, network] = reason
+      if not why:
+        grants[name, network] = Grant(Level.PASS, via=f"alias of {alias.target}")
+
+  return Table(hosts, grants, closed, frozenset(f.accounts), sign_in_helps, warnings)
+
+
+# ---- One request -------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Request:
+  host: str
+  network: Network
+  account: int | None = None
+  # An open or login path the route declares.
+  open_path: bool = False
+  # Carries an app token the route knows how to check.
+  token: bool = False
+  # A browser loading a page. Only refusals read it.
+  web_navigating: bool = False
+  locked_down: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class PassAdmissionResult:
+  # Sign the visitor in to the app as this.
+  app_account: str | None = None
+  # False for app API access: none of the browser's cookies go along.
+  browser: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class TokenAdmissionResult:
+  """Pass if the app accepts the token carried. Only the app can say."""
+
+
+@dataclass(frozen=True, slots=True)
+class DenyAdmissionResult:
+  reason: DenyReason
+  # Signing in at the gateway could change the answer.
+  auth_redirect: bool = False
+  retry_after: int = 0
+
+
+AdmissionResult = PassAdmissionResult | TokenAdmissionResult | DenyAdmissionResult
+
+
+def closed(table: Table, r: Request) -> DenyAdmissionResult | None:
+  """Whether the host is shut on this network. Nothing about the visitor."""
+  if r.host not in table.hosts:
+    return DenyAdmissionResult(DenyReason.UNKNOWN_HOST)
+  if reason := table.closed.get((r.host, r.network)):
+    return DenyAdmissionResult(reason)
+  if r.locked_down and r.network is Network.INTERNET:
+    return DenyAdmissionResult(DenyReason.LOCKDOWN)
+  return None
+
+
+def admit(table: Table, r: Request) -> AdmissionResult:
+  """Policy only. Never builds a response."""
+  Pass, Deny = PassAdmissionResult, DenyAdmissionResult
+  if denied := closed(table, r):
+    return denied
+
+  # What this visitor has here, against what this request is.
+  grant = table.access(r.host, r.network, r.account)
+  # fmt: off
+  match grant.level, r.open_path, r.token:
+    #    level       open path  token
+    case Level.PASS, _,         False:
+      return Pass(grant.app_account)
+    case Level.PASS, _,         True:
+      return Pass()  # its own token: never a browser identity
+    case Level.API,  True,      _:
+      return Pass(browser=False)
+    case Level.API,  False,     True:
+      return TokenAdmissionResult()
+    case _:
+      return Deny(DenyReason.NO_GRANT, auth_redirect=r.host in table.sign_in_helps)
+  # fmt: on

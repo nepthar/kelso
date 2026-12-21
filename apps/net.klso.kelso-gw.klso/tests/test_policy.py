@@ -1,8 +1,23 @@
 import asyncio
 
 import pytest
-from db import NetworkGrant
-from policy import Action, Block, Grants, HostStatus, Token, Visitor, resolve
+from db import Access, NetworkGrant
+from policy import (
+  AccountGrant,
+  AliasFacts,
+  DenyAdmissionResult,
+  DenyReason,
+  Facts,
+  Grant,
+  HostFacts,
+  Level,
+  Network,
+  PassAdmissionResult,
+  Request,
+  TokenAdmissionResult,
+  admit,
+  build,
+)
 
 import apps
 
@@ -11,7 +26,10 @@ HOST = "media.example.com"
 ALIAS = "watch.example.org"
 API = NetworkGrant.API
 PASS = NetworkGrant.PASS
-PRIVATE = apps.PathKind.SIGN_IN
+LAN, NET = Network.LAN, Network.INTERNET
+Pass, Deny, Token = PassAdmissionResult, DenyAdmissionResult, TokenAdmissionResult
+NO_GRANT = DenyReason.NO_GRANT
+JORDAN, PAT, SAM, GONE = 1, 2, 3, 9
 SIGN_IN = {
   "kind": "session",
   "accounts": ["Jordan"],
@@ -19,6 +37,164 @@ SIGN_IN = {
   "open_paths": ["/info"],
   "check": {"path": "/me", "headers": ["Authorization"], "query": []},
 }
+STORED = apps.SignIn.stored(SIGN_IN)
+
+
+# ---- build and admit, from plain facts ---------------------------------------
+
+
+def facts(**access) -> Facts:
+  return Facts(
+    hosts={HOST: HostFacts(APP, STORED, True, Access(**access))},
+    accounts={JORDAN, PAT, SAM},
+    account_grants=[
+      AccountGrant(APP, HOST, JORDAN, "Jordan"),
+      AccountGrant(APP, HOST, PAT, None),
+      AccountGrant(APP, HOST, GONE, None),
+    ],
+  )
+
+
+def ask(f: Facts, network=LAN, account=None, **request):
+  return admit(build(f), Request(HOST, network, account, **request))
+
+
+@pytest.mark.parametrize("network", [LAN, NET])
+@pytest.mark.parametrize("grant", [None, API, PASS])
+def test_a_network_grant_is_for_its_own_network(network, grant):
+  saved = {"lan_grant": grant} if network is LAN else {"internet_grant": grant}
+  f = Facts(hosts={HOST: HostFacts(APP, STORED, True, Access(internet=True, **saved))})
+  other = NET if network is LAN else LAN
+  assert ask(f, other) == Deny(NO_GRANT)
+  assert ask(f, other, open_path=True) == Deny(NO_GRANT)
+
+  page = ask(f, network)
+  open_path = ask(f, network, open_path=True)
+  token = ask(f, network, token=True)
+  if grant == PASS:
+    assert page == open_path == token == Pass()
+  elif grant == API:
+    assert page == Deny(NO_GRANT)
+    assert open_path == ask(f, network, open_path=True, token=True)
+    assert open_path == Pass(browser=False)
+    assert token == Token()
+  else:
+    assert page == open_path == token == Deny(NO_GRANT)
+
+
+def test_an_account_holds_its_own_grant_and_its_network():
+  f = facts(lan_grant=PASS, internet_grant=API, internet=True)
+  # Its own grant wins a tie with the network's, and brings the identity.
+  assert ask(f, LAN, JORDAN) == ask(f, NET, JORDAN) == Pass("Jordan")
+  # A client carrying its own token never inherits a browser identity.
+  assert ask(f, NET, JORDAN, token=True) == Pass()
+  # A grant with no app account: in, as no one.
+  assert ask(f, NET, PAT) == Pass()
+  table = build(f)
+  assert table.access(HOST, NET, PAT).via == "personal"
+  # Signed in with nothing here: the network's grant, or sent to sign in.
+  assert table.access(HOST, LAN, SAM).via == "Everyone on LAN"
+  assert ask(f, LAN, SAM) == Pass()
+  assert ask(f, NET, SAM) == Deny(NO_GRANT, auth_redirect=True)
+  # An inactive account's grant is never compiled.
+  assert (HOST, GONE) not in table.grants
+  assert ask(f, NET, GONE) == Deny(NO_GRANT, auth_redirect=True)
+
+
+def test_sign_in_is_offered_only_where_an_account_has_a_grant():
+  f = facts(internet=True)
+  assert ask(f, NET) == Deny(NO_GRANT, auth_redirect=True)
+  f.account_grants.clear()
+  assert ask(f, NET) == Deny(NO_GRANT)
+  assert not build(f).sign_in_helps
+
+
+def test_switches_close_a_host_whoever_asks():
+  f = facts(lan_grant=PASS, internet_grant=PASS)
+  assert ask(f, NET, JORDAN) == Deny(DenyReason.ROUTE_OFF)
+  assert ask(f, LAN, JORDAN) == Pass("Jordan")
+  f = facts(internet=True, paused=True)
+  assert ask(f, LAN, JORDAN) == ask(f, NET, JORDAN) == Deny(DenyReason.PAUSED)
+  f = facts(internet=True)
+  assert ask(f, NET, JORDAN, locked_down=True) == Deny(DenyReason.LOCKDOWN)
+  assert ask(f, LAN, JORDAN, locked_down=True) == Pass("Jordan")
+  f.internet_off = True
+  assert ask(f, NET, JORDAN) == Deny(DenyReason.INTERNET_OFF)
+  assert admit(build(f), Request("nope.example.com", LAN)) == Deny(
+    DenyReason.UNKNOWN_HOST
+  )
+
+
+def test_lost_capabilities_give_less_and_say_so():
+  f = facts(lan_grant=API)
+  f.hosts[HOST] = HostFacts(APP, apps.SignIn(), True, Access(lan_grant=API))
+  table = build(f)
+  assert (HOST, LAN) not in table.grants
+  # Pass through stays. Only the identity is lost.
+  assert table.grants[HOST, JORDAN] == Grant(Level.PASS, None, "personal")
+  assert table.warnings == {
+    (HOST, LAN): "This route no longer declares an API.",
+    (HOST, JORDAN): "This route does not support automatic sign-in.",
+  }
+  renamed = apps.SignIn.stored({**SIGN_IN, "accounts": ["Pat"]})
+  f.hosts[HOST] = HostFacts(APP, renamed, True, Access())
+  assert build(f).warnings == {
+    (HOST, JORDAN): "This route no longer lists that app account."
+  }
+
+
+def test_saved_grants_follow_the_app_and_hostname_pair():
+  f = facts()
+  f.hosts[HOST] = HostFacts("other.media", STORED, True, Access())
+  assert not build(f).grants
+  f.hosts = {}
+  table = build(f)
+  assert not table.grants and not table.hosts
+
+
+def test_a_secondary_route_is_closed():
+  f = Facts(hosts={ALIAS: HostFacts(APP, STORED, False, Access(lan_grant=PASS))})
+  assert admit(build(f), Request(ALIAS, LAN)) == Deny(DenyReason.SECONDARY)
+
+
+@pytest.mark.parametrize("network", [LAN, NET])
+def test_an_alias_is_its_targets_public_site_or_nothing(network):
+  f = facts(lan_grant=PASS, internet_grant=PASS, internet=True)
+  f.aliases[ALIAS] = AliasFacts(APP, HOST, True)
+
+  def visit(account=None):
+    return admit(build(f), Request(ALIAS, network, account))
+
+  # Never an account's grant, even its target's.
+  assert visit() == visit(JORDAN) == Pass()
+  assert build(f).hosts[ALIAS] == (APP, HOST)
+  for grant in (API, None):
+    f.hosts[HOST] = HostFacts(
+      APP, STORED, True, Access(internet=True, lan_grant=PASS, internet_grant=grant)
+    )
+    assert visit(JORDAN) == Deny(DenyReason.PRIVATE_TARGET)
+  public = Access(internet=True, internet_grant=PASS)
+  f.hosts[HOST] = HostFacts(APP, STORED, True, public._replace(paused=True))
+  assert visit() == Deny(DenyReason.PAUSED)
+  f.hosts[HOST] = HostFacts("other.media", STORED, True, public)
+  assert visit() == Deny(DenyReason.MISSING_OWNER)
+  f.hosts[HOST] = HostFacts(APP, STORED, False, public)
+  assert visit() == Deny(DenyReason.SECONDARY)
+  f.hosts[HOST] = HostFacts(APP, STORED, True, public)
+  assert visit() == Pass()
+  f.aliases[ALIAS] = AliasFacts(APP, HOST, False)
+  assert visit() == Deny(DenyReason.INACTIVE_ALIAS)
+
+
+def test_an_alias_follows_its_targets_internet_switch():
+  f = facts(internet_grant=PASS)
+  f.aliases[ALIAS] = AliasFacts(APP, HOST, True)
+  table = build(f)
+  assert admit(table, Request(ALIAS, NET)) == Deny(DenyReason.ROUTE_OFF)
+  assert admit(table, Request(ALIAS, LAN)) == Pass()
+
+
+# ---- Policy: the same, built from the store ----------------------------------
 
 
 def register(store, host=HOST, app=APP, sign_in=SIGN_IN):
@@ -32,81 +208,31 @@ def media(gateway):
   return gateway.policy, gateway.store, aid
 
 
-@pytest.mark.parametrize("lan", [True, False])
-@pytest.mark.parametrize("grant", [None, API, PASS])
-def test_network(lan, grant):
-  grants = Grants(lan=grant) if lan else Grants(internet=grant)
-  sign_in = apps.SignIn.stored(SIGN_IN)
-  status = HostStatus(sign_in=sign_in)
-  assert not resolve(status, grants, Visitor(lan=not lan)).api
-  for signed_in in (True, False):
-    visitor = Visitor(lan=lan, account=1 if signed_in else None)
-    p = resolve(status, grants, visitor)
-    assert p.browser == (grant == PASS)
-    assert p.api == bool(grant)
-    for path in ("/login", "/info"):
-      for token in Token:
-        action = p.request(sign_in.path_kind(path), token=token)
-        assert (action == Action.PASS) == bool(grant)
-        assert action != Action.CHECK_TOKEN
-    assert (p.request(PRIVATE, token=Token.VALID) == Action.PASS) == bool(grant)
-    assert p.request(PRIVATE, token=Token.INVALID) == (
-      Action.PASS if grant == PASS else Action.UNAUTHORIZED
-    )
-    assert (
-      p.request(PRIVATE, token=Token.UNCHECKED)
-      == {
-        PASS: Action.PASS,
-        API: Action.CHECK_TOKEN,
-        None: Action.UNAUTHORIZED,
-      }[grant]
-    )
-    if grant == PASS:
-      assert p.request(PRIVATE) == Action.PASS
-    elif signed_in:
-      assert p.request(PRIVATE, navigating=True) == Action.FORBIDDEN
-    else:
-      assert p.request(PRIVATE, navigating=True) == Action.SIGN_IN
-      assert p.request(PRIVATE) == Action.UNAUTHORIZED
-
-
-def test_overlapping_sources_and_revocation(media):
+def test_every_change_rebuilds_the_table(media):
   policy, store, aid = media
-  family = policy.add_group("Family")
-  friends = policy.add_group("Friends")
-  for group in (family, friends):
-    policy.set_member(group, aid, True)
-    policy.set_group_grant(APP, HOST, group, True)
   policy.grant_account(APP, HOST, aid, "Jordan")
   policy.set_network(APP, HOST, lan=True, grant=API)
   store.set_internet(APP, HOST, True)
   store.set_paused(APP, HOST, True)
   store.connect()
 
-  def access():
-    return policy.permissions(APP, HOST, lan=True, account=aid)
+  def access(**request):
+    return policy.admission(APP, HOST, lan=True, account=aid, **request)
 
-  assert not access().api
-  assert access().request(PRIVATE, token=Token.VALID) == Action.PAUSED
+  assert access() == Deny(DenyReason.PAUSED)
   store.set_paused(APP, HOST, False)
-  assert access().groups == ("Family", "Friends")
-  assert access().app_account == "Jordan"
-  assert access().request(PRIVATE) == Action.APP_ACCOUNT
-  for token in (Token.UNCHECKED, Token.VALID, Token.INVALID):
-    assert access().request(PRIVATE, token=token) == Action.PASS
+  assert access() == Pass("Jordan")
+  assert access(token=True) == Pass()
   store.set_active(aid, False)
-  assert access().api and not access().browser and not access().signed_in
+  assert access() == Deny(NO_GRANT) and access(open_path=True) == Pass(browser=False)
   store.set_active(aid, True)
+  assert access() == Pass("Jordan")
   policy.revoke_account(APP, HOST, aid)
-  assert access().request(PRIVATE) == Action.PASS
-  policy.set_member(friends, aid, False)
-  assert access().groups == ("Family",)
-  policy.delete_group(family)
-  assert not access().browser and access().api
+  assert access() == Deny(NO_GRANT) and access(token=True) == Token()
   policy.set_network(APP, HOST, lan=True, grant=PASS)
-  policy.grant_account(APP, HOST, aid)
-  policy.revoke_account(APP, HOST, aid)
-  assert access().browser and not access().personal
+  assert access() == Pass()
+  assert policy.browses(APP, HOST, lan=True) == Pass()
+  assert policy.browses(APP, HOST, lan=False) is None
 
 
 def test_owner_and_capability_changes(media):
@@ -115,35 +241,35 @@ def test_owner_and_capability_changes(media):
   policy.set_network(APP, HOST, lan=True, grant=API)
   sibling = "admin.example.com"
   register(store, sibling)
-  assert not policy.permissions(APP, sibling, lan=True, account=aid).browser
+
+  def browses(app=APP, host=HOST, account=aid):
+    return policy.browses(app, host, lan=True, account=account)
+
+  assert not browses(host=sibling)
   store.delete_route(HOST)
-  assert not policy.permissions(APP, HOST, lan=True, account=aid).api
+  assert policy.admission(APP, HOST, lan=True, account=aid) == Deny(
+    DenyReason.MISSING_OWNER
+  )
   register(store, app="other.media")
   for owner in (APP, "other.media"):
-    assert not policy.permissions(owner, HOST, lan=True, account=aid).api
+    assert not browses(owner)
+    assert not policy.browses(owner, HOST, lan=True, open_path=True)
   register(store, sign_in={**SIGN_IN, "accounts": ["Pat"]})
-  p = policy.permissions(APP, HOST, lan=True, account=aid)
-  assert p.personal and p.fallbacks and p.request(PRIVATE) == Action.PASS
+  assert browses() == Pass() and (HOST, aid) in policy.table.warnings
   register(store, sign_in={})
-  assert not policy.permissions(APP, HOST, lan=True).api
-  p = policy.permissions(APP, HOST, lan=True, account=aid)
-  assert p.browser
-  assert p.fallbacks == (
-    "This route no longer declares an API.",
-    "This route does not support automatic sign-in.",
-  )
+  assert not policy.browses(APP, HOST, lan=True, open_path=True)
+  assert browses() == Pass()
+  assert set(policy.table.warnings) == {(HOST, LAN), (HOST, aid)}
   register(store)
-  assert policy.permissions(APP, HOST, lan=True, account=aid).app_account == "Jordan"
+  assert browses() == Pass("Jordan") and not policy.table.warnings
   store.delete_domain_account(aid)
-  assert not policy.permissions(APP, HOST, lan=True, account=aid).browser
+  assert not browses()
   store.forget_app(APP)
-  assert not policy.permissions(APP, HOST, lan=True).api
+  assert not policy.browses(APP, HOST, lan=True, open_path=True)
 
 
 def test_invalid_grants(media):
   policy, store, aid = media
-  with pytest.raises(ValueError):
-    policy.add_group(" Everyone On LAN ")
   with pytest.raises(ValueError):
     policy.grant_account(APP, HOST, aid, "Pat")
   with pytest.raises(ValueError):
@@ -175,27 +301,23 @@ def test_alias_requires_public_primary(media, lan):
   store.connect()
 
   def visit():
-    return policy.permissions(APP, ALIAS, lan=lan, account=aid).request(
-      PRIVATE, navigating=True
-    )
+    return policy.admission(APP, ALIAS, lan=lan, account=aid)
 
-  assert visit() == Action.PASS
-  assert policy.grants(APP, ALIAS) == Grants(lan=PASS, internet=PASS)
+  assert visit() == Pass()
   for grant in (API, None):
     policy.set_network(APP, HOST, lan=False, grant=grant)
-    assert visit() == Action.FORBIDDEN
-    assert policy.grants(APP, ALIAS) == Grants()
+    assert visit() == Deny(DenyReason.PRIVATE_TARGET)
   policy.set_network(APP, HOST, lan=False, grant=PASS)
-  assert visit() == Action.PASS
+  assert visit() == Pass()
   store.delete_route(HOST)
-  assert visit() == Action.FORBIDDEN
+  assert visit() == Deny(DenyReason.MISSING_OWNER)
   register(store, app="other.media")
   policy.set_network("other.media", HOST, lan=False, grant=PASS)
-  assert visit() == Action.FORBIDDEN
+  assert visit() == Deny(DenyReason.MISSING_OWNER)
   register(store)
-  assert visit() == Action.PASS
+  assert visit() == Pass()
   store.set_sign_in_domain("example.org")
-  assert visit() == Action.FORBIDDEN
+  assert isinstance(visit(), Deny)
 
 
 def test_switches_and_warm_requests(media):
@@ -203,20 +325,21 @@ def test_switches_and_warm_requests(media):
   policy.grant_account(APP, HOST, aid)
 
   def visit(lan=False, locked=False):
-    return policy.permissions(APP, HOST, lan=lan, account=aid, locked_down=locked)
+    return policy.admission(APP, HOST, lan=lan, account=aid, locked_down=locked)
 
-  assert visit().blocked == Block.ROUTE_OFF
+  assert visit() == Deny(DenyReason.ROUTE_OFF)
   store.set_internet(APP, HOST, True)
-  assert visit(locked=True).blocked == Block.LOCKDOWN
+  assert visit(locked=True) == Deny(DenyReason.LOCKDOWN)
   store.set_setting("internet_off", "1")
-  assert visit().blocked == Block.INTERNET_OFF
-  assert visit(lan=True, locked=True).browser
+  assert visit() == Deny(DenyReason.INTERNET_OFF)
+  assert visit(lan=True, locked=True) == Pass()
   store.set_setting("internet_off", "")
+  assert visit() == Pass()
   queries = []
   store._conn.set_trace_callback(queries.append)
   try:
     for _ in range(100):
-      assert visit().request(PRIVATE) == Action.PASS
+      assert visit() == Pass()
   finally:
     store._conn.set_trace_callback(None)
   assert not queries
@@ -230,15 +353,15 @@ def test_alias_reserves_name_and_follows_target_switches(media, gateway):
   assert gateway.reserved(ALIAS)
   with pytest.raises(ValueError):
     policy.add_alias(ALIAS, APP, HOST)
-  assert policy.permissions(APP, ALIAS, lan=False).blocked == Block.ROUTE_OFF
-  assert policy.permissions(APP, ALIAS, lan=True).browser
+  assert policy.admission(APP, ALIAS, lan=False) == Deny(DenyReason.ROUTE_OFF)
+  assert policy.browses(APP, ALIAS, lan=True)
   store.set_internet(APP, HOST, True)
-  assert policy.permissions(APP, ALIAS, lan=False).browser
+  assert policy.browses(APP, ALIAS, lan=False)
   store.set_paused(APP, HOST, True)
-  assert not policy.permissions(APP, ALIAS, lan=True).browser
+  assert not policy.browses(APP, ALIAS, lan=True)
   policy.delete_alias(ALIAS)
   assert not gateway.reserved(ALIAS)
-  assert not policy.permissions(APP, ALIAS, lan=True).browser
+  assert not policy.browses(APP, ALIAS, lan=True)
 
 
 def test_no_implicit_expansion_of_app_grants(media):
@@ -249,71 +372,22 @@ def test_no_implicit_expansion_of_app_grants(media):
     APP,
     "Jordan",
   )
-  assert not policy.permissions(APP, HOST, lan=True, account=aid).browser
-  group = policy.add_group("Family")
-  policy.set_member(group, aid, True)
-  policy.set_group_grant(APP, HOST, group, True)
-  p = policy.permissions(APP, HOST, lan=True, account=aid)
-  assert p.browser and not p.app_account
-  policy.set_group_grant(APP, HOST, group, False)
-  assert not policy.permissions(APP, HOST, lan=True, account=aid).browser
-
-
-def test_open_paths_without_a_token_checker():
-  status = HostStatus(sign_in=apps.SignIn(open_paths=("/info",)))
-  p = resolve(status, Grants(lan=API), Visitor(lan=True))
-  assert p.request(apps.PathKind.OPEN, token=Token.INVALID) == Action.PASS
-  assert p.request(PRIVATE, token=Token.UNCHECKED) == Action.UNAUTHORIZED
-
-
-def test_duplicate_group_name(media):
-  policy, _, _ = media
-  policy.add_group("Family")
-  for name in ("Family", " family "):
-    with pytest.raises(ValueError, match="already a group"):
-      policy.add_group(name)
+  assert not policy.browses(APP, HOST, lan=True, account=aid)
 
 
 def test_secondary_route_has_an_owner_but_needs_an_alias(media):
   policy, store, _ = media
   store.put_domain("example.org", "token")
   store.put_route(ALIAS, APP, "example.org", "localhost", 8080, "http", {}, "kelso")
-  p = policy.permissions(APP, ALIAS, lan=True)
-  assert p.blocked == Block.SECONDARY
-  assert p.request(PRIVATE, navigating=True) == Action.FORBIDDEN
-  assert (
-    policy.permissions("other.media", ALIAS, lan=True).blocked == Block.MISSING_OWNER
+  assert policy.admission(APP, ALIAS, lan=True) == Deny(DenyReason.SECONDARY)
+  assert policy.admission("other.media", ALIAS, lan=True) == Deny(
+    DenyReason.MISSING_OWNER
   )
   policy.set_network(APP, HOST, lan=False, grant=PASS)
   with pytest.raises(ValueError, match="unused hostname"):
     policy.add_alias(ALIAS, APP, HOST)
   store.delete_route(ALIAS)
   policy.add_alias(ALIAS, APP, HOST)
-  assert policy.permissions(APP, ALIAS, lan=True).browser
+  assert policy.browses(APP, ALIAS, lan=True)
   store.put_route(ALIAS, APP, "example.org", "localhost", 8080, "http", {}, "kelso")
-  assert policy.permissions(APP, ALIAS, lan=True).blocked == Block.INACTIVE_ALIAS
-
-
-def test_status_grants_and_visitor_can_be_read_separately(media):
-  policy, store, aid = media
-  family = policy.add_group("Family")
-  policy.set_member(family, aid, True)
-  policy.set_group_grant(APP, HOST, family, True)
-  visitor = policy.visitor(lan=True, account=aid)
-  grants = policy.grants(APP, HOST)
-  status = policy.status(APP, HOST)
-  assert status.lan is None and status.internet == Block.ROUTE_OFF
-  assert grants.groups[aid] == ["Family"]
-  assert resolve(status, grants, visitor).browser
-
-  store.set_paused(APP, HOST, True)
-  paused = policy.status(APP, HOST)
-  assert policy.grants(APP, HOST) is grants
-  assert paused.lan == Block.PAUSED and paused.internet == Block.ROUTE_OFF
-  p = resolve(paused, grants, visitor)
-  assert p.groups == ("Family",) and not p.browser
-
-  store.set_active(aid, False)
-  assert policy.status(APP, HOST) == paused
-  assert policy.grants(APP, HOST) == grants
-  assert policy.visitor(lan=True, account=aid) == Visitor(lan=True)
+  assert policy.admission(APP, ALIAS, lan=True) == Deny(DenyReason.INACTIVE_ALIAS)
