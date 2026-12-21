@@ -236,7 +236,7 @@ def test_start_pushes_route_with_sign_in_metadata_and_no_secrets(host, monkeypat
     "app": RECIPES,
     "name": "main",
     "desc": "Recipe library",
-    "initial_lan_passthrough": True,
+    "admin": False,
     "domain": "home.example",
     "address": "127.0.0.1",
     "port": run_data.routes["main"].host_port,
@@ -254,7 +254,7 @@ def test_start_pushes_route_with_sign_in_metadata_and_no_secrets(host, monkeypat
   assert run_data.route_urls["main"] == "https://recipes.home.example"
 
 
-def test_initial_lan_access_follows_route_metadata(host, monkeypatch):
+def test_registration_preserves_admin_on_explicitly_assigned_routes(host, monkeypatch):
   fake = _fake_gw(monkeypatch)
   host.config.write_text(
     host.config.read_text().replace(
@@ -275,10 +275,8 @@ def test_initial_lan_access_follows_route_metadata(host, monkeypatch):
   _ok(host, "config", app, "route.metrics=home")
   _ok(host, "start", app)
   assert {
-    body["name"]: body["initial_lan_passthrough"]
-    for method, _, body, _ in fake.calls
-    if method == "PUT"
-  } == {"main": True, "metrics": False}
+    body["name"]: body["admin"] for method, _, body, _ in fake.calls if method == "PUT"
+  } == {"main": False, "metrics": True}
 
 
 def test_stopping_or_unloading_the_app_deletes_its_route(host, monkeypatch):

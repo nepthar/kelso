@@ -270,13 +270,13 @@ def test_initial_lan_grant_is_once_per_owner_and_hostname(gateway, api, fake_fro
     domain="example.com",
     address="127.0.0.1",
     port=41003,
-    initial_lan_passthrough=True,
+    admin=False,
   )
   assert api.put(url, json=data).status_code == 200
   assert store.access(app, host) == db.Access(lan_grant=db.NetworkGrant.PASS)
   assert fake_frontend.config["hosts"][0]["auth"]
   store.set_internet(app, host, True, False)
-  assert api.put(url, json=data | {"initial_lan_passthrough": False}).status_code == 200
+  assert api.put(url, json=data | {"admin": True}).status_code == 200
   assert store.access(app, host).lan_grant == db.NetworkGrant.PASS
 
   # Removing the last grant keeps the access row.
@@ -291,9 +291,7 @@ def test_initial_lan_grant_is_once_per_owner_and_hostname(gateway, api, fake_fro
   assert store.access(app, host) == db.Access(internet=True)
 
   sibling = "/api/routes/admin-mealie.example.com"
-  assert (
-    api.put(sibling, json=data | {"initial_lan_passthrough": False}).status_code == 200
-  )
+  assert api.put(sibling, json=data | {"admin": True}).status_code == 200
   assert api.put(sibling, json=data).status_code == 200
   assert store.access(app, "admin-mealie.example.com") == db.Access()
   store.put_domain("other.test", "")
@@ -644,7 +642,7 @@ def test_tokens_change_routes_and_mark_what_they_made(gateway, admin, api):
   assert (
     client.put(
       "/api/routes/new.example.com",
-      json=payload | {"initial_lan_passthrough": True},
+      json=payload | {"admin": False},
       headers=bearer,
     ).status_code
     == 403
@@ -661,6 +659,7 @@ def test_tokens_change_routes_and_mark_what_they_made(gateway, admin, api):
     },
   )
   assert gateway.store.route("nas.example.com")["made_by"] == "admin"
+  assert gateway.store.access("route:nas", "nas.example.com").lan_grant is None
   admin.post("/admin/tokens", data={"name": "watcher", "scope": "look"})
   routes = check_page(admin, "/admin/routes").text
   assert "home-assistant" in routes and "watcher" not in routes

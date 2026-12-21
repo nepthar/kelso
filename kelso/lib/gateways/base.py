@@ -28,7 +28,7 @@ class RouteSpec:
   name: str = PRIMARY_ROUTE_NAME
   sign_in: SignInEntry | None = None
   desc: str = ""
-  initial_lan_passthrough: bool = False
+  admin: bool | None = None  # Manual registrations have no manifest route.
 
 
 @dataclass(frozen=True)

@@ -50,8 +50,8 @@ reach each other by unit name as hostname, on a private network kelso creates.
 | `cmd` | list of strings | image default | Overrides the image's command. Passed as written: a `$VAR` is the container's to expand, not kelso's or compose's. |
 | `volumes` | `{ <volume> = "<path in container>" }` | `{}` | Every name must be declared in `[volumes]`. Nothing may go under `/kelso` (reserved). |
 | `env` | `{ KEY = "value" }` | `{}` | `${…}` placeholders are substituted; see [Substitution in `env`](#substitution-in-env). |
-| `routes` | table of `[run.<unit>.routes.<name>]` | `{}` | HTTP or HTTPS services a gateway provider can publish. |
-| `ports` | table of `[run.<unit>.ports.<name>]` | `{}` | Raw TCP or UDP ports, reachable on the host's address only. |
+| `routes` | table of `[run.<unit>.routes.<name>]` | `{}` | Advertise HTTP or HTTPS services for publication through a gateway. |
+| `ports` | table of `[run.<unit>.ports.<name>]` | `{}` | Open TCP or UDP ports directly on the host without gateway publication. |
 | `restart` | `"yes"` \| `"no"` | `"yes"` | `"yes"` restarts a crashed container up to five times since the app was last started, then it stays down and the app shows as failed. `"no"` leaves it stopped, for one-shot commands. Neither brings it back at boot (kelsod starts apps then, by `run_group`), except `"yes"` in run_group `always`, written as `unless-stopped` so docker starts it as soon as docker is up. |
 | `startup_await` | boolean | `false` | Runs this unit by itself, to completion, each time the app starts, before any other unit. Its output goes to the console and the activity log. If it exits non-zero, nothing else starts. It never restarts, so it needs no `restart`. One unit at most, and not `main`. See [Compiling the app's own source](#compiling-the-apps-own-source). |
 | `shell` | list of strings | `["/bin/sh", "-c"]` | How kelso runs anything in this unit: its commands and its shell. Must exist in the image, or they fail with docker's "not found". |
@@ -444,8 +444,14 @@ kelsod runs `kelso up` when it starts; `[kelsod] up_at_boot` says how much:
 
 ## `[run.<unit>.routes.<name>]`
 
-A named HTTP or HTTPS service a gateway provider can publish. The route `main`
-is published at the app's bare subdomain; any other at `<name>-<subdomain>`.
+Declare a **route** to advertise an HTTP or HTTPS service to Kelso and
+your network. Kelso can give it a hostname through a gateway provider.
+The route `main` uses the app's bare subdomain. Other routes use
+`<name>-<subdomain>`.
+
+To open a service on the host without advertising it through a gateway,
+declare a [port](#rununitportsname) instead. This works for HTTP too.
+Anyone who can reach the host port connects directly to the app.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -460,13 +466,12 @@ main    = { port = "8443", scheme = "https" }
 console = { port = "9443", scheme = "https", admin = true, desc = "Admin console" }
 ```
 
-Set `admin = true` for sensitive controls, especially when the app has
-no sign-in of its own. For routes with `admin = false`,
-kelso-gw records LAN pass through once per hostname and owning app on the
-sign-in domain. Pass through leaves sign-in to the app. The saved grant
-does not yet change request handling. Changing `admin` later leaves existing
-assignments and grants in place. Direct access to the host port bypasses
-the gateway.
+Every non-admin route on kelso-gw's sign-in domain starts with a saved
+LAN pass-through grant. Pass through leaves sign-in to the app. If the
+app has no sign-in, anyone on the LAN could use it. Set `admin = true`
+for sensitive controls. The gateway records this default once per hostname
+and owning app. Changing `admin` later leaves existing assignments and
+grants in place. The saved grant does not yet change request handling.
 
 Pin a host port only when something outside kelso already expects it (a TV that
 expects `:8096`, an app that advertises its own port); otherwise let kelso
@@ -487,9 +492,10 @@ other providers.
 
 ## `[run.<unit>.ports.<name>]`
 
-A named non-HTTP TCP or UDP port: discovery, STUN, a game server. Reachable on
-the host's address, never published by a gateway provider. Nothing in kelso
-stands in front of it, so the access card lists each host port as caution.
+Declare a **port** for direct TCP or UDP access by host address and port
+number. A port gets no gateway hostname. Gateway grants, sign-in and pause
+controls do not protect it. Use the app's own authentication or network
+restrictions if access should be limited.
 Route and port names share one namespace in an app.
 
 | Key | Type | Default | Meaning |
@@ -500,6 +506,7 @@ Route and port names share one namespace in an app.
 
 ```toml
 [run.main.ports]
+web     = { port = "8080", desc = "Direct HTTP access" }
 stun    = { port = "3478:3478/udp" }
 metrics = { port = "9090", type = "prometheus" }
 ```

@@ -160,7 +160,7 @@ class KelsoGatewayProvider(GatewayProvider):
       "app": str(route.app),
       "name": route.name,
       "desc": route.desc,
-      "initial_lan_passthrough": route.initial_lan_passthrough,
+      "admin": route.admin,
       "domain": route.domain,
       "address": self.route_address,
       "port": route.port,

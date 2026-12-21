@@ -254,7 +254,7 @@ class Store:
     name="main",
     desc="",
     *,
-    initial_lan_passthrough=False,
+    admin: bool | None = None,
   ):
     with self._tx():
       # The access row survives unregistration, even after the last grant goes.
@@ -275,7 +275,7 @@ class Store:
         desc,
       )
       if first:
-        seed = initial_lan_passthrough and self.signs_in(host)
+        seed = admin is False and self.signs_in(host)
         self._set_access(
           app, host, Access(lan_grant=NetworkGrant.PASS if seed else None)
         )
