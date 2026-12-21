@@ -8,6 +8,7 @@ CREATE TABLE access (
   paused INTEGER NOT NULL DEFAULT 0,
   internet INTEGER NOT NULL DEFAULT 0,
   internet_open INTEGER NOT NULL DEFAULT 0,
+  lan_grant TEXT CHECK (lan_grant IN ('pass')),
   PRIMARY KEY (app, host)
 ) STRICT;
 

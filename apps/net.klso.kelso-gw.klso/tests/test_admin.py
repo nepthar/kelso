@@ -260,6 +260,51 @@ def test_a_grant_shows_whether_it_is_in_use_and_unloaded_apps_are_refused(
   )
 
 
+def test_initial_lan_grant_is_once_per_owner_and_hostname(gateway, api, fake_frontend):
+  store = gateway.store
+  app = "net.klso.mealie"
+  host = "mealie.example.com"
+  url = "/api/routes/" + host
+  data = dict(
+    app=app,
+    domain="example.com",
+    address="127.0.0.1",
+    port=41003,
+    admin=False,
+  )
+  assert api.put(url, json=data).status_code == 200
+  assert store.access(app, host) == db.Access(lan_grant=db.NetworkGrant.PASS)
+  assert fake_frontend.config["hosts"][0]["auth"]
+  store.set_internet(app, host, True, False)
+  assert api.put(url, json=data | {"admin": True}).status_code == 200
+  assert store.access(app, host).lan_grant == db.NetworkGrant.PASS
+
+  # Removing the last grant keeps the access row.
+  store._set_access(app, host, store.access(app, host)._replace(lan_grant=None))
+  assert api.delete(url).status_code == 200
+  other = "org.example.mealie"
+  assert api.put(url, json=data | {"app": other}).status_code == 200
+  assert store.access(other, host) == db.Access(lan_grant=db.NetworkGrant.PASS)
+  assert api.delete(url).status_code == 200
+  store.connect()
+  assert api.put(url, json=data | {"port": 41004}).status_code == 200
+  assert store.access(app, host) == db.Access(internet=True)
+
+  sibling = "/api/routes/admin-mealie.example.com"
+  assert api.put(sibling, json=data | {"admin": True}).status_code == 200
+  assert api.put(sibling, json=data).status_code == 200
+  assert store.access(app, "admin-mealie.example.com") == db.Access()
+  store.put_domain("other.test", "")
+  assert (
+    api.put(
+      "/api/routes/mealie.other.test", json=data | {"domain": "other.test"}
+    ).status_code
+    == 200
+  )
+  store.set_sign_in_domain("other.test")
+  assert store.access(app, "mealie.other.test") == db.Access()
+
+
 def test_route_api_auth_crud_and_conflicts(gateway, api, admin):
   unauth = TestClient(
     gateway.admin, base_url="https://gw.test", headers=by_admin_port(gateway)
@@ -594,6 +639,14 @@ def test_tokens_change_routes_and_mark_what_they_made(gateway, admin, api):
     == 200
   )
   assert gateway.store.route("ha.example.com")["made_by"] == "home-assistant"
+  assert (
+    client.put(
+      "/api/routes/new.example.com",
+      json=payload | {"admin": False},
+      headers=bearer,
+    ).status_code
+    == 403
+  )
   api.put("/api/routes/wiki.example.com", json=payload | {"app": "net.klso.wiki"})
   assert gateway.store.route("wiki.example.com")["made_by"] == "kelso"
   admin.post(
@@ -606,6 +659,7 @@ def test_tokens_change_routes_and_mark_what_they_made(gateway, admin, api):
     },
   )
   assert gateway.store.route("nas.example.com")["made_by"] == "admin"
+  assert gateway.store.access("route:nas", "nas.example.com").lan_grant is None
   admin.post("/admin/tokens", data={"name": "watcher", "scope": "look"})
   routes = check_page(admin, "/admin/routes").text
   assert "home-assistant" in routes and "watcher" not in routes

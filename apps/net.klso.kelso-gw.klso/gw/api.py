@@ -81,6 +81,7 @@ class RoutePayload(BaseModel):
   app: str
   name: str = "main"
   desc: str = ""
+  admin: bool | None = None
   domain: str
   address: str
   port: int
@@ -108,8 +109,8 @@ def build_api_router(gw) -> APIRouter:
   def _token_refusal(who: str, body: RoutePayload) -> str | None:
     if "@" in body.app or not body.app.strip():
       return "An app id cannot be empty or hold @."
-    if body.sign_in and not store.token_address(who):
-      return "A token sets sign_in only when it has a kelso host's address."
+    if (body.sign_in or body.admin is not None) and not store.token_address(who):
+      return "Setting sign_in or admin requires a token with a kelso host's address."
     if body.app.startswith(apps.OWN):
       return f"{apps.OWN}… app ids are for routes added on the admin page."
     return None
@@ -227,6 +228,7 @@ def build_api_router(gw) -> APIRouter:
       made_by=who,
       name=body.name,
       desc=body.desc,
+      admin=body.admin,
     )
     kelsod.clear_cache(app)
     return await _pushed(gw)
