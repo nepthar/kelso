@@ -490,7 +490,7 @@ def test_deleting_a_grant_ends_the_app_session_and_a_failed_end_is_kept(
 ):
   aid = add_johnny(gateway)
   link(visitor)
-  gateway.policy.revoke_account(STORAGE, HOST, aid)
+  gateway.store.revoke_account(STORAGE, HOST, aid)
 
   kelsod["end_fails"] = True
   asyncio.run(gateway.sessions.sweep())
@@ -525,7 +525,7 @@ def test_a_session_level_app_gets_no_identity_headers_but_cookie(
   add_johnny(gateway)
   asyncio.run(gateway.push())
   [host] = fake_frontend.config["hosts"]
-  assert (host["ask"], host["auth"], host["take"]) == (True, True, [])
+  assert (host["auth"], host["take"]) == (True, [])
 
 
 def test_a_result_past_its_time_is_started_again_when_a_page_opens(

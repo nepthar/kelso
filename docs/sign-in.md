@@ -236,10 +236,11 @@ setting: a `//`, `\`, `;`, `#`, control character, or `.` or `..` segment; a per
 `-`, `_` or `~` (such as `%6E` for `n`), which needs no encoding; a `%` not
 followed by two hex digits; and anything that does not decode to UTF-8
 (which rules out overlong forms such as `%c0%ae`). A browser gets a page
-saying so, anything else no body. Only the refusals for an app
-that is off the internet, locked down or paused come first.
-An app with its sign-in off and no login paths does
-not pass through the gateway service, so its paths get no such check.
+saying so. Other requests get no body. The proxy can refuse a disabled
+address, an Internet request or a locked-down route before forwarding.
+Paused routes go straight to the controller for the pause response.
+For requests reaching `/forward-auth`, the gateway rejects an unclear URI
+before looking up the hostname or visitor, even on public routes.
 
 A visitor relying on an API-only grant reaches an open path with no cookies (one
 the app issued could outlive the gateway sign-in that let the browser get it)
@@ -397,7 +398,9 @@ The gateway expands Any onto both networks when settings change. Grants add
 access. User includes Normal, which includes App only. Between two User grants,
 the one for the specific network wins. For example, John with User(alice) on
 Any and User(bob) on Local gets Bob at home and Alice on the internet.
-Domain Accounts shows both results beside the saved grants.
+If Bob disappears from the app's account list, Local falls back to Normal.
+Alice still applies on the internet. Domain Accounts names the missing account
+and shows both results beside the saved grants.
 
 ```text
 Request for a hostname on Local or Internet
@@ -422,7 +425,7 @@ Request for a hostname on Local or Internet
             No  -> Refuse
 ```
 
-Non-browser requests never receive the sign-in redirect. Every pass still
+Requests with an app token and non-browser requests never receive the sign-in redirect. Every pass still
 checks ownership of Kelso-issued credentials. Anonymous login attempts are
 throttled even with Normal access. Declaring a login path does not expose it.
 For example, with only John's Internet grant, Jellyfin's

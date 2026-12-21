@@ -6,6 +6,7 @@ import pytest
 from conftest import add_mealie, add_wiki, sent_from
 from fastapi.testclient import TestClient
 from page_checks import check_page
+from policy import Network
 from test_visitor import AUTH, INTERNET, MEALIE_HOST, asked, forward_auth, state_cookie
 from throttle import LOCKDOWN_AT
 from visitor import app_card
@@ -90,7 +91,7 @@ def test_a_grant_signs_the_visitor_in_to_the_app_as_its_account(gateway, visitor
   again = visitor.get(location)
   assert again.status_code == 303 and "/.kelso/callback" in again.headers["location"]
 
-  gateway.policy.revoke_account(MEALIE, "mealie.example.com", uid)
+  gateway.store.revoke_account(MEALIE, "mealie.example.com", uid)
   # The last account's grant is gone, so there is no sign-in to send them to.
   assert forward_auth(visitor, MEALIE_HOST, cookie).status_code == 403
   assert visitor.get(location).status_code == 403
@@ -98,6 +99,8 @@ def test_a_grant_signs_the_visitor_in_to_the_app_as_its_account(gateway, visitor
 
 def test_without_a_grant_a_domain_sign_in_is_unauthorized(gateway, visitor):
   add_johnny(gateway, app_account=False)
+  other = asyncio.run(gateway.store.add_domain_account("other", "", PASSWORD))
+  gateway.policy.grant_account(MEALIE, MEALIE_HOST, other)
   ret = f"https://{MEALIE_HOST}/"
   refused = sign_in(visitor, app=MEALIE, **{"return": ret})
   assert refused.status_code == 403
@@ -394,7 +397,10 @@ def test_an_app_card_opens_main_or_the_only_route_the_account_can_use(
         app.id, host, uid, app_account if route.sign_in.signs_in_as_account else None
       )
   card = app_card(
-    app, lambda app, host: gateway.policy.browses(app, host, lan=True, account=uid)
+    app,
+    lambda app, host: gateway.policy.browses(
+      app, host, network=Network.LAN, account=uid
+    ),
   )
   if not opens and not others:
     assert card is None
@@ -418,7 +424,9 @@ def test_an_app_card_opens_main_or_the_only_route_the_account_can_use(
 def test_an_app_account_is_not_sent_when_the_auth_gateway_is_off(gateway):
   add_mealie(gateway, auth=False)
   app = gateway.routes.loaded()[MEALIE]
-  card = app_card(app, lambda app, host: gateway.policy.browses(app, host, lan=True))
+  card = app_card(
+    app, lambda app, host: gateway.policy.browses(app, host, network=Network.LAN)
+  )
   assert card.opens.url == f"https://{MEALIE_HOST}/" and card.opens.app_account is None
 
 
@@ -512,7 +520,12 @@ def test_visitor_cards_only_link_to_published_hosts_on_the_internet(gateway):
   app = gateway.routes.loaded()["a.b.notes"]
 
   def card_for(lan):
-    return app_card(app, lambda app, host: gateway.policy.browses(app, host, lan=lan))
+    return app_card(
+      app,
+      lambda app, host: gateway.policy.browses(
+        app, host, network=Network.LAN if lan else Network.INTERNET
+      ),
+    )
 
   for host in app.routes:
     for lan in (True, False):

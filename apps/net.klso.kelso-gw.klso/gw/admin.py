@@ -22,7 +22,7 @@ from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from paths import local_path
-from policy import Level, Network, held
+from policy import Level, Network
 from presentation import STATIC
 
 import apps
@@ -486,7 +486,6 @@ def build_admin(gw) -> FastAPI:
       for host, route in app.routes.items():
         if host == gw.auth_host:
           continue
-        access = store.access(app.id, host)
         hosts.append(
           {
             "host": host,
@@ -494,11 +493,9 @@ def build_admin(gw) -> FastAPI:
             "bytes": sent.get(host),
             "destination": route.upstream,
             "maker": "you" if route.made_by == "admin" else route.made_by,
-            "state": "Paused"
-            if access.paused
-            else "Protected"
-            if db.NetworkGrant.PASS not in (access.lan_grant, access.any_grant)
-            else "Open",
+            "state": gw.policy.live_state(
+              app.id, host, bool(gw.lockdowns.left(app.id))
+            ),
           }
         )
     return {
@@ -670,8 +667,7 @@ def build_admin(gw) -> FastAPI:
     found = {}
     for app in loaded_apps.values():
       for host in app.routes:
-        access = store.access(app.id, host)
-        if not access.internet:
+        if not gw.policy.offered(host):
           continue
         reached = (
           ["direct connections"] if store.settings.get("direct_internet") else []
@@ -703,11 +699,12 @@ def build_admin(gw) -> FastAPI:
       error=error or gw.frontend.error,
       groups=_route_groups(loaded_apps, counts, tokens),
       kelso_makers=set() if web else _kelso_makers(tokens),
-      route_access=store.access,
+      route_access=store.route_settings,
       has_grant={
         host
-        for host, network, _ in gw.policy.table.grants
-        if network is (Network.INTERNET if web else Network.LAN)
+        for app in loaded_apps.values()
+        for host in app.routes
+        if gw.policy.has_grants(host, Network.INTERNET if web else Network.LAN)
       },
       routed=sum(len(a.routes) for a in loaded_apps.values()),
       left=[]
@@ -935,14 +932,10 @@ def build_admin(gw) -> FastAPI:
     by_host = collections.defaultdict(list)
     for g in store.grants_of(aid):
       by_host[g["host"], g["app"]].append(g)
-    table = gw.policy.table
 
-    # What a browser signed in as this account gets on one network, in words.
-    def reach(app, host, network):
-      locked = network is Network.INTERNET and bool(gw.lockdowns.left(app))
-      if why := gw.policy.access(app, host, network, locked):
+    def describe(why, grant):
+      if why:
         return why.value
-      grant = held(table, host, gw.policy.visitor(network, aid))
       if grant.app_account:
         return f"Sign in as {grant.app_account}"
       return {Level.PASS: "Normal", Level.API: "App only", Level.NONE: "No access"}[
@@ -951,20 +944,13 @@ def build_admin(gw) -> FastAPI:
 
     grant_rows = []
     for (host, app), saved in by_host.items():
-      notes = {
-        table.warnings[key]
-        for n in Network
-        for who in (aid, None)
-        if (key := (host, n, who)) in table.warnings
-      }
-      grant_rows.append(
-        (
-          saved,
-          reach(app, host, Network.LAN),
-          reach(app, host, Network.INTERNET),
-          sorted(notes),
-        )
-      )
+      locked = bool(gw.lockdowns.left(app))
+      labels, notes = [], set()
+      for network in (Network.LAN, Network.INTERNET):
+        why, grant, warnings = gw.policy.effective(app, host, network, aid, locked)
+        labels.append(describe(why, grant))
+        notes.update(warnings)
+      grant_rows.append((saved, *labels, sorted(notes)))
     return _admin_page(
       request,
       "domain_account.html",
@@ -1069,7 +1055,7 @@ def build_admin(gw) -> FastAPI:
     host: str = Form(),
     scope: db.Scope = Form(db.Scope.ANY),
   ):
-    gw.policy.revoke_account(app, host, domain_account, scope=scope)
+    store.revoke_account(app, host, domain_account, scope=scope)
     _did("took a grant from", domain_account, f"app={app}", f"host={host}")
     return _done(f"{ACCOUNTS}/{domain_account}")
 
@@ -1258,7 +1244,7 @@ def build_admin(gw) -> FastAPI:
       host
       for app in routes.loaded().values()
       for host in app.routes
-      if store.signs_in(host) and store.access(app.id, host).internet
+      if store.signs_in(host) and store.route_settings(app.id, host).internet
     ]
     try:
       if name not in store.domains:

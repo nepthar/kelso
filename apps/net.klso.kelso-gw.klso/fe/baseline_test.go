@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -97,7 +98,7 @@ func TestTraefikBaseline(t *testing.T) {
 func (h *harness) replay(t *testing.T, c *baselineCase) {
 	fail := func(format string, args ...any) {
 		t.Helper()
-		t.Errorf(c.Name+": "+format, args...)
+		t.Errorf("%s: %s", c.Name, fmt.Sprintf(format, args...))
 	}
 	var resp *http.Response
 	var body []byte
@@ -152,6 +153,15 @@ func (h *harness) replay(t *testing.T, c *baselineCase) {
 	got := map[string][]rec{"echo": append(h.echo.take(), h.echoTLS.take()...), "admin": h.adminSrv.take()}
 	for _, r := range h.main.take() {
 		got[r.Server] = append(got[r.Server], r)
+	}
+	// Traefik skipped authorization on open routes. The gateway asks even
+	// when the app will fail to answer. Check that extra call separately.
+	if len(c.Auth) == 0 && (len(c.Echo)+len(c.EchoTLS) > 0 || c.Name == "upstream-refused" || c.Name == "upstream-bad-cert") {
+		auth := got["auth"]
+		if len(auth) != 1 || auth[0].RequestLine != "GET /forward-auth HTTP/1.1" || headerValue(auth[0].Headers, "X-Forwarded-Host") == "" {
+			fail("expected one hostname authorization, got %v", auth)
+		}
+		delete(got, "auth")
 	}
 	for server, want := range map[string][]rec{"echo": append(c.Echo, c.EchoTLS...), "main": c.Main, "admin": c.Admin, "auth": c.Auth} {
 		if len(got[server]) != len(want) {

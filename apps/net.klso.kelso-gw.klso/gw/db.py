@@ -333,11 +333,8 @@ class Store:
   def apps_with_access(self):
     return {app for app, host in self._access}
 
-  def _kept_access(self, app, host) -> Access:
+  def route_settings(self, app, host) -> Access:
     return self._access.get((app, host), Access())
-
-  def access(self, app, host) -> Access:
-    return self._kept_access(app, host)
 
   def _set_access(self, app, host, access: Access):
     self.q(
@@ -356,6 +353,40 @@ class Store:
     # Pause and Internet are compiled into the policy table with the grants.
     self.grants_version += 1
 
+  def grant_account(self, app, host, account, app_account, *, scope):
+    self.q(
+      "INSERT INTO account_grants VALUES (?, ?, ?, ?, ?)"
+      " ON CONFLICT(app, host, account, scope) DO UPDATE SET app_account=excluded.app_account",
+      app,
+      host,
+      account,
+      app_account,
+      scope,
+    )
+    self.grants_version += 1
+    self.end_host_links(app, host, account)
+
+  def revoke_account(self, app, host, account, *, scope: Scope = Scope.ANY):
+    self.q(
+      "DELETE FROM account_grants WHERE app=? AND host=? AND account=? AND scope=?",
+      app,
+      host,
+      account,
+      scope,
+    )
+    self.grants_version += 1
+    self.end_host_links(app, host, account)
+
+  def add_alias(self, host, app, target):
+    self.q("INSERT INTO aliases VALUES (?, ?, ?)", host, app, target)
+    self.grants_version += 1
+    self.invalidate(host)
+
+  def delete_alias(self, host):
+    self.q("DELETE FROM aliases WHERE host=?", host)
+    self.grants_version += 1
+    self.invalidate(host)
+
   def set_network_grant(self, app, host, *, scope: Scope, grant):
     access = self._access.get((app, host))
     if access is None:
@@ -365,11 +396,13 @@ class Store:
     self.invalidate(host)
 
   def set_paused(self, app, host, paused: bool):
-    self._set_access(app, host, self.access(app, host)._replace(paused=paused))
+    self._set_access(app, host, self.route_settings(app, host)._replace(paused=paused))
     self.invalidate(host)
 
   def set_internet(self, app, host, internet: bool):
-    self._set_access(app, host, self.access(app, host)._replace(internet=internet))
+    self._set_access(
+      app, host, self.route_settings(app, host)._replace(internet=internet)
+    )
 
   def end_app_sign_ins(self, app):
     with self._tx():

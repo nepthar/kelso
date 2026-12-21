@@ -30,10 +30,6 @@ class Network(Enum):
   INTERNET = "the internet"
 
 
-# None in a compiled key means Anyone, including signed-in accounts.
-Key = tuple[str, Network, int | None]
-
-
 class Closed(StrEnum):
   """Why a host is shut on a network, whoever asks."""
 
@@ -98,25 +94,49 @@ class Facts:
 # ---- The table ---------------------------------------------------------------
 
 
-class Served(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class HostPolicy:
   app: str
-  # The route that answers: an alias names its target's.
   target: str
+  # Switches and route validity, independent of the grants on this network.
+  unavailable: Closed | None = None
+  is_alias: bool = False
+  anyone: Grant = Grant()
+  accounts: dict[int, Grant] = field(default_factory=dict)
+  warnings: dict[int, list[str]] = field(default_factory=dict)
+  network_warning: str = ""
+
+  @property
+  def blocked(self):
+    return self.unavailable not in (None, Closed.PAUSED)
+
+  @property
+  def sign_in_helps(self):
+    return bool(self.accounts)
+
+  @property
+  def has_grants(self):
+    return self.sign_in_helps or self.anyone.level != Level.NONE
+
+  @property
+  def closed(self):
+    return self.unavailable or (None if self.has_grants else Closed.NO_GRANTS)
+
+  def grant_for(self, account):
+    # Personal access always includes Normal, the most Anyone can receive.
+    return self.accounts.get(account, self.anyone)
 
 
 @dataclass(frozen=True, slots=True)
 class Table:
-  # Every name served, aliases included.
-  hosts: dict[str, Served]
-  # Step two.
-  grants: dict[Key, Grant]
-  # Step one. Lockdown runs on a clock, so access takes it live.
-  closed: dict[tuple[str, Network], Closed]
+  hosts: dict[tuple[str, Network], HostPolicy]
   accounts: frozenset[int]
-  # Hosts where some domain account has a grant.
-  sign_in_helps: frozenset[tuple[str, Network]]
-  # A saved grant that gives less than it says, by the grant's own key.
-  warnings: dict[Key, str]
+
+  def host(self, name, network):
+    return self.hosts.get((name, network), UNKNOWN)
+
+
+UNKNOWN = HostPolicy("", "", Closed.UNKNOWN_HOST)
 
 
 def supports_api(sign_in):
@@ -135,105 +155,108 @@ def account_problem(sign_in, name):
   return ""
 
 
-def _personal(f: Facts, routes, warnings):
-  # Expand Any first. On equal access a network-specific identity wins.
-  grants = {}
-  for g in sorted(f.account_grants, key=lambda g: g.scope != Scope.ANY):
-    host = routes.get(g.host)
-    if not host or host.app != g.app or not host.primary or g.account not in f.accounts:
-      continue
-    problem = (
-      account_problem(host.sign_in, g.app_account) if g.app_account is not None else ""
-    )
-    for network in Network:
-      if g.scope not in (Scope.ANY, Scope[network.name]):
-        continue
-      key = g.host, network, g.account
-      if problem:
-        warnings[key] = problem
-      if g.app_account and not problem:
-        grants[key] = Grant(Level.USER, g.app_account, "personal")
-      else:
-        grants.setdefault(key, Grant(Level.PASS, via="personal"))
-  return grants
+def _availability(host, network, internet_off):
+  if not host.primary:
+    return Closed.SECONDARY
+  if network is Network.INTERNET:
+    if internet_off:
+      return Closed.INTERNET_OFF
+    if not host.access.internet:
+      return Closed.ROUTE_OFF
+  return Closed.PAUSED if host.access.paused else None
 
 
-def _anyone(host, network, warnings, name):
+def _primary(name, host, network, internet_off):
+  why = _availability(host, network, internet_off)
+  if not host.primary:
+    return HostPolicy(host.app, name, why)
   specific = (
     host.access.lan_grant if network is Network.LAN else host.access.internet_grant
   )
   saved = (specific, host.access.any_grant)
-  if NetworkGrant.API in saved and not supports_api(host.sign_in):
-    warnings[name, network, None] = "This route no longer declares an API."
-  via = f"Everyone on {network.value}"
+  api = NetworkGrant.API in saved
+  warning = ""
+  if api and not supports_api(host.sign_in):
+    warning = "This route no longer declares an API."
+  anyone = Grant()
   if NetworkGrant.PASS in saved:
-    return Grant(Level.PASS, via=via)
-  if NetworkGrant.API in saved and supports_api(host.sign_in):
-    return Grant(Level.API, via=via)
+    anyone = Grant(Level.PASS, via=f"Everyone on {network.value}")
+  elif api and not warning:
+    anyone = Grant(Level.API, via=f"Everyone on {network.value}")
+  return HostPolicy(host.app, name, why, anyone=anyone, network_warning=warning)
+
+
+def _personal(hp, grant, problem):
+  # Any is applied first. An explicit identity replaces it even when broken:
+  # never sign someone in as a different user to compensate for a missing one.
+  account, name = grant.account, grant.app_account
+  normal = Grant(Level.PASS, via="personal")
+  if problem:
+    scope = {Scope.ANY: "Any", Scope.LAN: "Local", Scope.INTERNET: "Internet"}[
+      grant.scope
+    ]
+    hp.warnings.setdefault(account, []).append(f"{scope} · {name} — {problem}")
+    hp.accounts[account] = normal
+  elif name:
+    hp.accounts[account] = Grant(Level.USER, name, "personal")
+  else:
+    hp.accounts.setdefault(account, normal)
+
+
+def _alias_problem(alias, target):
+  if not alias.usable:
+    return Closed.INACTIVE_ALIAS
+  if target is None or target.is_alias or target.app != alias.app:
+    return Closed.MISSING_OWNER
+  if target.unavailable == Closed.SECONDARY:
+    return Closed.SECONDARY
+  if target.anyone.level != Level.PASS:
+    return Closed.PRIVATE_TARGET
 
 
 def build(f: Facts) -> Table:
-  hosts = {}
-  closed = {}
-  warnings = {}
-  routes = {name: host for name, host in f.hosts.items() if name not in f.aliases}
-  grants = _personal(f, routes, warnings)
-  sign_in_helps = frozenset((name, network) for name, network, _ in grants)
-
-  for name, host in routes.items():
-    hosts[name] = Served(host.app, name)
-    for network in Network:
-      key = name, network
-      if not host.primary:
-        closed[key] = Closed.SECONDARY
-        continue
-      public = _anyone(host, network, warnings, name)
-      if public:
-        grants[name, network, None] = public
-      if network is Network.INTERNET and f.internet_off:
-        closed[key] = Closed.INTERNET_OFF
-      elif network is Network.INTERNET and not host.access.internet:
-        closed[key] = Closed.ROUTE_OFF
-      elif host.access.paused:
-        closed[key] = Closed.PAUSED
-      elif not public and key not in sign_in_helps:
-        closed[key] = Closed.NO_GRANTS
+  hosts = {
+    (name, n): _primary(name, host, n, f.internet_off)
+    for name, host in f.hosts.items()
+    if name not in f.aliases
+    for n in Network
+  }
+  for g in sorted(f.account_grants, key=lambda g: g.scope != Scope.ANY):
+    host = f.hosts.get(g.host)
+    if (
+      not host
+      or not host.primary
+      or g.host in f.aliases
+      or host.app != g.app
+      or g.account not in f.accounts
+    ):
+      continue
+    problem = (
+      account_problem(host.sign_in, g.app_account) if g.app_account is not None else ""
+    )
+    for n in Network:
+      if g.scope in (Scope.ANY, Scope[n.name]):
+        _personal(hosts[g.host, n], g, problem)
 
   for name, alias in f.aliases.items():
-    hosts[name] = Served(alias.app, alias.target)
-    target = routes.get(alias.target)
-    public = grants.get((alias.target, Network.INTERNET, None))
-    why = None
-    if not alias.usable:
-      why = Closed.INACTIVE_ALIAS
-    elif not target or target.app != alias.app:
-      why = Closed.MISSING_OWNER
-    elif not target.primary:
-      why = Closed.SECONDARY
-    elif not public or public.level != Level.PASS:
-      why = Closed.PRIVATE_TARGET
-    for network in Network:
-      # The alias has its own Anyone grant, even on a LAN with no primary grant.
-      reason = why or closed.get((alias.target, network))
-      if reason and reason != Closed.NO_GRANTS:
-        closed[name, network] = reason
-      if not why:
-        grants[name, network, None] = Grant(Level.PASS, via=f"alias of {alias.target}")
-
-  return Table(hosts, grants, closed, frozenset(f.accounts), sign_in_helps, warnings)
+    why = _alias_problem(alias, hosts.get((alias.target, Network.INTERNET)))
+    anyone = Grant() if why else Grant(Level.PASS, via=f"alias of {alias.target}")
+    for n in Network:
+      # Inherit the target's switches, never its LAN grants or personal identity.
+      unavailable = why or hosts[alias.target, n].unavailable
+      hosts[name, n] = HostPolicy(
+        alias.app, alias.target, unavailable, is_alias=True, anyone=anyone
+      )
+  return Table(hosts, frozenset(f.accounts))
 
 
 def access(
-  table: Table, host: str, network: Network, locked_down: bool = False
+  table: Table, host: str, network: Network, locked_down=False
 ) -> Closed | None:
-  """None when open. Nothing about the visitor."""
-  if host not in table.hosts:
-    return Closed.UNKNOWN_HOST
-  if why := table.closed.get((host, network)):
-    return why
-  if locked_down and network is Network.INTERNET:
+  why = table.host(host, network).closed
+  if not why and locked_down and network is Network.INTERNET:
     return Closed.LOCKDOWN
-  return None
+  return why
 
 
 # ---- Step two: may this visitor in? ------------------------------------------
@@ -253,7 +276,8 @@ class Pass:
   # Sign the visitor in to the app as this.
   app_account: str | None = None
   # False for app API access: none of the browser's cookies go along.
-  browser: bool = True
+  forward_cookies: bool = True
+  throttle_login: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -268,33 +292,27 @@ class SignIn:
 
 @dataclass(frozen=True, slots=True)
 class Deny:
-  pass
+  signed_in: bool = False
 
 
 Authorization = Pass | PassIfTokenValid | SignIn | Deny
 
 
-def held(table: Table, host: str, visitor: Visitor) -> Grant:
-  """Personal grants always include Normal. Anyone covers all other visitors."""
-  network = visitor.network
-  personal = table.grants.get((host, network, visitor.account))
-  return personal or table.grants.get((host, network, None), Grant())
-
-
 def authorize(
-  table: Table, host: str, visitor: Visitor, open_path: bool = False
+  table: Table, host: str, visitor: Visitor, kind=apps.PathKind.SIGN_IN
 ) -> Authorization:
-  """For an available host. Only App access depends on the path or token check."""
-  grant = held(table, host, visitor)
-  if grant.level is Level.USER and not visitor.token:
-    return Pass(grant.app_account)
+  """Step two assumes the host is available. Inactive accounts are signed out."""
+  hp = table.host(host, visitor.network)
+  account = visitor.account if visitor.account in table.accounts else None
+  grant = hp.grant_for(account)
+  throttle = account is None and kind is apps.PathKind.LOGIN
   if grant.level in (Level.USER, Level.PASS):
-    return Pass()
+    return Pass(None if visitor.token else grant.app_account, throttle_login=throttle)
   if grant.level is Level.API:
-    if open_path:
-      return Pass(browser=False)
+    if kind in (apps.PathKind.OPEN, apps.PathKind.LOGIN):
+      return Pass(forward_cookies=False, throttle_login=throttle)
     if visitor.token:
       return PassIfTokenValid()
-  if visitor.account is None and (host, visitor.network) in table.sign_in_helps:
+  if account is None and not visitor.token and hp.sign_in_helps:
     return SignIn()
-  return Deny()
+  return Deny(signed_in=account is not None)

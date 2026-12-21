@@ -7,7 +7,7 @@ import json
 import select
 import threading
 
-from policy import Closed, Network
+from policy import Closed
 
 CONTROL = ("proxy", 8003)
 # The frontend sets it on every request through 443. A route whose upstream is
@@ -47,51 +47,22 @@ def config_document(
 ) -> dict:
   """`carried` is whether the relay may be sent a name: lookups decides."""
   hosts = []
-  for app in loaded_apps.values():
-    for route in app.routes.values():
-      # Stored before the sign-in host took this name: the sign-in host wins.
-      if route.host == auth_host:
-        continue
-      if policy.alias_target(route.host):
-        continue
-      allowed = policy.store.access(app.id, route.host)
-      primary = policy.store.signs_in(route.host)
-      hosts.append(
-        {
-          "host": route.host,
-          "app": app.id,
-          "paused": allowed.paused,
-          "upstream": route.upstream,
-          "ask": True,
-          "auth": primary,
-          "blocked": not primary,
-          "take": list(route.sign_in.header_names),
-          "internet": primary and allowed.internet and not settings.get("internet_off"),
-          "revision": policy.store.revisions.get(route.host, ""),
-        }
-      )
-
-  for host, (app_id, target) in policy.aliases():
-    if host == auth_host or not policy.store.domain_of(host):
+  for host, hp, revision in policy.proxy_hosts():
+    if host == auth_host:
       continue
-    app = loaded_apps.get(app_id)
-    route = app.routes.get(target) if app else None
-    access = policy.store.access(app_id, target)
+    app = loaded_apps.get(hp.app)
+    route = app.routes.get(hp.target) if app else None
     hosts.append(
       {
         "host": host,
-        "app": app_id,
-        "paused": False,
+        "app": hp.app,
+        "paused": not hp.is_alias and hp.unavailable == Closed.PAUSED,
         "upstream": route.upstream if route else "",
-        "ask": True,
-        "auth": False,
-        "blocked": policy.table.closed.get((host, Network.LAN))
-        not in (None, Closed.PAUSED),
+        "auth": not hp.is_alias and not hp.blocked,
+        "blocked": hp.blocked,
         "take": list(route.sign_in.header_names) if route else [],
-        "internet": access.internet and not settings.get("internet_off"),
-        "revision": policy.store.revisions.get(host, "")
-        + ":"
-        + policy.store.revisions.get(target, ""),
+        "internet": policy.offered(host),
+        "revision": revision,
       }
     )
   hosts.sort(key=lambda h: h["host"])

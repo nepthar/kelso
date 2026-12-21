@@ -128,21 +128,6 @@ class App:
   routes: dict[str, Route] = field(default_factory=dict)
 
   @property
-  def signs_in_as_account(self):
-    return any(r.sign_in.signs_in_as_account for r in self.routes.values())
-
-  @property
-  def sends_headers(self):
-    return any(r.sign_in.sends_headers for r in self.routes.values())
-
-  # Empty when any route takes every account.
-  @property
-  def accounts(self):
-    signed_in = [r.sign_in for r in self.routes.values()]
-    listed = [s.accounts for s in signed_in if s.signs_in_as_account]
-    return sorted(set().union(*listed)) if all(listed) else []
-
-  @property
   def makers(self):
     return ", ".join(sorted({r.made_by for r in self.routes.values()}))
 

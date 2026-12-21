@@ -1,4 +1,4 @@
-"""Store hostname grants and compile them for the gateway and admin pages."""
+"""Compile saved settings, answer access queries and validate grants before storage."""
 
 from db import NetworkGrant, Scope
 from policy import (
@@ -7,7 +7,9 @@ from policy import (
   Authorization,
   Closed,
   Facts,
+  Grant,
   HostFacts,
+  HostPolicy,
   Level,
   Network,
   Pass,
@@ -17,7 +19,6 @@ from policy import (
   account_problem,
   authorize,
   build,
-  held,
   supports_api,
 )
 
@@ -32,11 +33,7 @@ class Policy:
     self._table: Table | None = None
 
   @property
-  def table(self) -> Table:
-    self._refresh()
-    return self._table
-
-  def _refresh(self):
+  def _compiled(self) -> Table:
     """Rebuild when anything the table was built from has changed."""
     store = self.store
     now = (
@@ -48,19 +45,17 @@ class Policy:
     if now != self._built_from:
       self._table = build(self._facts())
       self._built_from = now
+    return self._table
 
   def _facts(self) -> Facts:
     store, q = self.store, self.store.q
-    self._aliases = {
-      r["host"]: (r["app"], r["target"]) for r in q("SELECT * FROM aliases")
-    }
     return Facts(
       hosts={
         route.host: HostFacts(
           app.id,
           route.sign_in,
           store.signs_in(route.host),
-          store.access(app.id, route.host),
+          store.route_settings(app.id, route.host),
         )
         for app in self.routes.loaded().values()
         for route in app.routes.values()
@@ -73,8 +68,8 @@ class Policy:
         for r in q("SELECT * FROM account_grants")
       ],
       aliases={
-        host: AliasFacts(app, target, self._alias_host(host))
-        for host, (app, target) in self._aliases.items()
+        r["host"]: AliasFacts(r["app"], r["target"], self._alias_host(r["host"]))
+        for r in q("SELECT * FROM aliases")
       },
       internet_off=bool(store.settings.get("internet_off")),
     )
@@ -96,47 +91,84 @@ class Policy:
       and not self.routes.by_host(host)
     )
 
+  def host(self, host, network) -> HostPolicy:
+    return self._compiled.host(host, network)
+
+  def _hosts(self):
+    for (name, network), hp in self._compiled.hosts.items():
+      if network is Network.LAN:
+        yield name, hp
+
   def aliases(self):
-    self._refresh()
-    return self._aliases.items()
+    for host, hp in self._hosts():
+      if hp.is_alias:
+        yield host, (hp.app, hp.target)
 
   def alias_target(self, host):
-    self._refresh()
-    return self._aliases.get(host)
+    hp = self.host(host, Network.LAN)
+    return (hp.app, hp.target) if hp.is_alias else None
 
-  # Step one, for a saved app and hostname pair, which may no longer be the owner.
-  def access(self, app, host, network: Network, locked_down=False) -> Closed | None:
-    served = self.table.hosts.get(host)
-    if not served or served.app != app:
+  def closed(self, app, host, network, locked_down=False):
+    table = self._compiled
+    if table.host(host, network).app != app:
       return Closed.MISSING_OWNER
-    return access(self.table, host, network, locked_down)
+    return access(table, host, network, locked_down)
 
-  def visitor(self, network: Network, account=None, token=False) -> Visitor:
-    """An account no longer active counts as signed out."""
-    known = account if account in self.table.accounts else None
-    return Visitor(network, known, token)
+  def authorize(self, host, visitor: Visitor, kind: apps.PathKind) -> Authorization:
+    return authorize(self._compiled, host, visitor, kind)
 
-  def identity(self, host, visitor):
-    return held(self.table, host, visitor).app_account
-
-  # Step two.
-  def authorize(self, host, visitor: Visitor, open_path=False) -> Authorization:
-    return authorize(self.table, host, visitor, open_path)
-
-  def browses(
-    self, app, host, *, lan, account=None, locked_down=False, open_path=False
-  ) -> Pass | None:
-    """The pass a browser gets on a page, if it gets one: both steps."""
-    network = Network.LAN if lan else Network.INTERNET
-    if self.access(app, host, network, locked_down):
+  def browses(self, app, host, network, account=None, locked_down=False) -> Pass | None:
+    if self.closed(app, host, network, locked_down):
       return None
-    found = self.authorize(host, self.visitor(network, account), open_path)
-    return found if isinstance(found, Pass) else None
+    result = self.authorize(host, Visitor(network, account), apps.PathKind.SIGN_IN)
+    return result if isinstance(result, Pass) else None
 
-  def _write(self, sql, *args):
-    rows = self.store.q(sql, *args)
-    self.store.grants_version += 1
-    return rows
+  def effective(self, app, host, network, account, locked_down=False):
+    hp = self.host(host, network)
+    why = self.closed(app, host, network, locked_down)
+    if why == Closed.MISSING_OWNER:
+      return why, Grant(), []
+    notes = list(hp.warnings.get(account, ()))
+    if hp.network_warning:
+      notes.append(hp.network_warning)
+    return why, hp.grant_for(account), notes
+
+  def has_grants(self, host, network):
+    return self.host(host, network).has_grants
+
+  def offered(self, host):
+    hp = self.host(host, Network.INTERNET)
+    if hp.is_alias:
+      # A withdrawn public grant still reaches the proxy for a 403 while
+      # the target Internet switch is on. Never forward a blocked alias.
+      return self.store.route_settings(
+        hp.app, hp.target
+      ).internet and not self.store.settings.get("internet_off")
+    return hp.unavailable in (None, Closed.PAUSED)
+
+  def proxy_hosts(self):
+    revisions = self.store.revisions
+    for host, hp in self._hosts():
+      revision = revisions.get(host, "")
+      if hp.is_alias:
+        if not self.store.domain_of(host):
+          continue
+        revision += ":" + revisions.get(hp.target, "")
+      yield host, hp, revision
+
+  def live_state(self, app, host, locked_down):
+    if self.closed(app, host, Network.LAN) == Closed.PAUSED:
+      return "Paused"
+    states = [
+      self.host(host, n) for n in Network if not self.closed(app, host, n, locked_down)
+    ]
+    if not states:
+      return "Closed"
+    if any(hp.anyone.level == Level.PASS for hp in states):
+      return "Open"
+    if any(hp.anyone.level == Level.API for hp in states):
+      return "App only"
+    return "Protected"
 
   def _require_primary(self, app, host):
     sign_in = self._owned_sign_in(app, host)
@@ -153,28 +185,7 @@ class Policy:
     sign_in = self._require_primary(app, host)
     if app_account is not None and (problem := account_problem(sign_in, app_account)):
       raise ValueError(problem)
-    self._write(
-      "INSERT INTO account_grants VALUES (?, ?, ?, ?, ?)"
-      " ON CONFLICT(app, host, account, scope) DO UPDATE SET app_account=excluded.app_account",
-      app,
-      host,
-      account,
-      app_account,
-      scope,
-    )
-
-    self.store.end_host_links(app, host, account)
-
-  def revoke_account(self, app, host, account, *, scope: Scope = Scope.ANY):
-    self._write(
-      "DELETE FROM account_grants WHERE app=? AND host=? AND account=? AND scope=?",
-      app,
-      host,
-      account,
-      scope,
-    )
-
-    self.store.end_host_links(app, host, account)
+    self.store.grant_account(app, host, account, app_account, scope=scope)
 
   def set_network(self, app, host, *, scope: Scope, grant: NetworkGrant | None):
     if grant is not None:
@@ -188,13 +199,8 @@ class Policy:
     self._require_primary(app, target)
     if not self._alias_host(host) or self.alias_target(host):
       raise ValueError("Choose an unused hostname on a secondary domain.")
-    if held(self.table, target, Visitor(Network.INTERNET)).level != Level.PASS:
+    if self.host(target, Network.INTERNET).anyone.level != Level.PASS:
       raise ValueError(
         "Grant Everyone on the internet pass through on the target first."
       )
-    self.store.invalidate(host)
-    self._write("INSERT INTO aliases VALUES (?, ?, ?)", host, app, target)
-
-  def delete_alias(self, host):
-    self.store.invalidate(host)
-    self._write("DELETE FROM aliases WHERE host=?", host)
+    self.store.add_alias(host, app, target)

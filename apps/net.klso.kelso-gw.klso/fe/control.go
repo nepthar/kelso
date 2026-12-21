@@ -78,7 +78,6 @@ type hostDoc struct {
 	App      string   `json:"app"`
 	Paused   bool     `json:"paused"`
 	Upstream string   `json:"upstream"`
-	Ask      bool     `json:"ask"`
 	Auth     bool     `json:"auth"`
 	Take     []string `json:"take"`
 	Internet bool     `json:"internet"`
@@ -118,7 +117,6 @@ type route struct {
 	app         string
 	lockedUntil time.Time
 	paused      bool
-	ask         bool
 	auth        bool
 	upstream    *url.URL
 	take        map[string]bool // by headerID
@@ -185,7 +183,7 @@ func (f *Frontend) compile(doc []byte) (*compiled, error) {
 		if h.App == "" {
 			return nil, fmt.Errorf("host %q has no app", h.Host)
 		}
-		r := &route{app: h.App, revision: h.Revision, blocked: h.Blocked, paused: h.Paused, ask: h.Ask, auth: h.Auth, take: map[string]bool{}}
+		r := &route{app: h.App, revision: h.Revision, blocked: h.Blocked, paused: h.Paused, auth: h.Auth, take: map[string]bool{}}
 		if h.Upstream != "" || (!h.Paused && !h.Blocked) {
 			u, err := url.Parse(h.Upstream)
 			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||

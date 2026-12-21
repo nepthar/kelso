@@ -42,7 +42,6 @@ def test_a_public_hostname_still_checks_for_a_browser_identity(gateway, fake_fro
     "app": "net.klso.wiki",
     "paused": False,
     "upstream": "http://10.0.0.5:41004",
-    "ask": True,
     "auth": True,
     "revision": gateway.store.revisions["wiki.example.com"],
     "blocked": False,
@@ -52,12 +51,12 @@ def test_a_public_hostname_still_checks_for_a_browser_identity(gateway, fake_fro
 
 
 @pytest.mark.parametrize(
-  "sign_in, ask",
-  [(None, False), ({"kind": None, "login_paths": ["/login"]}, True)],
+  "sign_in",
+  [None, {"kind": None, "login_paths": ["/login"]}],
 )
 @pytest.mark.parametrize("internet", [True, False])
 def test_the_controller_sees_every_path_even_without_login_paths(
-  gateway, fake_frontend, sign_in, ask, internet
+  gateway, fake_frontend, sign_in, internet
 ):
   gateway.store.put_route(
     "wiki.example.com",
@@ -75,7 +74,7 @@ def test_the_controller_sees_every_path_even_without_login_paths(
   gateway.store.set_internet("net.klso.wiki", "wiki.example.com", internet)
   asyncio.run(gateway.push())
   wiki = hosts(fake_frontend)["wiki.example.com"]
-  assert (wiki["ask"], wiki["auth"], wiki["take"]) == (True, True, [])
+  assert (wiki["auth"], wiki["take"]) == (True, [])
 
 
 @pytest.mark.parametrize("auth", [True, False])
@@ -87,7 +86,7 @@ def test_an_app_takes_its_sign_in_headers_only_from_the_gateway(
   asyncio.run(gateway.push())
   mealie = hosts(fake_frontend)["mealie.example.com"]
   assert mealie["upstream"] == "http://host.docker.internal:41003"
-  assert (mealie["ask"], mealie["auth"]) == (True, True)
+  assert mealie["auth"]
   assert mealie["take"] == ["X-Forwarded-User", "X-Mealie-Reverse-Proxy-Secret"]
 
 
@@ -109,7 +108,7 @@ def test_a_refusal_is_shown_where_the_change_was_made_and_not_resent(
   assert refused.status_code == 502
   assert "the frontend refused it and keeps what it had" in refused.text
   assert "mealie.example.com is not under example.com" in refused.text
-  assert gateway.store.access("net.klso.mealie", "mealie.example.com").paused
+  assert gateway.store.route_settings("net.klso.mealie", "mealie.example.com").paused
   assert not hosts(fake_frontend)["mealie.example.com"]["paused"]
   for page in ("/admin/status", "/admin/rules"):
     assert "keeps what it had" in admin.get(page).text

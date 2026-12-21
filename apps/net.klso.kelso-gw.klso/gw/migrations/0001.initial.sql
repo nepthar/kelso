@@ -59,13 +59,6 @@ CREATE TABLE domain_accounts (
   created REAL NOT NULL
 ) STRICT;
 
-CREATE TABLE grants (
-  domain_account_id INTEGER NOT NULL REFERENCES domain_accounts (id) ON DELETE CASCADE,
-  app TEXT NOT NULL,
-  account TEXT,
-  PRIMARY KEY (domain_account_id, app)
-) STRICT;
-
 -- domain_account_id has no cascade: a visitor session ends in
 -- db.end_visitor_sessions and nowhere else.
 CREATE TABLE visitor_sessions (

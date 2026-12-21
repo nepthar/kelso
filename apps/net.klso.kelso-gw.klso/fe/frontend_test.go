@@ -279,9 +279,9 @@ func (h *harness) baseline(extra ...hostDoc) configDoc {
 	return configDoc{
 		Revision: &rev, Domains: []domainDoc{{Name: "example.com", DNSToken: "test-token"}}, AuthHost: "home.example.com",
 		Hosts: append([]hostDoc{
-			{Host: "gated.example.com", App: "gated", Upstream: echo, Ask: true, Auth: true, Take: []string{"Remote-User", "Remote-Email"}},
+			{Host: "gated.example.com", App: "gated", Upstream: echo, Auth: true, Take: []string{"Remote-User", "Remote-Email"}},
 			{Host: "open.example.com", App: "open", Upstream: echo},
-			{Host: "lanonly.example.com", App: "lanonly", Upstream: echo, Ask: true},
+			{Host: "lanonly.example.com", App: "lanonly", Upstream: echo},
 			{Host: "paused.example.com", App: "paused", Upstream: echo, Paused: true},
 			{Host: "down.example.com", App: "down", Upstream: "http://" + closedPort(h.t)},
 			{Host: "tlsapp.example.com", App: "tlsapp", Upstream: h.echoTLS.url.String()},
@@ -512,6 +512,9 @@ func TestInternetVisitorsRefused(t *testing.T) {
 	if !slices.Equal(headerOf(r, "X-Kelso-Gw-Origin"), nil) {
 		t.Errorf("an app got the origin: %v", r.Headers)
 	}
+	if auth := one(t, h.main); auth.Server != "auth" {
+		t.Fatalf("public route skipped authorization: %v", auth)
+	}
 	h.get("https://home.example.com/", "X-Kelso-Gw-Origin", "lan", "X_Kelso_Gw_Via", "relay")
 	r = one(t, h.main)
 	if got := [][]string{headerOf(r, "X-Kelso-Gw-Origin"), headerOf(r, "X-Kelso-Gw-Via"), headerOf(r, "X_Kelso_Gw_Via")}; fmt.Sprint(got) != "[[internet] [direct] []]" {
@@ -601,7 +604,7 @@ func TestOnlyWebsocketsSwitchProtocols(t *testing.T) {
 func TestCookieByAuthAnswer(t *testing.T) {
 	h := newHarness(t)
 	// Mealie's bundle names X-Forwarded-User, a header the frontend does not set.
-	h.mustPush(h.baseline(hostDoc{Host: "mealie.example.com", App: "mealie", Upstream: h.echo.url.String(), Ask: true, Auth: true, Take: []string{"X-Forwarded-User"}}))
+	h.mustPush(h.baseline(hostDoc{Host: "mealie.example.com", App: "mealie", Upstream: h.echo.url.String(), Auth: true, Take: []string{"X-Forwarded-User"}}))
 	for _, c := range []struct {
 		host, mode, cookie, name, user string
 	}{

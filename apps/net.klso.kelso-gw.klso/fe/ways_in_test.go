@@ -260,6 +260,9 @@ func TestRelayOffersOnlyInternetApps(t *testing.T) {
 	if err != nil || resp.StatusCode != 200 {
 		t.Fatalf("through the relay: %v %v", resp, err)
 	}
+	if auth := one(t, w.main); auth.Server != "auth" {
+		t.Fatalf("expected authorization, got %v", auth)
+	}
 	app := one(t, w.echo)
 	if fmt.Sprint(headerOf(app, "X-Forwarded-For"), headerOf(app, "X-Kelso-Gw-Via")) != "[192.0.0.8] []" {
 		t.Errorf("the app got %v", app.Headers)
@@ -591,7 +594,7 @@ func TestWebConnector(t *testing.T) {
 				t.Fatalf("%s with %q: %d", host, c.header, resp.StatusCode)
 			}
 			recs := append(h.main.take(), h.echo.take()...)
-			if want := map[string]int{"open.example.com": 1, "lanonly.example.com": 2}[host]; len(recs) != want {
+			if len(recs) != 2 || recs[0].Server != "auth" {
 				t.Fatalf("%s: %d requests", host, len(recs))
 			}
 			for _, r := range recs {
@@ -728,13 +731,13 @@ func TestSwitchingOffEndsOpenConnections(t *testing.T) {
 	doc.Hosts[1].Paused = false
 	h.mustPush(doc)
 	lan = websocket("open.example.com", "")
-	doc.Hosts[1].Ask, doc.Hosts[1].Auth = true, true
+	doc.Hosts[1].Auth = true
 	h.mustPush(doc)
 	if _, err := lan.ReadByte(); err != io.EOF {
 		t.Errorf("a LAN websocket after turning sign-in on: %v", err)
 	}
 
-	doc.Hosts[1].Ask, doc.Hosts[1].Auth = false, false
+	doc.Hosts[1].Auth = false
 	h.mustPush(doc)
 	lan = websocket("open.example.com", "")
 	doc.Hosts = append(doc.Hosts[:1], doc.Hosts[2:]...)
@@ -798,7 +801,7 @@ func TestSwitchingOffEndsDirectInternetConnections(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer signIn.Body.Close()
-	doc.Hosts[1].Internet, doc.Hosts[1].Ask = false, true
+	doc.Hosts[1].Internet = false
 	h.mustPush(doc)
 	if body, err := io.ReadAll(signIn.Body); err != nil || !strings.HasSuffix(string(body), "piece 2\n") {
 		t.Errorf("a request to the sign-in host, cut by a push: %q %v", body, err)

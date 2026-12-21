@@ -200,7 +200,11 @@ def test_a_route_paused_during_the_password_check_leads_nowhere(gateway, visitor
   gateway.store.check_domain_account = turn_off
   sent = post_password(visitor, forward_auth(visitor, MEALIE_HOST), PASSWORD)
 
-  assert sent.status_code == 400 and "location" not in sent.headers
+  assert (
+    sent.status_code == 503
+    and "is paused" in sent.text
+    and "location" not in sent.headers
+  )
 
 
 def test_cookies_sent_on_several_lines_are_all_read(gateway, visitor):
@@ -371,7 +375,9 @@ def test_a_paused_app_answers_that_it_is_paused_and_keeps_its_auth(gateway, visi
   assert visitor.get(f"{AUTH}/").status_code == 200
 
   gateway.store.set_paused("net.klso.mealie", "mealie.example.com", False)
-  assert gateway.store.access("net.klso.mealie", "mealie.example.com") == db.Access()
+  assert (
+    gateway.store.route_settings("net.klso.mealie", "mealie.example.com") == db.Access()
+  )
   assert visitor.get(f"https://{MEALIE_HOST}/.kelso/open").status_code == 302
 
 
@@ -952,8 +958,8 @@ def test_each_route_of_an_app_has_its_own_sign_in(gateway, visitor):
   assert ask_for(visitor, "/api/x", host=admin_host).status_code == 401
   assert app.routes[admin_host].name == "admin"
   assert app.routes[admin_host].sign_in.open_paths == ("/health",)
-  # The admin route takes any account, so the main route's list limits no one.
-  assert app.accounts == []
+  assert app.routes[admin_host].sign_in.takes("someone")
+  assert not app.routes[MEALIE_HOST].sign_in.takes("someone")
 
 
 def test_a_probe_sends_the_tokens_under_the_routes_own_host():
@@ -1394,7 +1400,8 @@ def test_token_check_cannot_outlive_its_grant(gateway, visitor):
     return True
 
   gateway.checks.ask = revoke
-  assert ask_for(visitor, "/items", **{"x-token": "good"}).status_code == 401
+  result = ask_for(visitor, "/items", **{"x-token": "good"})
+  assert result.status_code == 403 and "x-kelso-gw-count" not in result.headers
 
 
 def test_private_jellyfin_login_requires_a_grant_even_on_a_throttled_path(
@@ -1425,3 +1432,34 @@ def test_private_jellyfin_login_requires_a_grant_even_on_a_throttled_path(
   for _ in range(3):
     assert ask_for(visitor, path, host=host, **INTERNET).status_code == 200
   assert ask_for(visitor, path, host=host, **INTERNET).status_code == 429
+
+
+def test_paused_hostname_refuses_the_form_and_password_before_hashing(gateway, visitor):
+  setup_mealie(gateway)
+  start = forward_auth(visitor, MEALIE_HOST)
+  gateway.store.set_paused("net.klso.mealie", MEALIE_HOST, True)
+  gateway.store.check_domain_account = lambda *args: pytest.fail("password checked")
+  for refused in (
+    visitor.get(start.headers["location"]),
+    post_password(visitor, start, PASSWORD),
+  ):
+    assert refused.status_code == 503 and "is paused" in refused.text
+
+
+def test_lockdown_during_password_check_refuses_the_return(gateway, visitor):
+  setup_mealie(gateway)
+  app = "net.klso.mealie"
+  gateway.store.set_internet(app, MEALIE_HOST, True)
+  check = gateway.store.check_domain_account
+
+  async def during(name, password):
+    account = await check(name, password)
+    gateway.lockdowns.count(app, limits.LOCKDOWN_AT)
+    return account
+
+  gateway.store.check_domain_account = during
+  sent = post_password(
+    visitor, forward_auth(visitor, MEALIE_HOST), PASSWORD, address="203.0.113.7"
+  )
+  assert sent.status_code == 429 and "retry-after" in sent.headers
+  assert "location" not in sent.headers

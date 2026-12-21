@@ -531,7 +531,11 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 	}
 	v.entry.routed, v.entry.App, v.entry.bucket = true, rte.app, rte.app
 	// The controller refuses both too, but a flood of these must not reach it.
-	if rte.blocked || v.origin != "lan" && !rt.offered[v.host] {
+	if rte.blocked {
+		refuse(w, r, "This address is not active.", http.StatusForbidden)
+		return
+	}
+	if v.origin != "lan" && !rt.offered[v.host] {
 		refuse(w, r, notPublicPage, http.StatusForbidden)
 		return
 	}
@@ -546,13 +550,11 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 		return
 	}
 	h := &hop{target: rte.upstream, v: v, take: rte.take}
-	if rte.ask {
-		supply, ok := f.askAuth(w, r, v, rte)
-		if !ok {
-			return
-		}
-		h.auth, h.supply = rte.auth, supply
+	supply, ok := f.askAuth(w, r, v, rte)
+	if !ok {
+		return
 	}
+	h.auth, h.supply = rte.auth, supply
 	f.openMu.Lock()
 	v.to = rte
 	if cur := f.routing.Load(); cur != nil && cur != rt && !cur.keeps(v, time.Now()) {
