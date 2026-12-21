@@ -336,10 +336,7 @@ validation to the app.
 
 ## One domain signs in
 
-Register routes on the sign-in domain. A secondary hostname can only be
-an alias of a primary route with an Internet pass-through grant for everyone.
-An alias supplies no personal identity. Removing that grant, changing the
-owner or losing the target blocks the alias with `403`, including on the LAN.
+Register routes on the sign-in domain. Other domains cannot serve routes yet.
 Changing the sign-in domain signs visitors out.
 
 ## The LAN and the internet

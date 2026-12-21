@@ -238,7 +238,7 @@ def test_grant_status_tracks_the_hostname(gateway, admin):
 
   assert "LAN · Sign in as family" in page()
   gateway.store.set_paused("net.klso.mealie", MEALIE_HOST, True)
-  assert "LAN · paused" in page()
+  assert "LAN · Paused" in page()
   gateway.store.delete_route(MEALIE_HOST)
   assert "missing route or owner" in page()
 
@@ -856,7 +856,7 @@ def test_an_app_with_no_way_in_says_so_on_both_pages(gateway, admin, visitor):
   add_mealie(gateway)
   assert "no one can get in" in admin.get("/admin/routes").text
   page = forward_auth(visitor, MEALIE_HOST)
-  assert page.status_code == 403 and "No one can sign in to mealie yet" in page.text
+  assert page.status_code == 403 and "No one can open mealie.example.com" in page.text
   aid = asyncio.run(gateway.store.add_domain_account("johnny", "", "long enough"))
   gateway.policy.grant_account("net.klso.mealie", "mealie.example.com", aid, None)
   assert "no one can get in" not in admin.get("/admin/routes").text
@@ -910,7 +910,7 @@ def test_an_answer_asked_for_before_a_route_changed_is_not_kept(gateway):
     return await asking
 
   assert asyncio.run(changed_meanwhile())["headers"] == {"X-Forwarded-User": "old"}
-  assert gateway.kelsod.cached_sign_in(*key) is None
+  assert key not in gateway.kelsod.sign_in_cache
 
 
 def test_the_routes_page_shows_each_apps_icon_from_kelsod(gateway, admin):
@@ -1498,7 +1498,7 @@ def test_the_manual_names_the_buttons_that_exist(admin):
   assert "Take connections again" not in manual and "press New rule" not in manual
 
 
-def test_a_second_domain_serves_only_aliases_and_goes_only_when_empty(
+def test_a_second_domain_serves_nothing_and_goes_only_when_unused(
   gateway, admin, api, fake_frontend
 ):
   store = gateway.store
@@ -1546,12 +1546,6 @@ def test_a_second_domain_serves_only_aliases_and_goes_only_when_empty(
   def remove(name):
     return admin.post("/admin/domains/delete", data={"name": name})
 
-  gateway.policy.set_network(
-    "net.klso.mealie", MEALIE_HOST, scope="internet", grant=db.NetworkGrant.PASS
-  )
-  gateway.policy.add_alias("mealie.other.org", "net.klso.mealie", MEALIE_HOST)
-  assert remove("other.org").status_code == 400
-  gateway.store.delete_alias("mealie.other.org")
   admin.post("/admin/settings/relay", data={"address": "other.org"})
   assert fake_frontend.config["relay"]["address"] == "other.org"
   assert "The relay is found through other.org" in remove("other.org").text
@@ -1813,7 +1807,6 @@ def test_a_domains_certificates_are_summed_up_once():
 
 def test_connectors_sit_under_the_sign_in_domain_whatever_the_sign_in_host(gateway):
   doc = frontend.config_document(
-    {},
     gateway.policy,
     {"example.com": "t"},
     "example.com",

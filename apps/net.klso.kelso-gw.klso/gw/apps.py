@@ -466,9 +466,6 @@ class Kelsod:
       )
     return name, address
 
-  def cached_sign_in(self, app_id: str, route: str, app_account: str) -> dict | None:
-    return self.sign_in_cache.get((app_id, route, app_account))
-
   def clear_cache(self, app_id: str) -> None:
     for key in [k for k in self.sign_in_cache if k[0] == app_id]:
       del self.sign_in_cache[key]

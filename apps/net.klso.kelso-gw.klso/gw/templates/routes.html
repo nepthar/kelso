@@ -11,7 +11,7 @@
   {% if web and access.internet and app.id in lockdowns %}{% set _ = alerts.append("Locked down for " ~ lockdowns[app.id][1] ~ " more min.") %}{% endif %}
   {% if web and access.internet and sign_in_key in lockdowns %}{% set _ = alerts.append("Domain account sign-in is locked down.") %}{% endif %}
   {% if access.paused %}{% set _ = warnings.append("This route is paused.") %}{% endif %}
-  {% if not grants %}{% set _ = warnings.append("No grants on this network. Currently no one can get in.") %}{% endif %}
+  {% if not grants and not access.paused and (not web or (access.internet and not internet_off)) %}{% set _ = warnings.append("No grants on this network. Currently no one can get in.") %}{% endif %}
   {% if web and access.internet and not internet_off and not reached and not problems %}
     {% set _ = warnings.append("nothing reaches it from the internet yet: connect a relay or web gateway in Settings") %}
   {% endif %}
@@ -99,7 +99,7 @@
       </form>
       {% endfor %}
       {% if web and access.any_grant %}<span class="sub">Any network also grants {{ "Normal" if access.any_grant == "pass" else "App only" }}. <a href="/admin/routes">Edit</a></span>{% endif %}
-      {% else %}Secondary domain requires an alias{% endif %}
+      {% else %}Not on the sign-in domain{% endif %}
     </td>
     {% if web %}
     <td>

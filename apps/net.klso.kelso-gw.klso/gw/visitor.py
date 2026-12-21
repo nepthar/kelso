@@ -1,9 +1,9 @@
+import asyncio
 import hmac
 import logging
 import math
 import secrets
 import time
-from enum import Enum, auto
 from typing import NamedTuple
 from urllib.parse import urlencode, urlsplit
 
@@ -17,14 +17,15 @@ from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from policy import (
-  Authorization,
-  Closed,
+  OPERATOR,
+  Allow,
+  AuthRequest,
   Deny,
+  Grant,
+  GrantKey,
+  HostPolicy,
   Network,
-  Pass,
-  PassIfTokenValid,
-  SignIn,
-  Visitor,
+  decide,
 )
 from presentation import STATIC
 from throttle import SIGN_IN, Kind, LockedDown
@@ -34,47 +35,16 @@ import apps
 log = logging.getLogger("kelso.gw")
 
 
-class Failed(Enum):
-  """What can go wrong once a visitor is allowed in."""
-
-  BAD_TOKEN = auto()
-  TOO_MANY = auto()
-  APP_BUSY = auto()
-  APP_UNREACHABLE = auto()
-  SIGN_IN_FAILED = auto()
-  FOREIGN_CREDENTIALS = auto()
-  CHANGED = auto()
-
+NOT_SERVED = Deny(403, "Nothing is served at this address.")
+# How long an app may take to sign a visitor in.
+SIGN_IN_SECONDS = 5
+BAD_REQUEST = Deny(400, "This address is written in a way the gateway refuses.")
 
 DOMAIN_SIGN_IN = "Signing in with a domain account"
 SAVED = {
   "profile": "Saved.",
   "password": "Password changed. Your other browsers were signed out.",
 }
-
-
-class ForwardRequest(NamedTuple):
-  request: Request
-  host: str
-  uri: str
-  network: Network
-  navigating: bool
-  cookie_token: str | None
-  cookies: str
-
-  @property
-  def back(self):
-    return apps.origin(self.host) + "/" + self.uri.lstrip("/")
-
-
-class Evaluated(NamedTuple):
-  app: apps.App
-  route: apps.Route
-  kind: apps.PathKind
-  outcome: Closed | Authorization
-  auth: db.AuthResult | None = None
-  carried: tuple[check.Token, ...] = ()
-  identity: str | None = None
 
 
 class AppLink(NamedTuple):
@@ -128,20 +98,24 @@ def build_visitor(gw) -> FastAPI:
   def _network(request) -> Network:
     return Network.LAN if web.from_lan(request) else Network.INTERNET
 
-  # Step one for this request: is the host open on the network it came from?
-  def _closed(request, app_id, host) -> Closed | None:
-    locked_down = bool(_lockdown_left(request, app_id))
-    return policy.closed(app_id, host, _network(request), locked_down)
+  # A page on the sign-in host or under /.kelso/ meets a host no one can enter.
+  def _closed(request, app, host) -> Response | None:
+    hp = policy.host(host)
+    if not hp or hp.app.id != app.id:
+      return app_web.message(request, NOT_SERVED.message, NOT_SERVED.code)
+    network = _network(request)
+    if not hp.open_on(network):
+      text = f"No one can open {host} from {network.value} right now. {OPERATOR}"
+      return app_web.message(request, text, 403)
+    if left := _lockdown_left(request, app.id):
+      return _locked_down(request, app.name, left)
+    return None
 
-  # Both steps, for an ordinary page.
-  def _browses(request, app_id, host, account=None) -> Pass | None:
-    return policy.browses(
-      app_id,
-      host,
-      network=_network(request),
-      account=account,
-      locked_down=bool(_lockdown_left(request, app_id)),
-    )
+  # What opens an ordinary page of the app for this account, if anything does.
+  def _browses(request, app_id, host, account=None) -> Grant | None:
+    if _lockdown_left(request, app_id):
+      return None
+    return policy.browses(app_id, host, _network(request), account)
 
   codes: dict[str, dict] = {}
 
@@ -158,8 +132,8 @@ def build_visitor(gw) -> FastAPI:
     page = request.url.path != "/stripes.css" and not request.url.path.startswith(
       "/static/"
     )
-    if app and page and (why := _closed(request, app.id, host)):
-      return _refuse_closed(request, app, host, why, page=True)
+    if app and page and (refusal := _closed(request, app, host)):
+      return refusal
     return await call_next(request)
 
   def _is_auth_host(request: Request) -> bool:
@@ -198,8 +172,8 @@ def build_visitor(gw) -> FastAPI:
     if not host:
       # The route may have changed while a password was checked.
       return app_web.message(request, "This sign-in link is not valid.", 400)
-    if why := _closed(request, app.id, host):
-      return _refuse_closed(request, app, host, why, page=True)
+    if refusal := _closed(request, app, host):
+      return refusal
     if not _browses(request, app.id, host, session["domain_account_id"]):
       return _unauthorized(request, app, session)
     now = time.time()
@@ -228,222 +202,129 @@ def build_visitor(gw) -> FastAPI:
     ok = link and link["host"] == host and link["app"] == app.id
     return (link if ok else None), app
 
-  def _evaluate(req: ForwardRequest) -> Evaluated | Closed:
-    """Decide from the current route, browser link and policy."""
-    hp = policy.host(req.host, req.network)
-    if hp.unavailable == Closed.UNKNOWN_HOST:
-      return Closed.UNKNOWN_HOST
-    app = routes.by_host(hp.target)
-    if not app or app.id != hp.app:
-      return Closed.MISSING_OWNER
-    route = app.routes[hp.target]
-    kind = route.sign_in.path_kind(req.uri)
-    if why := _closed(req.request, app.id, req.host):
-      return Evaluated(app, route, kind, why)
-    auth = None
-    if not hp.is_alias:
-      auth = store.auth_lookup(
-        req.cookie_token, app.id, req.host, navigating=req.navigating
-      )
-    spec = route.sign_in.check
-    carried = check.tokens_of(spec, req.request.headers, req.uri) if spec else ()
-    who = Visitor(req.network, auth.account if auth else None, bool(carried))
-    outcome = policy.authorize(req.host, who, kind)
-    return Evaluated(
-      app, route, kind, outcome, auth, carried, hp.grant_for(who.account).app_account
-    )
+  # ---- The hot path: every request to every app -------------------------------
+  #
+  # HTTP -> HostPolicy and AuthRequest -> Allow or Deny -> HTTP. Who may open what
+  # is only ever decided in policy.py.
+  #
+  # No throttling yet: nothing here slows guesses. Toward a lockdown the frontend
+  # counts only what the app itself refuses.
 
   @visitor.get("/forward-auth")
   async def forward_auth(request: Request):
     if apps.norm_host(request.url.hostname) != "main":
       return Response(status_code=404)
+
+    hp = policy.host(apps.norm_host(request.headers.get("x-forwarded-host", "")))
+    if hp is None:
+      return _respond(request, None, None, NOT_SERVED)
+
+    r = _auth_request(request, hp)
+    if r is None:
+      return _respond(request, hp, None, BAD_REQUEST)
+
+    answer = decide(hp, r)
+    match answer:
+      case Allow(check_token=True):
+        answer = await _check_token(request, hp, r, answer)
+      case Allow(sign_in_as=str()):
+        answer = await _sign_in(hp, answer)
+
+    # Mark app logins for the Auth Log. The frontend records them, because only it
+    # sees whether the app accepted the password.
+    response = _respond(request, hp, r, answer)
+    method = request.headers.get("x-forwarded-method")
+    if r.path is apps.PathKind.LOGIN and method not in ("OPTIONS", "HEAD"):
+      response.headers[frontend.LOGIN_HEADER] = "1"
+
+    return response
+
+  def _auth_request(request, hp: HostPolicy) -> AuthRequest | None:
+    """None when the request is too unclear to decide anything about."""
     h = request.headers
     uri = h.get("x-forwarded-uri") or "/"
-    navigating = _navigating(request)
     if apps.unclear(uri):
-      if not navigating:
-        return Response(status_code=400)
-      return app_web.message(
-        request, "This address is written in a way the gateway refuses.", 400
-      )
+      return None
+    app, host = hp.app.id, hp.host
+    navigating = _navigating(request)
     token, cookies = web.parse_cookies(
       "; ".join(h.getlist("cookie")), app_web.host_cookie, app_web.our_cookies
     )
-    req = ForwardRequest(
-      request,
-      apps.norm_host(h.get("x-forwarded-host", "")),
-      uri,
-      _network(request),
-      navigating,
-      token,
-      cookies,
+    link = store.auth_lookup(token, app, host, navigating=navigating)
+    who = GrantKey(_network(request), link.account if link else None)
+    grant = hp.grant_for(who)
+    # With no grant there is no identity to have changed.
+    linked = bool(link) and (not grant or link.app_account == grant.app_account)
+    # A browser linked as someone else holds nothing of the current identity's.
+    session = link.session if linked else None
+    spec = hp.route.sign_in.check
+    return AuthRequest(
+      uri=uri,
+      path=hp.path_kind(uri),
+      who=who,
+      linked=linked,
+      tokens=check.tokens_of(spec, h, uri) if spec else (),
+      foreign_credentials=not sessions.owns_credentials(
+        app, host, session, h, uri, cookies
+      ),
+      web_navigating=navigating,
+      cookies=cookies,
     )
-    before = _evaluate(req)
-    match before:
-      case Closed.UNKNOWN_HOST:
-        return Response(status_code=401)
-      case Closed():
-        return Response(status_code=403)
-    response = await _enforce(req, before)
-    if before.kind is apps.PathKind.LOGIN and h.get("x-forwarded-method") not in (
-      "OPTIONS",
-      "HEAD",
-    ):
-      response.headers[frontend.LOGIN_HEADER] = "1"
-    return response
 
-  async def _enforce(req, before):
-    app, auth, outcome = before.app, before.auth, before.outcome
-    changed = auth and auth.app_account != before.identity
-    match outcome:
-      case Closed():
-        return _refuse_closed(req.request, app, req.host, outcome, req.navigating)
-      case SignIn() | Deny():
-        return _refuse_visitor(req, before)
-      case Pass(app_account=str()) if (
-        changed and req.navigating and before.route.sign_in.starts_app_sessions
-      ):
-        # Re-link first: the callback clears old credentials, avoiding a 401 loop.
-        return _to_sign_in(req.request, app, req.back)
+  async def _sign_in(hp, allow: Allow) -> Allow | Deny:
+    """Add the headers that sign the visitor in to the app."""
+    name = hp.app.name
+    try:
+      async with asyncio.timeout(SIGN_IN_SECONDS):
+        started = await kelsod.start_sign_in(hp.app.id, hp.route.name, allow.sign_in_as)
+    except TimeoutError:
+      log.error("%s took over %ss to sign a visitor in", hp.app.id, SIGN_IN_SECONDS)
+      return Deny(504, f"{name} took too long to sign you in. Try again.")
+    except RuntimeError as e:
+      log.error("Could not sign a visitor in to %s: %s", hp.app.id, e)
+      return Deny(502, f"Could not sign you in to {name}.")
+    allow.headers |= started["headers"]
+    return allow
 
-    sid = auth.session if auth and not changed else None
-    if not sessions.owns_credentials(
-      app.id, req.host, sid, req.request.headers, req.uri, req.cookies
-    ):
-      return _failed(app, Failed.FOREIGN_CREDENTIALS)
-    match outcome:
-      case PassIfTokenValid():
-        return await _admit_token(req, before)
-      case Pass():
-        return await _admit_pass(req, before)
-
-  async def _admit_token(req, decision):
-    failed = await _check_token(
-      req.request, decision.app, decision.route, decision.carried
-    )
-    if failed:
-      return _failed(decision.app, *failed)
-    checks.passed(
-      req.host,
-      web.client_address(req.request),
-      req.request.headers.get("user-agent", ""),
-    )
-    return Response(status_code=200, headers={"Cookie": ""})
-
-  async def _admit_pass(req, before):
-    app, route, grant = before.app, before.route, before.outcome
-    if grant.throttle_login and (wait := _count_login(req.request)):
-      return _too_many(app.name, wait)
-    out = {}
-    if not grant.forward_cookies:
-      out["Cookie"] = ""
-    elif req.cookies:
-      out["Cookie"] = req.cookies
-    if grant.app_account and route.sign_in.sends_headers:
-      started = kelsod.cached_sign_in(app.id, route.name, grant.app_account)
-      if started is None:
-        try:
-          started = await kelsod.start_sign_in(app.id, route.name, grant.app_account)
-        except RuntimeError as e:
-          log.error("Could not sign a visitor in to %s: %s", app.id, e)
-          return _failed(app, Failed.SIGN_IN_FAILED)
-        if _evaluate(req) != before:
-          return _failed(app, Failed.CHANGED)
-      out.update(started["headers"])
-    response = Response(status_code=200, headers=out)
-    return _guess(response) if grant.throttle_login else response
-
-  # None when the app accepts the token, else what went wrong and how long to wait.
-  async def _check_token(request, app, route, carried) -> tuple[Failed, int] | None:
-    asked = (route.upstream, route.host, route.sign_in.check.path, carried)
-    key = checks.key(*asked)
-    valid = checks.known(key)
+  async def _check_token(request, hp, r, allow: Allow) -> Allow | Deny:
+    """Ask the app whether it accepts the token carried."""
+    route, name = hp.route, hp.app.name
+    asked = (route.upstream, route.host, route.sign_in.check.path, r.tokens)
+    valid = checks.known(checks.key(*asked))
     if valid is None:
-      # Only a token the app does not accept counts: a client's own token must
-      # never lock it out.
-      key = web.throttle_key(request)
-
-      def wait() -> int:
-        return throttle.wait(Kind.LOGIN, key) or _lockdown_left(request, app.id)
-
-      def fail() -> None:
-        throttle.fail(Kind.LOGIN, key)
-
-      if left := wait():
-        return Failed.TOO_MANY, left
       try:
-        valid = await checks.ask(*asked, wait=wait, fail=fail)
-      except check.TooMany as e:
-        return Failed.TOO_MANY, e.wait
+        valid = await checks.ask(*asked, wait=lambda: 0, fail=lambda: None)
       except check.Busy:
-        return Failed.APP_BUSY, 1
+        return Deny(503, f"{name} is busy.")
       except RuntimeError as e:
-        log.warning("Could not check a token with %s: %s", app.id, e)
-        return Failed.APP_UNREACHABLE, 0
-    return None if valid else (Failed.BAD_TOKEN, 0)
+        log.warning("Could not check a token with %s: %s", hp.app.id, e)
+        return Deny(502, f"{name} is not answering.")
+    if not valid:
+      return Deny(401, f"{name} does not accept this token.")
+    agent = request.headers.get("user-agent", "")
+    checks.passed(route.host, web.client_address(request), agent)
+    return allow
 
-  # The three ways a request to an app's host is turned away, one per cause.
-  # Each only picks how to say what was already decided.
-
-  # Step one said no: the host is shut on this network.
-  def _refuse_closed(request, app, host, why: Closed, page: bool) -> Response:
-    match why:
-      case Closed.LOCKDOWN:
-        return _locked_down(request, app.name, _lockdown_left(request, app.id), page)
-      case Closed.INTERNET_OFF | Closed.ROUTE_OFF:
-        return _not_on_internet(request, app, page)
-      case Closed.NO_GRANTS if page:
-        return _no_one_signs_in(request, app)
-      case Closed.PAUSED if page:
-        return app_web.message(request, f"{host} is paused.", 503)
-      case Closed.PAUSED:
-        return Response(status_code=503)
-      case _:
-        return Response(status_code=403)
-
-  # Step two said no: this visitor has too little here.
-  def _refuse_visitor(req, before):
-    if before.carried:
-      return Response(status_code=401)
-    match before.outcome:
-      case SignIn() if req.navigating:
-        return _to_sign_in(req.request, before.app, req.back)
-      case Deny(signed_in=True):
-        if not req.navigating:
-          return Response(status_code=403)
-        text = (
-          f"Your account cannot open {req.host}. Check your access on {gw.auth_host}."
-        )
-        return app_web.message(req.request, text, 403)
-      case Deny() if req.navigating:
-        return _no_one_signs_in(req.request, before.app)
-      case _:
-        return Response(status_code=401)
-
-  # Allowed in, but forwarding went wrong.
-  def _failed(app, why: Failed, retry_after: int = 0) -> Response:
-    match why:
-      case Failed.BAD_TOKEN:
-        return _guess(Response(status_code=401))
-      case Failed.TOO_MANY:
-        return _too_many(app.name, retry_after)
-      case Failed.APP_BUSY:
-        return Response(status_code=503, headers={"Retry-After": str(retry_after)})
-      case Failed.APP_UNREACHABLE:
-        return Response(status_code=502)
-      case Failed.SIGN_IN_FAILED:
-        return Response("Could not sign you in.", status_code=502)
-      case Failed.FOREIGN_CREDENTIALS:
-        return Response(status_code=401, headers={"Clear-Site-Data": '"storage"'})
-      case Failed.CHANGED:
-        return Response(status_code=403)
+  def _respond(request, hp, r, answer: Allow | Deny) -> Response:
+    navigating = _navigating(request)
+    match answer:
+      case Allow(headers):
+        return Response(status_code=200, headers=headers)
+      case Deny(sign_in=True) if navigating:
+        back = f"{apps.origin(hp.host)}/{r.uri.lstrip('/')}"
+        response = _to_sign_in(request, hp.app, back)
+      case Deny(code, message) if navigating:
+        response = app_web.message(request, message, code)
+      case Deny(code):
+        # No body: some TV apps crash on one where they expect the app's.
+        response = Response(status_code=code)
+    if r and r.foreign_credentials:
+      response.headers["Clear-Site-Data"] = '"storage"'
+    return response
 
   def _guess(response: Response) -> Response:
     response.headers[frontend.COUNT_HEADER] = "1"
     return response
-
-  def _count_login(request) -> int:
-    return throttle.count(Kind.LOGIN, web.throttle_key(request))
 
   def _lockdown_left(request, key: str) -> int:
     if web.from_lan(request):
@@ -455,11 +336,9 @@ def build_visitor(gw) -> FastAPI:
       if left := _lockdown_left(request, key):
         raise LockedDown(name, left)
 
-  def _locked_down(request, name: str, left: int, navigating: bool = True):
+  def _locked_down(request, name: str, left: int):
     _throttled(name)
     headers = {"Retry-After": str(left), frontend.COUNT_HEADER: "0"}
-    if not navigating:
-      return Response(status_code=429, headers=headers)
     minutes = math.ceil(left / 60)
     text = (
       f"{name} is locked down: too many denied requests from the internet. "
@@ -472,16 +351,6 @@ def build_visitor(gw) -> FastAPI:
   def _throttled(name: str) -> None:
     gw.metrics.throttle(metrics.DOMAIN_SIGN_IN if name == DOMAIN_SIGN_IN else name)
 
-  def _too_many(name: str, wait: int) -> Response:
-    _throttled(name)
-    # No body: some TV apps crash on one where they expect the app's.
-    return Response(status_code=429, headers={"Retry-After": str(wait)})
-
-  def _not_on_internet(request, app, navigating):
-    if not navigating:
-      return Response(status_code=403)
-    return app_web.message(request, f"{app.name} is not open to the internet.", 403)
-
   def _no_one_signs_in(request, app):
     text = (
       f"No one can sign in to {app.name} yet. Whoever runs this gateway can"
@@ -491,7 +360,8 @@ def build_visitor(gw) -> FastAPI:
 
   def _app_sign_in_page(request, app, ret, state, status=200, error=""):
     host = urlsplit(ret).netloc.lower()
-    if not policy.host(host, _network(request)).sign_in_helps:
+    hp = policy.host(host)
+    if not hp or _network(request) not in hp.sign_in_helps:
       return _no_one_signs_in(request, app)
     return app_web.page(
       request,
@@ -522,8 +392,8 @@ def build_visitor(gw) -> FastAPI:
     found = routes.loaded().get(app)
     if not found or not (host := _return_host(found, ret)):
       return app_web.message(request, "This sign-in link is not valid.", 400)
-    if why := _closed(request, found.id, host):
-      return _refuse_closed(request, found, host, why, page=True)
+    if refusal := _closed(request, found, host):
+      return refusal
     session = _visitor_session(request)
     if not session:
       return _app_sign_in_page(request, found, ret, state)
@@ -709,8 +579,8 @@ def build_visitor(gw) -> FastAPI:
     host = found and _return_host(found, ret)
     if app and not host:
       return app_web.message(request, "This sign-in link is not valid.", 400)
-    if found and (why := _closed(request, found.id, host)):
-      return _refuse_closed(request, found, host, why, page=True)
+    if found and (refusal := _closed(request, found, host)):
+      return refusal
     locks = [(found.id, found.name)] if found else []
     locks.append((SIGN_IN, DOMAIN_SIGN_IN))
 

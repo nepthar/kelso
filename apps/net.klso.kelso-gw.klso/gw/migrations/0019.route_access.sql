@@ -30,13 +30,6 @@ CREATE TABLE account_grants (
   FOREIGN KEY (app, host) REFERENCES access ON DELETE CASCADE
 ) STRICT;
 
-CREATE TABLE aliases (
-  host TEXT PRIMARY KEY,
-  app TEXT NOT NULL,
-  target TEXT NOT NULL,
-  FOREIGN KEY (app, target) REFERENCES access ON DELETE CASCADE
-) STRICT;
-
 -- Bind a credential delivered by a sign-in command to its browser. Keep
 -- the hash through failed cleanup, never the credential itself.
 ALTER TABLE host_links ADD COLUMN app_account TEXT;

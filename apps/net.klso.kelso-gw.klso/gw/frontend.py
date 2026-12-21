@@ -7,8 +7,6 @@ import json
 import select
 import threading
 
-from policy import Closed
-
 CONTROL = ("proxy", 8003)
 # The frontend sets it on every request through 443. A route whose upstream is
 # the gateway itself would otherwise publish the admin page there.
@@ -34,7 +32,6 @@ class Refused(RuntimeError): ...
 
 
 def config_document(
-  loaded_apps,
   policy,
   domains: dict[str, str],
   sign_in_domain: str,
@@ -47,22 +44,21 @@ def config_document(
 ) -> dict:
   """`carried` is whether the relay may be sent a name: lookups decides."""
   hosts = []
-  for host, hp, revision in policy.proxy_hosts():
+  for host, hp in policy.hosts.items():
     if host == auth_host:
       continue
-    app = loaded_apps.get(hp.app)
-    route = app.routes.get(hp.target) if app else None
+    primary = policy.store.signs_in(host)
     hosts.append(
       {
         "host": host,
-        "app": hp.app,
-        "paused": not hp.is_alias and hp.unavailable == Closed.PAUSED,
-        "upstream": route.upstream if route else "",
-        "auth": not hp.is_alias and not hp.blocked,
-        "blocked": hp.blocked,
-        "take": list(route.sign_in.header_names) if route else [],
+        "app": hp.app.id,
+        "paused": primary and policy.paused(host),
+        "upstream": hp.route.upstream,
+        "auth": primary,
+        "blocked": not primary,
+        "take": list(hp.route.sign_in.header_names),
         "internet": policy.offered(host),
-        "revision": revision,
+        "revision": policy.store.revisions.get(host, ""),
       }
     )
   hosts.sort(key=lambda h: h["host"])

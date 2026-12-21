@@ -134,8 +134,6 @@ class Gateway:
 
   # What the gateway keeps a host name for, if anything.
   def reserved(self, host: str) -> str:
-    if self.policy.alias_target(host):
-      return "a web alias"
     if not self.store.sign_in_domain:
       return ""
     if host == self.auth_host:
@@ -161,7 +159,6 @@ class Gateway:
   def _desired(self) -> dict:
     status = self.frontend.status or {}
     return frontend.config_document(
-      self.routes.loaded(),
       self.policy,
       self.store.domains,
       self.store.sign_in_domain,

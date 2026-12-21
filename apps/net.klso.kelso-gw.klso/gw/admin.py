@@ -22,7 +22,7 @@ from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from paths import local_path
-from policy import Level, Network
+from policy import Network
 from presentation import STATIC
 
 import apps
@@ -493,9 +493,7 @@ def build_admin(gw) -> FastAPI:
             "bytes": sent.get(host),
             "destination": route.upstream,
             "maker": "you" if route.made_by == "admin" else route.made_by,
-            "state": gw.policy.live_state(
-              app.id, host, bool(gw.lockdowns.left(app.id))
-            ),
+            "state": gw.policy.live_state(host, bool(gw.lockdowns.left(app.id))),
           }
         )
     return {
@@ -704,7 +702,7 @@ def build_admin(gw) -> FastAPI:
         host
         for app in loaded_apps.values()
         for host in app.routes
-        if gw.policy.has_grants(host, Network.INTERNET if web else Network.LAN)
+        if gw.policy.host(host).open_on(Network.INTERNET if web else Network.LAN)
       },
       routed=sum(len(a.routes) for a in loaded_apps.values()),
       left=[]
@@ -866,7 +864,9 @@ def build_admin(gw) -> FastAPI:
           "Add the route under that one."
         )
       if domain != store.sign_in_domain:
-        raise ValueError("Choose the sign-in domain. Secondary domains use aliases.")
+        raise ValueError(
+          "Choose the sign-in domain. Secondary domains cannot serve routes yet."
+        )
       if what := gw.reserved(host):
         raise ValueError(f"{host} is {what}'s name.")
       if existing := store.route(host):
@@ -933,22 +933,12 @@ def build_admin(gw) -> FastAPI:
     for g in store.grants_of(aid):
       by_host[g["host"], g["app"]].append(g)
 
-    def describe(why, grant):
-      if why:
-        return why.value
-      if grant.app_account:
-        return f"Sign in as {grant.app_account}"
-      return {Level.PASS: "Normal", Level.API: "App only", Level.NONE: "No access"}[
-        grant.level
-      ]
-
     grant_rows = []
     for (host, app), saved in by_host.items():
-      locked = bool(gw.lockdowns.left(app))
       labels, notes = [], set()
       for network in (Network.LAN, Network.INTERNET):
-        why, grant, warnings = gw.policy.effective(app, host, network, aid, locked)
-        labels.append(describe(why, grant))
+        label, warnings = gw.policy.effective(app, host, network, aid)
+        labels.append(label)
         notes.update(warnings)
       grant_rows.append((saved, *labels, sorted(notes)))
     return _admin_page(
@@ -1210,7 +1200,6 @@ def build_admin(gw) -> FastAPI:
     hosts = [
       row["host"] for row in store.routes() if store.domain_of(row["host"]) == name
     ]
-    hosts.extend(h for h, _ in gw.policy.aliases() if store.domain_of(h) == name)
     others = len(store.domains) > 1
     try:
       if hosts:

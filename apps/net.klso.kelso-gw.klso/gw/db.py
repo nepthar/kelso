@@ -377,16 +377,6 @@ class Store:
     self.grants_version += 1
     self.end_host_links(app, host, account)
 
-  def add_alias(self, host, app, target):
-    self.q("INSERT INTO aliases VALUES (?, ?, ?)", host, app, target)
-    self.grants_version += 1
-    self.invalidate(host)
-
-  def delete_alias(self, host):
-    self.q("DELETE FROM aliases WHERE host=?", host)
-    self.grants_version += 1
-    self.invalidate(host)
-
   def set_network_grant(self, app, host, *, scope: Scope, grant):
     access = self._access.get((app, host))
     if access is None:

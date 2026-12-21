@@ -673,6 +673,13 @@ def test_logout_blocks_app_credentials_before_cleanup(gateway, visitor, kelsod, 
     return visitor.get("http://main:8000/forward-auth", headers=headers).status_code
 
   assert request(token, cookie) == 200
+  # Paused, the browser keeps what it holds for when the app is back.
+  gateway.store.set_paused(STORAGE, HOST, True)
+  sent = {"x-forwarded-host": HOST, "cookie": cookie, "authorization": token}
+  paused = visitor.get("http://main:8000/forward-auth", headers=sent)
+  assert paused.status_code == 403 and "clear-site-data" not in paused.headers
+  gateway.store.set_paused(STORAGE, HOST, False)
+  assert request(token, cookie) == 200
   assert request(token) == 401
   assert request("independent-client") == 200
   assert visitor.get(callback.headers["location"]).status_code == 200

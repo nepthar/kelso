@@ -73,10 +73,7 @@ Register routes on the sign-in domain. Visitors sign in at
 `home.<that domain>`. Changing it signs visitors out and changes each web
 gateway's Origin Server Name.
 
-Secondary domains support aliases only. An alias works while its primary
-target has Internet pass through for everyone. Revoking that grant blocks
-the alias even on the LAN. Aliases never supply a personal app account.
-There is no alias editor yet.
+Other domains cannot serve routes yet.
 
 - **A domain under another one**, such as `lab.example.com` beside
   `example.com`, takes the names under it: they get its certificate and

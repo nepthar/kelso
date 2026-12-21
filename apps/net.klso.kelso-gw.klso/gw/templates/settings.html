@@ -28,7 +28,7 @@
     <select name="name" aria-label="Sign-in domain">{% for d in domains %}<option{{ " selected" if d.name == sign_in_domain }}>{{ d.name }}</option>{% endfor %}</select>
     {% if domains | length > 1 %}<button>Change</button>{% endif %}
   </form></td>
-    <td class="muted wrap"><b>Sign-in domain.</b> Visitors sign in at <code>{{ auth_host }}</code> with their domain accounts, and routes must be under this domain. Secondary names can only be aliases of routes with Internet pass through for everyone.</td></tr>
+    <td class="muted wrap"><b>Sign-in domain.</b> Visitors sign in at <code>{{ auth_host }}</code> with their domain accounts, and routes must be under this domain. Other domains cannot serve routes yet.</td></tr>
   {% endif %}
 </tbody></table></div>
 <div class="card-buttons"><button class="default" form="gw-settings">Save</button><span class="muted internet-also">The sign-in host's first name, <code>{{ auth_label }}</code>, is <code>auth_subdomain</code> in <code>kelso config kelso-gw --edit</code>.</span></div>
