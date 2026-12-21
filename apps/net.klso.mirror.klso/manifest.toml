@@ -20,5 +20,5 @@ image   = "python:3.12"
 cmd     = ["python", "/app/mirror.py"]
 volumes = { app = "/app/mirror.py", state = "/state", mirrors = "/mirrors" }
 env     = { PORT = "8080", INTERVAL_MINUTES = "${interval_minutes}", PYTHONUNBUFFERED = "1" }
-routes  = { main = { port = "8080" } }
+routes  = { main = { port = "8080", admin = true } }
 healthcheck = ["python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/', timeout=3)"]

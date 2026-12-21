@@ -210,7 +210,7 @@ refuses to start it.
 Behind kelso-gw with its auth gateway on, a grant can sign a
 visitor in to Jellyfin as one of its users, with kind `session`: the
 gateway runs `sign_in.py`, which starts a Quick Connect sign-in as a new
-device with the gateway's session ID, approves it for the user with an
+device with the app session ID, approves it for the user with an
 API key, and gives the browser what Jellyfin's web client keeps after a
 sign-in. Signing out of the gateway deletes that device, which ends its
 session. No password is stored.

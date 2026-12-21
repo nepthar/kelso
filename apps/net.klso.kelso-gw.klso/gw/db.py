@@ -259,12 +259,6 @@ class Store:
     with self._tx():
       # The access row survives unregistration, even after the last grant goes.
       first = (app, host) not in self._access
-      seed = (
-        first
-        and initial_lan_passthrough
-        and self.signs_in(host)
-        and not self.route(host)
-      )
       self.q(
         "INSERT OR REPLACE INTO routes"
         " (host, app, domain, address, port, scheme, made_by, name, sign_in, desc)"
@@ -281,6 +275,7 @@ class Store:
         desc,
       )
       if first:
+        seed = initial_lan_passthrough and self.signs_in(host)
         self._set_access(
           app, host, Access(lan_grant=NetworkGrant.PASS if seed else None)
         )

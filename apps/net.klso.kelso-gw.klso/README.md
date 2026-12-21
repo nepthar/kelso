@@ -565,20 +565,6 @@ Cloudflare in front of it, or reach it only over a VPN.
 
 ## Working on it
 
-### Updating an existing gateway database
-
-Route registration records the first LAN grant separately from the
-current sign-in controls. This field does not change how visitors are
-admitted. Fresh databases already include it.
-
-If the existing `access` table has hostname settings but no `lan_grant`
-column, stop the gateway, back up `gateway.db` and run this once on
-that database before starting the updated gateway.
-
-```sql
-ALTER TABLE access ADD COLUMN lan_grant TEXT CHECK (lan_grant IN ('pass'));
-```
-
 ### What the frontend does, and what the gateway does
 
 The gateway is two programs. The frontend (`fe/`, Go) is everything a

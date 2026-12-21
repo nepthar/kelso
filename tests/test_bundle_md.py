@@ -189,6 +189,12 @@ def test_status_md_bundle_by_path(kelso_env):
   assert "alpine:latest" in result.stdout
 
 
+@pytest.mark.parametrize("name", ["adguard-pause", "mirror"])
+def test_bundled_controls_without_sign_in_are_admin_routes(name):
+  bundle = Path(__file__).parent.parent / "apps" / f"net.klso.{name}.klso"
+  assert load_bundle(bundle).app_spec().routes["main"].admin
+
+
 def test_the_immich_bundle_leaves_its_api_open():
   bundle = Path(__file__).parent.parent / "apps" / "net.klso.immich.klso.md"
   sign_in = load_bundle(bundle).app_spec().routes["main"].sign_in
