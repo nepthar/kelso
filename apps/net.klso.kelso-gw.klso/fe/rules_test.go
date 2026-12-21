@@ -674,6 +674,23 @@ func TestInactiveAddressOnLAN(t *testing.T) {
 	}
 }
 
+func TestPausedIsRefusedHere(t *testing.T) {
+	h := newHarness(t)
+	h.mustPush(h.baseline())
+	for _, c := range []struct{ path, accept, want string }{
+		{"/", "", ""},
+		{"/", "text/html", pausedPage + "\n"},
+		{"/.kelso/open", "text/html", pausedPage + "\n"},
+	} {
+		if resp, body := h.get("https://paused.example.com"+c.path, "Accept", c.accept); resp.StatusCode != 403 || body != c.want {
+			t.Errorf("%s accepting %q: %d %q", c.path, c.accept, resp.StatusCode, body)
+		}
+	}
+	if n := len(h.main.take()) + len(h.echo.take()); n != 0 {
+		t.Errorf("%d requests reached the controller or an app", n)
+	}
+}
+
 func TestInternetOffIsRefusedHere(t *testing.T) {
 	h := newHarness(t, func(f *Frontend) { f.gateways = map[netip.Addr]bool{netip.MustParseAddr("127.0.0.1"): true} })
 	doc := h.baseline()

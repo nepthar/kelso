@@ -126,9 +126,7 @@ func carried(doc configDoc) configDoc {
 	for _, h := range doc.Hosts {
 		if h.Internet {
 			names[h.Host] = true
-			if h.Auth {
-				names[doc.AuthHost] = true
-			}
+			names[doc.AuthHost] = true
 		}
 	}
 	doc.Relay.Names = slices.Sorted(maps.Keys(names))
@@ -246,7 +244,7 @@ func TestRelayOffersOnlyInternetApps(t *testing.T) {
 	testkit.Eventually(t, "the relay accepting open and tlsapp", func() bool {
 		return w.relay.HasRoute("open.example.com") && w.relay.HasRoute("tlsapp.example.com")
 	})
-	for _, host := range []string{"gated.example.com", "lanonly.example.com", "home.example.com", "example.com", "a.b.example.com", "x.example.com"} {
+	for _, host := range []string{"gated.example.com", "lanonly.example.com", "example.com", "a.b.example.com", "x.example.com"} {
 		if w.relay.HasRoute(host) {
 			t.Errorf("%s was offered with its Internet switch off", host)
 		}
@@ -275,7 +273,7 @@ func TestRelayOffersOnlyInternetApps(t *testing.T) {
 	}
 
 	lie := w.lyingRelay()
-	for _, host := range []string{"lanonly.example.com", "gated.example.com", "home.example.com", "nope.example.com"} {
+	for _, host := range []string{"lanonly.example.com", "gated.example.com", "nope.example.com"} {
 		if resp := lie.send("203.0.113.5:4000", host, "GET / HTTP/1.1\r\nHost: "+host+"\r\n\r\n"); resp.StatusCode != 404 {
 			t.Errorf("%s through a lying relay: %d", host, resp.StatusCode)
 		}
@@ -721,7 +719,7 @@ func TestSwitchingOffEndsOpenConnections(t *testing.T) {
 	}
 	lan = websocket("open.example.com", "")
 
-	// Pausing an app, turning sign-in on, or removing its route ends open LAN sockets too.
+	// Pausing an app or removing its route ends open LAN sockets too.
 	doc.Hosts[1].Paused = true
 	h.mustPush(doc)
 	if _, err := lan.ReadByte(); err != io.EOF {
@@ -729,15 +727,6 @@ func TestSwitchingOffEndsOpenConnections(t *testing.T) {
 	}
 
 	doc.Hosts[1].Paused = false
-	h.mustPush(doc)
-	lan = websocket("open.example.com", "")
-	doc.Hosts[1].Auth = true
-	h.mustPush(doc)
-	if _, err := lan.ReadByte(); err != io.EOF {
-		t.Errorf("a LAN websocket after turning sign-in on: %v", err)
-	}
-
-	doc.Hosts[1].Auth = false
 	h.mustPush(doc)
 	lan = websocket("open.example.com", "")
 	doc.Hosts = append(doc.Hosts[:1], doc.Hosts[2:]...)

@@ -56,9 +56,8 @@ class Policy:
         grants[app.id, host],
         internet_off=bool(store.settings.get("internet_off")),
       )
-      # Routes are served on the sign-in domain only.
       if store.signs_in(host)
-      else HostPolicy(app, route)
+      else HostPolicy(app, route, primary=False)
       for app in self.routes.loaded().values()
       for host, route in app.routes.items()
     }
@@ -94,30 +93,17 @@ class Policy:
     return grant.level.value, notes
 
   def _why_none(self, policy, network) -> str:
-    if not self.store.signs_in(policy.host):
+    if not policy.primary:
       return "Not on the sign-in domain"
-    if self.paused(policy.host):
+    if policy.paused:
       return "Paused"
-    if network is Network.INTERNET and not self.offered(policy.host):
+    if network is Network.INTERNET and not policy.offered:
       return "Internet off"
     return "No access"
 
-  def paused(self, host) -> bool:
-    policy = self.host(host)
-    return self.store.route_settings(policy.app.id, host).paused
-
-  def offered(self, host) -> bool:
-    """Whether the internet may reach it, if only to hear that it is closed."""
-    policy = self.host(host)
-    return (
-      self.store.signs_in(host)
-      and self.store.route_settings(policy.app.id, host).internet
-      and not self.store.settings.get("internet_off")
-    )
-
   def live_state(self, host, locked_down) -> str:
     policy = self.host(host)
-    if self.store.signs_in(host) and self.paused(host):
+    if policy.paused:
       return "Paused"
     networks = [Network.LAN] if locked_down else list(Network)
     anyone = [policy.grants.get(GrantKey(n)) for n in networks]
@@ -131,7 +117,7 @@ class Policy:
 
   def _require_primary(self, app, host):
     policy = self._owned(app, host)
-    if not policy or not self.store.signs_in(host):
+    if not policy or not policy.primary:
       raise ValueError(
         "Choose a current route on the sign-in domain owned by this app."
       )

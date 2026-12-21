@@ -78,7 +78,6 @@ type hostDoc struct {
 	App      string   `json:"app"`
 	Paused   bool     `json:"paused"`
 	Upstream string   `json:"upstream"`
-	Auth     bool     `json:"auth"`
 	Take     []string `json:"take"`
 	Internet bool     `json:"internet"`
 }
@@ -117,7 +116,6 @@ type route struct {
 	app         string
 	lockedUntil time.Time
 	paused      bool
-	auth        bool
 	upstream    *url.URL
 	take        map[string]bool // by headerID
 	takeNames   []string
@@ -177,13 +175,13 @@ func (f *Frontend) compile(doc []byte) (*compiled, error) {
 			return nil, fmt.Errorf("host %q appears more than once", h.Host)
 		}
 		// The sign-in cookie is set for the sign-in host's domain alone.
-		if h.Auth && domainOf(rt.domains, h.Host) != domainOf(rt.domains, c.AuthHost) {
-			return nil, fmt.Errorf("host %q has sign-in on, but is not in the sign-in host's domain", h.Host)
+		if !h.Blocked && domainOf(rt.domains, h.Host) != domainOf(rt.domains, c.AuthHost) {
+			return nil, fmt.Errorf("host %q is not in the sign-in host's domain", h.Host)
 		}
 		if h.App == "" {
 			return nil, fmt.Errorf("host %q has no app", h.Host)
 		}
-		r := &route{app: h.App, revision: h.Revision, blocked: h.Blocked, paused: h.Paused, auth: h.Auth, take: map[string]bool{}}
+		r := &route{app: h.App, revision: h.Revision, blocked: h.Blocked, paused: h.Paused, take: map[string]bool{}}
 		if h.Upstream != "" || (!h.Paused && !h.Blocked) {
 			u, err := url.Parse(h.Upstream)
 			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
@@ -213,7 +211,7 @@ func (f *Frontend) compile(doc []byte) (*compiled, error) {
 				}
 				lock.when.hosts = append(lock.when.hosts, h.Host)
 			}
-			if h.Auth {
+			if c.AuthHost != "" {
 				rt.offered[c.AuthHost] = true
 			}
 		}

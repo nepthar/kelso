@@ -17,7 +17,6 @@ from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from policy import (
-  OPERATOR,
   Allow,
   AuthRequest,
   Deny,
@@ -26,6 +25,7 @@ from policy import (
   HostPolicy,
   Network,
   decide,
+  unauthorized,
 )
 from presentation import STATIC
 from throttle import SIGN_IN, Kind, LockedDown
@@ -103,13 +103,18 @@ def build_visitor(gw) -> FastAPI:
     hp = policy.host(host)
     if not hp or hp.app.id != app.id:
       return app_web.message(request, NOT_SERVED.message, NOT_SERVED.code)
-    network = _network(request)
-    if not hp.open_on(network):
-      text = f"No one can open {host} from {network.value} right now. {OPERATOR}"
-      return app_web.message(request, text, 403)
+    if not hp.open_on(_network(request)):
+      return _no_way_in(request, hp)
     if left := _lockdown_left(request, app.id):
       return _locked_down(request, app.name, left)
     return None
+
+  def _no_way_in(request, hp: HostPolicy) -> Response:
+    """What a browser with no grant and no way to get one is told."""
+    who = GrantKey(_network(request))
+    r = AuthRequest(apps.PathKind.SIGN_IN, who, web_navigating=True)
+    deny = unauthorized(hp, r)
+    return app_web.message(request, deny.message, deny.code)
 
   # What opens an ordinary page of the app for this account, if anything does.
   def _browses(request, app_id, host, account=None) -> Grant | None:
@@ -123,16 +128,12 @@ def build_visitor(gw) -> FastAPI:
   visitor.mount("/static", StaticFiles(directory=STATIC), name="static")
   visitor.get("/stripes.css")(app_web.stripes_response)
 
-  # Every request on an app's host that reaches this service: /.kelso/ and a
-  # paused app's whole host.
+  # The frontend sends only /.kelso/ on an app's host here.
   @visitor.middleware("http")
-  async def closed_or_paused(request: Request, call_next):
+  async def closed_hosts(request: Request, call_next):
     host = apps.norm_host(request.url.hostname)
     app = routes.by_host(host)
-    page = request.url.path != "/stripes.css" and not request.url.path.startswith(
-      "/static/"
-    )
-    if app and page and (refusal := _closed(request, app, host)):
+    if app and (refusal := _closed(request, app, host)):
       return refusal
     return await call_next(request)
 
@@ -215,18 +216,18 @@ def build_visitor(gw) -> FastAPI:
     if apps.norm_host(request.url.hostname) != "main":
       return Response(status_code=404)
 
+    if apps.unclear(_uri(request)):
+      return _respond(request, None, None, BAD_REQUEST)
+
     hp = policy.host(apps.norm_host(request.headers.get("x-forwarded-host", "")))
     if hp is None:
       return _respond(request, None, None, NOT_SERVED)
 
     r = _auth_request(request, hp)
-    if r is None:
-      return _respond(request, hp, None, BAD_REQUEST)
-
     answer = decide(hp, r)
     match answer:
       case Allow(check_token=True):
-        answer = await _check_token(request, hp, r, answer)
+        answer = await _check_token(request, hp, answer)
       case Allow(sign_in_as=str()):
         answer = await _sign_in(hp, answer)
 
@@ -239,12 +240,16 @@ def build_visitor(gw) -> FastAPI:
 
     return response
 
-  def _auth_request(request, hp: HostPolicy) -> AuthRequest | None:
-    """None when the request is too unclear to decide anything about."""
-    h = request.headers
-    uri = h.get("x-forwarded-uri") or "/"
-    if apps.unclear(uri):
-      return None
+  def _uri(request) -> str:
+    return request.headers.get("x-forwarded-uri") or "/"
+
+  def _tokens(request, hp: HostPolicy) -> tuple[check.Token, ...]:
+    """App tokens the route knows how to check."""
+    spec = hp.route.sign_in.check
+    return check.tokens_of(spec, request.headers, _uri(request)) if spec else ()
+
+  def _auth_request(request, hp: HostPolicy) -> AuthRequest:
+    h, uri = request.headers, _uri(request)
     app, host = hp.app.id, hp.host
     navigating = _navigating(request)
     token, cookies = web.parse_cookies(
@@ -253,17 +258,16 @@ def build_visitor(gw) -> FastAPI:
     link = store.auth_lookup(token, app, host, navigating=navigating)
     who = GrantKey(_network(request), link.account if link else None)
     grant = hp.grant_for(who)
-    # With no grant there is no identity to have changed.
+    # With no grant there is no identity to have changed: a browser whose grant is
+    # gone for now keeps what it holds, rather than being told to wipe it.
     linked = bool(link) and (not grant or link.app_account == grant.app_account)
     # A browser linked as someone else holds nothing of the current identity's.
     session = link.session if linked else None
-    spec = hp.route.sign_in.check
     return AuthRequest(
-      uri=uri,
       path=hp.path_kind(uri),
       who=who,
       linked=linked,
-      tokens=check.tokens_of(spec, h, uri) if spec else (),
+      has_token=bool(_tokens(request, hp)),
       foreign_credentials=not sessions.owns_credentials(
         app, host, session, h, uri, cookies
       ),
@@ -280,16 +284,18 @@ def build_visitor(gw) -> FastAPI:
     except TimeoutError:
       log.error("%s took over %ss to sign a visitor in", hp.app.id, SIGN_IN_SECONDS)
       return Deny(504, f"{name} took too long to sign you in. Try again.")
+    except apps.Refused as e:
+      return Deny(403, f"{name} will not let you in: {e}")
     except RuntimeError as e:
       log.error("Could not sign a visitor in to %s: %s", hp.app.id, e)
       return Deny(502, f"Could not sign you in to {name}.")
     allow.headers |= started["headers"]
     return allow
 
-  async def _check_token(request, hp, r, allow: Allow) -> Allow | Deny:
+  async def _check_token(request, hp, allow: Allow) -> Allow | Deny:
     """Ask the app whether it accepts the token carried."""
     route, name = hp.route, hp.app.name
-    asked = (route.upstream, route.host, route.sign_in.check.path, r.tokens)
+    asked = (route.upstream, route.host, route.sign_in.check.path, _tokens(request, hp))
     valid = checks.known(checks.key(*asked))
     if valid is None:
       try:
@@ -311,7 +317,7 @@ def build_visitor(gw) -> FastAPI:
       case Allow(headers):
         return Response(status_code=200, headers=headers)
       case Deny(sign_in=True) if navigating:
-        back = f"{apps.origin(hp.host)}/{r.uri.lstrip('/')}"
+        back = f"{apps.origin(hp.host)}/{_uri(request).lstrip('/')}"
         response = _to_sign_in(request, hp.app, back)
       case Deny(code, message) if navigating:
         response = app_web.message(request, message, code)
@@ -351,18 +357,13 @@ def build_visitor(gw) -> FastAPI:
   def _throttled(name: str) -> None:
     gw.metrics.throttle(metrics.DOMAIN_SIGN_IN if name == DOMAIN_SIGN_IN else name)
 
-  def _no_one_signs_in(request, app):
-    text = (
-      f"No one can sign in to {app.name} yet. Whoever runs this gateway can"
-      " grant it to a user."
-    )
-    return app_web.message(request, text, 403)
-
   def _app_sign_in_page(request, app, ret, state, status=200, error=""):
     host = urlsplit(ret).netloc.lower()
     hp = policy.host(host)
-    if not hp or _network(request) not in hp.sign_in_helps:
-      return _no_one_signs_in(request, app)
+    if not hp:
+      return app_web.message(request, NOT_SERVED.message, NOT_SERVED.code)
+    if _network(request) not in hp.sign_in_helps:
+      return _no_way_in(request, hp)
     return app_web.page(
       request,
       "sign_in.html",

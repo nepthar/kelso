@@ -32,6 +32,7 @@ const (
 	shedPage       = "This gateway is turning this address away for a minute: too many of its requests were refused."
 	notPublicPage  = "This app is not open to the internet."
 	lockedPage     = "This app is locked down: too many refused requests from the internet. Try again in a few minutes."
+	pausedPage     = "This app is paused."
 	cloudflarePage = directPage + "\n" +
 		"This came through Cloudflare without a web gateway's Origin Server Name. For a Cloudflare Tunnel, set it in the tunnel's TLS settings as Settings shows under Web gateways."
 )
@@ -364,7 +365,7 @@ func (rt *routing) keeps(v *visit, now time.Time) bool {
 	if rte == nil || rte.blocked || rte.locked(v, now) {
 		return false
 	}
-	if v.to != nil && (rte.app != v.to.app || rte.revision != v.to.revision || rte.paused || rte.auth && !v.to.auth) {
+	if v.to != nil && (rte.app != v.to.app || rte.revision != v.to.revision || rte.paused) {
 		return false
 	}
 	return true
@@ -530,7 +531,7 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 		return
 	}
 	v.entry.routed, v.entry.App, v.entry.bucket = true, rte.app, rte.app
-	// The controller refuses both too, but a flood of these must not reach it.
+	// The controller refuses these too, but a flood of them must not reach it.
 	if rte.blocked {
 		refuse(w, r, "This address is not active.", http.StatusForbidden)
 		return
@@ -545,7 +546,11 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 		refuse(w, r, lockedPage, http.StatusTooManyRequests)
 		return
 	}
-	if rte.paused || rte.auth && strings.HasPrefix(requestTarget(r), "/.kelso/") {
+	if rte.paused {
+		refuse(w, r, pausedPage, http.StatusForbidden)
+		return
+	}
+	if strings.HasPrefix(requestTarget(r), "/.kelso/") {
 		f.toController(w, r, &hop{target: f.controller, v: v, take: rte.take, controller: true})
 		return
 	}
@@ -554,7 +559,7 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 	if !ok {
 		return
 	}
-	h.auth, h.supply = rte.auth, supply
+	h.supply = supply
 	f.openMu.Lock()
 	v.to = rte
 	if cur := f.routing.Load(); cur != nil && cur != rt && !cur.keeps(v, time.Now()) {
@@ -639,8 +644,7 @@ type hop struct {
 	v          *visit
 	take       map[string]bool
 	controller bool
-	auth       bool        // replace Cookie and take headers with supply
-	supply     http.Header // from /forward-auth
+	supply     http.Header // from /forward-auth: replaces Cookie and take headers
 }
 
 type hopKey struct{}
@@ -658,46 +662,12 @@ func (f *Frontend) rewriteVisitor(pr *httputil.ProxyRequest) {
 	out.Header.Set("X-Kelso-Gw-Public", "1")
 	if h.controller {
 		setOrigin(out.Header, h.v)
-	}
-	if h.auth {
-		out.Header.Del("Cookie")
-		for k, vs := range h.supply {
-			out.Header[k] = vs
-		}
-	} else if !h.controller {
-		stripGatewayCookies(out.Header)
-	}
-}
-
-func stripGatewayCookies(h http.Header) {
-	vals := h["Cookie"]
-	if len(vals) == 0 {
 		return
 	}
-	var kept []string
-	dropped := false
-	for _, line := range vals {
-		for part := range strings.SplitSeq(line, ";") {
-			part = strings.TrimSpace(part)
-			if part == "" {
-				continue
-			}
-			name, _, _ := strings.Cut(part, "=")
-			switch strings.TrimSpace(name) {
-			case "__Host-kelso_gw", "__Host-kelso_gw_host", "__Host-kelso_gw_state", "__Host-kelso_gw_admin":
-				dropped = true
-				continue
-			}
-			kept = append(kept, part)
-		}
-	}
-	if !dropped {
-		return
-	}
-	if len(kept) == 0 {
-		h.Del("Cookie")
-	} else {
-		h["Cookie"] = []string{strings.Join(kept, "; ")}
+	// An app sees only the cookies the controller passes on, never its own.
+	out.Header.Del("Cookie")
+	for k, vs := range h.supply {
+		out.Header[k] = vs
 	}
 }
 
@@ -831,9 +801,6 @@ func (f *Frontend) askAuth(w http.ResponseWriter, r *http.Request, v *visit, rte
 	resp.Header.Del(loginHeader)
 	if resp.StatusCode/100 == 2 {
 		io.Copy(io.Discard, io.LimitReader(resp.Body, authBodyLimit))
-		if !rte.auth {
-			return nil, true
-		}
 		supply := http.Header{}
 		for _, name := range append([]string{"Cookie"}, rte.takeNames...) {
 			for _, val := range resp.Header.Values(name) {

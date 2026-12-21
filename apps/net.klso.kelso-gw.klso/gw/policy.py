@@ -1,4 +1,4 @@
-"""Who may open what. Plain objects and pure functions: no HTTP, database or I/O.
+"""Who may open what. Plain objects and pure functions: no database or I/O.
 
   HostPolicy    one host: its route, and every grant that counts right now
   AuthRequest   everything about one request that the decision needs
@@ -13,7 +13,6 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import NamedTuple
 
-from check import Token
 from db import Access, NetworkGrant, Scope
 
 import apps
@@ -72,7 +71,12 @@ class GrantKey(NamedTuple):
 class HostPolicy:
   app: apps.App
   route: apps.Route
-  # Empty for a network that is closed: paused, or with its Internet switch off.
+  # On the sign-in domain. Nothing else is served.
+  primary: bool = True
+  paused: bool = False
+  # The internet may reach it, if only to hear that no one can open it.
+  offered: bool = False
+  # Empty for a network that is closed: paused, or not offered to it.
   grants: dict[GrantKey, Grant] = field(default_factory=dict)
   # The networks where some domain account has a grant.
   sign_in_helps: frozenset[Network] = frozenset()
@@ -99,13 +103,12 @@ class HostPolicy:
 
 @dataclass(frozen=True, slots=True)
 class AuthRequest:
-  uri: str
   path: PathKind
   who: GrantKey
   # This browser's link to the app is for the identity its grant gives now.
   linked: bool = False
-  # App tokens the route knows how to check.
-  tokens: tuple[Token, ...] = ()
+  # Carries an app token of a kind the route knows how to check.
+  has_token: bool = False
   # Carries an app credential that Kelso issued to another sign-in.
   foreign_credentials: bool = False
   # A browser loading a page, not a script or an app client.
@@ -132,7 +135,7 @@ def decide(policy: HostPolicy, r: AuthRequest) -> Allow | Deny:
   sign_in = policy.route.sign_in
   browser, app_client = {"Cookie": r.cookies}, {"Cookie": ""}
   # fmt: off
-  match grant.level, r.path, bool(r.tokens):
+  match grant.level, r.path, r.has_token:
     #    level       path                            token
     case Level.USER, _,                              False if sign_in.sends_headers:
       return Allow(browser, sign_in_as=grant.app_account)
@@ -158,7 +161,7 @@ def unauthorized(policy: HostPolicy, r: AuthRequest) -> Deny:
   if r.who.visitor is not None:
     return Deny(403, f"Your account cannot open {policy.host}.")
   if network in policy.sign_in_helps:
-    return Deny(401, f"Sign in to open {policy.host}.", sign_in=not r.tokens)
+    return Deny(401, f"Sign in to open {policy.host}.", sign_in=not r.has_token)
   # Open to the app's own clients only.
   if not r.web_navigating:
     return Deny(401, f"{name} needs a token here.")
@@ -239,10 +242,19 @@ def host_policy(
       else:
         grants.setdefault(key, Grant(Level.PASS))
 
+  offered = access.internet and not internet_off
   open_on = {
     Network.LAN: not access.paused,
-    Network.INTERNET: not access.paused and access.internet and not internet_off,
+    Network.INTERNET: not access.paused and offered,
   }
   counting = {key: grant for key, grant in grants.items() if open_on[key.network]}
   sign_in_helps = frozenset(k.network for k in counting if k.visitor is not None)
-  return HostPolicy(app, route, counting, sign_in_helps, warnings)
+  return HostPolicy(
+    app,
+    route,
+    paused=access.paused,
+    offered=offered,
+    grants=counting,
+    sign_in_helps=sign_in_helps,
+    warnings=warnings,
+  )

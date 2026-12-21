@@ -35,7 +35,6 @@ PASSWORD = "long enough"
 NO_THROTTLE = pytest.mark.skip(reason="no throttling on the hot path yet")
 
 
-
 def setup_mealie(gw, app_account="family"):
   add_mealie(gw)
   uid = asyncio.run(gw.store.add_domain_account("kitchen", "Kitchen", PASSWORD))
@@ -128,6 +127,25 @@ def test_an_app_slow_to_sign_a_visitor_in_is_not_waited_for(
   late = forward_auth(visitor, MEALIE_HOST, f"__Host-kelso_gw_host={token}")
   assert late.status_code == 504 and "took too long" in late.text
   assert "net.klso.mealie took over 0.05s to sign a visitor in" in caplog.text
+
+
+def test_kelsod_refusing_a_sign_in_is_a_refusal_not_a_failure(
+  gateway, visitor, monkeypatch
+):
+  setup_mealie(gateway)
+  token, _ = sign_in(visitor)
+
+  async def refuse(*args, **kwargs):
+    raise apps.Refused("no such account")
+
+  monkeypatch.setattr(gateway.kelsod, "start_sign_in", refuse)
+  refused = forward_auth(visitor, MEALIE_HOST, f"__Host-kelso_gw_host={token}")
+  assert refused.status_code == 403 and "no such account" in refused.text
+
+
+def test_an_unclear_address_is_refused_before_its_host_is_looked_up(visitor):
+  assert ask_for(visitor, "/a//b", host="nope.example.com").status_code == 400
+  assert ask_for(visitor, "/a", host="nope.example.com").status_code == 403
 
 
 def test_pass_through_sends_only_cookies(gateway, visitor):
@@ -391,10 +409,11 @@ def test_a_paused_app_answers_that_it_is_paused_and_keeps_its_auth(gateway, visi
   gateway.store.set_paused("net.klso.mealie", "mealie.example.com", True)
   for path in ("/", "/recipes", "/.kelso/open"):
     paused = visitor.get(f"https://{MEALIE_HOST}{path}")
-    assert paused.status_code == 403 and "No one can open mealie.example.com" in paused.text
+    assert (
+      paused.status_code == 403 and "No one can open mealie.example.com" in paused.text
+    )
     closed = visitor.get(f"https://{MEALIE_HOST}{path}", headers=INTERNET)
     assert closed.status_code == 403 and "from the internet right now" in closed.text
-  assert visitor.get(f"https://{MEALIE_HOST}/static/gw.css").status_code == 200
   assert visitor.get(f"{AUTH}/").status_code == 200
 
   gateway.store.set_paused("net.klso.mealie", "mealie.example.com", False)
@@ -900,9 +919,7 @@ def test_an_answer_is_for_one_check_path(gateway, visitor):
   assert [probe[2] for probe in asked] == ["/users/me", "/admins/me"]
 
 
-def test_a_token_is_checked_wherever_the_app_is_served(
-  gateway, visitor, admin
-):
+def test_a_token_is_checked_wherever_the_app_is_served(gateway, visitor, admin):
   asked = setup_checked_mealie(gateway)
   good = {"x-token": "good"}
 
@@ -1420,9 +1437,7 @@ def test_grant_revoked_during_token_check_applies_to_next_request(gateway, visit
   assert ask_for(visitor, "/items", **{"x-token": "good"}).status_code == 401
 
 
-def test_private_jellyfin_login_requires_a_grant(
-  gateway, visitor
-):
+def test_private_jellyfin_login_requires_a_grant(gateway, visitor):
   app, host = "net.klso.jellyfin", "jelly.example.com"
   path = "/Users/AuthenticateByName"
   store = gateway.store

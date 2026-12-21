@@ -665,7 +665,7 @@ def build_admin(gw) -> FastAPI:
     found = {}
     for app in loaded_apps.values():
       for host in app.routes:
-        if not gw.policy.offered(host):
+        if not gw.policy.host(host).offered:
           continue
         reached = (
           ["direct connections"] if store.settings.get("direct_internet") else []
@@ -698,11 +698,14 @@ def build_admin(gw) -> FastAPI:
       groups=_route_groups(loaded_apps, counts, tokens),
       kelso_makers=set() if web else _kelso_makers(tokens),
       route_access=store.route_settings,
-      has_grant={
+      # Open to this network, but to no one on it.
+      no_grants={
         host
-        for app in loaded_apps.values()
-        for host in app.routes
-        if gw.policy.host(host).open_on(Network.INTERNET if web else Network.LAN)
+        for host, hp in gw.policy.hosts.items()
+        if hp.primary
+        and not hp.paused
+        and (hp.offered or not web)
+        and not hp.open_on(Network.INTERNET if web else Network.LAN)
       },
       routed=sum(len(a.routes) for a in loaded_apps.values()),
       left=[]

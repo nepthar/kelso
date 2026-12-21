@@ -279,7 +279,7 @@ func (h *harness) baseline(extra ...hostDoc) configDoc {
 	return configDoc{
 		Revision: &rev, Domains: []domainDoc{{Name: "example.com", DNSToken: "test-token"}}, AuthHost: "home.example.com",
 		Hosts: append([]hostDoc{
-			{Host: "gated.example.com", App: "gated", Upstream: echo, Auth: true, Take: []string{"Remote-User", "Remote-Email"}},
+			{Host: "gated.example.com", App: "gated", Upstream: echo, Take: []string{"Remote-User", "Remote-Email"}},
 			{Host: "open.example.com", App: "open", Upstream: echo},
 			{Host: "lanonly.example.com", App: "lanonly", Upstream: echo},
 			{Host: "paused.example.com", App: "paused", Upstream: echo, Paused: true},
@@ -604,15 +604,15 @@ func TestOnlyWebsocketsSwitchProtocols(t *testing.T) {
 func TestCookieByAuthAnswer(t *testing.T) {
 	h := newHarness(t)
 	// Mealie's bundle names X-Forwarded-User, a header the frontend does not set.
-	h.mustPush(h.baseline(hostDoc{Host: "mealie.example.com", App: "mealie", Upstream: h.echo.url.String(), Auth: true, Take: []string{"X-Forwarded-User"}}))
+	h.mustPush(h.baseline(hostDoc{Host: "mealie.example.com", App: "mealie", Upstream: h.echo.url.String(), Take: []string{"X-Forwarded-User"}}))
 	for _, c := range []struct {
 		host, mode, cookie, name, user string
 	}{
 		{"gated", "ok-nocookie", "", "Remote-User", ""},
 		{"gated", "ok-emptycookie", "", "Remote-User", ""},
 		{"gated", "ok-identity", "app_session=from-auth", "Remote-User", "visitor@example.com"},
-		{"lanonly", "ok-nocookie", "app_session=orig", "Remote-User", "mallory"},
-		{"lanonly", "ok-identity", "app_session=orig", "Remote-User", "mallory"},
+		{"lanonly", "ok-nocookie", "", "Remote-User", "mallory"},
+		{"lanonly", "ok-identity", "app_session=from-auth", "Remote-User", "mallory"},
 		{"mealie", "ok-nocookie", "", "X-Forwarded-User", ""},
 		{"mealie", "ok-identity", "app_session=from-auth", "X-Forwarded-User", "visitor@example.com"},
 	} {
@@ -1063,7 +1063,6 @@ func TestControllerBodiesAreBounded(t *testing.T) {
 		{"https://home.example.com/sign-in", controllerBodyLimit + 1, true, 413},
 		{"https://home.example.com/sign-in", 4 << 20, false, 413},
 		{"https://gated.example.com/.kelso/x", controllerBodyLimit + 1, true, 413},
-		{"https://paused.example.com/up", controllerBodyLimit + 1, true, 413},
 		{"https://open.example.com/up", 4 << 20, true, 200},
 	} {
 		var body io.Reader = bytes.NewReader(make([]byte, c.size))
@@ -1428,11 +1427,12 @@ func TestSeveralDomains(t *testing.T) {
 	if code := redirected("jrnl.other.org"); code != 404 {
 		t.Errorf("port 80 before any config: %d", code)
 	}
-	doc := h.baseline(hostDoc{Host: "jrnl.other.org", App: "jrnl", Upstream: h.echo.url.String()})
+	doc := h.baseline(hostDoc{Host: "jrnl.other.org", App: "jrnl", Blocked: true})
 	doc.Domains = append(doc.Domains, domainDoc{Name: "other.org", DNSToken: "other-token"})
 	h.mustPush(doc)
-	for _, host := range []string{"jrnl.other.org", "open.example.com"} {
-		if resp, _ := h.get("https://" + host + "/"); resp.StatusCode != 200 {
+	// Only the sign-in host's domain can serve apps.
+	for host, want := range map[string]int{"jrnl.other.org": 403, "open.example.com": 200} {
+		if resp, _ := h.get("https://" + host + "/"); resp.StatusCode != want {
 			t.Errorf("%s: %d", host, resp.StatusCode)
 		}
 		if code := redirected(host); code != 302 {

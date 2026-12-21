@@ -1,7 +1,6 @@
 import asyncio
 
 import pytest
-from check import Token
 from db import Access, NetworkGrant, Scope
 from policy import (
   AccountGrant,
@@ -23,7 +22,6 @@ HOST = "media.example.com"
 API, PASS = NetworkGrant.API, NetworkGrant.PASS
 LAN, NET = Network.LAN, Network.INTERNET
 JORDAN, PAT, SAM = 1, 2, 3
-TOKENS = (Token("header", "Authorization", "t"),)
 SIGN_IN = {
   "kind": "header",
   "accounts": ["Jordan"],
@@ -55,7 +53,7 @@ def signed_in(app_account):
 def ask(policy, network=LAN, account=None, uri="/", **request):
   path = policy.path_kind(uri)
   return decide(
-    policy, AuthRequest(uri, path, GrantKey(network, account), cookies="a=1", **request)
+    policy, AuthRequest(path, GrantKey(network, account), cookies="a=1", **request)
   )
 
 
@@ -88,10 +86,10 @@ def test_a_network_grant_is_for_its_own_network(
   assert same(ask(policy, network), page)
   for uri in ("/info", "/login"):
     assert same(ask(policy, network, uri=uri), open_path)
-    assert same(ask(policy, network, uri=uri, tokens=TOKENS), open_path)
-  assert same(ask(policy, network, tokens=TOKENS), token)
+    assert same(ask(policy, network, uri=uri, has_token=True), open_path)
+  assert same(ask(policy, network, has_token=True), token)
   for uri in ("/", "/info"):
-    assert code(ask(policy, other, uri=uri, tokens=TOKENS)) == 403
+    assert code(ask(policy, other, uri=uri, has_token=True)) == 403
 
 
 def test_an_account_holds_its_own_grant_or_its_networks():
@@ -99,7 +97,7 @@ def test_an_account_holds_its_own_grant_or_its_networks():
   for network in Network:
     assert ask(policy, network, JORDAN) == signed_in("Jordan")
     # A client carrying its own token never gets the browser's identity too.
-    assert ask(policy, network, JORDAN, tokens=TOKENS) == BROWSER
+    assert ask(policy, network, JORDAN, has_token=True) == BROWSER
     # A grant with no app account: in, as no one.
     assert ask(policy, network, PAT) == BROWSER
   # Signed in with nothing here. Signing in again would not help.
@@ -114,8 +112,8 @@ def test_sign_in_is_offered_only_where_an_account_has_a_grant():
   offered = ask(make(), NET, web_navigating=True)
   assert offered.code == 401 and offered.sign_in
   # An app client cannot sign in at the gateway.
-  assert ask(make(), NET, tokens=TOKENS).code == 401
-  assert not ask(make(), NET, tokens=TOKENS).sign_in
+  assert ask(make(), NET, has_token=True).code == 401
+  assert not ask(make(), NET, has_token=True).sign_in
   local = make([AccountGrant(JORDAN, None, Scope.LAN)])
   assert ask(local, LAN).sign_in
   assert ask(local, NET).code == 403 and not ask(local, NET).sign_in
@@ -138,7 +136,7 @@ def test_a_closed_network_has_no_grants_for_anyone(policy, lan, internet):
     assert policy.open_on(network) == (expected == 200)
     answer = ask(policy, network, JORDAN)
     assert code(answer) == expected
-    for refused in (answer, ask(policy, network), ask(policy, network, tokens=TOKENS)):
+    for refused in (answer, ask(policy, network), ask(policy, network, has_token=True)):
       match refused:
         case Deny(message=message, sign_in=sign_in) if expected == 403:
           assert "No one can open" in message and not sign_in

@@ -159,7 +159,8 @@ class Gateway:
   def _desired(self) -> dict:
     status = self.frontend.status or {}
     return frontend.config_document(
-      self.policy,
+      self.policy.hosts,
+      self.store.revisions,
       self.store.domains,
       self.store.sign_in_domain,
       self.auth_host,

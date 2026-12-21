@@ -32,7 +32,8 @@ class Refused(RuntimeError): ...
 
 
 def config_document(
-  policy,
+  policies: dict,
+  revisions: dict[str, str],
   domains: dict[str, str],
   sign_in_domain: str,
   auth_host: str,
@@ -42,23 +43,21 @@ def config_document(
   lockdowns: dict[str, str],
   carried=lambda name: False,
 ) -> dict:
-  """`carried` is whether the relay may be sent a name: lookups decides."""
+  """`policies` and `revisions` are by host. `carried` is whether the relay may be sent a name: lookups decides."""
   hosts = []
-  for host, hp in policy.hosts.items():
+  for host, hp in policies.items():
     if host == auth_host:
       continue
-    primary = policy.store.signs_in(host)
     hosts.append(
       {
         "host": host,
         "app": hp.app.id,
-        "paused": primary and policy.paused(host),
+        "paused": hp.paused,
         "upstream": hp.route.upstream,
-        "auth": primary,
-        "blocked": not primary,
+        "blocked": not hp.primary,
         "take": list(hp.route.sign_in.header_names),
-        "internet": policy.offered(host),
-        "revision": policy.store.revisions.get(host, ""),
+        "internet": hp.offered,
+        "revision": revisions.get(host, ""),
       }
     )
   hosts.sort(key=lambda h: h["host"])
@@ -90,9 +89,9 @@ def config_document(
 
 def offered(hosts: list[dict], auth_host: str) -> list[str]:
   """The names served to the internet: hosts with Internet on, and the
-  sign-in host when one of them uses it."""
+  sign-in host when there are any."""
   names = {h["host"] for h in hosts if h["internet"]}
-  if any(h["internet"] and h["auth"] for h in hosts):
+  if names:
     names.add(auth_host)
   return sorted(names)
 

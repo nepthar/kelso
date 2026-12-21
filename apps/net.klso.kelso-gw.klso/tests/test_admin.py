@@ -257,7 +257,7 @@ def test_initial_lan_grant_is_once_per_owner_and_hostname(gateway, api, fake_fro
   )
   assert api.put(url, json=data).status_code == 200
   assert store.route_settings(app, host) == db.Access(lan_grant=db.NetworkGrant.PASS)
-  assert fake_frontend.config["hosts"][0]["auth"]
+  assert not fake_frontend.config["hosts"][0]["blocked"]
   store.set_internet(app, host, True)
   assert api.put(url, json=data | {"admin": True}).status_code == 200
   assert store.route_settings(app, host).lan_grant == db.NetworkGrant.PASS
@@ -415,7 +415,6 @@ def test_admin_adds_and_deletes_a_route_to_another_host(
     "app": "route:tv.media",
     "paused": False,
     "upstream": "https://10.0.0.20:5001",
-    "auth": True,
     "take": [],
     "internet": False,
   }
@@ -498,7 +497,7 @@ def test_distinct_hosts_have_independent_controls(gateway, admin, fake_frontend)
     )
   sent = {r["host"]: r for r in fake_frontend.config["hosts"]}
   for key, expected in [
-    ("auth", [True, True]),
+    ("blocked", [False, False]),
     ("paused", [False, True]),
     ("internet", [True, False]),
   ]:
@@ -1579,7 +1578,7 @@ def test_changing_the_sign_in_domain_never_opens_a_host_to_the_internet(
   [connector] = fake_frontend.config["connectors"]
   assert connector["server_name"].endswith(".other.org")
   assert not store.signs_in(MEALIE_HOST)
-  assert not fake_frontend.config["hosts"][0]["auth"]
+  assert fake_frontend.config["hosts"][0]["blocked"]
   # What was kept for the host returns with its domain.
   assert choose("example.com").status_code == 303
   assert store.signs_in(MEALIE_HOST)
@@ -1635,7 +1634,7 @@ def test_no_change_of_domains_opens_a_protected_host_to_the_internet(
   store.set_internet(app, MEALIE_HOST, True)
   asyncio.run(gateway.push())
   assert (
-    _hosts(fake_frontend)[MEALIE_HOST] | {"auth": True, "internet": True}
+    _hosts(fake_frontend)[MEALIE_HOST] | {"blocked": False, "internet": True}
     == (_hosts(fake_frontend)[MEALIE_HOST])
   )
 
@@ -1649,7 +1648,7 @@ def test_no_change_of_domains_opens_a_protected_host_to_the_internet(
   add_mealie(gateway)
   asyncio.run(gateway.push())
   host = _hosts(fake_frontend)[MEALIE_HOST]
-  assert not host["auth"] and not host["internet"]
+  assert host["blocked"] and not host["internet"]
 
   assert not gateway.policy.browses(app, MEALIE_HOST, network=Network.LAN)
   assert not gateway.policy.browses(app, MEALIE_HOST, network=Network.INTERNET)
@@ -1697,7 +1696,7 @@ def test_a_domain_under_another_takes_no_route_from_it(
     "a.lab.example.com", "other", "lab.example.com", "x", 1, "http", None, "kelso"
   )
   asyncio.run(gateway.push())
-  assert not _hosts(fake_frontend)["a.lab.example.com"]["auth"]
+  assert _hosts(fake_frontend)["a.lab.example.com"]["blocked"]
   refused = admin.post("/admin/domains/delete", data={"name": "lab.example.com"})
   assert "still has routes: a.lab.example.com" in refused.text
   # A sign-in domain whose sign-in host would be one of the domains.
@@ -1807,7 +1806,8 @@ def test_a_domains_certificates_are_summed_up_once():
 
 def test_connectors_sit_under_the_sign_in_domain_whatever_the_sign_in_host(gateway):
   doc = frontend.config_document(
-    gateway.policy,
+    gateway.policy.hosts,
+    {},
     {"example.com": "t"},
     "example.com",
     "auth.home.example.com",
@@ -1865,5 +1865,8 @@ def test_a_secondary_route_is_not_waiting_for_the_relay(gateway, admin):
   store.set_setting("relay_address", "relay.example.net:43010")
   page = check_page(admin, "/admin/web-routes").text
   assert "old.other.org" in page and "not offered yet" not in page
+  # It cannot be served at all, so missing grants are not what is wrong.
+  for path in ("/admin/web-routes", "/admin/routes"):
+    assert "No grants on this network" not in check_page(admin, path).text
   [host] = gateway._desired()["hosts"]
   assert host["blocked"] and not host["internet"]

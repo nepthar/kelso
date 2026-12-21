@@ -525,7 +525,7 @@ def test_a_session_level_app_gets_no_identity_headers_but_cookie(
   add_johnny(gateway)
   asyncio.run(gateway.push())
   [host] = fake_frontend.config["hosts"]
-  assert (host["auth"], host["take"]) == (True, [])
+  assert (host["blocked"], host["take"]) == (False, [])
 
 
 def test_a_result_past_its_time_is_started_again_when_a_page_opens(

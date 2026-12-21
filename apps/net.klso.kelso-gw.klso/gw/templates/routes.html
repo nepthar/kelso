@@ -1,7 +1,7 @@
 {% extends "frame.html" %}
 {% from "macros.html" import count, glyph_button, internet_card, turned_away_card %}
 {% from "shared.html" import card, empty, command, icon_button, out, status %}
-{% macro route_status(app, route, access, grants) %}
+{% macro route_status(app, route, access, no_grants) %}
   {% set subject = route.host %}
   {% set paths = route.sign_in %}
   {% set checks = [paths.check.path] if paths.check else [] %}
@@ -11,7 +11,7 @@
   {% if web and access.internet and app.id in lockdowns %}{% set _ = alerts.append("Locked down for " ~ lockdowns[app.id][1] ~ " more min.") %}{% endif %}
   {% if web and access.internet and sign_in_key in lockdowns %}{% set _ = alerts.append("Domain account sign-in is locked down.") %}{% endif %}
   {% if access.paused %}{% set _ = warnings.append("This route is paused.") %}{% endif %}
-  {% if not grants and not access.paused and (not web or (access.internet and not internet_off)) %}{% set _ = warnings.append("No grants on this network. Currently no one can get in.") %}{% endif %}
+  {% if no_grants %}{% set _ = warnings.append("No grants on this network. Currently no one can get in.") %}{% endif %}
   {% if web and access.internet and not internet_off and not reached and not problems %}
     {% set _ = warnings.append("nothing reaches it from the internet yet: connect a relay or web gateway in Settings") %}
   {% endif %}
@@ -28,7 +28,7 @@
       {% if paths.open_paths %}<p>{{ paths.open_paths | length }} public endpoint{{ "" if paths.open_paths | length == 1 else "s" }}: {{ paths.open_paths | join(", ") }}</p>{% endif %}
       {% if paths.login_paths %}<p>{{ paths.login_paths | length }} sign-in endpoint{{ "" if paths.login_paths | length == 1 else "s" }}: {{ paths.login_paths | join(", ") }}</p>{% endif %}
       {% if checks %}<p>Accepts the app's own tokens via {{ checks | join(", ") }}</p>{% endif %}
-      {% if not grants %}<a href="/admin/domain-accounts">Domain accounts</a>{% endif %}
+      {% if no_grants %}<a href="/admin/domain-accounts">Domain accounts</a>{% endif %}
       {% endif %}
       {% if web and access.internet and (problems or not reached) %}<a href="/admin/settings">Gateway settings</a>{% endif %}
       {% if web and access.paused %}<a href="/admin/routes">Local Routes</a>{% endif %}
@@ -82,7 +82,7 @@
     <td class="name wrap">{{ route.name }}{% if route.desc %}<span class="sub">{{ route.desc }}</span>{% endif %}</td>
     {% endif %}
     {% if web %}<td class="hosts">{{ out("https://" ~ route.host ~ "/", route.host) }}</td>{% endif %}
-    <td class="route-health">{{ route_status(app, route, access, target in has_grant) }}</td>
+    <td class="route-health">{{ route_status(app, route, access, target in no_grants) }}</td>
     <td>
       {% if signs_in(target) %}
       {% for scope, grant in ([("internet", grant)] if web else [("lan", grant), ("any", access.any_grant)]) %}

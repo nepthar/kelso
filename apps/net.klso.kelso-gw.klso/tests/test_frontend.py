@@ -42,7 +42,6 @@ def test_a_public_hostname_still_checks_for_a_browser_identity(gateway, fake_fro
     "app": "net.klso.wiki",
     "paused": False,
     "upstream": "http://10.0.0.5:41004",
-    "auth": True,
     "revision": gateway.store.revisions["wiki.example.com"],
     "blocked": False,
     "take": [],
@@ -74,7 +73,7 @@ def test_the_controller_sees_every_path_even_without_login_paths(
   gateway.store.set_internet("net.klso.wiki", "wiki.example.com", internet)
   asyncio.run(gateway.push())
   wiki = hosts(fake_frontend)["wiki.example.com"]
-  assert (wiki["auth"], wiki["take"]) == (True, [])
+  assert (wiki["blocked"], wiki["take"]) == (False, [])
 
 
 @pytest.mark.parametrize("auth", [True, False])
@@ -86,7 +85,7 @@ def test_an_app_takes_its_sign_in_headers_only_from_the_gateway(
   asyncio.run(gateway.push())
   mealie = hosts(fake_frontend)["mealie.example.com"]
   assert mealie["upstream"] == "http://host.docker.internal:41003"
-  assert mealie["auth"]
+  assert not mealie["blocked"]
   assert mealie["take"] == ["X-Forwarded-User", "X-Mealie-Reverse-Proxy-Secret"]
 
 
