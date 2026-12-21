@@ -46,6 +46,9 @@ class Allow:
   # Still to do before forwarding, by asking the app. Either can turn into a Deny.
   check_token: bool = False
   sign_in_as: str | None = None
+  # Someone trying the app's own login. Limited by address, and counted toward a
+  # lockdown.
+  guess: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +57,10 @@ class Deny:
   message: str
   # Signing in at the gateway could change the answer.
   sign_in: bool = False
+  # What was turned away may have been a guess. Counted toward a lockdown.
+  guess: bool = False
+  # Seconds until it is worth trying again.
+  retry_after: int | None = None
 
 
 # ---- One host ------------------------------------------------------------------
@@ -134,6 +141,7 @@ def decide(policy: HostPolicy, r: AuthRequest) -> Allow | Deny:
 
   sign_in = policy.route.sign_in
   browser, app_client = {"Cookie": r.cookies}, {"Cookie": ""}
+  guess = r.path is PathKind.LOGIN and r.who.visitor is None
   # fmt: off
   match grant.level, r.path, r.has_token:
     #    level       path                            token
@@ -142,9 +150,9 @@ def decide(policy: HostPolicy, r: AuthRequest) -> Allow | Deny:
     case Level.USER, _,                              False if not r.linked:
       return Deny(401, f"Sign in to {policy.app.name} again.", sign_in=True)
     case Level.USER | Level.PASS, _,                 _:
-      return Allow(browser)
+      return Allow(browser, guess=guess)
     case Level.API,  PathKind.OPEN | PathKind.LOGIN, _:
-      return Allow(app_client)
+      return Allow(app_client, guess=guess)
     case Level.API,  PathKind.SIGN_IN,               True:
       return Allow(app_client, check_token=True)
     case _:

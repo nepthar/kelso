@@ -31,9 +31,6 @@ STATE = "__Host-kelso_gw_state"
 INTERNET = sent_from("203.0.113.7")
 PASSWORD = "long enough"
 
-# Restore with throttling on /forward-auth, which has none for now.
-NO_THROTTLE = pytest.mark.skip(reason="no throttling on the hot path yet")
-
 
 def setup_mealie(gw, app_account="family"):
   add_mealie(gw)
@@ -537,7 +534,6 @@ def test_an_unclear_path_is_refused_whoever_asks(gateway, visitor):
   assert ask_for(visitor, "/x/../admin").status_code == 400
 
 
-@NO_THROTTLE
 def test_a_login_path_refuses_an_address_over_the_limit_with_no_body(gateway, visitor):
   setup_open_mealie(gateway)
   for _ in range(3):
@@ -547,6 +543,8 @@ def test_a_login_path_refuses_an_address_over_the_limit_with_no_body(gateway, vi
   assert refused.status_code == 429
   assert refused.content == b""
   assert 0 < int(refused.headers["retry-after"]) <= 60
+  browser = ask_for(visitor, "/auth/login", accept="text/html")
+  assert browser.status_code == 429 and "Too many attempts" in browser.text
   assert ask_for(visitor, "/api/x").status_code == 200
   other = {"x-forwarded-for": "10.0.0.10"}
   assert ask_for(visitor, "/auth/login", **other).status_code == 200
@@ -603,7 +601,6 @@ def test_a_bin_counts_one_kind_for_one_window_and_each_throttle_has_its_salt(
   assert other.salt != throttle.salt
 
 
-@NO_THROTTLE
 def test_an_app_with_its_sign_in_off_still_counts_its_logins(gateway, visitor):
   sign_in = {"kind": None, "login_paths": ["/users/login"]}
   gateway.store.put_route(
@@ -626,7 +623,7 @@ def test_an_app_with_its_sign_in_off_still_counts_its_logins(gateway, visitor):
 
   for uri in ("/Users/Login", "/users/login", "/users/login/x"):
     answer = ask_for(visitor, uri, host=WIKI_HOST, **INTERNET)
-    assert answer.status_code == 200 and "cookie" not in answer.headers
+    assert answer.status_code == 200 and not answer.headers.get("cookie")
     # The frontend counts it toward a lockdown whatever the app answers.
     assert answer.headers["x-kelso-gw-count"] == "1"
   refused = ask_for(visitor, "/USERS/LOGIN", host=WIKI_HOST, **INTERNET)
@@ -947,16 +944,17 @@ def test_a_token_is_checked_wherever_the_app_is_served(gateway, visitor, admin):
   assert len(asked) == 10
 
 
-@NO_THROTTLE
 def test_only_a_refused_token_counts_toward_the_limit(gateway, visitor):
   setup_checked_mealie(gateway)
   gateway.policy.set_network(
     "net.klso.mealie", MEALIE_HOST, scope="lan", grant=db.NetworkGrant.API
   )
+  assert ask_for(visitor, "/items", **{"x-token": "good"}).status_code == 200
   for n in range(3):
     assert ask_for(visitor, "/items", **{"x-token": f"guess{n}"}).status_code == 401
   refused = ask_for(visitor, "/items", **{"x-token": "guess3"})
   assert refused.status_code == 429 and refused.headers["retry-after"]
+  # A client the app has vouched for goes on. No new token is tried.
   assert ask_for(visitor, "/items", **{"x-token": "good"}).status_code == 200
 
 
@@ -1217,7 +1215,6 @@ def test_an_app_locked_down_stays_closed_to_the_internet_until_lifted(
   assert "Locked down" not in admin.get("/admin/web-routes").text
 
 
-@NO_THROTTLE
 def test_only_what_may_be_a_guess_counts_toward_a_lockdown(gateway, visitor):
   setup_checked_mealie(gateway)
   gateway.policy.set_network(
@@ -1248,7 +1245,6 @@ def test_an_app_that_is_down_throttles_no_one(gateway, visitor):
     assert answer.status_code == 502 and "x-kelso-gw-count" not in answer.headers
 
 
-@NO_THROTTLE
 def test_a_locked_down_app_refuses_forwarded_requests(gateway, visitor):
   setup_mealie(gateway)
   gateway.store.set_internet("net.klso.mealie", MEALIE_HOST, True)

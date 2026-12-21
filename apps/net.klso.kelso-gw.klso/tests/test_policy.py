@@ -85,11 +85,20 @@ def test_a_network_grant_is_for_its_own_network(
 
   assert same(ask(policy, network), page)
   for uri in ("/info", "/login"):
-    assert same(ask(policy, network, uri=uri), open_path)
-    assert same(ask(policy, network, uri=uri, has_token=True), open_path)
+    for has_token in (False, True):
+      answer = ask(policy, network, uri=uri, has_token=has_token)
+      match answer:
+        case Allow(headers, guess=guess):
+          assert guess == (uri == "/login")
+          answer = Allow(headers)
+      assert same(answer, open_path)
   assert same(ask(policy, network, has_token=True), token)
   for uri in ("/", "/info"):
     assert code(ask(policy, other, uri=uri, has_token=True)) == 403
+
+
+def test_signed_in_at_the_gateway_an_app_login_is_not_a_guess():
+  assert ask(make(lan_grant=PASS), LAN, PAT, uri="/login") == BROWSER
 
 
 def test_an_account_holds_its_own_grant_or_its_networks():

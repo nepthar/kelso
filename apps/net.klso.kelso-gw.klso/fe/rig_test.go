@@ -281,37 +281,32 @@ func TestBothHalves(t *testing.T) {
 		_, body, err := r.getVia(admin, "https://"+r.admin+"/admin/status/now", "Cookie", r.cookie)
 		return err == nil && strings.Contains(body, "App login") && strings.Contains(body, ">gated.example.com<") && strings.Contains(body, "Accepted") && strings.Contains(body, ">200<")
 	})
-	// This app accepts every login, so none counts toward a lockdown until the
-	// controller marks guesses again.
-	const throttled = false
-	if throttled {
-		// One network adds 20 at most, however many it sends.
-		lockedDown := func() bool {
-			return r.web("203.0.113.10", "gated.example.com", "GET", "/", "").StatusCode == http.StatusTooManyRequests
-		}
-		for range 25 {
-			r.web("203.0.113.9", "gated.example.com", "GET", "/login", "")
-		}
-		for n := range 40 {
-			if n > 14 && lockedDown() {
-				break
-			}
-			for range 20 {
-				r.web(fmt.Sprintf("198.51.%d.9", n), "gated.example.com", "GET", "/login", "")
-			}
-		}
-		testkit.Eventually(t, "lockdown at the gateway", lockedDown)
-		testkit.Eventually(t, "lockdown at relay", func() bool { return relayed(gated) == 0 })
-		expect("lockdown on another app", open+"/", 200)
-		if got := r.web("203.0.113.10", "gated.example.com", "GET", "/", "").StatusCode; got != 429 {
-			t.Errorf("web gateway during lockdown: %d", got)
-		}
-		if resp, _ := r.get(gated); resp.StatusCode != 401 {
-			t.Errorf("LAN during lockdown: %d", resp.StatusCode)
-		}
-		r.adminPost("/admin/lockdowns/lift", "key", "net.klso.gated")
-		testkit.Eventually(t, "lockdown lifted at relay", func() bool { return relayed(gated) == 401 })
+	// One network adds 20 at most, however many it sends.
+	lockedDown := func() bool {
+		return r.web("203.0.113.10", "gated.example.com", "GET", "/", "").StatusCode == http.StatusTooManyRequests
 	}
+	for range 25 {
+		r.web("203.0.113.9", "gated.example.com", "GET", "/login", "")
+	}
+	for n := range 40 {
+		if n > 14 && lockedDown() {
+			break
+		}
+		for range 20 {
+			r.web(fmt.Sprintf("198.51.%d.9", n), "gated.example.com", "GET", "/login", "")
+		}
+	}
+	testkit.Eventually(t, "lockdown at the gateway", lockedDown)
+	testkit.Eventually(t, "lockdown at relay", func() bool { return relayed(gated) == 0 })
+	expect("lockdown on another app", open+"/", 200)
+	if got := r.web("203.0.113.10", "gated.example.com", "GET", "/", "").StatusCode; got != 429 {
+		t.Errorf("web gateway during lockdown: %d", got)
+	}
+	if resp, _ := r.get(gated); resp.StatusCode != 401 {
+		t.Errorf("LAN during lockdown: %d", resp.StatusCode)
+	}
+	r.adminPost("/admin/lockdowns/lift", "key", "net.klso.gated")
+	testkit.Eventually(t, "lockdown lifted at relay", func() bool { return relayed(gated) == 401 })
 
 	// Whatever the controller stores the frontend must take, or no later
 	// change reaches it.

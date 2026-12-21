@@ -208,8 +208,8 @@ def build_visitor(gw) -> FastAPI:
   # HTTP -> HostPolicy and AuthRequest -> Allow or Deny -> HTTP. Who may open what
   # is only ever decided in policy.py.
   #
-  # No throttling yet: nothing here slows guesses. Toward a lockdown the frontend
-  # counts only what the app itself refuses.
+  # An answer marked `guess` counts toward a lockdown. Each address may also make
+  # only so many: _limit_login counts app logins, _check_token refused tokens.
 
   @visitor.get("/forward-auth")
   async def forward_auth(request: Request):
@@ -223,6 +223,9 @@ def build_visitor(gw) -> FastAPI:
     if hp is None:
       return _respond(request, None, None, NOT_SERVED)
 
+    if left := _lockdown_left(request, hp.app.id):
+      return _locked_down(request, hp.app.name, left, page=_navigating(request))
+
     r = _auth_request(request, hp)
     answer = decide(hp, r)
     match answer:
@@ -230,6 +233,8 @@ def build_visitor(gw) -> FastAPI:
         answer = await _check_token(request, hp, answer)
       case Allow(sign_in_as=str()):
         answer = await _sign_in(hp, answer)
+      case Allow(guess=True):
+        answer = _limit_login(request, hp, answer)
 
     # Mark app logins for the Auth Log. The frontend records them, because only it
     # sees whether the app accepted the password.
@@ -292,21 +297,40 @@ def build_visitor(gw) -> FastAPI:
     allow.headers |= started["headers"]
     return allow
 
+  def _limit_login(request, hp, allow: Allow) -> Allow | Deny:
+    """Count an attempt at the app's own login, right or wrong."""
+    if wait := throttle.count(Kind.LOGIN, web.throttle_key(request)):
+      return _too_many(hp, wait)
+    return allow
+
+  def _too_many(hp, wait: int) -> Deny:
+    _throttled(hp.app.name)
+    text = f"Too many attempts. Try again in {wait} seconds."
+    return Deny(429, text, retry_after=wait)
+
   async def _check_token(request, hp, allow: Allow) -> Allow | Deny:
     """Ask the app whether it accepts the token carried."""
     route, name = hp.route, hp.app.name
     asked = (route.upstream, route.host, route.sign_in.check.path, _tokens(request, hp))
     valid = checks.known(checks.key(*asked))
     if valid is None:
+      # Only a token the app refuses counts: a client's own never locks it out.
+      limit = Kind.LOGIN, web.throttle_key(request)
       try:
-        valid = await checks.ask(*asked, wait=lambda: 0, fail=lambda: None)
+        valid = await checks.ask(
+          *asked,
+          wait=lambda: throttle.wait(*limit),
+          fail=lambda: throttle.fail(*limit),
+        )
+      except check.TooMany as e:
+        return _too_many(hp, e.wait)
       except check.Busy:
-        return Deny(503, f"{name} is busy.")
+        return Deny(503, f"{name} is busy.", retry_after=1)
       except RuntimeError as e:
         log.warning("Could not check a token with %s: %s", hp.app.id, e)
         return Deny(502, f"{name} is not answering.")
     if not valid:
-      return Deny(401, f"{name} does not accept this token.")
+      return Deny(401, f"{name} does not accept this token.", guess=True)
     agent = request.headers.get("user-agent", "")
     checks.passed(route.host, web.client_address(request), agent)
     return allow
@@ -315,7 +339,7 @@ def build_visitor(gw) -> FastAPI:
     navigating = _navigating(request)
     match answer:
       case Allow(headers):
-        return Response(status_code=200, headers=headers)
+        response = Response(status_code=200, headers=headers)
       case Deny(sign_in=True) if navigating:
         back = f"{apps.origin(hp.host)}/{_uri(request).lstrip('/')}"
         response = _to_sign_in(request, hp.app, back)
@@ -324,6 +348,11 @@ def build_visitor(gw) -> FastAPI:
       case Deny(code):
         # No body: some TV apps crash on one where they expect the app's.
         response = Response(status_code=code)
+    match answer:
+      case Deny(retry_after=int(seconds)):
+        response.headers["Retry-After"] = str(seconds)
+    if answer.guess:
+      _guess(response)
     if r and r.foreign_credentials:
       response.headers["Clear-Site-Data"] = '"storage"'
     return response
@@ -342,9 +371,11 @@ def build_visitor(gw) -> FastAPI:
       if left := _lockdown_left(request, key):
         raise LockedDown(name, left)
 
-  def _locked_down(request, name: str, left: int):
+  def _locked_down(request, name: str, left: int, *, page: bool = True):
     _throttled(name)
     headers = {"Retry-After": str(left), frontend.COUNT_HEADER: "0"}
+    if not page:
+      return Response(status_code=429, headers=headers)
     minutes = math.ceil(left / 60)
     text = (
       f"{name} is locked down: too many denied requests from the internet. "

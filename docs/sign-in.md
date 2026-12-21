@@ -253,8 +253,8 @@ gateway sign-in counts as one attempt against the visitor's address, on any
 app. The gateway makes this decision before the app answers, so a sign-in
 that works counts too. The proxy reports the hostname and HTTP result later
 for the Auth Log. A GET that loads or redirects to a form does not appear
-as a successful sign-in. Over 20 a minute, it answers `429` with no body and a `Retry-After`,
-and the app never sees the request. An IPv6 address counts by its `/64`, which one visitor
+as a successful sign-in. Over 20 a minute, it answers `429` with a `Retry-After`, and a line saying
+so in a browser. The app never sees the request. An IPv6 address counts by its `/64`, which one visitor
 usually holds whole. Visitors behind one address share it: a household behind
 one router, or everyone who comes through a front proxy or unconfigured tunnel
 that arrives from one address. A Cloudflare Tunnel configured under Web
