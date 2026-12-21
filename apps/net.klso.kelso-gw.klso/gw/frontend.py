@@ -7,6 +7,8 @@ import json
 import select
 import threading
 
+from policy import Block
+
 CONTROL = ("proxy", 8003)
 # The frontend sets it on every request through 443. A route whose upstream is
 # the gateway itself would otherwise publish the admin page there.
@@ -33,7 +35,7 @@ class Refused(RuntimeError): ...
 
 def config_document(
   loaded_apps,
-  access,
+  policy,
   domains: dict[str, str],
   sign_in_domain: str,
   auth_host: str,
@@ -50,21 +52,47 @@ def config_document(
       # Stored before the sign-in host took this name: the sign-in host wins.
       if route.host == auth_host:
         continue
-      allowed = access(app.id, route.host)
-      sign_in = route.sign_in
+      if policy.alias_target(route.host):
+        continue
+      allowed = policy.store.access(app.id, route.host)
+      primary = policy.store.signs_in(route.host)
       hosts.append(
         {
           "host": route.host,
           "app": app.id,
           "paused": allowed.paused,
           "upstream": route.upstream,
-          "ask": allowed.auth or bool(sign_in.login_paths),
-          "auth": allowed.auth,
-          "take": list(sign_in.header_names),
-          # The operator's one switch for the whole internet overrides each host's.
-          "internet": allowed.internet and not settings.get("internet_off"),
+          "ask": True,
+          "auth": primary,
+          "blocked": not primary,
+          "take": list(route.sign_in.header_names),
+          "internet": primary and allowed.internet and not settings.get("internet_off"),
+          "revision": policy.store.revisions.get(route.host, ""),
         }
       )
+
+  for host, (app_id, target) in policy.aliases():
+    if host == auth_host or not policy.store.domain_of(host):
+      continue
+    app = loaded_apps.get(app_id)
+    route = app.routes.get(target) if app else None
+    access = policy.store.access(app_id, target)
+    hosts.append(
+      {
+        "host": host,
+        "app": app_id,
+        "paused": False,
+        "upstream": route.upstream if route else "",
+        "ask": True,
+        "auth": False,
+        "blocked": policy.status(app_id, host).lan not in (None, Block.PAUSED),
+        "take": list(route.sign_in.header_names) if route else [],
+        "internet": access.internet and not settings.get("internet_off"),
+        "revision": policy.store.revisions.get(host, "")
+        + ":"
+        + policy.store.revisions.get(target, ""),
+      }
+    )
   hosts.sort(key=lambda h: h["host"])
   relay = relay_document(settings)
   if relay:

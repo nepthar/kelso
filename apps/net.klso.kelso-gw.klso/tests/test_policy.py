@@ -79,7 +79,7 @@ def test_overlapping_sources_and_revocation(media):
     policy.set_group_grant(APP, HOST, group, True)
   policy.grant_account(APP, HOST, aid, "Jordan")
   policy.set_network(APP, HOST, lan=True, grant=API)
-  store.set_internet(APP, HOST, True, False)
+  store.set_internet(APP, HOST, True)
   store.set_paused(APP, HOST, True)
   store.connect()
 
@@ -161,7 +161,7 @@ def test_alias_requires_public_primary(media, lan):
   store.put_domain("example.org", "token")
   policy.grant_account(APP, HOST, aid, "Jordan")
   policy.set_network(APP, HOST, lan=True, grant=PASS)
-  store.set_internet(APP, HOST, True, False)
+  store.set_internet(APP, HOST, True)
   for grant in (None, API):
     policy.set_network(APP, HOST, lan=False, grant=grant)
     with pytest.raises(ValueError):
@@ -206,7 +206,7 @@ def test_switches_and_warm_requests(media):
     return policy.permissions(APP, HOST, lan=lan, account=aid, locked_down=locked)
 
   assert visit().blocked == Block.ROUTE_OFF
-  store.set_internet(APP, HOST, True, False)
+  store.set_internet(APP, HOST, True)
   assert visit(locked=True).blocked == Block.LOCKDOWN
   store.set_setting("internet_off", "1")
   assert visit().blocked == Block.INTERNET_OFF
@@ -232,7 +232,7 @@ def test_alias_reserves_name_and_follows_target_switches(media, gateway):
     policy.add_alias(ALIAS, APP, HOST)
   assert policy.permissions(APP, ALIAS, lan=False).blocked == Block.ROUTE_OFF
   assert policy.permissions(APP, ALIAS, lan=True).browser
-  store.set_internet(APP, HOST, True, False)
+  store.set_internet(APP, HOST, True)
   assert policy.permissions(APP, ALIAS, lan=False).browser
   store.set_paused(APP, HOST, True)
   assert not policy.permissions(APP, ALIAS, lan=True).browser
@@ -243,7 +243,12 @@ def test_alias_reserves_name_and_follows_target_switches(media, gateway):
 
 def test_no_implicit_expansion_of_app_grants(media):
   policy, store, aid = media
-  store.put_grant(aid, APP, "Jordan")
+  store.q(
+    "INSERT INTO grants (domain_account_id, app, app_account) VALUES (?, ?, ?)",
+    aid,
+    APP,
+    "Jordan",
+  )
   assert not policy.permissions(APP, HOST, lan=True, account=aid).browser
   group = policy.add_group("Family")
   policy.set_member(group, aid, True)
@@ -304,7 +309,7 @@ def test_status_grants_and_visitor_can_be_read_separately(media):
   store.set_paused(APP, HOST, True)
   paused = policy.status(APP, HOST)
   assert policy.grants(APP, HOST) is grants
-  assert paused.lan == paused.internet == Block.PAUSED
+  assert paused.lan == Block.PAUSED and paused.internet == Block.ROUTE_OFF
   p = resolve(paused, grants, visitor)
   assert p.groups == ("Family",) and not p.browser
 

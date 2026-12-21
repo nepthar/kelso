@@ -9,9 +9,9 @@
   {% set warnings = problems | list %}
   {% set alerts = [] %}
   {% if web and access.internet and app.id in lockdowns %}{% set _ = alerts.append("Locked down for " ~ lockdowns[app.id][1] ~ " more min.") %}{% endif %}
-  {% if web and access.auth and access.internet and sign_in_key in lockdowns %}{% set _ = alerts.append("Domain account sign-in is locked down.") %}{% endif %}
+  {% if web and access.internet and sign_in_key in lockdowns %}{% set _ = alerts.append("Domain account sign-in is locked down.") %}{% endif %}
   {% if access.paused %}{% set _ = warnings.append("This route is paused.") %}{% endif %}
-  {% if access.auth and not grants %}{% set _ = warnings.append("No grants: no one can get in with a domain account.") %}{% endif %}
+  {% if not grants %}{% set _ = warnings.append("No grants: no one can get in with a domain account.") %}{% endif %}
   {% if web and access.internet and not internet_off and not reached and not problems %}
     {% set _ = warnings.append("nothing reaches it from the internet yet: connect a relay or web gateway in Settings") %}
   {% endif %}
@@ -24,7 +24,7 @@
       {% for message in alerts %}<p>{{ message }}</p>{% endfor %}
       {% for message in warnings %}<p>{{ message }}</p>{% endfor %}
       {% if not web and access.internet %}<p>Internet access is enabled.</p>{% elif internet_off and access.internet %}<p>Internet access is turned off for the whole gateway.</p>{% elif reached %}<p>open to {{ reached | join(", ") }}</p>{% elif not access.internet %}<p>Internet access is off.</p>{% endif %}
-      {% if access.auth %}
+      {% if signs_in(route.host) %}
       {% if paths.open_paths %}<p>{{ paths.open_paths | length }} public endpoint{{ "" if paths.open_paths | length == 1 else "s" }}: {{ paths.open_paths | join(", ") }}</p>{% endif %}
       {% if paths.login_paths %}<p>{{ paths.login_paths | length }} sign-in endpoint{{ "" if paths.login_paths | length == 1 else "s" }}: {{ paths.login_paths | join(", ") }}</p>{% endif %}
       {% if checks %}<p>Accepts the app's own tokens via {{ checks | join(", ") }}</p>{% endif %}
@@ -35,7 +35,7 @@
     </div>
   </template>
 {% endmacro %}
-{% block headnote %}{{ count(routed, "route") }} · {% if web %}Manage sign-in and destinations on <a href="/admin/routes">Local Routes</a>.{% else %}Sign-in and pause apply to each host on both networks.{% endif %}{% if auth_host %} · sign-in host <span class="mono">{{ auth_host }}</span>{% endif %}{% endblock %}
+{% block headnote %}{{ count(routed, "route") }} · {% if web %}Manage sign-in and destinations on <a href="/admin/routes">Local Routes</a>.{% else %}Pause affects both networks. Account grants are managed in Domain Accounts.{% endif %}{% if auth_host %} · sign-in host <span class="mono">{{ auth_host }}</span>{% endif %}{% endblock %}
 {% block toolbar %}{% if not web %}{{ command("Add route", "/admin/routes/new", icon="plus-box-outline") }}{% else %}
 <form method="post" action="/admin/internet/off"{% if not internet_off %} data-action="Disable access from Internet" data-confirm="This will cut off anyone (including current users) from accessing your gateway through the internet right away. Are you sure?"{% endif %}>
   <input type="hidden" name="off" value="{{ 0 if internet_off else 1 }}">
@@ -64,9 +64,9 @@
   <thead><tr>
     <th>App</th>
     {% if web %}
-    <th>Host</th><th>Status</th><th>Protected</th><th>Internet</th><th>Public &amp; login</th>
+    <th>Host</th><th>Status</th><th>Everyone on the internet</th><th>Internet</th>
     {% else %}
-    <th>Route</th><th>Status</th><th>Auth gateway</th><th>Host</th><th>Destination</th><th class="act"></th>
+    <th>Route</th><th>Status</th><th>Everyone on LAN</th><th>Host</th><th>Destination</th><th class="act"></th>
     {% endif %}
   </tr></thead>
   <tbody>
@@ -74,6 +74,8 @@
   {% for route in app.routes.values() %}
   {% set access = route_access(app.id, route.host) %}
   {% set target = route.host %}
+  {% set sources = route_grants(app.id, target) %}
+  {% set grant = sources.internet if web else sources.lan %}
   {% set paths = route.sign_in %}
   <tr>
     <td class="name"><img class="app-icon" src="/admin/icons/{{ app.id | urlencode }}" alt="">{{ app.name }}{% if not app.own_subdomain %}<span class="sub">{{ app.id }}</span>{% endif %}</td>
@@ -81,40 +83,27 @@
     <td class="name wrap">{{ route.name }}{% if route.desc %}<span class="sub">{{ route.desc }}</span>{% endif %}</td>
     {% endif %}
     {% if web %}<td class="hosts">{{ out("https://" ~ route.host ~ "/", route.host) }}</td>{% endif %}
-    <td class="route-health">{{ route_status(app, route, access, n) }}</td>
-    {% if web %}
+    <td class="route-health">{{ route_status(app, route, access, sources.accounts or sources.groups or grant) }}</td>
     <td>
-      {% set protection = "Protected" if access.auth else "Open" %}
-      <span class="protection {{ 'locked' if access.auth else 'unlocked' }}" role="img" aria-label="{{ protection }}" title="{{ protection }} · {{ target }}">{{ line_icon("locked" if access.auth else "unlocked") }}</span>
-    </td>
-    {% else %}
-    <td class="route-auth">
-      {% if not signs_in(route.host) %}
-      <span class="muted" title="A browser keeps its sign-in for one domain only, so only names under the sign-in domain, {{ sign_in_domain }}, can have the auth gateway.">Open: not on {{ sign_in_domain }}</span>
-      {% else %}
-      <form method="post" action="/admin/routes/auth"{% if access.auth %} data-action="Turn off auth gateway" data-confirm="Turn the auth gateway off for {{ target }}? Anyone{% if access.internet %} on the internet{% endif %} can then reach it, and the browsers signed in to it here are signed out."{% endif %}>
-        <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="host" value="{{ route.host }}"><input type="hidden" name="on" value="{{ 0 if access.auth else 1 }}">
-        <button class="switch" role="switch" aria-checked="{{ 'true' if access.auth else 'false' }}" aria-label="Auth gateway for {{ target }}" title="{{ 'Turn off' if access.auth else 'Turn on' }} auth gateway for {{ target }}"></button>
+      {% if signs_in(target) %}
+      <form method="post" action="/admin/routes/network">
+        <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="host" value="{{ target }}">
+        <input type="hidden" name="network" value="{{ 'internet' if web else 'lan' }}">
+        <select name="grant" aria-label="Everyone on {{ 'the internet' if web else 'LAN' }} · {{ target }}">
+          <option value="">No grant</option>
+          {% if paths.check or paths.open_paths or paths.login_paths or grant == 'api' %}<option value="api"{% if grant == 'api' %} selected{% endif %}>App API only</option>{% endif %}
+          <option value="pass"{% if grant == 'pass' %} selected{% endif %}>Pass through</option>
+        </select>
+        <button>Save</button>
       </form>
-      {% endif %}
+      {% else %}Secondary domain requires an alias{% endif %}
     </td>
-    {% endif %}
     {% if web %}
     <td>
-      <form method="post" action="/admin/routes/internet"{% if not access.internet %} data-action="Serve to internet" data-confirm="Serve {{ target }} to the internet? Visitors from outside your network can then reach it{% if not access.auth %}, with no sign-in{% elif paths.check %}, and every path with a token {{ app.name }} accepts{% endif %}."{% endif %}>
-        <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="host" value="{{ route.host }}"><input type="hidden" name="internet" value="{{ 0 if access.internet else 1 }}"><input type="hidden" name="internet_open" value="{{ 1 if access.internet_open else 0 }}">
+      <form method="post" action="/admin/routes/internet">
+        <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="host" value="{{ target }}"><input type="hidden" name="internet" value="{{ 0 if access.internet else 1 }}">
         <button class="switch" role="switch" aria-checked="{{ 'true' if access.internet else 'false' }}" aria-label="Serve {{ target }} to the internet" title="{{ 'Turn off' if access.internet else 'Turn on' }}"></button>
       </form>
-    </td>
-    <td>
-      {% if access.internet and access.auth and (paths.open_paths or paths.login_paths) %}
-      <form method="post" action="/admin/routes/internet"{% if not access.internet_open %} data-action="Open paths" data-confirm="Open {{ target }}'s public and login paths to the internet? Visitors from outside your network then reach them with no sign-in here."{% endif %}>
-        <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="host" value="{{ route.host }}"><input type="hidden" name="internet" value="1"><input type="hidden" name="internet_open" value="{{ 0 if access.internet_open else 1 }}">
-        <button class="switch" role="switch" aria-checked="{{ 'true' if access.internet_open else 'false' }}" aria-label="Open and login paths of {{ target }} from the internet" title="{{ 'Turn off' if access.internet_open else 'Turn on' }} public and login paths"></button>
-      </form>
-      {% else %}
-      <span class="muted">—</span>
-      {% endif %}
     </td>
     {% endif %}
     {% if not web %}

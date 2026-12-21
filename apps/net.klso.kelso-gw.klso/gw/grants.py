@@ -68,6 +68,10 @@ class Policy:
       and not self.routes.by_host(host)
     )
 
+  def aliases(self):
+    self._refresh()
+    return self._aliases.items()
+
   def alias_target(self, host):
     self._refresh()
     return self._aliases.get(host)
@@ -130,10 +134,16 @@ class Policy:
     rows = self._write("INSERT INTO access_groups(name) VALUES (?) RETURNING id", name)
     return rows[0]["id"]
 
+  def _invalidate_group(self, group):
+    for row in self.store.q("SELECT host FROM group_grants WHERE group_id=?", group):
+      self.store.invalidate(row["host"])
+
   def delete_group(self, group):
+    self._invalidate_group(group)
     self._write("DELETE FROM access_groups WHERE id=?", group)
 
   def set_member(self, group, account, member: bool):
+    self._invalidate_group(group)
     self._write(
       "INSERT INTO group_members VALUES (?, ?) ON CONFLICT DO NOTHING"
       if member
@@ -163,6 +173,8 @@ class Policy:
       app_account,
     )
 
+    self.store.end_host_links(app, host, account)
+
   def revoke_account(self, app, host, account):
     self._write(
       "DELETE FROM account_grants WHERE app=? AND host=? AND account=?",
@@ -171,7 +183,10 @@ class Policy:
       account,
     )
 
+    self.store.end_host_links(app, host, account)
+
   def set_group_grant(self, app, host, group, granted: bool):
+    self.store.invalidate(host)
     if granted:
       self._require_primary(app, host)
     self._write(
@@ -199,7 +214,9 @@ class Policy:
       raise ValueError(
         "Grant Everyone on the internet pass through on the target first."
       )
+    self.store.invalidate(host)
     self._write("INSERT INTO aliases VALUES (?, ?, ?)", host, app, target)
 
   def delete_alias(self, host):
+    self.store.invalidate(host)
     self._write("DELETE FROM aliases WHERE host=?", host)

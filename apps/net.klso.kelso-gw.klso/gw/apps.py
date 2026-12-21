@@ -400,6 +400,12 @@ def _checked(result: dict, accepts: list[str]) -> dict:
       raise RuntimeError(f"it cannot set a cookie named {name!r}")
     if not COOKIE_VALUE.fullmatch(value):
       raise RuntimeError(f"the cookie {name} has a value no browser would keep")
+  if "session_token" in result and (
+    not result.get("session")
+    or not isinstance(result["session_token"], str)
+    or not result["session_token"]
+  ):
+    raise RuntimeError("invalid app session token")
   if result.get("session") and result.get("headers"):
     raise RuntimeError("headers for an app session are not supported yet")
   if "entry_path" in result and result["entry_path"] is not None:

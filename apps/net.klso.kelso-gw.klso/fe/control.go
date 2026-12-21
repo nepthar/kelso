@@ -72,6 +72,8 @@ type connectorDoc struct {
 }
 
 type hostDoc struct {
+	Revision string   `json:"revision"`
+	Blocked  bool     `json:"blocked"`
 	Host     string   `json:"host"`
 	App      string   `json:"app"`
 	Paused   bool     `json:"paused"`
@@ -111,6 +113,8 @@ type connector struct {
 }
 
 type route struct {
+	revision    string
+	blocked     bool
 	app         string
 	lockedUntil time.Time
 	paused      bool
@@ -181,8 +185,8 @@ func (f *Frontend) compile(doc []byte) (*compiled, error) {
 		if h.App == "" {
 			return nil, fmt.Errorf("host %q has no app", h.Host)
 		}
-		r := &route{app: h.App, paused: h.Paused, ask: h.Ask, auth: h.Auth, take: map[string]bool{}}
-		if h.Upstream != "" || !h.Paused {
+		r := &route{app: h.App, revision: h.Revision, blocked: h.Blocked, paused: h.Paused, ask: h.Ask, auth: h.Auth, take: map[string]bool{}}
+		if h.Upstream != "" || (!h.Paused && !h.Blocked) {
 			u, err := url.Parse(h.Upstream)
 			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
 				(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.User != nil {

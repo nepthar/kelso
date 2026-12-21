@@ -24,11 +24,11 @@
   </form></td>
     <td class="muted wrap"><b>Direct internet.</b> Serve visitors from outside your network who connect straight to this host, as through a forwarded router port. Off, they get a page saying this gateway serves only its own network this way. On Docker Desktop every visitor looks like this, the LAN included.</td></tr>
   {% if domains %}
-  <tr><td class="field"><form method="post" action="/admin/settings/sign-in-domain" data-action="Change sign-in domain" data-confirm="Change the sign-in domain? Visitors sign in again at the new sign-in host, names under the old domain lose the auth gateway, and each web gateway's Origin Server Name changes.">
+  <tr><td class="field"><form method="post" action="/admin/settings/sign-in-domain" data-action="Change sign-in domain" data-confirm="Change the sign-in domain? Visitors sign in again at the new sign-in host, routes under the old domain stop working, and each web gateway's Origin Server Name changes.">
     <select name="name" aria-label="Sign-in domain">{% for d in domains %}<option{{ " selected" if d.name == sign_in_domain }}>{{ d.name }}</option>{% endfor %}</select>
     {% if domains | length > 1 %}<button>Change</button>{% endif %}
   </form></td>
-    <td class="muted wrap"><b>Sign-in domain.</b> Visitors sign in at <code>{{ auth_host }}</code> with their domain accounts, and only names under this domain can have the auth gateway. A name under any other domain is open to whoever can reach it: the gateway forwards its requests and shows them on Live.</td></tr>
+    <td class="muted wrap"><b>Sign-in domain.</b> Visitors sign in at <code>{{ auth_host }}</code> with their domain accounts, and routes must be under this domain. Secondary names can only be aliases of routes with Internet pass through for everyone.</td></tr>
   {% endif %}
 </tbody></table></div>
 <div class="card-buttons"><button class="default" form="gw-settings">Save</button><span class="muted internet-also">The sign-in host's first name, <code>{{ auth_label }}</code>, is <code>auth_subdomain</code> in <code>kelso config kelso-gw --edit</code>.</span></div>

@@ -162,7 +162,7 @@ class Gateway:
     status = self.frontend.status or {}
     return frontend.config_document(
       self.routes.loaded(),
-      self.store.access,
+      self.policy,
       self.store.domains,
       self.store.sign_in_domain,
       self.auth_host,
@@ -286,6 +286,13 @@ class Gateway:
         time.time(), known.get("relay"), known.get("blocked", 0)
       )
 
+  async def follow_access(self):
+    # A logout cannot wait for the periodic status poll or app cleanup.
+    while True:
+      await self.store.changed.wait()
+      self.store.changed.clear()
+      await self.push()
+
   async def follow_frontend(self) -> None:
     # So that the first config sent names what the relay may carry.
     await asyncio.to_thread(self.frontend.refresh_status)
@@ -334,6 +341,7 @@ async def serve(gw: Gateway, ports=(8000, 8001, 8002), host: str = "0.0.0.0") ->
       tasks.create_task(job)
       for job in (
         gw.follow_frontend(),
+        gw.follow_access(),
         gw.follow_lookups(),
         gw.metrics.run(),
         gw.sessions.run(),

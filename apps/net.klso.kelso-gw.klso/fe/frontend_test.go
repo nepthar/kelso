@@ -608,12 +608,12 @@ func TestCookieByAuthAnswer(t *testing.T) {
 		{"gated", "ok-nocookie", "", "Remote-User", ""},
 		{"gated", "ok-emptycookie", "", "Remote-User", ""},
 		{"gated", "ok-identity", "app_session=from-auth", "Remote-User", "visitor@example.com"},
-		{"lanonly", "ok-nocookie", "__Host-kelso_gw_host=tok; app_session=orig", "Remote-User", "mallory"},
-		{"lanonly", "ok-identity", "__Host-kelso_gw_host=tok; app_session=orig", "Remote-User", "mallory"},
+		{"lanonly", "ok-nocookie", "app_session=orig", "Remote-User", "mallory"},
+		{"lanonly", "ok-identity", "app_session=orig", "Remote-User", "mallory"},
 		{"mealie", "ok-nocookie", "", "X-Forwarded-User", ""},
 		{"mealie", "ok-identity", "app_session=from-auth", "X-Forwarded-User", "visitor@example.com"},
 	} {
-		resp, _ := h.get("https://"+c.host+".example.com/fa/"+c.mode+"/p", "Cookie", "__Host-kelso_gw_admin=secret; __Host-kelso_gw_host=tok; app_session=orig", c.name, "mallory")
+		resp, _ := h.get("https://"+c.host+".example.com/fa/"+c.mode+"/p", "Cookie", "__Host-kelso_gw_admin=secret; __Host-kelso_gw_host=tok; __Host-kelso_gw_state=state; __Host-kelso_gw=session; app_session=orig", c.name, "mallory")
 		h.main.take()
 		app := one(t, h.echo)
 		if resp.StatusCode != 200 || strings.Join(headerOf(app, "Cookie"), ";") != c.cookie || strings.Join(headerOf(app, c.name), ",") != c.user {

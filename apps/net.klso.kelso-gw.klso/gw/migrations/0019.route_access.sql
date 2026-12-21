@@ -4,10 +4,8 @@ ALTER TABLE access RENAME TO app_access;
 CREATE TABLE access (
   app TEXT NOT NULL,
   host TEXT NOT NULL,
-  auth INTEGER NOT NULL DEFAULT 1,
   paused INTEGER NOT NULL DEFAULT 0,
   internet INTEGER NOT NULL DEFAULT 0,
-  internet_open INTEGER NOT NULL DEFAULT 0,
   lan_grant TEXT CHECK (lan_grant IN ('pass','api')),
   internet_grant TEXT CHECK (internet_grant IN ('pass','api')),
   PRIMARY KEY (app, host)
@@ -15,9 +13,9 @@ CREATE TABLE access (
 
 -- A previously unloaded app has no known hostname. Retain its settings
 -- for cleanup, without granting access to a future hostname.
-INSERT INTO access (app, host, auth, paused, internet, internet_open)
+INSERT INTO access (app, host, paused, internet)
 SELECT a.app, coalesce(r.subdomain || '.' || r.domain, ''),
-       a.auth, a.paused, a.internet, a.internet_open
+       a.paused, a.internet
 FROM app_access a LEFT JOIN routes r ON r.app = a.app;
 DROP TABLE app_access;
 
@@ -54,4 +52,11 @@ CREATE TABLE aliases (
   app TEXT NOT NULL,
   target TEXT NOT NULL,
   FOREIGN KEY (app, target) REFERENCES access ON DELETE CASCADE
+) STRICT;
+
+-- Bind a credential delivered by a sign-in command to its browser. Keep
+-- the hash through failed cleanup, never the credential itself.
+CREATE TABLE session_credentials (
+  digest TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES app_sessions(id) ON DELETE CASCADE
 ) STRICT;

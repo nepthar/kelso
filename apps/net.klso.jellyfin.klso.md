@@ -172,7 +172,7 @@ def start(asked):
   }
   credentials = json.dumps({"Servers": [server]})
   storage = {"jellyfin_credentials": credentials, "_deviceId2": device}
-  return {"local_storage": storage, "session": True}
+  return {"local_storage": storage, "session": True, "session_token": signed["AccessToken"]}
 
 
 asked = json.load(sys.stdin)

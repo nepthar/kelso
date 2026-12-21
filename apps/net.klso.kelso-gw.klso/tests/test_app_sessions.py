@@ -1,5 +1,4 @@
 import asyncio
-import json
 import time
 
 import pytest
@@ -41,7 +40,7 @@ def add_johnny(gw):
     "kelso",
   )
   aid = asyncio.run(gw.store.add_domain_account("johnny", "Johnny", PASSWORD))
-  gw.store.put_grant(aid, STORAGE, "alice")
+  gw.policy.grant_account(STORAGE, HOST, aid, "alice")
   return aid
 
 
@@ -99,13 +98,16 @@ def test_a_session_level_app_hands_its_storage_to_the_linked_browser_once(
   )
   assert page.status_code == 200
   assert "/.kelso/handoff.js" in page.text
-  data = json.loads(page.text.split('id="handoff">')[1].split("</script>")[0])
+  assert 'id="handoff"' not in page.text
+  data = visitor.get(
+    f"https://{HOST}/.kelso/handoff.json", headers={"cookie": f"{HOST_COOKIE}={token}"}
+  ).json()
   assert data == {"storage": {"k": "v"}, "landing": f"https://{HOST}/recipes?x=1"}
 
   again = visitor.get(
-    f"https://{HOST}/.kelso/handoff", headers={"cookie": f"{HOST_COOKIE}={token}"}
+    f"https://{HOST}/.kelso/handoff.json", headers={"cookie": f"{HOST_COOKIE}={token}"}
   )
-  assert again.status_code == 302
+  assert again.status_code == 403
   assert visitor.get(f"https://{HOST}/.kelso/handoff.js").status_code == 200
 
   allowed = forward_auth(visitor, HOST, f"{HOST_COOKIE}={token}")
@@ -146,7 +148,7 @@ def test_reused_session_id_cannot_redeem_prior_callback_code_or_handoff(
 ):
   aid = add_johnny(gateway)
   jane = asyncio.run(gateway.store.add_domain_account("jane", "Jane", PASSWORD))
-  gateway.store.put_grant(jane, STORAGE, "bob")
+  gateway.policy.grant_account(STORAGE, HOST, jane, "bob")
   # Jane starts sign-in, gets a callback code, then signs out.
   start = forward_auth(visitor, HOST)
   cb_redirect = visitor.post(
@@ -177,10 +179,10 @@ def test_reused_session_id_cannot_redeem_prior_callback_code_or_handoff(
   second_link = link(visitor)
   assert second_link.headers["location"] == f"https://{HOST}/recipes?x=1"
   steal = visitor.get(
-    f"https://{HOST}/.kelso/handoff",
+    f"https://{HOST}/.kelso/handoff.json",
     headers={"cookie": f"{HOST_COOKIE}={second_link.cookies[HOST_COOKIE]}"},
   )
-  assert steal.status_code == 302 and steal.headers["location"] == "/"
+  assert steal.status_code == 403 and "admin-tok" not in steal.text
 
 
 def test_a_grant_changed_while_the_app_answers_is_not_linked(gateway, visitor, kelsod):
@@ -188,7 +190,7 @@ def test_a_grant_changed_while_the_app_answers_is_not_linked(gateway, visitor, k
   asked = gateway.kelsod._ask
 
   def regrant(request, address=""):
-    gateway.store.put_grant(aid, STORAGE, "bob")
+    gateway.policy.grant_account(STORAGE, HOST, aid, "bob")
     return asked(request, address)
 
   gateway.kelsod._ask = regrant
@@ -237,7 +239,7 @@ def test_open_links_the_browser_again(gateway, visitor, kelsod):
 
 def test_pass_through_links_to_root_not_open(gateway, visitor, kelsod):
   aid = add_johnny(gateway)
-  gateway.store.put_grant(aid, STORAGE, None)
+  gateway.policy.grant_account(STORAGE, HOST, aid, None)
   link(visitor)
   assert f'href="https://{HOST}/"' in visitor.get(f"{AUTH}/").text
 
@@ -247,7 +249,7 @@ def test_passing_through_leaves_an_old_app_session_to_the_sweep(
 ):
   aid = add_johnny(gateway)
   link(visitor)
-  gateway.store.put_grant(aid, STORAGE, None)
+  gateway.policy.grant_account(STORAGE, HOST, aid, None)
   kelsod["end_fails"] = True
 
   linked = relink(visitor, forward_auth(visitor, HOST))
@@ -424,7 +426,7 @@ def test_sweep_skips_failing_app_and_still_ends_others(gateway, visitor, kelsod)
     sign_in,
     "kelso",
   )
-  gateway.store.put_grant(aid, other_app, "alice")
+  gateway.policy.grant_account(other_app, "other.example.com", aid, "alice")
   gateway.store.q(
     "INSERT INTO app_sessions (id, visitor_session_id, app, host) VALUES (?, NULL, ?, ?)",
     "fail-1",
@@ -488,7 +490,7 @@ def test_deleting_a_grant_ends_the_app_session_and_a_failed_end_is_kept(
 ):
   aid = add_johnny(gateway)
   link(visitor)
-  gateway.store.delete_grant(aid, STORAGE)
+  gateway.policy.revoke_account(STORAGE, HOST, aid)
 
   kelsod["end_fails"] = True
   asyncio.run(gateway.sessions.sweep())
@@ -610,7 +612,7 @@ def test_an_end_that_never_works_does_not_hold_up_the_others(gateway, kelsod):
 def test_another_account_gets_an_app_session_of_its_own(gateway, visitor, kelsod):
   aid = add_johnny(gateway)
   link(visitor)
-  gateway.store.put_grant(aid, STORAGE, "bob")
+  gateway.policy.grant_account(STORAGE, HOST, aid, "bob")
   relink(visitor, forward_auth(visitor, HOST))
   asyncio.run(gateway.sessions.sweep())
 
@@ -628,7 +630,7 @@ def test_a_grant_put_again_while_the_app_answers_is_not_linked(
 
   def grant_again(method, path, payload=None, timeout=5):
     if payload["do"] == "start":
-      gateway.store.put_grant(aid, STORAGE, "alice")
+      gateway.policy.grant_account(STORAGE, HOST, aid, "alice")
     return answer(method, path, payload, timeout)
 
   gateway.kelsod._transport = grant_again
@@ -636,3 +638,56 @@ def test_a_grant_put_again_while_the_app_answers_is_not_linked(
 
   assert "/sign-in?" in callback.headers["location"]
   assert HOST_COOKIE not in callback.cookies
+
+
+@pytest.mark.parametrize("grant", ["api", "pass"])
+def test_logout_blocks_app_credentials_before_cleanup(gateway, visitor, kelsod, grant):
+  add_johnny(gateway)
+  gateway.store.put_route(
+    HOST,
+    STORAGE,
+    "example.com",
+    "127.0.0.1",
+    41006,
+    "http",
+    {
+      "kind": "session",
+      "check": {"path": "/me", "headers": ["Authorization"], "query": ["api_key"]},
+    },
+    "kelso",
+  )
+  token = "unique-session-credential"
+  kelsod["start"]["session_token"] = token
+  kelsod["start"]["cookies"] = {"app": "bound"}
+  callback = link(visitor)
+  cookie = f"{HOST_COOKIE}={callback.cookies[HOST_COOKIE]}"
+  gateway.policy.set_network(STORAGE, HOST, lan=True, grant=grant)
+  gateway.checks._probe = lambda *args: 200
+
+  def request(value, browser="", query=False):
+    headers = {"x-forwarded-host": HOST, "cookie": browser, "x-forwarded-uri": "/me"}
+    if query:
+      headers["x-forwarded-uri"] += "?api_key=" + value
+    else:
+      headers["Authorization"] = f'MediaBrowser Client="Browser", Token="{value}"'
+    return visitor.get("http://main:8000/forward-auth", headers=headers).status_code
+
+  assert request(token, cookie) == 200
+  assert request(token) == 401
+  assert request("independent-client") == 200
+  assert visitor.get(callback.headers["location"]).status_code == 200
+  revision = gateway.store.revisions[HOST]
+  kelsod["end_fails"] = True
+  assert post(visitor, "/sign-out").status_code == 303
+  assert gateway.store.revisions[HOST] != revision
+  assert visitor.get(f"https://{HOST}/.kelso/handoff.json").status_code == 403
+  asyncio.run(gateway.sessions.sweep())
+  assert gateway.store.unlinked_app_sessions()
+  assert request(token, cookie) == 401
+  assert request(token, query=True) == 401
+  assert request("independent-client", "app=bound; app=other") == 401
+  assert request("independent-client", "unrelated=bound") == 200
+  assert request("independent-client") == 200
+  kelsod["end_fails"] = False
+  asyncio.run(gateway.sessions.sweep())
+  assert not gateway.store.credential_owners()

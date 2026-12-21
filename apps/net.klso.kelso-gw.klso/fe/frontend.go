@@ -361,10 +361,10 @@ func (rt *routing) keeps(v *visit, now time.Time) bool {
 		return false
 	}
 	rte := rt.hosts[v.host]
-	if rte == nil || rte.locked(v, now) {
+	if rte == nil || rte.blocked || rte.locked(v, now) {
 		return false
 	}
-	if v.to != nil && (rte.app != v.to.app || rte.paused || rte.auth && !v.to.auth) {
+	if v.to != nil && (rte.app != v.to.app || rte.revision != v.to.revision || rte.paused || rte.auth && !v.to.auth) {
 		return false
 	}
 	return true
@@ -531,7 +531,7 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 	}
 	v.entry.routed, v.entry.App, v.entry.bucket = true, rte.app, rte.app
 	// The controller refuses both too, but a flood of these must not reach it.
-	if v.origin != "lan" && !rt.offered[v.host] {
+	if rte.blocked || v.origin != "lan" && !rt.offered[v.host] {
 		refuse(w, r, notPublicPage, http.StatusForbidden)
 		return
 	}
@@ -663,13 +663,11 @@ func (f *Frontend) rewriteVisitor(pr *httputil.ProxyRequest) {
 			out.Header[k] = vs
 		}
 	} else if !h.controller {
-		stripCookie(out.Header, adminCookieName)
+		stripGatewayCookies(out.Header)
 	}
 }
 
-const adminCookieName = "__Host-kelso_gw_admin"
-
-func stripCookie(h http.Header, drop string) {
+func stripGatewayCookies(h http.Header) {
 	vals := h["Cookie"]
 	if len(vals) == 0 {
 		return
@@ -683,7 +681,8 @@ func stripCookie(h http.Header, drop string) {
 				continue
 			}
 			name, _, _ := strings.Cut(part, "=")
-			if strings.TrimSpace(name) == drop {
+			switch strings.TrimSpace(name) {
+			case "__Host-kelso_gw", "__Host-kelso_gw_host", "__Host-kelso_gw_state", "__Host-kelso_gw_admin":
 				dropped = true
 				continue
 			}

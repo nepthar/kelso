@@ -330,8 +330,8 @@ def test_a_name_goes_to_the_relay_only_while_its_caa_record_passes(
   store.put_route(
     "a.example.com", "a", "example.com", "10.0.0.5", 1, "http", None, "kelso"
   )
-  store.set_auth("a", "a.example.com", False)
-  store.set_internet("a", "a.example.com", True, False)
+  store.set_network_grant("a", "a.example.com", lan=True, grant="pass")
+  store.set_internet("a", "a.example.com", True)
   store.set_setting("relay_address", "r.test:4443")
   fake_frontend.acme_account = ACME_ACCOUNT
   look(gateway)
@@ -341,7 +341,7 @@ def test_a_name_goes_to_the_relay_only_while_its_caa_record_passes(
   assert fake_frontend.config["hosts"][0]["internet"]
   fake_dns.caa = {"example.com": [GOOD_CAA]}
   look(gateway)
-  assert fake_frontend.config["relay"]["names"] == ["a.example.com"]
+  assert fake_frontend.config["relay"]["names"] == ["a.example.com", "home.example.com"]
   # Nothing more is sent while nothing changes.
   sent = fake_frontend.config["revision"]
   look(gateway)
@@ -351,4 +351,4 @@ def test_a_name_goes_to_the_relay_only_while_its_caa_record_passes(
   assert fake_frontend.config["relay"]["names"] == []
   fake_frontend.self_signed = True
   look(gateway)
-  assert fake_frontend.config["relay"]["names"] == ["a.example.com"]
+  assert fake_frontend.config["relay"]["names"] == ["a.example.com", "home.example.com"]

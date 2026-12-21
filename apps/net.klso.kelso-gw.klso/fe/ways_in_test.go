@@ -710,6 +710,14 @@ func TestSwitchingOffEndsOpenConnections(t *testing.T) {
 	}
 	alive("a LAN websocket after Internet went off", lan)
 
+	// A controller revocation also ends a socket when the route stays up.
+	doc.Hosts[1].Revision = "new-grants"
+	h.mustPush(doc)
+	if _, err := lan.ReadByte(); err != io.EOF {
+		t.Errorf("a LAN websocket after a grant was revoked: %v", err)
+	}
+	lan = websocket("open.example.com", "")
+
 	// Pausing an app, turning sign-in on, or removing its route ends open LAN sockets too.
 	doc.Hosts[1].Paused = true
 	h.mustPush(doc)

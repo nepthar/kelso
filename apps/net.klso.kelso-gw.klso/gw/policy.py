@@ -33,15 +33,15 @@ class HostStatus:
 
 
 def route_status(sign_in, access, *, internet_off, locked_down) -> HostStatus:
-  if access.paused:
-    return HostStatus(Block.PAUSED, Block.PAUSED, sign_in)
+  lan = Block.PAUSED if access.paused else None
+  internet = lan
   if internet_off:
-    return HostStatus(internet=Block.INTERNET_OFF, sign_in=sign_in)
-  if not access.internet:
-    return HostStatus(internet=Block.ROUTE_OFF, sign_in=sign_in)
-  if locked_down:
-    return HostStatus(internet=Block.LOCKDOWN, sign_in=sign_in)
-  return HostStatus(sign_in=sign_in)
+    internet = Block.INTERNET_OFF
+  elif not access.internet:
+    internet = Block.ROUTE_OFF
+  elif locked_down:
+    internet = Block.LOCKDOWN
+  return HostStatus(lan, internet, sign_in)
 
 
 @dataclass(slots=True)

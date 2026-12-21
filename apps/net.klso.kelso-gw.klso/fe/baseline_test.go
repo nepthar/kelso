@@ -335,6 +335,12 @@ func expectHeaders(c *baselineCase, server string, client []string, take map[str
 			value = "443" // Traefik took the Host header's port
 		case id == "x-forwarded-proto":
 			value = "https" // Traefik sent wss on a websocket upgrade
+		case id == "cookie" && server == "echo":
+			// The old proxy sent the gateway host cookie to open routes.
+			value = strings.TrimPrefix(value, "__Host-kelso_gw_host=tok; ")
+			if value == "" {
+				continue
+			}
 		case id == "cookie" && value == "":
 			continue // an empty Cookie from /forward-auth is not copied
 		case id == "host" && server == "auth":

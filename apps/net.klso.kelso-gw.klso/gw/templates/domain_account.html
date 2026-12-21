@@ -25,20 +25,20 @@
 </div>
 {% endcall %}
 
-{% call card("Grants", note="Each lets " ~ d.username ~ " open one app, as an account inside it") %}
+{% call card("Grants", note="Each lets " ~ d.username ~ " open one hostname when its switches allow access") %}
 {% if grants %}
 <div class="scroll"><table>
   <thead><tr><th>Can open</th><th>Signed in as</th><th>Status</th><th class="act"></th></tr></thead>
   <tbody>
-  {% for g, app, protected in grants %}
+  {% for g, lan, internet in grants %}
   <tr>
-    <td class="name">{{ app.name if app else g.app }}</td>
+    <td class="name">{{ g.host }}</td>
     <td>{% if g.app_account %}<span class="mono">{{ g.app_account }}</span>{% else %}<span class="muted">no one: the app's own sign-in</span>{% endif %}</td>
-    <td>{% if protected %}{{ status("ok", "ok") }}{% if protected | length < app.routes | length %}<div class="sub">Protected: {{ protected | join(", ") }}</div>{% endif %}
-      {% elif not app %}{{ status("unused", "danger") }} <a class="sub" href="/admin/routes">app no longer routed</a>
-      {% else %}{{ status("unused", "attention") }} <a class="sub" href="/admin/routes">auth gateway is off: anyone gets in</a>{% endif %}</td>
-    <td class="act"><form method="post" action="/admin/grants/delete" data-confirm="Take {{ app.name if app else g.app }} away from {{ d.username }}?">
-      <input type="hidden" name="domain_account" value="{{ d.id }}"><input type="hidden" name="app" value="{{ g.app }}">{{ icon_button("Remove grant", "delete-outline", danger=true, submit=true) }}</form></td>
+    <td>LAN · {{ lan.blocked or ("Allowed" if lan.browser else "No browser access") }}<br>Internet · {{ internet.blocked or ("Allowed" if internet.browser else "No browser access") }}
+    <div class="sub">{{ g.app }}</div>
+    {% for note in lan.fallbacks %}<div class="sub">{{ note }}</div>{% endfor %}</td>
+    <td class="act"><form method="post" action="/admin/grants/delete" data-confirm="Take {{ g.host }} away from {{ d.username }}?">
+      <input type="hidden" name="domain_account" value="{{ d.id }}"><input type="hidden" name="app" value="{{ g.app }}"><input type="hidden" name="host" value="{{ g.host }}">{{ icon_button("Remove grant", "delete-outline", danger=true, submit=true) }}</form></td>
   </tr>
   {% endfor %}
   </tbody>
@@ -56,10 +56,10 @@
   <form method="post" action="/admin/grants">
   <input type="hidden" name="domain_account" value="{{ d.id }}">
   <div class="modal-body fields">
-    <div class="field-row-stacked"><label for="grant-app">App</label>
-      <select id="grant-app" name="app" required>
-      {% for app in ungranted %}
-      <option value="{{ app.id }}" data-accounts="{{ app.accounts | join(',') if app.signs_in_as_account else '-' }}">{{ app.name }}</option>
+    <div class="field-row-stacked"><label for="grant-app">Hostname</label>
+      <select id="grant-app" name="target" required>
+      {% for app, route in ungranted %}
+      <option value="{{ app.id }}/{{ route.host }}" data-accounts="{{ route.sign_in.accounts | join(',') if route.sign_in.signs_in_as_account else '-' }}">{{ route.host }}</option>
       {% endfor %}
       </select></div>
     <div class="field-row-stacked"><label for="grant-account">App account</label>

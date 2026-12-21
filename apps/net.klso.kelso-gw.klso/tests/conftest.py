@@ -221,7 +221,7 @@ class FakeFrontend:
       show = query["show"][0]
       found = [r for r in self.requests if shows(show, r)]
       if "limit" in query:
-        found = found[-int(query["limit"][0]):]
+        found = found[-int(query["limit"][0]) :]
       return 200, {
         "instance": self.instance,
         "requests": found,
@@ -280,7 +280,9 @@ def add_mealie(gw: Gateway, auth: bool = True):
     "kelso",
   )
   if not auth:
-    gw.store.set_auth("net.klso.mealie", "mealie.example.com", False)
+    gw.store.set_network_grant(
+      "net.klso.mealie", "mealie.example.com", lan=True, grant="pass"
+    )
 
 
 def add_wiki(gw: Gateway, auth: bool = True):
@@ -295,7 +297,9 @@ def add_wiki(gw: Gateway, auth: bool = True):
     "kelso",
   )
   if not auth:
-    gw.store.set_auth("net.klso.wiki", "wiki.example.com", False)
+    gw.store.set_network_grant(
+      "net.klso.wiki", "wiki.example.com", lan=True, grant="pass"
+    )
 
 
 def assert_our_cookie(response, name: str) -> None:

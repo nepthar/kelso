@@ -76,12 +76,18 @@ for name, auth, internet, sign_in in (
     sign_in,
     "kelso",
   )
-  gw.store.set_auth(app, f"{name}.example.com", auth)
-  gw.store.set_internet(app, f"{name}.example.com", internet, auth)
+  for lan in (True, False):
+    gw.policy.set_network(
+      app,
+      f"{name}.example.com",
+      lan=lan,
+      grant=db.NetworkGrant.API if auth else db.NetworkGrant.PASS,
+    )
+  gw.store.set_internet(app, f"{name}.example.com", internet)
 rig_account = asyncio.run(
   gw.store.add_domain_account("rig", "Rig", rig["RIG_PASSWORD"])
 )
-gw.store.put_grant(rig_account, "net.klso.gated", None)
+gw.policy.grant_account("net.klso.gated", "gated.example.com", rig_account, None)
 gw.store.set_setting("relay_address", rig["RIG_RELAY"])
 gw.store.set_setting("relay_key", rig["RIG_RELAY_KEY"])
 gw.store.q(

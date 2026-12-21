@@ -297,7 +297,7 @@ def _start(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
 
 
 _RESULT_KEYS = {"headers", "cookies", "local_storage", "entry_path", "session"}
-_RESULT_KEYS |= {"expires_in", "refused"}
+_RESULT_KEYS |= {"expires_in", "refused", "session_token"}
 _PARTS = ("headers", "cookies", "local_storage")
 COMMAND_SECONDS = 15
 _LONGEST_SECONDS = 10 * 365 * 86400
@@ -371,6 +371,12 @@ def _check_result(spec: AppSpec, request: dict[str, Any], result: dict) -> None:
     raise bad("refused that is not a string")
   if "session" in result and not isinstance(result["session"], bool):
     raise bad("session that is not true or false")
+  if "session_token" in result and (
+    not result.get("session")
+    or not isinstance(result["session_token"], str)
+    or not result["session_token"]
+  ):
+    raise bad("a session_token without a session or nonempty token")
   expires = result.get("expires_in", 1)
   if (
     not isinstance(expires, int)

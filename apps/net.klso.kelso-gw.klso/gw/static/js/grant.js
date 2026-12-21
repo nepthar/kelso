@@ -1,6 +1,6 @@
 const form = document.querySelector("#grant-dialog form");
 if (form) {
-  const app = form.querySelector("select[name=app]"), account = form.querySelector("input[name=app_account]");
+  const app = form.querySelector("select[name=target]"), account = form.querySelector("input[name=app_account]");
   const accounts = form.querySelector("datalist"), note = form.querySelector(".account-note");
   function showAccounts() {
     const chosen = app.selectedOptions[0], names = chosen.dataset.accounts;
