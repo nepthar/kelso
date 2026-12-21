@@ -1,9 +1,9 @@
-"""Hostname grants. Only the store adapter below resolve() touches gateway state."""
+"""Resolve hostname access from in-memory facts. No database or request I/O."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 
-from db import Access, NetworkGrant
+from db import NetworkGrant
 
 import apps
 
@@ -17,6 +17,48 @@ class Block(StrEnum):
   INTERNET_OFF = "internet off"
   ROUTE_OFF = "route internet off"
   LOCKDOWN = "lockdown"
+
+
+@dataclass(frozen=True, slots=True)
+class HostStatus:
+  """Why each network is blocked, independent of the visitor."""
+
+  lan: Block | None = None
+  internet: Block | None = None
+  sign_in: apps.SignIn | None = apps.SignIn()
+
+  @classmethod
+  def unavailable(cls, reason: Block):
+    return cls(lan=reason, internet=reason, sign_in=None)
+
+
+def route_status(sign_in, access, *, internet_off, locked_down) -> HostStatus:
+  if access.paused:
+    return HostStatus(Block.PAUSED, Block.PAUSED, sign_in)
+  if internet_off:
+    return HostStatus(internet=Block.INTERNET_OFF, sign_in=sign_in)
+  if not access.internet:
+    return HostStatus(internet=Block.ROUTE_OFF, sign_in=sign_in)
+  if locked_down:
+    return HostStatus(internet=Block.LOCKDOWN, sign_in=sign_in)
+  return HostStatus(sign_in=sign_in)
+
+
+@dataclass(slots=True)
+class Grants:
+  """All sources on one hostname, with group membership already expanded."""
+
+  lan: NetworkGrant | None = None
+  internet: NetworkGrant | None = None
+  # A present key with no app account means personal pass through.
+  accounts: dict[int, str | None] = field(default_factory=dict)
+  groups: dict[int, list[str]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class Visitor:
+  lan: bool
+  account: int | None = None
 
 
 class Token(StrEnum):
@@ -98,225 +140,31 @@ def account_problem(sign_in, name):
   return ""
 
 
-def resolve(
-  access: Access,
-  sign_in: apps.SignIn | None,
-  *,
-  lan: bool,
-  internet_off=False,
-  locked_down=False,
-  alias=False,
-  primary=True,
-  signed_in=False,
-  personal=False,
-  app_account=None,
-  groups=(),
-) -> Permissions:
-  """Resolve the current owner’s grants, including reachability limits."""
-  if sign_in is None:
-    return Permissions(blocked=Block.MISSING_OWNER)
-  if not primary:
-    return Permissions(blocked=Block.SECONDARY)
-  if alias and access.internet_grant != NetworkGrant.PASS:
-    return Permissions(blocked=Block.PRIVATE_TARGET)
-  blocked = None
-  if access.paused:
-    blocked = Block.PAUSED
-  elif not lan:
-    if internet_off:
-      blocked = Block.INTERNET_OFF
-    elif not access.internet:
-      blocked = Block.ROUTE_OFF
-    elif locked_down:
-      blocked = Block.LOCKDOWN
-
-  # Aliases serve only the public site, even to a visitor at home.
-  if alias:
-    return Permissions(network=NetworkGrant.PASS, blocked=blocked)
-  network = access.lan_grant if lan else access.internet_grant
+def resolve(status: HostStatus, grants: Grants, visitor: Visitor) -> Permissions:
+  """Keep matching grants visible even when a switch blocks access."""
+  blocked = status.lan if visitor.lan else status.internet
+  if status.sign_in is None:
+    # No current route to compare against the saved grants.
+    return Permissions(blocked=blocked)
+  network = grants.lan if visitor.lan else grants.internet
+  account = visitor.account
+  app_account = grants.accounts.get(account)
   fallbacks = ()
-  if network == NetworkGrant.API and not supports_api(sign_in):
+  if network == NetworkGrant.API and not supports_api(status.sign_in):
     network = None
     fallbacks = ("This route no longer declares an API.",)
-  if not signed_in:
-    personal, groups = False, ()
-  if not personal:
-    app_account = None
-  elif app_account is not None and (problem := account_problem(sign_in, app_account)):
+  if app_account is not None and (
+    problem := account_problem(status.sign_in, app_account)
+  ):
     app_account = None
     fallbacks += (problem,)
   return Permissions(
-    signed_in=signed_in,
-    personal=personal,
-    groups=groups,
+    blocked=blocked,
+    signed_in=account is not None,
     network=network,
+    personal=account in grants.accounts,
+    groups=tuple(grants.groups.get(account, ())),
     app_account=app_account,
     fallbacks=fallbacks,
-    blocked=blocked,
-    checks_tokens=sign_in.check is not None,
+    checks_tokens=status.sign_in.check is not None,
   )
-
-
-class Policy:
-  def __init__(self, store, routes):
-    self.store = store
-    self.routes = routes
-    self._version = -1
-
-  def _refresh(self):
-    if self._version == self.store.grants_version:
-      return
-    q = self.store.q
-    self._active = {r["id"] for r in q("SELECT id FROM domain_accounts WHERE active")}
-    self._accounts = {
-      (r["app"], r["host"], r["account"]): r["app_account"]
-      for r in q("SELECT * FROM account_grants")
-    }
-    self._groups = {}
-    for r in q(
-      "SELECT app, host, account, name FROM group_grants"
-      " JOIN group_members USING (group_id) JOIN access_groups ON id = group_id"
-      " ORDER BY name"
-    ):
-      key = r["app"], r["host"], r["account"]
-      self._groups.setdefault(key, []).append(r["name"])
-    self._aliases = {
-      r["host"]: (r["app"], r["target"]) for r in q("SELECT * FROM aliases")
-    }
-    self._version = self.store.grants_version
-
-  def _owned_sign_in(self, app, host):
-    owner = self.routes.by_host(host)
-    # by_host normalizes its input. Saved grants require the exact stored name.
-    if owner and owner.id == app and host in owner.routes:
-      return owner.routes[host].sign_in
-    return None
-
-  def _alias_host(self, host):
-    domain = self.store.domain_of(host)
-    return (
-      bool(domain)
-      and domain != self.store.sign_in_domain
-      and host != domain
-      and apps.host_ok(host.removesuffix("." + domain), domain)
-      and not self.routes.by_host(host)
-    )
-
-  def alias_target(self, host):
-    self._refresh()
-    return self._aliases.get(host)
-
-  def permissions(self, app, host, *, lan, account=None, locked_down=False):
-    self._refresh()
-    alias = self._aliases.get(host)
-    if alias:
-      owner, target = alias
-      if owner != app or not self._alias_host(host):
-        return Permissions(blocked=Block.INACTIVE_ALIAS)
-      host = target
-    key = app, host, account
-    return resolve(
-      self.store.access(app, host),
-      self._owned_sign_in(app, host),
-      primary=self.store.signs_in(host),
-      lan=lan,
-      internet_off=bool(self.store.settings.get("internet_off")),
-      locked_down=locked_down,
-      alias=alias is not None,
-      signed_in=account in self._active,
-      personal=key in self._accounts,
-      app_account=self._accounts.get(key),
-      groups=tuple(self._groups.get(key, ())),
-    )
-
-  def _write(self, sql, *args):
-    rows = self.store.q(sql, *args)
-    self.store.grants_version += 1
-    return rows
-
-  def add_group(self, name):
-    name = name.strip()
-    if (
-      not name
-      or not name.isprintable()
-      or name.casefold() in ("everyone on lan", "everyone on the internet")
-    ):
-      raise ValueError("Choose a distinct name for this group.")
-    if self.store.one("SELECT 1 FROM access_groups WHERE name = ?", name):
-      raise ValueError(f"There is already a group named {name}.")
-    rows = self._write("INSERT INTO access_groups(name) VALUES (?) RETURNING id", name)
-    return rows[0]["id"]
-
-  def delete_group(self, group):
-    self._write("DELETE FROM access_groups WHERE id=?", group)
-
-  def set_member(self, group, account, member: bool):
-    self._write(
-      "INSERT INTO group_members VALUES (?, ?) ON CONFLICT DO NOTHING"
-      if member
-      else "DELETE FROM group_members WHERE group_id=? AND account=?",
-      group,
-      account,
-    )
-
-  def _require_primary(self, app, host):
-    sign_in = self._owned_sign_in(app, host)
-    if sign_in is None or not self.store.signs_in(host):
-      raise ValueError(
-        "Choose a current route on the sign-in domain owned by this app."
-      )
-    return sign_in
-
-  def grant_account(self, app, host, account, app_account=None):
-    sign_in = self._require_primary(app, host)
-    if app_account is not None and (problem := account_problem(sign_in, app_account)):
-      raise ValueError(problem)
-    self._write(
-      "INSERT INTO account_grants VALUES (?, ?, ?, ?)"
-      " ON CONFLICT(app, host, account) DO UPDATE SET app_account=excluded.app_account",
-      app,
-      host,
-      account,
-      app_account,
-    )
-
-  def revoke_account(self, app, host, account):
-    self._write(
-      "DELETE FROM account_grants WHERE app=? AND host=? AND account=?",
-      app,
-      host,
-      account,
-    )
-
-  def set_group_grant(self, app, host, group, granted: bool):
-    if granted:
-      self._require_primary(app, host)
-    self._write(
-      "INSERT INTO group_grants VALUES (?, ?, ?) ON CONFLICT DO NOTHING"
-      if granted
-      else "DELETE FROM group_grants WHERE app=? AND host=? AND group_id=?",
-      app,
-      host,
-      group,
-    )
-
-  def set_network(self, app, host, *, lan: bool, grant: NetworkGrant | None):
-    if grant is not None:
-      sign_in = self._require_primary(app, host)
-      grant = NetworkGrant(grant)
-      if grant == NetworkGrant.API and not supports_api(sign_in):
-        raise ValueError("This route does not declare an API.")
-    self.store.set_network_grant(app, host, lan=lan, grant=grant)
-
-  def add_alias(self, host, app, target):
-    self._require_primary(app, target)
-    if not self._alias_host(host) or self.alias_target(host):
-      raise ValueError("Choose an unused hostname on a secondary domain.")
-    if self.store.access(app, target).internet_grant != NetworkGrant.PASS:
-      raise ValueError(
-        "Grant Everyone on the internet pass through on the target first."
-      )
-    self._write("INSERT INTO aliases VALUES (?, ?, ?)", host, app, target)
-
-  def delete_alias(self, host):
-    self._write("DELETE FROM aliases WHERE host=?", host)

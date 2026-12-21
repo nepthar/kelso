@@ -16,9 +16,9 @@ import app_sessions
 import check
 import db
 import frontend
+import grants
 import lookups
 import metrics
-import policy
 import rules
 import throttle
 import uvicorn
@@ -89,7 +89,7 @@ class Gateway:
     if not self.store.settings.get("relay_key"):
       self.store.new_relay_key()
     self.routes = apps.RouteCache(self.store)
-    self.policy = policy.Policy(self.store, self.routes)
+    self.policy = grants.Policy(self.store, self.routes)
     self.kelsod = apps.Kelsod(
       self.store,
       socket_path=config.socket_path,

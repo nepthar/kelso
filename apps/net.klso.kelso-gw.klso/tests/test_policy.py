@@ -1,8 +1,8 @@
 import asyncio
 
 import pytest
-from db import Access, NetworkGrant
-from policy import Action, Block, Token, resolve
+from db import NetworkGrant
+from policy import Action, Block, Grants, HostStatus, Token, Visitor, resolve
 
 import apps
 
@@ -35,15 +35,13 @@ def media(gateway):
 @pytest.mark.parametrize("lan", [True, False])
 @pytest.mark.parametrize("grant", [None, API, PASS])
 def test_network(lan, grant):
-  access = Access(
-    internet=True,
-    lan_grant=grant if lan else None,
-    internet_grant=None if lan else grant,
-  )
+  grants = Grants(lan=grant) if lan else Grants(internet=grant)
   sign_in = apps.SignIn.stored(SIGN_IN)
-  assert not resolve(access, sign_in, lan=not lan).api
+  status = HostStatus(sign_in=sign_in)
+  assert not resolve(status, grants, Visitor(lan=not lan)).api
   for signed_in in (True, False):
-    p = resolve(access, sign_in, lan=lan, signed_in=signed_in)
+    visitor = Visitor(lan=lan, account=1 if signed_in else None)
+    p = resolve(status, grants, visitor)
     assert p.browser == (grant == PASS)
     assert p.api == bool(grant)
     for path in ("/login", "/info"):
@@ -182,9 +180,11 @@ def test_alias_requires_public_primary(media, lan):
     )
 
   assert visit() == Action.PASS
+  assert policy.grants(APP, ALIAS) == Grants(lan=PASS, internet=PASS)
   for grant in (API, None):
     policy.set_network(APP, HOST, lan=False, grant=grant)
     assert visit() == Action.FORBIDDEN
+    assert policy.grants(APP, ALIAS) == Grants()
   policy.set_network(APP, HOST, lan=False, grant=PASS)
   assert visit() == Action.PASS
   store.delete_route(HOST)
@@ -255,7 +255,8 @@ def test_no_implicit_expansion_of_app_grants(media):
 
 
 def test_open_paths_without_a_token_checker():
-  p = resolve(Access(lan_grant=API), apps.SignIn(open_paths=("/info",)), lan=True)
+  status = HostStatus(sign_in=apps.SignIn(open_paths=("/info",)))
+  p = resolve(status, Grants(lan=API), Visitor(lan=True))
   assert p.request(apps.PathKind.OPEN, token=Token.INVALID) == Action.PASS
   assert p.request(PRIVATE, token=Token.UNCHECKED) == Action.UNAUTHORIZED
 
@@ -286,3 +287,28 @@ def test_secondary_route_has_an_owner_but_needs_an_alias(media):
   assert policy.permissions(APP, ALIAS, lan=True).browser
   store.put_route(ALIAS, APP, "example.org", "localhost", 8080, "http", {}, "kelso")
   assert policy.permissions(APP, ALIAS, lan=True).blocked == Block.INACTIVE_ALIAS
+
+
+def test_status_grants_and_visitor_can_be_read_separately(media):
+  policy, store, aid = media
+  family = policy.add_group("Family")
+  policy.set_member(family, aid, True)
+  policy.set_group_grant(APP, HOST, family, True)
+  visitor = policy.visitor(lan=True, account=aid)
+  grants = policy.grants(APP, HOST)
+  status = policy.status(APP, HOST)
+  assert status.lan is None and status.internet == Block.ROUTE_OFF
+  assert grants.groups[aid] == ["Family"]
+  assert resolve(status, grants, visitor).browser
+
+  store.set_paused(APP, HOST, True)
+  paused = policy.status(APP, HOST)
+  assert policy.grants(APP, HOST) is grants
+  assert paused.lan == paused.internet == Block.PAUSED
+  p = resolve(paused, grants, visitor)
+  assert p.groups == ("Family",) and not p.browser
+
+  store.set_active(aid, False)
+  assert policy.status(APP, HOST) == paused
+  assert policy.grants(APP, HOST) == grants
+  assert policy.visitor(lan=True, account=aid) == Visitor(lan=True)

@@ -302,6 +302,9 @@ class Store:
     self._notify_ended()
     return removed
 
+  def saved_access(self):
+    return self._access.items()
+
   def apps_with_access(self):
     return {app for app, host in self._access}
 
@@ -330,7 +333,14 @@ class Store:
       host,
       *access,
     )
+    old = self._access.get((app, host))
     self._access[app, host] = access
+    if (
+      old is None
+      or old.lan_grant != access.lan_grant
+      or old.internet_grant != access.internet_grant
+    ):
+      self.grants_version += 1
 
   def set_network_grant(self, app, host, *, lan, grant):
     access = self._access.get((app, host))
