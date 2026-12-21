@@ -8,7 +8,26 @@ from db import Access, NetworkGrant
 import apps
 
 
+class Block(StrEnum):
+  MISSING_OWNER = "missing route or owner"
+  SECONDARY = "secondary domain requires an alias"
+  INACTIVE_ALIAS = "inactive alias"
+  PRIVATE_TARGET = "alias needs public pass through"
+  PAUSED = "paused"
+  INTERNET_OFF = "internet off"
+  ROUTE_OFF = "route internet off"
+  LOCKDOWN = "lockdown"
+
+
+class Token(StrEnum):
+  ABSENT = "absent"
+  UNCHECKED = "unchecked"
+  VALID = "valid"
+  INVALID = "invalid"
+
+
 class Action(StrEnum):
+  CHECK_TOKEN = "check token"
   PASS = "pass"
   APP_ACCOUNT = "app account"
   SIGN_IN = "sign in"
@@ -24,8 +43,9 @@ class Permissions:
   groups: tuple[str, ...] = ()
   network: NetworkGrant | None = None
   app_account: str | None = None
-  fallback: str = ""
-  blocked: str = ""
+  fallbacks: tuple[str, ...] = ()
+  blocked: Block | None = None
+  checks_tokens: bool = False
 
   @property
   def browser(self):
@@ -38,17 +58,25 @@ class Permissions:
     return self.browser or (not self.blocked and self.network == NetworkGrant.API)
 
   def request(
-    self, kind: apps.PathKind, *, navigating=False, token_valid: bool | None = None
-  ):
-    """None means no app token. A carried token never gets a browser identity."""
+    self, kind: apps.PathKind, *, navigating=False, token=Token.ABSENT
+  ) -> Action:
+    """Call again with the verdict only when CHECK_TOKEN is returned."""
     if self.blocked:
-      return Action.PAUSED if self.blocked == "paused" else Action.FORBIDDEN
-    if token_valid is not None:
-      return Action.PASS if self.api and token_valid else Action.UNAUTHORIZED
+      return Action.PAUSED if self.blocked == Block.PAUSED else Action.FORBIDDEN
     if self.browser:
-      return Action.APP_ACCOUNT if self.app_account else Action.PASS
+      # A client carrying its own credentials never inherits a browser identity.
+      if self.app_account and token == Token.ABSENT:
+        return Action.APP_ACCOUNT
+      return Action.PASS
     if self.api and kind in (apps.PathKind.OPEN, apps.PathKind.LOGIN):
       return Action.PASS
+    if token != Token.ABSENT:
+      if self.api and self.checks_tokens:
+        if token == Token.UNCHECKED:
+          return Action.CHECK_TOKEN
+        if token == Token.VALID:
+          return Action.PASS
+      return Action.UNAUTHORIZED
     if self.signed_in:
       return Action.FORBIDDEN
     return Action.SIGN_IN if navigating else Action.UNAUTHORIZED
@@ -78,44 +106,54 @@ def resolve(
   internet_off=False,
   locked_down=False,
   alias=False,
+  primary=True,
   signed_in=False,
   personal=False,
   app_account=None,
   groups=(),
 ) -> Permissions:
-  """A missing or differently owned primary has no current sign-in descriptor."""
+  """Resolve the current owner’s grants, including reachability limits."""
   if sign_in is None:
-    return Permissions(blocked="missing route or owner")
+    return Permissions(blocked=Block.MISSING_OWNER)
+  if not primary:
+    return Permissions(blocked=Block.SECONDARY)
   if alias and access.internet_grant != NetworkGrant.PASS:
-    return Permissions(blocked="alias needs public pass through")
-  blocked = ""
+    return Permissions(blocked=Block.PRIVATE_TARGET)
+  blocked = None
   if access.paused:
-    blocked = "paused"
+    blocked = Block.PAUSED
   elif not lan:
     if internet_off:
-      blocked = "internet off"
+      blocked = Block.INTERNET_OFF
     elif not access.internet:
-      blocked = "route internet off"
+      blocked = Block.ROUTE_OFF
     elif locked_down:
-      blocked = "lockdown"
+      blocked = Block.LOCKDOWN
 
   # Aliases serve only the public site, even to a visitor at home.
   if alias:
     return Permissions(network=NetworkGrant.PASS, blocked=blocked)
   network = access.lan_grant if lan else access.internet_grant
-  fallback = ""
+  fallbacks = ()
   if network == NetworkGrant.API and not supports_api(sign_in):
     network = None
-    fallback = "This route no longer declares an API."
+    fallbacks = ("This route no longer declares an API.",)
   if not signed_in:
     personal, groups = False, ()
   if not personal:
     app_account = None
   elif app_account is not None and (problem := account_problem(sign_in, app_account)):
     app_account = None
-    fallback = problem
+    fallbacks += (problem,)
   return Permissions(
-    signed_in, personal, groups, network, app_account, fallback, blocked
+    signed_in=signed_in,
+    personal=personal,
+    groups=groups,
+    network=network,
+    app_account=app_account,
+    fallbacks=fallbacks,
+    blocked=blocked,
+    checks_tokens=sign_in.check is not None,
   )
 
 
@@ -147,32 +185,40 @@ class Policy:
     }
     self._version = self.store.grants_version
 
-  def _primary(self, app, host):
+  def _owned_sign_in(self, app, host):
     owner = self.routes.by_host(host)
-    if owner and owner.id == app and host in owner.routes and self.store.signs_in(host):
+    # by_host normalizes its input. Saved grants require the exact stored name.
+    if owner and owner.id == app and host in owner.routes:
       return owner.routes[host].sign_in
     return None
+
+  def _alias_host(self, host):
+    domain = self.store.domain_of(host)
+    return (
+      bool(domain)
+      and domain != self.store.sign_in_domain
+      and host != domain
+      and apps.host_ok(host.removesuffix("." + domain), domain)
+      and not self.routes.by_host(host)
+    )
 
   def alias_target(self, host):
     self._refresh()
     return self._aliases.get(host)
 
   def permissions(self, app, host, *, lan, account=None, locked_down=False):
-    alias = self.alias_target(host)
+    self._refresh()
+    alias = self._aliases.get(host)
     if alias:
       owner, target = alias
-      if (
-        owner != app
-        or not self.store.domain_of(host)
-        or self.store.signs_in(host)
-        or self.routes.by_host(host)
-      ):
-        return Permissions(blocked="inactive alias")
+      if owner != app or not self._alias_host(host):
+        return Permissions(blocked=Block.INACTIVE_ALIAS)
       host = target
     key = app, host, account
     return resolve(
       self.store.access(app, host),
-      self._primary(app, host),
+      self._owned_sign_in(app, host),
+      primary=self.store.signs_in(host),
       lan=lan,
       internet_off=bool(self.store.settings.get("internet_off")),
       locked_down=locked_down,
@@ -196,6 +242,8 @@ class Policy:
       or name.casefold() in ("everyone on lan", "everyone on the internet")
     ):
       raise ValueError("Choose a distinct name for this group.")
+    if self.store.one("SELECT 1 FROM access_groups WHERE name = ?", name):
+      raise ValueError(f"There is already a group named {name}.")
     rows = self._write("INSERT INTO access_groups(name) VALUES (?) RETURNING id", name)
     return rows[0]["id"]
 
@@ -203,8 +251,6 @@ class Policy:
     self._write("DELETE FROM access_groups WHERE id=?", group)
 
   def set_member(self, group, account, member: bool):
-    if not isinstance(member, bool):
-      raise ValueError("Choose whether this account belongs to the group.")
     self._write(
       "INSERT INTO group_members VALUES (?, ?) ON CONFLICT DO NOTHING"
       if member
@@ -214,8 +260,8 @@ class Policy:
     )
 
   def _require_primary(self, app, host):
-    sign_in = self._primary(app, host)
-    if sign_in is None:
+    sign_in = self._owned_sign_in(app, host)
+    if sign_in is None or not self.store.signs_in(host):
       raise ValueError(
         "Choose a current route on the sign-in domain owned by this app."
       )
@@ -243,8 +289,6 @@ class Policy:
     )
 
   def set_group_grant(self, app, host, group, granted: bool):
-    if not isinstance(granted, bool):
-      raise ValueError("Named groups can only receive pass through.")
     if granted:
       self._require_primary(app, host)
     self._write(
@@ -257,8 +301,6 @@ class Policy:
     )
 
   def set_network(self, app, host, *, lan: bool, grant: NetworkGrant | None):
-    if not isinstance(lan, bool):
-      raise ValueError("Choose LAN or Internet.")
     if grant is not None:
       sign_in = self._require_primary(app, host)
       grant = NetworkGrant(grant)
@@ -268,15 +310,7 @@ class Policy:
 
   def add_alias(self, host, app, target):
     self._require_primary(app, target)
-    domain = self.store.domain_of(host)
-    if (
-      not domain
-      or self.store.signs_in(host)
-      or host == domain
-      or not apps.host_ok(host.removesuffix("." + domain), domain)
-      or self.routes.by_host(host)
-      or self.alias_target(host)
-    ):
+    if not self._alias_host(host) or self.alias_target(host):
       raise ValueError("Choose an unused hostname on a secondary domain.")
     if self.store.access(app, target).internet_grant != NetworkGrant.PASS:
       raise ValueError(

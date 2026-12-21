@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 from db import Access, NetworkGrant
-from policy import Action, resolve
+from policy import Action, Block, Token, resolve
 
 import apps
 
@@ -47,9 +47,22 @@ def test_network(lan, grant):
     assert p.browser == (grant == PASS)
     assert p.api == bool(grant)
     for path in ("/login", "/info"):
-      assert (p.request(sign_in.path_kind(path)) == Action.PASS) == bool(grant)
-    assert (p.request(PRIVATE, token_valid=True) == Action.PASS) == bool(grant)
-    assert p.request(PRIVATE, token_valid=False) == Action.UNAUTHORIZED
+      for token in Token:
+        action = p.request(sign_in.path_kind(path), token=token)
+        assert (action == Action.PASS) == bool(grant)
+        assert action != Action.CHECK_TOKEN
+    assert (p.request(PRIVATE, token=Token.VALID) == Action.PASS) == bool(grant)
+    assert p.request(PRIVATE, token=Token.INVALID) == (
+      Action.PASS if grant == PASS else Action.UNAUTHORIZED
+    )
+    assert (
+      p.request(PRIVATE, token=Token.UNCHECKED)
+      == {
+        PASS: Action.PASS,
+        API: Action.CHECK_TOKEN,
+        None: Action.UNAUTHORIZED,
+      }[grant]
+    )
     if grant == PASS:
       assert p.request(PRIVATE) == Action.PASS
     elif signed_in:
@@ -76,13 +89,13 @@ def test_overlapping_sources_and_revocation(media):
     return policy.permissions(APP, HOST, lan=True, account=aid)
 
   assert not access().api
-  assert access().request(PRIVATE, token_valid=True) == Action.PAUSED
+  assert access().request(PRIVATE, token=Token.VALID) == Action.PAUSED
   store.set_paused(APP, HOST, False)
   assert access().groups == ("Family", "Friends")
   assert access().app_account == "Jordan"
   assert access().request(PRIVATE) == Action.APP_ACCOUNT
-  assert access().request(PRIVATE, token_valid=True) == Action.PASS
-  assert access().request(PRIVATE, token_valid=False) == Action.UNAUTHORIZED
+  for token in (Token.UNCHECKED, Token.VALID, Token.INVALID):
+    assert access().request(PRIVATE, token=token) == Action.PASS
   store.set_active(aid, False)
   assert access().api and not access().browser and not access().signed_in
   store.set_active(aid, True)
@@ -112,10 +125,15 @@ def test_owner_and_capability_changes(media):
     assert not policy.permissions(owner, HOST, lan=True, account=aid).api
   register(store, sign_in={**SIGN_IN, "accounts": ["Pat"]})
   p = policy.permissions(APP, HOST, lan=True, account=aid)
-  assert p.personal and p.fallback and p.request(PRIVATE) == Action.PASS
+  assert p.personal and p.fallbacks and p.request(PRIVATE) == Action.PASS
   register(store, sign_in={})
   assert not policy.permissions(APP, HOST, lan=True).api
-  assert policy.permissions(APP, HOST, lan=True, account=aid).browser
+  p = policy.permissions(APP, HOST, lan=True, account=aid)
+  assert p.browser
+  assert p.fallbacks == (
+    "This route no longer declares an API.",
+    "This route does not support automatic sign-in.",
+  )
   register(store)
   assert policy.permissions(APP, HOST, lan=True, account=aid).app_account == "Jordan"
   store.delete_domain_account(aid)
@@ -187,11 +205,11 @@ def test_switches_and_warm_requests(media):
   def visit(lan=False, locked=False):
     return policy.permissions(APP, HOST, lan=lan, account=aid, locked_down=locked)
 
-  assert visit().blocked == "route internet off"
+  assert visit().blocked == Block.ROUTE_OFF
   store.set_internet(APP, HOST, True, False)
-  assert visit(locked=True).blocked == "lockdown"
+  assert visit(locked=True).blocked == Block.LOCKDOWN
   store.set_setting("internet_off", "1")
-  assert visit().blocked == "internet off"
+  assert visit().blocked == Block.INTERNET_OFF
   assert visit(lan=True, locked=True).browser
   store.set_setting("internet_off", "")
   queries = []
@@ -212,7 +230,7 @@ def test_alias_reserves_name_and_follows_target_switches(media, gateway):
   assert gateway.reserved(ALIAS)
   with pytest.raises(ValueError):
     policy.add_alias(ALIAS, APP, HOST)
-  assert policy.permissions(APP, ALIAS, lan=False).blocked == "route internet off"
+  assert policy.permissions(APP, ALIAS, lan=False).blocked == Block.ROUTE_OFF
   assert policy.permissions(APP, ALIAS, lan=True).browser
   store.set_internet(APP, HOST, True, False)
   assert policy.permissions(APP, ALIAS, lan=False).browser
@@ -229,10 +247,42 @@ def test_no_implicit_expansion_of_app_grants(media):
   assert not policy.permissions(APP, HOST, lan=True, account=aid).browser
   group = policy.add_group("Family")
   policy.set_member(group, aid, True)
-  with pytest.raises(ValueError):
-    policy.set_group_grant(APP, HOST, group, API)
   policy.set_group_grant(APP, HOST, group, True)
   p = policy.permissions(APP, HOST, lan=True, account=aid)
   assert p.browser and not p.app_account
   policy.set_group_grant(APP, HOST, group, False)
   assert not policy.permissions(APP, HOST, lan=True, account=aid).browser
+
+
+def test_open_paths_without_a_token_checker():
+  p = resolve(Access(lan_grant=API), apps.SignIn(open_paths=("/info",)), lan=True)
+  assert p.request(apps.PathKind.OPEN, token=Token.INVALID) == Action.PASS
+  assert p.request(PRIVATE, token=Token.UNCHECKED) == Action.UNAUTHORIZED
+
+
+def test_duplicate_group_name(media):
+  policy, _, _ = media
+  policy.add_group("Family")
+  for name in ("Family", " family "):
+    with pytest.raises(ValueError, match="already a group"):
+      policy.add_group(name)
+
+
+def test_secondary_route_has_an_owner_but_needs_an_alias(media):
+  policy, store, _ = media
+  store.put_domain("example.org", "token")
+  store.put_route(ALIAS, APP, "example.org", "localhost", 8080, "http", {}, "kelso")
+  p = policy.permissions(APP, ALIAS, lan=True)
+  assert p.blocked == Block.SECONDARY
+  assert p.request(PRIVATE, navigating=True) == Action.FORBIDDEN
+  assert (
+    policy.permissions("other.media", ALIAS, lan=True).blocked == Block.MISSING_OWNER
+  )
+  policy.set_network(APP, HOST, lan=False, grant=PASS)
+  with pytest.raises(ValueError, match="unused hostname"):
+    policy.add_alias(ALIAS, APP, HOST)
+  store.delete_route(ALIAS)
+  policy.add_alias(ALIAS, APP, HOST)
+  assert policy.permissions(APP, ALIAS, lan=True).browser
+  store.put_route(ALIAS, APP, "example.org", "localhost", 8080, "http", {}, "kelso")
+  assert policy.permissions(APP, ALIAS, lan=True).blocked == Block.INACTIVE_ALIAS
