@@ -371,12 +371,11 @@ def _check_result(spec: AppSpec, request: dict[str, Any], result: dict) -> None:
     raise bad("refused that is not a string")
   if "session" in result and not isinstance(result["session"], bool):
     raise bad("session that is not true or false")
-  if "session_token" in result and (
-    not result.get("session")
-    or not isinstance(result["session_token"], str)
-    or not result["session_token"]
-  ):
-    raise bad("a session_token without a session or nonempty token")
+  match result:
+    case {"session_token": str() as token} if token and result.get("session"):
+      pass
+    case {"session_token": _}:
+      raise bad("a session_token without a session or nonempty token")
   expires = result.get("expires_in", 1)
   if (
     not isinstance(expires, int)

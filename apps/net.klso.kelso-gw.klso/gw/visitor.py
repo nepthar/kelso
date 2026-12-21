@@ -279,8 +279,11 @@ def build_visitor(gw) -> FastAPI:
       cookies,
     )
     before = _evaluate(req)
-    if isinstance(before, Closed):
-      return Response(status_code=401 if before == Closed.UNKNOWN_HOST else 403)
+    match before:
+      case Closed.UNKNOWN_HOST:
+        return Response(status_code=401)
+      case Closed():
+        return Response(status_code=403)
     response = await _enforce(req, before)
     if before.kind is apps.PathKind.LOGIN and h.get("x-forwarded-method") not in (
       "OPTIONS",
@@ -291,30 +294,28 @@ def build_visitor(gw) -> FastAPI:
 
   async def _enforce(req, before):
     app, auth, outcome = before.app, before.auth, before.outcome
-    if isinstance(outcome, Closed):
-      return _refuse_closed(req.request, app, req.host, outcome, req.navigating)
-    if isinstance(outcome, (SignIn, Deny)):
-      return _refuse_visitor(req, before)
-
     changed = auth and auth.app_account != before.identity
-    # Re-link first: the callback clears old credentials, avoiding a 401 loop.
-    if (
-      changed
-      and req.navigating
-      and isinstance(outcome, Pass)
-      and outcome.app_account
-      and before.route.sign_in.starts_app_sessions
-    ):
-      return _to_sign_in(req.request, app, req.back)
+    match outcome:
+      case Closed():
+        return _refuse_closed(req.request, app, req.host, outcome, req.navigating)
+      case SignIn() | Deny():
+        return _refuse_visitor(req, before)
+      case Pass(app_account=str()) if (
+        changed and req.navigating and before.route.sign_in.starts_app_sessions
+      ):
+        # Re-link first: the callback clears old credentials, avoiding a 401 loop.
+        return _to_sign_in(req.request, app, req.back)
 
     sid = auth.session if auth and not changed else None
     if not sessions.owns_credentials(
       app.id, req.host, sid, req.request.headers, req.uri, req.cookies
     ):
       return _failed(app, Failed.FOREIGN_CREDENTIALS)
-    if isinstance(outcome, PassIfTokenValid):
-      return await _admit_token(req, before)
-    return await _admit_pass(req, before)
+    match outcome:
+      case PassIfTokenValid():
+        return await _admit_token(req, before)
+      case Pass():
+        return await _admit_pass(req, before)
 
   async def _admit_token(req, before):
     failed = await _check_token(req.request, before.app, before.route, before.carried)
@@ -404,20 +405,20 @@ def build_visitor(gw) -> FastAPI:
   def _refuse_visitor(req, before):
     if before.carried:
       return Response(status_code=401)
-    if isinstance(before.outcome, SignIn):
-      if req.navigating:
+    match before.outcome:
+      case SignIn() if req.navigating:
         return _to_sign_in(req.request, before.app, req.back)
-      return Response(status_code=401)
-    if before.outcome.signed_in:
-      if not req.navigating:
-        return Response(status_code=403)
-      text = (
-        f"Your account cannot open {req.host}. Check your access on {gw.auth_host}."
-      )
-      return app_web.message(req.request, text, 403)
-    if req.navigating:
-      return _no_one_signs_in(req.request, before.app)
-    return Response(status_code=401)
+      case Deny(signed_in=True):
+        if not req.navigating:
+          return Response(status_code=403)
+        text = (
+          f"Your account cannot open {req.host}. Check your access on {gw.auth_host}."
+        )
+        return app_web.message(req.request, text, 403)
+      case Deny() if req.navigating:
+        return _no_one_signs_in(req.request, before.app)
+      case _:
+        return Response(status_code=401)
 
   # Allowed in, but forwarding went wrong.
   def _failed(app, why: Failed, retry_after: int = 0) -> Response:

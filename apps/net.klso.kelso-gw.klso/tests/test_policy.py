@@ -279,9 +279,8 @@ def test_owner_and_capability_changes(media):
   register(store, app="other.media")
   for owner in (APP, "other.media"):
     assert not browses(owner)
-    assert isinstance(
-      asks(policy, owner, HOST, lan=True, kind=apps.PathKind.OPEN), Closed
-    )
+    expected = Closed.MISSING_OWNER if owner == APP else Closed.NO_GRANTS
+    assert asks(policy, owner, HOST, lan=True, kind=apps.PathKind.OPEN) == expected
   register(store, sign_in={**SIGN_IN, "accounts": ["Pat"]})
   assert browses() == Pass() and policy.effective(APP, HOST, LAN, aid)[2]
   register(store, sign_in={})
@@ -345,7 +344,7 @@ def test_alias_requires_public_primary(media, lan):
   register(store)
   assert visit() == Pass()
   store.set_sign_in_domain("example.org")
-  assert isinstance(visit(), Closed)
+  assert visit() == Closed.INACTIVE_ALIAS
 
 
 def test_switches_and_warm_requests(media):

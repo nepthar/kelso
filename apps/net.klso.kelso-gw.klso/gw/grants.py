@@ -121,7 +121,11 @@ class Policy:
     if self.closed(app, host, network, locked_down):
       return None
     result = self.authorize(host, Visitor(network, account), apps.PathKind.SIGN_IN)
-    return result if isinstance(result, Pass) else None
+    match result:
+      case Pass():
+        return result
+      case _:
+        return None
 
   def effective(self, app, host, network, account, locked_down=False):
     hp = self.host(host, network)
