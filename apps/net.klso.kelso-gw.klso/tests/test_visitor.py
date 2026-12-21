@@ -392,7 +392,7 @@ def setup_open_mealie(gw):
     "kelso",
   )
   gw.policy.set_network(
-    "net.klso.mealie", MEALIE_HOST, lan=True, grant=db.NetworkGrant.API
+    "net.klso.mealie", MEALIE_HOST, scope="lan", grant=db.NetworkGrant.API
   )
 
 
@@ -484,7 +484,7 @@ def test_an_unclear_path_is_refused_whoever_asks(gateway, visitor):
   page = ask_for(visitor, "/api/../admin", accept="text/html")
   assert page.status_code == 400 and "gateway refuses" in page.text
   gateway.store.set_network_grant(
-    "net.klso.mealie", "mealie.example.com", lan=True, grant="pass"
+    "net.klso.mealie", "mealie.example.com", scope="lan", grant="pass"
   )
   assert ask_for(visitor, "/x/../admin").status_code == 400
 
@@ -567,10 +567,10 @@ def test_an_app_with_its_sign_in_off_still_counts_its_logins(gateway, visitor):
     "kelso",
   )
   gateway.policy.set_network(
-    "net.klso.wiki", WIKI_HOST, lan=False, grant=db.NetworkGrant.PASS
+    "net.klso.wiki", WIKI_HOST, scope="internet", grant=db.NetworkGrant.PASS
   )
   gateway.policy.set_network(
-    "net.klso.wiki", WIKI_HOST, lan=True, grant=db.NetworkGrant.PASS
+    "net.klso.wiki", WIKI_HOST, scope="lan", grant=db.NetworkGrant.PASS
   )
   gateway.store.set_internet("net.klso.wiki", "wiki.example.com", True)
 
@@ -643,7 +643,7 @@ def test_a_route_puts_only_plain_open_paths(gateway, api, admin, key, shown):
 
   assert shown in admin.get("/admin/routes").text
   gateway.store.set_network_grant(
-    "net.klso.mealie", "mealie.example.com", lan=True, grant="pass"
+    "net.klso.mealie", "mealie.example.com", scope="lan", grant="pass"
   )
   assert shown in admin.get("/admin/routes").text
 
@@ -663,7 +663,7 @@ def test_an_app_that_signs_in_as_no_account_leaves_its_open_paths_open(
     "kelso",
   )
   gateway.policy.set_network(
-    "net.klso.wiki", WIKI_HOST, lan=True, grant=db.NetworkGrant.API
+    "net.klso.wiki", WIKI_HOST, scope="lan", grant=db.NetworkGrant.API
   )
   ask = {"x-forwarded-host": WIKI_HOST, "accept": "application/json"}
 
@@ -735,7 +735,7 @@ def test_the_internet_gets_open_and_login_paths_only_when_the_operator_says(
 
   if internet_open:
     gateway.policy.set_network(
-      "net.klso.mealie", MEALIE_HOST, lan=False, grant=db.NetworkGrant.API
+      "net.klso.mealie", MEALIE_HOST, scope="internet", grant=db.NetworkGrant.API
     )
   discovery = ask_for(visitor, "/api/x", **INTERNET)
   assert discovery.status_code == open_path
@@ -774,7 +774,7 @@ def setup_checked_mealie(gw):
   setup_mealie(gw)
   put_checked_mealie(gw)
   gw.policy.set_network(
-    "net.klso.mealie", MEALIE_HOST, lan=True, grant=db.NetworkGrant.API
+    "net.klso.mealie", MEALIE_HOST, scope="lan", grant=db.NetworkGrant.API
   )
   asked = []
 
@@ -885,7 +885,7 @@ def test_a_token_is_checked_wherever_the_app_is_served_and_only_a_refused_one_co
   assert admin.post("/admin/routes/internet", data=switch).status_code == 303
   assert ask_for(visitor, "/items", **INTERNET, **good).status_code == 401
   gateway.policy.set_network(
-    "net.klso.mealie", MEALIE_HOST, lan=False, grant=db.NetworkGrant.API
+    "net.klso.mealie", MEALIE_HOST, scope="internet", grant=db.NetworkGrant.API
   )
   assert (
     'aria-label="Open and login paths of ' not in admin.get("/admin/web-routes").text
@@ -943,7 +943,7 @@ def test_each_route_of_an_app_has_its_own_sign_in(gateway, visitor):
   app = gateway.routes.by_host(MEALIE_HOST)
   admin_host = "mealie-admin.example.com"
   gateway.policy.set_network(
-    "net.klso.mealie", admin_host, lan=True, grant=db.NetworkGrant.API
+    "net.klso.mealie", admin_host, scope="lan", grant=db.NetworkGrant.API
   )
 
   assert ask_for(visitor, "/api/x").status_code == 200
@@ -1160,7 +1160,7 @@ def test_an_app_locked_down_stays_closed_to_the_internet_until_lifted(
 def test_only_what_may_be_a_guess_counts_toward_a_lockdown(gateway, visitor):
   setup_checked_mealie(gateway)
   gateway.policy.set_network(
-    "net.klso.mealie", MEALIE_HOST, lan=False, grant=db.NetworkGrant.API
+    "net.klso.mealie", MEALIE_HOST, scope="internet", grant=db.NetworkGrant.API
   )
   gateway.store.set_internet("net.klso.mealie", "mealie.example.com", True)
   for sent, status, counts in (
@@ -1178,7 +1178,7 @@ def test_only_what_may_be_a_guess_counts_toward_a_lockdown(gateway, visitor):
 def test_an_app_that_is_down_throttles_no_one(gateway, visitor):
   setup_checked_mealie(gateway)
   gateway.policy.set_network(
-    "net.klso.mealie", MEALIE_HOST, lan=False, grant=db.NetworkGrant.API
+    "net.klso.mealie", MEALIE_HOST, scope="internet", grant=db.NetworkGrant.API
   )
   gateway.store.set_internet("net.klso.mealie", "mealie.example.com", True)
   for n in range(limits.LIMITS[limits.Kind.LOGIN] + 5):
@@ -1336,14 +1336,16 @@ def test_sibling_routes_enforce_separate_access(gateway, visitor):
     "kelso",
     "kiosk",
   )
-  gateway.policy.set_network(app, kiosk, lan=True, grant=db.NetworkGrant.API)
-  gateway.policy.set_network(app, MEALIE_HOST, lan=False, grant=db.NetworkGrant.API)
+  gateway.policy.set_network(app, kiosk, scope="lan", grant=db.NetworkGrant.API)
+  gateway.policy.set_network(
+    app, MEALIE_HOST, scope="internet", grant=db.NetworkGrant.API
+  )
   store.set_internet(app, MEALIE_HOST, True)
   assert ask_for(visitor, "/auth/login", host=kiosk, **INTERNET).status_code == 403
   assert ask_for(visitor, "/auth/login", host=kiosk).status_code == 200
   assert forward_auth(visitor, kiosk).status_code == 403
   store.set_internet(app, kiosk, True)
-  assert ask_for(visitor, "/auth/login", host=kiosk, **INTERNET).status_code == 401
+  assert ask_for(visitor, "/auth/login", host=kiosk, **INTERNET).status_code == 403
   assert ask_for(visitor, "/auth/login", **INTERNET).status_code == 200
   store.set_paused(app, kiosk, True)
   assert ask_for(visitor, "/auth/login", host=kiosk).status_code == 503
@@ -1358,7 +1360,9 @@ def test_alias_never_uses_the_primary_browser_identity(gateway, visitor, origin)
   token, _ = sign_in(visitor)
   gateway.store.put_domain("other.org", "token")
   gateway.store.set_internet(app, MEALIE_HOST, True)
-  gateway.policy.set_network(app, MEALIE_HOST, lan=False, grant=db.NetworkGrant.PASS)
+  gateway.policy.set_network(
+    app, MEALIE_HOST, scope="internet", grant=db.NetworkGrant.PASS
+  )
   gateway.policy.add_alias(host, app, MEALIE_HOST)
 
   def visit():
@@ -1373,7 +1377,7 @@ def test_alias_never_uses_the_primary_browser_identity(gateway, visitor, origin)
 
   r = visit()
   assert r.status_code == 200 and "x-forwarded-user" not in r.headers
-  gateway.policy.set_network(app, MEALIE_HOST, lan=False, grant=None)
+  gateway.policy.set_network(app, MEALIE_HOST, scope="internet", grant=None)
   assert visit().status_code == 403
   alias = next(h for h in gateway._desired()["hosts"] if h["host"] == host)
   assert alias["blocked"]
@@ -1386,8 +1390,38 @@ def test_token_check_cannot_outlive_its_grant(gateway, visitor):
   setup_checked_mealie(gateway)
 
   async def revoke(*args, **kwargs):
-    gateway.policy.set_network("net.klso.mealie", MEALIE_HOST, lan=True, grant=None)
+    gateway.policy.set_network("net.klso.mealie", MEALIE_HOST, scope="lan", grant=None)
     return True
 
   gateway.checks.ask = revoke
   assert ask_for(visitor, "/items", **{"x-token": "good"}).status_code == 401
+
+
+def test_private_jellyfin_login_requires_a_grant_even_on_a_throttled_path(
+  gateway, visitor
+):
+  app, host = "net.klso.jellyfin", "jelly.example.com"
+  path = "/Users/AuthenticateByName"
+  store = gateway.store
+  store.put_route(
+    host,
+    app,
+    "example.com",
+    "127.0.0.1",
+    41010,
+    "http",
+    {"login_paths": [path.lower()]},
+    "kelso",
+  )
+  aid = asyncio.run(store.add_domain_account("john", "John", PASSWORD))
+  gateway.policy.grant_account(app, host, aid, scope="internet")
+  store.set_internet(app, host, True)
+  assert ask_for(visitor, path, host=host, accept="text/html").status_code == 403
+  assert ask_for(visitor, path, host=host, **INTERNET).status_code == 401
+  assert (
+    ask_for(visitor, path, host=host, accept="text/html", **INTERNET).status_code == 302
+  )
+  gateway.policy.set_network(app, host, scope="internet", grant=db.NetworkGrant.API)
+  for _ in range(3):
+    assert ask_for(visitor, path, host=host, **INTERNET).status_code == 200
+  assert ask_for(visitor, path, host=host, **INTERNET).status_code == 429

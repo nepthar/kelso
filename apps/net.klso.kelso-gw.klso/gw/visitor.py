@@ -264,16 +264,21 @@ def build_visitor(gw) -> FastAPI:
       still_open = not _access(request, app.id, host)
       return current == auth and still_open and decide() == (who, authorized)
 
-    def owns_credentials() -> bool:
-      return sessions.owns_credentials(
-        app.id, host, auth.session if auth else None, h, uri, stripped
-      )
+    # Re-link a navigating browser when moving networks selects another user.
+    # An existing app credential only belongs to the identity that issued it.
+    changed = auth and auth.app_account != policy.identity(host, who)
+    sid = auth.session if auth and not changed else None
 
     match authorized:
       case SignIn() | Deny():
         return _refuse_visitor(request, app, host, who, authorized, navigating, uri)
 
-      case _ if not owns_credentials():
+      case Pass(account) if (
+        changed and account and navigating and sign_in.starts_app_sessions
+      ):
+        return _to_sign_in(request, app, apps.origin(host) + "/" + uri.lstrip("/"))
+
+      case _ if not sessions.owns_credentials(app.id, host, sid, h, uri, stripped):
         return _failed(app, Failed.FOREIGN_CREDENTIALS)
 
       case PassIfTokenValid():
@@ -348,6 +353,8 @@ def build_visitor(gw) -> FastAPI:
         return _locked_down(request, app.name, _lockdown_left(request, app.id), page)
       case Closed.INTERNET_OFF | Closed.ROUTE_OFF:
         return _not_on_internet(request, app, page)
+      case Closed.NO_GRANTS if page:
+        return _no_one_signs_in(request, app)
       case Closed.PAUSED if page:
         return app_web.message(request, f"{host} is paused.", 503)
       case Closed.PAUSED:
@@ -456,7 +463,7 @@ def build_visitor(gw) -> FastAPI:
     return app_web.message(request, text, 403)
 
   def _app_sign_in_page(request, app, ret, state, status=200, error=""):
-    if urlsplit(ret).hostname not in policy.table.sign_in_helps:
+    if (urlsplit(ret).hostname, _network(request)) not in policy.table.sign_in_helps:
       return _no_one_signs_in(request, app)
     return app_web.page(
       request,
@@ -587,7 +594,7 @@ def build_visitor(gw) -> FastAPI:
     session = link and store.visitor_session_by_id(link["visitor_session_id"])
     if session:
       p = _browses(request, app.id, link["host"], session["domain_account_id"])
-      if p and p.app_account:
+      if p and p.app_account and p.app_account == link["app_account"]:
         data = sessions.take_handoff(link["cookie_hash"])
         if data:
           return JSONResponse(data, headers=web.PAGE_HEADERS)

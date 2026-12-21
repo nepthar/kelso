@@ -281,7 +281,7 @@ def add_mealie(gw: Gateway, auth: bool = True):
   )
   if not auth:
     gw.store.set_network_grant(
-      "net.klso.mealie", "mealie.example.com", lan=True, grant="pass"
+      "net.klso.mealie", "mealie.example.com", scope="lan", grant="pass"
     )
 
 
@@ -298,7 +298,7 @@ def add_wiki(gw: Gateway, auth: bool = True):
   )
   if not auth:
     gw.store.set_network_grant(
-      "net.klso.wiki", "wiki.example.com", lan=True, grant="pass"
+      "net.klso.wiki", "wiki.example.com", scope="lan", grant="pass"
     )
 
 

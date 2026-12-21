@@ -22,7 +22,7 @@ from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from paths import local_path
-from policy import Network
+from policy import Level, Network, held
 from presentation import STATIC
 
 import apps
@@ -497,7 +497,7 @@ def build_admin(gw) -> FastAPI:
             "state": "Paused"
             if access.paused
             else "Protected"
-            if access.lan_grant != db.NetworkGrant.PASS
+            if db.NetworkGrant.PASS not in (access.lan_grant, access.any_grant)
             else "Open",
           }
         )
@@ -704,7 +704,11 @@ def build_admin(gw) -> FastAPI:
       groups=_route_groups(loaded_apps, counts, tokens),
       kelso_makers=set() if web else _kelso_makers(tokens),
       route_access=store.access,
-      sign_in_helps=gw.policy.table.sign_in_helps,
+      has_grant={
+        host
+        for host, network, _ in gw.policy.table.grants
+        if network is (Network.INTERNET if web else Network.LAN)
+      },
       routed=sum(len(a.routes) for a in loaded_apps.values()),
       left=[]
       if web
@@ -790,7 +794,7 @@ def build_admin(gw) -> FastAPI:
     request: Request,
     app: str = Form(),
     host: str = Form(""),
-    network: Literal["lan", "internet"] = Form(),
+    network: db.Scope = Form(),
     grant: str = Form(""),
   ):
     web = network == "internet"
@@ -802,7 +806,7 @@ def build_admin(gw) -> FastAPI:
       return _routes_page(request, "Choose a current hostname and grant.", 400, web=web)
     try:
       gw.policy.set_network(
-        app, host, lan=not web, grant=db.NetworkGrant(grant) if grant else None
+        app, host, scope=network, grant=db.NetworkGrant(grant) if grant else None
       )
     except ValueError as e:
       return _routes_page(request, str(e), 400, web=web)
@@ -928,28 +932,39 @@ def build_admin(gw) -> FastAPI:
         request, "That domain account no longer exists.", 404
       )
     loaded_apps = routes.loaded()
-    grants = store.grants_of(aid)
-    have = {(g["app"], g["host"]) for g in grants}
+    by_host = collections.defaultdict(list)
+    for g in store.grants_of(aid):
+      by_host[g["host"], g["app"]].append(g)
     table = gw.policy.table
 
     # What a browser signed in as this account gets on one network, in words.
-    def reach(g, network):
-      locked = network is Network.INTERNET and bool(gw.lockdowns.left(g["app"]))
-      if why := gw.policy.access(g["app"], g["host"], network, locked):
+    def reach(app, host, network):
+      locked = network is Network.INTERNET and bool(gw.lockdowns.left(app))
+      if why := gw.policy.access(app, host, network, locked):
         return why.value
-      if gw.policy.browses(
-        g["app"], g["host"], lan=network is Network.LAN, account=aid
-      ):
-        return "Allowed"
-      return "No browser access"
+      grant = held(table, host, gw.policy.visitor(network, aid))
+      if grant.app_account:
+        return f"Sign in as {grant.app_account}"
+      return {Level.PASS: "Normal", Level.API: "App only", Level.NONE: "No access"}[
+        grant.level
+      ]
 
-    def notes(g):
-      keys = ((g["host"], aid), (g["host"], Network.LAN))
-      return [table.warnings[key] for key in keys if key in table.warnings]
-
-    grant_rows = [
-      (g, reach(g, Network.LAN), reach(g, Network.INTERNET), notes(g)) for g in grants
-    ]
+    grant_rows = []
+    for (host, app), saved in by_host.items():
+      notes = {
+        table.warnings[key]
+        for n in Network
+        for who in (aid, None)
+        if (key := (host, n, who)) in table.warnings
+      }
+      grant_rows.append(
+        (
+          saved,
+          reach(app, host, Network.LAN),
+          reach(app, host, Network.INTERNET),
+          sorted(notes),
+        )
+      )
     return _admin_page(
       request,
       "domain_account.html",
@@ -960,12 +975,12 @@ def build_admin(gw) -> FastAPI:
       error=error,
       domain_account=domain_account,
       grants=grant_rows,
-      ungranted=sorted(
+      targets=sorted(
         (
           (a, r)
           for a in loaded_apps.values()
           for r in a.routes.values()
-          if (a.id, r.host) not in have and store.signs_in(r.host)
+          if store.signs_in(r.host)
         ),
         key=lambda pair: pair[1].host,
       ),
@@ -1033,12 +1048,15 @@ def build_admin(gw) -> FastAPI:
     domain_account: int = Form(),
     target: str = Form(""),
     app_account: str = Form(""),
+    scope: db.Scope = Form(db.Scope.ANY),
   ):
     app, _, host = target.partition("/")
     try:
       if not store.domain_account(domain_account):
         raise ValueError("That domain account no longer exists.")
-      gw.policy.grant_account(app, host, domain_account, app_account.strip() or None)
+      gw.policy.grant_account(
+        app, host, domain_account, app_account.strip() or None, scope=scope
+      )
     except ValueError as e:
       return _domain_account_page(request, domain_account, str(e), 400)
     _did("granted", domain_account, f"host={host}", f"app={app}")
@@ -1046,9 +1064,12 @@ def build_admin(gw) -> FastAPI:
 
   @admin.post("/admin/grants/delete")
   async def delete_grant(
-    domain_account: int = Form(), app: str = Form(), host: str = Form()
+    domain_account: int = Form(),
+    app: str = Form(),
+    host: str = Form(),
+    scope: db.Scope = Form(db.Scope.ANY),
   ):
-    gw.policy.revoke_account(app, host, domain_account)
+    gw.policy.revoke_account(app, host, domain_account, scope=scope)
     _did("took a grant from", domain_account, f"app={app}", f"host={host}")
     return _done(f"{ACCOUNTS}/{domain_account}")
 

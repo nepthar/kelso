@@ -11,7 +11,7 @@
   {% if web and access.internet and app.id in lockdowns %}{% set _ = alerts.append("Locked down for " ~ lockdowns[app.id][1] ~ " more min.") %}{% endif %}
   {% if web and access.internet and sign_in_key in lockdowns %}{% set _ = alerts.append("Domain account sign-in is locked down.") %}{% endif %}
   {% if access.paused %}{% set _ = warnings.append("This route is paused.") %}{% endif %}
-  {% if not grants %}{% set _ = warnings.append("No grants: no one can get in with a domain account.") %}{% endif %}
+  {% if not grants %}{% set _ = warnings.append("No grants on this network. Currently no one can get in.") %}{% endif %}
   {% if web and access.internet and not internet_off and not reached and not problems %}
     {% set _ = warnings.append("nothing reaches it from the internet yet: connect a relay or web gateway in Settings") %}
   {% endif %}
@@ -66,7 +66,7 @@
     {% if web %}
     <th>Host</th><th>Status</th><th>Everyone on the internet</th><th>Internet</th>
     {% else %}
-    <th>Route</th><th>Status</th><th>Everyone on LAN</th><th>Host</th><th>Destination</th><th class="act"></th>
+    <th>Route</th><th>Status</th><th>Anyone</th><th>Host</th><th>Destination</th><th class="act"></th>
     {% endif %}
   </tr></thead>
   <tbody>
@@ -82,19 +82,23 @@
     <td class="name wrap">{{ route.name }}{% if route.desc %}<span class="sub">{{ route.desc }}</span>{% endif %}</td>
     {% endif %}
     {% if web %}<td class="hosts">{{ out("https://" ~ route.host ~ "/", route.host) }}</td>{% endif %}
-    <td class="route-health">{{ route_status(app, route, access, target in sign_in_helps or grant) }}</td>
+    <td class="route-health">{{ route_status(app, route, access, target in has_grant) }}</td>
     <td>
       {% if signs_in(target) %}
+      {% for scope, grant in ([("internet", grant)] if web else [("lan", grant), ("any", access.any_grant)]) %}
+      {% if not web %}<span class="sub">{{ "Local" if scope == "lan" else "Any network" }}</span>{% endif %}
       <form method="post" action="/admin/routes/network">
         <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="host" value="{{ target }}">
-        <input type="hidden" name="network" value="{{ 'internet' if web else 'lan' }}">
-        <select name="grant" aria-label="Everyone on {{ 'the internet' if web else 'LAN' }} · {{ target }}">
+        <input type="hidden" name="network" value="{{ scope }}">
+        <select name="grant" aria-label="Everyone on {{ scope }} · {{ target }}">
           <option value="">No grant</option>
           {% if paths.check or paths.open_paths or paths.login_paths or grant == 'api' %}<option value="api"{% if grant == 'api' %} selected{% endif %}>App API only</option>{% endif %}
-          <option value="pass"{% if grant == 'pass' %} selected{% endif %}>Pass through</option>
+          <option value="pass"{% if grant == 'pass' %} selected{% endif %}>Normal</option>
         </select>
         <button>Save</button>
       </form>
+      {% endfor %}
+      {% if web and access.any_grant %}<span class="sub">Any network also grants {{ "Normal" if access.any_grant == "pass" else "App only" }}. <a href="/admin/routes">Edit</a></span>{% endif %}
       {% else %}Secondary domain requires an alias{% endif %}
     </td>
     {% if web %}

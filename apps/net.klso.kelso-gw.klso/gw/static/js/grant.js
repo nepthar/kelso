@@ -7,8 +7,8 @@ if (form) {
     account.disabled = names === "-";
     if (account.disabled) account.value = "";
     note.textContent = account.disabled
-      ? `${chosen.text} cannot sign anyone in as an account. The grant just lets them in.`
-      : "Empty, the grant just lets them in, on to the app's own sign-in.";
+      ? `${chosen.text} cannot sign anyone in as an account. Normal access leaves sign-in to the app.`
+      : "Leave blank for Normal access, or enter an app account for automatic sign-in.";
     accounts.replaceChildren(...(account.disabled ? [] : names.split(",").filter(Boolean)).map((n) => new Option(n)));
   }
   app.addEventListener("change", showAccounts);

@@ -55,6 +55,12 @@ RESERVED_TOKEN_NAMES = {"kelso", "admin"}
 THIS_HOST = "this host"
 
 
+class Scope(StrEnum):
+  ANY = "any"
+  LAN = "lan"
+  INTERNET = "internet"
+
+
 class NetworkGrant(StrEnum):
   PASS = "pass"
   API = "api"
@@ -65,11 +71,13 @@ class Access(NamedTuple):
   internet: bool = False
   lan_grant: NetworkGrant | None = None
   internet_grant: NetworkGrant | None = None
+  any_grant: NetworkGrant | None = None
 
 
 class AuthResult(NamedTuple):
   account: int
   session: int
+  app_account: str | None
 
 
 def migrate(path=PATH):
@@ -142,6 +150,7 @@ class Store:
         bool(row["internet"]),
         NetworkGrant(row["lan_grant"]) if row["lan_grant"] else None,
         NetworkGrant(row["internet_grant"]) if row["internet_grant"] else None,
+        NetworkGrant(row["any_grant"]) if row["any_grant"] else None,
       )
       for row in self.q("SELECT * FROM access")
     }
@@ -333,10 +342,11 @@ class Store:
   def _set_access(self, app, host, access: Access):
     self.q(
       "INSERT INTO access"
-      " (app, host, paused, internet, lan_grant, internet_grant)"
-      " VALUES (?, ?, ?, ?, ?, ?)"
+      " (app, host, paused, internet, lan_grant, internet_grant, any_grant)"
+      " VALUES (?, ?, ?, ?, ?, ?, ?)"
       " ON CONFLICT(app, host) DO UPDATE SET paused=excluded.paused,"
       " internet=excluded.internet,"
+      " any_grant=excluded.any_grant,"
       " lan_grant=excluded.lan_grant, internet_grant=excluded.internet_grant",
       app,
       host,
@@ -346,14 +356,12 @@ class Store:
     # Pause and Internet are compiled into the policy table with the grants.
     self.grants_version += 1
 
-  def set_network_grant(self, app, host, *, lan, grant):
+  def set_network_grant(self, app, host, *, scope: Scope, grant):
     access = self._access.get((app, host))
     if access is None:
       raise ValueError("This hostname has no saved settings for this app.")
-    updated = (
-      access._replace(lan_grant=grant) if lan else access._replace(internet_grant=grant)
-    )
-    self._set_access(app, host, updated)
+    field = Scope(scope).value + "_grant"
+    self._set_access(app, host, access._replace(**{field: grant}))
     self.invalidate(host)
 
   def set_paused(self, app, host, paused: bool):
@@ -459,7 +467,9 @@ class Store:
     return [row for row in rows if self._live(row)]
 
   def grants_of(self, aid):
-    return self.q("SELECT * FROM account_grants WHERE account = ? ORDER BY host", aid)
+    return self.q(
+      "SELECT * FROM account_grants WHERE account = ? ORDER BY host, app, scope", aid
+    )
 
   # Unlike unlink_host_for, lets go of the app sessions too: the next sign-in
   # may be as another account, and must not carry on one of these.
@@ -537,7 +547,7 @@ class Store:
     if not token:
       return None
     row = self.one(
-      "SELECT h.visitor_session_id, h.expires, v.last_seen,"
+      "SELECT h.visitor_session_id, h.expires, h.app_account, v.last_seen,"
       " v.domain_account_id"
       " FROM host_links h"
       " JOIN visitor_sessions v ON v.id = h.visitor_session_id"
@@ -556,7 +566,9 @@ class Store:
       self.end_visitor_session(row["visitor_session_id"])
       return None
     self.touch_if_stale(row["visitor_session_id"], now)
-    return AuthResult(row["domain_account_id"], row["visitor_session_id"])
+    return AuthResult(
+      row["domain_account_id"], row["visitor_session_id"], row["app_account"]
+    )
 
   # Every way a visitor session ends comes here. Its app sessions are unlinked
   # for the sweep to end, not kept: SQLite can reuse the id.
@@ -603,7 +615,7 @@ class Store:
       for r in self.q("SELECT app, count(*) AS n FROM account_grants GROUP BY app")
     }
 
-  def link_host(self, sid, app, host, expires=None):
+  def link_host(self, sid, app, host, expires=None, app_account=None):
     token = secrets.token_urlsafe(32)
     with self._tx():
       self.q(
@@ -613,13 +625,14 @@ class Store:
         host,
       )
       self.q(
-        "INSERT INTO host_links (cookie_hash, visitor_session_id, app, host, expires)"
-        " VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO host_links (cookie_hash, visitor_session_id, app, host, expires, app_account)"
+        " VALUES (?, ?, ?, ?, ?, ?)",
         digest(token),
         sid,
         app,
         host,
         expires,
+        app_account,
       )
     return token
 
@@ -636,6 +649,18 @@ class Store:
     if not token:
       return None
     return self.one("SELECT * FROM host_links WHERE cookie_hash = ?", digest(token))
+
+  def unlink_other_identity(self, sid, app, host, app_account):
+    # A browser moving between networks may now sign in as someone else.
+    old = self.one(
+      "SELECT app_account FROM host_links WHERE visitor_session_id=? AND app=? AND host=?",
+      sid,
+      app,
+      host,
+    )
+    if old and old["app_account"] != app_account:
+      self.unlink_host_for(sid, app, host)
+      self.detach_app_session(sid, app, host)
 
   def app_session(self, sid, app, host):
     row = self.one(

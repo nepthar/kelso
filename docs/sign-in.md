@@ -272,8 +272,7 @@ lifts a lockdown.
 The gateway counts addresses in 4,096 bins, so some visitors share one and
 are limited together.
 
-Login paths are counted even with the app's sign-in off in the gateway, which
-then lets every path through.
+Anonymous login attempts count even when everyone has Normal access.
 
 ## A token the app vouches for
 
@@ -378,13 +377,56 @@ below decide for them.
 Pause blocks both networks. Internet access also requires the gateway and
 hostname Internet switches to allow it. These switches preserve the grants.
 
-Grants belong to a hostname and its owning app ID. Each network can have
-no grant, API only (declared open and login paths plus checked clients), or
-pass through (the app handles access). Personal grants work on
-either network when the hostname is available. Only a personal grant can
-sign the visitor in as an app account. If the app stops offering that
-account, the grant still allows pass through. A separate port published by
-the app bypasses these controls.
+### How a request gets in
+
+Grant **who** access to **hostname** over **network** as **access**.
+The full app ID must still own that hostname. A separately published port
+bypasses these checks.
+
+| Who | Network | Access |
+| --- | --- | --- |
+| Anyone, including signed-in visitors | Local, Internet or Any | App only or Normal |
+| A domain account | Local, Internet or Any | Normal or User (an app account) |
+
+Normal leaves sign-in to the app. User adds automatic sign-in on routes that
+support it. If the app stops offering the account, Normal remains. App only
+requires declared open paths, login paths or a token check. A TV authenticates
+to the app directly and cannot establish a domain account through its token.
+
+The gateway expands Any onto both networks when settings change. Grants add
+access. User includes Normal, which includes App only. Between two User grants,
+the one for the specific network wins. For example, John with User(alice) on
+Any and User(bob) on Local gets Bob at home and Alice on the internet.
+Domain Accounts shows both results beside the saved grants.
+
+```text
+Request for a hostname on Local or Internet
+|
++-- Is the host available on this network?
+|   No  -> Refuse (missing owner, disabled, paused, lockdown or no grants)
+|   Yes
+|
++-- What access does this visitor have here?
+    |
+    +-- User    -> Normal, plus automatic sign-in unless carrying an app token
+    +-- Normal  -> Pass through to the app
+    +-- App only
+    |   +-- Declared login path? -> Throttle, then pass without browser cookies
+    |   +-- Declared open path?  -> Pass without browser cookies
+    |   +-- App token?           -> Pass only if the app verifies it
+    |   +-- Otherwise            -> Try domain sign-in below
+    +-- None
+        |
+        +-- Signed out and a domain account could get in on this network?
+            Yes -> Send a navigating browser to Home to sign in
+            No  -> Refuse
+```
+
+Non-browser requests never receive the sign-in redirect. Every pass still
+checks ownership of Kelso-issued credentials. Anonymous login attempts are
+throttled even with Normal access. Declaring a login path does not expose it.
+For example, with only John's Internet grant, Jellyfin's
+`/Users/AuthenticateByName` stays behind domain sign-in.
 
 ## Not built yet
 

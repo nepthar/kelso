@@ -323,7 +323,7 @@ Seven pages
   told from the internet, and no rule applies to direct visitors; Live shows
   them as "LAN or internet".
 - **Local Routes** lists hostnames and controls LAN access. Pause stops both
-  networks. A network grant of **Pass through** leaves sign-in to the app.
+  networks. A grant of **Normal** leaves sign-in to the app.
   **App API only** allows the declared public and login paths and clients
   whose tokens the app validates. Removing the network grant leaves access
   through personal grants.
@@ -387,8 +387,10 @@ ssh key, which the other host must accept.
 A domain account can have a different grant for each hostname. A grant
 can let Johnny through to Jellyfin's own sign-in or automatically sign him
 in as the app account `family`. If that app account becomes unavailable,
-Johnny still has pass through. Personal grants apply on either network
-where the route is enabled.
+Johnny still has Normal access. Choose Local, Internet or Any network.
+A specific network wins when two grants name different app accounts.
+Domain Accounts shows the [effective access](../../docs/sign-in.md#how-a-request-gets-in)
+for each network.
 
 With kind `header` the gateway sends the app's headers on every request.
 With kind `session` it asks the app's host to start an app session for

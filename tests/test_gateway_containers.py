@@ -261,7 +261,7 @@ def test_a_gateway_and_relay_serve_home_and_the_internet(tmp_path, request):
     RouteSpec(AppID("net.klso.open"), 8080, "kiosk-open", "example.com", name="kiosk")
   )
   # At home, before there is a relay.
-  assert w.status("laptop", "kiosk-open.example.com") in (302, 401)
+  assert w.status("laptop", "kiosk-open.example.com") == 403
   assert w.status("laptop", "open.example.com") == 200
   code, _, body = w.visit("laptop", "lan.example.com", "/x%20y?q=1")
   assert code == 200, body
@@ -269,7 +269,7 @@ def test_a_gateway_and_relay_serve_home_and_the_internet(tmp_path, request):
   # Every hostname goes through the same path checks.
   assert w.status("laptop", "gated.example.com", "/x%2Fy") == 400
   assert w.status("laptop", "lan.example.com", "/x%2Fy") == 400
-  assert w.status("laptop", "gated.example.com") in (302, 401)
+  assert w.status("laptop", "gated.example.com") == 403
 
   first = w.run_relay()
   w.post("/admin/settings/relay", address=f"{w.relay}:43010")
@@ -282,7 +282,7 @@ def test_a_gateway_and_relay_serve_home_and_the_internet(tmp_path, request):
   code, _, body = w.visit("stranger", "open.example.com")
   # A private address from the relay never reaches an app, which might trust it.
   assert json.loads(body)["headers"]["X-Forwarded-For"] == "192.0.0.8"
-  assert w.status("stranger", "gated.example.com") in (302, 401)
+  assert w.status("stranger", "gated.example.com") == 403
   assert w.status("stranger", "lan.example.com") == 0
   code, headers, _ = w.visit("stranger", "open.example.com", "/a", port=80)
   assert code in (301, 302, 308)

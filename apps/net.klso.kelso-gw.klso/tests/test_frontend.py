@@ -70,7 +70,7 @@ def test_the_controller_sees_every_path_even_without_login_paths(
     "kelso",
   )
   gateway.store.set_network_grant(
-    "net.klso.wiki", "wiki.example.com", lan=True, grant="pass"
+    "net.klso.wiki", "wiki.example.com", scope="lan", grant="pass"
   )
   gateway.store.set_internet("net.klso.wiki", "wiki.example.com", internet)
   asyncio.run(gateway.push())

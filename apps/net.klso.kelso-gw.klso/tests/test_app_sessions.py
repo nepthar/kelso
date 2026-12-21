@@ -4,7 +4,7 @@ import time
 import pytest
 from conftest import new_visitor
 from test_domain_accounts import HEADERS, PASSWORD, post
-from test_visitor import AUTH, asked, forward_auth, state_cookie
+from test_visitor import AUTH, INTERNET, asked, forward_auth, state_cookie
 
 STORAGE = "net.klso.demo-login-storage"
 HOST = "storage.example.com"
@@ -661,7 +661,7 @@ def test_logout_blocks_app_credentials_before_cleanup(gateway, visitor, kelsod, 
   kelsod["start"]["cookies"] = {"app": "bound"}
   callback = link(visitor)
   cookie = f"{HOST_COOKIE}={callback.cookies[HOST_COOKIE]}"
-  gateway.policy.set_network(STORAGE, HOST, lan=True, grant=grant)
+  gateway.policy.set_network(STORAGE, HOST, scope="lan", grant=grant)
   gateway.checks._probe = lambda *args: 200
 
   def request(value, browser="", query=False):
@@ -691,3 +691,42 @@ def test_logout_blocks_app_credentials_before_cleanup(gateway, visitor, kelsod, 
   kelsod["end_fails"] = False
   asyncio.run(gateway.sessions.sweep())
   assert not gateway.store.credential_owners()
+
+
+def test_switch_networks_does_not_carry_the_other_app_identity(
+  gateway, visitor, kelsod
+):
+  aid = add_johnny(gateway)
+  gateway.policy.grant_account(STORAGE, HOST, aid, "bob", scope="lan")
+  gateway.store.set_internet(STORAGE, HOST, True)
+  kelsod["start"]["session_token"] = "bob-token"
+  old = link(visitor)
+  assert starts(kelsod)[0]["app_account"] == "bob"
+  cookie = f"{HOST_COOKIE}={old.cookies[HOST_COOKIE]}"
+  headers = {
+    "cookie": cookie,
+    "x-forwarded-host": HOST,
+    "authorization": "Bearer bob-token",
+  }
+  assert (
+    visitor.get("http://main:8000/forward-auth", headers=headers).status_code == 200
+  )
+  visitor.headers.update(INTERNET)
+  assert (
+    visitor.get(
+      f"https://{HOST}/.kelso/handoff.json", headers={"cookie": cookie}
+    ).status_code
+    == 403
+  )
+  assert (
+    visitor.get("http://main:8000/forward-auth", headers=headers).status_code == 401
+  )
+  kelsod["start"]["session_token"] = "alice-token"
+  new = relink(visitor, forward_auth(visitor, HOST, cookie))
+  first, second = starts(kelsod)
+  assert second["app_account"] == "alice"
+  assert first["app_session_id"] != second["app_session_id"]
+  headers["cookie"] = f"{HOST_COOKIE}={new.cookies[HOST_COOKIE]}"
+  assert (
+    visitor.get("http://main:8000/forward-auth", headers=headers).status_code == 401
+  )

@@ -189,14 +189,13 @@ def test_forms_from_another_site_are_refused(gateway, visitor):
   assert len(gateway.store.domain_account_sessions(uid)) == 1
 
 
-def test_a_sign_in_whose_session_ended_starts_again(gateway, visitor):
+def test_disabling_the_only_account_closes_the_host_during_sign_in(gateway, visitor):
   uid = add_johnny(gateway)
   start = forward_auth(visitor, MEALIE_HOST)
   sent = sign_in(visitor, **asked(start))
   gateway.store.set_active(uid, False)
   again = visitor.get(sent.headers["location"], headers={"cookie": state_cookie(start)})
-  assert again.status_code == 302
-  assert again.headers["location"].startswith(f"{AUTH}/sign-in?")
+  assert again.status_code == 403
 
 
 def check(gw, username, password):
@@ -243,11 +242,17 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
   granted = admin.post("/admin/grants", data=grant | {"app_account": "family"})
   assert granted.status_code == 303
   assert [dict(g) for g in gateway.store.grants_of(uid)] == [
-    {"account": uid, "app": MEALIE, "host": MEALIE_HOST, "app_account": "family"}
+    {
+      "account": uid,
+      "app": MEALIE,
+      "host": MEALIE_HOST,
+      "app_account": "family",
+      "scope": "any",
+    }
   ]
   page = check_page(admin, f"/admin/domain-accounts/{uid}").text
   assert "js/grant.js" in page
-  assert "LAN · Allowed" in page and "new-password" not in page
+  assert "LAN · Sign in as family" in page and "new-password" not in page
 
   sign_in(visitor, password=first)
   assert len(gateway.store.domain_account_sessions(uid)) == 1
@@ -413,9 +418,7 @@ def test_an_app_card_opens_main_or_the_only_route_the_account_can_use(
 def test_an_app_account_is_not_sent_when_the_auth_gateway_is_off(gateway):
   add_mealie(gateway, auth=False)
   app = gateway.routes.loaded()[MEALIE]
-  card = app_card(
-    app, lambda app, host: gateway.policy.browses(app, host, lan=True)
-  )
+  card = app_card(app, lambda app, host: gateway.policy.browses(app, host, lan=True))
   assert card.opens.url == f"https://{MEALIE_HOST}/" and card.opens.app_account is None
 
 
@@ -509,13 +512,13 @@ def test_visitor_cards_only_link_to_published_hosts_on_the_internet(gateway):
   app = gateway.routes.loaded()["a.b.notes"]
 
   def card_for(lan):
-    return app_card(
-      app, lambda app, host: gateway.policy.browses(app, host, lan=lan)
-    )
+    return app_card(app, lambda app, host: gateway.policy.browses(app, host, lan=lan))
 
   for host in app.routes:
     for lan in (True, False):
-      gateway.policy.set_network(app.id, host, lan=lan, grant=db.NetworkGrant.PASS)
+      gateway.policy.set_network(
+        app.id, host, scope="lan" if lan else "internet", grant=db.NetworkGrant.PASS
+      )
   assert card_for(False) is None
   store.set_internet(app.id, "notes.example.com", True)
   card = card_for(False)

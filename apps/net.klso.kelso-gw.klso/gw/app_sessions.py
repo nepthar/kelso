@@ -122,6 +122,7 @@ class AppSessions:
     sign_in = route.sign_in
     started: dict = {}
     asid = ""
+    self._store.unlink_other_identity(sid, app.id, host, app_account)
     existed = bool(self._store.app_session(sid, app.id, host))
     try:
       if app_account:
@@ -172,7 +173,7 @@ class AppSessions:
         self._store.detach_app_session(sid, app.id, host)
     expires_in = started.get("expires_in")
     token = self._store.link_host(
-      sid, app.id, host, expires_in and time.time() + expires_in
+      sid, app.id, host, expires_in and time.time() + expires_in, app_account
     )
     if storage := started.get("local_storage"):
       now = time.time()

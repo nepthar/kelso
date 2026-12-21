@@ -1,6 +1,6 @@
 """Store hostname grants and compile them for the gateway and admin pages."""
 
-from db import NetworkGrant
+from db import NetworkGrant, Scope
 from policy import (
   AccountGrant,
   AliasFacts,
@@ -8,6 +8,7 @@ from policy import (
   Closed,
   Facts,
   HostFacts,
+  Level,
   Network,
   Pass,
   Table,
@@ -16,6 +17,7 @@ from policy import (
   account_problem,
   authorize,
   build,
+  held,
   supports_api,
 )
 
@@ -65,7 +67,9 @@ class Policy:
       },
       accounts={r["id"] for r in q("SELECT id FROM domain_accounts WHERE active")},
       account_grants=[
-        AccountGrant(r["app"], r["host"], r["account"], r["app_account"])
+        AccountGrant(
+          r["app"], r["host"], r["account"], r["app_account"], Scope(r["scope"])
+        )
         for r in q("SELECT * FROM account_grants")
       ],
       aliases={
@@ -112,6 +116,9 @@ class Policy:
     known = account if account in self.table.accounts else None
     return Visitor(network, known, token)
 
+  def identity(self, host, visitor):
+    return held(self.table, host, visitor).app_account
+
   # Step two.
   def authorize(self, host, visitor: Visitor, open_path=False) -> Authorization:
     return authorize(self.table, host, visitor, open_path)
@@ -139,44 +146,49 @@ class Policy:
       )
     return sign_in
 
-  def grant_account(self, app, host, account, app_account=None):
+  def grant_account(
+    self, app, host, account, app_account=None, *, scope: Scope = Scope.ANY
+  ):
+    scope = Scope(scope)
     sign_in = self._require_primary(app, host)
     if app_account is not None and (problem := account_problem(sign_in, app_account)):
       raise ValueError(problem)
     self._write(
-      "INSERT INTO account_grants VALUES (?, ?, ?, ?)"
-      " ON CONFLICT(app, host, account) DO UPDATE SET app_account=excluded.app_account",
+      "INSERT INTO account_grants VALUES (?, ?, ?, ?, ?)"
+      " ON CONFLICT(app, host, account, scope) DO UPDATE SET app_account=excluded.app_account",
       app,
       host,
       account,
       app_account,
+      scope,
     )
 
     self.store.end_host_links(app, host, account)
 
-  def revoke_account(self, app, host, account):
+  def revoke_account(self, app, host, account, *, scope: Scope = Scope.ANY):
     self._write(
-      "DELETE FROM account_grants WHERE app=? AND host=? AND account=?",
+      "DELETE FROM account_grants WHERE app=? AND host=? AND account=? AND scope=?",
       app,
       host,
       account,
+      scope,
     )
 
     self.store.end_host_links(app, host, account)
 
-  def set_network(self, app, host, *, lan: bool, grant: NetworkGrant | None):
+  def set_network(self, app, host, *, scope: Scope, grant: NetworkGrant | None):
     if grant is not None:
       sign_in = self._require_primary(app, host)
       grant = NetworkGrant(grant)
       if grant == NetworkGrant.API and not supports_api(sign_in):
         raise ValueError("This route does not declare an API.")
-    self.store.set_network_grant(app, host, lan=lan, grant=grant)
+    self.store.set_network_grant(app, host, scope=scope, grant=grant)
 
   def add_alias(self, host, app, target):
     self._require_primary(app, target)
     if not self._alias_host(host) or self.alias_target(host):
       raise ValueError("Choose an unused hostname on a secondary domain.")
-    if self.store.access(app, target).internet_grant != NetworkGrant.PASS:
+    if held(self.table, target, Visitor(Network.INTERNET)).level != Level.PASS:
       raise ValueError(
         "Grant Everyone on the internet pass through on the target first."
       )

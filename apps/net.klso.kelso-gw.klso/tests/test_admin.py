@@ -232,7 +232,7 @@ def test_grant_status_tracks_the_hostname(gateway, admin):
   def page():
     return check_page(admin, f"/admin/domain-accounts/{uid}").text
 
-  assert "LAN · Allowed" in page()
+  assert "LAN · Sign in as family" in page()
   gateway.store.set_paused("net.klso.mealie", MEALIE_HOST, True)
   assert "LAN · paused" in page()
   gateway.store.delete_route(MEALIE_HOST)
@@ -370,7 +370,7 @@ def test_route_api_auth_crud_and_conflicts(gateway, api, admin):
     "entry_path": "",
   }
   gateway.store.set_network_grant(
-    "net.klso.mealie", "mealie.example.com", lan=True, grant="pass"
+    "net.klso.mealie", "mealie.example.com", scope="lan", grant="pass"
   )
   assert api.put("/api/routes/mealie.example.com", json=payload).status_code == 200
   assert gateway.kelsod.sign_in_cache == {}
@@ -431,7 +431,7 @@ def test_admin_adds_and_deletes_a_route_to_another_host(
   assert taken.status_code == 409
 
   gateway.store.set_network_grant(
-    "route:tv.media", "tv.media.example.com", lan=True, grant="pass"
+    "route:tv.media", "tv.media.example.com", scope="lan", grant="pass"
   )
   assert (
     admin.post(
@@ -460,7 +460,7 @@ def test_distinct_hosts_have_independent_controls(gateway, admin, fake_frontend)
     "Serve kiosk mode",
   )
   local = check_page(admin, "/admin/routes").text
-  assert local.count('action="/admin/routes/network"') == 2
+  assert local.count('action="/admin/routes/network"') == 4
   assert local.count('action="/admin/routes/paused"') == 2
   assert "rowspan" not in local and local.count('class="app-icon"') == 2
   assert "Serve kiosk mode" in local and "/admin/routes/delete" not in local
@@ -1212,7 +1212,7 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend, fake
   gateway.store.set_internet("net.klso.mealie", "mealie.example.com", True)
   gateway.store.set_internet("net.klso.wiki", "wiki.example.com", True)
   gateway.policy.set_network(
-    "net.klso.mealie", MEALIE_HOST, lan=False, grant=db.NetworkGrant.PASS
+    "net.klso.mealie", MEALIE_HOST, scope="internet", grant=db.NetworkGrant.PASS
   )
   routes = admin.get("/admin/web-routes").text
   assert routes.count("<p>nothing reaches it from the internet yet") == 2
@@ -1533,7 +1533,7 @@ def test_a_second_domain_serves_only_aliases_and_goes_only_when_empty(
     return admin.post("/admin/domains/delete", data={"name": name})
 
   gateway.policy.set_network(
-    "net.klso.mealie", MEALIE_HOST, lan=False, grant=db.NetworkGrant.PASS
+    "net.klso.mealie", MEALIE_HOST, scope="internet", grant=db.NetworkGrant.PASS
   )
   gateway.policy.add_alias("mealie.other.org", "net.klso.mealie", MEALIE_HOST)
   assert remove("other.org").status_code == 400
@@ -1810,3 +1810,22 @@ def test_connectors_sit_under_the_sign_in_domain_whatever_the_sign_in_host(gatew
     {},
   )
   assert doc["connectors"][0]["server_name"] == "kabc.example.com"
+
+
+def test_account_page_shows_which_identity_wins_on_each_network(gateway, admin):
+  uid = setup_mealie(gateway)
+  gateway.store.set_internet("net.klso.mealie", MEALIE_HOST, True)
+  data = {
+    "domain_account": uid,
+    "scope": "lan",
+    "app": "net.klso.mealie",
+    "host": MEALIE_HOST,
+  }
+  grant = dict(data, target=f"net.klso.mealie/{MEALIE_HOST}", app_account="steve")
+  assert admin.post("/admin/grants", data=grant).status_code == 303
+  url = f"/admin/domain-accounts/{uid}"
+  page = check_page(admin, url).text
+  assert "LAN · Sign in as steve" in page
+  assert "Internet · Sign in as family" in page
+  assert admin.post("/admin/grants/delete", data=data).status_code == 303
+  assert "LAN · Sign in as family" in check_page(admin, url).text

@@ -80,7 +80,7 @@ for name, auth, internet, sign_in in (
     gw.policy.set_network(
       app,
       f"{name}.example.com",
-      lan=lan,
+      scope="lan" if lan else "internet",
       grant=db.NetworkGrant.API if auth else db.NetworkGrant.PASS,
     )
   gw.store.set_internet(app, f"{name}.example.com", internet)

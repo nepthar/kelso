@@ -146,7 +146,11 @@ JELLYFIN = {
   "login_paths": ["/users/authenticatebyname"],
 }
 route("jellyfin", "net.klso.jellyfin", MEALIE | JELLYFIN)
-route("photos", "net.klso.immich")
+route(
+  "photos",
+  "net.klso.immich",
+  {"open_paths": ["/api/"], "login_paths": ["/api/auth/login"]},
+)
 route("jrnl", "sh.parker.jrnl", desc="A journal", domain="parker.example")
 route("notes", "sh.parker.notes", desc="Read and write notes")
 route("admin-notes", "sh.parker.notes", name="admin", desc="Manage users and settings")
@@ -154,9 +158,11 @@ route("media", "net.klso.demo-media", name="main", desc="TV shows and movies")
 route("music-media", "net.klso.demo-media", name="music", desc="Music library")
 route("paperless", "net.klso.paperless", MEALIE | {"accounts": ["admin"]})
 route("tv.media", "route:tv.media", made_by="admin", address="10.0.0.20")
-store.set_network_grant("sh.parker.notes", "notes.example.com", lan=True, grant="pass")
 store.set_network_grant(
-  "route:tv.media", "tv.media.example.com", lan=True, grant="pass"
+  "sh.parker.notes", "notes.example.com", scope="lan", grant="pass"
+)
+store.set_network_grant(
+  "route:tv.media", "tv.media.example.com", scope="lan", grant="pass"
 )
 store.set_paused("sh.parker.notes", "admin-notes.example.com", True)
 # No frontend says where a visitor is, so every one is from the internet.
@@ -179,8 +185,16 @@ store.set_active(
   asyncio.run(store.check_domain_account("grandpa", "preview-password"))["id"], False
 )
 gw.policy.grant_account("net.klso.mealie", "mealie.example.com", johnny, "steve")
+gw.policy.grant_account(
+  "net.klso.mealie", "mealie.example.com", johnny, "family", scope="lan"
+)
+gw.policy.set_network(
+  "net.klso.immich", "photos.example.com", scope="internet", grant="api"
+)
 gw.policy.grant_account("net.klso.jellyfin", "jellyfin.example.com", johnny, "family")
-gw.policy.grant_account("net.klso.immich", "photos.example.com", johnny, None)
+gw.policy.grant_account(
+  "net.klso.immich", "photos.example.com", johnny, None, scope="lan"
+)
 gw.policy.grant_account("sh.parker.notes", "notes.example.com", johnny, None)
 gw.policy.grant_account("net.klso.demo-media", "media.example.com", johnny, None)
 gw.policy.grant_account("net.klso.paperless", "paperless.example.com", johnny, "admin")
