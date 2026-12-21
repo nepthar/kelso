@@ -57,6 +57,7 @@ THIS_HOST = "this host"
 
 class NetworkGrant(StrEnum):
   PASS = "pass"
+  API = "api"
 
 
 class Access(NamedTuple):
@@ -65,6 +66,7 @@ class Access(NamedTuple):
   internet: bool = False
   internet_open: bool = False
   lan_grant: NetworkGrant | None = None
+  internet_grant: NetworkGrant | None = None
 
 
 class AuthResult(NamedTuple):
@@ -99,6 +101,7 @@ class Store:
     self._conn: sqlite3.Connection | None = None
     # RouteCache compares this; bump it on any route or app change.
     self.routes_version = 0
+    self.grants_version = 0
     self.settings: dict = dict(DEFAULTS)
     self._access: dict[tuple[str, str], Access] = {}
     self._domains: dict[str, str] = {}
@@ -116,6 +119,7 @@ class Store:
     if self._conn is not None:
       self._conn.close()
     self.routes_version += 1
+    self.grants_version += 1
     # Used by one thread at a time: the event loop, or a test's thread.
     self._conn = sqlite3.connect(
       self.path, isolation_level=None, check_same_thread=False
@@ -133,6 +137,7 @@ class Store:
         bool(row["internet"]),
         bool(row["internet_open"]),
         NetworkGrant(row["lan_grant"]) if row["lan_grant"] else None,
+        NetworkGrant(row["internet_grant"]) if row["internet_grant"] else None,
       )
       for row in self.q("SELECT * FROM access")
     }
@@ -315,14 +320,26 @@ class Store:
 
   def _set_access(self, app, host, access: Access):
     self.q(
-      "INSERT OR REPLACE INTO access"
-      " (app, host, auth, paused, internet, internet_open, lan_grant)"
-      " VALUES (?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO access"
+      " (app, host, auth, paused, internet, internet_open, lan_grant, internet_grant)"
+      " VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+      " ON CONFLICT(app, host) DO UPDATE SET auth=excluded.auth, paused=excluded.paused,"
+      " internet=excluded.internet, internet_open=excluded.internet_open,"
+      " lan_grant=excluded.lan_grant, internet_grant=excluded.internet_grant",
       app,
       host,
       *access,
     )
     self._access[app, host] = access
+
+  def set_network_grant(self, app, host, *, lan, grant):
+    access = self._access.get((app, host))
+    if access is None:
+      raise ValueError("This hostname has no saved settings for this app.")
+    updated = (
+      access._replace(lan_grant=grant) if lan else access._replace(internet_grant=grant)
+    )
+    self._set_access(app, host, updated)
 
   def set_auth(self, app, host, on: bool):
     with self._tx():
@@ -364,6 +381,7 @@ class Store:
       self.end_app_sign_ins(app)
       self.q("DELETE FROM grants WHERE app = ?", app)
       self.q("DELETE FROM access WHERE app = ?", app)
+      self.grants_version += 1
       self.q("DELETE FROM app_sessions WHERE app = ?", app)
       for key in list(self._access):
         if key[0] == app:
@@ -395,6 +413,7 @@ class Store:
       " VALUES (?, ?, ?, ?, ?)",
       (username, name, salt, hashed, time.time()),
     )
+    self.grants_version += 1
     return cur.lastrowid
 
   async def check_domain_account(self, username, password):
@@ -433,6 +452,7 @@ class Store:
   def set_active(self, aid, active):
     with self._tx():
       self.q("UPDATE domain_accounts SET active = ? WHERE id = ?", int(active), aid)
+      self.grants_version += 1
       if not active:
         self.end_domain_account_sessions(aid)
 
@@ -440,6 +460,7 @@ class Store:
     with self._tx():
       self.end_domain_account_sessions(aid)
       self.q("DELETE FROM domain_accounts WHERE id = ?", aid)
+      self.grants_version += 1
 
   def domain_account_sessions(self, aid):
     rows = self.q(
