@@ -227,6 +227,9 @@ func TestRulesBlockOnlyInternetVisitors(t *testing.T) {
 		t.Errorf("totals %v", rows)
 	}
 
+	if n := len(h.main.take()); n != 0 {
+		t.Errorf("blocked requests reached the controller %d times", n)
+	}
 	if resp, _ := h.get("https://open.example.com/lan"); resp.StatusCode != 200 {
 		t.Errorf("a LAN visitor: %d", resp.StatusCode)
 	}
@@ -236,8 +239,8 @@ func TestRulesBlockOnlyInternetVisitors(t *testing.T) {
 	if n := len(h.echo.take()) + len(h.adminSrv.take()); n != 2 {
 		t.Errorf("%d requests reached the app and the admin page, want 2", n)
 	}
-	if n := len(h.main.take()); n != 0 {
-		t.Errorf("a blocked request reached /forward-auth or the controller %d times", n)
+	if auth := one(t, h.main); auth.Server != "auth" || headerValue(auth.Headers, "X-Forwarded-URI") != "/lan" {
+		t.Errorf("unexpected authorization: %v", auth)
 	}
 
 	h.mustPush(h.webDoc(ruleDoc{ID: "r-soon", When: everything, ExpiresAt: new(time.Now().Add(300 * time.Millisecond))}))
@@ -657,6 +660,34 @@ func TestAnAddressIsTurnedAway(t *testing.T) {
 	}
 	if resp, _ := h.get("https://open.example.com/"); resp.StatusCode != 200 {
 		t.Errorf("the LAN: %d", resp.StatusCode)
+	}
+}
+
+func TestInactiveAddressOnLAN(t *testing.T) {
+	h := newHarness(t)
+	doc := h.baseline()
+	doc.Hosts[1].Blocked = true
+	h.mustPush(doc)
+	resp, body := h.get("https://open.example.com/", "Accept", "text/html")
+	if resp.StatusCode != 403 || body != "This address is not active.\n" || len(h.main.take())+len(h.echo.take()) != 0 {
+		t.Fatalf("blocked address: %d %q", resp.StatusCode, body)
+	}
+}
+
+func TestPausedIsRefusedHere(t *testing.T) {
+	h := newHarness(t)
+	h.mustPush(h.baseline())
+	for _, c := range []struct{ path, accept, want string }{
+		{"/", "", ""},
+		{"/", "text/html", pausedPage + "\n"},
+		{"/.kelso/open", "text/html", pausedPage + "\n"},
+	} {
+		if resp, body := h.get("https://paused.example.com"+c.path, "Accept", c.accept); resp.StatusCode != 403 || body != c.want {
+			t.Errorf("%s accepting %q: %d %q", c.path, c.accept, resp.StatusCode, body)
+		}
+	}
+	if n := len(h.main.take()) + len(h.echo.take()); n != 0 {
+		t.Errorf("%d requests reached the controller or an app", n)
 	}
 }
 

@@ -6,11 +6,12 @@ import asyncio
 import hmac
 import logging
 import math
+import re
 import string
 import time
 from enum import Enum
 from typing import NamedTuple
-from urllib.parse import quote, urlsplit
+from urllib.parse import parse_qsl, quote, urlsplit
 
 import db
 
@@ -37,10 +38,6 @@ class LinkResult(NamedTuple):
   detail: str = ""
 
 
-def _app_account(sign_in: apps.SignIn, grant) -> str | None:
-  return grant["app_account"] if sign_in.signs_in_as_account else None
-
-
 def _landing(entry_path: str | None, ret: str) -> str:
   if not entry_path:
     return ret
@@ -57,6 +54,7 @@ class AppSessions:
   def __init__(self, store: db.Store, kelsod: apps.Kelsod):
     self._store = store
     self._kelsod = kelsod
+    self._owners = store.credential_owners()
     self._locks: dict[str, asyncio.Lock] = {}
     self._ended = asyncio.Event()
     # When each last failed to end.
@@ -67,28 +65,64 @@ class AppSessions:
     return self._locks.setdefault(app_id, asyncio.Lock())
 
   def wake(self) -> None:
+    for key in list(self._handoffs):
+      if not self._store.one("SELECT 1 FROM host_links WHERE cookie_hash=?", key):
+        del self._handoffs[key]
     self._ended.set()
 
-  async def link(
-    self, app: apps.App, host: str, sid: int, cookie_hash: str, grant, ret: str
-  ) -> LinkResult:
-    app_account = _app_account(app.routes[host].sign_in, grant)
+  def owns_credentials(self, app, host, session, headers, uri, cookies):
+    """A Kelso-issued credential can only travel with its live browser link."""
+    if not self._owners:
+      return True
+    # Inspect every forwarded occurrence, even when two paths set the same name.
+    values = []
+    for part in cookies.split(";"):
+      name, sep, value = part.partition("=")
+      if sep:
+        value = value.strip().strip('"')
+        values.append(f"cookie:{name.strip()}={value}")
+    values.extend("token:" + value for _, value in parse_qsl(urlsplit(uri).query))
+    # A bare token, a bearer credential or an Authorization parameter
+    # (e.g. MediaBrowser Token="..."). Include repeated header fields.
+    for name, value in headers.items():
+      if name.lower() == "cookie":
+        continue
+      values.append("token:" + value.strip())
+      if name.lower().endswith("authorization"):
+        values.extend("token:" + part for part in re.findall(r'[^,\s"=]+=*', value))
+    owners = {self._owners.get(db.digest(value)) for value in values}
+    owners.discard(None)
+    return not owners or (
+      session is not None and owners == {self._store.app_session(session, app, host)}
+    )
+
+  async def link(self, app, host, session, admitted, ret, current) -> LinkResult:
+    sid = session["id"]
+
+    def still_allowed():
+      live = self._store.visitor_session_by_id(sid)
+      if not live or not hmac.compare_digest(
+        live["cookie_hash"], session["cookie_hash"]
+      ):
+        return False
+      # The pass this link was started under, with the same app account.
+      return current() == admitted
+
     async with self._lock(app.id):
-      return await self._link_locked(app, host, sid, cookie_hash, app_account, ret)
+      if not still_allowed():
+        return LinkResult(Link.SIGN_IN_AGAIN)
+      return await self._link_locked(
+        app, host, sid, admitted.app_account, ret, still_allowed
+      )
 
   async def _link_locked(
-    self,
-    app: apps.App,
-    host: str,
-    sid: int,
-    cookie_hash: str,
-    app_account: str | None,
-    ret: str,
+    self, app, host, sid, app_account, ret, still_allowed
   ) -> LinkResult:
     route = app.routes[host]
     sign_in = route.sign_in
     started: dict = {}
     asid = ""
+    self._store.unlink_other_identity(sid, app.id, host, app_account)
     existed = bool(self._store.app_session(sid, app.id, host))
     try:
       if app_account:
@@ -116,18 +150,21 @@ class AppSessions:
       return LinkResult(Link.ERROR, detail=str(e))
     # The sign-in can end or change while the host answers; then the sweep ends
     # what was started.
-    session = self._store.visitor_session_by_id(sid)
-    if session and not hmac.compare_digest(session["cookie_hash"], cookie_hash):
-      session = None
-    current = session and self._store.grant_for(session, app.id)
     detached = asid and self._store.app_session(sid, app.id, host) != asid
-    if (
-      not current
-      or _app_account(sign_in, current) != app_account
-      or detached
-      or not self._store.access(app.id, host).auth
-    ):
+    if detached or not still_allowed():
+      if asid and not detached:
+        self._store.detach_app_session(sid, app.id, host)
       return LinkResult(Link.SIGN_IN_AGAIN)
+    if asid and started.get("session"):
+      values = [
+        f"cookie:{name}={value}"
+        for name, value in started.get("cookies", {}).items()
+        if value
+      ]
+      if token := started.get("session_token"):
+        values.append("token:" + token)
+      self._store.bind_credentials(asid, values)
+      self._owners = self._store.credential_owners()
     # An app session this link does not carry on is the sweep's to end.
     if not started.get("session"):
       if not existed and asid:
@@ -136,7 +173,7 @@ class AppSessions:
         self._store.detach_app_session(sid, app.id, host)
     expires_in = started.get("expires_in")
     token = self._store.link_host(
-      sid, app.id, host, expires_in and time.time() + expires_in
+      sid, app.id, host, expires_in and time.time() + expires_in, app_account
     )
     if storage := started.get("local_storage"):
       now = time.time()
@@ -176,6 +213,7 @@ class AppSessions:
           break
         self._end_failed.pop(asid, None)
         self._store.delete_app_session(asid)
+        self._owners = self._store.credential_owners()
 
   async def sweep(self) -> None:
     self._store.end_dead_visitor_sessions()

@@ -4,7 +4,7 @@
 {% set d = domain_account %}
 {% block headnote %}{{ d.name }}{% endblock %}
 {% block toolbar %}
-{% if ungranted %}{{ command_dialog("Add grant", "grant-dialog", "plus-box-outline") }}{% endif %}
+{% if targets %}{{ command_dialog("Add grant", "grant-dialog", "plus-box-outline") }}{% endif %}
 {{ active_form(d, "/admin/domain-accounts/" ~ d.id, ribbon=true) }}
 {{ delete_form(d, ribbon=true) }}
 {% endblock %}
@@ -25,21 +25,22 @@
 </div>
 {% endcall %}
 
-{% call card("Grants", note="Each lets " ~ d.username ~ " open one app, as an account inside it") %}
+{% call card("Grants", note="Effective access includes grants to anyone. A network-specific sign-in wins over Any.") %}
 {% if grants %}
 <div class="scroll"><table>
-  <thead><tr><th>Can open</th><th>Signed in as</th><th>Status</th><th class="act"></th></tr></thead>
+  <thead><tr><th>Hostname</th><th>Saved grant</th><th>Effective access</th><th class="act"></th></tr></thead>
   <tbody>
-  {% for g, app, protected in grants %}
+  {% for saved, lan, internet, notes in grants %}
+  {% for g in saved %}
   <tr>
-    <td class="name">{{ app.name if app else g.app }}</td>
-    <td>{% if g.app_account %}<span class="mono">{{ g.app_account }}</span>{% else %}<span class="muted">no one: the app's own sign-in</span>{% endif %}</td>
-    <td>{% if protected %}{{ status("ok", "ok") }}{% if protected | length < app.routes | length %}<div class="sub">Protected: {{ protected | join(", ") }}</div>{% endif %}
-      {% elif not app %}{{ status("unused", "danger") }} <a class="sub" href="/admin/routes">app no longer routed</a>
-      {% else %}{{ status("unused", "attention") }} <a class="sub" href="/admin/routes">auth gateway is off: anyone gets in</a>{% endif %}</td>
-    <td class="act"><form method="post" action="/admin/grants/delete" data-confirm="Take {{ app.name if app else g.app }} away from {{ d.username }}?">
-      <input type="hidden" name="domain_account" value="{{ d.id }}"><input type="hidden" name="app" value="{{ g.app }}">{{ icon_button("Remove grant", "delete-outline", danger=true, submit=true) }}</form></td>
+    {% if loop.first %}<td class="name" rowspan="{{ loop.length }}">{{ g.host }}<div class="sub">{{ g.app }}</div></td>{% endif %}
+    <td>{{ {"any":"Any network","lan":"Local","internet":"Internet"}[g.scope] }} · {% if g.app_account %}Sign in as <span class="mono">{{ g.app_account }}</span>{% else %}<span class="muted">Normal</span>{% endif %}</td>
+    {% if loop.first %}<td rowspan="{{ loop.length }}">LAN · {{ lan }}<br>Internet · {{ internet }}
+    {% for note in notes %}<div class="sub">{{ note }}</div>{% endfor %}</td>{% endif %}
+    <td class="act"><form method="post" action="/admin/grants/delete" data-confirm="Remove the {{ g.scope }} grant for {{ g.host }} from {{ d.username }}?">
+      <input type="hidden" name="domain_account" value="{{ d.id }}"><input type="hidden" name="scope" value="{{ g.scope }}"><input type="hidden" name="app" value="{{ g.app }}"><input type="hidden" name="host" value="{{ g.host }}">{{ icon_button("Remove grant", "delete-outline", danger=true, submit=true) }}</form></td>
   </tr>
+  {% endfor %}
   {% endfor %}
   </tbody>
 </table></div>
@@ -50,18 +51,23 @@
 {% endblock %}
 
 {% block dialogs %}
-{% if ungranted %}
+{% if targets %}
 <dialog id="grant-dialog" class="modal" aria-labelledby="grant-title">
   <header class="card-head"><h2 id="grant-title">Grant {{ d.username }} access</h2></header>
   <form method="post" action="/admin/grants">
   <input type="hidden" name="domain_account" value="{{ d.id }}">
   <div class="modal-body fields">
-    <div class="field-row-stacked"><label for="grant-app">App</label>
-      <select id="grant-app" name="app" required>
-      {% for app in ungranted %}
-      <option value="{{ app.id }}" data-accounts="{{ app.accounts | join(',') if app.signs_in_as_account else '-' }}">{{ app.name }}</option>
+    <div class="field-row-stacked"><label for="grant-app">Hostname</label>
+      <select id="grant-app" name="target" required>
+      {% for app, route in targets %}
+      <option value="{{ app.id }}/{{ route.host }}" data-accounts="{{ route.sign_in.accounts | join(',') if route.sign_in.signs_in_as_account else '-' }}">{{ route.host }}</option>
       {% endfor %}
       </select></div>
+    <div class="field-row-stacked"><label for="grant-network">Network</label>
+      <select id="grant-network" name="scope">
+        <option value="any">Any network</option><option value="lan">Local</option><option value="internet">Internet</option>
+      </select>
+      <span class="sub">Saving replaces the grant for this hostname and network.</span></div>
     <div class="field-row-stacked"><label for="grant-account">App account</label>
       <input id="grant-account" name="app_account" list="grant-accounts" autocomplete="off"><datalist id="grant-accounts"></datalist>
       <span class="sub account-note"></span></div>

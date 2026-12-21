@@ -9,7 +9,7 @@
 <form method="post" action="/admin/routes" class="fields">
   <div class="field-row-stacked"><label for="subdomain">Name</label>
     <span class="suffix"><input id="subdomain" name="subdomain" value="{{ form.get("subdomain", "") }}" placeholder="nas" required autofocus>.<select name="domain" aria-label="Domain">{% for d in domains %}<option{{ " selected" if d == (form.get("domain") or sign_in_domain) }}>{{ d }}</option>{% endfor %}</select></span>
-    {% if domains | length > 1 %}<span class="sub">Only names under {{ sign_in_domain }} can have the auth gateway. A name under another domain is open to whoever can reach it.</span>{% endif %}</div>
+</div>
   <div class="field-row-stacked"><label for="address">Address</label>
     <input id="address" name="address" value="{{ form.get("address", "") }}" placeholder="10.0.0.20" required></div>
   <div class="field-row-stacked"><label for="port">Port</label>

@@ -138,6 +138,9 @@ class Checks:
   async def ask(
     self, upstream, host, path, tokens: tuple[Token, ...], *, wait, fail
   ) -> bool:
+    # First, so that no one over a limit holds a place in the queue.
+    if left := wait():
+      raise TooMany(left)
     key = self.key(upstream, host, path, tokens)
     if key not in self._asking and len(self._asking) >= WAITING:
       raise Busy

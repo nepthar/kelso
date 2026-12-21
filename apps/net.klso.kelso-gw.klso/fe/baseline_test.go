@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -51,6 +52,8 @@ var differs = map[string]string{
 	"websecure-plain-http":           "plain HTTP on a TLS port gets Go's 400 with a hint, not a 404 as if it had been routed",
 	"admin-entrypoint-plain-http":    "plain HTTP on a TLS port gets Go's 400 with a hint, not a 404 as if it had been routed",
 	"auth-unresolvable":              "no answer from /forward-auth is a 502, not an empty 500 (TestAuthUnreachable)",
+	"paused-get":                     "a paused host is refused here, not by the controller (TestPausedIsRefusedHere)",
+	"paused-post":                    "a paused host is refused here, not by the controller (TestPausedIsRefusedHere)",
 	"auth-big":                       "a 2xx answer's body is ignored, so a large one lets the request through instead of becoming an empty 401",
 	"auth-big-denied":                "a refusal's body reaches the visitor up to 64 KiB instead of becoming empty (TestAuthDenials)",
 	"redirect-gated.example.com.":    "a name with a trailing dot is under the domain, so port 80 redirects it as 443 serves it",
@@ -97,7 +100,7 @@ func TestTraefikBaseline(t *testing.T) {
 func (h *harness) replay(t *testing.T, c *baselineCase) {
 	fail := func(format string, args ...any) {
 		t.Helper()
-		t.Errorf(c.Name+": "+format, args...)
+		t.Errorf("%s: %s", c.Name, fmt.Sprintf(format, args...))
 	}
 	var resp *http.Response
 	var body []byte
@@ -152,6 +155,15 @@ func (h *harness) replay(t *testing.T, c *baselineCase) {
 	got := map[string][]rec{"echo": append(h.echo.take(), h.echoTLS.take()...), "admin": h.adminSrv.take()}
 	for _, r := range h.main.take() {
 		got[r.Server] = append(got[r.Server], r)
+	}
+	// Traefik skipped authorization on open routes. The gateway asks even
+	// when the app will fail to answer. Check that extra call separately.
+	if len(c.Auth) == 0 && (len(c.Echo)+len(c.EchoTLS) > 0 || c.Name == "upstream-refused" || c.Name == "upstream-bad-cert") {
+		auth := got["auth"]
+		if len(auth) != 1 || auth[0].RequestLine != "GET /forward-auth HTTP/1.1" || headerValue(auth[0].Headers, "X-Forwarded-Host") == "" {
+			fail("expected one hostname authorization, got %v", auth)
+		}
+		delete(got, "auth")
 	}
 	for server, want := range map[string][]rec{"echo": append(c.Echo, c.EchoTLS...), "main": c.Main, "admin": c.Admin, "auth": c.Auth} {
 		if len(got[server]) != len(want) {
@@ -335,6 +347,18 @@ func expectHeaders(c *baselineCase, server string, client []string, take map[str
 			value = "443" // Traefik took the Host header's port
 		case id == "x-forwarded-proto":
 			value = "https" // Traefik sent wss on a websocket upgrade
+		case id == "cookie" && server == "echo":
+			// The old proxy sent the visitor's cookies to routes with no sign-in.
+			// Now every app gets only those /forward-auth answers with.
+			if len(take) == 0 {
+				if !strings.Contains(target, "/ok-identity/") {
+					continue
+				}
+				value = "app_session=from-auth"
+			}
+			if value == "" {
+				continue
+			}
 		case id == "cookie" && value == "":
 			continue // an empty Cookie from /forward-auth is not copied
 		case id == "host" && server == "auth":

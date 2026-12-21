@@ -83,6 +83,7 @@ kelso-gw accepts cookies and browser storage. A simplified result follows.
 | `cookies` | Given to the browser once, when it is linked to the app's host. The gateway sets each for that host only, `Secure`, on path `/`. A result cannot ask for any other attribute. |
 | `local_storage` | Keys written to the browser's storage for the app's host, once, by a page of the gateway's own. |
 | `entry_path` | Where the browser goes first. A path starting with a single `/`. `${return_path}` in it is the path the visitor asked for. |
+| `session_token` | The opaque bearer token a `session` command gives this browser in `local_storage`. Return it when the app accepts that token independently of the browser session. |
 | `session` | `true` when the result started an app session for this visitor alone. The gateway never reuses such a result for another visitor, and sends `end` when the visitor signs out. Without it, the result is the same for every visitor mapped to the account, and the gateway may keep it. |
 | `expires_in` | How many seconds the result is good for, at least: a whole number, ten years at most. After that the gateway sends the same `start` again. Left out, the result is good until ended. It is a length of time, not a time of day, so two hosts need not agree on the clock. |
 
@@ -196,7 +197,15 @@ app's command.
 
 - It sends `start` with an `app_session_id` each time it links a browser to a
   `session` app, sets the result's cookies, and writes its
-  `local_storage` from a page of its own.
+  `local_storage` from a page of its own. The page fetches the data once,
+  after checking the browser link and grant again.
+- For session cookies and the reported `session_token`, the gateway keeps
+  hashes bound to the app session until cleanup succeeds. It checks cookie
+  names and values, bare header and query values, and token words in
+  Authorization headers. This keeps a signed-out browser from using those
+  credentials through a public grant while the app is slow to end a session.
+  Apps must still revoke the session themselves. Credentials in other formats,
+  separate app logins and direct connections to the app are outside this check.
 - It sends `end` within a minute of the browser's sign-in ending.
 - After `expires_in` it sends `start` again the next time the browser opens a
   page. Requests from a page already loaded go on as they are. An
@@ -207,7 +216,7 @@ app's command.
 A route carries its own `open_paths` and `login_paths` from
 [`[sign_in.<route>]`](manifest.md#sign_inroute) when kelso puts it, with a sign-in
 kind or none: an app that signs no one in as an account can have them too. A request
-under one of them reaches the app without a sign-in. The gateway matches the
+under one of them can skip gateway sign-in if the network has an API or pass-through grant. The gateway matches the
 path as it arrived, before the app decodes it, with its ASCII letters in lower
 case; the app gets the path unchanged. On an app that tells `/API` from
 `/api`, opening `/api` also opens `/API`. Percent-encoded bytes such as
@@ -227,12 +236,13 @@ setting: a `//`, `\`, `;`, `#`, control character, or `.` or `..` segment; a per
 `-`, `_` or `~` (such as `%6E` for `n`), which needs no encoding; a `%` not
 followed by two hex digits; and anything that does not decode to UTF-8
 (which rules out overlong forms such as `%c0%ae`). A browser gets a page
-saying so, anything else no body. Only the refusals for an app
-that is off the internet, locked down or paused come first.
-An app with its sign-in off and no login paths does
-not pass through the gateway service, so its paths get no such check.
+saying so. Other requests get no body. The proxy refuses a disabled or
+paused address, an Internet request to a route not open to it, or a
+locked-down route itself, before asking the gateway.
+For requests reaching `/forward-auth`, the gateway rejects an unclear URI
+before looking up the hostname or visitor, even on public routes.
 
-A visitor without a gateway sign-in reaches an open path with no cookies (one
+A visitor relying on an API-only grant reaches an open path with no cookies (one
 the app issued could outlive the gateway sign-in that let the browser get it)
 and no account headers. [Security](security.md#putting-an-app-on-the-internet)
 says what that leaves to the app. A signed-in browser keeps its sign-in and cookies there as anywhere
@@ -243,8 +253,8 @@ gateway sign-in counts as one attempt against the visitor's address, on any
 app. The gateway makes this decision before the app answers, so a sign-in
 that works counts too. The proxy reports the hostname and HTTP result later
 for the Auth Log. A GET that loads or redirects to a form does not appear
-as a successful sign-in. Over 20 a minute, it answers `429` with no body and a `Retry-After`,
-and the app never sees the request. An IPv6 address counts by its `/64`, which one visitor
+as a successful sign-in. Over 20 a minute, it answers `429` with a `Retry-After`, and a line saying
+so in a browser. The app never sees the request. An IPv6 address counts by its `/64`, which one visitor
 usually holds whole. Visitors behind one address share it: a household behind
 one router, or everyone who comes through a front proxy or unconfigured tunnel
 that arrives from one address. A Cloudflare Tunnel configured under Web
@@ -263,8 +273,7 @@ lifts a lockdown.
 The gateway counts addresses in 4,096 bins, so some visitors share one and
 are limited together.
 
-Login paths are counted even with the app's sign-in off in the gateway, which
-then lets every path through.
+Anonymous login attempts count even when everyone has Normal access.
 
 ## A token the app vouches for
 
@@ -286,9 +295,9 @@ for a client to the gateway.
 ```
 
 A phone or TV app signs in to the app itself on a login path and carries the
-app's token from then on. Where a route's bundle has a
-[`check`](manifest.md#check), kelso-gw lets such a client through on every
-path:
+app's token from then on. With an API grant and a bundle [`check`](manifest.md#check),
+kelso-gw can admit that client on protected paths. Pass through leaves token
+validation to the app.
 
 - It applies to a request with no gateway sign-in, on a path that is neither
   open nor a login path, that carries a value in at least one header or query
@@ -327,17 +336,8 @@ path:
 
 ## One domain signs in
 
-A kelso-gw can serve names under several domains, and one of them is its
-sign-in domain. A browser keeps the sign-in host's cookie for that domain
-only, so the gateway signs visitors in only to routes under it. A route under
-any other domain has no auth gateway: kelso-gw starts no sign-in for it and
-sends the app no identity header, whatever its `[sign_in.<route>]` says. Its
-`login_paths` still count toward a lockdown.
-
-A route kept with its auth gateway on never reaches the internet without it.
-If a change of domains leaves it outside the sign-in domain, kelso-gw also
-takes it off the internet, until its operator turns Internet on for it as it
-is. Changing the sign-in domain ends every browser's sign-in.
+Register routes on the sign-in domain. Other domains cannot serve routes yet.
+Changing the sign-in domain signs visitors out.
 
 ## The LAN and the internet
 
@@ -372,20 +372,61 @@ for every name, the sign-in host included. Visitors through a Bouncer relay or
 a configured Cloudflare Tunnel do not need Direct internet on; the switches
 below decide for them.
 
-Each hostname has two switches on Web Routes. Both start off. Routes of the
-same app share grants and lockdowns, but each has its own access settings.
+Pause blocks both networks. Internet access also requires the gateway and
+hostname Internet switches to allow it. These switches preserve the grants.
 
-- **Internet**: off, a direct internet request (when Direct internet is on) is
-  refused with `403` before any sign-in page, and a request through a web
-  gateway gets `404`. The relay is never offered that hostname, so it refuses
-  the connection. This holds for an app with its sign-in off too.
-- **Public & login**: off, a visitor from the internet meets the
-  gateway's sign-in on every path of the route, open and login paths included,
-  unless it carries a token the app vouches for. On, they are open to the
-  internet as to the LAN, and login paths are still counted.
+### How a request gets in
 
-A visitor from the LAN always gets the app's paths as its bundle declares
-them.
+Grant **who** access to **hostname** over **network** as **access**.
+The full app ID must still own that hostname. A separately published port
+bypasses these checks.
+
+| Who | Network | Access |
+| --- | --- | --- |
+| Anyone, including signed-in visitors | Local, Internet or Any | App only or Normal |
+| A domain account | Local, Internet or Any | Normal or User (an app account) |
+
+Normal leaves sign-in to the app. User adds automatic sign-in on routes that
+support it. If the app stops offering the account, Normal remains. App only
+requires declared open paths, login paths or a token check. A TV authenticates
+to the app directly and cannot establish a domain account through its token.
+
+The gateway expands Any onto both networks when settings change. Grants add
+access. User includes Normal, which includes App only. Between two User grants,
+the one for the specific network wins. For example, John with User(alice) on
+Any and User(bob) on Local gets Bob at home and Alice on the internet.
+If Bob disappears from the app's account list, Local falls back to Normal.
+Alice still applies on the internet. Domain Accounts names the missing account
+and shows both results beside the saved grants.
+
+```text
+Request for a hostname on Local or Internet
+|
++-- Is the host available on this network?
+|   No  -> Refuse (missing owner, disabled, paused, lockdown or no grants)
+|   Yes
+|
++-- What access does this visitor have here?
+    |
+    +-- User    -> Normal, plus automatic sign-in unless carrying an app token
+    +-- Normal  -> Pass through to the app
+    +-- App only
+    |   +-- Declared login path? -> Throttle, then pass without browser cookies
+    |   +-- Declared open path?  -> Pass without browser cookies
+    |   +-- App token?           -> Pass only if the app verifies it
+    |   +-- Otherwise            -> Try domain sign-in below
+    +-- None
+        |
+        +-- Signed out and a domain account could get in on this network?
+            Yes -> Send a navigating browser to Home to sign in
+            No  -> Refuse
+```
+
+Requests with an app token and non-browser requests never receive the sign-in redirect. Every pass still
+checks ownership of Kelso-issued credentials. Anonymous login attempts are
+throttled even with Normal access. Declaring a login path does not expose it.
+For example, with only John's Internet grant, Jellyfin's
+`/Users/AuthenticateByName` stays behind domain sign-in.
 
 ## Not built yet
 

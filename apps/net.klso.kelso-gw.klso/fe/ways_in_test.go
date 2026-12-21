@@ -126,9 +126,7 @@ func carried(doc configDoc) configDoc {
 	for _, h := range doc.Hosts {
 		if h.Internet {
 			names[h.Host] = true
-			if h.Auth {
-				names[doc.AuthHost] = true
-			}
+			names[doc.AuthHost] = true
 		}
 	}
 	doc.Relay.Names = slices.Sorted(maps.Keys(names))
@@ -246,7 +244,7 @@ func TestRelayOffersOnlyInternetApps(t *testing.T) {
 	testkit.Eventually(t, "the relay accepting open and tlsapp", func() bool {
 		return w.relay.HasRoute("open.example.com") && w.relay.HasRoute("tlsapp.example.com")
 	})
-	for _, host := range []string{"gated.example.com", "lanonly.example.com", "home.example.com", "example.com", "a.b.example.com", "x.example.com"} {
+	for _, host := range []string{"gated.example.com", "lanonly.example.com", "example.com", "a.b.example.com", "x.example.com"} {
 		if w.relay.HasRoute(host) {
 			t.Errorf("%s was offered with its Internet switch off", host)
 		}
@@ -260,6 +258,9 @@ func TestRelayOffersOnlyInternetApps(t *testing.T) {
 	if err != nil || resp.StatusCode != 200 {
 		t.Fatalf("through the relay: %v %v", resp, err)
 	}
+	if auth := one(t, w.main); auth.Server != "auth" {
+		t.Fatalf("expected authorization, got %v", auth)
+	}
 	app := one(t, w.echo)
 	if fmt.Sprint(headerOf(app, "X-Forwarded-For"), headerOf(app, "X-Kelso-Gw-Via")) != "[192.0.0.8] []" {
 		t.Errorf("the app got %v", app.Headers)
@@ -272,7 +273,7 @@ func TestRelayOffersOnlyInternetApps(t *testing.T) {
 	}
 
 	lie := w.lyingRelay()
-	for _, host := range []string{"lanonly.example.com", "gated.example.com", "home.example.com", "nope.example.com"} {
+	for _, host := range []string{"lanonly.example.com", "gated.example.com", "nope.example.com"} {
 		if resp := lie.send("203.0.113.5:4000", host, "GET / HTTP/1.1\r\nHost: "+host+"\r\n\r\n"); resp.StatusCode != 404 {
 			t.Errorf("%s through a lying relay: %d", host, resp.StatusCode)
 		}
@@ -591,7 +592,7 @@ func TestWebConnector(t *testing.T) {
 				t.Fatalf("%s with %q: %d", host, c.header, resp.StatusCode)
 			}
 			recs := append(h.main.take(), h.echo.take()...)
-			if want := map[string]int{"open.example.com": 1, "lanonly.example.com": 2}[host]; len(recs) != want {
+			if len(recs) != 2 || recs[0].Server != "auth" {
 				t.Fatalf("%s: %d requests", host, len(recs))
 			}
 			for _, r := range recs {
@@ -710,7 +711,15 @@ func TestSwitchingOffEndsOpenConnections(t *testing.T) {
 	}
 	alive("a LAN websocket after Internet went off", lan)
 
-	// Pausing an app, turning sign-in on, or removing its route ends open LAN sockets too.
+	// A controller revocation also ends a socket when the route stays up.
+	doc.Hosts[1].Revision = "new-grants"
+	h.mustPush(doc)
+	if _, err := lan.ReadByte(); err != io.EOF {
+		t.Errorf("a LAN websocket after a grant was revoked: %v", err)
+	}
+	lan = websocket("open.example.com", "")
+
+	// Pausing an app or removing its route ends open LAN sockets too.
 	doc.Hosts[1].Paused = true
 	h.mustPush(doc)
 	if _, err := lan.ReadByte(); err != io.EOF {
@@ -718,15 +727,6 @@ func TestSwitchingOffEndsOpenConnections(t *testing.T) {
 	}
 
 	doc.Hosts[1].Paused = false
-	h.mustPush(doc)
-	lan = websocket("open.example.com", "")
-	doc.Hosts[1].Ask, doc.Hosts[1].Auth = true, true
-	h.mustPush(doc)
-	if _, err := lan.ReadByte(); err != io.EOF {
-		t.Errorf("a LAN websocket after turning sign-in on: %v", err)
-	}
-
-	doc.Hosts[1].Ask, doc.Hosts[1].Auth = false, false
 	h.mustPush(doc)
 	lan = websocket("open.example.com", "")
 	doc.Hosts = append(doc.Hosts[:1], doc.Hosts[2:]...)
@@ -790,7 +790,7 @@ func TestSwitchingOffEndsDirectInternetConnections(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer signIn.Body.Close()
-	doc.Hosts[1].Internet, doc.Hosts[1].Ask = false, true
+	doc.Hosts[1].Internet = false
 	h.mustPush(doc)
 	if body, err := io.ReadAll(signIn.Body); err != nil || !strings.HasSuffix(string(body), "piece 2\n") {
 		t.Errorf("a request to the sign-in host, cut by a push: %q %v", body, err)

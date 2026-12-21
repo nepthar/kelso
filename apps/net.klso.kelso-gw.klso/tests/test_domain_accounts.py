@@ -6,6 +6,7 @@ import pytest
 from conftest import add_mealie, add_wiki, sent_from
 from fastapi.testclient import TestClient
 from page_checks import check_page
+from policy import Network
 from test_visitor import AUTH, INTERNET, MEALIE_HOST, asked, forward_auth, state_cookie
 from throttle import LOCKDOWN_AT
 from visitor import app_card
@@ -20,7 +21,7 @@ def add_johnny(gw, app_account="steve"):
   asyncio.run(gw.store.add_domain_account("johnny", "Johnny", PASSWORD))
   uid = asyncio.run(gw.store.check_domain_account("johnny", PASSWORD))["id"]
   if app_account is not False:
-    gw.store.put_grant(uid, MEALIE, app_account)
+    gw.policy.grant_account(MEALIE, "mealie.example.com", uid, app_account)
   return uid
 
 
@@ -45,7 +46,7 @@ def test_a_domain_account_signs_in_and_sees_its_apps(gateway, visitor):
     None,
     "kelso",
   )
-  gateway.store.put_grant(uid, "sh.parker.bread", None)
+  gateway.policy.grant_account("sh.parker.bread", "bread.example.com", uid, None)
   signed_out = visitor.get(f"{AUTH}/")
   assert 'name="username"' in signed_out.text
   assert "Welcome to example.com" in signed_out.text
@@ -90,13 +91,16 @@ def test_a_grant_signs_the_visitor_in_to_the_app_as_its_account(gateway, visitor
   again = visitor.get(location)
   assert again.status_code == 303 and "/.kelso/callback" in again.headers["location"]
 
-  gateway.store.delete_grant(uid, MEALIE)
-  assert forward_auth(visitor, MEALIE_HOST, cookie).status_code == 302
+  gateway.store.revoke_account(MEALIE, "mealie.example.com", uid)
+  # The last account's grant is gone, so there is no sign-in to send them to.
+  assert forward_auth(visitor, MEALIE_HOST, cookie).status_code == 403
   assert visitor.get(location).status_code == 403
 
 
 def test_without_a_grant_a_domain_sign_in_is_unauthorized(gateway, visitor):
   add_johnny(gateway, app_account=False)
+  other = asyncio.run(gateway.store.add_domain_account("other", "", PASSWORD))
+  gateway.policy.grant_account(MEALIE, MEALIE_HOST, other)
   ret = f"https://{MEALIE_HOST}/"
   refused = sign_in(visitor, app=MEALIE, **{"return": ret})
   assert refused.status_code == 403
@@ -188,14 +192,13 @@ def test_forms_from_another_site_are_refused(gateway, visitor):
   assert len(gateway.store.domain_account_sessions(uid)) == 1
 
 
-def test_a_sign_in_whose_session_ended_starts_again(gateway, visitor):
+def test_disabling_the_only_account_closes_the_host_during_sign_in(gateway, visitor):
   uid = add_johnny(gateway)
   start = forward_auth(visitor, MEALIE_HOST)
   sent = sign_in(visitor, **asked(start))
   gateway.store.set_active(uid, False)
   again = visitor.get(sent.headers["location"], headers={"cookie": state_cookie(start)})
-  assert again.status_code == 302
-  assert again.headers["location"].startswith(f"{AUTH}/sign-in?")
+  assert again.status_code == 403
 
 
 def check(gw, username, password):
@@ -227,18 +230,32 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
   accounts = check_page(admin, "/admin/domain-accounts")
   assert f'href="/admin/domain-accounts/{uid}"' in accounts.text
 
-  grant = {"domain_account": uid, "app": MEALIE, "app_account": "nobody"}
-  assert "no account named nobody" in admin.post("/admin/grants", data=grant).text
-  wiki = {"domain_account": uid, "app": "net.klso.wiki", "app_account": "x"}
+  grant = {
+    "domain_account": uid,
+    "target": f"{MEALIE}/{MEALIE_HOST}",
+    "app_account": "nobody",
+  }
+  assert "no longer lists" in admin.post("/admin/grants", data=grant).text
+  wiki = {
+    "domain_account": uid,
+    "target": "net.klso.wiki/wiki.example.com",
+    "app_account": "x",
+  }
   assert admin.post("/admin/grants", data=wiki).status_code == 400
   granted = admin.post("/admin/grants", data=grant | {"app_account": "family"})
   assert granted.status_code == 303
   assert [dict(g) for g in gateway.store.grants_of(uid)] == [
-    {"domain_account_id": uid, "app": MEALIE, "app_account": "family"}
+    {
+      "account": uid,
+      "app": MEALIE,
+      "host": MEALIE_HOST,
+      "app_account": "family",
+      "scope": "any",
+    }
   ]
   page = check_page(admin, f"/admin/domain-accounts/{uid}").text
   assert "js/grant.js" in page
-  assert "auth gateway is off" in page and "new-password" not in page
+  assert "LAN · Sign in as family" in page and "new-password" not in page
 
   sign_in(visitor, password=first)
   assert len(gateway.store.domain_account_sessions(uid)) == 1
@@ -247,13 +264,16 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
   assert not check(gateway, "johnny", first)
   assert check(gateway, "johnny", new_password(admin, reset))
 
-  admin.post("/admin/grants/delete", data={"domain_account": uid, "app": MEALIE})
+  admin.post(
+    "/admin/grants/delete",
+    data={"domain_account": uid, "app": MEALIE, "host": MEALIE_HOST},
+  )
   assert gateway.store.grants_of(uid) == []
-  gateway.store.put_grant(uid, MEALIE, None)
+  gateway.policy.grant_account(MEALIE, "mealie.example.com", uid, None)
   admin.post(f"/admin/domain-accounts/{uid}/delete")
   assert (
     gateway.store.domain_accounts() == []
-    and gateway.store.q("SELECT * FROM grants") == []
+    and gateway.store.q("SELECT * FROM account_grants") == []
   )
   assert admin.get(f"/admin/domain-accounts/{uid}").status_code == 404
 
@@ -369,7 +389,22 @@ def test_an_app_card_opens_main_or_the_only_route_the_account_can_use(
       name,
     )
   app = gateway.routes.loaded()["a.b.notes"]
-  card = app_card(app, gateway.store.access, app_account)
+  uid = add_johnny(gateway, app_account=False)
+  store = gateway.store
+  for host, route in app.routes.items():
+    if route.sign_in.takes(app_account):
+      gateway.policy.grant_account(
+        app.id, host, uid, app_account if route.sign_in.signs_in_as_account else None
+      )
+  card = app_card(
+    app,
+    lambda app, host: gateway.policy.browses(
+      app, host, network=Network.LAN, account=uid
+    ),
+  )
+  if not opens and not others:
+    assert card is None
+    return
 
   def url(path):
     return "https://" + path.replace("/", ".example.com/", 1)
@@ -377,9 +412,6 @@ def test_an_app_card_opens_main_or_the_only_route_the_account_can_use(
   assert (card.opens and card.opens.url) == (opens and url(opens))
   assert [link.url for link in card.others] == [url(path) for path in others]
 
-  uid = add_johnny(gateway, app_account=False)
-  store = gateway.store
-  store.put_grant(uid, app.id, app_account)
   token, _ = store.new_visitor_session("10.0.0.9", "", uid)
   cookie = {"cookie": f"{gateway.web.visitor_cookie}={token}"}
   page = visitor.get(f"{AUTH}/", headers=cookie).text
@@ -392,7 +424,9 @@ def test_an_app_card_opens_main_or_the_only_route_the_account_can_use(
 def test_an_app_account_is_not_sent_when_the_auth_gateway_is_off(gateway):
   add_mealie(gateway, auth=False)
   app = gateway.routes.loaded()[MEALIE]
-  card = app_card(app, gateway.store.access, "nobody")
+  card = app_card(
+    app, lambda app, host: gateway.policy.browses(app, host, network=Network.LAN)
+  )
   assert card.opens.url == f"https://{MEALIE_HOST}/" and card.opens.app_account is None
 
 
@@ -461,7 +495,11 @@ def test_admin_takes_only_an_account_the_app_can_be_told(
     "kelso",
   )
   uid = asyncio.run(gateway.store.add_domain_account("jo", "Jo", PASSWORD))
-  form = {"domain_account": uid, "app": "net.klso.a", "app_account": app_account}
+  form = {
+    "domain_account": uid,
+    "target": "net.klso.a/a.example.com",
+    "app_account": app_account,
+  }
   assert admin.post("/admin/grants", data=form).status_code == status
 
 
@@ -480,9 +518,23 @@ def test_visitor_cards_only_link_to_published_hosts_on_the_internet(gateway):
       name,
     )
   app = gateway.routes.loaded()["a.b.notes"]
-  assert app_card(app, store.access, None, lan=False) is None
-  store.set_internet(app.id, "notes.example.com", True, False)
-  card = app_card(app, store.access, None, lan=False)
+
+  def card_for(lan):
+    return app_card(
+      app,
+      lambda app, host: gateway.policy.browses(
+        app, host, network=Network.LAN if lan else Network.INTERNET
+      ),
+    )
+
+  for host in app.routes:
+    for lan in (True, False):
+      gateway.policy.set_network(
+        app.id, host, scope="lan" if lan else "internet", grant=db.NetworkGrant.PASS
+      )
+  assert card_for(False) is None
+  store.set_internet(app.id, "notes.example.com", True)
+  card = card_for(False)
   assert card.opens.host == "notes.example.com"
   assert not card.others
-  assert app_card(app, store.access, None).others[0].host == "admin-notes.example.com"
+  assert card_for(True).others[0].host == "admin-notes.example.com"

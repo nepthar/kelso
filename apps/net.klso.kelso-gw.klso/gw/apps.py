@@ -128,21 +128,6 @@ class App:
   routes: dict[str, Route] = field(default_factory=dict)
 
   @property
-  def signs_in_as_account(self):
-    return any(r.sign_in.signs_in_as_account for r in self.routes.values())
-
-  @property
-  def sends_headers(self):
-    return any(r.sign_in.sends_headers for r in self.routes.values())
-
-  # Empty when any route takes every account.
-  @property
-  def accounts(self):
-    signed_in = [r.sign_in for r in self.routes.values()]
-    listed = [s.accounts for s in signed_in if s.signs_in_as_account]
-    return sorted(set().union(*listed)) if all(listed) else []
-
-  @property
   def makers(self):
     return ", ".join(sorted({r.made_by for r in self.routes.values()}))
 
@@ -400,6 +385,11 @@ def _checked(result: dict, accepts: list[str]) -> dict:
       raise RuntimeError(f"it cannot set a cookie named {name!r}")
     if not COOKIE_VALUE.fullmatch(value):
       raise RuntimeError(f"the cookie {name} has a value no browser would keep")
+  match result:
+    case {"session_token": str() as token} if token and result.get("session"):
+      pass
+    case {"session_token": _}:
+      raise RuntimeError("invalid app session token")
   if result.get("session") and result.get("headers"):
     raise RuntimeError("headers for an app session are not supported yet")
   if "entry_path" in result and result["entry_path"] is not None:
@@ -475,9 +465,6 @@ class Kelsod:
         f"The token {token} was deleted, so {name}'s host is not known"
       )
     return name, address
-
-  def cached_sign_in(self, app_id: str, route: str, app_account: str) -> dict | None:
-    return self.sign_in_cache.get((app_id, route, app_account))
 
   def clear_cache(self, app_id: str) -> None:
     for key in [k for k in self.sign_in_cache if k[0] == app_id]:

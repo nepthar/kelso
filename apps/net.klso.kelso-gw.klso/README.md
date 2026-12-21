@@ -44,11 +44,11 @@ kelso config <app> route.main=home
 kelso restart <app>
 ```
 
-The app now answers at `https://<its subdomain>.<domain>`. A new hostname
-under the sign-in domain starts with its auth gateway on and Internet off: no
-one gets in until you grant it to a domain account on the admin page, or turn
-its auth gateway off. A port the app publishes separately still has only the
-app's own security.
+The app now answers at `https://<its subdomain>.<domain>`. Kelso advertises
+non-admin routes to everyone on the LAN by default. With pass through,
+**anyone on the LAN can use an app that has no sign-in of its own**. Review
+the hostname's grants before enabling Internet access. A port the app
+publishes separately still has only the app's own security.
 
 kelso-gw's access card shows two DANGER items. `kelso.sign_in` lets it ask
 kelsod to start app sign-ins for apps whose bundle declares
@@ -69,34 +69,12 @@ destination's certificate is not checked. A name may be nested, such as
 
 ### Several domains
 
-Add domain again for each further domain, each with its own token. Every
-domain gets its own certificates, and a name under any of them can have
-routes. For kelso's apps, add one gateway provider per domain, all to this
-gateway: `kelso route add-provider journal --kind kelso_gw` with the second
-domain, and assign routes to whichever you mean.
+Register routes on the sign-in domain. Visitors sign in at
+`home.<that domain>`. Changing it signs visitors out and changes each web
+gateway's Origin Server Name.
 
-- **One domain provides sign-in.** The first you add, or the one chosen as
-  **Sign-in domain** on Settings. Visitors sign in at `home.<that domain>`,
-  and only names under it can have the auth gateway. A browser keeps a sign-in
-  for one domain only, so the gateway cannot carry it to another.
-- **Names under any other domain are open.** The gateway forwards their
-  requests and shows them on Live, and that is all: anyone who can reach the
-  name reaches the app. Local Routes says so in place of the Auth gateway
-  switch. Such a route starts on your network only, like every route. Its
-  **Internet** switch is then the one control the gateway has over it, so
-  turn that on only for an app with a sign-in of its own, or none to need.
-- **An app's `[sign_in.<route>]` does nothing there.** The gateway signs no
-  one in to it and passes it no identity header. Its login paths still count
-  toward a lockdown, and rules, lockdowns and the relay's filters work the
-  same on every domain.
-- **Changing the sign-in domain** signs every visitor out, takes the auth
-  gateway from names under the old one and changes each web gateway's Origin
-  Server Name. It is refused while a name has both Auth gateway and Internet
-  on.
-- **No change of domains opens a protected name to the internet.** A name
-  kept with its Auth gateway on, and now outside the sign-in domain, is on
-  your network only until you turn its Internet switch on again, which then
-  says it has no sign-in.
+Other domains cannot serve routes yet.
+
 - **A domain under another one**, such as `lab.example.com` beside
   `example.com`, takes the names under it: they get its certificate and
   token, and are outside the sign-in domain if the other one is it. It
@@ -341,32 +319,14 @@ Seven pages
   shows every direct visitor as the container's gateway, the LAN cannot be
   told from the internet, and no rule applies to direct visitors; Live shows
   them as "LAN or internet".
-- **Local Routes** lists each hostname, route name and description, grouped
-  by app. Pause and authentication apply to the selected hostname on both
-  networks. Turning off the auth gateway ends sign-ins on that hostname
-  and clears its **Public & login** setting. Pausing keeps sign-ins.
-  Kelso manages its own routes. Remove individual manual or token-created routes here.
-  A route's open and login paths (its bundle's `[sign_in.<route>] open_paths` and `login_paths`)
-  appear in the route status dialog. Requests there
-  skip sign-in, and requests to login paths are counted. Where a route's bundle has a `check`, a request
-  carrying the app's own token also skips sign-in once the app has said the
-  token is real; each token the app refuses is counted like a login path request. Paths are matched in lower case. A path the app might
-  read as another, such as `/api/../admin` or `/api/logi%6E`, is refused with
-  `400` whoever asks, except on an app with its sign-in off
-  and no login paths, which skips the gateway service. Pausing a route or
-  turning its auth gateway on ends its open connections.
-- **Internet Routes** controls internet access by hostname. For example, publish
-  `mealie.example.com` and keep `kiosk-mealie.example.com` on the LAN.
-  With **Internet** off, the gateway refuses internet requests before sign-in.
-  With it on, a token the app accepts on its `check` passes as on the LAN.
-  For protected routes, **Public & login** lets internet visitors reach the
-  route's declared public and login paths without gateway sign-in. LAN
-  visitors always get those paths. See [the sign-in protocol](../../docs/sign-in.md#the-lan-and-the-internet).
-
-  Upgrading copies the app's settings to each registered hostname. Settings
-  survive restarts for the same app and hostname. A new hostname or a new
-  owner starts protected, unpaused and LAN-only. Grants and app lockdowns
-  still cover the whole app.
+- **Local Routes** lists hostnames and controls LAN access. Pause stops both
+  networks. A grant of **Normal** leaves sign-in to the app.
+  **App API only** allows the declared public and login paths and clients
+  whose tokens the app validates. Removing the network grant leaves access
+  through personal grants.
+- **Internet Routes** controls Internet access by hostname. Turning Internet
+  off preserves grants. The hostname and full app ID must both match for
+  those grants to apply after a restart. See [how requests are checked](../../docs/sign-in.md#the-lan-and-the-internet).
 - **Domain accounts**: every one, with deactivate and delete. A
   deactivated one is signed out everywhere and cannot sign in; its grants are
   kept. An account's own page has its owner, a button that makes a new
@@ -421,41 +381,29 @@ kelso route add-provider den --kind kelso_gw_remote
 kelsod here reaches the other host as the user it runs as, with that user's
 ssh key, which the other host must accept.
 
-Each route's **auth gateway** switch, on for a new route:
-
-- **off**: visitors pass straight to the app, and to its own sign-in if it
-  has one.
-- **on**: a visitor's browser must sign in with a domain account granted the
-  app. The route's **Public & login** paths and an app's own token checks
-  still let requests through without it.
-
-Only a route under the [sign-in domain](#several-domains) has the switch. A
-route under any other domain is always open.
-
-A domain account is a username and password for the whole sign-in domain, with a
-**grant** for each app it may open: "grant johnny access to jellyfin as
-family". One domain account can be `steve` in one app and `family` in
-another. A grant with no account lets the visitor through to the app's own
-sign-in. Grants only matter where the auth gateway is on; a domain account
-with no grant for such an app is told it is unauthorized. A grant with an
-account signs in as it only in apps whose bundle has a `[sign_in.<route>]`
-`kind`.
+A domain account can have a different grant for each hostname. A grant
+can let Johnny through to Jellyfin's own sign-in or automatically sign him
+in as the app account `family`. If that app account becomes unavailable,
+Johnny still has Normal access. Choose Local, Internet or Any network.
+A specific network wins when two grants name different app accounts.
+Domain Accounts shows the [effective access](../../docs/sign-in.md#how-a-request-gets-in)
+for each network.
 
 With kind `header` the gateway sends the app's headers on every request.
 With kind `session` it asks the app's host to start an app session for
 each browser it links to the app, gives the browser the result's cookies, and
 writes its browser storage from `/.kelso/handoff` on the app's own host. When
 that browser's sign-in ends (sign-out, ended session, changed grant,
-auth gateway turned off, removed route), the gateway asks for the
+removed route), the gateway asks for the
 app session to be ended, within a minute, and keeps asking until it is. A
 visitor who signs out inside such an app sees the app's own login; opening
 the app from the sign-in host signs them in again.
 
 ## What a visitor sees
 
-A visitor to an app whose auth gateway is on is sent to `https://home.<sign-in domain>`,
-signs in with a domain account, and lands in the app. A sign-in ends after
-14 days without a visit. An app with no grant says that no one can sign in to it yet.
+A visitor who needs a domain account goes to `https://home.<sign-in domain>`
+to sign in and return to the requested hostname. A sign-in ends after
+14 days without a visit.
 
 The sign-in host's front page shows:
 

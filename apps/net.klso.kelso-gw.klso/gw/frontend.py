@@ -32,8 +32,8 @@ class Refused(RuntimeError): ...
 
 
 def config_document(
-  loaded_apps,
-  access,
+  policies: dict,
+  revisions: dict[str, str],
   domains: dict[str, str],
   sign_in_domain: str,
   auth_host: str,
@@ -43,28 +43,23 @@ def config_document(
   lockdowns: dict[str, str],
   carried=lambda name: False,
 ) -> dict:
-  """`carried` is whether the relay may be sent a name: lookups decides."""
+  """`policies` and `revisions` are by host. `carried` is whether the relay may be sent a name: lookups decides."""
   hosts = []
-  for app in loaded_apps.values():
-    for route in app.routes.values():
-      # Stored before the sign-in host took this name: the sign-in host wins.
-      if route.host == auth_host:
-        continue
-      allowed = access(app.id, route.host)
-      sign_in = route.sign_in
-      hosts.append(
-        {
-          "host": route.host,
-          "app": app.id,
-          "paused": allowed.paused,
-          "upstream": route.upstream,
-          "ask": allowed.auth or bool(sign_in.login_paths),
-          "auth": allowed.auth,
-          "take": list(sign_in.header_names),
-          # The operator's one switch for the whole internet overrides each host's.
-          "internet": allowed.internet and not settings.get("internet_off"),
-        }
-      )
+  for host, hp in policies.items():
+    if host == auth_host:
+      continue
+    hosts.append(
+      {
+        "host": host,
+        "app": hp.app.id,
+        "paused": hp.paused,
+        "upstream": hp.route.upstream,
+        "blocked": not hp.primary,
+        "take": list(hp.route.sign_in.header_names),
+        "internet": hp.offered,
+        "revision": revisions.get(host, ""),
+      }
+    )
   hosts.sort(key=lambda h: h["host"])
   relay = relay_document(settings)
   if relay:
@@ -94,9 +89,9 @@ def config_document(
 
 def offered(hosts: list[dict], auth_host: str) -> list[str]:
   """The names served to the internet: hosts with Internet on, and the
-  sign-in host when one of them uses it."""
+  sign-in host when there are any."""
   names = {h["host"] for h in hosts if h["internet"]}
-  if any(h["internet"] and h["auth"] for h in hosts):
+  if names:
     names.add(auth_host)
   return sorted(names)
 

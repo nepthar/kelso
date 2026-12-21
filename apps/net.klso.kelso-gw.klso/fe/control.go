@@ -72,12 +72,12 @@ type connectorDoc struct {
 }
 
 type hostDoc struct {
+	Revision string   `json:"revision"`
+	Blocked  bool     `json:"blocked"`
 	Host     string   `json:"host"`
 	App      string   `json:"app"`
 	Paused   bool     `json:"paused"`
 	Upstream string   `json:"upstream"`
-	Ask      bool     `json:"ask"`
-	Auth     bool     `json:"auth"`
 	Take     []string `json:"take"`
 	Internet bool     `json:"internet"`
 }
@@ -111,11 +111,11 @@ type connector struct {
 }
 
 type route struct {
+	revision    string
+	blocked     bool
 	app         string
 	lockedUntil time.Time
 	paused      bool
-	ask         bool
-	auth        bool
 	upstream    *url.URL
 	take        map[string]bool // by headerID
 	takeNames   []string
@@ -175,14 +175,14 @@ func (f *Frontend) compile(doc []byte) (*compiled, error) {
 			return nil, fmt.Errorf("host %q appears more than once", h.Host)
 		}
 		// The sign-in cookie is set for the sign-in host's domain alone.
-		if h.Auth && domainOf(rt.domains, h.Host) != domainOf(rt.domains, c.AuthHost) {
-			return nil, fmt.Errorf("host %q has sign-in on, but is not in the sign-in host's domain", h.Host)
+		if !h.Blocked && domainOf(rt.domains, h.Host) != domainOf(rt.domains, c.AuthHost) {
+			return nil, fmt.Errorf("host %q is not in the sign-in host's domain", h.Host)
 		}
 		if h.App == "" {
 			return nil, fmt.Errorf("host %q has no app", h.Host)
 		}
-		r := &route{app: h.App, paused: h.Paused, ask: h.Ask, auth: h.Auth, take: map[string]bool{}}
-		if h.Upstream != "" || !h.Paused {
+		r := &route{app: h.App, revision: h.Revision, blocked: h.Blocked, paused: h.Paused, take: map[string]bool{}}
+		if h.Upstream != "" || (!h.Paused && !h.Blocked) {
 			u, err := url.Parse(h.Upstream)
 			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
 				(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.User != nil {
@@ -211,7 +211,7 @@ func (f *Frontend) compile(doc []byte) (*compiled, error) {
 				}
 				lock.when.hosts = append(lock.when.hosts, h.Host)
 			}
-			if h.Auth {
+			if c.AuthHost != "" {
 				rt.offered[c.AuthHost] = true
 			}
 		}

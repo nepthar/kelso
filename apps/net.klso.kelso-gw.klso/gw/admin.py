@@ -22,6 +22,7 @@ from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from paths import local_path
+from policy import Network
 from presentation import STATIC
 
 import apps
@@ -52,22 +53,6 @@ class RouteGroup(NamedTuple):
 
 def _done(to: str) -> RedirectResponse:
   return RedirectResponse(to, status_code=303)
-
-
-def _check_app_account(app: apps.App, app_account: str | None) -> None:
-  if app_account and not app.signs_in_as_account:
-    raise ValueError(
-      f"{app.name} cannot sign anyone in as an account, only pass through."
-    )
-  if app_account and app.accounts and app_account not in app.accounts:
-    raise ValueError(f"{app.name} has no account named {app_account}.")
-  if app_account and not app_account.isprintable():
-    raise ValueError("An account name has only printable characters.")
-  if app_account and app.sends_headers and not apps.fits_header(app_account):
-    raise ValueError(
-      f"{app.name} is told its account in a header, which cannot carry {app_account}:"
-      " use Latin-1 characters only."
-    )
 
 
 # One answer for a domain's certificates, its own two and any for names further
@@ -183,7 +168,9 @@ def _requests(found: list[dict]) -> list[dict]:
       "host": r["host"],
       "method": r["method"],
       "path": r["path"],
-      "status": REFUSAL_STATUS.get(r["refusal"], "Refused") if r.get("refusal") else r["status"],
+      "status": REFUSAL_STATUS.get(r["refusal"], "Refused")
+      if r.get("refusal")
+      else r["status"],
       "ms": None if r.get("refusal") else round(r["ms"]),
       "user_agent": r["user_agent"],
       "rule": r["rule"],
@@ -479,7 +466,9 @@ def build_admin(gw) -> FastAPI:
     origin: Literal["", "lan", "internet"] = Query("", alias="from"),
   ):
     try:
-      found = await asyncio.to_thread(gw.frontend.recent, show, None if only or origin else 100)
+      found = await asyncio.to_thread(
+        gw.frontend.recent, show, None if only or origin else 100
+      )
     except RuntimeError as e:
       return JSONResponse({"error": str(e)}, status_code=502)
     sent = found["sent"]
@@ -497,7 +486,6 @@ def build_admin(gw) -> FastAPI:
       for host, route in app.routes.items():
         if host == gw.auth_host:
           continue
-        access = store.access(app.id, host)
         hosts.append(
           {
             "host": host,
@@ -505,11 +493,7 @@ def build_admin(gw) -> FastAPI:
             "bytes": sent.get(host),
             "destination": route.upstream,
             "maker": "you" if route.made_by == "admin" else route.made_by,
-            "state": "Paused"
-            if access.paused
-            else "Protected"
-            if access.auth
-            else "Open",
+            "state": gw.policy.live_state(host, bool(gw.lockdowns.left(app.id))),
           }
         )
     return {
@@ -681,15 +665,14 @@ def build_admin(gw) -> FastAPI:
     found = {}
     for app in loaded_apps.values():
       for host in app.routes:
-        access = store.access(app.id, host)
-        if not access.internet:
+        if not gw.policy.host(host).offered:
           continue
         reached = (
           ["direct connections"] if store.settings.get("direct_internet") else []
         )
         problems = []
         if store.settings.get("relay_address"):
-          for name in [host, gw.auth_host] if access.auth else [host]:
+          for name in [host, gw.auth_host]:
             if problem := offered.get(name, "not offered yet"):
               problems.append(f"the relay, for {name}: {problem}")
           if not problems:
@@ -714,7 +697,16 @@ def build_admin(gw) -> FastAPI:
       error=error or gw.frontend.error,
       groups=_route_groups(loaded_apps, counts, tokens),
       kelso_makers=set() if web else _kelso_makers(tokens),
-      route_access=store.access,
+      route_access=store.route_settings,
+      # Open to this network, but to no one on it.
+      no_grants={
+        host
+        for host, hp in gw.policy.hosts.items()
+        if hp.primary
+        and not hp.paused
+        and (hp.offered or not web)
+        and not hp.open_on(Network.INTERNET if web else Network.LAN)
+      },
       routed=sum(len(a.routes) for a in loaded_apps.values()),
       left=[]
       if web
@@ -772,7 +764,7 @@ def build_admin(gw) -> FastAPI:
       back="/admin/routes",
       error=error,
       form=form or {},
-      domains=sorted(store.domains),
+      domains=[store.sign_in_domain] if store.sign_in_domain else [],
     )
 
   @admin.get("/admin/icons/{app_id}")
@@ -795,15 +787,29 @@ def build_admin(gw) -> FastAPI:
     found = routes.loaded().get(app)
     return found and host != gw.auth_host and found.routes.get(host)
 
-  @admin.post("/admin/routes/auth")
-  async def set_auth(
-    request: Request, app: str = Form(), host: str = Form(""), on: int = Form()
+  @admin.post("/admin/routes/network")
+  async def network_grant(
+    request: Request,
+    app: str = Form(),
+    host: str = Form(""),
+    network: db.Scope = Form(),
+    grant: str = Form(""),
   ):
-    if not _registered(app, host):
-      return _routes_page(request, "This route has changed. Reload Local Routes.", 400)
-    if on and not store.signs_in(host):
-      return _routes_page(request, _no_sign_in(host), 400)
-    store.set_auth(app, host, bool(on))
+    web = network == "internet"
+    if (
+      grant not in ("", "api", "pass")
+      or not _registered(app, host)
+      or not store.signs_in(host)
+    ):
+      return _routes_page(request, "Choose a current hostname and grant.", 400, web=web)
+    try:
+      gw.policy.set_network(
+        app, host, scope=network, grant=db.NetworkGrant(grant) if grant else None
+      )
+    except ValueError as e:
+      return _routes_page(request, str(e), 400, web=web)
+    if web:
+      return await _pushed(request, "/admin/web-routes", _web_routes_page)
     return await _pushed(request, "/admin/routes")
 
   @admin.post("/admin/routes/paused")
@@ -821,20 +827,13 @@ def build_admin(gw) -> FastAPI:
     app: str = Form(),
     host: str = Form(""),
     internet: int = Form(),
-    internet_open: int = Form(0),
   ):
     route = _registered(app, host)
     if not route:
       return _web_routes_page(
         request, "This route has changed. Reload Internet Routes.", 400
       )
-    paths = route.sign_in
-    store.set_internet(
-      app,
-      host,
-      bool(internet),
-      bool(internet_open and (paths.open_paths or paths.login_paths)),
-    )
+    store.set_internet(app, host, bool(internet))
     return await _pushed(request, "/admin/web-routes", _web_routes_page)
 
   @admin.post("/admin/apps/delete")
@@ -866,6 +865,10 @@ def build_admin(gw) -> FastAPI:
         raise ValueError(
           f"{host} is under {nearest}, another of this gateway's domains. "
           "Add the route under that one."
+        )
+      if domain != store.sign_in_domain:
+        raise ValueError(
+          "Choose the sign-in domain. Secondary domains cannot serve routes yet."
         )
       if what := gw.reserved(host):
         raise ValueError(f"{host} is {what}'s name.")
@@ -929,15 +932,18 @@ def build_admin(gw) -> FastAPI:
         request, "That domain account no longer exists.", 404
       )
     loaded_apps = routes.loaded()
-    grants = store.grants_of(aid)
-    have = {g["app"] for g in grants}
+    by_host = collections.defaultdict(list)
+    for g in store.grants_of(aid):
+      by_host[g["host"], g["app"]].append(g)
+
     grant_rows = []
-    for grant in grants:
-      app = loaded_apps.get(grant["app"])
-      protected = (
-        [host for host in app.routes if store.access(app.id, host).auth] if app else []
-      )
-      grant_rows.append((grant, app, protected))
+    for (host, app), saved in by_host.items():
+      labels, notes = [], set()
+      for network in (Network.LAN, Network.INTERNET):
+        label, warnings = gw.policy.effective(app, host, network, aid)
+        labels.append(label)
+        notes.update(warnings)
+      grant_rows.append((saved, *labels, sorted(notes)))
     return _admin_page(
       request,
       "domain_account.html",
@@ -948,8 +954,14 @@ def build_admin(gw) -> FastAPI:
       error=error,
       domain_account=domain_account,
       grants=grant_rows,
-      ungranted=sorted(
-        (a for a in loaded_apps.values() if a.id not in have), key=lambda a: a.name
+      targets=sorted(
+        (
+          (a, r)
+          for a in loaded_apps.values()
+          for r in a.routes.values()
+          if store.signs_in(r.host)
+        ),
+        key=lambda pair: pair[1].host,
       ),
       browsers=store.domain_account_sessions(aid),
       new_password=new_password,
@@ -1013,27 +1025,31 @@ def build_admin(gw) -> FastAPI:
   async def add_grant(
     request: Request,
     domain_account: int = Form(),
-    app: str = Form(""),
+    target: str = Form(""),
     app_account: str = Form(""),
+    scope: db.Scope = Form(db.Scope.ANY),
   ):
-    found = routes.loaded().get(app)
-    app_account = app_account.strip() or None
+    app, _, host = target.partition("/")
     try:
       if not store.domain_account(domain_account):
         raise ValueError("That domain account no longer exists.")
-      if not found:
-        raise ValueError(f"{app} is not routed through this gateway.")
-      _check_app_account(found, app_account)
+      gw.policy.grant_account(
+        app, host, domain_account, app_account.strip() or None, scope=scope
+      )
     except ValueError as e:
       return _domain_account_page(request, domain_account, str(e), 400)
-    store.put_grant(domain_account, app, app_account)
-    _did("granted", domain_account, f"app={app}", f"app_account={app_account or '-'}")
+    _did("granted", domain_account, f"host={host}", f"app={app}")
     return _done(f"{ACCOUNTS}/{domain_account}")
 
   @admin.post("/admin/grants/delete")
-  async def delete_grant(domain_account: int = Form(), app: str = Form()):
-    store.delete_grant(domain_account, app)
-    _did("took a grant from", domain_account, f"app={app}")
+  async def delete_grant(
+    domain_account: int = Form(),
+    app: str = Form(),
+    host: str = Form(),
+    scope: db.Scope = Form(db.Scope.ANY),
+  ):
+    store.revoke_account(app, host, domain_account, scope=scope)
+    _did("took a grant from", domain_account, f"app={app}", f"host={host}")
     return _done(f"{ACCOUNTS}/{domain_account}")
 
   def _relay_slots() -> int:
@@ -1215,12 +1231,12 @@ def build_admin(gw) -> FastAPI:
 
   @admin.post("/admin/settings/sign-in-domain")
   async def set_sign_in_domain(request: Request, name: str = Form()):
-    # Their sign-in would be off from then on, and they would be open to anyone.
+    # Existing hostnames would stop serving visitors.
     exposed = [
       host
       for app in routes.loaded().values()
       for host in app.routes
-      if (access := store.access(app.id, host)).auth and access.internet
+      if store.signs_in(host) and store.route_settings(app.id, host).internet
     ]
     try:
       if name not in store.domains:

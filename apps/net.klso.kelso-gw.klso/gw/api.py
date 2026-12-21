@@ -165,6 +165,11 @@ def build_api_router(gw) -> APIRouter:
         },
         status_code=400,
       )
+    if dom != store.sign_in_domain:
+      return JSONResponse(
+        {"error": "Register on the sign-in domain. Secondary domains cannot serve routes yet."},
+        status_code=400,
+      )
     if what := gw.reserved(host):
       return JSONResponse(
         {
