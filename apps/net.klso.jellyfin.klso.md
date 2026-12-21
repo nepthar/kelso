@@ -142,7 +142,8 @@ def call(method, path, device=None, body=None):
 
 def end(device):
   devices = call("GET", "/Devices")["Items"]
-  if any(d["Id"] == device and d.get("Name") == "kelso-gw" for d in devices):
+  # Jellyfin Web can rename the device after the gateway creates it.
+  if any(d["Id"] == device for d in devices):
     call("DELETE", "/Devices?" + urllib.parse.urlencode({"id": device}))
 
 
@@ -209,7 +210,7 @@ refuses to start it.
 Behind kelso-gw with its auth gateway on, a grant can sign a
 visitor in to Jellyfin as one of its users, with kind `session`: the
 gateway runs `sign_in.py`, which starts a Quick Connect sign-in as a new
-device named by the gateway's session id, approves it for the user with an
+device with the gateway's session ID, approves it for the user with an
 API key, and gives the browser what Jellyfin's web client keeps after a
 sign-in. Signing out of the gateway deletes that device, which ends its
 session. No password is stored.
