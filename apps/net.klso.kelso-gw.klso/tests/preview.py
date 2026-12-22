@@ -200,6 +200,19 @@ gw.policy.grant_account("net.klso.demo-media", "media.example.com", johnny, None
 gw.policy.grant_account("net.klso.paperless", "paperless.example.com", johnny, "admin")
 gw.policy.grant_account("net.klso.mealie", "mealie.example.com", maria, "family")
 gw.policy.grant_account("sh.parker.notes", "notes.example.com", maria, None)
+# What Status and Local Routes point at: a hostname another app took, one whose
+# app is stopped, and an app account the app no longer has.
+route("wiki", "org.example.old-wiki")
+gw.policy.grant_account("org.example.old-wiki", "wiki.example.com", maria, None)
+store.delete_route("wiki.example.com")
+route("wiki", "org.example.wiki")
+route("chess", "org.example.chess")
+gw.policy.grant_account("org.example.chess", "chess.example.com", johnny, None)
+store.delete_route("chess.example.com")
+route("paperless", "net.klso.paperless", MEALIE | {"accounts": ["archivist"]})
+gw.policy.set_network(
+  "net.klso.demo-media", "media.example.com", scope="any", grant="pass"
+)
 _, phone = store.new_visitor_session("203.0.113.9", ANDROID, johnny)
 store.q(
   "UPDATE visitor_sessions SET created = ?, last_seen = ? WHERE id = ?",

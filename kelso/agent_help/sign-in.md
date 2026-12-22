@@ -33,8 +33,8 @@ has its own login, visitors can still use it.
 4. Reload the edited bundle. `kelso sign-in test <app> <account>` previews
    the headers with secrets hidden. Use `--route <name>` for several routes.
    This sends no request to the app.
-5. On a host with kelso-gw, assign the route, enable Auth gateway and ask
-   the operator to grant a domain account access as an existing app account.
+5. On a host with kelso-gw, assign the route and ask the operator to
+   grant a domain account **Sign in as** an existing app account.
    Open the app in a browser and confirm that it shows the expected person.
 
 ## When a phone or TV signs in to the app

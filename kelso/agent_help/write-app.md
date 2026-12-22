@@ -136,9 +136,9 @@ and check status again. A host port alone is not the household HTTPS link.
 If `main` needs the provider `home` and has no other assignment to keep,
 run `kelso config com.example.notes route.main=home` and
 `kelso restart com.example.notes`. A route assignment replaces the list of
-providers. On kelso-gw's Routes page, leave **Internet** off. New apps
-start with **Auth gateway** on. For this shared notebook, turn it off
-for Notes so anyone at home can open the page. Check for any other
+providers. On kelso-gw's Internet Routes page, leave **Internet** off.
+A route not marked `admin` starts open to Anyone on the local network, which
+suits this shared notebook. Check for any other
 publication paths before describing the app as LAN only.
 
 Use the actual subdomain shown by `kelso status`. Open

@@ -2,6 +2,7 @@ import asyncio
 
 import pytest
 from db import Access, NetworkGrant, Scope
+from grants import Choice, GrantChange
 from policy import (
   AccountGrant,
   Allow,
@@ -14,6 +15,7 @@ from policy import (
   decide,
   host_policy,
 )
+from reach import Reach
 
 import apps
 
@@ -260,12 +262,17 @@ def test_grants_follow_the_app_and_hostname_pair(media):
   register(store, app="other.media")
   for owner in (APP, "other.media"):
     assert not policy.browses(owner, HOST, LAN, aid)
-  assert policy.effective(APP, HOST, LAN, aid) == ("missing route or owner", [])
+  assert policy.reaches(APP, HOST, aid)[LAN] == Reach(why="missing route or owner")
+  [orphan] = policy.orphans()
+  assert orphan[:3] == (APP, HOST, "other.media") and orphan.rows[0].account == aid
   register(store, sign_in={**SIGN_IN, "accounts": ["Pat"]})
   assert policy.browses(APP, HOST, LAN, aid) == Grant(Level.PASS)
-  assert policy.effective(APP, HOST, LAN, aid)[1]
+  assert policy.broken() == [
+    (HOST, "jordan", "Any · Jordan — This route no longer lists that app account.")
+  ]
   register(store)
-  assert policy.effective(APP, HOST, LAN, aid) == ("Sign in as Jordan", [])
+  assert policy.reaches(APP, HOST, aid)[LAN].text == "Sign in as Jordan"
+  assert not policy.broken() and not policy.orphans()
   store.delete_domain_account(aid)
   assert not policy.browses(APP, HOST, LAN, aid)
 
@@ -295,3 +302,30 @@ def test_a_warm_request_makes_no_queries(media):
   finally:
     store._conn.set_trace_callback(None)
   assert not queries
+
+
+@pytest.mark.parametrize("scope", list(Scope))
+@pytest.mark.parametrize(
+  "anyone, choice",
+  [
+    (True, Choice.NORMAL),
+    (True, Choice.API),
+    (True, Choice.NONE),
+    (False, Choice.NORMAL),
+    (False, Choice.USER),
+    (False, Choice.NONE),
+  ],
+)
+def test_a_preview_is_what_saving_gives(media, scope, anyone, choice):
+  policy, store, aid = media
+  store.set_internet(APP, HOST, True)
+  policy.set_network(APP, HOST, scope="any", grant=API)
+  policy.grant_account(APP, HOST, aid, "Jordan", scope="lan")
+  policy.grant_account(APP, HOST, aid, None, scope="internet")
+  change = GrantChange(APP, HOST, None if anyone else aid, scope, choice, "Jordan")
+  before = policy.host(HOST)
+  said = policy._changed(change, *policy._saved(APP, HOST))
+  policy.preview_grant(change)
+  assert policy.host(HOST) is before
+  policy.save(change)
+  assert policy.host(HOST) == host_policy(before.app, before.route, *said)

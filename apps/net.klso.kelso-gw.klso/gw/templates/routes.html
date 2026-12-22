@@ -1,10 +1,11 @@
 {% extends "frame.html" %}
 {% from "macros.html" import count, glyph_button, internet_card, turned_away_card %}
 {% from "shared.html" import card, empty, command, icon_button, out, status %}
+{% from "grants.html" import SCOPES, change_dialog, choice, edit_button, grant_dialog, grant_table, paths %}
+{% set here = "/admin/web-routes" if web else "/admin/routes" %}
+{% set NETWORKS = {"LAN": "Local", "INTERNET": "Internet"} %}
 {% macro route_status(app, route, access, no_grants) %}
   {% set subject = route.host %}
-  {% set paths = route.sign_in %}
-  {% set checks = [paths.check.path] if paths.check else [] %}
   {% set reached, problems = ways_in.get(route.host, ([], [])) %}
   {% set warnings = problems | list %}
   {% set alerts = [] %}
@@ -25,19 +26,17 @@
       {% for message in warnings %}<p>{{ message }}</p>{% endfor %}
       {% if not web and access.internet %}<p>Internet access is enabled.</p>{% elif internet_off and access.internet %}<p>Internet access is turned off for the whole gateway.</p>{% elif reached %}<p>open to {{ reached | join(", ") }}</p>{% elif not access.internet %}<p>Internet access is off.</p>{% endif %}
       {% if signs_in(route.host) %}
-      {% if paths.open_paths %}<p>{{ paths.open_paths | length }} public endpoint{{ "" if paths.open_paths | length == 1 else "s" }}: {{ paths.open_paths | join(", ") }}</p>{% endif %}
-      {% if paths.login_paths %}<p>{{ paths.login_paths | length }} sign-in endpoint{{ "" if paths.login_paths | length == 1 else "s" }}: {{ paths.login_paths | join(", ") }}</p>{% endif %}
-      {% if checks %}<p>Accepts the app's own tokens via {{ checks | join(", ") }}</p>{% endif %}
-      {% if no_grants %}<a href="/admin/domain-accounts">Domain accounts</a>{% endif %}
+      {{ paths(route.sign_in) }}
+      {% if no_grants %}<a href="#grants-{{ route.host }}">Grant access</a>{% endif %}
       {% endif %}
       {% if web and access.internet and (problems or not reached) %}<a href="/admin/settings">Gateway settings</a>{% endif %}
       {% if web and access.paused %}<a href="/admin/routes">Local Routes</a>{% endif %}
     </div>
   </template>
 {% endmacro %}
-{% block headnote %}{{ count(routed, "route") }} · {% if web %}Manage sign-in and destinations on <a href="/admin/routes">Local Routes</a>.{% else %}Pause affects both networks. Account grants are managed in Domain Accounts.{% endif %}{% if auth_host %} · sign-in host <span class="mono">{{ auth_host }}</span>{% endif %}{% endblock %}
+{% block headnote %}{{ count(routed, "route") }} · {% if web %}Open a route to see and change who can connect. Destinations are on <a href="/admin/routes">Local Routes</a>.{% else %}Open a route to see and change who can connect. Pause affects both networks.{% endif %}{% if auth_host %} · sign-in host <span class="mono">{{ auth_host }}</span>{% endif %}{% endblock %}
 {% block toolbar %}{% if not web %}{{ command("Add route", "/admin/routes/new", icon="plus-box-outline") }}{% else %}
-<form method="post" action="/admin/internet/off"{% if not internet_off %} data-action="Disable access from Internet" data-confirm="This will cut off anyone (including current users) from accessing your gateway through the internet right away. Are you sure?"{% endif %}>
+<form method="post" action="/admin/internet/off"{% if internet_off %} data-preview data-title="Enable access from Internet" data-go="Enable"{% else %} data-action="Disable access from Internet" data-confirm="This will cut off anyone (including current users) from accessing your gateway through the internet right away. Are you sure?"{% endif %}>
   <input type="hidden" name="off" value="{{ 0 if internet_off else 1 }}">
   {% if internet_off %}{{ glyph_button("Enable access from Internet", "play") }}{% else %}{{ glyph_button("Disable access from Internet", "stop", danger=true) }}{% endif %}
 </form>{% endif %}{% endblock %}
@@ -64,18 +63,16 @@
   <thead><tr>
     <th>App</th>
     {% if web %}
-    <th>Host</th><th>Status</th><th>Everyone on the internet</th><th>Internet</th>
+    <th>Host</th><th>Status</th><th>Who can connect</th><th>Internet</th>
     {% else %}
-    <th>Route</th><th>Status</th><th>Anyone</th><th>Host</th><th>Destination</th><th class="act"></th>
+    <th>Route</th><th>Status</th><th>Who can connect</th><th>Host and destination</th><th class="act"></th>
     {% endif %}
   </tr></thead>
   <tbody>
-  {% for app, n in group.apps %}
+  {% for app in group.apps %}
   {% for route in app.routes.values() %}
   {% set access = route_access(app.id, route.host) %}
   {% set target = route.host %}
-  {% set grant = access.internet_grant if web else access.lan_grant %}
-  {% set paths = route.sign_in %}
   <tr>
     <td class="name"><img class="app-icon" src="/admin/icons/{{ app.id | urlencode }}" alt="">{{ app.name }}{% if not app.own_subdomain %}<span class="sub">{{ app.id }}</span>{% endif %}</td>
     {% if not web %}
@@ -83,37 +80,21 @@
     {% endif %}
     {% if web %}<td class="hosts">{{ out("https://" ~ route.host ~ "/", route.host) }}</td>{% endif %}
     <td class="route-health">{{ route_status(app, route, access, target in no_grants) }}</td>
-    <td>
-      {% if signs_in(target) %}
-      {% for scope, grant in ([("internet", grant)] if web else [("lan", grant), ("any", access.any_grant)]) %}
-      {% if not web %}<span class="sub">{{ "Local" if scope == "lan" else "Any network" }}</span>{% endif %}
-      <form method="post" action="/admin/routes/network">
-        <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="host" value="{{ target }}">
-        <input type="hidden" name="network" value="{{ scope }}">
-        <select name="grant" aria-label="Everyone on {{ scope }} · {{ target }}">
-          <option value="">No grant</option>
-          {% if paths.check or paths.open_paths or paths.login_paths or grant == 'api' %}<option value="api"{% if grant == 'api' %} selected{% endif %}>App API only</option>{% endif %}
-          <option value="pass"{% if grant == 'pass' %} selected{% endif %}>Normal</option>
-        </select>
-        <button>Save</button>
-      </form>
-      {% endfor %}
-      {% if web and access.any_grant %}<span class="sub">Any network also grants {{ "Normal" if access.any_grant == "pass" else "App only" }}. <a href="/admin/routes">Edit</a></span>{% endif %}
-      {% else %}Not on the sign-in domain{% endif %}
-    </td>
+    <td class="who-can"><button type="button" class="link" data-expand="grants-{{ target }}" aria-expanded="false" aria-controls="grants-{{ target }}">
+      {% for network in networks %}<span>{% if not web %}<span class="muted">{{ NETWORKS[network.name] }}</span> {% endif %}{{ who(target, network) }}</span>{% endfor %}
+    </button></td>
     {% if web %}
     <td>
-      <form method="post" action="/admin/routes/internet">
+      <form method="post" action="/admin/routes/internet" data-preview data-title="{{ 'Turn off' if access.internet else 'Turn on' }} Internet for {{ target }}" data-go="{{ 'Turn off' if access.internet else 'Turn on' }}">
         <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="host" value="{{ target }}"><input type="hidden" name="internet" value="{{ 0 if access.internet else 1 }}">
         <button class="switch" role="switch" aria-checked="{{ 'true' if access.internet else 'false' }}" aria-label="Serve {{ target }} to the internet" title="{{ 'Turn off' if access.internet else 'Turn on' }}"></button>
       </form>
     </td>
     {% endif %}
     {% if not web %}
-    <td class="hosts">{{ out("https://" ~ route.host ~ "/", route.host) }}</td>
-    <td class="mono muted">{{ route.upstream }}</td>
+    <td class="hosts">{{ out("https://" ~ route.host ~ "/", route.host) }}<span class="sub mono">{{ route.upstream }}</span></td>
     <td class="act">
-      <form method="post" action="/admin/routes/paused"{% if not access.paused %} data-confirm="Pause {{ target }}? Only this host will stop serving requests. Sign-ins are kept."{% endif %}>
+      <form method="post" action="/admin/routes/paused" data-preview data-title="{{ 'Resume' if access.paused else 'Pause' }} {{ target }}" data-go="{{ 'Resume' if access.paused else 'Pause' }}">
         <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="host" value="{{ route.host }}"><input type="hidden" name="paused" value="{{ 0 if access.paused else 1 }}">{{ icon_button(("Resume" if access.paused else "Pause") ~ " " ~ target, "play" if access.paused else "pause", submit=true) }}</form>
       {% if route.made_by not in kelso_makers %}
       <form method="post" action="/admin/routes/delete" data-confirm="Remove {{ target }}? {% if app.own_subdomain %}Its grants and sign-ins go with it.{% else %}{{ route.made_by }} made it and may put it back.{% endif %}">
@@ -122,6 +103,14 @@
     </td>
     {% endif %}
   </tr>
+  <tr id="grants-{{ target }}" class="grants-row" hidden><td colspan="{{ 5 if web else 6 }}">
+    {% if signs_in(target) %}
+    {{ grant_table(grant_rows.get((app.id, target), []), "visitor", here) }}
+    {{ edit_button("Add grant", app.id, target, "anyone", here, "internet" if web else "any") }}
+    {% else %}
+    <span class="muted">{{ target }} is not on the sign-in domain, {{ sign_in_domain }}, so the gateway serves it to no one.</span>
+    {% endif %}
+  </td></tr>
   {% endfor %}
   {% endfor %}
   </tbody>
@@ -132,12 +121,16 @@
 {% endcall %}
 {% endfor %}
 
-{% if not web and left %}
-{% call card("No longer routed", note="kelso removed these apps' routes. Their settings here and grants are kept until you remove them.") %}
-<div class="scroll"><table><tbody>
-  {% for app_id in left %}
-  <tr><td class="name">{{ app_id }}</td>
-    <td class="act"><form method="post" action="/admin/apps/delete" data-confirm="Remove {{ app_id }}'s settings here and grants?"><input type="hidden" name="app" value="{{ app_id }}">{{ icon_button("Remove settings and grants", "delete-outline", danger=true, submit=true) }}</form></td></tr>
+{% if orphans %}
+{% call card("No route now", id="unrouted", note="Saved for an app that no longer has the hostname, such as one that is stopped. Nothing here lets anyone in. It counts again if the same app takes the same hostname back.") %}
+<div class="scroll"><table>
+  <thead><tr><th>Hostname</th><th>Saved for</th><th>Now</th><th>Grants</th><th class="act"></th></tr></thead>
+  <tbody>
+  {% for o in orphans %}
+  <tr><td class="name">{{ o.host or "none recorded" }}</td><td class="mono">{{ o.app }}</td>
+    <td>{% if o.owner %}Belongs to <span class="mono">{{ o.owner }}</span>{% else %}No route{% endif %}</td>
+    <td class="wrap">{% for row in o.rows %}{% for g in row.saved %}<div>{{ row.name }}: {{ SCOPES[g.scope] }} · {{ choice(g) }}</div>{% endfor %}{% else %}<span class="muted">None</span>{% endfor %}</td>
+    <td class="act"><form method="post" action="/admin/routes/forget" data-confirm="Remove what is saved for {{ o.app }} on {{ o.host or 'no hostname' }}? If the app is routed there again, it starts as new."><input type="hidden" name="app" value="{{ o.app }}"><input type="hidden" name="host" value="{{ o.host }}">{{ icon_button("Remove saved grants", "delete-outline", danger=true, submit=true) }}</form></td></tr>
   {% endfor %}
 </tbody></table></div>
 {% endcall %}
@@ -149,4 +142,10 @@
   <div class="route-info"></div>
   <div class="modal-foot"><button type="button" data-close autofocus>Close</button></div>
 </dialog>
+{{ change_dialog() }}
+{% if targets %}{{ grant_dialog(targets, visitors) }}{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="{{ asset('js/change.js') }}"></script>
 {% endblock %}

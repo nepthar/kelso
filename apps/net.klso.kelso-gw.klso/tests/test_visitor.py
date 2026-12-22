@@ -294,7 +294,7 @@ def test_deleting_route_ends_sign_ins(gateway, visitor, api):
   token, _ = sign_in(visitor)
   assert api.delete("/api/routes/mealie.example.com").status_code == 200
   assert gateway.store.q("SELECT * FROM host_links") == []
-  assert gateway.store.grant_counts() == {"net.klso.mealie": 1}
+  assert len(gateway.store.account_grants()) == 1
 
 
 def test_sign_out(gateway, visitor):

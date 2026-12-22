@@ -330,9 +330,6 @@ class Store:
   def saved_access(self):
     return self._access.items()
 
-  def apps_with_access(self):
-    return {app for app, host in self._access}
-
   def route_settings(self, app, host) -> Access:
     return self._access.get((app, host), Access())
 
@@ -397,6 +394,14 @@ class Store:
   def end_app_sign_ins(self, app):
     with self._tx():
       self._end_app_links(app, "SELECT id FROM visitor_sessions")
+
+  def forget_host(self, app, host):
+    with self._tx():
+      self.end_host_links(app, host)
+      # Its account grants go with it.
+      self.q("DELETE FROM access WHERE app = ? AND host = ?", app, host)
+      self._access.pop((app, host), None)
+      self.grants_version += 1
 
   def forget_app(self, app):
     with self._tx():
@@ -488,6 +493,15 @@ class Store:
       SESSIONS + " WHERE v.domain_account_id = ? ORDER BY v.last_seen DESC", aid
     )
     return [row for row in rows if self._live(row)]
+
+  def usernames(self):
+    return self.q("SELECT id, username FROM domain_accounts")
+
+  def account_grants(self):
+    return self.q(
+      "SELECT g.*, d.username, d.active FROM account_grants g"
+      " JOIN domain_accounts d ON d.id = g.account ORDER BY d.username, g.scope"
+    )
 
   def grants_of(self, aid):
     return self.q(
@@ -631,12 +645,6 @@ class Store:
   def visitor_sessions(self):
     rows = self.q(SESSIONS + " ORDER BY v.last_seen DESC")
     return [row for row in rows if self._live(row)]
-
-  def grant_counts(self):
-    return {
-      r["app"]: r["n"]
-      for r in self.q("SELECT app, count(*) AS n FROM account_grants GROUP BY app")
-    }
 
   def link_host(self, sid, app, host, expires=None, app_account=None):
     token = secrets.token_urlsafe(32)

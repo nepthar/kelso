@@ -120,26 +120,24 @@ still answered through kelso-gw on that host.
 - **kelso-gw has not had a security review.** Turn on its Direct internet
   switch and forward ports 80 and 443 to it at your own risk. Its README lists
   [what is still to be done](../apps/net.klso.kelso-gw.klso/README.md#before-you-put-it-on-the-internet).
-- **A new route is behind the gateway's sign-in.** Its app's auth gateway
-  starts on, so routing an app publishes nothing: until you grant it
-  to a domain account, no one gets in, from the LAN or the internet. An app routed
-  before this default keeps its auth gateway off.
+- **A new route is open at home and closed to the internet.** A route that is
+  not marked `admin` starts with one grant: Anyone, Local, Normal. Normal
+  leaves sign-in to the app, so an app with none is open to everyone on your
+  network until you remove that grant. An `admin` route, or one you add by
+  hand, starts with no grant, and no one gets in.
 - **The gateway serves no app to the internet until you say so.** A visitor
   from the internet who connects straight to the host gets `403` from every
-  name until you turn on Direct internet on the Settings page. Each app also
-  has an Internet switch on the gateway's Routes page, off at first, also on
-  a gateway that served the app to the internet before this switch existed.
-  Turn it on, and visitors from the internet meet the same gateway sign-in as
-  the LAN, or none if the app's sign-in is off, and a client carrying a token
-  the app vouches for passes as on the LAN. Open and login paths stay the
-  LAN's alone until you also turn on "open and login paths too".
-- **With Internet off, every request passes through the gateway service.**
-  That holds for an app with its sign-in off too, and for any app with login
-  paths. The service sees those requests' headers, cookies included, though
-  it keeps none of them, except, for a client an app vouched for, its address
-  and the first word of its User-Agent, in memory for an hour. If it is down,
-  the frontend answers `502` rather than passing the request on, so such an
-  app is unreachable, from the LAN as well.
+  name until you turn on Direct internet on the Settings page. Each hostname
+  also has a switch on Internet Routes, off at first. It lets in only those
+  with a grant for Internet or Any network, and shows who they are before you
+  turn it on. Anyone with Normal there means every page of that hostname is as
+  safe as the app's own sign-in. App only opens the paths the app declares,
+  and the rest to a client carrying a token the app vouches for.
+- **Every request to an app passes through the gateway service.** It sees the
+  requests' headers, cookies included, though it keeps none of them, except,
+  for a client an app vouched for, its address and the first word of its
+  User-Agent, in memory for an hour. If it is down, the frontend answers `502`
+  rather than passing the request on, from the LAN as well.
 - **The gateway decides the LAN from the connection.** Its frontend decides,
   and a visitor cannot claim it. A private address with no front proxy's
   headers is the LAN; [the sign-in

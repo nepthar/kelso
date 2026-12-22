@@ -231,16 +231,14 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
   assert f'href="/admin/domain-accounts/{uid}"' in accounts.text
 
   grant = {
-    "domain_account": uid,
+    "visitor": uid,
     "target": f"{MEALIE}/{MEALIE_HOST}",
+    "scope": "any",
+    "access": "user",
     "app_account": "nobody",
   }
   assert "no longer lists" in admin.post("/admin/grants", data=grant).text
-  wiki = {
-    "domain_account": uid,
-    "target": "net.klso.wiki/wiki.example.com",
-    "app_account": "x",
-  }
+  wiki = grant | {"target": "net.klso.wiki/wiki.example.com", "app_account": "x"}
   assert admin.post("/admin/grants", data=wiki).status_code == 400
   granted = admin.post("/admin/grants", data=grant | {"app_account": "family"})
   assert granted.status_code == 303
@@ -254,8 +252,8 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
     }
   ]
   page = check_page(admin, f"/admin/domain-accounts/{uid}").text
-  assert "js/grant.js" in page
-  assert "LAN · Sign in as family" in page and "new-password" not in page
+  assert "js/change.js" in page
+  assert "Sign in as family" in page and "new-password" not in page
 
   sign_in(visitor, password=first)
   assert len(gateway.store.domain_account_sessions(uid)) == 1
@@ -264,10 +262,7 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
   assert not check(gateway, "johnny", first)
   assert check(gateway, "johnny", new_password(admin, reset))
 
-  admin.post(
-    "/admin/grants/delete",
-    data={"domain_account": uid, "app": MEALIE, "host": MEALIE_HOST},
-  )
+  admin.post("/admin/grants", data=grant | {"access": "none"})
   assert gateway.store.grants_of(uid) == []
   gateway.policy.grant_account(MEALIE, "mealie.example.com", uid, None)
   admin.post(f"/admin/domain-accounts/{uid}/delete")
@@ -496,8 +491,10 @@ def test_admin_takes_only_an_account_the_app_can_be_told(
   )
   uid = asyncio.run(gateway.store.add_domain_account("jo", "Jo", PASSWORD))
   form = {
-    "domain_account": uid,
+    "visitor": uid,
     "target": "net.klso.a/a.example.com",
+    "scope": "any",
+    "access": "user",
     "app_account": app_account,
   }
   assert admin.post("/admin/grants", data=form).status_code == status

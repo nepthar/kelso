@@ -45,7 +45,8 @@ kelso restart <app>
 ```
 
 The app now answers at `https://<its subdomain>.<domain>`. Kelso advertises
-non-admin routes to everyone on the LAN by default. With pass through,
+non-admin routes to everyone on the LAN by default: the hostname starts with
+one grant, Anyone, Local, Normal. Normal leaves sign-in to the app, so
 **anyone on the LAN can use an app that has no sign-in of its own**. Review
 the hostname's grants before enabling Internet access. A port the app
 publishes separately still has only the app's own security.
@@ -126,9 +127,9 @@ settings have an exception list for that.
 ## A link everyone at home can open
 
 Use the DNS and certificate setup above even if you only serve the LAN.
-On Internet Routes, leave **Internet** off. New routes start with **Auth gateway**
-on. For a shared page anyone at home can open, turn **Auth gateway** off
-for that route on Local Routes. An app can still ask for its own login.
+On Internet Routes, leave **Internet** off. On Local Routes, **Who can connect**
+should say `Local Anyone`. If it does not, open the route and add a grant for
+Anyone, Local, Normal. An app can still ask for its own login.
 
 Try the HTTPS name from a second device on your network. Check that the
 certificate is accepted and that you reach the page you intended. These
@@ -319,18 +320,28 @@ Seven pages
   shows every direct visitor as the container's gateway, the LAN cannot be
   told from the internet, and no rule applies to direct visitors; Live shows
   them as "LAN or internet".
-- **Local Routes** lists hostnames and controls LAN access. Pause stops both
-  networks. A grant of **Normal** leaves sign-in to the app.
-  **App API only** allows the declared public and login paths and clients
-  whose tokens the app validates. Removing the network grant leaves access
-  through personal grants.
-- **Internet Routes** controls Internet access by hostname. Turning Internet
-  off preserves grants. The hostname and full app ID must both match for
-  those grants to apply after a restart. See [how requests are checked](../../docs/sign-in.md#the-lan-and-the-internet).
+- **Local Routes** lists every hostname and who can connect to it on each
+  network. Open a row for its saved grants beside what each person gets now,
+  and why: their own grant, or one to Anyone. Pause closes both networks and
+  keeps the grants. An operator's own route starts closed unless you tick
+  **Let anyone on your network open it**.
+- **Internet Routes** has each hostname's Internet switch and the same rows.
+  Turning it on first shows who it would let in, and what a stranger could
+  reach. Turning it off keeps the grants.
+- **Every change shows its effect first**: who gains or loses access on each
+  network, what they keep and through which grant. A grant for a closed
+  network says what it is waiting for. The preview comes from the same code
+  that decides requests.
+- **No route now**, on Local Routes, lists what is saved for an app that no
+  longer has the hostname. It lets no one in. It counts again only if the same
+  app ID takes the same hostname back. Status links here when a domain account
+  has such a grant, and to any grant whose app account the app no longer
+  lists. See [how requests are checked](../../docs/sign-in.md#how-a-request-gets-in).
 - **Domain accounts**: every one, with deactivate and delete. A
   deactivated one is signed out everywhere and cannot sign in; its grants are
   kept. An account's own page has its owner, a button that makes a new
-  password and shows it once, and its grants. A new domain account's first
+  password and shows it once, and every hostname they can open with the same
+  grant editor as the Routes pages. A new domain account's first
   password is made the same way.
 - **Settings**: the welcome message, how long a visitor stays signed in, how
   long a lockdown lasts, tokens, the Direct internet
@@ -478,16 +489,17 @@ lifts every lockdown. Every attempt and lockdown is one line in
 `kelso logs kelso-gw`. The 14 days and a lockdown's 5 minutes are set under
 Settings.
 
-Signing out or changing a grant affects the next
-request. To end running websockets and streams too, pause the app.
+Signing out or changing a grant takes effect at once. It also closes the open
+websockets and streams on that hostname. Other people's reconnect without
+signing in again.
 
 ## Before you put it on the internet
 
 kelso-gw has not had a security review. Until the two lists below are done,
 open it to the internet at your own risk, by any of the ways above: a domain
 account signs in from the internet with a password alone. The goal:
-a stranger can reach only the gateway's sign-in pages and the apps whose auth
-gateway you turned off.
+a stranger can reach only the gateway's sign-in pages and the hostnames
+you granted to Anyone on the internet.
 
 That is about who gets in, not staying up. The gateway should shrug off the
 scans every public address gets and come back unharmed after a flood, but it

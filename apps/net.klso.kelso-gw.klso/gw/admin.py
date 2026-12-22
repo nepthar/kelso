@@ -21,6 +21,7 @@ import web
 from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from grants import Choice, GrantChange, Preview
 from paths import local_path
 from policy import Network
 from presentation import STATIC
@@ -48,7 +49,7 @@ class RouteGroup(NamedTuple):
   title: str
   note: str
   empty: str
-  apps: list[tuple[apps.App, int]]
+  apps: list[apps.App]
 
 
 def _done(to: str) -> RedirectResponse:
@@ -441,6 +442,12 @@ def build_admin(gw) -> FastAPI:
       ],
       minute=gw.metrics.minute(now),
       auth_log=list(gw.metrics.auth_log()),
+      broken=gw.policy.broken(),
+      # An app that is stopped has no routes either: only a person's grant says
+      # someone expects to get in.
+      orphaned=[
+        o for o in gw.policy.orphans() if any(row.account is not None for row in o.rows)
+      ],
     )
 
   @admin.get("/admin/live")
@@ -611,11 +618,10 @@ def build_admin(gw) -> FastAPI:
     store.end_visitor_session(sid)
     return _done("/admin/status")
 
-  def _route_groups(loaded_apps, counts, tokens) -> list[RouteGroup]:
+  def _route_groups(loaded_apps, tokens) -> list[RouteGroup]:
     by_maker: dict[str, list] = {}
     for app in sorted(loaded_apps.values(), key=lambda a: a.name):
-      row = (app, counts.get(app.id, 0))
-      by_maker.setdefault(app.makers, []).append(row)
+      by_maker.setdefault(app.makers, []).append(app)
     groups = []
     addresses = {
       token["name"]: token["address"]
@@ -685,7 +691,7 @@ def build_admin(gw) -> FastAPI:
 
   def _routes_page(request, error="", status=200, *, web=False):
     loaded_apps = routes.loaded()
-    counts = store.grant_counts()
+    names, grant_rows = gw.policy.names(), gw.policy.rows()
     tokens = store.tokens()
     return _admin_page(
       request,
@@ -695,7 +701,7 @@ def build_admin(gw) -> FastAPI:
       here="/admin/web-routes" if web else "/admin/routes",
       web=web,
       error=error or gw.frontend.error,
-      groups=_route_groups(loaded_apps, counts, tokens),
+      groups=_route_groups(loaded_apps, tokens),
       kelso_makers=set() if web else _kelso_makers(tokens),
       route_access=store.route_settings,
       # Open to this network, but to no one on it.
@@ -708,9 +714,12 @@ def build_admin(gw) -> FastAPI:
         and not hp.open_on(Network.INTERNET if web else Network.LAN)
       },
       routed=sum(len(a.routes) for a in loaded_apps.values()),
-      left=[]
-      if web
-      else sorted((store.apps_with_access() | set(counts)) - set(loaded_apps)),
+      grant_rows=grant_rows,
+      who=lambda host, network: gw.policy.who(host, network, names),
+      networks=[Network.INTERNET] if web else list(Network),
+      targets=_targets(loaded_apps),
+      visitors=sorted(names.items(), key=lambda v: v[1]),
+      orphans=[] if web else gw.policy.orphans(),
       auth_host=gw.auth_host,
       signs_in=store.signs_in,
       ways_in=_ways_in(loaded_apps) if web else {},
@@ -723,6 +732,18 @@ def build_admin(gw) -> FastAPI:
         for key, left in gw.lockdowns.locked().items()
       },
       sign_in_key=throttle.SIGN_IN,
+    )
+
+  def _targets(loaded_apps):
+    """The routes a grant can be for."""
+    return sorted(
+      (
+        (a, r)
+        for a in loaded_apps.values()
+        for r in a.routes.values()
+        if store.signs_in(r.host)
+      ),
+      key=lambda pair: pair[1].host,
     )
 
   def _web_routes_page(request, error="", status=200):
@@ -741,8 +762,32 @@ def build_admin(gw) -> FastAPI:
       return await _pushed(request, "/admin/web-routes", _web_routes_page)
     return _done("/admin/web-routes")
 
+  # Each change below is also answered at <its path>/preview: what it would do,
+  # from the same form, without saving it.
+  def _previewing(request) -> bool:
+    return request.url.path.endswith("/preview")
+
+  def _preview(request, *previews: Preview, error="", nothing=""):
+    return app_web.page(
+      request,
+      "change.html",
+      400 if error else 200,
+      previews=previews,
+      error=error,
+      nothing=nothing,
+      sign_in=lambda host: gw.policy.host(host).route.sign_in,
+    )
+
   @admin.post("/admin/internet/off")
+  @admin.post("/admin/internet/off/preview")
   async def set_internet_off(request: Request, off: int = Form()):
+    if _previewing(request):
+      return _preview(
+        request,
+        *([] if off else gw.policy.preview_internet_on()),
+        nothing="No host has both its Internet switch on and a grant that covers "
+        "the internet, so no one gets in yet.",
+      )
     store.set_setting("internet_off", "1" if off else "")
     log.info("internet access off=%s", bool(off))
     return await _pushed(request, "/admin/web-routes", _web_routes_page)
@@ -787,61 +832,51 @@ def build_admin(gw) -> FastAPI:
     found = routes.loaded().get(app)
     return found and host != gw.auth_host and found.routes.get(host)
 
-  @admin.post("/admin/routes/network")
-  async def network_grant(
-    request: Request,
-    app: str = Form(),
-    host: str = Form(""),
-    network: db.Scope = Form(),
-    grant: str = Form(""),
-  ):
-    web = network == "internet"
-    if (
-      grant not in ("", "api", "pass")
-      or not _registered(app, host)
-      or not store.signs_in(host)
-    ):
-      return _routes_page(request, "Choose a current hostname and grant.", 400, web=web)
-    try:
-      gw.policy.set_network(
-        app, host, scope=network, grant=db.NetworkGrant(grant) if grant else None
+  async def _switch(request, app, host, where, page, **switch: bool):
+    if not _registered(app, host):
+      text = "This route has changed. Reload the page."
+      return (
+        _preview(request, error=text)
+        if _previewing(request)
+        else page(request, text, 400)
       )
-    except ValueError as e:
-      return _routes_page(request, str(e), 400, web=web)
-    if web:
-      return await _pushed(request, "/admin/web-routes", _web_routes_page)
-    return await _pushed(request, "/admin/routes")
+    if _previewing(request):
+      return _preview(request, gw.policy.preview_switch(app, host, **switch))
+    match switch:
+      case {"paused": paused}:
+        store.set_paused(app, host, paused)
+      case {"internet": internet}:
+        store.set_internet(app, host, internet)
+    log.info("admin set %s host=%s app=%s", switch, host, app)
+    return await _pushed(request, where, page)
 
   @admin.post("/admin/routes/paused")
+  @admin.post("/admin/routes/paused/preview")
   async def set_paused(
     request: Request, app: str = Form(), host: str = Form(""), paused: int = Form()
   ):
-    if not _registered(app, host):
-      return _routes_page(request, "This route has changed. Reload Local Routes.", 400)
-    store.set_paused(app, host, bool(paused))
-    return await _pushed(request, "/admin/routes")
+    return await _switch(
+      request, app, host, "/admin/routes", _routes_page, paused=bool(paused)
+    )
 
   @admin.post("/admin/routes/internet")
+  @admin.post("/admin/routes/internet/preview")
   async def set_internet(
-    request: Request,
-    app: str = Form(),
-    host: str = Form(""),
-    internet: int = Form(),
+    request: Request, app: str = Form(), host: str = Form(""), internet: int = Form()
   ):
-    route = _registered(app, host)
-    if not route:
-      return _web_routes_page(
-        request, "This route has changed. Reload Internet Routes.", 400
-      )
-    store.set_internet(app, host, bool(internet))
-    return await _pushed(request, "/admin/web-routes", _web_routes_page)
+    return await _switch(
+      request, app, host, "/admin/web-routes", _web_routes_page, internet=bool(internet)
+    )
 
-  @admin.post("/admin/apps/delete")
-  async def forget_app(request: Request, app: str = Form()):
-    if app not in routes.loaded():
-      store.forget_app(app)
-      return await _pushed(request, "/admin/routes")
-    return _done("/admin/routes")
+  @admin.post("/admin/routes/forget")
+  async def forget_route(request: Request, app: str = Form(), host: str = Form("")):
+    if _registered(app, host):
+      return _routes_page(
+        request, f"{host} is routed again. Its grants are in use.", 400
+      )
+    store.forget_host(app, host)
+    log.info("admin forgot host=%s app=%s", host, app)
+    return await _pushed(request, "/admin/routes")
 
   @admin.post("/admin/routes")
   async def add_route(
@@ -851,6 +886,7 @@ def build_admin(gw) -> FastAPI:
     address: str = Form(""),
     port: int = Form(0),
     scheme: str = Form("http"),
+    lan: str = Form(""),
   ):
     sub, address = subdomain.strip().lower(), address.strip().strip("[]")
     host = f"{sub}.{domain}"
@@ -885,9 +921,14 @@ def build_admin(gw) -> FastAPI:
         "address": address,
         "port": port,
         "scheme": scheme,
+        "lan": lan,
       }
       return _new_route_page(request, str(e), 400, form)
     store.put_route(host, apps.OWN + sub, domain, address, port, scheme, None, "admin")
+    if lan:
+      gw.policy.set_network(
+        apps.OWN + sub, host, scope=db.Scope.LAN, grant=db.NetworkGrant.PASS
+      )
     return await _pushed(request, "/admin/routes")
 
   @admin.post("/admin/routes/delete")
@@ -931,19 +972,6 @@ def build_admin(gw) -> FastAPI:
       return _domain_accounts_page(
         request, "That domain account no longer exists.", 404
       )
-    loaded_apps = routes.loaded()
-    by_host = collections.defaultdict(list)
-    for g in store.grants_of(aid):
-      by_host[g["host"], g["app"]].append(g)
-
-    grant_rows = []
-    for (host, app), saved in by_host.items():
-      labels, notes = [], set()
-      for network in (Network.LAN, Network.INTERNET):
-        label, warnings = gw.policy.effective(app, host, network, aid)
-        labels.append(label)
-        notes.update(warnings)
-      grant_rows.append((saved, *labels, sorted(notes)))
     return _admin_page(
       request,
       "domain_account.html",
@@ -953,16 +981,9 @@ def build_admin(gw) -> FastAPI:
       back=ACCOUNTS,
       error=error,
       domain_account=domain_account,
-      grants=grant_rows,
-      targets=sorted(
-        (
-          (a, r)
-          for a in loaded_apps.values()
-          for r in a.routes.values()
-          if store.signs_in(r.host)
-        ),
-        key=lambda pair: pair[1].host,
-      ),
+      grants=gw.policy.rows_for(aid),
+      targets=_targets(routes.loaded()),
+      visitors=[(aid, domain_account["username"])],
       browsers=store.domain_account_sessions(aid),
       new_password=new_password,
     )
@@ -1021,36 +1042,53 @@ def build_admin(gw) -> FastAPI:
     store.delete_domain_account(aid)
     return _done(ACCOUNTS)
 
+  def _granting_page(back: str):
+    """The page a grant was edited on, and how to show it again with a problem."""
+    if back == "/admin/web-routes":
+      return back, _web_routes_page
+    if found := re.fullmatch(f"{ACCOUNTS}/([0-9]+)", back):
+      return back, lambda request, error, status: _domain_account_page(
+        request, int(found[1]), error, status
+      )
+    return "/admin/routes", _routes_page
+
   @admin.post("/admin/grants")
-  async def add_grant(
+  @admin.post("/admin/grants/preview")
+  async def change_grant(
     request: Request,
-    domain_account: int = Form(),
-    target: str = Form(""),
+    visitor: str = Form(),
+    target: str = Form(),
+    scope: db.Scope = Form(),
+    access: Choice = Form(),
     app_account: str = Form(""),
-    scope: db.Scope = Form(db.Scope.ANY),
+    back: str = Form(""),
   ):
+    where, page = _granting_page(back)
     app, _, host = target.partition("/")
     try:
-      if not store.domain_account(domain_account):
-        raise ValueError("That domain account no longer exists.")
-      gw.policy.grant_account(
-        app, host, domain_account, app_account.strip() or None, scope=scope
-      )
+      if visitor != "anyone" and not visitor.isdecimal():
+        raise ValueError("Choose Anyone or a domain account.")
+      account = None if visitor == "anyone" else int(visitor)
+      name = app_account.strip() or None
+      change = GrantChange(app, host, account, scope, access, name)
+      if _previewing(request):
+        return _preview(request, gw.policy.preview_grant(change))
+      gw.policy.save(change)
     except ValueError as e:
-      return _domain_account_page(request, domain_account, str(e), 400)
-    _did("granted", domain_account, f"host={host}", f"app={app}")
-    return _done(f"{ACCOUNTS}/{domain_account}")
-
-  @admin.post("/admin/grants/delete")
-  async def delete_grant(
-    domain_account: int = Form(),
-    app: str = Form(),
-    host: str = Form(),
-    scope: db.Scope = Form(db.Scope.ANY),
-  ):
-    store.revoke_account(app, host, domain_account, scope=scope)
-    _did("took a grant from", domain_account, f"app={app}", f"host={host}")
-    return _done(f"{ACCOUNTS}/{domain_account}")
+      if _previewing(request):
+        return _preview(request, error=str(e))
+      return page(request, str(e), 400)
+    log.info(
+      "admin set grant=%s scope=%s visitor=%s host=%s app=%s",
+      access,
+      scope,
+      visitor,
+      host,
+      app,
+    )
+    if not where.startswith(ACCOUNTS):
+      where += f"#grants-{host}"
+    return await _pushed(request, where, page)
 
   def _relay_slots() -> int:
     return ((gw.frontend.status or {}).get("relay") or {}).get("slots") or 1024

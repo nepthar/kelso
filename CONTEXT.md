@@ -129,13 +129,11 @@ A person arriving at an app's route through the gateway.
 _Avoid_: user, guest
 
 **Access**:
-What the gateway lets a visitor reach through its names. The operator sets
-access per app on Routes. **Internet** admits traffic from outside the LAN
-and starts off. **Auth gateway** starts on for new apps and asks for a
-domain account with a grant. **Open and login paths too**
-extends the route's open and login paths to internet clients when both
-switches are on. A route's **check** follows Internet itself. **Paused**
-closes the app at the gateway.
+What a visitor gets on one hostname over one network: **App only** (paths and
+tokens the app declares), **Normal** (every page, sign-in left to the app) or
+**Sign in as** an app account. Grants give it. **Internet** admits traffic from
+outside the LAN and starts off. **Paused** closes the hostname on both
+networks. Neither switch gives access or changes a grant.
 _Avoid_: auth mode, protection
 
 **Origin**:
@@ -147,14 +145,15 @@ default, they are refused before any app's Access applies.
 _Avoid_: local, remote, public
 
 **Domain account**:
-A username and password valid on the gateway's domain, with at
-most one account mapping per app. The sign-in host's pages say "user" to the
+A username and password valid on the gateway's domain, with its
+own grants per hostname. The sign-in host's pages say "user" to the
 visitor, who expects the word; code, logs, the admin page and docs do not.
 _Avoid_: user, gateway user, login
 
 **Grant**:
-A domain account's account mapping for one app, as the admin page words it:
-"grant johnny access to jellyfin as family".
+Access to one hostname for **Anyone** or one domain account, on **Local**,
+**Internet** or **Any network**: "grant johnny access to jellyfin.example.com as
+family". It belongs to the hostname and the full app ID together.
 _Avoid_: permission, role
 
 **App account**:
@@ -162,12 +161,12 @@ An account inside an app, such as Jellyfin's `family`.
 _Avoid_: user, connection
 
 **Account mapping**:
-What a sign-in means for one app: **sign in as** a named app account, or
-**pass through** without naming an account. The app may have a login of its own.
+What a grant means to the app: **Sign in as** a named app account, or
+**Normal**, which names none. The app may have a login of its own.
 _Avoid_: rule, binding
 
 **Unauthorized**:
-A sign-in with no account mapping for the app. Not an outcome anyone sets.
+A sign-in with no grant for the hostname. Not an outcome anyone sets.
 _Avoid_: refused, denied
 
 **Signing in to an app**:

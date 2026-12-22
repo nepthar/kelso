@@ -243,11 +243,11 @@ def test_a_gateway_and_relay_serve_home_and_the_internet(tmp_path, request):
   assert [r.subdomain for r in w.kelso.published_routes()] == ["gated", "lan", "open"]
   for app, network in (("open", "lan"), ("open", "internet"), ("lan", "lan")):
     w.post(
-      "/admin/routes/network",
-      app=f"net.klso.{app}",
-      host=f"{app}.example.com",
-      network=network,
-      grant="pass",
+      "/admin/grants",
+      visitor="anyone",
+      target=f"net.klso.{app}/{app}.example.com",
+      scope=network,
+      access="pass",
     )
   for app in ("open", "gated"):
     w.post(

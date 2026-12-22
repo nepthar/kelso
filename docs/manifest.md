@@ -457,7 +457,7 @@ Anyone who can reach the host port connects directly to the app.
 | --- | --- | --- | --- |
 | `port` | string | **required** | `"8080"` (kelso picks the host port) or `"8443:8443"` (pinned). Always TCP. |
 | `scheme` | `http` \| `https` | `http` | How a reverse proxy should *dial the container*, not what a browser sees. |
-| `admin` | bool | `false` | Set to `true` to skip the default gateway provider on first load and the initial LAN pass-through grant in kelso-gw. The operator can still publish the route explicitly. |
+| `admin` | bool | `false` | Set to `true` to skip the default gateway provider on first load and the initial Anyone, Local, Normal grant in kelso-gw. The operator can still publish the route explicitly. |
 | `desc` | string | `""` | Shown beside the URL. |
 
 ```toml
@@ -466,12 +466,12 @@ main    = { port = "8443", scheme = "https" }
 console = { port = "9443", scheme = "https", admin = true, desc = "Admin console" }
 ```
 
-Every non-admin route on kelso-gw's sign-in domain starts with a saved
-LAN pass-through grant. Pass through leaves sign-in to the app. If the
+Every non-admin route on kelso-gw's sign-in domain starts with one grant:
+Anyone, Local, Normal. Normal leaves sign-in to the app. If the
 app has no sign-in, anyone on the LAN could use it. Set `admin = true`
 for sensitive controls. The gateway records this default once per hostname
 and owning app. Changing `admin` later leaves existing assignments and
-grants in place. The saved grant does not yet change request handling.
+grants in place.
 
 Pin a host port only when something outside kelso already expects it (a TV that
 expects `:8096`, an app that advertises its own port); otherwise let kelso

@@ -1,0 +1,99 @@
+{#- Grants, the same from either end: a hostname on the Routes pages, a person on
+  Domain accounts. Rows are grants.GrantRow. js/change.js runs the forms. -#}
+{% from "shared.html" import icon_button %}
+{% set SCOPES = {"any": "Any network", "lan": "Local", "internet": "Internet"} %}
+
+{% macro reach(r) -%}
+{{ r.text }}{% if r.why %} <span class="muted">({{ r.why }})</span>{% endif %}
+{%- endmacro %}
+
+{% macro choice(g) -%}
+{% if g.choice == "user" %}Sign in as <span class="mono">{{ g.app_account }}</span>{% else %}{{ {"pass": "Normal", "api": "App only"}[g.choice] }}{% endif %}
+{%- endmacro %}
+
+{#- What a route lets app clients do without a browser sign-in. -#}
+{% macro paths(sign_in) -%}
+{% if sign_in.open_paths %}<p>{{ sign_in.open_paths | length }} public endpoint{{ "" if sign_in.open_paths | length == 1 else "s" }}: {{ sign_in.open_paths | join(", ") }}</p>{% endif %}
+{% if sign_in.login_paths %}<p>{{ sign_in.login_paths | length }} sign-in endpoint{{ "" if sign_in.login_paths | length == 1 else "s" }}: {{ sign_in.login_paths | join(", ") }}</p>{% endif %}
+{% if sign_in.check %}<p>Accepts the app's own tokens via {{ sign_in.check.path }}</p>{% endif %}
+{%- endmacro %}
+
+{% macro edit_button(label, app, host, visitor, back, scope="any", access="pass", app_account="", cls="") -%}
+<button type="button"{% if cls %} class="{{ cls }}"{% endif %} data-grant data-target="{{ app }}/{{ host }}" data-visitor="{{ visitor }}" data-scope="{{ scope }}" data-access="{{ access }}" data-app-account="{{ app_account }}" data-back="{{ back }}">{{ label }}</button>
+{%- endmacro %}
+
+{#- `by` is what each row is named for: "visitor" or "host". -#}
+{% macro grant_table(rows, by, back) -%}
+<table class="grants">
+  <thead><tr><th>{{ "Who" if by == "visitor" else "Hostname" }}</th><th>Saved grants</th><th>Local now</th><th>Internet now</th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+  {% set visitor = "anyone" if row.account is none else row.account %}
+  <tr>
+    <td class="name">{% if by == "host" %}{{ row.host }}<span class="sub">{{ row.app }}</span>{% elif row.account is none %}Anyone<span class="sub">signed in or not</span>{% else %}<a href="/admin/domain-accounts/{{ row.account }}">{{ row.name }}</a>{% if not row.active %}<span class="sub">deactivated</span>{% endif %}{% endif %}</td>
+    <td>
+    {% for g in row.saved %}
+      <div class="saved"><span>{{ SCOPES[g.scope] }} · {{ choice(g) }}</span>
+        {% if row.editable %}{{ edit_button("Edit", g.app, g.host, visitor, back, g.scope, g.choice, g.app_account or "", cls="link") }}{% endif %}
+        {{ remove_form(g, visitor, row.name if by == "visitor" else "", back) }}</div>
+    {% else %}
+      <span class="muted">None</span>
+    {% endfor %}
+    {% for note in row.notes %}<div class="sub warn">{{ note }}</div>{% endfor %}
+    </td>
+    {% for r in row.reaches.values() %}<td>{{ reach(r) }}</td>{% endfor %}
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{%- endmacro %}
+
+{% macro remove_form(g, visitor, name, back) -%}
+<form method="post" action="/admin/grants" data-preview data-title="Remove {{ (name ~ "'s ") if name }}{{ SCOPES[g.scope] }} grant for {{ g.host }}" data-go="Remove">
+  <input type="hidden" name="visitor" value="{{ visitor }}"><input type="hidden" name="target" value="{{ g.app }}/{{ g.host }}"><input type="hidden" name="scope" value="{{ g.scope }}"><input type="hidden" name="access" value="none"><input type="hidden" name="back" value="{{ back }}">{{ icon_button("Remove grant", "delete-outline", danger=true, submit=true) }}</form>
+{%- endmacro %}
+
+{#- `targets` are (app, route) pairs; `visitors` are (account id, username). -#}
+{% macro grant_dialog(targets, visitors, anyone=true) -%}
+<dialog id="grant-dialog" class="modal" aria-labelledby="grant-title">
+  <header class="card-head"><h2 id="grant-title">Grant access</h2></header>
+  <form method="post" action="/admin/grants">
+  <input type="hidden" name="back">
+  <div class="modal-body fields">
+    <div class="field-row-stacked"><label for="grant-visitor">Who</label>
+      <select id="grant-visitor" name="visitor" required>
+        {% if anyone %}<option value="anyone">Anyone, signed in or not</option>{% endif %}
+        {% for id, username in visitors %}<option value="{{ id }}">{{ username }}</option>{% endfor %}
+      </select></div>
+    <div class="field-row-stacked"><label for="grant-target">Hostname</label>
+      <select id="grant-target" name="target" required>
+      {% for app, route in targets %}
+      <option value="{{ app.id }}/{{ route.host }}"{% if route.sign_in.open_paths or route.sign_in.login_paths or route.sign_in.check %} data-api{% endif %}{% if route.sign_in.signs_in_as_account %} data-accounts="{{ route.sign_in.accounts | join(',') }}"{% endif %}>{{ route.host }}</option>
+      {% endfor %}
+      </select></div>
+    <div class="field-row-stacked"><label for="grant-scope">Network</label>
+      <select id="grant-scope" name="scope">{% for value, label in SCOPES.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
+    <div class="field-row-stacked"><label for="grant-access">Access</label>
+      <select id="grant-access" name="access">
+        <option value="pass">Normal: the app asks them to sign in, if it does</option>
+        <option value="user">Sign in as an app account</option>
+        <option value="api">App only: the app's own clients, not browsers</option>
+      </select>
+      <span class="sub" id="grant-note"></span></div>
+    <div class="field-row-stacked" id="grant-as"><label for="grant-account">App account</label>
+      <input id="grant-account" name="app_account" list="grant-accounts" autocomplete="off" spellcheck="false"><datalist id="grant-accounts"></datalist></div>
+    <div class="preview" aria-live="polite"></div>
+  </div>
+  <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default" disabled>Save grant</button></div>
+  </form>
+</dialog>
+{%- endmacro %}
+
+{#- Asked before a form marked data-preview is sent. -#}
+{% macro change_dialog() -%}
+<dialog id="change-dialog" class="modal" aria-labelledby="change-title">
+  <header class="card-head"><h2 id="change-title"></h2></header>
+  <div class="modal-body preview" aria-live="polite"></div>
+  <div class="modal-foot"><button type="button" data-close autofocus>Cancel</button><button type="button" class="default" id="change-go" disabled></button></div>
+</dialog>
+{%- endmacro %}
