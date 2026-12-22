@@ -117,7 +117,11 @@ class Store:
     self._written: dict[int, float] = {}
     self.connect()
 
-  def invalidate(self, host):
+  def invalidate(self, host, app=None):
+    """`app` is whose saved settings changed: another app's traffic on a
+    hostname it took over carries on."""
+    if app is not None and (row := self.route(host)) and row["app"] != app:
+      return
     # Frontend requests keep the revision they started with.
     self.revisions[host] = secrets.token_hex(12)
     self.changed.set()
@@ -390,11 +394,11 @@ class Store:
       raise ValueError("This hostname has no saved settings for this app.")
     field = Scope(scope).value + "_grant"
     self._set_access(app, host, access._replace(**{field: grant}))
-    self.invalidate(host)
+    self.invalidate(host, app)
 
   def set_paused(self, app, host, paused: bool):
     self._set_access(app, host, self.route_settings(app, host)._replace(paused=paused))
-    self.invalidate(host)
+    self.invalidate(host, app)
 
   def set_internet(self, app, host, internet: bool):
     self._set_access(
@@ -543,7 +547,7 @@ class Store:
     with self._tx():
       self.q(f"DELETE FROM host_links WHERE {where}", *args)
       self.q(f"UPDATE app_sessions SET visitor_session_id = NULL WHERE {where}", *args)
-    self.invalidate(host)
+    self.invalidate(host, app)
     self._notify_ended()
 
   def new_visitor_session(self, address, user_agent, domain_account_id: int):

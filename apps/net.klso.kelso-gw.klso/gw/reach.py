@@ -3,10 +3,9 @@ Pure functions over HostPolicy: the admin pages ask, requests never do."""
 
 from typing import NamedTuple
 
-from policy import GrantKey, HostPolicy, Level, Network
+from policy import RANK, GrantKey, HostPolicy, Level, Network
 
 NETWORK_NAMES = {Network.LAN: "Local", Network.INTERNET: "Internet"}
-RANK = {None: 0, Level.API: 1, Level.PASS: 2, Level.USER: 3}
 
 
 class Reach(NamedTuple):

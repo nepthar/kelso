@@ -14,11 +14,16 @@ from policy import (
   HostPolicy,
   Level,
   Network,
+  Saved,
   account_problem,
+  covers,
+  gives,
+  grant_problem,
   host_policy,
+  strongest,
   supports_api,
 )
-from reach import RANK, Preview, section
+from reach import Preview, section
 
 
 class Choice(StrEnum):
@@ -26,6 +31,13 @@ class Choice(StrEnum):
   API = "api"
   NORMAL = "pass"
   USER = "user"
+
+
+LEVELS = {
+  Choice.API: Level.API,
+  Choice.NORMAL: Level.PASS,
+  Choice.USER: Level.USER,
+}
 
 
 class GrantChange(NamedTuple):
@@ -38,6 +50,10 @@ class GrantChange(NamedTuple):
   scope: Scope
   choice: Choice
   app_account: str | None = None
+
+  @property
+  def says(self) -> Saved:
+    return Saved(self.scope, LEVELS[self.choice], self.app_account)
 
 
 class State(NamedTuple):
@@ -151,25 +167,17 @@ class Policy:
 
   def _problem(self, policy: HostPolicy, g: GrantChange) -> str:
     """What the route lacks for this grant."""
-    sign_in = policy.route.sign_in
-    match g.choice:
-      case Choice.USER if problem := account_problem(sign_in, g.app_account):
-        return f"{problem} They get in, but the gateway cannot sign them in to the app."
-      case Choice.API if not supports_api(sign_in):
-        return "This route no longer declares an API."
-      case _:
-        return ""
+    problem = grant_problem(policy.route.sign_in, g.says)
+    if problem and g.choice is Choice.USER:
+      return f"{problem} They get in, but the gateway cannot sign them in to the app."
+    return problem
 
-  def _beats(self, policy, other: GrantChange, g: GrantChange) -> bool:
-    """On a network both cover. As host_policy() has it: more access wins, and
-    of two app accounts, the one saved for that network alone."""
-    if other.choice is g.choice is Choice.USER:
-      return g.scope is Scope.ANY and other.scope is not Scope.ANY
-    levels = {Choice.API: Level.API, Choice.NORMAL: Level.PASS, Choice.USER: Level.USER}
-    gives = levels[other.choice]
-    if gives is Level.USER and self._problem(policy, other):
-      gives = Level.PASS
-    return RANK[gives] > RANK[levels[g.choice]]
+  def _beaten_by(self, policy, g, saved, network) -> GrantChange | None:
+    """The grant that applies on `network` instead, if it gives something else."""
+    says = {other.says: other for other in saved}
+    best = strongest(covers(says, network))
+    sign_in = policy.route.sign_in
+    return None if gives(sign_in, best) == gives(sign_in, g.says) else says[best]
 
   def _state(self, g: GrantChange, active: bool, saved: list[GrantChange]) -> State:
     """`saved` is every grant this visitor has on this host."""
@@ -182,10 +190,7 @@ class Policy:
     networks = SCOPES[g.scope][1]
     waits = {n: found for n in networks if (found := self._waits(access, off, n))}
     beaten = {
-      n: other
-      for n in networks
-      for other in saved
-      if n in SCOPES[other.scope][1] and self._beats(policy, other, g)
+      n: other for n in networks if (other := self._beaten_by(policy, g, saved, n))
     }
     match self._problem(policy, g), active, len(waits) == len(networks), bool(beaten):
       #    problem  active  waits everywhere  beaten
@@ -288,9 +293,9 @@ class Policy:
       )
     ]
 
-  def broken(self) -> list[tuple[str, int, str, str]]:
+  def broken(self) -> list[tuple[str, int | None, str, str]]:
     """The host, account, its name and the problem of each grant that gives less than it says."""
-    names = self.names()
+    names = {None: "Anyone"} | self.names()
     return [
       (host, account, names[account], note)
       for host, policy in sorted(self.hosts.items())

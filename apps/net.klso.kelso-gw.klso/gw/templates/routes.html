@@ -10,9 +10,10 @@
   {% set alerts = [] %}
   {% if web and access.internet and app.id in lockdowns %}{% set _ = alerts.append("Locked down for " ~ lockdowns[app.id][1] ~ " more min.") %}{% endif %}
   {% if web and access.internet and sign_in_key in lockdowns %}{% set _ = alerts.append("Domain account sign-in is locked down.") %}{% endif %}
+  {% if not signs_in(route.host) %}{% set _ = warnings.append("Not on the sign-in domain, so it serves no one.") %}{% endif %}
   {% if access.paused %}{% set _ = warnings.append("This route is paused.") %}{% endif %}
   {% if no_grants %}{% set _ = warnings.append("No grants on this network. Currently no one can get in.") %}{% endif %}
-  {% if web and access.internet and not internet_off and not reached and not problems %}
+  {% if web and access.internet and signs_in(route.host) and not internet_off and not reached and not problems %}
     {% set _ = warnings.append("nothing reaches it from the internet yet: connect a relay or web gateway in Settings") %}
   {% endif %}
   {% set label, tone = ("alert", "danger") if alerts else (("warning", "warning") if warnings else ("active", "ok")) %}
@@ -28,7 +29,7 @@
       {{ paths(route.sign_in) }}
       {% if no_grants %}<a href="/admin/domain-accounts">Grant access</a>{% endif %}
       {% endif %}
-      {% if web and access.internet and (problems or not reached) %}<a href="/admin/settings">Gateway settings</a>{% endif %}
+      {% if web and access.internet and (problems or not reached) or not signs_in(route.host) %}<a href="/admin/settings">Gateway settings</a>{% endif %}
       {% if web and access.paused %}<a href="/admin/routes">Local Routes</a>{% endif %}
     </div>
   </template>

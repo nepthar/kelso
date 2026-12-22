@@ -347,6 +347,9 @@ def test_a_saved_grant_says_whether_it_does_what_it_says(media):
   policy.grant_account(APP, HOST, aid, "Pat", scope="lan")
   note = "From the LAN, the grant over the local network as Pat applies instead."
   assert states() == {"any": ("warning", note), "lan": ("ok", "")}
+  # Two that come to the same do not overrule each other.
+  policy.grant_account(APP, HOST, aid, "Jordan", scope="lan")
+  assert states() == {"any": ("ok", ""), "lan": ("ok", "")}
   # Normal adds nothing to being signed in.
   policy.grant_account(APP, HOST, aid, None, scope="lan")
   note = "The grant over any network as Jordan applies instead."

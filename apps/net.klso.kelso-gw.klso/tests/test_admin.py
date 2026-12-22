@@ -1560,9 +1560,14 @@ def test_changing_the_sign_in_domain_never_opens_a_host_to_the_internet(
   assert not store.signs_in(MEALIE_HOST)
   [host] = fake_frontend.config["hosts"]
   assert host["blocked"] and not host["internet"]
+  for page in ("routes", "web-routes"):
+    said = check_page(admin, f"/admin/{page}").text
+    assert f'aria-label="{MEALIE_HOST}: warning"' in said
+    assert "Not on the sign-in domain, so it serves no one." in said
   # What was kept for the host returns with its domain, here the first added.
   choose(gateway, "")
   assert store.signs_in(MEALIE_HOST)
+  assert "Not on the sign-in domain" not in admin.get("/admin/routes").text
 
 
 def test_a_sign_in_domain_that_cannot_work_says_why(gateway, admin):
@@ -1984,6 +1989,9 @@ def test_grants_with_no_route_are_shown_and_removed(gateway, admin):
   assert "#unrouted" in admin.get("/admin/status/now").text
   page = check_page(admin, "/admin/routes").text
   assert "No route now" in page and "Belongs to" in page and route["app"] in page
+  # Its app's grants change nothing for the app that has the hostname now.
+  store.set_network_grant(app, MEALIE_HOST, scope="lan", grant="pass")
+  revision = store.revisions[MEALIE_HOST]
   # Taken away from the account's page too, though it does nothing now. An
   # editor could only offer it for some other hostname.
   mine = check_page(admin, f"/admin/domain-accounts/{uid}").text
@@ -1995,6 +2003,22 @@ def test_grants_with_no_route_are_shown_and_removed(gateway, admin):
   assert "#unrouted" not in admin.get("/admin/status/now").text
   assert admin.post("/admin/routes/forget", data=forget).status_code == 303
   assert "No route now" not in admin.get("/admin/routes").text
+  assert store.revisions[MEALIE_HOST] == revision
+  store.set_network_grant("org.other", MEALIE_HOST, scope="lan", grant=None)
+  assert store.revisions[MEALIE_HOST] != revision
+
+
+def test_status_links_to_an_app_only_grant_whose_app_has_no_api_now(gateway, admin):
+  add_mealie(gateway)
+  row = gateway.store.route(MEALIE_HOST)
+  where = [row[k] for k in ("host", "app", "domain", "address", "port", "scheme")]
+  gateway.store.put_route(*where, {"open_paths": ["/api"]}, "kelso")
+  gateway.policy.set_network("net.klso.mealie", MEALIE_HOST, scope="any", grant="api")
+  assert "giving less" not in admin.get("/admin/status").text
+  gateway.store.put_route(*where, {}, "kelso")
+  page = check_page(admin, "/admin/status").text
+  link = '<a href="/admin/domain-accounts/anyone">Anyone</a>'
+  assert f"{link} on {MEALIE_HOST}: This route no longer declares an API." in page
 
 
 def test_status_links_to_a_grant_whose_app_account_is_gone(gateway, admin):

@@ -5,7 +5,7 @@
 {% if sign_in_problem %}{{ notice(sign_in_problem, kind="error") }}{% endif %}
 {% if lockdowns %}<div class="notice">{{ status(count(lockdowns, "lockdown"), "danger") }} <a href="/admin/web-routes">Review Internet Routes</a></div>{% endif %}
 {% if broken %}<div class="notice">{{ status(count(broken | length, "grant") ~ " giving less than saved", "warning") }}
-  <ul>{% for host, account, who, note in broken %}<li><a href="/admin/domain-accounts/{{ account }}">{{ who }}</a> on {{ host }}: {{ note }}</li>{% endfor %}</ul></div>{% endif %}
+  <ul>{% for host, account, who, note in broken %}<li><a href="/admin/domain-accounts/{{ "anyone" if account is none else account }}">{{ who }}</a> on {{ host }}: {{ note }}</li>{% endfor %}</ul></div>{% endif %}
 {% if orphaned %}<div class="notice">{{ status("Domain accounts have grants for " ~ count(orphaned | length, "hostname") ~ " with no route", "attention") }}
   <ul>{% for o in orphaned %}<li><a href="/admin/routes#unrouted">{{ o.host or "none recorded" }}</a>, saved for {{ o.app }}{% if o.owner %}, now belongs to {{ o.owner }}{% endif %}</li>{% endfor %}</ul></div>{% endif %}
 {% set certs = frontend.status.certificates if frontend.status else [] %}
