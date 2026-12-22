@@ -16,6 +16,7 @@ import app_sessions
 import check
 import db
 import frontend
+import grant_view
 import grants
 import lookups
 import metrics
@@ -100,6 +101,7 @@ class Gateway:
       self.store.new_relay_key()
     self.routes = apps.RouteCache(self.store)
     self.policy = grants.Policy(self.store, self.routes)
+    self.grant_view = grant_view.GrantView(self.policy)
     self.kelsod = apps.Kelsod(
       self.store,
       socket_path=config.socket_path,

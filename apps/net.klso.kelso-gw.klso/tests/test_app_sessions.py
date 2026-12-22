@@ -2,7 +2,7 @@ import asyncio
 import time
 
 import pytest
-from conftest import grant_account, new_visitor, set_network
+from conftest import grant_account, new_visitor, revoke_account, set_network
 from test_domain_accounts import HEADERS, PASSWORD, post
 from test_visitor import AUTH, INTERNET, asked, forward_auth, state_cookie
 
@@ -490,7 +490,7 @@ def test_deleting_a_grant_ends_the_app_session_and_a_failed_end_is_kept(
 ):
   aid = add_johnny(gateway)
   link(visitor)
-  gateway.store.revoke_account(STORAGE, HOST, aid)
+  revoke_account(gateway.policy, STORAGE, HOST, aid)
 
   kelsod["end_fails"] = True
   asyncio.run(gateway.sessions.sweep())

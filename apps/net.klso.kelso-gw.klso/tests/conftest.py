@@ -17,7 +17,7 @@ import dns.message  # noqa: E402
 import dns.rrset  # noqa: E402
 import frontend  # noqa: E402
 import lookups  # noqa: E402
-from grants import Choice, GrantChange  # noqa: E402
+from policy import Grant, Level  # noqa: E402
 from server import Config, Gateway  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
 from throttle import Kind  # noqa: E402
@@ -269,20 +269,91 @@ def gateway(tmp_path, fake_frontend, fake_dns):
   gw.close()
 
 
+def _set_grant(policy, g: Grant | None, app, host, account, scope):
+  """Puts `g` in place of the visitor's grant for the host and scope, if any.
+  None removes it."""
+  old = policy.store.grant_like(app, host, account, scope)
+  match old, g:
+    case None, None:
+      pass
+    case None, _:
+      policy.create(g)
+    case _, None:
+      policy.delete(old["id"])
+    case _:
+      policy.update(old["id"], g)
+
+
 def grant_account(policy, app, host, account, app_account=None, *, scope="any"):
-  choice = Choice.NORMAL if app_account is None else Choice.USER
-  policy.save(GrantChange(app, host, account, db.Scope(scope), choice, app_account))
+  level = Level.PASS if app_account is None else Level.USER
+  g = Grant(app, host, account, db.Scope(scope), level, app_account)
+  _set_grant(policy, g, app, host, account, scope)
+
+
+def revoke_account(policy, app, host, account, *, scope="any"):
+  _set_grant(policy, None, app, host, account, scope)
 
 
 def set_network(policy, app, host, *, scope, grant):
   """Anyone's grant. None removes it."""
-  policy.save(GrantChange(app, host, None, db.Scope(scope), Choice(grant or "none")))
+  g = grant and Grant(app, host, None, db.Scope(scope), Level(grant))
+  _set_grant(policy, g, app, host, None, scope)
+
+
+def anyone_grants(store, app, host) -> dict[str, str]:
+  """Anyone's levels on the host, by scope."""
+  return {
+    g["scope"]: g["level"]
+    for g in store.grants()
+    if (g["app"], g["host"], g["account"]) == (app, host, None)
+  }
 
 
 def grants_of(store, aid):
   return store.q(
-    "SELECT * FROM account_grants WHERE account = ? ORDER BY host, app, scope", aid
+    "SELECT * FROM grants WHERE account = ? ORDER BY host, app, scope", aid
   )
+
+
+def grant_body(host, account=None, scope="lan", level="pass", app="net.klso.mealie"):
+  """A grant as /api/grants takes it. No account is Anyone."""
+  return {"app": app, "host": host, "account": account, "scope": scope, "level": level}
+
+
+def in_words(answer: dict) -> str:
+  """What a change would do, as js/change.js writes it out."""
+
+  def reached(r):
+    return r["text"] + (f" ({r['why']})" if r["why"] else "")
+
+  if "error" in answer:
+    return answer["error"]
+  said = []
+  for p in answer["previews"]:
+    said.append(p["note"])
+    for s in p["sections"]:
+      waits = " and ".join(s["waits"])
+      said.append(s["network"] + (f" once {waits}" if waits else ""))
+      for shift in s["shifts"]:
+        change = reached(shift["after"])
+        if shift["what"] != "Unchanged":
+          change = f"{reached(shift['before'])} → {change}"
+        said.append(f"{shift['what']}: {', '.join(shift['names'])} {change}")
+      if s["exposes"] == "pass":
+        said.append("Every page opens to the whole internet.")
+      elif s["exposes"]:
+        found = s["paths"]["open"]
+        said.append(f"{len(found)} public endpoint: {', '.join(found)}")
+      said.append(f"Who can connect then: {s['who']}")
+  if not answer["previews"]:
+    said.append(answer["nothing"])
+  return " ".join(part for part in said if part)
+
+
+def grant_test(admin, op, gid=None, **body) -> str:
+  given = {key: value for key, value in body.items() if value is not None}
+  asked = {"op": op} | ({} if gid is None else {"id": gid}) | given
+  return in_words(admin.get("/api/grants/test", params=asked).json())
 
 
 def redeclare(store, host, sign_in):
@@ -304,8 +375,8 @@ def add_mealie(gw: Gateway, auth: bool = True):
     "kelso",
   )
   if not auth:
-    gw.store.set_network_grant(
-      "net.klso.mealie", "mealie.example.com", scope="lan", grant="pass"
+    set_network(
+      gw.policy, "net.klso.mealie", "mealie.example.com", scope="lan", grant="pass"
     )
 
 
@@ -321,8 +392,8 @@ def add_wiki(gw: Gateway, auth: bool = True):
     "kelso",
   )
   if not auth:
-    gw.store.set_network_grant(
-      "net.klso.wiki", "wiki.example.com", scope="lan", grant="pass"
+    set_network(
+      gw.policy, "net.klso.wiki", "wiki.example.com", scope="lan", grant="pass"
     )
 
 

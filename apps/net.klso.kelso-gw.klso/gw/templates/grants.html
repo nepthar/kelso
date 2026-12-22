@@ -1,14 +1,10 @@
 {#- Grants as sentences, for Anyone's page and each domain account's. Rows are
-  grants.GrantItem. js/change.js runs the forms. -#}
-{% from "shared.html" import icon_button, status %}
+  grant_view.GrantRow. js/change.js runs the dialogs, through /api/grants. -#}
+{% from "shared.html" import status %}
 {% set SCOPES = {"any": "Any network", "lan": "Local", "internet": "Internet"} %}
 
-{% macro reach(r) -%}
-{{ r.text }}{% if r.why %} <span class="muted">({{ r.why }})</span>{% endif %}
-{%- endmacro %}
-
 {% macro sentence(g, name) -%}
-Grant <b>{{ name }}</b> {{ "app-only " if g.choice == "api" }}access to <b>{{ g.host }}</b> over {{ {"any": "any network", "lan": "the local network", "internet": "the internet"}[g.scope] }}{% if g.choice == "user" %} as <b>{{ g.app_account }}</b>{% endif %}
+Grant <b>{{ name }}</b> {{ "app-only " if g.level.value == "api" }}access to <b>{{ g.host }}</b> over {{ {"any": "any network", "lan": "the local network", "internet": "the internet"}[g.scope] }}{% if g.level.value == "user" %} as <b>{{ g.app_account }}</b>{% endif %}
 {%- endmacro %}
 
 {#- What a route lets app clients do without a browser sign-in. -#}
@@ -36,9 +32,8 @@ Grant <b>{{ name }}</b> {{ "app-only " if g.choice == "api" }}access to <b>{{ g.
     </td>
     {% if visitor is not none %}
     <td class="act">
-      {% if row.editable %}<button type="button" class="icon" data-grant data-target="{{ g.app }}/{{ g.host }}" data-scope="{{ g.scope }}" data-access="{{ g.choice }}" data-app-account="{{ g.app_account or "" }}" data-replaces="{{ g.scope }}/{{ g.app }}/{{ g.host }}" title="Edit grant" aria-label="Edit grant">{{ mdi("pencil-outline") }}</button>{% endif %}
-      <form method="post" action="/admin/grants" data-preview data-title="Remove this grant" data-go="Remove">
-        <input type="hidden" name="visitor" value="{{ visitor }}"><input type="hidden" name="target" value="{{ g.app }}/{{ g.host }}"><input type="hidden" name="scope" value="{{ g.scope }}"><input type="hidden" name="access" value="none">{{ icon_button("Remove grant", "delete-outline", danger=true, submit=true) }}</form>
+      {% if row.editable %}<button type="button" class="icon" data-grant data-id="{{ g.id }}" data-target="{{ g.app }}/{{ g.host }}" data-scope="{{ g.scope }}" data-level="{{ g.level.value }}" data-app-account="{{ g.app_account or "" }}" title="Edit grant" aria-label="Edit grant">{{ mdi("pencil-outline") }}</button>{% endif %}
+      <button type="button" class="icon danger" data-grant-remove="{{ g.id }}" title="Remove grant" aria-label="Remove grant">{{ mdi("delete-outline") }}</button>
     </td>
     {% endif %}
   </tr>
@@ -47,15 +42,15 @@ Grant <b>{{ name }}</b> {{ "app-only " if g.choice == "api" }}access to <b>{{ g.
 {%- endmacro %}
 
 {% macro add_button() -%}
-<button type="button" class="ribbon" data-grant data-scope="any" data-access="pass" data-app-account="" data-replaces="">{{ glyph("plus-box-outline") }}<span>Add grant</span></button>
+<button type="button" class="ribbon" data-grant data-id="" data-scope="any" data-level="pass" data-app-account="">{{ glyph("plus-box-outline") }}<span>Add grant</span></button>
 {%- endmacro %}
 
 {#- `targets` are (app, route) pairs. -#}
 {% macro grant_dialog(targets, visitor, name) -%}
 <dialog id="grant-dialog" class="modal" aria-labelledby="grant-title">
   <header class="card-head"><h2 id="grant-title">Grant {{ name }} access</h2></header>
-  <form method="post" action="/admin/grants">
-  <input type="hidden" name="visitor" value="{{ visitor }}"><input type="hidden" name="replaces">
+  <form>
+  <input type="hidden" name="visitor" value="{{ visitor }}">
   <div class="modal-body fields">
     <div class="field-row-stacked"><label for="grant-target">To</label>
       <select id="grant-target" name="target" required>
@@ -65,8 +60,8 @@ Grant <b>{{ name }}</b> {{ "app-only " if g.choice == "api" }}access to <b>{{ g.
       </select></div>
     <div class="field-row-stacked"><label for="grant-scope">Over</label>
       <select id="grant-scope" name="scope">{% for value, label in SCOPES.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
-    <div class="field-row-stacked"><label for="grant-access">Access</label>
-      <select id="grant-access" name="access">
+    <div class="field-row-stacked"><label for="grant-level">Access</label>
+      <select id="grant-level" name="level">
         <option value="pass">Normal: the app asks them to sign in, if it does</option>
         <option value="user">Sign in as an app account</option>
         <option value="api">App only: the app's own clients, not browsers</option>
@@ -81,7 +76,7 @@ Grant <b>{{ name }}</b> {{ "app-only " if g.choice == "api" }}access to <b>{{ g.
 </dialog>
 {%- endmacro %}
 
-{#- Asked before a form marked data-preview is sent. -#}
+{#- Asked before a form marked data-preview is sent, or a grant is removed. -#}
 {% macro change_dialog() -%}
 <dialog id="change-dialog" class="modal" aria-labelledby="change-title">
   <header class="card-head"><h2 id="change-title"></h2></header>

@@ -7,7 +7,9 @@ from conftest import (
   add_mealie,
   add_wiki,
   grant_account,
+  grant_body,
   grants_of,
+  revoke_account,
   sent_from,
   set_network,
 )
@@ -98,7 +100,7 @@ def test_a_grant_signs_the_visitor_in_to_the_app_as_its_account(gateway, visitor
   again = visitor.get(location)
   assert again.status_code == 303 and "/.kelso/callback" in again.headers["location"]
 
-  gateway.store.revoke_account(MEALIE, "mealie.example.com", uid)
+  revoke_account(gateway.policy, MEALIE, "mealie.example.com", uid)
   # The last account's grant is gone, so there is no sign-in to send them to.
   assert forward_auth(visitor, MEALIE_HOST, cookie).status_code == 403
   assert visitor.get(location).status_code == 403
@@ -237,27 +239,15 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
   accounts = check_page(admin, "/admin/domain-accounts")
   assert f'href="/admin/domain-accounts/{uid}"' in accounts.text
 
-  grant = {
-    "visitor": uid,
-    "target": f"{MEALIE}/{MEALIE_HOST}",
-    "scope": "any",
-    "access": "user",
-    "app_account": "nobody",
-  }
-  assert "no longer lists" in admin.post("/admin/grants", data=grant).text
-  wiki = grant | {"target": "net.klso.wiki/wiki.example.com", "app_account": "x"}
-  assert admin.post("/admin/grants", data=wiki).status_code == 400
-  granted = admin.post("/admin/grants", data=grant | {"app_account": "family"})
-  assert granted.status_code == 303
-  assert [dict(g) for g in grants_of(gateway.store, uid)] == [
-    {
-      "account": uid,
-      "app": MEALIE,
-      "host": MEALIE_HOST,
-      "app_account": "family",
-      "scope": "any",
-    }
-  ]
+  grant = grant_body(MEALIE_HOST, uid, "any", "user") | {"app_account": "nobody"}
+  assert "no longer lists" in admin.post("/api/grants", json=grant).json()["error"]
+  wiki = grant | {"app": "net.klso.wiki", "host": "wiki.example.com"}
+  assert admin.post("/api/grants", json=wiki | {"app_account": "x"}).status_code == 400
+  granted = admin.post("/api/grants", json=grant | {"app_account": "family"})
+  assert granted.status_code == 201
+  saved = granted.json()
+  assert saved == grant | {"app_account": "family", "id": saved["id"]}
+  assert [dict(g) for g in grants_of(gateway.store, uid)] == [saved]
   page = check_page(admin, f"/admin/domain-accounts/{uid}").text
   assert "js/change.js" in page
   assert "as <b>family</b>" in page and "new-password" not in page
@@ -269,14 +259,11 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
   assert not check(gateway, "johnny", first)
   assert check(gateway, "johnny", new_password(admin, reset))
 
-  admin.post("/admin/grants", data=grant | {"access": "none"})
+  assert admin.delete(f"/api/grants/{saved['id']}").status_code == 200
   assert grants_of(gateway.store, uid) == []
   grant_account(gateway.policy, MEALIE, "mealie.example.com", uid, None)
   admin.post(f"/admin/domain-accounts/{uid}/delete")
-  assert (
-    gateway.store.domain_accounts() == []
-    and gateway.store.q("SELECT * FROM account_grants") == []
-  )
+  assert gateway.store.domain_accounts() == [] and grants_of(gateway.store, uid) == []
   assert admin.get(f"/admin/domain-accounts/{uid}").status_code == 404
 
 
@@ -481,8 +468,8 @@ def test_an_admins_reset_outlives_a_change_the_visitor_had_begun(
   "kind, app_account, status",
   [
     ("header", "Łukasz", 400),
-    ("header", "José", 303),
-    ("session", "Łukasz", 303),
+    ("header", "José", 201),
+    ("session", "Łukasz", 201),
     ("session", "a\x0bb", 400),
   ],
 )
@@ -501,14 +488,9 @@ def test_admin_takes_only_an_account_the_app_can_be_told(
     "kelso",
   )
   uid = asyncio.run(gateway.store.add_domain_account("jo", "Jo", PASSWORD))
-  form = {
-    "visitor": uid,
-    "target": "net.klso.a/a.example.com",
-    "scope": "any",
-    "access": "user",
-    "app_account": app_account,
-  }
-  assert admin.post("/admin/grants", data=form).status_code == status
+  grant = grant_body("a.example.com", uid, "any", "user", app="net.klso.a")
+  sent = admin.post("/api/grants", json=grant | {"app_account": app_account})
+  assert sent.status_code == status
 
 
 def test_visitor_cards_only_link_to_published_hosts_on_the_internet(gateway):
@@ -542,7 +524,7 @@ def test_visitor_cards_only_link_to_published_hosts_on_the_internet(gateway):
         app.id,
         host,
         scope="lan" if lan else "internet",
-        grant=db.NetworkGrant.PASS,
+        grant="pass",
       )
   assert card_for(False) is None
   store.set_internet(app.id, "notes.example.com", True)

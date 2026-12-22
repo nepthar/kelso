@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import frontend
 import pytest
 import server
-from conftest import LINK_KEY, FakeFrontend, add_mealie, add_wiki
+from conftest import LINK_KEY, FakeFrontend, add_mealie, add_wiki, set_network
 from starlette.testclient import TestClient
 
 
@@ -67,8 +67,8 @@ def test_the_controller_sees_every_path_even_without_login_paths(
     sign_in,
     "kelso",
   )
-  gateway.store.set_network_grant(
-    "net.klso.wiki", "wiki.example.com", scope="lan", grant="pass"
+  set_network(
+    gateway.policy, "net.klso.wiki", "wiki.example.com", scope="lan", grant="pass"
   )
   gateway.store.set_internet("net.klso.wiki", "wiki.example.com", internet)
   asyncio.run(gateway.push())

@@ -6,6 +6,7 @@ from typing import NamedTuple
 from policy import RANK, GrantKey, HostPolicy, Level, Network
 
 NETWORK_NAMES = {Network.LAN: "Local", Network.INTERNET: "Internet"}
+LEVEL_NAMES = {Level.API: "App only", Level.PASS: "Normal", Level.USER: "Signed in"}
 
 
 class Reach(NamedTuple):
@@ -22,7 +23,7 @@ class Reach(NamedTuple):
       case Level.USER:
         return f"Sign in as {self.app_account}"
       case level:
-        return level.value
+        return LEVEL_NAMES[level]
 
   def same(self, other: "Reach") -> bool:
     return (self.level, self.app_account) == (other.level, other.app_account)

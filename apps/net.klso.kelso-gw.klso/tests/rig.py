@@ -20,7 +20,7 @@ import dns.rrset  # noqa: E402
 import frontend  # noqa: E402
 import server  # noqa: E402
 import uvloop  # noqa: E402
-from grants import Choice, GrantChange  # noqa: E402
+from policy import Grant, Level  # noqa: E402
 
 import apps  # noqa: E402
 
@@ -79,16 +79,14 @@ for name, auth, internet, sign_in in (
   )
   for lan in (True, False):
     scope = db.Scope.LAN if lan else db.Scope.INTERNET
-    choice = Choice.API if auth else Choice.NORMAL
-    gw.policy.save(GrantChange(app, f"{name}.example.com", None, scope, choice))
+    level = Level.API if auth else Level.PASS
+    gw.policy.create(Grant(app, f"{name}.example.com", None, scope, level))
   gw.store.set_internet(app, f"{name}.example.com", internet)
 rig_account = asyncio.run(
   gw.store.add_domain_account("rig", "Rig", rig["RIG_PASSWORD"])
 )
-gw.policy.save(
-  GrantChange(
-    "net.klso.gated", "gated.example.com", rig_account, db.Scope.ANY, Choice.NORMAL
-  )
+gw.policy.create(
+  Grant("net.klso.gated", "gated.example.com", rig_account, db.Scope.ANY, Level.PASS)
 )
 gw.store.set_setting("relay_address", rig["RIG_RELAY"])
 gw.store.set_setting("relay_key", rig["RIG_RELAY_KEY"])
