@@ -447,7 +447,9 @@ def build_admin(gw) -> FastAPI:
       # An app that is stopped has no routes either: only a person's grant says
       # someone expects to get in.
       orphaned=[
-        o for o in gw.policy.orphans() if any(row.account is not None for row in o.rows)
+        o
+        for o in gw.policy.orphans()
+        if any(g.account is not None for _, g in o.grants)
       ],
     )
 
@@ -813,13 +815,6 @@ def build_admin(gw) -> FastAPI:
   async def admin_new_route(request: Request):
     return _new_route_page(request)
 
-  def _no_sign_in(host) -> str:
-    return (
-      f"{host} is not on the sign-in domain, {store.sign_in_domain}. A browser "
-      "keeps its sign-in for one domain only, so the gateway cannot ask this "
-      "host's visitors to sign in."
-    )
-
   def _registered(app, host):
     # A stale form must not act on a new owner of the same hostname.
     found = routes.loaded().get(app)
@@ -869,7 +864,7 @@ def build_admin(gw) -> FastAPI:
       )
     store.forget_host(app, host)
     log.info("admin forgot host=%s app=%s", host, app)
-    return await _pushed(request, "/admin/routes")
+    return _done("/admin/routes")
 
   @admin.post("/admin/routes")
   async def add_route(
@@ -919,9 +914,8 @@ def build_admin(gw) -> FastAPI:
       return _new_route_page(request, str(e), 400, form)
     store.put_route(host, apps.OWN + sub, domain, address, port, scheme, None, "admin")
     if lan:
-      gw.policy.set_network(
-        apps.OWN + sub, host, scope=db.Scope.LAN, grant=db.NetworkGrant.PASS
-      )
+      own = GrantChange(apps.OWN + sub, host, None, db.Scope.LAN, Choice.NORMAL)
+      gw.policy.save(own)
     return await _pushed(request, "/admin/routes")
 
   @admin.post("/admin/routes/delete")
@@ -952,7 +946,9 @@ def build_admin(gw) -> FastAPI:
       here=ACCOUNTS,
       error=error,
       rows=store.domain_accounts(),
-      anyone_apps=len({row.app for row in gw.policy.rows_for(None)}),
+      anyone_grants=sum(
+        len(access.network_grants()) for _, access in store.saved_access()
+      ),
       add=add,
     )
 
@@ -975,8 +971,8 @@ def build_admin(gw) -> FastAPI:
       back=ACCOUNTS,
       error=error,
       domain_account=domain_account,
-      grants=gw.policy.rows_for(aid),
-      anyone=[row for row in gw.policy.rows_for(None) if row.editable],
+      grants=gw.policy.grants_for(aid),
+      anyone=[item for item in gw.policy.grants_for(None) if item.editable],
       targets=_targets(),
       browsers=store.domain_account_sessions(aid),
       new_password=new_password,
@@ -991,7 +987,7 @@ def build_admin(gw) -> FastAPI:
       here=ACCOUNTS,
       back=ACCOUNTS,
       error=error,
-      grants=gw.policy.rows_for(None),
+      grants=gw.policy.grants_for(None),
       targets=_targets(),
     )
 
@@ -1053,15 +1049,15 @@ def build_admin(gw) -> FastAPI:
     store.delete_domain_account(aid)
     return _done(ACCOUNTS)
 
-  def _granting_page(visitor: str):
+  def _granting_page(account: int | None):
     """The page of whoever a grant is for, to show again with a problem."""
-    if visitor == "anyone":
+    if account is None:
       return _anyone_page
-    if visitor.isdecimal() and store.domain_account(int(visitor)):
-      return lambda request, error, status: _domain_account_page(
-        request, int(visitor), error, status
-      )
-    return _domain_accounts_page
+    if not store.domain_account(account):
+      return _domain_accounts_page
+    return lambda request, error, status: _domain_account_page(
+      request, account, error, status
+    )
 
   @admin.post("/admin/grants")
   @admin.post("/admin/grants/preview")
@@ -1076,12 +1072,13 @@ def build_admin(gw) -> FastAPI:
     # for another hostname or network.
     replaces: str = Form(""),
   ):
-    page = _granting_page(visitor)
+    page = _domain_accounts_page
     app, _, host = target.partition("/")
     try:
-      if visitor != "anyone" and not visitor.isdecimal():
+      if visitor != "anyone" and not (visitor.isascii() and visitor.isdecimal()):
         raise ValueError("Choose Anyone or a domain account.")
       account = None if visitor == "anyone" else int(visitor)
+      page = _granting_page(account)
       name = app_account.strip() or None
       changes = [GrantChange(app, host, account, scope, access, name)]
       if replaces and replaces != f"{scope}/{target}":
@@ -1107,7 +1104,8 @@ def build_admin(gw) -> FastAPI:
       app,
       replaces or "-",
     )
-    return await _pushed(request, f"{ACCOUNTS}/{visitor}", page)
+    where = "anyone" if account is None else account
+    return await _pushed(request, f"{ACCOUNTS}/{where}", page)
 
   def _relay_slots() -> int:
     return ((gw.frontend.status or {}).get("relay") or {}).get("slots") or 1024

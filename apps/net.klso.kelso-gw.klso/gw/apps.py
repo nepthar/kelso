@@ -96,6 +96,10 @@ class SignIn:
   def sends_headers(self):
     return self.kind == "header"
 
+  @property
+  def supports_api(self):
+    return bool(self.open_paths or self.login_paths or self.check)
+
   def takes(self, app_account: str | None) -> bool:
     if not app_account or not self.signs_in_as_account or not self.accounts:
       return True

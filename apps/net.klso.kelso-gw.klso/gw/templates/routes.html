@@ -119,7 +119,7 @@
   {% for o in orphans %}
   <tr><td class="name">{{ o.host or "none recorded" }}</td><td class="mono">{{ o.app }}</td>
     <td>{% if o.owner %}Belongs to <span class="mono">{{ o.owner }}</span>{% else %}No route{% endif %}</td>
-    <td class="wrap">{% for row in o.rows %}{% for g in row.saved %}<div>{{ sentence(g, row.name) }}</div>{% endfor %}{% else %}<span class="muted">None</span>{% endfor %}</td>
+    <td class="wrap">{% for name, g in o.grants %}<div>{{ sentence(g, name) }}</div>{% else %}<span class="muted">None</span>{% endfor %}</td>
     <td class="act"><form method="post" action="/admin/routes/forget" data-confirm="Remove what is saved for {{ o.app }} on {{ o.host or 'no hostname' }}? If the app is routed there again, it starts as new."><input type="hidden" name="app" value="{{ o.app }}"><input type="hidden" name="host" value="{{ o.host }}">{{ icon_button("Remove saved grants", "delete-outline", danger=true, submit=true) }}</form></td></tr>
   {% endfor %}
 </tbody></table></div>

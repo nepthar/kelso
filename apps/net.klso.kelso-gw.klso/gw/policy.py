@@ -197,10 +197,6 @@ SCOPES = {
 }
 
 
-def supports_api(sign_in):
-  return bool(sign_in.open_paths or sign_in.login_paths or sign_in.check)
-
-
 def account_problem(sign_in, name):
   if not name.strip() or not name.isprintable():
     return "Enter a printable app account name."
@@ -225,7 +221,7 @@ def grant_problem(sign_in, s: Saved) -> str:
   match s.level:
     case Level.USER:
       return account_problem(sign_in, s.app_account or "")
-    case Level.API if not supports_api(sign_in):
+    case Level.API if not sign_in.supports_api:
       return "This route no longer declares an API."
     case _:
       return ""
@@ -264,13 +260,8 @@ def host_policy(
   """`account_grants` are those of active accounts on this app and host."""
   sign_in = route.sign_in
   saved: dict[int | None, list[Saved]] = defaultdict(list)
-  for scope, network_grant in (
-    (Scope.ANY, access.any_grant),
-    (Scope.LAN, access.lan_grant),
-    (Scope.INTERNET, access.internet_grant),
-  ):
-    if network_grant:
-      saved[None].append(Saved(scope, NETWORK_LEVELS[network_grant]))
+  for scope, network_grant in access.network_grants():
+    saved[None].append(Saved(scope, NETWORK_LEVELS[network_grant]))
   for g in account_grants:
     level = Level.PASS if g.app_account is None else Level.USER
     saved[g.account].append(Saved(g.scope, level, g.app_account))

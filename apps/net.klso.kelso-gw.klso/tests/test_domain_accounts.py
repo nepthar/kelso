@@ -3,7 +3,14 @@ import re
 
 import db
 import pytest
-from conftest import add_mealie, add_wiki, sent_from
+from conftest import (
+  add_mealie,
+  add_wiki,
+  grant_account,
+  grants_of,
+  sent_from,
+  set_network,
+)
 from fastapi.testclient import TestClient
 from page_checks import check_page
 from policy import Network
@@ -21,7 +28,7 @@ def add_johnny(gw, app_account="steve"):
   asyncio.run(gw.store.add_domain_account("johnny", "Johnny", PASSWORD))
   uid = asyncio.run(gw.store.check_domain_account("johnny", PASSWORD))["id"]
   if app_account is not False:
-    gw.policy.grant_account(MEALIE, "mealie.example.com", uid, app_account)
+    grant_account(gw.policy, MEALIE, "mealie.example.com", uid, app_account)
   return uid
 
 
@@ -46,7 +53,7 @@ def test_a_domain_account_signs_in_and_sees_its_apps(gateway, visitor):
     None,
     "kelso",
   )
-  gateway.policy.grant_account("sh.parker.bread", "bread.example.com", uid, None)
+  grant_account(gateway.policy, "sh.parker.bread", "bread.example.com", uid, None)
   signed_out = visitor.get(f"{AUTH}/")
   assert 'name="username"' in signed_out.text
   assert "Welcome to example.com" in signed_out.text
@@ -100,7 +107,7 @@ def test_a_grant_signs_the_visitor_in_to_the_app_as_its_account(gateway, visitor
 def test_without_a_grant_a_domain_sign_in_is_unauthorized(gateway, visitor):
   add_johnny(gateway, app_account=False)
   other = asyncio.run(gateway.store.add_domain_account("other", "", PASSWORD))
-  gateway.policy.grant_account(MEALIE, MEALIE_HOST, other)
+  grant_account(gateway.policy, MEALIE, MEALIE_HOST, other)
   ret = f"https://{MEALIE_HOST}/"
   refused = sign_in(visitor, app=MEALIE, **{"return": ret})
   assert refused.status_code == 403
@@ -242,7 +249,7 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
   assert admin.post("/admin/grants", data=wiki).status_code == 400
   granted = admin.post("/admin/grants", data=grant | {"app_account": "family"})
   assert granted.status_code == 303
-  assert [dict(g) for g in gateway.store.grants_of(uid)] == [
+  assert [dict(g) for g in grants_of(gateway.store, uid)] == [
     {
       "account": uid,
       "app": MEALIE,
@@ -263,8 +270,8 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
   assert check(gateway, "johnny", new_password(admin, reset))
 
   admin.post("/admin/grants", data=grant | {"access": "none"})
-  assert gateway.store.grants_of(uid) == []
-  gateway.policy.grant_account(MEALIE, "mealie.example.com", uid, None)
+  assert grants_of(gateway.store, uid) == []
+  grant_account(gateway.policy, MEALIE, "mealie.example.com", uid, None)
   admin.post(f"/admin/domain-accounts/{uid}/delete")
   assert (
     gateway.store.domain_accounts() == []
@@ -279,8 +286,8 @@ def test_a_deactivated_domain_account_is_signed_out_and_cannot_sign_in(
   uid = add_johnny(gateway)
   sign_in(visitor)
   admin.post(f"/admin/domain-accounts/{uid}/active", data={"active": 0})
-  assert gateway.store.domain_account_sessions(uid) == [] and gateway.store.grants_of(
-    uid
+  assert gateway.store.domain_account_sessions(uid) == [] and grants_of(
+    gateway.store, uid
   )
   assert sign_in(visitor).status_code == 401
   assert "deactivated" in admin.get("/admin/domain-accounts").text
@@ -388,8 +395,12 @@ def test_an_app_card_opens_main_or_the_only_route_the_account_can_use(
   store = gateway.store
   for host, route in app.routes.items():
     if route.sign_in.takes(app_account):
-      gateway.policy.grant_account(
-        app.id, host, uid, app_account if route.sign_in.signs_in_as_account else None
+      grant_account(
+        gateway.policy,
+        app.id,
+        host,
+        uid,
+        app_account if route.sign_in.signs_in_as_account else None,
       )
   card = app_card(
     app,
@@ -526,8 +537,12 @@ def test_visitor_cards_only_link_to_published_hosts_on_the_internet(gateway):
 
   for host in app.routes:
     for lan in (True, False):
-      gateway.policy.set_network(
-        app.id, host, scope="lan" if lan else "internet", grant=db.NetworkGrant.PASS
+      set_network(
+        gateway.policy,
+        app.id,
+        host,
+        scope="lan" if lan else "internet",
+        grant=db.NetworkGrant.PASS,
       )
   assert card_for(False) is None
   store.set_internet(app.id, "notes.example.com", True)

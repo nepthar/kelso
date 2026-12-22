@@ -11,14 +11,14 @@
   <tr data-href="/admin/domain-accounts/anyone">
     <td class="name"><a href="/admin/domain-accounts/anyone">Anyone</a></td>
     <td class="muted" colspan="2">Everyone who connects, signed in or not</td>
-    <td>{{ count(anyone_apps, "app") }}</td><td></td><td></td><td class="act"></td>
+    <td>{{ count(anyone_grants, "grant") }}</td><td></td><td></td><td class="act"></td>
   </tr>
   {% for d in rows %}
   <tr data-href="/admin/domain-accounts/{{ d.id }}">
     <td class="name"><a href="/admin/domain-accounts/{{ d.id }}">{{ d.username }}</a></td>
     <td>{{ d.name }}</td>
     <td>{{ d.email }}</td>
-    <td>{{ count(d.grants, "app") }}</td>
+    <td>{{ count(d.grants, "grant") }}</td>
     <td>{{ count(d.browsers, "browser") }}</td>
     <td>{% if d.active %}{{ status("active", "ok") }}
       {% else %}{{ status("deactivated", "danger") }}{% endif %}</td>

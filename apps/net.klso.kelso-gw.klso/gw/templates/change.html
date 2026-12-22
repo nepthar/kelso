@@ -14,7 +14,7 @@
       <span class="sub">{% if shift.what != "Unchanged" %}{{ reach(shift.before) }} → {% endif %}{{ reach(shift.after) }}</span></li>
   {% endfor %}
   </ul>
-  {% if s.exposes and s.exposes.value == "Normal" %}
+  {% if s.exposes and s.exposes.name == "PASS" %}
   <p><b>Every page opens to the whole internet.</b> Only the app's own sign-in, if it has one, protects what is behind it.</p>
   {% elif s.exposes %}
   <p>Open to the whole internet, for app clients:</p>

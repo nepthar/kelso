@@ -4,7 +4,6 @@
 .side-version { overflow-wrap: anywhere; }
 a.sub, a.sub:visited { color: var(--ink-3); }
 .status { text-decoration: none; }
-.flag { margin-top: 2px; font-size: 12px; }
 /* One click selects the whole key, ready to copy. */
 code.select-all { user-select: all; }
 .new-password { font-size: 18px; }
@@ -49,9 +48,6 @@ button.link.status-button { text-decoration: none; padding: 3px 0; }
 .status-button:hover .status { text-decoration: underline; }
 table.grants button.status-button { padding: 0; }
 table.grants .status { font-size: 12px; }
-.protection .line-icon { width: 17px; height: 17px; vertical-align: middle; stroke-width: 2.2; }
-.protection.locked { color: var(--ok); }
-.protection.unlocked { color: var(--attention); }
 
 /* --- forms and dialogs ---------------------------------------------------- */
 .fields { display: flex; flex-direction: column; gap: 6px; }

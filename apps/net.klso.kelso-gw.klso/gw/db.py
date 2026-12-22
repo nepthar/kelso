@@ -73,6 +73,15 @@ class Access(NamedTuple):
   internet_grant: NetworkGrant | None = None
   any_grant: NetworkGrant | None = None
 
+  def network_grants(self) -> list[tuple[Scope, NetworkGrant]]:
+    """The ones that are set."""
+    found = (
+      (Scope.ANY, self.any_grant),
+      (Scope.LAN, self.lan_grant),
+      (Scope.INTERNET, self.internet_grant),
+    )
+    return [(scope, grant) for scope, grant in found if grant]
+
 
 class AuthResult(NamedTuple):
   account: int
@@ -114,19 +123,20 @@ class Store:
     self.settings: dict = dict(DEFAULTS)
     self._access: dict[tuple[str, str], Access] = {}
     self._domains: dict[str, str] = {}
+    self._sign_in_choice = ""
     self._written: dict[int, float] = {}
     self.connect()
 
   def invalidate(self, host, app=None):
-    """`app` is whose saved settings changed: another app's traffic on a
-    hostname it took over carries on."""
-    if app is not None and (row := self.route(host)) and row["app"] != app:
-      return
+    """`app` is whose saved settings changed: they matter to open connections
+    only while it has the hostname."""
+    if app is not None:
+      row = self.route(host)
+      if row is None or row["app"] != app:
+        return
     # Frontend requests keep the revision they started with.
     self.revisions[host] = secrets.token_hex(12)
     self.changed.set()
-
-  _sign_in_choice = ""
 
   def set_on_sign_ins_ended(self, callback) -> None:
     self._on_sign_ins_ended = callback
@@ -333,8 +343,8 @@ class Store:
       if not row:
         return None
       app = row["app"]
-      self.q("DELETE FROM routes WHERE host = ?", host)
       self.end_host_links(app, host)
+      self.q("DELETE FROM routes WHERE host = ?", host)
       if not self.one("SELECT 1 FROM routes WHERE app = ?", app):
         self.end_app_sign_ins(app)
         removed = app
@@ -343,6 +353,9 @@ class Store:
 
   def saved_access(self):
     return self._access.items()
+
+  def has_access(self, app, host) -> bool:
+    return (app, host) in self._access
 
   def route_settings(self, app, host) -> Access:
     return self._access.get((app, host), Access())
@@ -515,11 +528,6 @@ class Store:
     return self.q(
       "SELECT g.*, d.username, d.active FROM account_grants g"
       " JOIN domain_accounts d ON d.id = g.account ORDER BY d.username, g.scope"
-    )
-
-  def grants_of(self, aid):
-    return self.q(
-      "SELECT * FROM account_grants WHERE account = ? ORDER BY host, app, scope", aid
     )
 
   # Unlike unlink_host_for, lets go of the app sessions too: the next sign-in

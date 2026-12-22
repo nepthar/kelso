@@ -15,13 +15,11 @@ from policy import (
   Level,
   Network,
   Saved,
-  account_problem,
   covers,
   gives,
   grant_problem,
   host_policy,
   strongest,
-  supports_api,
 )
 from reach import Preview, section
 
@@ -64,16 +62,12 @@ class State(NamedTuple):
   note: str = ""
 
 
-class GrantRow(NamedTuple):
-  """One visitor's saved grants on one host."""
+class GrantItem(NamedTuple):
+  """One saved grant, as an account's page lists it."""
 
-  app: str
-  host: str
-  account: int | None
+  grant: GrantChange
   name: str
-  saved: list[GrantChange]
-  # By scope: a visitor has one grant for each.
-  states: dict[Scope, State]
+  state: State
   # The app has the hostname, on the sign-in domain. Otherwise only removable.
   editable: bool
 
@@ -83,7 +77,8 @@ class Orphan(NamedTuple):
   host: str
   # The app that has the hostname now, if any.
   owner: str
-  rows: list[GrantRow]
+  # Each with who it is for.
+  grants: list[tuple[str, GrantChange]]
 
 
 class Policy:
@@ -153,18 +148,6 @@ class Policy:
   def names(self) -> dict[int, str]:
     return {a["id"]: a["username"] for a in self.store.usernames()}
 
-  def _notes(self, app, host, account) -> list[str]:
-    policy = self._owned(app, host)
-    found = [
-      note
-      for network in Network
-      for note in (
-        policy.warnings.get(GrantKey(network, account), ()) if policy else ()
-      )
-    ]
-    # A grant for any network warns on both.
-    return list(dict.fromkeys(found))
-
   def _problem(self, policy: HostPolicy, g: GrantChange) -> str:
     """What the route lacks for this grant."""
     problem = grant_problem(policy.route.sign_in, g.says)
@@ -185,31 +168,28 @@ class Policy:
     if not policy or not policy.primary:
       note = "Its app has no route for this hostname on the sign-in domain."
       return State("alert", "danger", note)
+    if problem := self._problem(policy, g):
+      return State("alert", "danger", problem)
+    if not active:
+      return State("warning", "warning", "This account is deactivated.")
     access = self.store.route_settings(g.app, g.host)
     off = bool(self.store.settings.get("internet_off"))
     networks = SCOPES[g.scope][1]
     waits = {n: found for n in networks if (found := self._waits(access, off, n))}
+    if len(waits) == len(networks):
+      # The internet waits for everything the LAN does.
+      why = " and ".join(waits[networks[-1]])
+      return State("warning", "warning", f"Takes effect once {why}.")
     beaten = {
       n: other for n in networks if (other := self._beaten_by(policy, g, saved, n))
     }
-    match self._problem(policy, g), active, len(waits) == len(networks), bool(beaten):
-      #    problem  active  waits everywhere  beaten
-      case "", True, False, False:
-        # A grant for any network still works on the LAN.
-        note = "".join(
-          f"Works from {n.value} once {' and '.join(why)}." for n, why in waits.items()
-        )
-        return State("ok", "ok", note)
-      case "", True, False, True:
-        return State("warning", "warning", self._beaten_note(beaten, networks))
-      case "", True, True, _:
-        # The internet waits for everything the LAN does.
-        why = " and ".join(waits[networks[-1]])
-        return State("warning", "warning", f"Takes effect once {why}.")
-      case "", False, _, _:
-        return State("warning", "warning", "This account is deactivated.")
-      case problem, _, _, _:
-        return State("alert", "danger", problem)
+    if beaten:
+      return State("warning", "warning", self._beaten_note(beaten, networks))
+    # A grant for any network still works on the LAN.
+    note = "".join(
+      f"Works from {n.value} once {' and '.join(why)}." for n, why in waits.items()
+    )
+    return State("ok", "ok", note)
 
   @staticmethod
   def _beaten_note(beaten: dict[Network, GrantChange], networks) -> str:
@@ -225,57 +205,37 @@ class Policy:
       for n, g in beaten.items()
     )
 
-  def _row(self, app, host, account, name, active, saved) -> GrantRow:
-    policy = self._owned(app, host)
-    return GrantRow(
-      app,
-      host,
-      account,
-      name,
-      saved,
-      {g.scope: self._state(g, active, saved) for g in saved},
-      bool(policy and policy.primary),
-    )
-
-  def rows(self) -> dict[tuple[str, str], list[GrantRow]]:
-    """By app and host, inactive pairs too: Anyone, then each account with a grant."""
-    saved: dict[tuple, dict[tuple, list[GrantChange]]] = {}
-    for (app, host), access in self.store.saved_access():
-      saved[app, host] = {
-        (None, "Anyone", True): [
-          GrantChange(app, host, None, scope, Choice(grant))
-          for scope, grant in (
-            (Scope.ANY, access.any_grant),
-            (Scope.LAN, access.lan_grant),
-            (Scope.INTERNET, access.internet_grant),
-          )
-          if grant
-        ]
-      }
-    for g in self.store.account_grants():
-      who = g["account"], g["username"], bool(g["active"])
-      choice = Choice.NORMAL if g["app_account"] is None else Choice.USER
-      saved[g["app"], g["host"]].setdefault(who, []).append(
-        GrantChange(
-          g["app"], g["host"], g["account"], Scope(g["scope"]), choice, g["app_account"]
-        )
-      )
-    return {
-      pair: [self._row(*pair, *who, changes) for who, changes in visitors.items()]
-      for pair, visitors in saved.items()
+  def _all_saved(self) -> dict[tuple[str, str], list[tuple[str, bool, GrantChange]]]:
+    """By app and host, unrouted pairs too: each grant with the name of who it is
+    for and whether they are active. Anyone's come first."""
+    found = {
+      (app, host): [
+        ("Anyone", True, GrantChange(app, host, None, scope, Choice(grant)))
+        for scope, grant in access.network_grants()
+      ]
+      for (app, host), access in self.store.saved_access()
     }
+    for g in self.store.account_grants():
+      app, host, name = g["app"], g["host"], g["app_account"]
+      choice = Choice.NORMAL if name is None else Choice.USER
+      grant = GrantChange(app, host, g["account"], Scope(g["scope"]), choice, name)
+      found[app, host].append((g["username"], bool(g["active"]), grant))
+    return found
 
-  def rows_for(self, account: int | None) -> list[GrantRow]:
-    """Every host this visitor has a grant of their own for. None is Anyone."""
-    return sorted(
-      (
-        row
-        for visitors in self.rows().values()
-        for row in visitors
-        if row.account == account and row.saved
-      ),
-      key=lambda row: (row.host, row.app),
-    )
+  def grants_for(self, account: int | None) -> list[GrantItem]:
+    """This visitor's own, by host. None is Anyone."""
+    items = []
+    for (app, host), saved in self._all_saved().items():
+      policy = self._owned(app, host)
+      mine = [found for found in saved if found[2].account == account]
+      theirs = [g for _, _, g in mine]
+      items += [
+        GrantItem(
+          g, name, self._state(g, active, theirs), bool(policy and policy.primary)
+        )
+        for name, active, g in mine
+      ]
+    return sorted(items, key=lambda item: (item.grant.host, item.grant.app))
 
   def orphans(self) -> list[Orphan]:
     """Saved choices that do nothing: the app no longer has the hostname."""
@@ -284,13 +244,11 @@ class Policy:
         app,
         host,
         self.host(host).app.id if self.host(host) else "",
-        [row for row in rows if row.saved],
+        [(name, grant) for name, _, grant in saved],
       )
-      for (app, host), rows in sorted(self.rows().items())
+      for (app, host), saved in sorted(self._all_saved().items())
       if not self._owned(app, host)
-      and (
-        any(r.saved for r in rows) or self.store.route_settings(app, host) != Access()
-      )
+      and (saved or self.store.route_settings(app, host) != Access())
     ]
 
   def broken(self) -> list[tuple[str, int | None, str, str]]:
@@ -299,8 +257,10 @@ class Policy:
     return [
       (host, account, names[account], note)
       for host, policy in sorted(self.hosts.items())
-      for account in dict.fromkeys(key.visitor for key in policy.warnings)
-      for note in self._notes(policy.app.id, host, account)
+      # A grant for any network warns on both.
+      for account, note in dict.fromkeys(
+        (key.visitor, note) for key, notes in policy.warnings.items() for note in notes
+      )
     ]
 
   def live_state(self, host, locked_down) -> str:
@@ -317,53 +277,25 @@ class Policy:
 
   # ---- Saving ----------------------------------------------------------------
 
-  def _require_primary(self, app, host):
-    policy = self._owned(app, host)
-    if not policy or not policy.primary:
-      raise ValueError(
-        "Choose a current route on the sign-in domain owned by this app."
-      )
-    return policy.route.sign_in
-
-  def _check_account(self, app, host, app_account):
-    sign_in = self._require_primary(app, host)
-    if app_account is not None and (problem := account_problem(sign_in, app_account)):
-      raise ValueError(problem)
-
-  def _check_network(self, app, host, grant):
-    sign_in = self._require_primary(app, host)
-    if grant == NetworkGrant.API and not supports_api(sign_in):
-      raise ValueError("This route does not declare an API.")
-
-  def grant_account(
-    self, app, host, account, app_account=None, *, scope: Scope = Scope.ANY
-  ):
-    self._check_account(app, host, app_account)
-    self.store.grant_account(app, host, account, app_account, scope=Scope(scope))
-
-  def set_network(self, app, host, *, scope: Scope, grant: NetworkGrant | None):
-    if grant is not None:
-      grant = NetworkGrant(grant)
-      self._check_network(app, host, grant)
-    self.store.set_network_grant(app, host, scope=scope, grant=grant)
-
   def _check(self, c: GrantChange) -> None:
     if c.account is not None and not self.store.domain_account(c.account):
       raise ValueError("That domain account no longer exists.")
     match c.account is None, c.choice:
       case _, Choice.NONE:
-        if (c.app, c.host) not in dict(self.store.saved_access()):
+        if not self.store.has_access(c.app, c.host):
           raise ValueError("This hostname has no saved settings for this app.")
+        return
       case True, Choice.USER:
         raise ValueError("Only a domain account can be signed in as an app account.")
-      case True, _:
-        self._check_network(c.app, c.host, NetworkGrant(c.choice))
       case False, Choice.API:
         raise ValueError("App only is for Anyone. Give a domain account Normal.")
-      case False, Choice.USER:
-        self._check_account(c.app, c.host, c.app_account or "")
-      case False, _:
-        self._check_account(c.app, c.host, None)
+    policy = self._owned(c.app, c.host)
+    if not policy or not policy.primary:
+      raise ValueError(
+        "Choose a current route on the sign-in domain owned by this app."
+      )
+    if problem := grant_problem(policy.route.sign_in, c.says):
+      raise ValueError(problem)
 
   def save(self, *changes: GrantChange) -> None:
     """All of them, or none."""
@@ -374,16 +306,17 @@ class Policy:
         self._save(c)
 
   def _save(self, c: GrantChange) -> None:
+    app, host, scope, store = c.app, c.host, c.scope, self.store
     match c.account, c.choice:
       case None, Choice.NONE:
-        self.set_network(c.app, c.host, scope=c.scope, grant=None)
+        store.set_network_grant(app, host, scope=scope, grant=None)
       case None, choice:
-        self.set_network(c.app, c.host, scope=c.scope, grant=NetworkGrant(choice))
+        store.set_network_grant(app, host, scope=scope, grant=NetworkGrant(choice))
       case account, Choice.NONE:
-        self.store.revoke_account(c.app, c.host, account, scope=c.scope)
+        store.revoke_account(app, host, account, scope=scope)
       case account, choice:
         name = c.app_account if choice is Choice.USER else None
-        self.grant_account(c.app, c.host, account, name, scope=c.scope)
+        store.grant_account(app, host, account, name, scope=scope)
 
   # ---- Before saving ---------------------------------------------------------
 

@@ -1,6 +1,7 @@
 import asyncio
 
 import pytest
+from conftest import grant_account, set_network
 from db import Access, NetworkGrant, Scope
 from grants import Choice, GrantChange
 from policy import (
@@ -222,8 +223,8 @@ def test_every_change_rebuilds_the_policy(media):
   def visit(network=LAN, **request):
     return ask(policy.host(HOST), network, aid, **request)
 
-  policy.grant_account(APP, HOST, aid, "Jordan")
-  policy.set_network(APP, HOST, scope="lan", grant=API)
+  grant_account(policy, APP, HOST, aid, "Jordan")
+  set_network(policy, APP, HOST, scope="lan", grant=API)
   store.connect()
   assert visit() == signed_in("Jordan")
   store.set_paused(APP, HOST, True)
@@ -241,7 +242,7 @@ def test_every_change_rebuilds_the_policy(media):
   assert visit() == signed_in("Jordan")
   store.revoke_account(APP, HOST, aid)
   assert visit().code == 403 and visit(uri="/info") == CLIENT
-  policy.set_network(APP, HOST, scope="lan", grant=PASS)
+  set_network(policy, APP, HOST, scope="lan", grant=PASS)
   assert visit() == BROWSER
   assert policy.browses(APP, HOST, LAN) == Grant(Level.PASS)
   assert policy.browses(APP, HOST, NET) is None
@@ -252,7 +253,7 @@ def test_every_change_rebuilds_the_policy(media):
 
 def test_grants_follow_the_app_and_hostname_pair(media):
   policy, store, aid = media
-  policy.grant_account(APP, HOST, aid, "Jordan")
+  grant_account(policy, APP, HOST, aid, "Jordan")
   sibling = "admin.example.com"
   register(store, sibling)
   assert not policy.browses(APP, sibling, LAN, aid)
@@ -262,7 +263,9 @@ def test_grants_follow_the_app_and_hostname_pair(media):
   for owner in (APP, "other.media"):
     assert not policy.browses(owner, HOST, LAN, aid)
   [orphan] = policy.orphans()
-  assert orphan[:3] == (APP, HOST, "other.media") and orphan.rows[0].account == aid
+  assert (
+    orphan[:3] == (APP, HOST, "other.media") and orphan.grants[-1][1].account == aid
+  )
   register(store, sign_in={**SIGN_IN, "accounts": ["Pat"]})
   assert policy.browses(APP, HOST, LAN, aid) == Grant(Level.PASS)
   assert policy.broken() == [
@@ -278,19 +281,19 @@ def test_grants_follow_the_app_and_hostname_pair(media):
 def test_invalid_grants(media):
   policy, store, aid = media
   with pytest.raises(ValueError):
-    policy.grant_account(APP, HOST, aid, "Pat")
+    grant_account(policy, APP, HOST, aid, "Pat")
   with pytest.raises(ValueError):
-    policy.grant_account("other.media", HOST, aid)
+    grant_account(policy, "other.media", HOST, aid)
   register(store, sign_in={})
   with pytest.raises(ValueError):
-    policy.set_network(APP, HOST, scope="internet", grant=API)
+    set_network(policy, APP, HOST, scope="internet", grant=API)
   with pytest.raises(ValueError):
-    policy.grant_account(APP, HOST, aid, "Jordan")
+    grant_account(policy, APP, HOST, aid, "Jordan")
 
 
 def test_a_warm_request_makes_no_queries(media):
   policy, store, aid = media
-  policy.grant_account(APP, HOST, aid)
+  grant_account(policy, APP, HOST, aid)
   assert ask(policy.host(HOST), LAN, aid) == BROWSER
   queries = []
   store._conn.set_trace_callback(queries.append)
@@ -317,9 +320,9 @@ def test_a_warm_request_makes_no_queries(media):
 def test_a_preview_is_what_saving_gives(media, scope, anyone, choice):
   policy, store, aid = media
   store.set_internet(APP, HOST, True)
-  policy.set_network(APP, HOST, scope="any", grant=API)
-  policy.grant_account(APP, HOST, aid, "Jordan", scope="lan")
-  policy.grant_account(APP, HOST, aid, None, scope="internet")
+  set_network(policy, APP, HOST, scope="any", grant=API)
+  grant_account(policy, APP, HOST, aid, "Jordan", scope="lan")
+  grant_account(policy, APP, HOST, aid, None, scope="internet")
   change = GrantChange(APP, HOST, None if anyone else aid, scope, choice, "Jordan")
   before = policy.host(HOST)
   said = policy._changed(change, *policy._saved(APP, HOST))
@@ -333,10 +336,10 @@ def test_a_saved_grant_says_whether_it_does_what_it_says(media):
   policy, store, aid = media
 
   def states(account=aid):
-    [row] = policy.rows_for(account)
-    return {scope: (s.label, s.note) for scope, s in row.states.items()}
+    items = policy.grants_for(account)
+    return {i.grant.scope: (i.state.label, i.state.note) for i in items}
 
-  policy.grant_account(APP, HOST, aid, "Jordan")
+  grant_account(policy, APP, HOST, aid, "Jordan")
   waits = "once its Internet switch is on."
   assert states() == {"any": ("ok", f"Works from the internet {waits}")}
   store.set_internet(APP, HOST, True)
@@ -344,20 +347,20 @@ def test_a_saved_grant_says_whether_it_does_what_it_says(media):
 
   register(store, sign_in={**SIGN_IN, "accounts": ["Jordan", "Pat"]})
   # One network's app account replaces the other only there.
-  policy.grant_account(APP, HOST, aid, "Pat", scope="lan")
+  grant_account(policy, APP, HOST, aid, "Pat", scope="lan")
   note = "From the LAN, the grant over the local network as Pat applies instead."
   assert states() == {"any": ("warning", note), "lan": ("ok", "")}
   # Two that come to the same do not overrule each other.
-  policy.grant_account(APP, HOST, aid, "Jordan", scope="lan")
+  grant_account(policy, APP, HOST, aid, "Jordan", scope="lan")
   assert states() == {"any": ("ok", ""), "lan": ("ok", "")}
   # Normal adds nothing to being signed in.
-  policy.grant_account(APP, HOST, aid, None, scope="lan")
+  grant_account(policy, APP, HOST, aid, None, scope="lan")
   note = "The grant over any network as Jordan applies instead."
   assert states() == {"any": ("ok", ""), "lan": ("warning", note)}
   store.revoke_account(APP, HOST, aid, scope="lan")
 
-  policy.set_network(APP, HOST, scope="lan", grant=PASS)
-  policy.set_network(APP, HOST, scope="any", grant=API)
+  set_network(policy, APP, HOST, scope="lan", grant=PASS)
+  set_network(policy, APP, HOST, scope="any", grant=API)
   assert states(None)["any"][0] == "warning" and states(None)["lan"] == ("ok", "")
 
   store.set_active(aid, False)

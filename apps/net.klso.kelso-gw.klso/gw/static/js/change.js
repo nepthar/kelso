@@ -80,7 +80,13 @@ if (editor) {
     box.showModal();
     ask();
   });
-  editor.addEventListener("change", () => { fit(); ask(); });
+  // The app account asks as it is typed. Its change comes with the click that
+  // leaves it, and would turn off the button being clicked.
+  editor.addEventListener("change", event => {
+    if (event.target === name) return;
+    fit();
+    ask();
+  });
   name.addEventListener("input", () => {
     go.disabled = true;
     clearTimeout(timer);

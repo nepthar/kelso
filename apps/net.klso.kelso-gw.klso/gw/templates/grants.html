@@ -1,5 +1,5 @@
 {#- Grants as sentences, for Anyone's page and each domain account's. Rows are
-  grants.GrantRow. js/change.js runs the forms. -#}
+  grants.GrantItem. js/change.js runs the forms. -#}
 {% from "shared.html" import icon_button, status %}
 {% set SCOPES = {"any": "Any network", "lan": "Local", "internet": "Internet"} %}
 
@@ -23,9 +23,9 @@ Grant <b>{{ name }}</b> {{ "app-only " if g.choice == "api" }}access to <b>{{ g.
 <table class="grants">
 <thead><tr><th>Grant</th><th>Status</th>{% if visitor is not none %}<th class="act"></th>{% endif %}</tr></thead>
 <tbody>
-{% for row in rows %}{% for g in row.saved %}
+{% for row in rows %}
   <tr>
-    {% set state = row.states[g.scope] %}
+    {% set g, state = row.grant, row.state %}
     <td>{{ sentence(g, row.name) }}</td>
     <td class="health">
       <button type="button" class="link status-button" data-status-details aria-haspopup="dialog" aria-label="{{ g.host }}: {{ state.label }}" title="{{ state.note or 'View grant details' }}">{{ status(state.label, state.tone) }}</button>
@@ -42,7 +42,7 @@ Grant <b>{{ name }}</b> {{ "app-only " if g.choice == "api" }}access to <b>{{ g.
     </td>
     {% endif %}
   </tr>
-{% endfor %}{% endfor %}
+{% endfor %}
 </tbody></table>
 {%- endmacro %}
 
@@ -60,7 +60,7 @@ Grant <b>{{ name }}</b> {{ "app-only " if g.choice == "api" }}access to <b>{{ g.
     <div class="field-row-stacked"><label for="grant-target">To</label>
       <select id="grant-target" name="target" required>
       {% for app, route in targets %}
-      <option value="{{ app.id }}/{{ route.host }}"{% if route.sign_in.open_paths or route.sign_in.login_paths or route.sign_in.check %} data-api{% endif %}{% if route.sign_in.signs_in_as_account %} data-accounts="{{ route.sign_in.accounts | join(',') }}"{% endif %}>{{ route.host }}</option>
+      <option value="{{ app.id }}/{{ route.host }}"{% if route.sign_in.supports_api %} data-api{% endif %}{% if route.sign_in.signs_in_as_account %} data-accounts="{{ route.sign_in.accounts | join(',') }}"{% endif %}>{{ route.host }}</option>
       {% endfor %}
       </select></div>
     <div class="field-row-stacked"><label for="grant-scope">Over</label>

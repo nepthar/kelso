@@ -2,7 +2,7 @@ import asyncio
 import time
 
 import pytest
-from conftest import new_visitor
+from conftest import grant_account, new_visitor, set_network
 from test_domain_accounts import HEADERS, PASSWORD, post
 from test_visitor import AUTH, INTERNET, asked, forward_auth, state_cookie
 
@@ -40,7 +40,7 @@ def add_johnny(gw):
     "kelso",
   )
   aid = asyncio.run(gw.store.add_domain_account("johnny", "Johnny", PASSWORD))
-  gw.policy.grant_account(STORAGE, HOST, aid, "alice")
+  grant_account(gw.policy, STORAGE, HOST, aid, "alice")
   return aid
 
 
@@ -148,7 +148,7 @@ def test_reused_session_id_cannot_redeem_prior_callback_code_or_handoff(
 ):
   aid = add_johnny(gateway)
   jane = asyncio.run(gateway.store.add_domain_account("jane", "Jane", PASSWORD))
-  gateway.policy.grant_account(STORAGE, HOST, jane, "bob")
+  grant_account(gateway.policy, STORAGE, HOST, jane, "bob")
   # Jane starts sign-in, gets a callback code, then signs out.
   start = forward_auth(visitor, HOST)
   cb_redirect = visitor.post(
@@ -190,7 +190,7 @@ def test_a_grant_changed_while_the_app_answers_is_not_linked(gateway, visitor, k
   asked = gateway.kelsod._ask
 
   def regrant(request, address=""):
-    gateway.policy.grant_account(STORAGE, HOST, aid, "bob")
+    grant_account(gateway.policy, STORAGE, HOST, aid, "bob")
     return asked(request, address)
 
   gateway.kelsod._ask = regrant
@@ -239,7 +239,7 @@ def test_open_links_the_browser_again(gateway, visitor, kelsod):
 
 def test_pass_through_links_to_root_not_open(gateway, visitor, kelsod):
   aid = add_johnny(gateway)
-  gateway.policy.grant_account(STORAGE, HOST, aid, None)
+  grant_account(gateway.policy, STORAGE, HOST, aid, None)
   link(visitor)
   assert f'href="https://{HOST}/"' in visitor.get(f"{AUTH}/").text
 
@@ -249,7 +249,7 @@ def test_passing_through_leaves_an_old_app_session_to_the_sweep(
 ):
   aid = add_johnny(gateway)
   link(visitor)
-  gateway.policy.grant_account(STORAGE, HOST, aid, None)
+  grant_account(gateway.policy, STORAGE, HOST, aid, None)
   kelsod["end_fails"] = True
 
   linked = relink(visitor, forward_auth(visitor, HOST))
@@ -426,7 +426,7 @@ def test_sweep_skips_failing_app_and_still_ends_others(gateway, visitor, kelsod)
     sign_in,
     "kelso",
   )
-  gateway.policy.grant_account(other_app, "other.example.com", aid, "alice")
+  grant_account(gateway.policy, other_app, "other.example.com", aid, "alice")
   gateway.store.q(
     "INSERT INTO app_sessions (id, visitor_session_id, app, host) VALUES (?, NULL, ?, ?)",
     "fail-1",
@@ -612,7 +612,7 @@ def test_an_end_that_never_works_does_not_hold_up_the_others(gateway, kelsod):
 def test_another_account_gets_an_app_session_of_its_own(gateway, visitor, kelsod):
   aid = add_johnny(gateway)
   link(visitor)
-  gateway.policy.grant_account(STORAGE, HOST, aid, "bob")
+  grant_account(gateway.policy, STORAGE, HOST, aid, "bob")
   relink(visitor, forward_auth(visitor, HOST))
   asyncio.run(gateway.sessions.sweep())
 
@@ -630,7 +630,7 @@ def test_a_grant_put_again_while_the_app_answers_is_not_linked(
 
   def grant_again(method, path, payload=None, timeout=5):
     if payload["do"] == "start":
-      gateway.policy.grant_account(STORAGE, HOST, aid, "alice")
+      grant_account(gateway.policy, STORAGE, HOST, aid, "alice")
     return answer(method, path, payload, timeout)
 
   gateway.kelsod._transport = grant_again
@@ -661,7 +661,7 @@ def test_logout_blocks_app_credentials_before_cleanup(gateway, visitor, kelsod, 
   kelsod["start"]["cookies"] = {"app": "bound"}
   callback = link(visitor)
   cookie = f"{HOST_COOKIE}={callback.cookies[HOST_COOKIE]}"
-  gateway.policy.set_network(STORAGE, HOST, scope="lan", grant=grant)
+  set_network(gateway.policy, STORAGE, HOST, scope="lan", grant=grant)
   gateway.checks._probe = lambda *args: 200
 
   def request(value, browser="", query=False):
@@ -704,7 +704,7 @@ def test_switch_networks_does_not_carry_the_other_app_identity(
   gateway, visitor, kelsod
 ):
   aid = add_johnny(gateway)
-  gateway.policy.grant_account(STORAGE, HOST, aid, "bob", scope="lan")
+  grant_account(gateway.policy, STORAGE, HOST, aid, "bob", scope="lan")
   gateway.store.set_internet(STORAGE, HOST, True)
   kelsod["start"]["session_token"] = "bob-token"
   old = link(visitor)

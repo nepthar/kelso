@@ -20,6 +20,7 @@ import dns.rrset  # noqa: E402
 import frontend  # noqa: E402
 import server  # noqa: E402
 import uvloop  # noqa: E402
+from grants import Choice, GrantChange  # noqa: E402
 
 import apps  # noqa: E402
 
@@ -77,17 +78,18 @@ for name, auth, internet, sign_in in (
     "kelso",
   )
   for lan in (True, False):
-    gw.policy.set_network(
-      app,
-      f"{name}.example.com",
-      scope="lan" if lan else "internet",
-      grant=db.NetworkGrant.API if auth else db.NetworkGrant.PASS,
-    )
+    scope = db.Scope.LAN if lan else db.Scope.INTERNET
+    choice = Choice.API if auth else Choice.NORMAL
+    gw.policy.save(GrantChange(app, f"{name}.example.com", None, scope, choice))
   gw.store.set_internet(app, f"{name}.example.com", internet)
 rig_account = asyncio.run(
   gw.store.add_domain_account("rig", "Rig", rig["RIG_PASSWORD"])
 )
-gw.policy.grant_account("net.klso.gated", "gated.example.com", rig_account, None)
+gw.policy.save(
+  GrantChange(
+    "net.klso.gated", "gated.example.com", rig_account, db.Scope.ANY, Choice.NORMAL
+  )
+)
 gw.store.set_setting("relay_address", rig["RIG_RELAY"])
 gw.store.set_setting("relay_key", rig["RIG_RELAY_KEY"])
 gw.store.q(

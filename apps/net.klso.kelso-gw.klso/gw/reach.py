@@ -56,8 +56,6 @@ class Preview(NamedTuple):
 
 
 def closed(policy: HostPolicy, network: Network) -> str:
-  if not policy.primary:
-    return "not on the sign-in domain"
   if policy.paused:
     return "paused"
   if network is Network.INTERNET and not policy.offered:

@@ -17,6 +17,7 @@ import dns.message  # noqa: E402
 import dns.rrset  # noqa: E402
 import frontend  # noqa: E402
 import lookups  # noqa: E402
+from grants import Choice, GrantChange  # noqa: E402
 from server import Config, Gateway  # noqa: E402
 from starlette.testclient import TestClient  # noqa: E402
 from throttle import Kind  # noqa: E402
@@ -266,6 +267,29 @@ def gateway(tmp_path, fake_frontend, fake_dns):
   gw.throttle.salt = b"test"
   yield gw
   gw.close()
+
+
+def grant_account(policy, app, host, account, app_account=None, *, scope="any"):
+  choice = Choice.NORMAL if app_account is None else Choice.USER
+  policy.save(GrantChange(app, host, account, db.Scope(scope), choice, app_account))
+
+
+def set_network(policy, app, host, *, scope, grant):
+  """Anyone's grant. None removes it."""
+  policy.save(GrantChange(app, host, None, db.Scope(scope), Choice(grant or "none")))
+
+
+def grants_of(store, aid):
+  return store.q(
+    "SELECT * FROM account_grants WHERE account = ? ORDER BY host, app, scope", aid
+  )
+
+
+def redeclare(store, host, sign_in):
+  """The app registers the same route again with another [sign_in]."""
+  row = store.route(host)
+  same = (row[k] for k in ("host", "app", "domain", "address", "port", "scheme"))
+  store.put_route(*same, sign_in, row["made_by"])
 
 
 def add_mealie(gw: Gateway, auth: bool = True):
