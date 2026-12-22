@@ -66,9 +66,7 @@ def closed(policy: HostPolicy, network: Network) -> str:
   return ""
 
 
-def reach(policy: HostPolicy | None, who: GrantKey) -> Reach:
-  if not policy:
-    return Reach(why="missing route or owner")
+def reach(policy: HostPolicy, who: GrantKey) -> Reach:
   grant = policy.grant_for(who)
   if not grant:
     return Reach(why=closed(policy, who.network))

@@ -1,0 +1,25 @@
+{% extends "frame.html" %}
+{% from "grants.html" import add_button, change_dialog, grant_dialog, grant_table %}
+{% from "macros.html" import status_dialog %}
+{% from "shared.html" import card, empty %}
+{% block headnote %}Everyone who connects, signed in or not{% endblock %}
+{% block toolbar %}{% if targets %}{{ add_button() }}{% endif %}{% endblock %}
+{% block content %}
+{% call card("Grants") %}
+{% if grants %}
+<div class="scroll">{{ grant_table(grants, "anyone") }}</div>
+{% else %}
+{{ empty("Anyone has no grants. Only domain accounts with a grant can connect.") }}
+{% endif %}
+{% endcall %}
+{% endblock %}
+
+{% block dialogs %}
+{{ status_dialog() }}
+{{ change_dialog() }}
+{% if targets %}{{ grant_dialog(targets, "anyone", "Anyone") }}{% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="{{ asset('js/change.js') }}"></script>
+{% endblock %}

@@ -60,8 +60,9 @@ On Docker Desktop a socket cannot be mounted into a container. Set
 `sign_in_port = 9801` under `[kelsod]` in `config.toml`, restart kelsod, and
 `kelso config kelso-gw sign_in_api_address=host.docker.internal:9801`.
 Every visitor there arrives from Docker's own address, so every visitor,
-yours included, is from the internet: turn on Direct internet under Settings,
-and each route's Internet switch on Internet Routes.
+yours included, is from the internet: run
+`kelso config kelso-gw direct_internet=on`, restart kelso-gw, and turn on each
+route's Internet switch on Internet Routes.
 
 The admin page can also route to something kelso does not run, such as
 another machine: a name, an address, a port and http or https. Over https the
@@ -70,9 +71,11 @@ destination's certificate is not checked. A name may be nested, such as
 
 ### Several domains
 
-Register routes on the sign-in domain. Visitors sign in at
-`home.<that domain>`. Changing it signs visitors out and changes each web
-gateway's Origin Server Name.
+Register routes on the sign-in domain: the first one you added, or the one
+`sign_in_domain` names in `kelso config kelso-gw --edit`. Visitors sign in at
+`home.<that domain>`. Changing it takes a restart of kelso-gw, signs visitors
+out, stops serving routes under the old domain and changes each web gateway's
+Origin Server Name.
 
 Other domains cannot serve routes yet.
 
@@ -127,9 +130,9 @@ settings have an exception list for that.
 ## A link everyone at home can open
 
 Use the DNS and certificate setup above even if you only serve the LAN.
-On Internet Routes, leave **Internet** off. On Local Routes, **Who can connect**
-should say `Local Anyone`. If it does not, open the route and add a grant for
-Anyone, Local, Normal. An app can still ask for its own login.
+On Internet Routes, leave **Internet** off. On Domain accounts, open **Anyone**.
+It should list `Grant Anyone access to <hostname> over the local network`. If it
+does not, add that grant. An app can still ask for its own login.
 
 Try the HTTPS name from a second device on your network. Check that the
 certificate is accepted and that you reach the page you intended. These
@@ -146,7 +149,8 @@ no header a proxy adds (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `Via`,
 spelling). Anything else is the internet. [The sign-in
 protocol](../../docs/sign-in.md#the-lan-and-the-internet) has the details.
 
-**Direct internet**, under Settings, is off at first. Off, a visitor from the
+**Direct internet**, `direct_internet` in `kelso config kelso-gw --edit`, is off
+at first. Set it to `on` and restart kelso-gw to turn it on. Off, a visitor from the
 internet who connects straight to this host's ports 80 and 443, as through a
 forwarded router port, gets a page saying the gateway serves only its own
 network this way, sign-in host included. On, each route's Internet switch
@@ -320,12 +324,10 @@ Seven pages
   shows every direct visitor as the container's gateway, the LAN cannot be
   told from the internet, and no rule applies to direct visitors; Live shows
   them as "LAN or internet".
-- **Local Routes** lists every hostname and who can connect to it on each
-  network. Open a row for its saved grants beside what each person gets now,
-  and why: their own grant, or one to Anyone. Pause closes both networks and
-  keeps the grants. An operator's own route starts closed unless you tick
+- **Local Routes** lists every hostname. Pause closes both networks and keeps
+  the grants. An operator's own route starts closed unless you tick
   **Let anyone on your network open it**.
-- **Internet Routes** has each hostname's Internet switch and the same rows.
+- **Internet Routes** has each hostname's Internet switch.
   Turning it on first shows who it would let in, and what a stranger could
   reach. Turning it off keeps the grants.
 - **Every change shows its effect first**: who gains or loses access on each
@@ -335,17 +337,19 @@ Seven pages
 - **No route now**, on Local Routes, lists what is saved for an app that no
   longer has the hostname. It lets no one in. It counts again only if the same
   app ID takes the same hostname back. Status links here when a domain account
-  has such a grant, and to any grant whose app account the app no longer
-  lists. See [how requests are checked](../../docs/sign-in.md#how-a-request-gets-in).
+  has such a grant. For a grant whose app account the app no longer lists, it
+  links to the domain account. See [how requests are checked](../../docs/sign-in.md#how-a-request-gets-in).
 - **Domain accounts**: every one, with deactivate and delete. A
   deactivated one is signed out everywhere and cannot sign in; its grants are
   kept. An account's own page has its owner, a button that makes a new
-  password and shows it once, and every hostname they can open with the same
-  grant editor as the Routes pages. A new domain account's first
+  password and shows it once, and their grants, written as sentences: `Grant
+  johnny access to jellyfin.example.com over any network as steve`. Editing one replaces it.
+  Its status is `ok`, `warning` when a stronger grant overrules it or it waits
+  for a switch, or `alert` when it cannot do what it says. **Anyone**,
+  first in the list, has a page of its own for the grants that cover everyone. A new domain account's first
   password is made the same way.
 - **Settings**: the welcome message, how long a visitor stays signed in, how
-  long a lockdown lasts, tokens, the Direct internet
-  switch, the relay and its CAA record, web gateways, and the ACME account the
+  long a lockdown lasts, tokens, the relay and its CAA record, web gateways, and the ACME account the
   certificates are issued to.
 
 kelso collects the gateway's counts from `http://<main>:8002/metrics`. The

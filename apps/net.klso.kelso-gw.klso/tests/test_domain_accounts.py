@@ -253,7 +253,7 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
   ]
   page = check_page(admin, f"/admin/domain-accounts/{uid}").text
   assert "js/change.js" in page
-  assert "Sign in as family" in page and "new-password" not in page
+  assert "as <b>family</b>" in page and "new-password" not in page
 
   sign_in(visitor, password=first)
   assert len(gateway.store.domain_account_sessions(uid)) == 1

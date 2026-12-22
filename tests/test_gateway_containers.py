@@ -28,6 +28,8 @@ CONFIG = {
   "api_token": "api-token",
   "admin_password": "admin-password",
   "auth_subdomain": "home",
+  "sign_in_domain": "",
+  "direct_internet": "off",
   "dns_provider": "cloudflare",
   "acme_email": "",
   "acme_ca": "",

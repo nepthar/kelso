@@ -40,7 +40,7 @@ const editor = document.querySelector("#grant-dialog form");
 if (editor) {
   const box = editor.closest("dialog"), into = editor.querySelector(".preview");
   const go = editor.querySelector("button.default"), note = document.getElementById("grant-note");
-  const { visitor, target, scope, access, app_account: name, back } = editor.elements;
+  const { visitor, target, scope, access, app_account: name, replaces } = editor.elements;
   const as = document.getElementById("grant-as"), names = document.getElementById("grant-accounts");
   let asked, timer;
 
@@ -72,11 +72,10 @@ if (editor) {
     if (!button) return;
     const wanted = button.dataset;
     if (wanted.target) target.value = wanted.target;
-    if (wanted.visitor) visitor.value = wanted.visitor;
     scope.value = wanted.scope;
     access.value = wanted.access;
     name.value = wanted.appAccount;
-    back.value = wanted.back;
+    replaces.value = wanted.replaces;
     fit();
     box.showModal();
     ask();
@@ -90,26 +89,3 @@ if (editor) {
   editor.addEventListener("submit", event => { if (go.disabled) event.preventDefault(); });
   box.addEventListener("close", () => { clearTimeout(timer); asked?.abort(); });
 }
-
-// A hostname's row opens to its grants, and a link to #grants-<host> opens it.
-function open(row, wide) {
-  row.hidden = !wide;
-  document.querySelectorAll("[data-expand]").forEach(button => {
-    if (button.dataset.expand === row.id) button.setAttribute("aria-expanded", wide);
-  });
-}
-document.addEventListener("click", event => {
-  const button = event.target.closest("[data-expand]");
-  if (!button) return;
-  const row = document.getElementById(button.dataset.expand);
-  open(row, row.hidden);
-});
-function follow() {
-  const row = document.getElementById(decodeURIComponent(location.hash.slice(1)));
-  if (!row?.matches("tr.grants-row")) return;
-  document.querySelectorAll("dialog[open]").forEach(d => d.close());
-  open(row, true);
-  row.previousElementSibling.scrollIntoView({ block: "start" });
-}
-window.addEventListener("hashchange", follow);
-follow();

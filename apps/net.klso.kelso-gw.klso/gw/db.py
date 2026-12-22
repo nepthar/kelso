@@ -122,6 +122,8 @@ class Store:
     self.revisions[host] = secrets.token_hex(12)
     self.changed.set()
 
+  _sign_in_choice = ""
+
   def set_on_sign_ins_ended(self, callback) -> None:
     self._on_sign_ins_ended = callback
 
@@ -155,7 +157,8 @@ class Store:
       for row in self.q("SELECT * FROM access")
     }
     self._domains = {
-      row["name"]: row["dns_token"] for row in self.q("SELECT * FROM domains")
+      row["name"]: row["dns_token"]
+      for row in self.q("SELECT * FROM domains ORDER BY added")
     }
     self._written.clear()
 
@@ -235,23 +238,30 @@ class Store:
         time.time(),
       )
       self._domains[name] = dns_token
-      if not self.sign_in_domain:
-        self.set_sign_in_domain(name)
+      self._settle_sign_in_domain()
 
   def delete_domain(self, name):
     with self._tx():
       self.routes_version += 1
       self.q("DELETE FROM domains WHERE name = ?", name)
       self._domains.pop(name, None)
-      if self.sign_in_domain == name:
-        self.set_sign_in_domain("")
+      self._settle_sign_in_domain()
 
   # Every browser signs in again: its cookie was for the old sign-in host,
   # and must not work again if that host comes back.
-  def set_sign_in_domain(self, name):
-    with self._tx():
+  def _settle_sign_in_domain(self):
+    name = self._sign_in_choice or next(iter(self._domains), "")
+    if name not in self._domains:
+      name = ""
+    if name != self.sign_in_domain:
       self.set_setting("sign_in_domain", name)
       self._end_visitor_sessions("1 = 1")
+
+  # From kelso config. Empty chooses the first domain added.
+  def choose_sign_in_domain(self, name):
+    with self._tx():
+      self._sign_in_choice = name
+      self._settle_sign_in_domain()
 
   def routes(self):
     return self.q("SELECT * FROM routes ORDER BY host")

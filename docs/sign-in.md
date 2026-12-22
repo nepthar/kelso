@@ -337,7 +337,8 @@ validation to the app.
 ## One domain signs in
 
 Register routes on the sign-in domain. Other domains cannot serve routes yet.
-Changing the sign-in domain signs visitors out.
+It is the first domain added, or `sign_in_domain` in `kelso config kelso-gw`.
+Changing it signs visitors out.
 
 ## The LAN and the internet
 
@@ -365,7 +366,7 @@ it starts; if it cannot, nothing is the LAN. So a request from the kelso host
 itself is from the internet, and on Docker Desktop, where every visitor
 arrives from that address, everything is.
 
-**Direct internet**, on the gateway's Settings page, applies to direct
+**Direct internet**, `direct_internet` in `kelso config kelso-gw`, applies to direct
 connections from outside your network (such as a forwarded router port). Off,
 the default, a direct request from the internet gets `403` from the frontend,
 for every name, the sign-in host included. Visitors through a Bouncer relay or

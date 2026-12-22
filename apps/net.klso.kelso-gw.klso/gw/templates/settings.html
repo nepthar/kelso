@@ -1,8 +1,9 @@
 {% extends "frame.html" %}
 {% from "macros.html" import command_dialog, count %}
-{% from "shared.html" import card, empty, icon_button, status %}
+{% from "shared.html" import card, empty, icon_button, notice, status %}
 {% block toolbar %}{{ command_dialog("Add domain", "domain-dialog", "plus-box-outline") }}{{ command_dialog("New token", "token-dialog", "plus-box-outline") }}{{ command_dialog("New web gateway", "web-gateway-dialog", "plus-box-outline") }}{% endblock %}
 {% block content %}
+{% if sign_in_problem %}{{ notice(sign_in_problem, kind="error") }}{% endif %}
 {% if new_key %}
 <div class="notice"><b>Copy this key now: it is not shown again.</b> <code class="select-all">{{ new_key }}</code><br>It is for this gateway's admin URL, <code class="select-all">{{ admin_url }}</code></div>
 {% endif %}
@@ -18,20 +19,8 @@
     <td class="muted wrap">Days without a visit before a browser is signed out</td></tr>
   <tr><td class="field"><input form="gw-settings" name="lockdown_minutes" aria-label="Lockdown minutes" type="number" min="1" value="{{ settings.lockdown_minutes }}" required></td>
     <td class="muted wrap">Minutes an app, or domain account sign-in, stays locked down after too many possible guesses from the internet, unless you lift it on Internet Routes. The LAN is not affected</td></tr>
-  <tr><td class="field"><form method="post" action="/admin/settings/direct-internet"{% if not direct_internet %} data-action="Turn on direct internet" data-confirm="Serve visitors from the internet who connect straight to this host's ports 80 and 443? Each app's own internet switch still applies."{% endif %}>
-    <input type="hidden" name="on" value="{{ 0 if direct_internet else 1 }}">
-    <button class="switch" role="switch" aria-checked="{{ 'true' if direct_internet else 'false' }}" aria-label="Direct internet" title="{{ 'Turn off' if direct_internet else 'Turn on' }}"></button>
-  </form></td>
-    <td class="muted wrap"><b>Direct internet.</b> Serve visitors from outside your network who connect straight to this host, as through a forwarded router port. Off, they get a page saying this gateway serves only its own network this way. On Docker Desktop every visitor looks like this, the LAN included.</td></tr>
-  {% if domains %}
-  <tr><td class="field"><form method="post" action="/admin/settings/sign-in-domain" data-action="Change sign-in domain" data-confirm="Change the sign-in domain? Visitors sign in again at the new sign-in host, routes under the old domain stop working, and each web gateway's Origin Server Name changes.">
-    <select name="name" aria-label="Sign-in domain">{% for d in domains %}<option{{ " selected" if d.name == sign_in_domain }}>{{ d.name }}</option>{% endfor %}</select>
-    {% if domains | length > 1 %}<button>Change</button>{% endif %}
-  </form></td>
-    <td class="muted wrap"><b>Sign-in domain.</b> Visitors sign in at <code>{{ auth_host }}</code> with their domain accounts, and routes must be under this domain. Other domains cannot serve routes yet.</td></tr>
-  {% endif %}
 </tbody></table></div>
-<div class="card-buttons"><button class="default" form="gw-settings">Save</button><span class="muted internet-also">The sign-in host's first name, <code>{{ auth_label }}</code>, is <code>auth_subdomain</code> in <code>kelso config kelso-gw --edit</code>.</span></div>
+<div class="card-buttons"><button class="default" form="gw-settings">Save</button><span class="muted internet-also">{% if auth_host %}Visitors sign in at <code>{{ auth_host }}</code>. {% endif %}Direct internet is <b>{{ "on" if direct_internet else "off" }}</b>. Change these with <code>auth_subdomain</code>, <code>sign_in_domain</code> and <code>direct_internet</code> in <code>kelso config kelso-gw --edit</code>.</span></div>
 {% endcall %}
 
 {% call card("Domains", id="domains", note="Names under these reach this gateway's routes") %}

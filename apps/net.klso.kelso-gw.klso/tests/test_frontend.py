@@ -343,6 +343,18 @@ def test_config_from_env_normalizes_auth_subdomain(monkeypatch):
 
 
 @pytest.mark.parametrize(
+  ("value", "on"), [("on", True), (" True ", True), ("off", False), ("", False)]
+)
+def test_config_from_env_reads_the_sign_in_domain_and_direct_internet(
+  monkeypatch, value, on
+):
+  monkeypatch.setenv("GW_SIGN_IN_DOMAIN", " Example.COM. ")
+  monkeypatch.setenv("GW_DIRECT_INTERNET", value)
+  cfg = server.Config.from_env()
+  assert cfg.sign_in_domain == "example.com" and cfg.direct_internet is on
+
+
+@pytest.mark.parametrize(
   ("method", "path", "calls"),
   [
     ("GET", "/status", 2),

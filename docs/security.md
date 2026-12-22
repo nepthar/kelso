@@ -117,8 +117,8 @@ still answered through kelso-gw on that host.
 
 ## Putting an app on the internet
 
-- **kelso-gw has not had a security review.** Turn on its Direct internet
-  switch and forward ports 80 and 443 to it at your own risk. Its README lists
+- **kelso-gw has not had a security review.** Turn on its
+  `direct_internet` setting and forward ports 80 and 443 to it at your own risk. Its README lists
   [what is still to be done](../apps/net.klso.kelso-gw.klso/README.md#before-you-put-it-on-the-internet).
 - **A new route is open at home and closed to the internet.** A route that is
   not marked `admin` starts with one grant: Anyone, Local, Normal. Normal
@@ -127,7 +127,7 @@ still answered through kelso-gw on that host.
   hand, starts with no grant, and no one gets in.
 - **The gateway serves no app to the internet until you say so.** A visitor
   from the internet who connects straight to the host gets `403` from every
-  name until you turn on Direct internet on the Settings page. Each hostname
+  name until you set `direct_internet` to `on` in `kelso config kelso-gw --edit`. Each hostname
   also has a switch on Internet Routes, off at first. It lets in only those
   with a grant for Internet or Any network, and shows who they are before you
   turn it on. Anyone with Normal there means every page of that hostname is as

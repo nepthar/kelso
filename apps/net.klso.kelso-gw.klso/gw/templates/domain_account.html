@@ -1,11 +1,11 @@
 {% extends "frame.html" %}
-{% from "macros.html" import count, active_form, delete_form %}
-{% from "grants.html" import change_dialog, grant_dialog, grant_table %}
+{% from "macros.html" import count, active_form, delete_form, status_dialog %}
+{% from "grants.html" import add_button, change_dialog, grant_dialog, grant_table %}
 {% from "shared.html" import card, empty, status %}
 {% set d = domain_account %}
 {% block headnote %}{{ d.name }}{% endblock %}
 {% block toolbar %}
-{% if targets %}<button type="button" class="ribbon" data-grant data-scope="any" data-access="pass" data-app-account="" data-back="/admin/domain-accounts/{{ d.id }}">{{ glyph("plus-box-outline") }}<span>Add grant</span></button>{% endif %}
+{% if targets %}{{ add_button() }}{% endif %}
 {{ active_form(d, "/admin/domain-accounts/" ~ d.id, ribbon=true) }}
 {{ delete_form(d, ribbon=true) }}
 {% endblock %}
@@ -26,18 +26,26 @@
 </div>
 {% endcall %}
 
-{% call card("Access", note="What they can open, by their own grants and through Anyone") %}
+{% call card("Grants") %}
 {% if grants %}
-<div class="scroll">{{ grant_table(grants, "host", "/admin/domain-accounts/" ~ d.id) }}</div>
+<div class="scroll">{{ grant_table(grants, d.id) }}</div>
 {% else %}
-{{ empty(d.username ~ " cannot open any app yet.") }}
+{{ empty(d.username ~ " has no grants of their own.") }}
 {% endif %}
 {% endcall %}
+
+{% if anyone %}
+{% call card("Through Anyone", note="These cover " ~ d.username ~ " too") %}
+<div class="scroll">{{ grant_table(anyone) }}</div>
+<div class="card-buttons"><a href="/admin/domain-accounts/anyone">Edit Anyone's grants</a></div>
+{% endcall %}
+{% endif %}
 {% endblock %}
 
 {% block dialogs %}
+{{ status_dialog() }}
 {{ change_dialog() }}
-{% if targets %}{{ grant_dialog(targets, visitors, anyone=false) }}{% endif %}
+{% if targets %}{{ grant_dialog(targets, d.id, d.username) }}{% endif %}
 {% if new_password %}
 <dialog id="password-dialog" class="modal" aria-labelledby="password-title" data-open-now>
   <header class="card-head"><h2 id="password-title">New password for {{ d.username }}</h2></header>

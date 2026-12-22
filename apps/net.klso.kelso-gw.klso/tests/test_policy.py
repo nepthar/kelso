@@ -15,7 +15,6 @@ from policy import (
   decide,
   host_policy,
 )
-from reach import Reach
 
 import apps
 
@@ -247,7 +246,7 @@ def test_every_change_rebuilds_the_policy(media):
   assert policy.browses(APP, HOST, LAN) == Grant(Level.PASS)
   assert policy.browses(APP, HOST, NET) is None
   store.put_domain("example.org", "token")
-  store.set_sign_in_domain("example.org")
+  store.choose_sign_in_domain("example.org")
   assert visit().code == 403
 
 
@@ -262,16 +261,15 @@ def test_grants_follow_the_app_and_hostname_pair(media):
   register(store, app="other.media")
   for owner in (APP, "other.media"):
     assert not policy.browses(owner, HOST, LAN, aid)
-  assert policy.reaches(APP, HOST, aid)[LAN] == Reach(why="missing route or owner")
   [orphan] = policy.orphans()
   assert orphan[:3] == (APP, HOST, "other.media") and orphan.rows[0].account == aid
   register(store, sign_in={**SIGN_IN, "accounts": ["Pat"]})
   assert policy.browses(APP, HOST, LAN, aid) == Grant(Level.PASS)
   assert policy.broken() == [
-    (HOST, "jordan", "Any · Jordan — This route no longer lists that app account.")
+    (HOST, aid, "jordan", "Any · Jordan — This route no longer lists that app account.")
   ]
   register(store)
-  assert policy.reaches(APP, HOST, aid)[LAN].text == "Sign in as Jordan"
+  assert policy.browses(APP, HOST, LAN, aid) == Grant(Level.USER, "Jordan")
   assert not policy.broken() and not policy.orphans()
   store.delete_domain_account(aid)
   assert not policy.browses(APP, HOST, LAN, aid)
@@ -325,7 +323,47 @@ def test_a_preview_is_what_saving_gives(media, scope, anyone, choice):
   change = GrantChange(APP, HOST, None if anyone else aid, scope, choice, "Jordan")
   before = policy.host(HOST)
   said = policy._changed(change, *policy._saved(APP, HOST))
-  policy.preview_grant(change)
+  policy.preview_grants(change)
   assert policy.host(HOST) is before
   policy.save(change)
   assert policy.host(HOST) == host_policy(before.app, before.route, *said)
+
+
+def test_a_saved_grant_says_whether_it_does_what_it_says(media):
+  policy, store, aid = media
+
+  def states(account=aid):
+    [row] = policy.rows_for(account)
+    return {scope: (s.label, s.note) for scope, s in row.states.items()}
+
+  policy.grant_account(APP, HOST, aid, "Jordan")
+  waits = "once its Internet switch is on."
+  assert states() == {"any": ("ok", f"Works from the internet {waits}")}
+  store.set_internet(APP, HOST, True)
+  assert states() == {"any": ("ok", "")}
+
+  register(store, sign_in={**SIGN_IN, "accounts": ["Jordan", "Pat"]})
+  # One network's app account replaces the other only there.
+  policy.grant_account(APP, HOST, aid, "Pat", scope="lan")
+  note = "From the LAN, the grant over the local network as Pat applies instead."
+  assert states() == {"any": ("warning", note), "lan": ("ok", "")}
+  # Normal adds nothing to being signed in.
+  policy.grant_account(APP, HOST, aid, None, scope="lan")
+  note = "The grant over any network as Jordan applies instead."
+  assert states() == {"any": ("ok", ""), "lan": ("warning", note)}
+  store.revoke_account(APP, HOST, aid, scope="lan")
+
+  policy.set_network(APP, HOST, scope="lan", grant=PASS)
+  policy.set_network(APP, HOST, scope="any", grant=API)
+  assert states(None)["any"][0] == "warning" and states(None)["lan"] == ("ok", "")
+
+  store.set_active(aid, False)
+  assert states() == {"any": ("warning", "This account is deactivated.")}
+  store.set_active(aid, True)
+  store.set_paused(APP, HOST, True)
+  assert states() == {"any": ("warning", "Takes effect once this host is resumed.")}
+  store.set_paused(APP, HOST, False)
+  register(store, sign_in={**SIGN_IN, "accounts": ["Pat"]})
+  assert states()["any"][0] == "alert" and "no longer lists" in states()["any"][1]
+  store.delete_route(HOST)
+  assert states()["any"][0] == "alert" and "no route" in states()["any"][1]

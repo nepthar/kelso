@@ -28,7 +28,7 @@ const (
 	authBodyLimit = 64 << 10
 	startingPage  = "This gateway is starting. Try again in a moment."
 	directPage    = "This gateway answers direct connections only from its own network.\n" +
-		"Its operator can allow visitors from the internet this way with the \"Direct internet\" switch on the admin page's Settings."
+		"Its operator can allow visitors from the internet this way by setting direct_internet to on in kelso config."
 	shedPage       = "This gateway is turning this address away for a minute: too many of its requests were refused."
 	notPublicPage  = "This app is not open to the internet."
 	lockedPage     = "This app is locked down: too many refused requests from the internet. Try again in a few minutes."

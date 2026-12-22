@@ -5,10 +5,14 @@
 {% block toolbar %}{{ command_dialog("Add", "add-account-dialog", "plus-box-outline") }}{% endblock %}
 {% block content %}
 {% call card("Domain accounts", note=("Each signs in once at " ~ sign_in_domain if sign_in_domain else "No domain yet, so nobody can sign in. Each signs in once") ~ " and reaches every app you grant it") %}
-{% if rows %}
 <div class="scroll"><table class="rows">
   <thead><tr><th>Username</th><th>Name</th><th>Email</th><th>Grants</th><th>Signed in</th><th>Status</th><th class="act"></th></tr></thead>
   <tbody>
+  <tr data-href="/admin/domain-accounts/anyone">
+    <td class="name"><a href="/admin/domain-accounts/anyone">Anyone</a></td>
+    <td class="muted" colspan="2">Everyone who connects, signed in or not</td>
+    <td>{{ count(anyone_apps, "app") }}</td><td></td><td></td><td class="act"></td>
+  </tr>
   {% for d in rows %}
   <tr data-href="/admin/domain-accounts/{{ d.id }}">
     <td class="name"><a href="/admin/domain-accounts/{{ d.id }}">{{ d.username }}</a></td>
@@ -23,9 +27,7 @@
   {% endfor %}
   </tbody>
 </table></div>
-{% else %}
-{{ empty("No domain accounts yet.") }}
-{% endif %}
+{% if not rows %}{{ empty("No domain accounts yet.") }}{% endif %}
 {% endcall %}
 {% endblock %}
 
