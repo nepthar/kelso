@@ -293,7 +293,7 @@ def test_an_app_off_the_internet_takes_no_sign_in_or_link_from_there(gateway, vi
   internet = HEADERS | INTERNET
 
   refused = visitor.post(f"{AUTH}/domain-sign-in", data=data, headers=internet)
-  assert refused.status_code == 403
+  assert refused.status_code == 400
   sent = visitor.post(f"{AUTH}/domain-sign-in", data=data, headers=HEADERS)
   assert sent.status_code == 303
   callback = sent.headers["location"]
@@ -327,7 +327,7 @@ def test_wrong_passwords_from_the_internet_lock_domain_sign_in_down(
   fake_frontend.denied = {"sign-in": LOCKDOWN_AT}
   asyncio.run(gateway.sync_frontend())
   locked = sign_in_from("203.0.113.3")
-  assert locked.status_code == 429 and "locked down" in locked.text
+  assert locked.status_code == 429 and "Try again in" in locked.text
   assert locked.headers["x-kelso-gw-count"] == "0"
   metrics = TestClient(gateway.metrics_app).get("/metrics").text.splitlines()
   assert 'gw_throttled_total{app="domain sign-in"} 1' in metrics

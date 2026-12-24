@@ -492,11 +492,11 @@ func TestInternetVisitorsRefused(t *testing.T) {
 	h.mustPush(doc)
 	for _, host := range []string{"open.example.com", "home.example.com"} {
 		resp, body := h.get("https://" + host + "/")
-		if resp.StatusCode != 403 || !strings.Contains(body, "setting direct_internet to on") || strings.Contains(body, "Cloudflare") {
+		if resp.StatusCode != 403 || body != "Forbidden\n" {
 			t.Errorf("%s: %d %q", host, resp.StatusCode, body)
 		}
 	}
-	if resp, body := h.get("https://open.example.com/", "CF-Ray", "8f00-AMS"); resp.StatusCode != 403 || !strings.Contains(body, "Origin Server Name") {
+	if resp, body := h.get("https://open.example.com/", "CF-Ray", "8f00-AMS"); resp.StatusCode != 403 || body != "Forbidden\n" {
 		t.Errorf("through Cloudflare without the server name: %d %q", resp.StatusCode, body)
 	}
 	if n := len(h.echo.take()) + len(h.main.take()); n != 0 {

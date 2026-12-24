@@ -26,14 +26,8 @@ import (
 
 const (
 	authBodyLimit = 64 << 10
-	startingPage  = "This gateway is starting. Try again in a moment."
-	directPage    = "This gateway answers direct connections only from its own network.\n" +
-		"Its operator can allow visitors from the internet this way by setting direct_internet to on in kelso config."
-	shedPage       = "This gateway is turning this address away for a minute: too many of its requests were refused."
-	lockedPage     = "This app is locked down: too many refused requests from the internet. Try again in a few minutes."
-	pausedPage     = "This app is paused."
-	cloudflarePage = directPage + "\n" +
-		"This came through Cloudflare without a web gateway's Origin Server Name. For a Cloudflare Tunnel, set it in the tunnel's TLS settings as Settings shows under Web gateways."
+	startingPage  = "Service unavailable. Try again in a moment."
+	limitedPage   = "Too many requests. Try again later."
 )
 
 type Frontend struct {
@@ -266,7 +260,7 @@ func (f *Frontend) serveVisitor(w http.ResponseWriter, r *http.Request) {
 	if now := time.Now(); v.known && sheddable(v.via, v.peer) {
 		if until := f.denials.shedUntil(v.peer, now); !until.IsZero() {
 			retryAt(w, until, now)
-			refuse(w, r, shedPage, http.StatusTooManyRequests)
+			refuse(w, r, limitedPage, http.StatusTooManyRequests)
 			return
 		}
 	}
@@ -483,7 +477,7 @@ func (f *Frontend) attributable(peer netip.Addr) bool {
 
 func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *routing) {
 	if t := requestTarget(r); strings.HasPrefix(t, "//") && t != r.URL.RequestURI() {
-		http.Error(w, "Bad Request: a path starting with // cannot be passed on as sent", http.StatusBadRequest)
+		http.Error(w, "Bad Request", http.StatusBadRequest)
 		return
 	}
 	if rt == nil {
@@ -496,7 +490,7 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 		rl.count.add(1, now)
 		f.blocked.Add(1)
 		v.entry.Rule = rl.id
-		http.Error(w, blockedPage, http.StatusForbidden)
+		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
 	switch {
@@ -506,11 +500,8 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 	case v.via != "direct" && !rt.admits(v):
 		http.NotFound(w, r)
 		return
-	case !rt.admits(v) && r.Header.Get("Cf-Ray") != "":
-		http.Error(w, cloudflarePage, http.StatusForbidden)
-		return
 	case !rt.admits(v):
-		http.Error(w, directPage, http.StatusForbidden)
+		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
 	// An app that switched to any other protocol would read more requests from
@@ -536,17 +527,17 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 	v.entry.routed, v.entry.App, v.entry.bucket = true, rte.app, rte.app
 	// The controller refuses these too, but a flood of them must not reach it.
 	if rte.blocked {
-		refuse(w, r, "This address is not active.", http.StatusForbidden)
+		refuse(w, r, "Forbidden", http.StatusForbidden)
 		return
 	}
 	if rte.locked(v, now) {
 		v.entry.locked = true
 		retryAt(w, rte.lockedUntil, now)
-		refuse(w, r, lockedPage, http.StatusTooManyRequests)
+		refuse(w, r, limitedPage, http.StatusTooManyRequests)
 		return
 	}
 	if rte.paused {
-		refuse(w, r, pausedPage, http.StatusForbidden)
+		refuse(w, r, "Forbidden", http.StatusForbidden)
 		return
 	}
 	if strings.HasPrefix(requestTarget(r), "/.kelso/") {

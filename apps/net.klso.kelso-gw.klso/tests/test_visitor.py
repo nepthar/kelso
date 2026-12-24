@@ -139,7 +139,8 @@ def test_kelsod_refusing_a_sign_in_is_a_refusal_not_a_failure(
 
   monkeypatch.setattr(gateway.kelsod, "start_sign_in", refuse)
   refused = forward_auth(visitor, MEALIE_HOST, f"__Host-kelso_gw_host={token}")
-  assert refused.status_code == 403 and "no such account" in refused.text
+  assert refused.status_code == 403 and "Could not sign you in." in refused.text
+  assert "no such account" not in refused.text
 
 
 def test_an_unclear_address_is_refused_before_its_host_is_looked_up(visitor):
@@ -163,7 +164,7 @@ def test_second_app_needs_its_own_grant(gateway, visitor):
   token, _ = sign_in(visitor)
   # No account has the wiki at all, so there is no sign-in to send them to.
   page = forward_auth(visitor, WIKI_HOST, f"__Host-kelso_gw_host={token}")
-  assert page.status_code == 403 and "No one can open wiki.example.com" in page.text
+  assert page.status_code == 403 and "Access denied." in page.text
   other = asyncio.run(gateway.store.add_domain_account("maria", "", "long enough"))
   grant_account(gateway.policy, "net.klso.wiki", WIKI_HOST, other, None)
   start = forward_auth(visitor, WIKI_HOST, f"__Host-kelso_gw_host={token}")
@@ -189,6 +190,7 @@ def test_replayed_code_is_refused(gateway, visitor):
   "ret",
   [
     "https://evil.example.com/",
+    "https://[invalid/",
     f"http://{MEALIE_HOST}/",
     f"https://{MEALIE_HOST}:8443/",
     f"https://{MEALIE_HOST}",
@@ -242,7 +244,7 @@ def test_a_route_paused_during_the_password_check_leads_nowhere(gateway, visitor
 
   assert (
     sent.status_code == 403
-    and "No one can open" in sent.text
+    and "Access denied." in sent.text
     and "location" not in sent.headers
   )
 
@@ -375,7 +377,8 @@ def test_an_app_that_cannot_be_asked_is_not_linked(gateway, visitor):
   failed = visitor.get(
     sent.headers["location"], headers={"cookie": state_cookie(start)}
   )
-  assert failed.status_code == 502 and "Could not sign you in to mealie" in failed.text
+  assert failed.status_code == 502 and "Could not sign you in." in failed.text
+  assert "no kelsod" not in failed.text
   assert gateway.store.q("SELECT * FROM host_links") == []
 
 
@@ -403,16 +406,14 @@ def test_uppercase_host_with_port_and_clean_throttle(gateway, visitor):
   assert not any(count for count, _ in gateway.throttle.bins[limits.Kind.PASSWORD])
 
 
-def test_a_paused_app_answers_that_it_is_paused_and_keeps_its_auth(gateway, visitor):
+def test_a_paused_app_refuses_access_and_keeps_its_auth(gateway, visitor):
   setup_mealie(gateway)
   gateway.store.set_paused("net.klso.mealie", "mealie.example.com", True)
   for path in ("/", "/recipes", "/.kelso/open"):
     paused = visitor.get(f"https://{MEALIE_HOST}{path}")
-    assert (
-      paused.status_code == 403 and "No one can open mealie.example.com" in paused.text
-    )
+    assert paused.status_code == 403 and "Access denied." in paused.text
     closed = visitor.get(f"https://{MEALIE_HOST}{path}", headers=INTERNET)
-    assert closed.status_code == 403 and "from the internet right now" in closed.text
+    assert closed.status_code == 403 and "Access denied." in closed.text
   assert visitor.get(f"{AUTH}/").status_code == 200
 
   gateway.store.set_paused("net.klso.mealie", "mealie.example.com", False)
@@ -527,7 +528,7 @@ def test_an_unclear_path_is_refused_whoever_asks(gateway, visitor):
     refused = ask_for(visitor, "/api/logi%6E", cookie)
     assert refused.status_code == 400 and refused.content == b""
   page = ask_for(visitor, "/api/../admin", accept="text/html")
-  assert page.status_code == 400 and "gateway refuses" in page.text
+  assert page.status_code == 400 and "Invalid address." in page.text
   set_network(
     gateway.policy, "net.klso.mealie", "mealie.example.com", scope="lan", grant="pass"
   )
@@ -746,7 +747,7 @@ def test_an_app_off_the_internet_is_refused_there_before_any_sign_in(gateway, vi
   add_wiki(gateway, auth=False)
 
   page = ask_for(visitor, "/recipes", accept="text/html", **INTERNET)
-  assert page.status_code == 403 and "from the internet right now" in page.text
+  assert page.status_code == 403 and "Access denied." in page.text
   api = ask_for(visitor, "/api/x", **INTERNET)
   assert api.status_code == 403 and api.content == b""
   assert ask_for(visitor, "/auth/login", **INTERNET).status_code == 403
@@ -759,15 +760,17 @@ def test_an_app_off_the_internet_is_refused_there_before_any_sign_in(gateway, vi
 
   start = forward_auth(visitor, MEALIE_HOST)
   query = {"app": "net.klso.mealie", "return": f"https://{MEALIE_HOST}/"}
-  assert (
-    visitor.get(f"{AUTH}/sign-in", params=query, headers=INTERNET).status_code == 403
-  )
-  sent = visitor.post(
-    f"{AUTH}/domain-sign-in",
-    data=asked(start) | {"username": "kitchen", "password": PASSWORD},
-    headers={"origin": AUTH} | INTERNET,
-  )
-  assert sent.status_code == 403
+  for app in (query["app"], "missing"):
+    page = visitor.get(f"{AUTH}/sign-in", params=query | {"app": app}, headers=INTERNET)
+    sent = visitor.post(
+      f"{AUTH}/domain-sign-in",
+      data=asked(start) | {"app": app, "username": "kitchen", "password": PASSWORD},
+      headers={"origin": AUTH} | INTERNET,
+    )
+    for response in (page, sent):
+      assert response.status_code == 400
+      assert "This sign-in link is not valid." in response.text
+      assert "mealie" not in response.text
 
 
 @pytest.mark.parametrize(
@@ -1210,10 +1213,10 @@ def test_an_app_locked_down_stays_closed_to_the_internet_until_lifted(
   assert fake_frontend.config["lockdowns"]["net.klso.mealie"] == deadline
 
   locked = post_password(visitor, start, PASSWORD, address="203.0.113.4")
-  assert locked.status_code == 429 and "locked down" in locked.text
+  assert locked.status_code == 429 and "Try again in" in locked.text
   for url in (start.headers["location"], f"https://{MEALIE_HOST}/.kelso/open"):
     page = visitor.get(url, headers=INTERNET)
-    assert page.status_code == 429 and "locked down" in page.text
+    assert page.status_code == 429 and "Try again in" in page.text
   metrics = TestClient(gateway.metrics_app).get("/metrics").text
   assert "gw_lockdowns_total 1" in metrics.splitlines()
   assert 'gw_throttled_total{app="mealie"} 3' in metrics.splitlines()
@@ -1488,7 +1491,7 @@ def test_paused_hostname_refuses_the_form_and_password_before_hashing(gateway, v
     visitor.get(start.headers["location"]),
     post_password(visitor, start, PASSWORD),
   ):
-    assert refused.status_code == 403 and "No one can open" in refused.text
+    assert refused.status_code == 403 and "Access denied." in refused.text
 
 
 def test_lockdown_during_password_check_refuses_the_return(gateway, visitor):

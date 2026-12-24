@@ -204,7 +204,7 @@ func TestRulesBlockOnlyInternetVisitors(t *testing.T) {
 	sni := serverName
 	resp, _, _, br := h.exchange("visitors", &sni, "GET /blocked HTTP/1.1\r\nHost: open.example.com\r\nCF-Connecting-IP: 203.0.113.7\r\nConnection: close\r\n\r\n")
 	body, _ := io.ReadAll(io.LimitReader(br, resp.ContentLength))
-	if resp.StatusCode != 403 || string(body) != "This gateway is not accepting this request.\n" {
+	if resp.StatusCode != 403 || string(body) != "Forbidden\n" {
 		t.Errorf("blocked: %d %q", resp.StatusCode, body)
 	}
 	if e := h.recentFor("/blocked"); e["rule"] != "r-net" || e["status"] != 403.0 {
@@ -643,7 +643,7 @@ func TestAnAddressIsTurnedAway(t *testing.T) {
 		}
 	}
 	sni := serverName
-	for accept, want := range map[string]string{"text/html": shedPage + "\n", "*/*": ""} {
+	for accept, want := range map[string]string{"text/html": limitedPage + "\n", "*/*": ""} {
 		resp, _, _, _ := h.exchange("visitors", &sni, "GET / HTTP/1.1\r\nHost: open.example.com\r\nCF-Connecting-IP: 203.0.113.7\r\nAccept: "+accept+"\r\nConnection: close\r\n\r\n")
 		if body, _ := io.ReadAll(resp.Body); string(body) != want {
 			t.Errorf("accepting %s: %q, want %q", accept, body, want)
@@ -669,7 +669,7 @@ func TestInactiveAddressOnLAN(t *testing.T) {
 	doc.Hosts[1].Blocked = true
 	h.mustPush(doc)
 	resp, body := h.get("https://open.example.com/", "Accept", "text/html")
-	if resp.StatusCode != 403 || body != "This address is not active.\n" || len(h.main.take())+len(h.echo.take()) != 0 {
+	if resp.StatusCode != 403 || body != "Forbidden\n" || len(h.main.take())+len(h.echo.take()) != 0 {
 		t.Fatalf("blocked address: %d %q", resp.StatusCode, body)
 	}
 }
@@ -679,8 +679,8 @@ func TestPausedIsRefusedHere(t *testing.T) {
 	h.mustPush(h.baseline())
 	for _, c := range []struct{ path, accept, want string }{
 		{"/", "", ""},
-		{"/", "text/html", pausedPage + "\n"},
-		{"/.kelso/open", "text/html", pausedPage + "\n"},
+		{"/", "text/html", "Forbidden\n"},
+		{"/.kelso/open", "text/html", "Forbidden\n"},
 	} {
 		if resp, body := h.get("https://paused.example.com"+c.path, "Accept", c.accept); resp.StatusCode != 403 || body != c.want {
 			t.Errorf("%s accepting %q: %d %q", c.path, c.accept, resp.StatusCode, body)

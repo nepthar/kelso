@@ -35,7 +35,6 @@ class LinkResult(NamedTuple):
   landing: str = ""
   token: str = ""
   cookies: dict[str, str] | None = None
-  detail: str = ""
 
 
 def _landing(entry_path: str | None, ret: str) -> str:
@@ -144,10 +143,10 @@ class AppSessions:
       self._store.unlink_host_for(sid, app.id, host)
       if existed:
         self.wake()
-      return LinkResult(Link.REFUSED, detail=str(e))
+      return LinkResult(Link.REFUSED)
     except (RuntimeError, KeyError, ValueError) as e:
       log.error("Could not sign a visitor in to %s: %s", app.id, e)
-      return LinkResult(Link.ERROR, detail=str(e))
+      return LinkResult(Link.ERROR)
     # The sign-in can end or change while the host answers; then the sweep ends
     # what was started.
     detached = asid and self._store.app_session(sid, app.id, host) != asid

@@ -139,9 +139,6 @@ class AuthRequest:
   cookies: str = ""
 
 
-OPERATOR = "Whoever runs this gateway can change that."
-
-
 def decide(policy: HostPolicy, r: AuthRequest) -> Allow | Deny:
   grant = policy.grant_for(r.who)
   if not grant:
@@ -150,7 +147,7 @@ def decide(policy: HostPolicy, r: AuthRequest) -> Allow | Deny:
     # Signing in replaces them. Linked already, that has been tried.
     return Deny(
       401,
-      "This browser holds an app sign-in that is not its own.",
+      "Sign in again.",
       sign_in=not r.linked and r.who.network in policy.sign_in_helps,
     )
 
@@ -163,7 +160,7 @@ def decide(policy: HostPolicy, r: AuthRequest) -> Allow | Deny:
     case Level.USER, _,                              False if sign_in.sends_headers:
       return Allow(browser, sign_in_as=grant.app_account)
     case Level.USER, _,                              False if not r.linked:
-      return Deny(401, f"Sign in to {policy.app.name} again.", sign_in=True)
+      return Deny(401, "Sign in again.", sign_in=True)
     case Level.USER | Level.PASS, _,                 _:
       return Allow(browser, guess=guess)
     case Level.API,  PathKind.OPEN | PathKind.LOGIN, _:
@@ -176,19 +173,16 @@ def decide(policy: HostPolicy, r: AuthRequest) -> Allow | Deny:
 
 
 def unauthorized(policy: HostPolicy, r: AuthRequest) -> Deny:
-  """No grant covers this. Says what would, if anything."""
-  name, network = policy.app.name, r.who.network
+  network = r.who.network
   if not policy.open_on(network):
-    where = f"{policy.host} from {network.value}"
-    return Deny(403, f"No one can open {where} right now. {OPERATOR}")
+    return Deny(403, "Access denied.")
   if r.who.visitor is not None:
-    return Deny(403, f"Your account cannot open {policy.host}.")
+    return Deny(403, "Your account cannot open this page.")
   if network in policy.sign_in_helps:
-    return Deny(401, f"Sign in to open {policy.host}.", sign_in=not r.has_token)
-  # Open to the app's own clients only.
+    return Deny(401, "Sign in to continue.", sign_in=not r.has_token)
   if not r.web_navigating:
-    return Deny(401, f"{name} needs a token here.")
-  return Deny(403, f"No one can sign in to {name} yet. {OPERATOR}")
+    return Deny(401, "Authentication required.")
+  return Deny(403, "Access denied.")
 
 
 # ---- Building a HostPolicy from what is saved ----------------------------------

@@ -155,7 +155,7 @@ def test_sign_in_is_offered_only_where_an_account_has_a_grant():
   assert ask(local, NET).code == 403 and not ask(local, NET).sign_in
   for policy in (make([]), make([], internet_grant=API)):
     refused = ask(policy, NET, web_navigating=True)
-    assert refused.code == 403 and "No one can" in refused.message
+    assert refused.code == 403 and "Access denied." in refused.message
 
 
 @pytest.mark.parametrize(
@@ -175,7 +175,7 @@ def test_a_closed_network_has_no_grants_for_anyone(policy, lan, internet):
     for refused in (answer, ask(policy, network), ask(policy, network, has_token=True)):
       match refused:
         case Deny(message=message, sign_in=sign_in) if expected == 403:
-          assert "No one can open" in message and not sign_in
+          assert "Access denied." in message and not sign_in
 
 
 def test_a_browser_linked_as_someone_else_signs_in_again():

@@ -35,10 +35,10 @@ import apps
 log = logging.getLogger("kelso.gw")
 
 
-NOT_SERVED = Deny(403, "Nothing is served at this address.")
+NOT_SERVED = Deny(403, "Access denied.")
 # How long an app may take to sign a visitor in.
 SIGN_IN_SECONDS = 5
-BAD_REQUEST = Deny(400, "This address is written in a way the gateway refuses.")
+BAD_REQUEST = Deny(400, "Invalid address.")
 
 DOMAIN_SIGN_IN = "Signing in with a domain account"
 SAVED = {
@@ -149,16 +149,25 @@ def build_visitor(gw) -> FastAPI:
       return app_web.message(request, "This form was sent from another site.", 403)
     return None
 
-  def _return_host(app: apps.App, ret: str) -> str | None:
+  def _return_host(request, app: apps.App, ret: str) -> str | None:
     # urlsplit drops some of these without a word; the browser gets ret as it is.
     if not ret.isprintable() or ret != ret.strip():
       return None
-    parts = urlsplit(ret)
+    try:
+      parts = urlsplit(ret)
+    except ValueError:
+      return None
     host = parts.netloc.lower()
     ok = host in app.hosts and parts.scheme == "https" and parts.path.startswith("/")
     # An app's login page may follow it, and read //x as another site.
     ok = ok and not apps.unclear(parts.path)
-    return host if ok and store.signs_in(host) else None
+    if not ok or not store.signs_in(host):
+      return None
+    if not web.from_lan(request):
+      hp = policy.host(host)
+      if not hp or not hp.offered:
+        return None
+    return host
 
   def _to_sign_in(request: Request, app: apps.App, ret: str) -> RedirectResponse:
     state = request.cookies.get(app_web.state_cookie) or secrets.token_urlsafe(24)
@@ -169,14 +178,14 @@ def build_visitor(gw) -> FastAPI:
     return response
 
   def _send_to_app(request: Request, session, app: apps.App, ret: str, state: str):
-    host = _return_host(app, ret)
+    host = _return_host(request, app, ret)
     if not host:
       # The route may have changed while a password was checked.
       return app_web.message(request, "This sign-in link is not valid.", 400)
     if refusal := _closed(request, app, host):
       return refusal
     if not _browses(request, app.id, host, session["domain_account_id"]):
-      return _unauthorized(request, app, session)
+      return _unauthorized(request, session)
     now = time.time()
     for code in [c for c, entry in codes.items() if entry["expires"] < now]:
       del codes[code]
@@ -282,18 +291,18 @@ def build_visitor(gw) -> FastAPI:
 
   async def _sign_in(hp, allow: Allow) -> Allow | Deny:
     """Add the headers that sign the visitor in to the app."""
-    name = hp.app.name
     try:
       async with asyncio.timeout(SIGN_IN_SECONDS):
         started = await kelsod.start_sign_in(hp.app.id, hp.route.name, allow.sign_in_as)
     except TimeoutError:
       log.error("%s took over %ss to sign a visitor in", hp.app.id, SIGN_IN_SECONDS)
-      return Deny(504, f"{name} took too long to sign you in. Try again.")
+      return Deny(504, "Sign-in took too long. Try again.")
     except apps.Refused as e:
-      return Deny(403, f"{name} will not let you in: {e}")
+      log.info("%s refused a visitor: %s", hp.app.id, e)
+      return Deny(403, "Could not sign you in.")
     except RuntimeError as e:
       log.error("Could not sign a visitor in to %s: %s", hp.app.id, e)
-      return Deny(502, f"Could not sign you in to {name}.")
+      return Deny(502, "Could not sign you in.")
     allow.headers |= started["headers"]
     return allow
 
@@ -310,7 +319,7 @@ def build_visitor(gw) -> FastAPI:
 
   async def _check_token(request, hp, allow: Allow) -> Allow | Deny:
     """Ask the app whether it accepts the token carried."""
-    route, name = hp.route, hp.app.name
+    route = hp.route
     asked = (route.upstream, route.host, route.sign_in.check.path, _tokens(request, hp))
     valid = checks.known(checks.key(*asked))
     if valid is None:
@@ -325,12 +334,12 @@ def build_visitor(gw) -> FastAPI:
       except check.TooMany as e:
         return _too_many(hp, e.wait)
       except check.Busy:
-        return Deny(503, f"{name} is busy.", retry_after=1)
+        return Deny(503, "Try again later.", retry_after=1)
       except RuntimeError as e:
         log.warning("Could not check a token with %s: %s", hp.app.id, e)
-        return Deny(502, f"{name} is not answering.")
+        return Deny(502, "Service unavailable.")
     if not valid:
-      return Deny(401, f"{name} does not accept this token.", guess=True)
+      return Deny(401, "Invalid token.", guess=True)
     agent = request.headers.get("user-agent", "")
     checks.passed(route.host, web.client_address(request), agent)
     return allow
@@ -377,10 +386,7 @@ def build_visitor(gw) -> FastAPI:
     if not page:
       return Response(status_code=429, headers=headers)
     minutes = math.ceil(left / 60)
-    text = (
-      f"{name} is locked down: too many denied requests from the internet. "
-      f"Try again in {minutes} minute{'' if minutes == 1 else 's'}."
-    )
+    text = f"Try again in {minutes} minute{'' if minutes == 1 else 's'}."
     response = app_web.message(request, text, 429)
     response.headers.update(headers)
     return response
@@ -407,10 +413,8 @@ def build_visitor(gw) -> FastAPI:
       domain=store.sign_in_domain,
     )
 
-  def _unauthorized(request, app, session):
-    return app_web.page(
-      request, "unauthorized.html", 403, app=app, username=session["username"]
-    )
+  def _unauthorized(request, session):
+    return app_web.page(request, "unauthorized.html", 403, username=session["username"])
 
   @visitor.get("/sign-in")
   async def sign_in_page(
@@ -422,7 +426,7 @@ def build_visitor(gw) -> FastAPI:
     if not _is_auth_host(request):
       return Response(status_code=404)
     found = routes.loaded().get(app)
-    if not found or not (host := _return_host(found, ret)):
+    if not found or not (host := _return_host(request, found, ret)):
       return app_web.message(request, "This sign-in link is not valid.", 400)
     if refusal := _closed(request, found, host):
       return refusal
@@ -458,9 +462,9 @@ def build_visitor(gw) -> FastAPI:
     ):
       session = None
     if not session:
-      back = ret if _return_host(app, ret) == host else f"{apps.origin(host)}/"
+      back = ret if _return_host(request, app, ret) == host else f"{apps.origin(host)}/"
       return _to_sign_in(request, app, back)
-    if _return_host(app, ret) != host:
+    if _return_host(request, app, ret) != host:
       return app_web.message(request, "This sign-in link is not valid.", 400)
 
     def current():
@@ -470,14 +474,11 @@ def build_visitor(gw) -> FastAPI:
 
     p = current()
     if not p:
-      return _unauthorized(request, app, session)
+      return _unauthorized(request, session)
     outcome = await sessions.link(app, host, session, p, ret, current)
-    if outcome.kind is Link.REFUSED:
-      return app_web.message(
-        request, f"{app.name} will not let you in: {outcome.detail}", 403
-      )
-    if outcome.kind is Link.ERROR:
-      return app_web.message(request, f"Could not sign you in to {app.name}.", 502)
+    if outcome.kind in (Link.REFUSED, Link.ERROR):
+      status = 403 if outcome.kind is Link.REFUSED else 502
+      return app_web.message(request, "Could not sign you in.", status)
     if outcome.kind is Link.SIGN_IN_AGAIN:
       return _to_sign_in(request, app, ret)
     response = RedirectResponse(outcome.landing, status_code=302)
@@ -608,7 +609,7 @@ def build_visitor(gw) -> FastAPI:
     if refusal := _not_our_form(request):
       return refusal
     found = routes.loaded().get(app) if app else None
-    host = found and _return_host(found, ret)
+    host = found and _return_host(request, found, ret)
     if app and not host:
       return app_web.message(request, "This sign-in link is not valid.", 400)
     if found and (refusal := _closed(request, found, host)):
