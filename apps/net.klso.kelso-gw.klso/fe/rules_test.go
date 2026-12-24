@@ -691,18 +691,18 @@ func TestPausedIsRefusedHere(t *testing.T) {
 	}
 }
 
-func TestInternetOffIsRefusedHere(t *testing.T) {
+func TestInternetOffLooksLikeAnUnknownHost(t *testing.T) {
 	h := newHarness(t, func(f *Frontend) { f.gateways = map[netip.Addr]bool{netip.MustParseAddr("127.0.0.1"): true} })
 	doc := h.baseline()
 	doc.DirectInternet = true
+	doc.Hosts[1].Blocked = true
 	h.mustPush(doc)
-	for _, c := range []struct{ host, accept, want string }{
-		{"lanonly.example.com", "", ""},
-		{"lanonly.example.com", "text/html", notPublicPage + "\n"},
-		{"paused.example.com", "text/html", notPublicPage + "\n"},
-	} {
-		if resp, body := h.get("https://"+c.host+"/", "Accept", c.accept); resp.StatusCode != 403 || body != c.want {
-			t.Errorf("%s accepting %q: %d %q", c.host, c.accept, resp.StatusCode, body)
+	for _, host := range []string{"unknown", "lanonly", "paused", "open"} {
+		for _, c := range []struct{ accept, want string }{{"", ""}, {"text/html", "404 page not found\n"}} {
+			resp, body := h.get("https://"+host+".example.com/", "Accept", c.accept)
+			if resp.StatusCode != 404 || body != c.want {
+				t.Errorf("%s accepting %q: %d %q", host, c.accept, resp.StatusCode, body)
+			}
 		}
 	}
 	if n := len(h.main.take()) + len(h.echo.take()); n != 0 {

@@ -375,6 +375,8 @@ below decide for them.
 
 Pause blocks both networks. Internet access also requires the gateway and
 hostname Internet switches to allow it. These switches preserve the grants.
+With Direct internet on, an outside request for a hostname with Internet
+off gets the same `404` as an unknown hostname.
 
 ### How a request gets in
 

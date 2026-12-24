@@ -30,7 +30,6 @@ const (
 	directPage    = "This gateway answers direct connections only from its own network.\n" +
 		"Its operator can allow visitors from the internet this way by setting direct_internet to on in kelso config."
 	shedPage       = "This gateway is turning this address away for a minute: too many of its requests were refused."
-	notPublicPage  = "This app is not open to the internet."
 	lockedPage     = "This app is locked down: too many refused requests from the internet. Try again in a few minutes."
 	pausedPage     = "This app is paused."
 	cloudflarePage = directPage + "\n" +
@@ -525,6 +524,10 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 		f.toController(w, r, &hop{target: f.controller, v: v, controller: true})
 		return
 	}
+	if v.origin != "lan" && !rt.offered[v.host] {
+		refuse(w, r, "404 page not found", http.StatusNotFound)
+		return
+	}
 	rte := rt.hosts[v.host]
 	if rte == nil {
 		http.NotFound(w, r)
@@ -534,10 +537,6 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 	// The controller refuses these too, but a flood of them must not reach it.
 	if rte.blocked {
 		refuse(w, r, "This address is not active.", http.StatusForbidden)
-		return
-	}
-	if v.origin != "lan" && !rt.offered[v.host] {
-		refuse(w, r, notPublicPage, http.StatusForbidden)
 		return
 	}
 	if rte.locked(v, now) {
