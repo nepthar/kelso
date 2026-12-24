@@ -152,8 +152,7 @@ protocol](../../docs/sign-in.md#the-lan-and-the-internet) has the details.
 **Direct internet**, `direct_internet` in `kelso config kelso-gw --edit`, is off
 at first. Set it to `on` and restart kelso-gw to turn it on. Off, a visitor from the
 internet who connects straight to this host's ports 80 and 443, as through a
-forwarded router port, gets a page saying the gateway serves only its own
-network this way, sign-in host included. On, each route's Internet switch
+forwarded router port, gets `403`, sign-in host included. On, each route's Internet switch
 decides. On Docker Desktop every visitor looks like this.
 
 ### Through a Bouncer relay
@@ -459,7 +458,7 @@ Each request counts once at most:
 | Many networks may be guessing at one app | That app, or domain account sign-in, for 5 minutes |
 
 **An address that hammers** gets `429` with a `Retry-After` from every app and
-the sign-in host for a minute, and a browser a line saying why. This starts at once, costs
+the sign-in host for a minute, and a browser a line asking it to try again later. This starts at once, costs
 the gateway little, and shows in `kelso logs kelso-gw` but not on Live. Any
 refusal counts: no sign-in, a wrong password, a host no app serves. A whole `/24`,
 or `/56` for IPv6, is turned away at 500, which takes at least two of its

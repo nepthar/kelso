@@ -25,7 +25,6 @@ from policy import (
   HostPolicy,
   Network,
   decide,
-  unauthorized,
 )
 from presentation import STATIC
 from throttle import SIGN_IN, Kind, LockedDown
@@ -101,20 +100,11 @@ def build_visitor(gw) -> FastAPI:
   # A page on the sign-in host or under /.kelso/ meets a host no one can enter.
   def _closed(request, app, host) -> Response | None:
     hp = policy.host(host)
-    if not hp or hp.app.id != app.id:
+    if not hp or hp.app.id != app.id or not hp.open_on(_network(request)):
       return app_web.message(request, NOT_SERVED.message, NOT_SERVED.code)
-    if not hp.open_on(_network(request)):
-      return _no_way_in(request, hp)
     if left := _lockdown_left(request, app.id):
       return _locked_down(request, app.name, left)
     return None
-
-  def _no_way_in(request, hp: HostPolicy) -> Response:
-    """What a browser with no grant and no way to get one is told."""
-    who = GrantKey(_network(request))
-    r = AuthRequest(apps.PathKind.SIGN_IN, who, web_navigating=True)
-    deny = unauthorized(hp, r)
-    return app_web.message(request, deny.message, deny.code)
 
   # What opens an ordinary page of the app for this account, if anything does.
   def _browses(request, app_id, host, account=None) -> Grant | None:
@@ -397,10 +387,8 @@ def build_visitor(gw) -> FastAPI:
   def _app_sign_in_page(request, app, ret, state, status=200, error=""):
     host = urlsplit(ret).netloc.lower()
     hp = policy.host(host)
-    if not hp:
+    if not hp or _network(request) not in hp.sign_in_helps:
       return app_web.message(request, NOT_SERVED.message, NOT_SERVED.code)
-    if _network(request) not in hp.sign_in_helps:
-      return _no_way_in(request, hp)
     return app_web.page(
       request,
       "sign_in.html",

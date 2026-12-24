@@ -267,7 +267,7 @@ adds at most 20 in ten minutes. 300 in ten minutes close the app to the internet
 for 5 minutes, signed-in visitors and app tokens included. Open internet
 requests end. Bouncer drops connections matching the lockdown filter.
 Requests reaching the gateway get `429` with a `Retry-After`, and a browser
-gets a line saying so. The LAN is unaffected. Internet Routes lifts a
+gets a line asking it to try again later. The LAN is unaffected. Internet Routes lifts a
 lockdown.
 
 The gateway counts addresses in 4,096 bins, so some visitors share one and

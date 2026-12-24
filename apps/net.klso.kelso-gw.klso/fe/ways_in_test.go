@@ -636,6 +636,16 @@ func TestWebConnector(t *testing.T) {
 			t.Errorf("server name %q, Host %q: %d, want %d", c.sni, c.host, resp.StatusCode, c.want)
 		}
 	}
+	for _, host := range []string{"gated.example.com", "nope.example.com"} {
+		for _, c := range []struct{ accept, want string }{{"", ""}, {"text/html", "404 page not found\n"}} {
+			sni := serverName
+			resp, _, _, br := h.exchange("visitors", &sni, "GET /refused HTTP/1.1\r\nHost: "+host+"\r\nAccept: "+c.accept+"\r\nCF-Connecting-IP: 203.0.113.7\r\nConnection: close\r\n\r\n")
+			body, _ := io.ReadAll(br)
+			if resp.StatusCode != 404 || string(body) != c.want {
+				t.Errorf("web %s accepting %q: %d %q", host, c.accept, resp.StatusCode, body)
+			}
+		}
+	}
 	if n := len(h.echo.take()) + len(h.main.take()); n != 0 {
 		t.Errorf("%d refused requests went through", n)
 	}

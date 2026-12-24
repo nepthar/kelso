@@ -498,7 +498,7 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 		http.Error(w, "Misdirected Request", http.StatusMisdirectedRequest)
 		return
 	case v.via != "direct" && !rt.admits(v):
-		http.NotFound(w, r)
+		refuse(w, r, "404 page not found", http.StatusNotFound)
 		return
 	case !rt.admits(v):
 		http.Error(w, "Forbidden", http.StatusForbidden)
