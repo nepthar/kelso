@@ -28,6 +28,8 @@ const (
 	authBodyLimit = 64 << 10
 	startingPage  = "Service unavailable. Try again in a moment."
 	limitedPage   = "Too many requests. Try again later."
+	forbiddenPage = "Forbidden"
+	notFoundPage  = "404 page not found"
 )
 
 type Frontend struct {
@@ -490,7 +492,7 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 		rl.count.add(1, now)
 		f.blocked.Add(1)
 		v.entry.Rule = rl.id
-		http.Error(w, "Forbidden", http.StatusForbidden)
+		http.Error(w, forbiddenPage, http.StatusForbidden)
 		return
 	}
 	switch {
@@ -498,10 +500,10 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 		http.Error(w, "Misdirected Request", http.StatusMisdirectedRequest)
 		return
 	case v.via != "direct" && !rt.admits(v):
-		refuse(w, r, "404 page not found", http.StatusNotFound)
+		refuse(w, r, notFoundPage, http.StatusNotFound)
 		return
 	case !rt.admits(v):
-		http.Error(w, "Forbidden", http.StatusForbidden)
+		http.Error(w, forbiddenPage, http.StatusForbidden)
 		return
 	}
 	// An app that switched to any other protocol would read more requests from
@@ -516,7 +518,7 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 		return
 	}
 	if v.origin != "lan" && !rt.offered[v.host] {
-		refuse(w, r, "404 page not found", http.StatusNotFound)
+		refuse(w, r, notFoundPage, http.StatusNotFound)
 		return
 	}
 	rte := rt.hosts[v.host]
@@ -527,7 +529,7 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 	v.entry.routed, v.entry.App, v.entry.bucket = true, rte.app, rte.app
 	// The controller refuses these too, but a flood of them must not reach it.
 	if rte.blocked {
-		refuse(w, r, "Forbidden", http.StatusForbidden)
+		refuse(w, r, forbiddenPage, http.StatusForbidden)
 		return
 	}
 	if rte.locked(v, now) {
@@ -537,7 +539,7 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 		return
 	}
 	if rte.paused {
-		refuse(w, r, "Forbidden", http.StatusForbidden)
+		refuse(w, r, forbiddenPage, http.StatusForbidden)
 		return
 	}
 	if strings.HasPrefix(requestTarget(r), "/.kelso/") {
