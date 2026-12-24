@@ -85,7 +85,7 @@ class Policy:
   def get(self, gid: int) -> Grant:
     row = self.store.grant(gid)
     if not row:
-      raise LookupError("That grant no longer exists. Reload the page.")
+      raise LookupError("That grant no longer exists.")
     return from_row(row)
 
   def checked(self, g: Grant, gid: int | None = None) -> Grant:

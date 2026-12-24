@@ -1,17 +1,13 @@
 {#- Grants as sentences, for Anyone's page and each domain account's. Rows are
   grant_view.GrantRow. js/change.js runs the dialogs, through /api/grants. -#}
 {% from "shared.html" import status %}
-{% set SCOPES = {"any": "Any network", "lan": "Local", "internet": "Internet"} %}
-
 {% macro sentence(g, name) -%}
-Grant <b>{{ name }}</b> {{ "app-only " if g.level.value == "api" }}access to <b>{{ g.host }}</b> over {{ {"any": "any network", "lan": "the local network", "internet": "the internet"}[g.scope] }}{% if g.level.value == "user" %} as <b>{{ g.app_account }}</b>{% endif %}
+Grant <b>{{ name }}</b> {{ "app-only " if g.level.value == "api" }}access to <b>{{ g.host }}</b> over {{ over[g.scope] }}{% if g.level.value == "user" %} as <b>{{ g.app_account }}</b>{% endif %}
 {%- endmacro %}
 
 {#- What a route lets app clients do without a browser sign-in. -#}
 {% macro paths(sign_in) -%}
-{% if sign_in.open_paths %}<p>{{ sign_in.open_paths | length }} public endpoint{{ "" if sign_in.open_paths | length == 1 else "s" }}: {{ sign_in.open_paths | join(", ") }}</p>{% endif %}
-{% if sign_in.login_paths %}<p>{{ sign_in.login_paths | length }} sign-in endpoint{{ "" if sign_in.login_paths | length == 1 else "s" }}: {{ sign_in.login_paths | join(", ") }}</p>{% endif %}
-{% if sign_in.check %}<p>Accepts the app's own tokens via {{ sign_in.check.path }}</p>{% endif %}
+{% for line in client_paths(sign_in) %}<p>{{ line }}</p>{% endfor %}
 {%- endmacro %}
 
 {#- With no `visitor`, only to read. -#}
@@ -59,7 +55,7 @@ Grant <b>{{ name }}</b> {{ "app-only " if g.level.value == "api" }}access to <b>
       {% endfor %}
       </select></div>
     <div class="field-row-stacked"><label for="grant-scope">Over</label>
-      <select id="grant-scope" name="scope">{% for value, label in SCOPES.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
+      <select id="grant-scope" name="scope">{% for value, label in scope_names.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
     <div class="field-row-stacked"><label for="grant-level">Access</label>
       <select id="grant-level" name="level">
         <option value="pass">Normal: the app asks them to sign in, if it does</option>

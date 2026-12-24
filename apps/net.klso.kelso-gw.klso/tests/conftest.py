@@ -321,7 +321,7 @@ def grant_body(host, account=None, scope="lan", level="pass", app="net.klso.meal
 
 
 def in_words(answer: dict) -> str:
-  """What a change would do, as js/change.js writes it out."""
+  """What a change would do, flattened to one line to search."""
 
   def reached(r):
     return r["text"] + (f" ({r['why']})" if r["why"] else "")
@@ -336,14 +336,11 @@ def in_words(answer: dict) -> str:
       said.append(s["network"] + (f" once {waits}" if waits else ""))
       for shift in s["shifts"]:
         change = reached(shift["after"])
-        if shift["what"] != "Unchanged":
+        if shift["before"]:
           change = f"{reached(shift['before'])} → {change}"
         said.append(f"{shift['what']}: {', '.join(shift['names'])} {change}")
-      if s["exposes"] == "pass":
-        said.append("Every page opens to the whole internet.")
-      elif s["exposes"]:
-        found = s["paths"]["open"]
-        said.append(f"{len(found)} public endpoint: {', '.join(found)}")
+      if s["exposes"]:
+        said += [f"exposes {s['exposes']}", *s["paths"]]
       said.append(f"Who can connect then: {s['who']}")
   if not answer["previews"]:
     said.append(answer["nothing"])
@@ -353,7 +350,7 @@ def in_words(answer: dict) -> str:
 def grant_test(admin, op, gid=None, **body) -> str:
   given = {key: value for key, value in body.items() if value is not None}
   asked = {"op": op} | ({} if gid is None else {"id": gid}) | given
-  return in_words(admin.get("/api/grants/test", params=asked).json())
+  return in_words(admin.get("/admin/grants/test", params=asked).json())
 
 
 def redeclare(store, host, sign_in):

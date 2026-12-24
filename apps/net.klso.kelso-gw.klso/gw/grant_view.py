@@ -3,7 +3,7 @@ pages. Reads the store and the policy built from it. Saves nothing."""
 
 from typing import Literal, NamedTuple
 
-from db import Access, Scope
+from db import Access
 from grants import Policy, from_row
 from policy import (
   NETWORKS,
@@ -18,9 +18,8 @@ from policy import (
   host_policy,
   strongest,
 )
-from reach import Preview, section
+from reach import OVER, SCOPE_NAMES, Preview, section
 
-SCOPE_NAMES = {Scope.ANY: "Any", Scope.LAN: "Local", Scope.INTERNET: "Internet"}
 Op = Literal["create", "update", "delete"]
 
 
@@ -147,9 +146,8 @@ class GrantView:
   @staticmethod
   def _beaten_note(beaten: dict[Network, Grant], networks) -> str:
     def named(g):
-      where = {Scope.ANY: "any network", Scope.LAN: "the local network"}
-      over = where.get(g.scope, "the internet")
-      return f"over {over}" + (f" as {g.app_account}" if g.app_account else "")
+      over = f"over {OVER[g.scope]}"
+      return over + (f" as {g.app_account}" if g.app_account else "")
 
     if len(beaten) == len(networks) and len(set(beaten.values())) == 1:
       return f"The grant {named(beaten[networks[0]])} applies instead."
@@ -224,14 +222,17 @@ class GrantView:
       return Preview(host, [], "This account is deactivated, so nothing changes now.")
     access = self.store.route_settings(app, host)
     saved = self.policy.counting(app, host)
+    here = [x for x in (old, new) if x and (x.app, x.host) == (app, host)]
     after = [g for g in saved if not old or g.id != old.id]
-    if new and (new.app, new.host) == (app, host):
+    if new in here:
       after.append(new)
     return self._preview(
       policy,
       (access, saved),
       (access, after),
       subject=account,
+      # Their other grants may cover a network this one never touches.
+      touched={n for x in here for n in NETWORKS[x.scope]},
       # Shown as it will be once the host is open, or a closed host hides it.
       open_as={"paused": False, "internet": True},
     )
@@ -279,14 +280,6 @@ class GrantView:
     def reached(r):
       return {"text": r.text, "why": r.why}
 
-    def paths(host):
-      sign_in = self.policy.host(host).route.sign_in
-      return {
-        "open": list(sign_in.open_paths),
-        "login": list(sign_in.login_paths),
-        "check": sign_in.check.path if sign_in.check else None,
-      }
-
     return [
       {
         "host": p.host,
@@ -297,14 +290,16 @@ class GrantView:
             "waits": s.waits,
             "who": s.who,
             "exposes": s.exposes and s.exposes.value,
-            # What app clients get without a browser sign-in.
-            "paths": paths(p.host) if s.exposes is Level.API else None,
+            "paths": s.paths,
             "shifts": [
               {
                 "names": shift.names,
                 "what": shift.what,
                 "tone": shift.tone,
-                "before": reached(shift.before),
+                # None when nothing changes for them.
+                "before": None
+                if shift.before.same(shift.after)
+                else reached(shift.before),
                 "after": reached(shift.after),
               }
               for shift in s.shifts
@@ -324,6 +319,7 @@ class GrantView:
     *,
     open_as: dict,
     subject=None,
+    touched=frozenset(Network),
     nothing="No one's access changes.",
   ) -> Preview:
     off = self._internet_off()
@@ -342,7 +338,8 @@ class GrantView:
         before, after = opened(old), opened(new)
       else:
         before, after = (built(saved, internet_off=off) for saved in (old, new))
-      found = section(before, after, network, names, waits=waits, subject=subject)
+      about = subject if network in touched else None
+      found = section(before, after, network, names, waits=waits, subject=about)
       if found:
         sections.append(found)
     return Preview(policy.host, sections, "" if sections else nothing)

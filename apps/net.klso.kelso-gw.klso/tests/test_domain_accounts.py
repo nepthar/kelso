@@ -240,7 +240,7 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
   assert f'href="/admin/domain-accounts/{uid}"' in accounts.text
 
   grant = grant_body(MEALIE_HOST, uid, "any", "user") | {"app_account": "nobody"}
-  assert "no longer lists" in admin.post("/api/grants", json=grant).json()["error"]
+  assert "does not list" in admin.post("/api/grants", json=grant).json()["error"]
   wiki = grant | {"app": "net.klso.wiki", "host": "wiki.example.com"}
   assert admin.post("/api/grants", json=wiki | {"app_account": "x"}).status_code == 400
   granted = admin.post("/api/grants", json=grant | {"app_account": "family"})

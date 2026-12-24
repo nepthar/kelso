@@ -11,7 +11,6 @@ import rules
 from db import Scope
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
-from grant_view import Op
 from policy import Grant, Level
 from pydantic import BaseModel, ConfigDict
 
@@ -197,7 +196,9 @@ def build_api_router(gw) -> APIRouter:
       )
     if dom != store.sign_in_domain:
       return JSONResponse(
-        {"error": "Register on the sign-in domain. Secondary domains cannot serve routes yet."},
+        {
+          "error": "Register on the sign-in domain. Secondary domains cannot serve routes yet."
+        },
         status_code=400,
       )
     if what := gw.reserved(host):
@@ -331,29 +332,7 @@ def build_api_router(gw) -> APIRouter:
   async def api_grants():
     return {"grants": [grant_json(grants.from_row(row)) for row in store.grants()]}
 
-  @router.get("/grants/test")
-  async def api_test_grant(
-    op: Op,
-    id: int | None = None,
-    app: str = "",
-    host: str = "",
-    account: int | None = None,
-    scope: Scope = Scope.ANY,
-    level: Level = Level.PASS,
-    app_account: str = "",
-  ):
-    """What an operation would do, without doing it. `update` and `delete`
-    take the grant's id, `create` and `update` the grant as it would be."""
-    view = gw.grant_view
-    try:
-      if op != "create" and id is None:
-        raise ValueError("Name the grant to change by its id.")
-      new = Grant(app, host, account, scope, level, app_account.strip() or None)
-      return {"previews": view.as_json(*view.test(op, id, new))}
-    except (LookupError, ValueError) as e:
-      return refusal(e)
-
-  async def _granted(request, did: str, g: Grant, status=200):
+  async def _granted(request, did: str, g: Grant, status=200, push=True):
     log.info(
       "%s %s grant=%s level=%s scope=%s account=%s host=%s app=%s",
       request.state.made_by,
@@ -365,7 +344,7 @@ def build_api_router(gw) -> APIRouter:
       g.host,
       g.app,
     )
-    return _changed(grant_json(g), await gw.push(), status)
+    return _changed(grant_json(g), await gw.push() if push else None, status)
 
   @router.post("/grants")
   async def api_create_grant(request: Request, body: GrantPayload):
@@ -389,6 +368,7 @@ def build_api_router(gw) -> APIRouter:
       g = gw.policy.delete(gid)
     except LookupError as e:
       return refusal(e)
-    return await _granted(request, "deleted", g)
+    # One for a host its app no longer has was letting no one in.
+    return await _granted(request, "deleted", g, push=gw.policy.owned(g.app, g.host))
 
   return router

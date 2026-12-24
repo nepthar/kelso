@@ -1,6 +1,6 @@
 // Says what a change would do before it is saved. The server works it out and
 // answers {previews, nothing} or {error}: a form's own path + "/preview" for a
-// switch, /api/grants/test for a grant. Grants are saved through /api/grants.
+// switch, /admin/grants/test for a grant. Grants are saved through /api/grants.
 function el(tag, cls, ...kids) {
   const made = document.createElement(tag);
   if (cls) made.className = cls;
@@ -9,24 +9,20 @@ function el(tag, cls, ...kids) {
 }
 const status = (text, tone) => el("span", `status ${tone}`.trim(), el("span", "mark"), text);
 const reached = r => [r.text, ...(r.why ? [" ", el("span", "muted", `(${r.why})`)] : [])];
-const counted = (list, what) => `${list.length} ${what}${list.length === 1 ? "" : "s"}: ${list.join(", ")}`;
 
 function section(s) {
   const head = el("h3", "", s.network);
   if (s.waits.length) head.append(" ", el("span", "muted", `once ${s.waits.join(" and ")}`));
   const shifts = s.shifts.map(shift => el("li", "",
-    status(`${shift.what}: ${shift.names.join(", ")}`, s.exposes && shift.names.includes("Anyone") ? "warning" : shift.tone),
+    status(`${shift.what}: ${shift.names.join(", ")}`, shift.tone),
     " ",
-    el("span", "sub", ...(shift.what === "Unchanged" ? [] : [...reached(shift.before), " → "]), ...reached(shift.after))));
+    el("span", "sub", ...(shift.before ? [...reached(shift.before), " → "] : []), ...reached(shift.after))));
   const made = el("section", "change", head, el("ul", "", ...shifts));
   if (s.exposes === "pass") {
     made.append(el("p", "", el("b", "", "Every page opens to the whole internet."),
       " Only the app's own sign-in, if it has one, protects what is behind it."));
   } else if (s.exposes) {
-    made.append(el("p", "", "Open to the whole internet, for app clients:"));
-    if (s.paths.open.length) made.append(el("p", "", counted(s.paths.open, "public endpoint")));
-    if (s.paths.login.length) made.append(el("p", "", counted(s.paths.login, "sign-in endpoint")));
-    if (s.paths.check) made.append(el("p", "", `Accepts the app's own tokens via ${s.paths.check}`));
+    made.append(el("p", "", "Open to the whole internet, for app clients:"), ...s.paths.map(line => el("p", "", line)));
   }
   made.append(el("p", "muted", `Who can connect then: ${s.who}`));
   return made;
@@ -70,9 +66,10 @@ async function save(method, url, body, into, go) {
   try {
     const sent = body ? { body: JSON.stringify(body), headers: { "Content-Type": "application/json" } } : {};
     const response = await fetch(url, { method, ...sent });
+    if (response.redirected || response.status === 401) { location.reload(); return; }
     answer = await response.json();
     if (response.ok && !answer.problem) { location.reload(); return; }
-    stale = response.ok;
+    stale ||= response.ok;
   } catch { /* Said below. */ }
   show(into, { error: answer.error ?? answer.problem ?? "Could not save this. Reload the page and try again." });
 }
@@ -101,7 +98,7 @@ if (dialog) {
   document.addEventListener("click", event => {
     const id = event.target.closest("[data-grant-remove]")?.dataset.grantRemove;
     if (!id) return;
-    confirm("Remove this grant", "Remove", `/api/grants/test?op=delete&id=${id}`, {},
+    confirm("Remove this grant", "Remove", `/admin/grants/test?op=delete&id=${id}`, {},
       () => save("DELETE", `/api/grants/${id}`, null, into, go));
   });
   dialog.addEventListener("close", () => { asked.abort(); leave(); });
@@ -135,7 +132,7 @@ if (editor) {
     }
     asked = new AbortController();
     const query = new URLSearchParams({ op: id ? "update" : "create", ...(id && { id }), ...grant() });
-    preview(`/api/grants/test?${query}`, {}, into, go, asked.signal);
+    preview(`/admin/grants/test?${query}`, {}, into, go, asked.signal);
   }
   function fit() {
     const anyone = visitor.value === "anyone", route = target.selectedOptions[0];

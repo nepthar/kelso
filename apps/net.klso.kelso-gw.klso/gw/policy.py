@@ -22,7 +22,7 @@ from apps import PathKind
 
 
 class Network(Enum):
-  LAN = "the LAN"
+  LAN = "the local network"
   INTERNET = "the internet"
 
 
@@ -200,7 +200,7 @@ def account_problem(sign_in, name):
   if not sign_in.signs_in_as_account:
     return "This route does not support automatic sign-in."
   if not sign_in.takes(name):
-    return "This route no longer lists that app account."
+    return "This route does not list that app account."
   if sign_in.sends_headers and not apps.fits_header(name):
     return "This route needs an app account name that fits in a Latin-1 header."
   return ""
@@ -212,7 +212,7 @@ def grant_problem(sign_in, g: Grant) -> str:
     case Level.USER:
       return account_problem(sign_in, g.app_account or "")
     case Level.API if not sign_in.supports_api:
-      return "This route no longer declares an API."
+      return "This route does not declare an API."
     case _:
       return ""
 

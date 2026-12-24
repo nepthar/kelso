@@ -330,9 +330,6 @@ class Store:
   def saved_access(self):
     return self._access.items()
 
-  def has_access(self, app, host) -> bool:
-    return (app, host) in self._access
-
   def route_settings(self, app, host) -> Access:
     return self._access.get((app, host), Access())
 
@@ -386,6 +383,8 @@ class Store:
   def delete_grant(self, gid):
     with self._tx():
       row = self.grant(gid)
+      if not row:
+        return
       self.q("DELETE FROM grants WHERE id = ?", gid)
       self._grant_changed(row["app"], row["host"], row["account"])
 
@@ -412,7 +411,7 @@ class Store:
   def forget_host(self, app, host):
     with self._tx():
       self.end_host_links(app, host)
-      # Its account grants go with it.
+      # Its grants go with it.
       self.q("DELETE FROM access WHERE app = ? AND host = ?", app, host)
       self._access.pop((app, host), None)
       self.grants_version += 1

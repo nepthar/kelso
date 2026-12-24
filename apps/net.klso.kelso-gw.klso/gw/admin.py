@@ -14,6 +14,7 @@ import api
 import db
 import frontend
 import metrics
+import reach
 import rules
 import themes
 import throttle
@@ -21,6 +22,7 @@ import web
 from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
+from grant_view import Op
 from paths import local_path
 from policy import Grant, Level, Network
 from presentation import STATIC
@@ -288,7 +290,12 @@ def _internet(known: dict, settings: dict, graph, day, active_rules) -> dict | N
 
 def build_admin(gw) -> FastAPI:
   app_web = gw.web
-  app_web.templates.env.globals["duration_labels"] = rules.DURATION_LABELS
+  app_web.templates.env.globals |= {
+    "duration_labels": rules.DURATION_LABELS,
+    "scope_names": reach.SCOPE_NAMES,
+    "over": reach.OVER,
+    "client_paths": reach.client_paths,
+  }
   store = gw.store
   routes = gw.routes
   kelsod = gw.kelsod
@@ -770,6 +777,28 @@ def build_admin(gw) -> FastAPI:
     if error:
       return JSONResponse({"error": error}, status_code=400)
     return {"previews": gw.grant_view.as_json(*previews), "nothing": nothing}
+
+  @admin.get("/admin/grants/test")
+  async def test_grant(
+    op: Op,
+    id: int | None = None,
+    app: str = "",
+    host: str = "",
+    account: int | None = None,
+    scope: db.Scope = db.Scope.ANY,
+    level: Level = Level.PASS,
+    app_account: str = "",
+  ):
+    """What creating, updating or deleting a grant through /api/grants would do.
+    `update` and `delete` take the grant's id, the others the grant as it would
+    be."""
+    try:
+      if op != "create" and id is None:
+        raise ValueError("Name the grant to change by its id.")
+      new = Grant(app, host, account, scope, level, app_account.strip() or None)
+      return _preview(*gw.grant_view.test(op, id, new))
+    except (LookupError, ValueError) as e:
+      return api.refusal(e)
 
   @admin.post("/admin/internet/off")
   @admin.post("/admin/internet/off/preview")

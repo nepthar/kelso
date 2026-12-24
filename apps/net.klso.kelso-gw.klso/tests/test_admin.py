@@ -475,12 +475,12 @@ def test_distinct_hosts_have_independent_controls(gateway, admin, fake_frontend)
   ):
     assert admin.post("/api/grants", json=bad).status_code == 400, bad
     asked = {key: value for key, value in bad.items() if value is not None}
-    tested = admin.get("/api/grants/test", params=asked | {"op": "create"})
+    tested = admin.get("/admin/grants/test", params=asked | {"op": "create"})
     assert tested.status_code == 400, bad
   assert admin.delete("/api/grants/99").status_code == 404
-  gone = admin.get("/api/grants/test", params={"op": "delete", "id": 99})
+  gone = admin.get("/admin/grants/test", params={"op": "delete", "id": 99})
   assert gone.status_code == 404
-  assert admin.get("/api/grants/test", params={"op": "delete"}).status_code == 400
+  assert admin.get("/admin/grants/test", params={"op": "delete"}).status_code == 400
   sent = {r["host"]: r for r in fake_frontend.config["hosts"]}
   for key, expected in [
     ("blocked", [False, False]),
@@ -1899,6 +1899,13 @@ def test_a_change_says_what_it_does_before_it_is_saved(gateway, admin):
   host = {"app": app, "host": MEALIE_HOST}
   [mine] = grants_of(store, uid)
 
+  # A grant for one network says nothing of the other.
+  grant_account(gateway.policy, app, MEALIE_HOST, uid, None, scope="lan")
+  local = grants_of(store, uid)[1]
+  said = grant_test(admin, "delete", local["id"])
+  assert "Local Unchanged: kitchen" in said and "Internet" not in said
+  revoke_account(gateway.policy, app, MEALIE_HOST, uid, scope="lan")
+
   # The internet part waits for the switch, and says so.
   said = grant_test(admin, "delete", mine["id"])
   assert "Local No more access: kitchen" in said
@@ -1913,7 +1920,7 @@ def test_a_change_says_what_it_does_before_it_is_saved(gateway, admin):
 
   said = preview(admin, "/admin/routes/internet", **host, internet=1)
   assert "New access: Anyone" in said and "New access: kitchen" in said
-  assert "Every page opens to the whole internet" in said and "Local" not in said
+  assert "exposes pass" in said and "Local" not in said
   store.set_setting("internet_off", "1")
   waits = "once Internet access is enabled for the whole gateway"
   assert waits in preview(admin, "/admin/routes/internet", **host, internet=1)
@@ -1980,9 +1987,6 @@ def test_grants_take_the_admins_session_not_a_token(gateway, admin, api):
   assert api.get("/api/grants").status_code == 401
   # No token's request comes from the admin pages.
   assert api.post("/api/grants", json=body).status_code == 403
-  assert (
-    api.get("/api/grants/test", params={"op": "delete", "id": 1}).status_code == 401
-  )
   assert admin.get("/api/grants").json() == {"grants": []}
 
 
@@ -2060,7 +2064,7 @@ def test_status_links_to_an_app_only_grant_whose_app_has_no_api_now(gateway, adm
   redeclare(gateway.store, MEALIE_HOST, {})
   page = check_page(admin, "/admin/status").text
   link = '<a href="/admin/domain-accounts/anyone">Anyone</a>'
-  assert f"{link} on {MEALIE_HOST}: This route no longer declares an API." in page
+  assert f"{link} on {MEALIE_HOST}: This route does not declare an API." in page
 
 
 def test_status_links_to_a_grant_whose_app_account_is_gone(gateway, admin):
@@ -2071,4 +2075,4 @@ def test_status_links_to_a_grant_whose_app_account_is_gone(gateway, admin):
   assert "giving less than saved" in page
   assert f'<a href="/admin/domain-accounts/{uid}">kitchen</a> on {MEALIE_HOST}' in page
   account = admin.get(f"/admin/domain-accounts/{uid}").text
-  assert "no longer lists that app account" in account
+  assert "does not list that app account" in account

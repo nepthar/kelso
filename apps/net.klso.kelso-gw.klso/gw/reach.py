@@ -3,10 +3,17 @@ Pure functions over HostPolicy: the admin pages ask, requests never do."""
 
 from typing import NamedTuple
 
+from db import Scope
 from policy import RANK, GrantKey, HostPolicy, Level, Network
 
 NETWORK_NAMES = {Network.LAN: "Local", Network.INTERNET: "Internet"}
-LEVEL_NAMES = {Level.API: "App only", Level.PASS: "Normal", Level.USER: "Signed in"}
+SCOPE_NAMES = {Scope.ANY: "Any network", Scope.LAN: "Local", Scope.INTERNET: "Internet"}
+# As a sentence says it: "over the local network".
+OVER = {
+  Scope.ANY: "any network",
+  Scope.LAN: Network.LAN.value,
+  Scope.INTERNET: Network.INTERNET.value,
+}
 
 
 class Reach(NamedTuple):
@@ -22,8 +29,10 @@ class Reach(NamedTuple):
         return "No access"
       case Level.USER:
         return f"Sign in as {self.app_account}"
-      case level:
-        return LEVEL_NAMES[level]
+      case Level.API:
+        return "App only"
+      case Level.PASS:
+        return "Normal"
 
   def same(self, other: "Reach") -> bool:
     return (self.level, self.app_account) == (other.level, other.app_account)
@@ -48,12 +57,30 @@ class Section(NamedTuple):
   who: str
   # What Anyone newly has from the internet.
   exposes: Level | None = None
+  # What that lets app clients do, a line for each kind.
+  paths: tuple[str, ...] = ()
 
 
 class Preview(NamedTuple):
   host: str
   sections: list[Section]
   note: str = ""
+
+
+def client_paths(sign_in) -> list[str]:
+  """What a route lets app clients do without a browser sign-in."""
+
+  def counted(paths, what):
+    return f"{len(paths)} {what}{'' if len(paths) == 1 else 's'}: {', '.join(paths)}"
+
+  said = []
+  if sign_in.open_paths:
+    said.append(counted(sign_in.open_paths, "public endpoint"))
+  if sign_in.login_paths:
+    said.append(counted(sign_in.login_paths, "sign-in endpoint"))
+  if sign_in.check:
+    said.append(f"Accepts the app's own tokens via {sign_in.check.path}")
+  return said
 
 
 def closed(policy: HostPolicy, network: Network) -> str:
@@ -147,11 +174,20 @@ def section(before, after, network, names, *, waits=(), subject=None) -> Section
     return None
   anyone = GrantKey(network)
   old, new = reach(before, anyone), reach(after, anyone)
-  opened = network is Network.INTERNET and RANK[new.level] > RANK[old.level]
+  if network is not Network.INTERNET or RANK[new.level] <= RANK[old.level]:
+    return Section(
+      NETWORK_NAMES[network], list(waits), shifts, who_can(after, network, names)
+    )
+  # Opening to the whole internet is worth a second look, however welcome.
+  shifts = [
+    s._replace(tone="warning") if (s.before, s.after) == (old, new) else s
+    for s in shifts
+  ]
   return Section(
     NETWORK_NAMES[network],
     list(waits),
     shifts,
     who_can(after, network, names),
-    new.level if opened else None,
+    new.level,
+    tuple(client_paths(after.route.sign_in)) if new.level is Level.API else (),
   )

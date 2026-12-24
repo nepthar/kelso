@@ -208,10 +208,10 @@ def test_lost_capabilities_give_less_and_say_so():
   assert GrantKey(LAN, None) not in policy.grants
   assert came_to(policy.grant_for(GrantKey(LAN, JORDAN))) == (PASS, None)
   nothing = apps.SignIn.stored({})
-  assert "no longer declares an API" in grant_problem(nothing, anyone(Scope.LAN, API))
+  assert "does not declare an API" in grant_problem(nothing, anyone(Scope.LAN, API))
   assert "does not support automatic sign-in" in grant_problem(nothing, GRANTS[0])
   listed = apps.SignIn.stored({**SIGN_IN, "accounts": ["Pat"]})
-  assert "no longer lists" in grant_problem(listed, GRANTS[0])
+  assert "does not list" in grant_problem(listed, GRANTS[0])
 
 
 def test_a_grant_for_one_network_replaces_the_one_for_any():
@@ -293,7 +293,12 @@ def test_grants_follow_the_app_and_hostname_pair(media):
   register(store, sign_in={**SIGN_IN, "accounts": ["Pat"]})
   assert came_to(policy.browses(APP, HOST, LAN, aid)) == (PASS, None)
   assert view.broken() == [
-    (HOST, aid, "jordan", "Any · Jordan — This route no longer lists that app account.")
+    (
+      HOST,
+      aid,
+      "jordan",
+      "Any network · Jordan — This route does not list that app account.",
+    )
   ]
   register(store)
   assert came_to(policy.browses(APP, HOST, LAN, aid)) == (Level.USER, "Jordan")
@@ -390,7 +395,9 @@ def test_a_saved_grant_says_whether_it_does_what_it_says(media):
   register(store, sign_in={**SIGN_IN, "accounts": ["Jordan", "Pat"]})
   # One network's app account replaces the other only there.
   grant_account(policy, APP, HOST, aid, "Pat", scope="lan")
-  note = "From the LAN, the grant over the local network as Pat applies instead."
+  note = (
+    "From the local network, the grant over the local network as Pat applies instead."
+  )
   assert states() == {"any": ("warning", note), "lan": ("ok", "")}
   # Two that come to the same do not overrule each other.
   grant_account(policy, APP, HOST, aid, "Jordan", scope="lan")
@@ -412,6 +419,6 @@ def test_a_saved_grant_says_whether_it_does_what_it_says(media):
   assert states() == {"any": ("warning", "Takes effect once this host is resumed.")}
   store.set_paused(APP, HOST, False)
   register(store, sign_in={**SIGN_IN, "accounts": ["Pat"]})
-  assert states()["any"][0] == "alert" and "no longer lists" in states()["any"][1]
+  assert states()["any"][0] == "alert" and "does not list" in states()["any"][1]
   store.delete_route(HOST)
   assert states()["any"][0] == "alert" and "no route" in states()["any"][1]

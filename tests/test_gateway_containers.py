@@ -244,13 +244,9 @@ def test_a_gateway_and_relay_serve_home_and_the_internet(tmp_path, request):
   assert other.published_routes() == []
   assert [r.subdomain for r in w.kelso.published_routes()] == ["gated", "lan", "open"]
   for app, network in (("open", "lan"), ("open", "internet"), ("lan", "lan")):
-    w.post(
-      "/admin/grants",
-      visitor="anyone",
-      target=f"net.klso.{app}/{app}.example.com",
-      scope=network,
-      access="pass",
-    )
+    grant = {"app": f"net.klso.{app}", "host": f"{app}.example.com", "scope": network}
+    answer = w.admin.post(f"{w.admin_url}/api/grants", json=grant | {"level": "pass"})
+    assert answer.ok, f"{grant}: {answer.status_code} {answer.text}"
   for app in ("open", "gated"):
     w.post(
       "/admin/routes/internet",
