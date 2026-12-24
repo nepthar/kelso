@@ -7,8 +7,8 @@
 <div class="card-body">
 <p>Your own network keeps working through every step here. Start at the top and stop when things are quiet.</p>
 <ol>
-  <li><b>Turn the internet off.</b> On <a href="/admin/web-routes">Internet Routes</a>, press <b>Disable access from Internet</b>. Everyone coming in from the internet is cut off at once, people you know included, through every way in. Each app's Internet switch is kept for when you turn it back on.</li>
-  <li><b>Or cut off one app.</b> Turn its <b>Internet</b> switch off on <a href="/admin/web-routes">Internet Routes</a>. That ends its open internet connections immediately. Its address on your network is not affected.</li>
+  <li><b>Turn the internet off.</b> On <a href="/admin/web-routes">Internet Routes</a>, press <b>Disable access from Internet</b>. Everyone coming in from the internet is cut off at once, people you know included, through every way in. Each hostname's Internet switch is kept for when you turn it back on.</li>
+  <li><b>Or cut off one hostname.</b> Turn its <b>Internet</b> switch off on <a href="/admin/web-routes">Internet Routes</a>. That ends its open internet connections immediately. Its address on your network is not affected.</li>
   <li><b>See who it is.</b> <a href="/admin/live?show=denied">Live, Denied</a> lists the requests being turned away, and <a href="/admin/status">Status</a> lists the latest sign-in attempts.</li>
   <li><b>Block them.</b> Click a request on Live, or fill in New rule on <a href="/admin/rules">Rules</a>, and block the address. A block for 24 hours is usually enough.</li>
   <li><b>If someone may have got in.</b> On <a href="/admin/status">Status</a>, end any visitor session you do not recognise. On <a href="/admin/domain-accounts">Domain accounts</a>, deactivate the account or change its password.</li>
@@ -19,14 +19,30 @@
 </div>
 {% endcall %}
 
+{% call card("Who can connect", id="access") %}
+<div class="card-body">
+<p>No one opens a hostname without a <b>grant</b>. A grant is for Anyone or one domain account, on Local, Internet or Any network. They are all on <a href="/admin/domain-accounts">Domain accounts</a>: open a person, or Anyone.</p>
+<ul>
+  <li><b>Normal</b> opens every page. The app asks for its own sign-in, if it has one. An app with none is open to whoever the grant is for.</li>
+  <li><b>Sign in as</b> is Normal, and also signs a domain account in to the app as the account you name.</li>
+  <li><b>App only</b> is for phone and TV apps: the paths the app declares, and requests with a token it accepts. A browser gets no further than those paths.</li>
+</ul>
+<p>Grants add up. Removing someone's own grant leaves them what Anyone has. When two grants sign someone in as different app accounts, the one for the specific network wins.</p>
+<p>Every change shows who gains or loses access before you save it. </p>
+<p>Each grant has a status. <b>ok</b> works as it reads. <b>warning</b> is overruled by a stronger grant, or waits for something such as a paused hostname. <b>alert</b> cannot do what it says, because its app no longer has the hostname or the app account. Point at it or open it to see why.</p>
+<p><b>No route now</b> on Local Routes lists grants for an app that no longer has the hostname, such as one that is stopped. They let no one in. Remove them if the app is not coming back.</p>
+<p class="muted">An app's own port on this host is not covered by any of this.</p>
+</div>
+{% endcall %}
+
 {% call card("Your network and the internet", id="internet") %}
 <div class="card-body">
 <p>The gateway decides for every request whether it came from <b>your network</b> or from <b>the internet</b>. Rules, limits, lockdowns and the Internet switches apply only to the internet. Nothing on these pages can lock your household, or you, out at home.</p>
-<p>A visitor from the internet reaches an app only when that app's Internet switch is on, and only through a way in that you set up in Settings:</p>
+<p>A visitor from the internet reaches a hostname only when its Internet switch is on and a grant covers them there, and only through a way in that you set up:</p>
 <ul>
   <li><b>A relay</b>: a small machine you rent with a public address. It passes connections here still encrypted.</li>
   <li><b>A web gateway</b>: a Cloudflare Tunnel.</li>
-  <li><b>Direct connections</b>: a port forwarded on your router. Off unless you turn it on.</li>
+  <li><b>Direct connections</b>: a port forwarded on your router. Off unless you set <code>direct_internet</code> to <code>on</code> in <code>kelso config kelso-gw --edit</code>.</li>
 </ul>
 </div>
 {% endcall %}

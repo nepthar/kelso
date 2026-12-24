@@ -28,6 +28,8 @@ CONFIG = {
   "api_token": "api-token",
   "admin_password": "admin-password",
   "auth_subdomain": "home",
+  "sign_in_domain": "",
+  "direct_internet": "off",
   "dns_provider": "cloudflare",
   "acme_email": "",
   "acme_ca": "",
@@ -242,13 +244,9 @@ def test_a_gateway_and_relay_serve_home_and_the_internet(tmp_path, request):
   assert other.published_routes() == []
   assert [r.subdomain for r in w.kelso.published_routes()] == ["gated", "lan", "open"]
   for app, network in (("open", "lan"), ("open", "internet"), ("lan", "lan")):
-    w.post(
-      "/admin/routes/network",
-      app=f"net.klso.{app}",
-      host=f"{app}.example.com",
-      network=network,
-      grant="pass",
-    )
+    grant = {"app": f"net.klso.{app}", "host": f"{app}.example.com", "scope": network}
+    answer = w.admin.post(f"{w.admin_url}/api/grants", json=grant | {"level": "pass"})
+    assert answer.ok, f"{grant}: {answer.status_code} {answer.text}"
   for app in ("open", "gated"):
     w.post(
       "/admin/routes/internet",

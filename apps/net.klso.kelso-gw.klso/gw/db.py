@@ -61,17 +61,9 @@ class Scope(StrEnum):
   INTERNET = "internet"
 
 
-class NetworkGrant(StrEnum):
-  PASS = "pass"
-  API = "api"
-
-
 class Access(NamedTuple):
   paused: bool = False
   internet: bool = False
-  lan_grant: NetworkGrant | None = None
-  internet_grant: NetworkGrant | None = None
-  any_grant: NetworkGrant | None = None
 
 
 class AuthResult(NamedTuple):
@@ -114,10 +106,17 @@ class Store:
     self.settings: dict = dict(DEFAULTS)
     self._access: dict[tuple[str, str], Access] = {}
     self._domains: dict[str, str] = {}
+    self._sign_in_choice = ""
     self._written: dict[int, float] = {}
     self.connect()
 
-  def invalidate(self, host):
+  def invalidate(self, host, app=None):
+    """`app` is whose saved settings changed: they matter to open connections
+    only while it has the hostname."""
+    if app is not None:
+      row = self.route(host)
+      if row is None or row["app"] != app:
+        return
     # Frontend requests keep the revision they started with.
     self.revisions[host] = secrets.token_hex(12)
     self.changed.set()
@@ -145,17 +144,12 @@ class Store:
       {row["name"]: row["value"] for row in self.q("SELECT * FROM settings")}
     )
     self._access = {
-      (row["app"], row["host"]): Access(
-        bool(row["paused"]),
-        bool(row["internet"]),
-        NetworkGrant(row["lan_grant"]) if row["lan_grant"] else None,
-        NetworkGrant(row["internet_grant"]) if row["internet_grant"] else None,
-        NetworkGrant(row["any_grant"]) if row["any_grant"] else None,
-      )
+      (row["app"], row["host"]): Access(bool(row["paused"]), bool(row["internet"]))
       for row in self.q("SELECT * FROM access")
     }
     self._domains = {
-      row["name"]: row["dns_token"] for row in self.q("SELECT * FROM domains")
+      row["name"]: row["dns_token"]
+      for row in self.q("SELECT * FROM domains ORDER BY added")
     }
     self._written.clear()
 
@@ -235,23 +229,30 @@ class Store:
         time.time(),
       )
       self._domains[name] = dns_token
-      if not self.sign_in_domain:
-        self.set_sign_in_domain(name)
+      self._settle_sign_in_domain()
 
   def delete_domain(self, name):
     with self._tx():
       self.routes_version += 1
       self.q("DELETE FROM domains WHERE name = ?", name)
       self._domains.pop(name, None)
-      if self.sign_in_domain == name:
-        self.set_sign_in_domain("")
+      self._settle_sign_in_domain()
 
   # Every browser signs in again: its cookie was for the old sign-in host,
   # and must not work again if that host comes back.
-  def set_sign_in_domain(self, name):
-    with self._tx():
+  def _settle_sign_in_domain(self):
+    name = self._sign_in_choice or next(iter(self._domains), "")
+    if name not in self._domains:
+      name = ""
+    if name != self.sign_in_domain:
       self.set_setting("sign_in_domain", name)
       self._end_visitor_sessions("1 = 1")
+
+  # From kelso config. Empty chooses the first domain added.
+  def choose_sign_in_domain(self, name):
+    with self._tx():
+      self._sign_in_choice = name
+      self._settle_sign_in_domain()
 
   def routes(self):
     return self.q("SELECT * FROM routes ORDER BY host")
@@ -305,10 +306,9 @@ class Store:
         desc,
       )
       if first:
-        seed = admin is False and self.signs_in(host)
-        self._set_access(
-          app, host, Access(lan_grant=NetworkGrant.PASS if seed else None)
-        )
+        self._set_access(app, host, Access())
+        if admin is False and self.signs_in(host):
+          self.put_grant(None, app, host, None, Scope.LAN, "pass", None)
     self.routes_version += 1
 
   def delete_route(self, host):
@@ -319,8 +319,8 @@ class Store:
       if not row:
         return None
       app = row["app"]
-      self.q("DELETE FROM routes WHERE host = ?", host)
       self.end_host_links(app, host)
+      self.q("DELETE FROM routes WHERE host = ?", host)
       if not self.one("SELECT 1 FROM routes WHERE app = ?", app):
         self.end_app_sign_ins(app)
         removed = app
@@ -330,21 +330,14 @@ class Store:
   def saved_access(self):
     return self._access.items()
 
-  def apps_with_access(self):
-    return {app for app, host in self._access}
-
   def route_settings(self, app, host) -> Access:
     return self._access.get((app, host), Access())
 
   def _set_access(self, app, host, access: Access):
     self.q(
-      "INSERT INTO access"
-      " (app, host, paused, internet, lan_grant, internet_grant, any_grant)"
-      " VALUES (?, ?, ?, ?, ?, ?, ?)"
+      "INSERT INTO access (app, host, paused, internet) VALUES (?, ?, ?, ?)"
       " ON CONFLICT(app, host) DO UPDATE SET paused=excluded.paused,"
-      " internet=excluded.internet,"
-      " any_grant=excluded.any_grant,"
-      " lan_grant=excluded.lan_grant, internet_grant=excluded.internet_grant",
+      " internet=excluded.internet",
       app,
       host,
       *access,
@@ -353,41 +346,58 @@ class Store:
     # Pause and Internet are compiled into the policy table with the grants.
     self.grants_version += 1
 
-  def grant_account(self, app, host, account, app_account, *, scope):
-    self.q(
-      "INSERT INTO account_grants VALUES (?, ?, ?, ?, ?)"
-      " ON CONFLICT(app, host, account, scope) DO UPDATE SET app_account=excluded.app_account",
+  def grants(self):
+    """Each with the username of who it is for and whether they are active.
+    Anyone's have neither, and come first."""
+    return self.q(
+      "SELECT g.*, d.username, d.active FROM grants g"
+      " LEFT JOIN domain_accounts d ON d.id = g.account"
+      " ORDER BY d.username, g.scope, g.id"
+    )
+
+  def grant(self, gid):
+    return self.one("SELECT * FROM grants WHERE id = ?", gid)
+
+  def grant_like(self, app, host, account, scope):
+    return self.one(
+      "SELECT id FROM grants WHERE app = ? AND host = ? AND account IS ? AND scope = ?",
       app,
       host,
       account,
-      app_account,
       scope,
     )
-    self.grants_version += 1
-    self.end_host_links(app, host, account)
 
-  def revoke_account(self, app, host, account, *, scope: Scope = Scope.ANY):
-    self.q(
-      "DELETE FROM account_grants WHERE app=? AND host=? AND account=? AND scope=?",
-      app,
-      host,
-      account,
-      scope,
-    )
-    self.grants_version += 1
-    self.end_host_links(app, host, account)
+  def put_grant(self, gid, app, host, account, scope, level, app_account) -> int:
+    """`gid` None adds one. Returns its id."""
+    with self._tx():
+      if gid is not None:
+        self.delete_grant(gid)
+      cur = self._conn.execute(
+        "INSERT INTO grants (id, app, host, account, scope, level, app_account)"
+        " VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (gid, app, host, account, scope, level, app_account),
+      )
+      self._grant_changed(app, host, account)
+    return cur.lastrowid
 
-  def set_network_grant(self, app, host, *, scope: Scope, grant):
-    access = self._access.get((app, host))
-    if access is None:
-      raise ValueError("This hostname has no saved settings for this app.")
-    field = Scope(scope).value + "_grant"
-    self._set_access(app, host, access._replace(**{field: grant}))
-    self.invalidate(host)
+  def delete_grant(self, gid):
+    with self._tx():
+      row = self.grant(gid)
+      if not row:
+        return
+      self.q("DELETE FROM grants WHERE id = ?", gid)
+      self._grant_changed(row["app"], row["host"], row["account"])
+
+  def _grant_changed(self, app, host, account):
+    self.grants_version += 1
+    if account is None:
+      self.invalidate(host, app)
+    else:
+      self.end_host_links(app, host, account)
 
   def set_paused(self, app, host, paused: bool):
     self._set_access(app, host, self.route_settings(app, host)._replace(paused=paused))
-    self.invalidate(host)
+    self.invalidate(host, app)
 
   def set_internet(self, app, host, internet: bool):
     self._set_access(
@@ -397,6 +407,14 @@ class Store:
   def end_app_sign_ins(self, app):
     with self._tx():
       self._end_app_links(app, "SELECT id FROM visitor_sessions")
+
+  def forget_host(self, app, host):
+    with self._tx():
+      self.end_host_links(app, host)
+      # Its grants go with it.
+      self.q("DELETE FROM access WHERE app = ? AND host = ?", app, host)
+      self._access.pop((app, host), None)
+      self.grants_version += 1
 
   def forget_app(self, app):
     with self._tx():
@@ -411,7 +429,7 @@ class Store:
   def domain_accounts(self):
     return self.q(
       "SELECT d.id, d.username, d.name, d.email, d.active, d.created,"
-      " (SELECT count(*) FROM account_grants g WHERE g.account = d.id) AS grants,"
+      " (SELECT count(*) FROM grants g WHERE g.account = d.id) AS grants,"
       " (SELECT count(*) FROM visitor_sessions v"
       "  WHERE v.domain_account_id = d.id AND v.last_seen >= ?) AS browsers"
       " FROM domain_accounts d ORDER BY d.username",
@@ -489,10 +507,8 @@ class Store:
     )
     return [row for row in rows if self._live(row)]
 
-  def grants_of(self, aid):
-    return self.q(
-      "SELECT * FROM account_grants WHERE account = ? ORDER BY host, app, scope", aid
-    )
+  def usernames(self):
+    return self.q("SELECT id, username FROM domain_accounts")
 
   # Unlike unlink_host_for, lets go of the app sessions too: the next sign-in
   # may be as another account, and must not carry on one of these.
@@ -519,7 +535,7 @@ class Store:
     with self._tx():
       self.q(f"DELETE FROM host_links WHERE {where}", *args)
       self.q(f"UPDATE app_sessions SET visitor_session_id = NULL WHERE {where}", *args)
-    self.invalidate(host)
+    self.invalidate(host, app)
     self._notify_ended()
 
   def new_visitor_session(self, address, user_agent, domain_account_id: int):
@@ -631,12 +647,6 @@ class Store:
   def visitor_sessions(self):
     rows = self.q(SESSIONS + " ORDER BY v.last_seen DESC")
     return [row for row in rows if self._live(row)]
-
-  def grant_counts(self):
-    return {
-      r["app"]: r["n"]
-      for r in self.q("SELECT app, count(*) AS n FROM account_grants GROUP BY app")
-    }
 
   def link_host(self, sid, app, host, expires=None, app_account=None):
     token = secrets.token_urlsafe(32)

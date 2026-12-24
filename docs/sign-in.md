@@ -14,7 +14,7 @@ The last case is independent of the browser protocol. Both can apply on
 the same route. The TV session belongs to Jellyfin. Signing out of the
 gateway in a browser leaves the TV alone.
 
-For pass through, kelso-gw handles admission locally. It skips `start`
+For a Normal grant, kelso-gw handles admission locally. It skips `start`
 when there is no app account to supply. The protocol also accepts a
 request without `app_account` for callers that send one.
 
@@ -51,7 +51,7 @@ control of kelso.
 | --- | --- |
 | `app` | The app id of a loaded app. |
 | `route` | The name of the app's route the visitor is on, as its manifest has it. Required. |
-| `app_account` | The app account to sign the visitor in as. Left out, it asks for a visitor who is no one in the app: pass through. |
+| `app_account` | The app account to sign the visitor in as. Left out, it asks for a visitor who is no one in the app. |
 | `app_session_id` | The gateway's name for one visitor's sign-in to one app. See below. Required for an app of kind `session`. |
 | `origin` | `https://<host>` or `http://<host>`: the address the visitor's browser uses for the app. Optional. |
 | `accepts` | The parts of a result the gateway can apply: any of `headers`, `cookies`, `local_storage`. |
@@ -216,7 +216,7 @@ app's command.
 A route carries its own `open_paths` and `login_paths` from
 [`[sign_in.<route>]`](manifest.md#sign_inroute) when kelso puts it, with a sign-in
 kind or none: an app that signs no one in as an account can have them too. A request
-under one of them can skip gateway sign-in if the network has an API or pass-through grant. The gateway matches the
+under one of them can skip gateway sign-in if Anyone has a grant on that network, App only or Normal. The gateway matches the
 path as it arrived, before the app decodes it, with its ASCII letters in lower
 case; the app gets the path unchanged. On an app that tells `/API` from
 `/api`, opening `/api` also opens `/API`. Percent-encoded bytes such as
@@ -242,7 +242,7 @@ locked-down route itself, before asking the gateway.
 For requests reaching `/forward-auth`, the gateway rejects an unclear URI
 before looking up the hostname or visitor, even on public routes.
 
-A visitor relying on an API-only grant reaches an open path with no cookies (one
+A visitor relying on an App only grant reaches an open path with no cookies (one
 the app issued could outlive the gateway sign-in that let the browser get it)
 and no account headers. [Security](security.md#putting-an-app-on-the-internet)
 says what that leaves to the app. A signed-in browser keeps its sign-in and cookies there as anywhere
@@ -267,8 +267,8 @@ adds at most 20 in ten minutes. 300 in ten minutes close the app to the internet
 for 5 minutes, signed-in visitors and app tokens included. Open internet
 requests end. Bouncer drops connections matching the lockdown filter.
 Requests reaching the gateway get `429` with a `Retry-After`, and a browser
-gets a line saying so. The LAN is unaffected. The gateway's Routes page
-lifts a lockdown.
+gets a line saying so. The LAN is unaffected. Internet Routes lifts a
+lockdown.
 
 The gateway counts addresses in 4,096 bins, so some visitors share one and
 are limited together.
@@ -295,8 +295,8 @@ for a client to the gateway.
 ```
 
 A phone or TV app signs in to the app itself on a login path and carries the
-app's token from then on. With an API grant and a bundle [`check`](manifest.md#check),
-kelso-gw can admit that client on protected paths. Pass through leaves token
+app's token from then on. With Anyone granted App only and a bundle [`check`](manifest.md#check),
+kelso-gw can admit that client on protected paths. Normal leaves token
 validation to the app.
 
 - It applies to a request with no gateway sign-in, on a path that is neither
@@ -337,7 +337,8 @@ validation to the app.
 ## One domain signs in
 
 Register routes on the sign-in domain. Other domains cannot serve routes yet.
-Changing the sign-in domain signs visitors out.
+It is the first domain added, or `sign_in_domain` in `kelso config kelso-gw`.
+Changing it signs visitors out.
 
 ## The LAN and the internet
 
@@ -365,7 +366,7 @@ it starts; if it cannot, nothing is the LAN. So a request from the kelso host
 itself is from the internet, and on Docker Desktop, where every visitor
 arrives from that address, everything is.
 
-**Direct internet**, on the gateway's Settings page, applies to direct
+**Direct internet**, `direct_internet` in `kelso config kelso-gw`, applies to direct
 connections from outside your network (such as a forwarded router port). Off,
 the default, a direct request from the internet gets `403` from the frontend,
 for every name, the sign-in host included. Visitors through a Bouncer relay or

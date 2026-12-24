@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import frontend
 import pytest
 import server
-from conftest import LINK_KEY, FakeFrontend, add_mealie, add_wiki
+from conftest import LINK_KEY, FakeFrontend, add_mealie, add_wiki, set_network
 from starlette.testclient import TestClient
 
 
@@ -67,8 +67,8 @@ def test_the_controller_sees_every_path_even_without_login_paths(
     sign_in,
     "kelso",
   )
-  gateway.store.set_network_grant(
-    "net.klso.wiki", "wiki.example.com", scope="lan", grant="pass"
+  set_network(
+    gateway.policy, "net.klso.wiki", "wiki.example.com", scope="lan", grant="pass"
   )
   gateway.store.set_internet("net.klso.wiki", "wiki.example.com", internet)
   asyncio.run(gateway.push())
@@ -340,6 +340,18 @@ def test_a_background_job_that_fails_ends_the_controller(gateway):
 def test_config_from_env_normalizes_auth_subdomain(monkeypatch):
   monkeypatch.setenv("GW_AUTH_SUBDOMAIN", " Home ")
   assert server.Config.from_env().auth_label == "home"
+
+
+@pytest.mark.parametrize(
+  ("value", "on"), [("on", True), (" True ", True), ("off", False), ("", False)]
+)
+def test_config_from_env_reads_the_sign_in_domain_and_direct_internet(
+  monkeypatch, value, on
+):
+  monkeypatch.setenv("GW_SIGN_IN_DOMAIN", " Example.COM. ")
+  monkeypatch.setenv("GW_DIRECT_INTERNET", value)
+  cfg = server.Config.from_env()
+  assert cfg.sign_in_domain == "example.com" and cfg.direct_internet is on
 
 
 @pytest.mark.parametrize(

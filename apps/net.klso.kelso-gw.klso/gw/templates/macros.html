@@ -155,3 +155,11 @@
   </form>
 </dialog>
 {%- endmacro %}
+
+{#- Filled by js/dialogs.js from the <template> after a [data-status-details] button. -#}
+{% macro status_dialog() -%}
+<dialog class="modal" id="status-details" aria-labelledby="status-heading">
+  <div class="status-info"></div>
+  <div class="modal-foot"><button type="button" data-close autofocus>Close</button></div>
+</dialog>
+{%- endmacro %}

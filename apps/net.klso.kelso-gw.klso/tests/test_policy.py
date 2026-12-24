@@ -1,9 +1,10 @@
 import asyncio
 
 import pytest
-from db import Access, NetworkGrant, Scope
+from conftest import grant_account, revoke_account, set_network
+from db import Access, Scope
+from grant_view import GrantView
 from policy import (
-  AccountGrant,
   Allow,
   AuthRequest,
   Deny,
@@ -12,14 +13,16 @@ from policy import (
   Level,
   Network,
   decide,
+  grant_problem,
   host_policy,
 )
+from reach import NETWORK_NAMES, who_can
 
 import apps
 
 APP = "net.klso.media"
 HOST = "media.example.com"
-API, PASS = NetworkGrant.API, NetworkGrant.PASS
+API, PASS = Level.API, Level.PASS
 LAN, NET = Network.LAN, Network.INTERNET
 JORDAN, PAT, SAM = 1, 2, 3
 SIGN_IN = {
@@ -32,13 +35,37 @@ SIGN_IN = {
 BROWSER = Allow({"Cookie": "a=1"})
 CLIENT = Allow({"Cookie": ""})
 CHECKED = Allow({"Cookie": ""}, check_token=True)
-GRANTS = [AccountGrant(JORDAN, "Jordan"), AccountGrant(PAT)]
+
+
+def anyone(scope, level):
+  return Grant(APP, HOST, None, scope, level)
+
+
+def account(aid, name=None, scope=Scope.ANY):
+  return Grant(APP, HOST, aid, scope, PASS if name is None else Level.USER, name)
+
+
+def came_to(grant):
+  return grant and (grant.level, grant.app_account)
+
+
+GRANTS = [account(JORDAN, "Jordan"), account(PAT)]
 
 
 # ---- decide, from plain objects ----------------------------------------------
 
 
-def make(grants=GRANTS, sign_in=SIGN_IN, internet_off=False, **access):
+def make(
+  grants=GRANTS,
+  sign_in=SIGN_IN,
+  internet_off=False,
+  lan_grant=None,
+  internet_grant=None,
+  **access,
+):
+  for scope, level in ((Scope.LAN, lan_grant), (Scope.INTERNET, internet_grant)):
+    if level:
+      grants = [*grants, anyone(scope, level)]
   stored = apps.SignIn.stored(sign_in)
   route = apps.Route(HOST, "main", "", "http://localhost:1", "kelso", stored)
   app = apps.App(APP, {HOST: route})
@@ -123,7 +150,7 @@ def test_sign_in_is_offered_only_where_an_account_has_a_grant():
   # An app client cannot sign in at the gateway.
   assert ask(make(), NET, has_token=True).code == 401
   assert not ask(make(), NET, has_token=True).sign_in
-  local = make([AccountGrant(JORDAN, None, Scope.LAN)])
+  local = make([account(JORDAN, None, Scope.LAN)])
   assert ask(local, LAN).sign_in
   assert ask(local, NET).code == 403 and not ask(local, NET).sign_in
   for policy in (make([]), make([], internet_grant=API)):
@@ -179,18 +206,17 @@ def test_foreign_credentials_are_refused_and_replaced_by_signing_in():
 def test_lost_capabilities_give_less_and_say_so():
   policy = make(sign_in={}, lan_grant=API)
   assert GrantKey(LAN, None) not in policy.grants
-  assert "no longer declares an API" in policy.warnings[GrantKey(LAN, None)][0]
-  assert policy.grant_for(GrantKey(LAN, JORDAN)) == Grant(Level.PASS)
-  assert (
-    "does not support automatic sign-in" in policy.warnings[GrantKey(LAN, JORDAN)][0]
-  )
-  policy = make(sign_in={**SIGN_IN, "accounts": ["Pat"]})
-  assert "no longer lists" in policy.warnings[GrantKey(LAN, JORDAN)][0]
+  assert came_to(policy.grant_for(GrantKey(LAN, JORDAN))) == (PASS, None)
+  nothing = apps.SignIn.stored({})
+  assert "does not declare an API" in grant_problem(nothing, anyone(Scope.LAN, API))
+  assert "does not support automatic sign-in" in grant_problem(nothing, GRANTS[0])
+  listed = apps.SignIn.stored({**SIGN_IN, "accounts": ["Pat"]})
+  assert "does not list" in grant_problem(listed, GRANTS[0])
 
 
 def test_a_grant_for_one_network_replaces_the_one_for_any():
   sign_in = {**SIGN_IN, "accounts": ["Alice", "Bob"]}
-  saved = [AccountGrant(PAT, "Bob", Scope.LAN), AccountGrant(PAT, "Alice")]
+  saved = [account(PAT, "Bob", Scope.LAN), account(PAT, "Alice")]
   policy = make(saved, sign_in)
   assert ask(policy, LAN, PAT) == signed_in("Bob")
   assert ask(policy, NET, PAT) == signed_in("Alice")
@@ -198,7 +224,6 @@ def test_a_grant_for_one_network_replaces_the_one_for_any():
   policy = make(saved, {**SIGN_IN, "accounts": ["Alice"]})
   assert ask(policy, LAN, PAT) == BROWSER
   assert ask(policy, NET, PAT) == signed_in("Alice")
-  assert "Local · Bob" in policy.warnings[GrantKey(LAN, PAT)][0]
 
 
 # ---- Policy: built from the store --------------------------------------------
@@ -221,8 +246,8 @@ def test_every_change_rebuilds_the_policy(media):
   def visit(network=LAN, **request):
     return ask(policy.host(HOST), network, aid, **request)
 
-  policy.grant_account(APP, HOST, aid, "Jordan")
-  policy.set_network(APP, HOST, scope="lan", grant=API)
+  grant_account(policy, APP, HOST, aid, "Jordan")
+  set_network(policy, APP, HOST, scope="lan", grant=API)
   store.connect()
   assert visit() == signed_in("Jordan")
   store.set_paused(APP, HOST, True)
@@ -238,20 +263,21 @@ def test_every_change_rebuilds_the_policy(media):
   assert GrantKey(LAN, aid) not in policy.host(HOST).grants
   store.set_active(aid, True)
   assert visit() == signed_in("Jordan")
-  store.revoke_account(APP, HOST, aid)
+  revoke_account(policy, APP, HOST, aid)
   assert visit().code == 403 and visit(uri="/info") == CLIENT
-  policy.set_network(APP, HOST, scope="lan", grant=PASS)
+  set_network(policy, APP, HOST, scope="lan", grant=PASS)
   assert visit() == BROWSER
-  assert policy.browses(APP, HOST, LAN) == Grant(Level.PASS)
+  assert came_to(policy.browses(APP, HOST, LAN)) == (PASS, None)
   assert policy.browses(APP, HOST, NET) is None
   store.put_domain("example.org", "token")
-  store.set_sign_in_domain("example.org")
+  store.choose_sign_in_domain("example.org")
   assert visit().code == 403
 
 
 def test_grants_follow_the_app_and_hostname_pair(media):
   policy, store, aid = media
-  policy.grant_account(APP, HOST, aid, "Jordan")
+  view = GrantView(policy)
+  grant_account(policy, APP, HOST, aid, "Jordan")
   sibling = "admin.example.com"
   register(store, sibling)
   assert not policy.browses(APP, sibling, LAN, aid)
@@ -260,12 +286,23 @@ def test_grants_follow_the_app_and_hostname_pair(media):
   register(store, app="other.media")
   for owner in (APP, "other.media"):
     assert not policy.browses(owner, HOST, LAN, aid)
-  assert policy.effective(APP, HOST, LAN, aid) == ("missing route or owner", [])
+  [orphan] = view.orphans()
+  assert (
+    orphan[:3] == (APP, HOST, "other.media") and orphan.grants[-1][1].account == aid
+  )
   register(store, sign_in={**SIGN_IN, "accounts": ["Pat"]})
-  assert policy.browses(APP, HOST, LAN, aid) == Grant(Level.PASS)
-  assert policy.effective(APP, HOST, LAN, aid)[1]
+  assert came_to(policy.browses(APP, HOST, LAN, aid)) == (PASS, None)
+  assert view.broken() == [
+    (
+      HOST,
+      aid,
+      "jordan",
+      "Any network · Jordan — This route does not list that app account.",
+    )
+  ]
   register(store)
-  assert policy.effective(APP, HOST, LAN, aid) == ("Sign in as Jordan", [])
+  assert came_to(policy.browses(APP, HOST, LAN, aid)) == (Level.USER, "Jordan")
+  assert not view.broken() and not view.orphans()
   store.delete_domain_account(aid)
   assert not policy.browses(APP, HOST, LAN, aid)
 
@@ -273,19 +310,19 @@ def test_grants_follow_the_app_and_hostname_pair(media):
 def test_invalid_grants(media):
   policy, store, aid = media
   with pytest.raises(ValueError):
-    policy.grant_account(APP, HOST, aid, "Pat")
+    grant_account(policy, APP, HOST, aid, "Pat")
   with pytest.raises(ValueError):
-    policy.grant_account("other.media", HOST, aid)
+    grant_account(policy, "other.media", HOST, aid)
   register(store, sign_in={})
   with pytest.raises(ValueError):
-    policy.set_network(APP, HOST, scope="internet", grant=API)
+    set_network(policy, APP, HOST, scope="internet", grant=API)
   with pytest.raises(ValueError):
-    policy.grant_account(APP, HOST, aid, "Jordan")
+    grant_account(policy, APP, HOST, aid, "Jordan")
 
 
 def test_a_warm_request_makes_no_queries(media):
   policy, store, aid = media
-  policy.grant_account(APP, HOST, aid)
+  grant_account(policy, APP, HOST, aid)
   assert ask(policy.host(HOST), LAN, aid) == BROWSER
   queries = []
   store._conn.set_trace_callback(queries.append)
@@ -295,3 +332,93 @@ def test_a_warm_request_makes_no_queries(media):
   finally:
     store._conn.set_trace_callback(None)
   assert not queries
+
+
+@pytest.mark.parametrize("scope", [Scope.LAN, Scope.INTERNET])
+@pytest.mark.parametrize("for_anyone", [True, False])
+@pytest.mark.parametrize("op", ["create", "update", "delete"])
+def test_a_test_says_what_the_operation_gives(media, scope, for_anyone, op):
+  policy, store, aid = media
+  view = GrantView(policy)
+  store.set_internet(APP, HOST, True)
+  set_network(policy, APP, HOST, scope="any", grant=API)
+  grant_account(policy, APP, HOST, aid, "Jordan")
+  who = None if for_anyone else aid
+  gid = store.grant_like(APP, HOST, who, "any")["id"]
+  g = Grant(APP, HOST, who, scope, PASS)
+  before = policy.host(HOST)
+  [said] = view.test(op, gid, g)
+  assert policy.host(HOST) is before
+  match op:
+    case "create":
+      policy.create(g)
+    case "update":
+      policy.update(gid, g)
+    case "delete":
+      policy.delete(gid)
+  after, names = policy.host(HOST), view.names()
+  networks = {name: network for network, name in NETWORK_NAMES.items()}
+  assert said.sections
+  for found in said.sections:
+    assert found.who == who_can(after, networks[found.network], names)
+
+
+def test_a_grant_is_saved_once_for_a_visitor_host_and_network(media):
+  policy, store, aid = media
+  g = policy.create(Grant(APP, HOST, aid, Scope.LAN, PASS))
+  with pytest.raises(ValueError, match="already a grant"):
+    policy.create(g)
+  other = policy.create(g._replace(scope=Scope.INTERNET))
+  with pytest.raises(ValueError, match="already a grant"):
+    policy.update(other.id, g)
+  # An update keeps the id and whoever the grant is for.
+  moved = policy.update(g.id, g._replace(account=None, scope=Scope.ANY))
+  assert moved == g._replace(scope=Scope.ANY) == policy.get(g.id)
+  assert policy.delete(other.id) == other
+  with pytest.raises(LookupError):
+    policy.get(other.id)
+
+
+def test_a_saved_grant_says_whether_it_does_what_it_says(media):
+  policy, store, aid = media
+
+  def states(account=aid):
+    rows = GrantView(policy).rows(account)
+    return {row.grant.scope: (row.state.label, row.state.note) for row in rows}
+
+  grant_account(policy, APP, HOST, aid, "Jordan")
+  waits = "once its Internet switch is on."
+  assert states() == {"any": ("ok", f"Works from the internet {waits}")}
+  store.set_internet(APP, HOST, True)
+  assert states() == {"any": ("ok", "")}
+
+  register(store, sign_in={**SIGN_IN, "accounts": ["Jordan", "Pat"]})
+  # One network's app account replaces the other only there.
+  grant_account(policy, APP, HOST, aid, "Pat", scope="lan")
+  note = (
+    "From the local network, the grant over the local network as Pat applies instead."
+  )
+  assert states() == {"any": ("warning", note), "lan": ("ok", "")}
+  # Two that come to the same do not overrule each other.
+  grant_account(policy, APP, HOST, aid, "Jordan", scope="lan")
+  assert states() == {"any": ("ok", ""), "lan": ("ok", "")}
+  # Normal adds nothing to being signed in.
+  grant_account(policy, APP, HOST, aid, None, scope="lan")
+  note = "The grant over any network as Jordan applies instead."
+  assert states() == {"any": ("ok", ""), "lan": ("warning", note)}
+  revoke_account(policy, APP, HOST, aid, scope="lan")
+
+  set_network(policy, APP, HOST, scope="lan", grant=PASS)
+  set_network(policy, APP, HOST, scope="any", grant=API)
+  assert states(None)["any"][0] == "warning" and states(None)["lan"] == ("ok", "")
+
+  store.set_active(aid, False)
+  assert states() == {"any": ("warning", "This account is deactivated.")}
+  store.set_active(aid, True)
+  store.set_paused(APP, HOST, True)
+  assert states() == {"any": ("warning", "Takes effect once this host is resumed.")}
+  store.set_paused(APP, HOST, False)
+  register(store, sign_in={**SIGN_IN, "accounts": ["Pat"]})
+  assert states()["any"][0] == "alert" and "does not list" in states()["any"][1]
+  store.delete_route(HOST)
+  assert states()["any"][0] == "alert" and "no route" in states()["any"][1]

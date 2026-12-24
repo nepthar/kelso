@@ -1,0 +1,82 @@
+{#- Grants as sentences, for Anyone's page and each domain account's. Rows are
+  grant_view.GrantRow. js/change.js runs the dialogs, through /api/grants. -#}
+{% from "shared.html" import status %}
+{% macro sentence(g, name) -%}
+Grant <b>{{ name }}</b> {{ "app-only " if g.level.value == "api" }}access to <b>{{ g.host }}</b> over {{ over[g.scope] }}{% if g.level.value == "user" %} as <b>{{ g.app_account }}</b>{% endif %}
+{%- endmacro %}
+
+{#- What a route lets app clients do without a browser sign-in. -#}
+{% macro paths(sign_in) -%}
+{% for line in client_paths(sign_in) %}<p>{{ line }}</p>{% endfor %}
+{%- endmacro %}
+
+{#- With no `visitor`, only to read. -#}
+{% macro grant_table(rows, visitor=none) -%}
+<table class="grants">
+<thead><tr><th>Grant</th><th>Status</th>{% if visitor is not none %}<th class="act"></th>{% endif %}</tr></thead>
+<tbody>
+{% for row in rows %}
+  <tr>
+    {% set g, state = row.grant, row.state %}
+    <td>{{ sentence(g, row.name) }}</td>
+    <td class="health">
+      <button type="button" class="link status-button" data-status-details aria-haspopup="dialog" aria-label="{{ g.host }}: {{ state.label }}" title="{{ state.note or 'View grant details' }}">{{ status(state.label, state.tone) }}</button>
+      <template>
+        <header class="card-head"><h2>{{ g.host }}</h2>{{ status(state.label, state.tone) }}</header>
+        <div class="modal-body"><p>{{ sentence(g, row.name) }}</p>{% if state.note %}<p>{{ state.note }}</p>{% endif %}</div>
+      </template>
+    </td>
+    {% if visitor is not none %}
+    <td class="act">
+      {% if row.editable %}<button type="button" class="icon" data-grant data-id="{{ g.id }}" data-target="{{ g.app }}/{{ g.host }}" data-scope="{{ g.scope }}" data-level="{{ g.level.value }}" data-app-account="{{ g.app_account or "" }}" title="Edit grant" aria-label="Edit grant">{{ mdi("pencil-outline") }}</button>{% endif %}
+      <button type="button" class="icon danger" data-grant-remove="{{ g.id }}" title="Remove grant" aria-label="Remove grant">{{ mdi("delete-outline") }}</button>
+    </td>
+    {% endif %}
+  </tr>
+{% endfor %}
+</tbody></table>
+{%- endmacro %}
+
+{% macro add_button() -%}
+<button type="button" class="ribbon" data-grant data-id="" data-scope="any" data-level="pass" data-app-account="">{{ glyph("plus-box-outline") }}<span>Add grant</span></button>
+{%- endmacro %}
+
+{#- `targets` are (app, route) pairs. -#}
+{% macro grant_dialog(targets, visitor, name) -%}
+<dialog id="grant-dialog" class="modal" aria-labelledby="grant-title">
+  <header class="card-head"><h2 id="grant-title">Grant {{ name }} access</h2></header>
+  <form>
+  <input type="hidden" name="visitor" value="{{ visitor }}">
+  <div class="modal-body fields">
+    <div class="field-row-stacked"><label for="grant-target">To</label>
+      <select id="grant-target" name="target" required>
+      {% for app, route in targets %}
+      <option value="{{ app.id }}/{{ route.host }}"{% if route.sign_in.supports_api %} data-api{% endif %}{% if route.sign_in.signs_in_as_account %} data-accounts="{{ route.sign_in.accounts | join(',') }}"{% endif %}>{{ route.host }}</option>
+      {% endfor %}
+      </select></div>
+    <div class="field-row-stacked"><label for="grant-scope">Over</label>
+      <select id="grant-scope" name="scope">{% for value, label in scope_names.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
+    <div class="field-row-stacked"><label for="grant-level">Access</label>
+      <select id="grant-level" name="level">
+        <option value="pass">Normal: the app asks them to sign in, if it does</option>
+        <option value="user">Sign in as an app account</option>
+        <option value="api">App only: the app's own clients, not browsers</option>
+      </select>
+      <span class="sub" id="grant-note"></span></div>
+    <div class="field-row-stacked" id="grant-as"><label for="grant-account">App account</label>
+      <input id="grant-account" name="app_account" list="grant-accounts" autocomplete="off" spellcheck="false"><datalist id="grant-accounts"></datalist></div>
+    <div class="preview" aria-live="polite"></div>
+  </div>
+  <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default" disabled>Save grant</button></div>
+  </form>
+</dialog>
+{%- endmacro %}
+
+{#- Asked before a form marked data-preview is sent, or a grant is removed. -#}
+{% macro change_dialog() -%}
+<dialog id="change-dialog" class="modal" aria-labelledby="change-title">
+  <header class="card-head"><h2 id="change-title"></h2></header>
+  <div class="modal-body preview" aria-live="polite"></div>
+  <div class="modal-foot"><button type="button" data-close autofocus>Cancel</button><button type="button" class="default" id="change-go" disabled></button></div>
+</dialog>
+{%- endmacro %}

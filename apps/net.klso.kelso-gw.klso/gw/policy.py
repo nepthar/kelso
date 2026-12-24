@@ -1,5 +1,6 @@
 """Who may open what. Plain objects and pure functions: no database or I/O.
 
+  Grant         one saved grant: who may open a host, over which networks
   HostPolicy    one host: its route, and every grant that counts right now
   AuthRequest   everything about one request that the decision needs
   decide()      takes both, answers Allow or Deny
@@ -8,32 +9,47 @@ grants.py builds a HostPolicy from the store. visitor.py builds the AuthRequest
 from HTTP and turns the answer back into HTTP.
 """
 
+from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import NamedTuple
 
-from db import Access, NetworkGrant, Scope
+from db import Access, Scope
 
 import apps
 from apps import PathKind
 
 
 class Network(Enum):
-  LAN = "the LAN"
+  LAN = "the local network"
   INTERNET = "the internet"
 
 
 class Level(Enum):
-  API = "App only"  # open and login paths, and requests with a token the app accepts
-  PASS = "Normal"  # every path
-  USER = "Signed in"  # every path, signed in to the app as `app_account`
+  API = "api"  # open and login paths, and requests with a token the app accepts
+  PASS = "pass"  # every path
+  USER = "user"  # every path, signed in to the app as `app_account`
 
 
-@dataclass(frozen=True, slots=True)
-class Grant:
+RANK = {None: 0, Level.API: 1, Level.PASS: 2, Level.USER: 3}
+NETWORKS = {
+  Scope.ANY: tuple(Network),
+  Scope.LAN: (Network.LAN,),
+  Scope.INTERNET: (Network.INTERNET,),
+}
+
+
+class Grant(NamedTuple):
+  app: str
+  host: str
+  # A domain account. None is Anyone.
+  account: int | None
+  scope: Scope
   level: Level
   app_account: str | None = None
+  # None until it is saved.
+  id: int | None = None
 
 
 # ---- The answer ----------------------------------------------------------------
@@ -83,12 +99,11 @@ class HostPolicy:
   paused: bool = False
   # The internet may reach it, if only to hear that no one can open it.
   offered: bool = False
-  # Empty for a network that is closed: paused, or not offered to it.
+  # The grant that applies to each, as the route can honor it. Empty for a
+  # network that is closed: paused, or not offered to it.
   grants: dict[GrantKey, Grant] = field(default_factory=dict)
   # The networks where some domain account has a grant.
   sign_in_helps: frozenset[Network] = frozenset()
-  # Saved grants that give less than they say.
-  warnings: dict[GrantKey, list[str]] = field(default_factory=dict)
 
   @property
   def host(self) -> str:
@@ -179,83 +194,77 @@ def unauthorized(policy: HostPolicy, r: AuthRequest) -> Deny:
 # ---- Building a HostPolicy from what is saved ----------------------------------
 
 
-class AccountGrant(NamedTuple):
-  account: int
-  app_account: str | None = None
-  scope: Scope = Scope.ANY
-
-
-SCOPES = {
-  Scope.ANY: ("Any", tuple(Network)),
-  Scope.LAN: ("Local", (Network.LAN,)),
-  Scope.INTERNET: ("Internet", (Network.INTERNET,)),
-}
-
-
-def supports_api(sign_in):
-  return bool(sign_in.open_paths or sign_in.login_paths or sign_in.check)
-
-
 def account_problem(sign_in, name):
   if not name.strip() or not name.isprintable():
     return "Enter a printable app account name."
   if not sign_in.signs_in_as_account:
     return "This route does not support automatic sign-in."
   if not sign_in.takes(name):
-    return "This route no longer lists that app account."
+    return "This route does not list that app account."
   if sign_in.sends_headers and not apps.fits_header(name):
     return "This route needs an app account name that fits in a Latin-1 header."
   return ""
+
+
+def grant_problem(sign_in, g: Grant) -> str:
+  """What the route lacks for this grant."""
+  match g.level:
+    case Level.USER:
+      return account_problem(sign_in, g.app_account or "")
+    case Level.API if not sign_in.supports_api:
+      return "This route does not declare an API."
+    case _:
+      return ""
+
+
+def gives(sign_in, g: Grant) -> Grant | None:
+  """What it comes to on this route."""
+  match g.level, bool(grant_problem(sign_in, g)):
+    case _, False:
+      return g
+    # Never sign someone in as a different user to make up for a lost one.
+    case Level.USER, True:
+      return g._replace(level=Level.PASS, app_account=None)
+    case _:
+      return None
+
+
+def covers(grants: Iterable[Grant], network: Network) -> list[Grant]:
+  return [g for g in grants if network in NETWORKS[g.scope]]
+
+
+def strongest(covering: Iterable[Grant]) -> Grant:
+  """The one that applies, of one visitor's grants that cover a network: the
+  most access, then the one saved for that network alone."""
+  return max(covering, key=lambda g: (RANK[g.level], g.scope != Scope.ANY))
 
 
 def host_policy(
   app: apps.App,
   route: apps.Route,
   access: Access,
-  account_grants: Iterable[AccountGrant] = (),
+  grants: Iterable[Grant] = (),
   *,
   internet_off: bool = False,
 ) -> HostPolicy:
-  """`account_grants` are those of active accounts on this app and host."""
-  grants: dict[GrantKey, Grant] = {}
-  warnings: dict[GrantKey, list[str]] = {}
-
-  for network, own in (
-    (Network.LAN, access.lan_grant),
-    (Network.INTERNET, access.internet_grant),
-  ):
-    key, saved = GrantKey(network), (own, access.any_grant)
-    if NetworkGrant.PASS in saved:
-      grants[key] = Grant(Level.PASS)
-    elif NetworkGrant.API in saved and supports_api(route.sign_in):
-      grants[key] = Grant(Level.API)
-    if NetworkGrant.API in saved and not supports_api(route.sign_in):
-      warnings[key] = ["This route no longer declares an API."]
-
-  # A grant for any network is one for each. Those go first, so that one saved
-  # for a single network replaces it there.
-  for g in sorted(account_grants, key=lambda g: g.scope != Scope.ANY):
-    label, networks = SCOPES[g.scope]
-    named = g.app_account is not None
-    problem = account_problem(route.sign_in, g.app_account) if named else ""
-    for network in networks:
-      key = GrantKey(network, g.account)
-      if problem:
-        # Never sign someone in as a different user to make up for a lost one.
-        grants[key] = Grant(Level.PASS)
-        note = f"{label} · {g.app_account} — {problem}"
-        warnings.setdefault(key, []).append(note)
-      elif named:
-        grants[key] = Grant(Level.USER, g.app_account)
-      else:
-        grants.setdefault(key, Grant(Level.PASS))
+  """`grants` are those for this app and host, Anyone's and active accounts'."""
+  by_visitor: dict[int | None, list[Grant]] = defaultdict(list)
+  for g in grants:
+    by_visitor[g.account].append(g)
 
   offered = access.internet and not internet_off
   open_on = {
     Network.LAN: not access.paused,
     Network.INTERNET: not access.paused and offered,
   }
-  counting = {key: grant for key, grant in grants.items() if open_on[key.network]}
+  counting: dict[GrantKey, Grant] = {}
+  for visitor, theirs in by_visitor.items():
+    for network in Network:
+      covering = covers(theirs, network)
+      if not open_on[network] or not covering:
+        continue
+      if grant := gives(route.sign_in, strongest(covering)):
+        counting[GrantKey(network, visitor)] = grant
   sign_in_helps = frozenset(k.network for k in counting if k.visitor is not None)
   return HostPolicy(
     app,
@@ -264,5 +273,4 @@ def host_policy(
     offered=offered,
     grants=counting,
     sign_in_helps=sign_in_helps,
-    warnings=warnings,
   )

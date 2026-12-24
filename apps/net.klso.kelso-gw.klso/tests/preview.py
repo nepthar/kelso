@@ -21,7 +21,7 @@ import frontend  # noqa: E402
 import rules  # noqa: E402
 import uvicorn  # noqa: E402
 import web  # noqa: E402
-from conftest import FakeDNS, FakeFrontend, look  # noqa: E402
+from conftest import FakeDNS, FakeFrontend, grant_account, look, set_network  # noqa: E402
 from fastapi import Request  # noqa: E402
 from fastapi.responses import RedirectResponse  # noqa: E402
 from server import Config, Gateway  # noqa: E402
@@ -158,11 +158,11 @@ route("media", "net.klso.demo-media", name="main", desc="TV shows and movies")
 route("music-media", "net.klso.demo-media", name="music", desc="Music library")
 route("paperless", "net.klso.paperless", MEALIE | {"accounts": ["admin"]})
 route("tv.media", "route:tv.media", made_by="admin", address="10.0.0.20")
-store.set_network_grant(
-  "sh.parker.notes", "notes.example.com", scope="lan", grant="pass"
+set_network(
+  gw.policy, "sh.parker.notes", "notes.example.com", scope="lan", grant="pass"
 )
-store.set_network_grant(
-  "route:tv.media", "tv.media.example.com", scope="lan", grant="pass"
+set_network(
+  gw.policy, "route:tv.media", "tv.media.example.com", scope="lan", grant="pass"
 )
 store.set_paused("sh.parker.notes", "admin-notes.example.com", True)
 # No frontend says where a visitor is, so every one is from the internet.
@@ -184,22 +184,35 @@ store.set_profile(johnny, "Johnny Parker", "johnny@example.com")
 store.set_active(
   asyncio.run(store.check_domain_account("grandpa", "preview-password"))["id"], False
 )
-gw.policy.grant_account("net.klso.mealie", "mealie.example.com", johnny, "steve")
-gw.policy.grant_account(
-  "net.klso.mealie", "mealie.example.com", johnny, "family", scope="lan"
+grant_account(gw.policy, "net.klso.mealie", "mealie.example.com", johnny, "steve")
+grant_account(
+  gw.policy, "net.klso.mealie", "mealie.example.com", johnny, "family", scope="lan"
 )
-gw.policy.set_network(
-  "net.klso.immich", "photos.example.com", scope="internet", grant="api"
+set_network(
+  gw.policy, "net.klso.immich", "photos.example.com", scope="internet", grant="api"
 )
-gw.policy.grant_account("net.klso.jellyfin", "jellyfin.example.com", johnny, "family")
-gw.policy.grant_account(
-  "net.klso.immich", "photos.example.com", johnny, None, scope="lan"
+grant_account(gw.policy, "net.klso.jellyfin", "jellyfin.example.com", johnny, "family")
+grant_account(
+  gw.policy, "net.klso.immich", "photos.example.com", johnny, None, scope="lan"
 )
-gw.policy.grant_account("sh.parker.notes", "notes.example.com", johnny, None)
-gw.policy.grant_account("net.klso.demo-media", "media.example.com", johnny, None)
-gw.policy.grant_account("net.klso.paperless", "paperless.example.com", johnny, "admin")
-gw.policy.grant_account("net.klso.mealie", "mealie.example.com", maria, "family")
-gw.policy.grant_account("sh.parker.notes", "notes.example.com", maria, None)
+grant_account(gw.policy, "sh.parker.notes", "notes.example.com", johnny, None)
+grant_account(gw.policy, "net.klso.demo-media", "media.example.com", johnny, None)
+grant_account(gw.policy, "net.klso.paperless", "paperless.example.com", johnny, "admin")
+grant_account(gw.policy, "net.klso.mealie", "mealie.example.com", maria, "family")
+grant_account(gw.policy, "sh.parker.notes", "notes.example.com", maria, None)
+# What Status and Local Routes point at: a hostname another app took, one whose
+# app is stopped, and an app account the app no longer has.
+route("wiki", "org.example.old-wiki")
+grant_account(gw.policy, "org.example.old-wiki", "wiki.example.com", maria, None)
+store.delete_route("wiki.example.com")
+route("wiki", "org.example.wiki")
+route("chess", "org.example.chess")
+grant_account(gw.policy, "org.example.chess", "chess.example.com", johnny, None)
+store.delete_route("chess.example.com")
+route("paperless", "net.klso.paperless", MEALIE | {"accounts": ["archivist"]})
+set_network(
+  gw.policy, "net.klso.demo-media", "media.example.com", scope="any", grant="pass"
+)
 _, phone = store.new_visitor_session("203.0.113.9", ANDROID, johnny)
 store.q(
   "UPDATE visitor_sessions SET created = ?, last_seen = ? WHERE id = ?",

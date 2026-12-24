@@ -7,12 +7,12 @@ for (const button of document.querySelectorAll("dialog [data-close]")) {
 
 for (const dialog of document.querySelectorAll("dialog[data-open-now]")) dialog.showModal();
 
-const details = document.getElementById("route-details");
+const details = document.getElementById("status-details");
 if (details) document.addEventListener("click", event => {
-  const button = event.target.closest("[data-route-status]");
+  const button = event.target.closest("[data-status-details]");
   if (!button) return;
   const content = button.nextElementSibling.content.cloneNode(true);
-  content.querySelector("h2").id = "route-heading";
-  details.querySelector(".route-info").replaceChildren(content);
+  content.querySelector("h2").id = "status-heading";
+  details.querySelector(".status-info").replaceChildren(content);
   details.showModal();
 });

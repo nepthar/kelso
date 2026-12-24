@@ -4,7 +4,6 @@
 .side-version { overflow-wrap: anywhere; }
 a.sub, a.sub:visited { color: var(--ink-3); }
 .status { text-decoration: none; }
-.flag { margin-top: 2px; font-size: 12px; }
 /* One click selects the whole key, ready to copy. */
 code.select-all { user-select: all; }
 .new-password { font-size: 18px; }
@@ -21,23 +20,34 @@ td > form:has(button.switch) { display: inline-flex; vertical-align: middle; mar
 .toolbar form { display: contents; }
 
 :is(.web-routes, .local-routes) :is(td.name, td.hosts, td.mono) { white-space: normal; overflow-wrap: anywhere; }
-/* App and host take the room; the four narrow columns are one width each. */
+/* App and host take the room; the two narrow columns are one width each. */
 .web-routes { table-layout: fixed; }
-.web-routes th:first-child { width: 30%; }
 .web-routes th:nth-child(n+3) { width: 92px; }
 .web-routes :is(th:nth-child(n+3), td:not(.name, .hosts)) { text-align: center; }
+.local-routes td.name:has(> .app-icon) { min-width: calc(12ch + 52px); }
 .local-routes td.name.wrap { min-width: 11ch; }
 @media (min-width: 1150px) { .local-routes td.mono { min-width: calc(33ch + 16px); } }
-.local-routes :is(th:nth-child(3), th:nth-child(4), .route-health, .route-auth) { width: 1%; text-align: center; }
+.local-routes :is(th:nth-child(3), .route-health) { width: 1%; text-align: center; }
 :is(.web-routes, .local-routes) td > form:has(button.switch) { margin: 0; }
-#route-details { overflow-wrap: anywhere; }
-.route-info { display: contents; }
-button.link.route-status { text-decoration: none; padding: 3px 0; }
-.route-status .status { font-size: 11px; gap: 4px; }
-.route-status:hover .status { text-decoration: underline; }
-.protection .line-icon { width: 17px; height: 17px; vertical-align: middle; stroke-width: 2.2; }
-.protection.locked { color: var(--ok); }
-.protection.unlocked { color: var(--attention); }
+
+/* --- grants, and what a change would do ------------------------------------- */
+table.grants td { vertical-align: top; white-space: normal; }
+table.grants :is(.act, .health) { white-space: nowrap; }
+.change h3, .preview h3 { margin: 0 0 4px; font-size: 13px; }
+.change ul, .notice ul { margin: 0 0 4px; padding: 0; list-style: none; }
+.change li { margin: 3px 0; }
+.change .sub { margin-left: 14px; }
+.change + .change { padding-top: 8px; border-top: 1px solid var(--strip); }
+.change p { margin: 4px 0; }
+#grant-dialog .preview { padding-top: 8px; border-top: 1px solid var(--strip); }
+label.check { display: flex; align-items: center; gap: 6px; }
+#status-details { overflow-wrap: anywhere; }
+.status-info { display: contents; }
+button.link.status-button { text-decoration: none; padding: 3px 0; }
+.status-button .status { font-size: 11px; gap: 4px; }
+.status-button:hover .status { text-decoration: underline; }
+table.grants button.status-button { padding: 0; }
+table.grants .status { font-size: 12px; }
 
 /* --- forms and dialogs ---------------------------------------------------- */
 .fields { display: flex; flex-direction: column; gap: 6px; }

@@ -16,6 +16,7 @@ import app_sessions
 import check
 import db
 import frontend
+import grant_view
 import grants
 import lookups
 import metrics
@@ -45,6 +46,9 @@ ICON_HEADERS = {
 class Config:
   data_dir: Path
   auth_label: str = "home"
+  # Empty: the first domain added.
+  sign_in_domain: str = ""
+  direct_internet: bool = False
   api_token: str = ""
   admin_password: str = ""
   link_key: str = ""
@@ -60,6 +64,12 @@ class Config:
     return cls(
       data_dir=Path(os.environ.get("GW_DATA", "/data")),
       auth_label=os.environ.get("GW_AUTH_SUBDOMAIN", "").strip().lower() or "home",
+      sign_in_domain=os.environ.get("GW_SIGN_IN_DOMAIN", "")
+      .strip()
+      .lower()
+      .rstrip("."),
+      direct_internet=os.environ.get("GW_DIRECT_INTERNET", "").strip().lower()
+      in ("on", "true", "yes", "1"),
       api_token=os.environ.get("GW_API_TOKEN", ""),
       admin_password=os.environ.get("GW_ADMIN_PASSWORD", ""),
       link_key=os.environ.get("GW_LINK_KEY", ""),
@@ -86,10 +96,12 @@ class Gateway:
   ):
     self.config = config
     self.store = db.Store(config.db_path)
+    self.store.choose_sign_in_domain(config.sign_in_domain)
     if not self.store.settings.get("relay_key"):
       self.store.new_relay_key()
     self.routes = apps.RouteCache(self.store)
     self.policy = grants.Policy(self.store, self.routes)
+    self.grant_view = grant_view.GrantView(self.policy)
     self.kelsod = apps.Kelsod(
       self.store,
       socket_path=config.socket_path,
@@ -132,6 +144,28 @@ class Gateway:
     domain = self.store.sign_in_domain
     return f"{self.config.auth_label}.{domain}" if domain else ""
 
+  # Why the sign-in domain does not work, if so.
+  @property
+  def sign_in_problem(self) -> str:
+    chosen, store = self.config.sign_in_domain, self.store
+    if chosen and chosen not in store.domains:
+      return (
+        f"kelso config sets sign_in_domain to {chosen}, which is not one of this "
+        "gateway's domains. Nobody can sign in and no route is served until you "
+        "add it on Settings."
+      )
+    if self.auth_host in store.domains:
+      return (
+        f"The sign-in host, {self.auth_host}, is also one of this gateway's "
+        "domains, so nobody can sign in. Remove that domain."
+      )
+    if app := self.routes.by_host(self.auth_host):
+      return (
+        f"{self.auth_host} is the sign-in host, so it does not reach {app.name}, "
+        "which is routed there. Give the app another name."
+      )
+    return ""
+
   # What the gateway keeps a host name for, if anything.
   def reserved(self, host: str) -> str:
     if not self.store.sign_in_domain:
@@ -165,6 +199,7 @@ class Gateway:
       self.store.sign_in_domain,
       self.auth_host,
       self.store.settings,
+      self.config.direct_internet,
       self.store.connectors(),
       rules.active(self.store),
       self.lockdowns.app_deadlines(),

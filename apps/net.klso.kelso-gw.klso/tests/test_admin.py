@@ -14,12 +14,21 @@ from conftest import (
   MEALIE_SIGN_IN,
   add_mealie,
   add_wiki,
+  anyone_grants,
   assert_our_cookie,
   by_admin_port,
+  grant_account,
+  grant_body,
+  grant_test,
+  grants_of,
+  in_words,
   look,
+  redeclare,
+  revoke_account,
+  set_network,
 )
 from page_checks import check_page
-from policy import Network
+from policy import Grant, Level, Network
 from starlette.testclient import TestClient
 from test_visitor import (
   MEALIE_HOST,
@@ -69,11 +78,9 @@ def test_the_sidebar_switches_the_theme_for_every_page(gateway):
   switch = client.post("/admin/theme", data={"theme": "dark", "next": "/admin/routes"})
   assert switch.headers["location"] == "/admin/routes"
   assert 'name="theme" value="light">Light</button>' in client.get("/admin/routes").text
-  refused = client.post(
-    "/admin/routes/network", data={"app": "nope", "network": "lan", "grant": "api"}
-  )
+  refused = client.post("/admin/domain-accounts", data={"username": "Bad Name"})
   assert refused.status_code == 400
-  assert 'name="next" value="/admin/routes"' in refused.text
+  assert 'name="next" value="/admin/domain-accounts"' in refused.text
   away = client.post("/admin/theme", data={"theme": "nope", "next": "//evil.test"})
   assert away.headers["location"] == "/admin/status"
   assert gateway.store.settings["theme"] == "dark"
@@ -173,25 +180,19 @@ def test_a_request_that_came_through_443_never_reaches_the_admin_page(
 
 def test_admin_post_checks_origin(gateway, admin):
   add_mealie(gateway)
-  data = {
-    "app": "net.klso.mealie",
-    "host": "mealie.example.com",
-    "network": "lan",
-    "grant": "pass",
-  }
-  bad = admin.post(
-    "/admin/routes/network", data=data, headers={"origin": "https://evil"}
-  )
+  data = grant_body("mealie.example.com")
+  evil = {"origin": "https://evil"}
+  bad = admin.post("/api/grants", json=data, headers=evil)
   assert bad.status_code == 403
-  assert (
-    gateway.store.route_settings("net.klso.mealie", "mealie.example.com").lan_grant
-    is None
-  )
-  assert admin.post("/admin/routes/network", data=data).status_code == 303
-  assert (
-    gateway.store.route_settings("net.klso.mealie", "mealie.example.com").lan_grant
-    == db.NetworkGrant.PASS
-  )
+  assert anyone_grants(gateway.store, "net.klso.mealie", "mealie.example.com") == {}
+  saved = admin.post("/api/grants", json=data)
+  assert saved.status_code == 201
+  for method in (admin.put, admin.delete):
+    url = f"/api/grants/{saved.json()['id']}"
+    assert method(url, headers=evil).status_code == 403
+  assert anyone_grants(gateway.store, "net.klso.mealie", "mealie.example.com") == {
+    "lan": "pass"
+  }
   forms = [r.path for r in gateway.admin.routes if "POST" in getattr(r, "methods", ())]
   no_origin = TestClient(
     gateway.admin,
@@ -212,35 +213,25 @@ def test_admin_post_checks_origin(gateway, admin):
 
 def test_internet_and_network_grants_are_independent(gateway, admin):
   setup_open_mealie(gateway)
-  for path, network in (("routes", "lan"), ("web-routes", "internet")):
-    page = check_page(admin, "/admin/" + path).text
-    assert "/admin/routes/network" in page and "App API only" in page
-    form = {"app": "net.klso.mealie", "host": MEALIE_HOST, "network": network}
-    for grant in ("api", "pass", ""):
-      assert (
-        admin.post("/admin/routes/network", data=form | {"grant": grant}).status_code
-        == 303
+  for network in ("lan", "internet"):
+    form = {"app": "net.klso.mealie", "host": MEALIE_HOST}
+    set_network(gateway.policy, form["app"], MEALIE_HOST, scope=network, grant=None)
+    url = "/api/grants"
+    for level in ("api", "pass"):
+      sent = grant_body(MEALIE_HOST, scope=network, level=level)
+      saved = (
+        admin.post(url, json=sent) if level == "api" else admin.put(url, json=sent)
       )
-      access = gateway.store.route_settings(form["app"], MEALIE_HOST)
-      assert getattr(access, network + "_grant") == (grant or None)
-      assert not access.internet
+      assert saved.status_code in (200, 201), saved.text
+      url = f"/api/grants/{saved.json()['id']}"
+      assert anyone_grants(gateway.store, form["app"], MEALIE_HOST) == {network: level}
+      assert not gateway.store.route_settings(form["app"], MEALIE_HOST).internet
+    assert admin.delete(url).status_code == 200
+    assert anyone_grants(gateway.store, form["app"], MEALIE_HOST) == {}
   assert (
     admin.post("/admin/routes/internet", data=form | {"internet": 1}).status_code == 303
   )
   assert not gateway.policy.browses(form["app"], MEALIE_HOST, network=Network.INTERNET)
-
-
-def test_grant_status_tracks_the_hostname(gateway, admin):
-  uid = setup_mealie(gateway)
-
-  def page():
-    return check_page(admin, f"/admin/domain-accounts/{uid}").text
-
-  assert "LAN · Sign in as family" in page()
-  gateway.store.set_paused("net.klso.mealie", MEALIE_HOST, True)
-  assert "LAN · Paused" in page()
-  gateway.store.delete_route(MEALIE_HOST)
-  assert "missing route or owner" in page()
 
 
 def test_initial_lan_grant_is_once_per_owner_and_hostname(gateway, api, fake_frontend):
@@ -256,27 +247,28 @@ def test_initial_lan_grant_is_once_per_owner_and_hostname(gateway, api, fake_fro
     admin=False,
   )
   assert api.put(url, json=data).status_code == 200
-  assert store.route_settings(app, host) == db.Access(lan_grant=db.NetworkGrant.PASS)
+  assert anyone_grants(store, app, host) == {"lan": "pass"}
   assert not fake_frontend.config["hosts"][0]["blocked"]
   store.set_internet(app, host, True)
   assert api.put(url, json=data | {"admin": True}).status_code == 200
-  assert store.route_settings(app, host).lan_grant == db.NetworkGrant.PASS
+  assert anyone_grants(store, app, host) == {"lan": "pass"}
 
   # Removing the last grant keeps the access row.
-  store._set_access(app, host, store.route_settings(app, host)._replace(lan_grant=None))
+  set_network(gateway.policy, app, host, scope="lan", grant=None)
   assert api.delete(url).status_code == 200
   other = "org.example.mealie"
   assert api.put(url, json=data | {"app": other}).status_code == 200
-  assert store.route_settings(other, host) == db.Access(lan_grant=db.NetworkGrant.PASS)
+  assert anyone_grants(store, other, host) == {"lan": "pass"}
   assert api.delete(url).status_code == 200
   store.connect()
   assert api.put(url, json=data | {"port": 41004}).status_code == 200
   assert store.route_settings(app, host) == db.Access(internet=True)
+  assert anyone_grants(store, app, host) == {}
 
   sibling = "/api/routes/admin-mealie.example.com"
   assert api.put(sibling, json=data | {"admin": True}).status_code == 200
   assert api.put(sibling, json=data).status_code == 200
-  assert store.route_settings(app, "admin-mealie.example.com") == db.Access()
+  assert anyone_grants(store, app, "admin-mealie.example.com") == {}
   store.put_domain("other.test", "")
   assert (
     api.put(
@@ -284,8 +276,8 @@ def test_initial_lan_grant_is_once_per_owner_and_hostname(gateway, api, fake_fro
     ).status_code
     == 400
   )
-  store.set_sign_in_domain("other.test")
-  assert store.route_settings(app, "mealie.other.test") == db.Access()
+  store.choose_sign_in_domain("other.test")
+  assert anyone_grants(store, app, "mealie.other.test") == {}
 
 
 def test_route_api_auth_crud_and_conflicts(gateway, api, admin):
@@ -311,10 +303,7 @@ def test_route_api_auth_crud_and_conflicts(gateway, api, admin):
   assert api.put("/api/routes/mealie.example.com", json=payload).status_code == 200
   local = admin.get("/admin/routes").text
   assert 'recipes<span class="sub">Meals &amp; plans</span>' in local
-  assert (
-    gateway.store.route_settings("net.klso.mealie", "mealie.example.com").lan_grant
-    is None
-  )
+  assert anyone_grants(gateway.store, "net.klso.mealie", "mealie.example.com") == {}
   listed = api.get("/api/routes").json()
   assert listed["domains"] == ["example.com"]
   assert listed["sign_in_domain"] == "example.com"
@@ -376,15 +365,14 @@ def test_route_api_auth_crud_and_conflicts(gateway, api, admin):
     "headers": {},
     "entry_path": "",
   }
-  gateway.store.set_network_grant(
-    "net.klso.mealie", "mealie.example.com", scope="lan", grant="pass"
+  set_network(
+    gateway.policy, "net.klso.mealie", "mealie.example.com", scope="lan", grant="pass"
   )
   assert api.put("/api/routes/mealie.example.com", json=payload).status_code == 200
   assert gateway.kelsod.sign_in_cache == {}
-  assert (
-    gateway.store.route_settings("net.klso.mealie", "mealie.example.com").lan_grant
-    == db.NetworkGrant.PASS
-  )
+  assert anyone_grants(gateway.store, "net.klso.mealie", "mealie.example.com") == {
+    "lan": "pass"
+  }
 
   assert api.delete("/api/routes/mealie.example.com").status_code == 200
   assert api.get("/api/routes").json()["routes"] == []
@@ -418,10 +406,7 @@ def test_admin_adds_and_deletes_a_route_to_another_host(
     "take": [],
     "internet": False,
   }
-  assert (
-    gateway.store.route_settings("route:tv.media", "tv.media.example.com").lan_grant
-    is None
-  )
+  assert anyone_grants(gateway.store, "route:tv.media", "tv.media.example.com") == {}
   assert "https://10.0.0.20:5001" in admin.get("/admin/routes").text
 
   assert admin.post("/admin/routes", data=data).status_code == 400
@@ -436,8 +421,8 @@ def test_admin_adds_and_deletes_a_route_to_another_host(
   )
   assert taken.status_code == 409
 
-  gateway.store.set_network_grant(
-    "route:tv.media", "tv.media.example.com", scope="lan", grant="pass"
+  set_network(
+    gateway.policy, "route:tv.media", "tv.media.example.com", scope="lan", grant="pass"
   )
   assert (
     admin.post(
@@ -448,7 +433,7 @@ def test_admin_adds_and_deletes_a_route_to_another_host(
   )
   assert gateway.store.route("tv.media.example.com") is None
   assert fake_frontend.config["hosts"] == []
-  assert not gateway.store.apps_with_access()
+  assert not gateway.store.saved_access()
 
 
 def test_distinct_hosts_have_independent_controls(gateway, admin, fake_frontend):
@@ -466,7 +451,6 @@ def test_distinct_hosts_have_independent_controls(gateway, admin, fake_frontend)
     "Serve kiosk mode",
   )
   local = check_page(admin, "/admin/routes").text
-  assert local.count('action="/admin/routes/network"') == 4
   assert local.count('action="/admin/routes/paused"') == 2
   assert "rowspan" not in local and local.count('class="app-icon"') == 2
   assert "Serve kiosk mode" in local and "/admin/routes/delete" not in local
@@ -475,26 +459,28 @@ def test_distinct_hosts_have_independent_controls(gateway, admin, fake_frontend)
   assert (
     admin.post("/admin/routes/internet", data=main | {"internet": 1}).status_code == 303
   )
-  assert (
-    admin.post(
-      "/admin/routes/network", data=kiosk | {"network": "lan", "grant": "pass"}
-    ).status_code
-    == 303
-  )
+  assert admin.post("/api/grants", json=grant_body(kiosk["host"])).status_code == 201
   assert (
     admin.post("/admin/routes/paused", data=kiosk | {"paused": 1}).status_code == 303
   )
   for bad in (
-    {"app": main["app"]},
-    main | {"app": "other"},
-    main | {"host": "missing.example.com"},
+    grant_body(""),
+    grant_body(main["host"], app="other"),
+    grant_body("missing.example.com"),
+    grant_body(main["host"], account=99),
+    grant_body(main["host"], account=-1),
+    grant_body(main["host"], level="user"),
+    # Anyone already has it.
+    grant_body(kiosk["host"]),
   ):
-    assert (
-      admin.post(
-        "/admin/routes/network", data=bad | {"network": "lan", "grant": "pass"}
-      ).status_code
-      == 400
-    )
+    assert admin.post("/api/grants", json=bad).status_code == 400, bad
+    asked = {key: value for key, value in bad.items() if value is not None}
+    tested = admin.get("/admin/grants/test", params=asked | {"op": "create"})
+    assert tested.status_code == 400, bad
+  assert admin.delete("/api/grants/99").status_code == 404
+  gone = admin.get("/admin/grants/test", params={"op": "delete", "id": 99})
+  assert gone.status_code == 404
+  assert admin.get("/admin/grants/test", params={"op": "delete"}).status_code == 400
   sent = {r["host"]: r for r in fake_frontend.config["hosts"]}
   for key, expected in [
     ("blocked", [False, False]),
@@ -504,8 +490,7 @@ def test_distinct_hosts_have_independent_controls(gateway, admin, fake_frontend)
     assert [sent[r["host"]][key] for r in (main, kiosk)] == expected
   web = check_page(admin, "/admin/web-routes").text
   assert web.count('action="/admin/routes/internet"') == 2
-  assert web.count('action="/admin/routes/network"') == 2
-  assert local.count('id="route-details"') == 1
+  assert local.count('id="status-details"') == 1
   live = admin.get("/admin/live/requests").json()["routes"]
   assert {r["host"] for r in live if r["app"] == "mealie"} == {
     "mealie.example.com",
@@ -558,7 +543,7 @@ def test_admin_refuses_a_bad_route_and_keeps_kelso_routes(gateway, admin):
   ):
     assert admin.post("/admin/routes", data=bad).status_code == 400
   uid = asyncio.run(gateway.store.add_domain_account("jo", "Jo", "long enough"))
-  gateway.policy.grant_account("net.klso.mealie", "mealie.example.com", uid, None)
+  grant_account(gateway.policy, "net.klso.mealie", "mealie.example.com", uid, None)
   page = admin.get("/admin/routes").text
   assert "/admin/routes/delete" not in page
   assert "/admin/routes/paused" in page
@@ -576,11 +561,10 @@ def test_admin_refuses_a_bad_route_and_keeps_kelso_routes(gateway, admin):
     == 400
   )
   assert gateway.store.route("mealie.example.com") is not None
-  assert (
-    gateway.store.route_settings("net.klso.mealie", "mealie.example.com").lan_grant
-    is None
-  )
-  assert gateway.store.grant_counts() == {"net.klso.mealie": 1}
+  assert anyone_grants(gateway.store, "net.klso.mealie", "mealie.example.com") == {}
+  assert [g["app"] for g in [g for g in gateway.store.grants() if g["account"]]] == [
+    "net.klso.mealie"
+  ]
 
 
 def test_settings_are_kept_and_take_effect(gateway, admin, fake_frontend):
@@ -607,15 +591,17 @@ def test_settings_are_kept_and_take_effect(gateway, admin, fake_frontend):
   )
   assert gateway.store.settings["session_days"] == 3
 
-  assert 'aria-label="Direct internet"' in page.text and "ACME account" not in page.text
+  assert "Direct internet is <b>off</b>" in page.text
+  assert "ACME account" not in page.text
   assert asyncio.run(gateway.push()) == ""
   assert fake_frontend.config["direct_internet"] is False
-  on = admin.post("/admin/settings/direct-internet", data={"on": 1})
-  assert on.status_code == 303 and fake_frontend.config["direct_internet"] is True
+  gateway.config.direct_internet = True
+  assert asyncio.run(gateway.push()) == ""
+  assert fake_frontend.config["direct_internet"] is True
   fake_frontend.acme_account = "https://acme.test/acct/7"
   asyncio.run(gateway.sync_frontend())
   page = check_page(admin, "/admin/settings").text
-  assert 'aria-checked="true" aria-label="Direct internet"' in page
+  assert "Direct internet is <b>on</b>" in page
   assert "https://acme.test/acct/7" in page
 
 
@@ -664,7 +650,7 @@ def test_tokens_change_routes_and_mark_what_they_made(gateway, admin, api):
     },
   )
   assert gateway.store.route("nas.example.com")["made_by"] == "admin"
-  assert gateway.store.route_settings("route:nas", "nas.example.com").lan_grant is None
+  assert anyone_grants(gateway.store, "route:nas", "nas.example.com") == {}
   admin.post("/admin/tokens", data={"name": "watcher", "scope": "look"})
   routes = check_page(admin, "/admin/routes").text
   assert "home-assistant" in routes and "watcher" not in routes
@@ -857,12 +843,12 @@ def test_an_app_with_no_way_in_says_so_on_both_pages(gateway, admin, visitor):
   page = forward_auth(visitor, MEALIE_HOST)
   assert page.status_code == 403 and "No one can open mealie.example.com" in page.text
   aid = asyncio.run(gateway.store.add_domain_account("johnny", "", "long enough"))
-  gateway.policy.grant_account("net.klso.mealie", "mealie.example.com", aid, None)
+  grant_account(gateway.policy, "net.klso.mealie", "mealie.example.com", aid, None)
   assert "no one can get in" not in admin.get("/admin/routes").text
   page = visitor.get(forward_auth(visitor, MEALIE_HOST).headers["location"])
   assert page.status_code == 200 and 'name="username"' in page.text
   gateway.store.delete_route("mealie.example.com")
-  assert "No longer routed" in admin.get("/admin/routes").text
+  assert "No route now" in admin.get("/admin/routes").text
 
 
 def test_requests_at_once_share_one_ask_for_headers(gateway):
@@ -1043,7 +1029,7 @@ def test_migrating_keeps_each_apps_auth_and_drops_its_routes(tmp_path):
   assert not apps.RouteCache(store).loaded()
   assert store.unlinked_app_sessions()[0]["route"] == "main"
   for name in ("a", "b", "c"):
-    assert store.route_settings(name, name + ".example.com").lan_grant is None
+    assert anyone_grants(store, name, name + ".example.com") == {}
   store.close()
 
 
@@ -1220,13 +1206,16 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend, fake
   add_wiki(gateway)
   gateway.store.set_internet("net.klso.mealie", "mealie.example.com", True)
   gateway.store.set_internet("net.klso.wiki", "wiki.example.com", True)
-  gateway.policy.set_network(
-    "net.klso.mealie", MEALIE_HOST, scope="internet", grant=db.NetworkGrant.PASS
+  set_network(
+    gateway.policy,
+    "net.klso.mealie",
+    MEALIE_HOST,
+    scope="internet",
+    grant="pass",
   )
   routes = admin.get("/admin/web-routes").text
   assert routes.count("<p>nothing reaches it from the internet yet") == 2
   assert 'aria-label="mealie.example.com: warning"' in routes
-  assert routes.count('name="grant"') == 2
 
   account = "https://acme.test/acct/<7>"
   good = GOOD_CAA.replace(ACME_ACCOUNT, account)
@@ -1381,8 +1370,8 @@ def test_route_access_upgrade_and_restart(tmp_path):
   store.connect()
   assert store.route_settings(app, MEALIE_HOST) == original
   assert store.route_settings(app, kiosk) == original._replace(paused=False)
-  assert store.route_settings("another.app", kiosk) == db.Access()
-  assert store.route_settings(app, "new-mealie.example.com") == db.Access()
+  assert anyone_grants(store, "another.app", kiosk) == {}
+  assert anyone_grants(store, app, "new-mealie.example.com") == {}
 
 
 def test_disabling_protection_only_ends_that_hosts_sign_ins(gateway):
@@ -1396,14 +1385,14 @@ def test_disabling_protection_only_ends_that_hosts_sign_ins(gateway):
     store.set_internet(app, host, True)
     links[host] = store.link_host(sid, app, host)
     store.make_app_session(sid, app, host, route)
-  gateway.store.revoke_account(app, kiosk, uid)
+  store.end_host_links(app, kiosk, uid)
   assert store.host_link(links[kiosk]) is None
   assert store.app_session(sid, app, kiosk) is None
   assert store.route_settings(app, kiosk).internet
   assert store.host_link(links[MEALIE_HOST])
   assert store.app_session(sid, app, MEALIE_HOST)
   assert store.route_settings(app, MEALIE_HOST).internet
-  assert store.grants_of(uid)
+  assert grants_of(store, uid)
 
 
 def test_remove_one_token_route_keeps_siblings_and_grants(gateway, admin):
@@ -1436,13 +1425,13 @@ def test_remove_one_token_route_keeps_siblings_and_grants(gateway, admin):
   )
   assert store.route("staff.example.com") is None
   assert store.route("mealie.example.com") and store.route("kiosk.example.com")
-  assert store.grants_of(uid)
+  assert grants_of(store, uid)
 
 
 def test_internet_off_closes_every_way_in_and_says_so(gateway, admin, fake_frontend):
   add_mealie(gateway)
   gateway.store.set_internet("net.klso.mealie", "mealie.example.com", True)
-  admin.post("/admin/settings/direct-internet", data={"on": "1"})
+  gateway.config.direct_internet = True
   admin.post("/admin/settings/relay", data={"address": "r.test:4443"})
   assert fake_frontend.config["direct_internet"]
   assert any(h["internet"] for h in fake_frontend.config["hosts"])
@@ -1554,6 +1543,13 @@ def test_a_second_domain_serves_nothing_and_goes_only_when_unused(
   assert refused.status_code == 400 and "one of this gateway’s domains" in refused.text
 
 
+def choose(gateway, name):
+  """What a restart does after sign_in_domain changes in kelso config."""
+  gateway.config.sign_in_domain = name
+  gateway.store.choose_sign_in_domain(name)
+  asyncio.run(gateway.push())
+
+
 def test_changing_the_sign_in_domain_never_opens_a_host_to_the_internet(
   gateway, admin, fake_frontend
 ):
@@ -1563,25 +1559,41 @@ def test_changing_the_sign_in_domain_never_opens_a_host_to_the_internet(
   admin.post("/admin/domains", data={"name": "other.org", "token": "t"})
   admin.post("/admin/web-gateways", data={"name": "cloudflare"})
 
-  def choose(name):
-    return admin.post("/admin/settings/sign-in-domain", data={"name": name})
-
-  assert choose("nope.org").status_code == 400
-  refused = choose("other.org")
-  assert refused.status_code == 400
-  assert f"{MEALIE_HOST} would lose sign-in while on the internet" in refused.text
-  assert store.sign_in_domain == "example.com"
-
-  store.set_internet("net.klso.mealie", MEALIE_HOST, False)
-  assert choose("other.org").status_code == 303
+  choose(gateway, "other.org")
   assert gateway.auth_host == fake_frontend.config["auth_host"] == "home.other.org"
   [connector] = fake_frontend.config["connectors"]
   assert connector["server_name"].endswith(".other.org")
   assert not store.signs_in(MEALIE_HOST)
-  assert fake_frontend.config["hosts"][0]["blocked"]
-  # What was kept for the host returns with its domain.
-  assert choose("example.com").status_code == 303
+  [host] = fake_frontend.config["hosts"]
+  assert host["blocked"] and not host["internet"]
+  for page in ("routes", "web-routes"):
+    said = check_page(admin, f"/admin/{page}").text
+    assert f'aria-label="{MEALIE_HOST}: warning"' in said
+    assert "Not on the sign-in domain, so it serves no one." in said
+  # What was kept for the host returns with its domain, here the first added.
+  choose(gateway, "")
   assert store.signs_in(MEALIE_HOST)
+  assert "Not on the sign-in domain" not in admin.get("/admin/routes").text
+
+
+def test_a_sign_in_domain_that_cannot_work_says_why(gateway, admin):
+  store = gateway.store
+
+  def told(problem):
+    return all(problem in admin.get(f"/admin/{p}").text for p in ("settings", "status"))
+
+  choose(gateway, "other.org")
+  assert gateway.auth_host == store.sign_in_domain == ""
+  assert told("sets sign_in_domain to other.org, which is not one of")
+  store.put_domain("home.other.org", "t")
+  admin.post("/admin/domains", data={"name": "other.org", "token": "t"})
+  assert gateway.auth_host == "home.other.org"
+  assert told("home.other.org, is also one of")
+  store.delete_domain("home.other.org")
+  store.put_route("home.other.org", "other", "other.org", "x", 1, "http", None, "kelso")
+  assert told("home.other.org is the sign-in host, so it does not reach")
+  store.delete_route("home.other.org")
+  assert gateway.sign_in_problem == ""
 
 
 def test_a_gateway_with_no_domain_serves_its_admin_page_and_nothing_else(
@@ -1592,7 +1604,7 @@ def test_a_gateway_with_no_domain_serves_its_admin_page_and_nothing_else(
 
   admin.post("/admin/domains", data={"name": "other.org", "token": "t"})
   refused = remove("example.com")
-  assert "example.com is the sign-in domain. Choose another one first." in refused.text
+  assert "example.com is the sign-in domain. Set sign_in_domain" in refused.text
   assert remove("other.org").status_code == remove("example.com").status_code == 303
   assert gateway.auth_host == "" and gateway.store.sign_in_domain == ""
   assert (
@@ -1642,9 +1654,7 @@ def test_no_change_of_domains_opens_a_protected_host_to_the_internet(
   # away, and what was kept for it stays.
   store.delete_route(MEALIE_HOST)
   store.put_domain("other.org", "t")
-  assert admin.post(
-    "/admin/settings/sign-in-domain", data={"name": "other.org"}
-  ).is_redirect
+  choose(gateway, "other.org")
   add_mealie(gateway)
   asyncio.run(gateway.push())
   host = _hosts(fake_frontend)[MEALIE_HOST]
@@ -1699,19 +1709,6 @@ def test_a_domain_under_another_takes_no_route_from_it(
   assert _hosts(fake_frontend)["a.lab.example.com"]["blocked"]
   refused = admin.post("/admin/domains/delete", data={"name": "lab.example.com"})
   assert "still has routes: a.lab.example.com" in refused.text
-  # A sign-in domain whose sign-in host would be one of the domains.
-  store.put_domain("home.other.org", "t")
-  store.put_domain("other.org", "t")
-  refused = admin.post("/admin/settings/sign-in-domain", data={"name": "other.org"})
-  assert refused.status_code == 400 and "sign-in host would be home.other.org" in (
-    refused.text
-  )
-  # Or a name already routed to an app, which would answer in its place.
-  store.delete_domain("home.other.org")
-  store.put_route("home.other.org", "other", "other.org", "x", 1, "http", None, "kelso")
-  refused = admin.post("/admin/settings/sign-in-domain", data={"name": "other.org"})
-  assert refused.status_code == 400 and "which is routed to" in refused.text
-  assert store.sign_in_domain == "example.com"
 
 
 def test_a_new_domain_is_looked_up_once_and_says_so_until_then(
@@ -1740,16 +1737,17 @@ def test_a_new_sign_in_domain_signs_every_browser_out(gateway, admin):
   admin.post("/admin/domains", data={"name": "other.org", "token": "t"})
   assert store.visitor_session(token)
 
-  def choose(name):
-    return admin.post("/admin/settings/sign-in-domain", data={"name": name})
-
-  assert choose("other.org").is_redirect
+  # Restarting with the same domain signs nobody out.
+  choose(gateway, "")
+  choose(gateway, "example.com")
+  assert store.visitor_session(token)
+  choose(gateway, "other.org")
   assert not store.visitor_sessions() and not store.q("SELECT 1 FROM host_links")
   assert [
     row["visitor_session_id"] for row in store.q("SELECT * FROM app_sessions")
   ] == [None]
   # The old cookie does not work again when the domain comes back.
-  assert choose("example.com").is_redirect
+  choose(gateway, "example.com")
   assert store.visitor_session(token) is None
 
   token, _ = store.new_visitor_session("10.0.0.9", "", uid)
@@ -1812,6 +1810,7 @@ def test_connectors_sit_under_the_sign_in_domain_whatever_the_sign_in_host(gatew
     "example.com",
     "auth.home.example.com",
     {},
+    False,
     [{"name": "cloudflare", "label": "kabc"}],
     [],
     {},
@@ -1819,23 +1818,40 @@ def test_connectors_sit_under_the_sign_in_domain_whatever_the_sign_in_host(gatew
   assert doc["connectors"][0]["server_name"] == "kabc.example.com"
 
 
-def test_account_page_shows_which_identity_wins_on_each_network(gateway, admin):
+def grant_sentences(admin, who):
+  page = check_page(admin, f"/admin/domain-accounts/{who}").text
+  found = re.findall(r"<td>(Grant <b>.*?)</td>", page)
+  return [re.sub(r"<[^>]+>", "", s) for s in found]
+
+
+def test_grants_read_as_sentences_on_the_page_of_whoever_they_are_for(gateway, admin):
   uid = setup_mealie(gateway)
-  gateway.store.set_internet("net.klso.mealie", MEALIE_HOST, True)
-  data = {
-    "domain_account": uid,
-    "scope": "lan",
-    "app": "net.klso.mealie",
-    "host": MEALIE_HOST,
-  }
-  grant = dict(data, target=f"net.klso.mealie/{MEALIE_HOST}", app_account="steve")
-  assert admin.post("/admin/grants", data=grant).status_code == 303
   url = f"/admin/domain-accounts/{uid}"
-  page = check_page(admin, url).text
-  assert "LAN · Sign in as steve" in page
-  assert "Internet · Sign in as family" in page
-  assert admin.post("/admin/grants/delete", data=data).status_code == 303
-  assert "LAN · Sign in as family" in check_page(admin, url).text
+  mine = f"Grant kitchen access to {MEALIE_HOST} over any network as family"
+  body = grant_body(MEALIE_HOST, uid, level="user") | {"app_account": "steve"}
+  saved = admin.post("/api/grants", json=body)
+  assert saved.status_code == 201
+  local = f"Grant kitchen access to {MEALIE_HOST} over the local network as steve"
+  assert sorted(grant_sentences(admin, uid)) == [mine, local]
+  page = admin.get(url).text
+  assert page.count('id="status-details"') == 1
+  assert page.count('<button type="button" class="link status-button"') >= 2
+  assert admin.delete(f"/api/grants/{saved.json()['id']}").status_code == 200
+
+  # Anyone's are edited on its own page, and only read on an account's.
+  redeclare(gateway.store, MEALIE_HOST, MEALIE_SIGN_IN | {"open_paths": ["/api/info"]})
+  for scope, level in (("lan", "pass"), ("internet", "api")):
+    sent = grant_body(MEALIE_HOST, scope=scope, level=level)
+    assert admin.post("/api/grants", json=sent).status_code == 201
+  anyone = [
+    f"Grant Anyone app-only access to {MEALIE_HOST} over the internet",
+    f"Grant Anyone access to {MEALIE_HOST} over the local network",
+  ]
+  assert grant_sentences(admin, "anyone") == anyone
+  assert grant_sentences(admin, uid) == [mine, *anyone]
+  assert check_page(admin, url).text.count('title="Edit grant"') == 1
+  for path in ("/admin/routes", "/admin/web-routes"):
+    assert "data-grant" not in check_page(admin, path).text
 
 
 def test_live_access_accounts_for_both_networks(gateway, admin):
@@ -1847,7 +1863,7 @@ def test_live_access_accounts_for_both_networks(gateway, admin):
     return next(r["state"] for r in rows if r["host"] == MEALIE_HOST)
 
   assert state() == "Closed"
-  gateway.policy.set_network(app, MEALIE_HOST, scope="internet", grant="pass")
+  set_network(gateway.policy, app, MEALIE_HOST, scope="internet", grant="pass")
   assert state() == "Closed"
   gateway.store.set_internet(app, MEALIE_HOST, True)
   assert state() == "Open"
@@ -1870,3 +1886,193 @@ def test_a_secondary_route_is_not_waiting_for_the_relay(gateway, admin):
     assert "No grants on this network" not in check_page(admin, path).text
   [host] = gateway._desired()["hosts"]
   assert host["blocked"] and not host["internet"]
+
+
+def preview(admin, path, **form):
+  """What the change would do, in words, a line for each part."""
+  return in_words(admin.post(path + "/preview", data=form).json())
+
+
+def test_a_change_says_what_it_does_before_it_is_saved(gateway, admin):
+  uid = setup_mealie(gateway)
+  store, app = gateway.store, "net.klso.mealie"
+  host = {"app": app, "host": MEALIE_HOST}
+  [mine] = grants_of(store, uid)
+
+  # A grant for one network says nothing of the other.
+  grant_account(gateway.policy, app, MEALIE_HOST, uid, None, scope="lan")
+  local = grants_of(store, uid)[1]
+  said = grant_test(admin, "delete", local["id"])
+  assert "Local Unchanged: kitchen" in said and "Internet" not in said
+  revoke_account(gateway.policy, app, MEALIE_HOST, uid, scope="lan")
+
+  # The internet part waits for the switch, and says so.
+  said = grant_test(admin, "delete", mine["id"])
+  assert "Local No more access: kitchen" in said
+  assert "Internet once its Internet switch is on No more access: kitchen" in said
+  set_network(gateway.policy, app, MEALIE_HOST, scope="any", grant="pass")
+  said = grant_test(admin, "delete", mine["id"])
+  assert (
+    "Less access: kitchen Sign in as family (own grant) → Normal (through Anyone)"
+    in said
+  )
+  assert "Who can connect then: Anyone" in said
+
+  said = preview(admin, "/admin/routes/internet", **host, internet=1)
+  assert "New access: Anyone" in said and "New access: kitchen" in said
+  assert "exposes pass" in said and "Local" not in said
+  store.set_setting("internet_off", "1")
+  waits = "once Internet access is enabled for the whole gateway"
+  assert waits in preview(admin, "/admin/routes/internet", **host, internet=1)
+  assert "no one gets in yet" in preview(admin, "/admin/internet/off", off=0)
+  store.set_internet(app, MEALIE_HOST, True)
+  assert "New access: Anyone" in preview(admin, "/admin/internet/off", off=0)
+  store.set_setting("internet_off", "")
+  said = preview(admin, "/admin/routes/paused", **host, paused=1)
+  assert said.count("No more access: Anyone") == 2 and "No one (paused)" in said
+
+  # Opened to app clients alone, it lists what they reach.
+  redeclare(store, MEALIE_HOST, MEALIE_SIGN_IN | {"open_paths": ["/api/info"]})
+  set_network(gateway.policy, app, MEALIE_HOST, scope="any", grant="api")
+  store.set_setting("internet_off", "1")
+  said = preview(admin, "/admin/internet/off", off=0)
+  assert "1 public endpoint: /api/info" in said
+  store.set_setting("internet_off", "")
+
+  # Nothing was saved by asking.
+  assert grants_of(store, uid) and not store.route_settings(app, MEALIE_HOST).paused
+
+
+def test_editing_a_grant_changes_it_in_place(gateway, admin):
+  uid = setup_mealie(gateway)
+  add_wiki(gateway)
+  [old] = grants_of(gateway.store, uid)
+  url, wiki = f"/api/grants/{old['id']}", "wiki.example.com"
+
+  # Another network on the same host: one answer for both halves.
+  body = grant_body(MEALIE_HOST, uid, scope="lan")
+  said = grant_test(admin, "update", old["id"], **body)
+  assert "Local Less access: kitchen" in said and "No more access: kitchen" in said
+  assert admin.put(url, json=body).status_code == 200
+  mealie = f"Grant kitchen access to {MEALIE_HOST} over the local network"
+  assert grant_sentences(admin, uid) == [mealie]
+
+  # Another host: what each one loses or gains.
+  body = grant_body(wiki, uid, app="net.klso.wiki")
+  said = grant_test(admin, "update", old["id"], **body)
+  assert said.index("No more access: kitchen") < said.index("New access: kitchen")
+  # A refusal leaves the original alone.
+  refused = admin.put(url, json=body | {"level": "user", "app_account": "nobody"})
+  assert refused.status_code == 400
+  assert admin.put("/api/grants/99", json=body).status_code == 404
+  assert admin.post("/api/grants", json=body | {"id": 99}).status_code == 422
+  assert grant_sentences(admin, uid) == [mealie]
+  moved = admin.put(url, json=body)
+  assert moved.status_code == 200 and moved.json()["id"] == old["id"]
+  assert grant_sentences(admin, uid) == [
+    f"Grant kitchen access to {wiki} over the local network"
+  ]
+
+  # It stays with whoever it is for, and there is one for each network.
+  assert admin.put(url, json=body | {"account": None}).json()["account"] == uid
+  again = admin.post("/api/grants", json=body)
+  assert again.status_code == 400 and "already a grant" in again.json()["error"]
+  listed = admin.get("/api/grants").json()["grants"]
+  assert [g["id"] for g in listed] == [old["id"]]
+
+
+def test_grants_take_the_admins_session_not_a_token(gateway, admin, api):
+  add_mealie(gateway)
+  body = grant_body(MEALIE_HOST)
+  assert api.get("/api/grants").status_code == 401
+  # No token's request comes from the admin pages.
+  assert api.post("/api/grants", json=body).status_code == 403
+  assert admin.get("/api/grants").json() == {"grants": []}
+
+
+def test_grants_with_no_route_are_shown_and_removed(gateway, admin):
+  uid = setup_mealie(gateway)
+  store, app = gateway.store, "net.klso.mealie"
+  forget = {"app": app, "host": MEALIE_HOST}
+  assert "No route now" not in admin.get("/admin/routes").text
+  assert admin.post("/admin/routes/forget", data=forget).status_code == 400
+  route = store.route(MEALIE_HOST)
+  store.delete_route(MEALIE_HOST)
+  store.put_route(
+    MEALIE_HOST, "org.other", "example.com", "10.0.0.2", 80, "http", {}, "kelso"
+  )
+  assert "#unrouted" in admin.get("/admin/status/now").text
+  page = check_page(admin, "/admin/routes").text
+  assert "No route now" in page and "Belongs to" in page and route["app"] in page
+  # Its app's grants change nothing for the app that has the hostname now.
+  store.put_grant(None, app, MEALIE_HOST, None, "lan", "pass", None)
+  revision = store.revisions[MEALIE_HOST]
+  # Taken away from the account's page too, though it does nothing now. An
+  # editor could only offer it for some other hostname.
+  mine = check_page(admin, f"/admin/domain-accounts/{uid}").text
+  assert f'data-target="{app}/{MEALIE_HOST}"' not in mine and "Remove grant" in mine
+  [gone] = grants_of(store, uid)
+  assert "does nothing now" in grant_test(admin, "delete", gone["id"])
+  assert admin.delete(f"/api/grants/{gone['id']}").status_code == 200
+  assert grants_of(store, uid) == []
+  assert "#unrouted" not in admin.get("/admin/status/now").text
+  assert admin.post("/admin/routes/forget", data=forget).status_code == 303
+  assert "No route now" not in admin.get("/admin/routes").text
+  assert store.revisions[MEALIE_HOST] == revision
+  set_network(gateway.policy, "org.other", MEALIE_HOST, scope="lan", grant="pass")
+  assert store.revisions[MEALIE_HOST] != revision
+
+
+def test_domain_accounts_count_grants(gateway, admin):
+  uid = setup_mealie(gateway)
+  set_network(gateway.policy, "net.klso.mealie", MEALIE_HOST, scope="lan", grant="pass")
+
+  def counts():
+    page = re.sub(r"<[^>]+>", "", admin.get("/admin/domain-accounts").text)
+    return re.findall(r"\d+ grants?\b", page)
+
+  assert counts() == ["1 grant", "1 grant"]
+  for account in (None, uid):
+    more = Grant("net.klso.mealie", MEALIE_HOST, account, db.Scope.INTERNET, Level.PASS)
+    gateway.policy.create(more)
+  assert counts() == ["2 grants", "2 grants"]
+
+
+def test_only_a_routed_host_tells_the_frontend_of_a_change(gateway, admin):
+  uid = setup_mealie(gateway)
+  store, app = gateway.store, "net.klso.mealie"
+  before = store.revisions[MEALIE_HOST]
+  store.delete_route(MEALIE_HOST)
+  # Its open connections end.
+  gone = store.revisions[MEALIE_HOST]
+  assert gone != before
+  store.changed.clear()
+  revoke_account(gateway.policy, app, MEALIE_HOST, uid)
+  forget = {"app": app, "host": MEALIE_HOST}
+  assert admin.post("/admin/routes/forget", data=forget).status_code == 303
+  assert store.revisions[MEALIE_HOST] == gone and not store.changed.is_set()
+  # Routed again, it starts with a revision of its own.
+  add_mealie(gateway)
+  assert store.revisions[MEALIE_HOST] != gone
+
+
+def test_status_links_to_an_app_only_grant_whose_app_has_no_api_now(gateway, admin):
+  add_mealie(gateway)
+  redeclare(gateway.store, MEALIE_HOST, {"open_paths": ["/api"]})
+  set_network(gateway.policy, "net.klso.mealie", MEALIE_HOST, scope="any", grant="api")
+  assert "giving less" not in admin.get("/admin/status").text
+  redeclare(gateway.store, MEALIE_HOST, {})
+  page = check_page(admin, "/admin/status").text
+  link = '<a href="/admin/domain-accounts/anyone">Anyone</a>'
+  assert f"{link} on {MEALIE_HOST}: This route does not declare an API." in page
+
+
+def test_status_links_to_a_grant_whose_app_account_is_gone(gateway, admin):
+  uid = setup_mealie(gateway)
+  assert "giving less" not in admin.get("/admin/status/now").text
+  redeclare(gateway.store, MEALIE_HOST, MEALIE_SIGN_IN | {"accounts": ["steve"]})
+  page = admin.get("/admin/status/now").text
+  assert "giving less than saved" in page
+  assert f'<a href="/admin/domain-accounts/{uid}">kitchen</a> on {MEALIE_HOST}' in page
+  account = admin.get(f"/admin/domain-accounts/{uid}").text
+  assert "does not list that app account" in account

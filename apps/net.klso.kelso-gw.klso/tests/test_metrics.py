@@ -178,7 +178,8 @@ def test_relay_history_survives_a_missed_poll(gateway, fake_frontend):
 
 
 def test_app_login_results_share_the_auth_log(gateway, admin, fake_frontend):
-  now = int(time.time())
+  # Well before the admin fixture signed in, which is the newest entry.
+  now = int(time.time()) - 60
   fake_frontend.rows = [row(count=5)]
   fake_frontend.logins = [
     dict(

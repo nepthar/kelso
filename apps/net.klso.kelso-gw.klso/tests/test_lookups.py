@@ -6,7 +6,7 @@ import dns.rcode
 import dns.rrset
 import lookups
 import pytest
-from conftest import ACME_ACCOUNT, ACME_DIRECTORY, CA, GOOD_CAA, look
+from conftest import ACME_ACCOUNT, ACME_DIRECTORY, CA, GOOD_CAA, look, set_network
 
 ACCT = "https://acme-v02.api.letsencrypt.org/acme/acct/42"
 GOOD = f'"letsencrypt.org; validationmethods=dns-01; accounturi={ACCT}"'
@@ -330,7 +330,7 @@ def test_a_name_goes_to_the_relay_only_while_its_caa_record_passes(
   store.put_route(
     "a.example.com", "a", "example.com", "10.0.0.5", 1, "http", None, "kelso"
   )
-  store.set_network_grant("a", "a.example.com", scope="lan", grant="pass")
+  set_network(gateway.policy, "a", "a.example.com", scope="lan", grant="pass")
   store.set_internet("a", "a.example.com", True)
   store.set_setting("relay_address", "r.test:4443")
   fake_frontend.acme_account = ACME_ACCOUNT

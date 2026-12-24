@@ -207,8 +207,8 @@ refuses to start it.
 
 ## Signing in through the gateway
 
-Behind kelso-gw with its auth gateway on, a grant can sign a
-visitor in to Jellyfin as one of its users, with kind `session`: the
+Behind kelso-gw, a domain account's grant can sign its
+owner in to Jellyfin as one of its users, with kind `session`: the
 gateway runs `sign_in.py`, which starts a Quick Connect sign-in as a new
 device with the app session ID, approves it for the user with an
 API key, and gives the browser what Jellyfin's web client keeps after a
@@ -218,8 +218,8 @@ session. No password is stored.
 1. In Jellyfin's dashboard, check that Quick Connect is on (General), and make
    an API key (API Keys).
 2. `kelso config jellyfin api_key=-` and paste it, then `kelso restart jellyfin`.
-3. On the gateway's admin page, grant a domain account Jellyfin, with
-   the Jellyfin user's name as the app account. A name Jellyfin does not have is
+3. On the gateway's admin page, grant a domain account **Sign in as** on
+   Jellyfin's hostname, with the Jellyfin user's name. A name Jellyfin does not have is
    refused when the visitor signs in.
 
 Only the web client is signed in this way; Jellyfin's apps on TVs and phones

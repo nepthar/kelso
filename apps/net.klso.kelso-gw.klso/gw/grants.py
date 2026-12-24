@@ -1,19 +1,22 @@
-"""Build each host's policy from the store, and validate grants before storage."""
+"""Saved grants: create, update and delete them, and build each host's policy
+from them. grant_view.py says what they do, for the admin pages."""
 
 from collections import defaultdict
 
-from db import NetworkGrant, Scope
-from policy import (
-  AccountGrant,
-  Grant,
-  GrantKey,
-  HostPolicy,
-  Level,
-  Network,
-  account_problem,
-  host_policy,
-  supports_api,
-)
+from db import Scope
+from policy import Grant, GrantKey, HostPolicy, Level, grant_problem, host_policy
+
+
+def from_row(row) -> Grant:
+  return Grant(
+    row["app"],
+    row["host"],
+    row["account"],
+    Scope(row["scope"]),
+    Level(row["level"]),
+    row["app_account"],
+    row["id"],
+  )
 
 
 class Policy:
@@ -22,6 +25,7 @@ class Policy:
     self.routes = routes
     self._built_from = None
     self._hosts: dict[str, HostPolicy] = {}
+    self._counting: dict[tuple[str, str], list[Grant]] = {}
 
   @property
   def hosts(self) -> dict[str, HostPolicy]:
@@ -40,20 +44,17 @@ class Policy:
 
   def _build(self) -> dict[str, HostPolicy]:
     store = self.store
-    grants = defaultdict(list)
-    for r in store.q(
-      "SELECT g.* FROM account_grants g JOIN domain_accounts a ON a.id = g.account"
-      " WHERE a.active"
-    ):
-      grants[r["app"], r["host"]].append(
-        AccountGrant(r["account"], r["app_account"], Scope(r["scope"]))
-      )
+    counting = defaultdict(list)
+    for row in store.grants():
+      if row["account"] is None or row["active"]:
+        counting[row["app"], row["host"]].append(from_row(row))
+    self._counting = dict(counting)
     return {
       host: host_policy(
         app,
         route,
         store.route_settings(app.id, host),
-        grants[app.id, host],
+        counting[app.id, host],
         internet_off=bool(store.settings.get("internet_off")),
       )
       if store.signs_in(host)
@@ -65,77 +66,68 @@ class Policy:
   def host(self, host: str) -> HostPolicy | None:
     return self.hosts.get(host)
 
-  def _owned(self, app: str, host: str) -> HostPolicy | None:
+  def owned(self, app: str, host: str) -> HostPolicy | None:
     """For a saved app and host pair: the route may now be another app's."""
     policy = self.host(host)
     return policy if policy and policy.app.id == app else None
 
+  def counting(self, app: str, host: str) -> list[Grant]:
+    """The pair's grants, Anyone's and active accounts'."""
+    self.hosts  # noqa: B018  Brings _counting up to date.
+    return self._counting.get((app, host), [])
+
   def browses(self, app, host, network, account=None) -> Grant | None:
     """The grant that opens an ordinary page in a browser, if there is one."""
-    policy = self._owned(app, host)
+    policy = self.owned(app, host)
     grant = policy and policy.grant_for(GrantKey(network, account))
     return grant if grant and grant.level is not Level.API else None
 
-  # ---- For the admin pages ---------------------------------------------------
+  def get(self, gid: int) -> Grant:
+    row = self.store.grant(gid)
+    if not row:
+      raise LookupError("That grant no longer exists.")
+    return from_row(row)
 
-  def effective(self, app, host, network, account) -> tuple[str, list[str]]:
-    """What an account gets on a network, in words, and what is wrong with it."""
-    policy = self._owned(app, host)
-    if not policy:
-      return "missing route or owner", []
-    keys = GrantKey(network, account), GrantKey(network)
-    notes = [note for key in keys for note in policy.warnings.get(key, ())]
-    grant = policy.grant_for(keys[0])
-    if not grant:
-      return self._why_none(policy, network), notes
-    if grant.app_account:
-      return f"Sign in as {grant.app_account}", notes
-    return grant.level.value, notes
-
-  def _why_none(self, policy, network) -> str:
-    if not policy.primary:
-      return "Not on the sign-in domain"
-    if policy.paused:
-      return "Paused"
-    if network is Network.INTERNET and not policy.offered:
-      return "Internet off"
-    return "No access"
-
-  def live_state(self, host, locked_down) -> str:
-    policy = self.host(host)
-    if policy.paused:
-      return "Paused"
-    networks = [Network.LAN] if locked_down else list(Network)
-    anyone = [policy.grants.get(GrantKey(n)) for n in networks]
-    if Grant(Level.PASS) in anyone:
-      return "Open"
-    if Grant(Level.API) in anyone:
-      return "App only"
-    return "Protected" if policy.sign_in_helps.intersection(networks) else "Closed"
-
-  # ---- Saving ----------------------------------------------------------------
-
-  def _require_primary(self, app, host):
-    policy = self._owned(app, host)
+  def checked(self, g: Grant, gid: int | None = None) -> Grant:
+    """`g` as it would be saved: as a new grant, or in place of `gid`, which
+    stays with whoever it is for. Raises if it cannot be."""
+    account = g.account if gid is None else self.get(gid).account
+    name = g.app_account if g.level is Level.USER else None
+    g = g._replace(id=gid, account=account, app_account=name)
+    if account is not None and not self.store.domain_account(account):
+      raise ValueError("That domain account no longer exists.")
+    match account is None, g.level:
+      case True, Level.USER:
+        raise ValueError("Only a domain account can be signed in as an app account.")
+      case False, Level.API:
+        raise ValueError("App only is for Anyone. Give a domain account Normal.")
+    policy = self.owned(g.app, g.host)
     if not policy or not policy.primary:
       raise ValueError(
         "Choose a current route on the sign-in domain owned by this app."
       )
-    return policy.route.sign_in
-
-  def grant_account(
-    self, app, host, account, app_account=None, *, scope: Scope = Scope.ANY
-  ):
-    scope = Scope(scope)
-    sign_in = self._require_primary(app, host)
-    if app_account is not None and (problem := account_problem(sign_in, app_account)):
+    if problem := grant_problem(policy.route.sign_in, g):
       raise ValueError(problem)
-    self.store.grant_account(app, host, account, app_account, scope=scope)
+    same = self.store.grant_like(g.app, g.host, account, g.scope)
+    if same and same["id"] != gid:
+      raise ValueError(
+        "There is already a grant to this hostname over that network. Edit that one."
+      )
+    return g
 
-  def set_network(self, app, host, *, scope: Scope, grant: NetworkGrant | None):
-    if grant is not None:
-      sign_in = self._require_primary(app, host)
-      grant = NetworkGrant(grant)
-      if grant == NetworkGrant.API and not supports_api(sign_in):
-        raise ValueError("This route does not declare an API.")
-    self.store.set_network_grant(app, host, scope=scope, grant=grant)
+  def create(self, g: Grant) -> Grant:
+    return self._save(self.checked(g))
+
+  def update(self, gid: int, g: Grant) -> Grant:
+    return self._save(self.checked(g, gid))
+
+  def _save(self, g: Grant) -> Grant:
+    gid = self.store.put_grant(
+      g.id, g.app, g.host, g.account, g.scope, g.level.value, g.app_account
+    )
+    return g._replace(id=gid)
+
+  def delete(self, gid: int) -> Grant:
+    g = self.get(gid)
+    self.store.delete_grant(gid)
+    return g
