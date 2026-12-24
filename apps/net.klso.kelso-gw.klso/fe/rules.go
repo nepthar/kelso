@@ -24,7 +24,6 @@ const (
 	maxRuleText    = 200
 	maxRuleID      = 64
 	lockdownPrefix = "lockdown-"
-	blockedPage    = "This gateway is not accepting this request."
 	previewSample  = 20
 )
 

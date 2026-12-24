@@ -1,8 +1,8 @@
 {% extends "box.html" %}
-{% block title %}Unauthorized · {{ app.name }}{% endblock %}
+{% block title %}Unauthorized{% endblock %}
 {% block heading %}Unauthorized{% endblock %}
 {% block box %}
-<p><b>{{ username }}</b> has not been granted access to <b>{{ app.name }}</b>.</p>
+<p><b>{{ username }}</b> has not been granted access to this page.</p>
 <p class="muted">Whoever runs this gateway can grant it.</p>
 <div class="form-buttons"><a class="btn" href="/">Your apps</a>
   <form method="post" action="/sign-out"><button>Sign out</button></form></div>

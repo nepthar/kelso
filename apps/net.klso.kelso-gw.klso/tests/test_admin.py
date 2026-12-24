@@ -837,11 +837,11 @@ def test_starting_signs_every_admin_out(gateway, admin):
   assert admin.get("/admin/status").headers["location"] == "/admin/sign-in"
 
 
-def test_an_app_with_no_way_in_says_so_on_both_pages(gateway, admin, visitor):
+def test_only_the_admin_sees_why_no_one_can_get_in(gateway, admin, visitor):
   add_mealie(gateway)
   assert "no one can get in" in admin.get("/admin/routes").text
   page = forward_auth(visitor, MEALIE_HOST)
-  assert page.status_code == 403 and "No one can open mealie.example.com" in page.text
+  assert page.status_code == 403 and "Access denied." in page.text
   aid = asyncio.run(gateway.store.add_domain_account("johnny", "", "long enough"))
   grant_account(gateway.policy, "net.klso.mealie", "mealie.example.com", aid, None)
   assert "no one can get in" not in admin.get("/admin/routes").text

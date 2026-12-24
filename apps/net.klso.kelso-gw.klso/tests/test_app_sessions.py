@@ -348,7 +348,8 @@ def test_a_refused_result_is_a_403(gateway, visitor, kelsod):
 
   callback = link(visitor)
 
-  assert callback.status_code == 403 and "no such user" in callback.text
+  assert callback.status_code == 403 and "Could not sign you in." in callback.text
+  assert "no such user" not in callback.text
   assert HOST_COOKIE not in callback.cookies
 
   assert gateway.store.q("SELECT * FROM app_sessions") == []
