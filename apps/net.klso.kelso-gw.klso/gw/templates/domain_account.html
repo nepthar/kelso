@@ -6,7 +6,6 @@
 {% block headnote %}{{ d.name }}{% endblock %}
 {% block toolbar %}
 {% if targets %}{{ add_button() }}{% endif %}
-{{ active_form(d, "/admin/domain-accounts/" ~ d.id, ribbon=true) }}
 {{ delete_form(d, ribbon=true) }}
 {% endblock %}
 {% block content %}
@@ -15,8 +14,8 @@
   <tr><td class="key">Username</td><td class="mono">{{ d.username }}{% if sign_in_domain %}<span class="muted">@{{ sign_in_domain }}</span>{% endif %}</td></tr>
   <tr><td class="key">Name</td><td>{{ d.name }}</td></tr>
   <tr><td class="key">Email</td><td>{{ d.email }}</td></tr>
-  <tr><td class="key">Status</td><td>{% if d.active %}{{ status("active", "ok") }}
-    {% else %}{{ status("deactivated", "danger") }} <span class="sub">cannot sign in</span>{% endif %}</td></tr>
+  <tr><td class="key">Status</td><td><span class="status-toggle">{{ active_form(d, "/admin/domain-accounts/" ~ d.id) }}{% if d.active %}{{ status("active", "ok") }}
+    {% else %}{{ status("deactivated", "danger") }} <span class="sub">cannot sign in</span>{% endif %}</span></td></tr>
   <tr><td class="key">Added</td><td class="mono muted" title="{{ d.created | when }}">{{ d.created | ago }}</td></tr>
   <tr><td class="key">Signed in on</td><td>{{ count(browsers | length, "browser") }}{% for b in browsers %}<div class="sub" title="{{ b.user_agent }}">{{ b.user_agent | browser }} at <span class="mono" data-address>{{ b.address }}</span>, seen {{ b.last_seen | ago }}</div>{% endfor %}</td></tr>
 </tbody></table></div>

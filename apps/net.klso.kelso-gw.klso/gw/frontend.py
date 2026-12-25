@@ -43,6 +43,7 @@ def config_document(
   rules: list[dict],
   lockdowns: dict[str, str],
   carried=lambda name: False,
+  local_subnets: tuple[str, ...] | list[str] = (),
 ) -> dict:
   """`policies` and `revisions` are by host. `carried` is whether the relay may be sent a name: lookups decides."""
   hosts = []
@@ -71,6 +72,8 @@ def config_document(
     ],
     "auth_host": auth_host,
     "direct_internet": direct_internet and not settings.get("internet_off"),
+    "local_off": bool(settings.get("local_off")),
+    "local_subnets": list(local_subnets),
     "hosts": hosts,
     "relay": relay,
     "connectors": [

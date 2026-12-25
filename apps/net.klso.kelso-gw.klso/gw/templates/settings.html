@@ -18,9 +18,9 @@
   <tr><td class="field"><input form="gw-settings" name="session_days" aria-label="Session days" type="number" min="1" value="{{ settings.session_days }}" required></td>
     <td class="muted wrap">Days without a visit before a browser is signed out</td></tr>
   <tr><td class="field"><input form="gw-settings" name="lockdown_minutes" aria-label="Lockdown minutes" type="number" min="1" value="{{ settings.lockdown_minutes }}" required></td>
-    <td class="muted wrap">Minutes an app, or domain account sign-in, stays locked down after too many possible guesses from the internet, unless you lift it on Internet Routes. The LAN is not affected</td></tr>
+    <td class="muted wrap">Minutes an app, or domain account sign-in, stays locked down after too many possible guesses from the internet, unless you lift it on Status. The LAN is not affected</td></tr>
 </tbody></table></div>
-<div class="card-buttons"><button class="default" form="gw-settings">Save</button><span class="muted internet-also">{% if auth_host %}Visitors sign in at <code>{{ auth_host }}</code>. {% endif %}Direct internet is <b>{{ "on" if direct_internet else "off" }}</b>. Change these with <code>auth_subdomain</code>, <code>sign_in_domain</code> and <code>direct_internet</code> in <code>kelso config kelso-gw --edit</code>.</span></div>
+<div class="card-buttons"><button class="default" form="gw-settings">Save</button><span class="muted internet-also">{% if auth_host %}Visitors sign in at <code>{{ auth_host }}</code>. {% endif %}Direct internet is <b>{{ "on" if direct_internet else "off" }}</b>.{% if extra_lan_subnets %} Extra LAN subnets: <code>{{ extra_lan_subnets | join(", ") }}</code>.{% endif %} Change these with <code>auth_subdomain</code>, <code>sign_in_domain</code>, <code>direct_internet</code> and <code>extra_lan_subnets</code> in <code>kelso config kelso-gw --edit</code>.</span></div>
 {% endcall %}
 
 {% call card("Domains", id="domains", note="Names under these reach this gateway's routes") %}
@@ -57,7 +57,7 @@
       {% if not relay_set %}<span class="muted">No relay</span>
       {% elif d.carried %}{{ status("Yes", "ok") }}<span class="sub">{{ count(d.carried, "name") }} carried</span>
       {% elif d.offered %}{{ status("Not yet", "attention") }}<span class="sub">{{ count(d.offered, "name") }} waiting: see Relay</span>
-      {% else %}<span class="muted">No</span><span class="sub">No hostname has Internet on</span>{% endif %}
+      {% else %}<span class="muted">No</span><span class="sub">No hostname has an Internet grant</span>{% endif %}
     </td>
     <td class="act">
       <form method="post" action="/admin/domains/delete" data-confirm="Remove {{ d.name }}? The gateway stops serving names under it and renewing its certificate."><input type="hidden" name="name" value="{{ d.name }}">{{ icon_button("Remove " ~ d.name, "delete-outline", danger=true, submit=true, disabled=d.routes > 0) }}</form>
@@ -104,7 +104,7 @@
 {% if relay_status %}
 <div class="card-body">
   {% if relay_status.connected %}<span title="Connected to {{ relay_status.address }} since {{ relay_since | when }}">{{ status("relay connected", "ok") }}</span>{% elif relay_status.error %}{{ status("not connected", "danger") }}{% else %}{{ status("connecting", "attention") }}{% endif %}
-  {% if not relay_status.names %}· <span class="muted">Nothing is offered to the relay: no app has its Internet switch on.</span>{% endif %}
+  {% if not relay_status.names %}· <span class="muted">Nothing is offered to the relay: no route has an Internet grant.</span>{% endif %}
   {% if relay_status.error %}<div class="sub">{{ relay_status.error }}</div>{% endif %}
   {% for name, problem in relay_problems %}<div class="sub"><b>{{ name }}</b> — {{ problem }}</div>{% endfor %}
 </div>
@@ -129,7 +129,7 @@
 {% endcall %}
 {% endif %}
 
-{% call card("Web gateways", note="Connecting one publishes nothing: each app's Internet switch does") %}
+{% call card("Web gateways", note="Connecting one publishes nothing: Internet grants do") %}
 {% if connectors %}
 <div class="scroll"><table>
   <thead><tr><th>Name</th><th>Cloudflare Tunnel settings</th><th>Added</th><th class="act"></th></tr></thead>
@@ -142,7 +142,7 @@
   {% endfor %}
   </tbody>
 </table></div>
-<p class="card-body muted">Give the tunnel a public hostname for each app with its Internet switch on, and for {{ auth_host }}, or one for each domain's wildcard, such as *.{{ sign_in_domain }}. Under its TLS settings, set Origin Server Name: that name is how this gateway knows the tunnel. If cloudflared runs on another machine or in a container, change Service to the address it reaches this host by.</p>
+<p class="card-body muted">Give the tunnel a public hostname for each app with an Internet grant, and for {{ auth_host }}, or one for each domain's wildcard, such as *.{{ sign_in_domain }}. Under its TLS settings, set Origin Server Name: that name is how this gateway knows the tunnel. If cloudflared runs on another machine or in a container, change Service to the address it reaches this host by.</p>
 {% else %}
 {{ empty("None yet. New web gateway connects a Cloudflare Tunnel.") }}
 {% endif %}

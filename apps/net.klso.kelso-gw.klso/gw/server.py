@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import logging
 import os
+import re
 import signal
 import time
 from dataclasses import dataclass
@@ -49,6 +50,7 @@ class Config:
   # Empty: the first domain added.
   sign_in_domain: str = ""
   direct_internet: bool = False
+  extra_lan_subnets: tuple[str, ...] = ()
   api_token: str = ""
   admin_password: str = ""
   link_key: str = ""
@@ -70,6 +72,13 @@ class Config:
       .rstrip("."),
       direct_internet=os.environ.get("GW_DIRECT_INTERNET", "").strip().lower()
       in ("on", "true", "yes", "1"),
+      extra_lan_subnets=tuple(
+        part
+        for part in re.split(
+          r"[\s,]+", os.environ.get("GW_EXTRA_LAN_SUBNETS", "").strip()
+        )
+        if part
+      ),
       api_token=os.environ.get("GW_API_TOKEN", ""),
       admin_password=os.environ.get("GW_ADMIN_PASSWORD", ""),
       link_key=os.environ.get("GW_LINK_KEY", ""),
@@ -204,6 +213,7 @@ class Gateway:
       rules.active(self.store),
       self.lockdowns.app_deadlines(),
       carried=lambda name: self.lookups.caa(status, name)["state"] == "ok",
+      local_subnets=self.config.extra_lan_subnets,
     )
 
   def _asked(self, desired: dict) -> tuple[dict[str, str], list[str], bool]:

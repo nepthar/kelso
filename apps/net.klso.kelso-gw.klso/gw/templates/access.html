@@ -1,0 +1,134 @@
+{% extends "frame.html" %}
+{% from "macros.html" import count, status_dialog %}
+{% from "shared.html" import card, empty, out, status %}
+{% from "grants.html" import change_dialog %}
+{% set here = "/admin/access" %}
+{% set inet_alerts = matrix | selectattr("cells.internet.alerts") | list | length %}
+{% set inet_warnings = matrix | selectattr("cells.internet.warnings") | list | length %}
+{% set local_label, local_tone = ("off", "danger") if local_off else ("active", "ok") %}
+{% set inet_label, inet_tone = ("off", "danger") if internet_off else (("alert", "danger") if inet_alerts else (("warning", "warning") if inet_warnings else ("active", "ok"))) %}
+{% block headnote %}{{ count(matrix | length, "route") }} · manage grants on <a href="/admin/domain-accounts">Accounts &amp; Grants</a>{% if auth_host %} · sign-in host <span class="mono">{{ auth_host }}</span>{% endif %}{% endblock %}
+{% block content %}
+{% if local_off %}<div class="notice error"><b>Local network access is off.</b> Visitors on your network cannot reach app routes. This admin page stays reachable, and grants are kept for when you turn it back on.</div>{% endif %}
+{% if internet_off %}<div class="notice error"><b>Internet access is off.</b> No one outside your network can reach this gateway. Your network is not affected, and grants are kept for when you turn it back on.</div>{% endif %}
+
+{% call card("Networks", note="Turn a network off to cut off every route on it at once. Grants are kept for when you turn it back on.") %}
+<div class="scroll"><table class="net-table">
+  <thead><tr>
+    <th>Network</th><th>Source addresses</th><th class="net-center">Routes</th><th class="net-center">Status</th><th class="switch-col">Access</th>
+  </tr></thead>
+  <tbody>
+  <tr>
+    <td class="name">Local<span class="sub">Your home or private network</span></td>
+    <td>
+      <div class="net-ranges">
+        {% for cidr in ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10"] %}<span class="net-cidr">{{ cidr }}</span>{% endfor %}
+        {% for cidr in extra_lan_subnets %}<span class="net-cidr">{{ cidr }}</span>{% endfor %}
+      </div>
+      <span class="sub">{% if extra_lan_subnets %}Built-in private ranges plus <code>extra_lan_subnets</code>.{% else %}Built-in private ranges.{% endif %} Add VPN or extra LAN subnets with <code>extra_lan_subnets</code> in <code>kelso config kelso-gw --edit</code>.</span>
+    </td>
+    <td class="net-center">{{ count(net_hosts["lan"] | length, "route") }}</td>
+    <td class="net-center">
+      <button type="button" class="link status-button" data-status-details aria-haspopup="dialog" aria-label="Local: {{ local_label }}">{{ status(local_label, local_tone) }}</button>
+      <template>
+        <header class="card-head"><h2>Local</h2>{{ status(local_label, local_tone) }}</header>
+        <div class="modal-body">
+          {% if local_off %}<p>Local network access is turned off. This admin page stays reachable.</p>{% else %}<p>Direct connections from private LAN addresses{% if extra_lan_subnets %} and configured extra subnets{% endif %} are admitted.</p>{% endif %}
+          {% if extra_lan_subnets %}<p><b>Extra subnets:</b> <span class="mono">{{ extra_lan_subnets | join(", ") }}</span></p>{% endif %}
+          {% if net_hosts["lan"] %}
+          <p><b>Routes with Local grants:</b></p>
+          <ul>{% for h in net_hosts["lan"] %}<li><span class="mono">{{ h.route.host }}</span> — {{ h.who | join(", ") }}{% if h.paused %} (paused){% endif %}</li>{% endfor %}</ul>
+          {% else %}<p>No route has a grant covering Local.</p>{% endif %}
+        </div>
+      </template>
+    </td>
+    <td class="switch-col">
+      <form method="post" action="/admin/access/network"{% if local_off %} data-preview data-title="Enable access from Local" data-go="Enable"{% else %} data-action="Disable access from Local" data-confirm="This will cut off anyone on your local network from accessing app routes right away. This admin page stays reachable. Are you sure?"{% endif %}>
+        <input type="hidden" name="network" value="lan"><input type="hidden" name="off" value="{{ 0 if local_off else 1 }}">
+        <button class="switch" role="switch" aria-checked="{{ 'false' if local_off else 'true' }}" aria-label="Local network access" title="{{ 'Turn on' if local_off else 'Turn off' }}"></button>
+      </form>
+    </td>
+  </tr>
+  <tr>
+    <td class="name">Internet<span class="sub">Visitors from outside your network</span></td>
+    <td>
+      <div class="net-ranges"><span class="net-cidr">0.0.0.0/0</span><span class="net-cidr">::/0</span></div>
+      <span class="sub">Everything not in Local, plus relay and web gateway traffic. Relay and firewall status are on <a href="/admin/status">Status</a>.</span>
+    </td>
+    <td class="net-center">{{ count(net_hosts["internet"] | length, "route") }}</td>
+    <td class="net-center">
+      <button type="button" class="link status-button" data-status-details aria-haspopup="dialog" aria-label="Internet: {{ inet_label }}">{{ status(inet_label, inet_tone) }}</button>
+      <template>
+        <header class="card-head"><h2>Internet</h2>{{ status(inet_label, inet_tone) }}</header>
+        <div class="modal-body">
+          {% if internet_off %}<p>Internet access is turned off for the whole gateway.</p>{% else %}<p>Routes with at least one active Internet grant are offered to visitors from outside your network.</p>{% endif %}
+          {% if net_hosts["internet"] %}
+          <p><b>Routes with Internet grants:</b></p>
+          <ul>{% for h in net_hosts["internet"] %}<li><span class="mono">{{ h.route.host }}</span> — {{ h.who | join(", ") }}{% if h.paused %} (paused){% endif %}</li>{% endfor %}</ul>
+          {% else %}<p>No route has a grant covering Internet.</p>{% endif %}
+          <p><a href="/admin/status">View relay and firewall status</a> · <a href="/admin/settings">Gateway settings</a></p>
+        </div>
+      </template>
+    </td>
+    <td class="switch-col">
+      <form method="post" action="/admin/access/network"{% if internet_off %} data-preview data-title="Enable access from Internet" data-go="Enable"{% else %} data-action="Disable access from Internet" data-confirm="This will cut off anyone (including current users) from accessing your gateway through the internet right away. Are you sure?"{% endif %}>
+        <input type="hidden" name="network" value="internet"><input type="hidden" name="off" value="{{ 0 if internet_off else 1 }}">
+        <button class="switch" role="switch" aria-checked="{{ 'false' if internet_off else 'true' }}" aria-label="Internet access" title="{{ 'Turn on' if internet_off else 'Turn off' }}"></button>
+      </form>
+    </td>
+  </tr>
+  </tbody>
+</table></div>
+{% endcall %}
+
+{% call card("Access matrix", note="Effective access per route and network. Point at a status to see who can connect, or click for details.") %}
+{% if matrix %}
+<div class="scroll"><table class="matrix-table">
+  <thead><tr>
+    <th>App</th><th>Host</th><th class="net-col">Local</th><th class="net-col">Internet</th>
+  </tr></thead>
+  <tbody>
+  {% for row in matrix %}
+  <tr>
+    <td class="name"><img class="app-icon" src="/admin/icons/{{ row.app.id | urlencode }}" alt="">{{ row.app.name }}{% if not row.app.own_subdomain %}<span class="sub">{{ row.app.id }}</span>{% endif %}</td>
+    <td class="hosts">{{ out("https://" ~ row.route.host ~ "/", row.route.host) }}</td>
+    {% for net_key, net_name in [("lan", "Local"), ("internet", "Internet")] %}
+    {% set cell = row.cells[net_key] %}
+    <td class="net-col">
+      <button type="button" class="link status-button" data-status-details data-tip="{{ cell.hover }}" aria-haspopup="dialog" aria-label="{{ row.route.host }} on {{ net_name }}: {{ cell.label }}">{{ status(cell.label, cell.tone) }}</button>
+      <template>
+        <header class="card-head"><h2>{{ row.route.host }} · {{ net_name }}</h2>{{ status(cell.label, cell.tone) }}</header>
+        <div class="modal-body">
+          {% for message in cell.alerts %}<p>{{ message }}</p>{% endfor %}
+          {% for message in cell.warnings %}<p>{{ message }}</p>{% endfor %}
+          {% if cell.reached %}<p>Open to {{ cell.reached | join(", ") }}.</p>{% endif %}
+          {% if cell.who %}
+          <p><b>Who has access:</b></p>
+          <ul>{% for w in cell.who %}<li><a href="{{ w.href }}">{{ w.detail }}</a></li>{% endfor %}</ul>
+          {% else %}
+          <p>No grants cover this route on {{ net_name }}.</p>
+          {% endif %}
+          <p><a href="/admin/domain-accounts">Manage grants on Accounts &amp; Grants</a>{% if row.paused %} · <a href="/admin/routes">Resume on Routes</a>{% endif %}</p>
+        </div>
+      </template>
+    </td>
+    {% endfor %}
+  </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% else %}
+{{ empty("No routes yet.") }}
+{% endif %}
+{% endcall %}
+<div id="matrix-tip" role="tooltip" aria-hidden="true"></div>
+{% endblock %}
+
+{% block dialogs %}
+{{ status_dialog() }}
+{{ change_dialog() }}
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="{{ asset('js/change.js') }}"></script>
+{% endblock %}

@@ -97,10 +97,12 @@ class HostPolicy:
   # On the sign-in domain. Nothing else is served.
   primary: bool = True
   paused: bool = False
-  # The internet may reach it, if only to hear that no one can open it.
+  local_off: bool = False
+  internet_off: bool = False
+  # The internet may reach it: has an active Internet grant, and Internet is on.
   offered: bool = False
   # The grant that applies to each, as the route can honor it. Empty for a
-  # network that is closed: paused, or not offered to it.
+  # network that is closed: paused, or turned off.
   grants: dict[GrantKey, Grant] = field(default_factory=dict)
   # The networks where some domain account has a grant.
   sign_in_helps: frozenset[Network] = frozenset()
@@ -239,6 +241,7 @@ def host_policy(
   access: Access,
   grants: Iterable[Grant] = (),
   *,
+  local_off: bool = False,
   internet_off: bool = False,
 ) -> HostPolicy:
   """`grants` are those for this app and host, Anyone's and active accounts'."""
@@ -246,9 +249,14 @@ def host_policy(
   for g in grants:
     by_visitor[g.account].append(g)
 
-  offered = access.internet and not internet_off
+  has_internet = any(
+    gives(route.sign_in, strongest(covering))
+    for theirs in by_visitor.values()
+    if (covering := covers(theirs, Network.INTERNET))
+  )
+  offered = has_internet and not internet_off
   open_on = {
-    Network.LAN: not access.paused,
+    Network.LAN: not access.paused and not local_off,
     Network.INTERNET: not access.paused and offered,
   }
   counting: dict[GrantKey, Grant] = {}
@@ -264,6 +272,8 @@ def host_policy(
     app,
     route,
     paused=access.paused,
+    local_off=local_off,
+    internet_off=internet_off,
     offered=offered,
     grants=counting,
     sign_in_helps=sign_in_helps,

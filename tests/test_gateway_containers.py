@@ -30,6 +30,7 @@ CONFIG = {
   "auth_subdomain": "home",
   "sign_in_domain": "",
   "direct_internet": "off",
+  "extra_lan_subnets": "",
   "dns_provider": "cloudflare",
   "acme_email": "",
   "acme_ca": "",
@@ -247,13 +248,24 @@ def test_a_gateway_and_relay_serve_home_and_the_internet(tmp_path, request):
     grant = {"app": f"net.klso.{app}", "host": f"{app}.example.com", "scope": network}
     answer = w.admin.post(f"{w.admin_url}/api/grants", json=grant | {"level": "pass"})
     assert answer.ok, f"{grant}: {answer.status_code} {answer.text}"
-  for app in ("open", "gated"):
-    w.post(
-      "/admin/routes/internet",
-      app=f"net.klso.{app}",
-      host=f"{app}.example.com",
-      internet=1,
-    )
+  created = w.admin.post(
+    f"{w.admin_url}/admin/domain-accounts",
+    data={"username": "alice", "name": "Alice"},
+    allow_redirects=False,
+  )
+  assert created.status_code == 303
+  aid = int(created.headers["location"].rsplit("/", 1)[1])
+  answer = w.admin.post(
+    f"{w.admin_url}/api/grants",
+    json={
+      "app": "net.klso.gated",
+      "host": "gated.example.com",
+      "account": aid,
+      "scope": "internet",
+      "level": "pass",
+    },
+  )
+  assert answer.ok, f"gated: {answer.status_code} {answer.text}"
 
   w.kelso.register_route(
     RouteSpec(AppID("net.klso.open"), 8080, "kiosk-open", "example.com", name="kiosk")
@@ -280,7 +292,7 @@ def test_a_gateway_and_relay_serve_home_and_the_internet(tmp_path, request):
   code, _, body = w.visit("stranger", "open.example.com")
   # A private address from the relay never reaches an app, which might trust it.
   assert json.loads(body)["headers"]["X-Forwarded-For"] == "192.0.0.8"
-  assert w.status("stranger", "gated.example.com") == 403
+  assert w.status("stranger", "gated.example.com") == 401
   assert w.status("stranger", "lan.example.com") == 0
   code, headers, _ = w.visit("stranger", "open.example.com", "/a", port=80)
   assert code in (301, 302, 308)

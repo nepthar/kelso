@@ -331,7 +331,10 @@ func (f *Frontend) swap(rt *routing) {
 func (rt *routing) admits(v *visit) bool {
 	switch {
 	case v.via == "direct":
-		return v.origin == "lan" || rt.directInternet
+		if v.origin == "lan" {
+			return !rt.localOff
+		}
+		return rt.directInternet
 	case v.via == "web":
 		return rt.connectors[v.sni] != nil && rt.offered[v.host]
 	}
@@ -387,7 +390,7 @@ func (f *Frontend) newVisit(r *http.Request, rt *routing) *visit {
 			}
 		}
 	default:
-		v.origin = f.origin(v.peer, r.Header)
+		v.origin = f.origin(v.peer, r.Header, rt)
 	}
 	v.known = v.origin == "internet" && (v.via != "direct" || f.attributable(v.peer))
 	return v
@@ -449,14 +452,17 @@ var frontProxyHeaders = map[string]bool{
 	"forwarded": true, "via": true, "x-forwarded-for": true, "x-real-ip": true,
 }
 
-// origin is "lan" only for a connection from a private, loopback or
-// link-local address that is not the container's gateway (where Docker's port
-// mapping makes every visitor appear) and that carries no sign of a proxy.
-func (f *Frontend) origin(peer netip.Addr, h http.Header) string {
+// origin is "lan" only for a connection from a private, loopback, link-local
+// or configured local address that is not the container's gateway (where
+// Docker's port mapping makes every visitor appear) and that carries no sign
+// of a proxy.
+func (f *Frontend) origin(peer netip.Addr, h http.Header, rt *routing) string {
 	if f.gateways == nil || f.gateways[peer] {
 		return "internet"
 	}
-	if !peer.IsPrivate() && !peer.IsLoopback() && !peer.IsLinkLocalUnicast() {
+	local := peer.IsPrivate() || peer.IsLoopback() || peer.IsLinkLocalUnicast() ||
+		rt != nil && slices.ContainsFunc(rt.localSubnets, func(p netip.Prefix) bool { return p.Contains(peer) })
+	if !local {
 		return "internet"
 	}
 	for k := range h {

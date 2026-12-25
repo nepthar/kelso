@@ -1,9 +1,9 @@
-{% from "macros.html" import count, internet_card %}
+{% from "macros.html" import count, internet_card, turned_away_card %}
 {% from "shared.html" import card, empty, notice, status %}
 {% if frontend.error %}{{ notice(frontend.error, kind="error") }}{% endif %}
 {% if frontend.unreachable or not frontend.status %}{{ notice(frontend.unreachable or "The frontend has not answered yet.", kind="error") }}{% endif %}
 {% if sign_in_problem %}{{ notice(sign_in_problem, kind="error") }}{% endif %}
-{% if lockdowns %}<div class="notice">{{ status(count(lockdowns, "lockdown"), "danger") }} <a href="/admin/web-routes">Review Internet Routes</a></div>{% endif %}
+{% if lockdowns %}<div class="notice">{{ status(count(lockdowns | length, "lockdown"), "danger") }} <a href="#lockdowns">Review lockdowns</a></div>{% endif %}
 {% if broken %}<div class="notice">{{ status(count(broken | length, "grant") ~ " giving less than saved", "warning") }}
   <ul>{% for host, account, who, note in broken %}<li><a href="/admin/domain-accounts/{{ "anyone" if account is none else account }}">{{ who }}</a> on {{ host }}: {{ note }}</li>{% endfor %}</ul></div>{% endif %}
 {% if orphaned %}<div class="notice">{{ status("Domain accounts have grants for " ~ count(orphaned | length, "hostname") ~ " with no route", "attention") }}
@@ -11,6 +11,17 @@
 {% set certs = frontend.status.certificates if frontend.status else [] %}
 {% set issues = (certs | rejectattr("ready") | list | length) + (certs | selectattr("ready") | selectattr("error") | list | length) %}
 {% if issues %}<a class="notice" href="#certificates">{{ count(issues, "certificate") }} needing attention</a>{% endif %}
+{% set live_internet = None if frontend.unreachable or not frontend.status else internet %}
+{% if live_internet %}
+{% call card("Traffic", note="Last minute") %}
+<dl class="vitals">
+  <div><dt>Requests/sec</dt><dd>{{ "%.2f" | format(minute.requests / 60) }}</dd></div>
+  <div><dt>Throttled</dt><dd{% if minute.throttled %} class="caution"{% endif %}>{{ minute.throttled }}</dd></div>
+  <div><dt>5xx errors</dt><dd{% if minute.errors %} class="bad"{% endif %}>{{ minute.errors }}{% if minute.errors %} <small>{{ "%.1f%%" | format(100 * minute.errors / minute.requests) }}</small>{% endif %}</dd></div>
+</dl>
+{% endcall %}
+<div class="pair">{{ internet_card(live_internet, full=true, web_gateways=web_gateways, direct=direct_internet) }}{{ turned_away_card(live_internet) }}</div>
+{% else %}
 <div class="overview">
 {% call card("Traffic", note="Last minute") %}
 <dl class="vitals">
@@ -19,8 +30,22 @@
   <div><dt>5xx errors</dt><dd{% if minute.errors %} class="bad"{% endif %}>{{ minute.errors }}{% if minute.errors %} <small>{{ "%.1f%%" | format(100 * minute.errors / minute.requests) }}</small>{% endif %}</dd></div>
 </dl>
 {% endcall %}
-{{ internet_card(None if frontend.unreachable or not frontend.status else internet) }}
+{{ internet_card(None, full=true, web_gateways=web_gateways, direct=direct_internet) }}
 </div>
+{% endif %}
+{% if lockdowns %}
+{% call card("Locked down", id="lockdowns", note="Closed to the internet after too many possible guesses from it. The LAN is not affected.") %}
+<div class="scroll"><table>
+  <tbody>
+  {% for key, (name, minutes) in lockdowns.items() %}
+  <tr><td class="name">{{ name }}</td><td class="muted">{{ minutes }} more minute{{ "" if minutes == 1 else "s" }}</td>
+    <td class="act"><form method="post" action="/admin/lockdowns/lift"><input type="hidden" name="key" value="{{ key }}"><button>Lift</button></form></td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+<div class="card-buttons"><a href="/admin/live?show=denied">See the denied requests</a></div>
+{% endcall %}
+{% endif %}
 {% call card("Visitor sessions", note=count(sessions | length, "browser")) %}
 {% if sessions %}
 <div id="scroll-visitors" class="scroll"><table>

@@ -25,6 +25,8 @@ def test_startup_with_no_apps_sends_the_sign_in_host_and_direct_internet_off(
     "domains": [{"name": "example.com", "dns_token": "test-dns-token"}],
     "auth_host": "home.example.com",
     "direct_internet": False,
+    "local_off": False,
+    "local_subnets": [],
     "hosts": [],
     "relay": None,
     "connectors": [],
@@ -35,7 +37,9 @@ def test_startup_with_no_apps_sends_the_sign_in_host_and_direct_internet_off(
 
 def test_a_public_hostname_still_checks_for_a_browser_identity(gateway, fake_frontend):
   add_wiki(gateway, auth=False)
-  gateway.store.set_internet("net.klso.wiki", "wiki.example.com", True)
+  set_network(
+    gateway.policy, "net.klso.wiki", "wiki.example.com", scope="internet", grant="pass"
+  )
   asyncio.run(gateway.push())
   assert hosts(fake_frontend)["wiki.example.com"] == {
     "host": "wiki.example.com",
@@ -53,9 +57,9 @@ def test_a_public_hostname_still_checks_for_a_browser_identity(gateway, fake_fro
   "sign_in",
   [None, {"kind": None, "login_paths": ["/login"]}],
 )
-@pytest.mark.parametrize("internet", [True, False])
+@pytest.mark.parametrize("scope", ["any", "lan"])
 def test_the_controller_sees_every_path_even_without_login_paths(
-  gateway, fake_frontend, sign_in, internet
+  gateway, fake_frontend, sign_in, scope
 ):
   gateway.store.put_route(
     "wiki.example.com",
@@ -68,12 +72,15 @@ def test_the_controller_sees_every_path_even_without_login_paths(
     "kelso",
   )
   set_network(
-    gateway.policy, "net.klso.wiki", "wiki.example.com", scope="lan", grant="pass"
+    gateway.policy, "net.klso.wiki", "wiki.example.com", scope=scope, grant="pass"
   )
-  gateway.store.set_internet("net.klso.wiki", "wiki.example.com", internet)
   asyncio.run(gateway.push())
   wiki = hosts(fake_frontend)["wiki.example.com"]
-  assert (wiki["blocked"], wiki["take"]) == (False, [])
+  assert (wiki["blocked"], wiki["take"], wiki["internet"]) == (
+    False,
+    [],
+    scope == "any",
+  )
 
 
 @pytest.mark.parametrize("auth", [True, False])
@@ -81,7 +88,6 @@ def test_an_app_takes_its_sign_in_headers_only_from_the_gateway(
   gateway, fake_frontend, auth
 ):
   add_mealie(gateway, auth=auth)
-  gateway.store.set_internet("net.klso.mealie", "mealie.example.com", True)
   asyncio.run(gateway.push())
   mealie = hosts(fake_frontend)["mealie.example.com"]
   assert mealie["upstream"] == "http://host.docker.internal:41003"
@@ -350,8 +356,10 @@ def test_config_from_env_reads_the_sign_in_domain_and_direct_internet(
 ):
   monkeypatch.setenv("GW_SIGN_IN_DOMAIN", " Example.COM. ")
   monkeypatch.setenv("GW_DIRECT_INTERNET", value)
+  monkeypatch.setenv("GW_EXTRA_LAN_SUBNETS", " 100.64.0.0/10, fd7a:115c:a1e0::/48 \n")
   cfg = server.Config.from_env()
   assert cfg.sign_in_domain == "example.com" and cfg.direct_internet is on
+  assert cfg.extra_lan_subnets == ("100.64.0.0/10", "fd7a:115c:a1e0::/48")
 
 
 @pytest.mark.parametrize(

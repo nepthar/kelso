@@ -127,10 +127,7 @@ still answered through kelso-gw on that host.
   hand, starts with no grant, and no one gets in.
 - **The gateway serves no app to the internet until you say so.** A visitor
   from the internet who connects straight to the host gets `403` from every
-  name until you set `direct_internet` to `on` in `kelso config kelso-gw --edit`. Each hostname
-  also has a switch on Internet Routes, off at first. It lets in only those
-  with a grant for Internet or Any network, and shows who they are before you
-  turn it on. Anyone with Normal there means every page of that hostname is as
+  name until you set `direct_internet` to `on` in `kelso config kelso-gw --edit`. A hostname is offered to the internet only when at least one active grant covers Internet or Any network (and Internet is on in Access), and every grant change previews who gains or loses access before you save it. Anyone with Normal there means every page of that hostname is as
   safe as the app's own sign-in. App only opens the paths the app declares,
   and the rest to a client carrying a token the app vouches for.
 - **Every request to an app passes through the gateway service.** It sees the

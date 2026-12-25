@@ -58,6 +58,7 @@ GRANTS = [account(JORDAN, "Jordan"), account(PAT)]
 def make(
   grants=GRANTS,
   sign_in=SIGN_IN,
+  local_off=False,
   internet_off=False,
   lan_grant=None,
   internet_grant=None,
@@ -69,8 +70,10 @@ def make(
   stored = apps.SignIn.stored(sign_in)
   route = apps.Route(HOST, "main", "", "http://localhost:1", "kelso", stored)
   app = apps.App(APP, {HOST: route})
-  access = Access(**{"internet": True, **access})
-  return host_policy(app, route, access, grants, internet_off=internet_off)
+  access = Access(**access)
+  return host_policy(
+    app, route, access, grants, local_off=local_off, internet_off=internet_off
+  )
 
 
 def signed_in(app_account):
@@ -162,7 +165,8 @@ def test_sign_in_is_offered_only_where_an_account_has_a_grant():
   "policy, lan, internet",
   [
     (make(paused=True), 403, 403),
-    (make(internet=False), 200, 403),
+    (make([account(JORDAN, None, Scope.LAN)]), 200, 403),
+    (make(local_off=True), 403, 200),
     (make(internet_off=True), 200, 403),
     (make([]), 403, 403),
   ],
@@ -250,19 +254,21 @@ def test_every_change_rebuilds_the_policy(media):
   set_network(policy, APP, HOST, scope="lan", grant=API)
   store.connect()
   assert visit() == signed_in("Jordan")
+  assert visit(NET) == signed_in("Jordan")
   store.set_paused(APP, HOST, True)
   assert visit().code == 403
   store.set_paused(APP, HOST, False)
-  assert visit(NET).code == 403
-  store.set_internet(APP, HOST, True)
-  assert visit(NET) == signed_in("Jordan")
+  store.set_setting("local_off", "1")
+  assert visit().code == 403 and visit(NET) == signed_in("Jordan")
+  store.set_setting("local_off", "")
   store.set_setting("internet_off", "1")
-  assert visit(NET).code == 403
+  assert visit(NET).code == 403 and visit() == signed_in("Jordan")
   store.set_setting("internet_off", "")
   store.set_active(aid, False)
   assert GrantKey(LAN, aid) not in policy.host(HOST).grants
+  assert not policy.host(HOST).offered
   store.set_active(aid, True)
-  assert visit() == signed_in("Jordan")
+  assert visit() == signed_in("Jordan") and policy.host(HOST).offered
   revoke_account(policy, APP, HOST, aid)
   assert visit().code == 403 and visit(uri="/info") == CLIENT
   set_network(policy, APP, HOST, scope="lan", grant=PASS)
@@ -340,7 +346,6 @@ def test_a_warm_request_makes_no_queries(media):
 def test_a_test_says_what_the_operation_gives(media, scope, for_anyone, op):
   policy, store, aid = media
   view = GrantView(policy)
-  store.set_internet(APP, HOST, True)
   set_network(policy, APP, HOST, scope="any", grant=API)
   grant_account(policy, APP, HOST, aid, "Jordan")
   who = None if for_anyone else aid
@@ -387,10 +392,23 @@ def test_a_saved_grant_says_whether_it_does_what_it_says(media):
     return {row.grant.scope: (row.state.label, row.state.note) for row in rows}
 
   grant_account(policy, APP, HOST, aid, "Jordan")
-  waits = "once its Internet switch is on."
-  assert states() == {"any": ("ok", f"Works from the internet {waits}")}
-  store.set_internet(APP, HOST, True)
   assert states() == {"any": ("ok", "")}
+  store.set_setting("internet_off", "1")
+  assert states() == {
+    "any": (
+      "ok",
+      "Works from the internet once Internet access is enabled.",
+    )
+  }
+  store.set_setting("internet_off", "")
+  store.set_setting("local_off", "1")
+  assert states() == {
+    "any": (
+      "ok",
+      "Works from the local network once Local access is enabled.",
+    )
+  }
+  store.set_setting("local_off", "")
 
   register(store, sign_in={**SIGN_IN, "accounts": ["Jordan", "Pat"]})
   # One network's app account replaces the other only there.

@@ -2,8 +2,7 @@
   `div.card-body`. -#}
 {% from "shared.html" import card, empty, icon_button, status, notice, out %}
 
-{#- Visitors from the internet, from admin._internet: `i` is none with no relay.
-  `full` is Internet Routes' card; Status gets the short one. -#}
+{#- Visitors from the internet, from admin._internet: `i` is none with no relay. -#}
 {% macro internet_card(i, full=false, web_gateways=[], direct=false) -%}
 {% call card("Internet", note="Visitors from outside your network" if full else "") %}
 {% if i %}
@@ -11,7 +10,7 @@
   <div class="internet-state">
     <span>{{ status(i.state, i.tone) }}</span>
     {% if i.why %}<div class="sub">{{ i.why }}</div>{% endif %}
-    {% if i.offered %}<div class="sub">{% if full %}{{ i.served }} of {{ i.offered }} hosts served{% if i.served < i.offered %} {{ status((i.offered - i.served) ~ " need attention", "warning") }}{% endif %}{% else %}<a class="sub" href="/admin/web-routes">{{ i.served }} of {{ i.offered }} hosts served</a>{% endif %}</div>{% endif %}
+    {% if i.offered %}<div class="sub"><a class="sub" href="/admin/access">{{ i.served }} of {{ i.offered }} hosts served</a>{% if full and i.served < i.offered %} {{ status((i.offered - i.served) ~ " need attention", "warning") }}{% endif %}</div>{% endif %}
   </div>
   {% if full %}
   <dl class="tally where">
@@ -73,13 +72,12 @@
 <button class="ribbon{{ ' danger' if danger }}">{{ glyph(icon) }}<span>{{ label }}</span></button>
 {%- endmacro %}
 
-{#- Deactivates or activates a domain account. `back` is the page to return to;
-  `ribbon` draws it for the toolbar. -#}
-{% macro active_form(d, back="", ribbon=false) -%}
-<form method="post" action="/admin/domain-accounts/{{ d.id }}/active"{% if d.active %} data-confirm="Deactivate {{ d.username }}? Their browsers are signed out and they cannot sign in until you activate them again. Their grants are kept."{% endif %}>
+{#- Deactivates or activates a domain account. `back` is the page to return to. -#}
+{% macro active_form(d, back="") -%}
+<form method="post" action="/admin/domain-accounts/{{ d.id }}/active"{% if d.active %} data-action="Deactivate" data-confirm="Deactivate {{ d.username }}? Their browsers are signed out and they cannot sign in until you activate them again. Their grants are kept."{% endif %}>
   <input type="hidden" name="active" value="{{ 0 if d.active else 1 }}"><input type="hidden" name="back" value="{{ back }}">
   {% set label = "Deactivate" if d.active else "Activate" %}
-  {% if ribbon %}{{ glyph_button(label, "user-off" if d.active else "user-on") }}{% else %}{{ icon_button(label, "pause" if d.active else "play", submit=true) }}{% endif %}
+  <button class="switch" role="switch" aria-checked="{{ 'true' if d.active else 'false' }}" aria-label="{{ label }} {{ d.username }}" title="{{ label }}"></button>
 </form>
 {%- endmacro %}
 

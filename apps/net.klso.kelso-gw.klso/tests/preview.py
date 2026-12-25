@@ -40,6 +40,7 @@ cfg = Config(
   instance_id="beef",
   app_id="net.klso.kelso-gw",
   dev_mode=True,
+  extra_lan_subnets=("100.64.0.0/10", "fd7a:115c:a1e0::/48"),
 )
 db.migrate(cfg.db_path)
 fake = FakeFrontend()
@@ -165,10 +166,6 @@ set_network(
   gw.policy, "route:tv.media", "tv.media.example.com", scope="lan", grant="pass"
 )
 store.set_paused("sh.parker.notes", "admin-notes.example.com", True)
-# No frontend says where a visitor is, so every one is from the internet.
-store.set_internet("net.klso.mealie", "mealie.example.com", True)
-store.set_internet("net.klso.jellyfin", "jellyfin.example.com", True)
-store.set_internet("net.klso.immich", "photos.example.com", True)
 store.set_host_token("preview-token")
 store.set_setting("relay_address", "relay.example.net:43010")
 store.add_connector("cloudflare")
@@ -195,23 +192,35 @@ grant_account(gw.policy, "net.klso.jellyfin", "jellyfin.example.com", johnny, "f
 grant_account(
   gw.policy, "net.klso.immich", "photos.example.com", johnny, None, scope="lan"
 )
-grant_account(gw.policy, "sh.parker.notes", "notes.example.com", johnny, None)
-grant_account(gw.policy, "net.klso.demo-media", "media.example.com", johnny, None)
-grant_account(gw.policy, "net.klso.paperless", "paperless.example.com", johnny, "admin")
+grant_account(
+  gw.policy, "sh.parker.notes", "notes.example.com", johnny, None, scope="lan"
+)
+grant_account(
+  gw.policy, "net.klso.demo-media", "media.example.com", johnny, None, scope="lan"
+)
+grant_account(
+  gw.policy, "net.klso.paperless", "paperless.example.com", johnny, "admin", scope="lan"
+)
 grant_account(gw.policy, "net.klso.mealie", "mealie.example.com", maria, "family")
-grant_account(gw.policy, "sh.parker.notes", "notes.example.com", maria, None)
-# What Status and Local Routes point at: a hostname another app took, one whose
+grant_account(
+  gw.policy, "sh.parker.notes", "notes.example.com", maria, None, scope="lan"
+)
+# What Status and Routes point at: a hostname another app took, one whose
 # app is stopped, and an app account the app no longer has.
 route("wiki", "org.example.old-wiki")
-grant_account(gw.policy, "org.example.old-wiki", "wiki.example.com", maria, None)
+grant_account(
+  gw.policy, "org.example.old-wiki", "wiki.example.com", maria, None, scope="lan"
+)
 store.delete_route("wiki.example.com")
 route("wiki", "org.example.wiki")
 route("chess", "org.example.chess")
-grant_account(gw.policy, "org.example.chess", "chess.example.com", johnny, None)
+grant_account(
+  gw.policy, "org.example.chess", "chess.example.com", johnny, None, scope="lan"
+)
 store.delete_route("chess.example.com")
 route("paperless", "net.klso.paperless", MEALIE | {"accounts": ["archivist"]})
 set_network(
-  gw.policy, "net.klso.demo-media", "media.example.com", scope="any", grant="pass"
+  gw.policy, "net.klso.demo-media", "media.example.com", scope="lan", grant="pass"
 )
 _, phone = store.new_visitor_session("203.0.113.9", ANDROID, johnny)
 store.q(

@@ -449,8 +449,32 @@ func TestOrigin(t *testing.T) {
 			h[c.header] = []string{"1"}
 		}
 		peer := peerAddr(netip.AddrPortFrom(netip.MustParseAddr(c.peer), 1).String())
-		if got := f.origin(peer, h); got != c.want {
+		if got := f.origin(peer, h, nil); got != c.want {
 			t.Errorf("%s with %q: %s, want %s", c.peer, c.header, got, c.want)
+		}
+	}
+	rt := &routing{localSubnets: []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("2001:db8:42::/48")}}
+	for _, c := range []struct {
+		peer     string
+		gateways map[netip.Addr]bool
+		header   string
+		want     string
+	}{
+		{"100.64.1.5", gateways, "", "lan"},
+		{"2001:db8:42::9", gateways, "", "lan"},
+		{"100.64.1.5", gateways, "X-Forwarded-For", "internet"},
+		{"100.64.1.5", map[netip.Addr]bool{netip.MustParseAddr("100.64.1.5"): true}, "", "internet"},
+		{"100.64.1.5", nil, "", "internet"},
+		{"203.0.113.9", gateways, "", "internet"},
+	} {
+		f := &Frontend{gateways: c.gateways}
+		h := http.Header{}
+		if c.header != "" {
+			h[c.header] = []string{"1"}
+		}
+		peer := peerAddr(netip.AddrPortFrom(netip.MustParseAddr(c.peer), 1).String())
+		if got := f.origin(peer, h, rt); got != c.want {
+			t.Errorf("extra local %s with %q: %s, want %s", c.peer, c.header, got, c.want)
 		}
 	}
 	for _, c := range []struct {
@@ -933,6 +957,9 @@ func TestConfigValidation(t *testing.T) {
 			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, AddressHeader: "CF-Connecting-IP"}, {Name: "cf", ServerName: "x" + serverName, AddressHeader: "CF-Connecting-IP"}}
 		}), "more than once"},
 		{edit(func(c *configDoc) {
+			c.LocalSubnets = []string{"not-a-cidr"}
+		}), "local_subnets"},
+		{edit(func(c *configDoc) {
 			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, AddressHeader: "CF Connecting IP"}}
 		}), "not a header name"},
 		{edit(func(c *configDoc) {
@@ -968,6 +995,7 @@ func TestConfigValidation(t *testing.T) {
 		t.Errorf("a refused config replaced revision 1: %v", status["revision"])
 	}
 	if code, body := h.push(edit(func(c *configDoc) {
+		c.LocalSubnets = []string{"100.64.0.0/10", "fd7a:115c:a1e0::/48"}
 		c.Hosts[3].Upstream = ""
 		c.Relay = &relayConfig{relayDoc: relayDoc{Address: "relay.example.net:4443", Key: relayKey}}
 		c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, AddressHeader: "CF-Connecting-IP"}}

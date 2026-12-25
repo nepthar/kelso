@@ -706,7 +706,6 @@ def test_switch_networks_does_not_carry_the_other_app_identity(
 ):
   aid = add_johnny(gateway)
   grant_account(gateway.policy, STORAGE, HOST, aid, "bob", scope="lan")
-  gateway.store.set_internet(STORAGE, HOST, True)
   kelsod["start"]["session_token"] = "bob-token"
   old = link(visitor)
   assert starts(kelsod)[0]["app_account"] == "bob"

@@ -231,9 +231,9 @@ STALLED = ("Stalled, or cut off", "Connected, then sent nothing in time.")
 
 
 def _internet(known: dict, settings: dict, graph, day, active_rules) -> dict | None:
-  """What Internet Routes and Status say of visitors from the internet, from
-  `known`, the frontend's status, or {} when it has not answered. `day` is
-  metrics.day. None when no relay is set."""
+  """What Status says of visitors from the internet, from `known`, the frontend's
+  status, or {} when it has not answered. `day` is metrics.day. None when no
+  relay is set."""
   if not settings.get("relay_address"):
     return None
   relay = known.get("relay") or {}
@@ -255,7 +255,7 @@ def _internet(known: dict, settings: dict, graph, day, active_rules) -> dict | N
     )
     why = relay.get("error") or ""
   elif closing:
-    state, tone, why = "Closed", "attention", "No host has its Internet switch on."
+    state, tone, why = "Closed", "attention", "No host has an Internet grant."
   else:
     state, tone, why = "Open", "ok", ""
   away = {label: [0, hint] for label, hint in (TURNED_AWAY["full"], STALLED)}
@@ -440,13 +440,19 @@ def build_admin(gw) -> FastAPI:
   async def admin_status(request: Request):
     partial = request.url.path.endswith("/now")
     now = time.time()
+    loaded_apps = routes.loaded()
     return _admin_page(
       request,
       "status_now.html" if partial else "status.html",
       title="Status",
       frontend=gw.frontend,
       internet=_internet_now(now),
-      lockdowns=len(gw.lockdowns.locked()),
+      web_gateways=[c["name"] for c in store.connectors()],
+      direct_internet=cfg.direct_internet,
+      lockdowns={
+        key: (_lockdown_name(key, loaded_apps), math.ceil(left / 60))
+        for key, left in gw.lockdowns.locked().items()
+      },
       sessions=store.visitor_sessions(),
       checked=[
         (c, app) for c in gw.checks.clients() if (app := routes.by_host(c.host))
@@ -701,43 +707,56 @@ def build_admin(gw) -> FastAPI:
   def _kelso_makers(tokens):
     return {"kelso"} | {t["name"] for t in tokens if t["address"]}
 
-  def _routes_page(request, error="", status=200, *, web=False):
+  def _routes_page(request, error="", status=200):
     loaded_apps = routes.loaded()
     tokens = store.tokens()
     return _admin_page(
       request,
       "routes.html",
       status,
-      title="Internet Routes" if web else "Local Routes",
-      here="/admin/web-routes" if web else "/admin/routes",
-      web=web,
+      title="Routes",
+      here="/admin/routes",
       error=error or gw.frontend.error,
       groups=_route_groups(loaded_apps, tokens),
-      kelso_makers=set() if web else _kelso_makers(tokens),
+      kelso_makers=_kelso_makers(tokens),
       route_access=store.route_settings,
-      # Open to this network, but to no one on it.
+      # Active on the sign-in domain, but no grant on either network.
       no_grants={
         host
         for host, hp in gw.policy.hosts.items()
         if hp.primary
         and not hp.paused
-        and (hp.offered or not web)
-        and not hp.open_on(Network.INTERNET if web else Network.LAN)
+        and not hp.open_on(Network.LAN)
+        and not hp.open_on(Network.INTERNET)
       },
       routed=sum(len(a.routes) for a in loaded_apps.values()),
-      orphans=[] if web else gw.grant_view.orphans(),
+      orphans=gw.grant_view.orphans(),
       auth_host=gw.auth_host,
       signs_in=store.signs_in,
-      ways_in=_ways_in(loaded_apps) if web else {},
-      internet=_internet_now(time.time()) if web else None,
-      web_gateways=[c["name"] for c in store.connectors()] if web else [],
-      direct_internet=cfg.direct_internet,
+    )
+
+  def _access_page(request, error="", status=200):
+    loaded_apps = routes.loaded()
+    lockdowns = {
+      key: (_lockdown_name(key, loaded_apps), math.ceil(left / 60))
+      for key, left in gw.lockdowns.locked().items()
+    }
+    matrix, net_hosts = gw.grant_view.access_matrix(
+      loaded_apps, _ways_in(loaded_apps), lockdowns, throttle.SIGN_IN
+    )
+    return _admin_page(
+      request,
+      "access.html",
+      status,
+      title="Access",
+      here="/admin/access",
+      error=error or gw.frontend.error,
+      local_off=bool(store.settings.get("local_off")),
       internet_off=bool(store.settings.get("internet_off")),
-      lockdowns={
-        key: (_lockdown_name(key, loaded_apps), math.ceil(left / 60))
-        for key, left in gw.lockdowns.locked().items()
-      },
-      sign_in_key=throttle.SIGN_IN,
+      extra_lan_subnets=cfg.extra_lan_subnets,
+      net_hosts=net_hosts,
+      matrix=matrix,
+      auth_host=gw.auth_host,
     )
 
   def _targets():
@@ -752,9 +771,6 @@ def build_admin(gw) -> FastAPI:
       key=lambda pair: pair[1].host,
     )
 
-  def _web_routes_page(request, error="", status=200):
-    return _routes_page(request, error, status, web=True)
-
   def _lockdown_name(key, loaded_apps) -> str:
     if key == throttle.SIGN_IN:
       return "Domain account sign-in"
@@ -765,8 +781,8 @@ def build_admin(gw) -> FastAPI:
   async def lift_lockdown(request: Request, key: str = Form()):
     gw.lockdowns.lift(key)
     if key != throttle.SIGN_IN:
-      return await _pushed(request, "/admin/web-routes", _web_routes_page)
-    return _done("/admin/web-routes")
+      return await _pushed(request, "/admin/status")
+    return _done("/admin/status")
 
   # Each change below is also answered at <its path>/preview: what it would do,
   # from the same form, without saving it.
@@ -800,22 +816,31 @@ def build_admin(gw) -> FastAPI:
     except (LookupError, ValueError) as e:
       return api.refusal(e)
 
-  @admin.post("/admin/internet/off")
-  @admin.post("/admin/internet/off/preview")
-  async def set_internet_off(request: Request, off: int = Form()):
-    if _previewing(request):
-      return _preview(
-        *([] if off else gw.grant_view.test_internet_on()),
-        nothing="No host has both its Internet switch on and a grant that covers "
-        "the internet, so no one gets in yet.",
+  @admin.post("/admin/access/network")
+  @admin.post("/admin/access/network/preview")
+  async def set_network_off(request: Request, network: str = Form(), off: int = Form()):
+    if network not in ("lan", "internet"):
+      text = "Choose Local or Internet."
+      return (
+        _preview(error=text)
+        if _previewing(request)
+        else _access_page(request, text, 400)
       )
-    store.set_setting("internet_off", "1" if off else "")
-    log.info("internet access off=%s", bool(off))
-    return await _pushed(request, "/admin/web-routes", _web_routes_page)
+    net = Network.LAN if network == "lan" else Network.INTERNET
+    if _previewing(request):
+      name = "Local" if net is Network.LAN else "Internet"
+      return _preview(
+        *([] if off else gw.grant_view.test_network_on(net)),
+        nothing=f"No active route has a grant covering {name}, so no one gets in yet.",
+      )
+    setting = "local_off" if net is Network.LAN else "internet_off"
+    store.set_setting(setting, "1" if off else "")
+    log.info("%s=%s", setting, bool(off))
+    return await _pushed(request, "/admin/access", _access_page)
 
-  @admin.get("/admin/web-routes")
-  async def admin_web_routes(request: Request):
-    return _web_routes_page(request)
+  @admin.get("/admin/access")
+  async def admin_access(request: Request):
+    return _access_page(request)
 
   @admin.get("/admin/routes")
   async def admin_routes(request: Request):
@@ -846,37 +871,23 @@ def build_admin(gw) -> FastAPI:
     found = routes.loaded().get(app)
     return found and host != gw.auth_host and found.routes.get(host)
 
-  async def _switch(request, app, host, where, page, **switch: bool):
-    if not _registered(app, host):
-      text = "This route has changed. Reload the page."
-      return _preview(error=text) if _previewing(request) else page(request, text, 400)
-    if _previewing(request):
-      return _preview(gw.grant_view.test_switch(app, host, **switch))
-    match switch:
-      case {"paused": paused}:
-        store.set_paused(app, host, paused)
-      case {"internet": internet}:
-        store.set_internet(app, host, internet)
-    log.info("admin set %s host=%s app=%s", switch, host, app)
-    return await _pushed(request, where, page)
-
   @admin.post("/admin/routes/paused")
   @admin.post("/admin/routes/paused/preview")
   async def set_paused(
     request: Request, app: str = Form(), host: str = Form(""), paused: int = Form()
   ):
-    return await _switch(
-      request, app, host, "/admin/routes", _routes_page, paused=bool(paused)
-    )
-
-  @admin.post("/admin/routes/internet")
-  @admin.post("/admin/routes/internet/preview")
-  async def set_internet(
-    request: Request, app: str = Form(), host: str = Form(""), internet: int = Form()
-  ):
-    return await _switch(
-      request, app, host, "/admin/web-routes", _web_routes_page, internet=bool(internet)
-    )
+    if not _registered(app, host):
+      text = "This route has changed. Reload the page."
+      return (
+        _preview(error=text)
+        if _previewing(request)
+        else _routes_page(request, text, 400)
+      )
+    if _previewing(request):
+      return _preview(gw.grant_view.test_switch(app, host, paused=bool(paused)))
+    store.set_paused(app, host, bool(paused))
+    log.info("admin set paused=%s host=%s app=%s", bool(paused), host, app)
+    return await _pushed(request, "/admin/routes", _routes_page)
 
   @admin.post("/admin/routes/forget")
   async def forget_route(request: Request, app: str = Form(), host: str = Form("")):
@@ -943,7 +954,7 @@ def build_admin(gw) -> FastAPI:
   async def delete_route(request: Request, app: str = Form(), host: str = Form("")):
     route = _registered(app, host)
     if not route:
-      return _routes_page(request, "This route has changed. Reload Local Routes.", 400)
+      return _routes_page(request, "This route has changed. Reload Routes.", 400)
     if route.made_by in _kelso_makers(store.tokens()):
       return _routes_page(
         request,
@@ -963,7 +974,7 @@ def build_admin(gw) -> FastAPI:
       request,
       "domain_accounts.html",
       status,
-      title="Domain accounts",
+      title="Accounts & Grants",
       here=ACCOUNTS,
       error=error,
       rows=store.domain_accounts(),
@@ -1054,6 +1065,7 @@ def build_admin(gw) -> FastAPI:
   async def set_active(aid: int, active: int = Form(), back: str = Form("")):
     store.set_active(aid, bool(active))
     _did("activated" if active else "deactivated", aid)
+    await gw.push()
     return _done(back if back == f"{ACCOUNTS}/{aid}" else ACCOUNTS)
 
   @admin.post(ACCOUNTS + "/{aid}/end")
@@ -1066,6 +1078,7 @@ def build_admin(gw) -> FastAPI:
   async def delete_domain_account(aid: int):
     _did("deleted", aid)
     store.delete_domain_account(aid)
+    await gw.push()
     return _done(ACCOUNTS)
 
   def _relay_slots() -> int:
@@ -1132,6 +1145,7 @@ def build_admin(gw) -> FastAPI:
       admin_url=f"https://{request.url.netloc}",
       acme_account=known.get("acme_account", ""),
       direct_internet=cfg.direct_internet,
+      extra_lan_subnets=cfg.extra_lan_subnets,
       relay_set=bool(saved_relay),
       relay_slots=_relay_slots(),
       relay_address=saved_relay if relay_address is None else relay_address,
@@ -1224,7 +1238,7 @@ def build_admin(gw) -> FastAPI:
       if hosts:
         raise ValueError(
           f"{name} still has routes: {', '.join(hosts)}. Remove them first, on "
-          "Local Routes or with `kelso unload` for an app kelso runs."
+          "Routes or with `kelso unload` for an app kelso runs."
         )
       if store.settings.get("relay_address") == name:
         raise ValueError(

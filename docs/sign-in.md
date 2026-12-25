@@ -267,7 +267,7 @@ adds at most 20 in ten minutes. 300 in ten minutes close the app to the internet
 for 5 minutes, signed-in visitors and app tokens included. Open internet
 requests end. Bouncer drops connections matching the lockdown filter.
 Requests reaching the gateway get `429` with a `Retry-After`, and a browser
-gets a line asking it to try again later. The LAN is unaffected. Internet Routes lifts a
+gets a line asking it to try again later. The LAN is unaffected. Status lifts a
 lockdown.
 
 The gateway counts addresses in 4,096 bins, so some visitors share one and
@@ -356,7 +356,9 @@ Server Name) is always from the internet, and carries the visitor's own address
 rather than the host's. A Cloudflare Tunnel without that name arrives as a
 direct connection, and Cloudflare's headers are what mark its visitors as the
 internet when cloudflared runs on the LAN. Tailscale's `100.64/10` addresses
-are not private, so a visitor over Tailscale is from the internet.
+are not private, so a visitor over Tailscale is from the internet unless you
+add `100.64.0.0/10` (or its IPv6 prefix) to `extra_lan_subnets` in
+`kelso config kelso-gw --edit`.
 
 The address of the gateway's own Docker network is never the LAN. Docker's
 userland proxy, which carries a connection Docker cannot pass on directly
@@ -373,10 +375,11 @@ for every name, the sign-in host included. Visitors through a Bouncer relay or
 a configured Cloudflare Tunnel do not need Direct internet on; the switches
 below decide for them.
 
-Pause blocks both networks. Internet access also requires the gateway and
-hostname Internet switches to allow it. These switches preserve the grants.
-With Direct internet on, an outside request for a hostname with Internet
-off gets the same `404` as an unknown hostname.
+Pause blocks both networks. Local and Internet each have a whole-gateway
+on/off switch on Access that preserves grants. A hostname is offered to the
+internet only when Internet is on and at least one active grant covers
+Internet. With Direct internet on, an outside request for a hostname with no
+Internet grant gets the same `404` as an unknown hostname.
 
 ### How a request gets in
 

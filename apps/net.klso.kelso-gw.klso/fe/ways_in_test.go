@@ -729,14 +729,27 @@ func TestSwitchingOffEndsOpenConnections(t *testing.T) {
 	}
 	lan = websocket("open.example.com", "")
 
-	// Pausing an app or removing its route ends open LAN sockets too.
+	// Pausing an app, turning Local off, or removing its route ends open LAN sockets too.
 	doc.Hosts[1].Paused = true
 	h.mustPush(doc)
 	if _, err := lan.ReadByte(); err != io.EOF {
 		t.Errorf("a LAN websocket after pausing the app: %v", err)
 	}
 
-	doc.Hosts[1].Paused = false
+	doc.Hosts[1].Paused, doc.Hosts[1].Internet = false, true
+	h.mustPush(doc)
+	lan, web = websocket("open.example.com", ""), websocket(serverName, "203.0.113.8")
+	doc.LocalOff = true
+	h.mustPush(doc)
+	if _, err := lan.ReadByte(); err != io.EOF {
+		t.Errorf("a LAN websocket after turning Local off: %v", err)
+	}
+	if resp, body := h.get("https://open.example.com/"); resp.StatusCode != 403 || body != "Forbidden\n" {
+		t.Errorf("a LAN request with Local off: %d %q", resp.StatusCode, body)
+	}
+	// Internet traffic and the admin listener stay unaffected when Local is off.
+	alive("a web socket after turning Local off", web)
+	doc.LocalOff = false
 	h.mustPush(doc)
 	lan = websocket("open.example.com", "")
 	doc.Hosts = append(doc.Hosts[:1], doc.Hosts[2:]...)

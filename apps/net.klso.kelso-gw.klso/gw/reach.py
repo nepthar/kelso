@@ -86,7 +86,9 @@ def client_paths(sign_in) -> list[str]:
 def closed(policy: HostPolicy, network: Network) -> str:
   if policy.paused:
     return "paused"
-  if network is Network.INTERNET and not policy.offered:
+  if network is Network.LAN and policy.local_off:
+    return "Local off"
+  if network is Network.INTERNET and policy.internet_off:
     return "Internet off"
   return ""
 
