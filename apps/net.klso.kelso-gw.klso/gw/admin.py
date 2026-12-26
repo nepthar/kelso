@@ -741,7 +741,7 @@ def build_admin(gw) -> FastAPI:
       key: (_lockdown_name(key, loaded_apps), math.ceil(left / 60))
       for key, left in gw.lockdowns.locked().items()
     }
-    matrix, net_hosts = gw.grant_view.access_matrix(
+    matrix = gw.grant_view.access_matrix(
       loaded_apps, _ways_in(loaded_apps), lockdowns, throttle.SIGN_IN
     )
     return _admin_page(
@@ -754,7 +754,6 @@ def build_admin(gw) -> FastAPI:
       local_off=bool(store.settings.get("local_off")),
       internet_off=bool(store.settings.get("internet_off")),
       extra_lan_subnets=cfg.extra_lan_subnets,
-      net_hosts=net_hosts,
       matrix=matrix,
       auth_host=gw.auth_host,
     )

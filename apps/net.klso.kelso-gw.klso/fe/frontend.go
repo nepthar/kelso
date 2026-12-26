@@ -330,20 +330,20 @@ func (f *Frontend) swap(rt *routing) {
 }
 
 func (rt *routing) admits(v *visit) bool {
-	switch {
-	case v.via == "direct":
+	if v.origin != "lan" && rt.internetOff {
+		return false
+	}
+	switch v.via {
+	case "direct":
 		if v.untrustedTunnel {
 			return false
 		}
 		if v.origin == "lan" {
 			return !rt.localOff
 		}
-		return !rt.internetOff && len(rt.offered) > 0
-	case v.via == "web":
-		return !rt.internetOff && rt.connectors[v.sni] != nil && rt.offered[v.host]
-	}
-	if rt.internetOff {
-		return false
+		return len(rt.offered) > 0
+	case "web":
+		return rt.connectors[v.sni] != nil && rt.offered[v.host]
 	}
 	// Offered is not enough: the relay carries only the names it was given.
 	_, carried := slices.BinarySearch(rt.relayNames, v.host)

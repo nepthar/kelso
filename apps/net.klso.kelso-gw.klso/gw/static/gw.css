@@ -45,13 +45,6 @@ td > form:has(button.switch) { display: inline-flex; vertical-align: middle; mar
 .net-ranges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .net-cidr { display: inline-block; padding: 1px 6px; border-radius: 3px; background: var(--strip); font: 12px var(--mono); }
 .matrix-table :is(th.net-col, td.net-col) { text-align: center; width: 112px; white-space: nowrap; }
-#matrix-tip {
-  display: none; position: fixed; z-index: 40; max-width: 22rem;
-  padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 3px;
-  background: var(--panel); color: var(--ink); font-size: 12px; line-height: 1.4;
-  text-align: left; white-space: pre-line; box-shadow: 0 4px 12px rgba(0, 0, 0, .18);
-  pointer-events: none;
-}
 
 /* --- grants, and what a change would do ------------------------------------- */
 table.grants td { vertical-align: top; white-space: normal; }

@@ -12,26 +12,20 @@
 {% set issues = (certs | rejectattr("ready") | list | length) + (certs | selectattr("ready") | selectattr("error") | list | length) %}
 {% if issues %}<a class="notice" href="#certificates">{{ count(issues, "certificate") }} needing attention</a>{% endif %}
 {% set live_internet = None if frontend.unreachable or not frontend.status else internet %}
+{% set traffic %}
+{% call card("Traffic", note="Last minute") %}
+<dl class="vitals">
+  <div><dt>Requests/sec</dt><dd>{{ "%.2f" | format(minute.requests / 60) }}</dd></div>
+  <div><dt>Throttled</dt><dd{% if minute.throttled %} class="caution"{% endif %}>{{ minute.throttled }}</dd></div>
+  <div><dt>5xx errors</dt><dd{% if minute.errors %} class="bad"{% endif %}>{{ minute.errors }}{% if minute.errors %} <small>{{ "%.1f%%" | format(100 * minute.errors / minute.requests) }}</small>{% endif %}</dd></div>
+</dl>
+{% endcall %}
+{% endset %}
 {% if live_internet %}
-{% call card("Traffic", note="Last minute") %}
-<dl class="vitals">
-  <div><dt>Requests/sec</dt><dd>{{ "%.2f" | format(minute.requests / 60) }}</dd></div>
-  <div><dt>Throttled</dt><dd{% if minute.throttled %} class="caution"{% endif %}>{{ minute.throttled }}</dd></div>
-  <div><dt>5xx errors</dt><dd{% if minute.errors %} class="bad"{% endif %}>{{ minute.errors }}{% if minute.errors %} <small>{{ "%.1f%%" | format(100 * minute.errors / minute.requests) }}</small>{% endif %}</dd></div>
-</dl>
-{% endcall %}
-<div class="pair">{{ internet_card(live_internet, full=true, web_gateways=web_gateways, internet_off=internet_off) }}{{ turned_away_card(live_internet) }}</div>
+{{ traffic }}
+<div class="pair">{{ internet_card(live_internet, web_gateways=web_gateways, internet_off=internet_off) }}{{ turned_away_card(live_internet) }}</div>
 {% else %}
-<div class="overview">
-{% call card("Traffic", note="Last minute") %}
-<dl class="vitals">
-  <div><dt>Requests/sec</dt><dd>{{ "%.2f" | format(minute.requests / 60) }}</dd></div>
-  <div><dt>Throttled</dt><dd{% if minute.throttled %} class="caution"{% endif %}>{{ minute.throttled }}</dd></div>
-  <div><dt>5xx errors</dt><dd{% if minute.errors %} class="bad"{% endif %}>{{ minute.errors }}{% if minute.errors %} <small>{{ "%.1f%%" | format(100 * minute.errors / minute.requests) }}</small>{% endif %}</dd></div>
-</dl>
-{% endcall %}
-{{ internet_card(None, full=true, web_gateways=web_gateways, internet_off=internet_off) }}
-</div>
+<div class="overview">{{ traffic }}{{ internet_card(None, web_gateways=web_gateways, internet_off=internet_off) }}</div>
 {% endif %}
 {% if lockdowns %}
 {% call card("Locked down", id="lockdowns", note="Closed to the internet after too many possible guesses from it. The LAN is not affected.") %}

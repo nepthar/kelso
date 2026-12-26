@@ -3,33 +3,29 @@
 {% from "shared.html" import card, empty, icon_button, status, notice, out %}
 
 {#- Visitors from the internet, from admin._internet: `i` is none with no relay. -#}
-{% macro internet_card(i, full=false, web_gateways=[], internet_off=false) -%}
-{% call card("Internet", note="Visitors from outside your network" if full else "") %}
+{% macro internet_card(i, web_gateways=[], internet_off=false) -%}
+{% call card("Internet", note="Visitors from outside your network") %}
 {% if i %}
 <div class="internet">
   <div class="internet-state">
     <span>{{ status(i.state, i.tone) }}</span>
     {% if i.why %}<div class="sub">{{ i.why }}</div>{% endif %}
-    {% if i.offered %}<div class="sub"><a class="sub" href="/admin/access">{{ i.served }} of {{ i.offered }} hosts served</a>{% if full and i.served < i.offered %} {{ status((i.offered - i.served) ~ " need attention", "warning") }}{% endif %}</div>{% endif %}
+    {% if i.offered %}<div class="sub"><a class="sub" href="/admin/access">{{ i.served }} of {{ i.offered }} hosts served</a>{% if i.served < i.offered %} {{ status((i.offered - i.served) ~ " need attention", "warning") }}{% endif %}</div>{% endif %}
   </div>
-  {% if full %}
   <dl class="tally where">
     <div><dt>Relay address</dt><dd>{{ i.address }}</dd></div>
     <div title="Where the relay sees this gateway connect from"><dt>Your address</dt><dd>{{ i.seen_from or "not reported" }}</dd></div>
     {% if i.connected and i.since %}<div><dt>Connected</dt><dd title="{{ i.since | when }}">{{ i.since | ago }}</dd></div>{% endif %}
   </dl>
-  {% endif %}
   {% if i.connected %}
   <div class="connections">
     <span><b>{{ i.active }}</b>{% if i.ceiling %} of {{ i.ceiling }}{% endif %} connection{{ "" if i.active == 1 and not i.ceiling else "s" }} open</span>
     {% if i.ceiling %}<progress max="{{ i.ceiling }}" value="{{ [i.active, i.ceiling] | min }}" aria-label="Connections in use"></progress>{% endif %}
-    {% if full and i.graph.line %}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Connections open over the last five minutes"><polyline points="{{ i.graph.line }}"/></svg><span>5 minutes ago</span><span>now · peak {{ i.graph.peak | int }}</span>{% endif %}
+    {% if i.graph.line %}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Connections open over the last five minutes"><polyline points="{{ i.graph.line }}"/></svg><span>5 minutes ago</span><span>now · peak {{ i.graph.peak | int }}</span>{% endif %}
   </div>
   {% endif %}
 </div>
-{% if full %}
 <div class="card-buttons"><span class="muted internet-also">{% if web_gateways %}Web gateway {{ web_gateways | join(", ") }} and direct connections are not counted.{% else %}Direct connections are not counted.{% endif %} <a href="/admin/settings#relay">Change the limit</a></span></div>
-{% endif %}
 {% else %}
 <p class="card-body muted">{% if internet_off %}Internet access is off. <a href="/admin/access">Access</a>{% elif web_gateways %}Visitors come in directly or through web gateway {{ web_gateways | join(", ") }}. A relay adds a limit and counts here. <a href="/admin/settings">Settings</a>{% else %}Visitors connect straight to this host. A relay adds a limit and counts here. <a href="/admin/settings">Settings</a>{% endif %}</p>
 {% endif %}
