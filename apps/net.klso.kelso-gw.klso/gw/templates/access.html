@@ -15,22 +15,21 @@
    ["0.0.0.0/0", "::/0"],
    "This will cut off anyone (including current users) from accessing your gateway through the internet right away. Are you sure?"),
 ] %}
-{% block headnote %}{{ count(matrix | length, "route") }} · <a href="/admin/sharing">App sharing</a>{% if auth_host %} · sign-in host <span class="mono">{{ auth_host }}</span>{% endif %}{% endblock %}
 {% block content %}
 {% if local_off %}<div class="notice error"><b>Local network access is off.</b> Visitors on your network cannot reach app routes. This admin page stays reachable, and grants are kept for when you turn it back on.</div>{% endif %}
 {% if internet_off %}<div class="notice error"><b>Internet access is off.</b> No one outside your network can reach this gateway. Your network is not affected, and grants are kept for when you turn it back on.</div>{% endif %}
 
-{% call card("Networks", note="Turn a network off to cut off every route on it at once. Grants are kept for when you turn it back on.") %}
+<p>Turning off a network stops access to all apps on it. Saved permissions stay in place.</p>
+{% call card() %}
 <div class="scroll"><table class="net-table">
   <thead><tr>
-    <th>Network</th><th>Source addresses</th><th class="net-center">Routes</th><th class="net-center">Status</th><th class="switch-col">Access</th>
+    <th>Network</th><th class="net-center">Routes</th><th class="net-center">Status</th><th class="switch-col">Access</th>
   </tr></thead>
   <tbody>
   {% for key, name, sub, is_off, (label, tone), cidrs, confirm in networks %}
   {% set granted = matrix | selectattr("cells." ~ key ~ ".who") | list %}
   <tr>
-    <td class="name">{{ name }}<span class="sub">{{ sub }}</span></td>
-    <td>
+    <td><b>{{ name }}</b><span class="sub">{{ sub }}</span>
       <details><summary>Address ranges</summary><div class="net-ranges">{% for cidr in cidrs %}<span class="net-cidr">{{ cidr }}</span>{% endfor %}</div>
       {% if key == "lan" %}<span class="sub">{% if extra_lan_subnets %}Built-in private ranges plus <code>extra_lan_subnets</code>.{% else %}Built-in private ranges.{% endif %} Add VPN or extra LAN subnets with <code>extra_lan_subnets</code> in <code>kelso config kelso-gw --edit</code>.</span>
       {% else %}<span class="sub">Everything not in Local, plus relay and web gateway traffic. Relay and firewall status are on <a href="/admin/status">Status</a>.</span>{% endif %}</details>
@@ -64,6 +63,7 @@
 {% endcall %}
 
 <details><summary>Connection details by app</summary>
+<p>{{ count(matrix | length, "route") }} · <a href="/admin/sharing">App sharing</a>{% if auth_host %} · sign-in host <span class="mono">{{ auth_host }}</span>{% endif %}</p>
 {% call card("Access matrix", note="Effective access per route and network. Point at a status to see who can connect, or click for details.") %}
 {% if matrix %}
 <div class="scroll"><table class="matrix-table">

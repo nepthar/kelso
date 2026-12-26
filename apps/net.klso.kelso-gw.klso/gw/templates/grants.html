@@ -63,7 +63,7 @@ data-grant data-id="{{ g.id }}" data-target="{{ g.app }}/{{ g.host }}" data-scop
       <select id="grant-target" name="target" required>
       <option value="">Choose an app</option>
       {% for app, route in targets %}
-      <option value="{{ app.id }}/{{ route.host }}" data-name="{{ app.name }}"{% if route.sign_in.supports_api %} data-api{% endif %}{% if route.sign_in.signs_in_as_account %} data-accounts='{{ route.sign_in.accounts | tojson }}'{% endif %}>{{ app.name }} · {{ route.host }}</option>
+      <option value="{{ app.id }}/{{ route.host }}" data-name="{{ app.name | capitalize }}"{% if route.sign_in.supports_api %} data-api{% endif %}{% if route.sign_in.signs_in_as_account %} data-accounts='{{ route.sign_in.accounts | tojson }}'{% endif %}>{{ app.name | capitalize }} · {{ route.host }}</option>
       {% endfor %}
       </select></div>
     <fieldset><legend>Where can they use it?</legend>

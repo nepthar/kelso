@@ -3,7 +3,7 @@
 {% from "macros.html" import status_dialog %}
 {% from "shared.html" import card, empty %}
 {% block headnote %}Everyone who connects, signed in or not{% endblock %}
-{% block toolbar %}{% if targets %}{{ add_button() }}{% endif %}{% endblock %}
+{% block actions %}{% if targets %}{{ add_button() }}{% endif %}{% endblock %}
 {% block content %}
 {% call card("Grants") %}
 {% if grants %}

@@ -4,7 +4,7 @@
 {% from "shared.html" import card, empty, status %}
 {% set d = domain_account %}
 {% block headnote %}{{ d.name }}{% endblock %}
-{% block toolbar %}
+{% block actions %}
 {% if targets %}{{ add_button() }}{% endif %}
 {{ delete_form(d, ribbon=true) }}
 {% endblock %}

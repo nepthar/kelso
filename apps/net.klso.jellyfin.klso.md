@@ -219,7 +219,7 @@ session. No password is stored.
    an API key (API Keys).
 2. `kelso config jellyfin api_key=-` and paste it, then `kelso restart jellyfin`.
 3. On **App sharing**, choose **Add person** beside Jellyfin, pick the
-   person and expand **Link an account in jellyfin**. Enter the Jellyfin
+   person and expand **Link an account in Jellyfin**. Enter the Jellyfin
    username. Jellyfin checks the name when the visitor signs in.
 
 Only the web client is signed in this way; Jellyfin's apps on TVs and phones

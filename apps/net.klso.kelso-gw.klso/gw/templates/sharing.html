@@ -15,12 +15,12 @@
 {% set g = item.grant %}
 <div class="share">
   {% if g.account is none %}
-    <a href="{{ item.href }}">{{ row.app.name if by_person else item.name }}</a>
+    <a href="{{ item.href }}">{{ row.app.name | capitalize if by_person else item.name }}</a>
     {% if by_person %}<span class="muted"> · Anyone</span>{% endif %}
-    {% if g.level.value == "api" %}<span class="sub">App clients only</span>{% endif %}
+    {% if g.level.value == "api" %}<span class="sub inline">App clients only</span>{% endif %}
   {% else %}
-    <button type="button" class="link" {{ edit_attrs(g) }}>{{ row.app.name if by_person else item.name }}</button>
-    {% if g.app_account %}<span class="sub">{{ "Link unavailable" if item.problem else "Linked to " ~ g.app_account }}</span>{% endif %}
+    <button type="button" class="link" {{ edit_attrs(g) }}>{{ row.app.name | capitalize if by_person else item.name }}</button>
+    {% if g.app_account %}<span class="sub inline">{{ "Link unavailable" if item.problem else "Linked to " ~ g.app_account }}</span>{% endif %}
   {% endif %}
   {% if by_person and row.app.routes | length > 1 %}<span class="sub">{{ row.route.host }}</span>{% endif %}
   {% if by_person and row.paused %}{{ status("Paused", "warning") }}{% endif %}
@@ -51,13 +51,13 @@
     {% for key, label, off in networks %}<th>{{ label }}{{ " · Off" if off }}</th>{% endfor %}<th></th>
   </tr></thead>
   <tbody>
-  {% for entry in (people if by_person else matrix) %}
+  {% for entry in (people if by_person else matrix | sort(attribute="app.name")) %}
   <tr>
     <td class="name">
       {% if by_person %}
       <a href="/admin/domain-accounts/{{ entry.id }}">{{ entry.name or entry.username }}</a><span class="sub">{{ entry.username }}{% if sign_in_domain %}@{{ sign_in_domain }}{% endif %}</span>
       {% else %}
-      <img class="app-icon" src="/admin/icons/{{ entry.app.id | urlencode }}" alt="">{{ entry.app.name }}<span class="sub host" title="{{ entry.route.host }}">{{ entry.route.host }}</span>
+      <img class="app-icon" src="/admin/icons/{{ entry.app.id | urlencode }}" alt="">{{ entry.app.name | capitalize }}{% if entry.route.name and entry.route.name != "main" %} · {{ entry.route.name }}{% endif %}<span class="sub host" title="{{ entry.route.host }}">{{ entry.route.host }}</span>
       {% if entry.paused %}<a href="/admin/routes">{{ status("Paused", "warning") }}</a>{% endif %}
       {% endif %}
     </td>

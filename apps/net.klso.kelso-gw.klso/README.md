@@ -352,8 +352,8 @@ The sidebar groups Routes, Live, Rules, Settings and Manual under **Advanced**.
   password and shows it once, and their grants, written as sentences: `Grant
   johnny access to jellyfin.example.com over any network as steve`. Editing one replaces it.
   Its status is `ok`, `warning` when a stronger grant overrules it or it waits
-  for a switch, or `alert` when it cannot do what it says. **Anyone**,
-  first in the list, has a page of its own for the grants that cover everyone. A new domain account's first
+  for a switch, or `alert` when it cannot do what it says. **Access for anyone**
+  below the list opens the grants that cover everyone. A new domain account's first
   password is made the same way.
 - **Settings**: the welcome message, how long a visitor stays signed in, how
   long a lockdown lasts, tokens, the relay and its CAA record, web gateways, and the ACME account the
