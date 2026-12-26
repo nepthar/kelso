@@ -28,7 +28,7 @@ Grant <b>{{ name }}</b> {{ "app-only " if g.level.value == "api" }}access to <b>
     </td>
     {% if visitor is not none %}
     <td class="act">
-      {% if row.editable %}<button type="button" class="icon" data-grant data-id="{{ g.id }}" data-target="{{ g.app }}/{{ g.host }}" data-scope="{{ g.scope }}" data-level="{{ g.level.value }}" data-app-account="{{ g.app_account or "" }}" title="Edit grant" aria-label="Edit grant">{{ mdi("pencil-outline") }}</button>{% endif %}
+      {% if row.editable %}<button type="button" class="icon" {{ edit_attrs(g) }} title="Edit grant" aria-label="Edit grant">{{ mdi("pencil-outline") }}</button>{% endif %}
       <button type="button" class="icon danger" data-grant-remove="{{ g.id }}" title="Remove grant" aria-label="Remove grant">{{ mdi("delete-outline") }}</button>
     </td>
     {% endif %}
@@ -37,37 +37,58 @@ Grant <b>{{ name }}</b> {{ "app-only " if g.level.value == "api" }}access to <b>
 </tbody></table>
 {%- endmacro %}
 
-{% macro add_button() -%}
-<button type="button" class="ribbon" data-grant data-id="" data-scope="lan" data-level="pass" data-app-account="">{{ glyph("plus-box-outline") }}<span>Add grant</span></button>
+{% macro edit_attrs(g) -%}
+data-grant data-id="{{ g.id }}" data-target="{{ g.app }}/{{ g.host }}" data-scope="{{ g.scope }}" data-level="{{ g.level.value }}" data-app-account="{{ g.app_account or "" }}" data-person="{{ g.account or 'anyone' }}"
 {%- endmacro %}
 
-{#- `targets` are (app, route) pairs. -#}
-{% macro grant_dialog(targets, visitor, name) -%}
+{% macro add_button(label="Give access", target="", person="") -%}
+<button type="button" class="{{ 'ribbon' if not (person or target) else 'share-add' }}" data-grant data-id="" data-scope="lan" data-target="{{ target }}" data-person="{{ person }}">{% if not (person or target) %}{{ glyph("plus-box-outline") }}{% endif %}<span>{{ label }}</span></button>
+{%- endmacro %}
+
+{% macro grant_dialog(targets, visitor=none, name="", people=none) -%}
 <dialog id="grant-dialog" class="modal" aria-labelledby="grant-title">
-  <header class="card-head"><h2 id="grant-title">Grant {{ name }} access</h2></header>
+  <header class="card-head"><h2 id="grant-title">Give access</h2></header>
   <form>
-  <input type="hidden" name="visitor" value="{{ visitor }}">
   <div class="modal-body fields">
-    <div class="field-row-stacked"><label for="grant-target">To</label>
+    {% if people %}
+    <div class="field-row-stacked"><label for="grant-person">Person</label>
+      <select id="grant-person" name="visitor" required>
+        <option value="">Choose a person</option>
+        {% for d in people %}<option value="{{ d.id }}">{{ d.name or d.username }}{% if d.name %} ({{ d.username }}){% endif %}</option>{% endfor %}
+      </select></div>
+    {% else %}
+    <input type="hidden" name="visitor" value="{{ visitor }}" data-name="{{ name }}">
+    {% endif %}
+    <div class="field-row-stacked"><label for="grant-target">App</label>
       <select id="grant-target" name="target" required>
+      <option value="">Choose an app</option>
       {% for app, route in targets %}
-      <option value="{{ app.id }}/{{ route.host }}"{% if route.sign_in.supports_api %} data-api{% endif %}{% if route.sign_in.signs_in_as_account %} data-accounts="{{ route.sign_in.accounts | join(',') }}"{% endif %}>{{ route.host }}</option>
+      <option value="{{ app.id }}/{{ route.host }}" data-name="{{ app.name }}"{% if route.sign_in.supports_api %} data-api{% endif %}{% if route.sign_in.signs_in_as_account %} data-accounts='{{ route.sign_in.accounts | tojson }}'{% endif %}>{{ app.name }} · {{ route.host }}</option>
       {% endfor %}
       </select></div>
-    <div class="field-row-stacked"><label for="grant-scope">Over</label>
-      <select id="grant-scope" name="scope">{% for value, label in scope_names.items() %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></div>
-    <div class="field-row-stacked"><label for="grant-level">Access</label>
-      <select id="grant-level" name="level">
-        <option value="pass">Normal: the app asks them to sign in, if it does</option>
-        <option value="user">Sign in as an app account</option>
-        <option value="api">App only: the app's own clients, not browsers</option>
-      </select>
-      <span class="sub" id="grant-note"></span></div>
-    <div class="field-row-stacked" id="grant-as"><label for="grant-account">App account</label>
-      <input id="grant-account" name="app_account" list="grant-accounts" autocomplete="off" spellcheck="false"><datalist id="grant-accounts"></datalist></div>
+    <fieldset><legend>Where can they use it?</legend>
+      <label class="check"><input type="checkbox" name="lan">Local network</label>
+      <label class="check"><input type="checkbox" name="internet">Internet</label>
+    </fieldset>
+    {% if visitor == "anyone" %}
+    <label class="check" hidden><input type="checkbox" name="api">App clients only</label>
+    {% else %}
+    <details id="grant-link" hidden>
+      <summary></summary>
+      <div class="field-row-stacked">
+        <label for="grant-account">Existing username</label>
+        <input id="grant-account" name="username" autocomplete="off" spellcheck="false">
+        <select id="grant-known" name="known" aria-label="Existing app account"></select>
+        <span class="sub">Linking lets them use this account in a browser without its password.</span>
+      </div>
+    </details>
+    {% endif %}
     <div class="preview" aria-live="polite"></div>
   </div>
-  <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default" disabled>Save grant</button></div>
+  <div class="modal-foot">
+    {% if people %}<button type="button" class="danger" hidden data-grant-remove="">Remove access</button>{% endif %}
+    <button type="button" data-close>Cancel</button><button class="default" disabled>Give access</button>
+  </div>
   </form>
 </dialog>
 {%- endmacro %}

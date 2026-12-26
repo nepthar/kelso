@@ -27,7 +27,7 @@
 </div>
 <div class="card-buttons"><span class="muted internet-also">{% if web_gateways %}Web gateway {{ web_gateways | join(", ") }} and direct connections are not counted.{% else %}Direct connections are not counted.{% endif %} <a href="/admin/settings#relay">Change the limit</a></span></div>
 {% else %}
-<p class="card-body muted">{% if internet_off %}Internet access is off. <a href="/admin/access">Access</a>{% elif web_gateways %}Visitors come in directly or through web gateway {{ web_gateways | join(", ") }}. A relay adds a limit and counts here. <a href="/admin/settings">Settings</a>{% else %}Visitors connect straight to this host. A relay adds a limit and counts here. <a href="/admin/settings">Settings</a>{% endif %}</p>
+<p class="card-body muted">{% if internet_off %}Internet access is off. <a href="/admin/access">Networks</a>{% elif web_gateways %}Visitors come in directly or through web gateway {{ web_gateways | join(", ") }}. A relay adds a limit and counts here. <a href="/admin/settings">Settings</a>{% else %}Visitors connect straight to this host. A relay adds a limit and counts here. <a href="/admin/settings">Settings</a>{% endif %}</p>
 {% endif %}
 {% endcall %}
 {%- endmacro %}

@@ -293,7 +293,6 @@ def build_admin(gw) -> FastAPI:
   app_web = gw.web
   app_web.templates.env.globals |= {
     "duration_labels": rules.DURATION_LABELS,
-    "scope_names": reach.SCOPE_NAMES,
     "over": reach.OVER,
     "client_paths": reach.client_paths,
   }
@@ -434,7 +433,7 @@ def build_admin(gw) -> FastAPI:
   @admin.get("/")
   @admin.get("/admin")
   async def admin_root():
-    return RedirectResponse("/admin/status", status_code=303)
+    return RedirectResponse("/admin/sharing", status_code=303)
 
   @admin.get("/admin/status")
   @admin.get("/admin/status/now")
@@ -736,35 +735,52 @@ def build_admin(gw) -> FastAPI:
       signs_in=store.signs_in,
     )
 
-  def _access_page(request, error="", status=200):
-    loaded_apps = routes.loaded()
+  def _matrix(loaded_apps):
     lockdowns = {
       key: (_lockdown_name(key, loaded_apps), math.ceil(left / 60))
       for key, left in gw.lockdowns.locked().items()
     }
-    matrix = gw.grant_view.access_matrix(
+    return gw.grant_view.access_matrix(
       loaded_apps, _ways_in(loaded_apps), lockdowns, throttle.SIGN_IN
     )
+
+  @admin.get("/admin/sharing")
+  async def sharing(request: Request, people: bool = False):
+    loaded = routes.loaded()
+    return _admin_page(
+      request,
+      "sharing.html",
+      title="App sharing",
+      error=gw.frontend.error,
+      by_person=people,
+      people=[d for d in store.domain_accounts() if d["active"]],
+      matrix=_matrix(loaded),
+      targets=_targets(loaded),
+      local_off=bool(store.settings.get("local_off")),
+      internet_off=bool(store.settings.get("internet_off")),
+    )
+
+  def _access_page(request, error="", status=200):
     return _admin_page(
       request,
       "access.html",
       status,
-      title="Access",
+      title="Networks",
       here="/admin/access",
       error=error or gw.frontend.error,
       local_off=bool(store.settings.get("local_off")),
       internet_off=bool(store.settings.get("internet_off")),
       extra_lan_subnets=cfg.extra_lan_subnets,
-      matrix=matrix,
+      matrix=_matrix(routes.loaded()),
       auth_host=gw.auth_host,
     )
 
-  def _targets():
+  def _targets(loaded):
     """The routes a grant can be for."""
     return sorted(
       (
         (a, r)
-        for a in routes.loaded().values()
+        for a in loaded.values()
         for r in a.routes.values()
         if store.signs_in(r.host)
       ),
@@ -812,7 +828,11 @@ def build_admin(gw) -> FastAPI:
       if op != "create" and id is None:
         raise ValueError("Name the grant to change by its id.")
       new = Grant(app, host, account, scope, level, app_account.strip() or None)
-      return _preview(*gw.grant_view.test(op, id, new))
+      previews = gw.grant_view.test(op, id, new)
+      answer = _preview(*previews)
+      if new and new.account is not None and len(previews) == 1:
+        answer["simple"] = previews[0].only_adds(new)
+      return answer
     except (LookupError, ValueError) as e:
       return api.refusal(e)
 
@@ -974,7 +994,7 @@ def build_admin(gw) -> FastAPI:
       request,
       "domain_accounts.html",
       status,
-      title="Accounts & Grants",
+      title="People",
       here=ACCOUNTS,
       error=error,
       rows=store.domain_accounts(),
@@ -1003,7 +1023,7 @@ def build_admin(gw) -> FastAPI:
       domain_account=domain_account,
       grants=gw.grant_view.rows(aid),
       anyone=[row for row in gw.grant_view.rows(None) if row.editable],
-      targets=_targets(),
+      targets=_targets(routes.loaded()),
       browsers=store.domain_account_sessions(aid),
       new_password=new_password,
     )
@@ -1018,7 +1038,7 @@ def build_admin(gw) -> FastAPI:
       back=ACCOUNTS,
       error=error,
       grants=gw.grant_view.rows(None),
-      targets=_targets(),
+      targets=_targets(routes.loaded()),
     )
 
   @admin.get(ACCOUNTS + "/anyone")

@@ -15,7 +15,7 @@
    ["0.0.0.0/0", "::/0"],
    "This will cut off anyone (including current users) from accessing your gateway through the internet right away. Are you sure?"),
 ] %}
-{% block headnote %}{{ count(matrix | length, "route") }} · manage grants on <a href="/admin/domain-accounts">Accounts &amp; Grants</a>{% if auth_host %} · sign-in host <span class="mono">{{ auth_host }}</span>{% endif %}{% endblock %}
+{% block headnote %}{{ count(matrix | length, "route") }} · <a href="/admin/sharing">App sharing</a>{% if auth_host %} · sign-in host <span class="mono">{{ auth_host }}</span>{% endif %}{% endblock %}
 {% block content %}
 {% if local_off %}<div class="notice error"><b>Local network access is off.</b> Visitors on your network cannot reach app routes. This admin page stays reachable, and grants are kept for when you turn it back on.</div>{% endif %}
 {% if internet_off %}<div class="notice error"><b>Internet access is off.</b> No one outside your network can reach this gateway. Your network is not affected, and grants are kept for when you turn it back on.</div>{% endif %}
@@ -31,9 +31,9 @@
   <tr>
     <td class="name">{{ name }}<span class="sub">{{ sub }}</span></td>
     <td>
-      <div class="net-ranges">{% for cidr in cidrs %}<span class="net-cidr">{{ cidr }}</span>{% endfor %}</div>
+      <details><summary>Address ranges</summary><div class="net-ranges">{% for cidr in cidrs %}<span class="net-cidr">{{ cidr }}</span>{% endfor %}</div>
       {% if key == "lan" %}<span class="sub">{% if extra_lan_subnets %}Built-in private ranges plus <code>extra_lan_subnets</code>.{% else %}Built-in private ranges.{% endif %} Add VPN or extra LAN subnets with <code>extra_lan_subnets</code> in <code>kelso config kelso-gw --edit</code>.</span>
-      {% else %}<span class="sub">Everything not in Local, plus relay and web gateway traffic. Relay and firewall status are on <a href="/admin/status">Status</a>.</span>{% endif %}
+      {% else %}<span class="sub">Everything not in Local, plus relay and web gateway traffic. Relay and firewall status are on <a href="/admin/status">Status</a>.</span>{% endif %}</details>
     </td>
     <td class="net-center">{{ count(granted | length, "route") }}</td>
     <td class="net-center">
@@ -45,7 +45,7 @@
           {% if key == "lan" and extra_lan_subnets %}<p><b>Extra subnets:</b> <span class="mono">{{ extra_lan_subnets | join(", ") }}</span></p>{% endif %}
           {% if granted %}
           <p><b>Routes with {{ name }} grants:</b></p>
-          <ul>{% for r in granted %}<li><span class="mono">{{ r.route.host }}</span> — {{ r.cells[key].who | map(attribute=0) | join(", ") }}{% if r.paused %} (paused){% endif %}</li>{% endfor %}</ul>
+          <ul>{% for r in granted %}<li><span class="mono">{{ r.route.host }}</span> — {{ r.cells[key].who | map(attribute="detail") | join(", ") }}{% if r.paused %} (paused){% endif %}</li>{% endfor %}</ul>
           {% else %}<p>No route has a grant covering {{ name }}.</p>{% endif %}
           {% if key == "internet" %}<p><a href="/admin/status">View relay and firewall status</a> · <a href="/admin/settings">Gateway settings</a></p>{% endif %}
         </div>
@@ -63,6 +63,7 @@
 </table></div>
 {% endcall %}
 
+<details><summary>Connection details by app</summary>
 {% call card("Access matrix", note="Effective access per route and network. Point at a status to see who can connect, or click for details.") %}
 {% if matrix %}
 <div class="scroll"><table class="matrix-table">
@@ -83,9 +84,9 @@
           {% if cell.reached %}<p>Open to {{ cell.reached | join(", ") }}.</p>{% endif %}
           {% if cell.who %}
           <p><b>Who has access:</b></p>
-          <ul>{% for detail, href in cell.who %}<li><a href="{{ href }}">{{ detail }}</a></li>{% endfor %}</ul>
+          <ul>{% for item in cell.who %}<li><a href="{{ item.href }}">{{ item.detail }}</a></li>{% endfor %}</ul>
           {% else %}<p>No grants cover this route on {{ name }}.</p>{% endif %}
-          <p><a href="/admin/domain-accounts">Manage grants on Accounts &amp; Grants</a>{% if row.paused %} · <a href="/admin/routes">Resume on Routes</a>{% endif %}</p>
+          <p><a href="/admin/domain-accounts">Manage grants in People</a>{% if row.paused %} · <a href="/admin/routes">Resume on Routes</a>{% endif %}</p>
         </div>
       </template>
     </td>
@@ -96,6 +97,7 @@
 </table></div>
 {% else %}{{ empty("No routes yet.") }}{% endif %}
 {% endcall %}
+</details>
 {% endblock %}
 
 {% block dialogs %}

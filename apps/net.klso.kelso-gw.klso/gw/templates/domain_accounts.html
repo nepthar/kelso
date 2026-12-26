@@ -2,10 +2,10 @@
 {% from "macros.html" import command_dialog, count, active_form, delete_form %}
 {% from "shared.html" import card, empty, status, notice %}
 {% block headnote %}{{ count(rows | length, "domain account") }}{% endblock %}
-{% block toolbar %}{{ command_dialog("Add", "add-account-dialog", "plus-box-outline") }}{% endblock %}
+{% block toolbar %}{{ command_dialog("Add person", "add-account-dialog", "plus-box-outline") }}{% endblock %}
 {% block content %}
-{% call card("Accounts & Grants", note=("Each signs in once at " ~ sign_in_domain if sign_in_domain else "No domain yet, so nobody can sign in. Each signs in once") ~ " and reaches every app you grant it") %}
-<div class="scroll"><table class="rows">
+{% call card("People", note="Sign in at " ~ sign_in_domain if sign_in_domain else "No domain yet, so nobody can sign in.") %}
+<div class="scroll"><table class="rows people">
   <thead><tr><th>Username</th><th>Name</th><th>Email</th><th>Grants</th><th>Signed in</th><th>Status</th><th class="switch-col">Enabled</th><th class="act"></th></tr></thead>
   <tbody>
   <tr data-href="/admin/domain-accounts/anyone">

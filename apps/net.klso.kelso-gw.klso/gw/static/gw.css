@@ -2,7 +2,7 @@
    themes/ are kelso-ui's own files, copied here by shared-ui/sync.py; a rule
    they already have is not repeated, and a color is a theme token. */
 .side-version { overflow-wrap: anywhere; }
-.side-advanced { display: block; }
+@media (min-width: 721px) { .side-advanced { display: block; } }
 .side-advanced > summary.side-label {
   cursor: pointer; list-style: none; display: flex; align-items: center;
   justify-content: space-between; user-select: none;
@@ -225,3 +225,38 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
 .relay-graph .graph-plot { height: 110px; }
 .filters { border-top: 0; border-bottom: 1px solid var(--strip); gap: 6px 16px; }
 .filters label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--ink-2); }
+
+/* Everyday gateway pages */
+.side > div.side-section > a.side-row { min-height: 32px; }
+.frame:has(.side > div.side-section a[aria-current]) main { gap: 16px; padding: 16px; }
+:is(.sharing, .net-table, table.people) :is(th, td) { padding-block: 12px; }
+.sharing table { table-layout: fixed; }
+.sharing :is(th, td) { white-space: normal; overflow-wrap: anywhere; }
+.sharing th:first-child { width: 37%; }
+.sharing th:last-child { width: 120px; }
+.sharing td { vertical-align: top; }
+.sharing td > .app-icon { top: 14px; margin: 0; }
+.sharing .sub { white-space: normal; }
+.sharing .sub.host { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share + .share { margin-top: 9px; }
+.share button.link { white-space: normal; text-align: left; }
+.sharing td button.share-add, .bar button[data-grant], #grant-dialog .modal-foot button { height: 31px; padding-inline: 12px; }
+.subnav .linetabs a { padding: 9px 14px; }
+#grant-dialog .fields { padding: 16px; gap: 14px; }
+#grant-dialog :is(select, input:not([type=checkbox])) { height: 31px; }
+#grant-dialog fieldset { margin: 0; padding: 0; border: none; }
+#grant-dialog legend { padding: 0; }
+#grant-dialog .check, #grant-link .field-row-stacked { margin-top: 9px; }
+#grant-dialog .preview:empty { display: none; }
+#grant-dialog .modal-foot { flex-wrap: wrap; justify-content: flex-end; padding: 10px 16px; }
+#grant-dialog .danger { margin-right: auto; }
+:is(#grant-link, .net-table, main > details) summary { cursor: pointer; color: var(--link); }
+@media (max-width: 760px) {
+  .sharing .sub.host { white-space: normal; }
+  .sharing :is(table, tbody) { display: block; }
+  .sharing thead { display: none; }
+  .sharing tr { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1px solid var(--line); }
+  .sharing tr td { border: none; width: auto; min-width: 0; padding-block: 9px; }
+  .sharing :is(td.name, td.act) { grid-column: 1 / -1; }
+  .sharing td[data-network]::before { content: attr(data-network); display: block; font-weight: 600; margin-bottom: 6px; }
+}

@@ -60,8 +60,8 @@ On Docker Desktop a socket cannot be mounted into a container. Set
 `sign_in_port = 9801` under `[kelsod]` in `config.toml`, restart kelsod, and
 `kelso config kelso-gw sign_in_api_address=host.docker.internal:9801`.
 Every visitor there arrives from Docker's own address, so every visitor,
-yours included, is from the internet: turn **Internet** on in **Access** and
-add an Internet or Any network grant for each route you want to reach.
+yours included, is from the internet: turn **Internet** on in **Networks** and
+select **Internet** when sharing each app you want to reach.
 
 The admin page can also route to something kelso does not run, such as
 another machine: a name, an address, a port and http or https. Over https the
@@ -129,7 +129,7 @@ settings have an exception list for that.
 ## A link everyone at home can open
 
 Use the DNS and certificate setup above even if you only serve the LAN.
-On Accounts & Grants, open **Anyone** and keep grants on Local only.
+In **People**, open **Anyone** and select only **Local network**.
 It should list `Grant Anyone access to <hostname> over the local network`. If it
 does not, add that grant. An app can still ask for its own login.
 
@@ -148,7 +148,7 @@ no header a proxy adds (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `Via`,
 spelling). Anything else is the internet. [The sign-in
 protocol](../../docs/sign-in.md#the-lan-and-the-internet) has the details.
 
-**Internet access** starts off on a new gateway. Turn it on under **Access**
+**Internet access** starts off on a new gateway. Turn it on under **Networks**
 when you want to serve visitors outside your network (through direct
 connections, a Bouncer relay, or a Cloudflare Tunnel). Even with Internet on,
 direct connections to ports 80 and 443 are refused until at least one route has
@@ -195,7 +195,7 @@ before raising the limit.
 5. Point public DNS at the relay: `*.<domain>` for each such domain as an A
    record, and AAAA if it has IPv6, both "DNS only", not proxied. Keep [your own network's
    DNS](#at-home-dns-picks-the-way-in) answering with this host's address.
-6. On Accounts & Grants, add an Internet (or Any network) grant for each route to publish. Nothing is offered
+6. On App sharing, select Internet for each route to publish. Nothing is offered
    to the relay before that.
 
 **New key** replaces the key if someone else saw it or the Docker command.
@@ -212,7 +212,7 @@ your devices use, so check LAN DNS from a device when it matters. The card is
 not live: the gateway looks again each minute while a lookup fails or a
 record needs changing, and each hour after. Under Relay,
 only names that need attention appear, each with a reason. Removing a route's
-Internet grants (or turning Internet off on Access)
+Internet grants (or turning Internet off on Networks)
 withdraws its name and ends the connections it has open from the internet.
 A name the relay carries has been sent to the connected relay, which does
 not show that a visitor can reach it: open the app from outside your network
@@ -283,8 +283,15 @@ kelso-gw signs everyone out, so a changed password takes effect.
 The sidebar's Light or Dark button sets the theme for every page the gateway
 draws, the sign-in host's too.
 
-Seven pages
+The sidebar groups Routes, Live, Rules, Settings and Manual under **Advanced**.
 
+- **App sharing** opens first. Choose **Add person** beside an app, or **By person**
+  and **Add app**. Local network is checked to start. Check Internet to include
+  it. Link an existing app account for automatic sign-in in a browser. Click
+  a name to edit or remove the grant. People lists overlapping grants separately.
+- **Networks** shows the **Local** and **Internet** networks with whole-network
+  on/off switches. Expand the address ranges to see any configured
+  `extra_lan_subnets`, or connection details to check each hostname.
 - **Status** shows requests per second, throttled requests and server errors
   over the last minute. It refreshes every five seconds. Check the relay's
   accepted hosts and active connections through this gateway over five minutes.
@@ -330,9 +337,6 @@ Seven pages
 - **Routes** lists every hostname with an Enabled switch (pause closes both
   networks and keeps the grants). An operator's own route starts closed unless
   you tick **Let anyone on your network open it**.
-- **Access** shows the **Local** and **Internet** networks with whole-network
-  on/off switches (plus any configured `extra_lan_subnets`), followed by an
-  **Access matrix** showing who can reach each hostname on each network.
 - **Every change shows its effect first**: who gains or loses access on each
   network, what they keep and through which grant. A grant for a closed
   network says what it is waiting for. The preview comes from the same code
@@ -342,7 +346,7 @@ Seven pages
   app ID takes the same hostname back. Status links here when a domain account
   has such a grant. For a grant whose app account the app no longer lists, it
   links to the domain account. See [how requests are checked](../../docs/sign-in.md#how-a-request-gets-in).
-- **Accounts & Grants**: every domain account, with an Enabled switch and delete. A
+- **People**: every domain account, with an Enabled switch and delete. A
   deactivated one is signed out everywhere and cannot sign in; its grants are
   kept. An account's own page has its owner, a button that makes a new
   password and shows it once, and their grants, written as sentences: `Grant
@@ -402,9 +406,9 @@ ssh key, which the other host must accept.
 A domain account can have a different grant for each hostname. A grant
 can let Johnny through to Jellyfin's own sign-in or automatically sign him
 in as the app account `family`. If that app account becomes unavailable,
-Johnny still has Normal access. Choose Local, Internet or Any network.
+Johnny still has Normal access. Choose Local network, Internet or both.
 A specific network wins when two grants name different app accounts.
-Domain Accounts shows the [effective access](../../docs/sign-in.md#how-a-request-gets-in)
+App sharing shows the [effective access](../../docs/sign-in.md#how-a-request-gets-in)
 for each network.
 
 With kind `header` the gateway sends the app's headers on every request.

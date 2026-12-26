@@ -61,8 +61,9 @@ def test_admin_signs_in_with_the_password_and_out(gateway):
   signed = client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
   assert signed.status_code == 303
   assert_our_cookie(signed, "__Host-kelso_gw_admin=")
+  assert client.get("/admin").headers["location"] == "/admin/sharing"
   pages = ("status", "live", "rules", "routes", "routes/new", "domain-accounts")
-  for page in (*pages, "settings"):
+  for page in (*pages, "sharing", "settings"):
     html = check_page(client, f"/admin/{page}").text
     assert ("js/poll.js" in html) == (page in ("status", "live", "rules"))
   assert client.post("/admin/sign-out").status_code == 303
@@ -1457,6 +1458,7 @@ def test_network_switches_close_every_way_in_and_say_so(gateway, admin, fake_fro
   )
   off = admin.get("/admin/access")
   assert "Internet access is off." in off.text
+  assert "Internet · Off" in check_page(admin, "/admin/sharing").text
   assert fake_frontend.config["internet_off"]
   assert not any(h["internet"] for h in fake_frontend.config["hosts"])
   assert "Enable access from Internet" in off.text and "not offered yet" not in off.text
@@ -2081,10 +2083,28 @@ def test_domain_accounts_count_grants(gateway, admin):
     return re.findall(r"\d+ grants?\b", page)
 
   assert counts() == ["1 grant", "1 grant"]
+  apps = check_page(admin, "/admin/sharing").text
+  assert 'data-target="net.klso.mealie/mealie.example.com"' in apps
+  assert apps.count("Linked to family") == 2 and "Add person" in apps
+  assert 'name="lan"' in apps and 'name="internet"' in apps
+  people = check_page(admin, "/admin/sharing?people=true").text
+  assert people.count("Linked to family") == 2 and "Add app" in people
+  assert people.count("Also through Anyone") == 1
+  assert f'data-person="{uid}"' in people
   for account in (None, uid):
     more = Grant("net.klso.mealie", MEALIE_HOST, account, db.Scope.INTERNET, Level.PASS)
     gateway.policy.create(more)
   assert counts() == ["2 grants", "2 grants"]
+
+
+def test_simple_preview_requires_immediate_access(gateway, admin):
+  uid = setup_mealie(gateway)
+  add_wiki(gateway, auth=True)
+  query = dict(op="create", app="net.klso.wiki", host="wiki.example.com", account=uid)
+  preview = admin.get("/admin/grants/test", params=query)
+  assert preview.json()["simple"]
+  gateway.store.set_setting("internet_off", "1")
+  assert not admin.get("/admin/grants/test", params=query).json()["simple"]
 
 
 def test_only_a_routed_host_tells_the_frontend_of_a_change(gateway, admin):
@@ -2125,6 +2145,7 @@ def test_status_links_to_a_grant_whose_app_account_is_gone(gateway, admin):
   assert f'<a href="/admin/domain-accounts/{uid}">kitchen</a> on {MEALIE_HOST}' in page
   account = admin.get(f"/admin/domain-accounts/{uid}").text
   assert "does not list that app account" in account
+  assert "Link unavailable" in check_page(admin, "/admin/sharing").text
 
 
 def test_access_page_nav_switches_and_extra_lan_subnets(gateway, admin, fake_frontend):
@@ -2156,7 +2177,7 @@ def test_access_page_nav_switches_and_extra_lan_subnets(gateway, admin, fake_fro
   assert '<th class="switch-col">Enabled</th>' in routes
   assert 'role="switch"' in routes
   accounts = check_page(admin, "/admin/domain-accounts").text
-  assert "Accounts &amp; Grants" in accounts
+  assert "People" in accounts
   assert '<th class="switch-col">Enabled</th>' in accounts
   assert 'role="switch"' in accounts
   detail = check_page(admin, f"/admin/domain-accounts/{uid}").text
@@ -2169,6 +2190,7 @@ def test_access_page_nav_switches_and_extra_lan_subnets(gateway, admin, fake_fro
     == 303
   )
   assert _hosts(fake_frontend)[MEALIE_HOST]["internet"] is False
+  assert "Linked to family" not in check_page(admin, "/admin/sharing").text
   assert (
     admin.post(f"/admin/domain-accounts/{uid}/active", data={"active": "1"}).status_code
     == 303

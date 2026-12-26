@@ -40,6 +40,14 @@ class GrantRow(NamedTuple):
   editable: bool
 
 
+class Share(NamedTuple):
+  detail: str
+  href: str
+  grant: Grant
+  name: str
+  problem: str = ""
+
+
 class Orphan(NamedTuple):
   app: str
   host: str
@@ -218,6 +226,7 @@ class GrantView:
         "tone": tone,
         "hover": hover,
         "who": list(who),
+        "personal": {s.grant.account: s for s in who},
         "alerts": list(alerts),
         "warnings": list(warnings),
         "reached": list(reached),
@@ -237,9 +246,11 @@ class GrantView:
       who, warnings, alerts, reached = [], [], [], []
       if anyone:
         who.append(
-          (
+          Share(
             "Anyone (app only)" if anyone.level is Level.API else "Anyone",
             "/admin/domain-accounts/anyone",
+            anyone,
+            "Anyone",
           )
         )
       for aid in sorted(
@@ -254,13 +265,13 @@ class GrantView:
           warnings.append(f"{uname}: {problem}")
         else:
           detail = f"{uname} (as {given.app_account})" if given.app_account else uname
-        who.append((detail, f"/admin/domain-accounts/{aid}"))
+        who.append(Share(detail, f"/admin/domain-accounts/{aid}", best, uname, problem))
       if not who:
         return cell("off", hover=f"No grants on {net_name}.")
       if paused:
         warnings.append("This route is paused on Routes.")
       if off[network]:
-        warnings.append(f"{net_name} access is turned off above.")
+        warnings.append(f"{net_name} access is turned off in Networks.")
       if network is Network.INTERNET:
         if app.id in lockdowns:
           alerts.append(f"Locked down for {lockdowns[app.id][1]} more min.")
@@ -272,7 +283,7 @@ class GrantView:
       label = "anyone" if anyone else (f"{n} user" if n == 1 else f"{n} users")
       tone = "danger" if alerts else ("warning" if warnings else "ok")
       hover = "\n".join(
-        [d for d, _ in who]
+        [item.detail for item in who]
         + [f"Alert: {m}" for m in alerts]
         + [f"Warning: {m}" for m in warnings]
       )

@@ -4,7 +4,7 @@ Pure functions over HostPolicy: the admin pages ask, requests never do."""
 from typing import NamedTuple
 
 from db import Scope
-from policy import RANK, GrantKey, HostPolicy, Level, Network
+from policy import NETWORKS, RANK, Grant, GrantKey, HostPolicy, Level, Network
 
 NETWORK_NAMES = {Network.LAN: "Local", Network.INTERNET: "Internet"}
 SCOPE_NAMES = {Scope.ANY: "Any network", Scope.LAN: "Local", Scope.INTERNET: "Internet"}
@@ -65,6 +65,19 @@ class Preview(NamedTuple):
   host: str
   sections: list[Section]
   note: str = ""
+
+  def only_adds(self, grant: Grant) -> bool:
+    if self.note or len(self.sections) != len(NETWORKS[grant.scope]):
+      return False
+    for section in self.sections:
+      if section.waits or section.exposes or len(section.shifts) != 1:
+        return False
+      shift = section.shifts[0]
+      if shift.before.level or not shift.after.same(
+        Reach(grant.level, grant.app_account)
+      ):
+        return False
+    return True
 
 
 def client_paths(sign_in) -> list[str]:
