@@ -14,7 +14,6 @@ admin_password = { secret = true, desc = "The password for the admin page" }
 [adv_config]
 auth_subdomain = { default = "home", desc = "Where visitors sign in and find their apps: home.<sign-in domain>" }
 sign_in_domain = { default = "", desc = "Which added domain visitors sign in on and routes go under. Empty: the first one added" }
-direct_internet = { default = "off", desc = "on: serve visitors from the internet who connect straight to this host" }
 extra_lan_subnets = { default = "", desc = "Comma-separated IPv4/IPv6 CIDRs treated as Local in addition to private LAN addresses (e.g. Tailscale 100.64.0.0/10)" }
 api_token      = { secret = true, default = "auto", desc = "Used by kelso to manage routes on this gateway" }
 # Docker Desktop on macOS cannot carry a socket into a container: set
@@ -64,7 +63,6 @@ KELSO_GATEWAY_API      = "${sign_in_api_address}"
 KELSO_APP_SOCKET       = "${conn.app.socket}"
 GW_AUTH_SUBDOMAIN      = "${auth_subdomain}"
 GW_SIGN_IN_DOMAIN      = "${sign_in_domain}"
-GW_DIRECT_INTERNET     = "${direct_internet}"
 GW_EXTRA_LAN_SUBNETS   = "${extra_lan_subnets}"
 GW_ADMIN_PASSWORD      = "${admin_password}"
 GW_LINK_KEY            = "${link_key}"

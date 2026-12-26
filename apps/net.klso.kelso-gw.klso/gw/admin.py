@@ -447,8 +447,8 @@ def build_admin(gw) -> FastAPI:
       title="Status",
       frontend=gw.frontend,
       internet=_internet_now(now),
+      internet_off=bool(store.settings.get("internet_off")),
       web_gateways=[c["name"] for c in store.connectors()],
-      direct_internet=cfg.direct_internet,
       lockdowns={
         key: (_lockdown_name(key, loaded_apps), math.ceil(left / 60))
         for key, left in gw.lockdowns.locked().items()
@@ -693,7 +693,7 @@ def build_admin(gw) -> FastAPI:
       for host in app.routes:
         if not gw.policy.host(host).offered:
           continue
-        reached = ["direct connections"] if cfg.direct_internet else []
+        reached = ["direct connections"]
         problems = []
         if store.settings.get("relay_address"):
           for name in [host, gw.auth_host]:
@@ -1144,7 +1144,6 @@ def build_admin(gw) -> FastAPI:
       # The frontend ends TLS on the admin listener and passes plain HTTP on.
       admin_url=f"https://{request.url.netloc}",
       acme_account=known.get("acme_account", ""),
-      direct_internet=cfg.direct_internet,
       extra_lan_subnets=cfg.extra_lan_subnets,
       relay_set=bool(saved_relay),
       relay_slots=_relay_slots(),

@@ -42,7 +42,7 @@
 <ul>
   <li><b>A relay</b>: a small machine you rent with a public address. It passes connections here still encrypted.</li>
   <li><b>A web gateway</b>: a Cloudflare Tunnel.</li>
-  <li><b>Direct connections</b>: a port forwarded on your router. Off unless you set <code>direct_internet</code> to <code>on</code> in <code>kelso config kelso-gw --edit</code>.</li>
+  <li><b>Direct connections</b>: a port forwarded on your router, or a host on a public address. Works whenever Internet is on and at least one route has an Internet grant.</li>
 </ul>
 </div>
 {% endcall %}

@@ -3,7 +3,7 @@
 {% from "shared.html" import card, empty, icon_button, status, notice, out %}
 
 {#- Visitors from the internet, from admin._internet: `i` is none with no relay. -#}
-{% macro internet_card(i, full=false, web_gateways=[], direct=false) -%}
+{% macro internet_card(i, full=false, web_gateways=[], internet_off=false) -%}
 {% call card("Internet", note="Visitors from outside your network" if full else "") %}
 {% if i %}
 <div class="internet">
@@ -28,10 +28,10 @@
   {% endif %}
 </div>
 {% if full %}
-<div class="card-buttons"><span class="muted internet-also">{% if web_gateways %}Web gateway {{ web_gateways | join(", ") }} is not counted. {% endif %}{% if direct %}Direct connections are not counted. {% endif %}<a href="/admin/settings#relay">Change the limit</a></span></div>
+<div class="card-buttons"><span class="muted internet-also">{% if web_gateways %}Web gateway {{ web_gateways | join(", ") }} and direct connections are not counted.{% else %}Direct connections are not counted.{% endif %} <a href="/admin/settings#relay">Change the limit</a></span></div>
 {% endif %}
 {% else %}
-<p class="card-body muted">{% if web_gateways %}Visitors come in through web gateway {{ web_gateways | join(", ") }}. A relay adds a limit and counts here.{% elif direct %}Visitors connect straight to this host. A relay adds a limit and counts here.{% else %}Nothing brings visitors from the internet here yet.{% endif %} <a href="/admin/settings">Settings</a></p>
+<p class="card-body muted">{% if internet_off %}Internet access is off. <a href="/admin/access">Access</a>{% elif web_gateways %}Visitors come in directly or through web gateway {{ web_gateways | join(", ") }}. A relay adds a limit and counts here. <a href="/admin/settings">Settings</a>{% else %}Visitors connect straight to this host. A relay adds a limit and counts here. <a href="/admin/settings">Settings</a>{% endif %}</p>
 {% endif %}
 {% endcall %}
 {%- endmacro %}

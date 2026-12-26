@@ -581,7 +581,7 @@ def test_settings_are_kept_and_take_effect(gateway, admin, fake_frontend):
   kept = {
     k: v
     for k, v in gateway.store.settings.items()
-    if k not in ("relay_key", "sign_in_domain")
+    if k not in ("relay_key", "sign_in_domain", "internet_off")
   }
   assert kept == {k: int(v) for k, v in data.items()} | {"welcome": "The Parkers' apps"}
   gateway.store.connect()
@@ -595,17 +595,12 @@ def test_settings_are_kept_and_take_effect(gateway, admin, fake_frontend):
   )
   assert gateway.store.settings["session_days"] == 3
 
-  assert "Direct internet is <b>off</b>" in page.text
   assert "ACME account" not in page.text
   assert asyncio.run(gateway.push()) == ""
-  assert fake_frontend.config["direct_internet"] is False
-  gateway.config.direct_internet = True
-  assert asyncio.run(gateway.push()) == ""
-  assert fake_frontend.config["direct_internet"] is True
+  assert fake_frontend.config["internet_off"] is False
   fake_frontend.acme_account = "https://acme.test/acct/7"
   asyncio.run(gateway.sync_frontend())
   page = check_page(admin, "/admin/settings").text
-  assert "Direct internet is <b>on</b>" in page
   assert "https://acme.test/acct/7" in page
 
 
@@ -1225,7 +1220,7 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend, fake
     grant="pass",
   )
   access_page = admin.get("/admin/access").text
-  assert access_page.count("<p>Nothing reaches it from the internet yet") == 2
+  assert access_page.count("Open to direct connections.") == 2
   assert 'aria-label="mealie.example.com on Internet: anyone"' in access_page
 
   account = "https://acme.test/acct/<7>"
@@ -1269,10 +1264,9 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend, fake
 
   access_page = admin.get("/admin/access").text
   assert "the relay, for home.example.com" in access_page
-  assert "Open to web gateway cloudflare." in access_page
+  assert "Open to direct connections, web gateway cloudflare." in access_page
   assert "the relay, for wiki.example.com: wiki.example.com has no CAA" in access_page
   assert "the relay, for home.example.com: waiting for its certificate" in access_page
-  assert "Nothing reaches it" not in access_page
 
   fake_frontend.relay |= {"connected": True, "since": "2026-12-15T09:58:00Z"}
   asyncio.run(gateway.sync_frontend())
@@ -1377,6 +1371,8 @@ def test_route_access_upgrade_and_restart(tmp_path):
   store.put_domain("example.com", "")
   kiosk = "kiosk-mealie.example.com"
   original = db.Access(paused=True)
+  # Because a route had internet=1 before 0023, Internet stays on after upgrade.
+  assert not store.settings.get("internet_off")
   assert (
     store.route_settings(app, MEALIE_HOST)
     == store.route_settings(app, kiosk)
@@ -1448,9 +1444,8 @@ def test_remove_one_token_route_keeps_siblings_and_grants(gateway, admin):
 def test_network_switches_close_every_way_in_and_say_so(gateway, admin, fake_frontend):
   add_mealie(gateway)
   set_network(gateway.policy, "net.klso.mealie", MEALIE_HOST, scope="any", grant="pass")
-  gateway.config.direct_internet = True
   admin.post("/admin/settings/relay", data={"address": "r.test:4443"})
-  assert fake_frontend.config["direct_internet"]
+  assert not fake_frontend.config["internet_off"]
   assert not fake_frontend.config["local_off"]
   assert any(h["internet"] for h in fake_frontend.config["hosts"])
 
@@ -1462,8 +1457,7 @@ def test_network_switches_close_every_way_in_and_say_so(gateway, admin, fake_fro
   )
   off = admin.get("/admin/access")
   assert "Internet access is off." in off.text
-  # The sign-in host is direct too: nothing is left open.
-  assert not fake_frontend.config["direct_internet"]
+  assert fake_frontend.config["internet_off"]
   assert not any(h["internet"] for h in fake_frontend.config["hosts"])
   assert "Enable access from Internet" in off.text and "not offered yet" not in off.text
   assert "turned off for the whole gateway" in off.text
@@ -1490,9 +1484,20 @@ def test_network_switches_close_every_way_in_and_say_so(gateway, admin, fake_fro
   assert (
     "Internet access is off." not in back and "Local network access is off." not in back
   )
-  assert fake_frontend.config["direct_internet"]
+  assert not fake_frontend.config["internet_off"]
   assert not fake_frontend.config["local_off"]
   assert any(h["internet"] for h in fake_frontend.config["hosts"])
+
+
+def test_fresh_database_starts_with_internet_off(tmp_path):
+  path = tmp_path / "fresh.db"
+  db.migrate(path)
+  store = db.Store(path)
+  try:
+    assert store.settings.get("internet_off") == "1"
+    assert not store.settings.get("local_off")
+  finally:
+    store.close()
 
 
 def test_the_connection_limit_is_set_with_the_relay(gateway, admin, fake_frontend):
@@ -1852,7 +1857,6 @@ def test_connectors_sit_under_the_sign_in_domain_whatever_the_sign_in_host(gatew
     "example.com",
     "auth.home.example.com",
     {},
-    False,
     [{"name": "cloudflare", "label": "kabc"}],
     [],
     {},

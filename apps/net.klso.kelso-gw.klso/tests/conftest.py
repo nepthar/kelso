@@ -262,6 +262,7 @@ def gateway(tmp_path, fake_frontend, fake_dns):
   )
   gw.store.put_domain("example.com", DNS_TOKEN)
   gw.store.set_host_token(cfg.api_token)
+  gw.store.set_setting("internet_off", "")
   gw.throttle.limits = dict.fromkeys(Kind, 3)
   # A random salt would put two of a test's visitors in one bin now and then.
   gw.throttle.salt = b"test"

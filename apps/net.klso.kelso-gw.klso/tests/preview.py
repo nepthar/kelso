@@ -167,6 +167,7 @@ set_network(
 )
 store.set_paused("sh.parker.notes", "admin-notes.example.com", True)
 store.set_host_token("preview-token")
+store.set_setting("internet_off", "")
 store.set_setting("relay_address", "relay.example.net:43010")
 store.add_connector("cloudflare")
 

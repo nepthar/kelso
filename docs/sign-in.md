@@ -353,9 +353,10 @@ front proxy: no `X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `Via`,
 case and with `_` for `-`. Anything else is the internet. A visitor through a
 Bouncer relay or a configured Cloudflare Tunnel (matched by its secret Origin
 Server Name) is always from the internet, and carries the visitor's own address
-rather than the host's. A Cloudflare Tunnel without that name arrives as a
-direct connection, and Cloudflare's headers are what mark its visitors as the
-internet when cloudflared runs on the LAN. Tailscale's `100.64/10` addresses
+rather than the host's. A Cloudflare Tunnel without that matching name (or
+after its web gateway is removed) arrives as a direct connection carrying
+`CF-Connecting-IP`/`CF-Ray` and is refused with `403`, so it fails closed
+rather than losing per-visitor addresses. Tailscale's `100.64/10` addresses
 are not private, so a visitor over Tailscale is from the internet unless you
 add `100.64.0.0/10` (or its IPv6 prefix) to `extra_lan_subnets` in
 `kelso config kelso-gw --edit`.
@@ -368,18 +369,13 @@ it starts; if it cannot, nothing is the LAN. So a request from the kelso host
 itself is from the internet, and on Docker Desktop, where every visitor
 arrives from that address, everything is.
 
-**Direct internet**, `direct_internet` in `kelso config kelso-gw`, applies to direct
-connections from outside your network (such as a forwarded router port). Off,
-the default, a direct request from the internet gets `403` from the frontend,
-for every name, the sign-in host included. Visitors through a Bouncer relay or
-a configured Cloudflare Tunnel do not need Direct internet on; the switches
-below decide for them.
-
 Pause blocks both networks. Local and Internet each have a whole-gateway
-on/off switch on Access that preserves grants. A hostname is offered to the
-internet only when Internet is on and at least one active grant covers
-Internet. With Direct internet on, an outside request for a hostname with no
-Internet grant gets the same `404` as an unknown hostname.
+on/off switch on Access that preserves grants; Internet starts off on a fresh
+install. A hostname is offered to the internet only when Internet is on and at
+least one active grant covers Internet. When Internet is off or no hostname has
+an Internet grant, direct internet visitors get `403` for every name, the
+sign-in host included. When at least one hostname is offered, a direct outside
+request for any other hostname gets the same `404` as an unknown hostname.
 
 ### How a request gets in
 

@@ -20,7 +20,7 @@
   <tr><td class="field"><input form="gw-settings" name="lockdown_minutes" aria-label="Lockdown minutes" type="number" min="1" value="{{ settings.lockdown_minutes }}" required></td>
     <td class="muted wrap">Minutes an app, or domain account sign-in, stays locked down after too many possible guesses from the internet, unless you lift it on Status. The LAN is not affected</td></tr>
 </tbody></table></div>
-<div class="card-buttons"><button class="default" form="gw-settings">Save</button><span class="muted internet-also">{% if auth_host %}Visitors sign in at <code>{{ auth_host }}</code>. {% endif %}Direct internet is <b>{{ "on" if direct_internet else "off" }}</b>.{% if extra_lan_subnets %} Extra LAN subnets: <code>{{ extra_lan_subnets | join(", ") }}</code>.{% endif %} Change these with <code>auth_subdomain</code>, <code>sign_in_domain</code>, <code>direct_internet</code> and <code>extra_lan_subnets</code> in <code>kelso config kelso-gw --edit</code>.</span></div>
+<div class="card-buttons"><button class="default" form="gw-settings">Save</button><span class="muted internet-also">{% if auth_host %}Visitors sign in at <code>{{ auth_host }}</code>. {% endif %}{% if extra_lan_subnets %}Extra LAN subnets: <code>{{ extra_lan_subnets | join(", ") }}</code>. {% endif %}Change these with <code>auth_subdomain</code>, <code>sign_in_domain</code> and <code>extra_lan_subnets</code> in <code>kelso config kelso-gw --edit</code>.</span></div>
 {% endcall %}
 
 {% call card("Domains", id="domains", note="Names under these reach this gateway's routes") %}
@@ -138,7 +138,7 @@
   <tr><td class="name">{{ c.name }}</td>
     <td><div>Service <code class="select-all">{{ origin_service }}</code></div><div>Origin Server Name {% if sign_in_domain %}<code class="select-all">{{ c.label }}.{{ sign_in_domain }}</code>{% else %}<span class="muted">none until a domain is added</span>{% endif %}</div></td>
     <td class="mono muted" title="{{ c.created | when }}">{{ c.created | ago }}</td>
-    <td class="act"><form method="post" action="/admin/web-gateways/delete" data-confirm="Remove the web gateway {{ c.name }}? Visitors through it are then direct visitors from the internet, refused unless Direct internet is on."><input type="hidden" name="name" value="{{ c.name }}">{{ icon_button("Remove web gateway", "delete-outline", danger=true, submit=true) }}</form></td></tr>
+    <td class="act"><form method="post" action="/admin/web-gateways/delete" data-confirm="Remove the web gateway {{ c.name }}? Visitors through it are then refused with 403."><input type="hidden" name="name" value="{{ c.name }}">{{ icon_button("Remove web gateway", "delete-outline", danger=true, submit=true) }}</form></td></tr>
   {% endfor %}
   </tbody>
 </table></div>

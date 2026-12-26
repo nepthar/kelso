@@ -248,7 +248,8 @@ type visit struct {
 	host   string
 	sni    string
 	strip  map[string]bool // front-proxy headers, by headerID
-	known  bool            // peer is one client on the internet, which a rule may name
+	known           bool            // peer is one client on the internet, which a rule may name
+	untrustedTunnel bool            // direct request carrying Cloudflare headers without a matching web gateway
 	req    *request        // what rules match; nil when no rule may apply
 	entry  *entry
 	to     *route // the route it was passed to its app by; nil until then. Guarded by openMu
@@ -331,12 +332,18 @@ func (f *Frontend) swap(rt *routing) {
 func (rt *routing) admits(v *visit) bool {
 	switch {
 	case v.via == "direct":
+		if v.untrustedTunnel {
+			return false
+		}
 		if v.origin == "lan" {
 			return !rt.localOff
 		}
-		return rt.directInternet
+		return !rt.internetOff && len(rt.offered) > 0
 	case v.via == "web":
-		return rt.connectors[v.sni] != nil && rt.offered[v.host]
+		return !rt.internetOff && rt.connectors[v.sni] != nil && rt.offered[v.host]
+	}
+	if rt.internetOff {
+		return false
 	}
 	// Offered is not enough: the relay carries only the names it was given.
 	_, carried := slices.BinarySearch(rt.relayNames, v.host)
@@ -391,6 +398,12 @@ func (f *Frontend) newVisit(r *http.Request, rt *routing) *visit {
 		}
 	default:
 		v.origin = f.origin(v.peer, r.Header, rt)
+		for k := range r.Header {
+			if cloudflareHeaders[headerID(k)] {
+				v.untrustedTunnel = true
+				break
+			}
+		}
 	}
 	v.known = v.origin == "internet" && (v.via != "direct" || f.attributable(v.peer))
 	return v
@@ -450,6 +463,10 @@ func peerAddr(remote string) netip.Addr {
 var frontProxyHeaders = map[string]bool{
 	"cf-connecting-ip": true, "cf-ray": true, "cdn-loop": true, "true-client-ip": true,
 	"forwarded": true, "via": true, "x-forwarded-for": true, "x-real-ip": true,
+}
+
+var cloudflareHeaders = map[string]bool{
+	"cf-connecting-ip": true, "cf-ray": true,
 }
 
 // origin is "lan" only for a connection from a private, loopback, link-local

@@ -49,7 +49,6 @@ class Config:
   auth_label: str = "home"
   # Empty: the first domain added.
   sign_in_domain: str = ""
-  direct_internet: bool = False
   extra_lan_subnets: tuple[str, ...] = ()
   api_token: str = ""
   admin_password: str = ""
@@ -70,8 +69,6 @@ class Config:
       .strip()
       .lower()
       .rstrip("."),
-      direct_internet=os.environ.get("GW_DIRECT_INTERNET", "").strip().lower()
-      in ("on", "true", "yes", "1"),
       extra_lan_subnets=tuple(
         part
         for part in re.split(
@@ -208,7 +205,6 @@ class Gateway:
       self.store.sign_in_domain,
       self.auth_host,
       self.store.settings,
-      self.config.direct_internet,
       self.store.connectors(),
       rules.active(self.store),
       self.lockdowns.app_deadlines(),

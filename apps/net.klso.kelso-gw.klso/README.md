@@ -60,9 +60,8 @@ On Docker Desktop a socket cannot be mounted into a container. Set
 `sign_in_port = 9801` under `[kelsod]` in `config.toml`, restart kelsod, and
 `kelso config kelso-gw sign_in_api_address=host.docker.internal:9801`.
 Every visitor there arrives from Docker's own address, so every visitor,
-yours included, is from the internet: run
-`kelso config kelso-gw direct_internet=on`, restart kelso-gw, and add an
-Internet or Any network grant for each route you want to reach.
+yours included, is from the internet: turn **Internet** on in **Access** and
+add an Internet or Any network grant for each route you want to reach.
 
 The admin page can also route to something kelso does not run, such as
 another machine: a name, an address, a port and http or https. Over https the
@@ -149,11 +148,13 @@ no header a proxy adds (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `Via`,
 spelling). Anything else is the internet. [The sign-in
 protocol](../../docs/sign-in.md#the-lan-and-the-internet) has the details.
 
-**Direct internet**, `direct_internet` in `kelso config kelso-gw --edit`, is off
-at first. Set it to `on` and restart kelso-gw to turn it on. Off, a visitor from the
-internet who connects straight to this host's ports 80 and 443, as through a
-forwarded router port, gets `403`, sign-in host included. On, active Internet grants
-decide which hostnames are served. On Docker Desktop every visitor looks like this.
+**Internet access** starts off on a new gateway. Turn it on under **Access**
+when you want to serve visitors outside your network (through direct
+connections, a Bouncer relay, or a Cloudflare Tunnel). Even with Internet on,
+direct connections to ports 80 and 443 are refused until at least one route has
+an Internet grant, so the sign-in host is not left open on an idle gateway. On
+Docker Desktop every visitor arrives from Docker's gateway address and counts as
+Internet.
 
 ### Through a Bouncer relay
 
@@ -232,8 +233,9 @@ publishes nothing by itself. Treat the Origin Server Name as a secret: a
 visitor who knows it can claim any address from the internet, never the LAN.
 After connecting it, open an app through Cloudflare and check **Live** on the
 admin page: the request should show `internet, web gateway` with the visitor's
-own address (especially if Direct internet is on, where a missing Origin Server
-Name otherwise falls through as a direct connection).
+own address. A tunnel without its matching Origin Server Name (or after its web
+gateway is removed) carries `CF-Connecting-IP`/`CF-Ray` on a direct connection
+and is refused with `403` rather than falling through without visitor addresses.
 
 Cloudflare ends HTTPS on this path, so it can read what passes through. Its
 proxied names need certificates from Cloudflare's own CAs, which the relay's

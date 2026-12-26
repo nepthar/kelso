@@ -38,7 +38,6 @@ def config_document(
   sign_in_domain: str,
   auth_host: str,
   settings: dict,
-  direct_internet: bool,
   connectors,
   rules: list[dict],
   lockdowns: dict[str, str],
@@ -71,8 +70,8 @@ def config_document(
       {"name": name, "dns_token": token} for name, token in sorted(domains.items())
     ],
     "auth_host": auth_host,
-    "direct_internet": direct_internet and not settings.get("internet_off"),
     "local_off": bool(settings.get("local_off")),
+    "internet_off": bool(settings.get("internet_off")),
     "local_subnets": list(local_subnets),
     "hosts": hosts,
     "relay": relay,

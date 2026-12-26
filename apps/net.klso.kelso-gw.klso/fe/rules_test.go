@@ -130,7 +130,6 @@ func TestPlanRelay(t *testing.T) {
 func TestAppLockdown(t *testing.T) {
 	h := newHarness(t)
 	doc := h.webDoc()
-	doc.DirectInternet = true
 	doc.Hosts[2].App = "open"
 	doc.Hosts[3].App = "open" // not offered
 	now := time.Now().UTC()
@@ -259,7 +258,6 @@ func TestRulesBlockOnlyInternetVisitors(t *testing.T) {
 func TestRulesSkipVisitorsThroughDockersPortMapping(t *testing.T) {
 	h := newHarness(t, func(f *Frontend) { f.gateways = map[netip.Addr]bool{netip.MustParseAddr("127.0.0.1"): true} })
 	doc := h.webDoc(ruleDoc{ID: "r-all", When: whenDoc{Path: "/", PathIs: "prefix"}})
-	doc.DirectInternet = true
 	h.mustPush(doc)
 	if resp, _ := h.get("https://open.example.com/mapped"); resp.StatusCode != 200 {
 		t.Errorf("a visitor through the port mapping: %d", resp.StatusCode)
@@ -484,7 +482,6 @@ func TestPlanRelayFitsAllFilters(t *testing.T) {
 // internetDoc serves every way in to the internet, with guarded apps offered.
 func (h *harness) internetDoc(rules ...ruleDoc) configDoc {
 	doc := h.webDoc(rules...)
-	doc.DirectInternet = true
 	doc.Hosts[0].Internet = true // and with it the sign-in host
 	return doc
 }
@@ -694,7 +691,7 @@ func TestPausedIsRefusedHere(t *testing.T) {
 func TestInternetOffLooksLikeAnUnknownHost(t *testing.T) {
 	h := newHarness(t, func(f *Frontend) { f.gateways = map[netip.Addr]bool{netip.MustParseAddr("127.0.0.1"): true} })
 	doc := h.baseline()
-	doc.DirectInternet = true
+	doc.Hosts[0].Internet = true
 	doc.Hosts[1].Blocked = true
 	h.mustPush(doc)
 	for _, host := range []string{"unknown", "lanonly", "paused", "open"} {

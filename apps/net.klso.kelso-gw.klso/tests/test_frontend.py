@@ -16,7 +16,7 @@ def hosts(fake):
   return {h["host"]: h for h in fake.config["hosts"]}
 
 
-def test_startup_with_no_apps_sends_the_sign_in_host_and_direct_internet_off(
+def test_startup_with_no_apps_sends_the_sign_in_host_and_network_flags(
   gateway, fake_frontend
 ):
   asyncio.run(gateway.sync_frontend())
@@ -24,8 +24,8 @@ def test_startup_with_no_apps_sends_the_sign_in_host_and_direct_internet_off(
     "revision": 1,
     "domains": [{"name": "example.com", "dns_token": "test-dns-token"}],
     "auth_host": "home.example.com",
-    "direct_internet": False,
     "local_off": False,
+    "internet_off": False,
     "local_subnets": [],
     "hosts": [],
     "relay": None,
@@ -348,17 +348,11 @@ def test_config_from_env_normalizes_auth_subdomain(monkeypatch):
   assert server.Config.from_env().auth_label == "home"
 
 
-@pytest.mark.parametrize(
-  ("value", "on"), [("on", True), (" True ", True), ("off", False), ("", False)]
-)
-def test_config_from_env_reads_the_sign_in_domain_and_direct_internet(
-  monkeypatch, value, on
-):
+def test_config_from_env_reads_the_sign_in_domain_and_extra_lan_subnets(monkeypatch):
   monkeypatch.setenv("GW_SIGN_IN_DOMAIN", " Example.COM. ")
-  monkeypatch.setenv("GW_DIRECT_INTERNET", value)
   monkeypatch.setenv("GW_EXTRA_LAN_SUBNETS", " 100.64.0.0/10, fd7a:115c:a1e0::/48 \n")
   cfg = server.Config.from_env()
-  assert cfg.sign_in_domain == "example.com" and cfg.direct_internet is on
+  assert cfg.sign_in_domain == "example.com"
   assert cfg.extra_lan_subnets == ("100.64.0.0/10", "fd7a:115c:a1e0::/48")
 
 

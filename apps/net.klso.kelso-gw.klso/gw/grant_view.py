@@ -317,10 +317,6 @@ class GrantView:
           r_ways, r_probs = ways_in.get(host, ([], []))
           reached = r_ways
           warnings.extend(r_probs)
-          if enabled[network] and not r_ways and not r_probs:
-            warnings.append(
-              "Nothing reaches it from the internet yet: connect a relay or web gateway in Settings."
-            )
 
         if anyone_grant:
           label = "anyone"

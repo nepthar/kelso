@@ -20,7 +20,7 @@
   <div><dt>5xx errors</dt><dd{% if minute.errors %} class="bad"{% endif %}>{{ minute.errors }}{% if minute.errors %} <small>{{ "%.1f%%" | format(100 * minute.errors / minute.requests) }}</small>{% endif %}</dd></div>
 </dl>
 {% endcall %}
-<div class="pair">{{ internet_card(live_internet, full=true, web_gateways=web_gateways, direct=direct_internet) }}{{ turned_away_card(live_internet) }}</div>
+<div class="pair">{{ internet_card(live_internet, full=true, web_gateways=web_gateways, internet_off=internet_off) }}{{ turned_away_card(live_internet) }}</div>
 {% else %}
 <div class="overview">
 {% call card("Traffic", note="Last minute") %}
@@ -30,7 +30,7 @@
   <div><dt>5xx errors</dt><dd{% if minute.errors %} class="bad"{% endif %}>{{ minute.errors }}{% if minute.errors %} <small>{{ "%.1f%%" | format(100 * minute.errors / minute.requests) }}</small>{% endif %}</dd></div>
 </dl>
 {% endcall %}
-{{ internet_card(None, full=true, web_gateways=web_gateways, direct=direct_internet) }}
+{{ internet_card(None, full=true, web_gateways=web_gateways, internet_off=internet_off) }}
 </div>
 {% endif %}
 {% if lockdowns %}

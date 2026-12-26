@@ -59,6 +59,7 @@ async def lan(name):
 gw = server.Gateway(cfg, lookups_with={"ask": ask, "lan": lan})
 gw.store.put_domain("example.com", "rig-dns-token")
 gw.store.set_host_token(cfg.api_token)
+gw.store.set_setting("internet_off", "")
 app_host, app_port = rig["RIG_APP"].split(":")
 gated = {"kind": None, "header_names": [], "accounts": [], "login_paths": ["/login"]}
 for name, auth, internet, sign_in in (
