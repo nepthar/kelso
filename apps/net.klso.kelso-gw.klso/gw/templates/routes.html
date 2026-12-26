@@ -1,72 +1,38 @@
 {% extends "frame.html" %}
-{% from "macros.html" import count, glyph_button, internet_card, status_dialog, turned_away_card %}
+{% from "macros.html" import count, status_dialog %}
 {% from "shared.html" import card, empty, command, icon_button, out, status %}
 {% from "grants.html" import change_dialog, paths, sentence %}
-{% set here = "/admin/web-routes" if web else "/admin/routes" %}
+{% set here = "/admin/routes" %}
 {% macro route_status(app, route, access, no_grants) %}
   {% set subject = route.host %}
-  {% set reached, problems = ways_in.get(route.host, ([], [])) %}
-  {% set warnings = problems | list %}
-  {% set alerts = [] %}
-  {% if web and access.internet and app.id in lockdowns %}{% set _ = alerts.append("Locked down for " ~ lockdowns[app.id][1] ~ " more min.") %}{% endif %}
-  {% if web and access.internet and sign_in_key in lockdowns %}{% set _ = alerts.append("Domain account sign-in is locked down.") %}{% endif %}
+  {% set warnings = [] %}
   {% if not signs_in(route.host) %}{% set _ = warnings.append("Not on the sign-in domain, so it serves no one.") %}{% endif %}
   {% if access.paused %}{% set _ = warnings.append("This route is paused.") %}{% endif %}
-  {% if no_grants %}{% set _ = warnings.append("No grants on this network. Currently no one can get in.") %}{% endif %}
-  {% if web and access.internet and signs_in(route.host) and not internet_off and not reached and not problems %}
-    {% set _ = warnings.append("nothing reaches it from the internet yet: connect a relay or web gateway in Settings") %}
-  {% endif %}
-  {% set label, tone = ("alert", "danger") if alerts else (("warning", "warning") if warnings else ("active", "ok")) %}
-  {% if not web and access.paused %}{% set label, tone = "paused", "attention" %}{% endif %}
-  <button type="button" class="link status-button" data-status-details aria-haspopup="dialog" aria-label="{{ subject }}: {{ label }}" title="{{ (alerts + warnings) | join('\n') if alerts or warnings else 'View route details' }}">{{ status(label, tone) }}</button>
+  {% if no_grants %}{% set _ = warnings.append("No grants on any network. Currently no one can get in.") %}{% endif %}
+  {% set label, tone = ("paused", "attention") if access.paused else (("warning", "warning") if warnings else ("active", "ok")) %}
+  <button type="button" class="link status-button" data-status-details aria-haspopup="dialog" aria-label="{{ subject }}: {{ label }}" title="{{ warnings | join('\n') if warnings else 'View route details' }}">{{ status(label, tone) }}</button>
   <template>
     <header class="card-head"><h2>{{ subject }}</h2>{{ status(label, tone) }}</header>
     <div class="modal-body">
-      {% for message in alerts %}<p>{{ message }}</p>{% endfor %}
       {% for message in warnings %}<p>{{ message }}</p>{% endfor %}
-      {% if not web and access.internet %}<p>Internet access is enabled.</p>{% elif internet_off and access.internet %}<p>Internet access is turned off for the whole gateway.</p>{% elif reached %}<p>open to {{ reached | join(", ") }}</p>{% elif not access.internet %}<p>Internet access is off.</p>{% endif %}
       {% if signs_in(route.host) %}
       {{ paths(route.sign_in) }}
-      {% if no_grants %}<a href="/admin/domain-accounts">Grant access</a>{% endif %}
+      {% if no_grants %}<a href="/admin/domain-accounts">Grant access</a>{% else %}<a href="/admin/access">View access matrix</a>{% endif %}
+      {% else %}
+      <a href="/admin/settings">Gateway settings</a>
       {% endif %}
-      {% if web and access.internet and (problems or not reached) or not signs_in(route.host) %}<a href="/admin/settings">Gateway settings</a>{% endif %}
-      {% if web and access.paused %}<a href="/admin/routes">Local Routes</a>{% endif %}
     </div>
   </template>
 {% endmacro %}
-{% block headnote %}{{ count(routed, "route") }} · {% if web %}destinations on <a href="/admin/routes">Local Routes</a>{% else %}pause affects both networks{% endif %} · grants on <a href="/admin/domain-accounts">Domain accounts</a>{% if auth_host %} · sign-in host <span class="mono">{{ auth_host }}</span>{% endif %}{% endblock %}
-{% block toolbar %}{% if not web %}{{ command("Add route", "/admin/routes/new", icon="plus-box-outline") }}{% else %}
-<form method="post" action="/admin/internet/off"{% if internet_off %} data-preview data-title="Enable access from Internet" data-go="Enable"{% else %} data-action="Disable access from Internet" data-confirm="This will cut off anyone (including current users) from accessing your gateway through the internet right away. Are you sure?"{% endif %}>
-  <input type="hidden" name="off" value="{{ 0 if internet_off else 1 }}">
-  {% if internet_off %}{{ glyph_button("Enable access from Internet", "play") }}{% else %}{{ glyph_button("Disable access from Internet", "stop", danger=true) }}{% endif %}
-</form>{% endif %}{% endblock %}
+{% block headnote %}{{ count(routed, "route") }} · pausing a route affects both networks · grants on <a href="/admin/domain-accounts">Accounts &amp; Grants</a>{% if auth_host %} · sign-in host <span class="mono">{{ auth_host }}</span>{% endif %}{% endblock %}
+{% block toolbar %}{{ command("Add route", "/admin/routes/new", icon="plus-box-outline") }}{% endblock %}
 {% block content %}
-{% if web and internet_off %}<div class="notice error"><b>Internet access is off.</b> No one outside your network can reach this gateway. Your network is not affected, and the switches below are kept for when you turn it back on.</div>{% endif %}
-{% if web %}{% if internet %}<div class="pair">{{ internet_card(internet, full=true, web_gateways=web_gateways, direct=direct_internet) }}{{ turned_away_card(internet) }}</div>{% else %}{{ internet_card(internet, full=true, web_gateways=web_gateways, direct=direct_internet) }}{% endif %}{% endif %}
-{% if web and lockdowns %}
-{% call card("Locked down", note="Closed to the internet after too many possible guesses from it. The LAN is not affected.") %}
-<div class="scroll"><table>
-  <tbody>
-  {% for key, (name, minutes) in lockdowns.items() %}
-  <tr><td class="name">{{ name }}</td><td class="muted">{{ minutes }} more minute{{ "" if minutes == 1 else "s" }}</td>
-    <td class="act"><form method="post" action="/admin/lockdowns/lift"><input type="hidden" name="key" value="{{ key }}"><button>Lift</button></form></td></tr>
-  {% endfor %}
-  </tbody>
-</table></div>
-<div class="card-buttons"><a href="/admin/live?show=denied">See the denied requests</a></div>
-{% endcall %}
-{% endif %}
 {% for group in groups %}
 {% call card(group.title, note=group.note) %}
 {% if group.apps %}
-<div class="scroll"><table class="{{ 'web-routes' if web else 'local-routes' }}">
+<div class="scroll"><table class="local-routes">
   <thead><tr>
-    <th>App</th>
-    {% if web %}
-    <th>Host</th><th>Status</th><th>Internet</th>
-    {% else %}
-    <th>Route</th><th>Status</th><th>Host</th><th>Destination</th><th class="act"></th>
-    {% endif %}
+    <th>App</th><th>Route</th><th>Status</th><th>Host</th><th>Destination</th><th class="switch-col">Enabled</th><th class="act"></th>
   </tr></thead>
   <tbody>
   {% for app in group.apps %}
@@ -75,31 +41,22 @@
   {% set target = route.host %}
   <tr>
     <td class="name"><img class="app-icon" src="/admin/icons/{{ app.id | urlencode }}" alt="">{{ app.name }}{% if not app.own_subdomain %}<span class="sub">{{ app.id }}</span>{% endif %}</td>
-    {% if not web %}
     <td class="name wrap">{{ route.name }}{% if route.desc %}<span class="sub">{{ route.desc }}</span>{% endif %}</td>
-    {% endif %}
-    {% if web %}<td class="hosts">{{ out("https://" ~ route.host ~ "/", route.host) }}</td>{% endif %}
     <td class="route-health">{{ route_status(app, route, access, target in no_grants) }}</td>
-    {% if web %}
-    <td>
-      <form method="post" action="/admin/routes/internet" data-preview data-title="{{ 'Turn off' if access.internet else 'Turn on' }} Internet for {{ target }}" data-go="{{ 'Turn off' if access.internet else 'Turn on' }}">
-        <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="host" value="{{ target }}"><input type="hidden" name="internet" value="{{ 0 if access.internet else 1 }}">
-        <button class="switch" role="switch" aria-checked="{{ 'true' if access.internet else 'false' }}" aria-label="Serve {{ target }} to the internet" title="{{ 'Turn off' if access.internet else 'Turn on' }}"></button>
-      </form>
-    </td>
-    {% endif %}
-    {% if not web %}
     <td class="hosts">{{ out("https://" ~ route.host ~ "/", route.host) }}</td>
     <td class="mono muted">{{ route.upstream }}</td>
-    <td class="act">
+    <td class="switch-col">
       <form method="post" action="/admin/routes/paused" data-preview data-title="{{ 'Resume' if access.paused else 'Pause' }} {{ target }}" data-go="{{ 'Resume' if access.paused else 'Pause' }}">
-        <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="host" value="{{ route.host }}"><input type="hidden" name="paused" value="{{ 0 if access.paused else 1 }}">{{ icon_button(("Resume" if access.paused else "Pause") ~ " " ~ target, "play" if access.paused else "pause", submit=true) }}</form>
+        <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="host" value="{{ route.host }}"><input type="hidden" name="paused" value="{{ 0 if access.paused else 1 }}">
+        <button class="switch" role="switch" aria-checked="{{ 'false' if access.paused else 'true' }}" aria-label="{{ ('Resume' if access.paused else 'Pause') ~ ' ' ~ target }}" title="{{ 'Resume' if access.paused else 'Pause' }}"></button>
+      </form>
+    </td>
+    <td class="act">
       {% if route.made_by not in kelso_makers %}
       <form method="post" action="/admin/routes/delete" data-confirm="Remove {{ target }}? {% if app.own_subdomain %}Its grants and sign-ins go with it.{% else %}{{ route.made_by }} made it and may put it back.{% endif %}">
         <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="host" value="{{ target }}">{{ icon_button("Remove " ~ target, "delete-outline", danger=true, submit=true) }}</form>
       {% endif %}
     </td>
-    {% endif %}
   </tr>
   {% endfor %}
   {% endfor %}

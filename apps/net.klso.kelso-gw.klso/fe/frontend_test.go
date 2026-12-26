@@ -449,8 +449,32 @@ func TestOrigin(t *testing.T) {
 			h[c.header] = []string{"1"}
 		}
 		peer := peerAddr(netip.AddrPortFrom(netip.MustParseAddr(c.peer), 1).String())
-		if got := f.origin(peer, h); got != c.want {
+		if got := f.origin(peer, h, nil); got != c.want {
 			t.Errorf("%s with %q: %s, want %s", c.peer, c.header, got, c.want)
+		}
+	}
+	rt := &routing{localSubnets: []netip.Prefix{netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("2001:db8:42::/48")}}
+	for _, c := range []struct {
+		peer     string
+		gateways map[netip.Addr]bool
+		header   string
+		want     string
+	}{
+		{"100.64.1.5", gateways, "", "lan"},
+		{"2001:db8:42::9", gateways, "", "lan"},
+		{"100.64.1.5", gateways, "X-Forwarded-For", "internet"},
+		{"100.64.1.5", map[netip.Addr]bool{netip.MustParseAddr("100.64.1.5"): true}, "", "internet"},
+		{"100.64.1.5", nil, "", "internet"},
+		{"203.0.113.9", gateways, "", "internet"},
+	} {
+		f := &Frontend{gateways: c.gateways}
+		h := http.Header{}
+		if c.header != "" {
+			h[c.header] = []string{"1"}
+		}
+		peer := peerAddr(netip.AddrPortFrom(netip.MustParseAddr(c.peer), 1).String())
+		if got := f.origin(peer, h, rt); got != c.want {
+			t.Errorf("extra local %s with %q: %s, want %s", c.peer, c.header, got, c.want)
 		}
 	}
 	for _, c := range []struct {
@@ -502,11 +526,27 @@ func TestInternetVisitorsRefused(t *testing.T) {
 	if n := len(h.echo.take()) + len(h.main.take()); n != 0 {
 		t.Errorf("%d requests went past the refusal", n)
 	}
-	doc.DirectInternet = true
 	doc.Hosts[1].Internet = true
 	h.mustPush(doc)
 	if resp, _ := h.get("https://open.example.com/"); resp.StatusCode != 200 {
-		t.Errorf("with direct_internet: %d", resp.StatusCode)
+		t.Errorf("with Internet on and an offered host: %d", resp.StatusCode)
+	}
+	for _, hdr := range [][2]string{
+		{"CF-Ray", "8f00-AMS"},
+		{"CF-Connecting-IP", "203.0.113.7"},
+		{"cf_connecting_ip", "203.0.113.7"},
+		{"True-Client-IP", "203.0.113.7"},
+		{"X-Forwarded-For", "203.0.113.7"},
+		{"x_forwarded_for", "203.0.113.7"},
+		{"X-Real-IP", "203.0.113.7"},
+		{"Forwarded", "for=203.0.113.7"},
+	} {
+		if resp, body := h.get("https://open.example.com/", hdr[0], hdr[1]); resp.StatusCode != 403 || body != "Forbidden\n" {
+			t.Errorf("direct with %s: %d %q", hdr[0], resp.StatusCode, body)
+		}
+	}
+	if e := h.recentFor("/"); e["refusal"] != "untrusted-proxy" {
+		t.Errorf("untrusted proxy recorded as %v", e)
 	}
 	r := one(t, h.echo)
 	if !slices.Equal(headerOf(r, "X-Kelso-Gw-Origin"), nil) {
@@ -520,19 +560,25 @@ func TestInternetVisitorsRefused(t *testing.T) {
 	if got := [][]string{headerOf(r, "X-Kelso-Gw-Origin"), headerOf(r, "X-Kelso-Gw-Via"), headerOf(r, "X_Kelso_Gw_Via")}; fmt.Sprint(got) != "[[internet] [direct] []]" {
 		t.Errorf("the controller got origin, via: %v", got)
 	}
+	doc.InternetOff = true
+	h.mustPush(doc)
+	for _, host := range []string{"open.example.com", "home.example.com"} {
+		if resp, body := h.get("https://" + host + "/"); resp.StatusCode != 403 || body != "Forbidden\n" {
+			t.Errorf("%s with internet_off: %d %q", host, resp.StatusCode, body)
+		}
+	}
 }
 
 func TestVisitorCopiesRemoved(t *testing.T) {
 	h := newHarness(t)
 	doc := h.baseline()
-	doc.DirectInternet = true
 	doc.Hosts[0].Internet = true
 	h.mustPush(doc)
 	spoofs := []string{
-		"X-Forwarded-For", "x-forwarded-for", "X_Forwarded_For", "x_FORWARDED_host", "X-Forwarded-Proto",
-		"X-Real-Ip", "x_real_ip", "Forwarded", "X-Kelso-Gw-Origin", "x_kelso_gw_via", "X-Kelso-Gw-Admin",
+		"x_FORWARDED_host", "X-Forwarded-Proto",
+		"X-Kelso-Gw-Origin", "x_kelso_gw_via", "X-Kelso-Gw-Admin",
 		"X-KELSO-GW-PUBLIC", "Remote-User", "remote_user", "REMOTE_EMAIL",
-		"CF-Connecting-IP", "cf_connecting_ip", "True-Client-IP", "CF-Ray", "CDN-Loop", "Via",
+		"CDN-Loop", "Via",
 	}
 	var raw strings.Builder
 	raw.WriteString("GET /fa/ok-identity/x HTTP/1.1\r\nHost: gated.example.com\r\n")
@@ -933,6 +979,9 @@ func TestConfigValidation(t *testing.T) {
 			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, AddressHeader: "CF-Connecting-IP"}, {Name: "cf", ServerName: "x" + serverName, AddressHeader: "CF-Connecting-IP"}}
 		}), "more than once"},
 		{edit(func(c *configDoc) {
+			c.LocalSubnets = []string{"not-a-cidr"}
+		}), "local_subnets"},
+		{edit(func(c *configDoc) {
 			c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, AddressHeader: "CF Connecting IP"}}
 		}), "not a header name"},
 		{edit(func(c *configDoc) {
@@ -968,6 +1017,7 @@ func TestConfigValidation(t *testing.T) {
 		t.Errorf("a refused config replaced revision 1: %v", status["revision"])
 	}
 	if code, body := h.push(edit(func(c *configDoc) {
+		c.LocalSubnets = []string{"100.64.0.0/10", "fd7a:115c:a1e0::/48"}
 		c.Hosts[3].Upstream = ""
 		c.Relay = &relayConfig{relayDoc: relayDoc{Address: "relay.example.net:4443", Key: relayKey}}
 		c.Connectors = []connectorDoc{{Name: "cf", ServerName: serverName, AddressHeader: "CF-Connecting-IP"}}

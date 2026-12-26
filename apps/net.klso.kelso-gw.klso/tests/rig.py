@@ -59,6 +59,7 @@ async def lan(name):
 gw = server.Gateway(cfg, lookups_with={"ask": ask, "lan": lan})
 gw.store.put_domain("example.com", "rig-dns-token")
 gw.store.set_host_token(cfg.api_token)
+gw.store.set_setting("internet_off", "")
 app_host, app_port = rig["RIG_APP"].split(":")
 gated = {"kind": None, "header_names": [], "accounts": [], "login_paths": ["/login"]}
 for name, auth, internet, sign_in in (
@@ -77,11 +78,10 @@ for name, auth, internet, sign_in in (
     sign_in,
     "kelso",
   )
-  for lan in (True, False):
-    scope = db.Scope.LAN if lan else db.Scope.INTERNET
+  scopes = (db.Scope.LAN, db.Scope.INTERNET) if internet else (db.Scope.LAN,)
+  for scope in scopes:
     level = Level.API if auth else Level.PASS
     gw.policy.create(Grant(app, f"{name}.example.com", None, scope, level))
-  gw.store.set_internet(app, f"{name}.example.com", internet)
 rig_account = asyncio.run(
   gw.store.add_domain_account("rig", "Rig", rig["RIG_PASSWORD"])
 )

@@ -287,7 +287,9 @@ def test_an_app_off_the_internet_takes_no_sign_in_or_link_from_there(gateway, vi
   gateway.kelsod._transport = lambda method, path, payload=None, timeout=5: (
     asked_kelsod.append(payload) or {"headers": {"X-Forwarded-User": "steve"}}
   )
-  add_johnny(gateway)
+  uid = add_johnny(gateway)
+  gateway.policy.delete(gateway.store.grant_like(MEALIE, MEALIE_HOST, uid, "any")["id"])
+  grant_account(gateway.policy, MEALIE, MEALIE_HOST, uid, "steve", scope="lan")
   start = forward_auth(visitor, MEALIE_HOST)
   data = {"username": "johnny", "password": PASSWORD} | asked(start)
   internet = HEADERS | INTERNET
@@ -518,16 +520,11 @@ def test_visitor_cards_only_link_to_published_hosts_on_the_internet(gateway):
     )
 
   for host in app.routes:
-    for lan in (True, False):
-      set_network(
-        gateway.policy,
-        app.id,
-        host,
-        scope="lan" if lan else "internet",
-        grant="pass",
-      )
+    set_network(gateway.policy, app.id, host, scope="lan", grant="pass")
   assert card_for(False) is None
-  store.set_internet(app.id, "notes.example.com", True)
+  set_network(
+    gateway.policy, app.id, "notes.example.com", scope="internet", grant="pass"
+  )
   card = card_for(False)
   assert card.opens.host == "notes.example.com"
   assert not card.others

@@ -424,7 +424,7 @@ def test_a_paused_app_refuses_access_and_keeps_its_auth(gateway, visitor):
 
 
 def setup_open_mealie(gw):
-  setup_mealie(gw)
+  uid = setup_mealie(gw)
   sign_in = MEALIE_SIGN_IN | {
     "open_paths": ["/api/", "/.well-known"],
     "login_paths": ["/auth/login"],
@@ -440,6 +440,7 @@ def setup_open_mealie(gw):
     "kelso",
   )
   set_network(gw.policy, "net.klso.mealie", MEALIE_HOST, scope="lan", grant="api")
+  return uid
 
 
 def ask_for(client, uri, cookie="", host=MEALIE_HOST, **sent):
@@ -622,7 +623,6 @@ def test_an_app_with_its_sign_in_off_still_counts_its_logins(gateway, visitor):
     grant="pass",
   )
   set_network(gateway.policy, "net.klso.wiki", WIKI_HOST, scope="lan", grant="pass")
-  gateway.store.set_internet("net.klso.wiki", "wiki.example.com", True)
 
   for uri in ("/Users/Login", "/users/login", "/users/login/x"):
     answer = ask_for(visitor, uri, host=WIKI_HOST, **INTERNET)
@@ -743,7 +743,13 @@ def test_a_request_is_from_the_lan_only_when_the_frontend_says_so(headers, lan):
 
 
 def test_an_app_off_the_internet_is_refused_there_before_any_sign_in(gateway, visitor):
-  setup_open_mealie(gateway)
+  uid = setup_open_mealie(gateway)
+  gateway.policy.delete(
+    gateway.store.grant_like("net.klso.mealie", MEALIE_HOST, uid, "any")["id"]
+  )
+  grant_account(
+    gateway.policy, "net.klso.mealie", MEALIE_HOST, uid, "family", scope="lan"
+  )
   add_wiki(gateway, auth=False)
 
   page = ask_for(visitor, "/recipes", accept="text/html", **INTERNET)
@@ -781,7 +787,6 @@ def test_the_internet_gets_open_and_login_paths_only_when_the_operator_says(
   gateway, visitor, internet_open, open_path, login_path
 ):
   setup_open_mealie(gateway)
-  gateway.store.set_internet("net.klso.mealie", "mealie.example.com", True)
 
   if internet_open:
     set_network(
@@ -924,14 +929,22 @@ def test_an_answer_is_for_one_check_path(gateway, visitor):
 def test_a_token_is_checked_wherever_the_app_is_served(gateway, visitor, admin):
   asked = setup_checked_mealie(gateway)
   good = {"x-token": "good"}
+  uid = gateway.store.domain_accounts()[0]["id"]
+  gateway.policy.delete(
+    gateway.store.grant_like("net.klso.mealie", MEALIE_HOST, uid, "any")["id"]
+  )
+  grant_account(
+    gateway.policy, "net.klso.mealie", MEALIE_HOST, uid, "family", scope="lan"
+  )
 
   assert ask_for(visitor, "/items", **INTERNET, **good).status_code == 403
   assert asked == []
 
   page = admin.get("/admin/routes").text
   assert "the app's own tokens" in page.replace("&#39;", "'") and "/users/me" in page
-  switch = {"app": "net.klso.mealie", "host": "mealie.example.com", "internet": 1}
-  assert admin.post("/admin/routes/internet", data=switch).status_code == 303
+  grant_account(
+    gateway.policy, "net.klso.mealie", MEALIE_HOST, uid, "family", scope="any"
+  )
   assert ask_for(visitor, "/items", **INTERNET, **good).status_code == 401
   set_network(
     gateway.policy,
@@ -939,9 +952,6 @@ def test_a_token_is_checked_wherever_the_app_is_served(gateway, visitor, admin):
     MEALIE_HOST,
     scope="internet",
     grant="api",
-  )
-  assert (
-    'aria-label="Open and login paths of ' not in admin.get("/admin/web-routes").text
   )
 
   assert ask_for(visitor, "/items", **INTERNET, **good).status_code == 200
@@ -1198,7 +1208,6 @@ def test_an_app_locked_down_stays_closed_to_the_internet_until_lifted(
   gateway, visitor, admin, fake_frontend
 ):
   setup_mealie(gateway)
-  gateway.store.set_internet("net.klso.mealie", "mealie.example.com", True)
   start = forward_auth(visitor, MEALIE_HOST)
   fake_frontend.denied = {"net.klso.mealie": limits.LOCKDOWN_AT - 1, "sign-in": 1}
   asyncio.run(gateway.sync_frontend())
@@ -1221,15 +1230,16 @@ def test_an_app_locked_down_stays_closed_to_the_internet_until_lifted(
   assert "gw_lockdowns_total 1" in metrics.splitlines()
   assert 'gw_throttled_total{app="mealie"} 3' in metrics.splitlines()
   assert post_password(visitor, start, PASSWORD, address="10.0.0.10").status_code == 303
-  page = admin.get("/admin/web-routes").text
+  page = admin.get("/admin/status").text
   assert "Locked down" in page and "5 more minutes" in page
-  assert 'aria-label="mealie.example.com: alert"' in page
+  access = admin.get("/admin/access").text
+  assert "Locked down for 5 more min." in access and "status danger" in access
 
   lift = {"key": "net.klso.mealie"}
   assert admin.post("/admin/lockdowns/lift", data=lift).status_code == 303
   assert fake_frontend.config["lockdowns"] == {}
   assert ask_for(visitor, "/", **INTERNET).status_code == 401
-  assert "Locked down" not in admin.get("/admin/web-routes").text
+  assert "Locked down" not in admin.get("/admin/status").text
 
 
 def test_only_what_may_be_a_guess_counts_toward_a_lockdown(gateway, visitor):
@@ -1241,7 +1251,6 @@ def test_only_what_may_be_a_guess_counts_toward_a_lockdown(gateway, visitor):
     scope="internet",
     grant="api",
   )
-  gateway.store.set_internet("net.klso.mealie", "mealie.example.com", True)
   for sent, status, counts in (
     ({"x-token": "guess"}, 401, "1"),
     ({}, 401, None),
@@ -1263,7 +1272,6 @@ def test_an_app_that_is_down_throttles_no_one(gateway, visitor):
     scope="internet",
     grant="api",
   )
-  gateway.store.set_internet("net.klso.mealie", "mealie.example.com", True)
   for n in range(limits.LIMITS[limits.Kind.LOGIN] + 5):
     sent = {"x-token": "down" if n % 2 else "broken"}
     answer = ask_for(visitor, "/items", **sent, **INTERNET)
@@ -1272,7 +1280,6 @@ def test_an_app_that_is_down_throttles_no_one(gateway, visitor):
 
 def test_a_locked_down_app_refuses_forwarded_requests(gateway, visitor):
   setup_mealie(gateway)
-  gateway.store.set_internet("net.klso.mealie", MEALIE_HOST, True)
   gateway.lockdowns.count("net.klso.mealie", limits.LOCKDOWN_AT)
   refused = ask_for(visitor, "/", **INTERNET)
   assert refused.status_code == 429 and refused.content == b""
@@ -1431,12 +1438,9 @@ def test_sibling_routes_enforce_separate_access(gateway, visitor):
   )
   set_network(gateway.policy, app, kiosk, scope="lan", grant="api")
   set_network(gateway.policy, app, MEALIE_HOST, scope="internet", grant="api")
-  store.set_internet(app, MEALIE_HOST, True)
   assert ask_for(visitor, "/auth/login", host=kiosk, **INTERNET).status_code == 403
   assert ask_for(visitor, "/auth/login", host=kiosk).status_code == 200
   assert forward_auth(visitor, kiosk).status_code == 403
-  store.set_internet(app, kiosk, True)
-  assert ask_for(visitor, "/auth/login", host=kiosk, **INTERNET).status_code == 403
   assert ask_for(visitor, "/auth/login", **INTERNET).status_code == 200
   store.set_paused(app, kiosk, True)
   assert ask_for(visitor, "/auth/login", host=kiosk).status_code == 403
@@ -1472,7 +1476,6 @@ def test_private_jellyfin_login_requires_a_grant(gateway, visitor):
   )
   aid = asyncio.run(store.add_domain_account("john", "John", PASSWORD))
   grant_account(gateway.policy, app, host, aid, scope="internet")
-  store.set_internet(app, host, True)
   assert ask_for(visitor, path, host=host, accept="text/html").status_code == 403
   assert ask_for(visitor, path, host=host, **INTERNET).status_code == 401
   assert (
@@ -1497,7 +1500,6 @@ def test_paused_hostname_refuses_the_form_and_password_before_hashing(gateway, v
 def test_lockdown_during_password_check_refuses_the_return(gateway, visitor):
   setup_mealie(gateway)
   app = "net.klso.mealie"
-  gateway.store.set_internet(app, MEALIE_HOST, True)
   check = gateway.store.check_domain_account
 
   async def during(name, password):

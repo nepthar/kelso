@@ -23,7 +23,9 @@ def test_metrics_text_counts_requests_and_sign_ins(gateway, admin, visitor):
   got = TestClient(gateway.metrics_app).get("/metrics")
   assert got.headers["content-type"].startswith("text/plain")
   lines = got.text.splitlines()
-  assert got.text.endswith("\n") and len(lines) == 4 + 2 * 4 + 2 * 3 + 6 + 1 + 3 + 2 + 2 + 17
+  assert (
+    got.text.endswith("\n") and len(lines) == 4 + 2 * 4 + 2 * 3 + 6 + 1 + 3 + 2 + 2 + 17
+  )
   assert "# TYPE gw_relay_connections gauge" in lines
   assert 'gw_relay_bytes_total{direction="out"} 0' in lines
   assert 'gw_requests_total{app="-",class="4xx"} 1' in lines
@@ -241,7 +243,9 @@ def test_login_burst_uses_one_transaction_and_keeps_newest_twenty(gateway):
   assert gateway.metrics.attempts["app", "wrong"] == 1000
 
 
-def test_turned_away_counts_the_last_day_from_kelsods_rates(gateway, admin, fake_frontend):
+def test_turned_away_counts_the_last_day_from_kelsods_rates(
+  gateway, admin, fake_frontend
+):
   key = "app/net.klso.kelso-gw/"
   gateway.metrics.fetch = lambda: {
     **HISTORY,
@@ -255,13 +259,22 @@ def test_turned_away_counts_the_last_day_from_kelsods_rates(gateway, admin, fake
   gateway.metrics.read_day()
   assert gateway.metrics.day == (9, {"address-limit": 30, "full": 0})
   gateway.store.settings["relay_address"] = "r.test:4443"
-  fake_frontend.relay = {"address": "r.test:4443", "connected": True, "names": [], "closed": {"full": 500}}
+  fake_frontend.relay = {
+    "address": "r.test:4443",
+    "connected": True,
+    "names": [],
+    "closed": {"full": 500},
+  }
   fake_frontend.rules = [{"id": "r-1", "hits": 4, "last": None}]
   asyncio.run(gateway.sync_frontend())
   # The running total is the frontend's own, not a sum that falls when a rule goes.
   assert "gw_blocked_total 4\n" in gateway.metrics.text()
-  routes = admin.get("/admin/web-routes").text
-  assert "in the last 24 hours" in routes and ">30<" in routes and ">500<" not in routes
+  status_page = admin.get("/admin/status").text
+  assert (
+    "in the last 24 hours" in status_page
+    and ">30<" in status_page
+    and ">500<" not in status_page
+  )
 
   def down():
     raise OSError("no kelsod")
@@ -269,4 +282,4 @@ def test_turned_away_counts_the_last_day_from_kelsods_rates(gateway, admin, fake
   gateway.metrics.fetch = down
   gateway.metrics.read_day()
   assert gateway.metrics.day is None
-  assert ">500<" in admin.get("/admin/web-routes").text
+  assert ">500<" in admin.get("/admin/status").text

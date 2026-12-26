@@ -35,6 +35,7 @@ class Policy:
       store.grants_version,
       store.routes_version,
       store.sign_in_domain,
+      bool(store.settings.get("local_off")),
       bool(store.settings.get("internet_off")),
     )
     if now != self._built_from:
@@ -55,6 +56,7 @@ class Policy:
         route,
         store.route_settings(app.id, host),
         counting[app.id, host],
+        local_off=bool(store.settings.get("local_off")),
         internet_off=bool(store.settings.get("internet_off")),
       )
       if store.signs_in(host)

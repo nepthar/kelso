@@ -2,6 +2,15 @@
    themes/ are kelso-ui's own files, copied here by shared-ui/sync.py; a rule
    they already have is not repeated, and a color is a theme token. */
 .side-version { overflow-wrap: anywhere; }
+.side-advanced { display: block; }
+.side-advanced > summary.side-label {
+  cursor: pointer; list-style: none; display: flex; align-items: center;
+  justify-content: space-between; user-select: none;
+}
+.side-advanced > summary.side-label::-webkit-details-marker { display: none; }
+.side-advanced > summary.side-label::after { content: "▸"; font-size: 11px; color: var(--ink-3); }
+.side-advanced[open] > summary.side-label::after { content: "▾"; }
+.side-advanced[open] > summary.side-label { margin-bottom: 1px; }
 a.sub, a.sub:visited { color: var(--ink-3); }
 .status { text-decoration: none; }
 /* One click selects the whole key, ready to copy. */
@@ -19,16 +28,23 @@ table.rows tr[data-href]:hover td { background: var(--strip); }
 td > form:has(button.switch) { display: inline-flex; vertical-align: middle; margin-right: 8px; }
 .toolbar form { display: contents; }
 
-:is(.web-routes, .local-routes) :is(td.name, td.hosts, td.mono) { white-space: normal; overflow-wrap: anywhere; }
-/* App and host take the room; the two narrow columns are one width each. */
-.web-routes { table-layout: fixed; }
-.web-routes th:nth-child(n+3) { width: 92px; }
-.web-routes :is(th:nth-child(n+3), td:not(.name, .hosts)) { text-align: center; }
+.local-routes :is(td.name, td.hosts, td.mono),
+.matrix-table :is(td.name, td.hosts) { white-space: normal; overflow-wrap: anywhere; }
 .local-routes td.name:has(> .app-icon) { min-width: calc(12ch + 52px); }
 .local-routes td.name.wrap { min-width: 11ch; }
 @media (min-width: 1150px) { .local-routes td.mono { min-width: calc(33ch + 16px); } }
 .local-routes :is(th:nth-child(3), .route-health) { width: 1%; text-align: center; }
-:is(.web-routes, .local-routes) td > form:has(button.switch) { margin: 0; }
+:is(th, td).switch-col { text-align: center; width: 78px; }
+:is(.switch-col, .net-center) > form:has(button.switch) { margin: 0; }
+.status-toggle { display: inline-flex; align-items: center; gap: 10px; }
+.status-toggle form { display: inline-flex; margin: 0; }
+
+/* --- Access: networks table and access matrix ------------------------------- */
+.net-table td { vertical-align: top; }
+.net-table :is(th.net-center, td.net-center) { text-align: center; width: 92px; }
+.net-ranges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.net-cidr { display: inline-block; padding: 1px 6px; border-radius: 3px; background: var(--strip); font: 12px var(--mono); }
+.matrix-table :is(th.net-col, td.net-col) { text-align: center; width: 112px; white-space: nowrap; }
 
 /* --- grants, and what a change would do ------------------------------------- */
 table.grants td { vertical-align: top; white-space: normal; }

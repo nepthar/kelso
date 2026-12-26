@@ -729,14 +729,27 @@ func TestSwitchingOffEndsOpenConnections(t *testing.T) {
 	}
 	lan = websocket("open.example.com", "")
 
-	// Pausing an app or removing its route ends open LAN sockets too.
+	// Pausing an app, turning Local off, or removing its route ends open LAN sockets too.
 	doc.Hosts[1].Paused = true
 	h.mustPush(doc)
 	if _, err := lan.ReadByte(); err != io.EOF {
 		t.Errorf("a LAN websocket after pausing the app: %v", err)
 	}
 
-	doc.Hosts[1].Paused = false
+	doc.Hosts[1].Paused, doc.Hosts[1].Internet = false, true
+	h.mustPush(doc)
+	lan, web = websocket("open.example.com", ""), websocket(serverName, "203.0.113.8")
+	doc.LocalOff = true
+	h.mustPush(doc)
+	if _, err := lan.ReadByte(); err != io.EOF {
+		t.Errorf("a LAN websocket after turning Local off: %v", err)
+	}
+	if resp, body := h.get("https://open.example.com/"); resp.StatusCode != 403 || body != "Forbidden\n" {
+		t.Errorf("a LAN request with Local off: %d %q", resp.StatusCode, body)
+	}
+	// Internet traffic and the admin listener stay unaffected when Local is off.
+	alive("a web socket after turning Local off", web)
+	doc.LocalOff = false
 	h.mustPush(doc)
 	lan = websocket("open.example.com", "")
 	doc.Hosts = append(doc.Hosts[:1], doc.Hosts[2:]...)
@@ -748,7 +761,7 @@ func TestSwitchingOffEndsOpenConnections(t *testing.T) {
 	doc = h.baseline()
 	h.mustPush(doc)
 	lan = websocket("open.example.com", "")
-	doc.DirectInternet = !doc.DirectInternet
+	doc.InternetOff = !doc.InternetOff
 	h.mustPush(doc)
 	alive("a LAN websocket after an unrelated change", lan)
 	doc.Hosts[1].App = "another"
@@ -786,7 +799,7 @@ func TestPausingDuringForwardAuthOpensNothing(t *testing.T) {
 func TestSwitchingOffEndsDirectInternetConnections(t *testing.T) {
 	h := newHarness(t, func(f *Frontend) { f.gateways = map[netip.Addr]bool{netip.MustParseAddr("127.0.0.1"): true} })
 	doc := h.baseline()
-	doc.DirectInternet, doc.Hosts[1].Internet = true, true
+	doc.Hosts[0].Internet, doc.Hosts[1].Internet = true, true
 	h.mustPush(doc)
 	sni := "open.example.com"
 	resp, _, c, br := h.exchange("visitors", &sni, "GET /ws HTTP/1.1\r\nHost: open.example.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"+
@@ -803,11 +816,25 @@ func TestSwitchingOffEndsDirectInternetConnections(t *testing.T) {
 	doc.Hosts[1].Internet = false
 	h.mustPush(doc)
 	if body, err := io.ReadAll(signIn.Body); err != nil || !strings.HasSuffix(string(body), "piece 2\n") {
-		t.Errorf("a request to the sign-in host, cut by a push: %q %v", body, err)
+		t.Errorf("a request to the sign-in host while another route is offered, cut by a push: %q %v", body, err)
 	}
 	c.SetDeadline(time.Now().Add(3 * time.Second))
 	if _, err := br.ReadByte(); err != io.EOF {
-		t.Errorf("a direct internet websocket after Internet went off: %v", err)
+		t.Errorf("a direct internet websocket after its route left the internet: %v", err)
+	}
+	// Turning Internet off cuts direct connections to every offered host too.
+	doc.Hosts[1].Internet = true
+	h.mustPush(doc)
+	resp, _, c2, br2 := h.exchange("visitors", &sni, "GET /ws HTTP/1.1\r\nHost: open.example.com\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"+
+		"Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+	if resp.StatusCode != 101 {
+		t.Fatalf("reopened websocket: %d", resp.StatusCode)
+	}
+	doc.InternetOff = true
+	h.mustPush(doc)
+	c2.SetDeadline(time.Now().Add(3 * time.Second))
+	if _, err := br2.ReadByte(); err != io.EOF {
+		t.Errorf("a direct internet websocket after internet_off: %v", err)
 	}
 }
 

@@ -60,9 +60,8 @@ On Docker Desktop a socket cannot be mounted into a container. Set
 `sign_in_port = 9801` under `[kelsod]` in `config.toml`, restart kelsod, and
 `kelso config kelso-gw sign_in_api_address=host.docker.internal:9801`.
 Every visitor there arrives from Docker's own address, so every visitor,
-yours included, is from the internet: run
-`kelso config kelso-gw direct_internet=on`, restart kelso-gw, and turn on each
-route's Internet switch on Internet Routes.
+yours included, is from the internet: turn **Internet** on in **Access** and
+add an Internet or Any network grant for each route you want to reach.
 
 The admin page can also route to something kelso does not run, such as
 another machine: a name, an address, a port and http or https. Over https the
@@ -130,7 +129,7 @@ settings have an exception list for that.
 ## A link everyone at home can open
 
 Use the DNS and certificate setup above even if you only serve the LAN.
-On Internet Routes, leave **Internet** off. On Domain accounts, open **Anyone**.
+On Accounts & Grants, open **Anyone** and keep grants on Local only.
 It should list `Grant Anyone access to <hostname> over the local network`. If it
 does not, add that grant. An app can still ask for its own login.
 
@@ -143,17 +142,19 @@ gateway provider are separate ways to reach it.
 
 The frontend sorts every request by how it arrived, never by what it claims.
 A request is from the LAN when it came straight from a private, loopback or
-link-local address that is not the Docker network's own gateway, and carries
+link-local address—or a CIDR listed in `extra_lan_subnets` (`kelso config kelso-gw --edit`, e.g. a Tailnet)—that is not the Docker network's own gateway, and carries
 no header a proxy adds (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `Via`,
 `CF-Connecting-IP`, `CF-Ray`, `CDN-Loop` or `True-Client-IP`, in any
 spelling). Anything else is the internet. [The sign-in
 protocol](../../docs/sign-in.md#the-lan-and-the-internet) has the details.
 
-**Direct internet**, `direct_internet` in `kelso config kelso-gw --edit`, is off
-at first. Set it to `on` and restart kelso-gw to turn it on. Off, a visitor from the
-internet who connects straight to this host's ports 80 and 443, as through a
-forwarded router port, gets `403`, sign-in host included. On, each route's Internet switch
-decides. On Docker Desktop every visitor looks like this.
+**Internet access** starts off on a new gateway. Turn it on under **Access**
+when you want to serve visitors outside your network (through direct
+connections, a Bouncer relay, or a Cloudflare Tunnel). Even with Internet on,
+direct connections to ports 80 and 443 are refused until at least one route has
+an Internet grant, so the sign-in host is not left open on an idle gateway. On
+Docker Desktop every visitor arrives from Docker's gateway address and counts as
+Internet.
 
 ### Through a Bouncer relay
 
@@ -194,7 +195,7 @@ before raising the limit.
 5. Point public DNS at the relay: `*.<domain>` for each such domain as an A
    record, and AAAA if it has IPv6, both "DNS only", not proxied. Keep [your own network's
    DNS](#at-home-dns-picks-the-way-in) answering with this host's address.
-6. On Internet Routes, turn on **Internet** for each route to publish. Nothing is offered
+6. On Accounts & Grants, add an Internet (or Any network) grant for each route to publish. Nothing is offered
    to the relay before that.
 
 **New key** replaces the key if someone else saw it or the Docker command.
@@ -210,8 +211,8 @@ relay carries any of them. The resolver the gateway asks may not be the one
 your devices use, so check LAN DNS from a device when it matters. The card is
 not live: the gateway looks again each minute while a lookup fails or a
 record needs changing, and each hour after. Under Relay,
-only names that need attention appear, each with a reason. Turning
-a route's Internet switch off
+only names that need attention appear, each with a reason. Removing a route's
+Internet grants (or turning Internet off on Access)
 withdraws its name and ends the connections it has open from the internet.
 A name the relay carries has been sent to the connected relay, which does
 not show that a visitor can reach it: open the app from outside your network
@@ -227,13 +228,16 @@ does not trust a relay's word for it.
 New web gateway, on Settings, makes a name that identifies your tunnel, and
 shows what to type into Cloudflare: the service, and an **Origin Server Name**
 under the tunnel's TLS settings, a name under the sign-in domain. Give the tunnel a public hostname for each route
-with its Internet switch on, and one for the sign-in host. Connecting it
+with an Internet grant, and one for the sign-in host. Connecting it
 publishes nothing by itself. Treat the Origin Server Name as a secret: a
 visitor who knows it can claim any address from the internet, never the LAN.
 After connecting it, open an app through Cloudflare and check **Live** on the
 admin page: the request should show `internet, web gateway` with the visitor's
-own address (especially if Direct internet is on, where a missing Origin Server
-Name otherwise falls through as a direct connection).
+own address. Any direct connection carrying forwarding IP headers
+(`CF-Connecting-IP`, `CF-Ray`, `True-Client-IP`, `X-Forwarded-For`,
+`X-Real-IP`, `Forwarded`) without matching a configured web gateway's Origin
+Server Name is refused with `403` (`Untrusted proxy` in Live), so a
+misconfigured or removed proxy fails closed rather than losing visitor addresses.
 
 Cloudflare ends HTTPS on this path, so it can read what passes through. Its
 proxied names need certificates from Cloudflare's own CAs, which the relay's
@@ -323,22 +327,22 @@ Seven pages
   shows every direct visitor as the container's gateway, the LAN cannot be
   told from the internet, and no rule applies to direct visitors; Live shows
   them as "LAN or internet".
-- **Local Routes** lists every hostname. Pause closes both networks and keeps
-  the grants. An operator's own route starts closed unless you tick
-  **Let anyone on your network open it**.
-- **Internet Routes** has each hostname's Internet switch.
-  Turning it on first shows who it would let in, and what a stranger could
-  reach. Turning it off keeps the grants.
+- **Routes** lists every hostname with an Enabled switch (pause closes both
+  networks and keeps the grants). An operator's own route starts closed unless
+  you tick **Let anyone on your network open it**.
+- **Access** shows the **Local** and **Internet** networks with whole-network
+  on/off switches (plus any configured `extra_lan_subnets`), followed by an
+  **Access matrix** showing who can reach each hostname on each network.
 - **Every change shows its effect first**: who gains or loses access on each
   network, what they keep and through which grant. A grant for a closed
   network says what it is waiting for. The preview comes from the same code
   that decides requests.
-- **No route now**, on Local Routes, lists what is saved for an app that no
+- **No route now**, on Routes, lists what is saved for an app that no
   longer has the hostname. It lets no one in. It counts again only if the same
   app ID takes the same hostname back. Status links here when a domain account
   has such a grant. For a grant whose app account the app no longer lists, it
   links to the domain account. See [how requests are checked](../../docs/sign-in.md#how-a-request-gets-in).
-- **Domain accounts**: every one, with deactivate and delete. A
+- **Accounts & Grants**: every domain account, with an Enabled switch and delete. A
   deactivated one is signed out everywhere and cannot sign in; its grants are
   kept. An account's own page has its owner, a button that makes a new
   password and shows it once, and their grants, written as sentences: `Grant
@@ -482,7 +486,7 @@ applies, the relay drops connections before they reach the gateway, so the
 browser gets a failed connection instead.
 
 A domain account sign-in lockdown stays at the gateway and refuses domain
-account sign-ins from the internet. Internet Routes lists each lockdown with a
+account sign-ins from the internet. Status lists each lockdown with a
 Lift button. Anyone who keeps guessing from enough networks keeps the app closed
 to the internet.
 

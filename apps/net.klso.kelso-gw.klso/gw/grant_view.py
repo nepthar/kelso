@@ -54,13 +54,12 @@ def _comes_to(sign_in, g: Grant) -> tuple | None:
   return given and (given.level, given.app_account)
 
 
-def _waits(access: Access, internet_off: bool, network) -> list[str]:
+def _waits(access: Access, local_off: bool, internet_off: bool, network) -> list[str]:
   waits = ["this host is resumed"] if access.paused else []
-  if network is Network.INTERNET:
-    if not access.internet:
-      waits.append("its Internet switch is on")
-    if internet_off:
-      waits.append("Internet access is enabled for the whole gateway")
+  if network is Network.LAN and local_off:
+    waits.append("Local access is enabled")
+  if network is Network.INTERNET and internet_off:
+    waits.append("Internet access is enabled")
   return waits
 
 
@@ -71,6 +70,9 @@ class GrantView:
 
   def names(self) -> dict[int, str]:
     return {a["id"]: a["username"] for a in self.store.usernames()}
+
+  def _local_off(self) -> bool:
+    return bool(self.store.settings.get("local_off"))
 
   def _internet_off(self) -> bool:
     return bool(self.store.settings.get("internet_off"))
@@ -119,11 +121,12 @@ class GrantView:
     access = self.store.route_settings(g.app, g.host)
     networks = NETWORKS[g.scope]
     waits = {
-      n: found for n in networks if (found := _waits(access, self._internet_off(), n))
+      n: found
+      for n in networks
+      if (found := _waits(access, self._local_off(), self._internet_off(), n))
     }
     if len(waits) == len(networks):
-      # The internet waits for everything the LAN does.
-      why = " and ".join(waits[networks[-1]])
+      why = " and ".join(dict.fromkeys(w for n in networks for w in waits[n]))
       return State("warning", "warning", f"Takes effect once {why}.")
     beaten = {
       n: other for n in networks if (other := self._beaten_by(policy, g, theirs, n))
@@ -198,6 +201,103 @@ class GrantView:
       return "App only"
     return "Protected" if policy.sign_in_helps.intersection(networks) else "Closed"
 
+  def access_matrix(
+    self,
+    loaded_apps: dict,
+    ways_in: dict[str, tuple[list[str], list[str]]],
+    lockdowns: dict[str, tuple[str, int]],
+    sign_in_key: str,
+  ) -> list[dict]:
+    """One row per route with Local and Internet cells."""
+    names = self.names()
+    off = {Network.LAN: self._local_off(), Network.INTERNET: self._internet_off()}
+
+    def cell(label, tone="", hover="", who=(), alerts=(), warnings=(), reached=()):
+      return {
+        "label": label,
+        "tone": tone,
+        "hover": hover,
+        "who": list(who),
+        "alerts": list(alerts),
+        "warnings": list(warnings),
+        "reached": list(reached),
+      }
+
+    def for_network(app, route, paused, counting, network):
+      net_name = "Local" if network is Network.LAN else "Internet"
+      by_visitor: dict[int | None, list[Grant]] = {}
+      for g in counting:
+        if network in NETWORKS[g.scope]:
+          by_visitor.setdefault(g.account, []).append(g)
+      anyone = (
+        gives(route.sign_in, strongest(by_visitor[None]))
+        if None in by_visitor
+        else None
+      )
+      who, warnings, alerts, reached = [], [], [], []
+      if anyone:
+        who.append(
+          (
+            "Anyone (app only)" if anyone.level is Level.API else "Anyone",
+            "/admin/domain-accounts/anyone",
+          )
+        )
+      for aid in sorted(
+        (a for a in by_visitor if a is not None), key=lambda a: names.get(a, "?")
+      ):
+        best = strongest(by_visitor[aid])
+        if not (given := gives(route.sign_in, best)):
+          continue
+        uname = names.get(aid, "?")
+        if problem := grant_problem(route.sign_in, best):
+          detail = f"{uname} (Normal fallback)"
+          warnings.append(f"{uname}: {problem}")
+        else:
+          detail = f"{uname} (as {given.app_account})" if given.app_account else uname
+        who.append((detail, f"/admin/domain-accounts/{aid}"))
+      if not who:
+        return cell("off", hover=f"No grants on {net_name}.")
+      if paused:
+        warnings.append("This route is paused on Routes.")
+      if off[network]:
+        warnings.append(f"{net_name} access is turned off above.")
+      if network is Network.INTERNET:
+        if app.id in lockdowns:
+          alerts.append(f"Locked down for {lockdowns[app.id][1]} more min.")
+        if sign_in_key in lockdowns:
+          alerts.append("Domain account sign-in is locked down.")
+        reached, probs = ways_in.get(route.host, ([], []))
+        warnings.extend(probs)
+      n = len(who) - bool(anyone)
+      label = "anyone" if anyone else (f"{n} user" if n == 1 else f"{n} users")
+      tone = "danger" if alerts else ("warning" if warnings else "ok")
+      hover = "\n".join(
+        [d for d, _ in who]
+        + [f"Alert: {m}" for m in alerts]
+        + [f"Warning: {m}" for m in warnings]
+      )
+      return cell(label, tone, hover, who, alerts, warnings, reached)
+
+    rows = []
+    for app, route in sorted(
+      ((a, r) for a in loaded_apps.values() for r in a.routes.values()),
+      key=lambda pair: pair[1].host,
+    ):
+      hp = self.policy.host(route.host)
+      paused = hp.paused if hp else self.store.route_settings(app.id, route.host).paused
+      if hp and hp.primary:
+        counting = self.policy.counting(app.id, route.host)
+        cells = {
+          "lan": for_network(app, route, paused, counting, Network.LAN),
+          "internet": for_network(app, route, paused, counting, Network.INTERNET),
+        }
+      else:
+        msg = "Not on the sign-in domain, so it serves no one."
+        bad = cell("off", "warning", msg, warnings=[msg])
+        cells = {"lan": bad, "internet": bad}
+      rows.append({"app": app, "route": route, "paused": paused, "cells": cells})
+    return rows
+
   # ---- What a change would do ------------------------------------------------
 
   def test(self, op: Op, gid: int | None, g: Grant | None) -> list[Preview]:
@@ -234,11 +334,10 @@ class GrantView:
       # Their other grants may cover a network this one never touches.
       touched={n for x in here for n in NETWORKS[x.scope]},
       # Shown as it will be once the host is open, or a closed host hides it.
-      open_as={"paused": False, "internet": True},
+      open_as={"paused": False},
     )
 
-  def test_switch(self, app, host, **switch: bool) -> Preview:
-    """`switch` is paused= or internet=."""
+  def test_switch(self, app, host, *, paused: bool) -> Preview:
     policy = self.policy.owned(app, host)
     if not policy:
       raise ValueError("This route has changed. Reload the page.")
@@ -248,20 +347,19 @@ class GrantView:
       self.store.route_settings(app, host),
       self.policy.counting(app, host),
     )
-    turning_on = switch == {"internet": True}
     return self._preview(
       policy,
       (access, grants),
-      (access._replace(**switch), grants),
-      open_as={"paused": False} if turning_on else {},
-      nothing="No one has a grant that covers the internet, so no one gets in yet."
-      if turning_on
-      else "No one's access changes.",
+      (access._replace(paused=paused), grants),
+      open_as={},
+      nothing="No one's access changes.",
     )
 
-  def test_internet_on(self) -> list[Preview]:
-    """What ending the gateway's own Internet off would open."""
+  def test_network_on(self, network: Network) -> list[Preview]:
+    """What turning Local or Internet back on would open."""
     names, found = self.names(), []
+    local_off = False if network is Network.LAN else self._local_off()
+    internet_off = False if network is Network.INTERNET else self._internet_off()
     for host, policy in sorted(self.policy.hosts.items()):
       if not policy.primary:
         continue
@@ -271,8 +369,10 @@ class GrantView:
         policy.route,
         self.store.route_settings(app, host),
         self.policy.counting(app, host),
+        local_off=local_off,
+        internet_off=internet_off,
       )
-      if opened := section(policy, after, Network.INTERNET, names):
+      if opened := section(policy, after, network, names):
         found.append(Preview(host, [opened]))
     return found
 
@@ -322,7 +422,7 @@ class GrantView:
     touched=frozenset(Network),
     nothing="No one's access changes.",
   ) -> Preview:
-    off = self._internet_off()
+    local_off, internet_off = self._local_off(), self._internet_off()
     names = self.names()
 
     def built(saved, **how):
@@ -333,11 +433,14 @@ class GrantView:
 
     sections = []
     for network in Network:
-      waits = _waits(new[0], off, network) if open_as else []
+      waits = _waits(new[0], local_off, internet_off, network) if open_as else []
       if waits:
         before, after = opened(old), opened(new)
       else:
-        before, after = (built(saved, internet_off=off) for saved in (old, new))
+        before, after = (
+          built(saved, local_off=local_off, internet_off=internet_off)
+          for saved in (old, new)
+        )
       about = subject if network in touched else None
       found = section(before, after, network, names, waits=waits, subject=about)
       if found:

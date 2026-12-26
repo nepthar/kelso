@@ -248,7 +248,8 @@ type visit struct {
 	host   string
 	sni    string
 	strip  map[string]bool // front-proxy headers, by headerID
-	known  bool            // peer is one client on the internet, which a rule may name
+	known          bool            // peer is one client on the internet, which a rule may name
+	untrustedProxy bool            // direct request carrying forwarding IP headers without a matching web gateway
 	req    *request        // what rules match; nil when no rule may apply
 	entry  *entry
 	to     *route // the route it was passed to its app by; nil until then. Guarded by openMu
@@ -329,10 +330,19 @@ func (f *Frontend) swap(rt *routing) {
 }
 
 func (rt *routing) admits(v *visit) bool {
-	switch {
-	case v.via == "direct":
-		return v.origin == "lan" || rt.directInternet
-	case v.via == "web":
+	if v.origin != "lan" && rt.internetOff {
+		return false
+	}
+	switch v.via {
+	case "direct":
+		if v.untrustedProxy {
+			return false
+		}
+		if v.origin == "lan" {
+			return !rt.localOff
+		}
+		return len(rt.offered) > 0
+	case "web":
 		return rt.connectors[v.sni] != nil && rt.offered[v.host]
 	}
 	// Offered is not enough: the relay carries only the names it was given.
@@ -387,7 +397,13 @@ func (f *Frontend) newVisit(r *http.Request, rt *routing) *visit {
 			}
 		}
 	default:
-		v.origin = f.origin(v.peer, r.Header)
+		v.origin = f.origin(v.peer, r.Header, rt)
+		for k := range r.Header {
+			if untrustedProxyHeaders[headerID(k)] {
+				v.untrustedProxy = true
+				break
+			}
+		}
 	}
 	v.known = v.origin == "internet" && (v.via != "direct" || f.attributable(v.peer))
 	return v
@@ -449,14 +465,22 @@ var frontProxyHeaders = map[string]bool{
 	"forwarded": true, "via": true, "x-forwarded-for": true, "x-real-ip": true,
 }
 
-// origin is "lan" only for a connection from a private, loopback or
-// link-local address that is not the container's gateway (where Docker's port
-// mapping makes every visitor appear) and that carries no sign of a proxy.
-func (f *Frontend) origin(peer netip.Addr, h http.Header) string {
+var untrustedProxyHeaders = map[string]bool{
+	"cf-connecting-ip": true, "cf-ray": true, "true-client-ip": true,
+	"forwarded": true, "x-forwarded-for": true, "x-real-ip": true,
+}
+
+// origin is "lan" only for a connection from a private, loopback, link-local
+// or configured local address that is not the container's gateway (where
+// Docker's port mapping makes every visitor appear) and that carries no sign
+// of a proxy.
+func (f *Frontend) origin(peer netip.Addr, h http.Header, rt *routing) string {
 	if f.gateways == nil || f.gateways[peer] {
 		return "internet"
 	}
-	if !peer.IsPrivate() && !peer.IsLoopback() && !peer.IsLinkLocalUnicast() {
+	local := peer.IsPrivate() || peer.IsLoopback() || peer.IsLinkLocalUnicast() ||
+		rt != nil && slices.ContainsFunc(rt.localSubnets, func(p netip.Prefix) bool { return p.Contains(peer) })
+	if !local {
 		return "internet"
 	}
 	for k := range h {
@@ -503,6 +527,9 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 		refuse(w, r, notFoundPage, http.StatusNotFound)
 		return
 	case !rt.admits(v):
+		if v.untrustedProxy {
+			v.entry.Refusal = "untrusted-proxy"
+		}
 		http.Error(w, forbiddenPage, http.StatusForbidden)
 		return
 	}

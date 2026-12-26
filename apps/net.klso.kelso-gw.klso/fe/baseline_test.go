@@ -64,6 +64,30 @@ var differs = map[string]string{
 	"path-gated-/a#frag":             "a target is passed on as sent, # included, where Traefik refused it (TestQueryAndPathByteForByte)",
 	"path-open-/a#frag":              "a target is passed on as sent, # included, where Traefik refused it (TestQueryAndPathByteForByte)",
 	"kelso-prefix-/.kelso/../secret": "paths are not cleaned: the literal /.kelso/ prefix goes to the controller, and the app never sees it",
+	// Direct requests carrying forwarding IP headers without a matching web
+	// gateway connector are refused with 403 so a misconfigured or removed
+	// front proxy fails closed instead of losing visitor addresses (TestWebConnector).
+	"spoof-plain-open":                             "direct request carrying forwarding IP headers without a matching web gateway is refused",
+	"spoof-plain-gated":                            "direct request carrying forwarding IP headers without a matching web gateway is refused",
+	"spoof-plain-gated-identity":                   "direct request carrying forwarding IP headers without a matching web gateway is refused",
+	"spoof-plain-lanonly":                          "direct request carrying forwarding IP headers without a matching web gateway is refused",
+	"spoof-underscores-open":                       "direct request carrying forwarding IP headers without a matching web gateway is refused",
+	"spoof-underscores-gated":                      "direct request carrying forwarding IP headers without a matching web gateway is refused",
+	"spoof-underscores-gated-identity":             "direct request carrying forwarding IP headers without a matching web gateway is refused",
+	"spoof-underscores-lanonly":                    "direct request carrying forwarding IP headers without a matching web gateway is refused",
+	"spoof-mixed-case-open":                        "direct request carrying forwarding IP headers without a matching web gateway is refused",
+	"spoof-mixed-case-gated":                       "direct request carrying forwarding IP headers without a matching web gateway is refused",
+	"spoof-mixed-case-gated-identity":              "direct request carrying forwarding IP headers without a matching web gateway is refused",
+	"spoof-mixed-case-lanonly":                     "direct request carrying forwarding IP headers without a matching web gateway is refused",
+	"spoof-duplicates-open":                        "direct request carrying forwarding IP headers without a matching web gateway is refused",
+	"spoof-duplicates-gated":                       "direct request carrying forwarding IP headers without a matching web gateway is refused",
+	"spoof-duplicates-gated-identity":              "direct request carrying forwarding IP headers without a matching web gateway is refused",
+	"spoof-duplicates-lanonly":                     "direct request carrying forwarding IP headers without a matching web gateway is refused",
+	"spoof-named-in-connection-open":               "direct request carrying forwarding IP headers without a matching web gateway is refused",
+	"spoof-named-in-connection-gated":              "direct request carrying forwarding IP headers without a matching web gateway is refused",
+	"spoof-named-in-connection-gated-identity":     "direct request carrying forwarding IP headers without a matching web gateway is refused",
+	"spoof-named-in-connection-lanonly":            "direct request carrying forwarding IP headers without a matching web gateway is refused",
+	"h2-spoof":                                     "direct request carrying forwarding IP headers without a matching web gateway is refused",
 }
 
 func TestTraefikBaseline(t *testing.T) {
@@ -79,7 +103,6 @@ func TestTraefikBaseline(t *testing.T) {
 	}
 	h := newHarness(t)
 	doc := h.baseline()
-	doc.DirectInternet = true // spoofed front-proxy headers make a visitor internet
 	for i := range doc.Hosts {
 		doc.Hosts[i].Internet = true
 	}

@@ -38,7 +38,7 @@ Grant <b>{{ name }}</b> {{ "app-only " if g.level.value == "api" }}access to <b>
 {%- endmacro %}
 
 {% macro add_button() -%}
-<button type="button" class="ribbon" data-grant data-id="" data-scope="any" data-level="pass" data-app-account="">{{ glyph("plus-box-outline") }}<span>Add grant</span></button>
+<button type="button" class="ribbon" data-grant data-id="" data-scope="lan" data-level="pass" data-app-account="">{{ glyph("plus-box-outline") }}<span>Add grant</span></button>
 {%- endmacro %}
 
 {#- `targets` are (app, route) pairs. -#}

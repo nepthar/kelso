@@ -330,8 +330,7 @@ def test_a_name_goes_to_the_relay_only_while_its_caa_record_passes(
   store.put_route(
     "a.example.com", "a", "example.com", "10.0.0.5", 1, "http", None, "kelso"
   )
-  set_network(gateway.policy, "a", "a.example.com", scope="lan", grant="pass")
-  store.set_internet("a", "a.example.com", True)
+  set_network(gateway.policy, "a", "a.example.com", scope="any", grant="pass")
   store.set_setting("relay_address", "r.test:4443")
   fake_frontend.acme_account = ACME_ACCOUNT
   look(gateway)

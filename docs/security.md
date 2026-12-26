@@ -117,20 +117,20 @@ still answered through kelso-gw on that host.
 
 ## Putting an app on the internet
 
-- **kelso-gw has not had a security review.** Turn on its
-  `direct_internet` setting and forward ports 80 and 443 to it at your own risk. Its README lists
+- **kelso-gw has not had a security review.** Turn on Internet access and
+  forward ports 80 and 443 (or connect a relay/tunnel) at your own risk. Its README lists
   [what is still to be done](../apps/net.klso.kelso-gw.klso/README.md#before-you-put-it-on-the-internet).
 - **A new route is open at home and closed to the internet.** A route that is
   not marked `admin` starts with one grant: Anyone, Local, Normal. Normal
   leaves sign-in to the app, so an app with none is open to everyone on your
   network until you remove that grant. An `admin` route, or one you add by
   hand, starts with no grant, and no one gets in.
-- **The gateway serves no app to the internet until you say so.** A visitor
-  from the internet who connects straight to the host gets `403` from every
-  name until you set `direct_internet` to `on` in `kelso config kelso-gw --edit`. Each hostname
-  also has a switch on Internet Routes, off at first. It lets in only those
-  with a grant for Internet or Any network, and shows who they are before you
-  turn it on. Anyone with Normal there means every page of that hostname is as
+- **The gateway serves no app to the internet until you say so.** Internet
+  access starts off on a fresh gateway. Turn it on under Access and add an
+  Internet or Any network grant for each hostname you want to expose; every
+  grant change previews who gains or loses access before you save it. While
+  Internet is off or no route has an Internet grant, direct internet visitors
+  get `403` for every name, the sign-in host included. Anyone with Normal there means every page of that hostname is as
   safe as the app's own sign-in. App only opens the paths the app declares,
   and the rest to a client carrying a token the app vouches for.
 - **Every request to an app passes through the gateway service.** It sees the

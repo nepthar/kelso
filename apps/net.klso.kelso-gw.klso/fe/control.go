@@ -32,8 +32,10 @@ import (
 type configDoc struct {
 	Revision       *int64               `json:"revision"`
 	Domains        []domainDoc          `json:"domains"`
-	AuthHost       string               `json:"auth_host"`
-	DirectInternet bool                 `json:"direct_internet"`
+	AuthHost     string               `json:"auth_host"`
+	LocalOff     bool                 `json:"local_off"`
+	InternetOff  bool                 `json:"internet_off"`
+	LocalSubnets []string             `json:"local_subnets"`
 	Hosts          []hostDoc            `json:"hosts"`
 	Relay          *relayConfig         `json:"relay"`
 	Connectors     []connectorDoc       `json:"connectors"`
@@ -86,8 +88,10 @@ type hostDoc struct {
 type routing struct {
 	revision       int64
 	domains        []string
-	authHost       string // "" when no domain provides sign-in
-	directInternet bool
+	authHost     string // "" when no domain provides sign-in
+	localOff     bool
+	internetOff  bool
+	localSubnets []netip.Prefix
 	hosts          map[string]*route
 	sent           map[string]*atomic.Int64 // response bytes, including open streams
 	certNames      []string
@@ -141,8 +145,15 @@ func (f *Frontend) compile(doc []byte) (*compiled, error) {
 	if c.Revision == nil || *c.Revision < 0 {
 		return nil, errors.New("the config needs a revision of 0 or more")
 	}
-	rt := &routing{revision: *c.Revision, authHost: c.AuthHost, directInternet: c.DirectInternet, hosts: map[string]*route{},
+	rt := &routing{revision: *c.Revision, authHost: c.AuthHost, localOff: c.LocalOff, internetOff: c.InternetOff, hosts: map[string]*route{},
 		offered: map[string]bool{}, connectors: map[string]*connector{}}
+	for _, s := range c.LocalSubnets {
+		p, err := parseRuleAddress(s)
+		if err != nil {
+			return nil, fmt.Errorf("local_subnets: %w", err)
+		}
+		rt.localSubnets = append(rt.localSubnets, p)
+	}
 	tokens := map[string]string{}
 	names := map[string]bool{}
 	for _, d := range c.Domains {

@@ -63,7 +63,6 @@ class Scope(StrEnum):
 
 class Access(NamedTuple):
   paused: bool = False
-  internet: bool = False
 
 
 class AuthResult(NamedTuple):
@@ -144,7 +143,7 @@ class Store:
       {row["name"]: row["value"] for row in self.q("SELECT * FROM settings")}
     )
     self._access = {
-      (row["app"], row["host"]): Access(bool(row["paused"]), bool(row["internet"]))
+      (row["app"], row["host"]): Access(bool(row["paused"]))
       for row in self.q("SELECT * FROM access")
     }
     self._domains = {
@@ -335,15 +334,14 @@ class Store:
 
   def _set_access(self, app, host, access: Access):
     self.q(
-      "INSERT INTO access (app, host, paused, internet) VALUES (?, ?, ?, ?)"
-      " ON CONFLICT(app, host) DO UPDATE SET paused=excluded.paused,"
-      " internet=excluded.internet",
+      "INSERT INTO access (app, host, paused) VALUES (?, ?, ?)"
+      " ON CONFLICT(app, host) DO UPDATE SET paused=excluded.paused",
       app,
       host,
       *access,
     )
     self._access[app, host] = access
-    # Pause and Internet are compiled into the policy table with the grants.
+    # Pause is compiled into the policy table with the grants.
     self.grants_version += 1
 
   def grants(self):
@@ -398,11 +396,6 @@ class Store:
   def set_paused(self, app, host, paused: bool):
     self._set_access(app, host, self.route_settings(app, host)._replace(paused=paused))
     self.invalidate(host, app)
-
-  def set_internet(self, app, host, internet: bool):
-    self._set_access(
-      app, host, self.route_settings(app, host)._replace(internet=internet)
-    )
 
   def end_app_sign_ins(self, app):
     with self._tx():

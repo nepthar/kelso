@@ -2,37 +2,32 @@
   `div.card-body`. -#}
 {% from "shared.html" import card, empty, icon_button, status, notice, out %}
 
-{#- Visitors from the internet, from admin._internet: `i` is none with no relay.
-  `full` is Internet Routes' card; Status gets the short one. -#}
-{% macro internet_card(i, full=false, web_gateways=[], direct=false) -%}
-{% call card("Internet", note="Visitors from outside your network" if full else "") %}
+{#- Visitors from the internet, from admin._internet: `i` is none with no relay. -#}
+{% macro internet_card(i, web_gateways=[], internet_off=false) -%}
+{% call card("Internet", note="Visitors from outside your network") %}
 {% if i %}
 <div class="internet">
   <div class="internet-state">
     <span>{{ status(i.state, i.tone) }}</span>
     {% if i.why %}<div class="sub">{{ i.why }}</div>{% endif %}
-    {% if i.offered %}<div class="sub">{% if full %}{{ i.served }} of {{ i.offered }} hosts served{% if i.served < i.offered %} {{ status((i.offered - i.served) ~ " need attention", "warning") }}{% endif %}{% else %}<a class="sub" href="/admin/web-routes">{{ i.served }} of {{ i.offered }} hosts served</a>{% endif %}</div>{% endif %}
+    {% if i.offered %}<div class="sub"><a class="sub" href="/admin/access">{{ i.served }} of {{ i.offered }} hosts served</a>{% if i.served < i.offered %} {{ status((i.offered - i.served) ~ " need attention", "warning") }}{% endif %}</div>{% endif %}
   </div>
-  {% if full %}
   <dl class="tally where">
     <div><dt>Relay address</dt><dd>{{ i.address }}</dd></div>
     <div title="Where the relay sees this gateway connect from"><dt>Your address</dt><dd>{{ i.seen_from or "not reported" }}</dd></div>
     {% if i.connected and i.since %}<div><dt>Connected</dt><dd title="{{ i.since | when }}">{{ i.since | ago }}</dd></div>{% endif %}
   </dl>
-  {% endif %}
   {% if i.connected %}
   <div class="connections">
     <span><b>{{ i.active }}</b>{% if i.ceiling %} of {{ i.ceiling }}{% endif %} connection{{ "" if i.active == 1 and not i.ceiling else "s" }} open</span>
     {% if i.ceiling %}<progress max="{{ i.ceiling }}" value="{{ [i.active, i.ceiling] | min }}" aria-label="Connections in use"></progress>{% endif %}
-    {% if full and i.graph.line %}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Connections open over the last five minutes"><polyline points="{{ i.graph.line }}"/></svg><span>5 minutes ago</span><span>now · peak {{ i.graph.peak | int }}</span>{% endif %}
+    {% if i.graph.line %}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Connections open over the last five minutes"><polyline points="{{ i.graph.line }}"/></svg><span>5 minutes ago</span><span>now · peak {{ i.graph.peak | int }}</span>{% endif %}
   </div>
   {% endif %}
 </div>
-{% if full %}
-<div class="card-buttons"><span class="muted internet-also">{% if web_gateways %}Web gateway {{ web_gateways | join(", ") }} is not counted. {% endif %}{% if direct %}Direct connections are not counted. {% endif %}<a href="/admin/settings#relay">Change the limit</a></span></div>
-{% endif %}
+<div class="card-buttons"><span class="muted internet-also">{% if web_gateways %}Web gateway {{ web_gateways | join(", ") }} and direct connections are not counted.{% else %}Direct connections are not counted.{% endif %} <a href="/admin/settings#relay">Change the limit</a></span></div>
 {% else %}
-<p class="card-body muted">{% if web_gateways %}Visitors come in through web gateway {{ web_gateways | join(", ") }}. A relay adds a limit and counts here.{% elif direct %}Visitors connect straight to this host. A relay adds a limit and counts here.{% else %}Nothing brings visitors from the internet here yet.{% endif %} <a href="/admin/settings">Settings</a></p>
+<p class="card-body muted">{% if internet_off %}Internet access is off. <a href="/admin/access">Access</a>{% elif web_gateways %}Visitors come in directly or through web gateway {{ web_gateways | join(", ") }}. A relay adds a limit and counts here. <a href="/admin/settings">Settings</a>{% else %}Visitors connect straight to this host. A relay adds a limit and counts here. <a href="/admin/settings">Settings</a>{% endif %}</p>
 {% endif %}
 {% endcall %}
 {%- endmacro %}
@@ -73,13 +68,12 @@
 <button class="ribbon{{ ' danger' if danger }}">{{ glyph(icon) }}<span>{{ label }}</span></button>
 {%- endmacro %}
 
-{#- Deactivates or activates a domain account. `back` is the page to return to;
-  `ribbon` draws it for the toolbar. -#}
-{% macro active_form(d, back="", ribbon=false) -%}
-<form method="post" action="/admin/domain-accounts/{{ d.id }}/active"{% if d.active %} data-confirm="Deactivate {{ d.username }}? Their browsers are signed out and they cannot sign in until you activate them again. Their grants are kept."{% endif %}>
+{#- Deactivates or activates a domain account. `back` is the page to return to. -#}
+{% macro active_form(d, back="") -%}
+<form method="post" action="/admin/domain-accounts/{{ d.id }}/active"{% if d.active %} data-action="Deactivate" data-confirm="Deactivate {{ d.username }}? Their browsers are signed out and they cannot sign in until you activate them again. Their grants are kept."{% endif %}>
   <input type="hidden" name="active" value="{{ 0 if d.active else 1 }}"><input type="hidden" name="back" value="{{ back }}">
   {% set label = "Deactivate" if d.active else "Activate" %}
-  {% if ribbon %}{{ glyph_button(label, "user-off" if d.active else "user-on") }}{% else %}{{ icon_button(label, "pause" if d.active else "play", submit=true) }}{% endif %}
+  <button class="switch" role="switch" aria-checked="{{ 'true' if d.active else 'false' }}" aria-label="{{ label }} {{ d.username }}" title="{{ label }}"></button>
 </form>
 {%- endmacro %}
 
