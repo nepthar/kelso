@@ -151,6 +151,7 @@ REFUSAL_STATUS = {
   "closed": "Relay closed",
   "unknown-name": "Unknown host",
   "no-hostname": "No valid hostname",
+  "untrusted-proxy": "Untrusted proxy",
 }
 
 

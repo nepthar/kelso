@@ -531,10 +531,22 @@ func TestInternetVisitorsRefused(t *testing.T) {
 	if resp, _ := h.get("https://open.example.com/"); resp.StatusCode != 200 {
 		t.Errorf("with Internet on and an offered host: %d", resp.StatusCode)
 	}
-	for _, hdr := range [][2]string{{"CF-Ray", "8f00-AMS"}, {"CF-Connecting-IP", "203.0.113.7"}, {"cf_connecting_ip", "203.0.113.7"}} {
+	for _, hdr := range [][2]string{
+		{"CF-Ray", "8f00-AMS"},
+		{"CF-Connecting-IP", "203.0.113.7"},
+		{"cf_connecting_ip", "203.0.113.7"},
+		{"True-Client-IP", "203.0.113.7"},
+		{"X-Forwarded-For", "203.0.113.7"},
+		{"x_forwarded_for", "203.0.113.7"},
+		{"X-Real-IP", "203.0.113.7"},
+		{"Forwarded", "for=203.0.113.7"},
+	} {
 		if resp, body := h.get("https://open.example.com/", hdr[0], hdr[1]); resp.StatusCode != 403 || body != "Forbidden\n" {
 			t.Errorf("direct with %s: %d %q", hdr[0], resp.StatusCode, body)
 		}
+	}
+	if e := h.recentFor("/"); e["refusal"] != "untrusted-proxy" {
+		t.Errorf("untrusted proxy recorded as %v", e)
 	}
 	r := one(t, h.echo)
 	if !slices.Equal(headerOf(r, "X-Kelso-Gw-Origin"), nil) {
@@ -563,10 +575,10 @@ func TestVisitorCopiesRemoved(t *testing.T) {
 	doc.Hosts[0].Internet = true
 	h.mustPush(doc)
 	spoofs := []string{
-		"X-Forwarded-For", "x-forwarded-for", "X_Forwarded_For", "x_FORWARDED_host", "X-Forwarded-Proto",
-		"X-Real-Ip", "x_real_ip", "Forwarded", "X-Kelso-Gw-Origin", "x_kelso_gw_via", "X-Kelso-Gw-Admin",
+		"x_FORWARDED_host", "X-Forwarded-Proto",
+		"X-Kelso-Gw-Origin", "x_kelso_gw_via", "X-Kelso-Gw-Admin",
 		"X-KELSO-GW-PUBLIC", "Remote-User", "remote_user", "REMOTE_EMAIL",
-		"True-Client-IP", "CDN-Loop", "Via",
+		"CDN-Loop", "Via",
 	}
 	var raw strings.Builder
 	raw.WriteString("GET /fa/ok-identity/x HTTP/1.1\r\nHost: gated.example.com\r\n")

@@ -353,10 +353,11 @@ front proxy: no `X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `Via`,
 case and with `_` for `-`. Anything else is the internet. A visitor through a
 Bouncer relay or a configured Cloudflare Tunnel (matched by its secret Origin
 Server Name) is always from the internet, and carries the visitor's own address
-rather than the host's. A Cloudflare Tunnel without that matching name (or
-after its web gateway is removed) arrives as a direct connection carrying
-`CF-Connecting-IP`/`CF-Ray` and is refused with `403`, so it fails closed
-rather than losing per-visitor addresses. Tailscale's `100.64/10` addresses
+rather than the host's. Any direct connection carrying forwarding IP headers
+(`CF-Connecting-IP`, `CF-Ray`, `True-Client-IP`, `X-Forwarded-For`,
+`X-Real-IP`, `Forwarded`) without matching a web gateway's Origin Server Name
+is refused with `403` (`Untrusted proxy` in Live), so an unconfigured or
+removed proxy fails closed rather than losing per-visitor addresses. Tailscale's `100.64/10` addresses
 are not private, so a visitor over Tailscale is from the internet unless you
 add `100.64.0.0/10` (or its IPv6 prefix) to `extra_lan_subnets` in
 `kelso config kelso-gw --edit`.

@@ -233,9 +233,11 @@ publishes nothing by itself. Treat the Origin Server Name as a secret: a
 visitor who knows it can claim any address from the internet, never the LAN.
 After connecting it, open an app through Cloudflare and check **Live** on the
 admin page: the request should show `internet, web gateway` with the visitor's
-own address. A tunnel without its matching Origin Server Name (or after its web
-gateway is removed) carries `CF-Connecting-IP`/`CF-Ray` on a direct connection
-and is refused with `403` rather than falling through without visitor addresses.
+own address. Any direct connection carrying forwarding IP headers
+(`CF-Connecting-IP`, `CF-Ray`, `True-Client-IP`, `X-Forwarded-For`,
+`X-Real-IP`, `Forwarded`) without matching a configured web gateway's Origin
+Server Name is refused with `403` (`Untrusted proxy` in Live), so a
+misconfigured or removed proxy fails closed rather than losing visitor addresses.
 
 Cloudflare ends HTTPS on this path, so it can read what passes through. Its
 proxied names need certificates from Cloudflare's own CAs, which the relay's

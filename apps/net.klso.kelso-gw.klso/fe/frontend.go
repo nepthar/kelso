@@ -248,8 +248,8 @@ type visit struct {
 	host   string
 	sni    string
 	strip  map[string]bool // front-proxy headers, by headerID
-	known           bool            // peer is one client on the internet, which a rule may name
-	untrustedTunnel bool            // direct request carrying Cloudflare headers without a matching web gateway
+	known          bool            // peer is one client on the internet, which a rule may name
+	untrustedProxy bool            // direct request carrying forwarding IP headers without a matching web gateway
 	req    *request        // what rules match; nil when no rule may apply
 	entry  *entry
 	to     *route // the route it was passed to its app by; nil until then. Guarded by openMu
@@ -335,7 +335,7 @@ func (rt *routing) admits(v *visit) bool {
 	}
 	switch v.via {
 	case "direct":
-		if v.untrustedTunnel {
+		if v.untrustedProxy {
 			return false
 		}
 		if v.origin == "lan" {
@@ -399,8 +399,8 @@ func (f *Frontend) newVisit(r *http.Request, rt *routing) *visit {
 	default:
 		v.origin = f.origin(v.peer, r.Header, rt)
 		for k := range r.Header {
-			if cloudflareHeaders[headerID(k)] {
-				v.untrustedTunnel = true
+			if untrustedProxyHeaders[headerID(k)] {
+				v.untrustedProxy = true
 				break
 			}
 		}
@@ -465,8 +465,9 @@ var frontProxyHeaders = map[string]bool{
 	"forwarded": true, "via": true, "x-forwarded-for": true, "x-real-ip": true,
 }
 
-var cloudflareHeaders = map[string]bool{
-	"cf-connecting-ip": true, "cf-ray": true,
+var untrustedProxyHeaders = map[string]bool{
+	"cf-connecting-ip": true, "cf-ray": true, "true-client-ip": true,
+	"forwarded": true, "x-forwarded-for": true, "x-real-ip": true,
 }
 
 // origin is "lan" only for a connection from a private, loopback, link-local
@@ -526,6 +527,9 @@ func (f *Frontend) route(w http.ResponseWriter, r *http.Request, v *visit, rt *r
 		refuse(w, r, notFoundPage, http.StatusNotFound)
 		return
 	case !rt.admits(v):
+		if v.untrustedProxy {
+			v.entry.Refusal = "untrusted-proxy"
+		}
 		http.Error(w, forbiddenPage, http.StatusForbidden)
 		return
 	}
