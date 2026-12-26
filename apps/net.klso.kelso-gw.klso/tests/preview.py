@@ -203,6 +203,9 @@ grant_account(
   gw.policy, "net.klso.paperless", "paperless.example.com", johnny, "admin", scope="lan"
 )
 grant_account(gw.policy, "net.klso.mealie", "mealie.example.com", maria, "family")
+for username, scope in (("alice", "any"), ("bob", "lan"), ("carol", "lan")):
+  person = asyncio.run(store.add_domain_account(username, "", username + "-pa55word!"))
+  grant_account(gw.policy, "net.klso.mealie", "mealie.example.com", person, scope=scope)
 grant_account(
   gw.policy, "sh.parker.notes", "notes.example.com", maria, None, scope="lan"
 )

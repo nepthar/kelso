@@ -288,7 +288,8 @@ The sidebar groups Routes, Live, Rules, Settings and Manual under **Advanced**.
 - **App sharing** opens first. Choose **Add person** beside an app, or **By person**
   and **Add app**. Local network is checked to start. Check Internet to include
   it. Link an existing app account for automatic sign-in in a browser. Click
-  a name to edit or remove the grant. People lists overlapping grants separately.
+  an app row to see who has access on each network. Select a name to edit
+  or remove the grant. People lists overlapping grants separately.
 - **Networks** shows the **Local** and **Internet** networks with whole-network
   on/off switches. Expand the address ranges to see any configured
   `extra_lan_subnets`, or connection details to check each hostname.

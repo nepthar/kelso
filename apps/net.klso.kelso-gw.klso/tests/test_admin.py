@@ -2085,7 +2085,11 @@ def test_domain_accounts_count_grants(gateway, admin):
   assert counts() == ["1 grant", "1 grant"]
   apps = check_page(admin, "/admin/sharing").text
   assert 'data-target="net.klso.mealie/mealie.example.com"' in apps
-  assert apps.count("Linked to family") == 2 and "Add person" in apps
+  summary, detail = apps.split('<tr class="share-list" id="shares-1" hidden>')
+  assert 'aria-expanded="false" aria-controls="shares-1"' in summary
+  assert "<strong>Anyone</strong>" in summary and "1 user" in summary
+  assert "Linked to family" not in summary and "Add person" in summary
+  assert detail.count("Linked to family") == 2
   assert 'name="lan"' in apps and 'name="internet"' in apps
   people = check_page(admin, "/admin/sharing?people=true").text
   assert people.count("Linked to family") == 2 and "Add app" in people
@@ -2129,6 +2133,8 @@ def test_status_links_to_an_app_only_grant_whose_app_has_no_api_now(gateway, adm
   add_mealie(gateway)
   redeclare(gateway.store, MEALIE_HOST, {"open_paths": ["/api"]})
   set_network(gateway.policy, "net.klso.mealie", MEALIE_HOST, scope="any", grant="api")
+  summary = check_page(admin, "/admin/sharing").text.split('<tr class="share-list"')[0]
+  assert summary.count("App clients only") == 2
   assert "giving less" not in admin.get("/admin/status").text
   redeclare(gateway.store, MEALIE_HOST, {})
   page = check_page(admin, "/admin/status").text

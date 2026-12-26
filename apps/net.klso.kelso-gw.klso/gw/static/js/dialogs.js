@@ -16,3 +16,13 @@ if (details) document.addEventListener("click", event => {
   details.querySelector(".status-info").replaceChildren(content);
   details.showModal();
 });
+
+for (const row of document.querySelectorAll(".sharing .expandable")) {
+  const button = row.querySelector(".disclosure");
+  const list = document.getElementById(button.getAttribute("aria-controls"));
+  row.addEventListener("click", event => {
+    if (event.target.closest("a, .act")) return;
+    list.hidden = !list.hidden;
+    button.setAttribute("aria-expanded", String(!list.hidden));
+  });
+}

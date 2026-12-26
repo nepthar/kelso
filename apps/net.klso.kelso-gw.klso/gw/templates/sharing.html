@@ -27,8 +27,23 @@
   {% if by_person and g.account and none in row.cells[key].personal %}
     <span class="sub">Also through Anyone{{ " (app clients only)" if row.cells[key].personal[none].grant.level.value == "api" }}</span>
   {% endif %}
-  {% if row.cells[key].alerts %}<a class="sub" href="/admin/access">Locked down</a>{% endif %}
+  {% if by_person and row.cells[key].alerts %}<a class="sub" href="/admin/access">Locked down</a>{% endif %}
 </div>
+{% endmacro %}
+
+{% macro coverage(cell) %}
+  {% if not cell.who %}
+    <span class="muted">No one</span>
+  {% elif none in cell.personal %}
+    <strong>Anyone</strong>
+    {% if cell.personal[none].grant.level.value == "api" %}
+      <span class="sub">App clients only{% if cell.who | length > 1 %} · {{ cell.who | length - 1 }} with browser access{% endif %}</span>
+    {% endif %}
+  {% else %}
+    {{ cell.label }}
+  {% endif %}
+  {% if cell.alerts %}<a class="sub" href="/admin/access">Locked down</a>{% endif %}
+  {% if cell.who | selectattr("problem") | list %}<span class="sub">{{ status("Link unavailable", "warning") }}</span>{% endif %}
 {% endmacro %}
 
 {% block content %}
@@ -52,26 +67,30 @@
   </tr></thead>
   <tbody>
   {% for entry in (people if by_person else matrix | sort(attribute="app.name")) %}
-  <tr>
+  {% set expandable = not by_person and (entry.cells.lan.who or entry.cells.internet.who) %}
+  <tr{% if expandable %} class="expandable"{% endif %}>
     <td class="name">
       {% if by_person %}
       <a href="/admin/domain-accounts/{{ entry.id }}">{{ entry.name or entry.username }}</a><span class="sub">{{ entry.username }}{% if sign_in_domain %}@{{ sign_in_domain }}{% endif %}</span>
       {% else %}
+      {% if expandable %}<button type="button" class="disclosure" aria-expanded="false" aria-controls="shares-{{ loop.index }}" aria-label="Who has access to {{ entry.route.host }}?"></button>{% endif %}
       <img class="app-icon" src="/admin/icons/{{ entry.app.id | urlencode }}" alt="">{{ entry.app.name | capitalize }}{% if entry.route.name and entry.route.name != "main" %} · {{ entry.route.name }}{% endif %}<span class="sub host" title="{{ entry.route.host }}">{{ entry.route.host }}</span>
       {% if entry.paused %}<a href="/admin/routes">{{ status("Paused", "warning") }}</a>{% endif %}
       {% endif %}
     </td>
     {% for key, label, off in networks %}
     <td data-network="{{ label }}{{ ' · Off' if off }}"{% if off %} class="muted"{% endif %}>
-      {% set found = namespace(any=false) %}
-      {% for row in (matrix if by_person else [entry]) %}
-        {% set cell = row.cells[key] %}
-        {% set personal = cell.personal.get(entry.id, cell.personal.get(none)) if by_person %}
-        {% for item in ([personal] if by_person else cell.who) if item %}
-          {{ share(row, key, item) }}{% set found.any = true %}
+      {% if by_person %}
+        {% set found = namespace(any=false) %}
+        {% for row in matrix %}
+          {% set personal = row.cells[key].personal %}
+          {% set item = personal.get(entry.id, personal.get(none)) %}
+          {% if item %}{{ share(row, key, item) }}{% set found.any = true %}{% endif %}
         {% endfor %}
-      {% endfor %}
-      {% if not found.any %}<span class="muted">{{ "No apps" if by_person else "No one" }}</span>{% endif %}
+        {% if not found.any %}<span class="muted">No apps</span>{% endif %}
+      {% else %}
+        {{ coverage(entry.cells[key]) }}
+      {% endif %}
     </td>
     {% endfor %}
     <td class="act">
@@ -81,12 +100,23 @@
       {% endif %}
     </td>
   </tr>
+  {% if expandable %}
+  <tr class="share-list" id="shares-{{ loop.index }}" hidden>
+    <td></td>
+    {% for key, label, off in networks %}
+    <td>
+      {% for item in entry.cells[key].who %}{{ share(entry, key, item) }}{% endfor %}
+    </td>
+    {% endfor %}
+    <td></td>
+  </tr>
+  {% endif %}
   {% endfor %}
   </tbody>
 </table>
 {% endif %}
 {% endcall %}
-<p class="muted">Select a name to change access. <a href="/admin/domain-accounts/anyone">Manage access for anyone</a></p>
+<p class="muted">{% if not by_person %}Expand an app to see who has access. {% endif %}Select a name to change access. <a href="/admin/domain-accounts/anyone">Manage access for anyone</a></p>
 {% endblock %}
 {% block dialogs %}
 {{ change_dialog() }}
