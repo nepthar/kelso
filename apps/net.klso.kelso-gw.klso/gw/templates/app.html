@@ -15,25 +15,30 @@
 <div class="scroll"><table class="kv"><tbody>
   <tr><td class="key">Hostname</td><td>{{ out("https://" ~ route.host ~ "/", route.host) }}</td></tr>
   <tr><td class="key">Enabled</td><td><span class="status-toggle">{{ enabled(app, route, paused, true) }}{{ status("paused", "attention") if paused else status("enabled", "ok") }}</span></td></tr>
-  <tr><td class="key">Local network</td><td>{{ coverage(cells.lan) }}{% if local_off %} · <a href="/admin/access">Network off</a>{% endif %}</td></tr>
-  <tr><td class="key">Internet</td><td>{{ coverage(cells.internet) }}{% if internet_off %} · <a href="/admin/access">Network off</a>{% endif %}</td></tr>
+  <tr><td class="key">Local network</td><td>{{ coverage(cells.lan) }}{% if local_off %} · <a href="/admin/status">Network off</a>{% endif %}</td></tr>
+  <tr><td class="key">Internet</td><td>{{ coverage(cells.internet) }}{% if internet_off %} · <a href="/admin/status">Network off</a>{% endif %}</td></tr>
 </tbody></table></div>
 {% endcall %}
 
-{% call card("Account Access") %}
+{% call card("Account Access", cls="access-card") %}
 {% if grants %}<div class="scroll">{{ grant_table(grants, for_app=true) }}</div>
 {% else %}{{ empty("No individual access.") }}{% endif %}
 {% endcall %}
-{% if anyone %}
-{% call card("Group Access", note="Shared with everyone, even without signing in") %}
-<div class="scroll">{{ grant_table(anyone, for_app=true) }}</div>
+{% call card("Group Access", cls="access-card", note="Shared with everyone, even without signing in" if anyone else "") %}
+{% if anyone %}<div class="scroll">{{ grant_table(anyone, for_app=true) }}</div>
+{% else %}{{ empty("No group access.") }}{% endif %}
 {% endcall %}
-{% endif %}
 <details>
 <summary>Route details</summary>
 {% call card() %}
 <div class="scroll"><table class="kv"><tbody>
   {% if route.name and route.name != "main" or route.desc %}<tr><td class="key">Route</td><td>{{ route.name }}{% if route.desc %}<span class="sub">{{ route.desc }}</span>{% endif %}</td></tr>{% endif %}
+  {% if cells.internet.reached or cells.internet.alerts or cells.internet.warnings %}
+  <tr><td class="key">Internet</td><td class="wrap">
+    {% for message in cells.internet.alerts + cells.internet.warnings %}<div>{{ message }}</div>{% endfor %}
+    {% if cells.internet.reached and not paused %}Open to {{ cells.internet.reached | join(", ") }}.{% endif %}
+  </td></tr>
+  {% endif %}
   <tr><td class="key">Destination</td><td class="mono">{{ route.upstream }}</td></tr>
   {% if client_paths(route.sign_in) %}<tr><td class="key">App clients</td><td class="wrap">{{ paths(route.sign_in) }}</td></tr>{% endif %}
   <tr><td class="key">Added by</td><td>{% if route.made_by == "admin" %}Added manually{% else %}{{ route.made_by }}{% if token and token.address %} · {{ token.address }}{% elif not token and route.made_by != "kelso" %} (token deleted){% endif %}{% endif %}{% if not app.own_subdomain %}<span class="sub">{{ app.id }}</span>{% endif %}</td></tr>

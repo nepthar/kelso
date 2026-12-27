@@ -224,52 +224,31 @@ TURNED_AWAY = {
 STALLED = ("Stalled, or cut off", "Connected, then sent nothing in time.")
 
 
-def _internet(known: dict, settings: dict, graph, day, active_rules) -> dict | None:
+def _internet(known: dict, settings: dict, day, active_rules) -> dict | None:
   """What Status says of visitors from the internet, from `known`, the frontend's
   status, or {} when it has not answered. `day` is metrics.day. None when no
   relay is set."""
   if not settings.get("relay_address"):
     return None
   relay = known.get("relay") or {}
-  names = relay.get("names") or []
   slots = relay.get("slots") or 0
   ceiling = int(settings.get("relay_limit") or 0) or slots
   # A relay with fewer slots than the saved limit applies its own.
   if slots:
     ceiling = min(ceiling, slots)
   off = bool(settings.get("internet_off"))
-  closing = (relay.get("admission") or {}).get("close", False)
-  if off:
-    state, tone, why = "Off", "danger", "You turned internet access off."
-  elif not relay:
-    state, tone, why = "Unknown", "attention", "The frontend has not answered yet."
-  elif not relay.get("connected"):
-    state, tone = (
-      ("Not connected", "danger") if relay.get("error") else ("Connecting", "attention")
-    )
-    why = relay.get("error") or ""
-  elif closing:
-    state, tone, why = "Closed", "attention", "No host has an Internet grant."
-  else:
-    state, tone, why = "Open", "ok", ""
   away = {label: [0, hint] for label, hint in (TURNED_AWAY["full"], STALLED)}
   # `day` is the last 24 hours, from kelso; without it, since the frontend started.
   for reason, n in (day[1] if day else relay.get("closed") or {}).items():
     label, hint = TURNED_AWAY.get(reason, STALLED)
     away.setdefault(label, [0, hint])[0] += n
   return {
-    "state": state,
-    "tone": tone,
-    "why": why,
     "connected": bool(relay.get("connected")) and not off,
     "address": relay.get("address") or settings["relay_address"],
     # Where the relay sees this gateway connect from.
     "seen_from": relay.get("seen_from") or "",
-    "since": _timestamp(relay.get("since")),
     "active": relay.get("active", 0),
     "ceiling": ceiling,
-    "served": sum(n["relay"] == "accepted" for n in names),
-    "offered": len(names),
     "rules": active_rules,
     "blocked": day[0] if day else known.get("blocked", 0),
     "day": bool(day),
@@ -278,7 +257,6 @@ def _internet(known: dict, settings: dict, graph, day, active_rules) -> dict | N
     ),
     "away": [(label, n, hint) for label, (n, hint) in away.items()],
     "started": _timestamp(known.get("started_at")),
-    "graph": graph,
   }
 
 
@@ -431,17 +409,24 @@ def build_admin(gw) -> FastAPI:
   @admin.get("/admin/status")
   @admin.get("/admin/status/now")
   async def admin_status(request: Request):
+    return _status_page(request)
+
+  def _status_page(request, error="", status=200):
     partial = request.url.path.endswith("/now")
     now = time.time()
     loaded_apps = routes.loaded()
     return _admin_page(
       request,
       "status_now.html" if partial else "status.html",
+      status,
       title="Status",
+      here="/admin/status",
+      error=error,
+      local_off=bool(store.settings.get("local_off")),
+      local_active=sum(h.open_on(Network.LAN) for h in gw.policy.hosts.values()),
       frontend=gw.frontend,
-      internet=_internet_now(now),
+      internet=_internet_now(),
       internet_off=bool(store.settings.get("internet_off")),
-      web_gateways=[c["name"] for c in store.connectors()],
       lockdowns={
         key: (_lockdown_name(key, loaded_apps), math.ceil(left / 60))
         for key, left in gw.lockdowns.locked().items()
@@ -529,11 +514,10 @@ def build_admin(gw) -> FastAPI:
       "elapsed_ms": found["elapsed_ms"],
     }
 
-  def _internet_now(now):
+  def _internet_now():
     return _internet(
       {} if gw.frontend.unreachable else gw.known(),
       store.settings,
-      gw.metrics.relay_graph(now),
       gw.metrics.day,
       len(rules.active(store)),
     )
@@ -722,21 +706,6 @@ def build_admin(gw) -> FastAPI:
       anyone=[r for r in grants if r.grant.account is None],
     )
 
-  def _access_page(request, error="", status=200):
-    return _admin_page(
-      request,
-      "access.html",
-      status,
-      title="Networks",
-      here="/admin/access",
-      error=error or gw.frontend.error,
-      local_off=bool(store.settings.get("local_off")),
-      internet_off=bool(store.settings.get("internet_off")),
-      extra_lan_subnets=cfg.extra_lan_subnets,
-      matrix=_matrix(routes.loaded()),
-      auth_host=gw.auth_host,
-    )
-
   def _targets(loaded):
     """The routes a grant can be for."""
     return sorted(
@@ -798,31 +767,37 @@ def build_admin(gw) -> FastAPI:
     except (LookupError, ValueError) as e:
       return api.refusal(e)
 
-  @admin.post("/admin/access/network")
-  @admin.post("/admin/access/network/preview")
+  @admin.post("/admin/status/network")
+  @admin.post("/admin/status/network/preview")
   async def set_network_off(request: Request, network: str = Form(), off: int = Form()):
     if network not in ("lan", "internet"):
       text = "Choose Local or Internet."
       return (
         _preview(error=text)
         if _previewing(request)
-        else _access_page(request, text, 400)
+        else _status_page(request, text, 400)
       )
     net = Network.LAN if network == "lan" else Network.INTERNET
     if _previewing(request):
       name = "Local" if net is Network.LAN else "Internet"
+      if off:
+        return _preview(
+          nothing=(
+            "This immediately disconnects everyone using apps on your local network."
+            if net is Network.LAN
+            else "This immediately disconnects everyone using apps over the internet, "
+            "including direct connections, web gateways and the relay."
+          )
+          + " This admin page stays reachable. Saved access is kept."
+        )
       return _preview(
-        *([] if off else gw.grant_view.test_network_on(net)),
+        *gw.grant_view.test_network_on(net),
         nothing=f"No active route has a grant covering {name}, so no one gets in yet.",
       )
     setting = "local_off" if net is Network.LAN else "internet_off"
     store.set_setting(setting, "1" if off else "")
     log.info("%s=%s", setting, bool(off))
-    return await _pushed(request, "/admin/access", _access_page)
-
-  @admin.get("/admin/access")
-  async def admin_access(request: Request):
-    return _access_page(request)
+    return await _pushed(request, "/admin/status", _status_page)
 
   def _new_route_page(request, error="", status=200, form=None):
     return _admin_page(

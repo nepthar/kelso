@@ -117,10 +117,6 @@ class Metrics:
       log.info("no history from kelsod: %s", e)
       self.day = None
 
-  def relay_graph(self, now):
-    points = [(t, n) for t, n in self._connections if t >= now - 300]
-    return _graph("Connections open", points, now - 300, now)
-
   # Rows the frontend drained: counts by client, host, app and status class.
   def count(self, rows: list[dict], now: float) -> None:
     hour = int(now) // HOUR * HOUR
@@ -401,11 +397,6 @@ def _line(points, peak, since, until) -> str:
     return f"{x:.1f},{y:.1f}"
 
   return " ".join(xy(t, v) for t, v in points)
-
-
-def _graph(title, points, since, until) -> Graph:
-  peak = max((v for _, v in points), default=0.0)
-  return Graph(title, _line(points, peak, since, until) if len(points) > 1 else "", peak)
 
 
 def build_metrics(gw) -> FastAPI:

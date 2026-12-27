@@ -7,16 +7,16 @@
   </form>
 {% endmacro %}
 {% macro coverage(cell) %}
-  {% if not cell.who %}
+  {% if not cell.users and not cell.anyone %}
     <span class="muted">No one</span>
   {% elif cell.anyone %}
     <strong>Anyone</strong>
     {% if cell.anyone.level.value == "api" %}
-      <span class="sub">App clients only{% if cell.who | length > 1 %} · {{ cell.who | length - 1 }} with browser access{% endif %}</span>
+      <span class="sub">App clients only{% if cell.users %} · {{ cell.users }} with browser access{% endif %}</span>
     {% endif %}
   {% else %}
-    {{ cell.label }}
+    {{ cell.users }} user{{ "" if cell.users == 1 else "s" }}
   {% endif %}
-  {% if cell.alerts %}<a class="sub" href="/admin/access">Locked down</a>{% endif %}
-  {% if cell.who | selectattr("problem") | list %}<span class="sub">{{ status("Link unavailable", "warning") }}</span>{% endif %}
+  {% if cell.alerts %}<a class="sub" href="/admin/status#lockdowns">Locked down</a>{% endif %}
+  {% if cell.unavailable %}<span class="sub">{{ status("Link unavailable", "warning") }}</span>{% endif %}
 {% endmacro %}

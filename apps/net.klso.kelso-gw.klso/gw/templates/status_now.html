@@ -1,4 +1,4 @@
-{% from "macros.html" import count, internet_card, turned_away_card %}
+{% from "macros.html" import count, network_card, turned_away_card %}
 {% from "shared.html" import card, empty, notice, status %}
 {% if frontend.error %}{{ notice(frontend.error, kind="error") }}{% endif %}
 {% if frontend.unreachable or not frontend.status %}{{ notice(frontend.unreachable or "The frontend has not answered yet.", kind="error") }}{% endif %}
@@ -12,6 +12,18 @@
 {% set issues = (certs | rejectattr("ready") | list | length) + (certs | selectattr("ready") | selectattr("error") | list | length) %}
 {% if issues %}<a class="notice" href="#certificates">{{ count(issues, "certificate") }} needing attention</a>{% endif %}
 {% set live_internet = None if frontend.unreachable or not frontend.status else internet %}
+<div class="overview">
+  {% call network_card("lan", "Local", local_off) %}
+    {{ local_active }} route{{ "" if local_active == 1 else "s" }} active
+  {% endcall %}
+  {% call network_card("internet", "Internet", internet_off) %}
+    {% if live_internet and live_internet.connected %}
+    <div>Connected to relay at <span class="mono">{{ live_internet.address }}</span></div>
+    <div>Your address: <span class="mono">{{ live_internet.seen_from or "not reported" }}</span></div>
+    <div>{{ live_internet.active }}{% if live_internet.ceiling %} of {{ live_internet.ceiling }}{% endif %} connection{{ "" if live_internet.active == 1 and not live_internet.ceiling else "s" }} open</div>
+    {% else %}No relay connected{% endif %}
+  {% endcall %}
+</div>
 {% set traffic %}
 {% call card("Traffic", note="Last minute") %}
 <dl class="vitals">
@@ -22,11 +34,8 @@
 {% endcall %}
 {% endset %}
 {% if live_internet %}
-{{ traffic }}
-<div class="pair">{{ internet_card(live_internet, web_gateways=web_gateways, internet_off=internet_off) }}{{ turned_away_card(live_internet) }}</div>
-{% else %}
-<div class="overview">{{ traffic }}{{ internet_card(None, web_gateways=web_gateways, internet_off=internet_off) }}</div>
-{% endif %}
+<div class="pair">{{ traffic }}{{ turned_away_card(live_internet) }}</div>
+{% else %}{{ traffic }}{% endif %}
 {% if lockdowns %}
 {% call card("Locked down", id="lockdowns", note="Closed to the internet after too many possible guesses from it. The LAN is not affected.") %}
 <div class="scroll"><table>

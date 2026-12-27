@@ -25,7 +25,7 @@
 </div>
 {% endcall %}
 
-{% call card("Account Access") %}
+{% call card("Account Access", cls="access-card") %}
 {% if grants %}
 <div class="scroll">{{ grant_table(grants, d.id) }}</div>
 {% else %}
@@ -34,7 +34,7 @@
 {% endcall %}
 
 {% if anyone %}
-{% call card("Group Access", note="Shared with everyone, including " ~ d.username) %}
+{% call card("Group Access", cls="access-card", note="Shared with everyone, including " ~ d.username) %}
 <div class="scroll">{{ grant_table(anyone) }}</div>
 <div class="card-buttons"><a href="/admin/domain-accounts/anyone">Manage access for everyone</a></div>
 {% endcall %}

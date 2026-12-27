@@ -20,7 +20,20 @@
   <tr><td class="field"><input form="gw-settings" name="lockdown_minutes" aria-label="Lockdown minutes" type="number" min="1" value="{{ settings.lockdown_minutes }}" required></td>
     <td class="muted wrap">Minutes an app, or domain account sign-in, stays locked down after too many possible guesses from the internet, unless you lift it on Status. The LAN is not affected</td></tr>
 </tbody></table></div>
-<div class="card-buttons"><button class="default" form="gw-settings">Save</button><span class="muted internet-also">{% if auth_host %}Visitors sign in at <code>{{ auth_host }}</code>. {% endif %}{% if extra_lan_subnets %}Extra LAN subnets: <code>{{ extra_lan_subnets | join(", ") }}</code>. {% endif %}Change these with <code>auth_subdomain</code>, <code>sign_in_domain</code> and <code>extra_lan_subnets</code> in <code>kelso config kelso-gw --edit</code>.</span></div>
+<div class="card-buttons"><button class="default" form="gw-settings">Save</button><span class="muted internet-also">{% if auth_host %}Visitors sign in at <code>{{ auth_host }}</code>. {% endif %}Change the sign-in host with <code>auth_subdomain</code> and <code>sign_in_domain</code> in <code>kelso config kelso-gw --edit</code>.</span></div>
+{% endcall %}
+
+{% call card("Network Ranges", id="network-ranges") %}
+<div class="scroll"><table class="kv"><tbody>
+  <tr><td class="key">Local</td><td class="wrap">
+    <div class="net-ranges">{% for cidr in ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", "fe80::/10"] + (extra_lan_subnets | list) %}<span class="net-cidr">{{ cidr }}</span>{% endfor %}</div>
+    <span class="sub">Add VPN or other local ranges with <code>extra_lan_subnets</code> in <code>kelso config kelso-gw --edit</code>.</span>
+  </td></tr>
+  <tr><td class="key">Internet</td><td class="wrap">
+    <div class="net-ranges"><span class="net-cidr">0.0.0.0/0</span><span class="net-cidr">::/0</span></div>
+    <span class="sub">Everything outside Local, plus all relay and web gateway traffic.</span>
+  </td></tr>
+</tbody></table></div>
 {% endcall %}
 
 {% call card("Domains", id="domains", note="Names under these reach this gateway's routes") %}

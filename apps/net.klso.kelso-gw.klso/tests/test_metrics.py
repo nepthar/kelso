@@ -172,11 +172,11 @@ def test_relay_history_survives_a_missed_poll(gateway, fake_frontend):
   asyncio.run(gateway.sync_frontend())
   fake_frontend.down = True
   asyncio.run(gateway.sync_frontend())
-  assert gateway.metrics.relay_graph(time.time()).peak == 7
+  assert "gw_relay_connections 7\n" in gateway.metrics.text()
   fake_frontend.down = False
   fake_frontend.relay = None
   asyncio.run(gateway.sync_frontend())
-  assert gateway.metrics.relay_graph(time.time()).peak == 0
+  assert "gw_relay_connections 0\n" in gateway.metrics.text()
 
 
 def test_app_login_results_share_the_auth_log(gateway, admin, fake_frontend):

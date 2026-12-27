@@ -17,7 +17,7 @@
       {% for message in warnings %}<p>{{ message }}</p>{% endfor %}
       {% if signs_in(route.host) %}
       {{ paths(route.sign_in) }}
-      {% if no_grants %}<a href="/admin/apps/{{ route.host }}">Give access</a>{% else %}<a href="/admin/access">View network details</a>{% endif %}
+      {% if no_grants %}<a href="/admin/apps/{{ route.host }}">Give access</a>{% else %}<a href="/admin/status">View gateway status</a>{% endif %}
       {% else %}
       <a href="/admin/settings">Gateway settings</a>
       {% endif %}
@@ -30,7 +30,7 @@
 <p class="notice">Set up a sign-in domain in <a href="/admin/settings">Settings</a> to share apps.</p>
 {% endif %}
 {% if local_off or internet_off %}
-<p class="notice">Access is off for {{ "both networks" if local_off and internet_off else ("the local network" if local_off else "the internet") }}. Permissions are saved. <a href="/admin/access">Networks</a></p>
+<p class="notice">Access is off for {{ "both networks" if local_off and internet_off else ("the local network" if local_off else "the internet") }}. Permissions are saved. <a href="/admin/status">Status</a></p>
 {% endif %}
 {% call card(cls="apps") %}
 {% if matrix %}
@@ -44,7 +44,7 @@
     <td class="name"><img class="app-icon" src="/admin/icons/{{ app.id | urlencode }}" alt=""><a href="{{ url }}">{{ app.name | capitalize }}{% if route.name and route.name != "main" %} · {{ route.name }}{% endif %}</a><span class="sub">{{ route.host }}</span></td>
     <td data-network="Local network{{ ' · Off' if local_off }}">{{ coverage(row.cells.lan) }}</td>
     <td data-network="Internet{{ ' · Off' if internet_off }}">{{ coverage(row.cells.internet) }}</td>
-    <td class="health">{{ route_status(route, row.paused, signs_in(route.host) and not row.paused and not row.cells.lan.who and not row.cells.internet.who) }}</td>
+    <td class="health">{{ route_status(route, row.paused, signs_in(route.host) and not row.paused and not (row.cells.lan.users or row.cells.lan.anyone or row.cells.internet.users or row.cells.internet.anyone)) }}</td>
     <td class="switch-col">{{ enabled(app, route, row.paused) }}</td>
   </tr>
   {% endfor %}

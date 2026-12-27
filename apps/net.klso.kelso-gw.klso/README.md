@@ -60,7 +60,7 @@ On Docker Desktop a socket cannot be mounted into a container. Set
 `sign_in_port = 9801` under `[kelsod]` in `config.toml`, restart kelsod, and
 `kelso config kelso-gw sign_in_api_address=host.docker.internal:9801`.
 Every visitor there arrives from Docker's own address, so every visitor,
-yours included, is from the internet: turn **Internet** on in **Networks** and
+yours included, is from the internet: turn **Internet** on in **Status** and
 select **Internet** when sharing each app you want to reach.
 
 The admin page can also route to something kelso does not run, such as
@@ -148,7 +148,7 @@ no header a proxy adds (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `Via`,
 spelling). Anything else is the internet. [The sign-in
 protocol](../../docs/sign-in.md#the-lan-and-the-internet) has the details.
 
-**Internet access** starts off on a new gateway. Turn it on under **Networks**
+**Internet access** starts off on a new gateway. Turn it on under **Status**
 when you want to serve visitors outside your network (through direct
 connections, a Bouncer relay, or a Cloudflare Tunnel). Even with Internet on,
 direct connections to ports 80 and 443 are refused until at least one route has
@@ -212,7 +212,7 @@ your devices use, so check LAN DNS from a device when it matters. The card is
 not live: the gateway looks again each minute while a lookup fails or a
 record needs changing, and each hour after. Under Relay,
 only names that need attention appear, each with a reason. Removing a route's
-Internet grants (or turning Internet off on Networks)
+Internet grants (or turning Internet off on Status)
 withdraws its name and ends the connections it has open from the internet.
 A name the relay carries has been sent to the connected relay, which does
 not show that a visitor can reach it: open the app from outside your network
@@ -283,7 +283,7 @@ kelso-gw signs everyone out, so a changed password takes effect.
 The sidebar's Light or Dark button sets the theme for every page the gateway
 draws, the sign-in host's too.
 
-The sidebar groups Live, Rules, Settings and Manual under **Advanced**.
+The sidebar groups Status, Live, Rules, Settings and Manual under **Advanced**.
 
 - **Apps** opens first. Each hostname has its own row with local and internet
   access. Open a row and choose **Give access**, then pick a person. Local
@@ -292,15 +292,13 @@ The sidebar groups Live, Rules, Settings and Manual under **Advanced**.
   individual permissions, including overlapping ones. **Group Access** lists
   permissions for Anyone. Open **Route details** for the destination, who
   added the route and the option to remove it when Kelso doesn't manage it.
-- **Networks** shows the **Local** and **Internet** networks with whole-network
-  on/off switches. Expand the address ranges to see any configured
-  `extra_lan_subnets`, or connection details to check each hostname.
-- **Status** shows requests per second, throttled requests and server errors
-  over the last minute. It refreshes every five seconds. Check the relay's
-  accepted hosts and active connections through this gateway over five minutes.
-  The relay does not report its shared connection limit. Visitor sessions and
-  the 20 latest sign-in results follow. Expand certificates, app sessions or
-  24-hour history for details.
+- **Status** has the **Local** and **Internet** switches. Turning one off
+  closes access from that network and keeps permissions. Status counts active
+  local routes and shows the connected relay, the address it sees and open
+  connections against the limit. Direct and web gateway connections do not
+  count toward this limit. Traffic, visitor sessions and recent sign-in
+  results refresh every five seconds. See **Settings → Network Ranges** for
+  the local and internet address ranges, including any `extra_lan_subnets`.
 - **Live** sorts routes by outgoing response bytes per second, including
   streams and WebSockets. Click a column heading to change the sort order.
   A dash means no rate is available yet. Live also shows

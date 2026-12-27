@@ -40,12 +40,6 @@ class GrantRow(NamedTuple):
   editable: bool
 
 
-class Share(NamedTuple):
-  detail: str
-  href: str
-  problem: str = ""
-
-
 class Orphan(NamedTuple):
   app: str
   host: str
@@ -227,77 +221,37 @@ class GrantView:
     sign_in_key: str,
   ) -> list[dict]:
     """One row per route with Local and Internet cells."""
-    names = self.names()
-    off = {Network.LAN: self._local_off(), Network.INTERNET: self._internet_off()}
 
-    def cell(
-      label, tone="", hover="", who=(), alerts=(), warnings=(), reached=(), anyone=None
-    ):
-      return {
-        "label": label,
-        "tone": tone,
-        "hover": hover,
-        "who": list(who),
-        "anyone": anyone,
-        "alerts": list(alerts),
-        "warnings": list(warnings),
-        "reached": list(reached),
-      }
-
-    def for_network(app, route, paused, counting, network):
-      net_name = "Local" if network is Network.LAN else "Internet"
+    def for_network(app, route, counting, network):
       by_visitor: dict[int | None, list[Grant]] = {}
       for g in counting:
         if network in NETWORKS[g.scope]:
           by_visitor.setdefault(g.account, []).append(g)
-      anyone = (
-        gives(route.sign_in, strongest(by_visitor[None]))
-        if None in by_visitor
-        else None
-      )
-      who, warnings, alerts, reached = [], [], [], []
-      if anyone:
-        who.append(
-          Share(
-            "Anyone (app only)" if anyone.level is Level.API else "Anyone",
-            "/admin/domain-accounts/anyone",
-          )
-        )
-      for aid in sorted(
-        (a for a in by_visitor if a is not None), key=lambda a: names.get(a, "?")
-      ):
-        best = strongest(by_visitor[aid])
-        if not (given := gives(route.sign_in, best)):
-          continue
-        uname = names.get(aid, "?")
-        if problem := grant_problem(route.sign_in, best):
-          detail = f"{uname} (Normal fallback)"
-          warnings.append(f"{uname}: {problem}")
-        else:
-          detail = f"{uname} (as {given.app_account})" if given.app_account else uname
-        who.append(Share(detail, f"/admin/domain-accounts/{aid}", problem))
-      if not who:
-        return cell("off", hover=f"No grants on {net_name}.")
-      if paused:
-        warnings.append("This hostname is paused in Apps.")
-      if off[network]:
-        warnings.append(f"{net_name} access is turned off in Networks.")
-      if network is Network.INTERNET:
+      group = by_visitor.pop(None, [])
+      anyone = gives(route.sign_in, strongest(group)) if group else None
+      users = 0
+      unavailable = False
+      for grants in by_visitor.values():
+        best = strongest(grants)
+        if gives(route.sign_in, best):
+          users += 1
+          if grant_problem(route.sign_in, best):
+            unavailable = True
+      alerts, reached, warnings = [], [], []
+      if network is Network.INTERNET and (anyone or users):
         if app.id in lockdowns:
           alerts.append(f"Locked down for {lockdowns[app.id][1]} more min.")
         if sign_in_key in lockdowns:
           alerts.append("Domain account sign-in is locked down.")
-        reached, probs = ways_in.get(route.host, ([], []))
-        warnings.extend(probs)
-      n = len(who) - bool(anyone)
-      label = "anyone" if anyone else (f"{n} user" if n == 1 else f"{n} users")
-      tone = "danger" if alerts else ("warning" if warnings else "ok")
-      hover = "\n".join(
-        [item.detail for item in who]
-        + [f"Alert: {m}" for m in alerts]
-        + [f"Warning: {m}" for m in warnings]
-      )
-      return cell(label, tone, hover, who, alerts, warnings, reached, anyone)
+        reached, warnings = ways_in.get(route.host, ([], []))
+      return {
+        "users": users,
+        "anyone": anyone,
+        "unavailable": unavailable,
+        "alerts": alerts,
+        "warnings": warnings,
+        "reached": reached,
+      }
 
     rows = []
     for app, route in sorted(
@@ -306,16 +260,11 @@ class GrantView:
     ):
       hp = self.policy.host(route.host)
       paused = hp.paused if hp else self.store.route_settings(app.id, route.host).paused
-      if hp and hp.primary:
-        counting = self.policy.counting(app.id, route.host)
-        cells = {
-          "lan": for_network(app, route, paused, counting, Network.LAN),
-          "internet": for_network(app, route, paused, counting, Network.INTERNET),
-        }
-      else:
-        msg = "Not on the sign-in domain, so it serves no one."
-        bad = cell("off", "warning", msg, warnings=[msg])
-        cells = {"lan": bad, "internet": bad}
+      counting = self.policy.counting(app.id, route.host) if hp and hp.primary else []
+      cells = {
+        "lan": for_network(app, route, counting, Network.LAN),
+        "internet": for_network(app, route, counting, Network.INTERNET),
+      }
       rows.append({"app": app, "route": route, "paused": paused, "cells": cells})
     return rows
 

@@ -371,7 +371,7 @@ itself is from the internet, and on Docker Desktop, where every visitor
 arrives from that address, everything is.
 
 Pause blocks both networks. Local and Internet each have a whole-gateway
-on/off switch on Networks that preserves grants; Internet starts off on a fresh
+on/off switch on Status that preserves grants; Internet starts off on a fresh
 install. A hostname is offered to the internet only when Internet is on and at
 least one active grant covers Internet. When Internet is off or no hostname has
 an Internet grant, direct internet visitors get `403` for every name, the

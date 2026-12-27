@@ -1232,8 +1232,8 @@ def test_an_app_locked_down_stays_closed_to_the_internet_until_lifted(
   assert post_password(visitor, start, PASSWORD, address="10.0.0.10").status_code == 303
   page = admin.get("/admin/status").text
   assert "Locked down" in page and "5 more minutes" in page
-  access = admin.get("/admin/access").text
-  assert "Locked down for 5 more min." in access and "status danger" in access
+  access = admin.get(f"/admin/apps/{MEALIE_HOST}").text
+  assert "Locked down for 5 more min." in access and "/admin/status#lockdowns" in access
 
   lift = {"key": "net.klso.mealie"}
   assert admin.post("/admin/lockdowns/lift", data=lift).status_code == 303
