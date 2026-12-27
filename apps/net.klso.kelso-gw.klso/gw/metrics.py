@@ -70,7 +70,6 @@ class Metrics:
     self._connections: deque = deque(maxlen=301)
     # The relay's part of the frontend's status, and all rules' hits, as last read.
     self.relay: dict = {}
-    self.day: tuple[int, dict[str, int]] | None = None
     self.blocked = 0
     self._auth_log: list | None = None
     self.traffic: dict[tuple[int, str, str], list[int]] = {}
@@ -98,24 +97,6 @@ class Metrics:
     if self._connections and self._connections[-1][0] == point[0]:
       self._connections.pop()
     self._connections.append(point)
-
-  def read_day(self) -> None:
-    """Sets `day`: requests rules blocked and connections the relay refused, by
-    reason, in the last 24 hours as kelso collected them. None without kelso's
-    history. This waits on kelsod, so never call it on the event loop."""
-    try:
-      reply = self.fetch()
-      prefix, step = f"app/{self._app_id}/", reply["step"]
-      by = _by_label(reply["metrics"], prefix, "gw_relay_refused_total", "reason")
-      blocked = _sum(reply["metrics"], prefix, "gw_blocked_total")
-      # kelso keeps a rate for each step: the count is its sum over them.
-      self.day = (
-        round(sum(v for _, v in blocked) * step),
-        {reason: round(sum(b.values()) * step) for reason, b in by.items()},
-      )
-    except Exception as e:
-      log.info("no history from kelsod: %s", e)
-      self.day = None
 
   # Rows the frontend drained: counts by client, host, app and status class.
   def count(self, rows: list[dict], now: float) -> None:
@@ -221,7 +202,6 @@ class Metrics:
 
   async def run(self) -> None:
     while True:
-      await asyncio.to_thread(self.read_day)
       await asyncio.sleep(FLUSH_SECONDS)
       await self.flush(time.time())
 

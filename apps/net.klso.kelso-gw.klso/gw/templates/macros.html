@@ -17,18 +17,6 @@
 {% endcall %}
 {%- endmacro %}
 
-{#- What was refused from the internet, and why, since the frontend started. -#}
-{% macro turned_away_card(i) -%}
-{% call card("Turned away", note="From the internet, in the last 24 hours" if i.day else "From the internet" ~ (", since the gateway started " ~ (i.started | ago) if i.started else "")) %}
-<dl class="tally reasons">
-  <div><dt><a href="/admin/rules">Blocked by your rules</a><span class="sub">{{ i.rules }} active rule{{ "" if i.rules == 1 else "s" }}{% if i.last_blocked %}. Last one {{ i.last_blocked | ago }}{% endif %}.</span></dt><dd>{{ i.blocked }}</dd></div>
-  {% for label, n, hint in i.away %}
-  <div><dt>{{ label }}{% if hint %}<span class="sub">{{ hint }}</span>{% endif %}</dt><dd{% if n and label == "Over your limit" %} class="caution"{% endif %}>{{ n }}</dd></div>
-  {% endfor %}
-</dl>
-{% endcall %}
-{%- endmacro %}
-
 {#- A History graph from metrics.Graph: time runs left to right, peak at the top. -#}
 {% macro graph(g) -%}
 <figure class="graph">

@@ -362,7 +362,7 @@ The sidebar groups Status, Live, Rules, Settings and Manual under **Advanced**.
   certificates are issued to.
 
 kelso collects the gateway's counts from `http://<main>:8002/metrics`. The
-Status page graphs the last 24 hours of them: requests, sign-in attempts, and
+Live page graphs the last 24 hours of them: requests, sign-in attempts, and
 throttled requests by app, meaning every `429` from a per-address limit or a
 sign-in refused for a lockdown, with
 an app left out until it has been throttled. The frontend answers for a

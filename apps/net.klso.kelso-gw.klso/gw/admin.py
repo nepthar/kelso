@@ -200,34 +200,7 @@ def _rule_row(rule: dict) -> dict:
   return rule | {"short": short} | {f"t_{key}": _timestamp(rule[key]) for key in times}
 
 
-# Why the relay turned a connection away, in the operator's words. Reasons not
-# named here are counted together.
-TURNED_AWAY = {
-  "full": (
-    "Over your limit",
-    "Every connection you allow at once was in use. Raise the limit if these"
-    " were people you know.",
-  ),
-  "address-limit": (
-    "Too many from one address",
-    "One address held 48 connections, or had 16 still starting.",
-  ),
-  "unknown-name": (
-    "Asked for a name not served here",
-    "Usually scanners trying this address under other names.",
-  ),
-  "no-hostname": (
-    "Asked for a name not served here",
-    "Usually scanners trying this address under other names.",
-  ),
-}
-STALLED = ("Stalled, or cut off", "Connected, then sent nothing in time.")
-
-
-def _internet(known: dict, settings: dict, day, active_rules) -> dict | None:
-  """What Status says of visitors from the internet, from `known`, the frontend's
-  status, or {} when it has not answered. `day` is metrics.day. None when no
-  relay is set."""
+def _internet(known: dict, settings: dict) -> dict | None:
   if not settings.get("relay_address"):
     return None
   relay = known.get("relay") or {}
@@ -237,11 +210,6 @@ def _internet(known: dict, settings: dict, day, active_rules) -> dict | None:
   if slots:
     ceiling = min(ceiling, slots)
   off = bool(settings.get("internet_off"))
-  away = {label: [0, hint] for label, hint in (TURNED_AWAY["full"], STALLED)}
-  # `day` is the last 24 hours, from kelso; without it, since the frontend started.
-  for reason, n in (day[1] if day else relay.get("closed") or {}).items():
-    label, hint = TURNED_AWAY.get(reason, STALLED)
-    away.setdefault(label, [0, hint])[0] += n
   return {
     "connected": bool(relay.get("connected")) and not off,
     "address": relay.get("address") or settings["relay_address"],
@@ -249,14 +217,6 @@ def _internet(known: dict, settings: dict, day, active_rules) -> dict | None:
     "seen_from": relay.get("seen_from") or "",
     "active": relay.get("active", 0),
     "ceiling": ceiling,
-    "rules": active_rules,
-    "blocked": day[0] if day else known.get("blocked", 0),
-    "day": bool(day),
-    "last_blocked": max(
-      (_timestamp(r.get("last")) or 0 for r in known.get("rules") or []), default=0
-    ),
-    "away": [(label, n, hint) for label, (n, hint) in away.items()],
-    "started": _timestamp(known.get("started_at")),
   }
 
 
@@ -425,7 +385,7 @@ def build_admin(gw) -> FastAPI:
       local_off=bool(store.settings.get("local_off")),
       local_active=sum(h.open_on(Network.LAN) for h in gw.policy.hosts.values()),
       frontend=gw.frontend,
-      internet=_internet_now(),
+      internet=_internet(gw.known(), store.settings),
       internet_off=bool(store.settings.get("internet_off")),
       lockdowns={
         key: (_lockdown_name(key, loaded_apps), math.ceil(left / 60))
@@ -513,14 +473,6 @@ def build_admin(gw) -> FastAPI:
       "routes": hosts,
       "elapsed_ms": found["elapsed_ms"],
     }
-
-  def _internet_now():
-    return _internet(
-      {} if gw.frontend.unreachable else gw.known(),
-      store.settings,
-      gw.metrics.day,
-      len(rules.active(store)),
-    )
 
   def _rules_page(request, error="", status=200, block=None):
     shown = [_rule_row(r) for r in rules.listed(gw)]

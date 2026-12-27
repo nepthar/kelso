@@ -243,21 +243,17 @@ def test_login_burst_uses_one_transaction_and_keeps_newest_twenty(gateway):
   assert gateway.metrics.attempts["app", "wrong"] == 1000
 
 
-def test_turned_away_counts_the_last_day_from_kelsods_rates(
-  gateway, admin, fake_frontend
-):
+def test_refusal_rates_are_on_live_only(gateway, admin, fake_frontend):
   key = "app/net.klso.kelso-gw/"
   gateway.metrics.fetch = lambda: {
     **HISTORY,
     "metrics": {
       key + "gw_blocked_total": [{"t": 1000, "v": 0.01}, {"t": 1300, "v": 0.02}],
       key + 'gw_relay_refused_total{reason="address-limit"}': [{"t": 1000, "v": 0.1}],
-      key + 'gw_relay_refused_total{reason="full"}': [{"t": 1000, "v": 0.0}],
+      key + 'gw_relay_refused_total{reason="full"}': [{"t": 1300, "v": 0.0}],
     },
   }
   gateway.metrics._app_id = "net.klso.kelso-gw"
-  gateway.metrics.read_day()
-  assert gateway.metrics.day == (9, {"address-limit": 30, "full": 0})
   gateway.store.settings["relay_address"] = "r.test:4443"
   fake_frontend.relay = {
     "address": "r.test:4443",
@@ -269,17 +265,9 @@ def test_turned_away_counts_the_last_day_from_kelsods_rates(
   asyncio.run(gateway.sync_frontend())
   # The running total is the frontend's own, not a sum that falls when a rule goes.
   assert "gw_blocked_total 4\n" in gateway.metrics.text()
-  status_page = admin.get("/admin/status").text
-  assert (
-    "in the last 24 hours" in status_page
-    and ">30<" in status_page
-    and ">500<" not in status_page
-  )
-
-  def down():
-    raise OSError("no kelsod")
-
-  gateway.metrics.fetch = down
-  gateway.metrics.read_day()
-  assert gateway.metrics.day is None
-  assert ">500<" in admin.get("/admin/status").text
+  for path in ("/admin/status", "/admin/status/now"):
+    page = admin.get(path).text
+    assert "All Traffic" in page and "Turned away" not in page
+    assert "Local and internet · Last minute" in page
+  live = admin.get("/admin/live").text
+  assert "turned away /s" in live and "blocked /s" in live

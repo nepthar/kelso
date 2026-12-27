@@ -1,4 +1,4 @@
-{% from "macros.html" import count, network_card, turned_away_card %}
+{% from "macros.html" import count, network_card %}
 {% from "shared.html" import card, empty, notice, status %}
 {% if frontend.error %}{{ notice(frontend.error, kind="error") }}{% endif %}
 {% if frontend.unreachable or not frontend.status %}{{ notice(frontend.unreachable or "The frontend has not answered yet.", kind="error") }}{% endif %}
@@ -24,18 +24,13 @@
     {% else %}No relay connected{% endif %}
   {% endcall %}
 </div>
-{% set traffic %}
-{% call card("Traffic", note="Last minute") %}
+{% call card("All Traffic", note="Local and internet · Last minute") %}
 <dl class="vitals">
   <div><dt>Requests/sec</dt><dd>{{ "%.2f" | format(minute.requests / 60) }}</dd></div>
   <div><dt>Throttled</dt><dd{% if minute.throttled %} class="caution"{% endif %}>{{ minute.throttled }}</dd></div>
   <div><dt>5xx errors</dt><dd{% if minute.errors %} class="bad"{% endif %}>{{ minute.errors }}{% if minute.errors %} <small>{{ "%.1f%%" | format(100 * minute.errors / minute.requests) }}</small>{% endif %}</dd></div>
 </dl>
 {% endcall %}
-{% endset %}
-{% if live_internet %}
-<div class="pair">{{ traffic }}{{ turned_away_card(live_internet) }}</div>
-{% else %}{{ traffic }}{% endif %}
 {% if lockdowns %}
 {% call card("Locked down", id="lockdowns", note="Closed to the internet after too many possible guesses from it. The LAN is not affected.") %}
 <div class="scroll"><table>

@@ -354,7 +354,6 @@ def history():
 
 
 gw.metrics.fetch = history
-gw.metrics.read_day()
 
 
 @gw.visitor.middleware("http")
