@@ -283,7 +283,7 @@ kelso-gw signs everyone out, so a changed password takes effect.
 The sidebar's Light or Dark button sets the theme for every page the gateway
 draws, the sign-in host's too.
 
-The sidebar groups Apps, People and Status under **Gateway** and Live, Rules,
+The sidebar groups Apps, People and Status under **Gateway** and All Grants, Live, Rules,
 Settings and Manual under **Advanced**.
 
 - **Apps** opens first. Each hostname has its own row with local and internet
@@ -300,6 +300,11 @@ Settings and Manual under **Advanced**.
   count toward this limit. Traffic, visitor sessions and recent sign-in
   results refresh every five seconds. See **Settings → Network Ranges** for
   the local and internet address ranges, including any `extra_lan_subnets`.
+- **All Grants** lists each saved grant separately, including overlapping grants,
+  deactivated accounts and hostnames the original app no longer has. Search by
+  person, hostname or linked account and filter by network or status. Open a
+  status to see why a grant may be inactive. A grant without a current route
+  on the sign-in domain can only be removed.
 - **Live** sorts routes by outgoing response bytes per second, including
   streams and WebSockets. Click a column heading to change the sort order.
   A dash means no rate is available yet. Live also shows

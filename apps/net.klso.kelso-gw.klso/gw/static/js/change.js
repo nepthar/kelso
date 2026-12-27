@@ -97,11 +97,12 @@ if (dialog) {
       { method: "POST", body: new URLSearchParams(new FormData(form)) }, () => form.submit());
   });
   document.addEventListener("click", event => {
-    const id = event.target.closest("[data-grant-remove]")?.dataset.grantRemove;
+    const button = event.target.closest("[data-grant-remove]");
+    const id = button?.dataset.grantRemove;
     if (!id) return;
     const editor = event.target.closest("#grant-dialog");
     editor?.close();
-    confirm(editor ? editor.dataset.removal : "Remove this grant", "Remove", `/admin/grants/test?op=delete&id=${id}`, {},
+    confirm(editor ? editor.dataset.removal : button.dataset.removal, "Remove", `/admin/grants/test?op=delete&id=${id}`, {},
       () => save("DELETE", `/api/grants/${id}`, null, into, go));
   });
   dialog.addEventListener("close", () => { asked.abort(); leave(); });
@@ -180,7 +181,7 @@ if (editor) {
     if (visitor.type !== "hidden") {
       visitor.value = wanted.person;
       visitor.parentElement.hidden = !!wanted.person;
-      target.parentElement.hidden = true;
+      target.parentElement.hidden = !!wanted.target;
     }
     lan.checked = wanted.scope !== "internet";
     internet.checked = wanted.scope !== "lan";
@@ -192,14 +193,18 @@ if (editor) {
       remove.dataset.grantRemove = id;
     }
     go.textContent = id ? "Save changes" : "Give access";
-    box.querySelector("h2").textContent = id ? `Change access for ${person()}`
+    const where = target.parentElement.hidden ? ` to ${route().textContent}` : "";
+    box.querySelector("h2").textContent = id ? `Change access for ${person()}${where}`
       : visitor.value ? `Give ${person()} access`
       : target.value ? `Give access to ${route().textContent}` : "Give access";
     ask();
     box.showModal();
   });
   editor.addEventListener("input", event => {
-    if (event.target === target || event.target === visitor) fit();
+    if (event.target === target || event.target === visitor) {
+      if (api) api.checked = false;
+      fit();
+    }
     if (event.target !== username) return ask();
     asked?.abort();
     go.disabled = true;

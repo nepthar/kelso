@@ -91,32 +91,36 @@ class GrantView:
       )
     return found
 
+  def _host_rows(self, app, host, saved):
+    """Compare each grant only with the same visitor's on the same route."""
+    policy = self.policy.owned(app, host)
+    editable = bool(policy and policy.primary)
+    by_account: dict[int | None, list[Grant]] = {}
+    for _, _, g in saved:
+      by_account.setdefault(g.account, []).append(g)
+    for name, active, g in saved:
+      yield GrantRow(g, name, self._state(g, active, by_account[g.account]), editable)
+
+  def all_rows(self) -> list[GrantRow]:
+    """Every saved grant, even if its account or route is no longer active."""
+    rows = [
+      row
+      for (app, host), saved in self._all_saved().items()
+      for row in self._host_rows(app, host, saved)
+    ]
+    return sorted(rows, key=lambda r: (r.name.casefold(), r.grant.host, r.grant.app))
+
   def rows(self, account: int | None) -> list[GrantRow]:
     """This visitor's own, by host. None is Anyone."""
     rows = []
     for (app, host), saved in self._all_saved().items():
-      policy = self.policy.owned(app, host)
-      mine = [found for found in saved if found[2].account == account]
-      theirs = [g for _, _, g in mine]
-      rows += [
-        GrantRow(
-          g, name, self._state(g, active, theirs), bool(policy and policy.primary)
-        )
-        for name, active, g in mine
-      ]
+      mine = [item for item in saved if item[2].account == account]
+      rows.extend(self._host_rows(app, host, mine))
     return sorted(rows, key=lambda row: (row.grant.host, row.grant.app))
 
   def host_rows(self, app: str, host: str) -> list[GrantRow]:
-    """All saved grants for the current owner, including overridden grants."""
     saved = self._all_saved().get((app, host), [])
-    by_account: dict[int | None, list[Grant]] = {}
-    for _, _, g in saved:
-      by_account.setdefault(g.account, []).append(g)
-    editable = self.store.signs_in(host)
-    return [
-      GrantRow(g, name, self._state(g, active, by_account[g.account]), editable)
-      for name, active, g in sorted(saved, key=lambda item: item[0])
-    ]
+    return sorted(self._host_rows(app, host, saved), key=lambda row: row.name)
 
   def _state(self, g: Grant, active: bool, theirs: list[Grant]) -> State:
     """`theirs` is every grant this visitor has on this host."""

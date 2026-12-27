@@ -693,6 +693,18 @@ def build_admin(gw) -> FastAPI:
       return JSONResponse({"error": error}, status_code=400)
     return {"previews": gw.grant_view.as_json(*previews), "nothing": nothing}
 
+  @admin.get("/admin/grants")
+  async def admin_grants(request: Request):
+    return _admin_page(
+      request,
+      "all_grants.html",
+      title="All Grants",
+      grants=gw.grant_view.all_rows(),
+      targets=_targets(routes.loaded()),
+      people=store.domain_accounts(),
+      error=gw.frontend.error,
+    )
+
   @admin.get("/admin/grants/test")
   async def test_grant(
     op: Op,

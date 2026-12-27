@@ -1908,6 +1908,37 @@ def access_rows(admin, who):
   ]
 
 
+def test_all_grants_lists_each_saved_grant_once(gateway, admin):
+  assert "No grants yet." in check_page(admin, "/admin/grants").text
+  uid = setup_mealie(gateway)
+  body = grant_body(MEALIE_HOST, uid, level="user") | {"app_account": "steve"}
+  assert admin.post("/api/grants", json=body).status_code == 201
+  assert admin.post("/api/grants", json=grant_body(MEALIE_HOST)).status_code == 201
+
+  def table():
+    page = check_page(admin, "/admin/grants").text
+    assert 'href="/admin/grants" aria-current="page"' in page
+    assert '<details class="side-section side-advanced" open>' in page
+    assert len(re.findall(r'data-grant-remove="\d+"', page)) == len(
+      list(gateway.store.grants())
+    )
+    return page.split('<table class="all-grants">')[1].split("</table>")[0]
+
+  rows = table()
+  assert rows.count('data-state="warning"') == 1
+  assert rows.count(f'href="/admin/domain-accounts/{uid}"') == 2
+  assert 'href="/admin/domain-accounts/anyone"' in rows
+  assert rows.count(f'href="/admin/apps/{MEALIE_HOST}"') == 3
+  assert "family" in rows and "steve" in rows
+  gateway.store.set_active(uid, False)
+  assert table().count("This account is deactivated.") >= 2
+  gateway.store.delete_route(MEALIE_HOST)
+  rows = table()
+  assert rows.count('data-state="alert"') == 3
+  assert 'title="Edit grant"' not in rows and rows.count('title="Remove grant"') == 3
+  assert f'href="/admin/apps/{MEALIE_HOST}"' not in rows
+
+
 def test_account_and_group_access_tables(gateway, admin):
   uid = setup_mealie(gateway)
   url = f"/admin/domain-accounts/{uid}"

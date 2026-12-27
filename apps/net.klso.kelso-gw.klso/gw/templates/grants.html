@@ -1,6 +1,8 @@
 {#- Access tables for apps, Anyone and domain accounts. Rows are
   grant_view.GrantRow. js/change.js runs the dialogs, through /api/grants. -#}
 {% from "shared.html" import status %}
+{% macro network(g) -%}{{ {"lan": "Local network", "internet": "Internet", "any": "Local and internet"}[g.scope] }}{%- endmacro %}
+
 {% macro sentence(g, name) -%}
 Grant <b>{{ name }}</b> {{ "app-only " if g.level.value == "api" }}access to <b>{{ g.host }}</b> over {{ over[g.scope] }}{% if g.level.value == "user" %} as <b>{{ g.app_account }}</b>{% endif %}
 {%- endmacro %}
@@ -18,14 +20,22 @@ Grant <b>{{ name }}</b> {{ "app-only " if g.level.value == "api" }}access to <b>
 <tbody>
 {% for row in rows %}
   <tr>
-    {% set g, state = row.grant, row.state %}
+    {% set g = row.grant %}
     {% if for_app %}
     <td><a href="/admin/domain-accounts/{{ g.account or 'anyone' }}">{{ row.name }}</a></td>
     {% else %}
     <td><b>{{ app_name(g.app) | capitalize }}</b><span class="sub">{{ g.host }}</span></td>
     {% endif %}
-    <td>{{ {"lan": "Local network", "internet": "Internet", "any": "Local and internet"}[g.scope] }}</td>
+    <td>{{ network(g) }}</td>
     <td data-label="{{ access_label }}">{% if g.account is none %}{{ "App clients only" if g.level.value == "api" else "Browser and app clients" }}{% elif g.app_account %}{{ g.app_account }}{% else %}<span class="muted">Not linked</span>{% endif %}</td>
+    {{ grant_controls(row, for_app or visitor is not none) }}
+  </tr>
+{% endfor %}
+</tbody></table>
+{%- endmacro %}
+
+{% macro grant_controls(row, controls=true) -%}
+{% set g, state = row.grant, row.state %}
     <td class="health">
       <button type="button" class="link status-button" data-status-details aria-haspopup="dialog" aria-label="{{ g.host }}: {{ state.label }}" title="{{ state.note or 'View grant details' }}">{{ status(state.label, state.tone) }}</button>
       <template>
@@ -33,15 +43,12 @@ Grant <b>{{ name }}</b> {{ "app-only " if g.level.value == "api" }}access to <b>
         <div class="modal-body"><p>{{ sentence(g, row.name) }}</p>{% if state.note %}<p>{{ state.note }}</p>{% endif %}</div>
       </template>
     </td>
-    {% if for_app or visitor is not none %}
+    {% if controls %}
     <td class="act">
       {% if row.editable %}<button type="button" class="icon" {{ edit_attrs(g) }} title="Edit grant" aria-label="Edit grant">{{ mdi("pencil-outline") }}</button>{% endif %}
-      <button type="button" class="icon danger" data-grant-remove="{{ g.id }}" title="Remove grant" aria-label="Remove grant">{{ mdi("delete-outline") }}</button>
+      <button type="button" class="icon danger" data-grant-remove="{{ g.id }}" data-removal="Remove access to {{ g.host }} for {{ row.name }} over {{ over[g.scope] }}?" title="Remove grant" aria-label="Remove grant">{{ mdi("delete-outline") }}</button>
     </td>
     {% endif %}
-  </tr>
-{% endfor %}
-</tbody></table>
 {%- endmacro %}
 
 {% macro edit_attrs(g) -%}

@@ -38,15 +38,35 @@ td > form:has(button.switch) { display: inline-flex; vertical-align: middle; mar
 .net-cidr { display: inline-block; padding: 1px 6px; border-radius: 3px; background: var(--strip); font: 12px var(--mono); }
 
 /* --- grants, and what a change would do ------------------------------------- */
-table.grants :is(th, td) { padding: 11px 12px; vertical-align: middle; white-space: normal; overflow-wrap: anywhere; }
-table.grants th { font-weight: 600; }
+:is(table.grants, table.all-grants) :is(th, td) { padding: 11px 12px; vertical-align: middle; white-space: normal; overflow-wrap: anywhere; }
+:is(table.grants, table.all-grants) th { font-weight: 600; }
 table.grants td:first-child { width: 32%; }
 table.grants td:is(:nth-child(2), :nth-child(3)) { width: 22%; }
 table.grants tr:nth-child(even) { background: transparent; }
 .access-card { container-type: inline-size; border-radius: 8px; overflow: hidden; }
 .access-card .card-head { padding: 10px 12px; }
 .access-card h2 { text-transform: none; font-size: 16px; letter-spacing: normal; }
-table.grants :is(.act, .health) { white-space: nowrap; }
+:is(table.grants, table.all-grants) :is(.act, .health) { white-space: nowrap; }
+#grant-filters { padding: 12px; gap: 8px; }
+#grant-filters :is(input, select) { height: 32px; min-width: 0; }
+#grant-filters input { flex: 1 1 14rem; max-width: 26rem; }
+#grant-filters [role=status] { margin-left: auto; font-size: 13px; }
+.all-grants td:nth-child(2) { width: 26%; }
+.all-grants td:nth-child(4) { width: 17%; }
+.all-grants .sub { display: block; white-space: normal; font-size: 12px; }
+@container (max-width: 740px) {
+  .all-grants, .all-grants tbody { display: block; }
+  .all-grants thead { display: none; }
+  .all-grants tr:not([hidden]) {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 12px;
+    align-items: center; padding: 12px; border-bottom: 1px solid var(--strip);
+  }
+  table.all-grants tbody tr td:nth-child(n) { width: auto; padding: 0; border: 0; }
+  .all-grants .act { grid-area: 1 / 2; }
+  .all-grants .health { grid-area: 2 / 2; justify-self: end; }
+  .all-grants [data-label] { grid-column: 1 / -1; }
+  .all-grants [data-label]::before { content: attr(data-label); display: inline-block; width: 8em; color: var(--ink-3); }
+}
 .change h3, .preview h3 { margin: 0 0 4px; font-size: 13px; }
 .change ul, .notice ul { margin: 0 0 4px; padding: 0; list-style: none; }
 .change li { margin: 3px 0; }
