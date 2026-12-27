@@ -42,7 +42,7 @@ function show(into, answer) {
   if (!answer.previews.length) into.append(el("p", "", answer.nothing));
 }
 
-async function preview(url, init, into, go, signal, summary = "") {
+async function preview(url, init, into, go, signal) {
   go.disabled = true;
   try {
     const response = await fetch(url, { ...init, signal });
@@ -50,7 +50,8 @@ async function preview(url, init, into, go, signal, summary = "") {
     const answer = await response.json();
     if (signal.aborted) return;
     if (!response.ok && !answer.error) throw new Error(response.statusText);
-    if (summary && answer.simple) into.textContent = summary;
+    const summary = answer.previews?.[0]?.summary;
+    if (summary) into.textContent = summary;
     else show(into, answer);
     go.disabled = !response.ok;
   } catch {
@@ -100,9 +101,7 @@ if (dialog) {
     const button = event.target.closest("[data-grant-remove]");
     const id = button?.dataset.grantRemove;
     if (!id) return;
-    const editor = event.target.closest("#grant-dialog");
-    editor?.close();
-    confirm(editor ? editor.dataset.removal : button.dataset.removal, "Remove", `/admin/grants/test?op=delete&id=${id}`, {},
+    confirm(button.dataset.removal, "Remove", `/admin/grants/test?op=delete&id=${id}`, {},
       () => save("DELETE", `/api/grants/${id}`, null, into, go));
   });
   dialog.addEventListener("close", () => { asked.abort(); leave(); });
@@ -112,10 +111,10 @@ if (dialog) {
 const editor = document.querySelector("#grant-dialog form");
 if (editor) {
   const box = editor.closest("dialog"), into = editor.querySelector(".preview");
-  const go = editor.querySelector("button.default"), remove = editor.querySelector("[data-grant-remove]");
+  const go = editor.querySelector("button.default");
   const { visitor, target, lan, internet, api, username, known } = editor.elements;
   const link = document.getElementById("grant-link");
-  const person = () => visitor.dataset.name || visitor.selectedOptions?.[0]?.textContent;
+  const person = () => visitor.dataset.name || visitor.selectedOptions?.[0]?.dataset.name;
   const anyone = () => visitor.value === "anyone";
   const route = () => target.selectedOptions[0];
   let id, asked, timer, account;
@@ -161,15 +160,9 @@ if (editor) {
       into.textContent = "Choose at least one network.";
       return;
     }
-    const g = grant(), app = route().dataset.name;
-    const where = { lan: "on the local network", internet: "over the internet",
-      any: "on the local network and over the internet" }[g.scope];
-    const summary = anyone() ? "" : g.app_account
-      ? `${person()} can open ${app} ${where}. In a browser, they’ll be signed in to “${g.app_account}” without its password.`
-      : `${person()} can open ${app} ${where}. They’ll still need to sign in if the app asks.`;
     asked = new AbortController();
-    const query = new URLSearchParams({ op: id ? "update" : "create", ...(id && { id }), ...g });
-    preview(`/admin/grants/test?${query}`, {}, into, go, asked.signal, summary);
+    const query = new URLSearchParams({ op: id ? "update" : "create", ...(id && { id }), ...grant() });
+    preview(`/admin/grants/test?${query}`, {}, into, go, asked.signal);
   }
 
   document.addEventListener("click", event => {
@@ -187,11 +180,6 @@ if (editor) {
     internet.checked = wanted.scope !== "lan";
     if (api) api.checked = wanted.level === "api";
     fit(wanted.appAccount);
-    if (remove) {
-      box.dataset.removal = `Remove access to ${route().textContent} for ${person()}?`;
-      remove.hidden = !id;
-      remove.dataset.grantRemove = id;
-    }
     go.textContent = id ? "Save changes" : "Give access";
     const where = target.parentElement.hidden ? ` to ${route().textContent}` : "";
     box.querySelector("h2").textContent = id ? `Change access for ${person()}${where}`

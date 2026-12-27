@@ -1,7 +1,7 @@
 {% extends "frame.html" %}
 {% from "macros.html" import count, status_dialog %}
 {% from "shared.html" import card, empty %}
-{% from "grants.html" import add_button, change_dialog, grant_dialog, grant_controls, network %}
+{% from "grants.html" import add_button, change_dialog, grant_dialog, grant_controls, network, client_access %}
 {% block headnote %}{{ count(grants | length, "saved grant") }}{% endblock %}
 {% block actions %}{% if targets %}{{ add_button() }}{% endif %}{% endblock %}
 {% block content %}
@@ -37,7 +37,7 @@
       <span class="sub">{{ g.host or "No hostname" }}</span>
     </td>
     <td data-label="Network">{{ network(g) }}</td>
-    <td data-label="Access">{{ "App clients only" if g.level.value == "api" else "Browser and app clients" }}</td>
+    <td data-label="Access">{{ "Browser" if g.account is not none else client_access(g) }}</td>
     <td data-label="Linked account">{{ g.app_account or "—" }}</td>
     {{ grant_controls(row) }}
   </tr>

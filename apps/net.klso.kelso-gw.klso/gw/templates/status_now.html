@@ -17,11 +17,15 @@
     {{ local_active }} route{{ "" if local_active == 1 else "s" }} active
   {% endcall %}
   {% call network_card("internet", "Internet", internet_off) %}
-    {% if live_internet and live_internet.connected %}
+    {% if internet_off %}Off
+    {% elif not internet %}{{ internet_active }} route{{ "" if internet_active == 1 else "s" }} active
+    {% elif not live_internet %}Relay status unavailable
+    {% elif live_internet.connected %}
     <div>Connected to relay at <span class="mono">{{ live_internet.address }}</span></div>
     <div>Your address: <span class="mono">{{ live_internet.seen_from or "not reported" }}</span></div>
     <div>{{ live_internet.active }}{% if live_internet.ceiling %} of {{ live_internet.ceiling }}{% endif %} connection{{ "" if live_internet.active == 1 and not live_internet.ceiling else "s" }} open</div>
-    {% else %}No relay connected{% endif %}
+    {% elif live_internet.error %}<span class="bad">Relay error: {{ live_internet.error }}</span>
+    {% else %}Connecting to relay at <span class="mono">{{ live_internet.address }}</span>{% endif %}
   {% endcall %}
 </div>
 {% call card("All Traffic", note="Local and internet · Last minute") %}

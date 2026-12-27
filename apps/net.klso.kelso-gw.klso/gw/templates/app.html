@@ -33,10 +33,10 @@
 {% call card() %}
 <div class="scroll"><table class="kv"><tbody>
   {% if route.name and route.name != "main" or route.desc %}<tr><td class="key">Route</td><td>{{ route.name }}{% if route.desc %}<span class="sub">{{ route.desc }}</span>{% endif %}</td></tr>{% endif %}
-  {% if cells.internet.reached or cells.internet.alerts or cells.internet.warnings %}
+  {% if reached or cells.internet.alerts or warnings %}
   <tr><td class="key">Internet</td><td class="wrap">
-    {% for message in cells.internet.alerts + cells.internet.warnings %}<div>{{ message }}</div>{% endfor %}
-    {% if cells.internet.reached and not paused %}Open to {{ cells.internet.reached | join(", ") }}.{% endif %}
+    {% for message in cells.internet.alerts + warnings %}<div>{{ message }}</div>{% endfor %}
+    {% if reached and not paused %}Open to {{ reached | join(", ") }}.{% endif %}
   </td></tr>
   {% endif %}
   <tr><td class="key">Destination</td><td class="mono">{{ route.upstream }}</td></tr>

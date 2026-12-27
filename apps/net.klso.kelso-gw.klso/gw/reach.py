@@ -65,6 +65,23 @@ class Preview(NamedTuple):
   host: str
   sections: list[Section]
   note: str = ""
+  summary: str = ""
+
+  def addition_summary(self, grant: Grant) -> str:
+    if not self.only_adds(grant):
+      return ""
+    username = self.sections[0].shifts[0].names[0]
+    where = (
+      "on the local network and over the internet"
+      if grant.scope is Scope.ANY
+      else f"over {OVER[grant.scope]}"
+    )
+    how = (
+      f"In a browser, they’ll be signed in to “{grant.app_account}” without its password."
+      if grant.app_account
+      else "They’ll still need to sign in if the app asks."
+    )
+    return f"{username} can open {self.host} {where}. {how}"
 
   def only_adds(self, grant: Grant) -> bool:
     if self.note or len(self.sections) != len(NETWORKS[grant.scope]):

@@ -33,18 +33,14 @@ class Minute(NamedTuple):
   throttled: int
 
 
-# Under two readings there is no `line`; `only` holds the one reading, if any.
-# A stacked graph has `series` instead: (name, band) for each that was ever
-# above zero, the bands adding up to one shared peak.
 # Why the relay refuses a connection: each is published from 0.
 REFUSALS = ("full", "address-limit", "unknown-name", "no-hostname", "busy", "closed", "stalled")
 
 
 class Graph(NamedTuple):
   title: str
-  line: str
   peak: float
-  series: list[tuple[str, str]] | None = None
+  series: list[tuple[str, str]]
   stacked: bool = False
 
 
@@ -336,7 +332,7 @@ def _graph_stacked(title, by: dict[str, dict], since, until) -> Graph:
   shown = {name: b for name, b in sorted(by.items()) if any(b.values())}
   times = sorted({t for b in shown.values() for t in b})
   if len(times) < 2:
-    return Graph(title, "", 0.0, series=[], stacked=True)
+    return Graph(title, 0.0, series=[], stacked=True)
   peak = max(sum(b.get(t, 0.0) for b in shown.values()) for t in times)
   floor = [0.0] * len(times)
   series = []
@@ -346,7 +342,7 @@ def _graph_stacked(title, by: dict[str, dict], since, until) -> Graph:
     down = _line(list(zip(times, floor))[::-1], peak, since, until)
     series.append((name, f"{up} {down}"))
     floor = top
-  return Graph(title, "", peak, series=series, stacked=True)
+  return Graph(title, peak, series=series, stacked=True)
 
 
 def _short(v: float) -> str:
@@ -365,7 +361,7 @@ def _graph_lines(title, by: dict[str, list], since, until) -> Graph:
     for name, points in by.items()
     if len(points) > 1 and (peak := max(v for _, v in points))
   ]
-  return Graph(title, "", 0.0, series=series)
+  return Graph(title, 0.0, series=series)
 
 
 def _line(points, peak, since, until) -> str:

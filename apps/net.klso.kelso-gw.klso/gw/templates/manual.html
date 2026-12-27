@@ -51,7 +51,7 @@
 {% call card("Connections at once", id="limit") %}
 <div class="card-body">
 <p>Status shows how many connections from the internet are open through the relay, and the most you allow at once. Set that number in <a href="/admin/settings#relay">Settings</a>, under Relay. One person usually holds several: a browser opens a few, and a video player a few more. A household sharing photos and video rarely needs more than a few dozen.</p>
-<p>Past the limit, new connections are refused until one closes, and <b>over your limit</b> counts them. If that number grows while people you know are complaining, raise the limit. If it grows and no one you know is using anything, someone is knocking: look at Live.</p>
+<p>At the limit, the relay refuses new connections until one closes. The Relay graph on <a href="/admin/live">Live</a> shows the rate of connections turned away for all reasons. If people have trouble connecting, check how many connections are open on Status before raising the limit.</p>
 <p>Lowering the limit does not cut anyone off: open connections finish first. The limit counts connections, not speed, so it does not cap how much of your upload a visitor can use. Web gateways and direct connections are not counted.</p>
 </div>
 {% endcall %}

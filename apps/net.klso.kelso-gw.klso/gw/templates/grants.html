@@ -3,6 +3,8 @@
 {% from "shared.html" import status %}
 {% macro network(g) -%}{{ {"lan": "Local network", "internet": "Internet", "any": "Local and internet"}[g.scope] }}{%- endmacro %}
 
+{% macro client_access(g) -%}{{ "App clients only" if g.level.value == "api" else "Browser and app clients" }}{%- endmacro %}
+
 {% macro sentence(g, name) -%}
 Grant <b>{{ name }}</b> {{ "app-only " if g.level.value == "api" }}access to <b>{{ g.host }}</b> over {{ over[g.scope] }}{% if g.level.value == "user" %} as <b>{{ g.app_account }}</b>{% endif %}
 {%- endmacro %}
@@ -27,7 +29,7 @@ Grant <b>{{ name }}</b> {{ "app-only " if g.level.value == "api" }}access to <b>
     <td><b>{{ app_name(g.app) | capitalize }}</b><span class="sub">{{ g.host }}</span></td>
     {% endif %}
     <td>{{ network(g) }}</td>
-    <td data-label="{{ access_label }}">{% if g.account is none %}{{ "App clients only" if g.level.value == "api" else "Browser and app clients" }}{% elif g.app_account %}{{ g.app_account }}{% else %}<span class="muted">Not linked</span>{% endif %}</td>
+    <td data-label="{{ access_label }}">{% if g.account is none %}{{ client_access(g) }}{% elif g.app_account %}{{ g.app_account }}{% else %}<span class="muted">Not linked</span>{% endif %}</td>
     {{ grant_controls(row, for_app or visitor is not none) }}
   </tr>
 {% endfor %}
@@ -68,8 +70,8 @@ data-grant data-id="{{ g.id }}" data-target="{{ g.app }}/{{ g.host }}" data-scop
     <div class="field-row-stacked"><label for="grant-person">Person</label>
       <select id="grant-person" name="visitor" required>
         <option value="">Choose a person</option>
-        {% for d in people %}<option value="{{ d.id }}"{{ " disabled" if not d.active }}>{{ d.name or d.username }}{% if d.name %} ({{ d.username }}){% endif %}{{ " (deactivated)" if not d.active }}</option>{% endfor %}
-        <optgroup label="Group access"><option value="anyone">Anyone (no gateway sign-in)</option></optgroup>
+        {% for d in people %}<option value="{{ d.id }}" data-name="{{ d.username }}"{{ " disabled" if not d.active }}>{{ d.name or d.username }}{% if d.name %} ({{ d.username }}){% endif %}{{ " (deactivated)" if not d.active }}</option>{% endfor %}
+        <optgroup label="Group access"><option value="anyone" data-name="Anyone">Anyone (no gateway sign-in)</option></optgroup>
       </select></div>
     {% else %}
     <input type="hidden" name="visitor" value="{{ visitor }}" data-name="{{ name }}">
@@ -102,7 +104,6 @@ data-grant data-id="{{ g.id }}" data-target="{{ g.app }}/{{ g.host }}" data-scop
     <div class="preview" aria-live="polite"></div>
   </div>
   <div class="modal-foot">
-    {% if people is not none %}<button type="button" class="danger" hidden data-grant-remove="">Remove access</button>{% endif %}
     <button type="button" data-close>Cancel</button><button class="default" disabled>Give access</button>
   </div>
   </form>

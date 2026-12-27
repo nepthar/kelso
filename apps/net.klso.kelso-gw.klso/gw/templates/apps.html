@@ -37,7 +37,7 @@
 <table class="rows">
   <thead><tr><th>App</th><th>Local network{{ " · Off" if local_off }}</th><th>Internet{{ " · Off" if internet_off }}</th><th>Status</th><th class="switch-col">Enabled</th></tr></thead>
   <tbody>
-  {% for row in matrix | sort(attribute="app.name") %}
+  {% for row in matrix %}
   {% set app, route = row.app, row.route %}
   {% set url = "/admin/apps/" ~ route.host %}
   <tr data-href="{{ url }}">

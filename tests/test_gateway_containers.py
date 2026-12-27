@@ -265,7 +265,7 @@ def test_a_gateway_and_relay_serve_home_and_the_internet(tmp_path, request):
     },
   )
   assert answer.ok, f"gated: {answer.status_code} {answer.text}"
-  w.post("/admin/access/network", network="internet", off=0)
+  w.post("/admin/status/network", network="internet", off=0)
 
   w.kelso.register_route(
     RouteSpec(AppID("net.klso.open"), 8080, "kiosk-open", "example.com", name="kiosk")

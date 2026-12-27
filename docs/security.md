@@ -126,7 +126,7 @@ still answered through kelso-gw on that host.
   network until you remove that grant. An `admin` route, or one you add by
   hand, starts with no grant, and no one gets in.
 - **The gateway serves no app to the internet until you say so.** Internet
-  access starts off on a fresh gateway. Turn it on under Access and add an
+  access starts off on a fresh gateway. Turn it on under Status and add an
   Internet or Any network grant for each hostname you want to expose; every
   grant change previews who gains or loses access before you save it. While
   Internet is off or no route has an Internet grant, direct internet visitors

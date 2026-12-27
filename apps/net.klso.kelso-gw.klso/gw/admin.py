@@ -212,6 +212,7 @@ def _internet(known: dict, settings: dict) -> dict | None:
   off = bool(settings.get("internet_off"))
   return {
     "connected": bool(relay.get("connected")) and not off,
+    "error": relay.get("error"),
     "address": relay.get("address") or settings["relay_address"],
     # Where the relay sees this gateway connect from.
     "seen_from": relay.get("seen_from") or "",
@@ -384,6 +385,9 @@ def build_admin(gw) -> FastAPI:
       error=error,
       local_off=bool(store.settings.get("local_off")),
       local_active=sum(h.open_on(Network.LAN) for h in gw.policy.hosts.values()),
+      internet_active=sum(
+        h.open_on(Network.INTERNET) for h in gw.policy.hosts.values()
+      ),
       frontend=gw.frontend,
       internet=_internet(gw.known(), store.settings),
       internet_off=bool(store.settings.get("internet_off")),
@@ -567,11 +571,10 @@ def build_admin(gw) -> FastAPI:
     store.end_visitor_session(sid)
     return _done("/admin/status")
 
-  # For each host on the internet: the ways in open to it, and what keeps
-  # the others from it.
-  def _ways_in(loaded_apps) -> dict[str, tuple[list[str], list[str]]]:
-    if store.settings.get("internet_off"):
-      return {}
+  def _ways_in(host) -> tuple[list[str], list[str]]:
+    """How the internet reaches this hostname, and what keeps a relay out."""
+    if store.settings.get("internet_off") or not gw.policy.host(host).offered:
+      return [], []
     relay = gw.known().get("relay") or {}
     relay_err = "" if relay.get("connected") else (relay.get("error") or "")
     offered = {}
@@ -581,21 +584,15 @@ def build_admin(gw) -> FastAPI:
         problem = f"not connected: {relay_err}"
       offered[n["name"]] = problem
     gateways = [f"web gateway {c['name']}" for c in store.connectors()]
-    found = {}
-    for app in loaded_apps.values():
-      for host in app.routes:
-        if not gw.policy.host(host).offered:
-          continue
-        reached = ["direct connections"]
-        problems = []
-        if store.settings.get("relay_address"):
-          for name in [host, gw.auth_host]:
-            if problem := offered.get(name, "not offered yet"):
-              problems.append(f"the relay, for {name}: {problem}")
-          if not problems:
-            reached.append("the relay")
-        found[host] = (reached + gateways, problems)
-    return found
+    reached = ["direct connections"]
+    problems = []
+    if store.settings.get("relay_address"):
+      for name in [host, gw.auth_host]:
+        if problem := offered.get(name, "not offered yet"):
+          problems.append(f"the relay, for {name}: {problem}")
+      if not problems:
+        reached.append("the relay")
+    return reached + gateways, problems
 
   def _kelso_makers(tokens):
     return {"kelso"} | {t["name"] for t in tokens if t["address"]}
@@ -605,9 +602,7 @@ def build_admin(gw) -> FastAPI:
       key: (_lockdown_name(key, loaded_apps), math.ceil(left / 60))
       for key, left in gw.lockdowns.locked().items()
     }
-    return gw.grant_view.access_matrix(
-      loaded_apps, _ways_in(loaded_apps), lockdowns, throttle.SIGN_IN
-    )
+    return gw.grant_view.access_matrix(loaded_apps, lockdowns, throttle.SIGN_IN)
 
   def _apps_page(request, error="", status=200):
     return _admin_page(
@@ -638,6 +633,7 @@ def build_admin(gw) -> FastAPI:
     tokens = store.tokens()
     token = next((t for t in tokens if t["name"] == route.made_by), None)
     grants = gw.grant_view.host_rows(app.id, host)
+    reached, warnings = _ways_in(host)
     return _admin_page(
       request,
       "app.html",
@@ -650,6 +646,8 @@ def build_admin(gw) -> FastAPI:
       removable=route.made_by not in _kelso_makers(tokens),
       paused=row["paused"],
       cells=row["cells"],
+      reached=reached,
+      warnings=warnings,
       local_off=bool(store.settings.get("local_off")),
       internet_off=bool(store.settings.get("internet_off")),
       targets=[(app, route)] if store.signs_in(host) else [],
@@ -680,7 +678,7 @@ def build_admin(gw) -> FastAPI:
   async def lift_lockdown(request: Request, key: str = Form()):
     gw.lockdowns.lift(key)
     if key != throttle.SIGN_IN:
-      return await _pushed(request, "/admin/status")
+      return await _pushed(request, "/admin/status", _status_page)
     return _done("/admin/status")
 
   # Each change below is also answered at <its path>/preview: what it would do,
@@ -723,11 +721,7 @@ def build_admin(gw) -> FastAPI:
       if op != "create" and id is None:
         raise ValueError("Name the grant to change by its id.")
       new = Grant(app, host, account, scope, level, app_account.strip() or None)
-      previews = gw.grant_view.test(op, id, new)
-      answer = _preview(*previews)
-      if new and new.account is not None and len(previews) == 1:
-        answer["simple"] = previews[0].only_adds(new)
-      return answer
+      return _preview(*gw.grant_view.test(op, id, new))
     except (LookupError, ValueError) as e:
       return api.refusal(e)
 

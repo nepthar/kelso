@@ -7,6 +7,7 @@ import admin as gw_admin
 import db
 import frontend
 import pytest
+import throttle
 from conftest import (
   ACME_ACCOUNT,
   ADMIN_PASSWORD,
@@ -1224,7 +1225,7 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend, fake
     detail = check_page(admin, f"/admin/apps/{host}").text
     assert "Open to direct connections." in detail
     assert "<strong>Anyone</strong>" in detail
-  assert "No relay connected" in check_page(admin, "/admin/status").text
+  assert "2 routes active" in check_page(admin, "/admin/status").text
 
   account = "https://acme.test/acct/<7>"
   good = GOOD_CAA.replace(ACME_ACCOUNT, account)
@@ -1257,6 +1258,10 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend, fake
   ]
   page = check_page(admin, "/admin/settings").text
   assert "not connected" in page and "the relay refused &lt;b&gt;us&lt;/b&gt;" in page
+  assert (
+    "Relay error: the relay refused &lt;b&gt;us&lt;/b&gt;"
+    in admin.get("/admin/status/now").text
+  )
   assert "wiki.example.com has no CAA record" in page
   assert "acct/&lt;7&gt;" in page and "only this gateway's ACME account" in page
   assert 'status attention"><span class="mark"></span>Waiting' in page
@@ -1464,13 +1469,23 @@ def test_status_relay_summary_and_connection_ceiling(gateway, admin, fake_fronte
   fake_frontend.relay["connected"] = False
   asyncio.run(gateway.sync_frontend())
   page = admin.get("/admin/status/now").text
-  assert "No relay connected" in page and "203.0.113.80" not in page
+  assert "Connecting to relay at" in page and "203.0.113.80" not in page
   assert (
     "immediately disconnects"
     in admin.post(
       "/admin/status/network/preview", data={"network": "lan", "off": 1}
     ).json()["nothing"]
   )
+
+
+def test_failed_lockdown_lift_stays_on_status(gateway, admin, fake_frontend):
+  add_mealie(gateway)
+  gateway.lockdowns.count("net.klso.mealie", throttle.LOCKDOWN_AT)
+  asyncio.run(gateway.push())
+  fake_frontend.down = True
+  result = admin.post("/admin/lockdowns/lift", data={"key": "net.klso.mealie"})
+  assert result.status_code == 502
+  assert "did not answer" in result.text and 'id="status-now"' in result.text
 
 
 def test_network_switches_close_every_way_in_and_say_so(gateway, admin, fake_frontend):
@@ -1488,7 +1503,7 @@ def test_network_switches_close_every_way_in_and_say_so(gateway, admin, fake_fro
     == 303
   )
   off = check_page(admin, "/admin/status")
-  assert "No relay connected" in off.text and "1 route active" in off.text
+  assert re.search(r"<div>\s*Off\s*</div>", off.text) and "1 route active" in off.text
   assert "Internet · Off" in check_page(admin, "/admin/apps").text
   assert fake_frontend.config["internet_off"]
   assert not any(h["internet"] for h in fake_frontend.config["hosts"])
@@ -1930,6 +1945,9 @@ def test_all_grants_lists_each_saved_grant_once(gateway, admin):
   assert 'href="/admin/domain-accounts/anyone"' in rows
   assert rows.count(f'href="/admin/apps/{MEALIE_HOST}"') == 3
   assert "family" in rows and "steve" in rows
+  assert rows.count('data-label="Access">Browser</td>') == 2
+  assert rows.count('data-label="Access">Browser and app clients</td>') == 1
+  assert "Remove access</button>" not in admin.get("/admin/grants").text
   gateway.store.set_active(uid, False)
   assert table().count("This account is deactivated.") >= 2
   gateway.store.delete_route(MEALIE_HOST)
@@ -1962,12 +1980,40 @@ def test_account_and_group_access_tables(gateway, admin):
     ("Mealie", MEALIE_HOST, "Internet", "App clients only"),
     ("Mealie", MEALIE_HOST, "Local network", "Browser and app clients"),
   ]
+  assert 'data-label="Access">App clients only</td>' in admin.get("/admin/grants").text
   assert access_rows(admin, "anyone") == anyone
   assert access_rows(admin, uid) == [mine, *anyone]
   assert "Account Access" in page and "Group Access" in admin.get(url).text
   assert check_page(admin, url).text.count('title="Edit grant"') == 1
   for path in ("/admin/apps", "/admin/status"):
     assert "data-grant" not in check_page(admin, path).text
+
+
+@pytest.mark.parametrize(
+  "person,anyone,locked",
+  [
+    (False, "pass", False),
+    (False, "api", False),
+    (True, "pass", False),
+    (True, "api", True),
+    (True, None, True),
+  ],
+)
+def test_domain_lockdown_only_marks_routes_requiring_sign_in(
+  gateway, admin, person, anyone, locked
+):
+  if person:
+    setup_mealie(gateway)
+  else:
+    add_mealie(gateway)
+  redeclare(gateway.store, MEALIE_HOST, MEALIE_SIGN_IN | {"open_paths": ["/api/info"]})
+  set_network(
+    gateway.policy, "net.klso.mealie", MEALIE_HOST, scope="internet", grant=anyone
+  )
+  gateway.lockdowns.count(throttle.SIGN_IN, throttle.LOCKDOWN_AT)
+  assert ("Locked down" in admin.get("/admin/apps").text) == locked
+  detail = admin.get(f"/admin/apps/{MEALIE_HOST}").text
+  assert ("Domain account sign-in is locked down." in detail) == locked
 
 
 def test_live_access_accounts_for_both_networks(gateway, admin):
@@ -2173,10 +2219,27 @@ def test_simple_preview_requires_immediate_access(gateway, admin):
   uid = setup_mealie(gateway)
   add_wiki(gateway, auth=True)
   query = dict(op="create", app="net.klso.wiki", host="wiki.example.com", account=uid)
-  preview = admin.get("/admin/grants/test", params=query)
-  assert preview.json()["simple"]
+
+  def summary(**changes):
+    response = admin.get("/admin/grants/test", params=query | changes)
+    [preview] = response.json()["previews"]
+    return preview["summary"]
+
+  assert summary(app_account="ignored") == (
+    "kitchen can open wiki.example.com on the local network and over the internet. "
+    "They’ll still need to sign in if the app asks."
+  )
+  assert "kitchen can open wiki.example.com over the local network" in summary(
+    scope="lan"
+  )
+  revoke_account(gateway.policy, "net.klso.mealie", MEALIE_HOST, uid)
+  linked = summary(
+    app="net.klso.mealie", host=MEALIE_HOST, level="user", app_account="family"
+  )
+  assert "kitchen can open mealie.example.com" in linked
+  assert "signed in to “family” without its password" in linked
   gateway.store.set_setting("internet_off", "1")
-  assert not admin.get("/admin/grants/test", params=query).json()["simple"]
+  assert not summary()
 
 
 def test_only_a_routed_host_tells_the_frontend_of_a_change(gateway, admin):

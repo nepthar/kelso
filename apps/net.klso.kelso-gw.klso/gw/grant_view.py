@@ -120,7 +120,9 @@ class GrantView:
 
   def host_rows(self, app: str, host: str) -> list[GrantRow]:
     saved = self._all_saved().get((app, host), [])
-    return sorted(self._host_rows(app, host, saved), key=lambda row: row.name)
+    return sorted(
+      self._host_rows(app, host, saved), key=lambda row: row.name.casefold()
+    )
 
   def _state(self, g: Grant, active: bool, theirs: list[Grant]) -> State:
     """`theirs` is every grant this visitor has on this host."""
@@ -149,7 +151,6 @@ class GrantView:
     }
     if beaten:
       return State("warning", "warning", self._beaten_note(beaten, networks))
-    # A grant for any network still works on the LAN.
     note = "".join(
       f"Works from {n.value} once {' and '.join(why)}." for n, why in waits.items()
     )
@@ -220,7 +221,6 @@ class GrantView:
   def access_matrix(
     self,
     loaded_apps: dict,
-    ways_in: dict[str, tuple[list[str], list[str]]],
     lockdowns: dict[str, tuple[str, int]],
     sign_in_key: str,
   ) -> list[dict]:
@@ -241,26 +241,27 @@ class GrantView:
           users += 1
           if grant_problem(route.sign_in, best):
             unavailable = True
-      alerts, reached, warnings = [], [], []
+      alerts = []
       if network is Network.INTERNET and (anyone or users):
         if app.id in lockdowns:
           alerts.append(f"Locked down for {lockdowns[app.id][1]} more min.")
-        if sign_in_key in lockdowns:
+        if (
+          users
+          and not (anyone and anyone.level is Level.PASS)
+          and sign_in_key in lockdowns
+        ):
           alerts.append("Domain account sign-in is locked down.")
-        reached, warnings = ways_in.get(route.host, ([], []))
       return {
         "users": users,
         "anyone": anyone,
         "unavailable": unavailable,
         "alerts": alerts,
-        "warnings": warnings,
-        "reached": reached,
       }
 
     rows = []
     for app, route in sorted(
       ((a, r) for a in loaded_apps.values() for r in a.routes.values()),
-      key=lambda pair: pair[1].host,
+      key=lambda pair: (pair[0].name.casefold(), pair[1].host),
     ):
       hp = self.policy.host(route.host)
       paused = hp.paused if hp else self.store.route_settings(app.id, route.host).paused
@@ -285,7 +286,11 @@ class GrantView:
       case "delete":
         old, new = self.policy.get(gid), None
     pairs = dict.fromkeys((x.app, x.host) for x in (old, new) if x)
-    return [self._test_host(app, host, old, new) for app, host in pairs]
+    previews = [self._test_host(app, host, old, new) for app, host in pairs]
+    if new is not None and new.account is not None and len(previews) == 1:
+      preview = previews[0]
+      previews[0] = preview._replace(summary=preview.addition_summary(new))
+    return previews
 
   def _test_host(self, app, host, old: Grant | None, new: Grant | None) -> Preview:
     account = (old or new).account
@@ -358,6 +363,7 @@ class GrantView:
       {
         "host": p.host,
         "note": p.note,
+        "summary": p.summary,
         "sections": [
           {
             "network": s.network,

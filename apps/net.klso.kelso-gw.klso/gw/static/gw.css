@@ -234,7 +234,7 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
   gap: 22px;
   font-size: 15px;
 }
-.side:has(> div.side-section [aria-current]) + .page > :is(.bar, .subnav, main) {
+.side:has(> div.side-section [aria-current]) + .page > :is(.bar, main) {
   flex: none; width: min(100%, 1000px); margin-inline: auto; padding: 0;
   background: none; border: none; overflow: visible; gap: 18px;
 }
@@ -249,10 +249,6 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
 }
 .bar .ribbon:not(.danger):hover, #grant-dialog button.default:enabled:hover { background: var(--ink-2); }
 .bar .ribbon .mdi { width: 16px; height: 16px; }
-.subnav .linetabs { padding: 4px; background: var(--strip); border-radius: 8px; }
-.subnav .linetabs a { padding: 6px 18px; border: 0; border-radius: 5px; font-size: 14px; }
-.subnav .linetabs a[aria-current] { background: var(--panel); box-shadow: 0 1px 3px var(--line); }
-.subnav .linetabs a:hover { color: var(--ink); }
 .card:has(.people), .apps { border-radius: 10px; overflow: hidden; container-type: inline-size; }
 :is(.apps, .people) :is(th, td) { padding: 18px 12px; vertical-align: middle; }
 :is(.apps, .people) th { font: 600 14px var(--sans); color: var(--ink-2); background: var(--foot); padding-block: 14px; }
