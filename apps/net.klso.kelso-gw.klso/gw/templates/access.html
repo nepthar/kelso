@@ -63,7 +63,7 @@
 {% endcall %}
 
 <details><summary>Connection details by app</summary>
-<p>{{ count(matrix | length, "route") }} · <a href="/admin/sharing">App sharing</a>{% if auth_host %} · sign-in host <span class="mono">{{ auth_host }}</span>{% endif %}</p>
+<p>{{ count(matrix | length, "route") }} · <a href="/admin/apps">Apps</a>{% if auth_host %} · sign-in host <span class="mono">{{ auth_host }}</span>{% endif %}</p>
 {% call card("Access matrix", note="Effective access per route and network. Point at a status to see who can connect, or click for details.") %}
 {% if matrix %}
 <div class="scroll"><table class="matrix-table">
@@ -86,7 +86,7 @@
           <p><b>Who has access:</b></p>
           <ul>{% for item in cell.who %}<li><a href="{{ item.href }}">{{ item.detail }}</a></li>{% endfor %}</ul>
           {% else %}<p>No grants cover this route on {{ name }}.</p>{% endif %}
-          <p><a href="/admin/domain-accounts">Manage grants in People</a>{% if row.paused %} · <a href="/admin/routes">Resume on Routes</a>{% endif %}</p>
+          <p><a href="/admin/apps/{{ row.route.host }}">Manage this app</a></p>
         </div>
       </template>
     </td>

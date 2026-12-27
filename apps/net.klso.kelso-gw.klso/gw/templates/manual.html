@@ -8,7 +8,7 @@
 <p>Your own network keeps working through every step here. Start at the top and stop when things are quiet.</p>
 <ol>
   <li><b>Turn the internet off.</b> On <a href="/admin/access">Networks</a>, turn off the <b>Internet</b> switch. Everyone coming in from the internet is cut off at once, people you know included, through every way in. Your grants are kept for when you turn it back on.</li>
-  <li><b>Or pause one hostname.</b> Turn its <b>Enabled</b> switch off on <a href="/admin/routes">Routes</a>, or remove its Internet grants on <a href="/admin/domain-accounts">People</a>. That ends its open connections immediately.</li>
+  <li><b>Or pause one hostname.</b> Turn its <b>Enabled</b> switch off on <a href="/admin/apps">Apps</a>, or remove its Internet grants on <a href="/admin/domain-accounts">People</a>. That ends its open connections immediately.</li>
   <li><b>See who it is.</b> <a href="/admin/live?show=denied">Live, Denied</a> lists the requests being turned away, and <a href="/admin/status">Status</a> lists the latest sign-in attempts.</li>
   <li><b>Block them.</b> Click a request on Live, or fill in New rule on <a href="/admin/rules">Rules</a>, and block the address. A block for 24 hours is usually enough.</li>
   <li><b>If someone may have got in.</b> On <a href="/admin/status">Status</a>, end any visitor session you do not recognise. On <a href="/admin/domain-accounts">People</a>, deactivate the account or change its password.</li>
@@ -21,7 +21,7 @@
 
 {% call card("Who can connect", id="access") %}
 <div class="card-body">
-<p>To share an app, open <a href="/admin/sharing">App sharing</a>, choose <b>Add person</b> beside the app and pick a person. Local network is selected. Check Internet if they should also have access away from home. Expand the app and select a permission to change or remove access. Select a name to see all their apps.</p>
+<p>To share an app, open <a href="/admin/apps">Apps</a>, open its hostname, choose <b>Give access</b> and pick a person. Local network is selected. Check Internet if they should also have access away from home. Use the edit or remove button beside a person to change or remove access. Select a name to see all their apps.</p>
 <p>No one opens a hostname without a <b>grant</b>. A grant is for Anyone or one domain account, on Local, Internet or Any network. They are all on <a href="/admin/domain-accounts">People</a>: open a person, or Anyone. <a href="/admin/access">Networks</a> shows the resulting matrix across every route.</p>
 <ul>
   <li><b>Normal</b> opens every page. The app asks for its own sign-in, if it has one. An app with none is open to whoever the grant is for.</li>
@@ -31,7 +31,7 @@
 <p>Grants add up. Removing someone's own grant leaves them what Anyone has. When two grants sign someone in as different app accounts, the one for the specific network wins.</p>
 <p>Every change shows who gains or loses access before you save it. </p>
 <p>Each grant has a status. <b>ok</b> works as it reads. <b>warning</b> is overruled by a stronger grant, or waits for something such as a paused hostname. <b>alert</b> cannot do what it says, because its app no longer has the hostname or the app account. Point at it or open it to see why.</p>
-<p><b>No route now</b> on Routes lists grants for an app that no longer has the hostname, such as one that is stopped. They let no one in. Remove them if the app is not coming back.</p>
+<p><b>No route now</b> in Apps lists grants for an app that no longer has the hostname, such as one that is stopped. They let no one in. Remove them if the app is not coming back.</p>
 <p class="muted">An app's own port on this host is not covered by any of this.</p>
 </div>
 {% endcall %}
@@ -88,7 +88,7 @@
   <li>Turning a network off, or removing a grant, does not sign anyone out. Sign-ins resume when you open things again; end sessions on Status to remove them.</li>
   <li>They do not revoke an app's own tokens on a phone or TV.</li>
   <li>The limit acts on the relay only. A web gateway or direct connections are not counted or limited: turning the internet off closes every way in.</li>
-  <li><code>kelso stop</code> on an app removes its routes and can end its gateway sign-ins. Pausing a host on Routes keeps them.</li>
+  <li><code>kelso stop</code> on an app removes its routes and can end its gateway sign-ins. Pausing a host in Apps keeps them.</li>
 </ul>
 </div>
 {% endcall %}

@@ -34,7 +34,7 @@ has its own login, visitors can still use it.
    the headers with secrets hidden. Use `--route <name>` for several routes.
    This sends no request to the app.
 5. On a host with kelso-gw, assign the route and ask the operator to
-   use **App sharing** to link a person to an existing app account.
+   use **Apps** to link a person to an existing app account.
    Open the app in a browser and confirm that it shows the expected person.
 
 ## When a phone or TV signs in to the app

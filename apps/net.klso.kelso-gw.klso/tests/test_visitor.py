@@ -691,11 +691,11 @@ def test_a_route_puts_only_plain_open_paths(gateway, api, admin, key, shown):
     gateway.routes.by_host(MEALIE_HOST).routes[MEALIE_HOST].sign_in, key
   ) == ("/api",)
 
-  assert shown in admin.get("/admin/routes").text
+  assert shown in admin.get(f"/admin/apps/{MEALIE_HOST}").text
   set_network(
     gateway.policy, "net.klso.mealie", "mealie.example.com", scope="lan", grant="pass"
   )
-  assert shown in admin.get("/admin/routes").text
+  assert shown in admin.get(f"/admin/apps/{MEALIE_HOST}").text
 
 
 def test_an_app_that_signs_in_as_no_account_leaves_its_open_paths_open(
@@ -940,7 +940,7 @@ def test_a_token_is_checked_wherever_the_app_is_served(gateway, visitor, admin):
   assert ask_for(visitor, "/items", **INTERNET, **good).status_code == 403
   assert asked == []
 
-  page = admin.get("/admin/routes").text
+  page = admin.get(f"/admin/apps/{MEALIE_HOST}").text
   assert "the app's own tokens" in page.replace("&#39;", "'") and "/users/me" in page
   grant_account(
     gateway.policy, "net.klso.mealie", MEALIE_HOST, uid, "family", scope="any"

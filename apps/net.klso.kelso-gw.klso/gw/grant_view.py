@@ -43,8 +43,6 @@ class GrantRow(NamedTuple):
 class Share(NamedTuple):
   detail: str
   href: str
-  grant: Grant
-  name: str
   problem: str = ""
 
 
@@ -113,6 +111,18 @@ class GrantView:
         for name, active, g in mine
       ]
     return sorted(rows, key=lambda row: (row.grant.host, row.grant.app))
+
+  def host_rows(self, app: str, host: str) -> list[GrantRow]:
+    """All saved grants for the current owner, including overridden grants."""
+    saved = self._all_saved().get((app, host), [])
+    by_account: dict[int | None, list[Grant]] = {}
+    for _, _, g in saved:
+      by_account.setdefault(g.account, []).append(g)
+    editable = self.store.signs_in(host)
+    return [
+      GrantRow(g, name, self._state(g, active, by_account[g.account]), editable)
+      for name, active, g in sorted(saved, key=lambda item: item[0])
+    ]
 
   def _state(self, g: Grant, active: bool, theirs: list[Grant]) -> State:
     """`theirs` is every grant this visitor has on this host."""
@@ -220,13 +230,15 @@ class GrantView:
     names = self.names()
     off = {Network.LAN: self._local_off(), Network.INTERNET: self._internet_off()}
 
-    def cell(label, tone="", hover="", who=(), alerts=(), warnings=(), reached=()):
+    def cell(
+      label, tone="", hover="", who=(), alerts=(), warnings=(), reached=(), anyone=None
+    ):
       return {
         "label": label,
         "tone": tone,
         "hover": hover,
         "who": list(who),
-        "personal": {s.grant.account: s for s in who},
+        "anyone": anyone,
         "alerts": list(alerts),
         "warnings": list(warnings),
         "reached": list(reached),
@@ -249,8 +261,6 @@ class GrantView:
           Share(
             "Anyone (app only)" if anyone.level is Level.API else "Anyone",
             "/admin/domain-accounts/anyone",
-            anyone,
-            "Anyone",
           )
         )
       for aid in sorted(
@@ -265,11 +275,11 @@ class GrantView:
           warnings.append(f"{uname}: {problem}")
         else:
           detail = f"{uname} (as {given.app_account})" if given.app_account else uname
-        who.append(Share(detail, f"/admin/domain-accounts/{aid}", best, uname, problem))
+        who.append(Share(detail, f"/admin/domain-accounts/{aid}", problem))
       if not who:
         return cell("off", hover=f"No grants on {net_name}.")
       if paused:
-        warnings.append("This route is paused on Routes.")
+        warnings.append("This hostname is paused in Apps.")
       if off[network]:
         warnings.append(f"{net_name} access is turned off in Networks.")
       if network is Network.INTERNET:
@@ -287,7 +297,7 @@ class GrantView:
         + [f"Alert: {m}" for m in alerts]
         + [f"Warning: {m}" for m in warnings]
       )
-      return cell(label, tone, hover, who, alerts, warnings, reached)
+      return cell(label, tone, hover, who, alerts, warnings, reached, anyone)
 
     rows = []
     for app, route in sorted(

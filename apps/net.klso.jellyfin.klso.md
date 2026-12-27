@@ -218,7 +218,7 @@ session. No password is stored.
 1. In Jellyfin's dashboard, check that Quick Connect is on (General), and make
    an API key (API Keys).
 2. `kelso config jellyfin api_key=-` and paste it, then `kelso restart jellyfin`.
-3. On **App sharing**, choose **Add person** beside Jellyfin, pick the
+3. In **Apps**, open Jellyfin, choose **Give access**, pick the
    person and expand **Link an account in Jellyfin**. Enter the Jellyfin
    username. Jellyfin checks the name when the visitor signs in.
 

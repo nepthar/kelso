@@ -115,13 +115,15 @@ if (editor) {
   const { visitor, target, lan, internet, api, username, known } = editor.elements;
   const link = document.getElementById("grant-link");
   const person = () => visitor.dataset.name || visitor.selectedOptions?.[0]?.textContent;
+  const anyone = () => visitor.value === "anyone";
   const route = () => target.selectedOptions[0];
   let id, asked, timer, account;
 
   function fit(value = "") {
     const app = route().dataset;
-    if (api) {
-      api.parentElement.hidden = !api.checked && !("api" in app);
+    if (api) api.parentElement.hidden = !anyone() || (!api.checked && !("api" in app));
+    if (anyone()) {
+      if (link) link.hidden = true;
       return;
     }
     link.hidden = !app.accounts && !value;
@@ -139,12 +141,12 @@ if (editor) {
 
   function grant() {
     const at = target.value.indexOf("/");
-    const name = account?.value.trim() || "";
+    const name = anyone() ? "" : account.value.trim();
     return {
       app: target.value.slice(0, at), host: target.value.slice(at + 1),
       scope: lan.checked ? (internet.checked ? "any" : "lan") : "internet",
-      level: name ? "user" : api?.checked ? "api" : "pass", app_account: name,
-      ...(api ? {} : { account: Number(visitor.value) }),
+      level: name ? "user" : anyone() && api.checked ? "api" : "pass", app_account: name,
+      ...(anyone() ? {} : { account: Number(visitor.value) }),
     };
   }
 
@@ -161,7 +163,7 @@ if (editor) {
     const g = grant(), app = route().dataset.name;
     const where = { lan: "on the local network", internet: "over the internet",
       any: "on the local network and over the internet" }[g.scope];
-    const summary = api ? "" : g.app_account
+    const summary = anyone() ? "" : g.app_account
       ? `${person()} can open ${app} ${where}. In a browser, they’ll be signed in to “${g.app_account}” without its password.`
       : `${person()} can open ${app} ${where}. They’ll still need to sign in if the app asks.`;
     asked = new AbortController();
@@ -178,7 +180,7 @@ if (editor) {
     if (visitor.type !== "hidden") {
       visitor.value = wanted.person;
       visitor.parentElement.hidden = !!wanted.person;
-      target.parentElement.hidden = !!wanted.target && !id;
+      target.parentElement.hidden = true;
     }
     lan.checked = wanted.scope !== "internet";
     internet.checked = wanted.scope !== "lan";
@@ -197,7 +199,7 @@ if (editor) {
     box.showModal();
   });
   editor.addEventListener("input", event => {
-    if (event.target === target) fit();
+    if (event.target === target || event.target === visitor) fit();
     if (event.target !== username) return ask();
     asked?.abort();
     go.disabled = true;

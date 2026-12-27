@@ -61,9 +61,9 @@ def test_admin_signs_in_with_the_password_and_out(gateway):
   signed = client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
   assert signed.status_code == 303
   assert_our_cookie(signed, "__Host-kelso_gw_admin=")
-  assert client.get("/admin").headers["location"] == "/admin/sharing"
-  pages = ("status", "live", "rules", "routes", "routes/new", "domain-accounts")
-  for page in (*pages, "sharing", "settings"):
+  assert client.get("/admin").headers["location"] == "/admin/apps"
+  pages = ("status", "live", "rules", "apps", "routes/new", "domain-accounts")
+  for page in (*pages, "settings"):
     html = check_page(client, f"/admin/{page}").text
     assert ("js/poll.js" in html) == (page in ("status", "live", "rules"))
   assert client.post("/admin/sign-out").status_code == 303
@@ -73,12 +73,12 @@ def test_admin_signs_in_with_the_password_and_out(gateway):
 def test_the_sidebar_switches_the_theme_for_every_page(gateway):
   client = _client(gateway)
   client.post("/admin/sign-in", data={"password": ADMIN_PASSWORD})
-  page = client.get("/admin/routes").text
+  page = client.get("/admin/apps").text
   assert "/static/themes/light.css?v=" in page
   assert '<button type="submit" name="theme" value="dark">Dark</button>' in page
-  switch = client.post("/admin/theme", data={"theme": "dark", "next": "/admin/routes"})
-  assert switch.headers["location"] == "/admin/routes"
-  assert 'name="theme" value="light">Light</button>' in client.get("/admin/routes").text
+  switch = client.post("/admin/theme", data={"theme": "dark", "next": "/admin/apps"})
+  assert switch.headers["location"] == "/admin/apps"
+  assert 'name="theme" value="light">Light</button>' in client.get("/admin/apps").text
   refused = client.post("/admin/domain-accounts", data={"username": "Bad Name"})
   assert refused.status_code == 400
   assert 'name="next" value="/admin/domain-accounts"' in refused.text
@@ -87,7 +87,7 @@ def test_the_sidebar_switches_the_theme_for_every_page(gateway):
   assert gateway.store.settings["theme"] == "dark"
   client.post("/admin/sign-out")
   assert "/static/themes/dark.css?v=" in client.get("/admin/sign-in").text
-  shut = client.post("/admin/theme", data={"theme": "light", "next": "/admin/routes"})
+  shut = client.post("/admin/theme", data={"theme": "light", "next": "/admin/apps"})
   assert shut.headers["location"] == "/admin/sign-in"
   assert gateway.store.settings["theme"] == "dark"
 
@@ -300,7 +300,7 @@ def test_route_api_auth_crud_and_conflicts(gateway, api, admin):
     "desc": "Meals & plans",
   }
   assert api.put("/api/routes/mealie.example.com", json=payload).status_code == 200
-  local = admin.get("/admin/routes").text
+  local = admin.get(f"/admin/apps/{MEALIE_HOST}").text
   assert 'recipes<span class="sub">Meals &amp; plans</span>' in local
   assert anyone_grants(gateway.store, "net.klso.mealie", "mealie.example.com") == {}
   listed = api.get("/api/routes").json()
@@ -406,7 +406,7 @@ def test_admin_adds_and_deletes_a_route_to_another_host(
     "internet": False,
   }
   assert anyone_grants(gateway.store, "route:tv.media", "tv.media.example.com") == {}
-  assert "https://10.0.0.20:5001" in admin.get("/admin/routes").text
+  assert "https://10.0.0.20:5001" in admin.get("/admin/apps/tv.media.example.com").text
 
   assert admin.post("/admin/routes", data=data).status_code == 400
   taken = api.put(
@@ -449,10 +449,13 @@ def test_distinct_hosts_have_independent_controls(gateway, admin, fake_frontend)
     "kiosk",
     "Serve kiosk mode",
   )
-  local = check_page(admin, "/admin/routes").text
+  local = check_page(admin, "/admin/apps").text
   assert local.count('action="/admin/routes/paused"') == 2
   assert "rowspan" not in local and local.count('class="app-icon"') == 2
-  assert "Serve kiosk mode" in local and "/admin/routes/delete" not in local
+  assert 'data-href="/admin/apps/kiosk-mealie.example.com"' in local
+  kiosk_page = check_page(admin, "/admin/apps/kiosk-mealie.example.com").text
+  assert "Serve kiosk mode" in kiosk_page and "/admin/routes/delete" not in kiosk_page
+  assert 'value="net.klso.mealie/mealie.example.com"' not in kiosk_page
   main = {"app": "net.klso.mealie", "host": "mealie.example.com"}
   kiosk = main | {"host": "kiosk-mealie.example.com"}
   assert (
@@ -462,8 +465,12 @@ def test_distinct_hosts_have_independent_controls(gateway, admin, fake_frontend)
     == 201
   )
   assert admin.post("/api/grants", json=grant_body(kiosk["host"])).status_code == 201
+  paused = admin.post("/admin/routes/paused", data=kiosk | {"paused": 1, "detail": 1})
+  assert paused.status_code == 303
+  assert paused.headers["location"] == "/admin/apps/kiosk-mealie.example.com"
+  assert "Resume kiosk-mealie" in check_page(admin, paused.headers["location"]).text
   assert (
-    admin.post("/admin/routes/paused", data=kiosk | {"paused": 1}).status_code == 303
+    "Pause mealie.example.com" in check_page(admin, f"/admin/apps/{MEALIE_HOST}").text
   )
   for bad in (
     grant_body(""),
@@ -549,7 +556,7 @@ def test_admin_refuses_a_bad_route_and_keeps_kelso_routes(gateway, admin):
     assert admin.post("/admin/routes", data=bad).status_code == 400
   uid = asyncio.run(gateway.store.add_domain_account("jo", "Jo", "long enough"))
   grant_account(gateway.policy, "net.klso.mealie", "mealie.example.com", uid, None)
-  page = admin.get("/admin/routes").text
+  page = admin.get("/admin/apps").text
   assert "/admin/routes/delete" not in page
   assert "/admin/routes/paused" in page
   app = {"app": "net.klso.mealie"}
@@ -560,7 +567,7 @@ def test_admin_refuses_a_bad_route_and_keeps_kelso_routes(gateway, admin):
     == 303
   )
   assert gateway.store.route_settings("net.klso.mealie", "mealie.example.com").paused
-  assert 'aria-label="mealie.example.com: paused"' in admin.get("/admin/routes").text
+  assert 'aria-label="mealie.example.com: paused"' in admin.get("/admin/apps").text
   assert (
     admin.post("/admin/routes/delete", data=app | {"host": MEALIE_HOST}).status_code
     == 400
@@ -652,7 +659,7 @@ def test_tokens_change_routes_and_mark_what_they_made(gateway, admin, api):
   assert gateway.store.route("nas.example.com")["made_by"] == "admin"
   assert anyone_grants(gateway.store, "route:nas", "nas.example.com") == {}
   admin.post("/admin/tokens", data={"name": "watcher", "scope": "look"})
-  routes = check_page(admin, "/admin/routes").text
+  routes = check_page(admin, "/admin/apps/ha.example.com").text
   assert "home-assistant" in routes and "watcher" not in routes
 
   assert admin.post(f"/admin/tokens/{tid}/delete").status_code == 303
@@ -839,16 +846,16 @@ def test_starting_signs_every_admin_out(gateway, admin):
 
 def test_only_the_admin_sees_why_no_one_can_get_in(gateway, admin, visitor):
   add_mealie(gateway)
-  assert "no one can get in" in admin.get("/admin/routes").text
+  assert "no one can get in" in admin.get("/admin/apps").text
   page = forward_auth(visitor, MEALIE_HOST)
   assert page.status_code == 403 and "Access denied." in page.text
   aid = asyncio.run(gateway.store.add_domain_account("johnny", "", "long enough"))
   grant_account(gateway.policy, "net.klso.mealie", "mealie.example.com", aid, None)
-  assert "no one can get in" not in admin.get("/admin/routes").text
+  assert "no one can get in" not in admin.get("/admin/apps").text
   page = visitor.get(forward_auth(visitor, MEALIE_HOST).headers["location"])
   assert page.status_code == 200 and 'name="username"' in page.text
   gateway.store.delete_route("mealie.example.com")
-  assert "No route now" in admin.get("/admin/routes").text
+  assert "No route now" in admin.get("/admin/apps").text
 
 
 def test_requests_at_once_share_one_ask_for_headers(gateway):
@@ -912,14 +919,14 @@ def test_the_routes_page_shows_each_apps_icon_from_kelsod(gateway, admin):
     "kelso",
   )
   gateway.app_icon = lambda app_id: asked.append(app_id) or ("image/png", b"png")
-  page = admin.get("/admin/routes").text
+  page = admin.get("/admin/apps").text
   assert '<img class="app-icon" src="/admin/icons/net.klso.mealie" alt="">' in page
-  rows = [row for row in page.split("</tr>") if 'class="hosts"' in row]
-  assert len(rows) == 2
-  assert any(
-    ">mealie.example.com<" in r and "host.docker.internal:41003" in r for r in rows
-  )
-  assert any(">recipes.example.com<" in r and "10.0.0.2:9000" in r for r in rows)
+  for host, destination in [
+    (MEALIE_HOST, "host.docker.internal:41003"),
+    ("recipes.example.com", "10.0.0.2:9000"),
+  ]:
+    assert f'data-href="/admin/apps/{host}"' in page
+    assert destination in check_page(admin, f"/admin/apps/{host}").text
   access_page = admin.get("/admin/access").text
   assert access_page.count('class="hosts"') == 2
   assert access_page.count("/admin/icons/net.klso.mealie") == 2
@@ -1425,8 +1432,11 @@ def test_remove_one_token_route_keeps_siblings_and_grants(gateway, admin):
       "external",
       sub,
     )
-  page = admin.get("/admin/routes").text
-  assert page.count("/admin/routes/delete") == 2
+    page = check_page(admin, f"/admin/apps/{sub}.example.com").text
+    assert "/admin/routes/delete" in page
+  assert (
+    "/admin/routes/delete" not in check_page(admin, f"/admin/apps/{MEALIE_HOST}").text
+  )
   url = "/admin/routes/delete"
   for data in (
     {"app": app},
@@ -1458,7 +1468,7 @@ def test_network_switches_close_every_way_in_and_say_so(gateway, admin, fake_fro
   )
   off = admin.get("/admin/access")
   assert "Internet access is off." in off.text
-  assert "Internet · Off" in check_page(admin, "/admin/sharing").text
+  assert "Internet · Off" in check_page(admin, "/admin/apps").text
   assert fake_frontend.config["internet_off"]
   assert not any(h["internet"] for h in fake_frontend.config["hosts"])
   assert "Enable access from Internet" in off.text and "not offered yet" not in off.text
@@ -1615,14 +1625,16 @@ def test_changing_the_sign_in_domain_never_opens_a_host_to_the_internet(
   assert not store.signs_in(MEALIE_HOST)
   [host] = fake_frontend.config["hosts"]
   assert host["blocked"] and not host["internet"]
-  for page in ("routes", "access"):
+  for page in ("apps", "access"):
     said = check_page(admin, f"/admin/{page}").text
     assert "Not on the sign-in domain, so it serves no one." in said
-  assert f'aria-label="{MEALIE_HOST}: warning"' in admin.get("/admin/routes").text
+  assert f'aria-label="{MEALIE_HOST}: warning"' in admin.get("/admin/apps").text
+  blocked = check_page(admin, f"/admin/apps/{MEALIE_HOST}").text
+  assert "outside the sign-in domain" in blocked and "Give access" not in blocked
   # What was kept for the host returns with its domain, here the first added.
   choose(gateway, "")
   assert store.signs_in(MEALIE_HOST)
-  assert "Not on the sign-in domain" not in admin.get("/admin/routes").text
+  assert "Not on the sign-in domain" not in admin.get("/admin/apps").text
 
 
 def test_a_sign_in_domain_that_cannot_work_says_why(gateway, admin):
@@ -1663,7 +1675,7 @@ def test_a_gateway_with_no_domain_serves_its_admin_page_and_nothing_else(
     "status",
     "live",
     "rules",
-    "routes",
+    "apps",
     "access",
     "routes/new",
     "settings",
@@ -1817,7 +1829,7 @@ def test_pages_name_the_sign_in_domain_not_every_domain(gateway, admin, visitor)
   gateway.store.delete_domain("example.com")
   text = check_page(admin, "/admin/domain-accounts").text
   assert "@No domain yet" not in text and "nobody can sign in" in text
-  assert "sign-in host" not in check_page(admin, "/admin/routes").text
+  assert "sign-in host" not in check_page(admin, "/admin/apps").text
   refused = admin.post("/admin/web-gateways", data={"name": "cloudflare"})
   assert refused.status_code == 400 and "Add a domain first" in refused.text
   assert not gateway.store.connectors()
@@ -1906,7 +1918,7 @@ def test_account_and_group_access_tables(gateway, admin):
   assert access_rows(admin, uid) == [mine, *anyone]
   assert "Account Access" in page and "Group Access" in admin.get(url).text
   assert check_page(admin, url).text.count('title="Edit grant"') == 1
-  for path in ("/admin/routes", "/admin/access"):
+  for path in ("/admin/apps", "/admin/access"):
     assert "data-grant" not in check_page(admin, path).text
 
 
@@ -1939,7 +1951,7 @@ def test_a_secondary_route_is_not_waiting_for_the_relay(gateway, admin):
   page = check_page(admin, "/admin/access").text
   assert "old.other.org" in page and "not offered yet" not in page
   # It cannot be served at all, so missing grants are not what is wrong.
-  for path in ("/admin/access", "/admin/routes"):
+  for path in ("/admin/access", "/admin/apps"):
     assert "No grants on any network" not in check_page(admin, path).text
   [host] = gateway._desired()["hosts"]
   assert host["blocked"] and not host["internet"]
@@ -2051,7 +2063,7 @@ def test_grants_with_no_route_are_shown_and_removed(gateway, admin):
   uid = setup_mealie(gateway)
   store, app = gateway.store, "net.klso.mealie"
   forget = {"app": app, "host": MEALIE_HOST}
-  assert "No route now" not in admin.get("/admin/routes").text
+  assert "No route now" not in admin.get("/admin/apps").text
   assert admin.post("/admin/routes/forget", data=forget).status_code == 400
   route = store.route(MEALIE_HOST)
   store.delete_route(MEALIE_HOST)
@@ -2059,7 +2071,7 @@ def test_grants_with_no_route_are_shown_and_removed(gateway, admin):
     MEALIE_HOST, "org.other", "example.com", "10.0.0.2", 80, "http", {}, "kelso"
   )
   assert "#unrouted" in admin.get("/admin/status/now").text
-  page = check_page(admin, "/admin/routes").text
+  page = check_page(admin, "/admin/apps").text
   assert "No route now" in page and "Belongs to" in page and route["app"] in page
   # Its app's grants change nothing for the app that has the hostname now.
   store.put_grant(None, app, MEALIE_HOST, None, "lan", "pass", None)
@@ -2074,7 +2086,7 @@ def test_grants_with_no_route_are_shown_and_removed(gateway, admin):
   assert grants_of(store, uid) == []
   assert "#unrouted" not in admin.get("/admin/status/now").text
   assert admin.post("/admin/routes/forget", data=forget).status_code == 303
-  assert "No route now" not in admin.get("/admin/routes").text
+  assert "No route now" not in admin.get("/admin/apps").text
   assert store.revisions[MEALIE_HOST] == revision
   set_network(gateway.policy, "org.other", MEALIE_HOST, scope="lan", grant="pass")
   assert store.revisions[MEALIE_HOST] != revision
@@ -2089,19 +2101,20 @@ def test_domain_accounts_count_grants(gateway, admin):
     return re.findall(r"\d+ grants?\b", page)
 
   assert counts() == ["1 grant", "1 grant"]
-  apps = check_page(admin, "/admin/sharing").text
-  assert 'data-target="net.klso.mealie/mealie.example.com"' in apps
-  summary, detail = apps.split('<tbody class="share-list" id="shares-1" hidden>')
-  assert 'aria-expanded="false" aria-controls="shares-1"' in summary
-  assert "<strong>Anyone</strong>" in summary and "1 user" in summary
-  assert "Linked to family" not in summary and "Add person" in summary
-  assert detail.count('<th scope="row">') == 2
-  assert detail.count("Linked to family") == 2
-  assert 'name="lan"' in apps and 'name="internet"' in apps
-  people = check_page(admin, "/admin/sharing?people=true").text
-  assert people.count("Linked to family") == 2 and "Add app" in people
-  assert people.count("Also through Anyone") == 1
-  assert f'data-person="{uid}"' in people
+  apps = check_page(admin, "/admin/apps").text
+  assert "By person" not in apps and "App sharing" not in apps
+  assert 'href="/admin/routes"' not in apps
+  assert f'data-href="/admin/apps/{MEALIE_HOST}"' in apps
+  assert "<strong>Anyone</strong>" in apps and "1 user" in apps
+  assert admin.get("/admin/apps/missing.example.com").status_code == 404
+  detail = check_page(admin, f"/admin/apps/{MEALIE_HOST}").text
+  assert 'data-target="net.klso.mealie/mealie.example.com"' in detail
+  assert "Account Access" in detail and "Group Access" in detail
+  assert f'href="/admin/domain-accounts/{uid}">kitchen</a>' in detail
+  assert '<td data-label="Linked account">family</td>' in detail
+  assert 'name="lan"' in detail and 'name="internet"' in detail
+  assert 'data-person="anyone"' in detail and f'data-person="{uid}"' in detail
+  assert 'name="detail" value="1"' in detail
   for account in (None, uid):
     more = Grant("net.klso.mealie", MEALIE_HOST, account, db.Scope.INTERNET, Level.PASS)
     gateway.policy.create(more)
@@ -2140,9 +2153,7 @@ def test_status_links_to_an_app_only_grant_whose_app_has_no_api_now(gateway, adm
   add_mealie(gateway)
   redeclare(gateway.store, MEALIE_HOST, {"open_paths": ["/api"]})
   set_network(gateway.policy, "net.klso.mealie", MEALIE_HOST, scope="any", grant="api")
-  summary = check_page(admin, "/admin/sharing").text.split('<tbody class="share-list"')[
-    0
-  ]
+  summary = check_page(admin, "/admin/apps").text
   assert summary.count("App clients only") == 2
   assert "giving less" not in admin.get("/admin/status").text
   redeclare(gateway.store, MEALIE_HOST, {})
@@ -2160,7 +2171,7 @@ def test_status_links_to_a_grant_whose_app_account_is_gone(gateway, admin):
   assert f'<a href="/admin/domain-accounts/{uid}">kitchen</a> on {MEALIE_HOST}' in page
   account = admin.get(f"/admin/domain-accounts/{uid}").text
   assert "does not list that app account" in account
-  assert "Link unavailable" in check_page(admin, "/admin/sharing").text
+  assert "Link unavailable" in check_page(admin, "/admin/apps").text
 
 
 def test_access_page_nav_switches_and_extra_lan_subnets(gateway, admin, fake_frontend):
@@ -2188,7 +2199,7 @@ def test_access_page_nav_switches_and_extra_lan_subnets(gateway, admin, fake_fro
   assert "100.64.0.0/10, fd7a:115c:a1e0::/48" in settings
 
   # All toggle controls use switches, and Add grant defaults to Local.
-  routes = check_page(admin, "/admin/routes").text
+  routes = check_page(admin, "/admin/apps").text
   assert '<th class="switch-col">Enabled</th>' in routes
   assert 'role="switch"' in routes
   accounts = check_page(admin, "/admin/domain-accounts").text
@@ -2205,7 +2216,10 @@ def test_access_page_nav_switches_and_extra_lan_subnets(gateway, admin, fake_fro
     == 303
   )
   assert _hosts(fake_frontend)[MEALIE_HOST]["internet"] is False
-  assert "Linked to family" not in check_page(admin, "/admin/sharing").text
+  assert (
+    "This account is deactivated."
+    in check_page(admin, f"/admin/apps/{MEALIE_HOST}").text
+  )
   assert (
     admin.post(f"/admin/domain-accounts/{uid}/active", data={"active": "1"}).status_code
     == 303

@@ -195,7 +195,7 @@ before raising the limit.
 5. Point public DNS at the relay: `*.<domain>` for each such domain as an A
    record, and AAAA if it has IPv6, both "DNS only", not proxied. Keep [your own network's
    DNS](#at-home-dns-picks-the-way-in) answering with this host's address.
-6. On App sharing, select Internet for each route to publish. Nothing is offered
+6. In Apps, open each hostname to publish and give access over the Internet. Nothing is offered
    to the relay before that.
 
 **New key** replaces the key if someone else saw it or the Docker command.
@@ -283,13 +283,15 @@ kelso-gw signs everyone out, so a changed password takes effect.
 The sidebar's Light or Dark button sets the theme for every page the gateway
 draws, the sign-in host's too.
 
-The sidebar groups Routes, Live, Rules, Settings and Manual under **Advanced**.
+The sidebar groups Live, Rules, Settings and Manual under **Advanced**.
 
-- **App sharing** opens first. Choose **Add person** beside an app, or **By person**
-  and **Add app**. Local network is checked to start. Check Internet to include
-  it. Link an existing app account for automatic sign-in in a browser. Click
-  an app row to see who has access on each network. Select a name to open their profile
-  or a permission to edit or remove it. People lists overlapping grants separately.
+- **Apps** opens first. Each hostname has its own row with local and internet
+  access. Open a row and choose **Give access**, then pick a person. Local
+  network is checked to start. Check Internet to include it. Link an existing
+  app account for automatic sign-in in a browser. **Account Access** lists
+  individual permissions, including overlapping ones. **Group Access** lists
+  permissions for Anyone. Open **Route details** for the destination, who
+  added the route and the option to remove it when Kelso doesn't manage it.
 - **Networks** shows the **Local** and **Internet** networks with whole-network
   on/off switches. Expand the address ranges to see any configured
   `extra_lan_subnets`, or connection details to check each hostname.
@@ -335,14 +337,14 @@ The sidebar groups Routes, Live, Rules, Settings and Manual under **Advanced**.
   shows every direct visitor as the container's gateway, the LAN cannot be
   told from the internet, and no rule applies to direct visitors; Live shows
   them as "LAN or internet".
-- **Routes** lists every hostname with an Enabled switch (pause closes both
-  networks and keeps the grants). An operator's own route starts closed unless
+- The **Enabled** switch in Apps pauses both networks and keeps the grants.
+  A route you create with **Add route** starts closed unless
   you tick **Let anyone on your network open it**.
 - **Every change shows its effect first**: who gains or loses access on each
   network, what they keep and through which grant. A grant for a closed
   network says what it is waiting for. The preview comes from the same code
   that decides requests.
-- **No route now**, on Routes, lists what is saved for an app that no
+- **No route now**, in Apps, lists what is saved for an app that no
   longer has the hostname. It lets no one in. It counts again only if the same
   app ID takes the same hostname back. Status links here when a domain account
   has such a grant. For a grant whose app account the app no longer lists, it
@@ -410,7 +412,7 @@ can let Johnny through to Jellyfin's own sign-in or automatically sign him
 in as the app account `family`. If that app account becomes unavailable,
 Johnny still has Normal access. Choose Local network, Internet or both.
 A specific network wins when two grants name different app accounts.
-App sharing shows the [effective access](../../docs/sign-in.md#how-a-request-gets-in)
+Apps shows the [effective access](../../docs/sign-in.md#how-a-request-gets-in)
 for each network.
 
 With kind `header` the gateway sends the app's headers on every request.

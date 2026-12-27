@@ -165,7 +165,7 @@ still answered through kelso-gw on that host.
   might read as another, such as `/api/../admin` or `/api/logi%6E`, with
   `400` for everyone; an app with its sign-in off and
   no login paths skips the gateway service and that check. The gateway's
-  Routes page counts both for each app, with the paths in a tooltip. Details are in
+  Apps page lists these paths under each hostname’s **Route details**. Details are in
   [the sign-in protocol](sign-in.md#paths-kelso-gw-leaves-open).
 - **An app's own token gets a client past the gateway's sign-in, where the
   bundle has a `check`.** A request carrying one in a header or parameter the
@@ -179,7 +179,7 @@ still answered through kelso-gw on that host.
   guesses in ten minutes, at most 20 of them from one network (a `/24`, or a
   `/56` for IPv6), close the app, or domain account sign-in, to the internet for 5
   minutes. Anyone with enough networks can keep it closed, and real visitors from
-  the internet with it; the LAN is never locked down, and the gateway's Routes
+  the internet with it; the LAN is never locked down, and the gateway's Status
   page lifts a lockdown. An address refused 250 times in a minute is turned away
   for a minute, with everyone behind it.
 - **A domain account is a password and nothing else.** No second factor:

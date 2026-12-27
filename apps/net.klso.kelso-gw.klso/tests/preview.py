@@ -209,7 +209,7 @@ for username, scope in (("alice", "any"), ("bob", "lan"), ("carol", "lan")):
 grant_account(
   gw.policy, "sh.parker.notes", "notes.example.com", maria, None, scope="lan"
 )
-# What Status and Routes point at: a hostname another app took, one whose
+# What Status and Apps point at: a hostname another app took, one whose
 # app is stopped, and an app account the app no longer has.
 route("wiki", "org.example.old-wiki")
 grant_account(

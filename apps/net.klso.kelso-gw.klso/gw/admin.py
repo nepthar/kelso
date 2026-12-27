@@ -8,7 +8,7 @@ import re
 import secrets
 import time
 from datetime import datetime
-from typing import Literal, NamedTuple
+from typing import Literal
 
 import api
 import db
@@ -45,13 +45,6 @@ SCOPES = {
   "look": "see live requests and rules",
   "rules": "see live requests, and add and end rules",
 }
-
-
-class RouteGroup(NamedTuple):
-  title: str
-  note: str
-  empty: str
-  apps: list[apps.App]
 
 
 def _done(to: str) -> RedirectResponse:
@@ -368,7 +361,7 @@ def build_admin(gw) -> FastAPI:
   async def _pushed(request, where: str, page=None):
     if not (problem := await gw.push()):
       return _done(where)
-    return (page or _routes_page)(request, problem, 502)
+    return (page or _apps_page)(request, problem, 502)
 
   def _show_once(request, where: str, secret: str) -> RedirectResponse:
     shown_once[(request.cookies.get(app_web.admin_cookie, ""), where)] = secret
@@ -433,7 +426,7 @@ def build_admin(gw) -> FastAPI:
   @admin.get("/")
   @admin.get("/admin")
   async def admin_root():
-    return RedirectResponse("/admin/sharing", status_code=303)
+    return RedirectResponse("/admin/apps", status_code=303)
 
   @admin.get("/admin/status")
   @admin.get("/admin/status/now")
@@ -638,42 +631,6 @@ def build_admin(gw) -> FastAPI:
     store.end_visitor_session(sid)
     return _done("/admin/status")
 
-  def _route_groups(loaded_apps, tokens) -> list[RouteGroup]:
-    by_maker: dict[str, list] = {}
-    for app in sorted(loaded_apps.values(), key=lambda a: a.name):
-      by_maker.setdefault(app.makers, []).append(app)
-    groups = []
-    addresses = {
-      token["name"]: token["address"]
-      for token in tokens
-      if token["scope"] in ("routes", "all")
-    }
-    for name in sorted(
-      set(addresses) | set(by_maker) - {"admin"}, key=lambda n: (n != "kelso", n)
-    ):
-      if name not in addresses:
-        note = "This token was deleted. Its routes stay until you remove them."
-      elif addresses[name] == db.THIS_HOST:
-        note = "Apps on this host, routed by its kelso"
-      elif addresses[name]:
-        note = f"Apps on {addresses[name]}, routed by its kelso"
-      else:
-        note = "Routes a program made with this token"
-      groups.append(
-        RouteGroup(
-          name, note, "No routes made with this token.", by_maker.get(name, [])
-        )
-      )
-    groups.append(
-      RouteGroup(
-        "Added here",
-        "Routes added manually",
-        "No manually added routes.",
-        by_maker.get("admin", []),
-      )
-    )
-    return groups
-
   # For each host on the internet: the ways in open to it, and what keeps
   # the others from it.
   def _ways_in(loaded_apps) -> dict[str, tuple[list[str], list[str]]]:
@@ -707,34 +664,6 @@ def build_admin(gw) -> FastAPI:
   def _kelso_makers(tokens):
     return {"kelso"} | {t["name"] for t in tokens if t["address"]}
 
-  def _routes_page(request, error="", status=200):
-    loaded_apps = routes.loaded()
-    tokens = store.tokens()
-    return _admin_page(
-      request,
-      "routes.html",
-      status,
-      title="Routes",
-      here="/admin/routes",
-      error=error or gw.frontend.error,
-      groups=_route_groups(loaded_apps, tokens),
-      kelso_makers=_kelso_makers(tokens),
-      route_access=store.route_settings,
-      # Active on the sign-in domain, but no grant on either network.
-      no_grants={
-        host
-        for host, hp in gw.policy.hosts.items()
-        if hp.primary
-        and not hp.paused
-        and not hp.open_on(Network.LAN)
-        and not hp.open_on(Network.INTERNET)
-      },
-      routed=sum(len(a.routes) for a in loaded_apps.values()),
-      orphans=gw.grant_view.orphans(),
-      auth_host=gw.auth_host,
-      signs_in=store.signs_in,
-    )
-
   def _matrix(loaded_apps):
     lockdowns = {
       key: (_lockdown_name(key, loaded_apps), math.ceil(left / 60))
@@ -744,20 +673,53 @@ def build_admin(gw) -> FastAPI:
       loaded_apps, _ways_in(loaded_apps), lockdowns, throttle.SIGN_IN
     )
 
-  @admin.get("/admin/sharing")
-  async def sharing(request: Request, people: bool = False):
-    loaded = routes.loaded()
+  def _apps_page(request, error="", status=200):
     return _admin_page(
       request,
-      "sharing.html",
-      title="App sharing",
-      error=gw.frontend.error,
-      by_person=people,
-      people=[d for d in store.domain_accounts() if d["active"]],
-      matrix=_matrix(loaded),
-      targets=_targets(loaded),
+      "apps.html",
+      status,
+      title="Apps",
+      here="/admin/apps",
+      error=error or gw.frontend.error,
+      matrix=_matrix(routes.loaded()),
+      orphans=gw.grant_view.orphans(),
+      signs_in=store.signs_in,
       local_off=bool(store.settings.get("local_off")),
       internet_off=bool(store.settings.get("internet_off")),
+    )
+
+  @admin.get("/admin/apps")
+  async def admin_apps(request: Request):
+    return _apps_page(request)
+
+  @admin.get("/admin/apps/{host}")
+  async def admin_app(request: Request, host: str):
+    app = routes.by_host(host)
+    if not app or host not in app.routes:
+      return _apps_page(request, "That hostname is no longer registered.", 404)
+    route = app.routes[host]
+    row = next(r for r in _matrix({app.id: app}) if r["route"].host == host)
+    tokens = store.tokens()
+    token = next((t for t in tokens if t["name"] == route.made_by), None)
+    grants = gw.grant_view.host_rows(app.id, host)
+    return _admin_page(
+      request,
+      "app.html",
+      title=app.name.capitalize(),
+      back="/admin/apps",
+      error=gw.frontend.error,
+      app=app,
+      route=route,
+      token=token,
+      removable=route.made_by not in _kelso_makers(tokens),
+      paused=row["paused"],
+      cells=row["cells"],
+      local_off=bool(store.settings.get("local_off")),
+      internet_off=bool(store.settings.get("internet_off")),
+      targets=[(app, route)] if store.signs_in(host) else [],
+      people=store.domain_accounts(),
+      grants=[r for r in grants if r.grant.account is not None],
+      anyone=[r for r in grants if r.grant.account is None],
     )
 
   def _access_page(request, error="", status=200):
@@ -862,17 +824,14 @@ def build_admin(gw) -> FastAPI:
   async def admin_access(request: Request):
     return _access_page(request)
 
-  @admin.get("/admin/routes")
-  async def admin_routes(request: Request):
-    return _routes_page(request)
-
   def _new_route_page(request, error="", status=200, form=None):
     return _admin_page(
       request,
       "route_new.html",
       status,
       title="Add a route",
-      back="/admin/routes",
+      back="/admin/apps",
+      here="/admin/apps",
       error=error,
       form=form or {},
       domains=[store.sign_in_domain] if store.sign_in_domain else [],
@@ -894,30 +853,30 @@ def build_admin(gw) -> FastAPI:
   @admin.post("/admin/routes/paused")
   @admin.post("/admin/routes/paused/preview")
   async def set_paused(
-    request: Request, app: str = Form(), host: str = Form(""), paused: int = Form()
+    request: Request,
+    app: str = Form(),
+    host: str = Form(""),
+    paused: int = Form(),
+    detail: bool = Form(False),
   ):
     if not _registered(app, host):
       text = "This route has changed. Reload the page."
       return (
-        _preview(error=text)
-        if _previewing(request)
-        else _routes_page(request, text, 400)
+        _preview(error=text) if _previewing(request) else _apps_page(request, text, 400)
       )
     if _previewing(request):
       return _preview(gw.grant_view.test_switch(app, host, paused=bool(paused)))
     store.set_paused(app, host, bool(paused))
     log.info("admin set paused=%s host=%s app=%s", bool(paused), host, app)
-    return await _pushed(request, "/admin/routes", _routes_page)
+    return await _pushed(request, f"/admin/apps/{host}" if detail else "/admin/apps")
 
   @admin.post("/admin/routes/forget")
   async def forget_route(request: Request, app: str = Form(), host: str = Form("")):
     if _registered(app, host):
-      return _routes_page(
-        request, f"{host} is routed again. Its grants are in use.", 400
-      )
+      return _apps_page(request, f"{host} is routed again. Its grants are in use.", 400)
     store.forget_host(app, host)
     log.info("admin forgot host=%s app=%s", host, app)
-    return _done("/admin/routes")
+    return _done("/admin/apps")
 
   @admin.post("/admin/routes")
   async def add_route(
@@ -968,15 +927,15 @@ def build_admin(gw) -> FastAPI:
     store.put_route(host, apps.OWN + sub, domain, address, port, scheme, None, "admin")
     if lan:
       gw.policy.create(Grant(apps.OWN + sub, host, None, db.Scope.LAN, Level.PASS))
-    return await _pushed(request, "/admin/routes")
+    return await _pushed(request, f"/admin/apps/{host}")
 
   @admin.post("/admin/routes/delete")
   async def delete_route(request: Request, app: str = Form(), host: str = Form("")):
     route = _registered(app, host)
     if not route:
-      return _routes_page(request, "This route has changed. Reload Routes.", 400)
+      return _apps_page(request, "This route has changed. Reload Apps.", 400)
     if route.made_by in _kelso_makers(store.tokens()):
-      return _routes_page(
+      return _apps_page(
         request,
         "Kelso manages these routes. You can pause them here. "
         "For a stale route, run `kelso route remove <subdomain> --provider <tag>` on the host that registered it.",
@@ -987,7 +946,7 @@ def build_admin(gw) -> FastAPI:
       if removed and app.startswith(apps.OWN):
         store.forget_app(app)
     kelsod.clear_cache(app)
-    return await _pushed(request, "/admin/routes")
+    return await _pushed(request, "/admin/apps")
 
   def _domain_accounts_page(request, error="", status=200, add=None):
     return _admin_page(
@@ -1257,7 +1216,7 @@ def build_admin(gw) -> FastAPI:
       if hosts:
         raise ValueError(
           f"{name} still has routes: {', '.join(hosts)}. Remove them first, on "
-          "Routes or with `kelso unload` for an app kelso runs."
+          "Apps or with `kelso unload` for an app kelso runs."
         )
       if store.settings.get("relay_address") == name:
         raise ValueError(
