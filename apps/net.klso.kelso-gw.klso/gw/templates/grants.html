@@ -1,4 +1,4 @@
-{#- Grants as sentences, for Anyone's page and each domain account's. Rows are
+{#- Access tables for Anyone's page and each domain account's. Rows are
   grant_view.GrantRow. js/change.js runs the dialogs, through /api/grants. -#}
 {% from "shared.html" import status %}
 {% macro sentence(g, name) -%}
@@ -12,13 +12,16 @@ Grant <b>{{ name }}</b> {{ "app-only " if g.level.value == "api" }}access to <b>
 
 {#- With no `visitor`, only to read. -#}
 {% macro grant_table(rows, visitor=none) -%}
+{% set access_label = "Linked account" if rows[0].grant.account is not none else "Access" %}
 <table class="grants">
-<thead><tr><th>Grant</th><th>Status</th>{% if visitor is not none %}<th class="act"></th>{% endif %}</tr></thead>
+<thead><tr><th>App</th><th>Network</th><th>{{ access_label }}</th><th>Status</th>{% if visitor is not none %}<th class="act"></th>{% endif %}</tr></thead>
 <tbody>
 {% for row in rows %}
   <tr>
     {% set g, state = row.grant, row.state %}
-    <td>{{ sentence(g, row.name) }}</td>
+    <td><b>{{ app_name(g.app) | capitalize }}</b><span class="sub">{{ g.host }}</span></td>
+    <td>{{ {"lan": "Local network", "internet": "Internet", "any": "Local and internet"}[g.scope] }}</td>
+    <td data-label="{{ access_label }}">{% if g.account is none %}{{ "App clients only" if g.level.value == "api" else "Browser and app clients" }}{% elif g.app_account %}{{ g.app_account }}{% else %}<span class="muted">Not linked</span>{% endif %}</td>
     <td class="health">
       <button type="button" class="link status-button" data-status-details aria-haspopup="dialog" aria-label="{{ g.host }}: {{ state.label }}" title="{{ state.note or 'View grant details' }}">{{ status(state.label, state.tone) }}</button>
       <template>

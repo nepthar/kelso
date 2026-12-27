@@ -47,7 +47,14 @@ td > form:has(button.switch) { display: inline-flex; vertical-align: middle; mar
 .matrix-table :is(th.net-col, td.net-col) { text-align: center; width: 112px; white-space: nowrap; }
 
 /* --- grants, and what a change would do ------------------------------------- */
-table.grants td { vertical-align: top; white-space: normal; }
+table.grants :is(th, td) { padding: 11px 12px; vertical-align: middle; white-space: normal; overflow-wrap: anywhere; }
+table.grants th { font-weight: 600; }
+table.grants td:first-child { width: 32%; }
+table.grants td:is(:nth-child(2), :nth-child(3)) { width: 22%; }
+table.grants tr:nth-child(even) { background: transparent; }
+.card:has(.grants) { container-type: inline-size; border-radius: 8px; overflow: hidden; }
+.card:has(.grants) .card-head { padding: 10px 12px; }
+.card:has(.grants) h2 { text-transform: none; font-size: 16px; letter-spacing: normal; }
 table.grants :is(.act, .health) { white-space: nowrap; }
 .change h3, .preview h3 { margin: 0 0 4px; font-size: 13px; }
 .change ul, .notice ul { margin: 0 0 4px; padding: 0; list-style: none; }
@@ -270,9 +277,13 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
 .sharing td.name:has(> .app-icon) { padding-left: 92px; }
 .sharing td > .app-icon { width: 36px; height: 36px; left: 44px; margin-top: -18px; }
 .sharing .expandable > td:not(.act) { cursor: pointer; }
-.sharing .expandable:hover, .sharing .expandable:has([aria-expanded=true]), .sharing tr.share-list { background: var(--foot); }
-.sharing .expandable:has([aria-expanded=true]) td { border-bottom: 0; }
-.sharing .share-list td { vertical-align: top; padding-top: 0; }
+.sharing tbody + tbody { border-top: 1px solid var(--line); }
+.sharing .expandable:hover, .sharing .expandable:has([aria-expanded=true]) { background: var(--foot); }
+.sharing .share-list :is(th, td) { padding-block: 9px; font-size: 14px; }
+.sharing .share-list th:first-child { padding-left: 44px; }
+.sharing .share-list th[scope=row] { background: transparent; font-weight: 500; }
+.sharing .share-list .share-head th { color: var(--ink-3); font-size: 13px; }
+.sharing .share-list tr:hover { background: var(--foot); }
 .sharing button.disclosure {
   position: absolute; left: 8px; top: 50%; transform: translateY(-50%);
   width: 36px; height: 36px; color: var(--ink-2); border: none; background: none; cursor: pointer;
@@ -319,7 +330,7 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
   .share .inline::before { content: none; }
 }
 @container (max-width: 620px) {
-  :is(table.people, table.net-table, .sharing table, .people tbody, .net-table tbody, .sharing tbody) { display: block; }
+  :is(table.people, table.net-table, .sharing table, .people tbody, .net-table tbody, .sharing tbody:not([hidden])) { display: block; }
   :is(.sharing, .net-table, .people) thead { display: none; }
   :is(.sharing, .net-table, .people) tbody tr {
     display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px;
@@ -342,9 +353,19 @@ input[type=number]::-webkit-inner-spin-button, input[type=number]::-webkit-outer
   .sharing tbody tr td.name:has(> .app-icon) { padding-left: 56px; }
   .sharing button.disclosure { left: -12px; }
   .sharing td > .app-icon { left: 20px; }
-  .sharing tbody tr.expandable:has([aria-expanded=true]) { padding-bottom: 8px; border-bottom: 0; }
-  .sharing tbody tr.share-list { padding-top: 0; }
-  .sharing .share-list td:is(:first-child, :last-child) { display: none; }
+  .sharing tbody.share-list tr { grid-template-columns: 1fr 1fr 1fr; padding: 10px 14px; gap: 10px; align-items: center; }
+  .sharing .share-list :is(th, td):last-child { display: none; }
+  .sharing .share-list th:nth-child(n) { width: auto; padding: 0; border: 0; }
+  .sharing .share-head { background: var(--foot); }
+  .grants, .grants tbody { display: block; }
+  .grants thead { display: none; }
+  .grants tr { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 6px 10px; padding: 12px; border-bottom: 1px solid var(--strip); }
+  table.grants tbody tr td:nth-child(n) { width: auto; padding: 0; border: 0; }
+  .grants td:nth-child(2) { grid-area: 2 / 1; }
+  .grants .act { grid-area: 1 / 2; }
+  .grants .health { grid-area: 2 / 2; }
+  .grants td:nth-child(3) { grid-column: 1 / -1; }
+  .grants td:nth-child(3)::before { content: attr(data-label) " · "; color: var(--ink-3); }
   .sharing td.name { grid-area: 1 / 1 / 2 / -1; margin-right: 106px; align-self: center; }
   .sharing td.act { grid-column: 2; grid-row: 1; place-self: center end; }
   .sharing td[data-network]::before { content: attr(data-network); display: block; color: var(--ink-2); font-size: 13px; font-weight: 600; margin-bottom: 5px; }

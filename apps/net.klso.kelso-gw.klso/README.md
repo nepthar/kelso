@@ -130,8 +130,8 @@ settings have an exception list for that.
 
 Use the DNS and certificate setup above even if you only serve the LAN.
 In **People**, open **Anyone** and select only **Local network**.
-It should list `Grant Anyone access to <hostname> over the local network`. If it
-does not, add that grant. An app can still ask for its own login.
+Check that the hostname appears under **Group Access** with **Local network**.
+If it is missing, add that grant. An app can still ask for its own login.
 
 Try the HTTPS name from a second device on your network. Check that the
 certificate is accepted and that you reach the page you intended. These
@@ -288,8 +288,8 @@ The sidebar groups Routes, Live, Rules, Settings and Manual under **Advanced**.
 - **App sharing** opens first. Choose **Add person** beside an app, or **By person**
   and **Add app**. Local network is checked to start. Check Internet to include
   it. Link an existing app account for automatic sign-in in a browser. Click
-  an app row to see who has access on each network. Select a name to edit
-  or remove the grant. People lists overlapping grants separately.
+  an app row to see who has access on each network. Select a name to open their profile
+  or a permission to edit or remove it. People lists overlapping grants separately.
 - **Networks** shows the **Local** and **Internet** networks with whole-network
   on/off switches. Expand the address ranges to see any configured
   `extra_lan_subnets`, or connection details to check each hostname.
@@ -350,10 +350,11 @@ The sidebar groups Routes, Live, Rules, Settings and Manual under **Advanced**.
 - **People**: every domain account, with an Enabled switch and delete. A
   deactivated one is signed out everywhere and cannot sign in; its grants are
   kept. An account's own page has its owner, a button that makes a new
-  password and shows it once, and their grants, written as sentences: `Grant
-  johnny access to jellyfin.example.com over any network as steve`. Editing one replaces it.
+  password and shows it once, and two tables. **Account Access** shows the apps,
+  networks and linked accounts for that person. **Group Access** shows what
+  everyone can use. Select a status to see details for that grant.
   Its status is `ok`, `warning` when a stronger grant overrules it or it waits
-  for a switch, or `alert` when it cannot do what it says. **Access for anyone**
+  for a switch, or `alert` when it cannot do what it says. **Manage access for everyone**
   below the list opens the grants that cover everyone. A new domain account's first
   password is made the same way.
 - **Settings**: the welcome message, how long a visitor stays signed in, how

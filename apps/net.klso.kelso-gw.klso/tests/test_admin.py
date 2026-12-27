@@ -1866,21 +1866,28 @@ def test_connectors_sit_under_the_sign_in_domain_whatever_the_sign_in_host(gatew
   assert doc["connectors"][0]["server_name"] == "kabc.example.com"
 
 
-def grant_sentences(admin, who):
+def access_rows(admin, who):
   page = check_page(admin, f"/admin/domain-accounts/{who}").text
-  found = re.findall(r"<td>(Grant <b>.*?)</td>", page)
-  return [re.sub(r"<[^>]+>", "", s) for s in found]
+  assert "<td>Grant " not in page
+  found = re.findall(
+    r'<td><b>([^<]+)</b><span class="sub">([^<]+)</span></td>\s*'
+    r'<td>([^<]+)</td>\s*<td data-label="[^"]+">(.*?)</td>',
+    page,
+  )
+  return [
+    (app, host, net, re.sub(r"<[^>]+>", "", val)) for app, host, net, val in found
+  ]
 
 
-def test_grants_read_as_sentences_on_the_page_of_whoever_they_are_for(gateway, admin):
+def test_account_and_group_access_tables(gateway, admin):
   uid = setup_mealie(gateway)
   url = f"/admin/domain-accounts/{uid}"
-  mine = f"Grant kitchen access to {MEALIE_HOST} over any network as family"
+  mine = ("Mealie", MEALIE_HOST, "Local and internet", "family")
   body = grant_body(MEALIE_HOST, uid, level="user") | {"app_account": "steve"}
   saved = admin.post("/api/grants", json=body)
   assert saved.status_code == 201
-  local = f"Grant kitchen access to {MEALIE_HOST} over the local network as steve"
-  assert sorted(grant_sentences(admin, uid)) == [mine, local]
+  local = ("Mealie", MEALIE_HOST, "Local network", "steve")
+  assert sorted(access_rows(admin, uid)) == [mine, local]
   page = admin.get(url).text
   assert page.count('id="status-details"') == 1
   assert page.count('<button type="button" class="link status-button"') >= 2
@@ -1892,11 +1899,12 @@ def test_grants_read_as_sentences_on_the_page_of_whoever_they_are_for(gateway, a
     sent = grant_body(MEALIE_HOST, scope=scope, level=level)
     assert admin.post("/api/grants", json=sent).status_code == 201
   anyone = [
-    f"Grant Anyone app-only access to {MEALIE_HOST} over the internet",
-    f"Grant Anyone access to {MEALIE_HOST} over the local network",
+    ("Mealie", MEALIE_HOST, "Internet", "App clients only"),
+    ("Mealie", MEALIE_HOST, "Local network", "Browser and app clients"),
   ]
-  assert grant_sentences(admin, "anyone") == anyone
-  assert grant_sentences(admin, uid) == [mine, *anyone]
+  assert access_rows(admin, "anyone") == anyone
+  assert access_rows(admin, uid) == [mine, *anyone]
+  assert "Account Access" in page and "Group Access" in admin.get(url).text
   assert check_page(admin, url).text.count('title="Edit grant"') == 1
   for path in ("/admin/routes", "/admin/access"):
     assert "data-grant" not in check_page(admin, path).text
@@ -2005,8 +2013,8 @@ def test_editing_a_grant_changes_it_in_place(gateway, admin):
   said = grant_test(admin, "update", old["id"], **body)
   assert "Local Less access: kitchen" in said and "No more access: kitchen" in said
   assert admin.put(url, json=body).status_code == 200
-  mealie = f"Grant kitchen access to {MEALIE_HOST} over the local network"
-  assert grant_sentences(admin, uid) == [mealie]
+  mealie = ("Mealie", MEALIE_HOST, "Local network", "Not linked")
+  assert access_rows(admin, uid) == [mealie]
 
   # Another host: what each one loses or gains.
   body = grant_body(wiki, uid, app="net.klso.wiki")
@@ -2017,12 +2025,10 @@ def test_editing_a_grant_changes_it_in_place(gateway, admin):
   assert refused.status_code == 400
   assert admin.put("/api/grants/99", json=body).status_code == 404
   assert admin.post("/api/grants", json=body | {"id": 99}).status_code == 422
-  assert grant_sentences(admin, uid) == [mealie]
+  assert access_rows(admin, uid) == [mealie]
   moved = admin.put(url, json=body)
   assert moved.status_code == 200 and moved.json()["id"] == old["id"]
-  assert grant_sentences(admin, uid) == [
-    f"Grant kitchen access to {wiki} over the local network"
-  ]
+  assert access_rows(admin, uid) == [("Wiki", wiki, "Local network", "Not linked")]
 
   # It stays with whoever it is for, and there is one for each network.
   assert admin.put(url, json=body | {"account": None}).json()["account"] == uid
@@ -2085,10 +2091,11 @@ def test_domain_accounts_count_grants(gateway, admin):
   assert counts() == ["1 grant", "1 grant"]
   apps = check_page(admin, "/admin/sharing").text
   assert 'data-target="net.klso.mealie/mealie.example.com"' in apps
-  summary, detail = apps.split('<tr class="share-list" id="shares-1" hidden>')
+  summary, detail = apps.split('<tbody class="share-list" id="shares-1" hidden>')
   assert 'aria-expanded="false" aria-controls="shares-1"' in summary
   assert "<strong>Anyone</strong>" in summary and "1 user" in summary
   assert "Linked to family" not in summary and "Add person" in summary
+  assert detail.count('<th scope="row">') == 2
   assert detail.count("Linked to family") == 2
   assert 'name="lan"' in apps and 'name="internet"' in apps
   people = check_page(admin, "/admin/sharing?people=true").text
@@ -2133,7 +2140,9 @@ def test_status_links_to_an_app_only_grant_whose_app_has_no_api_now(gateway, adm
   add_mealie(gateway)
   redeclare(gateway.store, MEALIE_HOST, {"open_paths": ["/api"]})
   set_network(gateway.policy, "net.klso.mealie", MEALIE_HOST, scope="any", grant="api")
-  summary = check_page(admin, "/admin/sharing").text.split('<tr class="share-list"')[0]
+  summary = check_page(admin, "/admin/sharing").text.split('<tbody class="share-list"')[
+    0
+  ]
   assert summary.count("App clients only") == 2
   assert "giving less" not in admin.get("/admin/status").text
   redeclare(gateway.store, MEALIE_HOST, {})

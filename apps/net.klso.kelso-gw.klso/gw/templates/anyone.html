@@ -5,7 +5,7 @@
 {% block headnote %}Everyone who connects, signed in or not{% endblock %}
 {% block actions %}{% if targets %}{{ add_button() }}{% endif %}{% endblock %}
 {% block content %}
-{% call card("Grants") %}
+{% call card("Group Access") %}
 {% if grants %}
 <div class="scroll">{{ grant_table(grants, "anyone") }}</div>
 {% else %}
