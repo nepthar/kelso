@@ -2209,7 +2209,12 @@ def test_status_switches_and_settings_network_ranges(gateway, admin, fake_fronte
   assert "Networks" not in apps and "/admin/access" not in apps
   assert "Group Access" in check_page(admin, f"/admin/apps/{MEALIE_HOST}").text
   status = check_page(admin, "/admin/status").text
-  assert '<details class="side-section side-advanced" open>' in status
+  primary, advanced = status.split('<details class="side-section side-advanced">')
+  assert 'href="/admin/status" aria-current="page"' in primary
+  assert 'href="/admin/live"' in advanced
+  for name in ("Local", "Internet"):
+    card = status.split(f"<h2>{name} Access</h2>")[1].split("</section>")[0]
+    assert card.index('class="card-body"') < card.index('role="switch"')
   assert "2 routes active" in status
   assert (
     'aria-label="Local access"' in status and 'aria-label="Internet access"' in status

@@ -283,7 +283,8 @@ kelso-gw signs everyone out, so a changed password takes effect.
 The sidebar's Light or Dark button sets the theme for every page the gateway
 draws, the sign-in host's too.
 
-The sidebar groups Status, Live, Rules, Settings and Manual under **Advanced**.
+The sidebar groups Apps, People and Status under **Gateway** and Live, Rules,
+Settings and Manual under **Advanced**.
 
 - **Apps** opens first. Each hostname has its own row with local and internet
   access. Open a row and choose **Give access**, then pick a person. Local

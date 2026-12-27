@@ -4,16 +4,15 @@
 
 {% macro network_card(key, name, off) -%}
 {% set body = caller() %}
-{% call card(cls="network") %}
-<header class="card-head">
-  <h2>{{ name }}</h2>
+{% call card(name ~ " Access", cls="network") %}
+<div class="card-body">
+  <div>{{ body }}</div>
   <form method="post" action="/admin/status/network" data-preview data-title="{{ 'Enable' if off else 'Disable' }} access from {{ name }}" data-go="{{ 'Enable' if off else 'Disable' }}">
     <input type="hidden" name="network" value="{{ key }}">
     <input type="hidden" name="off" value="{{ 0 if off else 1 }}">
     <button class="switch" role="switch" aria-checked="{{ 'false' if off else 'true' }}" aria-label="{{ name }} access" title="{{ 'Turn on' if off else 'Turn off' }}"></button>
   </form>
-</header>
-<div class="card-body">{{ body }}</div>
+</div>
 {% endcall %}
 {%- endmacro %}
 
