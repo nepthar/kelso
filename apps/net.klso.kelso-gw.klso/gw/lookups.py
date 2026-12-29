@@ -406,11 +406,7 @@ class Lookups:
           "problem": f"cannot read the CA's CAA name from its ACME directory {name}: {why}"
         }
       if kind == "caa":
-        match e:
-          case Wrong():
-            return {"state": "wrong", "problem": why}
-          case _:
-            return {"state": "unknown", "problem": why}
+        return {"state": "wrong" if isinstance(e, Wrong) else "unknown", "problem": why}
       return {"name": name, "addresses": [], "error": why}
 
   async def look(self, questions: list[tuple], now: float | None = None) -> None:
