@@ -166,10 +166,8 @@ def _configure_logging() -> None:
   handler = logging.StreamHandler(sys.stderr)
   handler.setFormatter(_Narration())
   kelso = logging.getLogger("kelso")
-  for old in list(kelso.handlers):
-    match old.formatter:
-      case _Narration():
-        kelso.removeHandler(old)
+  for old in [h for h in kelso.handlers if isinstance(h.formatter, _Narration)]:
+    kelso.removeHandler(old)
   kelso.addHandler(handler)
   kelso.setLevel(logging.INFO)
   kelso.propagate = False
@@ -234,13 +232,9 @@ def run(argv: list[str] | None = None) -> int:
   try:
     _dispatch(parser.parse_args(argv))
   except SystemExit as exit_:
-    match exit_.code:
-      case None:
-        return 0
-      case int() as code:
-        return code
-      case _:
-        return 1
+    if exit_.code is None:
+      return 0
+    return exit_.code if isinstance(exit_.code, int) else 1
   return 0
 
 

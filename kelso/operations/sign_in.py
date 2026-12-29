@@ -46,11 +46,10 @@ def _on_gateway(ctx: KelsoCtx, app: AppID, route: str) -> AppSpec:
 
 def accounts(ctx: KelsoCtx, app: AppID, route: str) -> list[str]:
   spec = _on_gateway(ctx, app, route)
-  match route_browser(spec, route):
-    case str() as reason:
-      raise SignInRefused(reason)
-    case browser:
-      return read_accounts(spec, browser, ctx)
+  browser = route_browser(spec, route)
+  if isinstance(browser, str):
+    raise SignInRefused(browser)
+  return read_accounts(spec, browser, ctx)
 
 
 def start(
@@ -98,14 +97,8 @@ def end(ctx: KelsoCtx, app: AppID, route: str, session_id: str | None) -> dict:
   if spec is None:
     return {}
   entry = spec.routes.get(route)
-  match entry.sign_in.browser if entry and entry.sign_in else None:
-    case SessionBrowserSignIn(command=command):
-      payload = {
-        "do": "end",
-        "app": str(app),
-        "route": route,
-        "app_session_id": session_id,
-      }
-      return run_session_command(spec, command, payload, ctx)
-    case _:
-      return {}
+  browser = entry.sign_in.browser if entry and entry.sign_in else None
+  if not isinstance(browser, SessionBrowserSignIn):
+    return {}
+  payload = {"do": "end", "app": str(app), "route": route, "app_session_id": session_id}
+  return run_session_command(spec, browser.command, payload, ctx)

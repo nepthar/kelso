@@ -105,11 +105,10 @@ def _resolve_tag(ctx: KelsoCtx, tag: str | None) -> str:
 
 def _provider(ctx: KelsoCtx, tag: str | None):
   resolved = _resolve_tag(ctx, tag)
-  match get_gateway_provider(ctx, resolved):
-    case NoopGatewayProvider():
-      raise ValueError(f"Gateway provider {resolved!r} is a noop provider")
-    case provider:
-      return resolved, provider
+  provider = get_gateway_provider(ctx, resolved)
+  if isinstance(provider, NoopGatewayProvider):
+    raise ValueError(f"Gateway provider {resolved!r} is a noop provider")
+  return resolved, provider
 
 
 def run_check(args: argparse.Namespace, ctx: KelsoCtx) -> None:

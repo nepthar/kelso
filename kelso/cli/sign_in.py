@@ -39,11 +39,10 @@ def register(subparsers) -> None:
 
 def run_answer(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   try:
-    match json.loads(sys.stdin.read()):
-      case dict() as request:
-        print(json.dumps(answer(request, ctx)))
-      case _:
-        raise ValueError("A sign-in request is one JSON object")
+    request = json.loads(sys.stdin.read())
+    if not isinstance(request, dict):
+      raise ValueError("A sign-in request is one JSON object")
+    print(json.dumps(answer(request, ctx)))
   except (ValueError, RuntimeError) as e:
     print(json.dumps({"error": str(e)}))
     raise SystemExit(1) from None

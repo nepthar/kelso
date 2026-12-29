@@ -7,7 +7,6 @@ from typing import Any
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.sign_in import COMMAND_SECONDS
-from kelso.lib.util import all_text
 from kelso.operations import sign_in
 
 _HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}")
@@ -23,18 +22,12 @@ class HostAddress:
   user: str | None = None
 
   def __post_init__(self) -> None:
-    match self.host:
-      case str() if _HOST.fullmatch(self.host):
-        pass
-      case _:
-        raise ValueError(f"{self.host!r} is not a valid host name")
-    match self.user:
-      case None:
-        pass
-      case str() if _USER.fullmatch(self.user):
-        pass
-      case _:
-        raise ValueError(f"{self.user!r} is not a valid user name")
+    if not isinstance(self.host, str) or not _HOST.fullmatch(self.host):
+      raise ValueError(f"{self.host!r} is not a valid host name")
+    if self.user is not None and (
+      not isinstance(self.user, str) or not _USER.fullmatch(self.user)
+    ):
+      raise ValueError(f"{self.user!r} is not a valid user name")
 
   def __str__(self) -> str:
     return f"{self.user}@{self.host}" if self.user else self.host
@@ -71,47 +64,42 @@ def answer(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
 
 
 def _accepts(request: dict[str, Any]) -> list[str]:
-  match request.get("accepts", []):
-    case list() as parts if all_text(parts):
-      return parts
-    case _:
-      raise ValueError("accepts must be a list of part names")
+  raw = request.get("accepts", [])
+  if not isinstance(raw, list) or not all(isinstance(part, str) for part in raw):
+    raise ValueError("accepts must be a list of part names")
+  return raw
 
 
 def _route(request: dict[str, Any]) -> str:
-  match request.get("route"):
-    case str() as route:
-      return route
-    case _:
-      raise ValueError("A sign-in request names the app's route")
+  route = request.get("route")
+  if not isinstance(route, str):
+    raise ValueError("A sign-in request names the app's route")
+  return route
 
 
 def _origin(request: dict[str, Any]) -> str | None:
-  match request.get("origin"):
-    case None:
-      return None
-    case str() as origin if origin.startswith(("https://", "http://")) and not any(
-      c in origin for c in ("\r", "\n", " ")
-    ):
-      return origin
-    case _:
-      raise ValueError("origin must be an http:// or https:// origin")
+  origin = request.get("origin")
+  if origin is None:
+    return None
+  if (
+    not isinstance(origin, str)
+    or not origin.startswith(("https://", "http://"))
+    or any(c in origin for c in ("\r", "\n", " "))
+  ):
+    raise ValueError("origin must be an http:// or https:// origin")
+  return origin
 
 
 def _target(request: dict[str, Any]) -> tuple[AppID, str | None]:
   app_session_id = request.get("app_session_id")
-  match app_session_id:
-    case None:
-      pass
-    case str() if _APP_SESSION_ID.fullmatch(app_session_id):
-      pass
-    case _:
-      raise ValueError("app_session_id is up to 64 letters, digits, - or _")
-  match request.get("app"):
-    case str() as app:
-      return AppID(app), app_session_id
-    case _:
-      raise ValueError("A sign-in request names the app")
+  if app_session_id is not None and not (
+    isinstance(app_session_id, str) and _APP_SESSION_ID.fullmatch(app_session_id)
+  ):
+    raise ValueError("app_session_id is up to 64 letters, digits, - or _")
+  app = request.get("app")
+  if not isinstance(app, str):
+    raise ValueError("A sign-in request names the app")
+  return AppID(app), app_session_id
 
 
 def ask_host(
@@ -148,25 +136,24 @@ def ask_host(
     answered = json.loads(result.stdout)
   except ValueError:
     answered = None
-  match answered:
-    case {"error": error}:
-      raise RuntimeError(f"{address}: {error}")
-    case dict():
-      return answered
-  if result.returncode == 127:
+  if not isinstance(answered, dict):
+    if result.returncode == 127:
+      raise RuntimeError(
+        f"kelso is not installed on {address.host}, or ssh cannot find it"
+      )
+    # argparse's status for a command it does not have.
+    if result.returncode == 2:
+      raise RuntimeError(
+        f"The kelso on {address.host} is too old to answer sign-in requests; "
+        f"update it there"
+      )
+    said = (result.stderr or result.stdout).strip().splitlines()
     raise RuntimeError(
-      f"kelso is not installed on {address.host}, or ssh cannot find it"
+      f"{address} did not answer as kelso does" + (f": {said[-1]}" if said else "")
     )
-  # argparse's status for a command it does not have.
-  if result.returncode == 2:
-    raise RuntimeError(
-      f"The kelso on {address.host} is too old to answer sign-in requests; "
-      f"update it there"
-    )
-  said = (result.stderr or result.stdout).strip().splitlines()
-  raise RuntimeError(
-    f"{address} did not answer as kelso does" + (f": {said[-1]}" if said else "")
-  )
+  if "error" in answered:
+    raise RuntimeError(f"{address}: {answered['error']}")
+  return answered
 
 
 def _ssh_failure(address: HostAddress, stderr: str) -> str:

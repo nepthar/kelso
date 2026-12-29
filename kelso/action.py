@@ -142,9 +142,8 @@ class Action:
     if self._token is not None:
       _running.reset(self._token)
       self._token = None
-    status = _status(exc)
-    detached = status == DETACHED
-    if status != ERROR:
+    detached = isinstance(exc, Detached)
+    if detached or _succeeded(exc):
       exc = None
     if self._stack is not None:
       self._stack.close()
@@ -172,7 +171,7 @@ class Action:
           self.log,
           self.verb,
           app_id=self.app,
-          status=status,
+          status=DETACHED if detached else OK if exc is None else ERROR,
           args=self.args,
           started=self._started,
           finished=datetime.now(UTC),
@@ -186,23 +185,16 @@ class Action:
 def _as_app_id(app: AppID | str | None) -> AppID | None:
   if not app:
     return None
-  match app:
-    case AppID():
-      return app
+  if isinstance(app, AppID):
+    return app
   try:
     return AppID(app)
   except ValueError:
     return None
 
 
-def _status(exc: BaseException | None) -> str:
-  match exc:
-    case Detached():
-      return DETACHED
-    case None | SystemExit(code=0 | None):
-      return OK
-    case _:
-      return ERROR
+def _succeeded(exc: BaseException | None) -> bool:
+  return exc is None or (isinstance(exc, SystemExit) and exc.code in (0, None))
 
 
 def _describe(exc: BaseException) -> str:

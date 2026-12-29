@@ -10,15 +10,12 @@ from kelso.lib.kelso import KelsoCtx
 def cli_action(
   ctx: KelsoCtx, verb: str, *, app: AppID | Collection[AppID] | None = None
 ) -> Action:
-  match app:
-    case None | AppID():
-      only = app
-    case _:
-      only = next(iter(app)) if len(app) == 1 else None
+  if app is not None and not isinstance(app, AppID):
+    app = next(iter(app)) if len(app) == 1 else None
   return Action(
     ctx,
     verb,
-    app=only,
+    app=app,
     echo=sys.stderr,
     echo_logs=False,
     capture_docker=not sys.stderr.isatty(),
