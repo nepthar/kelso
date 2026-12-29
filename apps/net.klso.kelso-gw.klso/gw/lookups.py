@@ -424,9 +424,27 @@ class Lookups:
       settled = not (found.get("problem") or found.get("error"))
       self._due[question] = now + (SETTLED_SECONDS if settled else UNSETTLED_SECONDS)
 
-  def expire(self) -> None:
-    """Makes every question due; the answers stay until they are asked again."""
-    self._due.clear()
+  def expire(self, domain: str = "") -> None:
+    """Makes every question due, or those of domain and the names under it; the
+    answers stay until they are asked again."""
+    for question in list(self._due):
+      if not domain or f".{question[1]}".endswith(f".{domain}"):
+        del self._due[question]
+
+  async def ca(self, status: dict) -> tuple[str, str, str]:
+    """As _ca, asking for the CA's name when a relay has not had it asked yet."""
+    question = ("issuer", status.get("acme_directory"))
+    if not any(self._ca(status)[::2]):
+      self._found[question] = await self._answer(question)
+    return self._ca(status)
+
+  async def public_caa(self, name: str) -> tuple[str, list[Property]]:
+    """climb, asked now and not kept."""
+    try:
+      async with asyncio.timeout(ANSWER_SECONDS):
+        return await climb(self._ask, name)
+    except TimeoutError as e:
+      raise Unread("no answer in time") from e
 
   def domain(self, status: dict, name: str, probe: str, relay: bool) -> dict:
     """What Settings shows for one domain."""

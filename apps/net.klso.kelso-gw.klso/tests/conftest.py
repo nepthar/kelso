@@ -1,5 +1,6 @@
 import asyncio
 import ipaddress
+import itertools
 import json
 import sys
 import time
@@ -108,6 +109,54 @@ class FakeDNS:
 
   def with_(self) -> dict:
     return {"ask": self.ask, "lan": self.lan_addresses, "identity": lambda _: CA}
+
+
+class FakeCloudflare:
+  """The zones, record list and batch of its API, as its docs describe them."""
+
+  def __init__(self, zones=("example.com",)):
+    self.zones = zones
+    # By record id: its name and what it says.
+    self.records: dict[str, tuple[str, lookups.Property]] = {}
+    self.refuses: tuple[int, int, str] | None = None
+    self.batches: list[dict] = []
+    self._ids = itertools.count(1)
+
+  def put(self, name, value, tag="issue", flags=0) -> str:
+    record = f"r{next(self._ids)}"
+    self.records[record] = (name, lookups.Property(flags, tag, value))
+    return record
+
+  def says(self) -> list[str]:
+    return sorted(f"{name} {says}" for name, says in self.records.values())
+
+  def transport(self, method, path, token, body):
+    if self.refuses:
+      status, code, message = self.refuses
+      errors = [{"code": code, "message": message}]
+      return status, json.dumps({"success": False, "errors": errors, "result": None})
+    where, _, query = path.partition("?")
+    asked = {key: found for key, [found] in parse_qs(query).items()}
+    match method, where.strip("/").split("/"):
+      case "GET", ["zones"]:
+        result = [{"id": f"z-{z}", "name": z} for z in self.zones if z == asked["name"]]
+      case "GET", ["zones", _, "dns_records"]:
+        result = [
+          {"id": record, "type": "CAA", "name": name, "data": says._asdict()}
+          for record, (name, says) in self.records.items()
+          if name == asked["name"] and asked["type"] == "CAA"
+        ]
+      case "POST", ["zones", _, "dns_records", "batch"]:
+        self.batches.append(body)
+        for gone in body.get("deletes", []):
+          del self.records[gone["id"]]
+        for new in body.get("patches", []):
+          name, _ = self.records[new["id"]]
+          self.records[new["id"]] = (name, lookups.Property(**new["data"]))
+        for new in body.get("posts", []):
+          self.put(new["name"], **new["data"])
+        result = {}
+    return 200, json.dumps({"success": True, "errors": [], "result": result})
 
 
 def look(gw) -> None:
@@ -247,7 +296,12 @@ def fake_dns():
 
 
 @pytest.fixture
-def gateway(tmp_path, fake_frontend, fake_dns):
+def fake_cloudflare():
+  return FakeCloudflare()
+
+
+@pytest.fixture
+def gateway(tmp_path, fake_frontend, fake_dns, fake_cloudflare):
   cfg = Config(
     data_dir=tmp_path,
     api_token="test-api-token",
@@ -262,6 +316,7 @@ def gateway(tmp_path, fake_frontend, fake_dns):
     kelsod_transport=default_kelsod,
     frontend_transport=fake_frontend,
     lookups_with=fake_dns.with_(),
+    cloudflare_transport=fake_cloudflare.transport,
   )
   gw.store.put_domain("example.com", DNS_TOKEN)
   gw.store.set_host_token(cfg.api_token)
