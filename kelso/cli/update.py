@@ -1,5 +1,6 @@
 import argparse
 import logging
+from contextlib import nullcontext
 
 from kelso.cli.action import cli_action
 from kelso.cli.batch import each, finish, resolve_apps
@@ -70,7 +71,6 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
       if not args.all:
         raise
       problems.append(f"{app}: {error}")
-      logger.error("%s: %s", app, error)
   batch = len(apps) > 1
   for spec in specs.values():
     if not review(spec, ctx, human_yes=args.human_yes, batch=batch):
@@ -88,7 +88,9 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     print(result.summary(app))
     return False
 
-  with cli_action(ctx, "update", app=apps[0] if len(apps) == 1 else None):
+  with cli_action(ctx, "update", app=apps) if specs else nullcontext():
+    for problem in problems:
+      logger.error("%s", problem)
     if specs:
       problems += each(ctx, specs, act)
     finish(problems, len(apps))

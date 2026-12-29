@@ -6,7 +6,7 @@ from typing import IO
 
 from kelso.lib.docker import DOCKER
 
-logger = getLogger("kelso.lifecycle.rootfs")
+logger = getLogger("kelso.rootfs")
 
 ROOTFS_IMAGE = "alpine:3.22"
 

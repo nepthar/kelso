@@ -16,7 +16,7 @@ from kelso.cli.ps import status_word
 from kelso.lib import views
 from kelso.lib.access import access_view
 from kelso.lib.app_inventory import CatalogEntry
-from kelso.lib.apps import AppID, read_last_app_action
+from kelso.lib.apps import AppID, read_app_status
 from kelso.lib.backup import backup_health
 from kelso.lib.bundle import is_pathlike, load_bundle
 from kelso.lib.doctor import diagnose, run_problem
@@ -287,7 +287,7 @@ def _one_app(target: _Target, ctx: KelsoCtx, *, as_json: bool, full: bool) -> No
     if facts is None:
       state = ctx.run_state(app)
       containers, running = state.containers, state.running_count
-      last_action = read_last_app_action(app, ctx)
+      last_action = read_app_status(app, ctx)
     else:
       containers = facts.observation.containers
       running = facts.observation.running_count

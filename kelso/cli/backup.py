@@ -113,7 +113,7 @@ def run_status(args: argparse.Namespace, ctx: KelsoCtx) -> None:
 
 def run_run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   apps = [ctx.resolve_app_id(name) for name in args.apps] or None
-  with cli_action(ctx, "backup", app=apps[0] if apps and len(apps) == 1 else None):
+  with cli_action(ctx, "backup", app=apps):
     result = backup_ops.run_backups(ctx, reason=MANUAL, apps=apps)
     if result is None:
       return

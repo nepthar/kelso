@@ -18,7 +18,7 @@ import kelso.lib.git
 import kelso.lib.service
 import kelso.operations.run
 from kelso.lib import activity, recovery
-from kelso.lib.apps import AppID, read_app_actions, read_last_app_action
+from kelso.lib.apps import AppID, read_app_status, read_app_statuses
 from kelso.lib.bundle import scan_bundles
 from kelso.lib.config import VAR_DIRS, VOLUME_KINDS, load_config, load_config_file
 from kelso.lib.docker import DockerError, DockerReturn
@@ -1464,7 +1464,7 @@ def test_an_unreachable_gateway_provider_does_not_stop_a_start(
 
   assert ["compose", "up", "-d"] in docker_calls
   assert provider.registered == []
-  assert read_last_app_action(app, ctx) == "started"
+  assert read_app_status(app, ctx) == "started"
   assert ctx.app_store(app).get_meta(ROUTES_UNPUBLISHED) == "no answer"
 
   shown = kelso_env.run("status", app)
@@ -1998,7 +1998,7 @@ def test_last_action_is_read_in_one_pass(kelso_env):
   assert kelso_env.run("start", "routes-demo").returncode == 0
 
   ctx = KelsoCtx(load_config_file(kelso_env.config))
-  assert {k: v[1] for k, v in read_app_actions(ctx).items()} == {
+  assert {k: v[1] for k, v in read_app_statuses(ctx).items()} == {
     "ports-demo": "started",
     "routes-demo": "started",
   }
@@ -2013,13 +2013,13 @@ def test_removal_is_recorded_when_an_app_is_removed(kelso_env):
   assert kelso_env.run("start", app_id).returncode == 0
 
   ctx = KelsoCtx(load_config_file(kelso_env.config))
-  assert read_last_app_action(app_id, ctx) == "started"
+  assert read_app_status(app_id, ctx) == "started"
 
   kelso_env.run("stop", app_id)
   assert kelso_env.run("rm", "--purge", app_id, "-y").returncode == 0
 
   assert not (kelso_env.run_root / app_id).exists()
-  assert read_last_app_action(app_id, ctx) == "purged"
+  assert read_app_status(app_id, ctx) == "purged"
   assert f"apps/{app_id}/status" in ctx.activity_log.load()
 
 
@@ -2289,7 +2289,7 @@ def test_each_removal_records_what_it_did(kelso_env):
     assert kelso_env.run("stop", BASIC).returncode == 0
     (kelso_env.volumes_root / "temp" / BASIC / "cache" / "junk").write_text("x")
     assert kelso_env.run(*argv).returncode == 0, argv
-    assert read_last_app_action(BASIC, ctx) == action
+    assert read_app_status(BASIC, ctx) == action
 
 
 def test_unload_confirmation_says_what_it_keeps(kelso_env):

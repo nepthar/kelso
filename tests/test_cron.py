@@ -136,7 +136,18 @@ def test_a_stopped_apps_job_is_listed_as_skipped_and_not_run(kelso_env):
 
 
 @pytest.mark.parametrize("command", [("cron", "tick"), ("system", "cmd", "cron-tick")])
-def test_a_tick_runs_a_due_job_and_records_it(kelso_env, command):
+def test_a_tick_runs_a_due_job_and_records_it(kelso_env, command, monkeypatch):
+  import logging
+
+  from kelso import cron
+
+  original = cron.run_command
+
+  def announce(*args):
+    logging.getLogger("kelso.cron").info("Starting due command")
+    return original(*args)
+
+  monkeypatch.setattr(cron, "run_command", announce)
   a_cron_app(kelso_env)
   assert kelso_env.run("start", APP).returncode == 0
   last_ran_long_ago()
@@ -145,6 +156,7 @@ def test_a_tick_runs_a_due_job_and_records_it(kelso_env, command):
   assert ticked.returncode == 0, ticked.stderr
   if command[0] == "cron":
     assert ticked.stdout == f"Ran {APP} every-minute\n"
+  assert ticked.stderr.count("Starting due command") == 1
   assert not activity.list_runs(ctx(), verb="cron-tick")
 
   calls = [json.loads(line)["args"] for line in kelso_env.docker_log.open()]
@@ -154,6 +166,7 @@ def test_a_tick_runs_a_due_job_and_records_it(kelso_env, command):
   assert run["args"] == {"job": "every-minute", "command": "hello"}
   assert run["status"] == "ok"
   assert run["started_by"] == "cli"
+  assert activity.read_run_log(ctx(), run["log"]).count("Starting due command") == 1
 
   # Ran just now, so the next run is under a minute away rather than due.
   [row] = listed(kelso_env)

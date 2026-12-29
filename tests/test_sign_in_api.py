@@ -596,6 +596,10 @@ def test_accounts_validates_output_and_handles_stopped_or_failing_command(
   browser = sign_in_lib.route_browser(spec, "main")
   with pytest.raises(RuntimeError, match="invalid account"):
     sign_in_lib.read_accounts(spec, browser, ctx)
+  bad = client.post(
+    "/sign-in", json={"do": "accounts", "app": DYNAMIC, "route": "main"}
+  )
+  assert bad.status_code == 502 and "invalid account" in bad.json()["error"]
 
   _ok(dynamic, "stop", DYNAMIC)
   stopped = client.post(

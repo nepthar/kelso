@@ -51,5 +51,5 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
       print(f"Restarted {app}")
     return result.was_running
 
-  with cli_action(ctx, "reload", app=apps[0] if len(apps) == 1 else None):
+  with cli_action(ctx, "reload", app=apps):
     finish(each(ctx, apps, act, wait=DEFAULT_WAIT), len(apps))

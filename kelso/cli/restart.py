@@ -28,5 +28,5 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
       print(f"  {url}")
     return True
 
-  with cli_action(ctx, "restart", app=apps[0] if len(apps) == 1 else None):
+  with cli_action(ctx, "restart", app=apps):
     finish(each(ctx, apps, act, wait=DEFAULT_WAIT), len(apps))

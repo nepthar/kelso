@@ -25,7 +25,7 @@ from kelso.operations.restore import restore, restore_plan
 from kelso.operations.rm import PURGE, removal_plan, rm
 from kelso.operations.run import stop
 
-logger = getLogger("kelso.lifecycle.recover")
+logger = getLogger("kelso.operations.recover")
 
 
 def held_apps(ctx: KelsoCtx) -> list[AppID]:

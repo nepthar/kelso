@@ -39,7 +39,6 @@ ERROR = "error"
 DETACHED = "detached"
 RUNNING = "running"
 KILLED = "killed"
-DETACH_NOTE = "\n[kelso] detaching from running activity after 5 minutes\n"
 
 # Runs recorded before `started_by` existed read back as "".
 BY_KELSOD = "kelsod"

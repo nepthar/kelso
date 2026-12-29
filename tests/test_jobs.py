@@ -25,7 +25,6 @@ class SleepJob(Job):
 
   def run(self, ctx) -> None:
     logger.info("Hello, %s! Sleeping for %s seconds...", self.say_name, self.seconds)
-    self.subprocess(["sleep", str(self.seconds)])
     logger.info("Done sleeping for %s seconds!", self.seconds)
 
 
@@ -90,38 +89,6 @@ def test_unknown_argument_is_refused_before_run(ctx):
 def test_missing_seconds_is_refused(ctx):
   with pytest.raises(ValueError, match="requires argument 'seconds'"):
     SleepJob.call({}, ctx, started_by="test")
-
-
-def test_failed_subprocess_files_an_error_log(ctx):
-  class FailJob(SleepJob):
-    def run(self, ctx) -> None:
-      self.subprocess(["false"])
-
-  with pytest.raises(RuntimeError, match="exited with status"):
-    FailJob.call({"seconds": "0"}, ctx, started_by="test")
-
-  runs = activity.list_runs(ctx)
-  assert len(runs) == 1
-  assert runs[0]["status"] == "error"
-  body = (ctx.config.activity_root / runs[0]["log"]).read_text()
-  assert "— error" in body
-  assert "exited with status" in body
-
-
-def test_json_subprocess_is_captured_not_streamed(ctx):
-  class JsonJob(Job):
-    name = "json-probe"
-
-    def init(self, ctx, kwargs: dict[str, str]) -> None:
-      pass
-
-    def run(self, ctx) -> None:
-      data = self.subprocess(["echo", '{"a": 1}'], parse_json=True)
-      assert data == {"a": 1}
-
-  job = JsonJob.call({}, ctx, started_by="test")
-  assert job.state == DONE
-  assert '{"a": 1}' not in _log_text(ctx, job)
 
 
 def test_as_dict_carries_no_output(ctx):

@@ -53,7 +53,13 @@ def _run(run: CronRun, ctx: KelsoCtx, echo: TextIO | None, started_by: str) -> N
       ctx.activity_log.write(f"apps/{run.app_id}/cron/{run.name}", _stamp())
     args = {"job": run.name, "command": run.command}
     with Action(
-      ctx, "cron", app=run.app_id, args=args, echo=echo, started_by=started_by
+      ctx,
+      "cron",
+      app=run.app_id,
+      args=args,
+      echo=echo,
+      echo_logs=False,
+      started_by=started_by,
     ):
       code = run_command(run.app_id, run.command, shlex.split(run.args), ctx)
       if code != 0:

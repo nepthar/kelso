@@ -17,7 +17,7 @@ from kelso.lib.store import ROUTES_UNPUBLISHED
 from kelso.operations.backup import backup_app
 from kelso.operations.load import materialize
 
-logger = getLogger("kelso.lifecycle.restore")
+logger = getLogger("kelso.operations.restore")
 
 
 @dataclass(frozen=True)

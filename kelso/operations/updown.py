@@ -19,7 +19,7 @@ from kelso.lib.spec import AppSpec
 from kelso.lib.store import STOPPED_BY_OPERATOR
 from kelso.operations.run import start, stop
 
-logger = getLogger("kelso.lifecycle.updown")
+logger = getLogger("kelso.operations.updown")
 
 DEFAULT_WAIT = 60
 SETTLE = 10

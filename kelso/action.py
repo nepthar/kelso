@@ -1,20 +1,16 @@
 from __future__ import annotations
 
 import io
-import json
 import logging
-import os
-import subprocess
 import threading
 import time
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar, Token
 from datetime import UTC, datetime
-from typing import Any, TextIO
+from typing import TextIO
 
 from kelso.lib.activity import (
-  DETACH_NOTE,
   DETACHED,
   ERROR,
   OK,
@@ -28,6 +24,7 @@ from kelso.lib.docker import sink_output
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.util import strip_terminal_codes
 
+DETACH_NOTE = "\n[kelso] detaching from running activity after 5 minutes\n"
 logger = logging.getLogger("kelso.action")
 _running: ContextVar[Action | None] = ContextVar("activity", default=None)
 
@@ -129,8 +126,10 @@ class Action:
       self.ctx.config.activity_root / self.log, "a", encoding="utf-8", buffering=1
     )
     self._sink = _Sink(self._file, self.echo)
-    logs = self._sink if self.echo_logs else _Sink(self._file)
     self._stack = ExitStack()
+    logs = (
+      self._sink if self.echo_logs else self._stack.enter_context(_Sink(self._file))
+    )
     self._stack.enter_context(_capture_kelso_logging(self, logs))
     if self.capture_docker:
       self._stack.enter_context(sink_output(self._sink))
@@ -181,55 +180,6 @@ class Action:
       except Exception:  # noqa: BLE001 - a log failure must not hide the block's own error
         logger.exception("could not record activity for `%s`", self.verb)
     return detached
-
-  def write(self, text: str) -> None:
-    if self._sink is None:
-      raise RuntimeError(f"{self.verb} activity is not running")
-    self._sink.write(text)
-
-  def subprocess(
-    self,
-    cmd: list[str],
-    *,
-    parse_json: bool = False,
-    env: dict[str, str] | None = None,
-    cwd: str | os.PathLike[str] | None = None,
-  ) -> Any:
-    if self._sink is None:
-      raise RuntimeError(f"{self.verb} activity is not running")
-    run_env = {**os.environ, **env} if env else None
-    if parse_json:
-      result = subprocess.run(cmd, capture_output=True, text=True, env=run_env, cwd=cwd)
-      if result.returncode != 0:
-        detail = (result.stderr or result.stdout).strip()
-        raise RuntimeError(
-          f"Command {cmd[0]!r} exited with status {result.returncode}"
-          + (f": {detail}" if detail else "")
-        )
-      try:
-        return json.loads(result.stdout)
-      except ValueError as e:
-        raise RuntimeError(f"Command {cmd[0]!r} did not return JSON: {e}") from e
-
-    proc = subprocess.Popen(
-      cmd,
-      cwd=cwd,
-      stdout=subprocess.PIPE,
-      stderr=subprocess.STDOUT,
-      text=True,
-      env=run_env,
-    )
-    stdout = proc.stdout
-    assert stdout is not None
-    try:
-      for line in iter(stdout.readline, ""):
-        self._sink.write(line)
-    finally:
-      stdout.close()
-      code = proc.wait()
-    if code != 0:
-      raise RuntimeError(f"Command {cmd[0]!r} exited with status {code}")
-    return None
 
 
 def _as_app_id(app: AppID | str | None) -> AppID | None:

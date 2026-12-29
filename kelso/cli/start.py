@@ -99,6 +99,6 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     print(location_receipt(result.spec, result.run_data, ctx))
     return True
 
-  with cli_action(ctx, "start", app=None if batch else next(iter(targets))):
+  with cli_action(ctx, "start", app=targets):
     problems = each(ctx, targets, act, wait=args.timeout, specs=unloaded)
     finish(problems, len(targets))

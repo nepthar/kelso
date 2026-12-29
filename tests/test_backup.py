@@ -6,7 +6,7 @@ import pytest
 import yaml
 
 from kelso.lib import backup as backup_lib
-from kelso.lib.apps import AppID, read_last_app_action
+from kelso.lib.apps import AppID, read_app_status
 from kelso.lib.backup import Backup, BackupKeep, expired, next_backup_at
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
@@ -289,7 +289,7 @@ def test_restore_rebuilds_a_removed_app(kelso_env):
     "127.0.0.1:41000:8080",
     "127.0.0.1:9000:80",
   ]
-  assert read_last_app_action(app_id, _ctx(kelso_env)) == "restored"
+  assert read_app_status(app_id, _ctx(kelso_env)) == "restored"
   assert kelso_env.run("start", app_id).returncode == 0
 
 

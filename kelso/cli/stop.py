@@ -24,5 +24,5 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     stop(app, ctx, keep_stopped=True)
     return False
 
-  with cli_action(ctx, "stop", app=apps[0] if len(apps) == 1 else None):
+  with cli_action(ctx, "stop", app=apps):
     finish(each(ctx, apps, act, reverse=True), len(apps))
