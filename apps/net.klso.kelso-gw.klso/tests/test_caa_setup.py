@@ -1,4 +1,5 @@
 import asyncio
+import http.client
 import json
 import re
 
@@ -104,7 +105,8 @@ def test_an_earlier_installs_record_is_changed_in_place(ready, fake_cloudflare):
   assert acts(shown) == ["Change"] and "acct/old" in shown.text
   confirm(ready, shown)
   data = {"flags": 0, "tag": "issue", "value": GOOD_CAA}
-  assert fake_cloudflare.batches == [{"patches": [{"id": record, "data": data}]}]
+  patch = {"id": record, "type": "CAA", "name": "example.com", "data": data}
+  assert fake_cloudflare.batches == [{"patches": [patch]}]
 
 
 def test_records_for_other_cas_go_and_the_rest_stay(ready, fake_cloudflare):
@@ -202,18 +204,31 @@ def test_what_cloudflare_refuses_is_shown(ready, fake_cloudflare, refuses, want)
 
 
 def test_a_token_that_reaches_no_zone_is_said(ready, fake_cloudflare):
+  fake_cloudflare.zones = ("Example.com",)
+  assert ready.get(PAGE).status_code == 200
   fake_cloudflare.zones = ()
   refused = ready.get(PAGE)
   assert refused.status_code == 502
   assert "no active Cloudflare zone holding example.com" in refused.text
 
 
-def test_an_unreachable_cloudflare_and_a_malformed_token_are_said():
+@pytest.mark.parametrize(
+  "problem, said",
+  [
+    (TimeoutError("timed out"), "timed out"),
+    (http.client.BadStatusLine("nonsense"), "nonsense"),
+    (http.client.IncompleteRead(b"half"), "IncompleteRead"),
+  ],
+)
+def test_an_unreachable_cloudflare_is_said(problem, said):
   def down(*_):
-    raise TimeoutError("timed out")
+    raise problem
 
-  with pytest.raises(cloudflare.Failed, match="could not be reached: timed out"):
+  with pytest.raises(cloudflare.Failed, match=f"could not be reached: .*{said}"):
     asyncio.run(cloudflare.Cloudflare("t", down).zone("example.com"))
+
+
+def test_a_malformed_token_is_said_without_it():
   # http.client checks the header before it connects.
   bad = cloudflare.Cloudflare("secret\ntoken")
   with pytest.raises(cloudflare.Failed) as failed:

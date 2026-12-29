@@ -131,15 +131,23 @@ class FakeCloudflare:
     return sorted(f"{name} {says}" for name, says in self.records.values())
 
   def transport(self, method, path, token, body):
-    if self.refuses:
-      status, code, message = self.refuses
+    body = body or {}
+    # Stricter than its docs, which make type and name optional in a patch.
+    refuses = self.refuses
+    for new in body.get("patches", []) + body.get("posts", []):
+      if new.get("type") != "CAA" or not new.get("name") or not new.get("data"):
+        refuses = (400, 9000, "A record lacks its type, name or data")
+    if refuses:
+      status, code, message = refuses
       errors = [{"code": code, "message": message}]
       return status, json.dumps({"success": False, "errors": errors, "result": None})
     where, _, query = path.partition("?")
     asked = {key: found for key, [found] in parse_qs(query).items()}
     match method, where.strip("/").split("/"):
       case "GET", ["zones"]:
-        result = [{"id": f"z-{z}", "name": z} for z in self.zones if z == asked["name"]]
+        result = [
+          {"id": f"z-{z}", "name": z} for z in self.zones if z.lower() == asked["name"]
+        ]
       case "GET", ["zones", _, "dns_records"]:
         result = [
           {"id": record, "type": "CAA", "name": name, "data": says._asdict()}

@@ -3,6 +3,7 @@ https://developers.cloudflare.com/api/resources/dns/subresources/records/
 """
 
 import asyncio
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -46,7 +47,8 @@ def transport(method: str, path: str, token: str, body: dict | None):
     with urllib.request.urlopen(request, timeout=SECONDS) as response:
       return response.status, response.read(1 << 20)
   except urllib.error.HTTPError as e:
-    return e.code, e.read(1 << 20)
+    with e:
+      return e.code, e.read(1 << 20)
 
 
 class Cloudflare:
@@ -58,7 +60,7 @@ class Cloudflare:
       status, raw = await asyncio.to_thread(
         self._transport, method, path, self._token, body
       )
-    except OSError as e:
+    except (OSError, http.client.HTTPException) as e:
       raise Failed(f"Cloudflare could not be reached: {e or type(e).__name__}") from e
     except ValueError:
       # Its text quotes the header, and so the token.
@@ -84,7 +86,7 @@ class Cloudflare:
     while "." in name:
       query = urlencode({"name": name, "status": "active"})
       for found in (await self._call("GET", f"/zones?{query}"))["result"]:
-        if found["name"] == name:
+        if found["name"].lower() == name:
           return Zone(found["id"], name)
       name = name.partition(".")[2]
     raise Failed(
@@ -117,11 +119,11 @@ class Cloudflare:
     remove: list[str],
   ) -> None:
     """All of it or none: Cloudflare runs a batch in one transaction."""
-    data = ours._asdict()
+    record = {"type": "CAA", "name": domain, "data": ours._asdict()}
     batch = {
       "deletes": [{"id": record} for record in remove],
-      "patches": [{"id": change, "data": data}] if change else [],
-      "posts": [{"type": "CAA", "name": domain, "ttl": 1, "data": data}] if add else [],
+      "patches": [{"id": change, **record}] if change else [],
+      "posts": [{"ttl": 1, **record}] if add else [],
     }
     await self._call(
       "POST",
