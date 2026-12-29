@@ -76,6 +76,12 @@ func TestTokenChangeRetries(t *testing.T) {
 	if got := problems(); got != "|another failure" {
 		t.Errorf("after example.com's token changed: %q", got)
 	}
+	// The attempt writes to storage, which the test removes when it returns.
+	testkit.Eventually(t, "the new attempt to end", func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		return !c.managed["*.example.com"].running
+	})
 }
 
 // flakyIssuer is a CA that fails for some names, and answers when let.
