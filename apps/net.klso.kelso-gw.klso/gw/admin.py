@@ -5,7 +5,6 @@ import ipaddress
 import logging
 import math
 import re
-import secrets
 import time
 from datetime import datetime
 from typing import Literal, NamedTuple
@@ -926,7 +925,7 @@ def build_admin(gw) -> FastAPI:
   async def admin_domain_accounts(request: Request):
     return _domain_accounts_page(request)
 
-  def _domain_account_page(request, aid, error="", status=200, new_password=""):
+  def _domain_account_page(request, aid, error="", status=200, password_link=""):
     domain_account = store.domain_account(aid)
     if not domain_account:
       return _domain_accounts_page(
@@ -945,7 +944,8 @@ def build_admin(gw) -> FastAPI:
       anyone=[row for row in gw.grant_view.rows(None) if row.editable],
       targets=_targets(routes.loaded()),
       browsers=store.domain_account_sessions(aid),
-      new_password=new_password,
+      password_link=password_link,
+      link_expires=store.password_link_expires(aid),
     )
 
   def _anyone_page(request, error="", status=200):
@@ -967,39 +967,52 @@ def build_admin(gw) -> FastAPI:
 
   @admin.get(ACCOUNTS + "/{aid}")
   async def admin_domain_account(request: Request, aid: int):
-    return _domain_account_page(request, aid, new_password=_shown_once(request))
+    return _domain_account_page(request, aid, password_link=_shown_once(request))
 
   def _did(what, aid, *more):
     found = store.domain_account(aid)
     name = found["username"] if found else aid
     log.info("admin %s domain_account=%s%s", what, name, "".join(f" {m}" for m in more))
 
+  def _needs_sign_in_host() -> None:
+    if not gw.auth_host:
+      raise ValueError(
+        "Add a domain on Settings first: people set their password on its sign-in host."
+      )
+
+  def _show_password_link(request, aid) -> RedirectResponse:
+    link = f"{apps.origin(gw.auth_host)}/set-password?token="
+    link += store.new_password_link(aid)
+    _did("issued a set password link for", aid)
+    return _show_once(request, f"{ACCOUNTS}/{aid}", link)
+
   @admin.post(ACCOUNTS)
   async def add_domain_account(
     request: Request, username: str = Form(""), name: str = Form("")
   ):
     username, name = username.strip().lower(), name.strip()
-    password = secrets.token_urlsafe(9)
     try:
+      _needs_sign_in_host()
       if not USERNAME.fullmatch(username):
         raise ValueError(
           "A username is up to 32 lowercase letters, digits, dots, dashes or _."
         )
-      aid = await store.add_domain_account(username, name[:100], password)
+      aid = await store.add_domain_account(username, name[:100])
     except ValueError as e:
       form = {"username": username, "name": name}
       return _domain_accounts_page(request, str(e), 400, add=form)
     _did("added", aid)
-    return _show_once(request, f"{ACCOUNTS}/{aid}", password)
+    return _show_password_link(request, aid)
 
   @admin.post(ACCOUNTS + "/{aid}/password")
   async def reset_password(request: Request, aid: int):
     if not store.domain_account(aid):
       return _domain_account_page(request, aid)
-    password = secrets.token_urlsafe(9)
-    await store.set_password(aid, password)
-    _did("reset the password of", aid)
-    return _show_once(request, f"{ACCOUNTS}/{aid}", password)
+    try:
+      _needs_sign_in_host()
+    except ValueError as e:
+      return _domain_account_page(request, aid, str(e), 400)
+    return _show_password_link(request, aid)
 
   @admin.post(ACCOUNTS + "/{aid}/active")
   async def set_active(aid: int, active: int = Form(), back: str = Form("")):

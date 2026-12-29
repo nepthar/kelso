@@ -147,7 +147,9 @@ def test_kelsod_refusing_a_sign_in_is_a_refusal_not_a_failure(
   assert saved.count("app_account") == 1 and "admin" in saved
   gateway.metrics._auth_log = None
   page = " ".join(admin.get("/admin/status/now").text.split())
-  assert "kitchen tried to open mealie as <code>family</code>, but mealie refused" in page
+  assert (
+    "kitchen tried to open mealie as <code>family</code>, but mealie refused" in page
+  )
   assert "the account: no such account" in page and "exist" not in page
 
 
@@ -293,7 +295,7 @@ def test_origin_check(gateway, visitor):
   forms = [
     r.path for r in gateway.visitor.routes if "POST" in getattr(r, "methods", ())
   ]
-  assert len(forms) == 5
+  assert len(forms) == 6
   for path in forms:
     url = AUTH + re.sub(r"\{[^}]+\}", "1", path)
     for origin in ("https://evil.example.com", None):

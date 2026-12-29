@@ -38,7 +38,7 @@
       <span class="suffix"><input id="add-username" name="username" value="{{ add.username if add else '' }}" placeholder="johnny" autocapitalize="none" autocomplete="off" required autofocus>{% if sign_in_domain %}@{{ sign_in_domain }}{% endif %}</span></div>
     <div class="field-row-stacked"><label for="add-name">Name</label>
       <input id="add-name" name="name" value="{{ add.name if add else '' }}" placeholder="Johnny Parker" autocomplete="off">
-      <span class="sub">Its password is made for you and shown once, on the next page.</span></div>
+      <span class="sub">The next page gives you a link to send them. They choose their own password with it, within 24 hours.</span></div>
   </div>
   <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default">Add</button></div>
   </form>

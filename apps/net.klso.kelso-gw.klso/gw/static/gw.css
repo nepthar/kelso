@@ -15,7 +15,7 @@ a.sub, a.sub:visited { color: var(--ink-3); }
 .status { text-decoration: none; }
 /* One click selects the whole key, ready to copy. */
 code.select-all { user-select: all; }
-.new-password { font-size: 18px; }
+.password-link { overflow-wrap: anywhere; }
 
 /* --- cards and tables ----------------------------------------------------- */
 /* A card's buttons, under its table. */

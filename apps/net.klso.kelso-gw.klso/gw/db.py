@@ -27,6 +27,7 @@ DEFAULTS = {
 }
 ADMIN_SECONDS = 12 * 3600
 KEEP = 30 * 86400
+PASSWORD_LINK_SECONDS = 24 * 3600
 
 # Negative cache_size is KiB (16 MB); mmap_size is bytes (64 MB). Both must fit
 # under the manifest's mem_limit.
@@ -431,13 +432,14 @@ class Store:
 
   def domain_account(self, aid):
     return self.one(
-      "SELECT id, username, name, email, active, created FROM domain_accounts"
-      " WHERE id = ?",
+      "SELECT id, username, name, email, active, created, hash = x'' AS no_password"
+      " FROM domain_accounts WHERE id = ?",
       aid,
     )
 
-  async def add_domain_account(self, username, name, password):
-    salt, hashed = await _hash(password)
+  async def add_domain_account(self, username, name, password=None):
+    """No password: no one can sign in to it until a link sets one."""
+    salt, hashed = (b"", b"") if password is None else await _hash(password)
     if self.one("SELECT 1 FROM domain_accounts WHERE username = ?", username):
       raise ValueError(f"There is already a domain account named {username}.")
     cur = self._conn.execute(
@@ -466,15 +468,48 @@ class Store:
       "UPDATE domain_accounts SET name = ?, email = ? WHERE id = ?", name, email, aid
     )
 
-  # `keep` is the session of a visitor changing their own password. False, with
-  # nothing changed, if it ended meanwhile, as an admin's reset ends it.
-  async def set_password(self, aid, password, keep=None) -> bool:
+  def new_password_link(self, aid) -> str:
+    """Ends the account's earlier link."""
+    token = secrets.token_urlsafe(32)
+    self.q(
+      "INSERT OR REPLACE INTO password_links (account, token_hash, expires)"
+      " VALUES (?, ?, ?)",
+      aid,
+      digest(token),
+      time.time() + PASSWORD_LINK_SECONDS,
+    )
+    return token
+
+  def password_link_account(self, token):
+    return self.one(
+      "SELECT d.id, d.username FROM password_links l"
+      " JOIN domain_accounts d ON d.id = l.account"
+      " WHERE l.token_hash = ? AND l.expires > ?",
+      digest(token),
+      time.time(),
+    )
+
+  def password_link_expires(self, aid) -> float | None:
+    row = self.one(
+      "SELECT expires FROM password_links WHERE account = ? AND expires > ?",
+      aid,
+      time.time(),
+    )
+    return row and row["expires"]
+
+  # `keep` is the session of a visitor changing their own password, `link` the
+  # token of the link that sets it. False, with nothing changed, if either ended
+  # meanwhile.
+  async def set_password(self, aid, password, keep=None, link=None) -> bool:
     salt, hashed = await _hash(password)
     with self._tx():
       if keep and not self.one(
         "SELECT 1 FROM visitor_sessions WHERE cookie_hash = ?", keep["cookie_hash"]
       ):
         return False
+      if link and not self.password_link_account(link):
+        return False
+      self.q("DELETE FROM password_links WHERE account = ?", aid)
       self.q(
         "UPDATE domain_accounts SET salt = ?, hash = ? WHERE id = ?", salt, hashed, aid
       )

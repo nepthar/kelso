@@ -365,14 +365,17 @@ Settings and Manual under **Advanced**.
   links to the domain account. See [how requests are checked](../../docs/sign-in.md#how-a-request-gets-in).
 - **People**: every domain account, with an Enabled switch and delete. A
   deactivated one is signed out everywhere and cannot sign in; its grants are
-  kept. An account's own page has its owner, a button that makes a new
-  password and shows it once, and two tables. **Account Access** shows the apps,
+  kept. An account's own page has its owner, a Reset password button,
+  and two tables. **Account Access** shows the apps,
   networks and linked accounts for that person. **Group Access** shows what
   everyone can use. Select a status to see details for that grant.
   Its status is `ok`, `warning` when a stronger grant overrules it or it waits
   for a switch, or `alert` when it cannot do what it says. **Manage access for everyone**
-  below the list opens the grants that cover everyone. A new domain account's first
-  password is made the same way.
+  below the list opens the grants that cover everyone. Adding an
+  account, or Reset password, shows a **Set password** link once. Send it to the
+  person privately: they choose their own password with it, which you never see.
+  A link works once, for 24 hours, and a newer one ends it. Until it is used, an
+  old password still works; using it signs the account out everywhere.
 - **Settings**: the welcome message, how long a visitor stays signed in, how
   long a lockdown lasts, tokens, the relay and its CAA record, web gateways, and the ACME account the
   certificates are issued to.
@@ -477,7 +480,7 @@ Signing out there signs that browser out of every app on the domain.
 
 **Per-address limits**, fixed in the code, slow one noisy client (an IPv6
 address counts by its `/64`), each minute: 5 wrong
-domain account passwords, 5 wrong admin passwords, and 20
+domain account passwords or dead password links, 5 wrong admin passwords, and 20
 requests to login paths and tokens an app's `check` refuses, together. While
 an address is over a limit, even its right answer of that kind is refused; on
 a login path or a check the answer is `429` with no body. Addresses are

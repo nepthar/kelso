@@ -1,5 +1,6 @@
 import asyncio
 import re
+import time
 
 import db
 import pytest
@@ -206,6 +207,10 @@ def test_forms_from_another_site_are_refused(gateway, visitor):
     "/domain-sign-in": {"username": "johnny", "password": PASSWORD},
     "/own/profile": {"name": "Mallory"},
     "/own/password": {"current": PASSWORD, "password": "a" * 9},
+    "/set-password": {
+      "token": gateway.store.new_password_link(uid),
+      "password": "a" * 9,
+    },
     f"/own/sessions/{session['id']}/end": {},
     "/sign-out": {},
   }
@@ -231,12 +236,92 @@ def check(gw, username, password):
   return asyncio.run(gw.store.check_domain_account(username, password))
 
 
-def new_password(admin, sent):
+def password_link(admin, sent):
   assert sent.status_code == 303
   page = admin.get(sent.headers["location"])
-  assert "new-password" not in admin.get(sent.headers["location"]).text
+  assert "password-link" not in admin.get(sent.headers["location"]).text
   assert page.headers["cache-control"] == "no-store"
-  return re.search(r'new-password">([^<]+)<', page.text).group(1)
+  link = re.search(r'password-link">([^<]+)<', page.text).group(1)
+  assert link.startswith(f"{AUTH}/set-password?token=")
+  return link
+
+
+def use_link(client, link, password):
+  return post(
+    client, "/set-password", token=link.partition("token=")[2], password=password
+  )
+
+
+def test_a_password_link_works_once_and_only_when_a_password_is_saved(
+  gateway, admin, visitor, caplog
+):
+  gateway.throttle.limits = dict.fromkeys(gateway.throttle.limits, 100)
+  uid = add_johnny(gateway)
+  sign_in(visitor)
+  reset = f"/admin/domain-accounts/{uid}/password"
+  replaced = password_link(admin, admin.post(reset))
+  with caplog.at_level("INFO"):
+    link = password_link(admin, admin.post(reset))
+  assert "issued a set password link for domain_account=johnny" in caplog.text
+  assert link.partition("token=")[2] not in caplog.text
+  assert link.partition("token=")[2] not in str(
+    [tuple(r) for r in gateway.store.q("SELECT * FROM password_links")]
+  )
+
+  # Until it is used, the old password and its browsers go on.
+  assert len(gateway.store.domain_account_sessions(uid)) == 1
+  assert check(gateway, "johnny", PASSWORD)
+  for _ in range(2):
+    assert "<b>johnny</b>" in check_page(visitor, link).text
+  short = use_link(visitor, link, "short")
+  assert short.status_code == 400 and "at least 8 characters" in short.text
+
+  caplog.clear()
+  with caplog.at_level("INFO"):
+    saved = use_link(visitor, link, "my own choice")
+  assert "password set through a link domain_account=johnny" in caplog.text
+  assert saved.status_code == 303
+  home = visitor.get(f"{AUTH}{saved.headers['location']}").text
+  assert "Password saved. Sign in with it." in home and 'name="username"' in home
+  assert gateway.store.domain_account_sessions(uid) == []
+  assert not check(gateway, "johnny", PASSWORD)
+  assert check(gateway, "johnny", "my own choice")
+
+  expired = password_link(admin, admin.post(reset))
+  gateway.store.q("UPDATE password_links SET expires = ?", time.time() - 1)
+  unknown = f"{AUTH}/set-password?token=nope"
+  dead = [
+    answer
+    for bad in (link, replaced, expired, unknown)
+    for answer in (visitor.get(bad), use_link(visitor, bad, "somebody else's"))
+  ]
+  assert {(r.status_code, r.text) for r in dead} == {(400, dead[0].text)}
+  assert "Ask whoever runs this gateway" in dead[0].text
+  assert check(gateway, "johnny", "my own choice")
+
+
+def test_two_uses_of_a_password_link_at_once_save_one_password(gateway):
+  uid = add_johnny(gateway)
+  link = gateway.store.new_password_link(uid)
+
+  async def both():
+    return await asyncio.gather(
+      *(gateway.store.set_password(uid, f"password {i}", link=link) for i in range(2))
+    )
+
+  assert sorted(asyncio.run(both())) == [False, True]
+
+
+def test_guessing_password_links_is_throttled(gateway, visitor):
+  codes = [visitor.get(f"{AUTH}/set-password?token={i}").status_code for i in range(4)]
+  assert codes == [400, 400, 400, 429]
+
+
+def test_a_password_link_needs_a_domain_to_open_on(gateway, admin):
+  gateway.store.delete_domain("example.com")
+  refused = admin.post("/admin/domain-accounts", data={"username": "johnny"})
+  assert refused.status_code == 400 and "Add a domain on Settings" in refused.text
+  assert gateway.store.domain_accounts() == []
 
 
 def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
@@ -251,7 +336,10 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
   made = admin.post("/admin/domain-accounts", data={"username": "johnny", "name": "J"})
   [user] = gateway.store.domain_accounts()
   uid = user["id"]
-  first = new_password(admin, made)
+  link, first = password_link(admin, made), "first password"
+  assert "Not set yet" in admin.get(f"/admin/domain-accounts/{uid}").text
+  assert not check(gateway, "johnny", "")
+  assert use_link(visitor, link, first).status_code == 303
   assert check(gateway, "johnny", first)
   accounts = check_page(admin, "/admin/domain-accounts")
   assert f'href="/admin/domain-accounts/{uid}"' in accounts.text
@@ -267,14 +355,10 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
   assert [dict(g) for g in grants_of(gateway.store, uid)] == [saved]
   page = check_page(admin, f"/admin/domain-accounts/{uid}").text
   assert "js/change.js" in page
-  assert "as <b>family</b>" in page and "new-password" not in page
+  assert "as <b>family</b>" in page and "password-link" not in page
 
   sign_in(visitor, password=first)
   assert len(gateway.store.domain_account_sessions(uid)) == 1
-  reset = admin.post(f"/admin/domain-accounts/{uid}/password")
-  assert gateway.store.domain_account_sessions(uid) == []
-  assert not check(gateway, "johnny", first)
-  assert check(gateway, "johnny", new_password(admin, reset))
 
   assert admin.delete(f"/api/grants/{saved['id']}").status_code == 200
   assert grants_of(gateway.store, uid) == []
