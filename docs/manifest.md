@@ -788,7 +788,7 @@ empty string.
   | --- | --- |
   | `${klso.domain}` | `<subdomain>.<domain>` of the `main` route's primary provider, e.g. `recipes.example.com`; `<subdomain>.kelso.localhost` while unassigned |
   | `${klso.kelso_id}` | This kelso's id: 16 hex digits, the same for every app and across reloads. Kept in kelsodb, so it comes back with `kelso restore` from that host's backups |
-  | `${klso.version}` | The version of kelso itself, e.g. `0.6`. Not the app's: that is `KLSO_VERSION`, below |
+  | `${klso.version}` | The version of kelso itself, e.g. `0.6`. |
   | `${klso.channel}` | The branch or tag kelso was installed from, e.g. `latest`, `main` or `v0.6`. Empty when kelso was not installed from a git repository |
   | `${klso.commit}` | The full id of the commit kelso was installed at. Empty likewise |
   | `${klso.source}` | The URL of the repository kelso was installed from, e.g. `https://github.com/nepthar/kelso`. Empty likewise |
@@ -799,9 +799,8 @@ empty string.
 
 These are substitutions, not environment variables: a container sees one only
 when its `[run.<unit>.env]` maps it to a name, e.g.
-`KLSO_DOMAIN = "${klso.domain}"`. Every unit gets only `KLSO_ID`,
-`KLSO_VERSION` (the app's own version, from its manifest) and `KLSO_RUN_UNIT`
-without asking.
+`KLSO_DOMAIN = "${klso.domain}"`. Every unit gets only `KLSO_ID` and
+`KLSO_RUN_UNIT` without asking.
 
 A container keeps the values it was started with. After `kelso system update`,
 a running app still has the old `${klso.version}`, `${klso.channel}`,
