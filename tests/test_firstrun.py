@@ -1,4 +1,6 @@
+import re
 import shutil
+import socket
 import ssl
 import threading
 import urllib.error
@@ -8,6 +10,7 @@ from urllib.parse import urlencode
 
 import pytest
 
+from kelso.cli.system import firstrun
 from kelso.cli.system.firstrun import Setup, _handler, serve
 
 WORDS = [f"word{i}" for i in range(1, 13)]
@@ -97,6 +100,19 @@ def test_the_page_is_served_over_https_with_its_own_certificate(tmp_path):
   finally:
     served.join(timeout=10)
     httpd.server_close()
+
+
+@pytest.mark.skipif(shutil.which("openssl") is None, reason="needs openssl")
+def test_an_unfinished_page_closes_and_says_how_to_go_on(monkeypatch, capsys):
+  monkeypatch.setattr(firstrun, "WAIT_SECONDS", 0.05)
+  saved = []
+  with pytest.raises(RuntimeError, match="not finished") as stopped:
+    firstrun.ask_in_browser(WORDS, "127.0.0.1", saved.append)
+  assert "kelso config kelso-ui admin_pass=-" in str(stopped.value)
+  assert saved == []
+  [port] = re.findall(r"https://127\.0\.0\.1:(\d+)/", capsys.readouterr().out)
+  with pytest.raises(ConnectionRefusedError):
+    socket.create_connection(("127.0.0.1", int(port)), timeout=5)
 
 
 def test_a_password_that_could_not_be_saved_is_not_called_saved():
