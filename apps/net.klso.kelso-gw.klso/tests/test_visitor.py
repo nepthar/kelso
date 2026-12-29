@@ -13,6 +13,7 @@ import web
 from conftest import (
   LAN,
   MEALIE_SIGN_IN,
+  add_account,
   add_mealie,
   add_wiki,
   assert_our_cookie,
@@ -36,7 +37,7 @@ PASSWORD = "long enough"
 
 def setup_mealie(gw, app_account="family"):
   add_mealie(gw)
-  uid = asyncio.run(gw.store.add_domain_account("kitchen", "Kitchen", PASSWORD))
+  uid = add_account(gw.store, "kitchen", "Kitchen", PASSWORD)
   grant_account(gw.policy, "net.klso.mealie", "mealie.example.com", uid, app_account)
   return uid
 
@@ -129,7 +130,7 @@ def test_an_app_slow_to_sign_a_visitor_in_is_not_waited_for(
 
 
 def test_kelsod_refusing_a_sign_in_is_a_refusal_not_a_failure(
-  gateway, visitor, monkeypatch
+  gateway, visitor, admin, monkeypatch
 ):
   setup_mealie(gateway)
   token, _ = sign_in(visitor)
@@ -138,9 +139,21 @@ def test_kelsod_refusing_a_sign_in_is_a_refusal_not_a_failure(
     raise apps.Refused("no such account")
 
   monkeypatch.setattr(gateway.kelsod, "start_sign_in", refuse)
-  refused = forward_auth(visitor, MEALIE_HOST, f"__Host-kelso_gw_host={token}")
+  for _ in range(30):
+    refused = forward_auth(visitor, MEALIE_HOST, f"__Host-kelso_gw_host={token}")
   assert refused.status_code == 403 and "Could not sign you in." in refused.text
   assert "no such account" not in refused.text
+  # Asking again adds no rows, and pushes nothing else out of the log.
+  saved = {r["kind"]: r["reason"] for r in gateway.store.recent_sign_ins()}
+  assert saved["app_account"] is None and "admin" in saved
+  assert (
+    len(gateway.store.q("SELECT * FROM sign_in_attempts WHERE kind = 'app_account'"))
+    == 1
+  )
+  gateway.metrics._auth_log = None
+  page = " ".join(admin.get("/admin/status/now").text.split())
+  assert "mealie rejected signing in kitchen as user <code>family</code>" in page
+  assert "no such account" not in page
 
 
 def test_an_unclear_address_is_refused_before_its_host_is_looked_up(visitor):
@@ -165,7 +178,7 @@ def test_second_app_needs_its_own_grant(gateway, visitor):
   # No account has the wiki at all, so there is no sign-in to send them to.
   page = forward_auth(visitor, WIKI_HOST, f"__Host-kelso_gw_host={token}")
   assert page.status_code == 403 and "Access denied." in page.text
-  other = asyncio.run(gateway.store.add_domain_account("maria", "", "long enough"))
+  other = add_account(gateway.store, "maria", "", "long enough")
   grant_account(gateway.policy, "net.klso.wiki", WIKI_HOST, other, None)
   start = forward_auth(visitor, WIKI_HOST, f"__Host-kelso_gw_host={token}")
   assert start.status_code == 302
@@ -285,7 +298,7 @@ def test_origin_check(gateway, visitor):
   forms = [
     r.path for r in gateway.visitor.routes if "POST" in getattr(r, "methods", ())
   ]
-  assert len(forms) == 5
+  assert len(forms) == 6
   for path in forms:
     url = AUTH + re.sub(r"\{[^}]+\}", "1", path)
     for origin in ("https://evil.example.com", None):
@@ -379,6 +392,8 @@ def test_an_app_that_cannot_be_asked_is_not_linked(gateway, visitor):
   )
   assert failed.status_code == 502 and "Could not sign you in." in failed.text
   assert "no kelsod" not in failed.text
+  [row, *_] = gateway.metrics.auth_log()
+  assert row["outcome"] == "error" and "no kelsod" in row["reason"]
   assert gateway.store.q("SELECT * FROM host_links") == []
 
 
@@ -1394,7 +1409,7 @@ def test_a_domain_account_changed_during_its_check_is_refused(
   gateway, monkeypatch, change
 ):
   store = gateway.store
-  aid = asyncio.run(store.add_domain_account("jo", "Jo", "old password"))
+  aid = add_account(store, "jo", "Jo", "old password")
 
   async def meanwhile():
     if change == "password":
@@ -1477,7 +1492,7 @@ def test_private_jellyfin_login_requires_a_grant(gateway, visitor):
     {"login_paths": [path.lower()]},
     "kelso",
   )
-  aid = asyncio.run(store.add_domain_account("john", "John", PASSWORD))
+  aid = add_account(store, "john", "John", PASSWORD)
   grant_account(gateway.policy, app, host, aid, scope="internet")
   assert ask_for(visitor, path, host=host, accept="text/html").status_code == 403
   assert ask_for(visitor, path, host=host, **INTERNET).status_code == 401

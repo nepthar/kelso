@@ -1,7 +1,5 @@
-import asyncio
-
 import pytest
-from conftest import grant_account, revoke_account, set_network
+from conftest import add_account, grant_account, revoke_account, set_network
 from db import Access, Scope
 from grant_view import GrantView
 from policy import (
@@ -237,7 +235,7 @@ def register(store, host=HOST, app=APP, sign_in=SIGN_IN):
 @pytest.fixture
 def media(gateway):
   register(gateway.store)
-  aid = asyncio.run(gateway.store.add_domain_account("jordan", "Jordan", "password"))
+  aid = add_account(gateway.store, "jordan", "Jordan", "password")
   return gateway.policy, gateway.store, aid
 
 

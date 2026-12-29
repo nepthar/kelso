@@ -5,10 +5,9 @@ import ipaddress
 import logging
 import math
 import re
-import secrets
 import time
 from datetime import datetime
-from typing import Literal
+from typing import Literal, NamedTuple
 
 import api
 import db
@@ -34,9 +33,10 @@ log = logging.getLogger("kelso.gw")
 USERNAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 TOKEN_NAME = re.compile(r"[A-Za-z0-9._-]{1,40}")
 RELAY_ADDRESS = re.compile(r"(\[[0-9a-f:.]+\]|[a-z0-9][a-z0-9.-]*):([0-9]{1,5})")
-BOUNCER_SOURCE = (
-  "https://github.com/nepthar/kelso.git#latest:apps/net.klso.kelso-gw.klso/fe/bouncer"
-)
+BOUNCER = "apps/net.klso.kelso-gw.klso/fe/bouncer"
+# These go into shell commands an operator pastes on another machine.
+KELSO_SOURCE = re.compile(r"https://[A-Za-z0-9._:/~-]+")
+KELSO_COMMIT = re.compile(r"[0-9a-f]{40}")
 VIA = {"direct": "direct", "relay": "relay", "web": "web gateway"}
 ACCOUNTS = "/admin/domain-accounts"
 LISTS = ("addresses", "hosts", "methods")
@@ -93,11 +93,25 @@ def _relay_address(address: str, domains) -> str:
   return address
 
 
+class RelayBuild(NamedTuple):
+  url: str
+  commit: str
+  folder: str = BOUNCER
+
+
+# None when the relay machine could not fetch the kelso this gateway runs from.
+def _relay_build(source: str, commit: str) -> RelayBuild | None:
+  if not KELSO_SOURCE.fullmatch(source) or not KELSO_COMMIT.fullmatch(commit):
+    return None
+  # docker build takes an https URL for a git repository only if it ends in .git.
+  return RelayBuild(source.rstrip("/").removesuffix(".git") + ".git", commit)
+
+
 # Host networking, so the relay sees each visitor's own address.
 # Binding ports under 1024 needs NET_BIND_SERVICE.
-def _relay_command(key: str) -> str:
+def _relay_command(build: RelayBuild, key: str) -> str:
   return (
-    f'docker build -t bouncer "{BOUNCER_SOURCE}" &&\n'
+    f'docker build -t bouncer "{build.url}#{build.commit}:{build.folder}" &&\n'
     "{ docker rm -f bouncer-relay 2>/dev/null || true; } &&\n"
     "docker run -d --name bouncer-relay --restart unless-stopped --network host \\\n"
     "  --user 0:0 --cap-drop ALL --cap-add NET_BIND_SERVICE --read-only \\\n"
@@ -911,7 +925,7 @@ def build_admin(gw) -> FastAPI:
   async def admin_domain_accounts(request: Request):
     return _domain_accounts_page(request)
 
-  def _domain_account_page(request, aid, error="", status=200, new_password=""):
+  def _domain_account_page(request, aid, error="", status=200, password_link=""):
     domain_account = store.domain_account(aid)
     if not domain_account:
       return _domain_accounts_page(
@@ -930,7 +944,8 @@ def build_admin(gw) -> FastAPI:
       anyone=[row for row in gw.grant_view.rows(None) if row.editable],
       targets=_targets(routes.loaded()),
       browsers=store.domain_account_sessions(aid),
-      new_password=new_password,
+      password_link=password_link,
+      link_expires=store.password_link_expires(aid),
     )
 
   def _anyone_page(request, error="", status=200):
@@ -952,39 +967,53 @@ def build_admin(gw) -> FastAPI:
 
   @admin.get(ACCOUNTS + "/{aid}")
   async def admin_domain_account(request: Request, aid: int):
-    return _domain_account_page(request, aid, new_password=_shown_once(request))
+    return _domain_account_page(request, aid, password_link=_shown_once(request))
 
   def _did(what, aid, *more):
     found = store.domain_account(aid)
     name = found["username"] if found else aid
     log.info("admin %s domain_account=%s%s", what, name, "".join(f" {m}" for m in more))
 
+  def _needs_sign_in_host() -> None:
+    if not gw.auth_host:
+      raise ValueError(
+        "Add a domain on Settings first: people set their password on its sign-in host."
+      )
+
+  def _show_password_link(request, aid, token) -> RedirectResponse:
+    link = f"{apps.origin(gw.auth_host)}/set-password?token={token}"
+    return _show_once(request, f"{ACCOUNTS}/{aid}", link)
+
   @admin.post(ACCOUNTS)
   async def add_domain_account(
     request: Request, username: str = Form(""), name: str = Form("")
   ):
     username, name = username.strip().lower(), name.strip()
-    password = secrets.token_urlsafe(9)
     try:
+      _needs_sign_in_host()
       if not USERNAME.fullmatch(username):
         raise ValueError(
           "A username is up to 32 lowercase letters, digits, dots, dashes or _."
         )
-      aid = await store.add_domain_account(username, name[:100], password)
+      aid = store.add_domain_account(username, name[:100])
     except ValueError as e:
       form = {"username": username, "name": name}
       return _domain_accounts_page(request, str(e), 400, add=form)
-    _did("added", aid)
-    return _show_once(request, f"{ACCOUNTS}/{aid}", password)
+    token = store.new_password_link(aid)
+    _did("added and issued a set password link for", aid)
+    return _show_password_link(request, aid, token)
 
   @admin.post(ACCOUNTS + "/{aid}/password")
   async def reset_password(request: Request, aid: int):
     if not store.domain_account(aid):
       return _domain_account_page(request, aid)
-    password = secrets.token_urlsafe(9)
-    await store.set_password(aid, password)
-    _did("reset the password of", aid)
-    return _show_once(request, f"{ACCOUNTS}/{aid}", password)
+    try:
+      _needs_sign_in_host()
+    except ValueError as e:
+      return _domain_account_page(request, aid, str(e), 400)
+    token = store.reset_password(aid)
+    _did("signed out and issued a set password link for", aid)
+    return _show_password_link(request, aid, token)
 
   @admin.post(ACCOUNTS + "/{aid}/active")
   async def set_active(aid: int, active: int = Form(), back: str = Form("")):
@@ -1012,6 +1041,7 @@ def build_admin(gw) -> FastAPI:
   def _settings_page(request, error="", status=200, new_key="", relay_address=None):
     known = gw.known()
     self_signed = bool(known.get("self_signed"))
+    relay_build = _relay_build(cfg.kelso_source, cfg.kelso_commit)
     saved_relay = store.settings.get("relay_address", "")
     raw_relay_status = known.get("relay")
     relay_status = (
@@ -1075,7 +1105,9 @@ def build_admin(gw) -> FastAPI:
       relay_slots=_relay_slots(),
       relay_address=saved_relay if relay_address is None else relay_address,
       relay_key=store.settings["relay_key"],
-      relay_command=_relay_command(store.settings["relay_key"]),
+      relay_build=relay_build,
+      relay_command=relay_build
+      and _relay_command(relay_build, store.settings["relay_key"]),
       self_signed=self_signed,
       relay_status=relay_status,
       relay_problems=[

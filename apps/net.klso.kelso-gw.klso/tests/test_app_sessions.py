@@ -3,7 +3,13 @@ import re
 import time
 
 import pytest
-from conftest import grant_account, new_visitor, revoke_account, set_network
+from conftest import (
+  add_account,
+  grant_account,
+  new_visitor,
+  revoke_account,
+  set_network,
+)
 from test_domain_accounts import HEADERS, PASSWORD, post
 from test_visitor import AUTH, INTERNET, asked, forward_auth, state_cookie
 
@@ -40,7 +46,7 @@ def add_johnny(gw):
     sign_in,
     "kelso",
   )
-  aid = asyncio.run(gw.store.add_domain_account("johnny", "Johnny", PASSWORD))
+  aid = add_account(gw.store, "johnny", "Johnny", PASSWORD)
   grant_account(gw.policy, STORAGE, HOST, aid, "alice")
   return aid
 
@@ -148,7 +154,7 @@ def test_reused_session_id_cannot_redeem_prior_callback_code_or_handoff(
   gateway, visitor, kelsod
 ):
   aid = add_johnny(gateway)
-  jane = asyncio.run(gateway.store.add_domain_account("jane", "Jane", PASSWORD))
+  jane = add_account(gateway.store, "jane", "Jane", PASSWORD)
   grant_account(gateway.policy, STORAGE, HOST, jane, "bob")
   # Jane starts sign-in, gets a callback code, then signs out.
   start = forward_auth(visitor, HOST)
@@ -343,7 +349,7 @@ def test_a_result_the_gateway_cannot_apply_does_not_link(
   assert HOST_COOKIE not in callback.cookies
 
 
-def test_a_refused_result_is_a_403(gateway, visitor, kelsod):
+def test_a_refused_result_is_a_403(gateway, visitor, admin, kelsod):
   add_johnny(gateway)
   kelsod["start"] = {"refused": "no such user"}
 
@@ -351,6 +357,9 @@ def test_a_refused_result_is_a_403(gateway, visitor, kelsod):
 
   assert callback.status_code == 403 and "Could not sign you in." in callback.text
   assert "no such user" not in callback.text
+  page = " ".join(admin.get("/admin/status/now").text.split())
+  assert "rejected signing in johnny as user <code>alice</code>" in page
+  assert "no such user" not in page
   # On the app's hostname only /.kelso/ reaches the gateway.
   assets = re.findall(r'<link[^>]* href="(.*?)"', callback.text)
   assert len(assets) == 5 and "<script" not in callback.text
@@ -584,7 +593,7 @@ def test_an_end_that_keeps_failing_is_said_once(gateway, visitor, kelsod, caplog
 
 def test_an_app_session_follows_its_routes_new_name(gateway):
   store = gateway.store
-  aid = asyncio.run(store.add_domain_account("jo", "Jo", PASSWORD))
+  aid = add_account(store, "jo", "Jo", PASSWORD)
   _, sid = store.new_visitor_session("10.0.0.9", "agent", aid)
 
   first = store.make_app_session(sid, "net.klso.a", "a.example.com", "main")

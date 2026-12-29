@@ -3,6 +3,7 @@ import shutil
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+import kelso
 from kelso.lib import kproxy
 from kelso.lib.app_config import ConfigSource, resolve_value
 from kelso.lib.app_inventory import no_bundle_message
@@ -566,6 +567,15 @@ def load(
     store.clear_flags(ROUTES_UNPUBLISHED)
     store.set_meta("origin", str(bundle))
     store.set_meta("dev", dev or None)
+    store.set_meta(
+      "loaded_by",
+      {
+        "version": kelso.RELEASE,
+        "channel": kelso.INSTALLED_REF or "",
+        "commit": kelso.INSTALLED_COMMIT or "",
+        "source": kelso.INSTALLED_FROM or "",
+      },
+    )
 
     # On the way down: routes are re-derived below, and may come back under a
     # different name, so what was published goes first.

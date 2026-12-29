@@ -177,9 +177,11 @@ before raising the limit.
    allow TCP 80, TCP 443 and UDP 43010. We recommend Linux with systemd 250
    or newer, sudo, Git and Go 1.21 or newer with toolchain downloads enabled.
    Run the systemd command and paste the key at the prompt. The command builds
-   the latest release and installs a non-root service. Settings also has a
-   Docker alternative. Use only one. For an unreleased gateway, build the
-   matching checkout as described in [Bouncer's README](fe/bouncer/README.md#running-the-relay).
+   the commit of the kelso that loaded this gateway and installs a non-root
+   service. Settings also has a Docker alternative. Use only one.
+   When kelso was not installed from a git repository, Settings shows no
+   command: build the matching checkout as described in
+   [Bouncer's README](fe/bouncer/README.md#running-the-relay).
 2. Enter one of the gateway's domains there and Save. On each connection the
    gateway looks up `_bouncer-check.<that domain>` through the public DNS
    servers it uses for CAA and connects on UDP 43010. To dial a specific
@@ -362,14 +364,18 @@ Settings and Manual under **Advanced**.
   links to the domain account. See [how requests are checked](../../docs/sign-in.md#how-a-request-gets-in).
 - **People**: every domain account, with an Enabled switch and delete. A
   deactivated one is signed out everywhere and cannot sign in; its grants are
-  kept. An account's own page has its owner, a button that makes a new
-  password and shows it once, and two tables. **Account Access** shows the apps,
+  kept. An account's own page has its owner, a Reset password button,
+  and two tables. **Account Access** shows the apps,
   networks and linked accounts for that person. **Group Access** shows what
   everyone can use. Select a status to see details for that grant.
   Its status is `ok`, `warning` when a stronger grant overrules it or it waits
   for a switch, or `alert` when it cannot do what it says. **Manage access for everyone**
-  below the list opens the grants that cover everyone. A new domain account's first
-  password is made the same way.
+  below the list opens the grants that cover everyone. Adding an
+  account, or Reset password, shows a **Set password** link once. Send it to the
+  person privately: they choose their own password with it, which you never see.
+  A link works once, for 24 hours, and a newer one ends it. Reset password
+  signs the account out everywhere and its old password stops working at once.
+  A link does not work while its account is deactivated, and never activates it.
 - **Settings**: the welcome message, how long a visitor stays signed in, how
   long a lockdown lasts, tokens, the relay and its CAA record, web gateways, and the ACME account the
   certificates are issued to.
@@ -387,7 +393,18 @@ app login paths. Successful GETs and GET redirects are omitted because they
 can simply load a form. App login results are HTTP responses. Accepted means a 2xx
 response, which can also start a multi-step login such as Quick Connect.
 The gateway records the client address, app, hostname and status without inspecting
-credentials. Gateway-blocked and throttled sign-ins appear in the Auth Log only until they roll off or the gateway restarts.
+credentials.
+
+When an app does not take the account the gateway signs someone in as, the Auth
+Log names the app, the person and the app account, as in "Jellyfin rejected
+signing in Carol as user `carol2`". The app's own words are in the gateway's
+log. A sign-in that failed, such as a timeout, is shown with its reason. The
+person sees only "Could not sign you in." Each
+person, hostname and app account has one such entry, moved up when it happens
+again. An app that takes its account in a header is not asked, so the gateway
+cannot tell when it does not know the name.
+
+Gateway-blocked and throttled sign-ins appear in the Auth Log only until they roll off or the gateway restarts.
 
 A token lets a program use the gateway's API under `/api` with
 `Authorization: Bearer <key>`. The key is shown once, when the token is made,
@@ -464,7 +481,7 @@ Signing out there signs that browser out of every app on the domain.
 
 **Per-address limits**, fixed in the code, slow one noisy client (an IPv6
 address counts by its `/64`), each minute: 5 wrong
-domain account passwords, 5 wrong admin passwords, and 20
+domain account passwords or dead password links, 5 wrong admin passwords, and 20
 requests to login paths and tokens an app's `check` refuses, together. While
 an address is over a limit, even its right answer of that kind is refused; on
 a login path or a check the answer is `429` with no body. Addresses are

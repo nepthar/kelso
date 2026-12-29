@@ -4,5 +4,6 @@
 {% block brand %}<div class="welcome">{{ mdi("dune") }}<span>{{ welcome or "Welcome to " ~ domain }}</span></div>{% endblock %}
 {% block heading %}Sign in{% endblock %}
 {% block box %}
+{% if saved and not error %}<div class="notice">{{ saved }}</div>{% endif %}
 {{ domain_sign_in_form(error) }}
 {% endblock %}

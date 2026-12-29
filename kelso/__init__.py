@@ -7,16 +7,16 @@ def _source() -> dict:
 
 
 def _version() -> str:
-  dist = distribution("kelso")
   source = _source()
   commit = source.get("vcs_info", {}).get("commit_id")
   if commit:
-    return f"{dist.version} ({commit[:7]})"
+    return f"{RELEASE} ({commit[:7]})"
   if source.get("dir_info", {}).get("editable"):
-    return f"{dist.version} (dev)"
-  return dist.version
+    return f"{RELEASE} (dev)"
+  return RELEASE
 
 
+RELEASE = distribution("kelso").version
 VERSION = _version()
 _VCS = _source().get("vcs_info", {})
 INSTALLED_FROM: str | None = _source().get("url") if _VCS else None

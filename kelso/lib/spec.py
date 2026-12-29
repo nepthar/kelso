@@ -307,7 +307,6 @@ def _resolve_run_units(
     # against the flat keyspace (config, routes.*, klso.*).
     run_env = {
       "KLSO_ID": app,
-      "KLSO_VERSION": manifest.app.version,
       "KLSO_RUN_UNIT": run_unit_name,
       **{str(k): str(v) for k, v in run_entry.env.items()},
     }

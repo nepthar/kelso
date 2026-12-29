@@ -1,3 +1,4 @@
+import runpy
 from pathlib import Path
 
 import pytest
@@ -227,3 +228,21 @@ def test_the_jellyfin_bundle_leaves_its_client_sign_in_open():
     "/users/authenticatewithquickconnect",
     "/quickconnect/initiate",
   )
+
+
+@pytest.mark.parametrize(
+  "name, answer",
+  [
+    ("Carol", {"refused": "Carol is disabled in Jellyfin"}),
+    ("carol2", {"refused": "Jellyfin has no user named carol2"}),
+  ],
+)
+def test_the_jellyfin_bundle_tells_a_disabled_account_from_none(tmp_path, name, answer):
+  bundle = Path(__file__).parent.parent / "apps" / "net.klso.jellyfin.klso.md"
+  load_bundle(bundle).extract_to(tmp_path)
+  script = runpy.run_path(str(tmp_path / "sign_in.py"))
+  start = script["start"]
+  users = [{"Name": "carol", "Id": "1", "Policy": {"IsDisabled": True}}]
+  start.__globals__["call"] = lambda method, path: users
+
+  assert start({"app_session_id": "s", "app_account": name}) == answer

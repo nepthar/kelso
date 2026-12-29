@@ -328,7 +328,8 @@ class RouteCache:
     )
 
 
-class Refused(RuntimeError): ...
+class Refused(RuntimeError):
+  pass
 
 
 class _UnixConnection(http.client.HTTPConnection):

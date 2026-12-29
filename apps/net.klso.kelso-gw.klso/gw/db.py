@@ -27,6 +27,7 @@ DEFAULTS = {
 }
 ADMIN_SECONDS = 12 * 3600
 KEEP = 30 * 86400
+PASSWORD_LINK_SECONDS = 24 * 3600
 
 # Negative cache_size is KiB (16 MB); mmap_size is bytes (64 MB). Both must fit
 # under the manifest's mem_limit.
@@ -53,6 +54,8 @@ UNLINKED = (
 
 RESERVED_TOKEN_NAMES = {"kelso", "admin"}
 THIS_HOST = "this host"
+# An account's salt and hash when nothing typed may match.
+NO_PASSWORD = (b"", b"")
 
 
 class Scope(StrEnum):
@@ -431,19 +434,19 @@ class Store:
 
   def domain_account(self, aid):
     return self.one(
-      "SELECT id, username, name, email, active, created FROM domain_accounts"
-      " WHERE id = ?",
+      "SELECT id, username, name, email, active, created, hash = x'' AS no_password"
+      " FROM domain_accounts WHERE id = ?",
       aid,
     )
 
-  async def add_domain_account(self, username, name, password):
-    salt, hashed = await _hash(password)
+  def add_domain_account(self, username, name):
+    """No one can sign in to it until a password is set."""
     if self.one("SELECT 1 FROM domain_accounts WHERE username = ?", username):
       raise ValueError(f"There is already a domain account named {username}.")
     cur = self._conn.execute(
       "INSERT INTO domain_accounts (username, name, salt, hash, created)"
       " VALUES (?, ?, ?, ?, ?)",
-      (username, name, salt, hashed, time.time()),
+      (username, name, *NO_PASSWORD, time.time()),
     )
     self.grants_version += 1
     return cur.lastrowid
@@ -455,6 +458,9 @@ class Store:
     if not row or not hmac.compare_digest(hashed, row["hash"]):
       return None
     # The password can change, or the account end, while the hash is worked out.
+    return self.unchanged_domain_account(row)
+
+  def unchanged_domain_account(self, row):
     return self.one(
       "SELECT * FROM domain_accounts WHERE id = ? AND hash = ? AND active = 1",
       row["id"],
@@ -466,15 +472,60 @@ class Store:
       "UPDATE domain_accounts SET name = ?, email = ? WHERE id = ?", name, email, aid
     )
 
-  # `keep` is the session of a visitor changing their own password. False, with
-  # nothing changed, if it ended meanwhile, as an admin's reset ends it.
-  async def set_password(self, aid, password, keep=None) -> bool:
+  def reset_password(self, aid) -> str:
+    """Signs the account out, and nothing typed signs it in again until the link
+    this returns is used."""
+    with self._tx():
+      self.end_domain_account_sessions(aid)
+      self.q(
+        "UPDATE domain_accounts SET salt = ?, hash = ? WHERE id = ?", *NO_PASSWORD, aid
+      )
+      return self.new_password_link(aid)
+
+  def new_password_link(self, aid) -> str:
+    """Ends the account's earlier link."""
+    token = secrets.token_urlsafe(32)
+    self.q(
+      "INSERT OR REPLACE INTO password_links (account, token_hash, expires)"
+      " VALUES (?, ?, ?)",
+      aid,
+      digest(token),
+      time.time() + PASSWORD_LINK_SECONDS,
+    )
+    return token
+
+  def password_link_account(self, token):
+    return self.one(
+      "SELECT d.id, d.username FROM password_links l"
+      " JOIN domain_accounts d ON d.id = l.account"
+      " WHERE l.token_hash = ? AND l.expires > ? AND d.active = 1",
+      digest(token),
+      time.time(),
+    )
+
+  def password_link_expires(self, aid) -> float | None:
+    row = self.one(
+      "SELECT expires FROM password_links WHERE account = ? AND expires > ?",
+      aid,
+      time.time(),
+    )
+    return row and row["expires"]
+
+  # `keep` is the session of a visitor changing their own password, `link` the
+  # token of the link that sets it. False, with nothing changed, if either ended
+  # meanwhile.
+  async def set_password(self, aid, password, keep=None, link=None) -> bool:
     salt, hashed = await _hash(password)
     with self._tx():
       if keep and not self.one(
         "SELECT 1 FROM visitor_sessions WHERE cookie_hash = ?", keep["cookie_hash"]
       ):
         return False
+      if link:
+        found = self.password_link_account(link)
+        if not found or found["id"] != aid:
+          return False
+      self.q("DELETE FROM password_links WHERE account = ?", aid)
       self.q(
         "UPDATE domain_accounts SET salt = ?, hash = ? WHERE id = ?", salt, hashed, aid
       )
@@ -839,11 +890,22 @@ class Store:
     )["n"]
 
   def add_sign_in_attempt(
-    self, kind, address, app, name, outcome, *, t=None, http_status=None, host=None
+    self,
+    kind,
+    address,
+    app,
+    name,
+    outcome,
+    *,
+    t=None,
+    http_status=None,
+    host=None,
+    app_account=None,
+    reason=None,
   ):
     self.q(
-      "INSERT INTO sign_in_attempts (t, kind, address, app, name, outcome, http_status, host)"
-      " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO sign_in_attempts (t, kind, address, app, name, outcome, http_status,"
+      " host, app_account, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       int(time.time()) if t is None else t,
       kind,
       address,
@@ -852,6 +914,18 @@ class Store:
       outcome,
       http_status,
       host,
+      app_account,
+      reason,
+    )
+
+  def delete_app_refusal(self, name, app, host, app_account):
+    self.q(
+      "DELETE FROM sign_in_attempts WHERE kind = 'app_account' AND name = ?"
+      " AND app = ? AND host = ? AND app_account = ?",
+      name,
+      app,
+      host,
+      app_account,
     )
 
   # Called off the event loop, so it opens its own connection.

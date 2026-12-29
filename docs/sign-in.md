@@ -96,8 +96,10 @@ Three results carry no parts:
   something broke.
 - **`{"error": "plain English"}`** is a failure: an HTTP error status on the
   socket, or a non-zero exit from a command with the reason as the last line
-  of its stderr. That line reaches the gateway's log, so keep secrets out of
-  it.
+  of its stderr.
+
+The text of a `refused` or an `error` reaches the gateway's log, and an
+`error`'s its operator's Auth Log, never the visitor. Keep secrets out of it.
 
 A result that needs a part the request's `accepts` does not list is an error,
 never a smaller result: dropping `local_storage`, say, would leave a visitor

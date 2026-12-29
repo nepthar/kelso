@@ -82,9 +82,8 @@ for name, auth, internet, sign_in in (
   for scope in scopes:
     level = Level.API if auth else Level.PASS
     gw.policy.create(Grant(app, f"{name}.example.com", None, scope, level))
-rig_account = asyncio.run(
-  gw.store.add_domain_account("rig", "Rig", rig["RIG_PASSWORD"])
-)
+rig_account = gw.store.add_domain_account("rig", "Rig")
+asyncio.run(gw.store.set_password(rig_account, rig["RIG_PASSWORD"]))
 gw.policy.create(
   Grant("net.klso.gated", "gated.example.com", rig_account, db.Scope.ANY, Level.PASS)
 )

@@ -12,14 +12,14 @@ in `kelso agent-help install`, or in `docs/install.md` of the Kelso repository
 if kelso is not installed yet. The host installer sets up
 hosting services. On a workstation install the CLI directly.
 
-Use the same release as the host where possible. Substitute `@latest` for
-`@main` for a host following the release branch. Deploy refuses an older
+Use the same release as the host where possible. Substitute `@main` for
+`@latest` for a host following `main`. Deploy refuses an older
 major or minor release on the host.
 
 ```bash
 docker info
 docker compose version
-uv tool install "git+https://github.com/nepthar/kelso@main"
+uv tool install "git+https://github.com/nepthar/kelso@latest"
 kelso --version
 kelso agent-help
 ```

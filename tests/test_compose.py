@@ -131,7 +131,6 @@ image = "alpine:latest"
         },
         "environment": {
           "KLSO_ID": "demo",
-          "KLSO_VERSION": "1.2.3",
           "KLSO_RUN_UNIT": "main",
         },
       }

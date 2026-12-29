@@ -11,12 +11,12 @@ This page covers the VPS and the tests you can run on it.
 ## Running the relay
 
 On a dedicated Linux VPS with systemd 250 or newer, use the systemd command
-under **Settings → Relay**. It builds the `latest` release with Git and Go
-and installs `bouncer.service` using sudo. Allow TCP 80 and 443 and UDP 43010.
+under **Settings → Relay**. It builds the commit of the kelso that
+loaded the gateway with Git and Go and installs `bouncer.service` using sudo. Allow TCP 80 and 443 and UDP 43010.
 Stop any other relay on those ports first.
 
-For an unreleased gateway, run these commands in this directory from the
-matching checkout. Go 1.21 or newer can download the toolchain in `go.mod`.
+When Settings shows no command, because kelso was not installed from a git
+repository, run these commands in this directory from the matching checkout. Go 1.21 or newer can download the toolchain in `go.mod`.
 On a small VPS you can also build on another machine for the target Linux
 architecture and copy `bouncer`, `bouncer.service` and `install.sh` together.
 
@@ -38,10 +38,16 @@ To upgrade without changing the key, build the new binary and run
 A replacement takes over immediately. The displaced gateway waits five minutes
 before reconnecting. Update the gateway first, then Bouncer. The wire protocol is `bouncer/6`.
 
-Settings also offers Docker. For an unreleased gateway, build the matching
-image with `docker build -t bouncer .` and use the run portion of the Docker
-command. Outside systemd, supply `BOUNCER_KEY` and permission to bind low
-ports. Use `-quic :43011` to change the UDP port or `-verbose` to log each visitor.
+Settings also offers Docker. From a checkout:
+
+```sh
+docker build -t bouncer .
+docker run -d --name bouncer-relay --restart unless-stopped --network host \
+  --user 0:0 --cap-drop ALL --cap-add NET_BIND_SERVICE --read-only \
+  -e BOUNCER_KEY=<relay key> bouncer
+```
+
+Use `-quic :43011` to change the UDP port or `-verbose` to log each visitor.
 
 Each report includes the first 64 admission refusals since the previous report
 for Live, with the visitor address and the TLS name when available. Reports

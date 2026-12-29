@@ -25,6 +25,7 @@ from throttle import Kind  # noqa: E402
 ADMIN_PASSWORD = "correct horse battery"
 LAN = "10.0.0.9"
 LINK_KEY = "test-link-key"
+KELSO_COMMIT = "0123456789abcdef" * 2 + "01234567"
 MEALIE_SIGN_IN = {
   "kind": "header",
   "header_names": ["X-Forwarded-User", "X-Mealie-Reverse-Proxy-Secret"],
@@ -252,6 +253,8 @@ def gateway(tmp_path, fake_frontend, fake_dns):
     api_token="test-api-token",
     admin_password=ADMIN_PASSWORD,
     link_key=LINK_KEY,
+    kelso_source="https://github.com/nepthar/kelso",
+    kelso_commit=KELSO_COMMIT,
   )
   db.migrate(cfg.db_path)
   gw = Gateway(
@@ -268,6 +271,12 @@ def gateway(tmp_path, fake_frontend, fake_dns):
   gw.throttle.salt = b"test"
   yield gw
   gw.close()
+
+
+def add_account(store, username, name, password) -> int:
+  aid = store.add_domain_account(username, name)
+  asyncio.run(store.set_password(aid, password))
+  return aid
 
 
 def _set_grant(policy, g: Grant | None, app, host, account, scope):

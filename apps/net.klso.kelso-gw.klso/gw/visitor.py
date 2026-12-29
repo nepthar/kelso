@@ -40,9 +40,16 @@ SIGN_IN_SECONDS = 5
 BAD_REQUEST = Deny(400, "Invalid address.")
 
 DOMAIN_SIGN_IN = "Signing in with a domain account"
+TOO_SHORT = f"A password needs at least {web.PASSWORD_LENGTH} characters."
+# The same for a link that expired, was used or never was.
+DEAD_LINK = (
+  "This link does not work. A link to set a password works once, for 24 hours. "
+  "Ask whoever runs this gateway for a new one."
+)
 SAVED = {
   "profile": "Saved.",
   "password": "Password changed. Your other browsers were signed out.",
+  "new-password": "Password saved. Sign in with it.",
 }
 
 
@@ -240,7 +247,7 @@ def build_visitor(gw) -> FastAPI:
       case Allow(check_token=True):
         answer = await _check_token(request, hp, answer)
       case Allow(sign_in_as=str()):
-        answer = await _sign_in(hp, answer)
+        answer = await _sign_in(request, hp, r.who.visitor, answer)
       case Allow(guess=True):
         answer = _limit_login(request, hp, answer)
 
@@ -288,19 +295,33 @@ def build_visitor(gw) -> FastAPI:
       cookies=cookies,
     )
 
-  async def _sign_in(hp, allow: Allow) -> Allow | Deny:
+  def _app_refused(request, app, host, account: int, app_account, problem) -> None:
+    """For the operator alone: the visitor's page never says why."""
+    # Deleted, perhaps, while the app answered.
+    if person := store.domain_account(account):
+      address, name = web.client_address(request), person["username"]
+      gw.metrics.app_refusal(problem, address, app.id, host, name, app_account)
+
+  async def _sign_in(request, hp, account: int, allow: Allow) -> Allow | Deny:
     """Add the headers that sign the visitor in to the app."""
+
+    def refused(problem):
+      _app_refused(request, hp.app, hp.host, account, allow.sign_in_as, problem)
+
     try:
       async with asyncio.timeout(SIGN_IN_SECONDS):
         started = await kelsod.start_sign_in(hp.app.id, hp.route.name, allow.sign_in_as)
     except TimeoutError:
       log.error("%s took over %ss to sign a visitor in", hp.app.id, SIGN_IN_SECONDS)
+      refused(RuntimeError(f"no answer in {SIGN_IN_SECONDS} seconds"))
       return Deny(504, "Sign-in took too long. Try again.")
     except apps.Refused as e:
       log.info("%s refused a visitor: %s", hp.app.id, e)
+      refused(e)
       return Deny(403, "Could not sign you in.")
     except RuntimeError as e:
       log.error("Could not sign a visitor in to %s: %s", hp.app.id, e)
+      refused(e)
       return Deny(502, "Could not sign you in.")
     allow.headers |= started["headers"]
     return allow
@@ -480,6 +501,8 @@ def build_visitor(gw) -> FastAPI:
       return _unauthorized(request, session)
     outcome = await sessions.link(app, host, session, p, ret, current)
     if outcome.kind in (Link.REFUSED, Link.ERROR):
+      account = session["domain_account_id"]
+      _app_refused(request, app, host, account, p.app_account, outcome.problem)
       status = 403 if outcome.kind is Link.REFUSED else 502
       return app_web.message(request, "Could not sign you in.", status)
     if outcome.kind is Link.SIGN_IN_AGAIN:
@@ -567,6 +590,7 @@ def build_visitor(gw) -> FastAPI:
       domain=store.sign_in_domain,
       welcome=store.settings["welcome"],
       error=error,
+      saved=SAVED.get(request.query_params.get("saved", ""), ""),
     )
 
   def _own_page(request, session, error="", status=200, settings=False):
@@ -644,7 +668,8 @@ def build_visitor(gw) -> FastAPI:
       _throttled(DOMAIN_SIGN_IN)
       return again(f"Too many wrong attempts. Try again in {wait} seconds.", 429)
     await web.steady(started)
-    if not domain_account:
+    # The account can be reset or deactivated during that wait too.
+    if not domain_account or not store.unchanged_domain_account(domain_account):
       log.info(attempt, "wrong", address, "-")
       gw.metrics.attempt("domain_account", "wrong", address, app or None)
       return _guess(again("Wrong username or password.", 401))
@@ -710,8 +735,7 @@ def build_visitor(gw) -> FastAPI:
     if not right:
       return _guess(_own_settings(request, session, "Wrong current password.", 401))
     if len(password) < web.PASSWORD_LENGTH:
-      error = f"A password needs at least {web.PASSWORD_LENGTH} characters."
-      return _own_settings(request, session, error, 400)
+      return _own_settings(request, session, TOO_SHORT, 400)
     aid = session["domain_account_id"]
     if not await store.set_password(aid, password, keep=session):
       return _sign_out(None)
@@ -720,10 +744,73 @@ def build_visitor(gw) -> FastAPI:
     )
     return RedirectResponse("/settings?saved=password", status_code=303)
 
-  def _sign_out(session):
+  async def _password_link(request, token: str):
+    """Whose password the link sets, or why it cannot."""
+
+    async def find():
+      return store.password_link_account(token)
+
+    try:
+      wait, account = await throttle.check(
+        Kind.PASSWORD,
+        web.throttle_key(request),
+        find,
+        before=lambda: _guard(request, (SIGN_IN, DOMAIN_SIGN_IN)),
+      )
+    except LockedDown as e:
+      return None, _locked_down(request, e.name, e.left)
+    if wait:
+      _throttled(DOMAIN_SIGN_IN)
+      text = f"Too many wrong attempts. Try again in {wait} seconds."
+      return None, app_web.message(request, text, 429)
+    if not account:
+      return None, _guess(app_web.message(request, DEAD_LINK, 400))
+    return account, None
+
+  def _set_password_page(request, account, token, error="", status=200):
+    return app_web.page(
+      request,
+      "set_password.html",
+      status,
+      username=account["username"],
+      domain=store.sign_in_domain,
+      token=token,
+      length=web.PASSWORD_LENGTH,
+      error=error,
+    )
+
+  @visitor.get("/set-password")
+  async def password_link_page(request: Request, token: str = ""):
+    if not _is_auth_host(request):
+      return Response(status_code=404)
+    account, refusal = await _password_link(request, token)
+    return refusal or _set_password_page(request, account, token)
+
+  @visitor.post("/set-password")
+  async def set_password_by_link(
+    request: Request, token: str = Form(""), password: str = Form("")
+  ):
+    if refusal := _not_our_form(request):
+      return refusal
+    account, refusal = await _password_link(request, token)
+    if refusal:
+      return refusal
+    if len(password) < web.PASSWORD_LENGTH:
+      return _set_password_page(request, account, token, TOO_SHORT, 400)
+    if not await store.set_password(account["id"], password, link=token):
+      return app_web.message(request, DEAD_LINK, 400)
+    log.info(
+      "domain account password set through a link domain_account=%s address=%s",
+      account["username"],
+      web.client_address(request),
+    )
+    # This browser may be signed in as someone else.
+    return _sign_out(_visitor_session(request), "/?saved=new-password")
+
+  def _sign_out(session, to="/"):
     if session:
       store.end_visitor_session(session["id"])
-    response = RedirectResponse("/", status_code=303)
+    response = RedirectResponse(to, status_code=303)
     response.delete_cookie(app_web.visitor_cookie, path="/", secure=True)
     return response
 

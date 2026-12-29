@@ -45,7 +45,6 @@ image = "alpine:latest"
 
   assert main.environment == {
     "KLSO_ID": "demo",
-    "KLSO_VERSION": "1.2.3",
     "KLSO_RUN_UNIT": "main",
   }
   assert main.labels == {

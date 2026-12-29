@@ -1,9 +1,12 @@
 import asyncio
 import re
+import time
 
 import db
 import pytest
+import web
 from conftest import (
+  add_account,
   add_mealie,
   add_wiki,
   grant_account,
@@ -27,8 +30,7 @@ HEADERS = {"origin": AUTH, "x-forwarded-for": "10.0.0.9"}
 
 def add_johnny(gw, app_account="steve"):
   add_mealie(gw)
-  asyncio.run(gw.store.add_domain_account("johnny", "Johnny", PASSWORD))
-  uid = asyncio.run(gw.store.check_domain_account("johnny", PASSWORD))["id"]
+  uid = add_account(gw.store, "johnny", "Johnny", PASSWORD)
   if app_account is not False:
     grant_account(gw.policy, MEALIE, "mealie.example.com", uid, app_account)
   return uid
@@ -108,7 +110,7 @@ def test_a_grant_signs_the_visitor_in_to_the_app_as_its_account(gateway, visitor
 
 def test_without_a_grant_a_domain_sign_in_is_unauthorized(gateway, visitor):
   uid = add_johnny(gateway, app_account=False)
-  other = asyncio.run(gateway.store.add_domain_account("other", "", PASSWORD))
+  other = add_account(gateway.store, "other", "", PASSWORD)
   grant_account(gateway.policy, MEALIE, MEALIE_HOST, other)
   ret = f"https://{MEALIE_HOST}/"
   refused = sign_in(visitor, app=MEALIE, **{"return": ret})
@@ -142,7 +144,7 @@ def test_wrong_passwords_are_limited(gateway, visitor):
 
 def test_wrong_passwords_limit_their_address_on_every_account(gateway, visitor):
   add_johnny(gateway)
-  asyncio.run(gateway.store.add_domain_account("maria", "Maria", PASSWORD))
+  add_account(gateway.store, "maria", "Maria", PASSWORD)
   for name in ("nobody", "someone-else", "johnny"):
     assert sign_in(visitor, username=name, password="wrong").status_code == 401
   assert sign_in(visitor, username="maria").status_code == 429
@@ -182,13 +184,9 @@ def test_a_domain_account_ends_its_other_browser_but_not_someone_elses(
   gateway, visitor
 ):
   uid = add_johnny(gateway)
-  asyncio.run(gateway.store.add_domain_account("maria", "", PASSWORD))
+  maria = add_account(gateway.store, "maria", "", PASSWORD)
   _, phone = gateway.store.new_visitor_session("10.0.0.7", "Firefox/1", uid)
-  _, hers = gateway.store.new_visitor_session(
-    "10.0.0.8",
-    "Firefox/1",
-    asyncio.run(gateway.store.check_domain_account("maria", PASSWORD))["id"],
-  )
+  _, hers = gateway.store.new_visitor_session("10.0.0.8", "Firefox/1", maria)
   sign_in(visitor)
   post(visitor, f"/own/sessions/{hers}/end")
   post(visitor, f"/own/sessions/{phone}/end")
@@ -206,6 +204,10 @@ def test_forms_from_another_site_are_refused(gateway, visitor):
     "/domain-sign-in": {"username": "johnny", "password": PASSWORD},
     "/own/profile": {"name": "Mallory"},
     "/own/password": {"current": PASSWORD, "password": "a" * 9},
+    "/set-password": {
+      "token": gateway.store.new_password_link(uid),
+      "password": "a" * 9,
+    },
     f"/own/sessions/{session['id']}/end": {},
     "/sign-out": {},
   }
@@ -231,12 +233,150 @@ def check(gw, username, password):
   return asyncio.run(gw.store.check_domain_account(username, password))
 
 
-def new_password(admin, sent):
+def password_link(admin, sent):
   assert sent.status_code == 303
   page = admin.get(sent.headers["location"])
-  assert "new-password" not in admin.get(sent.headers["location"]).text
+  assert "password-link" not in admin.get(sent.headers["location"]).text
   assert page.headers["cache-control"] == "no-store"
-  return re.search(r'new-password">([^<]+)<', page.text).group(1)
+  link = re.search(r'password-link">([^<]+)<', page.text).group(1)
+  assert link.startswith(f"{AUTH}/set-password?token=")
+  return link
+
+
+def use_link(client, link, password):
+  return post(
+    client, "/set-password", token=link.partition("token=")[2], password=password
+  )
+
+
+def test_a_password_link_works_once_and_only_when_a_password_is_saved(
+  gateway, admin, visitor, caplog
+):
+  gateway.throttle.limits = dict.fromkeys(gateway.throttle.limits, 100)
+  uid = add_johnny(gateway)
+  sign_in(visitor)
+  reset = f"/admin/domain-accounts/{uid}/password"
+  replaced = password_link(admin, admin.post(reset))
+  with caplog.at_level("INFO"):
+    link = password_link(admin, admin.post(reset))
+  issued = "admin signed out and issued a set password link for domain_account=johnny"
+  assert issued in caplog.text
+  assert link.partition("token=")[2] not in caplog.text
+  assert link.partition("token=")[2] not in str(
+    [tuple(r) for r in gateway.store.q("SELECT * FROM password_links")]
+  )
+
+  for _ in range(2):
+    assert "<b>johnny</b>" in check_page(visitor, link).text
+  short = use_link(visitor, link, "short")
+  assert short.status_code == 400 and "at least 8 characters" in short.text
+
+  caplog.clear()
+  with caplog.at_level("INFO"):
+    saved = use_link(visitor, link, "my own choice")
+  assert "password set through a link domain_account=johnny" in caplog.text
+  assert saved.status_code == 303
+  home = visitor.get(f"{AUTH}{saved.headers['location']}").text
+  assert "Password saved. Sign in with it." in home and 'name="username"' in home
+  assert sign_in(visitor, password="my own choice").status_code == 303
+  post(visitor, "/sign-out")
+  assert gateway.store.domain_account_sessions(uid) == []
+  assert not check(gateway, "johnny", PASSWORD)
+  assert check(gateway, "johnny", "my own choice")
+
+  expired = password_link(admin, admin.post(reset))
+  gateway.store.q("UPDATE password_links SET expires = ?", time.time() - 1)
+  unknown = f"{AUTH}/set-password?token=nope"
+  dead = [
+    answer
+    for bad in (link, replaced, expired, unknown)
+    for answer in (visitor.get(bad), use_link(visitor, bad, "somebody else's"))
+  ]
+  assert {(r.status_code, r.text) for r in dead} == {(400, dead[0].text)}
+  assert "Ask whoever runs this gateway" in dead[0].text
+
+
+def test_a_reset_signs_out_and_ends_the_old_password_at_once(gateway, admin, visitor):
+  gateway.throttle.limits = dict.fromkeys(gateway.throttle.limits, 100)
+  uid = add_johnny(gateway)
+  start = forward_auth(visitor, MEALIE_HOST)
+  sent = sign_in(visitor, **asked(start))
+  linked = visitor.get(
+    sent.headers["location"], headers={"cookie": state_cookie(start)}
+  )
+  app_cookie = f"__Host-kelso_gw_host={linked.cookies['__Host-kelso_gw_host']}"
+  assert forward_auth(visitor, MEALIE_HOST, app_cookie).status_code == 200
+
+  page = f"/admin/domain-accounts/{uid}"
+  password_link(admin, admin.post(f"{page}/password"))
+  assert gateway.store.domain_account(uid)["active"]
+  shown = check_page(admin, page).text
+  assert "Not set yet" in shown and "while the account is deactivated" not in shown
+  assert gateway.store.domain_account_sessions(uid) == []
+  assert forward_auth(visitor, MEALIE_HOST, app_cookie).status_code == 302
+  for password in (PASSWORD, "", "\0"):
+    assert sign_in(visitor, password=password).status_code == 401
+    changed = post(visitor, "/own/password", current=password, password="a" * 9)
+    assert changed.headers["location"] == "/"
+
+
+def test_a_password_link_works_only_while_its_account_is_active(
+  gateway, admin, visitor
+):
+  gateway.throttle.limits = dict.fromkeys(gateway.throttle.limits, 100)
+  uid = add_johnny(gateway)
+  page = f"/admin/domain-accounts/{uid}"
+  admin.post(f"{page}/active", data={"active": 0})
+  sent = admin.post(f"{page}/password")
+  shown = check_page(admin, sent.headers["location"]).text
+  assert "The link does not work until you activate the account." in shown
+  assert "does not work while the account is deactivated" in shown
+  link = re.search(r'password-link">([^<]+)<', shown).group(1)
+
+  unknown = visitor.get(f"{AUTH}/set-password?token=nope")
+  for dead in (visitor.get(link), use_link(visitor, link, "my own choice")):
+    assert (dead.status_code, dead.text) == (400, unknown.text)
+  token = link.partition("token=")[2]
+  store = gateway.store
+  assert not asyncio.run(store.set_password(uid, "my own choice", link=token))
+  assert not store.domain_account(uid)["active"]
+
+  admin.post(f"{page}/active", data={"active": 1})
+  assert use_link(visitor, link, "my own choice").status_code == 303
+  assert sign_in(visitor, password="my own choice").status_code == 303
+
+
+def test_two_uses_of_a_password_link_at_once_save_one_password(gateway):
+  uid = add_johnny(gateway)
+  link = gateway.store.new_password_link(uid)
+
+  async def both():
+    return await asyncio.gather(
+      *(gateway.store.set_password(uid, f"password {i}", link=link) for i in range(2))
+    )
+
+  assert sorted(asyncio.run(both())) == [False, True]
+
+
+def test_a_password_link_sets_only_its_own_accounts_password(gateway):
+  johnny = add_johnny(gateway)
+  maria = add_account(gateway.store, "maria", "Maria", PASSWORD)
+  link = gateway.store.new_password_link(johnny)
+  assert not asyncio.run(gateway.store.set_password(maria, "not hers", link=link))
+  assert check(gateway, "maria", PASSWORD)
+  assert gateway.store.password_link_account(link)["id"] == johnny
+
+
+def test_guessing_password_links_is_throttled(gateway, visitor):
+  codes = [visitor.get(f"{AUTH}/set-password?token={i}").status_code for i in range(4)]
+  assert codes == [400, 400, 400, 429]
+
+
+def test_a_password_link_needs_a_domain_to_open_on(gateway, admin):
+  gateway.store.delete_domain("example.com")
+  refused = admin.post("/admin/domain-accounts", data={"username": "johnny"})
+  assert refused.status_code == 400 and "Add a domain on Settings" in refused.text
+  assert gateway.store.domain_accounts() == []
 
 
 def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
@@ -251,7 +391,10 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
   made = admin.post("/admin/domain-accounts", data={"username": "johnny", "name": "J"})
   [user] = gateway.store.domain_accounts()
   uid = user["id"]
-  first = new_password(admin, made)
+  link, first = password_link(admin, made), "first password"
+  assert "Not set yet" in admin.get(f"/admin/domain-accounts/{uid}").text
+  assert not check(gateway, "johnny", "")
+  assert use_link(visitor, link, first).status_code == 303
   assert check(gateway, "johnny", first)
   accounts = check_page(admin, "/admin/domain-accounts")
   assert f'href="/admin/domain-accounts/{uid}"' in accounts.text
@@ -267,14 +410,10 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
   assert [dict(g) for g in grants_of(gateway.store, uid)] == [saved]
   page = check_page(admin, f"/admin/domain-accounts/{uid}").text
   assert "js/change.js" in page
-  assert "as <b>family</b>" in page and "new-password" not in page
+  assert "as <b>family</b>" in page and "password-link" not in page
 
   sign_in(visitor, password=first)
   assert len(gateway.store.domain_account_sessions(uid)) == 1
-  reset = admin.post(f"/admin/domain-accounts/{uid}/password")
-  assert gateway.store.domain_account_sessions(uid) == []
-  assert not check(gateway, "johnny", first)
-  assert check(gateway, "johnny", new_password(admin, reset))
 
   assert admin.delete(f"/api/grants/{saved['id']}").status_code == 200
   assert grants_of(gateway.store, uid) == []
@@ -464,27 +603,38 @@ def test_icons_are_only_for_apps_the_visitor_may_use(gateway, visitor):
   assert icon(MEALIE, f"https://{MEALIE_HOST}").status_code == 404
 
 
+@pytest.mark.parametrize("end", ["reset_password", "delete_domain_account"])
+def test_an_account_reset_or_deleted_as_it_signs_in_gets_no_session(
+  gateway, visitor, monkeypatch, end
+):
+  uid = add_johnny(gateway)
+
+  async def meanwhile(started):
+    getattr(gateway.store, end)(uid)
+
+  monkeypatch.setattr(web, "steady", meanwhile)
+  assert sign_in(visitor).status_code == 401
+  assert gateway.store.q("SELECT * FROM visitor_sessions") == []
+
+
 def test_an_admins_reset_outlives_a_change_the_visitor_had_begun(
   gateway, visitor, monkeypatch
 ):
   store = gateway.store
-  aid = asyncio.run(store.add_domain_account("jo", "Jo", PASSWORD))
+  aid = add_account(store, "jo", "Jo", PASSWORD)
   assert post(visitor, "/domain-sign-in", username="jo", password=PASSWORD).is_redirect
-  hashed, reset = db._hash, []
+  hashed = db._hash
 
   async def reset_meanwhile(value):
     done = await hashed(value)
-    if not reset:
-      reset.append(True)
-      await store.set_password(aid, "the admin's own")
+    store.reset_password(aid)
     return done
 
   monkeypatch.setattr(db, "_hash", reset_meanwhile)
   sent = post(visitor, "/own/password", current=PASSWORD, password="the visitor's")
 
   assert sent.headers["location"] == "/"
-  assert asyncio.run(store.check_domain_account("jo", "the admin's own"))
-  assert not asyncio.run(store.check_domain_account("jo", "the visitor's"))
+  assert not check(gateway, "jo", "the visitor's")
 
 
 @pytest.mark.parametrize(
@@ -510,7 +660,7 @@ def test_admin_takes_only_an_account_the_app_can_be_told(
     sign_in,
     "kelso",
   )
-  uid = asyncio.run(gateway.store.add_domain_account("jo", "Jo", PASSWORD))
+  uid = add_account(gateway.store, "jo", "Jo", PASSWORD)
   grant = grant_body("a.example.com", uid, "any", "user", app="net.klso.a")
   sent = admin.post("/api/grants", json=grant | {"app_account": app_account})
   assert sent.status_code == status

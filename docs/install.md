@@ -8,7 +8,7 @@ Kelso runs on Linux with systemd. One command installs docker, `uv` and kelso,
 sets kelso up in `~/kelso`, and ends with an address to open in a browser:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nepthar/kelso/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/nepthar/kelso/latest/install.sh | bash
 ```
 
 - Run it as the user kelso should run as, not root; it uses `sudo` where needed.
@@ -19,8 +19,14 @@ curl -fsSL https://raw.githubusercontent.com/nepthar/kelso/main/install.sh | bas
 - It can be pasted again after a failure: it skips what is installed, and on
   an existing `~/kelso` it only brings kelsod and kelso's own apps up to the
   kelso it installed.
-- It installs the newest release; `KLSO_VERSION`, set for `bash`, names
-  another branch or a release tag (`| KLSO_VERSION=main bash`).
+- It installs the newest release and follows the `latest` branch. For another
+  branch, or a release tag, name it once; the script and the kelso it installs
+  both come from there:
+
+  ```bash
+  export KLSO_VERSION=main
+  curl -fsSL https://raw.githubusercontent.com/nepthar/kelso/$KLSO_VERSION/install.sh | bash
+  ```
 
 The rest of this section is the same steps by hand.
 
@@ -101,7 +107,7 @@ A Mac is a workstation for writing apps, not a kelso host; `install.sh` refuses
 to run on one. Install Docker Desktop and `uv` yourself, then:
 
 ```bash
-uv tool install "git+https://github.com/nepthar/kelso@main"
+uv tool install "git+https://github.com/nepthar/kelso@latest"
 kelso system init --yes
 ```
 

@@ -22,7 +22,7 @@ to write apps. The command below sets up a new host.
 Linux with systemd, amd64 or arm64; tested on Ubuntu Server 26.04 and Raspberry Pi OS.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/nepthar/kelso/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/nepthar/kelso/latest/install.sh | bash
 ```
 
 It installs docker and kelso, shows your recovery phrase to write down, and prints an address. Open it in a browser to choose your admin password. Then starting an app is two clicks, or:

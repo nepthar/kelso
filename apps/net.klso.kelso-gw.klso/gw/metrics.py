@@ -17,8 +17,16 @@ HOUR = 3600
 FLUSH_SECONDS = 60
 GRAPH_WIDTH, GRAPH_HEIGHT = 1000, 100
 CLASSES = ("2xx", "3xx", "4xx", "5xx")
-KINDS = ("admin", "domain_account", "app")
 OUTCOMES = ("ok", "refused", "wrong")
+KINDS = {
+  "admin": OUTCOMES,
+  "domain_account": OUTCOMES,
+  # A login at the app itself.
+  "app": OUTCOMES + ("blocked", "error", "redirect"),
+  # The gateway signing a visitor in to an app: only what went wrong.
+  "app_account": ("denied", "error"),
+}
+REASON_LENGTH = 300
 # Throttled sign-ins that belong to no app.
 ADMIN, DOMAIN_SIGN_IN = "admin", "domain sign-in"
 
@@ -133,6 +141,8 @@ class Metrics:
       name=None,
       t=login["time"],
       http_status=status,
+      app_account=None,
+      reason=None,
     )
 
   def app_logins(self, logins):
@@ -150,9 +160,38 @@ class Metrics:
           outcome=outcome,
           http_status=None,
           host=None,
+          app_account=None,
+          reason=None,
         )
       ]
     )
+
+  # One row for each person, host and app account, the last time it happened: a
+  # page that keeps asking would otherwise fill the log.
+  def app_refusal(self, problem, address, app, host, name, app_account) -> None:
+    match problem:
+      case apps.Refused():
+        outcome, reason = "denied", None
+      case _:
+        outcome, reason = "error", str(problem)[:REASON_LENGTH]
+    row = dict(
+      t=int(time.time()),
+      kind="app_account",
+      address=address,
+      app=app,
+      name=name,
+      outcome=outcome,
+      http_status=None,
+      host=host,
+      app_account=app_account,
+      reason=reason,
+    )
+    same = ("kind", "app", "host", "name", "app_account")
+    log = self.auth_log()
+    log[:] = [r for r in log if any(r[key] != row[key] for key in same)]
+    with self._store._tx():
+      self._store.delete_app_refusal(name, app, host, app_account)
+      self._record([row])
 
   def _record(self, rows):
     log = self.auth_log()
@@ -212,10 +251,7 @@ class Metrics:
         n = self.requests[(app, cls)]
         out.append(f'gw_requests_total{{app="{_label(app)}",class="{cls}"}} {n}')
     out.append("# TYPE gw_sign_in_attempts_total counter")
-    for kind in KINDS:
-      outcomes = (
-        OUTCOMES + ("blocked", "error", "redirect") if kind == "app" else OUTCOMES
-      )
+    for kind, outcomes in KINDS.items():
       for outcome in outcomes:
         n = self.attempts[(kind, outcome)]
         out.append(
