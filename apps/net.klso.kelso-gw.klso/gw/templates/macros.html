@@ -75,7 +75,7 @@
     <img class="app-icon" src="/icons/{{ c.app.id | urlencode }}" alt="">
     <span><b>{{ c.app.name }}</b>
     {% if c.opens %}<span class="mono">{{ c.opens.host }}</span>
-    <span class="muted">{{ "as " ~ c.opens.app_account if c.opens.app_account else "its own sign-in" }}</span>
+    {% if c.opens.app_account %}<span class="muted">as {{ c.opens.app_account }}</span>{% endif %}
     {% elif not c.others %}<span class="muted">No address here takes your account. Ask whoever runs this gateway.</span>{% endif %}</span>
   </{{ tag }}>
   {% if c.others %}<div class="app-others">{% for link in c.others %}{{ out(link.url, link.route) }}{% endfor %}</div>{% endif %}

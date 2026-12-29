@@ -415,6 +415,9 @@ def test_an_app_card_opens_main_or_the_only_route_the_account_can_use(
     link.url for link in (card.opens, *card.others) if link
   ]
   assert ("Ask whoever runs" in page) == (not opens and not others)
+  linked = card.opens and card.opens.app_account
+  shown = [f"as {linked}"] if linked else []
+  assert re.findall(r'<span class="muted">(as .*?|)</span>', page) == shown
 
 
 def test_an_app_account_is_not_sent_when_the_auth_gateway_is_off(gateway):
