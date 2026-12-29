@@ -297,8 +297,9 @@ def run(args: argparse.Namespace, _ctx) -> None:
     print(f"    {line}")
   print(
     "    To keep one of these somewhere else -- bulk on a NAS, say -- replace\n"
-    '    its directory with a symlink. See "Volume Storage Locations" in the README,\n'
-    "    which covers what to link to on a share that may not be mounted."
+    '    its directory with a symlink. See "Volume storage locations" in\n'
+    "    docs/install.md, which covers what to link to on a share that may not be\n"
+    "    mounted."
   )
   try:
     if staples.refresh(config):
