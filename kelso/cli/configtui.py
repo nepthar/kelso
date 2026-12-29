@@ -137,10 +137,11 @@ class ConfigApp(App[ConfigResponse]):
     edits = {}
     for entry in self.request.fields:
       control = self.control(entry.name)
-      if isinstance(control, Select):
-        value = "" if control.is_blank() else str(control.value)
-      else:
-        value = control.value.strip()
+      match control:
+        case Select():
+          value = "" if control.is_blank() else str(control.value)
+        case _:
+          value = control.value.strip()
       if value and value != (entry.value or ""):
         edits[entry.name] = value
     return edits

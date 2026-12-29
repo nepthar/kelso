@@ -33,9 +33,13 @@ def config_spec(app: AppID, ctx: KelsoCtx) -> AppSpec:
 def apply_app_config(
   target: AppID | AppSpec, response: ConfigResponse, ctx: KelsoCtx, *, pin: bool = False
 ) -> list[str]:
-  app = target if isinstance(target, AppID) else target.app
+  match target:
+    case AppID():
+      app, given = target, None
+    case _:
+      app, given = target.app, target
   with ctx.locked(f"config {app}", app):
-    spec = config_spec(app, ctx) if isinstance(target, AppID) else target
+    spec = given or config_spec(app, ctx)
     store = ctx.app_store(spec.app)
     for name in response.unset:
       if refusal := unset_refusal(spec, name):

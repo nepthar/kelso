@@ -191,9 +191,12 @@ def _handler(setup: Setup) -> type[BaseHTTPRequestHandler]:
 
 class _Server(HTTPServer):
   def handle_error(self, request, client_address):
-    # A browser hangs up on a certificate it has not been told to accept yet.
-    if not isinstance(sys.exc_info()[1], OSError):
-      super().handle_error(request, client_address)
+    match sys.exc_info()[1]:
+      # A browser hangs up on a certificate it has not been told to accept yet.
+      case OSError():
+        pass
+      case _:
+        super().handle_error(request, client_address)
 
 
 def certificate(folder: Path, host: str) -> tuple[Path, Path]:
