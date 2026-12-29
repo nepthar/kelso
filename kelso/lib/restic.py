@@ -48,10 +48,11 @@ def _first_error(stderr: str) -> str:
       message = json.loads(line)
     except ValueError:
       message = line.strip()
-    if isinstance(message, dict):
-      if message.get("message_type") == "exit_error":
+    match message:
+      case {"message_type": "exit_error"}:
         continue
-      message = (message.get("error") or {}).get("message") or message.get("message")
+      case dict():
+        message = (message.get("error") or {}).get("message") or message.get("message")
     if message:
       errors.append(str(message))
   if not errors:

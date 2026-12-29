@@ -183,7 +183,11 @@ def _rekeyed(raw: str) -> bool:
     value = json.loads(raw)
   except ValueError:
     return False
-  return isinstance(value, dict) and value.get(REKEY_FIELD) is True
+  match value:
+    case dict():
+      return value.get(REKEY_FIELD) is True
+    case _:
+      return False
 
 
 @dataclass(frozen=True)

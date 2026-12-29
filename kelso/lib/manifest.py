@@ -311,11 +311,13 @@ ConnectionEntry = Annotated[
 
 
 def connection_of(entry: MountEntry | WebEntry | HttpEntry) -> Connection:
-  if isinstance(entry, WebEntry):
-    return WebConnection(tuple(entry.hosts))
-  if isinstance(entry, HttpEntry):
-    return HttpConnection(entry.address)
-  return MountConnection(MOUNT_KINDS[entry.kind])
+  match entry:
+    case WebEntry(hosts=hosts):
+      return WebConnection(tuple(hosts))
+    case HttpEntry(address=address):
+      return HttpConnection(address)
+    case MountEntry(kind=kind):
+      return MountConnection(MOUNT_KINDS[kind])
 
 
 class CronEntry(BaseModel):
@@ -423,16 +425,13 @@ class SignInSpec:
   def __post_init__(self) -> None:
     if self.browser is None and self.client is None:
       raise ValueError("SignInSpec requires browser or client")
-    if (
-      isinstance(self.browser, HeaderBrowserSignIn)
-      and self.client is not None
-      and self.client.check is not None
-    ):
-      sent = {name.lower() for name in self.browser.header_names}
-      if clash := [h for h in self.client.check.headers if h.lower() in sent]:
-        raise ValueError(
-          f"TokenCheck headers overlap gateway-sent headers: {', '.join(clash)}"
-        )
+    match self.browser, self.client:
+      case HeaderBrowserSignIn() as browser, ClientAccess(check=TokenCheck() as check):
+        sent = {name.lower() for name in browser.header_names}
+        if clash := [h for h in check.headers if h.lower() in sent]:
+          raise ValueError(
+            f"TokenCheck headers overlap gateway-sent headers: {', '.join(clash)}"
+          )
 
 
 def sign_in_of(entry: SignInEntry) -> SignInSpec:
@@ -580,18 +579,19 @@ def _validate_network(manifest: Manifest) -> list[str]:
   mode = manifest.app.network_mode
   network = False
   for name, entry in manifest.connections.items():
-    if isinstance(entry, MountEntry):
-      continue
-    network = True
     where = f"[connections.{name}]"
-    if isinstance(entry, HttpEntry):
-      errors.extend(f"{where}: {e}" for e in _http_errors(name, entry, manifest))
-      continue
-    for host in entry.hosts:
-      try:
-        endpoint_name(host)
-      except ValueError as e:
-        errors.append(f"{where}: {e}")
+    match entry:
+      case MountEntry():
+        continue
+      case HttpEntry():
+        errors.extend(f"{where}: {e}" for e in _http_errors(name, entry, manifest))
+      case WebEntry(hosts=hosts):
+        for host in hosts:
+          try:
+            endpoint_name(host)
+          except ValueError as e:
+            errors.append(f"{where}: {e}")
+    network = True
   if mode == "host":
     if network:
       errors.append(

@@ -96,16 +96,18 @@ def format_access_card(
 
 
 def _host_access(spec: AppSpec, store: AppStore | None) -> list[AccessItem]:
-  items = [
-    AccessItem(
-      "Host access",
-      "danger",
-      f"{name} → {conn.kind.desc}",
-      source=("connections", name),
-    )
-    for name, conn in spec.connections.items()
-    if isinstance(conn, MountConnection)
-  ]
+  items = []
+  for name, conn in spec.connections.items():
+    match conn:
+      case MountConnection(kind=kind):
+        items.append(
+          AccessItem(
+            "Host access",
+            "danger",
+            f"{name} → {kind.desc}",
+            source=("connections", name),
+          )
+        )
   items += [
     AccessItem(
       "Host access",
@@ -145,28 +147,31 @@ def _outbound(spec: AppSpec, mode: str, store: AppStore | None) -> list[AccessIt
 
   details: list[str] = []
   chosen: list[AccessItem] = []
+  has_http = False
   for name, entry in network.items():
-    if isinstance(entry, WebConnection):
-      # Outside kproxy nothing enforces or logs these hosts.
-      if mode in PROXIED_MODES and name in web.listed:
-        details.append(f"{name}: {', '.join(web.listed[name])}")
-    elif isinstance(entry, HttpConnection):
-      address = EnvTemplate(entry.address)
-      target = address.safe_substitute(values)
-      needs = address.get_identifiers()
-      if not all(n in values and values[n] == spec.config[n].default for n in needs):
-        details.append(f"{name}: {target}")
-      elif mode in ("restrict", "ask"):
-        chosen.append(
-          AccessItem(
-            "Outbound",
-            "danger",
-            f"{name}: {target} (chosen by app)",
-            source=("connections", name),
+    match entry:
+      case WebConnection():
+        # Outside kproxy nothing enforces or logs these hosts.
+        if mode in PROXIED_MODES and name in web.listed:
+          details.append(f"{name}: {', '.join(web.listed[name])}")
+      case HttpConnection():
+        has_http = True
+        address = EnvTemplate(entry.address)
+        target = address.safe_substitute(values)
+        needs = address.get_identifiers()
+        if not all(n in values and values[n] == spec.config[n].default for n in needs):
+          details.append(f"{name}: {target}")
+        elif mode in ("restrict", "ask"):
+          chosen.append(
+            AccessItem(
+              "Outbound",
+              "danger",
+              f"{name}: {target} (chosen by app)",
+              source=("connections", name),
+            )
           )
-        )
-      else:
-        details.append(f"{name}: {target} (chosen by app)")
+        else:
+          details.append(f"{name}: {target} (chosen by app)")
 
   if web.allowed_by_you:
     details.append(f"Allowed by you: {', '.join(web.allowed_by_you)}")
@@ -176,7 +181,6 @@ def _outbound(spec: AppSpec, mode: str, store: AppStore | None) -> list[AccessIt
   level, summary = _MODES[mode]
   if mode == "watch" and web.denied_by_you:
     summary = "watch — reaches any host except those denied; kelso logs every host"
-  has_http = any(isinstance(entry, HttpConnection) for entry in network.values())
   if mode == "restrict" and not web.allowed_hosts and not has_http:
     summary = "restrict — no outbound network access"
   if mode != spec.network_mode:

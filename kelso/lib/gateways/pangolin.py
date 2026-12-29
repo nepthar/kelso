@@ -146,8 +146,11 @@ class PangolinGatewayProvider(GatewayProvider):
     if not resp.ok:
       raise GatewayProviderError(self._failure(method, path, resp, action))
 
-    body = resp.json() if resp.content else {}
-    return body.get("data") if isinstance(body, dict) else body
+    match resp.json() if resp.content else {}:
+      case dict() as body:
+        return body.get("data")
+      case body:
+        return body
 
   def _site_id(self) -> int:
     if self._resolved_site_id is None:

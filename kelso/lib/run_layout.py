@@ -16,6 +16,7 @@ from kelso.lib.connections import (
   CONN_KEY_PREFIX,
   HttpConnection,
   MountConnection,
+  WebConnection,
   guest_path,
   network_connections,
   web_rules,
@@ -175,10 +176,11 @@ class AssignedRoute:
       fields.setdefault(
         "providers", [] if legacy == NONE_GATEWAY_PROVIDER_TAG else [legacy]
       )
-    providers = fields.get("providers", ())
-    if not isinstance(providers, (list, tuple)):
-      raise TypeError(f"gateway providers must be a list, not {providers!r}")
-    fields["providers"] = tuple(providers)
+    match fields.get("providers", ()):
+      case list() | tuple() as providers:
+        fields["providers"] = tuple(providers)
+      case providers:
+        raise TypeError(f"gateway providers must be a list, not {providers!r}")
     if "scheme" in fields:
       fields["scheme"] = Scheme(fields["scheme"])
     # A route loaded before ports were split out still records `proto`; read
@@ -272,15 +274,17 @@ def _load_connections(
 ) -> dict[str, ResolvedConnection]:
   resolved = {}
   for name, conn in spec.connections.items():
-    if not isinstance(conn, MountConnection):
-      properties = {}
-      if isinstance(conn, HttpConnection):
+    match conn:
+      case HttpConnection():
         # Without kproxy nothing answers the name, so the app gets the address.
         reached = name if mode in PROXIED_MODES else addresses.get(name, "")
-        properties = conn.properties(reached)
-      resolved[name] = ResolvedConnection(None, "", properties)
-      continue
-    kind = conn.kind
+        resolved[name] = ResolvedConnection(None, "", conn.properties(reached))
+        continue
+      case WebConnection():
+        resolved[name] = ResolvedConnection(None, "", {})
+        continue
+      case MountConnection(kind=kind):
+        pass
     host_path = kind.host_path(config)
     if not host_path.exists():
       issues.append(
@@ -687,8 +691,9 @@ def shown_environment(
 
 
 def _depends_on_kproxy(depends_on: Any) -> dict[str, Any]:
-  if isinstance(depends_on, list):
-    depends_on = {name: {"condition": "service_started"} for name in depends_on}
+  match depends_on:
+    case list():
+      depends_on = {name: {"condition": "service_started"} for name in depends_on}
   return {
     **(depends_on or {}),
     kproxy.KPROXY_SERVICE: {"condition": "service_healthy"},
@@ -1007,15 +1012,16 @@ def _http_addresses(
   config = {name: cv.value for name, cv in config_values.items() if cv.value}
   addresses: dict[str, str] = {}
   for name, entry in network_connections(spec.connections).items():
-    if not isinstance(entry, HttpConnection):
-      continue
-    needs = EnvTemplate(entry.address).get_identifiers()
+    match entry:
+      case HttpConnection():
+        address = EnvTemplate(entry.address)
+      case _:
+        continue
+    needs = address.get_identifiers()
     if not set(needs) <= config.keys():
       continue
     try:
-      addresses[name] = kproxy.forward_target(
-        EnvTemplate(entry.address).safe_substitute(config)
-      )
+      addresses[name] = kproxy.forward_target(address.safe_substitute(config))
     except ValueError as e:
       fix = " ".join(f"{ref}=<host:port>" for ref in needs)
       issues.append(

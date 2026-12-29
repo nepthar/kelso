@@ -72,11 +72,12 @@ def domain_rows(
   web = {}
   http = set()
   for name, entry in network_connections(spec.connections).items():
-    if isinstance(entry, HttpConnection):
-      http.add(name)
-    elif isinstance(entry, WebConnection):
-      for host in entry.hosts:
-        web[kproxy.endpoint_name(host)] = name
+    match entry:
+      case HttpConnection():
+        http.add(name)
+      case WebConnection(hosts=hosts):
+        for host in hosts:
+          web[kproxy.endpoint_name(host)] = name
   counted = {
     domain
     for domain, listeners in stats.items()

@@ -288,11 +288,13 @@ def _build(manifest: Manifest, app: AppID) -> AppSpec:
 
 def _healthcheck_argv(run_entry: RunEntry) -> tuple[str, ...] | None:
   check = run_entry.healthcheck
-  if check is None:
-    return None
-  if isinstance(check, str):
-    return (*run_entry.shell, check)
-  return tuple(check)
+  match check:
+    case None:
+      return None
+    case str():
+      return (*run_entry.shell, check)
+    case _:
+      return tuple(check)
 
 
 def _resolve_run_units(

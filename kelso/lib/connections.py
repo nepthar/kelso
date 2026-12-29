@@ -88,11 +88,12 @@ Connection = MountConnection | NetworkConnection
 def network_connections(
   connections: Mapping[str, Connection],
 ) -> dict[str, NetworkConnection]:
-  return {
-    name: conn
-    for name, conn in connections.items()
-    if not isinstance(conn, MountConnection)
-  }
+  network = {}
+  for name, conn in connections.items():
+    match conn:
+      case WebConnection() | HttpConnection():
+        network[name] = conn
+  return network
 
 
 @dataclass(frozen=True)
@@ -112,14 +113,14 @@ def web_rules(
 ) -> WebRules:
   listed = {}
   for name, entry in connections.items():
-    if not isinstance(entry, WebConnection):
-      continue
-    # Only an identical rule is replaced. kproxy matches more specific names.
-    hosts = tuple(
-      host for host in entry.hosts if decisions.get(endpoint_name(host)) != "deny"
-    )
-    if hosts:
-      listed[name] = hosts
+    match entry:
+      case WebConnection():
+        # Only an identical rule is replaced. kproxy matches more specific names.
+        hosts = tuple(
+          host for host in entry.hosts if decisions.get(endpoint_name(host)) != "deny"
+        )
+        if hosts:
+          listed[name] = hosts
   return WebRules(
     listed,
     tuple(sorted(host for host, choice in decisions.items() if choice == "allow")),
