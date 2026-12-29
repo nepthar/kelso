@@ -839,11 +839,22 @@ class Store:
     )["n"]
 
   def add_sign_in_attempt(
-    self, kind, address, app, name, outcome, *, t=None, http_status=None, host=None
+    self,
+    kind,
+    address,
+    app,
+    name,
+    outcome,
+    *,
+    t=None,
+    http_status=None,
+    host=None,
+    app_account=None,
+    reason=None,
   ):
     self.q(
-      "INSERT INTO sign_in_attempts (t, kind, address, app, name, outcome, http_status, host)"
-      " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO sign_in_attempts (t, kind, address, app, name, outcome, http_status,"
+      " host, app_account, reason) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
       int(time.time()) if t is None else t,
       kind,
       address,
@@ -852,6 +863,18 @@ class Store:
       outcome,
       http_status,
       host,
+      app_account,
+      reason,
+    )
+
+  def delete_app_refusal(self, name, app, host, app_account):
+    self.q(
+      "DELETE FROM sign_in_attempts WHERE kind = 'app_account' AND name = ?"
+      " AND app = ? AND host = ? AND app_account = ?",
+      name,
+      app,
+      host,
+      app_account,
     )
 
   # Called off the event loop, so it opens its own connection.

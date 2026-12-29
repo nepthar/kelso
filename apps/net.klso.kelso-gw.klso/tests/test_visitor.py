@@ -129,7 +129,7 @@ def test_an_app_slow_to_sign_a_visitor_in_is_not_waited_for(
 
 
 def test_kelsod_refusing_a_sign_in_is_a_refusal_not_a_failure(
-  gateway, visitor, monkeypatch
+  gateway, visitor, admin, monkeypatch
 ):
   setup_mealie(gateway)
   token, _ = sign_in(visitor)
@@ -138,9 +138,17 @@ def test_kelsod_refusing_a_sign_in_is_a_refusal_not_a_failure(
     raise apps.Refused("no such account")
 
   monkeypatch.setattr(gateway.kelsod, "start_sign_in", refuse)
-  refused = forward_auth(visitor, MEALIE_HOST, f"__Host-kelso_gw_host={token}")
+  for _ in range(30):
+    refused = forward_auth(visitor, MEALIE_HOST, f"__Host-kelso_gw_host={token}")
   assert refused.status_code == 403 and "Could not sign you in." in refused.text
   assert "no such account" not in refused.text
+  # Asking again adds no rows, and pushes nothing else out of the log.
+  saved = [r["kind"] for r in gateway.store.recent_sign_ins()]
+  assert saved.count("app_account") == 1 and "admin" in saved
+  gateway.metrics._auth_log = None
+  page = " ".join(admin.get("/admin/status/now").text.split())
+  assert "kitchen tried to open mealie as <code>family</code>, but mealie refused" in page
+  assert "the account: no such account" in page and "exist" not in page
 
 
 def test_an_unclear_address_is_refused_before_its_host_is_looked_up(visitor):
@@ -379,6 +387,8 @@ def test_an_app_that_cannot_be_asked_is_not_linked(gateway, visitor):
   )
   assert failed.status_code == 502 and "Could not sign you in." in failed.text
   assert "no kelsod" not in failed.text
+  [row, *_] = gateway.metrics.auth_log()
+  assert row["outcome"] == "error" and "no kelsod" in row["reason"]
   assert gateway.store.q("SELECT * FROM host_links") == []
 
 

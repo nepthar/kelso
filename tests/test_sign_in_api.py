@@ -457,6 +457,8 @@ def test_an_app_with_only_open_paths_sends_them_and_refuses_accounts(host, monke
     {"session": True, "session_token": ""},
     {"session": True, "session_token": 42},
     {"refused": 1},
+    {"unknown_account": True},
+    {"refused": "no", "unknown_account": "yes"},
     {"cookies": {"name": 1}},
     {"tokens": {}},
   ],

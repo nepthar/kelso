@@ -390,7 +390,17 @@ app login paths. Successful GETs and GET redirects are omitted because they
 can simply load a form. App login results are HTTP responses. Accepted means a 2xx
 response, which can also start a multi-step login such as Quick Connect.
 The gateway records the client address, app, hostname and status without inspecting
-credentials. Gateway-blocked and throttled sign-ins appear in the Auth Log only until they roll off or the gateway restarts.
+credentials.
+
+When an app does not take the account the gateway signs someone in as, the Auth
+Log names the person, the app, the app account and why. It says the account
+doesn't exist only if the app itself said so, as Jellyfin does; otherwise it
+gives the app's own words. The person sees only "Could not sign you in." Each
+person, hostname and app account has one such entry, moved up when it happens
+again. An app that takes its account in a header is not asked, so the gateway
+cannot tell when it does not know the name.
+
+Gateway-blocked and throttled sign-ins appear in the Auth Log only until they roll off or the gateway restarts.
 
 A token lets a program use the gateway's API under `/api` with
 `Authorization: Bearer <key>`. The key is shown once, when the token is made,

@@ -26,6 +26,8 @@ from fastapi import Request  # noqa: E402
 from fastapi.responses import RedirectResponse  # noqa: E402
 from server import Config, Gateway  # noqa: E402
 
+import apps  # noqa: E402
+
 MEALIE = {"kind": "header", "header_names": ["X-Forwarded-User"]}
 SAFARI = (
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 "
@@ -274,6 +276,18 @@ for ago, kind, address, app, outcome in [
     "UPDATE sign_in_attempts SET t = ? WHERE rowid = last_insert_rowid()",
     int(now - ago),
   )
+for ago, person, app_account, problem in [
+  (70, "carol", "carol2", apps.Refused("Jellyfin has no user named carol2", True)),
+  (90, "alice", "alice", apps.Refused("alice is disabled in Jellyfin")),
+  (120, "bob", "bob", RuntimeError("Quick Connect is off; turn it on in Jellyfin")),
+]:
+  jellyfin = "net.klso.jellyfin", "jellyfin.example.com"
+  gw.metrics.app_refusal(problem, "192.168.1.40", *jellyfin, person, app_account)
+  store.q(
+    "UPDATE sign_in_attempts SET t = ? WHERE rowid = last_insert_rowid()",
+    int(now - ago),
+  )
+gw.metrics._auth_log = None
 gw.metrics.lockout()
 
 

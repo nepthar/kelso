@@ -173,7 +173,7 @@ def read_accounts(spec: AppSpec, browser: BrowserSignIn, ctx: KelsoCtx) -> list[
 
 
 _RESULT_KEYS = {"headers", "cookies", "local_storage", "entry_path", "session"}
-_RESULT_KEYS |= {"expires_in", "refused", "session_token"}
+_RESULT_KEYS |= {"expires_in", "refused", "session_token", "unknown_account"}
 _PARTS = ("headers", "cookies", "local_storage")
 COMMAND_SECONDS = 15
 _LONGEST_SECONDS = 10 * 365 * 86400
@@ -257,6 +257,11 @@ def _check_result(spec: AppSpec, request: dict[str, Any], result: dict) -> None:
       )
   if "refused" in result and not isinstance(result["refused"], str):
     raise bad("refused that is not a string")
+  match result:
+    case {"refused": _, "unknown_account": True}:
+      pass
+    case {"unknown_account": _}:
+      raise bad("an unknown_account that is not true beside refused")
   if "session" in result and not isinstance(result["session"], bool):
     raise bad("session that is not true or false")
   match result:

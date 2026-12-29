@@ -343,14 +343,18 @@ def test_a_result_the_gateway_cannot_apply_does_not_link(
   assert HOST_COOKIE not in callback.cookies
 
 
-def test_a_refused_result_is_a_403(gateway, visitor, kelsod):
+def test_a_refused_result_is_a_403(gateway, visitor, admin, kelsod):
   add_johnny(gateway)
-  kelsod["start"] = {"refused": "no such user"}
+  kelsod["start"] = {"refused": "no such user", "unknown_account": True}
 
   callback = link(visitor)
 
   assert callback.status_code == 403 and "Could not sign you in." in callback.text
   assert "no such user" not in callback.text
+  page = " ".join(admin.get("/admin/status/now").text.split())
+  assert (
+    "as <code>alice</code>, but that demo-login-storage account doesn't exist." in page
+  )
   # On the app's hostname only /.kelso/ reaches the gateway.
   assets = re.findall(r'<link[^>]* href="(.*?)"', callback.text)
   assert len(assets) == 5 and "<script" not in callback.text

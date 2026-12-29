@@ -103,11 +103,16 @@
       {% elif a.outcome == "refused" %}{{ status("Throttled", "warning") }}
       {% elif a.outcome == "blocked" %}{{ status("Gateway blocked", "warning") }}
       {% elif a.outcome == "redirect" %}{{ status("Redirected", "warning") }}
+      {% elif a.kind == "app_account" and a.outcome != "error" %}{{ status("Refused", "danger") }}
       {% elif a.outcome == "error" %}{{ status("Error", "danger") }}
       {% else %}{{ status("Failed", "danger") }}{% endif %}
       {% if a.http_status %}<span class="mono muted">{{ a.http_status }}</span>{% endif %}
     </td>
-    <td>{{ "App login" if a.kind == "app" else a.name or a.kind | replace("_", " ") }}</td>
+    <td class="wrap">{% if a.kind == "app_account" %}{% set app = app_name(a.app) %}{{ a.name }} tried to open {{ app }} as <code>{{ a.app_account }}</code>,
+      {% if a.outcome == "no_account" %}but that {{ app }} account doesn't exist.
+      {% elif a.outcome == "denied" %}but {{ app }} refused the account{% if a.reason %}: {{ a.reason }}{% else %}.{% endif %}
+      {% else %}but the sign-in failed: {{ a.reason }}{% endif %}
+      {% else %}{{ "App login" if a.kind == "app" else a.name or a.kind | replace("_", " ") }}{% endif %}</td>
     <td class="mono" data-address>{{ a.address }}</td>
     <td>{{ app_name(a.app) if a.app else "—" }}{% if a.host %}<div class="sub">{{ a.host }}</div>{% endif %}</td>
   </tr>

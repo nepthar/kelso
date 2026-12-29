@@ -24,7 +24,8 @@ def test_metrics_text_counts_requests_and_sign_ins(gateway, admin, visitor):
   assert got.headers["content-type"].startswith("text/plain")
   lines = got.text.splitlines()
   assert (
-    got.text.endswith("\n") and len(lines) == 4 + 2 * 4 + 2 * 3 + 6 + 1 + 3 + 2 + 2 + 17
+    got.text.endswith("\n")
+    and len(lines) == 4 + 2 * 4 + 2 * 3 + 6 + 3 + 1 + 3 + 2 + 2 + 17
   )
   assert "# TYPE gw_relay_connections gauge" in lines
   assert 'gw_relay_bytes_total{direction="out"} 0' in lines

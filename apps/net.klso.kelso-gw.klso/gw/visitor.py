@@ -240,7 +240,7 @@ def build_visitor(gw) -> FastAPI:
       case Allow(check_token=True):
         answer = await _check_token(request, hp, answer)
       case Allow(sign_in_as=str()):
-        answer = await _sign_in(hp, answer)
+        answer = await _sign_in(request, hp, r.who.visitor, answer)
       case Allow(guess=True):
         answer = _limit_login(request, hp, answer)
 
@@ -288,19 +288,33 @@ def build_visitor(gw) -> FastAPI:
       cookies=cookies,
     )
 
-  async def _sign_in(hp, allow: Allow) -> Allow | Deny:
+  def _app_refused(request, app, host, account: int, app_account, problem) -> None:
+    """For the operator alone: the visitor's page never says why."""
+    # Deleted, perhaps, while the app answered.
+    if person := store.domain_account(account):
+      address, name = web.client_address(request), person["username"]
+      gw.metrics.app_refusal(problem, address, app.id, host, name, app_account)
+
+  async def _sign_in(request, hp, account: int, allow: Allow) -> Allow | Deny:
     """Add the headers that sign the visitor in to the app."""
+
+    def refused(problem):
+      _app_refused(request, hp.app, hp.host, account, allow.sign_in_as, problem)
+
     try:
       async with asyncio.timeout(SIGN_IN_SECONDS):
         started = await kelsod.start_sign_in(hp.app.id, hp.route.name, allow.sign_in_as)
     except TimeoutError:
       log.error("%s took over %ss to sign a visitor in", hp.app.id, SIGN_IN_SECONDS)
+      refused(RuntimeError(f"no answer in {SIGN_IN_SECONDS} seconds"))
       return Deny(504, "Sign-in took too long. Try again.")
     except apps.Refused as e:
       log.info("%s refused a visitor: %s", hp.app.id, e)
+      refused(e)
       return Deny(403, "Could not sign you in.")
     except RuntimeError as e:
       log.error("Could not sign a visitor in to %s: %s", hp.app.id, e)
+      refused(e)
       return Deny(502, "Could not sign you in.")
     allow.headers |= started["headers"]
     return allow
@@ -480,6 +494,8 @@ def build_visitor(gw) -> FastAPI:
       return _unauthorized(request, session)
     outcome = await sessions.link(app, host, session, p, ret, current)
     if outcome.kind in (Link.REFUSED, Link.ERROR):
+      account = session["domain_account_id"]
+      _app_refused(request, app, host, account, p.app_account, outcome.problem)
       status = 403 if outcome.kind is Link.REFUSED else 502
       return app_web.message(request, "Could not sign you in.", status)
     if outcome.kind is Link.SIGN_IN_AGAIN:
