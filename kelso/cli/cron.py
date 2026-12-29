@@ -4,12 +4,16 @@ from datetime import UTC, datetime
 
 from tabulate import tabulate
 
-from kelso.jobs.runner import BUILTINS, builtin_schedules, set_builtin_enabled
 from kelso.lib.activity import BY_CLI
 from kelso.lib.cron import cron_runs
 from kelso.lib.cronexpr import describe
 from kelso.lib.kelso import KelsoCtx, lock_holder_hint
 from kelso.operations.cron import cron_lock_path, set_cron_enabled, tick
+from kelso.operations.maintenance import (
+  BUILTINS,
+  builtin_schedules,
+  set_builtin_enabled,
+)
 
 _UNITS = (
   ("second", 1),
@@ -45,8 +49,7 @@ def register(subparsers) -> None:
 
 
 def run_list(_args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  with ctx.kelso_lock("cron"):
-    runs = cron_runs(ctx)
+  runs = cron_runs(ctx)
   now = datetime.now(UTC)
   rows = []
   for run in runs:
@@ -84,12 +87,10 @@ def run_enable(args: argparse.Namespace, ctx: KelsoCtx) -> None:
 def _set_enabled(args: argparse.Namespace, ctx: KelsoCtx, enabled: bool) -> None:
   if args.job is None:
     _builtin(args.name)
-    with ctx.kelso_lock(f"cron {args.name}"):
-      set_builtin_enabled(ctx, args.name, enabled)
+    set_builtin_enabled(ctx, args.name, enabled)
     return
   app = ctx.resolve_app_id(args.name, prefer_loaded=True)
-  with ctx.app_lock(app, f"cron {app} {args.job}"):
-    set_cron_enabled(ctx, app, args.job, enabled)
+  set_cron_enabled(ctx, app, args.job, enabled)
 
 
 def _builtin(name: str) -> None:

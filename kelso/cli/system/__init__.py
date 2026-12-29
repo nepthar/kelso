@@ -6,11 +6,16 @@ from tabulate import tabulate
 from kelso.cli.confirm import Refused
 from kelso.cli.kv import parse_kv
 from kelso.cli.system import init, service, uninstall, update, volumes
-from kelso.jobs.runner import BUILTINS, JOBS
+from kelso.jobs.runner import JOBS
 from kelso.lib.activity import BY_CLI
-from kelso.lib.config_edit import add_host_volume, remove_host_volume, set_host_volume
 from kelso.lib.kelso import KelsoCtx
+from kelso.operations.maintenance import BUILTINS
 from kelso.operations.recover import held_apps, purge
+from kelso.operations.volumes import (
+  add_host_volume,
+  remove_host_volume,
+  set_host_volume,
+)
 
 
 def register(subparsers) -> None:
@@ -78,50 +83,49 @@ def run_host_volume(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if len(chosen) > 1:
     raise ValueError("Use one of --add, --set or --rm at a time")
 
-  with ctx.kelso_lock("host-volume"):
-    if args.add:
-      tag, path = parse_kv(args.add, "--add")
-      add_host_volume(
-        ctx,
-        tag,
-        path,
-        readonly=args.readonly,
-        require_mount=args.require_mount,
-      )
-      print(f"Added host volume {tag} -> {path}")
-      return
-
-    if args.set_:
-      tag, path = parse_kv(args.set_, "--set")
-      set_host_volume(
-        ctx,
-        tag,
-        path,
-        readonly=args.readonly,
-        require_mount=args.require_mount,
-      )
-      print(f"Set host volume {tag} -> {path}")
-      return
-
-    if args.rm:
-      remove_host_volume(ctx, args.rm)
-      print(f"Removed host volume {args.rm}")
-      return
-
-    rows = [
-      (
-        tag,
-        str(volume.path),
-        "yes" if volume.readonly else "",
-        "yes" if volume.require_mount else "",
-      )
-      for tag, volume in sorted(ctx.config.host_volumes.items())
-    ]
-    print(
-      tabulate(rows, headers=["tag", "path", "readonly", "require_mount"])
-      if rows
-      else "No host volumes declared."
+  if args.add:
+    tag, path = parse_kv(args.add, "--add")
+    add_host_volume(
+      ctx,
+      tag,
+      path,
+      readonly=args.readonly,
+      require_mount=args.require_mount,
     )
+    print(f"Added host volume {tag} -> {path}")
+    return
+
+  if args.set_:
+    tag, path = parse_kv(args.set_, "--set")
+    set_host_volume(
+      ctx,
+      tag,
+      path,
+      readonly=args.readonly,
+      require_mount=args.require_mount,
+    )
+    print(f"Set host volume {tag} -> {path}")
+    return
+
+  if args.rm:
+    remove_host_volume(ctx, args.rm)
+    print(f"Removed host volume {args.rm}")
+    return
+
+  rows = [
+    (
+      tag,
+      str(volume.path),
+      "yes" if volume.readonly else "",
+      "yes" if volume.require_mount else "",
+    )
+    for tag, volume in sorted(ctx.config.host_volumes.items())
+  ]
+  print(
+    tabulate(rows, headers=["tag", "path", "readonly", "require_mount"])
+    if rows
+    else "No host volumes declared."
+  )
 
 
 def run_purge(args: argparse.Namespace, ctx: KelsoCtx) -> None:

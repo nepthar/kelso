@@ -1,3 +1,6 @@
+from collections.abc import Mapping
+from typing import Any
+
 from kelso.lib.app_config import unset_config, unset_refusal
 from kelso.lib.configflow import ConfigResponse
 from kelso.lib.configflow.app import (
@@ -8,7 +11,12 @@ from kelso.lib.configflow.app import (
   app_config_request,
   changed_values,
 )
+from kelso.lib.configflow.gateway_provider import (
+  apply_gateway_provider_config,
+  resolve_gateway_provider,
+)
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.net import decide_many, net_view
 from kelso.lib.spec import AppSpec
 from kelso.operations.load import apply_config_sets, assign_route, bind, set_network
 
@@ -38,3 +46,29 @@ def apply_app_config(
     elif name == NETWORK_FIELD:
       set_network(spec, value, store)
   return [name for name, _ in changed] + unset
+
+
+def configure_app(ctx: KelsoCtx, app_id: str, response: ConfigResponse) -> AppSpec:
+  app = ctx.resolve_app_id(app_id)
+  with ctx.locked(f"config {app}", app):
+    spec = ctx.loaded_spec(app) or ctx.bundle_spec(app)
+    apply_app_config(spec, response, ctx)
+    return spec
+
+
+def configure_provider(
+  ctx: KelsoCtx, tag: str, kind: str, response: ConfigResponse
+) -> None:
+  with ctx.kelso_lock(f"gateway-provider {tag}"):
+    provider = resolve_gateway_provider(tag, ctx, kind)
+    apply_gateway_provider_config(tag, provider, response, ctx)
+
+
+def decide_network(
+  ctx: KelsoCtx, app_id: str, decisions: Mapping[str, str | None]
+) -> dict[str, Any]:
+  app = ctx.resolve_app_id(app_id)
+  with ctx.locked(f"net {app}", app):
+    spec = ctx.require_loaded_spec(app)
+    decide_many(spec, decisions, ctx)
+    return net_view(spec, ctx)
