@@ -96,22 +96,29 @@
 <div class="card-buttons"><button class="default">Save</button></div>
 </form>
 <details class="card-body fold"{{ " open" if not relay_set }}><summary>Set up the relay machine</summary>
-<p>On a dedicated Linux VPS, allow TCP 80, TCP 443 and UDP 43010 in. Choose one setup below. Stop any previous relay using these ports before switching.</p>
-<p><b>systemd 250 or newer</b> (recommended). Install Git, Go 1.21 or newer and sudo. Run this on the VPS to build the latest release. Paste the relay key when asked.</p>
+<p>On a dedicated Linux VPS, allow TCP 80, TCP 443 and UDP 43010 in. Stop any previous relay using these ports before switching.</p>
+{% if relay_build %}
+<p>Choose one setup below. Both build Bouncer from the kelso that started this gateway, commit <code title="{{ relay_build.commit }}">{{ relay_build.commit[:7] }}</code>. If you have updated kelso but not this app, run <code>kelso update kelso-gw</code> first, so the two match.</p>
+<p><b>systemd 250 or newer</b> (recommended). Install Git, Go 1.21 or newer and sudo. Run this on the VPS. Paste the relay key when asked.</p>
 <pre class="select-all" id="relay-systemd">(
   set -e
   src=$(mktemp -d)
   trap 'rm -rf "$src"' EXIT
-  git clone --depth 1 --branch latest https://github.com/nepthar/kelso.git "$src"
-  cd "$src/apps/net.klso.kelso-gw.klso/fe/bouncer"
+  git init -q "$src"
+  git -C "$src" fetch -q --depth 1 {{ relay_build.url }} {{ relay_build.commit }}
+  git -C "$src" checkout -q FETCH_HEAD
+  cd "$src/{{ relay_build.folder }}"
   CGO_ENABLED=0 go build -p 1 -trimpath -ldflags="-s -w" -o bouncer .
   ./install.sh
 )</pre>
+{% else %}
+<p>Build the relay from the same kelso source as this gateway. This kelso was not installed from a git repository the relay machine can fetch, so there is no command to paste: follow <b>Running the relay</b> in <code>apps/net.klso.kelso-gw.klso/fe/bouncer/README.md</code> in that source.</p>
+{% endif %}
 <p>Relay key <code class="select-all">{{ relay_key }}</code></p>
-<details><summary>Use Docker instead</summary>
+{% if relay_build %}<details><summary>Use Docker instead</summary>
 <pre class="select-all">{{ relay_command }}</pre>
 </details>
-<p>Save the relay's address above. {% if not self_signed %}Add each domain's CAA record, under Certificates, before pointing{% else %}Point{% endif %} its names, such as <code>*.{{ sign_in_domain or "example.com" }}</code>, at the machine in public DNS. Your own network’s DNS can still point them here.</p>
+{% endif %}<p>Save the relay's address above. {% if not self_signed %}Add each domain's CAA record, under Certificates, before pointing{% else %}Point{% endif %} its names, such as <code>*.{{ sign_in_domain or "example.com" }}</code>, at the machine in public DNS. Your own network’s DNS can still point them here.</p>
 <p class="muted">{% if self_signed %}This gateway's certificates are self-signed. {% endif %}Keep the relay key and Docker command private. Anyone with the key can take over this relay and publish any name until you replace the key.</p>
 <form method="post" action="/admin/settings/relay-key" data-confirm="Make a new relay key? The relay stops carrying visitors until you repeat setup with the new key."><button>New key</button></form>
 </details>

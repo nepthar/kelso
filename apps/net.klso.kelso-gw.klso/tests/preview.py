@@ -39,6 +39,8 @@ cfg = Config(
   link_key="preview-link-key",
   instance_id="beef",
   app_id="net.klso.kelso-gw",
+  kelso_source="https://github.com/nepthar/kelso",
+  kelso_commit="e294823" + "0" * 33,
   dev_mode=True,
   extra_lan_subnets=("100.64.0.0/10", "fd7a:115c:a1e0::/48"),
 )

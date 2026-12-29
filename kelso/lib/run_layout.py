@@ -8,6 +8,7 @@ from typing import Any, Literal
 
 import yaml
 
+import kelso
 from kelso.lib import kproxy
 from kelso.lib.app_config import resolve_config, resolve_value, resolved_network_mode
 from kelso.lib.apps import AppID
@@ -650,6 +651,10 @@ def _env_substitutions(
     **{f"{ROUTE_KEY_PREFIX}{name}": url for name, url in data.route_urls.items()},
     f"{KLSO_KEY_PREFIX}domain": data.app_domain or "",
     f"{KLSO_KEY_PREFIX}kelso_id": data.kelso_id,
+    f"{KLSO_KEY_PREFIX}version": kelso.RELEASE,
+    f"{KLSO_KEY_PREFIX}channel": kelso.INSTALLED_REF or "",
+    f"{KLSO_KEY_PREFIX}commit": kelso.INSTALLED_COMMIT or "",
+    f"{KLSO_KEY_PREFIX}source": kelso.INSTALLED_FROM or "",
     f"{KLSO_KEY_PREFIX}volumes": volumes,
     f"{KLSO_KEY_PREFIX}cmd": cmd,
     f"{KLSO_KEY_PREFIX}routes": routes,

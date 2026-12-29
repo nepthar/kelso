@@ -66,6 +66,7 @@ Identifier = Annotated[str, AfterValidator(validate_identifier)]
 ROUTE_KEY_PREFIX = "routes."
 KLSO_KEY_PREFIX = "klso."
 KLSO_KEYS = frozenset({"domain", "kelso_id", "volumes", "cmd", "routes", "ports"})
+KLSO_KEYS |= {"version", "channel", "commit", "source"}
 
 # Reserved for kelso's future use: manifests may not mount anything there.
 KELSO_GUEST_DIR = "/kelso"

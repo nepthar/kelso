@@ -8,7 +8,7 @@ import re
 import secrets
 import time
 from datetime import datetime
-from typing import Literal
+from typing import Literal, NamedTuple
 
 import api
 import db
@@ -34,9 +34,10 @@ log = logging.getLogger("kelso.gw")
 USERNAME = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 TOKEN_NAME = re.compile(r"[A-Za-z0-9._-]{1,40}")
 RELAY_ADDRESS = re.compile(r"(\[[0-9a-f:.]+\]|[a-z0-9][a-z0-9.-]*):([0-9]{1,5})")
-BOUNCER_SOURCE = (
-  "https://github.com/nepthar/kelso.git#latest:apps/net.klso.kelso-gw.klso/fe/bouncer"
-)
+BOUNCER = "apps/net.klso.kelso-gw.klso/fe/bouncer"
+# These go into shell commands an operator pastes on another machine.
+KELSO_SOURCE = re.compile(r"https://[A-Za-z0-9._:/~-]+")
+KELSO_COMMIT = re.compile(r"[0-9a-f]{40}")
 VIA = {"direct": "direct", "relay": "relay", "web": "web gateway"}
 ACCOUNTS = "/admin/domain-accounts"
 LISTS = ("addresses", "hosts", "methods")
@@ -93,11 +94,25 @@ def _relay_address(address: str, domains) -> str:
   return address
 
 
+class RelayBuild(NamedTuple):
+  url: str
+  commit: str
+  folder: str = BOUNCER
+
+
+# None when the relay machine could not fetch the kelso this gateway runs from.
+def _relay_build(source: str, commit: str) -> RelayBuild | None:
+  if not KELSO_SOURCE.fullmatch(source) or not KELSO_COMMIT.fullmatch(commit):
+    return None
+  # docker build takes an https URL for a git repository only if it ends in .git.
+  return RelayBuild(source.rstrip("/").removesuffix(".git") + ".git", commit)
+
+
 # Host networking, so the relay sees each visitor's own address.
 # Binding ports under 1024 needs NET_BIND_SERVICE.
-def _relay_command(key: str) -> str:
+def _relay_command(build: RelayBuild, key: str) -> str:
   return (
-    f'docker build -t bouncer "{BOUNCER_SOURCE}" &&\n'
+    f'docker build -t bouncer "{build.url}#{build.commit}:{build.folder}" &&\n'
     "{ docker rm -f bouncer-relay 2>/dev/null || true; } &&\n"
     "docker run -d --name bouncer-relay --restart unless-stopped --network host \\\n"
     "  --user 0:0 --cap-drop ALL --cap-add NET_BIND_SERVICE --read-only \\\n"
@@ -1012,6 +1027,7 @@ def build_admin(gw) -> FastAPI:
   def _settings_page(request, error="", status=200, new_key="", relay_address=None):
     known = gw.known()
     self_signed = bool(known.get("self_signed"))
+    relay_build = _relay_build(cfg.kelso_source, cfg.kelso_commit)
     saved_relay = store.settings.get("relay_address", "")
     raw_relay_status = known.get("relay")
     relay_status = (
@@ -1075,7 +1091,9 @@ def build_admin(gw) -> FastAPI:
       relay_slots=_relay_slots(),
       relay_address=saved_relay if relay_address is None else relay_address,
       relay_key=store.settings["relay_key"],
-      relay_command=_relay_command(store.settings["relay_key"]),
+      relay_build=relay_build,
+      relay_command=relay_build
+      and _relay_command(relay_build, store.settings["relay_key"]),
       self_signed=self_signed,
       relay_status=relay_status,
       relay_problems=[

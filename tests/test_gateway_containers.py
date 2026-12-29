@@ -37,6 +37,8 @@ CONFIG = {
   "conn.sign_in.socket": "",
   "conn.app.socket": "",
   "klso.kelso_id": "test",
+  "klso.source": "https://github.com/nepthar/kelso",
+  "klso.commit": "0" * 40,
 }
 # Kept between runs, for speed: downloads and compiled code.
 CACHES = ("venv", "go_cache", "fe_bin")

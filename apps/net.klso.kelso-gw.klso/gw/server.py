@@ -59,6 +59,9 @@ class Config:
   instance_id: str = ""
   app_socket: str = ""
   app_id: str = ""
+  # Of the kelso that started this app. Empty when not installed from git.
+  kelso_source: str = ""
+  kelso_commit: str = ""
   dev_mode: bool = False
 
   @classmethod
@@ -85,6 +88,8 @@ class Config:
       instance_id=os.environ.get("GW_ID", "").strip(),
       app_socket=os.environ.get("KELSO_APP_SOCKET", ""),
       app_id=os.environ.get("KLSO_ID", ""),
+      kelso_source=os.environ.get("GW_KELSO_SOURCE", ""),
+      kelso_commit=os.environ.get("GW_KELSO_COMMIT", ""),
     )
 
   @property
