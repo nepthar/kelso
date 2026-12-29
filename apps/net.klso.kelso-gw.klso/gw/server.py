@@ -16,6 +16,7 @@ from pathlib import Path
 import admin
 import app_sessions
 import check
+import cloudflare
 import db
 import frontend
 import grant_view
@@ -105,6 +106,7 @@ class Gateway:
     kelsod_transport=None,
     frontend_transport=None,
     lookups_with=None,
+    cloudflare_transport=cloudflare.transport,
   ):
     self.config = config
     self.store = db.Store(config.db_path)
@@ -143,6 +145,7 @@ class Gateway:
     self.admin_web = pages()
     self.frontend = frontend.Frontend(config.link_key, transport=frontend_transport)
     self.lookups = lookups.Lookups(**(lookups_with or {}))
+    self.cloudflare = partial(cloudflare.Cloudflare, transport=cloudflare_transport)
     self._pushing = asyncio.Lock()
     self._looking = asyncio.Lock()
     # The names the relay was last told it may carry.
@@ -234,10 +237,11 @@ class Gateway:
     names = frontend.offered(desired["hosts"], desired["auth_host"])
     return probes, names, bool(desired["relay"])
 
-  async def look_up(self, afresh: bool = False) -> None:
+  async def look_up(self, afresh: bool = False, domain: str = "") -> None:
+    """afresh asks again what is not due yet, of one domain if named."""
     async with self._looking:
       if afresh:
-        self.lookups.expire()
+        self.lookups.expire(domain)
       # Twice: the CA's name is one answer, and its records are asked with it.
       for _ in range(2):
         status = self.frontend.status or {}

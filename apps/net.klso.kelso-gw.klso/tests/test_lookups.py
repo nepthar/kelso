@@ -1,4 +1,6 @@
 import asyncio
+import http.client
+import io
 import socket
 
 import dns.message
@@ -311,12 +313,27 @@ def test_what_is_asked_follows_the_relay_the_ca_and_the_account():
   assert found.caa(status | {"acme_account": "other"}, "a.example.com")["state"] == ""
 
 
+def test_a_cas_name_is_the_same_in_any_case(monkeypatch):
+  directory = io.BytesIO(b'{"meta": {"caaIdentities": [" LetsEncrypt.org "]}}')
+  monkeypatch.setattr(lookups.urllib.request, "urlopen", lambda *_, **__: directory)
+  assert lookups.caa_identity(ACME_DIRECTORY) == "letsencrypt.org"
+  value = lookups.caa_value("letsencrypt.org", ACCT)
+  assert lookups.judge(value, "LetsEncrypt.org", ACCT)[0] is lookups.Verdict.OURS
+
+
 def test_a_ca_that_names_no_caa_identity_is_said():
   def broken(directory):
     raise OSError("connection refused")
 
+  def cut_off(directory):
+    raise http.client.IncompleteRead(b"", 10)
+
   status = {"acme_account": ACME_ACCOUNT, "acme_directory": ACME_DIRECTORY}
-  for identity, why in ((lambda _: "", "names no CAA identity"), (broken, "refused")):
+  for identity, why in (
+    (lambda _: "", "names no CAA identity"),
+    (broken, "refused"),
+    (cut_off, "IncompleteRead"),
+  ):
     found = lookups.Lookups(ask=zone({}), identity=identity)
     asyncio.run(found.look(found.questions(status, {}, [], True)))
     caa = found.caa(status, "a.example.com")

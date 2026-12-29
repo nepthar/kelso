@@ -13,6 +13,9 @@ import json
 import socket
 import time
 import urllib.request
+from enum import Enum, auto
+from http.client import HTTPException
+from typing import NamedTuple
 
 import dns.asyncquery
 import dns.exception
@@ -44,6 +47,26 @@ class Unread(Exception):
 
 class Wrong(Exception):
   """Names the zone-file record to add, change or remove."""
+
+
+class Property(NamedTuple):
+  """What one CAA record says."""
+
+  flags: int
+  tag: str
+  value: str
+
+  def __str__(self) -> str:
+    return f"{self.flags} {self.tag} {_quoted(self.value)}"
+
+
+class Verdict(Enum):
+  OURS = auto()
+  NOBODY = auto()
+  OTHER_ACCOUNT = auto()
+  ANY_METHOD = auto()
+  OTHER_CA = auto()
+  UNREADABLE = auto()
 
 
 async def ask_public(
@@ -81,7 +104,7 @@ def caa_identity(directory: str) -> str:
   with urllib.request.urlopen(directory, timeout=ANSWER_SECONDS) as response:
     meta = json.loads(response.read(1 << 20)).get("meta") or {}
   identities = meta.get("caaIdentities") or [""]
-  return identities[0].strip()
+  return identities[0].strip().lower()
 
 
 # A dangling alias can be present even in an NXDOMAIN answer.
@@ -145,6 +168,32 @@ def _only_dns01(methods: str) -> bool:
   return bool(methods) and all(m == "dns-01" for m in methods.split(","))
 
 
+def judge(value: str, issuer: str, account: str) -> tuple[Verdict, str]:
+  """Who an issue or issuewild value lets issue, and that CA's name or why the
+  value cannot be read."""
+  try:
+    domain, params = _issue_value(value)
+  except ValueError as e:
+    return Verdict.UNREADABLE, str(e)
+  dns01 = _only_dns01(params.get("validationmethods", ""))
+  match domain, domain == issuer.lower(), dns01, params.get("accounturi") == account:
+    case "", _, _, _:
+      return Verdict.NOBODY, domain
+    case _, False, _, _:
+      return Verdict.OTHER_CA, domain
+    case _, True, False, _:
+      return Verdict.ANY_METHOD, domain
+    case _, True, True, False:
+      return Verdict.OTHER_ACCOUNT, domain
+    case _:
+      return Verdict.OURS, domain
+
+
+def stops_every_ca(found: Property) -> bool:
+  known = found.tag in ("issue", "issuewild", "iodef")
+  return bool(found.flags & 128) and not known
+
+
 def _check_tag(
   name: str,
   node: str,
@@ -163,30 +212,31 @@ def _check_tag(
   allowed = False
   for value in values:
     here = _record(node, tag, value)
-    try:
-      domain, params = _issue_value(value)
-    except ValueError as e:
-      raise Wrong(
-        f"CAA at {node}: cannot read {here}: {e}; replace it with {ours}"
-      ) from e
-    if not domain:
-      continue
-    if domain != issuer:
-      raise Wrong(
-        f"CAA at {node} lets {domain} issue for {name}, and only {issuer} is "
-        f"trusted to enforce validationmethods and accounturi; remove {here}"
-      )
-    if not _only_dns01(params.get("validationmethods", "")):
-      raise Wrong(
-        f"CAA at {node} lets {domain} issue for {name} without dns-01, so whoever "
-        f"runs the relay could pass its challenge; change {here} to {ours}"
-      )
-    if params.get("accounturi") != account:
-      raise Wrong(
-        f"CAA at {node} lets {domain} issue for {name} to an account other than "
-        f"{account}; change {here} to {ours}"
-      )
-    allowed = True
+    verdict, found = judge(value, issuer, account)
+    match verdict:
+      case Verdict.OURS:
+        allowed = True
+      case Verdict.NOBODY:
+        pass
+      case Verdict.UNREADABLE:
+        raise Wrong(
+          f"CAA at {node}: cannot read {here}: {found}; replace it with {ours}"
+        )
+      case Verdict.OTHER_CA:
+        raise Wrong(
+          f"CAA at {node} lets {found} issue for {name}, and only {issuer} is "
+          f"trusted to enforce validationmethods and accounturi; remove {here}"
+        )
+      case Verdict.ANY_METHOD:
+        raise Wrong(
+          f"CAA at {node} lets {found} issue for {name} without dns-01, so whoever "
+          f"runs the relay could pass its challenge; change {here} to {ours}"
+        )
+      case Verdict.OTHER_ACCOUNT:
+        raise Wrong(
+          f"CAA at {node} lets {found} issue for {name} to an account other than "
+          f"{account}; change {here} to {ours}"
+        )
   if must_allow and not allowed:
     raise Wrong(
       f"CAA at {node} does not let {issuer} issue for {name}, so certificates "
@@ -194,15 +244,10 @@ def _check_tag(
     )
 
 
-async def check_caa(ask, name: str, issuer: str, account: str) -> None:
-  """RFC 8659's climb from name to the first CAA records. issuer is the CA the
-  gateway uses and the only one allowed to issue, since a CA that ignores
-  validationmethods and accounturi would issue anyway. Raises Wrong or Unread."""
-  base = name.lower().rstrip(".")
-  wildcard = base.startswith("*.")
-  base = base.removeprefix("*.")
-  issuer = issuer.lower()
-  node = base
+async def climb(ask, name: str) -> tuple[str, list[Property]]:
+  """RFC 8659's climb from name to the first CAA records, and the name they are
+  at: empty when there are none. Raises Wrong or Unread."""
+  node = name
   while True:
     try:
       answer = await ask(node, "CAA")
@@ -211,7 +256,11 @@ async def check_caa(ask, name: str, issuer: str, account: str) -> None:
     if alias := _alias(node, answer):
       raise Wrong(f"CAA lookup for {node} failed, so {name} is refused: {alias}")
     records = [
-      rdata
+      Property(
+        rdata.flags,
+        rdata.tag.decode(errors="replace").lower(),
+        rdata.value.decode(errors="replace"),
+      )
       for rrset in answer.answer
       if rrset.rdtype == dns.rdatatype.CAA
       and answer.rcode() == dns.rcode.NOERROR
@@ -219,25 +268,40 @@ async def check_caa(ask, name: str, issuer: str, account: str) -> None:
       for rdata in rrset
     ]
     if records:
-      break
+      return node, records
     _, dot, node = node.partition(".")
     if not dot:
+      return "", []
+
+
+async def check_caa(ask, name: str, issuer: str, account: str) -> None:
+  """issuer is the CA the gateway uses and the only one allowed to issue, since
+  a CA that ignores validationmethods and accounturi would issue anyway. Raises
+  Wrong or Unread."""
+  base = name.lower().rstrip(".").removeprefix("*.")
+  node, records = await climb(ask, base)
+  check_records(name, node, records, issuer, account)
+
+
+def check_records(
+  name: str, node: str, records: list[Property], issuer: str, account: str
+) -> None:
+  """Raises Wrong unless the CAA records at node leave name to the gateway."""
+  wildcard = name.startswith("*.")
+  if not records:
+    base = name.lower().rstrip(".").removeprefix("*.")
+    raise Wrong(
+      f"{name} has no CAA record, so any CA may issue for it with any "
+      f"validation method; add {record(base, issuer, account)}"
+    )
+  for found in records:
+    if stops_every_ca(found):
       raise Wrong(
-        f"{name} has no CAA record, so any CA may issue for it with any "
-        f"validation method; add {record(base, issuer, account)}"
+        f"CAA at {node} has the unknown critical property {_quoted(found.tag)}, "
+        f"which stops every CA including {issuer}; remove it"
       )
-  issue, issuewild = [], []
-  for rdata in records:
-    tag = rdata.tag.decode(errors="replace").lower()
-    if tag == "issue":
-      issue.append(rdata.value.decode(errors="replace"))
-    elif tag == "issuewild":
-      issuewild.append(rdata.value.decode(errors="replace"))
-    elif rdata.flags & 128 and tag != "iodef":
-      raise Wrong(
-        f"CAA at {node} has the unknown critical property {_quoted(tag)}, which "
-        f"stops every CA including {issuer}; remove it"
-      )
+  issue = [r.value for r in records if r.tag == "issue"]
+  issuewild = [r.value for r in records if r.tag == "issuewild"]
   _check_tag(name, node, issuer, account, "issue", issue, not wildcard or not issuewild)
   if wildcard and issuewild:
     _check_tag(name, node, issuer, account, "issuewild", issuewild, True)
@@ -335,7 +399,7 @@ class Lookups:
           self._lan(name) if kind == "lan" else public_addresses(self._ask, name)
         )
         return {"name": name, "addresses": sorted(set(found)), "error": ""}
-    except (Unread, Wrong, TimeoutError, OSError, ValueError) as e:
+    except (Unread, Wrong, TimeoutError, OSError, ValueError, HTTPException) as e:
       why = str(e) or "no answer in time"
       if kind == "issuer":
         return {
@@ -364,9 +428,31 @@ class Lookups:
       settled = not (found.get("problem") or found.get("error"))
       self._due[question] = now + (SETTLED_SECONDS if settled else UNSETTLED_SECONDS)
 
-  def expire(self) -> None:
-    """Makes every question due; the answers stay until they are asked again."""
-    self._due.clear()
+  def expire(self, domain: str = "") -> None:
+    """Makes every question due, or those of domain and the names under it; the
+    answers stay until they are asked again."""
+    for question in list(self._due):
+      if not domain or f".{question[1]}".endswith(f".{domain}"):
+        del self._due[question]
+
+  async def ca(self, status: dict) -> tuple[str, str, str]:
+    """As _ca, asking now for the CA's name unless it is known."""
+    issuer, account, problem = self._ca(status)
+    if issuer or not account:
+      return issuer, account, problem
+    question = ("issuer", status["acme_directory"])
+    answer = await self._answer(question)
+    if not answer["problem"]:
+      self._found[question] = answer
+    return answer.get("name", ""), account, answer["problem"]
+
+  async def public_caa(self, name: str) -> tuple[str, list[Property]]:
+    """climb, asked now and not kept."""
+    try:
+      async with asyncio.timeout(ANSWER_SECONDS):
+        return await climb(self._ask, name)
+    except TimeoutError as e:
+      raise Unread("no answer in time") from e
 
   def domain(self, status: dict, name: str, probe: str, relay: bool) -> dict:
     """What Settings shows for one domain."""

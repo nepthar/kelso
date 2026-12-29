@@ -57,6 +57,7 @@
       {% elif d.caa == "wrong" %}{{ status("Not in place", "danger") }}<span class="sub">{{ d.caa_problem }}</span>
       {% elif d.caa == "unknown" %}{{ status("Could not check", "attention") }}<span class="sub">{{ d.caa_problem }}</span>
       {% else %}<span class="muted">Not checked yet</span>{% endif %}
+      {% if acme_account and not self_signed %}<span class="sub"><a href="/admin/domains/{{ d.name }}/caa">Set up CAA record</a></span>{% endif %}
     </td>
     {% for dns in (d.web_dns, d.lan_dns) %}
     <td class="wrap">
@@ -118,7 +119,7 @@
 {% if relay_build %}<details><summary>Use Docker instead</summary>
 <pre class="select-all">{{ relay_command }}</pre>
 </details>
-{% endif %}<p>Save the relay's address above. {% if not self_signed %}Add each domain's CAA record, under Certificates, before pointing{% else %}Point{% endif %} its names, such as <code>*.{{ sign_in_domain or "example.com" }}</code>, at the machine in public DNS. Your own network’s DNS can still point them here.</p>
+{% endif %}<p>Save the relay's address above. {% if not self_signed %}Use <b>Set up CAA record</b> for each domain, under <a href="#domains">Domains</a>, before pointing{% else %}Point{% endif %} its names, such as <code>*.{{ sign_in_domain or "example.com" }}</code>, at the machine in public DNS. Your own network’s DNS can still point them here.</p>
 <p class="muted">{% if self_signed %}This gateway's certificates are self-signed. {% endif %}Keep the relay key and Docker command private. Anyone with the key can take over this relay and publish any name until you replace the key.</p>
 <form method="post" action="/admin/settings/relay-key" data-confirm="Make a new relay key? The relay stops carrying visitors until you repeat setup with the new key."><button>New key</button></form>
 </details>
@@ -140,6 +141,7 @@
 <div class="scroll"><table class="kv"><tbody>
   {% if acme_account %}<tr><td class="key">ACME account</td><td class="mono wrap select-all">{{ acme_account }}</td></tr>{% endif %}
   {% if relay_set and not self_signed %}{% for d in domains %}<tr><td class="key">CAA record for {{ d.name }}</td><td class="wrap">{% if d.caa_record %}
+    <div><a href="/admin/domains/{{ d.name }}/caa">Set up CAA record</a> <span class="muted">does this in Cloudflare for you, after showing what it would change. By hand:</span></div>
     <div>Type <code>CAA</code></div>
     <div>Name <code class="select-all">@</code> <span class="muted">or <code class="select-all">{{ d.name }}</code> if its zone in Cloudflare is a name above it</span></div>
     <div>Flags <code>0</code></div>
@@ -150,7 +152,7 @@
     {% else %}<span class="muted">{{ "Waiting for the gateway's ACME account and CA before the CAA record can be shown. Check Domains if its certificate failed." }}</span>{% endif %}</td></tr>{% endfor %}{% endif %}
 </tbody></table></div>
 {% if domains and relay_set and not self_signed %}
-<p class="card-body muted">Add each domain's CAA record to its public DNS before using the relay. The fields are those of Cloudflare's Add record form. If the domain already has a CAA record that lets a CA issue, such as one from an earlier install of this gateway, which names its old ACME account, edit that record instead of adding a second. Until only this one is in place, no name under that domain is offered to the relay.</p>
+<p class="card-body muted">Each domain needs its CAA record in public DNS before the relay can carry its names. The fields are those of Cloudflare's Add record form. If the domain already has a CAA record that lets a CA issue, such as one from an earlier install of this gateway, which names its old ACME account, edit that record instead of adding a second. Until only this one is in place, no name under that domain is offered to the relay.</p>
 <details class="card-body fold"><summary>Why, and what to change in Cloudflare</summary>
 <p class="muted">Public DNS sends visitors to the relay, so whoever runs it could get a certificate for your names. This record lets only this gateway's ACME account get one, by DNS-01. Turn Universal SSL off for this domain in Cloudflare (SSL/TLS, Edge Certificates): while it is on, Cloudflare adds CAA records of its own that let other CAs issue, and no name passes. That also means one domain cannot use both a relay and names Cloudflare proxies, a Cloudflare Tunnel's included.</p>
 </details>
@@ -204,7 +206,7 @@
       <span class="sub">Names under it, such as photos.example.com, can then have routes. Entering a domain already here replaces its token.</span></div>
     <div class="field-row-stacked"><label for="domain-token">Cloudflare API token</label>
       <input id="domain-token" name="token" type="password" autocomplete="off"{{ "" if self_signed else " required" }}>
-      <span class="sub">One that may edit this zone's DNS records (Zone, DNS, Edit). The gateway uses it to prove it holds the domain when getting its certificate, and keeps it in its database.</span></div>
+      <span class="sub">One for this zone with Zone, Zone, Read and Zone, DNS, Edit. The gateway uses it to prove it holds the domain when getting its certificate, and to set its CAA record when you ask. It keeps it in its database.</span></div>
   </div>
   <div class="modal-foot"><button type="button" data-close>Cancel</button><button class="default">Add</button></div>
   </form>

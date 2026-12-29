@@ -96,7 +96,8 @@ Other domains cannot serve routes yet.
 
 Each domain has a Cloudflare API token, entered with Add domain. The frontend
 uses it to look up the zone's id and to write a `_acme-challenge` TXT record
-whenever it gets or renews the certificate, about every 60 days. Make one that
+whenever it gets or renews the certificate, about every 60 days. **Set up CAA
+record** on Settings uses it too, when you confirm. Make one that
 reaches only the zone holding the domain: for `apps.example.com` that is
 `example.com`, so the token can change every record in `example.com`.
 
@@ -187,18 +188,23 @@ before raising the limit.
    servers it uses for CAA and connects on UDP 43010. To dial a specific
    machine instead, enter `host:port` (for example, `203.0.113.7:43010`).
    One relay carries every domain: it routes by name.
-3. For each domain with a name to publish, add the CAA record Settings shows
-   under Certificates to that domain's DNS, and remove any other. Whoever controls the machine public DNS points at could otherwise
+3. For each domain with a name to publish, use **Set up CAA record** under
+   Domains on Settings. It reads the domain's CAA records from Cloudflare, shows
+   what it would add, change and remove, and writes only once you confirm. If
+   they changed in between, it writes nothing and shows them again. It
+   changes a record left by an earlier install, removes those that let another
+   CA issue, and leaves the rest. Whoever controls the machine public DNS points at could otherwise
    get a certificate for your names; with the record, only this gateway's ACME
-   account can. Settings shows it field by field as Cloudflare's DNS form asks
-   for it, and as one record for other tools. If the domain already has a CAA
-   record, such as one naming an earlier install's ACME account, edit it instead
-   of adding a second. The gateway never writes this record, only shows it, and
-   offers the relay no name until it is in place. Until then it checks every
-   minute, and afterwards every hour.
+   account can. To add it by hand, Settings shows it under Certificates field by
+   field as Cloudflare's DNS form asks for it, and as one record for other
+   tools. Edit an earlier install's record instead of adding a second. The
+   gateway offers the relay no name until the record is in public DNS. Until
+   then it checks every minute, and afterwards every hour.
 4. In Cloudflare, under SSL/TLS, Edge Certificates, turn **Universal SSL** off
    for the domain. While it is on, Cloudflare answers with CAA records of its
-   own beside yours, and every name is refused.
+   own beside yours, and every name is refused. Cloudflare's API does not list
+   those, so Set up CAA record cannot remove them, but it says when public DNS
+   shows them.
 5. Point public DNS at the relay: `*.<domain>` for each such domain as an A
    record, and AAAA if it has IPv6, both "DNS only", not proxied. Keep [your own network's
    DNS](#at-home-dns-picks-the-way-in) answering with this host's address.
