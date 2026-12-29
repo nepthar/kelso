@@ -8,7 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from kelso.daemon.api import API_VERSION, create_app
-from kelso.jobs import JobRunner
+from kelso.daemon.jobs import JobRunner
 from kelso.lib.apps import AppID
 from kelso.lib.config import load_config
 from kelso.lib.gateways import NoopGatewayProvider, RouteSpec
@@ -459,29 +459,26 @@ def test_a_failed_job_still_files_activity_with_its_error(kelso_env, client, job
 def test_a_running_job_tees_output_to_its_log(kelso_env, jobs, monkeypatch):
   import logging
 
-  from kelso.jobs import JOBS, Job
   from kelso.lib.activity import run_state
+  from kelso.operations import run
 
-  class LiveJob(Job):
-    name = "load"
-    required_args = ("app",)
+  original = run.reload_app
 
-    def init(self, ctx, kwargs):
-      self.app = str(ctx.resolve_app_id(kwargs["app"]))
+  def live(app, bundle, ctx):
+    logging.getLogger("kelso").info("live line")
+    running = [job for job in jobs.list() if job["state"] == "running"]
+    assert len(running) == 1
+    assert running[0]["log"]
+    text = (ctx.config.activity_root / running[0]["log"]).read_text()
+    assert "# kelso load" in text
+    assert "live line" in text
+    assert run_state(text) == "running"
+    logging.getLogger("kelso").info("done")
 
-    def run(self, ctx) -> None:
-      logging.getLogger("kelso").info("live line")
-      running = [job for job in jobs.list() if job["state"] == "running"]
-      assert len(running) == 1
-      assert running[0]["log"]
-      text = (ctx.config.activity_root / running[0]["log"]).read_text()
-      assert "# kelso load" in text
-      assert "live line" in text
-      assert run_state(text) == "running"
-      logging.getLogger("kelso").info("done")
+    return original(app, bundle, ctx)
 
-  monkeypatch.setitem(JOBS, "load", LiveJob)
-  job = jobs.submit("load", {"app": "basic-features"}, ctx(), started_by="api")
+  monkeypatch.setattr(run, "reload_app", live)
+  job = jobs.submit("load", {"app": "basic-features"}, started_by="api")
   jobs.run_pending()
   finished = jobs.get(job["id"])
   assert finished is not None
@@ -529,9 +526,10 @@ def test_cmd_verb_forwards_extra_arguments(kelso_env, client, jobs):
   assert execs[-1][-3:] == ["ping", "extra", "two words"]
 
 
-def test_cmd_verb_reports_an_unknown_command(kelso_env, client):
+def test_cmd_verb_reports_an_unknown_command(kelso_env, client, jobs):
   kelso_env.start("basic-features", "admin_user=root")
-  assert "nope" in refusal(client, "cmd", {"app": "basic-features", "command": "nope"})
+  job = submit(client, jobs, "cmd", {"app": "basic-features", "command": "nope"})
+  assert job["state"] == "failed" and "nope" in job["error"]
 
 
 def test_backups_before_any_are_taken(kelso_env, client):
@@ -553,7 +551,10 @@ def test_backups_lists_each_app_backup_newest_first(kelso_env, client, jobs):
   assert row["size"] > 0
   assert body["last_run"]["backed_up"] == ["ports-demo"]
 
-  finish(client, jobs, "delete-backup", {"app": "ports-demo", "backup": row["id"]})
+  job = finish(
+    client, jobs, "delete-backup", {"app": "ports-demo", "backup": row["id"]}
+  )
+  assert f"Deleted backup {row['id']} of ports-demo" in read_log(job)
   assert client.get("/backups").json()["backups"] == []
 
 
@@ -575,11 +576,11 @@ def test_restore_verb(kelso_env, client, jobs):
   assert "Restored" in read_log(job)
 
 
-def test_restore_unknown_backup_is_refused(kelso_env, client):
+def test_restore_unknown_backup_fails_at_execution(kelso_env, client, jobs):
   assert kelso_env.run("load", "ports-demo").returncode == 0
   assert kelso_env.run("backup", "run", "ports-demo").returncode == 0
-  error = refusal(client, "restore", {"app": "ports-demo", "backup": "nope"})
-  assert "No backup nope" in error
+  job = submit(client, jobs, "restore", {"app": "ports-demo", "backup": "nope"})
+  assert job["state"] == "failed" and "No backup nope" in job["error"]
 
 
 def _job(verb: str, **args: str) -> dict:
@@ -598,19 +599,18 @@ def _job(verb: str, **args: str) -> dict:
       {"verb": "stop", "args": {"app": "x"}, "started_by": "a b"},
       "Invalid identifier",
     ),
+    (_job("up", timeout="nan"), "finite"),
+    (_job("down", which="bogus"), "not one of"),
     (_job("explode", app="basic-features"), "Unknown verb"),
     (_job("stop"), "requires argument"),
     (_job("cmd", app=APP), "command"),
     (
       _job("stop", app="basic-features", bundle="/tmp/evil.klso"),
-      "no argument 'bundle'",
+      "no argument 'bundle'. Accepted arguments: app",
     ),
-    (_job("load", app="nope"), "No app matching"),
     (_job("load", app="/etc/passwd"), "No app matching"),
     (_job("load", app="../../etc"), "No app matching"),
     (_job("load", app="tests/fixtures/apps/ports-demo.klso"), "No app matching"),
-    (_job("unload", app="nope"), "No app matching"),
-    (_job("rm", app="nope"), "No app matching"),
   ],
   ids=[
     "not an object",
@@ -619,16 +619,15 @@ def _job(verb: str, **args: str) -> dict:
     "args outside args",
     "no started_by",
     "invalid started_by",
+    "invalid timeout",
+    "invalid group",
     "unknown verb",
     "missing required argument",
     "cmd without a command",
     "undeclared argument",
-    "unknown app",
     "absolute path as app",
     "relative path as app",
     "bundle path as app",
-    "unload of an unknown app",
-    "rm of an unknown app",
   ],
 )
 def test_submission_is_refused_with_a_reason(kelso_env, client, body, expected):
@@ -1170,7 +1169,8 @@ def test_kelso_ui_expects_the_api_version_kelsod_speaks():
 
 def test_the_scheduled_backup_backs_up_everything(kelso_env, client, jobs):
   assert kelso_env.run("load", "ports-demo").returncode == 0
-  finish(client, jobs, "scheduled-backup", {})
+  job = finish(client, jobs, "scheduled-backup", {})
+  assert "Backed up kelso's own state" in read_log(job)
   last = client.get("/backups").json()["last_run"]
   assert last["reason"] == "scheduled"
   assert last["everything"] is True
@@ -1249,3 +1249,11 @@ def test_log_lines_from_every_unit_come_out_in_time_order():
     "main-1   | Audited 29 packages\n"
     "main-1   | signed in | ok\n"
   )
+
+
+@pytest.mark.parametrize("verb", ["load", "unload", "rm"])
+def test_unknown_app_fails_at_execution(kelso_env, client, jobs, verb):
+  job = submit(client, jobs, verb, {"app": "nope"})
+  assert job["state"] == "failed"
+  assert "No app matching" in job["error"]
+  assert job["finished_at"]

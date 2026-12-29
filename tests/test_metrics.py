@@ -2,7 +2,6 @@ from collections import namedtuple
 from pathlib import Path
 from types import SimpleNamespace
 
-from kelso.jobs.metrics import HostMetricsJob, VolumeMetricsJob
 from kelso.lib import activity
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
@@ -16,6 +15,7 @@ from kelso.lib.metric import (
   record_volume_sizes,
   swap_used_ratio,
 )
+from tests.jobs import run_job
 
 
 def _ctx(kelso_env) -> KelsoCtx:
@@ -39,8 +39,8 @@ def test_volume_metrics_records_each_directory(kelso_env):
   (backups / "blob").write_bytes(b"s" * 50)
 
   ctx = _ctx(kelso_env)
-  job = VolumeMetricsJob.call({}, ctx, started_by=activity.BY_KELSOD)
-  assert job.state == "done"
+  job = run_job(ctx, "volume-metrics", {}, scheduled=True)
+  assert job["state"] == "done"
 
   gauges = {k: int(e.value) for k, e in ctx.read_gauges("").items()}
   assert gauges["gauge/volume_size_bytes/demo.app/data/uploads"] == 100
@@ -49,7 +49,7 @@ def test_volume_metrics_records_each_directory(kelso_env):
   assert gauges["gauge/backups_size_bytes"] == 50
   assert gauges["gauge/var_size_bytes"] > 0
   assert activity.list_runs(ctx) == []
-  assert job.log is None
+  assert job["log"] is None
 
 
 def test_host_metrics_records_disk_and_app_stats(kelso_env, monkeypatch):
@@ -85,7 +85,7 @@ def test_host_metrics_records_disk_and_app_stats(kelso_env, monkeypatch):
   monkeypatch.setattr("kelso.lib.metric.drive_used_ratio", lambda _p: 0.25)
 
   ctx = _ctx(kelso_env)
-  HostMetricsJob.call({}, ctx, started_by=activity.BY_KELSOD)
+  run_job(ctx, "host-metrics", {}, scheduled=True)
 
   gauges = {k: float(e.value) for k, e in ctx.read_gauges("").items()}
   assert gauges["gauge/host_cpu_used_ratio"] == 0.4

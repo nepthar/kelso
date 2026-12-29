@@ -5,13 +5,11 @@ from pathlib import Path
 import pytest
 import yaml
 
-from kelso.jobs import DONE
-from kelso.jobs.load import LoadJob
-from kelso.jobs.update import UpdateJob
 from kelso.lib.compose import blank_env
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
 from kelso.operations.load import load
+from tests.jobs import run_job
 
 BASIC = "net.klso.basic-features"
 
@@ -322,7 +320,9 @@ def test_readonly_false_on_an_app_volume_is_a_manifest_error(kelso_env):
   assert not (kelso_env.run_root / "bad-app-volume").exists()
 
 
-@pytest.mark.parametrize("action", ["load", "reload", "update", LoadJob, UpdateJob])
+@pytest.mark.parametrize(
+  "action", ["load", "reload", "update", "job:load", "job:update"]
+)
 def test_a_dropped_volume_keeps_its_data_and_is_reported(kelso_env, action):
   app_id = "vol-churn"
   _write_bundle(
@@ -335,15 +335,15 @@ def test_a_dropped_volume_keeps_its_data_and_is_reported(kelso_env, action):
   payload.write_text("still here")
 
   _write_bundle(kelso_env, app_id, _volumes_manifest('one = { kind = "data" }'))
-  if isinstance(action, str):
+  if not action.startswith("job:"):
     done = kelso_env.run(action, app_id)
     assert done.returncode == 0, done.stderr
     report = done.stderr
   else:
     ctx = KelsoCtx(load_config_file(kelso_env.config))
-    job = action.call({"app": app_id}, ctx, started_by="test")
-    assert job.state == DONE, job.error
-    report = (ctx.config.activity_root / job.log).read_text()
+    job = run_job(ctx, action.removeprefix("job:"), {"app": app_id})
+    assert job["state"] == "done", job["error"]
+    report = (ctx.config.activity_root / job["log"]).read_text()
 
   assert not (kelso_env.run_root / app_id / "volumes" / "data" / "two").exists()
   assert payload.read_text() == "still here"

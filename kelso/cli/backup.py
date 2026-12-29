@@ -115,20 +115,7 @@ def run_run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   apps = [ctx.resolve_app_id(name) for name in args.apps] or None
   with cli_action(ctx, "backup", app=apps):
     result = backup_ops.run_backups(ctx, reason=MANUAL, apps=apps)
-    if result is None:
-      return
-    for app in result.backed_up:
-      print(f"Backed up {app}")
-    if apps is None and not any("state" in f for f in result.failed):
-      print("Backed up kelso's own state")
-    print(f"Backup {result.run}")
-    if result.created:
-      print(FIRST_BACKUP)
-    if result.failed:
-      raise ValueError(
-        f"{len(result.failed)} could not be backed up:\n"
-        + "\n".join(f"  {failure}" for failure in result.failed)
-      )
+    backup_ops.report_backup(result, emit=print, first_backup=FIRST_BACKUP)
 
 
 def _rows(found: list[Backup]) -> list[tuple[str, ...]]:

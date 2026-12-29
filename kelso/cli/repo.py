@@ -1,22 +1,16 @@
 import argparse
-import logging
 from datetime import datetime
 from pathlib import Path
 
 from tabulate import tabulate
 
 from kelso.cli.action import cli_action
-from kelso.lib import repo as repo_lib
 from kelso.lib.app_inventory import CatalogEntry
 from kelso.lib.apps import read_app_statuses
 from kelso.lib.bundle import load_bundle
-from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.repo import USAGE
-from kelso.lib.util import fmt_size
 from kelso.operations import repo as repo_ops
-
-logger = logging.getLogger("kelso.cli")
 
 
 def register(subparsers) -> None:
@@ -45,43 +39,18 @@ def register(subparsers) -> None:
 def _add(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   with cli_action(ctx, "repo-add"):
     result = repo_ops.add(ctx, args.location, name=args.name)
-    print(f"Added repo {result.repo.name} -> {result.repo.describe()}")
-    if result.mirrored is not None:
-      done = result.mirrored
-      print(
-        f"Mirrored {len(done.bundles)} apps at {done.sha[:8]} "
-        f"({fmt_size(done.total_bytes)})"
-      )
-    _report_contested(ctx)
+    print(result.summary())
 
 
 def _update(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   with cli_action(ctx, "repo-update"):
     results = repo_ops.update(ctx, args.name)
-    if not results:
-      print("No mirrored repos to update.")
-      return
-    for result in results:
-      if result.unchanged:
-        print(f"{result.name}: already at {result.sha[:8]}")
-      else:
-        print(
-          f"{result.name}: {result.sha[:8]} "
-          f"({len(result.bundles)} apps, {fmt_size(result.total_bytes)})"
-        )
-    _report_contested(ctx)
+    print(repo_ops.update_summary(results))
 
 
 def _remove(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   with cli_action(ctx, "repo-remove"):
-    result = repo_ops.remove(ctx, args.name)
-    if result.bound:
-      logger.warning(
-        f"These apps were loaded from {result.name}: {', '.join(result.bound)}.\n"
-        f"They keep running -- what is loaded under var/run/ is already a copy -- but "
-        f"kelso will no longer see updates for them."
-      )
-    print(f"Removed repo {result.name}")
+    print(repo_ops.remove(ctx, args.name))
 
 
 def _list(args: argparse.Namespace, ctx: KelsoCtx) -> None:
@@ -144,10 +113,3 @@ def _status(
 
   action = actions.get(entry.app_id)
   return action[1] if action else "loaded"
-
-
-def _report_contested(ctx: KelsoCtx) -> None:
-  # `ctx.config` predates the change.
-  fresh = KelsoCtx(load_config_file(ctx.config.config_path))
-  for line in repo_lib.contested_lines(fresh):
-    logger.warning(line)

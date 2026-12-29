@@ -105,7 +105,7 @@ class FakeDocker:
       return 0, "", ""
     elif args[0] == "run":
       # `docker run --rm -v HOST:HOST ... IMAGE sh -c SCRIPT`, kelso's stand-in
-      # for sudo (kelso/lib/lifecycle/rootfs.py). Every bind maps a host path
+      # for sudo (kelso/lib/rootfs.py). Every bind maps a host path
       # to itself, so running the script right here is faithful to what the
       # container would do -- the only thing the real one adds is root, which a
       # test has no way to want. `sh` is cheap to start, and the script's work

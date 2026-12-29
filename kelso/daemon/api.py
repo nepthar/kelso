@@ -12,7 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from kelso import VERSION
 from kelso.daemon import shell
 from kelso.daemon.app_api import icon_response
-from kelso.jobs import JobRunner
+from kelso.daemon.jobs import JobRunner
 from kelso.lib import views
 from kelso.lib.apps import AppID
 from kelso.lib.config import load_config_file
@@ -440,10 +440,10 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
     return {"jobs": jobs.list()}
 
   @app.post("/jobs", status_code=202, tags=["jobs"])
-  def submit_job(submission: JobSubmission, ctx: Ctx, jobs: Jobs) -> dict:
+  def submit_job(submission: JobSubmission, jobs: Jobs) -> dict:
     try:
       return jobs.submit(
-        submission.verb, submission.args, ctx, started_by=submission.started_by
+        submission.verb, submission.args, started_by=submission.started_by
       )
     except (ValueError, RuntimeError) as e:
       raise HTTPException(400, str(e)) from e

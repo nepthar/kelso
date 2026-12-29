@@ -11,7 +11,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from kelso.daemon import shell
 from kelso.daemon.api import create_app
-from kelso.jobs import JobRunner
+from kelso.daemon.jobs import JobRunner
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
 

@@ -5,11 +5,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from kelso.daemon.app_api import create_app_api
-from kelso.jobs.metrics import HostMetricsJob
-from kelso.lib import activity, scrape
+from kelso.lib import scrape
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.scrape import parse_exposition, record_app_metrics
+from tests.jobs import run_job
 
 APP = "net.test.shop"
 EXPOSITION = """\
@@ -126,9 +126,9 @@ def test_an_app_that_does_not_answer_does_not_fail_the_job(ctx, monkeypatch, cap
   monkeypatch.setattr("kelso.lib.metric.kelso_disks", lambda _ctx: [])
 
   with caplog.at_level(logging.WARNING, "kelso.scrape"):
-    job = HostMetricsJob.call({}, ctx, started_by=activity.BY_KELSOD)
+    job = run_job(ctx, "host-metrics", {}, scheduled=True)
 
-  assert job.state == "done"
+  assert job["state"] == "done"
   assert "could not read metrics from net.test.shop" in caplog.text
   assert _gauges(ctx) == {}
 

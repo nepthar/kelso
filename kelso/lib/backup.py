@@ -82,6 +82,7 @@ class Backup:
 @dataclass
 class RunResult:
   run: str
+  state_backed_up: bool = False
   created: bool = False
   backed_up: list[str] = field(default_factory=list)
   failed: list[str] = field(default_factory=list)
