@@ -4,6 +4,7 @@ import time
 
 import db
 import pytest
+import web
 from conftest import (
   add_account,
   add_mealie,
@@ -600,6 +601,20 @@ def test_icons_are_only_for_apps_the_visitor_may_use(gateway, visitor):
   assert icon(MEALIE).headers["content-security-policy"].startswith("sandbox;")
   assert icon("net.klso.wiki").status_code == 404
   assert icon(MEALIE, f"https://{MEALIE_HOST}").status_code == 404
+
+
+@pytest.mark.parametrize("end", ["reset_password", "delete_domain_account"])
+def test_an_account_reset_or_deleted_as_it_signs_in_gets_no_session(
+  gateway, visitor, monkeypatch, end
+):
+  uid = add_johnny(gateway)
+
+  async def meanwhile(started):
+    getattr(gateway.store, end)(uid)
+
+  monkeypatch.setattr(web, "steady", meanwhile)
+  assert sign_in(visitor).status_code == 401
+  assert gateway.store.q("SELECT * FROM visitor_sessions") == []
 
 
 def test_an_admins_reset_outlives_a_change_the_visitor_had_begun(

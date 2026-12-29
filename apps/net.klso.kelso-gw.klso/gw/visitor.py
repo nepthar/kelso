@@ -668,7 +668,8 @@ def build_visitor(gw) -> FastAPI:
       _throttled(DOMAIN_SIGN_IN)
       return again(f"Too many wrong attempts. Try again in {wait} seconds.", 429)
     await web.steady(started)
-    if not domain_account:
+    # The account can be reset or deactivated during that wait too.
+    if not domain_account or not store.unchanged_domain_account(domain_account):
       log.info(attempt, "wrong", address, "-")
       gw.metrics.attempt("domain_account", "wrong", address, app or None)
       return _guess(again("Wrong username or password.", 401))

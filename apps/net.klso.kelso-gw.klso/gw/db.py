@@ -458,6 +458,9 @@ class Store:
     if not row or not hmac.compare_digest(hashed, row["hash"]):
       return None
     # The password can change, or the account end, while the hash is worked out.
+    return self.unchanged_domain_account(row)
+
+  def unchanged_domain_account(self, row):
     return self.one(
       "SELECT * FROM domain_accounts WHERE id = ? AND hash = ? AND active = 1",
       row["id"],
