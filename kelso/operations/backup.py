@@ -172,3 +172,20 @@ def run_backups(
       result.failed.append(f"{what}: {e}")
   record(finished=True)
   return result
+
+
+def report_backup(result: backup.RunResult | None) -> None:
+  if result is None:
+    return
+  lines = [f"Backup {result.run}"]
+  lines += [f"  backed up {app}" for app in result.backed_up]
+  if result.created:
+    lines.append(
+      "  This is the first backup. Only the recovery phrase can read it: "
+      "`kelso secret recovery-phrase` shows it."
+    )
+  backup.logger.info("\n".join(lines))
+  if result.failed:
+    raise ValueError(
+      "Could not back up:\n" + "\n".join(f"  {failure}" for failure in result.failed)
+    )

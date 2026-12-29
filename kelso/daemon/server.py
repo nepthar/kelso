@@ -13,8 +13,8 @@ import uvicorn
 from kelso import VERSION
 from kelso.daemon.api import create_app
 from kelso.daemon.app_api import create_app_api
+from kelso.daemon.jobs import JobRunner
 from kelso.daemon.sign_in_api import create_sign_in_app
-from kelso.jobs import JobRunner
 from kelso.lib.activity import BY_KELSOD
 from kelso.lib.config import Config, load_config
 from kelso.lib.doctor import tool_problems
@@ -127,7 +127,7 @@ def serve(config: Config, *, socket_path: Path | None = None) -> None:
     time.sleep(BOOT_DELAY)
     updown.start_always(ctx)
     if kelsod.up_at_boot != "none":
-      jobs.submit("up", {"which": kelsod.up_at_boot}, ctx, started_by=BY_KELSOD)
+      jobs.submit("up", {"which": kelsod.up_at_boot}, started_by=BY_KELSOD)
 
   threading.Thread(target=start_apps, name="kelsod-boot", daemon=True).start()
 

@@ -237,7 +237,7 @@ def _client():
   from fastapi.testclient import TestClient
 
   from kelso.daemon.api import create_app
-  from kelso.jobs import JobRunner
+  from kelso.daemon.jobs import JobRunner
   from tests.test_api import ctx
 
   return TestClient(create_app(ctx, JobRunner(ctx)))

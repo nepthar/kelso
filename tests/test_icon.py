@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from kelso.daemon.api import create_app
 from kelso.daemon.app_api import create_app_api
-from kelso.jobs import JobRunner
+from kelso.daemon.jobs import JobRunner
 from kelso.lib import icon
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx

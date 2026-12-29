@@ -5,18 +5,25 @@ from tabulate import tabulate
 
 from kelso.cli.action import cli_action
 from kelso.cli.confirm import Refused
+from kelso.cli.cron import run_tick
 from kelso.cli.kv import parse_kv
 from kelso.cli.system import init, service, uninstall, update, volumes
-from kelso.jobs.runner import JOBS
-from kelso.lib.activity import BY_CLI
 from kelso.lib.kelso import KelsoCtx
-from kelso.operations.maintenance import BUILTINS
+from kelso.operations import maintenance
 from kelso.operations.recover import held_apps, purge
 from kelso.operations.volumes import (
   add_host_volume,
   remove_host_volume,
   set_host_volume,
 )
+
+MAINTENANCE = {
+  "host-metrics": maintenance.host_metrics,
+  "volume-metrics": maintenance.volume_metrics,
+  "metrics-rollup": maintenance.rollup,
+  "image-check": maintenance.image_check,
+  "scheduled-backup": maintenance.scheduled_backup,
+}
 
 
 def register(subparsers) -> None:
@@ -66,7 +73,7 @@ def register(subparsers) -> None:
     description="Runs one of the jobs kelsod schedules for itself, now, whether "
     "or not it is enabled. `kelso cron` lists them.",
   )
-  cmd.add_argument("command", choices=BUILTINS, metavar="COMMAND")
+  cmd.add_argument("command", choices=maintenance.BUILTINS, metavar="COMMAND")
   cmd.set_defaults(func=run_cmd)
 
   for command in (init, service, update, uninstall, volumes):
@@ -74,8 +81,11 @@ def register(subparsers) -> None:
 
 
 def run_cmd(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  # The CLI's own handler already shows kelso's log lines.
-  JOBS[args.command].call({}, ctx, started_by=BY_CLI, echo=sys.stderr, echo_logs=False)
+  if args.command == "cron-tick":
+    run_tick(args, ctx)
+    return
+  with cli_action(ctx, args.command):
+    MAINTENANCE[args.command](ctx)
 
 
 def run_host_volume(args: argparse.Namespace, ctx: KelsoCtx) -> None:

@@ -9,7 +9,7 @@ import kelso.operations.run
 from kelso.cli.cron import in_words
 from kelso.cron import cron_lock_path
 from kelso.daemon.api import create_app
-from kelso.jobs import JobRunner
+from kelso.daemon.jobs import JobRunner
 from kelso.lib import activity
 from kelso.lib.config import load_config
 from kelso.lib.cronexpr import CronSchedule, describe
@@ -135,8 +135,16 @@ def test_a_stopped_apps_job_is_listed_as_skipped_and_not_run(kelso_env):
   assert activity.list_runs(ctx(), verb="cron") == []
 
 
-@pytest.mark.parametrize("command", [("cron", "tick"), ("system", "cmd", "cron-tick")])
-def test_a_tick_runs_a_due_job_and_records_it(kelso_env, command, monkeypatch):
+@pytest.mark.parametrize(
+  ("command", "actor"),
+  [
+    (("cron", "tick"), "cli"),
+    (("system", "cmd", "cron-tick"), "cli"),
+    (None, "kelso_ui"),
+    (None, "cron"),
+  ],
+)
+def test_a_tick_runs_a_due_job_and_records_it(kelso_env, command, actor, monkeypatch):
   import logging
 
   from kelso import cron
@@ -152,11 +160,20 @@ def test_a_tick_runs_a_due_job_and_records_it(kelso_env, command, monkeypatch):
   assert kelso_env.run("start", APP).returncode == 0
   last_ran_long_ago()
 
-  ticked = kelso_env.run(*command)
-  assert ticked.returncode == 0, ticked.stderr
-  if command[0] == "cron":
+  if command:
+    ticked = kelso_env.run(*command)
+    assert ticked.returncode == 0, ticked.stderr
+    assert ticked.stderr.count("Starting due command") == 1
     assert ticked.stdout == f"Ran {APP} every-minute\n"
-  assert ticked.stderr.count("Starting due command") == 1
+  else:
+    jobs = JobRunner(ctx)
+    scheduled = actor == "cron"
+    jobs.submit(
+      "cron-tick", {}, started_by="kelsod" if scheduled else actor, scheduled=scheduled
+    )
+    jobs.run_pending()
+    [job] = jobs.list()
+    assert job["state"] == "done" and job["log"] is None
   assert not activity.list_runs(ctx(), verb="cron-tick")
 
   calls = [json.loads(line)["args"] for line in kelso_env.docker_log.open()]
@@ -165,7 +182,7 @@ def test_a_tick_runs_a_due_job_and_records_it(kelso_env, command, monkeypatch):
   assert run["app_id"] == APP
   assert run["args"] == {"job": "every-minute", "command": "hello"}
   assert run["status"] == "ok"
-  assert run["started_by"] == "cli"
+  assert run["started_by"] == actor
   assert activity.read_run_log(ctx(), run["log"]).count("Starting due command") == 1
 
   # Ran just now, so the next run is under a minute away rather than due.
@@ -302,7 +319,7 @@ def test_kelsod_submits_its_own_jobs_when_due_and_enabled(kelso_env):
   assert ["cron-tick", "every", "5", "min"] in [line.split() for line in shown]
 
   jobs = JobRunner(ctx)
-  jobs._submit_due(ctx())
+  jobs.scheduler.submit_due(ctx())
   submitted = {j["verb"] for j in jobs.list()}
   assert submitted == {
     "cron-tick",
@@ -314,14 +331,14 @@ def test_kelsod_submits_its_own_jobs_when_due_and_enabled(kelso_env):
   assert row["enabled"] is False and row["next_at"] is None
 
   assert kelso_env.run("cron", "enable", "host-metrics").returncode == 0
-  jobs._submit_due(ctx())
+  jobs.scheduler.submit_due(ctx())
   assert [j["verb"] for j in jobs.list()].count("host-metrics") == 1
   assert len(jobs.list()) == 5
 
 
 def test_kelsod_can_start_with_its_own_jobs_counted_as_just_run(kelso_env):
   jobs = JobRunner(ctx, startup_jobs=False)
-  jobs._submit_due(ctx())
+  jobs.scheduler.submit_due(ctx())
   assert jobs.list() == []
   assert all(b["next_at"] for b in jobs.builtins(ctx()) if b["schedule"])
 

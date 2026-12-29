@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from kelso.jobs.repo import RepoAddJob, RepoRemoveJob, RepoUpdateJob
 from kelso.lib import repo as repo_lib
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
@@ -16,6 +15,7 @@ from kelso.lib.repo import (
   parse_github_url,
 )
 from kelso.operations import repo as repo_ops
+from tests.jobs import run_job
 
 from .conftest import GitStub
 
@@ -395,7 +395,7 @@ def test_contested_lines_name_every_repo_carrying_an_id(github, ctx, kelso_env):
 
 def test_repo_add_job_mirrors_the_folder(github, ctx, kelso_env):
   github.hello_world()
-  RepoAddJob.call({"url": URL}, ctx, started_by="test")
+  run_job(ctx, "repo-add", {"url": URL})
 
   fresh = KelsoCtx(load_config_file(kelso_env.config))
   assert fresh.inventory.bundle("hello-world")
@@ -406,24 +406,24 @@ def test_repo_add_job_mirrors_the_folder(github, ctx, kelso_env):
 )
 def test_repo_add_job_takes_a_url_and_never_a_path(ctx, url):
   with pytest.raises(ValueError, match="takes a github:// url"):
-    RepoAddJob.prepare({"url": url}, ctx, started_by="test")
+    run_job(ctx, "repo-add", {"url": url})
 
 
 def test_repo_add_job_refuses_a_malformed_url_before_writing(ctx, kelso_env):
   before = kelso_env.config.read_text()
   with pytest.raises(ValueError, match="Malformed repo url"):
-    RepoAddJob.prepare({"url": "github://nepthar"}, ctx, started_by="test")
+    run_job(ctx, "repo-add", {"url": "github://nepthar"})
   assert kelso_env.config.read_text() == before
 
 
 def test_repo_update_job_brings_the_mirror_forward(github, ctx, kelso_env):
   github.hello_world()
-  RepoAddJob.call({"url": URL}, ctx, started_by="test")
+  run_job(ctx, "repo-add", {"url": URL})
 
   github.add("second.klso.md", MD_BUNDLE)
   sha = github.commit()
   fresh = KelsoCtx(load_config_file(kelso_env.config))
-  RepoUpdateJob.call({"name": "kelso"}, fresh, started_by="test")
+  run_job(fresh, "repo-update", {"name": "kelso"})
 
   fresh = KelsoCtx(load_config_file(kelso_env.config))
   assert fresh.inventory.bundle("hello-world") and fresh.inventory.bundle("second")
@@ -431,32 +431,32 @@ def test_repo_update_job_brings_the_mirror_forward(github, ctx, kelso_env):
 
 
 def test_repo_update_job_refuses_an_unknown_repo(ctx):
-  with pytest.raises(ValueError, match="No repo 'nope'"):
-    RepoUpdateJob.prepare({"name": "nope"}, ctx, started_by="test")
+  job = run_job(ctx, "repo-update", {"name": "nope"})
+  assert job["state"] == "failed" and "No repo 'nope'" in job["error"]
 
 
 def test_repo_remove_job_drops_it(github, ctx, kelso_env):
   github.hello_world()
-  RepoAddJob.call({"url": URL}, ctx, started_by="test")
+  run_job(ctx, "repo-add", {"url": URL})
 
   fresh = KelsoCtx(load_config_file(kelso_env.config))
-  RepoRemoveJob.call({"name": "kelso"}, fresh, started_by="test")
+  run_job(fresh, "repo-remove", {"name": "kelso"})
 
   assert "kelso" not in load_config_file(kelso_env.config).repos
 
 
 def test_repo_remove_job_refuses_local(ctx):
-  with pytest.raises(ValueError, match="built in"):
-    RepoRemoveJob.call({"name": "local"}, ctx, started_by="test")
+  job = run_job(ctx, "repo-remove", {"name": "local"})
+  assert job["state"] == "failed" and "built in" in job["error"]
 
 
 def test_repo_jobs_are_recorded_as_activity(github, ctx):
   github.hello_world()
-  job = RepoAddJob.call({"url": URL}, ctx, started_by="test")
+  job = run_job(ctx, "repo-add", {"url": URL})
 
-  assert job.state == "done"
-  assert job.log
-  assert "Mirrored 1 apps" in (ctx.config.activity_root / job.log).read_text()
+  assert job["state"] == "done"
+  assert job["log"]
+  assert "Mirrored 1 apps" in (ctx.config.activity_root / job["log"]).read_text()
 
 
 def test_a_duplicate_name_never_reaches_the_config_file(github, ctx, kelso_env):
