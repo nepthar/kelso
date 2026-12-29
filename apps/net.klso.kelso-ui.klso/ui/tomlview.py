@@ -144,7 +144,7 @@ def _words(at, between=""):
 
 def _parts(key):
   path, at = [], tomllib.loads(f"{key} = 0")
-  while isinstance(at, dict):
+  while at != 0:
     ((name, at),) = at.items()
     path.append(name)
   return tuple(path)
@@ -189,7 +189,11 @@ def _run(out, rows, indent, path, comma):
       used += pad + 3
     tail = [("p", ",")] * comma + _trail(comment)
     flat = _record(value, columns) if columns else _flat(value)
-    whole = isinstance(value, str) or not value[1]
+    match value:
+      case str() | (_, []):
+        whole = True
+      case _:
+        whole = False
     if flat is not None and (whole or used + _width(flat) <= WIDE):
       _put(out, here, True, [*head, *flat, *tail])
     else:
@@ -199,8 +203,9 @@ def _run(out, rows, indent, path, comma):
 
 
 def _flat(value):
-  if isinstance(value, str):
-    return _scalar(value)
+  match value:
+    case str():
+      return _scalar(value)
   bracket, rows = value
   out = []
   for key, inner, comment in rows:
@@ -234,10 +239,11 @@ def _columns(values, used):
   if len(values) < 2:
     return None
   for value in values:
-    if isinstance(value, str) or value[0] != "{" or not value[1]:
-      return None
-    if any(c or not isinstance(v, str) or "\n" in v for _, v, c in value[1]):
-      return None
+    match value:
+      case "{", [_, *_] as rows if all(map(_plain, rows)):
+        continue
+      case _:
+        return None
   records = [_cells(value) for value in values]
   keys = list(dict.fromkeys(k for record in records for k in record))
   if len(keys) == sum(len(record) for record in records):
@@ -246,6 +252,14 @@ def _columns(values, used):
   if any(used + _width(_record(value, columns)) > WIDE for value in values):
     return None
   return columns
+
+
+def _plain(row):
+  match row:
+    case _, str() as value, comment:
+      return not comment and "\n" not in value
+    case _:
+      return False
 
 
 def _cells(value):

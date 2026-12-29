@@ -14,11 +14,13 @@ def load():
     return {}
   except ValueError as e:
     values = e
-  if not isinstance(values, dict):
-    raise RuntimeError(
-      f"{PATH} is not a settings file. Save in Settings to replace it, or delete it."
-    )
-  return values
+  match values:
+    case dict():
+      return values
+    case _:
+      raise RuntimeError(
+        f"{PATH} is not a settings file. Save in Settings to replace it, or delete it."
+      )
 
 
 def save(values):

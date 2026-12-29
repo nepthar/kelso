@@ -95,10 +95,11 @@ async def _relay(ws, upstream):
   async def down():
     try:
       async for message in upstream:
-        if isinstance(message, bytes):
-          await ws.send_bytes(message)
-        else:
-          await ws.send_text(message)
+        match message:
+          case bytes():
+            await ws.send_bytes(message)
+          case _:
+            await ws.send_text(message)
     except ConnectionClosed:
       pass
 
