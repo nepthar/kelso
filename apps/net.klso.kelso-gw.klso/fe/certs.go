@@ -292,14 +292,13 @@ func (c *certs) manage(names []string, dnsTokens map[string]string) {
 	}
 }
 
-// retry tries each name without a certificate once more, unless it still is
-// being tried.
+// retry tries each name without a certificate, or whose renewal failed, once
+// more, unless it still is being tried.
 func (c *certs) retry() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for n, a := range c.managed {
-		if _, ready := current(c.cache.AllMatchingCertificates(n), n); !ready && !a.running {
-			a.stop()
+		if _, ready := current(c.cache.AllMatchingCertificates(n), n); (!ready || c.errs[n] != "") && !a.running {
 			c.try(n)
 		}
 	}
@@ -312,13 +311,21 @@ func (c *certs) try(name string) {
 	c.managed[name], c.errs[name] = a, ""
 	magic, cache := c.magic, c.cache
 	go func() {
-		// ManageSync does nothing for a certificate in the cache, even an expired
-		// one. Out of the cache, it is loaded from storage and renewed.
-		if _, ready := current(cache.AllMatchingCertificates(name), name); !ready {
+		defer stop()
+		var err error
+		if _, ready := current(cache.AllMatchingCertificates(name), name); ready {
+			// ManageSync ignores a certificate already in the cache; renew in
+			// place so handshakes keep serving the current one meanwhile.
+			if err = magic.RenewCertSync(ctx, name, false); err == nil {
+				_, err = magic.CacheManagedCertificate(ctx, name)
+			}
+		} else {
+			// ManageSync does nothing for a certificate in the cache, even an expired
+			// one. Out of the cache, it is loaded from storage and renewed.
 			cache.RemoveManaged([]certmagic.SubjectIssuer{{Subject: name}})
+			// Not ManageAsync, which goes on trying for days.
+			err = magic.ManageSync(ctx, []string{name})
 		}
-		// Not ManageAsync, which goes on trying for days.
-		err := magic.ManageSync(ctx, []string{name})
 		c.mu.Lock()
 		defer c.mu.Unlock()
 		a.running = false

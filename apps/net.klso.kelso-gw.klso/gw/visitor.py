@@ -125,7 +125,10 @@ def build_visitor(gw) -> FastAPI:
   @visitor.middleware("http")
   async def closed_hosts(request: Request, call_next):
     # The page that refuses a visitor needs its styles too.
-    if request.url.path.startswith(("/.kelso/static/", "/.kelso/stripes.css")):
+    if (
+      request.url.path.startswith("/.kelso/static/")
+      or request.url.path == "/.kelso/stripes.css"
+    ):
       return await call_next(request)
     host = apps.norm_host(request.url.hostname)
     app = routes.by_host(host)
@@ -408,7 +411,13 @@ def build_visitor(gw) -> FastAPI:
     )
 
   def _unauthorized(request, session):
-    return app_web.page(request, "unauthorized.html", 403, username=session["username"])
+    return app_web.page(
+      request,
+      "unauthorized.html",
+      403,
+      username=session["username"],
+      can_sign_out=_is_auth_host(request),
+    )
 
   @visitor.get("/sign-in")
   async def sign_in_page(

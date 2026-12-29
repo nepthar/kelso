@@ -108,25 +108,29 @@ func (i *flakyIssuer) count(name string) int {
 
 // A CA allows few failures, so only the operator asks for another try.
 func TestFailedCertificateIsRetriedOnlyWhenAsked(t *testing.T) {
-	const good, bad, expired = "example.com", "*.example.com", "*.old.example.com"
+	const good, bad, expired, renewing = "example.com", "*.example.com", "*.old.example.com", "*.soon.example.com"
 	storage := t.TempDir()
 	self, err := newSelfIssuer()
 	if err != nil {
 		t.Fatal(err)
 	}
-	ca := &flakyIssuer{selfIssuer: self, fails: map[string]bool{bad: true, expired: true}, asked: map[string]int{}, let: make(chan struct{})}
-	pair := testkit.New(t).IssueUntil(t, time.Now().Add(-time.Minute), expired)
-	key, err := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for path, data := range map[string][]byte{
-		certmagic.StorageKeys.SiteCert(ca.IssuerKey(), expired):       pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]}),
-		certmagic.StorageKeys.SitePrivateKey(ca.IssuerKey(), expired): pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}),
-		certmagic.StorageKeys.SiteMeta(ca.IssuerKey(), expired):       []byte(`{"sans": ["` + expired + `"]}`),
-	} {
-		if err := (&certmagic.FileStorage{Path: storage}).Store(t.Context(), path, data); err != nil {
+	ca := &flakyIssuer{selfIssuer: self, fails: map[string]bool{bad: true, expired: true, renewing: true}, asked: map[string]int{}, let: make(chan struct{})}
+	pki := testkit.New(t)
+	soon := time.Now().Add(10 * time.Minute)
+	for name, until := range map[string]time.Time{expired: time.Now().Add(-time.Minute), renewing: soon} {
+		pair := pki.IssueUntil(t, until, name)
+		key, err := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
+		if err != nil {
 			t.Fatal(err)
+		}
+		for path, data := range map[string][]byte{
+			certmagic.StorageKeys.SiteCert(ca.IssuerKey(), name):       pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]}),
+			certmagic.StorageKeys.SitePrivateKey(ca.IssuerKey(), name): pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}),
+			certmagic.StorageKeys.SiteMeta(ca.IssuerKey(), name):       []byte(`{"sans": ["` + name + `"]}`),
+		} {
+			if err := (&certmagic.FileStorage{Path: storage}).Store(t.Context(), path, data); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	h := newHarness(t, func(f *Frontend) {
@@ -156,7 +160,7 @@ func TestFailedCertificateIsRetriedOnlyWhenAsked(t *testing.T) {
 	}
 	asked := func(when string, want ...int) {
 		t.Helper()
-		for i, name := range []string{good, bad, expired} {
+		for i, name := range []string{good, bad, expired, renewing} {
 			testkit.Eventually(t, when+": "+name, func() bool { return ca.count(name) >= want[i] })
 			if got := ca.count(name); got != want[i] {
 				t.Errorf("%s: %s was asked for %d times, want %d", when, name, got, want[i])
@@ -164,15 +168,23 @@ func TestFailedCertificateIsRetriedOnlyWhenAsked(t *testing.T) {
 		}
 	}
 
-	c.manage([]string{good, bad, expired}, map[string]string{"example.com": "token"})
-	asked("at first", 1, 1, 1)
+	c.manage([]string{good, bad, expired, renewing}, map[string]string{"example.com": "token"})
+	asked("at first", 1, 1, 1, 1)
 	press()
-	asked("pressed while each is tried", 1, 1, 1)
+	asked("pressed while each is tried", 1, 1, 1, 1)
 	close(ca.let)
 	testkit.Eventually(t, "an end to trying", settled)
-	asked("after failing", 1, 1, 1)
-	for name, want := range map[string]string{good: "", bad: "no CAA record", expired: "no CAA record"} {
-		if _, ready := c.get(name); ready != (want == "") || c.problem(name) != want {
+	asked("after failing", 1, 1, 1, 1)
+	for name, want := range map[string]struct {
+		ready bool
+		err   string
+	}{
+		good:     {true, ""},
+		bad:      {false, "no CAA record"},
+		expired:  {false, "no CAA record"},
+		renewing: {true, "no CAA record"},
+	} {
+		if _, ready := c.get(name); ready != want.ready || c.problem(name) != want.err {
 			t.Errorf("%s: ready %v, %q", name, ready, c.problem(name))
 		}
 	}
@@ -184,10 +196,11 @@ func TestFailedCertificateIsRetriedOnlyWhenAsked(t *testing.T) {
 	testkit.Eventually(t, "every certificate", func() bool {
 		_, a := c.get(bad)
 		_, b := c.get(expired)
-		return a && b && settled()
+		r, ok := c.get(renewing)
+		return a && b && ok && r.Leaf.NotAfter.After(soon) && settled()
 	})
-	asked("after the cause is fixed", 1, 2, 2)
+	asked("after the cause is fixed", 1, 2, 2, 2)
 	press()
 	testkit.Eventually(t, "nothing to try", settled)
-	asked("with all ready", 1, 2, 2)
+	asked("with all ready", 1, 2, 2, 2)
 }

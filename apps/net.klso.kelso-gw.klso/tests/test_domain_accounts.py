@@ -107,13 +107,30 @@ def test_a_grant_signs_the_visitor_in_to_the_app_as_its_account(gateway, visitor
 
 
 def test_without_a_grant_a_domain_sign_in_is_unauthorized(gateway, visitor):
-  add_johnny(gateway, app_account=False)
+  uid = add_johnny(gateway, app_account=False)
   other = asyncio.run(gateway.store.add_domain_account("other", "", PASSWORD))
   grant_account(gateway.policy, MEALIE, MEALIE_HOST, other)
   ret = f"https://{MEALIE_HOST}/"
   refused = sign_in(visitor, app=MEALIE, **{"return": ret})
   assert refused.status_code == 403
   assert "has not been granted access" in refused.text
+  assert 'action="/sign-out"' in refused.text
+
+  # If access is withdrawn before the callback on the app's host, /sign-out
+  # would go to the app, so only Your apps is shown.
+  grant_account(gateway.policy, MEALIE, MEALIE_HOST, uid)
+  start = visitor.get(f"https://{MEALIE_HOST}/.kelso/open")
+  visitor_cookie = (
+    f"{gateway.web.visitor_cookie}={refused.cookies[gateway.web.visitor_cookie]}"
+  )
+  sent = visitor.get(start.headers["location"], headers={"cookie": visitor_cookie})
+  revoke_account(gateway.policy, MEALIE, MEALIE_HOST, uid)
+  callback = visitor.get(
+    sent.headers["location"], headers={"cookie": state_cookie(start)}
+  )
+  assert callback.status_code == 403
+  assert 'href="https://home.example.com/"' in callback.text
+  assert 'action="/sign-out"' not in callback.text
 
 
 def test_wrong_passwords_are_limited(gateway, visitor):
@@ -417,7 +434,7 @@ def test_an_app_card_opens_main_or_the_only_route_the_account_can_use(
   assert ("Ask whoever runs" in page) == (not opens and not others)
   linked = card.opens and card.opens.app_account
   shown = [f"as {linked}"] if linked else []
-  assert re.findall(r'<span class="muted">(as .*?|)</span>', page) == shown
+  assert re.findall(r'<span class="muted">(.*?)</span>', page) == shown
 
 
 def test_an_app_account_is_not_sent_when_the_auth_gateway_is_off(gateway):
