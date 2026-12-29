@@ -66,6 +66,7 @@ class SignInPayload(BaseModel):
   kind: Literal["header", "session"] | None = None
   header_names: list[str] = []
   accounts: list[str] = []
+  lists_accounts: bool = False
   open_paths: list[str] = []
   login_paths: list[str] = []
   check: CheckPayload | None = None
@@ -116,6 +117,33 @@ class RoutePayload(BaseModel):
   port: int
   scheme: Literal["http", "https"] = "http"
   sign_in: SignInPayload | None = None
+
+
+def _sign_in_problem(sign_in: SignInPayload | None) -> str:
+  if sign_in is None:
+    return ""
+  if sign_in.lists_accounts:
+    if sign_in.kind is None:
+      return "sign_in.lists_accounts requires sign_in.kind"
+    if sign_in.accounts:
+      return "sign_in cannot set both accounts and lists_accounts"
+  for key in ("open_paths", "login_paths"):
+    if not all(map(apps.open_path_ok, getattr(sign_in, key))):
+      return (
+        f"sign_in.{key} must be paths such as /api/ or /items/*/images, not / alone, "
+        "in lower-case letters, digits, -, ., _ and ~, as paths are matched in lower case"
+      )
+  if problem := next(filter(None, map(apps.take_problem, sign_in.header_names)), ""):
+    return f"sign_in.header_names: {problem}"
+  if (check := sign_in.check) and not apps.check_ok(
+    check.path, check.headers, check.query, sign_in.header_names
+  ):
+    return (
+      "sign_in.check needs a path starting with one /, with no # or spaces, and "
+      "headers or query: the names a client's token arrives under, never Cookie, "
+      "Host or a header the gateway sends"
+    )
+  return ""
 
 
 # A frontend that is restarting gets the route within seconds of answering
@@ -214,33 +242,8 @@ def build_api_router(gw) -> APIRouter:
       return JSONResponse({"error": problem}, status_code=400)
     if reason := _token_refusal(who, body):
       return JSONResponse({"error": reason}, status_code=403)
-    check = body.sign_in.check if body.sign_in else None
-    for key in ("open_paths", "login_paths"):
-      paths = getattr(body.sign_in, key, [])
-      if not all(map(apps.open_path_ok, paths)):
-        return JSONResponse(
-          {
-            "error": f"sign_in.{key} must be paths such as /api/ or "
-            "/items/*/images, not / alone, "
-            "in lower-case letters, digits, -, ., _ and ~, as paths are matched "
-            "in lower case"
-          },
-          status_code=400,
-        )
-    sent = body.sign_in.header_names if body.sign_in else []
-    if problem := next(filter(None, map(apps.take_problem, sent)), ""):
-      return JSONResponse(
-        {"error": f"sign_in.header_names: {problem}"}, status_code=400
-      )
-    if check and not apps.check_ok(check.path, check.headers, check.query, sent):
-      return JSONResponse(
-        {
-          "error": "sign_in.check needs a path starting with one /, with no # "
-          "or spaces, and headers or query: the names a client's token arrives "
-          "under, never Cookie, Host or a header the gateway sends"
-        },
-        status_code=400,
-      )
+    if problem := _sign_in_problem(body.sign_in):
+      return JSONResponse({"error": problem}, status_code=400)
     # The token's name in the key stops a token replacing others' routes.
     app = routes.app_key(body.app, who)
     existing = store.route(host)

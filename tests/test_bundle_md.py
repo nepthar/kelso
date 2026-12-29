@@ -6,6 +6,10 @@ from kelso.lib.bundle import BundleFolder, BundleMdFile, load_bundle, scan_bundl
 from kelso.lib.config import load_config_file
 from kelso.lib.doctor import diagnose
 from kelso.lib.kelso import KelsoCtx
+from kelso.lib.manifest import (
+  DynamicAccounts,
+  SessionBrowserSignIn,
+)
 
 MD_APP = """\
 # A tiny bundle, as one auditable file.
@@ -199,17 +203,19 @@ def test_the_immich_bundle_leaves_its_api_open():
   bundle = Path(__file__).parent.parent / "apps" / "net.klso.immich.klso.md"
   sign_in = load_bundle(bundle).app_spec().routes["main"].sign_in
 
-  assert sign_in.kind is None
-  assert sign_in.open_paths == ["/api/", "/.well-known/immich"]
-  assert sign_in.login_paths == ["/api/auth/login", "/api/shared-links/login"]
+  assert sign_in.browser is None
+  assert sign_in.client.open_paths == ("/api/", "/.well-known/immich")
+  assert sign_in.client.login_paths == ("/api/auth/login", "/api/shared-links/login")
 
 
 def test_the_jellyfin_bundle_leaves_its_client_sign_in_open():
   bundle = Path(__file__).parent.parent / "apps" / "net.klso.jellyfin.klso.md"
   sign_in = load_bundle(bundle).app_spec().routes["main"].sign_in
 
-  assert sign_in.kind == "session"
-  assert sign_in.open_paths == [
+  assert sign_in.browser == SessionBrowserSignIn(
+    command="sign-in", accounts=DynamicAccounts("accounts")
+  )
+  assert sign_in.client.open_paths == (
     "/system/info/public",
     "/users/public",
     "/quickconnect/connect",
@@ -218,9 +224,9 @@ def test_the_jellyfin_bundle_leaves_its_client_sign_in_open():
     "/branding/splashscreen",
     "/userimage",
     "/items/*/images",
-  ]
-  assert sign_in.login_paths == [
+  )
+  assert sign_in.client.login_paths == (
     "/users/authenticatebyname",
     "/users/authenticatewithquickconnect",
     "/quickconnect/initiate",
-  ]
+  )

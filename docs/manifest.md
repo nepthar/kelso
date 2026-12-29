@@ -574,8 +574,8 @@ the app works on any host.
 | `user_header` | string | **required** for `header` | The request header the app reads the account's name from. |
 | `headers` | table | `{}` | `header` only. Headers sent on every signed-in request. Values may reference config, secrets included: `"${proxy_secret}"`. |
 | `entry_path` | string | none | `header` only. Where a browser is sent right after its host cookie is linked, for an app that reads its sign-in on one page only. `${return_path}` is the path the visitor asked for. |
-| `command` | string | **required** for `session` | The `[commands]` entry that starts and ends app sessions. |
-| `accounts` | list | `[]` | The app's account names, when fixed. A gateway then offers only these. |
+| `commands` | table | none | `[sign_in.<route>.commands]` names `[commands]` entries used by sign-in: `session` (**required** for `session`) starts and ends app sessions; `accounts` (optional for `header` or `session`, cannot be combined with static `accounts`) prints one account name per line on stdout. |
+| `accounts` | list | `[]` | The app's account names, when fixed. A gateway then offers only these. Cannot be combined with `commands.accounts`. |
 | `open_paths` | list | `[]` | Paths a gateway passes to the app without asking anyone to sign in, such as `"/api/"`. With either kind, or none. |
 | `login_paths` | list | `[]` | The app's own sign-in paths, such as `"/users/authenticatebyname"`. Open like `open_paths`, and a gateway counts each request to them as a sign-in attempt. With either kind, or none. |
 | `check` | table | none | Where the app says whether a client's own token is real; see [below](#check). With either kind, or none. |
@@ -607,7 +607,7 @@ for that account, secret values hidden, and refuses if a config they reference
 is unset. It sends no request. An app that signs visitors in on several routes
 needs `--route <name>`.
 
-With `session`, a gateway asks kelso to run `command` each time it links
+With `session`, a gateway asks kelso to run `commands.session` each time it links
 a browser to the app, and again when the visitor signs out. The command runs in
 its `run_unit`, which must be running.
 
@@ -624,13 +624,23 @@ its `run_unit`, which must be running.
 - kelso never logs what the command prints, and `kelso sign-in test` does not
   run it. [The sign-in protocol](sign-in.md) defines the request and result.
 
+With `commands.accounts` (on either `header` or `session`), a gateway can ask
+kelso for the app's current accounts on demand. The command takes no stdin and
+prints one account name per line on stdout, exit 0, within 15 seconds.
+
 ```toml
 [commands.sign-in]
 cmd = "python3 /app/sign_in.py"
 
+[commands.accounts]
+cmd = "python3 /app/sign_in.py --list"
+
 [sign_in.main]
-kind    = "session"
-command = "sign-in"
+kind = "session"
+
+[sign_in.main.commands]
+session  = "sign-in"
+accounts = "accounts"
 ```
 
 `open_paths` is for what cannot follow a browser to a sign-in page: an API a

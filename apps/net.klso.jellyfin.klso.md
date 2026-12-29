@@ -99,8 +99,7 @@ run_unit = "sign-in"
 desc     = "List Jellyfin user accounts"
 
 [sign_in.main]
-kind    = "session"
-command = "sign-in"
+kind = "session"
 open_paths = [
   "/system/info/public",
   "/users/public",
@@ -116,6 +115,10 @@ login_paths = [
   "/users/authenticatewithquickconnect",
   "/quickconnect/initiate",
 ]
+
+[sign_in.main.commands]
+session  = "sign-in"
+accounts = "accounts"
 
 [sign_in.main.check]
 path    = "/Users/Me"

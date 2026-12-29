@@ -260,8 +260,10 @@ cmd = "python /app/sign_in.py"
 
 [sign_in.main]
 kind = "session"
-command = "sign-in"
 accounts = ["alice"]
+
+[sign_in.main.commands]
+session = "sign-in"
 """
 ACCEPTS = ["headers", "cookies", "local_storage"]
 
@@ -279,7 +281,8 @@ def _fake_command(monkeypatch, returncode=0, stdout="{}", stderr=""):
   calls = []
 
   def run(command, **kwargs):
-    calls.append((command, json.loads(kwargs["input"])))
+    raw = kwargs.get("input")
+    calls.append((command, json.loads(raw) if raw is not None else None))
     return subprocess.CompletedProcess(command, returncode, stdout, stderr)
 
   monkeypatch.setattr("kelso.lib.sign_in.subprocess.run", run)
@@ -391,6 +394,7 @@ def test_a_session_kind_route_names_no_headers(host, monkeypatch):
     "kind": "session",
     "header_names": [],
     "accounts": ["alice"],
+    "lists_accounts": False,
     "open_paths": [],
     "login_paths": [],
     "check": None,
@@ -425,6 +429,7 @@ def test_an_app_with_only_open_paths_sends_them_and_refuses_accounts(host, monke
     "kind": None,
     "header_names": [],
     "accounts": [],
+    "lists_accounts": False,
     "open_paths": ["/api/", "/.well-known/photos"],
     "login_paths": ["/auth/login"],
     "check": None,
@@ -506,3 +511,97 @@ def test_extra_keys_are_not_forwarded_to_sign_in_command(storage, monkeypatch):
   assert response.status_code == 200
   [(_, sent)] = calls
   assert "extra" not in sent and "user" not in sent
+
+
+DYNAMIC = "net.test.media"
+DYNAMIC_MANIFEST = """\
+[app]
+version = "1.0"
+network_mode = "open"
+
+[run.main]
+image = "alpine:latest"
+routes = { main = { port = "9002" } }
+
+[commands.sign-in]
+cmd = "python /app/sign_in.py"
+
+[commands.accounts]
+cmd = "python /app/sign_in.py --list"
+
+[sign_in.main]
+kind = "session"
+
+[sign_in.main.commands]
+session = "sign-in"
+accounts = "accounts"
+"""
+
+
+@pytest.fixture
+def dynamic(host):
+  _bundle(host, DYNAMIC, DYNAMIC_MANIFEST)
+  _ok(host, "load", DYNAMIC)
+  _ok(host, "config", DYNAMIC, "route.main=home")
+  _ok(host, "start", DYNAMIC)
+  return host
+
+
+def test_accounts_returns_fixed_unlisted_and_dynamic_accounts(
+  host, storage, monkeypatch
+):
+  _ok(host, "config", RECIPES, "route.main=home")
+  _ok(host, "start", RECIPES)
+  client = _client(host)
+
+  # Fixed manifest list: answered directly without exec.
+  fixed = client.post(
+    "/sign-in", json={"do": "accounts", "app": STORAGE, "route": "main"}
+  )
+  assert fixed.status_code == 200 and fixed.json() == {"accounts": ["alice"]}
+
+  # Unlisted accounts: returns empty list.
+  unlisted = client.post(
+    "/sign-in", json={"do": "accounts", "app": RECIPES, "route": "main"}
+  )
+  assert unlisted.status_code == 200 and unlisted.json() == {"accounts": []}
+
+  # Dynamic accounts command: runs command and parses plain lines.
+  fake = _fake_gw(monkeypatch)
+  _bundle(host, DYNAMIC, DYNAMIC_MANIFEST)
+  _ok(host, "load", DYNAMIC)
+  _ok(host, "config", DYNAMIC, "route.main=home")
+  _ok(host, "start", DYNAMIC)
+  put = next(c for c in fake.calls if c[0] == "PUT")
+  assert put[2]["sign_in"]["lists_accounts"] is True
+
+  calls = _fake_command(monkeypatch, stdout="alice\n\nbob\nalice\n")
+  listed = client.post(
+    "/sign-in", json={"do": "accounts", "app": DYNAMIC, "route": "main"}
+  )
+  assert listed.status_code == 200 and listed.json() == {"accounts": ["alice", "bob"]}
+  assert calls[0][1] is None
+
+
+def test_accounts_validates_output_and_handles_stopped_or_failing_command(
+  dynamic, monkeypatch
+):
+  client = _client(dynamic)
+
+  _fake_command(monkeypatch, returncode=1, stderr="db locked")
+  failed = client.post(
+    "/sign-in", json={"do": "accounts", "app": DYNAMIC, "route": "main"}
+  )
+  assert failed.status_code == 502 and "db locked" in failed.json()["error"]
+
+  _fake_command(monkeypatch, stdout="ok\na\x0bb\n")
+  bad = client.post(
+    "/sign-in", json={"do": "accounts", "app": DYNAMIC, "route": "main"}
+  )
+  assert bad.status_code == 502 and "invalid account" in bad.json()["error"]
+
+  _ok(dynamic, "stop", DYNAMIC)
+  stopped = client.post(
+    "/sign-in", json={"do": "accounts", "app": DYNAMIC, "route": "main"}
+  )
+  assert stopped.status_code == 400 and "not running" in stopped.json()["error"]

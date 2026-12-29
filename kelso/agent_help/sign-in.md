@@ -110,7 +110,7 @@ that reads one JSON request on stdin and prints one JSON result
   would have written, and `"session": true`.
 - `end`: end the app session with that `app_session_id`, and print `{}`.
 
-Then `[sign_in.<route>] kind = "session"`, `command = "<its [commands] name>"`.
+Then `[sign_in.<route>] kind = "session"` and `[sign_in.<route>.commands] session = "<its [commands] name>"` (plus optional `accounts = "<command>"` to list one username per line on stdout).
 Find the storage keys by signing in normally in a browser and reading its
 storage. The command runs in the app's container, so use what the image has.
 Never store an account's password; use an admin API key the operator sets as

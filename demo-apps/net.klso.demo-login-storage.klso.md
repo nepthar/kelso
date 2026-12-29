@@ -42,8 +42,10 @@ desc = "Answers a gateway's sign-in request, JSON on stdin"
 
 [sign_in.main]
 kind     = "session"
-command  = "sign-in"
 accounts = ["alice", "bob", "family"]
+
+[sign_in.main.commands]
+session = "sign-in"
 ```
 
 ```python klso_path="sign_in.py"

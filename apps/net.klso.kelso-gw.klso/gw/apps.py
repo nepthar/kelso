@@ -65,6 +65,7 @@ class SignIn:
   kind: str | None = None
   header_names: tuple[str, ...] = ()
   accounts: tuple[str, ...] = ()
+  lists_accounts: bool = False
   # No trailing /.
   open_paths: tuple[str, ...] = ()
   login_paths: tuple[str, ...] = ()
@@ -77,6 +78,7 @@ class SignIn:
       kind=kept.get("kind"),
       header_names=tuple(kept.get("header_names", ())),
       accounts=tuple(kept.get("accounts", ())),
+      lists_accounts=bool(kept.get("lists_accounts", False)),
       open_paths=tuple(p.rstrip("/") for p in kept.get("open_paths", ())),
       login_paths=tuple(p.rstrip("/") for p in kept.get("login_paths", ())),
       check=Check(check["path"], tuple(check["headers"]), tuple(check["query"]))
@@ -475,6 +477,18 @@ class Kelsod:
   async def host_apps(self, address: str) -> list[str]:
     answered = await asyncio.to_thread(self._ask, {"do": "apps"}, address)
     return answered["apps"]
+
+  async def app_accounts(self, app_id: str, route: str) -> list[str]:
+    name, address = self._where(app_id)
+    answered = await asyncio.to_thread(
+      self._ask, {"do": "accounts", "app": name, "route": route}, address
+    )
+    if "refused" in answered:
+      raise Refused(answered["refused"])
+    raw = answered.get("accounts")
+    if not isinstance(raw, list) or not all(isinstance(n, str) for n in raw):
+      raise RuntimeError("accounts is not a list of names")
+    return raw
 
   async def start_sign_in(
     self,

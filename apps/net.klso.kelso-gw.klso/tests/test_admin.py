@@ -2354,3 +2354,80 @@ def test_status_switches_and_settings_network_ranges(gateway, admin, fake_fronte
   assert _hosts(fake_frontend)[MEALIE_HOST]["internet"] is True
   assert admin.post(f"/admin/domain-accounts/{uid}/delete").status_code == 303
   assert _hosts(fake_frontend)[MEALIE_HOST]["internet"] is False
+
+
+def test_admin_app_accounts_queries_kelsod_on_demand(gateway, api, admin):
+  # Route API refuses invalid combinations of lists_accounts.
+  for bad_sign_in in (
+    {"kind": None, "lists_accounts": True, "open_paths": ["/api/"]},
+    {"kind": "session", "accounts": ["alice"], "lists_accounts": True},
+  ):
+    refused = api.put(
+      "/api/routes/bad.example.com",
+      json={
+        "app": "net.klso.bad",
+        "domain": "example.com",
+        "address": "127.0.0.1",
+        "port": 41010,
+        "sign_in": bad_sign_in,
+      },
+    )
+    assert refused.status_code == 400
+
+  # Register a route with dynamic account listing.
+  ok = api.put(
+    "/api/routes/jelly.example.com",
+    json={
+      "app": "net.klso.jellyfin",
+      "name": "main",
+      "domain": "example.com",
+      "address": "127.0.0.1",
+      "port": 8096,
+      "sign_in": {"kind": "session", "lists_accounts": True},
+    },
+  )
+  assert ok.status_code == 200
+
+  # Page renders data-lists-accounts without calling kelsod on load.
+  calls = []
+
+  def transport(method, path, payload=None, timeout=5):
+    calls.append(payload)
+    if payload["do"] == "accounts":
+      return {"accounts": ["alice", "bob"]}
+    return {}
+
+  gateway.kelsod._transport = transport
+  page = check_page(admin, "/admin/apps/jelly.example.com").text
+  assert "data-lists-accounts" in page
+  assert calls == []
+
+  # Admin endpoint fetches accounts on demand.
+  res = admin.get(
+    "/admin/grants/accounts",
+    params={"app": "net.klso.jellyfin", "host": "jelly.example.com"},
+  )
+  assert res.status_code == 200 and res.json() == {"accounts": ["alice", "bob"]}
+  assert calls == [{"do": "accounts", "app": "net.klso.jellyfin", "route": "main"}]
+
+  # Failure from kelsod returns empty accounts + note so the dialog falls back.
+  def failing(method, path, payload=None, timeout=5):
+    raise RuntimeError("net.klso.jellyfin is not running")
+
+  gateway.kelsod._transport = failing
+  fallback = admin.get(
+    "/admin/grants/accounts",
+    params={"app": "net.klso.jellyfin", "host": "jelly.example.com"},
+  )
+  assert fallback.status_code == 200
+  assert fallback.json()["accounts"] == []
+  assert "not running" in fallback.json()["note"]
+
+  # Unknown route returns 404.
+  assert (
+    admin.get(
+      "/admin/grants/accounts",
+      params={"app": "net.klso.nope", "host": "nope.example.com"},
+    ).status_code
+    == 404
+  )

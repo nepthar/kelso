@@ -142,6 +142,23 @@ answers with the app ids a `start` could name:
 An empty list is a good answer. The request needs no app and no account, so it
 also tells a gateway whether a host can be reached at all.
 
+## Asking which accounts an app has
+
+```json
+{"do": "accounts", "app": "net.klso.jellyfin", "route": "main"}
+```
+
+answers with the app's current account names:
+
+```json
+{"accounts": ["alice", "bob"]}
+```
+
+For a route with static `accounts` in its manifest, kelso returns that list.
+For a route with `[sign_in.<route>.commands] accounts`, kelso runs that command
+in the app's container and splits stdout into non-empty lines. Otherwise it
+returns `{"accounts": []}`.
+
 A `do` the answering side does not know is an `error` that names it, which is
 how a gateway finds out what the other side can do.
 
@@ -285,8 +302,8 @@ for a client to the gateway.
 ```text
 [sign_in.<route>]
 ├── Web sign-in (pick 0 or 1):
-│   ├── kind = "header"   -> user_header (req), headers, entry_path, accounts
-│   └── kind = "session"  -> command (req), accounts
+│   ├── kind = "header"   -> user_header (req), headers, entry_path, accounts or commands.accounts
+│   └── kind = "session"  -> commands.session (req), accounts or commands.accounts
 │
 └── Client / public access (any combination, with or without kind):
     ├── open_paths
@@ -435,6 +452,5 @@ For example, with only John's Internet grant, Jellyfin's
 
 - **`headers` in a `session` result** is an error: the gateway keeps
   no headers per visitor.
-- **`accounts`, `add_account` and `remove_account`** are names kept for
-  listing, making and removing app accounts. They have no shape yet, and a
-  gateway never creates an account.
+- **`add_account` and `remove_account`** are names kept for making and removing
+  app accounts. They have no shape yet, and a gateway never creates an account.

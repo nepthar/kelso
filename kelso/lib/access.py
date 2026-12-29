@@ -18,7 +18,12 @@ from kelso.lib.connections import (
   web_rules,
 )
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.manifest import PROXIED_MODES
+from kelso.lib.manifest import (
+  PROXIED_MODES,
+  DynamicAccounts,
+  HeaderBrowserSignIn,
+  SessionBrowserSignIn,
+)
 from kelso.lib.spec import AppPort, AppSpec
 from kelso.lib.store import AppStore
 from kelso.lib.util import EnvTemplate
@@ -228,30 +233,32 @@ def _sign_in(spec: AppSpec) -> list[AccessItem]:
       source = ("sign_in", name, *key)
       return AccessItem("Sign-in", level, prefix + summary, source=source)
 
-    if sign_in.kind == "session":
-      summary = (
-        f"kind session — a gateway runs the command {sign_in.command} to start "
-        "and end app sessions"
-      )
+    if browser := sign_in.browser:
+      match browser:
+        case SessionBrowserSignIn(command=cmd):
+          summary = (
+            f"kind session — a gateway runs the command {cmd} to start "
+            "and end app sessions"
+          )
+        case HeaderBrowserSignIn(user_header=hdr):
+          summary = f"kind header — a gateway names the app account in {hdr}"
+      if isinstance(browser.accounts, DynamicAccounts):
+        summary += f", and runs {browser.accounts.command} to list accounts"
       items.append(item("info", summary))
-    elif sign_in.kind == "header":
-      summary = (
-        f"kind header — a gateway names the app account in {sign_in.user_header}"
-      )
-      items.append(item("info", summary))
-    for key, says in (
-      ("open_paths", "open without gateway sign-in"),
-      ("login_paths", "open for the app's own sign-in, throttled by a gateway"),
-    ):
-      if paths := getattr(sign_in, key):
-        items.append(item("caution", f"{says}: {', '.join(paths)}", key))
-    if check := sign_in.check:
-      carried = ", ".join([*check.headers, *(f"?{q}=" for q in check.query)])
-      summary = (
-        f"a gateway lets through a request whose {carried} the app accepts at "
-        f"{check.path}"
-      )
-      items.append(item("caution", summary, "check"))
+    if client := sign_in.client:
+      for key, says in (
+        ("open_paths", "open without gateway sign-in"),
+        ("login_paths", "open for the app's own sign-in, throttled by a gateway"),
+      ):
+        if paths := getattr(client, key):
+          items.append(item("caution", f"{says}: {', '.join(paths)}", key))
+      if check := client.check:
+        carried = ", ".join([*check.headers, *(f"?{q}=" for q in check.query)])
+        summary = (
+          f"a gateway lets through a request whose {carried} the app accepts at "
+          f"{check.path}"
+        )
+        items.append(item("caution", summary, "check"))
   return items
 
 
