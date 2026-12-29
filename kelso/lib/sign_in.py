@@ -6,13 +6,11 @@ Kelso works out what a sign-in takes; a gateway app decides who gets one.
 
 import json
 import os
-import re
 import subprocess
 from dataclasses import dataclass
 from typing import Any
 
 from kelso.lib.app_config import resolve_value
-from kelso.lib.apps import AppID
 from kelso.lib.docker import DOCKER
 from kelso.lib.gateways import PROVIDERS
 from kelso.lib.kelso import KelsoCtx
@@ -48,10 +46,13 @@ SignIn = HeaderSignIn | SessionSignIn | NoSignIn
 
 
 def sign_in(spec: AppSpec, route: str, app_account: str, ctx: KelsoCtx) -> SignIn:
-  browser = _route_browser(spec, route)
+  browser = route_browser(spec, route)
   if isinstance(browser, str):
     return NoSignIn(browser)
-  _check_app_account(spec, browser, app_account)
+  try:
+    _check_app_account(spec, browser, app_account)
+  except ValueError as e:
+    return NoSignIn(str(e))
   if isinstance(browser, SessionBrowserSignIn):
     return SessionSignIn(browser.command)
   values = _config_values(spec, route, browser, ctx)
@@ -70,7 +71,7 @@ def sign_in(spec: AppSpec, route: str, app_account: str, ctx: KelsoCtx) -> SignI
   return HeaderSignIn(headers, frozenset(secret), browser.entry_path)
 
 
-def _route_browser(spec: AppSpec, route: str) -> BrowserSignIn | str:
+def route_browser(spec: AppSpec, route: str) -> BrowserSignIn | str:
   if route not in spec.routes:
     return f"{spec.app} has no route {route!r}"
   entry = spec.routes[route].sign_in
@@ -149,126 +150,9 @@ def _config_values(
   return values
 
 
-_HOST = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,252}")
-_USER = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]{0,31}")
-_APP_SESSION_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
-# sshd's shell runs no profile, so the PATH lacks ~/.local/bin; see cli/remote.py.
-_ANSWER_COMMAND = "PATH=~/.local/bin:$PATH; kelso sign-in answer"
-
-
-@dataclass(frozen=True)
-class HostAddress:
-  host: str
-  user: str | None = None
-
-  def __post_init__(self) -> None:
-    if not isinstance(self.host, str) or not _HOST.fullmatch(self.host):
-      raise ValueError(f"{self.host!r} is not a valid host name")
-    if self.user is not None and (
-      not isinstance(self.user, str) or not _USER.fullmatch(self.user)
-    ):
-      raise ValueError(f"{self.user!r} is not a valid user name")
-
-  def __str__(self) -> str:
-    return f"{self.user}@{self.host}" if self.user else self.host
-
-
-def answer(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
-  if "host" in request:
-    raise ValueError(
-      "This request names a host, and kelso here only answers for itself"
-    )
-  do = request.get("do")
-  if do == "apps":
-    return {"apps": _sign_in_apps(ctx)}
-  if do == "accounts":
-    return _accounts(request, ctx)
-  if do == "start":
-    return _start(request, ctx)
-  if do == "end":
-    spec = _loaded_app(request, ctx)
-    # Ended as far as a gateway can tell, so it stops asking.
-    if spec is None:
-      return {}
-    route = spec.routes.get(_route(request))
-    browser = route.sign_in.browser if route and route.sign_in else None
-    if not isinstance(browser, SessionBrowserSignIn):
-      return {}
-    # Skips on_sign_in_gateway so a gateway can still end sessions after unrouting an app.
-    payload = {
-      "do": "end",
-      "app": str(spec.app),
-      "route": route.route_name,
-      "app_session_id": request.get("app_session_id"),
-    }
-    return _run_command(spec, browser.command, payload, ctx)
-  raise ValueError(f"kelso does not know the request {do!r}")
-
-
-def _accepts(request: dict[str, Any]) -> list[str]:
-  raw = request.get("accepts", [])
-  if not isinstance(raw, list) or not all(isinstance(part, str) for part in raw):
-    raise ValueError("accepts must be a list of part names")
-  return raw
-
-
-def _route(request: dict[str, Any]) -> str:
-  route = request.get("route")
-  if not isinstance(route, str):
-    raise ValueError("A sign-in request names the app's route")
-  return route
-
-
-def _origin(request: dict[str, Any]) -> str | None:
-  origin = request.get("origin")
-  if origin is None:
-    return None
-  if (
-    not isinstance(origin, str)
-    or not origin.startswith(("https://", "http://"))
-    or any(c in origin for c in ("\r", "\n", " "))
-  ):
-    raise ValueError("origin must be an http:// or https:// origin")
-  return origin
-
-
-def _loaded_app(request: dict[str, Any], ctx: KelsoCtx) -> AppSpec | None:
-  app_session_id = request.get("app_session_id")
-  if app_session_id is not None and not (
-    isinstance(app_session_id, str) and _APP_SESSION_ID.fullmatch(app_session_id)
-  ):
-    raise ValueError("app_session_id is up to 64 letters, digits, - or _")
-  app = request.get("app")
-  if not isinstance(app, str):
-    raise ValueError("A sign-in request names the app")
-  return ctx.loaded_spec(AppID(app))
-
-
-def _asked_app(request: dict[str, Any], ctx: KelsoCtx) -> AppSpec:
-  spec = _loaded_app(request, ctx)
-  if spec is None:
-    raise ValueError(f"No loaded app {request['app']!r}")
-  return spec
-
-
-def _not_on_gateway(spec: AppSpec, route: str, ctx: KelsoCtx) -> str | None:
-  if on_sign_in_gateway(spec, ctx, route):
-    return None
-  return (
-    f"{spec.app}'s route {route} is not on a gateway provider that signs visitors in"
-  )
-
-
-def _accounts(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
-  spec = _asked_app(request, ctx)
-  route = _route(request)
-  if reason := _not_on_gateway(spec, route, ctx):
-    return {"refused": reason}
-  browser = _route_browser(spec, route)
-  if isinstance(browser, str):
-    return {"refused": browser}
+def read_accounts(spec: AppSpec, browser: BrowserSignIn, ctx: KelsoCtx) -> list[str]:
   if browser.accounts_command is None:
-    return {"accounts": []}
+    return []
   stdout, _ = _exec_command(
     spec, browser.accounts_command, ctx, label="accounts command"
   )
@@ -285,48 +169,7 @@ def _accounts(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
       raise RuntimeError(
         f"{spec.app}'s accounts command printed an invalid account: {e}"
       ) from None
-  return {"accounts": names}
-
-
-def _start(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
-  spec = _asked_app(request, ctx)
-  route = _route(request)
-  if reason := _not_on_gateway(spec, route, ctx):
-    return {"refused": reason}
-  app_account = request.get("app_account")
-  if app_account is None:
-    return {}
-  browser = _route_browser(spec, route)
-  if isinstance(browser, str):
-    return {"refused": browser}
-  try:
-    _check_app_account(spec, browser, app_account)
-  except ValueError as e:
-    return {"refused": str(e)}
-  accepts = _accepts(request)
-  origin = _origin(request)
-  found = sign_in(spec, route, app_account, ctx)
-  if isinstance(found, SessionSignIn):
-    payload: dict[str, Any] = {
-      "do": "start",
-      "app": str(spec.app),
-      "route": route,
-      "app_account": app_account,
-      "app_session_id": request.get("app_session_id"),
-      "accepts": accepts,
-    }
-    if origin is not None:
-      payload["origin"] = origin
-    return _run_command(spec, found.command, payload, ctx)
-  assert isinstance(found, HeaderSignIn)
-  if "headers" not in accepts:
-    raise ValueError(
-      f"{spec.app} is signed in to with headers, which this request does not accept"
-    )
-  result: dict[str, Any] = {"headers": found.headers}
-  if found.entry_path:
-    result["entry_path"] = found.entry_path
-  return result
+  return names
 
 
 _RESULT_KEYS = {"headers", "cookies", "local_storage", "entry_path", "session"}
@@ -373,7 +216,7 @@ def _exec_command(
   return done.stdout, why
 
 
-def _run_command(
+def run_session_command(
   spec: AppSpec,
   command: str,
   request: dict[str, Any],
@@ -437,92 +280,3 @@ def _check_result(spec: AppSpec, request: dict[str, Any], result: dict) -> None:
     or "\n" in path
   ):
     raise bad("entry_path that is not a path starting with a single /")
-
-
-def ask_host(
-  address: HostAddress, request: dict[str, Any], timeout: float = COMMAND_SECONDS + 10
-) -> dict[str, Any]:
-  command = [
-    "ssh",
-    "-o",
-    "BatchMode=yes",
-    "-o",
-    "ConnectTimeout=5",
-    "-o",
-    "StrictHostKeyChecking=accept-new",
-    "--",
-    str(address),
-    _ANSWER_COMMAND,
-  ]
-  try:
-    result = subprocess.run(
-      command,
-      input=json.dumps(request),
-      capture_output=True,
-      text=True,
-      timeout=timeout,
-    )
-  except FileNotFoundError:
-    raise RuntimeError("ssh is not installed on this host") from None
-  except subprocess.TimeoutExpired:
-    raise RuntimeError(f"{address} did not answer in {timeout:g} seconds") from None
-  # 255 is ssh's own failure; any other status is the far command's.
-  if result.returncode == 255:
-    raise RuntimeError(_ssh_failure(address, result.stderr))
-  try:
-    answered = json.loads(result.stdout)
-  except ValueError:
-    answered = None
-  if not isinstance(answered, dict):
-    if result.returncode == 127:
-      raise RuntimeError(
-        f"kelso is not installed on {address.host}, or ssh cannot find it"
-      )
-    # argparse's status for a command it does not have.
-    if result.returncode == 2:
-      raise RuntimeError(
-        f"The kelso on {address.host} is too old to answer sign-in requests; "
-        f"update it there"
-      )
-    said = (result.stderr or result.stdout).strip().splitlines()
-    raise RuntimeError(
-      f"{address} did not answer as kelso does" + (f": {said[-1]}" if said else "")
-    )
-  if "error" in answered:
-    raise RuntimeError(f"{address}: {answered['error']}")
-  return answered
-
-
-def _ssh_failure(address: HostAddress, stderr: str) -> str:
-  host = address.host
-  if "Could not resolve hostname" in stderr:
-    return f"Could not find the host {host}"
-  if "Connection refused" in stderr:
-    return f"{host} refused the connection; is ssh running there?"
-  if "timed out" in stderr:
-    return f"Could not connect to {host}: it did not answer"
-  if "Permission denied" in stderr:
-    who = address.user or "the user kelsod runs as"
-    return (
-      f"Could not connect to {host}: it did not accept this host's ssh key for {who}"
-    )
-  if "HOST IDENTIFICATION HAS CHANGED" in stderr or "Host key verification" in stderr:
-    return (
-      f"{host} is not the host kelso reached under that name before. If it was "
-      f"reinstalled, run `ssh-keygen -R {host}` as the user kelsod runs as"
-    )
-  said = stderr.strip().splitlines()
-  return f"Could not connect to {host}" + (f": {said[-1]}" if said else "")
-
-
-def _sign_in_apps(ctx: KelsoCtx) -> list[str]:
-  run_root = ctx.config.run_root
-  apps = []
-  for name in sorted(p.name for p in run_root.iterdir()) if run_root.is_dir() else ():
-    try:
-      spec = ctx.loaded_spec(name)
-    except ValueError:
-      continue
-    if spec is not None and on_sign_in_gateway(spec, ctx):
-      apps.append(name)
-  return apps

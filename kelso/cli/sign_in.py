@@ -2,9 +2,10 @@ import argparse
 import json
 import sys
 
+from kelso.daemon.sign_in import answer
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.run_layout import SECRET_SHOWN
-from kelso.lib.sign_in import NoSignIn, SessionSignIn, answer, sign_in, sign_in_route
+from kelso.lib.sign_in import NoSignIn, SessionSignIn, sign_in, sign_in_route
 
 
 def register(subparsers) -> None:
