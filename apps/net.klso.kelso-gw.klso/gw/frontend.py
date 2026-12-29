@@ -42,7 +42,7 @@ def config_document(
   rules: list[dict],
   lockdowns: dict[str, str],
   carried=lambda name: False,
-  local_subnets: tuple[str, ...] | list[str] = (),
+  local_subnets: tuple[str, ...] = (),
 ) -> dict:
   """`policies` and `revisions` are by host. `carried` is whether the relay may be sent a name: lookups decides."""
   hosts = []

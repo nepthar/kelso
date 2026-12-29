@@ -70,9 +70,7 @@ def _text(when: dict, key: str) -> str:
   return found
 
 
-def normalise(when) -> dict:
-  if not isinstance(when, dict):
-    raise ValueError("when is an object of conditions.")
+def normalise(when: dict) -> dict:
   if unknown := sorted(set(when) - set(CONDITIONS)):
     raise ValueError(
       f"A rule has no condition {unknown[0]}: use {', '.join(CONDITIONS)}."

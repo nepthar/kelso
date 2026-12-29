@@ -284,11 +284,12 @@ for ago, kind, address, app, outcome in [
   (30000, "domain_account", "198.51.100.23", None, "wrong"),
 ]:
   store.add_sign_in_attempt(
-    kind, address, app, "maria" if outcome == "ok" else None, outcome
-  )
-  store.q(
-    "UPDATE sign_in_attempts SET t = ? WHERE rowid = last_insert_rowid()",
-    int(now - ago),
+    kind,
+    address,
+    app,
+    "maria" if outcome == "ok" else None,
+    outcome,
+    t=int(now - ago),
   )
 for ago, person, app_account, problem in [
   (70, "carol", "carol2", apps.Refused("Jellyfin has no user named carol2")),

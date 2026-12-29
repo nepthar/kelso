@@ -114,7 +114,7 @@ def build_visitor(gw) -> FastAPI:
     return None
 
   # What opens an ordinary page of the app for this account, if anything does.
-  def _browses(request, app_id, host, account=None) -> Grant | None:
+  def _browses(request, app_id, host, account) -> Grant | None:
     if _lockdown_left(request, app_id):
       return None
     return policy.browses(app_id, host, _network(request), account)
