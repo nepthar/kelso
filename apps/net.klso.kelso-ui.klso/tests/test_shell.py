@@ -52,8 +52,9 @@ def test_passes_a_refusal_on(client, kelsod):
 
 def _socket_paths(routes):
   for route in routes:
-    if isinstance(route, WebSocketRoute):
-      yield route.path
+    match route:
+      case WebSocketRoute(path=path):
+        yield path
     # FastAPI keeps an included router whole, behind a wrapper.
     inner = getattr(route, "original_router", route)
     yield from _socket_paths(getattr(inner, "routes", []))

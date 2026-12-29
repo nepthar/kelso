@@ -93,8 +93,9 @@ class FakeDNS:
     answer = dns.message.make_response(dns.message.make_query(node, kind))
     if kind == "CAA":
       found = self.caa.get(node, [])
-      if isinstance(found, str):
-        raise lookups.Unread(found)
+      match found:
+        case str():
+          raise lookups.Unread(found)
       records = [f"0 issue {json.dumps(value)}" for value in found]
     else:
       records = [a for a in self.web.get(node, []) if (":" in a) == (kind == "AAAA")]

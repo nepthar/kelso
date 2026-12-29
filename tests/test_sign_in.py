@@ -66,9 +66,12 @@ def test_a_header_level_manifest_parses(tmp_path):
 
   sign_in = spec.routes["main"].sign_in
   assert sign_in.client is None
-  assert isinstance(sign_in.browser, HeaderBrowserSignIn)
-  assert sign_in.browser.config_refs == ("proxy_secret",)
-  assert sign_in.browser.accounts_command is None
+  match sign_in.browser:
+    case HeaderBrowserSignIn(config_refs=refs, accounts_command=command):
+      assert refs == ("proxy_secret",)
+      assert command is None
+    case other:
+      pytest.fail(repr(other))
   assert ("info", "Sign-in") in [(i.level, i.category) for i in access_card(spec)]
 
 
@@ -360,8 +363,11 @@ accounts = "accounts"
 
   sign_in = spec.routes["main"].sign_in
   assert sign_in.client is None
-  assert isinstance(sign_in.browser, HeaderBrowserSignIn)
-  assert sign_in.browser.accounts_command == "accounts"
+  match sign_in.browser:
+    case HeaderBrowserSignIn(accounts_command=command):
+      assert command == "accounts"
+    case other:
+      pytest.fail(repr(other))
   card = [i.summary for i in access_card(spec) if i.category == "Sign-in"]
   assert "accounts to list accounts" in card[0]
 

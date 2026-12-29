@@ -252,8 +252,9 @@ class FakeSubprocess:
     result = self.docker.call(
       list(argv[1:]), where, stdout=stdout, stderr=stderr, env=env
     )
-    if isinstance(result, subprocess.CompletedProcess):
-      return result
+    match result:
+      case subprocess.CompletedProcess():
+        return result
     code, out, err = result
     if capture_output or stdout == subprocess.PIPE or stderr == subprocess.PIPE:
       if not text:
@@ -286,10 +287,10 @@ def main() -> None:
   docker = FakeDocker(
     Path(os.environ["FAKE_DOCKER_STATE"]), Path(os.environ["FAKE_DOCKER_LOG"])
   )
-  result = docker.call(sys.argv[1:], Path.cwd())
-  if isinstance(result, subprocess.CompletedProcess):
-    sys.exit(result.returncode)
-  code, out, err = result
-  sys.stdout.write(out)
-  sys.stderr.write(err)
-  sys.exit(code)
+  match docker.call(sys.argv[1:], Path.cwd()):
+    case subprocess.CompletedProcess(returncode=code):
+      sys.exit(code)
+    case code, out, err:
+      sys.stdout.write(out)
+      sys.stderr.write(err)
+      sys.exit(code)

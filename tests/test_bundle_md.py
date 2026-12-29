@@ -43,19 +43,24 @@ def write_md_bundle(parent: Path, app_id: str = "md-demo", body: str = MD_APP) -
 
 
 def test_load_bundle_md_parses_files(tmp_path: Path):
-  bundle = load_bundle(write_md_bundle(tmp_path))
-  assert isinstance(bundle, BundleMdFile)
-  assert str(bundle.app_id) == "md-demo"
-  assert sorted(str(p) for p in bundle.files()) == ["bin/hello.sh", "manifest.toml"]
+  match load_bundle(write_md_bundle(tmp_path)):
+    case BundleMdFile() as bundle:
+      assert str(bundle.app_id) == "md-demo"
+      files = sorted(str(p) for p in bundle.files())
+      assert files == ["bin/hello.sh", "manifest.toml"]
+    case other:
+      pytest.fail(repr(other))
 
 
 def test_load_bundle_folder_still_loads(tmp_path: Path):
   folder = tmp_path / "plain.klso"
   folder.mkdir()
   (folder / "manifest.toml").write_text("[app]\nversion = '0.1.0'\n")
-  bundle = load_bundle(folder)
-  assert isinstance(bundle, BundleFolder)
-  assert str(bundle.app_id) == "plain"
+  match load_bundle(folder):
+    case BundleFolder(app_id=app_id):
+      assert str(app_id) == "plain"
+    case other:
+      pytest.fail(repr(other))
 
 
 def test_md_extract_writes_files_and_exec_bit(tmp_path: Path):

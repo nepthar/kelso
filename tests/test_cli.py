@@ -1252,9 +1252,11 @@ def _docker_info(monkeypatch, info: dict | Exception) -> None:
   def docker(cmd, **kwargs):
     if cmd != ["info"]:
       return real(cmd, **kwargs)
-    if isinstance(info, Exception):
-      raise info
-    return DockerReturn(returncode=0, data=[info])
+    match info:
+      case Exception():
+        raise info
+      case _:
+        return DockerReturn(returncode=0, data=[info])
 
   monkeypatch.setattr(kelso.lib.doctor, "docker_run_command", docker)
 

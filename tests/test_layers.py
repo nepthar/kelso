@@ -9,12 +9,13 @@ import kelso
 
 def imports(text, package):
   for node in ast.walk(ast.parse(text)):
-    if isinstance(node, ast.Import):
-      yield from (a.name for a in node.names)
-    if isinstance(node, ast.ImportFrom):
-      module = resolve_name("." * node.level + (node.module or ""), package)
-      for alias in node.names:
-        yield f"{module}.{alias.name}"
+    match node:
+      case ast.Import(names=names):
+        yield from (a.name for a in names)
+      case ast.ImportFrom(module=module, names=names, level=level):
+        source = resolve_name("." * level + (module or ""), package)
+        for alias in names:
+          yield f"{source}.{alias.name}"
 
 
 @pytest.mark.parametrize(

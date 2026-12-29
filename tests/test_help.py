@@ -20,11 +20,12 @@ def _listed(page: str) -> list[str]:
 
 
 def test_every_command_is_on_exactly_one_help_page():
-  [commands] = [
-    action.choices
-    for action in build_parser()._actions
-    if isinstance(action, argparse._SubParsersAction)
-  ]
+  found = []
+  for action in build_parser()._actions:
+    match action:
+      case argparse._SubParsersAction(choices=choices):
+        found.append(choices)
+  [commands] = found
   listed = _listed(HELP) + _listed(HELP_ADVANCED)
   assert sorted(listed) == sorted(set(commands) - {"help", "agent-help"})
 
@@ -38,6 +39,14 @@ def test_help_prints_each_page(kelso_env):
   assert advanced.stdout == HELP_ADVANCED
 
 
+def _shown(part: ast.expr) -> str:
+  match part:
+    case ast.Constant(value=str() as text):
+      return text
+    case _:
+      return "X"
+
+
 def _py_strings(path: Path) -> Iterator[tuple[int, str]]:
   tree = ast.parse(path.read_text(), filename=str(path))
   # Walk manually so JoinedStr (f-strings) emit once with `{expr}` -> `X`
@@ -45,19 +54,13 @@ def _py_strings(path: Path) -> Iterator[tuple[int, str]]:
   stack: list[ast.AST] = [tree]
   while stack:
     node = stack.pop()
-    if isinstance(node, ast.JoinedStr):
-      text = "".join(
-        part.value
-        if isinstance(part, ast.Constant) and isinstance(part.value, str)
-        else "X"
-        for part in node.values
-      )
-      yield node.lineno, text
-      continue
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-      yield node.lineno, node.value
-      continue
-    stack.extend(ast.iter_child_nodes(node))
+    match node:
+      case ast.JoinedStr(values=parts):
+        yield node.lineno, "".join(map(_shown, parts))
+      case ast.Constant(value=str() as text):
+        yield node.lineno, text
+      case _:
+        stack.extend(ast.iter_child_nodes(node))
 
 
 def _embedded_commands() -> Iterator[tuple[str, str]]:

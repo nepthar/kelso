@@ -1079,7 +1079,11 @@ class FakeShell:
         if message == b"exit\r":
           ws.close(1000, "exited 0")
           return
-        ws.send(message if isinstance(message, bytes) else b"ctl:" + message.encode())
+        match message:
+          case bytes():
+            ws.send(message)
+          case _:
+            ws.send(b"ctl:" + message.encode())
 
     self.server = serve(handler, "127.0.0.1", 0, compression=None)
     self.address = f"127.0.0.1:{self.server.socket.getsockname()[1]}"
