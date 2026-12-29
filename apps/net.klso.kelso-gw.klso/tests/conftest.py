@@ -112,9 +112,8 @@ class FakeDNS:
 def look(gw) -> None:
   """Reads the frontend's status and asks DNS afresh, as the gateway's loops
   would in time."""
-  gw.lookups._due.clear()
   asyncio.run(gw.sync_frontend())
-  asyncio.run(gw.look_up())
+  asyncio.run(gw.look_up(afresh=True))
 
 
 class FakeFrontend:
@@ -173,6 +172,8 @@ class FakeFrontend:
           for r in (self.config or {}).get("rules", [])
         ],
       }
+    if (method, path) == ("POST", "/certificates/retry"):
+      return 200, {}
     if (method, path) == ("POST", "/rules/preview"):
       if self.refusal:
         return 400, {"error": self.refusal}

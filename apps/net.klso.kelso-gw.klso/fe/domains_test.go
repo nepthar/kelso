@@ -1,7 +1,17 @@
 package main
 
 import (
+	"context"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync"
 	"testing"
+	"time"
+
+	"github.com/caddyserver/certmagic"
 
 	"github.com/nepthar/kelso/apps/kelso-gw/fe/testkit"
 )
@@ -66,4 +76,118 @@ func TestTokenChangeRetries(t *testing.T) {
 	if got := problems(); got != "|another failure" {
 		t.Errorf("after example.com's token changed: %q", got)
 	}
+}
+
+// flakyIssuer is a CA that fails for some names, and answers when let.
+type flakyIssuer struct {
+	*selfIssuer
+	mu    sync.Mutex
+	fails map[string]bool
+	asked map[string]int
+	let   chan struct{}
+}
+
+func (i *flakyIssuer) Issue(ctx context.Context, req *x509.CertificateRequest) (*certmagic.IssuedCertificate, error) {
+	name := req.DNSNames[0]
+	i.mu.Lock()
+	i.asked[name]++
+	fails := i.fails[name]
+	i.mu.Unlock()
+	<-i.let
+	if fails {
+		return nil, errors.New("no CAA record")
+	}
+	return i.selfIssuer.Issue(ctx, req)
+}
+
+func (i *flakyIssuer) count(name string) int {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.asked[name]
+}
+
+// A CA allows few failures, so only the operator asks for another try.
+func TestFailedCertificateIsRetriedOnlyWhenAsked(t *testing.T) {
+	const good, bad, expired = "example.com", "*.example.com", "*.old.example.com"
+	storage := t.TempDir()
+	self, err := newSelfIssuer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := &flakyIssuer{selfIssuer: self, fails: map[string]bool{bad: true, expired: true}, asked: map[string]int{}, let: make(chan struct{})}
+	pair := testkit.New(t).IssueUntil(t, time.Now().Add(-time.Minute), expired)
+	key, err := x509.MarshalPKCS8PrivateKey(pair.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, data := range map[string][]byte{
+		certmagic.StorageKeys.SiteCert(ca.IssuerKey(), expired):       pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: pair.Certificate[0]}),
+		certmagic.StorageKeys.SitePrivateKey(ca.IssuerKey(), expired): pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key}),
+		certmagic.StorageKeys.SiteMeta(ca.IssuerKey(), expired):       []byte(`{"sans": ["` + expired + `"]}`),
+	} {
+		if err := (&certmagic.FileStorage{Path: storage}).Store(t.Context(), path, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := newHarness(t, func(f *Frontend) {
+		if err := f.certs.start(t.Context(), acmeSettings{selfSigned: true, storage: storage}); err != nil {
+			t.Fatal(err)
+		}
+		f.certs.magic.Issuers = []certmagic.Issuer{ca}
+	})
+	c := h.f.certs
+	press := func() {
+		t.Helper()
+		if code, _ := h.controlCall("POST", "/certificates/retry", nil); code != 200 {
+			t.Fatalf("retry: %d", code)
+		}
+	}
+	// certmagic holds a name's lock for as long as it means to go on trying.
+	settled := func() bool {
+		locks, err := os.ReadDir(filepath.Join(storage, "locks"))
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		for _, a := range c.managed {
+			if a.running {
+				return false
+			}
+		}
+		return err == nil && len(locks) == 0
+	}
+	asked := func(when string, want ...int) {
+		t.Helper()
+		for i, name := range []string{good, bad, expired} {
+			testkit.Eventually(t, when+": "+name, func() bool { return ca.count(name) >= want[i] })
+			if got := ca.count(name); got != want[i] {
+				t.Errorf("%s: %s was asked for %d times, want %d", when, name, got, want[i])
+			}
+		}
+	}
+
+	c.manage([]string{good, bad, expired}, map[string]string{"example.com": "token"})
+	asked("at first", 1, 1, 1)
+	press()
+	asked("pressed while each is tried", 1, 1, 1)
+	close(ca.let)
+	testkit.Eventually(t, "an end to trying", settled)
+	asked("after failing", 1, 1, 1)
+	for name, want := range map[string]string{good: "", bad: "no CAA record", expired: "no CAA record"} {
+		if _, ready := c.get(name); ready != (want == "") || c.problem(name) != want {
+			t.Errorf("%s: ready %v, %q", name, ready, c.problem(name))
+		}
+	}
+
+	ca.mu.Lock()
+	clear(ca.fails)
+	ca.mu.Unlock()
+	press()
+	testkit.Eventually(t, "every certificate", func() bool {
+		_, a := c.get(bad)
+		_, b := c.get(expired)
+		return a && b && settled()
+	})
+	asked("after the cause is fixed", 1, 2, 2)
+	press()
+	testkit.Eventually(t, "nothing to try", settled)
+	asked("with all ready", 1, 2, 2)
 }

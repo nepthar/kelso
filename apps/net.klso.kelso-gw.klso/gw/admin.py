@@ -1153,6 +1153,13 @@ def build_admin(gw) -> FastAPI:
     log.info("domain set name=%s", name)
     return await _pushed(request, "/admin/settings", _settings_page)
 
+  @admin.post("/admin/domains/recheck")
+  async def recheck_domains(request: Request):
+    log.info("domains rechecked")
+    if problem := await gw.recheck():
+      return _settings_page(request, problem, 502)
+    return _done("/admin/settings")
+
   @admin.post("/admin/domains/delete")
   async def delete_domain(request: Request, name: str = Form()):
     hosts = [

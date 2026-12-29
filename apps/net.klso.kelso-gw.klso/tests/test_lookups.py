@@ -351,3 +351,27 @@ def test_a_name_goes_to_the_relay_only_while_its_caa_record_passes(
   fake_frontend.self_signed = True
   look(gateway)
   assert fake_frontend.config["relay"]["names"] == ["a.example.com", "home.example.com"]
+
+
+def test_recheck_dns_looks_now_then_asks_for_certificates(
+  gateway, admin, fake_frontend, fake_dns
+):
+  fake_frontend.certificates = [
+    {"name": "example.com", "ready": False, "issuer": "", "not_after": "", "error": "x"}
+  ]
+  look(gateway)
+  page = admin.get("/admin/settings").text
+  assert "does not try again by itself" in page and "/admin/domains/recheck" in page
+
+  # Answered already, so not due for an hour.
+  fake_dns.asked.clear()
+  asyncio.run(gateway.look_up())
+  assert fake_dns.asked == []
+  fake_frontend.calls.clear()
+  pressed = admin.post("/admin/domains/recheck")
+  assert pressed.status_code == 303 and pressed.headers["location"] == "/admin/settings"
+  assert fake_dns.asked and ("POST", "/certificates/retry") in fake_frontend.calls
+
+  fake_frontend.down = True
+  failed = admin.post("/admin/domains/recheck")
+  assert failed.status_code == 502 and "no certificate was asked for" in failed.text

@@ -40,8 +40,13 @@ type certs struct {
 	issuer  *certmagic.ACMEIssuer // nil when self-signed
 	storage string
 	dns     dnsByDomain
-	errs    map[string]string             // every name kept, with its last error
-	managed map[string]context.CancelFunc // the names certmagic took
+	errs    map[string]string   // every name kept, with its last error
+	managed map[string]*attempt // the last attempt at each name
+}
+
+type attempt struct {
+	stop    context.CancelFunc
+	running bool
 }
 
 type acmeSettings struct {
@@ -122,7 +127,7 @@ func newCerts(dir string) (*certs, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &certs{admin: admin, errs: map[string]string{}, managed: map[string]context.CancelFunc{}}, nil
+	return &certs{admin: admin, errs: map[string]string{}, managed: map[string]*attempt{}}, nil
 }
 
 // adminCertificate loads the self-signed certificate kept in dir, or makes one.
@@ -175,7 +180,7 @@ func selfSigned(cn string) (certPEM, keyPEM []byte, err error) {
 }
 
 // start makes ready to get certificates, for the names manage is given. A name
-// without a certificate yet gets the admin one, and certmagic keeps retrying.
+// without a certificate yet gets the admin one.
 func (c *certs) start(ctx context.Context, s acmeSettings) error {
 	ca := s.ca
 	if ca == "" {
@@ -243,8 +248,9 @@ func certLogger() *zap.Logger {
 }
 
 // manage keeps these names issued and renewed, and stops renewing any other.
-// A name still without a certificate, or whose renewal failed, starts over
-// when its domain's token changes: certmagic may be hours from its next try.
+// A new name is tried once: a CA allows few failures. One still without a
+// certificate, or whose renewal failed, is tried again when its domain's token
+// changes, or by retry. certmagic renews what is held without being asked.
 func (c *certs) manage(names []string, dnsTokens map[string]string) {
 	retoken := c.dns.set(dnsTokens)
 	domains := slices.Collect(maps.Keys(dnsTokens))
@@ -254,55 +260,76 @@ func (c *certs) manage(names []string, dnsTokens map[string]string) {
 	}
 
 	c.mu.Lock()
-	magic, ctx, cache := c.magic, c.ctx, c.cache
-	if magic == nil {
+	cache := c.cache
+	if cache == nil {
 		c.mu.Unlock()
 		return
 	}
-	type added struct {
-		name string
-		ctx  context.Context
-	}
-	var fresh []added
 	var gone []certmagic.SubjectIssuer
-	var cancels []context.CancelFunc
 	for n := range c.errs {
 		if !want[n] {
 			delete(c.errs, n)
-			if stop := c.managed[n]; stop != nil {
-				cancels = append(cancels, stop)
-			}
+			c.managed[n].stop()
 			delete(c.managed, n)
 			gone = append(gone, certmagic.SubjectIssuer{Subject: n})
 		}
 	}
 	for n := range want {
-		if stop := c.managed[n]; stop != nil && slices.Contains(retoken, domainOf(domains, strings.TrimPrefix(n, "*."))) {
+		a := c.managed[n]
+		if a != nil && slices.Contains(retoken, domainOf(domains, strings.TrimPrefix(n, "*."))) {
 			if _, ready := current(cache.AllMatchingCertificates(n), n); !ready || c.errs[n] != "" {
-				cancels = append(cancels, stop)
-				delete(c.managed, n)
+				a.stop()
+				a = nil
 			}
 		}
-		if c.managed[n] == nil {
-			nctx, stop := context.WithCancel(ctx)
-			c.managed[n] = stop
-			c.errs[n] = ""
-			fresh = append(fresh, added{name: n, ctx: nctx})
+		if a == nil {
+			c.try(n)
 		}
 	}
 	c.mu.Unlock()
-	for _, stop := range cancels {
-		stop()
-	}
 	if len(gone) > 0 {
 		cache.RemoveManaged(gone)
 	}
-	for _, a := range fresh {
-		_ = magic.ManageAsync(a.ctx, []string{a.name})
+}
+
+// retry tries each name without a certificate once more, unless it still is
+// being tried.
+func (c *certs) retry() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for n, a := range c.managed {
+		if _, ready := current(c.cache.AllMatchingCertificates(n), n); !ready && !a.running {
+			a.stop()
+			c.try(n)
+		}
 	}
 }
 
-func (c *certs) onEvent(_ context.Context, event string, data map[string]any) error {
+// try starts one attempt at name. The caller holds c.mu.
+func (c *certs) try(name string) {
+	ctx, stop := context.WithCancel(c.ctx)
+	a := &attempt{stop: stop, running: true}
+	c.managed[name], c.errs[name] = a, ""
+	magic, cache := c.magic, c.cache
+	go func() {
+		// ManageSync does nothing for a certificate in the cache, even an expired
+		// one. Out of the cache, it is loaded from storage and renewed.
+		if _, ready := current(cache.AllMatchingCertificates(name), name); !ready {
+			cache.RemoveManaged([]certmagic.SubjectIssuer{{Subject: name}})
+		}
+		// Not ManageAsync, which goes on trying for days.
+		err := magic.ManageSync(ctx, []string{name})
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		a.running = false
+		// cert_failed carries the CA's own words, but only a CA's failure sends it.
+		if err != nil && c.managed[name] == a && c.errs[name] == "" {
+			c.errs[name] = err.Error()
+		}
+	}()
+}
+
+func (c *certs) onEvent(ctx context.Context, event string, data map[string]any) error {
 	name, _ := data["identifier"].(string)
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -311,7 +338,8 @@ func (c *certs) onEvent(_ context.Context, event string, data map[string]any) er
 	}
 	switch event {
 	case "cert_failed":
-		if err, ok := data["error"].(error); ok {
+		// A stopped attempt says nothing of the one that took its place.
+		if err, ok := data["error"].(error); ok && ctx.Err() == nil {
 			c.errs[name] = err.Error()
 		}
 	case "cert_obtained":

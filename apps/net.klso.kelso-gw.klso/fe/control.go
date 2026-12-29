@@ -345,6 +345,7 @@ func (f *Frontend) controlHandler() http.Handler {
 	mux.HandleFunc("GET /recent", f.getRecent)
 	mux.HandleFunc("POST /drain", f.postDrain)
 	mux.HandleFunc("POST /rules/preview", f.postPreview)
+	mux.HandleFunc("POST /certificates/retry", f.postRetry)
 	want := sha256.Sum256([]byte("Bearer " + f.linkKey))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got := sha256.Sum256([]byte(r.Header.Get("Authorization")))
@@ -379,6 +380,11 @@ func (f *Frontend) putConfig(w http.ResponseWriter, r *http.Request) {
 	f.certs.manage(rt.certNames, c.dnsTokens)
 	f.tunnels.kick()
 	writeJSON(w, http.StatusOK, map[string]int64{"revision": rt.revision})
+}
+
+func (f *Frontend) postRetry(w http.ResponseWriter, _ *http.Request) {
+	f.certs.retry()
+	writeJSON(w, http.StatusOK, map[string]string{})
 }
 
 func (f *Frontend) getStatus(w http.ResponseWriter, _ *http.Request) {

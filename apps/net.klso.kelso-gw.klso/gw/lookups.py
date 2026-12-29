@@ -360,6 +360,10 @@ class Lookups:
       settled = not (found.get("problem") or found.get("error"))
       self._due[question] = now + (SETTLED_SECONDS if settled else UNSETTLED_SECONDS)
 
+  def expire(self) -> None:
+    """Makes every question due; the answers stay until they are asked again."""
+    self._due.clear()
+
   def domain(self, status: dict, name: str, probe: str, relay: bool) -> dict:
     """What Settings shows for one domain."""
     caa = self.caa(status, name) if relay else {"state": "", "problem": ""}

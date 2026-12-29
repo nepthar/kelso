@@ -116,7 +116,11 @@ from the "Edit zone DNS" template or from scratch, and give it:
   fail without one.
 
 Cloudflare shows the token once. Paste it into Add domain. If the certificate
-fails, the Domains card on Settings and `kelso logs kelso-gw` say why.
+fails, the Domains card on Settings and `kelso logs kelso-gw` say why. The
+gateway tries once when it first has the domain, a new token for it or a new
+name to cover, and once each time it restarts still without one. It does not go on trying,
+because Let's Encrypt allows few failures an hour. Fix the cause, then press
+**Recheck DNS** on the Domains card. Renewals are tried again by themselves.
 
 ### Your own network
 
@@ -211,7 +215,8 @@ DNS and this gateway's own resolver point one of its names, and whether the
 relay carries any of them. The resolver the gateway asks may not be the one
 your devices use, so check LAN DNS from a device when it matters. The card is
 not live: the gateway looks again each minute while a lookup fails or a
-record needs changing, and each hour after. Under Relay,
+record needs changing, and each hour after. **Recheck DNS** looks at once, and
+tries again for a certificate that is not ready. Under Relay,
 only names that need attention appear, each with a reason. Removing a route's
 Internet grants (or turning Internet off on Status)
 withdraws its name and ends the connections it has open from the internet.
