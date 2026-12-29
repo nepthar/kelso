@@ -22,6 +22,7 @@ import rules  # noqa: E402
 import uvicorn  # noqa: E402
 import web  # noqa: E402
 from conftest import (  # noqa: E402
+  FakeCloudflare,
   FakeDNS,
   FakeFrontend,
   add_account,
@@ -116,15 +117,27 @@ fake.relay = {
 }
 good = f"letsencrypt.org; validationmethods=dns-01; accounturi={fake.acme_account}"
 names = FakeDNS()
-# photos has a record of its own, which keeps it from the relay.
+# photos has a record of its own, which keeps it from the relay. Universal SSL
+# adds one for parker.example that Cloudflare's API does not list.
 names.caa = {
   "example.com": [good],
-  "parker.example": [good],
+  "parker.example": [good, "pki.goog; cansignhttpexchanges=yes"],
   "photos.example.com": ["letsencrypt.org"],
 }
 names.web = {"home.example.com": ["203.0.113.80"]}
 names.lan = {"home.example.com": ["192.168.1.10"]}
-gw = Gateway(cfg, frontend_transport=fake, lookups_with=names.with_())
+zones = FakeCloudflare(("example.com", "parker.example"))
+zones.put("example.com", good.replace("123456", "98765"))
+zones.put("example.com", "sectigo.com")
+zones.put("example.com", "letsencrypt.org", "issuewild")
+zones.put("example.com", "mailto:johnny@example.com", "iodef")
+zones.put("parker.example", good)
+gw = Gateway(
+  cfg,
+  frontend_transport=fake,
+  lookups_with=names.with_(),
+  cloudflare_transport=zones.transport,
+)
 store = gw.store
 for name in ("example.com", "parker.example"):
   store.put_domain(name, "preview-dns-token")

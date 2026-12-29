@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Literal, NamedTuple
 
 import api
+import caa_setup
 import db
 import frontend
 import metrics
@@ -18,10 +19,12 @@ import rules
 import themes
 import throttle
 import web
+from cloudflare import Failed
 from fastapi import FastAPI, Form, Query, Request
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from grant_view import Op
+from lookups import Unread, Wrong
 from paths import local_path
 from policy import Grant, Level, Network
 from presentation import STATIC
@@ -1038,6 +1041,18 @@ def build_admin(gw) -> FastAPI:
   def _relay_slots() -> int:
     return ((gw.frontend.status or {}).get("relay") or {}).get("slots") or 1024
 
+  def _domain_certificate(known, name) -> dict:
+    certificates = {c["name"]: c for c in known.get("certificates") or []}
+    # Its own two, and any for names further under it.
+    return _certificate_summary(
+      {n: certificates.get(n, {}) for n in (name, f"*.{name}")}
+      | {
+        n: c
+        for n, c in certificates.items()
+        if store.domain_of(n.removeprefix("*.")) == name
+      }
+    )
+
   def _settings_page(request, error="", status=200, new_key="", relay_address=None):
     known = gw.known()
     self_signed = bool(known.get("self_signed"))
@@ -1053,7 +1068,6 @@ def build_admin(gw) -> FastAPI:
     )
     names = (relay_status or {}).get("names") or []
     accepted = [n["name"] for n in names if n["relay"] == "accepted"]
-    certificates = {c["name"]: c for c in known.get("certificates") or []}
     looked_up = {d["name"]: d for d in known.get("domains") or []}
     routed = collections.Counter(store.domain_of(row["host"]) for row in store.routes())
     domains = []
@@ -1063,15 +1077,7 @@ def build_admin(gw) -> FastAPI:
       domains.append(
         {
           "name": name,
-          "certificate": _certificate_summary(
-            # Its own two, and any for names further under it.
-            {n: certificates.get(n, {}) for n in (name, f"*.{name}")}
-            | {
-              n: c
-              for n, c in certificates.items()
-              if store.domain_of(n.removeprefix("*.")) == name
-            }
-          ),
+          "certificate": _domain_certificate(known, name),
           "caa": found.get("caa", ""),
           "caa_problem": found.get("caa_problem", ""),
           "caa_value": found.get("caa_value", ""),
@@ -1191,6 +1197,94 @@ def build_admin(gw) -> FastAPI:
     if problem := await gw.recheck():
       return _settings_page(request, problem, 502)
     return _done("/admin/settings")
+
+  async def _caa_page(request, name, confirmed: str | None = None):
+    """What name's CAA record needs, done too if confirmed is the digest of it."""
+
+    def page(error="", status=200, **context):
+      return _admin_page(
+        request,
+        "caa.html",
+        status,
+        title=f"CAA record for {name}",
+        here="/admin/settings",
+        back="/admin/settings#domains",
+        error=error,
+        **{
+          "plan": None,
+          "applied": False,
+          "public": "",
+          "public_problem": "",
+          "node": "",
+        }
+        | context,
+      )
+
+    if name not in store.domains:
+      return _settings_page(
+        request, f"{name} is not one of this gateway's domains.", 404
+      )
+    status, token = gw.frontend.status or {}, store.domains[name]
+    if why := caa_setup.refusal(bool(status.get("self_signed")), token):
+      return page(why, 400)
+    issuer, account, problem = await gw.lookups.ca(status)
+    if problem:
+      return page(f"{problem[0].upper()}{problem[1:]}.", 400)
+
+    client = gw.cloudflare(token)
+    try:
+      zone = await client.zone(name)
+      listed = await client.caa(zone, name)
+      plan = caa_setup.make_plan(name, zone, listed, issuer, account)
+      step = caa_setup.step(confirmed, plan)
+      if step is caa_setup.Step.APPLY:
+        await client.write(
+          zone,
+          name,
+          plan.ours,
+          add=plan.add,
+          change=plan.change and plan.change.id,
+          remove=[r.record.id for r in plan.remove],
+        )
+    except Failed as e:
+      return page(str(e), 502)
+
+    shown = {"plan": plan}
+    if step is caa_setup.Step.APPLY or plan.done or plan.add:
+      try:
+        node, records = await gw.lookups.public_caa(name)
+      except (Unread, Wrong) as e:
+        shown["public_problem"] = str(e)
+      else:
+        state, extra = caa_setup.public_state(
+          name, node, records, listed, issuer, account
+        )
+        shown |= {"public": state.name, "extra": extra, "node": node}
+    match step:
+      case caa_setup.Step.SHOW:
+        return page(**shown)
+      case caa_setup.Step.STALE:
+        why = "The records changed after they were shown to you, so nothing was done."
+        return page(why, 409, **shown)
+      case caa_setup.Step.APPLY:
+        log.info(
+          "CAA record set domain=%s added=%s changed=%s removed=%s",
+          name,
+          plan.ours if plan.add else "-",
+          f"{plan.change.says} to {plan.ours}" if plan.change else "-",
+          ", ".join(str(r.record.says) for r in plan.remove) or "-",
+        )
+        await gw.look_up(afresh=True, domain=name)
+        certificate = _domain_certificate(gw.known(), name)
+        return page(applied=True, certificate=certificate, **shown)
+
+  @admin.get("/admin/domains/{name}/caa")
+  async def caa_preview(request: Request, name: str):
+    return await _caa_page(request, name)
+
+  @admin.post("/admin/domains/{name}/caa")
+  async def set_caa(request: Request, name: str, plan: str = Form("")):
+    return await _caa_page(request, name, plan)
 
   @admin.post("/admin/domains/delete")
   async def delete_domain(request: Request, name: str = Form()):
