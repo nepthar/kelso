@@ -107,14 +107,14 @@ def _record(node: str, tag: str, value: str) -> str:
   return f"{node}. CAA 0 {tag} {_quoted(value)}"
 
 
-def _suggest(issuer: str, account: str) -> str:
+def caa_value(issuer: str, account: str) -> str:
   return f"{issuer}; validationmethods=dns-01; accounturi={account}"
 
 
 def record(node: str, issuer: str, account: str) -> str:
   """The zone-file record that lets only issuer issue for node and the names
   under it, by dns-01, to account."""
-  return _record(node, "issue", _suggest(issuer, account))
+  return _record(node, "issue", caa_value(issuer, account))
 
 
 # RFC 8659 section 4.2: issuer-domain-name [; key=value]...
@@ -154,7 +154,7 @@ def _check_tag(
   values: list[str],
   must_allow: bool,
 ) -> None:
-  ours = _record(node, tag, _suggest(issuer, account))
+  ours = _record(node, tag, caa_value(issuer, account))
   if not values:
     raise Wrong(
       f"CAA at {node} has no {_quoted(tag)} property, so any CA may issue for "
@@ -368,6 +368,7 @@ class Lookups:
     return {
       "caa": caa["state"],
       "caa_problem": caa["problem"],
+      "caa_value": caa_value(issuer, account) if issuer else "",
       "caa_record": record(name, issuer, account) if issuer else "",
       "web_dns": self._found.get(("web", probe), blank),
       "lan_dns": self._found.get(("lan", probe), blank),

@@ -1,4 +1,5 @@
 import asyncio
+import html
 import re
 import sqlite3
 import time
@@ -1263,7 +1264,10 @@ def test_relay_and_ways_in_are_told_in_words(gateway, admin, fake_frontend, fake
     in admin.get("/admin/status/now").text
   )
   assert "wiki.example.com has no CAA record" in page
-  assert "acct/&lt;7&gt;" in page and "only this gateway's ACME account" in page
+  value = html.escape(good)
+  assert f'CA domain name <code class="select-all">{value}</code>' in page
+  assert f'select-all">example.com. CAA 0 issue &#34;{value}&#34;</code>' in page
+  assert "only this gateway's ACME account" in page
   assert 'status attention"><span class="mark"></span>Waiting' in page
   assert 'status danger"><span class="mark"></span>Not in place' in page
   assert "add example.com. CAA 0 issue" in page and "1</span> name carried" in page

@@ -184,11 +184,12 @@ before raising the limit.
 3. For each domain with a name to publish, add the CAA record Settings shows
    under Certificates to that domain's DNS, and remove any other. Whoever controls the machine public DNS points at could otherwise
    get a certificate for your names; with the record, only this gateway's ACME
-   account can. In Cloudflare's DNS form, enter the domain as Name, pick
-   `Only allow specific hostnames` (`issue`), and paste the text inside the
-   quotes, without them, as CA domain name. The gateway never writes this
-   record, only shows it, and offers the relay no name until it is in place.
-   Until then it checks every minute, and afterwards every hour.
+   account can. Settings shows it field by field as Cloudflare's DNS form asks
+   for it, and as one record for other tools. If the domain already has a CAA
+   record, such as one naming an earlier install's ACME account, edit it instead
+   of adding a second. The gateway never writes this record, only shows it, and
+   offers the relay no name until it is in place. Until then it checks every
+   minute, and afterwards every hour.
 4. In Cloudflare, under SSL/TLS, Edge Certificates, turn **Universal SSL** off
    for the domain. While it is on, Cloudflare answers with CAA records of its
    own beside yours, and every name is refused.

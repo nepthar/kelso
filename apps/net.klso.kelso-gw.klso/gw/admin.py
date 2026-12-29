@@ -1044,6 +1044,7 @@ def build_admin(gw) -> FastAPI:
           ),
           "caa": found.get("caa", ""),
           "caa_problem": found.get("caa_problem", ""),
+          "caa_value": found.get("caa_value", ""),
           "caa_record": found.get("caa_record", ""),
           "web_dns": found.get("web_dns"),
           "lan_dns": found.get("lan_dns"),
