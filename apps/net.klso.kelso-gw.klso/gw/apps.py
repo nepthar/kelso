@@ -236,9 +236,11 @@ def check_ok(path: str, headers: list[str], query: list[str], sent=()) -> bool:
 # Plain lower-case parts after a leading /. A * is one whole part, never the
 # first or the last. One trailing / is allowed.
 def open_path_ok(path) -> bool:
-  if not isinstance(path, str):
-    return False
-  first, *parts = path.removesuffix("/").split("/")
+  match path:
+    case str():
+      first, *parts = path.removesuffix("/").split("/")
+    case _:
+      return False
   return (
     first == ""
     and bool(parts)
@@ -360,13 +362,23 @@ def app_icon(socket_path: str, app_id: str) -> tuple[str, bytes] | None:
   return (kind, body) if response.status == 200 and kind.startswith("image/") else None
 
 
+def all_text(values) -> bool:
+  for value in values:
+    match value:
+      case str():
+        continue
+      case _:
+        return False
+  return True
+
+
 def _checked(result: dict, accepts: list[str]) -> dict:
   for part in ("headers", "cookies", "local_storage"):
-    held = result.get(part, {})
-    if not isinstance(held, dict) or not all(
-      isinstance(k, str) and isinstance(v, str) for k, v in held.items()
-    ):
-      raise RuntimeError(f"its {part} is not names and text values")
+    match result.get(part, {}):
+      case dict() as held if all_text([*held, *held.values()]):
+        pass
+      case _:
+        raise RuntimeError(f"its {part} is not names and text values")
     if held and part not in accepts:
       raise RuntimeError(f"it gave {part}, which this sign-in does not accept")
   for name, value in result.get("headers", {}).items():
@@ -388,20 +400,27 @@ def _checked(result: dict, accepts: list[str]) -> dict:
       raise RuntimeError("invalid app session token")
   if result.get("session") and result.get("headers"):
     raise RuntimeError("headers for an app session are not supported yet")
-  if "entry_path" in result and result["entry_path"] is not None:
-    path = result["entry_path"]
-    if not isinstance(path, str):
-      raise RuntimeError("its entry_path is not a path")
-    if path and (
-      not path.startswith("/") or path.startswith("//") or "\r" in path or "\n" in path
+  match result.get("entry_path"):
+    case None | "":
+      pass
+    case str() as path if (
+      path.startswith("/")
+      and not path.startswith("//")
+      and "\r" not in path
+      and "\n" not in path
     ):
+      pass
+    case _:
       raise RuntimeError("its entry_path is not a path")
-  if "expires_in" in result:
-    seconds = result["expires_in"]
-    if not isinstance(seconds, int) or isinstance(seconds, bool):
+  match result:
+    # A bool is an int too.
+    case {"expires_in": bool()}:
       raise RuntimeError("its expires_in is not a number of seconds")
-    low, high = EXPIRES_IN
-    result["expires_in"] = max(low, min(seconds, high))
+    case {"expires_in": int() as seconds}:
+      low, high = EXPIRES_IN
+      result["expires_in"] = max(low, min(seconds, high))
+    case {"expires_in": _}:
+      raise RuntimeError("its expires_in is not a number of seconds")
   return result
 
 
@@ -479,10 +498,11 @@ class Kelsod:
     )
     if "refused" in answered:
       raise Refused(answered["refused"])
-    raw = answered.get("accounts")
-    if not isinstance(raw, list) or not all(isinstance(n, str) for n in raw):
-      raise RuntimeError("accounts is not a list of names")
-    return raw
+    match answered.get("accounts"):
+      case list() as names if all_text(names):
+        return names
+      case _:
+        raise RuntimeError("accounts is not a list of names")
 
   async def start_sign_in(
     self,

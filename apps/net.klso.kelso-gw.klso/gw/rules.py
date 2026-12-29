@@ -57,23 +57,28 @@ def _once(items) -> list[str]:
 
 
 def _strings(when: dict, key: str) -> list[str]:
-  found = when.get(key) or []
-  if not isinstance(found, list) or not all(isinstance(v, str) for v in found):
-    raise ValueError(f"{key} is a list of text.")
-  return [v.strip() for v in found if v.strip()]
+  match when.get(key) or []:
+    case list() as found if apps.all_text(found):
+      return [v.strip() for v in found if v.strip()]
+    case _:
+      raise ValueError(f"{key} is a list of text.")
 
 
 def _text(when: dict, key: str) -> str:
-  found = when.get(key) or ""
-  if not isinstance(found, str) or len(found) > LONGEST:
-    raise ValueError(f"{key} is text of at most {LONGEST} characters.")
-  return found
+  match when.get(key) or "":
+    case str() as found if len(found) <= LONGEST:
+      return found
+    case _:
+      raise ValueError(f"{key} is text of at most {LONGEST} characters.")
 
 
 def normalise(when) -> dict:
-  if not isinstance(when, dict):
-    raise ValueError("when is an object of conditions.")
-  if unknown := sorted(set(when) - set(CONDITIONS)):
+  match when:
+    case dict():
+      unknown = sorted(set(when) - set(CONDITIONS))
+    case _:
+      raise ValueError("when is an object of conditions.")
+  if unknown:
     raise ValueError(
       f"A rule has no condition {unknown[0]}: use {', '.join(CONDITIONS)}."
     )
@@ -264,11 +269,18 @@ def _editable(store, rid, now):
   return row
 
 
+def _same_condition(left, right):
+  match left:
+    case list():
+      # Reordering alternatives in a form does not change what the rule matches.
+      return set(left) == set(right)
+    case _:
+      return left == right
+
+
 def _same_conditions(left, right):
-  # Reordering alternatives in a form does not change what the rule matches.
   return left.keys() == right.keys() and all(
-    set(v) == set(right[k]) if isinstance(v, list) else v == right[k]
-    for k, v in left.items()
+    _same_condition(v, right[k]) for k, v in left.items()
   )
 
 

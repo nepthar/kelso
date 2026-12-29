@@ -39,17 +39,20 @@ def needs(method: str, path: str) -> str:
   return "look"
 
 
+def status_of(e: Exception) -> int:
+  match e:
+    case LookupError():
+      return 404
+    case rules.Conflict():
+      return 409
+    case ValueError():
+      return 400
+    case _:
+      return 502
+
+
 def refusal(e: Exception) -> JSONResponse:
-  status = (
-    404
-    if isinstance(e, (rules.NotFound, LookupError))
-    else 409
-    if isinstance(e, rules.Conflict)
-    else 400
-    if isinstance(e, ValueError)
-    else 502
-  )
-  return JSONResponse({"error": str(e)}, status_code=status)
+  return JSONResponse({"error": str(e)}, status_code=status_of(e))
 
 
 class CheckPayload(BaseModel):

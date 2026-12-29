@@ -554,12 +554,11 @@ def build_admin(gw) -> FastAPI:
         edit_id=rid,
       )
     except (LookupError, rules.Conflict) as e:
-      return _rules_page(request, str(e), 404 if isinstance(e, LookupError) else 409)
+      return _rules_page(request, str(e), api.status_of(e))
     except (ValueError, RuntimeError) as e:
       block = {key: str(value) for key, value in form.items()}
       block["edit_id"] = rid
-      status = 400 if isinstance(e, ValueError) else 502
-      return _rules_page(request, str(e), status, block)
+      return _rules_page(request, str(e), api.status_of(e), block)
     return _done("/admin/rules") if not problem else _rules_page(request, problem, 502)
 
   @admin.post("/admin/rules/{rid}/reapply")
@@ -567,9 +566,9 @@ def build_admin(gw) -> FastAPI:
     try:
       _, problem = await rules.reapply(gw, rid, "admin")
     except (LookupError, rules.Conflict) as e:
-      return _rules_page(request, str(e), 404 if isinstance(e, LookupError) else 409)
+      return _rules_page(request, str(e), api.status_of(e))
     except (ValueError, RuntimeError) as e:
-      return _rules_page(request, str(e), 400 if isinstance(e, ValueError) else 502)
+      return _rules_page(request, str(e), api.status_of(e))
     return _done("/admin/rules") if not problem else _rules_page(request, problem, 502)
 
   @admin.post("/admin/rules/{rid}/end")
@@ -577,7 +576,7 @@ def build_admin(gw) -> FastAPI:
     try:
       _, problem = await rules.end(gw, rid, "admin")
     except (LookupError, rules.Conflict) as e:
-      return _rules_page(request, str(e), 404 if isinstance(e, LookupError) else 409)
+      return _rules_page(request, str(e), api.status_of(e))
     return _done("/admin/rules") if not problem else _rules_page(request, problem, 502)
 
   @admin.post("/admin/sessions/{sid}/end")
@@ -1274,7 +1273,11 @@ def build_admin(gw) -> FastAPI:
   @admin.post("/admin/settings")
   async def set_settings(request: Request):
     form = await request.form()
-    numbers = [name for name, value in db.DEFAULTS.items() if isinstance(value, int)]
+    numbers = []
+    for name, default in db.DEFAULTS.items():
+      match default:
+        case int():
+          numbers.append(name)
     try:
       values = {name: int(form.get(name) or 0) for name in numbers}
       if min(values.values()) < 1:
