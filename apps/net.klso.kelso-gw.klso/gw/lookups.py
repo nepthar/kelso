@@ -103,7 +103,7 @@ def caa_identity(directory: str) -> str:
   with urllib.request.urlopen(directory, timeout=ANSWER_SECONDS) as response:
     meta = json.loads(response.read(1 << 20)).get("meta") or {}
   identities = meta.get("caaIdentities") or [""]
-  return identities[0].strip()
+  return identities[0].strip().lower()
 
 
 # A dangling alias can be present even in an NXDOMAIN answer.
@@ -175,7 +175,7 @@ def judge(value: str, issuer: str, account: str) -> tuple[Verdict, str]:
   except ValueError as e:
     return Verdict.UNREADABLE, str(e)
   dns01 = _only_dns01(params.get("validationmethods", ""))
-  match domain, domain == issuer, dns01, params.get("accounturi") == account:
+  match domain, domain == issuer.lower(), dns01, params.get("accounturi") == account:
     case "", _, _, _:
       return Verdict.NOBODY, domain
     case _, False, _, _:
@@ -286,7 +286,6 @@ def check_records(
   name: str, node: str, records: list[Property], issuer: str, account: str
 ) -> None:
   """Raises Wrong unless the CAA records at node leave name to the gateway."""
-  issuer = issuer.lower()
   wildcard = name.startswith("*.")
   if not records:
     base = name.lower().rstrip(".").removeprefix("*.")

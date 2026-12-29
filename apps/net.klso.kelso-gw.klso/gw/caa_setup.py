@@ -58,6 +58,12 @@ def refusal(self_signed: bool, token: str, ca_problem: str) -> str:
       return ""
 
 
+def _allows_us(records: list[Property], tag: str, issuer: str, account: str) -> bool:
+  return any(
+    r.tag == tag and judge(r.value, issuer, account)[0] is Verdict.OURS for r in records
+  )
+
+
 def _fate(says: Property, issuer: str, account: str, wild_ours: bool) -> Fate:
   if says.tag not in ("issue", "issuewild"):
     return Fate.REMOVE if stops_every_ca(says) else Fate.KEEP
@@ -97,18 +103,15 @@ def make_plan(
   domain: str, zone: Zone, listed: list[Listed], issuer: str, account: str
 ) -> Plan:
   ours = Property(0, "issue", caa_value(issuer, account))
-  issuer = issuer.lower()
-
-  def is_ours(record, tag):
-    says = record.says
-    return says.tag == tag and judge(says.value, issuer, account)[0] is Verdict.OURS
-
-  wild_ours = any(is_ours(r, "issuewild") for r in listed)
+  # Cloudflare promises no order, and which record is changed follows from it.
+  listed = sorted(listed)
+  records = [r.says for r in listed]
+  wild_ours = _allows_us(records, "issuewild", issuer, account)
   fates = [(r, _fate(r.says, issuer, account, wild_ours)) for r in listed]
-  present = any(is_ours(r, "issue") for r in listed)
+  present = _allows_us(records, "issue", issuer, account)
   old = [r for r, fate in fates if fate is Fate.CHANGE]
   change = old[0] if old and not present else None
-  seen = [zone.id, domain, ours, sorted(listed)]
+  seen = [zone.id, domain, ours, listed]
   return Plan(
     domain,
     zone,
@@ -170,13 +173,14 @@ def public_state(
       return False
     return True
 
-  known = {r.says[1:] for r in listed}
+  known = {r.says for r in listed}
+  wild_ours = _allows_us(records, "issuewild", issuer, account)
   extra = [
     r
     for r in records
     if node == domain
-    and r[1:] not in known
-    and _fate(r, issuer.lower(), account, False) is not Fate.KEEP
+    and r not in known
+    and _fate(r, issuer, account, wild_ours) is not Fate.KEEP
   ]
   match passes(domain) and passes(f"*.{domain}"), bool(extra):
     case True, _:

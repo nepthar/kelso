@@ -109,6 +109,30 @@ def test_an_earlier_installs_record_is_changed_in_place(ready, fake_cloudflare):
   assert fake_cloudflare.batches == [{"patches": [patch]}]
 
 
+def test_the_record_shown_as_changed_is_the_one_changed_in_any_order(
+  ready, fake_cloudflare
+):
+  first = fake_cloudflare.put("example.com", OLD)
+  second = fake_cloudflare.put("example.com", OLD + "er")
+  shown = check_page(ready, PAGE)
+  assert acts(shown) == ["Change", "Remove"]
+  fake_cloudflare.records = dict(reversed(fake_cloudflare.records.items()))
+  assert "Changed in Cloudflare" in confirm(ready, shown).text
+  [batch] = fake_cloudflare.batches
+  assert [r["id"] for r in batch["patches"]] == [first]
+  assert batch["deletes"] == [{"id": second}]
+
+
+def test_a_public_record_that_differs_only_in_its_flags_is_extra():
+  listed = [cloudflare.Listed("1", lookups.Property(0, "foo", "x"))]
+  critical = lookups.Property(128, "foo", "x")
+  ours = lookups.Property(0, "issue", lookups.caa_value("letsencrypt.org", ACCT))
+  state = caa_setup.public_state(
+    "ok.test", "ok.test", [ours, critical], listed, "letsencrypt.org", ACCT
+  )
+  assert state == (caa_setup.Public.EXTRA, [critical])
+
+
 def test_records_for_other_cas_go_and_the_rest_stay(ready, fake_cloudflare):
   other = fake_cloudflare.put("example.com", "pki.goog; cansignhttpexchanges=yes")
   wild = fake_cloudflare.put("example.com", CA, "issuewild")
