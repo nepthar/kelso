@@ -6,7 +6,7 @@ import pytest
 from kelso.lib.config import load_config_file
 from kelso.lib.docker import KelsoRunUnitStatus
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import updown
+from kelso.operations import updown
 
 
 @pytest.fixture(autouse=True)

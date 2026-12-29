@@ -1,11 +1,8 @@
-import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle._common import logger
-from kelso.lib.lifecycle.rootfs import run_as_root
 from kelso.lib.spec import AppSpec
 
 IN_USE = "in use"
@@ -59,23 +56,3 @@ def _use(
   if declared is None or declared.kind != kind:
     return ORPHANED
   return IN_USE if app_id in running else IDLE
-
-
-def remove_orphaned_volume(app_id: AppID, name: str, ctx: KelsoCtx) -> None:
-  orphans = [
-    v
-    for v in volumes_on_disk(ctx)
-    if v.app_id == app_id and v.name == name and v.use == ORPHANED
-  ]
-  if not orphans:
-    raise ValueError(
-      f"{app_id} has no orphaned volume {name!r}; only a volume its manifest "
-      f"no longer names can be removed this way"
-    )
-  for volume in orphans:
-    run_as_root(
-      f"remove the orphaned volume {volume.path}",
-      f"rm -rf -- {shlex.quote(str(volume.path.resolve()))}",
-      [volume.path.parent],
-    )
-    logger.info("Removed orphaned %s volume %s of %s", volume.kind, name, app_id)

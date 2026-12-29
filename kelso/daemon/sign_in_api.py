@@ -10,8 +10,8 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from kelso import VERSION
+from kelso.daemon.sign_in import HostAddress, answer, ask_host
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.sign_in import HostAddress, answer, ask_host
 
 
 def create_sign_in_app(ctx_factory: Callable[[], KelsoCtx]) -> FastAPI:

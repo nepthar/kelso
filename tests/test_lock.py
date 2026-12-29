@@ -218,14 +218,14 @@ def test_a_restore_releases_kelso_while_restic_works(kelso_env, monkeypatch):
 
 
 def test_a_lifecycle_verb_takes_the_app_lock_itself(kelso_env):
-  from kelso.lib import lifecycle
+  from kelso.operations import run
 
   assert kelso_env.run("start", "ports-demo").returncode == 0
   holder = KelsoCtx(load_config_file(kelso_env.config))
   ctx = KelsoCtx(load_config_file(kelso_env.config))
   app = ctx.resolve_app_id("ports-demo")
   with holder.app_lock(app, f"cmd {app}"), pytest.raises(ValueError) as refused:
-    lifecycle.stop(app, ctx)
+    run.stop(app, ctx)
   assert f"Another process has locked app {app}" in str(refused.value)
   assert f"`kelso cmd {app}`" in str(refused.value)
 

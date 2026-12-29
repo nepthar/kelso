@@ -5,10 +5,11 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any, TextIO
 
-from kelso.lib.activity import BY_KELSOD, Activity
+from kelso.action import Action
+from kelso.lib.activity import BY_KELSOD
 from kelso.lib.bundle import is_pathlike
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.load import LoadTarget, load_target
+from kelso.operations.load import LoadTarget, load_target
 
 logger = logging.getLogger("kelso.jobs")
 
@@ -51,7 +52,6 @@ class Job:
     self.started_at: str | None = None
     self.finished_at: str | None = None
     self.log: str | None = None
-    self._activity: Activity | None = None
 
   def as_dict(self) -> dict[str, Any]:
     return {
@@ -94,10 +94,12 @@ class Job:
   ) -> None:
     self.state = RUNNING
     self.started_at = _now()
-    if self.quiet_on_schedule and self.started_by == BY_KELSOD:
+    if self.name == "cron-tick" or (
+      self.quiet_on_schedule and self.started_by == BY_KELSOD
+    ):
       self._execute_quiet(ctx)
       return
-    activity = Activity(
+    activity = Action(
       ctx,
       self.name,
       app=self.app,
@@ -109,12 +111,10 @@ class Job:
     ok = False
     try:
       with activity:
-        self._activity = activity
         self.log = activity.log
         self.run(ctx)
       ok = True
     finally:
-      self._activity = None
       self.log = activity.log
       self.error = activity.error
       self.state = DONE if ok else FAILED
@@ -138,13 +138,6 @@ class Job:
 
   def run(self, ctx: KelsoCtx) -> None:
     raise NotImplementedError
-
-  def subprocess(self, cmd: list[str], **kwargs: Any) -> Any:
-    if self._activity is None:
-      raise RuntimeError(
-        f"{self.name} subprocess is only available while the job is running"
-      )
-    return self._activity.subprocess(cmd, **kwargs)
 
   @classmethod
   def _check_args(cls, args: dict[str, str]) -> None:

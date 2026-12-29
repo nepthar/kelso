@@ -1,17 +1,18 @@
 import argparse
 import logging
 
+from kelso.cli.action import cli_action
 from kelso.cli.confirm import confirm
 from kelso.lib.access import access_card, format_access_card
 from kelso.lib.apps import AppID
 from kelso.lib.backup import DEV_BACKUP_NOTE
 from kelso.lib.bundle import is_pathlike, load_bundle
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import load_source, load_target, reload_app
-from kelso.lib.lifecycle.load import refuse_dev_load
 from kelso.lib.receipt import location_receipt
 from kelso.lib.run_layout import AppRunData
 from kelso.lib.spec import AppSpec
+from kelso.operations.load import load_source, load_target, refuse_dev_load
+from kelso.operations.run import reload_app
 
 
 def register(subparsers) -> None:
@@ -46,7 +47,7 @@ def register(subparsers) -> None:
       "config.toml"
     ),
   )
-  parser.set_defaults(func=run, activity="load")
+  parser.set_defaults(func=run)
 
 
 def refuse_dev_by_id(raw: str) -> None:
@@ -71,7 +72,8 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if not review(spec, ctx, human_yes=args.human_yes):
     print("Nothing loaded.")
     return
-  result = reload_app(app, bundle, ctx, dev=args.dev)
+  with cli_action(ctx, "load", app=app):
+    result = reload_app(app, bundle, ctx, dev=args.dev)
   load = result.load
   print(f"Loaded {app} at {ctx.run_path(app)}")
   print(f"  from {load_source(target, bundle, ctx)}")

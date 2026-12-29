@@ -15,6 +15,7 @@ from kelso.lib.repo import (
   name_from_url,
   parse_github_url,
 )
+from kelso.operations import repo as repo_ops
 
 from .conftest import GitStub
 
@@ -321,7 +322,7 @@ def a_local_repo(kelso_env, name: str = "dev"):
 
 def test_add_writes_the_repo_and_mirrors_it(github, ctx, kelso_env):
   github.hello_world()
-  result = repo_lib.add(ctx, URL)
+  result = repo_ops.add(ctx, URL)
 
   assert result.repo.name == "kelso"
   assert result.mirrored is not None
@@ -334,22 +335,22 @@ def test_add_writes_the_repo_and_mirrors_it(github, ctx, kelso_env):
 
 def test_add_takes_a_name_of_its_own(github, ctx, kelso_env):
   github.hello_world()
-  assert repo_lib.add(ctx, URL, name="mine").repo.name == "mine"
+  assert repo_ops.add(ctx, URL, name="mine").repo.name == "mine"
 
 
 def test_a_local_repo_needs_a_name(ctx, kelso_env):
   with pytest.raises(ValueError, match="needs a name"):
-    repo_lib.add(ctx, str(kelso_env.root / "somewhere"))
+    repo_ops.add(ctx, str(kelso_env.root / "somewhere"))
 
 
 def test_remove_drops_the_entry_and_the_mirror(github, ctx, kelso_env):
   github.hello_world()
-  repo_lib.add(ctx, URL)
+  repo_ops.add(ctx, URL)
   fresh = KelsoCtx(load_config_file(kelso_env.config))
   mirrored = fresh.config.repos["kelso"].checkout
   assert mirrored.is_dir()
 
-  result = repo_lib.remove(fresh, "kelso")
+  result = repo_ops.remove(fresh, "kelso")
 
   assert result.name == "kelso"
   assert not mirrored.exists()
@@ -359,32 +360,32 @@ def test_remove_drops_the_entry_and_the_mirror(github, ctx, kelso_env):
 
 def test_local_cannot_be_removed(ctx):
   with pytest.raises(ValueError, match="built in"):
-    repo_lib.remove(ctx, "local")
+    repo_ops.remove(ctx, "local")
 
 
 def test_removing_an_unknown_repo_names_the_known_ones(ctx):
   with pytest.raises(ValueError, match="configured repos: local"):
-    repo_lib.remove(ctx, "nope")
+    repo_ops.remove(ctx, "nope")
 
 
 def test_update_refuses_a_local_repo_by_name(ctx, kelso_env):
   a_local_repo(kelso_env)
   fresh = KelsoCtx(load_config_file(kelso_env.config))
   with pytest.raises(ValueError, match="local directory"):
-    repo_lib.update(fresh, "dev")
+    repo_ops.update(fresh, "dev")
 
 
 def test_update_with_no_name_skips_local_repos(ctx, kelso_env):
   a_local_repo(kelso_env)
   fresh = KelsoCtx(load_config_file(kelso_env.config))
-  assert repo_lib.update(fresh) == ()
+  assert repo_ops.update(fresh) == ()
 
 
 def test_contested_lines_name_every_repo_carrying_an_id(github, ctx, kelso_env):
   github.hello_world()
-  repo_lib.add(ctx, URL)
+  repo_ops.add(ctx, URL)
   fresh = KelsoCtx(load_config_file(kelso_env.config))
-  repo_lib.add(fresh, URL, name="mirror")
+  repo_ops.add(fresh, URL, name="mirror")
   fresh = KelsoCtx(load_config_file(kelso_env.config))
 
   [line] = repo_lib.contested_lines(fresh)
@@ -460,12 +461,12 @@ def test_repo_jobs_are_recorded_as_activity(github, ctx):
 
 def test_a_duplicate_name_never_reaches_the_config_file(github, ctx, kelso_env):
   github.hello_world()
-  repo_lib.add(ctx, URL)
+  repo_ops.add(ctx, URL)
   written = kelso_env.config.read_text()
 
   # A stale ctx is the realistic case: the caller loaded config before the add.
   with pytest.raises(ValueError, match="already exists"):
-    repo_lib.add(ctx, URL)
+    repo_ops.add(ctx, URL)
 
   assert kelso_env.config.read_text() == written
   assert "kelso" in load_config_file(kelso_env.config).repos
@@ -474,5 +475,5 @@ def test_a_duplicate_name_never_reaches_the_config_file(github, ctx, kelso_env):
 def test_local_cannot_be_shadowed_by_a_configured_repo(ctx, kelso_env):
   before = kelso_env.config.read_text()
   with pytest.raises(ValueError, match="built-in repo"):
-    repo_lib.add(ctx, URL, name="local")
+    repo_ops.add(ctx, URL, name="local")
   assert kelso_env.config.read_text() == before

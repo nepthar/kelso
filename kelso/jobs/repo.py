@@ -3,6 +3,7 @@ from kelso.lib import repo as repo_lib
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.repo import GITHUB_SCHEME, USAGE, parse_github_url
 from kelso.lib.util import fmt_size
+from kelso.operations import repo as repo_ops
 
 
 class RepoAddJob(Job):
@@ -24,7 +25,7 @@ class RepoAddJob(Job):
     self.repo_name = kwargs.get("name", "").strip()
 
   def run(self, ctx: KelsoCtx) -> None:
-    result = repo_lib.add(ctx, self.url, name=self.repo_name)
+    result = repo_ops.add(ctx, self.url, name=self.repo_name)
     lines = [f"Added repo {result.repo.name} -> {result.repo.describe()}"]
     if result.mirrored is not None:
       done = result.mirrored
@@ -48,7 +49,7 @@ class RepoUpdateJob(Job):
       repo_lib.get(ctx, self.repo_name)
 
   def run(self, ctx: KelsoCtx) -> None:
-    results = repo_lib.update(ctx, self.repo_name)
+    results = repo_ops.update(ctx, self.repo_name)
     if not results:
       logger.info("No mirrored repos to update.")
       return
@@ -75,7 +76,7 @@ class RepoRemoveJob(Job):
     repo_lib.get(ctx, self.repo_name)
 
   def run(self, ctx: KelsoCtx) -> None:
-    result = repo_lib.remove(ctx, self.repo_name)
+    result = repo_ops.remove(ctx, self.repo_name)
     lines = [f"Removed repo {result.name}"]
     if result.bound:
       lines.append(

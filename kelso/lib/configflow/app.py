@@ -6,7 +6,6 @@ from kelso.lib.app_config import (
   ConfigSource,
   resolve_config,
   resolved_network_mode,
-  unset_config,
   unset_refusal,
 )
 from kelso.lib.backup import BULK, volume_backup
@@ -153,35 +152,6 @@ def app_config_request(spec: AppSpec, ctx: KelsoCtx) -> ConfigRequest:
     note=spec.description,
     config_title="App config",
   )
-
-
-def apply_app_config(
-  spec: AppSpec, response: ConfigResponse, ctx: KelsoCtx, *, pin: bool = False
-) -> list[str]:
-  from kelso.lib.lifecycle import apply_config_sets, assign_route, bind, set_network
-
-  store = ctx.app_store(spec.app)
-  for name in response.unset:
-    if refusal := unset_refusal(spec, name):
-      raise ValueError(refusal)
-  changed = [
-    (name, value)
-    for name, value in changed_values(app_config_request(spec, ctx), response, pin)
-    if name not in response.unset
-  ]
-  apply_config_sets(spec, [(n, v) for n, v in changed if "." not in n], store)
-  unset = [name for name in response.unset if unset_config(spec, store, name)]
-  for name, value in changed:
-    if name.startswith(VOLUME_PREFIX):
-      bind(spec, name.removeprefix(VOLUME_PREFIX), value, ctx)
-    elif name.startswith(ROUTE_PREFIX):
-      assign_route(spec, name.removeprefix(ROUTE_PREFIX), value, ctx)
-    elif name.startswith(BACKUP_PREFIX):
-      volume = name.removeprefix(BACKUP_PREFIX)
-      store.set_backup_bulk(volume, value == "on")
-    elif name == NETWORK_FIELD:
-      set_network(spec, value, store)
-  return [name for name, _ in changed] + unset
 
 
 # With `pin`, a config value counts unless the operator already set it.

@@ -1,6 +1,7 @@
 from kelso.jobs.job import Job, app_target, logger
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import load_source, reload_app
+from kelso.operations.load import load_source
+from kelso.operations.run import reload_app
 
 
 class LoadJob(Job):

@@ -1,10 +1,10 @@
 import argparse
 
+from kelso.cli.action import cli_action
 from kelso.cli.batch import each, finish, resolve_apps
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import stop
-from kelso.lib.lifecycle.run import stoppable
+from kelso.operations.run import stop, stoppable
 
 
 def register(subparsers) -> None:
@@ -14,7 +14,7 @@ def register(subparsers) -> None:
     epilog="To stop many apps for now, use `kelso down`; `kelso up` undoes it.",
   )
   parser.add_argument("targets", nargs="+", metavar="APP", help="App IDs to stop")
-  parser.set_defaults(func=run, activity="stop")
+  parser.set_defaults(func=run)
 
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
@@ -24,4 +24,5 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     stop(app, ctx, keep_stopped=True)
     return False
 
-  finish(each(ctx, apps, act, reverse=True), len(apps))
+  with cli_action(ctx, "stop", app=apps):
+    finish(each(ctx, apps, act, reverse=True), len(apps))

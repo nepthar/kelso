@@ -30,7 +30,7 @@ class AppID(str):
     return self.parts[-1]
 
 
-def record_app_action(verb: str, app_id: AppID, ctx: KelsoCtx, **meta: str) -> None:
+def record_app_status(verb: str, app_id: AppID, ctx: KelsoCtx, **meta: str) -> None:
   ctx.activity_log.write(
     f"apps/{app_id}/status", json.dumps({"verb": verb, **meta}, separators=(",", ":"))
   )
@@ -40,12 +40,12 @@ def _verb(value: str) -> str:
   return json.loads(value)["verb"]
 
 
-def read_last_app_action(app_id: AppID, ctx: KelsoCtx) -> str | None:
+def read_app_status(app_id: AppID, ctx: KelsoCtx) -> str | None:
   entry = ctx.activity_log.read(f"apps/{app_id}/status")
   return _verb(entry.value) if entry else None
 
 
-def read_app_actions(ctx: KelsoCtx) -> dict[str, tuple[datetime, str]]:
+def read_app_statuses(ctx: KelsoCtx) -> dict[str, tuple[datetime, str]]:
   actions: dict[str, tuple[datetime, str]] = {}
   for key, entry in ctx.activity_log.scan(prefix="apps/", suffix="/status").items():
     app_id = key.removeprefix("apps/").removesuffix("/status")

@@ -4,7 +4,7 @@ from pathlib import Path
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
 
-logger = getLogger("kelso.lifecycle")
+logger = getLogger("kelso.operations")
 
 
 def container_recovery_message(app_id: AppID, ctx: KelsoCtx) -> str:

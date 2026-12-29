@@ -2,7 +2,6 @@ import argparse
 import gc
 import logging
 import sys
-from pathlib import Path
 
 from kelso import VERSION
 from kelso.cli import (
@@ -40,8 +39,6 @@ from kelso.cli import (
   updown,
 )
 from kelso.cli.confirm import Refused
-from kelso.lib.activity import BY_CLI, Activity
-from kelso.lib.bundle import app_id_from_path, is_pathlike
 from kelso.lib.config import load_config
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.util import refuse_root
@@ -205,30 +202,6 @@ def build_parser() -> argparse.ArgumentParser:
   return parser
 
 
-def _activity(args: argparse.Namespace) -> str | None:
-  activity = getattr(args, "activity", None)
-  return activity(args) if callable(activity) else activity
-
-
-def _app_named(args: argparse.Namespace, ctx: KelsoCtx) -> str | None:
-  raw = getattr(args, "app", None) or getattr(args, "app_id", None)
-  targets = getattr(args, "targets", None)
-  if targets and len(targets) == 1:
-    raw = targets[0]
-  if not raw:
-    return None
-  if is_pathlike(raw):
-    try:
-      return app_id_from_path(Path(raw).expanduser())
-    except ValueError:
-      return None
-  name = raw.partition("@")[0]
-  try:
-    return ctx.resolve_app_id(name)
-  except (ValueError, RuntimeError):
-    return name
-
-
 def _dispatch(args: argparse.Namespace) -> None:
   try:
     # First: `system init` as root would create the kelso root with the wrong owner.
@@ -242,21 +215,7 @@ def _dispatch(args: argparse.Namespace) -> None:
       if not cfg:
         raise ValueError("Kelso is not initialized; run `kelso system init` first")
       ctx = KelsoCtx(cfg)
-      verb = _activity(args)
-      if verb is None:
-        args.func(args, ctx)
-      else:
-        # The CLI's own handler already shows kelso's log lines.
-        with Activity(
-          ctx,
-          verb,
-          app=_app_named(args, ctx),
-          echo=sys.stderr,
-          echo_logs=False,
-          capture_docker=not sys.stderr.isatty(),
-          started_by=BY_CLI,
-        ):
-          args.func(args, ctx)
+      args.func(args, ctx)
   except KeyboardInterrupt:
     raise SystemExit(130) from None
   except Refused as error:

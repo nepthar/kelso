@@ -6,10 +6,10 @@ from typing import Any
 from kelso.lib import kproxy
 from kelso.lib.app_config import resolved_network_mode
 from kelso.lib.apps import AppID
+from kelso.lib.compose import compose_env
 from kelso.lib.connections import HttpConnection, WebConnection, network_connections
 from kelso.lib.docker import DockerError, docker_output
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.run import compose_env
 from kelso.lib.manifest import PROXIED_MODES
 from kelso.lib.run_layout import load_run_data, network_mode
 from kelso.lib.spec import AppSpec
@@ -40,10 +40,6 @@ def kproxy_admin(app: AppID, ctx: KelsoCtx, method: str, path: str, body=None) -
 
 def _proxy_running(app: AppID, mode: str, ctx: KelsoCtx) -> bool:
   return mode in PROXIED_MODES and bool(ctx.run_state(app).running_count)
-
-
-def decide(spec: AppSpec, host: str, verdict: str | None, ctx: KelsoCtx) -> str:
-  return decide_many(spec, {host: verdict}, ctx)[0]
 
 
 def decide_many(

@@ -1,12 +1,13 @@
 import io
 import logging
 import re
-import time
+from contextvars import Context
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
 import kelso.lib.docker
+from kelso.action import Action
 from kelso.lib import activity
 from kelso.lib.apps import AppID
 from kelso.lib.config import load_config
@@ -163,16 +164,14 @@ def test_begin_run_is_readable_before_finish(ctx):
 
 
 def test_activity_records_a_free_form_block(ctx):
-  with activity.Activity(ctx, "refresh", started_by="test", app="demo.app") as act:
-    logging.getLogger("kelso.lifecycle").info("stopped")
-    act.write("copied 3 volumes\n")
-    logging.getLogger("kelso.lifecycle").info("started")
+  with Action(ctx, "refresh", started_by="test", app="demo.app") as act:
+    logging.getLogger("kelso.operations").info("stopped")
+    logging.getLogger("kelso.operations").info("started")
 
   assert act.error is None
   body = (ctx.config.activity_root / act.log).read_text()
   assert "# kelso refresh demo.app" in body
   assert re.search(r"\d\d:\d\d:\d\dZ \w+ +stopped", body)
-  assert "copied 3 volumes" in body
   assert re.search(r"\d\d:\d\d:\d\dZ \w+ +started", body)
   assert "— ok" in body
 
@@ -185,9 +184,9 @@ def test_activity_records_a_free_form_block(ctx):
 
 
 def test_activity_records_a_failure_and_reraises(ctx):
-  act = activity.Activity(ctx, "refresh", started_by="test", app="demo.app")
+  act = Action(ctx, "refresh", started_by="test", app="demo.app")
   with pytest.raises(ValueError, match="volume is gone"), act:
-    logging.getLogger("kelso.lifecycle").info("stopping")
+    logging.getLogger("kelso.operations").info("stopping")
     raise ValueError("volume is gone")
 
   assert act.error == "volume is gone"
@@ -200,7 +199,7 @@ def test_activity_records_a_failure_and_reraises(ctx):
 
 def test_activity_echo_copies_the_log_to_a_stream(ctx):
   echo = io.StringIO()
-  with activity.Activity(ctx, "refresh", started_by="test", echo=echo) as act:
+  with Action(ctx, "refresh", started_by="test", echo=echo) as act:
     logging.getLogger("kelso").info("working")
 
   assert "working" in echo.getvalue()
@@ -208,42 +207,22 @@ def test_activity_echo_copies_the_log_to_a_stream(ctx):
   assert act.log.endswith(".refresh.log")
 
 
-def test_activity_subprocess_streams_into_the_log(ctx):
-  with activity.Activity(ctx, "probe", started_by="test") as act:
-    act.subprocess(["echo", "from the child"])
-    data = act.subprocess(["echo", '{"a": 1}'], parse_json=True)
-  assert data == {"a": 1}
-
-  body = (ctx.config.activity_root / act.log).read_text()
-  assert "from the child" in body
-  assert '{"a": 1}' not in body
-
-
-def test_activity_outside_its_block_is_refused(ctx):
-  act = activity.Activity(ctx, "probe", started_by="test")
-  with pytest.raises(RuntimeError, match="not running"):
-    act.write("nope")
-  with pytest.raises(RuntimeError, match="not running"):
-    act.subprocess(["true"])
-  assert activity.list_runs(ctx) == []
-
-
 def test_activities_do_not_nest(ctx):
-  with activity.Activity(ctx, "outer", started_by="test"):
+  with Action(ctx, "outer", started_by="test"):
     with pytest.raises(RuntimeError, match="inside outer's"):
-      with activity.Activity(ctx, "inner", started_by="test"):
+      with Action(ctx, "inner", started_by="test"):
         pass
-  with activity.Activity(ctx, "after", started_by="test"):
+  with Action(ctx, "after", started_by="test"):
     pass
   assert [run["verb"] for run in activity.list_runs(ctx)] == ["after", "outer"]
 
 
 def test_a_command_exiting_zero_is_a_success(ctx):
   with pytest.raises(SystemExit):
-    with activity.Activity(ctx, "cmd", started_by="test"):
+    with Action(ctx, "cmd", started_by="test"):
       raise SystemExit(0)
   with pytest.raises(SystemExit):
-    with activity.Activity(ctx, "cmd", started_by="test"):
+    with Action(ctx, "cmd", started_by="test"):
       raise SystemExit(3)
   failed, ok = activity.list_runs(ctx)
   assert ok["status"] == "ok"
@@ -251,33 +230,16 @@ def test_a_command_exiting_zero_is_a_success(ctx):
   assert "exited with status 3" in activity.read_run_log(ctx, failed["log"])
 
 
-def test_a_subprocess_streams_each_line_as_it_comes(ctx):
-  seen = []
-
-  class Clock(io.StringIO):
-    def write(self, text):
-      seen.append((time.monotonic(), text))
-      return len(text)
-
-  start = time.monotonic()
-  with activity.Activity(ctx, "slow", echo=Clock(), started_by="test") as act:
-    act.subprocess(["sh", "-c", "echo first; sleep 0.2; echo second"])
-  first = next(when for when, text in seen if "first" in text)
-  assert first - start < 0.15
-
-
 def test_docker_left_uncaptured_can_be_captured_for_a_block(ctx):
   echo = io.StringIO()
-  with activity.Activity(
-    ctx, "start", echo=echo, capture_docker=False, started_by="test"
-  ) as act:
+  with Action(ctx, "start", echo=echo, capture_docker=False, started_by="test") as act:
     assert kelso.lib.docker._output_sink.get() is None
     with activity.capture_docker_output():
       kelso.lib.docker._output_sink.get().write("\x1b[Kcompiled\x1b[0m\n")
     assert kelso.lib.docker._output_sink.get() is None
   assert echo.getvalue() == "\x1b[Kcompiled\x1b[0m\n"
   assert "\ncompiled\n" in (ctx.config.activity_root / act.log).read_text()
-  with activity.Activity(ctx, "start", started_by="test"):
+  with Action(ctx, "start", started_by="test"):
     assert kelso.lib.docker._output_sink.get() is not None
 
 
@@ -293,3 +255,28 @@ def test_a_run_with_no_trailer_is_running_only_while_its_process_lives():
   assert activity.run_state(mine.replace(now, "2000-01-01T00:00:00+00:00")) == (
     activity.KILLED
   )
+
+
+def test_overlapping_actions_capture_only_their_own_context(ctx):
+  logger = logging.getLogger("kelso")
+  previous = logger.level
+  first, second = Context(), Context()
+  a = Action(ctx, "first", started_by="test")
+  b = Action(ctx, "second", started_by="test")
+  first.run(a.__enter__)
+  try:
+    second.run(b.__enter__)
+    try:
+      first.run(logger.info, "line A")
+      second.run(logger.info, "line B")
+    finally:
+      first.run(a.__exit__, None, None, None)
+    second.run(logger.info, "after A")
+  finally:
+    second.run(b.__exit__, None, None, None)
+  first_log = activity.read_run_log(ctx, a.log)
+  second_log = activity.read_run_log(ctx, b.log)
+  assert "line A" in first_log and "line B" not in first_log
+  assert "line B" in second_log and "line A" not in second_log
+  assert "after A" in second_log
+  assert logger.level == previous

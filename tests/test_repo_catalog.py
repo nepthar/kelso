@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from kelso.lib import activity
 from kelso.lib.config import load_config_file
 from kelso.lib.doctor import diagnose
 from kelso.lib.kelso import KelsoCtx
@@ -393,3 +394,21 @@ def test_force_loads_over_a_different_source(kelso_env):
 def test_reloading_from_the_same_repo_is_not_a_rebinding(kelso_env):
   assert kelso_env.run("load", "ports-demo").returncode == 0
   assert kelso_env.run("load", "ports-demo").returncode == 0
+
+
+def test_repo_warnings_reach_the_terminal_and_activity(kelso_env):
+  dev = kelso_env.root / "dev-apps"
+  a_bundle(dev, "ports-demo")
+  added = kelso_env.run("repo", "add", str(dev), "--name", "dev")
+  assert added.returncode == 0, added.stderr
+  assert kelso_env.run("load", "ports-demo@dev").returncode == 0
+  removed = kelso_env.run("repo", "remove", "dev")
+  assert removed.returncode == 0, removed.stderr
+  ctx = ctx_for(kelso_env)
+  for result, verb, warning in [
+    (added, "repo-add", "ports-demo is in 2 repos"),
+    (removed, "repo-remove", "These apps were loaded from dev"),
+  ]:
+    [run] = activity.list_runs(ctx, verb=verb)
+    assert result.stderr.count(warning) == 1
+    assert activity.read_run_log(ctx, run["log"]).count(warning) == 1

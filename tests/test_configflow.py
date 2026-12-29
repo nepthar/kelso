@@ -9,13 +9,13 @@ from kelso.lib.configflow import (
   ConfigResponse,
 )
 from kelso.lib.configflow.gateway_provider import (
-  apply_gateway_provider_config,
   gateway_provider_config_request,
   resolve_gateway_provider,
   secret_ref,
 )
 from kelso.lib.gateways import PROVIDERS, CloudflareTunnelGatewayProvider
 from kelso.lib.kelso import KelsoCtx
+from kelso.operations.config import apply_gateway_provider_config
 
 
 def _answers(monkeypatch, *script: str) -> None:
@@ -312,7 +312,7 @@ def test_every_route_is_a_choice_of_providers_admin_ones_included(kelso_env):
 
 
 def test_picking_no_provider_in_the_form_publishes_a_route_nowhere(kelso_env):
-  from kelso.lib.configflow.app import apply_app_config
+  from kelso.operations.config import apply_app_config
 
   spec, ctx, _ = _app_request(kelso_env, "routes-demo")
   apply_app_config(spec, ConfigResponse(values={"route.main": "web"}), ctx)
@@ -321,7 +321,7 @@ def test_picking_no_provider_in_the_form_publishes_a_route_nowhere(kelso_env):
 
 
 def test_applying_binds_and_routes_goes_through_bind_and_assign_route(kelso_env):
-  from kelso.lib.configflow.app import apply_app_config
+  from kelso.operations.config import apply_app_config
 
   (kelso_env.root / "external-data").mkdir()
   spec, ctx, _ = _app_request(kelso_env, "host-volumes")
@@ -337,7 +337,7 @@ def test_applying_binds_and_routes_goes_through_bind_and_assign_route(kelso_env)
 
 
 def test_a_bind_to_an_undeclared_host_volume_is_refused(kelso_env):
-  from kelso.lib.configflow.app import apply_app_config
+  from kelso.operations.config import apply_app_config
 
   spec, ctx, _ = _app_request(kelso_env, "host-volumes")
   with pytest.raises(ValueError, match="must be one of: media, other"):
@@ -358,7 +358,8 @@ def test_the_line_form_lists_a_fields_choices(monkeypatch, capsys):
 
 
 def test_run_group_is_a_choice_and_its_default_stays_unset(kelso_env):
-  from kelso.lib.configflow.app import app_config_request, apply_app_config
+  from kelso.lib.configflow.app import app_config_request
+  from kelso.operations.config import apply_app_config
   from tests.test_api import ctx
 
   assert kelso_env.run("load", "ports-demo").returncode == 0

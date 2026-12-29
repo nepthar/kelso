@@ -2,7 +2,7 @@ from kelso.jobs.job import Job, logger
 from kelso.lib.apps import AppID
 from kelso.lib.backup import repository
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import find_backup, restore, restore_plan
+from kelso.operations.restore import find_backup, restore, restore_plan
 
 
 class RestoreJob(Job):

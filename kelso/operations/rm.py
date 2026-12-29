@@ -4,13 +4,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from kelso.lib.apps import AppID, record_app_action
+from kelso.lib.apps import AppID, record_app_status
+from kelso.lib.cleanup import TEMP_KINDS
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle._common import container_recovery_message, logger
-from kelso.lib.lifecycle.rootfs import run_as_root
-from kelso.lib.lifecycle.routes import take_down_routes
-from kelso.lib.lifecycle.run import stop
+from kelso.lib.rootfs import run_as_root
 from kelso.lib.store import FAILURE, ROUTES_UNPUBLISHED, STOPPED_BY_OPERATOR
+from kelso.operations._common import container_recovery_message, logger
+from kelso.operations.routes import take_down_routes
+from kelso.operations.run import stop
 
 # Deleting config while keeping data regenerates an app's secrets against a
 # database initialised with the old ones, and it comes back as an app that no
@@ -30,7 +31,7 @@ RESET: RemovalMode = "reset"
 # volume, its config and secrets, and its routes and host ports.
 PURGE: RemovalMode = "purge"
 
-TEMP_KINDS = ("temp", "logs")
+
 _ALL_KINDS = ("data", "bulk", "temp", "logs")
 
 _ACTIONS: dict[str, str] = {
@@ -126,7 +127,7 @@ def rm(plan: RemovalPlan, ctx: KelsoCtx) -> None:
       store.clear_flags(STOPPED_BY_OPERATOR, FAILURE, ROUTES_UNPUBLISHED)
 
     # The activity log outlives the app, so close out its trail.
-    record_app_action(_ACTIONS[plan.mode], app_id, ctx)
+    record_app_status(_ACTIONS[plan.mode], app_id, ctx)
 
 
 def _remove_volumes(app_id: AppID, paths: tuple[Path, ...]) -> None:

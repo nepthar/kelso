@@ -1,9 +1,10 @@
 import argparse
 
+from kelso.action import ShellRecord
 from kelso.lib.activity import BY_CLI
 from kelso.lib.docker import docker_run_command
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.shell import ShellRecord, shell_command
+from kelso.lib.shell import shell_command
 
 
 def register(subparsers) -> None:

@@ -1,7 +1,7 @@
 import argparse
 
+from kelso.lib.compose import logs
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import logs
 
 
 def register(subparsers) -> None:

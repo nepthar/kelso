@@ -3,14 +3,20 @@ import sys
 
 from tabulate import tabulate
 
+from kelso.cli.action import cli_action
 from kelso.cli.confirm import Refused
 from kelso.cli.kv import parse_kv
 from kelso.cli.system import init, service, uninstall, update, volumes
-from kelso.jobs.runner import BUILTINS, JOBS
+from kelso.jobs.runner import JOBS
 from kelso.lib.activity import BY_CLI
-from kelso.lib.config_edit import add_host_volume, remove_host_volume, set_host_volume
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.recover import held_apps, purge
+from kelso.operations.maintenance import BUILTINS
+from kelso.operations.recover import held_apps, purge
+from kelso.operations.volumes import (
+  add_host_volume,
+  remove_host_volume,
+  set_host_volume,
+)
 
 
 def register(subparsers) -> None:
@@ -29,7 +35,7 @@ def register(subparsers) -> None:
     "included -- as they are, so `kelso restore <backups directory>` can follow.",
   )
   purge_cmd.add_argument("-y", "--yes", action="store_true", help="Do not ask first")
-  purge_cmd.set_defaults(func=run_purge, activity="purge")
+  purge_cmd.set_defaults(func=run_purge)
 
   hv = sub.add_parser(
     "host-volume",
@@ -52,7 +58,6 @@ def register(subparsers) -> None:
   )
   hv.set_defaults(
     func=run_host_volume,
-    activity=lambda a: "host-volume" if a.add or a.set_ or a.rm else None,
   )
 
   cmd = sub.add_parser(
@@ -78,50 +83,38 @@ def run_host_volume(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if len(chosen) > 1:
     raise ValueError("Use one of --add, --set or --rm at a time")
 
-  with ctx.kelso_lock("host-volume"):
-    if args.add:
-      tag, path = parse_kv(args.add, "--add")
-      add_host_volume(
-        ctx,
-        tag,
-        path,
-        readonly=args.readonly,
-        require_mount=args.require_mount,
-      )
-      print(f"Added host volume {tag} -> {path}")
-      return
+  if not chosen:
+    _list_host_volumes(ctx)
+    return
 
-    if args.set_:
-      tag, path = parse_kv(args.set_, "--set")
-      set_host_volume(
-        ctx,
-        tag,
-        path,
-        readonly=args.readonly,
-        require_mount=args.require_mount,
-      )
-      print(f"Set host volume {tag} -> {path}")
-      return
-
+  if not args.rm:
+    tag, path = parse_kv(args.add or args.set_, "--add" if args.add else "--set")
+  with cli_action(ctx, "host-volume"):
     if args.rm:
       remove_host_volume(ctx, args.rm)
       print(f"Removed host volume {args.rm}")
       return
+    change = add_host_volume if args.add else set_host_volume
+    change(ctx, tag, path, readonly=args.readonly, require_mount=args.require_mount)
+    verb = "Added" if args.add else "Set"
+    print(f"{verb} host volume {tag} -> {path}")
 
-    rows = [
-      (
-        tag,
-        str(volume.path),
-        "yes" if volume.readonly else "",
-        "yes" if volume.require_mount else "",
-      )
-      for tag, volume in sorted(ctx.config.host_volumes.items())
-    ]
-    print(
-      tabulate(rows, headers=["tag", "path", "readonly", "require_mount"])
-      if rows
-      else "No host volumes declared."
+
+def _list_host_volumes(ctx: KelsoCtx) -> None:
+  rows = [
+    (
+      tag,
+      str(volume.path),
+      "yes" if volume.readonly else "",
+      "yes" if volume.require_mount else "",
     )
+    for tag, volume in sorted(ctx.config.host_volumes.items())
+  ]
+  print(
+    tabulate(rows, headers=["tag", "path", "readonly", "require_mount"])
+    if rows
+    else "No host volumes declared."
+  )
 
 
 def run_purge(args: argparse.Namespace, ctx: KelsoCtx) -> None:
@@ -151,6 +144,7 @@ def run_purge(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     if answer.strip() != "purge":
       print("Nothing purged.")
       return
-  for app in purge(ctx):
-    print(f"Purged {app}")
+  with cli_action(ctx, "purge"):
+    for app in purge(ctx):
+      print(f"Purged {app}")
   print("Kelso holds no apps now; `kelso restore <backups directory>` can follow.")

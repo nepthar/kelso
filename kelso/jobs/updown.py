@@ -1,7 +1,7 @@
 from kelso.jobs.job import Job
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import updown
 from kelso.lib.options import APPS, SERVICES
+from kelso.operations import updown
 
 
 class UpJob(Job):

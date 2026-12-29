@@ -2,8 +2,9 @@ import argparse
 
 from tabulate import tabulate
 
+from kelso.cli.action import cli_action
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import run_command
+from kelso.operations.run import run_command
 
 
 def register(subparsers) -> None:
@@ -23,7 +24,7 @@ def register(subparsers) -> None:
     nargs=argparse.REMAINDER,
     help="Arguments forwarded to the command",
   )
-  parser.set_defaults(func=run, activity=lambda a: "cmd" if a.cmd_name else None)
+  parser.set_defaults(func=run)
 
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
@@ -35,7 +36,8 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   extra = list(args.args or [])
   if extra and extra[0] == "--":
     extra = extra[1:]
-  raise SystemExit(run_command(app, args.cmd_name, extra, ctx))
+  with cli_action(ctx, "cmd", app=app):
+    raise SystemExit(run_command(app, args.cmd_name, extra, ctx))
 
 
 def _list_commands(app, ctx: KelsoCtx) -> None:

@@ -1,6 +1,6 @@
 from kelso.jobs.job import Job, logger
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import PURGE, RESET, RM, UNLOAD, removal_plan, rm
+from kelso.operations.rm import PURGE, RESET, RM, UNLOAD, removal_plan, rm
 
 _TIERS = {"": RM, "reset": RESET, "purge": PURGE}
 

@@ -334,8 +334,9 @@ def test_a_stopped_app_shows_its_last_run(kelso_env):
 
 def test_the_network_mode_is_an_app_option(kelso_env):
   from kelso.lib.configflow import ConfigResponse
-  from kelso.lib.configflow.app import app_config_request, apply_app_config
+  from kelso.lib.configflow.app import app_config_request
   from kelso.lib.kelso import KelsoCtx
+  from kelso.operations.config import apply_app_config
   from tests.test_api import ctx
 
   _write(kelso_env, RESTRICTED)
@@ -356,7 +357,7 @@ def test_the_network_mode_is_an_app_option(kelso_env):
 
 
 def test_every_compose_placeholder_is_set_after_the_mode_changes(kelso_env):
-  from kelso.lib.lifecycle.run import compose_env
+  from kelso.lib.compose import compose_env
   from tests.test_api import ctx
 
   _write(kelso_env, RESTRICTED)

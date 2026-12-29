@@ -7,6 +7,7 @@ from collections.abc import Sequence
 
 from tabulate import tabulate
 
+from kelso.cli.action import cli_action
 from kelso.cli.configform import collect
 from kelso.cli.confirm import Refused
 from kelso.cli.kv import parse_kv, read_secret
@@ -27,14 +28,14 @@ from kelso.lib.configflow.app import (
   ROUTE_PREFIX,
   VOLUME_PREFIX,
   app_config_request,
-  apply_app_config,
 )
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.load import resolve_target
 from kelso.lib.observations import observe
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import AppStore
 from kelso.lib.views import config_request_view
+from kelso.operations.config import apply_app_config, config_spec
+from kelso.operations.load import resolve_target
 
 logger = logging.getLogger("kelso.cli")
 
@@ -127,12 +128,6 @@ def register(subparsers) -> None:
   )
   parser.set_defaults(
     func=run,
-    activity=lambda a: (
-      "config"
-      if not a.host
-      and (a.edit or a.json_response or a.unset or any("=" in item for item in a.items))
-      else None
-    ),
   )
 
 
@@ -155,7 +150,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
         )
       spec = load_bundle(target.require_bundle()).app_spec()
     else:
-      spec = _config_spec(app, ctx)
+      spec = config_spec(app, ctx)
     modes = [args.edit, args.json, args.json_response, bool(args.items or args.unset)]
     if sum(modes) > 1:
       raise Refused(
@@ -189,7 +184,8 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     else:
       raise Refused("Give one NAME to print, or NAME=VALUE pairs to set")
 
-    written = apply_app_config(spec, response, ctx, pin=not args.edit)
+    with cli_action(ctx, "config", app=app):
+      written = apply_app_config(spec, response, ctx, pin=not args.edit)
     _report(written, response, spec, ctx)
     if not target and any(not name.startswith(BACKUP_PREFIX) for name in written):
       _what_applies_it(app, ctx)
@@ -299,13 +295,6 @@ def _report(
   print(
     f"Still needs: {', '.join(missing)}" if missing else "All required config is set"
   )
-
-
-def _config_spec(app: AppID, ctx: KelsoCtx) -> AppSpec:
-  paths = ctx.loaded_paths(app)
-  if paths.exists():
-    return ctx.require_loaded_spec(app)
-  return ctx.bundle_spec(app)
 
 
 def _what_applies_it(app: AppID, ctx: KelsoCtx) -> None:

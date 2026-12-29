@@ -17,15 +17,15 @@ from kelso.lib.backup import (
 )
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.restore import restore, restore_plan
-from kelso.lib.lifecycle.rm import PURGE, removal_plan, rm
-from kelso.lib.lifecycle.rootfs import run_as_root
-from kelso.lib.lifecycle.run import stop
 from kelso.lib.recovery import read_keyfile
 from kelso.lib.repo import LOCAL_REPO
 from kelso.lib.restic import WRONG_PASSWORD, Restic, ResticError
+from kelso.lib.rootfs import run_as_root
+from kelso.operations.restore import restore, restore_plan
+from kelso.operations.rm import PURGE, removal_plan, rm
+from kelso.operations.run import stop
 
-logger = getLogger("kelso.lifecycle.recover")
+logger = getLogger("kelso.operations.recover")
 
 
 def held_apps(ctx: KelsoCtx) -> list[AppID]:

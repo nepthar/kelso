@@ -1,15 +1,16 @@
 import argparse
 import logging
+from contextlib import nullcontext
 
+from kelso.cli.action import cli_action
 from kelso.cli.batch import each, finish, resolve_apps
 from kelso.cli.load import review
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import update
-from kelso.lib.lifecycle.update import update_spec
-from kelso.lib.lifecycle.updown import DEFAULT_WAIT
 from kelso.lib.lists import listed
 from kelso.lib.spec import AppSpec
+from kelso.operations.update import update, update_spec
+from kelso.operations.updown import DEFAULT_WAIT
 
 logger = logging.getLogger("kelso.cli")
 
@@ -50,7 +51,7 @@ def register(subparsers) -> None:
       "should review it first"
     ),
   )
-  parser.set_defaults(func=run, activity="update")
+  parser.set_defaults(func=run)
 
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
@@ -70,7 +71,6 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
       if not args.all:
         raise
       problems.append(f"{app}: {error}")
-      logger.error("%s: %s", app, error)
   batch = len(apps) > 1
   for spec in specs.values():
     if not review(spec, ctx, human_yes=args.human_yes, batch=batch):
@@ -88,6 +88,9 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     print(result.summary(app))
     return False
 
-  if specs:
-    problems += each(ctx, specs, act)
-  finish(problems, len(apps))
+  with cli_action(ctx, "update", app=apps) if specs else nullcontext():
+    for problem in problems:
+      logger.error("%s", problem)
+    if specs:
+      problems += each(ctx, specs, act)
+    finish(problems, len(apps))

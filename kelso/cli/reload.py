@@ -1,12 +1,13 @@
 import argparse
 
+from kelso.cli.action import cli_action
 from kelso.cli.batch import each, finish, resolve_apps
 from kelso.cli.load import review
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import reload_app
-from kelso.lib.lifecycle.update import update_spec
-from kelso.lib.lifecycle.updown import DEFAULT_WAIT
+from kelso.operations.run import reload_app
+from kelso.operations.update import update_spec
+from kelso.operations.updown import DEFAULT_WAIT
 
 
 def register(subparsers) -> None:
@@ -23,7 +24,7 @@ def register(subparsers) -> None:
       "should review it first"
     ),
   )
-  parser.set_defaults(func=run, activity="reload")
+  parser.set_defaults(func=run)
 
 
 def _refuse_unloaded(app: AppID, ctx: KelsoCtx) -> None:
@@ -50,4 +51,5 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
       print(f"Restarted {app}")
     return result.was_running
 
-  finish(each(ctx, apps, act, wait=DEFAULT_WAIT), len(apps))
+  with cli_action(ctx, "reload", app=apps):
+    finish(each(ctx, apps, act, wait=DEFAULT_WAIT), len(apps))

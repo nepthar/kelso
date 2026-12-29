@@ -1234,7 +1234,7 @@ def test_builtins_list_kelsos_own_schedule(kelso_env, client, jobs):
 
 
 def test_log_lines_from_every_unit_come_out_in_time_order():
-  from kelso.lib.lifecycle.run import in_time_order
+  from kelso.lib.compose import in_time_order
 
   text = (
     "main-1   | 2026-12-09T23:18:23.212391525Z Audited 29 packages\n"

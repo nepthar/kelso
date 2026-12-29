@@ -3,8 +3,8 @@ from collections.abc import Callable, Iterable, Mapping
 
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.updown import by_run_group, in_order
 from kelso.lib.spec import AppSpec
+from kelso.operations.updown import by_run_group, in_order
 
 logger = logging.getLogger("kelso.cli")
 

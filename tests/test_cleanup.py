@@ -39,8 +39,8 @@ def test_cleanup_removes_what_an_interrupted_restore_left(kelso_env):
 
 def test_cleanup_keeps_the_images_kelso_runs_itself(kelso_env):
   from kelso.lib import kproxy
-  from kelso.lib.lifecycle.rootfs import ROOTFS_IMAGE
   from kelso.lib.restic import RESTIC_IMAGE
+  from kelso.lib.rootfs import ROOTFS_IMAGE
 
   repo, _, rest = RESTIC_IMAGE.partition(":")
   tag = rest.partition("@")[0]

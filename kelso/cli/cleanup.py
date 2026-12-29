@@ -3,9 +3,11 @@ import logging
 
 from tabulate import tabulate
 
+from kelso.cli.action import cli_action
+from kelso.lib.cleanup import TEMP_AND_LOGS, UNUSED, cleanup_plan
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import TEMP_AND_LOGS, UNUSED, cleanup, cleanup_plan
 from kelso.lib.util import fmt_size
+from kelso.operations.cleanup import cleanup
 
 logger = logging.getLogger("kelso.cli")
 
@@ -27,7 +29,7 @@ def register(subparsers) -> None:
     help="Empty the temp and logs volumes of stopped apps instead; they stay loaded",
   )
   parser.add_argument("--apply", action="store_true", help="Delete what is shown")
-  parser.set_defaults(func=run, activity=lambda a: "cleanup" if a.apply else None)
+  parser.set_defaults(func=run)
 
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
@@ -65,5 +67,6 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     logger.info("Nothing was deleted. Run `%s` to delete these.", again)
     return
 
-  cleanup(plan, ctx)
+  with cli_action(ctx, "cleanup", app=app):
+    cleanup(plan, ctx)
   print(f"\nFreed up to {fmt_size(plan.size)}.")

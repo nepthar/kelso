@@ -2,8 +2,7 @@ import shlex
 
 from kelso.jobs.job import Job, logger
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import run_command
-from kelso.lib.lifecycle.run import require_command
+from kelso.operations.run import require_command, run_command
 
 
 class CmdJob(Job):

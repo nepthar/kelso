@@ -8,10 +8,10 @@ import yaml
 from kelso.jobs import DONE
 from kelso.jobs.load import LoadJob
 from kelso.jobs.update import UpdateJob
+from kelso.lib.compose import blank_env
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import load
-from kelso.lib.lifecycle.run import blank_env
+from kelso.operations.load import load
 
 BASIC = "net.klso.basic-features"
 

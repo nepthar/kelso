@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from kelso.lib.apps import AppID, read_app_actions
+from kelso.lib.apps import AppID, read_app_statuses
 from kelso.lib.bundle import load_bundle
 from kelso.lib.docker import KelsoRunUnitStatus, load_kelso_run_unit_status
 from kelso.lib.logtab import LogTab
@@ -234,7 +234,7 @@ def collect_observations(
   if only is not None:
     app_ids &= {str(only)}
 
-  actions = read_app_actions(ctx)
+  actions = read_app_statuses(ctx)
 
   observations: dict[str, AppObservation] = {}
   for raw_id in app_ids:

@@ -2,19 +2,20 @@ import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
-from kelso.lib.apps import AppID, record_app_action
-from kelso.lib.backup import UPDATE, backup_app
+from kelso.lib.apps import AppID, record_app_status
+from kelso.lib.backup import UPDATE
 from kelso.lib.bundle import load_bundle
 from kelso.lib.configflow.app import app_config_request
 from kelso.lib.docker import pull_image
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle._common import logger
-from kelso.lib.lifecycle.load import load
-from kelso.lib.lifecycle.run import start, stop
-from kelso.lib.lifecycle.updown import DEFAULT_WAIT, ensure_ready, go_back
 from kelso.lib.observations import NEWER_IMAGES
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import FAILURE, STOPPED_BY_OPERATOR
+from kelso.operations._common import logger
+from kelso.operations.backup import backup_app
+from kelso.operations.load import load
+from kelso.operations.run import start, stop
+from kelso.operations.updown import DEFAULT_WAIT, ensure_ready, go_back
 
 
 @dataclass(frozen=True)
@@ -130,7 +131,7 @@ def update(
           f"{e}\n{app} is stopped. To go back to "
           f"{previous or 'the old version'}, {back}"
         ) from e
-      record_app_action(
+      record_app_status(
         "updated",
         app,
         ctx,

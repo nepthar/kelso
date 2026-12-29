@@ -2,13 +2,11 @@ import os
 import pwd
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 
-from kelso.lib.activity import ERROR, OK, begin_run, finish_run
 from kelso.lib.apps import AppID
+from kelso.lib.compose import compose_env
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.run import compose_env
 from kelso.lib.run_layout import unit_commands
 from kelso.lib.spec import AppCommand
 
@@ -74,33 +72,3 @@ def hangup_args(cmd: ShellCommand, pid: int) -> list[str]:
 def host_shell() -> tuple[list[str], Path]:
   user = pwd.getpwuid(os.getuid())
   return [user.pw_shell or "/bin/sh", "-l"], Path(user.pw_dir)
-
-
-class ShellRecord:
-  def __init__(
-    self,
-    ctx: KelsoCtx,
-    app_id: AppID | None,
-    args: dict[str, str],
-    *,
-    started_by: str,
-  ):
-    self.ctx = ctx
-    self.app_id = app_id
-    self.started_by = started_by
-    self.started = datetime.now(UTC)
-    self.log = begin_run(ctx, "shell", args, app_id=app_id, started=self.started)
-
-  def close(self, ending: str, *, ok: bool = True) -> None:
-    with open(self.ctx.config.activity_root / self.log, "a", encoding="utf-8") as f:
-      f.write(f"Session {ending}\n")
-    finish_run(
-      self.ctx,
-      self.log,
-      "shell",
-      app_id=self.app_id,
-      status=OK if ok else ERROR,
-      started=self.started,
-      finished=datetime.now(UTC),
-      started_by=self.started_by,
-    )

@@ -6,7 +6,7 @@ from pathlib import Path, PurePosixPath
 from kelso.lib import kproxy
 from kelso.lib.app_config import ConfigSource, resolve_value
 from kelso.lib.app_inventory import no_bundle_message
-from kelso.lib.apps import AppID, record_app_action
+from kelso.lib.apps import AppID, record_app_status
 from kelso.lib.bundle import app_id_from_path, is_pathlike, load_bundle
 from kelso.lib.config import (
   NONE_GATEWAY_PROVIDER_TAG,
@@ -14,11 +14,9 @@ from kelso.lib.config import (
 )
 from kelso.lib.icon import drop_icon
 from kelso.lib.kelso import KelsoCtx, LoadedAppPaths
-from kelso.lib.lifecycle._common import logger, managed_volume_dirs
-from kelso.lib.lifecycle.rootfs import show_to_docker
-from kelso.lib.lifecycle.routes import take_down_routes
 from kelso.lib.manifest import NETWORK_MODES, PROXIED_MODES
 from kelso.lib.options import validate_option
+from kelso.lib.rootfs import show_to_docker
 from kelso.lib.run_layout import (
   AppRunData,
   AssignedPort,
@@ -32,6 +30,8 @@ from kelso.lib.secrets import SecretGenerationError, generate_secret
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import ROUTES_UNPUBLISHED, AppStore
 from kelso.lib.util import now_ts, same_path
+from kelso.operations._common import logger, managed_volume_dirs
+from kelso.operations.routes import take_down_routes
 
 INCOMING = ".app_bundle.incoming"
 
@@ -579,12 +579,12 @@ def load(
     try:
       run_data = materialize(spec, ctx)
     except Exception:
-      record_app_action("load-failed", app, ctx)
+      record_app_status("load-failed", app, ctx)
       raise
 
     if previous:
       _warn_dropped_volumes(previous, spec)
     store.set_meta("loaded_at", now_ts())
     store.set_meta("loaded_version", spec.version)
-    record_app_action("loaded", app, ctx, version=spec.version)
+    record_app_status("loaded", app, ctx, version=spec.version)
     return LoadResult(spec, run_data)

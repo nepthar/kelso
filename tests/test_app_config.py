@@ -13,10 +13,8 @@ from kelso.lib.app_config import (
 from kelso.lib.apps import AppID
 from kelso.lib.config import load_config_file
 from kelso.lib.configflow import ConfigResponse
-from kelso.lib.configflow.app import apply_app_config
 from kelso.lib.crypto import FernetCryptoEngine, MissingKeyEngine
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.load import _hold_subdomain, generate_missing_config
 from kelso.lib.logtab import LogTab
 from kelso.lib.observations import changes_since_start
 from kelso.lib.recovery import write_seed
@@ -24,6 +22,8 @@ from kelso.lib.run_layout import load_run_data
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import AppStore
 from kelso.lib.views import config_status
+from kelso.operations.config import apply_app_config
+from kelso.operations.load import _hold_subdomain, generate_missing_config
 from tests.conftest import NoopCryptoEngine
 
 BASIC = "net.klso.basic-features"

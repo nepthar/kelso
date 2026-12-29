@@ -1,24 +1,32 @@
-import io
-import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from kelso.lib import kproxy
 from kelso.lib.activity import Detached, capture_docker_output
 from kelso.lib.app_inventory import no_bundle_message
-from kelso.lib.apps import AppID, record_app_action
+from kelso.lib.apps import AppID, record_app_status
+from kelso.lib.compose import blank_env, compose_env
 from kelso.lib.docker import (
   DockerError,
   DockerTimeout,
   docker_run_command,
   image_exists,
   server_major,
-  sink_output,
 )
 from kelso.lib.gateways import GatewayProviderError, GatewayProviderUnreachable
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle._common import container_recovery_message, logger
-from kelso.lib.lifecycle.load import (
+from kelso.lib.observations import RunState, changes_since_start
+from kelso.lib.run_layout import (
+  ConfigIssue,
+  command_argv,
+  load_run_data,
+  write_compose,
+)
+from kelso.lib.spec import AppSpec
+from kelso.lib.store import FAILURE, ROUTES_UNPUBLISHED, STOPPED_BY_OPERATOR
+from kelso.lib.util import now_ts
+from kelso.operations._common import container_recovery_message, logger
+from kelso.operations.load import (
   LoadResult,
   check_same_version,
   link_host_volumes,
@@ -29,22 +37,12 @@ from kelso.lib.lifecycle.load import (
   unlink_host_volumes,
   write_kproxy_rules,
 )
-from kelso.lib.lifecycle.routes import (
+from kelso.operations.routes import (
   preflight_app_routes,
   refuse_taken_subdomains,
   register_app_routes,
   take_down_routes,
 )
-from kelso.lib.observations import RunState, changes_since_start
-from kelso.lib.run_layout import (
-  ConfigIssue,
-  command_argv,
-  load_run_data,
-  write_compose,
-)
-from kelso.lib.spec import AppSpec
-from kelso.lib.store import FAILURE, ROUTES_UNPUBLISHED, STOPPED_BY_OPERATOR
-from kelso.lib.util import now_ts, strip_terminal_codes
 
 
 def recovery_lines(app_id: AppID, issues: tuple[ConfigIssue, ...]) -> list[str]:
@@ -58,7 +56,7 @@ def recovery_lines(app_id: AppID, issues: tuple[ConfigIssue, ...]) -> list[str]:
 
 def _start_failed(app: AppID, ctx: KelsoCtx) -> None:
   ctx.app_store(app).set_meta(FAILURE, "start")
-  record_app_action("start-failed", app, ctx)
+  record_app_status("start-failed", app, ctx)
 
 
 def start(
@@ -167,7 +165,7 @@ def start(
     # Everything on file is now what runs; `changes_since_start` counts from here.
     store.set_meta("started_at", now_ts())
     store.clear_flags(STOPPED_BY_OPERATOR, FAILURE)
-    record_app_action("started", app, ctx)
+    record_app_status("started", app, ctx)
     return result
 
 
@@ -220,74 +218,7 @@ def restart(app: AppID, ctx: KelsoCtx) -> LoadResult:
     return start(app, ctx)
 
 
-def compose_env(app_id: AppID, ctx: KelsoCtx) -> dict[str, str]:
-  paths = ctx.loaded_paths(app_id)
-  env = blank_env(paths.run_path)
-  try:
-    spec = AppSpec.from_file(paths.manifest_path, app_id)
-    env.update(load_run_data(spec, ctx).config_env())
-  except ValueError as e:
-    logger.debug("no config env for %s: %s", app_id, e)
-  return env
-
-
 WATCH_SECONDS = 5 * 60
-
-# `$$` is compose's literal dollar, so pairs are consumed left to right.
-_PLACEHOLDER = re.compile(r"\$(?:\$|\{?([A-Za-z_][A-Za-z0-9_]*))")
-
-
-def blank_env(run_path: Path) -> dict[str, str]:
-  try:
-    text = (run_path / "compose.yml").read_text()
-  except FileNotFoundError:
-    return {}
-  return dict.fromkeys(filter(None, _PLACEHOLDER.findall(text)), "")
-
-
-def logs(app_id: AppID, extra_args: list[str], ctx: KelsoCtx) -> None:
-  state = ctx.run_state(app_id)
-  if not state.compose_exists:
-    raise ValueError(f"App {app_id} is not loaded; run `kelso load {app_id}` first")
-
-  docker_run_command(
-    ["compose", "logs", *(extra_args or [])],
-    cwd=state.run_path,
-    json_output=False,
-    check=True,
-    env=compose_env(app_id, ctx),
-  )
-
-
-def logs_text(app_id: AppID, ctx: KelsoCtx, *, tail: int) -> str:
-  state = ctx.run_state(app_id)
-  if not state.compose_exists:
-    raise ValueError(f"App {app_id} is not loaded; run `kelso load {app_id}` first")
-
-  captured = io.StringIO()
-  with sink_output(captured):
-    docker_run_command(
-      ["compose", "logs", "--no-color", "--timestamps", "--tail", str(tail)],
-      cwd=state.run_path,
-      json_output=False,
-      check=False,
-      env=compose_env(app_id, ctx),
-    )
-  # `--no-color` covers compose's own prefixes, not what a container printed.
-  return in_time_order(strip_terminal_codes(captured.getvalue()))
-
-
-_LOG_LINE = re.compile(r"(?P<unit>\S+\s+\| )(?P<at>\d{4}-\d\d-\d\dT\S+Z) ?")
-
-
-# Compose prints containers' lines one after another, in an order that varies.
-def in_time_order(text: str) -> str:
-  lines = []
-  for line in text.splitlines(keepends=True):
-    found = _LOG_LINE.match(line)
-    at = found["at"] if found else ""
-    lines.append((at, found["unit"] + line[found.end() :] if found else line))
-  return "".join(line for _, line in sorted(lines, key=lambda pair: pair[0]))
 
 
 def require_command(app_id: AppID, cmd_name: str, ctx: KelsoCtx) -> AppSpec:
@@ -414,7 +345,7 @@ def stop(
       store.clear_flags(FAILURE, ROUTES_UNPUBLISHED)
       if keep_stopped:
         store.set_meta(STOPPED_BY_OPERATOR, True)
-      record_app_action(action, app_id, ctx)
+      record_app_status(action, app_id, ctx)
     except DockerError as e:
-      record_app_action("stop-failed", app_id, ctx)
+      record_app_status("stop-failed", app_id, ctx)
       raise ValueError(str(e)) from e

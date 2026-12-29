@@ -13,30 +13,34 @@ from kelso import VERSION
 from kelso.daemon import shell
 from kelso.daemon.app_api import icon_response
 from kelso.jobs import JobRunner
-from kelso.jobs.runner import set_builtin_enabled
 from kelso.lib import views
 from kelso.lib.apps import AppID
 from kelso.lib.config import load_config_file
-from kelso.lib.config_edit import (
-  add_host_volume,
-  remove_host_volume,
-  set_host_volume,
-)
 from kelso.lib.configflow import ConfigResponse
-from kelso.lib.configflow.app import app_config_request, apply_app_config
+from kelso.lib.configflow.app import app_config_request
 from kelso.lib.configflow.gateway_provider import (
-  apply_gateway_provider_config,
   configurable_kinds,
   gateway_provider_config_request,
   resolve_gateway_provider,
 )
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.cron import set_cron_enabled
-from kelso.lib.lifecycle.routes import remove_published_route
-from kelso.lib.lifecycle.shell import shell_command
-from kelso.lib.lifecycle.volumes import remove_orphaned_volume
-from kelso.lib.net import decide_many, net_view
+from kelso.lib.net import net_view
+from kelso.lib.shell import shell_command
 from kelso.lib.util import Identifier, validate_identifier
+from kelso.operations.config import (
+  apply_app_config,
+  apply_gateway_provider_config,
+  config_spec,
+  decide_network,
+)
+from kelso.operations.maintenance import set_builtin_enabled, set_cron_enabled
+from kelso.operations.routes import remove_published_route
+from kelso.operations.volumes import (
+  add_host_volume,
+  remove_host_volume,
+  remove_orphaned_volume,
+  set_host_volume,
+)
 
 # Bumped when a response shape changes in a way a client would notice: the web
 # UI ships separately from the daemon, and checks it.
@@ -204,11 +208,9 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
   @app.post("/apps/{app_id}/net", tags=["apps"])
   def post_app_net(app_id: str, body: NetDecisions, ctx: Ctx) -> dict:
     try:
-      resolved = ctx.resolve_app_id(app_id)
-      with ctx.locked(f"net {resolved}", resolved):
-        spec = ctx.require_loaded_spec(resolved)
-        decide_many(spec, body.decisions, ctx)
-        return net_view(spec, ctx)
+      app = ctx.resolve_app_id(app_id)
+      decide_network(ctx, app, body.decisions)
+      return get_app_net(str(app), ctx)
     except (ValueError, RuntimeError) as e:
       raise HTTPException(400, str(e)) from e
 
@@ -243,7 +245,7 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
   def get_app_config_request(app_id: str, ctx: Ctx) -> dict:
     try:
       resolved = ctx.resolve_app_id(app_id)
-      spec = ctx.loaded_spec(resolved) or ctx.bundle_spec(resolved)
+      spec = config_spec(resolved, ctx)
     except (ValueError, RuntimeError) as e:
       raise HTTPException(404, str(e)) from e
     return views.config_request_view(app_config_request(spec, ctx))
@@ -251,14 +253,11 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
   @app.post("/apps/{app_id}/config-response", tags=["config"])
   def apply_app_config_response(app_id: str, body: AppConfigValues, ctx: Ctx) -> dict:
     try:
-      resolved = ctx.resolve_app_id(app_id)
-      with ctx.locked(f"config {resolved}", resolved):
-        spec = ctx.loaded_spec(resolved) or ctx.bundle_spec(resolved)
-        response = ConfigResponse(body.values, tuple(body.unset))
-        apply_app_config(spec, response, ctx)
+      app = ctx.resolve_app_id(app_id)
+      apply_app_config(app, ConfigResponse(body.values, tuple(body.unset)), ctx)
     except (ValueError, RuntimeError) as e:
       raise HTTPException(400, str(e)) from e
-    return views.config_request_view(app_config_request(spec, _ctx_again(ctx)))
+    return get_app_config_request(str(app), _ctx_again(ctx))
 
   @app.get("/gateway-providers", tags=["config"])
   def list_gateway_providers(ctx: Ctx) -> dict:
@@ -282,11 +281,10 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
     tag: str, body: ConfigValues, ctx: Ctx, kind: str = ""
   ) -> dict:
     try:
-      with ctx.kelso_lock(f"gateway-provider {tag}"):
-        provider = resolve_gateway_provider(tag, ctx, kind)
-        apply_gateway_provider_config(
-          tag, provider, ConfigResponse(values=body.values), ctx
-        )
+      provider = resolve_gateway_provider(tag, ctx, kind)
+      apply_gateway_provider_config(
+        tag, provider, ConfigResponse(values=body.values), ctx
+      )
     except (ValueError, RuntimeError) as e:
       raise HTTPException(400, str(e)) from e
     return {"gateway_providers": views.gateway_providers_view(_ctx_again(ctx))}
@@ -305,8 +303,7 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
     if tag not in ctx.config.gateway_providers:
       raise HTTPException(404, f"No gateway provider {tag!r}")
     try:
-      with ctx.kelso_lock(f"route remove {subdomain} {tag}"):
-        remove_published_route(tag, subdomain, ctx)
+      remove_published_route(tag, subdomain, ctx)
     except (ValueError, RuntimeError) as e:
       raise HTTPException(400, str(e)) from e
     return {"removed": subdomain}
@@ -331,8 +328,7 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
   def delete_orphaned_volume(app_id: str, name: str, ctx: Ctx) -> dict:
     try:
       app = AppID(app_id)
-      with ctx.locked(f"volume rm {app} {name}", app):
-        remove_orphaned_volume(app, name, ctx)
+      remove_orphaned_volume(app, name, ctx)
     except (ValueError, RuntimeError) as e:
       raise HTTPException(400, str(e)) from e
     return {"volumes": views.volumes_view(ctx)}
@@ -348,14 +344,13 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
   @app.post("/host-volumes", status_code=201, tags=["host volumes"])
   def create_host_volume(body: NewHostVolume, ctx: Ctx) -> dict:
     try:
-      with ctx.kelso_lock(f"host-volume add {body.tag}"):
-        add_host_volume(
-          ctx,
-          body.tag,
-          body.path,
-          readonly=body.readonly,
-          require_mount=body.require_mount,
-        )
+      add_host_volume(
+        ctx,
+        body.tag,
+        body.path,
+        readonly=body.readonly,
+        require_mount=body.require_mount,
+      )
     except (ValueError, RuntimeError) as e:
       raise HTTPException(400, str(e)) from e
     return {"host_volumes": views.host_volumes_view(_ctx_again(ctx))}
@@ -365,14 +360,13 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
     if tag not in ctx.config.host_volumes:
       raise HTTPException(404, f"No host volume {tag!r}")
     try:
-      with ctx.kelso_lock(f"host-volume set {tag}"):
-        set_host_volume(
-          ctx,
-          tag,
-          body.path,
-          readonly=body.readonly,
-          require_mount=body.require_mount,
-        )
+      set_host_volume(
+        ctx,
+        tag,
+        body.path,
+        readonly=body.readonly,
+        require_mount=body.require_mount,
+      )
     except (ValueError, RuntimeError) as e:
       raise HTTPException(400, str(e)) from e
     return {"host_volumes": views.host_volumes_view(_ctx_again(ctx))}
@@ -382,8 +376,7 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
     if tag not in ctx.config.host_volumes:
       raise HTTPException(404, f"No host volume {tag!r}")
     try:
-      with ctx.kelso_lock(f"host-volume rm {tag}"):
-        remove_host_volume(ctx, tag)
+      remove_host_volume(ctx, tag)
     except (ValueError, RuntimeError) as e:
       raise HTTPException(400, str(e)) from e
     return {"host_volumes": views.host_volumes_view(_ctx_again(ctx))}
@@ -396,8 +389,7 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
   def enable_cron(app_id: str, job: str, body: Enabled, ctx: Ctx) -> dict:
     try:
       app = ctx.resolve_app_id(app_id)
-      with ctx.app_lock(app, f"cron {app} {job}"):
-        set_cron_enabled(ctx, app, job, body.enabled)
+      set_cron_enabled(ctx, app, job, body.enabled)
     except (ValueError, RuntimeError) as e:
       raise HTTPException(400, str(e)) from e
     return {}
@@ -409,8 +401,7 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
   @app.post("/builtins/{verb}", tags=["cron"])
   def enable_builtin(verb: str, body: Enabled, ctx: Ctx) -> dict:
     try:
-      with ctx.kelso_lock(f"cron {verb}"):
-        set_builtin_enabled(ctx, verb, body.enabled)
+      set_builtin_enabled(ctx, verb, body.enabled)
     except (ValueError, RuntimeError) as e:
       raise HTTPException(400, str(e)) from e
     return {}

@@ -199,7 +199,7 @@ def test_an_update_to_the_same_version_says_it_reloaded(kelso_env):
 
 def test_update_fails_when_the_restarted_app_is_not_healthy(kelso_env, monkeypatch):
   from kelso.lib.docker import KelsoRunUnitStatus
-  from kelso.lib.lifecycle import updown
+  from kelso.operations import updown
 
   write_bundle(kelso_env, "1.0")
   manifest = kelso_env.local_repo / f"{APP}.klso" / "manifest.toml"
@@ -236,12 +236,14 @@ def test_update_with_start_starts_a_stopped_app(kelso_env):
   assert "running" in kelso_env.run("ps").stdout
 
 
-def test_update_all_goes_on_past_an_app_whose_source_is_gone(kelso_env):
+@pytest.mark.parametrize("valid", [False, True])
+def test_update_all_goes_on_past_an_app_whose_source_is_gone(kelso_env, valid):
+  from kelso.lib import activity
   from kelso.lib.config import load_config_file
   from kelso.lib.kelso import KelsoCtx
   from kelso.lib.observations import NEWER_IMAGES
 
-  for app in (APP, "gone-app"):
+  for app in (APP, "gone-app") if valid else ("gone-app",):
     write_bundle(kelso_env, "1.0", app=app)
     assert kelso_env.run("load", app).returncode == 0
   write_bundle(kelso_env, "1.1")
@@ -252,10 +254,19 @@ def test_update_all_goes_on_past_an_app_whose_source_is_gone(kelso_env):
   updated = kelso_env.run("update", "--all", "--no-backup")
 
   assert updated.returncode == 1
-  assert "Updated upd-app from 1.0 to 1.1" in updated.stdout
   assert "gone-app: " in updated.stderr and "which is gone" in updated.stderr
   assert "does not parse" not in updated.stderr
+  assert updated.stderr.count("which is gone") == 1
+  runs = activity.list_runs(KelsoCtx(load_config_file(kelso_env.config)), verb="update")
+  if not valid:
+    assert "1 of 1 apps failed" in updated.stderr
+    assert not runs
+    return
+  assert "Updated upd-app from 1.0 to 1.1" in updated.stdout
   assert "1 of 2 apps failed" in updated.stderr
+  [run] = runs
+  log = activity.read_run_log(ctx, run["log"])
+  assert log.index("which is gone") < log.index("1 of 2 apps failed")
 
 
 def test_update_of_named_apps_refuses_them_all_when_one_source_is_gone(kelso_env):
@@ -276,7 +287,7 @@ def test_an_update_that_fails_to_load_leaves_the_app_for_the_operator(
 ):
   import importlib
 
-  update = importlib.import_module("kelso.lib.lifecycle.update")
+  update = importlib.import_module("kelso.operations.update")
   write_bundle(kelso_env, "1.0")
   assert kelso_env.run("start", APP).returncode == 0
   write_bundle(kelso_env, "1.1", tag="3.20")

@@ -3,6 +3,7 @@ import shutil
 import subprocess
 
 import kelso
+from kelso.cli.action import cli_action
 from kelso.cli.confirm import confirm
 from kelso.cli.system.service import NO_SYSTEMD, install_service
 from kelso.lib import release, service, staples
@@ -24,14 +25,13 @@ def register(subparsers) -> None:
   )
   parser.add_argument(FLAG, action="store_true", help="Do not ask first")
   parser.add_argument("--post", action="store_true", help=argparse.SUPPRESS)
-  parser.set_defaults(
-    func=run, activity=lambda args: "system-update" if args.post else None
-  )
+  parser.set_defaults(func=run)
 
 
 def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if args.post:
-    return _post(ctx)
+    with cli_action(ctx, "system-update"):
+      return _post(ctx)
   if kelso.INSTALLED_FROM is None or kelso.INSTALLED_REF is None:
     raise ValueError(
       "This kelso was not installed from a tag or branch of a git repository, "

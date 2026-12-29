@@ -150,7 +150,7 @@ def free_bytes(path: Path) -> int:
   return shutil.disk_usage(path).free
 
 
-def _recorded_app_bytes(
+def recorded_app_bytes(
   ctx: KelsoCtx, app: AppID, bulk_names: Iterable[str]
 ) -> int | None:
   expected = [
@@ -245,7 +245,7 @@ def backed_up_apps(ctx: KelsoCtx) -> list[AppID]:
   return [AppID(raw) for raw in sorted(ids)]
 
 
-def _skip_dev(ctx: KelsoCtx, app: AppID, reason: str) -> bool:
+def skip_dev(ctx: KelsoCtx, app: AppID, reason: str) -> bool:
   if ctx.dev_source(app) is None:
     return False
   if reason != SCHEDULED:
@@ -336,7 +336,7 @@ def state_sources(ctx: KelsoCtx) -> dict[Path, str]:
   return {host: guest for host, guest in sources.items() if host.exists()}
 
 
-def _state_exclusions(ctx: KelsoCtx) -> list[str]:
+def state_exclusions(ctx: KelsoCtx) -> list[str]:
   # Host snapshots also carry app settings and the local repo.
   local = ctx.config.repos[LOCAL_REPO].path.resolve()
   excluded = []
@@ -348,169 +348,6 @@ def _state_exclusions(ctx: KelsoCtx) -> list[str]:
     if source.is_relative_to(local):
       excluded.append(f"{STATE_ROOT}/repos/{LOCAL_REPO}/{source.relative_to(local)}")
   return excluded
-
-
-def _version(ctx: KelsoCtx, app: AppID) -> str:
-  try:
-    spec = ctx.loaded_spec(app)
-  except ValueError:
-    spec = None
-  if spec is not None:
-    return spec.version
-  store = ctx.existing_app_store(app)
-  return str(store.get_meta("loaded_version") or "") if store else ""
-
-
-def backup_app(
-  app: AppID,
-  ctx: KelsoCtx,
-  restic: Restic | None = None,
-  *,
-  reason: str,
-  run: str | None = None,
-) -> str | None:
-  # Imported here: lifecycle imports this module for update and restore.
-  from kelso.lib.lifecycle.run import start, stop
-
-  by = f"back up {app}"
-  with ctx.app_lock(app, by):
-    if _skip_dev(ctx, app, reason):
-      return None
-    if restic is None:
-      restic = repository(ctx)
-      create_repository(ctx, restic)
-    if run is None:
-      run = run_id()
-      refuse_same_second(restic, run, app)
-    tags = {
-      "kelso_id": ctx.kelso_id(),
-      "app": str(app),
-      "version": _version(ctx, app),
-      "reason": reason,
-      "run": run,
-    }
-    bulk = bulk_sources(ctx, app)
-    bulk_names = [guest.rsplit("/", 1)[-1] for guest in bulk.values()]
-    refuse_without_space(
-      restic,
-      {**app_sources(ctx, app), **bulk},
-      by,
-      estimated_bytes=_recorded_app_bytes(ctx, app, bulk_names),
-    )
-    running = False
-    if ctx.is_loaded(app):
-      with ctx.kelso_lock(by):
-        running = bool(ctx.run_state(app).running_count)
-        if running:
-          stop(app, ctx)
-    try:
-      restic.backup(
-        app_sources(ctx, app), {**tags, "part": DATA}, what=f"back up {app}"
-      )
-    finally:
-      if running:
-        with ctx.kelso_lock(by):
-          start(app, ctx)
-
-    # Written once and read while the app runs: nothing is gained by stopping.
-    if bulk:
-      restic.backup(bulk, {**tags, "part": BULK}, what=f"back up {app}'s bulk volumes")
-    if reason == UPDATE:
-      forget_expired(ctx, restic, prune=False)
-    return run
-
-
-def backup_state(ctx: KelsoCtx, restic: Restic, *, reason: str, run: str) -> str:
-  tags = {
-    "kelso_id": ctx.kelso_id(),
-    STATE: "kelso",
-    "reason": reason,
-    "run": run,
-  }
-  scratch = ctx.config.temp_root / "backup-state"
-  scratch.mkdir(parents=True, exist_ok=True)
-  links = scratch / "links.toml"
-  with ctx.kelso_lock("back up kelso's state"):
-    links.write_text(links_toml(ctx))
-    try:
-      sources = {**state_sources(ctx), links: LINKS_FILE}
-      return restic.backup(
-        sources, tags, what="back up kelso's own state", exclude=_state_exclusions(ctx)
-      )
-    finally:
-      links.unlink(missing_ok=True)
-
-
-def run_backups(
-  ctx: KelsoCtx, *, reason: str, apps: Iterable[AppID] | None = None
-) -> RunResult | None:
-  if reason == SCHEDULED and ctx.config.dev_mode:
-    logger.info("Scheduled backups are paused by dev_mode.")
-    return None
-  if apps is not None:
-    # Avoid creating a repository for a request that will do nothing.
-    apps = [app for app in apps if not _skip_dev(ctx, app, reason)]
-    if not apps:
-      return None
-  result = RunResult(run=run_id())
-  everything = apps is None
-
-  def record(*, finished: bool) -> None:
-    run = {
-      "run": result.run,
-      "time": stamp(now()),
-      "reason": reason,
-      "everything": everything,
-      "finished": finished,
-      "backed_up": result.backed_up,
-      "failed": result.failed,
-    }
-    ctx.kelso_db.record_backup_run(run, succeeded=succeeded(run))
-
-  def could_not_start(e: Exception) -> None:
-    result.failed.append(str(e))
-    record(finished=True)
-
-  try:
-    restic = repository(ctx)
-  except Exception as e:
-    could_not_start(e)
-    raise
-  refuse_same_second(restic, result.run)
-  try:
-    result.created = create_repository(ctx, restic)
-  except Exception as e:
-    could_not_start(e)
-    raise
-  record(finished=False)
-  for app in backed_up_apps(ctx) if apps is None else apps:
-    try:
-      if backup_app(app, ctx, restic, reason=reason, run=result.run):
-        result.backed_up.append(str(app))
-    except Exception as e:
-      logger.error("could not back up %s: %s", app, e)
-      result.failed.append(f"{app}: {e}")
-
-  if everything:
-    # Recorded again before kelsodb is backed up, so a kelso restored from
-    # this run says this run was its last; the restore marks it finished.
-    record(finished=False)
-    try:
-      backup_state(ctx, restic, reason=reason, run=result.run)
-    except Exception as e:
-      logger.error("could not back up kelso's state: %s", e)
-      result.failed.append(f"kelso's state: {e}")
-  for what, step in (
-    ("forget expired backups", lambda: forget_expired(ctx, restic)),
-    ("repository check", restic.check),
-  ):
-    try:
-      step()
-    except Exception as e:
-      logger.error("%s failed: %s", what, e)
-      result.failed.append(f"{what}: {e}")
-  record(finished=True)
-  return result
 
 
 def mark_restored_run(ctx: KelsoCtx, run: str) -> None:
