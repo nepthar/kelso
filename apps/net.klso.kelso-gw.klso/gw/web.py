@@ -55,13 +55,21 @@ def browser(agent: str) -> str:
   return f"{name} on {system}" if system else name
 
 
-def ago(t: float) -> str:
-  seconds = max(0, time.time() - t)
+def _span(seconds: float) -> str:
   for size, unit in ((86400, "day"), (3600, "hour"), (60, "minute")):
     if seconds >= size:
       n = int(seconds // size)
-      return f"{n} {unit}{'s' if n > 1 else ''} ago"
-  return "just now"
+      return f"{n} {unit}{'s' if n > 1 else ''}"
+  return ""
+
+
+def ago(t: float) -> str:
+  span = _span(time.time() - t)
+  return f"{span} ago" if span else "just now"
+
+
+def time_left(t: float) -> str:
+  return f"in {_span(t - time.time()) or 'under a minute'}"
 
 
 def client_address(request) -> str:
@@ -142,6 +150,7 @@ class Web:
     )
     self.templates.env.filters["browser"] = browser
     self.templates.env.filters["ago"] = ago
+    self.templates.env.filters["time_left"] = time_left
     self.templates.env.globals["app_name"] = apps.app_name
 
   def page(self, request, name: str, status: int = 200, **context):

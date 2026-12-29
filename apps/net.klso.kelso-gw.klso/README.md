@@ -319,7 +319,8 @@ Settings and Manual under **Advanced**.
   out what led to a lockdown. `GET /api/requests?show=denied&limit=1000` reads
   the retained denied entries, oldest first. The API defaults to 100 entries.
 - **Rules** shows active and recently ended rules. Click an active rule to
-  edit it. Saving keeps its expiration unless you choose another duration.
+  edit it. Saving keeps its expiration, shown with the time left, unless you
+  choose another duration.
   A change to the conditions ends the original and starts a new rule with
   its own ID and counts. The original retains the last reported counts.
   Editing just the note or duration keeps the current rule.
