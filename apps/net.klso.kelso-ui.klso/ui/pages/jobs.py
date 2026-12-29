@@ -13,11 +13,10 @@ async def submit(request: Request):
     body = await request.json()
   except Exception:
     return JSONResponse({"error": "Expected a JSON object"}, status_code=400)
-  match body:
-    case {"verb": verb, "args": dict() as args} if verb:
-      pass
-    case _:
-      return JSONResponse({"error": "Expected verb and args"}, status_code=400)
+  verb = body.get("verb") if isinstance(body, dict) else None
+  args = body.get("args") if isinstance(body, dict) else None
+  if not verb or not isinstance(args, dict):
+    return JSONResponse({"error": "Expected verb and args"}, status_code=400)
   try:
     job = api("/jobs", "POST", {"verb": verb, "args": args, "started_by": STARTED_BY})
   except ApiError as e:

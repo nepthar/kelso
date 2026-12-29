@@ -251,11 +251,9 @@ async def net_decide(app_id: str, request: Request):
     body = await request.json()
   except ValueError:
     body = None
-  match body:
-    case {"decisions": dict() as decisions}:
-      pass
-    case _:
-      return JSONResponse({"error": "Expected decisions"}, status_code=400)
+  decisions = body.get("decisions") if isinstance(body, dict) else None
+  if not isinstance(decisions, dict):
+    return JSONResponse({"error": "Expected decisions"}, status_code=400)
   try:
     view = api(f"/apps/{quote(app_id)}/net", "POST", {"decisions": decisions})
   except ApiError as e:
