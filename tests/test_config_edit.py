@@ -5,15 +5,17 @@ import pytest
 
 from kelso.lib.config import load_config
 from kelso.lib.config_edit import (
-  add_host_volume,
   add_repo,
   edit_config,
-  remove_host_volume,
   remove_repo,
   set_gateway_provider,
-  set_host_volume,
 )
 from kelso.lib.kelso import KelsoCtx
+from kelso.operations.volumes import (
+  add_host_volume,
+  remove_host_volume,
+  set_host_volume,
+)
 
 
 def ctx_of(kelso_env) -> KelsoCtx:
@@ -105,7 +107,7 @@ def test_an_edit_is_recorded_as_a_lock_holder(kelso_env, host_dir):
   assert added.returncode == 0, added.stderr
 
   record = json.loads(kelso_env.kelso_lockfile_path.read_text())
-  assert record["by"] == "host-volume"
+  assert record["by"] == "host-volume add extra"
   assert "pid" in record
   assert "at" in record
 

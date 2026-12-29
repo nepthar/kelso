@@ -34,7 +34,7 @@ from kelso.lib.observations import observe
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import AppStore
 from kelso.lib.views import config_request_view
-from kelso.operations.config import apply_app_config
+from kelso.operations.config import apply_app_config, config_spec
 from kelso.operations.load import resolve_target
 
 logger = logging.getLogger("kelso.cli")
@@ -150,7 +150,7 @@ def run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
         )
       spec = load_bundle(target.require_bundle()).app_spec()
     else:
-      spec = _config_spec(app, ctx)
+      spec = config_spec(app, ctx)
     modes = [args.edit, args.json, args.json_response, bool(args.items or args.unset)]
     if sum(modes) > 1:
       raise Refused(
@@ -295,13 +295,6 @@ def _report(
   print(
     f"Still needs: {', '.join(missing)}" if missing else "All required config is set"
   )
-
-
-def _config_spec(app: AppID, ctx: KelsoCtx) -> AppSpec:
-  paths = ctx.loaded_paths(app)
-  if paths.exists():
-    return ctx.require_loaded_spec(app)
-  return ctx.bundle_spec(app)
 
 
 def _what_applies_it(app: AppID, ctx: KelsoCtx) -> None:

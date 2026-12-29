@@ -86,9 +86,7 @@ GATEWAY_APP = "net.klso.kelso-gw"
 logger = logging.getLogger("kelso.config")
 
 
-def _expand_path(
-  path: str, relative_base: Path, kelso_root: Path | None = None
-) -> Path:
+def expand_path(path: str, relative_base: Path, kelso_root: Path | None = None) -> Path:
   if kelso_root is not None:
     path = path.replace("${kelso_root}", str(kelso_root))
 
@@ -404,7 +402,7 @@ def load_config_file(config_file: str | Path) -> Config:
     raise ValueError(f"config {config_path}: not valid\n  " + "\n  ".join(errors))
 
   def ep(p: str) -> Path:
-    return _expand_path(p, config_dir, kelso_root)
+    return expand_path(p, config_dir, kelso_root)
 
   master_keyfile = kelso_root / CONF_DIR / MASTER_KEYFILE
 

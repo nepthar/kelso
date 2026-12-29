@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -10,11 +9,9 @@ from typing import TYPE_CHECKING
 import tomlkit
 from tomlkit import TOMLDocument
 
-from kelso.lib.config import _expand_path, load_config_file
+from kelso.lib.config import load_config_file
 from kelso.lib.repo import LOCAL_REPO
 from kelso.lib.util import validate_identifier
-
-logger = logging.getLogger("kelso.config_edit")
 
 if TYPE_CHECKING:
   from kelso.lib.kelso import KelsoCtx
@@ -39,7 +36,7 @@ def _commit(path: Path, text: str) -> None:
   os.replace(incoming, path)
 
 
-def _table(**items):
+def entry_table(**items):
   table = tomlkit.table()
   for key, value in items.items():
     table[key] = value
@@ -47,84 +44,10 @@ def _table(**items):
   return table
 
 
-def _host_volumes(document: TOMLDocument):
+def host_volumes(document: TOMLDocument):
   if "host_volume" not in document:
     document["host_volume"] = tomlkit.table(is_super_table=True)
   return document["host_volume"]
-
-
-def _entry(path: str, *, readonly: bool, require_mount: bool):
-  flags = {"readonly": readonly, "require_mount": require_mount}
-  return _table(path=path, **{name: True for name, on in flags.items() if on})
-
-
-def _check_path(ctx: KelsoCtx, raw: str, *, require_mount: bool) -> None:
-  resolved = _expand_path(raw, ctx.config.config_path.parent, ctx.config.kelso_root)
-  if not resolved.exists():
-    raise ValueError(
-      f"No such directory: {resolved}\n"
-      f"Create it first, or point the host volume somewhere that exists."
-    )
-  if not resolved.is_dir():
-    raise ValueError(f"Host volume path is not a directory: {resolved}")
-  if require_mount and not resolved.is_mount():
-    # Not an error: a share being down is what require_mount catches at start
-    # time, and kelso has to stay configurable while it is down.
-    logger.warning(
-      "%s is not a mount point right now; require_mount will refuse to start "
-      "an app bound to it until the share is mounted",
-      resolved,
-    )
-
-
-def add_host_volume(
-  ctx: KelsoCtx,
-  tag: str,
-  path: str,
-  *,
-  readonly: bool = False,
-  require_mount: bool = False,
-) -> None:
-  validate_identifier(tag)
-  if tag in ctx.config.host_volumes:
-    raise ValueError(
-      f"Host volume {tag!r} already exists ({ctx.config.host_volumes[tag].path}). "
-      f"Change it with `kelso system host-volume --set {tag}=<path>`."
-    )
-  _check_path(ctx, path, require_mount=require_mount)
-  with edit_config(ctx) as document:
-    _host_volumes(document)[tag] = _entry(
-      path, readonly=readonly, require_mount=require_mount
-    )
-
-
-def set_host_volume(
-  ctx: KelsoCtx,
-  tag: str,
-  path: str,
-  *,
-  readonly: bool = False,
-  require_mount: bool = False,
-) -> None:
-  if tag not in ctx.config.host_volumes:
-    known = ", ".join(sorted(ctx.config.host_volumes)) or "(none)"
-    raise ValueError(
-      f"No host volume {tag!r}; known tags: {known}. "
-      f"Add it with `kelso system host-volume --add {tag}=<path>`."
-    )
-  _check_path(ctx, path, require_mount=require_mount)
-  with edit_config(ctx) as document:
-    _host_volumes(document)[tag] = _entry(
-      path, readonly=readonly, require_mount=require_mount
-    )
-
-
-def remove_host_volume(ctx: KelsoCtx, tag: str) -> None:
-  if tag not in ctx.config.host_volumes:
-    known = ", ".join(sorted(ctx.config.host_volumes)) or "(none)"
-    raise ValueError(f"No host volume {tag!r}; known tags: {known}")
-  with edit_config(ctx) as document:
-    del _host_volumes(document)[tag]
 
 
 def _repos(document: TOMLDocument):
@@ -150,7 +73,7 @@ def add_repo(ctx: KelsoCtx, name: str, *, path: str = "", url: str = "") -> None
         f"under a different name, or remove that one with "
         f"`kelso repo remove {name}`."
       )
-    repos[name] = _table(path=path) if path else _table(url=url)
+    repos[name] = entry_table(path=path) if path else entry_table(url=url)
 
 
 def remove_repo(ctx: KelsoCtx, name: str) -> None:
@@ -178,9 +101,9 @@ def set_gateway_provider(
       table["kind"] = kind
       table["domain"] = domain
       # The args table is written last, so it carries the blank line.
-      table["args"] = _table(**args)
+      table["args"] = entry_table(**args)
     else:
-      table = _table(kind=kind, domain=domain)
+      table = entry_table(kind=kind, domain=domain)
     providers[tag] = table
 
 

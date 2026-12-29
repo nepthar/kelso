@@ -262,9 +262,8 @@ def run(config: Config, words: list[str], *, human_yes: bool) -> None:
   app = ctx.resolve_app_id(WEB_UI)
 
   def save(password: str) -> None:
-    with ctx.locked(f"config {app}", app):
-      response = ConfigResponse(values={"admin_pass": password})
-      apply_app_config(ctx.bundle_spec(app), response, ctx)
+    response = ConfigResponse(values={"admin_pass": password})
+    apply_app_config(ctx.bundle_spec(app), response, ctx)
 
   if not ask_in_browser(words, config.link_address, save):
     print(f"\nSkipped. {BY_HAND}")

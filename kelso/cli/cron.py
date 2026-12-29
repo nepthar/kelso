@@ -9,11 +9,11 @@ from kelso.lib.activity import BY_CLI
 from kelso.lib.cron import cron_runs
 from kelso.lib.cronexpr import describe
 from kelso.lib.kelso import KelsoCtx, lock_holder_hint
-from kelso.operations.cron import set_cron_enabled
 from kelso.operations.maintenance import (
   BUILTINS,
   builtin_schedules,
   set_builtin_enabled,
+  set_cron_enabled,
 )
 
 _UNITS = (

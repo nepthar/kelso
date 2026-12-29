@@ -42,10 +42,6 @@ def _proxy_running(app: AppID, mode: str, ctx: KelsoCtx) -> bool:
   return mode in PROXIED_MODES and bool(ctx.run_state(app).running_count)
 
 
-def decide(spec: AppSpec, host: str, verdict: str | None, ctx: KelsoCtx) -> str:
-  return decide_many(spec, {host: verdict}, ctx)[0]
-
-
 def decide_many(
   spec: AppSpec, decisions: Mapping[str, str | None], ctx: KelsoCtx
 ) -> list[str]:

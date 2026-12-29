@@ -27,9 +27,13 @@ from kelso.lib.kelso import KelsoCtx
 from kelso.lib.net import net_view
 from kelso.lib.shell import shell_command
 from kelso.lib.util import Identifier, validate_identifier
-from kelso.operations.config import configure_app, configure_provider, decide_network
-from kelso.operations.cron import set_cron_enabled
-from kelso.operations.maintenance import set_builtin_enabled
+from kelso.operations.config import (
+  apply_app_config,
+  apply_gateway_provider_config,
+  config_spec,
+  decide_network,
+)
+from kelso.operations.maintenance import set_builtin_enabled, set_cron_enabled
 from kelso.operations.routes import remove_published_route
 from kelso.operations.volumes import (
   add_host_volume,
@@ -204,7 +208,9 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
   @app.post("/apps/{app_id}/net", tags=["apps"])
   def post_app_net(app_id: str, body: NetDecisions, ctx: Ctx) -> dict:
     try:
-      return decide_network(ctx, app_id, body.decisions)
+      app = ctx.resolve_app_id(app_id)
+      decide_network(ctx, app, body.decisions)
+      return get_app_net(str(app), ctx)
     except (ValueError, RuntimeError) as e:
       raise HTTPException(400, str(e)) from e
 
@@ -239,7 +245,7 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
   def get_app_config_request(app_id: str, ctx: Ctx) -> dict:
     try:
       resolved = ctx.resolve_app_id(app_id)
-      spec = ctx.loaded_spec(resolved) or ctx.bundle_spec(resolved)
+      spec = config_spec(resolved, ctx)
     except (ValueError, RuntimeError) as e:
       raise HTTPException(404, str(e)) from e
     return views.config_request_view(app_config_request(spec, ctx))
@@ -247,10 +253,11 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
   @app.post("/apps/{app_id}/config-response", tags=["config"])
   def apply_app_config_response(app_id: str, body: AppConfigValues, ctx: Ctx) -> dict:
     try:
-      spec = configure_app(ctx, app_id, ConfigResponse(body.values, tuple(body.unset)))
+      app = ctx.resolve_app_id(app_id)
+      apply_app_config(app, ConfigResponse(body.values, tuple(body.unset)), ctx)
     except (ValueError, RuntimeError) as e:
       raise HTTPException(400, str(e)) from e
-    return views.config_request_view(app_config_request(spec, _ctx_again(ctx)))
+    return get_app_config_request(str(app), _ctx_again(ctx))
 
   @app.get("/gateway-providers", tags=["config"])
   def list_gateway_providers(ctx: Ctx) -> dict:
@@ -274,7 +281,10 @@ def create_app(ctx_factory: CtxFactory, jobs: JobRunner) -> FastAPI:
     tag: str, body: ConfigValues, ctx: Ctx, kind: str = ""
   ) -> dict:
     try:
-      configure_provider(ctx, tag, kind, ConfigResponse(values=body.values))
+      provider = resolve_gateway_provider(tag, ctx, kind)
+      apply_gateway_provider_config(
+        tag, provider, ConfigResponse(values=body.values), ctx
+      )
     except (ValueError, RuntimeError) as e:
       raise HTTPException(400, str(e)) from e
     return {"gateway_providers": views.gateway_providers_view(_ctx_again(ctx))}

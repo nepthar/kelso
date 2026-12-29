@@ -83,38 +83,24 @@ def run_host_volume(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   if len(chosen) > 1:
     raise ValueError("Use one of --add, --set or --rm at a time")
 
-  if args.add:
-    tag, path = parse_kv(args.add, "--add")
-    with cli_action(ctx, "host-volume"):
-      add_host_volume(
-        ctx,
-        tag,
-        path,
-        readonly=args.readonly,
-        require_mount=args.require_mount,
-      )
-    print(f"Added host volume {tag} -> {path}")
+  if not chosen:
+    _list_host_volumes(ctx)
     return
 
-  if args.set_:
-    tag, path = parse_kv(args.set_, "--set")
-    with cli_action(ctx, "host-volume"):
-      set_host_volume(
-        ctx,
-        tag,
-        path,
-        readonly=args.readonly,
-        require_mount=args.require_mount,
-      )
-    print(f"Set host volume {tag} -> {path}")
-    return
-
-  if args.rm:
-    with cli_action(ctx, "host-volume"):
+  if not args.rm:
+    tag, path = parse_kv(args.add or args.set_, "--add" if args.add else "--set")
+  with cli_action(ctx, "host-volume"):
+    if args.rm:
       remove_host_volume(ctx, args.rm)
-    print(f"Removed host volume {args.rm}")
-    return
+      print(f"Removed host volume {args.rm}")
+      return
+    change = add_host_volume if args.add else set_host_volume
+    change(ctx, tag, path, readonly=args.readonly, require_mount=args.require_mount)
+    verb = "Added" if args.add else "Set"
+    print(f"{verb} host volume {tag} -> {path}")
 
+
+def _list_host_volumes(ctx: KelsoCtx) -> None:
   rows = [
     (
       tag,
