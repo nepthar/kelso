@@ -551,7 +551,10 @@ def test_backups_lists_each_app_backup_newest_first(kelso_env, client, jobs):
   assert row["size"] > 0
   assert body["last_run"]["backed_up"] == ["ports-demo"]
 
-  finish(client, jobs, "delete-backup", {"app": "ports-demo", "backup": row["id"]})
+  job = finish(
+    client, jobs, "delete-backup", {"app": "ports-demo", "backup": row["id"]}
+  )
+  assert f"Deleted backup {row['id']} of ports-demo" in read_log(job)
   assert client.get("/backups").json()["backups"] == []
 
 
@@ -603,7 +606,7 @@ def _job(verb: str, **args: str) -> dict:
     (_job("cmd", app=APP), "command"),
     (
       _job("stop", app="basic-features", bundle="/tmp/evil.klso"),
-      "no argument 'bundle'",
+      "no argument 'bundle'. Accepted arguments: app",
     ),
     (_job("load", app="/etc/passwd"), "No app matching"),
     (_job("load", app="../../etc"), "No app matching"),
@@ -1166,7 +1169,8 @@ def test_kelso_ui_expects_the_api_version_kelsod_speaks():
 
 def test_the_scheduled_backup_backs_up_everything(kelso_env, client, jobs):
   assert kelso_env.run("load", "ports-demo").returncode == 0
-  finish(client, jobs, "scheduled-backup", {})
+  job = finish(client, jobs, "scheduled-backup", {})
+  assert "Backed up kelso's own state" in read_log(job)
   last = client.get("/backups").json()["last_run"]
   assert last["reason"] == "scheduled"
   assert last["everything"] is True

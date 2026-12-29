@@ -1,11 +1,10 @@
 import pytest
 
-from kelso.cli.system import MAINTENANCE
 from kelso.daemon.jobs import JobRunner
 from kelso.daemon.verbs import VERBS
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
-from kelso.operations.maintenance import BUILTINS
+from kelso.operations.maintenance import BUILTINS, COMMANDS
 
 
 def test_queued_arguments_are_snapshots_and_host_state_is_read_later(kelso_env):
@@ -60,6 +59,6 @@ def test_independent_jobs_cannot_overlap(verb):
 
 
 def test_all_builtin_schedules_name_described_verbs():
-  assert set(MAINTENANCE) == set(BUILTINS) - {"cron-tick"}
+  assert set(COMMANDS) == set(BUILTINS) - {"cron-tick"}
   for name in BUILTINS:
     assert VERBS[name].description

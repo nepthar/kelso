@@ -350,9 +350,7 @@ def test_remove_drops_the_entry_and_the_mirror(github, ctx, kelso_env):
   mirrored = fresh.config.repos["kelso"].checkout
   assert mirrored.is_dir()
 
-  result = repo_ops.remove(fresh, "kelso")
-
-  assert result.name == "kelso"
+  assert repo_ops.remove(fresh, "kelso") == "Removed repo kelso"
   assert not mirrored.exists()
   assert fresh.kelso_db.get_repo_state("kelso") is None
   assert "kelso" not in load_config_file(kelso_env.config).repos

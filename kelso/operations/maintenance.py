@@ -75,3 +75,12 @@ def image_check(ctx: KelsoCtx) -> None:
 
 def scheduled_backup(ctx: KelsoCtx) -> None:
   report_backup(run_backups(ctx, reason=SCHEDULED))
+
+
+COMMANDS = {
+  "host-metrics": host_metrics,
+  "volume-metrics": volume_metrics,
+  "metrics-rollup": rollup,
+  "image-check": image_check,
+  "scheduled-backup": scheduled_backup,
+}

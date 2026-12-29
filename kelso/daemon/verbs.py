@@ -16,7 +16,6 @@ from kelso.lib.activity import BY_CRON
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import is_pathlike
 from kelso.lib.cleanup import TEMP_AND_LOGS, UNUSED, cleanup_plan
-from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.options import APPS, SERVICES
 from kelso.lib.receipt import published_urls
@@ -71,9 +70,13 @@ def validate(verb: str, args: dict[str, str]) -> Verb:
   if spec is None:
     known = ", ".join(sorted(VERBS))
     raise ValueError(f"Unknown verb {verb!r}; known verbs are: {known}")
+  accepted = spec.required + spec.optional
   for key in args:
-    if key not in spec.required and key not in spec.optional:
-      raise ValueError(f"Verb {verb!r} takes no argument {key!r}")
+    if key not in accepted:
+      raise ValueError(
+        f"Verb {verb!r} takes no argument {key!r}. Accepted arguments: "
+        + (", ".join(accepted) or "none")
+      )
   for key in spec.required:
     if not args.get(key):
       raise ValueError(f"Verb {verb!r} requires argument {key!r}")
@@ -91,11 +94,11 @@ def validate(verb: str, args: dict[str, str]) -> Verb:
         "A directory on this machine is added with `kelso repo add` instead."
       )
     repo.parse_github_url(url)
-  if (tier := args.get("tier", "")) not in _TIERS:
+  if verb == "rm" and (tier := args.get("tier", "")) not in _TIERS:
     raise ValueError(f"tier {tier!r} is not one of: reset, purge")
-  if which := args.get("which"):
+  if verb in ("up", "down") and (which := args.get("which")):
     updown.check_which(which)
-  if raw := args.get("timeout"):
+  if verb == "up" and (raw := args.get("timeout")):
     try:
       seconds = float(raw)
     except ValueError:
@@ -225,7 +228,7 @@ def delete_backup(ctx: KelsoCtx, job: Job) -> None:
     restic = backups.repository(ctx)
     backup_id = job.args["backup"]
     backups.delete(restic, find_backup(app, backup_id, restic))
-    logger.info("Deleted backup %s of %s", app, backup_id)
+    logger.info("Deleted backup %s of %s", backup_id, app)
 
 
 @job("repo-add", required=("url",), optional=("name",))
@@ -233,16 +236,10 @@ def repo_add(ctx: KelsoCtx, job: Job) -> None:
   name = job.args.get("name", "").strip()
   with job.action(ctx):
     result = repos.add(ctx, job.args["url"].strip(), name=name)
-    lines = [f"Added repo {result.repo.name} -> {result.repo.describe()}"]
-    if result.mirrored is not None:
-      done = result.mirrored
-      lines.append(
-        f"Mirrored {len(done.bundles)} apps at {done.sha[:8]} "
-        f"({fmt_size(done.total_bytes)})"
-      )
-      lines += [f"  {app_id}" for app_id in done.bundles]
-    lines += _contested(ctx)
-    logger.info("\n".join(lines))
+    logger.info(result.summary())
+    if result.mirrored:
+      for app in result.mirrored.bundles:
+        logger.info("  %s", app)
 
 
 @job("repo-update", optional=("name",))
@@ -250,40 +247,14 @@ def repo_update(ctx: KelsoCtx, job: Job) -> None:
   name = job.args.get("name", "").strip()
   with job.action(ctx):
     results = repos.update(ctx, name)
-    if not results:
-      logger.info("No mirrored repos to update.")
-      return
-    lines = []
-    for result in results:
-      if result.unchanged:
-        lines.append(f"{result.name}: already at {result.sha[:8]}")
-      else:
-        lines.append(
-          f"{result.name}: {result.sha[:8]} "
-          f"({len(result.bundles)} apps, {fmt_size(result.total_bytes)})"
-        )
-    lines += _contested(ctx)
-    logger.info("\n".join(lines))
+    logger.info(repos.update_summary(results))
 
 
 @job("repo-remove", required=("name",))
 def repo_remove(ctx: KelsoCtx, job: Job) -> None:
   name = job.args["name"].strip()
   with job.action(ctx):
-    result = repos.remove(ctx, name)
-    lines = [f"Removed repo {result.name}"]
-    if result.bound:
-      lines.append(
-        f"These apps were loaded from it: {', '.join(result.bound)}. They keep "
-        f"running -- what is loaded under var/run/ is already a copy -- but kelso "
-        f"will no longer see updates for them."
-      )
-    logger.info("\n".join(lines))
-
-
-def _contested(ctx: KelsoCtx) -> list[str]:
-  fresh = KelsoCtx(load_config_file(ctx.config.config_path))
-  return repo.contested_lines(fresh)
+    logger.info(repos.remove(ctx, name))
 
 
 @job("cleanup", optional=("temp",))
@@ -303,17 +274,11 @@ def clean(ctx: KelsoCtx, job: Job) -> None:
 
 @job("cron-tick", description="Run the apps' cron jobs that are due", own_thread=True)
 def cron_tick(ctx: KelsoCtx, job: Job) -> None:
-  ran = tick(
+  tick(
     ctx,
     by=f"cron tick ({job.started_by})",
     started_by=BY_CRON if job.scheduled else job.started_by,
   )
-  if ran is None:
-    logger.info("Another cron tick is running; this one did nothing.")
-  elif not ran:
-    logger.info("No cron jobs were due.")
-  for entry in ran or ():
-    logger.info("Ran %s of %s", entry.name, entry.app_id)
 
 
 @job("volume-metrics", description="Record volume and kelso directory sizes")

@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 from kelso.lib import backup
 from kelso.lib.apps import AppID
@@ -158,6 +158,7 @@ def run_backups(
     record(finished=False)
     try:
       backup_state(ctx, restic, reason=reason, run=result.run)
+      result.state_backed_up = True
     except Exception as e:
       backup.logger.error("could not back up kelso's state: %s", e)
       result.failed.append(f"kelso's state: {e}")
@@ -174,18 +175,26 @@ def run_backups(
   return result
 
 
-def report_backup(result: backup.RunResult | None) -> None:
+def report_backup(
+  result: backup.RunResult | None,
+  *,
+  emit: Callable[[str], None] = backup.logger.info,
+  first_backup: str = (
+    "This is the first backup. Only the recovery phrase can read it. "
+    "Run `kelso secret recovery-phrase` to see it."
+  ),
+) -> None:
   if result is None:
     return
-  lines = [f"Backup {result.run}"]
-  lines += [f"  backed up {app}" for app in result.backed_up]
+  for app in result.backed_up:
+    emit(f"Backed up {app}")
+  if result.state_backed_up:
+    emit("Backed up kelso's own state")
+  emit(f"Backup {result.run}")
   if result.created:
-    lines.append(
-      "  This is the first backup. Only the recovery phrase can read it: "
-      "`kelso secret recovery-phrase` shows it."
-    )
-  backup.logger.info("\n".join(lines))
+    emit(first_backup)
   if result.failed:
     raise ValueError(
-      "Could not back up:\n" + "\n".join(f"  {failure}" for failure in result.failed)
+      f"{len(result.failed)} could not be backed up:\n"
+      + "\n".join(f"  {failure}" for failure in result.failed)
     )

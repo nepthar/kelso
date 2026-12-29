@@ -17,14 +17,6 @@ from kelso.operations.volumes import (
   set_host_volume,
 )
 
-MAINTENANCE = {
-  "host-metrics": maintenance.host_metrics,
-  "volume-metrics": maintenance.volume_metrics,
-  "metrics-rollup": maintenance.rollup,
-  "image-check": maintenance.image_check,
-  "scheduled-backup": maintenance.scheduled_backup,
-}
-
 
 def register(subparsers) -> None:
   parser = subparsers.add_parser(
@@ -85,7 +77,7 @@ def run_cmd(args: argparse.Namespace, ctx: KelsoCtx) -> None:
     run_tick(args, ctx)
     return
   with cli_action(ctx, args.command):
-    MAINTENANCE[args.command](ctx)
+    maintenance.COMMANDS[args.command](ctx)
 
 
 def run_host_volume(args: argparse.Namespace, ctx: KelsoCtx) -> None:

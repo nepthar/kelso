@@ -34,6 +34,7 @@ class Job:
   verb: str
   args: dict[str, str]
   started_by: str
+  _lock: threading.Lock = field(repr=False)
   scheduled: bool = False
   id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
   created_at: str = field(default_factory=_now)
@@ -56,7 +57,8 @@ class Job:
     with Action(
       ctx, self.verb, app=app, args=self.args, started_by=self.started_by
     ) as action:
-      self.log = action.log
+      with self._lock:
+        self.log = action.log
       yield
 
   def as_dict(self) -> dict[str, Any]:
@@ -103,7 +105,7 @@ class JobRunner:
   ) -> dict[str, Any]:
     args = dict(args)
     spec = validate(verb, args)
-    job = Job(verb, args, started_by, scheduled)
+    job = Job(verb, args, started_by, self._lock, scheduled)
     with self._lock:
       if scheduled or spec.own_thread:
         for other in self._jobs.values():
