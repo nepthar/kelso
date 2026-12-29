@@ -114,22 +114,16 @@ if (editor) {
   const go = editor.querySelector("button.default");
   const { visitor, target, lan, internet, api, username, known } = editor.elements;
   const link = document.getElementById("grant-link");
+  const accountsNote = document.getElementById("grant-accounts-note");
   const person = () => visitor.dataset.name || visitor.selectedOptions?.[0]?.dataset.name;
   const anyone = () => visitor.value === "anyone";
   const route = () => target.selectedOptions[0];
-  let id, asked, timer, account;
+  let id, asked, accountsAsked, timer, account, accountsCache = {};
+  const setNote = (text = "") => {
+    if (accountsNote) { accountsNote.textContent = text; accountsNote.hidden = !text; }
+  };
 
-  function fit(value = "") {
-    const app = route().dataset;
-    if (api) api.parentElement.hidden = !anyone() || (!api.checked && !("api" in app));
-    if (anyone()) {
-      if (link) link.hidden = true;
-      return;
-    }
-    link.hidden = !app.accounts && !value;
-    link.open = !!value;
-    link.querySelector("summary").textContent = `Link an account in ${app.name} (optional)`;
-    const names = JSON.parse(app.accounts || "[]");
+  function applyAccounts(names, value) {
     known.replaceChildren(new Option("No link", ""), ...names.map(n => new Option(n, n)));
     if (value && !names.includes(value)) known.add(new Option(value + " (unavailable)", value));
     known.hidden = !names.length;
@@ -137,6 +131,58 @@ if (editor) {
     link.querySelector("label").htmlFor = known.hidden ? username.id : known.id;
     account = known.hidden ? username : known;
     account.value = value;
+  }
+
+  async function loadAccounts(selectedTarget) {
+    const at = selectedTarget.indexOf("/");
+    if (at < 0) return;
+    accountsAsked = new AbortController();
+    const { signal } = accountsAsked;
+    setNote("Loading accounts…");
+    try {
+      const q = new URLSearchParams({
+        app: selectedTarget.slice(0, at),
+        host: selectedTarget.slice(at + 1),
+      });
+      const response = await fetch(`/admin/grants/accounts?${q}`, { signal });
+      if (response.redirected || response.status === 401) { location.reload(); return; }
+      const data = await response.json();
+      if (signal.aborted || target.value !== selectedTarget || anyone()) return;
+      if (!response.ok) throw new Error(data.error);
+      const list = Array.isArray(data.accounts) ? data.accounts : [];
+      if (list.length) {
+        accountsCache[selectedTarget] = list;
+        const current = account.value.trim();
+        const hadFocus = document.activeElement === username;
+        if (!hadFocus || !current) {
+          applyAccounts(list, current);
+          if (hadFocus && !known.hidden) known.focus();
+        }
+        setNote();
+      } else {
+        if (!data.note) accountsCache[selectedTarget] = [];
+        setNote(data.note || "");
+      }
+    } catch {
+      if (!signal.aborted) setNote("Account list currently not available");
+    }
+  }
+
+  function fit(value = "") {
+    accountsAsked?.abort();
+    setNote();
+    const app = route().dataset;
+    if (api) api.parentElement.hidden = !anyone() || (!api.checked && !("api" in app));
+    if (anyone()) {
+      if (link) link.hidden = true;
+      return;
+    }
+    link.hidden = !("signIn" in app) && !value;
+    link.open = !!value;
+    link.querySelector("summary").textContent = `Link an account in ${app.name} (optional)`;
+    const cached = accountsCache[target.value];
+    applyAccounts(cached ?? [], value);
+    if ("listsAccounts" in app && target.value && !cached) loadAccounts(target.value);
   }
 
   function grant() {
@@ -205,5 +251,11 @@ if (editor) {
     if (go.disabled) return;
     save(id ? "PUT" : "POST", id ? `/api/grants/${id}` : "/api/grants", grant(), into, go);
   });
-  box.addEventListener("close", () => { clearTimeout(timer); asked?.abort(); leave(); });
+  box.addEventListener("close", () => {
+    clearTimeout(timer);
+    asked?.abort();
+    accountsAsked?.abort();
+    accountsCache = {};
+    leave();
+  });
 }

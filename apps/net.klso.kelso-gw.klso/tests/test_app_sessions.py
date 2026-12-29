@@ -28,7 +28,7 @@ def kelsod(gateway):
 
 
 def add_johnny(gw):
-  sign_in = {"kind": "session", "header_names": [], "accounts": ["alice", "bob"]}
+  sign_in = {"kind": "session", "header_names": []}
   gw.store.put_route(
     "storage.example.com",
     STORAGE,
@@ -416,7 +416,7 @@ def test_expired_visitor_session_on_read_wakes_sweep(gateway, visitor, kelsod):
 def test_sweep_skips_failing_app_and_still_ends_others(gateway, visitor, kelsod):
   aid = add_johnny(gateway)
   other_app = "net.klso.other"
-  sign_in = {"kind": "session", "header_names": [], "accounts": ["alice"]}
+  sign_in = {"kind": "session", "header_names": []}
   gateway.store.put_route(
     "other.example.com",
     other_app,

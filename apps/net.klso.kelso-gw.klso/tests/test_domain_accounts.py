@@ -239,8 +239,8 @@ def test_admin_adds_a_domain_account_grants_an_app_and_deletes_it(
   accounts = check_page(admin, "/admin/domain-accounts")
   assert f'href="/admin/domain-accounts/{uid}"' in accounts.text
 
-  grant = grant_body(MEALIE_HOST, uid, "any", "user") | {"app_account": "nobody"}
-  assert "does not list" in admin.post("/api/grants", json=grant).json()["error"]
+  grant = grant_body(MEALIE_HOST, uid, "any", "user") | {"app_account": "Łukasz"}
+  assert "Latin-1" in admin.post("/api/grants", json=grant).json()["error"]
   wiki = grant | {"app": "net.klso.wiki", "host": "wiki.example.com"}
   assert admin.post("/api/grants", json=wiki | {"app_account": "x"}).status_code == 400
   granted = admin.post("/api/grants", json=grant | {"app_account": "family"})
@@ -341,33 +341,33 @@ def test_wrong_passwords_from_the_internet_lock_domain_sign_in_down(
 @pytest.mark.parametrize(
   "routes, app_account, opens, others",
   [
-    ({"recipes": ("kitchen", None)}, None, "recipes/", []),
+    ({"recipes": ("kitchen", None, True)}, None, "recipes/", []),
     (
-      {"admin-notes": ("admin", None), "notes": ("main", None)},
+      {"admin-notes": ("admin", None, True), "notes": ("main", None, True)},
       None,
       "notes/",
       ["admin-notes/"],
     ),
     (
-      {"notes": ("main", ["boss"]), "pad": ("pad", ["steve"])},
+      {"notes": ("main", "header", False), "pad": ("pad", "header", True)},
       "steve",
       "pad/.kelso/open",
       [],
     ),
     (
-      {"music": ("music", None), "tv": ("tv", [])},
+      {"music": ("music", None, True), "tv": ("tv", "header", True)},
       "steve",
       None,
       ["music/", "tv/.kelso/open"],
     ),
-    ({"notes": ("main", ["boss"])}, "steve", None, []),
+    ({"notes": ("main", "header", False)}, "steve", None, []),
   ],
 )
 def test_an_app_card_opens_main_or_the_only_route_the_account_can_use(
   gateway, visitor, routes, app_account, opens, others
 ):
-  for sub, (name, accounts) in routes.items():
-    sign_in = None if accounts is None else {"kind": "header", "accounts": accounts}
+  for sub, (name, kind, _granted) in routes.items():
+    sign_in = None if kind is None else {"kind": kind}
     gateway.store.put_route(
       f"{sub}.example.com",
       "a.b.notes",
@@ -383,7 +383,8 @@ def test_an_app_card_opens_main_or_the_only_route_the_account_can_use(
   uid = add_johnny(gateway, app_account=False)
   store = gateway.store
   for host, route in app.routes.items():
-    if route.sign_in.takes(app_account):
+    sub = host.removesuffix(".example.com")
+    if routes[sub][2]:
       grant_account(
         gateway.policy,
         app.id,
@@ -478,7 +479,7 @@ def test_an_admins_reset_outlives_a_change_the_visitor_had_begun(
 def test_admin_takes_only_an_account_the_app_can_be_told(
   gateway, admin, kind, app_account, status
 ):
-  sign_in = {"kind": kind, "header_names": [], "accounts": []}
+  sign_in = {"kind": kind, "header_names": []}
   gateway.store.put_route(
     "a.example.com",
     "net.klso.a",

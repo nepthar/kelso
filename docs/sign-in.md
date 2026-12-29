@@ -142,6 +142,22 @@ answers with the app ids a `start` could name:
 An empty list is a good answer. The request needs no app and no account, so it
 also tells a gateway whether a host can be reached at all.
 
+## Asking which accounts an app has
+
+```json
+{"do": "accounts", "app": "net.klso.jellyfin", "route": "main"}
+```
+
+answers with the app's current account names:
+
+```json
+{"accounts": ["alice", "bob"]}
+```
+
+For a route with `[sign_in.<route>.commands] accounts`, kelso runs that command
+in the app's container and splits stdout into non-empty lines. Otherwise it
+returns `{"accounts": []}`.
+
 A `do` the answering side does not know is an `error` that names it, which is
 how a gateway finds out what the other side can do.
 
@@ -175,7 +191,7 @@ What kelsod, or `kelso sign-in answer`, does with a `start`:
 | Has no such route, or the route is not on a gateway provider that signs visitors in | refused |
 | Request has no `app_account` | `{}` |
 | The route has no sign-in kind: no `[sign_in.<route>]` section, or one with no `kind` | refused |
-| `app_account` is not one the manifest's `accounts` allows, or not one a header can carry when the kind is `header` (printable Latin-1) | refused |
+| `app_account` is not one a header can carry when the kind is `header` (printable Latin-1) | refused |
 | `kind = "header"` | `headers` built from the manifest, and its `entry_path`. An error if `accepts` lacks `headers`. |
 | `kind = "session"` | What the bundle's command prints, checked against this page. An error if the app is not running, or the request has no `app_session_id`. |
 
@@ -285,8 +301,8 @@ for a client to the gateway.
 ```text
 [sign_in.<route>]
 ├── Web sign-in (pick 0 or 1):
-│   ├── kind = "header"   -> user_header (req), headers, entry_path, accounts
-│   └── kind = "session"  -> command (req), accounts
+│   ├── kind = "header"   -> user_header (req), headers, entry_path, commands.accounts
+│   └── kind = "session"  -> commands.session (req), commands.accounts
 │
 └── Client / public access (any combination, with or without kind):
     ├── open_paths
@@ -435,6 +451,5 @@ For example, with only John's Internet grant, Jellyfin's
 
 - **`headers` in a `session` result** is an error: the gateway keeps
   no headers per visitor.
-- **`accounts`, `add_account` and `remove_account`** are names kept for
-  listing, making and removing app accounts. They have no shape yet, and a
-  gateway never creates an account.
+- **`add_account` and `remove_account`** are names kept for making and removing
+  app accounts. They have no shape yet, and a gateway never creates an account.

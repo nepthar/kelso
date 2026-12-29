@@ -40,10 +40,16 @@ main = { port = "8080" }
 cmd  = "python /demo/sign_in.py"
 desc = "Answers a gateway's sign-in request, JSON on stdin"
 
+[commands.accounts]
+cmd  = "printf '%s\\n' alice bob family"
+desc = "List demo accounts"
+
 [sign_in.main]
-kind     = "session"
-command  = "sign-in"
-accounts = ["alice", "bob", "family"]
+kind = "session"
+
+[sign_in.main.commands]
+session  = "sign-in"
+accounts = "accounts"
 ```
 
 ```python klso_path="sign_in.py"

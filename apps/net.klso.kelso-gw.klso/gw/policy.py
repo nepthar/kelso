@@ -195,8 +195,6 @@ def account_problem(sign_in, name):
     return "Enter a printable app account name."
   if not sign_in.signs_in_as_account:
     return "This route does not support automatic sign-in."
-  if not sign_in.takes(name):
-    return "This route does not list that app account."
   if sign_in.sends_headers and not apps.fits_header(name):
     return "This route needs an app account name that fits in a Latin-1 header."
   return ""

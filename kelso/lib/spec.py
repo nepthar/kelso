@@ -11,9 +11,10 @@ from kelso.lib.manifest import (
   PortType,
   RunEntry,
   Scheme,
-  SignInEntry,
+  SignInSpec,
   connection_of,
   parse_manifest,
+  sign_in_of,
   unit_connections,
   unlisted_compose_options,
 )
@@ -99,7 +100,7 @@ class AppRoute:
   admin: bool
   scheme: Scheme
   desc: str = ""
-  sign_in: SignInEntry | None = None
+  sign_in: SignInSpec | None = None
 
   def subdomain(self, app_subdomain: str) -> str:
     prefix = "" if self.route_name == PRIMARY_ROUTE_NAME else f"{self.route_name}-"
@@ -329,7 +330,9 @@ def _resolve_run_units(
           admin=route.admin,
           scheme=route.scheme,
           desc=route.desc,
-          sign_in=manifest.sign_in.get(name),
+          sign_in=(
+            sign_in_of(entry) if (entry := manifest.sign_in.get(name)) else None
+          ),
         )
         for name, route in run_entry.routes.items()
       },
