@@ -23,6 +23,7 @@
   {% if (self.actions() ~ self.commands())|trim %}<div class="bar-actions">{% block actions %}{% endblock %}{% block commands %}{% endblock %}</div>{% endif %}
 </header>
 {% if self.toolbar()|trim %}<div class="toolbar" role="toolbar">{% block toolbar %}{% endblock %}</div>{% endif %}
+{% if self.subnav()|trim %}<div class="subnav">{% block subnav %}{% endblock %}</div>{% endif %}
 <main>
   {% block notices %}{% endblock %}
   {% block content %}{% endblock %}
