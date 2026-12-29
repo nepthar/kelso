@@ -177,9 +177,8 @@ before raising the limit.
    allow TCP 80, TCP 443 and UDP 43010. We recommend Linux with systemd 250
    or newer, sudo, Git and Go 1.21 or newer with toolchain downloads enabled.
    Run the systemd command and paste the key at the prompt. The command builds
-   the commit of the kelso that started this gateway and installs a non-root
-   service. Settings also has a Docker alternative. Use only one. After
-   `kelso system update`, run `kelso update kelso-gw` first, so the two match.
+   the commit of the kelso that loaded this gateway and installs a non-root
+   service. Settings also has a Docker alternative. Use only one.
    When kelso was not installed from a git repository, Settings shows no
    command: build the matching checkout as described in
    [Bouncer's README](fe/bouncer/README.md#running-the-relay).

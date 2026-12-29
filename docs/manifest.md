@@ -788,10 +788,10 @@ empty string.
   | --- | --- |
   | `${klso.domain}` | `<subdomain>.<domain>` of the `main` route's primary provider, e.g. `recipes.example.com`; `<subdomain>.kelso.localhost` while unassigned |
   | `${klso.kelso_id}` | This kelso's id: 16 hex digits, the same for every app and across reloads. Kept in kelsodb, so it comes back with `kelso restore` from that host's backups |
-  | `${klso.version}` | The version of kelso itself, e.g. `0.6`. |
-  | `${klso.channel}` | The branch or tag kelso was installed from, e.g. `latest`, `main` or `v0.6`. Empty when kelso was not installed from a git repository |
-  | `${klso.commit}` | The full id of the commit kelso was installed at. Empty likewise |
-  | `${klso.source}` | The URL of the repository kelso was installed from, e.g. `https://github.com/nepthar/kelso`. Empty likewise |
+  | `${klso.version}` | The version of the kelso that loaded this app, e.g. `0.6` |
+  | `${klso.channel}` | The branch or tag the kelso that loaded this app was installed from, e.g. `latest`, `main` or `v0.6`. Empty when it was not installed from a git repository |
+  | `${klso.commit}` | The full id of the commit the kelso that loaded this app was installed at. Empty likewise |
+  | `${klso.source}` | The URL of the repository the kelso that loaded this app was installed from, e.g. `https://github.com/nepthar/kelso`. Empty likewise |
   | `${klso.volumes}` | This unit's volumes as `name:/path/in/container`, comma-separated |
   | `${klso.routes}` | This unit's routes as `name:container_port`, comma-separated |
   | `${klso.ports}` | This unit's ports as `name:container_port`, comma-separated |
@@ -801,11 +801,6 @@ These are substitutions, not environment variables: a container sees one only
 when its `[run.<unit>.env]` maps it to a name, e.g.
 `KLSO_DOMAIN = "${klso.domain}"`. Every unit gets only `KLSO_ID` and
 `KLSO_RUN_UNIT` without asking.
-
-A container keeps the values it was started with. After `kelso system update`,
-a running app still has the old `${klso.version}`, `${klso.channel}`,
-`${klso.commit}` and `${klso.source}` until its next start, and from then on the
-new ones, whether or not the app itself was updated.
 
 ```toml
 [run.main.env]

@@ -3,7 +3,9 @@ import shlex
 import shutil
 
 import pytest
+import yaml
 
+import kelso
 from tests.test_lists import _fail_compose_up
 
 APP = "upd-app"
@@ -330,3 +332,44 @@ def test_an_update_whose_start_fails_says_how_to_go_back_and_up_retries(
   before = docker_calls(kelso_env)
   assert kelso_env.run("up").returncode == 0
   assert ["compose", "up", "-d"] in docker_calls(kelso_env)[len(before) :]
+
+
+@pytest.mark.parametrize("load_first", [["load"], ["start"], ["start", "--dev"]])
+def test_an_app_keeps_the_kelso_that_loaded_it_until_updated(
+  kelso_env, monkeypatch, load_first
+):
+  def install(release, source, ref, commit):
+    monkeypatch.setattr(kelso, "RELEASE", release)
+    monkeypatch.setattr(kelso, "INSTALLED_FROM", source)
+    monkeypatch.setattr(kelso, "INSTALLED_REF", ref)
+    monkeypatch.setattr(kelso, "INSTALLED_COMMIT", commit)
+
+  def shown():
+    compose = yaml.safe_load((kelso_env.run_root / APP / "compose.yml").read_text())
+    return compose["services"]["main"]["environment"]["KELSO"]
+
+  write_bundle(kelso_env, "1.0")
+  bundle = kelso_env.local_repo / f"{APP}.klso"
+  with (bundle / "manifest.toml").open("a") as f:
+    f.write(
+      'env = { KELSO = "${klso.version} ${klso.source} ${klso.channel} ${klso.commit}" }\n'
+    )
+  if "--dev" in load_first:
+    kelso_env.config.write_text("dev_mode = true\n" + kelso_env.config.read_text())
+
+  install("0.6", "https://git.example/kelso", "main", "a" * 40)
+  verb, *flags = load_first
+  loaded = kelso_env.run(verb, *flags, str(bundle) if flags else APP)
+  assert loaded.returncode == 0, loaded.stderr
+  first = f"0.6 https://git.example/kelso main {'a' * 40}"
+  assert shown() == first
+
+  install("0.7", None, None, None)
+  for verb in ("start", "stop", "start", "restart"):
+    ran = kelso_env.run(verb, APP)
+    assert ran.returncode == 0, ran.stderr
+    assert shown() == first
+
+  updated = kelso_env.run("update", APP)
+  assert updated.returncode == 0, updated.stderr
+  assert shown() == "0.7   "

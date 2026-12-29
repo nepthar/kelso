@@ -8,7 +8,6 @@ from typing import Any, Literal
 
 import yaml
 
-import kelso
 from kelso.lib import kproxy
 from kelso.lib.app_config import resolve_config, resolve_value, resolved_network_mode
 from kelso.lib.apps import AppID
@@ -227,6 +226,7 @@ class AppRunData:
   port_binds: tuple[str, ...] = ()
   route_specs: Mapping[str, AppRoute] = field(default_factory=dict)
   kelso_id: str = ""
+  loaded_by: Mapping[str, str] = field(default_factory=dict)
   run_group: str = DEFAULT_RUN_GROUP
 
   @property
@@ -651,10 +651,10 @@ def _env_substitutions(
     **{f"{ROUTE_KEY_PREFIX}{name}": url for name, url in data.route_urls.items()},
     f"{KLSO_KEY_PREFIX}domain": data.app_domain or "",
     f"{KLSO_KEY_PREFIX}kelso_id": data.kelso_id,
-    f"{KLSO_KEY_PREFIX}version": kelso.RELEASE,
-    f"{KLSO_KEY_PREFIX}channel": kelso.INSTALLED_REF or "",
-    f"{KLSO_KEY_PREFIX}commit": kelso.INSTALLED_COMMIT or "",
-    f"{KLSO_KEY_PREFIX}source": kelso.INSTALLED_FROM or "",
+    **{
+      f"{KLSO_KEY_PREFIX}{name}": data.loaded_by.get(name, "")
+      for name in ("version", "channel", "commit", "source")
+    },
     f"{KLSO_KEY_PREFIX}volumes": volumes,
     f"{KLSO_KEY_PREFIX}cmd": cmd,
     f"{KLSO_KEY_PREFIX}routes": routes,
@@ -886,6 +886,7 @@ def build_run_data(
     route_binds=route_binds,
     port_binds=port_binds,
     kelso_id=kelso_id,
+    loaded_by=store.get_meta("loaded_by") or {},
     run_group=resolved_run_group(spec, store),
   )
 

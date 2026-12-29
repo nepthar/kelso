@@ -12,7 +12,7 @@ This page covers the VPS and the tests you can run on it.
 
 On a dedicated Linux VPS with systemd 250 or newer, use the systemd command
 under **Settings → Relay**. It builds the commit of the kelso that
-started the gateway with Git and Go and installs `bouncer.service` using sudo. Allow TCP 80 and 443 and UDP 43010.
+loaded the gateway with Git and Go and installs `bouncer.service` using sudo. Allow TCP 80 and 443 and UDP 43010.
 Stop any other relay on those ports first.
 
 When Settings shows no command, because kelso was not installed from a git

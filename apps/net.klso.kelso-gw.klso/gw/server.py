@@ -59,7 +59,7 @@ class Config:
   instance_id: str = ""
   app_socket: str = ""
   app_id: str = ""
-  # Of the kelso that started this app. Empty when not installed from git.
+  # Of the kelso that loaded this app. Empty when not installed from git.
   kelso_source: str = ""
   kelso_commit: str = ""
   dev_mode: bool = False

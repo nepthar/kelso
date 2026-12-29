@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 
-import kelso
 from kelso.lib import kproxy
 from kelso.lib.apps import AppID
 from kelso.lib.config import PLACEHOLDER_DOMAIN
@@ -593,12 +592,7 @@ main = { port = "9000" }
   )
 
 
-@pytest.mark.parametrize("from_git", [True, False])
-def test_klso_references_in_env_become_runtime_context(tmp_path, monkeypatch, from_git):
-  source = ("https://git.example/kelso", "main", "a" * 40)
-  monkeypatch.setattr(kelso, "RELEASE", "0.6")
-  for name, value in zip(("FROM", "REF", "COMMIT"), source, strict=True):
-    monkeypatch.setattr(kelso, f"INSTALLED_{name}", value if from_git else None)
+def test_klso_references_in_env_become_runtime_context(tmp_path):
   spec = spec_of(
     tmp_path,
     """\
@@ -622,7 +616,6 @@ DOMAIN = "${klso.domain}"
 VOLS = "${klso.volumes}"
 CMD = "${klso.cmd}"
 ROUTES = "${klso.routes}"
-KELSO = "${klso.version} ${klso.source} ${klso.channel} ${klso.commit}"
 
 [run.main.routes]
 main = { port = "8080" }
@@ -636,7 +629,6 @@ main = { port = "8080" }
   assert env["VOLS"] == "data:/data"
   assert env["CMD"] == "/bin/sh -c exec sleep 1"
   assert env["ROUTES"] == "main:8080"
-  assert env["KELSO"] == " ".join(["0.6", *(source if from_git else ("", "", ""))])
   assert "KLSO_DOMAIN" not in env
   assert "KLSO_VOLUMES" not in env
   assert "KLSO_CMD" not in env
