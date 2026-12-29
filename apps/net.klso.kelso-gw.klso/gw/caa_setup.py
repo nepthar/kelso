@@ -46,14 +46,12 @@ class Plan(NamedTuple):
     return not (self.add or self.change or self.remove)
 
 
-def refusal(self_signed: bool, token: str, ca_problem: str) -> str:
-  match self_signed, bool(token), bool(ca_problem):
-    case True, _, _:
+def refusal(self_signed: bool, token: str) -> str:
+  match self_signed, bool(token):
+    case True, _:
       return "This gateway's certificates are self-signed, so there is no CA to name."
-    case _, False, _:
+    case _, False:
       return "This domain has no Cloudflare token. Add domain, with its name, sets one."
-    case _, _, True:
-      return ca_problem[0].upper() + ca_problem[1:] + "."
     case _:
       return ""
 

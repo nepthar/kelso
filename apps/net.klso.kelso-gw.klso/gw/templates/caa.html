@@ -39,10 +39,11 @@
   {% for r in plan.remove %}{{ row("Remove", "danger", r.record.says, r.why ~ " Another service may rely on it to renew its certificates.") }}{% endfor %}
   {% for r in plan.keep %}{{ row("Keep", "", r.says) }}{% endfor %}
 </tbody></table></div>
+{% if public_problem %}<p class="card-body">Public DNS could not be checked: {{ public_problem }}</p>{% endif %}
 {% if plan.done %}
 {% if public == "EXTRA" %}{{ universal_ssl() }}<p class="card-body muted">If you removed these in the last few minutes, public DNS may only be late.</p>
 {% elif public == "LATE" %}<p class="card-body">Public DNS does not answer with it yet. After a change that can take a few minutes.</p>
-{% elif public_problem %}<p class="card-body">Public DNS could not be checked: {{ public_problem }}</p>{% endif %}
+{% endif %}
 <div class="card-buttons"><a href="{{ back }}">Back to Domains</a></div>
 {% else %}
 {% if plan.add and node and node != plan.domain %}<p class="card-body">Now {{ plan.domain }} follows the CAA records at {{ node }}. This record takes their place for {{ plan.domain }} and the names under it. The ones at {{ node }} are not touched.</p>{% endif %}

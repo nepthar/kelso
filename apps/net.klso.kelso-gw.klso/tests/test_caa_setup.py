@@ -202,6 +202,20 @@ def test_what_public_dns_says_after_is_told_apart(
   assert want in done.text and never not in done.text
 
 
+def test_a_preview_asks_public_dns_only_for_what_it_shows(
+  ready, fake_cloudflare, fake_dns
+):
+  fake_dns.cname = {"example.com": "elsewhere.test."}
+  shown = check_page(ready, PAGE)
+  assert acts(shown) == ["Add"] and 'name="plan"' in shown.text
+  assert "is a CNAME to elsewhere.test" in shown.text
+  fake_cloudflare.put("example.com", OLD)
+  fake_dns.asked.clear()
+  shown = check_page(ready, PAGE)
+  assert acts(shown) == ["Change"] and "CNAME" not in shown.text
+  assert fake_dns.asked == []
+
+
 def test_a_failing_certificate_is_named_after_a_change(ready, fake_frontend, gateway):
   fake_frontend.certificates = [
     {"name": "example.com", "ready": False, "issuer": "", "not_after": "", "error": "x"}
@@ -277,3 +291,24 @@ def test_where_there_is_no_ca_account_or_token_it_says_why(
   assert refused.status_code == 400 and "self-signed" in refused.text
   assert PAGE not in admin.get("/admin/settings").text
   assert admin.get("/admin/domains/other.test/caa").status_code == 404
+
+
+def test_the_ca_is_asked_for_its_name_last_and_again_after_a_failure(gateway, ready):
+  asked, answers = [], [OSError("connection refused"), CA]
+
+  def identity(directory):
+    asked.append(directory)
+    answer = answers.pop(0)
+    if answer != CA:
+      raise answer
+    return answer
+
+  gateway.lookups._identity = identity
+  gateway.store.put_domain("example.com", "")
+  assert "has no Cloudflare token" in ready.get(PAGE).text and asked == []
+  gateway.store.put_domain("example.com", DNS_TOKEN)
+  refused = ready.get(PAGE)
+  assert refused.status_code == 400 and "connection refused" in refused.text
+  assert acts(check_page(ready, PAGE)) == ["Add"]
+  # Once known it is kept.
+  assert ready.get(PAGE).status_code == 200 and len(asked) == 2

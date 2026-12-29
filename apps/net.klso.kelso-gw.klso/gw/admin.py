@@ -1225,9 +1225,11 @@ def build_admin(gw) -> FastAPI:
         request, f"{name} is not one of this gateway's domains.", 404
       )
     status, token = gw.frontend.status or {}, store.domains[name]
-    issuer, account, problem = await gw.lookups.ca(status)
-    if why := caa_setup.refusal(bool(status.get("self_signed")), token, problem):
+    if why := caa_setup.refusal(bool(status.get("self_signed")), token):
       return page(why, 400)
+    issuer, account, problem = await gw.lookups.ca(status)
+    if problem:
+      return page(f"{problem[0].upper()}{problem[1:]}.", 400)
 
     client = gw.cloudflare(token)
     try:
@@ -1248,15 +1250,16 @@ def build_admin(gw) -> FastAPI:
       return page(str(e), 502)
 
     shown = {"plan": plan}
-    try:
-      node, records = await gw.lookups.public_caa(name)
-    except (Unread, Wrong) as e:
-      shown["public_problem"] = str(e)
-    else:
-      state, extra = caa_setup.public_state(
-        name, node, records, listed, issuer, account
-      )
-      shown |= {"public": state.name, "extra": extra, "node": node}
+    if step is caa_setup.Step.APPLY or plan.done or plan.add:
+      try:
+        node, records = await gw.lookups.public_caa(name)
+      except (Unread, Wrong) as e:
+        shown["public_problem"] = str(e)
+      else:
+        state, extra = caa_setup.public_state(
+          name, node, records, listed, issuer, account
+        )
+        shown |= {"public": state.name, "extra": extra, "node": node}
     match step:
       case caa_setup.Step.SHOW:
         return page(**shown)

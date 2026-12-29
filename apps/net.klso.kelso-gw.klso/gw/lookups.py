@@ -431,11 +431,15 @@ class Lookups:
         del self._due[question]
 
   async def ca(self, status: dict) -> tuple[str, str, str]:
-    """As _ca, asking for the CA's name when a relay has not had it asked yet."""
-    question = ("issuer", status.get("acme_directory"))
-    if not any(self._ca(status)[::2]):
-      self._found[question] = await self._answer(question)
-    return self._ca(status)
+    """As _ca, asking now for the CA's name unless it is known."""
+    issuer, account, problem = self._ca(status)
+    if issuer or not account:
+      return issuer, account, problem
+    question = ("issuer", status["acme_directory"])
+    answer = await self._answer(question)
+    if not answer["problem"]:
+      self._found[question] = answer
+    return answer.get("name", ""), account, answer["problem"]
 
   async def public_caa(self, name: str) -> tuple[str, list[Property]]:
     """climb, asked now and not kept."""

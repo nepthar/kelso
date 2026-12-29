@@ -85,6 +85,7 @@ class FakeDNS:
   def __init__(self):
     # Issue values by name; a string is why that name's servers do not answer.
     self.caa: dict[str, list[str] | str] = {}
+    self.cname: dict[str, str] = {}
     self.web: dict[str, list[str]] = {}
     self.lan: dict[str, list[str]] = {}
     self.asked: list[tuple[str, str]] = []
@@ -92,7 +93,9 @@ class FakeDNS:
   async def ask(self, node, kind):
     self.asked.append((node, kind))
     answer = dns.message.make_response(dns.message.make_query(node, kind))
-    if kind == "CAA":
+    if node in self.cname:
+      kind, records = "CNAME", [self.cname[node]]
+    elif kind == "CAA":
       found = self.caa.get(node, [])
       if isinstance(found, str):
         raise lookups.Unread(found)
