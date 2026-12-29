@@ -1168,10 +1168,9 @@ def test_a_burst_of_refused_tokens_stops_at_the_limit_whoever_hangs_up(gateway):
     return await asyncio.gather(*asks, return_exceptions=True)
 
   answers = asyncio.run(burst())
-  kinds = [type(a) for a in answers]
-  assert kinds[0] is asyncio.CancelledError and 0 in failed
+  assert isinstance(answers[0], asyncio.CancelledError) and 0 in failed
   assert len(failed) == len(probed) < 6 + check.AT_ONCE
-  assert kinds.count(check.TooMany) == 20 - len(probed)
+  assert sum(isinstance(a, check.TooMany) for a in answers) == 20 - len(probed)
 
 
 def test_only_so_many_questions_wait_for_a_probe(gateway):
@@ -1189,7 +1188,7 @@ def test_only_so_many_questions_wait_for_a_probe(gateway):
 
   answers = asyncio.run(flood())
   assert answers.count(True) == check.WAITING
-  assert [type(a) for a in answers].count(check.Busy) == 5
+  assert sum(isinstance(a, check.Busy) for a in answers) == 5
 
 
 def test_a_token_too_long_to_be_one_is_not_asked_about(gateway, visitor):
@@ -1341,11 +1340,8 @@ def test_a_check_waiting_its_turn_meets_a_lockdown_reached_meanwhile():
       return_exceptions=True,
     )
 
-  match asyncio.run(both()):
-    case [(0, None), limits.LockedDown()]:
-      pass
-    case answers:
-      pytest.fail(repr(answers))
+  first, second = asyncio.run(both())
+  assert first == (0, None) and isinstance(second, limits.LockedDown)
 
 
 def test_forward_auth_hardening_paused_admin_cookie_trailing_dot_and_fragment(

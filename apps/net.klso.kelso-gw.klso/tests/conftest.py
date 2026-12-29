@@ -97,9 +97,8 @@ class FakeDNS:
       kind, records = "CNAME", [self.cname[node]]
     elif kind == "CAA":
       found = self.caa.get(node, [])
-      match found:
-        case str():
-          raise lookups.Unread(found)
+      if isinstance(found, str):
+        raise lookups.Unread(found)
       records = [f"0 issue {json.dumps(value)}" for value in found]
     else:
       records = [a for a in self.web.get(node, []) if (":" in a) == (kind == "AAAA")]

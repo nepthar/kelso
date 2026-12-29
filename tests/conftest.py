@@ -329,11 +329,9 @@ class GitStub:
     reply = self.replies[max(matches, key=len)] if matches else ""
     if callable(reply):
       reply = reply(Path(cwd) if cwd else Path.cwd())
-    match reply:
-      case Exception():
-        return subprocess.CompletedProcess(argv, 1, "", str(reply))
-      case _:
-        return subprocess.CompletedProcess(argv, 0, reply or "", "")
+    if isinstance(reply, Exception):
+      return subprocess.CompletedProcess(argv, 1, "", str(reply))
+    return subprocess.CompletedProcess(argv, 0, reply or "", "")
 
 
 @pytest.fixture(autouse=True)

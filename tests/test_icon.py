@@ -313,10 +313,8 @@ def test_a_failed_write_leaves_no_temp_file(probe, monkeypatch):
 
 def test_no_proxy_is_asked_instead_of_the_app():
   # The default ProxyHandler, which reads http_proxy and the system's, is left out.
-  for handler in icon._opener.handlers:
-    match handler:
-      case urllib.request.ProxyHandler():
-        pytest.fail(repr(handler))
+  handlers = icon._opener.handlers
+  assert not any(isinstance(h, urllib.request.ProxyHandler) for h in handlers)
 
 
 def test_an_error_answer_is_an_answer_and_no_connection_is_not(monkeypatch):

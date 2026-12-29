@@ -431,13 +431,12 @@ def test_documented_gateway_provider_config_constructs(tmp_path):
     secrets={"npm.password": "test-password"},
   )
 
-  match get_gateway_provider(ctx, "web"):
-    case NginxProxyManagerGatewayProvider() as provider:
-      assert provider.email == "admin@example.com"
-      assert provider.route_address == "192.168.1.10"
-      assert provider.kelso_domain == "home.example"
-    case other:
-      pytest.fail(repr(other))
+  provider = get_gateway_provider(ctx, "web")
+
+  assert isinstance(provider, NginxProxyManagerGatewayProvider)
+  assert provider.email == "admin@example.com"
+  assert provider.route_address == "192.168.1.10"
+  assert provider.kelso_domain == "home.example"
 
 
 def test_register_route_requires_wildcard_certificate():
@@ -619,15 +618,14 @@ def _own_resource(**extra):
 
 
 def test_pangolin_config_constructs(tmp_path):
-  match get_gateway_provider(_pangolin_ctx(tmp_path, PANGOLIN_ARGS), "web"):
-    case PangolinGatewayProvider() as provider:
-      assert provider.org_id == "acme"
-      assert provider.site == SITE
-      assert provider.route_address == "192.168.1.10"
-      assert provider.kelso_domain == "home.example"
-      assert provider.shared_policy is None
-    case other:
-      pytest.fail(repr(other))
+  provider = get_gateway_provider(_pangolin_ctx(tmp_path, PANGOLIN_ARGS), "web")
+
+  assert isinstance(provider, PangolinGatewayProvider)
+  assert provider.org_id == "acme"
+  assert provider.site == SITE
+  assert provider.route_address == "192.168.1.10"
+  assert provider.kelso_domain == "home.example"
+  assert provider.shared_policy is None
 
 
 def test_pangolin_config_passes_shared_policy(tmp_path):
@@ -1230,13 +1228,12 @@ def test_documented_cloudflare_config_constructs(tmp_path):
     secrets={"cf.api_token": "cf-token"},
   )
 
-  match get_gateway_provider(ctx, "cf"):
-    case CloudflareTunnelGatewayProvider() as provider:
-      assert provider.tunnel_id == TUNNEL
-      assert provider.route_address == "192.168.1.10"
-      assert provider.kelso_domain == "home.example"
-    case other:
-      pytest.fail(repr(other))
+  provider = get_gateway_provider(ctx, "cf")
+
+  assert isinstance(provider, CloudflareTunnelGatewayProvider)
+  assert provider.tunnel_id == TUNNEL
+  assert provider.route_address == "192.168.1.10"
+  assert provider.kelso_domain == "home.example"
 
 
 def test_cloudflare_register_adds_ingress_rule_and_proxied_cname():

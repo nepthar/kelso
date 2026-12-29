@@ -884,7 +884,7 @@ def test_requests_at_once_share_one_ask_for_headers(gateway):
   ] * 3
   assert len(asks) == 1
   failed = asyncio.run(three("nobody"))
-  assert [type(e) for e in failed] == [RuntimeError] * 3 and len(asks) == 2
+  assert all(isinstance(e, RuntimeError) for e in failed) and len(asks) == 2
   asyncio.run(three("nobody"))
   assert len(asks) == 3
 
