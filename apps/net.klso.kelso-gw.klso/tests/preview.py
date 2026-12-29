@@ -278,7 +278,7 @@ for ago, kind, address, app, outcome in [
     int(now - ago),
   )
 for ago, person, app_account, problem in [
-  (70, "carol", "carol2", apps.Refused("Jellyfin has no user named carol2", True)),
+  (70, "carol", "carol2", apps.Refused("Jellyfin has no user named carol2")),
   (90, "alice", "alice", apps.Refused("alice is disabled in Jellyfin")),
   (120, "bob", "bob", RuntimeError("Quick Connect is off; turn it on in Jellyfin")),
 ]:

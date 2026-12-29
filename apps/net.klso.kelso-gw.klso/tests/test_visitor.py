@@ -144,8 +144,12 @@ def test_kelsod_refusing_a_sign_in_is_a_refusal_not_a_failure(
   assert refused.status_code == 403 and "Could not sign you in." in refused.text
   assert "no such account" not in refused.text
   # Asking again adds no rows, and pushes nothing else out of the log.
-  saved = [r["kind"] for r in gateway.store.recent_sign_ins()]
-  assert saved.count("app_account") == 1 and "admin" in saved
+  saved = {r["kind"]: r["reason"] for r in gateway.store.recent_sign_ins()}
+  assert saved["app_account"] is None and "admin" in saved
+  assert (
+    len(gateway.store.q("SELECT * FROM sign_in_attempts WHERE kind = 'app_account'"))
+    == 1
+  )
   gateway.metrics._auth_log = None
   page = " ".join(admin.get("/admin/status/now").text.split())
   assert "mealie rejected signing in kitchen as user <code>family</code>" in page

@@ -171,9 +171,9 @@ class Metrics:
   def app_refusal(self, problem, address, app, host, name, app_account) -> None:
     match problem:
       case apps.Refused():
-        outcome = "denied"
+        outcome, reason = "denied", None
       case _:
-        outcome = "error"
+        outcome, reason = "error", str(problem)[:REASON_LENGTH]
     row = dict(
       t=int(time.time()),
       kind="app_account",
@@ -184,7 +184,7 @@ class Metrics:
       http_status=None,
       host=host,
       app_account=app_account,
-      reason=str(problem)[:REASON_LENGTH],
+      reason=reason,
     )
     same = ("kind", "app", "host", "name", "app_account")
     log = self.auth_log()

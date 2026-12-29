@@ -103,7 +103,7 @@
       {% elif a.outcome == "refused" %}{{ status("Throttled", "warning") }}
       {% elif a.outcome == "blocked" %}{{ status("Gateway blocked", "warning") }}
       {% elif a.outcome == "redirect" %}{{ status("Redirected", "warning") }}
-      {% elif a.kind == "app_account" and a.outcome != "error" %}{{ status("Refused", "danger") }}
+      {% elif a.outcome == "denied" %}{{ status("Refused", "danger") }}
       {% elif a.outcome == "error" %}{{ status("Error", "danger") }}
       {% else %}{{ status("Failed", "danger") }}{% endif %}
       {% if a.http_status %}<span class="mono muted">{{ a.http_status }}</span>{% endif %}
