@@ -395,9 +395,10 @@ The gateway records the client address, app, hostname and status without inspect
 credentials.
 
 When an app does not take the account the gateway signs someone in as, the Auth
-Log names the person, the app, the app account and why. It says the account
-doesn't exist only if the app itself said so, as Jellyfin does; otherwise it
-gives the app's own words. The person sees only "Could not sign you in." Each
+Log names the app, the person and the app account, as in "Jellyfin rejected
+signing in Carol as user `carol2`". The app's own words are in the gateway's
+log. A sign-in that failed, such as a timeout, is shown with its reason. The
+person sees only "Could not sign you in." Each
 person, hostname and app account has one such entry, moved up when it happens
 again. An app that takes its account in a header is not asked, so the gateway
 cannot tell when it does not know the name.

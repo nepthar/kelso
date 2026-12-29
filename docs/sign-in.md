@@ -93,15 +93,13 @@ Three results carry no parts:
   are.
 - **`{"refused": "plain English"}`** is a no that asking again will not
   change. The gateway tells the visitor they are unauthorized, not that
-  something broke. Add `"unknown_account": true` only when the app itself says
-  it has no account by that name, not when it is disabled or could not be
-  looked up: the gateway then tells its operator the account doesn't exist.
+  something broke.
 - **`{"error": "plain English"}`** is a failure: an HTTP error status on the
   socket, or a non-zero exit from a command with the reason as the last line
   of its stderr.
 
-The text of a `refused` or an `error` reaches the gateway's log and its
-operator's Auth Log, never the visitor. Keep secrets out of it.
+The text of a `refused` or an `error` reaches the gateway's log, and an
+`error`'s its operator's Auth Log, never the visitor. Keep secrets out of it.
 
 A result that needs a part the request's `accepts` does not list is an error,
 never a smaller result: dropping `local_storage`, say, would leave a visitor

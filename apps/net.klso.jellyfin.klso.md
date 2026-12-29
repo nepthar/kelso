@@ -196,7 +196,7 @@ def start(asked):
   device, name = asked["app_session_id"], asked["app_account"]
   users = [u for u in call("GET", "/Users") if u["Name"].lower() == name.lower()]
   if not users:
-    return {"refused": f"Jellyfin has no user named {name}", "unknown_account": True}
+    return {"refused": f"Jellyfin has no user named {name}"}
   if users[0]["Policy"]["IsDisabled"]:
     return {"refused": f"{name} is disabled in Jellyfin"}
   end(device)

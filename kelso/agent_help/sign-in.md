@@ -107,9 +107,8 @@ that reads one JSON request on stdin and prints one JSON result
 - `start`: sign in to the app over its own API as `app_account`, as a new app
   session named by `app_session_id`, replacing any app session already under
   that id. Print the cookies or `local_storage` keys the app's web client
-  would have written, and `"session": true`. If the app has no such account,
-  print `{"refused": "<why>", "unknown_account": true}`; for any other no, such
-  as a disabled account, `{"refused": "<why>"}`. The gateway's operator reads it.
+  would have written, and `"session": true`. If the app won't take the account,
+  print `{"refused": "<why>"}`.
 - `end`: end the app session with that `app_session_id`, and print `{}`.
 
 Then `[sign_in.<route>] kind = "session"` and `[sign_in.<route>.commands] session = "<its [commands] name>"` (plus optional `accounts = "<command>"` to list one username per line on stdout).

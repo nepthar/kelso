@@ -147,10 +147,8 @@ def test_kelsod_refusing_a_sign_in_is_a_refusal_not_a_failure(
   assert saved.count("app_account") == 1 and "admin" in saved
   gateway.metrics._auth_log = None
   page = " ".join(admin.get("/admin/status/now").text.split())
-  assert (
-    "kitchen tried to open mealie as <code>family</code>, but mealie refused" in page
-  )
-  assert "the account: no such account" in page and "exist" not in page
+  assert "mealie rejected signing in kitchen as user <code>family</code>" in page
+  assert "no such account" not in page
 
 
 def test_an_unclear_address_is_refused_before_its_host_is_looked_up(visitor):

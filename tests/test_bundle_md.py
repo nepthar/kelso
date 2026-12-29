@@ -234,10 +234,7 @@ def test_the_jellyfin_bundle_leaves_its_client_sign_in_open():
   "name, answer",
   [
     ("Carol", {"refused": "Carol is disabled in Jellyfin"}),
-    (
-      "carol2",
-      {"refused": "Jellyfin has no user named carol2", "unknown_account": True},
-    ),
+    ("carol2", {"refused": "Jellyfin has no user named carol2"}),
   ],
 )
 def test_the_jellyfin_bundle_tells_a_disabled_account_from_none(tmp_path, name, answer):

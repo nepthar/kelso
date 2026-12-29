@@ -329,10 +329,7 @@ class RouteCache:
 
 
 class Refused(RuntimeError):
-  def __init__(self, reason: str, unknown_account: bool = False):
-    super().__init__(reason)
-    # The app itself said it has no such account.
-    self.unknown_account = unknown_account
+  pass
 
 
 class _UnixConnection(http.client.HTTPConnection):
@@ -528,7 +525,7 @@ class Kelsod:
     cleared = self._cleared
     result = await asyncio.to_thread(self._ask, request, address)
     if "refused" in result:
-      raise Refused(result["refused"], result.get("unknown_account") is True)
+      raise Refused(result["refused"])
     _checked(result, accepts).setdefault("headers", {})
     if not result.get("session") and cleared == self._cleared:
       self.sign_in_cache[key] = result

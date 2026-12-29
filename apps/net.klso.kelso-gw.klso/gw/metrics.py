@@ -24,7 +24,7 @@ KINDS = {
   # A login at the app itself.
   "app": OUTCOMES + ("blocked", "error", "redirect"),
   # The gateway signing a visitor in to an app: only what went wrong.
-  "app_account": ("no_account", "denied", "error"),
+  "app_account": ("denied", "error"),
 }
 REASON_LENGTH = 300
 # Throttled sign-ins that belong to no app.
@@ -170,8 +170,6 @@ class Metrics:
   # page that keeps asking would otherwise fill the log.
   def app_refusal(self, problem, address, app, host, name, app_account) -> None:
     match problem:
-      case apps.Refused(unknown_account=True):
-        outcome = "no_account"
       case apps.Refused():
         outcome = "denied"
       case _:
