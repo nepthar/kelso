@@ -5,6 +5,7 @@ import time
 import db
 import pytest
 from conftest import (
+  add_account,
   add_mealie,
   add_wiki,
   grant_account,
@@ -28,8 +29,7 @@ HEADERS = {"origin": AUTH, "x-forwarded-for": "10.0.0.9"}
 
 def add_johnny(gw, app_account="steve"):
   add_mealie(gw)
-  asyncio.run(gw.store.add_domain_account("johnny", "Johnny", PASSWORD))
-  uid = asyncio.run(gw.store.check_domain_account("johnny", PASSWORD))["id"]
+  uid = add_account(gw.store, "johnny", "Johnny", PASSWORD)
   if app_account is not False:
     grant_account(gw.policy, MEALIE, "mealie.example.com", uid, app_account)
   return uid
@@ -109,7 +109,7 @@ def test_a_grant_signs_the_visitor_in_to_the_app_as_its_account(gateway, visitor
 
 def test_without_a_grant_a_domain_sign_in_is_unauthorized(gateway, visitor):
   uid = add_johnny(gateway, app_account=False)
-  other = asyncio.run(gateway.store.add_domain_account("other", "", PASSWORD))
+  other = add_account(gateway.store, "other", "", PASSWORD)
   grant_account(gateway.policy, MEALIE, MEALIE_HOST, other)
   ret = f"https://{MEALIE_HOST}/"
   refused = sign_in(visitor, app=MEALIE, **{"return": ret})
@@ -143,7 +143,7 @@ def test_wrong_passwords_are_limited(gateway, visitor):
 
 def test_wrong_passwords_limit_their_address_on_every_account(gateway, visitor):
   add_johnny(gateway)
-  asyncio.run(gateway.store.add_domain_account("maria", "Maria", PASSWORD))
+  add_account(gateway.store, "maria", "Maria", PASSWORD)
   for name in ("nobody", "someone-else", "johnny"):
     assert sign_in(visitor, username=name, password="wrong").status_code == 401
   assert sign_in(visitor, username="maria").status_code == 429
@@ -183,13 +183,9 @@ def test_a_domain_account_ends_its_other_browser_but_not_someone_elses(
   gateway, visitor
 ):
   uid = add_johnny(gateway)
-  asyncio.run(gateway.store.add_domain_account("maria", "", PASSWORD))
+  maria = add_account(gateway.store, "maria", "", PASSWORD)
   _, phone = gateway.store.new_visitor_session("10.0.0.7", "Firefox/1", uid)
-  _, hers = gateway.store.new_visitor_session(
-    "10.0.0.8",
-    "Firefox/1",
-    asyncio.run(gateway.store.check_domain_account("maria", PASSWORD))["id"],
-  )
+  _, hers = gateway.store.new_visitor_session("10.0.0.8", "Firefox/1", maria)
   sign_in(visitor)
   post(visitor, f"/own/sessions/{hers}/end")
   post(visitor, f"/own/sessions/{phone}/end")
@@ -552,7 +548,7 @@ def test_an_admins_reset_outlives_a_change_the_visitor_had_begun(
   gateway, visitor, monkeypatch
 ):
   store = gateway.store
-  aid = asyncio.run(store.add_domain_account("jo", "Jo", PASSWORD))
+  aid = add_account(store, "jo", "Jo", PASSWORD)
   assert post(visitor, "/domain-sign-in", username="jo", password=PASSWORD).is_redirect
   hashed, reset = db._hash, []
 
@@ -594,7 +590,7 @@ def test_admin_takes_only_an_account_the_app_can_be_told(
     sign_in,
     "kelso",
   )
-  uid = asyncio.run(gateway.store.add_domain_account("jo", "Jo", PASSWORD))
+  uid = add_account(gateway.store, "jo", "Jo", PASSWORD)
   grant = grant_body("a.example.com", uid, "any", "user", app="net.klso.a")
   sent = admin.post("/api/grants", json=grant | {"app_account": app_account})
   assert sent.status_code == status

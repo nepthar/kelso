@@ -13,6 +13,7 @@ import web
 from conftest import (
   LAN,
   MEALIE_SIGN_IN,
+  add_account,
   add_mealie,
   add_wiki,
   assert_our_cookie,
@@ -36,7 +37,7 @@ PASSWORD = "long enough"
 
 def setup_mealie(gw, app_account="family"):
   add_mealie(gw)
-  uid = asyncio.run(gw.store.add_domain_account("kitchen", "Kitchen", PASSWORD))
+  uid = add_account(gw.store, "kitchen", "Kitchen", PASSWORD)
   grant_account(gw.policy, "net.klso.mealie", "mealie.example.com", uid, app_account)
   return uid
 
@@ -173,7 +174,7 @@ def test_second_app_needs_its_own_grant(gateway, visitor):
   # No account has the wiki at all, so there is no sign-in to send them to.
   page = forward_auth(visitor, WIKI_HOST, f"__Host-kelso_gw_host={token}")
   assert page.status_code == 403 and "Access denied." in page.text
-  other = asyncio.run(gateway.store.add_domain_account("maria", "", "long enough"))
+  other = add_account(gateway.store, "maria", "", "long enough")
   grant_account(gateway.policy, "net.klso.wiki", WIKI_HOST, other, None)
   start = forward_auth(visitor, WIKI_HOST, f"__Host-kelso_gw_host={token}")
   assert start.status_code == 302
@@ -1404,7 +1405,7 @@ def test_a_domain_account_changed_during_its_check_is_refused(
   gateway, monkeypatch, change
 ):
   store = gateway.store
-  aid = asyncio.run(store.add_domain_account("jo", "Jo", "old password"))
+  aid = add_account(store, "jo", "Jo", "old password")
 
   async def meanwhile():
     if change == "password":
@@ -1487,7 +1488,7 @@ def test_private_jellyfin_login_requires_a_grant(gateway, visitor):
     {"login_paths": [path.lower()]},
     "kelso",
   )
-  aid = asyncio.run(store.add_domain_account("john", "John", PASSWORD))
+  aid = add_account(store, "john", "John", PASSWORD)
   grant_account(gateway.policy, app, host, aid, scope="internet")
   assert ask_for(visitor, path, host=host, accept="text/html").status_code == 403
   assert ask_for(visitor, path, host=host, **INTERNET).status_code == 401

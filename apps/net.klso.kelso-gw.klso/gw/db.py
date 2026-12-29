@@ -54,6 +54,8 @@ UNLINKED = (
 
 RESERVED_TOKEN_NAMES = {"kelso", "admin"}
 THIS_HOST = "this host"
+# An account's salt and hash when nothing typed may match.
+NO_PASSWORD = (b"", b"")
 
 
 class Scope(StrEnum):
@@ -437,15 +439,14 @@ class Store:
       aid,
     )
 
-  async def add_domain_account(self, username, name, password=None):
-    """No password: no one can sign in to it until a link sets one."""
-    salt, hashed = (b"", b"") if password is None else await _hash(password)
+  def add_domain_account(self, username, name):
+    """No one can sign in to it until a password is set."""
     if self.one("SELECT 1 FROM domain_accounts WHERE username = ?", username):
       raise ValueError(f"There is already a domain account named {username}.")
     cur = self._conn.execute(
       "INSERT INTO domain_accounts (username, name, salt, hash, created)"
       " VALUES (?, ?, ?, ?, ?)",
-      (username, name, salt, hashed, time.time()),
+      (username, name, *NO_PASSWORD, time.time()),
     )
     self.grants_version += 1
     return cur.lastrowid

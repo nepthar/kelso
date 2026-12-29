@@ -21,7 +21,14 @@ import frontend  # noqa: E402
 import rules  # noqa: E402
 import uvicorn  # noqa: E402
 import web  # noqa: E402
-from conftest import FakeDNS, FakeFrontend, grant_account, look, set_network  # noqa: E402
+from conftest import (  # noqa: E402
+  FakeDNS,
+  FakeFrontend,
+  add_account,
+  grant_account,
+  look,
+  set_network,
+)
 from fastapi import Request  # noqa: E402
 from fastapi.responses import RedirectResponse  # noqa: E402
 from server import Config, Gateway  # noqa: E402
@@ -175,17 +182,11 @@ store.set_setting("internet_off", "")
 store.set_setting("relay_address", "relay.example.net:43010")
 store.add_connector("cloudflare")
 
-asyncio.run(store.add_domain_account("johnny", "Johnny Parker", "preview-password"))
-asyncio.run(store.add_domain_account("maria", "", "preview-password"))
-asyncio.run(store.add_domain_account("grandpa", "Grandpa Joe", "preview-password"))
-johnny, maria = (
-  asyncio.run(store.check_domain_account(n, "preview-password"))["id"]
-  for n in ("johnny", "maria")
-)
+johnny = add_account(store, "johnny", "Johnny Parker", "preview-password")
+maria = add_account(store, "maria", "", "preview-password")
+grandpa = add_account(store, "grandpa", "Grandpa Joe", "preview-password")
 store.set_profile(johnny, "Johnny Parker", "johnny@example.com")
-store.set_active(
-  asyncio.run(store.check_domain_account("grandpa", "preview-password"))["id"], False
-)
+store.set_active(grandpa, False)
 grant_account(gw.policy, "net.klso.mealie", "mealie.example.com", johnny, "steve")
 grant_account(
   gw.policy, "net.klso.mealie", "mealie.example.com", johnny, "family", scope="lan"
@@ -208,7 +209,7 @@ grant_account(
 )
 grant_account(gw.policy, "net.klso.mealie", "mealie.example.com", maria, "family")
 for username, scope in (("alice", "any"), ("bob", "lan"), ("carol", "lan")):
-  person = asyncio.run(store.add_domain_account(username, "", username + "-pa55word!"))
+  person = add_account(store, username, "", username + "-pa55word!")
   grant_account(gw.policy, "net.klso.mealie", "mealie.example.com", person, scope=scope)
 grant_account(
   gw.policy, "sh.parker.notes", "notes.example.com", maria, None, scope="lan"

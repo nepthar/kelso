@@ -273,6 +273,12 @@ def gateway(tmp_path, fake_frontend, fake_dns):
   gw.close()
 
 
+def add_account(store, username, name, password) -> int:
+  aid = store.add_domain_account(username, name)
+  asyncio.run(store.set_password(aid, password))
+  return aid
+
+
 def _set_grant(policy, g: Grant | None, app, host, account, scope):
   """Puts `g` in place of the visitor's grant for the host and scope, if any.
   None removes it."""

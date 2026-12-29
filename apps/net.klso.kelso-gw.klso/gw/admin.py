@@ -997,7 +997,7 @@ def build_admin(gw) -> FastAPI:
         raise ValueError(
           "A username is up to 32 lowercase letters, digits, dots, dashes or _."
         )
-      aid = await store.add_domain_account(username, name[:100])
+      aid = store.add_domain_account(username, name[:100])
     except ValueError as e:
       form = {"username": username, "name": name}
       return _domain_accounts_page(request, str(e), 400, add=form)

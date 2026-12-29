@@ -15,6 +15,7 @@ from conftest import (
   GOOD_CAA,
   KELSO_COMMIT,
   MEALIE_SIGN_IN,
+  add_account,
   add_mealie,
   add_wiki,
   anyone_grants,
@@ -555,7 +556,7 @@ def test_admin_refuses_a_bad_route_and_keeps_kelso_routes(gateway, admin):
     },
   ):
     assert admin.post("/admin/routes", data=bad).status_code == 400
-  uid = asyncio.run(gateway.store.add_domain_account("jo", "Jo", "long enough"))
+  uid = add_account(gateway.store, "jo", "Jo", "long enough")
   grant_account(gateway.policy, "net.klso.mealie", "mealie.example.com", uid, None)
   page = admin.get("/admin/apps").text
   assert "/admin/routes/delete" not in page
@@ -850,7 +851,7 @@ def test_only_the_admin_sees_why_no_one_can_get_in(gateway, admin, visitor):
   assert "no one can get in" in admin.get("/admin/apps").text
   page = forward_auth(visitor, MEALIE_HOST)
   assert page.status_code == 403 and "Access denied." in page.text
-  aid = asyncio.run(gateway.store.add_domain_account("johnny", "", "long enough"))
+  aid = add_account(gateway.store, "johnny", "", "long enough")
   grant_account(gateway.policy, "net.klso.mealie", "mealie.example.com", aid, None)
   assert "no one can get in" not in admin.get("/admin/apps").text
   page = visitor.get(forward_auth(visitor, MEALIE_HOST).headers["location"])
