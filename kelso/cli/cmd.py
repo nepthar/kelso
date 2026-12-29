@@ -3,7 +3,7 @@ import argparse
 from tabulate import tabulate
 
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import run_command
+from kelso.operations.run import run_command
 
 
 def register(subparsers) -> None:

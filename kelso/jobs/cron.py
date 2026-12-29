@@ -1,7 +1,7 @@
 from kelso.jobs.job import Job, logger
 from kelso.lib.activity import BY_CRON
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.cron import tick
+from kelso.operations.cron import tick
 
 
 class CronTickJob(Job):

@@ -10,7 +10,7 @@ from kelso.jobs.runner import BUILTINS, JOBS
 from kelso.lib.activity import BY_CLI
 from kelso.lib.config_edit import add_host_volume, remove_host_volume, set_host_volume
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.recover import held_apps, purge
+from kelso.operations.recover import held_apps, purge
 
 
 def register(subparsers) -> None:

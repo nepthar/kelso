@@ -7,11 +7,11 @@ from kelso.lib.apps import AppID
 from kelso.lib.backup import DEV_BACKUP_NOTE
 from kelso.lib.bundle import is_pathlike, load_bundle
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import load_source, load_target, reload_app
-from kelso.lib.lifecycle.load import refuse_dev_load
 from kelso.lib.receipt import location_receipt
 from kelso.lib.run_layout import AppRunData
 from kelso.lib.spec import AppSpec
+from kelso.operations.load import load_source, load_target, refuse_dev_load
+from kelso.operations.run import reload_app
 
 
 def register(subparsers) -> None:

@@ -30,7 +30,7 @@ class AppID(str):
     return self.parts[-1]
 
 
-def record_app_action(verb: str, app_id: AppID, ctx: KelsoCtx, **meta: str) -> None:
+def record_app_status(verb: str, app_id: AppID, ctx: KelsoCtx, **meta: str) -> None:
   ctx.activity_log.write(
     f"apps/{app_id}/status", json.dumps({"verb": verb, **meta}, separators=(",", ":"))
   )

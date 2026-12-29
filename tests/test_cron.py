@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from filelock import FileLock
 
-import kelso.lib.lifecycle.run
+import kelso.operations.run
 from kelso.cli.cron import in_words
 from kelso.daemon.api import create_app
 from kelso.jobs import JobRunner
@@ -14,7 +14,7 @@ from kelso.lib.config import load_config
 from kelso.lib.cronexpr import CronSchedule, describe
 from kelso.lib.docker import DockerTimeout
 from kelso.lib.kelso import KelsoCtx, write_lock_holder
-from kelso.lib.lifecycle.cron import cron_lock_path
+from kelso.operations.cron import cron_lock_path
 
 APP = "cron-demo"
 
@@ -340,7 +340,7 @@ def test_enabling_and_disabling_over_the_api(kelso_env):
 
 def still_running(monkeypatch) -> list:
   waited = []
-  real = kelso.lib.lifecycle.run.docker_run_command
+  real = kelso.operations.run.docker_run_command
 
   def docker(args, **kwargs):
     if args[:2] not in (["compose", "exec"], ["compose", "run"]):
@@ -348,7 +348,7 @@ def still_running(monkeypatch) -> list:
     waited.append(kwargs.get("timeout"))
     raise DockerTimeout(f"docker {' '.join(args)} was still running")
 
-  monkeypatch.setattr(kelso.lib.lifecycle.run, "docker_run_command", docker)
+  monkeypatch.setattr(kelso.operations.run, "docker_run_command", docker)
   return waited
 
 

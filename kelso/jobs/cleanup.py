@@ -1,7 +1,8 @@
 from kelso.jobs.job import Job, logger
+from kelso.lib.cleanup import TEMP_AND_LOGS, UNUSED, cleanup_plan
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import TEMP_AND_LOGS, UNUSED, cleanup, cleanup_plan
 from kelso.lib.util import fmt_size
+from kelso.operations.cleanup import cleanup
 
 
 class CleanupJob(Job):

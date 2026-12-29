@@ -7,8 +7,8 @@ from pathlib import Path
 
 from kelso.lib.activity import ERROR, OK, begin_run, finish_run
 from kelso.lib.apps import AppID
+from kelso.lib.compose import compose_env
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.run import compose_env
 from kelso.lib.run_layout import unit_commands
 from kelso.lib.spec import AppCommand
 

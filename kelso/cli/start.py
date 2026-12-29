@@ -6,11 +6,11 @@ from kelso.cli.load import refuse_dev_by_id, review
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import load_bundle
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import LoadTarget, load_target, start
-from kelso.lib.lifecycle.load import refuse_dev_load
-from kelso.lib.lifecycle.updown import DEFAULT_WAIT, ensure_ready
 from kelso.lib.receipt import location_receipt
 from kelso.lib.spec import AppSpec
+from kelso.operations.load import LoadTarget, load_target, refuse_dev_load
+from kelso.operations.run import start
+from kelso.operations.updown import DEFAULT_WAIT, ensure_ready
 
 logger = logging.getLogger("kelso.cli")
 

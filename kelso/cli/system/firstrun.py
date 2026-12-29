@@ -18,10 +18,10 @@ from urllib.parse import parse_qs, urlsplit
 
 from kelso.lib.config import Config
 from kelso.lib.configflow import ConfigResponse
-from kelso.lib.configflow.app import apply_app_config
 from kelso.lib.describe import describe
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.run_layout import load_run_data
+from kelso.operations.config import apply_app_config
 
 WEB_UI = "kelso-ui"
 MIN_PASSWORD = 8

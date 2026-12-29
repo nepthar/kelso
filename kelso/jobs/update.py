@@ -1,6 +1,6 @@
 from kelso.jobs.job import Job, logger
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import update
+from kelso.operations.update import update
 
 
 class UpdateJob(Job):

@@ -19,8 +19,8 @@ from kelso.lib.activity import BY_KELSOD
 from kelso.lib.config import Config, load_config
 from kelso.lib.doctor import tool_problems
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import updown
 from kelso.lib.util import refuse_root
+from kelso.operations import updown
 
 logger = logging.getLogger("kelsod")
 

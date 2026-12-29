@@ -27,14 +27,14 @@ from kelso.lib.configflow.app import (
   ROUTE_PREFIX,
   VOLUME_PREFIX,
   app_config_request,
-  apply_app_config,
 )
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.load import resolve_target
 from kelso.lib.observations import observe
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import AppStore
 from kelso.lib.views import config_request_view
+from kelso.operations.config import apply_app_config
+from kelso.operations.load import resolve_target
 
 logger = logging.getLogger("kelso.cli")
 

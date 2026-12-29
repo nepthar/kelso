@@ -13,6 +13,7 @@ from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.repo import USAGE
 from kelso.lib.util import fmt_size
+from kelso.operations import repo as repo_ops
 
 logger = logging.getLogger("kelso.cli")
 
@@ -41,7 +42,7 @@ def register(subparsers) -> None:
 
 
 def _add(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  result = repo_lib.add(ctx, args.location, name=args.name)
+  result = repo_ops.add(ctx, args.location, name=args.name)
   print(f"Added repo {result.repo.name} -> {result.repo.describe()}")
   if result.mirrored is not None:
     done = result.mirrored
@@ -53,7 +54,7 @@ def _add(args: argparse.Namespace, ctx: KelsoCtx) -> None:
 
 
 def _update(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  results = repo_lib.update(ctx, args.name)
+  results = repo_ops.update(ctx, args.name)
   if not results:
     print("No mirrored repos to update.")
     return
@@ -69,7 +70,7 @@ def _update(args: argparse.Namespace, ctx: KelsoCtx) -> None:
 
 
 def _remove(args: argparse.Namespace, ctx: KelsoCtx) -> None:
-  result = repo_lib.remove(ctx, args.name)
+  result = repo_ops.remove(ctx, args.name)
   if result.bound:
     logger.warning(
       f"These apps were loaded from {result.name}: {', '.join(result.bound)}.\n"

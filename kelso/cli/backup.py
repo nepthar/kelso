@@ -6,8 +6,9 @@ from kelso.lib import backup as backups_lib
 from kelso.lib.apps import AppID
 from kelso.lib.backup import MANUAL, Backup
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import find_backup
 from kelso.lib.util import fmt_size
+from kelso.operations import backup as backup_ops
+from kelso.operations.restore import find_backup
 
 FIRST_BACKUP = """\
 
@@ -111,7 +112,7 @@ def run_status(args: argparse.Namespace, ctx: KelsoCtx) -> None:
 
 def run_run(args: argparse.Namespace, ctx: KelsoCtx) -> None:
   apps = [ctx.resolve_app_id(name) for name in args.apps] or None
-  result = backups_lib.run_backups(ctx, reason=MANUAL, apps=apps)
+  result = backup_ops.run_backups(ctx, reason=MANUAL, apps=apps)
   if result is None:
     return
   for app in result.backed_up:

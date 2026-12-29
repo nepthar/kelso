@@ -15,9 +15,9 @@ import kelso.daemon.server
 import kelso.lib.config
 import kelso.lib.doctor
 import kelso.lib.git
-import kelso.lib.lifecycle.run
 import kelso.lib.service
-from kelso.lib import activity, lifecycle, recovery
+import kelso.operations.run
+from kelso.lib import activity, recovery
 from kelso.lib.apps import AppID, read_app_actions, read_last_app_action
 from kelso.lib.bundle import scan_bundles
 from kelso.lib.config import VAR_DIRS, VOLUME_KINDS, load_config, load_config_file
@@ -25,10 +25,12 @@ from kelso.lib.docker import DockerError, DockerReturn
 from kelso.lib.doctor import STALE_METRICS_SECONDS, Finding, diagnose, kelsod_problems
 from kelso.lib.gateways import GatewayProviderError, GatewayProviderUnreachable
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.load import LoadTarget, load_source
 from kelso.lib.repo import Repo, parse_github_url
 from kelso.lib.store import ROUTES_UNPUBLISHED
 from kelso.lib.util import refuse_root
+from kelso.operations import run
+from kelso.operations import load, rm
+from kelso.operations.load import LoadTarget, load_source
 
 BASIC = "net.klso.basic-features"
 
@@ -1408,7 +1410,7 @@ def stub_provider(monkeypatch):
   def load(owners: dict[str, str] | None = None) -> _RecordingGatewayProvider:
     provider = _RecordingGatewayProvider(owners)
     monkeypatch.setattr(
-      "kelso.lib.lifecycle.routes.get_gateway_provider",
+      "kelso.operations.routes.get_gateway_provider",
       lambda ctx, tag: provider,
     )
     monkeypatch.setattr("kelso.lib.kelso.load_kelso_run_unit_status", lambda: {})
@@ -1420,7 +1422,7 @@ def stub_provider(monkeypatch):
 def _record_lifecycle_docker(monkeypatch) -> list[list[str]]:
   calls = []
   monkeypatch.setattr(
-    "kelso.lib.lifecycle.run.docker_run_command",
+    "kelso.operations.run.docker_run_command",
     lambda args, **kwargs: calls.append(args) or "",
   )
   return calls
@@ -1434,11 +1436,11 @@ def test_duplicate_fqdn_is_rejected_before_compose_up(
   ctx = KelsoCtx(load_config_file(kelso_env.config))
 
   app = ctx.resolve_app_id("routes-demo")
-  lifecycle.load(app, ctx.inventory.bundle(app).path, ctx)
+  load.load(app, ctx.inventory.bundle(app).path, ctx)
 
   start_ctx = KelsoCtx(load_config_file(kelso_env.config))
   with pytest.raises(ValueError, match="already owned"):
-    lifecycle.start(app, start_ctx, start_ctx.inventory.bundle(app).path)
+    run.start(app, start_ctx, start_ctx.inventory.bundle(app).path)
   assert provider.registered == []
   assert ["compose", "up", "-d"] not in docker_calls
 
@@ -1451,7 +1453,7 @@ def test_an_unreachable_gateway_provider_does_not_stop_a_start(
   docker_calls = _record_lifecycle_docker(monkeypatch)
   ctx = KelsoCtx(load_config_file(kelso_env.config))
   app = ctx.resolve_app_id("routes-demo")
-  lifecycle.load(app, ctx.inventory.bundle(app).path, ctx)
+  load.load(app, ctx.inventory.bundle(app).path, ctx)
 
   ctx = KelsoCtx(load_config_file(kelso_env.config))
   started = kelso_env.run("start", app)
@@ -1471,7 +1473,7 @@ def test_an_unreachable_gateway_provider_does_not_stop_a_start(
   assert "http://127.0.0.1:" in shown.stdout
 
   provider.route_owners = Mock(return_value={})
-  lifecycle.start(app, ctx, ctx.inventory.bundle(app).path)
+  run.start(app, ctx, ctx.inventory.bundle(app).path)
   assert provider.registered
   assert ctx.app_store(app).get_meta(ROUTES_UNPUBLISHED) is None
   recovered = kelso_env.run("status", app)
@@ -1523,7 +1525,7 @@ def test_registration_error_replaces_an_old_failure_and_docker_failure_clears_it
   assert "https://photos.kelso.localhost" not in status
 
   monkeypatch.setattr(
-    "kelso.lib.lifecycle.run.docker_run_command",
+    "kelso.operations.run.docker_run_command",
     Mock(side_effect=DockerError(["compose", "up"], 1, "compose failed")),
   )
   assert kelso_env.run("start", app).returncode != 0
@@ -1549,9 +1551,9 @@ def _started_routes_demo(monkeypatch, kelso_env, stub_provider, owners=None):
   _record_lifecycle_docker(monkeypatch)
   ctx = KelsoCtx(load_config_file(kelso_env.config))
   app = ctx.resolve_app_id("routes-demo")
-  lifecycle.load(app, ctx.inventory.bundle(app).path, ctx)
+  load.load(app, ctx.inventory.bundle(app).path, ctx)
   ctx = KelsoCtx(load_config_file(kelso_env.config))
-  lifecycle.start(app, ctx, ctx.inventory.bundle(app).path)
+  run.start(app, ctx, ctx.inventory.bundle(app).path)
   return provider, app
 
 
@@ -1565,7 +1567,7 @@ def test_a_stop_before_a_start_leaves_routes_published(
   kelso_env, monkeypatch, stub_provider
 ):
   provider, app = _started_routes_demo(monkeypatch, kelso_env, stub_provider)
-  lifecycle.stop(app, KelsoCtx(load_config_file(kelso_env.config)))
+  run.stop(app, KelsoCtx(load_config_file(kelso_env.config)))
   assert provider.unregistered == []
 
 
@@ -1575,10 +1577,10 @@ def test_an_operator_stop_unpublishes_routes_until_the_next_start(
   provider, app = _started_routes_demo(monkeypatch, kelso_env, stub_provider)
   provider.registered.clear()
   ctx = KelsoCtx(load_config_file(kelso_env.config))
-  lifecycle.stop(app, ctx, keep_stopped=True)
+  run.stop(app, ctx, keep_stopped=True)
   assert provider.unregistered == ROUTES_DEMO_PUBLISHED
 
-  lifecycle.start(app, KelsoCtx(load_config_file(kelso_env.config)))
+  run.start(app, KelsoCtx(load_config_file(kelso_env.config)))
   assert [r[2] for r in provider.registered] == ["photos", "api-photos"]
 
 
@@ -1588,12 +1590,12 @@ def test_reload_takes_routes_down_then_publishes_them_again(
   provider, app = _started_routes_demo(monkeypatch, kelso_env, stub_provider)
   provider.registered.clear()
   ctx = KelsoCtx(load_config_file(kelso_env.config))
-  lifecycle.reload_app(app, ctx.inventory.bundle(app).path, ctx)
+  run.reload_app(app, ctx.inventory.bundle(app).path, ctx)
   assert provider.unregistered == ROUTES_DEMO_PUBLISHED
   assert provider.registered == []
 
   ctx = KelsoCtx(load_config_file(kelso_env.config))
-  lifecycle.start(app, ctx)
+  run.start(app, ctx)
   assert [r[2] for r in provider.registered] == ["photos", "api-photos"]
 
 
@@ -1603,7 +1605,7 @@ def test_unload_uses_loaded_state_when_bundle_is_missing(
   provider, app = _started_routes_demo(monkeypatch, kelso_env, stub_provider)
   shutil.rmtree(kelso_env.local_repo / "routes-demo.klso")
   ctx = KelsoCtx(load_config_file(kelso_env.config))
-  lifecycle.rm(lifecycle.removal_plan(app, ctx, mode=lifecycle.UNLOAD), ctx)
+  rm.rm(rm.removal_plan(app, ctx, mode=rm.UNLOAD), ctx)
   assert provider.unregistered == ROUTES_DEMO_PUBLISHED
 
 
@@ -1615,24 +1617,24 @@ def test_reload_unpublishes_from_the_provider_a_route_was_loaded_with(
   )
   providers = {"web": _RecordingGatewayProvider(), "other": _RecordingGatewayProvider()}
   monkeypatch.setattr(
-    "kelso.lib.lifecycle.routes.get_gateway_provider", lambda ctx, tag: providers[tag]
+    "kelso.operations.routes.get_gateway_provider", lambda ctx, tag: providers[tag]
   )
   monkeypatch.setattr("kelso.lib.kelso.load_kelso_run_unit_status", lambda: {})
   _record_lifecycle_docker(monkeypatch)
 
   ctx = KelsoCtx(load_config_file(kelso_env.config))
   app = ctx.resolve_app_id("routes-demo")
-  lifecycle.load(app, ctx.inventory.bundle(app).path, ctx)
-  lifecycle.start(app, ctx)
+  load.load(app, ctx.inventory.bundle(app).path, ctx)
+  run.start(app, ctx)
   assert [r[2] for r in providers["web"].registered] == ["photos", "api-photos"]
 
   spec = ctx.loaded_spec(app)
-  lifecycle.assign_route(spec, "main", "other", ctx)
-  lifecycle.reload_app(app, ctx.inventory.bundle(app).path, ctx)
+  load.assign_route(spec, "main", "other", ctx)
+  run.reload_app(app, ctx.inventory.bundle(app).path, ctx)
   assert ("photos", "kelso.localhost") in providers["web"].unregistered
   assert providers["other"].unregistered == []
 
-  lifecycle.start(app, ctx)
+  run.start(app, ctx)
   assert [r[2:4] for r in providers["other"].registered] == [
     ("photos", "other.example")
   ]
@@ -1645,7 +1647,7 @@ def test_a_route_removed_by_hand_is_warned_about_and_skipped(
   provider._owners.pop("photos")
   provider._owners["api-photos"] = "someone-else"
   ctx = KelsoCtx(load_config_file(kelso_env.config))
-  lifecycle.rm(lifecycle.removal_plan(app, ctx, mode=lifecycle.UNLOAD), ctx)
+  rm.rm(rm.removal_plan(app, ctx, mode=rm.UNLOAD), ctx)
   assert provider.unregistered == []
   assert "no route found for photos.kelso.localhost" in caplog.text
   assert "belongs to someone-else now" in caplog.text
@@ -1663,14 +1665,14 @@ def test_stop_hands_compose_down_every_config_value_empty(kelso_env, monkeypatch
   assert kelso_env.start(BASIC, "admin_user=alice").returncode == 0
   compose = (kelso_env.run_root / BASIC / "compose.yml").read_text()
   downs = []
-  real = kelso.lib.lifecycle.run.docker_run_command
+  real = kelso.operations.run.docker_run_command
 
   def docker(args, **kwargs):
     if args == ["compose", "down"]:
       downs.append(kwargs["env"])
     return real(args, **kwargs)
 
-  monkeypatch.setattr(kelso.lib.lifecycle.run, "docker_run_command", docker)
+  monkeypatch.setattr(kelso.operations.run, "docker_run_command", docker)
   assert kelso_env.run("stop", BASIC).returncode == 0
 
   [env] = downs
@@ -1973,7 +1975,7 @@ def test_every_shipped_bundle_loads(kelso_env):
     fresh = KelsoCtx(load_config_file(kelso_env.config))
     app = fresh.resolve_app_id(app_id)
     fresh.app_store(app).set_config("subdomain", False, app.stem)
-    lifecycle.load(app, fresh.inventory.bundle(app).path, fresh)
+    load.load(app, fresh.inventory.bundle(app).path, fresh)
     assert (kelso_env.run_root / app_id / "compose.yml").is_file(), source.name
 
 

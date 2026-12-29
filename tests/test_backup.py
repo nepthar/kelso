@@ -10,10 +10,11 @@ from kelso.lib.apps import AppID, read_last_app_action
 from kelso.lib.backup import Backup, BackupKeep, expired, next_backup_at
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.rootfs import ROOTFS_IMAGE, run_as_root
 from kelso.lib.restic import RESTIC_IMAGE
+from kelso.lib.rootfs import ROOTFS_IMAGE, run_as_root
 from kelso.lib.store import ROUTES_UNPUBLISHED
 from kelso.lib.views import app_view, backups_view
+from kelso.operations import backup as backup_ops
 
 BASIC = "net.klso.basic-features"
 
@@ -530,7 +531,7 @@ def test_dev_mode_pauses_the_host_schedule_but_allows_manual_backups(kelso_env):
   started = datetime(2026, 10, 7, 12, 0)
   assert next_backup_at(ctx, since=started) is None
   assert "paused by dev_mode" in kelso_env.run("backup").stdout
-  assert backup_lib.run_backups(ctx, reason=backup_lib.SCHEDULED) is None
+  assert backup_ops.run_backups(ctx, reason=backup_lib.SCHEDULED) is None
   assert kelso_env.run("load", BASIC).returncode == 0
   _back_up(kelso_env, BASIC)
   config.write_text(original)
@@ -555,7 +556,7 @@ def test_dev_apps_are_excluded_even_after_dev_mode_is_switched_off(kelso_env):
   repo = backup_lib.repository(ctx)
   assert not repo.exists()
   assert kelso_env.run("load", "ports-demo").returncode == 0
-  result = backup_lib.run_backups(ctx, reason=backup_lib.SCHEDULED)
+  result = backup_ops.run_backups(ctx, reason=backup_lib.SCHEDULED)
   assert not result.failed
   assert result.backed_up == ["ports-demo"]
   assert not _backups(kelso_env, BASIC)
@@ -727,15 +728,15 @@ def test_an_interrupted_scheduled_run_is_not_a_success(
 ):
   ctx = _scheduled(kelso_env)
   assert kelso_env.run("load", "ports-demo").returncode == 0
-  assert backup_lib.run_backups(ctx, reason=backup_lib.SCHEDULED).failed == []
+  assert backup_ops.run_backups(ctx, reason=backup_lib.SCHEDULED).failed == []
   ok = ctx.kelso_db.last_backup_run(backup_lib.SCHEDULED, succeeded=True)
 
   def interrupted(*_, **__):
     raise KeyboardInterrupt
 
-  monkeypatch.setattr(backup_lib, step, interrupted)
+  monkeypatch.setattr(backup_ops, step, interrupted)
   with pytest.raises(KeyboardInterrupt):
-    backup_lib.run_backups(ctx, reason=backup_lib.SCHEDULED)
+    backup_ops.run_backups(ctx, reason=backup_lib.SCHEDULED)
   health = backup_lib.backup_health(ctx)
   assert health.last_scheduled["run"] != ok["run"]
   assert health.scheduled_failures == ["it did not finish"]
@@ -771,9 +772,9 @@ def test_a_scheduled_run_that_fails_is_recorded(
   _break(kelso_env, monkeypatch, step)
   if raises:
     with pytest.raises(raises):
-      backup_lib.run_backups(ctx, reason=backup_lib.SCHEDULED)
+      backup_ops.run_backups(ctx, reason=backup_lib.SCHEDULED)
   else:
-    assert backup_lib.run_backups(ctx, reason=backup_lib.SCHEDULED).failed
+    assert backup_ops.run_backups(ctx, reason=backup_lib.SCHEDULED).failed
   health = backup_lib.backup_health(ctx)
   [recorded] = health.scheduled_failures
   assert failure in recorded
@@ -791,8 +792,8 @@ def test_a_run_with_many_failures_still_fits_its_record(kelso_env, monkeypatch):
   def failing(app, *_, **__):
     raise RuntimeError('a "quoted" restic error ' * 40)
 
-  monkeypatch.setattr(backup_lib, "backup_app", failing)
-  result = backup_lib.run_backups(ctx, reason=backup_lib.SCHEDULED)
+  monkeypatch.setattr(backup_ops, "backup_app", failing)
+  result = backup_ops.run_backups(ctx, reason=backup_lib.SCHEDULED)
   assert len(result.failed) == 8
   *shown, more = backup_lib.backup_health(ctx).scheduled_failures
   assert shown and shown[0].startswith("io.example.app0: ")
@@ -819,7 +820,8 @@ def test_doctor_notes_backups_on_kelsos_own_disk(kelso_env):
 
 def test_the_config_form_and_backup_agree_on_bulk_selection(kelso_env):
   from kelso.lib.configflow import ConfigResponse
-  from kelso.lib.configflow.app import app_config_request, apply_app_config
+  from kelso.lib.configflow.app import app_config_request
+  from kelso.operations.config import apply_app_config
 
   bundle = kelso_env.local_repo / "bulk-demo.klso"
   bundle.mkdir()

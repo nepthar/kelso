@@ -5,7 +5,6 @@ from logging import getLogger
 from kelso.lib.apps import AppID
 from kelso.lib.docker import KelsoRunUnitStatus, load_kelso_run_unit_status
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.run import start, stop
 from kelso.lib.observations import finished_one_shots
 from kelso.lib.options import (
   ALWAYS,
@@ -18,6 +17,7 @@ from kelso.lib.options import (
 from kelso.lib.run_layout import load_run_data, run_group
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import STOPPED_BY_OPERATOR
+from kelso.operations.run import start, stop
 
 logger = getLogger("kelso.lifecycle.updown")
 

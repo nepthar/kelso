@@ -14,17 +14,16 @@ from kelso.lib.app_config import resolve_config
 from kelso.lib.app_inventory import CatalogEntry
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import KLSO_MD_SUFFIX, bundle_text, load_bundle, manifest_text
+from kelso.lib.cleanup import TEMP_AND_LOGS, UNUSED, cleanup_plans
+from kelso.lib.compose import logs_text
 from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG
 from kelso.lib.configflow import ConfigRequest
+from kelso.lib.cron import cron_runs
 from kelso.lib.cronexpr import describe as describe_schedule
 from kelso.lib.describe import AppDescription, describe
 from kelso.lib.docker import KelsoRunUnitStatus
 from kelso.lib.gateways import get_gateway_provider
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.cleanup import TEMP_AND_LOGS, UNUSED, cleanup_plans
-from kelso.lib.lifecycle.cron import cron_runs
-from kelso.lib.lifecycle.run import logs_text
-from kelso.lib.lifecycle.volumes import volumes_on_disk
 from kelso.lib.lists import AppFacts, app_facts, lists_of
 from kelso.lib.metric import KELSO_DIRS, filesystem_of, kelso_disks
 from kelso.lib.observations import AppObservation, finished_one_shots, observe
@@ -37,6 +36,7 @@ from kelso.lib.run_layout import (
 )
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import AppStore
+from kelso.lib.volumes import volumes_on_disk
 
 
 def apps_view(ctx: KelsoCtx) -> list[dict[str, Any]]:

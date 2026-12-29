@@ -3,10 +3,9 @@ import argparse
 from kelso.cli.batch import each, finish, resolve_apps
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import restart
-from kelso.lib.lifecycle.run import refuse_restart
-from kelso.lib.lifecycle.updown import DEFAULT_WAIT
 from kelso.lib.receipt import published_urls
+from kelso.operations.run import refuse_restart, restart
+from kelso.operations.updown import DEFAULT_WAIT
 
 
 def register(subparsers) -> None:

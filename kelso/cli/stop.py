@@ -3,8 +3,7 @@ import argparse
 from kelso.cli.batch import each, finish, resolve_apps
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import stop
-from kelso.lib.lifecycle.run import stoppable
+from kelso.operations.run import stop, stoppable
 
 
 def register(subparsers) -> None:

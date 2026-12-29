@@ -3,7 +3,7 @@ import argparse
 from kelso.cli.confirm import confirm
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import (
+from kelso.operations.rm import (
   PURGE,
   RESET,
   RM,

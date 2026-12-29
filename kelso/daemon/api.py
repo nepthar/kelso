@@ -23,7 +23,7 @@ from kelso.lib.config_edit import (
   set_host_volume,
 )
 from kelso.lib.configflow import ConfigResponse
-from kelso.lib.configflow.app import app_config_request, apply_app_config
+from kelso.lib.configflow.app import app_config_request
 from kelso.lib.configflow.gateway_provider import (
   apply_gateway_provider_config,
   configurable_kinds,
@@ -31,12 +31,13 @@ from kelso.lib.configflow.gateway_provider import (
   resolve_gateway_provider,
 )
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.cron import set_cron_enabled
-from kelso.lib.lifecycle.routes import remove_published_route
-from kelso.lib.lifecycle.shell import shell_command
-from kelso.lib.lifecycle.volumes import remove_orphaned_volume
 from kelso.lib.net import decide_many, net_view
+from kelso.lib.shell import shell_command
 from kelso.lib.util import Identifier, validate_identifier
+from kelso.operations.config import apply_app_config
+from kelso.operations.cron import set_cron_enabled
+from kelso.operations.routes import remove_published_route
+from kelso.operations.volumes import remove_orphaned_volume
 
 # Bumped when a response shape changes in a way a client would notice: the web
 # UI ships separately from the daemon, and checks it.

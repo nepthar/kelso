@@ -6,14 +6,10 @@ from tabulate import tabulate
 
 from kelso.jobs.runner import BUILTINS, builtin_schedules, set_builtin_enabled
 from kelso.lib.activity import BY_CLI
+from kelso.lib.cron import cron_runs
 from kelso.lib.cronexpr import describe
 from kelso.lib.kelso import KelsoCtx, lock_holder_hint
-from kelso.lib.lifecycle.cron import (
-  cron_lock_path,
-  cron_runs,
-  set_cron_enabled,
-  tick,
-)
+from kelso.operations.cron import cron_lock_path, set_cron_enabled, tick
 
 _UNITS = (
   ("second", 1),

@@ -19,9 +19,9 @@ import pytest
 import kelso.lib.docker
 import kelso.lib.doctor
 import kelso.lib.git
-import kelso.lib.lifecycle.rootfs
-import kelso.lib.lifecycle.updown
 import kelso.lib.restic
+import kelso.lib.rootfs
+import kelso.operations.updown
 from kelso.lib import activity
 from kelso.lib.apps import AppID
 from kelso.lib.bundle import scan_bundles
@@ -232,7 +232,7 @@ sys.exit(
 def use_fake_docker(monkeypatch: pytest.MonkeyPatch, docker) -> None:
   fake = FakeSubprocess(docker)
   monkeypatch.setattr(kelso.lib.docker, "subprocess", fake)
-  monkeypatch.setattr(kelso.lib.lifecycle.rootfs, "subprocess", fake)
+  monkeypatch.setattr(kelso.lib.rootfs, "subprocess", fake)
   monkeypatch.setattr(kelso.lib.restic, "subprocess", fake)
 
 
@@ -420,7 +420,7 @@ def kelso_env(
   monkeypatch.chdir(root)
   # No kelsod runs under test; its own tests call `kelsod_problems` directly.
   monkeypatch.setattr(kelso.lib.doctor, "kelsod_problems", lambda ctx: [])
-  monkeypatch.setattr(kelso.lib.lifecycle.updown, "SETTLE", 0)
+  monkeypatch.setattr(kelso.operations.updown, "SETTLE", 0)
   return env
 
 

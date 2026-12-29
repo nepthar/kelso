@@ -11,10 +11,10 @@ from dataclasses import dataclass
 from typing import Any
 
 from kelso.lib.app_config import resolve_value
+from kelso.lib.compose import compose_env
 from kelso.lib.docker import DOCKER
 from kelso.lib.gateways import PROVIDERS
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.run import compose_env
 from kelso.lib.manifest import (
   BrowserSignIn,
   HeaderBrowserSignIn,

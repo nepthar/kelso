@@ -1,7 +1,7 @@
 from kelso.jobs.job import Job, logger
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import restart
 from kelso.lib.receipt import published_urls
+from kelso.operations.run import restart
 
 
 class RestartJob(Job):

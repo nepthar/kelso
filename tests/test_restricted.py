@@ -296,7 +296,7 @@ def test_the_card_says_what_a_restricted_app_may_reach(kelso_env):
 
 
 def test_a_restricted_app_refuses_to_start_on_old_docker(kelso_env, monkeypatch):
-  monkeypatch.setattr("kelso.lib.lifecycle.run.server_major", lambda: 26)
+  monkeypatch.setattr("kelso.operations.run.server_major", lambda: 26)
   _write(kelso_env, RESTRICTED)
   refused = kelso_env.run("start", "restricted-demo")
   assert refused.returncode == 1
@@ -315,7 +315,7 @@ def test_a_restricted_app_refuses_to_start_on_old_docker(kelso_env, monkeypatch)
 def test_a_restricted_app_refuses_to_start_when_dockers_version_is_unknown(
   kelso_env, monkeypatch
 ):
-  monkeypatch.setattr("kelso.lib.lifecycle.run.server_major", lambda: None)
+  monkeypatch.setattr("kelso.operations.run.server_major", lambda: None)
   _write(kelso_env, RESTRICTED)
   refused = kelso_env.run("start", "restricted-demo")
   assert refused.returncode == 1
@@ -391,13 +391,13 @@ def test_a_connection_may_not_share_a_units_name(tmp_path):
 
 def test_the_first_start_says_kproxy_is_being_built(kelso_env, monkeypatch):
   _write(kelso_env, RESTRICTED)
-  monkeypatch.setattr("kelso.lib.lifecycle.run.image_exists", lambda tag: False)
+  monkeypatch.setattr("kelso.operations.run.image_exists", lambda tag: False)
   first = kelso_env.run("start", "restricted-demo")
   assert first.returncode == 0, first.stderr
   assert "Building kproxy" in first.stderr
 
   assert kelso_env.run("stop", "restricted-demo").returncode == 0
-  monkeypatch.setattr("kelso.lib.lifecycle.run.image_exists", lambda tag: True)
+  monkeypatch.setattr("kelso.operations.run.image_exists", lambda tag: True)
   assert "Building kproxy" not in kelso_env.run("start", "restricted-demo").stderr
 
 

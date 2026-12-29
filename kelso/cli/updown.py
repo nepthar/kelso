@@ -1,8 +1,8 @@
 import argparse
 
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import updown
 from kelso.lib.options import APPS, SERVICES
+from kelso.operations import updown
 
 _NOTE = (
   "Apps in run_group always are left alone, and so is an app stopped with "

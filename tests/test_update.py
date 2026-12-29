@@ -199,7 +199,7 @@ def test_an_update_to_the_same_version_says_it_reloaded(kelso_env):
 
 def test_update_fails_when_the_restarted_app_is_not_healthy(kelso_env, monkeypatch):
   from kelso.lib.docker import KelsoRunUnitStatus
-  from kelso.lib.lifecycle import updown
+  from kelso.operations import updown
 
   write_bundle(kelso_env, "1.0")
   manifest = kelso_env.local_repo / f"{APP}.klso" / "manifest.toml"
@@ -276,7 +276,7 @@ def test_an_update_that_fails_to_load_leaves_the_app_for_the_operator(
 ):
   import importlib
 
-  update = importlib.import_module("kelso.lib.lifecycle.update")
+  update = importlib.import_module("kelso.operations.update")
   write_bundle(kelso_env, "1.0")
   assert kelso_env.run("start", APP).returncode == 0
   write_bundle(kelso_env, "1.1", tag="3.20")

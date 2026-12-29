@@ -1,5 +1,4 @@
 import os
-import shlex
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -7,20 +6,16 @@ from typing import Literal
 from kelso.lib import kproxy
 from kelso.lib.apps import AppID
 from kelso.lib.docker import (
-  DockerError,
   DockerImage,
   container_images,
   list_images,
-  remove_image,
 )
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle._common import logger
-from kelso.lib.lifecycle.rm import TEMP, TEMP_KINDS, removal_plan, rm
-from kelso.lib.lifecycle.rootfs import ROOTFS_IMAGE, run_as_root
-from kelso.lib.metric import record_app_volume_sizes
-from kelso.lib.observations import AppObservation, observe
+from kelso.lib.observations import AppObservation
 from kelso.lib.restic import RESTIC_IMAGE
+from kelso.lib.rootfs import ROOTFS_IMAGE
 
+TEMP_KINDS = ("temp", "logs")
 Kind = Literal["incomplete restore", "image", "temp and logs", "routes"]
 
 
@@ -113,49 +108,6 @@ def _has_files(folder: Path) -> bool:
       return True
   # A folder kelso cannot read, such as one a container made as root, may hold files.
   return bool(unreadable)
-
-
-def cleanup(plan: CleanupPlan, ctx: KelsoCtx) -> None:
-  for item in plan.items:
-    try:
-      _reclaim(item, ctx)
-    except (ValueError, DockerError) as e:
-      logger.warning("Skipped %s %s: %s", item.kind, item.app or item.detail, e)
-
-
-def _reclaim(item: Reclaim, ctx: KelsoCtx) -> None:
-  by = f"cleanup {item.kind}"
-  match item:
-    case Reclaim(
-      kind="incomplete restore", app=AppID() as app, target=Path() as folder
-    ):
-      with ctx.app_lock(app, by):
-        _remove_incomplete(folder)
-    case Reclaim(kind="temp and logs", app=AppID() as app):
-      with ctx.locked(by, app):
-        rm(removal_plan(app, ctx, mode=TEMP), ctx)
-        record_app_volume_sizes(ctx, app, TEMP_KINDS)
-    case Reclaim(kind="routes", app=AppID() as app):
-      with ctx.locked(by, app):
-        if not observe(app, ctx).orphaned_routes:
-          raise ValueError("it is in use again")
-        ctx.kelso_db.purge_app(app)
-        logger.info("Released the routes of %s", app)
-    case Reclaim(kind="image", target=DockerImage() as image):
-      with ctx.kelso_lock(by):
-        remove_image(image)
-        logger.info("Removed image %s", item.detail)
-
-
-def _remove_incomplete(folder: Path) -> None:
-  if folder.exists():
-    # Restic restored it as root.
-    run_as_root(
-      f"remove {folder}",
-      f"rm -rf -- {shlex.quote(str(folder.resolve()))}",
-      [folder.parent],
-    )
-    logger.info("Removed what an interrupted restore left at %s", folder)
 
 
 def _incomplete_restores(ctx: KelsoCtx) -> list[Reclaim]:

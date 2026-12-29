@@ -8,7 +8,7 @@ from typing import Any, TextIO
 from kelso.lib.activity import BY_KELSOD, Activity
 from kelso.lib.bundle import is_pathlike
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.load import LoadTarget, load_target
+from kelso.operations.load import LoadTarget, load_target
 
 logger = logging.getLogger("kelso.jobs")
 

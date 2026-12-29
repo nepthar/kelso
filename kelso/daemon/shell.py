@@ -19,7 +19,7 @@ from starlette.websockets import WebSocket
 
 from kelso.lib.docker import DOCKER, docker_run_command
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.shell import (
+from kelso.lib.shell import (
   PID_MARKER,
   ShellCommand,
   ShellRecord,

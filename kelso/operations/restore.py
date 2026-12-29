@@ -4,25 +4,18 @@ from dataclasses import dataclass
 from logging import getLogger
 from pathlib import Path
 
-from kelso.lib.apps import AppID, record_app_action
-from kelso.lib.backup import (
-  APP_ROOT,
-  BULK,
-  DATA,
-  PRE_RESTORE,
-  Backup,
-  backup_app,
-  backups,
-)
+from kelso.lib.apps import AppID, record_app_status
+from kelso.lib.backup import APP_ROOT, BULK, DATA, PRE_RESTORE, Backup, backups
 from kelso.lib.crypto import FernetCryptoEngine
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle.load import materialize
-from kelso.lib.lifecycle.rootfs import run_as_root
 from kelso.lib.recovery import master_key_at
 from kelso.lib.restic import Restic
+from kelso.lib.rootfs import run_as_root
 from kelso.lib.run_layout import AppRunData
 from kelso.lib.spec import AppSpec
 from kelso.lib.store import ROUTES_UNPUBLISHED
+from kelso.operations.backup import backup_app
+from kelso.operations.load import materialize
 
 logger = getLogger("kelso.lifecycle.restore")
 
@@ -161,7 +154,7 @@ def _restore_from(
     if plan.run_path.exists():
       shutil.rmtree(plan.run_path)
     if spec is None:
-      record_app_action("restored", app, ctx, backup=plan.backup.id)
+      record_app_status("restored", app, ctx, backup=plan.backup.id)
       logger.info(
         "restored %s from backup %s; it was not loaded then", app, plan.backup.id
       )
@@ -172,13 +165,13 @@ def _restore_from(
     try:
       run_data = materialize(spec, ctx)
     except Exception as e:
-      record_app_action("restore-failed", app, ctx)
+      record_app_status("restore-failed", app, ctx)
       raise ValueError(
         f"App {app} was restored from backup {plan.backup.id}, but its compose.yml "
         f"and routes could not be rebuilt; fix the problem below and run "
         f"`kelso load {app}`.\n{e}"
       ) from e
 
-    record_app_action("restored", app, ctx, backup=plan.backup.id)
+    record_app_status("restored", app, ctx, backup=plan.backup.id)
     logger.info("restored %s from backup %s", app, plan.backup.id)
     return run_data

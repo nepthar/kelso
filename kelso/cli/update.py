@@ -5,11 +5,10 @@ from kelso.cli.batch import each, finish, resolve_apps
 from kelso.cli.load import review
 from kelso.lib.apps import AppID
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import update
-from kelso.lib.lifecycle.update import update_spec
-from kelso.lib.lifecycle.updown import DEFAULT_WAIT
 from kelso.lib.lists import listed
 from kelso.lib.spec import AppSpec
+from kelso.operations.update import update, update_spec
+from kelso.operations.updown import DEFAULT_WAIT
 
 logger = logging.getLogger("kelso.cli")
 

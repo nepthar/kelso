@@ -9,8 +9,8 @@ from kelso.lib import backup as backups_lib
 from kelso.lib.apps import AppID
 from kelso.lib.backup import PRE_RESTORE
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import RestorePlan, restore, restore_plan
-from kelso.lib.lifecycle.recover import held_apps, recorded_layout, recover
+from kelso.operations.recover import held_apps, recorded_layout, recover
+from kelso.operations.restore import RestorePlan, restore, restore_plan
 
 
 def register(subparsers) -> None:

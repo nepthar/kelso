@@ -1,6 +1,6 @@
-import kelso.lib.lifecycle as lifecycle
 from kelso.jobs.job import Job, logger
 from kelso.lib.kelso import KelsoCtx
+from kelso.operations import run
 
 
 class StopJob(Job):
@@ -15,5 +15,5 @@ class StopJob(Job):
 
   def run(self, ctx: KelsoCtx) -> None:
     app = self.app_id
-    lifecycle.stop(app, ctx, keep_stopped=True)
+    run.stop(app, ctx, keep_stopped=True)
     logger.info("Stopped %s", app)

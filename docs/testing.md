@@ -37,7 +37,7 @@ running". `kelso_env` installs a working fake ahead of the guard.
 **Docker is a function call, not a process.** The fake and the guard live in
 `tests/fakedocker.py`; `use_fake_docker` swaps them in for `subprocess` in the
 only two places kelso starts docker (`kelso/lib/docker.py` and
-`kelso/lib/lifecycle/rootfs.py`). Everything around the process start still
+`kelso/lib/rootfs.py`). Everything around the process start still
 runs: arguments, streaming into a sink, error tails, JSON parsing. The fake
 appends every call to `kelso_env.docker_log` and keeps containers in
 `kelso_env.docker_state`; assert on those. Run for real: `bin/docker` (the same
@@ -150,7 +150,7 @@ against a real kelso root before a release or after touching the area.
 
 **Backup and restore of real volume data.** Restic runs in its own container,
 and restore puts volumes back with `cp -a` in a throwaway one
-(`lifecycle/rootfs.py`), because containers write files as root.
+(`rootfs.py`), because containers write files as root.
 `test_backup.py`'s fake restic copies plain files as an ordinary user, and
 `test_restic.py`'s `docker`-marked round trip runs real restic without
 root-owned files, so the root part is untested. On macOS that round trip also

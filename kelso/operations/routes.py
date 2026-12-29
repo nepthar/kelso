@@ -9,8 +9,8 @@ from kelso.lib.gateways import (
   route_ip,
 )
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle._common import logger
 from kelso.lib.run_layout import AppRunData, AssignedRoute, loaded_routes
+from kelso.operations._common import logger
 
 
 def assigned_routes(

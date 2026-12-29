@@ -6,9 +6,9 @@ import pytest
 
 from kelso.lib.config import load_config_file
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.lifecycle import updown
 from kelso.lib.lists import listed
 from kelso.lib.manifest import ConfigError
+from kelso.operations import updown
 from tests.test_spec import spec_of
 
 
@@ -320,7 +320,7 @@ def test_a_stored_run_group_that_does_not_exist_blocks_the_start(kelso_env):
 
 def _fail_compose_up(monkeypatch):
   from kelso.lib.docker import DockerError
-  from kelso.lib.lifecycle import run
+  from kelso.operations import run
 
   real = run.docker_run_command
 
@@ -439,7 +439,7 @@ def _stopped_then_failed_start(env, app, monkeypatch):
 def _failed_update(env, app, monkeypatch):
   import importlib
 
-  update = importlib.import_module("kelso.lib.lifecycle.update")
+  update = importlib.import_module("kelso.operations.update")
 
   def broken(*args, **kwargs):
     raise RuntimeError("disk full")
