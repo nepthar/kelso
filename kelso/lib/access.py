@@ -66,7 +66,7 @@ def access_card(spec: AppSpec, ctx: KelsoCtx | None = None) -> tuple[AccessItem,
   return tuple(sorted(items, key=lambda item: _LEVELS.index(item.level)))
 
 
-def access_view(spec: AppSpec, ctx: KelsoCtx | None = None) -> list[dict[str, Any]]:
+def access_view(spec: AppSpec, ctx: KelsoCtx) -> list[dict[str, Any]]:
   return [
     {
       "category": p.category,

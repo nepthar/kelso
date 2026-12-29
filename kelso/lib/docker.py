@@ -294,9 +294,9 @@ def docker_run_command(
 def docker_output(
   cmd: list[str],
   *,
-  cwd: Path | None = None,
-  env: dict[str, str] | None = None,
-  timeout: float | None = None,
+  cwd: Path,
+  env: dict[str, str],
+  timeout: float,
 ) -> str:
   try:
     result = subprocess.run(
@@ -304,7 +304,7 @@ def docker_output(
       cwd=cwd,
       capture_output=True,
       text=True,
-      env={**os.environ, **env} if env else None,
+      env={**os.environ, **env},
       timeout=timeout,
     )
   except subprocess.TimeoutExpired:

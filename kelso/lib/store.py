@@ -2,7 +2,7 @@ import json
 import logging
 import secrets
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -406,10 +406,7 @@ class AppStore:
     raw = self._store.scan("hosts/")
     return {name: v for name, v in raw.items() if v in ("allow", "deny")}
 
-  def set_route_assignment(self, route_name: str, provider_tags: Sequence[str]) -> None:
-    if isinstance(provider_tags, str):
-      raise TypeError(f"provider tags must be a list, not {provider_tags!r}")
-    tags = list(provider_tags)
+  def set_route_assignment(self, route_name: str, tags: list[str]) -> None:
     if self.get_route_assignment(route_name) == tags:
       return
     self._store.write(f"routes/{route_name}", tags)

@@ -487,10 +487,10 @@ def route_host_port(
   return None
 
 
-def loaded_routes(app: AppID | str, ctx: KelsoCtx) -> dict[str, AssignedRoute]:
+def loaded_routes(app: AppID, ctx: KelsoCtx) -> dict[str, AssignedRoute]:
   return {
     name: AssignedRoute.from_record(entry)
-    for name, entry in ctx.kelso_db.list_routes(str(app)).items()
+    for name, entry in ctx.kelso_db.list_routes(app).items()
   }
 
 
@@ -579,13 +579,12 @@ def _route_urls(
   config: Config,
   *,
   host_network: bool = False,
-  link_address: str | None = None,
 ) -> dict[str, str]:
   urls: dict[str, str] = {}
   for name, route in routes.items():
     port = route.container_port if host_network else route.host_port
     if not route.providers and port > 0:
-      urls[name] = f"{route.scheme}://{link_address or config.link_address}:{port}"
+      urls[name] = f"{route.scheme}://{config.link_address}:{port}"
       continue
     if not route.subdomain:
       continue
@@ -613,7 +612,7 @@ def resolved_run_group(spec: AppSpec | None, store: AppStore | None) -> str:
   return resolve_value(spec, store, "run_group").value or DEFAULT_RUN_GROUP
 
 
-def run_group(app: AppID | str, ctx: KelsoCtx, spec: AppSpec | None) -> str:
+def run_group(app: AppID, ctx: KelsoCtx, spec: AppSpec | None) -> str:
   return resolved_run_group(spec, ctx.existing_app_store(app))
 
 
@@ -853,7 +852,6 @@ def build_run_data(
   config_cmd: str,
   route_binds: tuple[str, ...],
   port_binds: tuple[str, ...] = (),
-  link_address: str | None = None,
   kelso_id: str = "",
 ) -> AppRunData:
   config_values = _load_config_values(spec, store, issues, config_cmd)
@@ -874,7 +872,6 @@ def build_run_data(
       routes,
       config,
       host_network=spec.network_mode == "host",
-      link_address=link_address,
     ),
     ports=ports,
     host_mounts=_host_mounts(),

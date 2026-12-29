@@ -2,7 +2,6 @@ import subprocess
 from collections.abc import Iterable
 from logging import getLogger
 from pathlib import Path
-from typing import IO
 
 from kelso.lib.docker import DOCKER
 
@@ -15,8 +14,6 @@ def run_as_root(
   what: str,
   script: str,
   mounts: Iterable[Path],
-  *,
-  stdout: IO[bytes] | None = None,
 ) -> None:
   # dict, not set: docker rejects a path bound twice, and tests need a stable order.
   resolved = dict.fromkeys(str(mount.resolve()) for mount in mounts)
@@ -36,7 +33,7 @@ def run_as_root(
 
   logger.debug("using a throwaway %s container to %s", ROOTFS_IMAGE, what)
   logger.debug("running as root in a container: %s", " ".join(cmd))
-  result = subprocess.run(cmd, stdout=stdout, stderr=subprocess.PIPE)
+  result = subprocess.run(cmd, stderr=subprocess.PIPE)
 
   if result.returncode != 0:
     detail = (result.stderr or b"").decode(errors="replace").strip()

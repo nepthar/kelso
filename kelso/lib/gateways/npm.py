@@ -159,7 +159,7 @@ class NginxProxyManagerGatewayProvider(GatewayProvider):
         return host
     return None
 
-  def _domain_name(self, subdomain: str | None, domain: str) -> str:
+  def _domain_name(self, subdomain: str, domain: str) -> str:
     return f"{subdomain}.{domain}" if subdomain else domain
 
   def validate(self) -> list[str]:

@@ -159,9 +159,8 @@ class KelsoCtx:
   def kelso_id(self) -> str:
     return self.kelso_db.kelso_id()
 
-  def run_path(self, app: AppID | str) -> Path:
-    app_id = str(app)
-    return self.config.run_root / app_id
+  def run_path(self, app: AppID) -> Path:
+    return self.config.run_root / app
 
   def loaded_paths(self, app: AppID | str) -> LoadedAppPaths:
     app_id = AppID(app)
@@ -201,14 +200,14 @@ class KelsoCtx:
       raise ValueError(f"App {app} is not loaded; run `kelso load {app}` first")
     return spec
 
-  def app_state(self, app: AppID | str) -> str:
+  def app_state(self, app: AppID) -> str:
     return app_state(
       loaded=self.is_loaded(app),
       config_exists=self.config.app_config_path(app).is_file(),
       volumes_exist=self.has_volumes(app),
     )
 
-  def has_volumes(self, app: AppID | str) -> bool:
+  def has_volumes(self, app: AppID) -> bool:
     return any((root / app).is_dir() for root in self.config.volume_roots.values())
 
   def bundle_spec(self, app: AppID) -> "AppSpec":
@@ -240,7 +239,7 @@ class KelsoCtx:
       return None
     return self.loaded_origin(app)
 
-  def manifest_stale(self, app: AppID | str) -> bool:
+  def manifest_stale(self, app: AppID) -> bool:
     paths = self.loaded_paths(app)
     origin = self.loaded_origin(app)
     if origin is None or not paths.manifest_path.is_file():
@@ -250,14 +249,13 @@ class KelsoCtx:
       return False
     return source.read_bytes() != paths.manifest_path.read_bytes()
 
-  def run_state(self, app_id: AppID | str) -> RunState:
-    resolved = AppID(app_id)
-    paths = self.loaded_paths(resolved)
+  def run_state(self, app: AppID) -> RunState:
+    paths = self.loaded_paths(app)
     return RunState(
-      app_id=resolved,
+      app_id=app,
       run_path=paths.run_path,
       compose_exists=paths.compose_path.is_file(),
-      containers=load_kelso_run_unit_status().get(resolved, ()),
+      containers=load_kelso_run_unit_status().get(app, ()),
     )
 
   def observations(self) -> tuple[AppObservation, ...]:
