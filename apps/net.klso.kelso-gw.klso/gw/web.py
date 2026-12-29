@@ -128,7 +128,14 @@ async def steadily(checking):
 
 
 class Web:
-  def __init__(self, instance_id: str = "", *, dev_mode: bool = False, theme=None):
+  def __init__(
+    self,
+    instance_id: str = "",
+    *,
+    dev_mode: bool = False,
+    theme=None,
+    assets_under: str = "",
+  ):
     self.dev_mode = dev_mode
     # Browsers keep a Secure cookie from http://localhost, but not a __Host- one.
     self.visitor_cookie = "kelso_gw" if dev_mode else VISITOR_COOKIE
@@ -144,7 +151,9 @@ class Web:
 
     self.stripes_css = stripes.css(instance_id)
     self.theme = lambda: themes.pick(theme() if theme else None)
-    self.templates = Jinja2Templates(env=environment(self.theme, instance_id))
+    self.templates = Jinja2Templates(
+      env=environment(self.theme, instance_id, assets_under)
+    )
     self.templates.env.filters["when"] = lambda t: time.strftime(
       "%Y-%m-%d %H:%M %Z", time.localtime(t)
     )

@@ -10,6 +10,7 @@ import re
 import signal
 import time
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import admin
@@ -126,11 +127,15 @@ class Gateway:
     self.checks = check.Checks()
     self.sessions = app_sessions.AppSessions(self.store, self.kelsod)
     self.store.set_on_sign_ins_ended(self.sessions.wake)
-    self.web = web.Web(
+    pages = partial(
+      web.Web,
       config.instance_id,
       dev_mode=config.dev_mode,
       theme=lambda: self.store.settings.get("theme"),
     )
+    # The only path on an app's hostname that reaches the gateway.
+    self.web = pages(assets_under="/.kelso")
+    self.admin_web = pages()
     self.frontend = frontend.Frontend(config.link_key, transport=frontend_transport)
     self.lookups = lookups.Lookups(**(lookups_with or {}))
     self._pushing = asyncio.Lock()

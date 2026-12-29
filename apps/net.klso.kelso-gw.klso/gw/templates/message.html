@@ -1,2 +1,5 @@
 {% extends "box.html" %}
-{% block box %}<p>{{ text }}</p>{% endblock %}
+{% block box %}
+<p>{{ text }}</p>
+{% if home_url is defined and home_url() %}<div class="form-buttons"><a class="btn" href="{{ home_url() }}">Your apps</a></div>{% endif %}
+{% endblock %}

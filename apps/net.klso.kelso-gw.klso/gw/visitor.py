@@ -115,12 +115,18 @@ def build_visitor(gw) -> FastAPI:
   codes: dict[str, dict] = {}
 
   visitor = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-  visitor.mount("/static", StaticFiles(directory=STATIC), name="static")
-  visitor.get("/stripes.css")(app_web.stripes_response)
+  visitor.mount("/.kelso/static", StaticFiles(directory=STATIC), name="static")
+  visitor.get("/.kelso/stripes.css")(app_web.stripes_response)
+  app_web.templates.env.globals["home_url"] = lambda: (
+    f"{apps.origin(gw.auth_host)}/" if gw.auth_host else ""
+  )
 
   # The frontend sends only /.kelso/ on an app's host here.
   @visitor.middleware("http")
   async def closed_hosts(request: Request, call_next):
+    # The page that refuses a visitor needs its styles too.
+    if request.url.path.startswith(("/.kelso/static/", "/.kelso/stripes.css")):
+      return await call_next(request)
     host = apps.norm_host(request.url.hostname)
     app = routes.by_host(host)
     if app and (refusal := _closed(request, app, host)):

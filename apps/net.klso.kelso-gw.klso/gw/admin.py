@@ -222,7 +222,7 @@ def _internet(known: dict, settings: dict) -> dict | None:
 
 
 def build_admin(gw) -> FastAPI:
-  app_web = gw.web
+  app_web = gw.admin_web
   app_web.templates.env.globals |= {
     "duration_labels": rules.DURATION_LABELS,
     "over": reach.OVER,
