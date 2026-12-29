@@ -469,6 +469,16 @@ class Store:
       "UPDATE domain_accounts SET name = ?, email = ? WHERE id = ?", name, email, aid
     )
 
+  def reset_password(self, aid) -> str:
+    """Signs the account out, and nothing typed signs it in again until the link
+    this returns is used."""
+    with self._tx():
+      self.end_domain_account_sessions(aid)
+      self.q(
+        "UPDATE domain_accounts SET salt = ?, hash = ? WHERE id = ?", *NO_PASSWORD, aid
+      )
+      return self.new_password_link(aid)
+
   def new_password_link(self, aid) -> str:
     """Ends the account's earlier link."""
     token = secrets.token_urlsafe(32)
@@ -485,7 +495,7 @@ class Store:
     return self.one(
       "SELECT d.id, d.username FROM password_links l"
       " JOIN domain_accounts d ON d.id = l.account"
-      " WHERE l.token_hash = ? AND l.expires > ?",
+      " WHERE l.token_hash = ? AND l.expires > ? AND d.active = 1",
       digest(token),
       time.time(),
     )
@@ -508,14 +518,10 @@ class Store:
         "SELECT 1 FROM visitor_sessions WHERE cookie_hash = ?", keep["cookie_hash"]
       ):
         return False
-      if link and not self.one(
-        "SELECT 1 FROM password_links"
-        " WHERE account = ? AND token_hash = ? AND expires > ?",
-        aid,
-        digest(link),
-        time.time(),
-      ):
-        return False
+      if link:
+        found = self.password_link_account(link)
+        if not found or found["id"] != aid:
+          return False
       self.q("DELETE FROM password_links WHERE account = ?", aid)
       self.q(
         "UPDATE domain_accounts SET salt = ?, hash = ? WHERE id = ?", salt, hashed, aid

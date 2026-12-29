@@ -980,10 +980,8 @@ def build_admin(gw) -> FastAPI:
         "Add a domain on Settings first: people set their password on its sign-in host."
       )
 
-  def _show_password_link(request, aid) -> RedirectResponse:
-    link = f"{apps.origin(gw.auth_host)}/set-password?token="
-    link += store.new_password_link(aid)
-    _did("issued a set password link for", aid)
+  def _show_password_link(request, aid, token) -> RedirectResponse:
+    link = f"{apps.origin(gw.auth_host)}/set-password?token={token}"
     return _show_once(request, f"{ACCOUNTS}/{aid}", link)
 
   @admin.post(ACCOUNTS)
@@ -1001,8 +999,9 @@ def build_admin(gw) -> FastAPI:
     except ValueError as e:
       form = {"username": username, "name": name}
       return _domain_accounts_page(request, str(e), 400, add=form)
-    _did("added", aid)
-    return _show_password_link(request, aid)
+    token = store.new_password_link(aid)
+    _did("added and issued a set password link for", aid)
+    return _show_password_link(request, aid, token)
 
   @admin.post(ACCOUNTS + "/{aid}/password")
   async def reset_password(request: Request, aid: int):
@@ -1012,7 +1011,9 @@ def build_admin(gw) -> FastAPI:
       _needs_sign_in_host()
     except ValueError as e:
       return _domain_account_page(request, aid, str(e), 400)
-    return _show_password_link(request, aid)
+    token = store.reset_password(aid)
+    _did("signed out and issued a set password link for", aid)
+    return _show_password_link(request, aid, token)
 
   @admin.post(ACCOUNTS + "/{aid}/active")
   async def set_active(aid: int, active: int = Form(), back: str = Form("")):

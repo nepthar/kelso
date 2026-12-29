@@ -373,8 +373,9 @@ Settings and Manual under **Advanced**.
   below the list opens the grants that cover everyone. Adding an
   account, or Reset password, shows a **Set password** link once. Send it to the
   person privately: they choose their own password with it, which you never see.
-  A link works once, for 24 hours, and a newer one ends it. Until it is used, an
-  old password still works; using it signs the account out everywhere.
+  A link works once, for 24 hours, and a newer one ends it. Reset password
+  signs the account out everywhere and its old password stops working at once.
+  A link does not work while its account is deactivated, and never activates it.
 - **Settings**: the welcome message, how long a visitor stays signed in, how
   long a lockdown lasts, tokens, the relay and its CAA record, web gateways, and the ACME account the
   certificates are issued to.

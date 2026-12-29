@@ -258,15 +258,13 @@ def test_a_password_link_works_once_and_only_when_a_password_is_saved(
   replaced = password_link(admin, admin.post(reset))
   with caplog.at_level("INFO"):
     link = password_link(admin, admin.post(reset))
-  assert "issued a set password link for domain_account=johnny" in caplog.text
+  issued = "admin signed out and issued a set password link for domain_account=johnny"
+  assert issued in caplog.text
   assert link.partition("token=")[2] not in caplog.text
   assert link.partition("token=")[2] not in str(
     [tuple(r) for r in gateway.store.q("SELECT * FROM password_links")]
   )
 
-  # Until it is used, the old password and its browsers go on.
-  assert len(gateway.store.domain_account_sessions(uid)) == 1
-  assert check(gateway, "johnny", PASSWORD)
   for _ in range(2):
     assert "<b>johnny</b>" in check_page(visitor, link).text
   short = use_link(visitor, link, "short")
@@ -279,6 +277,8 @@ def test_a_password_link_works_once_and_only_when_a_password_is_saved(
   assert saved.status_code == 303
   home = visitor.get(f"{AUTH}{saved.headers['location']}").text
   assert "Password saved. Sign in with it." in home and 'name="username"' in home
+  assert sign_in(visitor, password="my own choice").status_code == 303
+  post(visitor, "/sign-out")
   assert gateway.store.domain_account_sessions(uid) == []
   assert not check(gateway, "johnny", PASSWORD)
   assert check(gateway, "johnny", "my own choice")
@@ -293,7 +293,56 @@ def test_a_password_link_works_once_and_only_when_a_password_is_saved(
   ]
   assert {(r.status_code, r.text) for r in dead} == {(400, dead[0].text)}
   assert "Ask whoever runs this gateway" in dead[0].text
-  assert check(gateway, "johnny", "my own choice")
+
+
+def test_a_reset_signs_out_and_ends_the_old_password_at_once(gateway, admin, visitor):
+  gateway.throttle.limits = dict.fromkeys(gateway.throttle.limits, 100)
+  uid = add_johnny(gateway)
+  start = forward_auth(visitor, MEALIE_HOST)
+  sent = sign_in(visitor, **asked(start))
+  linked = visitor.get(
+    sent.headers["location"], headers={"cookie": state_cookie(start)}
+  )
+  app_cookie = f"__Host-kelso_gw_host={linked.cookies['__Host-kelso_gw_host']}"
+  assert forward_auth(visitor, MEALIE_HOST, app_cookie).status_code == 200
+
+  page = f"/admin/domain-accounts/{uid}"
+  password_link(admin, admin.post(f"{page}/password"))
+  assert gateway.store.domain_account(uid)["active"]
+  shown = check_page(admin, page).text
+  assert "Not set yet" in shown and "while the account is deactivated" not in shown
+  assert gateway.store.domain_account_sessions(uid) == []
+  assert forward_auth(visitor, MEALIE_HOST, app_cookie).status_code == 302
+  for password in (PASSWORD, "", "\0"):
+    assert sign_in(visitor, password=password).status_code == 401
+    changed = post(visitor, "/own/password", current=password, password="a" * 9)
+    assert changed.headers["location"] == "/"
+
+
+def test_a_password_link_works_only_while_its_account_is_active(
+  gateway, admin, visitor
+):
+  gateway.throttle.limits = dict.fromkeys(gateway.throttle.limits, 100)
+  uid = add_johnny(gateway)
+  page = f"/admin/domain-accounts/{uid}"
+  admin.post(f"{page}/active", data={"active": 0})
+  sent = admin.post(f"{page}/password")
+  shown = check_page(admin, sent.headers["location"]).text
+  assert "The link does not work until you activate the account." in shown
+  assert "does not work while the account is deactivated" in shown
+  link = re.search(r'password-link">([^<]+)<', shown).group(1)
+
+  unknown = visitor.get(f"{AUTH}/set-password?token=nope")
+  for dead in (visitor.get(link), use_link(visitor, link, "my own choice")):
+    assert (dead.status_code, dead.text) == (400, unknown.text)
+  token = link.partition("token=")[2]
+  store = gateway.store
+  assert not asyncio.run(store.set_password(uid, "my own choice", link=token))
+  assert not store.domain_account(uid)["active"]
+
+  admin.post(f"{page}/active", data={"active": 1})
+  assert use_link(visitor, link, "my own choice").status_code == 303
+  assert sign_in(visitor, password="my own choice").status_code == 303
 
 
 def test_two_uses_of_a_password_link_at_once_save_one_password(gateway):
@@ -559,21 +608,18 @@ def test_an_admins_reset_outlives_a_change_the_visitor_had_begun(
   store = gateway.store
   aid = add_account(store, "jo", "Jo", PASSWORD)
   assert post(visitor, "/domain-sign-in", username="jo", password=PASSWORD).is_redirect
-  hashed, reset = db._hash, []
+  hashed = db._hash
 
   async def reset_meanwhile(value):
     done = await hashed(value)
-    if not reset:
-      reset.append(True)
-      await store.set_password(aid, "the admin's own")
+    store.reset_password(aid)
     return done
 
   monkeypatch.setattr(db, "_hash", reset_meanwhile)
   sent = post(visitor, "/own/password", current=PASSWORD, password="the visitor's")
 
   assert sent.headers["location"] == "/"
-  assert asyncio.run(store.check_domain_account("jo", "the admin's own"))
-  assert not asyncio.run(store.check_domain_account("jo", "the visitor's"))
+  assert not check(gateway, "jo", "the visitor's")
 
 
 @pytest.mark.parametrize(
