@@ -371,7 +371,7 @@ itself is from the internet, and on Docker Desktop, where every visitor
 arrives from that address, everything is.
 
 Pause blocks both networks. Local and Internet each have a whole-gateway
-on/off switch on Access that preserves grants; Internet starts off on a fresh
+on/off switch on Status that preserves grants; Internet starts off on a fresh
 install. A hostname is offered to the internet only when Internet is on and at
 least one active grant covers Internet. When Internet is off or no hostname has
 an Internet grant, direct internet visitors get `403` for every name, the
@@ -399,7 +399,7 @@ access. User includes Normal, which includes App only. Between two User grants,
 the one for the specific network wins. For example, John with User(alice) on
 Any and User(bob) on Local gets Bob at home and Alice on the internet.
 If Bob disappears from the app's account list, Local falls back to Normal.
-Alice still applies on the internet. Domain Accounts names the missing account
+Alice still applies on the internet. People names the missing account
 and shows both results beside the saved grants.
 
 ```text

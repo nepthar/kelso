@@ -1,0 +1,22 @@
+{% from "shared.html" import status %}
+{% macro enabled(app, route, paused, detail=false) %}
+  <form method="post" action="/admin/routes/paused" data-preview data-title="{{ 'Resume' if paused else 'Pause' }} {{ route.host }}" data-go="{{ 'Resume' if paused else 'Pause' }}">
+    <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="host" value="{{ route.host }}"><input type="hidden" name="paused" value="{{ 0 if paused else 1 }}">
+    {% if detail %}<input type="hidden" name="detail" value="1">{% endif %}
+    <button class="switch" role="switch" aria-checked="{{ 'false' if paused else 'true' }}" aria-label="{{ ('Resume' if paused else 'Pause') ~ ' ' ~ route.host }}" title="{{ 'Resume' if paused else 'Pause' }}"></button>
+  </form>
+{% endmacro %}
+{% macro coverage(cell) %}
+  {% if not cell.users and not cell.anyone %}
+    <span class="muted">No one</span>
+  {% elif cell.anyone %}
+    <strong>Anyone</strong>
+    {% if cell.anyone.level.value == "api" %}
+      <span class="sub">App clients only{% if cell.users %} · {{ cell.users }} with browser access{% endif %}</span>
+    {% endif %}
+  {% else %}
+    {{ cell.users }} user{{ "" if cell.users == 1 else "s" }}
+  {% endif %}
+  {% if cell.alerts %}<a class="sub" href="/admin/status#lockdowns">Locked down</a>{% endif %}
+  {% if cell.unavailable %}<span class="sub">{{ status("Link unavailable", "warning") }}</span>{% endif %}
+{% endmacro %}

@@ -1,11 +1,13 @@
 {% extends "frame.html" %}
-{% from "shared.html" import card, empty %}
+{% from "grants.html" import change_dialog %}
 {% block headnote %}<span id="refresh-stamp">Updates every 5 seconds</span>{% endblock %}
 {% block content %}
 <div id="status-now">{% include "status_now.html" %}</div>
 <form id="end-session" method="post" data-confirm="" data-action="End session" hidden></form>
 {% endblock %}
+{% block dialogs %}{{ change_dialog() }}{% endblock %}
 {% block scripts %}
+<script type="module" src="{{ asset('js/change.js') }}"></script>
 <script type="module" src="{{ asset('js/poll.js') }}"></script>
 <script type="module" src="{{ asset('js/status.js') }}"></script>
 {% endblock %}

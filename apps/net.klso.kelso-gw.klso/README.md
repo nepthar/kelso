@@ -60,8 +60,8 @@ On Docker Desktop a socket cannot be mounted into a container. Set
 `sign_in_port = 9801` under `[kelsod]` in `config.toml`, restart kelsod, and
 `kelso config kelso-gw sign_in_api_address=host.docker.internal:9801`.
 Every visitor there arrives from Docker's own address, so every visitor,
-yours included, is from the internet: turn **Internet** on in **Access** and
-add an Internet or Any network grant for each route you want to reach.
+yours included, is from the internet: turn **Internet** on in **Status** and
+select **Internet** when sharing each app you want to reach.
 
 The admin page can also route to something kelso does not run, such as
 another machine: a name, an address, a port and http or https. Over https the
@@ -129,9 +129,9 @@ settings have an exception list for that.
 ## A link everyone at home can open
 
 Use the DNS and certificate setup above even if you only serve the LAN.
-On Accounts & Grants, open **Anyone** and keep grants on Local only.
-It should list `Grant Anyone access to <hostname> over the local network`. If it
-does not, add that grant. An app can still ask for its own login.
+In **People**, open **Anyone** and select only **Local network**.
+Check that the hostname appears under **Group Access** with **Local network**.
+If it is missing, add that grant. An app can still ask for its own login.
 
 Try the HTTPS name from a second device on your network. Check that the
 certificate is accepted and that you reach the page you intended. These
@@ -148,7 +148,7 @@ no header a proxy adds (`X-Forwarded-For`, `X-Real-IP`, `Forwarded`, `Via`,
 spelling). Anything else is the internet. [The sign-in
 protocol](../../docs/sign-in.md#the-lan-and-the-internet) has the details.
 
-**Internet access** starts off on a new gateway. Turn it on under **Access**
+**Internet access** starts off on a new gateway. Turn it on under **Status**
 when you want to serve visitors outside your network (through direct
 connections, a Bouncer relay, or a Cloudflare Tunnel). Even with Internet on,
 direct connections to ports 80 and 443 are refused until at least one route has
@@ -195,7 +195,7 @@ before raising the limit.
 5. Point public DNS at the relay: `*.<domain>` for each such domain as an A
    record, and AAAA if it has IPv6, both "DNS only", not proxied. Keep [your own network's
    DNS](#at-home-dns-picks-the-way-in) answering with this host's address.
-6. On Accounts & Grants, add an Internet (or Any network) grant for each route to publish. Nothing is offered
+6. In Apps, open each hostname to publish and give access over the Internet. Nothing is offered
    to the relay before that.
 
 **New key** replaces the key if someone else saw it or the Docker command.
@@ -212,7 +212,7 @@ your devices use, so check LAN DNS from a device when it matters. The card is
 not live: the gateway looks again each minute while a lookup fails or a
 record needs changing, and each hour after. Under Relay,
 only names that need attention appear, each with a reason. Removing a route's
-Internet grants (or turning Internet off on Access)
+Internet grants (or turning Internet off on Status)
 withdraws its name and ends the connections it has open from the internet.
 A name the relay carries has been sent to the connected relay, which does
 not show that a visitor can reach it: open the app from outside your network
@@ -283,14 +283,28 @@ kelso-gw signs everyone out, so a changed password takes effect.
 The sidebar's Light or Dark button sets the theme for every page the gateway
 draws, the sign-in host's too.
 
-Seven pages
+The sidebar groups Apps, People and Status under **Gateway** and All Grants, Live, Rules,
+Settings and Manual under **Advanced**.
 
-- **Status** shows requests per second, throttled requests and server errors
-  over the last minute. It refreshes every five seconds. Check the relay's
-  accepted hosts and active connections through this gateway over five minutes.
-  The relay does not report its shared connection limit. Visitor sessions and
-  the 20 latest sign-in results follow. Expand certificates, app sessions or
-  24-hour history for details.
+- **Apps** opens first. Each hostname has its own row with local and internet
+  access. Open a row and choose **Give access**, then pick a person. Local
+  network is checked to start. Check Internet to include it. Link an existing
+  app account for automatic sign-in in a browser. **Account Access** lists
+  individual permissions, including overlapping ones. **Group Access** lists
+  permissions for Anyone. Open **Route details** for the destination, who
+  added the route and the option to remove it when Kelso doesn't manage it.
+- **Status** has the **Local** and **Internet** switches. Turning one off
+  closes access from that network and keeps permissions. Status counts active
+  local routes and shows the connected relay, the address it sees and open
+  connections against the limit. Direct and web gateway connections do not
+  count toward this limit. Traffic, visitor sessions and recent sign-in
+  results refresh every five seconds. See **Settings → Network Ranges** for
+  the local and internet address ranges, including any `extra_lan_subnets`.
+- **All Grants** lists each saved grant separately, including overlapping grants,
+  deactivated accounts and hostnames the original app no longer has. Search by
+  person, hostname or linked account and filter by network or status. Open a
+  status to see why a grant may be inactive. A grant without a current route
+  on the sign-in domain can only be removed.
 - **Live** sorts routes by outgoing response bytes per second, including
   streams and WebSockets. Click a column heading to change the sort order.
   A dash means no rate is available yet. Live also shows
@@ -327,36 +341,34 @@ Seven pages
   shows every direct visitor as the container's gateway, the LAN cannot be
   told from the internet, and no rule applies to direct visitors; Live shows
   them as "LAN or internet".
-- **Routes** lists every hostname with an Enabled switch (pause closes both
-  networks and keeps the grants). An operator's own route starts closed unless
+- The **Enabled** switch in Apps pauses both networks and keeps the grants.
+  A route you create with **Add route** starts closed unless
   you tick **Let anyone on your network open it**.
-- **Access** shows the **Local** and **Internet** networks with whole-network
-  on/off switches (plus any configured `extra_lan_subnets`), followed by an
-  **Access matrix** showing who can reach each hostname on each network.
 - **Every change shows its effect first**: who gains or loses access on each
   network, what they keep and through which grant. A grant for a closed
   network says what it is waiting for. The preview comes from the same code
   that decides requests.
-- **No route now**, on Routes, lists what is saved for an app that no
+- **No route now**, in Apps, lists what is saved for an app that no
   longer has the hostname. It lets no one in. It counts again only if the same
   app ID takes the same hostname back. Status links here when a domain account
   has such a grant. For a grant whose app account the app no longer lists, it
   links to the domain account. See [how requests are checked](../../docs/sign-in.md#how-a-request-gets-in).
-- **Accounts & Grants**: every domain account, with an Enabled switch and delete. A
+- **People**: every domain account, with an Enabled switch and delete. A
   deactivated one is signed out everywhere and cannot sign in; its grants are
   kept. An account's own page has its owner, a button that makes a new
-  password and shows it once, and their grants, written as sentences: `Grant
-  johnny access to jellyfin.example.com over any network as steve`. Editing one replaces it.
+  password and shows it once, and two tables. **Account Access** shows the apps,
+  networks and linked accounts for that person. **Group Access** shows what
+  everyone can use. Select a status to see details for that grant.
   Its status is `ok`, `warning` when a stronger grant overrules it or it waits
-  for a switch, or `alert` when it cannot do what it says. **Anyone**,
-  first in the list, has a page of its own for the grants that cover everyone. A new domain account's first
+  for a switch, or `alert` when it cannot do what it says. **Manage access for everyone**
+  below the list opens the grants that cover everyone. A new domain account's first
   password is made the same way.
 - **Settings**: the welcome message, how long a visitor stays signed in, how
   long a lockdown lasts, tokens, the relay and its CAA record, web gateways, and the ACME account the
   certificates are issued to.
 
 kelso collects the gateway's counts from `http://<main>:8002/metrics`. The
-Status page graphs the last 24 hours of them: requests, sign-in attempts, and
+Live page graphs the last 24 hours of them: requests, sign-in attempts, and
 throttled requests by app, meaning every `429` from a per-address limit or a
 sign-in refused for a lockdown, with
 an app left out until it has been throttled. The frontend answers for a
@@ -402,9 +414,9 @@ ssh key, which the other host must accept.
 A domain account can have a different grant for each hostname. A grant
 can let Johnny through to Jellyfin's own sign-in or automatically sign him
 in as the app account `family`. If that app account becomes unavailable,
-Johnny still has Normal access. Choose Local, Internet or Any network.
+Johnny still has Normal access. Choose Local network, Internet or both.
 A specific network wins when two grants name different app accounts.
-Domain Accounts shows the [effective access](../../docs/sign-in.md#how-a-request-gets-in)
+Apps shows the [effective access](../../docs/sign-in.md#how-a-request-gets-in)
 for each network.
 
 With kind `header` the gateway sends the app's headers on every request.

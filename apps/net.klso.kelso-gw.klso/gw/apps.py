@@ -132,10 +132,6 @@ class App:
   routes: dict[str, Route] = field(default_factory=dict)
 
   @property
-  def makers(self):
-    return ", ".join(sorted({r.made_by for r in self.routes.values()}))
-
-  @property
   def name(self):
     return app_name(self.id)
 

@@ -1,0 +1,58 @@
+{% extends "frame.html" %}
+{% from "macros.html" import status_dialog %}
+{% from "shared.html" import card, empty, out, status %}
+{% from "grants.html" import add_button, change_dialog, grant_dialog, grant_table, paths %}
+{% from "app_controls.html" import enabled, coverage %}
+{% block headnote %}{{ route.desc or "" }}{% endblock %}
+{% block actions %}{% if targets %}{{ add_button(target=app.id ~ "/" ~ route.host) }}{% endif %}{% endblock %}
+{% block content %}
+{% if not targets %}
+<p class="notice">This hostname is outside the sign-in domain and cannot serve anyone. <a href="/admin/settings">Settings</a></p>
+{% elif not people | selectattr("active") | list %}
+<p class="notice"><a href="/admin/domain-accounts">Add or enable a person</a> to give them individual access.</p>
+{% endif %}
+{% call card("App") %}
+<div class="scroll"><table class="kv"><tbody>
+  <tr><td class="key">Hostname</td><td>{{ out("https://" ~ route.host ~ "/", route.host) }}</td></tr>
+  <tr><td class="key">Enabled</td><td><span class="status-toggle">{{ enabled(app, route, paused, true) }}{{ status("paused", "attention") if paused else status("enabled", "ok") }}</span></td></tr>
+  <tr><td class="key">Local network</td><td>{{ coverage(cells.lan) }}{% if local_off %} · <a href="/admin/status">Network off</a>{% endif %}</td></tr>
+  <tr><td class="key">Internet</td><td>{{ coverage(cells.internet) }}{% if internet_off %} · <a href="/admin/status">Network off</a>{% endif %}</td></tr>
+</tbody></table></div>
+{% endcall %}
+
+{% call card("Account Access", cls="access-card") %}
+{% if grants %}<div class="scroll">{{ grant_table(grants, for_app=true) }}</div>
+{% else %}{{ empty("No individual access.") }}{% endif %}
+{% endcall %}
+{% call card("Group Access", cls="access-card", note="Shared with everyone, even without signing in" if anyone else "") %}
+{% if anyone %}<div class="scroll">{{ grant_table(anyone, for_app=true) }}</div>
+{% else %}{{ empty("No group access.") }}{% endif %}
+{% endcall %}
+<details>
+<summary>Route details</summary>
+{% call card() %}
+<div class="scroll"><table class="kv"><tbody>
+  {% if route.name and route.name != "main" or route.desc %}<tr><td class="key">Route</td><td>{{ route.name }}{% if route.desc %}<span class="sub">{{ route.desc }}</span>{% endif %}</td></tr>{% endif %}
+  {% if reached or cells.internet.alerts or warnings %}
+  <tr><td class="key">Internet</td><td class="wrap">
+    {% for message in cells.internet.alerts + warnings %}<div>{{ message }}</div>{% endfor %}
+    {% if reached and not paused %}Open to {{ reached | join(", ") }}.{% endif %}
+  </td></tr>
+  {% endif %}
+  <tr><td class="key">Destination</td><td class="mono">{{ route.upstream }}</td></tr>
+  {% if client_paths(route.sign_in) %}<tr><td class="key">App clients</td><td class="wrap">{{ paths(route.sign_in) }}</td></tr>{% endif %}
+  <tr><td class="key">Added by</td><td>{% if route.made_by == "admin" %}Added manually{% else %}{{ route.made_by }}{% if token and token.address %} · {{ token.address }}{% elif not token and route.made_by != "kelso" %} (token deleted){% endif %}{% endif %}{% if not app.own_subdomain %}<span class="sub">{{ app.id }}</span>{% endif %}</td></tr>
+</tbody></table></div>
+{% if removable %}<div class="card-buttons">
+  <form method="post" action="/admin/routes/delete" data-confirm="Remove {{ route.host }}? {% if app.own_subdomain %}Its grants and sign-ins go with it.{% else %}{{ route.made_by }} made it and may put it back.{% endif %}">
+    <input type="hidden" name="app" value="{{ app.id }}"><input type="hidden" name="host" value="{{ route.host }}"><button class="danger">Remove route</button></form>
+</div>{% endif %}
+{% endcall %}
+</details>
+{% endblock %}
+{% block dialogs %}
+{{ status_dialog() }}
+{{ change_dialog() }}
+{% if targets %}{{ grant_dialog(targets, people=people) }}{% endif %}
+{% endblock %}
+{% block scripts %}<script type="module" src="{{ asset('js/change.js') }}"></script>{% endblock %}

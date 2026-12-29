@@ -7,37 +7,38 @@
 <div class="card-body">
 <p>Your own network keeps working through every step here. Start at the top and stop when things are quiet.</p>
 <ol>
-  <li><b>Turn the internet off.</b> On <a href="/admin/access">Access</a>, turn off the <b>Internet</b> switch. Everyone coming in from the internet is cut off at once, people you know included, through every way in. Your grants are kept for when you turn it back on.</li>
-  <li><b>Or pause one hostname.</b> Turn its <b>Enabled</b> switch off on <a href="/admin/routes">Routes</a>, or remove its Internet grants on <a href="/admin/domain-accounts">Accounts &amp; Grants</a>. That ends its open connections immediately.</li>
+  <li><b>Turn the internet off.</b> On <a href="/admin/status">Status</a>, turn off the <b>Internet</b> switch. Everyone coming in from the internet is cut off at once, people you know included, through every way in. Your grants are kept for when you turn it back on.</li>
+  <li><b>Or pause one hostname.</b> Turn its <b>Enabled</b> switch off on <a href="/admin/apps">Apps</a>, or remove its Internet grants on <a href="/admin/domain-accounts">People</a>. That ends its open connections immediately.</li>
   <li><b>See who it is.</b> <a href="/admin/live?show=denied">Live, Denied</a> lists the requests being turned away, and <a href="/admin/status">Status</a> lists the latest sign-in attempts.</li>
   <li><b>Block them.</b> Click a request on Live, or fill in New rule on <a href="/admin/rules">Rules</a>, and block the address. A block for 24 hours is usually enough.</li>
-  <li><b>If someone may have got in.</b> On <a href="/admin/status">Status</a>, end any visitor session you do not recognise. On <a href="/admin/domain-accounts">Accounts &amp; Grants</a>, deactivate the account or change its password.</li>
+  <li><b>If someone may have got in.</b> On <a href="/admin/status">Status</a>, end any visitor session you do not recognise. On <a href="/admin/domain-accounts">People</a>, deactivate the account or change its password.</li>
   <li><b>Phones and TVs.</b> An app such as a TV client signs in with the app's own token. The gateway cannot end one: revoke the device inside the app.</li>
   <li><b>If the relay machine itself may be compromised.</b> In <a href="/admin/settings">Settings</a>, clear the relay address to disconnect it, then make a new key and set the machine up again.</li>
 </ol>
-<p class="muted">When it is over, turn <b>Internet</b> back on in <a href="/admin/access">Access</a>. Rules end on their own at the time shown on Rules.</p>
+<p class="muted">When it is over, turn <b>Internet</b> back on in <a href="/admin/status">Status</a>. Rules end on their own at the time shown on Rules.</p>
 </div>
 {% endcall %}
 
 {% call card("Who can connect", id="access") %}
 <div class="card-body">
-<p>No one opens a hostname without a <b>grant</b>. A grant is for Anyone or one domain account, on Local, Internet or Any network. They are all on <a href="/admin/domain-accounts">Accounts &amp; Grants</a>: open a person, or Anyone. <a href="/admin/access">Access</a> shows the resulting matrix across every route.</p>
+<p>To share an app, open <a href="/admin/apps">Apps</a>, open its hostname, choose <b>Give access</b> and pick a person. Local network is selected. Check Internet if they should also have access away from home. Use the edit or remove button beside a person to change or remove access. Select a name to see all their apps.</p>
+<p>No one opens a hostname without a <b>grant</b>. A grant is for Anyone or one domain account, on Local, Internet or Any network. Open <a href="/admin/grants">All Grants</a> under Advanced to search every saved grant, including grants that are currently inactive. <a href="/admin/apps">Apps</a> shows who has access on each network.</p>
 <ul>
   <li><b>Normal</b> opens every page. The app asks for its own sign-in, if it has one. An app with none is open to whoever the grant is for.</li>
-  <li><b>Sign in as</b> is Normal, and also signs a domain account in to the app as the account you name.</li>
-  <li><b>App only</b> is for phone and TV apps: the paths the app declares, and requests with a token it accepts. A browser gets no further than those paths.</li>
+  <li><b>Link an account</b> also signs the person into an existing app account in their browser. Choose from the list if the app provides one, or enter its username.</li>
+  <li><b>App clients only</b> is for phone and TV apps: the paths the app declares, and requests with a token it accepts. A browser gets no further than those paths.</li>
 </ul>
 <p>Grants add up. Removing someone's own grant leaves them what Anyone has. When two grants sign someone in as different app accounts, the one for the specific network wins.</p>
 <p>Every change shows who gains or loses access before you save it. </p>
 <p>Each grant has a status. <b>ok</b> works as it reads. <b>warning</b> is overruled by a stronger grant, or waits for something such as a paused hostname. <b>alert</b> cannot do what it says, because its app no longer has the hostname or the app account. Point at it or open it to see why.</p>
-<p><b>No route now</b> on Routes lists grants for an app that no longer has the hostname, such as one that is stopped. They let no one in. Remove them if the app is not coming back.</p>
+<p><b>No route now</b> in Apps lists grants for an app that no longer has the hostname, such as one that is stopped. They let no one in. Remove them if the app is not coming back.</p>
 <p class="muted">An app's own port on this host is not covered by any of this.</p>
 </div>
 {% endcall %}
 
 {% call card("Your network and the internet", id="internet") %}
 <div class="card-body">
-<p>The gateway decides for every request whether it came from <b>your network</b> (Local) or from <b>the internet</b> (Internet). Direct connections from private LAN ranges—plus any extra subnets you add with <code>extra_lan_subnets</code> in <code>kelso config kelso-gw --edit</code>—count as Local. Rules, limits and lockdowns apply only to the internet. You can turn Local or Internet off as a whole on <a href="/admin/access">Access</a>; this admin page stays reachable either way.</p>
+<p>The gateway decides for every request whether it came from <b>your network</b> (Local) or from <b>the internet</b> (Internet). Direct connections from private LAN ranges—plus any extra subnets you add with <code>extra_lan_subnets</code> in <code>kelso config kelso-gw --edit</code>—count as Local. Rules, limits and lockdowns apply only to the internet. You can turn Local or Internet off as a whole on <a href="/admin/status">Status</a>; this admin page stays reachable either way.</p>
 <p>A visitor from the internet reaches a hostname only when Internet is on, a grant covers them there, and a way in is set up:</p>
 <ul>
   <li><b>A relay</b>: a small machine you rent with a public address. It passes connections here still encrypted.</li>
@@ -50,7 +51,7 @@
 {% call card("Connections at once", id="limit") %}
 <div class="card-body">
 <p>Status shows how many connections from the internet are open through the relay, and the most you allow at once. Set that number in <a href="/admin/settings#relay">Settings</a>, under Relay. One person usually holds several: a browser opens a few, and a video player a few more. A household sharing photos and video rarely needs more than a few dozen.</p>
-<p>Past the limit, new connections are refused until one closes, and <b>over your limit</b> counts them. If that number grows while people you know are complaining, raise the limit. If it grows and no one you know is using anything, someone is knocking: look at Live.</p>
+<p>At the limit, the relay refuses new connections until one closes. The Relay graph on <a href="/admin/live">Live</a> shows the rate of connections turned away for all reasons. If people have trouble connecting, check how many connections are open on Status before raising the limit.</p>
 <p>Lowering the limit does not cut anyone off: open connections finish first. The limit counts connections, not speed, so it does not cap how much of your upload a visitor can use. Web gateways and direct connections are not counted.</p>
 </div>
 {% endcall %}
@@ -87,7 +88,7 @@
   <li>Turning a network off, or removing a grant, does not sign anyone out. Sign-ins resume when you open things again; end sessions on Status to remove them.</li>
   <li>They do not revoke an app's own tokens on a phone or TV.</li>
   <li>The limit acts on the relay only. A web gateway or direct connections are not counted or limited: turning the internet off closes every way in.</li>
-  <li><code>kelso stop</code> on an app removes its routes and can end its gateway sign-ins. Pausing a host on Routes keeps them.</li>
+  <li><code>kelso stop</code> on an app removes its routes and can end its gateway sign-ins. Pausing a host in Apps keeps them.</li>
 </ul>
 </div>
 {% endcall %}

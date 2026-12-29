@@ -1,0 +1,79 @@
+{% extends "frame.html" %}
+{% from "macros.html" import status_dialog %}
+{% from "shared.html" import card, empty, command, icon_button, status %}
+{% from "grants.html" import change_dialog, paths, sentence %}
+{% from "app_controls.html" import enabled, coverage %}
+{% macro route_status(route, paused, no_grants) %}
+  {% set subject = route.host %}
+  {% set warnings = [] %}
+  {% if not signs_in(route.host) %}{% set _ = warnings.append("Not on the sign-in domain, so it serves no one.") %}{% endif %}
+  {% if paused %}{% set _ = warnings.append("This route is paused.") %}{% endif %}
+  {% if no_grants %}{% set _ = warnings.append("No grants on any network. Currently no one can get in.") %}{% endif %}
+  {% set label, tone = ("paused", "attention") if paused else (("warning", "warning") if warnings else ("active", "ok")) %}
+  <button type="button" class="link status-button" data-status-details aria-haspopup="dialog" aria-label="{{ subject }}: {{ label }}" title="{{ warnings | join('\n') if warnings else 'View route details' }}">{{ status(label, tone) }}</button>
+  <template>
+    <header class="card-head"><h2>{{ subject }}</h2>{{ status(label, tone) }}</header>
+    <div class="modal-body">
+      {% for message in warnings %}<p>{{ message }}</p>{% endfor %}
+      {% if signs_in(route.host) %}
+      {{ paths(route.sign_in) }}
+      {% if no_grants %}<a href="/admin/apps/{{ route.host }}">Give access</a>{% else %}<a href="/admin/status">View gateway status</a>{% endif %}
+      {% else %}
+      <a href="/admin/settings">Gateway settings</a>
+      {% endif %}
+    </div>
+  </template>
+{% endmacro %}
+{% block actions %}{{ command("Add route", "/admin/routes/new", icon="plus-box-outline") }}{% endblock %}
+{% block content %}
+{% if not sign_in_domain %}
+<p class="notice">Set up a sign-in domain in <a href="/admin/settings">Settings</a> to share apps.</p>
+{% endif %}
+{% if local_off or internet_off %}
+<p class="notice">Access is off for {{ "both networks" if local_off and internet_off else ("the local network" if local_off else "the internet") }}. Permissions are saved. <a href="/admin/status">Status</a></p>
+{% endif %}
+{% call card(cls="apps") %}
+{% if matrix %}
+<table class="rows">
+  <thead><tr><th>App</th><th>Local network{{ " · Off" if local_off }}</th><th>Internet{{ " · Off" if internet_off }}</th><th>Status</th><th class="switch-col">Enabled</th></tr></thead>
+  <tbody>
+  {% for row in matrix %}
+  {% set app, route = row.app, row.route %}
+  {% set url = "/admin/apps/" ~ route.host %}
+  <tr data-href="{{ url }}">
+    <td class="name"><img class="app-icon" src="/admin/icons/{{ app.id | urlencode }}" alt=""><a href="{{ url }}">{{ app.name | capitalize }}{% if route.name and route.name != "main" %} · {{ route.name }}{% endif %}</a><span class="sub">{{ route.host }}</span></td>
+    <td data-network="Local network{{ ' · Off' if local_off }}">{{ coverage(row.cells.lan) }}</td>
+    <td data-network="Internet{{ ' · Off' if internet_off }}">{{ coverage(row.cells.internet) }}</td>
+    <td class="health">{{ route_status(route, row.paused, signs_in(route.host) and not row.paused and not (row.cells.lan.users or row.cells.lan.anyone or row.cells.internet.users or row.cells.internet.anyone)) }}</td>
+    <td class="switch-col">{{ enabled(app, route, row.paused) }}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}{{ empty("No apps yet.") }}{% endif %}
+{% endcall %}
+{% if orphans %}
+{% call card("No route now", id="unrouted", note="Saved for an app that no longer has the hostname, such as one that is stopped. Nothing here lets anyone in. It counts again if the same app takes the same hostname back.") %}
+<div class="scroll"><table>
+  <thead><tr><th>Hostname</th><th>Saved for</th><th>Now</th><th>Grants</th><th class="act"></th></tr></thead>
+  <tbody>
+  {% for o in orphans %}
+  <tr><td class="name">{{ o.host or "none recorded" }}</td><td class="mono">{{ o.app }}</td>
+    <td>{% if o.owner %}Belongs to <span class="mono">{{ o.owner }}</span>{% else %}No route{% endif %}</td>
+    <td class="wrap">{% for name, g in o.grants %}<div>{{ sentence(g, name) }}</div>{% else %}<span class="muted">None</span>{% endfor %}</td>
+    <td class="act"><form method="post" action="/admin/routes/forget" data-confirm="Remove what is saved for {{ o.app }} on {{ o.host or 'no hostname' }}? If the app is routed there again, it starts as new."><input type="hidden" name="app" value="{{ o.app }}"><input type="hidden" name="host" value="{{ o.host }}">{{ icon_button("Remove saved grants", "delete-outline", danger=true, submit=true) }}</form></td></tr>
+  {% endfor %}
+</tbody></table></div>
+{% endcall %}
+{% endif %}
+{% endblock %}
+
+{% block dialogs %}
+{{ status_dialog() }}
+{{ change_dialog() }}
+{% endblock %}
+
+{% block scripts %}
+<script type="module" src="{{ asset('js/linked-rows.js') }}"></script>
+<script type="module" src="{{ asset('js/change.js') }}"></script>
+{% endblock %}

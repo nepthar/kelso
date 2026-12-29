@@ -218,9 +218,9 @@ session. No password is stored.
 1. In Jellyfin's dashboard, check that Quick Connect is on (General), and make
    an API key (API Keys).
 2. `kelso config jellyfin api_key=-` and paste it, then `kelso restart jellyfin`.
-3. On the gateway's admin page, grant a domain account **Sign in as** on
-   Jellyfin's hostname, with the Jellyfin user's name. A name Jellyfin does not have is
-   refused when the visitor signs in.
+3. In **Apps**, open Jellyfin, choose **Give access**, pick the
+   person and expand **Link an account in Jellyfin**. Enter the Jellyfin
+   username. Jellyfin checks the name when the visitor signs in.
 
 Only the web client is signed in this way; Jellyfin's apps on TVs and phones
 still sign in on their own.

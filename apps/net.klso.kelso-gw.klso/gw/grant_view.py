@@ -91,20 +91,38 @@ class GrantView:
       )
     return found
 
+  def _host_rows(self, app, host, saved):
+    """Compare each grant only with the same visitor's on the same route."""
+    policy = self.policy.owned(app, host)
+    editable = bool(policy and policy.primary)
+    by_account: dict[int | None, list[Grant]] = {}
+    for _, _, g in saved:
+      by_account.setdefault(g.account, []).append(g)
+    for name, active, g in saved:
+      yield GrantRow(g, name, self._state(g, active, by_account[g.account]), editable)
+
+  def all_rows(self) -> list[GrantRow]:
+    """Every saved grant, even if its account or route is no longer active."""
+    rows = [
+      row
+      for (app, host), saved in self._all_saved().items()
+      for row in self._host_rows(app, host, saved)
+    ]
+    return sorted(rows, key=lambda r: (r.name.casefold(), r.grant.host, r.grant.app))
+
   def rows(self, account: int | None) -> list[GrantRow]:
     """This visitor's own, by host. None is Anyone."""
     rows = []
     for (app, host), saved in self._all_saved().items():
-      policy = self.policy.owned(app, host)
-      mine = [found for found in saved if found[2].account == account]
-      theirs = [g for _, _, g in mine]
-      rows += [
-        GrantRow(
-          g, name, self._state(g, active, theirs), bool(policy and policy.primary)
-        )
-        for name, active, g in mine
-      ]
+      mine = [item for item in saved if item[2].account == account]
+      rows.extend(self._host_rows(app, host, mine))
     return sorted(rows, key=lambda row: (row.grant.host, row.grant.app))
+
+  def host_rows(self, app: str, host: str) -> list[GrantRow]:
+    saved = self._all_saved().get((app, host), [])
+    return sorted(
+      self._host_rows(app, host, saved), key=lambda row: row.name.casefold()
+    )
 
   def _state(self, g: Grant, active: bool, theirs: list[Grant]) -> State:
     """`theirs` is every grant this visitor has on this host."""
@@ -133,7 +151,6 @@ class GrantView:
     }
     if beaten:
       return State("warning", "warning", self._beaten_note(beaten, networks))
-    # A grant for any network still works on the LAN.
     note = "".join(
       f"Works from {n.value} once {' and '.join(why)}." for n, why in waits.items()
     )
@@ -204,97 +221,55 @@ class GrantView:
   def access_matrix(
     self,
     loaded_apps: dict,
-    ways_in: dict[str, tuple[list[str], list[str]]],
     lockdowns: dict[str, tuple[str, int]],
     sign_in_key: str,
   ) -> list[dict]:
     """One row per route with Local and Internet cells."""
-    names = self.names()
-    off = {Network.LAN: self._local_off(), Network.INTERNET: self._internet_off()}
 
-    def cell(label, tone="", hover="", who=(), alerts=(), warnings=(), reached=()):
-      return {
-        "label": label,
-        "tone": tone,
-        "hover": hover,
-        "who": list(who),
-        "alerts": list(alerts),
-        "warnings": list(warnings),
-        "reached": list(reached),
-      }
-
-    def for_network(app, route, paused, counting, network):
-      net_name = "Local" if network is Network.LAN else "Internet"
+    def for_network(app, route, counting, network):
       by_visitor: dict[int | None, list[Grant]] = {}
       for g in counting:
         if network in NETWORKS[g.scope]:
           by_visitor.setdefault(g.account, []).append(g)
-      anyone = (
-        gives(route.sign_in, strongest(by_visitor[None]))
-        if None in by_visitor
-        else None
-      )
-      who, warnings, alerts, reached = [], [], [], []
-      if anyone:
-        who.append(
-          (
-            "Anyone (app only)" if anyone.level is Level.API else "Anyone",
-            "/admin/domain-accounts/anyone",
-          )
-        )
-      for aid in sorted(
-        (a for a in by_visitor if a is not None), key=lambda a: names.get(a, "?")
-      ):
-        best = strongest(by_visitor[aid])
-        if not (given := gives(route.sign_in, best)):
-          continue
-        uname = names.get(aid, "?")
-        if problem := grant_problem(route.sign_in, best):
-          detail = f"{uname} (Normal fallback)"
-          warnings.append(f"{uname}: {problem}")
-        else:
-          detail = f"{uname} (as {given.app_account})" if given.app_account else uname
-        who.append((detail, f"/admin/domain-accounts/{aid}"))
-      if not who:
-        return cell("off", hover=f"No grants on {net_name}.")
-      if paused:
-        warnings.append("This route is paused on Routes.")
-      if off[network]:
-        warnings.append(f"{net_name} access is turned off above.")
-      if network is Network.INTERNET:
+      group = by_visitor.pop(None, [])
+      anyone = gives(route.sign_in, strongest(group)) if group else None
+      users = 0
+      unavailable = False
+      for grants in by_visitor.values():
+        best = strongest(grants)
+        if gives(route.sign_in, best):
+          users += 1
+          if grant_problem(route.sign_in, best):
+            unavailable = True
+      alerts = []
+      if network is Network.INTERNET and (anyone or users):
         if app.id in lockdowns:
           alerts.append(f"Locked down for {lockdowns[app.id][1]} more min.")
-        if sign_in_key in lockdowns:
+        if (
+          users
+          and not (anyone and anyone.level is Level.PASS)
+          and sign_in_key in lockdowns
+        ):
           alerts.append("Domain account sign-in is locked down.")
-        reached, probs = ways_in.get(route.host, ([], []))
-        warnings.extend(probs)
-      n = len(who) - bool(anyone)
-      label = "anyone" if anyone else (f"{n} user" if n == 1 else f"{n} users")
-      tone = "danger" if alerts else ("warning" if warnings else "ok")
-      hover = "\n".join(
-        [d for d, _ in who]
-        + [f"Alert: {m}" for m in alerts]
-        + [f"Warning: {m}" for m in warnings]
-      )
-      return cell(label, tone, hover, who, alerts, warnings, reached)
+      return {
+        "users": users,
+        "anyone": anyone,
+        "unavailable": unavailable,
+        "alerts": alerts,
+      }
 
     rows = []
     for app, route in sorted(
       ((a, r) for a in loaded_apps.values() for r in a.routes.values()),
-      key=lambda pair: pair[1].host,
+      key=lambda pair: (pair[0].name.casefold(), pair[1].host),
     ):
       hp = self.policy.host(route.host)
       paused = hp.paused if hp else self.store.route_settings(app.id, route.host).paused
-      if hp and hp.primary:
-        counting = self.policy.counting(app.id, route.host)
-        cells = {
-          "lan": for_network(app, route, paused, counting, Network.LAN),
-          "internet": for_network(app, route, paused, counting, Network.INTERNET),
-        }
-      else:
-        msg = "Not on the sign-in domain, so it serves no one."
-        bad = cell("off", "warning", msg, warnings=[msg])
-        cells = {"lan": bad, "internet": bad}
+      counting = self.policy.counting(app.id, route.host) if hp and hp.primary else []
+      cells = {
+        "lan": for_network(app, route, counting, Network.LAN),
+        "internet": for_network(app, route, counting, Network.INTERNET),
+      }
       rows.append({"app": app, "route": route, "paused": paused, "cells": cells})
     return rows
 
@@ -311,7 +286,11 @@ class GrantView:
       case "delete":
         old, new = self.policy.get(gid), None
     pairs = dict.fromkeys((x.app, x.host) for x in (old, new) if x)
-    return [self._test_host(app, host, old, new) for app, host in pairs]
+    previews = [self._test_host(app, host, old, new) for app, host in pairs]
+    if new is not None and new.account is not None and len(previews) == 1:
+      preview = previews[0]
+      previews[0] = preview._replace(summary=preview.addition_summary(new))
+    return previews
 
   def _test_host(self, app, host, old: Grant | None, new: Grant | None) -> Preview:
     account = (old or new).account
@@ -384,6 +363,7 @@ class GrantView:
       {
         "host": p.host,
         "note": p.note,
+        "summary": p.summary,
         "sections": [
           {
             "network": s.network,

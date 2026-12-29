@@ -50,7 +50,9 @@ async function preview(url, init, into, go, signal) {
     const answer = await response.json();
     if (signal.aborted) return;
     if (!response.ok && !answer.error) throw new Error(response.statusText);
-    show(into, answer);
+    const summary = answer.previews?.[0]?.summary;
+    if (summary) into.textContent = summary;
+    else show(into, answer);
     go.disabled = !response.ok;
   } catch {
     if (!signal.aborted) into.textContent = "Could not work out what this changes. Reload the page and try again.";
@@ -96,9 +98,10 @@ if (dialog) {
       { method: "POST", body: new URLSearchParams(new FormData(form)) }, () => form.submit());
   });
   document.addEventListener("click", event => {
-    const id = event.target.closest("[data-grant-remove]")?.dataset.grantRemove;
+    const button = event.target.closest("[data-grant-remove]");
+    const id = button?.dataset.grantRemove;
     if (!id) return;
-    confirm("Remove this grant", "Remove", `/admin/grants/test?op=delete&id=${id}`, {},
+    confirm(button.dataset.removal, "Remove", `/admin/grants/test?op=delete&id=${id}`, {},
       () => save("DELETE", `/api/grants/${id}`, null, into, go));
   });
   dialog.addEventListener("close", () => { asked.abort(); leave(); });
@@ -108,66 +111,92 @@ if (dialog) {
 const editor = document.querySelector("#grant-dialog form");
 if (editor) {
   const box = editor.closest("dialog"), into = editor.querySelector(".preview");
-  const go = editor.querySelector("button.default"), note = document.getElementById("grant-note");
-  const { visitor, target, scope, level, app_account: name } = editor.elements;
-  const as = document.getElementById("grant-as"), names = document.getElementById("grant-accounts");
-  // The id of the grant being edited. Empty for a new one.
-  let id, asked, timer;
+  const go = editor.querySelector("button.default");
+  const { visitor, target, lan, internet, api, username, known } = editor.elements;
+  const link = document.getElementById("grant-link");
+  const person = () => visitor.dataset.name || visitor.selectedOptions?.[0]?.dataset.name;
+  const anyone = () => visitor.value === "anyone";
+  const route = () => target.selectedOptions[0];
+  let id, asked, timer, account;
+
+  function fit(value = "") {
+    const app = route().dataset;
+    if (api) api.parentElement.hidden = !anyone() || (!api.checked && !("api" in app));
+    if (anyone()) {
+      if (link) link.hidden = true;
+      return;
+    }
+    link.hidden = !app.accounts && !value;
+    link.open = !!value;
+    link.querySelector("summary").textContent = `Link an account in ${app.name} (optional)`;
+    const names = JSON.parse(app.accounts || "[]");
+    known.replaceChildren(new Option("No link", ""), ...names.map(n => new Option(n, n)));
+    if (value && !names.includes(value)) known.add(new Option(value + " (unavailable)", value));
+    known.hidden = !names.length;
+    username.hidden = !known.hidden;
+    link.querySelector("label").htmlFor = known.hidden ? username.id : known.id;
+    account = known.hidden ? username : known;
+    account.value = value;
+  }
 
   function grant() {
     const at = target.value.indexOf("/");
+    const name = anyone() ? "" : account.value.trim();
     return {
       app: target.value.slice(0, at), host: target.value.slice(at + 1),
-      scope: scope.value, level: level.value, app_account: name.value.trim(),
-      ...(visitor.value === "anyone" ? {} : { account: Number(visitor.value) }),
+      scope: lan.checked ? (internet.checked ? "any" : "lan") : "internet",
+      level: name ? "user" : anyone() && api.checked ? "api" : "pass", app_account: name,
+      ...(anyone() ? {} : { account: Number(visitor.value) }),
     };
   }
+
   function ask() {
     clearTimeout(timer);
     asked?.abort();
     go.disabled = true;
-    if (level.value === "user" && !name.value.trim()) {
-      into.textContent = "Enter the app account to sign them in as.";
+    into.replaceChildren();
+    if (!visitor.value || !target.value) return;
+    if (!lan.checked && !internet.checked) {
+      into.textContent = "Choose at least one network.";
       return;
     }
     asked = new AbortController();
     const query = new URLSearchParams({ op: id ? "update" : "create", ...(id && { id }), ...grant() });
     preview(`/admin/grants/test?${query}`, {}, into, go, asked.signal);
   }
-  function fit() {
-    const anyone = visitor.value === "anyone", route = target.selectedOptions[0];
-    const accounts = route?.dataset.accounts, api = route && "api" in route.dataset;
-    const allowed = { pass: true, user: !anyone && accounts !== undefined, api: anyone && api };
-    for (const option of level.options) option.hidden = option.disabled = !allowed[option.value];
-    if (!allowed[level.value]) level.value = "pass";
-    note.textContent = anyone
-      ? (api ? "" : "This app declares nothing for its own clients, so App only is not offered.")
-      : (allowed.user ? "" : "This app cannot be told who is visiting, so it asks them itself.");
-    as.hidden = name.disabled = level.value !== "user";
-    names.replaceChildren(...(accounts ?? "").split(",").filter(Boolean).map(n => new Option(n)));
-  }
+
   document.addEventListener("click", event => {
     const button = event.target.closest("[data-grant]");
     if (!button) return;
     const wanted = button.dataset;
     id = wanted.id;
-    if (wanted.target) target.value = wanted.target;
-    scope.value = wanted.scope;
-    level.value = wanted.level;
-    name.value = wanted.appAccount;
-    fit();
+    target.value = wanted.target || "";
+    if (visitor.type !== "hidden") {
+      visitor.value = wanted.person;
+      visitor.parentElement.hidden = !!wanted.person;
+      target.parentElement.hidden = !!wanted.target;
+    }
+    lan.checked = wanted.scope !== "internet";
+    internet.checked = wanted.scope !== "lan";
+    if (api) api.checked = wanted.level === "api";
+    fit(wanted.appAccount);
+    go.textContent = id ? "Save changes" : "Give access";
+    const where = target.parentElement.hidden ? ` to ${route().textContent}` : "";
+    box.querySelector("h2").textContent = id ? `Change access for ${person()}${where}`
+      : visitor.value ? `Give ${person()} access`
+      : target.value ? `Give access to ${route().textContent}` : "Give access";
+    ask();
     box.showModal();
-    ask();
   });
-  // The app account asks as it is typed. Its change comes with the click that
-  // leaves it, and would turn off the button being clicked.
-  editor.addEventListener("change", event => {
-    if (event.target === name) return;
-    fit();
-    ask();
-  });
-  name.addEventListener("input", () => {
+  editor.addEventListener("input", event => {
+    if (event.target === target || event.target === visitor) {
+      if (api) api.checked = false;
+      fit();
+    }
+    if (event.target !== username) return ask();
+    asked?.abort();
     go.disabled = true;
+    into.replaceChildren();
     clearTimeout(timer);
     timer = setTimeout(ask, 250);
   });

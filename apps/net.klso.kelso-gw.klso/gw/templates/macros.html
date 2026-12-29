@@ -2,45 +2,17 @@
   `div.card-body`. -#}
 {% from "shared.html" import card, empty, icon_button, status, notice, out %}
 
-{#- Visitors from the internet, from admin._internet: `i` is none with no relay. -#}
-{% macro internet_card(i, web_gateways=[], internet_off=false) -%}
-{% call card("Internet", note="Visitors from outside your network") %}
-{% if i %}
-<div class="internet">
-  <div class="internet-state">
-    <span>{{ status(i.state, i.tone) }}</span>
-    {% if i.why %}<div class="sub">{{ i.why }}</div>{% endif %}
-    {% if i.offered %}<div class="sub"><a class="sub" href="/admin/access">{{ i.served }} of {{ i.offered }} hosts served</a>{% if i.served < i.offered %} {{ status((i.offered - i.served) ~ " need attention", "warning") }}{% endif %}</div>{% endif %}
-  </div>
-  <dl class="tally where">
-    <div><dt>Relay address</dt><dd>{{ i.address }}</dd></div>
-    <div title="Where the relay sees this gateway connect from"><dt>Your address</dt><dd>{{ i.seen_from or "not reported" }}</dd></div>
-    {% if i.connected and i.since %}<div><dt>Connected</dt><dd title="{{ i.since | when }}">{{ i.since | ago }}</dd></div>{% endif %}
-  </dl>
-  {% if i.connected %}
-  <div class="connections">
-    <span><b>{{ i.active }}</b>{% if i.ceiling %} of {{ i.ceiling }}{% endif %} connection{{ "" if i.active == 1 and not i.ceiling else "s" }} open</span>
-    {% if i.ceiling %}<progress max="{{ i.ceiling }}" value="{{ [i.active, i.ceiling] | min }}" aria-label="Connections in use"></progress>{% endif %}
-    {% if i.graph.line %}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="Connections open over the last five minutes"><polyline points="{{ i.graph.line }}"/></svg><span>5 minutes ago</span><span>now · peak {{ i.graph.peak | int }}</span>{% endif %}
-  </div>
-  {% endif %}
+{% macro network_card(key, name, off) -%}
+{% set body = caller() %}
+{% call card(name ~ " Access", cls="network") %}
+<div class="card-body">
+  <div>{{ body }}</div>
+  <form method="post" action="/admin/status/network" data-preview data-title="{{ 'Enable' if off else 'Disable' }} access from {{ name }}" data-go="{{ 'Enable' if off else 'Disable' }}">
+    <input type="hidden" name="network" value="{{ key }}">
+    <input type="hidden" name="off" value="{{ 0 if off else 1 }}">
+    <button class="switch" role="switch" aria-checked="{{ 'false' if off else 'true' }}" aria-label="{{ name }} access" title="{{ 'Turn on' if off else 'Turn off' }}"></button>
+  </form>
 </div>
-<div class="card-buttons"><span class="muted internet-also">{% if web_gateways %}Web gateway {{ web_gateways | join(", ") }} and direct connections are not counted.{% else %}Direct connections are not counted.{% endif %} <a href="/admin/settings#relay">Change the limit</a></span></div>
-{% else %}
-<p class="card-body muted">{% if internet_off %}Internet access is off. <a href="/admin/access">Access</a>{% elif web_gateways %}Visitors come in directly or through web gateway {{ web_gateways | join(", ") }}. A relay adds a limit and counts here. <a href="/admin/settings">Settings</a>{% else %}Visitors connect straight to this host. A relay adds a limit and counts here. <a href="/admin/settings">Settings</a>{% endif %}</p>
-{% endif %}
-{% endcall %}
-{%- endmacro %}
-
-{#- What was refused from the internet, and why, since the frontend started. -#}
-{% macro turned_away_card(i) -%}
-{% call card("Turned away", note="From the internet, in the last 24 hours" if i.day else "From the internet" ~ (", since the gateway started " ~ (i.started | ago) if i.started else "")) %}
-<dl class="tally reasons">
-  <div><dt><a href="/admin/rules">Blocked by your rules</a><span class="sub">{{ i.rules }} active rule{{ "" if i.rules == 1 else "s" }}{% if i.last_blocked %}. Last one {{ i.last_blocked | ago }}{% endif %}.</span></dt><dd>{{ i.blocked }}</dd></div>
-  {% for label, n, hint in i.away %}
-  <div><dt>{{ label }}{% if hint %}<span class="sub">{{ hint }}</span>{% endif %}</dt><dd{% if n and label == "Over your limit" %} class="caution"{% endif %}>{{ n }}</dd></div>
-  {% endfor %}
-</dl>
 {% endcall %}
 {%- endmacro %}
 
