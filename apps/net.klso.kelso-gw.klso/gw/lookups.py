@@ -14,6 +14,7 @@ import socket
 import time
 import urllib.request
 from enum import Enum, auto
+from http.client import HTTPException
 from typing import NamedTuple
 
 import dns.asyncquery
@@ -398,7 +399,7 @@ class Lookups:
           self._lan(name) if kind == "lan" else public_addresses(self._ask, name)
         )
         return {"name": name, "addresses": sorted(set(found)), "error": ""}
-    except (Unread, Wrong, TimeoutError, OSError, ValueError) as e:
+    except (Unread, Wrong, TimeoutError, OSError, ValueError, HTTPException) as e:
       why = str(e) or "no answer in time"
       if kind == "issuer":
         return {

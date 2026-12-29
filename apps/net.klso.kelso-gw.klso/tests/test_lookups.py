@@ -1,4 +1,5 @@
 import asyncio
+import http.client
 import io
 import socket
 
@@ -324,8 +325,15 @@ def test_a_ca_that_names_no_caa_identity_is_said():
   def broken(directory):
     raise OSError("connection refused")
 
+  def cut_off(directory):
+    raise http.client.IncompleteRead(b"", 10)
+
   status = {"acme_account": ACME_ACCOUNT, "acme_directory": ACME_DIRECTORY}
-  for identity, why in ((lambda _: "", "names no CAA identity"), (broken, "refused")):
+  for identity, why in (
+    (lambda _: "", "names no CAA identity"),
+    (broken, "refused"),
+    (cut_off, "IncompleteRead"),
+  ):
     found = lookups.Lookups(ask=zone({}), identity=identity)
     asyncio.run(found.look(found.questions(status, {}, [], True)))
     caa = found.caa(status, "a.example.com")
