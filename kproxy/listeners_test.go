@@ -84,10 +84,12 @@ func udpEcho(t *testing.T) string {
 
 func TestTCPAndUDPRulesForward(t *testing.T) {
 	p := listenerProxy(t)
+	// The echoes listen first: a port freePort just let go can be the next one handed out.
+	tcpTo, udpTo := tcpEcho(t), udpEcho(t)
 	tcpPort, udpPort := freePort(t, "tcp"), freePort(t, "udp")
 	err := p.engine.Replace(rules(DefaultDeny,
-		fmt.Sprintf("tcp :%d redis %s", tcpPort, tcpEcho(t)),
-		fmt.Sprintf("udp :%d cam %s", udpPort, udpEcho(t)),
+		fmt.Sprintf("tcp :%d redis %s", tcpPort, tcpTo),
+		fmt.Sprintf("udp :%d cam %s", udpPort, udpTo),
 	))
 	if err != nil {
 		t.Fatal(err)
@@ -135,10 +137,12 @@ func TestTCPAndUDPRulesForward(t *testing.T) {
 
 func TestIngressRelaysIn(t *testing.T) {
 	p := listenerProxy(t)
+	// The echoes listen first: a port freePort just let go can be the next one handed out.
+	tcpTo, udpTo := tcpEcho(t), udpEcho(t)
 	tcpPort, udpPort := freePort(t, "tcp"), freePort(t, "udp")
 	err := p.engine.Replace(rules(DefaultDeny,
-		fmt.Sprintf("ingress tcp :%d web %s", tcpPort, tcpEcho(t)),
-		fmt.Sprintf("ingress udp :%d dns %s", udpPort, udpEcho(t)),
+		fmt.Sprintf("ingress tcp :%d web %s", tcpPort, tcpTo),
+		fmt.Sprintf("ingress udp :%d dns %s", udpPort, udpTo),
 	))
 	if err != nil {
 		t.Fatal(err)
@@ -215,7 +219,6 @@ func TestBindFailureOpensNothing(t *testing.T) {
 
 func TestUDPTargetChangeUpdatesExistingClient(t *testing.T) {
 	p := listenerProxy(t)
-	udpPort := freePort(t, "udp")
 	echo := func(prefix string) string {
 		pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
 		if err != nil {
@@ -235,6 +238,7 @@ func TestUDPTargetChangeUpdatesExistingClient(t *testing.T) {
 		return pc.LocalAddr().String()
 	}
 	first, second := echo("a:"), echo("b:")
+	udpPort := freePort(t, "udp")
 	if err := p.engine.Replace(rules(DefaultDeny, fmt.Sprintf("udp :%d s %s", udpPort, first))); err != nil {
 		t.Fatal(err)
 	}
@@ -267,8 +271,9 @@ func TestIngressHasOwnSlots(t *testing.T) {
 	p.slots <- struct{}{} // outbound saturated
 	defer func() { <-p.slots }()
 
+	tcpTo := tcpEcho(t)
 	tcpPort := freePort(t, "tcp")
-	if err := p.engine.Replace(rules(DefaultDeny, fmt.Sprintf("ingress tcp :%d web %s", tcpPort, tcpEcho(t)))); err != nil {
+	if err := p.engine.Replace(rules(DefaultDeny, fmt.Sprintf("ingress tcp :%d web %s", tcpPort, tcpTo))); err != nil {
 		t.Fatal(err)
 	}
 	c, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", tcpPort), time.Second)

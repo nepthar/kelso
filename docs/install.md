@@ -83,8 +83,9 @@ asks, starts it and prints where it is; `--human-yes` skips that question, as
 `install.sh` does once you have agreed at its own. The page is https with a
 certificate `init` makes, so your browser warns once here and once at the web
 UI, which makes its own. The phrase never leaves the terminal: only the two
-words and the password cross the network. Ctrl-C at the wait skips the page;
-kelso is set up either way.
+words and the password cross the network. The page closes after five minutes,
+and Ctrl-C at the wait skips it. Kelso is set up either way; don't run `init`
+again, but set up the web UI with the two commands below.
 
 Without `--web`, `init` stops after the phrase. Start the web UI with `kelso
 config kelso-ui admin_pass=-` (it asks for the password), then `kelso start

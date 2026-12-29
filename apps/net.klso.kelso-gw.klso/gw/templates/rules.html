@@ -11,7 +11,7 @@
   <thead><tr><th>Blocks requests</th><th class="num">Blocked</th><th>Last</th><th>Until</th><th class="act"></th></tr></thead>
   <tbody>
   {% for r in active %}
-  <tr id="{{ r.id }}" class="pick" data-until="{{ r.t_expires_at | when if r.t_expires_at else 'never expires' }}" data-when='{{ r.when | tojson }}' data-note="{{ r.note }}">
+  <tr id="{{ r.id }}" class="pick" data-expires="{{ (r.t_expires_at | when) ~ ', ' ~ (r.t_expires_at | time_left) if r.t_expires_at else '' }}" data-when='{{ r.when | tojson }}' data-note="{{ r.note }}">
     <td class="wrap"><button type="button" class="link edit-rule" aria-label="Edit {{ r.id }}: {{ r.summary }}">{{ r.short | replace("Block requests ", "", 1) | replace("Block ", "", 1) }}</button><div class="sub">{% if r.note %}{{ r.note }} · {% endif %}by {{ r.created_by }}, <span title="{{ r.t_created | when }}">{{ r.t_created | ago }}</span> · {{ r.id }}</div></td>
     {% if r.taken %}
     <td class="num mono" title="Since this rule was made, {{ r.t_created | ago }}">{{ r.hits }}</td>

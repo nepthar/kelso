@@ -10,11 +10,11 @@ def check_page(client, path):
   ids = re.findall(r'\sid="([^"]+)"', text)
   assert len(ids) == len(set(ids)), path
   for tag in re.findall(r"<script\b[^>]*>", text):
-    if 'src="/static/js/' in tag:
+    if "/static/js/" in tag:
       assert 'type="module"' in tag, tag
     assert "src=" in tag or 'type="application/json"' in tag, tag
   for url in re.findall(r'<(?:script|link)\b[^>]*(?:src|href)="([^"]+)"', text):
-    assert url.startswith(("/static/", "/stripes.css?", "data:")), url
-  for url in set(re.findall(r'(?:src|href)="(/static/[^"]+)"', text)):
+    assert re.match(r"(/\.kelso)?/(static/|stripes\.css\?)|data:", url), url
+  for url in set(re.findall(r'(?:src|href)="((?:/\.kelso)?/static/[^"]+)"', text)):
     assert client.get(url).status_code == 200, url
   return response

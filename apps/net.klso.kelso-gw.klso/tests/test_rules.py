@@ -1,4 +1,5 @@
 import asyncio
+import re
 import time
 
 import pytest
@@ -408,6 +409,9 @@ def test_admin_edits_and_reapplies_rules(gateway, admin, traffic, lasts):
   form = {"path": "/old", "path_is": "exact", "lasts": lasts, "note": "original"}
   assert admin.post("/admin/rules", data=form).status_code == 303
   [original] = rules.listed(gateway)
+  [expires] = re.findall('data-expires="(.*?)"', admin.get("/admin/rules").text)
+  left = {"1h": "in 59 minutes", "24h": "in 23 hours", "7d": "in 6 days"}
+  assert expires.split(", ")[-1] == left.get(lasts, "")
   url = "/admin/rules/" + original["id"]
   assert admin.post(url + "/reapply").status_code == 409
   assert (

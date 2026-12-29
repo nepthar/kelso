@@ -10,6 +10,7 @@ import re
 import signal
 import time
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 
 import admin
@@ -126,11 +127,15 @@ class Gateway:
     self.checks = check.Checks()
     self.sessions = app_sessions.AppSessions(self.store, self.kelsod)
     self.store.set_on_sign_ins_ended(self.sessions.wake)
-    self.web = web.Web(
+    pages = partial(
+      web.Web,
       config.instance_id,
       dev_mode=config.dev_mode,
       theme=lambda: self.store.settings.get("theme"),
     )
+    # The only path on an app's hostname that reaches the gateway.
+    self.web = pages(assets_under="/.kelso")
+    self.admin_web = pages()
     self.frontend = frontend.Frontend(config.link_key, transport=frontend_transport)
     self.lookups = lookups.Lookups(**(lookups_with or {}))
     self._pushing = asyncio.Lock()
@@ -224,8 +229,10 @@ class Gateway:
     names = frontend.offered(desired["hosts"], desired["auth_host"])
     return probes, names, bool(desired["relay"])
 
-  async def look_up(self) -> None:
+  async def look_up(self, afresh: bool = False) -> None:
     async with self._looking:
+      if afresh:
+        self.lookups.expire()
       # Twice: the CA's name is one answer, and its records are asked with it.
       for _ in range(2):
         status = self.frontend.status or {}
@@ -235,6 +242,16 @@ class Gateway:
     # in the frontend's status changes the answer with nothing looked up.
     if (self._desired()["relay"] or {}).get("names") != self._carried:
       await self.push()
+
+  # Returns why the frontend could not be asked, if so.
+  async def recheck(self) -> str:
+    await self.look_up(afresh=True)
+    try:
+      await asyncio.to_thread(self.frontend.call, "POST", "/certificates/retry")
+    except (frontend.Unreachable, frontend.Refused) as e:
+      return f"DNS was looked up again, but no certificate was asked for: {e}"
+    await asyncio.to_thread(self.frontend.refresh_status)
+    return ""
 
   async def follow_lookups(self) -> None:
     while True:

@@ -1,4 +1,5 @@
 import asyncio
+import re
 import time
 
 import pytest
@@ -350,6 +351,14 @@ def test_a_refused_result_is_a_403(gateway, visitor, kelsod):
 
   assert callback.status_code == 403 and "Could not sign you in." in callback.text
   assert "no such user" not in callback.text
+  # On the app's hostname only /.kelso/ reaches the gateway.
+  assets = re.findall(r'<link[^>]* href="(.*?)"', callback.text)
+  assert len(assets) == 5 and "<script" not in callback.text
+  for url in assets:
+    assert url.startswith("/.kelso/")
+    assert visitor.get(callback.request.url.join(url)).status_code == 200
+  assert re.search(r'<svg [^>]*width="26" height="26"', callback.text)
+  assert 'href="https://home.example.com/"' in callback.text
   assert HOST_COOKIE not in callback.cookies
 
   assert gateway.store.q("SELECT * FROM app_sessions") == []

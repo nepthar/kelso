@@ -46,7 +46,7 @@
     <td class="wrap">
       {% set c = d.certificate %}
       {% if c.state == "ready" %}{{ status("Ready", "ok", "Until " ~ c.until) }}
-      {% elif c.state == "failed" %}{{ status("Failed", "danger") }}
+      {% elif c.state == "failed" %}{{ status("Failed", "danger") }}<span class="sub">The gateway does not try again by itself. Fix the cause, then use Recheck DNS.</span>
       {% else %}{{ status("Waiting", "attention") }}<span class="sub">For {{ c.waiting | join(", ") }}</span>{% endif %}
       {% for name, problem in c.problems %}<span class="sub">{{ name }}: {{ problem }}</span>{% endfor %}
     </td>
@@ -78,6 +78,7 @@
   {% endfor %}
   </tbody>
 </table></div>
+<div class="card-buttons"><form method="post" action="/admin/domains/recheck"><button>Recheck DNS</button></form><span class="muted">Looks up DNS and CAA records now, and tries once more for each certificate that is not ready. Reload this page after a minute to see how it went.</span></div>
 <p class="card-body muted">Web DNS is what public DNS answers for the name shown, and LAN DNS what this gateway's own resolver answers, which may not be the one your devices use. Both are looked up again each hour once they answer. A domain that still has routes cannot be removed.</p>
 {% else %}
 {{ empty("No domain yet, so nothing is served. Add domain starts with a name such as example.com and a Cloudflare API token for it.") }}
@@ -131,10 +132,18 @@
 {% call card("Certificates", note="Who may get a certificate for this gateway's domains") %}
 <div class="scroll"><table class="kv"><tbody>
   {% if acme_account %}<tr><td class="key">ACME account</td><td class="mono wrap select-all">{{ acme_account }}</td></tr>{% endif %}
-  {% if relay_set and not self_signed %}{% for d in domains %}<tr><td class="key">CAA record for {{ d.name }}</td><td class="mono wrap">{% if d.caa_record %}<span class="select-all">{{ d.caa_record }}</span>{% else %}<span class="muted">{{ "Waiting for the gateway's ACME account and CA before the CAA record can be shown. Check Domains if its certificate failed." }}</span>{% endif %}</td></tr>{% endfor %}{% endif %}
+  {% if relay_set and not self_signed %}{% for d in domains %}<tr><td class="key">CAA record for {{ d.name }}</td><td class="wrap">{% if d.caa_record %}
+    <div>Type <code>CAA</code></div>
+    <div>Name <code class="select-all">@</code> <span class="muted">or <code class="select-all">{{ d.name }}</code> if its zone in Cloudflare is a name above it</span></div>
+    <div>Flags <code>0</code></div>
+    <div>Tag <b>Only allow specific hostnames</b> <span class="muted">(<code>issue</code>)</span></div>
+    <div>CA domain name <code class="select-all">{{ d.caa_value }}</code></div>
+    <div>TTL <b>Auto</b></div>
+    <details><summary>As one DNS record, for other tools</summary><code class="select-all">{{ d.caa_record }}</code></details>
+    {% else %}<span class="muted">{{ "Waiting for the gateway's ACME account and CA before the CAA record can be shown. Check Domains if its certificate failed." }}</span>{% endif %}</td></tr>{% endfor %}{% endif %}
 </tbody></table></div>
 {% if domains and relay_set and not self_signed %}
-<p class="card-body muted">Add each domain's CAA record to its public DNS before using the relay. Until it is in place, no name under that domain is offered to the relay.</p>
+<p class="card-body muted">Add each domain's CAA record to its public DNS before using the relay. The fields are those of Cloudflare's Add record form. If the domain already has a CAA record that lets a CA issue, such as one from an earlier install of this gateway, which names its old ACME account, edit that record instead of adding a second. Until only this one is in place, no name under that domain is offered to the relay.</p>
 <details class="card-body fold"><summary>Why, and what to change in Cloudflare</summary>
 <p class="muted">Public DNS sends visitors to the relay, so whoever runs it could get a certificate for your names. This record lets only this gateway's ACME account get one, by DNS-01. Turn Universal SSL off for this domain in Cloudflare (SSL/TLS, Edge Certificates): while it is on, Cloudflare adds CAA records of its own that let other CAs issue, and no name passes. That also means one domain cannot use both a relay and names Cloudflare proxies, a Cloudflare Tunnel's included.</p>
 </details>

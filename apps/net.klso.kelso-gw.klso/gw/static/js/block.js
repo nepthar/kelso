@@ -83,13 +83,14 @@ if (form) {
   function mode(id) {
     const keep = form.elements.lasts.querySelector('[value="keep"]');
     keep.hidden = keep.disabled = !id;
-    const until = id && document.getElementById(id)?.dataset.until;
-    keep.textContent = until ? "Keep current expiration (" + until + ")" : "Keep current expiration";
+    const row = id ? document.getElementById(id) : null, expires = row?.dataset.expires;
+    keep.textContent = row && !expires ? "Keep current expiration (never expires)" : "Keep current expiration";
+    document.getElementById("rule-expires").textContent = expires ? "Expires " + expires : "";
     form.action = id ? "/admin/rules/" + encodeURIComponent(id) + "/edit" : "/admin/rules";
     document.querySelector("#new-rule h2").textContent = id ? "Change rule " + id : "New rule";
     go.textContent = id ? "Save changes" : "Save & Block";
-    for (const row of document.querySelectorAll("#active-rules tr.editing")) row.classList.remove("editing");
-    if (id) document.getElementById(id)?.classList.add("editing");
+    for (const old of document.querySelectorAll("#active-rules tr.editing")) old.classList.remove("editing");
+    row?.classList.add("editing");
   }
   function fill(id, when, note) {
     mode(id);

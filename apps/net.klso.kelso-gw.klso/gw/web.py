@@ -55,13 +55,21 @@ def browser(agent: str) -> str:
   return f"{name} on {system}" if system else name
 
 
-def ago(t: float) -> str:
-  seconds = max(0, time.time() - t)
+def _span(seconds: float) -> str:
   for size, unit in ((86400, "day"), (3600, "hour"), (60, "minute")):
     if seconds >= size:
       n = int(seconds // size)
-      return f"{n} {unit}{'s' if n > 1 else ''} ago"
-  return "just now"
+      return f"{n} {unit}{'s' if n > 1 else ''}"
+  return ""
+
+
+def ago(t: float) -> str:
+  span = _span(time.time() - t)
+  return f"{span} ago" if span else "just now"
+
+
+def time_left(t: float) -> str:
+  return f"in {_span(t - time.time()) or 'under a minute'}"
 
 
 def client_address(request) -> str:
@@ -120,7 +128,14 @@ async def steadily(checking):
 
 
 class Web:
-  def __init__(self, instance_id: str = "", *, dev_mode: bool = False, theme=None):
+  def __init__(
+    self,
+    instance_id: str = "",
+    *,
+    dev_mode: bool = False,
+    theme=None,
+    assets_under: str = "",
+  ):
     self.dev_mode = dev_mode
     # Browsers keep a Secure cookie from http://localhost, but not a __Host- one.
     self.visitor_cookie = "kelso_gw" if dev_mode else VISITOR_COOKIE
@@ -136,12 +151,15 @@ class Web:
 
     self.stripes_css = stripes.css(instance_id)
     self.theme = lambda: themes.pick(theme() if theme else None)
-    self.templates = Jinja2Templates(env=environment(self.theme, instance_id))
+    self.templates = Jinja2Templates(
+      env=environment(self.theme, instance_id, assets_under)
+    )
     self.templates.env.filters["when"] = lambda t: time.strftime(
       "%Y-%m-%d %H:%M %Z", time.localtime(t)
     )
     self.templates.env.filters["browser"] = browser
     self.templates.env.filters["ago"] = ago
+    self.templates.env.filters["time_left"] = time_left
     self.templates.env.globals["app_name"] = apps.app_name
 
   def page(self, request, name: str, status: int = 200, **context):

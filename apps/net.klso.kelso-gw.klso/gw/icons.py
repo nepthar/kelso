@@ -221,9 +221,9 @@ def favicon(name, color):
 def mdi(name):
   if name in STROKED:
     return Markup(
-      '<svg class="mdi" viewBox="0 0 24 24" aria-hidden="true"><path d="{}" '
-      'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" '
-      'stroke-linejoin="round"/></svg>'
+      '<svg class="mdi" viewBox="0 0 24 24" width="26" height="26" '
+      'aria-hidden="true"><path d="{}" fill="none" stroke="currentColor" '
+      'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
     ).format(STROKED[name])
   path = MDI.get(name)
   if path is None:

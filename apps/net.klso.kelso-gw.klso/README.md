@@ -116,7 +116,11 @@ from the "Edit zone DNS" template or from scratch, and give it:
   fail without one.
 
 Cloudflare shows the token once. Paste it into Add domain. If the certificate
-fails, the Domains card on Settings and `kelso logs kelso-gw` say why.
+fails, the Domains card on Settings and `kelso logs kelso-gw` say why. The
+gateway tries once when it first has the domain, a new token for it or a new
+name to cover, and once each time it restarts still without one. It does not go on trying,
+because Let's Encrypt allows few failures an hour. Fix the cause, then press
+**Recheck DNS** on the Domains card. Renewals are tried again by themselves.
 
 ### Your own network
 
@@ -184,11 +188,12 @@ before raising the limit.
 3. For each domain with a name to publish, add the CAA record Settings shows
    under Certificates to that domain's DNS, and remove any other. Whoever controls the machine public DNS points at could otherwise
    get a certificate for your names; with the record, only this gateway's ACME
-   account can. In Cloudflare's DNS form, enter the domain as Name, pick
-   `Only allow specific hostnames` (`issue`), and paste the text inside the
-   quotes, without them, as CA domain name. The gateway never writes this
-   record, only shows it, and offers the relay no name until it is in place.
-   Until then it checks every minute, and afterwards every hour.
+   account can. Settings shows it field by field as Cloudflare's DNS form asks
+   for it, and as one record for other tools. If the domain already has a CAA
+   record, such as one naming an earlier install's ACME account, edit it instead
+   of adding a second. The gateway never writes this record, only shows it, and
+   offers the relay no name until it is in place. Until then it checks every
+   minute, and afterwards every hour.
 4. In Cloudflare, under SSL/TLS, Edge Certificates, turn **Universal SSL** off
    for the domain. While it is on, Cloudflare answers with CAA records of its
    own beside yours, and every name is refused.
@@ -210,7 +215,8 @@ DNS and this gateway's own resolver point one of its names, and whether the
 relay carries any of them. The resolver the gateway asks may not be the one
 your devices use, so check LAN DNS from a device when it matters. The card is
 not live: the gateway looks again each minute while a lookup fails or a
-record needs changing, and each hour after. Under Relay,
+record needs changing, and each hour after. **Recheck DNS** looks at once, and
+tries again for a certificate that is not ready. Under Relay,
 only names that need attention appear, each with a reason. Removing a route's
 Internet grants (or turning Internet off on Status)
 withdraws its name and ends the connections it has open from the internet.
@@ -319,7 +325,8 @@ Settings and Manual under **Advanced**.
   out what led to a lockdown. `GET /api/requests?show=denied&limit=1000` reads
   the retained denied entries, oldest first. The API defaults to 100 entries.
 - **Rules** shows active and recently ended rules. Click an active rule to
-  edit it. Saving keeps its expiration unless you choose another duration.
+  edit it. Saving keeps its expiration, shown with the time left, unless you
+  choose another duration.
   A change to the conditions ends the original and starts a new rule with
   its own ID and counts. The original retains the last reported counts.
   Editing just the note or duration keeps the current rule.

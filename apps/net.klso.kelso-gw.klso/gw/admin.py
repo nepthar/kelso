@@ -222,7 +222,7 @@ def _internet(known: dict, settings: dict) -> dict | None:
 
 
 def build_admin(gw) -> FastAPI:
-  app_web = gw.web
+  app_web = gw.admin_web
   app_web.templates.env.globals |= {
     "duration_labels": rules.DURATION_LABELS,
     "over": reach.OVER,
@@ -1044,6 +1044,7 @@ def build_admin(gw) -> FastAPI:
           ),
           "caa": found.get("caa", ""),
           "caa_problem": found.get("caa_problem", ""),
+          "caa_value": found.get("caa_value", ""),
           "caa_record": found.get("caa_record", ""),
           "web_dns": found.get("web_dns"),
           "lan_dns": found.get("lan_dns"),
@@ -1151,6 +1152,13 @@ def build_admin(gw) -> FastAPI:
     store.put_domain(name, token)
     log.info("domain set name=%s", name)
     return await _pushed(request, "/admin/settings", _settings_page)
+
+  @admin.post("/admin/domains/recheck")
+  async def recheck_domains(request: Request):
+    log.info("domains rechecked")
+    if problem := await gw.recheck():
+      return _settings_page(request, problem, 502)
+    return _done("/admin/settings")
 
   @admin.post("/admin/domains/delete")
   async def delete_domain(request: Request, name: str = Form()):
