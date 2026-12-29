@@ -362,7 +362,6 @@ class SignInEntry(BaseModel):
   commands: SignInCommandsEntry | None = None
   # Values may reference secrets.
   headers: dict[HeaderName, str] = Field(default_factory=dict)
-  accounts: list[str] = Field(default_factory=list)
   entry_path: str | None = None
   open_paths: list[str] = Field(default_factory=list)
   login_paths: list[str] = Field(default_factory=list)
@@ -370,28 +369,11 @@ class SignInEntry(BaseModel):
 
 
 @dataclass(frozen=True)
-class FixedAccounts:
-  names: tuple[str, ...]
-
-  def __post_init__(self) -> None:
-    if not self.names:
-      raise ValueError("FixedAccounts requires at least one account")
-
-
-@dataclass(frozen=True)
-class DynamicAccounts:
-  command: str
-
-
-AccountSource = FixedAccounts | DynamicAccounts | None
-
-
-@dataclass(frozen=True)
 class HeaderBrowserSignIn:
   user_header: str
   headers: tuple[tuple[str, str], ...] = ()
   entry_path: str | None = None
-  accounts: AccountSource = None
+  accounts_command: str | None = None
 
   @property
   def config_refs(self) -> tuple[str, ...]:
@@ -405,7 +387,7 @@ class HeaderBrowserSignIn:
 @dataclass(frozen=True)
 class SessionBrowserSignIn:
   command: str
-  accounts: AccountSource = None
+  accounts_command: str | None = None
 
 
 BrowserSignIn = HeaderBrowserSignIn | SessionBrowserSignIn
@@ -456,21 +438,15 @@ class SignInSpec:
 def sign_in_of(entry: SignInEntry) -> SignInSpec:
   browser: BrowserSignIn | None = None
   if entry.kind is not None:
-    accounts: AccountSource = (
-      FixedAccounts(tuple(entry.accounts))
-      if entry.accounts
-      else DynamicAccounts(entry.commands.accounts)
-      if entry.commands and entry.commands.accounts is not None
-      else None
-    )
+    accounts_cmd = entry.commands.accounts if entry.commands else None
     if entry.kind == "header":
       assert entry.user_header is not None
       browser = HeaderBrowserSignIn(
-        entry.user_header, tuple(entry.headers.items()), entry.entry_path, accounts
+        entry.user_header, tuple(entry.headers.items()), entry.entry_path, accounts_cmd
       )
     else:
       assert entry.commands is not None and entry.commands.session is not None
-      browser = SessionBrowserSignIn(entry.commands.session, accounts)
+      browser = SessionBrowserSignIn(entry.commands.session, accounts_cmd)
   client = (
     ClientAccess(
       tuple(entry.open_paths),
@@ -719,7 +695,7 @@ def _sign_in_errors(sign_in: SignInEntry, manifest: Manifest) -> list[str]:
       errors.append("needs a kind, open_paths, login_paths or check")
     errors.extend(
       f"{name} needs a kind"
-      for name in ("user_header", "headers", "entry_path", "commands", "accounts")
+      for name in ("user_header", "headers", "entry_path", "commands")
       if getattr(sign_in, name)
     )
   elif sign_in.kind == "header":
@@ -741,8 +717,6 @@ def _sign_in_errors(sign_in: SignInEntry, manifest: Manifest) -> list[str]:
     for role, cmd in (("session", session_cmd), ("accounts", accounts_cmd)):
       if cmd is not None and cmd not in manifest.commands:
         errors.append(f"commands.{role} {cmd!r} is not declared in [commands]")
-    if sign_in.accounts and accounts_cmd is not None:
-      errors.append("accounts and commands.accounts cannot both be set")
   if sign_in.entry_path is not None:
     if (
       not sign_in.entry_path.startswith("/")

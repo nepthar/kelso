@@ -35,12 +35,18 @@ healthcheck = "wget -q -O /dev/null http://127.0.0.1:8080/ || exit 1"
 [run.main.routes]
 main = { port = "8080" }
 
+[commands.accounts]
+cmd  = "printf '%s\\n' alice bob family"
+desc = "List demo accounts"
+
 [sign_in.main]
 kind        = "header"
 user_header = "X-Forwarded-User"
 headers     = { X-Demo-Proxy-Secret = "${proxy_secret}" }
 entry_path  = "/login?redirect=${return_path}"
-accounts    = ["alice", "bob", "family"]
+
+[sign_in.main.commands]
+accounts = "accounts"
 ```
 
 ```python klso_path="server.py"

@@ -6,10 +6,7 @@ from kelso.lib.bundle import BundleFolder, BundleMdFile, load_bundle, scan_bundl
 from kelso.lib.config import load_config_file
 from kelso.lib.doctor import diagnose
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.manifest import (
-  DynamicAccounts,
-  SessionBrowserSignIn,
-)
+from kelso.lib.manifest import SessionBrowserSignIn
 
 MD_APP = """\
 # A tiny bundle, as one auditable file.
@@ -213,7 +210,7 @@ def test_the_jellyfin_bundle_leaves_its_client_sign_in_open():
   sign_in = load_bundle(bundle).app_spec().routes["main"].sign_in
 
   assert sign_in.browser == SessionBrowserSignIn(
-    command="sign-in", accounts=DynamicAccounts("accounts")
+    command="sign-in", accounts_command="accounts"
   )
   assert sign_in.client.open_paths == (
     "/system/info/public",

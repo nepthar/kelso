@@ -701,7 +701,7 @@ def test_a_route_puts_only_plain_open_paths(gateway, api, admin, key, shown):
 def test_an_app_that_signs_in_as_no_account_leaves_its_open_paths_open(
   gateway, visitor
 ):
-  sign_in = {"kind": None, "header_names": [], "accounts": [], "open_paths": ["/api/"]}
+  sign_in = {"kind": None, "header_names": [], "open_paths": ["/api/"]}
   gateway.store.put_route(
     "wiki.example.com",
     "net.klso.wiki",
@@ -1041,8 +1041,11 @@ def test_each_route_of_an_app_has_its_own_sign_in(gateway, visitor):
   assert ask_for(visitor, "/api/x", host=admin_host).status_code == 401
   assert app.routes[admin_host].name == "admin"
   assert app.routes[admin_host].sign_in.open_paths == ("/health",)
-  assert app.routes[admin_host].sign_in.takes("someone")
-  assert not app.routes[MEALIE_HOST].sign_in.takes("someone")
+  assert app.routes[admin_host].sign_in.header_names == ("X-User",)
+  assert app.routes[MEALIE_HOST].sign_in.header_names == (
+    "X-Forwarded-User",
+    "X-Mealie-Reverse-Proxy-Secret",
+  )
 
 
 def test_a_probe_sends_the_tokens_under_the_routes_own_host():

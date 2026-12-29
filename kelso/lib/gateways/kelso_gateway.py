@@ -16,8 +16,6 @@ from kelso.lib.apps import AppID
 from kelso.lib.config import GATEWAY_APP, GatewayProviderEntry
 from kelso.lib.configflow import ConfigField
 from kelso.lib.manifest import (
-  DynamicAccounts,
-  FixedAccounts,
   HeaderBrowserSignIn,
   SessionBrowserSignIn,
   SignInSpec,
@@ -61,12 +59,10 @@ def _sign_in_payload(spec: SignInSpec) -> dict[str, Any]:
       kind, header_names = "session", []
     case None:
       kind, header_names = None, []
-  accounts = b.accounts if b else None
   return {
     "kind": kind,
     "header_names": header_names,
-    "accounts": list(accounts.names) if isinstance(accounts, FixedAccounts) else [],
-    "lists_accounts": isinstance(accounts, DynamicAccounts),
+    "lists_accounts": bool(b and b.accounts_command),
     "open_paths": list(c.open_paths) if c else [],
     "login_paths": list(c.login_paths) if c else [],
     "check": (

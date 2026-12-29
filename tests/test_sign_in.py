@@ -6,8 +6,6 @@ from kelso.lib.access import access_card
 from kelso.lib.manifest import (
   ClientAccess,
   ConfigError,
-  DynamicAccounts,
-  FixedAccounts,
   HeaderBrowserSignIn,
   SessionBrowserSignIn,
   SignInSpec,
@@ -56,7 +54,6 @@ SESSION = (
   + """
 [sign_in.main]
 kind = "session"
-accounts = ["alice"]
 
 [sign_in.main.commands]
 session = "sign-in"
@@ -71,7 +68,7 @@ def test_a_header_level_manifest_parses(tmp_path):
   assert sign_in.client is None
   assert isinstance(sign_in.browser, HeaderBrowserSignIn)
   assert sign_in.browser.config_refs == ("proxy_secret",)
-  assert sign_in.browser.accounts is None
+  assert sign_in.browser.accounts_command is None
   assert ("info", "Sign-in") in [(i.level, i.category) for i in access_card(spec)]
 
 
@@ -98,11 +95,6 @@ def test_a_manifest_without_sign_in_has_none(tmp_path):
     (
       'kind = "header"\nuser_header = "X-User"\n[sign_in.main.commands]\naccounts = "nope"',
       "commands.accounts 'nope' is not declared in [commands]",
-    ),
-    (
-      'kind = "header"\nuser_header = "X-User"\naccounts = ["a"]\n'
-      '[sign_in.main.commands]\naccounts = "accounts"',
-      "accounts and commands.accounts cannot both be set",
     ),
     ('kind = "session"', 'kind "session" needs commands.session'),
     (
@@ -222,8 +214,8 @@ def test_an_open_path_in_upper_case_is_refused(tmp_path, key):
 
 def test_open_paths_are_on_the_access_card(tmp_path):
   manifest = SESSION.replace(
-    'accounts = ["alice"]',
-    'accounts = ["alice"]\nopen_paths = ["/api/", "/.well-known"]',
+    'kind = "session"',
+    'kind = "session"\nopen_paths = ["/api/", "/.well-known"]',
   )
   spec = spec_of(tmp_path, manifest)
 
@@ -274,7 +266,6 @@ def test_open_and_login_paths_alone_need_no_kind(tmp_path, paths, card):
       'open_paths = ["/api/"]\n[sign_in.main.commands]\naccounts = "accounts"',
       "commands needs a kind",
     ),
-    ('open_paths = ["/api/"]\naccounts = ["a"]', "accounts needs a kind"),
   ],
 )
 def test_a_sign_in_section_without_a_level_holds_only_paths(tmp_path, sign_in, error):
@@ -301,16 +292,6 @@ def test_sign_in_test_prints_headers_without_secret_values(kelso_env):
     "X-Forwarded-User: family",
     "X-Proxy-Secret: <secret>",
   ]
-
-
-def test_sign_in_test_refuses_an_account_the_manifest_does_not_list(kelso_env):
-  _load(kelso_env, HEADER + 'accounts = ["admin"]\n')
-
-  result = kelso_env.run("sign-in", "test", APP, "family")
-
-  assert result.returncode != 0
-  assert "no app account 'family'" in result.stderr
-  assert "admin" not in result.stderr
 
 
 @pytest.mark.parametrize("app_account", ["", "a\nb", "a\x0bb", "Łukasz"])
@@ -361,9 +342,7 @@ def test_a_session_level_manifest_parses(tmp_path):
 
   sign_in = spec.routes["main"].sign_in
   assert sign_in.client is None
-  assert sign_in.browser == SessionBrowserSignIn(
-    command="sign-in", accounts=FixedAccounts(("alice",))
-  )
+  assert sign_in.browser == SessionBrowserSignIn(command="sign-in")
   card = [i.summary for i in access_card(spec) if i.category == "Sign-in"]
   assert "sign-in" in card[0]
 
@@ -382,7 +361,7 @@ accounts = "accounts"
   sign_in = spec.routes["main"].sign_in
   assert sign_in.client is None
   assert isinstance(sign_in.browser, HeaderBrowserSignIn)
-  assert sign_in.browser.accounts == DynamicAccounts("accounts")
+  assert sign_in.browser.accounts_command == "accounts"
   card = [i.summary for i in access_card(spec) if i.category == "Sign-in"]
   assert "accounts to list accounts" in card[0]
 
@@ -390,8 +369,6 @@ accounts = "accounts"
 def test_sign_in_adt_rejects_invalid_states():
   with pytest.raises(ValueError):
     SignInSpec()
-  with pytest.raises(ValueError):
-    FixedAccounts(())
   with pytest.raises(ValueError):
     TokenCheck("/me")
   with pytest.raises(ValueError):

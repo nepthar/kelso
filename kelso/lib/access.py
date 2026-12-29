@@ -20,7 +20,6 @@ from kelso.lib.connections import (
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.manifest import (
   PROXIED_MODES,
-  DynamicAccounts,
   HeaderBrowserSignIn,
   SessionBrowserSignIn,
 )
@@ -242,8 +241,8 @@ def _sign_in(spec: AppSpec) -> list[AccessItem]:
           )
         case HeaderBrowserSignIn(user_header=hdr):
           summary = f"kind header — a gateway names the app account in {hdr}"
-      if isinstance(browser.accounts, DynamicAccounts):
-        summary += f", and runs {browser.accounts.command} to list accounts"
+      if browser.accounts_command:
+        summary += f", and runs {browser.accounts_command} to list accounts"
       items.append(item("info", summary))
     if client := sign_in.client:
       for key, says in (

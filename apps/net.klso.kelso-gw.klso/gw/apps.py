@@ -64,7 +64,6 @@ class Check:
 class SignIn:
   kind: str | None = None
   header_names: tuple[str, ...] = ()
-  accounts: tuple[str, ...] = ()
   lists_accounts: bool = False
   # No trailing /.
   open_paths: tuple[str, ...] = ()
@@ -77,7 +76,6 @@ class SignIn:
     return cls(
       kind=kept.get("kind"),
       header_names=tuple(kept.get("header_names", ())),
-      accounts=tuple(kept.get("accounts", ())),
       lists_accounts=bool(kept.get("lists_accounts", False)),
       open_paths=tuple(p.rstrip("/") for p in kept.get("open_paths", ())),
       login_paths=tuple(p.rstrip("/") for p in kept.get("login_paths", ())),
@@ -101,11 +99,6 @@ class SignIn:
   @property
   def supports_api(self):
     return bool(self.open_paths or self.login_paths or self.check)
-
-  def takes(self, app_account: str | None) -> bool:
-    if not app_account or not self.signs_in_as_account or not self.accounts:
-      return True
-    return app_account in self.accounts
 
   def path_kind(self, uri: str) -> PathKind:
     path = uri.split("?", 1)[0].translate(ASCII_LOWER).split("/")

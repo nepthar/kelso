@@ -61,7 +61,7 @@ gw.store.put_domain("example.com", "rig-dns-token")
 gw.store.set_host_token(cfg.api_token)
 gw.store.set_setting("internet_off", "")
 app_host, app_port = rig["RIG_APP"].split(":")
-gated = {"kind": None, "header_names": [], "accounts": [], "login_paths": ["/login"]}
+gated = {"kind": None, "header_names": [], "login_paths": ["/login"]}
 for name, auth, internet, sign_in in (
   ("open", False, True, None),
   ("gated", True, True, gated),

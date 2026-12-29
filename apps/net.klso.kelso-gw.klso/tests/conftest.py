@@ -28,7 +28,6 @@ LINK_KEY = "test-link-key"
 MEALIE_SIGN_IN = {
   "kind": "header",
   "header_names": ["X-Forwarded-User", "X-Mealie-Reverse-Proxy-Secret"],
-  "accounts": ["admin", "family", "steve"],
 }
 
 

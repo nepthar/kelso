@@ -260,7 +260,6 @@ cmd = "python /app/sign_in.py"
 
 [sign_in.main]
 kind = "session"
-accounts = ["alice"]
 
 [sign_in.main.commands]
 session = "sign-in"
@@ -338,7 +337,7 @@ def test_a_session_kind_start_without_an_account_runs_nothing(storage, monkeypat
 def test_a_session_kind_start_checks_the_account(storage, monkeypatch):
   calls = _fake_command(monkeypatch)
 
-  assert "refused" in _session(storage, app_account="mallory").json()
+  assert "refused" in _session(storage, app_account="a\x0bb").json()
   assert calls == []
 
 
@@ -393,7 +392,6 @@ def test_a_session_kind_route_names_no_headers(host, monkeypatch):
   assert put[2]["sign_in"] == {
     "kind": "session",
     "header_names": [],
-    "accounts": ["alice"],
     "lists_accounts": False,
     "open_paths": [],
     "login_paths": [],
@@ -428,7 +426,6 @@ def test_an_app_with_only_open_paths_sends_them_and_refuses_accounts(host, monke
   assert put[2]["sign_in"] == {
     "kind": None,
     "header_names": [],
-    "accounts": [],
     "lists_accounts": False,
     "open_paths": ["/api/", "/.well-known/photos"],
     "login_paths": ["/auth/login"],
@@ -547,26 +544,18 @@ def dynamic(host):
   return host
 
 
-def test_accounts_returns_fixed_unlisted_and_dynamic_accounts(
-  host, storage, monkeypatch
-):
+def test_accounts_returns_empty_or_runs_accounts_command(host, monkeypatch):
   _ok(host, "config", RECIPES, "route.main=home")
   _ok(host, "start", RECIPES)
   client = _client(host)
 
-  # Fixed manifest list: answered directly without exec.
-  fixed = client.post(
-    "/sign-in", json={"do": "accounts", "app": STORAGE, "route": "main"}
-  )
-  assert fixed.status_code == 200 and fixed.json() == {"accounts": ["alice"]}
-
-  # Unlisted accounts: returns empty list.
+  # Route without commands.accounts: returns empty list.
   unlisted = client.post(
     "/sign-in", json={"do": "accounts", "app": RECIPES, "route": "main"}
   )
   assert unlisted.status_code == 200 and unlisted.json() == {"accounts": []}
 
-  # Dynamic accounts command: runs command and parses plain lines.
+  # Route with commands.accounts: runs command and parses plain lines.
   fake = _fake_gw(monkeypatch)
   _bundle(host, DYNAMIC, DYNAMIC_MANIFEST)
   _ok(host, "load", DYNAMIC)

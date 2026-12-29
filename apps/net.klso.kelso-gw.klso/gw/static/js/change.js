@@ -161,10 +161,10 @@ if (editor) {
         setNote();
       } else {
         if (!data.note) accountsCache[selectedTarget] = [];
-        setNote(data.note ? `Could not load accounts (${data.note}); enter a username manually.` : "");
+        setNote(data.note || "");
       }
     } catch {
-      if (!signal.aborted) setNote("Could not load accounts; enter a username manually.");
+      if (!signal.aborted) setNote("Account list currently not available");
     }
   }
 
@@ -177,11 +177,11 @@ if (editor) {
       if (link) link.hidden = true;
       return;
     }
-    link.hidden = !app.accounts && !value;
+    link.hidden = !("signIn" in app) && !value;
     link.open = !!value;
     link.querySelector("summary").textContent = `Link an account in ${app.name} (optional)`;
     const cached = accountsCache[target.value];
-    applyAccounts(cached ?? JSON.parse(app.accounts || "[]"), value);
+    applyAccounts(cached ?? [], value);
     if ("listsAccounts" in app && target.value && !cached) loadAccounts(target.value);
   }
 

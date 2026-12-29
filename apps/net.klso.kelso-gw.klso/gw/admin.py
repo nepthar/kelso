@@ -709,14 +709,12 @@ def build_admin(gw) -> FastAPI:
     route = found.routes.get(apps.norm_host(host)) if found else None
     if route is None or not route.sign_in.signs_in_as_account:
       return JSONResponse({"error": "No matching route."}, status_code=404)
-    if route.sign_in.accounts:
-      return {"accounts": list(route.sign_in.accounts)}
     if not route.sign_in.lists_accounts:
       return {"accounts": []}
     try:
       return {"accounts": await kelsod.app_accounts(app, route.name)}
-    except (apps.Refused, RuntimeError) as e:
-      return {"accounts": [], "note": str(e)}
+    except (apps.Refused, RuntimeError):
+      return {"accounts": [], "note": "Account list currently not available"}
 
   @admin.get("/admin/grants/test")
   async def test_grant(

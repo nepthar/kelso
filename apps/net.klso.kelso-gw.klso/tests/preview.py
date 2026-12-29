@@ -138,11 +138,11 @@ def route(
 route(
   "mealie",
   "net.klso.mealie",
-  MEALIE | {"accounts": ["admin", "family", "steve"]},
+  MEALIE,
   desc="Recipes and meal plans",
 )
 JELLYFIN = {
-  "accounts": ["family", "kids"],
+  "lists_accounts": True,
   "open_paths": ["/system/info/public"],
   "login_paths": ["/users/authenticatebyname"],
 }
@@ -157,7 +157,7 @@ route("notes", "sh.parker.notes", desc="Read and write notes")
 route("admin-notes", "sh.parker.notes", name="admin", desc="Manage users and settings")
 route("media", "net.klso.demo-media", name="main", desc="TV shows and movies")
 route("music-media", "net.klso.demo-media", name="music", desc="Music library")
-route("paperless", "net.klso.paperless", MEALIE | {"accounts": ["admin"]})
+route("paperless", "net.klso.paperless", MEALIE)
 route("tv.media", "route:tv.media", made_by="admin", address="10.0.0.20")
 set_network(
   gw.policy, "sh.parker.notes", "notes.example.com", scope="lan", grant="pass"
@@ -222,7 +222,7 @@ grant_account(
   gw.policy, "org.example.chess", "chess.example.com", johnny, None, scope="lan"
 )
 store.delete_route("chess.example.com")
-route("paperless", "net.klso.paperless", MEALIE | {"accounts": ["archivist"]})
+route("paperless", "net.klso.paperless", None)
 set_network(
   gw.policy, "net.klso.demo-media", "media.example.com", scope="lan", grant="pass"
 )

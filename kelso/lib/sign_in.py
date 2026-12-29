@@ -19,8 +19,6 @@ from kelso.lib.kelso import KelsoCtx
 from kelso.lib.lifecycle.run import compose_env
 from kelso.lib.manifest import (
   BrowserSignIn,
-  DynamicAccounts,
-  FixedAccounts,
   HeaderBrowserSignIn,
   SessionBrowserSignIn,
 )
@@ -117,14 +115,6 @@ def _check_app_account(spec: AppSpec, browser: BrowserSignIn, app_account: str) 
   ):
     raise ValueError(
       f"{spec.app}: app account cannot be empty or contain unprintable characters"
-    )
-  # A gateway shows this to the visitor, so it names no other account.
-  if (
-    isinstance(browser.accounts, FixedAccounts)
-    and app_account not in browser.accounts.names
-  ):
-    raise ValueError(
-      f"{spec.app} has no app account {app_account!r} in its manifest's accounts"
     )
   if isinstance(browser, HeaderBrowserSignIn) and not _fits_header(app_account):
     raise ValueError(
@@ -277,27 +267,25 @@ def _accounts(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:
   browser = _route_browser(spec, route)
   if isinstance(browser, str):
     return {"refused": browser}
-  match browser.accounts:
-    case FixedAccounts(names=fixed):
-      return {"accounts": list(fixed)}
-    case None:
-      return {"accounts": []}
-    case DynamicAccounts(command=cmd_name):
-      stdout, _ = _exec_command(spec, cmd_name, ctx, label="accounts command")
-      # Split only on LF/CRLF so control characters like \x0b stay visible to validation.
-      names = list(
-        dict.fromkeys(
-          name for line in stdout.split("\n") if (name := line.rstrip("\r").strip(" "))
-        )
-      )
-      for name in names:
-        try:
-          _check_app_account(spec, browser, name)
-        except ValueError as e:
-          raise RuntimeError(
-            f"{spec.app}'s accounts command printed an invalid account: {e}"
-          ) from None
-      return {"accounts": names}
+  if browser.accounts_command is None:
+    return {"accounts": []}
+  stdout, _ = _exec_command(
+    spec, browser.accounts_command, ctx, label="accounts command"
+  )
+  # Split only on LF/CRLF so control characters like \x0b stay visible to validation.
+  names = list(
+    dict.fromkeys(
+      name for line in stdout.split("\n") if (name := line.rstrip("\r").strip(" "))
+    )
+  )
+  for name in names:
+    try:
+      _check_app_account(spec, browser, name)
+    except ValueError as e:
+      raise RuntimeError(
+        f"{spec.app}'s accounts command printed an invalid account: {e}"
+      ) from None
+  return {"accounts": names}
 
 
 def _start(request: dict[str, Any], ctx: KelsoCtx) -> dict[str, Any]:

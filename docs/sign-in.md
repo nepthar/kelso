@@ -154,7 +154,6 @@ answers with the app's current account names:
 {"accounts": ["alice", "bob"]}
 ```
 
-For a route with static `accounts` in its manifest, kelso returns that list.
 For a route with `[sign_in.<route>.commands] accounts`, kelso runs that command
 in the app's container and splits stdout into non-empty lines. Otherwise it
 returns `{"accounts": []}`.
@@ -192,7 +191,7 @@ What kelsod, or `kelso sign-in answer`, does with a `start`:
 | Has no such route, or the route is not on a gateway provider that signs visitors in | refused |
 | Request has no `app_account` | `{}` |
 | The route has no sign-in kind: no `[sign_in.<route>]` section, or one with no `kind` | refused |
-| `app_account` is not one the manifest's `accounts` allows, or not one a header can carry when the kind is `header` (printable Latin-1) | refused |
+| `app_account` is not one a header can carry when the kind is `header` (printable Latin-1) | refused |
 | `kind = "header"` | `headers` built from the manifest, and its `entry_path`. An error if `accepts` lacks `headers`. |
 | `kind = "session"` | What the bundle's command prints, checked against this page. An error if the app is not running, or the request has no `app_session_id`. |
 
@@ -302,8 +301,8 @@ for a client to the gateway.
 ```text
 [sign_in.<route>]
 ├── Web sign-in (pick 0 or 1):
-│   ├── kind = "header"   -> user_header (req), headers, entry_path, accounts or commands.accounts
-│   └── kind = "session"  -> commands.session (req), accounts or commands.accounts
+│   ├── kind = "header"   -> user_header (req), headers, entry_path, commands.accounts
+│   └── kind = "session"  -> commands.session (req), commands.accounts
 │
 └── Client / public access (any combination, with or without kind):
     ├── open_paths

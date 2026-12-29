@@ -65,7 +65,6 @@ class SignInPayload(BaseModel):
 
   kind: Literal["header", "session"] | None = None
   header_names: list[str] = []
-  accounts: list[str] = []
   lists_accounts: bool = False
   open_paths: list[str] = []
   login_paths: list[str] = []
@@ -122,11 +121,8 @@ class RoutePayload(BaseModel):
 def _sign_in_problem(sign_in: SignInPayload | None) -> str:
   if sign_in is None:
     return ""
-  if sign_in.lists_accounts:
-    if sign_in.kind is None:
-      return "sign_in.lists_accounts requires sign_in.kind"
-    if sign_in.accounts:
-      return "sign_in cannot set both accounts and lists_accounts"
+  if sign_in.lists_accounts and sign_in.kind is None:
+    return "sign_in.lists_accounts requires sign_in.kind"
   for key in ("open_paths", "login_paths"):
     if not all(map(apps.open_path_ok, getattr(sign_in, key))):
       return (

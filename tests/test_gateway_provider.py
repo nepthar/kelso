@@ -244,7 +244,6 @@ def test_start_pushes_route_with_sign_in_metadata_and_no_secrets(host, monkeypat
     "sign_in": {
       "kind": "header",
       "header_names": ["X-Forwarded-User", "X-Proxy-Secret"],
-      "accounts": [],
       "lists_accounts": False,
       "open_paths": ["/api/", "/.well-known"],
       "login_paths": ["/login"],

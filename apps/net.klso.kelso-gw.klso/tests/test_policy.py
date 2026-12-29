@@ -27,7 +27,6 @@ LAN, NET = Network.LAN, Network.INTERNET
 JORDAN, PAT, SAM = 1, 2, 3
 SIGN_IN = {
   "kind": "header",
-  "accounts": ["Jordan"],
   "login_paths": ["/login"],
   "open_paths": ["/info"],
   "check": {"path": "/me", "headers": ["Authorization"], "query": []},
@@ -214,18 +213,16 @@ def test_lost_capabilities_give_less_and_say_so():
   nothing = apps.SignIn.stored({})
   assert "does not declare an API" in grant_problem(nothing, anyone(Scope.LAN, API))
   assert "does not support automatic sign-in" in grant_problem(nothing, GRANTS[0])
-  listed = apps.SignIn.stored({**SIGN_IN, "accounts": ["Pat"]})
-  assert "does not list" in grant_problem(listed, GRANTS[0])
 
 
 def test_a_grant_for_one_network_replaces_the_one_for_any():
-  sign_in = {**SIGN_IN, "accounts": ["Alice", "Bob"]}
-  saved = [account(PAT, "Bob", Scope.LAN), account(PAT, "Alice")]
-  policy = make(saved, sign_in)
-  assert ask(policy, LAN, PAT) == signed_in("Bob")
-  assert ask(policy, NET, PAT) == signed_in("Alice")
-  # Lost, it never falls back to the other identity.
-  policy = make(saved, {**SIGN_IN, "accounts": ["Alice"]})
+  session = {**SIGN_IN, "kind": "session"}
+  saved = [account(PAT, "Łukasz", Scope.LAN), account(PAT, "Alice")]
+  policy = make(saved, session)
+  assert came_to(policy.grant_for(GrantKey(LAN, PAT))) == (Level.USER, "Łukasz")
+  assert came_to(policy.grant_for(GrantKey(NET, PAT))) == (Level.USER, "Alice")
+  # Lost (non-Latin-1 in a header route), it never falls back to the other identity.
+  policy = make(saved, SIGN_IN)
   assert ask(policy, LAN, PAT) == BROWSER
   assert ask(policy, NET, PAT) == signed_in("Alice")
 
@@ -296,14 +293,14 @@ def test_grants_follow_the_app_and_hostname_pair(media):
   assert (
     orphan[:3] == (APP, HOST, "other.media") and orphan.grants[-1][1].account == aid
   )
-  register(store, sign_in={**SIGN_IN, "accounts": ["Pat"]})
+  register(store, sign_in={})
   assert came_to(policy.browses(APP, HOST, LAN, aid)) == (PASS, None)
   assert view.broken() == [
     (
       HOST,
       aid,
       "jordan",
-      "Any network · Jordan — This route does not list that app account.",
+      "Any network · Jordan — This route does not support automatic sign-in.",
     )
   ]
   register(store)
@@ -316,7 +313,7 @@ def test_grants_follow_the_app_and_hostname_pair(media):
 def test_invalid_grants(media):
   policy, store, aid = media
   with pytest.raises(ValueError):
-    grant_account(policy, APP, HOST, aid, "Pat")
+    grant_account(policy, APP, HOST, aid, "Łukasz")
   with pytest.raises(ValueError):
     grant_account(policy, "other.media", HOST, aid)
   register(store, sign_in={})
@@ -410,7 +407,7 @@ def test_a_saved_grant_says_whether_it_does_what_it_says(media):
   }
   store.set_setting("local_off", "")
 
-  register(store, sign_in={**SIGN_IN, "accounts": ["Jordan", "Pat"]})
+  register(store, sign_in=SIGN_IN)
   # One network's app account replaces the other only there.
   grant_account(policy, APP, HOST, aid, "Pat", scope="lan")
   note = (
@@ -436,7 +433,10 @@ def test_a_saved_grant_says_whether_it_does_what_it_says(media):
   store.set_paused(APP, HOST, True)
   assert states() == {"any": ("warning", "Takes effect once this host is resumed.")}
   store.set_paused(APP, HOST, False)
-  register(store, sign_in={**SIGN_IN, "accounts": ["Pat"]})
-  assert states()["any"][0] == "alert" and "does not list" in states()["any"][1]
+  register(store, sign_in={})
+  assert (
+    states()["any"][0] == "alert"
+    and "does not support automatic sign-in" in states()["any"][1]
+  )
   store.delete_route(HOST)
   assert states()["any"][0] == "alert" and "no route" in states()["any"][1]
