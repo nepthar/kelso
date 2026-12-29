@@ -4,14 +4,9 @@ import re
 from pathlib import Path
 
 from kelso.lib.apps import AppID
-from kelso.lib.docker import (
-  docker_run_command,
-  sink_output,
-)
+from kelso.lib.docker import docker_run_command, sink_output
 from kelso.lib.kelso import KelsoCtx
-from kelso.lib.run_layout import (
-  load_run_data,
-)
+from kelso.lib.run_layout import load_run_data
 from kelso.lib.spec import AppSpec
 from kelso.lib.util import strip_terminal_codes
 

@@ -9,13 +9,13 @@ from kelso.lib.configflow import (
   ConfigResponse,
 )
 from kelso.lib.configflow.gateway_provider import (
-  apply_gateway_provider_config,
   gateway_provider_config_request,
   resolve_gateway_provider,
   secret_ref,
 )
 from kelso.lib.gateways import PROVIDERS, CloudflareTunnelGatewayProvider
 from kelso.lib.kelso import KelsoCtx
+from kelso.operations.config import apply_gateway_provider_config
 
 
 def _answers(monkeypatch, *script: str) -> None:

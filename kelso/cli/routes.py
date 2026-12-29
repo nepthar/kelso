@@ -8,12 +8,12 @@ from kelso.lib.apps import AppID
 from kelso.lib.config import NONE_GATEWAY_PROVIDER_TAG
 from kelso.lib.configflow import EMPTY_CONFIG_RESPONSE
 from kelso.lib.configflow.gateway_provider import (
-  apply_gateway_provider_config,
   gateway_provider_config_request,
   resolve_gateway_provider,
 )
 from kelso.lib.gateways import NoopGatewayProvider, RouteSpec, get_gateway_provider
 from kelso.lib.kelso import KelsoCtx
+from kelso.operations.config import apply_gateway_provider_config
 
 
 def register(subparsers) -> None:

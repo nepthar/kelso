@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import subprocess
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
@@ -31,9 +32,17 @@ logger = logging.getLogger("kelso.action")
 _running: ContextVar[Action | None] = ContextVar("activity", default=None)
 
 
+# Independent workers can finish in a different order from the one they started in.
+_log_lock = threading.Lock()
+_captures = 0
+_previous_level = logging.NOTSET
+
+
 @contextmanager
-def _capture_kelso_logging(stream: io.TextIOBase) -> Iterator[None]:
+def _capture_kelso_logging(owner: Action, stream: io.TextIOBase) -> Iterator[None]:
+  global _captures, _previous_level
   handler = logging.StreamHandler(stream)
+  handler.addFilter(lambda _record: _running.get() is owner)
   handler.setLevel(logging.INFO)
   formatter = logging.Formatter(
     "%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%SZ"
@@ -41,15 +50,21 @@ def _capture_kelso_logging(stream: io.TextIOBase) -> Iterator[None]:
   formatter.converter = time.gmtime
   handler.setFormatter(formatter)
   kelso_logger = logging.getLogger("kelso")
-  previous_level = kelso_logger.level
-  if kelso_logger.getEffectiveLevel() > logging.INFO:
-    kelso_logger.setLevel(logging.INFO)
-  kelso_logger.addHandler(handler)
+  with _log_lock:
+    if not _captures:
+      _previous_level = kelso_logger.level
+      if kelso_logger.getEffectiveLevel() > logging.INFO:
+        kelso_logger.setLevel(logging.INFO)
+    _captures += 1
+    kelso_logger.addHandler(handler)
   try:
     yield
   finally:
-    kelso_logger.removeHandler(handler)
-    kelso_logger.setLevel(previous_level)
+    with _log_lock:
+      kelso_logger.removeHandler(handler)
+      _captures -= 1
+      if not _captures:
+        kelso_logger.setLevel(_previous_level)
 
 
 class _Sink(io.TextIOBase):
@@ -116,7 +131,7 @@ class Action:
     self._sink = _Sink(self._file, self.echo)
     logs = self._sink if self.echo_logs else _Sink(self._file)
     self._stack = ExitStack()
-    self._stack.enter_context(_capture_kelso_logging(logs))
+    self._stack.enter_context(_capture_kelso_logging(self, logs))
     if self.capture_docker:
       self._stack.enter_context(sink_output(self._sink))
     else:
@@ -124,7 +139,7 @@ class Action:
     self._token = _running.set(self)
     return self
 
-  def __exit__(self, exc_type, exc, tb) -> None:
+  def __exit__(self, exc_type, exc, tb) -> bool:
     if self._token is not None:
       _running.reset(self._token)
       self._token = None

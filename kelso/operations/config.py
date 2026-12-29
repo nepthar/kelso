@@ -2,6 +2,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from kelso.lib.app_config import unset_config, unset_refusal
+from kelso.lib.config_edit import set_gateway_provider, set_route_address
 from kelso.lib.configflow import ConfigResponse
 from kelso.lib.configflow.app import (
   BACKUP_PREFIX,
@@ -12,9 +13,11 @@ from kelso.lib.configflow.app import (
   changed_values,
 )
 from kelso.lib.configflow.gateway_provider import (
-  apply_gateway_provider_config,
+  gateway_provider_config_request,
   resolve_gateway_provider,
+  secret_ref,
 )
+from kelso.lib.gateways import GatewayProvider
 from kelso.lib.kelso import KelsoCtx
 from kelso.lib.net import decide_many, net_view
 from kelso.lib.spec import AppSpec
@@ -54,6 +57,44 @@ def configure_app(ctx: KelsoCtx, app_id: str, response: ConfigResponse) -> AppSp
     spec = ctx.loaded_spec(app) or ctx.bundle_spec(app)
     apply_app_config(spec, response, ctx)
     return spec
+
+
+def apply_gateway_provider_config(
+  tag: str, provider: type[GatewayProvider], response: ConfigResponse, ctx: KelsoCtx
+) -> list[str]:
+  request = gateway_provider_config_request(tag, provider, ctx)
+  errors = request.validate(response.values)
+  if errors:
+    raise ValueError("; ".join(errors))
+
+  existing = ctx.config.gateway_providers.get(tag)
+  domain = response.values.get("domain") or (existing.domain if existing else "")
+  if not domain:
+    raise ValueError(f"gateway_provider.{tag} needs a domain")
+
+  written = []
+  address = response.values.get("route_address")
+  if address and address != str(ctx.config.route_address):
+    set_route_address(ctx, address)
+    written.append("route_address")
+
+  args = dict(existing.args) if existing else {}
+  for field in request.fields:
+    value = response.values.get(field.name)
+    if not value or field.name in ("domain", "route_address"):
+      continue
+    if field.secret:
+      ref = secret_ref(tag, field.name)
+      ctx.kelso_db.set_secret(ref, value)
+      args[f"{field.name}_secret"] = ref
+    else:
+      args[field.name] = value
+    written.append(field.name)
+
+  if response.values.get("domain"):
+    written.append("domain")
+  set_gateway_provider(ctx, tag, kind=provider.KIND, domain=domain, args=args)
+  return written
 
 
 def configure_provider(

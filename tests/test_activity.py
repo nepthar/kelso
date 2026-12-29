@@ -2,6 +2,7 @@ import io
 import logging
 import re
 import time
+from contextvars import Context
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -292,3 +293,28 @@ def test_a_run_with_no_trailer_is_running_only_while_its_process_lives():
   assert activity.run_state(mine.replace(now, "2000-01-01T00:00:00+00:00")) == (
     activity.KILLED
   )
+
+
+def test_overlapping_actions_capture_only_their_own_context(ctx):
+  logger = logging.getLogger("kelso")
+  previous = logger.level
+  first, second = Context(), Context()
+  a = Action(ctx, "first", started_by="test")
+  b = Action(ctx, "second", started_by="test")
+  first.run(a.__enter__)
+  try:
+    second.run(b.__enter__)
+    try:
+      first.run(logger.info, "line A")
+      second.run(logger.info, "line B")
+    finally:
+      first.run(a.__exit__, None, None, None)
+    second.run(logger.info, "after A")
+  finally:
+    second.run(b.__exit__, None, None, None)
+  first_log = activity.read_run_log(ctx, a.log)
+  second_log = activity.read_run_log(ctx, b.log)
+  assert "line A" in first_log and "line B" not in first_log
+  assert "line B" in second_log and "line A" not in second_log
+  assert "after A" in second_log
+  assert logger.level == previous
