@@ -508,7 +508,13 @@ class Store:
         "SELECT 1 FROM visitor_sessions WHERE cookie_hash = ?", keep["cookie_hash"]
       ):
         return False
-      if link and not self.password_link_account(link):
+      if link and not self.one(
+        "SELECT 1 FROM password_links"
+        " WHERE account = ? AND token_hash = ? AND expires > ?",
+        aid,
+        digest(link),
+        time.time(),
+      ):
         return False
       self.q("DELETE FROM password_links WHERE account = ?", aid)
       self.q(

@@ -308,6 +308,15 @@ def test_two_uses_of_a_password_link_at_once_save_one_password(gateway):
   assert sorted(asyncio.run(both())) == [False, True]
 
 
+def test_a_password_link_sets_only_its_own_accounts_password(gateway):
+  johnny = add_johnny(gateway)
+  maria = add_account(gateway.store, "maria", "Maria", PASSWORD)
+  link = gateway.store.new_password_link(johnny)
+  assert not asyncio.run(gateway.store.set_password(maria, "not hers", link=link))
+  assert check(gateway, "maria", PASSWORD)
+  assert gateway.store.password_link_account(link)["id"] == johnny
+
+
 def test_guessing_password_links_is_throttled(gateway, visitor):
   codes = [visitor.get(f"{AUTH}/set-password?token={i}").status_code for i in range(4)]
   assert codes == [400, 400, 400, 429]
